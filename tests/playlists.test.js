@@ -29,7 +29,10 @@ test('Add link posts to native service, keeps previous data on failure, and vali
 
 test('Favorites type and local search filters do not search or change the public catalog', () => {
   const state = getState();
-  const before = { favorites: state.favorites, source: view.activeSource, last: view.lastQuery, type: view.filters.type };
+  const before = {
+    favorites: state.favorites, source: view.activeSource, last: view.lastQuery,
+    type: view.filters.type, filters: view.personalFilters.favorites,
+  };
   try {
     state.favorites = ['radio', 'tv', 'video', 'audio'].map((type) => ({
       id: `saved:${type}`, type, source: 'iptv-org', title: `${type} favorite`, content_rating: 'unrated',
@@ -38,11 +41,19 @@ test('Favorites type and local search filters do not search or change the public
     view.lastQuery = 'unrelated public search';
     view.filters.type = 'video';
     view.personalFilters.favorites = { type: 'radio', query: 'FAVORITE' };
-    assert.deepEqual(filterItems(libraryPool()).map((item) => item.type), ['radio']);
-    view.personalFilters.favorites.type = 'tv';
-    assert.deepEqual(filterItems(libraryPool()).map((item) => item.type), ['tv']);
-    view.personalFilters.favorites.type = '';
-    assert.equal(filterItems(libraryPool()).length, 4);
+    const shownTypes = () => filterItems(libraryPool()).map((item) => item.type);
+    assert.deepEqual(shownTypes(), ['radio']);
+    view.personalFilters.favorites.type = ['tv'];
+    assert.deepEqual(shownTypes(), ['tv']);
+    view.personalFilters.favorites.type = ['radio', 'audio'];
+    assert.deepEqual(shownTypes(), ['radio', 'audio']);
+    view.personalFilters.favorites.query = 'audio favorite';
+    assert.deepEqual(shownTypes(), ['audio']);
+    view.personalFilters.favorites.query = 'FAVORITE';
+    view.personalFilters.favorites.type = ['radio', 'tv', 'audio', 'video'];
+    assert.equal(shownTypes().length, 4);
+    view.personalFilters.favorites.type = [];
+    assert.equal(shownTypes().length, 4);
     view.personalFilters.favorites.query = 'does not exist';
     assert.equal(filterItems(libraryPool()).length, 0);
     assert.equal(view.lastQuery, 'unrelated public search');
@@ -50,7 +61,7 @@ test('Favorites type and local search filters do not search or change the public
   } finally {
     state.favorites = before.favorites;
     view.activeSource = before.source; view.lastQuery = before.last; view.filters.type = before.type;
-    view.personalFilters.favorites = { query: '', type: '' };
+    view.personalFilters.favorites = before.filters;
   }
 });
 

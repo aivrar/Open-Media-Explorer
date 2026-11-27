@@ -1646,6 +1646,25 @@ html, body {
   .eq-preset-row { gap: 7px; padding-block: 8px; }
 }
 
+@media (height < 900px) {
+  .eq-header { padding-block: 8px; }
+  .eq-toolbar,
+  .eq-preset-row { padding-block: 5px; }
+  .eq-stations,
+  .eq-advanced { padding-block: 4px; }
+  .eq-response { height: clamp(64px, 10vh, 96px); margin-top: 8px; }
+  .eq-bands {
+    --eq-fader-height: clamp(130px, 20vh, 172px);
+    min-height: 0;
+    padding-block: 6px;
+  }
+  .eq-band {
+    grid-template-rows: 20px calc(var(--eq-fader-height) + 6px) 18px;
+    padding-block: 2px;
+  }
+  .eq-band-slider { height: var(--eq-fader-height); }
+}
+
 .row {
   display: flex;
   align-items: center;

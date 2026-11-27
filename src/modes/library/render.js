@@ -34,6 +34,7 @@ import {
 } from './state.js';
 import { filterItems } from './filter.js';
 import { isPersonalSource, libraryPool, personalFilters } from './personal.js';
+import { personalTypeFilterLabels } from './personal-types.js';
 import { getPlaylistItems } from '../../lib/playlists.js';
 import { carriesFiles } from '../../lib/playlist-drop.js';
 import { mountPictureDropPreview } from './picture-drop.js';
@@ -339,15 +340,25 @@ export function syncStreamLabels() {
   }
 }
 
+const typeList = new Intl.ListFormat('en', { type: 'disjunction' });
+
 /** What an empty Favorites or My Playlists view says. */
 function personalEmptyMessage() {
-  if (view.activeSource === 'playlists') return 'Import a playlist above, or clear your filters.';
-  const category = personalFilters()?.category || '';
-  if (category === UNCATEGORIZED) return 'Every favorite is in a category. Choose All categories to see them all.';
-  if (category && favoriteGroupsSnapshot().has(category)) {
-    return 'No favorites in this category match. Use the category button on a favorite to put it here, or clear your filters.';
+  const { type, category } = personalFilters();
+  const labels = personalTypeFilterLabels(type).map((label) => label === 'TV' ? label : label.toLowerCase());
+  const prefix = labels.length ? `${typeList.format(labels)} ` : '';
+  if (view.activeSource === 'playlists') {
+    const hint = 'Import a playlist above, or clear your filters.';
+    return prefix ? `No ${prefix}channels match. ${hint}` : hint;
   }
-  return 'Star items to save them here, or clear your filters.';
+  if (category === UNCATEGORIZED) {
+    return `No uncategorized ${prefix}favorites match. Choose All categories, or clear your filters.`;
+  }
+  if (category && favoriteGroupsSnapshot().has(category)) {
+    return `No ${prefix}favorites in this category match. Use the category button on a favorite to put it here, or clear your filters.`;
+  }
+  const hint = 'Star items to save them here, or clear your filters.';
+  return prefix ? `No ${prefix}favorites match. ${hint}` : hint;
 }
 
 /** What a card shows, apart from artwork (see artworkIdentity). */

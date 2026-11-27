@@ -18,7 +18,25 @@
 .personal-sort-label { font-size: 12px; color: var(--text-dim); margin-left: 4px; }
 .playlist-message { flex-basis: 100%; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 .playlist-message:empty { display: none; }
+.personal-controls.is-playlists,
+.playlist-actions { column-gap: 6px; }
+.is-playlists .personal-type { column-gap: 4px; }
+.is-playlists .personal-type .chip,
+.playlist-action-group .btn { padding-inline: 8px; }
 .playlist-actions { flex: 1 1 400px; max-width: 100%; }
+.playlist-action-group,
+.playlist-action-end { display: flex; align-items: center; gap: 6px; }
+.playlist-action-group { flex: none; white-space: nowrap; }
+.playlist-action-group select { padding-inline: 8px 22px; }
+.playlist-picker { max-width: 100%; }
+.playlist-picker > select { min-width: 0; max-width: 148px; }
+.playlist-action-end {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
+}
 /* Favorites: "Remove all favorites" at the end of the sort row; its result
    line wraps underneath. */
 .favorites-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin-left: auto; }

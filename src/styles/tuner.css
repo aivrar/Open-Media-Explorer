@@ -288,6 +288,15 @@
   overflow: hidden;
 }
 
+.tuner-frequency .dial-name-word {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* The light theme's teal is tuned for white pages; use a brighter teal on the dark dial. */
 :root[data-theme='light'] .tuner-frequency .freq-num { color: #2dd4bf; }
 
