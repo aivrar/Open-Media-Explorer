@@ -368,7 +368,7 @@ html, body {
   gap: var(--topbar-gap);
 }
 
-/* Keep seven tabs beside the brand and the full Sleep countdown down to
+/* Keep six tabs beside the brand and the full Sleep countdown down to
    1001 px. The strip scrolls if the font needs more room. */
 @media (min-width: 1001px) and (max-width: 1240px) {
   .topbar { padding: 0 12px; }
@@ -473,7 +473,6 @@ html, body {
   color: var(--danger);
 }
 
-.grid-controls select,
 .tuner-filter select,
 .modal select,
 .picture-panel select {
@@ -491,7 +490,6 @@ html, body {
   background-repeat: no-repeat;
 }
 
-.grid-controls select,
 .modal select,
 .picture-panel select { min-height: 34px; }
 
@@ -500,7 +498,6 @@ html, body {
 }
 
 .sleep-timer select:enabled:hover,
-.grid-controls select:enabled:hover,
 .tuner-filter select:enabled:hover,
 .modal select:enabled:hover,
 .picture-panel select:enabled:hover,
@@ -2040,7 +2037,6 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
   .is-playing,
   .is-fav,
   .card,
-  .channel-tile,
   .content-rating-badge {
     border-color: CanvasText !important;
   }

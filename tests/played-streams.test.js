@@ -375,7 +375,7 @@ test('nothing is remembered for a start that does not play', () => {
 
 test('the player ties the facts to its start: begin with each start, played after a second of play', async () => {
   const player = await read('src/lib/player.js');
-  assert.match(player, /playSession = newPlaySession\(myToken\);\s+playedStreamNote\.begin\(\);/);
+  assert.match(player, /const addresses = local \? null : stationStreamAddresses\(item\);\s+if \(addresses\) \{\s+playedStreamNote\.begin\(\);/);
   assert.match(player, /startOutcome\.played\(currentItem\?\.id\);[\s\S]{0,120}playedStreamNote\.played\(currentItem\?\.id\);/);
   assert.match(player, /onStream: \(\{ itemId, stream \}\) => \{\s+if \(itemId && itemId === currentItem\?\.id && streamAddressesCurrent\(\)\) playedStreamNote\.heard\(itemId, stream\);/);
   // No timer or request of its own: the facts come with the song poll.

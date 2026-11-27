@@ -63,10 +63,10 @@ test('Library production fan-out is connected to scheduler priorities, generatio
 });
 
 test('all interactive catalog modes share the scheduler and cancel on mode changes', async () => {
-  const [main, discovery, grid, tuner, search] = await Promise.all([
+  const [main, surprise, nowPlaying, tuner, search] = await Promise.all([
     read('src/main.js'),
-    read('src/modes/discovery.js'),
-    read('src/modes/grid.js'),
+    read('src/modes/now-playing-surprise.js'),
+    read('src/modes/now-playing.js'),
     read('src/modes/tuner.js'),
     read('src/lib/search.js'),
   ]);
@@ -74,26 +74,22 @@ test('all interactive catalog modes share the scheduler and cancel on mode chang
   assert.match(main, /for \(const sourceId of SOURCE_IDS\)/);
   assert.match(main, /catalogScheduler\.setSourceEnabled\(/);
   assert.doesNotMatch(main, /loadAdapter\(['"]iptv-org['"]\)/);
-  for (const source of [discovery, grid, tuner]) {
+  for (const source of [surprise, tuner]) {
     assert.match(source, /catalogScheduler\.enqueue\(/);
     assert.match(source, /CATALOG_PRIORITY\.USER/);
     // Either the view's controller directly, or a per-source deadline chained to it.
     assert.match(source, /signal:\s*(?:controller|deadline)\.signal/);
-    assert.match(source, /subscribe\(['"]mode-change['"]/);
   }
-  // The Grid and the Tuner give each source its own deadline through runLiveLoad.
-  for (const source of [grid, tuner]) {
-    assert.match(source, /await runLiveLoad\(\{\s*candidates,\s*signal: controller\.signal,/);
-  }
+  assert.match(tuner, /subscribe\(['"]mode-change['"]/);
+  assert.match(nowPlaying, /on\('mode-change',[\s\S]+if \(mode !== NOW_PLAYING_MODE\) tearDown\(\)/);
+  assert.match(tuner, /await runLiveLoad\(\{\s*candidates,\s*signal: controller\.signal,/);
   const liveLoad = (await readFile(new URL('../src/lib/live-load.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
   assert.match(liveLoad, /const deadline = sourceDeadline\(signal, timeoutMs, timers\);/);
   assert.match(liveLoad, /\.finally\(\(\) => deadline\.done\(\)\)/);
-  assert.match(discovery, /key:\s*`discovery:\$\{requestGen\}`/);
-  assert.match(discovery, /DISCOVERY_ATTEMPT_DEADLINE_MS/);
-  assert.match(discovery, /withDiscoveryAttemptDeadline\(signal/);
-  assert.match(grid, /state\.requestAbort\?\.abort\(\)/);
+  assert.match(surprise, /key:\s*`surprise:\$\{requestGen\}`/);
+  assert.match(surprise, /DISCOVERY_ATTEMPT_DEADLINE_MS/);
+  assert.match(surprise, /withDiscoveryAttemptDeadline\(signal/);
   assert.match(tuner, /state\.requestAbort\?\.abort\(\)/);
-  assert.doesNotMatch(grid, /if \(err\?\.name === ['"]AbortError['"]\) return/);
   assert.doesNotMatch(tuner, /if \(err\?\.name === ['"]AbortError['"]\) return/);
   assert.match(search, /if \(opts\.throwOnError\) throw err/);
 });

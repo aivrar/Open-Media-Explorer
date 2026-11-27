@@ -123,7 +123,7 @@ test('a refused picture shows the initials tile on every visit without an error 
   forgetRefusedAssets();
   const logo = 'https://owncast.example.org/logo.png';
   const app = fakeApp(() => [403, 'NON_GLOBAL_MEDIA_TARGET']);
-  // Each Grid visit builds new item objects for the same station.
+  // Each visit builds new item objects for the same station.
   const visit = () => ({
     id: 'owncast:station', source: 'owncast', thumbnail: '', _extra: { artworkUrl: logo },
   });

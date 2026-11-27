@@ -6,10 +6,11 @@
  * checks, and only the resulting opaque same-origin route may reach an <img>.
  */
 
+import { getControlSession, invalidateControlSession } from './capture-client.js';
 import {
   REFUSED_ASSET_TTL_MS, assetRefusedThisSession, isRefusedAssetError, registerCatalogAsset,
 } from './catalog-client.js';
-import { safeExternalUrl } from './item-model.js';
+import { isComputerItem, safeExternalUrl } from './item-model.js';
 import { isRetiredSource, loadAdapter } from './sources.js';
 import {
   isStationImageSource, markStationImageFailed, stationImageSourceFor, stationImageUrl,
@@ -31,6 +32,18 @@ export const PLAYBACK_ARTWORK_CONCURRENCY = 1;
 export const PLAYBACK_ARTWORK_IMAGE_CONCURRENCY = 2;
 
 const LOCAL_ASSET_RELAY = /^\/api\/v1\/assets\/[A-Za-z0-9_-]{16,}$/;
+const COMPUTER_ART_ROUTE = /^\/api\/v1\/computer\/art\/[A-Za-z0-9_-]+(?:\?size=large)?$/;
+let missingComputerArt = new Set();
+const computerImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+export function clearMissingComputerArt() {
+  missingComputerArt = new Set();
+}
+
+export function computerArtSource(entryId, { large = false } = {}) {
+  return typeof entryId === 'string' && /^[A-Za-z0-9_-]+$/.test(entryId)
+    ? `/api/v1/computer/art/${entryId}${large ? '?size=large' : ''}` : '';
+}
 
 export function isArtworkRelayUrl(value) {
   return typeof value === 'string' && LOCAL_ASSET_RELAY.test(value.trim());
@@ -39,13 +52,13 @@ export function isArtworkRelayUrl(value) {
 /**
  * What an item's image shows: the user's own picture from the station-images
  * folder when one is named like the item (station-images.js), otherwise its
- * relay artwork, otherwise '' (the initials tile). Every view asks this, so a
+ * Computer cover or relay artwork, otherwise '' (the initials tile). A
  * custom picture takes priority everywhere without per-view rules. A custom
  * picture that will not load is marked failed, and the item goes back to its
  * own artwork.
  */
-export function artworkSourceFor(item) {
-  return stationImageSourceFor(item)
+export function artworkSourceFor(item, options) {
+  return stationImageSourceFor(item) || computerArtSource(item?._extra?.computer?.id, options)
     || (isArtworkRelayUrl(item?.thumbnail) ? item.thumbnail.trim() : '');
 }
 
@@ -268,6 +281,7 @@ function waitForArtworkImage(image, source, signal, requireConnected = true, tim
 export async function loadArtworkImage(image, relayUrl, opts = {}) {
   const source = typeof relayUrl === 'string' ? relayUrl.trim() : '';
   if (isStationImageSource(source)) return loadStationArtwork(image, source, opts);
+  if (COMPUTER_ART_ROUTE.test(source)) return loadComputerArtwork(image, source, opts);
   if (!isArtworkRelayUrl(source)) {
     throw imageLoadError('Artwork image source is not an opaque relay URL.');
   }
@@ -290,6 +304,46 @@ export async function loadArtworkImage(image, relayUrl, opts = {}) {
     }
   }
   throw lastError || imageLoadError();
+}
+
+async function loadComputerArtwork(image, source, {
+  signal, priority, fetchImpl = globalThis.fetch,
+  createUrl = URL.createObjectURL, revokeUrl = URL.revokeObjectURL,
+  requireConnected, imageTimeoutMs, keepObjectUrl,
+}) {
+  if (missingComputerArt.has(source)) throw imageLoadError();
+  return artworkImageQueue.enqueue(async () => {
+    signal?.throwIfAborted();
+    if (missingComputerArt.has(source)) throw imageLoadError();
+    const { token } = await getControlSession({ fetchImpl, signal });
+    signal?.throwIfAborted();
+    const misses = missingComputerArt;
+    const response = await fetchImpl(source, {
+      signal, credentials: 'same-origin', cache: 'no-cache', headers: { 'X-WorldMedia-Token': token },
+    });
+    if (response.status === 404) misses.add(source);
+    signal?.throwIfAborted();
+    if (!response.ok) {
+      if (response.status === 403) {
+        const payload = await response.json().catch(() => null);
+        if (payload?.error?.code === 'INVALID_TOKEN') invalidateControlSession(token);
+      }
+      await response.body?.cancel().catch(() => {});
+      throw imageLoadError();
+    }
+    const blob = await response.blob();
+    signal?.throwIfAborted();
+    if (!computerImageTypes.has(blob.type.split(';', 1)[0]) || !blob.size) throw imageLoadError();
+    const url = createUrl(blob);
+    let kept = false;
+    try {
+      const loaded = await waitForArtworkImage(image, url, signal, requireConnected !== false, imageTimeoutMs);
+      kept = keepObjectUrl?.(url) === true;
+      return loaded;
+    } finally {
+      if (!kept) revokeUrl(url);
+    }
+  }, priority, { signal });
 }
 
 /** A custom station picture: fetched once (with the session token) and shown
@@ -467,7 +521,7 @@ async function resolveArtworkOnce(item, candidate, opts) {
  * Concurrent consumers of the same source/item share one bounded request.
  */
 export async function resolveArtworkRelay(item, opts = {}) {
-  if (!item || typeof item !== 'object') return item;
+  if (!item || typeof item !== 'object' || isComputerItem(item)) return item;
   if (isArtworkRelayUrl(item.thumbnail)) return item;
   if (!item.id || !item.source) {
     if (item.thumbnail) item.thumbnail = '';

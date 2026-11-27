@@ -77,8 +77,7 @@ function buildModal() {
             <select id="settings-default-mode" data-field="defaultMode">
               <option value="library">Library</option>
               <option value="tuner">Tuner</option>
-              <option value="grid">Grid</option>
-              <option value="discovery">Discovery</option>
+              <option value="computer">Computer</option>
             </select>
           </div>
           <div class="row">

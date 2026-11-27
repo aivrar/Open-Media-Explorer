@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getState } from '../src/lib/state.js';
-import { validateItem } from '../src/lib/item-model.js';
+import { safeExternalUrl, validateItem } from '../src/lib/item-model.js';
 import { view } from '../src/modes/library/state.js';
 import { filterItems } from '../src/modes/library/filter.js';
 import { libraryPool } from '../src/modes/library/personal.js';
+import { makeComputerItem } from '../src/lib/computer-play.js';
+import { libraryExportSelection } from '../src/modes/library/personal-controls.js';
 
 test('Add link posts to native service, keeps previous data on failure, and validates schemes locally', async () => {
   const client = await import(`../src/lib/playlists.js?links=${Date.now()}`);
@@ -62,6 +64,30 @@ test('Favorites type and local search filters do not search or change the public
     state.favorites = before.favorites;
     view.activeSource = before.source; view.lastQuery = before.last; view.filters.type = before.type;
     view.personalFilters.favorites = before.filters;
+  }
+});
+
+test('Computer favorites appear in Audio and Video with no portable export address', (t) => {
+  const state = getState();
+  const { favorites } = state;
+  const { activeSource, personalFilters } = view;
+  t.after(() => {
+    state.favorites = favorites;
+    Object.assign(view, { activeSource, personalFilters });
+  });
+  const audio = makeComputerItem({ id: 'song', kind: 'audio', title: 'Song' });
+  const video = makeComputerItem({ id: 'film', kind: 'video', title: 'Film' });
+  state.favorites = [audio, video];
+  view.activeSource = 'favorites';
+  view.personalFilters = { ...personalFilters, favorites: { type: ['audio'], query: '' } };
+  assert.deepEqual(filterItems(libraryPool()).map(({ id }) => id), [audio.id]);
+  view.personalFilters.favorites.type = ['video'];
+  assert.deepEqual(filterItems(libraryPool()).map(({ id }) => id), [video.id]);
+  view.personalFilters.favorites.type = [];
+  for (const format of ['m3u8', 'json']) {
+    const { stations } = libraryExportSelection(format);
+    assert.equal(stations.length, 2);
+    assert.ok(stations.every(({ url, backups }) => !safeExternalUrl(url) && backups.length === 0));
   }
 });
 

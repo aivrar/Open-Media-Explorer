@@ -3,7 +3,7 @@
  *
  * State shape:
  * {
- *   mode: 'library' | 'tuner' | 'grid' | 'discovery' | 'now-playing' | 'visualizer' | 'about',
+ *   mode: 'library' | 'tuner' | 'computer' | 'now-playing' | 'visualizer' | 'about',
  *   currentItem: Item | null,
  *   currentStream: the upstream candidate selected for currentItem, or null,
  *   isPlaying: bool,
@@ -18,6 +18,7 @@
  *     tunerFavoritesOnly: bool,
  *     tunerToneKnobs: bool,
  *     tunerStations: bool,
+ *     nowPlayingSurprise: bool,
  *     showTechnicalDetails: bool,
  *     videoSize: 'normal' | 'large',
  *     favoritesSort: 'manual' | 'name',   // "My order" (stored order) or "A-Z"
@@ -64,7 +65,7 @@ import { applyTheme, normalizeTheme } from './themes.js';
 import { FAVORITES_SORT_MANUAL, favoritesInDisplayOrder, normalizeFavoritesSort } from './favorites-order.js';
 import { reportPersistenceFailure, clearPersistenceFailure } from './persistence-notice.js';
 import { TUNER_CARD_SMALL, normalizeTunerCardSize } from './tuner-card-size.js';
-import { normalizeTabsShown } from './top-tabs.js';
+import { normalizeTabsShown, TOP_TABS } from './top-tabs.js';
 import {
   DEFAULT_VISUALIZER_BRIGHTNESS, DEFAULT_VISUALIZER_DEBUG, DEFAULT_VISUALIZER_FPS, DEFAULT_VISUALIZER_QUALITY,
   DEFAULT_VISUALIZER_SCENE, DEFAULT_VISUALIZER_SHOW_FPS, normalizeVisualizerBrightness, normalizeVisualizerFps,
@@ -136,6 +137,7 @@ const DEFAULT_SETTINGS = {
   tunerFavoritesOnly: false,
   tunerToneKnobs: false,
   tunerStations: true,
+  nowPlayingSurprise: true,
   showTechnicalDetails: false,
   videoSize: 'normal',
   favoritesSort: FAVORITES_SORT_MANUAL,
@@ -189,7 +191,7 @@ export function normalizeSettings(value) {
     ...source,
     version,
     theme: normalizeTheme(source.theme),
-    defaultMode: ['library', 'tuner', 'grid', 'discovery', 'about'].includes(source.defaultMode)
+    defaultMode: ['library', 'tuner', 'computer', 'about'].includes(source.defaultMode)
       ? source.defaultMode
       : DEFAULT_SETTINGS.defaultMode,
     tabsShown: normalizeTabsShown(source.tabsShown),
@@ -199,6 +201,7 @@ export function normalizeSettings(value) {
     tunerFavoritesOnly: source.tunerFavoritesOnly === true,
     tunerToneKnobs: source.tunerToneKnobs === true,
     tunerStations: source.tunerStations !== false,
+    nowPlayingSurprise: source.nowPlayingSurprise !== false,
     showTechnicalDetails: source.showTechnicalDetails === true,
     videoSize: source.videoSize === 'large' ? 'large' : 'normal',
     favoritesSort: normalizeFavoritesSort(source.favoritesSort),
@@ -318,8 +321,8 @@ export function getState() { return state; }
 export function favoritesLoaded() { return favoritesKnown; }
 
 export function setMode(mode) {
-  state.mode = mode;
-  emit('mode-change', mode);
+  state.mode = Object.hasOwn(TOP_TABS, mode) ? mode : 'library';
+  emit('mode-change', state.mode);
 }
 
 export function setCurrentItem(item, stream = null) {
@@ -634,9 +637,9 @@ function readExtraSettings(raw) {
   return {};
 }
 
-function extraTunerSettings(raw) {
-  const { tunerToneKnobs, tunerStations } = readExtraSettings(raw);
-  return { tunerToneKnobs: tunerToneKnobs === true, tunerStations: tunerStations !== false };
+function extraSettings(raw) {
+  const { tunerToneKnobs, tunerStations, nowPlayingSurprise } = readExtraSettings(raw);
+  return { tunerToneKnobs: tunerToneKnobs === true, tunerStations: tunerStations !== false, nowPlayingSurprise: nowPlayingSurprise !== false };
 }
 
 export function saveSettings(partial, authorization = null) {
@@ -656,26 +659,27 @@ export function saveSettings(partial, authorization = null) {
         ...(raw ? JSON.parse(raw) : null),
         tunerToneKnobs: currentSettings.tunerToneKnobs,
         tunerStations: currentSettings.tunerStations,
+        nowPlayingSurprise: currentSettings.nowPlayingSurprise,
       });
     }
     const extra = localStorage.getItem(EXTRA_SETTINGS_STORAGE_KEY);
     if (extra !== savedExtraSettingsRaw) {
-      currentSettings = { ...currentSettings, ...extraTunerSettings(extra) };
+      currentSettings = { ...currentSettings, ...extraSettings(extra) };
       savedExtraSettingsRaw = extra;
     }
   } catch (_) { /* Keep the settings in use when storage cannot be read. */ }
   state.settings = normalizeSettings({ ...currentSettings, ...requested });
   try {
-    const { tunerToneKnobs, tunerStations, ...legacySettings } = state.settings;
+    const { tunerToneKnobs, tunerStations, nowPlayingSurprise, ...legacySettings } = state.settings;
     const raw = JSON.stringify(legacySettings);
     localStorage.setItem(STORAGE_KEYS.settings, raw);
     savedSettingsRaw = raw;
-    if (Object.hasOwn(requested, 'tunerToneKnobs') || Object.hasOwn(requested, 'tunerStations')) {
-      const extra = JSON.stringify({
-        ...readExtraSettings(savedExtraSettingsRaw),
-        ...(Object.hasOwn(requested, 'tunerToneKnobs') ? { tunerToneKnobs } : {}),
-        ...(Object.hasOwn(requested, 'tunerStations') ? { tunerStations } : {}),
-      });
+    const updates = Object.fromEntries(
+      Object.entries({ tunerToneKnobs, tunerStations, nowPlayingSurprise })
+        .filter(([key]) => Object.hasOwn(requested, key)),
+    );
+    if (Object.keys(updates).length) {
+      const extra = JSON.stringify({ ...readExtraSettings(savedExtraSettingsRaw), ...updates });
       localStorage.setItem(EXTRA_SETTINGS_STORAGE_KEY, extra);
       savedExtraSettingsRaw = extra;
     }
@@ -715,10 +719,10 @@ function loadSettings() {
     savedSettingsRaw = localStorage.getItem(STORAGE_KEYS.settings);
     if (savedSettingsRaw) state.settings = normalizeSettings(JSON.parse(savedSettingsRaw));
   } catch (e) { console.warn('Could not load settings:', e); }
-  Object.assign(state.settings, extraTunerSettings(null));
+  Object.assign(state.settings, extraSettings(null));
   try {
     savedExtraSettingsRaw = localStorage.getItem(EXTRA_SETTINGS_STORAGE_KEY);
-    Object.assign(state.settings, extraTunerSettings(savedExtraSettingsRaw));
+    Object.assign(state.settings, extraSettings(savedExtraSettingsRaw));
   } catch (e) { console.warn('Could not load extra settings:', e); }
 }
 

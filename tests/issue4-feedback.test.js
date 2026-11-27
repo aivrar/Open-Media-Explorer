@@ -83,8 +83,8 @@ test('the floating video scales with the window and has a size button', async ()
 });
 
 test('a visible video leaves room in the other tabs even in fullscreen', async () => {
-  const [base, library, grid, about, visualizer] = await Promise.all([
-    'src/styles/base.css', 'src/styles/library.css', 'src/styles/grid.css',
+  const [base, library, computer, about, visualizer] = await Promise.all([
+    'src/styles/base.css', 'src/styles/library.css', 'src/styles/computer.css',
     'src/styles/about.css', 'src/visualizer/visualizer.css',
   ].map(read));
 
@@ -94,7 +94,7 @@ test('a visible video leaves room in the other tabs even in fullscreen', async (
   assert.doesNotMatch(base, /:fullscreen[^{]*\{[^}]*--video-clearance:/);
   for (const [css, selector, inset] of [
     [library, 'results', 18], [library, 'results', 12],
-    [grid, 'grid-tiles', 18], [grid, 'grid-tiles', 12],
+    [computer, 'computer-root', '[0-9]+'],
     [visualizer, 'viz-panel', 16],
   ]) {
     assert.match(css, new RegExp('\\.' + selector + ' \\{[^}]*padding: [^;]+calc\\(' + inset + 'px \\+ var\\(--video-clearance\\)\\);'));

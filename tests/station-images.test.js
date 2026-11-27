@@ -293,8 +293,7 @@ test('Settings has a Station images block in Storage built from fixed text only'
 });
 
 test('every view takes its picture from artworkSourceFor and follows a change of the list', async () => {
-  for (const path of ['src/modes/library/thumbnails.js', 'src/modes/library/detail.js', 'src/modes/grid.js',
-    'src/modes/discovery.js']) {
+  for (const path of ['src/modes/library/thumbnails.js', 'src/modes/library/detail.js']) {
     assert.match(await read(path), /artworkSourceFor\(/, path);
   }
   const player = await read('src/lib/player.js');
@@ -302,17 +301,6 @@ test('every view takes its picture from artworkSourceFor and follows a change of
   assert.match(player, /onStationImagesChange\(syncPlayerStationImage\);/);
   assert.match(await read('src/modes/library/index.js'),
     /subs\.push\(onStationImagesChange\(\(\) => \{ renderResults\(\); refreshDetailArtwork\(\); refreshDetailPictureControls\(\); \}\)\);/);
-  // Subscribed while the view is mounted; tearDown() unsubscribes with the rest.
-  assert.match(await read('src/modes/grid.js'), /subs\.push\(onStationImagesChange\(\(\) => \{ syncTileStationImages\(\); \}\)\);/);
-  const discovery = await read('src/modes/discovery.js');
-  assert.match(discovery, /subs\.push\(onStationImagesChange\(\(\) => \{ syncDiscoveryStationImage\(\); \}\)\);/);
-  // Discovery redraws the item on show only when its picture changed, and never replays it.
-  const sync = discovery.slice(discovery.indexOf('export function syncDiscoveryStationImage'));
-  const body = sync.slice(0, sync.indexOf('\n}'));
-  assert.match(body, /if \(stationImageSourceFor\(item\) === \(ui\.now\.__stationImage \|\| ''\)\) return false;/);
-  assert.match(body, /renderNow\(item\);/);
-  assert.doesNotMatch(body, /playItem|focus/);
-  assert.match(discovery, /ui\.now\.__stationImage = stationImageSourceFor\(item\);/);
   assert.match(await read('src/main.js'), /loadStationImages\(\)\.catch\(\(\) => \{\}\);/);
 });
 

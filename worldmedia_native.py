@@ -48,6 +48,36 @@ MAX_NATIVE_LOG_BYTES = 8 * 1024 * 1024
 _LOG_HANDLE = None
 
 
+class NativeWindowBridge(NativeThemeBridge):
+    """WebView API for the caption theme and the app-owned folder picker."""
+
+    def pick_media_folder(self) -> dict[str, str]:
+        try:
+            form = getattr(self._window, "native", None)
+            if form is None or form.IsDisposed or form.Disposing or not form.IsHandleCreated:
+                raise RuntimeError("The native window is unavailable.")
+
+            chosen = None
+
+            def show() -> None:
+                nonlocal chosen
+                # The public pywebview wrapper logs dialog exceptions and returns None.
+                from webview.platforms.winforms import OpenFolderDialog
+
+                profile = os.environ.get("USERPROFILE", "")
+                chosen = OpenFolderDialog.show(form, profile if os.path.isdir(profile) else "", False)
+
+            if form.InvokeRequired:
+                from System import Action
+
+                form.Invoke(Action(show))
+            else:
+                show()
+            return {"path": str(chosen[0]) if chosen else ""}
+        except Exception:
+            return {"path": "", "error": "The folder picker could not be opened."}
+
+
 def bundled_root() -> Path:
     if getattr(sys, "frozen", False):
         return Path(getattr(sys, "_MEIPASS"))
@@ -310,11 +340,11 @@ def _run(paths, instance, *, headless: bool) -> int:
             unblock_bundled_assemblies()
             import webview
 
-            theme_bridge = NativeThemeBridge(saved_theme(os.environ.get("WORLDMEDIA_STATE_DIR")))
+            bridge = NativeWindowBridge(saved_theme(os.environ.get("WORLDMEDIA_STATE_DIR")))
             window = webview.create_window(
                 APP_TITLE,
                 url,
-                js_api=theme_bridge,
+                js_api=bridge,
                 width=1280,
                 height=860,
                 min_size=(980, 660),
@@ -323,7 +353,7 @@ def _run(paths, instance, *, headless: bool) -> int:
             )
             if window is None:
                 raise RuntimeError("pywebview did not create the native window")
-            theme_bridge._bind_window(window)
+            bridge._bind_window(window)
             # Another start with this data folder asks this window to come
             # forward; the wait begins once the window exists (a request made
             # earlier is kept until then).

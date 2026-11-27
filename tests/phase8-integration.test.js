@@ -77,14 +77,13 @@ test('the source registry is one immutable ten-entry authority with one lazy ada
   }
 });
 
-test('Settings, About, Library, live modes, Discovery, and the production harness consume the registry', async () => {
+test('Settings, About, Library, Tuner, Surprise me, and the production harness consume the registry', async () => {
   const files = Object.fromEntries(await Promise.all([
     'src/lib/settings.js',
     'src/modes/about.js',
     'src/modes/library/sidebar.js',
     'src/modes/tuner.js',
-    'src/modes/grid.js',
-    'src/modes/discovery.js',
+    'src/modes/now-playing-surprise.js',
     'src/test-adapter.html',
   ].map(async (name) => [name, await read(name)])));
 
@@ -93,13 +92,12 @@ test('Settings, About, Library, live modes, Discovery, and the production harnes
   assert.match(files['src/modes/about.js'], /SOURCES\.map/);
   assert.match(files['src/modes/about.js'], /s\.rightsNote/);
   assert.match(files['src/modes/library/sidebar.js'], /items:\s*SOURCES\.map/);
-  for (const name of ['src/modes/tuner.js', 'src/modes/grid.js']) {
-    assert.match(files[name], /function liveSources\(\)/);
-    assert.match(files[name], /source\.capabilities\.some/);
-    assert.match(files[name], /contentAwareLiveSourceIds/);
-    assert.match(files[name], /enabledSignature/);
-  }
-  assert.match(files['src/modes/discovery.js'], /SOURCES\.filter/);
+  const name = 'src/modes/tuner.js';
+  assert.match(files[name], /function liveSources\(\)/);
+  assert.match(files[name], /source\.capabilities\.some/);
+  assert.match(files[name], /contentAwareLiveSourceIds/);
+  assert.match(files[name], /enabledSignature/);
+  assert.match(files['src/modes/now-playing-surprise.js'], /SOURCES\.filter/);
   assert.match(files['src/test-adapter.html'], /SOURCES/);
   assert.match(files['src/test-adapter.html'], /loadAdapter/);
 

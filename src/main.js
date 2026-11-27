@@ -22,8 +22,7 @@ import {
   renderLibrary, showMyPlaylists, importLocalPlaylist, dropStationPicture, pictureDropTarget,
 } from './modes/library.js';
 import { renderTuner, tunerBand } from './modes/tuner.js';
-import { renderGrid } from './modes/grid.js';
-import { renderDiscovery } from './modes/discovery.js';
+import { renderComputer } from './modes/computer.js';
 import { renderAbout } from './modes/about.js';
 import { renderNowPlaying } from './modes/now-playing.js';
 import { renderVisualizer } from './modes/visualizer.js';
@@ -36,8 +35,7 @@ import { selectTopTab, syncTopTabs } from './lib/top-tabs.js';
 const MODES = {
   library: renderLibrary,
   tuner: renderTuner,
-  grid: renderGrid,
-  discovery: renderDiscovery,
+  computer: renderComputer,
   'now-playing': renderNowPlaying,
   // A thin shell; the visualizer itself is a separate chunk loaded on first open.
   visualizer: renderVisualizer,
@@ -67,6 +65,7 @@ function syncMediaPriority(active) {
 }
 
 function setMode(mode) {
+  if (!Object.hasOwn(MODES, mode)) mode = 'library';
   if (!selectTopTab(mode, getState().settings, document.querySelectorAll('.mode-btn'))) return;
   setStateMode(mode);
   const host = document.getElementById('view-host');

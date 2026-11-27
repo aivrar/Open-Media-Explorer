@@ -5,6 +5,9 @@ import { loadAdapter } from '../src/lib/sources.js';
 import { catalogScheduler } from '../src/lib/catalog-scheduler.js';
 import { EQ_GAIN_STEP_DB } from '../src/lib/eq-curve.js';
 import { makeItem, validateItem } from '../src/lib/item-model.js';
+import { getState, setMode } from '../src/lib/state.js';
+import { renderComputer } from '../src/modes/computer.js';
+import { FakeNodeEl } from './helpers/visualizer-fakes.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 const contract = JSON.parse(await read('tests/fixtures/baseline-ui-contract.json'));
@@ -43,6 +46,50 @@ test('frozen player and settings DOM contract matches source markup', async () =
   assert.match(settings, /data-runtime-downloads/);
   assert.match(settings, /data-runtime-tools/);
   assert.match(settings, /data-runtime-writable/);
+});
+
+test('Computer is wired as a tab and removes its view when leaving', async (t) => {
+  const [html, main] = await Promise.all([read('src/index.html'), read('src/main.js')]);
+  assert.match(html, /href="\.\/styles\/computer\.css"/);
+  assert.match(html, /data-mode="computer">Computer<\/button>/);
+  assert.match(main, /computer: renderComputer,/);
+
+  const previous = getState().mode;
+  t.after(() => setMode(previous));
+  let root;
+  const removed = [];
+  const doc = { createElement: (tag) => new FakeNodeEl(tag) };
+  const host = {
+    ownerDocument: doc,
+    append(node) {
+      root = node;
+      node.remove = () => {
+        removed.push(node);
+        if (root === node) root = null;
+      };
+    },
+  };
+  const library = {
+    getComputerLibrary: () => ({ loaded: true, items: [], folders: [] }),
+    subscribeComputerLibrary: () => () => {},
+    openComputerLibrary() {},
+    closeComputerLibrary() {},
+  };
+  setMode('computer');
+  renderComputer(host, { library });
+  assert.equal(root.className, 'computer-root');
+  const folders = root.descendants().find((node) => node.className === 'computer-folders');
+  assert.ok(folders.descendants().some((node) => node.textContent === 'No folders added yet.'));
+  assert.ok(root.descendants().some((node) => node.className === 'computer-content'));
+  const first = root;
+  setMode('computer');
+  assert.equal(root, first);
+  renderComputer(host, { library });
+  assert.deepEqual(removed, [first]);
+  const second = root;
+  setMode('now-playing');
+  assert.equal(root, null);
+  assert.deepEqual(removed, [first, second]);
 });
 
 test('capture status is isolated from player title and source metadata', async () => {

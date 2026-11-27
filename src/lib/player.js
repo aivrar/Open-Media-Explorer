@@ -8,7 +8,16 @@ import { getState, setCurrentItem, setPlaying, emit, subscribe, loadVolume, save
          saveSettings } from './state.js';
 import { getSourceLabel, loadAdapter } from './sources.js';
 import { postSilent } from './http.js';
-import { STATION_IMAGE_CLASS, isArtworkRelayUrl, resolveArtworkRelay } from './artwork.js';
+import {
+  artworkSourceFor, STATION_IMAGE_CLASS, isArtworkRelayUrl, loadArtworkImage, resolveArtworkRelay,
+} from './artwork.js';
+import { isComputerItem } from './item-model.js';
+import { openComputerMedia } from './computer-client.js';
+import { chapterSteps } from '../modes/computer-chapters.js';
+import {
+  cancelComputerAdvance, clearComputerQueue, computerOpenMessage, computerQueueState, computerSubtitle,
+  computerTrackFailed, resetComputerTrackFailures, createComputerResume, isComputerFormatError, moveComputerQueue,
+} from './computer-play.js';
 import {
   markStationImageFailed, onStationImagesChange, peekStationImageUrl, stationImageSourceFor, stationImageUrl,
 } from './station-images.js';
@@ -66,6 +75,7 @@ let stopObservingPictureSize = null;
 let dashSession = null;
 let currentItem = null;
 let partPlayback = null;
+let computerPlayback = null;
 let pendingPartResume = null;
 let bar = null;
 let elements = null;
@@ -194,11 +204,12 @@ function newPlaySession(token) {
 let playSession = newPlaySession(0);
 
 function streamAddressesCurrent() {
-  return JSON.stringify(stationStreamAddresses(currentItem)) === playSession.addressSignature;
+  return !isComputerItem(currentItem)
+    && JSON.stringify(stationStreamAddresses(currentItem)) === playSession.addressSignature;
 }
 
 function activeStreamKind() {
-  return playSession.candidate?.kind || currentItem?.stream_kind;
+  return computerPlayback?.kind || playSession.candidate?.kind || currentItem?.stream_kind;
 }
 
 // Auto-reconnect for live streams that drop after playing (see live-resume.js).
@@ -270,10 +281,29 @@ const nowPlaying = createNowPlayingPoller({
 let metaLineShowsItem = false; // the meta line shows the item's own line, not a status
 let songMetadataSaved = false; // Media Session metadata was replaced by a song
 let metadataBeforeSong = null;
+let computerMediaMetadata = null;
+
+function syncComputerMediaSession(item, artwork = elements?.art.getAttribute('src') || '') {
+  const mediaSession = globalThis.navigator?.mediaSession;
+  if (!mediaSession || typeof globalThis.MediaMetadata !== 'function') return;
+  try {
+    if (isComputerItem(item)) {
+      const { artist, album } = item._extra?.computer || {};
+      computerMediaMetadata ??= { previous: mediaSession.metadata ?? null };
+      mediaSession.metadata = new globalThis.MediaMetadata({
+        title: shownTitle(item), artist: artist || '', album: album || '',
+        artwork: artwork ? [{ src: artwork }] : [],
+      });
+    } else if (computerMediaMetadata) {
+      mediaSession.metadata = computerMediaMetadata.previous;
+      computerMediaMetadata = null;
+    }
+  } catch (_) {}
+}
 
 function songTitleEligible() {
   const el = playback.activeElement;
-  return Boolean(elements && currentItem && activeRelayId && activePlaybackRelayed
+  return Boolean(elements && currentItem && !isComputerItem(currentItem) && activeRelayId && activePlaybackRelayed
     && el === elements.audio && activeStreamKind() === 'audio'
     && !hlsInstance && !dashSession && !el.paused && !el.ended && !playbackProblem
     && playSession.token === playToken && !reconnectPending()
@@ -341,7 +371,7 @@ function onSongChange(state) {
 
 function stallWatchState() {
   const el = getActiveEl();
-  const eligible = Boolean(el && currentItem && stallWatchToken === playToken
+  const eligible = Boolean(el && currentItem && !isComputerItem(currentItem) && stallWatchToken === playToken
     && playSession.token === playToken && !el.paused && !el.ended
     && !playSession.seeking && !playbackProblem && !liveResume.active
     && (partPlayback ? partPlayback.started : plainLiveStream()));
@@ -405,6 +435,7 @@ function bindElements() {
     volReadout: $('player-volume-readout'),
     mute:     $('player-mute'),
     nextBroken: $('player-next-broken'),
+    capture: $('player-capture'),
     fav:      $('player-fav'),
   };
 }
@@ -550,6 +581,7 @@ function noteHlsAudio() {
 }
 
 function syncVideoTrack(video) {
+  if (isComputerItem(currentItem)) return;
   const hasVideoTrack = hasPicture(video);
   if (hasVideoTrack || hasVideoTrack !== playSession.hasVideoTrack) {
     playedStreamNote.renditionChanged();
@@ -714,6 +746,7 @@ export function isMediaAdvancing() { return mediaAdvancing; }
 let timelineNote = null;
 
 function noteTimeline(delivery = 'unknown') {
+  if (isComputerItem(currentItem)) return;
   const itemId = currentItem?.id || '';
   const session = playToken;
   const stream = playSession.candidate;
@@ -861,7 +894,7 @@ function showBrokenState(msg, { showNext = true, retry = false } = {}) {
   setSourceLine(reconnectStatus || msg || 'This stream could not be played', { status: true });
   playbackProblem = { message: msg, showNext, retry: retry === true };
   setMediaPriority(false);
-  elements.nextBroken.hidden = !showNext;
+  elements.nextBroken.hidden = isComputerItem(currentItem) || !showNext;
   const active = getActiveEl();
   if (active && !active.paused) {
     try { active.pause(); } catch (_) {}
@@ -890,7 +923,7 @@ function reconnectPending(item = currentItem) {
  *  one that is already inside an episode. A station that never started keeps
  *  today's immediate broken state. */
 function shouldReconnect() {
-  if (!currentItem || partPlayback) return false;
+  if (!currentItem || partPlayback || isComputerItem(currentItem)) return false;
   if (reconnectingCurrentItem()) return true;
   return playSession.token === playToken && playSession.played && isLiveMedia({
     delivery: currentItem.delivery,
@@ -904,7 +937,7 @@ function failPlayback(msg, options = {}) {
   if (!shouldReconnect()) {
     // Listed and Auto: a stream that never played; the next streams get a turn.
     if (startWatch.failed(playToken)) return;
-    rememberCurrentPart();
+    rememberCurrentPosition();
     showBrokenState(msg, options);
     // A start that never played (a stream that played already ended its
     // start's watch, so this changes nothing for it). Unreachable unless its
@@ -965,6 +998,7 @@ function pauseFromUser() {
   // A pause during a start is no result for "Did not play last time".
   startOutcome.cancel();
   const el = getActiveEl();
+  if (isComputerItem(currentItem)) playSession.userPaused = true;
   if (el && !playbackProblem && !el.paused && !el.ended) {
     // Already sounding, even while a reconnect attempt is still settling its
     // play(): end the episode but keep that stream, just paused, so Play
@@ -1098,7 +1132,7 @@ function noteSeeking(el, seeking) {
   if (!seeking && playSession.lastTime != null) startProgressSample(el);
   // Watch again from where it landed: a stream frozen there sends no further
   // timeupdate or playing. A no-op unless the usual conditions hold.
-  if (!seeking) watchForStall();
+  if (!seeking && !computerPlayback) watchForStall();
 }
 
 function noteDuration(el) {
@@ -1147,7 +1181,13 @@ function remembersPart(item, parts) {
   return parts.length > 1 || item.source === 'librivox';
 }
 
-function rememberCurrentPart(el = getActiveEl(), { force = true } = {}) {
+function rememberCurrentPosition(el = getActiveEl(), { force = true } = {}) {
+  const local = computerPlayback;
+  if (local) {
+    if (local.started && !local.seekPending && !local.finished && !playbackProblem && el && !el.ended
+        && (force || !el.paused)) local.resume.save(el, force);
+    return;
+  }
   const part = partPlayback;
   if (!part?.started || part.seekPending || part.finished || playbackProblem || !el
       || !remembersPart(currentItem, part.parts)) return;
@@ -1160,6 +1200,20 @@ function rememberCurrentPart(el = getActiveEl(), { force = true } = {}) {
   rememberPartResume(currentItem.id, part.parts[part.index].key, seconds, part.epoch);
 }
 
+function canAdvanceAfterTrack() {
+  const deadline = getState().sleepTimer.until;
+  return !playSession.sleepExpired && (deadline == null || Date.now() < deadline);
+}
+
+function finishComputerTrack(el) {
+  const local = computerPlayback;
+  if (!el.ended || local.finished) return;
+  local.finished = true;
+  local.resume.clear();
+  resetComputerTrackFailures();
+  if (canAdvanceAfterTrack()) moveComputerQueue(1, { automatic: true })?.catch(() => {});
+}
+
 function finishPart(el) {
   const part = partPlayback;
   if (!part || part.finished || !el.ended || !part.started) return;
@@ -1169,22 +1223,42 @@ function finishPart(el) {
   if (remembersPart(currentItem, part.parts)) {
     rememberPartResume(currentItem.id, next?.key, 0, part.epoch);
   }
-  const sleepDeadline = getState().sleepTimer.until;
-  if (next && !playSession.sleepExpired && (sleepDeadline == null || Date.now() < sleepDeadline)) {
+  if (next && canAdvanceAfterTrack()) {
     playItem(currentItem, { parts: part.parts, index, epoch: part.epoch }).catch(() => {});
   }
 }
 
 function syncPartControls() {
-  const selection = partPlayback;
-  const multi = Boolean(selection && selection.parts.length > 1);
-  if (elements.previousPartSlot) elements.previousPartSlot.hidden = !multi;
-  if (elements.nextPartSlot) elements.nextPartSlot.hidden = !multi;
+  const local = isComputerItem(currentItem);
+  const selection = local ? computerQueueState() : partPlayback;
+  const count = selection?.parts?.length ?? selection?.entries?.length ?? 0;
+  const multi = count > 1;
+  const localQueue = local && multi;
+  const chapters = local && currentItem._extra?.computer?.chapters;
+  const active = local ? getActiveEl() : null;
+  const steps = chapters?.length && chapterSteps(chapters, active?.currentTime);
+  const chapterControls = Boolean(steps && !multi);
+  const show = multi || chapterControls;
+  if (steps && computerPlayback && computerPlayback.chapterIndex !== steps.index) {
+    computerPlayback.chapterIndex = steps.index;
+    if (metaLineShowsItem) setMetaText(currentItem);
+  }
+  if (elements.previousPartSlot) elements.previousPartSlot.hidden = !show;
+  if (elements.nextPartSlot) elements.nextPartSlot.hidden = !show;
   if (elements.previousPart) {
-    elements.previousPart.hidden = !multi;
-    elements.previousPart.disabled = !multi || selection.index === 0;
-    elements.nextPart.hidden = !multi;
-    elements.nextPart.disabled = !multi || selection.index === selection.parts.length - 1;
+    elements.previousPart.hidden = !show;
+    const previousDisabled = chapterControls ? active?.error || steps.previous == null
+      : !multi || (selection.index === 0 && !(active?.currentTime > 3 && !active.error));
+    if (elements.previousPart.disabled !== Boolean(previousDisabled)) elements.previousPart.disabled = Boolean(previousDisabled);
+    elements.nextPart.hidden = !show;
+    elements.nextPart.disabled = chapterControls ? Boolean(active?.error || steps.next == null) : !multi || selection.index === count - 1;
+    const suffix = chapterControls ? ' chapter' : localQueue ? '' : ' part';
+    if (elements.previousPart.title !== `Previous${suffix}`) {
+      for (const [button, label] of [[elements.previousPart, 'Previous'], [elements.nextPart, 'Next']]) {
+        button.title = label + suffix;
+        button.setAttribute('aria-label', button.title);
+      }
+    }
   }
   if (elements.resumeActions) {
     const wasHidden = elements.resumeActions.hidden;
@@ -1196,6 +1270,33 @@ function syncPartControls() {
   }
 }
 
+function seekComputerPosition(el, canPlay = false) {
+  const local = computerPlayback;
+  if (!local?.seekPending) return;
+  const finite = hasSeekableLength(el.duration);
+  const position = local.refreshPosition ?? local.resume.startPosition(el.duration);
+  if (position == null) return;
+  if (position > 0) {
+    if (!finite) {
+      const ranges = el.seekable;
+      let seekable = false;
+      for (let i = 0; i < (ranges?.length ?? 0); i++) {
+        if (position >= ranges.start(i) && position <= ranges.end(i)) {
+          seekable = true;
+          break;
+        }
+      }
+      if (!seekable && (!canPlay || ranges?.length)) return;
+    }
+    if (!finite || position < el.duration) {
+      try { el.currentTime = position; }
+      catch (_) { return; }
+    }
+  }
+  local.seekPending = false;
+  local.refreshPosition = null;
+}
+
 function bindMediaEvents(el, generation) {
   unbindMediaEvents(el);
   const owned = (handler) => (event) => {
@@ -1203,13 +1304,19 @@ function bindMediaEvents(el, generation) {
   };
   const onTimeUpdate = owned(() => {
     hlsRecoverySession?.noteProgress(el.currentTime);
-    notePlaybackProgress(el);
-    rememberCurrentPart(el, { force: false });
-    watchForStall();
+    if (!computerPlayback) {
+      notePlaybackProgress(el);
+      watchForStall();
+    } else if (computerPlayback.started && el.currentTime > 0) {
+      // Once sound has moved on, keep saving progress even if no seek was possible.
+      computerPlayback.seekPending = false;
+    }
+    rememberCurrentPosition(el, { force: false });
     syncPlaybackUi('timeupdate');
   });
   const onDurationChange = owned(() => {
     noteDuration(el);
+    seekComputerPosition(el);
     const part = partPlayback;
     if (part?.seekPending && hasSeekableLength(el.duration)) {
       part.seekPending = false;
@@ -1218,7 +1325,9 @@ function bindMediaEvents(el, generation) {
     syncPlaybackUi('durationchange');
   });
   // The stream delivered data: it answered ("Did not play last time").
-  const onData = owned(() => { startOutcome.answered(currentItem?.id); });
+  const onData = owned(() => {
+    if (!computerPlayback) startOutcome.answered(currentItem?.id);
+  });
   const onStalled = owned(() => {
     if (!el.paused && !el.ended) hlsRecoverySession?.noteStalled();
     syncPlaybackUi('stalled');
@@ -1238,13 +1347,23 @@ function bindMediaEvents(el, generation) {
     if (currentItem) setMetaText(currentItem);
     syncPlaybackUi('play');
   });
+  const onComputerPlaying = () => {
+    setMediaPriority(true);
+    computerPlayback.started = true;
+    playSession.userPaused = false;
+    noteDuration(el);
+    hideBrokenState();
+    if (currentItem) setMetaText(currentItem);
+    syncPlaybackUi('playing');
+    setMediaAdvancing(getState().isPlaying === true);
+  };
   const onPlaying = owned(() => {
     if (el === elements.video) syncVideoClearance();
+    if (computerPlayback) return onComputerPlaying();
     if (partPlayback) partPlayback.started = true;
     setMediaPriority(true);
     // Listed and Auto: the first `playing` of this start (start-failover.js).
     startWatch.playing(playToken);
-    // Its stream answered ("Did not play last time").
     startOutcome.answered(currentItem?.id);
     hlsRecoverySession?.notePlaying();
     if (playSession.lastTime == null) startProgressSample(el);
@@ -1271,11 +1390,16 @@ function bindMediaEvents(el, generation) {
     syncPlaybackUi('pause');
   };
   const onPaused = owned(() => {
-    rememberCurrentPart(el);
+    if (computerPlayback && !el.error && !el.ended) playSession.userPaused = true;
+    rememberCurrentPosition(el);
     pausedNow();
   });
   const onEnded = owned(() => {
     pausedNow();
+    if (computerPlayback) {
+      finishComputerTrack(el);
+      return;
+    }
     if (partPlayback) {
       finishPart(el);
       return;
@@ -1288,6 +1412,10 @@ function bindMediaEvents(el, generation) {
     }
   });
   const onError = owned(() => {
+    if (computerPlayback) {
+      if (pendingPlay?.element !== el) handleComputerMediaError(el);
+      return;
+    }
     // The play() promise is the authoritative result while an attempt is
     // pending. Some streams emit an interim error while negotiating a redirect
     // or codec; pausing here aborts an attempt that may otherwise succeed.
@@ -1315,6 +1443,7 @@ function bindMediaEvents(el, generation) {
       onDurationChange();
     })],
     ['durationchange', onDurationChange],
+    ...(computerPlayback ? [['canplay', owned(() => seekComputerPosition(el, true))]] : []),
     ['loadedmetadata', onData],
     ['loadeddata', onData],
     ['progress', onData],
@@ -1325,7 +1454,8 @@ function bindMediaEvents(el, generation) {
     ['seeking', owned(() => noteSeeking(el, true))],
     ['seeked', owned(() => {
       noteSeeking(el, false);
-      rememberCurrentPart(el);
+      rememberCurrentPosition(el);
+      if (computerPlayback) syncPartControls();
     })],
     ['emptied', owned(pausedNow)],
     ['waiting', onWaiting],
@@ -1375,6 +1505,17 @@ function setMetaText(item) {
     setSourceLine(reconnectStatus, { status: true });
     return;
   }
+  if (isComputerItem(item)) {
+    const { chapters, format } = item._extra?.computer || {};
+    const index = computerPlayback?.chapterIndex;
+    const chapter = chapters?.[index];
+    const line = [computerSubtitle(item), chapter && `Chapter ${index + 1} of ${chapters.length}`, chapter?.title]
+      .filter(Boolean).join(' · ');
+    const hover = [chapter && line, getState().settings.showTechnicalDetails && format].filter(Boolean);
+    if (!chapter && hover.length && line) hover.unshift(line);
+    setSourceLine(line, { itemLine: true, hover: hover.join('\n') });
+    return;
+  }
   const line = [getSourceLabel(item.source), item.country, item.language].filter(Boolean).join(' \u00B7 ');
   const song = currentSongTitle(item);
   // Stream format and bitrate go on hover only, after the normal line: the
@@ -1417,11 +1558,25 @@ function setMeta(item) {
   setMetaText(item);
   setArtInitials(item);
   setPlayerArtwork(item);
+  syncComputerMediaSession(item);
   syncFavButton();
 }
 
 // The station picture the player bar was last drawn with ('' for none).
 let playerStationImage = '';
+let computerArtworkLoad = null;
+let computerArtworkUrl = '';
+
+function clearComputerArtwork() {
+  computerArtworkLoad?.abort();
+  computerArtworkLoad = null;
+  if (computerArtworkUrl) {
+    syncComputerMediaSession(currentItem, '');
+    URL.revokeObjectURL(computerArtworkUrl);
+    if (elements.art.getAttribute('src') === computerArtworkUrl) elements.art.removeAttribute('src');
+    computerArtworkUrl = '';
+  }
+}
 
 /** The station pictures changed (startup list, Refresh, or one would not
  *  load): redraw the player bar's picture, which the Tuner shows too, only
@@ -1438,6 +1593,7 @@ export function syncPlayerStationImage() {
  *  station picture first, then the item's relay artwork. A station picture
  *  that will not load falls back to the item's own artwork. */
 function setPlayerArtwork(item) {
+  clearComputerArtwork();
   elements.art.dataset.stationId = item.id;
   const artworkToken = ++metadataArtworkToken;
   playerStationImage = stationImageSourceFor(item);
@@ -1462,6 +1618,7 @@ function setPlayerArtwork(item) {
       if (!latest()) return;
       setFit(custom);
       elements.art.style.opacity = '1';
+      if (isComputerItem(item)) syncComputerMediaSession(item, src);
     };
     elements.art.onerror = () => {
       if (!latest()) return;
@@ -1473,8 +1630,7 @@ function setPlayerArtwork(item) {
       elements.art.style.opacity = '0';
       elements.art.src = src;
     } else if (elements.art.complete && elements.art.naturalWidth > 0) {
-      setFit(custom);
-      elements.art.style.opacity = '1';
+      elements.art.onload();
     }
   };
   const attachArtwork = () => {
@@ -1482,7 +1638,25 @@ function setPlayerArtwork(item) {
     showSource(item.thumbnail.trim());
   };
   const showOwnArtwork = () => {
-    if (isArtworkRelayUrl(item.thumbnail)) {
+    if (isComputerItem(item)) {
+      clearArt();
+      elements.art.onload = elements.art.onerror = null;
+      const source = artworkSourceFor(item);
+      if (!source) return;
+      const controller = new AbortController();
+      computerArtworkLoad = controller;
+      loadArtworkImage(elements.art, source, {
+        priority: 20, signal: controller.signal,
+        keepObjectUrl: (url) => {
+          if (!current() || !globalThis.navigator?.mediaSession) return false;
+          computerArtworkUrl = url;
+          syncComputerMediaSession(item, url);
+          return true;
+        },
+      }).then(() => {
+        if (current()) elements.art.style.opacity = '1';
+      }, () => { if (current()) clearArt(); });
+    } else if (isArtworkRelayUrl(item.thumbnail)) {
       attachArtwork();
     } else {
       clearArt();
@@ -1547,7 +1721,7 @@ async function prepareEqualizer(target, item, relayAvailable) {
 }
 
 function verifyEqualizerSignal(target, token, generation) {
-  if (!audioEngine.isAttached(target)) return;
+  if (isComputerItem(currentItem) || !audioEngine.isAttached(target)) return;
   const monitorToken = ++eqSignalMonitorToken;
   const isCurrent = () => monitorToken === eqSignalMonitorToken
     && token === playToken && playback.owns(target, generation);
@@ -1578,6 +1752,66 @@ async function resumeEqualizerFromGesture() {
     verifyEqualizerSignal(target, playToken, generation);
   }
   return result.processed;
+}
+
+function failComputerPlayback(message) {
+  rememberCurrentPosition();
+  invalidatePlaybackOwnership();
+  clearMedia(elements.audio);
+  clearMedia(elements.video);
+  showVideo(false);
+  showBrokenState(message, { showNext: false, retry: true });
+  computerTrackFailed(() => !playSession.userPaused && canAdvanceAfterTrack());
+}
+
+async function attachComputerFile(item, token, recovery = null, startAt) {
+  const controller = new AbortController();
+  resolutionController = controller;
+  const stale = () => token !== playToken || controller.signal.aborted;
+  let media;
+  try {
+    media = await openComputerMedia(item._extra?.computer?.id, { signal: controller.signal });
+    if (stale()) return;
+    if (!media?.url || !['audio', 'video'].includes(media.kind)) throw new Error('Invalid Computer media');
+  } catch (error) {
+    if (!stale()) failComputerPlayback(computerOpenMessage(error));
+    return;
+  } finally {
+    if (resolutionController === controller) resolutionController = null;
+  }
+  computerPlayback = recovery?.session ?? {
+    started: false, finished: false, refreshed: false,
+    resume: createComputerResume(item, media.kind, media.duration),
+  };
+  Object.assign(computerPlayback, { kind: media.kind, seekPending: true, refreshPosition: recovery?.position ?? startAt });
+  await attachStream({ ...item, stream_url: media.url, stream_kind: media.kind }, token, {
+    relayAvailable: true,
+  });
+}
+
+function handleComputerMediaError(el, error) {
+  const session = computerPlayback;
+  if (error?.name === 'NotAllowedError') {
+    setMediaPriority(false);
+    setSourceLine('Press Play to start.', { status: true });
+    syncPlaybackUi('computer-autoplay-refused');
+    return;
+  }
+  if (!session.started && isComputerFormatError(el.error, error)) {
+    failComputerPlayback('This format cannot be played yet.');
+    return;
+  }
+  if (!session.started || session.refreshed || session.finished || playSession.sleepExpired) {
+    failComputerPlayback('This file could not be opened.');
+    return;
+  }
+  const position = session.seekPending ? session.refreshPosition : el.currentTime;
+  rememberCurrentPosition(el);
+  session.refreshed = true;
+  invalidatePlaybackOwnership();
+  clearMedia(el);
+  syncPlaybackUi('computer-refresh');
+  attachComputerFile(currentItem, playToken, { session, position }).catch(() => {});
 }
 
 async function attachStream(item, token, { relayAvailable = false, dashStart } = {}) {
@@ -1751,6 +1985,11 @@ async function attachStream(item, token, { relayAvailable = false, dashStart } =
       });
       if (stale() || !playback.owns(target, generation)) return;
     }
+    if (computerPlayback && playSession.userPaused) {
+      setMediaPriority(false);
+      syncPlaybackUi('computer-paused');
+      return;
+    }
     try {
       await attemptMediaPlay(elements.video);
       playbackStarted = playback.owns(target, generation) && !stale();
@@ -1758,6 +1997,10 @@ async function attachStream(item, token, { relayAvailable = false, dashStart } =
       if (pausedDuringStart(e, token)) {
         syncPlaybackUi('paused-during-start');
       } else if (playback.owns(target, generation) && !hlsRecoverySession?.isRecovering) {
+        if (computerPlayback) {
+          handleComputerMediaError(target, e);
+          return;
+        }
         console.warn('video play() rejected:', e);
         noteStartFailure(e, token);
         if (e?.name === 'NotAllowedError' || !startWatch.failed(token)) {
@@ -1774,7 +2017,7 @@ async function attachStream(item, token, { relayAvailable = false, dashStart } =
     elements.audio.src = item.stream_url;
     elements.video.hidden = true;
     if (stale() || !playback.owns(target, generation)) return;
-    if (partPlayback && playSession.userPaused) {
+    if ((partPlayback || computerPlayback) && playSession.userPaused) {
       setMediaPriority(false);
       syncPlaybackUi('sleep');
       return;
@@ -1786,6 +2029,10 @@ async function attachStream(item, token, { relayAvailable = false, dashStart } =
       if (pausedDuringStart(e, token)) {
         syncPlaybackUi('paused-during-start');
       } else if (playback.owns(target, generation)) {
+        if (computerPlayback) {
+          handleComputerMediaError(target, e);
+          return;
+        }
         console.warn('audio play() rejected:', e);
         noteStartFailure(e, token);
         if (e?.name === 'NotAllowedError' || !startWatch.failed(token)) {
@@ -1831,7 +2078,8 @@ export async function playItem(item, options = {}) {
   videoQuality?.resetSession();
   cancelReconnect();
   // A start the user asked for: its result is remembered (did-not-play.js).
-  startOutcome.begin(item?.id);
+  if (isComputerItem(item)) startOutcome.cancel();
+  else startOutcome.begin(item?.id);
   startsInFlight += 1;
   try {
     await startPlayback(item, options);
@@ -1868,6 +2116,7 @@ let startsInFlight = 0;
 
 async function startPlayback(item, {
   skipStreams = [], parts = null, index = 0, position = 0, epoch = partResumeGeneration(),
+  computerQueue = null, startAt,
 } = {}) {
   if (!item) {
     showBrokenState('No item');
@@ -1879,7 +2128,10 @@ async function startPlayback(item, {
     emit('content-blocked', { itemId: item.id, source: item.source });
     throw error;
   }
-  rememberCurrentPart();
+  rememberCurrentPosition();
+  const local = isComputerItem(item);
+  if (!local || computerQueue !== computerQueueState()) clearComputerQueue();
+  else cancelComputerAdvance();
   const myToken = ++playToken;
   startWatch.end();
   reserveVideoClearance(item);
@@ -1889,10 +2141,12 @@ async function startPlayback(item, {
   // not show its song (or put it in Media Session) under the new station.
   nowPlaying.stop();
   playSession = newPlaySession(myToken);
-  playedStreamNote.begin();
-  const addresses = stationStreamAddresses(item);
-  playSession.addressSignature = JSON.stringify(addresses);
-  playSession.orderedAddresses = addresses.ordered;
+  const addresses = local ? null : stationStreamAddresses(item);
+  if (addresses) {
+    playedStreamNote.begin();
+    playSession.addressSignature = JSON.stringify(addresses);
+    playSession.orderedAddresses = addresses.ordered;
+  }
   stallWatchdog.stop();
   setMediaPriority(true);
   cancelPendingResolution();
@@ -1907,10 +2161,12 @@ async function startPlayback(item, {
   clearMedia(elements.video);
   showVideo(false);
   currentItem = item;
+  computerPlayback = null;
   partPlayback = null;
   pendingPartResume = null;
-  if (parts?.length) selectPart(parts, index, position, epoch);
+  if (!local && parts?.length) selectPart(parts, index, position, epoch);
   syncPartControls();
+  if (elements.capture) elements.capture.hidden = local;
   setCurrentItem(item);
   audioEngine.applyCurve(effectiveEqCurve(item));
   // This is intentionally the first awaited operation: AudioContext.resume()
@@ -1922,6 +2178,10 @@ async function startPlayback(item, {
   hideBrokenState();
   setMeta(item);
   syncPlaybackUi('source-switch');
+  if (local) {
+    await attachComputerFile(item, myToken, null, startAt);
+    return;
+  }
 
   let resolveMessage = '';
   let resolveError = null;
@@ -2088,6 +2348,7 @@ async function startPlayback(item, {
 async function playActive() {
   const el = getActiveEl();
   if (!el) return false;
+  const generation = playback.generation;
   // HLS streams attach via MediaSource so el.src may be empty even when active.
   const hasSource = !!el.src || !!hlsInstance || !!dashSession;
   if (!hasSource) return false;
@@ -2095,13 +2356,17 @@ async function playActive() {
   if (activePlaybackRelayed && !audioEngine.isAttached(el)) {
     await resumeEqualizerFromGesture();
   }
+  if (!playback.owns(el, generation)) return false;
   if (audioEngine.isAttached(el) && !await audioEngine.resume()) {
-    showBrokenState('Equalizer audio could not resume. Press Play to retry.', { showNext: false });
+    if (playback.owns(el, generation)) {
+      showBrokenState('Equalizer audio could not resume. Press Play to retry.', { showNext: false });
+    }
     return false;
   }
+  if (!playback.owns(el, generation)) return false;
   try {
     await attemptMediaPlay(el);
-    if (el === getActiveEl()) {
+    if (playback.owns(el, generation)) {
       hideBrokenState();
       if (currentItem) setMetaText(currentItem);
       syncPlaybackUi('play-resolved');
@@ -2111,7 +2376,11 @@ async function playActive() {
     }
     return true;
   } catch (error) {
-    if (el === getActiveEl()) {
+    if (playback.owns(el, generation)) {
+      if (computerPlayback) {
+        if (!pausedDuringStart(error, playToken)) handleComputerMediaError(el, error);
+        return false;
+      }
       console.warn('play() rejected:', error);
       showBrokenState('Playback did not start. Press Play to retry.', { showNext: false });
     }
@@ -2123,12 +2392,14 @@ async function playActive() {
  *  so a broken, reconnecting or given-up stream is rebuilt the same way. */
 async function playFromUser() {
   // A start on its way: let it finish (the first press is being answered).
-  if (startsInFlight > 0 || pendingPartResume) return false;
+  if (startsInFlight > 0 || pendingPartResume
+      || (isComputerItem(currentItem) && resolutionController)) return false;
   if (currentItem && !isContentAllowed(currentItem, getState().settings)) {
     stop();
     return false;
   }
-  if (currentItem && !streamAddressesCurrent()) {
+  const local = isComputerItem(currentItem);
+  if (currentItem && !local && !streamAddressesCurrent()) {
     await playItem(currentItem);
     const target = getActiveEl();
     return Boolean(target && !playbackProblem && !target.paused);
@@ -2145,9 +2416,10 @@ async function playFromUser() {
   if (playbackProblem && currentItem) {
     const retryItem = currentItem;
     const part = partPlayback;
+    if (local) resetComputerTrackFailures();
     await playItem(retryItem, part ? {
       parts: part.parts, index: part.index, position: part.position, epoch: part.epoch,
-    } : {});
+    } : local ? { computerQueue: computerQueueState() } : {});
     const retryTarget = getActiveEl();
     return Boolean(retryTarget && !playbackProblem && !retryTarget.paused);
   }
@@ -2164,12 +2436,13 @@ async function playFromUser() {
   if (currentItem && (!active || active.ended || active.error
       || (!active.src && !hlsInstance && !dashSession))) {
     const freshItem = currentItem;
-    await playItem(freshItem);
+    await playItem(freshItem, local ? { computerQueue: computerQueueState() } : {});
     const freshTarget = getActiveEl();
     return Boolean(freshTarget && !playbackProblem && !freshTarget.paused);
   }
   if (!active) return false;
   playSession.sleepExpired = false;
+  if (local) playSession.userPaused = false;
   return playActive();
 }
 
@@ -2186,7 +2459,11 @@ export async function togglePlay() {
 
 export function stop() {
   cancelReconnect();
-  rememberCurrentPart();
+  rememberCurrentPosition();
+  clearComputerQueue();
+  computerPlayback = null;
+  clearComputerArtwork();
+  syncComputerMediaSession(null);
   partPlayback = null;
   pendingPartResume = null;
   startWatch.end();
@@ -2214,6 +2491,7 @@ export function stop() {
   showVideo(false);
   setVideoClearance();
   currentItem = null;
+  if (elements.capture) elements.capture.hidden = false;
   setCurrentItem(null);
   syncPlaybackUi('stop');
 }
@@ -2336,6 +2614,29 @@ function bindControls() {
   elements.play.addEventListener('click', () => togglePlay());
   elements.stop.addEventListener('click', () => stop());
   function movePart(offset) {
+    if (isComputerItem(currentItem)) {
+      const button = offset < 0 ? elements.previousPart : elements.nextPart;
+      if (button?.disabled) return;
+      const el = getActiveEl();
+      if ((computerQueueState()?.entries.length ?? 0) < 2) {
+        const chapters = currentItem._extra?.computer?.chapters;
+        if (!chapters?.length || !el || el.error) return;
+        const steps = chapterSteps(chapters, el.currentTime);
+        const position = offset < 0 ? steps.previous : steps.next;
+        if (position != null) {
+          el.currentTime = position;
+          rememberCurrentPosition(el);
+          syncPartControls();
+        }
+        return;
+      }
+      if (offset < 0 && el?.currentTime > 3 && !el.error) {
+        el.currentTime = 0;
+        rememberCurrentPosition(el);
+        syncPartControls();
+      } else moveComputerQueue(offset)?.catch(() => {});
+      return;
+    }
     const part = partPlayback;
     if (part) playItem(currentItem, { parts: part.parts, index: part.index + offset }).catch(() => {});
   }
@@ -2425,6 +2726,7 @@ export function initPlayer() {
       if (metaLineShowsItem) setMetaText(currentItem);
       setArtInitials(currentItem);
       if (songMetadataSaved) syncSongMediaSession(currentSongTitle(currentItem) || null);
+      if (isComputerItem(currentItem)) syncComputerMediaSession(currentItem);
     }
   });
   subscribe('eq-change', () => applyCurrentEq());
@@ -2448,10 +2750,14 @@ export function initPlayer() {
   // The sleep timer pauses the media itself; it must also stop reconnecting.
   subscribe('part-resume-cleared', () => { if (pendingPartResume) stop(); });
   subscribe('sleep-fired', () => {
-    if (partPlayback || hasPartsSource(currentItem)) playSession.sleepExpired = true;
+    if (isComputerItem(currentItem)) {
+      cancelComputerAdvance();
+      playSession.sleepExpired = true;
+      playSession.userPaused = true;
+    } else if (partPlayback || hasPartsSource(currentItem)) playSession.sleepExpired = true;
     if (startsInFlight > 0 && playSession.sleepExpired) {
       playSession.userPaused = true;
-      startOutcome.cancel(currentItem.id);
+      startOutcome.cancel(currentItem?.id);
     }
     stopReconnecting();
   });
@@ -2464,7 +2770,10 @@ export function initPlayer() {
   });
   // "Pick the best stream" changed away from Auto: its check's session ends
   // (timer cleared, check aborted, nothing remembered from a late answer).
-  subscribe('settings-change', (settings) => { followBestStreamSetting(settings); });
+  subscribe('settings-change', (settings) => {
+    followBestStreamSetting(settings);
+    if (isComputerItem(currentItem) && metaLineShowsItem) setMetaText(currentItem);
+  });
   // Station pictures listed, refreshed or failed: redraw the bar's picture.
   onStationImagesChange(syncPlayerStationImage);
   bindPageLifecycle();
@@ -2480,7 +2789,7 @@ function bindPageLifecycle() {
   win.addEventListener('online', () => { liveResume.networkBack(); });
   win.addEventListener('pagehide', (event) => {
     // A page kept in the back/forward cache may come back and keep playing.
-    rememberCurrentPart();
+    rememberCurrentPosition();
     if (event?.persisted) return;
     const relayId = activeRelayId;
     cancelReconnect();
