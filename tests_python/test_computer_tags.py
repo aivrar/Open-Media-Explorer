@@ -19,7 +19,9 @@ from worldmedia_computer_tags import TAG_EXTENSIONS, TinyTag, read_tags
 
 FFPROBE = shutil.which("ffprobe")
 FFMPEG = shutil.which("ffmpeg")
-GENERATED = Path(absolute_disk_path(r"E:\WorldMediaTestMedia\generated")) if os.name == "nt" else None
+# Optional: a folder of real media to compare against ffprobe (set WORLDMEDIA_TEST_MEDIA).
+_MEDIA = os.environ.get("WORLDMEDIA_TEST_MEDIA", "")
+GENERATED = Path(absolute_disk_path(_MEDIA)) if _MEDIA and os.name == "nt" else None
 # STREAMINFO and a single frame for 144 samples of 8 kHz, 16-bit mono silence.
 STREAMINFO = bytes.fromhex("0240024000000c00000c01f400f0000000904556165d7fe41c7700cbe455a5767d40")
 FLAC_FRAME = bytes.fromhex("fff86408008f4700000086b9")
