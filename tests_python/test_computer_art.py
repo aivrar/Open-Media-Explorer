@@ -339,7 +339,10 @@ class ComputerArtTests(unittest.TestCase):
 
         self.runner.side_effect = blocked_render
         # A smaller limit exercises the same overflow branch without creating 200 threads.
-        with mock.patch("worldmedia_computer_art.MAX_WAITING", 2), ThreadPoolExecutor(max_workers=4) as pool:
+        # Two running jobs here too (the app runs four): the test fills exactly two slots.
+        with (mock.patch("worldmedia_computer_art.MAX_WAITING", 2),
+              mock.patch("worldmedia_computer_art.MAX_RUNNING", 2),
+              ThreadPoolExecutor(max_workers=4) as pool):
             first = pool.submit(self.read, identity)
             second = pool.submit(self.read, identity, large=True)
             try:
@@ -375,8 +378,11 @@ class ComputerArtTests(unittest.TestCase):
         child = mock.MagicMock()
         child.__enter__.return_value = child
         child.poll.return_value = None
+        child.stderr.read1.return_value = b""
 
-        def wait_for_child(timeout):
+        def wait_for_child(timeout=None):
+            if timeout is None:
+                return 1
             launched.set()
             self.art._cancel.wait(timeout)
             raise subprocess.TimeoutExpired("ffmpeg", timeout)

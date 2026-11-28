@@ -16,6 +16,7 @@ import { createPlayerMeter } from '../src/lib/player-meter.js';
 import { NOW_PLAYING_EVENT } from '../src/lib/now-playing.js';
 import { PLAYER_SILENT_CHANGE } from '../src/lib/player.js';
 import { FAVORITE_GROUPS_EVENT } from '../src/lib/favorite-groups.js';
+import { SOURCES } from '../src/lib/sources.js';
 import { COPIED_LABEL, COPY_FAILED, COPY_LABEL } from '../src/lib/song-log-panel.js';
 import { fakeMotion, fakeResizeObserverWin } from './helpers/visualizer-fakes.js';
 import { createClockHarness, fakeAnalyser } from './helpers/signal-harness.js';
@@ -333,7 +334,8 @@ function fakeStarred() {
 function harness({
   item = null, playing = false, title = '', favorite = false, names = new Map(), groups = null,
   custom = '', customFails = false, resolveTo = '', clipboard = undefined, openMode = () => {},
-  bestStream = () => null, settings = {}, makeSignal = null, loadImage = null, random,
+  bestStream = () => null, settings = {}, makeSignal = null, loadImage = null, random, randomNumber,
+  isComputerPlaybackConverted = () => false,
 } = {}) {
   const bus = fakeBus();
   const docListeners = new Map();
@@ -364,6 +366,7 @@ function harness({
     item,
     playing,
     advancing: playing,
+    playbackActions: 0,
     silent: false,
     stream: null,
     nowPlaying: title && item ? { itemId: item.id, mediaId: 'm1', title, changedAt: 1 } : null,
@@ -382,6 +385,7 @@ function harness({
     win,
     subscribe: (event, fn) => bus.subscribe(event, fn),
     getCurrentItem: () => state.item,
+    isComputerPlaybackConverted,
     getNowPlaying: () => state.nowPlaying,
     isPlaying: () => state.playing,
     isAdvancing: () => state.advancing,
@@ -393,7 +397,10 @@ function harness({
       bus.emit('settings-change', state.settings);
     },
     random,
+    randomNumber,
+    playbackActionCount: () => state.playbackActions,
     play: async (entry) => {
+      state.playbackActions++;
       state.item = entry;
       bus.emit('current-item', entry);
     },
@@ -458,7 +465,7 @@ test('Surprise drops late picks after Next, another play, Pause, or Stop', async
   const [button, , , , , , , , source, status] = h.view.parts.surpriseArea.children;
   source.value = 'radio-browser';
   source.dispatchEvent(new Event('change'));
-  for (const [item, playing] of [[localNext, true], [RADIO, true], [local, false], [null, false]]) {
+  for (const [item, playing] of [[localNext, true], [RADIO, true], [local, false], [null, false], [local, true]]) {
     h.state.item = local;
     h.state.playing = true;
     pending = Promise.withResolvers();
@@ -468,6 +475,7 @@ test('Surprise drops late picks after Next, another play, Pause, or Stop', async
     assert.equal(random.mock.callCount(), before + 1);
     h.state.item = item;
     h.state.playing = playing;
+    h.state.playbackActions++;
     pending.resolve([RADIO]);
     await settle();
     assert.equal(h.state.item, item);
@@ -620,6 +628,8 @@ test('Surprise me retries the last pick by ID in Now Playing and cancels work wh
   t.after(() => reopened.destroy());
   const { surpriseArea, surpriseToggle } = reopened.parts;
   const [button, , , , , , , , , status] = surpriseArea.children;
+  assert.equal(button.textContent, 'Surprise Me Again');
+  assert.equal(status.textContent, 'Selected from Radio Browser.');
   h.bus.emit('player-broken-next');
   await settle();
   assert.equal(calls, 2);
@@ -643,6 +653,99 @@ test('Surprise me retries the last pick by ID in Now Playing and cancels work wh
   h.bus.emit('player-broken-next');
   await settle();
   assert.equal(calls, 3);
+});
+
+test('Surprise skips a slow source after four seconds and puts the last pick source last', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const eligible = new Set(['radio-browser', 'media-ccc', 'peertube']);
+  const enabledSources = Object.fromEntries(SOURCES.map(({ id }) => [id, eligible.has(id)]));
+  let seed = 1000;
+  const calls = [];
+  let stalled;
+  let onlyMatch;
+  const h = harness({
+    settings: { enabledSources },
+    randomNumber: () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 2 ** 32;
+    },
+    random: async (source, { signal }) => {
+      calls.push(source);
+      if (onlyMatch && source !== onlyMatch) return [];
+      if (source === 'media-ccc') {
+        if (stalled) return [];
+        stalled = signal;
+        return new Promise((resolve) => signal.addEventListener('abort', () => resolve([]), { once: true }));
+      }
+      return [{ id: source + ':pick', source, title: 'Pick', type: source === 'radio-browser' ? 'radio' : 'video' }];
+    },
+  });
+  t.after(() => h.view.destroy());
+  const [button, , , , , , , , sourceSelect] = h.view.parts.surpriseArea.children;
+  // Set a known previous source before testing the session's rotation.
+  sourceSelect.value = 'peertube';
+  sourceSelect.dispatchEvent(new Event('change'));
+  button.click();
+  await settle();
+  sourceSelect.value = 'all';
+  sourceSelect.dispatchEvent(new Event('change'));
+  seed = 1000;
+  calls.length = 0;
+
+  button.click();
+  await settle();
+  assert.deepEqual(calls, ['media-ccc']);
+  t.mock.timers.tick(3999);
+  await settle();
+  assert.equal(calls.length, 1);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(stalled.aborted, true);
+  assert.deepEqual(calls, ['media-ccc', 'radio-browser']);
+  assert.equal(h.state.item.source, 'radio-browser');
+  button.click();
+  await settle();
+  assert.deepEqual(calls, ['media-ccc', 'radio-browser', 'peertube']);
+  assert.equal(h.state.item.source, 'peertube');
+
+  onlyMatch = 'peertube';
+  calls.length = 0;
+  button.click();
+  await settle();
+  assert.equal(calls.at(-1), 'peertube');
+  assert.deepEqual(new Set(calls), eligible);
+  assert.equal(calls.length, 3, 'each source is tried once');
+  assert.equal(button.textContent, 'Surprise Me Again');
+});
+
+test('Surprise caps the whole search at 20 seconds', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [];
+  const settings = { enabledSources: Object.fromEntries(SOURCES.map(({ id }, index) => [id, index < 6])) };
+  const h = harness({
+    settings,
+    randomNumber: () => 0,
+    random: (source, { signal }) => {
+      calls.push(source);
+      return new Promise((resolve) => signal.addEventListener('abort', () => resolve([]), { once: true }));
+    },
+  });
+  t.after(() => h.view.destroy());
+  const [button] = h.view.parts.surpriseArea.children;
+  button.click();
+  await settle();
+  for (let index = 0; index < 4; index++) {
+    t.mock.timers.tick(4_000);
+    await settle();
+  }
+  assert.equal(calls.length, 5);
+  assert.equal(button.disabled, true);
+  t.mock.timers.tick(4_000);
+  await settle();
+  assert.equal(calls.length, 5);
+  assert.equal(new Set(calls).size, 5);
+  assert.equal(button.disabled, false);
+  assert.equal(h.state.item, null);
 });
 
 test('Surprise me replaces the searching status when the search throws', (t) => {
@@ -833,13 +936,16 @@ test('a playing station: large picture, name, category, song with star and Copy,
 test('Computer files show file details and share one retained large cover with the backdrop', async (t) => {
   const audio = makeComputerItem({
     id: 'local-audio', kind: 'audio', title: 'Local track', artist: 'Artist', album: 'Album',
-    duration: 137, acodec: 'flac', lossless: true, bits: 24, sample_rate: 96000, channels: 2,
+    duration: 137, acodec: 'flac', lossless: true, bits: 24, sample_rate: 96000, channels: 2, has_cover: true, bitrate: 800000,
   });
-  const video = makeComputerItem({ id: 'local-video', kind: 'video', title: 'Local clip', duration: 62, ext: 'mp4' });
+  const video = makeComputerItem({ id: 'local-video', kind: 'video', title: 'Local clip', duration: 62,
+    ext: 'mp4', width: 1920, height: 800, vcodec: 'h264', acodec: 'aac', bitrate: 1975000, channels: 6 });
   const loads = [];
   const bestStream = t.mock.fn();
+  const converted = new Set([audio.id]);
   const h = harness({
     item: audio, playing: true, title: 'Stale station song', bestStream,
+    isComputerPlaybackConverted: (id) => converted.has(id),
     async loadImage(img, source, options) {
       const url = 'blob:' + loads.length;
       img.setAttribute('src', url);
@@ -862,7 +968,8 @@ test('Computer files show file details and share one retained large cover with t
   assert.equal(parts.kind.textContent, 'Music');
   assert.equal(parts.part.textContent, 'Artist \u00b7 Album');
   assert.equal(parts.detailsHeading.textContent, 'File details');
-  assert.deepEqual(facts(), [['Format', 'FLAC 24/96'], ['Length', '2:17'], ['Source', 'Computer']]);
+  assert.equal(parts.convertedCopy.hidden, true);
+  assert.deepEqual(facts(), [['Format', 'FLAC 24/96'], ['Bitrate', '800 kbps'], ['Length', '2:17'], ['Source', 'Computer']]);
   assert.equal(parts.song.hidden, true);
   assert.equal(parts.empty.hidden, true, 'the Library and Tuner buttons are in the hidden empty state');
   assert.equal(parts.bestHost.children.length, 0);
@@ -875,6 +982,8 @@ test('Computer files show file details and share one retained large cover with t
   assert.deepEqual(revoked, []);
 
   h.deps.saveSettings({ showTechnicalDetails: true });
+  assert.equal(parts.convertedCopy.hidden, false);
+  assert.equal(parts.convertedCopy.textContent, 'Playing a converted copy');
   assert.deepEqual(facts()[0], ['Format', 'FLAC \u00b7 24-bit \u00b7 96 kHz \u00b7 Stereo']);
   h.state.item = video;
   h.bus.emit('current-item', video);
@@ -882,12 +991,46 @@ test('Computer files show file details and share one retained large cover with t
   assert.deepEqual(revoked, ['blob:0']);
   assert.equal(parts.kind.textContent, 'Video');
   assert.equal(parts.part.hidden, true);
-  assert.deepEqual(facts(), [['Format', 'MP4'], ['Length', '1:02'], ['Source', 'Computer']]);
+  assert.equal(parts.convertedCopy.hidden, true);
+  converted.add(video.id);
+  h.bus.emit('computer-converted-change');
+  assert.equal(parts.convertedCopy.hidden, false);
+  converted.delete(video.id);
+  h.bus.emit('computer-converted-change');
+  assert.equal(parts.convertedCopy.hidden, true);
+  converted.add(video.id);
+  h.bus.emit('computer-converted-change');
+  assert.equal(parts.convertedCopy.hidden, false);
+  h.deps.saveSettings({ showTechnicalDetails: false });
+  assert.equal(parts.convertedCopy.hidden, true);
+  assert.deepEqual(facts(), [['Format', '1080p \u00b7 H.264 \u00b7 AAC \u00b7 5.1'], ['Length', '1:02'], ['Source', 'Computer']]);
   assert.equal(loads[1].source, '/api/v1/computer/art/local-video?size=large');
   assert.equal(parts.artImg.getAttribute('src'), 'blob:1');
   assert.equal(parts.backdropImg.getAttribute('src'), 'blob:1');
-  h.view.destroy();
+  const noArt = makeComputerItem({ id: 'no-art', kind: 'audio', title: 'Bare track' });
+  h.state.item = noArt;
+  h.bus.emit('current-item', noArt);
+  await settle();
+  assert.equal(parts.title.textContent, 'Bare track');
+  assert.equal(parts.artImg.getAttribute('src'), null);
+  assert.equal(parts.backdropImg.getAttribute('src'), null);
+  assert.equal(loads.length, 2);
   assert.deepEqual(revoked, ['blob:0', 'blob:1']);
+
+  const badEpisode = makeComputerItem({
+    id: 'bad-episode', kind: 'video', rel: 'Test.Show.S01E02.Pilot.mkv', title: 'Test Show',
+    season: 1, episode: 2, episode_title: 'Pilot', has_cover: true, error: 'This file could not be read.',
+  });
+  h.state.item = badEpisode;
+  h.bus.emit('current-item', badEpisode);
+  await settle();
+  assert.equal(parts.title.textContent, 'Test Show \u00b7 S01E02');
+  assert.equal(parts.part.hidden, false);
+  assert.equal(parts.part.textContent, 'Pilot');
+  assert.equal(parts.artInitials.hidden, false);
+  assert.equal(parts.artImg.getAttribute('src'), null);
+  assert.equal(parts.backdropImg.getAttribute('src'), null);
+  assert.equal(loads.length, 2);
 });
 
 test('a picture of the user\'s that will not load falls back to the item\'s own artwork; none at all leaves the initials tile', async () => {
@@ -1415,6 +1558,15 @@ test('nothing in the tab\'s styles moves, and the backdrop is a still CSS blur',
   assert.match(css, /\.np-art \{[^}]*width: clamp\(150px, min\(42cqw, 68cqh\), 1280px\);/);
   assert.match(css, /\.np-title \{[^}]*font-size: clamp\(22px, [\d.]+cqmin, 88px\);/);
   assert.match(css, /\.np-scroll \{[^}]*padding-bottom: var\(--video-clearance\);/);
+});
+
+test('Surprise reserves the button width and places optional status on its own line', async () => {
+  const css = await read('src/styles/now-playing.css');
+  assert.match(css, /\.np-surprise \.np-surprise-button \{ flex: 0 0 155px; \}/);
+  assert.match(css, /\.np-surprise-field \{ width: 100px; \}/);
+  assert.match(css, /\.np-surprise-source \{ width: 115px; \}/);
+  assert.match(css, /\.np-surprise-status \{[^}]*flex-basis: 100%;/);
+  assert.match(css, /\.np-surprise-status:empty \{ display: none; \}/);
 });
 
 /** The rules of a style sheet as { media, selectors, decls } (one level of @media). */

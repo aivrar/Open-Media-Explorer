@@ -1,12 +1,37 @@
 // Entries are the local file records returned by the Computer library.
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const searchKeys = new WeakMap();
+const preparedSearchLists = new WeakSet();
+const pathSearchKeys = new WeakMap();
+const groupSearchKeys = new WeakMap();
+const fileNames = new WeakMap();
+const videoTitles = new WeakMap();
 const codecNames = {
   aac: 'AAC', alac: 'ALAC', ape: 'APE', flac: 'FLAC', mp3: 'MP3',
   opus: 'Opus', vorbis: 'Vorbis', wavpack: 'WavPack', wmalossless: 'WMA',
 };
 
-export const fileName = (entry) => (entry.rel || '').split('/').pop();
+export function fileName(entry) {
+  if (!fileNames.has(entry)) fileNames.set(entry, (entry.rel || '').split('/').pop());
+  return fileNames.get(entry);
+}
+export const computerItemId = (entry) => `computer:${entry.id}`;
+
+export function computerMoveDestinations(moves) {
+  const destinations = new Map();
+  for (const [from, to] of moves.toReversed()) destinations.set(from, destinations.get(to) ?? to);
+  return destinations;
+}
+
+export function computerFileKind(entry) {
+  if (entry.kind === 'video') return hasEpisode(entry) ? 'Episode' : 'Movie';
+  return isAudiobook(entry) ? 'Audiobook' : '';
+}
+
+export function computerFileFormat(entry) {
+  return entry.kind === 'video' ? (entry.ext || '').toUpperCase() : formatLabel(entry);
+}
+
 const nameKey = (text) => String(text ?? '').replace(/^the\s+/i, '');
 export const compareNames = (a, b) => collator.compare(nameKey(a), nameKey(b));
 const compareNumbers = (a, b) => (Number(a) || 0) - (Number(b) || 0);
@@ -19,7 +44,7 @@ export function sortBy(list, key, { numeric = false, descending = false } = {}) 
     .map(({ item }) => item);
 }
 
-const isAudiobook = (entry) => entry.kind === 'audio'
+export const isAudiobook = (entry) => entry.kind === 'audio'
   && (entry.ext?.toLowerCase() === 'm4b' || /audiobook/i.test(entry.genre || ''));
 export const musicOf = (items) => items.filter((entry) => entry.kind === 'audio' && !isAudiobook(entry));
 export const audiobooksOf = (items) => items.filter(isAudiobook);
@@ -30,33 +55,71 @@ const normalize = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLower
 function entrySearchKey(entry) {
   let key = searchKeys.get(entry);
   if (key === undefined) {
-    key = normalize([entry.title, entry.artist, entry.album, entry.album_artist, entry.genre, fileName(entry)].join('\n'));
+    const title = normalize(entry.title || '');
+    const episode = normalize(entry.episode_title || '');
+    const titleKey = [title, episode].join('\n');
+    const other = normalize([entry.artist, entry.album, entry.album_artist, entry.genre, fileName(entry)].join('\n'));
+    key = { title, episode, titleKey, text: [titleKey, other].join('\n') };
     searchKeys.set(entry, key);
   }
   return key;
 }
 
 export function prepareEntrySearch(items) {
+  if (preparedSearchLists.has(items)) return;
   for (const entry of items) entrySearchKey(entry);
+  preparedSearchLists.add(items);
 }
 
-const searchWords = (text) => normalize(text).trim().split(/\s+/u).filter(Boolean);
+const searchWords = (text) => text.split(/\s+/u).filter(Boolean);
+function containsWords(key, words) {
+  for (const word of words) {
+    if (!key.includes(word)) return false;
+  }
+  return true;
+}
 
-export function nameSearch(text) {
-  const words = searchWords(text);
-  return (name) => {
-    if (!words.length) return true;
-    const key = normalize(name);
-    return words.every((word) => key.includes(word));
-  };
+export function groupSearch(text) {
+  const words = searchWords(normalize(text));
+  return words.length ? (group) => {
+    let key = groupSearchKeys.get(group);
+    if (key === undefined) {
+      key = normalize([group.title, group.author, group.narrator].join('\n'));
+      groupSearchKeys.set(group, key);
+    }
+    return containsWords(key, words);
+  } : null;
 }
 
 export function entrySearch(text, { paths = false } = {}) {
-  const words = searchWords(text);
+  const words = searchWords(normalize(text));
   return words.length ? (entry) => {
-    const key = paths ? `${entrySearchKey(entry)}\n${normalize(entry.rel || '')}` : entrySearchKey(entry);
-    return words.every((word) => key.includes(word));
+    let key = paths ? pathSearchKeys.get(entry) : entrySearchKey(entry).text;
+    if (key === undefined) {
+      key = entrySearchKey(entry).text + '\n' + normalize(entry.rel || '');
+      pathSearchKeys.set(entry, key);
+    }
+    return containsWords(key, words);
   } : null;
+}
+
+export function rankedComputerEntries(entries, text, limit, available) {
+  const query = normalize(text).trim();
+  const words = searchWords(query);
+  if (!words.length) return [];
+  const prefix = words.join(' ');
+  const ranks = [[], [], []];
+  for (const entry of entries) {
+    const { title, episode, titleKey, text: key } = entrySearchKey(entry);
+    if (!containsWords(key, words)) continue;
+    const rank = title.startsWith(prefix) || episode.startsWith(prefix) ? 0
+      : containsWords(titleKey, words) ? 1 : 2;
+    const hits = ranks[rank];
+    if (hits.length >= limit || !available(entry)) continue;
+    hits.push(entry);
+    if (rank === 0 && hits.length === limit) break;
+  }
+  return ranks.flat().slice(0, limit);
 }
 
 export function searchEntries(list, text) {
@@ -78,14 +141,18 @@ export function discNumber(entry) {
   return Number(discFolder(directoryOf(entry))?.[1]) || 1;
 }
 
+export function computerAlbumKey(song) {
+  const directory = directoryOf(song);
+  const disc = discFolder(directory);
+  const albumDirectory = disc ? directory.slice(0, disc.index) : directory;
+  return JSON.stringify([song.folder, albumDirectory, normalize(song.album?.trim() || 'Unknown album')]);
+}
+
 export function albumsOf(songs) {
   const groups = new Map();
   for (const song of songs) {
-    const directory = directoryOf(song);
     const title = song.album?.trim() || 'Unknown album';
-    const disc = discFolder(directory);
-    const albumDirectory = disc ? directory.slice(0, disc.index) : directory;
-    const key = JSON.stringify([song.folder, albumDirectory, normalize(title)]);
+    const key = computerAlbumKey(song);
     if (!groups.has(key)) groups.set(key, { key, title, tracks: [] });
     groups.get(key).tracks.push(song);
   }
@@ -104,18 +171,28 @@ export function albumsOf(songs) {
     album.artEntryId = '';
     album.added = 0;
     album.format = formatLabel(first);
+    const firstFormat = audioFormatKey(first);
     let sharedArtist = first.artist;
+    let minBitrate = Infinity;
+    let maxBitrate = 0;
     for (const track of album.tracks) {
       album.artist ||= track.album_artist;
       album.year ||= track.year;
       album.genre ||= track.genre;
       album.duration += Number(track.duration) || 0;
+      if (track.duration_estimated === true) album.duration_estimated = true;
       album.added = Math.max(album.added, Number(track.mtime) || 0);
       if (!album.artEntryId && (track.art || track.has_cover)) album.artEntryId = track.id;
       if (track.artist !== sharedArtist) sharedArtist = '';
-      if (album.format !== 'Mixed' && formatLabel(track) !== album.format) album.format = 'Mixed';
+      minBitrate = Math.min(minBitrate, Number(track.bitrate) || 0);
+      maxBitrate = Math.max(maxBitrate, Number(track.bitrate) || 0);
+      if (audioFormatKey(track) !== firstFormat) album.format = 'Mixed';
     }
+    const bitrateAgrees = minBitrate > 0 && maxBitrate <= minBitrate * 1.05;
+    if (album.format !== 'Mixed' && !bitrateAgrees) album.format = formatLabel({ ...first, bitrate: 0 });
+    album.formatDetails = formatDetails(first, { includeBitrate: bitrateAgrees });
     album.artist ||= sharedArtist || 'Various Artists';
+    album.showTrackArtist = sharedArtist !== album.artist;
     album.year ||= null;
     album.genre ||= '';
     album.error = album.tracks.find(({ error }) => error)?.error;
@@ -146,7 +223,13 @@ export function formatLabel(entry) {
   return entry.bitrate ? `${name} ${kbps(entry.bitrate)} kbps` : name;
 }
 
-export function formatDetails(entry) {
+const audioFormatKey = (entry) => [
+  (entry.acodec || entry.ext || '').toLowerCase(), Number(entry.bits) || 0, Number(entry.sample_rate) || 0,
+].join('/');
+
+export const bitrateText = (entry) => entry.bitrate ? `${kbps(entry.bitrate).toLocaleString()} kbps` : '';
+
+export function formatDetails(entry, { includeBitrate = true } = {}) {
   const codec = (entry.acodec || '').toLowerCase();
   const channels = { 1: 'Mono', 2: 'Stereo', 6: '5.1', 8: '7.1' };
   return [
@@ -154,7 +237,7 @@ export function formatDetails(entry) {
     entry.bits && `${entry.bits}-bit`,
     entry.sample_rate && `${khz(entry.sample_rate)} kHz`,
     entry.channels && (channels[entry.channels] || `${entry.channels} ch`),
-    entry.bitrate && `${kbps(entry.bitrate).toLocaleString()} kbps`,
+    includeBitrate && bitrateText(entry),
   ].filter(Boolean).join(' · ');
 }
 
@@ -167,20 +250,38 @@ export function durationText(seconds) {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
 }
 
+export function entryDurationText(entry) {
+  const length = durationText(entry.duration);
+  return length && entry.duration_estimated === true ? `~${length}` : length;
+}
+
+export function durationTooltip(entry) {
+  return entry.duration > 0 && entry.duration_estimated === true ? 'Estimated length' : '';
+}
+
+export function totalLengthText(entry, includeDays = false) {
+  if (!(entry.duration > 0)) return '';
+  const length = totalDurationText(entry.duration, includeDays);
+  return entry.duration_estimated === true ? `~${length}` : length;
+}
+
 export function totalDurationText(seconds, includeDays = false) {
+  if (seconds < 60) return `${Math.floor(seconds)} s`;
   const minutes = Math.floor(seconds / 60);
   const hours = Math.floor(minutes / 60);
   if (includeDays && hours >= 24) {
     const days = Math.floor(hours / 24);
     return `${days} ${days === 1 ? 'day' : 'days'}${hours % 24 ? ` ${hours % 24} h` : ''}`;
   }
-  return [hours && `${hours} h`, (minutes % 60 || !hours) && `${minutes % 60} min`].filter(Boolean).join(' ');
+  return hours ? `${hours} h ${String(minutes % 60).padStart(2, '0')} min` : `${minutes} min`;
 }
 
 export function videoTitle(entry) {
-  const title = entry.title || fileName(entry);
-  if (entry.season == null || entry.episode == null) return title;
-  return `${title} · S${String(entry.season).padStart(2, '0')}E${String(entry.episode).padStart(2, '0')}`;
+  if (!videoTitles.has(entry)) {
+    const title = entry.title || fileName(entry);
+    videoTitles.set(entry, hasEpisode(entry) ? [showName(entry), episodeCode(entry)].join(' · ') : title);
+  }
+  return videoTitles.get(entry);
 }
 
 export function videoQuality(entry, technical) {
@@ -203,11 +304,11 @@ export function sizeText(size) {
 export const pluralCount = (count, noun, plural = `${noun}s`) =>
   `${count.toLocaleString()} ${count === 1 ? noun : plural}`;
 
-function groupEntries(entries, namesFor) {
+function groupEntries(entries, namesFor, keyFor = (_, name) => normalize(name)) {
   const groups = new Map();
   for (const entry of entries) {
     for (const name of namesFor(entry)) {
-      const key = normalize(name);
+      const key = keyFor(entry, name);
       if (!groups.has(key)) groups.set(key, { key, title: name, entries: [] });
       const group = groups.get(key);
       group.entries.push(entry);
@@ -228,6 +329,7 @@ export function newestAlbums(albums) {
 export function artistsOf(songs) {
   const artists = groupEntries(songs, (entry) => [entry.album_artist?.trim() || entry.artist?.trim() || 'Various Artists']);
   for (const artist of artists) {
+    artist.songs = sortBy(artist.entries, (song) => song.title || fileName(song));
     artist.albums = newestAlbums(albumsOf(artist.entries));
     artist.artEntryId = artist.albums[0].artEntryId;
   }
@@ -236,7 +338,11 @@ export function artistsOf(songs) {
 
 export function genresOf(songs) {
   const genres = groupEntries(songs, (entry) => {
-    const names = (entry.genre || '').split(/[;,/]/u).map((name) => name.trim()).filter(Boolean);
+    const names = (entry.genre || '').split(/[;,]/u).flatMap((label) => {
+      const parts = label.split('/').map((part) => part.trim());
+      if (parts.every((part) => part.length >= 3)) return parts;
+      return parts.some(Boolean) ? [label.trim()] : [];
+    }).filter(Boolean);
     return names.length ? new Map(names.map((name) => [normalize(name), name])).values() : ['Unknown'];
   });
   return sortGroups(genres, 'unknown');
@@ -244,8 +350,8 @@ export function genresOf(songs) {
 
 // Each folder stores a range of its root's path-ordered entries and its direct files.
 export function folderTree(saved, entries) {
-  const roots = saved.map(({ id, path }) => ({
-    key: id, title: path.split(/[\\/]/u).filter(Boolean).at(-1) || path, path,
+  const roots = saved.map(({ id, path, available }) => ({
+    key: id, offline: available === false, title: path.split(/[\\/]/u).filter(Boolean).at(-1) || path, path,
     parent: null, children: new Map(), files: [],
   }));
   const rootIds = new Set(roots.map((root) => root.key));
@@ -288,7 +394,7 @@ export function folderTree(saved, entries) {
         if (!node.children.has(segment)) {
           const key = JSON.stringify([id, ...segments.slice(0, depth + 1)]);
           const child = {
-            key, title: segment, path: `${node.path.replace(/[\\/]$/u, '')}\\${segment}`, parent: node,
+            key, offline: root.offline, title: segment, path: `${node.path.replace(/[\\/]$/u, '')}\\${segment}`, parent: node,
             children: new Map(), files: [],
             entries: root.entries, start: index,
           };
@@ -302,46 +408,78 @@ export function folderTree(saved, entries) {
       node.files.push(entry);
     });
   }
-  return { roots: sortGroups(roots), nodes };
+  sortGroups(roots);
+  return { roots, nodes, entries: roots.flatMap((root) => root.entries) };
 }
 
 const hasEpisode = (entry) => entry.season != null || entry.episode != null;
+export const episodeTitle = (entry) => entry.episode_title
+  ?? (entry.title?.trim().toLowerCase() !== showName(entry).toLowerCase() ? entry.title?.trim() || '' : '');
 export const moviesOf = (videos) => videos.filter((entry) => !hasEpisode(entry));
+
+export function computerFolderKeys(entry) {
+  const parts = [entry.folder, ...(entry.rel || '').split('/').slice(0, -1)];
+  return parts.map((_, index) => JSON.stringify(parts.slice(0, index + 1)));
+}
+
+export function computerFileSubtitle(entry) {
+  if (entry.kind === 'video') {
+    return hasEpisode(entry) ? showName(entry) : directoryOf(entry).split('/').at(-1) || '';
+  }
+  return [entry.artist, entry.album].filter(Boolean).join(' - ');
+}
+
+const episodePattern = /(?<![A-Za-z0-9])S(\d{1,3})E(\d{1,3})(?:[ ._-]*E(\d{1,3})(?!\d))?(?!\d)/iu;
+
+function seriesDirectory(entry) {
+  return directoryOf(entry).replace(/(?:^|\/)(?:(?:season|staffel|s)[ ._-]*\d+|specials)$/iu, '');
+}
 
 function showName(entry) {
   const stem = fileName(entry).replace(/\.[^.]+$/u, '').replace(/[._]/gu, ' ');
   for (const label of [stem, entry.title || '']) {
-    const episode = /\bS\d{1,3}E\d{1,3}(?!\d)/iu.exec(label);
+    const episode = episodePattern.exec(label);
     if (!episode) continue;
     const name = label.slice(0, episode.index).replace(/[._]/gu, ' ').trim()
       .replace(/[\s([-]+$/u, '').replace(/\s+/gu, ' ').trim();
     if (name) return name;
   }
-  return entry.title?.trim() || stem || 'Unknown show';
+  const directory = seriesDirectory(entry);
+  return (episodePattern.test(stem) && directory.split('/').at(-1))
+    || entry.title?.trim() || stem || 'Unknown show';
 }
 
 export function episodeCode(entry) {
   const pad = (number) => String(number).padStart(2, '0');
-  return `${entry.season == null ? '' : `S${pad(entry.season)}`}${entry.episode == null ? '' : `E${pad(entry.episode)}`}`;
+  const last = episodePattern.exec(fileName(entry))?.[3];
+  return `${entry.season == null ? '' : `S${pad(entry.season)}`}${entry.episode == null ? '' : `E${pad(entry.episode)}`}${last == null ? '' : `-E${pad(last)}`}`;
 }
 
 export function showsOf(videos) {
-  const shows = groupEntries(videos.filter(hasEpisode), (entry) => [showName(entry)]);
+  const shows = groupEntries(videos.filter(hasEpisode), (entry) => [showName(entry)],
+    (entry, name) => JSON.stringify([entry.folder, seriesDirectory(entry), normalize(name)]));
   for (const show of shows) {
     const entries = show.entries.sort((a, b) => (a.season ?? Infinity) - (b.season ?? Infinity)
       || (a.episode ?? Infinity) - (b.episode ?? Infinity) || collator.compare(a.rel, b.rel));
     const seasons = new Map();
-    for (const entry of entries) {
-      if (!seasons.has(entry.season)) seasons.set(entry.season, []);
-      seasons.get(entry.season).push(entry);
+    const rows = new Map();
+    for (const [index, entry] of entries.entries()) {
+      const { season } = entry;
+      if (!seasons.has(season)) {
+        seasons.set(season, []);
+        rows.set(season, { heading: season == null ? 'Episodes' : `Season ${season}`, episodes: [] });
+      }
+      seasons.get(season).push(entry);
+      rows.get(season).episodes.push({ entry, index });
     }
     show.seasons = seasons;
+    show.rows = [...rows.values()];
     show.artEntryId = (entries.find(({ art }) => art) || entries[0]).id;
   }
   return sortGroups(shows);
 }
 
-const videoCodecNames = { eac3: 'E-AC-3', ac3: 'AC-3', truehd: 'TrueHD', dts: 'DTS' };
+const videoCodecNames = { h264: 'H.264', hevc: 'HEVC', eac3: 'E-AC-3', ac3: 'AC-3', truehd: 'TrueHD', dts: 'DTS' };
 export const movieCodec = (codec) => (Object.hasOwn(videoCodecNames, codec) && videoCodecNames[codec])
   || codec?.toUpperCase() || '';
 export const movieCodecs = (entry) => [movieCodec(entry.vcodec), movieCodec(entry.acodec)].filter(Boolean).join(' · ');
@@ -356,29 +494,44 @@ export function movieResolution({ width, height }) {
   return width > 0 || height > 0 ? 'SD' : '';
 }
 
+export function localVideoDetails(entry) {
+  return [movieResolution(entry), movieCodecs(entry), entry.channels > 2 && audioLayout(entry.channels)]
+    .filter(Boolean).join(' · ');
+}
+
 export function movieBadges(entry) {
   const { pix_fmt: pixel = '', bits, vcodec = '', channels } = entry;
-  const hdr = /p10/i.test(pixel) || (/^(hevc|av1)$/i.test(vcodec) && (bits === 10 || /10(?:le|be)?$/i.test(pixel)));
-  return [movieResolution(entry), hdr && 'HDR', channels > 2 && audioLayout(channels)].filter(Boolean);
+  const tenBit = /p10/i.test(pixel) || (/^(hevc|av1)$/i.test(vcodec) && (bits === 10 || /10(?:le|be)?$/i.test(pixel)));
+  return [movieResolution(entry), tenBit && '10-bit', channels > 2 && audioLayout(channels)].filter(Boolean);
+}
+
+export const bookFileOrder = (entry) => [discNumber(entry), Number(entry.track) || 0, entry.rel || ''];
+export const compareBookFileOrder = (a, b) => a[0] - b[0] || a[1] - b[1] || collator.compare(a[2], b[2]);
+
+const bookTitle = (entry) => entry.album?.trim() || entry.title?.trim() || fileName(entry) || 'Unknown book';
+const bookAuthor = (entry) => entry.artist?.trim() || entry.album_artist?.trim() || '';
+
+export function computerBookKey(entry) {
+  return JSON.stringify(entry.album?.trim() ? [normalize(bookTitle(entry)), normalize(bookAuthor(entry))] : [entry.id]);
 }
 
 export function booksOf(entries) {
   const books = new Map();
   for (const entry of entries) {
-    const title = entry.album?.trim() || entry.title?.trim() || fileName(entry) || 'Unknown book';
-    const author = entry.artist?.trim() || entry.album_artist?.trim() || '';
-    const key = JSON.stringify(entry.album?.trim() ? [normalize(title), normalize(author)] : [entry.id]);
+    const title = bookTitle(entry);
+    const author = bookAuthor(entry);
+    const key = computerBookKey(entry);
     if (!books.has(key)) books.set(key, { key, title, author, entries: [], duration: 0 });
     const book = books.get(key);
     book.entries.push(entry);
     book.narrator ||= entry.composer?.trim();
     book.duration += Number(entry.duration) || 0;
+    if (entry.duration_estimated === true) book.duration_estimated = true;
     book.error ||= entry.error;
     if (!book.artEntryId && (entry.art || entry.has_cover)) book.artEntryId = entry.id;
   }
   for (const book of books.values()) {
-    book.entries.sort((a, b) => discNumber(a) - discNumber(b) || compareNumbers(a.track, b.track)
-      || collator.compare(a.rel, b.rel));
+    book.entries.sort((a, b) => compareBookFileOrder(bookFileOrder(a), bookFileOrder(b)));
   }
   return sortGroups([...books.values()]);
 }

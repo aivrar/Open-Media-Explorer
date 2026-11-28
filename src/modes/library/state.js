@@ -30,6 +30,7 @@ export const view = {
   activeSource: 'all', // 'all' | adapter id | 'favorites' | 'type:radio' | ...
   filters: { type: '', country: '', language: '', yearMin: null, yearMax: null },
   items: [],
+  computerHits: [],
   itemIndex: new Map(),
   currentId: null,
   detailItemId: null,

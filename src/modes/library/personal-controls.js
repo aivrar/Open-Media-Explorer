@@ -4,7 +4,7 @@ import {
 } from '../../lib/playlists.js';
 import { moveFavoritesToNewIds, planTypeMoves, typeMoveMessage } from '../../lib/favorite-migration.js';
 import {
-  addFavorites, BULK_FAVORITES_LIMIT, countNewFavorites, getState, removeAllFavorites, saveSettings,
+  addFavorites, BULK_FAVORITES_LIMIT, countNewFavorites, getState, isLocalFileFavorite, removeAllFavorites, saveSettings,
 } from '../../lib/state.js';
 import { FAVORITES_SORT_MANUAL, FAVORITES_SORT_NAME, normalizeFavoritesSort } from '../../lib/favorites-order.js';
 import { favoriteGroupsSnapshot, UNCATEGORIZED } from '../../lib/favorite-groups.js';
@@ -98,9 +98,29 @@ export function importResultMessage(data, type = 'tv') {
   // `skipped`; they get their own sentence saying why.
   const skipped = count(playlist.skipped);
   const privateSkipped = Math.min(count(playlist.private), skipped);
-  let text = `${data?.replaced ? 'Updated' : 'Imported'} ${plural(count(playlist.items?.length), 'channel', 'channels')}; `
-    + `${plural(skipped - privateSkipped, 'unsupported entry', 'unsupported entries')} skipped; `
-    + `${plural(count(playlist.duplicates), 'duplicate', 'duplicates')} removed.`;
+  const linked = count(playlist.linked_playlists);
+  let text = `${data?.replaced ? 'Updated' : 'Imported'} ${plural(count(playlist.items?.length), 'channel', 'channels')}`;
+  if (linked) text += ` from ${plural(linked, 'linked playlist', 'linked playlists')}.`;
+  const unsupported = skipped - privateSkipped;
+  const duplicates = count(playlist.duplicates);
+  if (!linked || unsupported || duplicates) {
+    text += `${linked ? ' ' : '; '}${plural(unsupported, 'unsupported entry', 'unsupported entries')} skipped; `
+      + `${plural(duplicates, 'duplicate', 'duplicates')} removed.`;
+  }
+  const failed = count(playlist.linked_failed);
+  if (failed) {
+    text += ` ${plural(failed, 'linked playlist', 'linked playlists')} could not be loaded and `
+      + (failed === 1 ? 'was kept as a single entry.' : 'were kept as single entries.');
+  }
+  const byteLimited = count(playlist.linked_byte_limited);
+  if (byteLimited) {
+    text += ` The import reached 8 MiB and kept ${plural(byteLimited, 'linked playlist', 'linked playlists')} as `
+      + (byteLimited === 1 ? 'a single entry.' : 'single entries.');
+  }
+  const truncated = count(playlist.truncated);
+  if (truncated) {
+    text += ` The import stopped at 5,000 channels. ${plural(truncated, 'channel was', 'channels were')} left out.`;
+  }
   if (privateSkipped) {
     text += privateSkipped === 1
       ? ' 1 entry was skipped because it points at this computer or a private network address.'
@@ -242,7 +262,7 @@ export function libraryExportSelection(format = 'm3u8') {
   const suffix = typeLabels.length ? ` - ${typeLabels.join(' - ')}` : '';
   const exportName = suffix ? [...collection].slice(0, 75 - suffix.length).join('').trimEnd() + suffix : collection;
   const stations = filteredItemsForCurrentView(libraryPool())
-    .filter((item) => item.__contentHidden !== true)
+    .filter((item) => item.__contentHidden !== true && !isLocalFileFavorite(item))
     .map((item) => {
       const { main, backups } = stationStreamAddresses(item);
       const audio = item.type === 'radio' || item.type === 'audio';

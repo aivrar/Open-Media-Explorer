@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getState } from '../src/lib/state.js';
+import { displayFavorites, getState } from '../src/lib/state.js';
 import { safeExternalUrl, validateItem } from '../src/lib/item-model.js';
 import { view } from '../src/modes/library/state.js';
 import { filterItems } from '../src/modes/library/filter.js';
 import { libraryPool } from '../src/modes/library/personal.js';
 import { makeComputerItem } from '../src/lib/computer-play.js';
-import { libraryExportSelection } from '../src/modes/library/personal-controls.js';
+import { importResultMessage, libraryExportSelection } from '../src/modes/library/personal-controls.js';
 
 test('Add link posts to native service, keeps previous data on failure, and validates schemes locally', async () => {
   const client = await import(`../src/lib/playlists.js?links=${Date.now()}`);
@@ -27,6 +27,26 @@ test('Add link posts to native service, keeps previous data on failure, and vali
   for (const url of ['', 'hello', 'file:///c:/data', 'https://user:pass@example.org/', 'https://example.org/evil\npath']) {
     await assert.rejects(client.addPlaylistLink({ url }, () => assert.fail('invalid input must not fetch')), /valid HTTP/);
   }
+});
+
+test('file imports pass linked playlist outcomes to the existing result message', async () => {
+  const { importPlaylistFile } = await import('../src/lib/playlists.js?linked-results');
+  const answer = { playlist: {
+    id: 'wrapper', name: 'wrapper.m3u', items: [{ id: 'one' }, { id: 'two' }],
+    linked_playlists: 1, linked_failed: 1, linked_byte_limited: 2, truncated: 3,
+  } };
+  const file = new File(['#EXTM3U\nhttps://example.org/list.m3u\n'], 'wrapper.m3u');
+  const request = async (path, options) => {
+    if (!options) return { playlists: [] };
+    assert.equal(path, '/api/v1/playlists/import');
+    assert.match(options.body.text, /list\.m3u/);
+    return answer;
+  };
+  const message = importResultMessage(await importPlaylistFile(file, 'tv', request));
+  assert.equal(message, 'Imported 2 channels from 1 linked playlist. '
+    + '1 linked playlist could not be loaded and was kept as a single entry. '
+    + 'The import reached 8 MiB and kept 2 linked playlists as single entries. '
+    + 'The import stopped at 5,000 channels. 3 channels were left out.');
 });
 
 test('Favorites type and local search filters do not search or change the public catalog', () => {
@@ -67,7 +87,7 @@ test('Favorites type and local search filters do not search or change the public
   }
 });
 
-test('Computer favorites appear in Audio and Video with no portable export address', (t) => {
+test('Computer favorites appear in Audio and Video and are left out of exports', (t) => {
   const state = getState();
   const { favorites } = state;
   const { activeSource, personalFilters } = view;
@@ -86,9 +106,23 @@ test('Computer favorites appear in Audio and Video with no portable export addre
   view.personalFilters.favorites.type = [];
   for (const format of ['m3u8', 'json']) {
     const { stations } = libraryExportSelection(format);
-    assert.equal(stations.length, 2);
-    assert.ok(stations.every(({ url, backups }) => !safeExternalUrl(url) && backups.length === 0));
+    assert.equal(stations.length, 0);
   }
+});
+
+test('Favorites A-Z interleaves Computer files with stations and My order keeps the saved order', (t) => {
+  const state = getState();
+  const { favorites, settings } = state;
+  t.after(() => Object.assign(state, { favorites, settings }));
+  const last = { id: 'station:last', source: 'iptv-org', title: 'Zulu' };
+  const middle = { id: 'station:middle', source: 'iptv-org', title: 'Middle' };
+  const audio = makeComputerItem({ id: 'audio', kind: 'audio', title: 'After' });
+  const video = makeComputerItem({ id: 'video', kind: 'video', title: 'Video' });
+  state.favorites = [last, middle, video, audio];
+  state.settings = { ...settings, favoritesSort: 'name' };
+  assert.deepEqual(displayFavorites(), [audio, middle, video, last]);
+  state.settings.favoritesSort = 'manual';
+  assert.equal(displayFavorites(), state.favorites);
 });
 
 test('playlist native writes succeed before local changes; replacement and removal keep favorites', async () => {

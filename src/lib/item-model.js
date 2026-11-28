@@ -86,6 +86,15 @@ export function sanitizeCaptureHeaders(value) {
   return out;
 }
 
+export function rekeyComputerItem(item, id) {
+  const itemId = 'computer:' + id;
+  Object.assign(item, {
+    id: itemId, stream_url: itemId,
+    _extra: { ...item._extra, computer: { ...item._extra?.computer, id } },
+  });
+  return item;
+}
+
 export function isComputerItem(item) {
   return item?.source === 'computer';
 }

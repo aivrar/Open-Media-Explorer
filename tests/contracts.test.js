@@ -12,6 +12,36 @@ import { FakeNodeEl } from './helpers/visualizer-fakes.js';
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 const contract = JSON.parse(await read('tests/fixtures/baseline-ui-contract.json'));
 
+test('release versions agree across the package, UI, runtime and docs', async () => {
+  const { version } = JSON.parse(await read('package.json'));
+  const lock = JSON.parse(await read('package-lock.json'));
+  const archive = 'WorldMediaWindows-' + version + '-portable.zip';
+  assert.equal(lock.version, version);
+  assert.equal(lock.packages[''].version, version);
+
+  for (const path of ['src/modes/about.js', 'src/lib/settings.js']) {
+    assert.ok((await read(path)).includes("const VERSION = '" + version + "';"), path);
+  }
+  for (const path of ['src/lib/http.js', 'worldmedia_ffmpeg.py', 'worldmedia_media.py', 'worldmedia_server.py']) {
+    const agents = [...(await read(path)).matchAll(/WorldMediaWindows\/(\d+\.\d+\.\d+)/g)];
+    assert.ok(agents.length, path);
+    for (const [, agentVersion] of agents) assert.equal(agentVersion, version, path);
+  }
+  for (const path of ['README.md', 'docs/BUILD_WINDOWS.md', 'docs/wiki/07-developer-and-release-guide.md']) {
+    assert.ok((await read(path)).includes(archive), path);
+  }
+  const notes = await read('docs/RELEASE_NOTES_' + version + '.md');
+  assert.ok(notes.startsWith('# Open Media Explorer v' + version + '\n')
+    || notes.startsWith('# Open Media Explorer v' + version + '\r\n'));
+  assert.ok(notes.includes(archive));
+  const changelog = await read('CHANGELOG.md');
+  assert.equal(changelog.match(/^## (\d+\.\d+\.\d+) - /m)?.[1], version);
+  const notices = await read('public/THIRD_PARTY_NOTICES.txt');
+  assert.ok(notices.startsWith('Open Media Explorer ' + version + ' - Third-Party Notices'));
+  assert.match(notices, /^TinyTag 2\.3\.2 - MIT$/m);
+  assert.match(notices, /^hls\.js \d+\.\d+\.\d+$/m);
+});
+
 test('frozen player and settings DOM contract matches source markup', async () => {
   const html = await read('src/index.html');
   const settings = await read('src/lib/settings.js');
@@ -147,9 +177,15 @@ test('even 8 px gaps between the bar controls; Record and EQ keep fixed widths',
   assert.ok(eq, 'EQ is 68 px wide');
   assert.match(css, /\.player-action, \.player-eq \{ flex-shrink: 0; \}/);
   assert.doesNotMatch(eq[1], /min-width/);
-  // Record, its second action, EQ and Picture share the 36 px height.
-  const buttons = css.match(/\n\.player-action,\n\.player-action-secondary,\n\.player-picture,\n\.player-eq \{([^}]*)\}/)[1];
-  assert.match(buttons, /height: 36px;/);
+  const buttons = css.match(/\n\.player-action,\n\.player-action-secondary,\n\.player-picture,\n\.player-track-button,\n\.player-eq \{([^}]*)\}/);
+  assert.ok(buttons, 'Record, Picture, Subtitles, Audio and EQ share a rule');
+  assert.match(buttons[1], /height: 36px;/);
+  const html = await read('src/index.html');
+  const actions = html.split('<div class="player-actions"')[1].split('<span id="player-capture-announcement"')[0];
+  for (const name of ['subtitles', 'audio']) {
+    assert.match(actions, new RegExp('<button id="player-' + name + '" class="player-track-button"'));
+  }
+  assert.match(css, /#player-subtitles\[aria-busy="true"\]::after \{[^}]*content: "\\2026";/);
 });
 
 test('the main header uses 32 px controls, even gaps, and fixed Sleep widths', async () => {

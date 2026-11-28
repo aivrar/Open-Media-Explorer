@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  albumsOf, artistsOf, audiobooksOf, booksOf, compareNames, discNumber, durationText, episodeCode, folderTree,
-  formatDetails, formatLabel, genresOf, movieBadges, movieCodecs, moviesOf, musicOf, prepareEntrySearch,
-  searchEntries, showsOf, sizeText, sortBy, totalDurationText, videoQuality, videoTitle, videosOf,
+  albumsOf, artistsOf, audiobooksOf, booksOf, compareNames, discNumber, durationText, durationTooltip, entryDurationText, episodeCode, folderTree,
+  episodeTitle, formatDetails, formatLabel, genresOf, movieBadges, movieCodecs, moviesOf, musicOf, prepareEntrySearch,
+  searchEntries, showsOf, sizeText, sortBy, totalDurationText, totalLengthText, videoQuality, videoTitle, videosOf,
 } from '../src/lib/computer-catalog.js';
 import { computerQueueState, playComputerEntries } from '../src/lib/computer-play.js';
 
@@ -137,10 +137,10 @@ test('durations, video titles, quality and size are compact', () => {
   for (const [seconds, expected] of [[0, '0:00'], [187.9, '3:07'], [3765, '1:02:45'], [undefined, ''], [-1, ''], [Infinity, '']]) {
     assert.equal(durationText(seconds), expected);
   }
-  assert.equal(totalDurationText(0), '0 min');
-  assert.equal(totalDurationText(47 * 60), '47 min');
-  assert.equal(totalDurationText(4320), '1 h 12 min');
-  assert.equal(totalDurationText(3600), '1 h');
+  for (const [seconds, label] of [[0, '0 s'], [40, '40 s'], [59.9, '59 s'], [60, '1 min'],
+    [47 * 60, '47 min'], [3599, '59 min'], [3600, '1 h 00 min'], [3900, '1 h 05 min'], [4320, '1 h 12 min']]) {
+    assert.equal(totalDurationText(seconds), label);
+  }
   assert.equal(totalDurationText((12 * 24 + 4) * 3600, true), '12 days 4 h');
   assert.equal(totalDurationText(86400, true), '1 day');
   assert.equal(videoTitle({ title: 'Show Name', season: 2, episode: 5 }), 'Show Name · S02E05');
@@ -153,6 +153,16 @@ test('durations, video titles, quality and size are compact', () => {
   assert.equal(sizeText(1024), '1 KB');
   assert.equal(sizeText(0), '0 B');
   assert.equal(sizeText(undefined), '');
+});
+
+test('estimated lengths are marked with a tilde and an Estimated length tooltip', () => {
+  assert.equal(entryDurationText({ duration: 1_048, duration_estimated: true }), '~17:28');
+  assert.equal(entryDurationText({ duration: 1_048 }), '17:28');
+  assert.equal(entryDurationText({ duration: 1_048, duration_estimated: false }), '17:28');
+  assert.equal(durationTooltip({ duration: 1_048, duration_estimated: true }), 'Estimated length');
+  assert.equal(durationTooltip({ duration: 1_048 }), '');
+  assert.equal(totalLengthText({ duration: 1_048, duration_estimated: true }), '~17 min');
+  assert.equal(totalLengthText({ duration: 1_048 }), '17 min');
 });
 
 test('playback passes the visible order, requested index and media type to the player', async (t) => {
@@ -173,14 +183,19 @@ test('playback passes the visible order, requested index and media type to the p
   await playComputerEntries(entries, 2, { play });
   const [video] = play.mock.calls[1].arguments;
   assert.equal(video.type, 'video');
-  assert.equal(video.title, 'Show');
-  assert.deepEqual(video._extra.computer, { id: 'c', artist: '', album: '', duration: null, format: '', formatDetails: '' });
-  assert.equal(computerQueueState().index, 2);
-  assert.deepEqual(computerQueueState().entries.map(({ id }) => id), ['a', 'b', 'c']);
+  assert.equal(video.title, 'Show · S02E05');
+  assert.deepEqual(video._extra.computer, {
+    id: 'c', artist: '', album: '', duration: null, format: '', formatDetails: '', kind: 'Episode', episodeTitle: '',
+  });
+  // The queue travels with the play call; the player commits it when playback switches.
+  const queued = play.mock.calls[1].arguments[1].computerQueue;
+  assert.equal(queued.index, 2);
+  assert.deepEqual(queued.entries.map(({ id }) => id), ['a', 'b', 'c']);
   await playComputerEntries(entries, 0, { play, shuffle: true, random: () => 0 });
   assert.equal(play.mock.calls[2].arguments[0].id, 'computer:a');
-  assert.equal(computerQueueState().index, 0);
-  assert.deepEqual(computerQueueState().entries.map(({ id }) => id), ['a', 'c', 'b']);
+  const shuffled = play.mock.calls[2].arguments[1].computerQueue;
+  assert.equal(shuffled.index, 0);
+  assert.deepEqual(shuffled.entries.map(({ id }) => id), ['a', 'c', 'b']);
   assert.deepEqual(entries.map(({ id }) => id), ['a', 'b', 'c']);
 });
 
@@ -211,6 +226,32 @@ test('genre tags split on three separators and only count each song once per nor
     ['Fólk', ['three', 'four']], ['Pop', ['one', 'two', 'three']], ['Rock', ['one', 'two', 'three']],
     ['Zydeco', ['seven']], ['Unknown', ['five', 'six']],
   ]);
+});
+
+test('genre slashes split only when every trimmed part has at least three characters', () => {
+  for (const [label, expected] of [
+    ['Pop Rock/Synth-pop/Ballad', ['Ballad', 'Pop Rock', 'Synth-pop']],
+    [' AC/DC ; R/B , Country', ['AC/DC', 'Country', 'R/B']],
+    [' Funk / Pop / R ', ['Funk / Pop / R']],
+    ['Jazz/ Pop', ['Jazz', 'Pop']],
+  ]) {
+    assert.deepEqual(genresOf([{ genre: label }]).map(({ title }) => title), expected);
+  }
+});
+
+test('album formats compare codec, resolution and a five-percent bitrate range', () => {
+  const mp3 = { kind: 'audio', acodec: 'mp3', sample_rate: 44100, channels: 2, bitrate: 100000 };
+  for (const [changes, expected] of [
+    [{ bitrate: 105000 }, 'MP3 · 44.1 kHz · Stereo · 100 kbps'],
+    [{ bitrate: 105001 }, 'MP3 · 44.1 kHz · Stereo'],
+    [{ bitrate: undefined }, 'MP3 · 44.1 kHz · Stereo'],
+    [{ sample_rate: 48000 }, 'Mixed'],
+    [{ acodec: 'aac' }, 'Mixed'],
+    [{ bits: 16 }, 'Mixed'],
+  ]) {
+    const [album] = albumsOf([{ ...mp3, rel: '1.mp3' }, { ...mp3, ...changes, rel: '2.mp3' }]);
+    assert.equal(album.format === 'Mixed' ? album.format : album.formatDetails, expected);
+  }
 });
 
 test('folder nodes keep saved roots separate, track direct files and expose exactly their ordered subtree', () => {
@@ -258,11 +299,33 @@ test('movies and shows split on either episode field, with cleaned show names an
   assert.deepEqual([special, first, otherSeason, unknownSeason].map(episodeCode), ['S00E01', 'S01E02', 'S02', 'E03']);
 });
 
+test('shows keep roots and series directories separate and fold season folders', () => {
+  const paths = [
+    ['one', 'Copy A/Show/Season 1/Show.S01E02E03.mkv', 1, 2, 'E03', ''],
+    ['one', 'Copy A/Show/S01/Show.S01E04-E05.Double.mkv', 1, 4, 'E05 Double', 'Double'],
+    ['one', 'Copy A/Show/Staffel 2/Show.S02E01.mkv', 2, 1, 'Pilot'],
+    ['one', 'Copy A/Show/Specials/Show.S00E01.mkv', 0, 1, 'Special'],
+    ['one', 'Copy B/Show/Show.S01E01.mkv', 1, 1, 'Pilot'],
+    ['two', 'Copy A/Show/Show.S01E01.mkv', 1, 1, 'Pilot'],
+  ];
+  const entries = paths.map(([folder, rel, season, episode, title, episode_title], id) => ({
+    id, folder, rel, season, episode, title, episode_title,
+  }));
+  const shows = showsOf(entries);
+  assert.equal(shows.length, 3);
+  const show = shows.find((group) => group.entries.length === 4);
+  assert.deepEqual(show.entries.map((entry) => episodeCode(entry)), ['S00E01', 'S01E02-E03', 'S01E04-E05', 'S02E01']);
+  assert.deepEqual(show.rows.flatMap(({ episodes }) => episodes.map(({ entry }) => episodeTitle(entry))),
+    ['Special', '', 'Double', 'Pilot']);
+  assert.deepEqual(show.rows.flatMap(({ episodes }) => episodes.map(({ index }) => index)), [0, 1, 2, 3]);
+  assert.deepEqual(show.seasons.get(1), entries.slice(0, 2));
+});
+
 test('movie badges handle cropped wide releases, both 10-bit signals, and surround layouts', () => {
   for (const [entry, badges] of [
-    [{ width: 3840, height: 1600, pix_fmt: 'yuv420p10le', channels: 8 }, ['4K', 'HDR', '7.1']],
-    [{ width: 1920, height: 800, vcodec: 'hevc', pix_fmt: 'p010le', channels: 6 }, ['1080p', 'HDR', '5.1']],
-    [{ height: 720, vcodec: 'av1', bits: 10, channels: 2 }, ['720p', 'HDR']],
+    [{ width: 3840, height: 1600, pix_fmt: 'yuv420p10le', channels: 8 }, ['4K', '10-bit', '7.1']],
+    [{ width: 1920, height: 800, vcodec: 'hevc', pix_fmt: 'p010le', channels: 6 }, ['1080p', '10-bit', '5.1']],
+    [{ height: 720, vcodec: 'av1', bits: 10, channels: 2 }, ['720p', '10-bit']],
     [{ height: 540, vcodec: 'av1', bits: 8, channels: 1 }, ['SD']],
     [{ height: 2160, vcodec: 'hevc', pix_fmt: 'yuv420p', channels: 4 }, ['4K', '4 ch']],
     [{}, []],

@@ -22,10 +22,11 @@ import {
   removeFavorite as appRemoveFavorite, saveSettings, subscribe as appSubscribe,
 } from '../lib/state.js';
 import {
-  PLAYER_SILENT_CHANGE, getAudioSignal, getCurrentItem as appCurrentItem,
-  getNowPlaying as appNowPlaying, getCurrentPart, isMediaAdvancing, isPlayerSilent,
+  COMPUTER_CONVERTED_CHANGE, COMPUTER_LEVELLING_CHANGE, PLAYER_SILENT_CHANGE,
+  getAudioSignal, getComputerLevellingDetails, getCurrentItem as appCurrentItem,
+  getNowPlaying as appNowPlaying, getCurrentPart, isComputerPlaybackConverted, isMediaAdvancing, isPlayerSilent,
 } from '../lib/player.js';
-import { durationText } from '../lib/computer-catalog.js';
+import { durationTooltip, entryDurationText } from '../lib/computer-catalog.js';
 import { isComputerItem } from '../lib/item-model.js';
 import { partLabel } from '../lib/media-parts.js';
 import { NOW_PLAYING_EVENT } from '../lib/now-playing.js';
@@ -37,7 +38,7 @@ import { getSourceLabel } from '../lib/sources.js';
 import { cleanBitrate, cleanCodec, formatStreamQuality } from '../lib/stream-quality.js';
 import { onPlayedStreamChange, playedStreamOf, stationStreamLabel } from '../lib/played-streams.js';
 import {
-  computerArtSource, isArtworkRelayUrl, loadArtworkImage, resolveArtworkRelay, stationImageSourceFor,
+  computerItemArtSource, isArtworkRelayUrl, loadArtworkImage, resolveArtworkRelay, stationImageSourceFor,
 } from '../lib/artwork.js';
 import { onStationImagesChange as appOnStationImagesChange } from '../lib/station-images.js';
 import { artworkInitials, initialsHue } from '../lib/initials.js';
@@ -193,15 +194,24 @@ function playedFormat(item, stream) {
 }
 
 /** The stream details as [label, value] rows, in order; only what is known. */
-export function detailRows(item, { stream = null, playedMs = null, playing = false, technical = false } = {}) {
+export function detailRows(item, { stream = null, playedMs = null, playing = false, technical = false, levelling = null } = {}) {
   if (!item) return [];
   const rows = [];
   if (isComputerItem(item)) {
-    const { duration, format, formatDetails } = item._extra?.computer || {};
-    const fileFormat = (technical && formatDetails) || format;
-    const length = durationText(duration);
-    if (fileFormat) rows.push(['Format', fileFormat]);
-    if (length) rows.push(['Length', length]);
+    const computer = item._extra?.computer || {};
+    const { format = '', formatDetails, bitrate } = computer;
+    const audio = item.type === 'audio';
+    const legacyBitrate = audio ? / ([\d.,]+ kbps)$/u.exec(format)?.[1] : '';
+    const baseFormat = legacyBitrate ? format.slice(0, -legacyBitrate.length).trimEnd() : format;
+    const fileFormat = (audio && technical && formatDetails) || baseFormat;
+    const length = entryDurationText(computer);
+    if (levelling) rows.push(['Format', [fileFormat, levelling.text].filter(Boolean).join(' \u00b7 '), levelling.title]);
+    else if (fileFormat) rows.push(['Format', fileFormat]);
+    if (audio && (bitrate || legacyBitrate)) rows.push(['Bitrate', bitrate || legacyBitrate]);
+    if (length) {
+      const tooltip = durationTooltip(computer);
+      rows.push(tooltip ? ['Length', length, tooltip] : ['Length', length]);
+    }
     rows.push(['Source', 'Computer']);
     return rows;
   }
@@ -230,7 +240,7 @@ export function shownItem(item, favorite, names) {
  */
 export function nowPlayingView({
   item = null, favorite = false, names = new Map(), groups = null, nowPlaying = null,
-  stream = null, playedMs = null, playing = false, part = null, technical = false,
+  stream = null, playedMs = null, playing = false, part = null, technical = false, levelling = null,
 } = {}) {
   if (!item) return { empty: true };
   const shown = shownItem(item, favorite, names);
@@ -238,20 +248,21 @@ export function nowPlayingView({
   const renamed = shown.__favoriteName === true;
   const categoryId = favorite && groups ? groups.groupOf(item.id) : '';
   const local = isComputerItem(item);
-  const { artist, album } = item._extra?.computer || {};
+  const { artist, album, episodeTitle } = item._extra?.computer || {};
+  const localSubtitle = item.type === 'audio' ? [artist, album].filter(Boolean).join(' \u00b7 ') : episodeTitle || '';
   return {
     empty: false,
     name,
     originalName: renamed ? (shown.originalTitle || NOW_PLAYING_TEXT.untitled) : '',
     category: categoryId ? groups.nameOf(categoryId) || '' : '',
     kind: kindText(item),
-    part: local ? (item.type === 'audio' ? [artist, album].filter(Boolean).join(' \u00b7 ') : '') : partLabel(item, part),
+    part: local ? localSubtitle : partLabel(item, part),
     favorite: favorite === true,
     initials: artworkInitials(name),
     hue: initialsHue(name),
     logo: item.type === 'radio' || item.type === 'tv',
     song: songView(item, nowPlaying),
-    rows: detailRows(item, { stream, playedMs, playing, technical }),
+    rows: detailRows(item, { stream, playedMs, playing, technical, levelling }),
   };
 }
 
@@ -269,6 +280,8 @@ function defaultDeps() {
     subscribe: appSubscribe,
     getCurrentItem: appCurrentItem,
     getCurrentPart,
+    getComputerLevellingDetails,
+    isComputerPlaybackConverted,
     getNowPlaying: appNowPlaying,
     isPlaying: () => getState().isPlaying === true,
     isAdvancing: isMediaAdvancing,
@@ -387,9 +400,10 @@ export function mountNowPlaying(host, options = {}) {
 
   const details = make('section', 'np-details', { 'aria-labelledby': 'np-details-heading' });
   const facts = make('dl', 'np-facts');
+  const convertedCopy = make('p', '', null, 'Playing a converted copy');
   const bestHost = make('div', 'np-best');
   const detailsHeading = make('h3', 'np-label', { id: 'np-details-heading' }, NOW_PLAYING_TEXT.detailsHeading);
-  append(details, detailsHeading, facts, bestHost);
+  append(details, detailsHeading, facts, convertedCopy, bestHost);
 
   append(info,
     kind,
@@ -453,6 +467,7 @@ export function mountNowPlaying(host, options = {}) {
       groups: item ? deps.favoriteGroups() : null,
       nowPlaying: deps.getNowPlaying(),
       part: item ? deps.getCurrentPart(item.id) : null,
+      levelling: item ? deps.getComputerLevellingDetails(item.id) : null,
       stream: item ? deps.playedStream(item) : null,
       playedMs: item ? deps.playClock.played(item.id) : null,
       playing: deps.isPlaying(),
@@ -477,7 +492,7 @@ export function mountNowPlaying(host, options = {}) {
   async function loadPicture(item, shown, signal, mine) {
     const options = { signal, priority: NOW_PLAYING_ART_PRIORITY };
     if (isComputerItem(item)) {
-      const source = computerArtSource(item._extra?.computer?.id, { large: true });
+      const source = computerItemArtSource(item, { large: true });
       if (!source) return '';
       await deps.loadImage(artImg, source, {
         ...options,
@@ -515,7 +530,7 @@ export function mountNowPlaying(host, options = {}) {
   // fills it in when its stream resolves, and the player sends the item again).
   function pictureKey(item, shown) {
     if (!item) return '';
-    if (isComputerItem(item)) return computerArtSource(item._extra?.computer?.id, { large: true });
+    if (isComputerItem(item)) return computerItemArtSource(item, { large: true });
     // The user's picture wins; one that fails is dropped by artwork.js, which
     // changes this key, so the relay artwork matters only without it.
     const custom = deps.customSourceFor(shown) || '';
@@ -574,12 +589,15 @@ export function mountNowPlaying(host, options = {}) {
   }
 
   function renderFacts(rows) {
+    convertedCopy.hidden = !(isComputerItem(current) && deps.getSettings().showTechnicalDetails === true
+      && deps.isComputerPlaybackConverted(current.id));
     const key = JSON.stringify(rows);
     if (key === factsKey) return;
     factsKey = key;
     facts.replaceChildren();
-    for (const [label, value] of rows) {
-      append(facts, append(make('div', 'np-fact'), make('dt', '', null, label), make('dd', '', null, value)));
+    for (const [label, value, tooltip] of rows) {
+      const detail = make('dd', '', tooltip ? { title: tooltip } : null, value);
+      append(facts, append(make('div', 'np-fact'), make('dt', '', null, label), detail));
     }
   }
 
@@ -739,6 +757,8 @@ export function mountNowPlaying(host, options = {}) {
   on('current-item', render);
   on('playing-change', render);
   on(PLAYER_SILENT_CHANGE, syncMeter);
+  on(COMPUTER_CONVERTED_CHANGE, render);
+  on(COMPUTER_LEVELLING_CHANGE, () => renderFacts(view().rows || []));
   // The clock starts and stops with this (play-clock.js), and the timer too.
   on(MEDIA_ADVANCING_EVENT, render);
   on(NOW_PLAYING_EVENT, render);
@@ -798,7 +818,7 @@ export function mountNowPlaying(host, options = {}) {
     meter,
     parts: {
       empty, layout, surpriseToggle, surpriseArea, title, kind, original, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
-      announcer, part, detailsHeading, facts, bestHost, art, artImg, artInitials, backdrop, backdropImg, meterBox, canvas, mutedLabel, libraryBtn, tunerBtn,
+      announcer, part, detailsHeading, facts, convertedCopy, bestHost, art, artImg, artInitials, backdrop, backdropImg, meterBox, canvas, mutedLabel, libraryBtn, tunerBtn,
     },
     get timerPending() { return tick !== null || copyTimer !== null; },
     get pictureLoading() { return Boolean(picture.abort); },

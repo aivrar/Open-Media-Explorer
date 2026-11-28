@@ -106,6 +106,12 @@ test('saved folders show the full path and the unavailable folder has a status',
   assert.equal(byText(second, videos.path).title, videos.path);
   assert.equal(byText(first, 'Not connected').getAttribute('aria-hidden'), 'true');
   assert.equal(byText(second, 'Not connected').getAttribute('aria-hidden'), null);
+  assert.equal(byText(first, 'Locate...'), undefined);
+  const locate = byText(second, 'Locate...');
+  assert.equal(locate.tagName, 'BUTTON');
+  assert.equal(locate.type, 'button');
+  assert.equal(second.children.at(-2), locate);
+  assert.equal(second.children.at(-1), removeOf(second, videos));
   assert.equal(removeOf(second, videos).textContent, 'Remove');
   assert.equal(removeOf(second, videos).title, 'Stop showing this folder. Files are not deleted.');
 });
@@ -123,6 +129,71 @@ test('the native picker adds its chosen path and refreshes from the mutation res
   assert.ok(visible(byText(host, music.path)));
   assert.equal(visible(byTag(host, 'FORM')), false);
   assert.equal(doc.activeElement, add);
+});
+
+test('Locate shows the row as busy and refreshes the list after the new folder is found', async (t) => {
+  const selected = Promise.withResolvers();
+  const relocated = Promise.withResolvers();
+  const updated = folder(videos.id, 'E:\\Videos');
+  const pick = t.mock.fn(() => selected.promise);
+  const relocate = t.mock.fn(() => relocated.promise);
+  const changed = t.mock.fn();
+  const { host, doc } = await mount(t, {
+    initialFolders: [music, videos], pickComputerFolder: pick, relocateComputerFolder: relocate,
+    onFoldersChanged: changed,
+  });
+  const locate = byText(host, 'Locate...');
+  const row = locate.parentElement;
+  locate.focus();
+  assert.equal(doc.activeElement, locate);
+  click(locate);
+  assert.equal(row.getAttribute('aria-busy'), 'true');
+  assert.ok(byText(row, 'Locating...'));
+  assert.equal(locate.disabled, true);
+  assert.equal(removeOf(row, videos).disabled, true);
+  click(locate);
+  assert.equal(pick.mock.callCount(), 1);
+
+  selected.resolve({ path: updated.path, available: true });
+  await settle();
+  assert.equal(row.getAttribute('aria-busy'), 'true');
+  assert.deepEqual(relocate.mock.calls[0].arguments.slice(0, 2), [videos.id, updated.path]);
+  relocated.resolve({ folder: updated, folders: [music, updated] });
+  await settle();
+  assert.deepEqual(changed.mock.calls[0].arguments, [[music, updated]]);
+  assert.ok(byText(host, updated.path));
+  assert.equal(byText(host, 'Locate...'), undefined);
+  assert.equal(doc.activeElement, removeOf(host, updated));
+  assert.equal(doc.activeElement.disabled, false);
+  assert.equal(alertOf(host).textContent, '');
+});
+
+test('Locate reports a mismatch in the folder alert and ignores picker cancellation', async (t) => {
+  const message = 'That folder does not look like the same collection.';
+  const pick = t.mock.fn(async () => ({ path: '', available: true }));
+  pick.mock.mockImplementationOnce(async () => ({ path: music.path, available: true }));
+  const relocate = t.mock.fn(async () => {
+    throw new ControlApiError('COMPUTER_FOLDER_MISMATCH', message, 409);
+  });
+  const changed = t.mock.fn();
+  const { host, doc } = await mount(t, {
+    initialFolders: [videos], pickComputerFolder: pick, relocateComputerFolder: relocate,
+    onFoldersChanged: changed,
+  });
+  const locate = byText(host, 'Locate...');
+  click(locate);
+  await settle();
+  assert.equal(alertOf(host).textContent, message);
+  assert.equal(locate.parentElement.getAttribute('aria-busy'), null);
+  assert.ok(byText(locate.parentElement, 'Not connected'));
+  assert.equal(doc.activeElement, locate);
+  assert.equal(locate.disabled, false);
+  click(locate);
+  await settle();
+  assert.equal(relocate.mock.callCount(), 1);
+  assert.equal(changed.mock.callCount(), 0);
+  assert.equal(alertOf(host).textContent, message);
+  assert.equal(doc.activeElement, locate);
 });
 
 test('cancelling the native picker does not add or change the list or show a message', async (t) => {

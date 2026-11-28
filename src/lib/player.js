@@ -5,18 +5,32 @@
 
 import { getState, setCurrentItem, setPlaying, emit, subscribe, loadVolume, saveVolume,
          addFavorite, removeFavorite, isFavorite, persistFavoriteMetadata,
-         saveSettings } from './state.js';
+         saveSettings, withComputerStars } from './state.js';
 import { getSourceLabel, loadAdapter } from './sources.js';
 import { postSilent } from './http.js';
 import {
   artworkSourceFor, STATION_IMAGE_CLASS, isArtworkRelayUrl, loadArtworkImage, resolveArtworkRelay,
 } from './artwork.js';
-import { isComputerItem } from './item-model.js';
-import { openComputerMedia } from './computer-client.js';
+import { isComputerItem, rekeyComputerItem } from './item-model.js';
+import {
+  computerHlsToken, computerMediaToken, keepComputerMedia, measureComputerLoudness,
+  openComputerMedia, releaseComputerHls, releaseComputerMedia,
+} from './computer-client.js';
+import { isAudiobook } from './computer-catalog.js';
+import {
+  computerLevelling, createLoudnessRequests, hasTrackGain, isComputerMusic, levellingMode, levellingPreamp,
+  LEVELLING_RAMP_SECONDS, loudnessFields, sameLoudnessFile,
+} from './computer-levelling.js';
+import { computerLibrary } from './computer-library.js';
+import { bindComputerTracks } from './computer-tracks.js';
+import {
+  computerTrackFileKey, loadComputerTrackPrefs, preferredComputerAudio, rekeyComputerTrackFile, rememberComputerTracks,
+} from './computer-track-prefs.js';
 import { chapterSteps } from '../modes/computer-chapters.js';
 import {
-  cancelComputerAdvance, clearComputerQueue, computerOpenMessage, computerQueueState, computerSubtitle,
+  cancelComputerAdvance, clearComputerQueue, setComputerQueue, computerOpenMessage, computerQueueState, computerSubtitle,
   computerTrackFailed, resetComputerTrackFailures, createComputerResume, isComputerFormatError, moveComputerQueue,
+  computerHlsConfig, computerHlsErrorMessage, isComputerFolderRefusal, makeComputerItem, moveComputerQueueEntries,
 } from './computer-play.js';
 import {
   markStationImageFailed, onStationImagesChange, peekStationImageUrl, stationImageSourceFor, stationImageUrl,
@@ -65,8 +79,11 @@ import { hasPartsSource, itemForPart, loadParts, partLabel, resumablePart } from
 import { partResumeGeneration, readPartResume, rememberPartResume } from './part-resume.js';
 
 export const PLAYER_SILENT_CHANGE = 'player-silent-change';
+export const COMPUTER_CONVERTED_CHANGE = 'computer-converted-change';
+export const COMPUTER_LEVELLING_CHANGE = 'computer-levelling-change';
 
 let Hls = null;
+let hlsLoader = loadHlsIfNeeded;
 let hlsInstance = null;
 let hlsRecoverySession = null;
 let hlsVideoQuality = null;
@@ -76,6 +93,19 @@ let dashSession = null;
 let currentItem = null;
 let partPlayback = null;
 let computerPlayback = null;
+let computerStandby = null;
+let standbyOpening = false;
+let pendingComputerStart = null;
+const COMPUTER_PREPARING_MS = 400;
+// Only promote a recent buffer, within the server's 120-second standby lease.
+const STANDBY_MAX_AGE_MS = 60_000;
+let computerTracks = null;
+let restoreComputerAudioPoster = null;
+let computerTrackMessage = '';
+let computerTrackMessageTimer;
+let computerOpenRetryable = false;
+let computerStartAt;
+let computerRetryConvert = false;
 let pendingPartResume = null;
 let bar = null;
 let elements = null;
@@ -86,6 +116,7 @@ let mediaPriorityActive = false;
 let playAttemptToken = 0;
 const playback = createPlaybackState();
 const mediaEventBindings = new Map();
+let playbackActions = 0;
 let playToken = 0; // monotonic counter — guards against rapid item switches
 // Auto (verified): the verified better stream the current station plays on.
 let verifiedPlaying = null;
@@ -117,13 +148,50 @@ let eqSignalMonitorToken = 0; // cancels stale/duplicate analyser checks
 let activeRelayId = '';
 let activePlaybackRelayed = false;
 let metadataArtworkToken = 0;
+const audioStarts = new Set();
 const audioEngine = createAudioEngine({
+  isPlaybackPending: () => audioStarts.size > 0 || Boolean(pendingComputerStart)
+    || (pendingPlay && playback.owns(pendingPlay.element, pendingPlay.generation)),
   onStatus: (status) => emit('eq-engine-change', status),
 });
 
+async function duringAudioStart(start) {
+  const pending = {};
+  audioStarts.add(pending);
+  audioEngine.updateIdle();
+  try {
+    return await start();
+  } finally {
+    audioStarts.delete(pending);
+    audioEngine.updateIdle();
+  }
+}
+
+function clearAudioStarts() {
+  audioStarts.clear();
+  audioEngine.updateIdle();
+}
+
+let levellingDetails = null;
+const loudnessRequests = createLoudnessRequests({
+  measure: measureComputerLoudness,
+  onResult(file, fields) {
+    computerLibrary.acceptLoudness(file, fields);
+    const entry = computerPlayback?.loudnessEntry;
+    if (!entry || !sameLoudnessFile(entry, file) || hasTrackGain(entry)) return;
+    computerPlayback.loudnessEntry = { ...entry, ...fields };
+    Object.assign(currentItem._extra.computer, fields);
+    applyComputerLevelling();
+  },
+});
+
 // The sound for visuals (the player-bar meter), read from the engine's side
-// tap. Only an element that is playing through the relay and is attached to
-// a running graph is read; nothing here creates or resumes the context.
+// tap. Only same-origin playback attached to a running graph is read.
+// Nothing here creates or resumes the context.
+let gaplessSignalSource;
+const signalSourceKey = () => gaplessSignalSource?.generation === playback.generation
+  ? gaplessSignalSource.key : `${playToken}:${playback.generation}`;
+
 const audioSignal = createAudioSignal({
   source: {
     isPlaying: () => getState().isPlaying === true,
@@ -140,13 +208,14 @@ const audioSignal = createAudioSignal({
     },
     getAnalyser: () => {
       const el = playback.activeElement;
-      if (!el || !activePlaybackRelayed || playbackProblem || el.paused || el.ended) return null;
+      if (!el || !activePlaybackRelayed || playbackProblem || ((el.paused || el.ended) && !readyComputerStandby(el))) return null;
       return audioEngine.visualTapFor(el);
     },
     release: () => audioEngine.releaseVisualTap(),
-    // Changes with every new item (playToken) and every element switch or
-    // reconnect (playback.generation), so visuals can reset beat tracking.
-    getSourceKey: () => `${playToken}:${playback.generation}`,
+    // A gapless handoff keeps reading the same post-EQ tap.
+    getSourceKey: signalSourceKey,
+    getHandoffTime: () => gaplessSignalSource?.generation === playback.generation
+      ? gaplessSignalSource.time : undefined,
   },
 });
 
@@ -288,10 +357,10 @@ function syncComputerMediaSession(item, artwork = elements?.art.getAttribute('sr
   if (!mediaSession || typeof globalThis.MediaMetadata !== 'function') return;
   try {
     if (isComputerItem(item)) {
-      const { artist, album } = item._extra?.computer || {};
+      const { artist, album, episodeTitle } = item._extra?.computer || {};
       computerMediaMetadata ??= { previous: mediaSession.metadata ?? null };
       mediaSession.metadata = new globalThis.MediaMetadata({
-        title: shownTitle(item), artist: artist || '', album: album || '',
+        title: shownTitle(item), artist: episodeTitle ?? artist ?? '', album: album || '',
         artwork: artwork ? [{ src: artwork }] : [],
       });
     } else if (computerMediaMetadata) {
@@ -409,6 +478,7 @@ function bindElements() {
   bar = $('player-bar');
   elements = {
     audio:    $('audio-el'),
+    standby:  $('computer-audio-el'),
     video:    $('video-el'),
     title:    $('player-title'),
     source:   $('player-source'),
@@ -760,6 +830,7 @@ function noteTimeline(delivery = 'unknown') {
 function syncPlaybackUi(reason = 'sync') {
   if (!elements) return;
   const el = playback.activeElement;
+  if (el?.ended && getState().isPlaying && readyComputerStandby(el)) return;
   const hasSource = Boolean(el && (el.src || el.currentSrc || hlsInstance || dashSession));
   const isPlaying = Boolean(
     el && hasSource && !playbackProblem && !el.paused && !el.ended
@@ -776,7 +847,7 @@ function syncPlaybackUi(reason = 'sync') {
   elements.play.setAttribute('aria-pressed', isPlaying ? 'true' : 'false');
   // A reconnecting or given-up live stream keeps Play available even after its
   // media was torn down: pressing it runs the full rebuild.
-  const canRetry = Boolean(currentItem && playbackProblem?.retry);
+  const canRetry = Boolean(currentItem && (playbackProblem?.retry || canRestartComputerSession()));
   // While the next item connects (no source yet, no problem) Play stays in
   // place, only disabled: hiding it for that moment narrowed the controls
   // column, so the whole bar (title, sound meter, times) jumped sideways and
@@ -788,12 +859,15 @@ function syncPlaybackUi(reason = 'sync') {
 
   let liveVideo = false;
   if (el) {
+    const duration = computerDuration(el);
+    const position = computerPlayback?.finished && hasSeekableLength(duration)
+      ? duration : computerPosition(el);
     const dashLive = dashLiveNow();
     const nativeHls = !hlsInstance && activeStreamKind() === 'hls';
     const hlsLive = nativeHls && hasSeekableLength(el.duration)
       ? !el.seekable?.length : playSession.hlsLive;
     const timeline = mediaTimeline({
-      duration: el.duration,
+      duration,
       delivery: currentItem?.delivery,
       type: currentItem?.type,
       hlsLive,
@@ -810,7 +884,7 @@ function syncPlaybackUi(reason = 'sync') {
       noteTimeline('on-demand');
     } else noteTimeline();
     // Live: the time played, never the stream's own position.
-    elements.time.textContent = fmtTime(timeline.live ? playedSeconds() : el.currentTime);
+    elements.time.textContent = fmtTime(timeline.live ? playedSeconds() : position);
     const withLength = timeline.seekable;
     // A live stream (internet radio, live TV) cannot be moved along: its
     // seek bar and the empty length beside it are not shown. They keep their
@@ -826,9 +900,9 @@ function syncPlaybackUi(reason = 'sync') {
     elements.seek.classList.toggle('is-live', timeline.live);
     if (withLength) {
       elements.seek.disabled = false;
-      elements.dur.textContent = fmtTime(el.duration);
-      elements.seek.max = String(Math.floor(el.duration));
-      if (!el.__seeking) elements.seek.value = String(Math.floor(el.currentTime));
+      elements.dur.textContent = fmtTime(duration);
+      elements.seek.max = String(Math.floor(duration));
+      if (!el.__seeking) elements.seek.value = String(Math.floor(position));
     } else {
       elements.seek.disabled = true;
       elements.dur.textContent = '--:--';
@@ -877,6 +951,33 @@ function setSourceLine(text, { status = false, hover = '', itemLine = false, son
   metaLineShowsItem = itemLine && !status;
   // The song stands out (larger, brighter; base.css .player-source.is-song).
   elements.source.classList?.toggle?.('is-song', song === true && !status);
+}
+
+function clearComputerTrackMessage() {
+  clearTimeout(computerTrackMessageTimer);
+  computerTrackMessage = '';
+}
+
+export function showComputerPlayMessage(message, { transient = false, duration = 4_000 } = {}) {
+  if (!currentItem || !elements || bar.hidden) return false;
+  clearComputerTrackMessage();
+  setSourceLine(message, { status: true });
+  if (transient) {
+    computerTrackMessage = message;
+    computerTrackMessageTimer = setTimeout(() => {
+      computerTrackMessage = '';
+      if (elements.source.textContent !== message) return;
+      if (playbackProblem) {
+        setSourceLine(reconnectStatus || playbackProblem.message || 'This stream could not be played', { status: true });
+      } else setMetaText(currentItem);
+    }, duration);
+  }
+  return true;
+}
+
+export function showComputerSelectionMessage(message) {
+  clearPendingComputerStart();
+  return showComputerPlayMessage(message, { transient: true, duration: 5_000 });
 }
 
 /** Play failed before there was any playable stream. The capture controls
@@ -994,7 +1095,9 @@ function cancelReconnect({ keepAttempt = false } = {}) {
 
 /** A user pause (the Play/Pause button, Media Session pause). */
 function pauseFromUser() {
+  playbackActions++;
   startWatch.end();
+  playAttemptToken++;
   // A pause during a start is no result for "Did not play last time".
   startOutcome.cancel();
   const el = getActiveEl();
@@ -1063,6 +1166,7 @@ async function runReconnectAttempt() {
  *  playback after a cancel or a timeout. */
 function abandonReconnectAttempt() {
   playToken++;
+  clearAudioStarts();
   cancelPendingResolution('Reconnect attempt abandoned');
   releaseRelay(0);
   invalidatePlaybackOwnership();
@@ -1155,11 +1259,26 @@ function noteStartFailure(error, token) {
 
 async function attemptMediaPlay(el) {
   const attempt = ++playAttemptToken;
-  pendingPlay = { element: el, attempt };
+  const generation = playback.generation;
+  pendingPlay = { element: el, attempt, generation };
+  audioEngine.updateIdle();
   try {
+    // The running path reaches play() synchronously, including gapless handoffs.
+    if (audioEngine.isAttached(el) && !audioEngine.isRunning()) {
+      const ready = await audioEngine.resume();
+      if (attempt !== playAttemptToken || !playback.owns(el, generation)) return false;
+      if (!ready) {
+        const message = 'Equalizer audio could not resume. Press Play to retry.';
+        if (computerPlayback?.hls) failComputerPlayback(message, { countFailure: false });
+        else showBrokenState(message, { showNext: false });
+        return false;
+      }
+    }
     await el.play();
+    return true;
   } finally {
     if (pendingPlay?.attempt === attempt) pendingPlay = null;
+    audioEngine.updateIdle();
   }
 }
 
@@ -1185,7 +1304,7 @@ function rememberCurrentPosition(el = getActiveEl(), { force = true } = {}) {
   const local = computerPlayback;
   if (local) {
     if (local.started && !local.seekPending && !local.finished && !playbackProblem && el && !el.ended
-        && (force || !el.paused)) local.resume.save(el, force);
+        && (force || !el.paused)) local.resume.save(el, force, computerAdvanced(local, el));
     return;
   }
   const part = partPlayback;
@@ -1200,18 +1319,157 @@ function rememberCurrentPosition(el = getActiveEl(), { force = true } = {}) {
   rememberPartResume(currentItem.id, part.parts[part.index].key, seconds, part.epoch);
 }
 
-function canAdvanceAfterTrack() {
+function sleepAllowsPlayback() {
   const deadline = getState().sleepTimer.until;
   return !playSession.sleepExpired && (deadline == null || Date.now() < deadline);
 }
 
-function finishComputerTrack(el) {
+function canAdvanceAfterTrack() {
+  return !pendingComputerStart && sleepAllowsPlayback();
+}
+
+function computerAdvanced(local, el) {
+  return local.advanced || (local.started && !el.seeking && !playSession.seeking && el.currentTime > local.resumeOrigin);
+}
+
+function discardComputerStandby() {
+  const slot = computerStandby;
+  if (!slot) return;
+  computerStandby = null;
+  slot.controller.abort();
+  slot.unbind?.();
+  if (slot.src) clearMedia(slot.el);
+  releaseComputerAnswer(slot.media);
+}
+
+export function followComputerPlaybackMoves(moves, entriesById) {
+  const destinations = moveComputerQueueEntries(moves, entriesById);
+  const slot = computerStandby;
+  if (slot && slot.queue.entries[slot.index + 1] !== slot.entry) {
+    discardComputerStandby();
+    if (computerPlayback) computerPlayback.standbyAttempted = false;
+  }
+  if (!isComputerItem(currentItem)) return;
+  const from = currentItem._extra?.computer?.id;
+  const to = destinations.get(from);
+  if (!to || to === from) return;
+  const oldItemId = currentItem.id;
+  rekeyComputerItem(currentItem, to);
   const local = computerPlayback;
-  if (!el.ended || local.finished) return;
+  if (local) {
+    if (local.loudnessEntry) local.loudnessEntry = { ...local.loudnessEntry, id: to };
+    local.trackFile = rekeyComputerTrackFile(local.trackFile, to);
+    computerTracks?.rekey(to, local.trackFile);
+  }
+  playClock.rekey(oldItemId, currentItem.id);
+  setCurrentItem(currentItem, getState().currentStream);
+}
+
+function matchesComputerQueue(slot, active) {
+  const queue = computerQueueState();
+  return queue === slot.queue && queue.index === slot.index && queue.entries[queue.index + 1] === slot.entry
+    && !active.loop && queue.bookKey == null;
+}
+
+async function prepareComputerStandby(active) {
+  const local = computerPlayback;
+  if (!local?.started || local.finished || local.kind !== 'audio' || !isComputerMusic(currentItem)) return;
+  const eligible = canAdvanceAfterTrack() && !active.loop && hasSeekableLength(active.duration)
+    && (active.duration < 40 || active.duration - active.currentTime <= 20);
+  if (computerStandby && (!eligible || !matchesComputerQueue(computerStandby, active))) {
+    discardComputerStandby();
+    local.standbyAttempted = false;
+  }
+  if (!eligible || standbyOpening || active.paused || active.ended || local.standbyAttempted) return;
+  const queue = computerQueueState();
+  const entry = queue?.entries[queue.index + 1];
+  const el = elements.standby;
+  if (!el || !entry || entry.kind !== 'audio' || entry.error || isAudiobook(entry) || queue.bookKey != null
+      || (entry.source && entry.source !== 'computer') || queue.entries[queue.index]?.id !== currentItem._extra.computer.id) return;
+  local.standbyAttempted = true;
+  const slot = { el, queue, index: queue.index, entry, controller: new AbortController(), opened: Date.now() };
+  computerStandby = slot;
+  standbyOpening = true;
+  const discard = () => { if (computerStandby === slot) discardComputerStandby(); };
+  let preparing;
+  try {
+    const media = await openComputerMedia(entry.id, {
+      signal: slot.controller.signal, standby: true,
+      beforeSend() { preparing = setTimeout(discard, COMPUTER_PREPARING_MS); },
+    });
+    if (computerStandby !== slot) {
+      releaseComputerAnswer(media);
+      return;
+    }
+    slot.media = media;
+    if (!matchesComputerQueue(slot, active) || !media?.url || media.hls || media.kind !== 'audio'
+        || (media.entry && (media.entry.kind !== 'audio' || isAudiobook(media.entry)))
+        || (media.mime && el.canPlayType?.(media.mime) === '')) return discard();
+    if (audioEngine.isAttached(active)) {
+      if (!audioEngine.connectElement(el, true).processed) return discard();
+      audioEngine.setLevellingGain(el, computerLevelling(media.entry, getState().settings).gain);
+    }
+    const ready = () => { slot.canPlayThrough = true; };
+    slot.unbind = () => {
+      el.removeEventListener('canplaythrough', ready);
+      el.removeEventListener('error', discard);
+    };
+    el.addEventListener('canplaythrough', ready);
+    el.addEventListener('error', discard);
+    el.crossOrigin = 'anonymous';
+    el.preload = 'auto';
+    el.src = media.url;
+    slot.src = el.src;
+  } catch {
+    discard();
+  } finally {
+    clearTimeout(preparing);
+    standbyOpening = false;
+    const current = getActiveEl();
+    if (current && computerPlayback && !computerPlayback.standbyAttempted) prepareComputerStandby(current);
+  }
+}
+
+function readyComputerStandby(active) {
+  const slot = computerStandby;
+  if (!slot) return;
+  const { el } = slot;
+  const ready = el.readyState >= 3 && (slot.canPlayThrough || computerBufferedRangeEnd(el.buffered, 0) != null);
+  const graphReady = !audioEngine.isAttached(active) || audioEngine.isAttached(el);
+  if (active.ended && canAdvanceAfterTrack() && matchesComputerQueue(slot, active) && slot.media && el.src === slot.src && !el.error && graphReady
+      && Date.now() - slot.opened < STANDBY_MAX_AGE_MS && ready) {
+    return slot;
+  }
+}
+
+function finishComputerTrack(el, prepared) {
+  const local = computerPlayback;
+  if (local.finished) return;
   local.finished = true;
-  local.resume.clear();
+  const queue = computerQueueState();
+  local.resume.clear(computerAdvanced(local, el));
+  if (local.hls) {
+    completeComputerSeek(local);
+    setMediaPriority(false);
+    // Both a natural end and the server's 416 end-of-file reply leave the
+    // MediaSource attached so the last frame and timeline stay visible.
+    if (local.bufferedEnd == null) stopComputerHlsLoad();
+    releaseComputerSession();
+    if (!el.ended && !el.paused) {
+      try { el.pause(); } catch (_e) {}
+    }
+    hideBrokenState();
+    setMetaText(currentItem);
+    syncPlaybackUi('computer-end');
+  }
   resetComputerTrackFailures();
-  if (canAdvanceAfterTrack()) moveComputerQueue(1, { automatic: true })?.catch(() => {});
+  if (!prepared) discardComputerStandby();
+  if (canAdvanceAfterTrack() && queue?.entries[queue.index + 1]) {
+    moveComputerQueue(1, { automatic: true, prepared })?.catch(() => {});
+  } else {
+    loudnessRequests.retain();
+    if (pendingComputerStart) showPendingComputerHint(pendingComputerStart);
+  }
 }
 
 function finishPart(el) {
@@ -1236,7 +1494,7 @@ function syncPartControls() {
   const localQueue = local && multi;
   const chapters = local && currentItem._extra?.computer?.chapters;
   const active = local ? getActiveEl() : null;
-  const steps = chapters?.length && chapterSteps(chapters, active?.currentTime);
+  const steps = chapters?.length && chapterSteps(chapters, active && computerPosition(active));
   const chapterControls = Boolean(steps && !multi);
   const show = multi || chapterControls;
   if (steps && computerPlayback && computerPlayback.chapterIndex !== steps.index) {
@@ -1248,7 +1506,7 @@ function syncPartControls() {
   if (elements.previousPart) {
     elements.previousPart.hidden = !show;
     const previousDisabled = chapterControls ? active?.error || steps.previous == null
-      : !multi || (selection.index === 0 && !(active?.currentTime > 3 && !active.error));
+      : !multi || (selection.index === 0 && !(active && computerPosition(active) > 3 && !active.error));
     if (elements.previousPart.disabled !== Boolean(previousDisabled)) elements.previousPart.disabled = Boolean(previousDisabled);
     elements.nextPart.hidden = !show;
     elements.nextPart.disabled = chapterControls ? Boolean(active?.error || steps.next == null) : !multi || selection.index === count - 1;
@@ -1270,9 +1528,96 @@ function syncPartControls() {
   }
 }
 
+function computerDuration(el) {
+  const local = computerPlayback;
+  return local?.bufferedEnd ?? (local?.hls && !hasSeekableLength(el.duration) ? local.duration : el.duration);
+}
+
+function computerPosition(el) {
+  const local = computerPlayback;
+  return (local?.hls && local.refreshPosition != null) ? local.refreshPosition : el.currentTime;
+}
+
+function armComputerHlsSeek(local) {
+  if (local.seekTimer != null) return;
+  local.seekTimer = setTimeout(() => {
+    if (computerPlayback === local) failComputerPlayback('This file could not be prepared in time.');
+  }, 45_000);
+}
+
+function computerBufferedRangeEnd(ranges, position) {
+  for (let i = 0; i < (ranges?.length ?? 0); i++) {
+    if (position >= ranges.start(i) && position < ranges.end(i)) return ranges.end(i);
+  }
+}
+
+function finishComputerBufferedEnd(el, position = el.currentTime) {
+  const local = computerPlayback;
+  if (local?.bufferedEnd == null || local.finished || playSession.userPaused) return false;
+  const end = computerBufferedRangeEnd(el.buffered, position);
+  if (end != null && end - position > 0.3) return false;
+  finishComputerTrack(el);
+  return true;
+}
+
+function noteComputerHlsSeek(el, position) {
+  const local = computerPlayback;
+  if (local.finished || local.bufferedEnd != null) return false;
+  const buffered = computerBufferedRangeEnd(el.buffered, position) != null;
+  if (position !== local.refreshPosition) {
+    clearTimeout(local.seekTimer);
+    local.seekTimer = null;
+  }
+  local.seekPending = true;
+  local.refreshPosition = position;
+  local.preparing = !buffered;
+  armComputerHlsSeek(local);
+  if (buffered) setMetaText(currentItem);
+  else setSourceLine('Preparing...', { status: true });
+  return !buffered;
+}
+
+function seekFromControls(el, position) {
+  const local = computerPlayback;
+  if (local?.hls) {
+    if (local.finished) {
+      playItem(currentItem, {
+        computerQueue: computerQueueState(),
+        startAt: computerHlsStart(position, computerDuration(el)),
+        convertComputer: computerRetryConvert, keepComputerTracks: true,
+      }).catch(() => {});
+      return;
+    }
+    if (local.bufferedEnd != null) {
+      el.currentTime = Math.min(position, local.bufferedEnd);
+      return;
+    }
+    position = computerHlsStart(position, computerDuration(el));
+    noteComputerHlsSeek(el, position);
+    if (el.readyState < 1 || !hlsInstance) {
+      // Before metadata, let hls.js pick its first fragment at the new target.
+      if (hlsInstance) {
+        hlsInstance.config.startPosition = position;
+        if (hlsInstance.levels?.length) hlsInstance.startLoad(position);
+      }
+      syncPlaybackUi('computer-seek');
+      return;
+    }
+  }
+  el.currentTime = position;
+}
+
+function noteComputerHlsFrame(el) {
+  const local = computerPlayback;
+  if (!local?.hls || !local.seekPending || el.seeking || el.readyState < 2
+      || Math.abs(el.currentTime - local.refreshPosition) >= 0.5) return;
+  completeComputerSeek(local);
+  setMetaText(currentItem);
+}
+
 function seekComputerPosition(el, canPlay = false) {
   const local = computerPlayback;
-  if (!local?.seekPending) return;
+  if (local?.hls || !local?.seekPending || local.explicitSeekIssued) return;
   const finite = hasSeekableLength(el.duration);
   const position = local.refreshPosition ?? local.resume.startPosition(el.duration);
   if (position == null) return;
@@ -1291,10 +1636,49 @@ function seekComputerPosition(el, canPlay = false) {
     if (!finite || position < el.duration) {
       try { el.currentTime = position; }
       catch (_) { return; }
+    } else if (computerStartAt != null) return;
+  } else if (computerStartAt != null) {
+    if (!finite && !canPlay && !(el.readyState >= 1)) return;
+    if (el.currentTime !== 0) {
+      try { el.currentTime = 0; }
+      catch (_) { return; }
     }
   }
+  local.resumeOrigin = el.currentTime;
+  local.videoTime = el.currentTime;
+  if (computerStartAt != null) {
+    if (el.seeking) {
+      local.explicitSeekIssued = true;
+      return;
+    }
+    if (Math.abs(el.currentTime - position) >= 0.25) return;
+  }
+  completeComputerSeek(local);
+}
+
+function completeComputerSeek(local) {
+  clearTimeout(local.seekTimer);
+  local.seekTimer = null;
+  computerStartAt = undefined;
   local.seekPending = false;
+  local.preparing = false;
+  local.explicitSeekIssued = false;
   local.refreshPosition = null;
+}
+
+function updateComputerProgress(local, el) {
+  if (!local.started || el.seeking || playSession.seeking) return false;
+  if (!local.hls && computerStartAt == null && el.currentTime > 0) local.seekPending = false;
+  local.advanced = computerAdvanced(local, el);
+  if (!local.checkVideo || typeof el.getVideoPlaybackQuality !== 'function') return false;
+  const elapsed = Math.max(0, el.currentTime - (local.videoTime ?? el.currentTime));
+  local.videoTime = el.currentTime;
+  if (el.paused || document.visibilityState !== 'visible') return false;
+  const frames = el.getVideoPlaybackQuality()?.totalVideoFrames;
+  if (frames > 0) local.checkVideo = false;
+  if (frames !== 0) return false;
+  local.noPictureTime += elapsed;
+  return local.noPictureTime >= 3;
 }
 
 function bindMediaEvents(el, generation) {
@@ -1307,11 +1691,14 @@ function bindMediaEvents(el, generation) {
     if (!computerPlayback) {
       notePlaybackProgress(el);
       watchForStall();
-    } else if (computerPlayback.started && el.currentTime > 0) {
-      // Once sound has moved on, keep saving progress even if no seek was possible.
-      computerPlayback.seekPending = false;
+    } else if (updateComputerProgress(computerPlayback, el)) {
+      handleComputerMediaError(el, null, { noFrames: true }).catch(() => {});
+      return;
     }
+    noteComputerHlsFrame(el);
+    if (finishComputerBufferedEnd(el)) return;
     rememberCurrentPosition(el, { force: false });
+    if (computerPlayback) prepareComputerStandby(el);
     syncPlaybackUi('timeupdate');
   });
   const onDurationChange = owned(() => {
@@ -1322,11 +1709,17 @@ function bindMediaEvents(el, generation) {
       part.seekPending = false;
       if (part.position < el.duration) el.currentTime = part.position;
     }
+    if (computerPlayback) prepareComputerStandby(el);
     syncPlaybackUi('durationchange');
   });
   // The stream delivered data: it answered ("Did not play last time").
-  const onData = owned(() => {
+  const onData = owned((event) => {
+    if (event.type === 'loadeddata' && el === elements.video) clearComputerAudioPoster();
     if (!computerPlayback) startOutcome.answered(currentItem?.id);
+  });
+  const onComputerFrame = owned(() => {
+    noteComputerHlsFrame(el);
+    if (computerPlayback?.hls) syncPlaybackUi('computer-frame');
   });
   const onStalled = owned(() => {
     if (!el.paused && !el.ended) hlsRecoverySession?.noteStalled();
@@ -1336,20 +1729,36 @@ function bindMediaEvents(el, generation) {
   // only means fetching paused while buffered media may keep playing, so it
   // does not count as an interruption of a reconnected stream.
   const onWaiting = owned(() => {
+    if (finishComputerBufferedEnd(el)) return;
     if (!el.paused && !el.ended) hlsRecoverySession?.noteStalled();
     syncPlaybackUi('waiting');
     // Buffering: still "playing" for the controls, but no time passes in it.
     setMediaAdvancing(false);
   });
   const onPlay = owned(() => {
+    if (computerPlayback?.hls && computerPlayback.finished) {
+      playFromUser().catch(() => {});
+      return;
+    }
+    if (computerPlayback?.bufferedEnd != null) {
+      playSession.userPaused = false;
+      if (finishComputerBufferedEnd(el)) return;
+    }
     setMediaPriority(true);
     hideBrokenState();
     if (currentItem) setMetaText(currentItem);
     syncPlaybackUi('play');
   });
   const onComputerPlaying = () => {
+    if (el.ended || (computerPlayback.hls && computerPlayback.finished)) return;
     setMediaPriority(true);
+    noteComputerHlsFrame(el);
     computerPlayback.started = true;
+    computerPlayback.finished = false;
+    prepareComputerStandby(el);
+    syncLoudnessRequests();
+    computerPlayback.resumeOrigin = el.currentTime;
+    computerPlayback.videoTime = el.currentTime;
     playSession.userPaused = false;
     noteDuration(el);
     hideBrokenState();
@@ -1358,6 +1767,7 @@ function bindMediaEvents(el, generation) {
     setMediaAdvancing(getState().isPlaying === true);
   };
   const onPlaying = owned(() => {
+    if (el === elements.video) clearComputerAudioPoster();
     if (el === elements.video) syncVideoClearance();
     if (computerPlayback) return onComputerPlaying();
     if (partPlayback) partPlayback.started = true;
@@ -1395,11 +1805,16 @@ function bindMediaEvents(el, generation) {
     pausedNow();
   });
   const onEnded = owned(() => {
-    pausedNow();
+    const prepared = readyComputerStandby(el);
+    if (prepared) {
+      prepared.unbind();
+      computerStandby = null;
+    } else pausedNow();
     if (computerPlayback) {
-      finishComputerTrack(el);
+      finishComputerTrack(el, prepared);
       return;
     }
+    if (pendingComputerStart) showPendingComputerHint(pendingComputerStart);
     if (partPlayback) {
       finishPart(el);
       return;
@@ -1412,8 +1827,13 @@ function bindMediaEvents(el, generation) {
     }
   });
   const onError = owned(() => {
+    discardComputerStandby();
+    if (el === elements.video) clearComputerAudioPoster();
     if (computerPlayback) {
-      if (pendingPlay?.element !== el) handleComputerMediaError(el);
+      const formatError = isComputerFormatError(el.error);
+      if (pendingPlay?.element !== el || formatError) {
+        handleComputerMediaError(el).catch(() => {});
+      }
       return;
     }
     // The play() promise is the authoritative result while an attempt is
@@ -1443,7 +1863,8 @@ function bindMediaEvents(el, generation) {
       onDurationChange();
     })],
     ['durationchange', onDurationChange],
-    ...(computerPlayback ? [['canplay', owned(() => seekComputerPosition(el, true))]] : []),
+    ...(computerPlayback?.hls ? [['canplay', onComputerFrame], ['loadeddata', onComputerFrame]]
+      : computerPlayback ? [['canplay', owned(() => seekComputerPosition(el, true))]] : []),
     ['loadedmetadata', onData],
     ['loadeddata', onData],
     ['progress', onData],
@@ -1451,11 +1872,35 @@ function bindMediaEvents(el, generation) {
     ['playing', onPlaying],
     ['pause', onPaused],
     ['ended', onEnded],
-    ['seeking', owned(() => noteSeeking(el, true))],
+    ['seeking', owned(() => {
+      if (computerPlayback?.hls && computerPlayback.finished) {
+        seekFromControls(el, el.currentTime);
+        return;
+      }
+      noteSeeking(el, true);
+      if (computerStandby) prepareComputerStandby(el);
+      const end = computerPlayback?.bufferedEnd;
+      if (end != null && el.currentTime > end) {
+        el.currentTime = end;
+      } else if (computerPlayback?.hls && noteComputerHlsSeek(el, el.currentTime)) {
+        // hls.js cancels a pending forward load on its own. Restart loading
+        // here so a backward seek also drops an obsolete segment request.
+        hlsInstance?.startLoad(el.currentTime);
+      }
+    })],
     ['seeked', owned(() => {
       noteSeeking(el, false);
+      if (computerPlayback) {
+        computerPlayback.resumeOrigin = computerPlayback.videoTime = el.currentTime;
+        if (computerPlayback.explicitSeekIssued) {
+          if (Math.abs(el.currentTime - computerStartAt) < 0.25) completeComputerSeek(computerPlayback);
+          else computerPlayback.explicitSeekIssued = false;
+        }
+      }
+      noteComputerHlsFrame(el);
+      if (finishComputerBufferedEnd(el)) return;
       rememberCurrentPosition(el);
-      if (computerPlayback) syncPartControls();
+      if (computerPlayback) syncPlaybackUi('computer-seeked');
     })],
     ['emptied', owned(pausedNow)],
     ['waiting', onWaiting],
@@ -1467,6 +1912,7 @@ function bindMediaEvents(el, generation) {
 }
 
 function invalidatePlaybackOwnership() {
+  discardComputerStandby();
   eqSignalMonitorToken++;
   playback.invalidate();
   // The old element's events no longer count, including its `pause`.
@@ -1480,10 +1926,13 @@ function invalidatePlaybackOwnership() {
 function clearMedia(el) {
   try {
     el.pause();
+    audioEngine.setLevellingGain(el, 1);
     el.__seeking = false;
     el.removeAttribute('src');
+    if (el.tagName === 'AUDIO' && el.preload === 'auto') el.removeAttribute('preload');
     el.load();
   } catch (_) {}
+  audioEngine.updateIdle();
 }
 
 /** The player bar's name line; a long name ends in an ellipsis, so the whole
@@ -1505,15 +1954,26 @@ function setMetaText(item) {
     setSourceLine(reconnectStatus, { status: true });
     return;
   }
+  const message = computerTrackMessage || playbackProblem?.message || pendingComputerStart?.hint;
+  if (message) {
+    setSourceLine(message, { status: true });
+    return;
+  }
   if (isComputerItem(item)) {
-    const { chapters, format } = item._extra?.computer || {};
+    if (computerPlayback?.preparing || computerPlayback?.audioPreparing) {
+      setSourceLine('Preparing...', { status: true });
+      return;
+    }
+    const { chapters, format, formatDetails } = item._extra?.computer || {};
+    const originalFormat = computerPlayback?.converted ? formatDetails || format : format;
     const index = computerPlayback?.chapterIndex;
     const chapter = chapters?.[index];
     const line = [computerSubtitle(item), chapter && `Chapter ${index + 1} of ${chapters.length}`, chapter?.title]
       .filter(Boolean).join(' · ');
-    const hover = [chapter && line, getState().settings.showTechnicalDetails && format].filter(Boolean);
+    const levelling = getComputerLevellingDetails(item.id);
+    const hover = [chapter && line, getState().settings.showTechnicalDetails && originalFormat, levelling?.title].filter(Boolean);
     if (!chapter && hover.length && line) hover.unshift(line);
-    setSourceLine(line, { itemLine: true, hover: hover.join('\n') });
+    setSourceLine([line, levelling?.text].filter(Boolean).join(' \u00b7 '), { itemLine: true, hover: hover.join('\n') });
     return;
   }
   const line = [getSourceLabel(item.source), item.country, item.language].filter(Boolean).join(' \u00B7 ');
@@ -1583,7 +2043,7 @@ function clearComputerArtwork() {
  *  when the playing item's picture is a different one now. Playback and the
  *  rest of the bar are left alone. Returns true when it was redrawn. */
 export function syncPlayerStationImage() {
-  if (!currentItem || !bar || bar.hidden) return false;
+  if (!currentItem || !bar || bar.hidden || isComputerItem(currentItem)) return false;
   if (stationImageSourceFor(currentItem) === playerStationImage) return false;
   setPlayerArtwork(currentItem);
   return true;
@@ -1596,7 +2056,7 @@ function setPlayerArtwork(item) {
   clearComputerArtwork();
   elements.art.dataset.stationId = item.id;
   const artworkToken = ++metadataArtworkToken;
-  playerStationImage = stationImageSourceFor(item);
+  playerStationImage = isComputerItem(item) ? '' : stationImageSourceFor(item);
   const current = () => artworkToken === metadataArtworkToken && currentItem === item;
   const latest = () => artworkToken === metadataArtworkToken;
   // The class follows what the bar shows: on only while a station picture is
@@ -1663,7 +2123,7 @@ function setPlayerArtwork(item) {
       resolveArtworkRelay(item, { priority: 20 }).then(attachArtwork).catch(() => {});
     }
   };
-  const custom = stationImageSourceFor(item);
+  const custom = playerStationImage;
   if (!custom) {
     showOwnArtwork();
     return;
@@ -1701,6 +2161,36 @@ function syncFavButton() {
   elements.fav.setAttribute('aria-label', elements.fav.title);
 }
 
+function applyComputerLevelling(entry = computerPlayback?.loudnessEntry, { immediate = false } = {}) {
+  const target = getActiveEl();
+  const attached = target === elements?.audio && audioEngine.isAttached(target);
+  const info = computerLevelling(attached ? entry : null, getState().settings);
+  if (immediate || info.gain !== (levellingDetails?.gain ?? 1)) {
+    const sounding = !immediate && computerPlayback?.started && target && !target.paused && !target.ended;
+    audioEngine.setLevellingGain(target, info.gain, { rampSeconds: sounding ? LEVELLING_RAMP_SECONDS : 0 });
+  }
+  const next = info.text ? info : null;
+  const changed = levellingDetails?.text !== next?.text || levellingDetails?.title !== next?.title;
+  levellingDetails = next;
+  if (changed) {
+    if (currentItem && metaLineShowsItem) setMetaText(currentItem);
+    emit(COMPUTER_LEVELLING_CHANGE);
+  }
+}
+
+function syncLoudnessRequests() {
+  const entry = computerPlayback?.loudnessEntry;
+  const active = getActiveEl();
+  if (levellingMode(getState().settings) === 'off' || !entry || !computerPlayback.started
+      || computerPlayback.finished || !active || active.ended || active.paused) return loudnessRequests.retain();
+  const queue = computerQueueState();
+  const queued = queue?.entries[queue.index + 1];
+  const next = queued && (computerLibrary.getComputerLibrary().items.find(({ id }) => id === queued.id) ?? queued);
+  loudnessRequests.retain(entry.id, next?.id);
+  if (!hasTrackGain(entry)) loudnessRequests.request(entry);
+  if (next?.kind === 'audio' && !next.error && !isAudiobook(next) && !hasTrackGain(next)) loudnessRequests.request(next);
+}
+
 async function prepareEqualizer(target, item, relayAvailable) {
   const curve = effectiveEqCurve(item);
   audioEngine.applyCurve(curve);
@@ -1716,7 +2206,7 @@ async function prepareEqualizer(target, item, relayAvailable) {
     return { safe: true, processed: false };
   }
   audioEngine.clearExternalUnavailable();
-  const result = await audioEngine.attachElement(target, { curve });
+  const result = await audioEngine.attachElement(target, { curve, levelledInput: target === elements.audio });
   return { safe: true, ...result };
 }
 
@@ -1747,74 +2237,527 @@ async function resumeEqualizerFromGesture() {
     return false;
   }
   const generation = playback.generation;
-  const result = await audioEngine.attachElement(target, { curve: effectiveEqCurve(currentItem) });
-  if (result.processed && playback.owns(target, generation) && !target.paused) {
-    verifyEqualizerSignal(target, playToken, generation);
+  const result = await audioEngine.attachElement(target, {
+    curve: effectiveEqCurve(currentItem), levelledInput: target === elements.audio,
+  });
+  if (result.processed && playback.owns(target, generation)) {
+    applyComputerLevelling();
+    if (!target.paused) verifyEqualizerSignal(target, playToken, generation);
   }
   return result.processed;
 }
 
-function failComputerPlayback(message) {
-  rememberCurrentPosition();
-  invalidatePlaybackOwnership();
-  clearMedia(elements.audio);
-  clearMedia(elements.video);
-  showVideo(false);
-  showBrokenState(message, { showNext: false, retry: true });
-  computerTrackFailed(() => !playSession.userPaused && canAdvanceAfterTrack());
+function setComputerSourceAttached(attached) {
+  const local = computerPlayback;
+  if (!local?.converted || Boolean(local.convertedAttached) === attached) return;
+  local.convertedAttached = attached;
+  emit(COMPUTER_CONVERTED_CHANGE);
 }
 
-async function attachComputerFile(item, token, recovery = null, startAt) {
+function releaseComputerSession() {
+  if (!computerPlayback) return;
+  releaseComputerTokens(computerPlayback);
+  computerPlayback.hlsToken = computerPlayback.mediaToken = null;
+}
+
+function canRestartComputerSession() {
+  return (computerPlayback?.hls || computerPlayback?.hidden) && !getActiveEl() && !computerPlayback.seekPending;
+}
+
+function failComputerPlayback(message, { countFailure = true } = {}) {
+  clearComputerAudioPoster();
+  clearComputerTrackMessage();
+  computerTracks?.detach();
+  computerOpenRetryable = !countFailure;
+  rememberCurrentPosition();
+  const local = computerPlayback;
+  if (local?.hls) {
+    const retryPosition = local.seekPending ? local.refreshPosition : computerStartAt;
+    cancelPendingResolution('Computer playback failed');
+    completeComputerSeek(local);
+    computerStartAt = retryPosition ?? undefined;
+  }
+  invalidatePlaybackOwnership();
+  destroyHls();
+  releaseComputerSession();
+  clearMedia(elements.audio);
+  clearMedia(elements.video);
+  loudnessRequests.retain();
+  if (local) local.loudnessEntry = null;
+  applyComputerLevelling(null, { immediate: true });
+  setComputerSourceAttached(false);
+  showVideo(false);
+  showBrokenState(message, { showNext: false, retry: true });
+  if (countFailure) computerTrackFailed(() => !playSession.userPaused && canAdvanceAfterTrack());
+}
+
+function failComputerFormat() {
+  failComputerPlayback('This format cannot be played yet.');
+}
+
+function computerMediaFileKey(item, media) {
+  const { id } = item._extra.computer;
+  return computerTrackFileKey(id, media.entry) || computerTrackFileKey(id, item._extra.computer);
+}
+
+function computerPlaylistToken(media) {
+  return media?.hls === true ? computerHlsToken(media.url) : null;
+}
+
+function computerTokens(media) {
+  return { hlsToken: computerPlaylistToken(media), mediaToken: computerMediaToken(media?.url) };
+}
+
+function releaseComputerTokens({ hlsToken, mediaToken }, keep) {
+  if (hlsToken && hlsToken !== keep?.hlsToken) releaseComputerHls(hlsToken).catch(() => {});
+  if (mediaToken && mediaToken !== keep?.mediaToken) releaseComputerMedia(mediaToken).catch(() => {});
+}
+
+function releaseComputerAnswer(media, keep = computerPlayback) {
+  if (media) releaseComputerTokens(computerTokens(media), keep);
+}
+
+async function requestComputerMedia(item, { controller, stale, convert, requestedAudio, preferAudio, standby, showPreparing }) {
+  let preparing;
+  const clearPreparing = () => clearTimeout(preparing);
+  controller.signal.addEventListener('abort', clearPreparing, { once: true });
+  const request = async (index) => {
+    const id = item._extra?.computer?.id;
+    let answer;
+    try {
+      answer = await openComputerMedia(id, {
+        signal: controller.signal, convert, audio: index, standby,
+        beforeSend() {
+          if (stale()) throw new Error('Computer play request superseded');
+          if (!showPreparing) return;
+          clearPreparing();
+          preparing = setTimeout(() => { if (!stale()) showPreparing(); }, COMPUTER_PREPARING_MS);
+        },
+      });
+    } catch (error) {
+      if (!stale() && id !== item._extra?.computer?.id) return request(index);
+      throw error;
+    }
+    if (!answer?.url || (answer.hls !== true && !['audio', 'video'].includes(answer.kind))) {
+      releaseComputerAnswer(answer);
+      throw new Error('Invalid Computer media');
+    }
+    return answer;
+  };
+  try {
+    let media = await request(requestedAudio);
+    if (!stale() && preferAudio && item.type === 'video' && media.audio_tracks?.length) {
+      const preferred = preferredComputerAudio(loadComputerTrackPrefs(), computerMediaFileKey(item, media), media.audio_tracks);
+      if (preferred != null) {
+        const releaseDefault = () => {
+          releaseComputerAnswer(media);
+          media = null;
+        };
+        controller.signal.addEventListener('abort', releaseDefault, { once: true });
+        try {
+          const alternative = await request(preferred);
+          releaseComputerAnswer(media, computerTokens(alternative));
+          media = alternative;
+          requestedAudio = preferred;
+        } catch {
+          // The server's default answer is still usable if the preference fails.
+        } finally {
+          controller.signal.removeEventListener('abort', releaseDefault);
+        }
+      }
+    }
+    return { media, requestedAudio };
+  } finally {
+    clearPreparing();
+    controller.signal.removeEventListener('abort', clearPreparing);
+  }
+}
+
+function markMissingComputerFile(item, error) {
+  if (error?.code === 'COMPUTER_FILE_GONE') computerLibrary.markFileMissing(item._extra?.computer?.id);
+  else if (error?.code === 'COMPUTER_FOLDER_OFFLINE') void computerLibrary.refreshAvailability();
+}
+
+function handleComputerOpenError(item, error, recovery) {
+  markMissingComputerFile(item, error);
+  const message = computerOpenMessage(error);
+  const el = getActiveEl();
+  if (recovery?.change && el && !el.error && !recovery.session.audioSourceFailed) {
+    showComputerPlayMessage(message, { transient: true });
+    return;
+  }
+  const countFailure = !recovery?.change && error?.retryable !== true && !isComputerFolderRefusal(error);
+  if (!countFailure && recovery?.position != null) computerStartAt = recovery.position;
+  failComputerPlayback(message, { countFailure });
+}
+
+function attachComputerFile(item, token, recovery = null, convert = false) {
+  return duringAudioStart(() => openComputerSource(item, token, recovery, convert));
+}
+
+async function openComputerSource(item, token, recovery, convert) {
   const controller = new AbortController();
   resolutionController = controller;
-  const stale = () => token !== playToken || controller.signal.aborted;
-  let media;
+  const { session, change } = recovery ?? {};
+  const stale = () => token !== playToken || controller.signal.aborted || (change && session.audioChange !== change);
+  if (!change) computerRetryConvert = convert;
+  if (!change && (item.type === 'audio' || convert || session?.hls)) setSourceLine('Connecting...', { status: true });
+  let opened;
   try {
-    media = await openComputerMedia(item._extra?.computer?.id, { signal: controller.signal });
-    if (stale()) return;
-    if (!media?.url || !['audio', 'video'].includes(media.kind)) throw new Error('Invalid Computer media');
+    opened = await requestComputerMedia(item, {
+      controller, stale, convert, requestedAudio: change?.index ?? session?.requestedAudio, preferAudio: !recovery,
+      showPreparing() {
+        if (change) session.audioPreparing = true;
+        setSourceLine('Preparing...', { status: true });
+      },
+    });
   } catch (error) {
-    if (!stale()) failComputerPlayback(computerOpenMessage(error));
+    if (!stale()) handleComputerOpenError(item, error, recovery);
     return;
   } finally {
     if (resolutionController === controller) resolutionController = null;
   }
-  computerPlayback = recovery?.session ?? {
-    started: false, finished: false, refreshed: false,
-    resume: createComputerResume(item, media.kind, media.duration),
+  const { media, requestedAudio } = opened;
+  if (stale()) {
+    releaseComputerAnswer(media);
+    return;
+  }
+  if (change) {
+    const el = getActiveEl();
+    const position = session.refreshPosition ?? el?.currentTime;
+    recovery.position = computerHlsStart(position, media.duration);
+    if (el) playSession.userPaused ||= el.paused && (session.started || el.ended);
+    completeComputerSeek(session);
+    clearComputerSource(el ?? elements.video, {
+      keepFrame: el === elements.video && (media.hls === true || (media.entry?.kind ?? media.kind) === 'video'),
+    });
+    Object.assign(session, {
+      started: false, finished: false, refreshed: false, bufferedEnd: undefined,
+      hlsRefreshedAt: undefined, hlsMediaRecovered: false, audioSourceFailed: false, audioPreparing: false,
+    });
+    computerStartAt = recovery.position;
+    computerRetryConvert = convert;
+    const selected = media.audio_tracks?.find((track) => track.selected);
+    if (selected) rememberComputerTracks(computerMediaFileKey(item, media), { audio: selected.index }, { audio: selected.language || '' });
+  }
+  return startComputerMedia(item, token, media, { recovery, requestedAudio, convert });
+}
+
+function needsComputerAudioConversion(media) {
+  return media.hls !== true && (media.entry?.kind ?? media.kind) === 'audio'
+    && !media.converted && media.mime && elements.audio.canPlayType?.(media.mime) === '';
+}
+
+async function startComputerMedia(item, token, media, {
+  recovery, requestedAudio, convert, promote, prepared, sourceKey,
+} = {}) {
+  const { change, session } = recovery ?? {};
+  const id = item._extra.computer.id;
+  const trackFile = computerMediaFileKey(item, media);
+  const length = media.duration_estimated == null ? null : {
+    ...(media.duration != null && { duration: media.duration }),
+    duration_estimated: media.duration_estimated,
   };
-  Object.assign(computerPlayback, { kind: media.kind, seekPending: true, refreshPosition: recovery?.position ?? startAt });
-  await attachStream({ ...item, stream_url: media.url, stream_kind: media.kind }, token, {
+  const freshEntry = media.entry && { ...media.entry, ...length, id };
+  if (!media.entry?.id || media.entry.id === id) computerLibrary.acceptPlayedEntry(id, freshEntry);
+  const loudnessFile = freshEntry ?? { id };
+  const measured = !hasTrackGain(loudnessFile) && loudnessRequests.resultFor(loudnessFile);
+  const staleLoudness = freshEntry ? [] : Object.keys(loudnessFields(item._extra.computer));
+  const replaceLoudness = !freshEntry && (Boolean(measured) || staleLoudness.length > 0);
+  if (freshEntry) {
+    if (freshEntry.kind === 'audio') setVideoClearance();
+    const hydrated = makeComputerItem({ ...freshEntry, ...measured });
+    currentItem = item = { ...item, ...hydrated, _extra: { ...item._extra, ...hydrated._extra } };
+    persistFavoriteMetadata(item);
+  } else if (length || replaceLoudness) {
+    const computer = { ...item._extra.computer, ...length };
+    for (const key of staleLoudness) delete computer[key];
+    Object.assign(computer, measured);
+    currentItem = item = { ...item, _extra: { ...item._extra, computer } };
+  }
+  const hls = media.hls === true;
+  const kind = hls ? 'video' : freshEntry?.kind ?? media.kind;
+  computerPlayback = recovery?.session ?? {
+    started: false, finished: false, refreshed: false, advanced: false,
+    resume: createComputerResume(item, kind, media.duration ?? freshEntry?.duration ?? item._extra.computer.duration),
+  };
+  if (!hls && computerPlayback.hls && !change) completeComputerSeek(computerPlayback);
+  const tokens = computerTokens(media);
+  releaseComputerTokens(computerPlayback, tokens);
+  if ((prepared || promote) && tokens.mediaToken) keepComputerMedia(tokens.mediaToken).catch(() => {});
+  Object.assign(computerPlayback, {
+    kind, hls, ...tokens, duration: media.duration, converted: hls || media.converted === true,
+    loudnessEntry: kind === 'audio' && isComputerMusic(item) && computerQueueState()?.bookKey == null
+      ? { ...loudnessFile, ...measured } : null,
+    requestedAudio, selectedAudio: media.audio_tracks?.find((track) => track.selected),
+    trackFile,
+    seekPending: true, explicitSeekIssued: false, preparing: hls,
+    refreshPosition: recovery?.position ?? computerStartAt,
+    checkVideo: kind === 'video' && !hls && Boolean(freshEntry?.vcodec ?? media.vcodec),
+    noPictureTime: 0,
+  });
+  if (!computerPlayback.loudnessEntry) loudnessRequests.retain();
+  if (hls) {
+    computerPlayback.refreshPosition = computerHlsStart(
+      computerPlayback.refreshPosition ?? computerPlayback.resume.startPosition(media.duration), media.duration,
+    );
+    armComputerHlsSeek(computerPlayback);
+  }
+  if (kind === 'video') computerTracks?.update(id, computerPlayback.trackFile, media);
+  else computerTracks?.reset();
+  setCurrentItem(item);
+  if (prepared || freshEntry || replaceLoudness) setMeta(item);
+  else if (item.type === 'audio' || hls || change) setMetaText(item);
+  syncPartControls();
+  if (needsComputerAudioConversion(media)) {
+    if (!convert) {
+      releaseComputerSession();
+      return attachComputerFile(item, token, recovery, true);
+    }
+    failComputerFormat();
+    return;
+  }
+  if (change) {
+    session.audioChange = null;
+    const attachment = attachComputerSource(media.url, token);
+    const generation = playback.generation;
+    attachment.catch(() => {
+      if (token === playToken && playback.generation === generation) {
+        failComputerPlayback('This file could not be opened.', { countFailure: false });
+      }
+    });
+    return;
+  }
+  if (prepared) {
+    computerPlayback.promoted = true;
+    const target = prepared.el;
+    const generation = playback.activate(target);
+    gaplessSignalSource = { key: sourceKey, generation, time: performance.now() / 1000 };
+    activePlaybackRelayed = true;
+    bindMediaEvents(target, generation);
+    applyComputerLevelling(computerPlayback.loudnessEntry, { immediate: true });
+    setComputerSourceAttached(true);
+    seekComputerPosition(target, true);
+    try {
+      await attemptMediaPlay(target);
+    } catch (error) {
+      if (playback.owns(target, generation) && !pausedDuringStart(error, token)) return handleComputerMediaError(target, error);
+    }
+  } else await attachComputerSource(media.url, token);
+}
+
+async function chooseComputerAudio(index) {
+  const session = computerPlayback;
+  if (session?.kind !== 'video') return;
+  if (!session.audioChanging && session.selectedAudio?.index === index) {
+    rememberComputerTracks(session.trackFile, { audio: index }, { audio: session.selectedAudio.language || '' });
+    return;
+  }
+
+  const token = playToken;
+  session.audioChange = { index };
+  if (session.audioChanging) return;
+  session.audioChanging = true;
+  try {
+    // Drain the earlier answer before opening the latest audio choice.
+    while (token === playToken && session.audioChange) {
+      const change = session.audioChange;
+      await attachComputerFile(currentItem, token, { session, change }, computerRetryConvert);
+      if (session.audioChange === change) session.audioChange = null;
+    }
+  } finally {
+    session.audioChanging = session.audioPreparing = false;
+    if (token === playToken && !playbackProblem && currentItem) setMetaText(currentItem);
+  }
+}
+
+function attachComputerSource(url, token) {
+  const { hls, kind } = computerPlayback;
+  // Local bytes and the hls.js MediaSource are eligible for the same-origin audio graph.
+  return attachStream({ ...currentItem, stream_url: url, stream_kind: hls ? 'hls' : kind }, token, {
     relayAvailable: true,
   });
 }
 
-function handleComputerMediaError(el, error) {
+function computerHlsStart(position, duration) {
+  // The endpoint is exclusive. Starting at it would skip the last fragment.
+  return hasSeekableLength(duration)
+    ? Math.min(position ?? 0, Math.max(0, duration - 0.001)) : position ?? 0;
+}
+
+function keepComputerAudioFrame(video) {
+  if (!(video.readyState >= 2) || !hasPicture(video)) return;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.min(video.videoWidth, 1280);
+    canvas.height = Math.max(1, Math.round(video.videoHeight * canvas.width / video.videoWidth));
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    const poster = canvas.toDataURL('image/jpeg', 0.8);
+    if (poster === 'data:,') return;
+    const original = video.getAttribute('poster');
+    video.setAttribute('poster', poster);
+    restoreComputerAudioPoster ??= () => {
+      if (original === null) video.removeAttribute('poster');
+      else video.setAttribute('poster', original);
+    };
+  } catch {
+    // A frame is optional. The source can still be changed.
+  }
+}
+
+function clearComputerAudioPoster() {
+  restoreComputerAudioPoster?.();
+  restoreComputerAudioPoster = null;
+}
+
+function clearComputerSource(el, { release = false, keepFrame = false } = {}) {
+  if (keepFrame) keepComputerAudioFrame(el);
+  else clearComputerAudioPoster();
+  computerTracks?.detach();
+  playSession.seeking = false;
+  invalidatePlaybackOwnership();
+  destroyHls();
+  if (release) releaseComputerSession();
+  clearMedia(el);
+  setComputerSourceAttached(false);
+  syncPlaybackUi('computer-refresh');
+}
+
+function stopComputerHlsLoad() {
+  // stopLoad clears the stream controllers' tick and next tick. ABR owns a
+  // separate fragment-monitor interval, outside Hls.networkControllers.
+  hlsInstance?.stopLoad();
+  hlsInstance?.abrController?.clearTimer();
+}
+
+async function handleComputerHlsError(el, url, data, { mediaError = false } = {}) {
   const session = computerPlayback;
+  if (session.finished || session.bufferedEnd != null) return;
+  clearComputerAudioPoster();
+  const status = data.response?.code;
+  if (session.audioChange && status !== 416) {
+    session.audioSourceFailed = true;
+    return;
+  }
+  if (status === 416) {
+    const position = session.refreshPosition ?? el.currentTime;
+    const ranges = el.buffered;
+    // Stop fetching and keep the media attached while the buffered ending plays.
+    session.bufferedEnd = ranges?.length ? ranges.end(ranges.length - 1) : el.currentTime;
+    stopComputerHlsLoad();
+    completeComputerSeek(session);
+    if (!finishComputerBufferedEnd(el, position)) {
+      setMetaText(currentItem);
+      syncPlaybackUi('computer-buffered-end');
+    }
+    return;
+  }
+  if (status === 500) {
+    failComputerPlayback(computerHlsErrorMessage(data, 'This file could not be converted.'));
+    return;
+  }
+  const now = Date.now();
+  const refresh = status === 410 && !playSession.userPaused && sleepAllowsPlayback()
+    && now - (session.hlsRefreshedAt ?? -Infinity) >= 60_000;
+  const recover = !status && mediaError && !session.hlsMediaRecovered;
+  if (refresh || recover) {
+    const position = computerHlsStart(computerPosition(el), session.duration);
+    rememberCurrentPosition(el);
+    session.refreshPosition = position;
+    session.seekPending = session.preparing = true;
+    armComputerHlsSeek(session);
+    clearComputerSource(el, { release: refresh });
+    if (refresh) {
+      session.hlsRefreshedAt = now;
+      return attachComputerFile(currentItem, playToken, { session, position }, computerRetryConvert);
+    }
+    session.hlsMediaRecovered = true;
+    setMetaText(currentItem);
+    return attachComputerSource(url, playToken);
+  }
+  failComputerPlayback(computerHlsErrorMessage(data));
+}
+
+async function attachComputerHls(url, target, owns) {
+  const HlsLib = await hlsLoader();
+  if (!owns()) return false;
+  if (!HlsLib?.isSupported?.()) {
+    failComputerPlayback('Video conversion playback is unavailable.');
+    return false;
+  }
+  const instance = new HlsLib(computerHlsConfig(HlsLib, computerPlayback.refreshPosition));
+  hlsInstance = instance;
+  instance.on(HlsLib.Events.ERROR, (_event, data) => {
+    const status = data?.response?.code;
+    if (!data || (!data.fatal && !(status >= 400 && status !== 503))) return;
+    // hls.js completes error dispatch before recovery detaches the media.
+    queueMicrotask(() => {
+      if (owns() && hlsInstance === instance) {
+        handleComputerHlsError(target, url, data, {
+          mediaError: data.fatal && data.type === HlsLib.ErrorTypes.MEDIA_ERROR,
+        }).catch(() => {});
+      }
+    });
+  });
+  instance.loadSource(url);
+  instance.attachMedia(target);
+  setComputerSourceAttached(true);
+  return true;
+}
+
+async function handleComputerMediaError(el, error, { noFrames = false } = {}) {
+  if (el === elements.video) clearComputerAudioPoster();
+  const session = computerPlayback;
+  if (session.hls && (session.finished || session.bufferedEnd != null)) return;
   if (error?.name === 'NotAllowedError') {
+    applyComputerLevelling(null, { immediate: true });
     setMediaPriority(false);
     setSourceLine('Press Play to start.', { status: true });
     syncPlaybackUi('computer-autoplay-refused');
     return;
   }
-  if (!session.started && isComputerFormatError(el.error, error)) {
-    failComputerPlayback('This format cannot be played yet.');
+  if (session.audioChange) {
+    session.audioSourceFailed = true;
     return;
   }
-  if (!session.started || session.refreshed || session.finished || playSession.sleepExpired) {
+  if (session.promoted && !session.started) {
+    // A prefetched range may have become unusable just as play() consumed it.
+    clearComputerSource(el, { release: true });
+    return attachComputerFile(currentItem, playToken);
+  }
+  const formatError = noFrames || isComputerFormatError(el.error, error);
+  if (session.hls) {
+    // A format error from the element may precede the equivalent hls.js event.
+    if (formatError) {
+      return handleComputerHlsError(el, hlsInstance?.url, {}, { mediaError: true });
+    }
     failComputerPlayback('This file could not be opened.');
     return;
   }
-  const position = session.seekPending ? session.refreshPosition : el.currentTime;
+  const localAudio = session.kind === 'audio' && currentItem?.type === 'audio';
+  const convert = formatError && (localAudio || session.kind === 'video') && !session.converted
+    && !computerRetryConvert && !session.finished && !playSession.sleepExpired;
+  if (formatError && !convert && localAudio) {
+    failComputerFormat();
+    return;
+  }
+  if (!convert && (formatError || !session.started || session.refreshed || session.finished || playSession.sleepExpired)) {
+    failComputerPlayback('This file could not be opened.');
+    return;
+  }
+  const position = session.seekPending
+    ? session.refreshPosition ?? session.resume.startPosition(el.duration) : el.currentTime;
+  if (!convert) session.refreshed = true;
   rememberCurrentPosition(el);
-  session.refreshed = true;
-  invalidatePlaybackOwnership();
-  clearMedia(el);
-  syncPlaybackUi('computer-refresh');
-  attachComputerFile(currentItem, playToken, { session, position }).catch(() => {});
+  clearComputerSource(el, { release: true });
+  return attachComputerFile(currentItem, playToken, { session, position }, convert || computerRetryConvert);
 }
 
-async function attachStream(item, token, { relayAvailable = false, dashStart } = {}) {
+function attachStream(item, token, options) {
+  return duringAudioStart(() => loadStream(item, token, options));
+}
+
+async function loadStream(item, token, { relayAvailable = false, dashStart } = {}) {
   invalidatePlaybackOwnership();
   destroyHls();
   destroyDash();
@@ -1843,17 +2786,30 @@ async function attachStream(item, token, { relayAvailable = false, dashStart } =
   const eqPreparation = await prepareEqualizer(target, currentItem || item, relayAvailable);
   if (stale() || !playback.owns(target, generation)) return;
   if (!eqPreparation.safe) {
+    if (computerPlayback?.hls) {
+      failComputerPlayback(eqPreparation.reason, { countFailure: false });
+      return;
+    }
     showBrokenState(eqPreparation.reason, { showNext: false });
     // The app's equalizer, not the station: no result.
     startOutcome.cancel(item.id);
     return;
   }
+  applyComputerLevelling(computerPlayback?.loudnessEntry, { immediate: true });
   let playbackStarted = false;
   if (videoKind) {
     showVideo(expectsPicture(item) || hasPicture(elements.video));
     syncPlaybackUi('video-start');
-    if (kind === 'hls') {
-      const HlsLib = await loadHlsIfNeeded();
+    if (computerPlayback?.hls) {
+      const owns = () => !stale() && playback.owns(target, generation);
+      try {
+        if (!await attachComputerHls(item.stream_url, target, owns) || !owns()) return;
+      } catch {
+        if (owns()) failComputerPlayback('Video conversion playback is unavailable.');
+        return;
+      }
+    } else if (kind === 'hls') {
+      const HlsLib = await hlsLoader();
       if (stale() || !playback.owns(target, generation)) return;
       const engine = selectHlsPlaybackEngine({
         hlsSupported: Boolean(HlsLib?.isSupported?.()),
@@ -1976,10 +2932,12 @@ async function attachStream(item, token, { relayAvailable = false, dashStart } =
       }
     } else {
       elements.video.src = item.stream_url;
+      setComputerSourceAttached(true);
     }
     elements.audio.hidden = true;
     if (stale() || !playback.owns(target, generation)) return;
-    if (kind === 'hls') {
+    if (computerPlayback?.kind === 'video') computerTracks?.attach();
+    if (kind === 'hls' && !computerPlayback?.hls) {
       await waitForHlsStartupBuffer(target, {
         owns: () => !stale() && playback.owns(target, generation),
       });
@@ -1991,16 +2949,12 @@ async function attachStream(item, token, { relayAvailable = false, dashStart } =
       return;
     }
     try {
-      await attemptMediaPlay(elements.video);
-      playbackStarted = playback.owns(target, generation) && !stale();
+      playbackStarted = await attemptMediaPlay(target);
     } catch (e) {
       if (pausedDuringStart(e, token)) {
         syncPlaybackUi('paused-during-start');
       } else if (playback.owns(target, generation) && !hlsRecoverySession?.isRecovering) {
-        if (computerPlayback) {
-          handleComputerMediaError(target, e);
-          return;
-        }
+        if (computerPlayback) return handleComputerMediaError(target, e);
         console.warn('video play() rejected:', e);
         noteStartFailure(e, token);
         if (e?.name === 'NotAllowedError' || !startWatch.failed(token)) {
@@ -2015,6 +2969,7 @@ async function attachStream(item, token, { relayAvailable = false, dashStart } =
     releaseVideoClearance();
     showVideo(false);
     elements.audio.src = item.stream_url;
+    setComputerSourceAttached(true);
     elements.video.hidden = true;
     if (stale() || !playback.owns(target, generation)) return;
     if ((partPlayback || computerPlayback) && playSession.userPaused) {
@@ -2023,16 +2978,12 @@ async function attachStream(item, token, { relayAvailable = false, dashStart } =
       return;
     }
     try {
-      await attemptMediaPlay(elements.audio);
-      playbackStarted = playback.owns(target, generation) && !stale();
+      playbackStarted = await attemptMediaPlay(target);
     } catch (e) {
       if (pausedDuringStart(e, token)) {
         syncPlaybackUi('paused-during-start');
       } else if (playback.owns(target, generation)) {
-        if (computerPlayback) {
-          handleComputerMediaError(target, e);
-          return;
-        }
+        if (computerPlayback) return handleComputerMediaError(target, e);
         console.warn('audio play() rejected:', e);
         noteStartFailure(e, token);
         if (e?.name === 'NotAllowedError' || !startWatch.failed(token)) {
@@ -2059,18 +3010,100 @@ async function attachStream(item, token, { relayAvailable = false, dashStart } =
   }
 }
 
-/**
- * Play the given Item. If the item carries `_extra.needsResolve`, defer to
- * the adapter's `resolveStream()` to populate stream_url just-in-time.
- *
- * Guarded against rapid switches: each call increments `playToken`. Async work
- * checks the token and returns early if the user has since selected something else.
- *
- * Choosing the item that is waiting to reconnect tries it at once inside the
- * same episode unless a specific part was selected.
- */
+function playbackAllowed(item) {
+  return item.__contentHidden !== true && isContentAllowed(item, getState().settings);
+}
+
+function clearPendingComputerStart({ abort = true } = {}) {
+  const pending = pendingComputerStart;
+  if (!pending) return;
+  pendingComputerStart = null;
+  audioEngine.updateIdle();
+  clearTimeout(pending.timer);
+  if (abort) pending.controller.abort();
+  if (pending.hint && elements.source.textContent === pending.hint && !playbackProblem) setMetaText(currentItem);
+}
+
+function protectComputerStart(item, options) {
+  const active = getActiveEl();
+  return isComputerItem(item) && playbackAllowed(item) && currentItem?.id !== item.id
+    && !options.automatic && !options.prepared && !options.computerRowError
+    && currentItem && active && !active.error && !active.ended && !playbackProblem && !computerPlayback?.finished
+    && (!active.paused || active.currentTime > 0);
+}
+
+async function requestPendingComputerStart(pending, item, convert = false) {
+  const stale = () => pendingComputerStart !== pending;
+  const { controller } = pending;
+  const request = () => requestComputerMedia(item, { controller, stale, convert, preferAudio: true, standby: true });
+  let retried = false;
+  async function open() {
+    try {
+      return await request();
+    } catch (error) {
+      if (stale() || retried || error?.status !== 503 || !error.retryable) throw error;
+      retried = true;
+      await new Promise((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          controller.signal.removeEventListener('abort', done);
+          resolve();
+        };
+        const timer = setTimeout(done, 1_500);
+        controller.signal.addEventListener('abort', done, { once: true });
+      });
+      controller.signal.throwIfAborted();
+      return request();
+    }
+  }
+  try {
+    let opened = await open();
+    if (!stale() && !convert && needsComputerAudioConversion(opened.media)) {
+      releaseComputerAnswer(opened.media);
+      convert = true;
+      opened = await open();
+    }
+    return { ...opened, convert };
+  } catch (error) {
+    return { error, convert };
+  }
+}
+
+function showPendingComputerHint(pending) {
+  if (pendingComputerStart !== pending || playbackProblem) return;
+  clearComputerTrackMessage();
+  pending.hint = 'Preparing ' + (shownTitle(pending.item) || 'file') + '...';
+  setSourceLine(pending.hint, { status: true });
+}
+
+// Open a selected Computer file while the previous item still owns playback.
+// When a start commits, playToken guards its media work against later switches.
+// Choosing a station that's waiting to reconnect tries it in the same episode.
 export async function playItem(item, options = {}) {
+  playbackActions++;
+  clearPendingComputerStart();
   if (options.parts && !options.parts[options.index]) return;
+  if (protectComputerStart(item, options)) {
+    discardComputerStandby();
+    if (computerPlayback) computerPlayback.standbyAttempted = false;
+    cancelComputerAdvance();
+    const pending = { item, controller: new AbortController(), hint: '' };
+    pendingComputerStart = pending;
+    audioEngine.updateIdle();
+    pending.timer = setTimeout(() => showPendingComputerHint(pending), COMPUTER_PREPARING_MS);
+    const computerOpen = await requestPendingComputerStart(pending, item, options.convertComputer);
+    if (pendingComputerStart !== pending) {
+      releaseComputerAnswer(computerOpen.media);
+      return;
+    }
+    clearPendingComputerStart({ abort: false });
+    if ('error' in computerOpen) {
+      markMissingComputerFile(item, computerOpen.error);
+      showComputerSelectionMessage(computerOpenMessage(computerOpen.error, shownTitle(item) || 'file'));
+      return;
+    }
+    options = { ...options, computerOpen };
+  }
   if (!options.parts && reconnectPending(item) && streamAddressesCurrent()) {
     await liveResume.attemptNow();
     return;
@@ -2114,26 +3147,36 @@ async function playNextStreams(item, tried) {
 // opens a second relay connection.
 let startsInFlight = 0;
 
-async function startPlayback(item, {
-  skipStreams = [], parts = null, index = 0, position = 0, epoch = partResumeGeneration(),
-  computerQueue = null, startAt,
-} = {}) {
+async function startPlayback(item, options = {}) {
   if (!item) {
     showBrokenState('No item');
     return;
   }
-  if (!isContentAllowed(item, getState().settings) || item.__contentHidden === true) {
+  if (!playbackAllowed(item)) {
+    releaseComputerAnswer(options.computerOpen?.media ?? options.prepared?.media);
     const error = new Error('This item is hidden by the explicit-content setting.');
     error.code = 'CONTENT_RATING_BLOCKED';
     emit('content-blocked', { itemId: item.id, source: item.source });
     throw error;
   }
   rememberCurrentPosition();
-  const local = isComputerItem(item);
-  if (!local || computerQueue !== computerQueueState()) clearComputerQueue();
-  else cancelComputerAdvance();
+  const sourceKey = options.prepared ? signalSourceKey() : undefined;
   const myToken = ++playToken;
   startWatch.end();
+  clearAudioStarts();
+  return duringAudioStart(() => startPlaybackSession(item, myToken, sourceKey, options));
+}
+
+async function startPlaybackSession(item, myToken, sourceKey, {
+  skipStreams = [], parts = null, index = 0, position = 0, epoch = partResumeGeneration(),
+  computerQueue = null, startAt, convertComputer = false, computerRowError = null, keepComputerTracks = false,
+  prepared, computerOpen,
+}) {
+  const local = isComputerItem(item);
+  setComputerQueue(local ? computerQueue : null);
+  const measureId = isComputerMusic(item) && levellingMode(getState().settings) !== 'off'
+    ? item._extra?.computer?.id : null;
+  loudnessRequests.retain(measureId);
   reserveVideoClearance(item);
   cancelScheduledCheck();
   verifiedPlaying = null;
@@ -2151,27 +3194,54 @@ async function startPlayback(item, {
   setMediaPriority(true);
   cancelPendingResolution();
   repairFiniteMediaFields(item);
-  persistFavoriteMetadata(item);
+  if (!local) persistFavoriteMetadata(item);
   activePlaybackRelayed = false;
   releaseRelay(5);
+  if (computerPlayback?.hls) completeComputerSeek(computerPlayback);
+  clearComputerTrackMessage();
+  clearComputerAudioPoster();
+  if (local && keepComputerTracks && currentItem?.id === item.id) computerTracks?.detach();
+  else computerTracks?.reset();
   invalidatePlaybackOwnership();
   destroyHls();
+  releaseComputerSession();
   destroyDash();
   clearMedia(elements.audio);
   clearMedia(elements.video);
+  // Ordinary starts always use the original radio element and its relay/CORS path.
+  if (prepared || elements.audio.id !== 'audio-el') {
+    [elements.audio, elements.standby] = [elements.standby, elements.audio];
+  }
+  applyComputerLevelling(null, { immediate: true });
   showVideo(false);
   currentItem = item;
+  computerStartAt = local && Number.isFinite(startAt) && startAt >= 0 ? startAt : undefined;
   computerPlayback = null;
+  computerOpenRetryable = false;
   partPlayback = null;
   pendingPartResume = null;
   if (!local && parts?.length) selectPart(parts, index, position, epoch);
   syncPartControls();
   if (elements.capture) elements.capture.hidden = local;
-  setCurrentItem(item);
-  audioEngine.applyCurve(effectiveEqCurve(item));
+  if (!prepared) setCurrentItem(item);
+  const curve = effectiveEqCurve(item);
+  audioEngine.applyCurve(curve);
   // This is intentionally the first awaited operation: AudioContext.resume()
   // must begin inside the Play/card-click user activation, before stream
   // resolution or relay registration yields back to the event loop.
+  if (prepared) {
+    computerRetryConvert = false;
+    return startComputerMedia(item, myToken, prepared.media, { prepared, sourceKey });
+  }
+  // An open answer takes ownership before any await. Its source attachment
+  // resumes the audio graph and Stop can already release its token.
+  if (computerOpen) {
+    const { media, requestedAudio, convert } = computerOpen;
+    computerRetryConvert = convert;
+    hideBrokenState();
+    setMeta(item);
+    return startComputerMedia(item, myToken, media, { requestedAudio, convert, promote: true });
+  }
   await audioEngine.resume({ create: true });
   // A switch or Stop during that await owns the player bar now.
   if (myToken !== playToken) return;
@@ -2179,7 +3249,11 @@ async function startPlayback(item, {
   setMeta(item);
   syncPlaybackUi('source-switch');
   if (local) {
-    await attachComputerFile(item, myToken, null, startAt);
+    if (computerRowError) {
+      showBrokenState(computerRowError, { showNext: false });
+      return;
+    }
+    await attachComputerFile(item, myToken, null, convertComputer);
     return;
   }
 
@@ -2357,15 +3431,9 @@ async function playActive() {
     await resumeEqualizerFromGesture();
   }
   if (!playback.owns(el, generation)) return false;
-  if (audioEngine.isAttached(el) && !await audioEngine.resume()) {
-    if (playback.owns(el, generation)) {
-      showBrokenState('Equalizer audio could not resume. Press Play to retry.', { showNext: false });
-    }
-    return false;
-  }
-  if (!playback.owns(el, generation)) return false;
+  applyComputerLevelling();
   try {
-    await attemptMediaPlay(el);
+    if (!await attemptMediaPlay(el)) return false;
     if (playback.owns(el, generation)) {
       hideBrokenState();
       if (currentItem) setMetaText(currentItem);
@@ -2378,7 +3446,7 @@ async function playActive() {
   } catch (error) {
     if (playback.owns(el, generation)) {
       if (computerPlayback) {
-        if (!pausedDuringStart(error, playToken)) handleComputerMediaError(el, error);
+        if (!pausedDuringStart(error, playToken)) await handleComputerMediaError(el, error);
         return false;
       }
       console.warn('play() rejected:', error);
@@ -2391,9 +3459,10 @@ async function playActive() {
 /** Every user "play" (the Play button, Media Session, media keys) goes here,
  *  so a broken, reconnecting or given-up stream is rebuilt the same way. */
 async function playFromUser() {
+  playbackActions++;
   // A start on its way: let it finish (the first press is being answered).
-  if (startsInFlight > 0 || pendingPartResume
-      || (isComputerItem(currentItem) && resolutionController)) return false;
+  if ((startsInFlight > 0 && !canRestartComputerSession()) || pendingPartResume
+      || (isComputerItem(currentItem) && resolutionController && !computerPlayback?.audioChange)) return false;
   if (currentItem && !isContentAllowed(currentItem, getState().settings)) {
     stop();
     return false;
@@ -2416,10 +3485,13 @@ async function playFromUser() {
   if (playbackProblem && currentItem) {
     const retryItem = currentItem;
     const part = partPlayback;
-    if (local) resetComputerTrackFailures();
+    if (local && !computerOpenRetryable) resetComputerTrackFailures();
     await playItem(retryItem, part ? {
       parts: part.parts, index: part.index, position: part.position, epoch: part.epoch,
-    } : local ? { computerQueue: computerQueueState() } : {});
+    } : local ? {
+      computerQueue: computerQueueState(), startAt: computerStartAt,
+      convertComputer: computerRetryConvert, keepComputerTracks: true,
+    } : {});
     const retryTarget = getActiveEl();
     return Boolean(retryTarget && !playbackProblem && !retryTarget.paused);
   }
@@ -2434,16 +3506,21 @@ async function playFromUser() {
     return Boolean(getActiveEl() && !playbackProblem && !getActiveEl().paused);
   }
   if (currentItem && (!active || active.ended || active.error
+      || (computerPlayback?.hls && computerPlayback.finished)
       || (!active.src && !hlsInstance && !dashSession))) {
     const freshItem = currentItem;
-    await playItem(freshItem, local ? { computerQueue: computerQueueState() } : {});
+    await playItem(freshItem, local ? {
+      computerQueue: computerQueueState(), startAt: computerPlayback?.finished ? 0 : computerStartAt,
+      convertComputer: computerPlayback?.hls && computerRetryConvert, keepComputerTracks: true,
+    } : {});
     const freshTarget = getActiveEl();
     return Boolean(freshTarget && !playbackProblem && !freshTarget.paused);
   }
   if (!active) return false;
   playSession.sleepExpired = false;
   if (local) playSession.userPaused = false;
-  return playActive();
+  if (finishComputerBufferedEnd(active)) return false;
+  return duringAudioStart(playActive);
 }
 
 export async function togglePlay() {
@@ -2459,9 +3536,16 @@ export async function togglePlay() {
 
 export function stop() {
   cancelReconnect();
+  clearPendingComputerStart();
+  playbackActions++;
   rememberCurrentPosition();
   clearComputerQueue();
-  computerPlayback = null;
+  loudnessRequests.retain();
+  if (computerPlayback?.hls) completeComputerSeek(computerPlayback);
+  computerStartAt = undefined;
+  clearComputerTrackMessage();
+  clearComputerAudioPoster();
+  computerTracks?.reset();
   clearComputerArtwork();
   syncComputerMediaSession(null);
   partPlayback = null;
@@ -2473,16 +3557,21 @@ export function stop() {
   stallWatchdog.stop();
   // Bump the token so any in-flight playItem aborts.
   playToken++;
+  clearAudioStarts();
   cancelScheduledCheck();
   verifiedPlaying = null;
   setMediaPriority(false);
   cancelPendingResolution('Playback stopped');
+  if (isComputerItem(currentItem)) setSourceLine('');
   releaseRelay(0);
   invalidatePlaybackOwnership();
   destroyHls();
+  releaseComputerSession();
+  computerPlayback = null;
   destroyDash();
   clearMedia(elements.audio);
   clearMedia(elements.video);
+  applyComputerLevelling(null, { immediate: true });
   activePlaybackRelayed = false;
   metadataArtworkToken += 1;
   hideBrokenState();
@@ -2499,7 +3588,7 @@ export function stop() {
 export function setVolume(pct) {
   const v = Math.max(0, Math.min(1, pct / 100));
   const level = Math.round(v * 100);
-  for (const el of [elements.audio, elements.video]) {
+  for (const el of [elements.audio, elements.standby, elements.video].filter(Boolean)) {
     // A sleep-timer fade is running (lib/sleep-timer.js): it lowers the
     // element from the level it started at and, when it ends or is
     // cancelled, puts back the level in data-pre-fade-vol. The new level goes
@@ -2524,11 +3613,17 @@ function adoptElementVolume(el) {
     muted: el.muted,
     storedPct: elements.vol.value,
     storedMuted: elements.mute.getAttribute('aria-pressed') === 'true',
-    fading: [elements.audio, elements.video].some((media) => media?.dataset?.preFadeVol),
+    fading: [elements.audio, elements.standby, elements.video].filter(Boolean).some((media) => media?.dataset?.preFadeVol),
   });
-  if (!change) return;
-  if (change.muted !== null) setMuted(change.muted);
-  if (change.pct !== null) setVolume(change.pct);
+  if (change) {
+    if (change.muted !== null) setMuted(change.muted);
+    if (change.pct !== null) setVolume(change.pct);
+  }
+  // Native changes can be finer than the bar's whole-percent scale.
+  if (el !== elements.video && elements.standby) {
+    const other = el === elements.audio ? elements.standby : elements.audio;
+    if (other.volume !== el.volume) other.volume = el.volume;
+  }
 }
 
 // The bar shows mute and the saved volume rounded to a whole percent.
@@ -2569,7 +3664,15 @@ function syncVolumeUi() {
   syncPlayerSilence();
 }
 
+export function getPlaybackActionCount() { return playbackActions; }
+
 export function getCurrentItem() { return currentItem; }
+export function getComputerLevellingDetails(itemId) {
+  return currentItem?.id === itemId ? levellingDetails : null;
+}
+export function isComputerPlaybackConverted(itemId) {
+  return currentItem?.id === itemId && computerPlayback?.convertedAttached === true;
+}
 export function getCurrentPart(itemId) {
   return partPlayback && currentItem?.id === itemId ? partPlayback : null;
 }
@@ -2603,6 +3706,7 @@ export function isMuted() { return elements.audio.muted; }
 export function setMuted(m) {
   const muted = !!m;
   elements.audio.muted = muted;
+  if (elements.standby) elements.standby.muted = muted;
   elements.video.muted = muted;
   elements.mute.title = muted ? 'Unmute' : 'Mute';
   elements.mute.setAttribute('aria-label', elements.mute.title);
@@ -2621,17 +3725,17 @@ function bindControls() {
       if ((computerQueueState()?.entries.length ?? 0) < 2) {
         const chapters = currentItem._extra?.computer?.chapters;
         if (!chapters?.length || !el || el.error) return;
-        const steps = chapterSteps(chapters, el.currentTime);
+        const steps = chapterSteps(chapters, computerPosition(el));
         const position = offset < 0 ? steps.previous : steps.next;
         if (position != null) {
-          el.currentTime = position;
+          seekFromControls(el, position);
           rememberCurrentPosition(el);
           syncPartControls();
         }
         return;
       }
-      if (offset < 0 && el?.currentTime > 3 && !el.error) {
-        el.currentTime = 0;
+      if (offset < 0 && el && computerPosition(el) > 3 && !el.error) {
+        seekFromControls(el, 0);
         rememberCurrentPosition(el);
         syncPartControls();
       } else moveComputerQueue(offset)?.catch(() => {});
@@ -2664,7 +3768,7 @@ function bindControls() {
     const el = getActiveEl();
     if (!el) return;
     el.__seeking = true;
-    el.currentTime = +e.target.value;
+    seekFromControls(el, +e.target.value);
   });
   elements.seek.addEventListener('change', () => {
     const el = getActiveEl();
@@ -2675,19 +3779,22 @@ function bindControls() {
     emit('player-broken-next');
   });
   elements.fav.addEventListener('click', () => {
-    if (!currentItem) return;
-    if (isFavorite(currentItem.id)) {
-      removeFavorite(currentItem.id);
-    } else {
-      addFavorite(currentItem);
-    }
-    syncFavButton();
+    const item = currentItem;
+    if (!item) return;
+    const toggle = () => {
+      if (isFavorite(item.id)) removeFavorite(item.id);
+      else addFavorite(item);
+      syncFavButton();
+    };
+    if (isComputerItem(item)) void withComputerStars(toggle);
+    else toggle();
   });
 
   // Restore persisted volume, or fall back to 80%.
   const persisted = loadVolume();
   const startVol = persisted != null ? persisted : 80;
   elements.audio.volume = startVol / 100;
+  if (elements.standby) elements.standby.volume = startVol / 100;
   elements.video.volume = startVol / 100;
   elements.vol.value = String(startVol);
   setMuted(false);
@@ -2707,14 +3814,22 @@ function bindMediaSession() {
   }
 }
 
-export function initPlayer() {
+export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
+  hlsLoader = loadHls;
   bindElements();
+  computerTracks = bindComputerTracks(elements.video, $, {
+    chooseAudio: (index) => chooseComputerAudio(index).catch(() => {}),
+    showMessage: (message) => showComputerPlayMessage(message, { transient: true }),
+  });
   bindControls();
   bindMediaSession();
   bindVideoSizeButton();
   videoQuality = createVideoQuality(elements.video, () => setPictureItem.renderQuality?.());
   setPictureItem = bindPicturePanel(elements.video, $, videoQuality);
   bindVideoPicture();
+  document.addEventListener('visibilitychange', () => {
+    if (computerPlayback?.checkVideo) computerPlayback.videoTime = getActiveEl()?.currentTime;
+  });
   syncPlaybackUi('init');
   // Keep the player-bar star in sync if a Library card toggles favorites
   // for the currently-playing item.
@@ -2731,11 +3846,15 @@ export function initPlayer() {
   });
   subscribe('eq-change', () => applyCurrentEq());
   subscribe('eq-scope-change', () => applyCurrentEq());
-  subscribe('eq-user-gesture', () => { resumeEqualizerFromGesture().catch(() => {}); });
+  subscribe('eq-user-gesture', () => {
+    const el = getActiveEl();
+    if (el && audioEngine.isAttached(el) && (el.paused || el.ended)) return;
+    resumeEqualizerFromGesture().catch(() => {});
+  });
   // The visual signal runs only while something plays (and someone listens).
   subscribe('playing-change', () => audioSignal.refresh());
   // ...and only while it can be heard: muting or volume 0 rests it.
-  for (const el of [elements.audio, elements.video]) {
+  for (const el of [elements.audio, elements.standby, elements.video].filter(Boolean)) {
     el?.addEventListener?.('volumechange', () => {
       // The video's own controls can update the saved volume and mute.
       adoptElementVolume(el);
@@ -2750,6 +3869,9 @@ export function initPlayer() {
   // The sleep timer pauses the media itself; it must also stop reconnecting.
   subscribe('part-resume-cleared', () => { if (pendingPartResume) stop(); });
   subscribe('sleep-fired', () => {
+    clearPendingComputerStart();
+    discardComputerStandby();
+    if (currentItem) playbackActions++;
     if (isComputerItem(currentItem)) {
       cancelComputerAdvance();
       playSession.sleepExpired = true;
@@ -2770,8 +3892,16 @@ export function initPlayer() {
   });
   // "Pick the best stream" changed away from Auto: its check's session ends
   // (timer cleared, check aborted, nothing remembered from a late answer).
+  let previousSettings = getState().settings;
   subscribe('settings-change', (settings) => {
     followBestStreamSetting(settings);
+    const levellingChanged = levellingMode(previousSettings) !== levellingMode(settings)
+      || levellingPreamp(previousSettings) !== levellingPreamp(settings);
+    previousSettings = settings;
+    if (levellingChanged) {
+      applyComputerLevelling();
+      syncLoudnessRequests();
+    }
     if (isComputerItem(currentItem) && metaLineShowsItem) setMetaText(currentItem);
   });
   // Station pictures listed, refreshed or failed: redraw the bar's picture.
@@ -2788,8 +3918,28 @@ function bindPageLifecycle() {
   // Rate-limited in live-resume.js; an explicit Play still tries at once.
   win.addEventListener('online', () => { liveResume.networkBack(); });
   win.addEventListener('pagehide', (event) => {
-    // A page kept in the back/forward cache may come back and keep playing.
+    clearPendingComputerStart();
+    discardComputerStandby();
     rememberCurrentPosition();
+    loudnessRequests.retain();
+    if (isComputerItem(currentItem) && !computerPlayback) stop();
+    if (isComputerItem(currentItem)) {
+      playToken++;
+      clearAudioStarts();
+      cancelPendingResolution('Page hidden');
+    }
+    const local = computerPlayback;
+    if (local && (local.mediaToken || local.hlsToken || local.seekPending)) {
+      const el = getActiveEl();
+      const position = el ? computerPosition(el) : local.refreshPosition;
+      completeComputerSeek(local);
+      local.hidden = true;
+      computerStartAt = position ?? undefined;
+      clearComputerSource(el ?? elements.video, { release: true });
+      setMediaPriority(false);
+      setMetaText(currentItem);
+    }
+    // A page kept in the back/forward cache can keep its remote relay.
     if (event?.persisted) return;
     const relayId = activeRelayId;
     cancelReconnect();

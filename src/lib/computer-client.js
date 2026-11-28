@@ -13,6 +13,12 @@ export function addComputerFolder(path, options = {}) {
   });
 }
 
+export function relocateComputerFolder(id, path, options = {}) {
+  return controlRequest(FOLDERS_ROUTE + '/relocate', {
+    ...options, method: 'POST', body: { id, path },
+  });
+}
+
 export function removeComputerFolder(id, options = {}) {
   return controlRequest(FOLDERS_ROUTE + '/remove', {
     ...options, method: 'POST', body: { id },
@@ -35,15 +41,64 @@ export function cancelComputerScan(options = {}) {
   });
 }
 
-export function loadComputerLibrary(sinceRevision, options = {}) {
-  const query = sinceRevision == null ? '' : '?since=' + encodeURIComponent(sinceRevision);
+export function loadComputerLibrary(sinceRevision, { generation, ...options } = {}) {
+  const query = sinceRevision == null ? '' : '?since=' + encodeURIComponent(sinceRevision)
+    + (generation == null ? '' : '&gen=' + encodeURIComponent(generation));
   return controlRequest(COMPUTER_ROUTE + '/library' + query, options);
 }
 
-export function openComputerMedia(id, options = {}) {
-  return controlRequest(COMPUTER_ROUTE + '/play', {
-    ...options, method: 'POST', body: { id },
+export function listComputerStars(options = {}) {
+  return controlRequest(COMPUTER_ROUTE + '/stars', options);
+}
+
+export function writeComputerStars({ add, remove }, options = {}) {
+  return controlRequest(COMPUTER_ROUTE + '/stars', {
+    ...options, method: 'POST', body: { ...(add?.length && { add }), ...(remove?.length && { remove }) },
   });
+}
+
+export function openComputerMedia(id, { convert = false, audio, standby = false, ...options } = {}) {
+  return controlRequest(COMPUTER_ROUTE + '/play', {
+    ...options, method: 'POST', body: { id, ...(standby && { standby: true }), ...(convert && { convert }), ...(audio != null && { audio }) },
+  });
+}
+
+export function measureComputerLoudness(id, options = {}) {
+  return controlRequest(COMPUTER_ROUTE + '/loudness', { ...options, method: 'POST', body: { id } });
+}
+
+export function loadComputerSubtitle(id, key, options = {}) {
+  const query = '?entry=' + encodeURIComponent(id) + '&key=' + encodeURIComponent(key);
+  return controlRequest(COMPUTER_ROUTE + '/subtitle' + query, { ...options, responseType: 'text' });
+}
+
+export function computerHlsToken(playlistUrl) {
+  const hlsRoute = COMPUTER_ROUTE + '/hls/';
+  if (typeof playlistUrl !== 'string' || !playlistUrl.startsWith(hlsRoute)) return null;
+  return /^([^/?#]+)\/[^/?#]+\.m3u8(?:[?#]|$)/.exec(playlistUrl.slice(hlsRoute.length))?.[1] ?? null;
+}
+
+export function computerMediaToken(url) {
+  if (typeof url !== 'string') return null;
+  return /^\/api\/v1\/computer\/media\/([^/?#]+)(?:[?#]|$)/.exec(url)?.[1] ?? null;
+}
+
+function sessionAction(route, options) {
+  return controlRequest(COMPUTER_ROUTE + route, {
+    ...options, method: 'POST', keepalive: true, ownConnection: true, responseType: 'text',
+  });
+}
+
+export function releaseComputerHls(token, options = {}) {
+  return sessionAction('/hls/' + token + '/release', options);
+}
+
+export function releaseComputerMedia(token, options = {}) {
+  return sessionAction('/media/' + token + '/release', options);
+}
+
+export function keepComputerMedia(token, options = {}) {
+  return sessionAction('/media/' + token + '/keep', options);
 }
 
 export async function pickComputerFolder() {

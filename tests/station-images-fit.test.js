@@ -454,8 +454,10 @@ test('player bar: a radio or TV logo is shown whole in the square, other artwork
   const base = await read('src/styles/base.css');
   const logo = rule(base, '#player-art.is-logo');
   assert.match(logo, /object-fit: contain;/);
-  // On the plain surface #player-art already has: no other colour, no padding.
-  assert.doesNotMatch(logo, /background|padding|object-position/);
+  // On the plain surface #player-art already has, except on the light themes, which set
+  // --logo-tile so that a pale logo does not vanish on the light surface. No padding.
+  assert.match(logo, /background: var\(--logo-tile, var\(--bg-elev-3\)\);/);
+  assert.doesNotMatch(logo, /padding|object-position/);
   assert.match(rule(base, '#player-art'), /background: var\(--bg-elev-3\);/);
   // The station-picture rule follows it, so a station picture keeps its own surface.
   assert.ok(base.indexOf('#player-art.is-logo') > base.indexOf('#player-art {'));

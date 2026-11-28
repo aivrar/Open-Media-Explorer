@@ -10,6 +10,7 @@ import { getControlSession, invalidateControlSession } from './capture-client.js
 import {
   REFUSED_ASSET_TTL_MS, assetRefusedThisSession, isRefusedAssetError, registerCatalogAsset,
 } from './catalog-client.js';
+import { artworkInitials, initialsHue } from './initials.js';
 import { isComputerItem, safeExternalUrl } from './item-model.js';
 import { isRetiredSource, loadAdapter } from './sources.js';
 import {
@@ -33,6 +34,7 @@ export const PLAYBACK_ARTWORK_IMAGE_CONCURRENCY = 2;
 
 const LOCAL_ASSET_RELAY = /^\/api\/v1\/assets\/[A-Za-z0-9_-]{16,}$/;
 const COMPUTER_ART_ROUTE = /^\/api\/v1\/computer\/art\/[A-Za-z0-9_-]+(?:\?size=large)?$/;
+const MISSING_COMPUTER_ART_LIMIT = 512;
 let missingComputerArt = new Set();
 const computerImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -45,20 +47,35 @@ export function computerArtSource(entryId, { large = false } = {}) {
     ? `/api/v1/computer/art/${entryId}${large ? '?size=large' : ''}` : '';
 }
 
+export function computerArtworkTile(doc, title) {
+  const tile = doc.createElement('span');
+  tile.className = 'card-thumb computer-cover';
+  tile.setAttribute('aria-hidden', 'true');
+  const placeholder = doc.createElement('span');
+  placeholder.className = 'placeholder has-initials';
+  const initials = doc.createElement('span');
+  initials.className = 'ph-initials';
+  initials.textContent = artworkInitials(title);
+  initials.style.setProperty?.('--ph-hue', String(initialsHue(title)));
+  placeholder.append(initials);
+  tile.append(placeholder);
+  return tile;
+}
+
 export function isArtworkRelayUrl(value) {
   return typeof value === 'string' && LOCAL_ASSET_RELAY.test(value.trim());
 }
 
-/**
- * What an item's image shows: the user's own picture from the station-images
- * folder when one is named like the item (station-images.js), otherwise its
- * Computer cover or relay artwork, otherwise '' (the initials tile). A
- * custom picture takes priority everywhere without per-view rules. A custom
- * picture that will not load is marked failed, and the item goes back to its
- * own artwork.
- */
+export function computerItemArtSource(item, options) {
+  const computer = item?._extra?.computer;
+  if (computer?.unreadable) return '';
+  return item?.type === 'video' || computer?.hasCover ? computerArtSource(computer?.id, options) : '';
+}
+
+/** The Computer cover, a custom station picture, relay artwork, or initials. */
 export function artworkSourceFor(item, options) {
-  return stationImageSourceFor(item) || computerArtSource(item?._extra?.computer?.id, options)
+  if (isComputerItem(item)) return computerItemArtSource(item, options);
+  return stationImageSourceFor(item)
     || (isArtworkRelayUrl(item?.thumbnail) ? item.thumbnail.trim() : '');
 }
 
@@ -321,7 +338,10 @@ async function loadComputerArtwork(image, source, {
     const response = await fetchImpl(source, {
       signal, credentials: 'same-origin', cache: 'no-cache', headers: { 'X-WorldMedia-Token': token },
     });
-    if (response.status === 404) misses.add(source);
+    if (response.status === 404 && !misses.has(source)) {
+      if (misses.size === MISSING_COMPUTER_ART_LIMIT) misses.delete(misses.values().next().value);
+      misses.add(source);
+    }
     signal?.throwIfAborted();
     if (!response.ok) {
       if (response.status === 403) {

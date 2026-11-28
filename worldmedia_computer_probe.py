@@ -11,6 +11,7 @@ import time
 from datetime import date
 from pathlib import PurePosixPath
 
+UNREADABLE_AUDIO = "This file could not be read."
 PROBE_TIMEOUT = 15
 PROBE_OUTPUT_LIMIT = 4 * 1024 * 1024
 # Limit probing to local media containers. Playlist and concat demuxers can
@@ -23,7 +24,8 @@ _FORMATS = (
 
 _YEAR = re.compile(r"(?<!\d)[12][0-9]{3}(?!\d)")
 _VIDEO_YEAR = re.compile(r"\((\d{4})\)|\[(\d{4})\]|(?<=\s)(\d{4})(?!\w)")
-_EPISODE = re.compile(r"(?<!\w)s(\d{1,3})e(\d{1,3})(?!\d)", re.I)
+_EPISODE = re.compile(r"(?<!\w)s(\d{1,3})e(\d{1,3})(?:[ ._-]*e(\d{1,3})(?!\d))?(?!\d)", re.I)
+_RELEASE_GROUP = re.compile(r"\[[^\]]+\]|\(\d{4}\)")
 _SOURCE = re.compile(
     r"(?<!\w)(?:\d{3,4}p|[48]k|blu[ -]?ray|bdrip|brrip|web[ -]?(?:dl|rip)|"
     r"hdtv|dvdrip|remux|[xh][ .]?26[45]|hevc|av1)(?!\w)", re.I,
@@ -46,6 +48,17 @@ class ProbeError(RuntimeError):
 
 class RetryableProbeError(ProbeError):
     """FFprobe could not launch or did not finish in time."""
+
+
+def absolute_disk_path(path: str) -> str:
+    if os.name != "nt":
+        return path
+    path = os.path.normpath(path)
+    if path.startswith("\\\\?\\"):
+        return path
+    if path.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
 
 
 def run_ffprobe(executable: str, path: str, cancel: threading.Event) -> dict | None:
@@ -158,6 +171,28 @@ def clean_video_title(filename: str) -> dict:
     return result
 
 
+def video_episode_title(rel: str, title: str = "") -> str:
+    name = PurePosixPath(rel).stem
+    normalized = re.sub(r"[._]", " ", name)
+    episode = _EPISODE.search(normalized)
+    if not episode:
+        return title.strip()
+    series = clean_video_title(PurePosixPath(rel).name)["title"]
+    prefix = normalized[:episode.start()].strip(" -[({")
+    series_names = {" ".join(value.casefold().split()) for value in (series, prefix)}
+    if episode[3]:
+        title = re.sub(r"^E\d{1,3}(?:[ ._-]+|$)", "", title, flags=re.I)
+    for candidate in (title, name[episode.end():]):
+        # Use the same quality, source and release markers as movie names.
+        words = re.sub(r"[._]", " ", candidate).strip(" -")
+        markers = (_SOURCE.search(words), _RELEASE.search(words), _RELEASE_GROUP.search(words))
+        end = min((marker.start() for marker in markers if marker), default=len(words))
+        cleaned = " ".join(words[:end].strip(" -[({").split())
+        if cleaned and cleaned.casefold() not in series_names:
+            return cleaned
+    return ""
+
+
 def tag_text(value) -> str | None:
     if not isinstance(value, str):
         return None
@@ -226,8 +261,47 @@ def _tracks(streams: list[dict]) -> list[dict]:
     ]
 
 
-def _replaygain(value) -> float | None:
-    return _number(re.sub(r"\s*dB\s*$", "", str(value), flags=re.I), float)
+_RG_NUMBER = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[+-]?[0-9]+)?"
+_RG_GAIN = re.compile(rf"({_RG_NUMBER})(?:\s*dB)?", re.I)
+_RG_PEAK = re.compile(_RG_NUMBER, re.I)
+
+
+def _gain_in_range(value):
+    return -51 <= value <= 51
+
+
+def _peak_in_range(value):
+    return 0 < value <= 16
+
+
+def _replaygain(value, *, peak=False, r128=False) -> float | None:
+    values = value if isinstance(value, tuple) else (value,)
+    for text in values:
+        if not isinstance(text, str):
+            continue
+        text = text.strip()
+        if r128:
+            raw = _number(text, int) if re.fullmatch(r"[+-]?[0-9]+", text) else None
+            if raw is not None and -32768 <= raw <= 32767:
+                number = raw / 256 + 5
+                if _gain_in_range(number):
+                    return number
+        elif (match := (_RG_PEAK if peak else _RG_GAIN).fullmatch(text)):
+            number = float(match[0] if peak else match[1])
+            if (_peak_in_range if peak else _gain_in_range)(number):
+                return number
+    return None
+
+
+def _replaygain_fields(tags, codec):
+    fields = {}
+    for scope in ("track", "album"):
+        gain = _replaygain(tags.get(f"r128_{scope}_gain"), r128=True) if codec == "opus" else None
+        if gain is None:
+            gain = _replaygain(tags.get(f"replaygain_{scope}_gain"))
+        fields[f"rg_{scope}_gain"] = gain
+        fields[f"rg_{scope}_peak"] = _replaygain(tags.get(f"replaygain_{scope}_peak"), peak=True)
+    return fields
 
 
 def numbered_audio_names(names: list[str]) -> bool:
@@ -237,7 +311,10 @@ def numbered_audio_names(names: list[str]) -> bool:
 def name_fields(rel: str, kind: str, root_name: str, *, numbered: bool = False) -> dict:
     path = PurePosixPath(rel)
     if kind == "video":
-        return clean_video_title(path.name)
+        fields = clean_video_title(path.name)
+        if "episode" in fields:
+            fields["episode_title"] = video_episode_title(rel)
+        return fields
     disc_track = _DISC_TRACK_PREFIX.match(path.stem)
     if disc_track:
         disc, track, title = disc_track.groups()
@@ -260,6 +337,9 @@ def probe_fields(data: dict, rel: str, root_name: str, *, numbered: bool = False
     cover_stream = cover.get("index") if cover is not None else None
     subtitles = [stream for stream in streams if stream.get("codec_type") == "subtitle"]
     audio, video = _default_stream(audio_streams), _default_stream(video_streams)
+    if not video and not tag_text(audio.get("codec_name")):
+        known = [stream for stream in audio_streams if tag_text(stream.get("codec_name"))]
+        audio = _default_stream(known) or audio
     container = data.get("format")
     if not isinstance(container, dict):
         container = {}
@@ -270,6 +350,17 @@ def probe_fields(data: dict, rel: str, root_name: str, *, numbered: bool = False
     )
     tags = {**stream_tags, **format_tags}
     kind = "video" if video else "audio"
+    duration = (_positive(container.get("duration"), float) or _positive(video.get("duration"), float)
+                or _positive(audio.get("duration"), float))
+    acodec = tag_text(audio.get("codec_name"))
+    if kind == "audio":
+        # An extension-only FLAC guess can declare an audio stream with zero
+        # channels and sample rate even when the input is plain text.
+        if _number(container.get("probe_score"), int) == 1 and not (
+            _positive(audio.get("channels")) or _positive(audio.get("sample_rate"))
+        ):
+            acodec = None
+    error = UNREADABLE_AUDIO if kind == "audio" and not acodec else None
 
     def number_tag(key: str):
         # As with other tags, format beats stream. Within a source, the plain key wins.
@@ -280,7 +371,6 @@ def probe_fields(data: dict, rel: str, root_name: str, *, numbered: bool = False
     disc, _ = _pair(number_tag("disc"))
     year = next((match for key in ("date", "year", "originaldate", "originalyear")
                  if (match := _YEAR.search(tags.get(key, "")))), None)
-    acodec = tag_text(audio.get("codec_name"))
     dsd = acodec == "dst" or bool(acodec and acodec.startswith("dsd_"))
     sample_rate = _positive(audio.get("sample_rate"))
     chapters = []
@@ -289,8 +379,11 @@ def probe_fields(data: dict, rel: str, root_name: str, *, numbered: bool = False
         if start is not None:
             chapters.append(_compact({"start": start, "title": tag_text(_tags(chapter).get("title"))}))
 
+    fields = name_fields(rel, kind, root_name, numbered=numbered)
+    if "episode" in fields and tags.get("title"):
+        fields["episode_title"] = video_episode_title(rel, tags["title"])
     return {
-        **name_fields(rel, kind, root_name, numbered=numbered),
+        **fields,
         **_compact({
             "kind": kind,
             **{key: tag_text(tags.get(key)) for key in ("title", "artist", "album", "genre", "composer")},
@@ -299,8 +392,8 @@ def probe_fields(data: dict, rel: str, root_name: str, *, numbered: bool = False
             "track_total": total or _positive(tags.get("tracktotal") or tags.get("totaltracks")),
             "disc": disc,
             "year": int(year[0]) if year else None,
-            "duration": (_positive(container.get("duration"), float) or _positive(video.get("duration"), float)
-                         or _positive(audio.get("duration"), float)),
+            "duration": duration,
+            "error": error,
             "bitrate": (_positive(container.get("bit_rate")) or _positive(video.get("bit_rate"))
                         or _positive(audio.get("bit_rate"))),
             "container": tag_text(container.get("format_name")),
@@ -318,8 +411,7 @@ def probe_fields(data: dict, rel: str, root_name: str, *, numbered: bool = False
             "audio_tracks": _tracks(audio_streams) if len(audio_streams) > 1 else [],
             "subtitle_tracks": _tracks(subtitles),
             "chapters": chapters,
-            **{f"rg_{key}": _replaygain(tags.get(f"replaygain_{key}"))
-               for key in ("track_gain", "track_peak", "album_gain", "album_peak")},
+            **_replaygain_fields({**_tags(audio), **_tags(container)}, acodec),
             "has_cover": True if cover is not None else None,
             "cover_stream": cover_stream if type(cover_stream) is int and cover_stream >= 0 else None,
         }),

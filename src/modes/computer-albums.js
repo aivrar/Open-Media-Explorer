@@ -1,12 +1,16 @@
-import { computerArtSource, loadArtworkImage } from '../lib/artwork.js';
-import { discNumber, formatDetails, pluralCount, totalDurationText } from '../lib/computer-catalog.js';
-import { artworkInitials, initialsHue } from '../lib/initials.js';
+import { computerArtSource, computerArtworkTile, loadArtworkImage } from '../lib/artwork.js';
+import { discNumber, durationTooltip, entrySearch, pluralCount, totalLengthText } from '../lib/computer-catalog.js';
+import { COMPUTER_OFFLINE_TOOLTIP } from '../lib/computer-play.js';
 import { mountComputerWindow } from './computer-window.js';
 import { mountComputerTable, trackColumns } from './computer-table.js';
+import { computerFileStar, computerGroupStar } from './computer-star.js';
 
 const CARD_WIDTH = 156;
 const CARD_HEIGHT = 230;
 const CARD_GAP = 12;
+const COMPACT_CARD_WIDTH = 170;
+const ARTIST_CARD_WIDTH = 224;
+const ARTIST_CARD_HEIGHT = 74;
 
 const songCount = (count) => pluralCount(count, 'song');
 
@@ -18,18 +22,15 @@ function element(doc, tag, className, text) {
 }
 
 export function computerCover(doc, item, { priority = 10, loadImage = loadArtworkImage, poster = false, large = false } = {}) {
-  const tile = element(doc, 'span', `card-thumb computer-cover${poster ? ' computer-poster' : ''}`);
-  tile.setAttribute('aria-hidden', 'true');
-  const placeholder = element(doc, 'span', 'placeholder has-initials');
-  const initials = element(doc, 'span', 'ph-initials', artworkInitials(item.title));
-  initials.style.setProperty?.('--ph-hue', String(initialsHue(item.title)));
-  placeholder.append(initials);
-  tile.append(placeholder);
-  const source = computerArtSource(item.artEntryId, { large });
+  const tile = computerArtworkTile(doc, item.title);
+  if (poster) tile.classList.add('computer-poster');
+  const source = !item.error && computerArtSource(item.artEntryId, { large });
   if (!source) return { tile };
 
   const img = doc.createElement('img');
   img.alt = '';
+  img.loading = 'lazy';
+  img.decoding = 'async';
   tile.append(img);
   const controller = new AbortController();
   const { signal } = controller;
@@ -41,22 +42,31 @@ export function computerCover(doc, item, { priority = 10, loadImage = loadArtwor
   }).catch(() => {
     if (!signal.aborted) img.classList.add('errored');
   });
-  return { tile, dispose: () => controller.abort() };
+  return { tile, dispose() {
+    controller.abort();
+    img.removeAttribute('src');
+  } };
 }
 
 export function mountAlbumGrid(host, options) {
   return mountComputerCards(host, {
     ...options, label: 'Albums',
-    describe: (album) => ({
-      subtitle: album.artist,
-      facts: [album.year, songCount(album.tracks.length)].filter(Boolean).join(' · '),
-    }),
+    describe(album) {
+      const facts = [album.year, songCount(album.tracks.length), totalLengthText(album)].filter(Boolean);
+      return {
+        subtitle: album.artist,
+        facts: options.artist
+          ? facts.map((part) => String(part).replaceAll(' ', '\u00a0')).join(' ·\u00a0')
+          : facts.join(' · '),
+        factsTooltip: durationTooltip(album),
+      };
+    },
   });
 }
 
 export function mountComputerCards(host, {
-  onOpen, onPlay, selected, loadImage, windowOptions, label, describe,
-  poster = false, width = CARD_WIDTH, height = CARD_HEIGHT,
+  onOpen, onPlay, selected, loadImage, windowOptions, label, describe, fileEntry, offline,
+  poster = false, width = CARD_WIDTH, height = CARD_HEIGHT, artist, compact,
 }) {
   const doc = host.ownerDocument;
   const viewport = element(doc, 'div', 'computer-viewport computer-album-scroll');
@@ -68,8 +78,10 @@ export function mountComputerCards(host, {
   viewport.append(space);
   host.append(viewport);
   let items = [];
-  const stride = height + CARD_GAP;
+  const cardWidth = () => artist ? ARTIST_CARD_WIDTH : width;
+  const stride = () => (artist ? ARTIST_CARD_HEIGHT : height) + CARD_GAP;
   if (poster) viewport.classList.add('computer-poster-scroll');
+  if (artist) viewport.classList.add('computer-artist-albums');
 
   function mark(card, item) {
     if (selected) card.setAttribute('aria-pressed', String(selected(item)));
@@ -78,29 +90,44 @@ export function mountComputerCards(host, {
   const windowed = mountComputerWindow(viewport, cards, {
     ...windowOptions,
     stride,
-    columnWidth: width,
+    columnWidth: cardWidth,
     columnGap: CARD_GAP,
+    horizontalStride: () => artist && compact?.matches ? COMPACT_CARD_WIDTH + CARD_GAP : 0,
     indexOfKey: (key) => items.findIndex((item) => item.key === key),
-    placeWindow({ start, total, columns }) {
-      space.style.height = `${Math.max(0, total - CARD_GAP)}px`;
-      cards.style.top = `${start / columns * stride}px`;
-      cards.style.gridTemplateColumns = `repeat(${columns}, minmax(0, ${width}px))`;
+    placeWindow({ start, total, columns, horizontal, step }) {
+      const size = `${Math.max(0, total - CARD_GAP)}px`;
+      space.style.width = horizontal ? size : '';
+      space.style.height = horizontal ? 'var(--computer-artist-card-height)' : size;
+      cards.style.top = horizontal ? '0' : `${start / columns * step}px`;
+      cards.style.left = horizontal ? `${start * step}px` : '';
+      cards.style.right = horizontal ? 'auto' : '';
+      cards.style.gridAutoColumns = horizontal ? `${step - CARD_GAP}px` : '';
+      cards.style.gridTemplateColumns = horizontal ? '' : `repeat(${columns}, minmax(0, ${cardWidth()}px))`;
     },
     makeRow(index) {
       const item = items[index];
-      const { subtitle, facts, badges } = describe(item);
+      const { subtitle, subtitleTooltip, facts, factsTooltip, badges } = describe(item);
+      const disconnected = offline?.(item.entry);
+      const error = disconnected ? COMPUTER_OFFLINE_TOOLTIP : item.error;
       const card = element(doc, 'button', 'card computer-album-card');
       card.type = 'button';
-      card.style.height = `${height}px`;
-      card.title = item.error || [item.title, subtitle].filter(Boolean).join(' · ');
-      card.classList.toggle('has-error', Boolean(item.error));
-      const { tile, dispose } = computerCover(doc, item, { loadImage, poster });
+      card.style.height = artist ? 'var(--computer-artist-card-height)' : `${height}px`;
+      card.title = error || [item.title, subtitle].filter(Boolean).join(' · ');
+      card.classList.toggle('has-error', Boolean(error));
+      const { tile, dispose } = computerCover(doc, error ? { ...item, error } : item, { loadImage, poster });
       const body = element(doc, 'span', 'computer-card-body');
       const title = element(doc, 'span', 'computer-card-title', item.title);
-      title.title = item.error || item.title;
-      body.append(title, element(doc, 'span', 'computer-card-artist', subtitle));
+      title.title = disconnected ? error : item.title;
+      const caption = element(doc, 'span', 'computer-card-artist', subtitle);
+      if (subtitle) caption.title = disconnected ? error : subtitleTooltip || subtitle;
+      body.append(title, caption);
       const foot = element(doc, 'span', badges ? 'computer-card-facts computer-badges' : 'computer-card-facts', facts);
-      for (const badge of badges || []) foot.append(element(doc, 'span', 'computer-badge', badge));
+      if (facts) foot.title = disconnected ? error : factsTooltip || facts;
+      for (const badge of badges || []) {
+        const label = element(doc, 'span', 'computer-badge', badge);
+        label.title = disconnected ? error : badge;
+        foot.append(label);
+      }
       body.append(foot);
       card.append(tile, body);
       mark(card, item);
@@ -113,25 +140,32 @@ export function mountComputerCards(host, {
           if (!event.repeat) onPlay(item);
         });
       }
-      return { node: card, key: item.key, item, dispose };
+      const entry = fileEntry?.(item);
+      if (!entry) return { node: card, key: item.key, item, dispose };
+      const wrapper = element(doc, 'div', 'computer-file-card');
+      const star = computerFileStar(card, entry, item.title);
+      wrapper.append(card, star.button);
+      return { node: wrapper, focusNode: card, key: item.key, item, dispose, star: star.button, syncStar: star.sync };
     },
   });
 
   return {
     viewport,
+    position: windowed.position,
     focus: windowed.focus,
     focusedRow: windowed.focusedRow,
     update(next, top, restoreFocus) {
       items = next;
       windowed.update(items.length, top, restoreFocus);
     },
-    markSelection() { windowed.forEachRow(({ node, item }) => mark(node, item)); },
+    markSelection() { windowed.forEachRow(({ node, focusNode, item }) => mark(focusNode || node, item)); },
+    markFavorites() { windowed.forEachRow(({ syncStar }) => syncStar?.()); },
     destroy() { windowed.destroy(); viewport.remove(); },
   };
 }
 
 export function mountAlbumPage(host, album, {
-  onBack, onPlay, currentId, technical, loadImage, windowOptions, restoreFocus, scrollTop, visibleTracks = album.tracks,
+  onBack, onPlay, currentId, technical, loadImage, windowOptions, restoreFocus, scrollTop, query = '', empty, offline, onOffline,
 }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'section', 'computer-album-page');
@@ -148,18 +182,22 @@ export function mountAlbumPage(host, album, {
   play.type = shuffle.type = 'button';
   play.addEventListener('click', () => onPlay(0));
   shuffle.addEventListener('click', () => onPlay(Math.floor(Math.random() * album.tracks.length), { shuffle: true }));
-  actions.append(play, shuffle);
+  const star = computerGroupStar(doc, album.tracks, 'album');
+  actions.append(play, shuffle, star.button);
   const albumTitle = element(doc, 'h2', 'computer-detail-title', album.title);
-  albumTitle.title = album.error || album.title;
+  albumTitle.title = album.title;
+  if (album.error) hero.title = album.error;
   if (album.error) albumTitle.classList.add('has-error');
+  const facts = element(doc, 'div', 'computer-quiet', [
+    album.year, album.genre, songCount(album.tracks.length), totalLengthText(album),
+  ].filter(Boolean).join(' · '));
+  const tooltip = durationTooltip(album);
+  if (tooltip) facts.title = tooltip;
   details.append(
     albumTitle,
     element(doc, 'div', 'computer-album-artist', album.artist),
-    element(doc, 'div', 'computer-quiet', [
-      album.year, album.genre, songCount(album.tracks.length),
-      album.duration && totalDurationText(album.duration),
-    ].filter(Boolean).join(' · ')),
-    element(doc, 'div', 'computer-album-format', album.format === 'Mixed' ? 'Mixed formats' : formatDetails(album.tracks[0])),
+    facts,
+    element(doc, 'div', 'computer-album-format', album.format === 'Mixed' ? 'Mixed formats' : album.formatDetails),
     actions,
   );
   hero.append(tile, details);
@@ -168,26 +206,33 @@ export function mountAlbumPage(host, album, {
 
   const table = mountComputerTable(page, {
     columns: trackColumns(album), label: 'Album tracks', layout: 'tracks',
-    onPlay, currentId, technical, windowOptions,
+    onPlay, currentId, technical, windowOptions, offline, onOffline,
   });
-  const discs = album.tracks.map(discNumber);
-  const showDiscs = discs[0] !== discs.at(-1);
-  const rows = [];
-  const visible = new Set(visibleTracks);
-  let lastDisc;
-  album.tracks.forEach((entry, index) => {
-    if (!visible.has(entry)) return;
-    if (showDiscs && discs[index] !== lastDisc) rows.push({ heading: `Disc ${discs[index]}` });
-    lastDisc = discs[index];
-    rows.push({ entry, index });
-  });
-  table.update(rows, undefined, scrollTop, restoreFocus);
-
-  return {
+  const tracks = album.tracks.map((entry, index) => ({ entry, index, disc: discNumber(entry) }));
+  const showDiscs = tracks[0]?.disc !== tracks.at(-1)?.disc;
+  const screen = {
+    updateQuery(text, location) {
+      const matches = entrySearch(text);
+      const rows = [];
+      let lastDisc;
+      let visible = 0;
+      for (const track of tracks) {
+        if (matches && !matches(track.entry)) continue;
+        if (showDiscs && track.disc !== lastDisc) rows.push({ heading: `Disc ${track.disc}` });
+        lastDisc = track.disc;
+        rows.push(track);
+        visible++;
+      }
+      table.update(rows, undefined, location?.top, location?.key == null ? null : location);
+      screen.empty = visible ? '' : empty?.('songs') || '';
+    },
     focus: () => back.focus(),
     viewport: table.viewport,
     focusedRow: table.focusedRow,
     markPlaying: table.markPlaying,
+    markFavorites() { star.sync(); table.markFavorites(); },
     destroy() { dispose?.(); table.destroy(); page.remove(); },
   };
+  screen.updateQuery(query, { ...restoreFocus, top: scrollTop });
+  return screen;
 }

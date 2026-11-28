@@ -5,20 +5,23 @@ import hashlib
 import http.client
 import json
 import os
+import random
+import shutil
 import tempfile
 import threading
 import time
 import unittest
+import wave
 from pathlib import Path
 from unittest import mock
 
 import worldmedia_computer_library as library
 import worldmedia_server
 from worldmedia_computer import ComputerFolders
-from worldmedia_computer_probe import ProbeError, RetryableProbeError
+from worldmedia_computer_probe import ProbeError, RetryableProbeError, run_ffprobe
 
 
-AUDIO = {"streams": [{"codec_type": "audio", "codec_name": "mp3"}]}
+AUDIO = {"streams": [{"codec_type": "audio", "codec_name": "mp3", "duration": "1.0"}]}
 VIDEO = {"streams": [{"codec_type": "video", "codec_name": "h264"}]}
 
 
@@ -52,11 +55,17 @@ class ComputerLibraryTests(unittest.TestCase):
     def runner(self, executable, path, cancel):
         return VIDEO if Path(path).suffix.lower().removeprefix(".") in library.VIDEO_EXTENSIONS else AUDIO
 
+    @staticmethod
+    def age(path):
+        stamp = 1_700_000_000_000_000_000
+        os.utime(path, ns=(stamp, stamp))
+
     def create(self, *names: str):
         for name in names:
             target = self.media / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(b"a")
+            target.write_bytes(bytes(1024) if target.suffix.lower()[1:] in library.VIDEO_EXTENSIONS else b"a")
+            self.age(target)
 
     def scan(self, scanner):
         self.assertTrue(scanner.start()["scanning"])
@@ -95,6 +104,100 @@ class ComputerLibraryTests(unittest.TestCase):
         self.assertEqual(video["subs"], ["Film.ssa", *(f"Film.{index:02d}.srt" for index in range(19))])
         self.assertEqual(video["art"], {"file": "Film.JPG"})
         self.assertTrue(all(not item["probed"] for item in (audio, video)))
+
+    def test_duration_estimate_survives_reload_and_scans_until_measured(self):
+        self.create("Film.vob")
+        (self.media / "Film.vob").write_bytes(bytes(512_000))
+        # An old file: a just-written one is re-checked by the next scans for a moment, which
+        # would make the rows compared below depend on how long the test takes.
+        old = time.time() - 60
+        os.utime(self.media / "Film.vob", (old, old))
+        scanner = self.make_scanner(ffprobe=lambda refresh: None)
+        self.scan(scanner)
+        row, = scanner.snapshot()["items"]
+        fingerprint = (row["size"], row["mtime"])
+        scanner.update_video_duration(row, fingerprint, 70, True)
+        reader = self.make_scanner(runner=mock.Mock(return_value=VIDEO))
+        saved = reader.entry(row["id"])
+        self.assertEqual((saved["duration"], saved["duration_estimated"]), (70, True))
+        self.scan(reader)
+        fresh = reader.entry(row["id"])
+        self.assertTrue(fresh["probed"])
+        self.assertEqual((fresh["duration"], fresh["duration_estimated"]), (70, True))
+        self.scan(reader)
+        self.assertEqual(reader.entry(row["id"]), fresh)
+        # A damaged clock can produce a positive, physically implausible duration.
+        reader._items[row["id"]] = {**fresh, "probed": False}
+        reader._runner.return_value = {**VIDEO, "format": {"duration": "70000"}}
+        self.scan(reader)
+        self.assertEqual(reader.entry(row["id"]), fresh)
+        # A repeat of a single-cell duration cannot replace the packet estimate.
+        reader._items[row["id"]] = {**fresh, "retry": True}
+        reader._runner.return_value = {**VIDEO, "format": {"format_name": "mpeg", "duration": "32"}}
+        self.scan(reader)
+        rescanned = reader.entry(row["id"])
+        self.assertEqual((rescanned["duration"], rescanned["duration_estimated"]), (70, True))
+        # Retry the same file with a probe that now reports a measured length.
+        reader._items[row["id"]] = {**rescanned, "retry": True}
+        reader._runner.return_value = {**VIDEO, "format": {"format_name": "mpeg", "duration": "65.25"}}
+        self.scan(reader)
+        self.assertEqual(reader.entry(row["id"])["duration"], 70)
+        measured = reader.update_video_duration(row, fingerprint, 65.25, False)
+        self.assertEqual(measured["duration"], 65.25)
+        self.assertNotIn("duration_estimated", measured)
+        measured = reader.update_video_duration(row, fingerprint, 64, False)
+        self.assertEqual(reader.entry(row["id"])["duration"], 64)
+        self.assertIsNone(reader.update_video_duration(row, (row["size"] + 1, row["mtime"]), 99, True))
+        reader._items[row["id"]] = {**measured, "retry": True}
+        self.scan(reader)
+        self.assertEqual(reader.entry(row["id"]), measured)
+
+    def test_scan_marks_only_short_silent_video(self):
+        for name in ("silent.mp4", "audio.mp4", "conflict.mp4"):
+            with (self.media / name).open("wb") as handle:
+                handle.truncate(1024**2)
+        (self.media / "Still.vob").write_bytes(bytes(26 * 1024))
+        (self.media / "Large.vob").write_bytes(bytes(5 * 1024**2))
+
+        def runner(executable, path, cancel):
+            streams = list(VIDEO["streams"])
+            if path.endswith("audio.mp4"):
+                streams.append({"codec_type": "audio"})
+            if path.endswith("conflict.mp4"):
+                streams = [{**streams[0], "duration": "90"}]
+            container = {"format_name": "mpeg"} if path.endswith(".vob") else {"duration": ".5"}
+            return {"streams": streams, "format": container}
+
+        scanner = self.make_scanner(runner=runner)
+        self.scan(scanner)
+        rows = {row["rel"]: row for row in scanner.snapshot()["items"]}
+        self.assertEqual({name: row.get("error") for name, row in rows.items()},
+                         {"audio.mp4": None, "conflict.mp4": None, "Large.vob": None,
+                          "silent.mp4": library.TOO_SHORT, "Still.vob": library.TOO_SHORT})
+        for name in ("silent.mp4", "Still.vob"):
+            scanner._items[rows[name]["id"]].pop("error")
+        self.scan(scanner)
+        for name in ("silent.mp4", "Still.vob"):
+            self.assertEqual(scanner.entry(rows[name]["id"])["error"], library.TOO_SHORT)
+
+    def test_tiny_videos_are_unreadable_including_cached_rows(self):
+        self.create("empty.vob", "small.mp4", "valid.mkv")
+        for name, size in (("empty.vob", 0), ("small.mp4", 1023)):
+            (self.media / name).write_bytes(bytes(size))
+        runner = mock.Mock(side_effect=self.runner)
+        scanner = self.make_scanner(runner=runner)
+        self.scan(scanner)
+        rows = {row["rel"]: row for row in scanner.snapshot()["items"]}
+        self.assertEqual([Path(call.args[1]).name for call in runner.call_args_list], ["valid.mkv"])
+        for name in ("empty.vob", "small.mp4"):
+            self.assertEqual(rows[name]["error"], "This file could not be read.")
+            self.assertTrue(rows[name]["probed"])
+        old = scanner._items[rows["empty.vob"]["id"]]
+        old.pop("error")
+        old["duration"] = 0
+        self.scan(scanner)
+        self.assertEqual(scanner.entry(old["id"])["error"], "This file could not be read.")
+        self.assertEqual(runner.call_count, 1)
 
     def test_directory_and_file_links_are_skipped_if_supported(self):
         outside = self.root / "Outside"
@@ -227,7 +330,7 @@ class ComputerLibraryTests(unittest.TestCase):
         identity = hashlib.sha256(str((self.media / "A.mp3").resolve()).casefold().encode()).hexdigest()[:24]
         self.assertEqual(original["A.mp3"]["id"], identity)
         rebuilt = self.make_scanner()
-        self.assertEqual(rebuilt.snapshot()["revision"], first["revision"])
+        self.assertGreater(rebuilt.snapshot()["revision"], first["revision"])
         self.assertEqual(rebuilt.snapshot()["items"], list(original.values()))
         self.assertEqual(self.scan(scanner)["revision"], first["revision"])
         self.assertEqual(runner.call_count, 3)
@@ -238,6 +341,7 @@ class ComputerLibraryTests(unittest.TestCase):
         self.assertEqual({item["rel"]: item["id"] for item in fresh.snapshot()["items"]},
                          {rel: item["id"] for rel, item in original.items()})
         (self.media / "B.mp3").write_bytes(b"changed size")
+        self.age(self.media / "B.mp3")
         (self.media / "C.mp3").unlink()
         self.scan(scanner)
         self.assertEqual(runner.call_count, 4)
@@ -406,7 +510,7 @@ class ComputerLibraryTests(unittest.TestCase):
         for status in (cancelling, idle):
             self.assertEqual(status["counts"], {"audio": 0, "video": 0})
         for current in (scanner, self.make_scanner()):
-            snapshot = current.snapshot(since=previous["revision"])
+            snapshot = current.snapshot(since=previous["revision"], gen=previous["generation"])
             self.assertEqual(snapshot["items"], [])
             self.assertEqual([folder["id"] for folder in snapshot["folders"]], [nested["id"]])
             for item in previous["items"]:
@@ -452,7 +556,7 @@ class ComputerLibraryTests(unittest.TestCase):
         self.assertEqual(status["counts"], {"audio": 3, "video": 1})
         items = {item["rel"]: item for item in scanner.snapshot()["items"]}
         self.assertTrue(items["Failure.mp3"]["probed"])
-        self.assertEqual(items["Failure.mp3"]["error"], "FFprobe could not read this file.")
+        self.assertEqual(items["Failure.mp3"]["error"], "This file could not be read.")
         self.assertEqual(items["Film.mka"]["art"], {"file": "Film.jpg"})
         self.assertEqual(items["Audio.mp4"]["art"], {"file": "cover.png"})
         self.scan(scanner)
@@ -460,6 +564,415 @@ class ComputerLibraryTests(unittest.TestCase):
         (self.media / "Failure.mp3").write_bytes(b"changed")
         self.scan(scanner)
         self.assertEqual(track.call_count, 5)
+
+    def test_tag_version_refreshes_only_opus_once(self):
+        self.create("Track.opus", "Track.mp3")
+        scanner = self.make_scanner()
+        self.scan(scanner)
+        payload = json.loads(self.index.read_bytes())
+        del payload["tags_version"]
+        self.index.write_text(json.dumps(payload), encoding="utf-8")
+        scanner = self.make_scanner()
+
+        def tag_reader(path, ext, **kwargs):
+            self.assertEqual(ext, "opus")
+            return {"kind": "audio", "acodec": "opus", "duration": 1, "rg_track_gain": 4.0}
+
+        with mock.patch.object(library, "read_tags", side_effect=tag_reader) as reader:
+            self.scan(scanner)
+            reader.assert_called_once()
+            tagged = next(item for item in scanner.snapshot()["items"] if item["ext"] == "opus")
+            self.assertEqual((tagged["duration"], tagged["rg_track_gain"]), (1, 4))
+            self.assertEqual(json.loads(self.index.read_bytes())["tags_version"], library.TAGS_VERSION)
+            self.scan(self.make_scanner())
+            reader.assert_called_once()
+
+    def test_measured_loudness_delta_save_and_file_changes(self):
+        self.create("Track.mp3")
+        scanner = self.make_scanner()
+        self.scan(scanner)
+        snapshot = scanner.snapshot()
+        [entry] = snapshot["items"]
+        fingerprint = (entry["size"], entry["mtime"])
+        cancel = threading.Event()
+        self.assertIsNone(scanner.update_loudness(entry, (entry["size"] + 1, entry["mtime"]), 5, 0.1, cancel))
+        with mock.patch.object(scanner, "_save", wraps=scanner._save) as save:
+            measured = scanner.update_loudness(entry, fingerprint, 5, 0.1, cancel)
+            save.assert_not_called()
+        self.assertTrue(measured["rg_measured"])
+        self.assertEqual(scanner.snapshot(snapshot["revision"], snapshot["generation"])["items"], [measured])
+        self.scan(scanner)
+        self.assertEqual(scanner.entry(entry["id"]), measured)
+        self.assertTrue(scanner.shutdown())
+        scanner = self.make_scanner()
+        self.assertEqual(scanner.entry(entry["id"]), measured)
+        path = self.media / "Track.mp3"
+        path.write_bytes(b"new untagged version")
+        self.scan(scanner)
+        entry = scanner.entry(entry["id"])
+        self.assertFalse(entry.keys() & library._MEASURED_FIELDS)
+        fingerprint = (entry["size"], entry["mtime"])
+        scanner.update_loudness(entry, fingerprint, 5, 0.1, cancel)
+        # A tag reread of the same fingerprint takes precedence over a measurement.
+        with mock.patch.object(library, "read_tags", return_value={
+            "kind": "audio", "acodec": "mp3", "duration": 1, "rg_track_gain": 3.0, "rg_track_peak": 0.3,
+        }):
+            tagged = scanner.play_properties(entry, str(path), cancel)
+            updated = scanner.update_play_entry(entry, str(path), fingerprint, tagged, cancel)
+        self.assertEqual((updated["rg_track_gain"], updated["rg_track_peak"]), (3, 0.3))
+        self.assertNotIn("rg_measured", updated)
+
+    def test_reads_local_audio_without_ffprobe_and_keeps_waiting_rows(self):
+        self.create("Movie.mkv", "Invalid.flac")
+        with wave.open(str(self.media / "01 - Local.wav"), "wb") as handle:
+            handle.setparams((1, 2, 8000, 0, "NONE", ""))
+            handle.writeframes(bytes(3200))
+        self.age(self.media / "01 - Local.wav")
+        tool = None
+        runner = mock.Mock(side_effect=self.runner)
+        scanner = self.make_scanner(runner, ffprobe=lambda refresh: tool)
+        status = self.scan(scanner)
+        self.assertEqual(status["last_error"], "Tags are waiting for FFmpeg.")
+        self.assertFalse(status["ffprobe"])
+        self.assertEqual((status["files_to_read"], status["files_read"]), (3, 1))
+        self.assertEqual(status["counts"], {"audio": 2, "video": 1})
+        items = {item["rel"]: item for item in scanner.snapshot()["items"]}
+        self.assertTrue(items["01 - Local.wav"]["probed"])
+        self.assertEqual(items["01 - Local.wav"]["title"], "Local")
+        self.assertFalse(items["Invalid.flac"]["probed"])
+        self.assertFalse(items["Movie.mkv"]["probed"])
+        runner.assert_not_called()
+
+        tool = "fake"
+        with mock.patch.object(library, "read_tags", wraps=library.read_tags) as reader:
+            status = self.scan(scanner)
+        self.assertIsNone(status["last_error"])
+        self.assertEqual((status["files_to_read"], status["files_read"]), (2, 2))
+        self.assertEqual(runner.call_count, 2)
+        self.assertEqual(reader.call_count, 1)
+        self.assertEqual(reader.call_args.kwargs["rel"], "Invalid.flac")
+        self.assertEqual(scanner.entry(items["01 - Local.wav"]["id"]), items["01 - Local.wav"])
+
+    def test_delta_round_trip_across_random_scans_and_folder_changes(self):
+        randomizer = random.Random(74)
+        scanner = self.make_scanner()
+        baseline = scanner.snapshot()
+        revision = baseline["revision"]
+        entries = {}
+        observed_removal = observed_delta = observed_full = False
+        other = self.root / "Other"
+        other.mkdir()
+        (other / "Other.mp3").write_bytes(b"audio")
+        second = None
+
+        for step in range(35):
+            if step == 7:
+                second = self.folders.add(str(other))
+                scanner.start(folder_added=True)
+            elif step == 19:
+                self.folders.remove(second["id"])
+                scanner.remove_folder(second["id"])
+            else:
+                for index in randomizer.sample(range(10), randomizer.randrange(1, 5)):
+                    path = self.media / f"Track {index}.mp3"
+                    if path.exists() and randomizer.randrange(2):
+                        path.unlink()
+                    else:
+                        path.write_bytes(f"{step}-{index}".encode())
+                scanner.start()
+                if step % 7 == 1:
+                    scanner.cancel()
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                update = scanner.snapshot(since=revision, gen=baseline["generation"])
+                if update.get("delta"):
+                    observed_delta = True
+                    observed_removal |= bool(update["removed"])
+                    for identity in update["removed"]:
+                        entries.pop(identity, None)
+                    entries.update((item["id"], item) for item in update["items"])
+                elif not update.get("unchanged"):
+                    observed_full = True
+                    entries = {item["id"]: item for item in update["items"]}
+                revision = update["revision"]
+                fresh = scanner.snapshot()
+                if fresh["revision"] == revision:
+                    self.assertEqual(entries, {item["id"]: item for item in fresh["items"]})
+                    if "folders" in update:
+                        self.assertEqual(update["folders"], fresh["folders"])
+                if not scanner.status()["scanning"] and fresh["revision"] == revision:
+                    break
+                threading.Event().wait(0.001)
+            else:
+                self.fail("The library did not settle after a scan")
+        self.assertTrue(observed_delta and observed_removal and observed_full)
+
+    def test_bounded_journal_and_restart_fall_back_to_full(self):
+        scanner = self.make_scanner()
+        first_revision = scanner.snapshot()["revision"]
+        with mock.patch.object(library, "_JOURNAL_REVISIONS", 2):
+            for name in ("One.mp3", "Two.mp3", "Three.mp3"):
+                self.create(name)
+                self.scan(scanner)
+        self.assertEqual(scanner.snapshot(first_revision, scanner.status()["generation"]), scanner.snapshot())
+        saved = scanner.snapshot()
+        with mock.patch.object(library, "_GENERATION", "after-restart"):
+            restarted = self.make_scanner()
+        initial = restarted.snapshot()
+        self.assertNotEqual(saved["generation"], initial["generation"])
+        self.create("Four.mp3")
+        self.scan(restarted)
+        full = restarted.snapshot()
+        gen, revision = full["generation"], full["revision"]
+        for since in (initial["revision"], revision):
+            self.assertEqual(restarted.snapshot(since, saved["generation"]), full)
+            self.assertEqual(restarted.snapshot(since), full)
+        self.assertTrue(restarted.snapshot(initial["revision"], gen)["delta"])
+        self.assertEqual(restarted.snapshot(revision, gen),
+                         {"generation": gen, "revision": revision, "unchanged": True})
+        self.assertEqual(restarted.status()["generation"], gen)
+
+    def test_cancel_and_shutdown_abandon_blocked_tag_and_ffprobe_workers(self):
+        for stage in ("tag", "ffprobe"):
+            with self.subTest(stage=stage):
+                self.create(stage + (".wav" if stage == "tag" else ".mkv"))
+                release = threading.Event()
+                entered = threading.Event()
+                threads = []
+
+                def block(*args, **kwargs):
+                    threads.append(threading.current_thread())
+                    entered.set()
+                    release.wait(5)
+                    return {"kind": "audio", "title": "Late result"} if stage == "tag" else AUDIO
+
+                def release_threads():
+                    release.set()
+                    for thread in threads:
+                        thread.join(2)
+
+                self.addCleanup(release_threads)
+                scanner = self.make_scanner(block if stage == "ffprobe" else None)
+                with mock.patch.object(library, "read_tags", side_effect=block if stage == "tag" else None):
+                    scanner.start()
+                    self.assertTrue(entered.wait(2))
+                    mark = time.monotonic()
+                    if stage == "tag":
+                        scanner.cancel()
+                        self.assertFalse(wait_for_scan(scanner)["scanning"])
+                    else:
+                        self.assertTrue(scanner.shutdown(timeout=2))
+                        self.assertFalse(scanner.status()["scanning"])
+                self.assertLess(time.monotonic() - mark, 2)
+                self.assertTrue(threads[0].daemon and threads[0].is_alive())
+                targets = [row for row in scanner.snapshot()["items"] if row["rel"].startswith(stage)]
+                self.assertFalse(targets[0]["probed"])
+                release_threads()
+                self.assertTrue(all(not thread.is_alive() for thread in threads))
+                self.assertEqual(scanner.status()["files_read"], 0)
+                self.assertFalse(scanner.entry(targets[0]["id"])["probed"])
+                (self.media / targets[0]["rel"]).unlink()
+
+    def test_abandoned_workers_limit_scans_until_drives_respond(self):
+        self.create(*(f"Track {i}.wav" for i in range(4)))
+        release = threading.Event()
+        threads = []
+        arrived = threading.Condition()
+
+        def read(*args, **kwargs):
+            with arrived:
+                threads.append(threading.current_thread())
+                arrived.notify_all()
+            release.wait(10)
+            return {"kind": "audio", "title": "Late result"}
+
+        scanner = self.make_scanner()
+        try:
+            with mock.patch.object(library, "read_tags", side_effect=read):
+                for size in (4, 8):
+                    scanner.start()
+                    with arrived:
+                        self.assertTrue(arrived.wait_for(lambda: len(threads) == size, timeout=3))
+                    scanner.cancel()
+                    self.assertEqual(wait_for_scan(scanner)["files_read"], 0)
+                # The worker limit is shared even across two library owners.
+                other = self.make_scanner()
+                with self.assertLogs(library.__name__, level="WARNING") as log:
+                    status = self.scan(other)
+                self.assertEqual(status["last_error"],
+                                 "A drive is not responding. Tags will be read when it answers.")
+                self.assertEqual((status["files_found"], status["files_read"], len(threads)), (4, 0, 8))
+                self.assertEqual(len(log.output), 1)
+                self.assertRegex(log.output[0], r"files=4 walk=[0-9.]+s tags=0\.000s "
+                                                r"in_process=0 ffprobe=0 failed=0 cancelled=False".replace(r'\\', '\\'))
+                self.assertNotIn("Track", log.output[0])
+        finally:
+            release.set()
+            for thread in threads:
+                thread.join(2)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertFalse(any(row["probed"] for row in scanner.snapshot()["items"]))
+        self.assertEqual(scanner.status()["files_read"], 0)
+        with mock.patch.object(library, "read_tags", return_value={"kind": "audio", "title": "Ready"}):
+            self.assertEqual(self.scan(other)["files_read"], 4)
+
+    def test_ffprobe_process_slots_are_bounded_and_scan_logs_accepted_results(self):
+        self.create("Song.wav")
+        for i in range(4):
+            with (self.media / f"Film {i}.mkv").open("wb") as handle:
+                handle.truncate(1024**2)
+        release = threading.Event()
+        arrived = threading.Condition()
+        calls = []
+
+        def run(tool, path, cancel):
+            with arrived:
+                calls.append(path)
+                arrived.notify_all()
+            release.wait(4)
+            if Path(path).stem.endswith("0"):
+                raise ProbeError("Could not read")
+            return VIDEO
+
+        scanner = self.make_scanner(run)
+        with (mock.patch.object(library, "_MAX_WORKERS", 4),
+              mock.patch.object(library, "read_tags", return_value={"kind": "audio", "title": "Song"}),
+              self.assertLogs(library.__name__, level="WARNING") as log):
+            try:
+                scanner.start()
+                with arrived:
+                    self.assertTrue(arrived.wait_for(lambda: len(calls) >= 3, timeout=3))
+                    self.assertFalse(arrived.wait_for(lambda: len(calls) == 4, timeout=0.15))
+            finally:
+                release.set()
+            self.assertEqual(wait_for_scan(scanner)["files_read"], 5)
+        self.assertEqual(len(log.output), 1)
+        self.assertIn("in_process=1 ffprobe=3 failed=1 cancelled=False", log.output[0])
+        self.assertNotIn("Film", log.output[0])
+
+    def test_unreadable_audio_requires_an_audio_stream(self):
+        unknown_lengths = {"NoLength.flac": "flac", "NoLength.ogg": "vorbis", "NoLength.wav": "pcm_s16le"}
+        self.create("Fake.flac", "NoAudio.mka", *unknown_lengths)
+        with (self.media / "Movie.mp4").open("wb") as handle:
+            handle.truncate(1024**2)
+        (self.media / "Empty.mp3").touch()
+        for path in (self.media / "Movie.mp4", self.media / "Empty.mp3"):
+            self.age(path)
+        responses = {
+            "Fake.flac": {"format": {"format_name": "flac", "probe_score": 1},
+                          "streams": [{"codec_type": "audio", "codec_name": "flac",
+                                       "sample_rate": "0", "channels": 0}]},
+            **{name: {"streams": [{"codec_type": "audio", "codec_name": codec}]}
+               for name, codec in unknown_lengths.items()},
+            "NoAudio.mka": {"format": {"duration": 1}},
+            "Movie.mp4": VIDEO,
+        }
+        scanner = self.make_scanner(lambda tool, path, cancel: responses[Path(path).name])
+        self.scan(scanner)
+        rows = {item["rel"]: item for item in scanner.snapshot()["items"]}
+        self.assertTrue(all(row["probed"] for row in rows.values()))
+        self.assertNotIn("error", rows.pop("Movie.mp4"))
+        for name in unknown_lengths:
+            row = rows.pop(name)
+            self.assertNotIn("duration", row)
+            self.assertNotIn("error", row)
+        self.assertEqual({item["error"] for item in rows.values()}, {"This file could not be read."})
+        self.assertEqual(self.scan(scanner)["files_read"], 0)
+
+    @unittest.skipUnless(shutil.which("ffprobe"), "ffprobe is not on PATH")
+    def test_rescan_repairs_saved_audio_rows_for_plain_text_files(self):
+        names = [f"Not Media/fake.{ext}" for ext in ("flac", "mp3", "wav", "m4a")]
+        for name in names:
+            path = self.media / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("This is plain text, not a media file.", encoding="utf-8")
+            self.age(path)
+        first = self.make_scanner()
+        self.scan(first)
+        first.shutdown()
+        saved = json.loads(self.index.read_text(encoding="utf-8"))
+        for item in saved["items"]:
+            for key in ("acodec", "duration", "error"):
+                item.pop(key, None)
+            item["container"] = item["ext"]
+            if item["ext"] == "flac":
+                item["acodec"] = "flac"  # Older FFprobe handling saved this guess as a codec.
+        self.index.write_text(json.dumps(saved), encoding="utf-8")
+
+        scanner = self.make_scanner(run_ffprobe, ffprobe=lambda _: shutil.which("ffprobe"))
+        self.assertEqual(self.scan(scanner)["files_read"], len(names))
+        self.assertEqual(sorted(item["rel"] for item in scanner.snapshot()["items"]), sorted(names))
+        for item in scanner.snapshot()["items"]:
+            self.assertTrue(item["probed"])
+            self.assertEqual(item["error"], "This file could not be read.")
+            self.assertNotIn("acodec", item)
+        self.assertEqual(self.scan(scanner)["files_read"], 0)
+
+    def test_saved_episode_titles_are_cleaned_on_load(self):
+        self.create("Test.Show.S01E01.720p.mkv", "Test.Show.S01E02.Pilot.WEB-DL-[Group].mkv")
+        scanner = self.make_scanner()
+        self.scan(scanner)
+        scanner.shutdown()
+        saved = json.loads(self.index.read_text(encoding="utf-8"))
+        for item in saved["items"]:
+            del item["episode_title"]
+        self.index.write_text(json.dumps(saved), encoding="utf-8")
+
+        rows = self.make_scanner().snapshot()["items"]
+        self.assertEqual({item["episode"]: item["episode_title"] for item in rows}, {1: "", 2: "Pilot"})
+
+    def test_cancel_during_in_process_read(self):
+        self.create("Album/01 First.wav", "Album/02 Slow.wav", "Album/03 Later.wav", "Album/Film.mp4")
+        entered = threading.Event()
+        calls = []
+
+        def reader(path, ext, *, rel, cancel, **kwargs):
+            calls.append(rel)
+            if len(calls) == 1:
+                return {"kind": "audio", "title": "First"}
+            entered.set()
+            cancel.wait(3)
+            return {"kind": "audio", "title": "Cancelled"}
+
+        runner = mock.Mock(return_value=VIDEO)
+        scanner = self.make_scanner(runner)
+        with mock.patch.object(library, "_TAG_WORKERS", 1), mock.patch.object(library, "read_tags", reader):
+            scanner.start()
+            self.assertTrue(entered.wait(3))
+            started = time.monotonic()
+            self.assertEqual(scanner.cancel()["phase"], "cancelling")
+            self.assertTrue(scanner.shutdown(timeout=1))
+            self.assertLess(time.monotonic() - started, 1)
+        runner.assert_not_called()
+        self.assertEqual(calls, ["Album/01 First.wav", "Album/02 Slow.wav"])
+        self.assertEqual(scanner.status()["files_read"], 1)
+        rows = json.loads(self.index.read_text())["items"]
+        self.assertEqual([item["rel"] for item in rows if item["probed"]], ["Album/01 First.wav"])
+
+    def test_reads_whole_folders_in_path_order_with_local_audio_first(self):
+        self.create("Zed/02 Song.flac", "Zed/01 Film.mkv", "Alpha/02 Song.flac",
+                    "Alpha/01 Film.mkv", "Alpha/03 Needs FFprobe.mp3", "Alpha/04 Song.aiff")
+        calls = []
+
+        def reader(path, ext, *, rel, **kwargs):
+            calls.append(("local", rel))
+            return None if ext == "mp3" else {"kind": "audio", "title": Path(path).stem}
+
+        def runner(tool, path, cancel):
+            calls.append(("ffprobe", f"{Path(path).parent.name}/{Path(path).name}"))
+            return self.runner(tool, path, cancel)
+
+        scanner = self.make_scanner(runner)
+        with (mock.patch.object(library, "_TAG_WORKERS", 1),
+              mock.patch.object(library, "_MAX_WORKERS", 1),
+              mock.patch.object(library, "read_tags", reader)):
+            status = self.scan(scanner)
+        self.assertEqual(status["files_read"], 6)
+        self.assertEqual(calls, [
+            ("local", "Alpha/02 Song.flac"), ("local", "Alpha/03 Needs FFprobe.mp3"),
+            ("local", "Alpha/04 Song.aiff"), ("ffprobe", "Alpha/01 Film.mkv"),
+            ("ffprobe", "Alpha/03 Needs FFprobe.mp3"), ("local", "Zed/02 Song.flac"), ("ffprobe", "Zed/01 Film.mkv"),
+        ])
 
     def test_soft_probe_failure_retries_once_per_run_and_persists(self):
         self.create("Timeout.mp3", "Launch.mp3")
@@ -686,8 +1199,10 @@ class ComputerLibraryTests(unittest.TestCase):
         self.scan(scanner)
         [backup] = self.state.glob("computer-library-unreadable-*.json")
         self.assertEqual(backup.read_bytes(), bad)
-        self.assertEqual(json.loads(self.index.read_text())["version"], 1)
-        self.assertEqual(self.make_scanner().snapshot(), scanner.snapshot())
+        self.assertEqual(json.loads(self.index.read_text())["version"], 2)
+        restored = self.make_scanner().snapshot()
+        self.assertGreater(restored.pop("revision"), scanner.snapshot()["revision"])
+        self.assertEqual(restored, {key: value for key, value in scanner.snapshot().items() if key != "revision"})
 
     def test_invalid_index_rows_are_skipped_and_counted(self):
         self.create("Good.mp3")
@@ -701,8 +1216,8 @@ class ComputerLibraryTests(unittest.TestCase):
         reloaded = self.make_scanner()
         self.assertEqual(reloaded.snapshot()["items"], [item])
         status = reloaded.status()
-        self.assertEqual((status["revision"], status["skipped"], status["counts"]),
-                         (payload["revision"], 3, {"audio": 1, "video": 0}))
+        self.assertGreater(status["revision"], payload["revision"])
+        self.assertEqual((status["skipped"], status["counts"]), (3, {"audio": 1, "video": 0}))
         self.create("Other.mp3")
         self.scan(reloaded)
         self.assertEqual(list(self.state.glob("computer-library-unreadable-*.json")), [])
@@ -751,7 +1266,9 @@ class ComputerLibraryTests(unittest.TestCase):
         self.assertEqual(item["subtitle_tracks"][0]["language"], item["title"])
         self.assertEqual(item["chapters"][0]["title"], "https://example.org/Chapter")
         reloaded = self.make_scanner()
-        self.assertEqual(reloaded.snapshot(), scanner.snapshot())
+        restored = reloaded.snapshot()
+        self.assertEqual(restored["items"], scanner.snapshot()["items"])
+        self.assertEqual(restored["folders"], scanner.snapshot()["folders"])
         self.assertEqual(reloaded.status()["skipped"], 0)
 
 
@@ -764,7 +1281,8 @@ class ComputerLibraryRouteTests(unittest.TestCase):
         root = Path(temp.name).resolve()
         self.media = root / "Private Media"
         self.media.mkdir()
-        (self.media / "Track.mp3").touch()
+        (self.media / "Track.mp3").write_bytes(b"mock audio")
+        ComputerLibraryTests.age(self.media / "Track.mp3")
         self.store = ComputerFolders(root / "computer-folders.json")
         self.store.library = library.ComputerLibrary(
             root / "computer-library.json", self.store, ffprobe=lambda refresh: "fake",
@@ -848,6 +1366,31 @@ class ComputerLibraryRouteTests(unittest.TestCase):
         status, response, _ = self.request("GET", self.base + "/status", self.token)
         self.assertEqual((status, response["data"]["last_error"]), (200, "The library could not be saved."))
 
+    def test_relocate_requires_auth_and_keeps_ids_after_matching_sample(self):
+        _, added, _ = self.request("POST", self.base + "/folders/add", self.mutation, {"path": str(self.media)})
+        identity = added["data"]["folder"]["id"]
+        wait_for_scan(self.store.library)
+        [before] = self.store.library.snapshot()["items"]
+        destination = self.media.with_name("New Drive")
+        destination.mkdir()
+        endpoint = self.base + "/folders/relocate"
+        request = {"id": identity, "path": str(destination)}
+        self.assertEqual(self.request("POST", endpoint, {}, request)[0], 403)
+        self.assertEqual(self.request("GET", endpoint, self.token)[0], 405)
+        self.assertEqual(self.request("POST", endpoint, self.mutation, {"id": identity})[0], 400)
+        code, response, _ = self.request("POST", endpoint, self.mutation, request)
+        self.assertEqual(code, 409)
+        self.assertEqual(response["error"]["code"], "COMPUTER_FOLDER_MISMATCH")
+        self.assertEqual(response["error"]["message"], "That folder does not look like the same collection.")
+        self.assertEqual(self.store.saved_folder(identity)["path"], str(self.media))
+        (self.media / "Track.mp3").rename(destination / "Track.mp3")
+        code, response, _ = self.request("POST", endpoint, self.mutation, request)
+        self.assertEqual(code, 200, response)
+        self.assertEqual(response["data"]["folder"]["id"], identity)
+        self.assertNotIn("real", response["data"]["folder"])
+        wait_for_scan(self.store.library)
+        self.assertEqual(self.store.library.snapshot()["items"], [before])
+
     def test_auto_scan_gzip_revision_path_privacy_and_immediate_remove(self):
         status, added, _ = self.request("POST", self.base + "/folders/add", self.mutation, {"path": str(self.media)})
         self.assertEqual(status, 200)
@@ -859,21 +1402,46 @@ class ComputerLibraryRouteTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(headers["Content-Encoding"], "gzip")
         self.assertEqual(headers["Vary"], "Accept-Encoding")
+        self.assertEqual(headers["X-Request-ID"], payload["request_id"])
+        with mock.patch.object(worldmedia_server, "_encode_computer_library", wraps=worldmedia_server._encode_computer_library) as encode:
+            for encoding in ("gzip", "identity"):
+                _, repeated, repeat_headers = self.request(
+                    "GET", self.base + "/library", {**self.token, "Accept-Encoding": encoding})
+                self.assertEqual(repeated["data"], payload["data"])
+                self.assertEqual(repeated["request_id"], repeat_headers["X-Request-ID"])
+                self.assertNotEqual(repeated["request_id"], payload["request_id"])
+            encode.assert_not_called()
         data = payload["data"]
-        revision = data["revision"]
+        revision, gen = data["revision"], data["generation"]
         self.assertEqual(data.pop("folders"), [{"id": folder["id"], "path": str(self.media), "available": True}])
         [item] = data["items"]
         self.assertEqual(item["rel"], "Track.mp3")
         self.assertNotIn(json.dumps(str(self.media))[1:-1], json.dumps(data))
         self.assertNotIn("filename", item)
         self.assertEqual(item["artist"], r"C:\Artist\Live")
-        status, response, headers = self.request("GET", f"{self.base}/library?since={revision}", self.token)
-        self.assertEqual((status, response["data"]), (200, {"revision": revision, "unchanged": True}))
+        for query in (f"since={revision}", f"since={revision}&gen=old"):
+            status, response, _ = self.request("GET", f"{self.base}/library?{query}", self.token)
+            self.assertEqual((status, response["data"]), (200, self.store.library.snapshot()))
+        status, response, headers = self.request("GET", f"{self.base}/library?since={revision}&gen={gen}", self.token)
+        self.assertEqual((status, response["data"]), (200, {"generation": gen, "revision": revision, "unchanged": True}))
         self.assertNotIn("Content-Encoding", headers)
         _, _, headers = self.request("GET", self.base + "/library", {**self.token, "Accept-Encoding": "gzip;q=0"})
         self.assertNotIn("Content-Encoding", headers)
         status, response, _ = self.request("GET", self.base + "/status", self.token)
         self.assertEqual((status, response["data"]["counts"]), (200, {"audio": 1, "video": 0}))
+        self.assertEqual(response["data"]["generation"], gen)
+        (self.media / "Track.mp3").unlink()
+        (self.media / "Replacement.mp3").write_bytes(b"mock audio")
+        self.store.library.start()
+        wait_for_scan(self.store.library)
+        status, payload, _ = self.request("GET", f"{self.base}/library?gen={gen}&since={revision}", self.token)
+        self.assertEqual(status, 200)
+        delta = payload["data"]
+        self.assertTrue(delta["delta"])
+        self.assertEqual(delta["removed"], [item["id"]])
+        self.assertEqual([row["rel"] for row in delta["items"]], ["Replacement.mp3"])
+        full = self.store.library.snapshot()
+        self.assertEqual({k: v for k, v in delta.items() if k not in {"delta", "removed"}}, full)
         for action in ("start", "cancel"):
             status, response, _ = self.request("POST", self.base + "/scan", self.mutation, {"action": action})
             self.assertEqual(status, 200)

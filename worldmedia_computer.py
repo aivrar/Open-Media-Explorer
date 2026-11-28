@@ -11,6 +11,7 @@ from concurrent.futures import Future, wait
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from worldmedia_computer_stars import COMPUTER_STARS_FILENAME, ComputerStars
 from worldmedia_computer_library import COMPUTER_LIBRARY_FILENAME, ComputerLibrary, _absolute_disk_path, _relative
 from worldmedia_runtime import _atomic_write_json
 
@@ -88,10 +89,37 @@ def _folder_available(path: str) -> bool:
         return False
 
 
+class FolderMismatch(ValueError):
+    pass
+
+
+def _selected_directory(path: str) -> tuple[str, str]:
+    path = os.path.normpath(os.path.abspath(_absolute_path(path)))
+    _absolute_path(path)
+    try:
+        real = _real_path(path)
+        if not stat.S_ISDIR(os.stat(real).st_mode):
+            raise ValueError("Choose a folder, not a file.")
+    except (FileNotFoundError, NotADirectoryError) as error:
+        raise ValueError("That folder was not found.") from error
+    except OSError as error:
+        raise ValueError("That folder could not be opened.") from error
+    return path, real
+
+
+def _inside(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath((path, root)) == root
+    except ValueError:
+        return False
+
+
 class ComputerFolders:
     def __init__(self, path: Path, *, ffprobe=None) -> None:
         self.path = path
+        self.stars = ComputerStars(path.with_name(COMPUTER_STARS_FILENAME))
         self._probe_lock = threading.Lock()
+        self._read_cache: tuple[tuple[int, int, int], list[dict], bool] | None = None
         self._probes: dict[tuple[str, str | None], Future[str | None]] = {}
         self.library = ComputerLibrary(path.with_name(COMPUTER_LIBRARY_FILENAME), self, ffprobe=ffprobe)
 
@@ -105,8 +133,21 @@ class ComputerFolders:
             raise OSError("The saved folder list is not a regular file.")
         if info.st_size > _MAX_STATE_BYTES:
             return [], True
+        # Every play, picture and media request asks for the folder list, several times each.
+        # Parse the file once per version of it: the signature changes with every save.
+        signature = (info.st_mtime_ns, info.st_size, info.st_ino)
+        cached = self._read_cache
+        if cached is not None and cached[0] == signature:
+            return [dict(folder) for folder in cached[1]], cached[2]
+        folders, damaged = self._parse(info.st_size)
+        self._read_cache = (signature, [dict(folder) for folder in folders], damaged)
+        return folders, damaged
+
+    def _parse(self, size: int) -> tuple[list[dict], bool]:
         with self.path.open("rb") as handle:
-            raw = handle.read(_MAX_STATE_BYTES + 1)
+            # Ask only for what the file holds: read(n) reserves n bytes up front, and the
+            # ceiling is very large.
+            raw = handle.read(min(size, _MAX_STATE_BYTES) + 1)
         try:
             if len(raw) > _MAX_STATE_BYTES:
                 return [], True
@@ -118,9 +159,10 @@ class ComputerFolders:
                 return [], True
             ids = set()
             for folder in folders:
-                if not isinstance(folder, dict) or folder.keys() - {"real"} != {"id", "path", "added"}:
+                if not isinstance(folder, dict) or folder.keys() - {"real", "relocated"} != {"id", "path", "added"}:
                     return [], True
-                if not all(isinstance(value, str) for value in folder.values()):
+                if ("relocated" in folder and (folder["relocated"] is not True or "real" not in folder)
+                        or not all(isinstance(value, str) for key, value in folder.items() if key != "relocated")):
                     return [], True
                 identity = folder["id"]
                 if not _FOLDER_ID.fullmatch(identity) or identity in ids:
@@ -154,17 +196,7 @@ class ComputerFolders:
         _atomic_write_json(self.path, {"version": 1, "folders": folders})
 
     def add(self, path: str) -> dict:
-        path = os.path.normpath(os.path.abspath(_absolute_path(path)))
-        _absolute_path(path)
-        try:
-            real = _real_path(path)
-            if not stat.S_ISDIR(os.stat(real).st_mode):
-                raise ValueError("Choose a folder, not a file.")
-        except (FileNotFoundError, NotADirectoryError) as error:
-            raise ValueError("That folder was not found.") from error
-        except OSError as error:
-            raise ValueError("That folder could not be opened.") from error
-
+        path, real = _selected_directory(path)
         path_key = _path_key(path)
         real_key = _path_key(real)
         with _STORE_LOCK:
@@ -191,6 +223,49 @@ class ComputerFolders:
             }
             self._save([*folders, entry], damaged=damaged)
             return entry
+
+    def relocate(self, identity: str, path: str) -> dict:
+        if not isinstance(identity, str) or not _FOLDER_ID.fullmatch(identity):
+            raise ValueError("That folder ID is invalid.")
+        folders = self._snapshot(strict=True)
+        source = next((folder for folder in folders if folder["id"] == identity), None)
+        if source is None:
+            raise ValueError("That folder was not found.")
+        path, real = _selected_directory(path)
+        real_key = _path_key(real)
+
+        def check_overlap(entries):
+            for folder in entries:
+                if folder["id"] == identity:
+                    continue
+                other = _path_key(folder.get("real", folder["path"]))
+                if _inside(real_key, other) or _inside(other, real_key):
+                    raise ValueError("Choose a folder that does not overlap another approved folder.")
+
+        check_overlap(folders)
+        sample = self.library.relocation_sample(identity, 200)
+        matched = 0
+        for rel in sample:
+            try:
+                candidate = _real_path(_absolute_disk_path(os.path.join(real, rel.replace("/", os.sep))))
+                if _inside(_path_key(candidate), real_key) and stat.S_ISREG(os.stat(candidate).st_mode):
+                    matched += 1
+            except (OSError, ValueError):
+                continue
+        if matched * 2 < len(sample):
+            raise FolderMismatch("That folder does not look like the same collection.")
+
+        def update():
+            with _STORE_LOCK:
+                folders, damaged = self._read()
+                if source not in folders:
+                    raise ValueError("That saved folder has changed.")
+                check_overlap(folders)
+                entry = {**source, "path": path, "real": real, "relocated": True}
+                self._save([entry if folder["id"] == identity else folder for folder in folders], damaged=damaged)
+                return entry
+
+        return self.library.relocate_folder(identity, update)
 
     def remove(self, identity: str) -> bool:
         if not isinstance(identity, str) or not _FOLDER_ID.fullmatch(identity):
@@ -233,11 +308,14 @@ class ComputerFolders:
     def list(self, *, include_real: bool = False, strict: bool = False) -> list[dict]:
         folders = self._snapshot(strict=strict)
         entries = []
+        offline = self.library.offline_roots() if not include_real else set()
         for folder, real in zip(folders, self._available_roots(folders)):
             entry = {key: folder[key] for key in ("id", "path", "added")}
-            entry["available"] = real is not None
+            entry["available"] = real is not None and folder["id"] not in offline
             if include_real:
                 entry["real"] = folder.get("real", real)
+                if folder.get("relocated"):
+                    entry["relocated"] = True
             entries.append(entry)
         return entries
 
@@ -245,6 +323,8 @@ class ComputerFolders:
         return next((folder for folder in self._snapshot() if folder["id"] == identity), None)
 
     def connected_root(self, folder: dict) -> str | None:
+        if folder["id"] in self.library.offline_roots():
+            return None
         return self._available_roots([folder])[0]
 
     def allowed_path(self, folder: dict | None, rel: str) -> str | None:
@@ -292,9 +372,6 @@ class ComputerFolders:
             if "real" not in folder:
                 continue
             root_key = _path_key(folder["real"])
-            try:
-                if file_key != root_key and os.path.commonpath((file_key, root_key)) == root_key:
-                    return real
-            except ValueError:
-                continue
+            if file_key != root_key and _inside(file_key, root_key):
+                return real
         return None

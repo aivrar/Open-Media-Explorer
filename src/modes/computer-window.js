@@ -8,8 +8,8 @@ export function computerWindow(count, stride, height, scrollTop, columns = 1) {
 }
 
 export function mountComputerWindow(viewport, list, {
-  stride, columnWidth, columnGap = 0, headerHeight = 0,
-  makeRow, indexOfKey, placeWindow, endMarker = null, canFocus = () => true,
+  stride, columnWidth, columnGap = 0, headerHeight = 0, horizontalStride = () => 0,
+  makeRow, rowKind, indexOfKey, placeWindow, endMarker = null, canFocus = () => true,
   doc = viewport.ownerDocument, win = doc.defaultView,
   requestFrame = win?.requestAnimationFrame?.bind(win),
   cancelFrame = win?.cancelAnimationFrame?.bind(win),
@@ -19,24 +19,37 @@ export function mountComputerWindow(viewport, list, {
   const listeners = new AbortController();
   let count = 0;
   let columns = 1;
-  let height = 0;
+  let extent = 0;
+  let step = 0;
+  let horizontal = false;
+  const position = () => viewport[horizontal ? 'scrollLeft' : 'scrollTop'] || 0;
+  const scrollTo = (top) => { viewport[horizontal ? 'scrollLeft' : 'scrollTop'] = top; };
   let active = -1;
   let frame = null;
   let focused = false;
+  let focusedStar = false;
   let rendered;
+  const recycled = new Map();
 
   function remove(index, row) {
-    if (doc.activeElement === row.node) focused = true;
+    if (row.node.contains(doc.activeElement)) {
+      focused = true;
+      focusedStar = doc.activeElement === row.star;
+    }
     row.dispose?.();
     row.node.remove();
     nodes.delete(index);
+    if (row.kind != null) {
+      if (!recycled.has(row.kind)) recycled.set(row.kind, []);
+      recycled.get(row.kind).push(row);
+    }
   }
 
   function nearestRow(index) {
     const total = rendered?.total || 0;
-    const top = Math.max(0, Math.min(viewport.scrollTop || 0, total - height));
-    const start = Math.floor(top / stride) * columns;
-    const end = Math.ceil((top + height) / stride) * columns;
+    const top = Math.max(0, Math.min(position(), total - extent));
+    const start = Math.floor(top / step) * columns;
+    const end = Math.ceil((top + extent) / step) * columns;
     let best = -1;
     let distance = Infinity;
     for (const [candidate, row] of nodes) {
@@ -51,55 +64,76 @@ export function mountComputerWindow(viewport, list, {
     return best;
   }
 
-  function focus(index) {
+  function focus(index, preferStar = false) {
     const target = nodes.get(nearestRow(index));
-    (target?.node || viewport).focus({ preventScroll: true });
+    const control = (preferStar && target?.star) || target?.focusNode || target?.node || viewport;
+    control.focus({ preventScroll: true });
   }
 
   function draw(preferred = active) {
-    const { start, end, total } = computerWindow(count, stride, height, viewport.scrollTop || 0, columns);
+    const { start, end, total } = computerWindow(count, step, extent, position(), columns);
     if (rendered && rendered.start === start && rendered.end === end
-      && rendered.total === total && rendered.columns === columns) return;
-    rendered = { start, end, total, columns };
+      && rendered.total === total && rendered.columns === columns
+      && rendered.horizontal === horizontal && rendered.step === step) return;
+    rendered = { start, end, total, columns, horizontal, step };
     for (const [index, row] of nodes) {
       if (index < start || index >= end) remove(index, row);
     }
-    placeWindow({ start, end, total, columns });
+    placeWindow(rendered);
     let next = endMarker;
     for (let index = end - 1; index >= start; index--) {
       let row = nodes.get(index);
       if (!row) {
-        row = makeRow(index);
-        if (row.focusable !== false) {
-          row.node.dataset.index = index;
-          row.node.addEventListener('focus', () => {
-            active = index;
+        const kind = rowKind?.(index);
+        const spare = recycled.get(kind)?.pop();
+        row = makeRow(index, spare);
+        row.kind = kind;
+        if (!spare && row.focusable !== false) {
+          const activate = () => {
+            active = Number(row.node.dataset.index);
             setTabStops();
-          });
+          };
+          (row.focusNode || row.node).addEventListener('focus', activate);
+          row.star?.addEventListener('focus', activate);
         }
+        row.node.dataset.index = index;
         nodes.set(index, row);
+      }
+      if (row.node.parentElement !== list || row.node.nextElementSibling !== next) {
+        const control = row.node.contains(doc.activeElement) ? doc.activeElement : null;
         list.insertBefore(row.node, next);
+        control?.focus({ preventScroll: true });
       }
       next = row.node;
     }
+    recycled.clear();
     if (!nodes.has(active)) active = nearestRow(preferred);
     setTabStops();
     if (focused) {
       focused = false;
-      focus(active);
+      focus(active, focusedStar);
+      focusedStar = false;
     }
   }
 
   function setTabStops() {
     for (const [index, row] of nodes) {
-      if (row.focusable !== false) row.node.tabIndex = index === active ? 0 : -1;
+      if (row.focusable === false) continue;
+      const tabIndex = index === active ? 0 : -1;
+      (row.focusNode || row.node).tabIndex = tabIndex;
+      if (row.star) row.star.tabIndex = tabIndex;
     }
   }
 
   function measureSize() {
     const width = viewport.clientWidth || 0;
-    height = Math.max(0, (viewport.clientHeight || 0) - headerHeight);
-    columns = columnWidth ? Math.max(1, Math.floor((width + columnGap) / (columnWidth + columnGap))) : 1;
+    const across = horizontalStride();
+    horizontal = across > 0;
+    step = across || (typeof stride === 'function' ? stride() : stride);
+    const header = typeof headerHeight === 'function' ? headerHeight() : headerHeight;
+    extent = horizontal ? width : Math.max(0, (viewport.clientHeight || 0) - header);
+    const cardWidth = typeof columnWidth === 'function' ? columnWidth() : columnWidth;
+    columns = cardWidth && !horizontal ? Math.max(1, Math.floor((width + columnGap) / (cardWidth + columnGap))) : 1;
   }
 
   function measure() {
@@ -121,11 +155,13 @@ export function mountComputerWindow(viewport, list, {
 
   function keydown(event) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.target !== viewport && event.target?.dataset?.index === undefined) return;
+    const row = nodes.get(active);
+    if (event.target !== viewport && event.target !== (row?.focusNode || row?.node) && event.target !== row?.star) return;
     if (active < 0) return;
-    const page = Math.max(1, Math.floor(height / stride)) * columns;
+    const page = Math.max(1, Math.floor(extent / step)) * columns;
     const moves = {
-      ArrowUp: -columns, ArrowDown: columns, PageUp: -page, PageDown: page,
+      PageUp: -page, PageDown: page,
+      ...(!horizontal && { ArrowUp: -columns, ArrowDown: columns }),
       ...(columnWidth ? { ArrowLeft: -1, ArrowRight: 1 } : {}),
       Home: -count, End: count,
     };
@@ -142,12 +178,12 @@ export function mountComputerWindow(viewport, list, {
       while (index >= 0 && index < count && !canFocus(index)) index -= direction;
     }
     if (index < 0 || index >= count) return;
-    const top = Math.floor(index / columns) * stride;
-    viewport.scrollTop = Math.max(0, Math.min(top, Math.max(viewport.scrollTop, top + stride - height)));
+    const top = Math.floor(index / columns) * step;
+    scrollTo(Math.max(0, Math.min(top, Math.max(position(), top + step - extent))));
     active = index;
     draw();
     setTabStops();
-    focus(active);
+    focus(active, event.target === row?.star);
   }
 
   const options = { signal: listeners.signal };
@@ -159,25 +195,39 @@ export function mountComputerWindow(viewport, list, {
   if (!observer) win?.addEventListener('resize', measure, options);
 
   return {
+    position,
     focusedRow() {
       const row = nodes.get(active);
-      if (row && row.node === doc.activeElement) return { index: active, key: row.key, top: viewport.scrollTop };
+      if (row?.node.contains(doc.activeElement)) return { index: active, key: row.key, top: position() };
       return null;
     },
-    update(size, top = viewport.scrollTop || 0, restoreFocus = null) {
+    update(size, top = position(), restoreFocus = null, indexOfRow) {
       const previous = restoreFocus?.index ?? active;
-      const key = restoreFocus?.key ?? nodes.get(active)?.key;
+      const row = nodes.get(active);
+      const key = restoreFocus?.key ?? (row?.node.contains(doc.activeElement) || indexOfRow ? row?.key : null);
       const matching = key == null ? -1 : indexOfKey(key);
       active = -1;
-      for (const [index, row] of nodes) remove(index, row);
+      const reused = [];
+      for (const [index, row] of nodes) {
+        const next = indexOfRow?.(row) ?? -1;
+        if (next < 0) remove(index, row);
+        else {
+          row.node.dataset.index = next;
+          row.reindex?.(next);
+          reused.push([next, row]);
+        }
+      }
+      nodes.clear();
+      for (const [index, row] of reused) nodes.set(index, row);
+      if (indexOfRow) active = matching < 0 ? previous : matching;
       focused ||= Boolean(restoreFocus) || doc.activeElement === viewport;
       count = size;
       rendered = null;
       measureSize();
-      const { total } = computerWindow(count, stride, height, 0, columns);
+      const { total } = computerWindow(count, step, extent, 0, columns);
       // Set the scroll position after the new scroll extent exists.
-      placeWindow({ start: 0, end: 0, total, columns });
-      viewport.scrollTop = top;
+      placeWindow({ start: 0, end: 0, total, columns, horizontal, step });
+      scrollTo(top);
       draw(matching < 0 ? previous : matching);
     },
     forEachRow(fn) { nodes.forEach(fn); },
@@ -187,6 +237,7 @@ export function mountComputerWindow(viewport, list, {
       observer?.disconnect();
       if (frame != null) cancelFrame?.(frame);
       for (const [index, row] of nodes) remove(index, row);
+      recycled.clear();
     },
   };
 }

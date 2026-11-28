@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import stat
@@ -12,6 +13,7 @@ import threading
 import time
 from collections import OrderedDict, deque
 from contextlib import contextmanager
+from enum import Enum
 from http import HTTPStatus
 from pathlib import Path
 
@@ -23,7 +25,7 @@ from worldmedia_security import ApiError
 
 ART_ROUTE = "/api/v1/computer/art/"
 ART_TIMEOUT = 20.0
-MAX_RUNNING = 2
+MAX_RUNNING = 4
 MAX_WAITING = 200
 FAILURE_TTL = 10 * 60
 TRIM_INTERVAL = 60.0
@@ -36,32 +38,75 @@ _CACHE_FILE = re.compile(r"[0-9a-f]{64}\.jpg")
 _POLL_INTERVAL = 0.1
 
 
+_FOUND_FFMPEG: tuple[float, str] | None = None
+_FOUND_FFMPEG_SECONDS = 30.0
+
+
 def find_art_ffmpeg(paths) -> str | None:
     # Artwork only needs the FFmpeg executable. Reuse the app's discovery order
     # without launching the recording service's separate capability probes.
+    # Every picture, play and subtitle request asks: remember a found one for a short while.
+    global _FOUND_FFMPEG
+    found = _FOUND_FFMPEG
+    if found is not None and time.monotonic() - found[0] < _FOUND_FFMPEG_SECONDS and os.path.isfile(found[1]):
+        return found[1]
     for candidate in discovery_candidates(paths):
         path = candidate.ffmpeg_path
         if candidate.source == "PATH" and not path.is_absolute():
             continue
         if path.is_file():
-            return str(path.resolve())
+            _FOUND_FFMPEG = (time.monotonic(), str(path.resolve()))
+            return _FOUND_FFMPEG[1]
+    _FOUND_FFMPEG = None
     return None
 
 
-def _run_ffmpeg(command: list[str], *, timeout: float, cancelled) -> bool:
+class FfmpegResult(Enum):
+    SUCCESS = "success"
+    FAILED = "failed"
+    TIMEOUT = "timed out"
+    CANCELLED = "cancelled"
+
+    def __bool__(self) -> bool:
+        return self is FfmpegResult.SUCCESS
+
+
+def _stderr_reader(process):
+    """Drain FFmpeg without allowing a long encode to accumulate a large log."""
+    tail = bytearray()
+
+    def drain():
+        try:
+            while block := process.stderr.read1(8192):
+                tail.extend(block)
+                del tail[:-2048]
+        except OSError:
+            pass
+
+    return tail, threading.Thread(target=drain, name="computer-ffmpeg-stderr", daemon=True)
+
+
+def _run_ffmpeg(command: list[str], *, timeout: float, cancelled) -> FfmpegResult:
     if cancelled():
-        return False
+        return FfmpegResult.CANCELLED
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0
     deadline = time.monotonic() + timeout
     with subprocess.Popen(command, shell=False, creationflags=flags, stdin=subprocess.DEVNULL,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+        tail, reader = _stderr_reader(process)
         try:
-            while not cancelled():
+            reader.start()
+            while True:
+                if cancelled():
+                    result = FfmpegResult.CANCELLED
+                    break
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
+                    result = FfmpegResult.TIMEOUT
                     break
                 try:
-                    return process.wait(timeout=min(remaining, _POLL_INTERVAL)) == 0
+                    result = FfmpegResult.FAILED if process.wait(timeout=min(remaining, _POLL_INTERVAL)) else FfmpegResult.SUCCESS
+                    break
                 except subprocess.TimeoutExpired:
                     continue
         finally:
@@ -70,7 +115,13 @@ def _run_ffmpeg(command: list[str], *, timeout: float, cancelled) -> bool:
                     process.kill()
                 except ProcessLookupError:
                     pass
-    return False
+            process.wait()
+            if reader.ident is not None:
+                reader.join()
+        if result in (FfmpegResult.FAILED, FfmpegResult.TIMEOUT):
+            logging.getLogger(__name__).warning("Computer FFmpeg %s (exit %s). stderr tail: %r",
+                                               result.value, process.returncode, tail.decode("utf-8", "replace"))
+        return result
 
 
 def _image_type(data: bytes) -> str | None:
@@ -88,7 +139,7 @@ def _image_bytes(path) -> bytes:
         size = os.fstat(handle.fileno())
         if not stat.S_ISREG(size.st_mode) or size.st_size > _MAX_IMAGE_BYTES:
             return b""
-        return handle.read(_MAX_IMAGE_BYTES + 1)
+        return handle.read(size.st_size + 1)
 
 
 def _frame_time(entry: dict) -> str:

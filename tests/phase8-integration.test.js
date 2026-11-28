@@ -122,11 +122,11 @@ test('Settings, About, Library, Tuner, Surprise me, and the production harness c
 test('central policy overrides caller options and IPTV reveals cached ratings without a refetch', async () => {
   const originalFetch = globalThis.fetch;
   const originalStorage = globalThis.localStorage;
-  let requests = 0;
+  const requests = [];
   globalThis.localStorage = memoryStorage();
   globalThis.fetch = async (input) => {
-    requests += 1;
     const url = String(input);
+    requests.push(new URL(url).pathname.split('/').at(-1));
     if (url.endsWith('/streams.json')) return json([
       { channel: 'safe.us', title: 'Safe Music', url: 'https://safe.example/live.m3u8' },
       { channel: 'explicit.us', title: 'Marked Music', url: 'https://marked.example/live.m3u8' },
@@ -135,7 +135,7 @@ test('central policy overrides caller options and IPTV reveals cached ratings wi
       { id: 'safe.us', name: 'Safe Music', country: 'US', languages: ['eng'], categories: ['music'], is_nsfw: false },
       { id: 'explicit.us', name: 'Marked Music', country: 'US', languages: ['eng'], categories: ['music'], is_nsfw: true },
     ]);
-    if (url.endsWith('/logos.json')) return json([]);
+    if (url.endsWith('/logos.json') || url.endsWith('/feeds.json')) return json([]);
     throw new Error(`unexpected IPTV request ${url}`);
   };
 
@@ -146,7 +146,8 @@ test('central policy overrides caller options and IPTV reveals cached ratings wi
       throwOnError: true,
     });
     assert.deepEqual(hidden.map((item) => item.content_rating), ['not-explicit']);
-    assert.equal(requests, 3);
+    assert.deepEqual([...requests].sort(), ['channels.json', 'feeds.json', 'logos.json', 'streams.json']);
+    const initialRequests = requests.length;
 
     setShowExplicitContent(true);
     const shown = await searchOne('iptv-org', 'music', {
@@ -154,13 +155,13 @@ test('central policy overrides caller options and IPTV reveals cached ratings wi
       throwOnError: true,
     });
     assert.deepEqual(shown.map((item) => item.content_rating).sort(), ['explicit', 'not-explicit']);
-    assert.equal(requests, 3, 'the reversible preference must reuse the joined IPTV cache');
+    assert.equal(requests.length, initialRequests, 'the reversible preference must reuse the joined IPTV cache');
 
     const live = await browseLiveOne('iptv-org', {
       type: 'tv', country: 'US', tag: 'music', showExplicitContent: false,
     });
     assert.equal(live.length, 2, 'persisted preference also overrides live-mode caller options');
-    assert.equal(requests, 3);
+    assert.equal(requests.length, initialRequests);
   } finally {
     setShowExplicitContent(false);
     globalThis.fetch = originalFetch;

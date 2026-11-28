@@ -1,5 +1,5 @@
 import {
-  addComputerFolder, listComputerFolders, pickComputerFolder, removeComputerFolder,
+  addComputerFolder, listComputerFolders, pickComputerFolder, relocateComputerFolder, removeComputerFolder,
 } from '../lib/computer-client.js';
 
 export function mountComputerFolders(host, {
@@ -9,13 +9,15 @@ export function mountComputerFolders(host, {
   listComputerFolders: listFolders = listComputerFolders,
   addComputerFolder: addFolder = addComputerFolder,
   removeComputerFolder: removeFolder = removeComputerFolder,
+  relocateComputerFolder: relocateFolder = relocateComputerFolder,
   pickComputerFolder: pickFolder = pickComputerFolder,
 } = {}) {
   const controller = new AbortController();
   const { signal } = controller;
   const options = { signal };
   let busy = false;
-  let removeButtons = [];
+  let locatingId;
+  let rowControls = [];
   let displayedFolders;
 
   function element(tag, className, text) {
@@ -64,8 +66,15 @@ export function mountComputerFolders(host, {
   host.replaceChildren(header, alert, form, loading, retry, empty, list);
 
   function syncControls() {
-    for (const control of [addButton, retry, submit, cancel, ...removeButtons]) {
-      control.disabled = busy;
+    for (const control of [addButton, retry, submit, cancel]) control.disabled = busy;
+    for (const { id, row, status, remove, locate } of rowControls) {
+      remove.disabled = busy;
+      if (!locate) continue;
+      locate.disabled = busy;
+      const locating = id === locatingId;
+      if (locating) row.setAttribute('aria-busy', 'true');
+      else row.removeAttribute('aria-busy');
+      status.textContent = locating ? 'Locating...' : 'Not connected';
     }
     input.readOnly = busy;
   }
@@ -83,10 +92,16 @@ export function mountComputerFolders(host, {
     } finally {
       if (!signal.aborted) {
         busy = false;
+        locatingId = undefined;
         syncControls();
         focus?.focus();
       }
     }
+  }
+
+  function locateFocus(id) {
+    const controls = rowControls.find((entry) => entry.id === id);
+    return controls?.locate || controls?.remove || addButton;
   }
 
   function showFolders({ folders }) {
@@ -96,7 +111,7 @@ export function mountComputerFolders(host, {
         && folder.available === folders[index].available
     ))) return;
     displayedFolders = folders;
-    removeButtons = [];
+    rowControls = [];
     const rows = folders.map(({ id, path, available }, index) => {
       const row = element('li', 'row computer-folder-row');
       const pathText = element('div', 'computer-folder-path', path);
@@ -111,15 +126,38 @@ export function mountComputerFolders(host, {
         () => removeFolder(id, options),
         (data) => {
           applyChange(data);
-          return removeButtons[index] || addButton;
+          return rowControls[index]?.remove || addButton;
         },
         (error) => showError(error, 'The folder could not be removed.', remove),
       ));
-      removeButtons.push(remove);
-      row.append(pathText, status, remove);
+      row.append(pathText, status);
+      let locate;
+      if (available === false) {
+        locate = button('Locate...');
+        locate.setAttribute('aria-label', `Locate ${path}`);
+        locate.addEventListener('click', () => run(
+          async () => {
+            locatingId = id;
+            syncControls();
+            const picked = await pickFolder();
+            if (signal.aborted) return;
+            if (!picked.available || picked.failed) throw new Error('The folder window could not be opened.');
+            if (picked.path) return relocateFolder(id, picked.path, options);
+          },
+          (data) => {
+            if (data) applyChange(data);
+            return locateFocus(id);
+          },
+          (error) => showError(error, 'The folder could not be located.', locateFocus(id)),
+        ));
+        row.append(locate);
+      }
+      row.append(remove);
+      rowControls.push({ id, row, status, remove, locate });
       return row;
     });
     list.replaceChildren(...rows);
+    syncControls();
 
     heading.textContent = `Folders (${folders.length})`;
     loading.hidden = true;
@@ -133,6 +171,7 @@ export function mountComputerFolders(host, {
   }
 
   function applyChange(data) {
+    alert.textContent = '';
     showFolders(data);
     onFoldersChanged?.(data.folders);
   }

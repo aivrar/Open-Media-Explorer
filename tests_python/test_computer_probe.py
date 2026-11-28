@@ -257,6 +257,45 @@ class ComputerProbeTests(unittest.TestCase):
         self.assertEqual(item["season"], 2)
         self.assertEqual(item["artist"], r"C:\Private\Artist")
 
+    def test_episode_titles_remove_movie_release_markers(self):
+        cases = [
+            ("Test.Show.S01E01.720p.mkv", None, ""),
+            ("Test Show S01E01 WEB-DL h265 [Group].mkv", "Test Show", ""),
+            ("Test.Show.S01E02E03.Pilot.(2021).1080p-WEBRip-Team.mkv", "E03 Pilot", "Pilot"),
+            ("Test.Show.S01E03.Second_Act.[Group].mkv", "1080p", "Second Act"),
+            ("Test.Show.S01E04.Pilot.REPACK.mkv", "Actual title", "Actual title"),
+        ]
+        for name, title, expected in cases:
+            with self.subTest(name=name, title=title):
+                data = {**SAMPLES["mkv"], "format": {"tags": {"title": title}}}
+                fields = probe.probe_fields(data, name, "Shows")
+                self.assertEqual(fields["episode_title"], expected)
+                self.assertEqual(fields["season"], 1)
+
+    def test_container_and_placeholder_audio_stream_are_not_audio(self):
+        streams = [
+            [],
+            [{"codec_type": "audio"}],
+            [{"codec_type": "audio", "codec_name": "flac", "sample_rate": "0", "channels": 0}],
+        ]
+        for values in streams:
+            with self.subTest(streams=values):
+                fields = probe.probe_fields({
+                    "format": {"format_name": "flac", "probe_score": 1}, "streams": values,
+                }, "fake.flac", "Music")
+                self.assertEqual(fields["error"], probe.UNREADABLE_AUDIO)
+                self.assertNotIn("acodec", fields)
+        fields = probe.probe_fields({
+            "format": {"format_name": "flac", "probe_score": 1},
+            "streams": [
+                {"codec_type": "audio", "disposition": {"default": 1}},
+                {"codec_type": "audio", "codec_name": "flac", "sample_rate": "8000", "channels": 1},
+            ],
+        }, "real.flac", "Music")
+        self.assertEqual(fields["acodec"], "flac")
+        self.assertNotIn("error", fields)
+        self.assertNotIn("duration", fields)
+
     def test_embedded_cover_is_not_video(self):
         item = probe.probe_fields(SAMPLES["cover"], "01 - Melody.mp4", "Record")
         self.assertEqual(item["kind"], "audio")

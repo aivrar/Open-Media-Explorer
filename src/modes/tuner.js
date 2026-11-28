@@ -247,10 +247,10 @@ function buildShell() {
   ui.listHeight = 0;
   ui.stationList = mountTunerStationList(ui.list, content, {
     makeOption: makeStationOption,
-    tune(index) {
+    tune(index, { pointer = false } = {}) {
       state.rotationDeg = restingRotation(index);
-      applyRotation();
-      tuneCurrent();
+      applyRotation({ pointer });
+      tuneCurrent({ pointer });
     },
     onRender: () => { if (cardPictures()) cardArt.commit(); },
     onScroll: () => { if (cardPictures()) cardArt.poke(); },
@@ -443,8 +443,9 @@ function bindDialEvents(wrap) {
   };
 }
 
-function applyRotation() {
+function applyRotation({ pointer = false } = {}) {
   if (!ui.dialBody) return;
+  if (!pointer) ui.stationList?.clearPointerSelection();
   ui.dialBody.setAttribute('transform', `rotate(${state.rotationDeg} 200 200)`);
   if (state.stations.length === 0) return;
   const degPerStation = 12;
@@ -630,9 +631,10 @@ function step(dir) {
   tuneCurrent();
 }
 
-function tuneCurrent({ restart = true } = {}) {
+function tuneCurrent({ restart = true, pointer = false } = {}) {
   const s = state.stations[state.index];
   if (!s) return;
+  if (!pointer) ui.stationList?.clearPointerSelection();
   renderStationList(true);
   if (!restart && alreadyPlaying(s, getState())) return;
   playItem(s).catch((err) => console.warn('play failed:', err));

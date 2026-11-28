@@ -1,10 +1,7 @@
 import { randomOne } from '../lib/search.js';
 import { SOURCES, getSourceLabel } from '../lib/sources.js';
-import { playItem } from '../lib/player.js';
+import { getPlaybackActionCount, playItem } from '../lib/player.js';
 import { catalogScheduler, CATALOG_PRIORITY } from '../lib/catalog-scheduler.js';
-import {
-  DISCOVERY_ATTEMPT_DEADLINE_MS, withDiscoveryAttemptDeadline,
-} from './discovery-attempt.js';
 import { isContentAllowed } from '../lib/content-rating.js';
 
 const filter = { type: '', country: '', tag: '', source: 'all' };
@@ -13,11 +10,15 @@ const TYPES = [
   ['video', 'Video only'], ['audio', 'Audio only'],
 ];
 const SURPRISE_DEADLINE_MS = 20_000;
+const SOURCE_DEADLINE_MS = 4_000;
 let nextRequest = 0;
 let lastPick = null;
+let lastSource = '';
 
 export function mountSurprise(host, {
-  doc, subscribe, getMode, getSettings, getCurrentItem, isPlaying, random = randomOne, play = playItem,
+  doc, subscribe, getMode, getSettings, getCurrentItem, random = randomOne, play = playItem,
+  playbackActionCount = getPlaybackActionCount,
+  randomNumber = Math.random,
 }) {
   let destroyed = false;
   let loading = false;
@@ -51,12 +52,12 @@ export function mountSurprise(host, {
   syncChips();
 
   const country = control('input', 'chip np-surprise-field', {
-    type: 'text', placeholder: 'Country (e.g. US)', maxlength: '2', 'aria-label': 'Country',
+    type: 'text', placeholder: 'Country (US)', maxlength: '2', 'aria-label': 'Country',
   });
   country.value = filter.country;
   country.addEventListener('input', () => { filter.country = country.value.trim().toUpperCase(); });
   const tag = control('input', 'chip np-surprise-field', {
-    type: 'text', placeholder: 'Tagged (e.g. jazz)', 'aria-label': 'Tagged',
+    type: 'text', placeholder: 'Tag (jazz)', 'aria-label': 'Tagged',
   });
   tag.value = filter.tag;
   tag.addEventListener('input', () => { filter.tag = tag.value.trim().toLowerCase(); });
@@ -83,11 +84,16 @@ export function mountSurprise(host, {
     sourceSelect.value = filter.source;
     if (lastPick && !canPlay(lastPick)) {
       lastPick = null;
-      if (!loading) {
-        button.textContent = 'Surprise Me';
-        status.textContent = '';
-      }
+      if (!loading) syncPick();
     }
+  }
+
+  function syncPick() {
+    const current = getCurrentItem();
+    const picked = lastPick && current?.id === lastPick.id && current.source === lastPick.source;
+    if (!picked) lastPick = null;
+    button.textContent = picked ? 'Surprise Me Again' : 'Surprise Me';
+    status.textContent = picked ? `Selected from ${getSourceLabel(lastPick.source)}.` : '';
   }
 
   function isActive() {
@@ -97,8 +103,7 @@ export function mountSurprise(host, {
   async function surprise() {
     if (loading || !isActive()) return;
     const requestGen = ++nextRequest;
-    const itemId = getCurrentItem()?.id;
-    const playing = isPlaying();
+    const actionCount = playbackActionCount();
     loading = true;
     button.textContent = 'Searching…';
     button.disabled = true;
@@ -116,7 +121,8 @@ export function mountSurprise(host, {
         candidatePool = candidatePool.filter((s) => s.types.includes(filterType));
       }
       status.textContent = `Searching ${candidatePool.length} ${candidatePool.length === 1 ? 'source' : 'sources'}…`;
-      const shuffled = [...candidatePool].sort(() => Math.random() - 0.5);
+      const lastIndex = candidatePool.findIndex(({ id }) => id === lastSource);
+      let last = lastIndex >= 0 ? candidatePool.splice(lastIndex, 1)[0] : null;
 
       const passes = (i) => {
         if (filterType && i.type !== filterType) return false;
@@ -133,45 +139,47 @@ export function mountSurprise(host, {
       };
       let chosen = null;
       try {
-        // Queue every eligible provider together and use the first real match.
-        // The shared scheduler starts at most four operations at once, fairly
-        // rotates sources, and cancels both queued and active losers.
-        const attempts = shuffled.map((source) => catalogScheduler.enqueue({
-          sourceId: source.id,
-          key: `surprise:${requestGen}`,
-          priority: CATALOG_PRIORITY.USER,
-          signal: controller.signal,
-          task: ({ signal }) => withDiscoveryAttemptDeadline(signal, async (attemptSignal) => {
-            // Give every group of sources a bounded chance within the overall
-            // deadline. Otherwise four hung providers could occupy every slot
-            // until the whole request expires.
-            const opts = { limit: 20, signal: attemptSignal, throwOnError: true };
-            if (filterCountry) opts.country = filterCountry;
-            if (filterTag) opts.tag = filterTag;
-            const items = await random(source.id, opts);
-            const pool = items.filter(passes);
-            return pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : null;
-          }, { timeoutMs: DISCOVERY_ATTEMPT_DEADLINE_MS }),
-        }).then((item) => {
-          // An honest empty result is a successful provider response, not a
-          // transport failure/cooldown. Reject only outside the scheduler so
-          // Promise.any can continue waiting for another source.
-          if (!item || !canPlay(item)) throw new Error(`${source.id} returned no matching items`);
-          return item;
-        }));
-        if (attempts.length > 0) chosen = await Promise.any(attempts).catch(() => null);
+        while ((candidatePool.length || last) && !controller.signal.aborted) {
+          const index = Math.floor(randomNumber() * candidatePool.length);
+          const source = candidatePool.length ? candidatePool.splice(index, 1)[0] : last;
+          if (source === last) last = null;
+          const attempt = new AbortController();
+          const timer = setTimeout(() => attempt.abort(), SOURCE_DEADLINE_MS);
+          try {
+            const item = await catalogScheduler.enqueue({
+              sourceId: source.id,
+              key: `surprise:${requestGen}`,
+              priority: CATALOG_PRIORITY.USER,
+              signal: AbortSignal.any([controller.signal, attempt.signal]),
+              task: async ({ signal }) => {
+                const opts = { limit: 20, signal, throwOnError: true };
+                if (filterCountry) opts.country = filterCountry;
+                if (filterTag) opts.tag = filterTag;
+                const pool = (await random(source.id, opts)).filter(passes);
+                return pool.length ? pool[Math.floor(randomNumber() * pool.length)] : null;
+              },
+            }).catch(() => null);
+            if (item && canPlay(item)) {
+              chosen = item;
+              break;
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+        }
       } finally {
         cancelRequest?.();
         cancelRequest = null;
       }
       if (!isActive()) return;
-      if (getCurrentItem()?.id !== itemId || isPlaying() !== playing) {
+      if (playbackActionCount() !== actionCount) {
         button.textContent = 'Surprise Me';
         status.textContent = '';
         return;
       }
       if (chosen && canPlay(chosen)) {
         lastPick = { ...chosen };
+        lastSource = chosen.source;
         button.textContent = 'Surprise Me Again';
         status.textContent = `Selected from ${getSourceLabel(chosen.source)}.`;
         play(lastPick).catch(() => {});
@@ -195,7 +203,11 @@ export function mountSurprise(host, {
   const unsubscribe = subscribe('player-broken-next', () => {
     if (lastPick && getCurrentItem()?.id === lastPick.id) surprise();
   });
+  const unsubscribeItem = subscribe('current-item', () => {
+    if (!loading) syncPick();
+  });
   syncSettings();
+  syncPick();
 
   return {
     syncSettings,
@@ -205,6 +217,7 @@ export function mountSurprise(host, {
       cancelRequest?.();
       cancelRequest = null;
       unsubscribe();
+      unsubscribeItem();
       host.replaceChildren();
     },
   };

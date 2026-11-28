@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 
 import { FakeElement, createPlayerDom } from './helpers/fake-dom.js';
 import { getState, normalizeSettings } from '../src/lib/state.js';
+import { makeComputerItem } from '../src/lib/computer-play.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import {
   applyStationImageList, markStationImageFailed, onStationImagesChange,
 } from '../src/lib/station-images.js';
-import { openDetail, closeDetail, refreshDetailArtwork } from '../src/modes/library/detail.js';
+import { openDetail, closeDetail, detailPictureControls, refreshDetailArtwork } from '../src/modes/library/detail.js';
 import { ui } from '../src/modes/library/shell-refs.js';
+import { dropStationPicture, pictureDropTarget } from '../src/modes/library/picture-drop.js';
 
 /* Just enough DOM for the views to mount, swap and remove pictures. */
 class Node extends FakeElement {
@@ -136,6 +138,35 @@ test('Library detail panel: only its picture is swapped when the list changes', 
     state.settings = previous.settings;
   }
 }));
+
+test('Library Computer favorites refuse station picture selection and drops without an error', async () => {
+  const result = withPage(() => {
+    const state = getState();
+    const { favorites, mode } = state;
+    const previous = { ...ui };
+    const item = makeComputerItem({ id: 'local-picture', kind: 'audio', title: 'Local album track' });
+    const root = new Node('', 'div');
+    const card = new Node('', 'article');
+    card.__item = item;
+    root.appendChild(card);
+    try {
+      Object.assign(state, { mode: 'library', favorites: [item] });
+      Object.assign(ui, { root, resultsHost: root, detailPanel: null });
+      openDetail(item);
+      assert.equal(detailPictureControls(), null);
+      const target = { closest: () => card };
+      assert.equal(pictureDropTarget(target), null);
+      return dropStationPicture(new File(['image'], 'cover.jpg'), target, {
+        validate: () => assert.fail('a Computer picture drop must be ignored'),
+      });
+    } finally {
+      closeDetail();
+      Object.assign(ui, previous);
+      Object.assign(state, { favorites, mode });
+    }
+  });
+  assert.equal(await result, null);
+});
 
 class MemoryStorage {
   constructor() { this.data = new Map(); }

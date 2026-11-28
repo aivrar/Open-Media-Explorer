@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computerArtSource, loadArtworkImage } from '../src/lib/artwork.js';
+import { clearMissingComputerArt, computerArtSource, loadArtworkImage } from '../src/lib/artwork.js';
 import { createComputerLibrary } from '../src/lib/computer-library.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { FakeElement } from './helpers/fake-dom.js';
@@ -36,6 +36,23 @@ test('computer artwork uses an authenticated same-origin request and remembers 4
     await assert.rejects(loadArtworkImage(new FakeElement('', 'img'), source, { fetchImpl }), { name: 'ArtworkImageError' });
   }
   assert.equal(fetchImpl.mock.callCount(), 2);
+});
+
+test('computer artwork remembers at most 512 missing covers', async (t) => {
+  clearMissingComputerArt();
+  resetControlSession();
+  t.after(() => { clearMissingComputerArt(); resetControlSession(); });
+  const fetchImpl = t.mock.fn(async (url) => url === '/api/v1/session'
+    ? session() : new Response(null, { status: 404 }));
+  const image = imageTarget();
+  const miss = (id) => assert.rejects(loadArtworkImage(image, computerArtSource('limit-' + id), { fetchImpl }),
+    { name: 'ArtworkImageError' });
+  for (let id = 0; id <= 512; id++) await miss(id);
+  assert.equal(fetchImpl.mock.callCount(), 514);
+  for (let id = 1; id <= 512; id++) await miss(id);
+  assert.equal(fetchImpl.mock.callCount(), 514);
+  await miss(0);
+  assert.equal(fetchImpl.mock.callCount(), 515);
 });
 
 test('computer JPEGs decode through an object URL and release it; transient failures can try again', async (t) => {
