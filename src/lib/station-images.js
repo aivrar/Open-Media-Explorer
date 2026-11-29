@@ -316,7 +316,7 @@ export function migrateLegacyStationPictures(stations, storage = globalThis.loca
 }
 
 /** Resolve the filename key used by the native store without blocking a render. */
-export function prepareStationPictureKey(id) {
+export function prepareStationPictureKey(id, { notify: shouldNotify = true } = {}) {
   if (typeof id !== 'string' || !id) return Promise.resolve('');
   if (stationKeys.has(id)) return Promise.resolve(stationKeys.get(id));
   if (pendingStationKeys.has(id)) return pendingStationKeys.get(id);
@@ -336,7 +336,7 @@ export function prepareStationPictureKey(id) {
         stationKeys.delete(discard);
       }
       stationKeys.set(id, key);
-      if (index.byKey.has(key) && !scopedNotificationPending) {
+      if (shouldNotify && index.byKey.has(key) && !scopedNotificationPending) {
         scopedNotificationPending = true;
         const update = () => {
           scopedNotificationPending = false;
@@ -381,11 +381,18 @@ export function setStationImageTitleSource(source) {
 function currentPlan() {
   let lists;
   try { lists = Array.from(titleSource() || []); } catch (_) { lists = []; }
-  if (plan && plan.index === index && plan.lists.length === lists.length
+  const { names } = favoriteNamesSnapshot();
+  if (plan && plan.index === index && plan.names === names && plan.lists.length === lists.length
       && plan.lists.every((list, at) => list === lists[at])) return plan;
   const titles = [];
-  for (const list of lists) for (const item of Array.isArray(list) ? list : []) titles.push(item?.title);
-  plan = { index, lists, ...assignPictures(titles) };
+  for (const list of lists) {
+    for (const item of Array.isArray(list) ? list : []) {
+      titles.push(item?.title);
+      const renamed = item?.id && names?.get?.(item.id);
+      if (renamed && renamed !== item.title) titles.push(renamed);
+    }
+  }
+  plan = { index, names, lists, ...assignPictures(titles) };
   otherTitles.clear();
   return plan;
 }
@@ -603,6 +610,8 @@ function abortError(reason) {
   return error;
 }
 
+const STATION_IMAGE_RETRY_DELAYS_MS = [150, 300, 600, 1000];
+
 async function fetchStationImage(source, { fetchImpl = globalThis.fetch, sleep, signal } = {}) {
   const id = SOURCE_PATTERN.exec(source)[1];
   const wait = sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -612,15 +621,25 @@ async function fetchStationImage(source, { fetchImpl = globalThis.fetch, sleep, 
     check();
     const session = await getControlSession({ fetchImpl });
     check();
-    const response = await fetchImpl(`${STATION_IMAGES_ROUTE}/${id}`, {
-      method: 'GET',
-      headers: { 'X-WorldMedia-Token': session.token },
-      credentials: 'same-origin',
-      // Always ask again: a replaced file keeps its address, and the ETag
-      // makes an unchanged one cheap.
-      cache: 'no-cache',
-      ...(signal ? { signal } : {}),
-    });
+    let response;
+    try {
+      response = await fetchImpl(`${STATION_IMAGES_ROUTE}/${id}`, {
+        method: 'GET',
+        headers: { 'X-WorldMedia-Token': session.token },
+        // Token-authenticated GET: omit credentials so station pictures never
+        // queue behind the browser's six same-origin catalogue connections.
+        credentials: 'omit',
+        // Always ask again: a replaced file keeps its address, and the ETag
+        // makes an unchanged one cheap.
+        cache: 'no-cache',
+        ...(signal ? { signal } : {}),
+      });
+    } catch (error) {
+      check();
+      if (error?.name === 'AbortError' || attempt >= 2) throw error;
+      await wait(STATION_IMAGE_RETRY_DELAYS_MS[attempt] || 600);
+      continue;
+    }
     check();
     if (response.ok) {
       const type = String(response.headers?.get?.('content-type') || '').split(';', 1)[0].trim().toLowerCase();
@@ -642,11 +661,12 @@ async function fetchStationImage(source, { fetchImpl = globalThis.fetch, sleep, 
       } catch (_) { /* A refusal without a token error leaves the session alone. */ }
     }
     try { await response.body?.cancel?.(); } catch (_) { /* nothing to read */ }
-    // A new session after a restart, or a briefly busy server, gets one more try.
+    // A new session after a restart, or a briefly busy server during startup,
+    // gets patient retries before falling back.
     const retry = (response.status === 403 && attempt === 0)
-      || ((response.status === 429 || response.status === 503) && attempt < 2);
+      || ((response.status === 429 || response.status === 503) && attempt < STATION_IMAGE_RETRY_DELAYS_MS.length);
     if (!retry) throw requestError('The station picture could not be loaded.', response.status);
-    await wait(150 * (attempt + 1));
+    await wait(STATION_IMAGE_RETRY_DELAYS_MS[attempt] || 1000);
   }
 }
 
@@ -728,6 +748,21 @@ export function initializeStationImages(options) {
   return loadStationImages(options);
 }
 
+async function warmScopedStationKeys(data, extraStations = null) {
+  if (!Array.isArray(data?.images) || !data.images.some((entry) => SCOPED_KEY.test(String(entry?.key || '')))) return;
+  const ids = new Set();
+  const collect = (list) => {
+    for (const item of Array.isArray(list) ? list : []) {
+      if (typeof item?.id === 'string' && item.id) ids.add(item.id);
+    }
+  };
+  collect(extraStations);
+  try { collect(getState().favorites); } catch (_) { /* ignore */ }
+  try { collect(getPlaylistItems()); } catch (_) { /* ignore */ }
+  if (ids.size === 0) return;
+  await Promise.all([...ids].map((id) => prepareStationPictureKey(id, { notify: false })));
+}
+
 /** Ask the backend for the list (it scans the folder) and take it in. */
 export function loadStationImages({ request = controlRequest, afterCurrent = false } = {}) {
   if (loading) {
@@ -739,8 +774,12 @@ export function loadStationImages({ request = controlRequest, afterCurrent = fal
   const legacyStations = favorites && !legacyOwners().raw
     ? loadPlaylists(request).then((lists) => [...favorites, ...lists.flatMap(({ items }) => items)]).catch(() => null)
     : null;
-  loading = Promise.all([Promise.resolve().then(() => request(STATION_IMAGES_ROUTE)), legacyStations])
-    .then(([data, stations]) => {
+  const listRequest = request === controlRequest
+    ? Promise.resolve().then(() => request(STATION_IMAGES_ROUTE, { ownConnection: true }))
+    : Promise.resolve().then(() => request(STATION_IMAGES_ROUTE));
+  loading = Promise.all([listRequest, legacyStations])
+    .then(async ([data, stations]) => {
+      await warmScopedStationKeys(data, stations || favorites);
       applyStationImageList(data, { retryFailed: true, legacyStations: data?.problem ? null : stations });
       if (legacyOwners().raw) startupFavorites = null;
       return data;

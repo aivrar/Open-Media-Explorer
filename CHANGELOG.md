@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.1.21 - 2026-11-29
+
+Finer picture controls, live TV captions and start reliability, Wikipedia
+summaries and larger square artwork in Now Playing, extra-large Library cards,
+and **Check for updates** in Settings.
+
+### Video and Live TV
+
+- **Subtitles** menu and **C** toggle now work on live TV channels, and streams carrying two caption sources (such as WebVTT and CEA-608) no longer display each caption twice.
+- **Picture** panel gains **Full range** (with snap-to-default) and **Fine tune** (±5% brightness/contrast/saturation, ±18° hue, 0.5 step, no snap) sharing the same value, plus double-click to reset a single slider.
+- Live TV starts more reliably: short live playlists start cleanly, master playlists fall back across variants, transient `502`/`503`/`504`/`429` errors retry once, probes use `credentials: 'omit'`, and relay slots wait briefly under burst load.
+- Fixed `iptv-org` channel logos showing affiliate feed logos or SVG files.
+
+### Tuner
+
+- Added **Shuffle** and **Play next** controls to the Tuner bar, narrowed the **Source** selector, and removed the duplicate playback line above the dial.
+- Added **Show: Albums / All songs** and **Next: All in source / This album** selectors on the Music band, with automatic stop progression when a local Music or Video stop ends.
+
+### Now Playing
+
+- Redesigned the **Surprise me** bar: removed the separate Surprise Me button so the on/off switch starts and stops discovery directly, made **Radio / TV / Video / Audio** multi-select toggle chips, added **★ My favorites** as a source, and added a **Play for** timer (`Manual`, `30 sec`–`30 min`) with live countdown and a compact **Next** button.
+- Translucent, scrollable plain-text Wikipedia summary panel for the playing artist, film, show or channel, clear of docked video.
+- Square 90° corners matching Library cards and larger artwork with tighter margins.
+
+### Library and Favorites
+
+- **Extra large** card size option in **Settings > Appearance > Library card size**.
+- **Hide favorite move buttons** toggle in **Settings > Appearance** for cleaner cards with more room for titles and stream details.
+- Custom station images use 90° corners with no inner padding and load reliably on the first launch after copying a `WorldMediaWindows-data` folder.
+- Category chips hide 0-count categories for the selected media type and display type-specific counts.
+
+### Computer
+
+- Added a live **Shuffle: Off / On** toggle to the Computer toolbar (reorders active queues in place and applies to subsequent plays), added **Shuffle** beside **Play folder**, and queued full folder / Library Favorites lists instead of single-song queues.
+- A single root music folder unwraps directly to its subfolder tiles with artwork in **Music > Folders**, with albums and songs in the right panel.
+- Empty root folders no longer appear as "0 songs" tiles in **Music > Folders**.
+- **Play all** and **Shuffle** are hidden when **Computer > Favorites** is empty.
+- Docked video leaves scroll clearance inside Computer tab viewports so files are no longer cut off at the top of the video frame.
+
+### Settings
+
+- **Check for updates** button in **Settings > About** checks the latest GitHub release.
+
+Reports and requests are in [issue #6](https://github.com/aivrar/Open-Media-Explorer/issues/6)
+and [discussion #8](https://github.com/aivrar/Open-Media-Explorer/discussions/8).
+
+[Release notes](docs/RELEASE_NOTES_0.1.21.md) · [Verification](docs/RELEASE_RECORD_0.1.21.md).
+
 ## 0.1.20 - 2026-11-28
 
 The Tuner follows what's playing and tunes your own music, videos and

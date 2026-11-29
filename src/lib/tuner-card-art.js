@@ -30,6 +30,7 @@ import { stationImageSourceFor } from './station-images.js';
 import { artworkInitials, initialsHue } from './initials.js';
 
 export const TUNER_ART_SETTLE_MS = 350;
+export const LOCAL_TUNER_ART_SETTLE_MS = 50;
 export const TUNER_ART_KEEP = 120;
 export const TUNER_ART_PRIORITY = 15;
 
@@ -118,7 +119,10 @@ export function createTunerCardArt({
   /** (Re)start the wait before pictures load: on every rebuild and scroll. */
   function poke() {
     cancelTimer();
-    timer = setTimer(() => { timer = null; settle(); }, settleMs);
+    const wait = settleMs === TUNER_ART_SETTLE_MS && shown.length > 0 && shown.every((entry) => entry.item?.source === 'computer')
+      ? LOCAL_TUNER_ART_SETTLE_MS
+      : settleMs;
+    timer = setTimer(() => { timer = null; settle(); }, wait);
   }
 
   /** The list window now holds the boxes asked for since the last commit. */

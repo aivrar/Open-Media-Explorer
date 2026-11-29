@@ -1034,6 +1034,7 @@ function showBrokenState(msg, { showNext = true, retry = false } = {}) {
     try { active.pause(); } catch (_) {}
   }
   syncPlaybackUi('error');
+  emit('playback-failed', { item: currentItem, message: msg });
 }
 
 function hideBrokenState() {
@@ -1316,7 +1317,8 @@ async function attemptMediaPlay(el) {
     try {
       await el.play();
     } catch (error) {
-      if (error?.name !== 'NotAllowedError' || computerPlayback?.kind !== 'video' || computerPlayback.started
+      const videoStart = el === elements.video && (!computerPlayback || !computerPlayback.started);
+      if (error?.name !== 'NotAllowedError' || !videoStart
           || playSession.videoAutoplayRetried || playSession.userPaused || attempt !== playAttemptToken
           || !playback.owns(el, generation)) throw error;
       playSession.videoAutoplayRetried = true;
@@ -1516,6 +1518,7 @@ function finishComputerTrack(el, prepared) {
   } else {
     loudnessRequests.retain();
     if (pendingComputerStart) showPendingComputerHint(pendingComputerStart);
+    if (canAdvanceAfterTrack()) emit('computer-queue-ended', { queue, item: currentItem });
   }
 }
 
@@ -1530,6 +1533,8 @@ function finishPart(el) {
   }
   if (next && canAdvanceAfterTrack()) {
     playItem(currentItem, { parts: part.parts, index, epoch: part.epoch }).catch(() => {});
+  } else if (!next && canAdvanceAfterTrack()) {
+    emit('media-ended', { item: currentItem });
   }
 }
 
@@ -1893,6 +1898,8 @@ function bindMediaEvents(el, generation) {
     const progressive = kind === 'audio' || kind === 'video';
     if (progressive && playSession.unbounded && shouldReconnect()) {
       failPlayback('Playback error');
+    } else if (!playSession.unbounded && canAdvanceAfterTrack()) {
+      emit('media-ended', { item: currentItem });
     }
   });
   const onError = owned(() => {
@@ -2967,8 +2974,19 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
             if (!playback.owns(target, generation)) return;
             refreshLevels();
             instance.startLoad(-1);
+            computerTracks?.syncStream();
           });
           instance.on(HlsLib.Events.LEVELS_UPDATED, refreshLevels);
+          if (HlsLib.Events.SUBTITLE_TRACKS_UPDATED) {
+            instance.on(HlsLib.Events.SUBTITLE_TRACKS_UPDATED, () => {
+              if (playback.owns(target, generation)) computerTracks?.syncStream();
+            });
+          }
+          if (HlsLib.Events.SUBTITLE_TRACK_SWITCH) {
+            instance.on(HlsLib.Events.SUBTITLE_TRACK_SWITCH, () => {
+              if (playback.owns(target, generation)) computerTracks?.syncStream();
+            });
+          }
           instance.loadSource(item.stream_url);
           instance.attachMedia(elements.video);
           instance.on(HlsLib.Events.ERROR, (_evt, data) => {
@@ -3035,6 +3053,7 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
     elements.audio.hidden = true;
     if (stale() || !playback.owns(target, generation)) return;
     if (computerPlayback?.kind === 'video') computerTracks?.attach();
+    else computerTracks?.attachStream({ hls: hlsInstance, dash: dashSession });
     if (kind === 'hls' && !computerPlayback?.hls) {
       await waitForHlsStartupBuffer(target, {
         owns: () => !stale() && playback.owns(target, generation),
@@ -3977,6 +3996,11 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   });
   subscribe('eq-change', () => applyCurrentEq());
   subscribe('eq-scope-change', () => applyCurrentEq());
+  subscribe('computer-queue-change', () => {
+    discardComputerStandby();
+    if (computerPlayback) computerPlayback.standbyAttempted = false;
+    syncPartControls();
+  });
   subscribe('eq-user-gesture', () => {
     const el = getActiveEl();
     if (el && audioEngine.isAttached(el) && (el.paused || el.ended)) return;

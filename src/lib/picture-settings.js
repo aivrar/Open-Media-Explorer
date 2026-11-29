@@ -3,10 +3,10 @@ import { isEqStation } from './eq-store.js';
 import { checkProfileStorageBudget, PICTURE_STORAGE_KEY } from './profile-storage.js';
 
 export const PICTURE_SLIDERS = Object.freeze({
-  brightness: { min: 0, max: 200, neutral: 100 },
-  contrast: { min: 0, max: 200, neutral: 100 },
-  saturation: { min: 0, max: 200, neutral: 100 },
-  hue: { min: -180, max: 180, neutral: 0 },
+  brightness: { min: 0, max: 200, neutral: 100, fineHalf: 5, fineStep: 0.5, snap: 4, unit: '%' },
+  contrast: { min: 0, max: 200, neutral: 100, fineHalf: 5, fineStep: 0.5, snap: 4, unit: '%' },
+  saturation: { min: 0, max: 200, neutral: 100, fineHalf: 5, fineStep: 0.5, snap: 4, unit: '%' },
+  hue: { min: -180, max: 180, neutral: 0, fineHalf: 18, fineStep: 0.5, snap: 7, unit: '\u00b0' },
 });
 
 const FIT_CLASSES = {
@@ -16,16 +16,55 @@ const FIT_CLASSES = {
   'zoom-133': 'video-fit-zoom-133',
 };
 
+function cleanSliderValue(value) {
+  const rounded = Math.round(value * 10) / 10;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
 export function normalizePicture(value, defaultQuality = 'auto') {
   const picture = {};
   for (const [name, { min, max, neutral }] of Object.entries(PICTURE_SLIDERS)) {
     const setting = value?.[name];
-    picture[name] = Number.isFinite(setting) ? Math.round(Math.min(max, Math.max(min, setting))) : neutral;
+    picture[name] = Number.isFinite(setting) ? cleanSliderValue(Math.min(max, Math.max(min, setting))) : neutral;
   }
   const fit = value?.fit;
   picture.fit = typeof fit === 'string' && Object.hasOwn(FIT_CLASSES, fit) ? fit : 'whole';
   picture.quality = value?.quality == null ? defaultQuality : normalizeVideoQuality(value.quality);
   return picture;
+}
+
+export function snapPictureSlider(name, rawValue, fine = false) {
+  const spec = PICTURE_SLIDERS[name];
+  if (!spec) return 0;
+  if (!Number.isFinite(rawValue)) return spec.neutral;
+  const clamped = Math.min(spec.max, Math.max(spec.min, rawValue));
+  if (fine) {
+    return cleanSliderValue(Math.round(clamped / spec.fineStep) * spec.fineStep);
+  }
+  if (Math.abs(clamped - spec.neutral) <= spec.snap) return spec.neutral;
+  return cleanSliderValue(Math.round(clamped));
+}
+
+export function pictureSliderBounds(name, currentValue, fine = false) {
+  const spec = PICTURE_SLIDERS[name];
+  if (!spec) return { min: 0, max: 100, step: 1 };
+  if (!fine) return { min: spec.min, max: spec.max, step: 1 };
+  const value = Number.isFinite(currentValue) ? Math.min(spec.max, Math.max(spec.min, currentValue)) : spec.neutral;
+  if (value >= spec.neutral - spec.fineHalf && value <= spec.neutral + spec.fineHalf) {
+    return { min: spec.neutral - spec.fineHalf, max: spec.neutral + spec.fineHalf, step: spec.fineStep };
+  }
+  const span = spec.fineHalf * 2;
+  const min = cleanSliderValue(Math.max(spec.min, Math.min(spec.max - span, value - spec.fineHalf)));
+  return { min, max: cleanSliderValue(min + span), step: spec.fineStep };
+}
+
+export function formatPictureSliderValue(name, value) {
+  const spec = PICTURE_SLIDERS[name];
+  if (!spec) return '';
+  const num = Number.isFinite(value) ? cleanSliderValue(value) : spec.neutral;
+  const text = Number.isInteger(num) ? String(num) : num.toFixed(1);
+  if (name === 'hue') return `${num > 0 ? '+' : ''}${text}${spec.unit}`;
+  return `${text}${spec.unit}`;
 }
 
 export function pictureFilter(value) {

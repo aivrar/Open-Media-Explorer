@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.1.20. Learn to install the app, browse ten public
+It covers version 0.1.21. Learn to install the app, browse ten public
 sources, play your own files, use the equalizer and Visualizer, download
 or record media, and keep your data when you update.
 
@@ -15,6 +15,30 @@ channels, episodes and archive records can change between visits.
 ![Ten-band equalizer with presets](<../../screenshots/v0.1.20/equalizer.png>)
 
 ![Visualizer - Black Hole with Lasers and Tron Hex Grid](<../../screenshots/v0.1.20/visualizer-black-hole.jpg>)
+
+## New in 0.1.21
+
+- **Video and live TV:** **Subtitles** and **C** work on live TV and remove
+  duplicate captions when a stream carries two caption sources. **Picture**
+  gains **Full range** (with snap-to-default) and **Fine tune** (±5% / ±18°
+  hue) sliders. Live TV starts more reliably and `iptv-org` channel logos stay
+  accurate.
+- **Tuner and Now Playing:** **Shuffle**, **Play next**, **Albums / All songs**
+  view and **All in source / This album** scope on the Tuner (with automatic
+  progression across local stops and no duplicate top playback line); cleaner
+  switch-driven **Surprise me** discovery with multi-select types and a
+  **Play for** timer, translucent scrollable Wikipedia summaries, and larger
+  square artwork in Now Playing.
+- **Library and Favorites:** **Extra large** card size, a setting to hide card
+  move buttons, square custom station images that load reliably on first start,
+  and category chips filtered by active media type.
+- **Computer and Settings:** live **Shuffle: Off / On** toolbar toggle and
+  folder **Shuffle**, single root music folders opening straight to subfolder
+  tiles, empty root tiles and empty-Favorites buttons hidden, docked video
+  scroll clearance, and **Check for updates** in **Settings > About**.
+
+[Release notes](../RELEASE_NOTES_0.1.21.md) ·
+[Using the application](02-using-the-application.md)
 
 ## New in 0.1.20
 

@@ -297,17 +297,34 @@ test('a chip filters the view and combines with the type buttons, the search box
     assert.doesNotMatch(chipFor('Talk').className, /\bis-active\b/);
     assert.deepEqual(shownIds(), ['a', 'c']);
     const chooseType = (type) => click(ui.personalType.children.find((node) => node.getAttribute('data-type') === type));
+    // Switching to TV while a radio-only category (Rock) is selected hides TV-empty
+    // categories and falls back to All categories so TV favorites appear.
     chooseType('tv');
+    assert.equal(pressedChip(), '');
+    assert.deepEqual(chipText(), ['All categories', 'Talk 1']);
+    assert.deepEqual(shownIds(), ['b']);
     chooseType('video');
+    assert.deepEqual(chipText(), ['All categories', 'Talk 1']);
+    assert.deepEqual(shownIds(), ['b']);
+    chooseType('tv');
+    // Video only: no video favorites, so only All categories shows.
+    assert.deepEqual(chipText(), ['All categories']);
     assert.deepEqual(shownIds(), []);
-    assert.match(ui.resultsHost.children[0].getAttribute('data-message'), /No TV or video favorites in this category match/);
-    assert.deepEqual(chipText(), ['All categories', 'Rock 2', 'Talk 1', 'Uncategorized 1']);
     chooseType('video');
+    // Back to All types: every category returns with full counts.
+    assert.deepEqual(chipText(), ['All categories', 'Rock 2', 'Talk 1', 'Uncategorized 1']);
     chooseType('radio');
+    // Radio only: TV-only Talk is hidden; Rock and Uncategorized remain with radio counts.
+    assert.deepEqual(chipText(), ['All categories', 'Rock 2', 'Uncategorized 1']);
+    click(chipFor('Rock'));
     assert.deepEqual(shownIds(), ['a', 'c']);
     view.personalFilters.favorites.query = 'char';
     renderResults();
     assert.deepEqual(shownIds(), ['c']);
+    view.personalFilters.favorites.query = 'nope';
+    renderResults();
+    assert.deepEqual(shownIds(), []);
+    assert.match(ui.resultsHost.children[0].getAttribute('data-message'), /No radio favorites in this category match/);
     view.personalFilters.favorites.query = '';
     // A-Z keeps the category.
     state.favorites = [state.favorites[2], state.favorites[3], state.favorites[0], state.favorites[1]];
@@ -322,6 +339,26 @@ test('a chip filters the view and combines with the type buttons, the search box
     assert.deepEqual(shownIds(), ['d']);
     click(chipFor('All categories'));
     assert.deepEqual(shownIds(), ['a', 'b', 'c', 'd']);
+  });
+});
+
+test('category chips show only categories matching the active media type with type-specific counts', () => {
+  withLibrary(four(), () => {
+    const { rock } = rockAndTalk();
+    // Put TV favorite 'b' into Rock too so Rock holds both radio and TV items.
+    assignFavoriteToGroup('b', rock.id);
+    const chooseType = (type) => click(ui.personalType.children.find((node) => node.getAttribute('data-type') === type));
+    assert.deepEqual(chipText(), ['All categories', 'Rock 3', 'Talk 0', 'Uncategorized 1']);
+    chooseType('radio');
+    assert.deepEqual(chipText(), ['All categories', 'Rock 2', 'Uncategorized 1']);
+    chooseType('');
+    chooseType('tv');
+    assert.deepEqual(chipText(), ['All categories', 'Rock 1']);
+    click(chipFor('Rock'));
+    assert.deepEqual(shownIds(), ['b']);
+    chooseType('');
+    assert.deepEqual(chipText(), ['All categories', 'Rock 3', 'Talk 0', 'Uncategorized 1']);
+    assert.equal(pressedChip(), rock.id);
   });
 });
 

@@ -195,7 +195,10 @@ async function fetchProbe(url, range, { fetchImpl, signal }) {
   const response = await fetchImpl(url, {
     method: 'GET',
     headers: { Range: range },
-    credentials: 'same-origin',
+    // Same-origin relay routes use opaque URL tokens (never cookies); omitting
+    // credentials keeps live TV startup probes out of the browser's six-slot
+    // catalogue/artwork connection pool.
+    credentials: 'omit',
     cache: 'no-store',
     signal,
   });
@@ -246,10 +249,10 @@ function isKnownEmptyHls(header, tags, response, contentType) {
   return tags.some((tag) => /^#EXT-X-(?:KEY|MAP|MEDIA-SEQUENCE|PART|PART-INF|PLAYLIST-TYPE|PRELOAD-HINT|SERVER-CONTROL|VERSION):/i.test(tag));
 }
 
-async function probeHls(relayUrl, options) {
+async function probeHls(relayUrl, options, depth = 0) {
   let current = relayUrl;
   let emptySince = null;
-  for (let depth = 0; depth < 4;) {
+  for (; depth < 4;) {
     const response = await fetchProbe(current, 'bytes=0-', options);
     const contentType = response.headers?.get?.('content-type')?.toLowerCase() || '';
     if (depth > 0 && !contentType.includes('mpegurl')) {
@@ -307,6 +310,20 @@ async function probeHls(relayUrl, options) {
         }
       }
       throw lastError || new Error('No HLS media segment was reachable.');
+    }
+    if (isMaster && resources.length > 1) {
+      // A master playlist may list a broken or overloaded variant first; try
+      // up to three distinct variants before giving up on the channel.
+      let lastError = null;
+      for (const variantUrl of resources.slice(0, 3)) {
+        try {
+          return await probeHls(variantUrl, options, depth + 1);
+        } catch (error) {
+          if (error?.name === 'AbortError') throw error;
+          lastError = error;
+        }
+      }
+      throw lastError || new Error('No HLS variant was reachable.');
     }
     const variant = variantTags.map((tag) => localRelayResource(firstHlsAttributeResource(tag))).find(Boolean);
     const next = resources[0] || variant || localRelayResource(firstHlsAttributeResource(text));
@@ -438,6 +455,14 @@ function firstSuccessful(entries) {
   });
 }
 
+function isTransientSingleRetry(error) {
+  if (!error || error.name === 'AbortError') return false;
+  const code = typeof error.code === 'string' ? error.code : '';
+  if (code === MEDIA_REGISTRY_FULL || code === HOST_NOT_FOUND || code === 'INVALID_HLS_MANIFEST'
+      || code === 'EMPTY_HLS_MANIFEST') return false;
+  return error.retryable === true;
+}
+
 /** Register and verify the first reachable candidate. Explicit station addresses
  *  take turns. Directory candidates can race in pairs, with a head start for
  *  the better stream when `preferBest` is enabled. */
@@ -523,6 +548,26 @@ export async function connectMediaRelay(item, options = {}) {
         // A stream still waiting for its turn settles (as aborted) now.
         releaseLater();
       }
+    }
+  }
+  if (candidates.length === 1 && !settings.signal?.aborted
+      && (candidates[0].kind === 'hls' || candidates[0].kind === 'dash')
+      && isTransientSingleRetry(errors[0])) {
+    // A lone live TV stream often answers on the next try after a cold edge
+    // cache fill or brief 502/503/504 rollover; give it one automatic retry.
+    const retryDelay = Math.max(0, Number(options.retryDelayMs ?? 500));
+    if (retryDelay > 0) await waitForPlaylistPoll(retryDelay, settings.signal);
+    if (settings.signal?.aborted) throw abortError(settings.signal.reason);
+    const retryController = new AbortController();
+    try {
+      const winner = await connectCandidate(item, candidates[0], 0, {
+        ...settings, controller: retryController, tvBackup: false,
+      }, true);
+      applyStreamCandidate(item, winner.candidate, addresses);
+      return winner.relay;
+    } catch (retryError) {
+      if (retryError?.name === 'AbortError' && settings.signal?.aborted) throw retryError;
+      errors.push(retryError);
     }
   }
   if (underlyingErrorCodes(errors).includes(MEDIA_REGISTRY_FULL)) {

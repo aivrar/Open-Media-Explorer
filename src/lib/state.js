@@ -115,6 +115,17 @@ export function normalizeNowPlayingBackgroundBlur(value) {
     : DEFAULT_NOW_PLAYING_BACKGROUND_BLUR;
 }
 
+export const LIBRARY_CARD_SIZES = Object.freeze(['default', 'large', 'xlarge']);
+export const LIBRARY_CARD_SIZE_LABELS = Object.freeze({
+  default: 'Default', large: 'Large', xlarge: 'Extra large',
+});
+
+export function normalizeLibraryCardSize(value) {
+  return typeof value === 'string' && Object.hasOwn(LIBRARY_CARD_SIZE_LABELS, value)
+    ? value
+    : 'default';
+}
+
 export function loadVolume() {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.volume);
@@ -142,7 +153,12 @@ const DEFAULT_SETTINGS = {
   tunerFavoritesOnly: false,
   tunerToneKnobs: false,
   tunerStations: true,
-  nowPlayingSurprise: true,
+  tunerShuffle: false,
+  nowPlayingSurprise: false,
+  nowPlayingWikipedia: true,
+  libraryCardSize: 'default',
+  hideFavoriteMoveButtons: false,
+  pictureFineTune: false,
   showTechnicalDetails: false,
   videoSize: 'normal',
   favoritesSort: FAVORITES_SORT_MANUAL,
@@ -208,7 +224,12 @@ export function normalizeSettings(value) {
     tunerFavoritesOnly: source.tunerFavoritesOnly === true,
     tunerToneKnobs: source.tunerToneKnobs === true,
     tunerStations: source.tunerStations !== false,
-    nowPlayingSurprise: source.nowPlayingSurprise !== false,
+    tunerShuffle: source.tunerShuffle === true,
+    nowPlayingSurprise: source.nowPlayingSurprise === true,
+    nowPlayingWikipedia: source.nowPlayingWikipedia !== false,
+    libraryCardSize: normalizeLibraryCardSize(source.libraryCardSize),
+    hideFavoriteMoveButtons: source.hideFavoriteMoveButtons === true,
+    pictureFineTune: source.pictureFineTune === true,
     showTechnicalDetails: source.showTechnicalDetails === true,
     videoSize: source.videoSize === 'large' ? 'large' : 'normal',
     favoritesSort: normalizeFavoritesSort(source.favoritesSort),
@@ -1043,7 +1064,12 @@ function extraSettings(settings) {
   return {
     tunerToneKnobs: settings.tunerToneKnobs === true,
     tunerStations: settings.tunerStations !== false,
-    nowPlayingSurprise: settings.nowPlayingSurprise !== false,
+    tunerShuffle: settings.tunerShuffle === true,
+    nowPlayingSurprise: settings.nowPlayingSurprise === true,
+    nowPlayingWikipedia: settings.nowPlayingWikipedia !== false,
+    libraryCardSize: normalizeLibraryCardSize(settings.libraryCardSize),
+    hideFavoriteMoveButtons: settings.hideFavoriteMoveButtons === true,
+    pictureFineTune: settings.pictureFineTune === true,
     volumeLevelling: levellingMode(settings),
     levellingPreamp: levellingPreamp(settings),
   };
@@ -1075,13 +1101,20 @@ export function saveSettings(partial, authorization = null) {
   } catch (_) { /* Keep the settings in use when storage cannot be read. */ }
   state.settings = normalizeSettings({ ...currentSettings, ...requested });
   try {
-    const { tunerToneKnobs, tunerStations, nowPlayingSurprise, volumeLevelling, levellingPreamp, ...legacySettings } = state.settings;
+    const {
+      tunerToneKnobs, tunerStations, tunerShuffle, nowPlayingSurprise, nowPlayingWikipedia,
+      libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
+      volumeLevelling, levellingPreamp, ...legacySettings
+    } = state.settings;
     const raw = JSON.stringify(legacySettings);
     localStorage.setItem(STORAGE_KEYS.settings, raw);
     savedSettingsRaw = raw;
     const updates = Object.fromEntries(
-      Object.entries({ tunerToneKnobs, tunerStations, nowPlayingSurprise, volumeLevelling, levellingPreamp })
-        .filter(([key]) => Object.hasOwn(requested, key)),
+      Object.entries({
+        tunerToneKnobs, tunerStations, tunerShuffle, nowPlayingSurprise, nowPlayingWikipedia,
+        libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
+        volumeLevelling, levellingPreamp,
+      }).filter(([key]) => Object.hasOwn(requested, key)),
     );
     if (Object.keys(updates).length) {
       const extra = JSON.stringify({ ...readExtraSettings(savedExtraSettingsRaw), ...updates });

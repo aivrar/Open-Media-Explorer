@@ -101,6 +101,7 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
         table.update(visible, undefined, resetScroll ? 0 : saved?.top, saved?.key == null ? null : saved, [], true);
         if (lostLastRow) onEmptyFocus?.();
       }
+      actions.hidden = !visible.length;
       playAll.disabled = shuffle.disabled = !playable.length;
       table.viewport.hidden = !visible.length;
       this.empty = visible.length ? '' : empty('favorites');

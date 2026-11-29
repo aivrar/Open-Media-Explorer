@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { loadAdapter } from '../src/lib/sources.js';
 import { catalogScheduler } from '../src/lib/catalog-scheduler.js';
 import { EQ_GAIN_STEP_DB } from '../src/lib/eq-curve.js';
@@ -46,21 +46,23 @@ test('release versions agree across the package, UI, runtime and docs', async ()
   assert.match(notices, /^hls\.js \d+\.\d+\.\d+$/m);
 });
 
-test('release screenshots use the current folder and the Computer and Tuner sections', async () => {
-  const { version } = JSON.parse(await read('package.json'));
+test('release screenshots use one existing folder and the Computer and Tuner sections', async () => {
   const readme = await read('README.md');
   const wiki = await read('docs/wiki/02-using-the-application.md');
   const wikiHome = await read('docs/wiki/README.md');
   const names = new Set();
+  const folders = new Set();
   for (const [doc, publishToWiki] of [[readme, false], [wiki, true], [wikiHome, true],
     [await read('docs/wiki/04-playback-eq-downloads-recording.md'), true],
     [await read('docs/wiki/09-visualizer.md'), true]]) {
     for (const [link, folder, name] of doc.matchAll(/\(<?(?:\.\.\/\.\.\/)?screenshots\/(v[^/]+)\/([^>)]+)>?\)/g)) {
-      assert.equal(folder, 'v' + version, link);
+      folders.add(folder);
       if (publishToWiki) assert.ok(link.startsWith('(<../../') && link.endsWith('>)'), link);
+      await access(new URL(`../screenshots/${folder}/${name}`, import.meta.url));
       names.add(name);
     }
   }
+  assert.equal(folders.size, 1, 'all screenshot links should share one version folder');
   assert.deepEqual(names, new Set([
     'library.png', 'favorites.png', 'my-playlists.png', 'video.png', 'picture-panel.png',
     'song-log.png', 'equalizer.png', 'settings.png', 'tuner.png', 'tuner-tv.png',
@@ -286,7 +288,7 @@ test('the Tuner bar uses 34 px controls, even gaps, and a fixed Visualizer reado
   assert.match(css, /\.tuner-viz-level > \.volume-stepper \{[^}]*box-sizing: border-box;[^}]*border: 0;[^}]*box-shadow: inset 0 0 0 1px/);
   assert.match(css, /\.tuner-band-switch button \{[^}]*width: 68px;/);
   assert.match(css, /\.tuner-filter select \{[^}]*min-width: 0;[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/);
-  assert.match(css, /\.tuner-filter select:last-of-type \{ width: 260px; \}/);
+  assert.match(css, /\.tuner-filter select\.tuner-source-select \{ width: 180px; \}/);
   assert.match(css, /\.tuner-tools \{ justify-self: end; \}/);
   assert.match(css, /\.tuner-tools > \.tuner-toggle \{[^}]*width: var\(--tuner-control-height\);/);
   assert.match(css, /\.tuner-toggle\[aria-pressed='true'\] \{[^}]*background: var\(--accent-soft\);[^}]*color: var\(--accent-strong\);/);

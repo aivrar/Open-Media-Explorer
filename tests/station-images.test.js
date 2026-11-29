@@ -465,3 +465,50 @@ test('a refresh after a write waits for a fresh picture list if a scan is alread
   assert.equal(calls, 2);
   applyStationImageList(list());
 });
+
+test('loadStationImages pre-warms scoped station keys before notifying so all custom radio images resolve on first load', async (t) => {
+  const state = getState();
+  const previousFavorites = state.favorites;
+  const radioA = { id: 'radio:first-load-a', type: 'radio', title: 'Alpha Radio' };
+  const radioB = { id: 'radio:first-load-b', type: 'radio', title: 'Beta Radio' };
+  state.favorites = [radioA, radioB];
+  t.after(() => {
+    state.favorites = previousFavorites;
+    applyStationImageList(list());
+  });
+  const digestHex = async (text) => {
+    const bytes = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return 'wm-station-id-' + [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  };
+  const keyA = await digestHex(radioA.id);
+  const keyB = await digestHex(radioB.id);
+  const seenOnNotify = [];
+  const off = onStationImagesChange(() => {
+    seenOnNotify.push([stationImageSourceFor(radioA), stationImageSourceFor(radioB)]);
+  });
+  t.after(off);
+  await loadStationImages({
+    request: async () => list(entry(keyA, '1'), entry(keyB, '2')),
+  });
+  assert.deepEqual(seenOnNotify, [[source('1'), source('2')]]);
+});
+
+test('stationImageUrl retries transient 503 bursts and network hiccups instead of dropping custom pictures', async () => {
+  applyStationImageList(list(entry('burst station', '9')));
+  let imageCalls = 0;
+  const fetchImpl = async (url, options = {}) => {
+    if (url === '/api/v1/session') {
+      return Response.json({ ok: true, data: { token: 'T'.repeat(64) } });
+    }
+    assert.equal(options.credentials, 'omit');
+    imageCalls += 1;
+    if (imageCalls === 1) throw new TypeError('temporary socket reset');
+    if (imageCalls <= 3) return new Response('{}', { status: 503 });
+    return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'image/png' } });
+  };
+  const sleeps = [];
+  const url = await stationImageUrl(source('9'), { fetchImpl, sleep: async (ms) => { sleeps.push(ms); } });
+  assert.match(url, /^blob:/);
+  assert.equal(imageCalls, 4);
+  assert.equal(sleeps.length, 3);
+});

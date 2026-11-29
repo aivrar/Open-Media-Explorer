@@ -4,6 +4,7 @@ import { makeComputerItem, playComputerEntries, reportMissingComputerFile, repor
 import { isComputerItem } from '../../lib/item-model.js';
 import { playItem } from '../../lib/player.js';
 import { filterItems } from './filter.js';
+import { getState } from '../../lib/state.js';
 import { isPersonalSource } from './personal.js';
 import { view } from './state.js';
 
@@ -140,6 +141,14 @@ export async function playLibraryItem(item) {
       .map((hit) => computerFileState(hit).entry).filter(Boolean);
     const index = entries.indexOf(entry);
     if (index >= 0) return playComputerEntries(entries, index);
+  }
+  if (isPersonalSource() && entry) {
+    const favorites = filterItems(getState().favorites || [])
+      .filter((fav) => isComputerItem(fav))
+      .map((fav) => computerFileState(fav).entry)
+      .filter(Boolean);
+    const index = favorites.indexOf(entry);
+    if (favorites.length > 1 && index >= 0) return playComputerEntries(favorites, index);
   }
   if (entry) return playComputerEntries([entry], 0);
   return playItem(item);

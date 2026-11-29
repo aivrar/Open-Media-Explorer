@@ -4,6 +4,7 @@
 
 import {
   getState, saveSettings, setShowExplicitContent, setSourceEnabled, clearCache, subscribe,
+  LIBRARY_CARD_SIZES, LIBRARY_CARD_SIZE_LABELS, normalizeLibraryCardSize,
   NOW_PLAYING_BACKGROUND_BLUR_LABELS,
 } from './state.js';
 import { SOURCES } from './sources.js';
@@ -13,6 +14,7 @@ import { saveProfileHandoff, suspendProfileRetries } from './profile-transfer.js
 import { bindBackupControls } from './backup.js';
 import { STATION_IMAGES_HINT, bindStationImageControls } from './station-images.js';
 import { getPlaylistItems, playlistsLoaded } from './playlists.js';
+import { controlRequest } from './capture-client.js';
 import { TUNER_CARD_SIZES, TUNER_CARD_SIZE_LABELS, normalizeTunerCardSize } from './tuner-card-size.js';
 import { TOP_TABS, isTabShown } from './top-tabs.js';
 import { TUNER_BACKGROUND_RELEASED, TUNER_BACKGROUND_TEXT } from './tuner-background.js';
@@ -43,7 +45,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.1.20';
+const VERSION = '0.1.21';
 
 function buildModal() {
   const state = getState();
@@ -85,6 +87,22 @@ function buildModal() {
           </div>
           <div class="row">
             <div>
+              <label for="settings-library-card-size">Library card size</label>
+              <span class="description">Size of cards in the Library, Favorites and My Playlists. Updates immediately.</span>
+            </div>
+            <select id="settings-library-card-size" data-field="libraryCardSize">
+              ${LIBRARY_CARD_SIZES.map((id) => `<option value="${id}">${LIBRARY_CARD_SIZE_LABELS[id]}</option>`).join('')}
+            </select>
+          </div>
+          <div class="row">
+            <div>
+              <label for="settings-hide-move-buttons">Hide card move buttons</label>
+              <span class="description">Removes the move buttons from Favorites cards in My order for a cleaner look with more room for pictures and stream details. You can still drag cards to reorder them.</span>
+            </div>
+            <input id="settings-hide-move-buttons" type="checkbox" class="switch" data-field="hideFavoriteMoveButtons" />
+          </div>
+          <div class="row">
+            <div>
               <label for="settings-tuner-card-size">Tuner card size</label>
               <span class="description">The rows of the Tuner's station list. Medium and Large show bigger names and each station's picture. Updates immediately.</span>
             </div>
@@ -104,6 +122,13 @@ function buildModal() {
             <select id="settings-now-playing-background-blur" data-field="nowPlayingBackgroundBlur">
               ${Object.entries(NOW_PLAYING_BACKGROUND_BLUR_LABELS).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}
             </select>
+          </div>
+          <div class="row">
+            <div>
+              <label for="settings-now-playing-wikipedia">Wikipedia info on Now Playing</label>
+              <span class="description">Shows a subtle, scrollable Wikipedia summary for the artist, film or station on the Now Playing tab.</span>
+            </div>
+            <input id="settings-now-playing-wikipedia" type="checkbox" class="switch" data-field="nowPlayingWikipedia" />
           </div>
           <div class="row">
             <div>
@@ -330,6 +355,17 @@ function buildModal() {
         </section>
         <section>
           <h3>About</h3>
+          <div class="row backup-row">
+            <div>
+              <label>Updates</label>
+              <span class="description">Checks GitHub for a newer release of Open Media Explorer. Only runs when you press this button.</span>
+              <span class="description backup-status" data-update-status role="status" aria-live="polite"></span>
+            </div>
+            <div class="backup-actions">
+              <button class="btn" type="button" data-act="check-updates">Check for updates</button>
+              <a class="btn btn-primary" data-update-link href="https://github.com/aivrar/Open-Media-Explorer/releases/latest" target="_blank" rel="noreferrer" hidden>View release</a>
+            </div>
+          </div>
           <div style="font-size: 13px; color: var(--text-dim); line-height: 1.55;">
             <p style="margin: 0 0 8px;"><strong style="color: var(--text);">World Media</strong> v${VERSION} — A unified player for free, open media.</p>
             <p style="margin: 0 0 8px;">Built with sincere thanks to the open archives and directories whose data this app surfaces:</p>
@@ -351,6 +387,14 @@ function buildModal() {
   const modeSel = root.querySelector('select[data-field="defaultMode"]');
   modeSel.value = state.settings.defaultMode;
   modeSel.addEventListener('change', () => saveSettings({ defaultMode: modeSel.value }));
+
+  const libraryCardSizeSel = root.querySelector('select[data-field="libraryCardSize"]');
+  libraryCardSizeSel.value = normalizeLibraryCardSize(state.settings.libraryCardSize);
+  libraryCardSizeSel.addEventListener('change', () => saveSettings({ libraryCardSize: libraryCardSizeSel.value }));
+
+  const hideMoveToggle = root.querySelector('input[data-field="hideFavoriteMoveButtons"]');
+  hideMoveToggle.checked = state.settings.hideFavoriteMoveButtons === true;
+  hideMoveToggle.addEventListener('change', () => saveSettings({ hideFavoriteMoveButtons: hideMoveToggle.checked }));
 
   const cardSizeSel = root.querySelector('select[data-field="tunerCardSize"]');
   cardSizeSel.value = normalizeTunerCardSize(state.settings.tunerCardSize);
@@ -386,6 +430,10 @@ function buildModal() {
   const blurSel = root.querySelector('select[data-field="nowPlayingBackgroundBlur"]');
   blurSel.value = state.settings.nowPlayingBackgroundBlur;
   blurSel.addEventListener('change', () => saveSettings({ nowPlayingBackgroundBlur: blurSel.value }));
+
+  const wikiToggle = root.querySelector('input[data-field="nowPlayingWikipedia"]');
+  wikiToggle.checked = state.settings.nowPlayingWikipedia !== false;
+  wikiToggle.addEventListener('change', () => saveSettings({ nowPlayingWikipedia: wikiToggle.checked }));
 
   const meterToggle = root.querySelector('input[data-field="soundMeter"]');
   meterToggle.checked = state.settings.soundMeter !== false;
@@ -651,6 +699,14 @@ function buildModal() {
   });
   refreshToolStatus();
 
+  const updateCheck = bindUpdateCheck({
+    button: root.querySelector('[data-act="check-updates"]'),
+    status: root.querySelector('[data-update-status]'),
+    link: root.querySelector('[data-update-link]'),
+    check: ({ signal }) => controlRequest('/api/v1/updates/check', { method: 'GET', signal }),
+    isDisposed: () => disposed,
+  });
+
   bindClearCache({
     button: root.querySelector('[data-act="clear-cache"]'),
     status: root.querySelector('[data-clear-cache-status]'),
@@ -684,6 +740,7 @@ function buildModal() {
   function close() {
     if (disposed) return;
     disposed = true;
+    updateCheck.cancel();
     window.clearTimeout(ffmpegTimer);
     unsubscribeTunerVisualizer?.();
     unsubscribeTabControls();
@@ -708,6 +765,70 @@ function buildModal() {
 }
 
 export const CLEAR_CACHE_FAILED = 'Cleared in this window, but the saved copy in your data folder could not be cleared, so your favorites and settings could come back. Try Clear cache again before closing World Media.';
+
+export const UPDATE_CHECK_FAILED = 'Could not check for updates right now. Try again later.';
+
+/** Check GitHub for a newer release only when the user presses the button. */
+export function bindUpdateCheck({ button, status, link, check, isDisposed = () => false }) {
+  if (!button || !status) return { run: async () => {}, cancel: () => {} };
+  const label = button.textContent;
+  let running = false;
+  let controller = null;
+
+  function cancel() {
+    controller?.abort();
+    controller = null;
+  }
+
+  async function run() {
+    if (running) return;
+    running = true;
+    controller = new AbortController();
+    button.disabled = true;
+    button.textContent = 'Checking\u2026';
+    status.textContent = 'Checking GitHub for the latest release\u2026';
+    delete status.dataset.state;
+    if (link) link.hidden = true;
+    try {
+      const result = await check({ signal: controller.signal });
+      if (isDisposed() || controller?.signal.aborted) return;
+      const current = result?.current_version || VERSION;
+      const latest = result?.latest_version || '';
+      if (result?.update_available && latest) {
+        status.textContent = `Update available: v${latest} (you have v${current}).`;
+        status.dataset.state = 'ok';
+        if (link) {
+          const url = typeof result.release_url === 'string'
+            && result.release_url.startsWith('https://github.com/aivrar/Open-Media-Explorer/releases/')
+            ? result.release_url
+            : 'https://github.com/aivrar/Open-Media-Explorer/releases/latest';
+          link.href = url;
+          link.hidden = false;
+        }
+      } else if (latest) {
+        status.textContent = `You are up to date (v${current}).`;
+        status.dataset.state = 'ok';
+      } else {
+        status.textContent = UPDATE_CHECK_FAILED;
+        status.dataset.state = 'error';
+      }
+    } catch (_) {
+      if (isDisposed() || controller?.signal.aborted) return;
+      status.textContent = UPDATE_CHECK_FAILED;
+      status.dataset.state = 'error';
+    } finally {
+      running = false;
+      controller = null;
+      if (!isDisposed()) {
+        button.disabled = false;
+        button.textContent = label;
+      }
+    }
+  }
+
+  button.addEventListener('click', () => { void run(); });
+  return { run, cancel };
+}
 
 /**
  * Clear cache waits until the saved copy in the data folder is cleared too

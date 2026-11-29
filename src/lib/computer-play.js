@@ -7,6 +7,7 @@ import { loudnessFields } from './computer-levelling.js';
 import { makeItem } from './item-model.js';
 import { applyComputerMoves, partResumeGeneration, readPartResume, rememberPartResume } from './part-resume.js';
 import { playItem, showComputerSelectionMessage, stopComputerQueueAfterSkip } from './player.js';
+import { emit } from './state.js';
 
 export const COMPUTER_OFFLINE_TOOLTIP = 'The folder is not connected.';
 const OFFLINE_MESSAGE = 'That folder is not connected.';
@@ -27,6 +28,58 @@ const SKIP_DELAY_MS = 2_000;
 const FAILURE_LIMIT = 3;
 let queue = null;
 let skipTimer = null;
+let shuffleMode = false;
+const shuffleListeners = new Set();
+
+export function isComputerShuffle() {
+  return shuffleMode;
+}
+
+export function onComputerShuffleChange(fn) {
+  shuffleListeners.add(fn);
+  return () => shuffleListeners.delete(fn);
+}
+
+function shuffleOrder(entries, keepIndex, random = Math.random) {
+  const order = [...entries];
+  const [chosen] = order.splice(keepIndex, 1);
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  order.unshift(chosen);
+  return order;
+}
+
+export function setComputerShuffle(enabled, { random = Math.random } = {}) {
+  const next = Boolean(enabled);
+  const changed = shuffleMode !== next;
+  shuffleMode = next;
+  let queueUpdated = false;
+  if (queue && queue.entries.length > 1 && queue.bookKey == null) {
+    if (next && !queue.shuffled) {
+      queue.originalEntries ||= [...queue.entries];
+      queue.entries = shuffleOrder(queue.entries, queue.index, random);
+      queue.index = 0;
+      queue.shuffled = true;
+      queueUpdated = true;
+    } else if (!next && queue.shuffled && queue.originalEntries?.length) {
+      const current = queue.entries[queue.index];
+      queue.entries = [...queue.originalEntries];
+      const restored = queue.entries.indexOf(current);
+      queue.index = restored >= 0 ? restored : 0;
+      queue.shuffled = false;
+      queueUpdated = true;
+    }
+  }
+  if (changed) {
+    for (const fn of [...shuffleListeners]) {
+      try { fn(shuffleMode); } catch (_) {}
+    }
+  }
+  if (queueUpdated) emit('computer-queue-change', queue);
+  return shuffleMode;
+}
 
 function computerVideoFormat(entry) {
   const resolution = entry.height === 480 ? '480p' : movieResolution(entry);
@@ -182,9 +235,12 @@ export function computerQueueState() {
 export function moveComputerQueueEntries(moves, entriesById) {
   const destinations = applyComputerMoves(moves, entriesById);
   if (queue) {
-    for (const [index, entry] of queue.entries.entries()) {
-      const id = destinations.get(entry.id);
-      if (id && id !== entry.id) queue.entries[index] = entriesById.get(id) ?? { ...entry, id };
+    for (const list of [queue.entries, queue.originalEntries]) {
+      if (!list) continue;
+      for (const [index, entry] of list.entries()) {
+        const id = destinations.get(entry.id);
+        if (id && id !== entry.id) list[index] = entriesById.get(id) ?? { ...entry, id };
+      }
     }
     for (const [from, to] of destinations) {
       if (queue.bookKey === JSON.stringify([from])) {
@@ -204,7 +260,7 @@ function playQueuedEntry(selection, { startAt, prepared, automatic = false, navi
 }
 
 export async function playComputerEntries(entries, startIndex, {
-  shuffle = false, play = playItem, random = Math.random, startAt, bookKey,
+  shuffle, play = playItem, random = Math.random, startAt, bookKey, tunerOrigin,
 } = {}) {
   const chosen = entries[startIndex];
   if (!chosen) return;
@@ -214,18 +270,18 @@ export async function playComputerEntries(entries, startIndex, {
     }
     return;
   }
-  const order = [...entries];
+  const useShuffle = shuffle != null ? Boolean(shuffle) : (bookKey == null && shuffleMode);
+  const originalEntries = [...entries];
+  let order = [...entries];
   let index = startIndex;
-  if (shuffle) {
-    order.splice(startIndex, 1);
-    for (let i = order.length - 1; i > 0; i--) {
-      const j = Math.floor(random() * (i + 1));
-      [order[i], order[j]] = [order[j], order[i]];
-    }
-    order.unshift(chosen);
+  if (useShuffle) {
+    order = shuffleOrder(order, startIndex, random);
     index = 0;
   }
-  return playQueuedEntry({ entries: order, index, play, failures: 0, bookKey }, { startAt });
+  return playQueuedEntry({
+    entries: order, originalEntries, index, play, failures: 0, bookKey,
+    shuffled: useShuffle, ...(tunerOrigin ? { tunerOrigin } : {}),
+  }, { startAt });
 }
 
 export function moveComputerQueue(offset, { automatic = false, prepared } = {}) {

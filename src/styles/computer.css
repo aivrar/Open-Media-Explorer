@@ -5,7 +5,7 @@
   height: 100%;
   overflow: auto;
   --computer-clearance: max(var(--video-clearance), var(--computer-dock-clearance, 0px));
-  padding: 16px 20px calc(12px + var(--computer-clearance));
+  padding: 16px 20px 12px;
 }
 
 #app.has-video .computer-root {
@@ -38,6 +38,11 @@
 .computer-toolbar { flex-wrap: wrap; }
 .computer-toolbar .btn,
 .computer-toolbar :is(select, input) { min-height: 34px; }
+.computer-shuffle-toggle[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
 
 .computer-toolbar :is(select, input) {
   min-width: 0;
@@ -93,6 +98,15 @@
   overflow-anchor: none;
   scroll-behavior: auto;
   scrollbar-gutter: stable;
+}
+
+.computer-viewport:not(.computer-artist-albums) {
+  padding-bottom: var(--computer-clearance);
+  scroll-padding-bottom: var(--computer-clearance);
+}
+.computer-music-panel .computer-viewport {
+  padding-bottom: 0;
+  scroll-padding-bottom: 0;
 }
 
 /* Keep one card row in the grid. When space is tight, the root can scroll
@@ -475,7 +489,7 @@
 @media (height < 760px) {
   .computer-root:has(.computer-artist-page) {
     gap: 6px;
-    padding-block: 8px calc(8px + var(--computer-clearance));
+    padding-block: 8px;
   }
   .computer-artist-page { gap: 6px; }
   .computer-artist-page .computer-artist-albums {
@@ -544,6 +558,7 @@
   max-width: 100%;
   min-height: 0;
   padding: 10px;
+  margin-bottom: var(--computer-clearance);
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -611,6 +626,7 @@
   overflow: auto;
   scrollbar-gutter: stable;
   padding: 9px;
+  margin-bottom: var(--computer-clearance);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-elev-1);

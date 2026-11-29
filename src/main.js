@@ -1,5 +1,5 @@
 import {
-  initState, getState, isFavorite, setMode as setStateMode, subscribe,
+  initState, getState, isFavorite, normalizeLibraryCardSize, saveSettings, setMode as setStateMode, subscribe,
 } from './lib/state.js';
 import { catalogScheduler } from './lib/catalog-scheduler.js';
 import { computerLibrary } from './lib/computer-library.js';
@@ -57,6 +57,7 @@ function syncCatalogSourceSettings(settings) {
 /** Simple vs. technical presentation is pure CSS keyed off this attribute. */
 function syncTechnicalDetails(settings) {
   document.documentElement.dataset.techDetails = settings?.showTechnicalDetails === true ? 'on' : 'off';
+  document.documentElement.dataset.libraryCardSize = normalizeLibraryCardSize(settings?.libraryCardSize);
 }
 
 function syncMediaPriority(active) {
@@ -116,6 +117,8 @@ function bindTopBar() {
 async function boot() {
   initPersistenceNotice();
   await initState();
+  // Surprise me starts off on each launch so opening Now Playing never looks active before the user turns it on.
+  if (getState().settings.nowPlayingSurprise) saveSettings({ nowPlayingSurprise: false });
   initializeStationImages().catch(() => {});
   initPlayer();
   bindPlayerBarFit(document.getElementById('player-bar'));

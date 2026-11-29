@@ -2,6 +2,7 @@ import { loadComputerSubtitle } from './computer-client.js';
 import {
   loadComputerTrackPrefs, preferredComputerSubtitle, rememberComputerTracks, validSubtitleKey,
 } from './computer-track-prefs.js';
+import { createStreamCaptions } from './stream-captions.js';
 
 function bindTrackMenu(button, menu, choose, video) {
   if (!button || !menu) return { setRows() {}, select() {} };
@@ -127,7 +128,19 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
   const subtitleButton = getElement('player-subtitles');
   const subtitleTitle = subtitleButton?.title;
   const subtitleMenu = bindTrackMenu(subtitleButton, getElement('player-subtitles-menu'),
-    (value) => selectSubtitle(value, true), video);
+    (value) => (streamCaptions.isActive() ? streamCaptions.select(value) : selectSubtitle(value, true)), video);
+  const streamCaptions = createStreamCaptions(video, {
+    onChoices(choices) {
+      subtitleMenu.setRows(choices);
+      if (subtitleButton) {
+        subtitleButton.removeAttribute('aria-busy');
+        subtitleButton.title = subtitleTitle;
+      }
+    },
+    onSelect(value) {
+      subtitleMenu.select(value, false);
+    },
+  });
   const audioMenu = bindTrackMenu(getElement('player-audio'), getElement('player-audio-menu'), chooseAudio, video);
 
   function removeTrack() {
@@ -232,17 +245,22 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
   });
 
   (video.ownerDocument ?? document).addEventListener('keydown', (event) => {
-    if (!subtitles.length || event.defaultPrevented || event.repeat || event.isComposing
+    if ((!subtitles.length && !streamCaptions.hasTracks()) || event.defaultPrevented || event.repeat || event.isComposing
         || event.ctrlKey || event.altKey || event.metaKey || event.key?.toLowerCase() !== 'c') return;
     const target = event.target;
     if (target?.isContentEditable || target?.closest?.('textarea, select')) return;
     if (target?.tagName === 'INPUT'
         && ['text', 'search', 'url', 'email', 'password', 'number'].includes(target.type ?? 'text')) return;
     event.preventDefault();
+    if (streamCaptions.hasTracks()) {
+      streamCaptions.toggle();
+      return;
+    }
     selectSubtitle(key ? '' : lastKey || subtitles.find((item) => item.default)?.key || subtitles[0].key, true);
   });
 
   function reset() {
+    streamCaptions.reset();
     detach();
     clearSubtitle();
     id = file = undefined;
@@ -259,6 +277,13 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
       sourceAttached = true;
       attachTrack();
     },
+    attachStream(stream) {
+      reset();
+      streamCaptions.attach(stream);
+    },
+    syncStream() {
+      streamCaptions.sync();
+    },
     reset,
     rekey(entry, fingerprint) {
       if (id === undefined) return;
@@ -266,6 +291,7 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
       file = fingerprint;
     },
     update(entry, fingerprint, media) {
+      streamCaptions.reset();
       const sameFile = id === entry && file === fingerprint;
       if (!sameFile) reset();
       id = entry;

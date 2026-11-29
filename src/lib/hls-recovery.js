@@ -117,9 +117,10 @@ export function hlsPlaybackConfig() {
     // one-segment startup window, which makes irregular public channels much
     // more sensitive to relay/TLS jitter.
     lowLatencyMode: false,
-    // Three published fragments are enough for short-window public playlists;
-    // stability comes from the deeper live offset and larger buffer ceiling.
-    initialLiveManifestSize: 3,
+    // Accept short live playlists (some public channels publish only 1-2
+    // segments at a time); stability comes from the deeper live offset and
+    // the six-second startup buffer cushion.
+    initialLiveManifestSize: 1,
     // Starting at the oldest entry of a five-fragment public playlist makes
     // that entry likely to expire while it is still being fetched. Stay three
     // fragments behind live: enough cushion without chasing evicted media.

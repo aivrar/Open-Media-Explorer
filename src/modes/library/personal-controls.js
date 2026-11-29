@@ -329,6 +329,7 @@ export function buildPersonalControls() {
       on: { click: () => {
         const filters = personalFilters();
         filters.type = togglePersonalType(filters.type, value);
+        if (view.activeSource === 'favorites') syncFavoriteCategories();
         refresh();
       } },
     })));

@@ -186,6 +186,40 @@ test('iptv-org: the random pick draws from the whole filtered pool, not only its
   });
 });
 
+test('iptv-org: prefers channel-wide raster logo over earlier feed-specific or SVG logos', async () => {
+  await withFetch(async (input) => {
+    const url = String(input);
+    if (url.endsWith('/streams.json')) return json([
+      { ...stream('nhk.jp'), feed: 'HD' },
+      { ...stream('svg.uk'), feed: 'SD' },
+      { ...stream('feedonly.fr'), feed: 'National' },
+      { ...stream('wrongfeed.us'), feed: 'HD' },
+    ]);
+    if (url.endsWith('/channels.json')) return json([
+      channel('nhk.jp'), channel('svg.uk'), channel('feedonly.fr'), channel('wrongfeed.us'),
+    ]);
+    if (url.endsWith('/feeds.json')) return json([]);
+    return json([
+      { channel: 'nhk.jp', feed: 'KHET', in_use: true, tags: [], format: 'PNG', url: 'https://logo.example/pbs-kids.png' },
+      { channel: 'nhk.jp', feed: null, in_use: true, tags: ['horizontal'], format: 'PNG', url: 'https://logo.example/nhk-wide.png' },
+      { channel: 'nhk.jp', feed: null, in_use: true, tags: [], format: 'PNG', url: 'https://logo.example/nhk-main.png' },
+      { channel: 'svg.uk', feed: null, in_use: true, tags: [], format: 'SVG', url: 'https://logo.example/logo.svg' },
+      { channel: 'svg.uk', feed: null, in_use: true, tags: [], format: 'PNG', url: 'https://logo.example/logo.png' },
+      { channel: 'feedonly.fr', feed: 'National', in_use: true, tags: [], format: 'PNG', url: 'https://logo.example/fr-national.png' },
+      { channel: 'wrongfeed.us', feed: 'KTVX', in_use: true, tags: [], format: 'PNG', url: 'https://logo.example/ktvx.png' },
+    ]);
+  }, async () => {
+    const iptv = await loadIptv();
+    const items = await iptv.browse();
+    assert.deepEqual(Object.fromEntries(items.map(({ id, thumbnail }) => [id, thumbnail])), {
+      'iptv-org:nhk.jp': 'https://logo.example/nhk-main.png',
+      'iptv-org:svg.uk': 'https://logo.example/logo.png',
+      'iptv-org:feedonly.fr': 'https://logo.example/fr-national.png',
+      'iptv-org:wrongfeed.us': '',
+    });
+  });
+});
+
 /* ============ Radio Browser ============ */
 
 const STATION = { stationuuid: 'st-1', name: 'Fixture Radio', url_resolved: 'https://stream.example/one' };

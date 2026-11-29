@@ -185,11 +185,16 @@ export const folderPlaybackEntries = (folder) => folder.entries.slice(folder.sta
   .filter((entry) => !isAudioSnippet(entry));
 const folderCount = (folder) => folder.trackCount || folder.end - folder.start;
 
-function playFolderRow(play, entries, index) {
+function playFolderRow(play, entries, index, fallbackFolder = null) {
   const entry = entries[index];
   if (isAudioSnippet(entry)) return play([entry], 0);
-  const queue = entries.filter((file) => !isAudioSnippet(file));
-  return play(queue, queue.indexOf(entry));
+  const direct = entries.filter((file) => !isAudioSnippet(file));
+  if (direct.length <= 1 && fallbackFolder) {
+    const broader = folderPlaybackEntries(fallbackFolder);
+    const broaderIndex = broader.indexOf(entry);
+    if (broader.length > 1 && broaderIndex >= 0) return play(broader, broaderIndex);
+  }
+  return play(direct, direct.indexOf(entry));
 }
 
 function folderCoverSource(folder) {
@@ -205,7 +210,16 @@ export function mountFolderBrowser(host, tree, folder, {
   const isVideo = kind === 'videos';
   const noun = isVideo ? 'video' : 'song';
   let entries;
-  const directories = folder ? [...folder.children.values()] : tree.roots;
+  let directories;
+  if (folder) {
+    directories = [...folder.children.values()];
+  } else {
+    const nonEmptyRoots = tree.roots.filter((root) => root.end > root.start);
+    const onlyRoot = !isVideo && tileActions && nonEmptyRoots.length === 1 ? nonEmptyRoots[0] : null;
+    directories = onlyRoot && onlyRoot.children.size > 0
+      ? [...onlyRoot.children.values(), ...(onlyRoot.files.length ? [onlyRoot] : [])]
+      : nonEmptyRoots;
+  }
   let back;
   if (folder) {
     const header = element(doc, 'div', 'computer-detail-header');
@@ -227,8 +241,12 @@ export function mountFolderBrowser(host, tree, folder, {
       crumbs.append(crumb);
     }
     const playFolder = button(doc, 'Play folder', () => play(folderPlaybackEntries(folder), 0), true);
-    playFolder.disabled = !folder.trackCount;
-    header.append(back, crumbs, playFolder);
+    const shuffleFolder = button(doc, 'Shuffle', () => {
+      const list = folderPlaybackEntries(folder);
+      if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true });
+    });
+    playFolder.disabled = shuffleFolder.disabled = !folder.trackCount;
+    header.append(back, crumbs, playFolder, shuffleFolder);
     page.append(header);
   }
   host.append(page);
@@ -251,7 +269,7 @@ export function mountFolderBrowser(host, tree, folder, {
   const table = mountComputerTable(page, {
     columns: isVideo ? VIDEO_COLUMNS : SONG_COLUMNS, layout: isVideo ? 'videos' : 'songs',
     label: folder?.title || 'Folder files', currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
-    onPlay: (index) => playFolderRow(play, entries, index),
+    onPlay: (index) => playFolderRow(play, entries, index, folder),
   });
   const screen = {
     focus: () => back ? back.focus() : (grid.viewport.hidden ? table : grid).focus(0),
@@ -357,15 +375,19 @@ export function mountFolderSongs(host, folder, {
   loadImage, play, currentId, technical, windowOptions, offline, onOffline, saved, openFolder,
 }) {
   const playFolder = button(host.ownerDocument, 'Play folder', () => play(folderPlaybackEntries(folder), 0), true);
-  playFolder.disabled = !folder.trackCount;
+  const shuffleFolder = button(host.ownerDocument, 'Shuffle', () => {
+    const list = folderPlaybackEntries(folder);
+    if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true });
+  });
+  playFolder.disabled = shuffleFolder.disabled = !folder.trackCount;
   const { page, dispose } = musicSongsPage(host, folder, {
-    loadImage, coverSource: folderCoverSource, actions: [playFolder],
+    loadImage, coverSource: folderCoverSource, actions: [playFolder, shuffleFolder],
     count: folder.offline ? 'Not connected' : songs(folderCount(folder)),
   });
   const list = mountComputerTable(page, {
     columns: trackColumns({}), label: 'Folder songs', layout: 'panel-songs',
     currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
-    onPlay: (index) => playFolderRow(play, folder.files, index),
+    onPlay: (index) => playFolderRow(play, folder.files, index, folder),
   });
   const directories = Array.from(folder.children.values(), (child, index) => ({
     key: child.key, folder: child,

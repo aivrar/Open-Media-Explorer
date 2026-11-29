@@ -14,9 +14,11 @@ import {
   createFavoriteGroup, deleteFavoriteGroup, favoriteGroupCounts,
   favoriteGroupsSnapshot, MAX_FAVORITE_GROUPS, renameFavoriteGroup, UNCATEGORIZED,
 } from '../../lib/favorite-groups.js';
+import { getState } from '../../lib/state.js';
 import { el, setEmptyChip } from './utils.js';
 import { ui } from './shell-refs.js';
 import { view } from './state.js';
+import { normalizePersonalTypes, PERSONAL_TYPES } from './personal-types.js';
 import { renderResults, renderStatus, updateSentinelStatus } from './render.js';
 
 function refresh() { renderResults(); renderStatus(); updateSentinelStatus(); }
@@ -189,21 +191,34 @@ export function buildFavoriteCategories() {
 export function syncFavoriteCategories() {
   if (!ui.favoriteCategories || !ui.categoryChips) return;
   const groups = favoriteGroupsSnapshot();
+  const selectedTypes = normalizePersonalTypes(filters()?.type);
+  const typeFiltered = selectedTypes.length > 0 && selectedTypes.length < PERSONAL_TYPES.length;
+  const scopedFavorites = typeFiltered
+    ? getState().favorites.filter((item) => selectedTypes.includes(item?.type))
+    : getState().favorites;
+  const { counts, none } = favoriteGroupCounts(scopedFavorites);
+  const visibleGroups = typeFiltered
+    ? groups.groups.filter((group) => (counts.get(group.id) || 0) > 0)
+    : groups.groups;
+  const showUncategorized = groups.groups.length > 0 && (!typeFiltered || none > 0);
   const selected = selectedFavoriteCategory();
-  if (filters() && selected && (selected === UNCATEGORIZED ? groups.groups.length === 0 : !groups.has(selected))) {
+  if (filters() && selected && (selected === UNCATEGORIZED
+    ? !showUncategorized
+    : !visibleGroups.some((group) => group.id === selected))) {
     filters().category = '';
   }
   const current = selectedFavoriteCategory();
-  const { counts, none } = favoriteGroupCounts();
-  const signature = JSON.stringify([groups.groups, [...counts], none, current]);
+  const signature = JSON.stringify([
+    visibleGroups, [...counts], none, showUncategorized, current,
+  ]);
   if (ui.categoryChips.dataset.signature !== signature) {
     ui.categoryChips.dataset.signature = signature;
     const focused = activeElement();
     const focusedValue = focused && focused.parentNode === ui.categoryChips ? focused.getAttribute('data-category') : null;
     const total = [...counts.values()].reduce((sum, count) => sum + count, none);
     const chips = [chip('', 'All categories', total, current === '', false)];
-    for (const group of groups.groups) chips.push(chip(group.id, group.name, counts.get(group.id) || 0, current === group.id));
-    if (groups.groups.length > 0) chips.push(chip(UNCATEGORIZED, 'Uncategorized', none, current === UNCATEGORIZED));
+    for (const group of visibleGroups) chips.push(chip(group.id, group.name, counts.get(group.id) || 0, current === group.id));
+    if (showUncategorized) chips.push(chip(UNCATEGORIZED, 'Uncategorized', none, current === UNCATEGORIZED));
     ui.categoryChips.replaceChildren(...chips);
     if (focusedValue != null) {
       const again = chips.find((node) => node.getAttribute('data-category') === focusedValue) || chips[0];

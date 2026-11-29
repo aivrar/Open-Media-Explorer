@@ -112,13 +112,15 @@ from worldmedia_security import (
     validate_mutation,
     validate_token,
 )
+from worldmedia_updates import UpdateCheckError, check_latest_release
 
 
 APP_NAME = "World Media"
+APP_VERSION = "0.1.21"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.1.20 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.1.21 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -131,6 +133,7 @@ ALLOWED_HOSTS = frozenset(
         "images-assets.nasa.gov",
         "commons.wikimedia.org",
         "upload.wikimedia.org",
+        "en.wikipedia.org",
         "librivox.org",
         "www.librivox.org",
     }
@@ -749,6 +752,14 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                     return self._send_api_success(
                         runtime_status(RUNTIME_PATHS, active_port=self.server.server_port)
                     )
+                if path == "/api/v1/updates/check":
+                    try:
+                        result = check_latest_release(APP_VERSION, user_agent=USER_AGENT)
+                    except UpdateCheckError as error:
+                        raise ApiError(
+                            HTTPStatus.BAD_GATEWAY, error.code, str(error), retryable=True
+                        ) from error
+                    return self._send_api_success(result)
                 if path == "/api/v1/runtime/server-port":
                     raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
                 if path == "/api/v1/system/processor-use":
@@ -1483,7 +1494,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             validator = validators[0].strip() if validators else ""
             if validator and (len(validator) > 1024 or re.search(r"[\r\n\0]", validator)):
                 raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_VALIDATOR", "Picture cache validator is invalid.")
-            if not STATION_IMAGE_SLOTS.acquire(blocking=False):
+            if not STATION_IMAGE_SLOTS.acquire(timeout=1.5):
                 raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "STATION_IMAGES_BUSY",
                                "Station pictures are busy.", retryable=True)
             try:
@@ -1624,7 +1635,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                     code,
                     "Streaming manifests do not accept byte ranges.",
                 )
-            if not RELAY_SLOTS.acquire(blocking=False):
+            if not RELAY_SLOTS.acquire(timeout=1.5):
                 raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "RELAY_BUSY", "Media relay is busy.", retryable=True)
             playing_audio = (
                 method == "GET" and dash_query is None and registration.media_type == "audio"

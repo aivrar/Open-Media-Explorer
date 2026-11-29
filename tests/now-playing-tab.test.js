@@ -454,14 +454,22 @@ function harness({
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
+function surpriseControls(surpriseArea) {
+  const [typeGroup, filterGroup, timingGroup, status] = surpriseArea.children;
+  const [radio, tv, video, audio] = typeGroup.children;
+  const [country, tag, source] = filterGroup.children;
+  const [, timer, nextBtn, countdown] = timingGroup.children;
+  return { radio, tv, video, audio, country, tag, source, timer, nextBtn, countdown, status };
+}
+
 test('Surprise drops late picks after Next, another play, Pause, or Stop', async (t) => {
   const local = makeComputerItem({ id: 'current', kind: 'audio', title: 'Track' });
   const localNext = makeComputerItem({ id: 'next', kind: 'audio', title: 'Next track' });
   let pending;
   const random = t.mock.fn(() => pending.promise);
-  const h = harness({ item: local, playing: true, random });
+  const h = harness({ item: local, playing: true, settings: { nowPlayingSurprise: true }, random });
   t.after(() => h.view.destroy());
-  const [button, , , , , , , , source, status] = h.view.parts.surpriseArea.children;
+  const { source, nextBtn, status } = surpriseControls(h.view.parts.surpriseArea);
   source.value = 'radio-browser';
   source.dispatchEvent(new Event('change'));
   for (const [item, playing] of [[localNext, true], [RADIO, true], [local, false], [null, false], [local, true]]) {
@@ -469,7 +477,7 @@ test('Surprise drops late picks after Next, another play, Pause, or Stop', async
     h.state.playing = true;
     pending = Promise.withResolvers();
     const before = random.mock.callCount();
-    button.click();
+    nextBtn.click();
     await settle();
     assert.equal(random.mock.callCount(), before + 1);
     h.state.item = item;
@@ -478,21 +486,21 @@ test('Surprise drops late picks after Next, another play, Pause, or Stop', async
     pending.resolve([RADIO]);
     await settle();
     assert.equal(h.state.item, item);
-    assert.equal(button.disabled, false);
-    assert.equal(button.textContent, 'Surprise Me');
+    assert.equal(nextBtn.disabled, false);
     assert.equal(status.textContent, '');
   }
   source.value = 'all';
   source.dispatchEvent(new Event('change'));
 });
 
-test('Surprise me uses the filters, enabled sources and content rating, then shows the pick in Now Playing', async (t) => {
+test('Surprise me uses the filters, enabled sources and content rating, and starts from the on/off switch', async (t) => {
   const match = {
     id: 'radio:jazz', source: 'radio-browser', title: 'Jazz station', type: 'radio', country: 'US', tags: ['Smooth Jazz'],
   };
   const calls = [];
   let allowMatch = false;
   const h = harness({
+    settings: { nowPlayingSurprise: false },
     random: async (id, opts) => {
       calls.push({ id, ...opts });
       return [
@@ -506,39 +514,49 @@ test('Surprise me uses the filters, enabled sources and content rating, then sho
   });
   t.after(() => h.view.destroy());
   const { surpriseArea, surpriseToggle, title, empty } = h.view.parts;
-  const [button, anyType, radio, tv, video, audio, country, tag, source, status] = surpriseArea.children;
+  const { radio, tv, video, audio, country, tag, source, nextBtn, status } = surpriseControls(surpriseArea);
 
   assert.equal(empty.hidden, false);
   assert.equal(surpriseArea.hidden, false);
-  assert.equal(surpriseToggle.checked, true);
+  assert.equal(surpriseToggle.checked, false);
   assert.equal(surpriseToggle.getAttribute('type'), 'checkbox');
-  assert.equal(button.textContent, 'Surprise Me');
-  assert.deepEqual([anyType, radio, tv, video, audio].map((chip) => chip.textContent),
-    ['Any type', 'Radio only', 'TV only', 'Video only', 'Audio only']);
+  assert.equal(nextBtn.hidden, true);
+  assert.deepEqual([radio, tv, video, audio].map((chip) => chip.textContent),
+    ['Radio', 'TV', 'Video', 'Audio']);
   assert.equal(status.getAttribute('role'), 'status');
-  radio.click();
+  // All four type chips start selected by default; unselect tv, video and audio to filter to radio only.
+  assert.deepEqual([radio, tv, video, audio].map((chip) => chip.getAttribute('aria-pressed')),
+    ['true', 'true', 'true', 'true']);
+  tv.click();
+  video.click();
+  audio.click();
   assert.equal(radio.getAttribute('aria-pressed'), 'true');
-  assert.equal(anyType.getAttribute('aria-pressed'), 'false');
+  assert.equal(tv.getAttribute('aria-pressed'), 'false');
   country.value = 'us';
   country.dispatchEvent(new Event('input'));
   tag.value = 'Jazz';
   tag.dispatchEvent(new Event('input'));
   source.value = 'radio-browser';
   source.dispatchEvent(new Event('change'));
-  button.click();
-  assert.equal(button.textContent, 'Searching\u2026');
-  assert.equal(button.disabled, true);
+
+  const toggle = (on) => {
+    surpriseToggle.checked = on;
+    surpriseToggle.dispatchEvent(new Event('change'));
+  };
+  toggle(true);
+  assert.equal(h.state.settings.nowPlayingSurprise, true);
+  assert.equal(nextBtn.hidden, false);
+  assert.equal(nextBtn.disabled, true);
   await settle();
-  assert.equal(button.textContent, 'No results \u2014 try again');
+  assert.equal(status.textContent, 'No matching item was returned by the selected sources.');
   assert.equal(h.state.item, null);
 
   allowMatch = true;
-  button.click();
+  nextBtn.click();
   await settle();
   assert.deepEqual(calls.map(({ id, country, tag, limit }) => [id, country, tag, limit]),
     [['radio-browser', 'US', 'jazz', 20], ['radio-browser', 'US', 'jazz', 20]]);
-  assert.equal(button.textContent, 'Surprise Me Again');
-  assert.equal(button.disabled, false);
+  assert.equal(nextBtn.disabled, false);
   assert.match(status.textContent, /^Selected from /);
   assert.equal(empty.hidden, true);
   assert.equal(title.textContent, match.title);
@@ -548,7 +566,6 @@ test('Surprise me uses the filters, enabled sources and content rating, then sho
   h.bus.emit('settings-change', h.state.settings);
   assert.equal(source.value, 'all');
   assert.equal(source.children.some((option) => option.value === 'radio-browser'), false);
-  assert.equal(button.textContent, 'Surprise Me');
   assert.equal(status.textContent, '');
 
   h.state.settings.enabledSources = {};
@@ -558,33 +575,23 @@ test('Surprise me uses the filters, enabled sources and content rating, then sho
   h.bus.emit('player-broken-next');
   await settle();
   assert.equal(calls.length, 2, 'disallowing the pick clears its retry ID');
-  const toggle = (on) => {
-    surpriseToggle.checked = on;
-    surpriseToggle.dispatchEvent(new Event('change'));
-  };
   toggle(false);
   assert.equal(h.state.settings.nowPlayingSurprise, false);
-  assert.equal(surpriseArea.hidden, true);
-  assert.equal(surpriseArea.children.length, 0);
-  assert.equal(h.bus.events().includes('player-broken-next'), false);
+  assert.equal(nextBtn.hidden, true);
   h.bus.emit('player-broken-next');
   await settle();
   assert.equal(calls.length, 2);
 
-  toggle(true);
-  assert.equal(h.state.settings.nowPlayingSurprise, true);
-  assert.equal(surpriseArea.children[2].getAttribute('aria-pressed'), 'true');
-  assert.equal(surpriseArea.children[6].value, 'US');
-  assert.equal(surpriseArea.children[7].value, 'jazz');
-  assert.equal(surpriseArea.children[8].value, 'radio-browser');
-  // Reset session filters before the next test.
-  surpriseArea.children[1].click();
-  for (const field of surpriseArea.children.slice(6, 8)) {
-    field.value = '';
-    field.dispatchEvent(new Event('input'));
-  }
-  surpriseArea.children[8].value = 'all';
-  surpriseArea.children[8].dispatchEvent(new Event('change'));
+  // Reset session filters back to all types selected before the next test.
+  tv.click();
+  video.click();
+  audio.click();
+  country.value = '';
+  country.dispatchEvent(new Event('input'));
+  tag.value = '';
+  tag.dispatchEvent(new Event('input'));
+  source.value = 'all';
+  source.dispatchEvent(new Event('change'));
 });
 
 test('Surprise me can pick during Computer playback and hides when no catalog is enabled', async (t) => {
@@ -592,15 +599,16 @@ test('Surprise me can pick during Computer playback and hides when no catalog is
   const item = makeComputerItem({ id: 'file', kind: 'audio', title: 'Own track' });
   const picked = { source: 'radio-browser', id: 'picked', type: 'radio', title: 'Picked station' };
   const random = t.mock.fn(async () => [picked]);
-  const h = harness({ item, playing: true, settings: { enabledSources }, random });
+  const h = harness({ item, playing: true, settings: { enabledSources, nowPlayingSurprise: true }, random });
   t.after(() => h.view.destroy());
   const { surpriseArea } = h.view.parts;
   assert.equal(surpriseArea.hidden, true);
   assert.equal(surpriseArea.children.length, 0);
   h.deps.saveSettings({ enabledSources: { ...enabledSources, 'radio-browser': true } });
   assert.equal(surpriseArea.hidden, false);
-  assert.equal(surpriseArea.children[5].disabled, true);
-  surpriseArea.children[0].click();
+  const { audio, nextBtn } = surpriseControls(surpriseArea);
+  assert.equal(audio.disabled, true);
+  nextBtn.click();
   await settle();
   assert.equal(random.mock.calls[0].arguments[0], 'radio-browser');
   assert.equal(h.state.item.id, picked.id);
@@ -611,6 +619,7 @@ test('Surprise me retries the last pick by ID in Now Playing and cancels work wh
   let calls = 0;
   let waiting;
   const h = harness({
+    settings: { nowPlayingSurprise: true },
     random: async (_source, { signal }) => {
       calls += 1;
       if (calls === 1) return [entry];
@@ -619,15 +628,15 @@ test('Surprise me retries the last pick by ID in Now Playing and cancels work wh
     },
   });
   t.after(() => h.view.destroy());
-  const [firstButton, , , , , , , , source] = h.view.parts.surpriseArea.children;
-  source.value = 'radio-browser';
-  source.dispatchEvent(new Event('change'));
+  const first = surpriseControls(h.view.parts.surpriseArea);
+  first.source.value = 'radio-browser';
+  first.source.dispatchEvent(new Event('change'));
   t.after(() => {
-    source.value = 'all';
-    source.dispatchEvent(new Event('change'));
+    first.source.value = 'all';
+    first.source.dispatchEvent(new Event('change'));
   });
 
-  firstButton.click();
+  first.nextBtn.click();
   await settle();
   assert.equal(calls, 1);
   assert.notEqual(h.state.item, entry);
@@ -645,29 +654,23 @@ test('Surprise me retries the last pick by ID in Now Playing and cancels work wh
   const reopened = mountNowPlaying(h.host, h.deps);
   t.after(() => reopened.destroy());
   const { surpriseArea, surpriseToggle } = reopened.parts;
-  const [button, , , , , , , , , status] = surpriseArea.children;
-  assert.equal(button.textContent, 'Surprise Me Again');
+  const { nextBtn, status } = surpriseControls(surpriseArea);
   assert.equal(status.textContent, 'Selected from Radio Browser.');
   h.bus.emit('player-broken-next');
   await settle();
   assert.equal(calls, 2);
-  assert.equal(button.textContent, 'No results \u2014 try again');
+  assert.equal(status.textContent, 'No matching item was returned by the selected sources.');
 
-  button.click();
+  nextBtn.click();
   await settle();
   assert.equal(calls, 3);
   assert.equal(waiting.signal.aborted, false);
-  const searching = status.textContent;
   surpriseToggle.checked = false;
   surpriseToggle.dispatchEvent(new Event('change'));
   assert.equal(waiting.signal.aborted, true);
-  assert.equal(h.bus.events().includes('player-broken-next'), false);
   waiting.resolve([{ ...entry, title: 'Late pick' }]);
   await settle();
   assert.equal(h.state.item, entry);
-  assert.equal(status.textContent, searching);
-  surpriseToggle.checked = true;
-  surpriseToggle.dispatchEvent(new Event('change'));
   h.bus.emit('player-broken-next');
   await settle();
   assert.equal(calls, 3);
@@ -682,7 +685,7 @@ test('Surprise skips a slow source after four seconds and puts the last pick sou
   let stalled;
   let onlyMatch;
   const h = harness({
-    settings: { enabledSources },
+    settings: { enabledSources, nowPlayingSurprise: true },
     randomNumber: () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 2 ** 32;
@@ -699,18 +702,18 @@ test('Surprise skips a slow source after four seconds and puts the last pick sou
     },
   });
   t.after(() => h.view.destroy());
-  const [button, , , , , , , , sourceSelect] = h.view.parts.surpriseArea.children;
+  const { source: sourceSelect, nextBtn } = surpriseControls(h.view.parts.surpriseArea);
   // Set a known previous source before testing the session's rotation.
   sourceSelect.value = 'peertube';
   sourceSelect.dispatchEvent(new Event('change'));
-  button.click();
+  nextBtn.click();
   await settle();
   sourceSelect.value = 'all';
   sourceSelect.dispatchEvent(new Event('change'));
   seed = 1000;
   calls.length = 0;
 
-  button.click();
+  nextBtn.click();
   await settle();
   assert.deepEqual(calls, ['media-ccc']);
   t.mock.timers.tick(3999);
@@ -721,25 +724,27 @@ test('Surprise skips a slow source after four seconds and puts the last pick sou
   assert.equal(stalled.aborted, true);
   assert.deepEqual(calls, ['media-ccc', 'radio-browser']);
   assert.equal(h.state.item.source, 'radio-browser');
-  button.click();
+  nextBtn.click();
   await settle();
   assert.deepEqual(calls, ['media-ccc', 'radio-browser', 'peertube']);
   assert.equal(h.state.item.source, 'peertube');
 
   onlyMatch = 'peertube';
   calls.length = 0;
-  button.click();
+  nextBtn.click();
   await settle();
   assert.equal(calls.at(-1), 'peertube');
   assert.deepEqual(new Set(calls), eligible);
   assert.equal(calls.length, 3, 'each source is tried once');
-  assert.equal(button.textContent, 'Surprise Me Again');
 });
 
 test('Surprise caps the whole search at 20 seconds', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const calls = [];
-  const settings = { enabledSources: Object.fromEntries(SOURCES.map(({ id }, index) => [id, index < 6])) };
+  const settings = {
+    enabledSources: Object.fromEntries(SOURCES.map(({ id }, index) => [id, index < 6])),
+    nowPlayingSurprise: true,
+  };
   const h = harness({
     settings,
     randomNumber: () => 0,
@@ -749,27 +754,27 @@ test('Surprise caps the whole search at 20 seconds', async (t) => {
     },
   });
   t.after(() => h.view.destroy());
-  const [button] = h.view.parts.surpriseArea.children;
-  button.click();
+  const { nextBtn } = surpriseControls(h.view.parts.surpriseArea);
+  nextBtn.click();
   await settle();
   for (let index = 0; index < 4; index++) {
     t.mock.timers.tick(4_000);
     await settle();
   }
   assert.equal(calls.length, 5);
-  assert.equal(button.disabled, true);
+  assert.equal(nextBtn.disabled, true);
   t.mock.timers.tick(4_000);
   await settle();
   assert.equal(calls.length, 5);
   assert.equal(new Set(calls).size, 5);
-  assert.equal(button.disabled, false);
+  assert.equal(nextBtn.disabled, false);
   assert.equal(h.state.item, null);
 });
 
 test('Surprise me replaces the searching status when the search throws', (t) => {
-  const h = harness();
+  const h = harness({ settings: { nowPlayingSurprise: true } });
   t.after(() => h.view.destroy());
-  const [button, , , , , , , , , status] = h.view.parts.surpriseArea.children;
+  const { nextBtn, status } = surpriseControls(h.view.parts.surpriseArea);
   const error = new Error('Search failed');
   t.mock.method(catalogScheduler, 'enqueue', () => {
     assert.match(status.textContent, /^Searching /);
@@ -777,11 +782,10 @@ test('Surprise me replaces the searching status when the search throws', (t) => 
   });
   const warn = t.mock.method(console, 'warn', () => {});
 
-  button.click();
+  nextBtn.click();
 
   assert.deepEqual(warn.mock.calls[0].arguments, ['Surprise me failed:', error]);
-  assert.equal(button.textContent, 'Surprise Me');
-  assert.equal(button.disabled, false);
+  assert.equal(nextBtn.disabled, false);
   assert.equal(status.textContent, 'Something went wrong. Try again.');
 });
 
@@ -1609,11 +1613,11 @@ test('nothing in the tab\'s styles moves, and the backdrop is a still CSS blur',
   assert.match(css, /\.np-scroll \{[^}]*padding-bottom: var\(--video-clearance\);/);
 });
 
-test('Surprise reserves the button width and places optional status on its own line', async () => {
+test('Surprise bar groups controls cleanly and places optional status on its own line', async () => {
   const css = await read('src/styles/now-playing.css');
-  assert.match(css, /\.np-surprise \.np-surprise-button \{ flex: 0 0 155px; \}/);
-  assert.match(css, /\.np-surprise-field \{ width: 100px; \}/);
-  assert.match(css, /\.np-surprise-source \{ width: 115px; \}/);
+  assert.doesNotMatch(css, /\.np-surprise-button/);
+  assert.match(css, /\.np-surprise-field \{ width: 96px; \}/);
+  assert.match(css, /\.np-surprise-source \{ width: 145px; \}/);
   assert.match(css, /\.np-surprise-status \{[^}]*flex-basis: 100%;/);
   assert.match(css, /\.np-surprise-status:empty \{ display: none; \}/);
 });

@@ -35,13 +35,26 @@ export const PLAYBACK_ARTWORK_IMAGE_CONCURRENCY = 2;
 const LOCAL_ASSET_RELAY = /^\/api\/v1\/assets\/[A-Za-z0-9_-]{16,}$/;
 const COMPUTER_ART_ROUTE = /^\/api\/v1\/computer\/art\/[A-Za-z0-9_-]+(?:\?(?:size=large|folder=[0-9]{1,5}))?$/;
 const MISSING_COMPUTER_ART_LIMIT = 512;
+const COMPUTER_ART_CACHE_LIMIT = 160;
 let missingComputerArt = new Set();
 const missingFolderArt = new Set();
 const folderArtRequests = new Map();
+const computerArtBlobCache = new Map();
+const computerArtInflight = new Map();
 const computerImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 export function clearMissingComputerArt() {
   missingComputerArt = new Set();
+  computerArtBlobCache.clear();
+  computerArtInflight.clear();
+}
+
+function rememberComputerArtBlob(source, entry) {
+  if (computerArtBlobCache.has(source)) computerArtBlobCache.delete(source);
+  computerArtBlobCache.set(source, entry);
+  while (computerArtBlobCache.size > COMPUTER_ART_CACHE_LIMIT) {
+    computerArtBlobCache.delete(computerArtBlobCache.keys().next().value);
+  }
 }
 
 export function computerArtSource(entryId, { large = false, folderDepth } = {}) {
@@ -440,11 +453,45 @@ async function loadComputerArtwork(image, source, {
 }) {
   const folderKey = source.includes('?folder=') ? folderArtKey || source : '';
   if (folderKey ? missingFolderArt.has(folderKey) : missingComputerArt.has(source.split('?')[0])) throw imageLoadError();
+  const useMemoryCache = !folderKey && !isCurrentContent && fetchImpl === globalThis.fetch;
+  if (useMemoryCache && computerArtBlobCache.has(source)) {
+    const cached = computerArtBlobCache.get(source);
+    rememberComputerArtBlob(source, cached);
+    signal?.throwIfAborted();
+    const url = createUrl(cached.blob);
+    let kept = false;
+    try {
+      const loaded = await waitForArtworkImage(image, url, signal, requireConnected !== false, imageTimeoutMs);
+      kept = keepObjectUrl?.(url, cached.etag) === true;
+      return loaded;
+    } finally {
+      if (!kept) revokeUrl(url);
+    }
+  }
   return artworkImageQueue.enqueue(async () => {
     signal?.throwIfAborted();
     let blob, etag;
     if (folderKey) {
       ({ blob, etag } = await fetchFolderArtwork(source, fetchImpl, folderKey));
+    } else if (useMemoryCache) {
+      if (computerArtBlobCache.has(source)) {
+        ({ blob, etag } = computerArtBlobCache.get(source));
+      } else {
+        if (!computerArtInflight.has(source)) {
+          const req = fetchComputerArtwork(source, fetchImpl, AbortSignal.timeout(20_000))
+            .then(async (response) => {
+              const tag = response.headers.get('ETag');
+              const data = await response.blob();
+              if (!computerImageTypes.has(data.type.split(';', 1)[0]) || !data.size) throw imageLoadError();
+              const entry = { blob: data, etag: tag };
+              rememberComputerArtBlob(source, entry);
+              return entry;
+            })
+            .finally(() => { computerArtInflight.delete(source); });
+          computerArtInflight.set(source, req);
+        }
+        ({ blob, etag } = await computerArtInflight.get(source));
+      }
     } else {
       const response = await fetchComputerArtwork(source, fetchImpl, signal);
       etag = response.headers.get('ETag');

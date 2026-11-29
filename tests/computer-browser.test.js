@@ -836,7 +836,7 @@ test('known offline files in Songs, Albums, Folders and Videos use the transient
 
 test('50 cycles through every Computer view release observers, listeners, frames, artwork and polling', async (t) => {
   const items = [
-    audio('Song', { genre: 'Rock', has_cover: true }),
+    audio('Song', { genre: 'Rock', has_cover: true, rel: 'Artist/Record/Song.flac' }),
     audio('Book', { ext: 'm4b', album: 'Book', has_cover: true }),
     video('Film'), video('Episode', { season: 1, episode: 1 }),
   ];
@@ -899,7 +899,7 @@ test('50 cycles through every Computer view release observers, listeners, frames
     await visit(choice('Music view', 'genres'), 'Genres');
     await visit(openCard, 'Genre songs', 'Genres');
     await visit(choice('Music view', 'folders'), 'Folders');
-    await visit(openFolder, 'Songs in Music', 'Folders');
+    await visit(openFolder, 'Songs in Artist', 'Folders');
     await visit(() => event(klass(host, 'computer-directory-row')), 'Songs in Record', 'Folders');
     event(text(host, 'Videos 2'));
     select(host, 'Video view', 'movies');
@@ -1257,11 +1257,13 @@ test('visible folder tiles request indexed artwork and artless folders use initi
   select(host, 'Music view', 'folders');
   await settle();
   const sources = () => loadImage.mock.calls.map(({ arguments: [, source] }) => source);
-  assert.deepEqual(sources(), ['/api/v1/computer/art/child?folder=0']);
+  assert.deepEqual(sources(), ['/api/v1/computer/art/child?folder=1']);
   const card = (title) => cardsOf(host).find((tile) => text(tile, title));
-  assert.ok(tag(card('Generated'), 'img').classList.contains('loaded'));
-  assert.equal(card('Generated').classList.contains('has-error'), false);
-  assert.notEqual(card('Generated').title, error);
+  assert.ok(tag(card('Music'), 'img').classList.contains('loaded'));
+  assert.equal(card('Music').classList.contains('has-error'), false);
+  assert.notEqual(card('Music').title, error);
+  assert.ok(klass(card('Not Media'), 'ph-initials'));
+  assert.equal(card('Not Media').classList.contains('has-error'), false);
 
   loadImage.mock.resetCalls();
   event(text(host, 'Videos 2'));
@@ -1284,9 +1286,9 @@ test('folder tiles and songs headers reuse one fetch and skip subfolders without
   ];
   const items = [
     audio('song-with-folder-art', {
-      folder: folders[0].id, rel: 'Plain/song.flac', folder_art: ['Folder.png'],
+      folder: folders[0].id, rel: 'Plain/Sub/song.flac', folder_art: ['Plain/Folder.png'],
     }),
-    audio('other-song', { folder: folders[0].id, rel: 'Plain/other.flac' }),
+    audio('other-song', { folder: folders[0].id, rel: 'Plain/Sub/other.flac' }),
     ...Array.from({ length: 9 }, (_, index) => video(`film-${index}`, { folder: folders[index % 2].id })),
   ];
   const fetchImpl = t.mock.fn(async (url) => url === '/api/v1/session'
@@ -1313,24 +1315,24 @@ test('folder tiles and songs headers reuse one fetch and skip subfolders without
   event(text(host, 'Music 2'));
   select(host, 'Music view', 'folders');
   await settle();
-  assert.equal(requests().length, 2);
-  event(cardsOf(host).find((tile) => text(tile, 'Main')));
+  assert.equal(requests().length, 3);
+  event(cardsOf(host).find((tile) => text(tile, 'Plain')));
   await settle();
-  const panel = regions(host, 'Songs in Main');
+  const panel = regions(host, 'Songs in Plain');
   assert.ok(tag(panel, 'img').classList.contains('loaded'));
-  event(tableRows(panel).find((row) => row.title.endsWith('Plain')));
+  event(tableRows(panel).find((row) => row.title.endsWith('Sub')));
   await settle();
   assert.equal(tag(panel, 'img'), undefined);
-  assert.equal(requests().length, 2);
+  assert.equal(requests().length, 3);
 
   select(host, 'Music view', 'songs');
   select(host, 'Music view', 'folders');
   event(text(host, 'Videos 9'));
   await settle();
-  assert.equal(requests().length, 2);
+  assert.equal(requests().length, 3);
   library.change({ items: [video('early-film', { folder: folders[1].id }), ...items] });
   await settle();
-  assert.equal(requests().length, 2);
+  assert.equal(requests().length, 3);
   assert.ok(cardsOf(host).every((tile) => tag(tile, 'img').classList.contains('loaded')));
 });
 
@@ -1685,7 +1687,8 @@ test('docked video keeps a card-height viewport and room after the grid', (t) =>
   select(host, 'Music view', 'albums');
   assert.equal(regions(host, 'Albums').style['--computer-card-height'], '230px');
   const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
-  assert.match(css, /padding: 16px 20px calc\(12px \+ var\(--computer-clearance\)\);/);
+  assert.match(css, /\.computer-root\s*\{[^}]*padding: 16px 20px 12px;/);
+  assert.match(css, /\.computer-viewport:not\(\.computer-artist-albums\)\s*\{[^}]*padding-bottom: var\(--computer-clearance\);/);
   assert.match(css, /#app\.has-video \.computer-album-scroll[^\n]+\{\s*min-height: var\(--computer-card-height\);/);
 });
 
@@ -2121,4 +2124,36 @@ test('Favorites shows failed loads, retries on reopen, and loads before a file s
     { method: 'GET' }, { method: 'POST', add: [], remove: [song.id] },
   ]);
   assert.equal(rowStar(host, song.title).getAttribute('aria-pressed'), 'false');
+});
+
+test('Music Folders omits empty root folders, unwraps a single root into subfolders, and empty Favorites hides Play all and Shuffle', (t) => {
+  const song1 = audio('Track One', { folder: 'music-root', rel: 'Band A/Album 1/Track One.flac', has_cover: true });
+  const song2 = audio('Track Two', { folder: 'music-root', rel: 'Band B/Album 2/Track Two.flac', has_cover: true });
+  const clip = video('Film One', { folder: 'video-root', rel: 'Film One.mkv' });
+  const { host } = setup(t, {
+    folders: [
+      { id: 'music-root', path: 'D:\\Music', available: true },
+      { id: 'video-root', path: 'D:\\Movies', available: true },
+      { id: 'empty-root', path: 'D:\\Empty', available: true },
+    ],
+    items: [song1, song2, clip],
+  }, { appState: () => ({ settings: {}, favorites: [] }) });
+
+  event(text(host, 'Music 2'));
+  select(host, 'Music view', 'folders');
+  const musicTiles = cardsOf(host).map((card) => klass(card, 'computer-card-title').textContent);
+  assert.deepEqual(musicTiles, ['Band A', 'Band B']);
+  assert.equal(text(host, '0 songs'), undefined);
+  // Clicking an artist subfolder opens its albums and songs on the right side.
+  event(cardsOf(host)[0]);
+  const panel = regions(host, 'Songs in Band A');
+  assert.ok(panel);
+  const albumRow = tableRows(panel).find((row) => row.title.endsWith('Album 1'));
+  assert.ok(albumRow);
+  event(albumRow);
+  assert.equal(dataCells(tableRows(panel)[0])[1].textContent, 'Track One');
+
+  event(text(host, 'Favorites 0'));
+  assert.equal(isVisible(text(host, 'Play all')), false);
+  assert.equal(isVisible(text(host, 'Shuffle')), false);
 });

@@ -38,6 +38,7 @@ WorldMediaWindows/
 |   |-- RELEASE_NOTES_0.1.18.md
 |   |-- RELEASE_NOTES_0.1.19.md
 |   |-- RELEASE_NOTES_0.1.20.md
+|   |-- RELEASE_NOTES_0.1.21.md
 |   |-- RELEASE_RECORD_0.1.3.md
 |   |-- RELEASE_RECORD_0.1.4.md
 |   |-- RELEASE_RECORD_0.1.5.md
@@ -56,6 +57,7 @@ WorldMediaWindows/
 |   |-- RELEASE_RECORD_0.1.18.md
 |   |-- RELEASE_RECORD_0.1.19.md
 |   |-- RELEASE_RECORD_0.1.20.md
+|   |-- RELEASE_RECORD_0.1.21.md
 |   |-- REPOSITORY_SETUP.md
 |   `-- WIKI.md
 |-- frontend/
@@ -72,6 +74,7 @@ WorldMediaWindows/
 |-- src/
 |   |-- adapters/
 |   |-- lib/
+|   |   |-- auto-advance.js
 |   |   |-- computer-catalog.js
 |   |   |-- computer-client.js
 |   |   |-- computer-levelling.js
@@ -79,7 +82,9 @@ WorldMediaWindows/
 |   |   |-- computer-play.js
 |   |   |-- computer-track-prefs.js
 |   |   |-- computer-tracks.js
-|   |   `-- top-tabs.js
+|   |   |-- stream-captions.js
+|   |   |-- top-tabs.js
+|   |   `-- wikipedia.js
 |   |-- modes/
 |   |   |-- computer.js
 |   |   |-- computer-albums.js
@@ -159,6 +164,7 @@ WorldMediaWindows/
 |-- worldmedia_stream_probe.py
 |-- worldmedia_stream_title.py
 |-- worldmedia_theme.py
+|-- worldmedia_updates.py
 |-- worldmedia_server.py
 `-- README.md
 ```
@@ -189,6 +195,7 @@ WorldMediaWindows/
 | `worldmedia_stream_title.py` | Reads the current song title of a radio favorite with limits on time, bytes and simultaneous reads. |
 | `worldmedia_stream_probe.py` | A short, bounded look at two radio streams for **Pick the best stream: Auto (verified)**: what each says about itself (format, bitrate, name, song title); nothing is decoded or kept. |
 | `worldmedia_processor.py` | The app's processor use (its own and its window's processes, as a share of the whole processor), read only when the Visualizer asks at Balanced or High. |
+| `worldmedia_updates.py` | On-demand GitHub latest-release check for **Settings > About > Check for updates**. |
 | `src/lib/capture-client.js` | Authenticated control client and frontend relay lifecycle. |
 | `src/lib/catalog-scheduler.js` | Fair global/provider metadata scheduling, retry cooldowns, visibility pause, cancellation, and deduplication. |
 | `src/lib/catalog-client.js` | Authenticated semantic catalog and opaque artwork control client; at most three slow catalogue requests (podcast feeds, PeerTube, Owncast) at a time. |
@@ -371,3 +378,5 @@ WorldMediaWindows/
 | `docs/RELEASE_RECORD_0.1.19.md` | What was checked for v0.1.19, with artifact sizes and hashes. |
 | `docs/RELEASE_NOTES_0.1.20.md` | Release notes and download names for `v0.1.20`. |
 | `docs/RELEASE_RECORD_0.1.20.md` | What was checked for v0.1.20, with artifact sizes and hashes. |
+| `docs/RELEASE_NOTES_0.1.21.md` | Release notes and download names for `v0.1.21`. |
+| `docs/RELEASE_RECORD_0.1.21.md` | What was checked for v0.1.21, with artifact sizes and hashes. |

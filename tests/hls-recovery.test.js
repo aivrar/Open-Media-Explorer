@@ -150,7 +150,7 @@ test('HLS fatal network and media recovery is delayed, bounded, and reports term
     autoStartLoad: false,
     startLevel: -1,
     lowLatencyMode: false,
-    initialLiveManifestSize: 3,
+    initialLiveManifestSize: 1,
     liveSyncDurationCount: 3,
     liveMaxLatencyDurationCount: 12,
     maxBufferLength: 60,

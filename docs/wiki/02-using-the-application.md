@@ -23,7 +23,10 @@ v0.1.17 or newer. The new Tuner layout and the Picture panel's **Quality**
 row require v0.1.18 or newer. The **Computer** tab and **Surprise me**
 in **Now Playing** require v0.1.19 or newer. Playback following in the
 Tuner, the Music, Videos and Audiobooks bands, the Computer songs panel and
-group moves in Favorites require v0.1.20 or newer.
+group moves in Favorites require v0.1.20 or newer. Live TV subtitles, Picture
+**Fine tune**, Wikipedia summaries in Now Playing, **Extra large** Library
+cards, hiding card move buttons, and **Check for updates** require v0.1.21 or
+newer.
 
 ## Window layout
 
@@ -55,8 +58,11 @@ in place and shows a loading note. Library, About and Now Playing keep the
 scroll room until Stop, a failed start or a switch to an item without a picture.
 
 With video playing, open **Picture** beside **EQ** to adjust **Brightness**,
-**Contrast**, **Saturation** or **Hue**. **Reset** restores the defaults and
-removes the picture filter. **Fit** offers **Whole picture**, **Fill**,
+**Contrast**, **Saturation** or **Hue**. Switch between **Full range** (which
+snaps near each slider's default) and **Fine tune** (±5% brightness, contrast
+and saturation, ±18° hue in 0.5 steps, without snapping); both views share the
+same exact value, and double-clicking any slider resets just that slider.
+**Reset** restores all defaults and removes the picture filter. **Fit** offers **Whole picture**, **Fill**,
 **Zoom 110%**, **Zoom 125%** and **Zoom 133%**. Pick a zoom level to crop
 black bars. Fit also applies in fullscreen. **Quality** below **Fit** appears
 when the stream offers at least two levels. Choose **Auto** (the default),
@@ -706,6 +712,10 @@ restart; the local server port is explicitly marked **for next launch**.
   (the default) and **Strong**.
 - **Tuner card size:** Small (default), Medium or Large. Medium and Large show
   each station's picture in the Tuner's station list. Updates immediately.
+- **Library card size:** Default, Large or Extra large. Updates immediately.
+- **Hide favorite move buttons:** hides the reorder arrow buttons on Favorite
+  cards for a cleaner layout with more room for titles and stream details.
+  Updates immediately.
 - **Sound meter in the player bar:** on by default. Shows the small bars beside
   EQ that move with the sound. Updates immediately.
 - **Show the Visualizer behind the Tuner:** off by default. After you accept

@@ -17,7 +17,15 @@ TV and your own files, and try a random pick in Now Playing. Watch the Visualize
 with the sound, shape playback with a ten-band EQ, download finite media, and
 optionally record live streams. No account, subscription, API key, or telemetry.
 
-**New in v0.1.20:** the **Tuner** follows playback and adds bands for your own
+**New in v0.1.21:** Tuner **Shuffle**, **Play next**, **Albums / All songs**
+view and scope controls, switch-driven **Surprise me** discovery with
+multi-select types, **Play for** timer and Wikipedia summaries in **Now
+Playing**, live **Shuffle** toggle in **Computer**, live TV **Subtitles** and
+**Fine tune** picture sliders, **Extra large** Library cards and move-button
+toggle, cleaner category chips, more reliable TV starts, and **Check for
+updates** in Settings. [Release notes](docs/RELEASE_NOTES_0.1.21.md).
+
+**In v0.1.20:** the **Tuner** follows playback and adds bands for your own
 music, videos and audiobooks. **Computer** opens songs beside the tiles and
 shows picture tiles for folders. Move several **Favorites** together and see
 which backup address is playing. [Release notes](docs/RELEASE_NOTES_0.1.20.md).
@@ -131,8 +139,8 @@ as each source answers, more station logos load, items without artwork show
 their initials, and the source labels are simpler (a Settings switch brings the
 technical details back).
 
-[**Download v0.1.20 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.1.20/WorldMediaWindows.exe)
-· [Portable ZIP](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.1.20/WorldMediaWindows-0.1.20-portable.zip)
+[**Download v0.1.21 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.1.21/WorldMediaWindows.exe)
+· [Portable ZIP](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.1.21/WorldMediaWindows-0.1.21-portable.zip)
 · [Full documentation](docs/wiki/README.md)
 · [Release history](https://github.com/aivrar/Open-Media-Explorer/releases)
 
@@ -155,7 +163,7 @@ the file or its containing folder to be explicitly allowed. The alternative
 signed-runtime portable package is:
 
 ```text
-WorldMediaWindows-0.1.20-portable.zip
+WorldMediaWindows-0.1.21-portable.zip
 ```
 
 For that package, extract the entire archive, keep its files together, and run
@@ -696,7 +704,7 @@ The output is:
 ```text
 dist\WorldMediaWindows.exe
 dist\WorldMediaWindows\WorldMediaWindows.exe
-dist\WorldMediaWindows-0.1.20-portable.zip
+dist\WorldMediaWindows-0.1.21-portable.zip
 ```
 
 See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md) for the full build and smoke

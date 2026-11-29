@@ -1,10 +1,11 @@
 import { getPlaylistItems, loadPlaylists, playlistsLoaded } from './playlists.js';
-import { getState, favoritesLoaded, subscribe } from './state.js';
+import { getState, favoritesLoaded, saveSettings, subscribe } from './state.js';
 import { ProfileStorageBudgetError } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import {
-  PICTURE_SLIDERS, applyVideoPicture, effectivePicture, loadPictureSettings,
-  normalizePicture, pictureChannelId, prunePictureChannels, savePictureSettings,
+  PICTURE_SLIDERS, applyVideoPicture, effectivePicture, formatPictureSliderValue, loadPictureSettings,
+  normalizePicture, pictureChannelId, pictureSliderBounds, prunePictureChannels, savePictureSettings,
+  snapPictureSlider,
 } from './picture-settings.js';
 
 const PANEL_EDGE_GAP = 12;
@@ -64,9 +65,14 @@ export function bindPicturePanel(video, getElement, quality) {
   let shownOptions = null;
   const sessionNote = getElement('picture-session-note');
   const feedback = getElement('picture-feedback');
-  const sliders = Object.keys(PICTURE_SLIDERS).map((name) => [name, getElement(`picture-${name}`)]);
+  const fullModeButton = getElement('picture-mode-full');
+  const fineModeButton = getElement('picture-mode-fine');
+  const sliders = Object.keys(PICTURE_SLIDERS).map((name) => [
+    name, getElement(`picture-${name}`), getElement(`picture-${name}-value`),
+  ]);
   const session = new Map();
   let settings = loadPictureSettings();
+  let fineMode = getState().settings?.pictureFineTune === true;
   let savedChannels = new Set();
   let item = null;
   let channelId = '';
@@ -136,13 +142,30 @@ export function bindPicturePanel(video, getElement, quality) {
     else qualitySelect.value = choice === 'best' ? 'best' : 'auto';
   }
 
+  function syncModeButtons() {
+    fullModeButton?.classList.toggle('is-active', !fineMode);
+    fullModeButton?.setAttribute('aria-pressed', String(!fineMode));
+    fineModeButton?.classList.toggle('is-active', fineMode);
+    fineModeButton?.setAttribute('aria-pressed', String(fineMode));
+  }
+
+  function syncSliderControl(name, slider, output, value) {
+    const bounds = pictureSliderBounds(name, value, fineMode);
+    slider.min = String(bounds.min);
+    slider.max = String(bounds.max);
+    slider.step = String(bounds.step);
+    slider.value = String(value);
+    if (output) output.textContent = formatPictureSliderValue(name, value);
+  }
+
   function render(chosen = false) {
     const current = currentPicture();
     if (item) quality?.setPreference(current.quality, picks.get(current.quality), chosen === true);
     const picture = open ? scopedPicture() : current;
     applyVideoPicture(video, item ? picture : null);
     if (!open) return;
-    for (const [name, slider] of sliders) slider.value = String(picture[name]);
+    syncModeButtons();
+    for (const [name, slider, output] of sliders) syncSliderControl(name, slider, output, picture[name]);
     fit.value = picture.fit;
     renderQuality();
     sessionNote.hidden = !forChannel() || savedChannels.has(channelId);
@@ -175,6 +198,14 @@ export function bindPicturePanel(video, getElement, quality) {
     const values = sliders.map(([name, slider]) => [name, Number(slider.value)]);
     const quality = forChannel() ? channelPicture()?.quality ?? null : settings.main.quality;
     return { ...normalizePicture({ ...Object.fromEntries(values), fit: fit.value }), quality };
+  }
+
+  function setFineMode(next) {
+    const value = next === true;
+    if (fineMode === value) return;
+    fineMode = value;
+    saveSettings({ pictureFineTune: fineMode });
+    render();
   }
 
   function commit(picture, chosen = false) {
@@ -229,11 +260,31 @@ export function bindPicturePanel(video, getElement, quality) {
   // Refresh when the decoder starts showing a different resolution.
   video.addEventListener?.('resize', renderQuality);
   scope.addEventListener('change', render);
-  for (const [, slider] of sliders) {
+  fullModeButton?.addEventListener('click', () => setFineMode(false));
+  fineModeButton?.addEventListener('click', () => setFineMode(true));
+  for (const [name, slider, output] of sliders) {
+    const applySnap = () => {
+      const snapped = snapPictureSlider(name, Number(slider.value), fineMode);
+      if (String(snapped) !== slider.value) slider.value = String(snapped);
+      if (output) output.textContent = formatPictureSliderValue(name, snapped);
+      return snapped;
+    };
+    const resetOne = () => {
+      if (!open || !item) return;
+      const neutral = PICTURE_SLIDERS[name].neutral;
+      syncSliderControl(name, slider, output, neutral);
+      commit(readControls());
+    };
     slider.addEventListener('input', () => {
+      applySnap();
       if (open && item) applyVideoPicture(video, readControls());
     });
-    slider.addEventListener('change', () => commit(readControls()));
+    slider.addEventListener('change', () => {
+      applySnap();
+      commit(readControls());
+    });
+    slider.addEventListener('dblclick', resetOne);
+    output?.addEventListener('dblclick', resetOne);
   }
   fit.addEventListener('change', () => commit(readControls()));
   qualitySelect?.addEventListener('change', () => {
@@ -248,6 +299,13 @@ export function bindPicturePanel(video, getElement, quality) {
 
   subscribe('favorites-change', reconcileChannels);
   subscribe('playlists-change', reconcileChannels);
+  subscribe('settings-change', (nextSettings) => {
+    const nextFine = nextSettings?.pictureFineTune === true;
+    if (nextFine !== fineMode) {
+      fineMode = nextFine;
+      render();
+    }
+  });
   subscribe('picture-settings-cleared', () => {
     settings = loadPictureSettings();
     session.clear();

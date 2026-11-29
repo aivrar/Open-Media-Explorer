@@ -119,9 +119,9 @@ test('tabs shown lives in settings and survives the profile handoff', async (t) 
   useStorage(storage);
   await initState();
   assert.equal(getState().settings.tabsShown.tuner, true);
-  assert.equal(getState().settings.nowPlayingSurprise, true);
+  assert.equal(getState().settings.nowPlayingSurprise, false);
   saveSettings({ tabsShown: { tuner: false, computer: false } });
-  saveSettings({ theme: 'dark', nowPlayingSurprise: false });
+  saveSettings({ theme: 'dark', nowPlayingSurprise: true });
   assert.equal(getState().settings.tabsShown.tuner, false);
   const values = captureProfileStorage(storage);
   const legacy = JSON.parse(values[STORAGE_KEYS.settings]);
@@ -129,7 +129,7 @@ test('tabs shown lives in settings and survives the profile handoff', async (t) 
   assert.equal(Object.hasOwn(legacy.tabsShown, 'discovery'), false);
   assert.equal(legacy.tabsShown.computer, false);
   assert.equal(Object.hasOwn(legacy, 'nowPlayingSurprise'), false);
-  assert.deepEqual(JSON.parse(values[EXTRA_SETTINGS_STORAGE_KEY]), { nowPlayingSurprise: false });
+  assert.deepEqual(JSON.parse(values[EXTRA_SETTINGS_STORAGE_KEY]), { nowPlayingSurprise: true });
 
   const fresh = new MemoryStorage();
   fresh.values.clear();
@@ -139,11 +139,11 @@ test('tabs shown lives in settings and survives the profile handoff', async (t) 
   assert.equal(getState().settings.tabsShown.tuner, false);
   assert.equal(getState().settings.defaultMode, 'tuner');
   assert.equal(getState().settings.tabsShown.computer, false);
-  assert.equal(getState().settings.nowPlayingSurprise, false);
+  assert.equal(getState().settings.nowPlayingSurprise, true);
   assert.equal(getState().settings.theme, 'dark');
   await clearCache();
   assert.equal(getState().settings.tabsShown.tuner, true);
   assert.equal(fresh.getItem(STORAGE_KEYS.settings), null);
   assert.equal(fresh.getItem(EXTRA_SETTINGS_STORAGE_KEY), null);
-  assert.equal(getState().settings.nowPlayingSurprise, true);
+  assert.equal(getState().settings.nowPlayingSurprise, false);
 });

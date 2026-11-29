@@ -549,3 +549,16 @@ test('player bar: a late picture for a station no longer playing changes nothing
   assert.equal(bar.whole(), false);
 });
 
+test('custom station images match square corners and drop extra padding in Now Playing and Library', async () => {
+  const library = await read('src/styles/library.css');
+  const nowPlaying = await read('src/styles/now-playing.css');
+  const npCustom = rule(nowPlaying, '.np-art:has(> .np-art-img.is-station-image.loaded)');
+  assert.match(npCustom, /border-radius: 0;/);
+  assert.match(npCustom, /width: clamp\(180px, min\(48cqw, 82cqh\), 1400px\);/);
+  const npLayoutCustom = rule(nowPlaying, '.np-layout:has(.np-art-img.is-station-image.loaded)');
+  assert.match(npLayoutCustom, /padding: clamp\(12px, 3cqmin, 64px\);/);
+  assert.match(rule(library, '.card-thumb img.is-station-image'), /padding: 0;/);
+  assert.match(library, /\.library-root\.is-personal-view \.card-thumb:has\(> img\.is-station-image\.loaded\) \{ border-radius: 0; \}/);
+  assert.match(library, /\.library-root\.is-personal-view \.card-thumb img\.logo-art\.is-station-image \{ padding: 0; \}/);
+});
+

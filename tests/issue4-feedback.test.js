@@ -99,8 +99,11 @@ test('a visible video leaves room in the other tabs even in fullscreen', async (
   ]) {
     assert.match(css, new RegExp('\\.' + selector + ' \\{[^}]*padding: [^;]+calc\\(' + inset + 'px \\+ var\\(--video-clearance\\)\\);'));
   }
-  // The Computer tab also keeps room while the dock shows with its clearance released.
-  assert.match(computer, /\.computer-root \{[^}]*--computer-clearance: max\(var\(--video-clearance\), var\(--computer-dock-clearance, 0px\)\);\s*padding: [^;]+calc\([0-9]+px \+ var\(--computer-clearance\)\);/);
+  // The Computer tab puts dock clearance inside its scrollable viewports (and
+  // below its right-side panels) so files show beside/behind the docked video
+  // instead of being cut off at the top edge of the video frame.
+  assert.match(computer, /\.computer-root \{[^}]*--computer-clearance: max\(var\(--video-clearance\), var\(--computer-dock-clearance, 0px\)\);\s*padding: 16px 20px 12px;/);
+  assert.match(computer, /\.computer-viewport:not\(\.computer-artist-albums\) \{[^}]*padding-bottom: var\(--computer-clearance\);/);
   // The wide scrollport ends at the dock's top edge, keeping all its content clear.
   assert.match(library, /\.detail-panel \{[^}]*overflow-y: auto;\s*padding: 18px;/);
   assert.match(library,

@@ -4,7 +4,10 @@ import {
   sortBy, totalLengthText, videosOf,
 } from '../lib/computer-catalog.js';
 import { computerLibrary } from '../lib/computer-library.js';
-import { bookPlaybackOptions, bookResumeIndex, computerOpenMessage, playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder } from '../lib/computer-play.js';
+import {
+  bookPlaybackOptions, bookResumeIndex, computerOpenMessage, isComputerShuffle, onComputerShuffleChange,
+  playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder, setComputerShuffle,
+} from '../lib/computer-play.js';
 import { getComputerStarsStatus, getState, isLocalFileFavorite, loadComputerStars, subscribe } from '../lib/state.js';
 import { mountAlbumGrid, mountAlbumPage } from './computer-albums.js';
 import {
@@ -141,6 +144,20 @@ export function renderComputer(host, {
   });
   folderButton.setAttribute('aria-controls', folders.id);
 
+  const shuffleToggle = button('Shuffle: Off', () => {
+    setComputerShuffle(!isComputerShuffle());
+    syncShuffleButton();
+  }, 'btn computer-shuffle-toggle');
+  function syncShuffleButton() {
+    const on = isComputerShuffle();
+    shuffleToggle.setAttribute('aria-pressed', String(on));
+    shuffleToggle.textContent = on ? 'Shuffle: On' : 'Shuffle: Off';
+    shuffleToggle.title = on
+      ? 'Shuffle is on for queues and playback (click to turn off)'
+      : 'Turn shuffle on for queues and playback';
+  }
+  syncShuffleButton();
+
   const scan = element('div', 'computer-scan');
   const phase = element('span', 'computer-scan-text');
   phase.setAttribute('role', 'status');
@@ -152,7 +169,7 @@ export function renderComputer(host, {
   rescan.title = 'Look for new, changed and removed files';
   const cancel = button('Cancel', () => library.cancel());
   scan.append(scanText, rescan, cancel);
-  toolbar.append(view, videoView, searchBox, sort, movieSort, folderButton, scan);
+  toolbar.append(view, videoView, searchBox, sort, movieSort, shuffleToggle, folderButton, scan);
 
   const notes = element('div', 'computer-notes');
   const ffmpeg = element('div', 'computer-quiet', 'Install FFmpeg in Settings to read tags, covers and lengths.');
@@ -311,6 +328,9 @@ export function renderComputer(host, {
     clearOfflineMessage();
     playError.textContent = '';
     try {
+      if (opts?.shuffle === true && play === playComputerEntries && !isComputerShuffle()) {
+        setComputerShuffle(true);
+      }
       await play(entries, index, opts);
     } catch {
       if (!options.signal.aborted && attempt === playAttempt) {
@@ -356,6 +376,8 @@ export function renderComputer(host, {
     videoView.hidden = kind !== 'videos';
     sort.hidden = kind !== 'music' || preferences.music !== 'albums' || trail.length > 0;
     movieSort.hidden = kind !== 'videos' || preferences.video !== 'movies';
+    shuffleToggle.hidden = kind === 'audiobooks';
+    syncShuffleButton();
     search.placeholder = `Search ${kind}`;
     search.setAttribute('aria-label', search.placeholder);
     clear.hidden = !preferences.search;
@@ -736,6 +758,7 @@ export function renderComputer(host, {
     technicalDetails = technical();
     if (preferences.kind === 'videos') render();
   });
+  const unsubscribeShuffle = onComputerShuffleChange(syncShuffleButton);
   const unsubscribeMode = onState('mode-change', (mode) => {
     if (mode !== 'computer') unmount?.();
   });
@@ -743,6 +766,7 @@ export function renderComputer(host, {
     if (controller.signal.aborted) return;
     lastView.set(host, { trail, foldersOpen, location: screenLocation() || restore });
     controller.abort();
+    unsubscribeShuffle();
     unsubscribeMode();
     unsubscribeSettings();
     unsubscribePlaying();

@@ -327,3 +327,49 @@ test('a complete empty HLS response polls, even when it has an end marker and pa
     assert.deepEqual(requests, [root, root]);
   }
 });
+
+test('HLS preflight omits credentials, tries backup variants in a master playlist, and retries one transient failure on a lone channel', async () => {
+  const root = '/api/v1/media/root_variants_123456.m3u8';
+  const badVar = '/api/v1/media/bad_variant_123456.m3u8';
+  const goodVar = '/api/v1/media/good_variant_123456.m3u8';
+  const seg = '/api/v1/media/good_segment_123456.ts';
+  const seenCredentials = [];
+  const variantReady = await probeMediaRelay({ relay_url: root }, { kind: 'hls' }, {
+    fetchImpl: async (path, init) => {
+      seenCredentials.push(init?.credentials);
+      if (path === root) {
+        return new Response(
+          `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\n${badVar}\n#EXT-X-STREAM-INF:BANDWIDTH=1500000\n${goodVar}\n`,
+          { headers: HLS_HEADERS },
+        );
+      }
+      if (path === badVar) return new Response('{}', { status: 502 });
+      if (path === goodVar) return new Response(`#EXTM3U\n#EXTINF:4,\n${seg}\n`, { headers: HLS_HEADERS });
+      return new Response(new Uint8Array([0x47]), { status: 200 });
+    },
+  });
+  assert.equal(variantReady, true);
+  assert.ok(seenCredentials.every((value) => value === 'omit'));
+
+  let attempts = 0;
+  const single = {
+    id: 'iptv-org:single-flaky', title: 'Flaky TV', source: 'iptv-org', type: 'tv',
+    stream_url: 'https://flaky.example/live.m3u8', stream_kind: 'hls', delivery: 'live',
+  };
+  const relay = await connectMediaRelay(single, {
+    retryDelayMs: 0,
+    registerImpl: async () => ({ media_id: `m${++attempts}`, relay_url: `/api/v1/media/flaky_${attempts}` }),
+    probeImpl: async () => {
+      if (attempts === 1) {
+        const err = new Error('transient 503');
+        err.status = 503;
+        err.retryable = true;
+        throw err;
+      }
+      return true;
+    },
+    expireImpl: async () => {},
+  });
+  assert.equal(attempts, 2);
+  assert.equal(relay.media_id, 'm2');
+});

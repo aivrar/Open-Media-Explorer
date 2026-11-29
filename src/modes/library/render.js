@@ -1134,6 +1134,7 @@ function syncFavoriteOrderControls(ordered) {
   if (!ui.resultsHost?.children) return;
   const positions = shownFavoritePositions;
   const moves = favoriteSelection.size ? favoriteGroupMoves([...positions.keys()], favoriteSelection) : null;
+  const hideButtons = getState().settings?.hideFavoriteMoveButtons === true;
   if (favoritesManualOrder()) bindFavoriteDrag(ui.resultsHost.parentNode);
   for (const card of ui.resultsHost.children) {
     const id = card.dataset?.id;
@@ -1152,7 +1153,13 @@ function syncFavoriteOrderControls(ordered) {
       }
       continue;
     }
-    if (!controls) {
+    if (hideButtons) {
+      if (controls) {
+        controls.remove();
+        card.__orderControls = null;
+        card.classList.remove('has-order-controls');
+      }
+    } else if (!controls) {
       const item = ordered[positions.get(id)];
       if (!item) continue;
       controls = buildOrderControls(item, card);

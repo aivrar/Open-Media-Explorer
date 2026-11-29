@@ -16,7 +16,8 @@ import { browseLiveOne } from '../lib/search.js';
 import { getComputerPlayMessage, getNowPlaying, playItem, showComputerPlayMessage, tunerPlaybackStatus } from '../lib/player.js';
 import { subscribe, getState, saveSettings, isFavorite } from '../lib/state.js';
 import { getComputerLibrary, subscribeComputerLibrary } from '../lib/computer-library.js';
-import { playComputerEntries } from '../lib/computer-play.js';
+import { computerQueueState, moveComputerQueue, playComputerEntries, setComputerShuffle } from '../lib/computer-play.js';
+import { createShuffleBag } from '../lib/auto-advance.js';
 import { computerItemId } from '../lib/computer-catalog.js';
 import { NOW_PLAYING_EVENT } from '../lib/now-playing.js';
 import { computerGroupStar } from './computer-star.js';
@@ -89,11 +90,14 @@ const state = {
   favoritesSort: '',
   cardSize: 'small', // Settings > Appearance > Tuner card size
   listKey: '', // band, country, source and settings the live list on the dial was loaded for
+  musicView: 'albums', // 'albums' | 'songs' on Music band
+  nextScope: 'all', // 'all' (whole source list) | 'album' (current album only on Music > Albums)
 };
 
 const ui = {};
 let followed = null;
 const dialSettle = createDialSettle(tuneCurrent, { onSchedule: markTuningStop });
+const shuffleBag = createShuffleBag();
 let queuedStopId = '';
 let pendingStart = null;
 let ignoredId = '';
@@ -109,12 +113,14 @@ function stopSaved(stop) {
 }
 
 function ownStopView(band, favorites) {
-  const all = computerStops(getComputerLibrary().items, band);
+  const musicView = band === 'music' ? state.musicView : 'albums';
+  const all = computerStops(getComputerLibrary().items, band, { musicView });
   if (!favorites) return all;
-  if (favoriteViews.get(band)?.all !== all) {
-    favoriteViews.set(band, { all, view: favoriteComputerStops(all, band, isFavorite) });
+  const cacheKey = band === 'music' ? `${band}:${musicView}` : band;
+  if (favoriteViews.get(cacheKey)?.all !== all) {
+    favoriteViews.set(cacheKey, { all, view: favoriteComputerStops(all, band, isFavorite) });
   }
-  return favoriteViews.get(band).view;
+  return favoriteViews.get(cacheKey).view;
 }
 
 function availableEntry(entry) {
@@ -250,6 +256,7 @@ function buildShell() {
   ui.countrySel.addEventListener('change', () => { state.country = ui.countrySel.value; changeListByHand(); });
   filter.appendChild(ui.countrySel);
   ui.sourceSel = el('select', {
+    className: 'tuner-source-select',
     attrs: { 'aria-label': 'Media source' },
     on: { change: () => {
       state.sourceFilter = ui.sourceSel.value;
@@ -257,11 +264,44 @@ function buildShell() {
       if ((getState().settings.tunerFavoritesOnly === true) !== favoritesOnly) {
         saveSettings({ tunerFavoritesOnly: favoritesOnly });
       }
+      shuffleBag.reset();
       changeListByHand();
     } },
   });
   filter.appendChild(el('label', { text: 'Source:' }));
   filter.appendChild(ui.sourceSel);
+  ui.musicViewLabel = el('label', { text: 'Show:' });
+  ui.musicViewSel = el('select', {
+    className: 'tuner-music-select',
+    attrs: { 'aria-label': 'Music stops view' },
+    on: { change: () => {
+      state.musicView = ui.musicViewSel.value === 'songs' ? 'songs' : 'albums';
+      shuffleBag.reset();
+      cardArt.clear();
+      loadFavoriteStations();
+    } },
+  },
+  el('option', { attrs: { value: 'albums' }, text: 'Albums' }),
+  el('option', { attrs: { value: 'songs' }, text: 'All songs' }));
+  ui.musicViewSel.value = state.musicView;
+  ui.musicViewLabel.hidden = ui.musicViewSel.hidden = true;
+  filter.appendChild(ui.musicViewLabel);
+  filter.appendChild(ui.musicViewSel);
+  ui.nextScopeLabel = el('label', { text: 'Next:' });
+  ui.nextScopeSel = el('select', {
+    className: 'tuner-music-select',
+    attrs: { 'aria-label': 'Shuffle and next scope', title: 'What Shuffle and Play next move through' },
+    on: { change: () => {
+      state.nextScope = ui.nextScopeSel.value === 'album' ? 'album' : 'all';
+      syncTunerToggles(getState().settings);
+    } },
+  },
+  el('option', { attrs: { value: 'all' }, text: 'All in source' }),
+  el('option', { attrs: { value: 'album' }, text: 'This album' }));
+  ui.nextScopeSel.value = state.nextScope;
+  ui.nextScopeLabel.hidden = ui.nextScopeSel.hidden = true;
+  filter.appendChild(ui.nextScopeLabel);
+  filter.appendChild(ui.nextScopeSel);
   controls.appendChild(filter);
   const tools = el('div', { className: 'tuner-tools' });
   if (TUNER_BACKGROUND_RELEASED) tools.appendChild(buildVizLevel());
@@ -302,6 +342,43 @@ function buildShell() {
     },
   });
   tools.appendChild(ui.toneToggle);
+  ui.shuffleToggle = el('button', {
+    className: 'icon-btn tuner-toggle tuner-shuffle-toggle',
+    attrs: {
+      type: 'button', 'aria-pressed': 'false', 'aria-label': 'Shuffle',
+      title: 'Shuffle stations and stops',
+    },
+    html: `<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3 6h3.2c1.2 0 2 .6 2.8 1.8l2 4.4c.8 1.2 1.6 1.8 2.8 1.8H17"/>
+      <path d="M14.5 11.5L17 14l-2.5 2.5"/>
+      <path d="M3 14h3.2c1.2 0 2-.6 2.8-1.8l.4-.8M11 8.6l.2-.4C12 6.8 12.8 6 14 6h3"/>
+      <path d="M14.5 3.5L17 6l-2.5 2.5"/>
+    </svg>`,
+    on: {
+      click: () => {
+        const next = getState().settings.tunerShuffle !== true;
+        saveSettings({ tunerShuffle: next });
+        if (isOwnBand(state.band) && state.band !== 'audiobooks') setComputerShuffle(next);
+      },
+      keydown: (event) => event.stopPropagation(),
+    },
+  });
+  tools.appendChild(ui.shuffleToggle);
+  ui.nextBtn = el('button', {
+    className: 'icon-btn tuner-toggle tuner-next-btn',
+    attrs: {
+      type: 'button', 'aria-label': 'Play next',
+      title: 'Play next station or stop',
+    },
+    html: `<svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true">
+      <path d="M4.5 4.8L12.5 10l-8 5.2V4.8zM13.8 5h1.9v10h-1.9V5z"/>
+    </svg>`,
+    on: {
+      click: () => advanceNext(),
+      keydown: (event) => event.stopPropagation(),
+    },
+  });
+  tools.appendChild(ui.nextBtn);
   controls.appendChild(tools);
   ui.playbackArt = el('canvas', { attrs: { width: 64, height: 64, 'aria-hidden': 'true' } });
   ui.playbackText = el('span');
@@ -625,7 +702,17 @@ function reconcileFavoriteGroupSource() {
 
 function rebuildSourceSelect() {
   const own = isOwnBand(state.band);
+  const isMusic = state.band === 'music';
   ui.countrySel.hidden = ui.countryLabel.hidden = own;
+  if (ui.musicViewSel) {
+    ui.musicViewLabel.hidden = ui.musicViewSel.hidden = !isMusic;
+    ui.musicViewSel.value = state.musicView;
+  }
+  if (ui.nextScopeSel) {
+    const showScope = isMusic && state.musicView === 'albums';
+    ui.nextScopeLabel.hidden = ui.nextScopeSel.hidden = !showScope;
+    ui.nextScopeSel.value = state.nextScope;
+  }
   const sources = own ? [] : liveSources();
   if (own && favoriteGroupSource()) state.sourceFilter = FAVORITES;
   if (!own) reconcileFavoriteGroupSource();
@@ -651,7 +738,9 @@ function renderStationCaption() {
   if (!ui.status) return;
   const count = state.stations.length;
   if (isOwnBand(state.band)) {
-    const noun = state.band === 'audiobooks' ? 'book' : state.band === 'videos' ? 'video' : 'stop';
+    const noun = state.band === 'audiobooks' ? 'book'
+      : state.band === 'videos' ? 'video'
+        : state.musicView === 'songs' ? 'song' : 'stop';
     const text = `${count} ${state.sourceFilter === FAVORITES ? 'favorite ' : ''}${noun}${count === 1 ? '' : 's'}`;
     const button = ui.bandSwitch.querySelector(`[data-band="${state.band}"]`);
     button.title = text;
@@ -719,6 +808,59 @@ export function alreadyPlaying(station, appState) {
   return Boolean(station?.id && appState?.isPlaying && appState.currentItem?.id === station.id);
 }
 
+function isAlbumOnlyScope() {
+  return state.band === 'music' && state.musicView === 'albums' && state.nextScope === 'album';
+}
+
+function advanceNext({ automatic = false } = {}) {
+  if (state.stations.length === 0) return;
+  const shuffled = getState().settings.tunerShuffle === true;
+  if (isAlbumOnlyScope()) {
+    const queue = computerQueueState();
+    const currentStop = state.stations[state.index];
+    const inCurrentStop = queue && currentStop?.entries?.length > 1
+      && ownView?.positions.get(getState().currentItem?.id) === state.index;
+    if (inCurrentStop) {
+      if (queue.entries[queue.index + 1]) {
+        moveComputerQueue(1)?.catch(() => {});
+        return;
+      }
+      if (!automatic) {
+        const entries = currentStop.entries.filter(availableEntry);
+        if (entries.length) {
+          const nextIdx = shuffled && entries.length > 1 ? Math.floor(Math.random() * entries.length) : 0;
+          playComputerEntries(entries, nextIdx, { startAt: 0, shuffle: shuffled, tunerOrigin: { band: state.band, stopId: currentStop.id } }).catch(() => {});
+        }
+      }
+      return;
+    }
+    if (automatic) return;
+  }
+  if (!dialCanTurn(state.stations.length)) {
+    if (!automatic) {
+      chooseManually();
+      showSelection(0);
+      scheduleTune({ restart: false });
+    }
+    return;
+  }
+  if (shuffled) {
+    const nextIdx = shuffleBag.pickIndex(state.stations, state.index);
+    if (nextIdx < 0) return;
+    chooseManually();
+    state.rotationDeg = restingRotation(nextIdx);
+    applyRotation();
+    settleDial();
+    scheduleTune({ scroll: true });
+    return;
+  }
+  chooseManually();
+  state.rotationDeg = (state.index < 0 ? 0 : state.index + 1) * 12;
+  applyRotation();
+  settleDial();
+  scheduleTune({ scroll: true });
+}
+
 function step(dir) {
   if (state.stations.length === 0) return;
   chooseManually();
@@ -755,12 +897,18 @@ async function tuneCurrent({ restart = true, pointer = false } = {}) {
     return;
   }
 
-  const itemId = entries ? computerItemId(entries[index]) : s.id;
+  const shuffledOwn = isOwnBand(state.band) && state.band === 'music' && getState().settings.tunerShuffle === true;
+  const playIndex = entries && shuffledOwn && entries.length > 1 ? Math.floor(Math.random() * entries.length) : index;
+  const playOptions = entries
+    ? { ...options, ...(shuffledOwn ? { shuffle: true } : {}), tunerOrigin: { band: state.band, stopId: s.id } }
+    : options;
+  const itemId = entries ? computerItemId(entries[playIndex]) : s.id;
   const start = pendingStart = { itemId, stopId: s.id };
   ignoredId = itemId === current?.id ? '' : current?.id || '';
+  shuffleBag.mark(s.id);
   renderStationList();
   try {
-    if (entries) await playComputerEntries(entries, index, options);
+    if (entries) await playComputerEntries(entries, playIndex, playOptions);
     else await playItem(s);
     if (getState().currentItem?.id === itemId && tunerPlaybackStatus() === 'Loading…') return;
   } catch (error) {
@@ -1044,7 +1192,10 @@ function applyContentPreference(showExplicit) {
 }
 
 function setBand(b) {
-  if (state.band !== b) cardArt.clear();
+  if (state.band !== b) {
+    cardArt.clear();
+    shuffleBag.reset();
+  }
   state.band = b;
   // "My favorites" (and its categories) applies to both bands; a specific source may not.
   if (!isFavoritesSource(state.sourceFilter)) state.sourceFilter = 'all';
@@ -1102,21 +1253,10 @@ function showSelectionMessage(text) {
 }
 
 function syncPlaybackLine() {
-  const { currentItem: item } = getState();
-  const song = item && getNowPlaying();
-  const track = item?.source === 'computer' && item.type === 'audio'
-    ? [item.title, item._extra?.computer?.artist].filter(Boolean).join(' · ')
-    : song?.itemId === item?.id ? song?.title : '';
-  const status = tunerPlaybackStatus();
-  const text = [getComputerPlayMessage(), status, track || item?.title].filter(Boolean).join(' · ');
-  ui.playbackText.textContent = text;
-  ui.playback.hidden = !text;
-  ui.playbackArt.hidden = !item;
-  if (item) {
-    const art = document.getElementById('player-art');
-    const img = decodedTunerArtwork(ui.list, item, art, state.stations[stationPosition(item)]?.id);
-    paintArtwork(ui.playbackArt, item, img);
-  }
+  const message = getComputerPlayMessage();
+  ui.playbackText.textContent = message || '';
+  ui.playback.hidden = !message;
+  ui.playbackArt.hidden = true;
 }
 
 function stationPosition(item) {
@@ -1215,6 +1355,7 @@ function activeStationIndex() {
 }
 
 function renderStationList(force = false) {
+  if (ui.nextBtn) ui.nextBtn.disabled = state.stations.length === 0;
   if (!ui.stationList) return;
   const empty = state.stations.length === 0;
   ui.list.hidden = empty;
@@ -1439,6 +1580,17 @@ function syncTunerToggles(settings) {
   ui.stationsToggle.setAttribute('aria-pressed', String(settings.tunerStations !== false));
   const shown = settings.tunerToneKnobs === true;
   ui.toneToggle.setAttribute('aria-pressed', String(shown));
+  if (ui.shuffleToggle) {
+    const shuffled = settings.tunerShuffle === true;
+    ui.shuffleToggle.setAttribute('aria-pressed', String(shuffled));
+    ui.shuffleToggle.title = shuffled ? 'Shuffle: On (click to turn off)' : 'Shuffle stations and stops';
+  }
+  if (ui.nextBtn) {
+    const scopeHint = isAlbumOnlyScope() ? ' in this album' : '';
+    ui.nextBtn.title = settings.tunerShuffle === true
+      ? `Play next (shuffled${scopeHint})`
+      : `Play next${scopeHint || ' station or stop'}`;
+  }
   if (shown) ui.tone ||= mountToneKnobs(ui.stage);
   else if (ui.tone) {
     if (ui.tone.column.contains(document.activeElement)) ui.toneToggle.focus();
@@ -1506,6 +1658,11 @@ export function renderTuner(host) {
     if (!item) chooseManually();
     else if (pendingStart && pendingStart.itemId !== item.id) pendingStart = null;
     followPlayback();
+  }), subscribe('computer-queue-ended', () => {
+    if (getState().mode === 'tuner' && isOwnBand(state.band) && state.band !== 'audiobooks'
+        && !isAlbumOnlyScope() && state.stations.length > 1) {
+      advanceNext({ automatic: true });
+    }
   }), subscribe('tuner-playback-status', (status) => {
     if (status !== 'Loading…' && pendingStart?.itemId === getState().currentItem?.id) pendingStart = null;
     renderStationList();
@@ -1588,7 +1745,7 @@ export function renderTuner(host) {
     if (getState().mode === 'tuner') syncTunerMarks();
   }));
   subs.push(subscribe('player-broken-next', () => {
-    if (getState().mode === 'tuner') step(1);
+    if (getState().mode === 'tuner') advanceNext({ automatic: true });
   }));
   subs.push(subscribe('mode-change', (mode) => {
     if (mode !== 'tuner') tearDown();

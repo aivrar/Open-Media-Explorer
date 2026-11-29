@@ -966,9 +966,13 @@ html, body {
 .picture-panel p { color: var(--text-mute); }
 .picture-panel select, .picture-panel input { width: 100%; min-width: 0; }
 .picture-panel input { margin: 0; accent-color: var(--accent); }
+.picture-mode { display: flex; flex-wrap: wrap; gap: 6px; }
+.picture-mode .chip { grid-column: auto; justify-self: auto; padding: 4px 10px; font-size: 12px; }
+.picture-slider-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; gap: 8px; }
+.picture-value { font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; color: var(--text-dim); user-select: none; }
 .picture-quality-row:not([hidden]) { display: flex; align-items: center; gap: 8px; }
 #picture-quality-now { flex: none; color: var(--text-mute); }
-.picture-panel button { grid-column: 1 / -1; justify-self: start; }
+.picture-panel > button { grid-column: 1 / -1; justify-self: start; }
 .picture-panel #picture-feedback:empty { position: absolute; }
 
 /* Floating video (bottom-right, above the player bar). The dock has no look

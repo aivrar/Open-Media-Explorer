@@ -151,8 +151,9 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.tuner-filter select:first-of-type { width: 160px; }
-.tuner-filter select:last-of-type { width: 260px; }
+.tuner-filter select:first-of-type { width: 150px; }
+.tuner-filter select.tuner-source-select { width: 180px; }
+.tuner-filter select.tuner-music-select { width: 118px; }
 
 .tuner-filter label,
 .tuner-viz-level-label {
@@ -162,6 +163,7 @@
 }
 
 .tuner-tools { justify-self: end; }
+.tuner-controls .tuner-tools { flex-wrap: wrap; }
 
 .tuner-tools > .tuner-toggle {
   width: var(--tuner-control-height);

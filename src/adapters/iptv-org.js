@@ -102,20 +102,59 @@ function compareItems(a, b) {
   return metadataScore(b) - metadataScore(a);
 }
 
+function isSvgLogo(lg) {
+  if (typeof lg?.format === 'string' && lg.format.trim().toUpperCase() === 'SVG') return true;
+  const path = String(lg?.url || '').split(/[?#]/, 1)[0].toLowerCase();
+  return path.endsWith('.svg') || path.includes('.svg/');
+}
+
+function logoScore(lg) {
+  let score = 0;
+  if (lg.in_use !== false) score += 100;
+  if (!lg.tags || lg.tags.length === 0) score += 20;
+  const w = Number(lg.width) || 0;
+  const h = Number(lg.height) || 0;
+  if (w > 0 && h > 0) {
+    score += 5;
+    const ratio = Math.max(w, h) / Math.min(w, h);
+    if (ratio <= 2) score += 2;
+  }
+  return score;
+}
+
 // logos.json lives separately from channels.json — channels.json carries no
-// logo field. We join by channel id and prefer in-use, language-neutral logos.
+// logo field. We join by channel id, skip SVGs (which artwork loading blocks),
+// and keep channel-wide logos (feed == null) separate from feed-specific ones
+// so an affiliate feed logo cannot replace the channel's own logo.
 function buildLogoMap(logos) {
   if (!Array.isArray(logos) || logos.length === 0) throw new TypeError('iptv-org returned no logos');
   const map = new Map();
-  // Prefer in_use === true, square or near-square images, no tags (default variant).
   for (const lg of logos) {
-    if (!lg?.channel || !lg?.url) continue;
-    const existing = map.get(lg.channel);
-    const isPref = lg.in_use !== false && (!lg.tags || lg.tags.length === 0);
-    if (!existing) { map.set(lg.channel, { url: lg.url, pref: isPref }); continue; }
-    if (!existing.pref && isPref) map.set(lg.channel, { url: lg.url, pref: isPref });
+    if (!lg?.channel || !lg?.url || isSvgLogo(lg)) continue;
+    let entry = map.get(lg.channel);
+    if (!entry) {
+      entry = { default: null, feeds: new Map() };
+      map.set(lg.channel, entry);
+    }
+    const candidate = { url: lg.url, score: logoScore(lg) };
+    const feed = typeof lg.feed === 'string' ? lg.feed.trim() : '';
+    if (!feed) {
+      if (!entry.default || candidate.score > entry.default.score) entry.default = candidate;
+    } else {
+      const existing = entry.feeds.get(feed);
+      if (!existing || candidate.score > existing.score) entry.feeds.set(feed, candidate);
+    }
   }
   return map;
+}
+
+function pickLogo(logos, channel, feed = '') {
+  if (!channel || !logos) return '';
+  const entry = logos.get(channel);
+  if (!entry) return '';
+  if (entry.default) return entry.default.url;
+  const key = typeof feed === 'string' ? feed.trim() : '';
+  return (key && entry.feeds.get(key)?.url) || '';
 }
 
 function keepList(items, withLogos) {
@@ -130,7 +169,7 @@ function keepList(items, withLogos) {
 function addLogos() {
   keepList(cachedItems.map((item) => {
     const channel = item._extra?.hasChannel ? item.id.slice(id.length + 1) : '';
-    const logo = channel ? (logoMap.get(channel)?.url || '') : '';
+    const logo = pickLogo(logoMap, channel, item._extra?.feed);
     return logo && !item.thumbnail ? { ...item, thumbnail: logo } : item;
   }), true);
 }
@@ -231,7 +270,7 @@ function loadList() {
       const primary = candidates[0];
       if (!primary) continue;
       const isNsfw = ch?.is_nsfw === true;
-      const logo = s.channel && logos ? (logos.get(s.channel)?.url || '') : '';
+      const logo = pickLogo(logos, s.channel, feed);
       // Languages moved from channels to feeds. Older data can still supply a channel language.
       const language = exact.get(JSON.stringify([s.channel, feed])) || main.get(s.channel) || ch?.languages?.[0]
         || (feeds == null ? cachedItemsById.get(itemId)?.language : '') || '';
@@ -262,6 +301,7 @@ function loadList() {
           : (ch?.is_nsfw === false ? 'not-explicit' : 'unrated'),
         _extra: {
           hasChannel: !!s.channel,
+          feed: feed || '',
           quality: primary.quality,
           streamCandidates: candidates,
         },

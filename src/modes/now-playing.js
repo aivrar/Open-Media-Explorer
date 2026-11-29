@@ -48,6 +48,7 @@ import { MEDIA_ADVANCING_EVENT, playClock as appPlayClock } from '../lib/play-cl
 import { COPIED_LABEL, COPIED_MS, COPY_FAILED, COPY_LABEL } from '../lib/song-log-panel.js';
 import { bestStreamAutoOn } from '../lib/best-stream.js';
 import { isTabShown } from '../lib/top-tabs.js';
+import { fetchWikipediaSummary, wikipediaQueryFor } from '../lib/wikipedia.js';
 import { createBestStreamStatus } from './library/other-streams.js';
 import { enabledSurpriseSources, mountSurprise } from './now-playing-surprise.js';
 
@@ -289,6 +290,7 @@ function defaultDeps() {
     getMode: () => getState().mode,
     saveSettings,
     isFavorite: appIsFavorite,
+    getFavorites: () => getState().favorites || [],
     addFavorite: appAddFavorite,
     removeFavorite: appRemoveFavorite,
     favoriteNames: () => favoriteNamesSnapshot().names,
@@ -305,6 +307,9 @@ function defaultDeps() {
     onStationImagesChange: appOnStationImagesChange,
     playedStream: () => getState().currentStream,
     bestStream: (item, options) => createBestStreamStatus(item, options),
+    fetchWikipedia: (spec, opts) => (globalThis.window?.WORLDMEDIA_PROXY
+      ? fetchWikipediaSummary(spec, opts)
+      : Promise.resolve(null)),
     // The same as pressing the tab's button in the top bar.
     openMode: (mode) => globalThis.document?.querySelector?.(`.mode-btn[data-mode="${mode}"]`)?.click?.(),
     setTimer: (fn, ms) => setTimeout(fn, ms),
@@ -403,6 +408,13 @@ export function mountNowPlaying(host, options = {}) {
   const detailsHeading = make('h3', 'np-label', { id: 'np-details-heading' }, NOW_PLAYING_TEXT.detailsHeading);
   append(details, detailsHeading, facts, convertedCopy, bestHost);
 
+  const wiki = make('section', 'np-wiki', { 'aria-labelledby': 'np-wiki-heading' });
+  wiki.hidden = true;
+  const wikiHeading = make('h3', 'np-label', { id: 'np-wiki-heading' });
+  const wikiBody = make('div', 'np-wiki-body', { tabindex: '0', role: 'region', 'aria-labelledby': 'np-wiki-heading' });
+  const wikiCredit = make('p', 'np-wiki-credit', null, 'From Wikipedia (CC BY-SA)');
+  append(wiki, wikiHeading, wikiBody, wikiCredit);
+
   append(info,
     kind,
     append(make('div', 'np-heading-row'), title, fav),
@@ -410,7 +422,8 @@ export function mountNowPlaying(host, options = {}) {
     part,
     song,
     meterBox,
-    details);
+    details,
+    wiki);
   append(layout, art, info);
   // The picture and its scrim stay put; only this part scrolls (a short window).
   const surpriseToggle = make('input', 'switch', { type: 'checkbox', 'aria-controls': 'np-surprise-area' });
@@ -421,11 +434,13 @@ export function mountNowPlaying(host, options = {}) {
   let surprise = null;
   function syncSurprise() {
     const settings = deps.getSettings();
-    const shown = settings.nowPlayingSurprise !== false;
-    surpriseBar.hidden = !enabledSurpriseSources(settings).length;
-    surpriseToggle.checked = shown;
-    surpriseArea.hidden = !shown || surpriseBar.hidden;
-    if (!surpriseArea.hidden) {
+    const hasSources = enabledSurpriseSources(settings).length > 0;
+    const on = settings.nowPlayingSurprise === true;
+    surpriseBar.hidden = !hasSources;
+    surpriseBar.classList.toggle('is-active', on && hasSources);
+    surpriseToggle.checked = on;
+    surpriseArea.hidden = !hasSources;
+    if (hasSources) {
       if (surprise) surprise.syncSettings();
       else surprise = mountSurprise(surpriseArea, deps);
     } else {
@@ -433,7 +448,12 @@ export function mountNowPlaying(host, options = {}) {
       surprise = null;
     }
   }
-  listen(surpriseToggle, 'change', () => deps.saveSettings({ nowPlayingSurprise: surpriseToggle.checked }));
+  listen(surpriseToggle, 'change', () => {
+    const on = surpriseToggle.checked;
+    deps.saveSettings({ nowPlayingSurprise: on });
+    syncSurprise();
+    if (on) surprise?.start?.();
+  });
   stops.push(() => surprise?.destroy());
 
   const scroller = make('div', 'np-scroll');
@@ -448,6 +468,7 @@ export function mountNowPlaying(host, options = {}) {
   let tick = null;
   let copyTimer = null;
   let picture = { key: '', abort: null };
+  let wikiState = { key: '', abort: null };
   let best = null;
   let bestFor = null; // { id, auto } the "Better stream" line was made for
 
@@ -612,6 +633,54 @@ export function mountNowPlaying(host, options = {}) {
     }
   }
 
+  function clearWiki() {
+    wikiState.abort?.abort();
+    wikiState = { key: '', abort: null };
+    wiki.hidden = true;
+    setText(wikiHeading, '');
+    wikiBody.replaceChildren();
+  }
+
+  function renderWikiSummary(summary) {
+    if (!summary?.paragraphs?.length) {
+      wiki.hidden = true;
+      setText(wikiHeading, '');
+      wikiBody.replaceChildren();
+      return;
+    }
+    setText(wikiHeading, `About ${summary.title}`);
+    wikiBody.replaceChildren(...summary.paragraphs.map((text) => make('p', 'np-wiki-paragraph', null, text)));
+    wikiBody.scrollTop = 0;
+    wiki.hidden = false;
+  }
+
+  function syncWiki(item) {
+    const enabled = deps.getSettings?.()?.nowPlayingWikipedia !== false;
+    if (!enabled || !item || hidden() || typeof deps.fetchWikipedia !== 'function') {
+      if (!enabled || !item) clearWiki();
+      return;
+    }
+    const shown = shownItem(item, favorite(item), deps.favoriteNames());
+    const spec = wikipediaQueryFor(item, deps.getNowPlaying?.(), shown);
+    if (!spec) {
+      clearWiki();
+      return;
+    }
+    if (spec.cacheKey === wikiState.key) return;
+    wikiState.abort?.abort();
+    const controller = new AbortController();
+    const mine = { key: spec.cacheKey, abort: controller };
+    wikiState = mine;
+    wiki.hidden = true;
+    deps.fetchWikipedia(spec, { signal: controller.signal }).then((summary) => {
+      if (destroyed || wikiState !== mine || controller.signal.aborted) return;
+      mine.abort = null;
+      renderWikiSummary(summary);
+    }, () => {
+      if (wikiState === mine) mine.abort = null;
+    });
+  }
+
   function syncBest(item) {
     const id = item?.id || '';
     const auto = bestStreamAutoOn(deps.getSettings?.() || {});
@@ -676,6 +745,7 @@ export function mountNowPlaying(host, options = {}) {
     if (v.empty) {
       syncPicture(null);
       syncBest(null);
+      syncWiki(null);
       renderFacts([]);
       clearTick();
       return;
@@ -697,6 +767,7 @@ export function mountNowPlaying(host, options = {}) {
     renderFacts(v.rows);
     syncPicture(item);
     syncBest(item);
+    syncWiki(item);
     syncTick();
   }
 
@@ -786,6 +857,7 @@ export function mountNowPlaying(host, options = {}) {
     syncTabLinks();
     syncBackdropBlur();
     syncBest(current);
+    syncWiki(current);
     if (isComputerItem(current)) renderFacts(view().rows);
   });
   const stopPictures = deps.onStationImagesChange?.(() => {
@@ -812,6 +884,7 @@ export function mountNowPlaying(host, options = {}) {
     picture.abort?.abort();
     computerPicture.show('', '');
     picture = { key: '', abort: null };
+    clearWiki();
     best?.destroy?.();
     best = null;
     for (const stop of stops.splice(0).reverse()) {
@@ -827,7 +900,7 @@ export function mountNowPlaying(host, options = {}) {
     meter,
     parts: {
       empty, layout, surpriseToggle, surpriseArea, title, kind, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
-      announcer, part, detailsHeading, facts, convertedCopy, bestHost, art, artImg, artInitials, backdrop, backdropImg, meterBox, canvas, mutedLabel, libraryBtn, tunerBtn,
+      announcer, part, detailsHeading, facts, convertedCopy, bestHost, wiki, wikiHeading, wikiBody, wikiCredit, art, artImg, artInitials, backdrop, backdropImg, meterBox, canvas, mutedLabel, libraryBtn, tunerBtn,
     },
     get timerPending() { return tick !== null || copyTimer !== null; },
     get pictureLoading() { return Boolean(picture.abort); },

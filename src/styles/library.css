@@ -502,6 +502,7 @@
    Radio and TV cards keep the logo padding above. */
 .card-thumb img.is-station-image {
   object-fit: contain;
+  padding: 0;
   background:
     radial-gradient(circle at center, rgba(255,255,255,0.04), transparent 62%),
     linear-gradient(135deg, var(--bg-elev-2), var(--bg-elev-3));
@@ -1253,6 +1254,8 @@
   font-size: 18px;
 }
 .library-root.is-personal-view .card-thumb img.logo-art { padding: 6px; }
+.library-root.is-personal-view .card-thumb:has(> img.is-station-image.loaded) { border-radius: 0; }
+.library-root.is-personal-view .card-thumb img.logo-art.is-station-image { padding: 0; }
 .library-root.is-personal-view .card-thumb > .content-rating-badge {
   left: 2px;
   bottom: 2px;
@@ -1515,3 +1518,64 @@
 }
 .category-menu-message { padding: 4px 10px 6px; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 .category-menu-message[hidden] { display: none; }
+
+/* ============ Library card sizes (Settings > Appearance > Library card size) ============ */
+:root[data-library-card-size="large"] .cards-grid {
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 18px;
+}
+:root[data-library-card-size="large"] .card {
+  --card-title-height: 20px;
+  --card-body-padding: 14px;
+}
+:root[data-library-card-size="large"] .card-title { font-size: 14px; }
+:root[data-library-card-size="large"] .card-meta { font-size: 12px; }
+:root[data-library-card-size="large"] .library-root.is-personal-view .cards-grid {
+  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+  gap: 12px;
+}
+:root[data-library-card-size="large"][data-tech-details="on"] .library-root.is-personal-view .cards-grid:has(.card.has-order-controls) {
+  grid-template-columns: repeat(auto-fill, minmax(390px, 1fr));
+}
+:root[data-library-card-size="large"] .library-root.is-personal-view .card {
+  --card-thumb-size: 84px;
+  --card-thumb-margin: 10px;
+}
+:root[data-library-card-size="large"] .library-root.is-personal-view .card-thumb .ph-initials { font-size: 24px; }
+:root[data-library-card-size="large"] .favorite-song-title { font-size: 13px; block-size: 36px; line-height: 18px; }
+:root[data-library-card-size="large"] .favorite-song-performer { font-size: 12px; }
+
+:root[data-library-card-size="xlarge"] .cards-grid {
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 20px;
+}
+:root[data-library-card-size="xlarge"] .card {
+  --card-title-height: 22px;
+  --card-quality-line-height: 18px;
+  --card-body-padding: 16px;
+}
+:root[data-library-card-size="xlarge"] .card-title { font-size: 16px; }
+:root[data-library-card-size="xlarge"] .card-subtitle { font-size: 13px; }
+:root[data-library-card-size="xlarge"] .card-meta { font-size: 12px; }
+:root[data-library-card-size="xlarge"] .library-root.is-personal-view .cards-grid {
+  grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
+  gap: 14px;
+}
+:root[data-library-card-size="xlarge"][data-tech-details="on"] .library-root.is-personal-view .cards-grid:has(.card.has-order-controls) {
+  grid-template-columns: repeat(auto-fill, minmax(470px, 1fr));
+}
+:root[data-library-card-size="xlarge"] .library-root.is-personal-view .card {
+  --card-thumb-size: 112px;
+  --card-thumb-margin: 12px;
+}
+:root[data-library-card-size="xlarge"] .library-root.is-personal-view .card-thumb .ph-initials { font-size: 32px; }
+:root[data-library-card-size="xlarge"] .favorite-song-title { font-size: 14px; block-size: 40px; line-height: 20px; }
+:root[data-library-card-size="xlarge"] .favorite-song-performer { font-size: 13px; }
+@media (max-width: 560px) {
+  :root[data-library-card-size="large"] .cards-grid,
+  :root[data-library-card-size="xlarge"] .cards-grid,
+  :root[data-library-card-size="large"] .library-root.is-personal-view .cards-grid,
+  :root[data-library-card-size="xlarge"] .library-root.is-personal-view .cards-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -66,11 +66,30 @@ function indexStops(stations) {
 }
 
 // The library reuses its items array until a file changes. Build only the band being opened.
-export function computerStops(items, band) {
+export function computerStops(items, band, { musicView = 'albums' } = {}) {
   const { bands } = libraryIndex(items);
-  if (bands.has(band)) return bands.get(band);
+  const key = band === 'music' && musicView === 'songs' ? 'music:songs' : band;
+  if (bands.has(key)) return bands.get(key);
   let stations;
-  if (band === 'music') {
+  if (band === 'music' && musicView === 'songs') {
+    const music = musicOf(items);
+    const albumArt = new Map();
+    for (const album of albumsOf(music)) {
+      if (!album.artEntryId) continue;
+      for (const track of album.tracks) albumArt.set(track.id, album.artEntryId);
+    }
+    stations = sortBy(music, (entry) => entry.title || fileName(entry))
+      .map((entry) => {
+        const artId = albumArt.get(entry.id) || ((entry.art || entry.has_cover) && entry.id);
+        return stop(
+          computerItemId(entry),
+          entry.title || fileName(entry),
+          [entry],
+          [entry.artist, entry.album].filter(Boolean).join(' \u00b7 '),
+          artId,
+        );
+      });
+  } else if (band === 'music') {
     stations = sortBy(albumsOf(musicOf(items)), (album) => album.title)
       .map(({ key, title, tracks, artist, artEntryId }) => stop('album:' + key, title, tracks, artist, artEntryId));
   } else if (band === 'audiobooks') {
@@ -92,7 +111,7 @@ export function computerStops(items, band) {
     }
   }
   const result = indexStops(stations);
-  bands.set(band, result);
+  bands.set(key, result);
   return result;
 }
 

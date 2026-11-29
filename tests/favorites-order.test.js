@@ -1339,3 +1339,26 @@ test('Library Favorites bounds its mounted cards with up to 10,000 local stars',
     });
   }
 });
+
+test('hideFavoriteMoveButtons removes card move buttons while keeping drag reordering active', () => {
+  const favorites = [card('a', 'Alpha'), card('b', 'Beta')];
+  withLibrary(favorites, ({ host }) => {
+    const state = getState();
+    const prev = state.settings.hideFavoriteMoveButtons;
+    try {
+      state.settings.hideFavoriteMoveButtons = false;
+      renderResults();
+      assert.equal(cardNode(host, 'a').classList.contains('has-order-controls'), true);
+      assert.equal(Boolean(cardNode(host, 'a').__orderControls), true);
+      assert.equal(cardNode(host, 'a').getAttribute('draggable'), 'true');
+
+      state.settings.hideFavoriteMoveButtons = true;
+      renderResults();
+      assert.equal(cardNode(host, 'a').classList.contains('has-order-controls'), false);
+      assert.equal(cardNode(host, 'a').__orderControls, null);
+      assert.equal(cardNode(host, 'a').getAttribute('draggable'), 'true');
+    } finally {
+      state.settings.hideFavoriteMoveButtons = prev;
+    }
+  });
+});
