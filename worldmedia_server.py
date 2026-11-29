@@ -118,7 +118,7 @@ APP_NAME = "World Media"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.1.19 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.1.20 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -1343,7 +1343,8 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             validate_authenticated_get(self.headers, self.server.server_port, SESSION_TOKEN)
             if method not in {"GET", "HEAD"}:
                 raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "Pictures support GET and HEAD only.")
-            if query not in {"", "size=large"}:
+            folder_art = re.fullmatch(r"folder=([0-9]{1,5})", query)
+            if query not in {"", "size=large"} and not folder_art:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_COMPUTER_ART_SIZE", "Choose a valid picture size.")
             validators = self.headers.get_all("If-None-Match", [])
             if len(validators) > 1:
@@ -1351,7 +1352,8 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             validator = validators[0] if validators else ""
             if not validator.isascii() or len(validator) > 1024 or re.search(r"[\r\n\0]", validator):
                 raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_VALIDATOR", "Picture cache validator is invalid.")
-            data, mime, etag = COMPUTER_ART.read(COMPUTER_FOLDERS, identity, large=bool(query),
+            data, mime, etag = COMPUTER_ART.read(COMPUTER_FOLDERS, identity, large=query == "size=large",
+                                                 folder_depth=int(folder_art[1]) if folder_art else None,
                                                  client_gone=lambda: client_went_away(self.connection))
             not_modified = any(value.strip().removeprefix("W/") in {"*", etag} for value in validator.split(","))
             self.send_response(HTTPStatus.NOT_MODIFIED if not_modified else HTTPStatus.OK)

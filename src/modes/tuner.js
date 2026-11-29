@@ -13,14 +13,23 @@
  */
 
 import { browseLiveOne } from '../lib/search.js';
-import { playItem, setTunerVideoBand } from '../lib/player.js';
+import { getComputerPlayMessage, getNowPlaying, playItem, showComputerPlayMessage, tunerPlaybackStatus } from '../lib/player.js';
 import { subscribe, getState, saveSettings, isFavorite } from '../lib/state.js';
+import { getComputerLibrary, subscribeComputerLibrary } from '../lib/computer-library.js';
+import { playComputerEntries } from '../lib/computer-play.js';
+import { computerItemId } from '../lib/computer-catalog.js';
+import { NOW_PLAYING_EVENT } from '../lib/now-playing.js';
+import { computerGroupStar } from './computer-star.js';
+import {
+  activeTunerStop, computerSelection, computerStops, favoriteComputerStops, isOwnBand, ownBands,
+  playingBand, tunerFollow, visibleBands,
+} from './tuner-media.js';
 import { catalogScheduler, CATALOG_PRIORITY } from '../lib/catalog-scheduler.js';
 import { SOURCES, getSourceLabel } from '../lib/sources.js';
 import { contentBadgeText, filterContentItems, isContentAllowed } from '../lib/content-rating.js';
 import { normalizeTunerCardSize, tunerCardsShowPictures } from '../lib/tuner-card-size.js';
 import { artworkInitials } from '../lib/initials.js';
-import { hasPicture } from '../lib/video-picture.js';
+import { expectsPicture, hasPicture } from '../lib/video-picture.js';
 import { createTunerCardArt } from '../lib/tuner-card-art.js';
 import { onStationImagesChange } from '../lib/station-images.js';
 import {
@@ -31,7 +40,7 @@ import { favoritesInDisplayOrder, normalizeFavoritesSort } from '../lib/favorite
 import { favoriteNamesSnapshot, withFavoriteName } from '../lib/favorite-names.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupsSnapshot } from '../lib/favorite-groups.js';
 import { attachTunerBackground } from './tuner-background.js';
-import { buildDialSvg, dialTurn, fitDialReadout, setDialStationName, wheelSteps } from './tuner-dial.js';
+import { buildDialSvg, createDialSettle, dialTurn, fitDialReadout, setDialStationName, wheelSteps } from './tuner-dial.js';
 import { mountToneKnobs } from './tuner-tone-knobs.js';
 import { placeTunerPart, tunerStageLayout } from './tuner-layout.js';
 import { mountTunerStationList } from './tuner-station-list.js';
@@ -83,6 +92,73 @@ const state = {
 };
 
 const ui = {};
+let followed = null;
+const dialSettle = createDialSettle(tuneCurrent, { onSchedule: markTuningStop });
+let queuedStopId = '';
+let pendingStart = null;
+let ignoredId = '';
+let turning = false;
+let tuneAfterLoad = false;
+let ownView = null;
+let extraStation = null;
+const favoriteViews = new Map();
+let offlineFolders = new Set();
+
+function stopSaved(stop) {
+  return stop.entries ? (stop.starEntries || stop.entries).every(entry => isFavorite(computerItemId(entry))) : isFavorite(stop.id);
+}
+
+function ownStopView(band, favorites) {
+  const all = computerStops(getComputerLibrary().items, band);
+  if (!favorites) return all;
+  if (favoriteViews.get(band)?.all !== all) {
+    favoriteViews.set(band, { all, view: favoriteComputerStops(all, band, isFavorite) });
+  }
+  return favoriteViews.get(band).view;
+}
+
+function availableEntry(entry) {
+  return !entry.error && !offlineFolders.has(entry.folder) && !getComputerLibrary().missingFiles.has(entry.id);
+}
+
+function chooseManually() {
+  ignoredId = getState().currentItem?.id || '';
+  followed = null;
+  turning = false;
+  tuneAfterLoad = false;
+  queuedStopId = '';
+  pendingStart = null;
+  dialSettle.cancel();
+  ui.cancelDial?.();
+}
+
+function changeListByHand() {
+  const item = getState().currentItem;
+  chooseManually();
+  // Browsing a band or source leaves the current picture or unbanded item playing.
+  const hasVideo = ui.root.closest('#app')?.classList.contains('has-video');
+  tuneAfterLoad = !item || Boolean(playingBand(item) && !expectsPicture(item) && !hasVideo);
+  loadStations();
+}
+
+function tuneChosenList() {
+  if (!tuneAfterLoad || !state.stations.length) return;
+  tuneAfterLoad = false;
+  scheduleTune({ restart: false });
+}
+
+function scheduleTune(options) {
+  turning = true;
+  dialSettle.schedule(options);
+}
+
+function markTuningStop({ scroll = true } = {}) {
+  const stop = state.stations[state.index];
+  queuedStopId = stop && (!stop.entries || stop.entries.some(availableEntry)) ? stop.id : '';
+  // During a wheel or key burst, move the mark without rebuilding the list.
+  if (scroll) renderStationList();
+  else ui.stationList?.select(activeStationIndex());
+}
 
 // A dial left empty because a source failed tries again by itself (twice),
 // only while the Tuner is on screen; any reload the user asks for cancels it.
@@ -114,11 +190,12 @@ function artInView(box) {
 // wait for the dial to rest and load only for cards in view.
 const cardArt = createTunerCardArt({
   isInView: artInView,
-  allowed: (item) => item?.__contentHidden !== true && isContentAllowed(item, getState().settings),
+  allowed: (item) => item?.__contentHidden !== true && isContentAllowed(item, getState().settings)
+    && (item.type !== 'video' || !item.entries || availableEntry(item.entries[0])),
 });
 
 function cardPictures() {
-  return tunerCardsShowPictures(state.cardSize);
+  return isOwnBand(state.band) || tunerCardsShowPictures(state.cardSize);
 }
 
 function el(tag, opts = {}, ...children) {
@@ -150,7 +227,8 @@ function buildShell() {
   // Controls
   const controls = el('div', { className: 'tuner-controls' });
   const band = el('div', { className: 'tuner-band-switch' });
-  for (const b of [{ id: 'radio', label: 'Radio' }, { id: 'tv', label: 'TV' }]) {
+  ui.bandSwitch = band;
+  for (const b of [{ id: 'radio', label: 'Radio' }, { id: 'tv', label: 'TV' }, ...ownBands]) {
     const btn = el('button', {
       className: state.band === b.id ? 'is-active' : '',
       attrs: { 'data-band': b.id, 'aria-pressed': state.band === b.id ? 'true' : 'false' },
@@ -161,24 +239,25 @@ function buildShell() {
   }
   controls.appendChild(band);
   const filter = el('div', { className: 'tuner-filter' });
-  filter.appendChild(el('label', { text: 'Country:' }));
+  ui.countryLabel = el('label', { text: 'Country:' });
+  filter.appendChild(ui.countryLabel);
   ui.countrySel = el('select');
   for (const c of COUNTRIES) {
     const opt = el('option', { attrs: { value: c.code }, text: c.label });
     ui.countrySel.appendChild(opt);
   }
   ui.countrySel.value = state.country;
-  ui.countrySel.addEventListener('change', () => { state.country = ui.countrySel.value; loadStations(); });
+  ui.countrySel.addEventListener('change', () => { state.country = ui.countrySel.value; changeListByHand(); });
   filter.appendChild(ui.countrySel);
   ui.sourceSel = el('select', {
-    attrs: { 'aria-label': 'Live media source' },
+    attrs: { 'aria-label': 'Media source' },
     on: { change: () => {
       state.sourceFilter = ui.sourceSel.value;
       const favoritesOnly = isFavoritesSource(state.sourceFilter);
       if ((getState().settings.tunerFavoritesOnly === true) !== favoritesOnly) {
         saveSettings({ tunerFavoritesOnly: favoritesOnly });
       }
-      loadStations();
+      changeListByHand();
     } },
   });
   filter.appendChild(el('label', { text: 'Source:' }));
@@ -224,6 +303,10 @@ function buildShell() {
   });
   tools.appendChild(ui.toneToggle);
   controls.appendChild(tools);
+  ui.playbackArt = el('canvas', { attrs: { width: 64, height: 64, 'aria-hidden': 'true' } });
+  ui.playbackText = el('span');
+  ui.playback = el('div', { className: 'tuner-playback' }, ui.playbackArt, ui.playbackText);
+  controls.appendChild(ui.playback);
   root.appendChild(controls);
 
   const stage = el('div', { className: 'tuner-stage' });
@@ -248,9 +331,10 @@ function buildShell() {
   ui.stationList = mountTunerStationList(ui.list, content, {
     makeOption: makeStationOption,
     tune(index, { pointer = false } = {}) {
+      chooseManually();
       state.rotationDeg = restingRotation(index);
       applyRotation({ pointer });
-      tuneCurrent({ pointer });
+      scheduleTune({ pointer });
     },
     onRender: () => { if (cardPictures()) cardArt.commit(); },
     onScroll: () => { if (cardPictures()) cardArt.poke(); },
@@ -282,10 +366,11 @@ function buildShell() {
   // Keyboard
   root.addEventListener('keydown', (e) => {
     // The Visualizer strength stepper has its own arrow keys, Enter and Space.
+    if (e.target.closest?.('button, select')) return;
     if (ui.vizLevel?.contains?.(e.target)) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
-    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tuneCurrent(); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); scheduleTune(); }
   });
 
   return root;
@@ -357,7 +442,7 @@ function syncVizLevel(settings = getState().settings) {
  *  round a list whose length is not a multiple of 30, or letting go of a
  *  drag between two stations, left the marker at an arbitrary angle. */
 export function restingRotation(index) {
-  return index * 12;
+  return Math.max(0, index) * 12;
 }
 
 /** A dial holding one station (or none) has nowhere to turn to. */
@@ -365,14 +450,11 @@ export function dialCanTurn(count) {
   return count > 1;
 }
 
-const WHEEL_TUNE_DELAY_MS = 250;
-
 function bindDialEvents(wrap) {
   let dragging = false;
   let lastAngle = 0;
   let downIndex = 0;
   const wheelPool = { px: 0 };
-  let wheelTuneTimer = null;
 
   function angleFromEvent(e) {
     const rect = wrap.getBoundingClientRect();
@@ -385,6 +467,8 @@ function bindDialEvents(wrap) {
 
   function onDown(e) {
     if (state.stations.length === 0) return;
+    chooseManually();
+    turning = true;
     dragging = true;
     downIndex = state.index;
     wrap.classList.add('dragging');
@@ -409,11 +493,11 @@ function bindDialEvents(wrap) {
     if (!dialCanTurn(state.stations.length)) return;
     const steps = wheelSteps(wheelPool, e);
     if (steps === 0) return;
+    chooseManually();
     state.rotationDeg = (state.index + steps) * 12;
     applyRotation();
     settleDial();
-    clearTimeout(wheelTuneTimer);
-    wheelTuneTimer = setTimeout(() => { wheelTuneTimer = null; tuneCurrent(); }, WHEEL_TUNE_DELAY_MS);
+    scheduleTune({ scroll: false });
   }
   function onUp() {
     if (!dragging) return;
@@ -421,7 +505,7 @@ function bindDialEvents(wrap) {
     wrap.classList.remove('dragging');
     settleDial();
     // Letting go on the station that is already playing must not restart it.
-    tuneCurrent({ restart: state.index !== downIndex });
+    scheduleTune({ restart: state.index !== downIndex });
   }
 
   wrap.addEventListener('mousedown', onDown);
@@ -431,15 +515,19 @@ function bindDialEvents(wrap) {
   wrap.addEventListener('touchstart', onDown, { passive: false });
   window.addEventListener('touchmove', onMove, { passive: false });
   window.addEventListener('touchend', onUp);
+  window.addEventListener('touchcancel', onUp);
 
+  ui.cancelDial = () => {
+    dragging = false;
+    wrap.classList.remove('dragging');
+  };
   // Return cleanup so the mode tear-down can detach.
   return () => {
-    clearTimeout(wheelTuneTimer);
-    wheelTuneTimer = null;
     window.removeEventListener('mousemove', onMove);
     window.removeEventListener('mouseup', onUp);
     window.removeEventListener('touchmove', onMove);
     window.removeEventListener('touchend', onUp);
+    window.removeEventListener('touchcancel', onUp);
   };
 }
 
@@ -453,7 +541,6 @@ function applyRotation({ pointer = false } = {}) {
   if (idx < 0) idx += state.stations.length;
   state.index = idx;
   updateFrequencyDisplay();
-  renderStationList();
 }
 
 /** Bring the knob to its resting angle for the current station. */
@@ -464,7 +551,7 @@ function settleDial() {
 }
 
 function updateFrequencyDisplay() {
-  const s = state.stations[state.index];
+  const s = state.stations[state.index] || followed;
   if (!s) {
     ui.freqNum.textContent = '—';
     ui.freqUnit.textContent = '';
@@ -473,20 +560,21 @@ function updateFrequencyDisplay() {
     ui.fitReadout();
     return;
   }
-  ui.freqNum.textContent = String(state.index + 1);
-  ui.freqUnit.textContent = `of ${state.stations.length}`;
+  ui.freqNum.textContent = state.index >= 0 ? String(state.index + 1) : '—';
+  ui.freqUnit.textContent = state.index >= 0 ? `of ${state.stations.length}` : '';
   // Only the name: the knob has little room. The source stays on the
   // station's option in the list: its second line (so also the option's
   // accessible name) and its tooltip.
-  setDialStationName(ui.stationName, `${isFavorite(s.id) ? '\u2605\u00a0' : ''}${s.title}`);
+  if (s.entries) setDialStationName(ui.stationName, (stopSaved(s) ? '★ ' : '') + s.title);
+  else setDialStationName(ui.stationName, `${isFavorite(s.id) ? '\u2605\u00a0' : ''}${s.title}`);
   // A long name ends in an ellipsis on the dial; the whole name on hover.
   ui.stationName.setAttribute('title', s.title || '');
   ui.fitReadout();
 }
 
-function liveSources() {
+function liveSources(band = state.band) {
   return SOURCES.filter((source) => (
-    source.types.includes(state.band)
+    source.types.includes(band)
     && source.capabilities.some((capability) => capability === 'live' || capability.startsWith('live '))
     && getState().settings.enabledSources[source.id] !== false
   ));
@@ -536,16 +624,19 @@ function reconcileFavoriteGroupSource() {
 }
 
 function rebuildSourceSelect() {
-  const sources = liveSources();
-  reconcileFavoriteGroupSource();
+  const own = isOwnBand(state.band);
+  ui.countrySel.hidden = ui.countryLabel.hidden = own;
+  const sources = own ? [] : liveSources();
+  if (own && favoriteGroupSource()) state.sourceFilter = FAVORITES;
+  if (!own) reconcileFavoriteGroupSource();
   if (state.sourceFilter !== 'all' && !isFavoritesSource(state.sourceFilter)
       && !sources.some(({ id }) => id === state.sourceFilter)) {
     state.sourceFilter = 'all';
   }
   ui.sourceSel.innerHTML = '';
-  ui.sourceSel.appendChild(el('option', { attrs: { value: 'all' }, text: 'All live sources' }));
-  ui.sourceSel.appendChild(el('option', { attrs: { value: FAVORITES }, text: '★ My favorites' }));
-  for (const group of tunerFavoriteGroups()) {
+  ui.sourceSel.appendChild(el('option', { attrs: { value: 'all' }, text: own ? `All (${ownStopView(state.band, false).stations.length})` : 'All live sources' }));
+  ui.sourceSel.appendChild(el('option', { attrs: { value: FAVORITES }, text: own ? `★ My favorites (${ownStopView(state.band, true).stations.length})` : '★ My favorites' }));
+  for (const group of own ? [] : tunerFavoriteGroups()) {
     ui.sourceSel.appendChild(el('option', {
       attrs: { value: FAVORITE_GROUP_PREFIX + group.id, title: group.name }, text: `\u2605 ${group.name}`,
     }));
@@ -559,6 +650,14 @@ function rebuildSourceSelect() {
 function renderStationCaption() {
   if (!ui.status) return;
   const count = state.stations.length;
+  if (isOwnBand(state.band)) {
+    const noun = state.band === 'audiobooks' ? 'book' : state.band === 'videos' ? 'video' : 'stop';
+    const text = `${count} ${state.sourceFilter === FAVORITES ? 'favorite ' : ''}${noun}${count === 1 ? '' : 's'}`;
+    const button = ui.bandSwitch.querySelector(`[data-band="${state.band}"]`);
+    button.title = text;
+    setStationCaption(text, text);
+    return;
+  }
   if (isFavoritesSource(state.sourceFilter)) {
     const groupName = favoriteGroupsSnapshot().nameOf(favoriteGroupSource());
     const { text, title } = favoriteStationCaption(count, getState().favorites, {
@@ -601,15 +700,18 @@ function setStations(stations) {
 
 /** Put one source's stations on the dial without moving the user's place. */
 function publishStations(sourceId, items, fallbackId = '') {
-  const keepId = state.stations[state.index]?.id || fallbackId;
+  const keepId = followed?.id || state.stations[state.index]?.id || fallbackId;
   setStations(mergeSourceItems(state.stations, sourceId, items, state.band));
+  if (followed?.source === sourceId && !state.stations.some(item => item.id === followed.id)) {
+    const generation = state.loadGen;
+    followPlayback();
+    if (generation !== state.loadGen) return;
+  }
   const kept = keepId ? state.stations.findIndex((item) => item.id === keepId) : -1;
   state.index = kept >= 0 ? kept : Math.min(state.index, Math.max(0, state.stations.length - 1));
-  // Re-anchor the dial: the station count changed, so the old angle would
-  // map to a different station.
-  state.rotationDeg = state.index * 12;
-  applyRotation();
+  showSelection();
   renderStationCaption();
+  tuneChosenList();
 }
 
 /** True when `station` is the item the player is playing right now. */
@@ -619,25 +721,55 @@ export function alreadyPlaying(station, appState) {
 
 function step(dir) {
   if (state.stations.length === 0) return;
+  chooseManually();
   // One station: the dial stays put. Start it if it is not playing, but
   // never spin the dial or restart the stream for a "change" to itself.
   if (!dialCanTurn(state.stations.length)) {
-    tuneCurrent({ restart: false });
+    showSelection(0);
+    scheduleTune({ restart: false });
     return;
   }
-  state.rotationDeg += dir * 12;
+  state.rotationDeg = (state.index < 0 ? (dir > 0 ? 0 : -1) : state.index + dir) * 12;
   applyRotation();
   settleDial();
-  tuneCurrent();
+  scheduleTune({ scroll: false });
 }
 
-function tuneCurrent({ restart = true, pointer = false } = {}) {
+async function tuneCurrent({ restart = true, pointer = false } = {}) {
+  turning = false;
+  queuedStopId = '';
   const s = state.stations[state.index];
   if (!s) return;
   if (!pointer) ui.stationList?.clearPointerSelection();
-  renderStationList(true);
-  if (!restart && alreadyPlaying(s, getState())) return;
-  playItem(s).catch((err) => console.warn('play failed:', err));
+  const current = getState().currentItem;
+  if (!restart && (alreadyPlaying(s, getState()) || (getState().isPlaying && s.entries
+      && ownView?.positions.get(current?.id) === state.index))) {
+    ignoredId = '';
+    followPlayback();
+    return;
+  }
+  const { entries, index, options, message } = s.entries ? computerSelection(s, availableEntry) : {};
+  if (message) {
+    renderStationList();
+    showSelectionMessage(message);
+    return;
+  }
+
+  const itemId = entries ? computerItemId(entries[index]) : s.id;
+  const start = pendingStart = { itemId, stopId: s.id };
+  ignoredId = itemId === current?.id ? '' : current?.id || '';
+  renderStationList();
+  try {
+    if (entries) await playComputerEntries(entries, index, options);
+    else await playItem(s);
+    if (getState().currentItem?.id === itemId && tunerPlaybackStatus() === 'Loading…') return;
+  } catch (error) {
+    console.warn('play failed:', error);
+  }
+  if (pendingStart === start) {
+    pendingStart = null;
+    renderStationList();
+  }
 }
 
 /** Starred stations for the current band (and country, when one is chosen),
@@ -718,24 +850,28 @@ function loadFavoriteStations() {
   autoRetry.reset();
   sourceRetries.stop();
   const selectedId = state.stations[state.index]?.id || getState().currentItem?.id || '';
-  reconcileFavoriteGroupSource();
-  setStations(favoriteStations(getState().favorites, {
-    band: state.band, country: state.country, settings: getState().settings,
-    groupId: favoriteGroupSource(),
-  }));
+  if (isOwnBand(state.band)) {
+    rebuildSourceSelect();
+    ownView = ownStopView(state.band, state.sourceFilter === FAVORITES);
+    setStations(ownView.stations);
+  } else {
+    reconcileFavoriteGroupSource();
+    setStations(favoriteStations(getState().favorites, {
+      band: state.band, country: state.country, settings: getState().settings,
+      groupId: favoriteGroupSource(),
+    }));
+    rebuildSourceSelect();
+  }
   // A reorder or a new sort keeps the dial on the same station, and nothing
   // here tunes, so the stream playing now is not restarted.
   state.index = keptStationIndex(state.stations, selectedId);
-  state.rotationDeg = state.index * 12;
-  rebuildSourceSelect();
-  applyRotation();
-  updateFrequencyDisplay();
-  renderStationList();
+  showSelection();
   renderStationCaption();
+  tuneChosenList();
 }
 
 async function loadStations({ onlySourceIds = null, preserve = false, automatic = false } = {}) {
-  if (isFavoritesSource(state.sourceFilter)) {
+  if (isOwnBand(state.band) || isFavoritesSource(state.sourceFilter)) {
     loadFavoriteStations();
     return;
   }
@@ -753,15 +889,17 @@ async function loadStations({ onlySourceIds = null, preserve = false, automatic 
   // replaced when it answers, and a source that fails keeps its earlier ones.
   const refresh = !preserve && refreshKeepsList(state.listKey, key, state.stations);
   state.listKey = key;
+  if (!preserve) state.sourceStates = new Map();
   if (!preserve && !refresh) {
     setStations([]);
     state.index = 0;
     state.rotationDeg = 0;
   }
-  applyRotation();
-  if (refresh) {
-    updateFrequencyDisplay();
+  if (followed) showSelection();
+  else if (refresh) {
+    showSelection();
   } else {
+    showSelection();
     ui.stationName.textContent = 'Loading…';
     ui.stationName.removeAttribute('title');
     ui.fitReadout();
@@ -777,21 +915,20 @@ async function loadStations({ onlySourceIds = null, preserve = false, automatic 
   // This load asks its sources itself: their automatic tries end (all of
   // them, unless it only asks some again: see applyContentPreference).
   sourceRetries.stop(preserve ? candidates.map((source) => source.id) : null);
-  if (!preserve) state.sourceStates = new Map();
   for (const source of candidates) {
     state.sourceStates.set(source.id, refresh
       ? { state: 'loading', count: state.stations.filter((item) => item.source === source.id).length, refreshing: true }
       : { state: 'loading', count: 0 });
   }
   renderStationCaption();
+  if (refresh) tuneChosenList();
   try {
     const opts = { limit: 80, type: state.band };
     if (state.country) opts.country = state.country;
     if (candidates.length === 0) {
       if (!preserve) setStations([]);
       state.loading = false;
-      updateFrequencyDisplay();
-      renderStationList();
+      showSelection();
       renderStationCaption();
       return;
     }
@@ -860,10 +997,10 @@ function finishLoad() {
   state.requestAbort = null;
   state.loading = false;
   // While the whole dial is tried again, single sources are not.
+  tuneAfterLoad = false;
   if (autoRetry.settle(state.stations.length === 0
     && [...state.sourceStates.values()].some((status) => status.state === 'error'))) sourceRetries.stop();
-  updateFrequencyDisplay();
-  renderStationList();
+  showSelection();
   renderStationCaption();
 }
 
@@ -902,34 +1039,45 @@ function applyContentPreference(showExplicit) {
       });
     }
   }
-  applyRotation();
-  updateFrequencyDisplay();
-  renderStationList();
+  showSelection();
   renderStationCaption();
 }
 
 function setBand(b) {
+  if (state.band !== b) cardArt.clear();
   state.band = b;
-  setTunerVideoBand(b);
-  ui.layout?.sync();
   // "My favorites" (and its categories) applies to both bands; a specific source may not.
   if (!isFavoritesSource(state.sourceFilter)) state.sourceFilter = 'all';
-  for (const btn of document.querySelectorAll('.tuner-band-switch button')) {
-    const active = btn.dataset.band === b;
+  syncBandButtons();
+  changeListByHand();
+  ui.layout?.sync();
+}
+
+function syncBandButtons() {
+  const bands = visibleBands(getComputerLibrary().items, getState().settings);
+  for (const btn of ui.bandSwitch.children) {
+    btn.hidden = !bands.includes(btn.dataset.band);
+    const active = btn.dataset.band === state.band;
+    if (!active) btn.removeAttribute('title');
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
-  loadStations();
 }
 
 // Copy decoded pixels only. Drawing an existing image never resolves a URL.
-export function paintTunerPlaceholder(parts, station, currentItem, playerArt) {
+export function paintTunerPlaceholder(parts, station, currentItem, playerArt, status) {
   parts.placeholderName.textContent = station?.title || '';
-  parts.placeholderStatus.textContent = currentItem ? 'Loading…' : 'Stopped';
-  const cardImage = parts.list.querySelector('.is-active .pill-art-img');
-  const img = station?.id && playerArt?.dataset.stationId === station.id && playerArt.complete && playerArt.naturalWidth
-    ? playerArt : cardImage;
-  const canvas = parts.placeholderArt;
+  parts.placeholderStatus.textContent = status ?? (currentItem ? 'Loading…' : 'Stopped');
+  paintArtwork(parts.placeholderArt, station, decodedTunerArtwork(parts.list, station, playerArt));
+}
+
+function decodedTunerArtwork(list, item, playerArt, stopId = item?.id) {
+  if (item?.id && playerArt?.dataset.stationId === item.id && playerArt.complete && playerArt.naturalWidth) return playerArt;
+  const active = list.querySelector('.is-active');
+  return active?.dataset.stopId === stopId ? active?.querySelector('.pill-art-img') : null;
+}
+
+function paintArtwork(canvas, station, img) {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (img?.complete && img.naturalWidth && img.naturalHeight) {
@@ -946,9 +1094,124 @@ export function paintTunerPlaceholder(parts, station, currentItem, playerArt) {
   }
 }
 
+function showSelectionMessage(text) {
+  if (showComputerPlayMessage(text, { transient: true })) return;
+  ui.playback.hidden = false;
+  ui.playbackArt.hidden = true;
+  ui.playbackText.textContent = text;
+}
+
+function syncPlaybackLine() {
+  const { currentItem: item } = getState();
+  const song = item && getNowPlaying();
+  const track = item?.source === 'computer' && item.type === 'audio'
+    ? [item.title, item._extra?.computer?.artist].filter(Boolean).join(' · ')
+    : song?.itemId === item?.id ? song?.title : '';
+  const status = tunerPlaybackStatus();
+  const text = [getComputerPlayMessage(), status, track || item?.title].filter(Boolean).join(' · ');
+  ui.playbackText.textContent = text;
+  ui.playback.hidden = !text;
+  ui.playbackArt.hidden = !item;
+  if (item) {
+    const art = document.getElementById('player-art');
+    const img = decodedTunerArtwork(ui.list, item, art, state.stations[stationPosition(item)]?.id);
+    paintArtwork(ui.playbackArt, item, img);
+  }
+}
+
+function stationPosition(item) {
+  if (!item || playingBand(item) !== state.band) return -1;
+  if (isOwnBand(state.band)) return ownView?.positions.get(item.id) ?? -1;
+  return state.stations.findIndex(station => station.id === item.id);
+}
+
+// A personal stream or a station outside the directory's first page can still be tuned.
+function positionInLiveList(index) {
+  if (index >= 0 || !followed || followed.type !== state.band || isFavoritesSource(state.sourceFilter)
+      || isOwnBand(state.band) || !isContentAllowed(followed, getState().settings)) return index;
+  if (state.loading && liveSources().some(source => source.id === followed.source)
+      && state.sourceStates.get(followed.source)?.state !== 'ready') return -1;
+  extraStation = followed;
+  setStations([...state.stations, followed]);
+  return state.stations.length - 1;
+}
+
+function showSelection(position = followed ? positionInLiveList(stationPosition(followed)) : state.index) {
+  state.index = position;
+  state.rotationDeg = restingRotation(position);
+  ui.dialBody.setAttribute('transform', `rotate(${state.rotationDeg} 200 200)`);
+  updateFrequencyDisplay();
+  renderStationList();
+}
+
+function followPlayback({ reload = false } = {}) {
+  const { currentItem: item, settings } = getState();
+  const bands = visibleBands(getComputerLibrary().items, settings);
+  const band = bands.includes(state.band) ? state.band : 'radio';
+  const target = playingBand(item);
+  const userChoice = turning || Boolean(ignoredId && ignoredId === item?.id);
+  let index = band === state.band ? stationPosition(item) : -1;
+  if (!userChoice && bands.includes(target) && isOwnBand(target)
+      && (state.sourceFilter === 'all' || state.sourceFilter === FAVORITES)) {
+    // The player may have advanced or stars may have changed while this tab was closed.
+    index = ownStopView(target, state.sourceFilter === FAVORITES).positions.get(item.id) ?? -1;
+  }
+  const decision = tunerFollow({
+    item, status: tunerPlaybackStatus(), band, source: state.sourceFilter, country: state.country, bands,
+    index, starred: item && isFavorite(item.id),
+    group: favoriteGroupSource() && item && favoriteGroupsSnapshot().groupOf(item.id),
+    sources: liveSources(target).map(source => source.id),
+    sourceAnswered: band === target && state.sourceStates.get(item?.source)?.state === 'ready'
+      && (!state.country || state.country === String(item?.country || '').toUpperCase()),
+    userChoice,
+  });
+  if (!decision) {
+    if (!bands.includes(state.band)) {
+      chooseManually();
+      state.band = band;
+      syncBandButtons();
+      ui.layout?.sync();
+      loadStations();
+    } else if (reload) loadStations();
+    else renderStationList();
+    return;
+  }
+  if (decision.band !== state.band) cardArt.clear();
+  const changed = decision.band !== state.band || decision.source !== state.sourceFilter || decision.country !== state.country;
+  const removeExtra = extraStation && extraStation.id !== item?.id && state.stations.includes(extraStation);
+  if (removeExtra) {
+    const selected = state.stations[state.index]?.id;
+    setStations(state.stations.filter(station => station !== extraStation));
+    state.index = keptStationIndex(state.stations, selected);
+  }
+  if (extraStation?.id !== item?.id) extraStation = null;
+  followed = item;
+  ignoredId = '';
+  tuneAfterLoad = false;
+  state.sourceFilter = decision.source;
+  state.country = ui.countrySel.value = decision.country;
+  state.band = decision.band;
+  syncBandButtons();
+  ui.layout?.sync();
+  if (changed || reload) loadStations();
+  else {
+    const count = state.stations.length;
+    if (item) showSelection(removeExtra ? positionInLiveList(stationPosition(item)) : positionInLiveList(decision.index));
+    else showSelection(Math.max(0, state.index));
+    if (removeExtra || state.stations.length !== count) renderStationCaption();
+  }
+}
+
 function syncPlaceholder() {
   if (ui.placeholder.hidden) return;
-  paintTunerPlaceholder(ui, state.stations[state.index], getState().currentItem, document.getElementById('player-art'));
+  const { currentItem } = getState();
+  paintTunerPlaceholder(ui, currentItem || state.stations[state.index], currentItem, document.getElementById('player-art'),
+    tunerPlaybackStatus());
+}
+
+function activeStationIndex() {
+  if (queuedStopId && state.stations[state.index]?.id === queuedStopId) return state.index;
+  return activeTunerStop(state.stations, stationPosition(getState().currentItem), tunerPlaybackStatus(), pendingStart?.stopId);
 }
 
 function renderStationList(force = false) {
@@ -957,13 +1220,16 @@ function renderStationList(force = false) {
   ui.list.hidden = empty;
   ui.empty.hidden = !empty;
   if (ui.layout?.count(state.stations.length)) return;
-  ui.stationList.update(state.stations, state.index, ui.listHeight, state.cardSize, force, ui.columns);
+  ui.stationList.update(state.stations, state.index, ui.listHeight, state.cardSize, force, ui.columns, activeStationIndex());
+  syncPlaybackLine();
   syncPlaceholder();
   if (!empty || !ui.emptyHeight) return;
   let text = emptyLiveText(state.loading, state.sourceStates,
     { waiting: autoRetry.waiting(), tries: autoRetry.tries() });
-  const groupName = favoriteGroupsSnapshot().nameOf(favoriteGroupSource());
-  if (groupName) {
+  const groupName = !isOwnBand(state.band) && favoriteGroupsSnapshot().nameOf(favoriteGroupSource());
+  if (isOwnBand(state.band)) {
+    text = state.sourceFilter === FAVORITES ? 'No favorites yet.' : 'No files.';
+  } else if (groupName) {
     const what = state.band === 'radio' ? 'radio stations' : 'TV channels';
     text = state.country
       ? `No favorite ${what} in ${groupName} for this country.`
@@ -978,7 +1244,7 @@ function renderStationList(force = false) {
 }
 
 export function makeStationOption(station, selected) {
-  const saved = isFavorite(station.id);
+  const saved = stopSaved(station);
   const rating = contentBadgeText(station);
   const sourceLine = el('small', { className: 'tuner-station-details' });
   const picture = cardPictures() ? cardArt.box(station) : null;
@@ -986,12 +1252,30 @@ export function makeStationOption(station, selected) {
   const pill = el('div', {
     className: 'station-pill' + (selected ? ' is-active' : '') + (saved ? ' is-favorite' : '')
       + (picture ? ' has-art' : ''),
+    attrs: { 'data-stop-id': station.id },
   },
   picture,
   el('div', { className: 'tuner-station-text' },
     el('span', { className: 'tuner-station-name', attrs: { title }, text: saved ? `★ ${title}` : title }),
     sourceLine),
   rating ? el('span', { className: 'content-rating-badge', text: rating }) : null);
+  if (station.entries) {
+    const { button } = computerGroupStar(document, station.starEntries || station.entries, title);
+    button.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+    });
+    pill.appendChild(button);
+    const available = station.entries.some(availableEntry);
+    if (station.type === 'video') {
+      const detail = station.detail || getComputerLibrary().folders.find(folder => folder.id === station.entries[0].folder)
+        ?.path?.split(/[\\/]/u).filter(Boolean).at(-1);
+      sourceLine.textContent = [detail !== title && detail, !available && 'Unavailable'].filter(Boolean).join(' · ');
+    } else {
+      sourceLine.textContent = available ? station.detail || 'Computer' : 'Unavailable';
+    }
+    if (!available) pill.setAttribute('aria-disabled', 'true');
+    return pill;
+  }
   pill.__sourceLine = sourceLine;
   pill.__station = station;
   pill.__saved = saved;
@@ -1058,7 +1342,7 @@ function applyCardSize(size) {
 }
 
 /** The band the Tuner is on ('radio' or 'tv'); used for dropped playlists. */
-export function tunerBand() { return state.band; }
+export function tunerBand() { return isOwnBand(state.band) ? '' : state.band; }
 
 export function bindTunerLayout(host, stage, onLayout, band = () => state.band) {
   const app = host.parentElement;
@@ -1079,7 +1363,8 @@ export function bindTunerLayout(host, stage, onLayout, band = () => state.band) 
       width, height, count, captionWidth, band: band(), cardSize: settings.tunerCardSize, stations: settings.tunerStations !== false,
       tone: settings.tunerToneKnobs === true, large: app.classList.contains('video-large'),
       reserved: app.classList.contains('tuner-video-reserved') || app.classList.contains('has-video'),
-      hasVideo: app.classList.contains('has-video') && hasPicture(video) && video.readyState >= 2,
+      hasVideo: app.classList.contains('has-video')
+        && (app.classList.contains('video-switching') || (hasPicture(video) && video.readyState >= 2)),
     };
     if (lastInputs && Object.keys(inputs).every(key => inputs[key] === lastInputs[key])) return;
     lastInputs = inputs;
@@ -1164,6 +1449,13 @@ function syncTunerToggles(settings) {
 
 const subs = [];
 function tearDown() {
+  followed = null;
+  ignoredId = '';
+  turning = tuneAfterLoad = false;
+  queuedStopId = '';
+  pendingStart = null;
+  dialSettle.cancel();
+  favoriteViews.clear();
   state.loadGen += 1;
   state.requestAbort?.abort();
   state.requestAbort = null;
@@ -1182,12 +1474,16 @@ function tearDown() {
 
 export function renderTuner(host) {
   tearDown();
-  // A category chosen earlier this session stays chosen; otherwise the saved
-  // "My favorites" choice decides.
-  if (getState().settings.tunerFavoritesOnly === true) {
-    if (!favoriteGroupSource()) state.sourceFilter = FAVORITES;
-  } else if (isFavoritesSource(state.sourceFilter)) state.sourceFilter = 'all';
+  // The saved preference seeds the first visit. Later visits keep the current
+  // source, including a source chosen to follow playback.
+  if (!ui.root && getState().settings.tunerFavoritesOnly === true) state.sourceFilter = FAVORITES;
   state.cardSize = normalizeTunerCardSize(getState().settings.tunerCardSize);
+  let snapshot = getComputerLibrary();
+  let computerShown = getState().settings.tabsShown?.computer !== false;
+  const readFolders = () => {
+    offlineFolders = new Set(snapshot.folders.filter(folder => folder.available === false).map(folder => folder.id));
+  };
+  readFolders();
   const root = buildShell();
   host.appendChild(root);
   // The dimmed Visualizer behind it, while its setting asks for it.
@@ -1204,10 +1500,33 @@ export function renderTuner(host) {
   subs.push(layout.destroy);
   const artEvents = new AbortController();
   for (const target of [ui.list, document.getElementById('player-art')]) {
-    target.addEventListener('load', syncPlaceholder, { capture: true, signal: artEvents.signal });
+    target.addEventListener('load', () => { syncPlaceholder(); syncPlaybackLine(); }, { capture: true, signal: artEvents.signal });
   }
-  subs.push(() => artEvents.abort(), subscribe('current-item', syncPlaceholder));
-  loadStations();
+  subs.push(() => artEvents.abort(), subscribe('current-item', (item) => {
+    if (!item) chooseManually();
+    else if (pendingStart && pendingStart.itemId !== item.id) pendingStart = null;
+    followPlayback();
+  }), subscribe('tuner-playback-status', (status) => {
+    if (status !== 'Loading…' && pendingStart?.itemId === getState().currentItem?.id) pendingStart = null;
+    renderStationList();
+  }), subscribe('computer-track-message', syncPlaybackLine), subscribe(NOW_PLAYING_EVENT, syncPlaybackLine));
+  subs.push(subscribeComputerLibrary(next => {
+    const itemsChanged = snapshot.items !== next.items;
+    const availabilityChanged = snapshot.folders !== next.folders || snapshot.missingFiles !== next.missingFiles;
+    const foldersChanged = snapshot.folders !== next.folders;
+    snapshot = next;
+    if (!computerShown) return;
+    if (foldersChanged) readFolders();
+    if (itemsChanged) {
+      syncBandButtons();
+      const target = playingBand(followed);
+      if (isOwnBand(state.band) || (isOwnBand(target) && visibleBands(next.items, getState().settings).includes(target))) {
+        cardArt.clear();
+        followPlayback({ reload: true });
+      }
+    } else if (availabilityChanged && isOwnBand(state.band)) renderStationList(true);
+  }));
+  followPlayback({ reload: true });
   root.focus();
   subs.push(subscribe('settings-change', (settings) => {
     if (getState().mode !== 'tuner') return;
@@ -1224,6 +1543,19 @@ export function renderTuner(host) {
     state.enabledSignature = nextSignature;
     state.contentPreference = nextPreference;
     state.favoritesSort = nextSort;
+    const nextShown = settings.tabsShown?.computer !== false;
+    if (nextShown !== computerShown) {
+      computerShown = nextShown;
+      readFolders();
+      syncBandButtons();
+      if (isOwnBand(state.band) || followed?.source === 'computer') {
+        chooseManually();
+        ignoredId = '';
+        followPlayback({ reload: true });
+        return;
+      }
+    }
+    if (isOwnBand(state.band)) return;
     if (isFavoritesSource(state.sourceFilter)) {
       if (sourcesChanged || contentChanged || sortChanged) loadFavoriteStations();
     } else if (sourcesChanged) loadStations();
@@ -1231,13 +1563,17 @@ export function renderTuner(host) {
   }));
   subs.push(subscribe('favorites-change', () => {
     if (getState().mode !== 'tuner') return;
+    favoriteViews.clear();
     if (isFavoritesSource(state.sourceFilter)) loadFavoriteStations();
     else { rebuildSourceSelect(); updateFrequencyDisplay(); renderStationList(true); }
+    if (followed && state.index < 0) followPlayback();
   }));
   subs.push(subscribe(FAVORITE_GROUPS_EVENT, () => {
     if (getState().mode !== 'tuner') return;
+    if (isOwnBand(state.band)) return;
     if (isFavoritesSource(state.sourceFilter)) loadFavoriteStations();
     else rebuildSourceSelect();
+    if (followed && state.index < 0) followPlayback();
   }));
   // A new or removed picture in the station-images folder (Refresh).
   subs.push(onStationImagesChange(() => {

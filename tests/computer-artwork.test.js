@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clearMissingComputerArt, computerArtSource, loadArtworkImage } from '../src/lib/artwork.js';
+import { artworkSourceFor, clearMissingComputerArt, computerArtSource, loadArtworkImage } from '../src/lib/artwork.js';
+import { computerStops } from '../src/modes/tuner-media.js';
 import { createComputerLibrary } from '../src/lib/computer-library.js';
+import { makeComputerItem } from '../src/lib/computer-play.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
@@ -36,6 +38,67 @@ test('computer artwork uses an authenticated same-origin request and remembers 4
     await assert.rejects(loadArtworkImage(new FakeElement('', 'img'), source, { fetchImpl }), { name: 'ArtworkImageError' });
   }
   assert.equal(fetchImpl.mock.callCount(), 2);
+});
+
+test('Tuner video art skips known misses and shares the Computer cover memory across sizes', async t => {
+  resetControlSession();
+  clearMissingComputerArt();
+  t.after(() => { clearMissingComputerArt(); resetControlSession(); });
+  const entries = [
+    { id: 'unreadable', error: 'This file cannot be read.', art: { file: 'poster.jpg' } },
+    { id: 'no-picture', has_cover: false },
+    { id: 'can-have-frame' },
+    { id: 'sidecar', has_cover: false, art: { file: 'poster.jpg' } },
+  ].map(entry => ({ kind: 'video', folder: 'movies', rel: entry.id + '.mp4', ...entry }));
+  const { stations, positions } = computerStops(entries, 'videos');
+  const artFor = (id, options) => artworkSourceFor(stations[positions.get('computer:' + id)], options);
+  assert.equal(artFor('unreadable'), '');
+  assert.equal(artFor('no-picture'), '');
+  assert.equal(artworkSourceFor(makeComputerItem(entries[1])), '');
+  assert.equal(artFor('sidecar'), computerArtSource('sidecar'));
+  assert.equal(artFor('can-have-frame'), computerArtSource('can-have-frame'));
+
+  const computerRequests = [];
+  const fetchImpl = async (url) => {
+    if (url === '/api/v1/session') return session();
+    computerRequests.push(url);
+    return new Response(null, { status: 404 });
+  };
+  const large = computerArtSource('can-have-frame', { large: true });
+  await assert.rejects(loadArtworkImage(imageTarget(), large, { fetchImpl }), { name: 'ArtworkImageError' });
+  assert.equal(artFor('can-have-frame'), '');
+  const small = computerArtSource('can-have-frame');
+  await assert.rejects(loadArtworkImage(imageTarget(), small, { fetchImpl }), { name: 'ArtworkImageError' });
+  assert.deepEqual(computerRequests, [large]);
+});
+
+test('folder cover requests are shared and a missing picture stays cached for the session', async (t) => {
+  resetControlSession();
+  t.after(resetControlSession);
+  const source = computerArtSource('bare-folder-anchor', { folderDepth: 1 });
+  const replacementSource = computerArtSource('other-folder-anchor', { folderDepth: 1 });
+  const folderArtKey = JSON.stringify(['test-root', 'No cover']);
+  const reply = Promise.withResolvers();
+  const fetchImpl = t.mock.fn(async (url) => {
+    if (url === '/api/v1/session') return session();
+    assert.equal(url, source);
+    return reply.promise;
+  });
+  const controller = new AbortController();
+  const cover = (signal, url = source) => assert.rejects(loadArtworkImage(imageTarget(), url, {
+    fetchImpl, signal, folderArtKey,
+  }), { name: 'ArtworkImageError' });
+  const original = cover(controller.signal);
+  await settle();
+  controller.abort();
+  const replacement = cover(undefined, replacementSource);
+  await settle();
+  reply.resolve(new Response(null, { status: 404 }));
+  await Promise.all([original, replacement]);
+  clearMissingComputerArt();
+  await cover(undefined, replacementSource);
+  assert.equal(fetchImpl.mock.callCount(), 2);
+  assert.equal(fetchImpl.mock.calls.filter(({ arguments: [url] }) => url === source).length, 1);
 });
 
 test('computer artwork remembers at most 512 missing covers', async (t) => {

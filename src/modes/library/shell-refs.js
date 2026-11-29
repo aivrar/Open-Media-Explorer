@@ -14,6 +14,8 @@ export const ui = {
   personalControls: null,
   personalType: null,
   favoritesSort: null,
+  favoriteSelection: null,
+  favoriteSelectionCount: null,
   favoriteTitles: null,
   // Favorites categories row (favorite-categories.js)
   favoriteCategories: null,

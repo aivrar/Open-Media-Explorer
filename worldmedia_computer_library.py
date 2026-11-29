@@ -73,7 +73,7 @@ _BOOL_FIELDS = {"lossless", "has_cover", "retry", "duration_estimated", "duratio
 _TRACK_FIELDS = {"audio_tracks", "subtitle_tracks"}
 _ITEM_FIELDS = (_TEXT_FIELDS | _INT_FIELDS | _FLOAT_FIELDS | _BOOL_FIELDS | _TRACK_FIELDS
                 | {"id", "folder", "rel", "size", "mtime", "kind", "ext",
-                   "probed", "chapters", "art", "subs", "rg_measured"})
+                   "probed", "chapters", "art", "folder_art", "subs", "rg_measured"})
 
 
 def _now() -> str:
@@ -187,6 +187,7 @@ def _read_index(path: Path) -> tuple[dict[str, dict], int, int, int, dict[str, t
         identity = item.get("id")
         art = item.get("art", {})
         subs = item.get("subs", [])
+        folder_art = item.get("folder_art", [])
         if (not isinstance(identity, str) or not _IDENTITY.fullmatch(identity) or identity in items
                 or not isinstance(item.get("folder"), str) or not _FOLDER_ID.fullmatch(item["folder"])
                 or not _relative(item.get("rel")) or item.get("kind") not in ("audio", "video")
@@ -196,6 +197,7 @@ def _read_index(path: Path) -> tuple[dict[str, dict], int, int, int, dict[str, t
                 or item["ext"] not in _MEDIA_EXTENSIONS
                 or not isinstance(art, dict) or (art and (art.keys() != {"file"} or not _relative(art["file"])))
                 or not isinstance(subs, list) or len(subs) > 20 or not all(map(_relative, subs))
+                or not isinstance(folder_art, list) or not all(map(_relative, folder_art))
                 or not _valid_row_fields(item)
                 or not 0 <= item.get("duration", 0) <= 10_000_000
                 or ((item.get("duration_estimated") or item.get("duration_validated")) and not item.get("duration"))):
@@ -347,12 +349,17 @@ def _matches_scan_row(current: dict | None, expected: dict) -> bool:
     )
 
 
-def _apply_sidecars(item: dict, subs: list[str], art: str | None) -> dict:
-    if (item.get("subs") or []) == subs and (item.get("art") or {}).get("file") == art:
+def _apply_sidecars(item: dict, subs: list[str], art: str | None, folder_art=()) -> dict:
+    folder_art = list(folder_art)
+    if ((item.get("subs") or []) == subs and (item.get("art") or {}).get("file") == art
+            and item.get("folder_art", []) == folder_art):
         return item
     updated = dict(item)
     updated.pop("subs", None)
     updated.pop("art", None)
+    updated.pop("folder_art", None)
+    if folder_art:
+        updated["folder_art"] = folder_art
     if subs:
         updated["subs"] = subs
     if art:
@@ -565,6 +572,12 @@ class ComputerLibrary:
                 return item, folder
         return None
 
+    def entries_below(self, folder_id: str, prefix: str) -> list[dict]:
+        self.load()
+        with self._lock:
+            return [item for item in self._items.values()
+                    if item["folder"] == folder_id and item["rel"].startswith(prefix)]
+
     def play_properties(self, entry: dict, path: str, cancel: threading.Event) -> dict | None:
         ext, rel = entry["ext"], entry["rel"]
         root_name = os.path.basename(os.path.dirname(path))
@@ -608,7 +621,8 @@ class ComputerLibrary:
                 updated["settling"] = True
             _keep_play_duration(old, updated)
             _keep_measured(old, updated)
-            updated = _apply_sidecars(updated, old.get("subs", []), old.get("art", {}).get("file"))
+            updated = _apply_sidecars(updated, old.get("subs", []), old.get("art", {}).get("file"),
+                                      old.get("folder_art", []))
             if updated != old:
                 self._items[identity] = updated
                 self._counts[old["folder"], old["kind"]] -= 1
@@ -1055,7 +1069,8 @@ class ComputerLibrary:
                         fingerprint = item["size"], item["mtime"]
                         old_fingerprint = (old["size"], old["mtime"]) if old is not None else None
                         if fingerprint in ((current["size"], current["mtime"]), old_fingerprint):
-                            found[key] = _apply_sidecars(current, item.get("subs", []), item.get("art", {}).get("file"))
+                            found[key] = _apply_sidecars(current, item.get("subs", []),
+                                                         item.get("art", {}).get("file"), item.get("folder_art", []))
                 if completed:
                     offline = (self._offline_roots & self._removed) | (offline - self._removed)
                     if offline != self._offline_roots:
@@ -1094,7 +1109,8 @@ class ComputerLibrary:
             if (old["probed"] and not old.get("error")
                     and all(old[field] == new[field] for field in _SYNC_FIELDS)):
                 carried = {**old, "id": key, "folder": new["folder"], "rel": new["rel"]}
-                found[key] = _apply_sidecars(carried, new.get("subs", []), new.get("art", {}).get("file"))
+                found[key] = _apply_sidecars(carried, new.get("subs", []), new.get("art", {}).get("file"),
+                                             new.get("folder_art", []))
                 if not (old.get("retry") or old.get("settling") or old["mtime"] >= recent
                         or self._refresh_opus(old)):
                     pending.pop(key, None)
@@ -1103,11 +1119,11 @@ class ComputerLibrary:
                    unreadable: set, kept: dict, by_rel: dict, old_root, has_rows: bool, recent: int, submit,
                    reserved: set, seen_paths: set | None):
         root_name = os.path.basename(root)
-        remaining = [""]
+        remaining = [("", ())]
         root_id = None
         saw_media = False
         while remaining and not self._cancel.is_set():
-            prefix = remaining.pop()
+            prefix, inherited_art = remaining.pop()
             path = os.path.normpath(os.path.join(root, prefix))
             try:
                 operation = _DirectoryRead(self._cancel)
@@ -1134,12 +1150,21 @@ class ComputerLibrary:
                 unreadable.add(PurePosixPath(prefix))
                 self._advance_walk(skipped=1)
                 continue
-            for name in directories:
-                remaining.append(prefix + name + "/")
             pictures = {}
             for stem, ext, name in sorted(images, key=lambda image: _IMAGE_EXTENSIONS.index(image[1])):
                 pictures.setdefault(stem, name)
             album_art = next((name for stem, name in pictures.items() if stem.startswith("albumart")), None)
+            folder_picture = next((pictures[key] for key in ("folder", "cover", "front", "album", "poster", "movie")
+                                   if key in pictures), album_art)
+            if folder_picture is None and len(images) == 1:
+                stem, _, name = images[0]
+                if not any(stem in (file_stem, file_stem + "-poster") for _, file_stem, _, _ in media):
+                    folder_picture = name
+            # A parent can have artwork and only contain directories. Carry its
+            # picture with the indexed descendants so a tile can request it.
+            folder_art = (*inherited_art, prefix + folder_picture) if folder_picture else inherited_art
+            for name in directories:
+                remaining.append((prefix + name + "/", folder_art))
             numbered = numbered_audio_names([name for name, _, ext, _ in media if ext in AUDIO_EXTENSIONS])
             scanned = 0
             for name, stem, ext, info in media:
@@ -1194,7 +1219,7 @@ class ComputerLibrary:
                 if seen_paths is not None:
                     seen_paths.add(path_key)
                 found[key] = _apply_sidecars(item, [prefix + name for name in subs],
-                                             audio if item["kind"] == "audio" else video)
+                                             audio if item["kind"] == "audio" else video, folder_art)
                 if (not item["probed"] or (item.get("retry") and key not in self._retried)
                         or item.get("settling") or self._refresh_opus(item)):
                     pending[key] = (full_path, root_name, audio, video, numbered, recent)
@@ -1252,7 +1277,7 @@ class ComputerLibrary:
         if item["mtime"] >= recent:
             updated["settling"] = True
         return _apply_sidecars({**updated, **fields, "probed": True}, item.get("subs", []),
-                               audio_art if fields["kind"] == "audio" else video_art)
+                               audio_art if fields["kind"] == "audio" else video_art, item.get("folder_art", []))
 
     def _probe_with_ffprobe(self, cancel: threading.Event, executable: str, item: dict, real: str,
                             root_name: str, numbered: bool) -> dict | None:

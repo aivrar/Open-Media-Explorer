@@ -207,11 +207,6 @@ export function openDetail(item, options = {}) {
     text: item.title,
     attrs: { id: 'library-detail-title' },
   }));
-  if (item.__favoriteName === true && item.__contentHidden !== true) {
-    ui.detailPanel.appendChild(el('p', {
-      className: 'detail-original-name', text: `Original name: ${item.originalTitle || 'Untitled'}`,
-    }));
-  }
   const meta = el('div', { className: 'detail-meta' });
   meta.appendChild(el('span', { className: 'source-badge', text: getSourceLabel(item.source) }));
   if (item.year) meta.appendChild(el('span', { text: String(item.year) }));
@@ -288,10 +283,7 @@ export function openDetail(item, options = {}) {
   detailOtherStreams = otherStreams;
   if (otherStreams.button) actions.appendChild(otherStreams.button);
   const rename = isFavorite(item.id) && !isLocalFileFavorite(item) && item.__contentHidden !== true ? buildRename(item) : null;
-  if (rename) {
-    actions.appendChild(rename.button);
-    if (rename.reset) actions.appendChild(rename.reset);
-  }
+  if (rename) actions.appendChild(rename.button);
   // A picture of the station's own, for favorites and My Playlists stations.
   detailPicture = !local && isSavedItem(item.id) && item.__contentHidden !== true ? buildPictureControls(item) : null;
   if (detailPicture) {
@@ -408,6 +400,7 @@ function buildRename(item) {
   row.appendChild(input);
   row.appendChild(save);
   row.appendChild(cancel);
+  if (reset) row.appendChild(reset);
   form.appendChild(label);
   form.appendChild(row);
   form.appendChild(message);
@@ -459,8 +452,8 @@ function buildRename(item) {
     event.stopPropagation?.();
     close();
   };
-  for (const control of [input, save, cancel]) control.addEventListener('keydown', onEscape);
-  return { button, reset, form, input };
+  for (const control of [input, save, cancel, reset]) control?.addEventListener('keydown', onEscape);
+  return { button, form, input };
 }
 
 /** "Choose picture..." (a file chooser for pictures) and, while the station

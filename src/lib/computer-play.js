@@ -6,7 +6,7 @@ import {
 import { loudnessFields } from './computer-levelling.js';
 import { makeItem } from './item-model.js';
 import { applyComputerMoves, partResumeGeneration, readPartResume, rememberPartResume } from './part-resume.js';
-import { playItem, showComputerSelectionMessage } from './player.js';
+import { playItem, showComputerSelectionMessage, stopComputerQueueAfterSkip } from './player.js';
 
 export const COMPUTER_OFFLINE_TOOLTIP = 'The folder is not connected.';
 const OFFLINE_MESSAGE = 'That folder is not connected.';
@@ -57,6 +57,8 @@ export function makeComputerItem(entry) {
       formatDetails: type === 'video' ? format : formatDetails(entry, { includeBitrate: false }),
       ...(type === 'audio' && entry.bitrate && { bitrate: bitrateText(entry) }),
       ...((entry.art || entry.has_cover) && { hasCover: true }), ...(kind && { kind }),
+      ...(type === 'video' && !entry.art && entry.has_cover === false && { noPicture: true }),
+      ...(entry.folder && entry.art?.file && { coverKey: JSON.stringify([entry.folder, entry.art.file]) }),
       ...(kind === 'Episode' && { episodeTitle: episodeTitle(entry) }),
       ...(chapters.length ? { chapters } : {}),
     } },
@@ -136,7 +138,8 @@ export function computerHlsConfig(HlsLib, startPosition) {
     maxFragLookUpTolerance: 0, // The server playlist has an exact six-second grid.
     manifestLoadPolicy: loadPolicy(20_000, errorRetry),
     playlistLoadPolicy: loadPolicy(20_000, errorRetry),
-    fragLoadPolicy: loadPolicy(40_000, null),
+    // The server can spend 15 seconds on its first encoder, then 30 on its fallback.
+    fragLoadPolicy: loadPolicy(50_000, null),
     fLoader: ComputerFragmentLoader,
   };
 }
@@ -193,8 +196,8 @@ export function moveComputerQueueEntries(moves, entriesById) {
   return destinations;
 }
 
-function playQueuedEntry(selection, { startAt, prepared, automatic = false } = {}) {
-  const options = { computerQueue: selection, automatic };
+function playQueuedEntry(selection, { startAt, prepared, automatic = false, navigation } = {}) {
+  const options = { computerQueue: selection, automatic, navigation };
   if (prepared) options.prepared = prepared;
   if (Number.isFinite(startAt) && startAt >= 0) options.startAt = startAt;
   return selection.play(makeComputerItem(selection.entries[selection.index]), options);
@@ -226,13 +229,21 @@ export async function playComputerEntries(entries, startIndex, {
 }
 
 export function moveComputerQueue(offset, { automatic = false, prepared } = {}) {
-  if (!queue) return;
-  const index = queue.index + offset;
-  if (!queue.entries[index]) return;
-  if (!automatic) return playQueuedEntry({ ...queue, index, failures: 0 }, { prepared });
+  if (!queue?.entries[queue.index + offset]) return;
   cancelComputerAdvance();
-  queue.index = index;
-  return playQueuedEntry(queue, { automatic, prepared });
+  return playNextComputerQueueEntry(queue, { offset, automatic, skipped: false }, prepared) ?? stopComputerQueueAfterSkip();
+}
+
+export function playNextComputerQueueEntry(selection, navigation, prepared) {
+  const { offset, automatic } = navigation;
+  for (let index = selection.index + offset; selection.entries[index]; index += offset) {
+    if (selection.entries[index].error) {
+      navigation.skipped = true;
+      prepared = undefined;
+      continue;
+    }
+    return Promise.resolve(playQueuedEntry({ ...selection, index, failures: 0 }, { automatic, prepared, navigation }));
+  }
 }
 
 export function resetComputerTrackFailures() {
@@ -246,7 +257,10 @@ export function computerTrackFailed(canAdvance) {
   if (queue.failures >= FAILURE_LIMIT || !queue.entries[queue.index + 1] || !canAdvance()) return;
   skipTimer = setTimeout(() => {
     skipTimer = null;
-    if (canAdvance()) Promise.resolve(moveComputerQueue(1, { automatic: true })).catch(() => {});
+    if (canAdvance()) {
+      queue.index++;
+      Promise.resolve(playQueuedEntry(queue, { automatic: true })).catch(() => {});
+    }
   }, SKIP_DELAY_MS);
 }
 

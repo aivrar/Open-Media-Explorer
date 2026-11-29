@@ -18,7 +18,7 @@ export function tunerStageLayout({
   const margin = 2 * unit;
   const room = width - 2 * margin;
   const bankHeight = Math.min(800, height - 2 * margin);
-  const wantsPicture = band === 'tv' && (hasVideo || reserved);
+  const wantsPicture = hasVideo || reserved;
   const short = height < 600;
   const rowHeight = STATION_ROW_HEIGHTS[cardSize] || STATION_ROW_HEIGHTS.small;
   const pitch = rowHeight + STATION_LIST_GAP;

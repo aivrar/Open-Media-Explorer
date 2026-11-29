@@ -11,12 +11,12 @@ import { favoriteGroupsSnapshot, UNCATEGORIZED } from '../../lib/favorite-groups
 import { favoriteNamesSnapshot, withFavoriteName } from '../../lib/favorite-names.js';
 import { detectStreamKind, safeExternalUrl } from '../../lib/item-model.js';
 import { stationStreamAddresses } from '../../lib/station-stream-addresses.js';
-import { el } from './utils.js';
+import { el, setEmptyChip } from './utils.js';
 import { ui } from './shell-refs.js';
 import { view } from './state.js';
 import { isPersonalSource, libraryPool, personalFilters } from './personal.js';
 import { normalizePersonalTypes, personalTypeFilterLabels, PERSONAL_TYPES, togglePersonalType } from './personal-types.js';
-import { filteredItemsForCurrentView, renderResults, renderStatus, updateSentinelStatus } from './render.js';
+import { clearFavoriteSelection, filteredItemsForCurrentView, renderResults, renderStatus, updateSentinelStatus } from './render.js';
 import { buildFavoriteCategories, syncFavoriteCategories } from './favorite-categories.js';
 import { favoriteTitlesButton, syncFavoriteTitles } from './favorite-titles.js';
 
@@ -200,14 +200,15 @@ function selectControl(label, options, onChange) {
   return select;
 }
 
-/** Sync the pressed states of the media type buttons. */
-export function pressTypeButton(group, value) {
+/** Sync the pressed states and optionally show which media types are empty. */
+export function pressTypeButton(group, value, counts = null) {
   const selected = normalizePersonalTypes(value);
   for (const button of group.children) {
     const type = button.getAttribute('data-type');
     const active = type === '' ? selected.length === 0 : selected.includes(type);
     button.classList.toggle('is-active', active);
     button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    setEmptyChip(button, counts ? counts.get(type) || 0 : null, active);
   }
 }
 
@@ -328,7 +329,6 @@ export function buildPersonalControls() {
       on: { click: () => {
         const filters = personalFilters();
         filters.type = togglePersonalType(filters.type, value);
-        pressTypeButton(ui.personalType, filters.type);
         refresh();
       } },
     })));
@@ -477,6 +477,13 @@ export function buildPersonalControls() {
     ui.favoriteTitles, ui.favoritesRemoveAll, favoritesExport.format, ui.favoritesExport, favoritesMessage);
   // Favorites categories: a second row of chips (favorite-categories.js).
   buildFavoriteCategories();
+  ui.favoriteSelectionCount = el('span', { attrs: { role: 'status' } });
+  ui.favoriteSelection = el('div', { className: 'favorite-selection' }, ui.favoriteSelectionCount,
+    el('button', { className: 'chip', text: 'Clear', attrs: { type: 'button', 'aria-label': 'Clear selection' },
+      on: { click: clearFavoriteSelection } }));
+  ui.favoriteSelection.hidden = true;
+  // The selection note floats above the player bar; the search bar's backdrop filter would trap it.
+  (ui.root || ui.personalControls).appendChild(ui.favoriteSelection);
   ui.personalControls.append(ui.personalType, ui.favoritesSort, ui.favoritesActions, ui.favoriteCategories,
     ui.playlistActions, message);
   syncPersonalControls();

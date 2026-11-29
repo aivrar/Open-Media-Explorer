@@ -15,6 +15,10 @@ let nextRequest = 0;
 let lastPick = null;
 let lastSource = '';
 
+export function enabledSurpriseSources(settings) {
+  return SOURCES.filter(({ id }) => settings.enabledSources?.[id] !== false);
+}
+
 export function mountSurprise(host, {
   doc, subscribe, getMode, getSettings, getCurrentItem, random = randomOne, play = playItem,
   playbackActionCount = getPlaybackActionCount,
@@ -62,7 +66,10 @@ export function mountSurprise(host, {
   tag.value = filter.tag;
   tag.addEventListener('input', () => { filter.tag = tag.value.trim().toLowerCase(); });
   const sourceSelect = control('select', 'chip np-surprise-source', { 'aria-label': 'Surprise source' });
-  sourceSelect.addEventListener('change', () => { filter.source = sourceSelect.value; });
+  sourceSelect.addEventListener('change', () => {
+    filter.source = sourceSelect.value;
+    syncTypes();
+  });
   const status = control('div', 'np-surprise-status', { role: 'status' });
 
   function canPlay(item) {
@@ -70,9 +77,17 @@ export function mountSurprise(host, {
     return settings.enabledSources?.[item.source] !== false && isContentAllowed(item, settings);
   }
 
+  function syncTypes() {
+    const sources = enabledSurpriseSources(getSettings()).filter(({ id }) => filter.source === 'all' || id === filter.source);
+    for (const [type, chip] of chips) {
+      chip.disabled = Boolean(type) && !sources.some(({ types }) => types.includes(type));
+      if (chip.disabled && filter.type === type) filter.type = '';
+    }
+    syncChips();
+  }
+
   function syncSettings() {
-    const settings = getSettings();
-    const enabled = SOURCES.filter(({ id }) => settings.enabledSources?.[id] !== false);
+    const enabled = enabledSurpriseSources(getSettings());
     if (filter.source !== 'all' && !enabled.some(({ id }) => id === filter.source)) filter.source = 'all';
     sourceSelect.replaceChildren();
     for (const [value, label] of [['all', 'Any source'], ...enabled.map(({ id, displayName }) => [id, displayName])]) {
@@ -82,6 +97,7 @@ export function mountSurprise(host, {
       sourceSelect.appendChild(option);
     }
     sourceSelect.value = filter.source;
+    syncTypes();
     if (lastPick && !canPlay(lastPick)) {
       lastPick = null;
       if (!loading) syncPick();
@@ -109,7 +125,7 @@ export function mountSurprise(host, {
     button.disabled = true;
 
     try {
-      const enabled = SOURCES.filter((s) => getSettings().enabledSources?.[s.id] !== false);
+      const enabled = enabledSurpriseSources(getSettings());
       const filterType = filter.type;
       const filterCountry = filter.country;
       const filterTag = filter.tag;

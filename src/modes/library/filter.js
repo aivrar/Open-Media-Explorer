@@ -30,9 +30,9 @@ function languageKey(value) {
   return languageAliases.get(token) || token;
 }
 
-export function filterItems(items) {
+export function filterItems(items, { ignorePersonalTypes = false } = {}) {
   const inCategory = favoritesCategoryTest();
-  return items.filter((it) => itemPassesFilters(it, inCategory));
+  return items.filter((it) => itemPassesFilters(it, inCategory, ignorePersonalTypes));
 }
 
 /** For the Favorites category chips: a test for "is this favorite in the
@@ -48,7 +48,7 @@ export function favoritesCategoryTest() {
   return (id) => groups.groupOf(id) === category;
 }
 
-export function itemPassesFilters(it, inCategory = favoritesCategoryTest()) {
+export function itemPassesFilters(it, inCategory = favoritesCategoryTest(), ignorePersonalTypes = false) {
   const onFavorites = view.activeSource === 'favorites';
   const personal = isPersonalSource();
 
@@ -62,7 +62,7 @@ export function itemPassesFilters(it, inCategory = favoritesCategoryTest()) {
 
   if (personal) {
     const filters = personalFilters();
-    const types = normalizePersonalTypes(filters.type);
+    const types = ignorePersonalTypes ? [] : normalizePersonalTypes(filters.type);
     if (types.length > 0 && types.length < PERSONAL_TYPES.length && !types.includes(it.type)) return false;
     const query = filters.query.trim().toLocaleLowerCase();
     // A renamed favorite is found by its new name and by the station's own.

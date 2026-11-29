@@ -21,6 +21,7 @@ export function mountTunerStationList(list, content, { makeOption, tune, onRende
   const controller = new AbortController();
   let stations = [];
   let selected = -1;
+  let dialIndex = -1;
   let active = -1;
   let rowHeight = STATION_ROW_HEIGHTS.small;
   let height = 0;
@@ -74,6 +75,20 @@ export function mountTunerStationList(list, content, { makeOption, tune, onRende
     }
     if (focusedOption) list.setAttribute('aria-activedescendant', optionId(active));
     else list.removeAttribute('aria-activedescendant');
+  }
+
+  function markOption(index, isSelected) {
+    const option = rendered && content.children[index - rendered.start];
+    if (!option) return;
+    option.classList.toggle('is-active', isSelected);
+    option.setAttribute('aria-selected', String(isSelected));
+  }
+
+  function select(index) {
+    if (index === selected) return;
+    markOption(selected, false);
+    selected = index;
+    markOption(selected, true);
   }
 
   function setScroll(top, total) {
@@ -176,14 +191,17 @@ export function mountTunerStationList(list, content, { makeOption, tune, onRende
   }, options);
 
   return {
-    update(nextStations, index, nextHeight, size, force = false, nextColumns = 1) {
+    update(nextStations, index, nextHeight, size, force = false, nextColumns = 1, playingIndex = index) {
       const newRowHeight = STATION_ROW_HEIGHTS[size];
-      const changed = nextStations !== stations || index !== selected || nextHeight !== height
+      const changed = nextStations !== stations || index !== dialIndex || nextHeight !== height
         || columns !== nextColumns || rowHeight !== newRowHeight;
       force ||= changed;
       columns = nextColumns;
       stations = nextStations;
-      selected = stations.length ? index : -1;
+      dialIndex = index;
+      const nextSelected = stations.length ? playingIndex : -1;
+      if (force) selected = nextSelected;
+      else select(nextSelected);
       height = nextHeight;
       rowHeight = newRowHeight;
       list.tabIndex = height && stations.length ? 0 : -1;
@@ -197,21 +215,22 @@ export function mountTunerStationList(list, content, { makeOption, tune, onRende
       const { stride, total } = stationListWindow(stations.length, rowHeight, height, 0, columns);
       content.style.height = `${total}px`;
       if (force) {
-        active = selected;
+        active = dialIndex;
         // Playback can resize the tuner after the click handler has returned.
-        if (clicked?.stations === stations && clicked.index === selected) {
+        if (clicked?.stations === stations && clicked.index === dialIndex) {
           draw(force);
-          const option = content.children[selected - rendered.start];
+          const option = content.children[dialIndex - rendered.start];
           const before = list.scrollTop;
-          revealClickedRow(selected, option);
+          revealClickedRow(dialIndex, option);
           if (list.scrollTop !== before) draw();
           return;
         }
         clearPointerSelection();
-        setScroll(tunedScrollTop(selected, columns, stride, height, total), total);
+        setScroll(tunedScrollTop(dialIndex, columns, stride, height, total), total);
       }
       draw(force);
     },
+    select,
     clearPointerSelection,
     destroy() { controller.abort(); },
   };

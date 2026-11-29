@@ -24,7 +24,7 @@ const scheduler = createFavoriteTitleScheduler({
   isEligible: (id, url) => !!mounted?.eligibleItem(id, url),
   request(id, url, signal) {
     const item = mounted?.eligibleItem(id, url);
-    if (!item) return null;
+    if (!item) throw new DOMException('Favorite is unavailable.', 'AbortError');
     return controlRequest('/api/v1/streams/title-peek', {
       method: 'POST', ownConnection: true, signal,
       beforeSend: () => {
@@ -37,7 +37,9 @@ const scheduler = createFavoriteTitleScheduler({
         media_type: peekMediaType(item, url),
         capture_headers: item.capture_headers || {},
         source: item.source,
-        title: item.originalTitle || item.title,
+        // Registration accepts at most 512 characters, including for imported station names.
+        title: Array.from((item.originalTitle || item.title || '').replace(/[\r\n\0]+/g, ' ').trim())
+          .slice(0, 512).join('') || id,
       },
     });
   },
@@ -71,15 +73,26 @@ export function mountFavoriteTitles(host, button) {
   const lines = new Map();
   let observer;
   let mutations;
+  let playback = getNowPlaying();
 
-  function playbackId() {
+  function hasPlaybackTitle(id) {
     const { currentItem, isPlaying } = getState();
-    return isPlaying ? currentItem?.id : null;
+    return isPlaying && currentItem?.id === id && playback?.itemId === id;
   }
 
   function enabled() {
-    return getState().settings.showFavoriteTitles === true
+    const { settings, mode } = getState();
+    return settings.showFavoriteTitles === true && mode === 'library'
       && view.activeSource === 'favorites' && !document.hidden;
+  }
+
+  function rememberPlayback() {
+    if (!playback?.title || !hasPlaybackTitle(playback.itemId)) return;
+    const id = playback.itemId;
+    const item = cards.get(id)?.__item || getState().favorites.find((favorite) => favorite.id === id);
+    if (item?.type !== 'radio' || item.__contentHidden === true) return;
+    const url = effectiveAddress(item);
+    if (url) scheduler.rememberPlayback(id, url, playback.title);
   }
 
   function eligibleItem(id, url) {
@@ -87,7 +100,7 @@ export function mountFavoriteTitles(host, button) {
     const item = card?.__item;
     if (!enabled() || !card || card.parentElement !== host || card.isConnected === false || !intersecting.has(card)
         || item?.id !== id || item.type !== 'radio' || item.__contentHidden === true
-        || id === playbackId() || item.delivery === 'on-demand' || !url
+        || (hasPlaybackTitle(id) && scheduler.titleFor(id, url)) || item.delivery === 'on-demand' || !url
         || effectiveAddress(item) !== url || peekMediaType(item, url) !== 'audio') return null;
     return item;
   }
@@ -103,16 +116,9 @@ export function mountFavoriteTitles(host, button) {
   function paint(id) {
     const card = cards.get(id);
     if (!card?.__titleNode) return;
-    const playing = id === playbackId();
-    const playback = playing ? getNowPlaying() : null;
     const item = card.__item;
     const url = effectiveAddress(item);
-    let title = '';
-    if (playing) {
-      if (playback?.itemId === id) title = playback.title;
-    } else if (peekMediaType(item, url) === 'audio') {
-      title = scheduler.titleFor(id, url);
-    }
+    const title = peekMediaType(item, url) === 'audio' ? scheduler.titleFor(id, url) : '';
     const line = lines.get(card);
     if (line && (line.getAttribute('title') || '') === title) return;
     const { performer, song } = splitFavoriteTitle(title);
@@ -187,23 +193,25 @@ export function mountFavoriteTitles(host, button) {
     }
     // The viewport observer also clips against the Library's results scroller.
     observer = new IntersectionObserver((entries, source) => {
-      if (source !== observer || document.hidden || view.activeSource !== 'favorites') return;
+      if (source !== observer || !enabled()) return;
       for (const { target, isIntersecting, intersectionRatio } of entries) {
         if (target.parentElement !== host) continue;
         if (isIntersecting && intersectionRatio > 0) intersecting.add(target);
         else intersecting.delete(target);
       }
       updateVisible();
-    });
+    // A zero-area edge intersection must notify again when it becomes visible.
+    }, { threshold: [0, Number.EPSILON] });
     mutations = new MutationObserver(collectCards);
     mutations.observe(host, { childList: true });
+    rememberPlayback();
     scheduler.setActive(true);
     collectCards();
   }
 
   function syncPlayback() {
     if (!observer) return;
-    for (const id of cards.keys()) paint(id);
+    rememberPlayback();
     updateVisible();
   }
 
@@ -216,8 +224,15 @@ export function mountFavoriteTitles(host, button) {
       if (observer) collectCards();
     }),
     subscribe('playing-change', syncPlayback),
-    subscribe('current-item', syncPlayback),
-    subscribe(NOW_PLAYING_EVENT, syncPlayback),
+    subscribe('current-item', (item) => {
+      if (playback?.itemId !== item?.id) playback = null;
+      syncPlayback();
+    }),
+    subscribe(NOW_PLAYING_EVENT, (song) => {
+      if (song?.itemId !== getState().currentItem?.id) return;
+      playback = song?.title ? song : null;
+      syncPlayback();
+    }),
   ];
   document.addEventListener('visibilitychange', sync);
   sync();

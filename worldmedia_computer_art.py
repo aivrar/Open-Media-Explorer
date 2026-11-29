@@ -189,6 +189,35 @@ def _no_art() -> ApiError:
     return ApiError(HTTPStatus.NOT_FOUND, "COMPUTER_ART_NOT_FOUND", "No picture was found.")
 
 
+def _file_sources(entry):
+    artwork = entry.get("art", {}).get("file")
+    if artwork:
+        yield "sidecar", artwork
+    if entry.get("has_cover"):
+        yield "cover", entry["rel"]
+    if entry["kind"] == "video":
+        yield "frame", entry["rel"]
+
+
+def _folder_sources(entries, parent):
+    # Sorting by directory puts each folder's art and direct files before its children.
+    pictures = {}
+    files = []
+    for entry in entries:
+        for rel in entry.get("folder_art", []):
+            directory = tuple(rel.split("/")[:-1])
+            if directory[:len(parent)] == parent:
+                pictures.setdefault(rel, (directory, 0, rel, entry))
+        duration = entry.get("duration")
+        snippet = entry["kind"] == "audio" and duration is not None and 0 <= duration < 2
+        if not snippet and not entry.get("error"):
+            files.append((tuple(entry["rel"].split("/")[:-1]), 1, entry["rel"], entry))
+    for _, is_file, rel, entry in sorted([*pictures.values(), *files], key=lambda candidate: candidate[:3]):
+        sources = _file_sources(entry) if is_file else (("sidecar", rel),)
+        for source, path in sources:
+            yield entry, source, path, not is_file
+
+
 class ComputerArt:
     def __init__(self, cache: Path, *, ffmpeg, runner=_run_ffmpeg, clock=time.monotonic) -> None:
         self.cache = cache
@@ -203,30 +232,40 @@ class ComputerArt:
         self._trim_thread: threading.Thread | None = None
         self._trim_pending = False
 
-    def read(self, folders, identity: str, *, large: bool = False, client_gone=lambda: False) -> tuple[bytes, str, str]:
+    def read(self, folders, identity: str, *, large: bool = False, folder_depth: int | None = None,
+             client_gone=lambda: False) -> tuple[bytes, str, str]:
         self._check_request(client_gone)
         result = folders.library.entry_with_folder(identity)
         if result is None:
             raise _no_art()
         entry, folder = result
-        media = folders.allowed_path(folder, entry["rel"])
-        if media is None:
-            raise _no_art()
-        artwork = entry.get("art", {}).get("file")
-        sources = []
-        if artwork:
-            sources.append(("sidecar", artwork))
-        if entry.get("has_cover"):
-            sources.append(("cover", entry["rel"]))
-        if entry["kind"] == "video":
-            sources.append(("frame", entry["rel"]))
-        executable = self._ffmpeg() if sources else None
-        for source, rel in sources:
-            path = folders.allowed_path(folder, rel) if source == "sidecar" else media
+        if folder_depth is None:
+            sources = ((entry, source, rel, False) for source, rel in _file_sources(entry))
+        else:
+            segments = entry["rel"].split("/")
+            if not 0 <= folder_depth < len(segments):
+                raise _no_art()
+            parent = tuple(segments[:folder_depth])
+            prefix = "/".join(parent) + "/" if parent else ""
+            sources = _folder_sources(folders.library.entries_below(entry["folder"], prefix), parent)
+        executable = None
+        checked_ffmpeg = False
+        sidecars = set()
+        for entry, source, rel, folder_picture in sources:
+            self._check_request(client_gone)
+            if source == "sidecar":
+                if rel in sidecars or (not folder_picture and folders.allowed_path(folder, entry["rel"]) is None):
+                    continue
+                sidecars.add(rel)
+            path = folders.allowed_path(folder, rel)
             if path is None:
                 continue
+            if not checked_ffmpeg:
+                executable = self._ffmpeg()
+                checked_ffmpeg = True
             if executable:
-                data = self._thumbnail(folders, entry, executable, source, rel, path, large, client_gone)
+                data = self._thumbnail(folders, entry, executable, source, rel, path, large, client_gone,
+                                       folder_picture=folder_picture)
                 content_type = "image/jpeg" if data else None
             elif source == "sidecar":
                 try:
@@ -240,7 +279,8 @@ class ComputerArt:
                 return data, content_type, '"' + hashlib.sha256(data).hexdigest() + '"'
         raise _no_art()
 
-    def _thumbnail(self, folders, entry, executable, source, rel, path, large, client_gone) -> bytes | None:
+    def _thumbnail(self, folders, entry, executable, source, rel, path, large, client_gone,
+                   *, folder_picture=False) -> bytes | None:
         fingerprint = self._fingerprint(entry, source, rel, path, large)
         if fingerprint is None:
             return None
@@ -257,8 +297,8 @@ class ComputerArt:
                 return data
             # Files or folders can change while the request waits for a worker.
             folder = folders.saved_folder(entry["folder"])
-            media = folders.allowed_path(folder, entry["rel"])
-            checked = folders.allowed_path(folder, rel) if source == "sidecar" and media else media
+            media = folders.allowed_path(folder, entry["rel"]) if not folder_picture else None
+            checked = folders.allowed_path(folder, rel) if source == "sidecar" and (folder_picture or media) else media
             if checked != path or self._fingerprint(entry, source, rel, path, large) != fingerprint:
                 return None
             if source == "cover":
@@ -282,7 +322,8 @@ class ComputerArt:
         if source == "cover" and (entry.get("size"), entry.get("mtime")) == (info.st_size, info.st_mtime_ns):
             cover_stream = entry.get("cover_stream")
         frame_time = _frame_time(entry) if source == "frame" else None
-        fields = (entry["id"], source, rel, info.st_size, info.st_mtime_ns, cover_stream, frame_time,
+        identity = entry["folder"] if source == "sidecar" else entry["id"]
+        fields = (identity, source, rel, info.st_size, info.st_mtime_ns, cover_stream, frame_time,
                   "large" if large else "small", _FORMAT_VERSION)
         key = hashlib.sha256(json.dumps(fields).encode("ascii")).hexdigest()
         return key, cover_stream

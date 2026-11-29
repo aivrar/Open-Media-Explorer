@@ -1,10 +1,11 @@
+import { computerArtSource } from '../lib/artwork.js';
 import {
   audioLayout, durationText, durationTooltip, entrySearch, episodeCode, episodeTitle, fileName, movieBadges,
-  movieCodec, movieCodecs, movieResolution, pluralCount, sizeText, totalLengthText,
+  isAudioSnippet, movieCodec, movieCodecs, movieResolution, pluralCount, sizeText, totalLengthText,
 } from '../lib/computer-catalog.js';
 import { mountAlbumGrid, mountComputerCards, computerCover } from './computer-albums.js';
 import { normalizeChapters } from './computer-chapters.js';
-import { mountComputerTable, SONG_COLUMNS, VIDEO_COLUMNS } from './computer-table.js';
+import { mountComputerTable, SONG_COLUMNS, VIDEO_COLUMNS, trackColumns } from './computer-table.js';
 import { computerFileStar, computerGroupStar } from './computer-star.js';
 
 const facts = (...parts) => parts.filter(Boolean).join(' · ');
@@ -55,11 +56,12 @@ function update(list, rows, saved, { part, table = false, leading } = {}) {
   else list.update(rows, location?.top, restore);
 }
 
-export function mountGroupCards(host, type, entries, { open, loadImage, windowOptions, saved, empty }) {
+export function mountGroupCards(host, type, entries, { open, loadImage, windowOptions, saved, empty, tileActions }) {
   const [label, detail, describe, poster] = {
     artists: ['Artists', 'artist', (item) => ({
       facts: facts(pluralCount(item.albums.length, 'album'), songs(item.entries.length)),
     })],
+    genres: ['Genres', 'genre', (item) => ({ facts: songs(item.entries.length) })],
     shows: ['Shows', 'show', (item) => ({
       facts: facts(pluralCount(item.seasons.size, 'season'), pluralCount(item.entries.length, 'episode')),
     }), true],
@@ -70,7 +72,7 @@ export function mountGroupCards(host, type, entries, { open, loadImage, windowOp
   const cards = mountComputerCards(host, {
     label, describe, poster, width: poster ? 144 : undefined, height: poster ? 290 : undefined,
     onOpen: (item, index) => open(detail, item.key, remember(cards, item, index)),
-    loadImage, windowOptions,
+    loadImage, windowOptions, ...tileActions,
     fileEntry: type === 'audiobooks' ? (book) => book.entries.length === 1 ? book.entries[0] : null : undefined,
   });
   update(cards, entries, saved);
@@ -179,10 +181,24 @@ export function mountMusicCollection(host, item, albums, {
   return screen;
 }
 
-const folderEntries = (folder) => folder.entries.slice(folder.start, folder.end);
+export const folderPlaybackEntries = (folder) => folder.entries.slice(folder.start, folder.end)
+  .filter((entry) => !isAudioSnippet(entry));
+const folderCount = (folder) => folder.trackCount || folder.end - folder.start;
+
+function playFolderRow(play, entries, index) {
+  const entry = entries[index];
+  if (isAudioSnippet(entry)) return play([entry], 0);
+  const queue = entries.filter((file) => !isAudioSnippet(file));
+  return play(queue, queue.indexOf(entry));
+}
+
+function folderCoverSource(folder) {
+  if (folder.offline || folder.start === folder.end) return '';
+  return computerArtSource(folder.artEntryId, { folderDepth: JSON.parse(folder.key).length - 1 });
+}
 
 export function mountFolderBrowser(host, tree, folder, {
-  kind, query, open, onBack, goToFolder, play, currentId, technical, windowOptions, saved, empty, offline, onOffline,
+  kind, query, open, onBack, goToFolder, play, currentId, technical, windowOptions, saved, empty, offline, onOffline, loadImage, tileActions,
 }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'section', 'computer-album-page');
@@ -206,50 +222,158 @@ export function mountFolderBrowser(host, tree, folder, {
         : button(doc, name, () => goToFolder(part?.key));
       crumb.title = part?.path || name;
       if (current) {
-        titled(crumb, part.path, part.error);
         crumb.setAttribute('aria-current', 'location');
       }
       crumbs.append(crumb);
     }
-    const playFolder = button(doc, 'Play folder', () => play(folderEntries(folder), 0), true);
-    playFolder.disabled = folder.start === folder.end;
+    const playFolder = button(doc, 'Play folder', () => play(folderPlaybackEntries(folder), 0), true);
+    playFolder.disabled = !folder.trackCount;
     header.append(back, crumbs, playFolder);
     page.append(header);
   }
-  if (folder?.error) page.title = folder.error;
   host.append(page);
 
+  const grid = mountComputerCards(page, {
+    label: 'Folders', loadImage, windowOptions, coverSource: folderCoverSource, overscan: 0,
+    describe: (directory) => ({
+      facts: directory.offline ? 'Not connected' : pluralCount(folderCount(directory), noun),
+    }),
+    onOpen: (directory, index) => open('folder', directory.key, {
+      ...remember(grid, directory, index, 'folders'), filesTop: table.viewport.scrollTop,
+    }),
+    ...tileActions,
+  });
+  if (tileActions) {
+    update(grid, directories, { ...saved, top: saved?.top ?? saved?.foldersTop, part: 'folders' }, { part: 'folders' });
+    grid.viewport.hidden = !directories.length;
+    return { ...grid, empty: directories.length ? '' : empty('folders'), destroy() { grid.destroy(); page.remove(); } };
+  }
   const table = mountComputerTable(page, {
     columns: isVideo ? VIDEO_COLUMNS : SONG_COLUMNS, layout: isVideo ? 'videos' : 'songs',
-    label: folder?.title || 'Folders', currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
-    onPlay: (index) => play(entries, index),
+    label: folder?.title || 'Folder files', currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
+    onPlay: (index) => playFolderRow(play, entries, index),
   });
-  const rows = directories.map((directory, index) => ({
-    key: directory.key, folder: directory, facts: pluralCount(directory.end - directory.start, noun),
-    action: () => open('folder', directory.key, remember(table, directory, index)),
-  }));
   const screen = {
-    ...table, focus: () => back ? back.focus() : table.focus(0),
+    focus: () => back ? back.focus() : (grid.viewport.hidden ? table : grid).focus(0),
+    markPlaying: table.markPlaying,
+    markFavorites: table.markFavorites,
+    location() {
+      const positions = { foldersTop: grid.position(), filesTop: table.viewport.scrollTop };
+      const row = grid.focusedRow();
+      if (row) return { ...positions, ...row, part: 'folders' };
+      const file = table.focusedRow();
+      return file ? { ...positions, ...file, part: 'files' } : positions;
+    },
     updateQuery(text, location) {
       const matches = entrySearch(text, { paths: true });
       entries = folder?.files || [];
       if (matches) {
         entries = [];
+        const snippets = [];
         const all = folder?.entries || tree.entries;
         const end = folder?.end ?? all.length;
         for (let index = folder?.start ?? 0; index < end; index++) {
-          if (matches(all[index])) entries.push(all[index]);
+          const entry = all[index];
+          if (matches(entry)) (isAudioSnippet(entry) ? snippets : entries).push(entry);
         }
+        entries = entries.concat(snippets);
       }
-      const leading = matches ? [] : rows;
-      update(table, entries, location, { table: true, leading });
-      table.viewport.hidden = !entries.length && !leading.length;
-      screen.empty = table.viewport.hidden ? empty(folder || matches ? `${noun}s` : 'folders') : '';
+      const visible = matches ? [] : directories;
+      grid.viewport.hidden = !visible.length;
+      table.viewport.hidden = !entries.length;
+      update(grid, visible, {
+        top: location?.foldersTop ?? location?.top, part: 'folders',
+        ...(location?.part === 'folders' && location),
+      }, { part: 'folders' });
+      update(table, entries, {
+        top: location?.filesTop ?? location?.top, part: 'files',
+        ...(location?.part === 'files' && location),
+      }, { part: 'files', table: true });
+      screen.empty = grid.viewport.hidden && table.viewport.hidden ? empty(folder || matches ? `${noun}s` : 'folders') : '';
     },
-    destroy() { table.destroy(); page.remove(); },
+    destroy() { grid.destroy(); table.destroy(); page.remove(); },
   };
   screen.updateQuery(query, saved);
   return screen;
+}
+
+function musicSongsPage(host, item, { loadImage, coverSource, actions = [], count }) {
+  const doc = host.ownerDocument;
+  const page = element(doc, 'div', 'computer-album-page');
+  const hero = element(doc, 'div', 'computer-album-hero');
+  const { tile, dispose } = computerCover(doc, item, { priority: 30, loadImage, coverSource });
+  const heading = titled(element(doc, 'h2', 'computer-detail-title', item.title), item.path || item.title, item.error);
+  const details = element(doc, 'div', 'computer-album-details');
+  details.append(heading, element(doc, 'div', 'computer-quiet', count));
+  if (actions.length) {
+    const controls = element(doc, 'div', 'computer-album-actions');
+    controls.append(...actions);
+    details.append(controls);
+  }
+  hero.append(tile, details);
+  page.append(hero);
+  host.append(page);
+  return { page, dispose };
+}
+
+export function mountGroupedSongs(host, type, item, albums, {
+  loadImage, play, currentId, technical, windowOptions, offline, onOffline, saved,
+}) {
+  const artist = type === 'artist';
+  const entries = artist ? item.songs : item.entries;
+  const doc = host.ownerDocument;
+  const star = artist ? computerGroupStar(doc, entries, 'artist') : null;
+  const { page, dispose } = musicSongsPage(host, { ...item, artEntryId: item.artEntryId || albums?.[0]?.artEntryId }, {
+    loadImage, count: songs(entries.length),
+    actions: star ? [
+      button(doc, 'Play all', () => play(entries, 0), true),
+      button(doc, 'Shuffle', () => play(entries, Math.floor(Math.random() * entries.length), { shuffle: true })),
+      star.button,
+    ] : [],
+  });
+  const columns = trackColumns({});
+  if (artist) columns.splice(2, 0, { ...SONG_COLUMNS[2], wrap: false });
+  const rows = artist ? entries : albums.flatMap((album) => [
+    { heading: album.title },
+    ...album.tracks.map((entry, index) => ({ entry, index, album })),
+  ]);
+  const table = mountComputerTable(page, {
+    columns, label: artist ? 'Artist songs' : 'Genre songs', layout: 'panel-songs',
+    currentId, technical, windowOptions, offline, onOffline, structured: !artist,
+    onPlay: (index) => play(entries, index),
+    rowFor: artist ? undefined : (row) => row.album
+      ? { ...row, action: () => play(row.album.tracks, row.index) }
+      : row,
+  });
+  update(table, rows, saved, { table: true });
+  return {
+    ...table,
+    markFavorites() { star?.sync(); table.markFavorites(); },
+    destroy() { dispose?.(); table.destroy(); page.remove(); },
+  };
+}
+
+export function mountFolderSongs(host, folder, {
+  loadImage, play, currentId, technical, windowOptions, offline, onOffline, saved, openFolder,
+}) {
+  const playFolder = button(host.ownerDocument, 'Play folder', () => play(folderPlaybackEntries(folder), 0), true);
+  playFolder.disabled = !folder.trackCount;
+  const { page, dispose } = musicSongsPage(host, folder, {
+    loadImage, coverSource: folderCoverSource, actions: [playFolder],
+    count: folder.offline ? 'Not connected' : songs(folderCount(folder)),
+  });
+  const list = mountComputerTable(page, {
+    columns: trackColumns({}), label: 'Folder songs', layout: 'panel-songs',
+    currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
+    onPlay: (index) => playFolderRow(play, folder.files, index),
+  });
+  const directories = Array.from(folder.children.values(), (child, index) => ({
+    key: child.key, folder: child,
+    facts: child.offline ? 'Not connected' : songs(folderCount(child)),
+    action: () => openFolder(child, { key: child.key, index, top: list.viewport.scrollTop }),
+  }));
+  update(list, folder.files, saved, { table: true, leading: directories });
+  return { ...list, destroy() { dispose?.(); list.destroy(); page.remove(); } };
 }
 
 export function mountShowPage(host, show, { onBack, play, currentId, technical, windowOptions, saved, query, empty, offline, onOffline }) {

@@ -93,8 +93,12 @@ test('Settings, About, Library, Tuner, Surprise me, and the production harness c
   assert.match(files['src/modes/about.js'], /s\.rightsNote/);
   assert.match(files['src/modes/library/sidebar.js'], /items:\s*SOURCES\.map/);
   const name = 'src/modes/tuner.js';
-  assert.match(files[name], /function liveSources\(\)/);
-  assert.match(files[name], /source\.capabilities\.some/);
+  const liveSources = files[name].match(/function liveSources\([^)]*\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(liveSources);
+  assert.match(liveSources, /SOURCES\.filter/);
+  assert.match(liveSources, /source\.types\.includes\(band\)/);
+  assert.match(liveSources, /source\.capabilities\.some/);
+  assert.match(liveSources, /enabledSources\[source\.id\] !== false/);
   assert.match(files[name], /contentAwareLiveSourceIds/);
   assert.match(files[name], /enabledSignature/);
   assert.match(files['src/modes/now-playing-surprise.js'], /SOURCES\.filter/);

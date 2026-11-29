@@ -33,18 +33,21 @@ export const PLAYBACK_ARTWORK_CONCURRENCY = 1;
 export const PLAYBACK_ARTWORK_IMAGE_CONCURRENCY = 2;
 
 const LOCAL_ASSET_RELAY = /^\/api\/v1\/assets\/[A-Za-z0-9_-]{16,}$/;
-const COMPUTER_ART_ROUTE = /^\/api\/v1\/computer\/art\/[A-Za-z0-9_-]+(?:\?size=large)?$/;
+const COMPUTER_ART_ROUTE = /^\/api\/v1\/computer\/art\/[A-Za-z0-9_-]+(?:\?(?:size=large|folder=[0-9]{1,5}))?$/;
 const MISSING_COMPUTER_ART_LIMIT = 512;
 let missingComputerArt = new Set();
+const missingFolderArt = new Set();
+const folderArtRequests = new Map();
 const computerImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 export function clearMissingComputerArt() {
   missingComputerArt = new Set();
 }
 
-export function computerArtSource(entryId, { large = false } = {}) {
-  return typeof entryId === 'string' && /^[A-Za-z0-9_-]+$/.test(entryId)
-    ? `/api/v1/computer/art/${entryId}${large ? '?size=large' : ''}` : '';
+export function computerArtSource(entryId, { large = false, folderDepth } = {}) {
+  if (typeof entryId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(entryId)) return '';
+  const query = folderDepth != null ? `?folder=${folderDepth}` : large ? '?size=large' : '';
+  return `/api/v1/computer/art/${entryId}${query}`;
 }
 
 export function computerArtworkTile(doc, title) {
@@ -68,8 +71,76 @@ export function isArtworkRelayUrl(value) {
 
 export function computerItemArtSource(item, options) {
   const computer = item?._extra?.computer;
-  if (computer?.unreadable) return '';
-  return item?.type === 'video' || computer?.hasCover ? computerArtSource(computer?.id, options) : '';
+  if (computer?.unreadable || computer?.noPicture) return '';
+  if (item?.type !== 'video' && !computer?.hasCover) return '';
+  const source = computerArtSource(computer?.id, options);
+  return missingComputerArt.has(source.split('?')[0]) ? '' : source;
+}
+
+export function computerItemArtKey(item, source) {
+  return source && (item._extra?.computer?.coverKey || source);
+}
+
+// Decode replacements off-screen. A cancelled request never changes the
+// displayed image, and the previous blob stays alive until all users swap.
+export function createComputerArtworkSwap(doc, display, { loadImage = loadArtworkImage, priority } = {}) {
+  let shown = '';
+  let url = '';
+  let etag = '';
+  let pending;
+  function replace(key, next, tag = '') {
+    const previous = url;
+    shown = key;
+    url = next;
+    etag = tag;
+    display(next);
+    if (previous) URL.revokeObjectURL(previous);
+  }
+  return {
+    show(key, source) {
+      if (pending?.key === key) return;
+      pending?.controller.abort();
+      pending = null;
+      if (!source) {
+        if (shown) replace('', '');
+        return;
+      }
+      if (shown === key) return;
+      const controller = new AbortController();
+      const image = doc.createElement('img');
+      const request = { key, controller };
+      pending = request;
+      let retained = '';
+      let nextTag = '';
+      let sameContent = false;
+      loadImage(image, source, {
+        priority, signal: controller.signal, requireConnected: false,
+        isCurrentContent(tag) {
+          sameContent = Boolean(tag && url && tag === etag);
+          return sameContent;
+        },
+        keepObjectUrl(next, tag) {
+          if (pending !== request) return false;
+          retained = next;
+          nextTag = tag;
+          return true;
+        },
+      }).then(() => {
+        if (pending !== request) {
+          if (retained) URL.revokeObjectURL(retained);
+          return;
+        }
+        pending = null;
+        if (sameContent) shown = key;
+        else replace(key, retained, nextTag);
+      }, () => {
+        if (retained) URL.revokeObjectURL(retained);
+        if (pending !== request) return;
+        pending = null;
+        replace(key, '');
+      });
+    },
+  };
 }
 
 /** The Computer cover, a custom station picture, relay artwork, or initials. */
@@ -323,42 +394,73 @@ export async function loadArtworkImage(image, relayUrl, opts = {}) {
   throw lastError || imageLoadError();
 }
 
+async function fetchComputerArtwork(source, fetchImpl, signal, folderKey) {
+  const misses = folderKey ? missingFolderArt : missingComputerArt;
+  const key = folderKey || source.split('?')[0];
+  if (misses.has(key)) throw imageLoadError();
+  const { token } = await getControlSession({ fetchImpl, signal });
+  signal?.throwIfAborted();
+  const response = await fetchImpl(source, {
+    signal, credentials: 'same-origin', cache: folderKey ? 'default' : 'no-cache',
+    headers: { 'X-WorldMedia-Token': token },
+  });
+  if (response.status === 404 && !misses.has(key)) {
+    if (!folderKey && misses.size === MISSING_COMPUTER_ART_LIMIT) misses.delete(misses.values().next().value);
+    misses.add(key);
+  }
+  if (!response.ok) {
+    if (response.status === 403) {
+      const payload = await response.json().catch(() => null);
+      if (payload?.error?.code === 'INVALID_TOKEN') invalidateControlSession(token);
+    }
+    await response.body?.cancel().catch(() => {});
+    throw imageLoadError();
+  }
+  return response;
+}
+
+function fetchFolderArtwork(source, fetchImpl, key) {
+  if (!folderArtRequests.has(key)) {
+    // Tiles and the songs header keep the same folder key across library updates.
+    const request = fetchComputerArtwork(source, fetchImpl, AbortSignal.timeout(60_000), key)
+      .then(async (response) => ({ etag: response.headers.get('ETag'), blob: await response.blob() }))
+      .catch((error) => {
+        folderArtRequests.delete(key);
+        throw error;
+      });
+    folderArtRequests.set(key, request);
+  }
+  return folderArtRequests.get(key);
+}
+
 async function loadComputerArtwork(image, source, {
   signal, priority, fetchImpl = globalThis.fetch,
   createUrl = URL.createObjectURL, revokeUrl = URL.revokeObjectURL,
-  requireConnected, imageTimeoutMs, keepObjectUrl,
+  requireConnected, imageTimeoutMs, keepObjectUrl, isCurrentContent, folderArtKey,
 }) {
-  if (missingComputerArt.has(source)) throw imageLoadError();
+  const folderKey = source.includes('?folder=') ? folderArtKey || source : '';
+  if (folderKey ? missingFolderArt.has(folderKey) : missingComputerArt.has(source.split('?')[0])) throw imageLoadError();
   return artworkImageQueue.enqueue(async () => {
     signal?.throwIfAborted();
-    if (missingComputerArt.has(source)) throw imageLoadError();
-    const { token } = await getControlSession({ fetchImpl, signal });
-    signal?.throwIfAborted();
-    const misses = missingComputerArt;
-    const response = await fetchImpl(source, {
-      signal, credentials: 'same-origin', cache: 'no-cache', headers: { 'X-WorldMedia-Token': token },
-    });
-    if (response.status === 404 && !misses.has(source)) {
-      if (misses.size === MISSING_COMPUTER_ART_LIMIT) misses.delete(misses.values().next().value);
-      misses.add(source);
-    }
-    signal?.throwIfAborted();
-    if (!response.ok) {
-      if (response.status === 403) {
-        const payload = await response.json().catch(() => null);
-        if (payload?.error?.code === 'INVALID_TOKEN') invalidateControlSession(token);
+    let blob, etag;
+    if (folderKey) {
+      ({ blob, etag } = await fetchFolderArtwork(source, fetchImpl, folderKey));
+    } else {
+      const response = await fetchComputerArtwork(source, fetchImpl, signal);
+      etag = response.headers.get('ETag');
+      if (isCurrentContent?.(etag)) {
+        await response.body?.cancel().catch(() => {});
+        return image;
       }
-      await response.body?.cancel().catch(() => {});
-      throw imageLoadError();
+      blob = await response.blob();
     }
-    const blob = await response.blob();
     signal?.throwIfAborted();
     if (!computerImageTypes.has(blob.type.split(';', 1)[0]) || !blob.size) throw imageLoadError();
     const url = createUrl(blob);
     let kept = false;
     try {
       const loaded = await waitForArtworkImage(image, url, signal, requireConnected !== false, imageTimeoutMs);
-      kept = keepObjectUrl?.(url) === true;
+      kept = keepObjectUrl?.(url, etag) === true;
       return loaded;
     } finally {
       if (!kept) revokeUrl(url);

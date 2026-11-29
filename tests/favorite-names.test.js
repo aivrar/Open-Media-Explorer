@@ -445,11 +445,21 @@ test('details: Rename opens a form; Save renames, Escape and Cancel close it, fo
     input.value = 'Morning';
     form.dispatchEvent(new Event('submit'));
     assert.deepEqual(saved(), { a: 'Morning' });
-    // Drawn again under the new name, with the original shown and focus on Rename.
     assert.equal(find('detail-title').textContent, 'Morning');
-    assert.equal(find('detail-original-name').textContent, 'Original name: Radio One');
-    assert.equal(globalThis.document.activeElement, act('rename-favorite'));
-    act('reset-favorite-name').dispatchEvent(new Event('click'));
+    assert.equal(find('detail-original-name'), null);
+    const renamedButton = act('rename-favorite');
+    assert.equal(globalThis.document.activeElement, renamedButton);
+    const renamedForm = formNamed('Rename favorite');
+    const reset = act('reset-favorite-name');
+    assert.ok(renamedForm.all().includes(reset));
+    assert.equal(renamedForm.hidden, true);
+    renamedButton.dispatchEvent(new Event('click'));
+    assert.equal(renamedForm.hidden, false);
+    assert.match(reset.getAttribute('title'), /Radio One/);
+    reset.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
+    assert.equal(renamedForm.hidden, true);
+    renamedButton.dispatchEvent(new Event('click'));
+    reset.dispatchEvent(new Event('click'));
     assert.equal(saved(), null);
     assert.equal(find('detail-title').textContent, 'Radio One');
     assert.equal(act('reset-favorite-name'), null);
@@ -503,11 +513,13 @@ test('details: a failed save says so in the form; non-favorites have no Rename',
 });
 
 test('details: opened from anywhere, a renamed favorite shows its name', () => {
-  withPanel([fav('a', 'Radio One')], ({ find }) => {
+  withPanel([fav('a', 'Radio One')], ({ find, act }) => {
     // Opened from a catalog card, with the station's own title.
     openDetail(fav('a', 'Radio One (new title)'));
     assert.equal(find('detail-title').textContent, 'Morning');
-    assert.equal(find('detail-original-name').textContent, 'Original name: Radio One (new title)');
+    assert.equal(find('detail-original-name'), null);
+    act('rename-favorite').dispatchEvent(new Event('click'));
+    assert.match(find('detail-rename-hint').textContent, /Radio One \(new title\)/);
   }, { a: 'Morning' });
 });
 
@@ -518,6 +530,7 @@ test('the rename form fits narrow panels and uses theme colours', async () => {
   assert.match(input, /min-width: 0;/);
   assert.doesNotMatch(input, /(^|\s)width:/);
   assert.match(css, /\.detail-rename-row \{[^}]*flex-wrap: wrap;/);
-  const block = css.slice(css.indexOf('.detail-original-name'), css.indexOf('.detail-rename-hint'));
+  const block = css.slice(css.indexOf('.detail-rename {'), css.indexOf('.detail-stream-fields'));
+  assert.match(block, /\.detail-rename-hint \{[^}]*overflow-wrap: anywhere;/);
   assert.doesNotMatch(block, /#[0-9a-f]{3,6}\b|rgb\(/i);
 });

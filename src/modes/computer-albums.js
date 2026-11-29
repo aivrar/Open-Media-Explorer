@@ -8,6 +8,7 @@ import { computerFileStar, computerGroupStar } from './computer-star.js';
 const CARD_WIDTH = 156;
 const CARD_HEIGHT = 230;
 const CARD_GAP = 12;
+export const TWO_CARD_COLUMNS_WIDTH = 2 * CARD_WIDTH + CARD_GAP;
 const COMPACT_CARD_WIDTH = 170;
 const ARTIST_CARD_WIDTH = 224;
 const ARTIST_CARD_HEIGHT = 74;
@@ -21,10 +22,12 @@ function element(doc, tag, className, text) {
   return node;
 }
 
-export function computerCover(doc, item, { priority = 10, loadImage = loadArtworkImage, poster = false, large = false } = {}) {
+export function computerCover(doc, item, {
+  priority = 10, loadImage = loadArtworkImage, poster = false, large = false, coverSource,
+} = {}) {
   const tile = computerArtworkTile(doc, item.title);
   if (poster) tile.classList.add('computer-poster');
-  const source = !item.error && computerArtSource(item.artEntryId, { large });
+  const source = !item.error && (coverSource ? coverSource(item) : computerArtSource(item.artEntryId, { large }));
   if (!source) return { tile };
 
   const img = doc.createElement('img');
@@ -35,12 +38,16 @@ export function computerCover(doc, item, { priority = 10, loadImage = loadArtwor
   const controller = new AbortController();
   const { signal } = controller;
   // The row is inserted before the shared loader checks that it is connected.
-  Promise.resolve().then(() => {
-    if (!signal.aborted) return loadImage(img, source, { priority, signal });
-  }).then(() => {
-    if (!signal.aborted) img.classList.add('loaded');
-  }).catch(() => {
-    if (!signal.aborted) img.classList.add('errored');
+  Promise.resolve().then(async () => {
+    if (signal.aborted) return;
+    try {
+      await loadImage(img, source, { priority, signal, folderArtKey: coverSource ? item.key : undefined });
+      if (!signal.aborted) img.classList.add('loaded');
+    } catch (error) {
+      if (signal.aborted || error?.name === 'AbortError') return;
+      if (coverSource) img.remove();
+      else img.classList.add('errored');
+    }
   });
   return { tile, dispose() {
     controller.abort();
@@ -65,8 +72,8 @@ export function mountAlbumGrid(host, options) {
 }
 
 export function mountComputerCards(host, {
-  onOpen, onPlay, selected, loadImage, windowOptions, label, describe, fileEntry, offline,
-  poster = false, width = CARD_WIDTH, height = CARD_HEIGHT, artist, compact,
+  onOpen, onPlay, selected, loadImage, windowOptions, label, describe, fileEntry, offline, coverSource,
+  poster = false, width = CARD_WIDTH, height = CARD_HEIGHT, artist, compact, overscan, controls, expanded,
 }) {
   const doc = host.ownerDocument;
   const viewport = element(doc, 'div', 'computer-viewport computer-album-scroll');
@@ -82,9 +89,11 @@ export function mountComputerCards(host, {
   const stride = () => (artist ? ARTIST_CARD_HEIGHT : height) + CARD_GAP;
   if (poster) viewport.classList.add('computer-poster-scroll');
   if (artist) viewport.classList.add('computer-artist-albums');
+  else viewport.style.setProperty?.('--computer-card-height', `${height}px`);
 
   function mark(card, item) {
     if (selected) card.setAttribute('aria-pressed', String(selected(item)));
+    if (expanded) card.setAttribute('aria-expanded', String(expanded(item)));
   }
 
   const windowed = mountComputerWindow(viewport, cards, {
@@ -92,6 +101,7 @@ export function mountComputerCards(host, {
     stride,
     columnWidth: cardWidth,
     columnGap: CARD_GAP,
+    overscan,
     horizontalStride: () => artist && compact?.matches ? COMPACT_CARD_WIDTH + CARD_GAP : 0,
     indexOfKey: (key) => items.findIndex((item) => item.key === key),
     placeWindow({ start, total, columns, horizontal, step }) {
@@ -112,9 +122,9 @@ export function mountComputerCards(host, {
       const card = element(doc, 'button', 'card computer-album-card');
       card.type = 'button';
       card.style.height = artist ? 'var(--computer-artist-card-height)' : `${height}px`;
-      card.title = error || [item.title, subtitle].filter(Boolean).join(' · ');
+      card.title = error || item.path || [item.title, subtitle].filter(Boolean).join(' · ');
       card.classList.toggle('has-error', Boolean(error));
-      const { tile, dispose } = computerCover(doc, error ? { ...item, error } : item, { loadImage, poster });
+      const { tile, dispose } = computerCover(doc, error ? { ...item, error } : item, { loadImage, poster, coverSource });
       const body = element(doc, 'span', 'computer-card-body');
       const title = element(doc, 'span', 'computer-card-title', item.title);
       title.title = disconnected ? error : item.title;
@@ -131,13 +141,18 @@ export function mountComputerCards(host, {
       body.append(foot);
       card.append(tile, body);
       mark(card, item);
-      card.addEventListener('click', () => onOpen(item, index));
-      if (onPlay) {
-        card.addEventListener('dblclick', () => onPlay(item));
+      if (controls) card.setAttribute('aria-controls', controls);
+      card.addEventListener('click', (event) => {
+        if (!controls || (event.detail ?? 0) <= 1) onOpen(item, index, event);
+      });
+      if (onPlay) card.addEventListener('dblclick', () => onPlay(item));
+      if (onPlay || controls) {
         card.addEventListener('keydown', (event) => {
-          if (event.key !== 'Enter') return;
+          if (event.defaultPrevented || event.isComposing || event.key !== 'Enter') return;
           event.preventDefault();
-          if (!event.repeat) onPlay(item);
+          if (event.repeat) return;
+          if (controls) onOpen(item, index);
+          else onPlay(item);
         });
       }
       const entry = fileEntry?.(item);
@@ -153,6 +168,8 @@ export function mountComputerCards(host, {
     viewport,
     position: windowed.position,
     focus: windowed.focus,
+    focusTile: windowed.focusKey,
+    anchorTile: windowed.anchorRow,
     focusedRow: windowed.focusedRow,
     update(next, top, restoreFocus) {
       items = next;
@@ -172,7 +189,7 @@ export function mountAlbumPage(host, album, {
   page.setAttribute('aria-label', album.title);
   const back = element(doc, 'button', 'btn computer-album-back', 'Back');
   back.type = 'button';
-  back.addEventListener('click', onBack);
+  if (onBack) back.addEventListener('click', onBack);
   const hero = element(doc, 'div', 'computer-album-hero');
   const { tile, dispose } = computerCover(doc, album, { priority: 30, loadImage });
   const details = element(doc, 'div', 'computer-album-details');
@@ -201,7 +218,8 @@ export function mountAlbumPage(host, album, {
     actions,
   );
   hero.append(tile, details);
-  page.append(back, hero);
+  if (onBack) page.append(back);
+  page.append(hero);
   host.append(page);
 
   const table = mountComputerTable(page, {

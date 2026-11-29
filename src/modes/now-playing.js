@@ -38,7 +38,8 @@ import { getSourceLabel } from '../lib/sources.js';
 import { cleanBitrate, cleanCodec, formatStreamQuality } from '../lib/stream-quality.js';
 import { onPlayedStreamChange, playedStreamOf, stationStreamLabel } from '../lib/played-streams.js';
 import {
-  computerItemArtSource, isArtworkRelayUrl, loadArtworkImage, resolveArtworkRelay, stationImageSourceFor,
+  computerItemArtKey, computerItemArtSource, createComputerArtworkSwap, isArtworkRelayUrl, loadArtworkImage,
+  resolveArtworkRelay, stationImageSourceFor, STATION_IMAGE_CLASS,
 } from '../lib/artwork.js';
 import { onStationImagesChange as appOnStationImagesChange } from '../lib/station-images.js';
 import { artworkInitials, initialsHue } from '../lib/initials.js';
@@ -48,7 +49,7 @@ import { COPIED_LABEL, COPIED_MS, COPY_FAILED, COPY_LABEL } from '../lib/song-lo
 import { bestStreamAutoOn } from '../lib/best-stream.js';
 import { isTabShown } from '../lib/top-tabs.js';
 import { createBestStreamStatus } from './library/other-streams.js';
-import { mountSurprise } from './now-playing-surprise.js';
+import { enabledSurpriseSources, mountSurprise } from './now-playing-surprise.js';
 
 export const NOW_PLAYING_MODE = 'now-playing';
 
@@ -245,7 +246,6 @@ export function nowPlayingView({
   if (!item) return { empty: true };
   const shown = shownItem(item, favorite, names);
   const name = (typeof shown.title === 'string' && shown.title.trim()) || NOW_PLAYING_TEXT.untitled;
-  const renamed = shown.__favoriteName === true;
   const categoryId = favorite && groups ? groups.groupOf(item.id) : '';
   const local = isComputerItem(item);
   const { artist, album, episodeTitle } = item._extra?.computer || {};
@@ -253,7 +253,6 @@ export function nowPlayingView({
   return {
     empty: false,
     name,
-    originalName: renamed ? (shown.originalTitle || NOW_PLAYING_TEXT.untitled) : '',
     category: categoryId ? groups.nameOf(categoryId) || '' : '',
     kind: kindText(item),
     part: local ? localSubtitle : partLabel(item, part),
@@ -370,7 +369,6 @@ export function mountNowPlaying(host, options = {}) {
   const title = make('h2', 'np-title', { id: 'np-title' });
   const fav = make('button', 'np-fav', { type: 'button', 'aria-pressed': 'false' });
   fav.innerHTML = STAR_SVG;
-  const original = make('p', 'np-original');
   const category = make('p', 'np-category');
   const part = make('p', 'np-part');
 
@@ -408,7 +406,6 @@ export function mountNowPlaying(host, options = {}) {
   append(info,
     kind,
     append(make('div', 'np-heading-row'), title, fav),
-    original,
     category,
     part,
     song,
@@ -423,10 +420,12 @@ export function mountNowPlaying(host, options = {}) {
     surpriseArea);
   let surprise = null;
   function syncSurprise() {
-    const shown = deps.getSettings().nowPlayingSurprise !== false;
+    const settings = deps.getSettings();
+    const shown = settings.nowPlayingSurprise !== false;
+    surpriseBar.hidden = !enabledSurpriseSources(settings).length;
     surpriseToggle.checked = shown;
-    surpriseArea.hidden = !shown;
-    if (shown) {
+    surpriseArea.hidden = !shown || surpriseBar.hidden;
+    if (!surpriseArea.hidden) {
       if (surprise) surprise.syncSettings();
       else surprise = mountSurprise(surpriseArea, deps);
     } else {
@@ -478,9 +477,8 @@ export function mountNowPlaying(host, options = {}) {
   /* -- The picture -- */
   function clearPicture() {
     artImg.removeAttribute('src');
-    artImg.classList.remove('loaded');
+    artImg.classList.remove('loaded', STATION_IMAGE_CLASS);
     backdropImg.removeAttribute('src');
-    if (picture.url) URL.revokeObjectURL(picture.url);
     backdrop.hidden = true;
     root.classList.remove('has-picture');
   }
@@ -489,21 +487,8 @@ export function mountNowPlaying(host, options = {}) {
   // resolved when needed (the same request the player bar makes). A picture
   // of the user's that will not load is marked failed by artwork.js, and the
   // station-pictures change below starts this again without it.
-  async function loadPicture(item, shown, signal, mine) {
+  async function loadPicture(item, shown, signal) {
     const options = { signal, priority: NOW_PLAYING_ART_PRIORITY };
-    if (isComputerItem(item)) {
-      const source = computerItemArtSource(item, { large: true });
-      if (!source) return '';
-      await deps.loadImage(artImg, source, {
-        ...options,
-        keepObjectUrl(url) {
-          if (signal.aborted || picture !== mine) return false;
-          mine.url = url;
-          return true;
-        },
-      });
-      return artImg.getAttribute('src') || '';
-    }
     const custom = deps.customSourceFor(shown);
     if (custom) {
       try {
@@ -530,7 +515,6 @@ export function mountNowPlaying(host, options = {}) {
   // fills it in when its stream resolves, and the player sends the item again).
   function pictureKey(item, shown) {
     if (!item) return '';
-    if (isComputerItem(item)) return computerItemArtSource(item, { large: true });
     // The user's picture wins; one that fails is dropped by artwork.js, which
     // changes this key, so the relay artwork matters only without it.
     const custom = deps.customSourceFor(shown) || '';
@@ -538,7 +522,37 @@ export function mountNowPlaying(host, options = {}) {
     return `${item.id}\u0000${custom}\u0000${own}`;
   }
 
+  function showPicture(url) {
+    artImg.classList.add('loaded');
+    backdropImg.setAttribute('src', url);
+    backdrop.hidden = false;
+    root.classList.add('has-picture');
+  }
+
+  const computerPicture = createComputerArtworkSwap(doc, (url) => {
+    if (!url) {
+      clearPicture();
+      return;
+    }
+    artImg.setAttribute('src', url);
+    showPicture(url);
+  }, { loadImage: deps.loadImage, priority: NOW_PLAYING_ART_PRIORITY });
+
   function syncPicture(item, force = false) {
+    if (isComputerItem(item)) {
+      if (!picture.local) {
+        picture.abort?.abort();
+        clearPicture();
+        picture = { local: true };
+      }
+      const source = computerItemArtSource(item, { large: true });
+      computerPicture.show(computerItemArtKey(item, source), source);
+      return;
+    }
+    if (picture.local) {
+      computerPicture.show('', '');
+      picture = { key: '' };
+    }
     const shown = item ? shownItem(item, favorite(item), deps.favoriteNames()) : null;
     const key = pictureKey(item, shown);
     if (!force && key === picture.key) return;
@@ -549,17 +563,14 @@ export function mountNowPlaying(host, options = {}) {
     if (!item) return;
     const controller = new AbortController();
     mine.abort = controller;
-    loadPicture(item, shown, controller.signal, mine).then((url) => {
+    loadPicture(item, shown, controller.signal).then((url) => {
       if (destroyed || picture !== mine || controller.signal.aborted) return;
       mine.abort = null;
       // The lookup may have filled in the artwork meanwhile: key what was
       // really loaded, so the next render does not load it a second time.
       mine.key = pictureKey(item, shown);
       if (!url) return;
-      artImg.classList.add('loaded');
-      backdropImg.setAttribute('src', url);
-      backdrop.hidden = false;
-      root.classList.add('has-picture');
+      showPicture(url);
     }, () => {
       if (picture === mine) mine.abort = null;
     });
@@ -672,8 +683,6 @@ export function mountNowPlaying(host, options = {}) {
     setText(kind, v.kind);
     kind.hidden = !v.kind;
     setText(title, v.name);
-    setText(original, v.originalName ? `Original name: ${v.originalName}` : '');
-    original.hidden = !v.originalName;
     setText(category, v.category ? `Category: ${v.category}` : '');
     category.hidden = !v.category;
     setText(part, v.part);
@@ -801,7 +810,7 @@ export function mountNowPlaying(host, options = {}) {
     if (copyTimer !== null) deps.clearTimer(copyTimer);
     copyTimer = null;
     picture.abort?.abort();
-    if (picture.url) clearPicture();
+    computerPicture.show('', '');
     picture = { key: '', abort: null };
     best?.destroy?.();
     best = null;
@@ -817,7 +826,7 @@ export function mountNowPlaying(host, options = {}) {
     destroy,
     meter,
     parts: {
-      empty, layout, surpriseToggle, surpriseArea, title, kind, original, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
+      empty, layout, surpriseToggle, surpriseArea, title, kind, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
       announcer, part, detailsHeading, facts, convertedCopy, bestHost, art, artImg, artInitials, backdrop, backdropImg, meterBox, canvas, mutedLabel, libraryBtn, tunerBtn,
     },
     get timerPending() { return tick !== null || copyTimer !== null; },

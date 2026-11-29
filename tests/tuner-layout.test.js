@@ -13,7 +13,7 @@ const bottom = rect => rect.y + rect.height;
 const rectangles = r => [r.dial, r.list, r.caption, r.picture, ...r.knobs.flatMap(k => [k.knob, k.label])].filter(Boolean);
 const range = (n, min, max) => assert.ok(n >= min - EPS && n <= max + EPS, `${n} outside ${min}–${max}`);
 
-function checkGeometry(r, { width, height, stations, tone, hasVideo, reserved, large, band }) {
+function checkGeometry(r, { width, height, stations, tone, hasVideo, reserved, large }) {
   const { unit, margin, dial, knobs, list, caption, picture, labelFont, labelGap } = r;
   const parts = rectangles(r);
   const leftEdge = Math.min(dial.x, ...knobs.map(k => k.label.x));
@@ -23,7 +23,7 @@ function checkGeometry(r, { width, height, stations, tone, hasVideo, reserved, l
   assert.equal(Boolean(list), stations);
   assert.equal(Boolean(caption), stations);
   assert.equal(knobs.length, tone ? 3 : 0);
-  assert.equal(Boolean(picture), band === 'tv' && (hasVideo || reserved));
+  assert.equal(Boolean(picture), hasVideo || reserved);
   for (const [i, a] of parts.entries()) {
     assert.ok(['compact', 'regular', 'large'].includes(a.sizeClass));
     range(a.x, margin, width - margin - a.width);
@@ -164,7 +164,7 @@ test('the four window compositions pin the faces, picture, whole rows and captio
   ];
   const rect = ({ x, y, width, height }) => [x, y, width, height].map(Math.round);
   for (const [width, height, band, dial, knobs, picture, list, captionY, rows, columns] of samples) {
-    const r = tunerStageLayout({ width, height, band, tone: true, hasVideo: true, count: band === 'tv' ? 17 : 19 });
+    const r = tunerStageLayout({ width, height, band, tone: true, hasVideo: Boolean(picture), count: band === 'tv' ? 17 : 19 });
     assert.deepEqual(rect(r.dial), [...dial, dial[2]]);
     r.knobs.forEach(({ knob }, i) => assert.deepEqual(rect(knob), [knobs[i], knobs[3], knobs[4], knobs[4]]));
     assert.deepEqual(r.picture && rect(r.picture), picture);

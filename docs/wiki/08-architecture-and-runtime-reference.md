@@ -289,21 +289,21 @@ listeners and releases the WebGL context.
 
 ## Tuner layout and card pictures
 
-`src/modes/tuner.js` connects the band, filters, selected station and
-player. `src/modes/tuner-layout.js` measures the available stage and places
-the dial, optional knobs, list and caption. Radio and TV share the dial
-and knob positions with the list shown. TV uses the top of the right
-column for the picture or a loading or stopped placeholder. The list uses
-the space below it. With the list hidden, Radio centers the dial and TV
-keeps the dial beside the picture.
+`src/modes/tuner.js` connects the bands, filters, stops and player.
+`src/modes/tuner-media.js` builds stops from the Computer library and
+chooses the band, source and stop that match playback without starting it.
+`src/modes/tuner-layout.js` places the dial, optional knobs, picture area,
+list and caption. Playing video uses the picture area on any band,
+including while it loads. For other playing items it shows the name and
+cover. With the list hidden, the dial centers or sits beside a larger
+picture.
 
-`src/modes/tuner-station-list.js` renders the visible station rows, keeps
-the tuned station in view and tracks keyboard focus separately. It uses
-two columns when they fit and snaps to whole rows after manual scrolling.
-The station count and source status are announced through the caption's
-live region. `src/modes/tuner-dial.js` fits the station name to the dial
-face and reads wheel steps. The dial wraps at either end and tunes when
-the wheel rests. The wheel over the list scrolls the list.
+`src/modes/tuner-station-list.js` renders the visible rows, highlights the
+playing stop and tracks keyboard focus separately. It uses two columns
+when they fit and snaps to whole rows after manual scrolling. The caption
+announces the count and source status. `src/modes/tuner-dial.js` fits the
+name to the dial face and reads dial motion. The dial wraps at either end
+and tunes the stop where it settles. The wheel over the list scrolls it.
 
 `src/lib/tuner-card-size.js` defines **Small**, **Medium** and **Large**.
 `src/lib/tuner-card-art.js` starts Medium and Large entries with initials,

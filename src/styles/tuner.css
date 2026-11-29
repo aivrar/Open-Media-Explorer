@@ -19,7 +19,7 @@
   max-height: none;
 }
 
-#view-host:has(.tuner-stage[data-band='radio'], .tuner-picture-placeholder:not([hidden])) ~ .video-dock {
+#view-host:has(.tuner-picture-placeholder:not([hidden])) ~ .video-dock {
   visibility: hidden;
 }
 .tuner-picture-placeholder {
@@ -118,12 +118,27 @@
   width: 68px;
   padding: 0;
   font: inherit;
+  font-weight: 600;
   cursor: pointer;
 }
+.tuner-band-switch { flex-wrap: wrap; }
+.tuner-band-switch button[data-band='audiobooks'] { width: auto; padding-inline: 8px; }
+.tuner-playback {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+.tuner-playback span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tuner-playback canvas { width: 28px; height: 28px; color: white; background: #7a8694; border-radius: 3px; }
+.tuner-playback[hidden], .tuner-playback canvas[hidden] { display: none; }
 .tuner-band-switch button.is-active {
   background: var(--accent);
   color: var(--accent-contrast);
-  font-weight: 600;
 }
 
 .tuner-filter { min-width: 0; }
@@ -421,6 +436,10 @@
 .tuner-list-caption:empty { display: none; }
 
 /* Card size changes the rows and artwork without changing the dial rim. */
+.tuner-root[data-card-size='small'] .pill-art {
+  --card-art: 32px;
+  --card-initials: 13px;
+}
 .tuner-root[data-card-size='medium'] {
   --card-art: 40px;
   --card-name: 14px;

@@ -13,7 +13,7 @@
   /* Stars and pressed controls: the accent, a deeper one on light themes
      (set below) so they keep 3:1 against the light scrim. */
   --np-accent: var(--accent);
-  /* The small grey texts (labels, the facts' names, the original name).
+  /* The small grey texts (labels and the facts' names).
      Thin dark letters on a light ground are drawn lighter than their
      colour: at the theme's own dim text (4.9 to 5.3:1 over the scrim) they
      measured 3.3 to 3.9:1 in the app window. Light themes use a deeper grey
@@ -233,7 +233,6 @@
   line-height: 1.12;
   overflow-wrap: anywhere;
 }
-.np-original,
 .np-category {
   margin: -0.4em 0 0;
   color: var(--np-dim);

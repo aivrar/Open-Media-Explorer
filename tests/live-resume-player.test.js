@@ -1069,7 +1069,7 @@ test('player wiring: failures, cancellation and lifecycle hooks go through the r
   assert.match(source, /failPlayback\('Playback error'\);/);
   assert.match(source, /Events\.LEVEL_LOADED/);
   assert.match(source, /export function stop\(\) \{\s+cancelReconnect\(\);/);
-  assert.match(source, /export async function playItem\(item, options = \{\}\) \{[\s\S]*?cancelReconnect\(\);\s+(?:\/\/[^\n]*\n\s+)?if \(isComputerItem\(item\)\) startOutcome\.cancel\(\);\s+else startOutcome\.begin\(item\?\.id\);\s+startsInFlight \+= 1;\s+try \{\s+await startPlayback\(item, options\);/);
+  assert.match(source, /export async function playItem\(item, options = \{\}\) \{[\s\S]*?cancelReconnect\(\);\s+(?:\/\/[^\n]*\n\s+)?if \(isComputerItem\(item\)\) startOutcome\.cancel\(\);\s+else startOutcome\.begin\(item\?\.id\);\s+startsInFlight \+= 1;\s+(?:const startToken = playToken \+ 1;\s+)?try \{\s+await startPlayback\(item, options\);/);
   assert.match(source, /subscribe\('sleep-fired', \(\) => \{[\s\S]*?\n    stopReconnecting\(\);\s+\}\)/);
   assert.match(source, /addEventListener\('online', \(\) => \{ liveResume\.networkBack\(\); \}\)/);
   assert.match(source, /addEventListener\('pagehide'/);

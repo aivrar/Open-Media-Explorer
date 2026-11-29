@@ -32,10 +32,11 @@ test('drag, wheel and arrow keys leave a one-station dial fixed', async () => {
   // Arrow keys and "skip" do not rotate it either, and only start the station
   // when it is not already playing.
   const step = tuner.match(/function step\(dir\) \{[\s\S]*?\n\}/)[0];
-  assert.match(step, /if \(!dialCanTurn\(state\.stations\.length\)\) \{\s+tuneCurrent\(\{ restart: false \}\);\s+return;\s+\}\s+state\.rotationDeg \+= dir \* 12;/);
+  assert.match(step, /if \(!dialCanTurn\(state\.stations\.length\)\) \{\s+showSelection\(0\);\s+scheduleTune\(\{ restart: false \}\);\s+return;\s+\}/);
+  assert.ok(step.indexOf('applyRotation();') > step.indexOf('scheduleTune({ restart: false });'));
   // Releasing the dial on the station it started on does not restart it.
-  assert.match(tuner, /tuneCurrent\(\{ restart: state\.index !== downIndex \}\);/);
-  assert.match(tuner, /if \(!restart && alreadyPlaying\(s, getState\(\)\)\) return;/);
+  assert.match(tuner, /scheduleTune\(\{ restart: state\.index !== downIndex \}\);/);
+  assert.match(tuner, /if \(!restart && \(alreadyPlaying\(s, getState\(\)\)[\s\S]*?\{[^}]*\breturn;\s+\}/);
 });
 
 test('playlist wording names both accepted file types', async () => {
@@ -65,13 +66,15 @@ test('the dial fits a short window and its station name stays inside the knob', 
 });
 
 test('the knob rests at the same angle for the same station', async () => {
+  assert.equal(restingRotation(-1), 0, 'the dial rests at the top with no selected station');
   assert.equal(restingRotation(0), 0);
   assert.equal(restingRotation(4), 48);
   assert.equal(restingRotation(24), 288);
   const tuner = await read('src/modes/tuner.js');
   // Settled after a wheel notch, an arrow-key step, and letting go of a drag.
   assert.match(tuner, /state\.rotationDeg = \(state\.index \+ steps\) \* 12;\s+applyRotation\(\);\s+settleDial\(\);/);
-  assert.match(tuner, /state\.rotationDeg \+= dir \* 12;\s+applyRotation\(\);\s+settleDial\(\);\s+tuneCurrent\(\);/);
+  const step = tuner.match(/function step\(dir\) \{[\s\S]*?\n\}/)[0];
+  assert.match(step, /applyRotation\(\);\s+settleDial\(\);\s+scheduleTune\(\{ scroll: false \}\);/);
   assert.match(tuner, /wrap\.classList\.remove\('dragging'\);\s+settleDial\(\);/);
   assert.match(tuner, /state\.rotationDeg = restingRotation\(state\.index\);/);
   // The centre dot that sat behind the station number is gone.

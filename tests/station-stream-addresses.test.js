@@ -7,7 +7,9 @@ import { createStreamAddressEditor } from '../src/modes/library/stream-addresses
 import { applyStreamCandidate, connectMediaRelay, streamCandidatesForItem } from '../src/lib/media-failover.js';
 import { captureProfileStorage, restoreProfileStorageValues } from '../src/lib/profile-transfer.js';
 import { markDidNotPlay, didNotPlayAt, forgetLoadedDidNotPlay } from '../src/lib/did-not-play.js';
-import { forgetLoadedPlayedStreams, rememberPlayedStream, stationStreamLabel } from '../src/lib/played-streams.js';
+import {
+  forgetLoadedPlayedStreams, lastPlayedStationAddress, rememberPlayedStationAddress, rememberPlayedStream, stationStreamLabel,
+} from '../src/lib/played-streams.js';
 import { addFavorite, clearCache, getState, removeFavorite } from '../src/lib/state.js';
 import { importPlaylistFile, removePlaylist } from '../src/lib/playlists.js';
 import { MAX_STATION_STREAM_BYTES, stationStreamAddresses, STATION_STREAMS_KEY } from '../src/lib/station-stream-addresses.js';
@@ -69,6 +71,28 @@ test('saved addresses follow the station ID, transfer with the profile, and clea
   await clearCache();
   assert.equal(localStorage.getItem(STATION_STREAMS_KEY), null);
   assert.deepEqual(stationStreamAddresses(station), { main: '', backups: [], ordered: false });
+});
+
+test('the successful address survives reload and clears when the station addresses change', async (t) => {
+  setup(t);
+  const item = { ...station, _extra: { ...station._extra, backupStreamUrls: [backup1, backup2] } };
+  const options = { request: async () => {} };
+  assert.equal(rememberPlayedStationAddress(item, backup2), false, 'the station is not saved yet');
+  assert.equal(addFavorite(item), true);
+  applyStreamCandidate(item, { url: backup2, kind: 'audio' });
+  assert.equal(lastPlayedStationAddress(item), null, 'a relay connection alone records nothing');
+  assert.equal(rememberPlayedStationAddress(item, backup2), true);
+  assert.equal(lastPlayedStationAddress(item), 2);
+  forgetLoadedPlayedStreams();
+  assert.equal(lastPlayedStationAddress(item), 2);
+  assert.equal(rememberPlayedStationAddress(item, original), true);
+  assert.equal(lastPlayedStationAddress(item), 0);
+  assert.equal(rememberPlayedStationAddress(item, backup1), true);
+  assert.equal(await saveStationStreams(item, { main: original, backups: [backup2, backup1] }, options), true);
+  assert.equal(lastPlayedStationAddress(item), null);
+  assert.equal(await saveStationStreams(item, { main: original, backups: [backup1, backup2] }, options), true);
+  forgetLoadedPlayedStreams();
+  assert.equal(lastPlayedStationAddress(item), null, 'restoring the old addresses does not restore the old result');
 });
 
 test('Clear local cache removes imported station edits and describes what it removes', async (t) => {
@@ -305,6 +329,9 @@ test('the editor supports ownership, cancel, adding, reordering, removing, and r
   click(editor.button);
   assert.equal(main.value, original);
   assert.equal(byAria('Backup address 1').value, backup2);
+  assert.equal(rememberPlayedStationAddress(station, backup2), true);
+  assert.equal(list.children[0].children[2].textContent, 'Last used');
+  assert.equal(list.children[0].children[2].hidden, false);
 
   rememberPlayedStream(station.id, { codec: 'MP3', bitrate: 128 });
   click(byAria('Make this the main address'));

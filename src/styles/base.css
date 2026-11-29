@@ -1000,6 +1000,20 @@ html, body {
   border: 1px solid var(--border);
   box-shadow: var(--shadow-2);
 }
+#app.video-switching :where(#view-host:not([data-mode='tuner'])) ~ .video-dock video:where(:not(:fullscreen)) {
+  height: var(--video-height, auto);
+}
+.video-loading {
+  display: none;
+  position: absolute;
+  inset: 0;
+  place-items: center;
+  pointer-events: none;
+  color: white;
+  text-shadow: 0 1px 4px black;
+}
+.video-switching .video-loading { display: grid; }
+.video-dock:has(video:fullscreen) .video-loading { display: none; }
 .video-dock video:fullscreen { border: 0; border-radius: 0; }
 
 .video-dock video.video-fit-fill { object-fit: cover; }

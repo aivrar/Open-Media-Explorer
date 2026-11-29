@@ -40,7 +40,7 @@ test('the dial glows on hover only when the wheel can turn it', async () => {
   assert.match(tuner, /function setStations\(stations\) \{\s+state\.stations = stations;\s+ui\.dialWrap\?\.classList\.toggle\('can-turn', dialCanTurn\(stations\.length\)\);\s+\}/);
   const assignments = tuner.match(/state\.stations = /g) || [];
   assert.equal(assignments.length, 1, 'state.stations is only assigned inside setStations');
-  assert.equal((tuner.match(/setStations\(/g) || []).length, 7);
+  assert.match(tuner, /setStations\(ownView\.stations\)/);
   // The wheel is bound on the same element that glows.
   assert.match(tuner, /const dialWrap = el\('div', \{ className: 'tuner-dial' \}\);[\s\S]*?ui\.dialWrap = dialWrap;/);
   assert.match(tuner, /wrap\.addEventListener\('wheel', onWheel, \{ passive: false \}\);/);

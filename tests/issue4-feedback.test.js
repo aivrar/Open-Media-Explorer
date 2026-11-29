@@ -53,7 +53,8 @@ test('mouse wheel tunes one station per notch and pools small touchpad moves', (
 test('the dial listens for the wheel and tunes once it rests', async () => {
   const tuner = await read('src/modes/tuner.js');
   assert.match(tuner, /addEventListener\('wheel', onWheel, \{ passive: false \}\)/);
-  assert.match(tuner, /wheelTuneTimer = setTimeout\(/);
+  assert.match(tuner, /createDialSettle\(tuneCurrent, \{ onSchedule: markTuningStop \}\)/);
+  assert.match(tuner, /function onWheel\(e\) \{[\s\S]*?settleDial\(\);\s+scheduleTune\(\{ scroll: false \}\);/);
   assert.match(tuner, /state\.rotationDeg \+= dialTurn\(lastAngle, a\)/);
 });
 
@@ -94,11 +95,12 @@ test('a visible video leaves room in the other tabs even in fullscreen', async (
   assert.doesNotMatch(base, /:fullscreen[^{]*\{[^}]*--video-clearance:/);
   for (const [css, selector, inset] of [
     [library, 'results', 18], [library, 'results', 12],
-    [computer, 'computer-root', '[0-9]+'],
     [visualizer, 'viz-panel', 16],
   ]) {
     assert.match(css, new RegExp('\\.' + selector + ' \\{[^}]*padding: [^;]+calc\\(' + inset + 'px \\+ var\\(--video-clearance\\)\\);'));
   }
+  // The Computer tab also keeps room while the dock shows with its clearance released.
+  assert.match(computer, /\.computer-root \{[^}]*--computer-clearance: max\(var\(--video-clearance\), var\(--computer-dock-clearance, 0px\)\);\s*padding: [^;]+calc\([0-9]+px \+ var\(--computer-clearance\)\);/);
   // The wide scrollport ends at the dock's top edge, keeping all its content clear.
   assert.match(library, /\.detail-panel \{[^}]*overflow-y: auto;\s*padding: 18px;/);
   assert.match(library,
@@ -274,7 +276,7 @@ test('the TV placeholder paints decoded artwork for the tuned station and follow
 
   const next = { id: 'bbc', title: 'BBC News' };
   const card = { complete: true, naturalWidth: 60, naturalHeight: 60 };
-  parts.list.querySelector = () => card;
+  parts.list.querySelector = () => ({ dataset: { stopId: next.id }, querySelector: () => card });
   paintTunerPlaceholder(parts, next, next, image);
   assert.deepEqual(ctx.drawImage.mock.calls[2].arguments, [card, 0, 0, 112, 112]);
   parts.list.querySelector = () => null;

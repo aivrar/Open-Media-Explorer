@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { makeStationOption } from '../src/modes/tuner.js';
+import { createDialSettle, DIAL_SETTLE_MS } from '../src/modes/tuner-dial.js';
 import { mountTunerStationList, tunedScrollTop } from '../src/modes/tuner-station-list.js';
 import { clearDidNotPlay, markDidNotPlay } from '../src/lib/did-not-play.js';
 import { getState } from '../src/lib/state.js';
@@ -106,6 +107,71 @@ test('a 12,000-station list renders a bounded window and restores the tuned stat
   view.destroy();
   dispatch(list, 'keydown', { key: 'Enter' });
   assert.equal(tuned.length, 3);
+});
+
+test('click, Enter and Space mark a stop before the settle timer requests playback', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const list = new Node(), content = new Node();
+  const stations = Array.from({ length: 3 }, (_, id) => ({ id }));
+  const requests = [];
+  const settle = createDialSettle(index => requests.push(index), {
+    onSchedule: index => view.select(index),
+  });
+  const view = mountTunerStationList(list, content, {
+    makeOption: (station, selected) => {
+      const row = new Node();
+      row.classList.toggle('is-active', selected);
+      return row;
+    },
+    tune: index => settle.schedule(index),
+    onRender() {}, onScroll() {},
+  });
+  t.after(view.destroy);
+  view.update(stations, 0, 184, 'small');
+  const rows = content.children;
+  const check = index => {
+    assert.equal(content.children, rows, 'selection keeps the existing rows');
+    assert.deepEqual(rows.map(row => row.classList.contains('is-active')), rows.map((_, i) => i === index));
+    assert.deepEqual(rows.map(row => row.getAttribute('aria-selected')), rows.map((_, i) => String(i === index)));
+    assert.deepEqual(requests, []);
+  };
+  dispatch(list, 'click', { target: rows[1] });
+  check(1);
+  dispatch(list, 'keydown', { key: 'End' });
+  dispatch(list, 'keydown', { key: 'Enter' });
+  check(2);
+  dispatch(list, 'keydown', { key: 'Home' });
+  dispatch(list, 'keydown', { key: ' ' });
+  check(0);
+  t.mock.timers.tick(DIAL_SETTLE_MS - 1);
+  check(0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(requests, [0]);
+});
+
+test('the active row can clear without moving the dial or scrolling the list', t => {
+  const list = new Node(), content = new Node();
+  const stations = Array.from({ length: 20 }, (_, id) => ({ id }));
+  const view = mountTunerStationList(list, content, {
+    makeOption: (station, selected) => {
+      const row = new Node();
+      row.classList.toggle('is-active', selected);
+      return row;
+    },
+    tune() {}, onRender() {}, onScroll() {},
+  });
+  t.after(view.destroy);
+  const active = () => content.children.filter(row => row.classList.contains('is-active')).map(row => row.id);
+  view.update(stations, 10, 184, 'small', false, 1, 9);
+  assert.deepEqual(active(), ['tuner-station-9']);
+  const before = list.scrollTop;
+  view.update(stations, 10, 184, 'small', false, 1, -1);
+  assert.deepEqual(active(), []);
+  assert.ok(content.children.every(row => row.getAttribute('aria-selected') === 'false'));
+  assert.equal(list.scrollTop, before);
+  list.focusVisible = true;
+  list.focus();
+  assert.equal(list.getAttribute('aria-activedescendant'), 'tuner-station-10');
 });
 
 test('two-column focus follows reading order and a hand scroll snaps only at rest', t => {

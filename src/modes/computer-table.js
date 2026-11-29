@@ -29,7 +29,7 @@ export const VIDEO_COLUMNS = [
 
 export function trackColumns(album) {
   return [
-    { name: 'Track', key: (entry) => entry.track },
+    { name: 'Track', heading: '#', ariaLabel: 'Track number', key: (entry) => entry.track },
     title,
     ...(album.showTrackArtist ? [{ ...artist, key: (entry) => entry.artist === album.artist ? '' : entry.artist, empty: '' }] : []),
     ...(album.format === 'Mixed' ? [format] : []),
@@ -65,13 +65,15 @@ export function mountComputerTable(host, {
     const th = doc.createElement('th');
     th.setAttribute('scope', 'col');
     th.dataset.column = column.name.toLowerCase();
+    if (column.ariaLabel) th.setAttribute('aria-label', column.ariaLabel);
+    const heading = column.heading ?? column.name;
     if (onSort) {
       const button = doc.createElement('button');
       button.type = 'button';
-      button.textContent = column.name;
+      button.textContent = heading;
       button.addEventListener('click', () => onSort(index));
       th.append(button);
-    } else th.textContent = column.name;
+    } else th.textContent = heading;
     header.append(th);
     return th;
   });
@@ -254,11 +256,9 @@ export function mountComputerTable(host, {
         disconnected = folder.offline;
         action = item.action;
         this.key = item.key;
-        const error = disconnected ? COMPUTER_OFFLINE_TOOLTIP : folder.error;
-        node.classList.toggle('has-error', Boolean(error));
-        node.title = error || folder.path;
+        node.title = disconnected ? COMPUTER_OFFLINE_TOOLTIP : folder.path;
         title.textContent = folder.title;
-        title.title = disconnected ? error : folder.title;
+        title.title = disconnected ? COMPUTER_OFFLINE_TOOLTIP : folder.title;
         facts.textContent = item.facts;
       },
     };
@@ -305,7 +305,9 @@ export function mountComputerTable(host, {
           node.append(cell);
         }
         node.setAttribute('aria-rowindex', index + (inlineHeader ? 1 : 2));
-        node.children[0].textContent = item.heading;
+        const cell = node.children[0];
+        cell.textContent = item.heading;
+        if (layout === 'panel-songs') cell.title = item.heading;
         return recycled || { node, focusable: false };
       }
       const row = recycled || buildFolderRow();

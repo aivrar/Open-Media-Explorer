@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createPlayerDom, FakeElement } from './helpers/fake-dom.js';
 import { emit, getState, setMode, subscribe } from '../src/lib/state.js';
 import { START_FAILOVER_MS } from '../src/lib/start-failover.js';
+import { bindTunerLayout } from '../src/modes/tuner.js';
 
 const originalDocument = globalThis.document;
 const originalWindow = globalThis.window;
@@ -80,6 +81,24 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
   await player.playItem(audioItem);
   assertPlaying(elements, true);
   assert.equal(mediaPriorities.at(-1), true);
+
+  await t.test('a selection note expires without changing the playing item', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const messages = [];
+    t.after(subscribe('computer-track-message', message => messages.push(message)));
+    assert.equal(player.showComputerPlayMessage('Unavailable', { transient: true }), true);
+    assert.equal(player.getComputerPlayMessage(), 'Unavailable');
+    assert.deepEqual(messages, ['Unavailable']);
+    assert.equal(player.getCurrentItem().id, audioItem.id);
+    assert.equal(player.tunerPlaybackStatus(), 'Playing');
+    t.mock.timers.tick(3_999);
+    assert.equal(player.getComputerPlayMessage(), 'Unavailable');
+    t.mock.timers.tick(1);
+    assert.equal(player.getComputerPlayMessage(), '');
+    assert.deepEqual(messages, ['Unavailable', '']);
+    assert.equal(player.getCurrentItem().id, audioItem.id);
+    assert.equal(player.tunerPlaybackStatus(), 'Playing');
+  });
 
   // An element that is not active cannot overwrite the visible state.
   elements['video-el'].emit('pause');
@@ -366,14 +385,40 @@ test('the Tuner keeps the video band between TV stations and releases it for rad
   assert.equal(app.classList.contains('video-large'), true);
   assert.equal(reserved(), true);
 
+  const oldObservers = [globalThis.ResizeObserver, globalThis.MutationObserver];
+  class LayoutObserver { observe() {} disconnect() {} }
+  globalThis.ResizeObserver = globalThis.MutationObserver = LayoutObserver;
+  t.after(() => {
+    for (const [index, name] of ['ResizeObserver', 'MutationObserver'].entries()) {
+      if (oldObservers[index]) globalThis[name] = oldObservers[index];
+      else delete globalThis[name];
+    }
+  });
+  app.style.setProperty = app.style.removeProperty = () => {};
+  const stage = { getBoundingClientRect: () => ({ width: 1280, height: 720 }) };
+  let tuner;
+  let band = 'tv';
+  const layout = bindTunerLayout({ parentElement: app }, stage, (result) => { tuner = result; }, () => band);
+  t.after(() => layout.destroy());
+  Object.assign(video, { readyState: 2, videoWidth: 1920, videoHeight: 1080 });
+  video.emit('loadeddata');
+  assert.equal(tuner.placeholder, null);
+
   const changingStation = player.playItem(television('next-tv'));
-  assert.equal(video.hidden, true);
+  assert.equal(video.hidden, false);
+  assert.equal(app.classList.contains('video-switching'), true);
+  Object.assign(video, { readyState: 0, videoWidth: 0, videoHeight: 0 });
+  video.emit('emptied');
+  assert.equal(tuner.placeholder, null);
+  assert.equal(video.hidden, false);
   assert.equal(reserved(), true);
   await changingStation;
   assert.equal(video.hidden, false);
   assert.equal(reserved(), true);
   await player.playItem({ ...television('failed-tv'), stream_url: '' });
+  layout.sync();
   assert.equal(video.hidden, true);
+  assert.ok(tuner.placeholder);
   assert.equal(reserved(), true);
   getState().settings = { ...settings, videoSize: 'normal' };
   emit('settings-change', getState().settings);
@@ -386,16 +431,24 @@ test('the Tuner keeps the video band between TV stations and releases it for rad
   assert.equal(reserved(), true);
 
   await player.playItem(television('before-radio'));
-  player.setTunerVideoBand('radio');
-  assert.equal(reserved(), false);
-  assert.equal(video.hidden, false);
-  player.setTunerVideoBand('tv');
-  assert.equal(reserved(), false);
-  video.videoWidth = 1920;
-  video.videoHeight = 1080;
-  video.emit('loadedmetadata');
-  video.emit('resize');
-  assert.equal(reserved(), false, 'the still-open box is the same appearance');
+  const playingUrl = video.src;
+  const beforeBandChange = load.mock.callCount();
+  Object.assign(video, { readyState: 2, videoWidth: 1920, videoHeight: 1080 });
+  video.emit('loadeddata');
+  const tvPicture = tuner.picture;
+  assert.ok(tvPicture);
+  for (band of ['radio', 'videos']) {
+    layout.sync();
+    assert.equal(reserved(), true);
+    assert.equal(video.hidden, false);
+    assert.deepEqual(tuner.picture, tvPicture);
+    assert.equal(tuner.placeholder, null);
+    assert.equal(video.src, playingUrl);
+    assert.equal(load.mock.callCount(), beforeBandChange);
+  }
+  assert.equal(player.tunerPlaybackStatus(), 'Playing');
+  video.pause();
+  assert.equal(player.tunerPlaybackStatus(), 'Paused');
   video.videoWidth = video.videoHeight = 0;
 
   await player.playItem(television('before-audio-backup'));
@@ -480,6 +533,7 @@ test('floating video clearance survives hand-over and ends when no picture arriv
   setMode('library');
 
   const television = (name) => item(name, 'tv', 'video');
+  const switching = () => app.classList.contains('video-switching');
   const state = () => app.dataset.videoClearance;
   const clearance = () => {
     const visible = app.classList.contains('has-video');
@@ -511,26 +565,29 @@ test('floating video clearance survives hand-over and ends when no picture arriv
   reportSize(240);
   assert.equal(clearance(), 248);
 
-  const changing = player.playItem(television('smaller-picture'));
-  assert.equal(video.hidden, true);
-  assert.equal(app.classList.contains('has-video'), false);
+  const changing = player.playItem(item('smaller-picture', 'video', 'video'));
+  assert.equal(video.hidden, false);
+  assert.equal(app.classList.contains('has-video'), true);
+  assert.equal(switching(), true);
   assert.equal(state(), 'reserved');
-  assert.equal(clearance(), 248);
-  reportSize(0);
   assert.equal(clearance(), 248);
   await changing;
   assert.equal(video.hidden, false);
-  assert.equal(app.classList.contains('has-video'), true);
+  assert.equal(switching(), true, 'attaching the new source keeps the loading box');
   assert.equal(state(), 'reserved');
   reportSize(100);
   assert.equal(clearance(), 248, 'the provisional box does not shrink the scroll area');
   picture(1280, 720, 180);
+  assert.equal(video.hidden, false);
+  assert.equal(switching(), false);
   assert.equal(state(), undefined);
   assert.equal(clearance(), 188, 'only the 60px difference between pictures is lost');
   t.mock.timers.tick(START_FAILOVER_MS);
   assert.equal(clearance(), 188, 'the completed hand-over cancels its timeout');
 
   const radio = player.playItem(item('radio', 'radio', 'audio'));
+  assert.equal(video.hidden, true);
+  assert.equal(switching(), false);
   assert.equal(clearance(), 0);
   await radio;
   assert.equal(state(), undefined);
@@ -549,6 +606,8 @@ test('floating video clearance survives hand-over and ends when no picture arriv
   const failed = player.playItem(television('failed'));
   assert.equal(clearance(), 188);
   await failed;
+  assert.equal(switching(), false);
+  assert.equal(video.hidden, false, 'the failed attached stream still shows its box');
   assert.equal(state(), 'released');
   assert.equal(clearance(), 0);
   video.playError = null;
@@ -558,6 +617,7 @@ test('floating video clearance survives hand-over and ends when no picture arriv
   assert.equal(clearance(), 188);
   await unavailable;
   assert.equal(video.hidden, true);
+  assert.equal(switching(), false);
   assert.equal(clearance(), 0);
 
   await startPicture('before-audio-only');
@@ -565,6 +625,8 @@ test('floating video clearance survives hand-over and ends when no picture arriv
   assert.equal(state(), 'reserved');
   video.readyState = 2;
   video.emit('loadeddata');
+  assert.equal(video.hidden, true, 'audio-only data on the video element hides the box');
+  assert.equal(switching(), false);
   assert.equal(state(), 'released');
   assert.equal(clearance(), 0);
 

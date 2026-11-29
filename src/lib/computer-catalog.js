@@ -46,8 +46,11 @@ export function sortBy(list, key, { numeric = false, descending = false } = {}) 
 
 export const isAudiobook = (entry) => entry.kind === 'audio'
   && (entry.ext?.toLowerCase() === 'm4b' || /audiobook/i.test(entry.genre || ''));
-export const musicOf = (items) => items.filter((entry) => entry.kind === 'audio' && !isAudiobook(entry));
-export const audiobooksOf = (items) => items.filter(isAudiobook);
+export const isAudioSnippet = ({ kind, duration }) => kind === 'audio'
+  && Number.isFinite(duration) && duration >= 0 && duration < 2;
+export const musicOf = (items, { includeSnippets = false } = {}) => items.filter((entry) =>
+  isAudioSnippet(entry) ? includeSnippets : entry.kind === 'audio' && !isAudiobook(entry));
+export const audiobooksOf = (items) => items.filter((entry) => isAudiobook(entry) && !isAudioSnippet(entry));
 export const videosOf = (items) => items.filter((entry) => entry.kind === 'video');
 
 const normalize = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -110,6 +113,7 @@ export function rankedComputerEntries(entries, text, limit, available) {
   const prefix = words.join(' ');
   const ranks = [[], [], []];
   for (const entry of entries) {
+    if (isAudioSnippet(entry)) continue;
     const { title, episode, titleKey, text: key } = entrySearchKey(entry);
     if (!containsWords(key, words)) continue;
     const rank = title.startsWith(prefix) || episode.startsWith(prefix) ? 0
@@ -243,6 +247,7 @@ export function formatDetails(entry, { includeBitrate = true } = {}) {
 
 export function durationText(seconds) {
   if (seconds == null || !Number.isFinite(Number(seconds)) || Number(seconds) < 0) return '';
+  if (seconds > 0 && seconds < 1) return '<1 s';
   const whole = Math.floor(seconds);
   const hours = Math.floor(whole / 3_600);
   const minutes = Math.floor(whole / 60) % 60;
@@ -266,6 +271,7 @@ export function totalLengthText(entry, includeDays = false) {
 }
 
 export function totalDurationText(seconds, includeDays = false) {
+  if (seconds > 0 && seconds < 1) return '<1 s';
   if (seconds < 60) return `${Math.floor(seconds)} s`;
   const minutes = Math.floor(seconds / 60);
   const hours = Math.floor(minutes / 60);
@@ -348,11 +354,32 @@ export function genresOf(songs) {
   return sortGroups(genres, 'unknown');
 }
 
+// The art endpoint can use any indexed media below a folder. Match its
+// candidate rules using the metadata from the existing library snapshot.
+export function folderArtAnchors(entries) {
+  const anchors = new Map();
+  function add(entry, keys) {
+    for (const key of keys) {
+      const current = anchors.get(key);
+      if (!current || entry.id < current) anchors.set(key, entry.id);
+    }
+  }
+  for (const entry of entries) {
+    if (!entry.error && !isAudioSnippet(entry) && (entry.art?.file || entry.has_cover || entry.kind === 'video')) {
+      add(entry, computerFolderKeys(entry));
+    }
+    for (const rel of entry.folder_art || []) {
+      add(entry, computerFolderKeys({ folder: entry.folder, rel }));
+    }
+  }
+  return anchors;
+}
+
 // Each folder stores a range of its root's path-ordered entries and its direct files.
 export function folderTree(saved, entries) {
   const roots = saved.map(({ id, path, available }) => ({
     key: id, offline: available === false, title: path.split(/[\\/]/u).filter(Boolean).at(-1) || path, path,
-    parent: null, children: new Map(), files: [],
+    parent: null, children: new Map(), files: [], trackCount: 0,
   }));
   const rootIds = new Set(roots.map((root) => root.key));
   const names = new Map();
@@ -386,9 +413,11 @@ export function folderTree(saved, entries) {
     root.end = ordered.length;
     root.key = JSON.stringify([id]);
     nodes.set(root.key, root);
+    const snippets = new Map();
     ordered.forEach(({ entry, segments }, index) => {
+      const snippet = isAudioSnippet(entry);
       let node = root;
-      root.error ||= entry.error;
+      if (!snippet) node.trackCount++;
       for (let depth = 0; depth < segments.length - 1; depth++) {
         const segment = segments[depth];
         if (!node.children.has(segment)) {
@@ -396,17 +425,21 @@ export function folderTree(saved, entries) {
           const child = {
             key, offline: root.offline, title: segment, path: `${node.path.replace(/[\\/]$/u, '')}\\${segment}`, parent: node,
             children: new Map(), files: [],
-            entries: root.entries, start: index,
+            entries: root.entries, start: index, trackCount: 0,
           };
           node.children.set(segment, child);
           nodes.set(key, child);
         }
         node = node.children.get(segment);
         node.end = index + 1;
-        node.error ||= entry.error;
+        if (!snippet) node.trackCount++;
       }
-      node.files.push(entry);
+      if (snippet) {
+        if (!snippets.has(node)) snippets.set(node, []);
+        snippets.get(node).push(entry);
+      } else node.files.push(entry);
     });
+    for (const [node, files] of snippets) node.files = node.files.concat(files);
   }
   sortGroups(roots);
   return { roots, nodes, entries: roots.flatMap((root) => root.entries) };

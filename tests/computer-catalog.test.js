@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  albumsOf, artistsOf, audiobooksOf, booksOf, compareNames, discNumber, durationText, durationTooltip, entryDurationText, episodeCode, folderTree,
+  albumsOf, artistsOf, audiobooksOf, booksOf, compareNames, discNumber, durationText, durationTooltip, entryDurationText, episodeCode, folderTree, isAudioSnippet,
   episodeTitle, formatDetails, formatLabel, genresOf, movieBadges, movieCodecs, moviesOf, musicOf, prepareEntrySearch,
   searchEntries, showsOf, sizeText, sortBy, totalDurationText, totalLengthText, videoQuality, videoTitle, videosOf,
 } from '../src/lib/computer-catalog.js';
@@ -15,6 +15,17 @@ test('audio, audiobooks and videos are separate', () => {
   assert.deepEqual(musicOf(entries), entries.slice(0, 1));
   assert.deepEqual(audiobooksOf(entries), entries.slice(1, 3));
   assert.deepEqual(videosOf(entries), entries.slice(3));
+});
+
+test('only known audio lengths below two seconds are snippets', () => {
+  for (const duration of [0, 0.4, 1.999]) assert.equal(isAudioSnippet({ kind: 'audio', duration }), true);
+  for (const duration of [2, 2.001, null, undefined]) {
+    assert.equal(isAudioSnippet({ kind: 'audio', duration }), false);
+  }
+  assert.equal(isAudioSnippet({ kind: 'video', duration: 0.4 }), false);
+  const shortPart = { kind: 'audio', ext: 'm4b', duration: 0.4 };
+  assert.deepEqual(musicOf([shortPart], { includeSnippets: true }), [shortPart]);
+  assert.deepEqual(audiobooksOf([shortPart]), []);
 });
 
 test('album identity uses folder, directory and album, joining matching disc folders', () => {
@@ -134,10 +145,10 @@ test('format details use all known fields and name common channel layouts', () =
 });
 
 test('durations, video titles, quality and size are compact', () => {
-  for (const [seconds, expected] of [[0, '0:00'], [187.9, '3:07'], [3765, '1:02:45'], [undefined, ''], [-1, ''], [Infinity, '']]) {
+  for (const [seconds, expected] of [[0, '0:00'], [0.4, '<1 s'], [0.999, '<1 s'], [1, '0:01'], [187.9, '3:07'], [3765, '1:02:45'], [undefined, ''], [-1, ''], [Infinity, '']]) {
     assert.equal(durationText(seconds), expected);
   }
-  for (const [seconds, label] of [[0, '0 s'], [40, '40 s'], [59.9, '59 s'], [60, '1 min'],
+  for (const [seconds, label] of [[0, '0 s'], [0.4, '<1 s'], [1, '1 s'], [40, '40 s'], [59.9, '59 s'], [60, '1 min'],
     [47 * 60, '47 min'], [3599, '59 min'], [3600, '1 h 00 min'], [3900, '1 h 05 min'], [4320, '1 h 12 min']]) {
     assert.equal(totalDurationText(seconds), label);
   }

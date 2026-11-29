@@ -39,8 +39,9 @@ test('an empty Tuner says the stations could not be loaded when a source did not
 
 test('the band buttons reload the dial, also the band already chosen', async () => {
   const tuner = (await read('src/modes/tuner.js')).replace(/\r\n/g, '\n');
-  const setBand = tuner.slice(tuner.indexOf('function setBand(b) {'), tuner.indexOf('function renderStationList(force = false) {'));
-  assert.match(setBand, /\n {2}loadStations\(\);\n\}/);
+  const setBand = tuner.slice(tuner.indexOf('function setBand(b) {'), tuner.indexOf('function syncBandButtons() {'));
+  assert.match(setBand, /\n {2}changeListByHand\(\);/);
+  assert.match(tuner, /function changeListByHand\(\) \{[\s\S]*?\n {2}loadStations\(\);\n\}/);
   assert.doesNotMatch(setBand, /if \(state\.band === b\) return/);
   assert.match(tuner, /\{ id: 'radio', label: 'Radio' \}, \{ id: 'tv', label: 'TV' \}/);
   assert.match(tuner, /let text = emptyLiveText\(state\.loading, state\.sourceStates,\n\s+\{ waiting: autoRetry\.waiting\(\), tries: autoRetry\.tries\(\) \}\);/);

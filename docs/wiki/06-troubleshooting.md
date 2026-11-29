@@ -80,6 +80,10 @@ handoff; a complete directory copy is still the safest migration.
 
 ## A favorite station is not on the Tuner dial
 
+For your own files, look under **My favorites** on **Music**, **Videos** or
+**Audiobooks**. These bands appear when Computer is shown and has files of
+that kind.
+
 The Tuner shows the favorites saved as the type you are on: radio stations on
 the **Radio** dial and TV channels on the **TV** dial. When some of your
 favorites are saved as the other type, the caption below the station list
@@ -107,8 +111,8 @@ station for the chosen country; choose **All countries** or another one.
 
 ## The Tuner picture says Loading… or Stopped
 
-The panel above the TV station list holds the picture's place while the
-channel loads and after **Stop**. Click a channel in the list or focus it
+The Tuner picture area holds the picture's place while a video loads and
+after **Stop**. Click a stop in the list or focus it
 and press Enter to play it. Use **Stations** to bring back a hidden list.
 
 ## Quality is missing or the picture switches to Auto
@@ -449,10 +453,17 @@ See [Visualizer](09-visualizer.md) for every control. Common causes:
 
 - If a folder says **Not connected**, reconnect the drive. Use **Locate...**
   if the folder moved or its drive letter changed.
-- If a format needs conversion, use a capable FFmpeg copy or install it
-  from Settings.
+- If a film needs conversion, the player shows a loading note. Use a
+  capable FFmpeg copy or install it from Settings. **Previous**, **Next**
+  and automatic advance skip unreadable files.
 - If subtitles are missing, check that the film has a text subtitle track,
   or put a matching .srt, .vtt or .ass file beside it or in a **Subs** folder.
+
+## Computer folder pictures are missing
+
+Rescan to fill in pictures for folders scanned in an earlier release. A
+folder tile uses the folder's own picture, a track's cover or a subfolder's
+picture when available.
 
 ## Download fails
 

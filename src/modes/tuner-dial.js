@@ -135,6 +135,27 @@ export function dialTurn(fromDeg, toDeg) {
   return delta;
 }
 
+export const DIAL_SETTLE_MS = 250;
+
+export function createDialSettle(tune, { onSchedule, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  let timer = null;
+  function cancel() {
+    if (timer !== null) clearTimer(timer);
+    timer = null;
+  }
+  return {
+    cancel,
+    schedule(options) {
+      cancel();
+      onSchedule?.(options);
+      timer = setTimer(() => {
+        timer = null;
+        tune(options);
+      }, DIAL_SETTLE_MS);
+    },
+  };
+}
+
 const WHEEL_NOTCH_PX = 100;
 
 /** Whole station steps for one wheel event. Mouse wheels send about 100 px

@@ -1,7 +1,10 @@
-import { MAX_BACKUP_STREAMS, stationStreamAddresses } from '../../lib/station-stream-addresses.js';
+import { MAX_BACKUP_STREAMS, numberedStationAddresses, stationStreamAddresses } from '../../lib/station-stream-addresses.js';
 import { canEditStationStreams, saveStationStreams } from '../../lib/station-stream-edit.js';
 import { subscribe } from '../../lib/state.js';
 import { safeExternalUrl } from '../../lib/item-model.js';
+import { MEDIA_ADVANCING_EVENT } from '../../lib/play-clock.js';
+import { lastPlayedStationAddress, onPlayedStreamChange } from '../../lib/played-streams.js';
+import { playingStationAddress } from '../../lib/player.js';
 import { el } from './utils.js';
 
 const FORM_ID = 'library-detail-stream-addresses';
@@ -32,11 +35,31 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
       else renderBackups(inputs.filter((input) => input !== backup).map((input) => input.value));
     }
     main.value = original;
+    syncAddressStatus();
     main.focus();
   });
   const form = el('form', { className: 'detail-rename', attrs: { id: FORM_ID, 'aria-label': 'Stream addresses' } });
   let busy = null;
   let inputs = [];
+  let backupStatuses = [];
+  const mainStatus = el('span', { className: 'detail-address-status' });
+  mainStatus.hidden = true;
+
+  function syncAddressStatus() {
+    if (form.hidden) return;
+    const playing = playingStationAddress(item);
+    const index = playing ?? lastPlayedStationAddress(item);
+    const url = index === null ? '' : numberedStationAddresses(item)[index];
+    let marked = false;
+    for (const [row, input] of [main, ...inputs].entries()) {
+      const status = row === 0 ? mainStatus : backupStatuses[row - 1];
+      const match = !marked && Boolean(url) && safeExternalUrl(input.value) === url;
+      status.hidden = !match;
+      status.textContent = match ? (playing === null ? 'Last used' : 'Playing now') : '';
+      status.classList.toggle('is-playing', match && playing !== null);
+      if (match) marked = true;
+    }
+  }
 
   function close(focus = true) {
     busy?.abort();
@@ -49,6 +72,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
 
   function renderBackups(values) {
     list.replaceChildren();
+    backupStatuses = [];
     inputs = values.map((value, index) => {
       const number = index + 1;
       const input = addressInput({ 'aria-label': `Backup address ${number}` });
@@ -68,6 +92,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
         }
         [main.value, input.value] = [input.value, main.value];
         if (item.stream_url) restore.hidden = false;
+        syncAddressStatus();
         main.focus();
       }, { 'aria-label': upLabel, title: index === 0 ? upLabel : 'Move up' });
       const down = button('\u2193', () => move(1), { 'aria-label': `Move backup ${number} down`, title: 'Move down' });
@@ -79,10 +104,14 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
       }, { 'aria-label': `Remove backup ${number}`, title: 'Remove backup' });
       down.disabled = number === values.length;
       const controls = el('div', { className: 'detail-backup-controls' }, up, down, remove);
-      list.appendChild(el('div', { className: 'detail-rename-row' }, input, controls));
+      const status = el('span', { className: 'detail-address-status' });
+      status.hidden = true;
+      backupStatuses.push(status);
+      list.appendChild(el('div', { className: 'detail-rename-row' }, input, controls, status));
       return input;
     });
     add.disabled = values.length >= MAX_BACKUP_STREAMS;
+    syncAddressStatus();
   }
 
   const add = button('Add backup', () => {
@@ -98,16 +127,18 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
     message.hidden = true;
     form.hidden = false;
     toggle.setAttribute('aria-expanded', 'true');
+    syncAddressStatus();
     main.focus();
   }, { 'aria-expanded': 'false', 'aria-controls': FORM_ID });
   form.hidden = true;
   const fields = el('fieldset', { className: 'detail-stream-fields' },
     el('label', { className: 'detail-rename-label', text: 'Main address', attrs: { for: MAIN_ID } }),
-    main, el('span', { className: 'detail-rename-label', text: 'Backup addresses' }), list,
+    main, mainStatus, el('span', { className: 'detail-rename-label', text: 'Backup addresses' }), list,
     el('div', { className: 'detail-rename-row' }, add));
   form.appendChild(fields);
   form.appendChild(message);
   form.appendChild(el('div', { className: 'detail-rename-row' }, saveButton, button('Cancel', () => close()), restore));
+  form.addEventListener('input', syncAddressStatus);
   form.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     event.preventDefault();
@@ -141,7 +172,11 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
     toggle.hidden = !canEditStationStreams(item);
     if (toggle.hidden && !form.hidden) close(false);
   };
-  const stops = [subscribe('favorites-change', update), subscribe('playlists-change', update)];
+  const stops = [
+    subscribe('favorites-change', update), subscribe('playlists-change', update),
+    subscribe(MEDIA_ADVANCING_EVENT, syncAddressStatus), subscribe('current-item', syncAddressStatus),
+    subscribe('station-streams-change', syncAddressStatus), onPlayedStreamChange(syncAddressStatus),
+  ];
   update();
   return {
     button: toggle,

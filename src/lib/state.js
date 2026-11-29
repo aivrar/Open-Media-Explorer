@@ -850,6 +850,10 @@ export function moveFavorite(itemId, direction, { visibleIds = null } = {}) {
   else if (direction === 'bottom') next.push(...next.splice(from, 1));
   else [next[from], next[to]] = [next[to], next[from]];
   next.push(...state.favorites.filter(isLocalFileFavorite));
+  return saveFavoriteOrder(next);
+}
+
+function saveFavoriteOrder(next) {
   if (!persistFavorites(next)) return false;
   state.favorites = next;
   emit('favorites-change', state.favorites);
@@ -863,27 +867,66 @@ export function moveFavorite(itemId, direction, { visibleIds = null } = {}) {
  *  their exact positions. One save and one favorites-change event. Returns
  *  true when the order changed. */
 export function moveFavoriteTo(itemId, targetId, place = 'before', visibleIds = null) {
-  if (!itemId || itemId === targetId || [itemId, targetId].some(isComputerFavoriteId)
-      || (place !== 'before' && place !== 'after')) return false;
+  return moveFavoriteGroupTo([itemId], targetId, place, visibleIds);
+}
+
+export function moveFavoriteGroupTo(ids, targetId, place, visibleIds = null) {
+  if (!targetId || (place !== 'before' && place !== 'after')) return false;
+  return reorderFavoriteGroup(ids, visibleIds, (shown, remaining) => {
+    const at = remaining.findIndex((item) => item.id === targetId);
+    return at < 0 ? -1 : at + (place === 'after' ? 1 : 0);
+  });
+}
+
+/** The destinations available to a group in the shown manual order. */
+export function favoriteGroupMoves(order, ids) {
+  const first = order.findIndex((id) => ids.has(id));
+  const last = order.findLastIndex((id) => ids.has(id));
+  const size = ids.size;
+  return {
+    up: first > 0 ? order[first - 1] : null,
+    down: last >= 0 && last < order.length - 1 ? order[last + 1] : null,
+    top: first >= 0 && last >= size,
+    bottom: first >= 0 && first < order.length - size,
+  };
+}
+
+export function moveFavoriteGroup(ids, direction, { visibleIds = null } = {}) {
+  return reorderFavoriteGroup(ids, visibleIds, (shown, remaining, group) => {
+    const moves = favoriteGroupMoves(shown.map(({ id }) => id), new Set(group.map(({ id }) => id)));
+    if (!moves[direction]) return -1;
+    if (direction === 'top') return 0;
+    if (direction === 'bottom') return remaining.length;
+    const at = remaining.findIndex(({ id }) => id === moves[direction]);
+    return at + (direction === 'down' ? 1 : 0);
+  }, direction);
+}
+
+function reorderFavoriteGroup(ids, visibleIds, destination, direction) {
+  const selected = new Set(ids);
   const visible = visibleIds ? new Set(visibleIds) : null;
-  if (visible && (!visible.has(itemId) || !visible.has(targetId))) return false;
   const slots = [];
   state.favorites.forEach((favorite, index) => {
     if (!isLocalFileFavorite(favorite) && (!visible || visible.has(favorite.id))) slots.push(index);
   });
   const shown = slots.map((index) => state.favorites[index]);
-  const from = shown.findIndex((favorite) => favorite.id === itemId);
-  if (from < 0 || !shown.some((favorite) => favorite.id === targetId)) return false;
-  const moved = shown.filter((_, index) => index !== from);
-  const at = moved.findIndex((favorite) => favorite.id === targetId) + (place === 'after' ? 1 : 0);
-  moved.splice(at, 0, shown[from]);
-  const next = state.favorites.slice();
-  slots.forEach((slot, index) => { next[slot] = moved[index]; });
+  const group = shown.filter(({ id }) => selected.has(id));
+  if (!group.length || group.length !== selected.size) return false;
+  const remaining = shown.filter(({ id }) => !selected.has(id));
+  const at = destination(shown, remaining, group);
+  if (at < 0) return false;
+  let next;
+  if (direction === 'top' || direction === 'bottom') {
+    const portable = state.favorites.filter((item) => !isLocalFileFavorite(item) && !selected.has(item.id));
+    const ordered = direction === 'top' ? [...group, ...portable] : [...portable, ...group];
+    next = [...ordered, ...state.favorites.filter(isLocalFileFavorite)];
+  } else {
+    remaining.splice(at, 0, ...group);
+    next = state.favorites.slice();
+    slots.forEach((slot, index) => { next[slot] = remaining[index]; });
+  }
   if (next.every((favorite, index) => favorite === state.favorites[index])) return false;
-  if (!persistFavorites(next)) return false;
-  state.favorites = next;
-  emit('favorites-change', state.favorites);
-  return true;
+  return saveFavoriteOrder(next);
 }
 
 /** The stream format and bitrate a favorite was saved with stay when the item

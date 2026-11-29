@@ -4,7 +4,16 @@
   gap: 10px;
   height: 100%;
   overflow: auto;
-  padding: 16px 20px calc(12px + var(--video-clearance));
+  --computer-clearance: max(var(--video-clearance), var(--computer-dock-clearance, 0px));
+  padding: 16px 20px calc(12px + var(--computer-clearance));
+}
+
+#app.has-video .computer-root {
+  --computer-dock-clearance: calc(var(--video-height, 0px) + var(--video-gap));
+}
+
+#app:not(.has-player) #view-host[data-mode="computer"] ~ .video-dock {
+  bottom: var(--video-gap);
 }
 
 .computer-kinds,
@@ -82,8 +91,19 @@
   min-height: 80px;
   overflow: auto;
   overflow-anchor: none;
+  scroll-behavior: auto;
   scrollbar-gutter: stable;
 }
+
+/* Keep one card row in the grid. When space is tight, the root can scroll
+   the toolbar away and still reserve the full dock clearance at the end. */
+#app.has-video .computer-album-scroll:not(.computer-artist-albums) {
+  min-height: var(--computer-card-height);
+}
+#app.has-video :is(.computer-content, .computer-results-layout, .computer-results, .computer-album-page):has(.computer-album-scroll:not([hidden], .computer-artist-albums)) {
+  min-height: min-content;
+}
+#app.has-video .computer-movies { grid-template-rows: minmax(min-content, 1fr); }
 
 .computer-grid-space { position: relative; }
 .computer-album-grid {
@@ -455,7 +475,7 @@
 @media (height < 760px) {
   .computer-root:has(.computer-artist-page) {
     gap: 6px;
-    padding-block: 8px calc(8px + var(--video-clearance));
+    padding-block: 8px calc(8px + var(--computer-clearance));
   }
   .computer-artist-page { gap: 6px; }
   .computer-artist-page .computer-artist-albums {
@@ -504,12 +524,85 @@
 .computer-book-hero { grid-template-columns: 92px minmax(0, 1fr); }
 .computer-book-hero .computer-card-title:empty { display: none; }
 
+.computer-results-layout {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.computer-results-layout.has-music-panel {
+  position: relative;
+  overflow-x: clip;
+}
+
+.computer-music-panel {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elev-1);
+  animation: computer-music-panel-in 150ms ease-out;
+}
+.computer-music-panel[hidden] { display: none; }
+
+@keyframes computer-music-panel-in {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .computer-music-panel { animation: none; }
+}
+
+.is-music-panel-overlay .computer-music-panel {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: 2;
+  box-shadow: var(--shadow-2);
+}
+
+.computer-music-panel-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.computer-music-panel-header > :last-child { margin-inline-start: auto; }
+.computer-music-panel > .computer-album-page { flex-shrink: 0; }
+.computer-music-panel .computer-album-hero {
+  align-items: start;
+  grid-template-columns: min(25%, 78px) minmax(0, 1fr);
+  gap: 10px;
+}
+.computer-music-panel .computer-album-actions { flex-wrap: wrap; }
+.computer-music-panel .computer-table { min-width: 0; }
+.computer-music-panel .computer-table :is(th, td):not(.computer-star-column) { padding-inline: 6px; }
+.computer-music-panel .computer-table [data-column="track"] { width: 42px; }
+.computer-music-panel .computer-table [data-column="length"] { width: 54px; }
+.computer-music-panel .computer-table [data-column="format"] { width: 84px; }
+.computer-music-panel .computer-table [data-column="album"] { width: 27%; }
+.computer-music-panel .computer-table-tracks [data-column="title"] { width: auto; }
+.computer-music-panel .computer-table-tracks [data-column="artist"] { width: 19%; }
+
+.computer-album-card[aria-expanded="true"] { border-color: var(--accent); }
+@media (forced-colors: active) {
+  .computer-album-card[aria-expanded="true"] { border-color: Highlight; }
+}
+
 .computer-movies {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, clamp(210px, 30%, 320px));
+  grid-template-rows: minmax(0, 1fr);
   flex: 1 1 0;
   min-width: 0;
-  min-height: 160px;
+  min-height: 0;
   gap: 12px;
 }
 .computer-movie-side {

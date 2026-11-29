@@ -7,7 +7,8 @@ import {
   FAVORITES_SORT_MANUAL, FAVORITES_SORT_NAME, favoritesInDisplayOrder, normalizeFavoritesSort, sortFavoritesByName,
 } from '../src/lib/favorites-order.js';
 import {
-  addFavorite, addFavorites, displayFavorites, getState, moveFavorite, moveFavoriteTo, normalizeSettings,
+  addFavorite, addFavorites, displayFavorites, getState, moveFavorite, moveFavoriteGroup, moveFavoriteGroupTo,
+  moveFavoriteTo, normalizeSettings,
   persistFavoriteMetadata, removeFavorite, STORAGE_KEYS, subscribe,
 } from '../src/lib/state.js';
 import { clearPersistenceFailure } from '../src/lib/persistence-notice.js';
@@ -19,7 +20,7 @@ import { ui } from '../src/modes/library/shell-refs.js';
 import { libraryPool } from '../src/modes/library/personal.js';
 import { reorderScrollSpeed } from '../src/modes/library/reorder-scroll.js';
 import {
-  FAVORITE_DRAG_TYPE, favoriteDropPlace, favoritesManualOrder, filteredItemsForCurrentView, onDropFavorite, onMoveFavorite, renderResults,
+  FAVORITE_DRAG_TYPE, favoritesManualOrder, filteredItemsForCurrentView, onDropFavorite, onMoveFavorite, renderResults,
 } from '../src/modes/library/render.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -199,6 +200,40 @@ test('with a filter, a move trades places with the nearest shown favorite only',
   });
 });
 
+test('group moves gather non-adjacent favorites in saved order and save once', () => {
+  const order = ['a', 'b', 'hidden', 'c', 'd', 'e', 'f'];
+  const visibleIds = order.filter((id) => id !== 'hidden');
+  for (const [direction, expected] of [
+    ['up', ['b', 'd', 'hidden', 'a', 'c', 'e', 'f']],
+    ['down', ['a', 'c', 'hidden', 'e', 'b', 'd', 'f']],
+    ['top', ['b', 'd', 'a', 'hidden', 'c', 'e', 'f']],
+    ['bottom', ['a', 'hidden', 'c', 'e', 'f', 'b', 'd']],
+  ]) {
+    withFavorites(order.map((id) => fav(id)), ({ state, storage, events }) => {
+      assert.equal(moveFavoriteGroup(['d', 'b'], direction, { visibleIds }), true);
+      assert.deepEqual(ids(state.favorites), expected, direction);
+      assert.equal(storage.writes, 1);
+      assert.equal(events(), 1);
+    });
+  }
+});
+
+test('group moves at the edges skip no-ops and can gather a split group', () => {
+  withFavorites(['a', 'b', 'c', 'd', 'e'].map((id) => fav(id)), ({ state, storage, events }) => {
+    assert.equal(moveFavoriteGroup(['a', 'c'], 'up'), false);
+    assert.equal(moveFavoriteGroup(['c', 'e'], 'down'), false);
+    assert.equal(moveFavoriteGroup(['a', 'c'], 'top'), true);
+    assert.deepEqual(ids(state.favorites), ['a', 'c', 'b', 'd', 'e']);
+    assert.equal(moveFavoriteGroup(['a', 'c'], 'top'), false);
+    assert.equal(moveFavoriteGroup(['b', 'e'], 'bottom'), true);
+    assert.deepEqual(ids(state.favorites), ['a', 'c', 'd', 'b', 'e']);
+    assert.equal(moveFavoriteGroup(['b', 'e'], 'bottom'), false);
+    assert.equal(moveFavoriteGroupTo(['e', 'c'], 'c', 'before'), false);
+    assert.equal(storage.writes, 2);
+    assert.equal(events(), 2);
+  });
+});
+
 test('a move that cannot be saved leaves the order as it was', () => {
   withFavorites([fav('a'), fav('b')], ({ state, storage, events }) => {
     storage.fail = true;
@@ -265,6 +300,10 @@ class Node extends FakeElement {
     this.html = '';
   }
   get childNodes() { return this.children; }
+  contains(child) {
+    for (let node = child; node; node = node.parentNode) if (node === this) return true;
+    return false;
+  }
   get isConnected() {
     let node = this;
     while (node) { if (node.root) return true; node = node.parentNode; }
@@ -618,7 +657,7 @@ test('a reused card opens, plays, stars and moves the current item, not the one 
   });
   // The card click hands over the card's current item as well.
   const render = await read('src/modes/library/render.js');
-  assert.match(render, /on: \{ click: \(\) => onCardClick\(card\.__item \|\| item\) \}/);
+  assert.match(render, /const current = card\.__item \|\| item;\s+if \(!selectFavoriteCard\(event, current\.id\)\) onCardClick\(current\);/);
   assert.match(render, /toggleFav\(card\.__item \|\| item, star\)/);
   assert.match(render, /onMoveFavorite\(\(card\?\.__item \|\| item\)\.id, action\.direction, button\)/);
 });
@@ -721,32 +760,31 @@ test('moveFavoriteTo puts a favorite before or after another with one save and o
   });
 });
 
-test('a card dropped on another takes its place: before it from later in the order, after it from earlier', () => {
-  const order = ['a', 'b', 'c', 'd', 'e'];
-  assert.equal(favoriteDropPlace(order, 'd', 'b'), 'before');
-  assert.equal(favoriteDropPlace(order, 'c', 'b'), 'before', 'a neighbour from below');
-  assert.equal(favoriteDropPlace(order, 'b', 'c'), 'after', 'a neighbour from above');
-  assert.equal(favoriteDropPlace(order, 'a', 'e'), 'after');
-  assert.equal(favoriteDropPlace(new Map([['x', 4], ['y', 9]]), 'y', 'x'), 'before');
-  // Onto itself, or a card that is not shown: nowhere.
-  assert.equal(favoriteDropPlace(order, 'b', 'b'), '');
-  assert.equal(favoriteDropPlace(order, 'b', 'z'), '');
-  assert.equal(favoriteDropPlace(order, 'z', 'b'), '');
-  assert.equal(favoriteDropPlace(null, 'a', 'b'), '');
-});
-
-/** The drag listeners the Library binds on the results host, called with
- *  plain drag events (the fake DOM does not bubble). */
-function dragHarness(host) {
+/** Dispatch the scroller's delegated listeners (the fake DOM does not bubble). */
+function dragHarness(host, columns = 1) {
+  const scroller = host.parentNode;
   const listeners = new Map();
-  const add = host.addEventListener.bind(host);
-  host.addEventListener = (type, listener, options) => {
+  const add = scroller.addEventListener.bind(scroller);
+  scroller.addEventListener = (type, listener, options) => {
     listeners.set(type, listener);
     add(type, listener, options);
   };
-  host.contains = (node) => {
-    for (let current = node; current; current = current.parentNode) if (current === host) return true;
-    return false;
+  const doc = globalThis.document;
+  const createElement = doc.createElement;
+  const rectFor = (card) => {
+    const index = host.children.indexOf(card);
+    const left = 20 + (index % columns) * 212;
+    const top = 20 + Math.floor(index / columns) * 92;
+    return { left, top, right: left + 200, bottom: top + 80 };
+  };
+  let measurements = 0;
+  doc.createElement = (tag) => {
+    const node = createElement(tag);
+    if (tag === 'article') node.getBoundingClientRect = () => {
+      measurements++;
+      return rectFor(node);
+    };
+    return node;
   };
   const cardOf = (node) => {
     for (let current = node; current; current = current.parentNode) {
@@ -754,10 +792,12 @@ function dragHarness(host) {
     }
     return null;
   };
-  const fire = (type, target, { x = 10, y = 10, files = false } = {}) => {
+  const fire = (type, target, { x, y, files = false, relatedTarget = null } = {}) => {
+    const card = cardOf(target);
+    const { left, top } = card ? rectFor(card) : { left: 0, top: 0 };
     const data = new Map();
     const event = {
-      type, target, clientX: x, clientY: y, relatedTarget: null, prevented: false,
+      type, target, clientX: x ?? left + 10, clientY: y ?? top + 10, relatedTarget, prevented: false,
       preventDefault() { this.prevented = true; },
       dataTransfer: {
         types: files ? ['Files'] : [],
@@ -765,19 +805,58 @@ function dragHarness(host) {
         effectAllowed: '', dropEffect: '',
       },
     };
-    if (target) {
-      target.closest ??= function closest() { return cardOf(this); };
-      for (let node = target; node; node = node.parentNode) {
-        node.getBoundingClientRect ??= () => ({ left: 0, top: 0, width: 200, height: 80 });
-      }
-    }
+    if (target) target.closest ??= function closest() { return cardOf(this); };
     listeners.get(type)?.(event);
     return { event, data };
   };
-  return { listeners, fire };
+  return { listeners, fire, measurements: () => measurements };
 }
 
 const cardNode = (host, id) => host.children.find((node) => node.dataset.id === id);
+
+test('modified card clicks update selection in place and a drag moves the selected group', () => {
+  const list = ['a', 'b', 'c', 'd', 'e'].map((id) => card(id, id));
+  withLibrary(list, ({ host, state, storage, events }) => {
+    const { fire } = dragHarness(host);
+    ui.favoriteSelection = new Node('', 'div');
+    ui.favoriteSelectionCount = new Node('', 'span');
+    renderResults();
+    const nodes = [...host.children];
+    const select = (id, modifier) => cardNode(host, id).__open
+      .dispatchEvent(Object.assign(new Event('click'), { [modifier]: true }));
+    const selected = () => host.children.filter((node) => node.getAttribute('aria-selected') === 'true')
+      .map((node) => node.dataset.id);
+
+    select('b', 'ctrlKey');
+    select('d', 'shiftKey');
+    assert.deepEqual(selected(), ['b', 'c', 'd']);
+    select('c', 'ctrlKey');
+    assert.deepEqual(selected(), ['b', 'd']);
+    assert.equal(ui.favoriteSelectionCount.textContent, '2 selected');
+    assert.deepEqual(host.children, nodes);
+    assert.equal(storage.writes, 0);
+
+    fire('dragstart', cardNode(host, 'b'));
+    fire('dragover', host.parentNode, { x: 150, y: 478 });
+    assert.equal(cardNode(host, 'e').classList.contains('drop-after'), true);
+    fire('drop', host.parentNode, { x: 150, y: 478 });
+    assert.deepEqual(ids(state.favorites), ['a', 'c', 'e', 'b', 'd']);
+    assert.deepEqual(selected(), ['b', 'd']);
+    assert.equal(storage.writes, 1);
+    assert.equal(events(), 1);
+
+    const up = moveButton(host, 'd', 'up');
+    assert.equal(onMoveFavorite('d', 'up', up), true);
+    assert.deepEqual(ids(state.favorites), ['a', 'c', 'b', 'd', 'e']);
+    assert.equal(storage.writes, 2);
+    removeFavorite('b');
+    assert.deepEqual(selected(), ['d']);
+    assert.equal(ui.favoriteSelectionCount.textContent, '1 selected');
+    view.activeSource = 'all';
+    renderResults();
+    assert.equal(ui.favoriteSelection.hidden, true);
+  });
+});
 
 test('reorder zones ramp from 4 to 22 pixels per frame and stay at full speed beyond each edge', () => {
   for (const [y, speed] of [
@@ -794,6 +873,7 @@ function reorderScrollHarness(host, scroller) {
   const events = new Map();
   const frames = new Map();
   let nextFrame = 0;
+  let now = 0;
   let scrollTop = 0;
   let scrollListener;
   let player = null;
@@ -827,6 +907,7 @@ function reorderScrollHarness(host, scroller) {
     defaultView: {
       innerWidth: 350,
       innerHeight: 350,
+      performance: { now: () => now },
       requestAnimationFrame: (callback) => { frames.set(++nextFrame, callback); return nextFrame; },
       cancelAnimationFrame: (id) => frames.delete(id),
       addEventListener: (type, listener) => events.set(type, listener),
@@ -835,8 +916,16 @@ function reorderScrollHarness(host, scroller) {
   });
   scroller.ownerDocument = doc;
   scroller.getBoundingClientRect = () => rect(20, 100, 300, 300);
-  scroller.addEventListener = (type, listener) => { if (type === 'scroll') scrollListener = listener; };
-  scroller.removeEventListener = () => { scrollListener = null; };
+  const add = scroller.addEventListener.bind(scroller);
+  const remove = scroller.removeEventListener.bind(scroller);
+  scroller.addEventListener = (type, listener, options) => {
+    if (type === 'scroll') scrollListener = listener;
+    else add(type, listener, options);
+  };
+  scroller.removeEventListener = (type, listener, options) => {
+    if (type === 'scroll') scrollListener = null;
+    else remove(type, listener, options);
+  };
   Object.defineProperties(scroller, {
     clientHeight: { value: 200 },
     scrollHeight: { get: () => host.children.length * 32 },
@@ -847,8 +936,11 @@ function reorderScrollHarness(host, scroller) {
   });
   return {
     ...drag, doc, events, frames,
-    fireDocument: (type, event) => events.get(type)?.(event),
-    step() {
+    fireDocument: (type, event) => events.get(type)?.({
+      target: doc.elementFromPoint(event.clientX, event.clientY), ...event,
+    }),
+    step(elapsed = 16) {
+      now += elapsed;
       assert.equal(frames.size, 1);
       const [id, callback] = frames.entries().next().value;
       frames.delete(id);
@@ -860,6 +952,40 @@ function reorderScrollHarness(host, scroller) {
     showVideo() { video = rect(180, 210, 300, 260); },
   };
 }
+
+test('reorder scrolling resumes on dragenter after leaving the window or losing dragover events', () => {
+  const favorites = Array.from({ length: 16 }, (_, index) => card(`r${index}`));
+  withLibrary(favorites, ({ host, scroller }) => {
+    const drag = reorderScrollHarness(host, scroller);
+    renderResults();
+    const source = cardNode(host, 'r12');
+    const point = { clientX: 40, clientY: 299 };
+    drag.fire('dragstart', source);
+    drag.fireDocument('dragover', point);
+    drag.step();
+    const beforeLeave = scroller.scrollTop;
+    drag.fireDocument('dragleave', { target: drag.doc.documentElement, clientX: 40, clientY: 350 });
+    assert.equal(drag.frames.size, 0);
+    assert.equal(source.classList.contains('is-dragging'), true);
+    drag.fireDocument('dragenter', point);
+    drag.step();
+    assert.ok(scroller.scrollTop > beforeLeave);
+    const afterEnter = scroller.scrollTop;
+    drag.step(1_100);
+    assert.equal(drag.frames.size, 0);
+    assert.equal(scroller.scrollTop, afterEnter);
+    drag.fireDocument('dragover', point);
+    drag.step();
+    assert.ok(scroller.scrollTop > afterEnter);
+    drag.fireDocument('blur', {});
+    assert.equal(drag.frames.size, 0);
+    drag.fireDocument('dragenter', point);
+    assert.equal(drag.frames.size, 1);
+    drag.fireDocument('dragend', {});
+    assert.equal(drag.frames.size, 0);
+    assert.equal(drag.events.size, 0);
+  });
+});
 
 test('only an active reorder tracks dragover, refreshes the target during scroll and cleans up on every exit', () => {
   const favorites = Array.from({ length: 16 }, (_, index) => card(`r${index}`));
@@ -887,19 +1013,18 @@ test('only an active reorder tracks dragover, refreshes the target during scroll
     drag.step();
     assert.equal(scroller.scrollTop, 45);
     assert.equal(first.classList.contains('drop-before'), false);
-    assert.equal(second.classList.contains('drop-before'), true);
+    assert.equal(second.classList.contains('drop-after'), true);
     drag.wheel(-32);
-    assert.equal(second.classList.contains('drop-before'), false);
-    assert.equal(cardNode(host, 'r0').classList.contains('drop-before'), true);
+    assert.equal(second.classList.contains('drop-after'), false);
+    assert.equal(cardNode(host, 'r0').classList.contains('drop-after'), true);
     drag.fireDocument('dragover', { clientX: 40, clientY: 200 });
     assert.equal(drag.frames.size, 0);
 
     const outside = {};
     const endings = [
-      () => drag.fire('drop', first, { x: 40, y: 108 }),
+      () => drag.fire('drop', first, { x: 40, y: 100 }),
       () => drag.fireDocument('dragend', {}),
       () => drag.fireDocument('keydown', { key: 'Escape' }),
-      () => drag.fireDocument('dragleave', { target: first, relatedTarget: null, clientX: -1, clientY: 108 }),
       () => drag.fireDocument('drop', { target: outside }),
     ];
     for (const [index, end] of endings.entries()) {
@@ -1000,19 +1125,14 @@ test('dragging a card onto another moves it there and saves "My order"', () => {
     assert.equal(start.event.dataTransfer.effectAllowed, 'move');
     assert.equal(d.classList.contains('is-dragging'), true);
     const b = cardNode(host, 'b');
-    const over = drag.fire('dragover', b, { x: 20, y: 10 });
+    const over = drag.fire('dragover', b);
     assert.equal(over.event.prevented, true, 'the card accepts the drop');
     assert.equal(over.event.dataTransfer.dropEffect, 'move');
     assert.equal(b.classList.contains('drop-before'), true);
-    // Anywhere on the card: d comes from later, so it goes before b.
-    drag.fire('dragover', b, { x: 190, y: 70 });
-    assert.equal(b.classList.contains('drop-before'), true);
-    assert.equal(b.classList.contains('drop-after'), false);
-    // Over itself: accepted (no "no entry" cursor), but no mark.
-    const self = drag.fire('dragover', d, { x: 20, y: 10 });
-    assert.equal(self.event.prevented, true);
+    drag.fire('dragover', b, { x: 190, y: 176 });
     assert.equal(b.classList.contains('drop-before'), false);
-    const drop = drag.fire('drop', b, { x: 190, y: 70 });
+    assert.equal(b.classList.contains('drop-after'), true);
+    const drop = drag.fire('drop', b);
     assert.equal(drop.event.prevented, true);
     assert.deepEqual(ids(state.favorites), ['a', 'd', 'b', 'c']);
     assert.deepEqual(ids(JSON.parse(values.get(STORAGE_KEYS.favorites))), ['a', 'd', 'b', 'c']);
@@ -1034,9 +1154,9 @@ test('a drag that is not a card (a playlist file) is left alone, and a drag can 
     assert.equal(drag.fire('drop', a, { files: true }).event.prevented, false);
     // Started, then let go outside the list.
     drag.fire('dragstart', cardNode(host, 'b'));
-    drag.fire('dragover', a, { x: 5, y: 5 });
+    drag.fire('dragover', a);
     assert.equal(a.classList.contains('drop-before'), true);
-    drag.fire('dragleave', a);
+    drag.fire('dragleave', a, { relatedTarget: new Node() });
     assert.equal(a.classList.contains('drop-before'), false);
     drag.fire('dragend', cardNode(host, 'b'));
     assert.equal(cardNode(host, 'b').classList.contains('is-dragging'), false);
@@ -1070,8 +1190,8 @@ test('with a filter or a category, a drop moves the card among the shown ones on
     renderResults();
     assert.deepEqual(shownIds(host), ['r1', 'r2', 'r3']);
     drag.fire('dragstart', cardNode(host, 'r3'));
-    drag.fire('drop', cardNode(host, 'r1'), { x: 190, y: 70 });
-    // r3 takes r1's place; the hidden TV favorites keep theirs.
+    drag.fire('drop', cardNode(host, 'r1'));
+    // r3 goes before r1; the hidden TV favorites keep their places.
     assert.deepEqual(ids(state.favorites), ['r3', 't1', 'r1', 't2', 'r2']);
     assert.deepEqual(shownIds(host), ['r3', 'r1', 'r2']);
     // A card that is not shown cannot be the target.
@@ -1086,102 +1206,53 @@ test('with a filter or a category, a drop moves the card among the shown ones on
     renderResults();
     assert.deepEqual(shownIds(host), ['r1', 't2', 'r3']);
     drag.fire('dragstart', cardNode(host, 'r3'));
-    drag.fire('drop', cardNode(host, 'r1'), { x: 5, y: 5 });
+    drag.fire('drop', cardNode(host, 'r1'));
     assert.deepEqual(ids(state.favorites), ['r3', 't1', 'r2', 'r1', 't2']);
     assert.deepEqual(shownIds(host), ['r3', 'r1', 't2']);
   });
 });
 
-/** The shown order after the card at `from` takes the place of the one at `to`. */
-function takePlace(order, from, to) {
-  const next = [...order];
-  const [moved] = next.splice(from, 1);
-  next.splice(to, 0, moved);
-  return next;
-}
-
-test('every drop on another card moves it into that card\'s place, from above and below, near and far', () => {
+test('nearest-card drops use rows, gaps, and the space around the grid', () => {
   const list = ['a', 'b', 'c', 'd', 'e'].map((id) => card(id, id.toUpperCase()));
-  withLibrary(list, ({ state, host, events }) => {
-    const drag = dragHarness(host);
-    renderResults();
-    // Each corner of the target, and a drop on the card itself, a child of
-    // it, or a grandchild (its picture or a button), all work alike.
-    const spots = [{ x: 4, y: 4 }, { x: 196, y: 76 }, { x: 196, y: 4 }, { x: 4, y: 76 }];
-    let drops = 0;
-    for (let from = 0; from < 5; from += 1) {
-      for (let to = 0; to < 5; to += 1) {
-        if (from === to) continue;
-        const before = shownIds(host);
-        const draggedId = before[from];
-        const targetId = before[to];
-        const target = cardNode(host, targetId);
-        const spot = spots[drops % spots.length];
-        const dropOn = [target, target.children[0], target.children[0]?.children?.[0] || target][drops % 3];
-        drag.fire('dragstart', cardNode(host, draggedId));
-        const enter = drag.fire('dragenter', dropOn, spot);
-        assert.equal(enter.event.prevented, true, 'entering any part of the card accepts the drop');
-        const mark = from > to ? 'drop-before' : 'drop-after';
-        assert.equal(target.classList.contains(mark), true, `${draggedId} onto ${targetId}: ${mark}`);
-        const drop = drag.fire('drop', dropOn, spot);
-        assert.equal(drop.event.prevented, true);
-        drops += 1;
-        const after = shownIds(host);
-        assert.deepEqual(after, takePlace(before, from, to), `${draggedId} onto ${targetId}`);
-        assert.equal(after.indexOf(draggedId), to, 'the dragged card ends at the place the target had');
-        assert.deepEqual(ids(state.favorites), after);
-        assert.equal(events(), drops, 'every drop changed the order');
-      }
-    }
-  });
+  for (const [x, y, from, target, place, expected] of [
+    [222, 40, 'e', 'a', 'after', 'aebcd'], // left half of the column gap
+    [230, 40, 'e', 'b', 'before', 'aebcd'], // right half of the same gap
+    [465, 40, 'a', 'b', 'after', 'bacde'], // right of a full row
+    [465, 220, 'a', 'e', 'after', 'bcdea'], // empty columns in the last row
+    [40, 103, 'e', 'a', 'before', 'eabcd'], // row gap closer to the first row
+    [40, 109, 'e', 'c', 'before', 'abecd'], // same gap closer to the next row
+    [430, 12, 'e', 'a', 'before', 'eabcd'], // above every card
+    [15, 302, 'a', 'e', 'after', 'bcdea'], // below every card, in the pane
+  ]) {
+    withLibrary(list, ({ host, scroller, state, events }) => {
+      const drag = dragHarness(host, 2);
+      renderResults();
+      drag.fire('dragstart', cardNode(host, from));
+      assert.equal(drag.fire('dragenter', scroller, { x, y }).event.prevented, true);
+      assert.equal(cardNode(host, target).classList.contains('drop-' + place), true, target + ' ' + place);
+      assert.equal(drag.measurements(), list.length);
+      drag.fire('dragleave', host);
+      assert.equal(cardNode(host, target).classList.contains('drop-' + place), true, 'a child leaving keeps the marker');
+      drag.fire('dragover', scroller, { x, y });
+      assert.equal(drag.measurements(), list.length, 'pointer movement reuses the drag geometry');
+      assert.equal(drag.fire('drop', scroller, { x, y }).event.prevented, true);
+      assert.equal(ids(state.favorites).join(''), expected);
+      assert.equal(events(), 1);
+    });
+  }
 });
 
-test('with a filter, a dragged card takes the shown target\'s place and the hidden ones stay put', () => {
-  const list = [card('t0', 'TV zero', 'tv'), card('r1', 'One'), card('t1', 'TV one', 'tv'), card('r2', 'Two'),
-    card('r3', 'Three'), card('t2', 'TV two', 'tv'), card('r4', 'Four')];
-  withLibrary(list, ({ state, host }) => {
-    const drag = dragHarness(host);
-    view.personalFilters.favorites.type = 'radio';
-    renderResults();
-    const hiddenAt = () => ['t0', 't1', 't2'].map((id) => ids(state.favorites).indexOf(id));
-    const hidden = hiddenAt();
-    for (const [from, to] of [[3, 0], [0, 3], [1, 2], [2, 1], [3, 2], [0, 1]]) {
-      const before = shownIds(host);
-      drag.fire('dragstart', cardNode(host, before[from]));
-      drag.fire('drop', cardNode(host, before[to]), { x: 100, y: 40 });
-      assert.deepEqual(shownIds(host), takePlace(before, from, to), `${before[from]} onto ${before[to]}`);
-      assert.deepEqual(hiddenAt(), hidden, 'hidden favorites keep their places');
-    }
-  });
-});
-
-test('while a favorite is dragged the whole results area accepts it; a gap or the card itself changes nothing', () => {
-  withLibrary([card('a', 'Alpha'), card('b', 'Beta'), card('c', 'Gamma')], ({ state, host, events }) => {
+test('only an active favorite drag accepts a drop in the results padding', () => {
+  withLibrary([card('a', 'Alpha'), card('b', 'Beta'), card('c', 'Gamma')], ({ state, host, scroller, events }) => {
     const drag = dragHarness(host);
     renderResults();
-    // No favorite being dragged: dragenter and dragover are left alone.
     assert.equal(drag.fire('dragenter', cardNode(host, 'a')).event.prevented, false);
-    assert.equal(drag.fire('dragover', host).event.prevented, false);
+    assert.equal(drag.fire('dragover', scroller).event.prevented, false);
     const c = cardNode(host, 'c');
     drag.fire('dragstart', c);
-    // The gap between cards (the results host itself) and the dragged card.
-    for (const target of [host, c, c.children[0]]) {
-      for (const type of ['dragenter', 'dragover']) {
-        const { event } = drag.fire(type, target);
-        assert.equal(event.prevented, true, `${type} accepted`);
-        assert.equal(event.dataTransfer.dropEffect, 'move');
-      }
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      assert.equal(drag.fire(type, scroller, { files: true }).event.prevented, false);
     }
-    assert.equal(host.children.some((node) => node.classList.contains('drop-before') || node.classList.contains('drop-after')), false);
-    // A file dragged in while a card drag is still recorded is never a reorder.
-    assert.equal(drag.fire('dragenter', cardNode(host, 'a'), { files: true }).event.prevented, false);
-    assert.equal(drag.fire('dragover', cardNode(host, 'a'), { files: true }).event.prevented, false);
-    assert.equal(drag.fire('drop', cardNode(host, 'a'), { files: true }).event.prevented, false);
-    assert.deepEqual(ids(state.favorites), ['a', 'b', 'c']);
-    // Let go in a gap: taken in, nothing moves.
-    assert.equal(drag.fire('drop', host).event.prevented, true);
-    assert.equal(c.classList.contains('is-dragging'), false);
-    drag.fire('dragstart', c);
     assert.equal(drag.fire('drop', c.children[0]).event.prevented, true);
     assert.deepEqual(ids(state.favorites), ['a', 'b', 'c']);
     assert.equal(events(), 0);
@@ -1190,14 +1261,14 @@ test('while a favorite is dragged the whole results area accepts it; a gap or th
 
 test('buttons inside a card neither start a drag of their own nor stop the drop', async () => {
   const render = (await read('src/modes/library/render.js')).replace(/\r\n/g, '\n');
-  // Only cards are made draggable, and no drag listener sits below the results host.
+  // Only cards are draggable. The results scroller handles their drag events.
   assert.equal(render.match(/setAttribute\('draggable'/g).length, 1);
   const drag = render.slice(render.indexOf('function bindFavoriteDrag('), render.indexOf('/** A card was dropped on another'));
   for (const type of ['dragstart', 'dragenter', 'dragover', 'dragleave', 'drop', 'dragend']) {
-    assert.match(drag, new RegExp(`host\\.addEventListener\\('${type}'`), type);
+    assert.match(drag, new RegExp(`scroller\\.addEventListener\\('${type}'`), type);
   }
   assert.equal((render.match(/addEventListener\('drag|addEventListener\('drop/g) || []).length, 6);
-  // The drop finds its card from any element inside it.
+  // The drag can start from an element inside the card.
   assert.match(render, /target\?\.closest\?\.\('\.card\[data-id\]'\)/);
 });
 

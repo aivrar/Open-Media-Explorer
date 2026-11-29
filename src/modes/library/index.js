@@ -30,7 +30,7 @@ import {
 } from './chain.js';
 import {
   renderResults, renderStatus, updateSidebarCounts, updateSentinelStatus, syncCardStars, syncDidNotPlayMarks,
-  syncStreamLabels, filteredItemsForCurrentView, bindLibraryVideoClearance,
+  syncStreamLabels, filteredItemsForCurrentView, bindLibraryVideoClearance, clearFavoriteSelection, resetFavoriteReorder,
 } from './render.js';
 import { cancelThumbnailHydration, resetThumbnailHydrationScope } from './thumbnails.js';
 import {
@@ -56,6 +56,7 @@ import { mountFavoriteTitles } from './favorite-titles.js';
 const subs = [];
 
 function tearDown() {
+  resetFavoriteReorder();
   pauseCatalogWork();
   while (subs.length) {
     const off = subs.pop();
@@ -128,6 +129,11 @@ export function renderLibrary(host, { showInComputer } = {}) {
   chooseLibraryStartTab();
   host.appendChild(buildShell());
   subs.push(bindLibraryVideoClearance(ui.resultsHost.parentNode));
+  const clearOnEscape = (event) => {
+    if (event.key === 'Escape') clearFavoriteSelection();
+  };
+  document.addEventListener('keydown', clearOnEscape, true);
+  subs.push(() => document.removeEventListener('keydown', clearOnEscape, true));
   ui.showInComputer = showInComputer;
   subs.push(mountFavoriteTitles(ui.resultsHost, ui.favoriteTitles));
 
@@ -197,7 +203,7 @@ export function renderLibrary(host, { showInComputer } = {}) {
     // Category counts follow the favorites (and Clear cache removes the categories).
     syncFavoriteCategories();
     if (view.activeSource === 'favorites') { renderResults(); renderStatus(); }
-    else { syncCardStars(); syncDidNotPlayMarks(); }
+    else { syncCardStars(); syncDidNotPlayMarks(); syncStreamLabels(); }
     refreshDetailTrouble();
   }));
   subs.push(subscribe('computer-stars-order', () => {
@@ -221,7 +227,7 @@ export function renderLibrary(host, { showInComputer } = {}) {
   subs.push(subscribe('playlists-change', () => {
     syncPersonalControls(); updateSidebarCounts();
     if (view.activeSource === 'playlists') { renderResults(); renderStatus(); updateSentinelStatus(); }
-    else syncDidNotPlayMarks();
+    else { syncDidNotPlayMarks(); syncStreamLabels(); }
     refreshDetailTrouble();
   }));
   // A failed read is tried again when My Playlists is opened (sidebar.js).

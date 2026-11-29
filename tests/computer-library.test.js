@@ -89,6 +89,21 @@ test('Library resumes a cold snapshot if Computer closes while the download is i
   assert.equal(app.timers.size, 0);
 });
 
+test('Library search skips indexed snippets and keeps unknown lengths', () => {
+  const rows = [
+    { id: 'snippet', duration: 1.999 },
+    { id: 'two-seconds', duration: 2 },
+    { id: 'pending', probed: false },
+    { id: 'failed', probed: true, error: 'Tags unavailable' },
+    { id: 'video', kind: 'video', duration: 0.4 },
+  ];
+  const items = rows.map((entry) => ({ title: 'Match', folder: 'drive', kind: 'audio', ...entry }));
+  const search = createComputerSearch();
+  const snapshot = { items, folders: [{ id: 'drive' }], missingFiles: new Set(), loaded: true };
+  assert.deepEqual(search('Match', snapshot).map(({ id }) => id),
+    ['computer:two-seconds', 'computer:pending', 'computer:failed', 'computer:video']);
+});
+
 test('warm Library searches rank and normalize at most 200 of 10,576 Computer files', async (t) => {
   let normalized = 0;
   const items = Array.from({ length: 10_576 }, (_, index) => ({

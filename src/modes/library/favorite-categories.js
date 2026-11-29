@@ -14,7 +14,7 @@ import {
   createFavoriteGroup, deleteFavoriteGroup, favoriteGroupCounts,
   favoriteGroupsSnapshot, MAX_FAVORITE_GROUPS, renameFavoriteGroup, UNCATEGORIZED,
 } from '../../lib/favorite-groups.js';
-import { el } from './utils.js';
+import { el, setEmptyChip } from './utils.js';
 import { ui } from './shell-refs.js';
 import { view } from './state.js';
 import { renderResults, renderStatus, updateSentinelStatus } from './render.js';
@@ -55,20 +55,19 @@ function chooseCategory(value) {
   refresh();
 }
 
-function chip(value, name, count, selected) {
-  const counted = count != null;
+function chip(value, name, count, selected, showCount = count != null) {
   const button = el('button', {
     className: `chip category-chip${selected ? ' is-active' : ''}`,
     attrs: {
       type: 'button',
       'data-category': value,
       'aria-pressed': selected ? 'true' : 'false',
-      title: counted ? `${name} (${plural(count)})` : name,
-      ...(counted ? { 'aria-label': `${name}, ${plural(count)}` } : {}),
+      ...(showCount ? { 'aria-label': `${name}, ${plural(count)}` } : {}),
     },
     on: { click: () => chooseCategory(value) },
   }, el('span', { className: 'category-chip-name', text: name }));
-  if (counted) button.appendChild(el('span', { className: 'category-chip-count', text: String(count), attrs: { 'aria-hidden': 'true' } }));
+  setEmptyChip(button, count, selected, showCount ? `${name} (${plural(count)})` : name);
+  if (showCount) button.appendChild(el('span', { className: 'category-chip-count', text: String(count), attrs: { 'aria-hidden': 'true' } }));
   return button;
 }
 
@@ -201,7 +200,8 @@ export function syncFavoriteCategories() {
     ui.categoryChips.dataset.signature = signature;
     const focused = activeElement();
     const focusedValue = focused && focused.parentNode === ui.categoryChips ? focused.getAttribute('data-category') : null;
-    const chips = [chip('', 'All categories', null, current === '')];
+    const total = [...counts.values()].reduce((sum, count) => sum + count, none);
+    const chips = [chip('', 'All categories', total, current === '', false)];
     for (const group of groups.groups) chips.push(chip(group.id, group.name, counts.get(group.id) || 0, current === group.id));
     if (groups.groups.length > 0) chips.push(chip(UNCATEGORIZED, 'Uncategorized', none, current === UNCATEGORIZED));
     ui.categoryChips.replaceChildren(...chips);

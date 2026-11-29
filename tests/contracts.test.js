@@ -30,6 +30,10 @@ test('release versions agree across the package, UI, runtime and docs', async ()
   for (const path of ['README.md', 'docs/BUILD_WINDOWS.md', 'docs/wiki/07-developer-and-release-guide.md']) {
     assert.ok((await read(path)).includes(archive), path);
   }
+  const wikiPublisher = await read('scripts/prepare_wiki.py');
+  assert.ok(wikiPublisher.includes('Open Media Explorer ' + version));
+  const checklist = await read('docs/RELEASE_CHECKLIST.md');
+  assert.ok(checklist.includes('## Current release: v' + version));
   const notes = await read('docs/RELEASE_NOTES_' + version + '.md');
   assert.ok(notes.startsWith('# Open Media Explorer v' + version + '\n')
     || notes.startsWith('# Open Media Explorer v' + version + '\r\n'));
@@ -40,6 +44,50 @@ test('release versions agree across the package, UI, runtime and docs', async ()
   assert.ok(notices.startsWith('Open Media Explorer ' + version + ' - Third-Party Notices'));
   assert.match(notices, /^TinyTag 2\.3\.2 - MIT$/m);
   assert.match(notices, /^hls\.js \d+\.\d+\.\d+$/m);
+});
+
+test('release screenshots use the current folder and the Computer and Tuner sections', async () => {
+  const { version } = JSON.parse(await read('package.json'));
+  const readme = await read('README.md');
+  const wiki = await read('docs/wiki/02-using-the-application.md');
+  const wikiHome = await read('docs/wiki/README.md');
+  const names = new Set();
+  for (const [doc, publishToWiki] of [[readme, false], [wiki, true], [wikiHome, true],
+    [await read('docs/wiki/04-playback-eq-downloads-recording.md'), true],
+    [await read('docs/wiki/09-visualizer.md'), true]]) {
+    for (const [link, folder, name] of doc.matchAll(/\(<?(?:\.\.\/\.\.\/)?screenshots\/(v[^/]+)\/([^>)]+)>?\)/g)) {
+      assert.equal(folder, 'v' + version, link);
+      if (publishToWiki) assert.ok(link.startsWith('(<../../') && link.endsWith('>)'), link);
+      names.add(name);
+    }
+  }
+  assert.deepEqual(names, new Set([
+    'library.png', 'favorites.png', 'my-playlists.png', 'video.png', 'picture-panel.png',
+    'song-log.png', 'equalizer.png', 'settings.png', 'tuner.png', 'tuner-tv.png',
+    'tuner-music.png', 'tuner-videos.png', 'computer-albums.png', 'computer-folders.png',
+    'computer-videos.png', 'computer-film.png', 'computer-audiobooks.png',
+    'now-playing.png', 'theme-midnight.png', 'theme-forest.png', 'theme-ember.png',
+    'theme-amethyst.png', 'visualizer-black-hole.jpg', 'visualizer-synthwave.jpg',
+    'visualizer-kleinian.jpg', 'visualizer-hyperbolic.jpg', 'visualizer-stained-glass.jpg',
+    'visualizer-flow-field.jpg', 'visualizer-physarum.jpg', 'visualizer-aurora.jpg',
+    'visualizer-panel.png', 'visualizer-overlays.png', 'demo-tuner.gif',
+    'demo-visualizer.gif', 'demo-now-playing.gif', 'demo-tour.gif',
+  ]));
+
+  for (const [guide, tunerStart, computerStart, computerEnd] of [
+    [readme, '**Tuner** -', '**Computer** -', '**Library detail panel** -'],
+    [wiki, '## Tuner', '## Computer', '## Now Playing'],
+  ]) {
+    const tuner = guide.split(tunerStart)[1].split(computerStart)[0];
+    const computer = guide.split(computerStart)[1].split(computerEnd)[0];
+    for (const name of ['tuner-music.png', 'tuner-videos.png']) {
+      assert.ok(tuner.includes('/' + name), name);
+    }
+    for (const name of ['computer-albums.png', 'computer-folders.png',
+      'computer-videos.png', 'computer-film.png', 'computer-audiobooks.png']) {
+      assert.ok(computer.includes('/' + name), name);
+    }
+  }
 });
 
 test('frozen player and settings DOM contract matches source markup', async () => {

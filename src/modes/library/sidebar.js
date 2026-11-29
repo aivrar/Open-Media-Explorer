@@ -16,7 +16,7 @@ import { el } from './utils.js';
 import { ui } from './shell-refs.js';
 import { view } from './state.js';
 import {
-  effectiveStatusSources, renderResults, renderStatus, updateSentinelStatus,
+  effectiveStatusSources, renderResults, renderStatus, resetFavoriteReorder, updateSentinelStatus,
 } from './render.js';
 import { focusViewSources, runSearch, syncSnapshotVisibility } from './chain.js';
 import { closeDetail } from './detail.js';
@@ -154,6 +154,7 @@ export function syncSidebarSources(enabledSources, list = ui.sidebar?.querySelec
 
 export function selectSource(sourceId) {
   const sourceOff = getState().settings.enabledSources[sourceId] === false;
+  if (view.activeSource !== sourceId) resetFavoriteReorder();
   view.activeSource = sourceId;
   view.searchDebounced?.cancel?.();
   syncPersonalControls();

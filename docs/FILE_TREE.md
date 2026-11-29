@@ -37,6 +37,7 @@ WorldMediaWindows/
 |   |-- RELEASE_NOTES_0.1.17.md
 |   |-- RELEASE_NOTES_0.1.18.md
 |   |-- RELEASE_NOTES_0.1.19.md
+|   |-- RELEASE_NOTES_0.1.20.md
 |   |-- RELEASE_RECORD_0.1.3.md
 |   |-- RELEASE_RECORD_0.1.4.md
 |   |-- RELEASE_RECORD_0.1.5.md
@@ -54,6 +55,7 @@ WorldMediaWindows/
 |   |-- RELEASE_RECORD_0.1.17.md
 |   |-- RELEASE_RECORD_0.1.18.md
 |   |-- RELEASE_RECORD_0.1.19.md
+|   |-- RELEASE_RECORD_0.1.20.md
 |   |-- REPOSITORY_SETUP.md
 |   `-- WIKI.md
 |-- frontend/
@@ -62,7 +64,7 @@ WorldMediaWindows/
 |-- public/
 |   `-- THIRD_PARTY_NOTICES.txt
 |-- screenshots/
-|   `-- v0.1.14/
+|   `-- v0.1.20/
 |-- scripts/
 |   |-- import_psychedelia.mjs
 |   |-- look_darkness.mjs
@@ -85,13 +87,15 @@ WorldMediaWindows/
 |   |   |-- computer-chapters.js
 |   |   |-- computer-favorites.js
 |   |   |-- computer-folders.js
+|   |   |-- computer-music-panel.js
 |   |   |-- computer-star.js
 |   |   |-- computer-table.js
 |   |   |-- computer-window.js
 |   |   |-- discovery-attempt.js
 |   |   |-- library/
 |   |   |   `-- computer.js
-|   |   `-- now-playing-surprise.js
+|   |   |-- now-playing-surprise.js
+|   |   `-- tuner-media.js
 |   |-- styles/
 |   |   `-- computer.css
 |   |-- vendor/
@@ -233,7 +237,9 @@ WorldMediaWindows/
 | `src/lib/tuner-card-size.js` | The Tuner card size choice (Small, Medium, Large) and which sizes show pictures. |
 | `src/lib/tuner-card-art.js` | Pictures on Medium and Large Tuner entries: initials first, pictures only for entries in view once the list rests. |
 | `src/modes/tuner-layout.js` | Sizes and positions the dial, knobs, station list, caption and TV picture for the available space. |
-| `src/modes/tuner-dial.js` | Draws the dial, fits the station name to its face and turns wheel motion into station steps. |
+| `src/modes/tuner-dial.js` | Draws the dial, fits the name to its face and turns wheel motion into dial steps. |
+| `src/modes/tuner-media.js` | Builds Computer band stops and chooses the stop that matches playback. |
+| `src/modes/computer-music-panel.js` | Opens songs and music subfolders beside the tiles. |
 | `src/modes/tuner-station-list.js` | Renders visible station rows and keeps the tuned station and keyboard focus in view. |
 | `src/modes/tuner-tone-knobs.js` | The Bass, Treble and Loudness knobs, their input controls and their readouts. |
 | `src/lib/tuner-tone.js` | Maps tone knob changes to the main or favorite EQ curve. |
@@ -339,7 +345,7 @@ WorldMediaWindows/
 | `tests_python/test_playlist_export.py` | Export and re-import, unique filenames, skipped items and safe Downloads paths. |
 | `tests_python/test_station_stream_addresses.py` | Stream address validation, saved profile and backups. |
 | `tests_python/test_stream_title.py` | Bounded radio title reads and their cancellation and connection rules. |
-| `screenshots/` | Versioned README and documentation screenshots and short GIF demos. |
+| `screenshots/v0.1.20/` | Current README and wiki screenshots and short GIF demos. |
 | `build_windows.py` | Builds the signed-runtime portable folder and release ZIP. |
 | `build_single_exe.py` | Builds the classic unsigned one-file `dist\WorldMediaWindows.exe` with the current frontend, icon, and WebView bridge. |
 | `assets/` | App icon, Windows metadata, and embedded-runtime launcher assets. |
@@ -363,3 +369,5 @@ WorldMediaWindows/
 | `docs/RELEASE_NOTES_0.1.19.md` | Release notes and download names for `v0.1.19`. |
 | `docs/RELEASE_RECORD_0.1.18.md` | What was checked for v0.1.18, with artifact sizes and hashes. |
 | `docs/RELEASE_RECORD_0.1.19.md` | What was checked for v0.1.19, with artifact sizes and hashes. |
+| `docs/RELEASE_NOTES_0.1.20.md` | Release notes and download names for `v0.1.20`. |
+| `docs/RELEASE_RECORD_0.1.20.md` | What was checked for v0.1.20, with artifact sizes and hashes. |

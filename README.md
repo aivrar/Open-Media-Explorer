@@ -12,12 +12,17 @@ brings together internet radio, live television, podcasts, public-domain films,
 space media, cultural archives, audiobooks, conference recordings, PeerTube,
 and independent Owncast streams from ten public sources.
 
-Search online sources and files on your computer, save favorites, tune live
-radio and TV, and try a random pick in Now Playing. Watch the Visualizer move
+Search online sources and files on your computer, save favorites, tune radio,
+TV and your own files, and try a random pick in Now Playing. Watch the Visualizer move
 with the sound, shape playback with a ten-band EQ, download finite media, and
 optionally record live streams. No account, subscription, API key, or telemetry.
 
-**New in v0.1.19:** the **Computer** tab plays music, films, shows and
+**New in v0.1.20:** the **Tuner** follows playback and adds bands for your own
+music, videos and audiobooks. **Computer** opens songs beside the tiles and
+shows picture tiles for folders. Move several **Favorites** together and see
+which backup address is playing. [Release notes](docs/RELEASE_NOTES_0.1.20.md).
+
+**In v0.1.19:** the **Computer** tab plays music, films, shows and
 audiobooks from folders you add. Browse, search and star your files, choose a
 film's subtitles and sound track, or even out the loudness of your music.
 Library search also finds your files. Turn on **Surprise me** in **Now
@@ -126,15 +131,16 @@ as each source answers, more station logos load, items without artwork show
 their initials, and the source labels are simpler (a Settings switch brings the
 technical details back).
 
-[**Download the latest EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/latest/download/WorldMediaWindows.exe)
+[**Download v0.1.20 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.1.20/WorldMediaWindows.exe)
+· [Portable ZIP](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.1.20/WorldMediaWindows-0.1.20-portable.zip)
 · [Full documentation](docs/wiki/README.md)
 · [Release history](https://github.com/aivrar/Open-Media-Explorer/releases)
 
-![Open Media Explorer - Library view](screenshots/v0.1.14/library.png)
+![Open Media Explorer - Library view](screenshots/v0.1.20/library.png)
 
-![World Media Tuner with the radio dial, tone knobs and station list](screenshots/v0.1.14/tuner.png)
+![World Media Tuner with the radio dial, tone knobs and station list](screenshots/v0.1.20/tuner.png)
 
-![Ten-band equalizer with presets](screenshots/v0.1.14/equalizer.png)
+![Ten-band equalizer with presets](screenshots/v0.1.20/equalizer.png)
 
 ## Install
 
@@ -149,7 +155,7 @@ the file or its containing folder to be explicitly allowed. The alternative
 signed-runtime portable package is:
 
 ```text
-WorldMediaWindows-0.1.19-portable.zip
+WorldMediaWindows-0.1.20-portable.zip
 ```
 
 For that package, extract the entire archive, keep its files together, and run
@@ -199,40 +205,53 @@ Country or Language to return to where you were. The Language box accepts
 codes and names such as `en`, `eng` and `English`, including for iptv-org TV.
 Clicking a card opens its details and keeps the card in place.
 
-![Library - Favorites in categories, with a station's details open](screenshots/v0.1.14/favorites.png)
+![Library - Favorites in categories, with a station's details open](screenshots/v0.1.20/favorites.png)
 
-**Tuner** - a radio-style dial on the left and a station list on the right.
-Drag the dial or turn the mouse wheel over it. Each notch moves one station
-and wraps at the ends. The wheel over the list scrolls it. With the dial focused, use the arrow keys
-to move and Enter or Space to play. The dial shows the station's place
-("12 of 80") and fits the name on one or two lines. Click a list entry to
-play it, or use the arrow keys to move and Enter to play. The list keeps the
-selected station highlighted and in view. Clicking a station already in view
-leaves the list in place. Entries show the source and, where known, the
-country and radio stream format and bitrate. Wide lists use two
-columns, and a count sits below the list.
+**Tuner** - a radio-style dial on the left and a list on the right. Open the
+Tuner during playback and it follows the item without interrupting it. When
+there is a matching band, its list and dial show the playing stop. Turn the
+dial or switch bands to take over.
 
-Pick **★ My favorites** or a category in **Source** to use your Favorites
-order. **Settings > Appearance > Tuner card size** sets the row size. Medium
-and Large also show pictures. Use **Stations** and **Tone knobs** in the top
-bar to show or hide the list and the knobs. Both choices are remembered. The
-**Bass**, **Treble** and **Loudness** knobs sit below the dial and show their
-dB value on hover, for example "Bass · main EQ · +2 dB".
+**Radio** and **TV** tune live stations. **Music**, **Videos** and
+**Audiobooks** appear when Computer is shown and has files for those bands.
+Music has one stop per album and the song line follows the tracks. Videos
+has one stop per film or episode. Audiobooks has one stop per book and
+resumes where you left off.
 
-The TV picture sits above the list. While a channel loads or after **Stop**,
-its art or initials, name and **Loading…** or **Stopped** hold the picture's
-place. The dial and knobs stay in the same place when you switch bands with
-the list shown. Hide the list for a larger, centered Radio dial or a larger
-TV picture beside the dial.
+Drag the dial, turn the wheel or use the arrow keys. The dial wraps at the
+ends and starts only the stop it settles on. Click an entry to play it, or
+move through the list with the arrow keys and press Enter. The wheel over the
+list scrolls it. Only the playing stop is highlighted. Clicking an item
+already in view leaves the list in place. Wide lists use two columns, and a
+count sits below the list.
+
+Pick **★ My favorites** in **Source** to tune the stations or files you
+starred in that band. Star files from the Tuner or Computer. On Radio and TV
+you can also pick a Favorites category and use your Favorites order.
+**Settings > Appearance > Tuner card size** sets the row size. Medium and
+Large also show pictures. Use **Stations** and **Tone knobs** to show or hide
+the list and the **Bass**, **Treble** and **Loudness** knobs. Both choices are
+remembered. Point at a knob to see its value, for example "Bass · main EQ ·
++2 dB".
+
+Playing video appears in the picture area on any band. Other playing items
+show their name and cover. The picture area sits above the list. While a
+video loads or after **Stop**, the picture area shows its name, art or
+initials, and **Loading…** or **Stopped**. Band buttons keep their width.
+Hide the list for a larger dial or a larger picture beside the dial.
 
 The **Visualizer:** control sets the strength of the background during
 music, TV or video playback after you accept the flashing notice. The
 default strength is 8. Set it to 0 to turn **Show the Visualizer behind the
 Tuner** off.
 
-![Tuner - the dial moving from station to station beside the list, with tone knobs below](screenshots/v0.1.14/demo-tuner.gif)
+![Tuner - the dial moving from station to station beside the list, with tone knobs below](screenshots/v0.1.20/demo-tuner.gif)
 
-![Tuner - a TV channel playing above the station list, beside the dial and tone knobs](screenshots/v0.1.14/tuner-tv.png)
+![Tuner on the TV band with a channel playing above the list](screenshots/v0.1.20/tuner-tv.png)
+
+![Tuner on the Music band with the album stops](screenshots/v0.1.20/tuner-music.png)
+
+![Tuner on the Videos band with the film and episode stops](screenshots/v0.1.20/tuner-videos.png)
 
 **Computer** - play music, films, shows and audiobooks from your own folders.
 Use **Add folder...** to add up to 200 folders. The app includes their
@@ -240,14 +259,37 @@ subfolders. You can search, sort, use **Play all** or **Shuffle**, and step
 through the queue with **Previous** and **Next**.
 
 - **Music** opens **Albums**, **Artists**, **Songs**, **Genres** and **Folders**.
-  Covers can come from the music files or the folder. The app prepares the
-  next song of an album so it can start as the current one ends.
+  Click an album, artist, genre or folder tile to open its songs on the
+  right. The tiles stay in place and subfolders open inside the panel.
+  Audio files shorter than two seconds, such as CD pre-gap files, stay in
+  **Folders** and are left out of Albums, Artists, Genres, Songs, search and
+  queues.
 - **Videos** opens **Movies**, **Shows**, **All videos** and **Folders**.
   Movies have posters and a details panel. Shows group episodes by season.
 - **Audiobooks** lists chapters when available and remembers where you stopped.
 - **Favorites** shows files you starred. Use the star or press **F** on a
   song, album, artist, film or show. Starred files also appear in
-  **Library > Favorites**.
+  **Library > Favorites** and under **My favorites** on their Tuner band.
+
+Music and Video **Folders** use picture tiles. They use the folder's own
+picture, a track's cover or a subfolder's picture, in that order. Rescan
+folders scanned earlier to fill in their pictures.
+
+![Computer Albums with the songs panel open](screenshots/v0.1.20/computer-albums.png)
+
+![Computer Folders with picture tiles](screenshots/v0.1.20/computer-folders.png)
+
+![Computer Videos showing Movies with posters](screenshots/v0.1.20/computer-videos.png)
+
+![A film playing beside its details in Computer](screenshots/v0.1.20/computer-film.png)
+
+![Computer Audiobooks with a book and its chapters](screenshots/v0.1.20/computer-audiobooks.png)
+
+**Next**, **Previous** and automatic advance skip unreadable files. The
+player prepares the next album track for a gapless start and keeps the
+cover in the player bar and Now Playing between tracks. Start a film even
+while another is opening. Slow conversions show a loading note while
+the film gets ready. Films longer than ten minutes can resume.
 
 MP3, AAC / M4A, FLAC, PCM WAV, Ogg Vorbis and Opus play directly when the
 player supports the file. FFmpeg converts other formats for playback with
@@ -274,16 +316,18 @@ app can match them. Hide the tab under **Settings > Appearance > Tabs shown**.
 **Library detail panel** - click any item to see metadata, license, source, and
 play it.
 
-![Library - detail panel with a NASA video in the larger player](screenshots/v0.1.14/video.png)
+![Library - detail panel with a NASA video in the larger player](screenshots/v0.1.20/video.png)
 
 **Now Playing** - whatever plays now, shown large: the station or item picture
 over a blurred copy of it, its name, the song a radio station announces (with
 a star and **Copy**), the stream details, how long it has played, and a large
 sound meter. The meter turns red and reads **Muted** when muted. The **Format**
 row also shows remembered details for playlist stations and HLS streams.
-Turn on **Surprise me** to play a random pick from your enabled sources.
+Turn on **Surprise me** to play a random pick from your enabled sources, even
+while a file from Computer plays. The button appears when a catalog source
+is switched on.
 
-![Now Playing - station picture, song and the large sound meter](screenshots/v0.1.14/now-playing.png)
+![Now Playing - station picture, song and the large sound meter](screenshots/v0.1.20/now-playing.png)
 
 **Visualizer** - pictures that move with the sound of whatever is playing. It
 has 103 scenes (flat patterns, 3D scenes, simulations and line drawings), a
@@ -302,16 +346,16 @@ photosensitivity comes before the first picture, and a flash limiter is always
 on. See the
 [Visualizer page](docs/wiki/09-visualizer.md).
 
-![The Visualizer moving with the music: four scenes with effects and overlays](screenshots/v0.1.14/demo-visualizer.gif)
+![The Visualizer moving with the music: four scenes with effects and overlays](screenshots/v0.1.20/demo-visualizer.gif)
 
 | | |
 |---|---|
-| ![Visualizer - Black Hole with Lasers and Tron Hex Grid](screenshots/v0.1.14/visualizer-black-hole.jpg) | ![Visualizer - Synthwave Grid with Matrix Rain and Neon Frame](screenshots/v0.1.14/visualizer-synthwave.jpg) |
-| ![Visualizer - Kleinian Group with Sacred Geometry](screenshots/v0.1.14/visualizer-kleinian.jpg) | ![Visualizer - Hyperbolic Tiling with Starburst and Dot Spiral](screenshots/v0.1.14/visualizer-hyperbolic.jpg) |
-| ![Visualizer - Mandelbrot Deep with the Stained Glass effect](screenshots/v0.1.14/visualizer-stained-glass.jpg) | ![Visualizer - Flow Field with the Oil Paint effect](screenshots/v0.1.14/visualizer-flow-field.jpg) |
-| ![Visualizer - Physarum with Lasers and Neon Frame](screenshots/v0.1.14/visualizer-physarum.jpg) | ![Visualizer - Aurora with Sacred Geometry and Dot Spiral](screenshots/v0.1.14/visualizer-aurora.jpg) |
+| ![Visualizer - Black Hole with Lasers and Tron Hex Grid](screenshots/v0.1.20/visualizer-black-hole.jpg) | ![Visualizer - Synthwave Grid with Matrix Rain and Neon Frame](screenshots/v0.1.20/visualizer-synthwave.jpg) |
+| ![Visualizer - Kleinian Group with Sacred Geometry](screenshots/v0.1.20/visualizer-kleinian.jpg) | ![Visualizer - Hyperbolic Tiling with Starburst and Dot Spiral](screenshots/v0.1.20/visualizer-hyperbolic.jpg) |
+| ![Visualizer - Mandelbrot Deep with the Stained Glass effect](screenshots/v0.1.20/visualizer-stained-glass.jpg) | ![Visualizer - Flow Field with the Oil Paint effect](screenshots/v0.1.20/visualizer-flow-field.jpg) |
+| ![Visualizer - Physarum with Lasers and Neon Frame](screenshots/v0.1.20/visualizer-physarum.jpg) | ![Visualizer - Aurora with Sacred Geometry and Dot Spiral](screenshots/v0.1.20/visualizer-aurora.jpg) |
 
-![Visualizer - the settings panel with the Effects list](screenshots/v0.1.14/visualizer-panel.png)
+![Visualizer - the settings panel with the Effects list](screenshots/v0.1.20/visualizer-panel.png)
 
 Library discovery collects concurrently from enabled sources, with independent
 provider pacing and backoff. There is no fixed total-item cap. Only 300 cards
@@ -341,7 +385,8 @@ saved station's details to change its HTTP or HTTPS address and add up to
 five backups. Press **Up** on the first backup to make it the main address.
 Stream format and quality stay saved until the main address changes. World
 Media tries the backups in order if the main address fails to start, and on
-reconnect.
+reconnect. A station playing from a backup shows a badge such as **Backup 1**.
+The address list marks **Playing now** and **Last used**.
 
 In **Favorites** and **My Playlists**, use the **All / Radio / TV / Audio /
 Video** buttons and local search to find saved channels. **Star all** in My
@@ -353,16 +398,21 @@ backup addresses. The message counts items skipped for lack of a stream
 address. Each export creates a new file. Playlist URLs may contain access
 tokens, so keep your data folder private.
 
-Favorites can be sorted **My order** (drag a card before or after another, or
-move it up, down, to the top or to the bottom with the buttons on it) or
-**A-Z**. In **My order**, drag near the top or bottom edge to scroll the list.
-Use the tag button on a favorite card to put it in a category of your
-own, such as "Rock" or "Talk", and the category buttons above the list to show
-one category. **Rename** in a favorite's details gives it a name of your own;
-**Use original name** brings the station's name back. **Remove all
-favorites** asks first and says how many it will remove.
+Favorites can be sorted **My order** or **A-Z**. In **My order**, use
+Ctrl+click or Shift+click to select several cards, then drag them or use the
+move buttons to move the group in order. Drop between cards, at row ends, or
+above or below the list. The marker shows where the group will land. Drag
+near the top or bottom edge to scroll. Scrolling resumes when the pointer
+comes back into the window.
 
-![My Playlists and the Add link form, shown with public sample channels](screenshots/v0.1.14/my-playlists.png)
+Use the tag button on a favorite card to put it in a category such as "Rock"
+or "Talk". The type and category chips are dimmed when they have no results.
+**Rename** in a favorite's details sets the name shown on cards, in details,
+in the Tuner and in Now Playing. The original name is still in the rename
+control and in search. **Remove all favorites** asks first and says how many
+it will remove.
+
+![My Playlists and the Add link form, shown with public sample channels](screenshots/v0.1.20/my-playlists.png)
 
 ### Song titles, station pictures, and backup
 
@@ -376,9 +426,11 @@ every station sends titles, and stations delivered as HLS do not show one.
 In **Favorites**, turn on **Show what's playing** to see the song on the first
 line and performer on the second when a radio station sends both. Point at
 the title for the station's original text. Titles refresh while Favorites is
-open and the window is visible. The button is off by default.
+open and the window is visible. The last titles stay through refreshes, Stop
+and station changes. Stations whose title checks failed are tried again.
+The button is off by default.
 
-![Song log with starred songs](screenshots/v0.1.14/song-log.png)
+![Song log with starred songs](screenshots/v0.1.20/song-log.png)
 
 Put a picture named exactly like a station (PNG, JPG, WebP or GIF, up to 2 MB)
 in the `station-images` folder (**Settings → Station images → Open folder**),
@@ -437,11 +489,11 @@ Library is always visible. **Now Playing background blur** offers **Off**,
 appear dimmed at the bottom of the Library sidebar. Turning a source back on
 runs the current search for it again.
 
-| Midnight · Blue | Forest · Green | Ember · Orange |
-|---|---|---|
-| ![Midnight theme - Now Playing](screenshots/v0.1.14/theme-midnight.png) | ![Forest theme - Favorites](screenshots/v0.1.14/theme-forest.png) | ![Ember theme - Tuner](screenshots/v0.1.14/theme-ember.png) |
+| Midnight · Blue | Forest · Green | Ember · Orange | Amethyst · Violet |
+|---|---|---|---|
+| ![Midnight theme - Now Playing](screenshots/v0.1.20/theme-midnight.png) | ![Forest theme - Favorites](screenshots/v0.1.20/theme-forest.png) | ![Ember theme - Tuner](screenshots/v0.1.20/theme-ember.png) | ![Amethyst theme](screenshots/v0.1.20/theme-amethyst.png) |
 
-![Settings - Appearance](screenshots/v0.1.14/settings.png)
+![Settings - Appearance](screenshots/v0.1.20/settings.png)
 
 The native title bar follows the selected theme too. Windows 11 supports the
 exact palette color; Windows 10 uses the matching dark or light caption style.
@@ -454,11 +506,11 @@ loudness differences between songs on the same album. Set **Pre-amp** to
 adjust the level when levelling is on. The app uses ReplayGain tags or
 measures untagged songs in the background, one song ahead.
 
-Video plays in a movable overlay with fullscreen support. In the Tuner's TV
-band, it sits beside the dial. Library, About and Now Playing leave
-room to scroll past the picture. They keep that space while another video
-starts. They release it on Stop, a failed start or a switch to an item
-without a picture.
+Video plays in a movable overlay with fullscreen support. In the Tuner, it
+sits beside the dial on any band. The video box stays in place with a loading
+note when you switch videos. Library, About and Now Playing leave room to
+scroll past it. They release that space on Stop, a failed start or a switch
+to an item without a picture.
 
 Open **Picture** beside **EQ** to adjust **Brightness**, **Contrast**,
 **Saturation** and **Hue**, or use **Reset**. **Fit** offers **Whole picture**,
@@ -477,7 +529,7 @@ saved while the channel is in Favorites or My Playlists. Backups include
 these settings and **Clear local cache** removes them. Recordings and
 downloads use the source stream.
 
-![Picture panel - Fit and Quality controls for a video](screenshots/v0.1.14/picture-panel.png)
+![Picture panel - Fit and Quality controls for a video](screenshots/v0.1.20/picture-panel.png)
 
 Live TV hides the video's own timeline and time numbers. On-demand video
 keeps them, and a live stream that turns out to be finite gets them back.
@@ -508,7 +560,7 @@ that a station is really playing. It only reads the sound, rests while nothing
 is heard, and can be switched off in **Settings > Appearance > Sound meter in
 the player bar**.
 
-![Now Playing with the sound meter moving](screenshots/v0.1.14/demo-now-playing.gif)
+![Now Playing with the sound meter moving](screenshots/v0.1.20/demo-now-playing.gif)
 
 ## Download, Record, And Equalize
 
@@ -532,8 +584,9 @@ World Media does not remove DRM or grant rights to third-party broadcasts.
 
 ## Where The Content Comes From
 
-Every item World Media surfaces comes from one of ten public archives or
-directories. The app does not host content and does not require API keys.
+Online items come from ten public archives and directories. Your own files
+come from folders you add in Computer. The app does not host content or
+require API keys.
 
 | Source | What it provides | Home | Licensing |
 |---|---|---|---|
@@ -643,7 +696,7 @@ The output is:
 ```text
 dist\WorldMediaWindows.exe
 dist\WorldMediaWindows\WorldMediaWindows.exe
-dist\WorldMediaWindows-0.1.19-portable.zip
+dist\WorldMediaWindows-0.1.20-portable.zip
 ```
 
 See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md) for the full build and smoke

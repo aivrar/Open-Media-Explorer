@@ -1,20 +1,33 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.1.19. Learn to install the app, browse ten public
+It covers version 0.1.20. Learn to install the app, browse ten public
 sources, play your own files, use the equalizer and Visualizer, download
 or record media, and keep your data when you update.
 
 Online sources supply their own catalogs and streams. Their stations,
 channels, episodes and archive records can change between visits.
 
-![World Media Library with its public sources](<../../screenshots/v0.1.14/library.png>)
+![World Media Library with its public sources](<../../screenshots/v0.1.20/library.png>)
 
-![World Media Tuner with the radio dial, tone knobs and station list](<../../screenshots/v0.1.14/tuner.png>)
+![World Media Tuner with the radio dial, tone knobs and station list](<../../screenshots/v0.1.20/tuner.png>)
 
-![Ten-band equalizer with presets](<../../screenshots/v0.1.14/equalizer.png>)
+![Ten-band equalizer with presets](<../../screenshots/v0.1.20/equalizer.png>)
 
-![Visualizer - Black Hole with Lasers and Tron Hex Grid](<../../screenshots/v0.1.14/visualizer-black-hole.jpg>)
+![Visualizer - Black Hole with Lasers and Tron Hex Grid](<../../screenshots/v0.1.20/visualizer-black-hole.jpg>)
+
+## New in 0.1.20
+
+- **Tuner** follows what is playing and adds **Music**, **Videos** and
+  **Audiobooks** bands for your files. Each band includes its own stars.
+- **Computer** opens songs beside the tiles. Music and Video Folders show
+  pictures. Queues skip unreadable files and the cover stays between tracks.
+- **Library** can move several favorites together. The drop marker shows
+  where they will land, and a badge shows when a backup address is playing.
+- **Video** keeps its box in place with a loading note between videos.
+
+[Release notes](../RELEASE_NOTES_0.1.20.md) ·
+[Using the application](02-using-the-application.md)
 
 ## New in 0.1.19
 
@@ -275,8 +288,8 @@ Thanks to TaxicabMessiah for the ideas and reports.
    server-port handoff, FFmpeg, downloads, and cache controls.
 7. Bring your own channels with **Library → My Playlists → Add link / Import playlist**.
    In Favorites, press All, Radio, TV, Audio, or Video, search your saved items,
-   sort them **My order** or **A-Z** (drag cards to reorder them in **My
-   order**), and group them in your own categories.
+   sort them **My order** or **A-Z**, and group them in your own categories.
+   In **My order**, select cards with Ctrl+click or Shift+click to move them together.
 8. Open **Settings → Storage** to back up your data with **Back up my data** or
    to open the folder for your own station pictures.
 
@@ -285,14 +298,14 @@ Thanks to TaxicabMessiah for the ideas and reports.
 - **Library** is the accumulating, searchable catalog. It keeps collected item
   identities in memory for the session; only the number of mounted DOM cards is
   limited for performance.
-- **Tuner** puts the live radio or TV dial beside a station list. Turn the
-  dial with the wheel or scroll the list to browse it. **Stations** and
-  **Tone knobs** show or hide the list and knobs. The TV picture sits above
-  the list, and **Visualizer:** sets the background strength.
+- **Tuner** follows what's playing. The dial tunes **Radio**, **TV**,
+  **Music**, **Videos** and **Audiobooks**, with **My favorites** on each
+  band. Playing video appears above the list on any band.
 - **Computer** browses music, films, shows and audiobooks in folders you add.
-  Search, star your files and pick up an audiobook where you stopped.
-- **Now Playing** shows what is playing. Turn on **Surprise me** for a random
-  pick from your enabled sources.
+  Open songs beside the music tiles, browse picture tiles in **Folders**,
+  star your files and pick up an audiobook where you stopped.
+- **Now Playing** shows what is playing. **Surprise me** picks from enabled
+  sources and works during Computer playback.
 - **Visualizer** shows pictures that move with the sound of whatever is
   playing. It loads when you open the tab or turn on the Tuner background
   during playback.
@@ -303,36 +316,45 @@ Thanks to TaxicabMessiah for the ideas and reports.
 
 These screenshots show the main views and settings.
 
-- [All Sources](<../../screenshots/v0.1.14/library.png>)
-- [Favorites with categories and a station's details](<../../screenshots/v0.1.14/favorites.png>)
-- [My Playlists and Add link](<../../screenshots/v0.1.14/my-playlists.png>)
-- [Video in the larger player](<../../screenshots/v0.1.14/video.png>)
-- [Tuner with the radio dial, tone knobs and station list](<../../screenshots/v0.1.14/tuner.png>)
-- [Tuner with a TV channel playing above the station list](<../../screenshots/v0.1.14/tuner-tv.png>)
-- [Picture panel with Fit and Quality](<../../screenshots/v0.1.14/picture-panel.png>)
-- [Now Playing](<../../screenshots/v0.1.14/now-playing.png>)
-- [Equalizer](<../../screenshots/v0.1.14/equalizer.png>)
-- [Song log](<../../screenshots/v0.1.14/song-log.png>)
-- [Settings](<../../screenshots/v0.1.14/settings.png>)
-- [Visualizer settings panel: Effects](<../../screenshots/v0.1.14/visualizer-panel.png>)
-- [Visualizer settings panel: Overlays](<../../screenshots/v0.1.14/visualizer-overlays.png>)
-- [Visualizer: Black Hole](<../../screenshots/v0.1.14/visualizer-black-hole.jpg>)
-- [Visualizer: Synthwave Grid](<../../screenshots/v0.1.14/visualizer-synthwave.jpg>)
-- [Visualizer: Kleinian Group](<../../screenshots/v0.1.14/visualizer-kleinian.jpg>)
-- [Visualizer: Hyperbolic Tiling](<../../screenshots/v0.1.14/visualizer-hyperbolic.jpg>)
-- [Visualizer: Mandelbrot Deep with Stained Glass](<../../screenshots/v0.1.14/visualizer-stained-glass.jpg>)
-- [Visualizer: Flow Field with Oil Paint](<../../screenshots/v0.1.14/visualizer-flow-field.jpg>)
-- [Visualizer: Physarum](<../../screenshots/v0.1.14/visualizer-physarum.jpg>)
-- [Visualizer: Aurora](<../../screenshots/v0.1.14/visualizer-aurora.jpg>)
-- [Theme: Midnight · Blue](<../../screenshots/v0.1.14/theme-midnight.png>)
-- [Theme: Forest · Green](<../../screenshots/v0.1.14/theme-forest.png>)
-- [Theme: Ember · Orange](<../../screenshots/v0.1.14/theme-ember.png>)
+- [All Sources](<../../screenshots/v0.1.20/library.png>)
+- [Favorites with categories and a station's details](<../../screenshots/v0.1.20/favorites.png>)
+- [My Playlists and Add link](<../../screenshots/v0.1.20/my-playlists.png>)
+- [Video in the larger player](<../../screenshots/v0.1.20/video.png>)
+- [Tuner with the radio dial, tone knobs and station list](<../../screenshots/v0.1.20/tuner.png>)
+- [Tuner with a TV channel playing above the station list](<../../screenshots/v0.1.20/tuner-tv.png>)
+- [Tuner on the Music band with the album stops](<../../screenshots/v0.1.20/tuner-music.png>)
+- [Tuner on the Videos band with the film and episode stops](<../../screenshots/v0.1.20/tuner-videos.png>)
+- [Computer Albums with the songs panel open](<../../screenshots/v0.1.20/computer-albums.png>)
+- [Computer Folders with picture tiles](<../../screenshots/v0.1.20/computer-folders.png>)
+- [Computer Videos showing Movies with posters](<../../screenshots/v0.1.20/computer-videos.png>)
+- [A film playing beside its details in Computer](<../../screenshots/v0.1.20/computer-film.png>)
+- [Computer Audiobooks with a book and its chapters](<../../screenshots/v0.1.20/computer-audiobooks.png>)
+- [Picture panel with Fit and Quality](<../../screenshots/v0.1.20/picture-panel.png>)
+- [Now Playing](<../../screenshots/v0.1.20/now-playing.png>)
+- [Equalizer](<../../screenshots/v0.1.20/equalizer.png>)
+- [Song log](<../../screenshots/v0.1.20/song-log.png>)
+- [Settings](<../../screenshots/v0.1.20/settings.png>)
+- [Visualizer settings panel: Effects](<../../screenshots/v0.1.20/visualizer-panel.png>)
+- [Visualizer settings panel: Overlays](<../../screenshots/v0.1.20/visualizer-overlays.png>)
+- [Visualizer: Black Hole](<../../screenshots/v0.1.20/visualizer-black-hole.jpg>)
+- [Visualizer: Synthwave Grid](<../../screenshots/v0.1.20/visualizer-synthwave.jpg>)
+- [Visualizer: Kleinian Group](<../../screenshots/v0.1.20/visualizer-kleinian.jpg>)
+- [Visualizer: Hyperbolic Tiling](<../../screenshots/v0.1.20/visualizer-hyperbolic.jpg>)
+- [Visualizer: Mandelbrot Deep with Stained Glass](<../../screenshots/v0.1.20/visualizer-stained-glass.jpg>)
+- [Visualizer: Flow Field with Oil Paint](<../../screenshots/v0.1.20/visualizer-flow-field.jpg>)
+- [Visualizer: Physarum](<../../screenshots/v0.1.20/visualizer-physarum.jpg>)
+- [Visualizer: Aurora](<../../screenshots/v0.1.20/visualizer-aurora.jpg>)
+- [Theme: Midnight · Blue](<../../screenshots/v0.1.20/theme-midnight.png>)
+- [Theme: Forest · Green](<../../screenshots/v0.1.20/theme-forest.png>)
+- [Theme: Ember · Orange](<../../screenshots/v0.1.20/theme-ember.png>)
+- [Theme: Amethyst · Violet](<../../screenshots/v0.1.20/theme-amethyst.png>)
 
 Short GIF demos:
 
-- [The Tuner dial moving beside the station list, with tone knobs below](<../../screenshots/v0.1.14/demo-tuner.gif>)
-- [Now Playing with the sound meter](../../screenshots/v0.1.14/demo-now-playing.gif)
-- [The Visualizer](../../screenshots/v0.1.14/demo-visualizer.gif)
+- [The Tuner dial moving beside the station list, with tone knobs below](<../../screenshots/v0.1.20/demo-tuner.gif>)
+- [Now Playing with the sound meter](<../../screenshots/v0.1.20/demo-now-playing.gif>)
+- [The Visualizer in motion](<../../screenshots/v0.1.20/demo-visualizer.gif>)
+- [A short tour of the app](<../../screenshots/v0.1.20/demo-tour.gif>)
 
 Screenshots show a point-in-time provider result. Counts, logos, stream
 availability, and status labels are live data and will not necessarily match a

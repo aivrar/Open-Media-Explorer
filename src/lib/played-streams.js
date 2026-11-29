@@ -16,8 +16,9 @@
  */
 
 import { cleanBitrate, cleanCodec, codecFromContentType, formatStreamBitrate, formatStreamQuality } from './stream-quality.js';
-import { detectStreamKind, mediaAddressKey } from './item-model.js';
-import { stationStreamAddresses } from './station-stream-addresses.js';
+import { detectStreamKind, mediaAddressKey, safeExternalUrl } from './item-model.js';
+import { numberedStationAddresses, stationStreamAddresses } from './station-stream-addresses.js';
+import { isSavedItem } from './did-not-play-view.js';
 
 export const PLAYED_STREAMS_KEY = 'worldmedia.playedstreams.v1';
 export const MAX_PLAYED_STREAMS = 1_000;
@@ -36,6 +37,7 @@ const HLS_AUDIO_CODECS = new Map([
 ]);
 
 let entries = null; // item and address -> stream facts, oldest first
+let lastAddresses = null; // saved station -> last successful address, oldest first
 const listeners = new Set();
 
 function storage() {
@@ -119,6 +121,7 @@ function entryKey(id, address) {
 function load() {
   if (entries) return entries;
   entries = new Map();
+  lastAddresses = new Map();
   try {
     const parsed = JSON.parse(storage()?.getItem(PLAYED_STREAMS_KEY) || 'null');
     if (parsed?.version === 1 && Array.isArray(parsed.items)) {
@@ -131,6 +134,17 @@ function load() {
           entries.delete(key);
           entries.set(key, { id, facts, address });
         }
+      }
+    }
+    if (parsed?.version === 1 && Array.isArray(parsed.addresses)) {
+      for (const entry of parsed.addresses.slice(-MAX_PLAYED_STREAMS)) {
+        const [id, index, signature] = Array.isArray(entry) ? entry : [];
+        if (!validId(id) || typeof signature !== 'string'
+            || !/^(?:[0-9a-f]{16})?(?:,[0-9a-f]{16}){1,5}$/.test(signature)) continue;
+        const keys = signature.split(',');
+        if (!Number.isInteger(index) || !keys[index]) continue;
+        lastAddresses.delete(id);
+        lastAddresses.set(id, { index, signature });
       }
     }
   } catch (_) { /* an unreadable cache is an empty one */ }
@@ -153,7 +167,8 @@ function save() {
       }
       return entry;
     });
-    target.setItem(PLAYED_STREAMS_KEY, JSON.stringify({ version: 1, items }));
+    const addresses = Array.from(lastAddresses, ([id, { index, signature }]) => [id, index, signature]);
+    target.setItem(PLAYED_STREAMS_KEY, JSON.stringify({ version: 1, items, ...(addresses.length ? { addresses } : {}) }));
     return true;
   } catch (_) {
     return false;
@@ -211,6 +226,49 @@ export function rememberPlayedStream(id, facts, url) {
   return true;
 }
 
+function addressSignature(addresses) {
+  return addresses.map(mediaAddressKey).join(',');
+}
+
+export function lastPlayedStationAddress(item) {
+  if (!item?.id) return null;
+  load();
+  const last = lastAddresses.get(item.id);
+  if (!last || !isSavedItem(item.id)) return null;
+  return last.signature === addressSignature(numberedStationAddresses(item)) ? last.index : null;
+}
+
+/** Record the address only after a saved station with backups really starts. */
+export function rememberPlayedStationAddress(item, url) {
+  if (!validId(item?.id) || !isSavedItem(item.id) || (item.type !== 'radio' && item.type !== 'tv')) return false;
+  const addresses = numberedStationAddresses(item);
+  const canonical = safeExternalUrl(url);
+  if (!canonical || addresses.length < 2 || addresses.slice(1).some((address) => !address)) return false;
+  const index = addresses.indexOf(canonical);
+  if (index < 0) return false;
+  load();
+  const signature = addressSignature(addresses);
+  const previous = lastAddresses.get(item.id);
+  if (previous?.index === index && previous.signature === signature) return false;
+  const before = new Map(lastAddresses);
+  lastAddresses.delete(item.id);
+  lastAddresses.set(item.id, { index, signature });
+  while (lastAddresses.size > MAX_PLAYED_STREAMS) lastAddresses.delete(lastAddresses.keys().next().value);
+  if (!save()) {
+    lastAddresses = before;
+    return false;
+  }
+  notify(item.id);
+  return true;
+}
+
+export function clearPlayedStationAddress(id) {
+  load();
+  if (!lastAddresses.delete(id)) return;
+  save();
+  notify(id);
+}
+
 /** The address changed, so the old facts and the card's label are stale. */
 export function clearPlayedStream(id) {
   if (validId(id)) {
@@ -226,8 +284,9 @@ export function clearPlayedStream(id) {
 
 /** Clear cache: every remembered stream goes. */
 export function clearPlayedStreams() {
-  const had = load().size > 0;
+  const had = load().size > 0 || lastAddresses.size > 0;
   entries = new Map();
+  lastAddresses = new Map();
   try { storage()?.removeItem(PLAYED_STREAMS_KEY); } catch (_) { /* nothing stored */ }
   if (had) notify('');
 }
@@ -241,6 +300,7 @@ export function onPlayedStreamChange(listener) {
 /** Tests: read the stored values again. */
 export function forgetLoadedPlayedStreams() {
   entries = null;
+  lastAddresses = null;
 }
 
 /**

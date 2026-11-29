@@ -12,6 +12,9 @@ Python, Node.js, Rust, Git, Docker, WSL, or a Linux distribution.
 
 ## Choose a package
 
+Download [WorldMediaWindows.exe](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.1.20/WorldMediaWindows.exe)
+or [WorldMediaWindows-0.1.20-portable.zip](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.1.20/WorldMediaWindows-0.1.20-portable.zip).
+
 ### Classic one-file EXE
 
 Run `WorldMediaWindows.exe`. The EXE extracts only transient startup files to
@@ -25,7 +28,8 @@ the folder contents together; the frontend, icon, and bundled runtime are part
 of the package. This is the easiest form to move between drives and to keep as
 a repeatable test installation.
 
-The executable is unsigned. If Windows or antivirus software blocks it, verify
+The one-file EXE is unsigned. The portable ZIP uses a signed runtime
+launcher. If Windows or antivirus software blocks a file, verify
 the file's provenance/checksum before allowing the containing folder.
 
 ## First launch

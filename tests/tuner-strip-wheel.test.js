@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 import { wheelSteps } from '../src/modes/tuner.js';
+import { createDialSettle, DIAL_SETTLE_MS } from '../src/modes/tuner-dial.js';
 
 const read = async (path) => (await readFile(new URL(`../${path}`, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 
@@ -14,7 +15,35 @@ test('the wheel scrolls the list and turns the dial only over its rim', async ()
   assert.doesNotMatch(list, /addEventListener\('wheel'/);
   const onWheel = tuner.match(/function onWheel\(e\) \{[\s\S]*?\n {2}\}/)[0];
   assert.match(onWheel, /if \(e\.ctrlKey\) return;\s+e\.preventDefault\(\);/);
-  assert.match(onWheel, /wheelTuneTimer = setTimeout\(\(\) => \{ wheelTuneTimer = null; tuneCurrent\(\); \}, WHEEL_TUNE_DELAY_MS\);/);
+  assert.match(onWheel, /settleDial\(\);\s+scheduleTune\(\{ scroll: false \}\);/);
+  assert.match(tuner, /const dialSettle = createDialSettle\(tuneCurrent, \{ onSchedule: markTuningStop \}\);/);
+  assert.match(tuner, /function scheduleTune\(options\) \{[^}]*dialSettle\.schedule\(options\);/);
+  assert.match(tuner, /else ui\.stationList\?\.select\(activeStationIndex\(\)\);/);
+  assert.match(tuner, /tune\(index, \{ pointer = false \} = \{\}\) \{[\s\S]*?applyRotation\(\{ pointer \}\);\s+scheduleTune\(\{ pointer \}\);/);
+});
+
+test('a burst requests only its last stop after 250 ms of rest', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const requested = [];
+  const tune = createDialSettle(stop => requested.push(stop));
+  assert.equal(DIAL_SETTLE_MS, 250);
+  for (const spacing of [30, 60]) {
+    for (let stop = 0; stop < 20; stop++) {
+      tune.schedule(stop);
+      if (stop < 19) t.mock.timers.tick(spacing);
+    }
+    t.mock.timers.tick(DIAL_SETTLE_MS - 1);
+    assert.deepEqual(requested, []);
+    t.mock.timers.tick(1);
+    assert.deepEqual(requested.splice(0), [19]);
+  }
+  tune.schedule(20);
+  t.mock.timers.tick(DIAL_SETTLE_MS);
+  assert.deepEqual(requested, [20]);
+  tune.schedule(21);
+  tune.cancel();
+  t.mock.timers.tick(DIAL_SETTLE_MS);
+  assert.deepEqual(requested, [20]);
 });
 
 test('a sideways wheel or touchpad swipe moves through the stations too', () => {

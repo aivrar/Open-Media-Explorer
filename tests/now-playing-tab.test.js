@@ -122,7 +122,7 @@ test('stream details: only what is known, the format of the stream that plays fi
   assert.equal(playedQualityLabel({}, null), '');
 });
 
-test('the view: nothing loaded is the empty state; a renamed favorite shows its own name, the original and its category', () => {
+test('the view: nothing loaded is the empty state; a renamed favorite shows its new name and category', () => {
   assert.deepEqual(nowPlayingView({ item: null }), { empty: true });
   const item = radio();
   const names = new Map([[item.id, 'My Jazz']]);
@@ -130,7 +130,7 @@ test('the view: nothing loaded is the empty state; a renamed favorite shows its 
   const view = nowPlayingView({ item, favorite: true, names, groups, playing: true, playedMs: 0 });
   assert.equal(view.empty, false);
   assert.equal(view.name, 'My Jazz');
-  assert.equal(view.originalName, 'Jazz FM');
+  assert.equal(Object.hasOwn(view, 'originalName'), false);
   assert.equal(view.category, 'Evening');
   assert.equal(view.favorite, true);
   assert.equal(view.initials, 'MJ');
@@ -138,7 +138,6 @@ test('the view: nothing loaded is the empty state; a renamed favorite shows its 
   // Not a favorite (any more): its own name, no category, even if one is stored.
   const plain = nowPlayingView({ item, favorite: false, names, groups });
   assert.equal(plain.name, 'Jazz FM');
-  assert.equal(plain.originalName, '');
   assert.equal(plain.category, '');
   assert.equal(nowPlayingView({ item: { ...item, title: '  ' } }).name, NOW_PLAYING_TEXT.untitled);
   assert.equal(nowPlayingView({ item: { id: 'x', type: 'video', title: 'Clip' } }).logo, false);
@@ -588,6 +587,25 @@ test('Surprise me uses the filters, enabled sources and content rating, then sho
   surpriseArea.children[8].dispatchEvent(new Event('change'));
 });
 
+test('Surprise me can pick during Computer playback and hides when no catalog is enabled', async (t) => {
+  const enabledSources = Object.fromEntries(SOURCES.map(({ id }) => [id, false]));
+  const item = makeComputerItem({ id: 'file', kind: 'audio', title: 'Own track' });
+  const picked = { source: 'radio-browser', id: 'picked', type: 'radio', title: 'Picked station' };
+  const random = t.mock.fn(async () => [picked]);
+  const h = harness({ item, playing: true, settings: { enabledSources }, random });
+  t.after(() => h.view.destroy());
+  const { surpriseArea } = h.view.parts;
+  assert.equal(surpriseArea.hidden, true);
+  assert.equal(surpriseArea.children.length, 0);
+  h.deps.saveSettings({ enabledSources: { ...enabledSources, 'radio-browser': true } });
+  assert.equal(surpriseArea.hidden, false);
+  assert.equal(surpriseArea.children[5].disabled, true);
+  surpriseArea.children[0].click();
+  await settle();
+  assert.equal(random.mock.calls[0].arguments[0], 'radio-browser');
+  assert.equal(h.state.item.id, picked.id);
+});
+
 test('Surprise me retries the last pick by ID in Now Playing and cancels work when turned off', async (t) => {
   const entry = { id: 'radio:same', source: 'radio-browser', title: 'Same station', type: 'radio' };
   let calls = 0;
@@ -886,7 +904,6 @@ test('a playing station: large picture, name, category, song with star and Copy,
   assert.equal(parts.kind.textContent, 'Radio station');
   assert.equal(parts.category.textContent, 'Category: Evening');
   assert.equal(parts.category.hidden, false);
-  assert.equal(parts.original.hidden, true);
   assert.equal(parts.fav.getAttribute('aria-pressed'), 'true');
   assert.equal(parts.fav.getAttribute('aria-label'), NOW_PLAYING_TEXT.removeFavorite);
   assert.equal(parts.artInitials.textContent, 'JF');
@@ -933,6 +950,38 @@ test('a playing station: large picture, name, category, song with star and Copy,
   h.view.destroy();
 });
 
+test('Computer covers stay visible across tracks until a different cover is decoded', async (t) => {
+  const track = (id, file) => makeComputerItem({ id, kind: 'audio', title: id, folder: 'music', art: { file } });
+  const pending = [];
+  const h = harness({
+    item: track('one', 'Album/cover.jpg'),
+    loadImage(_img, source, { signal, keepObjectUrl }) {
+      return new Promise((resolve) => {
+        pending.push({ source, signal, finish(url) { keepObjectUrl(url); resolve(); } });
+      });
+    },
+  });
+  t.after(() => h.view.destroy());
+  const { artImg, backdropImg } = h.view.parts;
+  const switchTo = (item) => { h.state.item = item; h.bus.emit('current-item', item); };
+  const displayed = () => [artImg, backdropImg].map((img) => img.getAttribute('src'));
+  pending[0].finish('blob:album');
+  await settle();
+  switchTo(track('two', 'Album/cover.jpg'));
+  assert.equal(pending.length, 1);
+  assert.deepEqual(displayed(), ['blob:album', 'blob:album']);
+  switchTo(track('three', 'Other/cover.jpg'));
+  assert.deepEqual(displayed(), ['blob:album', 'blob:album']);
+  switchTo(track('four', 'Last/cover.jpg'));
+  assert.equal(pending[1].signal.aborted, true);
+  pending[1].finish('blob:stale');
+  await settle();
+  assert.deepEqual(displayed(), ['blob:album', 'blob:album']);
+  pending[2].finish('blob:last');
+  await settle();
+  assert.deepEqual(displayed(), ['blob:last', 'blob:last']);
+});
+
 test('Computer files show file details and share one retained large cover with the backdrop', async (t) => {
   const audio = makeComputerItem({
     id: 'local-audio', kind: 'audio', title: 'Local track', artist: 'Artist', album: 'Album',
@@ -958,8 +1007,8 @@ test('Computer files show file details and share one retained large cover with t
   const { parts } = h.view;
   const revoked = [];
   t.mock.method(URL, 'revokeObjectURL', (url) => {
-    assert.equal(parts.artImg.getAttribute('src'), null);
-    assert.equal(parts.backdropImg.getAttribute('src'), null);
+    assert.notEqual(parts.artImg.getAttribute('src'), url);
+    assert.notEqual(parts.backdropImg.getAttribute('src'), url);
     revoked.push(url);
   });
   const facts = () => parts.facts.children.map(({ children }) => children.map(({ textContent }) => textContent));
@@ -1068,7 +1117,7 @@ test('the star follows the player bar rules: what is announced must look like a 
   const names = new Map([[RADIO.id, 'My Jazz']]);
   const renamed = harness({ item: radio(), playing: true, title: 'Jazz FM', favorite: true, names });
   assert.equal(renamed.view.parts.title.textContent, 'My Jazz');
-  assert.equal(renamed.view.parts.original.textContent, 'Original name: Jazz FM');
+  assert.equal(renamed.view.parts.original, undefined);
   assert.equal(renamed.view.parts.songStarBtn.hidden, true);
   h.view.destroy();
   renamed.view.destroy();

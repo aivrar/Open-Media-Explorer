@@ -638,6 +638,37 @@
   z-index: 3;
 }
 
+.card-backup {
+  position: absolute;
+  z-index: 3;
+  right: 3px;
+  top: 3px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: #ffd77a;
+  color: #3b2700;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.detail-address-status {
+  align-self: center;
+  width: fit-content;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #ffd77a;
+  color: #3b2700;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.detail-address-status.is-playing {
+  background: var(--accent);
+  color: var(--bg);
+}
+
 .detail-panel {
   border-left: 1px solid var(--border);
   background: var(--bg-elev-1);
@@ -767,13 +798,6 @@
 }
 .detail-quality { font-variant-numeric: tabular-nums; }
 
-/* A favorite's own name: the station's name under the title, and the form. */
-.detail-original-name {
-  margin: -4px 0 0;
-  font-size: 12px;
-  color: var(--text-dim);
-  overflow-wrap: anywhere;
-}
 .detail-rename {
   display: flex;
   flex-direction: column;
@@ -806,7 +830,7 @@
 }
 .detail-rename-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .detail-rename-message { margin: 0; font-size: 12px; color: var(--danger); }
-.detail-rename-hint { margin: 0; font-size: 12px; color: var(--text-dim); line-height: 1.45; }
+.detail-rename-hint { margin: 0; font-size: 12px; color: var(--text-dim); line-height: 1.45; overflow-wrap: anywhere; }
 .detail-stream-fields, .detail-backup-streams {
   display: grid;
   gap: 6px;
@@ -1349,12 +1373,37 @@
 .card-order-btn:hover:not([aria-disabled="true"]) { color: var(--text); border-color: var(--border-strong); }
 .card-order-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .card-order-btn[aria-disabled="true"] { opacity: 0.35; cursor: default; }
-/* Dragging a favorite in "My order": the card being moved fades, and an
-   accent edge on the card under the pointer shows the side it goes to when
-   it takes that card's place (top-left edge: before it, for a card coming
-   from later in the order; bottom-right edge: after it, from earlier). */
+/* The dragged card fades. The accent edge marks the insertion side of the nearest card. */
 .card.is-draggable img { -webkit-user-drag: none; }
 .card.is-dragging { opacity: 0.45; }
+/* Floats above the player bar so the cards do not shift when a selection starts. */
+.favorite-selection:not([hidden]) {
+  position: fixed;
+  z-index: 30;
+  left: 50%;
+  bottom: calc(var(--player-h, 74px) + 12px);
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--bg-elev-2);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+  font-weight: 600;
+}
+
+.card.is-reorder-selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  .card.is-reorder-selected { outline-color: Highlight; }
+}
+
+.library-root .chip.is-empty:not(:focus-visible) { opacity: .72; }
+
 .card.drop-before { box-shadow: inset 4px 4px 0 var(--accent); border-color: var(--accent); }
 .card.drop-after { box-shadow: inset -4px -4px 0 var(--accent); border-color: var(--accent); }
 @media (forced-colors: active) {

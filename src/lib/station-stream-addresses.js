@@ -121,3 +121,15 @@ export function stationStreamAddresses(item) {
   const backups = saved?.backups ?? (Array.isArray(imported) ? imported : EMPTY);
   return { main, backups, ordered: Boolean(main || backups.length) };
 }
+
+/** Canonical addresses in the same numbered order as the editor. */
+export function numberedStationAddresses(item) {
+  const { main, backups } = stationStreamAddresses(item);
+  return [main || item?.stream_url, ...backups.slice(0, MAX_BACKUP_STREAMS)].map(safeExternalUrl);
+}
+
+export function stationAddressIndex(item, url) {
+  const canonical = safeExternalUrl(url);
+  const index = canonical ? numberedStationAddresses(item).indexOf(canonical) : -1;
+  return index < 0 ? null : index;
+}

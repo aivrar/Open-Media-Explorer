@@ -13,7 +13,13 @@ import build_single_exe
 class PortableBuildTests(unittest.TestCase):
     def test_build_caches_stay_in_workspace(self) -> None:
         for module in (build_windows, build_single_exe):
-            environment = module.local_build_environment({})
+            with mock.patch.object(Path, "mkdir", autospec=True) as mkdir:
+                environment = module.local_build_environment({})
+            expected_dirs = {Path(value) for value in environment.values()}
+            self.assertCountEqual(
+                mkdir.call_args_list,
+                [mock.call(path, parents=True, exist_ok=True) for path in expected_dirs],
+            )
             for name in (
                 "TEMP",
                 "TMP",

@@ -46,7 +46,8 @@ test('the Tuner shows list position instead of a made-up frequency', async () =>
   const tuner = await read('src/modes/tuner.js');
   assert.doesNotMatch(tuner, /87\.5\s*\+/);
   assert.doesNotMatch(tuner, /'MHz'/);
-  assert.match(tuner, /ui\.freqUnit\.textContent = `of \$\{state\.stations\.length\}`/);
+  assert.match(tuner, /ui\.freqNum\.textContent = state\.index >= 0 \? String\(state\.index \+ 1\)/);
+  assert.match(tuner, /ui\.freqUnit\.textContent = state\.index >= 0 \? `of \$\{state\.stations\.length\}` : '';/);
 });
 
 test('dial text stays light on the always-dark dial, and Shutdown is a quiet outline', async () => {

@@ -105,6 +105,23 @@ class ComputerLibraryTests(unittest.TestCase):
         self.assertEqual(video["art"], {"file": "Film.JPG"})
         self.assertTrue(all(not item["probed"] for item in (audio, video)))
 
+    def test_folder_art_is_indexed_with_descendants_even_without_direct_media(self):
+        self.create("Folder.png", "Films/Cover.png", "Films/Movie.png", "Films/Movie.MKV",
+                    "Music/Track.mp3", "Elsewhere/Track.mp3")
+        scanner = self.make_scanner()
+        self.scan(scanner)
+        by_path = {item["rel"]: item for item in scanner.snapshot()["items"]}
+        self.assertEqual(by_path["Films/Movie.MKV"]["art"]["file"], "Films/Movie.png")
+        self.assertEqual(by_path["Films/Movie.MKV"]["folder_art"], ["Folder.png", "Films/Cover.png"])
+        self.assertEqual(by_path["Music/Track.mp3"]["folder_art"], ["Folder.png"])
+        self.assertEqual(by_path["Elsewhere/Track.mp3"]["folder_art"], ["Folder.png"])
+        (self.media / "Folder.png").unlink()
+        reopened = self.make_scanner()
+        self.scan(reopened)
+        by_path = {item["rel"]: item for item in reopened.snapshot()["items"]}
+        self.assertEqual(by_path["Films/Movie.MKV"]["folder_art"], ["Films/Cover.png"])
+        self.assertNotIn("folder_art", by_path["Music/Track.mp3"])
+
     def test_duration_estimate_survives_reload_and_scans_until_measured(self):
         self.create("Film.vob")
         (self.media / "Film.vob").write_bytes(bytes(512_000))
@@ -383,7 +400,7 @@ class ComputerLibraryTests(unittest.TestCase):
         self.assertEqual(wait_for_scan(scanner)["folders_done"], 1)
         [moved] = scanner.snapshot()["items"]
         self.assertEqual(moved, {**item, "rel": "03 - Song.mp3", "folder": nested["id"],
-                                 "art": {"file": "folder.png"}})
+                                 "art": {"file": "folder.png"}, "folder_art": ["folder.png"]})
         self.assertEqual(runner.call_count, 2)
 
     def test_folder_list_read_failure_leaves_index_untouched(self):

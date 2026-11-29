@@ -12,7 +12,8 @@
  */
 
 import {
-  getState, isFavorite, isLocalFileFavorite, addFavorite, removeFavorite, moveFavorite, moveFavoriteTo,
+  getState, isFavorite, isLocalFileFavorite, addFavorite, removeFavorite, moveFavorite,
+  favoriteGroupMoves, moveFavoriteGroup, moveFavoriteGroupTo,
 } from '../../lib/state.js';
 import { FAVORITES_SORT_MANUAL, normalizeFavoritesSort } from '../../lib/favorites-order.js';
 import { favoriteGroupsSnapshot, UNCATEGORIZED } from '../../lib/favorite-groups.js';
@@ -25,7 +26,7 @@ import {
 import { SOURCES, getSourceLabel } from '../../lib/sources.js';
 import { el, setDescriptionReference } from './utils.js';
 import { artworkInitials, initialsHue } from '../../lib/initials.js';
-import { stationStreamLabel, streamTooltipLine } from '../../lib/played-streams.js';
+import { lastPlayedStationAddress, stationStreamLabel, streamTooltipLine } from '../../lib/played-streams.js';
 import { isComputerItem, shownLicense } from '../../lib/item-model.js';
 import {
   view, renderedIds,
@@ -34,8 +35,9 @@ import {
 } from './state.js';
 import { filterItems } from './filter.js';
 import { isPersonalSource, libraryPool, personalFilters } from './personal.js';
-import { normalizePersonalTypes, personalTypeFilterLabels } from './personal-types.js';
-import { getPlaylistItems } from '../../lib/playlists.js';
+import { normalizePersonalTypes, personalTypeFilterLabels, PERSONAL_TYPES } from './personal-types.js';
+import { pressTypeButton } from './personal-controls.js';
+import { getPlaylistItems, playlistsLoaded } from '../../lib/playlists.js';
 import { carriesFiles } from '../../lib/playlist-drop.js';
 import { mountPictureDropPreview } from './picture-drop.js';
 import { didNotPlayNote } from '../../lib/did-not-play-view.js';
@@ -324,6 +326,21 @@ export function bindLibraryVideoClearance(scroller) {
   };
 }
 
+function syncPersonalTypeChips(pool, filtered) {
+  if (!isPersonalSource() || !ui.personalType) return;
+  const { type } = personalFilters();
+  if (view.activeSource === 'playlists' && !playlistsLoaded()) {
+    pressTypeButton(ui.personalType, type);
+    return;
+  }
+  const selected = normalizePersonalTypes(type);
+  const items = selected.length && selected.length < PERSONAL_TYPES.length
+    ? filterItems(pool, { ignorePersonalTypes: true }) : filtered;
+  const counts = new Map([['', items.length]]);
+  for (const item of items) counts.set(item.type, (counts.get(item.type) || 0) + 1);
+  pressTypeButton(ui.personalType, type, counts);
+}
+
 export function renderResults() {
   syncFilterAnchor();
   syncComputerSource();
@@ -333,6 +350,7 @@ export function renderResults() {
   // the search box doesn't wipe what you favorited.
   const pool = libraryPool();
   const filtered = filteredItemsForCurrentView(pool);
+  syncPersonalTypeChips(pool, filtered);
   const exportButton = view.activeSource === 'favorites' ? ui.favoritesExport
     : view.activeSource === 'playlists' ? ui.playlistExport : null;
   if (exportButton) {
@@ -352,8 +370,16 @@ export function renderResults() {
     getState().settings.showExplicitContent === true,
   ]);
   const signatureChanged = signature !== view.renderSignature;
+  if (!sameCollection || !favoritesManualOrder()) clearFavoriteSelection();
+  const ordered = favoritesManualOrder() ? filtered.filter((item) => !isLocalFileFavorite(item)) : [];
+  shownFavoritePositions = new Map(ordered.map((item, index) => [item.id, index]));
+  for (const id of favoriteSelection) {
+    if (!shownFavoritePositions.has(id)) favoriteSelection.delete(id);
+  }
+  if (!shownFavoritePositions.has(selectionAnchor)) selectionAnchor = '';
+  syncSelectionNote();
   if (favoriteDrag && (signatureChanged || !favoritesManualOrder()
-      || !filtered.some((item) => item.id === favoriteDrag.id))) endFavoriteDrag(false);
+      || [...favoriteDrag.ids].some((id) => !shownFavoritePositions.has(id)))) endFavoriteDrag(false);
   // The applied catalog query can lag behind the search box during debounce.
   const showingFiltered = hasBoxFilters() || Boolean((isPersonalSource()
     ? personalFilters().query : view.lastQuery)?.trim() || (view.computerHits.length && view.query?.trim()));
@@ -477,7 +503,8 @@ export function renderResults() {
   if (frag.childNodes.length > 0) ui.resultsHost.appendChild(frag);
   if (view.activeSource === 'favorites') syncFavoriteTitles();
   syncFavoriteCategoryControls();
-  syncFavoriteOrderControls(filtered);
+  syncFavoriteOrderControls(ordered);
+  if (favoriteDrag) favoriteDrag.rows = null;
   syncDidNotPlayMarks();
   syncStreamLabels();
   refocus?.();
@@ -554,12 +581,26 @@ function setCardStream(card) {
   card.__titleNode?.setAttribute?.('title', tooltip);
 }
 
-/** Bring every mounted card's stream format and bitrate in line with what
- *  is remembered. */
+function setBackupBadge(card) {
+  const index = card.__item?.__contentHidden ? null : lastPlayedStationAddress(card.__item);
+  if (card.__backupIndex === index || !card.__thumb) return;
+  card.__backupIndex = index;
+  card.__backupBadge?.remove();
+  card.__backupBadge = null;
+  if (index > 0) {
+    card.__backupBadge = el('span', { className: 'card-backup', text: `Backup ${index}`,
+      attrs: { title: `The main address did not start; playing from backup ${index}` } });
+    card.__thumb.appendChild(card.__backupBadge);
+  }
+}
+
+/** Bring mounted cards' stream labels in line with what is remembered. */
 export function syncStreamLabels() {
   if (!ui.resultsHost?.children) return;
   for (const card of ui.resultsHost.children) {
-    if (card.dataset?.id) setCardStream(card);
+    if (!card.dataset?.id) continue;
+    setCardStream(card);
+    setBackupBadge(card);
   }
 }
 
@@ -776,6 +817,82 @@ export function favoritesManualOrder() {
     && normalizeFavoritesSort(getState().settings.favoritesSort) === FAVORITES_SORT_MANUAL;
 }
 
+const favoriteSelection = new Set();
+let selectionAnchor = '';
+
+function syncSelectionNote() {
+  if (!ui.favoriteSelection) return;
+  ui.favoriteSelection.hidden = favoriteSelection.size === 0;
+  const text = favoriteSelection.size ? `${favoriteSelection.size} selected` : '';
+  if (ui.favoriteSelectionCount.textContent !== text) ui.favoriteSelectionCount.textContent = text;
+}
+
+export function clearFavoriteSelection() {
+  selectionAnchor = '';
+  if (!favoriteSelection.size) return;
+  favoriteSelection.clear();
+  syncFavoriteSelection();
+}
+
+export function resetFavoriteReorder() {
+  endFavoriteDrag(false);
+  clearFavoriteSelection();
+}
+
+function syncFavoriteSelection() {
+  syncSelectionNote();
+  const moves = favoriteSelection.size ? favoriteGroupMoves([...shownFavoritePositions.keys()], favoriteSelection) : null;
+  for (const card of ui.resultsHost?.children || []) {
+    const id = card.dataset?.id;
+    if (shownFavoritePositions.has(id)) syncCardSelection(card, id, moves);
+  }
+}
+
+function syncCardSelection(card, id, moves) {
+  const index = shownFavoritePositions.get(id);
+  const selected = favoriteSelection.has(id);
+  card.classList.toggle('is-reorder-selected', selected);
+  card.setAttribute('aria-selected', String(selected));
+  if (selected) card.__open?.setAttribute('aria-description', 'Selected for moving');
+  else card.__open?.removeAttribute('aria-description');
+  const buttons = card.__orderControls?.__buttons;
+  if (!buttons) return;
+  const title = card.__item?.title || 'Untitled';
+  for (const { direction, label } of MOVE_ACTIONS) {
+    const forward = direction === 'down' || direction === 'bottom';
+    const canMove = selected ? Boolean(moves?.[direction])
+      : forward ? index < shownFavoritePositions.size - 1 : index > 0;
+    setMoveEnabled(buttons[direction], canMove);
+    buttons[direction].setAttribute('aria-label', label(selected && favoriteSelection.size > 1 ? 'selected favorites' : title));
+  }
+}
+
+function selectFavoriteCard(event, id) {
+  const index = shownFavoritePositions.get(id);
+  if (!favoritesManualOrder() || index === undefined) {
+    clearFavoriteSelection();
+    return false;
+  }
+  if (!event?.ctrlKey && !event?.shiftKey) {
+    clearFavoriteSelection();
+    selectionAnchor = id;
+    return false;
+  }
+  const anchor = shownFavoritePositions.get(selectionAnchor);
+  if (event.shiftKey) {
+    if (!event.ctrlKey) favoriteSelection.clear();
+    const start = Math.min(anchor ?? index, index);
+    const end = Math.max(anchor ?? index, index);
+    for (const [candidate, position] of shownFavoritePositions) {
+      if (position >= start && position <= end) favoriteSelection.add(candidate);
+    }
+  } else if (favoriteSelection.has(id)) favoriteSelection.delete(id);
+  else favoriteSelection.add(id);
+  selectionAnchor = id;
+  syncFavoriteSelection();
+  return true;
+}
+
 function buildOrderControls(item, card) {
   const title = item.title || 'Untitled';
   const group = el('div', { className: 'card-order' });
@@ -802,27 +919,50 @@ function setMoveEnabled(button, enabled) {
   else button.setAttribute('aria-disabled', 'true');
 }
 
-/* Dragging a card in "My order" onto another card puts it in that card's
-   place, wherever on the card it is dropped. Only the cards shown take part,
-   so it works the same with a type, search or category filter. The move
-   buttons stay the keyboard way to do the same. The results host handles
-   reordering and the active drag tracks scrolling across the document. */
+/* The nearest visible card marks an insertion point in "My order".
+   The results pane also accepts drops in its padding and empty space. */
 
 export const FAVORITE_DRAG_TYPE = 'application/x-worldmedia-favorite';
-const boundDragHosts = new WeakSet();
+const boundDragScrollers = new WeakSet();
 let favoriteDrag = null;
 let shownFavoritePositions = new Map(); // id -> place in the shown order
 
-/** Where a card dropped on another goes so that it takes the target's place
- *  in the shown order (`order`: ids in shown order, or a Map id -> index):
- *  coming from later in the order it goes before the target, coming from
- *  earlier it goes after it. '' when either is not shown or they are one. */
-export function favoriteDropPlace(order, draggedId, targetId) {
-  const positions = order instanceof Map ? order : new Map((order || []).map((id, index) => [id, index]));
-  const from = positions.get(draggedId);
-  const to = positions.get(targetId);
-  if (from === undefined || to === undefined || from === to) return '';
-  return from > to ? 'before' : 'after';
+function favoriteDropRows() {
+  const rows = [];
+  for (const card of ui.resultsHost.children) {
+    if (!shownFavoritePositions.has(card.dataset.id)) continue;
+    const { top, bottom, left, right } = card.getBoundingClientRect();
+    const entry = { card, left, right };
+    const row = rows.at(-1);
+    if (row && top === row.top) {
+      row.cards.push(entry);
+      row.bottom = Math.max(row.bottom, bottom);
+    } else rows.push({ top, bottom, cards: [entry] });
+  }
+  return rows;
+}
+
+function nearestFavoriteDrop(x, y) {
+  if (!favoriteDrag.rows) {
+    favoriteDrag.scrollTop = favoriteDrag.scroller.scrollTop;
+    favoriteDrag.rows = favoriteDropRows();
+  }
+  const { rows } = favoriteDrag;
+  const first = rows[0];
+  const last = rows.at(-1);
+  if (!first) return {};
+  if (y < first.top) return { card: first.cards[0].card, place: 'before' };
+  if (y >= last.bottom) return { card: last.cards.at(-1).card, place: 'after' };
+
+  // Split each gap halfway between its adjacent rows, then find the nearest
+  // card across that row. In one column the card's top and bottom halves apply.
+  const row = rows.find((entry, i) => !rows[i + 1] || y <= (entry.bottom + rows[i + 1].top) / 2);
+  const cards = row.cards;
+  if (first.cards.length === 1) {
+    return { card: cards[0].card, place: y < (row.top + row.bottom) / 2 ? 'before' : 'after' };
+  }
+  const entry = cards.find((card, i) => !cards[i + 1] || x <= (card.right + cards[i + 1].left) / 2);
+  return { card: entry.card, place: x < (entry.left + entry.right) / 2 ? 'before' : 'after' };
 }
 
 function dragCardOf(target) {
@@ -893,13 +1033,18 @@ function onFavoriteDragStart(event) {
   endFavoriteDrag();
   const host = ui.resultsHost;
   const scroller = host.parentNode;
-  favoriteDrag = { id, card, marked: null, place: '', scroller, limit: null };
+  const ids = favoriteSelection.has(id) ? new Set(favoriteSelection) : new Set([id]);
+  favoriteDrag = { id, ids, card, marked: null, place: '', scroller, limit: null, rows: null };
   favoriteDrag.stopScroll = startReorderScroll(scroller, {
-    refresh: (target) => markFavoriteDrop(dragCardOf(target)),
+    refresh(point, target) {
+      favoriteDrag.rows = null;
+      if (scroller.contains(target)) markFavoriteDrop(point.x, point.y);
+      else clearDropMark();
+    },
+    leave: clearDropMark,
     end: () => endFavoriteDrag(),
     canExtend: canExtendFavoriteDrag,
     extend: extendFavoriteDrag,
-    contains: (target) => host.contains(target),
   });
   try {
     event.dataTransfer.setData(FAVORITE_DRAG_TYPE, id);
@@ -908,25 +1053,18 @@ function onFavoriteDragStart(event) {
   card.classList.add('is-dragging');
 }
 
-/* `dragenter` and `dragover` are handled alike: a drop is refused until one
-   of them is cancelled, so cancelling only `dragover` showed the "no entry"
-   cursor for a moment on every element entered (the picture, the tag and
-   move buttons). While a favorite is dragged the whole results area accepts
-   it, gaps and the dragged card included; only a drop on another card
-   changes the order. */
+/* Accept both events so entering a child of the pane keeps the move cursor. */
 function onFavoriteDragOver(event) {
   if (!isFavoriteDrag(event)) return; // files and anything else: not a reorder
   if (!favoritesManualOrder()) { clearDropMark(); return; }
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-  markFavoriteDrop(dragCardOf(event.target));
+  markFavoriteDrop(event.clientX, event.clientY);
 }
 
-function markFavoriteDrop(card) {
-  if (!favoriteDrag) return;
-  const targetId = card && card !== favoriteDrag.card ? ((card.__item?.id) || card.dataset.id) : '';
-  const place = targetId ? favoriteDropPlace(shownFavoritePositions, favoriteDrag.id, targetId) : '';
-  if (!place) { clearDropMark(); return; }
+function markFavoriteDrop(x, y) {
+  const { card, place } = nearestFavoriteDrop(x, y);
+  if (!card) { clearDropMark(); return; }
   if (favoriteDrag.marked === card && favoriteDrag.place === place) return;
   clearDropMark();
   card.classList.add(place === 'before' ? 'drop-before' : 'drop-after');
@@ -935,48 +1073,47 @@ function markFavoriteDrop(card) {
 }
 
 function onFavoriteDragLeave(event) {
-  if (!favoriteDrag) return;
-  if (event.relatedTarget && ui.resultsHost?.contains?.(event.relatedTarget)) return;
-  clearDropMark();
+  if (favoriteDrag && event.relatedTarget && !favoriteDrag.scroller.contains(event.relatedTarget)) clearDropMark();
 }
 
 function onFavoriteDrop(event) {
   if (!isFavoriteDrag(event)) return;
-  const doc = favoriteDrag.scroller?.ownerDocument;
-  const target = doc?.elementFromPoint ? doc.elementFromPoint(event.clientX, event.clientY) : event.target;
-  const card = dragCardOf(target);
-  const { id } = favoriteDrag;
-  const dragged = favoriteDrag.card;
+  if (favoriteDrag.scrollTop !== favoriteDrag.scroller.scrollTop) favoriteDrag.rows = null;
+  const { card, place } = nearestFavoriteDrop(event.clientX, event.clientY);
+  const { id, ids } = favoriteDrag;
   endFavoriteDrag();
-  // Taken in, so the browser does nothing of its own with it.
   event.preventDefault();
-  if (!card || card === dragged) return;
-  onDropFavorite(id, (card.__item?.id) || card.dataset.id);
+  if (card) onDropFavorite(id, card.dataset.id, place, ids);
 }
 
-function bindFavoriteDrag(host) {
-  if (!host?.addEventListener || boundDragHosts.has(host)) return;
-  boundDragHosts.add(host);
-  host.addEventListener('dragstart', onFavoriteDragStart);
-  host.addEventListener('dragenter', onFavoriteDragOver);
-  host.addEventListener('dragover', onFavoriteDragOver);
-  host.addEventListener('dragleave', onFavoriteDragLeave);
-  host.addEventListener('drop', onFavoriteDrop);
-  host.addEventListener('dragend', endFavoriteDrag);
+function bindFavoriteDrag(scroller) {
+  if (!scroller?.addEventListener || boundDragScrollers.has(scroller)) return;
+  boundDragScrollers.add(scroller);
+  scroller.addEventListener('dragstart', onFavoriteDragStart);
+  scroller.addEventListener('dragenter', onFavoriteDragOver);
+  scroller.addEventListener('dragover', onFavoriteDragOver);
+  scroller.addEventListener('dragleave', onFavoriteDragLeave);
+  scroller.addEventListener('drop', onFavoriteDrop);
+  scroller.addEventListener('dragend', endFavoriteDrag);
 }
 
-/** A card was dropped on another: it takes that card's place in "My order"
- *  (see favoriteDropPlace). `place` ('before' or 'after') overrides that. */
-export function onDropFavorite(itemId, targetId, place = '') {
-  if (!favoritesManualOrder()) return false;
+export function onDropFavorite(itemId, targetId, place,
+  ids = favoriteSelection.has(itemId) ? favoriteSelection : new Set([itemId])) {
+  if (!favoritesManualOrder() || (place !== 'before' && place !== 'after')) return false;
   const order = filteredItemsForCurrentView(libraryPool()).map((item) => item.id);
+  const at = order.indexOf(targetId);
   const shown = new Set(order);
-  if (!shown.has(itemId) || !shown.has(targetId)) return false;
-  const where = place || favoriteDropPlace(order, itemId, targetId);
-  if (!where) return false;
-  // The Library re-renders on the favorites-change event this sends. Hidden
-  // favorites keep their places.
-  return moveFavoriteTo(itemId, targetId, where, shown);
+  if (at < 0 || !shown.has(itemId)) return false;
+
+  // The marked slot survives removal of the selected cards. If its card is
+  // itself selected, anchor to an unselected card alongside that slot.
+  if (ids.has(targetId)) {
+    const next = order.slice(at + 1).find((id) => !ids.has(id));
+    if (next) return moveFavoriteGroupTo(ids, next, 'before', shown);
+    const previous = order.slice(0, at).findLast((id) => !ids.has(id));
+    return previous ? moveFavoriteGroupTo(ids, previous, 'after', shown) : false;
+  }
+  return moveFavoriteGroupTo(ids, targetId, place, shown);
 }
 
 function setCardDraggable(card, draggable) {
@@ -993,23 +1130,21 @@ function setCardDraggable(card, draggable) {
  *  disable the ones that cannot move: up/top for the first item shown, down
  *  for the last. aria-disabled (not `disabled`) keeps a button focusable, so
  *  focus can stay on it after its card reaches the top or bottom. */
-function syncFavoriteOrderControls(filtered) {
+function syncFavoriteOrderControls(ordered) {
   if (!ui.resultsHost?.children) return;
-  // Runs in every view: a card reused from Favorites (same item, same place,
-  // for example in My Playlists) must lose its move buttons there.
-  const manual = favoritesManualOrder();
-  const ordered = manual ? filtered.filter((item) => !isLocalFileFavorite(item)) : [];
-  const positions = new Map(ordered.map((item, index) => [item.id, index]));
-  // The shown order the drag marks use (a drop works it out again).
-  shownFavoritePositions = positions;
-  if (manual) bindFavoriteDrag(ui.resultsHost);
+  const positions = shownFavoritePositions;
+  const moves = favoriteSelection.size ? favoriteGroupMoves([...positions.keys()], favoriteSelection) : null;
+  if (favoritesManualOrder()) bindFavoriteDrag(ui.resultsHost.parentNode);
   for (const card of ui.resultsHost.children) {
     const id = card.dataset?.id;
     if (!id) continue;
     // Cards can be dragged into place in "My order" only.
-    if (typeof card.setAttribute === 'function') setCardDraggable(card, manual && positions.has(id));
+    if (typeof card.setAttribute === 'function') setCardDraggable(card, positions.has(id));
     let controls = card.__orderControls || null;
     if (!positions.has(id)) {
+      card.removeAttribute?.('aria-selected');
+      card.__open?.removeAttribute('aria-description');
+      card.classList.remove('is-reorder-selected');
       if (controls) {
         controls.remove();
         card.__orderControls = null;
@@ -1027,11 +1162,7 @@ function syncFavoriteOrderControls(filtered) {
       else card.appendChild(controls);
       card.classList.add('has-order-controls');
     }
-    const index = positions.get(id) ?? -1;
-    setMoveEnabled(controls.__buttons.top, index > 0);
-    setMoveEnabled(controls.__buttons.up, index > 0);
-    setMoveEnabled(controls.__buttons.down, index < ordered.length - 1);
-    setMoveEnabled(controls.__buttons.bottom, index < ordered.length - 1);
+    syncCardSelection(card, id, moves);
   }
 }
 
@@ -1062,7 +1193,10 @@ export function onMoveFavorite(itemId, direction, button = null) {
   if (button?.getAttribute?.('aria-disabled') === 'true' || !favoritesManualOrder()) return false;
   const visibleIds = filteredItemsForCurrentView(libraryPool()).map((item) => item.id);
   // The Library re-renders on the favorites-change event this sends.
-  if (!moveFavorite(itemId, direction, { visibleIds })) return false;
+  const changed = favoriteSelection.has(itemId)
+    ? moveFavoriteGroup(favoriteSelection, direction, { visibleIds })
+    : moveFavorite(itemId, direction, { visibleIds });
+  if (!changed) return false;
   if (!mountedCard(itemId)) revealFilteredItem(itemId);
   const target = mountedCard(itemId)?.__orderControls?.__buttons?.[direction];
   if (target && globalThis.document?.activeElement !== target) target.focus?.({ preventScroll: true });
@@ -1130,7 +1264,10 @@ function renderCard(item, opts = {}) {
       title: item.title || 'Untitled',
     },
     // card.__item, not `item`: a reused card is handed the current object.
-    on: { click: () => onCardClick(card.__item || item) },
+    on: { click: (event) => {
+      const current = card.__item || item;
+      if (!selectFavoriteCard(event, current.id)) onCardClick(current);
+    } },
   });
   card.__item = item;
 

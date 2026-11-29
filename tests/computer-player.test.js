@@ -206,6 +206,7 @@ test('Computer files use the global player and in-memory queue', async (t) => {
   const unexpected = [];
   const answers = new Map();
   const subtitleAnswers = new Map();
+  const artAnswers = new Map();
   const subtitleRequests = [];
   let libraryFiles;
   const libraryFolders = [{ id: 'music' }, { id: 'drive', available: false }];
@@ -257,6 +258,7 @@ test('Computer files use the global player and in-memory queue', async (t) => {
         return response({ released: true });
       }
       if (path === '/api/v1/computer/stars') return starServer.fetch(path, options);
+      if (artAnswers.has(path)) return artAnswers.get(path)();
       if (path === '/api/v1/computer/art/cover') {
         assert.equal(options.headers['X-WorldMedia-Token'], 'computer-player');
         return new Response(new Uint8Array([255, 216, 255, 217]), { headers: { 'Content-Type': 'image/jpeg' } });
@@ -309,11 +311,16 @@ test('Computer files use the global player and in-memory queue', async (t) => {
   }
   const art = elements['player-art'];
   art.isConnected = true;
-  Object.defineProperty(art, 'src', { set(value) {
-    art.setAttribute('src', value);
-    art.naturalWidth = 32;
-    art.complete = true;
-  } });
+  const createElement = document.createElement;
+  document.createElement = (tag) => {
+    const image = createElement(tag);
+    if (tag === 'img') Object.defineProperty(image, 'src', { set(value) {
+      image.setAttribute('src', value);
+      image.naturalWidth = 32;
+      image.complete = true;
+    } });
+    return image;
+  };
   const previous = elements['player-previous-part'];
   const next = elements['player-next-part'];
   const source = elements['player-source'];
@@ -430,6 +437,59 @@ test('Computer files use the global player and in-memory queue', async (t) => {
     assert.equal(source.textContent, 'Video');
     assert.equal(video.classList.contains('is-live-video'), false);
     assert.equal(broken.hidden, true);
+  });
+
+  await t.test('gapless playback reuses the album thumbnail and Media Session switches after decoding new art', async () => {
+    player.stop();
+    const fromAlbum = (id, file) => entry(id, { folder: 'music', art: { file } });
+    const first = fromAlbum('gap-art-first', 'Album/cover.jpg');
+    const second = fromAlbum('gap-art-second', 'Album/cover.jpg');
+    const other = fromAlbum('gap-art-other', 'Other/cover.jpg');
+    const picture = (tag) => new Response(Uint8Array.from([255, 216, 255, 217]), {
+      headers: { 'Content-Type': 'image/jpeg', ETag: tag },
+    });
+    artAnswers.set('/api/v1/computer/art/gap-art-first', () => picture('"first"'));
+    let finishPicture;
+    artAnswers.set('/api/v1/computer/art/gap-art-other', () => new Promise((resolve) => { finishPicture = resolve; }));
+    for (const row of [first, second, other]) answers.set(row.id, () => response({ ...media(row.id), entry: row }));
+    await playComputerEntries([first, second], 0);
+    await settle();
+    const original = art.getAttribute('src');
+    assert.ok(original?.startsWith('blob:'));
+    metadata(audio, 120);
+    audio.currentTime = 110;
+    audio.emit('timeupdate');
+    await settle();
+    assert.equal(standby.src, media(second.id).url);
+    standby.readyState = 4;
+    standby.emit('canplaythrough');
+    ended(audio);
+    await settle();
+    assert.equal(currentId(), 'computer:' + second.id);
+    assert.equal(art.getAttribute('src'), original);
+    assert.equal(mediaSession.metadata.title, second.title);
+    assert.equal(mediaSession.metadata.artwork[0].src, original);
+    assert.equal(requests.includes('/api/v1/computer/art/gap-art-second'), false);
+    await playComputerEntries([other], 0);
+    await settle();
+    assert.equal(art.getAttribute('src'), original);
+    assert.equal(mediaSession.metadata.title, other.title);
+    assert.equal(mediaSession.metadata.artwork[0].src, original);
+    finishPicture(picture('"other"'));
+    await settle();
+    assert.notEqual(art.getAttribute('src'), original);
+    assert.equal(mediaSession.metadata.artwork[0].src, art.getAttribute('src'));
+    assert.equal(resolveObjectURL(original), undefined);
+
+    const otherEmbedded = entry('same-embedded-art', { has_cover: true });
+    artAnswers.set('/api/v1/computer/art/same-embedded-art', () => picture('"other"'));
+    answers.set(otherEmbedded.id, () => response({ ...media(otherEmbedded.id), entry: otherEmbedded }));
+    const previousCover = art.getAttribute('src');
+    await playComputerEntries([otherEmbedded], 0);
+    await settle();
+    assert.equal(art.getAttribute('src'), previousCover);
+    assert.equal(mediaSession.metadata.artwork[0].src, previousCover);
+    player.stop();
   });
 
   await t.test('episode metadata survives opening the file and a missing favorite leaves playback alone', async () => {
@@ -1260,6 +1320,78 @@ test('Computer files use the global player and in-memory queue', async (t) => {
     assert.equal(previous.getAttribute('aria-label'), 'Previous part', 'updated when leaving local playback');
   });
 
+  await t.test('Next and Previous skip known and newly unreadable files in the requested direction', async () => {
+    const left = entry('skip-left');
+    const right = entry('skip-right');
+    const unreadable = entry('skip-unreadable');
+    const known = entry('skip-known', { error: 'This file cannot be read.' });
+    const files = [left, unreadable, known, right];
+    answers.set(unreadable.id, () => response(null, 422, { code: 'COMPUTER_FILE_UNREADABLE' }));
+    await playComputerEntries(files, 0);
+    let start = opens.length;
+    click(next);
+    await settle();
+    assert.deepEqual(opens.slice(start).map(({ id }) => id), [unreadable.id, right.id]);
+    assert.equal(currentId(), 'computer:' + right.id);
+    assert.equal(source.textContent, 'Skipped unreadable files.');
+    assert.equal(state.isPlaying, true);
+
+    start = opens.length;
+    audio.currentTime = 0;
+    click(previous);
+    await settle();
+    assert.deepEqual(opens.slice(start).map(({ id }) => id), [unreadable.id, left.id]);
+    assert.equal(currentId(), 'computer:' + left.id);
+    assert.equal(source.textContent, 'Skipped unreadable files.');
+    await advanceClock(4_000);
+    assert.notEqual(source.textContent, 'Skipped unreadable files.');
+
+    await playComputerEntries(files.slice(0, 3), 0);
+    click(next);
+    await settle();
+    assert.equal(source.textContent, 'No readable files left.');
+    assert.equal(state.isPlaying, false);
+    assert.equal(audio.src, '');
+  });
+
+  await t.test('automatic advance continues after rejected standby and multiple unreadable video starts', async () => {
+    const first = entry('skip-standby-active');
+    const badAudio = entry('skip-standby-refused');
+    const movies = Array.from({ length: 4 }, (_, i) => movie('skip-movie-' + i));
+    const last = entry('skip-auto-last');
+    const reject = () => response(null, 422, { code: 'COMPUTER_FILE_UNREADABLE' });
+    for (const file of [badAudio, ...movies]) answers.set(file.id, reject);
+    await playComputerEntries([first, badAudio, ...movies, last], 0);
+    metadata(audio, 39);
+    await settle();
+    assert.equal(opens.at(-1).id, badAudio.id);
+    assert.equal(opens.at(-1).standby, true);
+    ended(audio);
+    await settle();
+    assert.equal(currentId(), 'computer:' + last.id);
+    assert.equal(source.textContent, 'Skipped unreadable files.');
+    assert.equal(state.isPlaying, true);
+    assert.equal(opens.filter(({ id }) => movies.some((file) => file.id === id)).length, movies.length);
+
+    await playComputerEntries([first, badAudio], 0);
+    ended(audio);
+    await settle();
+    assert.equal(source.textContent, 'No readable files left.');
+    assert.equal(state.isPlaying, false);
+  });
+
+  await t.test('a failed video open releases the duplicate-start guard immediately', async () => {
+    player.stop();
+    const file = movie('failed-video-guard');
+    answers.set(file.id, () => response(null, 422, { code: 'COMPUTER_FILE_UNREADABLE' }));
+    await player.playItem(makeComputerItem(file));
+    assert.equal(source.textContent, 'This file cannot be read.');
+    answers.set(file.id, () => response(media(file.id, 'video')));
+    await player.playItem(makeComputerItem(file));
+    assert.equal(opens.filter(({ id }) => id === file.id).length, 2);
+    assert.equal(video.src, media(file.id, 'video').url);
+  });
+
   await t.test('sleep stops both natural advance and pending failure skips', async () => {
     const entries = ['one', 'two'].map((id) => entry(id));
     await playComputerEntries(entries, 0);
@@ -1513,6 +1645,94 @@ test('Computer files use the global player and in-memory queue', async (t) => {
     }
   });
 
+  await t.test('initial direct video retries a source error and an autoplay rejection once', async (subtest) => {
+    player.stop();
+    const file = movie('first-click-direct', { ext: 'mp4', vcodec: 'h264' });
+    const originalPlay = video.play.bind(video);
+    let attempts = 0;
+    subtest.mock.method(video, 'play', async () => {
+      attempts++;
+      if (attempts === 1) throw new DOMException('Source load interrupted', 'AbortError');
+      if (attempts === 2) throw new DOMException('Autoplay refused once', 'NotAllowedError');
+      return originalPlay();
+    });
+    answers.set(file.id, () => response({ ...media(file.id, 'video'), entry: file }));
+    await playComputerEntries([file], 0);
+    assert.equal(opens.filter(({ id }) => id === file.id).length, 2);
+    assert.equal(attempts, 3);
+    assert.equal(video.paused, false);
+    assert.equal(source.textContent, 'Video');
+    assert.equal(computerQueueState().failures, 0);
+  });
+
+  await t.test('a slow converted start survives the old deadline and a duplicate click, then retries a real failure', async () => {
+    player.stop();
+    const file = movie('first-click-converted');
+    let reply;
+    let opened = 0;
+    answers.set(file.id, () => {
+      opened++;
+      if (opened === 1) return new Promise((resolve) => { reply = resolve; });
+      return response(hlsMedia(file, 'startup-retry'));
+    });
+    video.autoEvents = false;
+    try {
+      const initial = playComputerEntries([file], 0);
+      await settle();
+      await playComputerEntries([file], 0);
+      assert.equal(opened, 1);
+      assert.equal(opens.at(-1).signal.aborted, false);
+      reply(response(hlsMedia(file, 'startup-initial')));
+      await initial;
+      const first = activeHls();
+      await advanceClock(52_000);
+      assert.equal(first.destroyed, false);
+      assert.equal(source.textContent, 'Preparing...');
+      await playComputerEntries([file], 0);
+      assert.equal(opened, 1);
+      httpError(503, 'fragLoadError', { fatal: true });
+      await settle();
+      assert.equal(opened, 2);
+      assert.equal(first.destroyed, true);
+      assert.equal(released('startup-initial'), 1);
+      assert.equal(source.textContent, 'Preparing...');
+      frame(0);
+      video.emit('playing');
+      assert.equal(source.textContent, 'Video');
+      await advanceClock(100_000);
+      assert.equal(opened, 2);
+      assert.equal(released('startup-retry'), 0);
+    } finally {
+      video.autoEvents = true;
+      player.stop();
+    }
+  });
+
+  await t.test('two failed first-fragment starts report one failure and release both sessions', async () => {
+    player.stop();
+    const file = movie('startup-exhausted');
+    let opened = 0;
+    answers.set(file.id, () => response(hlsMedia(file, 'startup-exhausted-' + ++opened)));
+    video.autoEvents = false;
+    try {
+      await playComputerEntries([file], 0);
+      httpError(503, 'fragLoadError', { fatal: true });
+      await settle();
+      assert.equal(opened, 2);
+      assert.equal(computerQueueState().failures, 0);
+      httpError(503, 'fragLoadError', { fatal: true });
+      await settle();
+      assert.equal(opened, 2);
+      assert.equal(computerQueueState().failures, 1);
+      assert.equal(released('startup-exhausted-1'), 1);
+      assert.equal(released('startup-exhausted-2'), 1);
+      assert.equal(elements['player-play'].disabled, false);
+    } finally {
+      video.autoEvents = true;
+      player.stop();
+    }
+  });
+
   await t.test('converted video starts at saved time with a full seek bar and same-origin playback', async () => {
     const file = movie('converted-resume');
     answers.set(file.id, () => response(hlsMedia(file)));
@@ -1555,8 +1775,8 @@ test('Computer files use the global player and in-memory queue', async (t) => {
       }
       assert.equal(errorRetry.shouldRetry(errorRetry, 5, false, { code: 503 }, false), false);
     }
-    assert.equal(config.fragLoadPolicy.default.maxTimeToFirstByteMs, 40_000);
-    assert.equal(config.fragLoadPolicy.default.maxLoadTimeMs, 40_000);
+    assert.equal(config.fragLoadPolicy.default.maxTimeToFirstByteMs, 50_000);
+    assert.equal(config.fragLoadPolicy.default.maxLoadTimeMs, 50_000);
     assert.equal(seek.disabled, false);
     assert.equal(seek.max, '1200');
     assert.equal(seek.value, '138');
@@ -2059,6 +2279,44 @@ test('Computer files use the global player and in-memory queue', async (t) => {
     await settle();
     assert.equal(currentId(), 'computer:after-converted');
     assert.equal(hls.destroyed, true);
+  });
+
+  await t.test('Computer Next and Previous keep the video box until another film draws', async (subtest) => {
+    const { videoHeight, getBoundingClientRect } = video;
+    const { style } = elements.app;
+    const setProperty = style.setProperty;
+    video.getBoundingClientRect = () => ({ height: 180 });
+    style.setProperty = () => {};
+    subtest.after(() => {
+      player.stop();
+      Object.assign(video, { videoHeight, getBoundingClientRect });
+      style.setProperty = setProperty;
+    });
+    const first = movie('handover-first');
+    const second = movie('handover-second');
+    const music = entry('handover-music');
+    for (const file of [first, second]) answers.set(file.id, () => response(hlsMedia(file)));
+    const switching = () => elements.app.classList.contains('video-switching');
+
+    await playComputerEntries([first, second, music], 0);
+    video.videoHeight = 1080;
+    frame(0);
+    for (const [button, file] of [[next, second], [previous, first], [next, second]]) {
+      click(button);
+      assert.equal(video.hidden, false, 'the old film stays shown during the open request');
+      await settle();
+      assert.equal(currentId(), 'computer:' + file.id);
+      assert.equal(switching(), true);
+      assert.equal(video.hidden, false, 'the box stays shown while the new film loads');
+      frame(0);
+      assert.equal(video.hidden, false);
+      assert.equal(switching(), false);
+    }
+    click(next);
+    await settle();
+    assert.equal(currentId(), 'computer:' + music.id);
+    assert.equal(video.hidden, true);
+    assert.equal(switching(), false);
   });
 
   await t.test('the last converted video keeps its picture and times after a natural end or the 416 end reply', async () => {

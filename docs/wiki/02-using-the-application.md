@@ -21,7 +21,9 @@ and one running copy per data folder require v0.1.16 or newer. **Picture**,
 batch EQ assignments, Q controls, Now Playing blur and **Tabs shown** require
 v0.1.17 or newer. The new Tuner layout and the Picture panel's **Quality**
 row require v0.1.18 or newer. The **Computer** tab and **Surprise me**
-in **Now Playing** require v0.1.19 or newer.
+in **Now Playing** require v0.1.19 or newer. Playback following in the
+Tuner, the Music, Videos and Audiobooks bands, the Computer songs panel and
+group moves in Favorites require v0.1.20 or newer.
 
 ## Window layout
 
@@ -41,16 +43,16 @@ Right-click a text field for **Undo**, **Cut**, **Copy**, **Paste** and
 
 The bottom player bar is global. It survives mode switches, so you can start a
 station in Library and open Computer without interrupting playback.
-Outside the Tuner's TV layout, video appears above the bar at the bottom
+Outside the Tuner, video appears above the bar at the bottom
 right. It grows with the window, and the button in its top-right corner
 switches between the normal
 and a larger size; the choice is remembered. Audio keeps the bar visible
 without showing a video element, including radio stations that stream in a
 video format (HLS or DASH) but carry no picture. While the picture is open,
 Library, Now Playing, About and the Visualizer panel leave scroll room
-so you can reach their bottom controls. Library, About and Now Playing
-keep that room during a video channel change, then release it on Stop, on a
-failed start or when the next item has no picture.
+so you can reach their bottom controls. When you switch videos, the box stays
+in place and shows a loading note. Library, About and Now Playing keep the
+scroll room until Stop, a failed start or a switch to an item without a picture.
 
 With video playing, open **Picture** beside **EQ** to adjust **Brightness**,
 **Contrast**, **Saturation** or **Hue**. **Reset** restores the defaults and
@@ -176,7 +178,7 @@ all enabled sources, so rapidly switching tabs cannot wipe the catalog.
 
 ### Import your own channel playlists
 
-![My Playlists and Add link with public sample channels](<../../screenshots/v0.1.14/my-playlists.png>)
+![My Playlists and Add link with public sample channels](<../../screenshots/v0.1.20/my-playlists.png>)
 
 1. Open **Library → My Playlists**.
 2. Leave **Add as** on **Auto**, or set it to **TV** or **Radio**. It decides
@@ -314,7 +316,9 @@ address...** in its details. Edit the main address or add up to five
 address. The app remembers stream format and quality until the main address
 changes. World Media validates public HTTP and HTTPS addresses before saving.
 If the main address fails to start, the app tries the backups in order.
-It also uses them when reconnecting. Data backups keep the addresses.
+It also uses them when reconnecting. A station playing from a backup shows
+a badge such as **Backup 1**. The address list marks **Playing now** and
+**Last used**. Data backups keep the addresses.
 
 When writing a playlist by hand, use a `backups` list in JSON or a
 `#WORLDMEDIA-BACKUP:` line for each backup in M3U.
@@ -326,8 +330,9 @@ radio Favorites, the song appears on the first line and the performer on the
 second when the station supplies both. Point at the title for the original
 text. The app reads up to four stations at once and refreshes titles on
 visible cards while Favorites is open and the window is visible. Each read uses at most 160 KiB or eight
-seconds. The button is off by default. A station that sends no titles shows
-no title.
+seconds. The last titles stay on cards through refreshes, Stop and station
+changes. The app tries stations again after a failed title check. The button
+is off by default. A station that sends no title starts with a blank song line.
 
 ### Continuous collection and large catalogs
 
@@ -403,17 +408,14 @@ In **Favorites**, the **Sort** buttons choose how the list is shown.
   or the search box is hiding some favorites, up and down swap the card with
   the next favorite you can see, and the top and bottom buttons put the card
   before or after all the others.
-- In **My order** you can also drag a card with the mouse and drop it
-  anywhere on another card: it takes that card's place, and the cards in
-  between move up or down by one. Hold the pointer near the top or bottom
-  of the list to scroll while you drag. A colored edge shows where it will go: on
-  the top and left of that card when you move a card up the list, on the
-  bottom and right when you move it down. Letting go in a gap between cards,
-  or on the card you are dragging, changes nothing. With a type button, a
-  category or the search box hiding some favorites, only the cards you can
-  see change places; the hidden ones keep theirs.
-  Dragging a playlist file onto the window is never taken for a move. The
-  **Move** buttons do the same from the keyboard.
+- In **My order**, Ctrl+click toggles cards in your selection and
+  Shift+click selects a range. Drag the selected cards or use the **Move**
+  buttons to move the whole group in the same order.
+- Drop favorites between cards, at the end of a row, or above or below the
+  list. A marker shows where they will land. Hold the pointer near the
+  top or bottom to scroll while dragging. Scrolling resumes when the
+  pointer comes back into the window. You can also use the **Move** buttons
+  from the keyboard. Dropping a playlist file still imports it.
 - **A-Z** sorts by name, and numbers count as numbers, so "Radio 2" comes
   before "Radio 10". It only changes how the list is shown. Your own order is
   kept, and **My order** brings it back exactly.
@@ -431,8 +433,8 @@ Open a favorite's detail panel and press **Rename** to give it a name of your
 own, up to 80 characters. Type the name and press **Save** (or Enter);
 **Cancel** or Escape closes the form without a change. Leaving the name empty
 brings back the original name, and so does **Use original name**, which the
-panel shows once a favorite has a name of your own. The panel also shows
-"Original name:" with the station's own name.
+rename control shows once a favorite has a name of your own. The rename
+control shows the station's original name when you edit the name.
 
 The new name is shown everywhere that favorite is: the Library cards, the
 Tuner's dial and station list, the player bar, the song log and starred songs (for
@@ -451,7 +453,8 @@ Sort favorites into your own categories, such as "Rock" or "Talk". In
 (up to 40 characters) and press Enter. Each favorite card has a small tag
 button: open it to put that favorite in a category, take it out (**None**), or
 make a new category and put the favorite in it in one step. A favorite is in at
-most one category. Click a category chip to see only its favorites (it works
+most one category. Type and category chips with no results are dimmed. Click a
+category chip to see only its favorites (it works
 together with the type buttons, the search box and both sort orders, and the
 move buttons work inside it); **Uncategorized** shows the ones in none. The
 chosen chip offers **Rename** and **Delete**; deleting a category keeps its
@@ -499,35 +502,38 @@ the message says that too. To remove just one favorite, press its star.
 
 ## Tuner
 
-The dial is on the left and the station list is on the right.
+The dial is on the left and the list is on the right. Open the Tuner while
+something plays and it follows playback without interruption. When the item
+has a band, the Tuner opens on its band, list and dial stop. It keeps
+following until you turn the dial or switch bands.
 
 1. Choose **Radio** or **TV** and filter by **Country** and **Source**.
-   **★ My favorites** or a category such as **★ Rock** puts those saved
-   stations on the dial in the order chosen in Favorites (**My order** or
-   **A-Z**). The favorites choice is remembered.
-2. Drag the dial or scroll over it. Each wheel notch moves one station,
-   wrapping at the ends, and the station plays when the wheel rests.
-   The wheel over the station list scrolls it. A dial with one station stays put. With the dial focused,
-   use Left or Up to move back, Right or Down to move forward, and Enter
-   or Space to play.
-3. Click a list entry to play it. With the list focused, use the arrow keys
+   When Computer is shown and has matching files, **Music** tunes one stop
+   per album and follows each track on the song line. **Videos** tunes each
+   film and episode. **Audiobooks** tunes each book and resumes playback.
+2. Pick **★ My favorites** in **Source** to tune starred stations or files
+   in the current band. Star your files from Computer or the Tuner. On Radio
+   and TV, a category such as **★ Rock** uses the order chosen in Favorites
+   (**My order** or **A-Z**). The favorites choice is remembered.
+3. Drag the dial, use the wheel over it or focus it and use the arrow keys.
+   The dial wraps at the ends and starts only the stop it settles on.
+   Use Enter or Space to play. The wheel over the list scrolls the list.
+4. Click a list entry to play it. With the list focused, use the arrow keys
    to move through the rows, Home or End to jump to the first or last
    entry, and Page Up or Page Down to move a page. Press Enter or Space to
    play the focused entry.
 
-The dial shows the station's place in the list ("12 of 80"). Its name
-uses one line if it fits and two if needed. Point at the name to read it
-in full. The dial glows when it can turn and the pointer is over it. The
-first station is at the top.
+The dial shows the stop's place in the list ("12 of 80"). Point at its name
+to read it in full. The dial glows when it can turn and the pointer is over
+it. The first stop is at the top.
 
-The list highlights the tuned station and keeps it in view as you turn
-the dial. Clicking a station already in view leaves the list in place.
-Each entry shows its name and a second line with its source,
-country when known, and format and bitrate when known for radio. Stars
-mark favorites on the dial and in the list. The list fits whole rows and
-uses two columns when there is room. Its caption shows how many stations
-or channels are listed. In **★ My favorites**, it can also show how many
-are on the other band, for example "19 favorite stations · 17 more in TV".
+Only the playing stop is highlighted. Clicking a stop already in view
+leaves the list in place. Live entries show their source, country and
+radio format and bitrate when known. Stars mark favorites on the dial and
+in the list. The list fits whole rows and uses two columns when there is
+room. Its caption shows how many entries are listed. In **★ My favorites**
+on Radio or TV, it can also show how many are on the other live band,
+for example "19 favorite stations · 17 more in TV".
 Point at the caption for details. A playlist station imported as TV
 appears on the TV band. Import the playlist again with the right **Add as**
 choice to move it.
@@ -548,18 +554,21 @@ Double-click or press Backspace or Delete to set the knob to 0 dB.
 Bass and Treble adjust the low and high EQ bands. Loudness adjusts EQ
 preamp. Changes save to the playing favorite's EQ or to the main EQ.
 
-![Tuner - the dial, tone knobs and station list](<../../screenshots/v0.1.14/tuner.png>)
+![Tuner - the dial, tone knobs and station list](<../../screenshots/v0.1.20/tuner.png>)
 
-![Tuner - the dial turning beside the station list, with tone knobs below](<../../screenshots/v0.1.14/demo-tuner.gif>)
+![Tuner - the dial turning beside the station list, with tone knobs below](<../../screenshots/v0.1.20/demo-tuner.gif>)
 
-On TV, the picture sits at the top of the right column with the list
-below. While a channel loads or after **Stop**, the picture area shows its
-art or initials, name and **Loading…** or **Stopped**. With the list shown,
-the dial, knobs and right column keep their positions across bands. Hiding
-the list gives Radio a larger, centered dial and puts a larger TV picture
-beside the dial.
+On any band, playing video sits at the top of the right column with the
+list below. Other playing items show their name and cover. While a video
+loads or after **Stop**, the picture area shows its art or initials, name and
+**Loading…** or **Stopped**. Band buttons keep their width. Hide the list
+for a larger dial or a larger picture beside the dial.
 
-![Tuner - a TV channel playing above the station list, beside the dial and tone knobs](<../../screenshots/v0.1.14/tuner-tv.png>)
+![Tuner on the TV band with a channel playing above the list](<../../screenshots/v0.1.20/tuner-tv.png>)
+
+![Tuner on the Music band with the album stops](<../../screenshots/v0.1.20/tuner-music.png>)
+
+![Tuner on the Videos band with the film and episode stops](<../../screenshots/v0.1.20/tuner-videos.png>)
 
 The **Visualizer:** control in the Tuner bar sets the background strength
 from 0 to 100 during music, TV and video playback. The default strength is
@@ -581,20 +590,42 @@ stay in the list. Use **Locate...** to point to the new location after a move
 or drive letter change.
 
 - **Music** has **Albums**, **Artists**, **Songs**, **Genres** and **Folders**.
-  Covers can come from files or from the folder. The player prepares the
-  next song of an album so it can start as the current one ends.
+  Click an album, artist, genre or folder tile to open its songs on the
+  right. The tiles stay in place. Open subfolders inside the panel.
+  Audio files shorter than two seconds, such as CD pre-gap files, stay in
+  **Folders** and are left out of Albums, Artists, Genres, Songs, search and
+  queues.
 - **Videos** has **Movies** with posters and a details panel, **Shows** by
   season, **All videos** and **Folders**.
 - **Audiobooks** shows chapters when available. Open the book to continue
   where you stopped.
 - **Favorites** shows your starred files. Use the star button or press **F**
   on a song, album, artist, film or show. Starred files also appear in
-  **Library > Favorites**. Stars follow files the app can match after a
-  move or rename.
+  **Library > Favorites** and under **My favorites** on their Tuner band.
+  Stars follow files the app can match after a move or rename.
 
-Search or sort the list, use **Play all** or **Shuffle**, and use **Previous**
-and **Next** to move through the queue. The app handles large collections
-(tested with 50,000 files).
+Music and Video **Folders** show picture tiles. They pick the folder's own
+picture, a track's cover or a subfolder's picture, in that order. Rescan
+folders scanned earlier to fill in the pictures.
+
+![Computer Albums with the songs panel open](<../../screenshots/v0.1.20/computer-albums.png>)
+
+![Computer Folders with picture tiles](<../../screenshots/v0.1.20/computer-folders.png>)
+
+![Computer Videos showing Movies with posters](<../../screenshots/v0.1.20/computer-videos.png>)
+
+![A film playing beside its details in Computer](<../../screenshots/v0.1.20/computer-film.png>)
+
+![Computer Audiobooks with a book and its chapters](<../../screenshots/v0.1.20/computer-audiobooks.png>)
+
+Search or sort the list and use **Play all** or **Shuffle**. **Previous**,
+**Next** and automatic advance skip unreadable files. The player prepares
+the next album track so it can start as the current one ends. The cover
+stays visible in Now Playing and the player bar between tracks.
+
+Start a film even while another is opening. A slow conversion shows a
+loading note while it finishes. Films longer than ten minutes can resume.
+The app handles large collections (tested with 50,000 files).
 
 The player can read MP3, AAC / M4A, FLAC, PCM WAV, Ogg Vorbis and Opus
 directly when it supports the file. FFmpeg prepares other formats for playback
@@ -617,8 +648,8 @@ your choices per film and by language.
 
 **Now Playing** shows whatever plays now, large: the station or item picture
 (your own station picture when you have one, else its artwork, else the same
-initials tile the cards show), its name (your own name for a renamed favorite,
-with the original name under it) and, for a favorite, its category. A star
+initials tile the cards show), its name (your chosen name for a renamed
+favorite) and, for a favorite, its category. A star
 beside the name adds it to or removes it from your favorites. For radio and
 other live audio, the song announced is shown in large type, with the same star as
 the player bar (shown only when the title looks like a song) and **Copy**;
@@ -637,7 +668,8 @@ to show fewer animations. When muted, the large meter turns red and reads
 Playing background blur** sets the background blur. Play, pause and stop stay in the player bar, and a TV channel or video
 keeps playing in its own square. With nothing playing, the tab says so and
 offers the Library and the Tuner. Turn on **Surprise me** to play a random
-pick from your enabled sources.
+pick from your enabled sources, even while a file from Computer plays. The
+button appears when a catalog source is switched on.
 
 ## Visualizer
 

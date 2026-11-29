@@ -6,6 +6,7 @@ import { selectSource } from '../src/modes/library/sidebar.js';
 import { view } from '../src/modes/library/state.js';
 import { ui } from '../src/modes/library/shell-refs.js';
 import { getState } from '../src/lib/state.js';
+import { pressTypeButton } from '../src/modes/library/personal-controls.js';
 import { normalizePersonalTypes, togglePersonalType } from '../src/modes/library/personal-types.js';
 
 class Element extends FakeElement {
@@ -36,6 +37,31 @@ test('legacy session type values read as the same selection and can be toggled',
   }
   assert.deepEqual(togglePersonalType('audio', 'radio'), ['radio', 'audio']);
   assert.deepEqual(normalizePersonalTypes(['audio', '', 'radio', 'audio', 'other']), ['radio', 'audio']);
+});
+
+test('zero-count chips dim after loading unless selected and keep their button behavior', () => {
+  const group = new Element('', 'div');
+  const all = new Element('', 'button');
+  const radio = new Element('', 'button');
+  const tv = new Element('', 'button');
+  all.setAttribute('data-type', '');
+  radio.setAttribute('data-type', 'radio');
+  tv.setAttribute('data-type', 'tv');
+  group.append(all, radio, tv);
+  pressTypeButton(group, []);
+  assert.equal(tv.classList.contains('is-empty'), false);
+  assert.equal(tv.hasAttribute('title'), false);
+  const counts = new Map([['', 1], ['radio', 1], ['tv', 0]]);
+  pressTypeButton(group, [], counts);
+  assert.equal(radio.classList.contains('is-empty'), false);
+  assert.equal(tv.classList.contains('is-empty'), true);
+  assert.equal(tv.getAttribute('title'), 'Nothing here yet');
+  assert.equal(tv.disabled, false);
+  assert.equal(tv.hasAttribute('tabindex'), false);
+  pressTypeButton(group, ['tv'], counts);
+  assert.equal(tv.getAttribute('aria-pressed'), 'true');
+  assert.equal(tv.classList.contains('is-empty'), false);
+  assert.equal(tv.hasAttribute('title'), false);
 });
 
 test('Library shell exposes local collection controls without triggering provider search', () => {
@@ -88,10 +114,12 @@ test('Library shell exposes local collection controls without triggering provide
       ['BUTTON', 'button', 'audio', 'Audio'], ['BUTTON', 'button', 'video', 'Video'],
     ]);
     assertPressed('');
+    assert.equal(typeButtons[1].getAttribute('title'), 'Nothing here yet');
     const clickType = (type) => typeButtons.find((node) => node.getAttribute('data-type') === type)
       .dispatchEvent(new Event('click'));
     clickType('radio');
     assertPressed('radio');
+    assert.equal(typeButtons[1].classList.contains('is-empty'), false);
     clickType('audio');
     assertPressed('radio', 'audio');
     clickType('tv');

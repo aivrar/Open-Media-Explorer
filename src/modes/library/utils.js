@@ -20,6 +20,13 @@ export function el(tag, opts = {}, ...children) {
   return e;
 }
 
+export function setEmptyChip(chip, count, selected, title = '') {
+  const empty = count === 0 && !selected;
+  chip.classList.toggle('is-empty', empty);
+  if (empty || title) chip.setAttribute('title', title || 'Nothing here yet');
+  else chip.removeAttribute('title');
+}
+
 export function setDescriptionReference(button, id, enabled) {
   if (!button || !id) return;
   const ids = new Set((button.getAttribute('aria-describedby') || '').match(/\S+/g));

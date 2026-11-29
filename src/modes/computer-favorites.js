@@ -1,4 +1,4 @@
-import { computerFileFormat, computerFileKind, searchEntries } from '../lib/computer-catalog.js';
+import { computerFileFormat, computerFileKind, isAudioSnippet, searchEntries } from '../lib/computer-catalog.js';
 import { reportOfflineComputerFolder } from '../lib/computer-play.js';
 import { mountComputerTable, SONG_COLUMNS } from './computer-table.js';
 import { compareLocalFileStars } from '../lib/state.js';
@@ -45,7 +45,11 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
   host.append(actions);
   const table = mountComputerTable(host, {
     columns, layout: 'songs', label: 'Favorites', currentId, technical, windowOptions, onOffline,
-    onPlay: (_index, entry) => entry.missing ? onMissing() : play(playable, playable.indexOf(entry)),
+    onPlay(_index, entry) {
+      if (entry.missing) return onMissing();
+      if (isAudioSnippet(entry)) return play([entry], 0);
+      return play(playable, playable.indexOf(entry));
+    },
   });
 
   function entryFor(item) {
@@ -93,7 +97,7 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
       if (next.length !== visible.length || next.some((entry, index) => entry !== visible[index])) {
         const lostLastRow = !next.length && table.viewport.contains(doc.activeElement);
         visible = next;
-        playable = visible.filter((entry) => !entry.missing);
+        playable = visible.filter((entry) => !entry.missing && !isAudioSnippet(entry));
         table.update(visible, undefined, resetScroll ? 0 : saved?.top, saved?.key == null ? null : saved, [], true);
         if (lostLastRow) onEmptyFocus?.();
       }

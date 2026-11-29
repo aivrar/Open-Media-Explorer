@@ -92,6 +92,77 @@ class ComputerArtTests(unittest.TestCase):
             self.read(identity)
         self.assertEqual((error.exception.status, error.exception.code), (404, "COMPUTER_ART_NOT_FOUND"))
 
+    def test_folder_picture_is_scoped_to_ancestors_and_shares_the_sidecar_cache(self):
+        sub = self.media / "Sub"
+        sub.mkdir()
+        movie = sub / "Movie.mkv"
+        movie.write_bytes(b"video")
+        (sub / "Movie.png").write_bytes(PNG + b"movie")
+        film = self.item(movie, kind="video", art={"file": "Sub/Movie.png"}, folder_art=["Cover.png"])
+        song = self.item(art={"file": "Cover.png"})
+        self.assertEqual(self.read(film, folder_depth=0), self.read(song))
+        self.assertEqual(self.runner.call_count, 1)
+        self.assertNotEqual(self.read(film), self.read(song))
+        self.assertEqual(self.read(film, folder_depth=1), self.read(film))
+        with self.assertRaises(ApiError) as error:
+            self.read(film, folder_depth=2)
+        self.assertEqual(error.exception.status, 404)
+
+    def test_folder_falls_back_to_readable_direct_tracks_then_child_folders_across_media_types(self):
+        generated = self.media / "Generated"
+        music = generated / "Music"
+        music.mkdir(parents=True)
+        own = generated / "Folder.png"
+        own.write_bytes(PNG + b"own")
+        child_cover = music / "Folder.png"
+        child_cover.write_bytes(PNG + b"child")
+        broken = generated / "A.mkv"
+        broken.write_bytes(b"broken")
+        anchor = self.item(broken, kind="video", error="Unreadable", folder_art=["Generated/Folder.png"])
+        bare = generated / "B.wav"
+        bare.write_bytes(b"bare")
+        self.item(bare)
+        direct = generated / "C.wav"
+        direct.write_bytes(b"embedded")
+        self.item(direct, has_cover=True)
+        child = music / "Song.wav"
+        child.write_bytes(b"child audio")
+        self.item(child, folder_art=["Generated/Music/Folder.png"])
+
+        def read():
+            return self.read(anchor, folder_depth=1)[0]
+
+        self.assertEqual(read(), JPEG + PNG + b"own")
+        own.unlink()
+        self.assertEqual(read(), JPEG + b"embedded")
+        direct.unlink()
+        broken.unlink()
+        self.assertEqual(read(), JPEG + PNG + b"child")
+        child_cover.unlink()
+        with self.assertRaises(ApiError) as error:
+            read()
+        self.assertEqual(error.exception.code, "COMPUTER_ART_NOT_FOUND")
+        inputs = [call.args[0][call.args[0].index("-i") + 1] for call in self.runner.call_args_list]
+        self.assertEqual([Path(path).name for path in inputs], ["Folder.png", "C.wav", "Folder.png"])
+
+    def test_folder_fallback_skips_snippet_covers_and_keeps_two_second_and_unknown_tracks(self):
+        for name, seconds in (("00", 0.4), ("01", 2.0), ("02", None)):
+            track = self.media / f"{name}.wav"
+            with wave.open(str(track), "wb") as audio:
+                audio.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                audio.writeframes(b"\0\0" * int(8000 * (seconds or 2)))
+            cover = self.media / f"{name}.png"
+            cover.write_bytes(PNG + name.encode())
+            fields = {"duration": seconds} if seconds is not None else {}
+            identity = self.item(track, art={"file": cover.name}, **fields)
+            if name == "00":
+                snippet = identity
+
+        self.assertEqual(self.read(snippet, folder_depth=0)[0], JPEG + PNG + b"01")
+        (self.media / "01.png").unlink()
+        self.assertEqual(self.read(snippet, folder_depth=0)[0], JPEG + PNG + b"02")
+        self.assertEqual(self.read(snippet)[0], JPEG + PNG + b"00")
+
     def test_sidecar_cover_then_video_frame_and_ffmpeg_arguments(self):
         identity = self.item(art={"file": self.cover.name}, has_cover=True, cover_stream=2, kind="video", duration=90)
         self.assertEqual(self.read(identity)[0], JPEG + PNG)

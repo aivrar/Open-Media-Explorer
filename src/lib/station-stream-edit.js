@@ -2,7 +2,7 @@ import { controlRequest } from './capture-client.js';
 import { clearDidNotPlay } from './did-not-play.js';
 import { isSavedItem } from './did-not-play-view.js';
 import { safeExternalUrl } from './item-model.js';
-import { clearPlayedStream } from './played-streams.js';
+import { clearPlayedStationAddress, clearPlayedStream } from './played-streams.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import { emit } from './state.js';
 import {
@@ -56,6 +56,7 @@ export async function saveStationStreams(item, value, { request = controlRequest
   else edits.delete(item.id);
   writeStationStreamEdits(edits, { checkBudget: true });
   scheduleProfileHandoff();
+  clearPlayedStationAddress(item.id);
   emit('station-streams-change', item.id);
   clearDidNotPlay(item.id);
   if (safeExternalUrl(previous?.main || original) !== safeExternalUrl(main || original)) {

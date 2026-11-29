@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { NOW_PLAYING_EVENT } from '../src/lib/now-playing.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { STATION_STREAMS_KEY } from '../src/lib/station-stream-addresses.js';
 import { emit, getState, normalizeSettings, setCurrentItem, setPlaying } from '../src/lib/state.js';
@@ -30,7 +31,7 @@ test('favorite titles split only at the first spaced dash with two non-empty sid
   }
 });
 
-test('Favorites observes only radio cards and stops peeking on hide, tab change, and turn off', async (t) => {
+test('Favorites retains songs through card changes, pause, switch and Stop, and polls only in the active view', async (t) => {
   const original = {
     document: globalThis.document, fetch: globalThis.fetch,
     IntersectionObserver: globalThis.IntersectionObserver, MutationObserver: globalThis.MutationObserver,
@@ -46,7 +47,7 @@ test('Favorites observes only radio cards and stops peeking on hide, tab change,
   });
   const host = new FakeElement();
   const button = new FakeElement('', 'button');
-  const radio = new FakeElement();
+  let radio = new FakeElement();
   const tv = new FakeElement();
   const playing = new FakeElement();
   const hls = new FakeElement();
@@ -60,6 +61,7 @@ test('Favorites observes only radio cards and stops peeking on hide, tab change,
     host.appendChild(card);
   }
   radio.__open.setAttribute('aria-describedby', 'card-trouble-1');
+  radio.__item.originalTitle = 'https://station.example/' + 'x'.repeat(600);
   hls.__item.stream_url = 'https://station.example/live.m3u8?token=abc#live';
   hls.__item.stream_kind = 'audio';
   state.favorites = [radio.__item, tv.__item, playing.__item, hls.__item];
@@ -68,8 +70,9 @@ test('Favorites observes only radio cards and stops peeking on hide, tab change,
     hidden: false, createElement: (tag) => new FakeElement('', tag),
   });
   globalThis.IntersectionObserver = class {
-    constructor(callback) {
+    constructor(callback, options) {
       this.callback = callback;
+      this.threshold = options.threshold;
       this.cards = new Set();
       observers.push(this);
     }
@@ -133,13 +136,44 @@ test('Favorites observes only radio cards and stops peeking on hide, tab change,
   assert.deepEqual([...observers[0].cards], [radio, playing, hls]);
   setCurrentItem(playing.__item);
   setPlaying(true);
+  assert.ok(observers[0].threshold.some((threshold) => threshold > 0), 'notify again after an edge touch');
+  observers[0].callback([{ target: radio, isIntersecting: true, intersectionRatio: 0 }], observers[0]);
+  await turn();
+  assert.equal(requests.length, 0);
   observers[0].show(radio, playing, hls);
   await turn();
-  assert.deepEqual(requests.map(({ options }) => JSON.parse(options.body).item_id), ['r1']);
+  assert.deepEqual(requests.map(({ options }) => JSON.parse(options.body).item_id), ['r1', 'r2'],
+    'a playing station without player metadata can still be checked');
   assert.equal(requests[0].path, '/api/v1/streams/title-peek');
+  const peekName = JSON.parse(requests[0].options.body).title;
+  assert.equal(peekName, radio.__item.originalTitle.slice(0, 512));
+
+  const announce = (item, title) => emit(NOW_PLAYING_EVENT, { itemId: item.id, title });
+  announce(playing.__item, 'Live title');
+  assert.equal(playing.songLine.getAttribute('title'), 'Live title');
+  assert.equal(requests[1].options.signal.aborted, true);
+  requests[1].resolve(titleAnswer('Late peek'));
   requests[0].resolve(titleAnswer('A song'));
   await turn();
+  assert.equal(playing.songLine.getAttribute('title'), 'Live title');
   assertSongLine('A song', 'A song');
+
+  const oldRadio = radio;
+  oldRadio.parentElement = null;
+  host.children.splice(host.children.indexOf(oldRadio), 1);
+  syncFavoriteTitles();
+  radio = new FakeElement();
+  radio.__item = oldRadio.__item;
+  radio.__open = new FakeElement('', 'button');
+  radio.__open.setAttribute('aria-describedby', 'card-trouble-1');
+  radio.__titleNode = { after(node) { radio.songLine = node; } };
+  radio.parentElement = host;
+  host.appendChild(radio);
+  syncFavoriteTitles();
+  assertSongLine('A song', 'A song');
+  observers[0].show(radio);
+  await turn();
+  assert.equal(requests.length, 2, 'filtering and remounting the card does not restart the round');
 
   const cachedLine = radio.songLine;
   radio.__item.stream_kind = 'hls';
@@ -159,38 +193,34 @@ test('Favorites observes only radio cards and stops peeking on hide, tab change,
   assert.equal(oldLine.removed, true);
   assertSongLine(null);
   await turn();
-  assert.equal(JSON.parse(requests[1].options.body).url, 'https://station.example/edited');
+  assert.equal(JSON.parse(requests[2].options.body).url, 'https://station.example/edited');
 
   editAddress('https://station.example/replacement');
-  assert.equal(requests[1].options.signal.aborted, true);
-  requests[1].resolve(titleAnswer('Stale song'));
+  assert.equal(requests[2].options.signal.aborted, true);
+  requests[2].resolve(titleAnswer('Stale song'));
   await turn();
   assertSongLine(null);
-  assert.equal(JSON.parse(requests[2].options.body).url, 'https://station.example/replacement');
+  assert.equal(JSON.parse(requests[3].options.body).url, 'https://station.example/replacement');
   const replacement = ' Jean-Michel Jarre — Oxygene - Part 2 ';
-  requests[2].resolve(titleAnswer(replacement));
+  requests[3].resolve(titleAnswer(replacement));
   await turn();
   assertSongLine(replacement, '♪ Oxygene - Part 2', 'Jean-Michel Jarre');
-  const replacementLine = radio.songLine;
-
+  announce(playing.__item, null);
   setPlaying(false);
-  await turn();
-  assert.equal(requests.length, 4);
+  assert.equal(playing.songLine.getAttribute('title'), 'Live title', 'pause retains the song');
   setPlaying(true);
-  assert.equal(requests[3].options.signal.aborted, true);
-  requests[3].resolve(titleAnswer('Stale playback peek'));
-  await turn();
-  assert.equal(radio.songLine, replacementLine);
-
+  announce(playing.__item, 'Later live title');
+  setCurrentItem(radio.__item);
+  announce(playing.__item, null);
+  assert.equal(playing.songLine.getAttribute('title'), 'Later live title', 'switching retains the old song');
+  assertSongLine(replacement, '\u266a Oxygene - Part 2', 'Jean-Michel Jarre');
+  announce(radio.__item, 'Song at Stop');
+  announce(radio.__item, null);
   setPlaying(false);
+  setCurrentItem(null);
+  assertSongLine('Song at Stop', 'Song at Stop');
   await turn();
-  assert.equal(requests.length, 5);
-  playing.__item.stream_kind = 'hls';
-  syncFavoriteTitles();
-  assert.equal(requests[4].options.signal.aborted, true);
-  requests[4].resolve(titleAnswer('Stale manifest peek'));
-  await turn();
-  assert.equal(radio.songLine, replacementLine);
+  assert.equal(requests.length, 4, 'playback transitions honor the existing refresh interval');
 
   document.hidden = true;
   document.dispatchEvent(new Event('visibilitychange'));
@@ -198,7 +228,7 @@ test('Favorites observes only radio cards and stops peeking on hide, tab change,
   assert.equal(radio.__open.getAttribute('aria-describedby'), 'card-trouble-1');
   observers[0].show(radio);
   await turn();
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 4);
 
   document.hidden = false;
   document.dispatchEvent(new Event('visibilitychange'));
@@ -215,19 +245,19 @@ test('Favorites observes only radio cards and stops peeking on hide, tab change,
   assert.equal(playing.songLine.removed, true);
   assert.equal(hls.songLine.removed, true);
   assert.equal(button.getAttribute('aria-pressed'), 'false');
-  assert.equal(requests.length, 5);
-  playing.__item.stream_kind = 'audio';
+  assert.equal(requests.length, 4);
+  hls.__item.stream_url = 'https://station.example/another-audio-stream';
   resetControlSession();
   let finishSession;
   heldSession = new Promise((resolve) => { finishSession = resolve; });
   toggle(true);
-  observers[3].show(playing);
+  observers[3].show(hls);
   await turn();
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 4);
   // The card disappears before the DOM observer has delivered the removal.
-  playing.parentElement = null;
-  host.children.splice(host.children.indexOf(playing), 1);
+  hls.parentElement = null;
+  host.children.splice(host.children.indexOf(hls), 1);
   finishSession(session);
   await turn();
-  assert.equal(requests.length, 5, 'a session arriving after removal cannot send a peek');
+  assert.equal(requests.length, 4, 'a session arriving after removal cannot send a peek');
 });

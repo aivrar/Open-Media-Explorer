@@ -1,14 +1,22 @@
-export function computerWindow(count, stride, height, scrollTop, columns = 1) {
+export function computerWindow(count, stride, height, scrollTop, columns = 1, overscan = 1) {
   const total = Math.ceil(count / columns) * stride;
   if (height <= 0 || count === 0) return { start: 0, end: 0, total };
   const top = Math.max(0, Math.min(scrollTop, total - height));
-  const start = Math.max(0, Math.floor(top / stride) - 1) * columns;
-  const end = Math.min(count, (Math.ceil((top + height) / stride) + 1) * columns);
+  const start = Math.max(0, Math.floor(top / stride) - overscan) * columns;
+  const end = Math.min(count, (Math.ceil((top + height) / stride) + overscan) * columns);
   return { start, end, total };
 }
 
+export function computerAnchorTop(rowTop, offset, rowSize, extent, scrollSize) {
+  const bottomAligned = rowTop + rowSize - extent;
+  const first = Math.min(rowTop, bottomAligned);
+  const last = Math.max(rowTop, bottomAligned);
+  const top = Math.max(first, Math.min(rowTop - offset, last));
+  return Math.max(0, Math.min(top, scrollSize - extent));
+}
+
 export function mountComputerWindow(viewport, list, {
-  stride, columnWidth, columnGap = 0, headerHeight = 0, horizontalStride = () => 0,
+  stride, columnWidth, columnGap = 0, headerHeight = 0, horizontalStride = () => 0, overscan,
   makeRow, rowKind, indexOfKey, placeWindow, endMarker = null, canFocus = () => true,
   doc = viewport.ownerDocument, win = doc.defaultView,
   requestFrame = win?.requestAnimationFrame?.bind(win),
@@ -70,11 +78,14 @@ export function mountComputerWindow(viewport, list, {
     control.focus({ preventScroll: true });
   }
 
-  function draw(preferred = active) {
-    const { start, end, total } = computerWindow(count, step, extent, position(), columns);
+  function draw(preferred = active, top) {
+    const { start, end, total } = computerWindow(count, step, extent, top ?? position(), columns, overscan);
     if (rendered && rendered.start === start && rendered.end === end
       && rendered.total === total && rendered.columns === columns
-      && rendered.horizontal === horizontal && rendered.step === step) return;
+      && rendered.horizontal === horizontal && rendered.step === step) {
+      if (top != null && top !== position()) scrollTo(top);
+      return;
+    }
     rendered = { start, end, total, columns, horizontal, step };
     for (const [index, row] of nodes) {
       if (index < start || index >= end) remove(index, row);
@@ -107,6 +118,7 @@ export function mountComputerWindow(viewport, list, {
       next = row.node;
     }
     recycled.clear();
+    if (top != null && top !== position()) scrollTo(top);
     if (!nodes.has(active)) active = nearestRow(preferred);
     setTabStops();
     if (focused) {
@@ -196,6 +208,15 @@ export function mountComputerWindow(viewport, list, {
 
   return {
     position,
+    anchorRow(index) {
+      const offset = Math.floor(index / columns) * step - position();
+      return () => {
+        measureSize();
+        const rowTop = Math.floor(index / columns) * step;
+        const scrollSize = Math.ceil(count / columns) * step - columnGap;
+        draw(index, computerAnchorTop(rowTop, offset, step - columnGap, extent, scrollSize));
+      };
+    },
     focusedRow() {
       const row = nodes.get(active);
       if (row?.node.contains(doc.activeElement)) return { index: active, key: row.key, top: position() };
@@ -229,6 +250,21 @@ export function mountComputerWindow(viewport, list, {
       placeWindow({ start: 0, end: 0, total, columns, horizontal, step });
       scrollTo(top);
       draw(matching < 0 ? previous : matching);
+    },
+    focusKey(key, fallback) {
+      measure();
+      const index = indexOfKey(key);
+      if (index < 0) {
+        focus(fallback);
+        return;
+      }
+      if (!nodes.has(index)) {
+        const top = Math.floor(index / columns) * step;
+        scrollTo(Math.max(0, Math.min(top, Math.max(position(), top + step - extent))));
+        draw(index);
+      }
+      const row = nodes.get(index);
+      (row?.focusNode || row?.node || viewport).focus({ preventScroll: true });
     },
     forEachRow(fn) { nodes.forEach(fn); },
     focus,

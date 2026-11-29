@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { getEventListeners } from 'node:events';
+import { loadArtworkImage } from '../src/lib/artwork.js';
 import { createComputerLibrary } from '../src/lib/computer-library.js';
 import { clearComputerQueue, computerQueueState, makeComputerItem, moveComputerQueue, playComputerEntries, setComputerQueue } from '../src/lib/computer-play.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
@@ -12,7 +13,7 @@ import {
   removeFavorite, STORAGE_KEYS, subscribe,
 } from '../src/lib/state.js';
 import { renderComputer } from '../src/modes/computer.js';
-import { computerWindow } from '../src/modes/computer-window.js';
+import { computerAnchorTop, computerWindow } from '../src/modes/computer-window.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
 const saved = [{ id: 'music', path: 'D:\\Music', available: true }];
@@ -20,6 +21,7 @@ const idle = { scanning: false, phase: 'idle', ffprobe: true, revision: 1 };
 const settle = () => new Promise(setImmediate);
 
 class Node extends FakeElement {
+  style = { setProperty(name, value) { this[name] = value; } };
   dataset = {};
   scrollTop = 0;
   scrollLeft = 0;
@@ -171,6 +173,15 @@ test('window geometry handles partial rows, column changes, empty views and the 
   assert.deepEqual(computerWindow(0, 36, 400, 5), { start: 0, end: 0, total: 0 });
 });
 
+test('tile anchors retain their offset or use the nearest position that shows the row', () => {
+  assert.equal(computerAnchorTop(968, 42, 230, 396, 2408), 926);
+  assert.equal(computerAnchorTop(968, -24, 230, 396, 2408), 968);
+  assert.equal(computerAnchorTop(968, 200, 230, 396, 2408), 802);
+  assert.equal(computerAnchorTop(0, 42, 230, 396, 2408), 0);
+  assert.equal(computerAnchorTop(2178, 42, 230, 396, 2408), 2012);
+  assert.equal(computerAnchorTop(2178, -50, 230, 206, 2408), 2202);
+});
+
 test('empty state, folder toggle, scan phases, Retry and FFmpeg hint', async (t) => {
   const { host, library } = setup(t, { folders: [] }, {
     pickComputerFolder: async () => ({ available: true, path: saved[0].path }),
@@ -306,8 +317,9 @@ test('albums use a window, cancel scrolled-off covers, and open tracks with disc
   card.focus();
   event(viewport, 'keydown', { target: card, key: 'ArrowRight' });
   assert.equal(doc.activeElement.title, 'Album 49 · Artist');
-  event(card); // Native buttons activate on Enter as well as click.
-  assert.equal(doc.activeElement.textContent, 'Back');
+  assert.ok(event(card, 'keydown', { key: 'Enter' }).defaultPrevented);
+  assert.equal(doc.activeElement.textContent, 'Close');
+  assert.equal(card.getAttribute('aria-expanded'), 'true');
   assert.ok(isVisible(text(host, 'Disc 1')));
   assert.ok(isVisible(text(host, 'Disc 2')));
   assert.ok(isVisible(text(host, 'Mixed formats')));
@@ -335,6 +347,7 @@ test('albums use a window, cancel scrolled-off covers, and open tracks with disc
 
   assert.ok(event(doc, 'keydown', { key: 'Escape' }).defaultPrevented);
   const restored = klass(host, 'computer-album-scroll');
+  assert.equal(restored, viewport);
   assert.equal(restored.scrollTop, 8 * 242);
   assert.ok(doc.activeElement.classList.contains('has-error'));
   assert.equal(doc.activeElement.title, 'Cannot read tags');
@@ -343,11 +356,112 @@ test('albums use a window, cancel scrolled-off covers, and open tracks with disc
   event(ui.win, 'mouseup', { button: 3 });
   assert.equal(klass(host, 'computer-album-scroll').scrollTop, 8 * 242);
   event(doc.activeElement);
-  event(text(host, 'Back'));
+  event(text(host, 'Close'));
   const resized = klass(host, 'computer-album-scroll');
   resized.clientWidth = 322;
   [...ui.observers][0].resize();
   assert.equal(klass(host, 'computer-album-grid').style.gridTemplateColumns, 'repeat(1, minmax(0, 156px))');
+});
+
+test('music tiles swap one panel, keep grid scroll and use an overlay below two columns', (t) => {
+  const items = Array.from({ length: 80 }, (_, index) => audio(`Track ${index}`, {
+    album: `Record ${index} with a title that will overflow a narrow album column`,
+    artist: `Artist ${index % 2}`, genre: index % 2 ? 'Folk' : 'Rock',
+  }));
+  const { host, doc, play, observers, flushFrame, emit, mount } = setup(t, { items });
+  const layout = klass(host, 'computer-results-layout');
+  const panel = klass(host, 'computer-music-panel');
+  const grid = regions(host, 'Albums');
+  const observerFor = (node) => [...observers].find((observer) => observer.node === node);
+  assert.ok(panel.hidden);
+  assert.equal(observerFor(layout), undefined);
+  grid.scrollTop = 3 * 242;
+  event(grid, 'scroll');
+  flushFrame();
+  const [first, second] = cardsOf(grid).filter((card) => Number(card.dataset.index) >= 18);
+  event(first);
+  assert.equal(panel.hidden, false);
+  assert.equal(first.getAttribute('aria-expanded'), 'true');
+  assert.equal(first.getAttribute('aria-controls'), panel.id);
+  assert.equal(regions(host, `Songs in ${klass(first, 'computer-card-title').textContent}`), panel);
+  assert.equal(layout.classList.contains('is-music-panel-overlay'), false);
+  const resize = observerFor(layout).resize;
+  layout.clientWidth = 725;
+  resize();
+  assert.equal(layout.classList.contains('is-music-panel-overlay'), true);
+  layout.clientWidth = 726;
+  resize();
+  assert.equal(layout.classList.contains('is-music-panel-overlay'), false);
+
+  const close = text(panel, 'Close');
+  event(second, 'click', { detail: 1 });
+  event(second, 'click', { detail: 2 });
+  event(second, 'dblclick');
+  assert.equal(first.getAttribute('aria-expanded'), 'false');
+  assert.equal(second.getAttribute('aria-expanded'), 'true');
+  assert.equal(text(panel, 'Close'), close);
+  assert.equal(play.mock.calls[0].arguments[0][0].album, klass(second, 'computer-card-title').textContent);
+  assert.equal(play.mock.calls[0].arguments[1], 0);
+  assert.equal(doc.activeElement, close);
+  assert.equal(grid.scrollTop, 3 * 242);
+  event(second);
+  assert.ok(panel.hidden);
+  assert.equal(doc.activeElement, second);
+  assert.equal(second.getAttribute('aria-expanded'), 'false');
+  assert.equal(grid.scrollTop, 3 * 242);
+  assert.equal(observerFor(layout), undefined);
+
+  event(second, 'click', { detail: 1 });
+  event(layout, 'mousedown', { target: close, button: 0, detail: 2 });
+  assert.ok(event(layout, 'click', { target: close, detail: 1 }).defaultPrevented);
+  assert.equal(play.mock.callCount(), 2);
+  assert.equal(play.mock.calls[1].arguments[0][0].album, klass(second, 'computer-card-title').textContent);
+  select(host, 'Music view', 'artists');
+  assert.ok(panel.hidden);
+  event(cardsOf(host)[0]);
+  const artistSongs = regions(panel, 'Artist songs');
+  const albumCell = dataCells(tableRows(artistSongs)[0])[2];
+  assert.match(albumCell.textContent, /^Record /);
+  assert.equal(albumCell.title, albumCell.textContent);
+  assert.equal(klass(albumCell, 'computer-cell-wrap'), undefined);
+  assert.ok(text(panel, 'Play all'));
+  select(host, 'Music view', 'genres');
+  assert.ok(panel.hidden);
+  event(cardsOf(host)[0]);
+  assert.ok(regions(panel, 'Genre songs'));
+  const albumHeading = klass(panel, 'computer-disc').children[0];
+  assert.match(albumHeading.textContent, /^Record /);
+  assert.equal(albumHeading.title, albumHeading.textContent);
+  emit('mode-change', 'library');
+  assert.equal(observers.size, 0);
+  mount();
+  assert.ok(klass(host, 'computer-music-panel').hidden);
+});
+
+test('opening a songs panel redraws the grid at the selected tile in the same turn', (t) => {
+  const items = Array.from({ length: 80 }, (_, index) => audio(`track-${index}`, { album: `Record ${index}` }));
+  const { host, observers, flushFrame } = setup(t, { items });
+  event(text(host, 'Music 80'));
+  select(host, 'Music view', 'albums');
+  const layout = klass(host, 'computer-results-layout');
+  const grid = regions(host, 'Albums');
+  Object.defineProperty(grid, 'clientWidth', {
+    get: () => layout.classList.contains('has-music-panel') ? 390 : 1024,
+  });
+  grid.scrollTop = 3 * 242 - 40;
+  event(grid, 'scroll');
+  flushFrame();
+  event(cardsOf(grid).find((card) => Number(card.dataset.index) === 18));
+  assert.equal(grid.scrollTop, 9 * 242 - 40);
+  assert.equal(cardsOf(grid).find((card) => Number(card.dataset.index) === 18).getAttribute('aria-expanded'), 'true');
+  assert.match(klass(grid, 'computer-album-grid').style.gridTemplateColumns, /^repeat\(2,/);
+  [...observers].find(({ node }) => node === grid).resize();
+  assert.equal(grid.scrollTop, 9 * 242 - 40);
+
+  const swap = cardsOf(grid).find((card) => Number(card.dataset.index) === 20);
+  event(swap);
+  assert.equal(swap.getAttribute('aria-expanded'), 'true');
+  assert.equal(grid.scrollTop, 10 * 242 + 230 - 396);
 });
 
 test('song headers sort and report aria-sort, search survives remounts, and 50,000 songs keep a bounded DOM', async (t) => {
@@ -468,7 +582,7 @@ test('All videos, Movies and Folders pass a dimmed row and its error to playback
   event(text(host, 'Videos 1'));
   for (const view of ['videos', 'movies', 'folders']) {
     select(host, 'Video view', view);
-    if (view === 'folders') event(tableRows(host)[0]);
+    if (view === 'folders') event(cardsOf(host)[0]);
     const row = view === 'movies' ? cardsOf(host)[0] : tableRows(host)[0];
     assert.equal(row.title, message);
     assert.ok(row.classList.contains('has-error'));
@@ -493,7 +607,10 @@ test('Computer shortcuts leave overlays and outside Escape alone', (t) => {
   picture.matches = (selector) => selector === ':popover-open' && pictureOpen;
   const card = klass(host, 'computer-album-card');
   const search = labelled(host, 'Search music');
-  const back = () => text(host, 'Back');
+  const closeButton = () => {
+    const button = text(host, 'Close');
+    return isVisible(button) ? button : undefined;
+  };
 
   for (const panel of ['Settings', 'Equalizer', 'Song log']) {
     app.inert = true;
@@ -528,23 +645,23 @@ test('Computer shortcuts leave overlays and outside Escape alone', (t) => {
     const close = (e) => {
       if (e.key === 'Escape') {
         app.inert = pictureOpen = false;
-        back().focus();
+        closeButton().focus();
       }
     };
     assert.equal(event(doc, 'keydown', { key: 'BrowserBack' }).defaultPrevented, false, panel);
     doc.addEventListener('keydown', close, { once: true });
     assert.equal(event(win, 'mouseup', { button: 3 }).defaultPrevented, false, panel);
     assert.equal(event(doc, 'keydown', { key: 'Escape' }).defaultPrevented, false, panel);
-    assert.ok(back(), panel);
+    assert.ok(closeButton(), panel);
   }
 
   const outside = doc.createElement('button');
   outside.focus();
   assert.equal(event(doc, 'keydown', { key: 'Escape' }).defaultPrevented, false);
-  assert.ok(back());
+  assert.ok(closeButton());
   doc.body.focus();
   assert.equal(event(doc, 'keydown', { key: 'Escape' }).defaultPrevented, true);
-  assert.equal(back(), undefined);
+  assert.equal(closeButton(), undefined);
 });
 
 test('replacement keeps the same focused song and Enter plays the visible fallback when it is gone or offscreen', (t) => {
@@ -594,7 +711,7 @@ test('a scan restores album cards and open album tracks by identity', (t) => {
   event(row, 'keydown', { key: 'Enter' });
   const [entries, index] = play.mock.calls[0].arguments;
   assert.equal(entries[index].id, 'second');
-  event(text(host, 'Back'));
+  event(text(host, 'Close'));
   assert.equal(doc.activeElement.title, 'B \u00b7 Artist');
   event(doc.activeElement);
   text(host, 'second').parentElement.focus();
@@ -697,8 +814,8 @@ test('known offline files in Songs, Albums, Folders and Videos use the transient
   event(cardsOf(host)[0]);
   refuse(tableRows(host).find((row) => text(row, 'Offline song')));
   select(host, 'Music view', 'folders');
-  event(tableRows(host)[0]);
-  event(tableRows(host)[0]);
+  event(cardsOf(host)[0]);
+  event(klass(host, 'computer-directory-row'));
   refuse(tableRows(host).find((row) => text(row, 'Offline song')));
   event(text(host, 'Videos 1'));
   searchFor(host, 'Search videos', '');
@@ -750,8 +867,8 @@ test('50 cycles through every Computer view release observers, listeners, frames
     assert.equal(getEventListeners(viewport, 'scroll').length, 0);
     assert.equal(getEventListeners(viewport, 'keydown').length, 0);
   }
-  async function visit(action, label) {
-    const old = viewports();
+  async function visit(action, label, keep) {
+    const old = viewports().filter((viewport) => viewport !== regions(host, keep));
     for (const viewport of old) event(viewport, 'scroll');
     action();
     await Promise.resolve();
@@ -764,7 +881,7 @@ test('50 cycles through every Computer view release observers, listeners, frames
   const choice = (label, value) => () => select(host, label, value);
   const clickText = (name) => () => event(text(host, name));
   const openCard = () => event(cardsOf(host)[0]);
-  const openFolder = () => event(tableRows(host)[0]);
+  const openFolder = openCard;
   for (let cycle = 0; cycle < 50; cycle++) {
     if (cycle) ui.mount();
     if (!regions(host, 'Albums')) {
@@ -775,16 +892,15 @@ test('50 cycles through every Computer view release observers, listeners, frames
     await settle();
     assert.equal(timers.size, 1);
     assert.ok(regions(host, 'Albums'));
-    await visit(openCard, 'Album tracks');
+    await visit(openCard, 'Album tracks', 'Albums');
     await visit(choice('Music view', 'artists'), 'Artists');
-    await visit(openCard, 'Artist songs');
-    await visit(openCard, 'Album tracks');
+    await visit(openCard, 'Artist songs', 'Artists');
     await visit(choice('Music view', 'songs'), 'Songs');
     await visit(choice('Music view', 'genres'), 'Genres');
-    await visit(() => event(tableRows(host)[0]), 'Albums');
+    await visit(openCard, 'Genre songs', 'Genres');
     await visit(choice('Music view', 'folders'), 'Folders');
-    await visit(openFolder, 'Music');
-    await visit(openFolder, 'Record');
+    await visit(openFolder, 'Songs in Music', 'Folders');
+    await visit(() => event(klass(host, 'computer-directory-row')), 'Songs in Record', 'Folders');
     event(text(host, 'Videos 2'));
     select(host, 'Video view', 'movies');
     assert.ok(regions(host, 'Movies'));
@@ -927,6 +1043,7 @@ test('artist songs restore a short scroll range in both layouts when returning f
 
       searchFor(host, 'Search music', '');
       select(host, 'Music view', 'artists');
+      searchFor(host, 'Search music', 'artist');
       event(cardsOf(host)[0]);
       const songs = regions(host, 'Artist songs');
       songs.scrollTop = 1_000;
@@ -968,7 +1085,7 @@ test('Genres list multi-tag counts, filter by name, and reopen the filtered posi
   assert.equal(labelled(host, 'Search music').value, 'genre');
 });
 
-test('Music and video Folders browse direct files, search descendants and keep breadcrumbs and return focus', (t) => {
+test('Music folders show subfolders first and keep Back inside the panel while video folders keep breadcrumbs', (t) => {
   const folders = [...saved, { id: 'backup', path: 'E:\\Backup\\Music' }];
   const items = [
     ...Array.from({ length: 30 }, (_, i) => audio(`Track ${i}`, { rel: `Set ${i}/Track ${i}.flac` })),
@@ -977,61 +1094,244 @@ test('Music and video Folders browse direct files, search descendants and keep b
     audio('Backup track', { folder: 'backup', rel: 'Backup track.flac' }),
     video('Film'),
   ];
-  const { host, doc, win, flushFrame, play } = setup(t, { items, folders });
+  const { host, doc, flushFrame, play } = setup(t, { items, folders });
   event(text(host, 'Music 33'));
   searchFor(host, 'Search music', '');
   select(host, 'Music view', 'folders');
-  const roots = tableRows(host);
+  const roots = cardsOf(host);
   assert.equal(klass(host, 'computer-inline-header'), undefined);
   assert.deepEqual(roots.map((row) => row.title), folders.map(({ path }) => path));
-  assert.notEqual(klass(roots[0], 'computer-cell-wrap').textContent, klass(roots[1], 'computer-cell-wrap').textContent);
+  assert.notEqual(klass(roots[0], 'computer-card-title').textContent, klass(roots[1], 'computer-card-title').textContent);
+  const grid = regions(host, 'Folders');
   event(roots[0]);
-  assert.equal(doc.activeElement.textContent, 'Back');
-  assert.equal(labelled(host, 'Folder path').children.at(-1).getAttribute('aria-current'), 'location');
-  searchFor(host, 'Search music', 'disc 2 deep');
-  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['Deep track']);
-  searchFor(host, 'Search music', 'backup');
-  assert.ok(text(host, 'No matching songs.'));
-  searchFor(host, 'Search music', '');
-  const sub = regions(host, 'Music (D:\\Music)');
-  sub.scrollTop = 16 * 36;
-  event(sub, 'scroll');
+  assert.equal(doc.activeElement.textContent, 'Close');
+  const panel = regions(host, 'Songs in Music (D:\\Music)');
+  const list = regions(panel, 'Folder songs');
+  list.scrollTop = 16 * 36;
+  event(list, 'scroll');
   flushFrame();
-  const set = tableRows(host).find((row) => row.title.endsWith('Set 18'));
-  set.focus();
+  const set = tableRows(list).find((row) => row.title.endsWith('Set 18'));
   assert.ok(text(set, '2 songs'));
+  set.focus();
   event(set, 'keydown', { key: 'Enter' });
-  const [folder, song] = tableRows(host);
+  assert.equal(regions(host, 'Songs in Set 18'), panel);
+  const [folder, song] = tableRows(panel);
   assert.ok(folder.title.endsWith('Disc 2'));
-  assert.equal(dataCells(song)[0].textContent, 'Track 18');
-  const header = klass(host, 'computer-inline-header');
-  assert.deepEqual(header.children.slice(1).map((cell) => cell.textContent),
-    ['Title', 'Artist', 'Album', 'Year', 'Length', 'Format']);
-  assert.equal(folder.nextElementSibling, header);
-  assert.equal(header.nextElementSibling, song);
-  folder.focus();
-  event(regions(host, 'Set 18'), 'keydown', { key: 'ArrowDown', target: folder });
-  assert.equal(doc.activeElement, song, 'arrow navigation skips the file header');
-  event(text(host, 'Play folder'));
+  assert.equal(dataCells(song)[1].textContent, 'Track 18');
+  assert.equal(klass(panel, 'computer-inline-header').nextElementSibling, song);
+  event(text(panel, 'Play folder'));
   assert.deepEqual(play.mock.calls[0].arguments[0].map(({ id }) => id), ['Deep track', 'Track 18']);
   event(folder);
-  assert.equal(dataCells(tableRows(host)[0])[0].textContent, 'Deep track');
-  assert.equal(klass(host, 'computer-inline-header').nextElementSibling, tableRows(host)[0]);
-  event(labelled(host, 'Folder path').children.find((node) => node.textContent === 'Music (D:\\Music)'));
-  assert.equal(regions(host, 'Music (D:\\Music)').scrollTop, 16 * 36);
+  assert.equal(dataCells(tableRows(panel)[0])[1].textContent, 'Deep track');
+  event(labelled(panel, 'Back to Set 18'));
+  assert.equal(doc.activeElement.title, folder.title);
+  event(labelled(panel, 'Back to Music (D:\\Music)'));
+  assert.equal(regions(panel, 'Folder songs').scrollTop, 16 * 36);
   assert.ok(doc.activeElement.title.endsWith('Set 18'));
-  event(win, 'mouseup', { button: 3 });
-  assert.equal(doc.activeElement.title, 'D:\\Music');
+  assert.equal(roots[0].getAttribute('aria-expanded'), 'true');
+  event(doc, 'keydown', { key: 'Escape' });
+  assert.equal(doc.activeElement, roots[0]);
+  assert.equal(regions(host, 'Folders'), grid);
+
+  event(roots[0]);
+  searchFor(host, 'Search music', 'disc 2 deep');
+  assert.ok(panel.hidden);
+  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['Deep track']);
+  searchFor(host, 'Search music', 'backup');
+  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['Backup track']);
+  searchFor(host, 'Search music', '');
   event(text(host, 'Videos 1'));
   select(host, 'Video view', 'folders');
   assert.equal(klass(host, 'computer-inline-header'), undefined);
-  event(tableRows(host)[0]);
+  event(cardsOf(host)[0]);
   assert.equal(klass(host, 'computer-inline-header'), undefined);
   searchFor(host, 'Search videos', 'film');
   assert.equal(klass(host, 'computer-inline-header').nextElementSibling, tableRows(host)[0]);
   assert.equal(dataCells(tableRows(host)[0])[0].textContent, 'Film');
   event(text(host, 'Back'));
   assert.equal(doc.activeElement.title, 'D:\\Music');
+});
+
+test('Music keeps snippets in folders and out of collections and automatic queues', async (t) => {
+  const folders = [...saved, { id: 'solo', path: 'E:/Snippets' }];
+  const boundary = audio('Boundary track', { rel: '01 - Boundary track.flac', duration: 2, genre: 'Rock' });
+  const pending = audio('Pending track', {
+    id: 'pending', rel: '02 - Pending track.flac', duration: undefined, probed: false, genre: 'Rock', has_cover: true,
+  });
+  const snippet = audio('Pre-gap', { id: '00', rel: '00 - (HTOA).flac', duration: 0.4, has_cover: true });
+  const solo = audio('Only snippet', {
+    folder: 'solo', rel: '00.flac', duration: 1.999, album: 'Ghost album',
+    artist: 'Ghost artist', genre: 'Ghost genre', has_cover: true,
+  });
+  const items = [snippet, boundary, pending, solo];
+  const loadImage = t.mock.fn(async () => {});
+  const play = t.mock.fn(async () => {});
+  const { host } = setup(t, { items, folders }, {
+    loadImage,
+    play: (entries, index, opts) => playComputerEntries(entries, index, { ...opts, play }),
+  });
+  event(text(host, 'Music 2'));
+  searchFor(host, 'Search music', '');
+  select(host, 'Music view', 'albums');
+  const titles = () => cardsOf(host).map((card) => klass(card, 'computer-card-title').textContent);
+  assert.deepEqual(titles(), ['Record']);
+  event(cardsOf(host)[0]);
+  const panel = klass(host, 'computer-music-panel');
+  const played = () => play.mock.calls.at(-1).arguments[1].computerQueue;
+  event(text(panel, 'Play'));
+  assert.deepEqual(played().entries, [boundary, pending]);
+  const rng = t.mock.method(Math, 'random', () => 0.99);
+  event(text(panel, 'Shuffle'));
+  rng.mock.restore();
+  assert.deepEqual(played().entries, [pending, boundary]);
+
+  select(host, 'Music view', 'artists');
+  assert.deepEqual(titles(), ['Artist']);
+  select(host, 'Music view', 'genres');
+  assert.deepEqual(titles(), ['Rock']);
+  select(host, 'Music view', 'songs');
+  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['Boundary track', 'Pending track']);
+
+  await settle();
+  loadImage.mock.resetCalls();
+  select(host, 'Music view', 'folders');
+  const [mixed, only] = cardsOf(host);
+  assert.ok(text(mixed, '2 songs'));
+  assert.ok(text(only, '1 song'));
+  await settle();
+  assert.deepEqual(loadImage.mock.calls.map(({ arguments: [, source] }) => source),
+    ['/api/v1/computer/art/pending?folder=0']);
+  event(mixed);
+  const [first, second, last] = tableRows(panel);
+  assert.ok(text(first, 'Boundary track'));
+  assert.ok(text(second, 'Pending track'));
+  assert.ok(text(last, 'Pre-gap'));
+  assert.ok(text(last, '<1 s'));
+  event(text(panel, 'Play folder'));
+  assert.deepEqual(played().entries, [boundary, pending]);
+  event(second, 'keydown', { key: 'Enter' });
+  assert.deepEqual(played().entries, [boundary, pending]);
+  assert.equal(played().index, 1);
+  event(last, 'keydown', { key: 'Enter' });
+  assert.deepEqual(played().entries, [snippet]);
+  assert.equal(played().index, 0);
+  event(only);
+  assert.equal(text(panel, 'Play folder').disabled, true);
+  event(tableRows(panel)[0], 'keydown', { key: 'Enter' });
+  assert.deepEqual(played().entries, [solo]);
+
+  searchFor(host, 'Search music', 'flac');
+  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent),
+    ['Boundary track', 'Pending track', 'Pre-gap', 'Only snippet']);
+  searchFor(host, 'Search music', '');
+});
+
+test('Favorites keeps direct access to snippets and omits them from play-all and shuffle', (t) => {
+  const snippet = audio('Pre-gap', { duration: 0.4 });
+  const track = audio('Track');
+  const favorites = [snippet, track].map(makeComputerItem);
+  const { host, play } = setup(t, { items: [snippet, track] }, { appState: () => ({ settings: {}, favorites }) });
+  event(text(host, 'Favorites 2'));
+  searchFor(host, 'Search favorites', '');
+  event(text(host, 'Play all'));
+  assert.deepEqual(play.mock.calls.at(-1).arguments, [[track], 0, undefined]);
+  event(text(host, 'Shuffle'));
+  assert.deepEqual(play.mock.calls.at(-1).arguments, [[track], 0, { shuffle: true }]);
+  event(labelled(host, 'Play Pre-gap'));
+  assert.deepEqual(play.mock.calls.at(-1).arguments, [[snippet], 0, undefined]);
+});
+
+test('visible folder tiles request indexed artwork and artless folders use initials', async (t) => {
+  const error = 'This file could not be read.';
+  const items = [
+    audio('child', { rel: 'Music/c.flac', folder_art: ['Music/Folder.png'] }),
+    audio('bad-song', { rel: 'Not Media/a.flac', error }),
+    video('bare', { folder: 'bare', rel: 'a.mkv', error }),
+    video('clip', { rel: 'Videos/a.mkv', error, folder_art: ['Videos/Folder.png'] }),
+  ];
+  const loadImage = t.mock.fn(async () => {});
+  const folders = [{ id: 'music', path: 'D:/Generated' }, { id: 'bare', path: 'D:/Bare' }];
+  const { host } = setup(t, { items, folders }, { loadImage });
+  event(text(host, 'Music 2'));
+  searchFor(host, 'Search music', '');
+  select(host, 'Music view', 'folders');
+  await settle();
+  const sources = () => loadImage.mock.calls.map(({ arguments: [, source] }) => source);
+  assert.deepEqual(sources(), ['/api/v1/computer/art/child?folder=0']);
+  const card = (title) => cardsOf(host).find((tile) => text(tile, title));
+  assert.ok(tag(card('Generated'), 'img').classList.contains('loaded'));
+  assert.equal(card('Generated').classList.contains('has-error'), false);
+  assert.notEqual(card('Generated').title, error);
+
+  loadImage.mock.resetCalls();
+  event(text(host, 'Videos 2'));
+  select(host, 'Video view', 'folders');
+  await settle();
+  assert.deepEqual(sources(), ['/api/v1/computer/art/child?folder=0']);
+  const bare = card('Bare');
+  assert.ok(klass(bare, 'ph-initials'));
+  assert.equal(children(bare).some((node) => node.tagName === 'IMG'), false);
+  assert.equal(bare.classList.contains('has-error'), false);
+  assert.notEqual(bare.title, error);
+  assert.ok(tag(card('Generated'), 'img').classList.contains('loaded'));
+});
+
+test('folder tiles and songs headers reuse one fetch and skip subfolders without art', async (t) => {
+  resetControlSession();
+  t.after(resetControlSession);
+  const folders = [
+    { id: 'folder-covers-main', path: 'D:/Main' }, { id: 'folder-covers-films', path: 'D:/Films' },
+  ];
+  const items = [
+    audio('song-with-folder-art', {
+      folder: folders[0].id, rel: 'Plain/song.flac', folder_art: ['Folder.png'],
+    }),
+    audio('other-song', { folder: folders[0].id, rel: 'Plain/other.flac' }),
+    ...Array.from({ length: 9 }, (_, index) => video(`film-${index}`, { folder: folders[index % 2].id })),
+  ];
+  const fetchImpl = t.mock.fn(async (url) => url === '/api/v1/session'
+    ? Response.json({ ok: true, data: { token: 'folder-token' } })
+    : new Response('picture', { headers: { 'Content-Type': 'image/jpeg' } }));
+  const { host, library } = setup(t, { items, folders }, {
+    loadImage(image, url, opts) {
+      Object.defineProperty(image, 'src', { set(value) {
+        image.setAttribute('src', value);
+        image.complete = true;
+        image.naturalWidth = 64;
+      } });
+      return loadArtworkImage(image, url, { ...opts, fetchImpl, requireConnected: false });
+    },
+  });
+  const requests = () => fetchImpl.mock.calls.map(({ arguments: [url] }) => url).filter((url) => url.includes('/art/'));
+  select(host, 'Video view', 'folders');
+  event(text(host, 'Videos 9'));
+  await settle();
+  assert.equal(cardsOf(host).length, 2);
+  assert.deepEqual(requests().sort(), [
+    '/api/v1/computer/art/film-0?folder=0', '/api/v1/computer/art/film-1?folder=0',
+  ]);
+  event(text(host, 'Music 2'));
+  select(host, 'Music view', 'folders');
+  await settle();
+  assert.equal(requests().length, 2);
+  event(cardsOf(host).find((tile) => text(tile, 'Main')));
+  await settle();
+  const panel = regions(host, 'Songs in Main');
+  assert.ok(tag(panel, 'img').classList.contains('loaded'));
+  event(tableRows(panel).find((row) => row.title.endsWith('Plain')));
+  await settle();
+  assert.equal(tag(panel, 'img'), undefined);
+  assert.equal(requests().length, 2);
+
+  select(host, 'Music view', 'songs');
+  select(host, 'Music view', 'folders');
+  event(text(host, 'Videos 9'));
+  await settle();
+  assert.equal(requests().length, 2);
+  library.change({ items: [video('early-film', { folder: folders[1].id }), ...items] });
+  await settle();
+  assert.equal(requests().length, 2);
+  assert.ok(cardsOf(host).every((tile) => tag(tile, 'img').classList.contains('loaded')));
 });
 
 test('Movies sort and search posters, expose details and both play actions, and keep grid focus and scroll', async (t) => {
@@ -1218,7 +1518,7 @@ test('a short artist page windows one sideways row of albums and keeps 36px song
       return compact;
     },
   });
-  searchFor(host, 'Search music', '');
+  searchFor(host, 'Search music', 'artist');
   select(host, 'Music view', 'artists');
   event(cardsOf(host)[0]);
   const albums = regions(host, 'Albums');
@@ -1277,18 +1577,18 @@ test('50,000 files in Artists and Folders create only visible cards and rows, in
   artistSongs.scrollTop = 1_800_000;
   event(artistSongs, 'scroll');
   flushFrame();
-  assert.equal(dataCells(tableRows(host).at(-1))[0].textContent, 'Song 49999');
+  assert.equal(dataCells(tableRows(host).at(-1))[1].textContent, 'Song 49999');
   assert.ok(tableRows(host).length < 15);
   select(host, 'Music view', 'folders');
-  event(tableRows(host)[0]);
-  event(tableRows(host)[0]);
+  event(cardsOf(host)[0]);
+  event(klass(host, 'computer-directory-row'));
   assert.equal(tag(host, 'table').getAttribute('aria-rowcount'), '50001');
   assert.ok(tableRows(host).length < 15);
-  const folder = regions(host, 'All');
+  const folder = regions(host, 'Folder songs');
   folder.scrollTop = 1_800_000;
   event(folder, 'scroll');
   flushFrame();
-  assert.equal(dataCells(tableRows(host).at(-1))[0].textContent, 'Song 49999');
+  assert.equal(dataCells(tableRows(host).at(-1))[1].textContent, 'Song 49999');
   assert.ok(tableRows(host).length < 15);
   assert.ok(create.mock.callCount() < 1600);
 });
@@ -1330,6 +1630,7 @@ test('typing five characters reuses sort orders and search keys in 50,000-file v
   type();
   select(host, 'Music view', 'artists');
   type();
+  searchFor(host, 'Search music', 'artist');
   event(cardsOf(host)[0]);
   type();
   select(host, 'Music view', 'folders');
@@ -1375,6 +1676,19 @@ test('reopening Computer restores the artist detail search and scroll, then fall
   searchFor(host, 'Search music', '');
 });
 
+test('docked video keeps a card-height viewport and room after the grid', (t) => {
+  const { host } = setup(t, { items: [audio('song'), video('film')] });
+  event(text(host, 'Videos 1'));
+  select(host, 'Video view', 'movies');
+  assert.equal(regions(host, 'Movies').style['--computer-card-height'], '310px');
+  event(text(host, 'Music 1'));
+  select(host, 'Music view', 'albums');
+  assert.equal(regions(host, 'Albums').style['--computer-card-height'], '230px');
+  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  assert.match(css, /padding: 16px 20px calc\(12px \+ var\(--computer-clearance\)\);/);
+  assert.match(css, /#app\.has-video \.computer-album-scroll[^\n]+\{\s*min-height: var\(--computer-card-height\);/);
+});
+
 test('album cards reserve two title lines and Library uses one high-contrast starred style', () => {
   const computer = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
   const library = readFileSync(new URL('../src/styles/library.css', import.meta.url), 'utf8');
@@ -1399,7 +1713,9 @@ test('short albums share duration formatting, omit varying bitrate and hide the 
   event(card);
   assert.ok(text(host, '3 songs · 39 s'));
   assert.ok(text(host, 'MP3 · 44.1 kHz · Stereo'));
-  assert.deepEqual(tag(host, 'thead').children[0].children.map((cell) => cell.textContent).filter(Boolean), ['Track', 'Title', 'Length']);
+  const headers = dataCells(tag(host, 'thead').children[0]);
+  assert.deepEqual(headers.map((cell) => cell.textContent), ['#', 'Title', 'Length']);
+  assert.equal(headers[0].getAttribute('aria-label'), 'Track number');
   const row = tableRows(host)[0];
   assert.equal(row.title, 'Tags could not be read.');
   assert.equal(klass(row, 'computer-cell-wrap').title, items[0].title);
@@ -1512,7 +1828,7 @@ test('file stars work in Computer rows and cards without opening or playing them
   select(host, 'Music view', 'albums');
   event(cardsOf(host)[0]);
   assert.equal(pressed(rowStar(regions(host, 'Album tracks'), 'Song')), 'true');
-  event(text(host, 'Back'));
+  event(text(host, 'Close'));
   select(host, 'Music view', 'artists');
   event(cardsOf(host)[0]);
   const artistStar = labelled(host, 'Remove artist from favorites');
@@ -1522,7 +1838,7 @@ test('file stars work in Computer rows and cards without opening or playing them
   assert.equal(pressed(rowStar(regions(host, 'Artist songs'), 'Song')), 'true');
 
   select(host, 'Music view', 'folders');
-  const rootFolder = tableRows(host)[0];
+  const rootFolder = cardsOf(host)[0];
   assert.equal(klass(rootFolder, 'computer-star'), undefined);
   event(rootFolder);
   assert.equal(pressed(rowStar(host, 'Song')), 'true');
@@ -1553,7 +1869,7 @@ test('file stars work in Computer rows and cards without opening or playing them
   event(episodeStar);
   assert.equal(pressed(showStar), 'false');
   select(host, 'Video view', 'folders');
-  event(tableRows(host)[0]);
+  event(cardsOf(host)[0]);
   searchFor(host, 'Search videos', 'Film');
   assert.equal(pressed(rowStar(host, 'Film')), 'true');
 
