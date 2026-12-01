@@ -29,6 +29,33 @@ const RECORDER_OFF_REASON = 'Turn on Recorder in Settings (the gear at the top) 
 
 function byId(id) { return document.getElementById(id); }
 
+// The bar re-renders on every poll, focus and player event. Writing the same
+// text or attribute again still queues DOM mutations (and wakes the player
+// bar's fit observer), so every write below only happens on a real change.
+function setText(node, value) {
+  const next = value == null ? '' : String(value);
+  if (node && node.textContent !== next) node.textContent = next;
+}
+
+function setAttr(node, name, value) {
+  if (!node) return;
+  if (value == null) {
+    if (node.getAttribute(name) != null) node.removeAttribute(name);
+    return;
+  }
+  const next = String(value);
+  if (node.getAttribute(name) !== next) node.setAttribute(name, next);
+}
+
+function setProp(node, key, value) {
+  if (node && node[key] !== value) node[key] = value;
+}
+
+function setData(node, key, value) {
+  const next = value == null ? '' : String(value);
+  if (node && node.dataset[key] !== next) node.dataset[key] = next;
+}
+
 function installConfirmation(destination) {
   const location = destination === 'portable'
     ? 'the tools folder next to World Media'
@@ -132,20 +159,20 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
       browserPlaying && !bypassed && isEqCurveActive(curve) && browserState?.eq_status === 'direct',
     );
     const active = !engineBlocked && !browserDirect && !browserSuspended && isEqCurveActive(curve);
-    elements.eq.disabled = false;
+    setProp(elements.eq, 'disabled', false);
     elements.eq.classList.toggle('is-active', active);
     elements.eq.classList.toggle('is-unavailable', engineBlocked || browserSuspended);
-    elements.eq.dataset.engineState = browserSuspended
+    setData(elements.eq, 'engineState', browserSuspended
       ? 'suspended'
-      : (browserDirect ? 'direct' : (eqEngineStatus.state || 'idle'));
-    elements.eq.setAttribute('aria-pressed', active ? 'true' : 'false');
-    elements.eqState.textContent = engineBlocked
+      : (browserDirect ? 'direct' : (eqEngineStatus.state || 'idle')));
+    setAttr(elements.eq, 'aria-pressed', active ? 'true' : 'false');
+    setText(elements.eqState, engineBlocked
       ? (eqEngineStatus.state === 'suspended' ? 'Suspended' : 'Unavailable')
       : browserSuspended
         ? 'Suspended'
         : browserDirect
           ? 'Direct'
-          : (bypassed ? 'Bypassed' : (active ? 'Active' : 'Flat'));
+          : (bypassed ? 'Bypassed' : (active ? 'Active' : 'Flat')));
     const directReason = browserState?.eq_reason === 'drm'
       ? 'This site uses protected (DRM) media, so the browser EQ cannot filter it. EQ still works on YouTube, SomaFM, and all Library/Tuner/Computer streams.'
       : 'This site plays a stream that blocks browser EQ filtering (no CORS). EQ still works on YouTube, SomaFM, and all Library/Tuner/Computer streams.';
@@ -156,8 +183,8 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
         : browserDirect
           ? `Equalizer bypassed by site. ${directReason}`
           : `Equalizer ${bypassed ? 'bypassed' : (active ? 'active' : 'flat')}`;
-    elements.eq.title = title;
-    elements.eq.setAttribute('aria-label', title);
+    setProp(elements.eq, 'title', title);
+    setAttr(elements.eq, 'aria-label', title);
   }
 
   function viewForCurrent() {
@@ -223,19 +250,19 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
     elements.bar.classList.toggle('is-capture-only', captureOnly);
     elements.app.classList.toggle('has-capture-only', captureOnly);
     if (captureOnly && !elements.bar.classList.contains('is-collapsed')) {
-      elements.bar.hidden = false;
+      setProp(elements.bar, 'hidden', false);
       elements.app.classList.add('has-player');
     }
     elements.bar.classList.toggle('was-capture-only', captureOnly);
-    elements.primary.dataset.state = view.state;
-    elements.primary.dataset.action = view.action || '';
+    setData(elements.primary, 'state', view.state);
+    setData(elements.primary, 'action', view.action || '');
     const isLocalComputer = Boolean(currentItem() && isComputerItem(currentItem()));
     const isRecorderOff = !recorderEnabled && view.label === 'Recorder off';
     const hidePrimary = !captureOnly && (
       (isLocalComputer && view.state === 'unavailable' && !hasActiveCapture)
       || (view.state === 'unavailable' && !isRecorderOff && !view.notice && !hasActiveCapture)
     );
-    elements.primary.hidden = hidePrimary;
+    setProp(elements.primary, 'hidden', hidePrimary);
     const inactive = busy || view.disabled || !view.action;
     // A state that only has a hint (Recorder off, not playing, unavailable,
     // checking) stays focusable and in the tab order, so a keyboard user can
@@ -243,52 +270,52 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
     // does nothing (see the click handler). Other inactive states (a press
     // being handled, a capture step under way) use the disabled attribute.
     const hintOnly = inactive && !busy && Boolean(view.status) && !view.notice;
-    elements.primary.disabled = inactive && !hintOnly;
-    elements.label.textContent = view.label;
+    setProp(elements.primary, 'disabled', inactive && !hintOnly);
+    setText(elements.label, view.label);
     const reason = view.disabledReason || view.label;
-    elements.primary.title = view.status || reason;
-    elements.primary.setAttribute(
-      'aria-label', view.disabledReason ? `${view.label}. ${view.disabledReason}` : view.label,
+    setProp(elements.primary, 'title', view.status || reason);
+    setAttr(
+      elements.primary, 'aria-label', view.disabledReason ? `${view.label}. ${view.disabledReason}` : view.label,
     );
-    elements.primary.setAttribute('aria-disabled', inactive ? 'true' : 'false');
+    setAttr(elements.primary, 'aria-disabled', inactive ? 'true' : 'false');
 
-    elements.secondary.hidden = !view.secondaryAction;
-    elements.secondary.dataset.action = view.secondaryAction || '';
-    elements.secondary.textContent = view.secondaryLabel || '';
-    elements.secondary.title = view.secondaryLabel || '';
-    elements.secondary.setAttribute('aria-label', view.secondaryLabel || 'Secondary capture action');
-    elements.secondary.disabled = busy && view.secondaryAction !== 'cancel-install';
+    setProp(elements.secondary, 'hidden', !view.secondaryAction);
+    setData(elements.secondary, 'action', view.secondaryAction || '');
+    setText(elements.secondary, view.secondaryLabel || '');
+    setProp(elements.secondary, 'title', view.secondaryLabel || '');
+    setAttr(elements.secondary, 'aria-label', view.secondaryLabel || 'Secondary capture action');
+    setProp(elements.secondary, 'disabled', busy && view.secondaryAction !== 'cancel-install');
 
     // The full sentence is the button's description (aria-describedby); the
     // bar shows only a notice (progress, a result or an error) beside it.
     // Hover on the status element is always that full sentence. The visible
     // line may be shorter (a finished capture says "Saved • …").
-    elements.hint.textContent = view.status;
+    setText(elements.hint, view.status);
     const notice = view.notice ?? view.status;
     const full = view.status || notice;
-    elements.status.hidden = !notice;
-    elements.status.dataset.tone = view.tone;
-    elements.status.title = full;
-    elements.statusText.textContent = notice;
+    setProp(elements.status, 'hidden', !notice);
+    setData(elements.status, 'tone', view.tone);
+    setProp(elements.status, 'title', full);
+    setText(elements.statusText, notice);
     // Accessible name stays the full sentence when the visible line is
     // shorter. The element is not a live region; the polite announcement
     // already speaks `status`. aria-label covers reading the status itself.
-    if (!elements.status.hidden && full !== notice) elements.status.setAttribute('aria-label', full);
-    else elements.status.removeAttribute('aria-label');
+    setAttr(elements.status, 'aria-label', !elements.status.hidden && full !== notice ? full : null);
     const showProgress = view.indeterminate || Number.isFinite(view.progress);
-    elements.progress.hidden = !showProgress;
+    setProp(elements.progress, 'hidden', !showProgress);
     elements.progress.classList.toggle('is-indeterminate', view.indeterminate);
-    elements.progress.removeAttribute('value');
-    elements.progress.removeAttribute('aria-valuenow');
-    elements.progress.setAttribute('aria-valuetext', view.indeterminate ? 'In progress' : '');
     if (Number.isFinite(view.progress)) {
-      elements.progress.value = Math.round(view.progress * 100);
-      elements.progress.setAttribute('value', String(elements.progress.value));
-      elements.progress.setAttribute('aria-valuenow', String(elements.progress.value));
-      elements.progress.setAttribute('aria-valuetext', `${elements.progress.value}%`);
-      elements.progressBar.style.width = `${elements.progress.value}%`;
+      const percent = Math.round(view.progress * 100);
+      setProp(elements.progress, 'value', percent);
+      setAttr(elements.progress, 'value', String(percent));
+      setAttr(elements.progress, 'aria-valuenow', String(percent));
+      setAttr(elements.progress, 'aria-valuetext', `${percent}%`);
+      if (elements.progressBar.style.width !== `${percent}%`) elements.progressBar.style.width = `${percent}%`;
     } else {
-      elements.progressBar.style.width = '36%';
+      setAttr(elements.progress, 'value', null);
+      setAttr(elements.progress, 'aria-valuenow', null);
+      setAttr(elements.progress, 'aria-valuetext', view.indeterminate ? 'In progress' : '');
+      if (elements.progressBar.style.width !== '36%') elements.progressBar.style.width = '36%';
     }
     // The visual progressbar can update frequently, but the polite live region
     // announces only state transitions. Screen readers can inspect the
@@ -303,10 +330,19 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
       elements.announcement.textContent = view.status;
       lastAnnouncementKey = announcementKey;
     } else if (!view.status) {
-      elements.announcement.textContent = '';
+      setText(elements.announcement, '');
       lastAnnouncementKey = '';
     }
     renderEq();
+  }
+
+  // Only this bar starts captures, and every capture action, Play, tab change
+  // and window focus refreshes at once. With nothing running there is nothing
+  // to watch, so the background check backs off instead of polling every 3 s.
+  function nextPollDelay(active) {
+    if (active) return document.visibilityState === 'hidden' ? 5000 : 750;
+    if (busy || transient || pendingDownload || recorderShutdown) return 3000;
+    return 15000;
   }
 
   function schedule(delay) {
@@ -376,7 +412,7 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
       stopRecorderWork();
       render();
       const active = jobs.some((job) => ACTIVE_JOB_STATES.has(job.state)) || toolState === 'installing';
-      schedule(document.visibilityState === 'hidden' ? 5000 : (active ? 750 : 3000));
+      schedule(nextPollDelay(active));
     } catch (_error) {
       if (stopped || version !== refreshVersion) return;
       render();

@@ -342,7 +342,9 @@ export function renderBrowser(host, options = {}) {
     if (st.available && st.ready && st.url && !showingStart) {
       try {
         const res = await browserAction({ action: 'capture_preview' });
-        if (!disposed && res?.preview) {
+        // The overlay (or panel) may have closed while the snapshot was taken:
+        // a late preview must not cover the live page again.
+        if (!disposed && (overlayHidden || activePanel) && res?.preview) {
           previewUrl = res.preview;
         }
       } catch (_) {}
@@ -1078,10 +1080,32 @@ export function renderBrowser(host, options = {}) {
     resizeObserver.observe(el.viewport);
   }
 
+  // Watch only where overlays live, not the whole document: dialogs mount in
+  // #modal-host, menus, toasts, notices and the drop hint are body children
+  // (shown and hidden by their hidden attribute), the video picture is a class
+  // on #app and the Picture panel is a popover (the toggle listener below).
+  // A subtree observer on body fired on every clock tick and list render.
   let mutationObserver = null;
   if (typeof MutationObserver === 'function' && document.body) {
-    mutationObserver = new MutationObserver(() => checkAppOverlays());
-    mutationObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+    const watchedOverlays = new WeakSet();
+    const watchBodyOverlays = () => {
+      for (const node of document.body.children || []) {
+        if (watchedOverlays.has(node)) continue;
+        if (!node.matches?.('.drop-hint, .persistence-notice, .favorite-undo-toast, .category-menu')) continue;
+        watchedOverlays.add(node);
+        mutationObserver.observe(node, { attributes: true, attributeFilter: ['hidden'] });
+      }
+    };
+    mutationObserver = new MutationObserver(() => {
+      watchBodyOverlays();
+      checkAppOverlays();
+    });
+    mutationObserver.observe(document.body, { childList: true });
+    const modalHost = document.getElementById('modal-host');
+    if (modalHost) mutationObserver.observe(modalHost, { childList: true });
+    const appRoot = document.getElementById('app');
+    if (appRoot) mutationObserver.observe(appRoot, { attributes: true, attributeFilter: ['class'] });
+    watchBodyOverlays();
   }
   const onToggle = () => checkAppOverlays();
   document.addEventListener('toggle', onToggle, true);

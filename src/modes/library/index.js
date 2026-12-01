@@ -31,6 +31,7 @@ import {
 import {
   renderResults, renderStatus, updateSidebarCounts, updateSentinelStatus, syncCardStars, syncDidNotPlayMarks,
   syncStreamLabels, filteredItemsForCurrentView, bindLibraryVideoClearance, clearFavoriteSelection, resetFavoriteReorder,
+  markPlayingCard,
 } from './render.js';
 import { cancelThumbnailHydration, resetThumbnailHydrationScope } from './thumbnails.js';
 import {
@@ -54,6 +55,13 @@ import { onPlayedStreamChange } from '../../lib/played-streams.js';
 import { mountFavoriteTitles } from './favorite-titles.js';
 
 const subs = [];
+
+// The settings the grid, the sidebar and the detail panel are drawn from.
+// tabsShown decides whether the panel offers "Show in Computer".
+const LIBRARY_SETTING_KEYS = new Set([
+  'enabledSources', 'showExplicitContent', 'favoritesSort', 'libraryCardSize',
+  'hideFavoriteMoveButtons', 'showTechnicalDetails', 'tabsShown',
+]);
 
 function tearDown() {
   resetFavoriteReorder();
@@ -87,9 +95,7 @@ function tryNext() {
   const next = nextPlayableLibraryItem(filteredItemsForCurrentView(libraryPool()), view.currentId);
   if (!next) return;
   view.currentId = next.id;
-  for (const card of ui.resultsHost?.querySelectorAll?.('.card') || []) {
-    card.classList.toggle('is-playing', card.dataset.id === view.currentId);
-  }
+  markPlayingCard(view.currentId);
   openDetail(next);
   playLibraryItem(next).catch(() => {});
 }
@@ -210,9 +216,7 @@ export function renderLibrary(host, { showInComputer } = {}) {
 
   subs.push(subscribe('current-item', (item) => {
     view.currentId = item?.id || null;
-    for (const card of ui.resultsHost?.querySelectorAll?.('.card') || []) {
-      card.classList.toggle('is-playing', card.dataset.id === view.currentId);
-    }
+    markPlayingCard(view.currentId);
   }));
   subs.push(subscribe('favorites-change', () => {
     updateSidebarCounts();
@@ -249,7 +253,12 @@ export function renderLibrary(host, { showInComputer } = {}) {
   }));
   // A failed read is tried again when My Playlists is opened (sidebar.js).
   void ensurePlaylistsLoaded();
-  subs.push(subscribe('settings-change', (settings) => {
+  subs.push(subscribe('settings-change', (settings, changedKeys) => {
+    // Rebuilding the grid and the open panel is slow with hundreds of cards, so
+    // a change that only touches other settings (theme, video size, ...) is left
+    // alone. Without a list of changed keys the Library rebuilds as before.
+    if (Array.isArray(changedKeys) && changedKeys.length > 0
+      && !changedKeys.some((key) => LIBRARY_SETTING_KEYS.has(key))) return;
     const nextPreference = settings.showExplicitContent === true;
     const contentChanged = view.contentPreference !== nextPreference;
     const priorPreference = view.contentPreference;

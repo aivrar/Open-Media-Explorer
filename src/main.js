@@ -23,7 +23,7 @@ import {
 import { renderVisualizer } from './modes/visualizer.js';
 import { setOpenBrowserHandler, subscribeBrowserState } from './lib/browser-client.js';
 import { playClock } from './lib/play-clock.js';
-import { initPersistenceNotice } from './lib/persistence-notice.js';
+import { clearPersistenceFailure, initPersistenceNotice, reportPersistenceFailure } from './lib/persistence-notice.js';
 import { initFavoriteUndoToast } from './lib/favorite-undo.js';
 import { initPlaylistDrop } from './lib/playlist-drop.js';
 import { initializeStationImages } from './lib/station-images.js';
@@ -60,17 +60,26 @@ function lazyMode(modeId, loadModule, exportName) {
     });
     return loading;
   };
-  return (host, options) => {
+  const draw = (host, options) => {
     if (render) return render(host, options);
     const generation = modeGeneration;
     const current = () => generation === modeGeneration && host.dataset.mode === modeId;
+    // The tab is never a dead blank while its code arrives.
+    host.innerHTML = '<div class="empty-state" role="status"><p>Loading...</p></div>';
     return load()
-      .then((draw) => { if (current()) draw(host, options); })
+      .then((ready) => {
+        if (!current()) return;
+        host.innerHTML = '';
+        ready(host, options);
+      })
       .catch((err) => {
         if (current()) renderModeError(host, err);
         else console.error(`The ${modeId} tab did not load:`, err);
       });
   };
+  // Warm the chunk without drawing anything (see prefetchTabs).
+  draw.prefetch = () => (render ? Promise.resolve(render) : load()).catch(() => null);
+  return draw;
 }
 
 const renderTuner = lazyMode('tuner', () => import('./modes/tuner.js'), 'renderTuner');
@@ -156,10 +165,66 @@ function shownCurrentItem() {
   return item && isFavorite(item.id) ? withFavoriteName(item, favoriteNamesSnapshot().names) : item;
 }
 
-// The header's dialogs load their code on the first click; opening one that is
-// already open only focuses it, so a second click while it loads is harmless.
-function openDialog(name, loadModule, open) {
-  loadModule().then(open).catch((err) => console.error(`${name} could not be opened:`, err));
+// The header's dialogs load their code on the first click. One opens at a
+// time: a second click while one loads, or while a dialog is already up, does
+// nothing. The button shows that it is working, and a failed load says so
+// (and can be retried) instead of failing silently.
+let dialogOpening = false;
+
+function openDialog(name, button, loadModule, open) {
+  if (dialogOpening || document.querySelector('#modal-host .modal-backdrop')) return;
+  dialogOpening = true;
+  button?.classList.add('is-loading');
+  button?.setAttribute('aria-busy', 'true');
+  const noticeKey = `dialog-load:${name}`;
+  loadModule()
+    .then((mod) => {
+      clearPersistenceFailure(noticeKey);
+      return open(mod);
+    })
+    .catch((err) => {
+      console.error(`${name} could not be opened:`, err);
+      reportPersistenceFailure(noticeKey, `${name} could not be opened. Click its button to try again.`);
+    })
+    .finally(() => {
+      dialogOpening = false;
+      button?.classList.remove('is-loading');
+      button?.removeAttribute('aria-busy');
+    });
+}
+
+const loadSettingsModule = () => import('./lib/settings.js');
+
+// After start-up, while the window is idle, fetch the other tabs' code (and
+// Settings) one at a time so a first click draws at once. The Visualizer is
+// left out: it is heavy and loads only when opened.
+const PREFETCH_TABS = [
+  ['tuner', renderTuner.prefetch],
+  ['computer', renderComputer.prefetch],
+  ['browser', renderBrowser.prefetch],
+  ['now-playing', renderNowPlaying.prefetch],
+  ['settings', () => loadSettingsModule().catch(() => null)],
+  ['about', renderAbout.prefetch],
+];
+
+function whenIdle(fn) {
+  if (typeof globalThis.requestIdleCallback === 'function') {
+    globalThis.requestIdleCallback(fn, { timeout: 5000 });
+  } else {
+    setTimeout(fn, 1500);
+  }
+}
+
+function prefetchTabs() {
+  const queue = PREFETCH_TABS.filter(([mode]) => (
+    mode === 'settings' || !document.querySelector(`.mode-btn[data-mode="${mode}"]`)?.hidden
+  ));
+  const next = () => {
+    const entry = queue.shift();
+    if (!entry) return;
+    Promise.resolve(entry[1]()).finally(() => whenIdle(next));
+  };
+  whenIdle(next);
 }
 
 function bindTopBar() {
@@ -168,10 +233,11 @@ function bindTopBar() {
     if (!btn) return;
     setMode(btn.dataset.mode);
   });
-  document.getElementById('settings-btn').addEventListener('click', () => {
-    openDialog('Settings', () => import('./lib/settings.js'), ({ openSettings }) => openSettings());
+  const settingsBtn = document.getElementById('settings-btn');
+  settingsBtn.addEventListener('click', () => {
+    openDialog('Settings', settingsBtn, loadSettingsModule, ({ openSettings }) => openSettings());
   });
-  document.getElementById('song-log-btn')?.addEventListener('click', () => { openDialog('The song log', () => import('./lib/song-log-panel.js'), ({ openSongLog }) => openSongLog()); });
+  document.getElementById('song-log-btn')?.addEventListener('click', (event) => { openDialog('The song log', event.currentTarget, () => import('./lib/song-log-panel.js'), ({ openSongLog }) => openSongLog()); });
 }
 
 async function boot() {
@@ -241,6 +307,7 @@ async function boot() {
     unbindMediaPriority = subscribe('media-priority-change', syncMediaPriority);
   }
   setMode(startMode);
+  prefetchTabs();
 }
 
 window.addEventListener('DOMContentLoaded', () => {

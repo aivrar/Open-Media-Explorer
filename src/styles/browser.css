@@ -365,7 +365,8 @@
   background: var(--bg-elev-2);
   box-shadow: 0 1px 2px color-mix(in srgb, black var(--browser-shade), transparent);
   overflow: hidden;
-  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+  /* No box-shadow transition: the shadow changes at once instead of being repainted each frame. */
+  transition: border-color 70ms ease, background 70ms ease, transform 70ms ease;
 }
 
 .browser-pinned-tile:hover,
@@ -377,6 +378,7 @@
 }
 
 .browser-pinned-tile:active {
+  transition-duration: 0s;
   transform: translateY(0);
   box-shadow: 0 1px 2px color-mix(in srgb, black var(--browser-shade), transparent);
 }
@@ -657,7 +659,7 @@
   background: var(--bg-elev-2);
   box-shadow: 0 1px 2px color-mix(in srgb, black var(--browser-shade), transparent);
   overflow: hidden;
-  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+  transition: border-color 70ms ease, background 70ms ease, transform 70ms ease;
 }
 
 .browser-fav-card:hover,

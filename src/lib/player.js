@@ -720,6 +720,12 @@ function noteTimeline(delivery = 'unknown') {
 }
 
 /** The only writer of global playback state, play/pause affordances, and seek UI. */
+// timeupdate fires several times a second; the shown second changes once.
+// Writing the same text still replaces the text node, so skip that.
+function setClockText(node, text) {
+  if (node && node.textContent !== text) node.textContent = text;
+}
+
 function syncPlaybackUi(reason = 'sync') {
   if (!elements) return;
   const el = playback.activeElement;
@@ -786,7 +792,7 @@ function syncPlaybackUi(reason = 'sync') {
       noteTimeline('on-demand');
     } else noteTimeline();
     // Live: the time played, never the stream's own position.
-    elements.time.textContent = fmtTime(timeline.live ? playedSeconds() : position);
+    setClockText(elements.time, fmtTime(timeline.live ? playedSeconds() : position));
     const withLength = timeline.seekable;
     // A live stream (internet radio, live TV) cannot be moved along: its
     // seek bar and the empty length beside it are not shown. They keep their
@@ -802,12 +808,12 @@ function syncPlaybackUi(reason = 'sync') {
     elements.seek.classList.toggle('is-live', timeline.live);
     if (withLength) {
       elements.seek.disabled = false;
-      elements.dur.textContent = fmtTime(duration);
+      setClockText(elements.dur, fmtTime(duration));
       elements.seek.max = String(Math.floor(duration));
       if (!el.__seeking) elements.seek.value = String(Math.floor(position));
     } else {
       elements.seek.disabled = true;
-      elements.dur.textContent = '--:--';
+      setClockText(elements.dur, '--:--');
       elements.seek.value = '0';
     }
     const useWaveform = Boolean(currentItem && showSeek && !timeline.live);
@@ -824,8 +830,8 @@ function syncPlaybackUi(reason = 'sync') {
     elements.seek.classList.add('is-no-length');
     elements.dur.classList.add('is-no-length');
     elements.seek.classList.add('is-live');
-    elements.time.textContent = fmtTime(playedSeconds());
-    elements.dur.textContent = '--:--';
+    setClockText(elements.time, fmtTime(playedSeconds()));
+    setClockText(elements.dur, '--:--');
     elements.seek.disabled = true;
     elements.seek.value = '0';
     playerWaveform?.setItem(null);
@@ -834,8 +840,8 @@ function syncPlaybackUi(reason = 'sync') {
     elements.seek.classList.remove('is-no-length');
     elements.dur.classList.remove('is-no-length');
     elements.seek.classList.remove('is-live');
-    elements.time.textContent = '--:--';
-    elements.dur.textContent = '--:--';
+    setClockText(elements.time, '--:--');
+    setClockText(elements.dur, '--:--');
     elements.seek.disabled = true;
     elements.seek.value = '0';
     playerWaveform?.setItem(null);
@@ -2402,6 +2408,14 @@ async function playFromUser() {
 }
 
 export async function togglePlay() {
+  // Media keys, Media Session and shortcuts land here too: while the Browser
+  // leads the bar they pause it as well as start it, like the Play button.
+  if (isBrowserLeadingBar()) {
+    const bState = getBrowserState();
+    const currentlyAudible = bState.playing_audio === true && bState.muted !== true;
+    await toggleBrowserPlay(!currentlyAudible);
+    return true;
+  }
   const el = getActiveEl();
   const playing = Boolean(el && !playbackProblem && !el.paused && !el.ended);
   // Sounding means Pause, also while a reconnect attempt is still settling.

@@ -109,10 +109,12 @@
   const vol = window.__wmBrowserMedia && typeof window.__wmBrowserMedia.getVolumeState === 'function'
     ? window.__wmBrowserMedia.getVolumeState()
     : null;
-  const serialize = (window.__wmBrowserMedia && typeof window.__wmBrowserMedia.stringify === 'function')
-    ? window.__wmBrowserMedia.stringify
-    : JSON.stringify;
-  return serialize({
+  const wm = window.__wmBrowserMedia;
+  const serialize = (wm && typeof wm.stringify === 'function') ? wm.stringify : JSON.stringify;
+  const bare = (wm && typeof wm.bare === 'function')
+    ? wm.bare
+    : (fields) => Object.assign(Object.create(null), fields);
+  return serialize(bare({
     url: String(location.href || ''),
     doc_title: String(document.title || ''),
     title: mediaTitle,
@@ -121,5 +123,5 @@
     eq_status: eq.state || 'idle',
     eq_reason: eq.reason || '',
     volume: vol,
-  });
+  }));
 })()

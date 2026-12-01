@@ -11,7 +11,12 @@ export const LOOPBACK_BIN_COUNT = LOOPBACK_FFT_SIZE / 2;
 export const LOOPBACK_MIN_DB = -100;
 export const LOOPBACK_MAX_DB = -30;
 export const LOOPBACK_SMOOTHING = 0.8;
-const POLL_INTERVAL_MS = 25;
+// PCM packets are fetched over HTTP and run through a 2048-point FFT on the
+// main thread. The player-bar meter samples at 15 FPS, so pacing defaults to
+// ~15 polls a second; a faster reader (the Visualizer) pulls it up to ~30.
+const POLL_INTERVAL_MS = 66;
+const FAST_POLL_INTERVAL_MS = 33;
+const READ_IDLE_MS = 500;
 const STALE_NULL_LIMIT = 4;
 
 function buildBitReverse(size) {
@@ -130,7 +135,12 @@ export function computeSpectrumFrame(
  * Create a lazy, allocation-free virtual AnalyserNode fed by binary PCM packets
  * (`<II` header `[seq, sampleRate]` + 2048 float32 samples).
  */
-export function createBrowserAudioBridge({ fetchPcm }) {
+export function createBrowserAudioBridge({ fetchPcm, pollIntervalMs = POLL_INTERVAL_MS, clock } = {}) {
+  const slowInterval = Number.isFinite(pollIntervalMs) && pollIntervalMs > 0 ? pollIntervalMs : POLL_INTERVAL_MS;
+  const fastInterval = Math.min(FAST_POLL_INTERVAL_MS, slowInterval);
+  const now = typeof clock === 'function'
+    ? clock
+    : () => (globalThis.performance?.now?.() ?? Date.now());
   const re = new Float32Array(LOOPBACK_FFT_SIZE);
   const im = new Float32Array(LOOPBACK_FFT_SIZE);
   const smoothedMag = new Float32Array(LOOPBACK_BIN_COUNT);
@@ -149,6 +159,28 @@ export function createBrowserAudioBridge({ fetchPcm }) {
   let decayedSilent = true;
   let consecutiveNulls = 0;
   let consecutiveErrors = 0;
+  let lastReadAt = 0;
+  let readInterval = 0;
+
+  // Follow the fastest reader: poll about as often as frames are read, never
+  // faster than fastInterval nor slower than slowInterval while active.
+  function noteRead() {
+    const at = now();
+    const gap = at - lastReadAt;
+    // Several getters in one frame count as one read.
+    if (lastReadAt && gap < 4) return;
+    if (lastReadAt && gap < READ_IDLE_MS) {
+      readInterval = readInterval ? readInterval * 0.75 + gap * 0.25 : gap;
+    } else {
+      readInterval = 0;
+    }
+    lastReadAt = at;
+  }
+
+  function pacedInterval() {
+    if (!readInterval || now() - lastReadAt > READ_IDLE_MS) return slowInterval;
+    return Math.max(fastInterval, Math.min(slowInterval, readInterval));
+  }
 
   const analyserNode = {
     fftSize: LOOPBACK_FFT_SIZE,
@@ -159,16 +191,19 @@ export function createBrowserAudioBridge({ fetchPcm }) {
     context,
     getByteFrequencyData(target) {
       if (!target) return;
+      noteRead();
       const count = Math.min(target.length, spectrumByte.length);
       for (let i = 0; i < count; i += 1) target[i] = spectrumByte[i];
     },
     getFloatFrequencyData(target) {
       if (!target) return;
+      noteRead();
       const count = Math.min(target.length, spectrumDb.length);
       for (let i = 0; i < count; i += 1) target[i] = spectrumDb[i];
     },
     getFloatTimeDomainData(target) {
       if (!target) return;
+      noteRead();
       const count = Math.min(target.length, waveform.length);
       for (let i = 0; i < count; i += 1) target[i] = waveform[i];
     },
@@ -200,13 +235,13 @@ export function createBrowserAudioBridge({ fetchPcm }) {
 
   function nextPollDelay() {
     if (consecutiveErrors > 0) {
-      return Math.min(1000, POLL_INTERVAL_MS * (2 ** Math.min(consecutiveErrors + 1, 6)));
+      return Math.min(1000, slowInterval * (2 ** Math.min(consecutiveErrors + 1, 6)));
     }
     if (consecutiveNulls >= STALE_NULL_LIMIT) {
       const steps = Math.min(4, Math.floor((consecutiveNulls - STALE_NULL_LIMIT) / 4));
-      return [50, 100, 200, 350, 500][steps];
+      return Math.max(slowInterval, [50, 100, 200, 350, 500][steps]);
     }
-    return POLL_INTERVAL_MS;
+    return pacedInterval();
   }
 
   function scheduleNext() {
@@ -282,6 +317,8 @@ export function createBrowserAudioBridge({ fetchPcm }) {
     lastSeq = -1;
     consecutiveNulls = 0;
     consecutiveErrors = 0;
+    lastReadAt = 0;
+    readInterval = 0;
     activeAbort?.abort();
     activeAbort = null;
     if (timer) {

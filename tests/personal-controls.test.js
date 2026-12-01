@@ -311,6 +311,7 @@ test('All Sources exposes uniform media-type chips and A-Z sort without Favorite
 
 test('catalog country/language/year filters never hide My Playlists or Favorites, and Clear filters recovers empty views', async () => {
   const { itemPassesFilters } = await import('../src/modes/library/filter.js');
+  const { addPlaylistLink } = await import('../src/lib/playlists.js');
   const { renderResults, clearLibraryFilters } = await import('../src/modes/library/render.js');
   const { pauseCatalogWork } = await import('../src/modes/library/chain.js');
   const { renderedIds } = await import('../src/modes/library/state.js');
@@ -373,14 +374,31 @@ test('catalog country/language/year filters never hide My Playlists or Favorites
     const clearBtn = empty.children.find((node) => node.tagName === 'BUTTON' && node.textContent === 'Clear filters');
     assert.ok(clearBtn, 'Clear filters button rendered when filters are active');
 
-    // Clicking Clear filters resets search query, type filter, and playlistId.
+    // A playlist that exists, so choosing it survives syncPersonalControls().
+    await addPlaylistLink({ url: 'https://example.org/list-a.m3u8', name: 'List A' }, async (path) => (
+      path === '/api/v1/playlists'
+        ? { playlists: [] }
+        : { playlist: { id: 'list-a', name: 'List A', items: [], skipped: 0, duplicates: 0 } }
+    ));
+
+    // Clear filters on a filtered playlist clears its search and type and stays
+    // inside that playlist; only a second click returns to All playlists.
     view.personalFilters.playlists.type = ['tv'];
-    view.playlistId = 'some-list';
+    view.playlistId = 'list-a';
     clearLibraryFilters();
     assert.equal(view.personalFilters.playlists.query, '');
     assert.deepEqual(view.personalFilters.playlists.type, []);
-    assert.equal(view.playlistId, '');
+    assert.equal(view.playlistId, 'list-a');
     assert.equal(ui.searchInput.value, '');
+    assert.equal(ui.playlistSelect.value, 'list-a');
+    // Search text alone also counts as a filter to clear first.
+    view.personalFilters.playlists.query = 'news';
+    clearLibraryFilters();
+    assert.equal(view.personalFilters.playlists.query, '');
+    assert.equal(view.playlistId, 'list-a');
+    clearLibraryFilters();
+    assert.equal(view.playlistId, '');
+    assert.equal(ui.playlistSelect.value, '');
 
     // Direct search-event clear (native search clear button) also syncs personal query.
     ui.searchInput.value = 'abc';
@@ -416,5 +434,128 @@ test('catalog country/language/year filters never hide My Playlists or Favorites
     globalThis.document = oldDocument;
     globalThis.IntersectionObserver = oldObserver;
     globalThis.fetch = oldFetch;
+  }
+});
+
+test('a year filter applies only as a whole four-digit year, or when emptied', async () => {
+  const { renderedIds } = await import('../src/modes/library/state.js');
+  const { pauseCatalogWork } = await import('../src/modes/library/chain.js');
+  const oldDocument = globalThis.document;
+  const oldObserver = globalThis.IntersectionObserver;
+  const oldFetch = globalThis.fetch;
+  const oldUi = { ...ui };
+  const oldSource = view.activeSource;
+  const oldItems = view.items;
+  const oldFilters = { ...view.filters };
+  const oldQuery = view.query;
+  const oldLastQuery = view.lastQuery;
+  const oldObserverRef = view.infiniteObserver;
+  try {
+    globalThis.document = {
+      createElement: (tag) => new Element('', tag),
+      createDocumentFragment: () => new Element('', 'fragment'),
+      createTextNode: (text) => new Element('', '#text', text),
+    };
+    globalThis.IntersectionObserver = class { observe() {} disconnect() {} };
+    globalThis.fetch = () => { assert.fail('Year filters must not fetch'); };
+    renderedIds.clear();
+    view.activeSource = 'all';
+    view.items = [];
+    view.query = '';
+    view.lastQuery = '';
+    view.filters = { type: '', types: [], sort: 'default', country: '', language: '', yearMin: null, yearMax: null };
+    buildShell();
+    const type = (input, text) => {
+      input.value = text;
+      input.dispatchEvent(new Event('input'));
+    };
+
+    // Typing 1990 passes through 1, 19 and 199, which are not years to filter by.
+    for (const partial of ['1', '19', '199']) {
+      type(ui.yearMinInput, partial);
+      assert.equal(view.filters.yearMin, null, `${partial} is not applied`);
+    }
+    type(ui.yearMinInput, '1990');
+    assert.equal(view.filters.yearMin, 1990);
+    // Editing a year leaves the applied one until a whole year or nothing is typed.
+    type(ui.yearMinInput, '199');
+    assert.equal(view.filters.yearMin, 1990);
+    type(ui.yearMinInput, '');
+    assert.equal(view.filters.yearMin, null);
+    // Non-digits are removed from the box and a short remainder is not applied.
+    type(ui.yearMinInput, '19a9');
+    assert.equal(ui.yearMinInput.value, '199');
+    assert.equal(view.filters.yearMin, null);
+
+    for (const partial of ['2', '20', '202']) {
+      type(ui.yearMaxInput, partial);
+      assert.equal(view.filters.yearMax, null, `${partial} is not applied`);
+    }
+    type(ui.yearMaxInput, '2025');
+    assert.equal(view.filters.yearMax, 2025);
+    type(ui.yearMaxInput, '');
+    assert.equal(view.filters.yearMax, null);
+  } finally {
+    pauseCatalogWork();
+    renderedIds.clear();
+    view.searchDebounced?.cancel?.();
+    view.searchDebounced = null;
+    view.infiniteObserver = oldObserverRef;
+    view.activeSource = oldSource;
+    view.items = oldItems;
+    view.filters = oldFilters;
+    view.query = oldQuery;
+    view.lastQuery = oldLastQuery;
+    Object.assign(ui, oldUi);
+    globalThis.document = oldDocument;
+    globalThis.IntersectionObserver = oldObserver;
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('the playing mark moves by touching only the cards that change', async () => {
+  const { markPlayingCard } = await import('../src/modes/library/render.js');
+  const oldHost = ui.resultsHost;
+  try {
+    const cards = ['a', 'b', 'c', 'd'].map((id) => {
+      const node = new Element('', 'article');
+      node.dataset.id = id;
+      return node;
+    });
+    let touched = 0;
+    for (const card of cards) {
+      const { add, remove, toggle } = card.classList;
+      card.classList.add = (...names) => { touched += 1; add.apply(card.classList, names); };
+      card.classList.remove = (...names) => { touched += 1; remove.apply(card.classList, names); };
+      card.classList.toggle = (...args) => { touched += 1; return toggle.apply(card.classList, args); };
+    }
+    const host = new Element('', 'div');
+    host.children = cards;
+    // A browser answers this selector from its own index of the marked cards.
+    host.querySelectorAll = (selector) => {
+      assert.equal(selector, '.card.is-playing');
+      return cards.filter((card) => card.classList.contains('is-playing'));
+    };
+    ui.resultsHost = host;
+    const playing = () => cards.filter((card) => card.classList.contains('is-playing')).map((card) => card.dataset.id);
+
+    markPlayingCard('b');
+    assert.deepEqual(playing(), ['b']);
+    // The same card again changes nothing on the others.
+    touched = 0;
+    markPlayingCard('b');
+    assert.deepEqual(playing(), ['b']);
+    assert.ok(touched <= 1, `only the marked card is looked at, saw ${touched} class changes`);
+    touched = 0;
+    markPlayingCard('d');
+    assert.deepEqual(playing(), ['d']);
+    assert.ok(touched <= 2, `the old and the new card change, saw ${touched} class changes`);
+    markPlayingCard('missing');
+    assert.deepEqual(playing(), []);
+    markPlayingCard('c');
+    markPlayingCard(null);
+    assert.deepEqual(playing(), []);
+  } finally {
+    ui.resultsHost = oldHost;
   }
 });

@@ -386,13 +386,25 @@ export function subscribe(event, fn) {
   return () => listeners[event]?.delete(fn);
 }
 
-/** Emit a named event with optional payload. */
-export function emit(event, payload) {
+/** Emit a named event with optional payload (and optional extra details). */
+export function emit(event, payload, ...details) {
   const set = listeners[event];
   if (!set) return;
   for (const fn of set) {
-    try { fn(payload); } catch (e) { console.error(`listener for ${event} threw:`, e); }
+    try { fn(payload, ...details); } catch (e) { console.error(`listener for ${event} threw:`, e); }
   }
+}
+
+function sameSettingValue(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  try { return JSON.stringify(a) === JSON.stringify(b); } catch (_) { return false; }
+}
+
+/** Keys whose normalized value differs between two settings snapshots. */
+function changedSettingKeys(previous, next) {
+  const keys = new Set([...Object.keys(previous || {}), ...Object.keys(next || {})]);
+  return [...keys].filter((key) => !sameSettingValue(previous?.[key], next?.[key]));
 }
 
 export function getState() { return state; }
@@ -1245,6 +1257,7 @@ export function saveSettings(partial, authorization = null) {
     delete requested.showExplicitContent;
   }
   const previousExplicit = state.settings.showExplicitContent === true;
+  const previousSettings = state.settings;
   const currentItem = state.currentItem;
   let currentSettings = state.settings;
   try {
@@ -1297,7 +1310,7 @@ export function saveSettings(partial, authorization = null) {
       currentItem,
     });
   }
-  emit('settings-change', state.settings);
+  emit('settings-change', state.settings, changedSettingKeys(previousSettings, state.settings));
   applyTheme(state.settings.theme);
 }
 

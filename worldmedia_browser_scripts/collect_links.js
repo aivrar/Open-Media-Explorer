@@ -1,6 +1,14 @@
 
 (() => {
   const MAX_ITEMS = 60;
+  const wm = window.__wmBrowserMedia;
+  const serialize = (wm && typeof wm.stringify === 'function') ? wm.stringify : JSON.stringify;
+  const bare = (wm && typeof wm.bare === 'function')
+    ? wm.bare
+    : (fields) => Object.assign(Object.create(null), fields);
+  const bareList = (wm && typeof wm.bareList === 'function')
+    ? wm.bareList
+    : (list) => Object.setPrototypeOf(list, null);
   const host = (location.hostname || '').toLowerCase();
   const isYt = host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be';
   const isPluto = host === 'pluto.tv' || host.endsWith('.pluto.tv');
@@ -49,14 +57,14 @@
     const title = clean(entry.title);
     if (!title || title.length < 2) return;
     seen.add(url);
-    items.push({
+    items.push(bare({
       url,
       title,
       artwork: absUrl(entry.artwork || ''),
       channel: clean(entry.channel || '', 80),
       duration: clean(entry.duration || '', 24),
-      kind: entry.kind || 'video',
-    });
+      kind: String(entry.kind || 'video'),
+    }));
   };
 
   if (isYt) {
@@ -185,11 +193,11 @@
     }
   }
 
-  return JSON.stringify({
-    page: {
-      url: location.href || '',
+  return serialize(bare({
+    page: bare({
+      url: String(location.href || ''),
       title: clean((document.title || '').replace(/\s*-\s*YouTube$/i, '')),
-    },
-    items,
-  });
+    }),
+    items: bareList(items),
+  }));
 })()

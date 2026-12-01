@@ -32,8 +32,11 @@ const DEFAULT_STATE = Object.freeze({
   error: '',
 });
 
-const ACTIVE_POLL_MS = 350;
-const BACKGROUND_POLL_MS = 900;
+// Every poll is a control-API round trip that walks the native WebView2
+// state. The tab and its actions refresh at once, so the steady cadence can
+// stay calm.
+const ACTIVE_POLL_MS = 900;
+const BACKGROUND_POLL_MS = 1500;
 const IDLE_POLL_MS = 3000;
 const EQ_SYNC_DELAY_MS = 30;
 const VOL_SYNC_DELAY_MS = 40;
@@ -227,7 +230,9 @@ function wantsPolling() {
   if (state.playing_audio === true) return true;
   if (!state.ready && pendingNavUntil > Date.now()) return true;
   if (isDocumentHidden()) return false;
-  return tabOpen || state.ready === true;
+  // A ready but closed and silent Browser has nothing to report: opening the
+  // tab and every action fetch the state right away.
+  return tabOpen;
 }
 
 function syncPolling() {

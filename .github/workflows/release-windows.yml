@@ -143,6 +143,59 @@ jobs:
             Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
           }
 
+      - name: Headless smoke test on portable folder launcher
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $smokeRoot = Join-Path $env:RUNNER_TEMP 'wm-portable-smoke'
+          New-Item -ItemType Directory -Path $smokeRoot -Force | Out-Null
+          $env:WORLDMEDIA_NO_BROWSER = '1'
+          $env:WORLDMEDIA_WINDOWS_PORT = '19825'
+          $env:WORLDMEDIA_STATE_ROOT = $smokeRoot
+          $base = 'http://127.0.0.1:19825'
+          $p = Start-Process -FilePath '.\dist\WorldMediaWindows\WorldMediaWindows.exe' -WindowStyle Hidden -PassThru
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $health = Invoke-WebRequest -UseBasicParsing -Uri "$base/api/health" -TimeoutSec 2
+                if ($health.StatusCode -eq 200) {
+                  $ready = $true
+                  break
+                }
+              } catch {
+                Start-Sleep -Milliseconds 500
+              }
+            }
+            if (-not $ready) {
+              throw 'Portable dist\WorldMediaWindows\WorldMediaWindows.exe did not become healthy in time.'
+            }
+            $index = Invoke-WebRequest -UseBasicParsing -Uri "$base/" -TimeoutSec 5
+            if ($index.StatusCode -ne 200) {
+              throw "Expected 200 from /, got $($index.StatusCode)"
+            }
+            $notices = Invoke-WebRequest -UseBasicParsing -Uri "$base/THIRD_PARTY_NOTICES.txt" -TimeoutSec 5
+            if ($notices.StatusCode -ne 200) {
+              throw "Expected 200 from /THIRD_PARTY_NOTICES.txt, got $($notices.StatusCode)"
+            }
+            $session = Invoke-RestMethod -Uri "$base/api/v1/session" -TimeoutSec 5
+            $headers = @{
+              Origin = $base
+              'X-WorldMedia-Token' = $session.data.token
+            }
+            Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$base/api/shutdown" `
+              -Headers $headers -ContentType 'application/json' -Body '{}' -TimeoutSec 5 | Out-Null
+            Wait-Process -Id $p.Id -Timeout 10
+          } finally {
+            if (-not $p.HasExited) {
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item Env:WORLDMEDIA_NO_BROWSER -ErrorAction SilentlyContinue
+            Remove-Item Env:WORLDMEDIA_WINDOWS_PORT -ErrorAction SilentlyContinue
+            Remove-Item Env:WORLDMEDIA_STATE_ROOT -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Generate SHA256SUMS.txt
         shell: pwsh
         run: |

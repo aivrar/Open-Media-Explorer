@@ -15,6 +15,7 @@ import re
 import threading
 import time
 import urllib.parse
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -75,6 +76,32 @@ def canonical_proxy_cache_key(url: str) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def decompress_gzip_bounded(raw: bytes, max_bytes: int = MAX_PROXY_CACHE_RAW_BYTES) -> bytes:
+    """Decompress a complete gzip body, refusing to inflate past ``max_bytes``.
+
+    Raises ValueError for a gzip bomb and for corrupt or truncated data, so a
+    tiny hostile upstream body can never balloon into gigabytes in memory.
+    """
+    data = bytes(raw)
+    out = bytearray()
+    while True:
+        decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            out += decompressor.decompress(data, max_bytes - len(out) + 1)
+        except zlib.error as error:
+            raise ValueError("gzip payload is corrupt") from error
+        if len(out) > max_bytes or decompressor.unconsumed_tail:
+            raise ValueError("gzip payload exceeds limit")
+        if not decompressor.eof:
+            raise ValueError("gzip payload is truncated")
+        data = decompressor.unused_data
+        if not data:
+            return bytes(out)
+
+
+_decompress_gzip_bounded = decompress_gzip_bounded
+
+
 def _clean_header(value: str | None) -> str:
     text = str(value or "").strip()
     if not text or not _SAFE_HEADER_VALUE_RE.fullmatch(text):
@@ -112,6 +139,12 @@ class ProxyCatalogCache:
             max_workers=2,
             thread_name_prefix="wm-proxy-swr",
         )
+
+    @property
+    def generation(self) -> int:
+        """Bumped by clear(); snapshot it before a fetch and pass it to store()."""
+        with self._lock:
+            return self._generation
 
     def _paths(self, key: str) -> tuple[Path, Path]:
         return self.root / f"{key}.json", self.root / f"{key}.bin.gz"
@@ -307,9 +340,8 @@ class ProxyCatalogCache:
                 return
             if encoding == "gzip":
                 try:
-                    import gzip
-                    gzip.decompress(bytes(buf))
-                except Exception:
+                    decompress_gzip_bounded(buf)
+                except ValueError:
                     return
             extra = {}
             for name in ("Link",):

@@ -20,7 +20,7 @@ export const RENDER_WINDOW_MAX = 300;
 // disappear. DOM work is still bounded independently by RENDER_WINDOW_MAX.
 export const RESIDENT_ITEM_LIMIT = Number.POSITIVE_INFINITY;
 export const AUTO_CHAIN_MIN_GAP_MS = 100;
-export const CHAIN_RENDER_MIN_GAP_MS = 100;
+export const CHAIN_RENDER_MIN_GAP_MS = 250;
 
 export const view = {
   query: '',

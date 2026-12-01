@@ -50,7 +50,7 @@ import {
 } from './thumbnails.js';
 import { openDetail } from './detail.js';
 import { COMPUTER_OFFLINE_TOOLTIP } from '../../lib/computer-play.js';
-import { computerCardSubtitle, playLibraryItem } from './computer.js';
+import { computerCardSubtitle, playLibraryItem, updateComputerHits } from './computer.js';
 import { syncComputerSource } from './sidebar.js';
 import {
   contentBadgeText,
@@ -196,12 +196,15 @@ function hasClearableFilters() {
 export function clearLibraryFilters() {
   if (isPersonalSource()) {
     const filters = personalFilters();
+    const narrowed = Boolean((filters?.query || '').trim() || normalizePersonalTypes(filters?.type).length > 0);
     if (filters) {
       filters.query = '';
       filters.type = [];
       if (view.activeSource === 'favorites') filters.category = '';
     }
-    if (view.activeSource === 'playlists') view.playlistId = '';
+    // A filtered playlist stays open: its search and type go first, and only
+    // a further click on Clear filters leaves it for the list of playlists.
+    if (view.activeSource === 'playlists' && !narrowed) view.playlistId = '';
     syncPersonalControls();
     renderResults();
     renderStatus();
@@ -221,6 +224,12 @@ export function clearLibraryFilters() {
   if (hadQuery) {
     view.query = '';
     if (ui.searchInput) ui.searchInput.value = '';
+  }
+  // The same order as typing in the search box: note the new filter state
+  // against the cards still shown, and drop the Computer hits of the old search.
+  syncFilterAnchor();
+  updateComputerHits();
+  if (hadQuery) {
     if (typeof ui.onClearCatalogQuery === 'function') {
       ui.onClearCatalogQuery();
       return;
@@ -395,26 +404,32 @@ export function bindLibraryVideoClearance(scroller) {
   const app = scroller?.closest?.('#app');
   if (!app || typeof MutationObserver !== 'function') return () => {};
   let reserved = 0;
-  const sync = () => {
-    // The computed scroll padding resolves the same length used by the CSS.
-    const actual = Math.ceil(parseFloat(getComputedStyle(scroller).scrollPaddingBottom) || 0);
+  let actual = 0;
+  // Scrolling only moves the point where a held clearance may be released, so
+  // it compares against the length measured at the last app or size change.
+  const apply = () => {
     if (reserved === actual) return;
     const lostSpace = reserved - actual;
     if (lostSpace > 0 && scroller.scrollTop > Math.max(0, scroller.scrollHeight - scroller.clientHeight - lostSpace)) return;
     reserved = actual;
     scroller.style.setProperty('--library-video-clearance', `${reserved}px`);
   };
+  const sync = () => {
+    // The computed scroll padding resolves the same length used by the CSS.
+    actual = Math.ceil(parseFloat(getComputedStyle(scroller).scrollPaddingBottom) || 0);
+    apply();
+  };
   const observer = new MutationObserver(sync);
   observer.observe(app, { attributes: true, attributeFilter: ['class', 'style', 'data-video-clearance'] });
   const layout = typeof ResizeObserver === 'function' ? new ResizeObserver(sync) : null;
   layout?.observe(scroller);
   layout?.observe(ui.resultsHost);
-  scroller.addEventListener('scroll', sync, { passive: true });
+  scroller.addEventListener('scroll', apply, { passive: true });
   sync();
   return () => {
     observer.disconnect();
     layout?.disconnect();
-    scroller.removeEventListener('scroll', sync);
+    scroller.removeEventListener('scroll', apply);
   };
 }
 
@@ -951,6 +966,9 @@ const favoriteSelection = new Set();
 let selectionAnchor = '';
 
 function syncSelectionNote() {
+  // base.css lifts the undo toast above the note; a class on <body> replaces a
+  // :has() that was checked again after every change anywhere in the page.
+  globalThis.document?.body?.classList?.toggle('has-favorite-selection', Boolean(ui.favoriteSelection) && favoriteSelection.size > 0);
   if (!ui.favoriteSelection) return;
   ui.favoriteSelection.hidden = favoriteSelection.size === 0;
   const text = favoriteSelection.size ? `${favoriteSelection.size} selected` : '';
@@ -982,8 +1000,8 @@ function syncCardSelection(card, id, moves) {
   const index = shownFavoritePositions.get(id);
   const selected = favoriteSelection.has(id);
   card.classList.toggle('is-reorder-selected', selected);
-  card.setAttribute('aria-selected', String(selected));
-  if (selected) card.__open?.setAttribute('aria-description', 'Selected for moving');
+  setAttributeIfChanged(card, 'aria-selected', String(selected));
+  if (selected) setAttributeIfChanged(card.__open, 'aria-description', 'Selected for moving');
   else card.__open?.removeAttribute('aria-description');
   const buttons = card.__orderControls?.__buttons;
   if (!buttons) return;
@@ -993,8 +1011,14 @@ function syncCardSelection(card, id, moves) {
     const canMove = selected ? Boolean(moves?.[direction])
       : forward ? index < shownFavoritePositions.size - 1 : index > 0;
     setMoveEnabled(buttons[direction], canMove);
-    buttons[direction].setAttribute('aria-label', label(selected && favoriteSelection.size > 1 ? 'selected favorites' : title));
+    setAttributeIfChanged(buttons[direction], 'aria-label', label(selected && favoriteSelection.size > 1 ? 'selected favorites' : title));
   }
+}
+
+/** Write an attribute only when its value differs. Every write is a DOM
+ *  mutation, and this runs for each card on every selection change. */
+function setAttributeIfChanged(node, name, value) {
+  if (node && node.getAttribute?.(name) !== value) node.setAttribute(name, value);
 }
 
 function selectFavoriteCard(event, id) {
@@ -1046,7 +1070,7 @@ function buildOrderControls(item, card) {
 function setMoveEnabled(button, enabled) {
   if (!button) return;
   if (enabled) button.removeAttribute('aria-disabled');
-  else button.setAttribute('aria-disabled', 'true');
+  else setAttributeIfChanged(button, 'aria-disabled', 'true');
 }
 
 /* The nearest visible card marks an insertion point in "My order".
@@ -1354,6 +1378,12 @@ function revealFilteredItem(itemId) {
 }
 
 function mountedCard(itemId) {
+  const escape = globalThis.CSS?.escape;
+  // A browser matches the attribute itself; reading each of the 300 cards from
+  // script costs far more. Without CSS.escape the cards are walked instead.
+  if (escape && typeof itemId === 'string' && ui.resultsHost?.querySelector) {
+    return ui.resultsHost.querySelector(`:scope > .card[data-id="${escape(itemId)}"]`);
+  }
   for (const card of ui.resultsHost?.children || []) {
     if (card.dataset?.id === itemId) return card;
   }
@@ -1529,12 +1559,25 @@ function renderCard(item, opts = {}) {
   return card;
 }
 
+/** Give the playing mark to the card for `id` (to none when `id` is null).
+ *  Only the cards that carry the mark now and the one that gets it are
+ *  touched, so a click or a new track does not walk every mounted card. */
+export function markPlayingCard(id) {
+  const host = ui.resultsHost;
+  if (!host) return;
+  let marked = false;
+  for (const old of host.querySelectorAll?.('.card.is-playing') || []) {
+    const keep = id != null && old.dataset?.id === id;
+    old.classList.toggle('is-playing', keep);
+    marked ||= keep;
+  }
+  if (id != null && !marked) mountedCard(id)?.classList.add('is-playing');
+}
+
 function onCardClick(item) {
   if (!isComputerItem(item)) {
     view.currentId = item.id;
-    for (const card of ui.resultsHost.querySelectorAll('.card')) {
-      card.classList.toggle('is-playing', card.dataset.id === item.id);
-    }
+    markPlayingCard(item.id);
   }
   openDetail(item, { focus: true, anchorCard: true });
   if (item.__contentHidden === true) return;

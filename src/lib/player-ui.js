@@ -322,6 +322,12 @@ export function createPlayerUi(ctx) {
 
   function setMeta(item) {
     releaseBrowserBar();
+    // While the Browser led the bar its title was a "click to open Browser"
+    // button. A native item's title is plain text again, not a dead tab stop.
+    if (elements.title) {
+      elements.title.removeAttribute?.('role');
+      elements.title.removeAttribute?.('tabindex');
+    }
     if (elements.art) {
       elements.art.onload = null;
       elements.art.onerror = null;

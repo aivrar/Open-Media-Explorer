@@ -39,7 +39,11 @@ def handle_get(handler, server, path: str, query: str):
         handler.send_header("Cache-Control", "no-store")
         handler.send_header("Content-Length", str(len(packet)))
         handler.end_headers()
-        handler.wfile.write(packet)
+        try:
+            handler.wfile.write(packet)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # The visualizer stopped polling mid-packet; nothing to answer.
+            handler._abort_relay_response()
         return None
     if path in {"/api/v1/browser/action", "/api/v1/browser/bookmarks/save", "/api/v1/browser/bookmarks/remove", "/api/v1/browser/bookmarks/restore-defaults", "/api/v1/browser/preview-artwork"}:
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")

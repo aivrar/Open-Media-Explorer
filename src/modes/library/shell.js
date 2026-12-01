@@ -100,6 +100,9 @@ export function buildShell() {
     on: { input: (e) => {
       const digits = e.target.value.replace(/\D+/g, '').slice(0, 4);
       if (e.target.value !== digits) e.target.value = digits;
+      // Typing 1990 passes through 1, 19 and 199: only a whole year, or none,
+      // is a filter, so the cards are not redrawn for each partial one.
+      if (digits.length !== 0 && digits.length !== 4) return;
       view.filters.yearMin = parseInt(digits, 10) || null;
       renderResults(); renderStatus(); updateSentinelStatus();
     } },
@@ -112,6 +115,7 @@ export function buildShell() {
     on: { input: (e) => {
       const digits = e.target.value.replace(/\D+/g, '').slice(0, 4);
       if (e.target.value !== digits) e.target.value = digits;
+      if (digits.length !== 0 && digits.length !== 4) return;
       view.filters.yearMax = parseInt(digits, 10) || null;
       renderResults(); renderStatus(); updateSentinelStatus();
     } },

@@ -83,6 +83,8 @@ _PAUSE_MEDIA_SCRIPT = _load_script("pause_media.js")
 _RESUME_MEDIA_SCRIPT = _load_script("resume_media.js")
 _BROWSER_EQ_SCRIPT = _load_script("browser_eq_media.js")
 _VOLUME_POLL_SCRIPT = _load_script("volume_poll.js")
+# Page volume polls are UI-thread work; keep them sparse so WebView2 input is not starved.
+_VOL_POLL_MIN_INTERVAL = 0.9
 
 
 def normalize_volume_pct(raw: object) -> int:
@@ -210,7 +212,7 @@ class NativeBrowserHost:
                 and not self._disposed
                 and not self._closing
                 and not self._vol_poll_inflight
-                and (now - self._last_vol_poll_at) >= 0.25
+                and (now - self._last_vol_poll_at) >= _VOL_POLL_MIN_INTERVAL
             ):
                 self._vol_poll_inflight = True
                 self._last_vol_poll_at = now
@@ -686,9 +688,8 @@ class NativeBrowserHost:
                     info = json.loads(inner) if isinstance(inner, str) else inner
                     if not isinstance(info, dict):
                         return
-                    live_url = str(info.get("url") or "").strip()
-                    if live_url and not live_url.lower().startswith(("http://", "https://")):
-                        live_url = ""
+                    # Never trust the page-world URL: a page can spoof JSON serialization. The
+                    # native core.Source (synced in _sync_core_source_on_ui) is authoritative.
                     live_doc_title = clean_text(info.get("doc_title", ""))
                     art = optional_artwork_url(info.get("artwork", ""))
                     artist = clean_text(info.get("artist", ""), 120)
@@ -701,14 +702,9 @@ class NativeBrowserHost:
                         eq_reason = ""
                     with self._lock:
                         cur_url = str(self._state.get("url") or "")
-                        if expected_url and cur_url != expected_url and live_url != cur_url:
+                        if cur_url != expected_url:
+                            # Navigated while the script ran; this metadata belongs to the old page.
                             return
-                        if live_url and live_url != cur_url:
-                            self._state["url"] = live_url
-                            cur_url = live_url
-                            self._state["artwork"] = ""
-                            self._state["artist"] = ""
-                            self._state["media_title"] = ""
                         if live_doc_title:
                             self._state["title"] = live_doc_title
                         self._state["eq_status"] = eq_status
@@ -966,10 +962,11 @@ class NativeBrowserHost:
         )
         return self.state()
 
-    def _cancel_mute_fallback(self) -> None:
+    def _cancel_mute_fallback(self) -> int:
         timer = None
         with self._lock:
             self._mute_gen += 1
+            gen = self._mute_gen
             timer = self._mute_fallback_timer
             self._mute_fallback_timer = None
         if timer is not None:
@@ -977,6 +974,7 @@ class NativeBrowserHost:
                 timer.cancel()
             except Exception:
                 pass
+        return gen
 
     def _push_eq_on_ui(self, curve: dict) -> None:
         if self._core is None:
@@ -1216,8 +1214,11 @@ class NativeBrowserHost:
                     pass
         return self.state()
 
-    def _schedule_mute_fallback(self, delay_seconds: float) -> None:
+    def _schedule_mute_fallback(self, delay_seconds: float, *, expected_gen: int | None = None) -> None:
         with self._lock:
+            # A pause request superseded by resume/navigate/unmute must never schedule a late auto-mute.
+            if expected_gen is not None and self._mute_gen != expected_gen:
+                return
             self._mute_gen += 1
             gen = self._mute_gen
             prev = self._mute_fallback_timer
@@ -1250,11 +1251,11 @@ class NativeBrowserHost:
             timer.start()
 
     def pause_media(self, *, auto_mute_fallback: bool = True) -> dict:
-        self._cancel_mute_fallback()
+        expected_gen = self._cancel_mute_fallback()
 
         if self._core is None:
             if auto_mute_fallback:
-                self._schedule_mute_fallback(0.22)
+                self._schedule_mute_fallback(0.22, expected_gen=expected_gen)
             return self.state()
 
         def apply():
@@ -1263,7 +1264,7 @@ class NativeBrowserHost:
             if not auto_mute_fallback or self._sync_scheduler is None:
                 self._core.ExecuteScriptAsync(_PAUSE_MEDIA_SCRIPT)
                 if auto_mute_fallback:
-                    self._schedule_mute_fallback(2.6)
+                    self._schedule_mute_fallback(2.6, expected_gen=expected_gen)
                 return
             try:
                 from System import Action, String
@@ -1278,16 +1279,16 @@ class NativeBrowserHost:
                         paused_count = 0
                     # If nothing in DOM paused (e.g., cross-origin iframe), mute quickly;
                     # otherwise wait past Chromium's ~2s IsDocumentPlayingAudio hold.
-                    self._schedule_mute_fallback(2.6 if paused_count > 0 else 0.25)
+                    self._schedule_mute_fallback(2.6 if paused_count > 0 else 0.25, expected_gen=expected_gen)
 
                 self._core.ExecuteScriptAsync(_PAUSE_MEDIA_SCRIPT).ContinueWith(
                     Action[Task[String]](on_done), self._sync_scheduler
                 )
             except Exception:
-                self._schedule_mute_fallback(2.6)
+                self._schedule_mute_fallback(2.6, expected_gen=expected_gen)
 
         if not self._run_on_ui(apply, wait=False) and auto_mute_fallback:
-            self._schedule_mute_fallback(0.22)
+            self._schedule_mute_fallback(0.22, expected_gen=expected_gen)
         return self.state()
 
     def toggle_play(self, *, play: bool | None = None) -> dict:

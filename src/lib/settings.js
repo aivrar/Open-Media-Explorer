@@ -1085,9 +1085,37 @@ export function openProcessorAbout(root) {
   if (!isTabShown('about', getState().settings)) return;
   (root.closest?.('[data-settings-modal]') || root).querySelector?.('[data-act="close"]')?.click();
   document.querySelector('.mode-btn[data-mode="about"]')?.click();
-  const section = document.getElementById('about-processor-use');
+  showProcessorSection();
+}
+
+function revealProcessorSection(section) {
   section?.scrollIntoView?.({ block: 'start' });
   section?.focus?.({ preventScroll: true });
+}
+
+/** The About tab's code loads on first open, so its section may arrive a
+ *  moment after the click: wait for it (briefly) and show it then. */
+function showProcessorSection() {
+  const section = document.getElementById('about-processor-use');
+  if (section) {
+    revealProcessorSection(section);
+    return;
+  }
+  const viewHost = document.getElementById('view-host');
+  if (!viewHost || typeof MutationObserver !== 'function') return;
+  let timer = 0;
+  const observer = new MutationObserver(() => {
+    const mounted = document.getElementById('about-processor-use');
+    if (!mounted) return;
+    done();
+    revealProcessorSection(mounted);
+  });
+  function done() {
+    observer.disconnect();
+    clearTimeout(timer);
+  }
+  observer.observe(viewHost, { childList: true, subtree: true });
+  timer = setTimeout(done, 3000);
 }
 
 export function openSettings() {

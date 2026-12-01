@@ -430,8 +430,7 @@
   padding: 0.7em 0.9em;
   border-radius: var(--radius);
   border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-  background: color-mix(in srgb, var(--bg-elev-1) 46%, transparent);
-  backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--bg-elev-1) 66%, transparent);
   color: var(--text);
   font-size: 0.88em;
   line-height: 1.55;

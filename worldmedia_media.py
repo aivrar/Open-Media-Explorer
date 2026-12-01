@@ -409,6 +409,7 @@ def _connect_first(
     deadline = time.monotonic() + timeout
     next_start = 0.0
     last_error: OSError | None = None
+    select_errors = 0
     try:
         while True:
             now = time.monotonic()
@@ -445,7 +446,7 @@ def _connect_first(
                 wait = min(wait, max(0.0, next_start - now))
             sockets = [s for s in pending if not isinstance((fd := s.fileno()), int) or fd >= 0]
             if len(sockets) != len(pending):
-                if cancelled():
+                if cancelled is not None and cancelled():
                     raise TimeoutError("connect cancelled")
                 for dead in [s for s in list(pending) if s.fileno() < 0]:
                     pending.pop(dead, None)
@@ -453,10 +454,25 @@ def _connect_first(
                     continue
             try:
                 _, writable, failed = select.select([], sockets, sockets, min(wait, 0.25))
-            except (OSError, ValueError):
-                if cancelled():
+            except (OSError, ValueError) as error:
+                if cancelled is not None and cancelled():
                     raise TimeoutError("connect cancelled") from None
+                # Never spin at full CPU until the deadline: drop sockets that
+                # went invalid and give up on the rest after repeated failures.
+                select_errors += 1
+                for dead in [s for s in list(pending) if _socket_fd_invalid(s)]:
+                    pending.pop(dead, None)
+                    dead.close()
+                if select_errors >= 3 or not pending:
+                    for stuck in list(pending):
+                        stuck.close()
+                    pending.clear()
+                    last_error = OSError(errno.EBADF, f"connect wait failed: {error}")
+                    select_errors = 0
+                    if not waiting:
+                        raise last_error from None
                 continue
+            select_errors = 0
             for attempt in failed:
                 if attempt not in pending:
                     continue
@@ -479,6 +495,14 @@ def _connect_first(
     finally:
         for attempt in pending:
             attempt.close()
+
+
+def _socket_fd_invalid(sock: socket.socket) -> bool:
+    try:
+        fd = sock.fileno()
+    except (OSError, ValueError):
+        return True
+    return isinstance(fd, int) and fd < 0
 
 
 class _PinnedHTTPConnection(http.client.HTTPConnection):

@@ -7,16 +7,15 @@ time, so patches and reassignments on worldmedia_server stay in effect.
 """
 from __future__ import annotations
 
-import gzip
 import re
 import socket
 import sys
 import urllib.parse
-import zlib
 from http import HTTPStatus
 
 from worldmedia_backup import BackupError
 from worldmedia_media import MediaError
+from worldmedia_proxy_cache import decompress_gzip_bounded as _decompress_gzip_bounded
 from worldmedia_security import ApiError
 from worldmedia_songlog import SongLogError
 from worldmedia_starred import StarredSongsError
@@ -341,12 +340,15 @@ def handle_proxy(handler, server, method: str, query: str) -> None:
         # and bounds the decoded size). Otherwise ask for identity.
         client_gzip = handler._client_accepts_gzip(handler.headers.get_all("Accept-Encoding", []))
         cache_url = ""
+        cache_gen = None
         if method == "GET" and server.is_cacheable_proxy_url(url):
             policy = server.load_cache_policy(server.RUNTIME_PATHS.state_root)
             save_caches = bool(policy.get("save_caches", True))
             refresh_hours = int(policy.get("catalog_refresh_hours", 6))
             if save_caches:
                 cache_url = url
+                # Snapshot before the upstream fetch: a Purge mid-download must win.
+                cache_gen = server.PROXY_CATALOG_CACHE.generation
                 cached = server.PROXY_CATALOG_CACHE.get(url, refresh_hours=refresh_hours, save_caches=True)
                 if cached is not None:
                     if cached.stale:
@@ -373,6 +375,7 @@ def handle_proxy(handler, server, method: str, query: str) -> None:
             upstream.response.status or 200,
             content_encoding=encoding,
             cache_url=cache_url,
+            cache_generation=cache_gen,
         )
     except (ApiError, MediaError) as error:
         return handler._send_api_error(error)
@@ -416,8 +419,8 @@ def _send_cached_proxy(handler, server, cached, *, client_gzip: bool) -> None:
         payload = cached.gz_body
     else:
         try:
-            payload = gzip.decompress(cached.gz_body)
-        except OSError:
+            payload = _decompress_gzip_bounded(cached.gz_body, server.MAX_PROXY_CACHE_RAW_BYTES)
+        except ValueError:
             return handler.send_error(HTTPStatus.BAD_GATEWAY, "corrupt cache entry")
     handler.send_response(cached.status)
     handler.send_header("Content-Type", server.safe_upstream_content_type(cached.content_type))
@@ -438,7 +441,16 @@ def _send_cached_proxy(handler, server, cached, *, client_gzip: bool) -> None:
         handler.close_connection = True
 
 
-def _stream_upstream(handler, server, upstream, status: int, *, content_encoding: str = "", cache_url: str = "") -> None:
+def _stream_upstream(
+    handler,
+    server,
+    upstream,
+    status: int,
+    *,
+    content_encoding: str = "",
+    cache_url: str = "",
+    cache_generation: int | None = None,
+) -> None:
     try:
         response = getattr(upstream, "response", upstream)
         upstream_type = server.validated_upstream_content_type(
@@ -508,13 +520,19 @@ def _stream_upstream(handler, server, upstream, status: int, *, content_encoding
             handler.close_connection = True
             truncated = True
         if capture is not None and not truncated and len(capture) > 0:
-            gzip_ok = True
+            cache_ok = True
             if content_encoding == "gzip":
                 try:
-                    zlib.decompress(bytes(capture), 16 + zlib.MAX_WBITS)
-                except zlib.error:
-                    gzip_ok = False
-            if gzip_ok:
+                    _decompress_gzip_bounded(capture, server.MAX_PROXY_CACHE_RAW_BYTES)
+                except ValueError:
+                    cache_ok = False
+            if cache_ok:
+                try:
+                    policy = server.load_cache_policy(server.RUNTIME_PATHS.state_root)
+                    cache_ok = bool(policy.get("save_caches", True))
+                except Exception:
+                    cache_ok = False
+            if cache_ok:
                 server.PROXY_CATALOG_CACHE.store(
                     cache_url,
                     status=status,
@@ -525,6 +543,7 @@ def _stream_upstream(handler, server, upstream, status: int, *, content_encoding
                     body=bytes(capture),
                     is_gzipped=(content_encoding == "gzip"),
                     save_caches=True,
+                    expected_generation=cache_generation,
                 )
     finally:
         try:

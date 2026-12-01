@@ -58,10 +58,31 @@ Authenticode signing workflow. See the [release notes](RELEASE_NOTES_0.2.0.md).
   - Fixed **My Playlists** & **Favorites** filter lockup (Issue #6): isolated
     catalog `Country` / `Lang` / `Year` filters from personal collections
     (`src/modes/library/filter.js`, `personal-controls.js`), switched `Year`
-    inputs from `type="number"` to numeric text (`src/modes/library/shell.js`),
-    added a one-click **Clear filters** button to empty filtered views
-    (`src/modes/library/render.js`), and wired the `search` event alongside
-    `input` on the search field.
+    inputs from `type="number"` to numeric text (`src/modes/library/shell.js`,
+    applying at 0 or 4 digits), added a one-click **Clear filters** button to
+    empty filtered views (`src/modes/library/render.js`), and wired the
+    `search` event alongside `input` on the search field.
+- **Post-4-way-audit UI responsiveness, security & reliability pass.**
+  - Removed persistent `backdrop-filter: blur(...)` layers on opaque toolbars
+    and modal scrims, shrank `.player-bar` shadow, dropped `box-shadow`
+    transitions on cards/tiles (`70 ms` + instant `:active`), enabled
+    `immutable` caching on hashed `/assets/*` files (`worldmedia_server.py`),
+    added lazy-tab loading state + idle prefetch (`src/main.js`), guarded
+    `capture-ui.js` DOM writes + 15 s idle poll + `rAF`-coalesced
+    `player-bar-fit.js` + cached `loadEqState()`, short-circuited no-op
+    `applyTheme()` WinForms IPC, paced Browser PCM FFTs & stopped idle Browser
+    polling when closed/silent, narrowed `browser.js` overlay observer, skipped
+    background `chain.js` redraws on Favorites/My Playlists, and replaced
+    300-card `.is-playing` scans with 2-card `markPlayingCard()`.
+  - Hardened injected Browser scripts against `Object.prototype.toJSON`
+    spoofing and kept native `core.Source` authoritative (`worldmedia_browser.py`,
+    `worldmedia_browser_scripts/*.js`), added 25 MiB bounded gzip decompression
+    (`worldmedia_proxy_cache.py`, `worldmedia_routes_catalog.py`), fixed async
+    `pause_media()` mute-fallback race, guarded `cancelled=None` + select-error
+    loops in `worldmedia_media.py`, fixed `Settings → "What this means"`
+    first-visit focus and `openDialog()` stacking guard, cleared stale
+    `role="button"` on `#player-title`, and added a portable-launcher smoke
+    check to `.github/workflows/release-windows.yml`.
 - **Reproducible CI release workflow & SmartScreen readiness.**
   - Added `.github/workflows/release-windows.yml` (test gates, frontend build,
     portable ZIP + single EXE packaging, optional Authenticode PFX signing,
@@ -74,11 +95,13 @@ Authenticode signing workflow. See the [release notes](RELEASE_NOTES_0.2.0.md).
 - `npm run build` produced `v0.2.0` assets with `index-*.js` at `432.3 KB` and
   all lazy mode/dialog chunks cleanly separated.
 - `ruff check --select F,E9 .` reported 0 issues across all Python files.
-- `npm test` passed 2,356 JavaScript tests (0 failures), including all contract,
+- `npm test` passed 2,358 JavaScript tests (0 failures), including all contract,
   player, lazy-chunk, accessibility, My Playlists filter isolation, and browser
   script syntax tests.
-- `python -m unittest discover -s tests_python -p "test_*.py"` passed 1,089
-  Python tests (0 failures, 15 opt-in live/integration tests skipped).
+- `python -m unittest discover -s tests_python -p "test_*.py"` passed 1,093
+  Python tests (0 failures, 15 opt-in live/integration tests skipped), including
+  4 new security/concurrency regression tests in
+  `tests_python/test_audit_fixes.py`.
 - Live Playwright E2E verification in headless Chromium (`1366x860`) against
   built `frontend/` and an isolated `worldmedia_server` confirmed:
   - Heavy tab/dialog chunks (`tuner`, `computer`, `browser`, `now-playing`,
@@ -105,5 +128,5 @@ Authenticode signing workflow. See the [release notes](RELEASE_NOTES_0.2.0.md).
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `WorldMediaWindows.exe` | 14,299,163 | `E1DA65D7AFFF15F14EE94461C736B9FA51CC4F9920192E6F579194049D90BAE2` |
-| `WorldMediaWindows-0.2.0-portable.zip` | 15,642,225 | `15426C9E6F333B0C7B04CD4FD0DC815AC1BDB09619F9630F1084ACB55D2C07A8` |
+| `WorldMediaWindows.exe` | 14,303,534 | `60ACF4601B1D88E409127F8F40EDA6B222B2A914B341A9EAC204BEE87834F68B` |
+| `WorldMediaWindows-0.2.0-portable.zip` | 15,646,050 | `CDDABC3A116C9CDE211980FB909C37991121EAD0D5E793C367E5A377512F4B10` |

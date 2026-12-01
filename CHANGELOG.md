@@ -45,6 +45,25 @@ and optional Authenticode signing workflow.
   `build_single_exe.py`, bundled `worldmedia_browser_scripts/` in both single
   EXE and portable ZIP builds, and elevated the signed-runtime Portable ZIP as
   the recommended fastest-launch distribution.
+- **UI responsiveness & WebView2 snappiness pass:** Removed persistent
+  `backdrop-filter: blur(...)` compositor layers on opaque toolbars and modal
+  scrims, enabled `immutable` HTTP caching for hashed `/assets/*` JS/CSS chunks
+  (keeping `no-store` on HTML/API), added lazy-tab loading status + background
+  idle chunk prefetch, eliminated 3 s `capture-ui` → `player-bar-fit` reflow
+  storms, cached `loadEqState()`, short-circuited no-op `applyTheme()` WinForms
+  IPC calls, paced Browser PCM FFT polling & stopped idle Browser polling when
+  closed and silent, narrowed the Browser overlay `MutationObserver`, skipped
+  background Library grid redraws on Favorites/My Playlists, and replaced full
+  300-card `.is-playing` scans with 2-card `markPlayingCard()`.
+- **Post-audit security & reliability hardening:** Hardened all injected
+  Browser scripts against `Object.prototype.toJSON` spoofing and kept native
+  WebView2 `core.Source` authoritative for the address bar, bounded proxy gzip
+  decompression against gzip bombs (25 MiB cap), fixed async `pause_media()`
+  mute-fallback race, guarded `cancelled=None` + select-error loops in
+  `worldmedia_media.py`, fixed `Settings → "What this means"` first-visit focus
+  and `openDialog()` stacking guard, cleared stale `role="button"` on
+  `#player-title`, and added a portable-launcher smoke check to
+  `.github/workflows/release-windows.yml`.
 
 ### Visual Polish
 

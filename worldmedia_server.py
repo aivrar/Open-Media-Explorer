@@ -616,10 +616,25 @@ def schedule_process_exit(delay: float = 0.25) -> None:
     threading.Thread(target=exit_later, daemon=True).start()
 
 
-def shutdown_services(timeout: float = 12.0) -> bool:
-    """Stop all media work within one shared deadline before accepting exit."""
+_shutdown_services_lock = threading.Lock()
 
+
+def shutdown_services(timeout: float = 12.0) -> bool:
+    """Stop all media work within one shared deadline before accepting exit.
+
+    Concurrent callers (the exit thread and the native window's finally block)
+    run one at a time, so services never shut down twice in parallel.
+    """
     deadline = time.monotonic() + max(0.0, timeout)
+    if not _shutdown_services_lock.acquire(timeout=max(0.0, timeout)):
+        return False
+    try:
+        return _shutdown_services_locked(deadline)
+    finally:
+        _shutdown_services_lock.release()
+
+
+def _shutdown_services_locked(deadline: float) -> bool:
 
     def remaining() -> float:
         return max(0.0, deadline - time.monotonic())
@@ -660,6 +675,17 @@ def shutdown_services(timeout: float = 12.0) -> bool:
         and downloads_stopped
         and ffmpeg_stopped
     )
+
+
+_HASHED_ASSET_PATH = re.compile(r"/assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(?:js|css|ico|png|svg|webp|woff2?)")
+
+
+def _is_hashed_static_asset(raw_path: str) -> bool:
+    try:
+        path = urllib.parse.urlsplit(raw_path or "").path
+    except ValueError:
+        return False
+    return bool(_HASHED_ASSET_PATH.fullmatch(path))
 
 
 def _encode_computer_library(data: dict) -> tuple[bytes, bytes, int]:
@@ -784,7 +810,13 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
 
     def send_response(self, code, message=None):
         super().send_response(code, message)
-        if not self.path.startswith("/api/"):
+        if self.path.startswith("/api/"):
+            return
+        if code in (HTTPStatus.OK, HTTPStatus.NOT_MODIFIED) and _is_hashed_static_asset(self.path):
+            # Vite names every chunk by its content hash, so a cached copy can
+            # never go stale; keeping it lets WebView2 reuse its compiled code.
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        else:
             self.send_header("Cache-Control", "no-store, must-revalidate")
             self.send_header("Pragma", "no-cache")
             self.send_header("Expires", "0")

@@ -34,7 +34,21 @@ release & optional Authenticode signing workflow.
 - **Leaner single-file EXE:** Excluded 20 unused third-party and build-time
   modules (`cryptography`, `bcrypt`, `setuptools`, `jinja2`, `pydoc_data`,
   `PyInstaller`, `pefile`, `unittest`, etc.) from `build_single_exe.py`,
-  reducing both binary size and per-launch `%TEMP%` unpacking work.
+  dropping `WorldMediaWindows.exe` by ~6 MB (-30%) and cutting per-launch
+  `%TEMP%` unpacking work.
+- **Snappier clicks & lower background overhead:** Removed persistent
+  `backdrop-filter: blur(...)` compositor passes on opaque bars/modals, enabled
+  immutable caching for hashed `/assets/*` chunks + idle background tab
+  prefetch, eliminated 3 s player-bar reflow storms and redundant WinForms
+  `set_theme` IPC on minor toggles, paced Browser audio FFT & stopped idle
+  Browser polling when closed and silent, and skipped background Library redraws
+  while viewing Favorites or My Playlists.
+- **Security & reliability hardening:** Hardened Browser injected scripts
+  against `Object.prototype.toJSON` URL-bar/volume spoofing, bounded proxy gzip
+  decompression against gzip bombs, fixed async `pause_media()` mute-fallback
+  and `_connect_first` socket-error races, fixed `Settings → "What this means"`
+  scroll/focus and dialog stacking guards on lazy imports, and added a portable
+  launcher smoke test to CI.
 
 ### Visual Polish Across All 6 Themes
 

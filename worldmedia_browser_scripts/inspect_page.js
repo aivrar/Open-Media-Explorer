@@ -1,5 +1,13 @@
 
 (() => {
+  const wm = window.__wmBrowserMedia;
+  const serialize = (wm && typeof wm.stringify === 'function') ? wm.stringify : JSON.stringify;
+  const bare = (wm && typeof wm.bare === 'function')
+    ? wm.bare
+    : (fields) => Object.assign(Object.create(null), fields);
+  const bareList = (wm && typeof wm.bareList === 'function')
+    ? wm.bareList
+    : (list) => Object.setPrototypeOf(list, null);
   const absUrl = (raw) => {
     const text = String(raw || '').trim();
     if (!text) return '';
@@ -25,7 +33,7 @@
     const resolved = absUrl(raw);
     if (!resolved || seen.has(resolved)) return;
     seen.add(resolved);
-    streams.push({ url: resolved, kind });
+    streams.push(bare({ url: resolved, kind }));
   };
   for (const el of document.querySelectorAll('audio, video')) {
     const kind = el.tagName === 'VIDEO' ? 'video' : 'audio';
@@ -44,10 +52,10 @@
       pushUrl(href, kind);
     }
   }
-  return JSON.stringify({
-    url: location.href || '',
-    title: document.title || '',
+  return serialize(bare({
+    url: String(location.href || ''),
+    title: String(document.title || ''),
     artwork,
-    streams: streams.slice(0, 8),
-  });
+    streams: bareList(streams.slice(0, 8)),
+  }));
 })()

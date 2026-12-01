@@ -2,6 +2,12 @@
 (() => {
   if (window.__wmBrowserEq) return;
   const jsonStringify = JSON.stringify;
+  // Null-prototype payloads: a page-defined Object.prototype.toJSON can never rewrite what we serialize.
+  const objAssign = Object.assign;
+  const objCreate = Object.create;
+  const objSetProto = Object.setPrototypeOf;
+  const bare = (fields) => objAssign(objCreate(null), fields);
+  const bareList = (list) => objSetProto(list, null);
   const FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   const TYPES = [
     'lowshelf', 'peaking', 'peaking', 'peaking', 'peaking',
@@ -176,13 +182,13 @@
         const muted = typeof ytPlayer.isMuted === 'function'
           ? Boolean(ytPlayer.isMuted())
           : Boolean(el?.muted);
-        if (vol !== null) return { volume: vol, muted };
+        if (vol !== null) return bare({ volume: vol, muted });
       } catch (_) {}
     }
     if (!el) return null;
     const vol = clampPct(Number(el.volume) * 100);
     if (vol === null) return null;
-    return { volume: vol, muted: Boolean(el.muted) };
+    return bare({ volume: vol, muted: Boolean(el.muted) });
   }
 
   function applyAppVolumeToElement(el) {
@@ -331,7 +337,7 @@
   }
 
   function getVolumeState() {
-    return { seq: pageVolSeq, volume: pageVolPct, muted: pageMuted };
+    return bare({ seq: pageVolSeq, volume: pageVolPct, muted: pageMuted });
   }
 
   function getVolumeStateJson() {
@@ -558,17 +564,17 @@
   function status() {
     pruneSources();
     if (sourceEntries.size > 0 && ctx && ctx.state === 'suspended') {
-      return { state: 'suspended', reason: 'suspended', hooked: sourceEntries.size };
+      return bare({ state: 'suspended', reason: 'suspended', hooked: sourceEntries.size });
     }
-    if (isFlatBypassed(curve)) return { state: 'idle', reason: '', hooked: sourceEntries.size };
+    if (isFlatBypassed(curve)) return bare({ state: 'idle', reason: '', hooked: sourceEntries.size });
     if (sourceEntries.size > 0) {
-      return { state: 'attached', reason: '', hooked: sourceEntries.size };
+      return bare({ state: 'attached', reason: '', hooked: sourceEntries.size });
     }
     const all = collectLightMedia();
     const active = all.filter((el) => !el.paused && !el.ended && !isPrimerSrc(el));
-    if (active.length === 0) return { state: 'idle', reason: '', hooked: 0 };
+    if (active.length === 0) return bare({ state: 'idle', reason: '', hooked: 0 });
     const hasDrm = isDrmPlatform || pageUsesEme || active.some((el) => Boolean(el.mediaKeys || pendingEme.has(el)));
-    return { state: 'direct', reason: hasDrm ? 'drm' : 'cors', hooked: 0 };
+    return bare({ state: 'direct', reason: hasDrm ? 'drm' : 'cors', hooked: 0 });
   }
 
   function apply(nextCurve) {
@@ -643,6 +649,8 @@
       getVolumeState,
       getVolumeStateJson,
       stringify: jsonStringify,
+      bare,
+      bareList,
     }),
     configurable: false,
     enumerable: false,

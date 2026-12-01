@@ -22,6 +22,7 @@ import { removeSourceItems } from './catalog-store.js';
 import { createSnapshotManager } from './snapshots.js';
 import { createLineWatch } from './line-watch.js';
 import { updateComputerHits } from './computer.js';
+import { isPersonalSource } from './personal.js';
 import {
   renderResults, renderStatus, updateSidebarCounts,
   updateSentinelStatus, setSourceStatus, expandRenderWindow, effectiveStatusSources,
@@ -128,7 +129,9 @@ function resetBrowseProgress(sourceIds = fetchSourcesAllEnabled()) {
 
 function renderChainState() {
   if (!view.catalogActive) return;
-  renderResults();
+  // Favorites and My Playlists list saved items, not the catalog pool, so a
+  // background catalog arrival has nothing new to draw in their grid.
+  if (!isPersonalSource()) renderResults();
   renderStatus();
   updateSidebarCounts();
   updateSentinelStatus();

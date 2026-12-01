@@ -23,16 +23,27 @@ export function normalizeTheme(value) {
 }
 
 let activeTheme = 'system';
+let lastAppliedTheme = null;
+let lastAppliedRoot = null;
+let lastNativeTheme = null;
 let bridgeReadyListenerBound = false;
 let systemThemeListenerBound = false;
 
 function sendNativeTheme(theme) {
   const api = globalThis.window?.pywebview?.api;
   if (typeof api?.set_theme !== 'function') return false;
+  lastNativeTheme = theme;
   Promise.resolve(api.set_theme(theme)).catch(() => {
     // Native caption theming is cosmetic. The web theme remains authoritative.
   });
   return true;
+}
+
+function rootShowsTheme(root, theme) {
+  if (!root) return true;
+  if (root !== lastAppliedRoot) return false;
+  if (typeof root.getAttribute !== 'function') return true;
+  return (root.getAttribute('data-theme') || 'system') === theme;
 }
 
 function bindNativeThemeBridge() {
@@ -53,7 +64,16 @@ function bindNativeThemeBridge() {
 
 /** Apply one normalized theme immediately and mirror it to the native caption. */
 export function applyTheme(theme, root = globalThis.document?.documentElement) {
-  activeTheme = normalizeTheme(theme);
+  const next = normalizeTheme(theme);
+  // Saving unrelated settings re-applies the same theme. Skip the attribute
+  // write (a full style recalc) and the native caption IPC when nothing moved.
+  if (next === lastAppliedTheme && rootShowsTheme(root, next)) {
+    if (lastNativeTheme !== next) sendNativeTheme(next);
+    return next;
+  }
+  activeTheme = next;
+  lastAppliedTheme = next;
+  lastAppliedRoot = root || null;
   if (root) {
     if (activeTheme === 'system') root.removeAttribute('data-theme');
     else root.setAttribute('data-theme', activeTheme);

@@ -193,22 +193,49 @@ function resolveStorage(storage) {
   return storage || globalThis.localStorage;
 }
 
+// The player, overlay and capture bar all read the EQ profile, often several
+// times per action. Keep the parsed result keyed by the exact stored strings so
+// unchanged storage never pays for JSON.parse + normalize again.
+let eqCache = null;
+
+function copyEqState(value) {
+  if (typeof structuredClone === 'function') return structuredClone(value);
+  return JSON.parse(JSON.stringify(value));
+}
+
+function invalidateEqCache() {
+  eqCache = null;
+}
+
+function parseEqState(primaryRaw, extraRaw) {
+  const state = normalizeEqState(primaryRaw ? JSON.parse(primaryRaw) : null);
+  let extra;
+  try { extra = JSON.parse(extraRaw || 'null'); } catch (_) {}
+  if (!extra || typeof extra !== 'object') return state;
+  if (Array.isArray(extra.q?.global)) state.global.q = extra.q.global;
+  for (const scope of ['favorites', 'customPresets']) {
+    for (const [key, q] of Object.entries(extra.q?.[scope] || {})) {
+      if (Array.isArray(q) && Object.hasOwn(state[scope], key)) state[scope][key].q = q;
+    }
+  }
+  return normalizeEqState({ ...state, assignments: extra.assignments });
+}
+
 export function loadEqState(storage) {
   try {
     const target = resolveStorage(storage);
-    const raw = target?.getItem(EQ_STORAGE_KEY);
-    const state = normalizeEqState(raw ? JSON.parse(raw) : null);
-    let extra;
-    try { extra = JSON.parse(target?.getItem(EQ_EXTRA_STORAGE_KEY) || 'null'); } catch (_) {}
-    if (!extra || typeof extra !== 'object') return state;
-    if (Array.isArray(extra.q?.global)) state.global.q = extra.q.global;
-    for (const scope of ['favorites', 'customPresets']) {
-      for (const [key, q] of Object.entries(extra.q?.[scope] || {})) {
-        if (Array.isArray(q) && Object.hasOwn(state[scope], key)) state[scope][key].q = q;
-      }
+    const primaryRaw = target?.getItem(EQ_STORAGE_KEY) ?? null;
+    const extraRaw = target?.getItem(EQ_EXTRA_STORAGE_KEY) ?? null;
+    if (eqCache && eqCache.target === target
+      && eqCache.primaryRaw === primaryRaw && eqCache.extraRaw === extraRaw) {
+      // Callers mutate what they get back; hand out a copy, never the cache.
+      return copyEqState(eqCache.state);
     }
-    return normalizeEqState({ ...state, assignments: extra.assignments });
+    const state = parseEqState(primaryRaw, extraRaw);
+    eqCache = { target, primaryRaw, extraRaw, state: copyEqState(state) };
+    return state;
   } catch (_) {
+    invalidateEqCache();
     return freshEqState();
   }
 }
@@ -237,6 +264,7 @@ export function eqStorageEntries(eqState) {
 }
 
 export function saveEqState(eqState, storage, onError) {
+  invalidateEqCache();
   const normalized = normalizeEqState(eqState);
   const written = [];
   let target;
@@ -273,6 +301,7 @@ export function deleteFavoriteEq(itemId, storage) {
 }
 
 export function clearEqState(storage) {
+  invalidateEqCache();
   for (const key of [EQ_STORAGE_KEY, EQ_EXTRA_STORAGE_KEY]) {
     try { resolveStorage(storage)?.removeItem(key); } catch (_) {}
   }
