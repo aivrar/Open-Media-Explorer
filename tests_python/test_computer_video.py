@@ -102,11 +102,11 @@ class GridTests(unittest.TestCase):
             data = {"streams": streams, "format": {"duration": str(stale), "start_time": "100"}}
             with mock.patch.object(video, "_hdr_filters", return_value=True):
                 movie = video.movie_info("ffmpeg", "phone.mp4", data, 1)
-            self.assertEqual(movie.duration, 31)
-            self.assertIn("scale=608:1080", movie.filters)
-            self.assertIn("tonemap=hable", movie.filters)
-            self.assertIn("deint=interlaced", movie.filters)
-            self.assertIn("5.1", video.command(movie, 0, "libx264"))
+                self.assertEqual(movie.duration, 31)
+                self.assertIn("scale=608:1080", movie.filters)
+                self.assertIn("tonemap=hable", movie.filters)
+                self.assertIn("deint=interlaced", movie.filters)
+                self.assertIn("5.1", video.command(movie, 0, "libx264"))
 
     def test_invalid_durations_use_bounded_packet_samples(self):
         size = 64_000_000

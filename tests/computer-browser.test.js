@@ -848,6 +848,7 @@ test('50 cycles through every Computer view release observers, listeners, frames
     loadComputerLibrary: async () => ({ items, folders: saved, revision: 1 }),
     setTimeout(fn) { timers.add(fn); return fn; },
     clearTimeout(fn) { timers.delete(fn); },
+    now: () => 0,
   });
   await library.ensureComputerLibrary();
   const images = new Set();
