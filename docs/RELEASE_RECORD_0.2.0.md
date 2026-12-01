@@ -55,6 +55,13 @@ Authenticode signing workflow. See the [release notes](RELEASE_NOTES_0.2.0.md).
   - Unified non-SVG framed empty states across **Library**, **Computer**, **Now
     Playing**, and **Browser** (`src/styles/base.css`, `library.css`,
     `computer.css`, `now-playing.css`, `browser.css`).
+  - Fixed **My Playlists** & **Favorites** filter lockup (Issue #6): isolated
+    catalog `Country` / `Lang` / `Year` filters from personal collections
+    (`src/modes/library/filter.js`, `personal-controls.js`), switched `Year`
+    inputs from `type="number"` to numeric text (`src/modes/library/shell.js`),
+    added a one-click **Clear filters** button to empty filtered views
+    (`src/modes/library/render.js`), and wired the `search` event alongside
+    `input` on the search field.
 - **Reproducible CI release workflow & SmartScreen readiness.**
   - Added `.github/workflows/release-windows.yml` (test gates, frontend build,
     portable ZIP + single EXE packaging, optional Authenticode PFX signing,
@@ -67,8 +74,9 @@ Authenticode signing workflow. See the [release notes](RELEASE_NOTES_0.2.0.md).
 - `npm run build` produced `v0.2.0` assets with `index-*.js` at `432.3 KB` and
   all lazy mode/dialog chunks cleanly separated.
 - `ruff check --select F,E9 .` reported 0 issues across all Python files.
-- `npm test` passed 2,355 JavaScript tests (0 failures), including all contract,
-  player, lazy-chunk, accessibility, and browser script syntax tests.
+- `npm test` passed 2,356 JavaScript tests (0 failures), including all contract,
+  player, lazy-chunk, accessibility, My Playlists filter isolation, and browser
+  script syntax tests.
 - `python -m unittest discover -s tests_python -p "test_*.py"` passed 1,089
   Python tests (0 failures, 15 opt-in live/integration tests skipped).
 - Live Playwright E2E verification in headless Chromium (`1366x860`) against
@@ -97,5 +105,5 @@ Authenticode signing workflow. See the [release notes](RELEASE_NOTES_0.2.0.md).
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `WorldMediaWindows.exe` | 14,298,885 | `9EF4F4DC4DE6C17E33C00EDC7AE7DAA38AA59C3130A68D1326374C7138AA2534` |
-| `WorldMediaWindows-0.2.0-portable.zip` | 15,641,753 | `A315D2249117BEA23A1938D69B077F647C2CFF55FC4D4E7FA346D3B9E728BDFF` |
+| `WorldMediaWindows.exe` | 14,299,163 | `E1DA65D7AFFF15F14EE94461C736B9FA51CC4F9920192E6F579194049D90BAE2` |
+| `WorldMediaWindows-0.2.0-portable.zip` | 15,642,225 | `15426C9E6F333B0C7B04CD4FD0DC815AC1BDB09619F9630F1084ACB55D2C07A8` |

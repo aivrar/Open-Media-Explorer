@@ -10,6 +10,7 @@ import { pressTypeButton } from '../src/modes/library/personal-controls.js';
 import { normalizePersonalTypes, togglePersonalType } from '../src/modes/library/personal-types.js';
 
 class Element extends FakeElement {
+  set innerHTML(_value) { this.children = []; }
   append(...children) { children.forEach((child) => this.appendChild(child)); }
   replaceChildren(...children) { this.children = [...children]; }
 }
@@ -289,6 +290,7 @@ test('All Sources exposes uniform media-type chips and A-Z sort without Favorite
     selectSource('favorites');
     assert.equal(ui.browseControls.style.display, 'none');
     assert.equal(ui.personalControls.style.display, 'flex');
+    assert.equal(ui.chipsHost.style.display, 'none');
   } finally {
     renderedIds.clear();
     view.searchDebounced?.cancel?.();
@@ -300,6 +302,116 @@ test('All Sources exposes uniform media-type chips and A-Z sort without Favorite
     view.lastQuery = oldLastQuery;
     view.query = oldQuery;
     view.catalogRevision += 1;
+    Object.assign(ui, oldUi);
+    globalThis.document = oldDocument;
+    globalThis.IntersectionObserver = oldObserver;
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('catalog country/language/year filters never hide My Playlists or Favorites, and Clear filters recovers empty views', async () => {
+  const { itemPassesFilters } = await import('../src/modes/library/filter.js');
+  const { renderResults, clearLibraryFilters } = await import('../src/modes/library/render.js');
+  const { pauseCatalogWork } = await import('../src/modes/library/chain.js');
+  const { renderedIds } = await import('../src/modes/library/state.js');
+  const oldDocument = globalThis.document;
+  const oldObserver = globalThis.IntersectionObserver;
+  const oldFetch = globalThis.fetch;
+  const oldUi = { ...ui };
+  const oldSource = view.activeSource;
+  const oldItems = view.items;
+  const oldPlaylistId = view.playlistId;
+  const oldFilters = { ...view.filters };
+  const oldPersonal = {
+    favorites: { ...view.personalFilters.favorites },
+    playlists: { ...view.personalFilters.playlists },
+  };
+  const oldQuery = view.query;
+  const oldLastQuery = view.lastQuery;
+  const oldObserverRef = view.infiniteObserver;
+  try {
+    globalThis.document = {
+      createElement: (tag) => new Element('', tag),
+      createDocumentFragment: () => new Element('', 'fragment'),
+      createTextNode: (text) => new Element('', '#text', text),
+    };
+    globalThis.IntersectionObserver = class { observe() {} disconnect() {} };
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, data: { playlists: [] } }) });
+    renderedIds.clear();
+    view.activeSource = 'all';
+    view.items = [{ id: 'seed', source: 'radio-browser', type: 'radio', title: 'Seed' }];
+    view.query = '';
+    view.lastQuery = '';
+    view.playlistId = '';
+    view.filters = { type: '', types: [], sort: 'default', country: 'US', language: 'en', yearMin: 2020, yearMax: 2025 };
+    view.personalFilters.playlists = { query: '', type: [] };
+    view.personalFilters.favorites = { query: '', type: [], category: '' };
+    buildShell();
+
+    // Year inputs use text/numeric mode rather than type=number so scroll wheels cannot silently set a year filter.
+    assert.equal(ui.yearMinInput.getAttribute('type'), 'text');
+    assert.equal(ui.yearMinInput.getAttribute('inputmode'), 'numeric');
+    assert.equal(ui.yearMaxInput.getAttribute('type'), 'text');
+    assert.equal(ui.yearMaxInput.getAttribute('inputmode'), 'numeric');
+
+    const playlistChannel = { id: 'pl:1', source: 'playlist', type: 'tv', title: 'WatchFree News', country: '', language: '', year: null };
+    // Catalog filters still filter All Sources items lacking country/language/year.
+    assert.equal(itemPassesFilters({ ...playlistChannel, source: 'iptv-org' }), false);
+
+    // Switching to My Playlists hides catalog filter chips and ignores catalog country/language/year filters.
+    selectSource('playlists');
+    assert.equal(ui.chipsHost.style.display, 'none');
+    assert.equal(itemPassesFilters(playlistChannel), true);
+
+    // Search event clears personal query cleanly.
+    ui.searchInput.value = 'no-such-channel';
+    ui.searchInput.dispatchEvent(new Event('input'));
+    assert.equal(view.personalFilters.playlists.query, 'no-such-channel');
+    renderResults();
+    const empty = ui.resultsHost.children.find((node) => node.className === 'empty-state');
+    assert.ok(empty, 'empty state rendered');
+    const clearBtn = empty.children.find((node) => node.tagName === 'BUTTON' && node.textContent === 'Clear filters');
+    assert.ok(clearBtn, 'Clear filters button rendered when filters are active');
+
+    // Clicking Clear filters resets search query, type filter, and playlistId.
+    view.personalFilters.playlists.type = ['tv'];
+    view.playlistId = 'some-list';
+    clearLibraryFilters();
+    assert.equal(view.personalFilters.playlists.query, '');
+    assert.deepEqual(view.personalFilters.playlists.type, []);
+    assert.equal(view.playlistId, '');
+    assert.equal(ui.searchInput.value, '');
+
+    // Direct search-event clear (native search clear button) also syncs personal query.
+    ui.searchInput.value = 'abc';
+    ui.searchInput.dispatchEvent(new Event('input'));
+    assert.equal(view.personalFilters.playlists.query, 'abc');
+    ui.searchInput.value = '';
+    ui.searchInput.dispatchEvent(new Event('search'));
+    assert.equal(view.personalFilters.playlists.query, '');
+
+    // Switching to Favorites also ignores catalog country/language/year filters.
+    selectSource('favorites');
+    assert.equal(ui.chipsHost.style.display, 'none');
+    assert.equal(itemPassesFilters(playlistChannel), true);
+
+    // Returning to All Sources restores catalog filter chips visibility.
+    selectSource('all');
+    assert.equal(ui.chipsHost.style.display, '');
+  } finally {
+    pauseCatalogWork();
+    renderedIds.clear();
+    view.searchDebounced?.cancel?.();
+    view.searchDebounced = null;
+    view.infiniteObserver = oldObserverRef;
+    view.activeSource = oldSource;
+    view.items = oldItems;
+    view.playlistId = oldPlaylistId;
+    view.filters = oldFilters;
+    view.personalFilters.favorites = oldPersonal.favorites;
+    view.personalFilters.playlists = oldPersonal.playlists;
+    view.query = oldQuery;
+    view.lastQuery = oldLastQuery;
     Object.assign(ui, oldUi);
     globalThis.document = oldDocument;
     globalThis.IntersectionObserver = oldObserver;

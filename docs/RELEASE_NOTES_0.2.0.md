@@ -43,10 +43,16 @@ release & optional Authenticode signing workflow.
   thumbnails and crisp tags, and full-width empty states.
 - **Settings modal:** Framed section cards with accent headings, balanced row
   spacing, cleaner dividers, aligned controls, and responsive compact rules.
-- **Unified empty states:** Consistent framed surface, CSS-only accent badge
-  (no SVG), and clear typographic hierarchy across **Library**, **Computer**,
-  **Now Playing**, and **Browser** in Light, Dark, Midnight, Forest, Ember, and
-  Amethyst themes.
+- **Unified empty states & My Playlists filter fix:** Consistent framed surface,
+  CSS-only accent badge (no SVG), and clear typographic hierarchy across
+  **Library**, **Computer**, **Now Playing**, and **Browser** in Light, Dark,
+  Midnight, Forest, Ember, and Amethyst themes. Fixed a **My Playlists** /
+  **Favorites** filter trap where catalog `Country` / `Lang` / `Year` filters
+  could silently hide imported channels across tab switches: those catalog
+  filters no longer apply to personal collections, `Year` boxes use numeric text
+  (preventing accidental scroll-wheel changes), the search box listens to both
+  `input` and `search` events, and empty filtered views now include a one-click
+  **Clear filters** button.
 
 ### Reproducible Releases & SmartScreen Readiness
 

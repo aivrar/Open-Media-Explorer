@@ -58,6 +58,12 @@ and optional Authenticode signing workflow.
   Playing**, and **Browser** using theme tokens and CSS-only accents (zero SVG,
   full `prefers-reduced-motion` and `forced-colors` support across all 6
   themes).
+- Fixed **My Playlists** & **Favorites** filter lockup (Issue #6): isolated
+  catalog `Country` / `Lang` / `Year` filters from personal collections (hiding
+  those inputs on **My Playlists** and **Favorites**), switched `Year` inputs
+  from `type="number"` to numeric text so wheel scrolling cannot silently filter
+  out items, added a clickable **Clear filters** button to empty states, and
+  wired the native `search` event alongside `input` on the search box.
 
 ### Reproducible Releases & Windows SmartScreen Readiness
 

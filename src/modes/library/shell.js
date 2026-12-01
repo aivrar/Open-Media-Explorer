@@ -95,20 +95,24 @@ export function buildShell() {
   ui.languageInput.value = view.filters.language || '';
   ui.yearMinInput = el('input', {
     className: 'chip',
-    attrs: { type: 'number', placeholder: 'Year ≥', min: '1800', max: '2100' },
+    attrs: { type: 'text', inputmode: 'numeric', maxlength: '4', placeholder: 'Year \u2265', size: '5', 'aria-label': 'Minimum year' },
     style: { width: '90px' },
     on: { input: (e) => {
-      view.filters.yearMin = parseInt(e.target.value, 10) || null;
+      const digits = e.target.value.replace(/\D+/g, '').slice(0, 4);
+      if (e.target.value !== digits) e.target.value = digits;
+      view.filters.yearMin = parseInt(digits, 10) || null;
       renderResults(); renderStatus(); updateSentinelStatus();
     } },
   });
   ui.yearMinInput.value = view.filters.yearMin ?? '';
   ui.yearMaxInput = el('input', {
     className: 'chip',
-    attrs: { type: 'number', placeholder: 'Year ≤', min: '1800', max: '2100' },
+    attrs: { type: 'text', inputmode: 'numeric', maxlength: '4', placeholder: 'Year \u2264', size: '5', 'aria-label': 'Maximum year' },
     style: { width: '90px' },
     on: { input: (e) => {
-      view.filters.yearMax = parseInt(e.target.value, 10) || null;
+      const digits = e.target.value.replace(/\D+/g, '').slice(0, 4);
+      if (e.target.value !== digits) e.target.value = digits;
+      view.filters.yearMax = parseInt(digits, 10) || null;
       renderResults(); renderStatus(); updateSentinelStatus();
     } },
   });
@@ -186,19 +190,29 @@ export function buildShell() {
   // Debounced search.
   const debounced = debounce(() => { if (!isPersonalSource()) runSearch(); }, 300);
   view.searchDebounced = debounced;
-  ui.searchInput.addEventListener('input', (e) => {
+  ui.onClearCatalogQuery = () => {
+    debounced.cancel?.();
+    runSearch();
+  };
+  const handleSearchInput = (e) => {
+    const nextValue = e.target.value;
     if (isPersonalSource()) {
-      personalFilters().query = e.target.value;
+      const filters = personalFilters();
+      if (filters.query === nextValue && e.type === 'search') return;
+      filters.query = nextValue;
       renderResults(); renderStatus(); updateSentinelStatus();
       return;
     }
-    view.query = e.target.value;
+    if (view.query === nextValue && e.type === 'search') return;
+    view.query = nextValue;
     syncFilterAnchor();
     if (updateComputerHits()) {
       renderResults(); renderStatus(); updateSidebarCounts(); updateSentinelStatus();
     }
     debounced();
-  });
+  };
+  ui.searchInput.addEventListener('input', handleSearchInput);
+  ui.searchInput.addEventListener('search', handleSearchInput);
 
   // Infinite-scroll observer. Fires when the sentinel is within 1000 px
   // of the visible region of the results scroller, even if the user

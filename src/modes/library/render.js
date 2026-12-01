@@ -38,7 +38,7 @@ import {
 import { filterItems } from './filter.js';
 import { isPersonalSource, libraryPool, personalFilters } from './personal.js';
 import { normalizePersonalTypes, personalTypeFilterLabels, PERSONAL_TYPES, PLAYLIST_TYPES } from './personal-types.js';
-import { pressTypeButton } from './personal-controls.js';
+import { pressTypeButton, syncPersonalControls } from './personal-controls.js';
 import { getPlaylistItems, playlistsLoaded } from '../../lib/playlists.js';
 import { carriesFiles } from '../../lib/playlist-drop.js';
 import { mountPictureDropPreview } from './picture-drop.js';
@@ -169,8 +169,68 @@ let lastRenderWasFiltered = false;
 let stopCardAnchorRestore = null;
 
 function hasBoxFilters() {
+  if (isPersonalSource()) return false;
   const { country, language, yearMin, yearMax } = view.filters;
   return Boolean(country || language || yearMin != null || yearMax != null);
+}
+
+function hasClearableFilters() {
+  if (isPersonalSource()) {
+    const filters = personalFilters();
+    return Boolean(
+      (filters?.query || '').trim()
+      || normalizePersonalTypes(filters?.type).length > 0
+      || (view.activeSource === 'favorites' && filters?.category)
+      || (view.activeSource === 'playlists' && view.playlistId),
+    );
+  }
+  const browseTypes = normalizePersonalTypes(view.filters.types).filter((t) => t !== 'web');
+  return Boolean(
+    hasBoxFilters()
+    || (view.query || '').trim()
+    || (view.lastQuery || '').trim()
+    || (!view.filters.type && browseTypes.length > 0),
+  );
+}
+
+export function clearLibraryFilters() {
+  if (isPersonalSource()) {
+    const filters = personalFilters();
+    if (filters) {
+      filters.query = '';
+      filters.type = [];
+      if (view.activeSource === 'favorites') filters.category = '';
+    }
+    if (view.activeSource === 'playlists') view.playlistId = '';
+    syncPersonalControls();
+    renderResults();
+    renderStatus();
+    updateSentinelStatus();
+    return;
+  }
+  const hadQuery = Boolean((view.query || '').trim() || (view.lastQuery || '').trim());
+  view.filters.country = '';
+  view.filters.language = '';
+  view.filters.yearMin = null;
+  view.filters.yearMax = null;
+  view.filters.types = [];
+  if (ui.countryInput) ui.countryInput.value = '';
+  if (ui.languageInput) ui.languageInput.value = '';
+  if (ui.yearMinInput) ui.yearMinInput.value = '';
+  if (ui.yearMaxInput) ui.yearMaxInput.value = '';
+  if (hadQuery) {
+    view.query = '';
+    if (ui.searchInput) ui.searchInput.value = '';
+    if (typeof ui.onClearCatalogQuery === 'function') {
+      ui.onClearCatalogQuery();
+      return;
+    }
+    view.lastQuery = '';
+  }
+  syncPersonalControls();
+  renderResults();
+  renderStatus();
+  updateSentinelStatus();
 }
 
 function dropPendingFilterRestore() {
@@ -527,7 +587,8 @@ export function renderResults() {
         ? personalEmptyMessage() : view.query
         ? `Try a different search term, or pick a different source.`
         : `Type a search above, or browse a single source on the left.`;
-      const key = slowSources.length > 0 ? `${title} ${message}` : message;
+      const canClear = !sourceOff && slowSources.length === 0 && notices.length === 0 && hasClearableFilters();
+      const key = `${slowSources.length > 0 ? `${title} ${message}` : message}${canClear ? '|clear' : ''}`;
       // An empty view left over from another tab keeps its own message; replace it.
       if (ui.resultsHost.querySelector('.empty-state')?.getAttribute('data-message') !== key) {
         ui.resultsHost.innerHTML = '';
@@ -535,6 +596,14 @@ export function renderResults() {
         const empty = el('div', { className: 'empty-state', attrs: { 'data-message': key } });
         empty.appendChild(el('h3', { text: title }));
         empty.appendChild(el('p', { text: message }));
+        if (canClear) {
+          empty.appendChild(el('button', {
+            className: 'btn empty-state-clear',
+            text: 'Clear filters',
+            attrs: { type: 'button' },
+            on: { click: () => clearLibraryFilters() },
+          }));
+        }
         ui.resultsHost.appendChild(empty);
       }
     } else {

@@ -556,6 +556,7 @@ export function syncPersonalControls() {
   const playlist = view.activeSource === 'playlists';
   // Saved collections use the compact card layout (see library.css).
   ui.root?.classList.toggle('is-personal-view', personal);
+  if (ui.chipsHost) ui.chipsHost.style.display = personal ? 'none' : '';
   ui.personalControls.style.display = personal ? 'flex' : 'none';
   if (ui.browseControls) {
     const onTypeTab = Boolean(view.activeSource && view.activeSource.startsWith('type:'));

@@ -3,9 +3,9 @@
  * whether the item should be shown. No DOM, no mutation, no side effects.
  *
  * Favorites and imported playlists use independent local search/type filters,
- * without public-catalog query tags. Other tabs select the public catalog by
- * query generation, source, and type. Shared country/language/year filters
- * apply to both pools. Disabled providers never hide saved favorites.
+ * without public-catalog query tags or catalog country/language/year filters.
+ * Other tabs select the public catalog by query generation, source, type,
+ * country, language, and year. Disabled providers never hide saved favorites.
  */
 
 import { view } from './state.js';
@@ -98,14 +98,14 @@ export function itemPassesFilters(it, inCategory = favoritesCategoryTest(), igno
       const types = normalizePersonalTypes(view.filters.types).filter((t) => t !== 'web');
       if (types.length > 0 && types.length < PLAYLIST_TYPES.length && !types.includes(it.type)) return false;
     }
+    if (view.filters.country) {
+      if (!it.country || it.country.toUpperCase() !== view.filters.country.toUpperCase()) return false;
+    }
+    if (view.filters.language) {
+      if (!it.language || languageKey(it.language) !== languageKey(view.filters.language)) return false;
+    }
+    if (view.filters.yearMin != null && (it.year == null || it.year < view.filters.yearMin)) return false;
+    if (view.filters.yearMax != null && (it.year == null || it.year > view.filters.yearMax)) return false;
   }
-  if (view.filters.country) {
-    if (!it.country || it.country.toUpperCase() !== view.filters.country.toUpperCase()) return false;
-  }
-  if (view.filters.language) {
-    if (!it.language || languageKey(it.language) !== languageKey(view.filters.language)) return false;
-  }
-  if (view.filters.yearMin != null && (it.year == null || it.year < view.filters.yearMin)) return false;
-  if (view.filters.yearMax != null && (it.year == null || it.year > view.filters.yearMax)) return false;
   return true;
 }
