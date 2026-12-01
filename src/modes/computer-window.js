@@ -270,6 +270,9 @@ export function mountComputerWindow(viewport, list, {
     focus,
     destroy() {
       listeners.abort();
+      viewport.removeEventListener('scroll', scrolled);
+      viewport.removeEventListener('keydown', keydown);
+      if (!observer) win?.removeEventListener('resize', measure);
       observer?.disconnect();
       if (frame != null) cancelFrame?.(frame);
       for (const [index, row] of nodes) remove(index, row);

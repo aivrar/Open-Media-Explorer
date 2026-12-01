@@ -85,3 +85,40 @@ test('waveform activates for finite files, fetches real Computer peaks with abor
   assert.equal(seek.classList.contains('is-waveform'), false);
   assert.equal(canvas.classList.contains('is-active'), false);
 });
+
+test('long tracks advancing in sub-threshold 250ms ticks never freeze the waveform playhead', () => {
+  const { canvas, fills } = makeCanvas();
+  let drawCount = 0;
+  const origClear = canvas.getContext().clearRect;
+  canvas.getContext().clearRect = (...args) => { drawCount += 1; origClear(...args); };
+
+  const seek = new FakeElement('', 'input');
+  seek.disabled = false;
+  seek.getBoundingClientRect = () => ({ left: 0, width: 240, height: 32 });
+
+  const wf = createPlayerWaveform({ canvas, seek, win: {}, fetchWaveform: () => Promise.resolve(null) });
+  // 10-minute track: each 0.25s tick is 0.000417 (< 0.001) of duration.
+  wf.setItem({ id: 'computer:long-track', source: 'computer', _extra: { computer: { id: 'long-track' } } });
+  wf.setState({ enabled: true, position: 0, total: 600 });
+  const initialDraws = drawCount;
+  // Advance 120 seconds in 0.25s ticks (480 ticks, each smaller than 0.0005).
+  for (let sec = 0.25; sec <= 120; sec += 0.25) {
+    wf.setState({ enabled: true, position: sec, total: 600 });
+  }
+  assert.ok(drawCount - initialDraws >= 100, `expected continuous repaints, got only ${drawCount - initialDraws}`);
+  // Playhead pill (last drawn rect, width 2.2) should be near 20% across the 240px bar (~48px), NOT stuck at 0!
+  const playhead = fills.at(-1);
+  assert.ok(playhead && playhead.x > 35 && playhead.x < 65, `playhead stuck at x=${playhead?.x}`);
+
+  // Switching to a new track resets progress cleanly and keeps advancing.
+  wf.setItem({ id: 'computer:next-track', source: 'computer', _extra: { computer: { id: 'next-track' } } });
+  wf.setState({ enabled: true, position: 0, total: 480 });
+  const afterSwitchDraws = drawCount;
+  for (let sec = 0.25; sec <= 240; sec += 0.25) {
+    wf.setState({ enabled: true, position: sec, total: 480 });
+  }
+  assert.ok(drawCount - afterSwitchDraws >= 200, `expected continuous repaints after track switch, got ${drawCount - afterSwitchDraws}`);
+  const midHead = fills.at(-1);
+  assert.ok(midHead && midHead.x > 105 && midHead.x < 135, `playhead not near midpoint after switch: x=${midHead?.x}`);
+  wf.destroy();
+});

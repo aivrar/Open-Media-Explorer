@@ -4443,11 +4443,17 @@ function bindControls() {
     }
     seekFromControls(el, target);
   });
-  elements.seek.addEventListener('change', () => {
+  const finishSeek = () => {
     const el = getActiveEl();
-    if (!el) return;
-    el.__seeking = false;
-  });
+    if (el) el.__seeking = false;
+    if (elements.audio) elements.audio.__seeking = false;
+    if (elements.standby) elements.standby.__seeking = false;
+    if (elements.video) elements.video.__seeking = false;
+  };
+  elements.seek.addEventListener('change', finishSeek);
+  elements.seek.addEventListener('pointerup', finishSeek);
+  elements.seek.addEventListener('pointercancel', finishSeek);
+  elements.seek.addEventListener('blur', finishSeek);
   elements.nextBroken.addEventListener('click', () => {
     emit('player-broken-next');
   });

@@ -111,6 +111,10 @@ export function createPlayerWaveform({
   let progress = 0;
   let duration = 0;
   let hoverRatio = null;
+  let drawnActive = false;
+  let drawnProgress = -1;
+  let drawnDuration = -1;
+  let drawnWidth = 0;
   let controller = null;
   let observer = null;
   let destroyed = false;
@@ -202,6 +206,10 @@ export function createPlayerWaveform({
     }
 
     ctx.restore();
+    drawnActive = true;
+    drawnProgress = clampedProg;
+    drawnDuration = duration;
+    drawnWidth = rect?.width ? Math.round(rect.width) : cssWidth;
   }
 
   function setItem(item) {
@@ -214,6 +222,8 @@ export function createPlayerWaveform({
     controller = null;
     itemKey = nextKey;
     hoverRatio = null;
+    drawnProgress = -1;
+    drawnDuration = -1;
     if (!id) {
       peaks = syntheticWaveformPeaks('idle');
       if (active) draw();
@@ -247,9 +257,15 @@ export function createPlayerWaveform({
     const nextActive = Boolean(enabled);
     const nextDur = Number.isFinite(total) && total > 0 ? total : 0;
     const nextProg = nextDur > 0 ? Math.max(0, Math.min(1, (Number(position) || 0) / nextDur)) : 0;
-    const changed = nextActive !== active
-      || Math.abs(nextProg - progress) >= 0.001
-      || nextDur !== duration;
+    const rectWidth = Math.round(canvas.getBoundingClientRect?.()?.width || 0);
+    // Compare against the last *drawn* frame (never the last received progress),
+    // otherwise long tracks whose per-tick delta is smaller than the threshold
+    // silently advance `progress` without ever triggering a repaint.
+    const needsDraw = !drawnActive
+      || nextActive !== active
+      || nextDur !== drawnDuration
+      || (rectWidth > 0 && rectWidth !== drawnWidth)
+      || Math.abs(nextProg - drawnProgress) >= 0.0005;
     active = nextActive;
     duration = nextDur;
     progress = nextProg;
@@ -257,10 +273,14 @@ export function createPlayerWaveform({
     canvas.classList?.toggle?.('is-active', active);
     if (!active) {
       hoverRatio = null;
+      drawnActive = false;
+      drawnProgress = -1;
+      drawnDuration = -1;
+      drawnWidth = 0;
       if (seek.hasAttribute?.('title')) seek.removeAttribute('title');
       return;
     }
-    if (changed) draw();
+    if (needsDraw) draw();
   }
 
   const onMove = (event) => {
