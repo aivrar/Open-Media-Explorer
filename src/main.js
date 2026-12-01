@@ -20,13 +20,15 @@ import { initEqOverlay } from './lib/eq-overlay.js';
 import { initSleepTimer } from './lib/sleep-timer.js';
 import { initShutdownButton } from './lib/shutdown.js';
 import {
-  renderLibrary, showMyPlaylists, importLocalPlaylist, dropStationPicture, pictureDropTarget,
+  renderLibrary, showFavorites, showMyPlaylists, importLocalPlaylist, dropStationPicture, pictureDropTarget,
 } from './modes/library.js';
 import { renderTuner, tunerBand } from './modes/tuner.js';
 import { renderComputer } from './modes/computer.js';
 import { renderAbout } from './modes/about.js';
 import { renderNowPlaying } from './modes/now-playing.js';
 import { renderVisualizer } from './modes/visualizer.js';
+import { renderBrowser } from './modes/browser.js';
+import { setOpenBrowserHandler, subscribeBrowserState } from './lib/browser-client.js';
 import { playClock } from './lib/play-clock.js';
 import { initPersistenceNotice } from './lib/persistence-notice.js';
 import { initPlaylistDrop } from './lib/playlist-drop.js';
@@ -40,6 +42,7 @@ const MODES = {
   'now-playing': renderNowPlaying,
   // A thin shell; the visualizer itself is a separate chunk loaded on first open.
   visualizer: renderVisualizer,
+  browser: renderBrowser,
   about: renderAbout,
 };
 
@@ -74,7 +77,12 @@ function setMode(mode, options) {
   host.innerHTML = '';
   host.dataset.mode = mode;
   try {
-    MODES[mode](host, mode === 'library' ? { showInComputer: (entry) => setMode('computer', { entry }) } : options);
+    const modeOptions = mode === 'library'
+      ? { showInComputer: (entry) => setMode('computer', { entry }) }
+      : mode === 'browser'
+        ? { ...(options || {}), openFavorites: (groupId = '') => { showFavorites(groupId); setMode('library'); } }
+        : options;
+    MODES[mode](host, modeOptions);
   } catch (err) {
     console.error('Mode render failed:', err);
     host.innerHTML = `<div class="error-pane"><h2>Mode failed to load</h2><pre>${escape(err && err.stack || String(err))}</pre></div>`;
@@ -159,6 +167,11 @@ async function boot() {
   syncCatalogSourceSettings(state.settings);
   syncTechnicalDetails(state.settings);
   const modeButtons = document.querySelectorAll('.mode-btn');
+  const browserBtn = document.querySelector('.mode-btn[data-mode="browser"]');
+  setOpenBrowserHandler((url) => setMode('browser', { url }));
+  subscribeBrowserState((browserState) => {
+    browserBtn?.classList.toggle('has-browser-audio', browserState.playing_audio === true && browserState.muted !== true);
+  });
   const startMode = syncTopTabs(state.settings, modeButtons, state.settings.defaultMode);
   if (!unbindCatalogSettings) {
     unbindCatalogSettings = subscribe('settings-change', syncCatalogSourceSettings);

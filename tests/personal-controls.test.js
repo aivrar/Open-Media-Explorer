@@ -111,7 +111,7 @@ test('Library shell exposes local collection controls without triggering provide
     assert.equal(ui.personalType.getAttribute('aria-label'), 'Filter saved items by media type');
     assert.deepEqual(typeButtons.map((node) => [node.tagName, node.getAttribute('type'), node.getAttribute('data-type'), node.textContent]), [
       ['BUTTON', 'button', '', 'All'], ['BUTTON', 'button', 'radio', 'Radio'], ['BUTTON', 'button', 'tv', 'TV'],
-      ['BUTTON', 'button', 'audio', 'Audio'], ['BUTTON', 'button', 'video', 'Video'],
+      ['BUTTON', 'button', 'audio', 'Audio'], ['BUTTON', 'button', 'video', 'Video'], ['BUTTON', 'button', 'web', 'Web'],
     ]);
     assertPressed('');
     assert.equal(typeButtons[1].getAttribute('title'), 'Nothing here yet');
@@ -223,4 +223,86 @@ test('playlist groups stay together and the trailing actions wrap to the Favorit
   assert.match(css, /\.playlist-picker > select \{[^}]*max-width: 148px;/);
   assert.match(css, /\.playlist-action-end \{\s*flex-wrap: wrap;\s*justify-content: flex-end;\s*margin-left: auto;/);
   assert.match(css, /\.favorites-actions \{[^}]*flex-wrap: wrap;[^}]*gap: 8px;[^}]*margin-left: auto;/);
+});
+
+test('All Sources exposes uniform media-type chips and A-Z sort without Favorites actions', async () => {
+  const { filteredItemsForCurrentView } = await import('../src/modes/library/render.js');
+  const { renderedIds } = await import('../src/modes/library/state.js');
+  const oldDocument = globalThis.document;
+  const oldObserver = globalThis.IntersectionObserver;
+  const oldFetch = globalThis.fetch;
+  const oldUi = { ...ui };
+  const oldSource = view.activeSource;
+  const oldItems = view.items;
+  const oldFilters = { ...view.filters, types: [...(view.filters.types || [])] };
+  const oldObserverRef = view.infiniteObserver;
+  const oldLastQuery = view.lastQuery;
+  const oldQuery = view.query;
+  try {
+    const makeNode = (tag) => {
+      const node = new Element('', tag);
+      Object.defineProperty(node, 'childNodes', { get() { return this.children; } });
+      return node;
+    };
+    globalThis.document = { createElement: makeNode, createDocumentFragment: () => makeNode('fragment') };
+    globalThis.IntersectionObserver = class { observe() {} disconnect() {} };
+    globalThis.fetch = () => { assert.fail('Browse filter clicks must not fetch'); };
+    renderedIds.clear();
+    view.activeSource = 'all';
+    view.query = '';
+    view.lastQuery = '';
+    view.filters = { type: '', types: [], sort: 'default', country: '', language: '', yearMin: null, yearMax: null };
+    view.items = [
+      { id: 'r1', source: 'radio-browser', type: 'radio', title: 'Zulu Radio' },
+      { id: 't1', source: 'iptv-org', type: 'tv', title: 'Alpha TV' },
+      { id: 'a1', source: 'librivox', type: 'audio', title: 'Beta Audio' },
+      { id: 'v1', source: 'internet-archive', type: 'video', title: 'Gamma Video' },
+    ];
+    view.catalogRevision += 1;
+    buildShell();
+
+    assert.equal(ui.browseControls.style.display, 'flex');
+    assert.equal(ui.personalControls.style.display, 'none');
+    assert.deepEqual(ui.browseType.children.map((node) => node.textContent), ['All', 'Radio', 'TV', 'Audio', 'Video']);
+    assert.deepEqual(
+      ui.browseSort.children.filter((n) => n.tagName === 'BUTTON').map((n) => n.textContent),
+      ['Default', 'A\u2013Z'],
+    );
+
+    // Multi-select Radio + Video on All Sources
+    ui.browseType.children.find((n) => n.getAttribute('data-type') === 'radio').dispatchEvent(new Event('click'));
+    ui.browseType.children.find((n) => n.getAttribute('data-type') === 'video').dispatchEvent(new Event('click'));
+    assert.deepEqual(view.filters.types, ['radio', 'video']);
+    assert.deepEqual(filteredItemsForCurrentView().map((i) => i.id), ['r1', 'v1']);
+
+    // Sort A-Z orders Gamma Video before Zulu Radio
+    ui.browseSort.children.find((n) => n.getAttribute('data-sort') === 'name').dispatchEvent(new Event('click'));
+    assert.equal(view.filters.sort, 'name');
+    assert.deepEqual(filteredItemsForCurrentView().map((i) => i.id), ['v1', 'r1']);
+
+    // Sidebar type:* tab hides redundant type chips while keeping Sort visible
+    selectSource('type:radio');
+    assert.equal(ui.browseControls.style.display, 'flex');
+    assert.equal(ui.browseType.style.display, 'none');
+
+    // Favorites hides browseControls and shows personalControls
+    selectSource('favorites');
+    assert.equal(ui.browseControls.style.display, 'none');
+    assert.equal(ui.personalControls.style.display, 'flex');
+  } finally {
+    renderedIds.clear();
+    view.searchDebounced?.cancel?.();
+    view.searchDebounced = null;
+    view.infiniteObserver = oldObserverRef;
+    view.activeSource = oldSource;
+    view.items = oldItems;
+    view.filters = oldFilters;
+    view.lastQuery = oldLastQuery;
+    view.query = oldQuery;
+    view.catalogRevision += 1;
+    Object.assign(ui, oldUi);
+    globalThis.document = oldDocument;
+    globalThis.IntersectionObserver = oldObserver;
+    globalThis.fetch = oldFetch;
+  }
 });

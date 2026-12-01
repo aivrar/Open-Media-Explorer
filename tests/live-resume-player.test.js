@@ -784,7 +784,7 @@ test('Stop or a switch while a start still awaits audio resume never shows the o
   player.stop(); // while that start awaits audioEngine.resume()
   await stopped;
   await settle();
-  assert.equal(elements['player-bar'].hidden, true, 'Stop keeps the player bar hidden');
+  assert.equal(elements['player-bar'].classList.contains('is-idle'), true, 'Stop returns the player bar to its idle state');
   assert.notEqual(elements['player-title'].textContent, 'Station old');
   assert.equal(net.registrations, 0);
 

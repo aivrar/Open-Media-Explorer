@@ -13,7 +13,7 @@ test('appearance switches cover exactly the top tabs and Library is always shown
   const html = await readFile(new URL('../src/index.html', import.meta.url), 'utf8');
   const buttons = [...html.matchAll(/<button class="mode-btn[^"]*" data-mode="([^"]+)"[^>]*>([^<]+)<\/button>/g)];
   assert.deepEqual(buttons.map(([, id, label]) => [id, label]), Object.entries(TOP_TABS));
-  assert.deepEqual(Object.keys(TOP_TABS), ['library', 'tuner', 'computer', 'now-playing', 'visualizer', 'about']);
+  assert.deepEqual(Object.keys(TOP_TABS), ['library', 'tuner', 'computer', 'now-playing', 'visualizer', 'browser', 'about']);
   for (const path of ['../README.md', '../docs/wiki/02-using-the-application.md']) {
     const guide = await readFile(new URL(path, import.meta.url), 'utf8');
     const tabList = guide.match(/(?:The tabs are |^- )\*\*Library\*\*,\s+\*\*Tuner\*\*,[\s\S]*?\*\*About\*\*/m);

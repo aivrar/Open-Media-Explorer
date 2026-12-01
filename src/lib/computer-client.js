@@ -29,9 +29,9 @@ export function computerStatus(options = {}) {
   return controlRequest(COMPUTER_ROUTE + '/status', options);
 }
 
-export function startComputerScan(options = {}) {
+export function startComputerScan({ manual = false, ...options } = {}) {
   return controlRequest(COMPUTER_ROUTE + '/scan', {
-    ...options, method: 'POST', body: { action: 'start' },
+    ...options, method: 'POST', body: { action: 'start', ...(manual && { manual: true }) },
   });
 }
 
@@ -65,6 +65,11 @@ export function openComputerMedia(id, { convert = false, audio, standby = false,
 
 export function measureComputerLoudness(id, options = {}) {
   return controlRequest(COMPUTER_ROUTE + '/loudness', { ...options, method: 'POST', body: { id } });
+}
+
+export function loadComputerWaveform(id, options = {}) {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(id)) return Promise.resolve(null);
+  return controlRequest(COMPUTER_ROUTE + '/waveform/' + encodeURIComponent(id), options);
 }
 
 export function loadComputerSubtitle(id, key, options = {}) {

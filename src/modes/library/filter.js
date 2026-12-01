@@ -11,9 +11,10 @@
 import { view } from './state.js';
 import { getState } from '../../lib/state.js';
 import { isComputerItem } from '../../lib/item-model.js';
+import { isWebBookmarkItem, webItemUrl } from '../../lib/browser-client.js';
 import { isContentAllowed } from '../../lib/content-rating.js';
 import { isPersonalSource, personalFilters } from './personal.js';
-import { normalizePersonalTypes, PERSONAL_TYPES } from './personal-types.js';
+import { normalizePersonalTypes, PERSONAL_TYPES, PLAYLIST_TYPES } from './personal-types.js';
 import { favoriteGroupsSnapshot, UNCATEGORIZED } from '../../lib/favorite-groups.js';
 
 const languageAliases = new Map([
@@ -30,9 +31,9 @@ function languageKey(value) {
   return languageAliases.get(token) || token;
 }
 
-export function filterItems(items, { ignorePersonalTypes = false } = {}) {
+export function filterItems(items, { ignorePersonalTypes = false, ignoreBrowseTypes = false } = {}) {
   const inCategory = favoritesCategoryTest();
-  return items.filter((it) => itemPassesFilters(it, inCategory, ignorePersonalTypes));
+  return items.filter((it) => itemPassesFilters(it, inCategory, ignorePersonalTypes, ignoreBrowseTypes));
 }
 
 /** For the Favorites category chips: a test for "is this favorite in the
@@ -43,12 +44,12 @@ export function favoritesCategoryTest() {
   const category = personalFilters()?.category || '';
   if (!category) return null;
   const groups = favoriteGroupsSnapshot();
-  if (category === UNCATEGORIZED) return (id) => !groups.has(groups.groupOf(id));
+  if (category === UNCATEGORIZED) return (id) => groups.groupsOf(id).length === 0;
   if (!groups.has(category)) return null;
-  return (id) => groups.groupOf(id) === category;
+  return (id) => groups.inGroup(id, category);
 }
 
-export function itemPassesFilters(it, inCategory = favoritesCategoryTest(), ignorePersonalTypes = false) {
+export function itemPassesFilters(it, inCategory = favoritesCategoryTest(), ignorePersonalTypes = false, ignoreBrowseTypes = false) {
   const onFavorites = view.activeSource === 'favorites';
   const personal = isPersonalSource();
 
@@ -63,10 +64,15 @@ export function itemPassesFilters(it, inCategory = favoritesCategoryTest(), igno
   if (personal) {
     const filters = personalFilters();
     const types = ignorePersonalTypes ? [] : normalizePersonalTypes(filters.type);
-    if (types.length > 0 && types.length < PERSONAL_TYPES.length && !types.includes(it.type)) return false;
+    const maxTypes = (onFavorites ? PERSONAL_TYPES : PLAYLIST_TYPES).length;
+    if (types.length > 0 && types.length < maxTypes) {
+      const isWeb = isWebBookmarkItem(it);
+      const matchesType = types.includes(it.type) || (isWeb && types.includes('web'));
+      if (!matchesType) return false;
+    }
     const query = filters.query.trim().toLocaleLowerCase();
     // A renamed favorite is found by its new name and by the station's own.
-    const haystack = [it.title, it.originalTitle, it.description, ...(it.tags || [])].join(' ').toLocaleLowerCase();
+    const haystack = [it.title, it.originalTitle, it.description, webItemUrl(it), ...(it.tags || [])].join(' ').toLocaleLowerCase();
     if (query && !haystack.includes(query)) return false;
   } else {
     const local = isComputerItem(it);
@@ -85,7 +91,14 @@ export function itemPassesFilters(it, inCategory = favoritesCategoryTest(), igno
       && !view.activeSource.startsWith('type:')
       && it.source !== view.activeSource) return false;
 
-  if (!personal && view.filters.type && it.type !== view.filters.type) return false;
+  if (!personal) {
+    if (view.filters.type) {
+      if (it.type !== view.filters.type) return false;
+    } else if (!ignoreBrowseTypes) {
+      const types = normalizePersonalTypes(view.filters.types).filter((t) => t !== 'web');
+      if (types.length > 0 && types.length < PLAYLIST_TYPES.length && !types.includes(it.type)) return false;
+    }
+  }
   if (view.filters.country) {
     if (!it.country || it.country.toUpperCase() !== view.filters.country.toUpperCase()) return false;
   }

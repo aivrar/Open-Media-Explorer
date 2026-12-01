@@ -1,6 +1,7 @@
 /** The Visualizer tab and the Tuner share a lazy-loaded Visualizer mount. */
 import { getState, saveSettings, subscribe } from '../lib/state.js';
 import { getAudioSignal } from '../lib/player.js';
+import { isBrowserPlayingAudio } from '../lib/browser-client.js';
 import { TUNER_BACKGROUND_RELEASED, tunerBackgroundWanted } from '../lib/tuner-background.js';
 import { hostVisualizer, visualizerHolder } from '../lib/visualizer-slot.js';
 
@@ -28,6 +29,7 @@ export function showVisualizer(host, owner, {
       getSettings: () => state().settings,
       saveSettings: save,
       subscribeSettings: (fn) => on('settings-change', fn),
+      keepIdling: ({ background }) => background && (state().isPlaying === true || isBrowserPlayingAudio()),
       ...mountOptions,
     }),
   });
@@ -47,7 +49,11 @@ export function renderVisualizer(host, options) {
   const on = options?.on || subscribe;
   const unsubscribe = on('mode-change', (mode) => {
     if (mode !== 'visualizer') {
-      leaveTab(mode === 'tuner' && TUNER_BACKGROUND_RELEASED && tunerBackgroundWanted(state()));
+      leaveTab(
+        mode === 'tuner'
+        && TUNER_BACKGROUND_RELEASED
+        && tunerBackgroundWanted(state(), { browserPlaying: isBrowserPlayingAudio() }),
+      );
     }
   });
   leaveTab = (handoff = false) => {

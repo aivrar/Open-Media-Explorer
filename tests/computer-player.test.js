@@ -697,7 +697,7 @@ test('Computer files use the global player and in-memory queue', async (t) => {
     stopped.finish(response(media('protected-stopped')));
     await stopped.task;
     assert.equal(player.getCurrentItem(), null);
-    assert.equal(elements['player-bar'].hidden, true);
+    assert.equal(elements['player-bar'].classList.contains('is-idle'), true);
     await settle();
     assert.ok(requests.includes(media('protected-stopped').url + '/release'));
 

@@ -110,7 +110,7 @@ test('Clear local cache removes imported station edits and describes what it rem
   assert.equal(await saveStationStreams(item, { main: replacement, backups: [] }, { request }), true);
 
   const settings = await readFile(new URL('../src/lib/settings.js', import.meta.url), 'utf8');
-  assert.match(settings, /Clear local cache<\/label>\s*<span class="description">Removes favorites, stream address edits,/);
+  assert.match(settings, /Reset saved profile &amp; favorites<\/label>\s*<span class="description">Removes favorites, stream address edits,/);
 });
 
 test('a My Playlists edit is kept when the same station is reimported', async (t) => {

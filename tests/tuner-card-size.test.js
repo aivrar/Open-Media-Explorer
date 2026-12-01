@@ -46,8 +46,8 @@ test('the card size setting defaults to Small and accepts only the three sizes',
     assert.equal(normalizeSettings({ tunerCardSize: bad }).tunerCardSize, 'small');
     assert.equal(normalizeTunerCardSize(bad), 'small');
   }
-  assert.equal(tunerCardsShowPictures('small'), false);
-  assert.equal(tunerCardsShowPictures(undefined), false);
+  assert.equal(tunerCardsShowPictures('small'), true);
+  assert.equal(tunerCardsShowPictures(undefined), true);
   assert.equal(tunerCardsShowPictures('medium'), true);
   assert.equal(tunerCardsShowPictures('large'), true);
 });

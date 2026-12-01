@@ -186,7 +186,7 @@ export function albumsOf(songs) {
       album.duration += Number(track.duration) || 0;
       if (track.duration_estimated === true) album.duration_estimated = true;
       album.added = Math.max(album.added, Number(track.mtime) || 0);
-      if (!album.artEntryId && (track.art || track.has_cover)) album.artEntryId = track.id;
+      if (!album.artEntryId && !track.error && (track.art || track.has_cover)) album.artEntryId = track.id;
       if (track.artist !== sharedArtist) sharedArtist = '';
       minBitrate = Math.min(minBitrate, Number(track.bitrate) || 0);
       maxBitrate = Math.max(maxBitrate, Number(track.bitrate) || 0);
@@ -200,6 +200,7 @@ export function albumsOf(songs) {
     album.year ||= null;
     album.genre ||= '';
     album.error = album.tracks.find(({ error }) => error)?.error;
+    album.artError = album.artEntryId ? '' : album.error;
   }
   return [...groups.values()];
 }
@@ -337,7 +338,8 @@ export function artistsOf(songs) {
   for (const artist of artists) {
     artist.songs = sortBy(artist.entries, (song) => song.title || fileName(song));
     artist.albums = newestAlbums(albumsOf(artist.entries));
-    artist.artEntryId = artist.albums[0].artEntryId;
+    artist.artEntryId = artist.albums.find((album) => album.artEntryId)?.artEntryId || '';
+    artist.artError = artist.artEntryId ? '' : artist.error;
   }
   return sortGroups(artists, 'various artists');
 }
@@ -351,6 +353,10 @@ export function genresOf(songs) {
     }).filter(Boolean);
     return names.length ? new Map(names.map((name) => [normalize(name), name])).values() : ['Unknown'];
   });
+  for (const genre of genres) {
+    genre.artEntryId = genre.entries.find((entry) => !entry.error && (entry.art || entry.has_cover))?.id || '';
+    genre.artError = genre.artEntryId ? '' : genre.error;
+  }
   return sortGroups(genres, 'unknown');
 }
 
@@ -507,7 +513,11 @@ export function showsOf(videos) {
     }
     show.seasons = seasons;
     show.rows = [...rows.values()];
-    show.artEntryId = (entries.find(({ art }) => art) || entries[0]).id;
+    const coverEntry = entries.find((entry) => !entry.error && (entry.art || entry.has_cover))
+      || entries.find((entry) => !entry.error)
+      || entries[0];
+    show.artEntryId = coverEntry.id;
+    show.artError = coverEntry.error || '';
   }
   return sortGroups(shows);
 }
@@ -525,11 +535,6 @@ export function movieResolution({ width, height }) {
   if (width >= 1920 || height >= 1080) return '1080p';
   if (width >= 1280 || height >= 720) return '720p';
   return width > 0 || height > 0 ? 'SD' : '';
-}
-
-export function localVideoDetails(entry) {
-  return [movieResolution(entry), movieCodecs(entry), entry.channels > 2 && audioLayout(entry.channels)]
-    .filter(Boolean).join(' · ');
 }
 
 export function movieBadges(entry) {
@@ -561,9 +566,10 @@ export function booksOf(entries) {
     book.duration += Number(entry.duration) || 0;
     if (entry.duration_estimated === true) book.duration_estimated = true;
     book.error ||= entry.error;
-    if (!book.artEntryId && (entry.art || entry.has_cover)) book.artEntryId = entry.id;
+    if (!book.artEntryId && !entry.error && (entry.art || entry.has_cover)) book.artEntryId = entry.id;
   }
   for (const book of books.values()) {
+    book.artError = book.artEntryId ? '' : book.error;
     book.entries.sort((a, b) => compareBookFileOrder(bookFileOrder(a), bookFileOrder(b)));
   }
   return sortGroups([...books.values()]);

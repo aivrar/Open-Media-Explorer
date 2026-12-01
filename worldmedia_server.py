@@ -11,6 +11,7 @@ from __future__ import annotations
 import gzip
 import http.server
 import json
+import math
 import os
 import re
 import socket
@@ -27,9 +28,20 @@ from pathlib import Path
 from typing import Callable
 
 from worldmedia_backup import BackupError, create_backup
+from worldmedia_browser import NativeBrowserHost
+from worldmedia_browser_store import (
+    BrowserBookmarkStore,
+    extract_page_artwork_candidates,
+    normalize_web_url,
+    origin_artwork_fallbacks,
+    youtube_thumbnail_url,
+)
+from worldmedia_cache_policy import cache_stats, load_cache_policy, prune_caches, save_cache_policy
+from worldmedia_proxy_cache import ProxyCatalogCache, WebPreviewCache, is_cacheable_proxy_url
 from worldmedia_catalog import AssetRegistry, CatalogService, FIXED_METADATA_HOSTS
 from worldmedia_computer import COMPUTER_FOLDERS_FILENAME, ComputerFolders, FolderMismatch
 from worldmedia_computer_art import ART_ROUTE as COMPUTER_ART_ROUTE, ComputerArt, find_art_ffmpeg
+from worldmedia_computer_waveform import WAVEFORM_ROUTE as COMPUTER_WAVEFORM_ROUTE, ComputerWaveform
 from worldmedia_computer_convert import ComputerConvert
 from worldmedia_computer_video import HLS_ROUTE, ComputerVideo
 from worldmedia_computer_media import MEDIA_CHUNK_SIZE, MEDIA_ROUTE as COMPUTER_MEDIA_ROUTE, ComputerMedia, media_range
@@ -108,6 +120,7 @@ from worldmedia_security import (
     redact_text,
     success_envelope,
     validate_authenticated_get,
+    validate_control_host,
     validate_control_origin,
     validate_mutation,
     validate_token,
@@ -116,11 +129,11 @@ from worldmedia_updates import UpdateCheckError, check_latest_release
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.1.21"
+APP_VERSION = "0.1.22"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.1.21 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.1.22 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -164,6 +177,7 @@ COMPUTER_FOLDERS = ComputerFolders(
 )
 COMPUTER_ART = ComputerArt(RUNTIME_PATHS.state_root / "cache" / "computer-art",
                            ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths))
+COMPUTER_WAVEFORM = ComputerWaveform(ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths))
 COMPUTER_MEDIA = ComputerMedia(
     ComputerConvert(RUNTIME_PATHS.state_root / "cache" / "computer-convert",
                     ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths)),
@@ -180,8 +194,85 @@ STATION_IMAGES = StationImages(RUNTIME_PATHS.state_root)
 STATION_IMAGE_SLOTS = threading.BoundedSemaphore(8)
 # Hosts whose servers broke when asked for icy metadata; asked again after a while.
 ICY_REFUSED_HOSTS = RefusedIcyHosts()
+# Isolated Browser tab bookmarks and native WebView2 / WASAPI loopback host.
+BROWSER_BOOKMARKS = BrowserBookmarkStore(RUNTIME_PATHS.state_root / "state" / "browser-bookmarks.json")
+PROXY_CATALOG_CACHE = ProxyCatalogCache(RUNTIME_PATHS.state_root / "cache")
+WEB_PREVIEW_CACHE = WebPreviewCache(RUNTIME_PATHS.state_root / "cache")
+_WEB_PREVIEW_MAX_BYTES = 128 * 1024
+
+
+def _fetch_web_page_artwork_candidates(url: str) -> list[str]:
+    """Safely fetch up to 128 KiB of a public web page's HTML head and return ranked artwork candidates."""
+    upstream = None
+    final_url = url
+    try:
+        upstream = CATALOG_SERVICE.connector.open(
+            url,
+            method="GET",
+            headers={
+                "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                ),
+            },
+            accept_gzip=True,
+        )
+        final_url = upstream.url or url
+        response = upstream.response
+        status = int(response.status)
+        if status < 200 or status >= 300:
+            return origin_artwork_fallbacks(final_url)
+        content_type = (response.getheader("Content-Type", "") or "").split(";", 1)[0].strip().lower()
+        if content_type and content_type not in {"text/html", "application/xhtml+xml"}:
+            return origin_artwork_fallbacks(final_url)
+        encoding = (response.getheader("Content-Encoding", "identity") or "identity").strip().lower()
+        if encoding not in {"identity", "gzip", "deflate"}:
+            return origin_artwork_fallbacks(final_url)
+        raw = response.read(_WEB_PREVIEW_MAX_BYTES)
+        if encoding == "gzip":
+            try:
+                decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                data = decompressor.decompress(raw, _WEB_PREVIEW_MAX_BYTES)
+            except zlib.error:
+                return origin_artwork_fallbacks(final_url)
+        elif encoding == "deflate":
+            try:
+                decompressor = zlib.decompressobj(zlib.MAX_WBITS)
+                data = decompressor.decompress(raw, _WEB_PREVIEW_MAX_BYTES)
+            except zlib.error:
+                try:
+                    decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
+                    data = decompressor.decompress(raw, _WEB_PREVIEW_MAX_BYTES)
+                except zlib.error:
+                    return origin_artwork_fallbacks(final_url)
+        else:
+            data = raw
+        return extract_page_artwork_candidates(data, final_url, include_origin_fallbacks=True)
+    except Exception:
+        return origin_artwork_fallbacks(final_url)
+    finally:
+        if upstream is not None:
+            try:
+                upstream.close()
+            except Exception:
+                pass
+
+
+def _fetch_web_page_artwork(url: str) -> str:
+    """Return the top candidate feature image or icon URL for a public web page."""
+    candidates = _fetch_web_page_artwork_candidates(url)
+    return candidates[0] if candidates else ""
+BROWSER_HOST = NativeBrowserHost(RUNTIME_PATHS.state_root / "webview2_browser_data")
 
 CATALOG_BODY_LIMITS = {
+    "/api/v1/browser/action": 16 * 1024,
+    "/api/v1/browser/bookmarks/save": 16 * 1024,
+    "/api/v1/browser/bookmarks/remove": 2 * 1024,
+    "/api/v1/browser/bookmarks/restore-defaults": 1024,
+    "/api/v1/browser/preview-artwork": 4 * 1024,
+    "/api/v1/cache/policy": 2 * 1024,
+    "/api/v1/cache/purge": 1024,
     "/api/v1/streams/probe": 8 * 1024,
     "/api/v1/playlists/import": 48 * 1024 * 1024 + 8 * 1024,
     "/api/v1/playlists/export": PLAYLIST_EXPORT_BODY_LIMIT,
@@ -450,6 +541,7 @@ def finish_process_shutdown(delay: float = 0.25) -> None:
     try:
         graceful = shutdown_services(timeout=3.0)
         print(f"Shutdown cleanup finished: graceful={graceful}", file=sys.stderr, flush=True)
+        BROWSER_HOST.destroy_host_window()
     finally:
         time.sleep(delay)
         os._exit(0)
@@ -477,10 +569,13 @@ def shutdown_services(timeout: float = 12.0) -> bool:
 
     computer_media_stopped = COMPUTER_MEDIA.shutdown(timeout=remaining())
     computer_art_stopped = COMPUTER_ART.shutdown(timeout=remaining())
+    computer_waveform_stopped = COMPUTER_WAVEFORM.shutdown(timeout=remaining())
     computer_stopped = COMPUTER_FOLDERS.library.shutdown(timeout=remaining())
+    browser_stopped = BROWSER_HOST.shutdown(timeout=remaining())
     # Cancel metadata/artwork reads first; their registries contain only
     # ephemeral opaque IDs and never browser-profile favorites or EQ state.
     catalogs_stopped = CATALOG_SERVICE.shutdown(timeout=remaining())
+    proxy_cache_stopped = PROXY_CATALOG_CACHE.shutdown(timeout=remaining())
     assets_stopped = ASSET_REGISTRY.shutdown(timeout=remaining())
     recordings_stopped = RECORDING_SERVICE.shutdown(timeout=remaining())
     # Job cancellation signals active downloads without blocking on their
@@ -489,11 +584,19 @@ def shutdown_services(timeout: float = 12.0) -> bool:
     downloads_stopped = DOWNLOAD_SERVICE.shutdown(timeout=remaining())
     ffmpeg_stopped = FFMPEG_SERVICE.shutdown(timeout=remaining())
     MEDIA_REGISTRY.clear()
+    try:
+        if load_cache_policy(RUNTIME_PATHS.state_root).get("save_caches") is False:
+            prune_caches(RUNTIME_PATHS.state_root, force_all=True, include_browser_cache=not BROWSER_HOST.is_running())
+    except Exception:
+        pass
     return (
         computer_media_stopped
         and computer_art_stopped
+        and computer_waveform_stopped
         and computer_stopped
+        and browser_stopped
         and catalogs_stopped
+        and proxy_cache_stopped
         and assets_stopped
         and recordings_stopped
         and jobs_stopped
@@ -535,6 +638,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             or path.startswith("/api/v1/catalog/")
             or path.startswith("/api/v1/media/")
             or path.startswith("/api/v1/dash/")
+            or path.startswith("/api/v1/browser/")
             or path.startswith((COMPUTER_MEDIA_ROUTE, HLS_ROUTE))
         )
         if high_volume and 200 <= status < 400:
@@ -570,11 +674,21 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path.startswith("/api/"):
             return self._dispatch_api("GET")
+        try:
+            validate_control_host(self.headers, self.server.server_port)
+        except ApiError:
+            self.send_error(HTTPStatus.FORBIDDEN, "Forbidden")
+            return None
         return super().do_GET()
 
     def do_HEAD(self) -> None:
         if self.path.startswith("/api/"):
             return self._dispatch_api("HEAD")
+        try:
+            validate_control_host(self.headers, self.server.server_port)
+        except ApiError:
+            self.send_error(HTTPStatus.FORBIDDEN, "Forbidden")
+            return None
         return super().do_HEAD()
 
     def do_POST(self) -> None:
@@ -618,6 +732,20 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Pragma", "no-cache")
             self.send_header("Expires", "0")
 
+    def end_headers(self):
+        # Ensure clickjacking and MIME-sniffing defenses are present on every
+        # response without duplicating headers that specialized routes already
+        # emit (e.g. sandbox CSP on media/asset/proxy routes).
+        raw_headers = b"".join(getattr(self, "_headers_buffer", ()))
+        lower_headers = raw_headers.lower()
+        if b"\nx-frame-options:" not in lower_headers and not lower_headers.startswith(b"x-frame-options:"):
+            self.send_header("X-Frame-Options", "DENY")
+        if b"\ncontent-security-policy:" not in lower_headers and not lower_headers.startswith(b"content-security-policy:"):
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        if b"\nx-content-type-options:" not in lower_headers and not lower_headers.startswith(b"x-content-type-options:"):
+            self.send_header("X-Content-Type-Options", "nosniff")
+        super().end_headers()
+
     def _dispatch_api(self, method: str) -> None:
         parsed = urllib.parse.urlsplit(self.path)
         media_match = re.fullmatch(
@@ -648,6 +776,8 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             return self._handle_station_image(method, station_image_match.group(1), parsed.query)
         if parsed.path.startswith(COMPUTER_ART_ROUTE):
             return self._handle_computer_art(method, parsed.path[len(COMPUTER_ART_ROUTE):], parsed.query)
+        if parsed.path.startswith(COMPUTER_WAVEFORM_ROUTE):
+            return self._handle_computer_waveform(method, parsed.path[len(COMPUTER_WAVEFORM_ROUTE):])
         if parsed.path.startswith(HLS_ROUTE):
             return self._handle_computer_media(method, parsed.path[len(HLS_ROUTE):], parsed.query, hls=True)
         if parsed.path == SUBTITLE_ROUTE:
@@ -655,6 +785,8 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                                   session_token=SESSION_TOKEN, client_gone=lambda: client_went_away(self.connection))
         if parsed.path.startswith(COMPUTER_MEDIA_ROUTE):
             return self._handle_computer_media(method, parsed.path[len(COMPUTER_MEDIA_ROUTE):], parsed.query)
+        if parsed.path == "/api/v1/browser/audio-pcm":
+            return self._handle_control_api(method, parsed.path, parsed.query)
         if not rate_limit(self.client_address[0]):
             if parsed.path == "/api/v1" or parsed.path.startswith("/api/v1/"):
                 return self._send_api_error(ApiError(
@@ -678,6 +810,10 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/proxy":
             return self._handle_proxy(method, parsed.query)
         if parsed.path in ("/api/health", "/api/ping"):
+            try:
+                validate_control_host(self.headers, self.server.server_port)
+            except ApiError as error:
+                return self._send_api_error(error)
             return self._send_json({"ok": True, "app": APP_NAME, "port": PORT})
         if parsed.path == "/api/shutdown":
             if parsed.query:
@@ -735,6 +871,38 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
 
             if method == "GET":
                 validate_authenticated_get(self.headers, self.server.server_port, SESSION_TOKEN)
+                if path == "/api/v1/browser/state":
+                    return self._send_api_success(BROWSER_HOST.state())
+                if path == "/api/v1/browser/bookmarks":
+                    return self._send_api_success({"bookmarks": BROWSER_BOOKMARKS.list()})
+                if path == "/api/v1/browser/audio-pcm":
+                    since = -1
+                    if query:
+                        params = urllib.parse.parse_qs(query, keep_blank_values=False)
+                        raw_since = (params.get("since") or [""])[0]
+                        if raw_since:
+                            if not (raw_since.isascii() and raw_since.isdigit()):
+                                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_QUERY", "Invalid since sequence number.")
+                            since = int(raw_since)
+                    packet = BROWSER_HOST.read_audio_pcm(since_seq=since)
+                    if packet is None:
+                        self.send_response(HTTPStatus.NO_CONTENT)
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        return None
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(packet)))
+                    self.end_headers()
+                    self.wfile.write(packet)
+                    return None
+                if path in {"/api/v1/browser/action", "/api/v1/browser/bookmarks/save", "/api/v1/browser/bookmarks/remove", "/api/v1/browser/bookmarks/restore-defaults", "/api/v1/browser/preview-artwork"}:
+                    raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
+                if path == "/api/v1/cache/status":
+                    return self._send_api_success(cache_stats(RUNTIME_PATHS.state_root))
+                if path in {"/api/v1/cache/policy", "/api/v1/cache/purge"}:
+                    raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
                 if path == "/api/v1/playlists":
                     try:
                         playlists = PLAYLIST_STORE.list()
@@ -854,11 +1022,21 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                     return self._handle_computer_folders(path, body)
                 if path == "/api/v1/computer/scan":
                     action = body.get("action")
-                    if set(body) != {"action"} or action not in ("start", "cancel"):
+                    manual = body.get("manual", False)
+                    if (
+                        not set(body).issubset({"action", "manual"})
+                        or action not in ("start", "cancel")
+                        or type(manual) is not bool
+                    ):
                         raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_COMPUTER_SCAN", "Choose start or cancel.")
                     library = COMPUTER_FOLDERS.library
-                    operation = library.start if action == "start" else library.cancel
-                    return self._send_api_success(self._computer_library_call(operation))
+                    if action == "start":
+                        if manual:
+                            COMPUTER_ART.purge(remove_files=True)
+                        return self._send_api_success(
+                            self._computer_library_call(lambda: library.start(manual=manual))
+                        )
+                    return self._send_api_success(self._computer_library_call(library.cancel))
                 if path == "/api/v1/computer/stars":
                     return self._send_api_success(self._computer_stars_call(COMPUTER_FOLDERS.stars.update, body))
                 if path == "/api/v1/computer/loudness":
@@ -891,6 +1069,64 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                     except ValueError as error:
                         raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_PLAYLIST", str(error)) from error
                     return self._send_api_success({"valid": True})
+                if path == "/api/v1/browser/action":
+                    return self._send_api_success(self._handle_browser_action(body))
+                if path == "/api/v1/browser/bookmarks/save":
+                    try:
+                        return self._send_api_success(BROWSER_BOOKMARKS.save(body))
+                    except ValueError as error:
+                        raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOOKMARK", str(error)) from error
+                if path == "/api/v1/browser/bookmarks/remove":
+                    try:
+                        if set(body) != {"id"}:
+                            raise ValueError("Bookmark removal requires only its ID.")
+                        return self._send_api_success({"bookmarks": BROWSER_BOOKMARKS.remove(body["id"])})
+                    except ValueError as error:
+                        raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOOKMARK", str(error)) from error
+                if path == "/api/v1/browser/bookmarks/restore-defaults":
+                    return self._send_api_success({"bookmarks": BROWSER_BOOKMARKS.restore_defaults()})
+                if path == "/api/v1/browser/preview-artwork":
+                    return self._send_api_success(self._handle_browser_preview_artwork(body))
+                if path == "/api/v1/cache/policy":
+                    try:
+                        policy = save_cache_policy(RUNTIME_PATHS.state_root, body)
+                        browser_live = BROWSER_HOST.is_running()
+                        if policy["save_caches"] is False:
+                            CATALOG_SERVICE.clear_cache()
+                            ASSET_REGISTRY.clear_cache()
+                            PROXY_CATALOG_CACHE.clear()
+                            WEB_PREVIEW_CACHE.clear()
+                            COMPUTER_ART.purge()
+                            if browser_live:
+                                BROWSER_HOST.clear_disk_cache()
+                        result = prune_caches(
+                            RUNTIME_PATHS.state_root,
+                            force_all=not policy["save_caches"],
+                            protect_active_computer=True,
+                            include_browser_cache=not browser_live,
+                        )
+                        return self._send_api_success(result)
+                    except ValueError as error:
+                        raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_CACHE_POLICY", str(error)) from error
+                if path == "/api/v1/cache/purge":
+                    if body:
+                        raise ApiError(HTTPStatus.BAD_REQUEST, "UNEXPECTED_FIELDS", "Cache purge accepts an empty JSON object.")
+                    CATALOG_SERVICE.clear_cache()
+                    ASSET_REGISTRY.clear_cache()
+                    PROXY_CATALOG_CACHE.clear()
+                    WEB_PREVIEW_CACHE.clear()
+                    COMPUTER_ART.purge()
+                    browser_live = BROWSER_HOST.is_running()
+                    if browser_live:
+                        BROWSER_HOST.clear_disk_cache()
+                    return self._send_api_success(
+                        prune_caches(
+                            RUNTIME_PATHS.state_root,
+                            force_all=True,
+                            protect_active_computer=True,
+                            include_browser_cache=not browser_live,
+                        )
+                    )
                 if path in {"/api/v1/playlists/import", "/api/v1/playlists/link", "/api/v1/playlists/remove"}:
                     try:
                         if path.endswith("/link") or path.endswith("/import"):
@@ -944,6 +1180,8 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                         raise ApiError(HTTPStatus.BAD_REQUEST, "UNEXPECTED_FIELDS", "Catalog cache clearing accepts an empty JSON object.")
                     data = CATALOG_SERVICE.clear_cache()
                     data["asset_files_removed"] = ASSET_REGISTRY.clear_cache()
+                    data["proxy_cache_removed"] = PROXY_CATALOG_CACHE.clear()
+                    WEB_PREVIEW_CACHE.clear()
                     return self._send_api_success(data)
                 if path == "/api/v1/runtime/server-port":
                     if set(body) != {"port"}:
@@ -1393,6 +1631,22 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
         except Exception as error:
             self._computer_response_failed("picture", error, response_started)
 
+    def _handle_computer_waveform(self, method: str, identity: str) -> None:
+        try:
+            validate_authenticated_get(self.headers, self.server.server_port, SESSION_TOKEN)
+            if method != "GET":
+                raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "Waveforms support GET only.")
+            peaks = COMPUTER_WAVEFORM.read(
+                COMPUTER_FOLDERS, identity, client_gone=lambda: client_went_away(self.connection)
+            )
+            self._send_api_success({"id": identity, "peaks": peaks})
+        except ApiError as error:
+            self._send_api_error(error)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self._abort_relay_response()
+        except Exception as error:
+            self._computer_response_failed("waveform", error, False)
+
     def _handle_computer_media(self, method: str, token: str, query: str, *, hls=False) -> None:
         response_started = False
         try:
@@ -1828,6 +2082,122 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(body)
             self.wfile.flush()
 
+    def _handle_browser_action(self, body: dict) -> dict:
+        action = str(body.get("action") or "").strip().lower()
+        try:
+            if action == "navigate":
+                return BROWSER_HOST.navigate(str(body.get("url") or ""))
+            if action == "back":
+                return BROWSER_HOST.go_back()
+            if action == "forward":
+                return BROWSER_HOST.go_forward()
+            if action == "reload":
+                return BROWSER_HOST.reload()
+            if action == "stop":
+                return BROWSER_HOST.stop()
+            if action == "mute":
+                return BROWSER_HOST.set_muted(bool(body.get("muted")))
+            if action == "adblock":
+                return BROWSER_HOST.set_adblock(bool(body.get("enabled", True)))
+            if action == "bounds":
+                def _num(key: str) -> float:
+                    val = body.get(key, 0)
+                    if type(val) is bool:
+                        raise ValueError(f"Invalid bounds value for {key}.")
+                    num = float(0 if val is None else val)
+                    if not math.isfinite(num):
+                        raise ValueError(f"Non-finite bounds value for {key}.")
+                    return num
+
+                return BROWSER_HOST.set_bounds(
+                    _num("left"),
+                    _num("top"),
+                    _num("width"),
+                    _num("height"),
+                    _num("viewport_w"),
+                    _num("viewport_h"),
+                    bool(body.get("visible", False)),
+                )
+            if action == "pause_media":
+                return BROWSER_HOST.pause_media(auto_mute_fallback=bool(body.get("auto_mute_fallback", True)))
+            if action == "toggle_play":
+                raw_play = body.get("play")
+                return BROWSER_HOST.toggle_play(play=None if raw_play is None else bool(raw_play))
+            if action == "eq":
+                return BROWSER_HOST.set_eq(body.get("curve"))
+            if action == "inspect":
+                return {"page": BROWSER_HOST.inspect_page(), "state": BROWSER_HOST.state()}
+            if action == "collect":
+                return {"collected": BROWSER_HOST.collect_links(), "state": BROWSER_HOST.state()}
+            if action == "capture_preview":
+                return {"preview": BROWSER_HOST.capture_preview(), "state": BROWSER_HOST.state()}
+            if action == "clear_cookies":
+                return BROWSER_HOST.clear_cookies()
+        except (ValueError, TypeError) as error:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BROWSER_ACTION", str(error)) from error
+        except TimeoutError as error:
+            raise ApiError(HTTPStatus.GATEWAY_TIMEOUT, "BROWSER_TIMEOUT", str(error), retryable=True) from error
+        raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BROWSER_ACTION", "Unknown browser action.")
+
+    def _handle_browser_preview_artwork(self, body: dict) -> dict:
+        if not isinstance(body, dict) or not set(body).issubset({"url", "item_id"}):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BROWSER_PREVIEW", "Preview artwork requires url and item_id.")
+        raw_url = str(body.get("url") or "").strip()
+        item_id = str(body.get("item_id") or "").strip() or "browser-preview"
+        if len(item_id) > 512:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BROWSER_PREVIEW", "Preview item ID is too long.")
+        try:
+            clean_url = normalize_web_url(raw_url)
+        except ValueError as error:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BROWSER_PREVIEW", str(error)) from error
+
+        save_caches = bool(load_cache_policy(RUNTIME_PATHS.state_root).get("save_caches", True))
+        direct_art = youtube_thumbnail_url(clean_url)
+        if direct_art:
+            try:
+                registration = ASSET_REGISTRY.register({
+                    "url": direct_art,
+                    "source_id": "browser",
+                    "item_id": item_id,
+                })
+                relay_url = registration.public_data()["relay_url"]
+                return {"relay_url": relay_url, "artwork_url": direct_art}
+            except Exception:
+                return {"relay_url": "", "artwork_url": ""}
+
+        cached = WEB_PREVIEW_CACHE.get(clean_url) if save_caches else None
+        if cached is not None:
+            if not cached:
+                return {"relay_url": "", "artwork_url": ""}
+            try:
+                registration = ASSET_REGISTRY.register({
+                    "url": cached,
+                    "source_id": "browser",
+                    "item_id": item_id,
+                })
+                relay_url = registration.public_data()["relay_url"]
+                return {"relay_url": relay_url, "artwork_url": cached}
+            except Exception:
+                return {"relay_url": "", "artwork_url": ""}
+
+        candidates = _fetch_web_page_artwork_candidates(clean_url)[:5]
+        for cand in candidates:
+            try:
+                registration = ASSET_REGISTRY.register({
+                    "url": cand,
+                    "source_id": "browser",
+                    "item_id": item_id,
+                })
+                ASSET_REGISTRY.read(registration.token)
+                relay_url = registration.public_data()["relay_url"]
+                WEB_PREVIEW_CACHE.set(clean_url, cand, save_caches=save_caches)
+                return {"relay_url": relay_url, "artwork_url": cand}
+            except Exception:
+                continue
+
+        WEB_PREVIEW_CACHE.set(clean_url, "", save_caches=save_caches)
+        return {"relay_url": "", "artwork_url": ""}
+
     def _send_api_success(self, data, status: HTTPStatus = HTTPStatus.OK, *, compress: bool = False) -> None:
         self._send_json(success_envelope(data, getattr(self, "request_id", new_request_id())),
                         status=status, compress=compress)
@@ -1931,6 +2301,24 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             # and pass a gzip body on unchanged (the page's browser decodes it
             # and bounds the decoded size). Otherwise ask for identity.
             client_gzip = self._client_accepts_gzip(self.headers.get_all("Accept-Encoding", []))
+            cache_url = ""
+            if method == "GET" and is_cacheable_proxy_url(url):
+                policy = load_cache_policy(RUNTIME_PATHS.state_root)
+                save_caches = bool(policy.get("save_caches", True))
+                refresh_hours = int(policy.get("catalog_refresh_hours", 6))
+                if save_caches:
+                    cache_url = url
+                    cached = PROXY_CATALOG_CACHE.get(url, refresh_hours=refresh_hours, save_caches=True)
+                    if cached is not None:
+                        if cached.stale:
+                            PROXY_CATALOG_CACHE.schedule_revalidate(
+                                url,
+                                cached,
+                                PROXY_CONNECTOR,
+                                user_agent=USER_AGENT,
+                                save_caches=True,
+                            )
+                        return self._send_cached_proxy(cached, client_gzip=client_gzip)
             upstream = PROXY_CONNECTOR.open(url, method=method, headers=headers, body=body, accept_gzip=client_gzip)
             if upstream.response.status == HTTPStatus.NOT_FOUND and self._is_expected_librivox_empty(target, upstream.response):
                 upstream.close()
@@ -1941,7 +2329,12 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 raise ApiError(
                     HTTPStatus.BAD_GATEWAY, "PROXY_ENCODING_UNSUPPORTED", "Metadata source answered in an unsupported encoding."
                 )
-            return self._stream_upstream(upstream, upstream.response.status or 200, content_encoding=encoding)
+            return self._stream_upstream(
+                upstream,
+                upstream.response.status or 200,
+                content_encoding=encoding,
+                cache_url=cache_url,
+            )
         except (ApiError, MediaError) as error:
             return self._send_api_error(error)
         except (TypeError, ValueError):
@@ -2005,7 +2398,33 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             return ""
         return "gzip" if value == "gzip" and allow_gzip else None
 
-    def _stream_upstream(self, upstream, status: int, *, content_encoding: str = "") -> None:
+    def _send_cached_proxy(self, cached, *, client_gzip: bool) -> None:
+        if client_gzip:
+            payload = cached.gz_body
+        else:
+            try:
+                payload = gzip.decompress(cached.gz_body)
+            except OSError:
+                return self.send_error(HTTPStatus.BAD_GATEWAY, "corrupt cache entry")
+        self.send_response(cached.status)
+        self.send_header("Content-Type", safe_upstream_content_type(cached.content_type))
+        self._send_upstream_safety_headers()
+        if client_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(payload)))
+        for header_name, value in (cached.extra_headers or {}).items():
+            if header_name == "Link" and value and not re.search(r"[\r\n\0]", value):
+                self.send_header(header_name, value)
+        self.send_header("X-WorldMedia-Cache", "stale" if cached.stale else "hit")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(payload)
+            self.wfile.flush()
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            self.close_connection = True
+
+    def _stream_upstream(self, upstream, status: int, *, content_encoding: str = "", cache_url: str = "") -> None:
         try:
             response = getattr(upstream, "response", upstream)
             upstream_type = validated_upstream_content_type(
@@ -2031,6 +2450,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             # Catalog pagination and scheduler backoff depend on these exact
             # passive headers. Never forward arbitrary upstream headers (for
             # example cookies, CORS policy, redirects, or active content).
+            cached_extra: dict[str, str] = {}
             for header_name, max_length in (("Link", 16_384), ("Retry-After", 128)):
                 value = response.headers.get(header_name)
                 if (
@@ -2039,10 +2459,15 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                     and not re.search(r"[\r\n\0]", value)
                 ):
                     self.send_header(header_name, value)
+                    if header_name == "Link":
+                        cached_extra[header_name] = value
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
 
+            should_cache = bool(cache_url) and status == 200 and content_encoding in {"", "gzip"}
+            capture = bytearray() if should_cache else None
             total = 0
+            truncated = False
             while True:
                 chunk = response.read(64 * 1024)
                 if not chunk:
@@ -2051,12 +2476,27 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 if total > MAX_SIZE:
                     sys.stderr.write(f"[proxy] response > {MAX_SIZE} bytes; truncating\n")
                     self.close_connection = True
+                    truncated = True
                     break
+                if capture is not None:
+                    capture.extend(chunk)
                 try:
                     self.wfile.write(chunk)
                 except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
                     self.close_connection = True
                     return
+            if capture is not None and not truncated and len(capture) > 0:
+                PROXY_CATALOG_CACHE.store(
+                    cache_url,
+                    status=status,
+                    content_type=content_type,
+                    etag=response.headers.get("ETag", ""),
+                    last_modified=response.headers.get("Last-Modified", ""),
+                    extra_headers=cached_extra,
+                    body=bytes(capture),
+                    is_gzipped=(content_encoding == "gzip"),
+                    save_caches=True,
+                )
         finally:
             try:
                 upstream.close()

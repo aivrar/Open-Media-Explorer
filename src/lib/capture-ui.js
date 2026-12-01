@@ -1,6 +1,7 @@
 /** Player-bar download/record controls and backend job synchronization. */
 
 import { listCaptureJobs } from './capture-client.js';
+import { getBrowserState, isBrowserPlayingAudio, subscribeBrowserState } from './browser-client.js';
 import { getItemForDownload } from './player.js';
 import { safeExternalUrl } from './item-model.js';
 import { startItemDownload, cancelDownload, openDownloadsFolder } from './download-client.js';
@@ -108,30 +109,53 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
 
   function effectiveUiCurve() {
     const item = currentItem();
-    if (!item) return null;
-    if (eqPreview?.itemId === item.id) return eqPreview.curve;
-    return getEffectiveEq(loadEqState(), item.id, isFavorite(item.id));
+    const key = item?.id || '';
+    if (eqPreview?.itemId === key) return eqPreview.curve;
+    return getEffectiveEq(loadEqState(), key, item ? isFavorite(item.id) : false);
   }
 
   function renderEq() {
     const item = currentItem();
-    const engineBlocked = ['unavailable', 'error', 'suspended'].includes(eqEngineStatus.state);
+    const nativePlaying = getState().isPlaying === true;
+    const browserPlaying = !item && isBrowserPlayingAudio();
+    const browserState = browserPlaying ? getBrowserState() : null;
+    const engineBlocked = Boolean(item) && !browserPlaying && (
+      ['unavailable', 'error'].includes(eqEngineStatus.state)
+      || (eqEngineStatus.state === 'suspended' && nativePlaying)
+    );
     const curve = effectiveUiCurve();
-    const active = !engineBlocked && isEqCurveActive(curve);
     const bypassed = curve?.bypassed === true;
-    elements.eq.disabled = !item;
+    const browserSuspended = Boolean(
+      browserPlaying && !bypassed && isEqCurveActive(curve) && browserState?.eq_status === 'suspended',
+    );
+    const browserDirect = Boolean(
+      browserPlaying && !bypassed && isEqCurveActive(curve) && browserState?.eq_status === 'direct',
+    );
+    const active = !engineBlocked && !browserDirect && !browserSuspended && isEqCurveActive(curve);
+    elements.eq.disabled = false;
     elements.eq.classList.toggle('is-active', active);
-    elements.eq.classList.toggle('is-unavailable', engineBlocked);
-    elements.eq.dataset.engineState = eqEngineStatus.state || 'idle';
+    elements.eq.classList.toggle('is-unavailable', engineBlocked || browserSuspended);
+    elements.eq.dataset.engineState = browserSuspended
+      ? 'suspended'
+      : (browserDirect ? 'direct' : (eqEngineStatus.state || 'idle'));
     elements.eq.setAttribute('aria-pressed', active ? 'true' : 'false');
     elements.eqState.textContent = engineBlocked
       ? (eqEngineStatus.state === 'suspended' ? 'Suspended' : 'Unavailable')
-      : (bypassed ? 'Bypassed' : (active ? 'Active' : 'Flat'));
-    const title = !item
-      ? 'Select media to use the equalizer'
-      : (engineBlocked
-        ? `Equalizer unavailable. ${eqEngineStatus.reason || 'Audio processing could not start.'}`
-        : `Equalizer ${bypassed ? 'bypassed' : (active ? 'active' : 'flat')}`);
+      : browserSuspended
+        ? 'Suspended'
+        : browserDirect
+          ? 'Direct'
+          : (bypassed ? 'Bypassed' : (active ? 'Active' : 'Flat'));
+    const directReason = browserState?.eq_reason === 'drm'
+      ? 'This site uses protected (DRM) media, so the browser EQ cannot filter it. EQ still works on YouTube, SomaFM, and all Library/Tuner/Computer streams.'
+      : 'This site plays a stream that blocks browser EQ filtering (no CORS). EQ still works on YouTube, SomaFM, and all Library/Tuner/Computer streams.';
+    const title = engineBlocked
+      ? `Equalizer unavailable. ${eqEngineStatus.reason || 'Audio processing could not start.'}`
+      : browserSuspended
+        ? 'Browser audio equalizer is paused by browser autoplay policy. Click inside the page to resume.'
+        : browserDirect
+          ? `Equalizer bypassed by site. ${directReason}`
+          : `Equalizer ${bypassed ? 'bypassed' : (active ? 'active' : 'flat')}`;
     elements.eq.title = title;
     elements.eq.setAttribute('aria-label', title);
   }
@@ -192,15 +216,15 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
     const hasActiveCapture = jobs.some(
       (job) => job.kind !== 'ffmpeg-install' && ACTIVE_JOB_STATES.has(job.state),
     );
-    const captureOnly = !currentItem() && hasActiveCapture;
+    const browserActive = Boolean(
+      elements.bar.classList.contains('is-browser-playing') || getBrowserState().playing_audio === true,
+    );
+    const captureOnly = !currentItem() && !browserActive && hasActiveCapture;
     elements.bar.classList.toggle('is-capture-only', captureOnly);
     elements.app.classList.toggle('has-capture-only', captureOnly);
-    if (captureOnly) {
+    if (captureOnly && !elements.bar.classList.contains('is-collapsed')) {
       elements.bar.hidden = false;
       elements.app.classList.add('has-player');
-    } else if (!currentItem() && elements.bar.classList.contains('was-capture-only')) {
-      elements.bar.hidden = true;
-      elements.app.classList.remove('has-player');
     }
     elements.bar.classList.toggle('was-capture-only', captureOnly);
     elements.primary.dataset.state = view.state;
@@ -538,10 +562,8 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
   elements.secondary.addEventListener('click', () => perform(elements.secondary.dataset.action));
   elements.eq.addEventListener('click', () => {
     const item = currentItem();
-    if (item) {
-      emit('eq-user-gesture', { item });
-      emit('eq-open', { item });
-    }
+    emit('eq-user-gesture', { item });
+    emit('eq-open', { item });
   });
   unsubscribers.push(subscribe('content-policy-change', ({ current, currentItem: changedItem } = {}) => {
     if (current === true) return;
@@ -625,16 +647,27 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
   }));
   unsubscribers.push(subscribe('favorites-change', () => { eqPreview = null; renderEq(); }));
   unsubscribers.push(subscribe('eq-preview', (value) => {
-    if (value?.itemId === currentItem()?.id && value.curve) eqPreview = value;
+    if (value?.itemId === (currentItem()?.id || '') && value.curve) eqPreview = value;
     renderEq();
   }));
   unsubscribers.push(subscribe('eq-change', (value) => {
-    if (!value?.itemId || value.itemId === currentItem()?.id) eqPreview = null;
+    if (!value?.itemId || value.itemId === (currentItem()?.id || '')) eqPreview = null;
     renderEq();
   }));
   unsubscribers.push(subscribe('eq-engine-change', (status) => {
     eqEngineStatus = status || { state: 'error', reason: 'Audio processing state was lost.' };
     renderEq();
+  }));
+  unsubscribers.push(subscribe('playing-change', () => renderEq()));
+  unsubscribers.push(subscribeBrowserState((next, prev) => {
+    if (next.playing_audio !== prev?.playing_audio || next.muted !== prev?.muted) {
+      render();
+    } else if (
+      next.eq_status !== prev?.eq_status
+      || next.eq_reason !== prev?.eq_reason
+    ) {
+      renderEq();
+    }
   }));
   const onFocus = () => refresh();
   const onVisibility = () => {

@@ -272,7 +272,7 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
   player.stop();
   assertPlaying(elements, false);
   assert.equal(mediaPriorities.at(-1), false);
-  assert.equal(elements['player-bar'].hidden, true);
+  assert.equal(elements['player-bar'].classList.contains('is-idle'), true);
   assert.equal(elements['player-seek'].disabled, true);
   assert.equal(elements['player-time'].textContent, '--:--');
   assert.equal(player.getCurrentItem(), null);

@@ -258,9 +258,19 @@
 .np-heading-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.5em;
   min-width: 0;
 }
+.np-lists-btn {
+  font-size: 12px;
+  padding: 4px 10px;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.np-lists-btn[hidden] { display: none; }
 .np-title {
   margin: 0;
   min-width: 0;

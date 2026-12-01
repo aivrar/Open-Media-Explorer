@@ -40,6 +40,46 @@ _TITLE_START = re.compile(r"(?:^|;)\s*StreamTitle\s*=\s*'", re.IGNORECASE)
 _TITLE_END = re.compile(r"';\s*(?=$|[A-Za-z][A-Za-z0-9_]*\s*=)")
 _WHITESPACE = re.compile(r"\s+")
 _EDGE_SEPARATORS = re.compile(r"^(?:-+\s+)+|(?:\s+-+)+$")
+# iHeartMedia / Triton Digital / StreamTheWorld streams often pack key="value"
+# attributes inside ICY StreamTitle (e.g. title="...",artist="...",url="song_spot=..."
+# or Artist - text="Song" song_spot="T" MediaBaseId="0" ...).
+_STRUCTURED_MARKER = re.compile(
+    r'(?:^|[\s,;"])(?:song_spot|MediaBaseId|itunesTrackId|amgTrackId|amgArtistId|cartcutId|amgArtworkURL|TAID|TPID)\s*=\s*"',
+    re.IGNORECASE,
+)
+_KV_START = re.compile(
+    r'^(?:title|artist)\s*=\s*"[^"]*"\s*[,;\s]+(?:title|artist|url|song_spot|MediaBaseId)\s*=',
+    re.IGNORECASE,
+)
+_KV_TITLE = re.compile(r'(?:^|[\s,;"])title\s*=\s*"([^"]*)"', re.IGNORECASE)
+_KV_ARTIST = re.compile(r'(?:^|[\s,;"])artist\s*=\s*"([^"]*)"', re.IGNORECASE)
+_TEXT_FIELD = re.compile(r'^(?P<prefix>.*?)(?:^|[\s,;])text\s*=\s*"(?P<text>[^"]*)"(?P<rest>.*)$', re.IGNORECASE)
+
+
+def _extract_structured_title(text: str) -> str:
+    """Unpack iHeartMedia/Triton key-value blobs inside StreamTitle into plain text."""
+    has_marker = bool(_STRUCTURED_MARKER.search(text))
+    if _KV_START.search(text) or (has_marker and (_KV_TITLE.search(text) or _KV_ARTIST.search(text))):
+        title_match = _KV_TITLE.search(text)
+        artist_match = _KV_ARTIST.search(text)
+        title = title_match.group(1).strip() if title_match else ""
+        artist = artist_match.group(1).strip() if artist_match else ""
+        if artist and title:
+            return f"{artist} - {title}"
+        return artist or title
+    if has_marker:
+        text_match = _TEXT_FIELD.match(text)
+        if text_match:
+            prefix = _EDGE_SEPARATORS.sub("", text_match.group("prefix").strip()).strip(" -\u2013\u2014,;")
+            song = text_match.group("text").strip()
+            if prefix and song:
+                return f"{prefix} - {song}"
+            return prefix or song
+        marker = _STRUCTURED_MARKER.search(text)
+        if marker:
+            head = re.sub(r'(?:^|[\s,;]+)url\s*=\s*"?$', "", text[:marker.start()].strip(), flags=re.IGNORECASE)
+            return head.strip()
+    return text
 
 
 def parse_metaint(value: object) -> int | None:
@@ -275,7 +315,9 @@ def clean_stream_title(raw: str | None, station_names: Iterable[str] = ()) -> st
     """
     if not isinstance(raw, str):
         return None
-    text = _EDGE_SEPARATORS.sub("", _plain_text(html.unescape(raw))).strip()
+    text = _plain_text(html.unescape(raw))
+    text = _extract_structured_title(text)
+    text = _EDGE_SEPARATORS.sub("", text).strip()
     if not text or not any(character.isalnum() for character in text):
         return None
     folded = text.casefold()

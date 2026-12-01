@@ -30,6 +30,8 @@ import {
   MAX_FAVORITE_NAME_LENGTH, favoriteName, withFavoriteName, withoutFavoriteName,
 } from '../../lib/favorite-names.js';
 import { renameFavorite, resetFavoriteName } from '../../lib/favorite-rename.js';
+import { FAVORITE_GROUPS_EVENT, favoriteGroupsSnapshot } from '../../lib/favorite-groups.js';
+import { openCategoryMenu } from './card-category.js';
 import { didNotPlayNote, isSavedItem } from '../../lib/did-not-play-view.js';
 import { mountPictureDropPreview } from './picture-drop.js';
 import {
@@ -42,6 +44,7 @@ let detailItem = null;
 let detailTrouble = null;
 let detailQuality = null;
 let detailPicture = null;
+let detailListsCleanup = null;
 let detailKeyHandler = null;
 let detailArtworkAbort = null;
 let detailArtworkShown = null;
@@ -166,6 +169,8 @@ export function openDetail(item, options = {}) {
   stopOtherStreams();
   detailPartsCleanup?.();
   detailPartsCleanup = null;
+  detailListsCleanup?.();
+  detailListsCleanup = null;
   detailStreamEditor?.destroy();
   detailStreamEditor = null;
   // A saved favorite is shown under the name the user gave it, wherever the
@@ -247,6 +252,22 @@ export function openDetail(item, options = {}) {
     actions.appendChild(el('button', { className: 'btn btn-primary', text: 'Play', on: { click: () => playLibraryItem(item) } }));
   }
   if (item.__contentHidden !== true || isFavorite(item.id)) {
+    const listsBtn = el('button', {
+      className: 'btn',
+      text: 'Lists',
+      attrs: { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
+      on: { click: () => {
+        if (isFavorite(item.id)) openCategoryMenu(listsBtn, null, item);
+      } },
+    });
+    const syncListsBtn = () => {
+      const starred = isFavorite(item.id);
+      listsBtn.hidden = !starred;
+      if (!starred) return;
+      const names = favoriteGroupsSnapshot().namesOf(item.id);
+      listsBtn.textContent = names.length ? `Lists: ${names.join(', ')}` : 'Lists\u2026';
+      listsBtn.title = names.length ? `Favorites lists: ${names.join(', ')}` : 'Add to a Favorites list';
+    };
     const favBtn = el('button', {
       className: 'btn',
       text: isFavorite(item.id) ? '★ Favorited' : '☆ Favorite',
@@ -261,9 +282,14 @@ export function openDetail(item, options = {}) {
           favBtn.textContent = '★ Favorited';
           favBtn.setAttribute('aria-pressed', 'true');
         }
+        syncListsBtn();
       } },
     });
+    syncListsBtn();
+    detailListsCleanup?.();
+    detailListsCleanup = subscribe(FAVORITE_GROUPS_EVENT, syncListsBtn);
     actions.appendChild(favBtn);
+    actions.appendChild(listsBtn);
   }
   if (local && ui.showInComputer && isTabShown('computer', getState().settings) && computerFileState(item).entry) {
     actions.appendChild(el('button', {
@@ -550,6 +576,8 @@ export function closeDetail({ preserveSelection = false } = {}) {
   stopOtherStreams();
   detailPartsCleanup?.();
   detailPartsCleanup = null;
+  detailListsCleanup?.();
+  detailListsCleanup = null;
   if (ui.detailPanel) {
     ui.detailPanel.remove();
     ui.detailPanel = null;

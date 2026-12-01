@@ -119,10 +119,15 @@
   padding: 0;
   font: inherit;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
 }
 .tuner-band-switch { flex-wrap: wrap; }
-.tuner-band-switch button[data-band='audiobooks'] { width: auto; padding-inline: 8px; }
+.tuner-band-switch button[data-band='audiobooks'],
+.tuner-band-switch button[data-band='favorites'] {
+  width: auto;
+  padding-inline: 10px;
+}
 .tuner-playback {
   grid-column: 1 / -1;
   min-width: 0;
@@ -134,8 +139,7 @@
   color: var(--text-dim);
 }
 .tuner-playback span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tuner-playback canvas { width: 28px; height: 28px; color: white; background: #7a8694; border-radius: 3px; }
-.tuner-playback[hidden], .tuner-playback canvas[hidden] { display: none; }
+.tuner-playback[hidden] { display: none; }
 .tuner-band-switch button.is-active {
   background: var(--accent);
   color: var(--accent-contrast);
@@ -164,6 +168,16 @@
 
 .tuner-tools { justify-self: end; }
 .tuner-controls .tuner-tools { flex-wrap: wrap; }
+@media (max-width: 1080px) {
+  .tuner-controls {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 8px;
+  }
+  .tuner-controls .tuner-tools {
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+}
 
 .tuner-tools > .tuner-toggle {
   width: var(--tuner-control-height);
@@ -293,11 +307,11 @@
   font-size: min(4.5cqw, 15px);
   line-height: 1.2;
   color: var(--dial-text-dim);
-  letter-spacing: 1px;
+  letter-spacing: 0.3px;
 }
 .tuner-frequency .freq-num,
 .tuner-frequency .freq-unit {
-  width: 32cqw;
+  width: 100%;
   max-width: 100%;
   justify-self: center;
   overflow: hidden;
@@ -371,6 +385,8 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
+  padding-bottom: 2px;
+  margin-bottom: -2px;
 }
 .station-pill > .content-rating-badge { flex: none; }
 .station-pill small {
@@ -502,6 +518,11 @@
   transition: opacity 0.18s ease;
 }
 .pill-art-img.loaded { opacity: 1; }
+/* Feature images and media thumbnails for Web stops fill the box cleanly. */
+.pill-art-img.is-web-art {
+  padding: 0;
+  object-fit: cover;
+}
 /* The user's own station picture: whole and centred (never cropped) on the
    card itself, with no box colour or initials around it. */
 .pill-art-img.is-station-image {
@@ -576,3 +597,10 @@
 }
 
 .tuner-root.has-viz-bg > .tuner-controls { background: var(--bg-elev-1); }
+
+.tuner-open-browser-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.tuner-open-browser-btn[hidden] { display: none; }

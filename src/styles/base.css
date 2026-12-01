@@ -58,7 +58,6 @@
   --chrome: #11151b;
   --warm: #f6b44b;
   --danger: #f04848;
-  --success: #4ade80;
   /* Source hues are decorative identifiers only; every use also includes a
      text label/status. Light/system-light overrides keep the small marks
      visible on pale surfaces without changing source identity. */
@@ -75,7 +74,6 @@
   --radius-sm: 6px;
   --radius: 8px;
   --radius-lg: 12px;
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-2: 0 18px 48px rgba(0, 0, 0, 0.36);
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
@@ -101,17 +99,16 @@
   --text: #15161a;
   --text-dim: #4b4e57;
   --text-mute: #60656f;
-  --accent: #0f9488;
-  --accent-soft: rgba(15, 148, 136, 0.12);
-  --accent-strong: #0b766c;
-  --accent-deep: #075f58;
-  --accent-contrast: #001311;
+  --accent: #0b7c72;
+  --accent-soft: rgba(11, 124, 114, 0.12);
+  --accent-strong: #096860;
+  --accent-deep: #07554f;
+  --accent-contrast: #ffffff;
   --chrome: #dfeaf1;
   /* Slider tracks use the light palette's higher-contrast text colour. */
   --slider-track: var(--text-mute);
   /* Behind a station logo in the player bar: pale logos vanish on the light surface. */
   --logo-tile: #7a8694;
-  --shadow-1: 0 1px 2px rgba(15, 17, 21, 0.08);
   --shadow-2: 0 8px 24px rgba(15, 17, 21, 0.12);
   --source-radio-browser: #0b63b6;
   --source-iptv-org: #c62828;
@@ -220,16 +217,15 @@
     --text: #15161a;
     --text-dim: #4b4e57;
     --text-mute: #60656f;
-    --accent: #0f9488;
-    --accent-soft: rgba(15, 148, 136, 0.12);
-    --accent-strong: #0b766c;
-    --accent-deep: #075f58;
-    --accent-contrast: #001311;
+    --accent: #0b7c72;
+    --accent-soft: rgba(11, 124, 114, 0.12);
+    --accent-strong: #096860;
+    --accent-deep: #07554f;
+    --accent-contrast: #ffffff;
     --chrome: #dfeaf1;
     --slider-track: var(--text-mute);
     /* Behind a station logo in the player bar: pale logos vanish on the light surface. */
     --logo-tile: #7a8694;
-    --shadow-1: 0 1px 2px rgba(15, 17, 21, 0.08);
     --shadow-2: 0 8px 24px rgba(15, 17, 21, 0.12);
     --source-radio-browser: #0b63b6;
     --source-iptv-org: #c62828;
@@ -285,6 +281,10 @@ html, body {
   grid-template-rows: auto minmax(0, 1fr) var(--player-h);
 }
 
+#app.player-collapsed {
+  grid-template-rows: auto minmax(0, 1fr) 24px;
+}
+
 /* ============ Topbar ============ */
 
 .topbar {
@@ -293,7 +293,7 @@ html, body {
   --topbar-radius: var(--radius-sm);
   --topbar-line-height: 20px;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--topbar-gap);
   min-height: var(--topbar-h);
@@ -304,33 +304,10 @@ html, body {
   backdrop-filter: blur(18px);
 }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: var(--topbar-gap);
-  line-height: var(--topbar-line-height);
-  font-weight: 600;
-  letter-spacing: 0.2px;
-}
-
-.brand-glyph {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 30% 28%, #ffffff, var(--accent-strong) 28%, var(--accent) 58%, var(--accent-deep) 100%);
-  box-shadow: inset -2px -3px 6px rgba(0,0,0,0.35), 0 0 0 1px rgba(255,255,255,0.06);
-}
-
-.brand-name {
-  font-size: 14px;
-  color: var(--text);
-}
-
 .modes {
   display: flex;
   align-items: center;
-  justify-self: center;
+  justify-self: start;
   gap: var(--topbar-gap);
   min-width: 0;
   max-width: 100%;
@@ -372,9 +349,9 @@ html, body {
   gap: var(--topbar-gap);
 }
 
-/* Keep six tabs beside the brand and the full Sleep countdown down to
-   1001 px. The strip scrolls if the font needs more room. */
-@media (min-width: 1001px) and (max-width: 1240px) {
+/* Keep seven tabs beside the brand and the full Sleep countdown down to
+   1081 px. The strip scrolls if the font needs more room. */
+@media (min-width: 1081px) and (max-width: 1240px) {
   .topbar { padding: 0 12px; }
   .mode-btn { padding: 0 4px; }
 }
@@ -627,6 +604,12 @@ html, body {
      invisible until it has loaded), so the initials behind it do not show
      through the clear parts of a logo, as on the Library and Tuner cards. */
   background: var(--bg-elev-3);
+  transition: opacity 160ms ease;
+}
+#player-art:not([src]),
+#player-art[src=""] {
+  opacity: 0;
+  pointer-events: none;
 }
 /* A radio or TV station's own artwork (its logo, often a wide wordmark):
    whole and centred on that plain surface, as on the Library and Tuner
@@ -662,6 +645,30 @@ html, body {
 }
 .player-art-initials[hidden] { display: none; }
 
+/* Stylish resting emblem when nothing is playing (matching the brand orb + dial rings). */
+.player-art-initials.is-emblem {
+  background:
+    radial-gradient(circle at 36% 32%, color-mix(in srgb, var(--accent) 42%, transparent), transparent 56%),
+    radial-gradient(circle at 72% 74%, color-mix(in srgb, var(--accent-2, #5b8cff) 34%, transparent), transparent 58%),
+    linear-gradient(145deg, var(--bg-elev-2), var(--bg-elev-1));
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.player-art-initials.is-emblem::before {
+  content: "";
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 32%, #ffffff 0%, var(--accent) 46%, color-mix(in srgb, var(--accent) 30%, #0d1624) 100%);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent), 0 0 12px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.player-art-initials.is-emblem::after {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
 .player-text {
   display: flex;
   flex-direction: column;
@@ -695,6 +702,17 @@ html, body {
 }
 .player-fav.is-fav svg {
   fill: var(--accent);
+}
+.player-fav-cat {
+  margin-left: 0;
+  padding: 6px 5px;
+}
+.player-fav-cat.is-set,
+.player-fav-cat[aria-expanded="true"] {
+  color: var(--accent);
+}
+.player-fav-cat.is-set svg {
+  fill: none;
 }
 
 /* The station's name and the song grow with the window on large screens:
@@ -914,7 +932,7 @@ html, body {
   border-radius: 9px;
   background: var(--bg-elev-2);
   color: var(--text);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-2);
 }
 .player-track-menu button {
   display: grid;
@@ -1221,9 +1239,32 @@ html, body {
 
 .player-progress {
   grid-area: progress;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto minmax(96px, 1fr) auto;
   align-items: center;
   gap: 8px;
+}
+
+.player-progress > #player-meter { grid-column: 1; grid-row: 1; }
+.player-progress > #player-time { grid-column: 2; grid-row: 1; }
+.player-progress > #player-dur { grid-column: 4; grid-row: 1; }
+
+.player-waveform {
+  grid-column: 3;
+  grid-row: 1;
+  width: 100%;
+  min-width: 96px;
+  height: 32px;
+  display: block;
+  pointer-events: none;
+  z-index: 1;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.player-waveform.is-active {
+  visibility: visible;
+  opacity: 1;
 }
 
 .player-time {
@@ -1235,10 +1276,13 @@ html, body {
 }
 
 .player-seek {
+  grid-column: 3;
+  grid-row: 1;
+  z-index: 2;
   appearance: none;
   -webkit-appearance: none;
   flex: 1 1 96px;
-  width: 96px;
+  width: 100%;
   min-width: 96px;
   height: 24px;                     /* WCAG-friendly tap target */
   background: transparent;          /* track painted via ::-webkit-slider-runnable-track */
@@ -1280,14 +1324,73 @@ html, body {
   cursor: pointer;
 }
 .player-seek:disabled { opacity: 0.5; cursor: default; }
+.player-seek.is-waveform { height: 32px; }
+.player-seek.is-waveform::-webkit-slider-runnable-track { background: transparent; height: 32px; }
+.player-seek.is-waveform::-moz-range-track { background: transparent; height: 32px; }
+.player-seek.is-waveform::-webkit-slider-thumb {
+  width: 14px;
+  height: 32px;
+  margin-top: 0;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.player-seek.is-waveform::-moz-range-thumb {
+  width: 14px;
+  height: 32px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.player-seek.is-waveform:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
 /* A live stream has no length to move along (lib/player.js): the seek bar
    and the length are not shown, but keep their space so the bar stays put. */
 .player-seek.is-no-length, .player-time.is-no-length { visibility: hidden; }
+.player-progress:has(#player-seek.is-no-length) > #player-waveform { visibility: hidden; }
 .player-bar:not(.is-capture-only):has(:where(#player-seek.is-live)) {
   grid-template-columns: minmax(160px, 1fr) auto auto auto auto;
 }
 .player-time { flex: none; }
+.player-progress:has(#player-seek.is-live) { grid-template-columns: auto auto; }
 .player-progress:has(#player-seek.is-live) > :is(#player-seek, #player-dur) { display: none; }
+.player-progress:has(#player-seek.is-live) > #player-waveform { display: none; }
+.player-progress:has(#player-seek.is-live) > #player-time {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 32px;
+  width: auto;
+  min-width: 102px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-elev-2));
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.2px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 8%, transparent);
+}
+.player-progress:has(#player-seek.is-live) > #player-time::before {
+  content: "LIVE";
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.75px;
+  color: var(--accent-strong);
+  padding-left: 13px;
+  padding-right: 8px;
+  border-right: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  background: radial-gradient(circle at 4.5px 50%, var(--accent-strong) 0 3.2px, transparent 3.9px);
+}
 
 .player-volume {
   grid-area: volume;
@@ -1563,7 +1666,7 @@ html, body {
   margin: 14px 18px 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
   background:
     linear-gradient(to bottom, transparent 24.5%, var(--border) 25%, transparent 25.5%, transparent 74.5%, var(--border) 75%, transparent 75.5%),
     var(--bg-elev-2);
@@ -1604,7 +1707,7 @@ html, body {
   align-items: center;
   min-width: 58px;
   padding: 7px 4px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
   color: var(--text-dim);
 }
 .eq-band.is-preamp {
@@ -1868,7 +1971,7 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 .tool-card {
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
   background: var(--bg-elev-2);
 }
 .tool-card-head, .tool-actions {
@@ -1916,7 +2019,7 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 .runtime-card {
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
   background: var(--bg-elev-2);
 }
 .runtime-path {
@@ -1959,7 +2062,6 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 }
 
 /* ============ Utility ============ */
-.hidden { display: none !important; }
 
 .spinner-inline {
   display: inline-block;
@@ -1977,18 +2079,17 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 ::-webkit-scrollbar-thumb { background: var(--slider-track, var(--bg-elev-3)); border-radius: 6px; border: 2px solid var(--bg); }
 ::-webkit-scrollbar-thumb:hover { background: var(--slider-track, var(--border-strong)); }
 
-@media (max-width: 1000px) {
+@media (max-width: 1080px) {
   .topbar {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: 1fr;
     grid-template-areas:
-      "brand tools"
-      "modes modes";
+      "tools"
+      "modes";
     padding: 10px 12px;
   }
 
-  .brand { grid-area: brand; }
   .topbar-tools { grid-area: tools; }
-  .modes { grid-area: modes; }
+  .modes { grid-area: modes; justify-self: center; }
   .mode-btn {
     min-width: 82px;
     padding: 0 12px;
@@ -1999,7 +2100,6 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 
 @media (max-width: 560px) {
 
-  .brand-name { font-size: 13px; }
   .sleep-timer label { min-width: 0; }
   .sleep-timer label span { display: none; }
   .mode-btn {
@@ -2135,4 +2235,68 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
     border: 1px solid CanvasText;
     background: CanvasText !important;
   }
+}
+
+.player-bar.is-idle .player-title {
+  color: var(--text-dim);
+}
+
+.player-bar.is-idle .player-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.player-bar.is-browser-playing .player-title {
+  cursor: pointer;
+}
+
+.player-bar.is-browser-playing .player-title:hover {
+  color: var(--accent);
+}
+
+.player-bar-hide {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--text-mute);
+}
+
+.player-bar-hide:hover {
+  color: var(--text);
+}
+
+#app.player-collapsed {
+  --player-h: 24px;
+}
+
+.player-bar-restore {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 14px;
+  height: 24px;
+  background: color-mix(in srgb, var(--chrome) 96%, transparent);
+  border-top: 1px solid var(--border);
+  z-index: 10;
+}
+
+.player-bar-show-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.player-bar-show-btn:hover {
+  border-color: var(--accent);
+  color: var(--text);
 }

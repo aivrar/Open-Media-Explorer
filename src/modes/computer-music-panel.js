@@ -43,23 +43,66 @@ export function mountComputerMusicPanel(layout, {
   const parents = [];
   let pointerPlayback;
   let secondPress = false;
+  let suppressNextDblclick = false;
+  let lastToggle = null; // { at, x, y } from a click that opened/closed the panel
+  const DOUBLE_CLICK_MS = 500;
+  const DOUBLE_CLICK_RADIUS_PX = 14;
+  const nowMs = () => (win?.performance || performance).now();
 
-  // Opening or closing moves the tiles. Use the native click count from the
-  // second press even when the browser now sees a different element there.
+  function isTilePlaying(type, next) {
+    const activeId = currentId?.();
+    if (!activeId || !next) return false;
+    const rawId = activeId.startsWith('computer:') ? activeId.slice('computer:'.length) : activeId;
+    const matches = (entry) => entry && (entry.id === rawId || entry.id === activeId);
+    if (type === 'album') return Boolean(next.tracks?.some(matches));
+    if (type === 'artist') return Boolean(next.songs?.some(matches));
+    if (type === 'genre') return Boolean(next.entries?.some(matches));
+    if (type === 'folder') {
+      if (next.entries?.some(matches)) return true;
+      return folderPlaybackEntries(next).some(matches);
+    }
+    return false;
+  }
+
+  function isFollowUpPress(event) {
+    if (!lastToggle || event.button !== 0) return false;
+    if (event.detail === 2) return true;
+    const elapsed = nowMs() - lastToggle.at;
+    if (elapsed > DOUBLE_CLICK_MS) return false;
+    const dx = Number(event.clientX) - lastToggle.x;
+    const dy = Number(event.clientY) - lastToggle.y;
+    return Number.isFinite(dx) && Number.isFinite(dy)
+      && (dx * dx + dy * dy) <= DOUBLE_CLICK_RADIUS_PX * DOUBLE_CLICK_RADIUS_PX;
+  }
+
+  // Opening or closing moves the tiles under the pointer. Catch the second
+  // press by native click count OR by short time + same spot (in case a newly
+  // shifted tile under the cursor resets event.detail to 1) so a double-click
+  // never accidentally selects whichever neighbor slid underneath.
   layout.addEventListener('mousedown', (event) => {
-    secondPress = Boolean(pointerPlayback) && event.button === 0 && event.detail === 2;
-    if (!secondPress) pointerPlayback = null;
+    secondPress = isFollowUpPress(event);
+    suppressNextDblclick = false;
+    if (!secondPress) {
+      pointerPlayback = null;
+      lastToggle = null;
+    }
   }, true);
   layout.addEventListener('click', (event) => {
-    if (!secondPress || !pointerPlayback || !event.detail) return;
+    if (!secondPress || !event.detail) return;
     event.preventDefault();
     event.stopPropagation();
     const playFirst = pointerPlayback;
     pointerPlayback = null;
-    playFirst();
+    lastToggle = null;
+    secondPress = false;
+    suppressNextDblclick = true;
+    playFirst?.();
   }, true);
   layout.addEventListener('dblclick', (event) => {
-    if (secondPress) event.stopPropagation();
+    if (secondPress || suppressNextDblclick) {
+      event.stopPropagation();
+      suppressNextDblclick = false;
+    }
   }, true);
 
   function resize() {
@@ -112,8 +155,13 @@ export function mountComputerMusicPanel(layout, {
     show(item.parent, parents.pop());
   }
 
-  function close(restoreFocus = true) {
-    if (!restoreFocus) pointerPlayback = null;
+  function close(restoreFocus = true, preservePointer = false) {
+    if (!preservePointer) {
+      pointerPlayback = null;
+      lastToggle = null;
+      secondPress = false;
+      suppressNextDblclick = false;
+    }
     if (!selection) return;
     const { key, index } = selection;
     selection = item = null;
@@ -132,10 +180,24 @@ export function mountComputerMusicPanel(layout, {
   }
 
   function open(type, next, index, event) {
-    const toggles = !selection || selection.key === next.key;
-    pointerPlayback = toggles && type !== 'genre' && event?.detail === 1 ? () => playTile(type, next) : null;
-    if (selection?.key === next.key) {
-      close();
+    const alreadyOpen = selection?.key === next.key;
+    const playingNow = isTilePlaying(type, next);
+    if (alreadyOpen && playingNow) {
+      pointerPlayback = null;
+      lastToggle = null;
+      secondPress = false;
+      return;
+    }
+    const toggles = !selection || alreadyOpen;
+    const isPointerClick = Boolean(event && event.detail === 1);
+    pointerPlayback = toggles && type !== 'genre' && isPointerClick && !playingNow
+      ? () => playTile(type, next)
+      : null;
+    lastToggle = toggles && isPointerClick
+      ? { at: nowMs(), x: Number(event.clientX) || 0, y: Number(event.clientY) || 0 }
+      : null;
+    if (alreadyOpen) {
+      close(true, true);
       return;
     }
     const screen = getScreen();
@@ -170,7 +232,10 @@ export function mountComputerMusicPanel(layout, {
         controls: panel.id,
         expanded: (tile) => selection?.key === tile.key,
         onOpen: (tile, index, event) => open(type, tile, index, event),
-        onPlay: type === 'genre' ? undefined : (tile) => playTile(type, tile),
+        onPlay: type === 'genre' ? undefined : (tile) => {
+          if (selection?.key === tile.key && isTilePlaying(type, tile)) return;
+          playTile(type, tile);
+        },
       };
     },
     refresh(force) {

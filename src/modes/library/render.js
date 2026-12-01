@@ -16,12 +16,14 @@ import {
   favoriteGroupMoves, moveFavoriteGroup, moveFavoriteGroupTo,
 } from '../../lib/state.js';
 import { FAVORITES_SORT_MANUAL, normalizeFavoritesSort } from '../../lib/favorites-order.js';
+import { isWebBookmarkItem } from '../../lib/browser-client.js';
 import { favoriteGroupsSnapshot, UNCATEGORIZED } from '../../lib/favorite-groups.js';
 import { syncFavoriteTitles } from './favorite-titles.js';
 import { startReorderScroll } from './reorder-scroll.js';
 import { buildCategoryButton, closeDetachedCategoryMenu, updateCategoryButton } from './card-category.js';
 import {
-  canonicalArtworkUrl, computerItemArtSource, isArtworkRelayUrl, isStationImageSource, stationImageSourceFor,
+  canonicalArtworkUrl, computerItemArtSource, getComputerArtEpoch, isArtworkRelayUrl, isStationImageSource,
+  stationImageSourceFor,
 } from '../../lib/artwork.js';
 import { SOURCES, getSourceLabel } from '../../lib/sources.js';
 import { el, setDescriptionReference } from './utils.js';
@@ -35,7 +37,7 @@ import {
 } from './state.js';
 import { filterItems } from './filter.js';
 import { isPersonalSource, libraryPool, personalFilters } from './personal.js';
-import { normalizePersonalTypes, personalTypeFilterLabels, PERSONAL_TYPES } from './personal-types.js';
+import { normalizePersonalTypes, personalTypeFilterLabels, PERSONAL_TYPES, PLAYLIST_TYPES } from './personal-types.js';
 import { pressTypeButton } from './personal-controls.js';
 import { getPlaylistItems, playlistsLoaded } from '../../lib/playlists.js';
 import { carriesFiles } from '../../lib/playlist-drop.js';
@@ -69,6 +71,28 @@ let filteredCache = {
 
 let filteredComputerCache = { hits: null, context: '', items: [] };
 
+const browseTitleCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'accent' });
+let sortedBrowseCache = { source: null, length: -1, revision: -1, items: [] };
+
+function sortBrowseByName(items) {
+  const revision = Number(view.catalogRevision) || 0;
+  if (sortedBrowseCache.source === items && sortedBrowseCache.length === items.length && sortedBrowseCache.revision === revision) {
+    return sortedBrowseCache.items;
+  }
+  const keyed = items.map((item, index) => ({
+    item,
+    index,
+    key: typeof item?.title === 'string' ? item.title.trim() : '',
+  }));
+  keyed.sort((a, b) => {
+    if (Boolean(a.key) !== Boolean(b.key)) return a.key ? -1 : 1;
+    return browseTitleCollator.compare(a.key, b.key) || a.index - b.index;
+  });
+  const sorted = keyed.map(({ item }) => item);
+  sortedBrowseCache = { source: items, length: items.length, revision, items: sorted };
+  return sorted;
+}
+
 function filterContextSignature() {
   const settings = getState().settings;
   return JSON.stringify([
@@ -76,6 +100,8 @@ function filterContextSignature() {
     view.playlistId,
     isPersonalSource() ? personalFilters() : null,
     view.filters.type,
+    normalizePersonalTypes(view.filters.types).filter((t) => t !== 'web'),
+    view.filters.sort === 'name' ? 'name' : 'default',
     view.filters.country,
     view.filters.language,
     view.filters.yearMin,
@@ -91,13 +117,17 @@ function filterContextSignature() {
 export function filteredItemsForCurrentView(pool = view.items) {
   const context = filterContextSignature();
   const items = filteredProviderOrPersonalItems(pool, context + (view.lastQuery || '').trim());
-  if (isPersonalSource() || pool !== view.items || !view.computerHits.length) return items;
-  const localContext = context + (view.query || '').trim();
-  if (filteredComputerCache.hits !== view.computerHits || filteredComputerCache.context !== localContext) {
-    filteredComputerCache = { hits: view.computerHits, context: localContext, items: filterItems(view.computerHits) };
+  if (isPersonalSource()) return items;
+  let combined = items;
+  if (pool === view.items && view.computerHits.length) {
+    const localContext = context + (view.query || '').trim();
+    if (filteredComputerCache.hits !== view.computerHits || filteredComputerCache.context !== localContext) {
+      filteredComputerCache = { hits: view.computerHits, context: localContext, items: filterItems(view.computerHits) };
+    }
+    const local = filteredComputerCache.items;
+    if (local.length) combined = [...local, ...items];
   }
-  const local = filteredComputerCache.items;
-  return local.length ? [...local, ...items] : items;
+  return view.filters.sort === 'name' ? sortBrowseByName(combined) : combined;
 }
 
 function filteredProviderOrPersonalItems(pool, context) {
@@ -153,6 +183,8 @@ export function syncFilterAnchor() {
   const personal = isPersonalSource() ? personalFilters() : null;
   const scope = JSON.stringify([
     view.activeSource, view.playlistId, view.filters.type,
+    !personal ? normalizePersonalTypes(view.filters.types).filter((t) => t !== 'web') : null,
+    !personal ? (view.filters.sort === 'name' ? 'name' : 'default') : null,
     personal?.type, personal?.category,
     view.activeSource === 'favorites' ? normalizeFavoritesSort(getState().settings.favoritesSort) : null,
   ]);
@@ -334,11 +366,33 @@ function syncPersonalTypeChips(pool, filtered) {
     return;
   }
   const selected = normalizePersonalTypes(type);
-  const items = selected.length && selected.length < PERSONAL_TYPES.length
+  const typeTotal = (view.activeSource === 'favorites' ? PERSONAL_TYPES : PLAYLIST_TYPES).length;
+  const items = selected.length && selected.length < typeTotal
     ? filterItems(pool, { ignorePersonalTypes: true }) : filtered;
   const counts = new Map([['', items.length]]);
-  for (const item of items) counts.set(item.type, (counts.get(item.type) || 0) + 1);
+  for (const item of items) {
+    counts.set(item.type, (counts.get(item.type) || 0) + 1);
+    if (isWebBookmarkItem(item)) counts.set('web', (counts.get('web') || 0) + 1);
+  }
   pressTypeButton(ui.personalType, type, counts);
+}
+
+function syncBrowseTypeChips(pool, filtered) {
+  if (isPersonalSource() || !ui.browseType || view.activeSource?.startsWith('type:')) return;
+  const selected = normalizePersonalTypes(view.filters.types).filter((t) => t !== 'web');
+  const needsUnfiltered = selected.length > 0 && selected.length < PLAYLIST_TYPES.length;
+  let items = filtered;
+  if (needsUnfiltered) {
+    const pub = filterItems(pool, { ignoreBrowseTypes: true });
+    const local = pool === view.items && view.computerHits.length
+      ? filterItems(view.computerHits, { ignoreBrowseTypes: true }) : [];
+    items = local.length ? [...local, ...pub] : pub;
+  }
+  const counts = new Map([['', items.length]]);
+  for (const item of items) {
+    counts.set(item.type, (counts.get(item.type) || 0) + 1);
+  }
+  pressTypeButton(ui.browseType, selected, counts);
 }
 
 export function renderResults() {
@@ -351,6 +405,7 @@ export function renderResults() {
   const pool = libraryPool();
   const filtered = filteredItemsForCurrentView(pool);
   syncPersonalTypeChips(pool, filtered);
+  syncBrowseTypeChips(pool, filtered);
   const exportButton = view.activeSource === 'favorites' ? ui.favoritesExport
     : view.activeSource === 'playlists' ? ui.playlistExport : null;
   if (exportButton) {
@@ -364,7 +419,10 @@ export function renderResults() {
   lastRenderHost = ui.resultsHost;
   lastCollection = collection;
   const signature = JSON.stringify([
-    collection, view.computerHits.length ? (view.query || '').trim() : '', view.lastQuery, view.filters.type, view.filters.country,
+    collection, view.computerHits.length ? (view.query || '').trim() : '', view.lastQuery, view.filters.type,
+    normalizePersonalTypes(view.filters.types).filter((t) => t !== 'web'),
+    view.filters.sort === 'name' ? 'name' : 'default',
+    view.filters.country,
     isPersonalSource() ? personalFilters() : null,
     view.filters.language, view.filters.yearMin, view.filters.yearMax,
     getState().settings.showExplicitContent === true,
@@ -639,7 +697,10 @@ function cardContentKey(item) {
  *  it works), which the card already handles without being rebuilt. */
 function artworkIdentity(item) {
   if (item?.__contentHidden === true) return '';
-  if (isComputerItem(item)) return computerItemArtSource(item);
+  if (isComputerItem(item)) {
+    const source = computerItemArtSource(item);
+    return source ? `${source}|${item._extra?.computer?.artVer || ''}|${getComputerArtEpoch()}` : '';
+  }
   // The user's own station picture stands in for the provider artwork.
   return stationImageSourceFor(item)
     || canonicalArtworkUrl(item?._extra?.artworkUrl) || canonicalArtworkUrl(item?.thumbnail) || '';
@@ -775,7 +836,7 @@ function syncFavoriteCategoryControls() {
   for (const card of ui.resultsHost.children) {
     if (!card.dataset?.id) continue;
     let button = card.__categoryButton || null;
-    if (!favorites || isLocalFileFavorite(card.__item)) {
+    if (!favorites) {
       if (button) {
         button.remove();
         card.__categoryButton = null;
@@ -934,8 +995,9 @@ function favoriteDropRows() {
     const { top, bottom, left, right } = card.getBoundingClientRect();
     const entry = { card, left, right };
     const row = rows.at(-1);
-    if (row && top === row.top) {
+    if (row && Math.abs(top - row.top) <= 4) {
       row.cards.push(entry);
+      row.top = Math.min(row.top, top);
       row.bottom = Math.max(row.bottom, bottom);
     } else rows.push({ top, bottom, cards: [entry] });
   }
@@ -943,7 +1005,7 @@ function favoriteDropRows() {
 }
 
 function nearestFavoriteDrop(x, y) {
-  if (!favoriteDrag.rows) {
+  if (!favoriteDrag.rows || favoriteDrag.scrollTop !== favoriteDrag.scroller.scrollTop) {
     favoriteDrag.scrollTop = favoriteDrag.scroller.scrollTop;
     favoriteDrag.rows = favoriteDropRows();
   }
@@ -1080,10 +1142,45 @@ function onFavoriteDrop(event) {
   if (!isFavoriteDrag(event)) return;
   if (favoriteDrag.scrollTop !== favoriteDrag.scroller.scrollTop) favoriteDrag.rows = null;
   const { card, place } = nearestFavoriteDrop(event.clientX, event.clientY);
-  const { id, ids } = favoriteDrag;
-  endFavoriteDrag();
+  const { id, ids, scroller } = favoriteDrag;
+  const hadExpanded = Boolean(favoriteDrag.limit);
+  const targetId = card?.dataset?.id || '';
+  const scrollBefore = scroller.scrollTop;
   event.preventDefault();
-  if (card) onDropFavorite(id, card.dataset.id, place, ids);
+  if (!card) {
+    endFavoriteDrag(true);
+    return;
+  }
+  const dropTargetTop = card.getBoundingClientRect().top;
+  const prevRenderStart = view.renderStart;
+  const anchor = hadExpanded
+    ? [...ui.resultsHost.children].find((node) => node.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top)
+    : null;
+  const anchorTop = anchor?.getBoundingClientRect().top;
+  endFavoriteDrag(false);
+  const moved = onDropFavorite(id, targetId, place, ids);
+  if (moved) {
+    const droppedIndex = shownFavoritePositions.get(id);
+    if (droppedIndex !== undefined
+        && (droppedIndex < view.renderStart || droppedIndex >= view.renderStart + view.renderLimit)) {
+      view.renderStart = Math.max(0, droppedIndex - Math.floor(view.renderLimit / 3));
+      renderResults();
+      updateSentinelStatus();
+    }
+    if (view.renderStart !== prevRenderStart) {
+      const droppedCard = mountedCard(id);
+      if (droppedCard) scroller.scrollTop += droppedCard.getBoundingClientRect().top - dropTargetTop;
+    } else {
+      scroller.scrollTop = scrollBefore;
+    }
+  } else if (hadExpanded) {
+    const index = shownFavoritePositions.get(anchor?.dataset.id);
+    if (index !== undefined) view.renderStart = Math.max(0, index - Math.floor(view.renderLimit / 3));
+    renderResults();
+    const mounted = anchor && mountedCard(anchor.dataset.id);
+    if (mounted && anchorTop != null) scroller.scrollTop += mounted.getBoundingClientRect().top - anchorTop;
+    updateSentinelStatus();
+  }
 }
 
 function bindFavoriteDrag(scroller) {
@@ -1658,8 +1755,11 @@ function updateFilterCount(items) {
   const count = items.length.toLocaleString('en-US');
   let text = `${count} so far`;
   if (!viewSourcesLoading()) {
+    const browseTypes = normalizePersonalTypes(view.filters.types).filter((t) => t !== 'web');
     const types = isPersonalSource() ? normalizePersonalTypes(personalFilters().type)
-      : view.filters.type ? [view.filters.type] : SOURCES.find(({ id }) => id === view.activeSource)?.types || [];
+      : view.filters.type ? [view.filters.type]
+      : browseTypes.length ? browseTypes
+      : SOURCES.find(({ id }) => id === view.activeSource)?.types || [];
     const onlyType = types.length === 1 ? types[0] : items[0]?.type;
     const stationView = (onlyType === 'tv' || onlyType === 'radio')
       && (types.length === 1 || items.every(({ type }) => type === onlyType));

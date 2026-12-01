@@ -18,7 +18,12 @@ function close(entry) {
 export function hostVisualizer(host, { owner, doc, load, options, onError }) {
   const view = { owner, onError };
   let entry = active;
-  if (entry?.view.leaving && !entry.failed && entry.view.owner !== owner) {
+  if (
+    entry?.view.leaving
+    && !entry.failed
+    && entry.view.owner !== owner
+    && !(owner === 'tuner' && entry.session && entry.session.started === false)
+  ) {
     entry.view = view;
     const background = owner === 'tuner';
     if (background) {

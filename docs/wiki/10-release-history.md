@@ -1,0 +1,140 @@
+# Release History
+
+Version-by-version highlights for **Open Media Explorer** (`World Media`). For
+full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
+binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
+
+## v0.1.22
+
+Built-in **Browser** tab with isolated WebView2 profile, Web Favorites Dashboard,
+WASAPI audio capture for Visualizer and LED meter, live 10-band EQ, and **Web**
+band integration across Library Favorites, Tuner, and Now Playing; stylish
+**waveform scrubber** for local and on-demand files plus a matching 32 px
+**LIVE** broadcast capsule; uniform filter bar on Library **All Sources**;
+clean top bar without duplicate branding; disposable disk cache policy in
+Settings > Storage; fixed 2-finger touchpad volume scroll direction; and
+Computer artwork rescan, sidebar click, and view-persistence fixes.
+[Release notes](../RELEASE_NOTES_0.1.22.md) ·
+[Verification record](../RELEASE_RECORD_0.1.22.md)
+
+## v0.1.21
+
+Tuner **Shuffle**, **Play next**, **Albums / All songs** view and scope
+controls; switch-driven **Surprise me** discovery with multi-select types,
+**Play for** timer, and Wikipedia summaries in **Now Playing**; live
+**Shuffle** toggle in **Computer**; live TV **Subtitles** and **Fine tune**
+picture sliders; **Extra large** Library cards and move-button toggle; cleaner
+category chips; more reliable TV starts; and **Check for updates** in Settings.
+[Release notes](../RELEASE_NOTES_0.1.21.md) ·
+[Verification record](../RELEASE_RECORD_0.1.21.md)
+
+## v0.1.20
+
+The **Tuner** follows playback and adds **Music**, **Videos**, and
+**Audiobooks** bands for your own files. **Computer** opens songs beside the
+tiles and shows picture tiles for folders. Move several **Favorites** together
+and see which backup address is playing.
+[Release notes](../RELEASE_NOTES_0.1.20.md) ·
+[Verification record](../RELEASE_RECORD_0.1.20.md)
+
+## v0.1.19
+
+The **Computer** tab plays music, films, shows, and audiobooks from folders you
+add. Browse, search, and star your files, choose a film's subtitles and sound
+track, or even out music loudness with ReplayGain / background levelling.
+Library search finds your own files, and **Surprise me** in **Now Playing**
+plays a random pick.
+[Release notes](../RELEASE_NOTES_0.1.19.md) ·
+[Verification record](../RELEASE_RECORD_0.1.19.md)
+
+## v0.1.18
+
+Redesigned Tuner with a station list beside the dial and optional **Bass**,
+**Treble**, and **Loudness** knobs. TV keeps its picture above the list, the
+**Picture** panel chooses video quality levels, and the Visualizer can show
+behind the Tuner during TV and video. Improved narrow player bar fit, picture
+drop highlights, Favorites edge scrolling, and **Pick the best stream**
+explanations.
+[Release notes](../RELEASE_NOTES_0.1.18.md) ·
+[Verification record](../RELEASE_RECORD_0.1.18.md)
+
+## v0.1.17
+
+Video **Picture** adjustments and **Fit** zoom modes (including fullscreen),
+Favorites / My Playlists export, editable stream addresses with up to five
+backups, live song titles on Favorites cards, multi-part Internet Archive /
+LibriVox track progression, batch EQ preset assignments and per-band Q, Now
+Playing blur and **Tabs shown** controls, and music-aware Visualizer dissolves.
+[Release notes](../RELEASE_NOTES_0.1.17.md) ·
+[Verification record](../RELEASE_RECORD_0.1.17.md)
+
+## v0.1.16
+
+Stream format and bitrate remembered for stations from any source once played,
+clean frame-aligned Shoutcast AAC starts, compact volume control (up, number,
+down), one-row player bar, one-station Tuner wheel steps, Tuner **Visualizer:**
+strength control, and single-instance window activation per data folder.
+[Release notes](../RELEASE_NOTES_0.1.16.md) ·
+[Verification record](../RELEASE_RECORD_0.1.16.md)
+
+## v0.1.15
+
+Faster compressed catalog loading (Radio Browser arrives 300 stations at a
+time), parallel address failover, automatic retry of failed sources on
+reconnect, broader podcast/archive audio format support (M4A, Ogg, Opus, FLAC,
+WAV, WebM), and immediate Owncast / media.ccc.de live listings.
+[Release notes](../RELEASE_NOTES_0.1.15.md) ·
+[Verification record](../RELEASE_RECORD_0.1.15.md)
+
+## v0.1.14
+
+Older Shoutcast servers now play cleanly with song titles.
+[Release notes](../RELEASE_NOTES_0.1.14.md) ·
+[Verification record](../RELEASE_RECORD_0.1.14.md)
+
+## v0.1.13
+
+Added the **Now Playing** tab with blurred artwork backdrop and large sound
+meter, hidden seek bar for live broadcasts, larger player-bar song titles,
+failed-station indicator, drag-and-drop station pictures, 103 Visualizer scenes,
+and fixed Favorites drag ordering.
+[Release notes](../RELEASE_NOTES_0.1.13.md) ·
+[Verification record](../RELEASE_RECORD_0.1.13.md)
+
+## v0.1.12
+
+Starred songs, custom Favorite names, drag-to-reorder Favorites, `.json` and
+`.csv` playlist import, **Pick the best stream**, **Processor use** setting,
+99 Visualizer scenes, and automatic live stream reconnect.
+[Release notes](../RELEASE_NOTES_0.1.12.md) ·
+[Verification record](../RELEASE_RECORD_0.1.12.md)
+
+## v0.1.11
+
+Added the **Visualizer** tab (71 scenes, effects, overlays, photosensitivity
+notice), **Add as: Auto** playlist import, **Move to bottom**, and **Remove all
+favorites**.
+[Release notes](../RELEASE_NOTES_0.1.11.md) ·
+[Verification record](../RELEASE_RECORD_0.1.11.md)
+
+## v0.1.10
+
+LED sound meter in the player bar, three Tuner card sizes (with station artwork
+on Medium and Large), and unclipped custom station pictures.
+[Release notes](../RELEASE_NOTES_0.1.10.md) ·
+[Verification record](../RELEASE_RECORD_0.1.10.md)
+
+## v0.1.9
+
+Manual and A–Z Favorites sorting, Favorites categories, `.pls` and `.xspf`
+playlist import, radio song titles with Song log, custom station images, and
+one-click data backup ZIP.
+[Release notes](../RELEASE_NOTES_0.1.9.md) ·
+[Verification record](../RELEASE_RECORD_0.1.9.md)
+
+## v0.1.8 – v0.1.2
+
+Early releases establishing the portable Windows WebView2 runtime, ten public
+open-media sources, ten-band EQ, live recording, Favorites-first Library,
+drag-and-drop `.m3u` import, Tuner dial polish, and signed-runtime portable ZIP
+packaging. See [CHANGELOG.md](../../CHANGELOG.md) for full notes.

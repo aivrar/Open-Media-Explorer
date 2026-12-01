@@ -287,11 +287,15 @@ def _flac(file):
     sync = _read(file, 2)
     if sync[0] != 255 or sync[1] & 254 != 248:
         raise ValueError("Missing FLAC audio")
-    if version and not tags:
+    if version:
         file.seek(id3_start)
-        tags, id3_cover = _id3_tags(file, id3_end, version)
-        if id3_cover or _NUMBERED_GENRE.match(tags.get("genre", "")):
-            raise ValueError("FLAC with ID3 cover or numbered genre")
+        id3_tags, id3_cover = _id3_tags(file, id3_end, version)
+        if id3_cover:
+            raise ValueError("FLAC with ID3 cover")
+        if not tags:
+            tags = id3_tags
+            if _NUMBERED_GENRE.match(tags.get("genre", "")):
+                raise ValueError("FLAC with ID3 numbered genre")
     return tags, cover
 
 

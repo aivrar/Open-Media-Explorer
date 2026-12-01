@@ -894,11 +894,6 @@ export const SCENES = Object.freeze([
   ...ALL_SCENES.filter((entry) => !Object.hasOwn(HELD_SCENES, entry.id)), ...OFFERED_LINE_SCENES, ...OFFERED_ACCUMULATING_SCENES,
   ...OFFERED_OWN_SCENES,
 ]);
-/** The cost class of offered scene `id` ('light' | 'medium' | 'heavy'), or
- *  null (lib/tuner-background.js draws only light ones). */
-export function sceneCost(id) {
-  return SCENES.find((entry) => entry.id === id)?.cost || null;
-}
 /** Ported scenes excluded from the released list. */
 export const HELD_SCENE_ENTRIES = Object.freeze(ALL_SCENES.filter((entry) => Object.hasOwn(HELD_SCENES, entry.id)));
 

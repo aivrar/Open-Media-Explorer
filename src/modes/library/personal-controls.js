@@ -10,12 +10,13 @@ import { FAVORITES_SORT_MANUAL, FAVORITES_SORT_NAME, normalizeFavoritesSort } fr
 import { favoriteGroupsSnapshot, UNCATEGORIZED } from '../../lib/favorite-groups.js';
 import { favoriteNamesSnapshot, withFavoriteName } from '../../lib/favorite-names.js';
 import { detectStreamKind, safeExternalUrl } from '../../lib/item-model.js';
+import { isWebBookmarkItem } from '../../lib/browser-client.js';
 import { stationStreamAddresses } from '../../lib/station-stream-addresses.js';
 import { el, setEmptyChip } from './utils.js';
 import { ui } from './shell-refs.js';
 import { view } from './state.js';
 import { isPersonalSource, libraryPool, personalFilters } from './personal.js';
-import { normalizePersonalTypes, personalTypeFilterLabels, PERSONAL_TYPES, togglePersonalType } from './personal-types.js';
+import { normalizePersonalTypes, personalTypeFilterLabels, PERSONAL_TYPES, PLAYLIST_TYPES, togglePersonalType } from './personal-types.js';
 import { clearFavoriteSelection, filteredItemsForCurrentView, renderResults, renderStatus, updateSentinelStatus } from './render.js';
 import { buildFavoriteCategories, syncFavoriteCategories } from './favorite-categories.js';
 import { favoriteTitlesButton, syncFavoriteTitles } from './favorite-titles.js';
@@ -248,9 +249,9 @@ function buildFavoritesSort() {
 export function libraryExportSelection(format = 'm3u8') {
   if (!isPersonalSource()) return null;
   const filters = personalFilters();
-  const typeLabels = personalTypeFilterLabels(filters.type);
-  const type = typeLabels.pop() || 'All';
   const favorites = view.activeSource === 'favorites';
+  const typeLabels = personalTypeFilterLabels(filters.type, { includeWeb: favorites });
+  const type = typeLabels.pop() || 'All';
   const groups = favoriteGroupsSnapshot();
   const { names } = favoriteNamesSnapshot();
   const lists = favorites ? [] : getPlaylists().filter(({ id }) => !view.playlistId || id === view.playlistId);
@@ -263,7 +264,8 @@ export function libraryExportSelection(format = 'm3u8') {
   const suffix = typeLabels.length ? ` - ${typeLabels.join(' - ')}` : '';
   const exportName = suffix ? [...collection].slice(0, 75 - suffix.length).join('').trimEnd() + suffix : collection;
   const stations = filteredItemsForCurrentView(libraryPool())
-    .filter((item) => item.__contentHidden !== true && !isLocalFileFavorite(item))
+    .filter((item) => item.__contentHidden !== true && !isLocalFileFavorite(item)
+      && (format !== 'm3u8' || !isWebBookmarkItem(item)))
     .map((item) => {
       const { main, backups } = stationStreamAddresses(item);
       const audio = item.type === 'radio' || item.type === 'audio';
@@ -303,7 +305,12 @@ function buildExportControls(message) {
   }, on: { click: async () => {
     if (saving) return;
     const selection = libraryExportSelection(format.value);
-    if (!selection?.stations.length) return;
+    if (!selection?.stations.length) {
+      if (format.value === 'm3u8' && view.activeSource === 'favorites') {
+        message.textContent = 'Web bookmarks can only be exported as JSON. Choose JSON to export them.';
+      }
+      return;
+    }
     saving = true;
     message.textContent = 'Saving playlist...';
     try {
@@ -491,6 +498,49 @@ export function buildPersonalControls() {
   return ui.personalControls;
 }
 
+const BROWSE_SORTS = [
+  ['default', 'Default', 'Default catalog order.'],
+  ['name', 'A\u2013Z', 'Sort shown results alphabetically by title.'],
+];
+
+export function syncBrowseSort() {
+  if (!ui.browseSort) return;
+  const current = view.filters.sort === 'name' ? 'name' : 'default';
+  for (const button of ui.browseSort.children) {
+    const value = button.getAttribute('data-sort');
+    if (!value) continue;
+    button.classList.toggle('is-active', value === current);
+    button.setAttribute('aria-pressed', value === current ? 'true' : 'false');
+  }
+}
+
+export function buildBrowseControls() {
+  ui.browseControls = el('div', { className: 'personal-controls browse-controls' });
+  ui.browseType = el('div', { className: 'personal-type', attrs: { role: 'group', 'aria-label': 'Filter items by media type' } },
+    ...[['', 'All'], ...PLAYLIST_TYPES].map(([value, text]) => el('button', {
+      className: 'chip', text, attrs: { type: 'button', 'data-type': value, 'aria-pressed': 'false' },
+      on: { click: () => {
+        view.filters.types = togglePersonalType(view.filters.types, value).filter((t) => t !== 'web');
+        pressTypeButton(ui.browseType, view.filters.types);
+        refresh();
+      } },
+    })));
+  ui.browseSort = el('div', { className: 'personal-sort', attrs: { role: 'group', 'aria-label': 'Sort items' } },
+    el('span', { className: 'personal-sort-label', text: 'Sort', attrs: { 'aria-hidden': 'true' } }),
+    ...BROWSE_SORTS.map(([value, text, tip]) => el('button', {
+      className: 'chip', text, attrs: { type: 'button', 'data-sort': value, 'aria-pressed': 'false', title: tip },
+      on: { click: () => {
+        if ((view.filters.sort === 'name' ? 'name' : 'default') === value) return;
+        view.filters.sort = value;
+        syncBrowseSort();
+        refresh();
+      } },
+    })));
+  ui.browseControls.append(ui.browseType, ui.browseSort);
+  syncPersonalControls();
+  return ui.browseControls;
+}
+
 /** "Remove all favorites" can be pressed only while there are favorites. */
 export function syncFavoritesActions() {
   if (ui.favoritesRemoveAll) ui.favoritesRemoveAll.disabled = getState().favorites.length === 0;
@@ -503,6 +553,15 @@ export function syncPersonalControls() {
   // Saved collections use the compact card layout (see library.css).
   ui.root?.classList.toggle('is-personal-view', personal);
   ui.personalControls.style.display = personal ? 'flex' : 'none';
+  if (ui.browseControls) {
+    const onTypeTab = Boolean(view.activeSource && view.activeSource.startsWith('type:'));
+    ui.browseControls.style.display = personal ? 'none' : 'flex';
+    if (ui.browseType) {
+      ui.browseType.style.display = onTypeTab ? 'none' : '';
+      if (!personal && !onTypeTab) pressTypeButton(ui.browseType, view.filters.types);
+    }
+    syncBrowseSort();
+  }
   ui.favoritesSort.style.display = view.activeSource === 'favorites' ? '' : 'none';
   ui.favoritesActions.style.display = view.activeSource === 'favorites' ? '' : 'none';
   syncFavoritesSort();
@@ -512,6 +571,8 @@ export function syncPersonalControls() {
   ui.personalControls.classList.toggle('is-playlists', playlist);
   ui.playlistActions.style.display = playlist ? 'flex' : 'none';
   ui.playlistMessage.style.display = playlist ? '' : 'none';
+  const webTypeBtn = ui.personalType?.querySelector?.('[data-type="web"]');
+  if (webTypeBtn) webTypeBtn.hidden = playlist;
   if (personal) pressTypeButton(ui.personalType, personalFilters().type);
   const lists = getPlaylists();
   if (view.playlistId && !lists.some((entry) => entry.id === view.playlistId)) view.playlistId = '';

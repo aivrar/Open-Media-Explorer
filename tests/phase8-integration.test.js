@@ -204,7 +204,7 @@ test('minimum-width/player/detail layout and keyboard/status contracts remain co
     read('src/modes/library/shell.js'),
   ]);
   assert.match(base, /#app\.has-player\s*\{[\s\S]*?minmax\(0, 1fr\) var\(--player-h\)/);
-  assert.match(base, /@media \(max-width: 1000px\)/);
+  assert.match(base, /@media \(max-width: 1080px\)/);
   assert.match(base, /@media \(max-width: 560px\)/);
   assert.match(library, /\.library-root\s*\{[\s\S]*?height:\s*100%/);
   assert.match(library, /\.source-list\s*\{[\s\S]*?overflow-y:\s*auto/);

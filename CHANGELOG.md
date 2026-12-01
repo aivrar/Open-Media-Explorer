@@ -1,5 +1,70 @@
 # Changelog
 
+## 0.1.22 - 2026-11-30
+
+Built-in **Browser** tab with isolated WebView2 profile, WASAPI audio capture,
+live 10-band EQ, and **Web** integration across Library, Tuner, and Now
+Playing; stylish **waveform scrubber** and matching **LIVE** broadcast capsule;
+uniform **All Sources** filter bar; cleaner top bar; disposable cache controls;
+natural 2-finger touchpad volume scrolling; and Computer artwork rescan and UX
+fixes.
+
+### Built-in Browser Tab & Web Integration
+
+- Added the **Browser** tab hosting an isolated WinForms WebView2 control with
+  its own portable `webview2_browser_data\` profile, loopback/private-network
+  blocking, OAuth-safe popup handling, and built-in **Shield** ad/tracker
+  blocker.
+- Added the **Web Favorites Dashboard** on Browser Home with Pinned Shortcuts,
+  category filtering, search, Cards/Compact layouts, `+ Add URL`, and **Scan
+  page** link collection synced live with **Library → Favorites** and the
+  **Tuner → Web** band.
+- Added Windows WASAPI Process Loopback audio capture (`worldmedia_loopback.py`)
+  so Browser audio drives the **Visualizer** and LED **sound meter**, plus
+  injected ten-band Web Audio **EQ** with DRM/no-CORS safety.
+- Unified Browser playback across the persistent collapsible bottom player bar,
+  **Tuner → Web** band, **Library → Favorites** (**Web** chip), and **Now
+  Playing**.
+
+### Player Bar, Waveform Scrubber & Top Bar
+
+- Added a 32 px **waveform scrubber** (`worldmedia_computer_waveform.py`,
+  `src/lib/player-waveform.js`) for finite local **Computer** files (real
+  read-only FFmpeg audio peaks cached in memory) and remote archive/on-demand
+  media (deterministic waveform silhouette) with playhead pill and hover-time
+  preview.
+- Upgraded live broadcast progress to a matching 32 px **LIVE** studio capsule
+  (`● LIVE | 04:18`) in light and dark themes.
+- Fixed 2-finger touchpad scroll direction on the volume stepper to follow
+  natural scrolling (up = louder, down = quieter) while preserving standard
+  physical mouse wheel direction.
+- Removed the redundant web header brand logo and "World Media" label already
+  displayed in the native Windows title bar.
+
+### Library, Computer, Settings & Reliability
+
+- Added the uniform multi-select **All / Radio / TV / Audio / Video** filter
+  chips and **Sort: Default / A–Z** bar to Library **All Sources** and archive
+  views.
+- Fixed **Computer** embedded artwork rescanning so updated covers and folder
+  tiles refresh immediately across Computer, Tuner, Now Playing, Library, and
+  the player bar without requiring restarts.
+- Fixed **Computer → Music → Folders** double-click sidebar reflow mis-clicks,
+  kept the songs sidebar open without restarting track 1 when clicking an
+  already-playing album/folder, persisted Computer music/video view dropdowns
+  across restarts, and preserved scroll position across tab switches.
+- Added **Settings → Storage** disposable cache controls (**Save caches on
+  disk**, **Auto-dump old caches**, **Cache size limit**, **Purge cache**).
+- Added a dedicated fast queue for custom local station images, fixed Favorites
+  drag-reorder HiDPI row alignment/windowing, improved ICY Song Title parsing
+  for structured iHeartMedia/Triton streams, and resolved cross-tab stale-data
+  synchronization issues.
+
+Reports and requests are in [issue #6](https://github.com/aivrar/Open-Media-Explorer/issues/6)
+and [discussion #8](https://github.com/aivrar/Open-Media-Explorer/discussions/8).
+
+[Release notes](docs/RELEASE_NOTES_0.1.22.md) · [Verification](docs/RELEASE_RECORD_0.1.22.md).
+
 ## 0.1.21 - 2026-11-29
 
 Finer picture controls, live TV captions and start reliability, Wikipedia

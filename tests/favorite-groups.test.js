@@ -3,16 +3,17 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 import {
-  assignFavoriteToGroup, checkGroupName, cleanGroupName, createFavoriteGroup, deleteFavoriteGroup,
-  FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupOf, favoriteGroupsSnapshot, getFavoriteGroups,
-  MAX_FAVORITE_GROUPS, pruneFavoriteGroups, renameFavoriteGroup,
+  addFavoriteToGroup, assignFavoriteToGroup, checkGroupName, cleanGroupName, createFavoriteGroup,
+  deleteFavoriteGroup, FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupOf, favoriteGroupsOf,
+  favoriteGroupsSnapshot, getFavoriteGroups, MAX_FAVORITE_GROUPS, pruneFavoriteGroups,
+  removeFavoriteFromGroup, renameFavoriteGroup, toggleFavoriteInGroup,
 } from '../src/lib/favorite-groups.js';
 import {
   clearCache, getState, normalizeSettings, persistFavoriteMetadata, removeFavorite, STORAGE_KEYS, subscribe,
 } from '../src/lib/state.js';
 import { PROFILE_STORAGE_KEYS } from '../src/lib/profile-transfer.js';
 import { clearPersistenceFailure } from '../src/lib/persistence-notice.js';
-import { favoriteStations, keptFavoriteSource, tunerFavoriteGroups } from '../src/modes/tuner.js';
+import { favoriteStations, keptFavoriteSource, mixedFavoriteStops, tunerFavoriteGroups } from '../src/modes/tuner.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 const KEY = 'worldmedia.favgroups.v1';
@@ -390,4 +391,52 @@ test('the Tuner Source list adds the categories after My favorites and falls bac
   assert.match(reload, /groupId: favoriteGroupSource\(\),/);
   assert.match(tuner, /subs\.push\(subscribe\(FAVORITE_GROUPS_EVENT, \(\) => \{/);
   assert.match(tuner, /const favoritesOnly = isFavoritesSource\(state\.sourceFilter\);/);
+});
+
+test('multi-list membership allows one favorite in several lists without duplicates and mixes all sources in Tuner Favorites band', () => {
+  const radioItem = fav('r1', 'radio', 'Rap Radio');
+  const tvItem = fav('t1', 'tv', 'Rap TV');
+  const localItem = {
+    id: 'computer:track1', title: 'Local Rap Track', source: 'computer', type: 'audio',
+    _extra: { computer: { id: 'track1', kind: 'Music', artist: 'MC Local', album: 'Demo' } },
+  };
+  const webItem = {
+    id: 'browser:yt1:30', title: 'YouTube Rap Set', source: 'browser', type: 'video',
+    stream_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', stream_kind: 'web',
+  };
+  withStore([radioItem, tvItem, localItem, webItem], ({ saved }) => {
+    const rap = createFavoriteGroup('Rap').group;
+    const workout = createFavoriteGroup('Workout').group;
+    assert.equal(addFavoriteToGroup(radioItem.id, rap.id).ok, true);
+    assert.equal(addFavoriteToGroup(radioItem.id, workout.id).ok, true);
+    // Duplicate add to the same list is a no-op.
+    assert.equal(addFavoriteToGroup(radioItem.id, rap.id).changed, false);
+    assert.deepEqual(favoriteGroupsOf(radioItem.id), [rap.id, workout.id]);
+    assert.deepEqual(saved().assign[radioItem.id], [rap.id, workout.id]);
+
+    assert.equal(addFavoriteToGroup(tvItem.id, rap.id).ok, true);
+    assert.equal(addFavoriteToGroup(localItem.id, rap.id).ok, true);
+    assert.equal(addFavoriteToGroup(webItem.id, rap.id).ok, true);
+    // Computer assignment is kept locally and never written into portable favgroups.
+    assert.equal(Object.hasOwn(saved().assign, localItem.id), false);
+    assert.deepEqual(favoriteGroupsOf(localItem.id), [rap.id]);
+
+    // Mixed Tuner Favorites band for "Rap" includes all four sources together.
+    const mixed = mixedFavoriteStops(getState().favorites, {
+      settings: getState().settings,
+      groupId: rap.id,
+      computerItems: [{ id: 'track1', kind: 'audio', title: 'Local Rap Track', artist: 'MC Local', album: 'Demo', duration: 180 }],
+    });
+    assert.deepEqual(mixed.map((stop) => stop.id), [radioItem.id, tvItem.id, localItem.id, webItem.id]);
+    assert.equal(Array.isArray(mixed[2].entries) && mixed[2].entries.length === 1, true);
+
+    // Toggle and delete keep remaining lists intact.
+    assert.equal(toggleFavoriteInGroup(radioItem.id, rap.id).ok, true);
+    assert.deepEqual(favoriteGroupsOf(radioItem.id), [workout.id]);
+    assert.equal(removeFavoriteFromGroup(webItem.id, rap.id).ok, true);
+    assert.deepEqual(favoriteGroupsOf(webItem.id), []);
+    assert.equal(deleteFavoriteGroup(rap.id).ok, true);
+    assert.deepEqual(favoriteGroupsOf(radioItem.id), [workout.id]);
+    assert.deepEqual(favoriteGroupsOf(localItem.id), []);
+  });
 });

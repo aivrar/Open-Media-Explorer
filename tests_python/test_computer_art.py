@@ -491,3 +491,42 @@ class ComputerArtTests(unittest.TestCase):
                 self.assertEqual(mime, "image/jpeg")
                 self.assertEqual(jpeg_dimensions(data), (480, 24))
                 self.assertEqual(jpeg_dimensions(self.read(identity, large=True)[0]), (640, 32))
+
+    def test_purge_clears_failures_disk_cache_and_blocks_in_flight_repopulation(self):
+        identity = self.item(has_cover=True)
+        # 1. Cached failure is forgotten immediately after purge().
+        self.runner.return_value = False
+        self.runner.side_effect = None
+        self.assert_missing(identity)
+        self.runner.assert_called_once()
+        self.art.purge()
+        self.runner.side_effect = self.render
+        data, mime, _ = self.read(identity)
+        self.assertEqual(mime, "image/jpeg")
+        self.assertTrue(data.startswith(b"\xff\xd8\xff"))
+        self.assertGreaterEqual(len(list(self.cache.glob("*.jpg"))), 1)
+
+        # 2. purge(remove_files=True) deletes cached disk JPEGs and invalidates in-flight renders.
+        removed = self.art.purge(remove_files=True)
+        self.assertGreaterEqual(removed, 1)
+        self.assertEqual(list(self.cache.glob("*.jpg")), [])
+
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_render(command, **kwargs):
+            started.set()
+            self.assertTrue(release.wait(3))
+            return self.render(command, **kwargs)
+
+        self.runner.side_effect = slow_render
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(self.read, identity)
+            self.assertTrue(started.wait(3))
+            self.art.purge(remove_files=True)
+            release.set()
+            data2, mime2, _ = future.result(timeout=3)
+            self.assertEqual(mime2, "image/jpeg")
+            self.assertTrue(data2.startswith(b"\xff\xd8\xff"))
+        # Because purge happened mid-render, the stale output must NOT have been committed to disk cache.
+        self.assertEqual(list(self.cache.glob("*.jpg")), [])

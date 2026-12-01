@@ -12,18 +12,35 @@
  * ("\u2605 Rock"), for this session; see lib/favorite-groups.js.
  */
 
-import { browseLiveOne } from '../lib/search.js';
-import { getComputerPlayMessage, getNowPlaying, playItem, showComputerPlayMessage, tunerPlaybackStatus } from '../lib/player.js';
+import { browseLiveOne, browsePageOne } from '../lib/search.js';
+import { view as libraryView, addItems as addLibraryItems, PAGE_SIZE as LIBRARY_PAGE_SIZE } from './library/state.js';
+import {
+  BROWSER_BAR_CHANGE, getComputerPlayMessage, isBrowserLeadingBar, playItem,
+  showComputerPlayMessage, stop as stopNativePlayer, tunerPlaybackStatus,
+} from '../lib/player.js';
+import {
+  browserAction,
+  fetchBrowserBookmarks,
+  getBrowserState,
+  isWebBookmarkItem,
+  makeBrowserFavoriteItem,
+  makeLiveBrowserItem,
+  openInBrowser,
+  subscribeBrowserState,
+  webItemUrl,
+  webUrlComparisonKey,
+} from '../lib/browser-client.js';
 import { subscribe, getState, saveSettings, isFavorite } from '../lib/state.js';
+import { isComputerFavoriteId } from '../lib/profile-storage.js';
+import { isTabShown } from '../lib/top-tabs.js';
 import { getComputerLibrary, subscribeComputerLibrary } from '../lib/computer-library.js';
 import { computerQueueState, moveComputerQueue, playComputerEntries, setComputerShuffle } from '../lib/computer-play.js';
 import { createShuffleBag } from '../lib/auto-advance.js';
 import { computerItemId } from '../lib/computer-catalog.js';
-import { NOW_PLAYING_EVENT } from '../lib/now-playing.js';
 import { computerGroupStar } from './computer-star.js';
 import {
-  activeTunerStop, computerSelection, computerStops, favoriteComputerStops, isOwnBand, ownBands,
-  playingBand, tunerFollow, visibleBands,
+  activeTunerStop, computerSelection, computerStops, FAVORITES_BAND, favoriteComputerStops, isFavoritesBand, isOwnBand, isWebBand,
+  mixedComputerFavoriteStop, ownBands, playingBand, tunerFollow, visibleBands, WEB_BAND,
 } from './tuner-media.js';
 import { catalogScheduler, CATALOG_PRIORITY } from '../lib/catalog-scheduler.js';
 import { SOURCES, getSourceLabel } from '../lib/sources.js';
@@ -38,8 +55,8 @@ import {
   runLiveLoad,
 } from '../lib/live-load.js';
 import { favoritesInDisplayOrder, normalizeFavoritesSort } from '../lib/favorites-order.js';
-import { favoriteNamesSnapshot, withFavoriteName } from '../lib/favorite-names.js';
-import { FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupsSnapshot } from '../lib/favorite-groups.js';
+import { favoriteNamesSnapshot, withFavoriteName, withoutFavoriteName } from '../lib/favorite-names.js';
+import { FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupsSnapshot, UNCATEGORIZED } from '../lib/favorite-groups.js';
 import { attachTunerBackground } from './tuner-background.js';
 import { buildDialSvg, createDialSettle, dialTurn, fitDialReadout, setDialStationName, wheelSteps } from './tuner-dial.js';
 import { mountToneKnobs } from './tuner-tone-knobs.js';
@@ -108,19 +125,91 @@ let extraStation = null;
 const favoriteViews = new Map();
 let offlineFolders = new Set();
 
+const PAGED_LIVE_SOURCES = new Set(['radio-browser', 'iptv-org']);
+let growthAbort = null;
+const growthTimers = new Map();
+const growthActiveSources = new Set();
+const pagedCursors = new Map();
+
+function stopLiveGrowth() {
+  for (const timer of growthTimers.values()) clearTimeout(timer);
+  growthTimers.clear();
+  growthActiveSources.clear();
+  pagedCursors.clear();
+  growthAbort?.abort();
+  growthAbort = null;
+}
+
+export function formatDialChannel(index) {
+  return index >= 0 ? `CH ${index + 1}` : '\u2014';
+}
+
+export function formatDialChannelCount(count) {
+  const n = Math.max(0, Number(count) || 0);
+  if (n <= 0) return '';
+  return `${n.toLocaleString()} channel${n === 1 ? '' : 's'}`;
+}
+
+export function cachedLiveSourceItems(sourceId, { band, country = '', settings = getState().settings } = {}, pool = libraryView.items) {
+  const code = String(country || '').trim().toUpperCase();
+  const seen = new Set();
+  const raw = (pool || []).filter((item) => {
+    if (!item?.id || item.source !== sourceId) return false;
+    if (item.delivery !== 'live' || item.type !== band) return false;
+    if (code && String(item.country || '').toUpperCase() !== code) return false;
+    if (seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+  return filterContentItems(raw, settings);
+}
+
+function syncPagedItemsToLibrary(sourceId, page) {
+  if (!page) return;
+  if (Array.isArray(page.items) && page.items.length) {
+    addLibraryItems(page.items, '', { kind: 'finite' });
+  }
+  const progress = libraryView.sourceProgress?.get(sourceId);
+  if (progress) {
+    progress.cursor = page.cursor ?? progress.cursor;
+    progress.loaded = (progress.loaded || 0) + (page.items?.length || 0);
+    if (page.exhausted === true) {
+      progress.exhausted = true;
+      libraryView.exhausted?.add(sourceId);
+    }
+  }
+}
+
 function stopSaved(stop) {
   return stop.entries ? (stop.starEntries || stop.entries).every(entry => isFavorite(computerItemId(entry))) : isFavorite(stop.id);
 }
 
-function ownStopView(band, favorites) {
+function ownStopView(band, favorites, groupId = '') {
   const musicView = band === 'music' ? state.musicView : 'albums';
   const all = computerStops(getComputerLibrary().items, band, { musicView });
-  if (!favorites) return all;
+  if (!favorites && !groupId) return all;
+  if (groupId) {
+    const groups = favoriteGroupsSnapshot();
+    const inChosen = (id) => isFavorite(id) && groups.inGroup(id, groupId);
+    return favoriteComputerStops(all, band, inChosen);
+  }
   const cacheKey = band === 'music' ? `${band}:${musicView}` : band;
   if (favoriteViews.get(cacheKey)?.all !== all) {
     favoriteViews.set(cacheKey, { all, view: favoriteComputerStops(all, band, isFavorite) });
   }
   return favoriteViews.get(cacheKey).view;
+}
+
+function ownFavoriteGroups(band) {
+  const all = ownStopView(band, true);
+  if (!all.stations.length) return [];
+  const ids = new Set();
+  for (const station of all.stations) {
+    for (const entry of station.starEntries || station.entries || []) ids.add(computerItemId(entry));
+  }
+  const favItems = [...ids].map((id) => ({ id }));
+  const { counts } = favoriteGroupCounts(favItems);
+  return favoriteGroupsSnapshot().groups.filter((group) => (counts.get(group.id) || 0) > 0);
 }
 
 function availableEntry(entry) {
@@ -142,14 +231,17 @@ function changeListByHand() {
   const item = getState().currentItem;
   chooseManually();
   // Browsing a band or source leaves the current picture or unbanded item playing.
+  // Browsing the Web band never auto-loads a website in the background Browser.
   const hasVideo = ui.root.closest('#app')?.classList.contains('has-video');
-  tuneAfterLoad = !item || Boolean(playingBand(item) && !expectsPicture(item) && !hasVideo);
+  tuneAfterLoad = !isWebBand(state.band)
+    && (!item || Boolean(playingBand(item) && !expectsPicture(item) && !hasVideo));
   loadStations();
 }
 
 function tuneChosenList() {
   if (!tuneAfterLoad || !state.stations.length) return;
   tuneAfterLoad = false;
+  if (isWebBand(state.band) || isWebBookmarkItem(state.stations[state.index])) return;
   scheduleTune({ restart: false });
 }
 
@@ -234,7 +326,7 @@ function buildShell() {
   const controls = el('div', { className: 'tuner-controls' });
   const band = el('div', { className: 'tuner-band-switch' });
   ui.bandSwitch = band;
-  for (const b of [{ id: 'radio', label: 'Radio' }, { id: 'tv', label: 'TV' }, ...ownBands]) {
+  for (const b of [{ id: FAVORITES_BAND, label: '\u2605 Favorites' }, { id: 'radio', label: 'Radio' }, { id: 'tv', label: 'TV' }, ...ownBands, { id: WEB_BAND, label: 'Web' }]) {
     const btn = el('button', {
       className: state.band === b.id ? 'is-active' : '',
       attrs: { 'data-band': b.id, 'aria-pressed': state.band === b.id ? 'true' : 'false' },
@@ -260,9 +352,11 @@ function buildShell() {
     attrs: { 'aria-label': 'Media source' },
     on: { change: () => {
       state.sourceFilter = ui.sourceSel.value;
-      const favoritesOnly = isFavoritesSource(state.sourceFilter);
-      if ((getState().settings.tunerFavoritesOnly === true) !== favoritesOnly) {
-        saveSettings({ tunerFavoritesOnly: favoritesOnly });
+      if (!isWebBand(state.band) && !isFavoritesBand(state.band)) {
+        const favoritesOnly = isFavoritesSource(state.sourceFilter);
+        if ((getState().settings.tunerFavoritesOnly === true) !== favoritesOnly) {
+          saveSettings({ tunerFavoritesOnly: favoritesOnly });
+        }
       }
       shuffleBag.reset();
       changeListByHand();
@@ -379,10 +473,28 @@ function buildShell() {
     },
   });
   tools.appendChild(ui.nextBtn);
+  ui.openBrowserBtn = el('button', {
+    className: 'btn tuner-open-browser-btn',
+    text: 'Open in Browser',
+    attrs: {
+      type: 'button',
+      title: 'Switch to the Browser tab to watch or interact with this page',
+    },
+    on: {
+      click: () => {
+        const currentStop = state.stations[state.index];
+        const bState = getBrowserState();
+        const url = (!getState().currentItem && bState.url) ? '' : (isWebBookmarkItem(currentStop) ? webItemUrl(currentStop) : '');
+        openInBrowser(url);
+      },
+      keydown: (event) => event.stopPropagation(),
+    },
+  });
+  ui.openBrowserBtn.hidden = true;
+  tools.appendChild(ui.openBrowserBtn);
   controls.appendChild(tools);
-  ui.playbackArt = el('canvas', { attrs: { width: 64, height: 64, 'aria-hidden': 'true' } });
   ui.playbackText = el('span');
-  ui.playback = el('div', { className: 'tuner-playback' }, ui.playbackArt, ui.playbackText);
+  ui.playback = el('div', { className: 'tuner-playback' }, ui.playbackText);
   controls.appendChild(ui.playback);
   root.appendChild(controls);
 
@@ -421,8 +533,6 @@ function buildShell() {
   const dialWrap = el('div', { className: 'tuner-dial' });
   ui.dialWrap = dialWrap;
   dialWrap.innerHTML = buildDialSvg();
-  ui.dialSvg = dialWrap.querySelector('svg');
-  ui.dialPointer = dialWrap.querySelector('.tuner-pointer');
   ui.dialBody = dialWrap.querySelector('.dial-body');
   ui.unbindDial = bindDialEvents(dialWrap);
 
@@ -637,8 +747,8 @@ function updateFrequencyDisplay() {
     ui.fitReadout();
     return;
   }
-  ui.freqNum.textContent = state.index >= 0 ? String(state.index + 1) : '—';
-  ui.freqUnit.textContent = state.index >= 0 ? `of ${state.stations.length}` : '';
+  ui.freqNum.textContent = formatDialChannel(state.index);
+  ui.freqUnit.textContent = state.index >= 0 ? formatDialChannelCount(state.stations.length) : '';
   // Only the name: the knob has little room. The source stays on the
   // station's option in the list: its second line (so also the option's
   // accessible name) and its tooltip.
@@ -671,6 +781,112 @@ function contentAwareLiveSourceIds() {
 
 const FAVORITES = 'favorites';
 const FAVORITE_GROUP_PREFIX = 'favgroup:';
+const WEB_BOOKMARKS_SOURCE = 'bookmarks';
+let webBookmarks = [];
+
+function normalizeUrlKey(raw) {
+  return webUrlComparisonKey(raw);
+}
+
+function webFavoriteStops(favorites = getState().favorites, { settings = getState().settings, groupId = '' } = {}) {
+  const seen = new Set();
+  const groups = groupId ? favoriteGroupsSnapshot() : null;
+  const matches = favoritesInDisplayOrder(favorites, settings).filter((item) => (
+    item?.id && isWebBookmarkItem(item) && webItemUrl(item)
+    && (!groups || groups.inGroup(item.id, groupId))
+    && !seen.has(item.id) && seen.add(item.id)
+  ));
+  const { names } = favoriteNamesSnapshot();
+  return filterContentItems(matches, settings).map((item) => withFavoriteName(item, names));
+}
+
+export function mixedFavoriteStops(
+  favorites = getState().favorites,
+  { settings = getState().settings, groupId = '', computerItems = getComputerLibrary().items } = {},
+) {
+  const seen = new Set();
+  const groups = groupId ? favoriteGroupsSnapshot() : null;
+  const allowComputer = isTabShown('computer', settings);
+  const allowBrowser = isTabShown('browser', settings);
+  const matches = favoritesInDisplayOrder(favorites, settings).filter((item) => {
+    if (!item?.id || seen.has(item.id)) return false;
+    if (isWebBookmarkItem(item) && (!allowBrowser || !webItemUrl(item))) return false;
+    if ((item.source === 'computer' || isComputerFavoriteId(item.id)) && !allowComputer) return false;
+    if (groups) {
+      if (groupId === UNCATEGORIZED) {
+        if (groups.groupsOf(item.id).length > 0) return false;
+      } else if (!groups.inGroup(item.id, groupId)) {
+        return false;
+      }
+    }
+    seen.add(item.id);
+    return true;
+  });
+  const { names } = favoriteNamesSnapshot();
+  return filterContentItems(matches, settings).map((item) => {
+    const named = withFavoriteName(item, names);
+    if (named.source === 'computer' || isComputerFavoriteId(named.id)) {
+      return mixedComputerFavoriteStop(named, computerItems);
+    }
+    return named;
+  });
+}
+
+export function mixedFavoriteGroups(favorites = getState().favorites) {
+  const { counts } = favoriteGroupCounts(favorites || []);
+  return favoriteGroupsSnapshot().groups.filter((group) => (counts.get(group.id) || 0) > 0);
+}
+
+function hasFavoritesBand() {
+  return mixedFavoriteStops(getState().favorites, { settings: getState().settings }).length > 0;
+}
+
+function webBookmarkStops() {
+  return webBookmarks
+    .filter((bm) => bm?.url)
+    .map((bm) => makeBrowserFavoriteItem({
+      title: bm.title || bm.url,
+      url: bm.url,
+      artwork: bm.artwork || '',
+      category: bm.category || 'Web',
+    }))
+    .filter(Boolean);
+}
+
+function activeBrowserStop() {
+  if (getState().currentItem) return null;
+  const bState = getBrowserState();
+  if (!bState?.url) return null;
+  if (!isBrowserLeadingBar() && bState.playing_audio !== true) return null;
+  return makeLiveBrowserItem(bState);
+}
+
+function webStopsForFilter(sourceFilter = state.sourceFilter) {
+  const groupId = favoriteGroupSource(sourceFilter);
+  if (groupId) return webFavoriteStops(getState().favorites, { settings: getState().settings, groupId });
+  if (sourceFilter === FAVORITES) return webFavoriteStops(getState().favorites, { settings: getState().settings });
+  if (sourceFilter === WEB_BOOKMARKS_SOURCE) return webBookmarkStops();
+  const favs = webFavoriteStops(getState().favorites, { settings: getState().settings });
+  const seenUrls = new Set(favs.map((it) => normalizeUrlKey(webItemUrl(it))));
+  const extras = webBookmarkStops().filter((it) => !seenUrls.has(normalizeUrlKey(webItemUrl(it))));
+  const list = [...favs, ...extras];
+  const live = activeBrowserStop();
+  const liveKey = live ? normalizeUrlKey(webItemUrl(live)) : '';
+  if (live && liveKey && !list.some((it) => normalizeUrlKey(webItemUrl(it)) === liveKey)) {
+    return [live, ...list];
+  }
+  return list;
+}
+
+function webFavoriteGroups(favorites = getState().favorites) {
+  const webFavs = favorites.filter(isWebBookmarkItem);
+  const { counts } = favoriteGroupCounts(webFavs);
+  return favoriteGroupsSnapshot().groups.filter((group) => (counts.get(group.id) || 0) > 0);
+}
+
+function hasWebStops() {
+  return getState().favorites.some(isWebBookmarkItem) || webBookmarks.length > 0 || Boolean(activeBrowserStop());
+}
 
 /** "My favorites" or one of its categories: starred stations only, no network. */
 function isFavoritesSource(value) {
@@ -684,7 +900,7 @@ function favoriteGroupSource(value = state.sourceFilter) {
 /** The categories offered on the Source list: those holding at least one
  *  favorite (of any band), in the order they were made. */
 export function tunerFavoriteGroups(favorites = getState().favorites) {
-  const { counts } = favoriteGroupCounts(favorites);
+  const { counts } = favoriteGroupCounts((favorites || []).filter((item) => !isWebBookmarkItem(item)));
   return favoriteGroupsSnapshot().groups.filter((group) => (counts.get(group.id) || 0) > 0);
 }
 
@@ -702,8 +918,10 @@ function reconcileFavoriteGroupSource() {
 
 function rebuildSourceSelect() {
   const own = isOwnBand(state.band);
+  const web = isWebBand(state.band);
+  const favBand = isFavoritesBand(state.band);
   const isMusic = state.band === 'music';
-  ui.countrySel.hidden = ui.countryLabel.hidden = own;
+  ui.countrySel.hidden = ui.countryLabel.hidden = own || web || favBand;
   if (ui.musicViewSel) {
     ui.musicViewLabel.hidden = ui.musicViewSel.hidden = !isMusic;
     ui.musicViewSel.value = state.musicView;
@@ -713,8 +931,57 @@ function rebuildSourceSelect() {
     ui.nextScopeLabel.hidden = ui.nextScopeSel.hidden = !showScope;
     ui.nextScopeSel.value = state.nextScope;
   }
+  if (favBand) {
+    const allStops = mixedFavoriteStops(getState().favorites, { settings: getState().settings });
+    const { counts, none } = favoriteGroupCounts(allStops);
+    const groups = favoriteGroupsSnapshot().groups.filter((group) => (counts.get(group.id) || 0) > 0);
+    const validGroup = groups.some((g) => FAVORITE_GROUP_PREFIX + g.id === state.sourceFilter);
+    const validUncat = state.sourceFilter === FAVORITE_GROUP_PREFIX + UNCATEGORIZED && groups.length > 0 && none > 0;
+    if (state.sourceFilter !== 'all' && !validGroup && !validUncat) {
+      state.sourceFilter = 'all';
+    }
+    ui.sourceSel.innerHTML = '';
+    ui.sourceSel.appendChild(el('option', { attrs: { value: 'all' }, text: `\u2605 All favorites (${allStops.length})` }));
+    for (const group of groups) {
+      ui.sourceSel.appendChild(el('option', {
+        attrs: { value: FAVORITE_GROUP_PREFIX + group.id, title: group.name },
+        text: `\u2605 ${group.name} (${counts.get(group.id) || 0})`,
+      }));
+    }
+    if (groups.length > 0 && none > 0) {
+      ui.sourceSel.appendChild(el('option', {
+        attrs: { value: FAVORITE_GROUP_PREFIX + UNCATEGORIZED },
+        text: `Uncategorized (${none})`,
+      }));
+    }
+    ui.sourceSel.value = state.sourceFilter;
+    return;
+  }
+  if (web) {
+    const groups = webFavoriteGroups();
+    const validGroup = groups.some((g) => FAVORITE_GROUP_PREFIX + g.id === state.sourceFilter);
+    if (!['all', FAVORITES, WEB_BOOKMARKS_SOURCE].includes(state.sourceFilter) && !validGroup) {
+      state.sourceFilter = 'all';
+    }
+    ui.sourceSel.innerHTML = '';
+    ui.sourceSel.appendChild(el('option', { attrs: { value: 'all' }, text: `All saved web (${webStopsForFilter('all').length})` }));
+    ui.sourceSel.appendChild(el('option', { attrs: { value: FAVORITES }, text: `\u2605 My web favorites (${webStopsForFilter(FAVORITES).length})` }));
+    for (const group of groups) {
+      ui.sourceSel.appendChild(el('option', {
+        attrs: { value: FAVORITE_GROUP_PREFIX + group.id, title: group.name },
+        text: `\u2605 ${group.name}`,
+      }));
+    }
+    if (webBookmarks.length > 0) {
+      ui.sourceSel.appendChild(el('option', { attrs: { value: WEB_BOOKMARKS_SOURCE }, text: `Browser quick-launch (${webBookmarks.length})` }));
+    }
+    ui.sourceSel.value = state.sourceFilter;
+    return;
+  }
   const sources = own ? [] : liveSources();
-  if (own && favoriteGroupSource()) state.sourceFilter = FAVORITES;
+  if (own && favoriteGroupSource() && !ownFavoriteGroups(state.band).some((group) => group.id === favoriteGroupSource())) {
+    state.sourceFilter = FAVORITES;
+  }
   if (!own) reconcileFavoriteGroupSource();
   if (state.sourceFilter !== 'all' && !isFavoritesSource(state.sourceFilter)
       && !sources.some(({ id }) => id === state.sourceFilter)) {
@@ -723,7 +990,7 @@ function rebuildSourceSelect() {
   ui.sourceSel.innerHTML = '';
   ui.sourceSel.appendChild(el('option', { attrs: { value: 'all' }, text: own ? `All (${ownStopView(state.band, false).stations.length})` : 'All live sources' }));
   ui.sourceSel.appendChild(el('option', { attrs: { value: FAVORITES }, text: own ? `★ My favorites (${ownStopView(state.band, true).stations.length})` : '★ My favorites' }));
-  for (const group of own ? [] : tunerFavoriteGroups()) {
+  for (const group of own ? ownFavoriteGroups(state.band) : tunerFavoriteGroups()) {
     ui.sourceSel.appendChild(el('option', {
       attrs: { value: FAVORITE_GROUP_PREFIX + group.id, title: group.name }, text: `\u2605 ${group.name}`,
     }));
@@ -737,11 +1004,35 @@ function rebuildSourceSelect() {
 function renderStationCaption() {
   if (!ui.status) return;
   const count = state.stations.length;
+  if (isFavoritesBand(state.band)) {
+    const groupId = favoriteGroupSource();
+    const groupName = groupId === UNCATEGORIZED ? 'Uncategorized' : favoriteGroupsSnapshot().nameOf(groupId);
+    const label = groupName
+      ? `${count} favorite${count === 1 ? '' : 's'} in ${groupName}`
+      : `${count} favorite${count === 1 ? '' : 's'} across all sources`;
+    setStationCaption(label, label);
+    return;
+  }
+  if (isWebBand(state.band)) {
+    const groupName = favoriteGroupsSnapshot().nameOf(favoriteGroupSource());
+    const label = groupName
+      ? `${count} web favorite${count === 1 ? '' : 's'} in ${groupName}`
+      : state.sourceFilter === FAVORITES
+        ? `${count} web favorite${count === 1 ? '' : 's'}`
+        : state.sourceFilter === WEB_BOOKMARKS_SOURCE
+          ? `${count} quick-launch site${count === 1 ? '' : 's'}`
+          : `${count} saved web stop${count === 1 ? '' : 's'}`;
+    setStationCaption(label, label);
+    return;
+  }
   if (isOwnBand(state.band)) {
     const noun = state.band === 'audiobooks' ? 'book'
       : state.band === 'videos' ? 'video'
         : state.musicView === 'songs' ? 'song' : 'stop';
-    const text = `${count} ${state.sourceFilter === FAVORITES ? 'favorite ' : ''}${noun}${count === 1 ? '' : 's'}`;
+    const groupName = favoriteGroupsSnapshot().nameOf(favoriteGroupSource());
+    const text = groupName
+      ? `${count} favorite ${noun}${count === 1 ? '' : 's'} in ${groupName}`
+      : `${count} ${state.sourceFilter === FAVORITES ? 'favorite ' : ''}${noun}${count === 1 ? '' : 's'}`;
     const button = ui.bandSwitch.querySelector(`[data-band="${state.band}"]`);
     button.title = text;
     setStationCaption(text, text);
@@ -762,7 +1053,9 @@ function renderStationCaption() {
     loading: state.loading,
     sourceCount: chosenLiveSourceCount(),
   };
-  setStationCaption(liveStatusText({ ...status, compact: true }), liveStatusText(status));
+  const growing = !state.loading && growthActiveSources.size > 0;
+  const suffix = growing ? ' \u00b7 loading more\u2026' : '';
+  setStationCaption(liveStatusText({ ...status, compact: true }) + suffix, liveStatusText(status) + suffix);
 }
 
 function setStationCaption(text, title) {
@@ -785,6 +1078,142 @@ function chosenLiveSourceCount() {
 function setStations(stations) {
   state.stations = stations;
   ui.dialWrap?.classList.toggle('can-turn', dialCanTurn(stations.length));
+}
+
+/** Append newly paged stations to the end of the dial without moving the
+ *  user's current channel, scroll position, or playback. */
+function appendLiveStations(sourceId, incoming) {
+  const seen = new Set(state.stations.map((item) => item?.id).filter(Boolean));
+  const added = [];
+  for (const item of incoming || []) {
+    if (!item?.id || item.type !== state.band || item.delivery !== 'live') continue;
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    added.push(item);
+  }
+  if (!added.length) return 0;
+  setStations([...state.stations, ...added]);
+  const prevStatus = state.sourceStates.get(sourceId);
+  if (prevStatus) {
+    const sourceTotal = state.stations.filter((item) => item.source === sourceId).length;
+    state.sourceStates.set(sourceId, { ...prevStatus, count: sourceTotal });
+  }
+  if (ui.stationList && ui.listHeight) {
+    ui.stationList.append(state.stations);
+  } else {
+    renderStationList();
+  }
+  updateFrequencyDisplay();
+  renderStationCaption();
+  return added.length;
+}
+
+function seedCachedLiveStations(candidates, selectedId) {
+  const seeded = [];
+  const seen = new Set();
+  const settings = getState().settings;
+  for (const source of candidates) {
+    const cached = cachedLiveSourceItems(source.id, {
+      band: state.band,
+      country: state.country,
+      settings,
+    });
+    if (!cached.length) continue;
+    for (const item of cached) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      seeded.push(item);
+    }
+    state.sourceStates.set(source.id, { state: 'loading', count: cached.length, refreshing: true });
+  }
+  if (!seeded.length) return false;
+  setStations(seeded);
+  state.index = keptStationIndex(state.stations, followed?.id || selectedId);
+  showSelection();
+  return true;
+}
+
+function scheduleSourceGrowth(gen, source) {
+  if (gen !== state.loadGen || !PAGED_LIVE_SOURCES.has(source.id)) return;
+  const cursorState = pagedCursors.get(source.id);
+  if (!cursorState || cursorState.exhausted) {
+    growthActiveSources.delete(source.id);
+    renderStationCaption();
+    return;
+  }
+  growthActiveSources.add(source.id);
+  if (!growthAbort || growthAbort.signal.aborted) growthAbort = new AbortController();
+  const signal = growthAbort.signal;
+  const runStep = async () => {
+    growthTimers.delete(source.id);
+    if (gen !== state.loadGen || signal.aborted) return;
+    if (globalThis.document?.visibilityState === 'hidden') {
+      const onVis = () => {
+        if (globalThis.document?.visibilityState !== 'hidden') {
+          globalThis.document.removeEventListener('visibilitychange', onVis);
+          scheduleSourceGrowth(gen, source);
+        }
+      };
+      globalThis.document.addEventListener('visibilitychange', onVis, { signal });
+      return;
+    }
+    const country = state.country;
+    const band = state.band;
+    const cur = pagedCursors.get(source.id);
+    if (!cur || cur.exhausted) {
+      growthActiveSources.delete(source.id);
+      renderStationCaption();
+      return;
+    }
+    try {
+      const page = await catalogScheduler.enqueue({
+        sourceId: source.id,
+        key: `tuner-grow:${gen}:${band}:${country || 'all'}`,
+        priority: CATALOG_PRIORITY.BACKGROUND,
+        signal,
+        task: ({ signal: taskSignal }) => browsePageOne(source.id, {
+          limit: source.id === 'iptv-org' ? 240 : LIBRARY_PAGE_SIZE,
+          country: country || undefined,
+          cursor: cur.cursor,
+          signal: taskSignal,
+        }),
+      });
+      if (gen !== state.loadGen || signal.aborted) return;
+      if (!country) syncPagedItemsToLibrary(source.id, page);
+      const nextCursor = page.cursor ?? null;
+      const stuck = !page.exhausted && JSON.stringify(nextCursor) === JSON.stringify(cur.cursor);
+      const exhausted = page.exhausted === true || stuck;
+      pagedCursors.set(source.id, { cursor: nextCursor, exhausted });
+      const liveItems = (page.items || []).filter((item) => (
+        item?.delivery === 'live' && item.type === band
+        && (!country || String(item.country || '').toUpperCase() === country)
+      ));
+      appendLiveStations(source.id, liveItems);
+      if (exhausted) {
+        growthActiveSources.delete(source.id);
+        renderStationCaption();
+      } else {
+        scheduleSourceGrowth(gen, source);
+      }
+    } catch (err) {
+      if (gen !== state.loadGen || signal.aborted) return;
+      if (err?.name !== 'AbortError') {
+        const waitMs = catalogScheduler.declaredCooldownRemainingMs(source.id);
+        if (waitMs > 0 && waitMs <= 60_000) {
+          growthTimers.set(source.id, setTimeout(() => { void runStep(); }, waitMs + 250));
+          return;
+        }
+      }
+      growthActiveSources.delete(source.id);
+      renderStationCaption();
+    }
+  };
+  const baseGap = source.id === 'iptv-org' ? 40 : 350;
+  const cooldown = catalogScheduler.declaredCooldownRemainingMs(source.id);
+  const delay = Math.max(baseGap, cooldown > 0 ? cooldown + 250 : 0);
+  if (growthTimers.has(source.id)) clearTimeout(growthTimers.get(source.id));
+  growthTimers.set(source.id, setTimeout(() => { void runStep(); }, delay));
+  renderStationCaption();
 }
 
 /** Put one source's stations on the dial without moving the user's place. */
@@ -883,6 +1312,29 @@ async function tuneCurrent({ restart = true, pointer = false } = {}) {
   const s = state.stations[state.index];
   if (!s) return;
   if (!pointer) ui.stationList?.clearPointerSelection();
+  if (isWebBookmarkItem(s) && webItemUrl(s)) {
+    const targetUrl = webItemUrl(s);
+    const bState = getBrowserState();
+    if (!restart && !getState().currentItem && bState.playing_audio === true
+        && normalizeUrlKey(bState.url) === normalizeUrlKey(targetUrl)) {
+      renderStationList();
+      return;
+    }
+    const start = pendingStart = { itemId: s.id, stopId: s.id };
+    shuffleBag.mark(s.id);
+    if (getState().currentItem) stopNativePlayer();
+    renderStationList();
+    try {
+      await browserAction({ action: 'navigate', url: targetUrl });
+    } catch (error) {
+      console.warn('web tune failed:', error);
+    }
+    if (pendingStart === start) {
+      pendingStart = null;
+      renderStationList();
+    }
+    return;
+  }
   const current = getState().currentItem;
   if (!restart && (alreadyPlaying(s, getState()) || (getState().isPlaying && s.entries
       && ownView?.positions.get(current?.id) === state.index))) {
@@ -909,7 +1361,7 @@ async function tuneCurrent({ restart = true, pointer = false } = {}) {
   renderStationList();
   try {
     if (entries) await playComputerEntries(entries, playIndex, playOptions);
-    else await playItem(s);
+    else await playItem(withoutFavoriteName(s));
     if (getState().currentItem?.id === itemId && tunerPlaybackStatus() === 'Loading…') return;
   } catch (error) {
     console.warn('play failed:', error);
@@ -928,9 +1380,9 @@ export function favoriteStations(favorites, { band, country = '', settings = {},
   const seen = new Set();
   const groups = groupId ? favoriteGroupsSnapshot() : null;
   const matches = favoritesInDisplayOrder(favorites, settings).filter((item) => (
-    item?.id && item.type === band
+    item?.id && !isWebBookmarkItem(item) && item.type === band
     && (!country || String(item.country || '').toUpperCase() === country)
-    && (!groups || groups.groupOf(item.id) === groupId)
+    && (!groups || groups.inGroup(item.id, groupId))
     && !seen.has(item.id) && seen.add(item.id)
   ));
   // A renamed favorite is shown on the dial and the cards under its new name.
@@ -992,15 +1444,26 @@ function loadFavoriteStations() {
   state.loadGen += 1;
   state.requestAbort?.abort();
   state.requestAbort = null;
+  stopLiveGrowth();
   state.loading = false;
   state.sourceStates = new Map();
   state.listKey = '';
   autoRetry.reset();
   sourceRetries.stop();
   const selectedId = state.stations[state.index]?.id || getState().currentItem?.id || '';
-  if (isOwnBand(state.band)) {
+  if (isFavoritesBand(state.band)) {
     rebuildSourceSelect();
-    ownView = ownStopView(state.band, state.sourceFilter === FAVORITES);
+    setStations(mixedFavoriteStops(getState().favorites, {
+      settings: getState().settings,
+      groupId: favoriteGroupSource(),
+      computerItems: getComputerLibrary().items,
+    }));
+  } else if (isWebBand(state.band)) {
+    rebuildSourceSelect();
+    setStations(webStopsForFilter(state.sourceFilter));
+  } else if (isOwnBand(state.band)) {
+    rebuildSourceSelect();
+    ownView = ownStopView(state.band, isFavoritesSource(state.sourceFilter), favoriteGroupSource());
     setStations(ownView.stations);
   } else {
     reconcileFavoriteGroupSource();
@@ -1019,7 +1482,7 @@ function loadFavoriteStations() {
 }
 
 async function loadStations({ onlySourceIds = null, preserve = false, automatic = false } = {}) {
-  if (isOwnBand(state.band) || isFavoritesSource(state.sourceFilter)) {
+  if (isFavoritesBand(state.band) || isWebBand(state.band) || isOwnBand(state.band) || isFavoritesSource(state.sourceFilter)) {
     loadFavoriteStations();
     return;
   }
@@ -1029,6 +1492,7 @@ async function loadStations({ onlySourceIds = null, preserve = false, automatic 
   const gen = ++state.loadGen;
   state.requestAbort?.abort();
   state.requestAbort = null;
+  stopLiveGrowth();
   state.loading = true;
   const selectedId = state.stations[state.index]?.id || '';
   rebuildSourceSelect();
@@ -1068,10 +1532,11 @@ async function loadStations({ onlySourceIds = null, preserve = false, automatic 
       ? { state: 'loading', count: state.stations.filter((item) => item.source === source.id).length, refreshing: true }
       : { state: 'loading', count: 0 });
   }
+  const seeded = !preserve && !refresh && seedCachedLiveStations(candidates, selectedId);
   renderStationCaption();
-  if (refresh) tuneChosenList();
+  if (refresh || seeded) tuneChosenList();
   try {
-    const opts = { limit: 80, type: state.band };
+    const opts = { limit: 240, type: state.band };
     if (state.country) opts.country = state.country;
     if (candidates.length === 0) {
       if (!preserve) setStations([]);
@@ -1089,12 +1554,41 @@ async function loadStations({ onlySourceIds = null, preserve = false, automatic 
       key: `tuner:${gen}:${state.band}${attempt ? `:retry${attempt}` : ''}`,
       priority: CATALOG_PRIORITY.USER,
       signal,
-      task: ({ signal: taskSignal }) => browseLiveOne(source.id, { ...opts, signal: taskSignal }),
+      task: async ({ signal: taskSignal }) => {
+        if (!PAGED_LIVE_SOURCES.has(source.id)) {
+          return browseLiveOne(source.id, { ...opts, signal: taskSignal });
+        }
+        const band = state.band;
+        const country = state.country;
+        const cached = cachedLiveSourceItems(source.id, { band, country, settings: getState().settings });
+        const libProgress = !country ? libraryView.sourceProgress?.get(source.id) : null;
+        if (!country && libProgress?.exhausted === true && cached.length > 0) {
+          pagedCursors.set(source.id, { cursor: libProgress.cursor ?? null, exhausted: true });
+          return cached;
+        }
+        const startCursor = !country ? (libProgress?.cursor ?? null) : null;
+        const page = await browsePageOne(source.id, {
+          limit: source.id === 'iptv-org' ? 240 : LIBRARY_PAGE_SIZE,
+          country: country || undefined,
+          cursor: startCursor,
+          signal: taskSignal,
+        });
+        if (!country) syncPagedItemsToLibrary(source.id, page);
+        pagedCursors.set(source.id, { cursor: page.cursor ?? null, exhausted: page.exhausted === true });
+        const livePage = (page.items || []).filter((item) => (
+          item?.delivery === 'live' && item.type === band
+          && (!country || String(item.country || '').toUpperCase() === country)
+        ));
+        return cached.length ? [...cached, ...livePage] : livePage;
+      },
     });
     const onItems = (source, items) => {
       state.sourceStates.set(source.id, { state: 'ready', count: items.length });
       sourceRetries.succeeded(source.id);
       publishStations(source.id, items, selectedId);
+      if (PAGED_LIVE_SOURCES.has(source.id) && pagedCursors.get(source.id)?.exhausted !== true) {
+        scheduleSourceGrowth(gen, source);
+      }
     };
     const onFailed = (source, message, error) => {
       // Its stations from the previous load stay on the dial, and it is
@@ -1205,7 +1699,17 @@ function setBand(b) {
 }
 
 function syncBandButtons() {
-  const bands = visibleBands(getComputerLibrary().items, getState().settings);
+  const bands = visibleBands(getComputerLibrary().items, getState().settings, {
+    hasWeb: hasWebStops(),
+    hasFavorites: hasFavoritesBand(),
+  });
+  let bandChanged = false;
+  if ((isWebBand(state.band) && !bands.includes(WEB_BAND))
+      || (isFavoritesBand(state.band) && !bands.includes(FAVORITES_BAND))) {
+    state.band = 'radio';
+    state.sourceFilter = getState().settings.tunerFavoritesOnly === true ? FAVORITES : 'all';
+    bandChanged = true;
+  }
   for (const btn of ui.bandSwitch.children) {
     btn.hidden = !bands.includes(btn.dataset.band);
     const active = btn.dataset.band === state.band;
@@ -1213,6 +1717,7 @@ function syncBandButtons() {
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
+  return bandChanged;
 }
 
 // Copy decoded pixels only. Drawing an existing image never resolves a URL.
@@ -1222,10 +1727,10 @@ export function paintTunerPlaceholder(parts, station, currentItem, playerArt, st
   paintArtwork(parts.placeholderArt, station, decodedTunerArtwork(parts.list, station, playerArt));
 }
 
-function decodedTunerArtwork(list, item, playerArt, stopId = item?.id) {
+function decodedTunerArtwork(list, item, playerArt) {
   if (item?.id && playerArt?.dataset.stationId === item.id && playerArt.complete && playerArt.naturalWidth) return playerArt;
   const active = list.querySelector('.is-active');
-  return active?.dataset.stopId === stopId ? active?.querySelector('.pill-art-img') : null;
+  return active?.dataset.stopId === item?.id ? active?.querySelector('.pill-art-img') : null;
 }
 
 function paintArtwork(canvas, station, img) {
@@ -1248,7 +1753,6 @@ function paintArtwork(canvas, station, img) {
 function showSelectionMessage(text) {
   if (showComputerPlayMessage(text, { transient: true })) return;
   ui.playback.hidden = false;
-  ui.playbackArt.hidden = true;
   ui.playbackText.textContent = text;
 }
 
@@ -1256,11 +1760,17 @@ function syncPlaybackLine() {
   const message = getComputerPlayMessage();
   ui.playbackText.textContent = message || '';
   ui.playback.hidden = !message;
-  ui.playbackArt.hidden = true;
 }
 
 function stationPosition(item) {
-  if (!item || playingBand(item) !== state.band) return -1;
+  if (!item) return -1;
+  if (isFavoritesBand(state.band)) {
+    return state.stations.findIndex((station) => (
+      station.id === item.id
+      || (station.entries && station.entries.some((entry) => computerItemId(entry) === item.id))
+    ));
+  }
+  if (playingBand(item) !== state.band) return -1;
   if (isOwnBand(state.band)) return ownView?.positions.get(item.id) ?? -1;
   return state.stations.findIndex(station => station.id === item.id);
 }
@@ -1268,7 +1778,7 @@ function stationPosition(item) {
 // A personal stream or a station outside the directory's first page can still be tuned.
 function positionInLiveList(index) {
   if (index >= 0 || !followed || followed.type !== state.band || isFavoritesSource(state.sourceFilter)
-      || isOwnBand(state.band) || !isContentAllowed(followed, getState().settings)) return index;
+      || isOwnBand(state.band) || isFavoritesBand(state.band) || !isContentAllowed(followed, getState().settings)) return index;
   if (state.loading && liveSources().some(source => source.id === followed.source)
       && state.sourceStates.get(followed.source)?.state !== 'ready') return -1;
   extraStation = followed;
@@ -1286,20 +1796,43 @@ function showSelection(position = followed ? positionInLiveList(stationPosition(
 
 function followPlayback({ reload = false } = {}) {
   const { currentItem: item, settings } = getState();
-  const bands = visibleBands(getComputerLibrary().items, settings);
+  const bands = visibleBands(getComputerLibrary().items, settings, {
+    hasWeb: hasWebStops(),
+    hasFavorites: hasFavoritesBand(),
+  });
   const band = bands.includes(state.band) ? state.band : 'radio';
   const target = playingBand(item);
   const userChoice = turning || Boolean(ignoredId && ignoredId === item?.id);
+  const liveWeb = !item && !userChoice ? activeBrowserStop() : null;
+  if (liveWeb && bands.includes(WEB_BAND)) {
+    const bUrl = normalizeUrlKey(webItemUrl(liveWeb));
+    const alreadyOnFavsWithIt = isFavoritesBand(state.band)
+      && state.stations.some((s) => isWebBookmarkItem(s) && normalizeUrlKey(webItemUrl(s)) === bUrl);
+    if (!alreadyOnFavsWithIt && (!isWebBand(state.band) || state.sourceFilter !== 'all')) {
+      cardArt.clear();
+      state.band = WEB_BAND;
+      state.sourceFilter = 'all';
+      syncBandButtons();
+      ui.layout?.sync();
+    }
+    if (isWebBand(state.band)) loadFavoriteStations();
+    const curIdx = state.stations.findIndex((s) => isWebBookmarkItem(s) && normalizeUrlKey(webItemUrl(s)) === bUrl);
+    if (curIdx >= 0) showSelection(curIdx);
+    else renderStationList();
+    return;
+  }
   let index = band === state.band ? stationPosition(item) : -1;
   if (!userChoice && bands.includes(target) && isOwnBand(target)
-      && (state.sourceFilter === 'all' || state.sourceFilter === FAVORITES)) {
+      && (state.sourceFilter === 'all' || isFavoritesSource(state.sourceFilter))) {
     // The player may have advanced or stars may have changed while this tab was closed.
-    index = ownStopView(target, state.sourceFilter === FAVORITES).positions.get(item.id) ?? -1;
+    index = ownStopView(target, isFavoritesSource(state.sourceFilter), favoriteGroupSource()).positions.get(item.id) ?? -1;
   }
+  const activeGroupId = favoriteGroupSource();
+  const inActiveGroup = activeGroupId && item && favoriteGroupsSnapshot().inGroup(item.id, activeGroupId);
   const decision = tunerFollow({
     item, status: tunerPlaybackStatus(), band, source: state.sourceFilter, country: state.country, bands,
     index, starred: item && isFavorite(item.id),
-    group: favoriteGroupSource() && item && favoriteGroupsSnapshot().groupOf(item.id),
+    group: inActiveGroup ? activeGroupId : '',
     sources: liveSources(target).map(source => source.id),
     sourceAnswered: band === target && state.sourceStates.get(item?.source)?.state === 'ready'
       && (!state.country || state.country === String(item?.country || '').toUpperCase()),
@@ -1345,17 +1878,51 @@ function followPlayback({ reload = false } = {}) {
 function syncPlaceholder() {
   if (ui.placeholder.hidden) return;
   const { currentItem } = getState();
-  paintTunerPlaceholder(ui, currentItem || state.stations[state.index], currentItem, document.getElementById('player-art'),
-    tunerPlaybackStatus());
+  const liveWeb = !currentItem ? activeBrowserStop() : null;
+  const bState = liveWeb ? getBrowserState() : null;
+  const status = liveWeb
+    ? (bState.muted ? 'Muted' : (bState.playing_audio ? 'Playing' : 'Paused'))
+    : tunerPlaybackStatus();
+  paintTunerPlaceholder(ui, currentItem || liveWeb || state.stations[state.index], currentItem || liveWeb,
+    document.getElementById('player-art'), status);
+}
+
+function syncOpenBrowserButton() {
+  if (!ui.openBrowserBtn) return;
+  const allowBrowser = isTabShown('browser', getState().settings);
+  if (!allowBrowser) {
+    ui.openBrowserBtn.hidden = true;
+    return;
+  }
+  const currentStop = state.stations[state.index];
+  const bState = getBrowserState();
+  const webPlaying = !getState().currentItem && Boolean(bState.url) && (bState.playing_audio === true || isWebBookmarkItem(currentStop));
+  const webSelected = (isWebBand(state.band) || isFavoritesBand(state.band)) && isWebBookmarkItem(currentStop) && Boolean(webItemUrl(currentStop));
+  ui.openBrowserBtn.hidden = !(webPlaying || webSelected);
 }
 
 function activeStationIndex() {
   if (queuedStopId && state.stations[state.index]?.id === queuedStopId) return state.index;
+  if (isWebBand(state.band) || (isFavoritesBand(state.band) && !getState().currentItem)) {
+    if (getState().currentItem) return -1;
+    if (pendingStart?.stopId) {
+      const idx = state.stations.findIndex((s) => s.id === pendingStart.stopId);
+      if (idx >= 0) return idx;
+    }
+    const bState = getBrowserState();
+    const bUrl = bState.url ? normalizeUrlKey(bState.url) : '';
+    if (bUrl) {
+      const idx = state.stations.findIndex((s) => isWebBookmarkItem(s) && normalizeUrlKey(webItemUrl(s)) === bUrl);
+      if (idx >= 0) return idx;
+    }
+    if (isWebBand(state.band)) return -1;
+  }
   return activeTunerStop(state.stations, stationPosition(getState().currentItem), tunerPlaybackStatus(), pendingStart?.stopId);
 }
 
 function renderStationList(force = false) {
   if (ui.nextBtn) ui.nextBtn.disabled = state.stations.length === 0;
+  syncOpenBrowserButton();
   if (!ui.stationList) return;
   const empty = state.stations.length === 0;
   ui.list.hidden = empty;
@@ -1367,9 +1934,18 @@ function renderStationList(force = false) {
   if (!empty || !ui.emptyHeight) return;
   let text = emptyLiveText(state.loading, state.sourceStates,
     { waiting: autoRetry.waiting(), tries: autoRetry.tries() });
-  const groupName = !isOwnBand(state.band) && favoriteGroupsSnapshot().nameOf(favoriteGroupSource());
-  if (isOwnBand(state.band)) {
-    text = state.sourceFilter === FAVORITES ? 'No favorites yet.' : 'No files.';
+  const groupId = favoriteGroupSource();
+  const groupName = groupId === UNCATEGORIZED ? 'Uncategorized' : favoriteGroupsSnapshot().nameOf(groupId);
+  if (isFavoritesBand(state.band)) {
+    text = groupName
+      ? `No favorites in ${groupName} yet.`
+      : 'No favorites yet. Star stations, local files, or Browser links to build your mix.';
+  } else if (isWebBand(state.band)) {
+    text = groupName
+      ? `No saved web links in ${groupName}.`
+      : 'No saved web links yet. Open the Browser tab and click \u2606 Favorite, Scan page, or + Add URL to add favorites.';
+  } else if (isOwnBand(state.band)) {
+    text = groupName ? `No favorites in ${groupName} for this band.` : (state.sourceFilter === FAVORITES ? 'No favorites yet.' : 'No files.');
   } else if (groupName) {
     const what = state.band === 'radio' ? 'radio stations' : 'TV channels';
     text = state.country
@@ -1463,7 +2039,22 @@ function setPillStream(pill) {
     bitrate: facts.bitrate || station._extra?.bitrate,
   } : null;
   const quality = radio ? compactStreamLabel(radioFacts) : '';
-  const text = [source, country, quality].filter(Boolean).join(' · ');
+  const typeTag = isFavoritesBand(state.band)
+    ? (isWebBookmarkItem(station) ? 'Web'
+      : station.type === 'radio' ? 'Radio'
+        : station.type === 'tv' ? 'TV'
+          : station.type === 'audio' ? 'Audio'
+            : station.type === 'video' ? 'Video' : '')
+    : '';
+  const baseText = [source, country, quality].filter(Boolean).join(' · ');
+  let text = typeTag ? [typeTag, baseText].filter(Boolean).join(' · ') : baseText;
+  if (isWebBookmarkItem(station)) {
+    let webHost = '';
+    try { webHost = new URL(webItemUrl(station)).hostname.replace(/^www\./, ''); } catch (_) {}
+    if (webHost) {
+      text = isFavoritesBand(state.band) ? `Web · ${webHost}` : `${source} · ${webHost}`;
+    }
+  }
   if (pill.__sourceLine && pill.__sourceLine.textContent !== text) pill.__sourceLine.textContent = text;
   return formatStreamQuality(radio ? { ...facts, ...radioFacts } : facts);
 }
@@ -1483,7 +2074,7 @@ function applyCardSize(size) {
 }
 
 /** The band the Tuner is on ('radio' or 'tv'); used for dropped playlists. */
-export function tunerBand() { return isOwnBand(state.band) ? '' : state.band; }
+export function tunerBand() { return (isOwnBand(state.band) || isWebBand(state.band)) ? '' : state.band; }
 
 export function bindTunerLayout(host, stage, onLayout, band = () => state.band) {
   const app = host.parentElement;
@@ -1611,6 +2202,7 @@ function tearDown() {
   state.loadGen += 1;
   state.requestAbort?.abort();
   state.requestAbort = null;
+  stopLiveGrowth();
   state.loading = false;
   autoRetry.stop();
   sourceRetries.stop();
@@ -1632,6 +2224,7 @@ export function renderTuner(host) {
   state.cardSize = normalizeTunerCardSize(getState().settings.tunerCardSize);
   let snapshot = getComputerLibrary();
   let computerShown = getState().settings.tabsShown?.computer !== false;
+  let browserShown = getState().settings.tabsShown?.browser !== false;
   const readFolders = () => {
     offlineFolders = new Set(snapshot.folders.filter(folder => folder.available === false).map(folder => folder.id));
   };
@@ -1652,37 +2245,82 @@ export function renderTuner(host) {
   subs.push(layout.destroy);
   const artEvents = new AbortController();
   for (const target of [ui.list, document.getElementById('player-art')]) {
-    target.addEventListener('load', () => { syncPlaceholder(); syncPlaybackLine(); }, { capture: true, signal: artEvents.signal });
+    target.addEventListener('load', () => { syncPlaceholder(); }, { capture: true, signal: artEvents.signal });
   }
   subs.push(() => artEvents.abort(), subscribe('current-item', (item) => {
     if (!item) chooseManually();
     else if (pendingStart && pendingStart.itemId !== item.id) pendingStart = null;
     followPlayback();
   }), subscribe('computer-queue-ended', () => {
-    if (getState().mode === 'tuner' && isOwnBand(state.band) && state.band !== 'audiobooks'
+    if (getState().mode === 'tuner' && (isFavoritesBand(state.band) || (isOwnBand(state.band) && state.band !== 'audiobooks'))
         && !isAlbumOnlyScope() && state.stations.length > 1) {
       advanceNext({ automatic: true });
     }
   }), subscribe('tuner-playback-status', (status) => {
     if (status !== 'Loading…' && pendingStart?.itemId === getState().currentItem?.id) pendingStart = null;
     renderStationList();
-  }), subscribe('computer-track-message', syncPlaybackLine), subscribe(NOW_PLAYING_EVENT, syncPlaybackLine));
+  }), subscribe('computer-track-message', syncPlaybackLine));
   subs.push(subscribeComputerLibrary(next => {
     const itemsChanged = snapshot.items !== next.items;
+    const artChanged = snapshot.artGeneration !== next.artGeneration;
     const availabilityChanged = snapshot.folders !== next.folders || snapshot.missingFiles !== next.missingFiles;
     const foldersChanged = snapshot.folders !== next.folders;
     snapshot = next;
     if (!computerShown) return;
     if (foldersChanged) readFolders();
-    if (itemsChanged) {
+    if (itemsChanged || artChanged) {
       syncBandButtons();
       const target = playingBand(followed);
-      if (isOwnBand(state.band) || (isOwnBand(target) && visibleBands(next.items, getState().settings).includes(target))) {
+      if (isFavoritesBand(state.band)) {
+        cardArt.clear();
+        loadFavoriteStations();
+      } else if (isOwnBand(state.band) || (isOwnBand(target) && visibleBands(next.items, getState().settings).includes(target))) {
         cardArt.clear();
         followPlayback({ reload: true });
       }
-    } else if (availabilityChanged && isOwnBand(state.band)) renderStationList(true);
+    } else if (availabilityChanged && (isOwnBand(state.band) || isFavoritesBand(state.band))) renderStationList(true);
   }));
+  subs.push(subscribe(BROWSER_BAR_CHANGE, () => {
+    if (getState().mode !== 'tuner') return;
+    syncBandButtons();
+    if (!getState().currentItem && activeBrowserStop()) {
+      followPlayback();
+    } else if (isWebBand(state.band)) {
+      loadFavoriteStations();
+    } else {
+      syncOpenBrowserButton();
+    }
+  }));
+  subs.push(subscribeBrowserState((next, prev) => {
+    if (getState().mode !== 'tuner') return;
+    const changed = next.url !== prev?.url
+      || next.playing_audio !== prev?.playing_audio
+      || next.muted !== prev?.muted
+      || next.title !== prev?.title
+      || next.media_title !== prev?.media_title
+      || next.artwork !== prev?.artwork;
+    if (!changed) return;
+    if (isWebBand(state.band)) {
+      const liveKey = activeBrowserStop() ? normalizeUrlKey(next.url) : '';
+      loadFavoriteStations();
+      if (liveKey && !turning) {
+        const curIdx = state.stations.findIndex((s) => isWebBookmarkItem(s) && normalizeUrlKey(webItemUrl(s)) === liveKey);
+        if (curIdx >= 0) showSelection(curIdx);
+      }
+    } else if (!getState().currentItem && next.playing_audio && !prev?.playing_audio) {
+      followPlayback();
+    } else if (isFavoritesBand(state.band)) {
+      renderStationList();
+    } else {
+      syncOpenBrowserButton();
+    }
+  }));
+  void fetchBrowserBookmarks().then((list) => {
+    if (getState().mode !== 'tuner') return;
+    webBookmarks = Array.isArray(list) ? list : [];
+    syncBandButtons();
+    if (isWebBand(state.band)) loadFavoriteStations();
+  }).catch(() => {});
   followPlayback({ reload: true });
   root.focus();
   subs.push(subscribe('settings-change', (settings) => {
@@ -1701,7 +2339,8 @@ export function renderTuner(host) {
     state.contentPreference = nextPreference;
     state.favoritesSort = nextSort;
     const nextShown = settings.tabsShown?.computer !== false;
-    if (nextShown !== computerShown) {
+    const computerTabChanged = nextShown !== computerShown;
+    if (computerTabChanged) {
       computerShown = nextShown;
       readFolders();
       syncBandButtons();
@@ -1712,6 +2351,21 @@ export function renderTuner(host) {
         return;
       }
     }
+    const nextBrowserShown = settings.tabsShown?.browser !== false;
+    const browserTabChanged = nextBrowserShown !== browserShown;
+    if (browserTabChanged) browserShown = nextBrowserShown;
+    if (isFavoritesBand(state.band)) {
+      syncBandButtons();
+      if (sortChanged || contentChanged || computerTabChanged || browserTabChanged) loadFavoriteStations();
+      else syncOpenBrowserButton();
+      return;
+    }
+    if (isWebBand(state.band)) {
+      syncBandButtons();
+      if (settings.tabsShown?.browser === false) { setBand('radio'); return; }
+      if (sortChanged || contentChanged) loadFavoriteStations();
+      return;
+    }
     if (isOwnBand(state.band)) return;
     if (isFavoritesSource(state.sourceFilter)) {
       if (sourcesChanged || contentChanged || sortChanged) loadFavoriteStations();
@@ -1721,14 +2375,18 @@ export function renderTuner(host) {
   subs.push(subscribe('favorites-change', () => {
     if (getState().mode !== 'tuner') return;
     favoriteViews.clear();
-    if (isFavoritesSource(state.sourceFilter)) loadFavoriteStations();
+    const bandChanged = syncBandButtons();
+    if (bandChanged) {
+      ui.layout?.sync();
+      loadStations();
+    } else if (isFavoritesBand(state.band) || isWebBand(state.band) || isFavoritesSource(state.sourceFilter)) loadFavoriteStations();
     else { rebuildSourceSelect(); updateFrequencyDisplay(); renderStationList(true); }
     if (followed && state.index < 0) followPlayback();
   }));
   subs.push(subscribe(FAVORITE_GROUPS_EVENT, () => {
     if (getState().mode !== 'tuner') return;
-    if (isOwnBand(state.band)) return;
-    if (isFavoritesSource(state.sourceFilter)) loadFavoriteStations();
+    favoriteViews.clear();
+    if (isFavoritesBand(state.band) || isWebBand(state.band) || isFavoritesSource(state.sourceFilter)) loadFavoriteStations();
     else rebuildSourceSelect();
     if (followed && state.index < 0) followPlayback();
   }));

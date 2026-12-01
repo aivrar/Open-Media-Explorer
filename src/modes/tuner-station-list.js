@@ -230,6 +230,20 @@ export function mountTunerStationList(list, content, { makeOption, tune, onRende
       }
       draw(force);
     },
+    append(nextStations) {
+      stations = nextStations;
+      if (!height || !stations.length) {
+        content.style.height = '0px';
+        draw();
+        return;
+      }
+      const { total } = stationListWindow(stations.length, rowHeight, height, 0, columns);
+      content.style.height = `${total}px`;
+      for (const child of content.children) {
+        child.setAttribute('aria-setsize', stations.length);
+      }
+      draw(false);
+    },
     select,
     clearPointerSelection,
     destroy() { controller.abort(); },

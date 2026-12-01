@@ -28,7 +28,7 @@ export const view = {
   personalFilters: { favorites: { query: '', type: [], category: '' }, playlists: { query: '', type: [] } },
   playlistId: '',
   activeSource: 'all', // 'all' | adapter id | 'favorites' | 'type:radio' | ...
-  filters: { type: '', country: '', language: '', yearMin: null, yearMax: null },
+  filters: { type: '', types: [], sort: 'default', country: '', language: '', yearMin: null, yearMax: null },
   items: [],
   computerHits: [],
   itemIndex: new Map(),

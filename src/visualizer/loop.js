@@ -94,6 +94,7 @@ export function createVisualizerLoop({
   react = null,
   idleFps = VISUALIZER_IDLE_FPS,
   idleSeconds = VISUALIZER_IDLE_SECONDS,
+  keepIdling = null,
   doc = globalThis.document,
   win = globalThis.window,
   requestFrame = (fn) => globalThis.requestAnimationFrame(fn),
@@ -287,10 +288,14 @@ export function createVisualizerLoop({
     render(clock(), null);
     const now = clock();
     if (now - idleSince >= idleSeconds * 1000) {
-      // Long enough without sound: hold this picture, schedule nothing.
-      stats.rests += 1;
-      setMode(LOOP_MODES.rest);
-      return;
+      if (typeof keepIdling === 'function' && keepIdling()) {
+        idleSince = now;
+      } else {
+        // Long enough without sound: hold this picture, schedule nothing.
+        stats.rests += 1;
+        setMode(LOOP_MODES.rest);
+        return;
+      }
     }
     // Next tick one interval after this one was due; far behind: start afresh.
     const interval = 1000 / idleFps;
@@ -389,6 +394,18 @@ export function createVisualizerLoop({
     stop() { started = false; sync(); },
     /** Graphics context lost (true) or back (false). */
     setSuspended(next) { suspended = next === true; sync(); },
+    /** Resume gentle idle motion if the loop had entered rest (e.g. for
+     *  background playback whose audio signal is opaque or external). */
+    wake() {
+      if (destroyed || !wantMotion() || live || mode !== LOOP_MODES.rest) return;
+      lastDrawMs = Number.NaN;
+      lastReactMs = Number.NaN;
+      lastCallbackMs = Number.NaN;
+      longGaps = 0;
+      throttled = false;
+      setMode(LOOP_MODES.idle);
+      startIdle();
+    },
     /** Frames a second while sound plays (15, 30 or 60). */
     setFps(next) {
       const value = normalizeVisualizerFps(next);

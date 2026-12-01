@@ -2157,3 +2157,35 @@ test('Music Folders omits empty root folders, unwraps a single root into subfold
   assert.equal(isVisible(text(host, 'Play all')), false);
   assert.equal(isVisible(text(host, 'Shuffle')), false);
 });
+
+test('clicking an already-playing album keeps its sidebar open without restarting track 1, and dropdown remembers Folder view', (t) => {
+  const track1 = audio('Song 1', { album: 'Active Record', rel: 'Active Record/01.flac' });
+  const track2 = audio('Song 2', { album: 'Active Record', rel: 'Active Record/02.flac' });
+  const other = audio('Other 1', { album: 'Other Record', rel: 'Other Record/01.flac' });
+  const { host, app, play } = setup(t, { items: [track1, track2, other] });
+  event(text(host, 'Music 3'));
+  select(host, 'Music view', 'albums');
+
+  const panel = klass(host, 'computer-music-panel');
+  const activeCard = cardsOf(host).find((c) => klass(c, 'computer-card-title').textContent === 'Active Record');
+  // Open Active Record's sidebar and simulate track 2 currently playing.
+  event(activeCard, 'click', { detail: 1 });
+  assert.equal(panel.hidden, false);
+  app.currentItem = { id: `computer:${track2.id}` };
+
+  // Clicking or double-clicking the already-playing album must keep the sidebar open and NOT restart track 1.
+  event(activeCard, 'mousedown', { button: 0, detail: 1 });
+  event(activeCard, 'click', { detail: 1 });
+  assert.equal(panel.hidden, false);
+  event(activeCard, 'mousedown', { button: 0, detail: 2 });
+  event(activeCard, 'click', { detail: 2 });
+  event(activeCard, 'dblclick');
+  assert.equal(panel.hidden, false);
+  assert.equal(play.mock.callCount(), 0);
+
+  // Saved computerMusicView setting restores Folder view on remount.
+  const folderUi = setup(t, { items: [track1, track2, other] }, {
+    appState: () => ({ settings: { computerMusicView: 'folders' }, favorites: [] }),
+  });
+  assert.equal(labelled(folderUi.host, 'Music view').value, 'folders');
+});

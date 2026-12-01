@@ -77,14 +77,23 @@ test('a step changes the volume by its delta and stops at 0 and 100', () => {
   assert.equal(clampVolume('65'), 65);
 });
 
-test('the wheel gives 2 per notch, up is louder, and small touchpad moves add up', () => {
+test('the wheel gives 2 per notch, up is louder for mouse wheel and 2-finger touchpad', () => {
   const pool = { px: 0 };
-  assert.equal(volumeWheelDelta(pool, { deltaY: -100, deltaMode: 0 }), 2);
-  assert.equal(volumeWheelDelta(pool, { deltaY: 100, deltaMode: 0 }), -2);
-  assert.equal(volumeWheelDelta(pool, { deltaY: 300, deltaMode: 0 }), -6);
+  assert.equal(volumeWheelDelta(pool, { deltaY: -100, deltaMode: 0, timeStamp: 100 }), 2);
+  assert.equal(volumeWheelDelta(pool, { deltaY: 100, deltaMode: 0, timeStamp: 150 }), -2);
+  assert.equal(volumeWheelDelta(pool, { deltaY: 300, deltaMode: 0, timeStamp: 200 }), -6);
   assert.equal(pool.px, 0);
-  const small = [-30, -30, -30, -30].map((deltaY) => volumeWheelDelta(pool, { deltaY, deltaMode: 0 }));
-  assert.deepEqual(small, [0, 0, 0, 2]);
+  // Windows Precision Touchpad natural scroll: sliding 2 fingers UP sends small positive deltaY -> louder.
+  const touchpadUp = [30, 30, 30, 30].map((deltaY, i) => volumeWheelDelta(pool, { deltaY, deltaMode: 0, timeStamp: 1000 + i * 16 }));
+  assert.deepEqual(touchpadUp, [0, 0, 0, 2]);
+  // Fast flick hitting 100 mid-gesture stays in touchpad direction until idle.
+  assert.equal(volumeWheelDelta(pool, { deltaY: 100, deltaMode: 0, timeStamp: 1080 }), 2);
+  // Sliding 2 fingers DOWN sends small negative deltaY -> quieter.
+  const downPool = { px: 0 };
+  const touchpadDown = [-30, -30, -30, -30].map((deltaY, i) => volumeWheelDelta(downPool, { deltaY, deltaMode: 0, timeStamp: 2000 + i * 16 }));
+  assert.deepEqual(touchpadDown, [0, 0, 0, -2]);
+  // After idle pause, discrete mouse wheel works in standard mouse direction again.
+  assert.equal(volumeWheelDelta(pool, { deltaY: -100, deltaMode: 0, timeStamp: 2000 }), 2);
   const lines = { px: 0 };
   assert.equal(volumeWheelDelta(lines, { deltaY: -3, deltaMode: 1 }), 0);
   assert.equal(volumeWheelDelta(lines, { deltaY: -1, deltaMode: 1 }), 2);

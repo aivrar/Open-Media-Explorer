@@ -1,0 +1,577 @@
+/**
+ * Authenticated client and live state coordinator for the Browser tab.
+ */
+
+import { controlRequest, getControlSession, invalidateControlSession } from './capture-client.js';
+import { makeItem, safeExternalUrl } from './item-model.js';
+
+const DEFAULT_STATE = Object.freeze({
+  available: false,
+  ready: false,
+  visible: false,
+  url: '',
+  title: '',
+  media_title: '',
+  artist: '',
+  artwork: '',
+  favicon: '',
+  can_go_back: false,
+  can_go_forward: false,
+  loading: false,
+  playing_audio: false,
+  muted: false,
+  eq_status: 'idle',
+  eq_reason: '',
+  adblock: true,
+  blocked_count: 0,
+  browser_pid: 0,
+  loopback_available: false,
+  loopback_active: false,
+  error: '',
+});
+
+const ACTIVE_POLL_MS = 350;
+const BACKGROUND_POLL_MS = 900;
+const IDLE_POLL_MS = 3000;
+const EQ_SYNC_DELAY_MS = 30;
+
+let state = { ...DEFAULT_STATE };
+let tabOpen = false;
+let pollTimer = 0;
+let pollPromise = null;
+let stateSeq = 0;
+let openHandler = null;
+let pendingEqCurve = null;
+let eqSyncTimer = 0;
+let visibilityBound = false;
+const listeners = new Set();
+
+function parseWhatwgIpv4(host) {
+  const parts = host.split('.');
+  if (parts.length < 1 || parts.length > 4) return null;
+  const nums = [];
+  for (const part of parts) {
+    if (!part) return null;
+    let val = NaN;
+    if (/^0x[0-9a-f]+$/i.test(part)) val = parseInt(part.slice(2), 16);
+    else if (/^0[0-7]+$/.test(part)) val = parseInt(part, 8);
+    else if (/^\d+$/.test(part)) val = parseInt(part, 10);
+    else return null;
+    if (!Number.isFinite(val) || val < 0) return null;
+    nums.push(val);
+  }
+  for (let i = 0; i < nums.length - 1; i += 1) {
+    if (nums[i] > 255) return null;
+  }
+  const last = nums[nums.length - 1];
+  const shiftBytes = 5 - nums.length;
+  if (last >= (256 ** shiftBytes)) return null;
+  let addr = 0;
+  for (let i = 0; i < nums.length - 1; i += 1) {
+    addr = (addr * 256) + nums[i];
+  }
+  addr = (addr * (256 ** shiftBytes)) + last;
+  return [
+    (addr >>> 24) & 255,
+    (addr >>> 16) & 255,
+    (addr >>> 8) & 255,
+    addr & 255,
+  ];
+}
+
+function isPrivateOrLocalHost(hostname) {
+  const host = String(hostname || '').trim().toLowerCase().replace(/\.+$/, '').replace(/^\[|\]$/g, '');
+  if (!host || host.includes('\\')) return true;
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')
+      || host.endsWith('.internal') || host.endsWith('.lan')) return true;
+  if (host.includes(':')) {
+    if (host === '::1' || host === '::' || /^fe[89ab][0-9a-f]:/.test(host)
+        || /^f[cd][0-9a-f]{2}:/.test(host) || /^ff[0-9a-f]{2}:/.test(host)
+        || host.startsWith('::ffff:')) return true;
+    return false;
+  }
+  const octets = parseWhatwgIpv4(host);
+  if (octets) {
+    const [a, b] = octets;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a >= 224) return true;
+  }
+  return false;
+}
+
+export function safeBrowserArtworkUrl(raw) {
+  const safe = safeExternalUrl(String(raw || '').trim());
+  if (!safe) return '';
+  try {
+    const parsed = new URL(safe);
+    if (isPrivateOrLocalHost(parsed.hostname)) return '';
+    if (/\.svg$/i.test(parsed.pathname || '')) return '';
+    return parsed.href;
+  } catch (_) {
+    return '';
+  }
+}
+
+export function canonicalWebUrl(raw) {
+  const safe = safeExternalUrl(String(raw || '').trim());
+  if (!safe) return '';
+  try {
+    const parsed = new URL(safe);
+    if (isPrivateOrLocalHost(parsed.hostname)) return '';
+    return parsed.href;
+  } catch (_) {
+    return '';
+  }
+}
+
+/** Case-safe URL comparison key: lowercase scheme+host, preserve path/query/fragment case. */
+export function webUrlComparisonKey(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  try {
+    const parsed = new URL(text);
+    const scheme = parsed.protocol.toLowerCase();
+    const host = parsed.host.toLowerCase();
+    const path = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
+    return `${scheme}//${host}${path}${parsed.search}${parsed.hash}`;
+  } catch (_) {
+    return text.replace(/\/+$/, '');
+  }
+}
+
+/** Collision-resistant 64-bit hex digest (two independent 32-bit hashes) for bounded IDs. */
+export function shortStableHash(text) {
+  const str = String(text || '');
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul((h2 + ch) ^ (h2 >>> 13), 0x85ebca6b) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+export function legacyBrowserFavoriteId(cleanUrl) {
+  let hash = 0;
+  for (let i = 0; i < cleanUrl.length; i += 1) {
+    hash = ((hash << 5) - hash + cleanUrl.charCodeAt(i)) | 0;
+  }
+  return `browser:${Math.abs(hash).toString(36)}:${cleanUrl.length}`;
+}
+
+export function browserFavoriteId(cleanUrl) {
+  return `browser:${shortStableHash(cleanUrl)}:${cleanUrl.length}`;
+}
+
+let lastNativeRev = -1;
+let pendingNavUntil = 0;
+const PENDING_NAV_POLL_MS = 20_000;
+
+function notify(previous) {
+  for (const fn of [...listeners]) {
+    try { fn(state, previous); } catch (err) { console.error('browser state listener failed:', err); }
+  }
+}
+
+function updateState(next) {
+  if (!next || typeof next !== 'object') return state;
+  if (typeof next.rev === 'number' && Number.isFinite(next.rev)) {
+    if (next.rev > 0 && lastNativeRev >= 0 && next.rev < lastNativeRev) {
+      return state;
+    }
+    lastNativeRev = next.rev;
+  }
+  const previous = state;
+  state = { ...DEFAULT_STATE, ...state, ...next };
+  if (state.ready === true || state.error) pendingNavUntil = 0;
+  notify(previous);
+  syncPolling();
+  return state;
+}
+
+function isDocumentHidden() {
+  return globalThis.document?.visibilityState === 'hidden';
+}
+
+function ensureVisibilityListener() {
+  if (visibilityBound || !globalThis.document?.addEventListener) return;
+  visibilityBound = true;
+  globalThis.document.addEventListener('visibilitychange', () => {
+    if (!isDocumentHidden() && wantsPolling()) {
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = 0;
+      }
+      void fetchBrowserState().catch(() => null);
+    } else {
+      syncPolling();
+    }
+  });
+}
+
+function wantsPolling() {
+  if (state.playing_audio === true) return true;
+  if (!state.ready && pendingNavUntil > Date.now()) return true;
+  if (isDocumentHidden()) return false;
+  return tabOpen || state.ready === true;
+}
+
+function syncPolling() {
+  ensureVisibilityListener();
+  if (!wantsPolling()) {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = 0;
+    }
+    return;
+  }
+  if (pollTimer || pollPromise) return;
+  const hidden = isDocumentHidden();
+  const delay = hidden
+    ? IDLE_POLL_MS
+    : (tabOpen ? ACTIVE_POLL_MS : (state.playing_audio ? BACKGROUND_POLL_MS : IDLE_POLL_MS));
+  pollTimer = setTimeout(async () => {
+    pollTimer = 0;
+    await fetchBrowserState().catch(() => null);
+    syncPolling();
+  }, delay);
+}
+
+export function getBrowserState() {
+  return state;
+}
+
+export function subscribeBrowserState(fn) {
+  if (typeof fn !== 'function') return () => {};
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+}
+
+export function setBrowserTabOpen(open) {
+  tabOpen = open === true;
+  if (tabOpen) {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = 0;
+    }
+    void fetchBrowserState().catch(() => null);
+  }
+  syncPolling();
+}
+
+export function isBrowserPlayingAudio() {
+  return state.playing_audio === true;
+}
+
+export function isBrowserAudible() {
+  return state.playing_audio === true && state.muted !== true;
+}
+
+export function getBrowserSourceKey() {
+  return `browser:${state.url || ''}`;
+}
+
+export function setOpenBrowserHandler(fn) {
+  openHandler = typeof fn === 'function' ? fn : null;
+}
+
+export function openInBrowser(url) {
+  const target = String(url || '').trim();
+  if (openHandler) openHandler(target);
+}
+
+export async function fetchBrowserState(requestImpl = controlRequest) {
+  if (pollPromise && requestImpl === controlRequest) return pollPromise;
+  const mySeq = stateSeq;
+  const task = (async () => {
+    try {
+      const next = await requestImpl('/api/v1/browser/state');
+      if (mySeq !== stateSeq) return state;
+      return updateState(next);
+    } finally {
+      if (pollPromise === task) pollPromise = null;
+      syncPolling();
+    }
+  })();
+  if (requestImpl === controlRequest) pollPromise = task;
+  return task;
+}
+
+export async function browserAction(payload, requestImpl = controlRequest) {
+  stateSeq += 1;
+  const data = await requestImpl('/api/v1/browser/action', { method: 'POST', body: payload });
+  stateSeq += 1;
+  if (payload?.action === 'navigate') {
+    pendingNavUntil = Date.now() + PENDING_NAV_POLL_MS;
+  }
+  if (data && typeof data === 'object') {
+    if (data.state && typeof data.state === 'object') updateState(data.state);
+    else if (Object.hasOwn(data, 'available')) updateState(data);
+  }
+  if (payload?.action === 'navigate') syncPolling();
+  return data;
+}
+
+export async function pauseBrowserMedia(requestImpl = controlRequest) {
+  if (!state.ready && !state.playing_audio) return state;
+  return browserAction({ action: 'pause_media', auto_mute_fallback: true }, requestImpl).catch(() => state);
+}
+
+export async function toggleBrowserPlay(play = null, requestImpl = controlRequest) {
+  if (!state.ready && !state.playing_audio) return state;
+  const payload = play == null ? { action: 'toggle_play' } : { action: 'toggle_play', play: Boolean(play) };
+  return browserAction(payload, requestImpl).catch(() => state);
+}
+
+export function syncBrowserEq(curve, requestImpl = controlRequest) {
+  if (!curve || typeof curve !== 'object') return;
+  pendingEqCurve = {
+    preamp: Number(curve.preamp) || 0,
+    bands: Array.from({ length: 10 }, (_, idx) => Number(curve.bands?.[idx]) || 0),
+    q: Array.from({ length: 10 }, (_, idx) => Number(curve.q?.[idx]) || (idx === 0 || idx === 9 ? 1 : Math.SQRT2)),
+    bypassed: curve.bypassed === true,
+  };
+  if (!state.ready) return;
+  if (eqSyncTimer) return;
+  eqSyncTimer = setTimeout(() => {
+    eqSyncTimer = 0;
+    const nextCurve = pendingEqCurve;
+    if (!nextCurve || !state.ready) return;
+    void browserAction({ action: 'eq', curve: nextCurve }, requestImpl).catch(() => {});
+  }, EQ_SYNC_DELAY_MS);
+}
+
+export async function fetchBrowserBookmarks(requestImpl = controlRequest) {
+  const data = await requestImpl('/api/v1/browser/bookmarks');
+  return Array.isArray(data?.bookmarks) ? data.bookmarks : [];
+}
+
+export async function saveBrowserBookmark(entry, requestImpl = controlRequest) {
+  return requestImpl('/api/v1/browser/bookmarks/save', { method: 'POST', body: entry });
+}
+
+export async function removeBrowserBookmark(id, requestImpl = controlRequest) {
+  const data = await requestImpl('/api/v1/browser/bookmarks/remove', { method: 'POST', body: { id } });
+  return Array.isArray(data?.bookmarks) ? data.bookmarks : [];
+}
+
+export async function restoreDefaultBrowserBookmarks(requestImpl = controlRequest) {
+  const data = await requestImpl('/api/v1/browser/bookmarks/restore-defaults', { method: 'POST', body: {} });
+  return Array.isArray(data?.bookmarks) ? data.bookmarks : [];
+}
+
+export async function fetchBrowserAudioPcm(sinceSeq = -1, fetchImpl = fetch, { signal } = {}) {
+  const query = sinceSeq >= 0 ? `?since=${sinceSeq}` : '';
+  const runOnce = async (invalidatedToken = '') => {
+    if (invalidatedToken) invalidateControlSession(invalidatedToken);
+    const controller = new AbortController();
+    const onCallerAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) {
+        controller.abort();
+      } else {
+        signal.addEventListener('abort', onCallerAbort, { once: true });
+      }
+    }
+    const timeoutId = setTimeout(() => controller.abort(), 1500);
+    try {
+      const session = await getControlSession({ fetchImpl, signal: controller.signal });
+      const response = await fetchImpl(`/api/v1/browser/audio-pcm${query}`, {
+        method: 'GET',
+        credentials: 'omit',
+        cache: 'no-store',
+        signal: controller.signal,
+        headers: { 'X-WorldMedia-Token': session.token },
+      });
+      return { response, token: session.token };
+    } finally {
+      clearTimeout(timeoutId);
+      if (signal) signal.removeEventListener('abort', onCallerAbort);
+    }
+  };
+  let attempt = await runOnce('');
+  if (attempt.response.status === 403) {
+    attempt = await runOnce(attempt.token);
+  }
+  if (attempt.response.status === 204) return null;
+  if (!attempt.response.ok) {
+    throw new Error(`PCM fetch failed (${attempt.response.status})`);
+  }
+  return attempt.response.arrayBuffer();
+}
+
+const previewArtCache = new Map(); // cleanUrl -> { relayUrl, artworkUrl, expiresAt }
+const previewArtInflight = new Map();
+const PREVIEW_ART_CACHE_MAX = 400;
+const PREVIEW_ART_MISS_TTL_MS = 5 * 60_000;
+
+function racePreviewAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    const err = typeof DOMException === 'function'
+      ? new DOMException('Preview lookup aborted', 'AbortError')
+      : Object.assign(new Error('Preview lookup aborted'), { name: 'AbortError' });
+    return Promise.reject(err);
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      const err = typeof DOMException === 'function'
+        ? new DOMException('Preview lookup aborted', 'AbortError')
+        : Object.assign(new Error('Preview lookup aborted'), { name: 'AbortError' });
+      reject(err);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then((val) => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(val);
+    }, (err) => {
+      signal.removeEventListener('abort', onAbort);
+      reject(err);
+    });
+  });
+}
+
+export function inferredWebArtworkUrl(raw) {
+  const cleanUrl = canonicalWebUrl(raw);
+  if (!cleanUrl) return '';
+  try {
+    const parsed = new URL(cleanUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^(?:www\.|m\.)/, '');
+    let videoId = '';
+    if (host === 'youtu.be') {
+      const seg = parsed.pathname.replace(/^\/+/, '').split('/')[0] || '';
+      if (/^[A-Za-z0-9_-]{11}$/.test(seg)) videoId = seg;
+    } else if (host === 'youtube.com' || host === 'music.youtube.com') {
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if (parsed.pathname.startsWith('/watch')) {
+        const cand = parsed.searchParams.get('v') || '';
+        if (/^[A-Za-z0-9_-]{11}$/.test(cand)) videoId = cand;
+      } else if (parts.length >= 2 && ['shorts', 'embed', 'live'].includes(parts[0]) && /^[A-Za-z0-9_-]{11}$/.test(parts[1])) {
+        videoId = parts[1];
+      }
+    }
+    return videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+export async function fetchBrowserPreviewArtwork(url, itemId = 'browser-preview', { signal, requestImpl = controlRequest } = {}) {
+  const cleanUrl = canonicalWebUrl(url);
+  if (!cleanUrl) return { relayUrl: '', artworkUrl: '' };
+  const cached = previewArtCache.get(cleanUrl);
+  if (cached) {
+    if (!cached.expiresAt || cached.expiresAt > Date.now()) {
+      return { relayUrl: cached.relayUrl, artworkUrl: cached.artworkUrl };
+    }
+    previewArtCache.delete(cleanUrl);
+  }
+  if (!previewArtInflight.has(cleanUrl)) {
+    const safeItemId = String(itemId || 'browser-preview').slice(0, 512);
+    // Shared lookup runs without a single caller's signal so unmounting one
+    // tab or redrawing a panel never aborts the preview for another view.
+    const promise = requestImpl('/api/v1/browser/preview-artwork', {
+      method: 'POST',
+      body: { url: cleanUrl, item_id: safeItemId },
+    }).then((data) => {
+      const result = {
+        relayUrl: typeof data?.relay_url === 'string' ? data.relay_url.trim() : '',
+        artworkUrl: typeof data?.artwork_url === 'string' ? data.artwork_url.trim() : '',
+      };
+      if (previewArtCache.size >= PREVIEW_ART_CACHE_MAX) {
+        previewArtCache.delete(previewArtCache.keys().next().value);
+      }
+      previewArtCache.set(cleanUrl, {
+        ...result,
+        expiresAt: result.relayUrl ? 0 : Date.now() + PREVIEW_ART_MISS_TTL_MS,
+      });
+      return result;
+    }).catch(() => ({ relayUrl: '', artworkUrl: '' })).finally(() => {
+      previewArtInflight.delete(cleanUrl);
+    });
+    previewArtInflight.set(cleanUrl, promise);
+  }
+  return racePreviewAbort(previewArtInflight.get(cleanUrl), signal);
+}
+
+export async function resolveBrowserItemArtwork(item, { signal } = {}) {
+  if (!item || typeof item !== 'object') return item;
+  const url = webItemUrl(item);
+  if (!url) return item;
+  const ytArt = inferredWebArtworkUrl(url);
+  if (ytArt) {
+    item.thumbnail = ytArt;
+    return item;
+  }
+  const preview = await fetchBrowserPreviewArtwork(url, item.id || 'browser-preview', { signal });
+  if (preview.relayUrl) {
+    item.thumbnail = preview.relayUrl;
+    if (preview.artworkUrl) {
+      item._extra = { ...(item._extra || {}), artworkUrl: preview.artworkUrl };
+    }
+  }
+  return item;
+}
+
+export function isWebBookmarkItem(item) {
+  return Boolean(item && (item.source === 'browser' || item.stream_kind === 'web'));
+}
+
+export function webItemUrl(item) {
+  return String(item?.stream_url || item?.source_url || item?.url || '').trim();
+}
+
+export function makeLiveBrowserItem(bState) {
+  if (!bState || !bState.url) return null;
+  let site = '';
+  try { site = new URL(bState.url).hostname.replace(/^www\./i, ''); } catch (_) { site = ''; }
+  const rawTitle = String(bState.media_title || bState.title || '').replace(/^\(\d+\)\s+/, '').trim();
+  const title = rawTitle || site || 'Browser audio';
+  const rawArt = safeBrowserArtworkUrl(bState.artwork || bState.favicon) || inferredWebArtworkUrl(bState.url);
+  const base = makeBrowserFavoriteItem({ title, url: bState.url, artwork: rawArt, category: 'Web' });
+  if (!base) return null;
+  return {
+    ...base,
+    _extra: {
+      ...(base._extra || {}),
+      rawArtwork: rawArt,
+      browser: {
+        site,
+        artist: String(bState.artist || '').trim(),
+        eqStatus: String(bState.eq_status || 'idle'),
+        eqReason: String(bState.eq_reason || ''),
+      },
+    },
+  };
+}
+
+export function makeBrowserFavoriteItem({ title, url, artwork = '', category = '' }) {
+  const raw = String(url || '').trim();
+  const cleanUrl = canonicalWebUrl(raw);
+  if (!cleanUrl) return null;
+  let host = '';
+  try { host = cleanUrl ? new URL(cleanUrl).hostname.replace(/^www\./, '') : 'Web'; } catch (_) { host = 'Web'; }
+  const cleanTitle = String(title || '').trim() || host;
+  const id = browserFavoriteId(cleanUrl);
+  const lowerCat = String(category || '').toLowerCase();
+  const type = lowerCat === 'music' ? 'audio' : (lowerCat === 'radio' ? 'radio' : (lowerCat === 'tv' ? 'tv' : 'video'));
+  const safeArt = safeBrowserArtworkUrl(artwork) || inferredWebArtworkUrl(cleanUrl);
+  return makeItem({
+    id,
+    title: cleanTitle,
+    description: `Opens in the built-in Browser tab (${host}).`,
+    source: 'browser',
+    type,
+    stream_url: cleanUrl,
+    stream_kind: 'web',
+    thumbnail: safeArt,
+    source_url: cleanUrl,
+    delivery: 'browser',
+    tags: category ? [category.toLowerCase(), 'browser'] : ['browser'],
+  });
+}

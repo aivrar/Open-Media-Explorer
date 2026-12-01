@@ -62,20 +62,41 @@ export function computerCardSubtitle(item) {
   return item.__computerSubtitle || [artist, album].filter(Boolean).join(' - ');
 }
 
-/** Old stars have no saved cover flag. Resolve it against the shared snapshot. */
+/** Old stars have no saved cover flag. Resolve live metadata and cover flags against the shared snapshot. */
 export function computerItemForView(item, snapshot = getComputerLibrary()) {
   const { entry, missing, offline } = computerFileState(item, snapshot);
   if (!entry && !missing && !offline) return item;
   const computer = item._extra?.computer;
+  if (entry) {
+    const live = makeComputerItem(entry);
+    return {
+      ...item,
+      ...live,
+      id: item.id,
+      __computerMissing: false,
+      __computerOffline: false,
+      __computerSubtitle: subtitleForEntry(entry, approvedFolders(snapshot)),
+      _extra: {
+        ...item._extra,
+        ...live._extra,
+        computer: {
+          ...live._extra.computer,
+          ...(computer?.starredAt != null && { starredAt: computer.starredAt }),
+          ...(computer?.starSequence != null && { starSequence: computer.starSequence }),
+          ...(computer?.pendingStar != null && { pendingStar: computer.pendingStar }),
+          unreadable: Boolean(entry.error),
+        },
+      },
+    };
+  }
   return {
     ...item,
     __computerMissing: missing,
     __computerOffline: offline,
-    __computerSubtitle: entry ? subtitleForEntry(entry, approvedFolders(snapshot)) : '',
+    __computerSubtitle: '',
     _extra: { ...item._extra, computer: {
       ...computer,
-      hasCover: entry ? Boolean(entry.art || entry.has_cover) : computer?.hasCover,
-      unreadable: missing || offline || Boolean(entry?.error),
+      unreadable: missing || offline,
     } },
   };
 }
@@ -85,10 +106,11 @@ export function createComputerSearch(find = rankedComputerEntries) {
   const cache = new WeakMap();
   return (queryText, snapshot) => {
     const query = queryText.trim();
-    const { items, folders, missingFiles, generation, revision, loaded } = snapshot;
+    const { items, folders, missingFiles, generation, revision, artGeneration = 0, loaded } = snapshot;
     if (!query || !loaded || !folders.length || !items.length) return EMPTY;
     const previous = cache.get(items);
     if (query === previous?.query && revision === previous.revision && generation === previous.generation
+        && artGeneration === previous.artGeneration
         && folders === previous.folders && missingFiles === previous.missingFiles) return previous.hits;
 
     const approved = approvedFolders(snapshot);
@@ -96,7 +118,7 @@ export function createComputerSearch(find = rankedComputerEntries) {
     const hits = entries.length ? entries.map((entry) => Object.assign(makeComputerItem(entry), {
       __query: query, __computerSubtitle: subtitleForEntry(entry, approved),
     })) : EMPTY;
-    cache.set(items, { query, revision, generation, folders, missingFiles, hits });
+    cache.set(items, { query, revision, generation, artGeneration, folders, missingFiles, hits });
     return hits;
   };
 }

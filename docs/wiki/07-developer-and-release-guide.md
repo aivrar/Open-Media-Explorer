@@ -11,13 +11,15 @@ are listed in [docs/FILE_TREE.md](../FILE_TREE.md).
 | Source registry/adapters | `src/lib/sources.js`, `src/adapters/*.js` |
 | Library collection | `src/modes/library/`, `src/lib/search.js`, `src/lib/catalog-scheduler.js` |
 | Computer | `worldmedia_computer*.py`, `src/modes/computer*.js` (including the songs panel), `src/lib/computer-*.js`, `src/modes/library/computer.js`, `src/styles/computer.css` |
-| Random picks | `src/modes/now-playing-surprise.js`, `src/modes/discovery-attempt.js` |
+| Browser tab & loopback | `worldmedia_browser.py`, `worldmedia_browser_store.py`, `worldmedia_loopback.py`, `src/modes/browser.js`, `src/lib/browser-client.js`, `src/lib/browser-audio.js`, `src/styles/browser.css` |
+| Cache policy | `worldmedia_cache_policy.py` |
+| Random picks | `src/modes/now-playing-surprise.js` |
 | Player and failover | `src/lib/player.js`, `src/lib/media-failover.js`, `src/lib/start-failover.js`, `src/lib/hls-recovery.js`, `src/lib/dash-player.js` |
 | Pick the best stream | `src/lib/best-stream.js` (ranking and the setting), `src/lib/best-stream-auto.js` and `src/lib/stream-verify.js` (Auto (verified) checks), `src/lib/stream-lookups.js`, `worldmedia_stream_probe.py` |
 | Processor use | `src/lib/processor-budget.js`, `worldmedia_processor.py`, the Processor use section in `src/modes/about.js` |
 | Artwork | `src/lib/artwork.js`, `src/modes/library/thumbnails.js` |
 | EQ | `src/lib/audio-engine.js`, `src/lib/eq-store.js`, `src/lib/eq-overlay.js` |
-| Player bar layout | `src/lib/player-bar-fit.js`, `src/styles/base.css` |
+| Player bar layout & waveform | `src/lib/player-bar-fit.js`, `src/lib/player-waveform.js`, `worldmedia_computer_waveform.py`, `src/styles/base.css` |
 | Video quality | `src/lib/picture-panel.js`, `src/lib/picture-settings.js`, `src/lib/video-quality.js` |
 | Sound meter | `src/lib/audio-signal.js`, `src/lib/player-meter.js`, the visual side tap in `src/lib/audio-engine.js` |
 | Visualizer | `src/modes/visualizer.js` (tab shell), `src/lib/visualizer-settings.js`, `src/visualizer/` (the tab, its scenes, effects and overlays), `src/visualizer/vendor/psychedelia/` (copied code, do not edit), `scripts/import_psychedelia.mjs` |
@@ -47,7 +49,7 @@ Computer uses these local routes under `/api/v1/computer`:
 | `GET /library` | Read the index or changes since a revision |
 | `GET /stars`, `POST /stars` | Read or update starred files |
 | `POST /play`, `POST /loudness` | Prepare playback and request loudness measurement |
-| `GET /art/{id}`, `GET /subtitle` | Read artwork or a subtitle track |
+| `GET /art/{id}`, `GET /waveform/{id}`, `GET /subtitle` | Read artwork, audio waveform peaks, or a subtitle track |
 | `GET /media/{token}`, `GET /hls/{token}/{file}` | Read a local file or converted video |
 | `POST /hls/{token}/release` | Release a video conversion session |
 
@@ -108,7 +110,7 @@ Outputs are normally:
 ```text
 dist\WorldMediaWindows.exe
 dist\WorldMediaWindows\WorldMediaWindows.exe
-dist\WorldMediaWindows-0.1.21-portable.zip
+dist\WorldMediaWindows-0.1.22-portable.zip
 ```
 
 `--skip-frontend` assumes `frontend/` was already produced by `npm run build`.
@@ -143,8 +145,8 @@ EXE is tried; a test copy with its own data folder runs beside it.
 Do not use `git clean`, recursive deletion, or a profile reset against a user
 data directory without an explicit backup and approval.
 
-For the v0.1.21 checks and artifact hashes, see the
-[release record](../RELEASE_RECORD_0.1.21.md). The optional
+For the v0.1.22 checks and artifact hashes, see the
+[release record](../RELEASE_RECORD_0.1.22.md). The optional
 `tests_python/playlist_release_browser_smoke.py` uses Playwright and installed
 Edge to test the packaged app with disposable state. To prepare the GitHub wiki
 from these docs, run `python scripts/prepare_wiki.py <wiki-checkout>` and review

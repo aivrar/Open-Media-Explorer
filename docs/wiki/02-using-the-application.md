@@ -26,15 +26,17 @@ Tuner, the Music, Videos and Audiobooks bands, the Computer songs panel and
 group moves in Favorites require v0.1.20 or newer. Live TV subtitles, Picture
 **Fine tune**, Wikipedia summaries in Now Playing, **Extra large** Library
 cards, hiding card move buttons, and **Check for updates** require v0.1.21 or
-newer.
+newer. The built-in **Browser** tab, **Web** band in Tuner, waveform scrubber
+and **LIVE** capsule, uniform **All Sources** filter bar, disposable cache
+controls, and natural 2-finger touchpad volume scroll require v0.1.22 or newer.
 
 ## Window layout
 
-The top bar is shared by every mode:
+The top bar is shared by every mode (the window icon and title sit in the
+native Windows title bar directly above it):
 
-- **World Media** opens the current view.
 - **Library**, **Tuner**, **Computer**, **Now Playing**, **Visualizer**,
-  and **About** switch modes.
+  **Browser**, and **About** switch modes.
 - The **Sleep** control starts or cancels the sleep timer.
 - The musical note opens the **Song log**.
 - The gear opens **Settings**.
@@ -78,7 +80,9 @@ Recordings and downloads use the original stream.
 The player bar keeps its controls in one row as long as they fit. As space
 runs out, the title narrows first, followed by the meter, the time, the
 **Record** label and the second **EQ** line. The bar uses two rows if it still
-needs room. Point at **Record** to see why it is unavailable. If **Recorder**
+needs room. Use the collapse button on the bar to tuck it down to a slim strip
+when you want extra vertical space, and click it again to restore the full bar.
+Point at **Record** to see why it is unavailable. If **Recorder**
 is off, the hint points to **Settings > Capture & storage**. **Record audio**,
 **Record video** and **Stop recording** share the same button. The recording
 status has space beside it. Point at it to read the full text.
@@ -144,7 +148,9 @@ while sources load. Clicking a card opens its details and keeps it in place.
 
 ### Sidebar sections
 
-- **Browse → All Sources** shows the enabled-source pool.
+- **Browse → All Sources** shows the enabled-source pool with the same
+  multi-select **All / Radio / TV / Audio / Video** chips and **Sort: Default
+  / A–Z** bar as Favorites.
 - **Browse → Favorites** switches to the separately persisted favorite pool.
   Its **All / Radio / TV / Audio / Video** buttons filter only favorites, and
   so do its sort buttons and category buttons (see **Favorites order** and
@@ -184,7 +190,7 @@ all enabled sources, so rapidly switching tabs cannot wipe the catalog.
 
 ### Import your own channel playlists
 
-![My Playlists and Add link with public sample channels](<../../screenshots/v0.1.20/my-playlists.png>)
+![My Playlists and Add link with public sample channels](<../../screenshots/v0.1.22/my-playlists.png>)
 
 1. Open **Library → My Playlists**.
 2. Leave **Add as** on **Auto**, or set it to **TV** or **Radio**. It decides
@@ -560,9 +566,9 @@ Double-click or press Backspace or Delete to set the knob to 0 dB.
 Bass and Treble adjust the low and high EQ bands. Loudness adjusts EQ
 preamp. Changes save to the playing favorite's EQ or to the main EQ.
 
-![Tuner - the dial, tone knobs and station list](<../../screenshots/v0.1.20/tuner.png>)
+![Tuner - the dial, tone knobs and station list](<../../screenshots/v0.1.22/tuner.png>)
 
-![Tuner - the dial turning beside the station list, with tone knobs below](<../../screenshots/v0.1.20/demo-tuner.gif>)
+![Tuner - the dial turning beside the station list, with tone knobs below](<../../screenshots/v0.1.22/demo-tuner.gif>)
 
 On any band, playing video sits at the top of the right column with the
 list below. Other playing items show their name and cover. While a video
@@ -570,11 +576,11 @@ loads or after **Stop**, the picture area shows its art or initials, name and
 **Loading…** or **Stopped**. Band buttons keep their width. Hide the list
 for a larger dial or a larger picture beside the dial.
 
-![Tuner on the TV band with a channel playing above the list](<../../screenshots/v0.1.20/tuner-tv.png>)
+![Tuner on the TV band with a channel playing above the list](<../../screenshots/v0.1.22/tuner-tv.png>)
 
-![Tuner on the Music band with the album stops](<../../screenshots/v0.1.20/tuner-music.png>)
+![Tuner on the Music band with the album stops](<../../screenshots/v0.1.22/tuner-music.png>)
 
-![Tuner on the Videos band with the film and episode stops](<../../screenshots/v0.1.20/tuner-videos.png>)
+![Tuner on the Videos band with the film and episode stops](<../../screenshots/v0.1.22/tuner-videos.png>)
 
 The **Visualizer:** control in the Tuner bar sets the background strength
 from 0 to 100 during music, TV and video playback. The default strength is
@@ -614,15 +620,15 @@ Music and Video **Folders** show picture tiles. They pick the folder's own
 picture, a track's cover or a subfolder's picture, in that order. Rescan
 folders scanned earlier to fill in the pictures.
 
-![Computer Albums with the songs panel open](<../../screenshots/v0.1.20/computer-albums.png>)
+![Computer Albums with the songs panel open](<../../screenshots/v0.1.22/computer-albums.png>)
 
-![Computer Folders with picture tiles](<../../screenshots/v0.1.20/computer-folders.png>)
+![Computer Folders with picture tiles](<../../screenshots/v0.1.22/computer-folders.png>)
 
-![Computer Videos showing Movies with posters](<../../screenshots/v0.1.20/computer-videos.png>)
+![Computer Videos showing Movies with posters](<../../screenshots/v0.1.22/computer-videos.png>)
 
-![A film playing beside its details in Computer](<../../screenshots/v0.1.20/computer-film.png>)
+![A film playing beside its details in Computer](<../../screenshots/v0.1.22/computer-film.png>)
 
-![Computer Audiobooks with a book and its chapters](<../../screenshots/v0.1.20/computer-audiobooks.png>)
+![Computer Audiobooks with a book and its chapters](<../../screenshots/v0.1.22/computer-audiobooks.png>)
 
 Search or sort the list and use **Play all** or **Shuffle**. **Previous**,
 **Next** and automatic advance skip unreadable files. The player prepares
@@ -685,6 +691,40 @@ shows moving, flashing pictures, so a notice about photosensitivity comes first.
 It loads only when you open the tab and costs nothing while the tab is closed,
 unless you turned on the setting that shows it behind the Tuner.
 It has its own page: [Visualizer](09-visualizer.md).
+
+## Browser
+
+The **Browser** tab embeds an isolated WebView2 web view inside the window so
+you can open public web radio, video, and music pages without leaving World
+Media. It runs in its own profile (`webview2_browser_data\`), separate from the
+app's local server and settings, and blocks loopback and private-network URLs.
+
+![Browser tab with Pinned Shortcuts and Web Favorites Dashboard](<../../screenshots/v0.1.22/browser-home.png>)
+
+- Opening the **Browser** tab (or clicking **Home**) shows the **Web Favorites
+  Dashboard** with your **Pinned Shortcuts** strip and a searchable, categorized
+  organizer for all saved web pages (**Cards** or **Compact** views, **Select**
+  for bulk category assignment, pinning, renaming, and **Open in Library**).
+- Use the address bar, **Back**, **Forward**, **Reload**, and **Home** to
+  navigate public HTTP(S) pages.
+- Toggle **Shield** to block third-party ad and tracker domains (with a live
+  per-page block counter) without interrupting primary media playback.
+- Click **☆ Favorite** to save a page into one or more named Favorites lists
+  (shared live with **Library → Favorites** and the **Tuner → ★ Favorites** and
+  **Web** bands). Click **Scan page** on playlists, channels, or guides to
+  batch-save multiple links with thumbnails.
+- Windows WASAPI Process Loopback feeds live Browser audio into the
+  **Visualizer** and the LED **sound meter**, while compatible web media routes
+  through World Media's ten-band **EQ** (DRM and no-CORS streams play untouched
+  and display **Direct** in the EQ status).
+- Play, Pause, Stop, Mute, Sleep Timer, and hardware Media Session keys control
+  active Browser playback from the persistent bottom player bar, and switching
+  to a native radio, TV, or local Computer item hands off audio cleanly.
+- Open the **⋯** menu to add a custom URL, restore starter shortcuts, or clear
+  Browser cookies and site storage after confirmation. You can hide the Browser
+  tab under **Settings → Appearance → Tabs shown**.
+
+![Tuner on the Web band with saved web stops](<../../screenshots/v0.1.22/tuner-web.png>)
 
 ## About
 
@@ -903,6 +943,13 @@ remain visible. Disabled sources appear dimmed below enabled ones in the
 Library sidebar. Turning a source back on reruns the current search for it.
 
 ### Storage
+
+#### Cache retention
+
+**Settings → Storage** lets you inspect cache sizes on disk, choose a maximum
+cache size and age policy (`state/cache-policy.json`), and prune old cache files
+on demand or automatically at shutdown without touching favorites, playlists, or
+downloads.
 
 #### Back up your data
 

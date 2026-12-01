@@ -351,7 +351,9 @@ test('station options carry the full name, radio or TV metadata, and the favorit
     globalThis.document = previousDocument;
   });
   const option = makeStationOption(radio, true);
-  const [[name, meta], mark] = [option.children[0].children, option.children[1]];
+  const [art, textWrap, mark] = option.children;
+  const [name, meta] = textWrap.children;
+  assert.equal(art.className, 'pill-art');
   assert.equal(name.textContent, `★ ${radio.title}`);
   assert.equal(name.getAttribute('title'), radio.title);
   assert.equal(meta.textContent, 'Radio Browser · US · MP3 128k');
@@ -360,8 +362,9 @@ test('station options carry the full name, radio or TV metadata, and the favorit
   assert.match(mark.getAttribute('aria-label'), /^Did not play last time/);
 
   const tv = makeStationOption({ id: 'other', title: 'TV', type: 'tv', source: 'iptv-org', country: 'US' }, false);
-  assert.equal(tv.children[0].children[1].textContent, 'iptv-org · US');
-  assert.equal(tv.children.length, 1);
+  assert.equal(tv.children[0].className, 'pill-art');
+  assert.equal(tv.children[1].children[1].textContent, 'iptv-org · US');
+  assert.equal(tv.children.length, 2);
   assert.doesNotMatch(tv.className, /is-active/);
 });
 

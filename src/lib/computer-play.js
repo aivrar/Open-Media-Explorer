@@ -109,6 +109,7 @@ export function makeComputerItem(entry) {
       ...(entry.ext && { ext: entry.ext }), ...(entry.error && { unreadable: true }),
       formatDetails: type === 'video' ? format : formatDetails(entry, { includeBitrate: false }),
       ...(type === 'audio' && entry.bitrate && { bitrate: bitrateText(entry) }),
+      ...(entry.art_ver && { artVer: entry.art_ver }),
       ...((entry.art || entry.has_cover) && { hasCover: true }), ...(kind && { kind }),
       ...(type === 'video' && !entry.art && entry.has_cover === false && { noPicture: true }),
       ...(entry.folder && entry.art?.file && { coverKey: JSON.stringify([entry.folder, entry.art.file]) }),
@@ -230,6 +231,23 @@ export function clearComputerQueue() {
 
 export function computerQueueState() {
   return queue;
+}
+
+export function reconcileComputerQueueEntries(entriesById) {
+  if (!queue || !entriesById?.size) return false;
+  let changed = false;
+  for (const list of [queue.entries, queue.originalEntries]) {
+    if (!list) continue;
+    for (const [index, entry] of list.entries()) {
+      const latest = entry?.id ? entriesById.get(entry.id) : null;
+      if (latest && latest !== entry) {
+        list[index] = latest;
+        changed = true;
+      }
+    }
+  }
+  if (changed) emit('computer-queue-change', queue);
+  return changed;
 }
 
 export function moveComputerQueueEntries(moves, entriesById) {

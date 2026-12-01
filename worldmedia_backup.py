@@ -337,10 +337,16 @@ def favorite_categories(values: dict[str, str]) -> dict[str, str]:
     for group in groups:
         if isinstance(group, dict) and isinstance(group.get("id"), str) and isinstance(group.get("name"), str):
             names.setdefault(group["id"], group["name"])
-    return {
-        favorite_id: names[group_id] for favorite_id, group_id in assign.items()
-        if isinstance(group_id, str) and group_id in names
-    }
+    result: dict[str, str] = {}
+    for favorite_id, assigned in assign.items():
+        if isinstance(assigned, str) and assigned in names:
+            result[favorite_id] = names[assigned]
+        elif isinstance(assigned, list):
+            for group_id in assigned:
+                if isinstance(group_id, str) and group_id in names:
+                    result[favorite_id] = names[group_id]
+                    break
+    return result
 
 
 def favorite_names(values: dict[str, str]) -> dict[str, str]:

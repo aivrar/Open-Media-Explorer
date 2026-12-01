@@ -234,14 +234,16 @@ class ComputerMedia:
             return self._video.read_probe(source, cancel)
         return None
 
-    def _play_probe(self, library, entry, source, cancel, *, refresh):
+    def _play_probe(self, library, entry, source, cancel, *, refresh, numbered=False):
         video = entry["kind"] == "video"
         executable = library._ffprobe(False)
         if not video and (not executable or not entry["size"]):
             return library.play_properties(entry, source, cancel), None
         if not video:
             root_name = os.path.basename(os.path.dirname(source))
-            fields = read_tags(source, entry["ext"], rel=entry["rel"], root_name=root_name, cancel=cancel)
+            fields = read_tags(
+                source, entry["ext"], rel=entry["rel"], root_name=root_name, numbered=numbered, cancel=cancel
+            )
             if fields is not None or cancel.is_set():
                 return fields, None
         try:
@@ -251,10 +253,13 @@ class ComputerMedia:
         except (ProbeError, OSError):
             if video:
                 return None, None
-            return {"kind": "audio", "error": UNREADABLE_AUDIO, **name_fields(entry["rel"], "audio", root_name)}, None
+            return {
+                "kind": "audio", "error": UNREADABLE_AUDIO,
+                **name_fields(entry["rel"], "audio", root_name, numbered=numbered),
+            }, None
         fields = None
         if refresh and data is not None:
-            fields = _file_probe_fields(data, entry, os.path.basename(os.path.dirname(source)))
+            fields = _file_probe_fields(data, entry, os.path.basename(os.path.dirname(source)), numbered=numbered)
         return fields, data
 
     def register(self, folders, identity: object, client_gone=lambda: False, convert: bool = False,
@@ -283,15 +288,20 @@ class ComputerMedia:
         cancel = _RequestCancel(client_gone)
         refresh = (not entry.get("probed") or entry.get("error") or entry.get("retry")
                    or (entry["size"], entry["mtime"]) != fingerprint or (size == 0 and entry["kind"] == "audio"))
+        play_context = folders.library.directory_context(folder, entry["rel"], entry["kind"]) if refresh else None
         if refresh or entry["kind"] == "video":
-            facts, probe_data = self._play_probe(folders.library, {**entry, "size": size}, source, cancel,
-                                                 refresh=refresh)
+            facts, probe_data = self._play_probe(
+                folders.library, {**entry, "size": size}, source, cancel,
+                refresh=refresh, numbered=bool(play_context and play_context.get("numbered")),
+            )
             if cancel.is_set():
                 raise ConnectionAbortedError()
             if not source_is_current():
                 raise _missing_file()
             if refresh and (facts is not None or not entry.get("error")):
-                response_entry = folders.library.update_play_entry(entry, source, fingerprint, facts, cancel)
+                response_entry = folders.library.update_play_entry(
+                    entry, source, fingerprint, facts, cancel, context=play_context
+                )
                 if cancel.is_set():
                     raise ConnectionAbortedError()
                 if response_entry is None:
@@ -609,8 +619,3 @@ class ComputerMedia:
         stopped = self._video is None or self._video.shutdown(max(0, deadline - time.monotonic()))
         return ((self._converter is None or self._converter.shutdown(max(0, deadline - time.monotonic())))
                 and stopped and subtitles_stopped and loudness_stopped)
-
-    def clear(self) -> None:
-        with self._lock:
-            for token in list(self._tokens):
-                self._drop(token)

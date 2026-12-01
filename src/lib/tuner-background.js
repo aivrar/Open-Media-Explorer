@@ -64,10 +64,13 @@ export function tunerBackgroundAllowsPlayback(item) {
 }
 
 /** Whether the background should be drawn now (the Tuner showing aside). */
-export function tunerBackgroundWanted(appState) {
+export function tunerBackgroundWanted(appState, { browserPlaying = false } = {}) {
   const settings = appState?.settings || {};
+  const activeSound = appState?.isPlaying === true || browserPlaying === true;
   return settings.tunerVisualizerBackground === true
     && settings.visualizerNoticeSeen === true
-    && appState?.isPlaying === true
-    && tunerBackgroundAllowsPlayback(appState.currentItem);
+    && activeSound
+    && (browserPlaying === true && !appState?.currentItem
+      ? true
+      : tunerBackgroundAllowsPlayback(appState?.currentItem));
 }

@@ -18,6 +18,7 @@ PAGES = {
     '07-developer-and-release-guide.md': 'Developer-and-Release-Guide',
     '08-architecture-and-runtime-reference.md': 'Architecture-and-Runtime-Reference',
     '09-visualizer.md': 'Visualizer',
+    '10-release-history.md': 'Release-History',
 }
 
 def prepare(destination: Path):
@@ -42,7 +43,7 @@ def prepare(destination: Path):
     (destination / '_Sidebar.md').write_text('**Open Media Explorer**\n\n' + ''.join(
         f'- [{name.replace("-", " ")}]({name})\n' for name in PAGES.values()), encoding='utf-8')
     (destination / '_Footer.md').write_text(
-        f'[Repository]({REPO}) · [Latest release]({REPO}/releases/latest) · Open Media Explorer 0.1.21\n', encoding='utf-8')
+        f'[Repository]({REPO}) · [Latest release]({REPO}/releases/latest) · Open Media Explorer 0.1.22\n', encoding='utf-8')
     print(f'Prepared {len(PAGES)} wiki pages in {destination}')
 
 if __name__ == '__main__':

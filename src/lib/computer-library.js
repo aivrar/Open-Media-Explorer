@@ -1,8 +1,8 @@
-import { clearMissingComputerArt } from './artwork.js';
+import { purgeComputerArtworkCaches } from './artwork.js';
 import { prepareEntrySearch } from './computer-catalog.js';
 import { moveComputerTrackPrefs } from './computer-track-prefs.js';
 import { moveComputerResumeMarks } from './part-resume.js';
-import { followComputerPlaybackMoves } from './player.js';
+import { followComputerPlaybackMoves, syncComputerPlaybackLibrary } from './player.js';
 import { emit, getState, moveComputerStars } from './state.js';
 import { hasTrackGain, sameLoudnessFile } from './computer-levelling.js';
 import {
@@ -68,12 +68,15 @@ export function createComputerLibrary({
   clearTimeout: clearTimer = globalThis.clearTimeout,
   now = () => performance.now(),
 } = {}) {
-  let state = { generation: null, revision: null, items: [], folders: [], moved: [], missingFiles: new Set(), status: null, loaded: false, error: '' };
+  let state = { generation: null, revision: null, artGeneration: 0, items: [], folders: [], moved: [], missingFiles: new Set(), status: null, loaded: false, error: '' };
   const listeners = new Set();
   const errors = new Map();
   const pendingLoudness = new Map();
   let session = null;
   let preload = null;
+  let viewOpen = false;
+  let manualRescanPending = false;
+  let staleOnClose = false;
   let firstScan = true;
   let scanRunning = false;
   let statusFailures = 0;
@@ -81,18 +84,42 @@ export function createComputerLibrary({
   let lastFetch = -Infinity;
   let lastRebuildMs = 0;
 
+  function closeSession(scope = session) {
+    if (!scope || session !== scope) return;
+    if (scanRunning || finishRefresh || scope.library) staleOnClose = true;
+    session = null;
+    viewOpen = false;
+    manualRescanPending = false;
+    if (scope.timer != null) clearTimer(scope.timer);
+    scope.controller.abort();
+  }
+
+  function closeDetachedIfIdle(scope) {
+    if (!viewOpen && session === scope && !scanRunning && !finishRefresh && !manualRescanPending && !scope.library && !scope.statusPending) {
+      closeSession(scope);
+    }
+  }
+
   function publish(update, moves = []) {
+    const prevItems = state.items;
+    const prevArtGen = state.artGeneration;
     if (update.items && update.items !== state.items) prepareEntrySearch(update.items);
     state = {
       ...state, ...update, error: errors.get('status') === STATUS_UNKNOWN
         ? STATUS_UNKNOWN : errors.values().next().value || '',
     };
     let starsChanged = false;
+    let byId = null;
     if (moves.length) {
+      byId = new Map(state.items.map((entry) => [entry.id, entry]));
       moveComputerResumeMarks(moves);
       moveComputerTrackPrefs(moves);
       starsChanged = moveComputerStars(moves);
-      followComputerPlaybackMoves(moves, new Map(state.items.map((entry) => [entry.id, entry])));
+      followComputerPlaybackMoves(moves, byId);
+    }
+    if (state.items !== prevItems || state.artGeneration !== prevArtGen) {
+      byId ||= new Map(state.items.map((entry) => [entry.id, entry]));
+      syncComputerPlaybackLibrary(byId, state.artGeneration);
     }
     for (const listener of listeners) {
       try { listener(state); }
@@ -169,8 +196,14 @@ export function createComputerLibrary({
           return;
         }
       }
+      const isManualFinish = manualRescanPending && !scanRunning;
       if (finishRefresh === final) finishRefresh = null;
-      if (!sameGeneration || data.revision !== state.revision) clearMissingComputerArt();
+      if (isManualFinish) manualRescanPending = false;
+      staleOnClose = false;
+      const revisionChanged = !sameGeneration || data.revision !== state.revision;
+      if (revisionChanged || isManualFinish) {
+        purgeComputerArtworkCaches();
+      }
       const started = now();
       let items = state.items;
       if (!data.unchanged) {
@@ -187,12 +220,14 @@ export function createComputerLibrary({
       }
       const folders = data.folders == null || equalFields(state.folders, data.folders) ? state.folders : data.folders;
       const rebuilt = items !== state.items || folders !== state.folders;
+      const artGeneration = (isManualFinish || items !== state.items || !sameGeneration)
+        ? state.artGeneration + 1 : state.artGeneration;
       const history = sameGeneration ? state.moved : [];
       const incomingMoves = data.moved ?? [];
       const moves = data.delta ? incomingMoves : newFullMoves(history, incomingMoves);
       const moved = moves.length ? [...history, ...moves].slice(-MOVE_LIMIT) : history;
       publish({
-        generation: data.generation ?? null, revision: data.revision, items, folders, moved,
+        generation: data.generation ?? null, revision: data.revision, artGeneration, items, folders, moved,
         missingFiles: missingAfterRefresh(items), loaded: true,
       }, moves);
       if (rebuilt) lastRebuildMs = now() - started;
@@ -201,6 +236,7 @@ export function createComputerLibrary({
       if (session === scope && (job.followUp || job.fullFollowUp)) {
         return fetchLibrary(scope, job.fullFollowUp);
       }
+      closeDetachedIfIdle(scope);
     });
     return job.promise;
   }
@@ -236,7 +272,10 @@ export function createComputerLibrary({
         scope.actions.delete('start');
       }
       let receivedStatus = false;
-      ok = await request(scope, cancelling ? 'cancel' : 'start', cancelling ? cancelScan : startScan, (status) => {
+      const manual = action === 'start' && manualRescanPending;
+      const runScanAction = cancelling ? cancelScan
+        : (options) => startScan(manual ? { ...options, manual: true } : options);
+      ok = await request(scope, cancelling ? 'cancel' : 'start', runScanAction, (status) => {
         receivedStatus = typeof status?.scanning === 'boolean';
         if (receivedStatus) applyStatus(status);
       });
@@ -250,10 +289,12 @@ export function createComputerLibrary({
     const due = elapsed || (action !== 'poll' && !state.status?.scanning);
     const changed = state.status?.revision != null && state.status.revision !== state.revision;
     const restarted = state.loaded && state.status?.generation != null && state.status.generation !== state.generation;
+    const manualDone = ok && manualRescanPending && !state.status?.scanning;
     const needed = ok && due && !initialFetch && (!state.loaded || changed || errors.has('library'));
-    if (action === 'folders' || finishRefresh || restarted || needed) {
-      await fetchLibrary(scope, action === 'folders' || restarted);
+    if (action === 'folders' || finishRefresh || manualDone || restarted || needed) {
+      await fetchLibrary(scope, action === 'folders' || restarted || manualDone);
     } else await initialFetch;
+    closeDetachedIfIdle(scope);
   }
 
   function run(scope, action) {
@@ -297,7 +338,7 @@ export function createComputerLibrary({
   return {
     getComputerLibrary: () => state,
     ensureComputerLibrary() {
-      if (state.loaded) return;
+      if (state.loaded && !staleOnClose) return;
       if (session) return fetchLibrary(session);
       if (preload) return preload.promise;
       // Library can read the snapshot without opening a scan session.
@@ -312,21 +353,28 @@ export function createComputerLibrary({
       return () => listeners.delete(fn);
     },
     openComputerLibrary() {
+      viewOpen = true;
       if (session) return session.update;
       session = preload || newScope();
       preload = null;
       return act('open');
     },
-    closeComputerLibrary() {
+    closeComputerLibrary({ keepActiveScan = false } = {}) {
+      viewOpen = false;
       if (!session) return;
-      const scope = session;
-      session = null;
-      if (scope.timer != null) clearTimer(scope.timer);
-      scope.controller.abort();
+      if (keepActiveScan && manualRescanPending && (scanRunning || finishRefresh || session.library || session.statusPending)) {
+        return;
+      }
+      closeSession(session);
+    },
+    notifyArtPurged() {
+      purgeComputerArtworkCaches();
+      publish({ artGeneration: state.artGeneration + 1 });
     },
     retry: () => act('retry'),
     refreshAvailability() {
       if (session && state.loaded) return fetchLibrary(session);
+      if (state.loaded) staleOnClose = true;
     },
     markFileMissing(id) {
       if (id && !state.missingFiles.has(id)) publish({ missingFiles: new Set([...state.missingFiles, id]) });
@@ -347,9 +395,20 @@ export function createComputerLibrary({
       const index = entry ? state.items.findIndex((item) => item.id === id) : -1;
       const items = index < 0 || equalFields(state.items[index], entry)
         ? state.items : state.items.with(index, entry);
-      if (items !== state.items || missingFiles.size !== state.missingFiles.size) publish({ items, missingFiles });
+      if (items !== state.items || missingFiles.size !== state.missingFiles.size) {
+        let artGeneration = state.artGeneration;
+        if (items !== state.items) {
+          purgeComputerArtworkCaches();
+          artGeneration += 1;
+          if (session?.library) session.library.fullFollowUp = true;
+        }
+        publish({ items, missingFiles, artGeneration });
+      }
     },
-    rescan: () => act('start'),
+    rescan() {
+      manualRescanPending = true;
+      return act('start');
+    },
     cancel: () => act('cancel'),
     foldersChanged(folders) {
       if (!session) return;
@@ -362,5 +421,5 @@ export function createComputerLibrary({
 
 export const computerLibrary = createComputerLibrary();
 export const {
-  getComputerLibrary, subscribeComputerLibrary, openComputerLibrary, closeComputerLibrary,
+  getComputerLibrary, subscribeComputerLibrary, openComputerLibrary, closeComputerLibrary, notifyArtPurged,
 } = computerLibrary;

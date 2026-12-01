@@ -24,8 +24,10 @@
  */
 
 import {
-  artworkSourceFor, isStationImageSource, loadArtworkImage, resolveArtworkRelay,
+  artworkSourceFor, getComputerArtEpoch, invalidateExpiredArtwork, isStationImageSource, loadArtworkImage,
+  resolveArtworkRelay,
 } from './artwork.js';
+import { isComputerItem } from './item-model.js';
 import { stationImageSourceFor } from './station-images.js';
 import { artworkInitials, initialsHue } from './initials.js';
 
@@ -61,11 +63,12 @@ export function createTunerCardArt({
   const stats = { started: 0, stopped: 0, rechecked: 0 };
 
   function makeBox(item) {
-    const node = doc.createElement('span');
+    const targetDoc = doc || globalThis.document;
+    const node = targetDoc.createElement('span');
     node.className = 'pill-art';
     node.setAttribute('aria-hidden', 'true');
-    node.style.setProperty('--ph-hue', String(initialsHue(item?.title)));
-    const initials = doc.createElement('span');
+    node.style.setProperty?.('--ph-hue', String(initialsHue(item?.title)));
+    const initials = targetDoc.createElement('span');
     initials.className = 'pill-initials';
     // Upper-casing can lengthen a title (a sharp s or a ligature becomes two or
     // three letters), and four letters is the most the box fits.
@@ -92,18 +95,46 @@ export function createTunerCardArt({
     stats.stopped += 1;
   }
 
+  function artworkSignature(item) {
+    const extra = isComputerItem(item)
+      ? `${item?._extra?.computer?.artVer || ''}\u0000${getComputerArtEpoch()}`
+      : (item?._extra?.rawArtwork || item?._extra?.artworkUrl || item?.thumbnail || '');
+    return `${customSourceFor(item) || ''}\u0000${sourceFor(item) || ''}\u0000${extra}`;
+  }
+
+  function syncBoxInitials(node, item) {
+    node.style?.setProperty?.('--ph-hue', String(initialsHue(item?.title)));
+    const initials = node.querySelector?.('.pill-initials');
+    if (!initials) return;
+    const letters = [...artworkInitials(item?.title)].slice(0, 4);
+    initials.textContent = letters.join('');
+    initials.setAttribute('data-length', String(letters.length));
+  }
+
   /** The picture box for a card of the list window being built now. */
   function box(item) {
     const key = String(item?.id ?? '');
+    const sig = artworkSignature(item);
     let entry = entries.get(key);
     // The same station twice in one list window: the second card gets a plain box.
     if (entry && building.includes(entry)) return makeBox(item);
     if (entry) {
       entries.delete(key);
+      const titleChanged = entry.item?.title !== item?.title;
+      const artChanged = entry.artSig !== sig;
       entry.item = item;
+      if (titleChanged) syncBoxInitials(entry.box, item);
+      if (artChanged && (entry.state === 'loaded' || entry.state === 'none' || entry.state === 'loading')) {
+        stop(entry);
+        removeImage(entry);
+        entry.state = 'idle';
+        entry.artSig = sig;
+      } else {
+        entry.artSig = sig;
+      }
     } else {
       entry = {
-        key, item, box: makeBox(item), img: null, state: 'idle', abort: null, custom: '', recheck: false,
+        key, item, artSig: sig, box: makeBox(item), img: null, state: 'idle', abort: null, custom: '', recheck: false,
       };
     }
     entries.set(key, entry);
@@ -147,8 +178,11 @@ export function createTunerCardArt({
   }
 
   function show(entry, source, signal) {
-    const img = doc.createElement('img');
+    const img = (doc || globalThis.document).createElement('img');
     img.className = 'pill-art-img';
+    if (entry.item?.source === 'browser' || entry.item?.stream_kind === 'web') {
+      img.classList.add('is-web-art');
+    }
     img.setAttribute('alt', '');
     img.setAttribute('decoding', 'async');
     img.setAttribute('referrerpolicy', 'no-referrer');
@@ -164,16 +198,34 @@ export function createTunerCardArt({
   }
 
   /** The station's own artwork (a relay URL), resolved first when needed. */
-  async function ownArtwork(entry, signal) {
+  async function ownArtwork(entry, signal, allowRefresh = true) {
     let source = sourceFor(entry.item);
     if (!source) {
       await resolve(entry.item, { priority: TUNER_ART_PRIORITY, signal });
       if (signal.aborted) return false;
       source = sourceFor(entry.item);
+      entry.artSig = artworkSignature(entry.item);
     }
     if (!source || isStationImageSource(source)) return false;
-    await show(entry, source, signal);
-    return true;
+    try {
+      await show(entry, source, signal);
+      return true;
+    } catch (error) {
+      if (signal.aborted || error?.name === 'AbortError') throw error;
+      // Expired relay token: invalidate once and re-register from canonical URL.
+      // Only re-fetch the image if re-registration actually issued a fresh URL.
+      if (allowRefresh && invalidateExpiredArtwork(entry.item)) {
+        await resolve(entry.item, { priority: TUNER_ART_PRIORITY, signal });
+        if (signal.aborted) return false;
+        const freshSource = sourceFor(entry.item);
+        entry.artSig = artworkSignature(entry.item);
+        if (freshSource && freshSource !== source && !isStationImageSource(freshSource)) {
+          await show(entry, freshSource, signal);
+          return true;
+        }
+      }
+      throw error;
+    }
   }
 
   async function start(entry) {
@@ -185,6 +237,7 @@ export function createTunerCardArt({
     entry.custom = customSourceFor(entry.item) || '';
     stats.started += 1;
     let done = false;
+    let aborted = false;
     try {
       const source = allowed(entry.item) ? sourceFor(entry.item) : null;
       if (source === null) {
@@ -202,12 +255,21 @@ export function createTunerCardArt({
       } else {
         done = await ownArtwork(entry, signal);
       }
-    } catch (_) {
+    } catch (error) {
+      if (signal.aborted || error?.name === 'AbortError') aborted = true;
       done = false;
     }
     if (entry.abort !== controller) return; // Stopped meanwhile.
     entry.abort = null;
+    if (aborted) {
+      // Transient detach/abort during a list rebuild: return to idle and retry.
+      removeImage(entry);
+      entry.state = 'idle';
+      poke();
+      return;
+    }
     entry.state = done ? 'loaded' : 'none';
+    entry.artSig = artworkSignature(entry.item);
     // The station pictures changed while this card loaded: once more, now,
     // if its picture is a different one (only this card, after the usual wait).
     if (entry.recheck) {

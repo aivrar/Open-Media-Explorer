@@ -10,7 +10,7 @@ import { getSourceLabel, loadAdapter } from './sources.js';
 import { postSilent } from './http.js';
 import {
   computerItemArtKey, computerItemArtSource, createComputerArtworkSwap, STATION_IMAGE_CLASS,
-  isArtworkRelayUrl, resolveArtworkRelay,
+  invalidateExpiredArtwork, isArtworkRelayUrl, resolveArtworkRelay,
 } from './artwork.js';
 import { isComputerItem, rekeyComputerItem } from './item-model.js';
 import {
@@ -27,12 +27,13 @@ import { bindComputerTracks } from './computer-tracks.js';
 import {
   computerTrackFileKey, loadComputerTrackPrefs, preferredComputerAudio, rekeyComputerTrackFile, rememberComputerTracks,
 } from './computer-track-prefs.js';
+import { isTabShown } from './top-tabs.js';
 import { chapterSteps } from '../modes/computer-chapters.js';
 import {
   cancelComputerAdvance, clearComputerQueue, setComputerQueue, computerOpenMessage, computerQueueState, computerSubtitle,
   computerTrackFailed, resetComputerTrackFailures, createComputerResume, isComputerFormatError, moveComputerQueue,
   computerHlsConfig, computerHlsErrorMessage, isComputerFolderRefusal, makeComputerItem, moveComputerQueueEntries,
-  playNextComputerQueueEntry,
+  playNextComputerQueueEntry, reconcileComputerQueueEntries,
 } from './computer-play.js';
 import {
   markStationImageFailed, onStationImagesChange, peekStationImageUrl, stationImageSourceFor, stationImageUrl,
@@ -52,6 +53,28 @@ import { createRelayMemory } from './relay-memory.js';
 import { resolveFailureMessage } from './resolve-message.js';
 import { createAudioEngine } from './audio-engine.js';
 import { createAudioSignal } from './audio-signal.js';
+import { createPlayerWaveform } from './player-waveform.js';
+import { createBrowserAudioBridge } from './browser-audio.js';
+import {
+  browserAction,
+  fetchBrowserAudioPcm,
+  getBrowserSourceKey,
+  getBrowserState,
+  inferredWebArtworkUrl,
+  isBrowserAudible,
+  isBrowserPlayingAudio,
+  isWebBookmarkItem,
+  makeLiveBrowserItem,
+  openInBrowser,
+  pauseBrowserMedia,
+  safeBrowserArtworkUrl,
+  shortStableHash,
+  subscribeBrowserState,
+  syncBrowserEq,
+  toggleBrowserPlay,
+} from './browser-client.js';
+import { FAVORITE_GROUPS_EVENT, favoriteGroupsSnapshot } from './favorite-groups.js';
+import { openCategoryMenu } from '../modes/library/card-category.js';
 import { bindVolumeStepper, clampVolume, elementVolumeChange } from './volume-stepper.js';
 import { getEffectiveEq, loadEqState } from './eq-store.js';
 import { createDashPlayback } from './dash-player.js';
@@ -192,28 +215,71 @@ const loudnessRequests = createLoudnessRequests({
 // Nothing here creates or resumes the context.
 let gaplessSignalSource;
 const signalSourceKey = () => gaplessSignalSource?.generation === playback.generation
-  ? gaplessSignalSource.key : `${playToken}:${playback.generation}`;
+  ? gaplessSignalSource.key
+  : isBrowserPlayingAudio() && !getState().isPlaying
+    ? getBrowserSourceKey()
+    : `${playToken}:${playback.generation}`;
+
+const browserAudioBridge = createBrowserAudioBridge({ fetchPcm: fetchBrowserAudioPcm });
+const NATIVE_HANDOFF_GRACE_MS = 900;
+const BROWSER_STOP_GRACE_MS = 3500;
+export const BROWSER_BAR_CHANGE = 'browser-bar-change';
+export const BROWSER_YIELD_HOME = 'browser-yield-home';
+let nativeAudioFocusUntil = 0;
+let browserStopGraceUntil = 0;
+let browserStoppedNeedsEdge = false;
+let browserBarOwned = false;
+let browserBarUrl = '';
+let lastEmittedBrowserLeading = false;
+
+function notifyBrowserBarChange() {
+  const leading = isBrowserLeadingBar();
+  if (leading === lastEmittedBrowserLeading) return;
+  lastEmittedBrowserLeading = leading;
+  emit(BROWSER_BAR_CHANGE, leading);
+}
+
+function claimAudioFocusForNative() {
+  browserBarOwned = false;
+  browserBarUrl = '';
+  notifyBrowserBarChange();
+  emit(BROWSER_YIELD_HOME);
+  const bState = getBrowserState();
+  if (!bState.ready && !bState.playing_audio) return;
+  nativeAudioFocusUntil = Date.now() + NATIVE_HANDOFF_GRACE_MS;
+  void pauseBrowserMedia();
+}
 
 const audioSignal = createAudioSignal({
   source: {
-    isPlaying: () => getState().isPlaying === true,
+    isPlaying: () => getState().isPlaying === true || isBrowserPlayingAudio(),
     // Muted or turned all the way down (by hand or a sleep-timer fade): the
     // meter rests. Both elements are muted and set together (setMuted,
     // setVolume); a volumechange on either calls refresh() (initPlayer).
-    isAudible: () => !isPlayerSilent(),
+    isAudible: () => (getState().isPlaying === true ? !isPlayerSilent() : isBrowserAudible()),
     // The volume the tap hears the sound at (it is after the element's
     // volume); read once per frame, so the visualizer can make up for it.
     getVolume: () => {
+      if (getState().isPlaying !== true && isBrowserPlayingAudio()) return 1;
       const el = playback.activeElement || elements?.audio;
       const volume = Number(el?.volume);
       return Number.isFinite(volume) ? volume : 1;
     },
     getAnalyser: () => {
       const el = playback.activeElement;
-      if (!el || !activePlaybackRelayed || playbackProblem || ((el.paused || el.ended) && !readyComputerStandby(el))) return null;
-      return audioEngine.visualTapFor(el);
+      if (el && activePlaybackRelayed && !playbackProblem && ((!el.paused && !el.ended) || readyComputerStandby(el))) {
+        browserAudioBridge.release();
+        return audioEngine.visualTapFor(el);
+      }
+      if (getState().isPlaying !== true && isBrowserAudible() && getBrowserState().loopback_available === true) {
+        return browserAudioBridge.getAnalyser();
+      }
+      return null;
     },
-    release: () => audioEngine.releaseVisualTap(),
+    release: () => {
+      audioEngine.releaseVisualTap();
+      browserAudioBridge.release();
+    },
     // A gapless handoff keeps reading the same post-EQ tap.
     getSourceKey: signalSourceKey,
     getHandoffTime: () => gaplessSignalSource?.generation === playback.generation
@@ -498,6 +564,7 @@ function bindElements() {
     resumePart: $('player-resume-part'),
     startOver: $('player-start-over'),
     seek:     $('player-seek'),
+    waveform: $('player-waveform'),
     time:     $('player-time'),
     dur:      $('player-dur'),
     vol:      $('player-volume'),
@@ -509,7 +576,261 @@ function bindElements() {
     nextBroken: $('player-next-broken'),
     capture: $('player-capture'),
     fav:      $('player-fav'),
+    favCat:   $('player-fav-cat'),
+    barHide:  $('player-bar-hide'),
+    barShow:  $('player-bar-show'),
+    barRestore: $('player-bar-restore'),
   };
+}
+
+const PLAYER_BAR_COLLAPSED_KEY = 'worldmedia.playerbar.collapsed';
+let barCollapsed = false;
+let playerWaveform = null;
+
+function readBarCollapsed() {
+  try { return globalThis.localStorage?.getItem?.(PLAYER_BAR_COLLAPSED_KEY) === '1'; } catch (_) { return false; }
+}
+
+function saveBarCollapsed(collapsed) {
+  try {
+    if (collapsed) globalThis.localStorage?.setItem?.(PLAYER_BAR_COLLAPSED_KEY, '1');
+    else globalThis.localStorage?.removeItem?.(PLAYER_BAR_COLLAPSED_KEY);
+  } catch (_) {}
+}
+
+function applyBarVisibility() {
+  if (!bar) return;
+  bar.classList.toggle('is-collapsed', barCollapsed);
+  bar.hidden = barCollapsed;
+  const app = document.getElementById('app');
+  app?.classList.toggle('has-player', !barCollapsed);
+  app?.classList.toggle('player-collapsed', barCollapsed);
+  if (elements?.barRestore) elements.barRestore.hidden = !barCollapsed;
+}
+
+export function setPlayerBarHidden(hidden) {
+  barCollapsed = Boolean(hidden);
+  saveBarCollapsed(barCollapsed);
+  applyBarVisibility();
+  if (!barCollapsed) syncPlayerStationImage();
+}
+
+export function isBrowserLeadingBar() {
+  if (currentItem) return false;
+  if (browserBarOwned) return true;
+  if (browserStoppedNeedsEdge || Date.now() < browserStopGraceUntil) return false;
+  return isBrowserAudible();
+}
+
+function cleanBrowserTitle(rawTitle, rawUrl) {
+  let title = String(rawTitle || '').replace(/^\(\d+\)\s+/, '').trim();
+  if (!title && rawUrl) {
+    try { title = new URL(rawUrl).hostname.replace(/^www\./i, ''); } catch (_) { title = ''; }
+  }
+  return title || 'Browser audio';
+}
+
+function browserSiteLabel(rawUrl) {
+  if (!rawUrl) return 'Browser';
+  try {
+    const host = new URL(rawUrl).hostname.replace(/^www\./i, '');
+    return host ? `Browser \u00b7 ${host}` : 'Browser';
+  } catch (_) {
+    return 'Browser';
+  }
+}
+
+let lastBrowserArtUrl = '';
+let browserArtReqSeq = 0;
+
+function setBrowserBarArtwork(rawUrl, label, liveItem = null) {
+  const artUrl = safeBrowserArtworkUrl(rawUrl);
+  const custom = liveItem ? stationImageSourceFor(liveItem) : '';
+  playerStationImage = custom;
+  if (elements.artInitials) {
+    elements.artInitials.textContent = artworkInitials(label) || 'WB';
+    elements.artInitials.classList?.remove?.('is-emblem');
+    elements.artInitials.style?.setProperty?.('--ph-hue', String(initialsHue(label)));
+  }
+  const clearBrowserArt = () => {
+    if (elements.art) {
+      elements.art.onload = null;
+      elements.art.onerror = null;
+      elements.art.removeAttribute?.('src');
+      elements.art.classList?.remove?.('is-loaded', 'is-logo', STATION_IMAGE_CLASS);
+      if (elements.art.style) elements.art.style.opacity = '0';
+    }
+    if (elements.artInitials) elements.artInitials.hidden = false;
+  };
+  const desiredKey = custom ? `custom:${custom}` : artUrl;
+  if (!elements.art || !desiredKey) {
+    lastBrowserArtUrl = '';
+    browserArtReqSeq += 1;
+    clearBrowserArt();
+    return;
+  }
+  if (desiredKey === lastBrowserArtUrl && elements.art.classList?.contains?.('is-loaded')) return;
+  lastBrowserArtUrl = desiredKey;
+  const seq = ++browserArtReqSeq;
+  if (elements.artInitials) elements.artInitials.hidden = false;
+  elements.art.classList?.remove?.('is-loaded', 'is-logo', STATION_IMAGE_CLASS);
+  if (elements.art.style) elements.art.style.opacity = '0';
+
+  const loadRemoteArt = (retried = false) => {
+    if (!artUrl || seq !== browserArtReqSeq || !isBrowserLeadingBar()) return;
+    const proxyItem = { id: `browser-bar:${shortStableHash(artUrl)}`, source: 'browser', thumbnail: artUrl };
+    void resolveArtworkRelay(proxyItem, { priority: 20 }).then(() => {
+      if (seq !== browserArtReqSeq || !isBrowserLeadingBar()) return;
+      const relayUrl = isArtworkRelayUrl(proxyItem.thumbnail) ? proxyItem.thumbnail.trim() : '';
+      if (!relayUrl || !elements.art) return;
+      elements.art.onload = () => {
+        if (seq !== browserArtReqSeq || !isBrowserLeadingBar()) return;
+        elements.art.classList?.remove?.(STATION_IMAGE_CLASS);
+        elements.art.classList?.add?.('is-loaded');
+        if (elements.art.style) elements.art.style.opacity = '1';
+        if (elements.artInitials) elements.artInitials.hidden = true;
+      };
+      elements.art.onerror = () => {
+        if (seq !== browserArtReqSeq || !isBrowserLeadingBar()) return;
+        elements.art.classList?.remove?.('is-loaded', STATION_IMAGE_CLASS);
+        if (elements.art.style) elements.art.style.opacity = '0';
+        if (elements.artInitials) elements.artInitials.hidden = false;
+        if (!retried && invalidateExpiredArtwork(proxyItem)) {
+          loadRemoteArt(true);
+        }
+      };
+      elements.art.src = relayUrl;
+    }).catch(() => {});
+  };
+
+  if (custom) {
+    const showCustom = (url) => {
+      if (seq !== browserArtReqSeq || lastBrowserArtUrl !== desiredKey || !isBrowserLeadingBar() || !elements.art) return;
+      elements.art.onload = () => {
+        if (seq !== browserArtReqSeq || lastBrowserArtUrl !== desiredKey || !isBrowserLeadingBar()) return;
+        elements.art.classList?.add?.('is-loaded', STATION_IMAGE_CLASS);
+        if (elements.art.style) elements.art.style.opacity = '1';
+        if (elements.artInitials) elements.artInitials.hidden = true;
+      };
+      elements.art.onerror = () => {
+        if (seq !== browserArtReqSeq || !isBrowserLeadingBar()) return;
+        markStationImageFailed(custom);
+        elements.art.classList?.remove?.('is-loaded', STATION_IMAGE_CLASS);
+        if (elements.art.style) elements.art.style.opacity = '0';
+        if (elements.artInitials) elements.artInitials.hidden = false;
+        if (artUrl) {
+          lastBrowserArtUrl = artUrl;
+          loadRemoteArt(false);
+        }
+      };
+      elements.art.src = url;
+    };
+    const ready = peekStationImageUrl(custom);
+    if (ready) {
+      showCustom(ready);
+    } else {
+      stationImageUrl(custom).then(showCustom, () => {
+        if (seq !== browserArtReqSeq || !isBrowserLeadingBar()) return;
+        markStationImageFailed(custom);
+        if (artUrl) {
+          lastBrowserArtUrl = artUrl;
+          loadRemoteArt(false);
+        }
+      });
+    }
+    return;
+  }
+
+  loadRemoteArt(false);
+}
+
+function syncMuteButtonForBrowser(muted) {
+  if (!elements?.mute) return;
+  const isMutedNow = Boolean(muted);
+  elements.mute.title = isMutedNow ? 'Unmute' : 'Mute';
+  elements.mute.setAttribute('aria-label', elements.mute.title);
+  elements.mute.setAttribute('aria-pressed', isMutedNow ? 'true' : 'false');
+  elements.mute.dataset.silent = String(isMutedNow);
+}
+
+function syncIdleOrBrowserBar() {
+  if (!bar || !elements) return;
+  const bState = getBrowserState();
+  const browserLeading = isBrowserLeadingBar();
+  if (!browserLeading && currentItem) {
+    lastBrowserArtUrl = '';
+    if (bar.classList.contains('is-browser-playing')) setMeta(currentItem);
+    return;
+  }
+  bar.classList.toggle('is-idle', !browserLeading);
+  bar.classList.toggle('is-browser-playing', browserLeading);
+  syncFavButton();
+  if (elements.source) {
+    elements.source.classList?.remove?.('is-song');
+    elements.source.title = '';
+  }
+  if (browserLeading) {
+    const playing = bState.playing_audio === true && bState.muted !== true;
+    const label = cleanBrowserTitle(bState.media_title || bState.title, bState.url);
+    const site = browserSiteLabel(bState.url);
+    const artist = String(bState.artist || '').trim();
+    const baseSource = artist ? `${artist} \u00b7 ${site}` : site;
+    const suffix = bState.muted ? ' \u00b7 Muted' : (!playing ? ' \u00b7 Paused' : '');
+    if (elements.title) {
+      setTitleLine(label);
+      elements.title.title = `${label} (click to open Browser)`;
+      elements.title.setAttribute?.('role', 'button');
+      elements.title.setAttribute?.('tabindex', '0');
+    }
+    if (elements.source) elements.source.textContent = `${baseSource}${suffix}`;
+    if (elements.play) {
+      elements.play.hidden = false;
+      elements.play.disabled = false;
+      const action = playing ? 'Pause' : 'Play';
+      elements.play.title = action;
+      elements.play.setAttribute('aria-label', action);
+      elements.play.setAttribute('aria-pressed', playing ? 'true' : 'false');
+    }
+    elements.iconPlay?.toggleAttribute?.('hidden', playing);
+    elements.iconPause?.toggleAttribute?.('hidden', !playing);
+    if (elements.stop) elements.stop.disabled = false;
+    syncMuteButtonForBrowser(bState.muted);
+    const liveItem = activeBarFavoriteItem();
+    setBrowserBarArtwork(bState.artwork || inferredWebArtworkUrl(bState.url) || bState.favicon, label, liveItem);
+  } else {
+    lastBrowserArtUrl = '';
+    if (elements.art) {
+      elements.art.onload = null;
+      elements.art.onerror = null;
+      elements.art.removeAttribute?.('src');
+      elements.art.classList?.remove?.('is-loaded', 'is-logo', STATION_IMAGE_CLASS);
+      if (elements.art.style) elements.art.style.opacity = '0';
+    }
+    if (elements.title) {
+      setTitleLine('Nothing playing');
+      elements.title.title = '';
+      elements.title.removeAttribute?.('role');
+      elements.title.removeAttribute?.('tabindex');
+    }
+    if (elements.source) elements.source.textContent = '';
+    if (elements.play) {
+      elements.play.hidden = true;
+      elements.play.disabled = true;
+    }
+    if (elements.stop) elements.stop.disabled = true;
+    if (elements.audio && elements.mute) {
+      const nativeMuted = Boolean(elements.audio.muted);
+      elements.mute.title = nativeMuted ? 'Unmute' : 'Mute';
+      elements.mute.setAttribute('aria-label', elements.mute.title);
+      elements.mute.setAttribute('aria-pressed', nativeMuted ? 'true' : 'false');
+      if (elements.vol) syncVolumeUi();
+    }
+    if (elements.artInitials) {
+      elements.artInitials.textContent = '';
+      elements.artInitials.classList?.add?.('is-emblem');
+      elements.artInitials.hidden = false;
+    }
+  }
 }
 
 async function loadHlsIfNeeded() {
@@ -858,22 +1179,24 @@ function syncPlaybackUi(reason = 'sync') {
   }
   // Not playing is never advancing; only `playing` sets it (bindMediaEvents).
   if (!isPlaying) setMediaAdvancing(false);
-  elements.iconPlay.toggleAttribute('hidden', isPlaying);
-  elements.iconPause.toggleAttribute('hidden', !isPlaying);
-  const action = isPlaying ? 'Pause' : 'Play';
-  elements.play.title = action;
-  elements.play.setAttribute('aria-label', action);
-  elements.play.setAttribute('aria-pressed', isPlaying ? 'true' : 'false');
-  // A reconnecting or given-up live stream keeps Play available even after its
-  // media was torn down: pressing it runs the full rebuild.
-  const canRetry = Boolean(currentItem && (playbackProblem?.retry || canRestartComputerSession()));
-  // While the next item connects (no source yet, no problem) Play stays in
-  // place, only disabled: hiding it for that moment narrowed the controls
-  // column, so the whole bar (title, sound meter, times) jumped sideways and
-  // back on every station change, for example each step of the Tuner dial.
-  const switching = Boolean(currentItem && !hasSource && !playbackProblem);
-  elements.play.hidden = !currentItem || (!hasSource && !canRetry && !switching);
-  elements.play.disabled = Boolean(pendingPartResume || (!hasSource && !canRetry));
+  if (!isBrowserLeadingBar()) {
+    elements.iconPlay.toggleAttribute('hidden', isPlaying);
+    elements.iconPause.toggleAttribute('hidden', !isPlaying);
+    const action = isPlaying ? 'Pause' : 'Play';
+    elements.play.title = action;
+    elements.play.setAttribute('aria-label', action);
+    elements.play.setAttribute('aria-pressed', isPlaying ? 'true' : 'false');
+    // A reconnecting or given-up live stream keeps Play available even after its
+    // media was torn down: pressing it runs the full rebuild.
+    const canRetry = Boolean(currentItem && (playbackProblem?.retry || canRestartComputerSession()));
+    // While the next item connects (no source yet, no problem) Play stays in
+    // place, only disabled: hiding it for that moment narrowed the controls
+    // column, so the whole bar (title, sound meter, times) jumped sideways and
+    // back on every station change, for example each step of the Tuner dial.
+    const switching = Boolean(currentItem && !hasSource && !playbackProblem);
+    elements.play.hidden = !currentItem || (!hasSource && !canRetry && !switching);
+    elements.play.disabled = Boolean(pendingPartResume || (!hasSource && !canRetry));
+  }
   syncPartControls();
 
   let liveVideo = false;
@@ -927,6 +1250,13 @@ function syncPlaybackUi(reason = 'sync') {
       elements.dur.textContent = '--:--';
       elements.seek.value = '0';
     }
+    const useWaveform = Boolean(currentItem && showSeek && !timeline.live);
+    playerWaveform?.setItem(useWaveform ? currentItem : null);
+    playerWaveform?.setState({
+      enabled: useWaveform,
+      position: el.__seeking ? Number(elements.seek.value) : position,
+      total: withLength ? duration : 0,
+    });
   } else if (currentItem && listedLive(currentItem.delivery, currentItem.type)) {
     // No media yet (connecting, switching, reconnecting, or a start that
     // failed) for an item listed as live: the bar looks as it will once the
@@ -938,6 +1268,8 @@ function syncPlaybackUi(reason = 'sync') {
     elements.dur.textContent = '--:--';
     elements.seek.disabled = true;
     elements.seek.value = '0';
+    playerWaveform?.setItem(null);
+    playerWaveform?.setState({ enabled: false });
   } else {
     elements.seek.classList.remove('is-no-length');
     elements.dur.classList.remove('is-no-length');
@@ -946,6 +1278,8 @@ function syncPlaybackUi(reason = 'sync') {
     elements.dur.textContent = '--:--';
     elements.seek.disabled = true;
     elements.seek.value = '0';
+    playerWaveform?.setItem(null);
+    playerWaveform?.setState({ enabled: false });
   }
   if (!el) noteTimeline();
   elements.video.classList.toggle('is-live-video', liveVideo);
@@ -1131,6 +1465,10 @@ function cancelReconnect({ keepAttempt = false } = {}) {
 function pauseFromUser() {
   playbackActions++;
   startWatch.end();
+  if (isBrowserLeadingBar()) {
+    void pauseBrowserMedia();
+    return;
+  }
   playAttemptToken++;
   // A pause during a start is no result for "Did not play last time".
   startOutcome.cancel();
@@ -1389,6 +1727,71 @@ function discardComputerStandby() {
   slot.unbind?.();
   if (slot.src) clearMedia(slot.el);
   releaseComputerAnswer(slot.media);
+}
+
+let lastSyncedComputerArtGen = 0;
+
+function sameComputerDisplay(current, next) {
+  if (current.title !== next.title || current.description !== next.description || current.year !== next.year) return false;
+  const a = current._extra?.computer || {};
+  const b = next._extra?.computer || {};
+  for (const field of ['artist', 'album', 'duration', 'format', 'formatDetails', 'bitrate', 'hasCover', 'noPicture',
+    'unreadable', 'coverKey', 'artVer', 'episodeTitle', 'kind', 'size', 'mtime']) {
+    if (a[field] !== b[field]) return false;
+  }
+  return true;
+}
+
+export function syncComputerPlaybackLibrary(entriesById, artGeneration = 0) {
+  reconcileComputerQueueEntries(entriesById);
+  const slot = computerStandby;
+  if (slot) {
+    const nextStandby = entriesById?.get(slot.entry?.id);
+    const standbyChanged = slot.queue.entries[slot.index + 1] !== slot.entry
+      || (nextStandby && (nextStandby.size !== slot.entry.size || nextStandby.mtime !== slot.entry.mtime
+        || nextStandby.art_ver !== slot.entry.art_ver || nextStandby.error));
+    if (standbyChanged) {
+      discardComputerStandby();
+      if (computerPlayback) computerPlayback.standbyAttempted = false;
+    }
+  }
+  const artBumped = artGeneration !== lastSyncedComputerArtGen;
+  lastSyncedComputerArtGen = artGeneration;
+  if (!isComputerItem(currentItem)) return;
+  const id = currentItem._extra?.computer?.id;
+  const latest = id ? entriesById?.get(id) : null;
+  let updated = false;
+  if (latest) {
+    const hydrated = makeComputerItem(latest);
+    if (!sameComputerDisplay(currentItem, hydrated)) {
+      const prevComp = currentItem._extra?.computer || {};
+      const nextComp = {
+        ...hydrated._extra.computer,
+        ...(prevComp.starredAt != null && { starredAt: prevComp.starredAt }),
+        ...(prevComp.starSequence != null && { starSequence: prevComp.starSequence }),
+        ...(prevComp.pendingStar != null && { pendingStar: prevComp.pendingStar }),
+      };
+      currentItem = {
+        ...currentItem,
+        ...hydrated,
+        id: currentItem.id,
+        _extra: { ...currentItem._extra, computer: nextComp },
+      };
+      persistFavoriteMetadata(currentItem);
+      if (bar && elements?.title) {
+        setMetaText(currentItem);
+        setArtInitials(currentItem);
+      }
+      updated = true;
+    }
+  }
+  if (updated || artBumped) {
+    if (bar && elements?.art) {
+      setPlayerArtwork(currentItem);
+      syncComputerMediaSession(currentItem);
+    }
+    setCurrentItem(currentItem, getState().currentStream);
+  }
 }
 
 export function followComputerPlaybackMoves(moves, entriesById) {
@@ -2085,6 +2488,7 @@ function setMetaText(item) {
 function setArtInitials(item) {
   const node = elements.artInitials;
   if (!node) return;
+  node.classList?.remove?.('is-emblem');
   const name = shownTitle(item);
   const initials = artworkInitials(name);
   node.textContent = initials;
@@ -2093,8 +2497,19 @@ function setArtInitials(item) {
 }
 
 function setMeta(item) {
-  bar.hidden = false;
-  document.getElementById('app')?.classList.add('has-player');
+  browserBarOwned = false;
+  browserBarUrl = '';
+  lastBrowserArtUrl = '';
+  if (elements.art) {
+    elements.art.onload = null;
+    elements.art.onerror = null;
+  }
+  bar.classList.remove('is-idle', 'is-browser-playing');
+  if (elements.fav) elements.fav.hidden = false;
+  if (elements.play) elements.play.disabled = false;
+  if (elements.stop) elements.stop.disabled = false;
+  if (elements.audio && elements.mute) setMuted(elements.audio.muted);
+  applyBarVisibility();
   setMetaText(item);
   setArtInitials(item);
   setPlayerArtwork(item);
@@ -2111,7 +2526,16 @@ let computerArtwork;
  *  when the playing item's picture is a different one now. Playback and the
  *  rest of the bar are left alone. Returns true when it was redrawn. */
 export function syncPlayerStationImage() {
-  if (!currentItem || !bar || bar.hidden || isComputerItem(currentItem)) return false;
+  if (!bar || bar.hidden) return false;
+  if (!currentItem) {
+    if (!isBrowserLeadingBar()) return false;
+    const liveItem = activeBarFavoriteItem();
+    const nextCustom = liveItem ? stationImageSourceFor(liveItem) : '';
+    if (nextCustom === playerStationImage) return false;
+    syncIdleOrBrowserBar();
+    return true;
+  }
+  if (isComputerItem(currentItem)) return false;
   if (stationImageSourceFor(currentItem) === playerStationImage) return false;
   setPlayerArtwork(currentItem);
   return true;
@@ -2159,16 +2583,19 @@ function setPlayerArtwork(item) {
       elements.art.onload();
     }
   };
-  const attachArtwork = () => {
+  const attachArtwork = (retried = false) => {
     if (!current() || !isArtworkRelayUrl(item.thumbnail)) return;
-    showSource(item.thumbnail.trim());
+    showSource(item.thumbnail.trim(), retried ? null : () => {
+      if (!current() || !invalidateExpiredArtwork(item)) return;
+      resolveArtworkRelay(item, { priority: 20 }).then(() => attachArtwork(true)).catch(() => {});
+    });
   };
   const showOwnArtwork = () => {
     if (isArtworkRelayUrl(item.thumbnail)) {
-      attachArtwork();
+      attachArtwork(false);
     } else {
       clearArt();
-      resolveArtworkRelay(item, { priority: 20 }).then(attachArtwork).catch(() => {});
+      resolveArtworkRelay(item, { priority: 20 }).then(() => attachArtwork(false)).catch(() => {});
     }
   };
   if (isComputerItem(item)) {
@@ -2212,18 +2639,37 @@ function setPlayerArtwork(item) {
 /** Reflect the favorited state of the currently-playing item on the player
  *  bar's star. Called from setMeta() and from the favorites-change subscription
  *  so the star stays in sync even if the user toggles via a Library card. */
+function activeBarFavoriteItem() {
+  if (currentItem) return currentItem;
+  if (!isBrowserLeadingBar()) return null;
+  return makeLiveBrowserItem(getBrowserState());
+}
+
 function syncFavButton() {
-  if (!elements.fav) return;
-  if (!currentItem) {
+  if (!elements?.fav) return;
+  const item = activeBarFavoriteItem();
+  if (!item) {
     elements.fav.hidden = true;
+    if (elements.favCat) elements.favCat.hidden = true;
     return;
   }
   elements.fav.hidden = false;
-  const fav = isFavorite(currentItem.id);
+  const fav = isFavorite(item.id);
   elements.fav.classList.toggle('is-fav', fav);
   elements.fav.setAttribute('aria-pressed', fav ? 'true' : 'false');
   elements.fav.title = fav ? 'Remove from favorites' : 'Add to favorites';
   elements.fav.setAttribute('aria-label', elements.fav.title);
+  if (elements.favCat) {
+    elements.favCat.hidden = false;
+    const names = fav ? favoriteGroupsSnapshot().namesOf(item.id) : [];
+    const summary = names.join(', ');
+    elements.favCat.classList.toggle('is-set', names.length > 0);
+    const tip = names.length > 0
+      ? `Categories: ${summary}`
+      : (fav ? 'Choose Favorites category' : 'Add to Favorites category');
+    elements.favCat.title = tip;
+    elements.favCat.setAttribute('aria-label', tip);
+  }
 }
 
 function applyComputerLevelling(entry = computerPlayback?.loudnessEntry, { immediate = false } = {}) {
@@ -2467,7 +2913,9 @@ async function requestComputerMedia(item, { controller, stale, convert, requeste
 
 function markMissingComputerFile(item, error) {
   if (error?.code === 'COMPUTER_FILE_GONE') computerLibrary.markFileMissing(item._extra?.computer?.id);
-  else if (error?.code === 'COMPUTER_FOLDER_OFFLINE') void computerLibrary.refreshAvailability();
+  else if (error?.code === 'COMPUTER_FOLDER_OFFLINE' || error?.code === 'COMPUTER_FILE_UNREADABLE') {
+    void computerLibrary.refreshAvailability();
+  }
 }
 
 function handleComputerOpenError(item, error, recovery) {
@@ -3194,6 +3642,19 @@ function showPendingComputerHint(pending) {
 // When a start commits, playToken guards its media work against later switches.
 // Choosing a station that's waiting to reconnect tries it in the same episode.
 export async function playItem(item, options = {}) {
+  if (isWebBookmarkItem(item)) {
+    const targetUrl = item.stream_url || item.source_url;
+    if (targetUrl) {
+      if (isTabShown('browser', getState().settings)) {
+        openInBrowser(targetUrl);
+      } else {
+        if (currentItem) stop();
+        void browserAction({ action: 'navigate', url: targetUrl }).catch(() => {});
+      }
+    }
+    return;
+  }
+  claimAudioFocusForNative();
   playbackActions++;
   if (isComputerItem(item) && item.type === 'video' && !options.automatic && options.startAt == null
       && !options.convertComputer && (pendingComputerStart?.item.id === item.id
@@ -3281,7 +3742,6 @@ async function startPlayback(item, options = {}) {
     releaseComputerAnswer(options.computerOpen?.media ?? options.prepared?.media);
     const error = new Error('This item is hidden by the explicit-content setting.');
     error.code = 'CONTENT_RATING_BLOCKED';
-    emit('content-blocked', { itemId: item.id, source: item.source });
     throw error;
   }
   rememberCurrentPosition();
@@ -3428,7 +3888,6 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     repairFiniteMediaFields(item);
     persistFavoriteMetadata(item);
     if (!isContentAllowed(item, getState().settings)) {
-      emit('content-blocked', { itemId: item.id, source: item.source });
       stop();
       return;
     }
@@ -3599,6 +4058,11 @@ async function playActive() {
 /** Every user "play" (the Play button, Media Session, media keys) goes here,
  *  so a broken, reconnecting or given-up stream is rebuilt the same way. */
 async function playFromUser() {
+  if (isBrowserLeadingBar()) {
+    await toggleBrowserPlay(true);
+    return true;
+  }
+  claimAudioFocusForNative();
   playbackActions++;
   // A start on its way: let it finish (the first press is being answered).
   if ((startsInFlight > 0 && !canRestartComputerSession()) || pendingPartResume
@@ -3717,13 +4181,14 @@ export function stop() {
   activePlaybackRelayed = false;
   metadataArtworkToken += 1;
   hideBrokenState();
-  bar.hidden = true;
-  document.getElementById('app')?.classList.remove('has-player');
+  applyBarVisibility();
   showVideo(false);
   setVideoClearance();
   currentItem = null;
   if (elements.capture) elements.capture.hidden = false;
   setCurrentItem(null);
+  syncBrowserEq(getEffectiveEq(loadEqState(), '', false));
+  syncIdleOrBrowserBar();
   syncPlaybackUi('stop');
 }
 
@@ -3750,15 +4215,16 @@ export function setVolume(pct) {
  *  nothing here; the video's native controls do. A sleep-timer fade (the
  *  elements carry data-pre-fade-vol while it runs) is not the user's volume. */
 function adoptElementVolume(el) {
+  const browserLeading = isBrowserLeadingBar();
   const change = elementVolumeChange({
     volume: el.volume,
     muted: el.muted,
     storedPct: elements.vol.value,
-    storedMuted: elements.mute.getAttribute('aria-pressed') === 'true',
+    storedMuted: browserLeading ? el.muted : elements.mute.getAttribute('aria-pressed') === 'true',
     fading: [elements.audio, elements.standby, elements.video].filter(Boolean).some((media) => media?.dataset?.preFadeVol),
   });
   if (change) {
-    if (change.muted !== null) setMuted(change.muted);
+    if (change.muted !== null && !browserLeading) setMuted(change.muted);
     if (change.pct !== null) setVolume(change.pct);
   }
   // Native changes can be finer than the bar's whole-percent scale.
@@ -3796,7 +4262,11 @@ function syncVolumeUi() {
   const text = volumeText(pct);
   elements.vol.title = `Volume ${text}`;
   elements.vol.setAttribute('aria-valuetext', text);
-  elements.mute.dataset.silent = String(isSilent(elements.audio.muted, pct));
+  if (isBrowserLeadingBar()) {
+    syncMuteButtonForBrowser(getBrowserState().muted);
+  } else {
+    elements.mute.dataset.silent = String(isSilent(elements.audio.muted, pct));
+  }
   if (elements.volReadout) {
     const level = String(clampVolume(pct));
     elements.volReadout.textContent = level;
@@ -3842,10 +4312,14 @@ export function getAudioFrequencyResponse(frequencies) {
   return audioEngine.getFrequencyResponse(frequencies);
 }
 export function applyCurrentEq({ immediate = false } = {}) {
+  const mainCurve = getEffectiveEq(loadEqState(), '', false);
+  syncBrowserEq(mainCurve);
   if (!currentItem) return audioEngine.getStatus();
-  return audioEngine.applyCurve(effectiveEqCurve(currentItem), { immediate });
+  const curve = effectiveEqCurve(currentItem);
+  return audioEngine.applyCurve(curve, { immediate });
 }
-export function previewEqCurve(curve, { immediate = false } = {}) {
+export function previewEqCurve(curve, { immediate = false, mainEq = false } = {}) {
+  if (mainEq || !currentItem) syncBrowserEq(curve);
   return audioEngine.applyCurve(curve, { immediate });
 }
 export function getCurrentMediaAction(evidence = {}) {
@@ -3864,9 +4338,34 @@ export function setMuted(m) {
   syncVolumeUi();
 }
 
+function stopBrowserFromBar() {
+  browserStopGraceUntil = Date.now() + BROWSER_STOP_GRACE_MS;
+  browserStoppedNeedsEdge = true;
+  browserBarOwned = false;
+  browserBarUrl = '';
+  notifyBrowserBarChange();
+  void pauseBrowserMedia();
+  syncIdleOrBrowserBar();
+  audioSignal.refresh();
+}
+
 function bindControls() {
-  elements.play.addEventListener('click', () => togglePlay());
-  elements.stop.addEventListener('click', () => stop());
+  elements.play.addEventListener('click', () => {
+    if (isBrowserLeadingBar()) {
+      const bState = getBrowserState();
+      const currentlyAudible = bState.playing_audio === true && bState.muted !== true;
+      void toggleBrowserPlay(!currentlyAudible);
+      return;
+    }
+    togglePlay();
+  });
+  elements.stop.addEventListener('click', () => {
+    if (isBrowserLeadingBar()) {
+      stopBrowserFromBar();
+      return;
+    }
+    stop();
+  });
   function movePart(offset) {
     if (isComputerItem(currentItem)) {
       const button = offset < 0 ? elements.previousPart : elements.nextPart;
@@ -3904,7 +4403,24 @@ function bindControls() {
   elements.nextPart?.addEventListener('click', () => movePart(1));
   elements.resumePart?.addEventListener('click', () => chooseResume(true));
   elements.startOver?.addEventListener('click', () => chooseResume(false));
-  elements.mute.addEventListener('click', () => setMuted(!isMuted()));
+  elements.mute.addEventListener('click', () => {
+    if (isBrowserLeadingBar()) {
+      void browserAction({ action: 'mute', muted: !getBrowserState().muted }).catch(() => {});
+      return;
+    }
+    setMuted(!isMuted());
+  });
+  elements.barHide?.addEventListener('click', () => setPlayerBarHidden(true));
+  elements.barShow?.addEventListener('click', () => setPlayerBarHidden(false));
+  elements.title?.addEventListener('click', () => {
+    if (isBrowserLeadingBar()) openInBrowser('');
+  });
+  elements.title?.addEventListener('keydown', (event) => {
+    if ((event.key === 'Enter' || event.key === ' ') && isBrowserLeadingBar()) {
+      event.preventDefault();
+      openInBrowser('');
+    }
+  });
   elements.vol.addEventListener('input', (e) => setVolume(+e.target.value));
   // Down, the level and up: a click is one step, a held button repeats, the
   // wheel and the arrow keys work over the whole control.
@@ -3914,11 +4430,18 @@ function bindControls() {
       getVolume: () => Number(elements.vol.value), setVolume,
     });
   }
+  playerWaveform?.destroy();
+  playerWaveform = createPlayerWaveform({ canvas: elements.waveform, seek: elements.seek });
   elements.seek.addEventListener('input', (e) => {
     const el = getActiveEl();
     if (!el) return;
     el.__seeking = true;
-    seekFromControls(el, +e.target.value);
+    const target = +e.target.value;
+    const total = Number(elements.seek.max) || (Number.isFinite(el.duration) ? el.duration : 0);
+    if (elements.seek.classList.contains('is-waveform')) {
+      playerWaveform?.setState({ enabled: true, position: target, total });
+    }
+    seekFromControls(el, target);
   });
   elements.seek.addEventListener('change', () => {
     const el = getActiveEl();
@@ -3929,7 +4452,7 @@ function bindControls() {
     emit('player-broken-next');
   });
   elements.fav.addEventListener('click', () => {
-    const item = currentItem;
+    const item = activeBarFavoriteItem();
     if (!item) return;
     const toggle = () => {
       if (isFavorite(item.id)) removeFavorite(item.id);
@@ -3939,7 +4462,24 @@ function bindControls() {
     if (isComputerItem(item)) void withComputerStars(toggle);
     else toggle();
   });
+  elements.favCat?.addEventListener('click', (event) => {
+    event.stopPropagation?.();
+    const item = activeBarFavoriteItem();
+    if (!item) return;
+    const openMenu = () => {
+      openCategoryMenu(elements.favCat, null, item, {
+        ensureFavorite: () => {
+          if (!isFavorite(item.id)) addFavorite(item);
+        },
+      });
+    };
+    if (isComputerItem(item)) void withComputerStars(openMenu);
+    else openMenu();
+  });
 
+  subscribe('settings-change', () => {
+    playerWaveform?.refreshTheme();
+  });
   // Restore persisted volume, or fall back to 80%.
   const persisted = loadVolume();
   const startVol = persisted != null ? persisted : 80;
@@ -3958,7 +4498,13 @@ function bindMediaSession() {
     // up, or a stopped reconnect) it rebuilds the stream.
     mediaSession.setActionHandler('play', () => { playFromUser().catch(() => {}); });
     mediaSession.setActionHandler('pause', () => { pauseFromUser(); });
-    mediaSession.setActionHandler('stop', () => { stop(); });
+    mediaSession.setActionHandler('stop', () => {
+      if (isBrowserLeadingBar()) {
+        stopBrowserFromBar();
+        return;
+      }
+      stop();
+    });
   } catch (error) {
     console.warn('Media Session handlers unavailable:', error);
   }
@@ -3980,6 +4526,9 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   document.addEventListener('visibilitychange', () => {
     if (computerPlayback?.checkVideo) computerPlayback.videoTime = getActiveEl()?.currentTime;
   });
+  barCollapsed = readBarCollapsed();
+  applyBarVisibility();
+  syncIdleOrBrowserBar();
   syncPlaybackUi('init');
   // Keep the player-bar star in sync if a Library card toggles favorites
   // for the currently-playing item.
@@ -3994,6 +4543,7 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
       if (isComputerItem(currentItem)) syncComputerMediaSession(currentItem);
     }
   });
+  subscribe(FAVORITE_GROUPS_EVENT, () => syncFavButton());
   subscribe('eq-change', () => applyCurrentEq());
   subscribe('eq-scope-change', () => applyCurrentEq());
   subscribe('computer-queue-change', () => {
@@ -4007,7 +4557,54 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
     resumeEqualizerFromGesture().catch(() => {});
   });
   // The visual signal runs only while something plays (and someone listens).
-  subscribe('playing-change', () => audioSignal.refresh());
+  subscribe('playing-change', (playing) => {
+    if (playing === true) {
+      claimAudioFocusForNative();
+      if (currentItem && bar?.classList.contains('is-browser-playing')) setMeta(currentItem);
+    } else if (isBrowserPlayingAudio()) {
+      syncIdleOrBrowserBar();
+    }
+    audioSignal.refresh();
+  });
+  subscribeBrowserState((next, previous) => {
+    if (next.ready && !previous?.ready) {
+      syncBrowserEq(getEffectiveEq(loadEqState(), '', false));
+    }
+    const wasAudible = Boolean(previous?.playing_audio && !previous?.muted);
+    const nowAudible = Boolean(next.playing_audio && !next.muted);
+    if (!next.playing_audio) browserStoppedNeedsEdge = false;
+    const nowMs = Date.now();
+    const canClaim = nowMs >= nativeAudioFocusUntil && nowMs >= browserStopGraceUntil && !browserStoppedNeedsEdge;
+    if (nowAudible && !wasAudible && canClaim) {
+      if (currentItem) stop();
+      browserBarOwned = true;
+      browserBarUrl = next.url || '';
+    } else if (nowAudible && !currentItem && canClaim) {
+      browserBarOwned = true;
+      browserBarUrl = next.url || '';
+    } else if (browserBarOwned && !next.playing_audio) {
+      if (!next.url || (browserBarUrl && next.url !== browserBarUrl)) {
+        browserBarOwned = false;
+        browserBarUrl = '';
+      }
+    }
+    notifyBrowserBarChange();
+    if (
+      next.playing_audio !== previous?.playing_audio
+      || next.muted !== previous?.muted
+      || next.url !== previous?.url
+      || next.title !== previous?.title
+      || next.media_title !== previous?.media_title
+      || next.artwork !== previous?.artwork
+      || next.favicon !== previous?.favicon
+      || next.artist !== previous?.artist
+      || next.eq_status !== previous?.eq_status
+      || next.eq_reason !== previous?.eq_reason
+    ) {
+      syncIdleOrBrowserBar();
+      audioSignal.refresh();
+    }
+  });
   // ...and only while it can be heard: muting or volume 0 rests it.
   for (const el of [elements.audio, elements.standby, elements.video].filter(Boolean)) {
     el?.addEventListener?.('volumechange', () => {
@@ -4026,6 +4623,9 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   subscribe('sleep-fired', () => {
     clearPendingComputerStart();
     discardComputerStandby();
+    if (browserBarOwned || isBrowserPlayingAudio()) {
+      stopBrowserFromBar();
+    }
     if (currentItem) playbackActions++;
     if (isComputerItem(currentItem)) {
       cancelComputerAdvance();

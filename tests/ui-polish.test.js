@@ -42,12 +42,13 @@ test('cards without artwork show initials, and fall back to the type icon', asyn
   assert.match(render, /placeholder\.innerHTML = sourceGlyph\(item\.type\)/);
 });
 
-test('the Tuner shows list position instead of a made-up frequency', async () => {
+test('the Tuner shows channel number and growing channel count instead of a made-up frequency or "of xx"', async () => {
   const tuner = await read('src/modes/tuner.js');
   assert.doesNotMatch(tuner, /87\.5\s*\+/);
   assert.doesNotMatch(tuner, /'MHz'/);
-  assert.match(tuner, /ui\.freqNum\.textContent = state\.index >= 0 \? String\(state\.index \+ 1\)/);
-  assert.match(tuner, /ui\.freqUnit\.textContent = state\.index >= 0 \? `of \$\{state\.stations\.length\}` : '';/);
+  assert.doesNotMatch(tuner, /of \$\{state\.stations\.length\}/);
+  assert.match(tuner, /ui\.freqNum\.textContent = formatDialChannel\(state\.index\);/);
+  assert.match(tuner, /ui\.freqUnit\.textContent = state\.index >= 0 \? formatDialChannelCount\(state\.stations\.length\) : '';/);
 });
 
 test('dial text stays light on the always-dark dial, and Shutdown is a quiet outline', async () => {

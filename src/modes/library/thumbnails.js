@@ -11,22 +11,22 @@
  */
 
 import { el } from './utils.js';
+import { ui } from './shell-refs.js';
 import { thumbHydration } from './state.js';
 import { getState } from '../../lib/state.js';
 import { isContentAllowed } from '../../lib/content-rating.js';
 import {
   artworkNeedsResolution,
   artworkSourceFor,
+  invalidateExpiredArtwork,
   isArtworkRelayUrl,
   loadArtworkImage,
   resolveArtworkRelay,
 } from '../../lib/artwork.js';
 
 export {
-  ARTWORK_MAX_ATTEMPTS,
   ARTWORK_MAX_CONCURRENT,
   ARTWORK_IMAGE_MAX_CONCURRENT,
-  ARTWORK_RETRY_BASE_MS,
   ARTWORK_TASK_TIMEOUT_MS,
   createTaskQueue,
   retryArtworkLookup,
@@ -65,7 +65,7 @@ export function isValidThumbnailUrl(u) {
   return isArtworkRelayUrl(u);
 }
 
-function startThumbImage(img, opts = {}) {
+function startThumbImage(img, opts = {}, item = null) {
   const src = img?.dataset?.artworkSrc;
   if (!img || !src || img.dataset.artworkStarted === 'true') return;
   const signal = opts.signal || getThumbnailHydrationSignal();
@@ -79,8 +79,31 @@ function startThumbImage(img, opts = {}) {
       img.classList.remove('errored');
       img.classList.add('loaded');
     }
-  }).catch((error) => {
-    if (error?.name !== 'AbortError' && img.isConnected) img.classList.add('errored');
+  }).catch(async (error) => {
+    if (error?.name === 'AbortError' || signal.aborted) {
+      delete img.dataset.artworkStarted;
+      return;
+    }
+    if (
+      img.isConnected
+      && item
+      && isArtworkRelayUrl(src)
+      && img.dataset.artworkRetried !== 'true'
+      && invalidateExpiredArtwork(item)
+    ) {
+      img.dataset.artworkRetried = 'true';
+      try {
+        await resolveItemArtwork(item, { ...opts, signal });
+        const fresh = artworkSourceFor(item);
+        if (fresh && fresh !== src && !signal.aborted && img.isConnected) {
+          img.dataset.artworkSrc = fresh;
+          delete img.dataset.artworkStarted;
+          startThumbImage(img, opts, item);
+          return;
+        }
+      } catch (_) {}
+    }
+    if (img.isConnected) img.classList.add('errored');
   });
 }
 
@@ -92,7 +115,6 @@ export function createThumbImage(item, opts = {}) {
   const eager = opts.eager === true;
   const img = el('img', { attrs: {
     alt: '',
-    loading: eager ? 'eager' : 'lazy',
     decoding: 'async',
     fetchpriority: eager ? 'high' : 'low',
     referrerpolicy: 'no-referrer',
@@ -105,7 +127,7 @@ export function createThumbImage(item, opts = {}) {
       signal: opts.signal || getThumbnailHydrationSignal(),
       priority: opts.priority ?? 20,
       eager: true,
-    }));
+    }, item));
   }
   return img;
 }
@@ -135,7 +157,7 @@ async function hydrateCardThumbnail(item, thumb, beforeNode, opts = {}) {
     if (!artworkSourceFor(item)) await resolveItemArtwork(item, opts);
     if (!opts.signal?.aborted && thumb?.isConnected) {
       insertThumbImage(thumb, item, beforeNode, opts);
-      startThumbImage(thumb.querySelector('img'), opts);
+      startThumbImage(thumb.querySelector('img'), opts, item);
     }
   } catch (_) {
     // resolveItemArtwork logs the terminal error after its bounded retries.
@@ -153,7 +175,8 @@ export function requestThumbnailHydration(card, item, thumb, beforeNode, opts = 
     const current = card.__item || item;
     const activeOptions = { ...opts, signal, priority, eager };
     if (artworkSourceFor(current)) {
-      startThumbImage(thumb?.querySelector('img'), activeOptions);
+      insertThumbImage(thumb, current, beforeNode, activeOptions);
+      startThumbImage(thumb?.querySelector('img'), activeOptions, current);
     } else {
       hydrateCardThumbnail(current, thumb, beforeNode, activeOptions);
     }
@@ -166,7 +189,8 @@ export function requestThumbnailHydration(card, item, thumb, beforeNode, opts = 
     queueMicrotask(() => activate(20, true));
     return;
   }
-  const observerRoot = card.closest?.('.results') || null;
+  const candidateRoot = card.closest?.('.results') || ui.resultsHost?.parentNode || null;
+  const observerRoot = candidateRoot?.classList?.contains?.('results') ? candidateRoot : null;
   if (thumbHydration.observer && thumbHydration.observerRoot !== observerRoot) {
     thumbHydration.observer.disconnect();
     thumbHydration.observer = null;
@@ -191,7 +215,8 @@ export function requestThumbnailHydration(card, item, thumb, beforeNode, opts = 
           eager: visibleNow,
         };
         if (artworkSourceFor(current)) {
-          startThumbImage(cfg.thumb?.querySelector('img'), activeOptions);
+          insertThumbImage(cfg.thumb, current, cfg.beforeNode, activeOptions);
+          startThumbImage(cfg.thumb?.querySelector('img'), activeOptions, current);
         } else {
           hydrateCardThumbnail(current, cfg.thumb, cfg.beforeNode, activeOptions);
         }

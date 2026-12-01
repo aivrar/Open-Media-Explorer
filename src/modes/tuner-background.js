@@ -1,5 +1,6 @@
 /** Host the shared picture behind the Tuner while the backdrop is enabled. */
 import { getState, subscribe } from '../lib/state.js';
+import { isBrowserPlayingAudio, subscribeBrowserState } from '../lib/browser-client.js';
 import {
   TUNER_BACKGROUND_RELEASED, TUNER_BACKGROUND_STOP_GRACE_MS, tunerBackgroundOpacity, tunerBackgroundAllowsPlayback,
   tunerBackgroundShownLevel, tunerBackgroundWanted,
@@ -10,6 +11,8 @@ export function attachTunerBackground(root, {
   released = TUNER_BACKGROUND_RELEASED,
   state = getState,
   on = subscribe,
+  browserPlaying = isBrowserPlayingAudio,
+  onBrowser = subscribeBrowserState,
   doc = globalThis.document,
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (handle) => clearTimeout(handle),
@@ -58,12 +61,14 @@ export function attachTunerBackground(root, {
     });
   }
 
+  const isWanted = (appState) => tunerBackgroundWanted(appState, { browserPlaying: browserPlaying() === true });
+
   function update() {
     if (detached) return;
     const appState = state();
     // The Tuner has gone: everything away, listeners too.
     if (appState.mode !== 'tuner') { detach(appState.mode === 'visualizer'); return; }
-    if (tunerBackgroundWanted(appState)) {
+    if (isWanted(appState)) {
       clearStop();
       if (!layer) start();
       else applyLevel();
@@ -82,7 +87,7 @@ export function attachTunerBackground(root, {
   // After the wait: stop unless it is wanted again.
   function stopUnlessWanted() {
     if (detached) return;
-    if (!tunerBackgroundWanted(state()) || state().mode !== 'tuner') stop();
+    if (!isWanted(state()) || state().mode !== 'tuner') stop();
   }
 
   function detach(handoff = false) {
@@ -96,6 +101,11 @@ export function attachTunerBackground(root, {
   subs.push(on('playing-change', update));
   subs.push(on('current-item', update));
   subs.push(on('mode-change', update));
+  if (typeof onBrowser === 'function') {
+    subs.push(onBrowser((next, prev) => {
+      if (next.playing_audio !== prev?.playing_audio || next.muted !== prev?.muted) update();
+    }));
+  }
   update();
   return detach;
 }

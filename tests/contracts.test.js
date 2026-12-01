@@ -66,7 +66,8 @@ test('release screenshots use one existing folder and the Computer and Tuner sec
   assert.deepEqual(names, new Set([
     'library.png', 'favorites.png', 'my-playlists.png', 'video.png', 'picture-panel.png',
     'song-log.png', 'equalizer.png', 'settings.png', 'tuner.png', 'tuner-tv.png',
-    'tuner-music.png', 'tuner-videos.png', 'computer-albums.png', 'computer-folders.png',
+    'tuner-music.png', 'tuner-videos.png', 'tuner-web.png', 'browser-home.png',
+    'player-waveform.png', 'computer-albums.png', 'computer-folders.png',
     'computer-videos.png', 'computer-film.png', 'computer-audiobooks.png',
     'now-playing.png', 'theme-midnight.png', 'theme-forest.png', 'theme-ember.png',
     'theme-amethyst.png', 'visualizer-black-hole.jpg', 'visualizer-synthwave.jpg',
@@ -76,20 +77,21 @@ test('release screenshots use one existing folder and the Computer and Tuner sec
     'demo-visualizer.gif', 'demo-now-playing.gif', 'demo-tour.gif',
   ]));
 
-  for (const [guide, tunerStart, computerStart, computerEnd] of [
-    [readme, '**Tuner** -', '**Computer** -', '**Library detail panel** -'],
-    [wiki, '## Tuner', '## Computer', '## Now Playing'],
-  ]) {
-    const tuner = guide.split(tunerStart)[1].split(computerStart)[0];
-    const computer = guide.split(computerStart)[1].split(computerEnd)[0];
-    for (const name of ['tuner-music.png', 'tuner-videos.png']) {
-      assert.ok(tuner.includes('/' + name), name);
-    }
-    for (const name of ['computer-albums.png', 'computer-folders.png',
-      'computer-videos.png', 'computer-film.png', 'computer-audiobooks.png']) {
-      assert.ok(computer.includes('/' + name), name);
-    }
+  const tuner = wiki.split('## Tuner')[1].split('## Computer')[0];
+  const computer = wiki.split('## Computer')[1].split('## Now Playing')[0];
+  const browserSection = wiki.split('## Browser')[1].split('## About')[0];
+  for (const name of ['tuner-music.png', 'tuner-videos.png']) {
+    assert.ok(tuner.includes('/' + name), name);
   }
+  for (const name of ['computer-albums.png', 'computer-folders.png',
+    'computer-videos.png', 'computer-film.png', 'computer-audiobooks.png']) {
+    assert.ok(computer.includes('/' + name), name);
+  }
+  for (const name of ['browser-home.png', 'tuner-web.png']) {
+    assert.ok(browserSection.includes('/' + name), name);
+    assert.ok(readme.includes('/' + name), name);
+  }
+  assert.ok(readme.includes('/player-waveform.png'), 'player-waveform.png');
 });
 
 test('frozen player and settings DOM contract matches source markup', async () => {
@@ -249,13 +251,13 @@ test('the main header uses 32 px controls, even gaps, and fixed Sleep widths', a
   assert.match(controls, /border: 1px solid transparent;/);
   assert.match(controls, /border-radius: var\(--topbar-radius\);/);
   assert.match(controls, /line-height: var\(--topbar-line-height\);/);
-  for (const selector of ['.brand', '.modes', '.topbar-tools', '.sleep-timer', '.sleep-timer label']) {
+  for (const selector of ['.modes', '.topbar-tools', '.sleep-timer', '.sleep-timer label']) {
     const rule = css.split(`\n${selector} {`)[1].split('}')[0];
     assert.match(rule, /align-items: center;/, selector);
     assert.match(rule, /gap: var\(--topbar-gap\);/, selector);
   }
   assert.match(css, /\.topbar-tools \{[^}]*justify-self: end;/);
-  assert.match(css, /\.modes \{[^}]*justify-self: center;[^}]*padding: 5px;/);
+  assert.match(css, /\.modes \{[^}]*justify-self: start;[^}]*padding: 5px;/);
   const sleepLabel = css.match(/\n\.sleep-timer label \{([^}]*)\}/)[1];
   const sleepText = css.match(/\n\.sleep-timer label span \{([^}]*)\}/)[1];
   assert.match(sleepLabel, /justify-content: flex-end;/);

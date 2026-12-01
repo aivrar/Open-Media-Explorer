@@ -31,7 +31,7 @@ FAILURE_TTL = 10 * 60
 TRIM_INTERVAL = 60.0
 CACHE_LIMIT = 400 * 1024 * 1024
 CACHE_TARGET = 320 * 1024 * 1024
-_FORMAT_VERSION = 2
+_FORMAT_VERSION = 3
 _MAX_IMAGE_BYTES = 6 * 1024 * 1024
 _IMAGE_FORMATS = {"image/jpeg": "jpeg_pipe", "image/png": "png_pipe", "image/webp": "webp_pipe"}
 _CACHE_FILE = re.compile(r"[0-9a-f]{64}\.jpg")
@@ -229,6 +229,7 @@ class ComputerArt:
         self._active: set[str] = set()
         self._waiting: deque[object] = deque()
         self._failures: OrderedDict[str, float] = OrderedDict()
+        self._purge_gen = 0
         self._trim_thread: threading.Thread | None = None
         self._trim_pending = False
 
@@ -279,35 +280,73 @@ class ComputerArt:
                 return data, content_type, '"' + hashlib.sha256(data).hexdigest() + '"'
         raise _no_art()
 
+    def purge(self, *, remove_files: bool = False) -> int:
+        """Clear cached failures, invalidate in-flight renders, and optionally remove cached JPEGs."""
+        with self._condition:
+            self._purge_gen += 1
+            self._failures.clear()
+        removed = 0
+        if remove_files:
+            try:
+                with os.scandir(self.cache) as entries:
+                    for entry in entries:
+                        if not _CACHE_FILE.fullmatch(entry.name):
+                            continue
+                        try:
+                            if entry.is_file(follow_symlinks=False):
+                                os.unlink(entry.path)
+                                removed += 1
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        return removed
+
     def _thumbnail(self, folders, entry, executable, source, rel, path, large, client_gone,
                    *, folder_picture=False) -> bytes | None:
-        fingerprint = self._fingerprint(entry, source, rel, path, large)
-        if fingerprint is None:
-            return None
-        key, cover_stream = fingerprint
-        target = self.cache / (key + ".jpg")
-        data = self._cached(target)
-        if data is not None:
-            return data
-        if self._failed(key):
-            return None
-        with self._slot(key, client_gone):
-            data = self._cached(target)
-            if data is not None or self._failed(key):
-                return data
-            # Files or folders can change while the request waits for a worker.
-            folder = folders.saved_folder(entry["folder"])
-            media = folders.allowed_path(folder, entry["rel"]) if not folder_picture else None
-            checked = folders.allowed_path(folder, rel) if source == "sidecar" and (folder_picture or media) else media
-            if checked != path or self._fingerprint(entry, source, rel, path, large) != fingerprint:
+        for _attempt in range(2):
+            with self._condition:
+                purge_gen = self._purge_gen
+            fingerprint = self._fingerprint(entry, source, rel, path, large)
+            if fingerprint is None:
                 return None
-            if source == "cover":
-                entry = {**entry, "cover_stream": cover_stream}
-            data = self._render(executable, entry, source, path, large, target, client_gone)
-            if data is None:
-                with self._condition:
-                    self._failures[key] = self._clock() + FAILURE_TTL
-            return data
+            key, cover_stream = fingerprint
+            target = self.cache / (key + ".jpg")
+            data = self._cached(target)
+            if data is not None:
+                return data
+            if self._failed(key):
+                return None
+            source_changed = False
+            with self._slot(key, client_gone):
+                data = self._cached(target)
+                if data is not None or self._failed(key):
+                    return data
+                # Files or folders can change while the request waits for a worker.
+                folder = folders.saved_folder(entry["folder"])
+                media = folders.allowed_path(folder, entry["rel"]) if not folder_picture else None
+                checked = folders.allowed_path(folder, rel) if source == "sidecar" and (folder_picture or media) else media
+                if checked != path or self._fingerprint(entry, source, rel, path, large) != fingerprint:
+                    source_changed = True
+                else:
+                    render_entry = {**entry, "cover_stream": cover_stream} if source == "cover" else entry
+                    data = self._render(
+                        executable, render_entry, source, path, large, target, client_gone,
+                        verify=lambda: self._fingerprint(entry, source, rel, path, large) == fingerprint,
+                        can_cache=lambda: self._purge_gen == purge_gen,
+                    )
+                    if data is not None:
+                        return data
+                    if self._fingerprint(entry, source, rel, path, large) != fingerprint:
+                        source_changed = True
+                    else:
+                        with self._condition:
+                            if self._purge_gen == purge_gen:
+                                self._failures[key] = self._clock() + FAILURE_TTL
+                        return None
+            if not source_changed:
+                return None
+        return None
 
     @staticmethod
     def _fingerprint(entry, source, rel, path, large) -> tuple[str, int | None] | None:
@@ -323,8 +362,9 @@ class ComputerArt:
             cover_stream = entry.get("cover_stream")
         frame_time = _frame_time(entry) if source == "frame" else None
         identity = entry["folder"] if source == "sidecar" else entry["id"]
+        art_ver = entry.get("art_ver") or ""
         fields = (identity, source, rel, info.st_size, info.st_mtime_ns, cover_stream, frame_time,
-                  "large" if large else "small", _FORMAT_VERSION)
+                  "large" if large else "small", art_ver, _FORMAT_VERSION)
         key = hashlib.sha256(json.dumps(fields).encode("ascii")).hexdigest()
         return key, cover_stream
 
@@ -381,7 +421,8 @@ class ComputerArt:
                 self._active.remove(key)
                 self._condition.notify_all()
 
-    def _render(self, executable, entry, source, path, large, target, client_gone) -> bytes | None:
+    def _render(self, executable, entry, source, path, large, target, client_gone, *,
+                verify=None, can_cache=None) -> bytes | None:
         temporary = None
         try:
             image_format = None
@@ -406,7 +447,11 @@ class ComputerArt:
             if ok:
                 data = _image_bytes(temporary)
                 if len(data) <= _MAX_IMAGE_BYTES and _image_type(data) == "image/jpeg":
-                    if cacheable:
+                    still_valid = True if verify is None else bool(verify())
+                    if not still_valid:
+                        return None
+                    allow_cache = cacheable and (True if can_cache is None else bool(can_cache()))
+                    if allow_cache:
                         try:
                             os.replace(temporary, target)
                         except OSError:

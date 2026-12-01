@@ -28,6 +28,7 @@ export const VOLUME_WHEEL_STEP = 2;
 export const VOLUME_HOLD_DELAY_MS = 400;
 export const VOLUME_REPEAT_MS = 50;
 const WHEEL_NOTCH_PX = 100;
+const TOUCHPAD_GESTURE_IDLE_MS = 250;
 
 export function clampVolume(value) {
   const n = Math.round(Number(value));
@@ -52,14 +53,46 @@ export function elementVolumeChange({ volume, muted, storedPct, storedMuted, fad
   return nextMuted === null && nextPct === null ? null : { muted: nextMuted, pct: nextPct };
 }
 
-/** Volume change for one wheel event. Mouse wheels send about 100 px per
- *  notch; touchpads send many small values, pooled in `pool.px`. */
+function isDiscreteMouseWheel(event) {
+  if (event.deltaMode === 1 || event.deltaMode === 2) return true;
+  const dy = Number(event.deltaY) || 0;
+  if (dy === 0) return false;
+  if (typeof event.wheelDeltaY === 'number' && event.wheelDeltaY !== 0) {
+    return Math.abs(event.wheelDeltaY) >= 120 && event.wheelDeltaY % 120 === 0;
+  }
+  return Math.abs(dy) >= WHEEL_NOTCH_PX && Math.abs(dy) % WHEEL_NOTCH_PX === 0;
+}
+
+/** Volume change for one wheel event. Mouse wheels send discrete notches
+ *  (up -> deltaY < 0 -> louder); Windows Precision Touchpads use natural
+ *  scrolling by default (2 fingers sliding up -> small positive deltaY -> louder).
+ *  Active touchpad gestures stay locked for 250 ms so a fast flick cannot flip
+ *  direction mid-gesture. */
 export function volumeWheelDelta(pool, event) {
   const unit = event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 100 : 1;
-  pool.px += (Number(event.deltaY) || 0) * unit;
+  const raw = (Number(event.deltaY) || 0) * unit;
+  if (!raw) return 0;
+  const now = typeof event.timeStamp === 'number' && event.timeStamp > 0 ? event.timeStamp : Date.now();
+  const idle = pool.lastAt != null && (now - pool.lastAt) > TOUCHPAD_GESTURE_IDLE_MS;
+  if (idle) {
+    pool.touchpad = false;
+    pool.px = 0;
+  }
+  const discrete = isDiscreteMouseWheel(event);
+  if (!discrete) pool.touchpad = true;
+  else if (pool.touchpad && !idle) {
+    // Stay in touchpad mode for the rest of an active 2-finger flick.
+  } else {
+    pool.touchpad = false;
+  }
+  pool.lastAt = now;
+  // Touchpad natural scroll: fingers moving up (deltaY > 0) increases volume.
+  // Mouse wheel: rolling wheel up (deltaY < 0) increases volume.
+  const signed = pool.touchpad ? raw : -raw;
+  pool.px += signed;
   const notches = Math.trunc(pool.px / WHEEL_NOTCH_PX);
   pool.px -= notches * WHEEL_NOTCH_PX;
-  return notches === 0 ? 0 : -notches * VOLUME_WHEEL_STEP;
+  return notches === 0 ? 0 : notches * VOLUME_WHEEL_STEP;
 }
 
 export function volumeKeyDelta(key) {

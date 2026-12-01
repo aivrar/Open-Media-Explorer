@@ -5,6 +5,7 @@
  */
 
 import { catalogScheduler } from './catalog-scheduler.js';
+import { resolveBrowserItemArtwork } from './browser-client.js';
 
 function source(definition) {
   return Object.freeze({
@@ -114,6 +115,7 @@ export function getSource(id) {
 export function getSourceLabel(id) {
   if (id === 'playlist') return 'My Playlists';
   if (id === 'computer') return 'Computer';
+  if (id === 'browser') return 'Browser';
   return getSource(id)?.displayName || (isRetiredSource(id) ? RETIRED_SOURCES[id].displayName : id);
 }
 
@@ -138,7 +140,8 @@ const ADAPTER_LOADERS = Object.freeze({
 const adapterCache = new Map();
 
 export async function loadAdapter(id) {
-  if (id === 'playlist') return {}; // Imported channels already carry their canonical URLs.
+  if (id === 'playlist') return {}; // Imported channels already carry canonical URLs.
+  if (id === 'browser') return { resolveArtwork: resolveBrowserItemArtwork };
   if (adapterCache.has(id)) return adapterCache.get(id);
   if (isRetiredSource(id)) {
     // Saved items may still name a removed source; say so plainly.

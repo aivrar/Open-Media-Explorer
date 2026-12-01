@@ -247,6 +247,12 @@ class ControlApiTests(unittest.TestCase):
     def setUp(self) -> None:
         with worldmedia_server._rate_lock:
             worldmedia_server._rate_log.clear()
+        proxy_cache = mock.Mock()
+        proxy_cache.get.return_value = None
+        proxy_cache.clear.return_value = 0
+        proxy_cache_patch = mock.patch.object(worldmedia_server, "PROXY_CATALOG_CACHE", proxy_cache)
+        proxy_cache_patch.start()
+        self.addCleanup(proxy_cache_patch.stop)
         response, payload = self.request("GET", "/api/v1/session")
         self.assertEqual(response.status, 200)
         self.token = payload["data"]["token"]

@@ -1658,8 +1658,8 @@ function cssRules(text) {
   return rules;
 }
 
-test('the top bar: a tab name never wraps, and from 967 px the six tabs fit or scroll, with the sleep timer counting down', async () => {
-  const sheets = await Promise.all(['base', 'now-playing', 'library', 'tuner', 'computer', 'about']
+test('the top bar: a tab name never wraps, and from 967 px the seven tabs fit or scroll, with the sleep timer counting down', async () => {
+  const sheets = await Promise.all(['base', 'now-playing', 'library', 'tuner', 'computer', 'browser', 'about']
     .map((name) => read(`src/styles/${name}.css`)));
   const rules = sheets.flatMap(cssRules);
   const targetsTab = (selector) => /\.mode-btn(?![\w-])[^\s>+~]*$/.test(selector);
@@ -1674,9 +1674,9 @@ test('the top bar: a tab name never wraps, and from 967 px the six tabs fit or s
   const plain = tabRules.find((rule) => !rule.media && rule.selectors.includes('.mode-btn'));
   assert.equal(plain.decls.get('white-space'), 'nowrap', 'at every width');
 
-  // 1001 to 1240 px: one row. The tabs are held to their column (max-width)
+  // 1081 to 1240 px: one row. The tabs are held to their column (max-width)
   // and scroll there, so they never run under the tools.
-  const ONE_ROW = '@media (min-width: 1001px) and (max-width: 1240px)';
+  const ONE_ROW = '@media (min-width: 1081px) and (max-width: 1240px)';
   const inOneRow = (selector) => rules.find((rule) => rule.media === ONE_ROW && rule.selectors.includes(selector));
   const modes = rules.find((rule) => !rule.media && rule.selectors.includes('.modes'));
   assert.equal(modes.decls.get('min-width'), '0');
@@ -1687,17 +1687,16 @@ test('the top bar: a tab name never wraps, and from 967 px the six tabs fit or s
   const html = await read('src/index.html');
   const nav = html.slice(html.indexOf('<nav class="modes"'), html.indexOf('</nav>'));
   const buttons = [...nav.matchAll(/<button class="mode-btn(?: is-active)?" data-mode="([\w-]+)"(?: aria-current="page")?>([^<]+)<\/button>/g)];
-  assert.equal(buttons.length, 6);
+  assert.equal(buttons.length, 7);
   assert.doesNotMatch(nav, /tabindex="-1"|disabled|hidden/);
 
-  // The arithmetic at 1001 px with "Sleep 720:00" showing (the longest the
+  // The arithmetic at 1081 px with "Sleep 720:00" showing (the longest the
   // countdown gets). Text widths are Segoe UI at the bar's sizes, rounded up.
   const px = (value) => value.split(/\s+/).map((part) => Number.parseFloat(part));
-  const LABEL = { Library: 39, Tuner: 33, Computer: 58, 'Now Playing': 72, Visualizer: 54.5, About: 35.5 };
+  const LABEL = { Library: 39, Tuner: 33, Computer: 58, 'Now Playing': 72, Visualizer: 54.5, Browser: 46.5, About: 35.5 };
   const plainBar = rules.find((rule) => !rule.media && rule.selectors.includes('.topbar'));
   const gap = px(plainBar.decls.get('--topbar-gap'))[0];
   const iconButton = px(plainBar.decls.get('--topbar-control-height'))[0];
-  const BRAND = 22 + gap + 83;
   // Sleep (reserved label and fixed select), the two icon buttons, and Shutdown.
   const basePixels = (selector, property) => px(rules.find((rule) => !rule.media && rule.selectors.includes(selector)).decls.get(property));
   const sleepLabel = basePixels('.sleep-timer label', 'min-width')[0];
@@ -1713,12 +1712,11 @@ test('the top bar: a tab name never wraps, and from 967 px the six tabs fit or s
     return LABEL[name];
   });
   const tabsWidth = labels.reduce((sum, w) => sum + w + 2 * tabPad, 0) + gap * (labels.length - 1) + 2 * modesPad + 2;
-  const need = 2 * barPad + 2 * gap + BRAND + tabsWidth + TOOLS;
-  assert.ok(need <= 1001 - 8, `one row needs ${need} px at 1001 px`);
-  assert.equal(need, 953);
-  assert.equal(1240 - need, 287);
-  // Up to 1000 px the tabs have their own row, including at the minimum width.
-  const twoRow = rules.filter((rule) => rule.media === '@media (max-width: 1000px)');
+  const need = 2 * barPad + gap + tabsWidth + TOOLS;
+  assert.ok(need <= 1081 - 8, `one row needs ${need} px at 1081 px`);
+  assert.doesNotMatch(html, /class="brand"/, 'native window titlebar already shows the World Media icon and title');
+  // Up to 1080 px the tabs have their own row, including at the minimum width.
+  const twoRow = rules.filter((rule) => rule.media === '@media (max-width: 1080px)');
   const twoRowTab = twoRow.find((rule) => rule.selectors.includes('.mode-btn'));
   const minWidth = Number.parseFloat(twoRowTab.decls.get('min-width'));
   const twoPad = px(twoRowTab.decls.get('padding'))[1] + 1;

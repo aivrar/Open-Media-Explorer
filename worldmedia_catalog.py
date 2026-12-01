@@ -2566,7 +2566,12 @@ class AssetRegistry:
             self._prune_locked(now)
             existing = self._index.get(key)
             if existing and existing in self._entries:
-                return self._entries[existing]
+                reg = self._entries[existing]
+                refreshed = now + self.ttl_seconds
+                if refreshed - reg.expires_at >= 60.0:
+                    reg.expires_at = refreshed
+                    heapq.heappush(self._expiry_heap, (reg.expires_at, existing))
+                return reg
             if len(self._entries) >= MAX_ASSET_REGISTRATIONS:
                 raise _error(HTTPStatus.SERVICE_UNAVAILABLE, "ASSET_REGISTRY_FULL", "Artwork relay is temporarily full.", True)
             token = secrets.token_urlsafe(32)
@@ -2585,6 +2590,10 @@ class AssetRegistry:
                 raise _error(HTTPStatus.NOT_FOUND, "ASSET_TOKEN_EXPIRED", "Artwork relay token is invalid or expired.")
             if source_id is not None and (source_id, item_id) != registration.scope:
                 raise _error(HTTPStatus.FORBIDDEN, "ASSET_SCOPE_MISMATCH", "Artwork relay scope does not match.")
+            refreshed = now + self.ttl_seconds
+            if refreshed - registration.expires_at >= 60.0:
+                registration.expires_at = refreshed
+                heapq.heappush(self._expiry_heap, (registration.expires_at, token))
             return registration
 
     @contextlib.contextmanager
@@ -2667,13 +2676,6 @@ class AssetRegistry:
         with self._lock:
             self._entries.pop(registration.token, None)
             self._index.pop((registration.source_id, registration.item_id, registration.url), None)
-
-    def expire_item(self, source_id: str, item_id: str) -> None:
-        with self._lock:
-            tokens = [token for token, value in self._entries.items() if value.scope == (source_id, item_id)]
-            for token in tokens:
-                value = self._entries.pop(token)
-                self._index.pop((value.source_id, value.item_id, value.url), None)
 
     def _prune_locked(self, now: float) -> None:
         while self._expiry_heap and self._expiry_heap[0][0] <= now:

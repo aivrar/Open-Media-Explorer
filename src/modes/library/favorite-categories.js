@@ -15,6 +15,7 @@ import {
   favoriteGroupsSnapshot, MAX_FAVORITE_GROUPS, renameFavoriteGroup, UNCATEGORIZED,
 } from '../../lib/favorite-groups.js';
 import { getState } from '../../lib/state.js';
+import { isWebBookmarkItem } from '../../lib/browser-client.js';
 import { el, setEmptyChip } from './utils.js';
 import { ui } from './shell-refs.js';
 import { view } from './state.js';
@@ -194,7 +195,8 @@ export function syncFavoriteCategories() {
   const selectedTypes = normalizePersonalTypes(filters()?.type);
   const typeFiltered = selectedTypes.length > 0 && selectedTypes.length < PERSONAL_TYPES.length;
   const scopedFavorites = typeFiltered
-    ? getState().favorites.filter((item) => selectedTypes.includes(item?.type))
+    ? getState().favorites.filter((item) => selectedTypes.includes(item?.type)
+      || (isWebBookmarkItem(item) && selectedTypes.includes('web')))
     : getState().favorites;
   const { counts, none } = favoriteGroupCounts(scopedFavorites);
   const visibleGroups = typeFiltered
@@ -215,7 +217,7 @@ export function syncFavoriteCategories() {
     ui.categoryChips.dataset.signature = signature;
     const focused = activeElement();
     const focusedValue = focused && focused.parentNode === ui.categoryChips ? focused.getAttribute('data-category') : null;
-    const total = [...counts.values()].reduce((sum, count) => sum + count, none);
+    const total = scopedFavorites.length;
     const chips = [chip('', 'All categories', total, current === '', false)];
     for (const group of visibleGroups) chips.push(chip(group.id, group.name, counts.get(group.id) || 0, current === group.id));
     if (showUncategorized) chips.push(chip(UNCATEGORIZED, 'Uncategorized', none, current === UNCATEGORIZED));

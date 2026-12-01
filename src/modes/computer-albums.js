@@ -27,7 +27,8 @@ export function computerCover(doc, item, {
 } = {}) {
   const tile = computerArtworkTile(doc, item.title);
   if (poster) tile.classList.add('computer-poster');
-  const source = !item.error && (coverSource ? coverSource(item) : computerArtSource(item.artEntryId, { large }));
+  const blockArt = 'artError' in item ? Boolean(item.artError) : Boolean(item.error);
+  const source = !blockArt && (coverSource ? coverSource(item) : computerArtSource(item.artEntryId, { large }));
   if (!source) return { tile };
 
   const img = doc.createElement('img');
@@ -124,7 +125,11 @@ export function mountComputerCards(host, {
       card.style.height = artist ? 'var(--computer-artist-card-height)' : `${height}px`;
       card.title = error || item.path || [item.title, subtitle].filter(Boolean).join(' · ');
       card.classList.toggle('has-error', Boolean(error));
-      const { tile, dispose } = computerCover(doc, error ? { ...item, error } : item, { loadImage, poster, coverSource });
+      const { tile, dispose } = computerCover(
+        doc,
+        disconnected ? { ...item, error, artError: error } : item,
+        { loadImage, poster, coverSource },
+      );
       const body = element(doc, 'span', 'computer-card-body');
       const title = element(doc, 'span', 'computer-card-title', item.title);
       title.title = disconnected ? error : item.title;

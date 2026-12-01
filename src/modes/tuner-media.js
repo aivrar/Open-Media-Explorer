@@ -8,7 +8,11 @@ import { isTabShown } from '../lib/top-tabs.js';
 export const ownBands = [
   { id: 'music', label: 'Music' }, { id: 'videos', label: 'Videos' }, { id: 'audiobooks', label: 'Audiobooks' },
 ];
+export const WEB_BAND = 'web';
+export const FAVORITES_BAND = 'favorites';
 export const isOwnBand = (band) => ownBands.some(({ id }) => id === band);
+export const isWebBand = (band) => band === WEB_BAND;
+export const isFavoritesBand = (band) => band === FAVORITES_BAND;
 
 const libraries = new WeakMap();
 function libraryIndex(items) {
@@ -26,23 +30,29 @@ function libraryIndex(items) {
   return index;
 }
 
-export function visibleBands(items, settings) {
-  const bands = ['radio', 'tv'];
+export function visibleBands(items, settings, { hasWeb = false, hasFavorites = false } = {}) {
+  const bands = hasFavorites ? [FAVORITES_BAND, 'radio', 'tv'] : ['radio', 'tv'];
   if (isTabShown('computer', settings)) {
     const { available } = libraryIndex(items);
     for (const { id } of ownBands) if (available.has(id)) bands.push(id);
   }
+  if (hasWeb && isTabShown('browser', settings)) bands.push(WEB_BAND);
   return bands;
 }
 
-function stop(id, title, entries, detail = '', artId, book) {
+function stop(id, title, entries, detail = '', artId, book, artVer = '') {
   const video = entries[0].kind === 'video';
+  const resolvedVer = artVer
+    || (artId && entries.find((entry) => entry.id === artId)?.art_ver)
+    || entries[0]?.art_ver
+    || '';
   return {
     id, title, source: 'computer', type: video ? 'video' : 'audio', entries, detail, book,
     _extra: { computer: {
       // Readable videos can supply a frame when the index has no cover information.
       id: artId || entries[0].id,
       hasCover: Boolean(artId),
+      ...(resolvedVer && { artVer: resolvedVer }),
       noPicture: video && !artId && entries[0].has_cover === false,
       unreadable: video && Boolean(entries[0].error),
     } },
@@ -76,17 +86,21 @@ export function computerStops(items, band, { musicView = 'albums' } = {}) {
     const albumArt = new Map();
     for (const album of albumsOf(music)) {
       if (!album.artEntryId) continue;
-      for (const track of album.tracks) albumArt.set(track.id, album.artEntryId);
+      const rep = album.tracks.find((track) => track.id === album.artEntryId) || album.tracks[0];
+      for (const track of album.tracks) albumArt.set(track.id, rep);
     }
     stations = sortBy(music, (entry) => entry.title || fileName(entry))
       .map((entry) => {
-        const artId = albumArt.get(entry.id) || ((entry.art || entry.has_cover) && entry.id);
+        const rep = albumArt.get(entry.id);
+        const artId = rep?.id || ((entry.art || entry.has_cover) && entry.id);
         return stop(
           computerItemId(entry),
           entry.title || fileName(entry),
           [entry],
           [entry.artist, entry.album].filter(Boolean).join(' \u00b7 '),
           artId,
+          undefined,
+          rep?.art_ver || entry.art_ver || '',
         );
       });
   } else if (band === 'music') {
@@ -127,6 +141,33 @@ export function favoriteComputerStops(all, band, isFavorite) {
   return indexStops(stations);
 }
 
+/** Turn a saved Computer favorite item into a playable Tuner stop for the mixed Favorites band. */
+export function mixedComputerFavoriteStop(item, computerItems) {
+  const localId = item?._extra?.computer?.id
+    || (typeof item?.id === 'string' && item.id.startsWith('computer:') ? item.id.slice(9) : '');
+  const entry = localId && Array.isArray(computerItems)
+    ? computerItems.find((candidate) => candidate?.id === localId)
+    : null;
+  if (entry) {
+    const liveTitle = entry.kind === 'video' ? videoTitle(entry) : entry.title || fileName(entry);
+    const title = liveTitle || item.title;
+    const detail = entry.kind === 'video'
+      ? videoStopDetail(entry)
+      : [entry.artist, entry.album].filter(Boolean).join(' \u00b7 ') || 'Computer';
+    return {
+      ...single(entry, title, detail),
+      id: item.id,
+      _mixedKind: entry.kind === 'video' ? 'Computer video' : (isAudiobook(entry) ? 'Audiobook' : 'Computer'),
+    };
+  }
+  return {
+    ...item,
+    entries: [],
+    detail: 'Unavailable',
+    _mixedKind: 'Computer',
+  };
+}
+
 export function activeTunerStop(stations, playingIndex, status, startingId) {
   if (startingId) {
     const index = stations.findIndex(station => station.id === startingId);
@@ -147,6 +188,7 @@ export function computerSelection(station, available) {
 }
 
 export function playingBand(item) {
+  if (item?.source === 'browser' || item?.stream_kind === 'web') return WEB_BAND;
   if (item?.source !== 'computer') return ['radio', 'tv'].includes(item?.type) ? item.type : '';
   if (item.type === 'video') return 'videos';
   const computer = item._extra?.computer;
@@ -157,6 +199,10 @@ export function playingBand(item) {
 // A decision only. A source load may supply the position later. No player calls.
 export function tunerFollow({ item, status, band, source, country, bands, index, starred, group, sources, userChoice, sourceAnswered }) {
   if (userChoice && item) return null;
+  if (band === FAVORITES_BAND && bands.includes(FAVORITES_BAND)) {
+    if (!item) return { band: FAVORITES_BAND, source, country: '', index: -1, status: 'Stopped' };
+    if (index >= 0) return { band: FAVORITES_BAND, source, country: '', index, status };
+  }
   const target = playingBand(item);
   if (!bands.includes(target)) return { band, source, country, index: -1, status: item ? status : 'Stopped' };
   const own = isOwnBand(target);

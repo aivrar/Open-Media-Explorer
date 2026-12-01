@@ -8,7 +8,7 @@ import {
   bookPlaybackOptions, bookResumeIndex, computerOpenMessage, isComputerShuffle, onComputerShuffleChange,
   playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder, setComputerShuffle,
 } from '../lib/computer-play.js';
-import { getComputerStarsStatus, getState, isLocalFileFavorite, loadComputerStars, subscribe } from '../lib/state.js';
+import { getComputerStarsStatus, getState, isLocalFileFavorite, loadComputerStars, saveSettings, subscribe } from '../lib/state.js';
 import { mountAlbumGrid, mountAlbumPage } from './computer-albums.js';
 import {
   mountBookPage, mountFolderBrowser, mountGenres, mountGroupCards, mountMovies, mountMusicCollection, mountShowPage,
@@ -71,6 +71,13 @@ export function renderComputer(host, {
   let playAttempt = 0;
   let offlineMessageTimer;
   let favorites = (appState().favorites || []).filter(isLocalFileFavorite);
+  const initialSettings = appState().settings || {};
+  if (musicViews.some(([value]) => value === initialSettings.computerMusicView)) {
+    preferences.music = initialSettings.computerMusicView;
+  }
+  if (videoViews.some(([value]) => value === initialSettings.computerVideoView)) {
+    preferences.video = initialSettings.computerVideoView;
+  }
 
   function element(tag, className = '', text = '') {
     const node = doc.createElement(tag);
@@ -113,6 +120,9 @@ export function renderComputer(host, {
   function chooseView(kind, value) {
     musicPanel.close(false);
     preferences[kind] = value;
+    if (appState === getState) {
+      saveSettings(kind === 'music' ? { computerMusicView: value } : { computerVideoView: value });
+    }
     clearTrail();
     render();
   }
@@ -374,6 +384,8 @@ export function renderComputer(host, {
     syncFavoriteChip();
     view.hidden = kind !== 'music';
     videoView.hidden = kind !== 'videos';
+    if (view.value !== preferences.music) view.value = preferences.music;
+    if (videoView.value !== preferences.video) videoView.value = preferences.video;
     sort.hidden = kind !== 'music' || preferences.music !== 'albums' || trail.length > 0;
     movieSort.hidden = kind !== 'videos' || preferences.video !== 'movies';
     shuffleToggle.hidden = kind === 'audiobooks';
@@ -510,7 +522,7 @@ export function renderComputer(host, {
     if (summary.textContent !== message) summary.textContent = message;
   }
 
-  function render(resetScroll = false, saved) {
+  function render(resetScroll = false, saved, force = false) {
     retryStars.hidden = true;
     results.hidden = false;
     summary.removeAttribute('title');
@@ -597,7 +609,7 @@ export function renderComputer(host, {
           ...options.tileActions,
         });
       }
-      if (screen.entries !== entries || saved) {
+      if (force || screen.entries !== entries || saved) {
         screen.update(entries, resetScroll ? 0 : saved?.top, saved);
         screen.entries = entries;
       }
@@ -622,7 +634,7 @@ export function renderComputer(host, {
           onPlay: (index) => playFrom(screen.entries, index),
         });
       }
-      if (screen.entries !== entries || screen.technical !== technicalDetails) {
+      if (force || screen.entries !== entries || screen.technical !== technicalDetails) {
         screen.entries = entries;
         screen.technical = technicalDetails;
         screen.update(entries, choice, resetScroll ? 0 : saved?.top, saved?.key == null ? null : saved);
@@ -642,7 +654,7 @@ export function renderComputer(host, {
       const entries = filteredList(collection(type), choice, (movie) => movie[choice[1]] ?? movie.entry[choice[1]],
         choice[2], false, (movie) => movie.entry).entries;
       screen ||= mountMovies(results, options);
-      if (screen.entries !== entries || screen.technical !== technicalDetails) {
+      if (force || screen.entries !== entries || screen.technical !== technicalDetails) {
         screen.entries = entries;
         screen.technical = technicalDetails;
         screen.update(entries, resetScroll ? 0 : saved?.top, saved);
@@ -653,7 +665,7 @@ export function renderComputer(host, {
 
     const data = type === 'folders' || type === 'folder' ? foldersFor(kind) : item || collection(type);
     const detailTechnical = kind === 'videos' && technicalDetails;
-    if (mounted?.data === data && mounted?.item === item && mounted?.technical === detailTechnical && !saved) {
+    if (!force && mounted?.data === data && mounted?.item === item && mounted?.technical === detailTechnical && !saved) {
       if (mounted.query === query) return;
       if (screen.updateQuery) {
         mounted.query = query;
@@ -727,11 +739,12 @@ export function renderComputer(host, {
       panelFolders = next.folders;
       folderPanel.setFolders(next.folders);
     }
-    if (next.items !== previous.items || next.folders !== previous.folders || next.loaded !== previous.loaded
+    const artChanged = next.artGeneration !== previous.artGeneration;
+    if (artChanged || next.items !== previous.items || next.folders !== previous.folders || next.loaded !== previous.loaded
         || (screenType === 'favorites' && (next.revision !== previous.revision
           || next.moved !== previous.moved || next.missingFiles !== previous.missingFiles))) {
-      render();
-      musicPanel.refresh(next.folders !== previous.folders);
+      render(false, undefined, artChanged);
+      musicPanel.refresh(artChanged || next.folders !== previous.folders);
     } else syncFrame();
   });
   const unsubscribePlaying = onState('current-item', () => {
@@ -774,7 +787,7 @@ export function renderComputer(host, {
     unsubscribeStarOrder();
     unsubscribeStarStatus();
     unsubscribeLibrary();
-    library.closeComputerLibrary();
+    library.closeComputerLibrary({ keepActiveScan: true });
     folderPanel.destroy();
     musicPanel.close(false);
     resetScreen(null);
@@ -788,7 +801,6 @@ export function renderComputer(host, {
   if (entry?.kind === 'video' || (entry && isAudioSnippet(entry))) {
     const kind = entry.kind === 'video' ? 'videos' : 'music';
     preferences.kind = kind;
-    preferences[kind === 'videos' ? 'video' : 'music'] = 'folders';
     const keys = computerFolderKeys(entry);
     for (const key of keys.slice(0, -1)) {
       trail.push({ type: 'folder', key, query: preferences.search });
@@ -800,7 +812,6 @@ export function renderComputer(host, {
     open('book', computerBookKey(entry));
   } else if (entry) {
     preferences.kind = 'music';
-    preferences.music = 'albums';
     open('album', computerAlbumKey(entry));
   } else render();
   if (appState === getState) void loadComputerStars();

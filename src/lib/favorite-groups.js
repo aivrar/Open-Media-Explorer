@@ -1,22 +1,25 @@
 /**
- * Favorites categories: lists the user makes ("Rock", "Talk") and puts saved
- * favorites into. A favorite is in at most one category, or in none.
+ * Favorites categories (lists): named lists the user makes ("Rap", "Rock",
+ * "Talk") and puts saved favorites into across all sources (Radio, TV,
+ * Computer files, and Browser Web links). A favorite can belong to multiple
+ * lists without ever being duplicated in the same list, or to none.
  *
- * Stored apart from the favorites list, under its own key:
- *   { version: 1, groups: [{ id, name }], assign: { favoriteId: groupId } }
- * The favorites list itself is never changed here. persistFavoriteMetadata
- * (state.js) rewrites a saved favorite from the playing item, so a category
- * field on the favorite would be lost; an older build would also drop it.
+ * Portable favorites and the list definitions are stored under
+ * `worldmedia.favgroups.v1`:
+ *   { version: 1, groups: [{ id, name }], assign: { favoriteId: groupId | groupId[] } }
+ * Single-list assignments stay stored as a plain string for backwards
+ * compatibility; multi-list assignments are stored as a deduplicated array.
+ *
+ * Local Computer favorite assignments are stored separately under
+ * `worldmedia.computer.favgroups.v1` so portable profile exports never carry
+ * machine-local `computer:` IDs.
  *
  * Reading never throws: missing, corrupt or unknown data simply means "no
  * categories" and never gets in the way of favorites. Data saved by a newer
  * layout (a higher version) is shown as no categories and left untouched.
- * Every action that changes something saves once and sends one
- * 'favorite-groups-change' event. Assignments for favorites that are no
- * longer saved are dropped when the favorites change.
  */
 
-import { emit, getState, STORAGE_KEYS, subscribe } from './state.js';
+import { emit, getComputerStarsStatus, getState, STORAGE_KEYS, subscribe } from './state.js';
 import { isComputerFavoriteId } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import { reportPersistenceFailure, clearPersistenceFailure } from './persistence-notice.js';
@@ -25,6 +28,7 @@ export const FAVORITE_GROUPS_VERSION = 1;
 export const MAX_FAVORITE_GROUPS = 50;
 export const MAX_GROUP_NAME_LENGTH = 40;
 export const FAVORITE_GROUPS_EVENT = 'favorite-groups-change';
+export const COMPUTER_FAVORITE_GROUPS_KEY = 'worldmedia.computer.favgroups.v1';
 /** The Library filter value for favorites that are in no category. Never a
  *  valid category id (ids have no colon). */
 export const UNCATEGORIZED = ':none';
@@ -37,15 +41,15 @@ const INVISIBLE = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
 
 const EMPTY = Object.freeze({ groups: Object.freeze([]), assign: new Map(), locked: false });
-let cache = { raw: null, doc: EMPTY };
+let cache = { raw: null, computerRaw: null, doc: EMPTY };
 
 function storage() {
   try { return globalThis.localStorage || null; } catch (_) { return null; }
 }
 
-function readRaw() {
+function readRaw(key = STORAGE_KEYS.favoriteGroups) {
   try {
-    const raw = storage()?.getItem(STORAGE_KEYS.favoriteGroups);
+    const raw = storage()?.getItem(key);
     return typeof raw === 'string' ? raw : null;
   } catch (_) { return null; }
 }
@@ -62,7 +66,43 @@ export function cleanGroupName(value) {
 function nameKey(name) { return name.toLowerCase(); }
 function nameLength(name) { return [...name].length; }
 
-function parseDocument(raw) {
+function normalizeAssignedIds(rawValue, validIds) {
+  const result = [];
+  const seen = new Set();
+  const list = Array.isArray(rawValue) ? rawValue : (typeof rawValue === 'string' ? [rawValue] : []);
+  for (const gid of list) {
+    if (typeof gid === 'string' && validIds.has(gid) && !seen.has(gid)) {
+      seen.add(gid);
+      result.push(gid);
+    }
+  }
+  return result;
+}
+
+function serializeAssignedIds(groupIds) {
+  const unique = [...new Set((groupIds || []).filter((id) => typeof id === 'string' && id))];
+  if (unique.length === 0) return null;
+  return unique.length === 1 ? unique[0] : unique;
+}
+
+function parseComputerAssign(raw, validIds) {
+  const assign = new Map();
+  if (raw == null || validIds.size === 0) return assign;
+  let value;
+  try { value = JSON.parse(raw); } catch (_) { return assign; }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return assign;
+  if (value.version !== FAVORITE_GROUPS_VERSION) return assign;
+  const stored = value.assign;
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return assign;
+  for (const [favoriteId, rawGroups] of Object.entries(stored)) {
+    if (!isComputerFavoriteId(favoriteId) || favoriteId.length > MAX_FAVORITE_ID_LENGTH) continue;
+    const list = normalizeAssignedIds(rawGroups, validIds);
+    if (list.length > 0) assign.set(favoriteId, Object.freeze(list));
+  }
+  return assign;
+}
+
+function parseDocument(raw, computerRaw = null) {
   if (raw == null) return EMPTY;
   let value;
   try { value = JSON.parse(raw); } catch (_) { return EMPTY; }
@@ -89,18 +129,25 @@ function parseDocument(raw) {
   const assign = new Map();
   const stored = value.assign;
   if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
-    for (const [favoriteId, groupId] of Object.entries(stored)) {
-      if (!favoriteId || favoriteId.length > MAX_FAVORITE_ID_LENGTH) continue;
-      if (typeof groupId === 'string' && ids.has(groupId)) assign.set(favoriteId, groupId);
+    for (const [favoriteId, rawGroups] of Object.entries(stored)) {
+      if (!favoriteId || favoriteId.length > MAX_FAVORITE_ID_LENGTH || isComputerFavoriteId(favoriteId)) continue;
+      const list = normalizeAssignedIds(rawGroups, ids);
+      if (list.length > 0) assign.set(favoriteId, Object.freeze(list));
     }
+  }
+  for (const [favoriteId, list] of parseComputerAssign(computerRaw, ids)) {
+    assign.set(favoriteId, list);
   }
   return { groups: Object.freeze(groups), assign, locked: false };
 }
 
 /** The saved categories, read again only when the stored text changed. */
 function current() {
-  const raw = readRaw();
-  if (raw !== cache.raw) cache = { raw, doc: parseDocument(raw) };
+  const raw = readRaw(STORAGE_KEYS.favoriteGroups);
+  const computerRaw = readRaw(COMPUTER_FAVORITE_GROUPS_KEY);
+  if (raw !== cache.raw || computerRaw !== cache.computerRaw) {
+    cache = { raw, computerRaw, doc: parseDocument(raw, computerRaw) };
+  }
   return cache.doc;
 }
 
@@ -109,9 +156,16 @@ export function getFavoriteGroups() {
   return current().groups.map(({ id, name }) => ({ id, name }));
 }
 
-/** The id of the category a favorite is in, or ''. */
+/** All category IDs a favorite belongs to, in order without duplicates. */
+export function favoriteGroupsOf(favoriteId) {
+  const list = current().assign.get(favoriteId);
+  return list ? [...list] : [];
+}
+
+/** The first category id a favorite is in, or ''. */
 export function favoriteGroupOf(favoriteId) {
-  return current().assign.get(favoriteId) || '';
+  const list = current().assign.get(favoriteId);
+  return list?.[0] || '';
 }
 
 /** One consistent view for a pass over many favorites (a filter, the counts):
@@ -119,9 +173,16 @@ export function favoriteGroupOf(favoriteId) {
 export function favoriteGroupsSnapshot() {
   const doc = current();
   const names = new Map(doc.groups.map((group) => [group.id, group.name]));
+  const groupsOf = (favoriteId) => {
+    const list = doc.assign.get(favoriteId);
+    return list ? [...list] : [];
+  };
   return {
     groups: doc.groups.map(({ id, name }) => ({ id, name })),
-    groupOf: (favoriteId) => doc.assign.get(favoriteId) || '',
+    groupOf: (favoriteId) => doc.assign.get(favoriteId)?.[0] || '',
+    groupsOf,
+    inGroup: (favoriteId, groupId) => Boolean(groupId && doc.assign.get(favoriteId)?.includes(groupId)),
+    namesOf: (favoriteId) => groupsOf(favoriteId).map((gid) => names.get(gid)).filter(Boolean),
     nameOf: (groupId) => names.get(groupId) || '',
     has: (groupId) => names.has(groupId),
     locked: doc.locked,
@@ -138,9 +199,17 @@ export function favoriteGroupCounts(favorites = getState().favorites) {
     const id = favorite?.id;
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    const groupId = doc.assign.get(id);
-    if (groupId && counts.has(groupId)) counts.set(groupId, counts.get(groupId) + 1);
-    else none += 1;
+    const list = doc.assign.get(id);
+    let matched = 0;
+    if (list && list.length > 0) {
+      for (const groupId of list) {
+        if (counts.has(groupId)) {
+          counts.set(groupId, counts.get(groupId) + 1);
+          matched += 1;
+        }
+      }
+    }
+    if (matched === 0) none += 1;
   }
   return { counts, none };
 }
@@ -175,6 +244,14 @@ function newGroupId(taken) {
   return `g${counter}`;
 }
 
+function cloneAssignments(map) {
+  const next = new Map();
+  for (const [favoriteId, list] of map) {
+    next.set(favoriteId, [...list]);
+  }
+  return next;
+}
+
 /** Save the given categories and assignments, dropping assignments for
  *  favorites that are no longer saved. One write and one event. */
 function commit(groups, assign, detail) {
@@ -183,20 +260,54 @@ function commit(groups, assign, detail) {
     return { ok: false, error: 'Categories could not be saved because saved data is not available.' };
   }
   const saved = new Set(getState().favorites.map((favorite) => favorite?.id).filter(Boolean));
+  const computerReady = getComputerStarsStatus() === 'loaded';
   const ids = new Set(groups.map((group) => group.id));
-  const kept = new Map([...assign].filter(([favoriteId, groupId]) =>
-    !isComputerFavoriteId(favoriteId) && saved.has(favoriteId) && ids.has(groupId)));
+  const portableAssign = Object.create(null);
+  const computerAssign = Object.create(null);
+  let hasComputerAssign = false;
+
+  for (const [favoriteId, list] of assign) {
+    const cleanIds = normalizeAssignedIds(list, ids);
+    if (cleanIds.length === 0) continue;
+    const serialized = serializeAssignedIds(cleanIds);
+    if (serialized == null) continue;
+    if (isComputerFavoriteId(favoriteId)) {
+      if (saved.has(favoriteId) || !computerReady) {
+        computerAssign[favoriteId] = serialized;
+        hasComputerAssign = true;
+      }
+    } else if (saved.has(favoriteId)) {
+      portableAssign[favoriteId] = serialized;
+    }
+  }
+
   let raw = null;
+  let computerRaw = null;
+  const prevComputerRaw = readRaw(COMPUTER_FAVORITE_GROUPS_KEY);
   try {
     if (groups.length === 0) {
       target.removeItem?.(STORAGE_KEYS.favoriteGroups);
+      if (prevComputerRaw != null) target.removeItem?.(COMPUTER_FAVORITE_GROUPS_KEY);
     } else {
       raw = JSON.stringify({
         version: FAVORITE_GROUPS_VERSION,
         groups: groups.map(({ id, name }) => ({ id, name })),
-        assign: Object.fromEntries(kept),
+        assign: portableAssign,
       });
-      target.setItem(STORAGE_KEYS.favoriteGroups, raw);
+      if (detail?.computerOnly !== true || raw !== cache.raw) {
+        target.setItem(STORAGE_KEYS.favoriteGroups, raw);
+      }
+      if (hasComputerAssign) {
+        computerRaw = JSON.stringify({
+          version: FAVORITE_GROUPS_VERSION,
+          assign: computerAssign,
+        });
+        if (computerRaw !== prevComputerRaw) {
+          target.setItem(COMPUTER_FAVORITE_GROUPS_KEY, computerRaw);
+        }
+      } else if (prevComputerRaw != null) {
+        target.removeItem?.(COMPUTER_FAVORITE_GROUPS_KEY);
+      }
     }
   } catch (error) {
     console.warn('Could not save favorites categories:', error);
@@ -204,19 +315,19 @@ function commit(groups, assign, detail) {
     return { ok: false, error: 'Categories could not be saved. Your favorites are unchanged.' };
   }
   clearPersistenceFailure('favorite-groups');
-  cache = { raw, doc: raw == null ? EMPTY : parseDocument(raw) };
-  scheduleProfileHandoff();
+  cache = { raw, computerRaw, doc: raw == null ? EMPTY : parseDocument(raw, computerRaw) };
+  if (detail?.computerOnly !== true) scheduleProfileHandoff();
   emit(FAVORITE_GROUPS_EVENT, detail);
   return { ok: true, error: '' };
 }
 
 function savedFavorite(favoriteId) {
-  return Boolean(favoriteId) && !isComputerFavoriteId(favoriteId)
-    && getState().favorites.some((favorite) => favorite?.id === favoriteId);
+  return Boolean(favoriteId) && getState().favorites.some((favorite) => favorite?.id === favoriteId);
 }
 
-/** Make a category. With `assign`, also put that favorite in it (one save). */
-export function createFavoriteGroup(value, { assign = '' } = {}) {
+/** Make a category. With `assign`, also put that favorite in it (one save).
+ *  When `append` is true, keep any existing categories on that favorite. */
+export function createFavoriteGroup(value, { assign = '', append = false } = {}) {
   const doc = current();
   if (doc.locked) return lockedResult();
   if (doc.groups.length >= MAX_FAVORITE_GROUPS) {
@@ -225,8 +336,11 @@ export function createFavoriteGroup(value, { assign = '' } = {}) {
   const check = checkGroupName(value);
   if (!check.ok) return { ok: false, error: check.error };
   const group = { id: newGroupId(new Set(doc.groups.map((entry) => entry.id))), name: check.name };
-  const assignments = new Map(doc.assign);
-  if (assign && savedFavorite(assign)) assignments.set(assign, group.id);
+  const assignments = cloneAssignments(doc.assign);
+  if (assign && savedFavorite(assign)) {
+    const existing = append ? (assignments.get(assign) || []) : [];
+    assignments.set(assign, existing.includes(group.id) ? existing : [...existing, group.id]);
+  }
   const result = commit([...doc.groups, group], assignments, { action: 'create', groupId: group.id });
   return result.ok ? { ...result, group: { ...group } } : result;
 }
@@ -240,30 +354,91 @@ export function renameFavoriteGroup(groupId, value) {
   if (!check.ok) return { ok: false, error: check.error };
   if (check.name === found.name) return { ok: true, error: '', changed: false };
   const groups = doc.groups.map((group) => (group.id === groupId ? { id: group.id, name: check.name } : group));
-  return commit(groups, doc.assign, { action: 'rename', groupId });
+  return commit(groups, cloneAssignments(doc.assign), { action: 'rename', groupId });
 }
 
-/** Delete a category. Its favorites stay saved, in no category. */
+/** Delete a category. Its favorites stay saved and keep any other categories. */
 export function deleteFavoriteGroup(groupId) {
   const doc = current();
   if (doc.locked) return lockedResult();
   if (!doc.groups.some((group) => group.id === groupId)) return { ok: false, error: 'That category no longer exists.' };
-  const assignments = new Map([...doc.assign].filter(([, assigned]) => assigned !== groupId));
+  const assignments = new Map();
+  for (const [favoriteId, list] of doc.assign) {
+    const remaining = list.filter((id) => id !== groupId);
+    if (remaining.length > 0) assignments.set(favoriteId, remaining);
+  }
   return commit(doc.groups.filter((group) => group.id !== groupId), assignments, { action: 'delete', groupId });
 }
 
-/** Put a favorite in a category, or in none with '' (or null). */
+/** Replace a favorite's category list with one category, or clear all with ''. */
 export function assignFavoriteToGroup(favoriteId, groupId = '') {
   const doc = current();
   if (doc.locked) return lockedResult();
   if (!savedFavorite(favoriteId)) return { ok: false, error: 'Only saved favorites can be put in a category.' };
   const target = groupId || '';
   if (target && !doc.groups.some((group) => group.id === target)) return { ok: false, error: 'That category no longer exists.' };
-  if ((doc.assign.get(favoriteId) || '') === target) return { ok: true, error: '', changed: false };
-  const assignments = new Map(doc.assign);
-  if (target) assignments.set(favoriteId, target);
+  const prev = doc.assign.get(favoriteId) || [];
+  const next = target ? [target] : [];
+  if (prev.length === next.length && prev.every((id, i) => id === next[i])) {
+    return { ok: true, error: '', changed: false };
+  }
+  const assignments = cloneAssignments(doc.assign);
+  if (next.length > 0) assignments.set(favoriteId, next);
   else assignments.delete(favoriteId);
-  return commit(doc.groups, assignments, { action: 'assign', favoriteId, groupId: target });
+  return commit(doc.groups, assignments, {
+    action: 'assign',
+    favoriteId,
+    groupId: target,
+    computerOnly: isComputerFavoriteId(favoriteId),
+  });
+}
+
+/** Add a favorite to a category without removing its other categories (never duplicates). */
+export function addFavoriteToGroup(favoriteId, groupId) {
+  const doc = current();
+  if (doc.locked) return lockedResult();
+  if (!savedFavorite(favoriteId)) return { ok: false, error: 'Only saved favorites can be put in a category.' };
+  if (!groupId || !doc.groups.some((group) => group.id === groupId)) return { ok: false, error: 'That category no longer exists.' };
+  const prev = doc.assign.get(favoriteId) || [];
+  if (prev.includes(groupId)) return { ok: true, error: '', changed: false };
+  const assignments = cloneAssignments(doc.assign);
+  assignments.set(favoriteId, [...prev, groupId]);
+  return commit(doc.groups, assignments, {
+    action: 'assign',
+    favoriteId,
+    groupId,
+    computerOnly: isComputerFavoriteId(favoriteId),
+  });
+}
+
+/** Remove a favorite from one category, keeping any other categories it belongs to. */
+export function removeFavoriteFromGroup(favoriteId, groupId) {
+  const doc = current();
+  if (doc.locked) return lockedResult();
+  if (!savedFavorite(favoriteId)) return { ok: false, error: 'Only saved favorites can be put in a category.' };
+  if (!groupId || !doc.groups.some((group) => group.id === groupId)) return { ok: false, error: 'That category no longer exists.' };
+  const prev = doc.assign.get(favoriteId) || [];
+  if (!prev.includes(groupId)) return { ok: true, error: '', changed: false };
+  const remaining = prev.filter((id) => id !== groupId);
+  const assignments = cloneAssignments(doc.assign);
+  if (remaining.length > 0) assignments.set(favoriteId, remaining);
+  else assignments.delete(favoriteId);
+  return commit(doc.groups, assignments, {
+    action: 'assign',
+    favoriteId,
+    groupId: remaining[0] || '',
+    computerOnly: isComputerFavoriteId(favoriteId),
+  });
+}
+
+/** Toggle a favorite's membership in a single category without affecting its other categories. */
+export function toggleFavoriteInGroup(favoriteId, groupId) {
+  const doc = current();
+  if (doc.locked) return lockedResult();
+  const prev = doc.assign.get(favoriteId) || [];
+  return prev.includes(groupId)
+    ? removeFavoriteFromGroup(favoriteId, groupId)
+    : addFavoriteToGroup(favoriteId, groupId);
 }
 
 /** The stored categories text with favorites given new ids: `ids` maps an
@@ -294,8 +469,14 @@ export function pruneFavoriteGroups() {
   const doc = current();
   if (doc.locked || doc.assign.size === 0) return false;
   const saved = new Set(getState().favorites.map((favorite) => favorite?.id).filter(Boolean));
-  if ([...doc.assign.keys()].every((favoriteId) => saved.has(favoriteId))) return false;
-  return commit(doc.groups, doc.assign, { action: 'prune' }).ok;
+  const computerReady = getComputerStarsStatus() === 'loaded';
+  const stale = [...doc.assign.keys()].filter((favoriteId) => {
+    if (isComputerFavoriteId(favoriteId)) return computerReady && !saved.has(favoriteId);
+    return !saved.has(favoriteId);
+  });
+  if (stale.length === 0) return false;
+  const computerOnly = stale.every((favoriteId) => isComputerFavoriteId(favoriteId));
+  return commit(doc.groups, cloneAssignments(doc.assign), { action: 'prune', computerOnly }).ok;
 }
 
 // Removing a favorite (or clearing them all) drops its category assignment.

@@ -1288,6 +1288,62 @@ class ComputerLibraryTests(unittest.TestCase):
         self.assertEqual(restored["folders"], scanner.snapshot()["folders"])
         self.assertEqual(reloaded.status()["skipped"], 0)
 
+    def test_sidecar_inplace_replacement_updates_art_ver_and_revision(self):
+        self.create("Album/01 - Song.mp3")
+        cover = self.media / "Album" / "cover.jpg"
+        cover.write_bytes(b"\xff\xd8\xff\xd9" + b"a" * 16)
+        self.age(cover)
+        scanner = self.make_scanner()
+        self.scan(scanner)
+        first_snap = scanner.snapshot()
+        [first_item] = first_snap["items"]
+        self.assertEqual(first_item["art"], {"file": "Album/cover.jpg"})
+        self.assertTrue(first_item.get("art_ver"))
+
+        # Replace cover.jpg in place with different size/mtime without touching the MP3.
+        cover.write_bytes(b"\xff\xd8\xff\xd9" + b"b" * 64)
+        self.age(cover)
+        self.scan(scanner)
+        second_snap = scanner.snapshot()
+        [second_item] = second_snap["items"]
+        self.assertGreater(second_snap["revision"], first_snap["revision"])
+        self.assertNotEqual(second_item["art_ver"], first_item["art_ver"])
+
+    def test_manual_rescan_reproves_stat_preserving_edits_and_updates_art_ver(self):
+        track = self.media / "Album" / "01 - Track.mp3"
+        track.parent.mkdir(parents=True, exist_ok=True)
+        track.write_bytes(b"original-bytes")
+        self.age(track)
+        original_stat = track.stat()
+        title_value = ["Old Title"]
+
+        def probe(*_args):
+            return {
+                "format": {"duration": "3.0", "tags": {"title": title_value[0]}},
+                "streams": [{"codec_type": "audio", "codec_name": "mp3"}],
+            }
+
+        scanner = self.make_scanner(probe)
+        self.scan(scanner)
+        [before] = scanner.snapshot()["items"]
+        self.assertEqual(before["title"], "Old Title")
+
+        # Rewrite file keeping exact size and mtime (e.g. stat-preserving tag editor).
+        title_value[0] = "New Title"
+        track.write_bytes(b"modified-bytes")
+        os.utime(track, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+
+        # Automatic background scan trusts (size, mtime) and does not re-probe.
+        self.assertEqual(self.scan(scanner)["files_read"], 0)
+        self.assertEqual(scanner.snapshot()["items"][0]["title"], "Old Title")
+
+        # Manual Rescan re-verifies taggable files and updates art_ver even when (size, mtime) stayed identical.
+        scanner.start(manual=True)
+        wait_for_scan(scanner)
+        [after] = scanner.snapshot()["items"]
+        self.assertEqual(after["title"], "New Title")
+        self.assertNotEqual(after["art_ver"], before["art_ver"])
+
 
 class ComputerLibraryRouteTests(unittest.TestCase):
     base = "/api/v1/computer"

@@ -355,3 +355,10 @@ class FastAudioTagsTests(unittest.TestCase):
         self.assertGreaterEqual(sum(counts.values()), 49)
         for ext in TAG_EXTENSIONS - {"aif"}:
             self.assertGreater(counts[ext], 0, ext)
+
+    def test_flac_with_vorbis_and_leading_id3_apic_falls_back_to_ffprobe(self):
+        apic = (b"APIC", b"\0image/png\0\x03\0" + PNG)
+        data = id3(apic) + flac("TITLE=ID3 Cover Track", "ARTIST=Band")
+        path = self.file("Hybrid.flac", data)
+        # Leading ID3 APIC + Vorbis comments must fall back to None (ffprobe) so embedded cover is never dropped.
+        self.assertIsNone(read_tags(path, "flac"))

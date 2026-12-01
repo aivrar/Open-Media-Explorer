@@ -15,6 +15,7 @@ import { bindBackupControls } from './backup.js';
 import { STATION_IMAGES_HINT, bindStationImageControls } from './station-images.js';
 import { getPlaylistItems, playlistsLoaded } from './playlists.js';
 import { controlRequest } from './capture-client.js';
+import { notifyArtPurged } from './computer-library.js';
 import { TUNER_CARD_SIZES, TUNER_CARD_SIZE_LABELS, normalizeTunerCardSize } from './tuner-card-size.js';
 import { TOP_TABS, isTabShown } from './top-tabs.js';
 import { TUNER_BACKGROUND_RELEASED, TUNER_BACKGROUND_TEXT } from './tuner-background.js';
@@ -45,7 +46,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.1.21';
+const VERSION = '0.1.22';
 
 function buildModal() {
   const state = getState();
@@ -104,7 +105,7 @@ function buildModal() {
           <div class="row">
             <div>
               <label for="settings-tuner-card-size">Tuner card size</label>
-              <span class="description">The rows of the Tuner's station list. Medium and Large show bigger names and each station's picture. Updates immediately.</span>
+              <span class="description">The rows of the Tuner's station list. Every size shows each station's picture, with larger names and thumbnails on Medium and Large. Updates immediately.</span>
             </div>
             <select id="settings-tuner-card-size" data-field="tunerCardSize">
               ${TUNER_CARD_SIZES.map((id) => `<option value="${id}">${TUNER_CARD_SIZE_LABELS[id]}</option>`).join('')}
@@ -346,10 +347,70 @@ function buildModal() {
           </div>
           <div class="row">
             <div>
-              <label>Clear local cache</label>
+              <label for="settings-cache-save">Save caches on disk</label>
+              <span class="description">Keeps catalog, thumbnail, and browser media caches between launches for faster loading. Turn off to automatically clear disposable caches on exit.</span>
+            </div>
+            <input id="settings-cache-save" type="checkbox" class="switch" data-cache-save checked />
+          </div>
+          <div class="row">
+            <div>
+              <label for="settings-cache-refresh">Catalog cache refresh</label>
+              <span class="description">Shows cached Radio &amp; TV lists right away on launch, then quietly refreshes them in the background once older than this to clean out dead streams.</span>
+            </div>
+            <select id="settings-cache-refresh" data-cache-refresh>
+              <option value="0">Every launch</option>
+              <option value="1">1 hour</option>
+              <option value="3">3 hours</option>
+              <option value="6" selected>6 hours</option>
+              <option value="12">12 hours</option>
+              <option value="24">24 hours</option>
+              <option value="72">3 days</option>
+            </select>
+          </div>
+          <div class="row">
+            <div>
+              <label for="settings-cache-age">Auto-dump old caches</label>
+              <span class="description">Automatically removes cached files older than this on startup.</span>
+            </div>
+            <select id="settings-cache-age" data-cache-age>
+              <option value="0">Off</option>
+              <option value="3">3 days</option>
+              <option value="7">7 days</option>
+              <option value="14" selected>14 days</option>
+              <option value="30">30 days</option>
+              <option value="60">60 days</option>
+            </select>
+          </div>
+          <div class="row">
+            <div>
+              <label for="settings-cache-size">Cache size limit</label>
+              <span class="description">Oldest cached files are dropped first once disposable caches exceed this size.</span>
+            </div>
+            <select id="settings-cache-size" data-cache-size>
+              <option value="100">100 MB</option>
+              <option value="250">250 MB</option>
+              <option value="500" selected>500 MB</option>
+              <option value="1024">1 GB</option>
+              <option value="2048">2 GB</option>
+              <option value="0">Unlimited</option>
+            </select>
+          </div>
+          <div class="row backup-row">
+            <div>
+              <label>Purge disposable cache</label>
+              <span class="description">Clears catalog snapshots, cached thumbnails, and browser disk cache without touching favorites, playlists, settings, or saved logins.</span>
+              <span class="description backup-status" data-cache-status role="status" aria-live="polite">Checking cache size...</span>
+            </div>
+            <div class="backup-actions">
+              <button class="btn" type="button" data-act="purge-cache">Purge cache</button>
+            </div>
+          </div>
+          <div class="row">
+            <div>
+              <label>Reset saved profile &amp; favorites</label>
               <span class="description">Removes favorites, stream address edits, preferences, equalizer and picture settings, the song log, starred songs, and job history. My Playlists, downloaded media, and FFmpeg tools are kept.</span>
             </div>
-            <button class="btn btn-danger" type="button" data-act="clear-cache">Clear cache</button>
+            <button class="btn btn-danger" type="button" data-act="clear-cache">Reset profile</button>
           </div>
           <p class="clear-cache-status" data-clear-cache-status role="status" aria-live="polite" hidden></p>
         </section>
@@ -710,11 +771,90 @@ function buildModal() {
   bindClearCache({
     button: root.querySelector('[data-act="clear-cache"]'),
     status: root.querySelector('[data-clear-cache-status]'),
-    confirmClear: () => confirm('Clear favorites, stream address edits, preferences, equalizer and picture settings, the song log, starred songs, and job history? My Playlists, downloaded media, and FFmpeg tools will be kept.'),
+    confirmClear: () => confirm('Reset your saved profile? This removes favorites, stream address edits, preferences, equalizer and picture settings, the song log, starred songs, and job history. My Playlists, downloaded media, and FFmpeg tools will be kept.'),
     clear: clearCache,
     onDone: () => close(),
     isDisposed: () => disposed,
   });
+
+  const cacheSave = root.querySelector('[data-cache-save]');
+  const cacheRefresh = root.querySelector('[data-cache-refresh]');
+  const cacheAge = root.querySelector('[data-cache-age]');
+  const cacheSize = root.querySelector('[data-cache-size]');
+  const cacheStatus = root.querySelector('[data-cache-status]');
+  const cachePurge = root.querySelector('[data-act="purge-cache"]');
+  const cacheControls = [cacheSave, cacheRefresh, cacheAge, cacheSize].filter(Boolean);
+  for (const ctrl of cacheControls) ctrl.disabled = true;
+  let cacheReqSeq = 0;
+  const formatMb = (bytes) => {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  };
+  const renderCacheStats = (stats, prefix = '') => {
+    if (disposed || !stats) return;
+    const policy = stats.policy || {};
+    if (cacheSave && typeof policy.save_caches === 'boolean') cacheSave.checked = policy.save_caches;
+    if (cacheRefresh && policy.catalog_refresh_hours != null) cacheRefresh.value = String(policy.catalog_refresh_hours);
+    if (cacheRefresh && typeof policy.save_caches === 'boolean') cacheRefresh.disabled = !policy.save_caches;
+    if (cacheAge && policy.max_age_days != null) cacheAge.value = String(policy.max_age_days);
+    if (cacheSize && policy.max_size_mb != null) cacheSize.value = String(policy.max_size_mb);
+    const summary = `${formatMb(stats.total_bytes)} cached (App & artwork: ${formatMb(stats.app_cache_bytes)} \u00b7 Browser: ${formatMb(stats.browser_cache_bytes)}).`;
+    if (cacheStatus) cacheStatus.textContent = prefix ? `${prefix} ${summary}` : summary;
+  };
+  const refreshCacheStatus = async () => {
+    const seq = ++cacheReqSeq;
+    try {
+      const data = await controlRequest('/api/v1/cache/status');
+      if (disposed || seq !== cacheReqSeq) return;
+      for (const ctrl of cacheControls) ctrl.disabled = false;
+      renderCacheStats(data);
+    } catch (_) {
+      if (!disposed && seq === cacheReqSeq && cacheStatus) cacheStatus.textContent = 'Cache status unavailable.';
+    }
+  };
+  const saveCachePolicyChange = async () => {
+    const seq = ++cacheReqSeq;
+    try {
+      const res = await controlRequest('/api/v1/cache/policy', {
+        method: 'POST',
+        body: {
+          save_caches: Boolean(cacheSave?.checked),
+          catalog_refresh_hours: Number(cacheRefresh?.value ?? 6),
+          max_age_days: Number(cacheAge?.value || 0),
+          max_size_mb: Number(cacheSize?.value || 0),
+        },
+      });
+      if (disposed || seq !== cacheReqSeq) return;
+      if (!cacheSave?.checked) notifyArtPurged();
+      const note = res?.removed_files > 0 ? `Pruned ${res.removed_files} files (${formatMb(res.freed_bytes)}).` : 'Policy saved.';
+      renderCacheStats(res?.stats, note);
+    } catch (_) {
+      if (!disposed && seq === cacheReqSeq && cacheStatus) cacheStatus.textContent = 'Could not update cache settings.';
+    }
+  };
+  cacheSave?.addEventListener('change', saveCachePolicyChange);
+  cacheRefresh?.addEventListener('change', saveCachePolicyChange);
+  cacheAge?.addEventListener('change', saveCachePolicyChange);
+  cacheSize?.addEventListener('change', saveCachePolicyChange);
+  cachePurge?.addEventListener('click', async () => {
+    if (!cachePurge || cachePurge.disabled) return;
+    const seq = ++cacheReqSeq;
+    cachePurge.disabled = true;
+    if (cacheStatus) cacheStatus.textContent = 'Purging disposable cache...';
+    try {
+      const res = await controlRequest('/api/v1/cache/purge', { method: 'POST', body: {} });
+      if (disposed || seq !== cacheReqSeq) return;
+      notifyArtPurged();
+      renderCacheStats(res?.stats, `Purged ${res?.removed_files || 0} files (${formatMb(res?.freed_bytes || 0)}).`);
+    } catch (_) {
+      if (!disposed && seq === cacheReqSeq && cacheStatus) cacheStatus.textContent = 'Could not purge disposable cache.';
+    } finally {
+      if (!disposed) cachePurge.disabled = false;
+    }
+  });
+  void refreshCacheStatus();
 
   const onKeyDown = (e) => {
     if (e.key === 'Escape') {

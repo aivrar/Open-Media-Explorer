@@ -212,16 +212,16 @@ function buildOverlay() {
     }
     if (change.scoped) eq = setScopedEq(eq, change.itemId, change.favorited, change.curve);
     const saved = save(eq);
-    if (!saved && item()?.id === change.itemId) refreshFromStorage();
+    if (!saved && (item()?.id || '') === change.itemId) refreshFromStorage();
     return saved;
   }
 
   function queuePersistence(nextCurve, eq) {
     const current = item();
-    if (!current?.id) return;
+    const itemId = current?.id || '';
     pending = {
-      itemId: current.id,
-      favorited: hasFavoriteEq(eq, current.id, isFavorite(current.id)),
+      itemId,
+      favorited: itemId ? hasFavoriteEq(eq, itemId, isFavorite(itemId)) : false,
       scoped: !assignedPreset(eq),
       curve: cloneEqCurve(nextCurve),
       key: editKey,
@@ -297,6 +297,7 @@ function buildOverlay() {
     scope.textContent = editKey ? eq.customPresets[editKey]?.name || 'Custom preset'
       : (stationCurve ? current.title || 'Favorite item' : 'Main EQ');
     scope.dataset.scope = stationCurve ? 'favorite' : 'global';
+    favoriteButton.hidden = !current?.id;
     favoriteButton.textContent = favorited ? 'Remove favorite' : 'Add favorite';
     favoriteButton.setAttribute('aria-pressed', String(favorited));
     favoriteButton.setAttribute('aria-label', favorited ? 'Remove this item from Favorites' : 'Add this item to Favorites');
@@ -368,7 +369,7 @@ function buildOverlay() {
   function applyPreview(value, eq) {
     const itemId = item()?.id || '';
     const mainEq = !assignedPreset(eq) && !hasFavoriteEq(eq, itemId, isFavorite(itemId));
-    previewEqCurve(value);
+    previewEqCurve(value, { mainEq });
     emit('eq-preview', { itemId, curve: cloneEqCurve(value), mainEq });
   }
 
@@ -388,14 +389,10 @@ function buildOverlay() {
 
   function loadCurrent() {
     persistNow();
-    const current = item();
-    if (!current?.id) {
-      close(true);
-      return;
-    }
-    if (current.id !== activeId) {
+    const nextId = item()?.id || '';
+    if (nextId !== activeId) {
       editKey = '';
-      activeId = current.id;
+      activeId = nextId;
     }
     refreshFromStorage();
   }
@@ -633,7 +630,6 @@ export function flushEqPersistence() {
 }
 
 export function openEqOverlay() {
-  if (!getState().currentItem) return null;
   if (activeOverlay) {
     activeOverlay.querySelector('[data-eq-act="close"]')?.focus();
     return activeOverlay;

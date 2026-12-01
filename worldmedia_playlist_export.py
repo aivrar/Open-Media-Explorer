@@ -15,7 +15,7 @@ from worldmedia_security import ApiError, sanitize_filename
 from worldmedia_songlog import _publish
 
 EXPORT_BODY_LIMIT = 6 * MAX_PLAYLIST_BYTES + 8 * 1024
-TYPE_LABELS = {'All', 'Radio', 'TV', 'Audio', 'Video'}
+TYPE_LABELS = {'All', 'Radio', 'TV', 'Audio', 'Video', 'Web'}
 
 
 def _export_data(body):

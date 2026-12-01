@@ -5,8 +5,6 @@
  * Only the exact persisted/UI boolean `true` reveals explicit items.
  */
 
-export const CONTENT_RATINGS = Object.freeze(['explicit', 'not-explicit', 'unrated']);
-
 export function showExplicitContent(settingsOrValue) {
   if (settingsOrValue === true) return true;
   return settingsOrValue?.showExplicitContent === true;

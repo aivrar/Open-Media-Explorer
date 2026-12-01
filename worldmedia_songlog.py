@@ -138,7 +138,7 @@ def _save_body(body: object) -> tuple[int, list[dict]]:
     return revision, normalize_entries(body["entries"])
 
 
-def _unavailable(error: OSError) -> SongLogError:
+def _unavailable() -> SongLogError:
     return SongLogError("The saved song log cannot be read right now. It was not changed; try again in a moment.",
                         code="SONG_LOG_UNAVAILABLE", status=503, retryable=True)
 
@@ -154,7 +154,7 @@ def _read_state(paths: RuntimePaths) -> tuple[str, int, list[dict]]:
     except FileNotFoundError:
         return "missing", 0, []
     except OSError as error:
-        raise _unavailable(error) from error
+        raise _unavailable() from error
     if not stat.S_ISREG(info.st_mode):
         raise SongLogError("song-log.json in your data folder is not an ordinary file, so it was not changed.",
                            code="SONG_LOG_UNSAFE", status=409)
@@ -165,7 +165,7 @@ def _read_state(paths: RuntimePaths) -> tuple[str, int, list[dict]]:
     except FileNotFoundError:
         return "missing", 0, []
     except OSError as error:
-        raise _unavailable(error) from error
+        raise _unavailable() from error
     try:
         document = json.loads(raw.decode("utf-8"))
         if not isinstance(document, dict) or document.get("version") != SONG_LOG_VERSION:

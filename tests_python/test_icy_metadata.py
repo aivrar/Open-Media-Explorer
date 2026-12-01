@@ -245,6 +245,48 @@ class StreamTitleTests(unittest.TestCase):
         self.assertEqual(clean_stream_title("My Station FM - Live", names), "My Station FM - Live")
         self.assertEqual(clean_stream_title("\u6771\u4EAC", names), "\u6771\u4EAC")
 
+    def test_structured_iheart_and_triton_metadata_is_unpacked(self) -> None:
+        wksf = (
+            'title="People Are Crazy",artist="BILLY CURRINGTON",'
+            'url="song_spot="F" MediaBaseId="0" itunesTrackId="0" amgTrackId="-1" '
+            'amgArtistId="0" TAID="0" TPID="319510719" cartcutId="0" '
+            'amgArtworkURL="https://example.invalid/cover.jpg"'
+        )
+        self.assertEqual(clean_stream_title(wksf), "BILLY CURRINGTON - People Are Crazy")
+        self.assertEqual(
+            clean_stream_title('artist="Daft Punk", title="Get Lucky", url="https://example.invalid"'),
+            "Daft Punk - Get Lucky",
+        )
+        self.assertEqual(
+            clean_stream_title(
+                'BILLY CURRINGTON - text="People Are Crazy" song_spot="T" MediaBaseId="12345" itunesTrackId="0"'
+            ),
+            "BILLY CURRINGTON - People Are Crazy",
+        )
+        self.assertEqual(
+            clean_stream_title('text="Only Song Title" song_spot="T" MediaBaseId="0"'),
+            "Only Song Title",
+        )
+        self.assertEqual(
+            clean_stream_title('Artist - Song song_spot="F" MediaBaseId="0"'),
+            "Artist - Song",
+        )
+        self.assertEqual(
+            clean_stream_title('Artist - Song,url="song_spot="F"'),
+            "Artist - Song",
+        )
+        # Empty commercial spots become no title; station IDs still match station_names.
+        self.assertIsNone(clean_stream_title('title="",artist="",url="song_spot="O" MediaBaseId="0"'))
+        self.assertIsNone(clean_stream_title('text="" song_spot="O" MediaBaseId="0"'))
+        self.assertIsNone(
+            clean_stream_title(
+                'title="WKSF Kiss Country 99.9 FM",artist="",url="song_spot="O" MediaBaseId="0"',
+                ("WKSF Kiss Country 99.9 FM",),
+            )
+        )
+        # Ordinary quoted titles are untouched.
+        self.assertEqual(clean_stream_title('Tom "The Boss" - "Quoted" Song'), 'Tom "The Boss" - "Quoted" Song')
+
 
 class RefusedIcyHostsTests(unittest.TestCase):
     def test_refusal_expires_is_per_host_and_port_and_is_bounded(self) -> None:

@@ -37,16 +37,34 @@ const COMPUTER_ART_ROUTE = /^\/api\/v1\/computer\/art\/[A-Za-z0-9_-]+(?:\?(?:siz
 const MISSING_COMPUTER_ART_LIMIT = 512;
 const COMPUTER_ART_CACHE_LIMIT = 160;
 let missingComputerArt = new Set();
-const missingFolderArt = new Set();
+let missingFolderArt = new Set();
 const folderArtRequests = new Map();
 const computerArtBlobCache = new Map();
 const computerArtInflight = new Map();
+let computerBlobEpoch = 0;
+let computerArtEpoch = 0;
 const computerImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
+export function getComputerArtEpoch() {
+  return `${computerBlobEpoch}:${computerArtEpoch}`;
+}
+
 export function clearMissingComputerArt() {
+  computerBlobEpoch += 1;
   missingComputerArt = new Set();
   computerArtBlobCache.clear();
   computerArtInflight.clear();
+}
+
+export function clearMissingFolderArt() {
+  computerArtEpoch += 1;
+  missingFolderArt = new Set();
+  folderArtRequests.clear();
+}
+
+export function purgeComputerArtworkCaches() {
+  clearMissingComputerArt();
+  clearMissingFolderArt();
 }
 
 function rememberComputerArtBlob(source, entry) {
@@ -91,7 +109,11 @@ export function computerItemArtSource(item, options) {
 }
 
 export function computerItemArtKey(item, source) {
-  return source && (item._extra?.computer?.coverKey || source);
+  if (!source) return '';
+  const computer = item?._extra?.computer;
+  const epoch = getComputerArtEpoch();
+  if (computer?.coverKey) return `${computer.coverKey}|${epoch}`;
+  return `${source}|${computer?.artVer || ''}|${epoch}`;
 }
 
 // Decode replacements off-screen. A cancelled request never changes the
@@ -150,7 +172,7 @@ export function createComputerArtworkSwap(doc, display, { loadImage = loadArtwor
         if (retained) URL.revokeObjectURL(retained);
         if (pending !== request) return;
         pending = null;
-        replace(key, '');
+        replace('', '');
       });
     },
   };
@@ -274,9 +296,27 @@ export async function retryArtworkLookup(task, opts = {}) {
 
 const artworkQueue = createTaskQueue();
 const artworkImageQueue = createTaskQueue(ARTWORK_IMAGE_MAX_CONCURRENT);
+// Local user station pictures read straight from disk over loopback; keep them
+// on their own fast queue so slow remote logos or playback-start throttling
+// never delay them.
+const stationImageQueue = createTaskQueue(6);
 const rawArtwork = new WeakMap();
 const artworkChecked = new WeakMap();
 const heldRefusals = new WeakMap(); // item -> address refused for a while only
+const itemArtworkGen = new WeakMap();
+
+/** Clear a dead or expired relay URL so the item can re-register its canonical artwork. */
+export function invalidateExpiredArtwork(item) {
+  if (!item || typeof item !== 'object') return false;
+  if (!isArtworkRelayUrl(item.thumbnail)) return false;
+  item.thumbnail = '';
+  artworkChecked.delete(item);
+  heldRefusals.delete(item);
+  if (item.source && item.id) {
+    artworkRequests.delete(`${item.source}\u0000${item.id}`);
+  }
+  return true;
+}
 
 /** Exported only for lifecycle assertions and the Library's session state. */
 export const artworkRequests = new Map();
@@ -408,16 +448,17 @@ export async function loadArtworkImage(image, relayUrl, opts = {}) {
 }
 
 async function fetchComputerArtwork(source, fetchImpl, signal, folderKey) {
+  const epoch = folderKey ? computerArtEpoch : computerBlobEpoch;
   const misses = folderKey ? missingFolderArt : missingComputerArt;
   const key = folderKey || source.split('?')[0];
   if (misses.has(key)) throw imageLoadError();
   const { token } = await getControlSession({ fetchImpl, signal });
   signal?.throwIfAborted();
   const response = await fetchImpl(source, {
-    signal, credentials: 'same-origin', cache: folderKey ? 'default' : 'no-cache',
+    signal, credentials: 'same-origin', cache: 'no-cache',
     headers: { 'X-WorldMedia-Token': token },
   });
-  if (response.status === 404 && !misses.has(key)) {
+  if (response.status === 404 && epoch === (folderKey ? computerArtEpoch : computerBlobEpoch) && !misses.has(key)) {
     if (!folderKey && misses.size === MISSING_COMPUTER_ART_LIMIT) misses.delete(misses.values().next().value);
     misses.add(key);
   }
@@ -434,14 +475,16 @@ async function fetchComputerArtwork(source, fetchImpl, signal, folderKey) {
 
 function fetchFolderArtwork(source, fetchImpl, key) {
   if (!folderArtRequests.has(key)) {
+    const epoch = computerArtEpoch;
     // Tiles and the songs header keep the same folder key across library updates.
     const request = fetchComputerArtwork(source, fetchImpl, AbortSignal.timeout(60_000), key)
       .then(async (response) => ({ etag: response.headers.get('ETag'), blob: await response.blob() }))
       .catch((error) => {
-        folderArtRequests.delete(key);
+        if (folderArtRequests.get(key) === request) folderArtRequests.delete(key);
         throw error;
       });
-    folderArtRequests.set(key, request);
+    if (epoch === computerArtEpoch) folderArtRequests.set(key, request);
+    return request;
   }
   return folderArtRequests.get(key);
 }
@@ -478,16 +521,19 @@ async function loadComputerArtwork(image, source, {
         ({ blob, etag } = computerArtBlobCache.get(source));
       } else {
         if (!computerArtInflight.has(source)) {
+          const blobEpoch = computerBlobEpoch;
           const req = fetchComputerArtwork(source, fetchImpl, AbortSignal.timeout(20_000))
             .then(async (response) => {
               const tag = response.headers.get('ETag');
               const data = await response.blob();
               if (!computerImageTypes.has(data.type.split(';', 1)[0]) || !data.size) throw imageLoadError();
               const entry = { blob: data, etag: tag };
-              rememberComputerArtBlob(source, entry);
+              if (blobEpoch === computerBlobEpoch) rememberComputerArtBlob(source, entry);
               return entry;
             })
-            .finally(() => { computerArtInflight.delete(source); });
+            .finally(() => {
+              if (computerArtInflight.get(source) === req) computerArtInflight.delete(source);
+            });
           computerArtInflight.set(source, req);
         }
         ({ blob, etag } = await computerArtInflight.get(source));
@@ -522,7 +568,7 @@ async function loadComputerArtwork(image, source, {
 async function loadStationArtwork(image, source, opts = {}) {
   const signal = opts.signal;
   try {
-    return await artworkImageQueue.enqueue(async () => {
+    return await stationImageQueue.enqueue(async () => {
       // The view's signal stops the wait (and the shared fetch, once no view
       // wants it), so a view that is gone starts no further request or retry.
       const url = await stationImageUrl(source, { fetchImpl: opts.fetchImpl, createUrl: opts.createUrl, signal });
@@ -564,6 +610,11 @@ async function runArtworkTask(task, opts = {}) {
     controller.signal.removeEventListener('abort', onAbort);
     external?.removeEventListener('abort', onExternalAbort);
   }
+}
+
+/** Return a provider artwork URL held in-flight while `item.thumbnail` is blanked. */
+export function pendingProviderArtwork(item) {
+  return (item && typeof item === 'object' ? rawArtwork.get(item) : '') || '';
 }
 
 function captureProviderArtwork(item) {
@@ -685,9 +736,39 @@ async function resolveArtworkOnce(item, candidate, opts) {
   return registerProviderArtwork(item, resolvedCandidate, opts);
 }
 
+function raceSharedRequest(entry, signal) {
+  if (signal?.aborted) return Promise.reject(artworkAbortError(signal.reason));
+  entry.waiters += 1;
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const onAbort = () => {
+      if (done) return;
+      done = true;
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      if (entry.waiters === 0) entry.controller.abort(artworkAbortError(signal.reason));
+      reject(artworkAbortError(signal.reason));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    entry.promise.then((value) => {
+      if (done) return;
+      done = true;
+      signal?.removeEventListener('abort', onAbort);
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      resolve(value);
+    }, (error) => {
+      if (done) return;
+      done = true;
+      signal?.removeEventListener('abort', onAbort);
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      reject(error);
+    });
+  });
+}
+
 /**
  * Resolve artwork without blocking media playback or view rendering.
- * Concurrent consumers of the same source/item share one bounded request.
+ * Concurrent consumers of the same source/item share one bounded request
+ * with ref-counted cancellation so leaving one view never cancels another.
  */
 export async function resolveArtworkRelay(item, opts = {}) {
   if (!item || typeof item !== 'object' || isComputerItem(item)) return item;
@@ -701,31 +782,36 @@ export async function resolveArtworkRelay(item, opts = {}) {
   const currentKey = candidate || lookupKey(item);
   if (alreadyChecked(item, currentKey, (opts.now || Date.now)())) return item;
 
+  const myGen = (itemArtworkGen.get(item) || 0) + 1;
+  itemArtworkGen.set(item, myGen);
+
   const scope = `${item.source}\u0000${item.id}`;
   let entry = artworkRequests.get(scope);
-  // A tab switch can abort an old view while its promise is still unwinding.
-  // Do not make the current view inherit that cancellation for the same item.
-  if (entry?.signal?.aborted) {
+  if (entry?.controller?.signal?.aborted) {
     artworkRequests.delete(scope);
     entry = null;
   }
   if (!entry || entry.lookupKey !== currentKey) {
     const workItem = item;
+    const sharedController = new AbortController();
+    const sharedOpts = { ...opts, signal: sharedController.signal };
     const promise = artworkQueue.enqueue(
       () => runArtworkTask(
-        (signal) => performResolution(workItem, candidate, { ...opts, signal }),
-        opts,
+        (signal) => performResolution(workItem, candidate, { ...sharedOpts, signal }),
+        sharedOpts,
       ),
       opts.priority || 0,
-      { signal: opts.signal },
+      { signal: sharedController.signal },
     ).finally(() => {
       if (artworkRequests.get(scope)?.promise === promise) artworkRequests.delete(scope);
     });
-    entry = { lookupKey: currentKey, promise, signal: opts.signal };
+    entry = { lookupKey: currentKey, promise, controller: sharedController, waiters: 0 };
     artworkRequests.set(scope, entry);
   }
 
-  const result = await entry.promise;
+  const result = await raceSharedRequest(entry, opts.signal);
+  // A newer resolution for this item superseded ours: never clobber it.
+  if (itemArtworkGen.get(item) !== myGen) return item;
   if (result.relayUrl) return storeResolvedArtwork(item, result.relayUrl, result.canonicalUrl);
   item.thumbnail = '';
   if (result.heldRefusal) {

@@ -123,10 +123,12 @@ class CatalogRouteTests(unittest.TestCase):
         assets = mock.Mock()
         assets.clear_cache.return_value = 3
         assets.register.return_value = FakeRegistration()
+        proxy_cache = mock.Mock()
+        proxy_cache.clear.return_value = 4
 
         with mock.patch.object(worldmedia_server, "CATALOG_SERVICE", catalog), mock.patch.object(
             worldmedia_server, "ASSET_REGISTRY", assets
-        ):
+        ), mock.patch.object(worldmedia_server, "PROXY_CATALOG_CACHE", proxy_cache):
             body = b'{"url":"https://feeds.example/show.xml"}'
             response, payload = self.request(
                 "POST", "/api/v1/catalog/feed/resolve",
@@ -208,9 +210,13 @@ class CatalogRouteTests(unittest.TestCase):
             response, payload = self.request(
                 "POST", "/api/v1/catalog/cache/clear", headers=self.mutation_headers(), body=b"{}"
             )
-            self.assertEqual(payload["data"], {"catalog_records_removed": 2, "asset_files_removed": 3})
+            self.assertEqual(
+                payload["data"],
+                {"catalog_records_removed": 2, "asset_files_removed": 3, "proxy_cache_removed": 4},
+            )
             catalog.clear_cache.assert_called_once_with()
             assets.clear_cache.assert_called_once_with()
+            proxy_cache.clear.assert_called_once_with()
 
     def test_asset_registration_expiry_relay_ranges_validators_and_origin(self) -> None:
         assets = mock.Mock()

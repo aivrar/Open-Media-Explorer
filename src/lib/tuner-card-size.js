@@ -27,7 +27,8 @@ export function normalizeTunerCardSize(value) {
   return TUNER_CARD_SIZES.includes(value) ? value : TUNER_CARD_SMALL;
 }
 
-/** Medium and large cards show the station's picture; small cards never do. */
+/** Every Tuner card size shows the station or media thumbnail uniformly
+ *  (32 px on Small, 40 px on Medium, 64 px on Large). */
 export function tunerCardsShowPictures(size) {
-  return normalizeTunerCardSize(size) !== TUNER_CARD_SMALL;
+  return Boolean(normalizeTunerCardSize(size));
 }

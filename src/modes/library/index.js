@@ -110,6 +110,20 @@ export function showMyPlaylists() {
   view.filters.type = '';
 }
 
+/** Make Favorites the Library tab (optionally filtered to one Favorites list). */
+export function showFavorites(groupId = '') {
+  startTabChosen = true;
+  view.personalFilters.favorites.category = String(groupId || '');
+  view.personalFilters.favorites.type = [];
+  view.personalFilters.favorites.query = '';
+  if (ui.sidebar?.isConnected) {
+    selectSource('favorites');
+    return;
+  }
+  view.activeSource = 'favorites';
+  view.filters.type = '';
+}
+
 export function chooseLibraryStartTab(favoriteCount = getState().favorites.length) {
   if (startTabChosen) return;
   startTabChosen = true;
@@ -147,12 +161,13 @@ export function renderLibrary(host, { showInComputer } = {}) {
   updateComputerHits(snapshot);
   subs.push(subscribeComputerLibrary((next) => {
     const movesChanged = next.moved !== snapshot.moved;
-    const changed = next.items !== snapshot.items || next.folders !== snapshot.folders
+    const artChanged = next.artGeneration !== snapshot.artGeneration;
+    const changed = artChanged || next.items !== snapshot.items || next.folders !== snapshot.folders
       || next.missingFiles !== snapshot.missingFiles || next.loaded !== snapshot.loaded || movesChanged;
     snapshot = next;
     if (!changed) return;
     const hitsChanged = updateComputerHits(next);
-    if (hitsChanged || view.activeSource === 'favorites') {
+    if (hitsChanged || artChanged || view.activeSource === 'favorites') {
       renderResults(); renderStatus(); updateSidebarCounts(); updateSentinelStatus();
     }
     if (view.detailItemId?.startsWith('computer:')) {

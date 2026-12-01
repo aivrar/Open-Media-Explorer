@@ -102,13 +102,34 @@ export function favoriteName(favoriteId) {
  *  and the station's own name as originalTitle. Only for saved favorites.
  *  A list passes `names` (favoriteNamesSnapshot().names) to read them once. */
 export function withFavoriteName(item, names = favoriteNamesSnapshot().names) {
-  if (!item || typeof item !== 'object' || item.__favoriteName === true) return item;
+  if (!item || typeof item !== 'object') return item;
+  if (item.__favoriteName === true) {
+    const currentName = typeof item.id === 'string' ? names.get(item.id) || '' : '';
+    if (currentName && currentName === item.title) return item;
+    item = withoutFavoriteName(item);
+  }
   const name = typeof item.id === 'string' ? names.get(item.id) || '' : '';
   if (!name) return item;
   const known = copies.get(item);
-  if (known && known.name === name && known.title === item.title) return known.copy;
+  if (
+    known
+    && known.name === name
+    && known.title === item.title
+    && known.streamUrl === item.stream_url
+    && known.thumbnail === item.thumbnail
+    && known.extra === item._extra
+  ) {
+    return known.copy;
+  }
   const copy = { ...item, title: name, originalTitle: typeof item.title === 'string' ? item.title : '', __favoriteName: true };
-  copies.set(item, { name, title: item.title, copy });
+  copies.set(item, {
+    name,
+    title: item.title,
+    streamUrl: item.stream_url,
+    thumbnail: item.thumbnail,
+    extra: item._extra,
+    copy,
+  });
   return copy;
 }
 

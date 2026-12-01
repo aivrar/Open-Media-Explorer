@@ -135,8 +135,8 @@ test('polling keeps capture status attached to item identity across item and mod
 
     jobs = [];
     await controller.refresh();
-    assert.equal(elements['player-bar'].hidden, true);
-    assert.equal(elements.app.classList.contains('has-player'), false);
+    assert.equal(elements['player-bar'].classList.contains('is-capture-only'), false);
+    assert.equal(elements.app.classList.contains('has-capture-only'), false);
   } finally {
     controller.destroy();
     setCurrentItem(null);

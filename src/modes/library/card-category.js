@@ -16,7 +16,7 @@
  */
 
 import {
-  assignFavoriteToGroup, createFavoriteGroup, favoriteGroupsSnapshot, MAX_FAVORITE_GROUPS,
+  assignFavoriteToGroup, createFavoriteGroup, favoriteGroupsSnapshot, MAX_FAVORITE_GROUPS, toggleFavoriteInGroup,
 } from '../../lib/favorite-groups.js';
 import { el } from './utils.js';
 import { ui } from './shell-refs.js';
@@ -24,7 +24,7 @@ import { ui } from './shell-refs.js';
 // A tag outline; fixed markup, never built from data.
 const TAG_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="8" cy="8" r="1.6"/></svg>';
 
-const ITEM_ROLES = new Set(['menuitem', 'menuitemradio']);
+const ITEM_ROLES = new Set(['menuitem', 'menuitemcheckbox', 'menuitemradio']);
 
 let open = null; // { element, button, card, favoriteId, title, form, input, message, cleanup }
 
@@ -51,15 +51,20 @@ export function buildCategoryButton(card, item) {
   return button;
 }
 
-/** Name the button after the favorite and its category ("...: none"). */
+/** Name the button after the favorite and its categories ("...: none"). */
 export function updateCategoryButton(button, item, groups = favoriteGroupsSnapshot()) {
   const title = item?.title || 'Untitled';
-  const name = groups.nameOf(groups.groupOf(item?.id));
-  const label = `Category for ${title}: ${name || 'none'}`;
+  const names = typeof groups.namesOf === 'function'
+    ? groups.namesOf(item?.id)
+    : [groups.nameOf(groups.groupOf(item?.id))].filter(Boolean);
+  const summary = names.join(', ');
+  const label = `Category for ${title}: ${summary || 'none'}`;
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
-  const tip = name ? `Category: ${name}` : 'No category. Choose one';
+  const tip = names.length > 1
+    ? `Categories: ${summary}`
+    : (summary ? `Category: ${summary}` : 'No category. Choose one or more');
   if (button.title !== tip) button.title = tip;
-  button.classList.toggle('is-set', Boolean(name));
+  button.classList.toggle('is-set', names.length > 0);
 }
 
 function menuItems() {
@@ -118,14 +123,24 @@ function finish(action) {
   restoreFocus(button, card, Math.max(0, index));
 }
 
-function choose(groupId) {
+function toggleGroup(groupId) {
   const favoriteId = open?.favoriteId;
-  finish(() => assignFavoriteToGroup(favoriteId, groupId));
+  const ensure = open?.ensureFavorite;
+  finish(() => {
+    if (typeof ensure === 'function') ensure();
+    return toggleFavoriteInGroup(favoriteId, groupId);
+  });
+}
+
+function clearGroups() {
+  const favoriteId = open?.favoriteId;
+  finish(() => assignFavoriteToGroup(favoriteId, ''));
 }
 
 function showNewForm() {
   if (!open || open.form) return;
   const favoriteId = open.favoriteId;
+  const ensure = open.ensureFavorite;
   const input = el('input', { className: 'category-menu-input', attrs: {
     type: 'text', maxlength: '120', autocomplete: 'off', spellcheck: 'false',
     placeholder: 'Category name', 'aria-label': 'Name of the new category',
@@ -143,7 +158,10 @@ function showNewForm() {
   };
   form.addEventListener('submit', (event) => {
     event.preventDefault?.();
-    finish(() => createFavoriteGroup(input.value, { assign: favoriteId }));
+    finish(() => {
+      if (typeof ensure === 'function') ensure();
+      return createFavoriteGroup(input.value, { assign: favoriteId, append: true });
+    });
   });
   cancel.addEventListener('click', () => hideForm());
   input.addEventListener('keydown', (event) => {
@@ -227,13 +245,15 @@ function onMenuKeydown(event) {
   focusItem(moves[event.key]);
 }
 
-/** Open the menu for one card's favorite. */
-export function openCategoryMenu(button, card, item, { focus = 'checked' } = {}) {
+/** Open the menu for one card's favorite (or any playing item with ensureFavorite). */
+export function openCategoryMenu(button, card, item, { focus = 'checked', ensureFavorite = null } = {}) {
   closeCategoryMenu({ restoreFocus: false });
   const doc = globalThis.document;
   if (!doc?.body || !item?.id) return false;
   const groups = favoriteGroupsSnapshot();
-  const currentId = groups.groupOf(item.id);
+  const currentIds = new Set(typeof groups.groupsOf === 'function'
+    ? groups.groupsOf(item.id)
+    : [groups.groupOf(item.id)].filter(Boolean));
   const title = item.title || 'Untitled';
   const element = el('div', {
     className: 'category-menu',
@@ -241,13 +261,13 @@ export function openCategoryMenu(button, card, item, { focus = 'checked' } = {})
     // focus inside it rather than dropping it to the page.
     attrs: { role: 'menu', 'aria-label': `Category for ${title}`, tabindex: '-1' },
   });
-  open = { element, button, card, favoriteId: item.id, title, form: null, input: null, message: null, newItem: null };
+  open = { element, button, card, favoriteId: item.id, title, ensureFavorite, form: null, input: null, message: null, newItem: null };
   for (const group of groups.groups) {
-    element.appendChild(menuEntry('menuitemradio', group.name, {
-      checked: group.id === currentId, title: group.name, onChoose: () => choose(group.id),
+    element.appendChild(menuEntry('menuitemcheckbox', group.name, {
+      checked: currentIds.has(group.id), title: group.name, onChoose: () => toggleGroup(group.id),
     }));
   }
-  element.appendChild(menuEntry('menuitemradio', 'None', { checked: !groups.has(currentId), onChoose: () => choose('') }));
+  element.appendChild(menuEntry('menuitemradio', 'None', { checked: currentIds.size === 0, onChoose: () => clearGroups() }));
   element.appendChild(el('div', { className: 'category-menu-separator', attrs: { role: 'separator' } }));
   const full = groups.groups.length >= MAX_FAVORITE_GROUPS;
   open.newItem = menuEntry('menuitem', 'New category\u2026', {

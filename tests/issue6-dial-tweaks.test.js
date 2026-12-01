@@ -83,7 +83,7 @@ test('the knob rests at the same angle for the same station', async () => {
 
 test('the player bar shows initials behind the artwork', async () => {
   const html = await read('src/index.html');
-  assert.match(html, /<div class="player-art-box">\s+<span id="player-art-initials" class="player-art-initials" aria-hidden="true" hidden><\/span>\s+<img id="player-art" alt="" \/>/);
+  assert.match(html, /<div class="player-art-box">\s+<span id="player-art-initials" class="player-art-initials(?:\s+is-emblem)?" aria-hidden="true"(?: hidden)?><\/span>\s+<img id="player-art" alt="" \/>/);
   const player = await read('src/lib/player.js');
   assert.match(player, /setMetaText\(item\);\s+setArtInitials\(item\);/);
   assert.match(player, /node\.hidden = !initials;/);

@@ -32,7 +32,6 @@ from worldmedia_theme import NativeThemeBridge, saved_theme
 
 
 APP_TITLE = "World Media"
-APP_ID = "WorldMediaWindows"
 DEFAULT_PORT = DEFAULT_SERVER_PORT
 # If the stable default is occupied, avoid common development ranges rather
 # than silently switching the profile to a neighboring port.
@@ -277,7 +276,6 @@ def configure_environment(port: int, paths=None) -> tuple[Path, Path]:
     selected = ensure_state_directories(selected)
     runtime = selected.state_root
 
-    os.environ["WORLDMEDIA_APP_DIR"] = str(root)
     os.environ["WORLDMEDIA_PORTABLE_ROOT"] = str(selected.portable_root)
     os.environ["WORLDMEDIA_STATE_ROOT"] = str(selected.state_root)
     os.environ["WORLDMEDIA_FRONTEND"] = str(root / "frontend")
@@ -286,7 +284,6 @@ def configure_environment(port: int, paths=None) -> tuple[Path, Path]:
     os.environ["WORLDMEDIA_LOG_DIR"] = str(runtime / "logs")
     os.environ["WORLDMEDIA_BIND"] = "127.0.0.1"
     os.environ["WORLDMEDIA_PORT"] = str(port)
-    os.environ["WORLDMEDIA_NATIVE"] = "1"
     return root, runtime
 
 
@@ -358,6 +355,13 @@ def _run(paths, instance, *, headless: bool) -> int:
 
     migrate_legacy_state(paths)
     paths = ensure_state_directories(paths)
+    try:
+        from worldmedia_cache_policy import prune_caches
+
+        # Prune before WebView2 opens its disk cache index so startup never races with locks.
+        prune_caches(paths.state_root)
+    except Exception:
+        pass
     preferred = configured_server_port(paths)
     forced = _forced_port()
     port, port_note = choose_port(preferred, wait_seconds=PREFERRED_PORT_WAIT_SECONDS)
@@ -431,7 +435,18 @@ def _run(paths, instance, *, headless: bool) -> int:
             if window is None:
                 raise RuntimeError("pywebview did not create the native window")
             bridge._bind_window(window)
+            worldmedia_server.BROWSER_HOST.bind_window(window)
             window.events.before_show += lambda: _enable_edit_context_menu(window)
+
+            def _on_window_closing():
+                # Dispose child WebView2 & stop loopback asynchronously without blocking UI or returning False.
+                try:
+                    worldmedia_server.BROWSER_HOST.begin_close_on_ui()
+                except Exception:
+                    pass
+                return None
+
+            window.events.closing += _on_window_closing
             # Another start with this data folder asks this window to come
             # forward; the wait begins once the window exists (a request made
             # earlier is kept until then).
@@ -456,8 +471,8 @@ def _run(paths, instance, *, headless: bool) -> int:
     except KeyboardInterrupt:
         return 0
     finally:
-        # The window is closed: later starts find no window to show and wait
-        # for the folder, which main() gives back once shutdown has finished.
+        # The window is closed: stop services while /api/health still answers for
+        # port-handoff, then close the HTTP server before releasing the folder lock.
         instance.stop_listening()
         worldmedia_server.shutdown_services(timeout=5.0)
         httpd.shutdown()
@@ -465,4 +480,10 @@ def _run(paths, instance, *, headless: bool) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    exit_code = main()
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(exit_code)

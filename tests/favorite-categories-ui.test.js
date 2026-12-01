@@ -591,7 +591,7 @@ test('the menu lists each category (current one marked), None and New category, 
     assert.equal(button.getAttribute('aria-expanded'), 'true');
     const entries = menu.children.filter((node) => node.getAttribute('role') !== null);
     assert.deepEqual(entries.map((node) => [node.getAttribute('role'), node.textContent || node.children[0]?.textContent || '', node.getAttribute('aria-checked')]), [
-      ['menuitemradio', 'Rock', 'true'], ['menuitemradio', 'Talk', 'false'], ['menuitemradio', 'None', 'false'],
+      ['menuitemcheckbox', 'Rock', 'true'], ['menuitemcheckbox', 'Talk', 'false'], ['menuitemradio', 'None', 'false'],
       ['separator', '', null], ['menuitem', 'New category\u2026', null], ['status', '', null],
     ]);
     // Focus starts on the current category.
@@ -606,7 +606,7 @@ test('the menu works from the keyboard: arrows, Home, End, Escape back to the bu
     const button = cardNode('d').__categoryButton;
     button.dispatchEvent(key('ArrowDown'));
     const menu = openCategoryMenuElement();
-    const items = menu.children.filter((node) => ['menuitem', 'menuitemradio'].includes(node.getAttribute('role')));
+    const items = menu.children.filter((node) => ['menuitem', 'menuitemcheckbox', 'menuitemradio'].includes(node.getAttribute('role')));
     const focused = () => items.indexOf(globalThis.document.activeElement);
     assert.equal(focused(), 0);
     menu.dispatchEvent(key('ArrowDown'));
@@ -678,7 +678,12 @@ test('with a category chosen, a card put elsewhere leaves at once and the other 
     const kept = { a: cardNode('a'), e: cardNode('e') };
     const thumbs = { a: kept.a.__thumb, e: kept.e.__thumb };
     click(cardNode('c').__categoryButton);
+    // Toggling Talk adds c to Talk while keeping it in Rock (multi-list).
     click(openCategoryMenuElement().children[1]);
+    assert.deepEqual(shownIds(), ['a', 'c', 'e']);
+    // Unchecking Rock removes c from Rock at once without redrawing the other cards.
+    click(cardNode('c').__categoryButton);
+    click(openCategoryMenuElement().children[0]);
     assert.equal(favoriteGroupOf('c'), talk.id);
     assert.deepEqual(shownIds(), ['a', 'e']);
     // The same card nodes and artwork: nothing reloads.

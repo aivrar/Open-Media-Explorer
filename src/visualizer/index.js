@@ -340,6 +340,7 @@ function buildVisualizer(root, {
   readProcessorUse = () => controlRequest('/api/v1/system/processor-use'),
   // Presentation at mount time. The same picture can move to the other view.
   background = false,
+  keepIdling = null,
 } = {}, unfinished = {}) {
   const cleanups = [];
   const listen = (target, name, fn, options) => {
@@ -1379,6 +1380,7 @@ function buildVisualizer(root, {
         if (source && loop?.mode === LOOP_MODES.live) liveStep(nowSec);
       },
       onStatus,
+      keepIdling: typeof keepIdling === 'function' ? () => Boolean(keepIdling({ background })) : null,
       draw: (state) => {
         if (!sized) return false;
         lastState = state;
@@ -3555,6 +3557,8 @@ function buildVisualizer(root, {
       (background ? controlsHolder : stage).append(...tabControls);
       stepDown.restart();
       loop?.setFps(frameRate());
+      if (background && noticeSeen && !started) startMotion();
+      else if (background && started) loop?.wake?.();
       hud.setActive(started && !background);
       if (!background) {
         showDebug();

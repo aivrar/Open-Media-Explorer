@@ -148,6 +148,9 @@ export function mountComputerTable(host, {
         cell.append(button);
         return { cell, button };
       }
+      if (column.render) {
+        return { cell, custom: true };
+      }
       if (!column.wrap) return { cell };
       const label = doc.createElement('span');
       label.className = 'computer-cell-wrap';
@@ -186,7 +189,11 @@ export function mountComputerTable(host, {
         this.reindex(index);
         star?.update(item.favoriteEntry || entry, entryTitle(entry));
         columns.forEach((column, columnIndex) => {
-          const { cell, button, label } = cells[columnIndex];
+          const { cell, button, label, custom } = cells[columnIndex];
+          if (custom) {
+            column.render(cell, entry);
+            return;
+          }
           if (button) {
             button.setAttribute('aria-label', `Play ${entryTitle(entry) || videoTitle(entry)}`);
             button.title = disconnected ? error : '';

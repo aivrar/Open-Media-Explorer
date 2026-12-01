@@ -80,9 +80,6 @@
   min-width: 0;
 }
 
-.detail-panel {
-  border-left: 1px solid var(--border);
-}
 .library-sidebar h3 {
   margin: 0;
   padding: 18px 16px 8px;
@@ -170,7 +167,7 @@
 }
 .source-item .source-health.is-pull { color: var(--accent); }
 .source-item .source-health.is-live { color: #54d68b; }
-.source-item .source-health.is-wait { color: var(--warning, #f5a524); }
+.source-item .source-health.is-wait { color: var(--warm); }
 .source-item .source-health.is-done,
 .source-item .source-health.is-off { color: var(--text-mute); }
 /* Technical details on: the status label goes under the count, so a long
@@ -357,7 +354,7 @@
   background: var(--text-mute);
 }
 .collection-summary-part.is-collecting::before { background: var(--accent); }
-.collection-summary-part.is-waiting::before { background: var(--warning, #f5a524); }
+.collection-summary-part.is-waiting::before { background: var(--warm); }
 .collection-summary-part.is-done::before { background: #54d68b; }
 .collection-summary-separator { color: var(--text-mute); }
 .collection-summary-favorites { color: var(--text-mute); }
@@ -1148,7 +1145,7 @@
 }
 :root:not([data-tech-details="on"]) .source-item .source-health.is-wait {
   visibility: visible;
-  background: var(--warning, #f5a524);
+  background: var(--warm);
 }
 :root:not([data-tech-details="on"]) .card {
   --card-meta-height: 16px;

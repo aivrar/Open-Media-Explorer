@@ -48,6 +48,8 @@
 
 import { isRetiredSource, SOURCE_IDS } from './sources.js';
 import { makeItem, rekeyComputerItem } from './item-model.js';
+import { pendingProviderArtwork } from './artwork.js';
+import { browserFavoriteId, canonicalWebUrl, legacyBrowserFavoriteId } from './browser-client.js';
 import { clearStreamLookups } from './stream-lookups.js';
 import { DEFAULT_BEST_STREAM_MODE, bestStreamMode } from './best-stream.js';
 import { levellingMode, levellingPreamp } from './computer-levelling.js';
@@ -166,6 +168,8 @@ const DEFAULT_SETTINGS = {
   tunerCardSize: TUNER_CARD_SMALL,
   nowPlayingBackgroundBlur: DEFAULT_NOW_PLAYING_BACKGROUND_BLUR,
   soundMeter: true,
+  computerMusicView: 'albums',
+  computerVideoView: 'movies',
   volumeLevelling: 'off',
   levellingPreamp: 0,
   bestStreamMode: DEFAULT_BEST_STREAM_MODE,
@@ -238,6 +242,12 @@ export function normalizeSettings(value) {
     nowPlayingBackgroundBlur: normalizeNowPlayingBackgroundBlur(source.nowPlayingBackgroundBlur),
     // Only an explicit false turns it off; older builds keep the field as is.
     soundMeter: source.soundMeter !== false,
+    computerMusicView: ['albums', 'artists', 'songs', 'genres', 'folders'].includes(source.computerMusicView)
+      ? source.computerMusicView
+      : DEFAULT_SETTINGS.computerMusicView,
+    computerVideoView: ['movies', 'shows', 'videos', 'folders'].includes(source.computerVideoView)
+      ? source.computerVideoView
+      : DEFAULT_SETTINGS.computerVideoView,
     volumeLevelling: levellingMode(source),
     levellingPreamp: levellingPreamp(source),
     bestStreamMode: bestStreamMode(source),
@@ -295,11 +305,15 @@ export function normalizeFavoriteItem(value, options = {}) {
       _extra: { ...value._extra, computer },
     };
   }
+  const pendingArt = pendingProviderArtwork(value);
   const normalized = makeItem(value);
   const extra = normalized._extra && typeof normalized._extra === 'object'
     && !Array.isArray(normalized._extra)
     ? { ...normalized._extra }
     : normalized._extra;
+  if (!normalized.thumbnail && pendingArt && !(extra && extra.artworkUrl)) {
+    normalized.thumbnail = pendingArt;
+  }
   // Asset relay IDs are random, scoped to one app session, and expire. Keep
   // the adapter's canonical artwork URL in `_extra`, but never write a dead
   // local token into saved favorites. The visible-card hydrator will obtain a
@@ -586,14 +600,16 @@ export function withComputerStars(change) {
   return loadComputerStars().then((loaded) => loaded && change());
 }
 
-function changeLocalStars(add, remove) {
+function changeLocalStars(add, remove, { metadataUpdate = false } = {}) {
   const job = { add, remove };
-  for (const item of add.toReversed()) item._extra.computer.pendingStar = ++optimisticSequence;
+  if (!metadataUpdate) {
+    for (const item of add.toReversed()) item._extra.computer.pendingStar = ++optimisticSequence;
+  }
   pendingStars.push(job);
   const settle = (field, items) => {
     const ids = new Set(items);
     job[field] = job[field].filter((item) => !ids.has(item));
-    if (field === 'add') {
+    if (field === 'add' && !metadataUpdate) {
       for (const item of items) delete item._extra.computer.pendingStar;
     }
   };
@@ -981,7 +997,13 @@ export function persistFavoriteMetadata(item) {
     Object.assign(computer, { starredAt: previous.starredAt, starSequence: previous.starSequence });
     if (previous.pendingStar) computer.pendingStar = previous.pendingStar;
     if (normalized.title === saved.title && JSON.stringify(computer) === JSON.stringify(previous)) return true;
+    const beforeSnap = JSON.stringify(localFavoriteSnapshot(saved));
     Object.assign(saved, normalized, { __revision: (saved.__revision || 0) + 1 });
+    const afterSnap = JSON.stringify(localFavoriteSnapshot(saved));
+    if (localStarsStatus === 'loaded' && confirmedStars.has(saved.id) && beforeSnap !== afterSnap) {
+      confirmedStars.set(saved.id, saved);
+      changeLocalStars([saved], [], { metadataUpdate: true });
+    }
     state.favorites = [...state.favorites];
     emit('favorites-change', state.favorites);
     return true;
@@ -1166,6 +1188,68 @@ function loadSettings() {
 
 /* ============ Init ============ */
 
+function migrateLegacyBrowserFavoriteIds() {
+  const remap = new Map();
+  const seen = new Set();
+  let changed = false;
+  const next = [];
+  for (const item of state.favorites) {
+    if (item && (item.source === 'browser' || item.stream_kind === 'web')) {
+      const cleanUrl = canonicalWebUrl(item.stream_url || item.source_url || '');
+      if (cleanUrl) {
+        const legacyId = legacyBrowserFavoriteId(cleanUrl);
+        const freshId = browserFavoriteId(cleanUrl);
+        if (item.id === legacyId && freshId !== legacyId) {
+          remap.set(legacyId, freshId);
+          changed = true;
+          if (seen.has(freshId)) continue;
+          seen.add(freshId);
+          next.push({ ...item, id: freshId });
+          continue;
+        }
+      }
+    }
+    if (item?.id && seen.has(item.id)) continue;
+    if (item?.id) seen.add(item.id);
+    next.push(item);
+  }
+  if (!changed) return;
+  state.favorites = next;
+  persistFavorites(next);
+  try {
+    const rawGroups = localStorage.getItem(STORAGE_KEYS.favoriteGroups);
+    if (rawGroups) {
+      const parsed = JSON.parse(rawGroups);
+      if (parsed && typeof parsed === 'object' && parsed.assign && typeof parsed.assign === 'object') {
+        let gChanged = false;
+        for (const [oldId, newId] of remap) {
+          if (Object.hasOwn(parsed.assign, oldId)) {
+            if (!Object.hasOwn(parsed.assign, newId)) parsed.assign[newId] = parsed.assign[oldId];
+            delete parsed.assign[oldId];
+            gChanged = true;
+          }
+        }
+        if (gChanged) localStorage.setItem(STORAGE_KEYS.favoriteGroups, JSON.stringify(parsed));
+      }
+    }
+    const rawNames = localStorage.getItem(STORAGE_KEYS.favoriteNames);
+    if (rawNames) {
+      const parsed = JSON.parse(rawNames);
+      if (parsed && typeof parsed === 'object' && parsed.names && typeof parsed.names === 'object') {
+        let nChanged = false;
+        for (const [oldId, newId] of remap) {
+          if (Object.hasOwn(parsed.names, oldId)) {
+            if (!Object.hasOwn(parsed.names, newId)) parsed.names[newId] = parsed.names[oldId];
+            delete parsed.names[oldId];
+            nChanged = true;
+          }
+        }
+        if (nChanged) localStorage.setItem(STORAGE_KEYS.favoriteNames, JSON.stringify(parsed));
+      }
+    }
+  } catch (_) {}
+}
+
 export async function initState() {
   // A localhost port is part of the browser origin. Restore a saved handoff
   // before reading any local keys when Settings deliberately changed that port.
@@ -1176,6 +1260,7 @@ export async function initState() {
   localStarsStatus = 'idle';
   confirmedStars = new Map();
   favoritesKnown = loadFavorites();
+  if (favoritesKnown) migrateLegacyBrowserFavoriteIds();
   loadSettings();
   // Tidy only after the restore, when the saved favorites are known.
   if (favoritesKnown) {
@@ -1214,6 +1299,7 @@ export function clearCache() {
     localStorage.removeItem(STORAGE_KEYS.volume);
     localStorage.removeItem(STORAGE_KEYS.jobs);
     localStorage.removeItem(STORAGE_KEYS.favoriteGroups);
+    localStorage.removeItem('worldmedia.computer.favgroups.v1');
     localStorage.removeItem(STORAGE_KEYS.favoriteNames);
     clearStreamLookups();
     clearStreamVerifications();

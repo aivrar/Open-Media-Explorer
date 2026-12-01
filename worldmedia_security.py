@@ -159,8 +159,6 @@ def read_json_body(headers: Mapping[str, str], stream: BinaryIO, *, max_bytes: i
         length = int(raw_length, 10)
     except (AttributeError, TypeError, ValueError):
         raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_CONTENT_LENGTH", "Content-Length is invalid.") from None
-    if length < 0:
-        raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_CONTENT_LENGTH", "Content-Length is invalid.")
     if length > max_bytes:
         raise ApiError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "BODY_TOO_LARGE", "JSON request body is too large.")
     body = stream.read(length)

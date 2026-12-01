@@ -1,4 +1,5 @@
-export const PERSONAL_TYPES = [['radio', 'Radio'], ['tv', 'TV'], ['audio', 'Audio'], ['video', 'Video']];
+export const PLAYLIST_TYPES = [['radio', 'Radio'], ['tv', 'TV'], ['audio', 'Audio'], ['video', 'Video']];
+export const PERSONAL_TYPES = [...PLAYLIST_TYPES, ['web', 'Web']];
 const typeIds = PERSONAL_TYPES.map(([id]) => id);
 
 /** Read a legacy single value or a selection array in toolbar order. An empty array means All. */
@@ -16,8 +17,10 @@ export function togglePersonalType(current, clicked) {
 }
 
 /** Labels for a selection that narrows the list. */
-export function personalTypeFilterLabels(value) {
-  const selected = normalizePersonalTypes(value);
-  if (selected.length === PERSONAL_TYPES.length) return [];
-  return PERSONAL_TYPES.filter(([id]) => selected.includes(id)).map(([, label]) => label);
+export function personalTypeFilterLabels(value, { includeWeb = true } = {}) {
+  const universe = includeWeb ? PERSONAL_TYPES : PLAYLIST_TYPES;
+  const universeIds = universe.map(([id]) => id);
+  const selected = normalizePersonalTypes(value).filter((id) => universeIds.includes(id));
+  if (selected.length === universe.length) return [];
+  return universe.filter(([id]) => selected.includes(id)).map(([, label]) => label);
 }

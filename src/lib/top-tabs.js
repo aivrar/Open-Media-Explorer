@@ -4,6 +4,7 @@ export const TOP_TABS = Object.freeze({
   computer: 'Computer',
   'now-playing': 'Now Playing',
   visualizer: 'Visualizer',
+  browser: 'Browser',
   about: 'About',
 });
 

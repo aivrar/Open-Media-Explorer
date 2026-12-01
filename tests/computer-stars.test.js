@@ -5,7 +5,7 @@ import { createComputerLibrary } from '../src/lib/computer-library.js';
 import { computerItemForView, createComputerSearch } from '../src/modes/library/computer.js';
 import { makeComputerItem } from '../src/lib/computer-play.js';
 import { saveEqState, loadEqState, setStationEqPreset } from '../src/lib/eq-store.js';
-import { assignFavoriteToGroup, createFavoriteGroup } from '../src/lib/favorite-groups.js';
+import { assignFavoriteToGroup, COMPUTER_FAVORITE_GROUPS_KEY, createFavoriteGroup } from '../src/lib/favorite-groups.js';
 import { moveFavoritesToNewIds } from '../src/lib/favorite-migration.js';
 import { renameFavorite } from '../src/lib/favorite-rename.js';
 import { getPersistenceWarnings, clearPersistenceFailure } from '../src/lib/persistence-notice.js';
@@ -113,7 +113,8 @@ test('local stars load, batch by 2,000, roll back failed writes and stay out of 
   assert.equal(moveFavorite(single.id, 'top'), false);
   assert.equal(moveFavorite(radio.id, 'top'), true);
   const group = createFavoriteGroup('Portable').group;
-  assert.equal(assignFavoriteToGroup(single.id, group.id).ok, false);
+  assert.equal(assignFavoriteToGroup(single.id, group.id).ok, true);
+  assert.equal(Object.values(captureProfileStorage(storage)).some((value) => value.includes('computer:')), false);
   assert.equal(renameFavorite(single.id, 'Renamed').ok, false);
   saveEqState({ ...loadEqState(), favorites: { [single.id]: {} }, assignments: { [single.id]: 'flat' } });
   assert.equal(Object.hasOwn(setStationEqPreset(loadEqState(), [single.id], 'flat').assignments, single.id), false);
@@ -121,7 +122,7 @@ test('local stars load, batch by 2,000, roll back failed writes and stay out of 
   assert.equal(moveFavoritesToNewIds(new Map([[radio.id, moved]]), storage).moved, 1);
   await idle();
   assert.equal(server.stars.has(id(3)), true);
-  assert.equal([...data.values()].some((raw) => raw.includes('computer:')), false);
+  assert.equal([...data.entries()].filter(([k]) => k !== COMPUTER_FAVORITE_GROUPS_KEY).some(([, raw]) => raw.includes('computer:')), false);
   assert.deepEqual(JSON.parse(data.get(STORAGE_KEYS.favorites)).map(({ id }) => id), [moved.id, 'radio:second']);
 
   const previousSource = view.activeSource;
@@ -175,9 +176,13 @@ test('the new catalog and moved stars are visible together, including an existin
     moved: [[id(1), id(2)], [id(3), id(4)]] };
   await library.refreshAvailability();
   const expected = [
-    ['computer:' + id(4), 'Video 4', false],
-    ['computer:' + id(2), 'Video 1', false],
+    ['computer:' + id(4), 'Concert 4', false],
+    ['computer:' + id(2), 'Concert 2', false],
   ];
+  assert.deepEqual(getState().favorites.map((item) => [item.id, item.title]), [
+    ['computer:' + id(4), 'Video 4'],
+    ['computer:' + id(2), 'Video 1'],
+  ]);
   assert.deepEqual(catalogViews, [expected]);
   assert.deepEqual(favoriteViews, [expected]);
   assert.deepEqual(search('Concert', library.getComputerLibrary()).map(({ id }) => id),

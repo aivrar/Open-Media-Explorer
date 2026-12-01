@@ -1,0 +1,481 @@
+"""Unit tests for the Browser tab bookmark store, ad/tracker filter, and WASAPI loopback."""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import struct
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+import worldmedia_server
+from worldmedia_browser import NativeBrowserHost, normalize_eq_curve_payload, youtube_thumbnail_for_url
+from worldmedia_cache_policy import cache_stats, load_cache_policy, prune_caches, save_cache_policy
+from worldmedia_browser_store import (
+    BrowserBookmarkStore,
+    DEFAULT_BOOKMARKS,
+    extract_page_artwork_candidates,
+    extract_page_artwork_url,
+    is_auth_popup_url,
+    is_blocked_ad_request,
+    normalize_web_url,
+    origin_artwork_fallbacks,
+    youtube_thumbnail_url,
+)
+from worldmedia_loopback import PCM_SAMPLE_RATE, PCM_SAMPLES, PcmRingBuffer, ProcessAudioLoopback
+
+
+class BrowserStoreTests(unittest.TestCase):
+    def test_url_normalization_accepts_http_https_and_bare_domains(self) -> None:
+        self.assertEqual(normalize_web_url("youtube.com"), "https://youtube.com/")
+        self.assertEqual(normalize_web_url("https://soundcloud.com/discover?q=1"), "https://soundcloud.com/discover?q=1")
+        for bad in ("", "   ", "javascript:alert(1)", "file:///C:/Windows", "data:text/html,hi", "http://user:pass@example.com"):
+            with self.assertRaises(ValueError, msg=f"should reject {bad!r}"):
+                normalize_web_url(bad)
+
+    def test_ad_filter_blocks_third_party_ad_networks_and_keeps_media_cdns(self) -> None:
+        page = "https://www.youtube.com/watch?v=abc"
+        self.assertTrue(is_blocked_ad_request("https://googleads.g.doubleclick.net/pagead/ads", page))
+        self.assertTrue(is_blocked_ad_request("https://cdn.taboola.com/libtrc/loader.js", page))
+        self.assertTrue(is_blocked_ad_request("https://ib.adnxs.com/ut/v3", page))
+        # Media and primary site hosts are never blocked.
+        self.assertFalse(is_blocked_ad_request("https://rr1---sn.googlevideo.com/videoplayback", page))
+        self.assertFalse(is_blocked_ad_request("https://i.ytimg.com/vi/abc/hqdefault.jpg", page))
+        self.assertFalse(is_blocked_ad_request("https://cf-media.sndcdn.com/track.mp3", "https://soundcloud.com/"))
+        # Same-site requests are exempt.
+        self.assertFalse(is_blocked_ad_request("https://www.doubleclick.net/info", "https://doubleclick.net/"))
+
+    def test_auth_popup_detection(self) -> None:
+        self.assertTrue(is_auth_popup_url("https://accounts.google.com/o/oauth2/v2/auth"))
+        self.assertTrue(is_auth_popup_url("https://tenant.auth0.com/authorize"))
+        self.assertFalse(is_auth_popup_url("https://example.com/oauth/authorize"))
+        self.assertFalse(is_auth_popup_url("https://www.youtube.com/watch?v=123"))
+
+    def test_bookmark_store_seeds_defaults_and_persists_save_and_remove(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "browser-bookmarks.json"
+            store = BrowserBookmarkStore(path)
+            initial = store.list()
+            self.assertEqual(len(initial), len(DEFAULT_BOOKMARKS))
+
+            saved = store.save({"title": "KEXP", "url": "kexp.org", "category": "Radio"})
+            self.assertFalse(saved["replaced"])
+            self.assertEqual(saved["bookmark"]["url"], "https://kexp.org/")
+            self.assertTrue(path.is_file())
+
+            # Updating same URL replaces in place.
+            updated = store.save({"title": "KEXP 90.3 FM", "url": "https://kexp.org/", "category": "Radio"})
+            self.assertTrue(updated["replaced"])
+            self.assertEqual(updated["bookmark"]["id"], saved["bookmark"]["id"])
+
+            remaining = store.remove(saved["bookmark"]["id"])
+            self.assertEqual(len(remaining), len(DEFAULT_BOOKMARKS))
+
+    def test_bookmark_store_restore_defaults_brings_back_missing_starters_and_keeps_custom(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "browser-bookmarks.json"
+            store = BrowserBookmarkStore(path)
+            store.save({"title": "My Blog", "url": "https://example.org/blog", "category": "Web"})
+            store.remove("web-youtube")
+            store.remove("web-tubi")
+            ids_before = {item["id"] for item in store.list()}
+            self.assertNotIn("web-youtube", ids_before)
+            self.assertNotIn("web-tubi", ids_before)
+
+            restored = store.restore_defaults()
+            ids_after = {item["id"] for item in restored}
+            urls_after = {item["url"] for item in restored}
+            self.assertIn("web-youtube", ids_after)
+            self.assertIn("web-tubi", ids_after)
+            self.assertIn("https://example.org/blog", urls_after)
+            self.assertEqual(len(restored), len(DEFAULT_BOOKMARKS) + 1)
+
+    def test_extract_page_artwork_url_prefers_og_image_skips_svg_and_blocks_private(self) -> None:
+        html = (
+            b'<html><head>'
+            b'<link rel="icon" type="image/svg+xml" href="/logo.svg">'
+            b'<link rel="apple-touch-icon" href="/apple-touch.png">'
+            b'<meta property="og:image" content="/media/hero.jpg">'
+            b'</head><body></body></html>'
+        )
+        self.assertEqual(
+            extract_page_artwork_url(html, "https://example.org/watch/1"),
+            "https://example.org/media/hero.jpg",
+        )
+        # Skips SVG and private loopback hosts, falls back to raster icon.
+        html_fallback = (
+            b'<html><head>'
+            b'<meta property="og:image" content="http://127.0.0.1/secret.png">'
+            b'<meta name="twitter:image" content="https://example.org/card.svg">'
+            b'<link rel="icon" href="/favicon-32.png">'
+            b'</head></html>'
+        )
+        self.assertEqual(
+            extract_page_artwork_url(html_fallback, "https://example.org/"),
+            "https://example.org/favicon-32.png",
+        )
+        self.assertEqual(
+            youtube_thumbnail_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        )
+        self.assertEqual(youtube_thumbnail_url("https://www.youtube.com/"), "")
+        self.assertEqual(
+            extract_page_artwork_candidates(html, "https://example.org/watch/1"),
+            [
+                "https://example.org/media/hero.jpg",
+                "https://example.org/apple-touch.png",
+                "https://example.org/apple-touch-icon.png",
+                "https://example.org/favicon.ico",
+            ],
+        )
+        self.assertEqual(
+            origin_artwork_fallbacks("https://mixcloud.com/live"),
+            ["https://mixcloud.com/apple-touch-icon.png", "https://mixcloud.com/favicon.ico"],
+        )
+
+    def test_preview_artwork_handler_returns_public_relay_url_and_falls_back(self) -> None:
+        from unittest import mock
+        from worldmedia_catalog import AssetRegistration
+
+        class _DummyHandler:
+            _handle_browser_preview_artwork = worldmedia_server.WorldMediaHandler._handle_browser_preview_artwork
+
+        candidates = [
+            "https://cdn.example.org/broken-og.jpg",
+            "https://cdn.example.org/working-icon.png",
+        ]
+        token_urls: dict[str, str] = {}
+        read_calls: list[str] = []
+
+        def fake_register(payload):
+            token = f"tok-{len(token_urls) + 1}"
+            token_urls[token] = payload["url"]
+            return AssetRegistration(
+                token=token,
+                url=payload["url"],
+                source_id=payload["source_id"],
+                item_id=payload["item_id"],
+                expires_at=time.time() + 300.0,
+            )
+
+        def fake_read(token: str):
+            url = token_urls[token]
+            read_calls.append(url)
+            if "broken-og" in url:
+                raise RuntimeError("404 upstream")
+            return object()
+
+        worldmedia_server.WEB_PREVIEW_CACHE.clear()
+        with (
+            mock.patch.object(worldmedia_server, "_fetch_web_page_artwork_candidates", return_value=candidates),
+            mock.patch.object(worldmedia_server.ASSET_REGISTRY, "register", side_effect=fake_register),
+            mock.patch.object(worldmedia_server.ASSET_REGISTRY, "read", side_effect=fake_read),
+            mock.patch.object(worldmedia_server, "load_cache_policy", return_value={"save_caches": False}),
+        ):
+            res = _DummyHandler()._handle_browser_preview_artwork({
+                "url": "https://example.org/",
+                "item_id": "web-example",
+            })
+        self.assertEqual(res["relay_url"], "/api/v1/assets/tok-2")
+        self.assertEqual(res["artwork_url"], "https://cdn.example.org/working-icon.png")
+        self.assertEqual(read_calls, candidates)
+
+
+class LoopbackBufferTests(unittest.TestCase):
+    def test_ring_buffer_preserves_order_and_handles_silence(self) -> None:
+        buf = PcmRingBuffer(size=8)
+        raw = struct.pack("<6f", 1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
+        buf.write_bytes(raw)
+        buf.write_bytes(struct.pack("<4f", 7.0, 8.0, 9.0, 10.0))
+        seq, snap, has_audio = buf.snapshot()
+        self.assertTrue(has_audio)
+        self.assertEqual(seq, 2)
+        self.assertEqual(struct.unpack("<8f", snap), (3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0))
+
+        buf.write_bytes(b"\x00" * (8 * 4), silent=True)
+        _seq2, snap2, _ = buf.snapshot()
+        self.assertEqual(struct.unpack("<8f", snap2), (0.0,) * 8)
+
+    def test_process_loopback_activates_cleanly_on_windows_10_2004_plus(self) -> None:
+        cap = ProcessAudioLoopback(idle_timeout=1.0)
+        if not cap.available:
+            self.skipTest("WASAPI Process Loopback requires Windows 10 2004+.")
+        try:
+            packet = cap.encode_binary_packet(pid=os.getpid())
+            self.assertIsNotNone(packet)
+            self.assertEqual(len(packet), 8 + PCM_SAMPLES * 4)
+            _seq, rate = struct.unpack("<II", packet[:8])
+            self.assertEqual(rate, PCM_SAMPLE_RATE)
+        finally:
+            self.assertTrue(cap.stop(timeout=2.0))
+
+
+class BrowserAudioHttpTests(unittest.TestCase):
+    def test_audio_pcm_route_accepts_since_query_and_returns_binary_frames(self) -> None:
+        server = worldmedia_server.ThreadingServer(("127.0.0.1", 0), worldmedia_server.WorldMediaHandler)
+        port = server.server_port
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        fake_packet = struct.pack("<II", 7, PCM_SAMPLE_RATE) + (b"\x00" * (PCM_SAMPLES * 4))
+        orig_read = worldmedia_server.BROWSER_HOST.read_audio_pcm
+
+        def fake_read(*, since_seq: int = -1):
+            return None if since_seq >= 7 else fake_packet
+
+        worldmedia_server.BROWSER_HOST.read_audio_pcm = fake_read
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/api/v1/session")
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 200)
+            token = json.loads(resp.read())["data"]["token"]
+
+            headers = {"X-WorldMedia-Token": token}
+            conn.request("GET", "/api/v1/browser/audio-pcm", headers=headers)
+            r1 = conn.getresponse()
+            body1 = r1.read()
+            self.assertEqual(r1.status, 200)
+            self.assertEqual(len(body1), 8 + PCM_SAMPLES * 4)
+            self.assertEqual(struct.unpack("<II", body1[:8]), (7, PCM_SAMPLE_RATE))
+
+            # Query parameter ?since=0 must be accepted (not rejected with 400 QUERY_NOT_ALLOWED).
+            conn.request("GET", "/api/v1/browser/audio-pcm?since=0", headers=headers)
+            r2 = conn.getresponse()
+            body2 = r2.read()
+            self.assertEqual(r2.status, 200)
+            self.assertEqual(len(body2), 8 + PCM_SAMPLES * 4)
+
+            # Up-to-date ?since=7 returns 204 No Content.
+            conn.request("GET", "/api/v1/browser/audio-pcm?since=7", headers=headers)
+            r3 = conn.getresponse()
+            r3.read()
+            self.assertEqual(r3.status, 204)
+
+            # EQ action validates and applies curve over authenticated POST.
+            eq_body = json.dumps({
+                "action": "eq",
+                "curve": {"preamp": 3.5, "bands": [6, 3, 0, -2, 0, 1, 2, 3, 4, 5], "bypassed": False},
+            }).encode("utf-8")
+            conn.request(
+                "POST",
+                "/api/v1/browser/action",
+                body=eq_body,
+                headers={
+                    "X-WorldMedia-Token": token,
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "Content-Type": "application/json",
+                },
+            )
+            r4 = conn.getresponse()
+            payload4 = json.loads(r4.read())
+            self.assertEqual(r4.status, 200)
+            self.assertTrue(payload4["ok"])
+            conn.close()
+        finally:
+            worldmedia_server.BROWSER_HOST.read_audio_pcm = orig_read
+            server.shutdown()
+            server.server_close()
+
+
+class BrowserEqAndHandoffTests(unittest.TestCase):
+    def test_normalize_eq_curve_clamps_ranges_and_handles_invalid_values(self) -> None:
+        curve = normalize_eq_curve_payload({
+            "preamp": 99,
+            "bands": [20, -25, "bad", float("nan"), 3.5],
+            "q": [0.01, 50, "x"],
+            "bypassed": False,
+        })
+        self.assertEqual(curve["preamp"], 6.0)
+        self.assertEqual(curve["bands"][:5], [12.0, -12.0, 0.0, 0.0, 3.5])
+        self.assertEqual(len(curve["bands"]), 10)
+        self.assertEqual(curve["q"][0], 0.25)
+        self.assertEqual(curve["q"][1], 8.0)
+        self.assertFalse(curve["bypassed"])
+
+    def test_pause_media_auto_mutes_when_browser_still_reports_audio(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            host = NativeBrowserHost(Path(tmp) / "wv2")
+            try:
+                with host._lock:
+                    host._state["playing_audio"] = True
+                    host._state["muted"] = False
+                host.pause_media(auto_mute_fallback=True)
+                time.sleep(0.32)
+                self.assertTrue(host.state()["muted"])
+                self.assertTrue(host._auto_muted)
+
+                # Navigating to a fresh URL clears auto-mute automatically.
+                host.navigate("https://bandcamp.com/")
+                self.assertFalse(host.state()["muted"])
+                self.assertFalse(host._auto_muted)
+            finally:
+                host.shutdown()
+
+    def test_youtube_thumbnail_extraction(self) -> None:
+        self.assertEqual(
+            youtube_thumbnail_for_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123"),
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        )
+        self.assertEqual(
+            youtube_thumbnail_for_url("https://youtu.be/dQw4w9WgXcQ"),
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        )
+        self.assertEqual(
+            youtube_thumbnail_for_url("https://www.youtube.com/shorts/dQw4w9WgXcQ"),
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        )
+        self.assertEqual(youtube_thumbnail_for_url("https://www.youtube.com/"), "")
+        self.assertEqual(youtube_thumbnail_for_url("https://bandcamp.com/"), "")
+
+    def test_non_auth_sized_popup_navigates_in_tab_and_toggle_play_resumes(self) -> None:
+        class FakeCore:
+            def __init__(self) -> None:
+                self.IsMuted = False
+                self.scripts: list[str] = []
+                self.navigated: list[str] = []
+
+            def ExecuteScriptAsync(self, script: str) -> None:
+                self.scripts.append(script)
+
+            def Navigate(self, url: str) -> None:
+                self.navigated.append(url)
+
+        class FakeArgs:
+            def __init__(self, uri: str, user_initiated: bool = True) -> None:
+                self.Uri = uri
+                self.IsUserInitiated = user_initiated
+                self.Handled = False
+
+        with tempfile.TemporaryDirectory() as tmp:
+            host = NativeBrowserHost(Path(tmp))
+            fake_core = FakeCore()
+            host._core = fake_core
+            host._run_on_ui = lambda fn, wait=False, timeout=2.0: fn()
+
+            # SomaFM web player popup stays in the tab instead of spawning a floating window.
+            soma_args = FakeArgs("https://somafm.com/player/#/now-playing/groovesalad", user_initiated=True)
+            host._on_new_window_requested(fake_core, soma_args)
+            self.assertTrue(soma_args.Handled)
+            self.assertEqual(fake_core.navigated, ["https://somafm.com/player/#/now-playing/groovesalad"])
+
+            # OAuth popups also stay inside our hardened isolated WebView2 (no unmanaged popup escape).
+            oauth_args = FakeArgs("https://accounts.google.com/o/oauth2/v2/auth", user_initiated=True)
+            host._on_new_window_requested(fake_core, oauth_args)
+            self.assertTrue(oauth_args.Handled)
+            self.assertEqual(fake_core.navigated[-1], "https://accounts.google.com/o/oauth2/v2/auth")
+
+            # toggle_play(play=True) clears auto-mute and runs the resume script.
+            with host._lock:
+                host._auto_muted = True
+                host._state["muted"] = True
+                host._state["playing_audio"] = False
+                fake_core.IsMuted = True
+            host.toggle_play(play=True)
+            self.assertFalse(fake_core.IsMuted)
+            self.assertFalse(host.state()["muted"])
+            self.assertTrue(any("resumeLast" in s for s in fake_core.scripts))
+            host.shutdown(timeout=0.2)
+
+
+class CachePolicyTests(unittest.TestCase):
+    def test_prune_removes_old_disposable_files_but_never_touches_state_or_cookies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_file = root / "state" / "playlists.json"
+            cookies_file = root / "webview2_browser_data" / "EBWebView" / "Default" / "Network" / "Cookies"
+            old_cache = root / "cache" / "old-thumb.bin"
+            fresh_cache = root / "cache" / "fresh-thumb.bin"
+            browser_cache = root / "webview2_browser_data" / "EBWebView" / "Default" / "Cache" / "f_0001"
+            for path in (state_file, cookies_file, old_cache, fresh_cache, browser_cache):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"x" * 2048)
+
+            now = time.time()
+            os.utime(old_cache, (now - 20 * 86400, now - 20 * 86400))
+            os.utime(fresh_cache, (now - 60, now - 60))
+            os.utime(browser_cache, (now - 60, now - 60))
+
+            save_cache_policy(root, {"save_caches": True, "max_age_days": 14, "max_size_mb": 500})
+            self.assertEqual(load_cache_policy(root)["max_age_days"], 14)
+
+            pruned = prune_caches(root, now=now)
+            self.assertEqual(pruned["removed_files"], 1)
+            self.assertFalse(old_cache.exists())
+            self.assertTrue(fresh_cache.exists())
+            self.assertTrue(browser_cache.exists())
+            self.assertTrue(state_file.exists())
+            self.assertTrue(cookies_file.exists())
+
+            # Manual purge clears all remaining disposable caches, still keeping state + cookies.
+            purged = prune_caches(root, force_all=True, now=now)
+            self.assertEqual(purged["removed_files"], 2)
+            self.assertEqual(cache_stats(root)["total_bytes"], 0)
+            self.assertTrue(state_file.exists())
+            self.assertTrue(cookies_file.exists())
+
+    def test_security_and_hardening_guards(self) -> None:
+        # Loopback/localhost addresses (including short/hex/octal IPv4 & backslash) and query-only OAuth spoofs are rejected.
+        for bad in (
+            "http://127.0.0.1:9124/",
+            "http://localhost:9124/api/v1/session",
+            "http://[::1]:9124/",
+            "http://0.0.0.0/",
+            "http://127.1/",
+            "http://0x7f000001/",
+            "http://0177.0.0.1/",
+            "http://017700000001/",
+            "http://127.0.0.1\\foo",
+            "https://@example.com/",
+            "https://example.com:99999/",
+        ):
+            with self.assertRaises(ValueError, msg=f"must reject {bad!r}"):
+                normalize_web_url(bad)
+        self.assertFalse(is_auth_popup_url("https://evil.example/?next=/login"))
+        self.assertFalse(is_auth_popup_url("http://127.0.0.1:9124/login"))
+        self.assertTrue(is_auth_popup_url("https://accounts.google.com/o/oauth2/v2/auth"))
+
+        # Cache policy rejects coerced string booleans and bool ints.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy = save_cache_policy(root, {"save_caches": "false", "max_age_days": False, "max_size_mb": True})
+            self.assertTrue(policy["save_caches"])
+            self.assertEqual(policy["max_age_days"], 14)
+            self.assertEqual(policy["max_size_mb"], 500)
+
+        # Shutdown disposes the native WebView2 control before marking _disposed.
+        with tempfile.TemporaryDirectory() as tmp:
+            host = NativeBrowserHost(Path(tmp))
+            disposed_flag = [False]
+
+            class FakeControl:
+                Visible = True
+
+                def Dispose(self) -> None:
+                    disposed_flag[0] = True
+
+            class FakeForm:
+                IsDisposed = False
+                Disposing = False
+                IsHandleCreated = True
+                InvokeRequired = False
+
+                class Controls:
+                    @staticmethod
+                    def Remove(_ctrl) -> None:
+                        pass
+
+            class FakeWin:
+                native = FakeForm()
+
+            host._window = FakeWin()
+            host._webview = FakeControl()
+            host.shutdown(timeout=0.5)
+            self.assertTrue(disposed_flag[0])
+            self.assertTrue(host._disposed)
+
+
+if __name__ == "__main__":
+    unittest.main()

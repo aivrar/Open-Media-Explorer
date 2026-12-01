@@ -16,7 +16,7 @@ import {
   runSearch, onSentinelVisible, retrySources, loadMoreNow,
 } from './chain.js';
 import { buildSidebar } from './sidebar.js';
-import { buildPersonalControls } from './personal-controls.js';
+import { buildBrowseControls, buildPersonalControls } from './personal-controls.js';
 import { isPersonalSource, personalFilters } from './personal.js';
 import { updateComputerHits } from './computer.js';
 
@@ -117,6 +117,7 @@ export function buildShell() {
   });
   searchBar.appendChild(el('div', { className: 'library-filters' }, ui.chipsHost, ui.filterCount));
   searchBar.appendChild(buildPersonalControls());
+  searchBar.appendChild(buildBrowseControls());
 
   const main = el('section', { className: 'library-main' }, searchBar);
   const resultsArea = el('div', { className: 'results', attrs: { 'data-role': 'results' } });

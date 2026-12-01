@@ -11,11 +11,13 @@ WorldMediaWindows-data\
   state\                 launcher.json, profile-preferences.json,
                          profile-preferences-extra.json, playlists.json,
                          song-log.json, starred-songs.json,
+                         browser-bookmarks.json, cache-policy.json,
                          computer-folders.json, computer-library.json,
                          computer-stars.json
   station-images\        your own station pictures (made when you open it)
   logs\                  native.log and runtime diagnostics
-  webview2_data\         WebView2 browser profile and localStorage
+  webview2_data\         main app WebView2 profile and localStorage
+  webview2_browser_data\ isolated Browser tab WebView2 profile (cookies, site storage)
 downloads\               downloads, recordings, backups and exports
 tools\ffmpeg\           managed portable FFmpeg (if selected)
 frontend\                 packaged UI assets in the folder build
@@ -127,6 +129,24 @@ and their details stay on your computer.
 Audio and subtitle choices and audiobook positions are saved in
 `state/profile-preferences-extra.json`. **Volume levelling** and
 **Pre-amp** are saved with the other settings.
+
+## Browser tab profile and cache policy
+
+The optional **Browser** tab runs in its own isolated WebView2 profile under
+`WorldMediaWindows-data\webview2_browser_data\`, separate from the main app's
+`webview2_data\` profile. Sites you visit in the Browser tab connect directly
+from that profile rather than through the ten-source catalog allowlist, while
+loopback and private-network destinations remain blocked.
+
+- `state/browser-bookmarks.json` stores saved Browser bookmarks and Browser tab
+  preferences.
+- `state/cache-policy.json` stores the **Settings → Storage** cache retention
+  and size-cap settings.
+- `webview2_browser_data\` stores cookies, local storage, and site logins from
+  websites you visit in the Browser tab. **Keep `WorldMediaWindows-data\` private
+  when copying or backing it up** so you do not inadvertently share website
+  logins. Use **Clear cookies** in the Browser tab to sign out of sites and
+  wipe Browser site storage.
 
 ## Favorites backup and migration
 

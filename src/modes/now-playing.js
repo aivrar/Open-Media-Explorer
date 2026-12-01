@@ -22,11 +22,13 @@ import {
   removeFavorite as appRemoveFavorite, saveSettings, subscribe as appSubscribe,
 } from '../lib/state.js';
 import {
-  COMPUTER_CONVERTED_CHANGE, COMPUTER_LEVELLING_CHANGE, PLAYER_SILENT_CHANGE,
+  BROWSER_BAR_CHANGE, COMPUTER_CONVERTED_CHANGE, COMPUTER_LEVELLING_CHANGE, PLAYER_SILENT_CHANGE,
   getAudioSignal, getComputerLevellingDetails, getCurrentItem as appCurrentItem,
-  getNowPlaying as appNowPlaying, getCurrentPart, isComputerPlaybackConverted, isMediaAdvancing, isPlayerSilent,
+  getNowPlaying as appNowPlaying, getCurrentPart, isBrowserLeadingBar as appIsBrowserLeadingBar,
+  isComputerPlaybackConverted, isMediaAdvancing, isPlayerSilent,
 } from '../lib/player.js';
 import { durationTooltip, entryDurationText } from '../lib/computer-catalog.js';
+import { getComputerLibrary as appGetComputerLibrary, subscribeComputerLibrary as appSubscribeComputerLibrary } from '../lib/computer-library.js';
 import { isComputerItem } from '../lib/item-model.js';
 import { partLabel } from '../lib/media-parts.js';
 import { NOW_PLAYING_EVENT } from '../lib/now-playing.js';
@@ -34,11 +36,12 @@ import { bindSongStar as appBindSongStar } from '../lib/song-star.js';
 import { songStarBlock, starredSongs } from '../lib/starred-songs.js';
 import { favoriteNamesSnapshot, withFavoriteName } from '../lib/favorite-names.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupsSnapshot } from '../lib/favorite-groups.js';
+import { openCategoryMenu } from './library/card-category.js';
 import { getSourceLabel } from '../lib/sources.js';
 import { cleanBitrate, cleanCodec, formatStreamQuality } from '../lib/stream-quality.js';
 import { onPlayedStreamChange, playedStreamOf, stationStreamLabel } from '../lib/played-streams.js';
 import {
-  computerItemArtKey, computerItemArtSource, createComputerArtworkSwap, isArtworkRelayUrl, loadArtworkImage,
+  computerItemArtKey, computerItemArtSource, createComputerArtworkSwap, invalidateExpiredArtwork, isArtworkRelayUrl, loadArtworkImage,
   resolveArtworkRelay, stationImageSourceFor, STATION_IMAGE_CLASS,
 } from '../lib/artwork.js';
 import { onStationImagesChange as appOnStationImagesChange } from '../lib/station-images.js';
@@ -49,6 +52,14 @@ import { COPIED_LABEL, COPIED_MS, COPY_FAILED, COPY_LABEL } from '../lib/song-lo
 import { bestStreamAutoOn } from '../lib/best-stream.js';
 import { isTabShown } from '../lib/top-tabs.js';
 import { fetchWikipediaSummary, wikipediaQueryFor } from '../lib/wikipedia.js';
+import {
+  fetchBrowserState as appFetchBrowserState,
+  getBrowserState as appGetBrowserState,
+  isWebBookmarkItem,
+  makeLiveBrowserItem,
+  subscribeBrowserState as appSubscribeBrowserState,
+  webItemUrl,
+} from '../lib/browser-client.js';
 import { createBestStreamStatus } from './library/other-streams.js';
 import { enabledSurpriseSources, mountSurprise } from './now-playing-surprise.js';
 
@@ -78,8 +89,19 @@ export const NOW_PLAYING_TEXT = Object.freeze({
 
 /* ---------------- Pure parts: what is shown ---------------- */
 
+function browserHostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./i, ''); } catch (_) { return ''; }
+}
+
+function browserNowPlayingItem(bState, browserLeading = false) {
+  if (!bState || !bState.url) return null;
+  if (!browserLeading && bState.playing_audio !== true) return null;
+  return makeLiveBrowserItem(bState);
+}
+
 /** What kind of item it is, in a few words, or ''. */
 export function kindText(item) {
+  if (isWebBookmarkItem(item)) return 'Web Browser';
   const type = item?.type;
   const live = item?.delivery === 'live';
   if (isComputerItem(item)) return type === 'video' ? 'Video' : 'Music';
@@ -217,6 +239,18 @@ export function detailRows(item, { stream = null, playedMs = null, playing = fal
     rows.push(['Source', 'Computer']);
     return rows;
   }
+  if (isWebBookmarkItem(item)) {
+    const info = item._extra?.browser || {};
+    const site = info.site || browserHostOf(webItemUrl(item));
+    rows.push(['Source', 'Browser']);
+    if (site) rows.push(['Site', site]);
+    if (info.artist) rows.push(['Channel / Artist', info.artist]);
+    if (info.eqStatus === 'attached') rows.push(['Equalizer', 'Active']);
+    else if (info.eqStatus === 'direct') {
+      rows.push(['Equalizer', info.eqReason === 'drm' ? 'Direct (DRM stream)' : 'Direct (no CORS)']);
+    }
+    return rows;
+  }
   const source = getSourceLabel(item.source);
   if (source) rows.push(['Source', source]);
   const kind = kindText(item);
@@ -247,20 +281,27 @@ export function nowPlayingView({
   if (!item) return { empty: true };
   const shown = shownItem(item, favorite, names);
   const name = (typeof shown.title === 'string' && shown.title.trim()) || NOW_PLAYING_TEXT.untitled;
-  const categoryId = favorite && groups ? groups.groupOf(item.id) : '';
+  const categoryNames = favorite && groups
+    ? (typeof groups.namesOf === 'function'
+      ? groups.namesOf(item.id)
+      : [groups.nameOf(groups.groupOf(item.id))].filter(Boolean))
+    : [];
   const local = isComputerItem(item);
+  const web = isWebBookmarkItem(item);
   const { artist, album, episodeTitle } = item._extra?.computer || {};
   const localSubtitle = item.type === 'audio' ? [artist, album].filter(Boolean).join(' \u00b7 ') : episodeTitle || '';
+  const webInfo = item._extra?.browser || {};
+  const webSubtitle = [webInfo.artist, webInfo.site].filter(Boolean).join(' \u00b7 ');
   return {
     empty: false,
     name,
-    category: categoryId ? groups.nameOf(categoryId) || '' : '',
+    category: categoryNames.join(' \u00b7 '),
     kind: kindText(item),
-    part: local ? localSubtitle : partLabel(item, part),
+    part: local ? localSubtitle : web ? webSubtitle : partLabel(item, part),
     favorite: favorite === true,
     initials: artworkInitials(name),
     hue: initialsHue(name),
-    logo: item.type === 'radio' || item.type === 'tv',
+    logo: !web && (item.type === 'radio' || item.type === 'tv'),
     song: songView(item, nowPlaying),
     rows: detailRows(item, { stream, playedMs, playing, technical, levelling }),
   };
@@ -279,6 +320,10 @@ function defaultDeps() {
     win: globalThis.window,
     subscribe: appSubscribe,
     getCurrentItem: appCurrentItem,
+    getBrowserState: appGetBrowserState,
+    isBrowserLeadingBar: appIsBrowserLeadingBar,
+    fetchBrowserState: appFetchBrowserState,
+    subscribeBrowserState: appSubscribeBrowserState,
     getCurrentPart,
     getComputerLevellingDetails,
     isComputerPlaybackConverted,
@@ -305,6 +350,8 @@ function defaultDeps() {
     resolveArtwork: resolveArtworkRelay,
     customSourceFor: stationImageSourceFor,
     onStationImagesChange: appOnStationImagesChange,
+    getComputerLibrary: appGetComputerLibrary,
+    subscribeComputerLibrary: appSubscribeComputerLibrary,
     playedStream: () => getState().currentStream,
     bestStream: (item, options) => createBestStreamStatus(item, options),
     fetchWikipedia: (spec, opts) => (globalThis.window?.WORLDMEDIA_PROXY
@@ -374,6 +421,10 @@ export function mountNowPlaying(host, options = {}) {
   const title = make('h2', 'np-title', { id: 'np-title' });
   const fav = make('button', 'np-fav', { type: 'button', 'aria-pressed': 'false' });
   fav.innerHTML = STAR_SVG;
+  const listBtn = make('button', 'btn np-lists-btn', {
+    type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Add to Favorites category',
+  }, '+ Category');
+  listBtn.hidden = false;
   const category = make('p', 'np-category');
   const part = make('p', 'np-part');
 
@@ -417,7 +468,7 @@ export function mountNowPlaying(host, options = {}) {
 
   append(info,
     kind,
-    append(make('div', 'np-heading-row'), title, fav),
+    append(make('div', 'np-heading-row'), title, fav, listBtn),
     category,
     part,
     song,
@@ -472,31 +523,36 @@ export function mountNowPlaying(host, options = {}) {
   let best = null;
   let bestFor = null; // { id, auto } the "Better stream" line was made for
 
+  const activeItem = () => deps.getCurrentItem()
+    || browserNowPlayingItem(deps.getBrowserState?.(), Boolean(deps.isBrowserLeadingBar?.()));
   const favorite = (item) => Boolean(item && deps.isFavorite(item.id));
   const shownCurrent = () => {
-    const item = deps.getCurrentItem();
+    const item = activeItem();
     return shownItem(item, favorite(item), deps.favoriteNames());
   };
 
   function view() {
-    const item = deps.getCurrentItem();
+    const item = activeItem();
+    const web = isWebBookmarkItem(item);
     return nowPlayingView({
       item,
       favorite: favorite(item),
       names: deps.favoriteNames(),
       groups: item ? deps.favoriteGroups() : null,
       nowPlaying: deps.getNowPlaying(),
-      part: item ? deps.getCurrentPart(item.id) : null,
+      part: item && !web ? deps.getCurrentPart(item.id) : null,
       levelling: item ? deps.getComputerLevellingDetails(item.id) : null,
-      stream: item ? deps.playedStream(item) : null,
-      playedMs: item ? deps.playClock.played(item.id) : null,
-      playing: deps.isPlaying(),
+      stream: item && !web ? deps.playedStream(item) : null,
+      playedMs: item && !web ? deps.playClock.played(item.id) : null,
+      playing: web ? Boolean(deps.getBrowserState?.()?.playing_audio) : deps.isPlaying(),
       technical: deps.getSettings().showTechnicalDetails === true,
     });
   }
 
   /* -- The picture -- */
   function clearPicture() {
+    artImg.onload = null;
+    artImg.onerror = null;
     artImg.removeAttribute('src');
     artImg.classList.remove('loaded', STATION_IMAGE_CLASS);
     backdropImg.removeAttribute('src');
@@ -527,8 +583,22 @@ export function mountNowPlaying(host, options = {}) {
     if (signal.aborted) return '';
     const own = isArtworkRelayUrl(item.thumbnail) ? item.thumbnail.trim() : '';
     if (!own) return '';
-    await deps.loadImage(artImg, own, options);
-    return own;
+    try {
+      await deps.loadImage(artImg, own, options);
+      return own;
+    } catch (error) {
+      if (signal.aborted || error?.name === 'AbortError') throw error;
+      if (invalidateExpiredArtwork(item)) {
+        await deps.resolveArtwork(item, { priority: NOW_PLAYING_ART_PRIORITY });
+        if (signal.aborted) return '';
+        const retryOwn = isArtworkRelayUrl(item.thumbnail) ? item.thumbnail.trim() : '';
+        if (retryOwn) {
+          await deps.loadImage(artImg, retryOwn, options);
+          return retryOwn;
+        }
+      }
+      throw error;
+    }
   }
 
   // What the picture depends on: the item, the user's own picture and the
@@ -539,7 +609,11 @@ export function mountNowPlaying(host, options = {}) {
     // The user's picture wins; one that fails is dropped by artwork.js, which
     // changes this key, so the relay artwork matters only without it.
     const custom = deps.customSourceFor(shown) || '';
-    const own = !custom && isArtworkRelayUrl(item.thumbnail) ? item.thumbnail.trim() : '';
+    const own = !custom
+      ? (isWebBookmarkItem(item)
+        ? String(item._extra?.rawArtwork || item._extra?.artworkUrl || item.thumbnail || webItemUrl(item) || '').trim()
+        : (isArtworkRelayUrl(item.thumbnail) ? String(item.thumbnail || '').trim() : ''))
+      : '';
     return `${item.id}\u0000${custom}\u0000${own}`;
   }
 
@@ -598,12 +672,23 @@ export function mountNowPlaying(host, options = {}) {
   }
 
   /* -- The parts -- */
-  function renderFavorite(isFavorite) {
+  function renderFavorite(isFavorite, categoryText = '') {
     const label = isFavorite ? NOW_PLAYING_TEXT.removeFavorite : NOW_PLAYING_TEXT.addFavorite;
     fav.setAttribute('aria-pressed', isFavorite ? 'true' : 'false');
     fav.setAttribute('aria-label', label);
     fav.title = label;
     fav.classList.toggle('is-fav', isFavorite);
+    listBtn.hidden = false;
+    if (isFavorite && categoryText) {
+      setText(listBtn, `Categories: ${categoryText}`);
+      listBtn.title = `Favorites categories: ${categoryText}`;
+    } else if (isFavorite) {
+      setText(listBtn, 'Categories');
+      listBtn.title = 'Choose Favorites categories';
+    } else {
+      setText(listBtn, '+ Category');
+      listBtn.title = 'Add to Favorites and choose a category';
+    }
   }
 
   function renderSong(songPart) {
@@ -656,8 +741,8 @@ export function mountNowPlaying(host, options = {}) {
 
   function syncWiki(item) {
     const enabled = deps.getSettings?.()?.nowPlayingWikipedia !== false;
-    if (!enabled || !item || hidden() || typeof deps.fetchWikipedia !== 'function') {
-      if (!enabled || !item) clearWiki();
+    if (!enabled || !item || isWebBookmarkItem(item) || hidden() || typeof deps.fetchWikipedia !== 'function') {
+      if (!enabled || !item || isWebBookmarkItem(item)) clearWiki();
       return;
     }
     const shown = shownItem(item, favorite(item), deps.favoriteNames());
@@ -689,7 +774,7 @@ export function mountNowPlaying(host, options = {}) {
     best = null;
     bestHost.replaceChildren();
     bestFor = { id, auto };
-    if (!item || isComputerItem(item)) return;
+    if (!item || isComputerItem(item) || isWebBookmarkItem(item)) return;
     // Its "Use the station's own stream" button removes itself: focus then
     // moves to the favorite star beside the name (this tab has no panel).
     best = deps.bestStream(item, { focusAfterUse: () => fav }) || null;
@@ -702,7 +787,10 @@ export function mountNowPlaying(host, options = {}) {
 
   function syncMeter() {
     if (hidden()) return;
-    const muted = Boolean(current && deps.isPlaying() && deps.isAdvancing() && deps.isSilent());
+    const bState = deps.getBrowserState?.();
+    const muted = isWebBookmarkItem(current)
+      ? Boolean(bState?.playing_audio && bState?.muted)
+      : Boolean(current && deps.isPlaying() && deps.isAdvancing() && deps.isSilent());
     setText(mutedLabel, muted ? 'Muted' : '');
     meter?.setMuted?.(muted);
   }
@@ -735,7 +823,7 @@ export function mountNowPlaying(host, options = {}) {
 
   function render() {
     if (destroyed) return;
-    const item = deps.getCurrentItem();
+    const item = activeItem();
     const v = view();
     current = item || null;
     root.dataset.state = v.empty ? 'empty' : 'playing';
@@ -757,13 +845,13 @@ export function mountNowPlaying(host, options = {}) {
     category.hidden = !v.category;
     setText(part, v.part);
     part.hidden = !v.part;
-    renderFavorite(v.favorite);
+    renderFavorite(v.favorite, v.category);
     setText(artInitials, v.initials);
     artInitials.hidden = !v.initials;
     art.style?.setProperty?.('--ph-hue', String(v.hue));
     art.classList.toggle('is-logo', v.logo);
     renderSong(v.song);
-    setText(detailsHeading, isComputerItem(item) ? 'File details' : NOW_PLAYING_TEXT.detailsHeading);
+    setText(detailsHeading, isComputerItem(item) ? 'File details' : isWebBookmarkItem(item) ? 'Web details' : NOW_PLAYING_TEXT.detailsHeading);
     renderFacts(v.rows);
     syncPicture(item);
     syncBest(item);
@@ -776,8 +864,17 @@ export function mountNowPlaying(host, options = {}) {
   listen(tunerBtn, 'click', () => {
     if (!tunerBtn.hidden) deps.openMode('tuner');
   });
+  listen(listBtn, 'click', () => {
+    const item = activeItem();
+    if (!item) return;
+    openCategoryMenu(listBtn, null, item, {
+      ensureFavorite: () => {
+        if (!deps.isFavorite(item.id)) deps.addFavorite(item);
+      },
+    });
+  });
   listen(fav, 'click', () => {
-    const item = deps.getCurrentItem();
+    const item = activeItem();
     if (!item) return;
     if (deps.isFavorite(item.id)) deps.removeFavorite(item.id);
     else deps.addFavorite(item);
@@ -852,6 +949,7 @@ export function mountNowPlaying(host, options = {}) {
   function syncTabLinks() {
     tunerBtn.hidden = !isTabShown('tuner', deps.getSettings());
   }
+  on(BROWSER_BAR_CHANGE, () => render());
   on('settings-change', () => {
     syncSurprise();
     syncTabLinks();
@@ -861,9 +959,41 @@ export function mountNowPlaying(host, options = {}) {
     if (isComputerItem(current)) renderFacts(view().rows);
   });
   const stopPictures = deps.onStationImagesChange?.(() => {
-    if (!destroyed) syncPicture(deps.getCurrentItem());
+    if (!destroyed) syncPicture(activeItem());
   });
   if (typeof stopPictures === 'function') stops.push(stopPictures);
+  if (typeof deps.subscribeComputerLibrary === 'function') {
+    let lastArtGen = deps.getComputerLibrary?.()?.artGeneration ?? 0;
+    const stopComputerLib = deps.subscribeComputerLibrary((next) => {
+      if (destroyed) return;
+      const gen = next?.artGeneration ?? 0;
+      if (gen !== lastArtGen) {
+        lastArtGen = gen;
+        if (isComputerItem(activeItem())) render();
+      }
+    });
+    if (typeof stopComputerLib === 'function') stops.push(stopComputerLib);
+  }
+  if (typeof deps.subscribeBrowserState === 'function') {
+    const stopBrowser = deps.subscribeBrowserState((next, prev) => {
+      if (destroyed) return;
+      if (
+        next.playing_audio !== prev?.playing_audio
+        || next.muted !== prev?.muted
+        || next.url !== prev?.url
+        || next.title !== prev?.title
+        || next.media_title !== prev?.media_title
+        || next.artist !== prev?.artist
+        || next.artwork !== prev?.artwork
+        || next.favicon !== prev?.favicon
+        || next.eq_status !== prev?.eq_status
+        || next.eq_reason !== prev?.eq_reason
+      ) {
+        render();
+      }
+    });
+    if (typeof stopBrowser === 'function') stops.push(stopBrowser);
+  }
   if (doc?.addEventListener) {
     const onVisibility = () => { if (!destroyed) render(); };
     doc.addEventListener('visibilitychange', onVisibility);
@@ -874,6 +1004,9 @@ export function mountNowPlaying(host, options = {}) {
   syncTabLinks();
   syncBackdropBlur();
   render();
+  if (deps.getBrowserState?.()?.ready === true && typeof deps.fetchBrowserState === 'function') {
+    void deps.fetchBrowserState().catch(() => {});
+  }
 
   function destroy() {
     if (destroyed) return;

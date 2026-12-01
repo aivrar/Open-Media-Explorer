@@ -11,8 +11,7 @@ WorldMediaWindows/
 |-- assets/
 |   |-- embedded/
 |   |   `-- sitecustomize.py
-|   |-- worldmedia.ico
-|   `-- worldmedia-icon.png
+|   `-- worldmedia.ico
 |-- docs/
 |   |-- wiki/
 |   |-- BUILD_WINDOWS.md
@@ -39,6 +38,7 @@ WorldMediaWindows/
 |   |-- RELEASE_NOTES_0.1.19.md
 |   |-- RELEASE_NOTES_0.1.20.md
 |   |-- RELEASE_NOTES_0.1.21.md
+|   |-- RELEASE_NOTES_0.1.22.md
 |   |-- RELEASE_RECORD_0.1.3.md
 |   |-- RELEASE_RECORD_0.1.4.md
 |   |-- RELEASE_RECORD_0.1.5.md
@@ -58,6 +58,7 @@ WorldMediaWindows/
 |   |-- RELEASE_RECORD_0.1.19.md
 |   |-- RELEASE_RECORD_0.1.20.md
 |   |-- RELEASE_RECORD_0.1.21.md
+|   |-- RELEASE_RECORD_0.1.22.md
 |   |-- REPOSITORY_SETUP.md
 |   `-- WIKI.md
 |-- frontend/
@@ -66,7 +67,7 @@ WorldMediaWindows/
 |-- public/
 |   `-- THIRD_PARTY_NOTICES.txt
 |-- screenshots/
-|   `-- v0.1.20/
+|   `-- v0.1.22/
 |-- scripts/
 |   |-- import_psychedelia.mjs
 |   |-- look_darkness.mjs
@@ -75,6 +76,8 @@ WorldMediaWindows/
 |   |-- adapters/
 |   |-- lib/
 |   |   |-- auto-advance.js
+|   |   |-- browser-audio.js
+|   |   |-- browser-client.js
 |   |   |-- computer-catalog.js
 |   |   |-- computer-client.js
 |   |   |-- computer-levelling.js
@@ -86,6 +89,8 @@ WorldMediaWindows/
 |   |   |-- top-tabs.js
 |   |   `-- wikipedia.js
 |   |-- modes/
+|   |   |-- browser.js
+|   |   |-- browser-dashboard.js
 |   |   |-- computer.js
 |   |   |-- computer-albums.js
 |   |   |-- computer-browse.js
@@ -96,12 +101,12 @@ WorldMediaWindows/
 |   |   |-- computer-star.js
 |   |   |-- computer-table.js
 |   |   |-- computer-window.js
-|   |   |-- discovery-attempt.js
 |   |   |-- library/
 |   |   |   `-- computer.js
 |   |   |-- now-playing-surprise.js
 |   |   `-- tuner-media.js
 |   |-- styles/
+|   |   |-- browser.css
 |   |   `-- computer.css
 |   |-- vendor/
 |   |-- visualizer/
@@ -132,6 +137,10 @@ WorldMediaWindows/
 |-- requirements-build.txt
 |-- vite.config.js
 |-- worldmedia_backup.py
+|-- worldmedia_browser.py
+|-- worldmedia_browser_store.py
+|-- worldmedia_cache_policy.py
+|-- worldmedia_proxy_cache.py
 |-- worldmedia_computer.py
 |-- worldmedia_computer_art.py
 |-- worldmedia_computer_convert.py
@@ -147,6 +156,7 @@ WorldMediaWindows/
 |-- worldmedia_ffmpeg.py
 |-- worldmedia_icy.py
 |-- worldmedia_jobs.py
+|-- worldmedia_loopback.py
 |-- worldmedia_catalog.py
 |-- worldmedia_media.py
 |-- worldmedia_native.py
@@ -186,6 +196,11 @@ WorldMediaWindows/
 | `worldmedia_ffmpeg.py` | Verified FFmpeg discovery, capability probes, managed acquisition, and lifecycle. |
 | `worldmedia_downloads.py` | Original finite-media downloads, safe resume, atomic publication, and folder access. |
 | `worldmedia_backup.py` | Settings backup ZIP: copies of the saved state files plus universal `.m3u8` playlists, written to the downloads folder. |
+| `worldmedia_browser.py` | Isolated child WebView2 host for the Browser tab: navigation, page-link inspection, Web Audio EQ bridge, and clean teardown. |
+| `worldmedia_browser_store.py` | URL validation, saved Browser bookmarks (`state/browser-bookmarks.json`), and Browser tab preferences. |
+| `worldmedia_loopback.py` | Windows WASAPI process-tree audio loopback tap so Browser playback can drive the sound meter and Visualizer without altering audio. |
+| `worldmedia_cache_policy.py` | Bounded cache retention policy (`state/cache-policy.json`) and safe pruning for catalog, Computer, and WebView2 caches. |
+| `worldmedia_proxy_cache.py` | Stale-While-Revalidate disk cache for `/api/proxy` catalog GETs (`cache/proxy-catalog/`, with ETag/Last-Modified refresh and Radio Browser mirror normalization) plus persistent Web feature-image map (`cache/web-previews/`). |
 | `worldmedia_icy.py` | Shoutcast/Icecast song titles: when the relay asks a station for them, removing the metadata blocks from the audio, and cleaning the title; and the aligner that starts a live AAC stream at its first whole frame. |
 | `worldmedia_songlog.py` | The song log file (`state/song-log.json`): ordered writes, safe handling of an unreadable file, and the CSV export. |
 | `worldmedia_station_images.py` | The user's `station-images` folder: safe listing (with the files that were not used and why), station-name matching, and serving verified pictures. |
@@ -204,6 +219,8 @@ WorldMediaWindows/
 | `src/modes/library/snapshots.js` | Independent live-snapshot refresh (read once at start, then only while the list is shown), stale-cache state, reconciliation, and teardown. |
 | `src/modes/library/line-watch.js` | Notices that the connection is back after a drop and wakes the Library sources that are waiting. |
 | `src/modes/computer*.js`, `src/styles/computer.css` | Computer browsing, Details, Favorites and folder controls. |
+| `src/modes/browser.js`, `src/modes/browser-dashboard.js`, `src/styles/browser.css` | Embedded Browser tab toolbar, Home Web Favorites Dashboard, page-link scanner, and WebView2 bounds syncing. |
+| `src/lib/browser-client.js`, `src/lib/browser-audio.js` | Authenticated Browser control client, URL canonicalization, and loopback PCM analyser bridge. |
 | `src/lib/computer-*.js`, `src/modes/library/computer.js` | Local search, playback, track choices, levelling and Computer results in Library. |
 | `src/modes/now-playing-surprise.js` | Random picks in Now Playing. |
 | `src/lib/live-load.js` | Tuner progressive source loading and per-source time limits. |
@@ -380,3 +397,5 @@ WorldMediaWindows/
 | `docs/RELEASE_RECORD_0.1.20.md` | What was checked for v0.1.20, with artifact sizes and hashes. |
 | `docs/RELEASE_NOTES_0.1.21.md` | Release notes and download names for `v0.1.21`. |
 | `docs/RELEASE_RECORD_0.1.21.md` | What was checked for v0.1.21, with artifact sizes and hashes. |
+| `docs/RELEASE_NOTES_0.1.22.md` | Release notes and download names for `v0.1.22`. |
+| `docs/RELEASE_RECORD_0.1.22.md` | What was checked for v0.1.22, with artifact sizes and hashes. |

@@ -30,14 +30,20 @@ API. Local relay IDs are short-lived and are removed from persisted favorites.
   hides the player bar, and returns catalog/artwork priority to normal.
 - **Try next** appears for a broken live item when alternate candidates or a
   source-level retry is appropriate.
-- **Seek** is enabled for finite media with a known duration. A live stream
-  (internet radio, live TV) has no length to move along, so the seek bar and
-  the length beside it are not shown while it plays, and the time label shows
-  how long it has played. A station or channel listed as live is treated as
-  live from the start, unless the player finds a complete recording behind it;
-  an item listed as on demand (a film, a podcast episode) always keeps its
-  seek bar. Anything else counts as live when the player says so, when it has
-  no end, or when its length keeps growing with the clock.
+- **Waveform seek bar & LIVE capsule:** Finite media with a known duration
+  displays a 32 px audio waveform scrubber in the bottom player bar with a
+  vertical playhead pill and hover-time preview. Local **Computer** files
+  decode real audio peaks via read-only FFmpeg piping (cached in memory with
+  zero disk writes); remote on-demand files render a deterministic musical
+  waveform silhouette. Live streams (internet radio, live TV) hide the seek
+  bar and duration and instead display a matching 32 px **LIVE** studio capsule
+  (`● LIVE | 04:18`) showing how long the stream has played. A station or
+  channel listed as live is treated as live from the start, unless the player
+  finds a complete recording behind it; an item listed as on demand (a film, a
+  podcast episode) always keeps its waveform scrubber.
+
+![Bottom player bar with real audio waveform scrubber and LED sound meter](<../../screenshots/v0.1.22/player-waveform.png>)
+
 - **Mute** and **volume** affect playback only. Volume is persisted locally.
   The speaker button shows a crossed-out speaker when the sound is muted or the
   volume is at zero. Beside it, the volume control has an up button, the volume
@@ -45,11 +51,13 @@ API. Local relay IDs are short-lived and are removed from persisted favorites.
   a percentage: it starts at 80%, and 100% is full volume (there is no boost).
   A click changes the volume by 1; holding a button repeats after a 0.4 second
   pause (about 14 steps in the first second); the mouse wheel over the control
-  changes it by 2 per notch; with the control focused, the arrow keys change it by 1, Page Up and
-  Page Down by 10, and Home and End set 0 and 100. When the bar uses two rows,
-  the control reads down, number, up. Changing the
-  volume or mute with a video's own controls moves the number and the speaker
-  icon too, and that volume is the one that is saved.
+  changes it by 2 per notch and 2-finger scrolling on a Windows Precision
+  Touchpad follows natural direction (scrolling up raises volume, scrolling
+  down lowers it); with the control focused, the arrow keys change it by 1,
+  Page Up and Page Down by 10, and Home and End set 0 and 100. When the bar
+  uses two rows, the control reads down, number, up. Changing the volume or
+  mute with a video's own controls moves the number and the speaker icon too,
+  and that volume is the one that is saved.
 - The player star changes the same favorite record as a card star.
 - When you switch videos, the video box stays in place with a loading note.
   The floating video keeps its play and pause, volume, fullscreen and menu
@@ -83,7 +91,7 @@ The note beside the menu shows the resolution playing now, for example
 See [Window layout](02-using-the-application.md#window-layout) for how the
 picture settings are saved.
 
-![Picture panel - Fit and Quality controls for a video](<../../screenshots/v0.1.20/picture-panel.png>)
+![Picture panel - Fit and Quality controls for a video](<../../screenshots/v0.1.22/picture-panel.png>)
 
 ### Tracks and chapters
 

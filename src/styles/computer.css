@@ -273,7 +273,16 @@
 .computer-table [data-column="track"] { width: 68px; }
 .computer-table [data-column="size"] { width: 90px; }
 .computer-table [data-column="format"] { width: 132px; }
+.computer-table [data-column="lists"] { width: 132px; }
 .computer-table [data-column="quality"] { width: 144px; }
+.computer-row-lists {
+  padding: 2px 8px;
+  font-size: 12px;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .computer-table-tracks [data-column="title"] { width: 44%; }
 
 .computer-table tbody tr[tabindex] { cursor: default; }
