@@ -12,7 +12,12 @@ import unittest
 from pathlib import Path
 
 import worldmedia_server
-from worldmedia_browser import NativeBrowserHost, normalize_eq_curve_payload, youtube_thumbnail_for_url
+from worldmedia_browser import (
+    NativeBrowserHost,
+    normalize_eq_curve_payload,
+    normalize_volume_pct,
+    youtube_thumbnail_for_url,
+)
 from worldmedia_cache_policy import cache_stats, load_cache_policy, prune_caches, save_cache_policy
 from worldmedia_browser_store import (
     BrowserBookmarkStore,
@@ -273,6 +278,39 @@ class BrowserAudioHttpTests(unittest.TestCase):
             payload4 = json.loads(r4.read())
             self.assertEqual(r4.status, 200)
             self.assertTrue(payload4["ok"])
+
+            # Volume action validates and applies 0..100 integer over authenticated POST.
+            vol_body = json.dumps({"action": "volume", "volume": 42.4}).encode("utf-8")
+            conn.request(
+                "POST",
+                "/api/v1/browser/action",
+                body=vol_body,
+                headers={
+                    "X-WorldMedia-Token": token,
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "Content-Type": "application/json",
+                },
+            )
+            r5 = conn.getresponse()
+            payload5 = json.loads(r5.read())
+            self.assertEqual(r5.status, 200)
+            self.assertTrue(payload5["ok"])
+            self.assertEqual(payload5["data"]["volume"], 42)
+
+            bad_vol_body = json.dumps({"action": "volume", "volume": True}).encode("utf-8")
+            conn.request(
+                "POST",
+                "/api/v1/browser/action",
+                body=bad_vol_body,
+                headers={
+                    "X-WorldMedia-Token": token,
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "Content-Type": "application/json",
+                },
+            )
+            r6 = conn.getresponse()
+            r6.read()
+            self.assertEqual(r6.status, 400)
             conn.close()
         finally:
             worldmedia_server.BROWSER_HOST.read_audio_pcm = orig_read
@@ -377,6 +415,70 @@ class BrowserEqAndHandoffTests(unittest.TestCase):
             self.assertFalse(fake_core.IsMuted)
             self.assertFalse(host.state()["muted"])
             self.assertTrue(any("resumeLast" in s for s in fake_core.scripts))
+            host.shutdown(timeout=0.2)
+
+    def test_two_way_volume_and_mute_sync_guards_stale_polls_and_reapplies_on_nav(self) -> None:
+        self.assertEqual(normalize_volume_pct(0), 0)
+        self.assertEqual(normalize_volume_pct(54.6), 55)
+        self.assertEqual(normalize_volume_pct(180), 100)
+        self.assertEqual(normalize_volume_pct(-10), 0)
+        for bad in (True, False, "loud", float("nan"), float("inf"), None):
+            with self.assertRaises(ValueError, msg=f"must reject {bad!r}"):
+                normalize_volume_pct(bad)
+
+        class FakeCore:
+            def __init__(self) -> None:
+                self.IsMuted = False
+                self.Source = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+                self.DocumentTitle = "Test Video - YouTube"
+                self.CanGoBack = False
+                self.CanGoForward = False
+                self.scripts: list[str] = []
+
+            def ExecuteScriptAsync(self, script: str) -> None:
+                self.scripts.append(script)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            host = NativeBrowserHost(Path(tmp))
+            fake_core = FakeCore()
+            host._core = fake_core
+            host._run_on_ui = lambda fn, wait=False, timeout=2.0: fn()
+
+            # App -> Browser volume pushes setVolume(65) and bumps command generation.
+            st = host.set_volume(65)
+            self.assertEqual(st["volume"], 65)
+            self.assertEqual(st["page_volume_seq"], 0)
+            self.assertTrue(any("setVolume(65)" in s for s in fake_core.scripts))
+            gen_after_app = host._vol_cmd_gen
+
+            # Stale poll from an older generation must be ignored (no bounce-back).
+            host._apply_page_volume_report({"seq": 1, "volume": 90, "muted": False}, gen_after_app - 1)
+            self.assertEqual(host.state()["volume"], 65)
+            self.assertEqual(host.state()["page_volume_seq"], 0)
+
+            # Fresh page user gesture updates volume + mute + core.IsMuted and bumps page_volume_seq.
+            host._apply_page_volume_report({"seq": 1, "volume": 35, "muted": True}, gen_after_app)
+            st2 = host.state()
+            self.assertEqual(st2["volume"], 35)
+            self.assertTrue(st2["muted"])
+            self.assertTrue(fake_core.IsMuted)
+            self.assertEqual(st2["page_volume_seq"], 1)
+
+            # Duplicate seq is ignored (no double-apply).
+            host._apply_page_volume_report({"seq": 1, "volume": 35, "muted": True}, gen_after_app)
+            self.assertEqual(host.state()["page_volume_seq"], 1)
+
+            # App -> Browser unmute syncs both core.IsMuted and in-page setMuted(false).
+            fake_core.scripts.clear()
+            host.set_muted(False)
+            self.assertFalse(fake_core.IsMuted)
+            self.assertTrue(any("setMuted(false)" in s for s in fake_core.scripts))
+
+            # Navigation completion resets page seq and re-pushes app volume (35) to new document.
+            fake_core.scripts.clear()
+            host._on_navigation_completed(fake_core, None)
+            self.assertEqual(host._last_page_vol_seq, 0)
+            self.assertTrue(any("setVolume(35)" in s for s in fake_core.scripts))
             host.shutdown(timeout=0.2)
 
 

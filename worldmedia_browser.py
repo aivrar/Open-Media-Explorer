@@ -13,6 +13,7 @@ import os
 import re
 import stat
 import threading
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -162,7 +163,13 @@ _MEDIA_META_SCRIPT = r"""
   const eq = window.__wmBrowserEq && typeof window.__wmBrowserEq.status === 'function'
     ? window.__wmBrowserEq.status()
     : { state: 'idle', reason: '' };
-  return JSON.stringify({
+  const vol = window.__wmBrowserMedia && typeof window.__wmBrowserMedia.getVolumeState === 'function'
+    ? window.__wmBrowserMedia.getVolumeState()
+    : null;
+  const serialize = (window.__wmBrowserMedia && typeof window.__wmBrowserMedia.stringify === 'function')
+    ? window.__wmBrowserMedia.stringify
+    : JSON.stringify;
+  return serialize({
     url: String(location.href || ''),
     doc_title: String(document.title || ''),
     title: mediaTitle,
@@ -170,6 +177,7 @@ _MEDIA_META_SCRIPT = r"""
     artwork,
     eq_status: eq.state || 'idle',
     eq_reason: eq.reason || '',
+    volume: vol,
   });
 })()
 """
@@ -496,6 +504,7 @@ _RESUME_MEDIA_SCRIPT = r"""
 _BROWSER_EQ_SCRIPT = r"""
 (() => {
   if (window.__wmBrowserEq) return;
+  const jsonStringify = JSON.stringify;
   const FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   const TYPES = [
     'lowshelf', 'peaking', 'peaking', 'peaking', 'peaking',
@@ -610,18 +619,151 @@ _BROWSER_EQ_SCRIPT = r"""
   }
 
   // Track all HTMLMediaElements (including detached new Audio() instances)
-  // so bottom-bar Pause/Play/Stop work across every site.
+  // so bottom-bar Pause/Play/Stop and two-way Volume/Mute work across every site.
   const trackedRefs = new Set();
   const trackedWeak = new WeakSet();
+  const volAppliedWeak = new WeakSet();
+  const handledVolEvents = new WeakSet();
   let lastActiveRef = null;
   let lastPausedRef = null;
+  let appVolPct = null;
+  let appMuted = null;
+  let applyingUntil = 0;
+  let lastAppliedAt = 0;
+  let lastUserInputAt = 0;
+  let lastEnforcedAt = 0;
+  let lastAppliedHref = '';
+  let pageVolSeq = 0;
+  let pageVolPct = null;
+  let pageMuted = null;
+
+  const isYouTubeHost = /(^|\.)(youtube\.com|youtu\.be)$/i.test(location.hostname || '');
+
+  function clampPct(raw) {
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return null;
+    return Math.max(0, Math.min(100, Math.round(num)));
+  }
+
+  function getYouTubePlayer() {
+    if (!isYouTubeHost) return null;
+    for (const sel of ['#movie_player', '#shorts-player', '.html5-video-player']) {
+      try {
+        const el = document.querySelector(sel);
+        if (el && typeof el.getVolume === 'function' && typeof el.setVolume === 'function') {
+          return el;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  function isInsideYouTubePlayer(el, ytPlayer) {
+    if (!el || !ytPlayer || typeof ytPlayer.contains !== 'function') return false;
+    try { return ytPlayer.contains(el); } catch (_) { return false; }
+  }
 
   function isPrimerSrc(el) {
-    const src = String(el?.currentSrc || el?.getAttribute?.('src') || '').trim();
+    const src = String(el?.currentSrc || el?.getAttribute?.('src') || (el?.tagName === 'AUDIO' ? el?.src : '') || '').trim();
     if (!src || src.startsWith('data:')) return true;
     if (/1-second-of-silence|silence\.mp3|silent\.mp3|blank\.mp3/i.test(src)) return true;
     if (Number.isFinite(el?.duration) && el.duration > 0 && el.duration < 2.5) return true;
     return false;
+  }
+
+  function readElementVolume(el) {
+    const ytPlayer = getYouTubePlayer();
+    if (ytPlayer && (!el || isInsideYouTubePlayer(el, ytPlayer))) {
+      try {
+        const vol = clampPct(ytPlayer.getVolume());
+        const muted = typeof ytPlayer.isMuted === 'function'
+          ? Boolean(ytPlayer.isMuted())
+          : Boolean(el?.muted);
+        if (vol !== null) return { volume: vol, muted };
+      } catch (_) {}
+    }
+    if (!el) return null;
+    const vol = clampPct(Number(el.volume) * 100);
+    if (vol === null) return null;
+    return { volume: vol, muted: Boolean(el.muted) };
+  }
+
+  function applyAppVolumeToElement(el) {
+    if (appVolPct === null && appMuted === null) return;
+    lastAppliedAt = Date.now();
+    applyingUntil = lastAppliedAt + 450;
+    const ytPlayer = getYouTubePlayer();
+    if (ytPlayer && (!el || isInsideYouTubePlayer(el, ytPlayer))) {
+      try {
+        if (appVolPct !== null) {
+          const curVol = clampPct(ytPlayer.getVolume());
+          const wasMuted = typeof ytPlayer.isMuted === 'function' ? Boolean(ytPlayer.isMuted()) : false;
+          if (curVol !== appVolPct) ytPlayer.setVolume(appVolPct);
+          if (appMuted === true && typeof ytPlayer.mute === 'function') {
+            ytPlayer.mute();
+          } else if (appMuted === false && typeof ytPlayer.unMute === 'function' && wasMuted) {
+            ytPlayer.unMute();
+          } else if (appMuted === null && wasMuted && typeof ytPlayer.mute === 'function') {
+            // Preserve mute state if ytPlayer.setVolume() auto-unmuted while muted.
+            ytPlayer.mute();
+          }
+        } else if (appMuted === true && typeof ytPlayer.mute === 'function') {
+          ytPlayer.mute();
+        } else if (appMuted === false && typeof ytPlayer.unMute === 'function') {
+          ytPlayer.unMute();
+        }
+        if (el) volAppliedWeak.add(el);
+        lastAppliedHref = String(location.href || '');
+        return;
+      } catch (_) {}
+    }
+    if (!el || isPrimerSrc(el)) return;
+    try {
+      if (appVolPct !== null) {
+        const targetVol = appVolPct / 100;
+        if (Math.abs(Number(el.volume) - targetVol) > 0.005) el.volume = targetVol;
+      }
+      if (appMuted !== null && Boolean(el.muted) !== appMuted) {
+        el.muted = appMuted;
+      }
+      volAppliedWeak.add(el);
+      lastAppliedHref = String(location.href || '');
+    } catch (_) {}
+  }
+
+  function onVolumeChange(event) {
+    if (!event || handledVolEvents.has(event)) return;
+    handledVolEvents.add(event);
+    const target = event.target;
+    if (!target || (target.tagName !== 'VIDEO' && target.tagName !== 'AUDIO')) return;
+    if (isPrimerSrc(target)) return;
+    const now = Date.now();
+    const hasTrustedPostApplyGesture = lastUserInputAt > lastAppliedAt && (now - lastUserInputAt) <= 1200;
+    if (now <= applyingUntil && !hasTrustedPostApplyGesture) return;
+    const snap = readElementVolume(target);
+    if (!snap || snap.volume === null) return;
+    const isUserGesture = (now - lastUserInputAt) <= 1200;
+    if (isUserGesture) {
+      const refVol = pageVolPct !== null ? pageVolPct : appVolPct;
+      const volChanged = refVol === null || snap.volume !== refVol;
+      const refMuted = pageMuted !== null ? pageMuted : appMuted;
+      const muteChanged = refMuted !== null ? (snap.muted !== refMuted) : (snap.muted === true);
+      if (volChanged || muteChanged) {
+        appVolPct = snap.volume;
+        pageVolPct = snap.volume;
+        appMuted = snap.muted;
+        pageMuted = snap.muted;
+        pageVolSeq += 1;
+        volAppliedWeak.add(target);
+        lastAppliedHref = String(location.href || '');
+      }
+      return;
+    }
+    // No recent user input in the page: prevent site startup cookies/ads from hijacking app volume.
+    if (appVolPct !== null && Math.abs(snap.volume - appVolPct) >= 2 && (now - lastEnforcedAt) > 200) {
+      lastEnforcedAt = now;
+      applyAppVolumeToElement(target);
+    }
   }
 
   function trackElement(el) {
@@ -629,11 +771,74 @@ _BROWSER_EQ_SCRIPT = r"""
     if (!trackedWeak.has(el)) {
       trackedWeak.add(el);
       if (typeof WeakRef === 'function') trackedRefs.add(new WeakRef(el));
+      try { el.addEventListener('volumechange', onVolumeChange); } catch (_) {}
     }
     if (!isPrimerSrc(el) && typeof WeakRef === 'function') {
       lastActiveRef = new WeakRef(el);
       if (!el.paused) lastPausedRef = null;
     }
+  }
+
+  function setVolume(pct) {
+    const level = clampPct(pct);
+    if (level === null) return getVolumeState();
+    appVolPct = level;
+    pageVolPct = level;
+    lastAppliedAt = Date.now();
+    applyingUntil = lastAppliedAt + 450;
+    const ytPlayer = getYouTubePlayer();
+    if (ytPlayer) {
+      try {
+        const wasMuted = typeof ytPlayer.isMuted === 'function' ? Boolean(ytPlayer.isMuted()) : false;
+        ytPlayer.setVolume(level);
+        if ((appMuted === true || (appMuted === null && wasMuted)) && typeof ytPlayer.mute === 'function') {
+          ytPlayer.mute();
+        }
+      } catch (_) {}
+    }
+    const targetVol = level / 100;
+    for (const el of collectAllMedia()) {
+      if (ytPlayer && isInsideYouTubePlayer(el, ytPlayer)) {
+        volAppliedWeak.add(el);
+        continue;
+      }
+      if (isPrimerSrc(el)) continue;
+      try {
+        if (Math.abs(Number(el.volume) - targetVol) > 0.005) el.volume = targetVol;
+        volAppliedWeak.add(el);
+      } catch (_) {}
+    }
+    lastAppliedHref = String(location.href || '');
+    return getVolumeState();
+  }
+
+  function setMuted(muted) {
+    const want = Boolean(muted);
+    appMuted = want;
+    pageMuted = want;
+    lastAppliedAt = Date.now();
+    applyingUntil = lastAppliedAt + 450;
+    const ytPlayer = getYouTubePlayer();
+    if (ytPlayer) {
+      try {
+        if (want && typeof ytPlayer.mute === 'function') ytPlayer.mute();
+        else if (!want && typeof ytPlayer.unMute === 'function') ytPlayer.unMute();
+      } catch (_) {}
+    }
+    for (const el of collectAllMedia()) {
+      if (ytPlayer && isInsideYouTubePlayer(el, ytPlayer)) continue;
+      if (isPrimerSrc(el)) continue;
+      try { el.muted = want; } catch (_) {}
+    }
+    return getVolumeState();
+  }
+
+  function getVolumeState() {
+    return { seq: pageVolSeq, volume: pageVolPct, muted: pageMuted };
+  }
+
+  function getVolumeStateJson() {
+    return jsonStringify(getVolumeState());
   }
 
   function collectAllMedia() {
@@ -669,6 +874,10 @@ _BROWSER_EQ_SCRIPT = r"""
       HTMLMediaElement.prototype.play = function wmTrackedPlay(...args) {
         try {
           trackElement(this);
+          const href = String(location.href || '');
+          if (appVolPct !== null && (!volAppliedWeak.has(this) || (lastAppliedHref && href !== lastAppliedHref))) {
+            applyAppVolumeToElement(this);
+          }
           // Defer hooking blob: <video> until 'playing' so async setMediaKeys() (DRM/EME) runs first.
           const src = String(this.currentSrc || this.getAttribute?.('src') || '').trim();
           if (!(this.tagName === 'VIDEO' && src.startsWith('blob:'))) {
@@ -866,7 +1075,7 @@ _BROWSER_EQ_SCRIPT = r"""
   }
 
   function apply(nextCurve) {
-    if (!nextCurve || typeof nextCurve !== 'object') return JSON.stringify(status());
+    if (!nextCurve || typeof nextCurve !== 'object') return jsonStringify(status());
     curve = {
       preamp: Number(nextCurve.preamp) || 0,
       bands: Array.from({ length: 10 }, (_, i) => Number(nextCurve.bands?.[i]) || 0),
@@ -877,13 +1086,17 @@ _BROWSER_EQ_SCRIPT = r"""
       for (const el of collectAllMedia()) hookElement(el);
     }
     applyParams();
-    return JSON.stringify(status());
+    return jsonStringify(status());
   }
 
   const onMediaEvent = (event) => {
     const target = event?.target;
     if (target && (target.tagName === 'VIDEO' || target.tagName === 'AUDIO')) {
       trackElement(target);
+      const href = String(location.href || '');
+      if (appVolPct !== null && (!volAppliedWeak.has(target) || (lastAppliedHref && href !== lastAppliedHref))) {
+        applyAppVolumeToElement(target);
+      }
       const fromPlaying = event.type === 'playing';
       const src = String(target.currentSrc || target.getAttribute?.('src') || '').trim();
       if (fromPlaying || !(target.tagName === 'VIDEO' && src.startsWith('blob:'))) {
@@ -893,13 +1106,47 @@ _BROWSER_EQ_SCRIPT = r"""
     }
   };
 
+  const MEDIA_KEY_SET = new Set([
+    'ArrowUp', 'ArrowDown', 'm', 'M', 'AudioVolumeUp', 'AudioVolumeDown', 'AudioVolumeMute',
+    ' ', 'Enter',
+  ]);
+  const isEditableTarget = (node) => {
+    if (!node || typeof node !== 'object') return false;
+    const tag = String(node.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return Boolean(node.isContentEditable);
+  };
+  const markUserInput = (event) => {
+    if (!event || !event.isTrusted) return;
+    if (event.type === 'pointermove' && !(event.buttons > 0)) return;
+    if (event.type === 'keydown') {
+      if (isEditableTarget(event.target) || !MEDIA_KEY_SET.has(event.key)) return;
+    }
+    lastUserInputAt = Date.now();
+  };
+
   window.addEventListener('play', onMediaEvent, true);
   window.addEventListener('playing', onMediaEvent, true);
+  window.addEventListener('loadedmetadata', onMediaEvent, true);
+  window.addEventListener('volumechange', onVolumeChange, true);
+  window.addEventListener('pointerdown', markUserInput, { capture: true, passive: true });
+  window.addEventListener('pointermove', markUserInput, { capture: true, passive: true });
+  window.addEventListener('pointerup', markUserInput, { capture: true, passive: true });
+  window.addEventListener('click', markUserInput, { capture: true, passive: true });
+  window.addEventListener('keydown', markUserInput, { capture: true, passive: true });
   window.addEventListener('pointerdown', resumeCtxIfHooked, { capture: true, passive: true });
   window.addEventListener('keydown', resumeCtxIfHooked, { capture: true, passive: true });
 
   Object.defineProperty(window, '__wmBrowserMedia', {
-    value: Object.freeze({ pauseAll, resumeLast }),
+    value: Object.freeze({
+      pauseAll,
+      resumeLast,
+      setVolume,
+      setMuted,
+      getVolumeState,
+      getVolumeStateJson,
+      stringify: jsonStringify,
+    }),
     configurable: false,
     enumerable: false,
     writable: false,
@@ -913,6 +1160,30 @@ _BROWSER_EQ_SCRIPT = r"""
   });
 })();
 """
+
+_VOLUME_POLL_SCRIPT = r"""
+(() => {
+  if (!window.__wmBrowserMedia) return '';
+  if (typeof window.__wmBrowserMedia.getVolumeStateJson === 'function') {
+    return window.__wmBrowserMedia.getVolumeStateJson();
+  }
+  if (typeof window.__wmBrowserMedia.getVolumeState !== 'function') return '';
+  return JSON.stringify(window.__wmBrowserMedia.getVolumeState());
+})()
+"""
+
+
+def normalize_volume_pct(raw: object) -> int:
+    """Validate and clamp a Browser volume percentage (0..100 integer)."""
+    if type(raw) is bool:
+        raise ValueError("Volume must be a number between 0 and 100.")
+    try:
+        num = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Volume must be a number between 0 and 100.") from exc
+    if num != num or num in (float("inf"), float("-inf")):
+        raise ValueError("Volume must be a finite number between 0 and 100.")
+    return max(0, min(100, int(round(num))))
 
 _DEFAULT_EQ_Q = (1.0, 1.4142135623730951, 1.4142135623730951, 1.4142135623730951, 1.4142135623730951,
                  1.4142135623730951, 1.4142135623730951, 1.4142135623730951, 1.4142135623730951, 1.0)
@@ -960,7 +1231,14 @@ class NativeBrowserHost:
         self._pending_url = ""
         self._pending_bounds: tuple[float, float, float, float, float, float, bool] | None = None
         self._eq_curve = normalize_eq_curve_payload({"bypassed": True})
+        self._app_volume: int | None = None
+        self._vol_cmd_gen = 0
+        self._last_vol_cmd_seq = 0
+        self._last_page_vol_seq = 0
+        self._last_vol_poll_at = 0.0
+        self._vol_poll_inflight = False
         self._auto_muted = False
+        self._user_muted = False
         self._mute_fallback_timer: threading.Timer | None = None
         self._mute_gen = 0
         self._meta_refresh_timer: threading.Timer | None = None
@@ -983,6 +1261,8 @@ class NativeBrowserHost:
             "loading": False,
             "playing_audio": False,
             "muted": False,
+            "volume": None,
+            "page_volume_seq": 0,
             "eq_status": "idle",
             "eq_reason": "",
             "adblock": True,
@@ -1007,8 +1287,26 @@ class NativeBrowserHost:
         return self._rev
 
     def state(self) -> dict:
+        should_poll_vol = False
+        now = time.monotonic()
         with self._lock:
             snap = dict(self._state)
+            if (
+                self._core is not None
+                and snap.get("visible")
+                and snap.get("ready")
+                and not self._disposed
+                and not self._closing
+                and not self._vol_poll_inflight
+                and (now - self._last_vol_poll_at) >= 0.25
+            ):
+                self._vol_poll_inflight = True
+                self._last_vol_poll_at = now
+                should_poll_vol = True
+        if should_poll_vol:
+            if not self._run_on_ui(self._poll_media_volume_on_ui, wait=False):
+                with self._lock:
+                    self._vol_poll_inflight = False
         snap["loopback_available"] = self._loopback.available
         snap["loopback_active"] = self._loopback.active
         return snap
@@ -1371,12 +1669,96 @@ class NativeBrowserHost:
                 self._bump_rev_locked()
         return changed
 
+    def _apply_page_volume_report(self, vol_info: object, cmd_gen: int) -> None:
+        if not isinstance(vol_info, dict):
+            return
+        try:
+            seq = int(vol_info.get("seq") or 0)
+        except (TypeError, ValueError):
+            return
+        if seq <= 0:
+            return
+        raw_vol = vol_info.get("volume")
+        vol_pct: int | None = None
+        if raw_vol is not None and type(raw_vol) is not bool:
+            try:
+                vol_pct = normalize_volume_pct(raw_vol)
+            except ValueError:
+                vol_pct = None
+        raw_muted = vol_info.get("muted")
+        muted_val = raw_muted if isinstance(raw_muted, bool) else None
+        sync_core_mute: bool | None = None
+        with self._lock:
+            if cmd_gen != self._vol_cmd_gen or seq <= self._last_page_vol_seq:
+                return
+            self._last_page_vol_seq = seq
+            changed = False
+            if vol_pct is not None:
+                self._app_volume = vol_pct
+                self._state["volume"] = vol_pct
+                changed = True
+            if muted_val is not None and muted_val != bool(self._state.get("muted")):
+                # Never let a page report unmute a tab that the app auto-muted or user muted from the app bar.
+                if muted_val is False and (self._auto_muted or self._user_muted):
+                    pass
+                else:
+                    self._auto_muted = False
+                    self._state["muted"] = muted_val
+                    sync_core_mute = muted_val
+                    changed = True
+            if changed:
+                self._state["page_volume_seq"] = int(self._state.get("page_volume_seq") or 0) + 1
+                self._bump_rev_locked()
+        if sync_core_mute is not None:
+            if sync_core_mute:
+                self._loopback.request_stop()
+            try:
+                if self._core is not None:
+                    self._core.IsMuted = sync_core_mute
+            except Exception:
+                pass
+
+    def _poll_media_volume_on_ui(self) -> None:
+        if self._core is None or self._sync_scheduler is None or self._disposed or self._closing:
+            with self._lock:
+                self._vol_poll_inflight = False
+            return
+        with self._lock:
+            cmd_gen = self._vol_cmd_gen
+        try:
+            from System import Action, String
+            from System.Threading.Tasks import Task
+
+            def on_done(task):
+                try:
+                    if task.IsFaulted or task.IsCanceled:
+                        return
+                    raw = task.Result
+                    if not raw:
+                        return
+                    inner = json.loads(raw)
+                    info = json.loads(inner) if isinstance(inner, str) else inner
+                    self._apply_page_volume_report(info, cmd_gen)
+                except Exception:
+                    pass
+                finally:
+                    with self._lock:
+                        self._vol_poll_inflight = False
+
+            self._core.ExecuteScriptAsync(_VOLUME_POLL_SCRIPT).ContinueWith(
+                Action[Task[String]](on_done), self._sync_scheduler
+            )
+        except Exception:
+            with self._lock:
+                self._vol_poll_inflight = False
+
     def _refresh_media_meta_on_ui(self) -> None:
         if self._core is None or self._sync_scheduler is None or self._disposed or self._closing:
             return
         self._sync_core_source_on_ui(self._core)
         with self._lock:
             expected_url = str(self._state.get("url") or "")
+            cmd_gen = self._vol_cmd_gen
         try:
             from System import Action, String
             from System.Threading.Tasks import Task
@@ -1442,6 +1824,7 @@ class NativeBrowserHost:
                         if media_title and not doc_title:
                             self._state["title"] = media_title
                         self._bump_rev_locked()
+                    self._apply_page_volume_report(info.get("volume"), cmd_gen)
                 except Exception:
                     pass
 
@@ -1464,9 +1847,17 @@ class NativeBrowserHost:
                     self._state["artwork"] = yt_art
                 self._state["can_go_back"] = bool(sender.CanGoBack)
                 self._state["can_go_forward"] = bool(sender.CanGoForward)
+                self._last_page_vol_seq = 0
+                self._vol_cmd_gen += 1
                 curve = dict(self._eq_curve)
+                app_vol = self._app_volume
+                user_muted = bool(self._state.get("muted")) and not self._auto_muted
                 self._bump_rev_locked()
             self._push_eq_on_ui(curve)
+            if app_vol is not None:
+                self._push_volume_on_ui(app_vol)
+            if user_muted:
+                self._push_muted_on_ui(True)
             self._refresh_media_meta_on_ui()
         except Exception:
             pass
@@ -1579,7 +1970,7 @@ class NativeBrowserHost:
             self._webview = None
             self._core = None
             self._creating = False
-            self._loopback.set_target_pid(0)
+            self._loopback.set_target_pid(0, wait=False)
             if control is not None:
                 try:
                     control.Visible = False
@@ -1589,11 +1980,14 @@ class NativeBrowserHost:
                 except Exception:
                     pass
             with self._lock:
+                self._last_page_vol_seq = 0
+                self._vol_poll_inflight = False
                 self._state["ready"] = False
                 self._state["visible"] = False
                 self._state["browser_pid"] = 0
                 self._state["playing_audio"] = False
                 self._state["loading"] = False
+                self._state["page_volume_seq"] = 0
                 self._state["error"] = "The browser engine restarted after an unexpected exit. Open a page to continue."
             return
         with self._lock:
@@ -1761,11 +2155,53 @@ class NativeBrowserHost:
         self._run_on_ui(lambda: self._core.Stop() if self._core else None, wait=False)
         return self.state()
 
+    def _push_volume_on_ui(self, volume: int) -> None:
+        if self._core is None:
+            return
+        level = normalize_volume_pct(volume)
+        script = f"{_BROWSER_EQ_SCRIPT}\nwindow.__wmBrowserMedia ? window.__wmBrowserMedia.setVolume({level}) : '';"
+        try:
+            self._core.ExecuteScriptAsync(script)
+        except Exception:
+            pass
+
+    def _push_muted_on_ui(self, muted: bool) -> None:
+        if self._core is None:
+            return
+        want = "true" if muted else "false"
+        script = f"{_BROWSER_EQ_SCRIPT}\nwindow.__wmBrowserMedia ? window.__wmBrowserMedia.setMuted({want}) : '';"
+        try:
+            self._core.ExecuteScriptAsync(script)
+        except Exception:
+            pass
+
+    def set_volume(self, volume: object, *, cmd_seq: object = None) -> dict:
+        level = normalize_volume_pct(volume)
+        parsed_seq: int | None = None
+        if cmd_seq is not None and type(cmd_seq) is not bool:
+            try:
+                parsed_seq = int(cmd_seq)
+            except (TypeError, ValueError):
+                parsed_seq = None
+        with self._lock:
+            if parsed_seq is not None and parsed_seq > 0:
+                if parsed_seq < self._last_vol_cmd_seq:
+                    return dict(self._state)
+                self._last_vol_cmd_seq = parsed_seq
+            self._app_volume = level
+            self._vol_cmd_gen += 1
+            self._state["volume"] = level
+            self._bump_rev_locked()
+        self._run_on_ui(lambda: self._push_volume_on_ui(level), wait=False)
+        return self.state()
+
     def set_muted(self, muted: bool) -> dict:
         want = bool(muted)
         self._cancel_mute_fallback()
         with self._lock:
             self._auto_muted = False
+            self._user_muted = want
+            self._vol_cmd_gen += 1
             self._state["muted"] = want
             self._bump_rev_locked()
         if want:
@@ -1774,6 +2210,7 @@ class NativeBrowserHost:
         def apply():
             if self._core is not None:
                 self._core.IsMuted = want
+                self._push_muted_on_ui(want)
 
         self._run_on_ui(apply, wait=False)
         return self.state()
@@ -1952,6 +2389,8 @@ class NativeBrowserHost:
         with self._lock:
             if self._auto_muted or self._state.get("muted"):
                 self._auto_muted = False
+                self._user_muted = False
+                self._vol_cmd_gen += 1
                 self._state["muted"] = False
                 unmute = True
 
@@ -1960,6 +2399,7 @@ class NativeBrowserHost:
                 return
             if unmute:
                 self._core.IsMuted = False
+                self._push_muted_on_ui(False)
             self._core.ExecuteScriptAsync(_RESUME_MEDIA_SCRIPT)
 
         self._run_on_ui(resume_on_ui, wait=False)

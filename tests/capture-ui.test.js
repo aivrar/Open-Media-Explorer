@@ -660,3 +660,74 @@ test('a pending recording is cancelled if its same-station endpoint or delivery 
     resetControlSession();
   }
 });
+
+test('capture button hides dynamically when unavailable (idle, Browser, non-downloadable) and shows for Download, Record, and Recorder off', async () => {
+  const previous = {
+    document: globalThis.document,
+    window: globalThis.window,
+    localStorage: globalThis.localStorage,
+  };
+  const { elements, document } = createPlayerDom();
+  document.visibilityState = 'visible';
+  globalThis.document = document;
+  globalThis.window = { setTimeout, clearTimeout };
+  globalThis.localStorage = memoryStorage();
+  const fetchImpl = async (path) => {
+    if (path === '/api/v1/session') return response({ token: 'dyn-token' });
+    if (path === '/api/v1/jobs') return response({ jobs: [] });
+    if (path === '/api/v1/ffmpeg/status') return response({ available: true });
+    throw new Error(`unexpected route ${path}`);
+  };
+  resetControlSession();
+  saveSettings({ recordingEnabled: true });
+  setCurrentItem(null);
+  const controller = initCaptureUi({ fetchImpl });
+  try {
+    await controller.refresh();
+    const btn = elements['player-capture'];
+    // 1. Idle / Browser playback -> Unavailable -> button hidden.
+    assert.equal(btn.hidden, true, 'idle player bar hides Unavailable button');
+    elements['player-bar'].classList.add('is-browser-playing');
+    await controller.refresh();
+    assert.equal(btn.hidden, true, 'Browser tab playback hides Unavailable button');
+    elements['player-bar'].classList.remove('is-browser-playing');
+
+    // 2. Non-live item with no download URL -> Unavailable -> button hidden.
+    setCurrentItem({
+      id: 'peertube:hls-only', source: 'peertube', title: 'Stream only',
+      delivery: 'on-demand', stream_url: 'https://video.example/live.m3u8',
+      stream_kind: 'hls', type: 'video', content_rating: 'not-explicit',
+    });
+    assert.equal(btn.hidden, true, 'non-downloadable on-demand item hides Unavailable button');
+
+    // 3. Downloadable finite original -> button visible.
+    setCurrentItem({
+      id: 'archive:finite-1', source: 'internet-archive', title: 'Public Film',
+      delivery: 'on-demand', download_url: 'https://archive.org/download/film/film.mp4',
+      stream_url: 'https://archive.org/download/film/film.mp4',
+      stream_kind: 'video', type: 'video', content_rating: 'not-explicit',
+    });
+    assert.equal(btn.hidden, false, 'downloadable item shows Download button');
+    assert.equal(elements['player-capture-label'].textContent, 'Download');
+
+    // 4. Live radio with Recorder ON and OFF -> button visible in both states.
+    setCurrentItem({
+      id: 'radio-browser:live-1', source: 'radio-browser', title: 'Live FM',
+      delivery: 'live', stream_url: 'https://stream.example/live.mp3',
+      stream_kind: 'audio', type: 'radio', content_rating: 'not-explicit',
+    });
+    assert.equal(btn.hidden, false, 'live radio shows Record button');
+    saveSettings({ recordingEnabled: false });
+    assert.equal(btn.hidden, false, 'live radio with Recorder off still shows Recorder off hint button');
+    assert.equal(elements['player-capture-label'].textContent, 'Recorder off');
+
+    // 5. Returning to idle hides the button again.
+    setCurrentItem(null);
+    assert.equal(btn.hidden, true, 'stopping returns to hidden capture button');
+  } finally {
+    controller.destroy();
+    setCurrentItem(null);
+    Object.assign(globalThis, previous);
+    resetControlSession();
+  }
+});

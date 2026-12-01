@@ -57,12 +57,13 @@ export function computerFileStar(owner, entry, title = entry.title || fileName(e
   };
 }
 
-export function computerGroupStar(doc, entries, label) {
-  const ids = entries.map(computerItemId);
-  const pressed = () => ids.every(isFavorite);
+export function computerGroupStar(doc, entries, label, fallbackIds = []) {
+  const list = Array.isArray(entries) ? entries : [];
+  const ids = list.length ? list.map(computerItemId) : [...fallbackIds].filter(Boolean);
+  const pressed = () => ids.length > 0 && ids.every(isFavorite);
   return star(doc, label, pressed, () => withComputerStars(() => {
     if (pressed()) removeFavorites(ids);
-    else addFavorites(entries.map(makeComputerItem), { allOrNothing: true });
+    else if (list.length) addFavorites(list.map(makeComputerItem), { allOrNothing: true });
   }));
 }
 

@@ -1750,21 +1750,46 @@ export function renderStatus() {
 
 /* ============ Sentinel status (bottom of results) ============ */
 
+function updateTopSearchCount(total) {
+  if (!ui.searchCount) return;
+  const searching = !isPersonalSource() && Boolean((view.lastQuery || '').trim());
+  if (!searching) {
+    if (!ui.searchCount.hidden) ui.searchCount.hidden = true;
+    if (ui.searchCount.textContent) ui.searchCount.textContent = '';
+    return;
+  }
+  const sources = effectiveStatusSources();
+  const searchLoading = sources.some((id) => view.sourceStatus.get(id)?.state === 'loading');
+  const count = total.toLocaleString('en-US');
+  const noun = total === 1 ? 'result' : 'results';
+  const text = searchLoading
+    ? (total > 0 ? `Searching\u2026 \u00b7 ${count} ${noun} so far` : 'Searching\u2026')
+    : `${count} search ${noun}`;
+  if (ui.searchCount.hidden) ui.searchCount.hidden = false;
+  if (ui.searchCount.textContent !== text) ui.searchCount.textContent = text;
+}
+
 function updateFilterCount(items) {
+  updateTopSearchCount(items.length);
   if (!ui.filterCount) return;
   const count = items.length.toLocaleString('en-US');
+  const searching = !isPersonalSource() && Boolean((view.lastQuery || '').trim());
   let text = `${count} so far`;
   if (!viewSourcesLoading()) {
-    const browseTypes = normalizePersonalTypes(view.filters.types).filter((t) => t !== 'web');
-    const types = isPersonalSource() ? normalizePersonalTypes(personalFilters().type)
-      : view.filters.type ? [view.filters.type]
-      : browseTypes.length ? browseTypes
-      : SOURCES.find(({ id }) => id === view.activeSource)?.types || [];
-    const onlyType = types.length === 1 ? types[0] : items[0]?.type;
-    const stationView = (onlyType === 'tv' || onlyType === 'radio')
-      && (types.length === 1 || items.every(({ type }) => type === onlyType));
-    const noun = stationView ? (onlyType === 'tv' ? 'channel' : 'station') : 'item';
-    text = `${count} ${noun}${items.length === 1 ? '' : 's'}`;
+    if (searching) {
+      text = `${count} result${items.length === 1 ? '' : 's'}`;
+    } else {
+      const browseTypes = normalizePersonalTypes(view.filters.types).filter((t) => t !== 'web');
+      const types = isPersonalSource() ? normalizePersonalTypes(personalFilters().type)
+        : view.filters.type ? [view.filters.type]
+        : browseTypes.length ? browseTypes
+        : SOURCES.find(({ id }) => id === view.activeSource)?.types || [];
+      const onlyType = types.length === 1 ? types[0] : items[0]?.type;
+      const stationView = (onlyType === 'tv' || onlyType === 'radio')
+        && (types.length === 1 || items.every(({ type }) => type === onlyType));
+      const noun = stationView ? (onlyType === 'tv' ? 'channel' : 'station') : 'item';
+      text = `${count} ${noun}${items.length === 1 ? '' : 's'}`;
+    }
   }
   if (ui.filterCount.textContent !== text) ui.filterCount.textContent = text;
 }
@@ -1772,11 +1797,13 @@ function updateFilterCount(items) {
 export function updateSentinelStatus() {
   if (!ui.sentinelStatus || !ui.sentinelButton) return;
   if (isPersonalSource()) {
+    updateTopSearchCount(0);
     ui.sentinelStatus.textContent = '';
     ui.sentinelButton.style.display = 'none';
     return;
   }
   const total = filteredItemsForCurrentView(view.items).length;
+  updateTopSearchCount(total);
   const sources = effectiveStatusSources();
   const exhausted = view.exhausted || new Set();
   const liveSources = sources.filter((id) => !exhausted.has(id));

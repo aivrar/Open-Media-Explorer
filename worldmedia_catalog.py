@@ -211,7 +211,9 @@ def _is_public_url_literal(url: str) -> bool:
     if not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
         return False
     try:
-        return ipaddress.ip_address(host.split("%", 1)[0]).is_global
+        from worldmedia_media import _is_global_address
+        ipaddress.ip_address(host.split("%", 1)[0])
+        return _is_global_address(host)
     except ValueError:
         return True
 

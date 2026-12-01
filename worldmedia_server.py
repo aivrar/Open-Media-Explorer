@@ -37,7 +37,7 @@ from worldmedia_browser_store import (
     youtube_thumbnail_url,
 )
 from worldmedia_cache_policy import cache_stats, load_cache_policy, prune_caches, save_cache_policy
-from worldmedia_proxy_cache import ProxyCatalogCache, WebPreviewCache, is_cacheable_proxy_url
+from worldmedia_proxy_cache import MAX_PROXY_CACHE_RAW_BYTES, ProxyCatalogCache, WebPreviewCache, is_cacheable_proxy_url
 from worldmedia_catalog import AssetRegistry, CatalogService, FIXED_METADATA_HOSTS
 from worldmedia_computer import COMPUTER_FOLDERS_FILENAME, ComputerFolders, FolderMismatch
 from worldmedia_computer_art import ART_ROUTE as COMPUTER_ART_ROUTE, ComputerArt, find_art_ffmpeg
@@ -129,11 +129,11 @@ from worldmedia_updates import UpdateCheckError, check_latest_release
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.1.22"
+APP_VERSION = "0.1.23"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.1.22 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.1.23 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -201,7 +201,7 @@ WEB_PREVIEW_CACHE = WebPreviewCache(RUNTIME_PATHS.state_root / "cache")
 _WEB_PREVIEW_MAX_BYTES = 128 * 1024
 
 
-def _fetch_web_page_artwork_candidates(url: str) -> list[str]:
+def _fetch_web_page_artwork_candidates(url: str, *, cancel: threading.Event | None = None) -> list[str]:
     """Safely fetch up to 128 KiB of a public web page's HTML head and return ranked artwork candidates."""
     upstream = None
     final_url = url
@@ -216,6 +216,7 @@ def _fetch_web_page_artwork_candidates(url: str) -> list[str]:
                     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
                 ),
             },
+            cancel=cancel,
             accept_gzip=True,
         )
         final_url = upstream.url or url
@@ -2097,6 +2098,8 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 return BROWSER_HOST.stop()
             if action == "mute":
                 return BROWSER_HOST.set_muted(bool(body.get("muted")))
+            if action == "volume":
+                return BROWSER_HOST.set_volume(body.get("volume"), cmd_seq=body.get("seq"))
             if action == "adblock":
                 return BROWSER_HOST.set_adblock(bool(body.get("enabled", True)))
             if action == "bounds":
@@ -2180,8 +2183,11 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             except Exception:
                 return {"relay_url": "", "artwork_url": ""}
 
-        candidates = _fetch_web_page_artwork_candidates(clean_url)[:5]
+        candidates = _fetch_web_page_artwork_candidates(clean_url, cancel=CATALOG_SERVICE._cancel)[:5]
         for cand in candidates:
+            acquired = ASSET_SLOTS.acquire(timeout=2.0)
+            if not acquired:
+                break
             try:
                 registration = ASSET_REGISTRY.register({
                     "url": cand,
@@ -2194,6 +2200,8 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 return {"relay_url": relay_url, "artwork_url": cand}
             except Exception:
                 continue
+            finally:
+                ASSET_SLOTS.release()
 
         WEB_PREVIEW_CACHE.set(clean_url, "", save_caches=save_caches)
         return {"relay_url": "", "artwork_url": ""}
@@ -2258,7 +2266,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
 
     def _handle_proxy(self, method: str, query: str) -> None:
         try:
-            validate_control_origin(self.headers, self.server.server_port, required=False)
+            validate_control_origin(self.headers, self.server.server_port, required=(method == "POST"))
             if method not in {"GET", "POST"}:
                 raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "Metadata proxy supports GET and POST only.")
             if not isinstance(query, str) or len(query) > 16_384:
@@ -2285,7 +2293,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 if len(length_values) > 1:
                     raise ApiError(HTTPStatus.BAD_REQUEST, "DUPLICATE_HEADER", "Content-Length must appear at most once.")
                 raw_length = length_values[0] if length_values else "0"
-                if not raw_length.isdecimal():
+                if not raw_length.isascii() or not raw_length.isdecimal():
                     raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_CONTENT_LENGTH", "Content-Length is invalid.")
                 length = int(raw_length)
                 if length > 64 * 1024:
@@ -2432,7 +2440,8 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             )
             content_type = safe_upstream_content_type(upstream_type)
             content_length = response.headers.get("Content-Length")
-            if content_length and content_length.isdigit() and int(content_length) > MAX_SIZE:
+            valid_length = bool(content_length and content_length.isascii() and content_length.isdigit())
+            if valid_length and int(content_length) > MAX_SIZE:
                 self.close_connection = True
                 return self.send_error(HTTPStatus.BAD_GATEWAY, "upstream response too large")
 
@@ -2443,7 +2452,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 # Compressed bytes pass through unchanged; Content-Length
                 # below is the upstream's compressed length.
                 self.send_header("Content-Encoding", content_encoding)
-            if content_length and content_length.isdigit():
+            if valid_length:
                 self.send_header("Content-Length", content_length)
             else:
                 self.send_header("Connection", "close")
@@ -2479,24 +2488,38 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                     truncated = True
                     break
                 if capture is not None:
-                    capture.extend(chunk)
+                    if len(capture) + len(chunk) > MAX_PROXY_CACHE_RAW_BYTES:
+                        capture = None
+                    else:
+                        capture.extend(chunk)
                 try:
                     self.wfile.write(chunk)
                 except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
                     self.close_connection = True
                     return
+            remaining = getattr(response, "length", None)
+            if isinstance(remaining, int) and remaining > 0:
+                self.close_connection = True
+                truncated = True
             if capture is not None and not truncated and len(capture) > 0:
-                PROXY_CATALOG_CACHE.store(
-                    cache_url,
-                    status=status,
-                    content_type=content_type,
-                    etag=response.headers.get("ETag", ""),
-                    last_modified=response.headers.get("Last-Modified", ""),
-                    extra_headers=cached_extra,
-                    body=bytes(capture),
-                    is_gzipped=(content_encoding == "gzip"),
-                    save_caches=True,
-                )
+                gzip_ok = True
+                if content_encoding == "gzip":
+                    try:
+                        zlib.decompress(bytes(capture), 16 + zlib.MAX_WBITS)
+                    except zlib.error:
+                        gzip_ok = False
+                if gzip_ok:
+                    PROXY_CATALOG_CACHE.store(
+                        cache_url,
+                        status=status,
+                        content_type=content_type,
+                        etag=response.headers.get("ETag", ""),
+                        last_modified=response.headers.get("Last-Modified", ""),
+                        extra_headers=cached_extra,
+                        body=bytes(capture),
+                        is_gzipped=(content_encoding == "gzip"),
+                        save_caches=True,
+                    )
         finally:
             try:
                 upstream.close()
@@ -2532,7 +2555,17 @@ def main() -> int:
         sys.stderr.write(f"[server] {ROOT / 'index.html'} missing\n")
         return 2
 
-    bind_host = os.environ.get("WORLDMEDIA_BIND", "127.0.0.1")
+    bind_host = os.environ.get("WORLDMEDIA_BIND", "127.0.0.1").strip() or "127.0.0.1"
+    is_loopback = bind_host.lower() == "localhost"
+    if not is_loopback:
+        try:
+            import ipaddress
+            is_loopback = ipaddress.ip_address(bind_host).is_loopback
+        except ValueError:
+            is_loopback = False
+    if not is_loopback:
+        sys.stderr.write(f"[server] refusing non-loopback WORLDMEDIA_BIND: {bind_host!r}\n")
+        return 2
     server = ThreadingServer((bind_host, PORT), WorldMediaHandler)
     sys.stderr.write(f"[server] World Media listening on http://{bind_host}:{PORT}/ (frontend={ROOT})\n")
     sys.stderr.flush()

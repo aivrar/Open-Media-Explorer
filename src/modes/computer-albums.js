@@ -172,6 +172,7 @@ export function mountComputerCards(host, {
   return {
     viewport,
     position: windowed.position,
+    captureAnchor: windowed.captureAnchor,
     focus: windowed.focus,
     focusTile: windowed.focusKey,
     anchorTile: windowed.anchorRow,

@@ -275,19 +275,23 @@ export function openDetail(item, options = {}) {
       on: { click: () => {
         if (isFavorite(item.id)) {
           if (removeFavorite(item.id) === false) return;
-          favBtn.textContent = '☆ Favorite';
-          favBtn.setAttribute('aria-pressed', 'false');
         } else if (item.__contentHidden !== true) {
           if (addFavorite(item) === false) return;
-          favBtn.textContent = '★ Favorited';
-          favBtn.setAttribute('aria-pressed', 'true');
         }
-        syncListsBtn();
+        syncFavAndLists();
       } },
     });
-    syncListsBtn();
+    const syncFavAndLists = () => {
+      const starred = isFavorite(item.id);
+      favBtn.textContent = starred ? '★ Favorited' : '☆ Favorite';
+      favBtn.setAttribute('aria-pressed', starred ? 'true' : 'false');
+      syncListsBtn();
+    };
+    syncFavAndLists();
     detailListsCleanup?.();
-    detailListsCleanup = subscribe(FAVORITE_GROUPS_EVENT, syncListsBtn);
+    const offGroups = subscribe(FAVORITE_GROUPS_EVENT, syncFavAndLists);
+    const offFavs = subscribe('favorites-change', syncFavAndLists);
+    detailListsCleanup = () => { offGroups(); offFavs(); };
     actions.appendChild(favBtn);
     actions.appendChild(listsBtn);
   }

@@ -300,7 +300,7 @@ export function saveProfileHandoff(options = {}) {
  */
 export function scheduleProfileHandoff(options = {}) {
   const { delayMs = AUTO_SYNC_DELAY_MS, ...requestOptions } = options;
-  if (startupRestore || !canUseNativeProfileService(controlRequest)) return false;
+  if (startupRestore || startupRestoreBlocked || !canUseNativeProfileService(controlRequest)) return false;
   if (automaticSyncTimer !== null) return true;
   const schedule = globalThis.setTimeout;
   if (typeof schedule !== 'function') {
@@ -419,7 +419,9 @@ function plainValues(value) {
  *   what is in this page may then be only part of the profile;
  * - 'skipped': no local server to ask (the page opened from a file).
  */
-export async function restoreProfileHandoffOutcome(options = {}) {
+let startupRestoreBlocked = false;
+
+async function restoreProfileHandoffDetail(options = {}) {
   const {
     storage,
     requestImpl = controlRequest,
@@ -432,30 +434,48 @@ export async function restoreProfileHandoffOutcome(options = {}) {
       if (PROFILE_COPY_KEYS.every((key) => typeof selected.getItem(key) === 'string')) return 'nothing';
       const data = await requestImpl(PROFILE_ROUTE, requestOptions);
       if (!plainValues(data?.values)) return 'failed';
-      return restoreCopiedProfileOutcome(data.values, data.copied, selected);
+      try { validValues(data.values); } catch (_) { return 'permanent'; }
+      const copiedOutcome = restoreCopiedProfileOutcome(data.values, data.copied, selected);
+      return copiedOutcome === 'failed' ? 'permanent' : copiedOutcome;
     }
     const data = await requestImpl(PROFILE_ROUTE, requestOptions);
     if (!plainValues(data?.values)) return 'failed';
     let safeValues;
-    try { safeValues = validValues(data.values); } catch (_) { return 'failed'; }
+    try { safeValues = validValues(data.values); } catch (_) { return 'permanent'; }
     if (Object.keys(safeValues).length === 0) return 'nothing';
-    return restoreProfileStorageValues(data.values, selected) ? 'restored' : 'failed';
+    return restoreProfileStorageValues(data.values, selected) ? 'restored' : 'permanent';
   } catch (_) {
     return 'failed';
   }
+}
+
+export async function restoreProfileHandoffOutcome(options = {}) {
+  const outcome = await restoreProfileHandoffDetail(options);
+  return outcome === 'permanent' ? 'failed' : outcome;
 }
 
 /** Keep startup and automatic writes waiting while the disk copy is unreadable. */
 export function restoreStartupProfileHandoff() {
   if (startupRestore) return startupRestore;
   cancelScheduledProfileHandoff();
+  startupRestoreBlocked = false;
   startupRestore = (async () => {
-    while (await restoreProfileHandoffOutcome() === 'failed') {
+    for (;;) {
+      const outcome = await restoreProfileHandoffDetail();
+      if (outcome === 'permanent') {
+        startupRestoreBlocked = true;
+        reportPersistenceFailure(
+          'profile-restore',
+          'Could not restore your saved profile into browser storage. Automatic backup is paused to protect your saved data.',
+        );
+        return;
+      }
+      if (outcome !== 'failed') return;
       reportPersistenceFailure('profile-restore', 'Could not restore your saved profile. Retrying.');
       await new Promise((resolve) => setTimeout(resolve, STARTUP_RESTORE_RETRY_MS));
     }
   })().finally(() => {
-    clearPersistenceFailure('profile-restore');
+    if (!startupRestoreBlocked) clearPersistenceFailure('profile-restore');
     startupRestore = null;
   });
   return startupRestore;
@@ -463,6 +483,8 @@ export function restoreStartupProfileHandoff() {
 
 /** A deliberate cache reset must not be resurrected after a port change. */
 export async function clearProfileHandoff(options = {}) {
+  startupRestoreBlocked = false;
+  clearPersistenceFailure('profile-restore');
   const { requestImpl = controlRequest, ...requestOptions } = options;
   if (!canUseNativeProfileService(requestImpl)) return false;
   // Queued like every write, so an older save still being sent cannot land after

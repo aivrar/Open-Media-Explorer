@@ -3,7 +3,7 @@ import { reportOfflineComputerFolder } from '../lib/computer-play.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupsSnapshot, UNCATEGORIZED } from '../lib/favorite-groups.js';
 import { mountComputerTable, SONG_COLUMNS } from './computer-table.js';
 import { compareLocalFileStars, subscribe } from '../lib/state.js';
-import { openCategoryMenu } from './library/card-category.js';
+import { closeCategoryMenu, openCategoryMenu } from './library/card-category.js';
 
 function favoriteTitle(entry) {
   return entry.kind === 'video' ? videoTitle(entry) : (entry.title || fileName(entry));
@@ -62,7 +62,6 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
   let resolved = [];
   let lastQuery;
   let selectedGroup = '';
-  let lastSaved;
   const missingEntries = new WeakMap();
 
   function button(text, action, primary = false) {
@@ -83,7 +82,7 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
   listFilter.hidden = true;
   listFilter.addEventListener('change', () => {
     selectedGroup = listFilter.value;
-    applyFilter(true, lastSaved);
+    applyFilter(true, null);
   });
   actions.append(listFilter);
   host.append(actions);
@@ -175,13 +174,12 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
 
   const unsubGroups = subscribe(FAVORITE_GROUPS_EVENT, () => {
     if (!ordered.length) return;
-    applyFilter(false, lastSaved, true);
+    applyFilter(false, null, true);
   });
 
   const api = {
     ...table,
     update(favorites, snapshot, query, resetScroll, saved) {
-      lastSaved = saved;
       const changed = stars !== favorites || revision !== snapshot.revision || items !== snapshot.items
         || folders !== snapshot.folders || missingFiles !== snapshot.missingFiles;
       if (items !== snapshot.items) {
@@ -206,6 +204,7 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
       applyFilter(resetScroll, saved, changed);
     },
     destroy() {
+      closeCategoryMenu({ restoreFocus: false });
       unsubGroups();
       table.destroy();
       actions.remove();

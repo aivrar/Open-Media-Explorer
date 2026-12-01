@@ -339,7 +339,7 @@ function buildShell() {
   const filter = el('div', { className: 'tuner-filter' });
   ui.countryLabel = el('label', { text: 'Country:' });
   filter.appendChild(ui.countryLabel);
-  ui.countrySel = el('select');
+  ui.countrySel = el('select', { attrs: { 'aria-label': 'Country' } });
   for (const c of COUNTRIES) {
     const opt = el('option', { attrs: { value: c.code }, text: c.label });
     ui.countrySel.appendChild(opt);
@@ -1977,7 +1977,8 @@ export function makeStationOption(station, selected) {
     sourceLine),
   rating ? el('span', { className: 'content-rating-badge', text: rating }) : null);
   if (station.entries) {
-    const { button } = computerGroupStar(document, station.starEntries || station.entries, title);
+    const starList = station.starEntries || station.entries;
+    const { button } = computerGroupStar(document, starList, title, !starList.length && station.id ? [station.id] : []);
     button.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
     });

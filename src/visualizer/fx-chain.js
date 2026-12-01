@@ -1227,6 +1227,7 @@ export function createFxChain({
       stats.resets += 1;
       if (passes.length && alive()) chain.setPasses(passes.map((pass) => ({ ...pass })));
       if (overlay && alive()) chain.setOverlay(overlay);
+      if (colourAngle && alive()) chain.setColourTravel(colourAngle);
     },
 
     /** Everything deleted, but a program still linking: deleting one mid-link

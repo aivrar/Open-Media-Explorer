@@ -2190,3 +2190,42 @@ test('clicking an already-playing album keeps its sidebar open without restartin
   });
   assert.equal(labelled(folderUi.host, 'Music view').value, 'folders');
 });
+
+test('returning to Computer Music Folders from Now Playing anchors the playing folder instead of dropping down rows', (t) => {
+  const items = Array.from({ length: 80 }, (_, index) => {
+    const folder = `Band ${String(index).padStart(2, '0')}`;
+    return audio(`Song ${index}`, { album: folder, rel: `${folder}/01.flac` });
+  });
+  const { host, mount, emit, flushFrame } = setup(t, { items });
+  event(text(host, 'Music 80'));
+  select(host, 'Music view', 'folders');
+
+  const layout = klass(host, 'computer-results-layout');
+  const grid = regions(host, 'Folders');
+  // 1024px full width (5 cols) narrows to 390px (2 cols) while the songs sidebar is open.
+  Object.defineProperty(grid, 'clientWidth', {
+    get: () => (layout.classList.contains('has-music-panel') ? 390 : 1024),
+  });
+  // Scroll so Band 18 (row 3 in 5 cols) is near the top of the viewport.
+  grid.scrollTop = 3 * 242 - 40;
+  event(grid, 'scroll');
+  flushFrame();
+  const band18 = cardsOf(grid).find((c) => klass(c, 'computer-card-title').textContent === 'Band 18');
+  assert.ok(band18, 'Band 18 should be rendered at row 3 in 5-column layout');
+
+  // Opening Band 18's sidebar narrows the grid to 2 columns and shifts scrollTop down to row 9 (2138px).
+  event(band18, 'click', { detail: 1 });
+  assert.equal(klass(host, 'computer-music-panel').hidden, false);
+  assert.equal(grid.scrollTop, 9 * 242 - 40);
+
+  // Switch away to Now Playing and return to Computer (full 5-column width again).
+  emit('mode-change', 'now-playing');
+  assert.equal(host.children.length, 0);
+  mount();
+
+  const restoredGrid = regions(host, 'Folders');
+  // Without tile anchoring, raw scrollTop 2138 would drop to row 9 (Band 45), hiding Band 18 off-screen above.
+  assert.equal(restoredGrid.scrollTop, 3 * 242 - 40, 'Band 18 must return to its exact 5-column scroll position');
+  const restoredBand18 = cardsOf(restoredGrid).find((c) => klass(c, 'computer-card-title').textContent === 'Band 18');
+  assert.ok(restoredBand18, 'Band 18 must remain visible in the viewport on return');
+});

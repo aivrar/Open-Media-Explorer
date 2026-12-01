@@ -31,6 +31,7 @@ import { renderBrowser } from './modes/browser.js';
 import { setOpenBrowserHandler, subscribeBrowserState } from './lib/browser-client.js';
 import { playClock } from './lib/play-clock.js';
 import { initPersistenceNotice } from './lib/persistence-notice.js';
+import { initFavoriteUndoToast } from './lib/favorite-undo.js';
 import { initPlaylistDrop } from './lib/playlist-drop.js';
 import { initializeStationImages } from './lib/station-images.js';
 import { selectTopTab, syncTopTabs } from './lib/top-tabs.js';
@@ -124,6 +125,7 @@ function bindTopBar() {
 
 async function boot() {
   initPersistenceNotice();
+  initFavoriteUndoToast();
   await initState();
   // Surprise me starts off on each launch so opening Now Playing never looks active before the user turns it on.
   if (getState().settings.nowPlayingSurprise) saveSettings({ nowPlayingSurprise: false });

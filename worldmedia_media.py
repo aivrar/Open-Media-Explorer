@@ -36,7 +36,7 @@ DEFAULT_TTL_SECONDS = 6 * 60 * 60
 LIVE_TTL_MULTIPLIER = 4
 # A capture job's own relay root stays usable this long after the job ends.
 CAPTURE_RELEASE_GRACE_SECONDS = 5.0
-RELAY_USER_AGENT = "WorldMediaWindows/0.1.22"
+RELAY_USER_AGENT = "WorldMediaWindows/0.1.23"
 # One root may hold at most half the registry, so a long VOD playlist (more
 # than 2,048 segments) or several live renditions with long windows still fit.
 MAX_CHILDREN_PER_ROOT = 4096
@@ -166,12 +166,29 @@ def _default_resolver(host: str, port: int) -> Iterable[tuple]:
     return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
 
 
+_NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
+
+
 def _is_global_address(value: str) -> bool:
     try:
         address = ipaddress.ip_address(value.split("%", 1)[0])
     except ValueError:
         return False
-    return address.is_global
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return _is_global_address(str(address.ipv4_mapped))
+        if address in _NAT64_WELL_KNOWN or address in _NAT64_LOCAL:
+            return False
+    return (
+        address.is_global
+        and not address.is_multicast
+        and not address.is_reserved
+        and not address.is_private
+        and not address.is_loopback
+        and not address.is_link_local
+        and not address.is_unspecified
+    )
 
 
 def resolve_target(
@@ -426,8 +443,20 @@ def _connect_first(
             wait = deadline - now
             if waiting:
                 wait = min(wait, max(0.0, next_start - now))
-            sockets = list(pending)
-            _, writable, failed = select.select([], sockets, sockets, min(wait, 0.25))
+            sockets = [s for s in pending if not isinstance((fd := s.fileno()), int) or fd >= 0]
+            if len(sockets) != len(pending):
+                if cancelled():
+                    raise TimeoutError("connect cancelled")
+                for dead in [s for s in list(pending) if s.fileno() < 0]:
+                    pending.pop(dead, None)
+                if not sockets:
+                    continue
+            try:
+                _, writable, failed = select.select([], sockets, sockets, min(wait, 0.25))
+            except (OSError, ValueError):
+                if cancelled():
+                    raise TimeoutError("connect cancelled") from None
+                continue
             for attempt in failed:
                 if attempt not in pending:
                     continue
@@ -816,7 +845,7 @@ class SafeConnector:
                 except ValueError:
                     same_origin = False
                 if not same_origin:
-                    for name in ("If-Modified-Since", "If-None-Match", "If-Range"):
+                    for name in ("If-Modified-Since", "If-None-Match", "If-Range", "Referer"):
                         current_headers.pop(name, None)
                 if redirect_status == 303 or (current_method == "POST" and redirect_status in {301, 302}):
                     current_method = "GET"

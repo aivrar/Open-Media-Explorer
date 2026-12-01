@@ -115,6 +115,9 @@ export function createPlayerWaveform({
   let drawnProgress = -1;
   let drawnDuration = -1;
   let drawnWidth = 0;
+  let observedWidth = 0;
+  let cachedPalette = null;
+  let hoverFrame = 0;
   let controller = null;
   let observer = null;
   let destroyed = false;
@@ -128,12 +131,27 @@ export function createPlayerWaveform({
   }
 
   function themePalette() {
+    if (cachedPalette) return cachedPalette;
     const style = win?.getComputedStyle?.(canvas);
     const read = (name, fallback) => style?.getPropertyValue?.(name)?.trim() || fallback;
     const accent = read('--accent', '#0d9488');
     const accentStrong = read('--accent-strong', accent);
     const unplayed = read('--slider-track', '') || read('--border-strong', 'rgba(148,163,184,0.38)');
-    return { accent, accentStrong, unplayed };
+    cachedPalette = { accent, accentStrong, unplayed };
+    return cachedPalette;
+  }
+
+  function scheduleHoverDraw() {
+    if (destroyed || !active) return;
+    if (typeof win?.requestAnimationFrame !== 'function') {
+      draw();
+      return;
+    }
+    if (hoverFrame) return;
+    hoverFrame = win.requestAnimationFrame(() => {
+      hoverFrame = 0;
+      if (!destroyed && active) draw();
+    });
   }
 
   function draw() {
@@ -257,7 +275,7 @@ export function createPlayerWaveform({
     const nextActive = Boolean(enabled);
     const nextDur = Number.isFinite(total) && total > 0 ? total : 0;
     const nextProg = nextDur > 0 ? Math.max(0, Math.min(1, (Number(position) || 0) / nextDur)) : 0;
-    const rectWidth = Math.round(canvas.getBoundingClientRect?.()?.width || 0);
+    const rectWidth = observedWidth > 0 ? observedWidth : Math.round(canvas.getBoundingClientRect?.()?.width || 0);
     // Compare against the last *drawn* frame (never the last received progress),
     // otherwise long tracks whose per-tick delta is smaller than the threshold
     // silently advance `progress` without ever triggering a repaint.
@@ -291,28 +309,39 @@ export function createPlayerWaveform({
     hoverRatio = ratio;
     const label = fmtTooltipTime(ratio * duration);
     if (label) seek.setAttribute?.('title', `${label} / ${fmtTooltipTime(duration)}`);
-    draw();
+    scheduleHoverDraw();
   };
   const onLeave = () => {
     if (hoverRatio == null) return;
     hoverRatio = null;
     if (seek.hasAttribute?.('title')) seek.removeAttribute('title');
-    if (active) draw();
+    if (active) scheduleHoverDraw();
   };
 
   seek.addEventListener?.('pointermove', onMove);
   seek.addEventListener?.('pointerleave', onLeave);
   if (typeof win?.ResizeObserver === 'function') {
-    observer = new win.ResizeObserver(() => { if (active) draw(); });
+    observer = new win.ResizeObserver((entries) => {
+      const boxWidth = entries?.[0]?.contentRect?.width;
+      if (Number.isFinite(boxWidth) && boxWidth > 0) observedWidth = Math.round(boxWidth);
+      if (active) draw();
+    });
     observer.observe(canvas);
   }
 
   return {
     setItem,
     setState,
-    refreshTheme() { if (active) draw(); },
+    refreshTheme() {
+      cachedPalette = null;
+      if (active) draw();
+    },
     destroy() {
       destroyed = true;
+      if (hoverFrame && typeof win?.cancelAnimationFrame === 'function') {
+        win.cancelAnimationFrame(hoverFrame);
+      }
+      hoverFrame = 0;
       controller?.abort();
       controller = null;
       observer?.disconnect();

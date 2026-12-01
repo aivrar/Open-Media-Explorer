@@ -330,11 +330,38 @@ function loadList() {
   return cachedItemsPromise;
 }
 
+function matchFallbackChannel(item, opts = {}) {
+  if (!Array.isArray(cachedItems) || cachedItems.length === 0) return null;
+  const allowExplicit = opts.showExplicitContent === true;
+  const pool = allowExplicit ? cachedItems : cachedItems.filter((cand) => cand.content_rating !== 'explicit');
+  const savedUrl = safeExternalUrl(item?.stream_url);
+  if (savedUrl) {
+    const byUrl = pool.find((cand) =>
+      cand.stream_url === savedUrl
+      || (Array.isArray(cand._extra?.streamCandidates) && cand._extra.streamCandidates.some((s) => s?.url === savedUrl))
+    );
+    if (byUrl) return byUrl;
+  }
+  const title = String(item?.originalTitle || item?.title || '').trim().toLowerCase();
+  if (!title) return null;
+  const country = String(item?.country || '').trim().toUpperCase();
+  const titleMatches = pool.filter((cand) => String(cand?.title || '').trim().toLowerCase() === title);
+  if (country) {
+    const sameCountry = titleMatches.filter((cand) => String(cand?.country || '').trim().toUpperCase() === country);
+    return sameCountry.length === 1 ? sameCountry[0] : null;
+  }
+  return titleMatches.length === 1 ? titleMatches[0] : null;
+}
+
 /** Refresh alternates for an older favorite before giving up on its saved URL. */
 export async function refreshStreamCandidates(item, opts = {}) {
   if (!item?.id || item.source !== id) return item;
   await ensureLoaded(opts);
-  const fresh = cachedItemsById.get(item.id);
+  const direct = cachedItemsById.get(item.id);
+  const allowedDirect = direct && (opts.showExplicitContent === true || direct.content_rating !== 'explicit')
+    ? direct
+    : null;
+  const fresh = allowedDirect || matchFallbackChannel(item, opts);
   if (!fresh) return item;
   const candidates = Array.isArray(fresh._extra?.streamCandidates)
     ? fresh._extra.streamCandidates.map((candidate) => ({

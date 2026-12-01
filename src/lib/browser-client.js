@@ -20,6 +20,8 @@ const DEFAULT_STATE = Object.freeze({
   loading: false,
   playing_audio: false,
   muted: false,
+  volume: null,
+  page_volume_seq: 0,
   eq_status: 'idle',
   eq_reason: '',
   adblock: true,
@@ -34,6 +36,7 @@ const ACTIVE_POLL_MS = 350;
 const BACKGROUND_POLL_MS = 900;
 const IDLE_POLL_MS = 3000;
 const EQ_SYNC_DELAY_MS = 30;
+const VOL_SYNC_DELAY_MS = 40;
 
 let state = { ...DEFAULT_STATE };
 let tabOpen = false;
@@ -43,6 +46,12 @@ let stateSeq = 0;
 let openHandler = null;
 let pendingEqCurve = null;
 let eqSyncTimer = 0;
+let pendingVolumePct = null;
+let volSyncTimer = 0;
+let volSyncInflight = false;
+let volSyncDirty = false;
+let volCmdSeq = 0;
+let volRequestImpl = controlRequest;
 let visibilityBound = false;
 const listeners = new Set();
 
@@ -346,6 +355,55 @@ export function syncBrowserEq(curve, requestImpl = controlRequest) {
   }, EQ_SYNC_DELAY_MS);
 }
 
+export function cancelPendingBrowserVolumeSync() {
+  if (volSyncTimer) {
+    clearTimeout(volSyncTimer);
+    volSyncTimer = 0;
+  }
+  pendingVolumePct = null;
+  volSyncDirty = false;
+}
+
+function flushBrowserVolume() {
+  if (volSyncInflight) {
+    volSyncDirty = true;
+    return;
+  }
+  const nextVol = pendingVolumePct;
+  if (nextVol === null || !state.ready) return;
+  pendingVolumePct = null;
+  volSyncDirty = false;
+  volSyncInflight = true;
+  volCmdSeq += 1;
+  const seq = volCmdSeq;
+  const req = volRequestImpl;
+  void browserAction({ action: 'volume', volume: nextVol, seq }, req)
+    .catch(() => {})
+    .finally(() => {
+      volSyncInflight = false;
+      if ((volSyncDirty || pendingVolumePct !== null) && !volSyncTimer && state.ready) {
+        flushBrowserVolume();
+      }
+    });
+}
+
+export function syncBrowserVolume(pct, requestImpl = controlRequest) {
+  const num = Number(pct);
+  if (!Number.isFinite(num)) return;
+  pendingVolumePct = Math.max(0, Math.min(100, Math.round(num)));
+  volRequestImpl = requestImpl;
+  if (!state.ready) return;
+  if (volSyncInflight) {
+    volSyncDirty = true;
+    return;
+  }
+  if (volSyncTimer) return;
+  volSyncTimer = setTimeout(() => {
+    volSyncTimer = 0;
+    flushBrowserVolume();
+  }, VOL_SYNC_DELAY_MS);
+}
+
 export async function fetchBrowserBookmarks(requestImpl = controlRequest) {
   const data = await requestImpl('/api/v1/browser/bookmarks');
   return Array.isArray(data?.bookmarks) ? data.bookmarks : [];
@@ -388,21 +446,25 @@ export async function fetchBrowserAudioPcm(sinceSeq = -1, fetchImpl = fetch, { s
         signal: controller.signal,
         headers: { 'X-WorldMedia-Token': session.token },
       });
-      return { response, token: session.token };
+      if (response.status === 403 || response.status === 204 || !response.ok) {
+        return { status: response.status, ok: response.ok, buffer: null, token: session.token };
+      }
+      const buffer = await response.arrayBuffer();
+      return { status: response.status, ok: true, buffer, token: session.token };
     } finally {
       clearTimeout(timeoutId);
       if (signal) signal.removeEventListener('abort', onCallerAbort);
     }
   };
   let attempt = await runOnce('');
-  if (attempt.response.status === 403) {
+  if (attempt.status === 403) {
     attempt = await runOnce(attempt.token);
   }
-  if (attempt.response.status === 204) return null;
-  if (!attempt.response.ok) {
-    throw new Error(`PCM fetch failed (${attempt.response.status})`);
+  if (attempt.status === 204) return null;
+  if (!attempt.ok) {
+    throw new Error(`PCM fetch failed (${attempt.status})`);
   }
-  return attempt.response.arrayBuffer();
+  return attempt.buffer;
 }
 
 const previewArtCache = new Map(); // cleanUrl -> { relayUrl, artworkUrl, expiresAt }

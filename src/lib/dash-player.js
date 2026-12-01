@@ -85,6 +85,15 @@ export async function createDashPlayback(video, url, {
     throw new Error('DASH_RELAY_REQUIRED');
   }
   const dash = library || await loadDashLibrary();
+  if (!owns()) {
+    return {
+      player: null,
+      isLive: () => null,
+      videoRepresentation: () => null,
+      recoverFixed: () => false,
+      destroy() {},
+    };
+  }
   if (typeof dash.supportsMediaSource === 'function' && !dash.supportsMediaSource()) {
     throw new Error('DASH_MSE_UNAVAILABLE');
   }

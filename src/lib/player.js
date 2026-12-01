@@ -57,6 +57,7 @@ import { createPlayerWaveform } from './player-waveform.js';
 import { createBrowserAudioBridge } from './browser-audio.js';
 import {
   browserAction,
+  cancelPendingBrowserVolumeSync,
   fetchBrowserAudioPcm,
   getBrowserSourceKey,
   getBrowserState,
@@ -71,6 +72,7 @@ import {
   shortStableHash,
   subscribeBrowserState,
   syncBrowserEq,
+  syncBrowserVolume,
   toggleBrowserPlay,
 } from './browser-client.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupsSnapshot } from './favorite-groups.js';
@@ -256,11 +258,17 @@ const audioSignal = createAudioSignal({
     // Muted or turned all the way down (by hand or a sleep-timer fade): the
     // meter rests. Both elements are muted and set together (setMuted,
     // setVolume); a volumechange on either calls refresh() (initPlayer).
-    isAudible: () => (getState().isPlaying === true ? !isPlayerSilent() : isBrowserAudible()),
+    isAudible: () => (
+      getState().isPlaying === true
+        ? !isPlayerSilent()
+        : (isBrowserAudible() && clampVolume(elements?.vol?.value ?? 100) > 0)
+    ),
     // The volume the tap hears the sound at (it is after the element's
     // volume); read once per frame, so the visualizer can make up for it.
     getVolume: () => {
-      if (getState().isPlaying !== true && isBrowserPlayingAudio()) return 1;
+      if (getState().isPlaying !== true && isBrowserPlayingAudio()) {
+        return elements?.vol ? clampVolume(elements.vol.value) / 100 : 1;
+      }
       const el = playback.activeElement || elements?.audio;
       const volume = Number(el?.volume);
       return Number.isFinite(volume) ? volume : 1;
@@ -744,13 +752,13 @@ function setBrowserBarArtwork(rawUrl, label, liveItem = null) {
   loadRemoteArt(false);
 }
 
-function syncMuteButtonForBrowser(muted) {
+function syncMuteButtonForBrowser(muted, pct = Number(elements?.vol?.value ?? 80)) {
   if (!elements?.mute) return;
   const isMutedNow = Boolean(muted);
   elements.mute.title = isMutedNow ? 'Unmute' : 'Mute';
   elements.mute.setAttribute('aria-label', elements.mute.title);
   elements.mute.setAttribute('aria-pressed', isMutedNow ? 'true' : 'false');
-  elements.mute.dataset.silent = String(isMutedNow);
+  elements.mute.dataset.silent = String(isSilent(isMutedNow, pct));
 }
 
 function syncIdleOrBrowserBar() {
@@ -3820,7 +3828,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   pendingPartResume = null;
   if (!local && parts?.length) selectPart(parts, index, position, epoch);
   syncPartControls();
-  if (elements.capture) elements.capture.hidden = local;
+  if (elements.capture && !elements.capture.dataset?.captureUiMounted) elements.capture.hidden = local;
   if (!prepared) setCurrentItem(item);
   const curve = effectiveEqCurve(item);
   audioEngine.applyCurve(curve);
@@ -3950,10 +3958,43 @@ async function startPlaybackSession(item, myToken, sourceKey, {
       if (!untriedStreams(item, { addresses, tried: attempted }).length) attempted.clear();
       skipStreams = [...attempted];
     }
-    const relay = await connectMediaRelay(relayItem, {
-      signal: connectionController.signal, preferBest, extraStreams, skipUrls: skipStreams, addresses,
-      onAttempt: addresses.ordered ? (url) => attempted.add(url) : undefined,
-    });
+    let relay;
+    try {
+      relay = await connectMediaRelay(relayItem, {
+        signal: connectionController.signal, preferBest, extraStreams, skipUrls: skipStreams, addresses,
+        onAttempt: addresses.ordered ? (url) => attempted.add(url) : undefined,
+      });
+    } catch (firstErr) {
+      if (
+        !(firstErr instanceof MediaConnectionError)
+        || firstErr?.code === MEDIA_REGISTRY_FULL
+        || partPlayback
+        || addresses.ordered
+        || item._extra?.streamCandidatesRefreshed
+      ) {
+        throw firstErr;
+      }
+      const prevUrls = new Set([
+        item.stream_url,
+        ...(Array.isArray(item._extra?.streamCandidates) ? item._extra.streamCandidates.map((c) => c?.url) : []),
+      ].filter(Boolean));
+      const mod = await loadAdapter(item.source).catch(() => null);
+      if (myToken !== playToken) return;
+      if (typeof mod?.refreshStreamCandidates !== 'function') throw firstErr;
+      await mod.refreshStreamCandidates(item, {
+        signal: connectionController.signal,
+        showExplicitContent: getState().settings.showExplicitContent === true,
+      });
+      if (myToken !== playToken) return;
+      const refreshedUrls = [
+        item.stream_url,
+        ...(Array.isArray(item._extra?.streamCandidates) ? item._extra.streamCandidates.map((c) => c?.url) : []),
+      ].filter(Boolean);
+      if (!refreshedUrls.some((url) => !prevUrls.has(url))) throw firstErr;
+      relay = await connectMediaRelay(itemForPart(item, partPlayback), {
+        signal: connectionController.signal, preferBest, extraStreams, skipUrls: skipStreams, addresses,
+      });
+    }
     if (myToken !== playToken) {
       expireMedia(relay.media_id, 0).catch(() => {});
       return;
@@ -4185,11 +4226,26 @@ export function stop() {
   showVideo(false);
   setVideoClearance();
   currentItem = null;
-  if (elements.capture) elements.capture.hidden = false;
+  if (elements.capture && !elements.capture.dataset?.captureUiMounted) elements.capture.hidden = false;
   setCurrentItem(null);
   syncBrowserEq(getEffectiveEq(loadEqState(), '', false));
   syncIdleOrBrowserBar();
   syncPlaybackUi('stop');
+}
+
+let lastBrowserPageVolSeq = 0;
+
+function adoptBrowserVolume(pct) {
+  cancelPendingBrowserVolumeSync();
+  const v = Math.max(0, Math.min(1, pct / 100));
+  const level = Math.round(v * 100);
+  if (elements.vol) elements.vol.value = String(level);
+  for (const el of [elements.audio, elements.standby, elements.video].filter(Boolean)) {
+    if (el.dataset?.preFadeVol) { el.dataset.preFadeVol = String(v); continue; }
+    if (clampVolume(Number(el.volume) * 100) !== level) el.volume = v;
+  }
+  saveVolume(v * 100);
+  syncVolumeUi();
 }
 
 export function setVolume(pct) {
@@ -4208,6 +4264,7 @@ export function setVolume(pct) {
   elements.vol.value = String(level);
   saveVolume(v * 100);
   syncVolumeUi();
+  syncBrowserVolume(level);
 }
 
 /** A media element's volume or mute changed (its volumechange event). Our
@@ -4263,7 +4320,7 @@ function syncVolumeUi() {
   elements.vol.title = `Volume ${text}`;
   elements.vol.setAttribute('aria-valuetext', text);
   if (isBrowserLeadingBar()) {
-    syncMuteButtonForBrowser(getBrowserState().muted);
+    syncMuteButtonForBrowser(getBrowserState().muted, pct);
   } else {
     elements.mute.dataset.silent = String(isSilent(elements.audio.muted, pct));
   }
@@ -4572,9 +4629,22 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
     }
     audioSignal.refresh();
   });
+  lastBrowserPageVolSeq = Number(getBrowserState()?.page_volume_seq) || 0;
   subscribeBrowserState((next, previous) => {
+    let adoptedPageVolume = false;
+    const nextVolSeq = Number(next.page_volume_seq) || 0;
+    if (nextVolSeq === 0 && lastBrowserPageVolSeq > 0) {
+      lastBrowserPageVolSeq = 0;
+    } else if (nextVolSeq > lastBrowserPageVolSeq) {
+      lastBrowserPageVolSeq = nextVolSeq;
+      if (typeof next.volume === 'number' && Number.isFinite(next.volume)) {
+        adoptBrowserVolume(next.volume);
+        adoptedPageVolume = true;
+      }
+    }
     if (next.ready && !previous?.ready) {
       syncBrowserEq(getEffectiveEq(loadEqState(), '', false));
+      if (!adoptedPageVolume) syncBrowserVolume(clampVolume(elements.vol?.value));
     }
     const wasAudible = Boolean(previous?.playing_audio && !previous?.muted);
     const nowAudible = Boolean(next.playing_audio && !next.muted);
@@ -4598,6 +4668,7 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
     if (
       next.playing_audio !== previous?.playing_audio
       || next.muted !== previous?.muted
+      || next.volume !== previous?.volume
       || next.url !== previous?.url
       || next.title !== previous?.title
       || next.media_title !== previous?.media_title

@@ -575,6 +575,8 @@ function withLibraryDom(body) {
     scroller.appendChild(ui.resultsHost);
     ui.detailPanel = null;
     ui.filterCount = new FakeNode('', 'span');
+    ui.searchCount = new FakeNode('', 'span');
+    ui.searchCount.hidden = true;
     ui.sentinelStatus = new FakeNode('', 'span');
     ui.sentinelButton = new FakeNode('', 'button');
     ui.statusHost = new FakeNode('', 'div');
@@ -1381,7 +1383,39 @@ test('a single-source search with no results shows the empty page while browse p
     render();
     assert.equal(emptyMessage(), 'Try a different search term, or pick a different source.');
     assert.equal(sentinel().text, '0 search results loaded');
+    assert.equal(ui.searchCount.hidden, false);
+    assert.equal(ui.searchCount.textContent, '0 search results');
     assert.equal(summary(), 'Collecting 0 · Waiting 0 · Done 1', 'a finished search counts as done');
+  });
+});
+
+test('All Sources search shows the live and final result count at the top of the results pane', () => {
+  withLibraryDom(({ render }) => {
+    view.activeSource = 'all';
+    view.query = 'news';
+    view.lastQuery = 'news';
+    view.items = [
+      { id: 'iptv-org:n1', title: 'World News 1', source: 'iptv-org', type: 'tv', stream_url: 'https://a/1.m3u8', __query: 'news' },
+      { id: 'iptv-org:n2', title: 'World News 2', source: 'iptv-org', type: 'tv', stream_url: 'https://a/2.m3u8', __query: 'news' },
+    ];
+    view.catalogRevision = (view.catalogRevision || 0) + 1;
+    view.catalogNonAppendRevision = view.catalogRevision;
+    view.sourceStatus.set('iptv-org', { state: 'loading', count: 2 });
+    render();
+    assert.equal(ui.searchCount.hidden, false);
+    assert.equal(ui.searchCount.textContent, 'Searching\u2026 \u00b7 2 results so far');
+
+    view.sourceStatus.set('iptv-org', { state: 'ready', count: 2 });
+    render();
+    assert.equal(ui.searchCount.hidden, false);
+    assert.equal(ui.searchCount.textContent, '2 search results');
+
+    // Clearing the search hides the top search-results badge again.
+    view.query = '';
+    view.lastQuery = '';
+    render();
+    assert.equal(ui.searchCount.hidden, true);
+    assert.equal(ui.searchCount.textContent, '');
   });
 });
 

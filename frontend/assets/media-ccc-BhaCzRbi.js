@@ -1,4 +1,4 @@
-import{_t as K,at as pe,ct as me,gt as ee,ht as ye,it as _e,mt as we,ot as ve,ut as be}from"./index-7VZ-h4w6.js";var P="media-ccc",sr="media.ccc.de",or=["video","audio","tv","radio"],F=Object.freeze({maxConcurrent:2,minIntervalMs:500}),Ee="https://api.media.ccc.de/public/events/recent",re="https://api.media.ccc.de/public/events",Ae="https://media.ccc.de/graphql",xe="https://streaming.media.ccc.de/streams/v2.json",Ce=`
+import{_t as K,at as pe,ct as me,gt as ee,ht as ye,it as _e,mt as we,ot as ve,ut as be}from"./index-D34iHjrK.js";var P="media-ccc",sr="media.ccc.de",or=["video","audio","tv","radio"],F=Object.freeze({maxConcurrent:2,minIntervalMs:500}),Ee="https://api.media.ccc.de/public/events/recent",re="https://api.media.ccc.de/public/events",Ae="https://media.ccc.de/graphql",xe="https://streaming.media.ccc.de/streams/v2.json",Ce=`
 query WorldMediaLectureSearch($query: String!, $page: Int!) {
   lectureSearch(query: $query, page: $page) {
     guid

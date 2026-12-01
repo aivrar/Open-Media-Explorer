@@ -36,7 +36,7 @@ import { bindSongStar as appBindSongStar } from '../lib/song-star.js';
 import { songStarBlock, starredSongs } from '../lib/starred-songs.js';
 import { favoriteNamesSnapshot, withFavoriteName } from '../lib/favorite-names.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupsSnapshot } from '../lib/favorite-groups.js';
-import { openCategoryMenu } from './library/card-category.js';
+import { closeCategoryMenu, openCategoryMenu } from './library/card-category.js';
 import { getSourceLabel } from '../lib/sources.js';
 import { cleanBitrate, cleanCodec, formatStreamQuality } from '../lib/stream-quality.js';
 import { onPlayedStreamChange, playedStreamOf, stationStreamLabel } from '../lib/played-streams.js';
@@ -1011,6 +1011,7 @@ export function mountNowPlaying(host, options = {}) {
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    closeCategoryMenu({ restoreFocus: false });
     clearTick();
     if (copyTimer !== null) deps.clearTimer(copyTimer);
     copyTimer = null;

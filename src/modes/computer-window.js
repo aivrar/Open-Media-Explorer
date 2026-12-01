@@ -134,6 +134,8 @@ export function mountComputerWindow(viewport, list, {
       const tabIndex = index === active ? 0 : -1;
       (row.focusNode || row.node).tabIndex = tabIndex;
       if (row.star) row.star.tabIndex = tabIndex;
+      const listsBtn = row.node?.querySelector?.('.computer-row-lists');
+      if (listsBtn) listsBtn.tabIndex = tabIndex;
     }
   }
 
@@ -208,6 +210,25 @@ export function mountComputerWindow(viewport, list, {
 
   return {
     position,
+    captureAnchor(preferredKey) {
+      let index = preferredKey != null ? indexOfKey(preferredKey) : -1;
+      if (index >= 0 && !nodes.has(index)) index = -1;
+      if (index < 0) {
+        const cur = position();
+        let best = -1;
+        for (const [idx] of nodes) {
+          const rowTop = Math.floor(idx / columns) * step;
+          if (rowTop >= cur - step / 2 && (best < 0 || idx < best)) best = idx;
+        }
+        if (best < 0 && nodes.size) best = Math.min(...nodes.keys());
+        index = best;
+      }
+      if (index < 0 || index >= count) return null;
+      const key = nodes.get(index)?.key ?? preferredKey;
+      if (key == null) return null;
+      const offset = Math.floor(index / columns) * step - position();
+      return { anchorKey: key, anchorOffset: offset };
+    },
     anchorRow(index) {
       const offset = Math.floor(index / columns) * step - position();
       return () => {
@@ -241,14 +262,23 @@ export function mountComputerWindow(viewport, list, {
       nodes.clear();
       for (const [index, row] of reused) nodes.set(index, row);
       if (indexOfRow) active = matching < 0 ? previous : matching;
-      focused ||= Boolean(restoreFocus) || doc.activeElement === viewport;
+      focused ||= Boolean(restoreFocus?.key != null) || doc.activeElement === viewport;
       count = size;
       rendered = null;
       measureSize();
       const { total } = computerWindow(count, step, extent, 0, columns);
       // Set the scroll position after the new scroll extent exists.
       placeWindow({ start: 0, end: 0, total, columns, horizontal, step });
-      scrollTo(top);
+      let targetTop = top;
+      if (restoreFocus?.anchorKey != null && Number.isFinite(restoreFocus.anchorOffset)) {
+        const anchorIndex = indexOfKey(restoreFocus.anchorKey);
+        if (anchorIndex >= 0) {
+          const rowTop = Math.floor(anchorIndex / columns) * step;
+          const scrollSize = Math.ceil(count / columns) * step - columnGap;
+          targetTop = computerAnchorTop(rowTop, restoreFocus.anchorOffset, step - columnGap, extent, scrollSize);
+        }
+      }
+      scrollTo(targetTop);
       draw(matching < 0 ? previous : matching);
     },
     focusKey(key, fallback) {

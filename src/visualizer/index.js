@@ -3557,7 +3557,8 @@ function buildVisualizer(root, {
       (background ? controlsHolder : stage).append(...tabControls);
       stepDown.restart();
       loop?.setFps(frameRate());
-      if (background && noticeSeen && !started) startMotion();
+      const noticeOpen = Boolean(notice && (!notice.element.hidden || !notice.startBox.hidden));
+      if (background && noticeSeen && !started && !noticeOpen) startMotion();
       else if (background && started) loop?.wake?.();
       hud.setActive(started && !background);
       if (!background) {

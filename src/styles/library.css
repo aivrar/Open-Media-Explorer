@@ -322,6 +322,25 @@
 }
 .results.is-restoring-anchor { overflow-anchor: none; }
 
+.results-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 26px;
+  min-height: 26px;
+  max-width: 100%;
+  overflow: hidden;
+}
+.results-search-count {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text);
+}
+.results-search-count[hidden] { display: none; }
+
 .results-status {
   display: flex;
   align-items: center;
@@ -329,7 +348,8 @@
   min-height: 26px;
   font-size: 12px;
   color: var(--text-dim);
-  flex: 0 0 26px;
+  flex: 1 1 auto;
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   white-space: nowrap;

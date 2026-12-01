@@ -8,10 +8,14 @@ import {
   LOOPBACK_BIN_COUNT,
   LOOPBACK_FFT_SIZE,
 } from '../src/lib/browser-audio.js';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
 import {
+  browserAction,
   canonicalWebUrl,
   isWebBookmarkItem,
   makeBrowserFavoriteItem,
+  syncBrowserVolume,
 } from '../src/lib/browser-client.js';
 import { getSourceLabel } from '../src/lib/sources.js';
 
@@ -201,4 +205,176 @@ test('browser audio bridge does not stall if released and reacquired while a fet
   assert.ok(calls >= 2, `expected bridge to reschedule after stale fetch, calls=${calls}`);
   assert.equal(bridge.hasPacket, true);
   bridge.release();
+});
+
+test('syncBrowserVolume coalesces rapid updates and posts trailing volume once Browser is ready', async () => {
+  const posted = [];
+  const fakeReq = async (path, opts) => {
+    posted.push({ path, body: opts?.body });
+    if (opts?.body?.action === 'bounds') return { available: true, ready: true, visible: true };
+    return { available: true, ready: true, volume: opts?.body?.volume ?? null };
+  };
+
+  // Mark Browser ready in client state.
+  await browserAction({ action: 'bounds' }, fakeReq);
+  posted.length = 0;
+
+  try {
+    syncBrowserVolume(72, fakeReq);
+    syncBrowserVolume(64, fakeReq);
+    syncBrowserVolume(58.4, fakeReq);
+
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(posted.length, 1);
+    assert.deepEqual(posted[0], {
+      path: '/api/v1/browser/action',
+      body: { action: 'volume', volume: 58, seq: 1 },
+    });
+  } finally {
+    // Stop background polling timer so Node exits cleanly.
+    await browserAction({ action: 'bounds' }, async () => ({ available: false, ready: false, visible: false, playing_audio: false }));
+  }
+});
+
+test('injected Browser media script syncs HTML5 video and YouTube volume two-way without loops', async () => {
+  const py = await readFile(new URL('../worldmedia_browser.py', import.meta.url), 'utf8');
+  const match = py.match(/_BROWSER_EQ_SCRIPT = r"""([\s\S]*?)"""/);
+  assert.ok(match, 'expected _BROWSER_EQ_SCRIPT in worldmedia_browser.py');
+  const scriptSource = match[1];
+
+  function createSandbox({ hostname = 'example.org', ytPlayer = null, videos = [], clock }) {
+    const winListeners = new Map();
+    const fakeDoc = {
+      readyState: 'complete',
+      documentElement: null,
+      querySelector: (sel) => (ytPlayer && sel === '#movie_player' ? ytPlayer : null),
+      querySelectorAll: (sel) => (sel === 'video, audio' ? videos : []),
+      addEventListener() {},
+    };
+    class FakeMedia {
+      constructor(tag, src) {
+        this.tagName = tag;
+        this.currentSrc = src;
+        this.src = src;
+        this.volume = 1;
+        this.muted = false;
+        this.paused = false;
+        this.ended = false;
+        this.duration = 120;
+        this.readyState = 4;
+        this._listeners = new Map();
+      }
+      addEventListener(type, fn) {
+        if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+        this._listeners.get(type).add(fn);
+      }
+      getAttribute(k) { return k === 'src' ? this.src : null; }
+      play() { return Promise.resolve(); }
+      pause() { this.paused = true; }
+    }
+    const FakeDate = class extends Date {
+      static now() { return clock(); }
+    };
+    const sandbox = {
+      window: null,
+      document: fakeDoc,
+      location: { hostname, href: `https://${hostname}/watch?v=abc` },
+      navigator: {},
+      HTMLMediaElement: FakeMedia,
+      Event,
+      WeakRef,
+      WeakMap,
+      WeakSet,
+      Set,
+      Map,
+      Math,
+      Number,
+      Boolean,
+      String,
+      Array,
+      Object,
+      Date: FakeDate,
+      JSON,
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, new Set());
+        winListeners.get(type).add(fn);
+      },
+      fire(type, evt = {}) {
+        const event = { type, ...evt };
+        for (const fn of winListeners.get(type) || []) fn(event);
+      },
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(scriptSource, sandbox);
+    return { sandbox, FakeMedia };
+  }
+
+  // 1) Standard HTML5 <video>: app -> page, site cookie override blocked, user drag -> page seq bumps.
+  const videos = [];
+  let fakeNow = Date.now();
+  const { sandbox, FakeMedia } = createSandbox({ hostname: 'pluto.tv', videos, clock: () => fakeNow });
+  const video = new FakeMedia('VIDEO', 'https://pluto.tv/live.m3u8');
+  videos.push(video);
+
+  const media = sandbox.__wmBrowserMedia;
+  assert.ok(media && typeof media.setVolume === 'function');
+
+  // App sets 40%: updates <video>.volume to 0.4 and does NOT bump pageVolSeq.
+  const s1 = media.setVolume(40);
+  assert.equal(video.volume, 0.4);
+  assert.equal(s1.seq, 0);
+
+  // Advance past applyingUntil guard and simulate site JS trying to reset volume to 1.0 WITHOUT user input.
+  fakeNow += 2000;
+  video.volume = 1.0;
+  sandbox.fire('volumechange', { target: video });
+  assert.equal(media.getVolumeState().seq, 0, 'non-user site reset must not bump page seq');
+  assert.equal(video.volume, 0.4, 'non-user site reset must be gently corrected back to app volume');
+
+  // Untrusted synthetic pointerdown or wheel must NOT arm user-gesture volume adoption.
+  fakeNow += 1000;
+  sandbox.fire('pointerdown', { buttons: 1, isTrusted: false });
+  video.volume = 0.9;
+  sandbox.fire('volumechange', { target: video });
+  assert.equal(media.getVolumeState().seq, 0, 'untrusted pointerdown must not hijack volume');
+  assert.equal(video.volume, 0.4, 'untrusted volume change must be corrected back to app volume');
+
+  // Now simulate real trusted user dragging the web player's slider to 62%.
+  fakeNow += 1000;
+  sandbox.fire('pointerdown', { buttons: 1, isTrusted: true });
+  video.volume = 0.62;
+  sandbox.fire('volumechange', { target: video });
+  assert.deepEqual({ ...media.getVolumeState() }, { seq: 1, volume: 62, muted: false });
+
+  // User clicks mute inside web player -> seq bumps to 2 with muted: true.
+  fakeNow += 50;
+  sandbox.fire('click', { isTrusted: true });
+  video.muted = true;
+  sandbox.fire('volumechange', { target: video });
+  assert.deepEqual({ ...media.getVolumeState() }, { seq: 2, volume: 62, muted: true });
+
+  // 2) YouTube #movie_player: uses setVolume/getVolume and preserves mute state on volume adjustment.
+  const ytVideos = [];
+  let ytVol = 100;
+  let ytMuted = true;
+  const ytPlayer = {
+    getVolume: () => ytVol,
+    setVolume: (v) => { ytVol = v; ytMuted = false; }, // YouTube's real setVolume auto-unmutes!
+    isMuted: () => ytMuted,
+    mute: () => { ytMuted = true; },
+    unMute: () => { ytMuted = false; },
+    contains: (el) => ytVideos.includes(el),
+  };
+  const yt = createSandbox({ hostname: 'www.youtube.com', ytPlayer, videos: ytVideos, clock: () => fakeNow });
+  const ytVid = new yt.FakeMedia('VIDEO', 'blob:https://www.youtube.com/123');
+  ytVid.volume = 0.9;
+  ytVideos.push(ytVid);
+
+  yt.sandbox.__wmBrowserMedia.setVolume(55);
+  assert.equal(ytVol, 55, 'YouTube player setVolume should receive 55');
+  assert.equal(ytMuted, true, 'YouTube mute state should be preserved when adjusting volume while muted');
+  assert.equal(ytVid.volume, 0.9, 'should not overwrite YouTube internal video.volume curve directly');
+
+  yt.sandbox.__wmBrowserMedia.setMuted(false);
+  assert.equal(ytMuted, false);
 });

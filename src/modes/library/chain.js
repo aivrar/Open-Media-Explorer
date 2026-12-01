@@ -781,6 +781,11 @@ export function reconcileContentPreference(previous, current) {
           mergeFiniteStatus(id, { state: 'ready', count: items.length, error: '' });
           queueChainRender();
         },
+        onError: (id, error) => {
+          if (taskSignal.aborted || generation !== view.searchGen) return;
+          recordSearchFailure(id, error, 0);
+          queueChainRender();
+        },
       }),
     }))
     : finiteSourceIds.map((sourceId) => fetchBrowsePage(sourceId, generation, {

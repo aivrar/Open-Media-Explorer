@@ -23,7 +23,7 @@ import { subscribe, getState } from '../../lib/state.js';
 import { subscribeComputerLibrary, getComputerLibrary } from '../../lib/computer-library.js';
 import { isComputerItem } from '../../lib/item-model.js';
 import { view, renderedIds, thumbHydration } from './state.js';
-import { buildShell } from './shell.js';
+import { buildShell, disconnectShellObservers } from './shell.js';
 import {
   runSearch, reconcileEnabledSources, pauseCatalogWork, resumeCatalogWork,
   reconcileContentPreference,
@@ -41,7 +41,7 @@ import { movedComputerDetail, nextPlayableLibraryItem, playLibraryItem, updateCo
 import { libraryPool } from './personal.js';
 import { getPlaylistItems } from '../../lib/playlists.js';
 import {
-  ensurePlaylistsLoaded, syncFavoritesActions, syncFavoritesSort, syncPersonalControls,
+  clearPersonalControls, ensurePlaylistsLoaded, syncFavoritesActions, syncFavoritesSort, syncPersonalControls,
 } from './personal-controls.js';
 import { ui } from './shell-refs.js';
 import { selectSource, syncSidebarSources } from './sidebar.js';
@@ -69,6 +69,8 @@ function tearDown() {
   }
   cancelThumbnailHydration();
   closeCategoryMenu({ restoreFocus: false });
+  disconnectShellObservers();
+  clearPersonalControls();
   if (view.infiniteObserver) {
     try { view.infiniteObserver.disconnect(); } catch (_) {}
     view.infiniteObserver = null;

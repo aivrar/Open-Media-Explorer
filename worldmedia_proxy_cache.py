@@ -302,6 +302,15 @@ class ProxyCatalogCache:
                 buf.extend(chunk)
                 if len(buf) > MAX_PROXY_CACHE_RAW_BYTES:
                     return
+            remaining = getattr(upstream.response, "length", None)
+            if isinstance(remaining, int) and remaining > 0:
+                return
+            if encoding == "gzip":
+                try:
+                    import gzip
+                    gzip.decompress(bytes(buf))
+                except Exception:
+                    return
             extra = {}
             for name in ("Link",):
                 val = _clean_header(upstream.response.getheader(name))

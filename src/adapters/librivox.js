@@ -13,7 +13,34 @@ export const displayName = 'LibriVox';
 export const itemTypes = ['audio'];
 
 const BASE = 'https://librivox.org/api/feed/audiobooks';
+const RSS_CACHE_MAX = 128;
 const rssCache = new Map();
+
+function raceSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(
+      typeof DOMException === 'function'
+        ? new DOMException('Aborted', 'AbortError')
+        : Object.assign(new Error('Aborted'), { name: 'AbortError' }),
+    );
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(
+      typeof DOMException === 'function'
+        ? new DOMException('Aborted', 'AbortError')
+        : Object.assign(new Error('Aborted'), { name: 'AbortError' }),
+    );
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then((val) => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(val);
+    }, (err) => {
+      signal.removeEventListener('abort', onAbort);
+      reject(err);
+    });
+  });
+}
 
 function languageCode(langName) {
   const map = {
@@ -53,15 +80,23 @@ function toItem(book) {
   });
 }
 
-async function fetchRss(url) {
+async function fetchRss(url, opts = {}) {
   if (!url) return '';
-  if (!rssCache.has(url)) {
-    rssCache.set(url, getText(url).catch((err) => {
-      rssCache.delete(url);
-      throw err;
-    }));
+  if (rssCache.has(url)) {
+    const existing = rssCache.get(url);
+    rssCache.delete(url);
+    rssCache.set(url, existing);
+    return raceSignal(existing, opts.signal);
   }
-  return rssCache.get(url);
+  const request = getText(url, { timeoutMs: opts.timeoutMs }).catch((err) => {
+    rssCache.delete(url);
+    throw err;
+  });
+  rssCache.set(url, request);
+  while (rssCache.size > RSS_CACHE_MAX) {
+    rssCache.delete(rssCache.keys().next().value);
+  }
+  return raceSignal(request, opts.signal);
 }
 
 // Audio the embedded browser plays, besides MP3.
@@ -129,25 +164,21 @@ export async function resolveArtwork(item) {
 }
 
 /** Resolve the first playable chapter and the existing download target. */
-export async function resolveStream(item) {
+export async function resolveStream(item, opts = {}) {
   if (!item?._extra?.needsResolve || !item._extra.rssUrl) return item;
-  try {
-    const xml = await fetchRss(item._extra.rssUrl);
-    const audio = buildParts(xml)[0]?.url || audioEnclosure(xml)
-      || safeExternalUrl(xml.match(/(https?:\/\/[^"'<>\s]+\.mp3)/i)?.[1]);
-    if (audio) {
-      item.stream_url = audio;
-      if (!item.download_url) {
-        item.download_url = audio;
-        item.download_name = filenameFromUrl(audio, (item.title || 'LibriVox audio') + '.mp3');
-      }
-      item._extra.needsResolve = false;
+  const xml = await fetchRss(item._extra.rssUrl, opts);
+  const audio = buildParts(xml)[0]?.url || audioEnclosure(xml)
+    || safeExternalUrl(xml.match(/(https?:\/\/[^"'<>\s]+\.mp3)/i)?.[1]);
+  if (audio) {
+    item.stream_url = audio;
+    if (!item.download_url) {
+      item.download_url = audio;
+      item.download_name = filenameFromUrl(audio, (item.title || 'LibriVox audio') + '.mp3');
     }
-    const img = findArtwork(xml);
-    if (img && !item.thumbnail) item.thumbnail = img;
-  } catch (err) {
-    console.warn('LibriVox RSS fetch failed:', err);
+    item._extra.needsResolve = false;
   }
+  const img = findArtwork(xml);
+  if (img && !item.thumbnail) item.thumbnail = img;
   return item;
 }
 

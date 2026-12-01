@@ -117,10 +117,11 @@ function mediaElements() {
 }
 
 function scheduleFire(ms) {
-  const beforeFade = Math.max(0, ms - FADE_MS);
+  const fadeMs = Math.min(FADE_MS, Math.max(0, ms));
+  const beforeFade = Math.max(0, ms - fadeMs);
   outerTimerId = setTimeout(() => {
     outerTimerId = null;
-    startFade(FADE_MS);
+    if (fadeMs > 0) startFade(fadeMs);
     fadeTimerId = setTimeout(() => {
       fadeTimerId = null;
       for (const el of mediaElements()) {
@@ -128,7 +129,7 @@ function scheduleFire(ms) {
       }
       cancel();
       emit('sleep-fired');
-    }, FADE_MS);
+    }, fadeMs);
   }, beforeFade);
 }
 

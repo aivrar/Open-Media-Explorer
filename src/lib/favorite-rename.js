@@ -8,7 +8,7 @@
  * favorites change, as categories are (favorite-groups.js).
  */
 
-import { emit, getState, isLocalFileFavorite, subscribe } from './state.js';
+import { emit, favoritesSafeToPrune, getState, isLocalFileFavorite, subscribe } from './state.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import { reportPersistenceFailure, clearPersistenceFailure } from './persistence-notice.js';
 import {
@@ -103,6 +103,7 @@ export function watchFavoriteNamesInOtherWindows(target = globalThis) {
 
 /** Drop names of favorites that are no longer saved. True when it saved. */
 export function pruneFavoriteNames() {
+  if (!favoritesSafeToPrune()) return false;
   const doc = favoriteNamesSnapshot();
   if (doc.locked || doc.names.size === 0) return false;
   const saved = new Set(getState().favorites.map((favorite) => favorite?.id).filter(Boolean));

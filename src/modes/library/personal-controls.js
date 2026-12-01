@@ -189,6 +189,10 @@ let importLocal = null;
 
 /** Import a local .m3u/.m3u8/.pls/.xspf/.json/.csv file into My Playlists. `type` ('tv' or 'radio')
  *  overrides the "Add as" choice. Resolves false if the Library is not open. */
+export function clearPersonalControls() {
+  importLocal = null;
+}
+
 export function importLocalPlaylist(file, type = '') {
   return importLocal ? importLocal(file, type) : Promise.resolve(false);
 }

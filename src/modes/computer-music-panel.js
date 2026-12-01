@@ -224,6 +224,7 @@ export function mountComputerMusicPanel(layout, {
   return {
     close,
     hasDetails: () => Boolean(selection),
+    selectedKey: () => selection?.key ?? null,
     markPlaying: () => details?.markPlaying(),
     markFavorites: () => details?.markFavorites(),
     tileActions(view) {

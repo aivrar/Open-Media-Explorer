@@ -75,7 +75,7 @@ function hasOpenAppOverlay(doc) {
   if (!doc) return false;
   if (doc.querySelector('.modal-backdrop, .category-menu')) return true;
   if (doc.getElementById?.('app')?.classList?.contains('has-video')) return true;
-  if (doc.querySelector('.drop-hint:not([hidden]), .persistence-notice:not([hidden])')) return true;
+  if (doc.querySelector('.drop-hint:not([hidden]), .persistence-notice:not([hidden]), .favorite-undo-toast:not([hidden])')) return true;
   try {
     if (doc.querySelector('[popover]:popover-open')) return true;
   } catch (_) {
@@ -514,6 +514,10 @@ export function renderBrowser(host, options = {}) {
       const category = form.querySelector('[data-role="save-category"]').value;
       const pinFav = form.querySelector('[data-role="save-favorite"]').checked;
       const addBm = form.querySelector('[data-role="save-bookmark"]').checked;
+      if (!pinFav && !addBm) {
+        feedback.textContent = 'Select at least one destination (Favorites or top shortcuts bar).';
+        return;
+      }
       if (!url) {
         feedback.textContent = 'Enter a web address first.';
         return;

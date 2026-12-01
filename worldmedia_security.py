@@ -154,7 +154,7 @@ def read_json_body(headers: Mapping[str, str], stream: BinaryIO, *, max_bytes: i
     if raw_length is None:
         raise ApiError(HTTPStatus.LENGTH_REQUIRED, "CONTENT_LENGTH_REQUIRED", "Content-Length is required.")
     try:
-        if not raw_length.isdecimal():
+        if not raw_length.isascii() or not raw_length.isdecimal():
             raise ValueError
         length = int(raw_length, 10)
     except (AttributeError, TypeError, ValueError):

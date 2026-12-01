@@ -379,6 +379,7 @@ class RecordingService:
         self._lock = threading.RLock()
         self._workers: dict[str, threading.Thread] = {}
         self._controllers: dict[str, RecordingController] = {}
+        self._reserved_finals: set[Path] = set()
         self._utility_processes: set = set()
         # Set by shutdown() under _lock: _closing before its first snapshot (no new
         # jobs), _terminating as it takes its first forced snapshot.
@@ -674,13 +675,14 @@ class RecordingService:
                 name = sanitize_filename(numbered_stem, extension, fallback="recording")
                 final = (root / name).resolve()
                 final.relative_to(root)
-                if final.exists():
+                if final in self._reserved_finals or final.exists():
                     continue
                 working = root / f".{stem}.{job_id}.working.{extension}"
                 finalizing = root / f".{stem}.{job_id}.finalizing.mp4" if kind == "video" else None
                 for candidate in (working, finalizing):
                     if candidate and candidate.exists():
                         _unlink_with_retry(candidate)
+                self._reserved_finals.add(final)
                 return RecordingPaths(root, final, working, finalizing)
         raise RecordingError("A unique recording filename could not be reserved.", code="RECORDING_NAME_COLLISION")
 
@@ -764,6 +766,7 @@ class RecordingService:
         stderr_thread = None
         progress_thread = None
         stderr_lines: collections.deque[str] = collections.deque(maxlen=MAX_STDERR_LINES)
+        created_final = False
         published = False
         try:
             self.jobs.transition(job_id, "preparing")
@@ -871,11 +874,13 @@ class RecordingService:
                 self._probe_output(tool, paths.finalizing, kind, profile, require_audio=require_audio)
                 publish_source = paths.finalizing
             descriptor = os.open(paths.final, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            created_final = True
             os.close(descriptor)
             try:
                 os.replace(publish_source, paths.final)
             except Exception:
                 _unlink_with_retry(paths.final)
+                created_final = False
                 raise
             self.jobs.set_validated_output_path(job_id, paths.final, paths.root)
             self.jobs.transition(job_id, "completed", return_code=return_code)
@@ -914,9 +919,11 @@ class RecordingService:
                 for candidate in (paths.working, paths.finalizing):
                     if candidate and candidate.exists():
                         _unlink_with_retry(candidate)
-                if paths.final.exists() and not published and self.jobs.get(job_id).state != "failed":
+                if created_final and paths.final.exists() and not published and self.jobs.get(job_id).state != "failed":
                     _unlink_with_retry(paths.final)
             with self._lock:
+                if paths is not None:
+                    self._reserved_finals.discard(paths.final)
                 self._workers.pop(job_id, None)
                 self._controllers.pop(job_id, None)
 

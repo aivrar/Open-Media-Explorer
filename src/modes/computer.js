@@ -324,9 +324,12 @@ export function renderComputer(host, {
 
   function offline(entry) { return offlineFolders.has(entry?.folder); }
 
-  function screenLocation() {
-    return screen?.location?.() || screen?.focusedRow?.()
+  function screenLocation(preferredKey) {
+    const base = screen?.location?.() || screen?.focusedRow?.()
       || (screen?.viewport && { top: screen.position?.() ?? screen.viewport.scrollTop });
+    const anchor = screen?.captureAnchor?.(preferredKey);
+    if (!anchor) return base;
+    return base ? { ...base, ...anchor } : { top: screen?.position?.() ?? 0, ...anchor };
   }
 
   async function playFrom(entries, index, opts) {
@@ -777,7 +780,11 @@ export function renderComputer(host, {
   });
   const destroy = () => {
     if (controller.signal.aborted) return;
-    lastView.set(host, { trail, foldersOpen, location: screenLocation() || restore });
+    lastView.set(host, {
+      trail,
+      foldersOpen,
+      location: screenLocation(musicPanel.selectedKey()) || restore,
+    });
     controller.abort();
     unsubscribeShuffle();
     unsubscribeMode();

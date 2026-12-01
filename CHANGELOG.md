@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.1.23 - 2026-12-01
+
+Two-way **Browser** volume and mute sync with the bottom player bar; dynamic
+capture button hiding; top **All Sources** search results count; **Favorites**
+removal Undo toast; tile-anchored **Computer** scroll restore across tabs;
+safer **IPTV** fallback channel matching; and a full 4-way security,
+concurrency, and reliability hardening sweep across the Python backend and
+frontend.
+
+### Player Bar, Browser Volume Sync & Capture Controls
+
+- Added two-way volume and mute synchronization between in-page **Browser**
+  media players (YouTube and standard HTML5 audio/video) and the app's bottom
+  player bar, hardened with trusted-gesture filtering (`event.isTrusted`),
+  monotonic volume command sequencing, captured `JSON.stringify`, and
+  host-mute protection.
+- Dynamically hid the bottom player bar's capture button when a source has no
+  direct download or recording action (such as **Browser** web playback or
+  unavailable on-demand items) while keeping active **Stop recording** controls
+  visible even when switching to local **Computer** playback.
+
+### Library, Favorites Undo, Computer & IPTV
+
+- Displayed live **All Sources** search result counts directly at the top of
+  the results list beside the unclipped `Collecting · Waiting · Done` status
+  bar (`flex: 1 1 auto; min-width: 0`).
+- Added a bottom **Undo** toast when removing favorites that restores exact
+  list order, categories, custom names, edited stream addresses, and custom
+  station EQ curves, pauses its auto-dismiss timer on hover/focus, clears on
+  cache/favorites resets, and coordinates cleanly with the Browser WebView2
+  overlay boundary.
+- Anchored **Computer → Music → Folders** and **Movies** grid scroll positions
+  by tile identity across tab switches (such as visiting **Now Playing** or
+  **Tuner** and returning) so the active folder or movie stays in view.
+- Hardened **iptv-org** fallback stream matching to unwrap renamed
+  `originalTitle`, enforce `country` matches, respect the explicit-content
+  setting, and refresh stale candidates on connection failover.
+
+### Security, Concurrency & Reliability Hardening
+
+- Prevented concurrent same-title downloads and recordings from colliding on or
+  deleting an existing finished file (`worldmedia_downloads.py`,
+  `worldmedia_recording.py`).
+- Detected truncated `Content-Length` upstream responses before writing to the
+  6-hour proxy disk cache or reusing keep-alive connections
+  (`worldmedia_server.py`, `worldmedia_proxy_cache.py`).
+- Hardened SSRF and supply-chain checks: HTTPS-only managed FFmpeg downloads,
+  RFC 6052 NAT64/multicast/IPv4-mapped IPv6 blocking, cross-origin `Referer`
+  stripping on redirects, loopback-only `WORLDMEDIA_BIND`, Origin checks on
+  `POST /api/proxy`, and ASCII-only `Content-Length` parsing.
+- Improved native process/thread safety in `ComputerWaveform`,
+  `ProcessAudioLoopback`, and `FfmpegService`, and cleaned nested empty cache
+  directories on the first pruning pass.
+- Fixed async DASH ownership races, PeerTube `fc*`/`fd*` domain filtering,
+  corrupt-favorites category/name pruning protection, live Library detail star
+  updates, NASA/Internet Archive/LibriVox/Wikimedia adapter edge cases,
+  sleep-timer short-fade clamping, Computer Favorites keyboard tab stops, Tuner
+  Country `aria-label`, and Visualizer photosensitivity/context-restore edge
+  cases.
+
 ## 0.1.22 - 2026-11-30
 
 Built-in **Browser** tab with isolated WebView2 profile, WASAPI audio capture,

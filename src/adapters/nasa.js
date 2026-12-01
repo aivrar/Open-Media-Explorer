@@ -47,18 +47,23 @@ function toItem(entry) {
 const VIDEO_RANK = ['mp4', 'webm', 'mov'];
 const AUDIO_RANK = ['mp3', 'm4a', 'wav', 'oga', 'ogg'];
 
+function urlExtension(rawUrl) {
+  const clean = String(rawUrl || '').split('?')[0].split('#')[0];
+  const slash = clean.lastIndexOf('/');
+  const leaf = slash >= 0 ? clean.slice(slash + 1) : clean;
+  const dot = leaf.lastIndexOf('.');
+  return dot < 0 ? '' : leaf.slice(dot + 1).toLowerCase();
+}
+
 function pickBest(urls, isVideo) {
   if (!urls || urls.length === 0) return null;
   const ranks = isVideo ? VIDEO_RANK : AUDIO_RANK;
-  const playable = urls.filter((u) => {
-    const lower = u.toLowerCase();
-    return ranks.some((ext) => lower.includes(`.${ext}`));
-  });
+  const playable = urls.filter((u) => ranks.includes(urlExtension(u)));
   if (playable.length === 0) return null;
   playable.sort((a, b) => {
     // Prefer "orig" or highest-quality match first
-    const ai = ranks.findIndex((ext) => a.toLowerCase().includes('.' + ext));
-    const bi = ranks.findIndex((ext) => b.toLowerCase().includes('.' + ext));
+    const ai = ranks.indexOf(urlExtension(a));
+    const bi = ranks.indexOf(urlExtension(b));
     if (ai !== bi) return ai - bi;
     // Larger size hint in filename ("orig", "large") preferred
     const score = (s) => /orig|large|hd|1080|720/i.test(s) ? -1 : 0;
@@ -72,21 +77,17 @@ function pickBest(urls, isVideo) {
  * not in the initial search loop (saves bandwidth)." Exported so the player
  * can call it just before play.
  */
-export async function resolveStream(item) {
+export async function resolveStream(item, opts = {}) {
   if (!item?._extra?.needsResolve || !item._extra.manifestUrl) return item;
-  try {
-    const files = await getJson(item._extra.manifestUrl);
-    if (Array.isArray(files)) {
-      const best = pickBest(files, item.type === 'video');
-      if (best) {
-        item.stream_url = best.startsWith('http://') ? best.replace('http://', 'https://') : best;
-        item.download_url = item.stream_url;
-        item.download_name = filenameFromUrl(item.download_url, `${item.title || 'NASA media'}.${item.type === 'video' ? 'mp4' : 'mp3'}`);
-        item._extra.needsResolve = false;
-      }
+  const files = await getJson(item._extra.manifestUrl, { signal: opts.signal, timeoutMs: opts.timeoutMs });
+  if (Array.isArray(files)) {
+    const best = pickBest(files, item.type === 'video');
+    if (best) {
+      item.stream_url = best.startsWith('http://') ? best.replace('http://', 'https://') : best;
+      item.download_url = item.stream_url;
+      item.download_name = filenameFromUrl(item.download_url, `${item.title || 'NASA media'}.${item.type === 'video' ? 'mp4' : 'mp3'}`);
+      item._extra.needsResolve = false;
     }
-  } catch (err) {
-    console.warn('NASA resolve failed:', err);
   }
   return item;
 }

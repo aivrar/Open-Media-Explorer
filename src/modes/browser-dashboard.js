@@ -32,7 +32,7 @@ import {
   artworkSourceFor, isArtworkRelayUrl, isStationImageSource, loadArtworkImage, resolveArtworkRelay,
 } from '../lib/artwork.js';
 import { artworkInitials, initialsHue } from '../lib/initials.js';
-import { openCategoryMenu } from './library/card-category.js';
+import { closeCategoryMenu, openCategoryMenu } from './library/card-category.js';
 
 const DASHBOARD_VIEW_KEY = 'worldmedia.browser.dashboard.view';
 const DASHBOARD_SORT_KEY = 'worldmedia.browser.dashboard.sort';
@@ -768,6 +768,12 @@ export function createBrowserDashboard(container, {
     if (cb.checked) selectedIds.add(id);
     else selectedIds.delete(id);
     render();
+    for (const nextCb of container.querySelectorAll('[data-fav-select]')) {
+      if (nextCb.dataset.favSelect === id) {
+        nextCb.focus({ preventScroll: true });
+        break;
+      }
+    }
   });
 
   return {
@@ -775,6 +781,7 @@ export function createBrowserDashboard(container, {
     refreshReturnBar: renderReturnBar,
     destroy() {
       destroyed = true;
+      closeCategoryMenu({ restoreFocus: false });
       artAbort?.abort();
       artAbort = null;
       favArtObserver?.disconnect();

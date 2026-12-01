@@ -348,7 +348,7 @@ def parse_release_asset(
 
 
 def _github_target_allowed(target: ResolvedTarget) -> bool:
-    return target.host in {
+    return target.scheme == "https" and target.host in {
         "api.github.com",
         "github.com",
         "release-assets.githubusercontent.com",
@@ -379,7 +379,7 @@ def query_release_asset(
         try:
             upstream = selected.open(
                 GITHUB_RELEASE_API,
-                headers={"User-Agent": "WorldMediaWindows/0.1.22"},
+                headers={"User-Agent": "WorldMediaWindows/0.1.23"},
                 cancel=cancellation,
             )
             try:
@@ -653,6 +653,7 @@ def download_asset(
     progress: Callable[[float], None] | None = None,
     maximum_bytes: int = DOWNLOAD_MAX_BYTES,
     retries: int = 3,
+    on_upstream: Callable[[object | None], None] | None = None,
 ) -> str:
     selected = connector or github_connector()
     cancellation = cancel or threading.Event()
@@ -667,14 +668,16 @@ def download_asset(
         try:
             upstream = selected.open(
                 asset.download_url,
-                headers={"User-Agent": "WorldMediaWindows/0.1.22"},
+                headers={"User-Agent": "WorldMediaWindows/0.1.23"},
                 cancel=cancellation,
             )
+            if on_upstream:
+                on_upstream(upstream)
             try:
                 if upstream.response.status != 200:
                     raise FfmpegError("FFmpeg asset download failed.", code="ASSET_HTTP_ERROR", retryable=True)
                 declared = upstream.response.getheader("Content-Length")
-                if declared and (not declared.isdigit() or int(declared) != asset.size):
+                if declared and (not declared.isascii() or not declared.isdigit() or int(declared) != asset.size):
                     raise FfmpegError("FFmpeg asset length does not match GitHub metadata.", code="ASSET_LENGTH_MISMATCH")
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 with destination.open("xb") as output:
@@ -689,6 +692,8 @@ def download_asset(
                     output.flush()
                     os.fsync(output.fileno())
             finally:
+                if on_upstream:
+                    on_upstream(None)
                 upstream.close()
             if cancellation.is_set():
                 raise InstallCancelled("FFmpeg installation was cancelled.")
@@ -727,6 +732,7 @@ def install_managed(
     progress: Callable[[float], None] | None = None,
     minimum_asset_size: int = ASSET_MIN_BYTES,
     maximum_asset_size: int = ASSET_MAX_BYTES,
+    on_upstream: Callable[[object | None], None] | None = None,
 ) -> tuple[ToolStatus, ToolCandidate, dict]:
     root, source = managed_root(paths, destination)
     writable, _reason = probe_writable(root)
@@ -761,6 +767,7 @@ def install_managed(
             connector=selected_connector,
             cancel=cancellation,
             progress=(lambda value: progress(0.02 + value * 0.68)) if progress else None,
+            on_upstream=on_upstream,
         )
         if progress:
             progress(0.72)
@@ -864,6 +871,7 @@ class FfmpegService:
         self.runner = runner
         self._lock = threading.RLock()
         self._cancel = threading.Event()
+        self._active_upstream: object | None = None
         self._thread: threading.Thread | None = None
         self._status = ToolStatus(state="checking")
         self._checked_at = 0.0
@@ -904,6 +912,10 @@ class FfmpegService:
             with self._lock:
                 self._status.progress = max(0.0, min(1.0, value))
 
+        def set_upstream(handle: object | None) -> None:
+            with self._lock:
+                self._active_upstream = handle
+
         try:
             status, _candidate, _manifest = install_managed(
                 self.paths,
@@ -912,6 +924,7 @@ class FfmpegService:
                 runner=self.runner,
                 cancel=self._cancel,
                 progress=update,
+                on_upstream=set_upstream,
             )
             with self._lock:
                 self._status = status
@@ -956,7 +969,14 @@ class FfmpegService:
             if not self._thread or not self._thread.is_alive():
                 raise FfmpegError("No FFmpeg installation is active.", code="NO_ACTIVE_INSTALL")
             self._cancel.set()
-            return self._status
+            upstream = self._active_upstream
+            status = self._status
+        if upstream is not None:
+            try:
+                upstream.close()
+            except Exception:
+                pass
+        return status
 
     def remove(self, destination: str) -> ToolStatus:
         with self._lock:
@@ -977,8 +997,14 @@ class FfmpegService:
         """Cancel an active managed install and give its worker time to clean staging."""
         with self._lock:
             thread = self._thread
+            upstream = self._active_upstream
             if thread and thread.is_alive():
                 self._cancel.set()
+        if upstream is not None:
+            try:
+                upstream.close()
+            except Exception:
+                pass
         if thread and thread.is_alive():
             thread.join(timeout)
         return not (thread and thread.is_alive())

@@ -3,7 +3,7 @@
 import { listCaptureJobs } from './capture-client.js';
 import { getBrowserState, isBrowserPlayingAudio, subscribeBrowserState } from './browser-client.js';
 import { getItemForDownload } from './player.js';
-import { safeExternalUrl } from './item-model.js';
+import { isComputerItem, safeExternalUrl } from './item-model.js';
 import { startItemDownload, cancelDownload, openDownloadsFolder } from './download-client.js';
 import {
   startItemRecording, stopRecording, cancelRecordingPreparation,
@@ -229,6 +229,13 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
     elements.bar.classList.toggle('was-capture-only', captureOnly);
     elements.primary.dataset.state = view.state;
     elements.primary.dataset.action = view.action || '';
+    const isLocalComputer = Boolean(currentItem() && isComputerItem(currentItem()));
+    const isRecorderOff = !recorderEnabled && view.label === 'Recorder off';
+    const hidePrimary = !captureOnly && (
+      (isLocalComputer && view.state === 'unavailable' && !hasActiveCapture)
+      || (view.state === 'unavailable' && !isRecorderOff && !view.notice && !hasActiveCapture)
+    );
+    elements.primary.hidden = hidePrimary;
     const inactive = busy || view.disabled || !view.action;
     // A state that only has a hint (Recorder off, not playing, unavailable,
     // checking) stays focusable and in the tab order, so a keyboard user can
@@ -675,6 +682,7 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
   };
   globalThis.addEventListener?.('focus', onFocus);
   document.addEventListener('visibilitychange', onVisibility);
+  elements.primary.dataset.captureUiMounted = 'true';
   render();
   refresh();
 
@@ -682,6 +690,7 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
     refresh,
     destroy() {
       stopped = true;
+      delete elements.primary.dataset.captureUiMounted;
       refreshVersion++;
       actionGeneration++;
       recordingWait?.controller.abort();

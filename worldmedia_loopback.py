@@ -338,7 +338,7 @@ class ProcessAudioLoopback:
         with self._lock:
             return self._last_error
 
-    def set_target_pid(self, pid: int) -> None:
+    def set_target_pid(self, pid: int, *, wait: bool = True) -> None:
         new_pid = int(pid) if pid and int(pid) > 0 else 0
         thread_to_join = None
         with self._lock:
@@ -351,7 +351,7 @@ class ProcessAudioLoopback:
             thread_to_join = self._thread
             self._thread = None
             self._active = False
-        if thread_to_join is not None and thread_to_join.is_alive():
+        if wait and thread_to_join is not None and thread_to_join.is_alive():
             thread_to_join.join(timeout=1.0)
         self._ring.clear()
 
@@ -439,8 +439,10 @@ class ProcessAudioLoopback:
     def _capture_loop(self, target_pid: int, stop_event: threading.Event) -> None:
         if os.name != "nt" or _IMMORTAL_VTBL is None:
             return
-        ole32 = ctypes.windll.ole32
-        mmdevapi = ctypes.windll.mmdevapi
+        ole32 = ctypes.WinDLL("ole32", use_last_error=False)
+        ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+        ole32.CoInitializeEx.restype = ctypes.c_long
+        mmdevapi = ctypes.WinDLL("mmdevapi", use_last_error=False)
         mmdevapi.ActivateAudioInterfaceAsync.argtypes = [
             wintypes.LPCWSTR,
             ctypes.POINTER(_GUID),
@@ -569,6 +571,8 @@ class ProcessAudioLoopback:
                 return
             started = True
             with self._lock:
+                if self._thread is not current_thread or stop_event.is_set():
+                    return
                 self._active = True
                 self._fail_count = 0
                 self._retry_after = 0.0
@@ -610,7 +614,11 @@ class ProcessAudioLoopback:
                         pkt_frames.value = 0
                         break
                     frames_got = int(num_frames.value)
-                    if frames_got > 0:
+                    if frames_got > 0 and not stop_event.is_set():
+                        with self._lock:
+                            still_owner = self._thread is current_thread
+                        if not still_owner:
+                            break
                         silent = bool(buf_flags.value & _AUDCLNT_BUFFERFLAGS_SILENT)
                         byte_len = frames_got * 4
                         if silent or not data_ptr.value:

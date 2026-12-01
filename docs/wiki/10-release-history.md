@@ -4,6 +4,18 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.1.23
+
+Two-way **Browser** volume and mute sync with the bottom player bar, dynamic
+capture button hiding when unavailable, top **All Sources** search results
+count with unclipped status bar, **Favorites** removal **Undo** toast
+(preserving order, categories, custom names, custom stream edits, and station
+EQ), tile-anchored **Computer** Music Folders and Movies scroll restore across
+tabs, safer **IPTV** channel fallback matching, and a full 4-way security,
+concurrency, and stability hardening sweep across the backend and frontend.
+[Release notes](../RELEASE_NOTES_0.1.23.md) ·
+[Verification record](../RELEASE_RECORD_0.1.23.md)
+
 ## v0.1.22
 
 Built-in **Browser** tab with isolated WebView2 profile, Web Favorites Dashboard,

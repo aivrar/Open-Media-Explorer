@@ -70,7 +70,14 @@ def peaks_from_pcm(raw: bytes, buckets: int = DEFAULT_BUCKETS) -> list[float]:
     return shaped
 
 
-def _extract_pcm(executable: str, path: str, sample_rate: int, cancel: threading.Event, client_gone) -> bytes | None:
+def _extract_pcm(
+    executable: str,
+    path: str,
+    sample_rate: int,
+    cancel: threading.Event,
+    client_gone,
+    active_processes=None,
+) -> bytes | None:
     if cancel.is_set() or client_gone():
         return None
     ordinary = _ordinary_path(path)
@@ -86,27 +93,49 @@ def _extract_pcm(executable: str, path: str, sample_rate: int, cancel: threading
     with _launch(command, stdout=subprocess.PIPE) as process:
         _tail, err_reader = _stderr_reader(process)
         err_reader.start()
+        stdout = process.stdout
+        assert stdout is not None
+        if active_processes is not None:
+            active_processes(process, True)
+        read_done = threading.Event()
+        buf_lock = threading.Lock()
+
+        def read_stdout() -> None:
+            try:
+                while not cancel.is_set() and not client_gone():
+                    chunk = stdout.read(_READ_CHUNK)
+                    if not chunk:
+                        break
+                    with buf_lock:
+                        buf.extend(chunk)
+                        if len(buf) >= _MAX_PCM_BYTES:
+                            break
+            except (OSError, ValueError):
+                pass
+            finally:
+                read_done.set()
+
+        out_reader = threading.Thread(target=read_stdout, daemon=True)
+        out_reader.start()
         try:
-            stdout = process.stdout
-            assert stdout is not None
-            while not cancel.is_set() and not client_gone():
-                if time.monotonic() > deadline:
+            while not read_done.wait(0.05):
+                if cancel.is_set() or client_gone() or time.monotonic() > deadline:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
                     return None
-                chunk = stdout.read(_READ_CHUNK)
-                if not chunk:
-                    break
-                buf.extend(chunk)
-                if len(buf) >= _MAX_PCM_BYTES:
-                    break
             if cancel.is_set() or client_gone():
                 return None
-            if len(buf) >= _MAX_PCM_BYTES:
-                return bytes(buf)
+            with buf_lock:
+                data = bytes(buf)
+            if len(data) >= _MAX_PCM_BYTES:
+                return data
             remaining = max(0.05, deadline - time.monotonic())
             rc = process.wait(timeout=remaining)
-            if rc != 0 and not buf:
+            if rc != 0 and not data:
                 return None
-            return bytes(buf)
+            return data
         except subprocess.TimeoutExpired:
             return None
         finally:
@@ -119,8 +148,11 @@ def _extract_pcm(executable: str, path: str, sample_rate: int, cancel: threading
                 process.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 pass
+            out_reader.join(timeout=1)
             if err_reader.ident is not None:
                 err_reader.join(timeout=1)
+            if active_processes is not None:
+                active_processes(process, False)
 
 
 class ComputerWaveform:
@@ -132,12 +164,35 @@ class ComputerWaveform:
         self._lock = threading.Lock()
         self._cache: OrderedDict[tuple[str, int, int, int], list[float]] = OrderedDict()
         self._slots = threading.Semaphore(max(1, max_running))
+        self._active_processes: set = set()
+
+    def _track_process(self, process, active: bool) -> None:
+        with self._lock:
+            if active:
+                self._active_processes.add(process)
+            else:
+                self._active_processes.discard(process)
 
     def shutdown(self, timeout: float = 2.0) -> bool:
         self._cancel.set()
         with self._lock:
             self._cache.clear()
-        return True
+            procs = list(self._active_processes)
+        deadline = time.monotonic() + max(0.2, float(timeout))
+        all_stopped = True
+        for proc in procs:
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+            except Exception:
+                pass
+        for proc in procs:
+            remaining = max(0.05, deadline - time.monotonic())
+            try:
+                proc.wait(timeout=remaining)
+            except Exception:
+                all_stopped = False
+        return all_stopped
 
     def purge(self) -> None:
         with self._lock:
@@ -181,12 +236,17 @@ class ComputerWaveform:
         if not acquired:
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "COMPUTER_WAVEFORM_BUSY", "Waveform busy.", retryable=True)
         try:
+            if self._cancel.is_set():
+                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "COMPUTER_WAVEFORM_STOPPED", "The app is closing.", retryable=True)
             with self._lock:
                 cached = self._cache.get(key)
                 if cached is not None:
                     self._cache.move_to_end(key)
                     return cached
-            raw = _extract_pcm(executable, path, sample_rate, self._cancel, client_gone)
+            rechecked = folders.allowed_path(folder, entry["rel"])
+            if rechecked is None:
+                raise _no_waveform()
+            raw = _extract_pcm(executable, rechecked, sample_rate, self._cancel, client_gone, active_processes=self._track_process)
         finally:
             self._slots.release()
 

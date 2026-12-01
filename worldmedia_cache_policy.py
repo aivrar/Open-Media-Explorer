@@ -237,11 +237,11 @@ def _remove_empty_dirs(
                 continue
             if _is_reparse_or_symlink(current) or not _is_within(current, base) or not _is_within(current, state_root):
                 continue
-            if not dirnames and not filenames:
-                try:
+            try:
+                if not any(current.iterdir()):
                     current.rmdir()
-                except OSError:
-                    pass
+            except OSError:
+                pass
 
 
 def prune_caches(

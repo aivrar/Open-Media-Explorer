@@ -41,6 +41,7 @@ export const ui = {
   playlistLinkForm: null,
   resultsHost:    null,
   statusHost:     null,
+  searchCount:    null,
   windowBack:     null,
   detailPanel:    null,
   showInComputer: null,

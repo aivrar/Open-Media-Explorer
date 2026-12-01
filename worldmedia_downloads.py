@@ -163,6 +163,7 @@ class DownloadService:
             str, tuple[threading.Thread, threading.Event, threading.Event]
         ] = {}
         self._partials: dict[str, Path] = {}
+        self._reserved_finals: set[Path] = set()
         self._active_sources: dict[str, str] = {}
         self._job_sources: dict[str, str] = {}
         self._upstreams: dict[str, object] = {}
@@ -285,7 +286,7 @@ class DownloadService:
                 final = (resolved_root / name).resolve()
                 final.relative_to(resolved_root)
                 partial = resolved_root / f".{name}.{job.id}.part"
-                if final.exists() or partial.exists():
+                if final in self._reserved_finals or final.exists() or partial.exists():
                     continue
                 try:
                     descriptor = os.open(partial, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -293,6 +294,7 @@ class DownloadService:
                     continue
                 os.close(descriptor)
                 self._partials[job.id] = partial
+                self._reserved_finals.add(final)
                 return DownloadPaths(final, partial)
         raise DownloadError("A unique download filename could not be reserved.", code="DOWNLOAD_NAME_COLLISION")
 
@@ -304,6 +306,7 @@ class DownloadService:
         done: threading.Event,
     ) -> None:
         paths: DownloadPaths | None = None
+        created_final = False
         committed = False
         terminal_state: str | None = None
         terminal_error: tuple[str, str, bool] | None = None
@@ -317,11 +320,13 @@ class DownloadService:
                 descriptor = os.open(paths.final, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             except FileExistsError:
                 raise DownloadError("The final download name was taken before completion.", code="DOWNLOAD_NAME_COLLISION")
+            created_final = True
             os.close(descriptor)
             try:
                 os.replace(paths.partial, paths.final)
             except Exception:
                 _unlink_with_retry(paths.final)
+                created_final = False
                 raise
             self.jobs.set_validated_output_path(job_id, paths.final, self.paths.downloads_root)
             committed = True
@@ -354,12 +359,14 @@ class DownloadService:
             try:
                 if partial and partial.exists():
                     _unlink_with_retry(partial)
-                if paths and paths.final.exists() and not committed:
+                if created_final and paths and paths.final.exists() and not committed:
                     _unlink_with_retry(paths.final)
             except Exception as error:
                 cleanup_error = error
             finally:
                 with self._lock:
+                    if paths is not None:
+                        self._reserved_finals.discard(paths.final)
                     source_key = self._job_sources.pop(job_id, None)
                     if source_key:
                         self._active_sources.pop(source_key, None)

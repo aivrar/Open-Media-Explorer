@@ -51,7 +51,7 @@ function remember(list, item, index, part) {
 
 function update(list, rows, saved, { part, table = false, leading } = {}) {
   const location = saved?.part === part ? saved : null;
-  const restore = location?.key != null ? location : null;
+  const restore = location && (location.key != null || location.anchorKey != null) ? location : null;
   if (table) list.update(rows, undefined, location?.top, restore, leading);
   else list.update(rows, location?.top, restore);
 }
@@ -546,7 +546,13 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
 
   return {
     ...cards, close, hasDetails: () => Boolean(selected),
-    location: () => ({ top: cards.position(), selected: selected?.key, origin, sideTop: side.scrollTop }),
+    location: () => ({
+      top: cards.position(),
+      ...(cards.captureAnchor?.() || {}),
+      selected: selected?.key,
+      origin,
+      sideTop: side.scrollTop,
+    }),
     update(next, top, saved) {
       movies = next;
       const movie = movies.find(({ key }) => key === (saved?.selected ?? selected?.key));
@@ -559,7 +565,11 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
       }
       if (saved?.sideTop != null) side.scrollTop = saved.sideTop;
       split.hidden = !movies.length;
-      cards.update(next, top);
+      cards.update(
+        next,
+        top,
+        saved?.anchorKey != null ? { anchorKey: saved.anchorKey, anchorOffset: saved.anchorOffset } : null,
+      );
       this.empty = movies.length ? '' : empty('movies');
     },
     destroy() { details?.dispose(); cards.destroy(); split.remove(); },

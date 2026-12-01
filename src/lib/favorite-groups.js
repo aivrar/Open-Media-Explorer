@@ -19,7 +19,7 @@
  * layout (a higher version) is shown as no categories and left untouched.
  */
 
-import { emit, getComputerStarsStatus, getState, STORAGE_KEYS, subscribe } from './state.js';
+import { emit, favoritesSafeToPrune, getComputerStarsStatus, getState, STORAGE_KEYS, subscribe } from './state.js';
 import { isComputerFavoriteId } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import { reportPersistenceFailure, clearPersistenceFailure } from './persistence-notice.js';
@@ -469,10 +469,11 @@ export function pruneFavoriteGroups() {
   const doc = current();
   if (doc.locked || doc.assign.size === 0) return false;
   const saved = new Set(getState().favorites.map((favorite) => favorite?.id).filter(Boolean));
+  const portableReady = favoritesSafeToPrune();
   const computerReady = getComputerStarsStatus() === 'loaded';
   const stale = [...doc.assign.keys()].filter((favoriteId) => {
     if (isComputerFavoriteId(favoriteId)) return computerReady && !saved.has(favoriteId);
-    return !saved.has(favoriteId);
+    return portableReady && !saved.has(favoriteId);
   });
   if (stale.length === 0) return false;
   const computerOnly = stale.every((favoriteId) => isComputerFavoriteId(favoriteId));

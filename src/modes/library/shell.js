@@ -22,6 +22,13 @@ import { updateComputerHits } from './computer.js';
 
 let filterPlaceholderObserver = null;
 
+export function disconnectShellObservers() {
+  if (filterPlaceholderObserver) {
+    try { filterPlaceholderObserver.disconnect(); } catch (_) {}
+    filterPlaceholderObserver = null;
+  }
+}
+
 function observeFilterPlaceholders() {
   filterPlaceholderObserver?.disconnect();
   if (typeof ResizeObserver !== 'function') return;
@@ -121,10 +128,15 @@ export function buildShell() {
 
   const main = el('section', { className: 'library-main' }, searchBar);
   const resultsArea = el('div', { className: 'results', attrs: { 'data-role': 'results' } });
+  ui.searchCount = el('span', {
+    className: 'results-search-count',
+    attrs: { hidden: '' },
+  });
   ui.statusHost = el('div', {
     className: 'results-status',
     attrs: { role: 'status', 'aria-live': 'polite', 'aria-label': 'Source loading status' },
   });
+  const statusBar = el('div', { className: 'results-status-bar' }, ui.searchCount, ui.statusHost);
   ui.windowBack = el('button', {
     className: 'btn results-window-back',
     text: 'Show earlier items',
@@ -157,7 +169,7 @@ export function buildShell() {
   });
   ui.sentinel.appendChild(ui.sentinelStatus);
   ui.sentinel.appendChild(ui.sentinelButton);
-  resultsArea.appendChild(ui.statusHost);
+  resultsArea.appendChild(statusBar);
   resultsArea.appendChild(ui.windowBack);
   resultsArea.appendChild(ui.resultsHost);
   resultsArea.appendChild(ui.sentinel);

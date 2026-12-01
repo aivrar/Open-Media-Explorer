@@ -46,7 +46,9 @@ def _web_url(value: str) -> str:
                 or host == 'localhost' or host.endswith('.localhost') or url.port == 0):
             return ''
         try:
-            if not ipaddress.ip_address(host).is_global:
+            ipaddress.ip_address(host)
+            from worldmedia_media import _is_global_address
+            if not _is_global_address(host):
                 return ''
         except ValueError:
             pass  # Hostnames are DNS-checked when played, not during import.

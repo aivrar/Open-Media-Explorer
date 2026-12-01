@@ -33,33 +33,81 @@ const COLLECTION_ID_SET = new Set(COLLECTIONS.map(({ id: collectionId }) => coll
 // buckets is treated as transient so a brownout can never retire the source.
 const ALLOW_EMPTY_COLLECTIONS = new Set(['fedflix', 'tvnews']);
 
+const META_CACHE_MAX = 128;
 const metaCache = new Map(); // identifier -> pending or completed metadata request
 
 // Token-bucket rate limit — spec §3.2.3 asks for max 5 requests/sec.
 const RATE_WINDOW_MS = 1000;
 const RATE_MAX = 5;
 const rateWindow = [];
-async function rateLimit() {
-  const now = Date.now();
-  while (rateWindow.length && rateWindow[0] < now - RATE_WINDOW_MS) rateWindow.shift();
-  if (rateWindow.length >= RATE_MAX) {
-    const wait = RATE_WINDOW_MS - (now - rateWindow[0]) + 5;
-    await new Promise((r) => setTimeout(r, wait));
+let rateChain = Promise.resolve();
+
+function raceSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(
+      typeof DOMException === 'function'
+        ? new DOMException('Aborted', 'AbortError')
+        : Object.assign(new Error('Aborted'), { name: 'AbortError' }),
+    );
   }
-  rateWindow.push(Date.now());
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(
+      typeof DOMException === 'function'
+        ? new DOMException('Aborted', 'AbortError')
+        : Object.assign(new Error('Aborted'), { name: 'AbortError' }),
+    );
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then((val) => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(val);
+    }, (err) => {
+      signal.removeEventListener('abort', onAbort);
+      reject(err);
+    });
+  });
 }
 
-async function fetchMetadata(identifier) {
-  if (!metaCache.has(identifier)) {
-    const request = rateLimit()
-      .then(() => getJson(BASE + '/metadata/' + encodeURIComponent(identifier)))
-      .catch((error) => {
-        metaCache.delete(identifier);
-        throw error;
-      });
-    metaCache.set(identifier, request);
+function rateLimit(signal) {
+  const step = rateChain.then(async () => {
+    for (;;) {
+      if (signal?.aborted) {
+        throw typeof DOMException === 'function'
+          ? new DOMException('Aborted', 'AbortError')
+          : Object.assign(new Error('Aborted'), { name: 'AbortError' });
+      }
+      const now = Date.now();
+      while (rateWindow.length && rateWindow[0] <= now - RATE_WINDOW_MS) rateWindow.shift();
+      if (rateWindow.length < RATE_MAX) {
+        rateWindow.push(now);
+        return;
+      }
+      const wait = Math.max(5, RATE_WINDOW_MS - (now - rateWindow[0]) + 5);
+      await raceSignal(new Promise((r) => setTimeout(r, wait)), signal);
+    }
+  });
+  rateChain = step.catch(() => {});
+  return step;
+}
+
+async function fetchMetadata(identifier, opts = {}) {
+  if (metaCache.has(identifier)) {
+    const existing = metaCache.get(identifier);
+    metaCache.delete(identifier);
+    metaCache.set(identifier, existing);
+    return raceSignal(existing, opts.signal);
   }
-  return metaCache.get(identifier);
+  const request = rateLimit()
+    .then(() => getJson(BASE + '/metadata/' + encodeURIComponent(identifier), { timeoutMs: opts.timeoutMs }))
+    .catch((error) => {
+      metaCache.delete(identifier);
+      throw error;
+    });
+  metaCache.set(identifier, request);
+  while (metaCache.size > META_CACHE_MAX) {
+    metaCache.delete(metaCache.keys().next().value);
+  }
+  return raceSignal(request, opts.signal);
 }
 
 const VIDEO_EXTS = ['mp4', 'm4v', 'webm', 'ogv', 'mov'];
@@ -192,23 +240,19 @@ function toItemFromDoc(doc) {
  * file, then sets stream_url. Spec §3.2.3 prescribes fetching metadata "once"
  * per item; we cache by identifier so concurrent resolves dedupe naturally.
  */
-export async function resolveStream(item) {
+export async function resolveStream(item, opts = {}) {
   if (!item || !item._extra?.needsResolve) return item;
-  try {
-    const meta = await fetchMetadata(item._extra.identifier);
-    const first = item.type === 'video'
-      ? playableFiles(meta, VIDEO_EXTS).sort(compareFormats).map((file) => ({
-        url: fileUrl(item._extra.identifier, file.name), downloadName: file.name,
-      }))[0]
-      : buildParts(meta, item._extra.identifier)[0];
-    if (first) {
-      item.stream_url = first.url;
-      item.download_url = first.url;
-      item.download_name = first.downloadName;
-      item._extra.needsResolve = false;
-    }
-  } catch (err) {
-    console.warn('IA resolve failed:', err);
+  const meta = await fetchMetadata(item._extra.identifier, opts);
+  const first = item.type === 'video'
+    ? playableFiles(meta, VIDEO_EXTS).sort(compareFormats).map((file) => ({
+      url: fileUrl(item._extra.identifier, file.name), downloadName: file.name,
+    }))[0]
+    : buildParts(meta, item._extra.identifier)[0];
+  if (first) {
+    item.stream_url = first.url;
+    item.download_url = first.url;
+    item.download_name = first.downloadName;
+    item._extra.needsResolve = false;
   }
   return item;
 }

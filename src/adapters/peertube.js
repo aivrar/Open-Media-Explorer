@@ -129,8 +129,13 @@ function isObviouslyPrivateHost(hostname) {
   const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (!host || host === 'localhost' || host.endsWith('.localhost')
       || host.endsWith('.local') || host.endsWith('.internal')) return true;
-  if (host === '::1' || host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) {
-    return true;
+  if (host.includes(':')) {
+    if (host === '::1' || host === '::' || /^fe[89ab][0-9a-f]:/.test(host)
+        || /^f[cd][0-9a-f]{2}:/.test(host) || /^ff[0-9a-f]{2}:/.test(host)
+        || host.startsWith('::ffff:')) {
+      return true;
+    }
+    return false;
   }
   const match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (!match) return false;
