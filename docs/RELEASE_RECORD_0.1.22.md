@@ -53,13 +53,14 @@ Computer artwork rescan and UX fixes. See the [release notes](RELEASE_NOTES_0.1.
 
 ## Evidence
 
-- `npm test` reported 2,343 passing JavaScript tests (0 failures), including
+- `npm test` reported 2,344 passing JavaScript tests (0 failures), including
   release version/documentation/screenshot contract checks, waveform scrubber
-  tests, touchpad volume scroll tests, Browser tab tests, and Computer artwork
-  rescan tests.
+  (including long-track 250 ms tick regression), touchpad volume scroll tests,
+  Browser tab tests, and Computer artwork rescan tests.
 - Python unit tests (`python -m unittest discover -s tests_python`) ran 1,079
-  tests: 1,064 passed, 15 skipped, 0 failures. `ruff check --select F,E9 .`
-  reported no issues.
+  tests: 1,064 passed, 15 skipped, 0 failures (and 1,079 tests / 76 skipped /
+  0 failures without `ffmpeg` on `PATH`, matching GitHub Actions CI, which
+  passed cleanly on `main`). `ruff check --select F,E9 .` reported no issues.
 - Playwright visual and functional verification confirmed zero `.brand` elements
   in the web header, 2-finger touchpad scroll-up increasing volume, real MP3
   `/api/v1/computer/waveform/<id>` HTTP 200 decoding and scrubbing, uniform
@@ -79,8 +80,8 @@ Computer artwork rescan and UX fixes. See the [release notes](RELEASE_NOTES_0.1.
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `WorldMediaWindows.exe` | 20,301,901 | `328837CAA2BF6AB2D15B02D2ED67A85430F087C00420271CB56D7C4A29591DDC` |
-| `WorldMediaWindows-0.1.22-portable.zip` | 15,596,325 | `237C48DB59BF9B6241A57A5A2BBE60E882BB3066D64ADAD4B20859A7945459ED` |
+| `WorldMediaWindows.exe` | 20,302,335 | `EC4312342A246FCFDEC4E3484D38216E2F96C64A1ED3E43802F77982EECC48AB` |
+| `WorldMediaWindows-0.1.22-portable.zip` | 15,596,465 | `19AB93DE411937F6203A955DC6761D26FE8231F368900BEB504004155B1D4A0E` |
 
 ## Boundaries
 
