@@ -1581,7 +1581,8 @@ test('the tab sits after Computer and before Visualizer, with its own styles, an
   assert.match(html, /data-mode="computer">Computer<\/button>\s+<button class="mode-btn" data-mode="now-playing">Now Playing<\/button>\s+<button class="mode-btn" data-mode="visualizer">/);
   assert.match(html, /<link rel="stylesheet" href="\.\/styles\/now-playing\.css" \/>/);
   const main = await read('src/main.js');
-  assert.match(main, /import \{ renderNowPlaying \} from '\.\/modes\/now-playing\.js';/);
+  assert.match(main, /lazyMode\('now-playing', \(\) => import\('\.\/modes\/now-playing\.js'\), 'renderNowPlaying'\)/);
+  assert.doesNotMatch(main, /^import .*modes\/now-playing\.js/m, 'the tab loads on first open, not with the main bundle');
   assert.match(main, /'now-playing': renderNowPlaying,/);
   assert.match(main, /initPlayer\(\);[\s\S]{0,300}playClock\.start\(subscribe, getCurrentItem,/);
   assert.equal(NOW_PLAYING_MODE, 'now-playing');

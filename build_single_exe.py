@@ -19,6 +19,7 @@ DIST_PATH = ROOT / "dist"
 OUTPUT_PATH = DIST_PATH / "WorldMediaWindows.exe"
 FRONTEND_PATH = ROOT / "frontend"
 ICON_PATH = ROOT / "assets" / "worldmedia.ico"
+BROWSER_SCRIPTS_PATH = ROOT / "worldmedia_browser_scripts"
 
 
 def npm_command() -> str:
@@ -74,6 +75,29 @@ webview_excludes = [
     'webview.platforms.gtk',
     'webview.platforms.mshtml',
     'webview.platforms.qt',
+    # Not used at runtime; pulled in from the build machine's site-packages
+    # through optional or lazy imports (pywebview -> cryptography -> bcrypt,
+    # bottle -> jinja2 -> markupsafe, cffi -> setuptools) or the build tools.
+    'cryptography',
+    'bcrypt',
+    'jinja2',
+    'markupsafe',
+    'setuptools',
+    '_distutils_hack',
+    'pkg_resources',
+    'PyInstaller',
+    'pefile',
+    'altgraph',
+    'win32ctypes',
+    'pydoc',
+    'pydoc_data',
+    'unittest',
+    'tkinter',
+    'tomli',
+    'tomllib',
+    'curses',
+    '_pyrepl',
+    'xmlrpc',
 ]
 pythonnet_datas, pythonnet_binaries, pythonnet_hiddenimports = collect_all('pythonnet')
 clr_datas, clr_binaries, clr_hiddenimports = collect_all('clr_loader')
@@ -90,6 +114,7 @@ a = Analysis(
     datas=[
         ({str(FRONTEND_PATH)!r}, 'frontend'),
         ({str(ICON_PATH)!r}, 'assets'),
+        ({str(BROWSER_SCRIPTS_PATH)!r}, 'worldmedia_browser_scripts'),
     ] + webview_datas + pythonnet_datas + clr_datas + defusedxml_datas + tinytag_datas,
     hiddenimports=webview_hiddenimports + pythonnet_hiddenimports + clr_hiddenimports + [
         'webview.platforms.winforms',

@@ -4,6 +4,22 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.0
+
+Major architecture, startup-speed, packaging, and UI polish milestone: modularized
+monolithic playback and backend files (`src/lib/player.js` split into focused
+single-owner controllers, `worldmedia_server.py` split into 4 domain route
+modules, and all 7 Browser WebView2 scripts extracted from `worldmedia_browser.py`
+into standalone testable `.js` files); cut the initial frontend JS bundle in half
+with on-demand lazy loading for **Tuner**, **Computer**, **Browser**, **Now Playing**,
+**About**, **Settings**, and **Song Log**; eliminated 4 redundant Windows SSL
+certificate-store loads at startup and trimmed 20 unused PyInstaller packages from
+the single-file EXE; polished **Browser Home**, **Settings**, and empty states
+across all six themes; and added a reproducible GitHub Actions Windows release &
+optional Authenticode signing workflow.
+[Release notes](../RELEASE_NOTES_0.2.0.md) ·
+[Verification record](../RELEASE_RECORD_0.2.0.md)
+
 ## v0.1.23
 
 Two-way **Browser** volume and mute sync with the bottom player bar, dynamic

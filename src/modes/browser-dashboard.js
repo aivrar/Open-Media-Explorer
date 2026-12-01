@@ -415,12 +415,12 @@ export function createBrowserDashboard(container, {
     el.items.className = `browser-dash-items ${viewMode === 'compact' ? 'is-compact' : 'is-cards'}`;
 
     if (shownItems.length === 0) {
-      const emptyMsg = query.trim()
-        ? 'No saved web pages match your search.'
+      const [emptyTitle, emptyMsg] = query.trim()
+        ? ['No saved web pages match your search', 'Try a different word or domain, or choose another category.']
         : activeCategory
-          ? 'No saved web pages in this category yet. Use the Categories button on any favorite or Scan page while browsing.'
-          : 'No saved web favorites yet. Open a site above and click Favorite (or Scan page on a playlist/channel) to build your dashboard.';
-      el.items.innerHTML = `<div class="browser-dash-empty">${emptyMsg}</div>`;
+          ? ['No saved web pages in this category yet', 'Use the Categories button on any favorite or Scan page while browsing.']
+          : ['No saved web favorites yet', 'Open a site above and click Favorite (or Scan page on a playlist/channel) to build your dashboard.'];
+      el.items.innerHTML = `<div class="browser-dash-empty"><strong class="browser-dash-empty-title">${esc(emptyTitle)}</strong><span class="browser-dash-empty-text">${esc(emptyMsg)}</span></div>`;
       return;
     }
 

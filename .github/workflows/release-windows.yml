@@ -1,0 +1,169 @@
+name: Release Windows Artifacts
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+
+      - name: Install Python build dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements-build.txt
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run JavaScript tests
+        run: npm test
+
+      - name: Run Python tests
+        run: python -m unittest discover -s tests_python -p "test_*.py"
+
+      - name: Build production frontend
+        run: npm run build
+
+      - name: Build portable ZIP (signed-runtime fast launch)
+        run: python .\build_windows.py --skip-frontend
+
+      - name: Build single-file EXE
+        run: python .\build_single_exe.py --skip-frontend
+
+      - name: Optional Authenticode signing for single EXE (PFX secret)
+        # Portable launcher keeps the official Python Software Foundation signature untouched.
+        shell: pwsh
+        env:
+          WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+          WINDOWS_SIGN_TIMESTAMP_URL: ${{ vars.WINDOWS_SIGN_TIMESTAMP_URL || 'http://timestamp.digicert.com' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_PFX_PASSWORD)) {
+            Write-Host 'Authenticode PFX secrets not configured; leaving dist\WorldMediaWindows.exe unsigned.'
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_BASE64))
+            $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1 -ExpandProperty FullName
+            if (-not $signtool) {
+              throw 'signtool.exe not found in Windows SDK.'
+            }
+            & $signtool sign /f $pfxPath /p $env:WINDOWS_SIGN_PFX_PASSWORD /fd SHA256 /tr $env:WINDOWS_SIGN_TIMESTAMP_URL /td SHA256 'dist\WorldMediaWindows.exe'
+            if ($LASTEXITCODE -ne 0) {
+              throw "signtool sign failed with exit code $LASTEXITCODE"
+            }
+            & $signtool verify /pa /v 'dist\WorldMediaWindows.exe'
+            if ($LASTEXITCODE -ne 0) {
+              throw "signtool verify failed with exit code $LASTEXITCODE"
+            }
+          } finally {
+            if (Test-Path $pfxPath) {
+              Remove-Item -LiteralPath $pfxPath -Force
+            }
+          }
+
+      - name: Report signing status
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exeSig = Get-AuthenticodeSignature 'dist\WorldMediaWindows.exe'
+          $portableSig = Get-AuthenticodeSignature 'dist\WorldMediaWindows\WorldMediaWindows.exe'
+          Write-Host "Single EXE Authenticode status: $($exeSig.Status)"
+          Write-Host "Portable launcher Authenticode status: $($portableSig.Status)"
+
+      - name: Headless smoke test on packaged single EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $smokeRoot = Join-Path $env:RUNNER_TEMP 'wm-release-smoke'
+          New-Item -ItemType Directory -Path $smokeRoot -Force | Out-Null
+          $env:WORLDMEDIA_NO_BROWSER = '1'
+          $env:WORLDMEDIA_WINDOWS_PORT = '19824'
+          $env:WORLDMEDIA_STATE_ROOT = $smokeRoot
+          $p = Start-Process -FilePath '.\dist\WorldMediaWindows.exe' -WindowStyle Hidden -PassThru
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $health = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:19824/api/health' -TimeoutSec 2
+                if ($health.StatusCode -eq 200) {
+                  $ready = $true
+                  break
+                }
+              } catch {
+                Start-Sleep -Milliseconds 500
+              }
+            }
+            if (-not $ready) {
+              throw 'Packaged WorldMediaWindows.exe did not become healthy in time.'
+            }
+            $notices = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:19824/THIRD_PARTY_NOTICES.txt' -TimeoutSec 5
+            if ($notices.StatusCode -ne 200) {
+              throw "Expected 200 from /THIRD_PARTY_NOTICES.txt, got $($notices.StatusCode)"
+            }
+            $session = Invoke-RestMethod -Uri 'http://127.0.0.1:19824/api/v1/session' -TimeoutSec 5
+            $headers = @{
+              Origin = 'http://127.0.0.1:19824'
+              'X-WorldMedia-Token' = $session.data.token
+            }
+            Invoke-WebRequest -UseBasicParsing -Method Post -Uri 'http://127.0.0.1:19824/api/shutdown' `
+              -Headers $headers -ContentType 'application/json' -Body '{}' -TimeoutSec 5 | Out-Null
+            Wait-Process -Id $p.Id -Timeout 10
+          } finally {
+            if (-not $p.HasExited) {
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item Env:WORLDMEDIA_NO_BROWSER -ErrorAction SilentlyContinue
+            Remove-Item Env:WORLDMEDIA_WINDOWS_PORT -ErrorAction SilentlyContinue
+            Remove-Item Env:WORLDMEDIA_STATE_ROOT -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $artifacts = @(
+            Get-Item 'dist\WorldMediaWindows.exe'
+            Get-ChildItem 'dist\WorldMediaWindows-*-portable.zip'
+          )
+          $lines = foreach ($file in $artifacts) {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          [IO.File]::WriteAllLines((Resolve-Path 'dist').Path + '\SHA256SUMS.txt', $lines, (New-Object System.Text.UTF8Encoding($false)))
+          Get-Content 'dist\SHA256SUMS.txt'
+
+      - name: Upload reproducible release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-artifacts
+          path: |
+            dist/WorldMediaWindows.exe
+            dist/WorldMediaWindows-*-portable.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error

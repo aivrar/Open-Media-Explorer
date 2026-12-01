@@ -127,22 +127,35 @@
 
 /* ---- Nothing playing ---- */
 .np-empty {
-  flex: 1 0 auto;
+  /* A framed card centred in the room (auto margins), not a full-width band. */
+  flex: 0 0 auto;
+  width: min(44em, calc(100% - clamp(32px, 8cqmin, 160px)));
+  margin: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: clamp(8px, 1.6cqmin, 28px);
-  padding: clamp(24px, 6cqmin, 120px);
+  padding: clamp(24px, 5cqmin, 96px) clamp(20px, 5cqmin, 112px);
   text-align: center;
   color: var(--np-dim);
   font-size: clamp(14px, 1.9cqmin, 32px);
+  background: color-mix(in srgb, var(--bg-elev-1) 88%, transparent);
+  border: 1px solid var(--border);
+  border-radius: clamp(10px, 1.6cqmin, 28px);
+  box-shadow: var(--shadow-2);
+}
+.np-empty::before {
+  width: clamp(40px, 6cqmin, 96px);
+  height: clamp(40px, 6cqmin, 96px);
+  margin-bottom: 0;
 }
 .np-empty-title {
   margin: 0;
   color: var(--text);
   font-size: clamp(20px, 3.6cqmin, 64px);
   font-weight: 600;
+  line-height: 1.2;
 }
 .np-empty-text {
   margin: 0;
@@ -154,11 +167,14 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.75em;
-  margin-top: 0.6em;
+  margin-top: 0.8em;
 }
 .np-empty-btn {
   font-size: clamp(13px, 1.7cqmin, 28px);
-  padding: 0.55em 1.1em;
+  padding: 0.55em 1.2em;
+}
+@media (forced-colors: active) {
+  .np-empty { border-color: CanvasText; box-shadow: none; }
 }
 
 /* ---- Something playing ---- */

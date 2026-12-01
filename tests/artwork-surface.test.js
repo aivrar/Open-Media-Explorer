@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const read = async (path) => (await readFile(new URL(`../${path}`, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+// The player bar's code: player.js and the player-*.js modules split out of it.
+const readPlayer = async () => (await Promise.all([
+  'src/lib/player.js', 'src/lib/player-ui.js', 'src/lib/player-browser-sync.js', 'src/lib/player-computer.js',
+].map(read))).join('\n');
 
 /** The declarations of the first rule whose selector list is exactly `selector`. */
 function rule(css, selector) {
@@ -17,7 +21,7 @@ test('a loaded picture with clear parts never shows the initials through it, in 
   const nowPlaying = await read('src/styles/now-playing.css');
   const library = await read('src/styles/library.css');
   const tuner = await read('src/styles/tuner.css');
-  const player = await read('src/lib/player.js');
+  const player = await readPlayer();
 
   // Player bar: a plain surface under the picture, which is invisible until
   // it has loaded (so the initials show while there is none).

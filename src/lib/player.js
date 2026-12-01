@@ -1,113 +1,81 @@
 /**
- * Global player controller. Single player instance for the whole app —
+ * Global player controller. Single player instance for the whole app -
  * survives mode switches. Supports audio, direct video, HLS (via vendored hls.js).
  */
 
-import { getState, setCurrentItem, setPlaying, emit, subscribe, loadVolume, saveVolume,
-         addFavorite, removeFavorite, isFavorite, persistFavoriteMetadata,
-         saveSettings, withComputerStars } from './state.js';
-import { getSourceLabel, loadAdapter } from './sources.js';
+import {
+  getState, setCurrentItem, setPlaying, emit, subscribe, loadVolume, saveVolume, addFavorite, removeFavorite,
+  isFavorite, persistFavoriteMetadata, saveSettings, withComputerStars,
+} from './state.js';
+import { loadAdapter } from './sources.js';
 import { postSilent } from './http.js';
-import {
-  computerItemArtKey, computerItemArtSource, createComputerArtworkSwap, STATION_IMAGE_CLASS,
-  invalidateExpiredArtwork, isArtworkRelayUrl, resolveArtworkRelay,
-} from './artwork.js';
-import { isComputerItem, rekeyComputerItem } from './item-model.js';
-import {
-  computerHlsToken, computerMediaToken, keepComputerMedia, measureComputerLoudness,
-  openComputerMedia, releaseComputerHls, releaseComputerMedia,
-} from './computer-client.js';
-import { isAudiobook } from './computer-catalog.js';
-import {
-  computerLevelling, createLoudnessRequests, hasTrackGain, isComputerMusic, levellingMode, levellingPreamp,
-  LEVELLING_RAMP_SECONDS, loudnessFields, sameLoudnessFile,
-} from './computer-levelling.js';
-import { computerLibrary } from './computer-library.js';
+import { isComputerItem } from './item-model.js';
+import { isComputerMusic, levellingMode, levellingPreamp } from './computer-levelling.js';
 import { bindComputerTracks } from './computer-tracks.js';
-import {
-  computerTrackFileKey, loadComputerTrackPrefs, preferredComputerAudio, rekeyComputerTrackFile, rememberComputerTracks,
-} from './computer-track-prefs.js';
 import { isTabShown } from './top-tabs.js';
 import { chapterSteps } from '../modes/computer-chapters.js';
 import {
-  cancelComputerAdvance, clearComputerQueue, setComputerQueue, computerOpenMessage, computerQueueState, computerSubtitle,
-  computerTrackFailed, resetComputerTrackFailures, createComputerResume, isComputerFormatError, moveComputerQueue,
-  computerHlsConfig, computerHlsErrorMessage, isComputerFolderRefusal, makeComputerItem, moveComputerQueueEntries,
-  playNextComputerQueueEntry, reconcileComputerQueueEntries,
+  cancelComputerAdvance, clearComputerQueue, setComputerQueue, computerOpenMessage, computerQueueState,
+  resetComputerTrackFailures, isComputerFormatError, moveComputerQueue, isComputerFolderRefusal,
+  playNextComputerQueueEntry,
 } from './computer-play.js';
-import {
-  markStationImageFailed, onStationImagesChange, peekStationImageUrl, stationImageSourceFor, stationImageUrl,
-} from './station-images.js';
-import { artworkInitials, initialsHue } from './initials.js';
+import { onStationImagesChange } from './station-images.js';
 import { createPlaybackState } from './player-state.js';
 import { repairFiniteMediaFields, resolveMediaAction } from './media-capabilities.js';
 import { expireMedia } from './capture-client.js';
 import {
-  connectMediaRelay, hostLookupFailureMessage, MediaConnectionError, MEDIA_REGISTRY_FULL, MEDIA_REGISTRY_FULL_MESSAGE,
-  playedStream, relayWasProbed,
+  connectMediaRelay, hostLookupFailureMessage, MediaConnectionError, MEDIA_REGISTRY_FULL,
+  MEDIA_REGISTRY_FULL_MESSAGE, playedStream, relayWasProbed,
 } from './media-failover.js';
 import {
-  createLiveResume, createStallWatchdog, isLiveMedia, RECONNECTING_TEXT, RECONNECT_GAVE_UP_TEXT, RECONNECT_STOPPED_TEXT,
+  createLiveResume, createStallWatchdog, isLiveMedia, RECONNECTING_TEXT, RECONNECT_GAVE_UP_TEXT,
+  RECONNECT_STOPPED_TEXT,
 } from './live-resume.js';
 import { createRelayMemory } from './relay-memory.js';
 import { resolveFailureMessage } from './resolve-message.js';
 import { createAudioEngine } from './audio-engine.js';
 import { createAudioSignal } from './audio-signal.js';
 import { createPlayerWaveform } from './player-waveform.js';
-import { createBrowserAudioBridge } from './browser-audio.js';
 import {
-  browserAction,
-  cancelPendingBrowserVolumeSync,
-  fetchBrowserAudioPcm,
-  getBrowserSourceKey,
-  getBrowserState,
-  inferredWebArtworkUrl,
-  isBrowserAudible,
-  isBrowserPlayingAudio,
-  isWebBookmarkItem,
-  makeLiveBrowserItem,
-  openInBrowser,
-  pauseBrowserMedia,
-  safeBrowserArtworkUrl,
-  shortStableHash,
-  subscribeBrowserState,
-  syncBrowserEq,
-  syncBrowserVolume,
-  toggleBrowserPlay,
+  browserAction, getBrowserSourceKey, getBrowserState, isBrowserAudible, isBrowserPlayingAudio,
+  isWebBookmarkItem, openInBrowser, pauseBrowserMedia, syncBrowserEq, syncBrowserVolume, toggleBrowserPlay,
 } from './browser-client.js';
-import { FAVORITE_GROUPS_EVENT, favoriteGroupsSnapshot } from './favorite-groups.js';
+import { FAVORITE_GROUPS_EVENT } from './favorite-groups.js';
 import { openCategoryMenu } from '../modes/library/card-category.js';
 import { bindVolumeStepper, clampVolume, elementVolumeChange } from './volume-stepper.js';
 import { getEffectiveEq, loadEqState } from './eq-store.js';
 import { createDashPlayback } from './dash-player.js';
-import { createHlsVideoQuality, createVideoQuality, observePictureSize, videoQualityLevel } from './video-quality.js';
 import {
-  createHlsRecoveryController, hlsPlaybackConfig,
-  selectHlsPlaybackEngine, waitForHlsStartupBuffer,
+  createHlsVideoQuality, createVideoQuality, observePictureSize, videoQualityLevel,
+} from './video-quality.js';
+import {
+  createHlsRecoveryController, hlsPlaybackConfig, selectHlsPlaybackEngine, waitForHlsStartupBuffer,
 } from './hls-recovery.js';
 import { isContentAllowed } from './content-rating.js';
 import { expectsPicture, hasPicture } from './video-picture.js';
 import { bindPicturePanel } from './picture-panel.js';
-import { createNowPlayingPoller, NOW_PLAYING_EVENT, songLine } from './now-playing.js';
-import { formatStreamQuality, playedQualityLabel } from './stream-quality.js';
+import { createNowPlayingPoller } from './now-playing.js';
 import { stationAddressIndex, stationStreamAddresses } from './station-stream-addresses.js';
-import { createPlayedStreamNote, rememberPlayedStationAddress, streamFactsFromHlsLevel } from './played-streams.js';
-import { favoriteName } from './favorite-names.js';
+import {
+  createPlayedStreamNote, rememberPlayedStationAddress, streamFactsFromHlsLevel,
+} from './played-streams.js';
 import { bestStreamOn } from './best-stream.js';
 import {
-  afterStart as afterBestStreamStart, cancelScheduledCheck, followBestStreamSetting, resumeCheck, verifiedDidNotPlay,
-  verifiedStreamFor,
+  afterStart as afterBestStreamStart, cancelScheduledCheck, followBestStreamSetting, resumeCheck,
+  verifiedDidNotPlay, verifiedStreamFor,
 } from './best-stream-auto.js';
 import { createStartWatch, START_FAILOVER_MS, untriedStreams } from './start-failover.js';
-import { verifiedLabel } from './stream-verify.js';
 import { MEDIA_ADVANCING_EVENT, playClock } from './play-clock.js';
 import { createStartOutcome, startFailureKind } from './did-not-play.js';
-import { hasPartsSource, itemForPart, loadParts, partLabel, resumablePart } from './media-parts.js';
+import { hasPartsSource, itemForPart, loadParts, resumablePart } from './media-parts.js';
 import { partResumeGeneration, readPartResume, rememberPartResume } from './part-resume.js';
+import { createPlayerUi, $, fmtTime } from './player-ui.js';
+import { createPlayerBrowserSync } from './player-browser-sync.js';
+import { createPlayerComputer, COMPUTER_PREPARING_MS } from './player-computer.js';
+export { BROWSER_BAR_CHANGE, BROWSER_YIELD_HOME } from './player-browser-sync.js';
+export { COMPUTER_CONVERTED_CHANGE, COMPUTER_LEVELLING_CHANGE } from './player-computer.js';
 
 export const PLAYER_SILENT_CHANGE = 'player-silent-change';
-export const COMPUTER_CONVERTED_CHANGE = 'computer-converted-change';
-export const COMPUTER_LEVELLING_CHANGE = 'computer-levelling-change';
 
 let Hls = null;
 let hlsLoader = loadHlsIfNeeded;
@@ -120,16 +88,8 @@ let dashSession = null;
 let currentItem = null;
 let partPlayback = null;
 let computerPlayback = null;
-let computerStandby = null;
-let standbyOpening = false;
 let pendingComputerStart = null;
-const COMPUTER_PREPARING_MS = 400;
-// Only promote a recent buffer, within the server's 120-second standby lease.
-const STANDBY_MAX_AGE_MS = 60_000;
 let computerTracks = null;
-let restoreComputerAudioPoster = null;
-let computerTrackMessage = '';
-let computerTrackMessageTimer;
 let computerOpenRetryable = false;
 let computerStartAt;
 let computerRetryConvert = false;
@@ -144,7 +104,7 @@ let playAttemptToken = 0;
 const playback = createPlaybackState();
 const mediaEventBindings = new Map();
 let playbackActions = 0;
-let playToken = 0; // monotonic counter — guards against rapid item switches
+let playToken = 0; // monotonic counter - guards against rapid item switches
 // Auto (verified): the verified better stream the current station plays on.
 let verifiedPlaying = null;
 // Listed and Auto: a stream that connected but did not play releases the
@@ -174,7 +134,6 @@ let resolutionController = null;
 let eqSignalMonitorToken = 0; // cancels stale/duplicate analyser checks
 let activeRelayId = '';
 let activePlaybackRelayed = false;
-let metadataArtworkToken = 0;
 const audioStarts = new Set();
 const audioEngine = createAudioEngine({
   isPlaybackPending: () => audioStarts.size > 0 || Boolean(pendingComputerStart)
@@ -199,19 +158,6 @@ function clearAudioStarts() {
   audioEngine.updateIdle();
 }
 
-let levellingDetails = null;
-const loudnessRequests = createLoudnessRequests({
-  measure: measureComputerLoudness,
-  onResult(file, fields) {
-    computerLibrary.acceptLoudness(file, fields);
-    const entry = computerPlayback?.loudnessEntry;
-    if (!entry || !sameLoudnessFile(entry, file) || hasTrackGain(entry)) return;
-    computerPlayback.loudnessEntry = { ...entry, ...fields };
-    Object.assign(currentItem._extra.computer, fields);
-    applyComputerLevelling();
-  },
-});
-
 // The sound for visuals (the player-bar meter), read from the engine's side
 // tap. Only same-origin playback attached to a running graph is read.
 // Nothing here creates or resumes the context.
@@ -221,36 +167,6 @@ const signalSourceKey = () => gaplessSignalSource?.generation === playback.gener
   : isBrowserPlayingAudio() && !getState().isPlaying
     ? getBrowserSourceKey()
     : `${playToken}:${playback.generation}`;
-
-const browserAudioBridge = createBrowserAudioBridge({ fetchPcm: fetchBrowserAudioPcm });
-const NATIVE_HANDOFF_GRACE_MS = 900;
-const BROWSER_STOP_GRACE_MS = 3500;
-export const BROWSER_BAR_CHANGE = 'browser-bar-change';
-export const BROWSER_YIELD_HOME = 'browser-yield-home';
-let nativeAudioFocusUntil = 0;
-let browserStopGraceUntil = 0;
-let browserStoppedNeedsEdge = false;
-let browserBarOwned = false;
-let browserBarUrl = '';
-let lastEmittedBrowserLeading = false;
-
-function notifyBrowserBarChange() {
-  const leading = isBrowserLeadingBar();
-  if (leading === lastEmittedBrowserLeading) return;
-  lastEmittedBrowserLeading = leading;
-  emit(BROWSER_BAR_CHANGE, leading);
-}
-
-function claimAudioFocusForNative() {
-  browserBarOwned = false;
-  browserBarUrl = '';
-  notifyBrowserBarChange();
-  emit(BROWSER_YIELD_HOME);
-  const bState = getBrowserState();
-  if (!bState.ready && !bState.playing_audio) return;
-  nativeAudioFocusUntil = Date.now() + NATIVE_HANDOFF_GRACE_MS;
-  void pauseBrowserMedia();
-}
 
 const audioSignal = createAudioSignal({
   source: {
@@ -423,28 +339,6 @@ const nowPlaying = createNowPlayingPoller({
   },
   now: () => Date.now(),
 });
-let metaLineShowsItem = false; // the meta line shows the item's own line, not a status
-let songMetadataSaved = false; // Media Session metadata was replaced by a song
-let metadataBeforeSong = null;
-let computerMediaMetadata = null;
-
-function syncComputerMediaSession(item, artwork = elements?.art.getAttribute('src') || '') {
-  const mediaSession = globalThis.navigator?.mediaSession;
-  if (!mediaSession || typeof globalThis.MediaMetadata !== 'function') return;
-  try {
-    if (isComputerItem(item)) {
-      const { artist, album, episodeTitle } = item._extra?.computer || {};
-      computerMediaMetadata ??= { previous: mediaSession.metadata ?? null };
-      mediaSession.metadata = new globalThis.MediaMetadata({
-        title: shownTitle(item), artist: episodeTitle ?? artist ?? '', album: album || '',
-        artwork: artwork ? [{ src: artwork }] : [],
-      });
-    } else if (computerMediaMetadata) {
-      mediaSession.metadata = computerMediaMetadata.previous;
-      computerMediaMetadata = null;
-    }
-  } catch (_) {}
-}
 
 function songTitleEligible() {
   const el = playback.activeElement;
@@ -469,49 +363,6 @@ function currentSongTitle(item) {
   const state = nowPlaying.state;
   return state?.title && activeRelayId && state.mediaId === activeRelayId && state.itemId === item?.id
     ? state.title : '';
-}
-
-/** Song title as Media Session metadata (title = song, artist = station);
- *  whatever was there before comes back when the song goes away. */
-/** The name the player bar shows for an item: the user's own name for a
- *  saved favorite (favorite-names.js), else its title. */
-function shownTitle(item) {
-  if (!item) return '';
-  return (isFavorite(item.id) && favoriteName(item.id)) || item.title || '';
-}
-
-function syncSongMediaSession(title) {
-  const mediaSession = globalThis.navigator?.mediaSession;
-  if (!mediaSession) return;
-  if (title && currentItem && typeof globalThis.MediaMetadata === 'function') {
-    try {
-      if (!songMetadataSaved) {
-        metadataBeforeSong = mediaSession.metadata ?? null;
-        songMetadataSaved = true;
-      }
-      mediaSession.metadata = new globalThis.MediaMetadata({ title, artist: shownTitle(currentItem) });
-    } catch (_) {}
-    return;
-  }
-  if (!songMetadataSaved) return;
-  songMetadataSaved = false;
-  try { mediaSession.metadata = metadataBeforeSong; } catch (_) {}
-  metadataBeforeSong = null;
-}
-
-function onSongChange(state) {
-  const title = state?.title || null;
-  // Never pair one station's song with another station's name.
-  syncSongMediaSession(title && state?.itemId === currentItem?.id ? title : null);
-  // A status (reconnecting, an error, resolving) keeps the line; the song
-  // comes back with the item's line once the status is gone.
-  if (currentItem && elements && metaLineShowsItem) setMetaText(currentItem);
-  emit(NOW_PLAYING_EVENT, {
-    itemId: state?.itemId || '',
-    mediaId: state?.mediaId || '',
-    title,
-    changedAt: Number.isFinite(state?.changedAt) ? state.changedAt : Date.now(),
-  });
 }
 
 function stallWatchState() {
@@ -540,306 +391,7 @@ function cancelPendingResolution(reason = 'Playback selection changed') {
   }
 }
 
-function $(id) { return document.getElementById(id); }
-function fmtTime(s) {
-  if (!Number.isFinite(s)) return '--:--';
-  s = Math.max(0, Math.floor(s));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const ss = String(s % 60).padStart(2, '0');
-  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
-}
-
-function bindElements() {
-  bar = $('player-bar');
-  elements = {
-    audio:    $('audio-el'),
-    standby:  $('computer-audio-el'),
-    video:    $('video-el'),
-    title:    $('player-title'),
-    source:   $('player-source'),
-    art:      $('player-art'),
-    artInitials: $('player-art-initials'),
-    play:     $('player-play'),
-    iconPlay: $('icon-play'),
-    iconPause:$('icon-pause'),
-    stop:     $('player-stop'),
-    previousPartSlot: $('player-previous-part-slot'),
-    nextPartSlot: $('player-next-part-slot'),
-    previousPart: $('player-previous-part'),
-    nextPart: $('player-next-part'),
-    resumeActions: $('player-resume-actions'),
-    resumePart: $('player-resume-part'),
-    startOver: $('player-start-over'),
-    seek:     $('player-seek'),
-    waveform: $('player-waveform'),
-    time:     $('player-time'),
-    dur:      $('player-dur'),
-    vol:      $('player-volume'),
-    volControl: $('player-volume-control'),
-    volDown:  $('player-volume-down'),
-    volUp:    $('player-volume-up'),
-    volReadout: $('player-volume-readout'),
-    mute:     $('player-mute'),
-    nextBroken: $('player-next-broken'),
-    capture: $('player-capture'),
-    fav:      $('player-fav'),
-    favCat:   $('player-fav-cat'),
-    barHide:  $('player-bar-hide'),
-    barShow:  $('player-bar-show'),
-    barRestore: $('player-bar-restore'),
-  };
-}
-
-const PLAYER_BAR_COLLAPSED_KEY = 'worldmedia.playerbar.collapsed';
-let barCollapsed = false;
 let playerWaveform = null;
-
-function readBarCollapsed() {
-  try { return globalThis.localStorage?.getItem?.(PLAYER_BAR_COLLAPSED_KEY) === '1'; } catch (_) { return false; }
-}
-
-function saveBarCollapsed(collapsed) {
-  try {
-    if (collapsed) globalThis.localStorage?.setItem?.(PLAYER_BAR_COLLAPSED_KEY, '1');
-    else globalThis.localStorage?.removeItem?.(PLAYER_BAR_COLLAPSED_KEY);
-  } catch (_) {}
-}
-
-function applyBarVisibility() {
-  if (!bar) return;
-  bar.classList.toggle('is-collapsed', barCollapsed);
-  bar.hidden = barCollapsed;
-  const app = document.getElementById('app');
-  app?.classList.toggle('has-player', !barCollapsed);
-  app?.classList.toggle('player-collapsed', barCollapsed);
-  if (elements?.barRestore) elements.barRestore.hidden = !barCollapsed;
-}
-
-export function setPlayerBarHidden(hidden) {
-  barCollapsed = Boolean(hidden);
-  saveBarCollapsed(barCollapsed);
-  applyBarVisibility();
-  if (!barCollapsed) syncPlayerStationImage();
-}
-
-export function isBrowserLeadingBar() {
-  if (currentItem) return false;
-  if (browserBarOwned) return true;
-  if (browserStoppedNeedsEdge || Date.now() < browserStopGraceUntil) return false;
-  return isBrowserAudible();
-}
-
-function cleanBrowserTitle(rawTitle, rawUrl) {
-  let title = String(rawTitle || '').replace(/^\(\d+\)\s+/, '').trim();
-  if (!title && rawUrl) {
-    try { title = new URL(rawUrl).hostname.replace(/^www\./i, ''); } catch (_) { title = ''; }
-  }
-  return title || 'Browser audio';
-}
-
-function browserSiteLabel(rawUrl) {
-  if (!rawUrl) return 'Browser';
-  try {
-    const host = new URL(rawUrl).hostname.replace(/^www\./i, '');
-    return host ? `Browser \u00b7 ${host}` : 'Browser';
-  } catch (_) {
-    return 'Browser';
-  }
-}
-
-let lastBrowserArtUrl = '';
-let browserArtReqSeq = 0;
-
-function setBrowserBarArtwork(rawUrl, label, liveItem = null) {
-  const artUrl = safeBrowserArtworkUrl(rawUrl);
-  const custom = liveItem ? stationImageSourceFor(liveItem) : '';
-  playerStationImage = custom;
-  if (elements.artInitials) {
-    elements.artInitials.textContent = artworkInitials(label) || 'WB';
-    elements.artInitials.classList?.remove?.('is-emblem');
-    elements.artInitials.style?.setProperty?.('--ph-hue', String(initialsHue(label)));
-  }
-  const clearBrowserArt = () => {
-    if (elements.art) {
-      elements.art.onload = null;
-      elements.art.onerror = null;
-      elements.art.removeAttribute?.('src');
-      elements.art.classList?.remove?.('is-loaded', 'is-logo', STATION_IMAGE_CLASS);
-      if (elements.art.style) elements.art.style.opacity = '0';
-    }
-    if (elements.artInitials) elements.artInitials.hidden = false;
-  };
-  const desiredKey = custom ? `custom:${custom}` : artUrl;
-  if (!elements.art || !desiredKey) {
-    lastBrowserArtUrl = '';
-    browserArtReqSeq += 1;
-    clearBrowserArt();
-    return;
-  }
-  if (desiredKey === lastBrowserArtUrl && elements.art.classList?.contains?.('is-loaded')) return;
-  lastBrowserArtUrl = desiredKey;
-  const seq = ++browserArtReqSeq;
-  if (elements.artInitials) elements.artInitials.hidden = false;
-  elements.art.classList?.remove?.('is-loaded', 'is-logo', STATION_IMAGE_CLASS);
-  if (elements.art.style) elements.art.style.opacity = '0';
-
-  const loadRemoteArt = (retried = false) => {
-    if (!artUrl || seq !== browserArtReqSeq || !isBrowserLeadingBar()) return;
-    const proxyItem = { id: `browser-bar:${shortStableHash(artUrl)}`, source: 'browser', thumbnail: artUrl };
-    void resolveArtworkRelay(proxyItem, { priority: 20 }).then(() => {
-      if (seq !== browserArtReqSeq || !isBrowserLeadingBar()) return;
-      const relayUrl = isArtworkRelayUrl(proxyItem.thumbnail) ? proxyItem.thumbnail.trim() : '';
-      if (!relayUrl || !elements.art) return;
-      elements.art.onload = () => {
-        if (seq !== browserArtReqSeq || !isBrowserLeadingBar()) return;
-        elements.art.classList?.remove?.(STATION_IMAGE_CLASS);
-        elements.art.classList?.add?.('is-loaded');
-        if (elements.art.style) elements.art.style.opacity = '1';
-        if (elements.artInitials) elements.artInitials.hidden = true;
-      };
-      elements.art.onerror = () => {
-        if (seq !== browserArtReqSeq || !isBrowserLeadingBar()) return;
-        elements.art.classList?.remove?.('is-loaded', STATION_IMAGE_CLASS);
-        if (elements.art.style) elements.art.style.opacity = '0';
-        if (elements.artInitials) elements.artInitials.hidden = false;
-        if (!retried && invalidateExpiredArtwork(proxyItem)) {
-          loadRemoteArt(true);
-        }
-      };
-      elements.art.src = relayUrl;
-    }).catch(() => {});
-  };
-
-  if (custom) {
-    const showCustom = (url) => {
-      if (seq !== browserArtReqSeq || lastBrowserArtUrl !== desiredKey || !isBrowserLeadingBar() || !elements.art) return;
-      elements.art.onload = () => {
-        if (seq !== browserArtReqSeq || lastBrowserArtUrl !== desiredKey || !isBrowserLeadingBar()) return;
-        elements.art.classList?.add?.('is-loaded', STATION_IMAGE_CLASS);
-        if (elements.art.style) elements.art.style.opacity = '1';
-        if (elements.artInitials) elements.artInitials.hidden = true;
-      };
-      elements.art.onerror = () => {
-        if (seq !== browserArtReqSeq || !isBrowserLeadingBar()) return;
-        markStationImageFailed(custom);
-        elements.art.classList?.remove?.('is-loaded', STATION_IMAGE_CLASS);
-        if (elements.art.style) elements.art.style.opacity = '0';
-        if (elements.artInitials) elements.artInitials.hidden = false;
-        if (artUrl) {
-          lastBrowserArtUrl = artUrl;
-          loadRemoteArt(false);
-        }
-      };
-      elements.art.src = url;
-    };
-    const ready = peekStationImageUrl(custom);
-    if (ready) {
-      showCustom(ready);
-    } else {
-      stationImageUrl(custom).then(showCustom, () => {
-        if (seq !== browserArtReqSeq || !isBrowserLeadingBar()) return;
-        markStationImageFailed(custom);
-        if (artUrl) {
-          lastBrowserArtUrl = artUrl;
-          loadRemoteArt(false);
-        }
-      });
-    }
-    return;
-  }
-
-  loadRemoteArt(false);
-}
-
-function syncMuteButtonForBrowser(muted, pct = Number(elements?.vol?.value ?? 80)) {
-  if (!elements?.mute) return;
-  const isMutedNow = Boolean(muted);
-  elements.mute.title = isMutedNow ? 'Unmute' : 'Mute';
-  elements.mute.setAttribute('aria-label', elements.mute.title);
-  elements.mute.setAttribute('aria-pressed', isMutedNow ? 'true' : 'false');
-  elements.mute.dataset.silent = String(isSilent(isMutedNow, pct));
-}
-
-function syncIdleOrBrowserBar() {
-  if (!bar || !elements) return;
-  const bState = getBrowserState();
-  const browserLeading = isBrowserLeadingBar();
-  if (!browserLeading && currentItem) {
-    lastBrowserArtUrl = '';
-    if (bar.classList.contains('is-browser-playing')) setMeta(currentItem);
-    return;
-  }
-  bar.classList.toggle('is-idle', !browserLeading);
-  bar.classList.toggle('is-browser-playing', browserLeading);
-  syncFavButton();
-  if (elements.source) {
-    elements.source.classList?.remove?.('is-song');
-    elements.source.title = '';
-  }
-  if (browserLeading) {
-    const playing = bState.playing_audio === true && bState.muted !== true;
-    const label = cleanBrowserTitle(bState.media_title || bState.title, bState.url);
-    const site = browserSiteLabel(bState.url);
-    const artist = String(bState.artist || '').trim();
-    const baseSource = artist ? `${artist} \u00b7 ${site}` : site;
-    const suffix = bState.muted ? ' \u00b7 Muted' : (!playing ? ' \u00b7 Paused' : '');
-    if (elements.title) {
-      setTitleLine(label);
-      elements.title.title = `${label} (click to open Browser)`;
-      elements.title.setAttribute?.('role', 'button');
-      elements.title.setAttribute?.('tabindex', '0');
-    }
-    if (elements.source) elements.source.textContent = `${baseSource}${suffix}`;
-    if (elements.play) {
-      elements.play.hidden = false;
-      elements.play.disabled = false;
-      const action = playing ? 'Pause' : 'Play';
-      elements.play.title = action;
-      elements.play.setAttribute('aria-label', action);
-      elements.play.setAttribute('aria-pressed', playing ? 'true' : 'false');
-    }
-    elements.iconPlay?.toggleAttribute?.('hidden', playing);
-    elements.iconPause?.toggleAttribute?.('hidden', !playing);
-    if (elements.stop) elements.stop.disabled = false;
-    syncMuteButtonForBrowser(bState.muted);
-    const liveItem = activeBarFavoriteItem();
-    setBrowserBarArtwork(bState.artwork || inferredWebArtworkUrl(bState.url) || bState.favicon, label, liveItem);
-  } else {
-    lastBrowserArtUrl = '';
-    if (elements.art) {
-      elements.art.onload = null;
-      elements.art.onerror = null;
-      elements.art.removeAttribute?.('src');
-      elements.art.classList?.remove?.('is-loaded', 'is-logo', STATION_IMAGE_CLASS);
-      if (elements.art.style) elements.art.style.opacity = '0';
-    }
-    if (elements.title) {
-      setTitleLine('Nothing playing');
-      elements.title.title = '';
-      elements.title.removeAttribute?.('role');
-      elements.title.removeAttribute?.('tabindex');
-    }
-    if (elements.source) elements.source.textContent = '';
-    if (elements.play) {
-      elements.play.hidden = true;
-      elements.play.disabled = true;
-    }
-    if (elements.stop) elements.stop.disabled = true;
-    if (elements.audio && elements.mute) {
-      const nativeMuted = Boolean(elements.audio.muted);
-      elements.mute.title = nativeMuted ? 'Unmute' : 'Mute';
-      elements.mute.setAttribute('aria-label', elements.mute.title);
-      elements.mute.setAttribute('aria-pressed', nativeMuted ? 'true' : 'false');
-      if (elements.vol) syncVolumeUi();
-    }
-    if (elements.artInitials) {
-      elements.artInitials.textContent = '';
-      elements.artInitials.classList?.add?.('is-emblem');
-      elements.artInitials.hidden = false;
-    }
-  }
-}
 
 async function loadHlsIfNeeded() {
   if (Hls) return Hls;
@@ -1302,55 +854,8 @@ function syncPlaybackUi(reason = 'sync') {
   return reason;
 }
 
-/** The line under the title. A status or error message is also put in the
- *  tooltip, so a text cut off by the narrow column can be read in full; the
- *  normal source line clears it again (or sets `hover`, for a song). Text
- *  only, never markup. Only setMetaText() writes the item's own line. */
-function setSourceLine(text, { status = false, hover = '', itemLine = false, song = false } = {}) {
-  elements.source.textContent = text;
-  elements.source.title = status ? text : hover;
-  metaLineShowsItem = itemLine && !status;
-  // The song stands out (larger, brighter; base.css .player-source.is-song).
-  elements.source.classList?.toggle?.('is-song', song === true && !status);
-}
-
-function setComputerTrackMessage(message) {
-  if (computerTrackMessage === message) return;
-  computerTrackMessage = message;
-  emit('computer-track-message', message);
-}
-
-function clearComputerTrackMessage() {
-  clearTimeout(computerTrackMessageTimer);
-  setComputerTrackMessage('');
-}
-
-export function getComputerPlayMessage() { return computerTrackMessage; }
-
-export function showComputerPlayMessage(message, { transient = false, duration = 4_000 } = {}) {
-  if (!currentItem || !elements || bar.hidden) return false;
-  clearTimeout(computerTrackMessageTimer);
-  setSourceLine(message, { status: true });
-  setComputerTrackMessage(transient ? message : '');
-  if (transient) {
-    computerTrackMessageTimer = setTimeout(() => {
-      setComputerTrackMessage('');
-      if (elements.source.textContent !== message) return;
-      if (playbackProblem) {
-        setSourceLine(reconnectStatus || playbackProblem.message || 'This stream could not be played', { status: true });
-      } else setMetaText(currentItem);
-    }, duration);
-  }
-  return true;
-}
-
-export function showComputerSelectionMessage(message) {
-  clearPendingComputerStart();
-  return showComputerPlayMessage(message, { transient: true, duration: 5_000 });
-}
-
 /** Play failed before there was any playable stream. The capture controls
- *  stop showing "Checking…" for it, and offer no recording, until the next
+ *  stop showing "Checking..." for it, and offer no recording, until the next
  *  Play of an item starts. */
 function reportUnplayable(item) {
   emit('media-unplayable', { itemId: item?.id || '' });
@@ -1492,7 +997,7 @@ function pauseFromUser() {
     if (playSession.token === playToken) playSession.userPaused = true;
     cancelReconnect({ keepAttempt: true });
     hideBrokenState();
-    // The status may still read "Reconnecting…" if `playing` has not yet
+    // The status may still read "Reconnecting..." if `playing` has not yet
     // rewritten it; show the station's normal line again.
     if (currentItem) setMetaText(currentItem);
     el.pause();
@@ -1723,216 +1228,6 @@ function canAdvanceAfterTrack() {
   return !pendingComputerStart && sleepAllowsPlayback();
 }
 
-function computerAdvanced(local, el) {
-  return local.advanced || (local.started && !el.seeking && !playSession.seeking && el.currentTime > local.resumeOrigin);
-}
-
-function discardComputerStandby() {
-  const slot = computerStandby;
-  if (!slot) return;
-  computerStandby = null;
-  slot.controller.abort();
-  slot.unbind?.();
-  if (slot.src) clearMedia(slot.el);
-  releaseComputerAnswer(slot.media);
-}
-
-let lastSyncedComputerArtGen = 0;
-
-function sameComputerDisplay(current, next) {
-  if (current.title !== next.title || current.description !== next.description || current.year !== next.year) return false;
-  const a = current._extra?.computer || {};
-  const b = next._extra?.computer || {};
-  for (const field of ['artist', 'album', 'duration', 'format', 'formatDetails', 'bitrate', 'hasCover', 'noPicture',
-    'unreadable', 'coverKey', 'artVer', 'episodeTitle', 'kind', 'size', 'mtime']) {
-    if (a[field] !== b[field]) return false;
-  }
-  return true;
-}
-
-export function syncComputerPlaybackLibrary(entriesById, artGeneration = 0) {
-  reconcileComputerQueueEntries(entriesById);
-  const slot = computerStandby;
-  if (slot) {
-    const nextStandby = entriesById?.get(slot.entry?.id);
-    const standbyChanged = slot.queue.entries[slot.index + 1] !== slot.entry
-      || (nextStandby && (nextStandby.size !== slot.entry.size || nextStandby.mtime !== slot.entry.mtime
-        || nextStandby.art_ver !== slot.entry.art_ver || nextStandby.error));
-    if (standbyChanged) {
-      discardComputerStandby();
-      if (computerPlayback) computerPlayback.standbyAttempted = false;
-    }
-  }
-  const artBumped = artGeneration !== lastSyncedComputerArtGen;
-  lastSyncedComputerArtGen = artGeneration;
-  if (!isComputerItem(currentItem)) return;
-  const id = currentItem._extra?.computer?.id;
-  const latest = id ? entriesById?.get(id) : null;
-  let updated = false;
-  if (latest) {
-    const hydrated = makeComputerItem(latest);
-    if (!sameComputerDisplay(currentItem, hydrated)) {
-      const prevComp = currentItem._extra?.computer || {};
-      const nextComp = {
-        ...hydrated._extra.computer,
-        ...(prevComp.starredAt != null && { starredAt: prevComp.starredAt }),
-        ...(prevComp.starSequence != null && { starSequence: prevComp.starSequence }),
-        ...(prevComp.pendingStar != null && { pendingStar: prevComp.pendingStar }),
-      };
-      currentItem = {
-        ...currentItem,
-        ...hydrated,
-        id: currentItem.id,
-        _extra: { ...currentItem._extra, computer: nextComp },
-      };
-      persistFavoriteMetadata(currentItem);
-      if (bar && elements?.title) {
-        setMetaText(currentItem);
-        setArtInitials(currentItem);
-      }
-      updated = true;
-    }
-  }
-  if (updated || artBumped) {
-    if (bar && elements?.art) {
-      setPlayerArtwork(currentItem);
-      syncComputerMediaSession(currentItem);
-    }
-    setCurrentItem(currentItem, getState().currentStream);
-  }
-}
-
-export function followComputerPlaybackMoves(moves, entriesById) {
-  const destinations = moveComputerQueueEntries(moves, entriesById);
-  const slot = computerStandby;
-  if (slot && slot.queue.entries[slot.index + 1] !== slot.entry) {
-    discardComputerStandby();
-    if (computerPlayback) computerPlayback.standbyAttempted = false;
-  }
-  if (!isComputerItem(currentItem)) return;
-  const from = currentItem._extra?.computer?.id;
-  const to = destinations.get(from);
-  if (!to || to === from) return;
-  const oldItemId = currentItem.id;
-  rekeyComputerItem(currentItem, to);
-  const local = computerPlayback;
-  if (local) {
-    if (local.loudnessEntry) local.loudnessEntry = { ...local.loudnessEntry, id: to };
-    local.trackFile = rekeyComputerTrackFile(local.trackFile, to);
-    computerTracks?.rekey(to, local.trackFile);
-  }
-  playClock.rekey(oldItemId, currentItem.id);
-  setCurrentItem(currentItem, getState().currentStream);
-}
-
-function matchesComputerQueue(slot, active) {
-  const queue = computerQueueState();
-  return queue === slot.queue && queue.index === slot.index && queue.entries[queue.index + 1] === slot.entry
-    && !active.loop && queue.bookKey == null;
-}
-
-async function prepareComputerStandby(active) {
-  const local = computerPlayback;
-  if (!local?.started || local.finished || local.kind !== 'audio' || !isComputerMusic(currentItem)) return;
-  const eligible = canAdvanceAfterTrack() && !active.loop && hasSeekableLength(active.duration)
-    && (active.duration < 40 || active.duration - active.currentTime <= 20);
-  if (computerStandby && (!eligible || !matchesComputerQueue(computerStandby, active))) {
-    discardComputerStandby();
-    local.standbyAttempted = false;
-  }
-  if (!eligible || standbyOpening || active.paused || active.ended || local.standbyAttempted) return;
-  const queue = computerQueueState();
-  const entry = queue?.entries[queue.index + 1];
-  const el = elements.standby;
-  if (!el || !entry || entry.kind !== 'audio' || entry.error || isAudiobook(entry) || queue.bookKey != null
-      || (entry.source && entry.source !== 'computer') || queue.entries[queue.index]?.id !== currentItem._extra.computer.id) return;
-  local.standbyAttempted = true;
-  const slot = { el, queue, index: queue.index, entry, controller: new AbortController(), opened: Date.now() };
-  computerStandby = slot;
-  standbyOpening = true;
-  const discard = () => { if (computerStandby === slot) discardComputerStandby(); };
-  let preparing;
-  try {
-    const media = await openComputerMedia(entry.id, {
-      signal: slot.controller.signal, standby: true,
-      beforeSend() { preparing = setTimeout(discard, COMPUTER_PREPARING_MS); },
-    });
-    if (computerStandby !== slot) {
-      releaseComputerAnswer(media);
-      return;
-    }
-    slot.media = media;
-    if (!matchesComputerQueue(slot, active) || !media?.url || media.hls || media.kind !== 'audio'
-        || (media.entry && (media.entry.kind !== 'audio' || isAudiobook(media.entry)))
-        || (media.mime && el.canPlayType?.(media.mime) === '')) return discard();
-    if (audioEngine.isAttached(active)) {
-      if (!audioEngine.connectElement(el, true).processed) return discard();
-      audioEngine.setLevellingGain(el, computerLevelling(media.entry, getState().settings).gain);
-    }
-    const ready = () => { slot.canPlayThrough = true; };
-    slot.unbind = () => {
-      el.removeEventListener('canplaythrough', ready);
-      el.removeEventListener('error', discard);
-    };
-    el.addEventListener('canplaythrough', ready);
-    el.addEventListener('error', discard);
-    el.crossOrigin = 'anonymous';
-    el.preload = 'auto';
-    el.src = media.url;
-    slot.src = el.src;
-  } catch {
-    discard();
-  } finally {
-    clearTimeout(preparing);
-    standbyOpening = false;
-    const current = getActiveEl();
-    if (current && computerPlayback && !computerPlayback.standbyAttempted) prepareComputerStandby(current);
-  }
-}
-
-function readyComputerStandby(active) {
-  const slot = computerStandby;
-  if (!slot) return;
-  const { el } = slot;
-  const ready = el.readyState >= 3 && (slot.canPlayThrough || computerBufferedRangeEnd(el.buffered, 0) != null);
-  const graphReady = !audioEngine.isAttached(active) || audioEngine.isAttached(el);
-  if (active.ended && canAdvanceAfterTrack() && matchesComputerQueue(slot, active) && slot.media && el.src === slot.src && !el.error && graphReady
-      && Date.now() - slot.opened < STANDBY_MAX_AGE_MS && ready) {
-    return slot;
-  }
-}
-
-function finishComputerTrack(el, prepared) {
-  const local = computerPlayback;
-  if (local.finished) return;
-  local.finished = true;
-  const queue = computerQueueState();
-  local.resume.clear(computerAdvanced(local, el));
-  if (local.hls) {
-    completeComputerSeek(local);
-    setMediaPriority(false);
-    // Both a natural end and the server's 416 end-of-file reply leave the
-    // MediaSource attached so the last frame and timeline stay visible.
-    if (local.bufferedEnd == null) stopComputerHlsLoad();
-    releaseComputerSession();
-    if (!el.ended && !el.paused) {
-      try { el.pause(); } catch (_e) {}
-    }
-    hideBrokenState();
-    setMetaText(currentItem);
-    syncPlaybackUi('computer-end');
-  }
-  resetComputerTrackFailures();
-  if (!prepared) discardComputerStandby();
-  if (canAdvanceAfterTrack() && queue?.entries[queue.index + 1]) {
-    moveComputerQueue(1, { automatic: true, prepared })?.catch(() => {});
-  } else {
-    loudnessRequests.retain();
-    if (pendingComputerStart) showPendingComputerHint(pendingComputerStart);
-    if (canAdvanceAfterTrack()) emit('computer-queue-ended', { queue, item: currentItem });
-  }
-}
-
 function finishPart(el) {
   const part = partPlayback;
   if (!part || part.finished || !el.ended || !part.started) return;
@@ -1962,7 +1257,7 @@ function syncPartControls() {
   const show = multi || chapterControls;
   if (steps && computerPlayback && computerPlayback.chapterIndex !== steps.index) {
     computerPlayback.chapterIndex = steps.index;
-    if (metaLineShowsItem) setMetaText(currentItem);
+    if (showsItemLine()) setMetaText(currentItem);
   }
   if (elements.previousPartSlot) elements.previousPartSlot.hidden = !show;
   if (elements.nextPartSlot) elements.nextPartSlot.hidden = !show;
@@ -1989,177 +1284,6 @@ function syncPartControls() {
       if (wasHidden) elements.resumePart.focus?.();
     }
   }
-}
-
-function computerDuration(el) {
-  const local = computerPlayback;
-  return local?.bufferedEnd ?? (local?.hls && !hasSeekableLength(el.duration) ? local.duration : el.duration);
-}
-
-function computerPosition(el) {
-  const local = computerPlayback;
-  return (local?.hls && local.refreshPosition != null) ? local.refreshPosition : el.currentTime;
-}
-
-function clearComputerVideoStart() {
-  clearTimeout(playSession.videoStartTimer);
-  playSession.videoStartTimer = null;
-  playSession.videoStarting = false;
-}
-
-function watchComputerVideoStart(local) {
-  if (local?.kind !== 'video' || local.started || playSession.userPaused || playSession.videoStartTimer != null) return;
-  playSession.videoStarting = true;
-  playSession.videoAutoplayBlocked = false;
-  // Initial conversion can span a server-side encoder fallback plus another
-  // fragment request. Seeking an already playing movie has its own deadline.
-  playSession.videoStartTimer = setTimeout(() => {
-    failComputerPlayback('This file could not be prepared in time.', { retryStart: true });
-  }, local.hls ? 100_000 : 30_000);
-}
-
-function armComputerHlsSeek(local) {
-  if (local.seekTimer != null || playSession.videoStarting) return;
-  local.seekTimer = setTimeout(() => {
-    if (computerPlayback === local) failComputerPlayback('This file could not be prepared in time.');
-  }, 45_000);
-}
-
-function computerBufferedRangeEnd(ranges, position) {
-  for (let i = 0; i < (ranges?.length ?? 0); i++) {
-    if (position >= ranges.start(i) && position < ranges.end(i)) return ranges.end(i);
-  }
-}
-
-function finishComputerBufferedEnd(el, position = el.currentTime) {
-  const local = computerPlayback;
-  if (local?.bufferedEnd == null || local.finished || playSession.userPaused) return false;
-  const end = computerBufferedRangeEnd(el.buffered, position);
-  if (end != null && end - position > 0.3) return false;
-  finishComputerTrack(el);
-  return true;
-}
-
-function noteComputerHlsSeek(el, position) {
-  const local = computerPlayback;
-  if (local.finished || local.bufferedEnd != null) return false;
-  const buffered = computerBufferedRangeEnd(el.buffered, position) != null;
-  if (position !== local.refreshPosition) {
-    clearTimeout(local.seekTimer);
-    local.seekTimer = null;
-  }
-  local.seekPending = true;
-  local.refreshPosition = position;
-  local.preparing = !buffered;
-  armComputerHlsSeek(local);
-  if (buffered) setMetaText(currentItem);
-  else setSourceLine('Preparing...', { status: true });
-  return !buffered;
-}
-
-function seekFromControls(el, position) {
-  const local = computerPlayback;
-  if (local?.hls) {
-    if (local.finished) {
-      playItem(currentItem, {
-        computerQueue: computerQueueState(),
-        startAt: computerHlsStart(position, computerDuration(el)),
-        convertComputer: computerRetryConvert, keepComputerTracks: true,
-      }).catch(() => {});
-      return;
-    }
-    if (local.bufferedEnd != null) {
-      el.currentTime = Math.min(position, local.bufferedEnd);
-      return;
-    }
-    position = computerHlsStart(position, computerDuration(el));
-    noteComputerHlsSeek(el, position);
-    if (el.readyState < 1 || !hlsInstance) {
-      // Before metadata, let hls.js pick its first fragment at the new target.
-      if (hlsInstance) {
-        hlsInstance.config.startPosition = position;
-        if (hlsInstance.levels?.length) hlsInstance.startLoad(position);
-      }
-      syncPlaybackUi('computer-seek');
-      return;
-    }
-  }
-  el.currentTime = position;
-}
-
-function noteComputerHlsFrame(el) {
-  const local = computerPlayback;
-  if (!local?.hls || !local.seekPending || el.seeking || el.readyState < 2
-      || Math.abs(el.currentTime - local.refreshPosition) >= 0.5) return;
-  completeComputerSeek(local);
-  if (local.started) clearComputerVideoStart();
-  setMetaText(currentItem);
-}
-
-function seekComputerPosition(el, canPlay = false) {
-  const local = computerPlayback;
-  if (local?.hls || !local?.seekPending || local.explicitSeekIssued) return;
-  const finite = hasSeekableLength(el.duration);
-  const position = local.refreshPosition ?? local.resume.startPosition(el.duration);
-  if (position == null) return;
-  if (position > 0) {
-    if (!finite) {
-      const ranges = el.seekable;
-      let seekable = false;
-      for (let i = 0; i < (ranges?.length ?? 0); i++) {
-        if (position >= ranges.start(i) && position <= ranges.end(i)) {
-          seekable = true;
-          break;
-        }
-      }
-      if (!seekable && (!canPlay || ranges?.length)) return;
-    }
-    if (!finite || position < el.duration) {
-      try { el.currentTime = position; }
-      catch (_) { return; }
-    } else if (computerStartAt != null) return;
-  } else if (computerStartAt != null) {
-    if (!finite && !canPlay && !(el.readyState >= 1)) return;
-    if (el.currentTime !== 0) {
-      try { el.currentTime = 0; }
-      catch (_) { return; }
-    }
-  }
-  local.resumeOrigin = el.currentTime;
-  local.videoTime = el.currentTime;
-  if (computerStartAt != null) {
-    if (el.seeking) {
-      local.explicitSeekIssued = true;
-      return;
-    }
-    if (Math.abs(el.currentTime - position) >= 0.25) return;
-  }
-  completeComputerSeek(local);
-}
-
-function completeComputerSeek(local) {
-  clearTimeout(local.seekTimer);
-  local.seekTimer = null;
-  computerStartAt = undefined;
-  local.seekPending = false;
-  local.preparing = false;
-  local.explicitSeekIssued = false;
-  local.refreshPosition = null;
-}
-
-function updateComputerProgress(local, el) {
-  if (!local.started || el.seeking || playSession.seeking) return false;
-  if (!local.hls && computerStartAt == null && el.currentTime > 0) local.seekPending = false;
-  local.advanced = computerAdvanced(local, el);
-  if (!local.checkVideo || typeof el.getVideoPlaybackQuality !== 'function') return false;
-  const elapsed = Math.max(0, el.currentTime - (local.videoTime ?? el.currentTime));
-  local.videoTime = el.currentTime;
-  if (el.paused || document.visibilityState !== 'visible') return false;
-  const frames = el.getVideoPlaybackQuality()?.totalVideoFrames;
-  if (frames > 0) local.checkVideo = false;
-  if (frames !== 0) return false;
-  local.noPictureTime += elapsed;
-  return local.noPictureTime >= 3;
 }
 
 function bindMediaEvents(el, generation) {
@@ -2293,7 +1417,7 @@ function bindMediaEvents(el, generation) {
     const prepared = readyComputerStandby(el);
     if (prepared) {
       prepared.unbind();
-      computerStandby = null;
+      forgetComputerStandby();
     } else pausedNow();
     if (computerPlayback) {
       finishComputerTrack(el, prepared);
@@ -2365,7 +1489,7 @@ function bindMediaEvents(el, generation) {
         return;
       }
       noteSeeking(el, true);
-      if (computerStandby) prepareComputerStandby(el);
+      if (hasComputerStandby()) prepareComputerStandby(el);
       const end = computerPlayback?.bufferedEnd;
       if (end != null && el.currentTime > end) {
         el.currentTime = end;
@@ -2422,294 +1546,6 @@ function clearMedia(el) {
   audioEngine.updateIdle();
 }
 
-/** The player bar's name line; a long name ends in an ellipsis, so the whole
- *  of it is on hover. */
-function setTitleLine(text) {
-  elements.title.textContent = text;
-  elements.title.title = text;
-}
-
-function setMetaText(item) {
-  setTitleLine(shownTitle(item) || 'Untitled');
-  if (pendingPartResume) {
-    const title = elements.title.textContent;
-    setSourceLine(title, { hover: title, itemLine: true });
-    return;
-  }
-  // A reconnect attempt rebuilds the player bar; keep the status visible.
-  if (reconnectStatus) {
-    setSourceLine(reconnectStatus, { status: true });
-    return;
-  }
-  const message = computerTrackMessage || playbackProblem?.message || pendingComputerStart?.hint;
-  if (message) {
-    setSourceLine(message, { status: true });
-    return;
-  }
-  if (isComputerItem(item)) {
-    if (playSession.videoAutoplayBlocked) {
-      setSourceLine('Press Play to start.', { status: true });
-      return;
-    }
-    if (playSession.videoStartTimer != null || computerPlayback?.preparing || computerPlayback?.audioPreparing) {
-      setSourceLine('Preparing...', { status: true });
-      return;
-    }
-    const { chapters, format, formatDetails } = item._extra?.computer || {};
-    const originalFormat = computerPlayback?.converted ? formatDetails || format : format;
-    const index = computerPlayback?.chapterIndex;
-    const chapter = chapters?.[index];
-    const line = [computerSubtitle(item), chapter && `Chapter ${index + 1} of ${chapters.length}`, chapter?.title]
-      .filter(Boolean).join(' · ');
-    const levelling = getComputerLevellingDetails(item.id);
-    const hover = [chapter && line, getState().settings.showTechnicalDetails && originalFormat, levelling?.title].filter(Boolean);
-    if (!chapter && hover.length && line) hover.unshift(line);
-    setSourceLine([line, levelling?.text].filter(Boolean).join(' \u00b7 '), { itemLine: true, hover: hover.join('\n') });
-    return;
-  }
-  const line = [getSourceLabel(item.source), item.country, item.language].filter(Boolean).join(' \u00B7 ');
-  const song = currentSongTitle(item);
-  // Stream format and bitrate go on hover only, after the normal line: the
-  // visible column is too narrow for them.
-  // The format and bitrate of the stream that plays, when they are known.
-  const candidate = playSession.candidate;
-  const listed = playSession.orderedAddresses
-    ? formatStreamQuality({ ...candidate, hls: candidate?.kind === 'hls' })
-    : playedQualityLabel(item, playedStream(item));
-  // Auto (verified): said plainly when a verified better stream plays.
-  const quality = [listed, verifiedPlaying && currentItem === item ? verifiedLabel(verifiedPlaying) : '']
-    .filter(Boolean).join('\n');
-  if (!song) {
-    const part = partLabel(item, partPlayback);
-    setSourceLine(part || line, {
-      itemLine: true, hover: part || quality ? [part, line, quality].filter(Boolean).join('\n') : '',
-    });
-    return;
-  }
-  // The song replaces the line; its full text and the normal line stay readable on hover.
-  const text = songLine(song);
-  setSourceLine(text, { hover: [text, line, quality].filter(Boolean).join('\n'), itemLine: true, song: true });
-}
-
-/** Initials on a coloured square behind the artwork, the same as on the
- *  cards, so an item without artwork is not an empty box. */
-function setArtInitials(item) {
-  const node = elements.artInitials;
-  if (!node) return;
-  node.classList?.remove?.('is-emblem');
-  const name = shownTitle(item);
-  const initials = artworkInitials(name);
-  node.textContent = initials;
-  node.hidden = !initials;
-  node.style?.setProperty?.('--ph-hue', String(initialsHue(name)));
-}
-
-function setMeta(item) {
-  browserBarOwned = false;
-  browserBarUrl = '';
-  lastBrowserArtUrl = '';
-  if (elements.art) {
-    elements.art.onload = null;
-    elements.art.onerror = null;
-  }
-  bar.classList.remove('is-idle', 'is-browser-playing');
-  if (elements.fav) elements.fav.hidden = false;
-  if (elements.play) elements.play.disabled = false;
-  if (elements.stop) elements.stop.disabled = false;
-  if (elements.audio && elements.mute) setMuted(elements.audio.muted);
-  applyBarVisibility();
-  setMetaText(item);
-  setArtInitials(item);
-  setPlayerArtwork(item);
-  syncComputerMediaSession(item);
-  syncFavButton();
-}
-
-// The station picture the player bar was last drawn with ('' for none).
-let playerStationImage = '';
-let computerArtwork;
-
-/** The station pictures changed (startup list, Refresh, or one would not
- *  load): redraw the player bar's picture, which the Tuner shows too, only
- *  when the playing item's picture is a different one now. Playback and the
- *  rest of the bar are left alone. Returns true when it was redrawn. */
-export function syncPlayerStationImage() {
-  if (!bar || bar.hidden) return false;
-  if (!currentItem) {
-    if (!isBrowserLeadingBar()) return false;
-    const liveItem = activeBarFavoriteItem();
-    const nextCustom = liveItem ? stationImageSourceFor(liveItem) : '';
-    if (nextCustom === playerStationImage) return false;
-    syncIdleOrBrowserBar();
-    return true;
-  }
-  if (isComputerItem(currentItem)) return false;
-  if (stationImageSourceFor(currentItem) === playerStationImage) return false;
-  setPlayerArtwork(currentItem);
-  return true;
-}
-
-/** The player bar's picture (also what the Tuner shows): the user's own
- *  station picture first, then the item's relay artwork. A station picture
- *  that will not load falls back to the item's own artwork. */
-function setPlayerArtwork(item) {
-  elements.art.dataset.stationId = item.id;
-  const artworkToken = ++metadataArtworkToken;
-  playerStationImage = isComputerItem(item) ? '' : stationImageSourceFor(item);
-  const current = () => artworkToken === metadataArtworkToken && currentItem === item;
-  const latest = () => artworkToken === metadataArtworkToken;
-  // The class follows what the bar shows: on only while a station picture is
-  // on screen (shown whole on the bar, base.css), off while the box is empty,
-  // loading, or showing remote artwork (which has its own fit).
-  const setFit = (custom) => elements.art.classList?.toggle?.(STATION_IMAGE_CLASS, custom);
-  // A radio or TV station's own artwork is its logo, often a wide wordmark:
-  // shown whole in the square (base.css), as on the Library and Tuner cards.
-  elements.art.classList?.toggle?.('is-logo', item?.type === 'radio' || item?.type === 'tv');
-  const clearArt = () => {
-    setFit(false);
-    elements.art.removeAttribute('src');
-    elements.art.style.opacity = '0';
-  };
-  const showSource = (src, onFail = null, custom = false) => {
-    elements.art.referrerPolicy = 'no-referrer';
-    // A newer picture replaces these handlers; a stale event changes nothing.
-    elements.art.onload = () => {
-      if (!latest()) return;
-      setFit(custom);
-      elements.art.style.opacity = '1';
-    };
-    elements.art.onerror = () => {
-      if (!latest()) return;
-      clearArt();
-      if (current()) onFail?.();
-    };
-    if (elements.art.getAttribute('src') !== src) {
-      setFit(false);
-      elements.art.style.opacity = '0';
-      elements.art.src = src;
-    } else if (elements.art.complete && elements.art.naturalWidth > 0) {
-      elements.art.onload();
-    }
-  };
-  const attachArtwork = (retried = false) => {
-    if (!current() || !isArtworkRelayUrl(item.thumbnail)) return;
-    showSource(item.thumbnail.trim(), retried ? null : () => {
-      if (!current() || !invalidateExpiredArtwork(item)) return;
-      resolveArtworkRelay(item, { priority: 20 }).then(() => attachArtwork(true)).catch(() => {});
-    });
-  };
-  const showOwnArtwork = () => {
-    if (isArtworkRelayUrl(item.thumbnail)) {
-      attachArtwork(false);
-    } else {
-      clearArt();
-      resolveArtworkRelay(item, { priority: 20 }).then(() => attachArtwork(false)).catch(() => {});
-    }
-  };
-  if (isComputerItem(item)) {
-    if (!computerArtwork) {
-      clearArt();
-      elements.art.onload = elements.art.onerror = null;
-      computerArtwork = createComputerArtworkSwap(document, (url) => {
-        if (url) elements.art.setAttribute('src', url);
-        else elements.art.removeAttribute('src');
-        elements.art.style.opacity = url ? '1' : '0';
-        syncComputerMediaSession(currentItem, url);
-      }, { priority: 20 });
-    }
-    const source = computerItemArtSource(item);
-    computerArtwork.show(computerItemArtKey(item, source), source);
-    return;
-  }
-  computerArtwork?.show('', '');
-  computerArtwork = null;
-  const custom = playerStationImage;
-  if (!custom) {
-    showOwnArtwork();
-    return;
-  }
-  // Marking it failed redraws every view, this one included (initPlayer).
-  const failed = () => {
-    markStationImageFailed(custom);
-    if (current()) showOwnArtwork();
-  };
-  const ready = peekStationImageUrl(custom);
-  if (ready) {
-    showSource(ready, failed, true);
-    return;
-  }
-  // Initials while the picture is fetched; a fetch that stalls or fails
-  // leaves the box empty and unmarked.
-  clearArt();
-  stationImageUrl(custom).then((url) => { if (current()) showSource(url, failed, true); }, failed);
-}
-
-/** Reflect the favorited state of the currently-playing item on the player
- *  bar's star. Called from setMeta() and from the favorites-change subscription
- *  so the star stays in sync even if the user toggles via a Library card. */
-function activeBarFavoriteItem() {
-  if (currentItem) return currentItem;
-  if (!isBrowserLeadingBar()) return null;
-  return makeLiveBrowserItem(getBrowserState());
-}
-
-function syncFavButton() {
-  if (!elements?.fav) return;
-  const item = activeBarFavoriteItem();
-  if (!item) {
-    elements.fav.hidden = true;
-    if (elements.favCat) elements.favCat.hidden = true;
-    return;
-  }
-  elements.fav.hidden = false;
-  const fav = isFavorite(item.id);
-  elements.fav.classList.toggle('is-fav', fav);
-  elements.fav.setAttribute('aria-pressed', fav ? 'true' : 'false');
-  elements.fav.title = fav ? 'Remove from favorites' : 'Add to favorites';
-  elements.fav.setAttribute('aria-label', elements.fav.title);
-  if (elements.favCat) {
-    elements.favCat.hidden = false;
-    const names = fav ? favoriteGroupsSnapshot().namesOf(item.id) : [];
-    const summary = names.join(', ');
-    elements.favCat.classList.toggle('is-set', names.length > 0);
-    const tip = names.length > 0
-      ? `Categories: ${summary}`
-      : (fav ? 'Choose Favorites category' : 'Add to Favorites category');
-    elements.favCat.title = tip;
-    elements.favCat.setAttribute('aria-label', tip);
-  }
-}
-
-function applyComputerLevelling(entry = computerPlayback?.loudnessEntry, { immediate = false } = {}) {
-  const target = getActiveEl();
-  const attached = target === elements?.audio && audioEngine.isAttached(target);
-  const info = computerLevelling(attached ? entry : null, getState().settings);
-  if (immediate || info.gain !== (levellingDetails?.gain ?? 1)) {
-    const sounding = !immediate && computerPlayback?.started && target && !target.paused && !target.ended;
-    audioEngine.setLevellingGain(target, info.gain, { rampSeconds: sounding ? LEVELLING_RAMP_SECONDS : 0 });
-  }
-  const next = info.text ? info : null;
-  const changed = levellingDetails?.text !== next?.text || levellingDetails?.title !== next?.title;
-  levellingDetails = next;
-  if (changed) {
-    if (currentItem && metaLineShowsItem) setMetaText(currentItem);
-    emit(COMPUTER_LEVELLING_CHANGE);
-  }
-}
-
-function syncLoudnessRequests() {
-  const entry = computerPlayback?.loudnessEntry;
-  const active = getActiveEl();
-  if (levellingMode(getState().settings) === 'off' || !entry || !computerPlayback.started
-      || computerPlayback.finished || !active || active.ended || active.paused) return loudnessRequests.retain();
-  const queue = computerQueueState();
-  const queued = queue?.entries[queue.index + 1];
-  const next = queued && (computerLibrary.getComputerLibrary().items.find(({ id }) => id === queued.id) ?? queued);
-  loudnessRequests.retain(entry.id, next?.id);
-  if (!hasTrackGain(entry)) loudnessRequests.request(entry);
-  if (next?.kind === 'audio' && !next.error && !isAudiobook(next) && !hasTrackGain(next)) loudnessRequests.request(next);
-}
-
 async function prepareEqualizer(target, item, relayAvailable) {
   const curve = effectiveEqCurve(item);
   audioEngine.applyCurve(curve);
@@ -2764,547 +1600,6 @@ async function resumeEqualizerFromGesture() {
     if (!target.paused) verifyEqualizerSignal(target, playToken, generation);
   }
   return result.processed;
-}
-
-function setComputerSourceAttached(attached) {
-  const local = computerPlayback;
-  if (!local?.converted || Boolean(local.convertedAttached) === attached) return;
-  local.convertedAttached = attached;
-  emit(COMPUTER_CONVERTED_CHANGE);
-}
-
-function releaseComputerSession() {
-  if (!computerPlayback) return;
-  releaseComputerTokens(computerPlayback);
-  computerPlayback.hlsToken = computerPlayback.mediaToken = null;
-}
-
-function canRestartComputerSession() {
-  return (computerPlayback?.hls || computerPlayback?.hidden) && !getActiveEl() && !computerPlayback.seekPending;
-}
-
-export function stopComputerQueueAfterSkip() {
-  playSession.navigation = null;
-  failComputerPlayback('No readable files left.', { countFailure: false });
-}
-
-function failComputerPlayback(message, { countFailure = true, retryStart = false } = {}) {
-  const local = computerPlayback;
-  const videoStart = playSession.videoStarting && !local?.started && !local?.audioChange
-    && !playSession.userPaused && sleepAllowsPlayback();
-  clearComputerVideoStart();
-  if (retryStart && videoStart && !playSession.videoStartRetried) {
-    playSession.videoStartRetried = true;
-    playSession.videoStarting = true;
-    const position = local?.refreshPosition ?? computerStartAt ?? local?.resumeOrigin;
-    if (local) {
-      completeComputerSeek(local);
-      clearComputerSource(elements.video, { release: true, keepFrame: true });
-    }
-    computerStartAt = position;
-    return attachComputerFile(currentItem, playToken, local ? { session: local, position } : null, computerRetryConvert);
-  }
-  clearComputerAudioPoster();
-  clearComputerTrackMessage();
-  computerTracks?.detach();
-  computerOpenRetryable = !countFailure;
-  rememberCurrentPosition();
-  if (local?.hls) {
-    const retryPosition = local.seekPending ? local.refreshPosition : computerStartAt;
-    cancelPendingResolution('Computer playback failed');
-    completeComputerSeek(local);
-    computerStartAt = retryPosition ?? undefined;
-  }
-  invalidatePlaybackOwnership();
-  destroyHls();
-  releaseComputerSession();
-  clearMedia(elements.audio);
-  clearMedia(elements.video);
-  loudnessRequests.retain();
-  if (local) local.loudnessEntry = null;
-  applyComputerLevelling(null, { immediate: true });
-  setComputerSourceAttached(false);
-  showVideo(false);
-  const navigation = playSession.navigation;
-  if (countFailure && navigation && !playSession.userPaused && canAdvanceAfterTrack()) {
-    navigation.skipped = true;
-    const next = playNextComputerQueueEntry(computerQueueState(), navigation);
-    if (next) return next;
-    playSession.navigation = null;
-    message = 'No readable files left.';
-  }
-  showBrokenState(message, { showNext: false, retry: true });
-  if (countFailure && !navigation) computerTrackFailed(() => !playSession.userPaused && canAdvanceAfterTrack());
-}
-
-function failComputerFormat() {
-  failComputerPlayback('This format cannot be played yet.');
-}
-
-function computerMediaFileKey(item, media) {
-  const { id } = item._extra.computer;
-  return computerTrackFileKey(id, media.entry) || computerTrackFileKey(id, item._extra.computer);
-}
-
-function computerPlaylistToken(media) {
-  return media?.hls === true ? computerHlsToken(media.url) : null;
-}
-
-function computerTokens(media) {
-  return { hlsToken: computerPlaylistToken(media), mediaToken: computerMediaToken(media?.url) };
-}
-
-function releaseComputerTokens({ hlsToken, mediaToken }, keep) {
-  if (hlsToken && hlsToken !== keep?.hlsToken) releaseComputerHls(hlsToken).catch(() => {});
-  if (mediaToken && mediaToken !== keep?.mediaToken) releaseComputerMedia(mediaToken).catch(() => {});
-}
-
-function releaseComputerAnswer(media, keep = computerPlayback) {
-  if (media) releaseComputerTokens(computerTokens(media), keep);
-}
-
-async function requestComputerMedia(item, { controller, stale, convert, requestedAudio, preferAudio, standby, showPreparing }) {
-  let preparing;
-  const clearPreparing = () => clearTimeout(preparing);
-  controller.signal.addEventListener('abort', clearPreparing, { once: true });
-  const request = async (index) => {
-    const id = item._extra?.computer?.id;
-    let answer;
-    try {
-      answer = await openComputerMedia(id, {
-        signal: controller.signal, convert, audio: index, standby,
-        beforeSend() {
-          if (stale()) throw new Error('Computer play request superseded');
-          if (!showPreparing) return;
-          clearPreparing();
-          preparing = setTimeout(() => { if (!stale()) showPreparing(); }, COMPUTER_PREPARING_MS);
-        },
-      });
-    } catch (error) {
-      if (!stale() && id !== item._extra?.computer?.id) return request(index);
-      throw error;
-    }
-    if (!answer?.url || (answer.hls !== true && !['audio', 'video'].includes(answer.kind))) {
-      releaseComputerAnswer(answer);
-      throw new Error('Invalid Computer media');
-    }
-    return answer;
-  };
-  try {
-    let media = await request(requestedAudio);
-    if (!stale() && preferAudio && item.type === 'video' && media.audio_tracks?.length) {
-      const preferred = preferredComputerAudio(loadComputerTrackPrefs(), computerMediaFileKey(item, media), media.audio_tracks);
-      if (preferred != null) {
-        const releaseDefault = () => {
-          releaseComputerAnswer(media);
-          media = null;
-        };
-        controller.signal.addEventListener('abort', releaseDefault, { once: true });
-        try {
-          const alternative = await request(preferred);
-          releaseComputerAnswer(media, computerTokens(alternative));
-          media = alternative;
-          requestedAudio = preferred;
-        } catch {
-          // The server's default answer is still usable if the preference fails.
-        } finally {
-          controller.signal.removeEventListener('abort', releaseDefault);
-        }
-      }
-    }
-    return { media, requestedAudio };
-  } finally {
-    clearPreparing();
-    controller.signal.removeEventListener('abort', clearPreparing);
-  }
-}
-
-function markMissingComputerFile(item, error) {
-  if (error?.code === 'COMPUTER_FILE_GONE') computerLibrary.markFileMissing(item._extra?.computer?.id);
-  else if (error?.code === 'COMPUTER_FOLDER_OFFLINE' || error?.code === 'COMPUTER_FILE_UNREADABLE') {
-    void computerLibrary.refreshAvailability();
-  }
-}
-
-function handleComputerOpenError(item, error, recovery) {
-  markMissingComputerFile(item, error);
-  const message = computerOpenMessage(error);
-  const el = getActiveEl();
-  if (recovery?.change && el && !el.error && !recovery.session.audioSourceFailed) {
-    showComputerPlayMessage(message, { transient: true });
-    return;
-  }
-  const countFailure = !recovery?.change && error?.retryable !== true && !isComputerFolderRefusal(error);
-  if (!countFailure && recovery?.position != null) computerStartAt = recovery.position;
-  const transient = error?.retryable === true || (error?.status == null && error?.name !== 'AbortError');
-  return failComputerPlayback(message, { countFailure, retryStart: !recovery?.change && transient });
-}
-
-function attachComputerFile(item, token, recovery = null, convert = false) {
-  return duringAudioStart(() => openComputerSource(item, token, recovery, convert));
-}
-
-async function openComputerSource(item, token, recovery, convert) {
-  const controller = new AbortController();
-  resolutionController = controller;
-  const { session, change } = recovery ?? {};
-  const stale = () => token !== playToken || controller.signal.aborted || (change && session.audioChange !== change);
-  if (!change) computerRetryConvert = convert;
-  if (!change && (item.type === 'audio' || convert || session?.hls)) setSourceLine('Connecting...', { status: true });
-  let opened;
-  try {
-    opened = await requestComputerMedia(item, {
-      controller, stale, convert, requestedAudio: change?.index ?? session?.requestedAudio, preferAudio: !recovery,
-      showPreparing() {
-        if (change) session.audioPreparing = true;
-        setSourceLine('Preparing...', { status: true });
-      },
-    });
-  } catch (error) {
-    if (!stale()) return handleComputerOpenError(item, error, recovery);
-    return;
-  } finally {
-    if (resolutionController === controller) resolutionController = null;
-  }
-  const { media, requestedAudio } = opened;
-  if (stale()) {
-    releaseComputerAnswer(media);
-    return;
-  }
-  if (change) {
-    const el = getActiveEl();
-    const position = session.refreshPosition ?? el?.currentTime;
-    recovery.position = computerHlsStart(position, media.duration);
-    if (el) playSession.userPaused ||= el.paused && (session.started || el.ended);
-    completeComputerSeek(session);
-    clearComputerSource(el ?? elements.video, {
-      keepFrame: el === elements.video && (media.hls === true || (media.entry?.kind ?? media.kind) === 'video'),
-    });
-    Object.assign(session, {
-      started: false, finished: false, refreshed: false, bufferedEnd: undefined,
-      hlsRefreshedAt: undefined, hlsMediaRecovered: false, audioSourceFailed: false, audioPreparing: false,
-    });
-    computerStartAt = recovery.position;
-    computerRetryConvert = convert;
-    const selected = media.audio_tracks?.find((track) => track.selected);
-    if (selected) rememberComputerTracks(computerMediaFileKey(item, media), { audio: selected.index }, { audio: selected.language || '' });
-  }
-  return startComputerMedia(item, token, media, { recovery, requestedAudio, convert });
-}
-
-function needsComputerAudioConversion(media) {
-  return media.hls !== true && (media.entry?.kind ?? media.kind) === 'audio'
-    && !media.converted && media.mime && elements.audio.canPlayType?.(media.mime) === '';
-}
-
-async function startComputerMedia(item, token, media, {
-  recovery, requestedAudio, convert, promote, prepared, sourceKey,
-} = {}) {
-  const { change, session } = recovery ?? {};
-  const id = item._extra.computer.id;
-  const trackFile = computerMediaFileKey(item, media);
-  const length = media.duration_estimated == null ? null : {
-    ...(media.duration != null && { duration: media.duration }),
-    duration_estimated: media.duration_estimated,
-  };
-  const freshEntry = media.entry && { ...media.entry, ...length, id };
-  if (!media.entry?.id || media.entry.id === id) computerLibrary.acceptPlayedEntry(id, freshEntry);
-  const loudnessFile = freshEntry ?? { id };
-  const measured = !hasTrackGain(loudnessFile) && loudnessRequests.resultFor(loudnessFile);
-  const staleLoudness = freshEntry ? [] : Object.keys(loudnessFields(item._extra.computer));
-  const replaceLoudness = !freshEntry && (Boolean(measured) || staleLoudness.length > 0);
-  if (freshEntry) {
-    if (freshEntry.kind === 'audio') setVideoClearance();
-    const hydrated = makeComputerItem({ ...freshEntry, ...measured });
-    currentItem = item = { ...item, ...hydrated, _extra: { ...item._extra, ...hydrated._extra } };
-    persistFavoriteMetadata(item);
-  } else if (length || replaceLoudness) {
-    const computer = { ...item._extra.computer, ...length };
-    for (const key of staleLoudness) delete computer[key];
-    Object.assign(computer, measured);
-    currentItem = item = { ...item, _extra: { ...item._extra, computer } };
-  }
-  const hls = media.hls === true;
-  const kind = hls ? 'video' : freshEntry?.kind ?? media.kind;
-  if (kind !== 'video') clearComputerVideoStart();
-  computerPlayback = recovery?.session ?? {
-    started: false, finished: false, refreshed: false, advanced: false,
-    resume: createComputerResume(item, kind, media.duration ?? freshEntry?.duration ?? item._extra.computer.duration),
-  };
-  if (!hls && computerPlayback.hls && !change) completeComputerSeek(computerPlayback);
-  const tokens = computerTokens(media);
-  releaseComputerTokens(computerPlayback, tokens);
-  if ((prepared || promote) && tokens.mediaToken) keepComputerMedia(tokens.mediaToken).catch(() => {});
-  Object.assign(computerPlayback, {
-    kind, hls, ...tokens, duration: media.duration, converted: hls || media.converted === true,
-    loudnessEntry: kind === 'audio' && isComputerMusic(item) && computerQueueState()?.bookKey == null
-      ? { ...loudnessFile, ...measured } : null,
-    requestedAudio, selectedAudio: media.audio_tracks?.find((track) => track.selected),
-    trackFile,
-    seekPending: true, explicitSeekIssued: false, preparing: hls,
-    refreshPosition: recovery?.position ?? computerStartAt,
-    checkVideo: kind === 'video' && !hls && Boolean(freshEntry?.vcodec ?? media.vcodec),
-    noPictureTime: 0,
-  });
-  if (!computerPlayback.loudnessEntry) loudnessRequests.retain();
-  if (hls) {
-    computerPlayback.refreshPosition = computerHlsStart(
-      computerPlayback.refreshPosition ?? computerPlayback.resume.startPosition(media.duration), media.duration,
-    );
-    armComputerHlsSeek(computerPlayback);
-  }
-  if (kind === 'video') computerTracks?.update(id, computerPlayback.trackFile, media);
-  else computerTracks?.reset();
-  setCurrentItem(item);
-  if (prepared || freshEntry || replaceLoudness) setMeta(item);
-  else if (item.type === 'audio' || hls || change) setMetaText(item);
-  syncPartControls();
-  if (needsComputerAudioConversion(media)) {
-    if (!convert) {
-      releaseComputerSession();
-      return attachComputerFile(item, token, recovery, true);
-    }
-    failComputerFormat();
-    return;
-  }
-  if (change) {
-    session.audioChange = null;
-    const attachment = attachComputerSource(media.url, token);
-    const generation = playback.generation;
-    attachment.catch(() => {
-      if (token === playToken && playback.generation === generation) {
-        failComputerPlayback('This file could not be opened.', { countFailure: false });
-      }
-    });
-    return;
-  }
-  if (prepared) {
-    computerPlayback.promoted = true;
-    const target = prepared.el;
-    const generation = playback.activate(target);
-    gaplessSignalSource = { key: sourceKey, generation, time: performance.now() / 1000 };
-    activePlaybackRelayed = true;
-    bindMediaEvents(target, generation);
-    applyComputerLevelling(computerPlayback.loudnessEntry, { immediate: true });
-    setComputerSourceAttached(true);
-    seekComputerPosition(target, true);
-    try {
-      await attemptMediaPlay(target);
-    } catch (error) {
-      if (playback.owns(target, generation) && !pausedDuringStart(error, token)) return handleComputerMediaError(target, error);
-    }
-  } else await attachComputerSource(media.url, token);
-}
-
-async function chooseComputerAudio(index) {
-  const session = computerPlayback;
-  if (session?.kind !== 'video') return;
-  if (!session.audioChanging && session.selectedAudio?.index === index) {
-    rememberComputerTracks(session.trackFile, { audio: index }, { audio: session.selectedAudio.language || '' });
-    return;
-  }
-
-  const token = playToken;
-  session.audioChange = { index };
-  if (session.audioChanging) return;
-  session.audioChanging = true;
-  try {
-    // Drain the earlier answer before opening the latest audio choice.
-    while (token === playToken && session.audioChange) {
-      const change = session.audioChange;
-      await attachComputerFile(currentItem, token, { session, change }, computerRetryConvert);
-      if (session.audioChange === change) session.audioChange = null;
-    }
-  } finally {
-    session.audioChanging = session.audioPreparing = false;
-    if (token === playToken && !playbackProblem && currentItem) setMetaText(currentItem);
-  }
-}
-
-function attachComputerSource(url, token) {
-  const { hls, kind } = computerPlayback;
-  // Local bytes and the hls.js MediaSource are eligible for the same-origin audio graph.
-  return attachStream({ ...currentItem, stream_url: url, stream_kind: hls ? 'hls' : kind }, token, {
-    relayAvailable: true,
-  });
-}
-
-function computerHlsStart(position, duration) {
-  // The endpoint is exclusive. Starting at it would skip the last fragment.
-  return hasSeekableLength(duration)
-    ? Math.min(position ?? 0, Math.max(0, duration - 0.001)) : position ?? 0;
-}
-
-function keepComputerAudioFrame(video) {
-  if (!(video.readyState >= 2) || !hasPicture(video)) return;
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.min(video.videoWidth, 1280);
-    canvas.height = Math.max(1, Math.round(video.videoHeight * canvas.width / video.videoWidth));
-    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-    const poster = canvas.toDataURL('image/jpeg', 0.8);
-    if (poster === 'data:,') return;
-    const original = video.getAttribute('poster');
-    video.setAttribute('poster', poster);
-    restoreComputerAudioPoster ??= () => {
-      if (original === null) video.removeAttribute('poster');
-      else video.setAttribute('poster', original);
-    };
-  } catch {
-    // A frame is optional. The source can still be changed.
-  }
-}
-
-function clearComputerAudioPoster() {
-  restoreComputerAudioPoster?.();
-  restoreComputerAudioPoster = null;
-}
-
-function clearComputerSource(el, { release = false, keepFrame = false } = {}) {
-  if (keepFrame) keepComputerAudioFrame(el);
-  else clearComputerAudioPoster();
-  computerTracks?.detach();
-  playSession.seeking = false;
-  invalidatePlaybackOwnership();
-  destroyHls();
-  if (release) releaseComputerSession();
-  clearMedia(el);
-  setComputerSourceAttached(false);
-  syncPlaybackUi('computer-refresh');
-}
-
-function stopComputerHlsLoad() {
-  // stopLoad clears the stream controllers' tick and next tick. ABR owns a
-  // separate fragment-monitor interval, outside Hls.networkControllers.
-  hlsInstance?.stopLoad();
-  hlsInstance?.abrController?.clearTimer();
-}
-
-async function handleComputerHlsError(el, url, data, { mediaError = false } = {}) {
-  const session = computerPlayback;
-  if (session.finished || session.bufferedEnd != null) return;
-  clearComputerAudioPoster();
-  const status = data.response?.code;
-  if (session.audioChange && status !== 416) {
-    session.audioSourceFailed = true;
-    return;
-  }
-  if (status === 416) {
-    const position = session.refreshPosition ?? el.currentTime;
-    const ranges = el.buffered;
-    // Stop fetching and keep the media attached while the buffered ending plays.
-    session.bufferedEnd = ranges?.length ? ranges.end(ranges.length - 1) : el.currentTime;
-    stopComputerHlsLoad();
-    completeComputerSeek(session);
-    if (!finishComputerBufferedEnd(el, position)) {
-      setMetaText(currentItem);
-      syncPlaybackUi('computer-buffered-end');
-    }
-    return;
-  }
-  if (status === 500) {
-    return failComputerPlayback(computerHlsErrorMessage(data, 'This file could not be converted.'), { retryStart: true });
-  }
-  const now = Date.now();
-  const refresh = status === 410 && !playSession.userPaused && sleepAllowsPlayback()
-    && now - (session.hlsRefreshedAt ?? -Infinity) >= 60_000;
-  const recover = !status && mediaError && !session.hlsMediaRecovered;
-  if (refresh || recover) {
-    if (!session.started) playSession.videoStartRetried = true;
-    const position = computerHlsStart(computerPosition(el), session.duration);
-    rememberCurrentPosition(el);
-    session.refreshPosition = position;
-    session.seekPending = session.preparing = true;
-    armComputerHlsSeek(session);
-    clearComputerSource(el, { release: refresh });
-    if (refresh) {
-      session.hlsRefreshedAt = now;
-      return attachComputerFile(currentItem, playToken, { session, position }, computerRetryConvert);
-    }
-    session.hlsMediaRecovered = true;
-    setMetaText(currentItem);
-    return attachComputerSource(url, playToken);
-  }
-  return failComputerPlayback(computerHlsErrorMessage(data), { retryStart: true });
-}
-
-async function attachComputerHls(url, target, owns) {
-  const HlsLib = await hlsLoader();
-  if (!owns()) return false;
-  if (!HlsLib?.isSupported?.()) {
-    failComputerPlayback('Video conversion playback is unavailable.');
-    return false;
-  }
-  const instance = new HlsLib(computerHlsConfig(HlsLib, computerPlayback.refreshPosition));
-  hlsInstance = instance;
-  instance.on(HlsLib.Events.ERROR, (_event, data) => {
-    const status = data?.response?.code;
-    if (!data || (!data.fatal && !(status >= 400 && status !== 503))) return;
-    // hls.js completes error dispatch before recovery detaches the media.
-    queueMicrotask(() => {
-      if (owns() && hlsInstance === instance) {
-        handleComputerHlsError(target, url, data, {
-          mediaError: data.fatal && data.type === HlsLib.ErrorTypes.MEDIA_ERROR,
-        }).catch(() => {});
-      }
-    });
-  });
-  instance.loadSource(url);
-  instance.attachMedia(target);
-  setComputerSourceAttached(true);
-  return true;
-}
-
-async function handleComputerMediaError(el, error, { noFrames = false } = {}) {
-  if (el === elements.video) clearComputerAudioPoster();
-  const session = computerPlayback;
-  if (session.hls && (session.finished || session.bufferedEnd != null)) return;
-  if (error?.name === 'NotAllowedError') {
-    applyComputerLevelling(null, { immediate: true });
-    setMediaPriority(false);
-    if (session.kind === 'video') {
-      clearComputerVideoStart();
-      playSession.videoAutoplayBlocked = true;
-    }
-    setSourceLine('Press Play to start.', { status: true });
-    syncPlaybackUi('computer-autoplay-refused');
-    return;
-  }
-  if (session.audioChange) {
-    session.audioSourceFailed = true;
-    return;
-  }
-  if (session.promoted && !session.started) {
-    // A prefetched range may have become unusable just as play() consumed it.
-    clearComputerSource(el, { release: true });
-    return attachComputerFile(currentItem, playToken);
-  }
-  const formatError = noFrames || isComputerFormatError(el.error, error);
-  if (session.hls) {
-    // A format error from the element may precede the equivalent hls.js event.
-    if (formatError) {
-      return handleComputerHlsError(el, hlsInstance?.url, {}, { mediaError: true });
-    }
-    return failComputerPlayback('This file could not be opened.', { retryStart: true });
-  }
-  const localAudio = session.kind === 'audio' && currentItem?.type === 'audio';
-  const convert = formatError && (localAudio || session.kind === 'video') && !session.converted
-    && !computerRetryConvert && !session.finished && !playSession.sleepExpired;
-  if (formatError && !convert && localAudio) {
-    failComputerFormat();
-    return;
-  }
-  if (!convert && (formatError || !session.started || session.refreshed || session.finished || playSession.sleepExpired)) {
-    return failComputerPlayback('This file could not be opened.', { retryStart: true });
-  }
-  const position = session.seekPending
-    ? session.refreshPosition ?? session.resume.startPosition(el.duration) : el.currentTime;
-  if (!convert) session.refreshed = true;
-  clearTimeout(playSession.videoStartTimer);
-  playSession.videoStartTimer = null;
-  rememberCurrentPosition(el);
-  clearComputerSource(el, { release: true });
-  return attachComputerFile(currentItem, playToken, { session, position }, convert || computerRetryConvert);
 }
 
 function attachStream(item, token, options) {
@@ -3584,68 +1879,6 @@ function playbackAllowed(item) {
   return item.__contentHidden !== true && isContentAllowed(item, getState().settings);
 }
 
-function clearPendingComputerStart({ abort = true } = {}) {
-  const pending = pendingComputerStart;
-  if (!pending) return;
-  pendingComputerStart = null;
-  audioEngine.updateIdle();
-  clearTimeout(pending.timer);
-  if (abort) pending.controller.abort();
-  if (pending.hint && elements.source.textContent === pending.hint && !playbackProblem) setMetaText(currentItem);
-}
-
-function protectComputerStart(item, options) {
-  const active = getActiveEl();
-  return isComputerItem(item) && playbackAllowed(item) && currentItem?.id !== item.id
-    && !options.automatic && !options.prepared && !options.computerRowError
-    && currentItem && active && !active.error && !active.ended && !playbackProblem && !computerPlayback?.finished
-    && (!active.paused || active.currentTime > 0);
-}
-
-async function requestPendingComputerStart(pending, item, convert = false) {
-  const stale = () => pendingComputerStart !== pending;
-  const { controller } = pending;
-  const request = () => requestComputerMedia(item, { controller, stale, convert, preferAudio: true, standby: true });
-  let retried = false;
-  async function open() {
-    try {
-      return await request();
-    } catch (error) {
-      if (stale() || retried || error?.status !== 503 || !error.retryable) throw error;
-      retried = true;
-      await new Promise((resolve) => {
-        const done = () => {
-          clearTimeout(timer);
-          controller.signal.removeEventListener('abort', done);
-          resolve();
-        };
-        const timer = setTimeout(done, 1_500);
-        controller.signal.addEventListener('abort', done, { once: true });
-      });
-      controller.signal.throwIfAborted();
-      return request();
-    }
-  }
-  try {
-    let opened = await open();
-    if (!stale() && !convert && needsComputerAudioConversion(opened.media)) {
-      releaseComputerAnswer(opened.media);
-      convert = true;
-      opened = await open();
-    }
-    return { ...opened, convert };
-  } catch (error) {
-    return { error, convert };
-  }
-}
-
-function showPendingComputerHint(pending) {
-  if (pendingComputerStart !== pending || playbackProblem) return;
-  clearComputerTrackMessage();
-  pending.hint = 'Preparing ' + (shownTitle(pending.item) || 'file') + '...';
-  setSourceLine(pending.hint, { status: true });
-}
-
 // Open a selected Computer file while the previous item still owns playback.
 // When a start commits, playToken guards its media work against later switches.
 // Choosing a station that's waiting to reconnect tries it in the same episode.
@@ -3868,8 +2101,8 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   const needsStream = !addresses.main && item._extra?.needsResolve && !item.stream_url;
   const needsParts = !parts && hasPartsSource(item);
   if (needsStream || needsParts) {
-    setTitleLine(shownTitle(item) || 'Loading…');
-    setSourceLine(reconnectStatus || 'Resolving stream…', { status: Boolean(reconnectStatus) });
+    setTitleLine(shownTitle(item) || 'Loading\u2026');
+    setSourceLine(reconnectStatus || 'Resolving stream\u2026', { status: Boolean(reconnectStatus) });
     const controller = new AbortController();
     resolutionController = controller;
     try {
@@ -4192,8 +2425,7 @@ export function stop() {
   clearComputerTrackMessage();
   clearComputerAudioPoster();
   computerTracks?.reset();
-  computerArtwork?.show('', '');
-  computerArtwork = null;
+  resetComputerArtwork();
   syncComputerMediaSession(null);
   partPlayback = null;
   pendingPartResume = null;
@@ -4220,7 +2452,7 @@ export function stop() {
   clearMedia(elements.video);
   applyComputerLevelling(null, { immediate: true });
   activePlaybackRelayed = false;
-  metadataArtworkToken += 1;
+  invalidateArtwork();
   hideBrokenState();
   applyBarVisibility();
   showVideo(false);
@@ -4231,21 +2463,6 @@ export function stop() {
   syncBrowserEq(getEffectiveEq(loadEqState(), '', false));
   syncIdleOrBrowserBar();
   syncPlaybackUi('stop');
-}
-
-let lastBrowserPageVolSeq = 0;
-
-function adoptBrowserVolume(pct) {
-  cancelPendingBrowserVolumeSync();
-  const v = Math.max(0, Math.min(1, pct / 100));
-  const level = Math.round(v * 100);
-  if (elements.vol) elements.vol.value = String(level);
-  for (const el of [elements.audio, elements.standby, elements.video].filter(Boolean)) {
-    if (el.dataset?.preFadeVol) { el.dataset.preFadeVol = String(v); continue; }
-    if (clampVolume(Number(el.volume) * 100) !== level) el.volume = v;
-  }
-  saveVolume(v * 100);
-  syncVolumeUi();
 }
 
 export function setVolume(pct) {
@@ -4342,10 +2559,7 @@ export function tunerPlaybackStatus() {
   if (playbackProblem) return playbackProblem.message || 'Unavailable';
   if (getState().isPlaying) return 'Playing';
   if (playSession.userPaused || (getActiveEl()?.paused && (computerPlayback?.started || partPlayback?.started || playSession.lastTime != null))) return 'Paused';
-  return 'Loading…';
-}
-export function getComputerLevellingDetails(itemId) {
-  return currentItem?.id === itemId ? levellingDetails : null;
+  return 'Loading\u2026';
 }
 export function isComputerPlaybackConverted(itemId) {
   return currentItem?.id === itemId && computerPlayback?.convertedAttached === true;
@@ -4393,17 +2607,6 @@ export function setMuted(m) {
   elements.mute.setAttribute('aria-label', elements.mute.title);
   elements.mute.setAttribute('aria-pressed', muted ? 'true' : 'false');
   syncVolumeUi();
-}
-
-function stopBrowserFromBar() {
-  browserStopGraceUntil = Date.now() + BROWSER_STOP_GRACE_MS;
-  browserStoppedNeedsEdge = true;
-  browserBarOwned = false;
-  browserBarUrl = '';
-  notifyBrowserBarChange();
-  void pauseBrowserMedia();
-  syncIdleOrBrowserBar();
-  audioSignal.refresh();
 }
 
 function bindControls() {
@@ -4589,8 +2792,7 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   document.addEventListener('visibilitychange', () => {
     if (computerPlayback?.checkVideo) computerPlayback.videoTime = getActiveEl()?.currentTime;
   });
-  barCollapsed = readBarCollapsed();
-  applyBarVisibility();
+  restoreBarVisibility();
   syncIdleOrBrowserBar();
   syncPlaybackUi('init');
   // Keep the player-bar star in sync if a Library card toggles favorites
@@ -4600,9 +2802,9 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
     applyCurrentEq();
     // A favorite renamed (or the name taken back) while it plays.
     if (currentItem && elements?.title) {
-      if (metaLineShowsItem) setMetaText(currentItem);
+      if (showsItemLine()) setMetaText(currentItem);
       setArtInitials(currentItem);
-      if (songMetadataSaved) syncSongMediaSession(currentSongTitle(currentItem) || null);
+      refreshSongMetadata();
       if (isComputerItem(currentItem)) syncComputerMediaSession(currentItem);
     }
   });
@@ -4629,59 +2831,7 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
     }
     audioSignal.refresh();
   });
-  lastBrowserPageVolSeq = Number(getBrowserState()?.page_volume_seq) || 0;
-  subscribeBrowserState((next, previous) => {
-    let adoptedPageVolume = false;
-    const nextVolSeq = Number(next.page_volume_seq) || 0;
-    if (nextVolSeq === 0 && lastBrowserPageVolSeq > 0) {
-      lastBrowserPageVolSeq = 0;
-    } else if (nextVolSeq > lastBrowserPageVolSeq) {
-      lastBrowserPageVolSeq = nextVolSeq;
-      if (typeof next.volume === 'number' && Number.isFinite(next.volume)) {
-        adoptBrowserVolume(next.volume);
-        adoptedPageVolume = true;
-      }
-    }
-    if (next.ready && !previous?.ready) {
-      syncBrowserEq(getEffectiveEq(loadEqState(), '', false));
-      if (!adoptedPageVolume) syncBrowserVolume(clampVolume(elements.vol?.value));
-    }
-    const wasAudible = Boolean(previous?.playing_audio && !previous?.muted);
-    const nowAudible = Boolean(next.playing_audio && !next.muted);
-    if (!next.playing_audio) browserStoppedNeedsEdge = false;
-    const nowMs = Date.now();
-    const canClaim = nowMs >= nativeAudioFocusUntil && nowMs >= browserStopGraceUntil && !browserStoppedNeedsEdge;
-    if (nowAudible && !wasAudible && canClaim) {
-      if (currentItem) stop();
-      browserBarOwned = true;
-      browserBarUrl = next.url || '';
-    } else if (nowAudible && !currentItem && canClaim) {
-      browserBarOwned = true;
-      browserBarUrl = next.url || '';
-    } else if (browserBarOwned && !next.playing_audio) {
-      if (!next.url || (browserBarUrl && next.url !== browserBarUrl)) {
-        browserBarOwned = false;
-        browserBarUrl = '';
-      }
-    }
-    notifyBrowserBarChange();
-    if (
-      next.playing_audio !== previous?.playing_audio
-      || next.muted !== previous?.muted
-      || next.volume !== previous?.volume
-      || next.url !== previous?.url
-      || next.title !== previous?.title
-      || next.media_title !== previous?.media_title
-      || next.artwork !== previous?.artwork
-      || next.favicon !== previous?.favicon
-      || next.artist !== previous?.artist
-      || next.eq_status !== previous?.eq_status
-      || next.eq_reason !== previous?.eq_reason
-    ) {
-      syncIdleOrBrowserBar();
-      audioSignal.refresh();
-    }
-  });
+  bindBrowserState();
   // ...and only while it can be heard: muting or volume 0 rests it.
   for (const el of [elements.audio, elements.standby, elements.video].filter(Boolean)) {
     el?.addEventListener?.('volumechange', () => {
@@ -4700,7 +2850,7 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   subscribe('sleep-fired', () => {
     clearPendingComputerStart();
     discardComputerStandby();
-    if (browserBarOwned || isBrowserPlayingAudio()) {
+    if (ownsBrowserBar() || isBrowserPlayingAudio()) {
       stopBrowserFromBar();
     }
     if (currentItem) playbackActions++;
@@ -4734,7 +2884,7 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
       applyComputerLevelling();
       syncLoudnessRequests();
     }
-    if (isComputerItem(currentItem) && metaLineShowsItem) setMetaText(currentItem);
+    if (isComputerItem(currentItem) && showsItemLine()) setMetaText(currentItem);
   });
   // Station pictures listed, refreshed or failed: redraw the bar's picture.
   onStationImagesChange(syncPlayerStationImage);
@@ -4783,3 +2933,145 @@ function bindPageLifecycle() {
     relayMemory.remember(relayId);
   });
 }
+
+// ---- The split player modules -------------------------------------------
+// player-ui.js, player-browser-sync.js and player-computer.js. Each is a
+// factory made here, once per instance of this module, so a fresh import of
+// player.js (the tests do that) gets fresh state. They never import this
+// file: what they need from it comes in below, and `shared` gives them the
+// playback state this file owns. A module made before another one reaches
+// it through a small arrow, called only once everything is made.
+const shared = {
+  get currentItem() { return currentItem; },
+  set currentItem(value) { currentItem = value; },
+  get playbackProblem() { return playbackProblem; },
+  get reconnectStatus() { return reconnectStatus; },
+  get pendingPartResume() { return pendingPartResume; },
+  get pendingComputerStart() { return pendingComputerStart; },
+  set pendingComputerStart(value) { pendingComputerStart = value; },
+  get playSession() { return playSession; },
+  get computerPlayback() { return computerPlayback; },
+  set computerPlayback(value) { computerPlayback = value; },
+  get verifiedPlaying() { return verifiedPlaying; },
+  get partPlayback() { return partPlayback; },
+  get computerTracks() { return computerTracks; },
+  get computerRetryConvert() { return computerRetryConvert; },
+  set computerRetryConvert(value) { computerRetryConvert = value; },
+  get hlsInstance() { return hlsInstance; },
+  set hlsInstance(value) { hlsInstance = value; },
+  get computerStartAt() { return computerStartAt; },
+  set computerStartAt(value) { computerStartAt = value; },
+  get playToken() { return playToken; },
+  get computerOpenRetryable() { return computerOpenRetryable; },
+  set computerOpenRetryable(value) { computerOpenRetryable = value; },
+  get resolutionController() { return resolutionController; },
+  set resolutionController(value) { resolutionController = value; },
+  get gaplessSignalSource() { return gaplessSignalSource; },
+  set gaplessSignalSource(value) { gaplessSignalSource = value; },
+  get activePlaybackRelayed() { return activePlaybackRelayed; },
+  set activePlaybackRelayed(value) { activePlaybackRelayed = value; },
+  get hlsLoader() { return hlsLoader; },
+};
+
+const ui = createPlayerUi({
+  shared,
+  clearPendingComputerStart: (...args) => computer.clearPendingComputerStart(...args),
+  getComputerLevellingDetails: (...args) => computer.getComputerLevellingDetails(...args),
+  currentSongTitle,
+  releaseBrowserBar: (...args) => browserSync.releaseBrowserBar(...args),
+  setMuted,
+  isBrowserLeadingBar: (...args) => browserSync.isBrowserLeadingBar(...args),
+  activeBarFavoriteItem: (...args) => browserSync.activeBarFavoriteItem(...args),
+  syncIdleOrBrowserBar: (...args) => browserSync.syncIdleOrBrowserBar(...args),
+});
+const {
+  applyBarVisibility, clearComputerTrackMessage, invalidateArtwork, onSongChange,
+  refreshSongMetadata, resetComputerArtwork, restoreBarVisibility, setArtInitials, setMeta,
+  setMetaText, setSourceLine, setTitleLine, shownTitle, showsItemLine, syncComputerMediaSession,
+  syncFavButton,
+} = ui;
+
+const browserSync = createPlayerBrowserSync({
+  shared,
+  setStationImageShown: ui.setStationImageShown,
+  isSilent,
+  setMeta: ui.setMeta,
+  syncFavButton: ui.syncFavButton,
+  setTitleLine: ui.setTitleLine,
+  syncVolumeUi,
+  audioSignal,
+  stop,
+});
+const {
+  activeBarFavoriteItem, bindBrowserState, browserAudioBridge, claimAudioFocusForNative,
+  ownsBrowserBar, stopBrowserFromBar, syncIdleOrBrowserBar, syncMuteButtonForBrowser,
+} = browserSync;
+
+const computer = createPlayerComputer({
+  shared,
+  clearMedia,
+  setMetaText: ui.setMetaText,
+  setArtInitials: ui.setArtInitials,
+  setPlayerArtwork: ui.setPlayerArtwork,
+  syncComputerMediaSession: ui.syncComputerMediaSession,
+  canAdvanceAfterTrack,
+  hasSeekableLength,
+  audioEngine,
+  getActiveEl,
+  setMediaPriority,
+  hideBrokenState,
+  syncPlaybackUi,
+  setSourceLine: ui.setSourceLine,
+  playItem,
+  showsItemLine: ui.showsItemLine,
+  sleepAllowsPlayback,
+  clearComputerTrackMessage: ui.clearComputerTrackMessage,
+  rememberCurrentPosition,
+  cancelPendingResolution,
+  invalidatePlaybackOwnership,
+  destroyHls,
+  showVideo,
+  showBrokenState,
+  showComputerPlayMessage: ui.showComputerPlayMessage,
+  duringAudioStart,
+  setVideoClearance,
+  setMeta: ui.setMeta,
+  syncPartControls,
+  playback,
+  bindMediaEvents,
+  attemptMediaPlay,
+  pausedDuringStart,
+  attachStream,
+  playbackAllowed,
+  shownTitle: ui.shownTitle,
+});
+const {
+  applyComputerLevelling, attachComputerFile, attachComputerHls, canRestartComputerSession,
+  chooseComputerAudio, clearComputerAudioPoster, clearComputerSource, clearComputerVideoStart,
+  clearPendingComputerStart, completeComputerSeek, computerAdvanced, computerDuration,
+  computerPosition, discardComputerStandby, failComputerPlayback, finishComputerBufferedEnd,
+  finishComputerTrack, forgetComputerStandby, handleComputerMediaError, hasComputerStandby,
+  loudnessRequests, markMissingComputerFile, noteComputerHlsFrame, noteComputerHlsSeek,
+  prepareComputerStandby, protectComputerStart, readyComputerStandby, releaseComputerAnswer,
+  releaseComputerSession, requestPendingComputerStart, seekComputerPosition, seekFromControls,
+  setComputerSourceAttached, showPendingComputerHint, startComputerMedia, syncLoudnessRequests,
+  updateComputerProgress, watchComputerVideoStart,
+} = computer;
+
+function bindElements() {
+  const dom = ui.bindElements();
+  ({ bar, elements } = dom);
+  browserSync.useElements(dom);
+  computer.useElements(dom);
+}
+
+export function setPlayerBarHidden(...args) { return ui.setPlayerBarHidden(...args); }
+export function getComputerPlayMessage(...args) { return ui.getComputerPlayMessage(...args); }
+export function showComputerPlayMessage(...args) { return ui.showComputerPlayMessage(...args); }
+export function showComputerSelectionMessage(...args) { return ui.showComputerSelectionMessage(...args); }
+export function syncPlayerStationImage(...args) { return ui.syncPlayerStationImage(...args); }
+export function isBrowserLeadingBar(...args) { return browserSync.isBrowserLeadingBar(...args); }
+export function syncComputerPlaybackLibrary(...args) { return computer.syncComputerPlaybackLibrary(...args); }
+export function followComputerPlaybackMoves(...args) { return computer.followComputerPlaybackMoves(...args); }
+export function stopComputerQueueAfterSkip(...args) { return computer.stopComputerQueueAfterSkip(...args); }
+export function getComputerLevellingDetails(...args) { return computer.getComputerLevellingDetails(...args); }

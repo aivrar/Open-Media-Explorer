@@ -566,6 +566,33 @@ html, body {
     radial-gradient(circle at top left, color-mix(in srgb, var(--accent) 4%, transparent), transparent 36vw),
     var(--bg);
   min-height: 0;
+  /* Shared by every "nothing here yet" panel (see Empty states below). */
+  --empty-surface: color-mix(in srgb, var(--bg-elev-1) 86%, var(--bg));
+}
+
+/* ============ Empty states ============
+   One look for the panels that say "nothing here yet": Library results,
+   Computer folders, Now Playing and Browser Home. A framed surface, this soft
+   accent badge, a title, one calm sentence and (where there is one) a button.
+   Each tab's own sheet sets that panel's size and spacing. */
+:is(.empty-state, .computer-folders-empty, .np-empty, .browser-dash-empty)::before {
+  content: "";
+  display: block;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 6px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
+  background:
+    radial-gradient(circle at center, var(--accent) 0 4px, transparent 5px),
+    var(--accent-soft);
+}
+@media (forced-colors: active) {
+  :is(.empty-state, .computer-folders-empty, .np-empty, .browser-dash-empty)::before {
+    border-color: CanvasText;
+    background: none;
+  }
 }
 
 .boot-state {
@@ -2017,6 +2044,71 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
    quality while recording is off, FFmpeg buttons while busy) is grayed, as
    elsewhere in the app. */
 .modal[aria-labelledby="settings-title"] :is(input, select, .btn):disabled { opacity: .52; cursor: not-allowed; }
+
+/* Settings: each section is a quiet card (title, hairline, rows), so the long
+   list reads in groups and the rows breathe. Scoped to this dialog; the EQ and
+   Song Log dialogs keep their own layout. */
+.modal[aria-labelledby="settings-title"] .modal-header { padding: 14px 20px; }
+.modal[aria-labelledby="settings-title"] .modal-header h2 { font-size: 16px; letter-spacing: -0.005em; }
+.modal[aria-labelledby="settings-title"] .modal-body {
+  padding: 18px 20px 26px;
+  overscroll-behavior: contain;
+  scroll-padding-block: 16px;
+  scrollbar-gutter: stable;
+}
+.modal[aria-labelledby="settings-title"] .modal-body section {
+  padding: 0 18px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev-1));
+}
+.modal[aria-labelledby="settings-title"] .modal-body section + section { margin-top: 16px; }
+.modal[aria-labelledby="settings-title"] .modal-body h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 13px 0 11px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+}
+.modal[aria-labelledby="settings-title"] .modal-body h3::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.modal[aria-labelledby="settings-title"] .row { gap: 16px; padding: 12px 0; }
+.modal[aria-labelledby="settings-title"] .row + .row {
+  border-top-color: color-mix(in srgb, var(--border) 65%, transparent);
+}
+.modal[aria-labelledby="settings-title"] .row > div:first-child > label { display: block; }
+.modal[aria-labelledby="settings-title"] .row label { font-weight: 500; line-height: 1.35; }
+.modal[aria-labelledby="settings-title"] .row .description { margin-top: 3px; line-height: 1.45; }
+.modal[aria-labelledby="settings-title"] .row > select { min-width: min(150px, 45%); }
+.modal[aria-labelledby="settings-title"] input[type="checkbox"].switch::after {
+  box-shadow: 0 1px 2px color-mix(in srgb, black 35%, transparent);
+}
+.modal[aria-labelledby="settings-title"] .settings-tabs-shown { margin: 14px 0 0; }
+.modal[aria-labelledby="settings-title"] .settings-tabs-shown legend { padding: 0 0 2px; font-size: 13px; }
+.modal[aria-labelledby="settings-title"] .tool-card { margin: 12px 0 10px; background: var(--bg-elev-2); }
+@media (max-height: 760px) {
+  .modal[aria-labelledby="settings-title"] .modal-body h3 { padding: 11px 0 9px; }
+  .modal[aria-labelledby="settings-title"] .row { padding: 9px 0; }
+}
+@media (width <= 560px) {
+  .modal[aria-labelledby="settings-title"] .modal-header { padding: 12px 14px; }
+  .modal[aria-labelledby="settings-title"] .modal-body { padding: 12px 12px 20px; }
+  .modal[aria-labelledby="settings-title"] .modal-body section { padding: 0 12px 4px; }
+  .modal[aria-labelledby="settings-title"] .row { gap: 12px; padding: 10px 0; }
+}
+@media (forced-colors: active) {
+  .modal[aria-labelledby="settings-title"] .modal-body h3::before { background: CanvasText; }
+}
 
 .tool-card {
   padding: 10px 12px;

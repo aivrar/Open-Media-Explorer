@@ -36,7 +36,7 @@ DEFAULT_TTL_SECONDS = 6 * 60 * 60
 LIVE_TTL_MULTIPLIER = 4
 # A capture job's own relay root stays usable this long after the job ends.
 CAPTURE_RELEASE_GRACE_SECONDS = 5.0
-RELAY_USER_AGENT = "WorldMediaWindows/0.1.23"
+RELAY_USER_AGENT = "WorldMediaWindows/0.2.0"
 # One root may hold at most half the registry, so a long VOD playlist (more
 # than 2,048 segments) or several live renditions with long windows still fit.
 MAX_CHILDREN_PER_ROOT = 4096
@@ -630,6 +630,23 @@ class Upstream:
             yield chunk
 
 
+_DEFAULT_SSL_CONTEXT: ssl.SSLContext | None = None
+_DEFAULT_SSL_CONTEXT_LOCK = threading.Lock()
+
+
+def _get_default_ssl_context() -> ssl.SSLContext:
+    """One shared verifying client context; loading the Windows store costs ~0.15 s each time."""
+    global _DEFAULT_SSL_CONTEXT
+    context = _DEFAULT_SSL_CONTEXT
+    if context is None:
+        with _DEFAULT_SSL_CONTEXT_LOCK:
+            context = _DEFAULT_SSL_CONTEXT
+            if context is None:
+                context = ssl.create_default_context()
+                _DEFAULT_SSL_CONTEXT = context
+    return context
+
+
 class SafeConnector:
     def __init__(
         self,
@@ -644,11 +661,24 @@ class SafeConnector:
     ) -> None:
         self.resolver = resolver
         self.address_policy = address_policy
-        self.ssl_context = ssl_context or ssl.create_default_context()
+        self._ssl_context = ssl_context
         self.connect_timeout = max(0.1, float(connect_timeout))
         self.header_timeout = max(0.1, float(header_timeout))
         self.idle_timeout = max(0.1, float(idle_timeout))
         self.target_policy = target_policy
+
+    @property
+    def ssl_context(self) -> ssl.SSLContext:
+        """The caller's context, or the shared default built on first HTTPS use."""
+        context = self._ssl_context
+        if context is None:
+            context = _get_default_ssl_context()
+            self._ssl_context = context
+        return context
+
+    @ssl_context.setter
+    def ssl_context(self, value: ssl.SSLContext | None) -> None:
+        self._ssl_context = value
 
     def resolve(self, url: str) -> ResolvedTarget:
         return resolve_target(url, self.resolver, self.address_policy)

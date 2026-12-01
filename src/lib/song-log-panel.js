@@ -17,6 +17,7 @@
 
 import { songLog as appSongLog, exportSongLog, SONG_LOG_LIMIT } from './song-log.js';
 import { openDownloadsFolder } from './download-client.js';
+import { COPY_LABEL, COPIED_LABEL, COPIED_MS, COPY_FAILED } from './copy-labels.js';
 import {
   starredSongs as appStarredSongs, exportStarredSongs, songSearchUrl, songStarBlock,
   SONG_SEARCHES, STARRED_SONGS_LIMIT,
@@ -24,13 +25,10 @@ import {
 
 export const SONG_LOG_TITLE = 'Song log';
 export const SONG_LOG_EMPTY_TEXT = 'No songs yet. Songs appear here when a radio station announces what it is playing.';
-export const COPY_LABEL = 'Copy';
-export const COPIED_LABEL = 'Copied';
-export const COPIED_MS = 1500;
+export { COPY_LABEL, COPIED_LABEL, COPIED_MS, COPY_FAILED };
 export const SAVE_LABEL = 'Save to file';
 export const SAVE_BUSY_LABEL = 'Saving\u2026';
 export const CLEAR_LABEL = 'Clear log';
-export const COPY_FAILED = 'The song could not be copied: the clipboard is not available.';
 export const CLEAR_FAILED = 'The song log could not be cleared, so the songs are still in it. Try Clear log again.';
 export const REMOVE_FAILED = 'The song was removed here, but the saved song log could not be updated.';
 export const STARRED_TITLE = 'Starred songs';

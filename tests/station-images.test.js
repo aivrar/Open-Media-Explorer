@@ -17,6 +17,10 @@ import { STATION_IMAGE_OWNERS_KEY } from '../src/lib/profile-storage.js';
 import { getState } from '../src/lib/state.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
+// The player bar's code: player.js and the player-*.js modules split out of it.
+const readPlayer = async () => (await Promise.all([
+  'src/lib/player.js', 'src/lib/player-ui.js', 'src/lib/player-browser-sync.js', 'src/lib/player-computer.js',
+].map(read))).join('\n');
 const RELAY = '/api/v1/assets/opaque_token_long_enough';
 const id = (n) => String(n).repeat(32).slice(0, 32);
 const entry = (key, n, v = 'abc123') => ({ key, id: id(n), v });
@@ -341,7 +345,7 @@ test('every view takes its picture from artworkSourceFor and follows a change of
   for (const path of ['src/modes/library/thumbnails.js', 'src/modes/library/detail.js']) {
     assert.match(await read(path), /artworkSourceFor\(/, path);
   }
-  const player = await read('src/lib/player.js');
+  const player = await readPlayer();
   assert.match(player, /playerStationImage = isComputerItem\(item\) \? '' : stationImageSourceFor\(item\);/);
   assert.match(await read('src/lib/artwork.js'), /return stationImageSourceFor\(item\)\s*\|\|/);
   assert.match(player, /onStationImagesChange\(syncPlayerStationImage\);/);

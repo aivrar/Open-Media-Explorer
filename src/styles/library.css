@@ -1019,13 +1019,25 @@
 
 .empty-state {
   grid-column: 1 / -1;
+  align-self: center;
+  justify-self: center;
+  width: min(100%, 580px);
+  margin: clamp(8px, 4vh, 40px) auto;
   text-align: center;
-  padding: 72px 24px;
+  padding: clamp(28px, 7vh, 52px) clamp(20px, 4vw, 40px);
   color: var(--text-dim);
+  line-height: 1.5;
+  background: var(--empty-surface, var(--bg-elev-1));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
 }
-.empty-state h3 { color: var(--text); margin: 0 0 8px; font-weight: 500; }
-/* Full width of the grid, but a readable line length for longer messages. */
-.empty-state p { margin: 0 auto; max-width: 64ch; overflow-wrap: anywhere; }
+.empty-state h3 { color: var(--text); margin: 0 0 8px; font-size: 16px; font-weight: 600; line-height: 1.3; }
+/* A readable line length for longer messages. */
+.empty-state p { margin: 0 auto; max-width: 56ch; font-size: 13px; overflow-wrap: anywhere; }
+.empty-state :is(.btn, button) { margin-top: 16px; }
+@media (forced-colors: active) {
+  .empty-state { border-color: CanvasText; }
+}
 
 .results-loadmore {
   display: flex;

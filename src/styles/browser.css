@@ -236,16 +236,26 @@
   background: var(--bg);
 }
 
+.browser-shell {
+  /* Shadow strength under raised Home surfaces: soft on dark themes, fainter on light ones. */
+  --browser-shade: 26%;
+}
+
+:root[data-theme='light'] .browser-shell { --browser-shade: 11%; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .browser-shell { --browser-shade: 11%; }
+}
+
 .browser-start {
   max-width: 1220px;
   margin: 0 auto;
-  padding: 20px 22px 40px;
+  padding: 28px 26px 56px;
 }
 
 .browser-dash {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 26px;
 }
 
 .browser-dash-return {
@@ -253,10 +263,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
-  border-radius: var(--radius);
+  padding: 12px 16px;
+  border-radius: var(--radius-lg);
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev-1));
+  box-shadow: 0 1px 3px color-mix(in srgb, black var(--browser-shade), transparent);
 }
 
 .browser-dash-return[hidden] { display: none; }
@@ -278,6 +289,7 @@
 
 .browser-dash-return.is-playing .browser-dash-return-dot {
   background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 .browser-dash-return-text {
@@ -291,26 +303,41 @@
 .browser-dash-section {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+  padding: 18px 20px 20px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-elev-1);
+  box-shadow: 0 1px 3px color-mix(in srgb, black var(--browser-shade), transparent);
 }
 
 .browser-dash-section-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 12px 16px;
   flex-wrap: wrap;
 }
 
+.browser-dash-section-head > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
 .browser-dash-section-head h2 {
-  margin: 0 0 3px;
-  font-size: 17px;
-  font-weight: 600;
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  color: var(--text);
 }
 
 .browser-dash-sub {
   margin: 0;
+  max-width: 68ch;
   font-size: 12.5px;
+  line-height: 1.5;
   color: var(--text-dim);
 }
 
@@ -323,24 +350,35 @@
 
 .browser-pinned-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 10px;
+  align-items: stretch;
 }
 
 .browser-pinned-tile {
   position: relative;
   display: flex;
   align-items: stretch;
+  min-height: 52px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--bg-elev-2);
+  box-shadow: 0 1px 2px color-mix(in srgb, black var(--browser-shade), transparent);
   overflow: hidden;
-  transition: border-color 120ms ease, background 120ms ease;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease, transform 120ms ease;
 }
 
-.browser-pinned-tile:hover {
-  border-color: var(--accent);
+.browser-pinned-tile:hover,
+.browser-pinned-tile:has(:focus-visible) {
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
   background: var(--bg-elev-3);
+  box-shadow: 0 6px 14px color-mix(in srgb, black var(--browser-shade), transparent);
+  transform: translateY(-1px);
+}
+
+.browser-pinned-tile:active {
+  transform: translateY(0);
+  box-shadow: 0 1px 2px color-mix(in srgb, black var(--browser-shade), transparent);
 }
 
 .browser-pinned-open {
@@ -348,7 +386,7 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   padding: 9px 10px;
   border: 0;
   background: transparent;
@@ -357,12 +395,18 @@
   cursor: pointer;
 }
 
+/* The tile clips its children, so the keyboard ring sits inside it. */
+.browser-pinned-open:focus-visible,
+.browser-fav-open:focus-visible {
+  outline-offset: -3px;
+}
+
 .browser-pinned-badge {
   position: relative;
   overflow: hidden;
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
   background: hsl(var(--ph-hue, 200) 42% 36%);
   color: #fff;
   font-size: 11px;
@@ -371,6 +415,7 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, white 14%, transparent);
 }
 
 .browser-pinned-badge img {
@@ -409,14 +454,16 @@
 }
 
 .browser-pinned-unpin {
+  display: inline-flex;
+  align-items: center;
   border: 0;
   background: transparent;
   color: var(--text-mute);
   font-size: 15px;
-  padding: 0 8px;
+  padding: 0 10px;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 120ms ease, color 120ms ease;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
 }
 
 .browser-pinned-tile:hover .browser-pinned-unpin,
@@ -425,7 +472,8 @@
 }
 
 .browser-pinned-unpin:hover {
-  color: var(--text);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
   opacity: 1;
 }
 
@@ -433,8 +481,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 8px 12px;
   flex-wrap: wrap;
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .browser-dash-chips {
@@ -482,6 +532,16 @@
   font-size: 12.5px;
 }
 
+.browser-dash-select:hover,
+.browser-dash .browser-inline-input:hover {
+  border-color: var(--border-strong);
+}
+
+.browser-dash .browser-inline-input:focus-visible,
+.browser-dash-select:focus-visible {
+  border-color: var(--accent);
+}
+
 .browser-dash-view-toggle {
   display: inline-flex;
   gap: 4px;
@@ -499,10 +559,10 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 8px 12px;
+  padding: 10px 14px;
   border-radius: var(--radius);
   border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
-  background: var(--bg-elev-1);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-elev-2));
 }
 
 .browser-dash-bulk[hidden] { display: none; }
@@ -510,7 +570,7 @@
 .browser-dash-bulk-count {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-strong);
   margin-right: 4px;
 }
 
@@ -521,32 +581,72 @@
 
 .browser-dash-feedback {
   font-size: 12.5px;
-  color: var(--accent);
+  color: var(--accent-strong);
 }
 
 .browser-dash-feedback[hidden] { display: none; }
 
-.browser-dash-empty,
-.browser-dash-empty-inline {
-  padding: 20px 16px;
-  border-radius: var(--radius);
-  border: 1px dashed var(--border);
+/* Empty states: a framed surface with the shared badge from base.css, a title
+   and one calm sentence. The dashed inline note is the compact variant used
+   inside the pinned strip. */
+.browser-dash-empty {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: clamp(24px, 5vh, 40px) 20px;
+  border-radius: var(--radius-lg);
+  border: 1px dashed var(--border-strong);
+  background: var(--empty-surface, var(--bg-elev-2));
   color: var(--text-dim);
   font-size: 13px;
+  line-height: 1.5;
   text-align: center;
   margin: 0;
 }
 
+.browser-dash-empty-title {
+  display: block;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.browser-dash-empty-text {
+  display: block;
+  max-width: 54ch;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.browser-dash-empty-inline {
+  grid-column: 1 / -1;
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--border-strong);
+  background: var(--empty-surface, var(--bg-elev-2));
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  margin: 0;
+}
+
+.browser-dash-empty-inline strong { color: var(--text); font-weight: 600; }
+
 .browser-dash-items.is-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
-  gap: 10px;
+  gap: 12px;
+  align-items: stretch;
 }
 
 .browser-dash-items.is-compact {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .browser-fav-card {
@@ -555,13 +655,21 @@
   border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--bg-elev-2);
+  box-shadow: 0 1px 2px color-mix(in srgb, black var(--browser-shade), transparent);
   overflow: hidden;
-  transition: border-color 120ms ease, background 120ms ease;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease, transform 120ms ease;
 }
 
-.browser-fav-card:hover {
-  border-color: var(--border-strong);
+.browser-fav-card:hover,
+.browser-fav-card:has(:focus-visible) {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
   background: var(--bg-elev-3);
+  box-shadow: 0 6px 14px color-mix(in srgb, black var(--browser-shade), transparent);
+}
+
+.browser-dash-items.is-cards .browser-fav-card:hover,
+.browser-dash-items.is-cards .browser-fav-card:has(:focus-visible) {
+  transform: translateY(-1px);
 }
 
 .browser-fav-card.is-selected {
@@ -596,10 +704,11 @@
 
 .browser-fav-thumb {
   position: relative;
-  width: 56px;
-  height: 40px;
-  border-radius: 6px;
+  width: 60px;
+  height: 44px;
+  border-radius: 7px;
   background: hsl(var(--ph-hue, 200) 40% 34%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, white 12%, transparent);
   overflow: hidden;
   display: inline-flex;
   align-items: center;
@@ -658,22 +767,24 @@
 
 .browser-fav-tag {
   font-size: 10.5px;
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
   background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev-1));
   color: var(--text);
 }
 
 .browser-fav-tag.is-none {
+  border-color: var(--border);
   background: var(--bg-elev-1);
-  color: var(--text-mute);
+  color: var(--text-dim);
 }
 
 .browser-fav-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 10px 8px;
+  gap: 5px;
+  padding: 7px 10px 9px;
   border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 
@@ -683,13 +794,19 @@
   color: var(--text-dim);
   border-radius: 6px;
   font-size: 11px;
-  padding: 3px 7px;
+  padding: 3px 8px;
   cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
 }
 
 .browser-fav-act:hover {
   border-color: var(--border-strong);
+  background: var(--bg-elev-2);
   color: var(--text);
+}
+
+.browser-fav-act:active {
+  background: var(--bg-elev-3);
 }
 
 .browser-fav-act.is-pinned {
@@ -1117,4 +1234,38 @@
   border-radius: 50%;
   background: var(--accent);
   vertical-align: middle;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-pinned-tile,
+  .browser-fav-card,
+  .browser-fav-act,
+  .browser-pinned-unpin { transition: none; }
+
+  .browser-pinned-tile:hover,
+  .browser-pinned-tile:has(:focus-visible),
+  .browser-pinned-tile:active,
+  .browser-dash-items.is-cards .browser-fav-card:hover,
+  .browser-dash-items.is-cards .browser-fav-card:has(:focus-visible) { transform: none; }
+}
+
+@media (forced-colors: active) {
+  .browser-dash-section,
+  .browser-dash-return,
+  .browser-pinned-tile,
+  .browser-fav-card { box-shadow: none; }
+
+  .browser-pinned-tile:hover,
+  .browser-pinned-tile:has(:focus-visible),
+  .browser-fav-card:hover,
+  .browser-fav-card:has(:focus-visible) { border-color: Highlight; }
+
+  .browser-fav-card.is-selected {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .browser-dash-empty,
+  .browser-dash-empty-inline { border-color: CanvasText; }
 }

@@ -9,25 +9,18 @@ import { initPlayer, getCurrentItem, getAudioSignal, getNowPlaying, isMediaAdvan
 import { bindPlayerBarFit } from './lib/player-bar-fit.js';
 import { initPlayerMeter } from './lib/player-meter.js';
 import { startSongLog } from './lib/song-log.js';
-import { openSongLog } from './lib/song-log-panel.js';
 import { starredSongs } from './lib/starred-songs.js';
 import { bindSongStar } from './lib/song-star.js';
 import { favoriteNamesSnapshot, withFavoriteName } from './lib/favorite-names.js';
 import './lib/favorite-rename.js'; // drops names of favorites no longer saved
 import { initCaptureUi } from './lib/capture-ui.js';
-import { openSettings } from './lib/settings.js';
 import { initEqOverlay } from './lib/eq-overlay.js';
 import { initSleepTimer } from './lib/sleep-timer.js';
 import { initShutdownButton } from './lib/shutdown.js';
 import {
   renderLibrary, showFavorites, showMyPlaylists, importLocalPlaylist, dropStationPicture, pictureDropTarget,
 } from './modes/library.js';
-import { renderTuner, tunerBand } from './modes/tuner.js';
-import { renderComputer } from './modes/computer.js';
-import { renderAbout } from './modes/about.js';
-import { renderNowPlaying } from './modes/now-playing.js';
 import { renderVisualizer } from './modes/visualizer.js';
-import { renderBrowser } from './modes/browser.js';
 import { setOpenBrowserHandler, subscribeBrowserState } from './lib/browser-client.js';
 import { playClock } from './lib/play-clock.js';
 import { initPersistenceNotice } from './lib/persistence-notice.js';
@@ -35,6 +28,56 @@ import { initFavoriteUndoToast } from './lib/favorite-undo.js';
 import { initPlaylistDrop } from './lib/playlist-drop.js';
 import { initializeStationImages } from './lib/station-images.js';
 import { selectTopTab, syncTopTabs } from './lib/top-tabs.js';
+import { tunerBand } from './lib/tuner-band.js';
+
+// Counts every tab change. A tab whose code loads on first open compares it
+// after the load, so a tab the user already left never draws into the view.
+let modeGeneration = 0;
+
+function renderModeError(host, err) {
+  console.error('Mode render failed:', err);
+  host.innerHTML = `<div class="error-pane"><h2>Mode failed to load</h2><pre>${escape(err && err.stack || String(err))}</pre></div>`;
+}
+
+/**
+ * A tab render function whose module is fetched on first use (a separate chunk
+ * in the build). Once the module is in, it renders at once, as a plain import
+ * would. While it loads, the call returns a promise that draws only if the
+ * tab is still the one on screen; a load that fails shows the same error pane
+ * as a render that throws, and is tried again the next time the tab opens.
+ */
+function lazyMode(modeId, loadModule, exportName) {
+  let render = null;
+  let loading = null;
+  const load = () => {
+    loading ||= loadModule().then((mod) => {
+      if (typeof mod?.[exportName] !== 'function') throw new Error(`The ${modeId} tab has no ${exportName}.`);
+      render = mod[exportName];
+      return render;
+    }).catch((err) => {
+      loading = null;
+      throw err;
+    });
+    return loading;
+  };
+  return (host, options) => {
+    if (render) return render(host, options);
+    const generation = modeGeneration;
+    const current = () => generation === modeGeneration && host.dataset.mode === modeId;
+    return load()
+      .then((draw) => { if (current()) draw(host, options); })
+      .catch((err) => {
+        if (current()) renderModeError(host, err);
+        else console.error(`The ${modeId} tab did not load:`, err);
+      });
+  };
+}
+
+const renderTuner = lazyMode('tuner', () => import('./modes/tuner.js'), 'renderTuner');
+const renderComputer = lazyMode('computer', () => import('./modes/computer.js'), 'renderComputer');
+const renderAbout = lazyMode('about', () => import('./modes/about.js'), 'renderAbout');
+const renderNowPlaying = lazyMode('now-playing', () => import('./modes/now-playing.js'), 'renderNowPlaying');
+const renderBrowser = lazyMode('browser', () => import('./modes/browser.js'), 'renderBrowser');
 
 const MODES = {
   library: renderLibrary,
@@ -73,6 +116,7 @@ function syncMediaPriority(active) {
 function setMode(mode, options) {
   if (!Object.hasOwn(MODES, mode)) mode = 'library';
   if (!selectTopTab(mode, getState().settings, document.querySelectorAll('.mode-btn'))) return;
+  modeGeneration += 1;
   setStateMode(mode);
   const host = document.getElementById('view-host');
   host.innerHTML = '';
@@ -85,8 +129,7 @@ function setMode(mode, options) {
         : options;
     MODES[mode](host, modeOptions);
   } catch (err) {
-    console.error('Mode render failed:', err);
-    host.innerHTML = `<div class="error-pane"><h2>Mode failed to load</h2><pre>${escape(err && err.stack || String(err))}</pre></div>`;
+    renderModeError(host, err);
   }
   // Library search and Favorites share Computer's snapshot even with its tab hidden.
   if (mode !== 'computer') void computerLibrary.ensureComputerLibrary();
@@ -113,14 +156,22 @@ function shownCurrentItem() {
   return item && isFavorite(item.id) ? withFavoriteName(item, favoriteNamesSnapshot().names) : item;
 }
 
+// The header's dialogs load their code on the first click; opening one that is
+// already open only focuses it, so a second click while it loads is harmless.
+function openDialog(name, loadModule, open) {
+  loadModule().then(open).catch((err) => console.error(`${name} could not be opened:`, err));
+}
+
 function bindTopBar() {
   document.getElementById('modes-nav').addEventListener('click', (e) => {
     const btn = e.target.closest('.mode-btn');
     if (!btn) return;
     setMode(btn.dataset.mode);
   });
-  document.getElementById('settings-btn').addEventListener('click', () => openSettings());
-  document.getElementById('song-log-btn')?.addEventListener('click', () => { openSongLog(); });
+  document.getElementById('settings-btn').addEventListener('click', () => {
+    openDialog('Settings', () => import('./lib/settings.js'), ({ openSettings }) => openSettings());
+  });
+  document.getElementById('song-log-btn')?.addEventListener('click', () => { openDialog('The song log', () => import('./lib/song-log-panel.js'), ({ openSongLog }) => openSongLog()); });
 }
 
 async function boot() {
@@ -170,6 +221,7 @@ async function boot() {
   syncTechnicalDetails(state.settings);
   const modeButtons = document.querySelectorAll('.mode-btn');
   const browserBtn = document.querySelector('.mode-btn[data-mode="browser"]');
+  // Works before the Browser tab's code has loaded: the address waits in the options.
   setOpenBrowserHandler((url) => setMode('browser', { url }));
   subscribeBrowserState((browserState) => {
     browserBtn?.classList.toggle('has-browser-audio', browserState.playing_audio === true && browserState.muted !== true);

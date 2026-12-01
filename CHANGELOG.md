@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.2.0 - 2026-12-01
+
+Major architecture, startup-speed, packaging, and UI polish milestone:
+modularized monolithic playback and backend files (`player.js`,
+`worldmedia_server.py`, and `worldmedia_browser.py` injected scripts); cut
+initial frontend JS load in half with lazy tab and dialog chunk splitting;
+accelerated server startup and trimmed unused PyInstaller packages from the
+single-file EXE; polished **Browser Home**, **Settings**, and empty states
+across all six themes; and added a reproducible GitHub Actions Windows release
+and optional Authenticode signing workflow.
+
+### Architecture & Modularity
+
+- **Player controller split:** Decomposed monolithic `src/lib/player.js`
+  (4,785 -> 3,077 lines) into three zero-module-state, single-owner factory
+  controllers — `src/lib/player-ui.js`, `src/lib/player-browser-sync.js`, and
+  `src/lib/player-computer.js` — preserving all 45 exports and fresh-instance
+  isolation.
+- **Backend HTTP route modularization:** Split `worldmedia_server.py`
+  (2,583 -> 1,267 lines) into a lean dispatcher plus four focused route modules
+  (`worldmedia_routes_browser.py`, `worldmedia_routes_computer.py`,
+  `worldmedia_routes_capture.py`, `worldmedia_routes_catalog.py`).
+- **Standalone Browser injected scripts:** Extracted all 7 inline JavaScript
+  blobs out of `worldmedia_browser.py` (2,643 -> 1,555 lines) into standalone
+  ASCII `.js` files under `worldmedia_browser_scripts/` with frozen-EXE
+  (`sys._MEIPASS`) and portable-folder loading plus direct JS syntax and unit
+  tests.
+
+### Startup Speed & Packaging Weight
+
+- **Frontend lazy chunk splitting:** Converted **Tuner**, **Computer**,
+  **Browser**, **Now Playing**, **About**, **Settings**, and **Song Log** to
+  on-demand dynamic `import()` chunks guarded by monotonic generation tokens,
+  cutting the initial `index-*.js` bundle from `907.9 KB` to `432.3 KB`
+  (-52.4%).
+- **Shared lazy SSL context:** Replaced five redundant per-connector
+  `ssl.create_default_context()` calls in `worldmedia_media.py` with a single
+  thread-safe lazily initialized default `SSLContext`, removing ~0.59 s of
+  repeated Windows certificate-store loading on every launch.
+- **Leaner single-file EXE & fast-launch Portable ZIP:** Excluded 20 unused
+  third-party and build-time modules (`cryptography`, `bcrypt`, `setuptools`,
+  `jinja2`, `pydoc_data`, `PyInstaller`, `pefile`, `unittest`, etc.) from
+  `build_single_exe.py`, bundled `worldmedia_browser_scripts/` in both single
+  EXE and portable ZIP builds, and elevated the signed-runtime Portable ZIP as
+  the recommended fastest-launch distribution.
+
+### Visual Polish
+
+- Refined **Browser Home** layout, card depth, pinned shortcut tile hover/focus
+  feedback, favorite card thumbnails/tags, and full-width empty states
+  (`src/styles/browser.css`, `src/modes/browser-dashboard.js`).
+- Elevated **Settings** modal visual rhythm with framed section cards, accent
+  headings, softer row dividers, aligned controls, and responsive compact
+  breakpoints (`src/styles/base.css`).
+- Unified empty-state presentation across **Library**, **Computer**, **Now
+  Playing**, and **Browser** using theme tokens and CSS-only accents (zero SVG,
+  full `prefers-reduced-motion` and `forced-colors` support across all 6
+  themes).
+
+### Reproducible Releases & Windows SmartScreen Readiness
+
+- Added `.github/workflows/release-windows.yml` to build, headless-smoke-test,
+  checksum (`SHA256SUMS.txt`), and optionally Authenticode-sign Windows release
+  artifacts on tag pushes or manual dispatch.
+- Documented SmartScreen submission, SignPath Foundation, Microsoft Trusted
+  Signing, and fast-launch Portable ZIP guidance in `docs/BUILD_WINDOWS.md`.
+
 ## 0.1.23 - 2026-12-01
 
 Two-way **Browser** volume and mute sync with the bottom player bar; dynamic

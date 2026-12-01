@@ -48,7 +48,7 @@ import { onStationImagesChange as appOnStationImagesChange } from '../lib/statio
 import { artworkInitials, initialsHue } from '../lib/initials.js';
 import { createPlayerMeter } from '../lib/player-meter.js';
 import { MEDIA_ADVANCING_EVENT, playClock as appPlayClock } from '../lib/play-clock.js';
-import { COPIED_LABEL, COPIED_MS, COPY_FAILED, COPY_LABEL } from '../lib/song-log-panel.js';
+import { COPIED_LABEL, COPIED_MS, COPY_FAILED, COPY_LABEL } from '../lib/copy-labels.js';
 import { bestStreamAutoOn } from '../lib/best-stream.js';
 import { isTabShown } from '../lib/top-tabs.js';
 import { fetchWikipediaSummary, wikipediaQueryFor } from '../lib/wikipedia.js';

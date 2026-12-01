@@ -236,11 +236,30 @@ test('syncBrowserVolume coalesces rapid updates and posts trailing volume once B
   }
 });
 
+const BROWSER_SCRIPT_FILES = [
+  'media_meta.js',
+  'collect_links.js',
+  'inspect_page.js',
+  'pause_media.js',
+  'resume_media.js',
+  'browser_eq_media.js',
+  'volume_poll.js',
+];
+
+test('all injected Browser page scripts are ASCII and parse cleanly', async () => {
+  for (const name of BROWSER_SCRIPT_FILES) {
+    const source = await readFile(new URL(`../worldmedia_browser_scripts/${name}`, import.meta.url), 'utf8');
+    assert.ok(source.trim().length > 0, `${name} should not be empty`);
+    assert.ok(/^[\x00-\x7f]*$/.test(source), `${name} should be ASCII only`);
+    assert.doesNotThrow(() => new vm.Script(source, { filename: name }), `${name} should parse`);
+  }
+});
+
 test('injected Browser media script syncs HTML5 video and YouTube volume two-way without loops', async () => {
-  const py = await readFile(new URL('../worldmedia_browser.py', import.meta.url), 'utf8');
-  const match = py.match(/_BROWSER_EQ_SCRIPT = r"""([\s\S]*?)"""/);
-  assert.ok(match, 'expected _BROWSER_EQ_SCRIPT in worldmedia_browser.py');
-  const scriptSource = match[1];
+  const scriptSource = await readFile(
+    new URL('../worldmedia_browser_scripts/browser_eq_media.js', import.meta.url),
+    'utf8',
+  );
 
   function createSandbox({ hostname = 'example.org', ytPlayer = null, videos = [], clock }) {
     const winListeners = new Map();

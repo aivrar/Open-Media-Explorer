@@ -5,7 +5,7 @@ The classic single-file artifact and signed-runtime portable fallback are:
 ```text
 dist\WorldMediaWindows.exe
 dist\WorldMediaWindows\WorldMediaWindows.exe
-dist\WorldMediaWindows-0.1.23-portable.zip
+dist\WorldMediaWindows-0.2.0-portable.zip
 ```
 
 `dist\WorldMediaWindows.exe` is the owner-preferred one-file PyInstaller build.
@@ -29,9 +29,47 @@ The launcher is the unmodified, Authenticode-signed `pythonw.exe` from Python's
 official 3.13.14 x64 embedded distribution, renamed to
 `WorldMediaWindows.exe`. A restricted `python313._pth` isolates it from system
 Python installations. This layout avoids generic antivirus detections observed
-against freshly generated unsigned PyInstaller launchers. The build downloads
-the official archive only from `python.org` and verifies its pinned SHA-256
-before extraction.
+against freshly generated unsigned PyInstaller launchers, and skips the
+per-launch `%TEMP%` extraction overhead of a single-file bundle for faster cold
+starts. The build downloads the official archive only from `python.org` and
+verifies its pinned SHA-256 before extraction.
+
+## Windows SmartScreen, Code Signing, And Reproducible CI Releases
+
+Freshly built unsigned Windows executables (`dist\WorldMediaWindows.exe`) often
+trigger the Windows Defender SmartScreen **"Windows protected your PC"** prompt
+on another computer until the binary carries a trusted Authenticode signature
+or builds download reputation.
+
+Recommended options for distributing releases smoothly:
+
+1. **Fast-launch Portable ZIP (`WorldMediaWindows-<version>-portable.zip`)**:
+   Ships the unmodified Python Software Foundation Authenticode-signed launcher
+   (`WorldMediaWindows.exe`) in a ready-to-run folder with no `%TEMP%` unpacking
+   step. This is the fastest-launching distribution and avoids unsigned
+   PyInstaller bootloader heuristics.
+2. **Reproducible GitHub Actions Release Workflow (`.github/workflows/release-windows.yml`)**:
+   Run manually via **Actions -> Release Windows Artifacts -> Run workflow** or
+   automatically on any `v*` tag push. The workflow runs both full test suites,
+   builds both the portable ZIP and single-file EXE, verifies `/api/health`,
+   `/THIRD_PARTY_NOTICES.txt`, and authenticated `/api/shutdown` on the built
+   EXE, and publishes `SHA256SUMS.txt` alongside the build artifacts.
+3. **Optional Authenticode Signing in CI**:
+   Configure repository secrets `WINDOWS_SIGN_PFX_BASE64` and
+   `WINDOWS_SIGN_PFX_PASSWORD` (plus optional repository variable
+   `WINDOWS_SIGN_TIMESTAMP_URL`, defaulting to DigiCert's RFC 3161 server) to
+   have `.github/workflows/release-windows.yml` automatically sign and verify
+   `dist\WorldMediaWindows.exe` with `signtool.exe`. For open-source projects,
+   [SignPath Foundation](https://signpath.org/) (free OSS code signing tied to
+   reproducible GitHub Actions builds) or
+   [Microsoft Trusted Signing](https://azure.microsoft.com/en-us/products/trusted-signing)
+   are the two standard paths to eliminate SmartScreen warnings cleanly.
+4. **Microsoft Security Intelligence False-Positive Submission**:
+   For unsigned single-EXE releases, submit the published `WorldMediaWindows.exe`
+   (as a software developer) to
+   [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission)
+   right after publishing the GitHub Release so Defender definitions whitelist
+   that exact SHA-256.
 
 ## Developer Requirements
 

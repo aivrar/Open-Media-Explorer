@@ -28,6 +28,10 @@ import { openDetail, closeDetail } from '../src/modes/library/detail.js';
 import { applyStationImageList, markStationImageFailed, stationImageSourceFor } from '../src/lib/station-images.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
+// The player bar's code: player.js and the player-*.js modules split out of it.
+const readPlayer = async () => (await Promise.all([
+  'src/lib/player.js', 'src/lib/player-ui.js', 'src/lib/player-browser-sync.js', 'src/lib/player-computer.js',
+].map(read))).join('\n');
 const fav = (id, title = id, extra = {}) => ({
   id, title, type: 'radio', source: 'radio-browser', stream_url: `https://radio.example.org/${id}.mp3`, ...extra,
 });
@@ -229,7 +233,7 @@ test('the Library and the Tuner show the name; search finds both names', () => {
 });
 
 test('the player bar, the song log and the cards follow the name', async () => {
-  const player = await read('src/lib/player.js');
+  const player = await readPlayer();
   // Every place the player bar writes the station name uses the shown name.
   assert.doesNotMatch(player, /setTitleLine\((currentItem\?*|item)\.title/);
   assert.equal(player.match(/elements\.title\.textContent = /g).length, 1, 'only setTitleLine writes it');

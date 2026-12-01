@@ -17,11 +17,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 ASSET_DIR = ROOT / "assets"
 FRONTEND_DIR = ROOT / "frontend"
+BROWSER_SCRIPTS_DIR = ROOT / "worldmedia_browser_scripts"
 DIST_DIR = ROOT / "dist"
 BUILD_DIR = ROOT / "build"
 LOCAL_CACHE_DIR = BUILD_DIR / "local-cache"
 OUTPUT_DIR = DIST_DIR / "WorldMediaWindows"
-ARCHIVE_PATH = DIST_DIR / "WorldMediaWindows-0.1.23-portable.zip"
+ARCHIVE_PATH = DIST_DIR / "WorldMediaWindows-0.2.0-portable.zip"
 PYTHON_VERSION = "3.13.14"
 PYTHON_ARCHIVE = f"python-{PYTHON_VERSION}-embed-amd64.zip"
 PYTHON_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/{PYTHON_ARCHIVE}"
@@ -154,7 +155,7 @@ def write_runtime_configuration() -> None:
     shutil.copy2(ASSET_DIR / "embedded" / "sitecustomize.py", site_packages / "sitecustomize.py")
     manifest = {
         "application": "World Media",
-        "version": "0.1.23",
+        "version": "0.2.0",
         "python": PYTHON_VERSION,
         "python_archive": PYTHON_ARCHIVE,
         "python_archive_sha256": PYTHON_SHA256,
@@ -187,6 +188,7 @@ def assemble_portable_folder() -> None:
     for module in sorted(ROOT.glob("worldmedia_*.py")):
         shutil.copy2(module, OUTPUT_DIR / module.name)
     shutil.copytree(FRONTEND_DIR, OUTPUT_DIR / "frontend")
+    shutil.copytree(BROWSER_SCRIPTS_DIR, OUTPUT_DIR / "worldmedia_browser_scripts")
     shutil.copytree(ASSET_DIR, OUTPUT_DIR / "assets", ignore=shutil.ignore_patterns("embedded"))
     write_runtime_configuration()
 

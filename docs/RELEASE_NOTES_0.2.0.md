@@ -1,0 +1,65 @@
+# Open Media Explorer v0.2.0
+
+A major architecture, startup-speed, packaging, and UI polish milestone:
+modularized monolithic playback and backend files, cut initial frontend JS load
+in half with lazy tab/dialog chunk splitting, sped up cold launch and trimmed
+single-file EXE weight, polished **Browser Home**, **Settings**, and empty
+states across all six themes, and added a reproducible GitHub Actions Windows
+release & optional Authenticode signing workflow.
+
+### Architecture & Modularity
+
+- **Single-owner player controllers:** Split `src/lib/player.js`
+  (4,785 → 3,077 lines) into focused zero-module-state factory modules
+  (`player-ui.js`, `player-browser-sync.js`, `player-computer.js`) with
+  explicit state ownership and zero circular imports.
+- **Modular backend HTTP routes:** Split `worldmedia_server.py`
+  (2,583 → 1,267 lines) into a clean dispatcher plus four domain route modules
+  (`worldmedia_routes_browser.py`, `worldmedia_routes_computer.py`,
+  `worldmedia_routes_capture.py`, `worldmedia_routes_catalog.py`).
+- **Standalone Browser scripts:** Extracted all 7 inline WebView2 JavaScript
+  scripts out of `worldmedia_browser.py` (2,643 → 1,555 lines) into standalone
+  ASCII `.js` files under `worldmedia_browser_scripts/` bundled in both the
+  single EXE and Portable ZIP, with direct JS syntax and loader tests.
+
+### Startup Speed & Packaging Weight
+
+- **52% smaller initial frontend JS bundle:** **Tuner**, **Computer**,
+  **Browser**, **Now Playing**, **About**, **Settings**, and **Song Log** now
+  load on demand via generation-guarded dynamic `import()` chunks, dropping
+  `index-*.js` from **907.9 KB → 432.3 KB**.
+- **Faster Python cold start:** Replaced five separate Windows certificate
+  store loads (`ssl.create_default_context()`) at server import with one
+  thread-safe shared lazy `SSLContext` (~0.59 s saved per launch).
+- **Leaner single-file EXE:** Excluded 20 unused third-party and build-time
+  modules (`cryptography`, `bcrypt`, `setuptools`, `jinja2`, `pydoc_data`,
+  `PyInstaller`, `pefile`, `unittest`, etc.) from `build_single_exe.py`,
+  reducing both binary size and per-launch `%TEMP%` unpacking work.
+
+### Visual Polish Across All 6 Themes
+
+- **Browser Home:** Framed card sections, refined pinned shortcut tiles with
+  contained keyboard focus rings and subtle hover lift, larger favorite card
+  thumbnails and crisp tags, and full-width empty states.
+- **Settings modal:** Framed section cards with accent headings, balanced row
+  spacing, cleaner dividers, aligned controls, and responsive compact rules.
+- **Unified empty states:** Consistent framed surface, CSS-only accent badge
+  (no SVG), and clear typographic hierarchy across **Library**, **Computer**,
+  **Now Playing**, and **Browser** in Light, Dark, Midnight, Forest, Ember, and
+  Amethyst themes.
+
+### Reproducible Releases & SmartScreen Readiness
+
+- Added `.github/workflows/release-windows.yml` for reproducible Windows builds
+  with full test gates, headless EXE smoke testing, `SHA256SUMS.txt`
+  generation, and optional Authenticode signing via repository secrets.
+- Documented Windows SmartScreen guidance, SignPath Foundation / Microsoft
+  Trusted Signing, and the fast-launch signed-runtime Portable ZIP in
+  [docs/BUILD_WINDOWS.md](BUILD_WINDOWS.md).
+
+### Downloads
+
+- **Portable ZIP (Fastest Launch — signed Python launcher, no `%TEMP%` unpack):** `WorldMediaWindows-0.2.0-portable.zip`
+- **Single EXE:** `WorldMediaWindows.exe`
+
+Checksums are verified in [RELEASE_RECORD_0.2.0.md](RELEASE_RECORD_0.2.0.md).

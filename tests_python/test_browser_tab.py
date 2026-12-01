@@ -579,5 +579,47 @@ class CachePolicyTests(unittest.TestCase):
             self.assertTrue(host._disposed)
 
 
+class BrowserScriptLoaderTests(unittest.TestCase):
+    SCRIPT_FILES = {
+        "_MEDIA_META_SCRIPT": "media_meta.js",
+        "_COLLECT_LINKS_SCRIPT": "collect_links.js",
+        "_INSPECT_PAGE_SCRIPT": "inspect_page.js",
+        "_PAUSE_MEDIA_SCRIPT": "pause_media.js",
+        "_RESUME_MEDIA_SCRIPT": "resume_media.js",
+        "_BROWSER_EQ_SCRIPT": "browser_eq_media.js",
+        "_VOLUME_POLL_SCRIPT": "volume_poll.js",
+    }
+
+    def test_source_layout_resolves_scripts_next_to_module(self) -> None:
+        import worldmedia_browser
+
+        expected = Path(worldmedia_browser.__file__).resolve().parent / "worldmedia_browser_scripts"
+        self.assertEqual(worldmedia_browser._scripts_dir(), expected)
+        self.assertTrue(expected.is_dir())
+
+    def test_frozen_layout_resolves_scripts_under_meipass(self) -> None:
+        import sys
+        from unittest import mock
+
+        import worldmedia_browser
+
+        with tempfile.TemporaryDirectory() as temp:
+            with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "_MEIPASS", temp, create=True):
+                self.assertEqual(worldmedia_browser._scripts_dir(), Path(temp) / "worldmedia_browser_scripts")
+
+    def test_all_seven_scripts_load_non_empty_ascii_and_match_constants(self) -> None:
+        import worldmedia_browser
+
+        for constant, filename in self.SCRIPT_FILES.items():
+            with self.subTest(script=filename):
+                loaded = worldmedia_browser._load_script(filename)
+                self.assertTrue(loaded.strip())
+                loaded.encode("ascii")
+                self.assertNotIn("\r", loaded)
+                self.assertEqual(getattr(worldmedia_browser, constant), loaded)
+        self.assertIn("resumeLast", worldmedia_browser._RESUME_MEDIA_SCRIPT)
+        self.assertIn("__wmBrowserMedia", worldmedia_browser._BROWSER_EQ_SCRIPT)
+
+
 if __name__ == "__main__":
     unittest.main()

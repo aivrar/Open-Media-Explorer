@@ -73,6 +73,7 @@ import {
 } from '../lib/played-streams.js';
 import { formatStreamQuality } from '../lib/stream-quality.js';
 import { lastOutsideAnswerAt, onOutsideAnswer } from '../lib/connection-evidence.js';
+import { setTunerBandReader } from '../lib/tuner-band.js';
 
 export { dialTurn, wheelSteps } from './tuner-dial.js';
 
@@ -2076,6 +2077,8 @@ function applyCardSize(size) {
 
 /** The band the Tuner is on ('radio' or 'tv'); used for dropped playlists. */
 export function tunerBand() { return (isOwnBand(state.band) || isWebBand(state.band)) ? '' : state.band; }
+// main.js asks through lib/tuner-band.js, so it need not load this module to know the band.
+setTunerBandReader(tunerBand);
 
 export function bindTunerLayout(host, stage, onLayout, band = () => state.band) {
   const app = host.parentElement;

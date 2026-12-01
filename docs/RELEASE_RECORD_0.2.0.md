@@ -1,0 +1,101 @@
+# v0.2.0 release verification - 2026-12-01
+
+Major architecture, startup-speed, packaging, and UI polish milestone:
+decomposed monolithic playback and backend files (`player.js`,
+`worldmedia_server.py`, and `worldmedia_browser.py`), cut the initial frontend
+JS bundle in half via lazy tab/dialog chunk splitting, sped up cold launch with
+a shared lazy SSL context and 20 PyInstaller excludes (-6.02 MB / -29.6% single
+EXE size), polished **Browser Home**, **Settings**, and empty states across all
+six themes, and added a reproducible GitHub Actions Windows release & optional
+Authenticode signing workflow. See the [release notes](RELEASE_NOTES_0.2.0.md).
+
+## What changed and why
+
+- **Monolithic file breakup (frontend & backend).**
+  - Split `src/lib/player.js` (4,785 -> 3,077 lines) into three zero-module-state
+    factory controllers (`src/lib/player-ui.js` 530 lines,
+    `src/lib/player-browser-sync.js` 396 lines, `src/lib/player-computer.js`
+    1,120 lines) with explicit state ownership, zero circular imports, and all
+    45 public exports preserved.
+  - Split `worldmedia_server.py` (2,583 -> 1,267 lines) into a lean dispatcher
+    plus four flat domain route modules (`worldmedia_routes_browser.py`,
+    `worldmedia_routes_computer.py`, `worldmedia_routes_capture.py`,
+    `worldmedia_routes_catalog.py`) with dynamic module-attribute lookup for
+    full unit-test monkeypatch compatibility.
+  - Extracted all 7 inline WebView2 JavaScript strings out of
+    `worldmedia_browser.py` (2,643 -> 1,555 lines) into standalone ASCII `.js`
+    files under `worldmedia_browser_scripts/` (`browser_eq_media.js`,
+    `collect_links.js`, `media_meta.js`, `inspect_page.js`, `pause_media.js`,
+    `resume_media.js`, `volume_poll.js`) resolved cleanly from both PyInstaller
+    (`sys._MEIPASS`) and portable/source layouts.
+- **Startup speed & packaging weight.**
+  - Converted **Tuner**, **Computer**, **Browser**, **Now Playing**, **About**,
+    **Settings**, and **Song Log** in `src/main.js` to generation-guarded
+    dynamic `import()` chunks (with tiny shared helpers `src/lib/copy-labels.js`
+    and `src/lib/tuner-band.js`), cutting initial `frontend/assets/index-*.js`
+    from **907.9 KB -> 432.3 KB (-52.4%)**.
+  - Replaced five separate `ssl.create_default_context()` calls in
+    `SafeConnector.__init__` (`worldmedia_media.py`) with one thread-safe shared
+    lazy `SSLContext`, removing ~0.59 s of repeated Windows certificate-store
+    loading at startup.
+  - Excluded 20 unused third-party and build-time packages (`cryptography`,
+    `bcrypt`, `jinja2`, `markupsafe`, `setuptools`, `_distutils_hack`,
+    `pkg_resources`, `PyInstaller`, `pefile`, `altgraph`, `win32ctypes`,
+    `pydoc`, `pydoc_data`, `unittest`, `tkinter`, `tomli`, `tomllib`, `curses`,
+    `_pyrepl`, `xmlrpc`) in `build_single_exe.py` and bundled
+    `worldmedia_browser_scripts/` in both `build_single_exe.py` and
+    `build_windows.py`. Single EXE dropped from **20,318,674 bytes ->
+    14,298,885 bytes (-6,019,789 bytes / -29.6%)**.
+- **Visual polish across all 6 themes.**
+  - Refined **Browser Home** card framing, pinned shortcut tiles, favorite
+    cards, and full-width empty states (`src/styles/browser.css`,
+    `src/modes/browser-dashboard.js`).
+  - Upgraded **Settings** modal section cards, accent headings, row dividers,
+    and narrow/short-viewport responsiveness (`src/styles/base.css`).
+  - Unified non-SVG framed empty states across **Library**, **Computer**, **Now
+    Playing**, and **Browser** (`src/styles/base.css`, `library.css`,
+    `computer.css`, `now-playing.css`, `browser.css`).
+- **Reproducible CI release workflow & SmartScreen readiness.**
+  - Added `.github/workflows/release-windows.yml` (test gates, frontend build,
+    portable ZIP + single EXE packaging, optional Authenticode PFX signing,
+    headless EXE smoke test, `SHA256SUMS.txt`, artifact upload) and documented
+    SmartScreen, SignPath Foundation, Microsoft Trusted Signing, and the
+    fast-launch signed-runtime Portable ZIP in `docs/BUILD_WINDOWS.md`.
+
+## Evidence
+
+- `npm run build` produced `v0.2.0` assets with `index-*.js` at `432.3 KB` and
+  all lazy mode/dialog chunks cleanly separated.
+- `ruff check --select F,E9 .` reported 0 issues across all Python files.
+- `npm test` passed 2,355 JavaScript tests (0 failures), including all contract,
+  player, lazy-chunk, accessibility, and browser script syntax tests.
+- `python -m unittest discover -s tests_python -p "test_*.py"` passed 1,089
+  Python tests (0 failures, 15 opt-in live/integration tests skipped).
+- Live Playwright E2E verification in headless Chromium (`1366x860`) against
+  built `frontend/` and an isolated `worldmedia_server` confirmed:
+  - Heavy tab/dialog chunks (`tuner`, `computer`, `browser`, `now-playing`,
+    `about`, `settings`) are NOT fetched on initial Library boot and lazy-load
+    cleanly on demand.
+  - Rapid tab switching (`browser -> tuner -> computer -> now-playing ->
+    library`) settles cleanly on the latest tab without stale renders.
+  - `0.2.0` version displays in Settings and About; visual screenshot
+    verification across Dark and Light themes confirmed clean Browser Home,
+    Settings, Computer, and Now Playing layouts with **0 console errors** and
+    **0 page errors**.
+- Packaged headless smoke checks passed on both built artifacts:
+  - `dist\WorldMediaWindows.exe`: healthy in `2,392 ms`, `/THIRD_PARTY_NOTICES.txt`
+    served `0.2.0`, `/api/v1/browser/state` and `/api/v1/runtime` returned `ok`,
+    authenticated `/api/shutdown` exited cleanly.
+  - `dist\WorldMediaWindows\WorldMediaWindows.exe`: healthy in `1,586 ms`,
+    `Valid` Authenticode signature (`Python Software Foundation`), `0.2.0`
+    notices, `/api/v1/browser/state` and `/api/v1/runtime` `ok`, clean shutdown.
+  - Portable ZIP audit: 637 entries, all 7 `worldmedia_browser_scripts/*.js`
+    files and 4 `worldmedia_routes_*.py` modules present, 0 user-data /
+    `downloads/` / `tools/` / `__pycache__` entries.
+
+## Artifact hashes
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| `WorldMediaWindows.exe` | 14,298,885 | `9EF4F4DC4DE6C17E33C00EDC7AE7DAA38AA59C3130A68D1326374C7138AA2534` |
+| `WorldMediaWindows-0.2.0-portable.zip` | 15,641,753 | `A315D2249117BEA23A1938D69B077F647C2CFF55FC4D4E7FA346D3B9E728BDFF` |
