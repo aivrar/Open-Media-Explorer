@@ -4,6 +4,25 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.1
+
+Musical-responsiveness upgrade for the **Visualizer**, **Studio Equalizer**
+overhaul, **16-style LED sound meter**, four new multi-tone dark themes, and
+community-requested UI polish: enabled Visualizer tone tracking, gentle
+tempo-scaled animation speed (`0.78×–1.25×` inside flash-safety limits),
+>150 BPM slow-drift ceiling fix, `locked` vs `organic` rhythm differentiation
+for fast techno vs fast rock, mood-weighted overlays, excitement-scaled FX
+within user budgets, faster `calm ↔ energetic` transitions, and ±6% live-rock
+tempo tolerance; redesigned the 10-band **Equalizer** with dual-axis tactile
+rotary knobs and Advanced auto-scroll; added **16 distinct LED meter styles**
+with click-to-cycle on the bottom player bar and a toggleable **Now Playing**
+meter stylizer; added **Synthwave**, **Sunset**, **Nordic**, and **Studio**
+themes; fixed Tuner per-dial hover glow, Library/Favorites `Lists` toggle,
+zero-shift Now Playing `MUTED` badge, icon-only Shutdown button, and About
+update reminder.
+[Release notes](../RELEASE_NOTES_0.2.1.md) ·
+[Verification record](../RELEASE_RECORD_0.2.1.md)
+
 ## v0.2.0
 
 Major architecture, startup-speed, packaging, and UI polish milestone: modularized

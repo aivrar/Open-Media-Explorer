@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.2.1 - 2026-12-02
+
+Visualizer musical-responsiveness upgrade, redesigned Studio Equalizer with
+dual-axis rotary knobs, 16-style LED sound visualizer with click-to-cycle and
+Now Playing stylizer, four new multi-tone dark themes, and community UI fixes.
+
+### Visualizer Musical Responsiveness
+
+- **Tone tracking enabled:** Enabled `MOOD_TONE_RELEASED` in `tone.js` so
+  warm, bright, and dark sonic character actively guides scene looks and color
+  feel.
+- **Tempo-scaled animation speed & wider mood contrast:** Added smooth
+  BPM-scaled base motion (`0.78x` slow -> `1.0x` mid -> `1.25x` fast, eased
+  over ~2 s) and wider `MOOD_STRENGTH` (`0.72` / `1.0` / `1.22`), strictly
+  enforced downstream by `flash-limiter.js` speed caps and active-frame slew.
+- **High-BPM slow-drift fix:** Kept >150 BPM tracks capped at the flash-verified
+  `150 BPM` drift ceiling instead of halving 151-200 BPM tracks down to ~80 BPM.
+- **Fast rock vs. fast techno differentiation:** Added a calibrated `rhythm`
+  character signal (`locked`, `organic`, `neutral` with 3-eval hysteresis) and
+  gentle `1.9x` character weighting across scenes, post-FX, and overlays.
+- **Mood-weighted overlays & excitement-scaled FX:** Added gentle `2.5x` mood
+  weighting to overlay shuffle while keeping `color_strobe` roll-time gated and
+  `Lightning` manual-only; dynamically scaled FX density and character with
+  song excitement strictly inside the user's chosen `FX_BUDGETS`,
+  `FX_MAX_ACTIVE`, and `FX_COST_BUDGET` caps.
+- **Faster mood shifts & live-rock tempo continuity:** Added direct
+  `calm <-> energetic` fast-track transitions (`1.5 s` hold, `4.5 s` cooldown),
+  widened ±6% tempo tolerance (`relatedRatio`), bounded harmonic BPM
+  (`60-200 BPM`) with weak-pulse freeze, required sustained post-fill energy
+  before calling drops, and hardened reduced-motion (`still`) / paused / off
+  scene-cap and flash-ledger preservation via motion-only `resetMotion()`.
+
+### Studio Equalizer, 16-Style LED Meter & New Themes
+
+- **Studio Equalizer overhaul:** Redesigned the 10-band EQ panel with tactile
+  dual-axis (vertical + horizontal) rotary knobs for smooth fine-tuning, clearer
+  readouts, and automatic scroll-into-view when expanding **Advanced**.
+- **16 distinct LED sound meter styles:** Added 16 distinct styles (including
+  Classic LED, Analog VU needle, Stereo Rails, Arc Gauge, Dot Matrix, Harmonic
+  Ribbons, Pulse Rings, Waterfall, Starburst, and more). Click directly on the
+  bottom-bar meter to cycle styles, or toggle **Show/Hide** on the **Now
+  Playing** meter stylizer to browse and preview styles cleanly.
+- **Four new multi-tone dark themes:** Added **Synthwave**, **Sunset**,
+  **Nordic**, and **Studio** alongside the existing six themes.
+
+### UI Polish & Community Fixes
+
+- **Tuner per-dial hover glow:** Hovering a Tuner dial highlights only that
+  individual dial instead of glowing all dials together.
+- **Library/Favorites `Lists` button toggle:** Clicking `Lists` now toggles the
+  lists drawer cleanly on and off.
+- **Zero-shift Now Playing `MUTED` badge:** Muting shows a crisp `MUTED` badge
+  without shifting adjacent controls.
+- **Icon-only Shutdown button & About update note:** Streamlined the header
+  Shutdown control to an icon-only button and added a reminder on **About** to
+  check for updates often.
+
 ## 0.2.0 - 2026-12-01
 
 Major architecture, startup-speed, packaging, and UI polish milestone:
