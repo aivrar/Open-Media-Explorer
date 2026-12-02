@@ -99,6 +99,31 @@ export const FX_TABLE = Object.freeze({
     links: { zoom: 'punch' },
   },
 
+  crystal_facets: {
+    character: 'geometric', cost: 'medium', weight: 0.7, tags: ['calm', 'lively'], groups: ['replace'],
+    ranges: { scale: [0.04, 0.16], mix: MIX }, links: { scale: 'size' },
+  },
+  liquid_glass: {
+    character: 'organic', cost: 'light', weight: 0.6, tags: ['calm'], groups: ['geometry'],
+    ranges: { strength: { strength: [0.008, 0.045] }, mix: MIX }, links: { strength: 'size' },
+  },
+  neon_contour: {
+    character: 'geometric', cost: 'light', weight: 0.7, tags: ['lively', 'calm'], groups: [],
+    ranges: { density: [3, 12], mix: MIX }, links: { density: 'detail' },
+  },
+  fractal_mirror: {
+    character: 'geometric', cost: 'light', weight: 0.8, tags: ['lively'], groups: ['geometry'],
+    ranges: { angle: [-0.78, 0.78], mix: MIX }, links: { angle: 'punch' },
+  },
+  starburst_glint: {
+    character: 'geometric', cost: 'medium', weight: 0.5, tags: ['calm', 'lively'], groups: ['glow'],
+    ranges: { mode: { pick: [0, 1, 2] }, radius: [0.008, 0.045], mix: MIX }, links: { radius: 'size' },
+  },
+  velvet_duotone: {
+    character: 'organic', cost: 'light', weight: 0.6, tags: ['calm', 'lively'], groups: [],
+    ranges: { amount: { strength: [0.3, 0.75] }, shift: [0, 1], mix: MIX }, links: { shift: 'size' },
+  },
+
   /* ---- Distort ---- */
   mirror: {
     character: 'geometric',
@@ -400,6 +425,7 @@ export const FX_TABLE = Object.freeze({
  *  light into larger ones (Kaleidoscope 0.018 to 0.083, Liquid Light 0.007
  *  to 0.074, Mandelbrot 0.014 to 0.075, strong, the most of 9 scenes 0.085). */
 export const FX_LIVELY = Object.freeze(new Set([
+  'crystal_facets', 'liquid_glass', 'neon_contour', 'fractal_mirror', 'starburst_glint',
   'anamorphic', 'color_wash', 'datamosh', 'dither', 'droste', 'edge_glow', 'glitch', 'god_rays', 'grain',
   'hyperbolic_warp', 'kaleido_spin', 'mirror', 'palette_map', 'posterize', 'stained_glass', 'swirl', 'vhs',
 ]));
@@ -468,6 +494,10 @@ export const FX_CLASHES = Object.freeze([
   ['kaleido_spin', 'mirror'],
   ['kaleido_spin', 'droste'],
   ['kaleido_spin', 'hyperbolic_warp'],
+  ['fractal_mirror', 'mirror'],
+  ['fractal_mirror', 'kaleido_spin'],
+  ['fractal_mirror', 'droste'],
+  ['fractal_mirror', 'hyperbolic_warp'],
   ['hyperbolic_warp', 'fisheye'],
   ['zoom_blur', 'tilt_shift'],
   ['zoom_blur', 'trails'],

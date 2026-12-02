@@ -25,6 +25,14 @@ export const OWN_SCENES_PROPOSED = Object.freeze({
   hyper_carpet: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
   julia_morph: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
   prism_temple: Object.freeze({ cost: 'heavy', maxSpeed: 1.5, drift: true }),
+  chromatic_wormhole: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
+  lotus_portal: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
+  mobius_infinity: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  ferrofluid_bloom: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  batik_silk: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  kaleidosphere: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  mirror_corridor: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
+  moire_mandala: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
 });
 
 /** The settings used by the renderer and the scene picker. */
@@ -44,7 +52,7 @@ const own = (id, name, category, base, mood, hue, load, character) => Object.fre
   hue,
   ...(character ? { character } : {}),
   maxSpeed: OWN_SCENES_SETTINGS[id].maxSpeed,
-  fxCalm: false,
+  fxCalm: OWN_SCENES_SETTINGS[id].fxCalm ?? false,
   fxNone: false,
   fxLeftOut: NO_FX_LEFT_OUT,
   // Drift where allowed: the scene's own plan (drift.js), chosen automatically.
@@ -68,6 +76,14 @@ export const OWN_SCENE_ENTRIES = Object.freeze([
   own('hyper_carpet', 'Hyper Carpet', 'Fractals', 'hyper-carpet', 'lively', 'rainbow', () => import('./own/hyper-carpet.js'), 'geometric'),
   own('julia_morph', 'Julia Morph', 'Fractals', 'julia-morph', 'lively', 'rainbow', () => import('./own/julia-morph.js'), 'organic'),
   own('prism_temple', 'Prism Temple', 'Fractals', 'prism-temple', 'calm', 'rainbow', () => import('./own/prism-temple.js'), 'geometric'),
+  own('chromatic_wormhole', 'Chromatic Wormhole', 'Optical', 'chromatic-wormhole', 'lively', 'rainbow', () => import('./own/chromatic-wormhole.js'), 'geometric'),
+  own('lotus_portal', 'Sacred Lotus Portal', 'Optical', 'lotus-portal', 'calm', 'rainbow', () => import('./own/lotus-portal.js'), 'organic'),
+  own('mobius_infinity', 'Mobius Infinity', 'Optical', 'mobius-infinity', 'calm', 'rainbow', () => import('./own/mobius-infinity.js'), 'geometric'),
+  own('ferrofluid_bloom', 'Opalescent Ferrofluid', 'Optical', 'ferrofluid-bloom', 'lively', 'rainbow', () => import('./own/ferrofluid-bloom.js'), 'organic'),
+  own('batik_silk', 'Psychedelic Batik', 'Patterns', 'batik-silk', 'calm', 'rainbow', () => import('./own/batik-silk.js'), 'organic'),
+  own('kaleidosphere', 'Kaleidosphere', 'Optical', 'kaleidosphere', 'lively', 'rainbow', () => import('./own/kaleidosphere.js'), 'geometric'),
+  own('mirror_corridor', 'Mirror Corridor', 'Optical', 'mirror-corridor', 'lively', 'rainbow', () => import('./own/mirror-corridor.js'), 'geometric'),
+  own('moire_mandala', 'Moire Mandala', 'Patterns', 'moire-mandala', 'lively', 'rainbow', () => import('./own/moire-mandala.js'), 'geometric'),
 ]);
 
 /** World Media's own scenes offered: all of them once released, else none. */

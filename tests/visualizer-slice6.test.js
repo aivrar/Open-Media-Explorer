@@ -98,8 +98,8 @@ test('the catalog: every Psychedelia overlay is offered or left out with a reaso
       }
     }
   }
-  // Eleven original overlays plus the six cosmic patterns.
-  assert.equal(OVERLAY_IDS.filter((id) => overlayRow(id).source === 'ours').length, 17);
+  // Eleven original overlays plus both waves of six cosmic patterns.
+  assert.equal(OVERLAY_IDS.filter((id) => overlayRow(id).source === 'ours').length, 23);
 });
 
 test('flash rules of the catalog: no flicker, no free run, Lightning by hand only and low, full-screen ones only on top', () => {

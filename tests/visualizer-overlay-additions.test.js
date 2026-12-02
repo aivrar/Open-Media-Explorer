@@ -44,7 +44,7 @@ test('released: every addition is on, added after what was there (nothing renumb
   const added = Object.keys(HELD_OVERLAY_ROWS);
   assert.deepEqual(added, ['ripples', 'fireflies', 'orbits']);
   const strobe = OVERLAY_IDS.indexOf('color_strobe');
-  assert.equal(strobe, OVERLAY_IDS.length - 10);
+  assert.equal(strobe, 25, 'the last overlay in the original release');
   assert.deepEqual(OVERLAY_IDS.slice(strobe + 1, strobe + 4), added);
   for (const id of added) {
     assert.equal(overlayRow(id), HELD_OVERLAY_ROWS[id]);

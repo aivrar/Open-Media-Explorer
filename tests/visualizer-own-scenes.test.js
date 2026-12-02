@@ -19,6 +19,8 @@ const IDS = Object.freeze([
   'band_ridges', 'band_ring', 'hex_weave', 'contour_lines', 'petal_bloom',
   'nebula_orbit', 'apollonian_glass', 'escher_mirrors', 'magnetic_basins',
   'biomorph_reef', 'hyper_carpet', 'julia_morph', 'prism_temple',
+  'chromatic_wormhole', 'lotus_portal', 'mobius_infinity', 'ferrofluid_bloom',
+  'batik_silk', 'kaleidosphere', 'mirror_corridor', 'moire_mandala',
 ]);
 const source = (entry) => readFileSync(join('src', 'visualizer', entry.file), 'utf8');
 
@@ -40,6 +42,8 @@ test('released: original scenes are offered with their assigned cost, a 1.5x spe
     band_ridges: 'light', band_ring: 'light', hex_weave: 'light', contour_lines: 'medium', petal_bloom: 'light',
     nebula_orbit: 'medium', apollonian_glass: 'medium', escher_mirrors: 'medium', magnetic_basins: 'medium',
     biomorph_reef: 'medium', hyper_carpet: 'light', julia_morph: 'medium', prism_temple: 'heavy',
+    chromatic_wormhole: 'light', lotus_portal: 'light', mobius_infinity: 'medium', ferrofluid_bloom: 'medium',
+    batik_silk: 'medium', kaleidosphere: 'medium', mirror_corridor: 'light', moire_mandala: 'light',
   });
   for (const entry of OWN_SCENE_ENTRIES) {
     assert.ok(SCENES.includes(entry), entry.id);
@@ -48,7 +52,7 @@ test('released: original scenes are offered with their assigned cost, a 1.5x spe
     assert.equal(entry.maxSpeed, 1.5);
     assert.equal(entry.drift, undefined, `${entry.id}: drift, its own plan`);
     assert.equal(entry.fxNone, false);
-    assert.equal(entry.fxCalm, false);
+    assert.equal(entry.fxCalm, OWN_SCENES_PROPOSED[entry.id].fxCalm ?? false);
     assert.equal(entry.links, null);
     assert.equal(entry.audio, 'shader');
     assert.match(entry.mood, /^(calm|lively)$/);

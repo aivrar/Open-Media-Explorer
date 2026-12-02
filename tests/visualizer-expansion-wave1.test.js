@@ -155,7 +155,8 @@ test('calm scenes omit hyperbolic_warp and manual geometry and feedback clashes 
 });
 
 test('cosmic overlays draw at all detail levels with finite coordinates and zero shadow blur', () => {
-  assert.deepEqual(OVERLAY_IDS.slice(-6), overlays);
+  const start = OVERLAY_IDS.indexOf('orbits') + 1;
+  assert.deepEqual(OVERLAY_IDS.slice(start, start + overlays.length), overlays);
   for (const id of overlays) {
     assert.equal(OVERLAY_TABLE[id].source, 'ours');
     const pattern = OVERLAY_PATTERNS[id];

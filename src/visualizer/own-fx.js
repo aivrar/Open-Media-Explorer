@@ -20,6 +20,21 @@ vec3 sampleLinear(vec2 uv) { return srgbToLinear(texture2D(u_tex, uv).rgb); }
 vec3 atLuminance(vec3 pigment, float y) { return fitChroma(pigment - dot(pigment, w), y); }
 `;
 
+// The post chain uses GL_LINEAR on sRGB-encoded RGBA textures. Fetch exact
+// texel centres so fractional displacements blend the decoded colours.
+const bilinear = `
+vec3 sampleLinearBilinear(vec2 uv) {
+    vec2 pixel = uv * u_resolution - 0.5;
+    vec2 centre = floor(pixel) + 0.5;
+    vec2 weight = fract(pixel);
+    vec3 a = sampleLinear(centre / u_resolution);
+    vec3 b = sampleLinear((centre + vec2(1.0, 0.0)) / u_resolution);
+    vec3 c = sampleLinear((centre + vec2(0.0, 1.0)) / u_resolution);
+    vec3 d = sampleLinear((centre + vec2(1.0, 1.0)) / u_resolution);
+    return mix(mix(a, b, weight.x), mix(c, d, weight.x), weight.y);
+}
+`;
+
 const geometry = SAFE_ATAN_GLSL + `
 float aspect() { return u_resolution.x / max(1.0, u_resolution.y); }
 vec2 texPoint(vec2 p) {
@@ -28,6 +43,24 @@ vec2 texPoint(vec2 p) {
 }
 vec2 screenPoint() { return (v_uv-0.5) * vec2(aspect(), 1.0); }
 mat2 rotateBy(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
+`;
+
+// A displaced tap, bevel or diffraction ray contributes pigment at the
+// original pixel's Rec. 709 luminance. The mix slider also works in linear light.
+const pigmentPass = chroma + `
+vec4 compositePigment(vec3 base, vec3 pigment, float coverage) {
+    vec3 fitted = atLuminance(pigment, dot(base,w));
+    return vec4(linearToSrgb(mix(base, fitted, u_mix*coverage)), 1.0);
+}
+`;
+
+// Carry a little of the displaced sample's tonal contrast as chroma, so
+// a mirror or refraction can still be seen on a monochrome scene.
+const refraction = geometry + pigmentPass + bilinear + `
+vec3 refractedInk(vec3 base, vec3 tap) {
+    float contrast = dot(tap-base,w);
+    return tap + contrast*vec3(0.21,-0.08,0.34);
+}
 `;
 
 export const OWN_FX_DEFS = Object.freeze([
@@ -129,4 +162,110 @@ void main() {
     float k = pow(clamp(u_amount * u_mix, 0.0, 0.96), max(u_fstep, 0.001));
     gl_FragColor = vec4(linearToSrgb(mix(rgb, echo, k)), 1.0);
 }`, { history: true }),
+  pass('crystal_facets', 'Crystal Facets', 'Stylize', {
+    scale: number('Facet size', 0.04, 0.16, 0.085, 0.001),
+  }, refraction + `
+vec2 jewelSite(vec2 cell) {
+    // Keep each site in its central third for a bounded neighbourhood search.
+    vec2 hash = fract(sin(vec2(dot(cell,vec2(17.1,61.7)),dot(cell,vec2(47.3,29.9))))*4375.31);
+    return 0.5 + 0.17*sin(6.283185*hash + 0.18*u_time);
+}
+void main() {
+    vec2 p = screenPoint();
+    vec2 grid = p/u_scale, local = fract(grid);
+    float first = 9.0, second = 9.0;
+    vec2 normal = vec2(0.0);
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            vec2 cell = vec2(float(i),float(j));
+            vec2 offset = cell + jewelSite(floor(grid)+cell) - local;
+            float d = dot(offset,offset);
+            if (d < first) {
+                second = first;
+                first = d;
+                normal = offset;
+            } else {
+                second = min(second,d);
+            }
+        }
+    }
+    float bevel = 1.0-smoothstep(0.0,0.16,second-first);
+    vec3 tap = sampleLinearBilinear(texPoint(p + 0.72*u_scale*normal));
+    vec3 prism = 0.5+0.5*cos(vec3(0.0,2.1,4.2)+4.0*normal.x+0.27*u_time);
+    vec3 base = sampleLinear(v_uv);
+    gl_FragColor = compositePigment(base, mix(refractedInk(base,tap),prism,0.35*bevel), 0.92);
+}`),
+  pass('liquid_glass', 'Liquid Glass', 'Distort', {
+    strength: number('Refraction', 0.002, 0.055, 0.027, 0.001),
+  }, refraction + `
+void main() {
+    vec2 p = screenPoint();
+    vec2 ripple = vec2(sin(10.0*p.y+0.31*u_time),cos(8.0*p.x-0.26*u_time));
+    vec2 curl = ripple + 0.42*sin(17.0*p.yx+1.6*ripple.yx);
+    vec3 glass = sampleLinearBilinear(texPoint(p+u_strength*curl));
+    vec3 base = sampleLinear(v_uv);
+    gl_FragColor = compositePigment(base, refractedInk(base,glass), 1.0);
+}`),
+  pass('neon_contour', 'Neon Contour', 'Stylize', {
+    density: number('Band density', 3, 12, 7),
+  }, pigmentPass + `
+void main() {
+    vec3 base = sampleLinear(v_uv);
+    float y = dot(base,w);
+    float bands = sqrt(y)*u_density;
+    float line = 1.0-smoothstep(0.025,0.20,abs(fract(bands)-0.5));
+    vec3 dye = 0.5+0.5*cos(vec3(0.0,2.1,4.2)+bands*1.5+0.27*u_time);
+    gl_FragColor = compositePigment(base, dye, 0.74*line);
+}`),
+  pass('fractal_mirror', 'Fractal Mirror', 'Distort', {
+    angle: number('Fold angle', -0.78, 0.78, 0.32),
+  }, refraction + `
+void main() {
+    vec2 p = rotateBy(u_angle)*screenPoint();
+    for (int i = 0; i < 2; i++) {
+        p = abs(p);
+        if (p.y > p.x) p = p.yx;
+        p = rotateBy(0.785398)*(2.0*p-vec2(0.48,0.18));
+    }
+    vec3 folded = sampleLinearBilinear(texPoint(p*0.72));
+    vec3 base = sampleLinear(v_uv);
+    gl_FragColor = compositePigment(base, refractedInk(base,folded), 1.0);
+}`),
+  pass('starburst_glint', 'Starburst Glint', 'Glow & Blur', {
+    mode: mode(['4 points', '6 points', '8 points']), radius: number('Ray length', 0.008, 0.045, 0.025, 0.001),
+  }, geometry + pigmentPass + bilinear + `
+void main() {
+    vec3 base = sampleLinear(v_uv);
+    float y = dot(base,w), peak = 0.0;
+    vec3 spectrum = vec3(0.0);
+    float axes = u_mode+2.0;
+    for (int i = 0; i < 4; i++) {
+        if (float(i) >= axes) break;
+        float a = 3.141593*float(i)/axes + 0.12*sin(0.20*u_time);
+        vec2 ray = u_radius*vec2(cos(a)/aspect(),sin(a));
+        float arm = 0.0;
+        for (int j = 1; j <= 3; j++) {
+            float d = float(j)/3.0;
+            float hot = max(dot(sampleLinearBilinear(v_uv+d*ray),w),dot(sampleLinearBilinear(v_uv-d*ray),w));
+            arm = max(arm, smoothstep(0.48,0.90,hot)*smoothstep(0.02,0.42,hot-y)*(1.0-0.59*d));
+        }
+        spectrum += arm*(0.5+0.5*cos(vec3(0.0,2.1,4.2)+2.0*a+0.18*u_time));
+        peak = max(peak,arm);
+    }
+    gl_FragColor = compositePigment(base, spectrum/max(axes*peak,0.001), 0.68*peak);
+}`),
+  pass('velvet_duotone', 'Velvet Duotone', 'Colour', {
+    amount: number('Amount', 0, 1, 0.58), shift: number('Hue shift', 0, 1, 0.22),
+  }, pigmentPass + `
+void main() {
+    vec3 base = sampleLinear(v_uv);
+    float y = dot(base,w);
+    vec3 violet = srgbToLinear(vec3(0.39,0.08,0.67));
+    vec3 orchid = srgbToLinear(vec3(0.98,0.18,0.61));
+    vec3 amber = srgbToLinear(vec3(1.0,0.78,0.30));
+    vec3 ink = mix(violet,orchid,smoothstep(0.01,0.35,y));
+    ink = mix(ink,amber,smoothstep(0.35,0.90,y));
+    ink = rotateChroma(ink, 6.283185*u_shift + 0.35*sin(u_time*0.12));
+    gl_FragColor = compositePigment(base, ink, u_amount);
+}`),
 ]);

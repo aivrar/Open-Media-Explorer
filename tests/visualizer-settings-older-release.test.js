@@ -98,7 +98,8 @@ test('the 0.1.12 overlay list excludes later additions', () => {
   for (const id of OVERLAY_IDS_0112) assert.equal(olderReleaseReadsOverlay(id), true, id);
   const newer = OVERLAY_IDS.filter((id) => !OVERLAY_IDS_0112.includes(id));
   assert.deepEqual(newer, [...Object.keys(HELD_OVERLAY_ROWS),
-    'chroma_mandala', 'flower_of_life', 'hypno_spirals', 'beat_halos', 'dreamcatcher', 'floating_prisms']);
+    'chroma_mandala', 'flower_of_life', 'hypno_spirals', 'beat_halos', 'dreamcatcher', 'floating_prisms',
+    'spiro_lace', 'aurora_curtains', 'fractal_ferns', 'lissajous_rings', 'stardust_trails', 'sonic_frame']);
   for (const id of newer) assert.equal(olderReleaseReadsOverlay(id), false, id);
   // Its five blend letters only.
   for (const letter of 'asmod') assert.equal(olderReleaseReadsOverlay(`petals~${letter}`), true, letter);

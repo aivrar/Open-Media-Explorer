@@ -773,6 +773,151 @@ const floatingPrisms = filigree((ctx, st, env, r, t) => {
   }
 });
 
+// Blend whole harmonics so the curves stay closed throughout a sound change.
+const spiroLace = filigree((ctx, st, env, r, t) => {
+  const steps = Math.round(96 + 112*env.detail);
+  const morph = 0.15 + 0.62*st.bass + 0.10*Math.sin(0.23*t);
+  ctx.rotate(0.045*t);
+  for (let strand = 0; strand < 3; strand++) {
+    const offset = strand*0.24 + 0.28*st.mid;
+    ctx.beginPath();
+    for (let j = 0; j <= steps; j++) {
+      const a = TAU*j/steps;
+      const x = 0.59*Math.cos(a) + 0.38*((1-morph)*Math.cos(4*a+offset) + morph*Math.cos(6*a-offset));
+      const y = 0.59*Math.sin(a) - 0.38*((1-morph)*Math.sin(4*a+offset) + morph*Math.sin(6*a-offset));
+      if (j === 0) ctx.moveTo(r*x,r*y); else ctx.lineTo(r*x,r*y);
+    }
+    ctx.strokeStyle = hsl(env.hue + 5*t + 49*strand, 68, 0.44);
+    ctx.stroke();
+  }
+});
+
+const auroraCurtains = filigree((ctx, st, env, r, t) => {
+  const steps = Math.round(20+18*env.detail);
+  for (let k = 0; k < 3; k++) {
+    const hue = [147, 264, 184][k] + 13*Math.sin(0.14*t+k+env.hue/180);
+    const top = -0.5*env.h;
+    const depth = r*(0.34+0.13*k);
+    const light = ctx.createLinearGradient(0,top,0,top+depth+0.22*env.h);
+    light.addColorStop(0,hsl(hue,56,0));
+    light.addColorStop(0.7,hsl(hue,63,0.08));
+    light.addColorStop(1,hsl(hue+18,70,0.22));
+    ctx.beginPath();
+    for (let j = 0; j <= steps; j++) {
+      const u = j/steps, x = env.w*(u-0.5);
+      const wave = Math.sin(6*u+0.21*t+k) + 0.26*Math.sin(19*u-0.28*t+k);
+      const y = top+env.h*0.10+depth*(0.76+0.22*wave+0.08*st.mid);
+      if (j === 0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.strokeStyle = hsl(hue,68,0.22);
+    ctx.stroke();
+    ctx.lineTo(env.w/2,top);
+    ctx.lineTo(-env.w/2,top);
+    ctx.closePath();
+    ctx.fillStyle = light;
+    ctx.fill();
+  }
+});
+
+const fractalFerns = filigree((ctx, st, env, r, t) => {
+  const depth = Math.min(4, Math.round(2+2*env.detail));
+  const sway = 0.07*Math.sin(0.38*t) + 0.07*st.mid;
+  // Short paired pinnae and a longer rachis; all three children lose a level.
+  function frond(x, y, length, angle, level) {
+    const endX = x+length*Math.cos(angle), endY = y+length*Math.sin(angle);
+    ctx.moveTo(x,y);
+    ctx.quadraticCurveTo(x+length*0.54*Math.cos(angle-0.10), y+length*0.54*Math.sin(angle-0.10), endX,endY);
+    if (level === 0) return;
+    frond(endX,endY,length*0.76,angle+sway,level-1);
+    frond(endX,endY,length*0.56,angle-0.70+sway,level-1);
+    frond(endX,endY,length*0.53,angle+0.74+sway,level-1);
+  }
+  for (let corner = 0; corner < 4; corner++) {
+    ctx.save();
+    ctx.scale(corner%2 ? -1 : 1, corner < 2 ? 1 : -1);
+    ctx.beginPath();
+    frond(-env.w/2,env.h/2,0.28*r,-0.81+0.055*Math.sin(0.27*t+corner),depth);
+    ctx.strokeStyle = hsl(env.hue+corner*24+0.9*t, 67, 0.46);
+    ctx.stroke();
+    ctx.restore();
+  }
+});
+
+const lissajousRings = filigree((ctx, st, env, r, t) => {
+  const steps = Math.round(72+80*env.detail);
+  const morph = 0.24+0.44*st.mid+0.15*Math.sin(0.18*t);
+  const tilt = 0.37+0.21*Math.sin(0.11*t);
+  for (let ring = 0; ring < 3; ring++) {
+    const phase = ring*TAU/3+0.15*t;
+    ctx.beginPath();
+    for (let j = 0; j <= steps; j++) {
+      const a = TAU*j/steps;
+      const x = (1-morph)*Math.sin(2*a+phase) + morph*Math.sin(3*a+phase);
+      const y = 0.72*Math.sin(3*a-phase), z = 0.64*Math.cos(a+phase);
+      const depth = z*Math.cos(tilt)+y*Math.sin(tilt);
+      const scale = r*0.83/(1-0.19*depth);
+      const px = x*scale, py = (y*Math.cos(tilt)-z*Math.sin(tilt))*scale;
+      if (j === 0) ctx.moveTo(px,py); else ctx.lineTo(px,py);
+    }
+    ctx.strokeStyle = hsl(env.hue + 83*ring + 6*t, 66, 0.43);
+    ctx.stroke();
+  }
+});
+
+const stardustTrails = filigree((ctx, st, env, r, t) => {
+  const count = Math.round(3+4*env.detail);
+  const unit = lineScale(env);
+  for (let comet = 0; comet < count; comet++) {
+    const head = comet*2.4 + t*(0.15+0.012*comet);
+    const hue = env.hue+37*comet+3*t;
+    const xAt = a => Math.cos(a)*env.w*0.36 + r*0.14*Math.cos(2*a+comet);
+    const yAt = a => r*(0.76*Math.sin(a+comet)+0.16*Math.sin(3*a+0.09*t));
+    const tail = head-0.71;
+    const gradient = ctx.createLinearGradient(xAt(tail),yAt(tail),xAt(head),yAt(head));
+    gradient.addColorStop(0,hsl(hue,75,0));
+    gradient.addColorStop(0.6,hsl(hue+18,75,0.16));
+    gradient.addColorStop(1,hsl(hue+35,75,0.43));
+    ctx.beginPath();
+    ctx.moveTo(xAt(tail),yAt(tail));
+    for (let j = 1; j <= 12; j++) {
+      const a = tail+0.71*j/12;
+      ctx.lineTo(xAt(a),yAt(a));
+    }
+    ctx.strokeStyle = gradient;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(xAt(head),yAt(head),(1.4+0.5*st.high)*unit,0,TAU);
+    ctx.fillStyle = hsl(hue+40,82,0.58);
+    ctx.fill();
+  }
+});
+
+const sonicFrame = filigree((ctx, st, env, r, t) => {
+  const shells = Math.round(1+2*env.detail);
+  const margin = Math.min(env.w,env.h)*0.025;
+  for (let corner = 0; corner < 4; corner++) {
+    ctx.save();
+    ctx.scale(corner%2 ? -1 : 1, corner < 2 ? 1 : -1);
+    ctx.translate(-env.w/2,-env.h/2);
+    for (let k = 0; k < shells; k++) {
+      const inset = margin*(1+0.52*k+0.10*st.bass);
+      const cut = r*(0.10+0.030*k+0.015*st.high);
+      const reach = 0.29+0.04*Math.sin(t*0.32+k)+0.045*st.bass;
+      ctx.beginPath();
+      ctx.moveTo(env.w*reach,inset);
+      ctx.lineTo(inset+cut,inset);
+      ctx.lineTo(inset,inset+cut);
+      ctx.lineTo(inset,env.h*reach);
+      ctx.moveTo(inset+cut*0.48,inset);
+      ctx.lineTo(inset+cut*0.65,inset+cut*0.65);
+      ctx.lineTo(inset,inset+cut*0.48);
+      ctx.strokeStyle = hsl(env.hue + 23*k + 5*t + 12*st.high, 65, 0.36);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+});
+
 export const OVERLAY_PATTERNS = Object.freeze({
   petals,
   ribbons,
@@ -789,6 +934,12 @@ export const OVERLAY_PATTERNS = Object.freeze({
   beat_halos: beatHalos,
   dreamcatcher,
   floating_prisms: floatingPrisms,
+  spiro_lace: spiroLace,
+  aurora_curtains: auroraCurtains,
+  fractal_ferns: fractalFerns,
+  lissajous_rings: lissajousRings,
+  stardust_trails: stardustTrails,
+  sonic_frame: sonicFrame,
 });
 
 /** The values a pattern draws with: `values` kept to its params' ranges,

@@ -435,6 +435,12 @@ export const OVERLAY_TABLE = Object.freeze({
   beat_halos: cosmicPattern('Beat Halos', ['lively'], 'geometric', 'light', 'trigger'),
   dreamcatcher: cosmicPattern('Dreamcatcher', ['calm'], 'organic', 'medium'),
   floating_prisms: cosmicPattern('Floating Prisms', ['calm', 'lively'], 'geometric', 'light'),
+  spiro_lace: cosmicPattern('Spirograph Lace', ['calm', 'lively'], 'geometric', 'light'),
+  aurora_curtains: { ...cosmicPattern('Aurora Curtains', ['calm'], 'organic', 'light'), blends: SOFT, anchored: true },
+  fractal_ferns: { ...cosmicPattern('Fractal Ferns', ['calm'], 'organic', 'medium'), anchored: true },
+  lissajous_rings: cosmicPattern('Lissajous Rings', ['lively'], 'geometric', 'light'),
+  stardust_trails: { ...cosmicPattern('Stardust Trails', ['calm'], 'organic', 'light'), blends: SOFT },
+  sonic_frame: { ...cosmicPattern('Sonic Frame', ['lively'], 'geometric', 'light'), blends: SOFT, anchored: true },
 });
 
 /** Psychedelia overlays not offered, and why. */

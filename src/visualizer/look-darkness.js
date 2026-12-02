@@ -1,6 +1,6 @@
 /**
  * Each look's darkness, 0 (bright) to 1 (dark), from its mean brightness
- * in the brightness sweep (456 rows, 111 scenes). Made by
+ * in the brightness sweep (488 rows, 119 scenes). Made by
  * scripts/look_darkness.mjs; do not edit by hand, run it again on a new
  * table. `d`: the scene as it starts (looks.js startLook);
  * a number: that look. A scene or look not in it has no darkness (the
@@ -14,10 +14,12 @@ export const LOOK_DARKNESS = Object.freeze({
   aurora: { d: 0.8, 1: 0.89, 2: 0.84, 3: 0.82 },
   band_ridges: { d: 0.87, 1: 0.97, 2: 0.91, 3: 0.95 },
   band_ring: { d: 0.96, 1: 0.98, 2: 0.93, 3: 0.93 },
+  batik_silk: { d: 0.4, 1: 0.5, 2: 0.4, 3: 0.4 },
   biomorph_reef: { d: 0.38, 1: 0.38, 2: 0.38, 3: 0.38 },
   black_hole: { d: 0.79, 1: 0.75, 2: 0.78, 3: 0.87 },
   buddhabrot_lab: { d: 0.18, 1: 0.19, 2: 0.41, 3: 0.33, 4: 0.12, 5: 0.34 },
   burning_ship: { d: 0.4, 0: 0.63, 1: 0.63, 2: 0.33, 3: 0.69, 4: 0.42 },
+  chromatic_wormhole: { d: 0.62, 1: 0.66, 2: 0.55, 3: 0.47 },
   color_cycle: { d: 0, 1: 0.19, 2: 0.04, 3: 0, 4: 0 },
   contour_lines: { d: 0.94, 1: 0.94, 2: 0.94, 3: 0.91 },
   crystal_geode: { d: 0.18, 1: 0.17, 2: 0, 3: 0.05, 4: 0, 5: 0, 6: 0 },
@@ -33,6 +35,7 @@ export const LOOK_DARKNESS = Object.freeze({
   escher_mirrors: { d: 0.4, 1: 0.4, 2: 0.4, 3: 0.4 },
   fbm: { d: 0.29, 1: 0.31, 2: 0, 3: 0.59, 4: 0 },
   feedback: { d: 0 },
+  ferrofluid_bloom: { d: 0.46, 1: 0.35, 2: 0.35, 3: 0.36 },
   fire: { d: 0.64, 1: 0.7, 2: 0.56, 3: 0.76, 4: 0.65 },
   flowfield: { d: 0.57, 1: 0.66 },
   fluid_ink: { d: 0.92, 1: 0.93, 2: 0.88, 3: 0 },
@@ -53,6 +56,7 @@ export const LOOK_DARKNESS = Object.freeze({
   julia: { d: 0.39, 1: 0.93, 2: 0.84, 3: 0.83, 4: 0.69, 5: 0.63 },
   julia_morph: { d: 0.45, 1: 0.45, 2: 0.45, 3: 0.45 },
   kaleidoscope: { d: 0.28, 1: 0.3 },
+  kaleidosphere: { d: 0.65, 1: 0.7, 2: 0.55, 3: 0.57 },
   kifs_flight: { d: 0.65, 0: 0.69, 2: 0.61, 3: 0.73 },
   kleinian: { d: 0.85 },
   knots: { d: 0.94, 0: 0.91, 2: 0.92 },
@@ -62,6 +66,7 @@ export const LOOK_DARKNESS = Object.freeze({
   lissajous: { d: 0.91, 1: 0.95, 2: 0.92 },
   living_sun: { d: 0.48, 1: 0.64, 2: 0.44, 3: 0.59 },
   lorenz: { d: 0.93, 1: 0.95, 2: 0.94 },
+  lotus_portal: { d: 0.4, 1: 0.53, 2: 0.4, 3: 0.33 },
   lsystem_tube_flight: { d: 0.93, 1: 0.9, 2: 0.9, 3: 0.94, 4: 0.94 },
   lyapunov: { d: 0.75 },
   magnetic_basins: { d: 0.31, 1: 0.31, 2: 0.31, 3: 0.31 },
@@ -72,7 +77,10 @@ export const LOOK_DARKNESS = Object.freeze({
   mandelbulb_slice: { d: 0.29, 1: 0.9, 2: 0, 3: 0.77, 4: 0.49, 5: 1, 6: 1, 7: 0.77 },
   menger_citadel: { d: 0.4, 1: 0.43, 2: 0.29, 3: 0.23, 4: 0.44 },
   metaballs: { d: 0.56, 1: 0.68, 2: 0.47, 3: 0.66 },
+  mirror_corridor: { d: 0.62, 1: 0.71, 2: 0.52, 3: 0.61 },
+  mobius_infinity: { d: 0.71, 1: 0.63, 2: 0.68, 3: 0.6 },
   moire: { d: 0.38 },
+  moire_mandala: { d: 0.48, 1: 0.4, 2: 0.55, 3: 0.4 },
   multibrot: { d: 0.3, 1: 0.73, 2: 1, 3: 0.58, 4: 0.97 },
   nebula: { d: 0.25, 1: 0.19, 2: 0.13, 3: 0.14 },
   nebula_orbit: { d: 0.09, 1: 0.09, 2: 0.09, 3: 0.09 },
