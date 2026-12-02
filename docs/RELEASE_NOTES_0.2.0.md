@@ -100,11 +100,10 @@ release & optional Authenticode signing workflow.
   generation, and optional Authenticode signing via repository secrets.
 - Documented Windows SmartScreen guidance, SignPath Foundation / Microsoft
   Trusted Signing, and the fast-launch signed-runtime Portable ZIP in
-  [docs/BUILD_WINDOWS.md](BUILD_WINDOWS.md).
+  [docs/BUILD_WINDOWS.md](https://github.com/aivrar/Open-Media-Explorer/blob/main/docs/BUILD_WINDOWS.md).
 
 ### Downloads
 
 - **Portable ZIP (Fastest Launch — signed Python launcher, no `%TEMP%` unpack):** `WorldMediaWindows-0.2.0-portable.zip`
 - **Single EXE:** `WorldMediaWindows.exe`
-
-Checksums are verified in [RELEASE_RECORD_0.2.0.md](RELEASE_RECORD_0.2.0.md).
+- **Checksums:** `SHA256SUMS.txt` · [Release verification](https://github.com/aivrar/Open-Media-Explorer/blob/main/docs/RELEASE_RECORD_0.2.0.md) · [Previous release (v0.1.23)](https://github.com/aivrar/Open-Media-Explorer/releases/tag/v0.1.23)
