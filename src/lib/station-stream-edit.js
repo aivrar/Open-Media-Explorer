@@ -27,7 +27,8 @@ export async function saveStationStreams(item, value, { request = controlRequest
   const main = originalSelected ? '' : cleanMain;
   if (!originalSelected && !main) throw new Error(invalidAddress);
 
-  const backups = value.backups.map(cleanStreamAddress);
+  const nonBlankBackups = (value.backups || []).filter((url) => String(url ?? '').trim());
+  const backups = nonBlankBackups.map(cleanStreamAddress);
   if (backups.length > MAX_BACKUP_STREAMS) throw new Error(`Add up to ${MAX_BACKUP_STREAMS} backup addresses.`);
   if (backups.some((url) => !url)) throw new Error(invalidAddress);
   const keys = [main || original, ...backups].map(safeExternalUrl).filter(Boolean);

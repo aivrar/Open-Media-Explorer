@@ -380,3 +380,60 @@ test('address edits cannot grow the combined UTF-8 profile past the handoff limi
   await assert.rejects(saveStationStreams(station, { main, backups: [] }, { request: async () => {} }), /profile is full/i);
   assert.equal(localStorage.getItem(STATION_STREAMS_KEY), null);
 });
+
+test('stream address editor ignores blank backup fields on save and rejects duplicate URLs immediately', async (t) => {
+  setup(t);
+  const previous = globalThis.document;
+  globalThis.document = { createElement: (tag) => Object.assign(new FakeElement('', tag), {
+    replaceChildren() { this.children = []; },
+    focus() {},
+  }) };
+  t.after(() => { globalThis.document = previous; });
+
+  addFavorite(station);
+  const calls = [];
+  const request = async (_path, options) => { calls.push(options.body.urls); };
+
+  // Blank / whitespace-only backup rows are ignored cleanly by saveStationStreams.
+  assert.equal(await saveStationStreams(station, { main: replacement, backups: ['', '   ', backup1, ' '] }, { request }), true);
+  assert.deepEqual(stationStreamAddresses(station), { main: replacement, backups: [backup1], ordered: true });
+  assert.deepEqual(calls, [[replacement, backup1]]);
+
+  const editor = createStreamAddressEditor(station, {
+    save: (item, values) => saveStationStreams(item, values, { request }),
+  });
+  t.after(() => editor.destroy());
+  const find = (node, match) => match(node) ? node : node.children.map((child) => find(child, match)).find(Boolean);
+  const button = (name) => find(editor.form, (node) => node.tagName === 'BUTTON' && node.textContent === name);
+  const byAria = (name) => find(editor.form, (node) => node.getAttribute('aria-label') === name);
+  const alertNode = () => find(editor.form, (node) => node.getAttribute('role') === 'alert');
+  const click = (node) => node.dispatchEvent(new Event('click'));
+  const submit = async () => {
+    editor.form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  click(editor.button);
+  // Add a blank backup row and immediately type a duplicate of the main URL.
+  click(button('Add backup'));
+  const backup2Input = byAria('Backup address 2');
+  backup2Input.value = `  ${replacement.toUpperCase().replace('/NEW.AAC', '/new.aac')}  `;
+  editor.form.dispatchEvent(new Event('input'));
+  assert.equal(alertNode().hidden, false);
+  assert.match(alertNode().textContent, /different address/);
+  assert.equal(backup2Input.getAttribute('aria-invalid'), 'true');
+  assert.equal(button('Save').disabled, true);
+
+  // Clear the duplicate back to blank -> alert clears, Save re-enables and succeeds ignoring the blank row.
+  backup2Input.value = '   ';
+  editor.form.dispatchEvent(new Event('input'));
+  assert.equal(alertNode().hidden, true);
+  assert.equal(backup2Input.getAttribute('aria-invalid'), null);
+  assert.equal(button('Save').disabled, false);
+
+  byAria('Backup address 1').value = backup2;
+  editor.form.dispatchEvent(new Event('input'));
+  await submit();
+  assert.equal(editor.form.hidden, true);
+  assert.deepEqual(stationStreamAddresses(station), { main: replacement, backups: [backup2], ordered: true });
+});

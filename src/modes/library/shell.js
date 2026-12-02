@@ -11,6 +11,7 @@ import { ui } from './shell-refs.js';
 import { view } from './state.js';
 import {
   renderResults, renderStatus, updateSidebarCounts, updateSentinelStatus, rewindRenderWindow, syncFilterAnchor,
+  onResultsScroll, onResultsWheel,
 } from './render.js';
 import {
   runSearch, onSentinelVisible, retrySources, loadMoreNow,
@@ -145,6 +146,8 @@ export function buildShell() {
     attrs: { role: 'status', 'aria-live': 'polite', 'aria-label': 'Source loading status' },
   });
   const statusBar = el('div', { className: 'results-status-bar' }, ui.searchCount, ui.statusHost);
+  // Scrolling up brings earlier items back by itself; the button is the same
+  // move for keyboard users, shown while earlier items are out of the window.
   ui.windowBack = el('button', {
     className: 'btn results-window-back',
     text: 'Show earlier items',
@@ -231,6 +234,10 @@ export function buildShell() {
     }
   }, { root: resultsArea, rootMargin: '1000px 0px 1000px 0px' });
   view.infiniteObserver.observe(ui.sentinel);
+  // Scrolling back up slides the render window over the earlier cards before
+  // the first mounted one is reached (see slideRenderWindow in render.js).
+  resultsArea.addEventListener('scroll', onResultsScroll, { passive: true });
+  resultsArea.addEventListener('wheel', onResultsWheel, { passive: true });
 
   return ui.root;
 }

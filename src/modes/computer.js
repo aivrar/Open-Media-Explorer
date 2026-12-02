@@ -358,8 +358,10 @@ export function renderComputer(host, {
 
   function syncFavoriteChip() {
     const active = preferences.kind === 'favorites';
+    const starsStatus = appState === getState ? getComputerStarsStatus() : 'loaded';
     const label = `Favorites ${count(favorites.length)}`;
     if (favoritesChip.textContent !== label) favoritesChip.textContent = label;
+    favoritesChip.hidden = !favorites.length && !active && starsStatus !== 'error';
     favoritesChip.className = active ? 'chip is-active' : 'chip';
     favoritesChip.setAttribute('aria-pressed', String(active));
   }
@@ -766,6 +768,7 @@ export function renderComputer(host, {
   }
   const unsubscribeFavorites = onState('favorites-change', refreshFavorites);
   const unsubscribeStarStatus = onState('computer-stars-status', () => {
+    syncFavoriteChip();
     if (screenType === 'favorites') updateFavoriteScreen();
   });
   const unsubscribeStarOrder = onState('computer-stars-order', refreshFavorites);

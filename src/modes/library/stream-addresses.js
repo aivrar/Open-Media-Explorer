@@ -1,4 +1,4 @@
-import { MAX_BACKUP_STREAMS, numberedStationAddresses, stationStreamAddresses } from '../../lib/station-stream-addresses.js';
+import { cleanStreamAddress, MAX_BACKUP_STREAMS, numberedStationAddresses, stationStreamAddresses } from '../../lib/station-stream-addresses.js';
 import { canEditStationStreams, saveStationStreams } from '../../lib/station-stream-edit.js';
 import { subscribe } from '../../lib/state.js';
 import { safeExternalUrl } from '../../lib/item-model.js';
@@ -9,6 +9,7 @@ import { el } from './utils.js';
 
 const FORM_ID = 'library-detail-stream-addresses';
 const MAIN_ID = 'library-detail-main-stream-address';
+const DUPLICATE_MESSAGE = 'Use a different address for each stream.';
 
 function button(text, onClick, attrs = {}) {
   return el('button', { className: 'btn', text, attrs: { type: 'button', ...attrs }, on: { click: onClick } });
@@ -45,6 +46,29 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
   const mainStatus = el('span', { className: 'detail-address-status' });
   mainStatus.hidden = true;
 
+  function canonicalAddress(value) {
+    const cleaned = cleanStreamAddress(value);
+    return safeExternalUrl(cleaned || value);
+  }
+
+  function hasDuplicateAddresses() {
+    const seen = new Map();
+    const duplicates = new Set();
+    for (const input of [main, ...inputs]) {
+      const key = canonicalAddress(input.value);
+      if (!key) continue;
+      if (seen.has(key)) duplicates.add(input);
+      else seen.set(key, input);
+    }
+    for (const input of [main, ...inputs]) {
+      const duplicate = duplicates.has(input);
+      input.classList?.toggle?.('is-duplicate', duplicate);
+      if (duplicate) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute?.('aria-invalid');
+    }
+    return duplicates.size > 0;
+  }
+
   function syncAddressStatus() {
     if (form.hidden) return;
     const playing = playingStationAddress(item);
@@ -58,6 +82,18 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
       status.textContent = match ? (playing === null ? 'Last used' : 'Playing now') : '';
       status.classList.toggle('is-playing', match && playing !== null);
       if (match) marked = true;
+    }
+    const duplicate = hasDuplicateAddresses();
+    if (duplicate) {
+      message.textContent = DUPLICATE_MESSAGE;
+      message.hidden = false;
+      saveButton.disabled = true;
+    } else {
+      if (message.textContent === DUPLICATE_MESSAGE) {
+        message.textContent = '';
+        message.hidden = true;
+      }
+      saveButton.disabled = Boolean(busy);
     }
   }
 
@@ -148,12 +184,19 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (busy) return;
+    if (hasDuplicateAddresses()) {
+      message.textContent = DUPLICATE_MESSAGE;
+      message.hidden = false;
+      saveButton.disabled = true;
+      return;
+    }
     const controller = new AbortController();
     busy = controller;
     fields.disabled = saveButton.disabled = restore.disabled = true;
     message.hidden = true;
     try {
-      const changed = await save(item, { main: main.value, backups: readBackups() }, { signal: controller.signal });
+      const backups = readBackups().filter((value) => value.trim());
+      const changed = await save(item, { main: main.value, backups }, { signal: controller.signal });
       if (controller.signal.aborted) return;
       busy = null;
       if (changed) onSaved();
@@ -164,7 +207,8 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
       message.hidden = false;
     } finally {
       busy = null;
-      fields.disabled = saveButton.disabled = restore.disabled = false;
+      fields.disabled = restore.disabled = false;
+      saveButton.disabled = hasDuplicateAddresses();
       if (!form.hidden) main.focus();
     }
   });

@@ -849,6 +849,7 @@
   border-color: var(--border-strong);
 }
 .detail-rename-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.detail-rename-input.is-duplicate { border-color: var(--danger); }
 .detail-rename-message { margin: 0; font-size: 12px; color: var(--danger); }
 .detail-rename-hint { margin: 0; font-size: 12px; color: var(--text-dim); line-height: 1.45; overflow-wrap: anywhere; }
 .detail-stream-fields, .detail-backup-streams {

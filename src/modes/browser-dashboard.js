@@ -361,17 +361,18 @@ export function createBrowserDashboard(container, {
     if (activeCategory === UNCATEGORIZED && (groups.groups.length === 0 || none === 0)) {
       activeCategory = '';
     }
+    const countBadge = (n) => (n > 0 ? ` <span class="category-chip-count">${n}</span>` : '');
     const chipsHtml = [
-      `<button class="chip category-chip${activeCategory === '' ? ' is-active' : ''}" type="button" data-dash-cat="" aria-pressed="${activeCategory === ''}">All Web <span class="category-chip-count">${allItems.length}</span></button>`,
+      `<button class="chip category-chip${activeCategory === '' ? ' is-active' : ''}" type="button" data-dash-cat="" aria-pressed="${activeCategory === ''}">All Web${countBadge(allItems.length)}</button>`,
       ...groups.groups.map((g) => {
         const count = counts.get(g.id) || 0;
         const active = activeCategory === g.id;
-        return `<button class="chip category-chip${active ? ' is-active' : ''}${count === 0 ? ' is-empty' : ''}" type="button" data-dash-cat="${esc(g.id)}" aria-pressed="${active}" title="${esc(g.name)}">${esc(g.name)} <span class="category-chip-count">${count}</span></button>`;
+        return `<button class="chip category-chip${active ? ' is-active' : ''}${count === 0 ? ' is-empty' : ''}" type="button" data-dash-cat="${esc(g.id)}" aria-pressed="${active}" title="${esc(g.name)}">${esc(g.name)}${countBadge(count)}</button>`;
       }),
     ];
-    if (groups.groups.length > 0) {
+    if (groups.groups.length > 0 && (none > 0 || activeCategory === UNCATEGORIZED)) {
       const active = activeCategory === UNCATEGORIZED;
-      chipsHtml.push(`<button class="chip category-chip${active ? ' is-active' : ''}${none === 0 ? ' is-empty' : ''}" type="button" data-dash-cat="${UNCATEGORIZED}" aria-pressed="${active}">Uncategorized <span class="category-chip-count">${none}</span></button>`);
+      chipsHtml.push(`<button class="chip category-chip${active ? ' is-active' : ''}${none === 0 ? ' is-empty' : ''}" type="button" data-dash-cat="${UNCATEGORIZED}" aria-pressed="${active}">Uncategorized${countBadge(none)}</button>`);
     }
     el.chips.innerHTML = chipsHtml.join('');
 

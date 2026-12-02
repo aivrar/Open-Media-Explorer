@@ -2268,3 +2268,23 @@ test('single-clicking a Computer album track row plays immediately without resta
   assert.equal(play.mock.callCount(), 2);
   assert.equal(play.mock.calls[1].arguments[1], 0);
 });
+
+test('Computer hides Favorites chip when count is 0 and shows it once a local file is starred', async (t) => {
+  await favoriteStorage(t);
+  const items = [audio('Solo Track', { album: 'Only Album', artist: 'Artist', track: 1 })];
+  const { host } = setup(t, { items }, { appState: getState });
+  const favChip = text(host, 'Favorites 0');
+  assert.ok(favChip);
+  assert.equal(isVisible(favChip), false, 'Favorites 0 chip should stay hidden until a local favorite exists');
+
+  event(text(host, 'Music 1'));
+  select(host, 'Music view', 'songs');
+  const star = rowStar(host, 'Solo Track');
+  event(star, 'click', { detail: 1 });
+  assert.equal(favChip.textContent, 'Favorites 1');
+  assert.equal(isVisible(favChip), true, 'Favorites chip should appear once count >= 1');
+
+  event(star, 'click', { detail: 1 });
+  assert.equal(favChip.textContent, 'Favorites 0');
+  assert.equal(isVisible(favChip), false, 'Favorites chip should hide again after unstarring the last item');
+});

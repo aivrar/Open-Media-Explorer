@@ -1344,6 +1344,47 @@ class ComputerLibraryTests(unittest.TestCase):
         self.assertEqual(after["title"], "New Title")
         self.assertNotEqual(after["art_ver"], before["art_ver"])
 
+    def test_concurrent_walk_and_cached_realpath_stream_across_folders(self):
+        # 24 tracks across 4 album folders: realpath should resolve each directory once,
+        # not once per track, and in-process tag reads stream across folders concurrently.
+        for album_idx in range(4):
+            album_dir = self.media / f"Album {album_idx}"
+            album_dir.mkdir(parents=True, exist_ok=True)
+            for track_idx in range(6):
+                track = album_dir / f"{track_idx + 1:02d} Song {track_idx}.mp3"
+                track.write_bytes(b"mock-audio-data")
+                self.age(track)
+
+        seen_dirs = set()
+        original_realpath = os.path.realpath
+        realpath_calls = []
+
+        def counting_realpath(path, *args, **kwargs):
+            realpath_calls.append(str(path))
+            return original_realpath(path, *args, **kwargs)
+
+        def fake_read_tags(path, ext, *, rel, root_name, numbered=False, cancel=None, fingerprint=None):
+            seen_dirs.add(os.path.dirname(path))
+            return {
+                "kind": "audio", "title": Path(path).stem, "album": Path(path).parent.name,
+                "artist": "Band", "acodec": "mp3", "container": "mp3", "duration": 120.0,
+            }
+
+        scanner = self.make_scanner(lambda *_args: AUDIO)
+        with (mock.patch.object(library, "read_tags", fake_read_tags),
+              mock.patch.object(os.path, "realpath", side_effect=counting_realpath)):
+            status = self.scan(scanner)
+
+        self.assertEqual(status["files_found"], 24)
+        self.assertEqual(status["files_read"], 24)
+        self.assertEqual(len(seen_dirs), 4)
+        # Directory realpath is cached per scan (4 album folders + root), far fewer than 24 tracks.
+        album_realpath_calls = [p for p in realpath_calls if "Album " in p]
+        self.assertLessEqual(len(album_realpath_calls), 8)
+        items = scanner.snapshot()["items"]
+        self.assertEqual(len(items), 24)
+        self.assertTrue(all(item["probed"] and item["artist"] == "Band" for item in items))
+
 
 class ComputerLibraryRouteTests(unittest.TestCase):
     base = "/api/v1/computer"

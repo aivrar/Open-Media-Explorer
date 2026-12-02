@@ -73,6 +73,19 @@ release & optional Authenticode signing workflow.
   **Audiobooks**, **Web**) can now be toggled on/off together to interleave
   multiple sources on one dial while automatically snapping between radio and
   video player layouts.
+- **High-speed concurrent Computer scanner:** Parallelized folder walking,
+  added singleflight per-directory path verification (eliminating redundant
+  per-file `realpath` kernel queries), streamed in-process audio tag reads
+  across up to 12 workers without per-folder stalls, and batched index updates
+  for ~1,450–1,620 files/s cold/manual scans (~12–14 s for 20,000 files) and
+  ~1.2 s warm rescans.
+- **Smooth 500+ channel playlist scrolling & Stream address polish:** Fixed
+  long Library playlists resetting the grid when scrolling past 300 items (now
+  smoothly anchors the viewport card scrolling both down and back up), hid the
+  empty `Favorites 0` chip on **Computer** and trailing `0` chip counts on
+  **Browser Home**, and updated **Stream address...** to reject duplicate URLs
+  immediately as you type/paste while letting **Save** cleanly ignore blank
+  backup address fields.
 
 ### Reproducible Releases & SmartScreen Readiness
 

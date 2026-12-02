@@ -12,8 +12,9 @@ import { itemPassesFilters } from '../src/modes/library/filter.js';
 import { rankedComputerEntries } from '../src/lib/computer-catalog.js';
 import { createComputerSearch, updateComputerHits } from '../src/modes/library/computer.js';
 import {
-  bindLibraryVideoClearance, captureCardAnchor, currentSourceNotices, filteredItemsForCurrentView,
-  renderResults, renderStatus, restoreCardAnchor, sourceNotice, syncFilterAnchor,
+  bindLibraryVideoClearance, captureCardAnchor, currentSourceNotices, expandRenderWindow,
+  filteredItemsForCurrentView, onResultsScroll, onResultsWheel, renderResults, renderStatus,
+  restoreCardAnchor, rewindRenderWindow, sourceNotice, syncFilterAnchor,
   updateSentinelStatus, viewHasPendingSources, viewWaitsOnlyOnHolds,
 } from '../src/modes/library/render.js';
 import { ui } from '../src/modes/library/shell-refs.js';
@@ -1106,6 +1107,275 @@ test('detail open and close keep the card at its viewport y when the list top mo
     } finally {
       if (ui.detailPanel) closeDetail();
     }
+  });
+});
+
+/** A one-column list on the layoutCards model that also gives the grid its own
+ *  top, as the browser does, for the scroll handler. A card is `rowHeight` tall
+ *  from top to top and 90 high; the scroller shows 100..500. */
+function layoutSlidingList(host, scroller, rowHeight = 100) {
+  layoutCards(host, scroller, () => 1, () => 100, () => rowHeight);
+  host.getBoundingClientRect = () => ({ top: 130 - scroller.scrollTop, bottom: 130 + host.children.length * rowHeight - scroller.scrollTop });
+}
+
+const cardTops = (host) => new Map(host.children.map((card) => [card.dataset.id, card.getBoundingClientRect().top]));
+
+/** The scroll offset that puts the card at DOM position `index` in the middle of the viewport. */
+const middleOffset = (index, rowHeight = 100) => rowHeight * index + 130 + 45 - 300;
+
+test('scrolling down a 500-card list slides the window and the card in view stays put', () => {
+  withLibraryDom(({ scroller, host, render }) => {
+    layoutSlidingList(host, scroller);
+    view.activeSource = 'all';
+    view.items = Array.from({ length: 500 }, (_, index) => libraryItem(index));
+    render();
+    assert.equal(host.children.length, 300);
+    assert.equal(view.renderStart, 0);
+    const top = (id) => host.children.find((card) => card.dataset.id === id).getBoundingClientRect().top;
+
+    scroller.scrollTop = middleOffset(275);
+    const before = top('card:275');
+    const tops = cardTops(host);
+    assert.equal(expandRenderWindow(), true);
+    // The window centres on the card in view: 125 cards go, 125 new ones follow.
+    assert.equal(view.renderStart, 125);
+    assert.equal(host.children.length, 300);
+    assert.equal(host.children[0].dataset.id, 'card:125');
+    assert.equal(host.children.at(-1).dataset.id, 'card:424');
+    assert.equal(top('card:275'), before);
+    // Not teleported to the bottom of the grid: the offset follows the card.
+    assert.equal(scroller.scrollTop, middleOffset(150));
+    for (const [id, was] of tops) if (host.children.some((card) => card.dataset.id === id)) assert.equal(top(id), was);
+    // The cards that arrived continue right below the one in view.
+    assert.equal(top('card:300'), before + 25 * 100);
+    assert.equal(top('card:424'), before + 149 * 100);
+
+    // Again, to the end of the list (the last 300 cards).
+    scroller.scrollTop = middleOffset(275);
+    const second = top('card:400');
+    assert.equal(expandRenderWindow(), true);
+    assert.equal(view.renderStart, 200);
+    assert.equal(top('card:400'), second);
+    assert.equal(host.children.at(-1).dataset.id, 'card:499');
+    assert.equal(expandRenderWindow(), false);
+    assert.equal(view.renderStart, 200);
+  });
+});
+
+test('scrolling back up slides the window back by itself and keeps the card in view in place', () => {
+  withLibraryDom(({ scroller, host, render }) => {
+    layoutSlidingList(host, scroller);
+    view.activeSource = 'all';
+    view.items = Array.from({ length: 500 }, (_, index) => libraryItem(index));
+    render();
+    for (let pass = 0; pass < 2; pass++) {
+      scroller.scrollTop = middleOffset(275);
+      expandRenderWindow();
+    }
+    assert.equal(view.renderStart, 200);
+    const top = (id) => host.children.find((card) => card.dataset.id === id).getBoundingClientRect().top;
+
+    // Scrolling up while the first card is still far above changes nothing.
+    for (const offset of [19000, 9000, 1500]) {
+      scroller.scrollTop = offset;
+      onResultsScroll();
+      assert.equal(view.renderStart, 200, `offset ${offset}`);
+    }
+    // Within reach of the first card, the window moves back before it is seen.
+    scroller.scrollTop = 700;
+    const before = top('card:208');
+    onResultsScroll();
+    assert.equal(view.renderStart, 58);
+    assert.equal(host.children[0].dataset.id, 'card:58');
+    assert.equal(host.children.length, 300);
+    assert.equal(top('card:208'), before);
+    assert.equal(scroller.scrollTop, 700 + 142 * 100);
+
+    scroller.scrollTop = 700;
+    const again = top('card:66');
+    onResultsScroll();
+    assert.equal(view.renderStart, 0);
+    assert.equal(host.children[0].dataset.id, 'card:0');
+    assert.equal(top('card:66'), again);
+    assert.equal(rewindRenderWindow(), false);
+    onResultsScroll();
+    assert.equal(view.renderStart, 0);
+  });
+});
+
+test('both edges together never pass a 2,000-card list back and forth', () => {
+  withLibraryDom(({ scroller, host, render }) => {
+    // 12 px rows: one window is only 3,600 px tall, close to the 1,000 px range
+    // the bottom sentinel and the rewind zone each reach into it.
+    layoutSlidingList(host, scroller, 12);
+    view.activeSource = 'all';
+    view.items = Array.from({ length: 2000 }, (_, index) => libraryItem(index));
+    render();
+    const sentinelInRange = () => 130 + host.children.length * 12 - scroller.scrollTop < 500 + 1000;
+    const moves = [];
+    // One user scroll: the scroll event, then the bottom sentinel as the
+    // observer would report it (asked again after each slide).
+    const scrollBy = (delta) => {
+      scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
+      const tops = cardTops(host);
+      const start = view.renderStart;
+      onResultsScroll();
+      for (let i = 0; i < 30 && sentinelInRange() && expandRenderWindow(); i++) onResultsScroll();
+      for (const [id, was] of cardTops(host)) if (tops.has(id)) assert.equal(was, tops.get(id), id);
+      if (view.renderStart !== start) moves.push(view.renderStart - start);
+    };
+
+    for (let step = 0; step < 600 && view.renderStart < 1700; step++) scrollBy(900);
+    assert.equal(view.renderStart, 1700);
+    assert.ok(moves.length > 5 && moves.length < 120, `${moves.length} slides going down`);
+    assert.ok(moves.every((move) => move > 0), 'going down only ever slides forward');
+
+    moves.length = 0;
+    for (let step = 0; step < 600 && view.renderStart > 0; step++) scrollBy(-900);
+    assert.equal(view.renderStart, 0);
+    assert.ok(moves.length > 5 && moves.length < 120, `${moves.length} slides going up`);
+    assert.ok(moves.every((move) => move < 0), 'going up only ever slides back');
+  });
+});
+
+test('a window that fits wholly in a tall viewport slides on without handing itself back', () => {
+  // The slide lowers the scroll offset by itself and leaves the first card in
+  // reach; the scroll event that follows is the slide's, not travel up by the user.
+  withLibraryDom(({ scroller, host, render }) => {
+    scroller.getBoundingClientRect = () => ({ top: 100, bottom: 10_100 });
+    layoutSlidingList(host, scroller, 12);
+    view.activeSource = 'all';
+    view.items = Array.from({ length: 600 }, (_, index) => libraryItem(index));
+    render();
+    scroller.scrollTop = 2000;
+    assert.equal(expandRenderWindow(), true);
+    const start = view.renderStart;
+    assert.ok(start > 0);
+    // Both edges are in range, but no scroll event after the slide moves the window.
+    for (let i = 0; i < 3; i++) onResultsScroll();
+    assert.equal(view.renderStart, start);
+    onResultsWheel({ deltaY: 100 });
+    assert.equal(view.renderStart, start);
+    // Scrolling down with the first card in reach does not either.
+    scroller.scrollTop += 100;
+    onResultsScroll();
+    assert.equal(view.renderStart, start);
+    // The user scrolling up is the one thing that does.
+    scroller.scrollTop -= 50;
+    onResultsScroll();
+    assert.ok(view.renderStart < start);
+  });
+});
+
+test('wheeling up at the very top of a window with earlier cards slides it back', () => {
+  withLibraryDom(({ scroller, host, render }) => {
+    layoutSlidingList(host, scroller);
+    view.activeSource = 'all';
+    view.items = Array.from({ length: 500 }, (_, index) => libraryItem(index));
+    render();
+    scroller.scrollTop = middleOffset(275);
+    expandRenderWindow();
+    scroller.scrollTop = middleOffset(275);
+    expandRenderWindow();
+    assert.equal(view.renderStart, 200);
+    const top = (id) => host.children.find((card) => card.dataset.id === id).getBoundingClientRect().top;
+
+    // Wheeling down, or up anywhere but the top, leaves the window alone.
+    onResultsWheel({ deltaY: 120 });
+    scroller.scrollTop = 40;
+    onResultsWheel({ deltaY: -120 });
+    assert.equal(view.renderStart, 200);
+    // At the top the offset cannot move, so no scroll event follows the wheel.
+    scroller.scrollTop = 0;
+    const before = top('card:201');
+    onResultsWheel({ deltaY: -120 });
+    assert.equal(view.renderStart, 51);
+    assert.equal(top('card:201'), before);
+    // card:201 went from the second card of the grid to the 151st.
+    assert.equal(scroller.scrollTop, 149 * 100);
+    // With nothing earlier left there is nothing to do.
+    view.renderStart = 0;
+    render();
+    scroller.scrollTop = 0;
+    onResultsWheel({ deltaY: -120 });
+    assert.equal(view.renderStart, 0);
+  });
+});
+
+test('Show earlier items stays a working button and follows the window', () => {
+  withLibraryDom(({ scroller, host, render }) => {
+    layoutSlidingList(host, scroller);
+    ui.windowBack = new FakeNode('', 'button');
+    view.activeSource = 'all';
+    view.items = Array.from({ length: 500 }, (_, index) => libraryItem(index));
+    render();
+    assert.equal(ui.windowBack.style.display, 'none');
+    scroller.scrollTop = middleOffset(275);
+    expandRenderWindow();
+    assert.equal(ui.windowBack.style.display, 'inline-flex');
+    assert.equal(ui.windowBack.textContent, 'Show earlier items (currently 126-425)');
+    // The button's click: the same move as scrolling up, with the card held.
+    scroller.scrollTop = 300;
+    const card = host.children.find((node) => node.dataset.id === 'card:129');
+    const before = card.getBoundingClientRect().top;
+    assert.equal(rewindRenderWindow(), true);
+    assert.equal(view.renderStart, 0);
+    assert.equal(card.getBoundingClientRect().top, before);
+    assert.equal(ui.windowBack.style.display, 'none');
+    assert.equal(ui.windowBack.textContent, 'Show earlier items');
+  });
+});
+
+test('only a slide forward asks the bottom sentinel again', () => {
+  withLibraryDom(({ scroller, host, render }) => {
+    layoutSlidingList(host, scroller);
+    view.activeSource = 'all';
+    view.items = Array.from({ length: 500 }, (_, index) => libraryItem(index));
+    render();
+    const calls = [];
+    ui.sentinel = new FakeNode('', 'div');
+    view.infiniteObserver = {
+      observe: (node) => calls.push(['observe', node]),
+      unobserve: (node) => calls.push(['unobserve', node]),
+    };
+    scroller.scrollTop = middleOffset(275);
+    expandRenderWindow();
+    assert.deepEqual(calls, [['unobserve', ui.sentinel], ['observe', ui.sentinel]]);
+    calls.length = 0;
+    scroller.scrollTop = middleOffset(8);
+    rewindRenderWindow();
+    assert.deepEqual(calls, []);
+  });
+});
+
+test('the Library results pane hands its scroll and wheel events to the window', (t) => {
+  const previous = globalThis.ResizeObserver;
+  t.after(() => { globalThis.ResizeObserver = previous; });
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  withLibraryDom(({ render }) => {
+    view.activeSource = 'all';
+    view.infiniteObserver = null;
+    buildShell();
+    const scroller = ui.resultsHost.parentNode;
+    scroller.scrollTop = 0;
+    scroller.getBoundingClientRect = () => ({ top: 100, bottom: 500 });
+    layoutSlidingList(ui.resultsHost, scroller);
+    view.items = Array.from({ length: 500 }, (_, index) => libraryItem(index));
+    render();
+    scroller.scrollTop = middleOffset(275);
+    expandRenderWindow();
+    assert.equal(view.renderStart, 125);
+    scroller.scrollTop = 700;
+    scroller.dispatchEvent(new Event('scroll'));
+    assert.equal(view.renderStart, 0, 'a scroll event up near the first card slides the window back');
+    scroller.scrollTop = middleOffset(275);
+    expandRenderWindow();
+    assert.equal(view.renderStart, 125);
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: 100 }));
+    assert.equal(view.renderStart, 125, 'wheeling down does not');
+    scroller.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: -100 }));
+    assert.equal(view.renderStart, 0, 'a wheel event up at the top slides it back');
   });
 });
 

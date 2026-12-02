@@ -45,10 +45,17 @@ _DIRECTORY_TIMEOUT = 2.0
 _TAG_STALL_TIMEOUT = 5.0
 _SETTLING_NS = 2_000_000_000
 _MOVE_LIMIT = 2_000
-_MAX_WORKERS = min(3, max(1, (os.cpu_count() or 1) // 2))
-_TAG_WORKERS = 4
+_MAX_WORKERS = min(3, max(2, (os.cpu_count() or 2) // 2))
+_TAG_WORKERS = min(12, max(4, os.cpu_count() or 4))
+_WALK_WORKERS = min(8, max(2, os.cpu_count() or 4))
+# Coalesce finished tag reads so the lock, journal and live progress move in
+# batches instead of once per file.
+_PUBLISH_BATCH = 32
+_PUBLISH_INTERVAL = 0.15
 _PROBE_SLOTS = threading.BoundedSemaphore(3)
 _ABANDONED_LIMIT = 8
+# A stalled drive can leave every concurrent directory read stuck at once.
+_WALK_ABANDONED_LIMIT = max(_ABANDONED_LIMIT, 2 * _WALK_WORKERS)
 _ABANDONED_LOCK = threading.Lock()
 _ABANDONED_WORKERS: set[threading.Thread] = set()
 _ABANDONED_WALKS: set[threading.Thread] = set()
@@ -479,6 +486,76 @@ class _DirectoryRead:
 
 class _DriveStalled(Exception):
     pass
+
+
+class _FolderReads:
+    """One directory's pending tag reads: in-process first, then its FFprobe work."""
+
+    __slots__ = ("local", "outstanding", "probe")
+
+    def __init__(self, local: list, probe: list):
+        self.local = local
+        self.outstanding = len(local)
+        self.probe = probe
+
+
+class _DirectoryRealCache:
+    """Resolve each directory's realpath at most once per scan across all workers."""
+
+    __slots__ = ("_lock", "_results", "_inflight")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._results: dict[str, bool] = {}
+        self._inflight: dict[str, threading.Event] = {}
+
+    def is_real(self, directory: str, cancel: threading.Event | None = None) -> bool:
+        key = _ordinary_path(directory).casefold()
+        while True:
+            if cancel is not None and cancel.is_set():
+                return False
+            with self._lock:
+                result = self._results.get(key)
+                if result is not None:
+                    return result
+                event = self._inflight.get(key)
+                if event is None:
+                    event = threading.Event()
+                    self._inflight[key] = event
+                    owner = True
+                else:
+                    owner = False
+            if owner:
+                try:
+                    real_ok = _ordinary_path(os.path.realpath(directory, strict=True)).casefold() == key
+                except OSError:
+                    # A transient failure only refuses this file; a later one may retry.
+                    with self._lock:
+                        self._inflight.pop(key, None)
+                    event.set()
+                    return False
+                with self._lock:
+                    self._results[key] = real_ok
+                    self._inflight.pop(key, None)
+                event.set()
+                return real_ok
+            event.wait(timeout=0.05)
+
+
+def _directory_is_real(directory: str, verified: _DirectoryRealCache | dict[str, bool],
+                       cancel: threading.Event | None = None) -> bool:
+    """Whether no component of a directory is a link, resolved once per scan."""
+    if isinstance(verified, _DirectoryRealCache):
+        return verified.is_real(directory, cancel)
+    key = _ordinary_path(directory).casefold()
+    result = verified.get(key)
+    if result is None:
+        try:
+            result = _ordinary_path(os.path.realpath(directory, strict=True)).casefold() == key
+        except OSError:
+            return False
+        verified[key] = result
+    return result
 
 
 class ComputerLibrary:
@@ -1132,13 +1209,13 @@ class ComputerLibrary:
             if root is not None:
                 by_rel = {item["rel"].casefold(): item for item in old.values()}
                 with _ABANDONED_LOCK:
-                    walk_blocked = len(_ABANDONED_WALKS) >= _ABANDONED_LIMIT
+                    walk_blocked = len(_ABANDONED_WALKS) >= _WALK_ABANDONED_LIMIT
                 if walk_blocked:
                     unreadable.add(PurePosixPath())
                     root_id = None
                     skipped = 1
                 else:
-                    with _tag_workers(1, abandoned=_ABANDONED_WALKS, name="computer-walk") as submit:
+                    with _tag_workers(_WALK_WORKERS, abandoned=_ABANDONED_WALKS, name="computer-walk") as submit:
                         root_id = self._walk_root(root, identity, found, pending, previous, unreadable, kept,
                                                   by_rel, previous_roots.get(identity), bool(old), recent, submit,
                                                   reserved, seen_paths, manual_gen=manual_gen,
@@ -1240,117 +1317,143 @@ class ComputerLibrary:
                    reserved: set, seen_paths: set | None, *, manual_gen: int = 0, force_reverify: bool = False):
         root_name = os.path.basename(root)
         remaining = [("", (), {})]
+        active = {}
+        entries = {}
         root_id = None
         saw_media = False
-        while remaining and not self._cancel.is_set():
-            prefix, inherited_art, inherited_stats = remaining.pop()
-            path = os.path.normpath(os.path.join(root, prefix))
-            try:
-                operation = _DirectoryRead(self._cancel)
-                future = submit(operation.read, path)
-                while not future.done():
-                    remaining_time = _DIRECTORY_TIMEOUT - (time.monotonic() - operation.progress)
-                    if remaining_time <= 0:
+        try:
+            while True:
+                # Keep several directory reads in flight. Each one still has its
+                # own stall clock, and a cancel stops new reads at once.
+                while remaining and len(active) < _WALK_WORKERS and not self._cancel.is_set():
+                    prefix, inherited_art, inherited_stats = remaining.pop()
+                    path = os.path.normpath(os.path.join(root, prefix))
+                    operation = _DirectoryRead(self._cancel)
+                    future = submit(operation.read, path)
+                    active[future] = (operation, prefix, path, inherited_art, inherited_stats)
+                if not active:
+                    break
+                oldest = min(operation.progress for operation, *_ in active.values())
+                remaining_time = _DIRECTORY_TIMEOUT - (time.monotonic() - oldest)
+                if remaining_time <= 0:
+                    for operation, *_ in active.values():
                         operation.abandoned = True
-                        unreadable.add(PurePosixPath())
-                        self._advance_walk(skipped=1)
-                        return None
-                    wait((future,), timeout=remaining_time)
-                info, contents = future.result()
-                if contents is None:
-                    if not prefix:
-                        unreadable.add(PurePosixPath(prefix))
+                    unreadable.add(PurePosixPath())
                     self._advance_walk(skipped=1)
-                    continue
-                directories, media, subtitles, images, skipped = contents
-                if not prefix:
-                    root_id = (info.st_dev, info.st_ino)
-                saw_media |= bool(media)
-            except OSError:
-                unreadable.add(PurePosixPath(prefix))
-                self._advance_walk(skipped=1)
-                continue
-            pictures, album_art, folder_picture, local_stats = _directory_images_info(images, media)
-            dir_stats = dict(inherited_stats)
-            for img_name, img_st in local_stats.items():
-                dir_stats[prefix + img_name] = img_st
-            # A parent can have artwork and only contain directories. Carry its
-            # picture with the indexed descendants so a tile can request it.
-            folder_art = (*inherited_art, prefix + folder_picture) if folder_picture else inherited_art
-            for name in directories:
-                remaining.append((prefix + name + "/", folder_art, dir_stats))
-            numbered = numbered_audio_names([name for name, _, ext, _ in media if ext in AUDIO_EXTENSIONS])
-            scanned = 0
-            for name, stem, ext, info in media:
-                rel = prefix + name
-                full_path = os.path.join(path, name)
-                path_key = _file_id(full_path)
-                if seen_paths is not None and path_key in seen_paths:
-                    continue
-                known = by_rel.get(rel.casefold())
-                key = known["id"] if known is not None else path_key
-                if known is None and key in reserved:
-                    # A relocated row can own the hash of this file's old absolute path.
-                    key = _file_id(full_path + "\0" + identity)
-                if key in found:
-                    continue
-                old = known if known is not None else previous.get(key)
-                if info is None:
-                    if old:
-                        kept[key] = old
-                    continue
-                kind = "audio" if ext in AUDIO_EXTENSIONS else "video"
-                size, mtime = info.st_size, info.st_mtime_ns
-                if old and old["size"] == size and old["mtime"] == mtime and not (kind == "video" and size < 1024):
-                    item = old if old["folder"] == identity and old["rel"] == rel else {
-                        **old, "folder": identity, "rel": rel}
-                    if (_short_video(item, info.st_size) and not item.get("error")
-                            and not any(item.get(key) for key in ("acodec", "audio_tracks", "channels"))):
-                        # Verify older rows against the actual streams before marking them.
-                        item = {**item, "probed": False}
-                    if item["kind"] == "audio":
-                        codec, error = item.get("acodec"), item.get("error")
-                        # Recheck older extension-only FLAC guesses and rows with no codec.
-                        guessed_flac = (codec == item.get("container") == "flac" and not (
-                            item.get("sample_rate") or item.get("channels") or item.get("duration")
-                        ))
-                        if (not error and (not codec or guessed_flac)
-                                or error == UNREADABLE_AUDIO and codec and not item.get("duration")):
-                            item = {**item, "probed": False}
-                        elif force_reverify and ext in TAG_EXTENSIONS:
-                            # Explicit manual rescan re-verifies audio tags to catch stat-preserving edits.
-                            item = {**item, "probed": False}
-                else:
-                    item = {"id": key, "folder": identity, "rel": rel, "size": size,
-                            "mtime": mtime, "kind": kind, "ext": ext, "probed": False,
-                            **name_fields(rel, kind, root_name, numbered=numbered)}
-                    if kind == "video" and size < 1024:
-                        item.update(error=UNREADABLE_AUDIO, probed=True)
-                subs, audio, video = (_sidecars(stem, subtitles, pictures, album_art, images[0][2]
-                                               if len(images) == 1 else None)
-                                      if subtitles or images else ([], None, None))
-                if audio:
-                    audio = prefix + audio
-                if video:
-                    video = prefix + video
-                if seen_paths is not None:
-                    seen_paths.add(path_key)
-                art_file = audio if item["kind"] == "audio" else video
-                art_ver = _art_version(size, mtime, art_file, folder_art, dir_stats, manual_gen)
-                found[key] = _apply_sidecars(
-                    item, [prefix + name for name in subs], art_file, folder_art, art_ver=art_ver
-                )
-                if (not item["probed"] or (item.get("retry") and key not in self._retried)
-                        or item.get("settling") or self._refresh_opus(item)):
-                    pending[key] = (full_path, root_name, audio, video, numbered, recent)
-                scanned += 1
-            self._advance_walk(files=scanned, skipped=skipped)
+                    return None
+                done, _ = wait(active, timeout=remaining_time, return_when=FIRST_COMPLETED)
+                for future in done:
+                    operation, prefix, path, inherited_art, inherited_stats = active.pop(future)
+                    try:
+                        info, contents = future.result()
+                    except OSError:
+                        unreadable.add(PurePosixPath(prefix))
+                        self._advance_walk(skipped=1)
+                        continue
+                    if contents is None:
+                        if not prefix:
+                            unreadable.add(PurePosixPath(prefix))
+                        self._advance_walk(skipped=1)
+                        continue
+                    if not prefix:
+                        root_id = (info.st_dev, info.st_ino)
+                    saw_media |= bool(contents[1])
+                    self._walk_directory(
+                        contents, prefix, path, inherited_art, inherited_stats, remaining, root_name, identity,
+                        found, entries, pending, previous, kept, by_rel, recent, reserved, seen_paths,
+                        manual_gen=manual_gen, force_reverify=force_reverify,
+                    )
+        finally:
+            # Reads finish in any order; publish this root's rows in path order.
+            for key, item in sorted(entries.items(), key=lambda entry: entry[1]["rel"]):
+                found[key] = item
 
         if root_id is not None and has_rows and not saw_media and root_id != old_root:
             # An empty replacement directory can be a disconnected mount.
             unreadable.add(PurePosixPath())
             return None
         return root_id
+
+    def _walk_directory(self, contents: tuple, prefix: str, path: str, inherited_art: tuple,
+                        inherited_stats: dict, remaining: list, root_name: str, identity: str, found: dict,
+                        entries: dict, pending: dict, previous: dict, kept: dict, by_rel: dict, recent: int,
+                        reserved: set, seen_paths: set | None, *, manual_gen: int, force_reverify: bool) -> None:
+        directories, media, subtitles, images, skipped = contents
+        pictures, album_art, folder_picture, local_stats = _directory_images_info(images, media)
+        dir_stats = dict(inherited_stats)
+        for img_name, img_st in local_stats.items():
+            dir_stats[prefix + img_name] = img_st
+        # A parent can have artwork and only contain directories. Carry its
+        # picture with the indexed descendants so a tile can request it.
+        folder_art = (*inherited_art, prefix + folder_picture) if folder_picture else inherited_art
+        for name in directories:
+            remaining.append((prefix + name + "/", folder_art, dir_stats))
+        numbered = numbered_audio_names([name for name, _, ext, _ in media if ext in AUDIO_EXTENSIONS])
+        scanned = 0
+        for name, stem, ext, info in media:
+            rel = prefix + name
+            full_path = os.path.join(path, name)
+            path_key = _file_id(full_path)
+            if seen_paths is not None and path_key in seen_paths:
+                continue
+            known = by_rel.get(rel.casefold())
+            key = known["id"] if known is not None else path_key
+            if known is None and key in reserved:
+                # A relocated row can own the hash of this file's old absolute path.
+                key = _file_id(full_path + "\0" + identity)
+            if key in found or key in entries:
+                continue
+            old = known if known is not None else previous.get(key)
+            if info is None:
+                if old:
+                    kept[key] = old
+                continue
+            kind = "audio" if ext in AUDIO_EXTENSIONS else "video"
+            size, mtime = info.st_size, info.st_mtime_ns
+            if old and old["size"] == size and old["mtime"] == mtime and not (kind == "video" and size < 1024):
+                item = old if old["folder"] == identity and old["rel"] == rel else {
+                    **old, "folder": identity, "rel": rel}
+                if (_short_video(item, info.st_size) and not item.get("error")
+                        and not any(item.get(key) for key in ("acodec", "audio_tracks", "channels"))):
+                    # Verify older rows against the actual streams before marking them.
+                    item = {**item, "probed": False}
+                if item["kind"] == "audio":
+                    codec, error = item.get("acodec"), item.get("error")
+                    # Recheck older extension-only FLAC guesses and rows with no codec.
+                    guessed_flac = (codec == item.get("container") == "flac" and not (
+                        item.get("sample_rate") or item.get("channels") or item.get("duration")
+                    ))
+                    if (not error and (not codec or guessed_flac)
+                            or error == UNREADABLE_AUDIO and codec and not item.get("duration")):
+                        item = {**item, "probed": False}
+                    elif force_reverify and ext in TAG_EXTENSIONS:
+                        # Explicit manual rescan re-verifies audio tags to catch stat-preserving edits.
+                        item = {**item, "probed": False}
+            else:
+                item = {"id": key, "folder": identity, "rel": rel, "size": size,
+                        "mtime": mtime, "kind": kind, "ext": ext, "probed": False,
+                        **name_fields(rel, kind, root_name, numbered=numbered)}
+                if kind == "video" and size < 1024:
+                    item.update(error=UNREADABLE_AUDIO, probed=True)
+            subs, audio, video = (_sidecars(stem, subtitles, pictures, album_art, images[0][2]
+                                           if len(images) == 1 else None)
+                                  if subtitles or images else ([], None, None))
+            if audio:
+                audio = prefix + audio
+            if video:
+                video = prefix + video
+            if seen_paths is not None:
+                seen_paths.add(path_key)
+            art_file = audio if item["kind"] == "audio" else video
+            art_ver = _art_version(size, mtime, art_file, folder_art, dir_stats, manual_gen)
+            entries[key] = _apply_sidecars(
+                item, [prefix + name for name in subs], art_file, folder_art, art_ver=art_ver
+            )
+            if (not item["probed"] or (item.get("retry") and key not in self._retried)
+                    or item.get("settling") or self._refresh_opus(item)):
+                pending[key] = (full_path, root_name, audio, video, numbered, recent)
+            scanned += 1
+        self._advance_walk(files=scanned, skipped=skipped)
 
     def _refresh_opus(self, item: dict) -> bool:
         return self._tags_version < TAGS_VERSION and item["ext"] == "opus"
@@ -1362,15 +1465,21 @@ class ComputerLibrary:
 
     def _probe_item(self, cancel: threading.Event, executable: str | None, item: dict, path: str,
                     root_name: str, audio_art: str | None, video_art: str | None, numbered: bool,
-                    recent: int):
+                    recent: int, verified: _DirectoryRealCache | dict[str, bool] | None = None):
         if cancel.is_set():
             return None
+        # Refuse a file that is, or sits below, a link or junction leading out of
+        # the folder. Directories are resolved once per scan; the file itself
+        # only needs an lstat, since the walk already saw it as a regular file.
         try:
-            real = os.path.realpath(path, strict=True)
-            if _ordinary_path(real).casefold() != _ordinary_path(path).casefold():
+            if not _directory_is_real(os.path.dirname(path), {} if verified is None else verified, cancel):
+                return None
+            info = os.lstat(path)
+            if not stat.S_ISREG(info.st_mode) or _is_reparse(info):
                 return None
         except OSError:
             return None
+        real = path
         fingerprint = item["size"], item["mtime"]
         if item["kind"] == "audio" and not item["size"]:
             fields = {"kind": "audio", "error": UNREADABLE_AUDIO,
@@ -1386,7 +1495,7 @@ class ComputerLibrary:
             if fields is None:
                 return _NEEDS_FFPROBE
         else:
-            if not _matches_disk(real, fingerprint):
+            if (info.st_size, info.st_mtime_ns) != fingerprint:
                 return None
             fields = self._probe_with_ffprobe(cancel, executable, item, real, root_name, numbered)
             if fields is None:
@@ -1423,52 +1532,20 @@ class ComputerLibrary:
         return _file_probe_fields(data, item, root_name, numbered=numbered)
 
     def _read_tags(self, pending: list[tuple], executable: str | None, counts: Counter) -> bool:
+        """Stream every pending file through one worker pool, in path order.
+
+        In-process reads flow across folder boundaries without draining the
+        pool. A folder's FFprobe work (other formats and files the tag reader
+        could not settle) starts once that folder's in-process reads finish,
+        and takes priority over new in-process reads.
+        """
         with self._lock:
             if not self._cancel.is_set():
                 self._progress["phase"] = "reading"
         cancel = self._cancel
         next_save = self._clock() + _SAVE_INTERVAL
-
-        def read_batch(submit, records, tool, limit):
-            nonlocal next_save
-            records = iter(records)
-            active, fallback = {}, []
-            progress = time.monotonic()
-            timeout = _TAG_STALL_TIMEOUT if tool is None else PROBE_TIMEOUT + _DIRECTORY_TIMEOUT
-            while not cancel.is_set():
-                while len(active) < limit and not cancel.is_set():
-                    record = next(records, None)
-                    if record is None:
-                        break
-                    item = record[0]
-                    with self._lock:
-                        if item["folder"] in self._removed or not _matches_scan_row(self._items.get(item["id"]), item):
-                            continue
-                    active[submit(self._probe_item, cancel, tool, *record)] = record
-                if not active:
-                    return fallback
-                done, _ = wait(active, timeout=0.05, return_when=FIRST_COMPLETED)
-                if cancel.is_set():
-                    break
-                if done:
-                    progress = time.monotonic()
-                elif time.monotonic() - progress >= timeout:
-                    cancel.set()
-                    raise _DriveStalled(*(record[0]["folder"] for record in active.values()))
-                results = []
-                for future in done:
-                    record = active.pop(future)
-                    result = future.result()
-                    if result is _NEEDS_FFPROBE:
-                        fallback.append(record)
-                    elif result is not None:
-                        results.append((record[0], result))
-                if results:
-                    self._publish_tags(results, counts, "in_process" if tool is None else "ffprobe")
-                if self._clock() >= next_save:
-                    self._save()
-                    next_save = self._clock() + _SAVE_INTERVAL
-            return fallback
+        tag_limit, probe_limit = _TAG_WORKERS, _MAX_WORKERS
+        verified = _DirectoryRealCache()
 
         def folder_key(record):
             return os.path.dirname(record[1]).casefold()
@@ -1476,29 +1553,126 @@ class ComputerLibrary:
         def path_key(record):
             return folder_key(record), os.path.basename(record[1]).casefold()
 
-        waiting = False
         pending.sort(key=path_key)
-        with _tag_workers(max(_TAG_WORKERS, _MAX_WORKERS)) as submit:
-            for _, group in groupby(pending, key=folder_key):
-                if self._cancel.is_set():
+        folders = deque()
+        for _, group in groupby(pending, key=folder_key):
+            local, probe = [], []
+            for record in group:
+                (local if record[0]["ext"] in TAG_EXTENSIONS else probe).append(record)
+            folders.append(_FolderReads(local, probe))
+
+        local_queue, probe_queue = deque(), deque()
+        active = {}
+        local_running = probe_running = 0
+        results = []
+        waiting = False
+
+        def release(folder):
+            nonlocal waiting
+            work = sorted(folder.probe, key=path_key)
+            if executable is not None:
+                probe_queue.extend((folder, record) for record in work)
+            elif work:
+                with self._lock:
+                    waiting |= any(record[0]["folder"] not in self._removed for record in work)
+
+        def finish_local(folder):
+            folder.outstanding -= 1
+            if not folder.outstanding:
+                release(folder)
+
+        def next_local():
+            while not local_queue:
+                if not folders:
+                    return None
+                folder = folders.popleft()
+                if folder.outstanding:
+                    local_queue.extend((folder, record) for record in folder.local)
+                else:
+                    release(folder)
+            return local_queue.popleft()
+
+        def wanted(record):
+            item = record[0]
+            with self._lock:
+                return item["folder"] not in self._removed and _matches_scan_row(self._items.get(item["id"]), item)
+
+        def publish(*, force=False):
+            if results:
+                self._publish_tags(results, counts, force=force)
+                results.clear()
+
+        progress = last_publish = time.monotonic()
+        pool = max(tag_limit, probe_limit)
+        with _tag_workers(pool) as submit:
+            while not cancel.is_set():
+                while len(active) < pool and not cancel.is_set():
+                    if probe_queue and probe_running < probe_limit:
+                        folder, record = probe_queue.popleft()
+                        tool = executable
+                    elif local_running < tag_limit and (entry := next_local()) is not None:
+                        (folder, record), tool = entry, None
+                    else:
+                        break
+                    if not wanted(record):
+                        if tool is None:
+                            finish_local(folder)
+                        continue
+                    if not active:
+                        progress = time.monotonic()
+                    active[submit(self._probe_item, cancel, tool, *record, verified)] = (folder, record, tool)
+                    if tool is None:
+                        local_running += 1
+                    else:
+                        probe_running += 1
+                if not active:
+                    if probe_queue:
+                        # Pulling a folder with only FFprobe work just queued it.
+                        continue
                     break
-                local, fallback = [], []
-                for record in group:
-                    (local if record[0]["ext"] in TAG_EXTENSIONS else fallback).append(record)
-                fallback.extend(read_batch(submit, local, None, _TAG_WORKERS))
-                if executable is not None:
-                    read_batch(submit, sorted(fallback, key=path_key), executable, _MAX_WORKERS)
-                elif fallback:
-                    with self._lock:
-                        waiting |= any(record[0]["folder"] not in self._removed for record in fallback)
+                done, _ = wait(active, timeout=0.05, return_when=FIRST_COMPLETED)
+                if cancel.is_set():
+                    break
+                now = time.monotonic()
+                if done:
+                    progress = now
+                else:
+                    timeout = PROBE_TIMEOUT + _DIRECTORY_TIMEOUT if probe_running else _TAG_STALL_TIMEOUT
+                    if now - progress >= timeout:
+                        publish()
+                        cancel.set()
+                        raise _DriveStalled(*(record[0]["folder"] for _, record, _ in active.values()))
+                for future in done:
+                    folder, record, tool = active.pop(future)
+                    if tool is None:
+                        local_running -= 1
+                    else:
+                        probe_running -= 1
+                    result = future.result()
+                    if result is _NEEDS_FFPROBE:
+                        folder.probe.append(record)
+                    elif result is not None:
+                        results.append((record[0], result, "in_process" if tool is None else "ffprobe"))
+                    if tool is None:
+                        finish_local(folder)
+                if results and (not done or len(results) >= _PUBLISH_BATCH
+                                or now - last_publish >= _PUBLISH_INTERVAL):
+                    publish()
+                    last_publish = now
+                if self._clock() >= next_save:
+                    publish()
+                    self._save()
+                    next_save = self._clock() + _SAVE_INTERVAL
+            # Reads that finished before a cancel are still valid results.
+            publish(force=True)
         return waiting
 
-    def _publish_tags(self, results: list[tuple[dict, dict]], counts: Counter, reader: str) -> None:
+    def _publish_tags(self, results: list[tuple[dict, dict, str]], counts: Counter, *, force: bool = False) -> None:
         with self._lock:
-            if self._cancel.is_set():
+            if self._cancel.is_set() and not force:
                 return
             changed = []
-            for expected, item in results:
+            for expected, item, reader in results:
                 identity = item["id"]
                 old = self._items.get(identity)
                 if item["folder"] in self._removed or not _matches_scan_row(old, expected):

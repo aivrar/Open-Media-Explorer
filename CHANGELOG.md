@@ -92,6 +92,26 @@ and optional Authenticode signing workflow.
   be toggled on and off together to mix multiple bands on one interleaved dial
   while snapping smoothly between audio and video player layouts
   (`src/modes/tuner.js`, `src/modes/tuner-media.js`).
+- **Concurrent high-speed Computer scanner:** Parallelized directory walking
+  (`_WALK_WORKERS`), replaced per-file `os.path.realpath()` kernel lookups with
+  a singleflight per-directory cache (`_DirectoryRealCache`), removed per-folder
+  thread-pool barriers in `_read_tags` with up to 12 streaming in-process tag
+  workers, and batched lock/journal publishing (`worldmedia_computer_library.py`)
+  — achieving ~1,450–1,620 files/s on full audio tag scans (~12–14 s for 20,000
+  files) and ~16,600 files/s on warm unchanged rescans (~1.2 s for 20,000 files).
+- **Smooth bidirectional Library infinite scroll:** Fixed long playlists (500+
+  channels) jumping to the end of a new slice when scrolling past 300 cards —
+  `expandRenderWindow()` and `rewindRenderWindow()` now anchor the viewport card
+  to the exact pixel on both downward and automatic upward scrolling
+  (`src/modes/library/render.js`, `src/modes/library/shell.js`).
+- **Cleaner empty badges & Stream address editor fixes:** Hid **Computer**'s
+  `Favorites 0` chip until at least one local favorite exists and omitted
+  trailing `0` chip counts on **Browser Home** (`src/modes/computer.js`,
+  `src/modes/browser-dashboard.js`); updated **Stream address...** to reject
+  duplicate URLs immediately on input/paste (inline alert, red border, disabled
+  Save) and ignore blank backup address rows on Save instead of blocking
+  (`src/modes/library/stream-addresses.js`, `src/lib/station-stream-edit.js`,
+  `src/styles/library.css`).
 
 ### Reproducible Releases & Windows SmartScreen Readiness
 
