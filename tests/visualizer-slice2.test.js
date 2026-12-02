@@ -608,10 +608,10 @@ test('every scene is a lazily loaded vendored file that registers under its id, 
   // 91 ported; one 3D flight held (scenes.js HELD_SCENES). Six of
   // them (slice 14) own their passes: tests/visualizer-slice14.test.js.
   // The seven line-drawing scenes offered too:
-  // tests/visualizer-lines.test.js. And World Media's own five:
+  // tests/visualizer-lines.test.js. And World Media's own scenes:
   // tests/visualizer-own-scenes.test.js. And Buddhabrot Lab, the first
   // accumulating lab released: tests/visualizer-accumulating.test.js.
-  assert.equal(SCENES.length, 103);
+  assert.equal(SCENES.length, 111);
   assert.equal(HELD_SCENE_ENTRIES.length, 1);
   assert.equal(SCENES[0].id, 'plasma');
   assert.equal(new Set(SCENES.map((scene) => scene.id)).size, SCENES.length);

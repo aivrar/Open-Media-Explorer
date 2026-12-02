@@ -1,6 +1,6 @@
 /**
  * Each look's darkness, 0 (bright) to 1 (dark), from its mean brightness
- * in the brightness sweep (424 rows, 103 scenes). Made by
+ * in the brightness sweep (456 rows, 111 scenes). Made by
  * scripts/look_darkness.mjs; do not edit by hand, run it again on a new
  * table. `d`: the scene as it starts (looks.js startLook);
  * a number: that look. A scene or look not in it has no darkness (the
@@ -10,9 +10,11 @@
 export const LOOK_DARKNESS = Object.freeze({
   analytic_field_lab: { d: 0, 1: 0, 2: 0.79, 3: 0.97, 4: 0.29, 5: 0.32, 6: 0.74, 7: 0.96, 8: 0, 9: 0.56, 10: 0.02, 20: 0, 21: 0 },
   apollonian_foam_flight: { d: 0.76, 3: 0.62, 4: 0.78 },
+  apollonian_glass: { d: 0.29, 1: 0.29, 2: 0.29, 3: 0.29 },
   aurora: { d: 0.8, 1: 0.89, 2: 0.84, 3: 0.82 },
   band_ridges: { d: 0.87, 1: 0.97, 2: 0.91, 3: 0.95 },
   band_ring: { d: 0.96, 1: 0.98, 2: 0.93, 3: 0.93 },
+  biomorph_reef: { d: 0.38, 1: 0.38, 2: 0.38, 3: 0.38 },
   black_hole: { d: 0.79, 1: 0.75, 2: 0.78, 3: 0.87 },
   buddhabrot_lab: { d: 0.18, 1: 0.19, 2: 0.41, 3: 0.33, 4: 0.12, 5: 0.34 },
   burning_ship: { d: 0.4, 0: 0.63, 1: 0.63, 2: 0.33, 3: 0.69, 4: 0.42 },
@@ -28,6 +30,7 @@ export const LOOK_DARKNESS = Object.freeze({
   endless_terrain: { d: 0.31, 0: 0.01, 2: 0.59, 3: 0.39 },
   epicycles: { d: 0.92, 0: 0.92, 2: 0.92 },
   escape_time_lab: { d: 0, 1: 0, 2: 0.36, 3: 0.58, 4: 0.59, 5: 0.85, 6: 0, 7: 0.7, 9: 0.42, 20: 0, 21: 0, 22: 0, 23: 0, 24: 0, 25: 0, 26: 0, 27: 0, 28: 0, 29: 0, 30: 0, 31: 0, 32: 0, 33: 0, 34: 0, 35: 0.05, 36: 0, 37: 0, 38: 0, 39: 0, 40: 0, 41: 0, 42: 0 },
+  escher_mirrors: { d: 0.4, 1: 0.4, 2: 0.4, 3: 0.4 },
   fbm: { d: 0.29, 1: 0.31, 2: 0, 3: 0.59, 4: 0 },
   feedback: { d: 0 },
   fire: { d: 0.64, 1: 0.7, 2: 0.56, 3: 0.76, 4: 0.65 },
@@ -43,10 +46,12 @@ export const LOOK_DARKNESS = Object.freeze({
   gyroid_tunnels: { d: 0.28, 1: 0.28, 2: 0.17, 3: 0.39 },
   hex_weave: { d: 0.78, 1: 0.66, 2: 0.73, 3: 0.63 },
   hopf: { d: 0.91, 1: 0.92, 2: 0.91 },
+  hyper_carpet: { d: 0.47, 1: 0.47, 2: 0.47, 3: 0.47 },
   hyperbolic_tiling: { d: 0.8, 1: 0.8 },
   infinite_lattice: { d: 0, 1: 0, 2: 0, 3: 0, 4: 0 },
   islamic_stars: { d: 0.33, 1: 0.49, 2: 0.05, 3: 0.44 },
   julia: { d: 0.39, 1: 0.93, 2: 0.84, 3: 0.83, 4: 0.69, 5: 0.63 },
+  julia_morph: { d: 0.45, 1: 0.45, 2: 0.45, 3: 0.45 },
   kaleidoscope: { d: 0.28, 1: 0.3 },
   kifs_flight: { d: 0.65, 0: 0.69, 2: 0.61, 3: 0.73 },
   kleinian: { d: 0.85 },
@@ -59,6 +64,7 @@ export const LOOK_DARKNESS = Object.freeze({
   lorenz: { d: 0.93, 1: 0.95, 2: 0.94 },
   lsystem_tube_flight: { d: 0.93, 1: 0.9, 2: 0.9, 3: 0.94, 4: 0.94 },
   lyapunov: { d: 0.75 },
+  magnetic_basins: { d: 0.31, 1: 0.31, 2: 0.31, 3: 0.31 },
   mandelbox_flight: { d: 0.65, 0: 0.65, 2: 0.13, 3: 0.91 },
   mandelbrot: { d: 0.37, 1: 0.4, 2: 0.64, 3: 0.43, 4: 0.36 },
   mandelbrot_deep: { d: 0.35, 1: 0.4, 2: 0.49, 3: 0.35, 4: 0.37, 5: 0.34 },
@@ -69,6 +75,7 @@ export const LOOK_DARKNESS = Object.freeze({
   moire: { d: 0.38 },
   multibrot: { d: 0.3, 1: 0.73, 2: 1, 3: 0.58, 4: 0.97 },
   nebula: { d: 0.25, 1: 0.19, 2: 0.13, 3: 0.14 },
+  nebula_orbit: { d: 0.09, 1: 0.09, 2: 0.09, 3: 0.09 },
   newton: { d: 0 },
   nova: { d: 0 },
   op_art: { d: 0, 1: 0.16 },
@@ -84,6 +91,7 @@ export const LOOK_DARKNESS = Object.freeze({
   polar_spiral: { d: 0.25 },
   polyfold_flight: { d: 0.57, 0: 0.35, 1: 0.4, 2: 0.05 },
   polytopes: { d: 0.85, 0: 0.84, 2: 0.84 },
+  prism_temple: { d: 0.39, 1: 0.39, 2: 0.39, 3: 0.39 },
   procedural_field_lab: { d: 0, 1: 0.7, 2: 0, 3: 0.68, 4: 0.79, 5: 0.87, 6: 0, 7: 0.58, 8: 0.78, 9: 0.91, 10: 0.78 },
   quasicrystal: { d: 0.41, 1: 0.47 },
   quaternion_julia_flight: { d: 0.55 },

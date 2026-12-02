@@ -1,7 +1,6 @@
 /**
  * The post effects ("FX") the Visualizer offers, over Psychedelia's post FX
- * library (vendor/psychedelia/engine/post-fx-library.js, used unchanged: its
- * shader passes and their parameter definitions). This table is ours: which
+ * library and the native passes in own-fx.js. This table sets which
  * passes are offered, what each costs, how strong it looks, what it may be
  * combined with, the range each parameter is drawn from when the FX shuffle
  * picks it, and which parameters may move with the music.
@@ -34,6 +33,7 @@
  */
 
 import { americanText } from './spelling.js';
+import { OWN_FX_DEFS } from './own-fx.js';
 
 /** Passes of Psychedelia's library that are not offered, and why. */
 export const FX_EXCLUDED = Object.freeze({});
@@ -67,6 +67,38 @@ const MIX = 1; // an FX's own mix stays full: the shuffle never fades one half i
 export const FX_SYNC = Object.freeze({ free: 0, beat: 3, bar: 4 });
 
 export const FX_TABLE = Object.freeze({
+  /* ---- Native passes ---- */
+  hue_wave: {
+    character: 'organic', cost: 'light', weight: 0.5, tags: ['calm', 'lively'], groups: [],
+    ranges: { mode: { pick: [0, 1, 2] }, amount: { strength: [0.25, 0.8] }, waves: [1, 8], speed: [-1.5, 1.5], shift: [0, 1], mix: MIX },
+    links: { shift: 'size' },
+  },
+  prism_split: {
+    character: 'geometric', cost: 'light', weight: 0.5, tags: ['lively'], groups: [],
+    ranges: { mode: { pick: [0, 1, 2] }, amount: { strength: [0.008, 0.032] }, angle: [0, 1], mix: MIX },
+    links: { amount: 'punch' },
+  },
+  kaleido_spin: {
+    character: 'geometric', cost: 'light', weight: 0.8, tags: ['lively', 'calm'], groups: ['geometry'],
+    ranges: { segments: [3, 12, 'int'], spin: [-0.4, 0.4], twist: { strength: [0.15, 0.9] }, zoom: [0.7, 1.6], mix: MIX },
+    links: { twist: 'punch' },
+  },
+  hyperbolic_warp: {
+    character: 'geometric', cost: 'light', weight: 0.6, tags: ['calm', 'lively'], groups: ['geometry'],
+    ranges: { amount: { strength: [0.25, 0.85] }, spin: [-0.3, 0.3], zoom: [0.7, 1.5], mix: MIX },
+    links: { amount: 'size' },
+  },
+  oil_slick: {
+    character: 'organic', cost: 'light', weight: 0.6, tags: ['calm', 'lively'], groups: [],
+    ranges: { amount: { strength: [0.25, 0.7] }, scale: [1, 6], speed: [-1, 1], mix: MIX },
+    links: { scale: 'size' },
+  },
+  spiral_echo: {
+    character: 'organic', cost: 'light', weight: 0.7, tags: ['calm', 'lively'], groups: ['feedback'],
+    ranges: { amount: { strength: [0.55, 0.86] }, zoom: [0.985, 1.02], twist: [-0.03, 0.03], hue: [-0.02, 0.02], mix: MIX },
+    links: { zoom: 'punch' },
+  },
+
   /* ---- Distort ---- */
   mirror: {
     character: 'geometric',
@@ -369,7 +401,7 @@ export const FX_TABLE = Object.freeze({
  *  to 0.074, Mandelbrot 0.014 to 0.075, strong, the most of 9 scenes 0.085). */
 export const FX_LIVELY = Object.freeze(new Set([
   'anamorphic', 'color_wash', 'datamosh', 'dither', 'droste', 'edge_glow', 'glitch', 'god_rays', 'grain',
-  'mirror', 'palette_map', 'posterize', 'stained_glass', 'swirl', 'vhs',
+  'hyperbolic_warp', 'kaleido_spin', 'mirror', 'palette_map', 'posterize', 'stained_glass', 'swirl', 'vhs',
 ]));
 export const FX_CALM_MAX = 2;
 
@@ -430,6 +462,13 @@ export const FX_CLASHES = Object.freeze([
   ['color_wash', 'vision'],
   ['color_grade', 'vision'],
   ['chromatic', 'rgb_echo'],
+  ['prism_split', 'chromatic'],
+  ['spiral_echo', 'rgb_echo'],
+  ['spiral_echo', 'trails'],
+  ['kaleido_spin', 'mirror'],
+  ['kaleido_spin', 'droste'],
+  ['kaleido_spin', 'hyperbolic_warp'],
+  ['hyperbolic_warp', 'fisheye'],
   ['zoom_blur', 'tilt_shift'],
   ['zoom_blur', 'trails'],
   ['edge_glow', 'posterize'],
@@ -487,7 +526,7 @@ export const FX_LABELS = Object.freeze({
  *  the library was given); without them it is not offered. */
 export function fxCatalog(library, palettes = null) {
   const list = [];
-  for (const def of library?.list?.() || []) {
+  for (const def of [...(library?.list?.() || []), ...OWN_FX_DEFS]) {
     const row = FX_TABLE[def.name];
     if (!row || FX_EXCLUDED[def.name]) continue;
     const lut = def.options?.lut ? (typeof palettes?.sample === 'function' ? (index) => paletteLut(palettes, index) : null) : undefined;

@@ -593,6 +593,186 @@ const orbits = {
  *  is kept from before their release). */
 export const HELD_OVERLAY_PATTERNS = Object.freeze({ ripples, fireflies, orbits });
 
+// Thin, chromatic strokes share the same real-time sound envelope. Drawing in
+// centered sheet pixels keeps both stroke widths and the cost independent of zoom.
+function filigree(draw) {
+  return {
+    params: PARAMS,
+    create: () => ({ bass: 0, mid: 0, high: 0 }),
+    draw(ctx, st, env) {
+      st.bass = ease(st.bass, env.sources.bass || 0, env.dt, 0.65);
+      st.mid = ease(st.mid, env.sources.mid || 0, env.dt, 0.48);
+      st.high = ease(st.high, env.sources.high || 0, env.dt, 0.40);
+      const radius = Math.min(env.w, env.h) * 0.45 * env.values.size;
+      ctx.save();
+      ctx.translate(env.w / 2, env.h / 2);
+      ctx.lineWidth = Math.min(1, lineScale(env));
+      draw(ctx, st, env, radius, env.time * env.values.speed);
+      ctx.restore();
+    },
+  };
+}
+
+const chromaMandala = filigree((ctx, st, env, r, t) => {
+  const rings = Math.round(2 + 2 * env.detail);
+  for (let k = 0; k < rings; k += 1) {
+    const petals = 8 + 4*k;
+    const turn = (k % 2 ? -1 : 1) * (t*0.075 + 0.12*st.mid);
+    const inner = r*(k+0.4)/(rings+1);
+    const outer = r*(k+1.6)/(rings+1)*(1+0.045*st.bass);
+    ctx.save();
+    ctx.rotate(turn);
+    ctx.beginPath();
+    for (let i = 0; i < petals; i += 1) {
+      const width = outer * Math.sin(Math.PI/petals) * (0.8 + 0.14*st.mid);
+      ctx.moveTo(inner, 0);
+      ctx.bezierCurveTo(outer, -width, outer*1.03, -width*0.6, outer, 0);
+      ctx.bezierCurveTo(outer*1.03, width*0.6, outer, width, inner, 0);
+      ctx.moveTo(outer*0.94, 0);
+      ctx.lineTo(inner, 0);
+      ctx.rotate(TAU/petals);
+    }
+    ctx.moveTo(inner, 0);
+    ctx.arc(0, 0, inner, 0, TAU);
+    ctx.strokeStyle = hsl(env.hue + t*6 + k*71 + st.mid*19, 64, 0.42);
+    ctx.stroke();
+    ctx.restore();
+  }
+});
+
+const flowerOfLife = filigree((ctx, st, env, r, t) => {
+  const shells = Math.round(1 + 2*env.detail);
+  const unit = r/(shells+1)*(0.93 + 0.07*st.bass);
+  ctx.rotate(t*0.035);
+  for (let shell = 0; shell <= shells; shell += 1) {
+    ctx.beginPath();
+    // Axial coordinates place circle centers on the triangular lattice.
+    for (let q = -shell; q <= shell; q += 1) {
+      for (let s = Math.max(-shell, -q-shell); s <= Math.min(shell, -q+shell); s += 1) {
+        if (Math.max(Math.abs(q), Math.abs(s), Math.abs(q+s)) !== shell) continue;
+        const x = unit*(q+s/2), y = unit*s*Math.sqrt(3)/2;
+        ctx.moveTo(x+unit, y);
+        ctx.arc(x, y, unit, 0, TAU);
+      }
+    }
+    ctx.strokeStyle = hsl(env.hue+t*7+shell*47, 67, 0.36);
+    ctx.stroke();
+  }
+});
+
+const hypnoSpirals = filigree((ctx, st, env, r, t) => {
+  const points = Math.round(24 + 18*env.detail);
+  const arms = Math.round(3 + 3*env.detail);
+  for (let arm = 0; arm < arms; arm += 1) {
+    ctx.beginPath();
+    for (let strand = 0; strand < 2; strand += 1) {
+      for (let j = 0; j <= points; j += 1) {
+        const u = j/points;
+        const winding = (u-1)*9.2;
+        const a = arm*TAU/arms + t*0.19 + winding + 0.32*st.mid*u + strand*0.075;
+        const radius = r*Math.exp(0.30635*winding); // phi times wider per quarter-turn
+        const x = radius*Math.cos(a), y = radius*Math.sin(a);
+        if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+    }
+    ctx.strokeStyle = hsl(env.hue+t*9+arm*360/arms, 62, 0.43);
+    ctx.stroke();
+  }
+});
+
+const beatHalos = {
+  params: PARAMS,
+  create: () => ({ count: null, rings: [], swell: 0 }),
+  draw(ctx, st, env) {
+    const hit = env.trigger(1);
+    const { time } = env;
+    const life = 1.65;
+    st.swell = ease(st.swell, env.sources.bass || 0, env.dt, 0.7);
+    st.rings = st.rings.filter((at) => time >= at && time-at < life);
+    if (hit) {
+      if (st.count !== null && hit.count > st.count) st.rings.push(time);
+      st.count = hit.count;
+    }
+    const bands = Math.round(1 + 2*env.detail);
+    for (const at of st.rings) {
+      const u = (time-at)/life;
+      const alpha = 0.42*Math.sin(Math.PI*u)**2;
+      if (alpha < 0.001) continue;
+      for (let k = 0; k < bands; k += 1) {
+        const radius = Math.min(env.w,env.h)*env.values.size*(0.06+0.02*k+u*(0.22+0.11*env.values.speed+0.02*st.swell));
+        ctx.beginPath();
+        ctx.arc(env.w/2, env.h/2, radius, 0, TAU);
+        ctx.lineWidth = Math.min(1.4, 1.4*lineScale(env));
+        ctx.strokeStyle = hsl(env.hue+at*9+k*53+u*34, 68, alpha);
+        ctx.stroke();
+      }
+    }
+  },
+};
+
+const dreamcatcher = filigree((ctx, st, env, r, t) => {
+  const nodes = 14, rings = Math.round(3 + 3*env.detail);
+  ctx.rotate(t*0.023);
+  for (let k = 0; k < rings; k += 1) {
+    const radius = r*Math.pow(0.74,k);
+    const turn = k*Math.PI/nodes;
+    ctx.beginPath();
+    for (let j = 0; j < nodes; j += 1) {
+      const a = j*TAU/nodes + turn;
+      const b = a + 3*TAU/nodes;
+      const tension = 0.58 + 0.04*Math.sin(t*0.8+j*2+k)*(0.35+st.mid);
+      ctx.moveTo(radius*Math.cos(a), radius*Math.sin(a));
+      ctx.quadraticCurveTo(radius*tension*Math.cos((a+b)/2), radius*tension*Math.sin((a+b)/2),
+        radius*Math.cos(b), radius*Math.sin(b));
+    }
+    ctx.strokeStyle = hsl(env.hue+k*29+t*5, 70, 0.37);
+    ctx.stroke();
+    ctx.beginPath();
+    const bead = lineScale(env)*(1.35+0.25*st.high);
+    for (let j = 0; j < nodes; j += 2) {
+      const a = j*TAU/nodes + turn;
+      const x = radius*Math.cos(a), y = radius*Math.sin(a);
+      ctx.moveTo(x+bead, y);
+      ctx.arc(x, y, bead, 0, TAU);
+    }
+    ctx.fillStyle = hsl(env.hue+k*29+t*5+32, 74, 0.48);
+    ctx.fill();
+  }
+});
+
+const OCTAHEDRON = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+const CUBE = Array.from({ length: 8 }, (_, i) => [i&1 ? 1 : -1, i&2 ? 1 : -1, i&4 ? 1 : -1]);
+function wireEdges(vertices, squaredLength) {
+  return vertices.flatMap(([x,y,z], i) => vertices.flatMap(([a,b,c], j) =>
+    j > i && (x-a)**2 + (y-b)**2 + (z-c)**2 === squaredLength ? [[i,j]] : []));
+}
+const OCT_EDGES = wireEdges(OCTAHEDRON, 2);
+const CUBE_EDGES = wireEdges(CUBE, 4);
+
+const floatingPrisms = filigree((ctx, st, env, r, t) => {
+  const count = Math.round(4 + 6*env.detail);
+  for (let i = 0; i < count; i += 1) {
+    const cube = i%3 === 2;
+    const a = i*2.40+t*0.13, b = i*1.43-t*0.10+0.17*st.mid;
+    const x = Math.cos(i*2.40+t*0.046)*env.w*0.36;
+    const y = Math.sin(i*4.19+t*0.055)*env.h*0.35;
+    const size = r*(0.10+0.035*Math.sin(i+t*0.083));
+    const points = (cube ? CUBE : OCTAHEDRON).map(([vx,vy,vz]) => {
+      const xx = vx*Math.cos(a)-vz*Math.sin(a), zz = vx*Math.sin(a)+vz*Math.cos(a);
+      const yy = vy*(i%3 === 1 ? 1.7 : 1);
+      const perspective = size/(1-0.13*(zz*Math.cos(b)+yy*Math.sin(b)));
+      return [x+xx*perspective, y+(yy*Math.cos(b)-zz*Math.sin(b))*perspective];
+    });
+    ctx.beginPath();
+    for (const [start,end] of cube ? CUBE_EDGES : OCT_EDGES) {
+      ctx.moveTo(...points[start]);
+      ctx.lineTo(...points[end]);
+    }
+    ctx.strokeStyle = hsl(env.hue + t*7 + i*38, 64, 0.44);
+    ctx.stroke();
+  }
+});
+
 export const OVERLAY_PATTERNS = Object.freeze({
   petals,
   ribbons,
@@ -603,6 +783,12 @@ export const OVERLAY_PATTERNS = Object.freeze({
   harmonograph,
   color_strobe: strobe,
   ...(OVERLAY_NEW_PATTERNS_RELEASED ? HELD_OVERLAY_PATTERNS : {}),
+  chroma_mandala: chromaMandala,
+  flower_of_life: flowerOfLife,
+  hypno_spirals: hypnoSpirals,
+  beat_halos: beatHalos,
+  dreamcatcher,
+  floating_prisms: floatingPrisms,
 });
 
 /** The values a pattern draws with: `values` kept to its params' ranges,

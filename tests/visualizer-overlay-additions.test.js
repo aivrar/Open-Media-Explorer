@@ -43,8 +43,9 @@ test('released: every addition is on, added after what was there (nothing renumb
   // The new patterns after every overlay there was, in this order.
   const added = Object.keys(HELD_OVERLAY_ROWS);
   assert.deepEqual(added, ['ripples', 'fireflies', 'orbits']);
-  assert.deepEqual(OVERLAY_IDS.slice(-3), added);
-  assert.equal(OVERLAY_IDS.indexOf('color_strobe'), OVERLAY_IDS.length - 4);
+  const strobe = OVERLAY_IDS.indexOf('color_strobe');
+  assert.equal(strobe, OVERLAY_IDS.length - 10);
+  assert.deepEqual(OVERLAY_IDS.slice(strobe + 1, strobe + 4), added);
   for (const id of added) {
     assert.equal(overlayRow(id), HELD_OVERLAY_ROWS[id]);
     assert.equal(OVERLAY_PATTERNS[id], HELD_OVERLAY_PATTERNS[id]);

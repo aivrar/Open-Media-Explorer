@@ -64,10 +64,10 @@ test('the scene set: one vendored file per scene file, every scene of each in sc
 
 test('every scene has a cost class; the counts are as measured', () => {
   const count = Object.fromEntries(COST_CLASSES.map((cost) => [cost, SCENES.filter((scene) => scene.cost === cost).length]));
-  // (Seven of them the line-drawing scenes; five World Media's own;
+  // (Seven of them the line-drawing scenes; thirteen World Media's own;
   // Buddhabrot Lab heavy; DIFS Tunnel and Quaternion Julia, back from the
   // held list, heavy.)
-  assert.deepEqual(count, { light: 32, medium: 23, heavy: 48 });
+  assert.deepEqual(count, { light: 33, medium: 29, heavy: 49 });
   for (const id of ['black_hole', 'nebula', 'endless_terrain', 'mandelbrot_deep', 'orbit_trap', 'seascape', 'gyroid_tunnels', 'liquid_chrome']) {
     assert.equal(sceneById(id).cost, 'heavy', id);
   }
@@ -178,7 +178,7 @@ test('the scene list: a button with the name and cost badge opens a searchable, 
   assert.equal(list.active, 'plasma', 'starts on the scene shown');
   controls.sceneSearch.value = 'neb';
   controls.sceneSearch.dispatchEvent(new Event('input'));
-  assert.deepEqual(list.shown, ['nebula']);
+  assert.deepEqual(list.shown, ['nebula', 'nebula_orbit']);
   assert.equal(list.options.get('plasma').hidden, true);
   assert.equal(groups.find((group) => group.getAttribute('aria-label') === 'Demoscene').hidden, true, 'an empty group is hidden');
   controls.sceneSearch.value = 'fractals';

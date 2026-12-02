@@ -144,6 +144,12 @@ export const HELD_OVERLAY_ROWS = Object.freeze({
   },
 });
 
+const cosmicPattern = (label, tags, character, cost, flash = 'steady') => ({
+  label, source: 'ours', category: 'Ours', tags, character, cost, flash,
+  blends: flash === 'trigger' ? SOFT : ALL, under: true, shuffle: true,
+  pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
+});
+
 export const OVERLAY_TABLE = Object.freeze({
   /* ---- Light Show (Psychedelia) ---- */
   lasers: {
@@ -423,6 +429,12 @@ export const OVERLAY_TABLE = Object.freeze({
     ranges: { size: [0.4, 1], style: { pick: [0, 1, 2, 3] }, sync: HITS, color: { pick: [0, 1, 2, 3, 4, 5] } },
   },
   ...(OVERLAY_NEW_PATTERNS_RELEASED ? HELD_OVERLAY_ROWS : {}),
+  chroma_mandala: cosmicPattern('Chromatic Mandala', ['calm', 'lively'], 'geometric', 'medium'),
+  flower_of_life: cosmicPattern('Flower of Life', ['calm'], 'geometric', 'medium'),
+  hypno_spirals: cosmicPattern('Hypno Spirals', ['lively'], 'geometric', 'light'),
+  beat_halos: cosmicPattern('Beat Halos', ['lively'], 'geometric', 'light', 'trigger'),
+  dreamcatcher: cosmicPattern('Dreamcatcher', ['calm'], 'organic', 'medium'),
+  floating_prisms: cosmicPattern('Floating Prisms', ['calm', 'lively'], 'geometric', 'light'),
 });
 
 /** Psychedelia overlays not offered, and why. */

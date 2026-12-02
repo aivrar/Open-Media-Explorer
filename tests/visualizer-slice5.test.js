@@ -9,6 +9,7 @@ import {
 } from '../src/lib/visualizer-settings.js';
 import loadPostFx from '../src/visualizer/vendor/psychedelia/engine/post-fx-library.js';
 import loadPalettes from '../src/visualizer/vendor/psychedelia/engine/palettes.js';
+import { OWN_FX_DEFS } from '../src/visualizer/own-fx.js';
 import {
   FX_CALM_MAX, FX_COST_UNITS, FX_EXCLUDED, FX_LIVELY, FX_SYNC, FX_TABLE, fxCalmIds, fxCatalog, fxClash, fxDrawnFor, fxOrder, fxShuffleAllowed,
 } from '../src/visualizer/fx-catalog.js';
@@ -53,7 +54,8 @@ const byId = new Map(CATALOG.map((fx) => [fx.id, fx]));
 /* ---------------- The catalog ---------------- */
 
 test('the catalog: every library pass, each with a cost class, ranges inside its params', () => {
-  const names = PostFxLibrary.list().map((def) => def.name);
+  const names = [...PostFxLibrary.list(), ...OWN_FX_DEFS].map((def) => def.name);
+  assert.deepEqual(CATALOG.map((fx) => fx.id), names);
   // Since slice 12 none is left out: Palette Map gets the palettes.
   assert.ok(names.includes('palette_map'));
   assert.deepEqual(Object.keys(FX_EXCLUDED), []);

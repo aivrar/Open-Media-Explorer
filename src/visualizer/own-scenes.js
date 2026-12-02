@@ -1,29 +1,11 @@
-/**
- * World Media's own scenes (src/visualizer/own/), written for the app rather
- * than ported: Band Ridgelines, Sound Ring, Hex Weave, Contour Lines and
- * Petal Bloom. Each is one shader in Psychedelia's effect format, loaded as
- * its own chunk, with the shared helpers every scene has (simplex noise,
- * the seed) and no borrowed code.
- *
- * Their sound moves shape only: each reads u_audio (bass, mid, high; after
- * the flash limiter) scaled by its own "Sound Response", and never u_beat;
- * no band reaches a colour or a brightness. Their looks are their palettes
- * (looks.js LOOK_PARAMS 'palette', four each).
- *
- * Held: they are offered nowhere (scene list, previous and next, shuffle,
- * favourites; a saved one opens the default scene) while
- * OWN_SCENES_RELEASED is false. Until each is measured (the flash check and
- * the frame time on the graphics card) they carry the most cautious
- * settings, as the held line-drawing scenes do: the time surge capped at
- * 1x, no drift, no post effects, cost class heavy. OWN_SCENES_PROPOSED
- * lists what each is expected to get once measured.
- */
+/** Original scene modules, loaded individually. Sound Response scales the
+ *  limited bands. The fractal materials use them for geometry and chroma.
+ *  Each palette is offered as a look. */
 
 /** Whether World Media's own scenes are offered (scenes.js SCENES). */
 export const OWN_SCENES_RELEASED = true;
 
-/** PROPOSED, not in use: each scene's cost class from reading its shader,
- *  its speed cap and whether it may drift, to confirm by measuring. */
+/** Render settings for each original scene. */
 export const OWN_SCENES_PROPOSED = Object.freeze({
   // 28 ridges (48 at most), two value-noise reads each.
   band_ridges: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
@@ -35,25 +17,32 @@ export const OWN_SCENES_PROPOSED = Object.freeze({
   contour_lines: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
   // 4 layers (5 at most), a few sines each.
   petal_bloom: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
+  nebula_orbit: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  apollonian_glass: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  escher_mirrors: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  magnetic_basins: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  biomorph_reef: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  hyper_carpet: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
+  julia_morph: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  prism_temple: Object.freeze({ cost: 'heavy', maxSpeed: 1.5, drift: true }),
 });
 
-/** The settings each scene is drawn with: the proposed ones while they are
- *  measured (cost, speed cap, drift), with the usual effects (each steps by
- *  0.0125 at most, well under 0.06). */
+/** The settings used by the renderer and the scene picker. */
 export const OWN_SCENES_SETTINGS = OWN_SCENES_PROPOSED;
 
 const NO_FX_LEFT_OUT = Object.freeze([]);
-const own = (id, name, category, base, mood, hue, load) => Object.freeze({
+const own = (id, name, category, base, mood, hue, load, character) => Object.freeze({
   id,
   name,
   category,
   file: `own/${base}.js`,
   cost: OWN_SCENES_SETTINGS[id].cost,
-  // They read the bands themselves (u_audio), shape only.
+  // The shader reads the limited bands directly.
   audio: 'shader',
   load,
   mood,
   hue,
+  ...(character ? { character } : {}),
   maxSpeed: OWN_SCENES_SETTINGS[id].maxSpeed,
   fxCalm: false,
   fxNone: false,
@@ -71,6 +60,14 @@ export const OWN_SCENE_ENTRIES = Object.freeze([
   own('hex_weave', 'Hex Weave', 'Patterns', 'hex-weave', 'calm', 'warm', () => import('./own/hex-weave.js')),
   own('contour_lines', 'Contour Lines', 'Patterns', 'contour-lines', 'calm', 'cool', () => import('./own/contour-lines.js')),
   own('petal_bloom', 'Petal Bloom', 'Sound Shapes', 'petal-bloom', 'calm', 'warm', () => import('./own/petal-bloom.js')),
+  own('nebula_orbit', 'Nebula Orbit', 'Fractals', 'nebula-orbit', 'calm', 'rainbow', () => import('./own/nebula-orbit.js'), 'organic'),
+  own('apollonian_glass', 'Apollonian Glass', 'Fractals', 'apollonian-glass', 'lively', 'rainbow', () => import('./own/apollonian-glass.js'), 'geometric'),
+  own('escher_mirrors', 'Escher Mirrors', 'Fractals', 'escher-mirrors', 'calm', 'rainbow', () => import('./own/escher-mirrors.js'), 'geometric'),
+  own('magnetic_basins', 'Magnetic Basins', 'Fractals', 'magnetic-basins', 'calm', 'rainbow', () => import('./own/magnetic-basins.js'), 'organic'),
+  own('biomorph_reef', 'Biomorph Reef', 'Fractals', 'biomorph-reef', 'lively', 'rainbow', () => import('./own/biomorph-reef.js'), 'organic'),
+  own('hyper_carpet', 'Hyper Carpet', 'Fractals', 'hyper-carpet', 'lively', 'rainbow', () => import('./own/hyper-carpet.js'), 'geometric'),
+  own('julia_morph', 'Julia Morph', 'Fractals', 'julia-morph', 'lively', 'rainbow', () => import('./own/julia-morph.js'), 'organic'),
+  own('prism_temple', 'Prism Temple', 'Fractals', 'prism-temple', 'calm', 'rainbow', () => import('./own/prism-temple.js'), 'geometric'),
 ]);
 
 /** World Media's own scenes offered: all of them once released, else none. */

@@ -15,7 +15,11 @@ import { FakeGL } from './helpers/visualizer-fakes.js';
    settings, their sound moving shape only, their looks their palettes. No
    GPU. */
 
-const IDS = Object.freeze(['band_ridges', 'band_ring', 'hex_weave', 'contour_lines', 'petal_bloom']);
+const IDS = Object.freeze([
+  'band_ridges', 'band_ring', 'hex_weave', 'contour_lines', 'petal_bloom',
+  'nebula_orbit', 'apollonian_glass', 'escher_mirrors', 'magnetic_basins',
+  'biomorph_reef', 'hyper_carpet', 'julia_morph', 'prism_temple',
+]);
 const source = (entry) => readFileSync(join('src', 'visualizer', entry.file), 'utf8');
 
 async function registered(id) {
@@ -24,8 +28,8 @@ async function registered(id) {
   return renderer.register(await entry.load(), id);
 }
 
-test('released: all five offered with their measured settings (cost, a 1.5x speed cap, drift, the usual effects)', () => {
-  // Measured on the graphics card: every look over 360 s of their clock at
+test('released: original scenes are offered with their assigned cost, a 1.5x speed cap and drift', () => {
+  // The first five were measured on the graphics card: every look over 360 s at
   // the 1.5x cap, with and without drift: 0.013 a frame at most, under 0.05
   // for 0.4 s at most; drawn as the tab paces them, 5.5 to 8.8% of a core
   // (Plasma 7.2%).
@@ -34,6 +38,8 @@ test('released: all five offered with their measured settings (cost, a 1.5x spee
   assert.deepEqual(OWN_SCENE_ENTRIES.map((entry) => entry.id), IDS);
   assert.deepEqual(Object.fromEntries(OWN_SCENE_ENTRIES.map((entry) => [entry.id, entry.cost])), {
     band_ridges: 'light', band_ring: 'light', hex_weave: 'light', contour_lines: 'medium', petal_bloom: 'light',
+    nebula_orbit: 'medium', apollonian_glass: 'medium', escher_mirrors: 'medium', magnetic_basins: 'medium',
+    biomorph_reef: 'medium', hyper_carpet: 'light', julia_morph: 'medium', prism_temple: 'heavy',
   });
   for (const entry of OWN_SCENE_ENTRIES) {
     assert.ok(SCENES.includes(entry), entry.id);

@@ -44,7 +44,7 @@ import {
   OVERLAY_BLEND_MAX_PIXELS, OVERLAY_BLEND_SCALE, OVERLAY_HALO, OVERLAY_HALO_IDS, OVERLAY_QUALITY_LIMITS, OVERLAY_TOP_MAX_PIXELS, OVERLAY_GLOW_PARAMS, OVERLAY_GLOW_SCALE, OVERLAY_IDS, isBlendIn, overlayRow, overlaysMove,
   OVERLAY_EXTRA_GLOW, extraGlowShare, overlaySizeUnit, overlaySizedParams,
 } from './overlay-catalog.js';
-import { OVERLAY_PATTERNS, patternValues } from './overlay-patterns.js';
+import { OVERLAY_PATTERNS, STROBE_SYNCS, patternValues } from './overlay-patterns.js';
 import { applyDrift } from './drift.js';
 import { overlayDriftPlan, overlayDriftScale } from './overlay-drift.js';
 import {
@@ -227,7 +227,8 @@ export function createFlashGate({ reactor, charge, sources }) {
     return true;
   }
   const gate = {
-    getTrigger(type) {
+    getTrigger(sync) {
+      const type = STROBE_SYNCS[sync] || sync;
       const slot = given[type];
       if (!slot) return { live: false, count: 0, age: 99 };
       const r = reactor();

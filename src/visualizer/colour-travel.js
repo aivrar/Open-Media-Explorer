@@ -5,6 +5,7 @@
  */
 
 import { LOOK_ADJUSTED, LOOKS_LEFT_OUT, PRESETS_LEFT_OUT } from './looks.js';
+import { LINEAR_COLOUR_GLSL } from './shader-math.js';
 import { DRIFT_WRAP_BARS } from './drift.js';
 import { HELD_SCENES } from './scenes.js';
 
@@ -17,22 +18,9 @@ export const LUMA = Object.freeze([0.2126, 0.7152, 0.0722]);
 
 /** The same turn in GLSL (for the pass). */
 export const COLOUR_TRAVEL_GLSL = `
+${LINEAR_COLOUR_GLSL}
 vec3 colourTravel(vec3 c, float angle) {
-    c = clamp(c, 0.0, 1.0);
-    vec3 linear = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
-    vec3 w = vec3(0.2126, 0.7152, 0.0722);
-    float y = dot(linear, w);
-    vec3 d = linear - vec3(y);
-    vec3 n = normalize(w);
-    vec3 t = d * cos(angle) + cross(n, d) * sin(angle);
-    float s = 1.0;
-    for (int i = 0; i < 3; i++) {
-        float ti = i == 0 ? t.x : (i == 1 ? t.y : t.z);
-        if (ti > 1e-6) s = min(s, (1.0 - y) / ti);
-        else if (ti < -1e-6) s = min(s, y / -ti);
-    }
-    linear = clamp(vec3(y) + t * max(s, 0.0), 0.0, 1.0);
-    return mix(12.92 * linear, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), linear));
+    return linearToSrgb(rotateChroma(srgbToLinear(c), angle));
 }
 `;
 
