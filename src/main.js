@@ -257,6 +257,8 @@ async function boot() {
     signal: getAudioSignal(),
     getSettings: () => getState().settings,
     subscribeSettings: (fn) => subscribe('settings-change', fn),
+    // Clicking the player bar's meter goes to the next look.
+    saveSettings,
   });
   // The song log names the station from the item that is playing.
   startSongLog(subscribe, (itemId) => {

@@ -32,7 +32,7 @@ import {
   artworkSourceFor, isArtworkRelayUrl, isStationImageSource, loadArtworkImage, resolveArtworkRelay,
 } from '../lib/artwork.js';
 import { artworkInitials, initialsHue } from '../lib/initials.js';
-import { closeCategoryMenu, openCategoryMenu } from './library/card-category.js';
+import { closeCategoryMenu, toggleCategoryMenu } from './library/card-category.js';
 
 const DASHBOARD_VIEW_KEY = 'worldmedia.browser.dashboard.view';
 const DASHBOARD_SORT_KEY = 'worldmedia.browser.dashboard.sort';
@@ -618,7 +618,7 @@ export function createBrowserDashboard(container, {
       event.stopPropagation();
       const id = favLists.dataset.favLists;
       const item = allWebFavorites().find((it) => it.id === id);
-      if (item) openCategoryMenu(favLists, null, item);
+      if (item) toggleCategoryMenu(favLists, null, item);
       return;
     }
 

@@ -16,24 +16,115 @@ import { getAudioFrequencyResponse, previewEqCurve } from './player.js';
 import { addFavorite, emit, getState, isFavorite, removeFavorite, subscribe } from './state.js';
 import { ProfileStorageBudgetError } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
+import { EQ_DEFAULT_Q } from './eq-curve.js';
+
+// The studio styles live in ../styles/eq.css. Vite turns this eager glob into
+// a plain side-effect import of the stylesheet; Node (the unit tests) has no
+// import.meta.env and cannot load .css, so it skips the line.
+if (import.meta.env) import.meta.glob('../styles/eq.css', { eager: true });
 
 const PERSIST_DEBOUNCE_MS = 150;
 const BAND_LABELS = Object.freeze(['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k']);
+const BAND_HZ = Object.freeze([31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
 const RESPONSE_FREQUENCIES = Object.freeze(Array.from({ length: 65 }, (_, index) => (
   20 * ((20000 / 20) ** (index / 64))
 )));
+// Graph geometry: 640 x 116 view box, 0 dB at y 58, +/-18 dB at the edges.
+const GRAPH_MID = 58;
+const GRAPH_DB = 18;
+const GRAPH_GRID_DB = Object.freeze([12, 6, -6, -12]);
+// Rotary knobs turn through 270 degrees, 0 at the top.
+const KNOB_HALF = 135;
+const KNOB_DRAG_PX = 160;
+const KNOB_Q_WHEEL_DEG = 270 / 40;
+const WHEEL_NOTCH_PX = 100;
 
 let activeOverlay = null;
+
+const graphY = (db) => GRAPH_MID - Math.max(-GRAPH_DB, Math.min(GRAPH_DB, db)) * (GRAPH_MID / GRAPH_DB);
+const graphX = (hz) => 640 * Math.log(hz / 20) / Math.log(1000);
+
+function controlRange(kind) {
+  if (kind === 'preamp') return { min: EQ_PREAMP_MIN_DB, max: EQ_PREAMP_MAX_DB };
+  if (kind === 'q') return { min: EQ_MIN_Q, max: EQ_MAX_Q };
+  return { min: EQ_MIN_DB, max: EQ_MAX_DB };
+}
+
+function controlDefault(kind, index) {
+  return kind === 'q' ? EQ_DEFAULT_Q[index] ?? 1 : 0;
+}
+
+/** Knob angle in degrees: preamp is bipolar (0 dB at the top), Q is logarithmic. */
+export function eqKnobAngle(kind, value) {
+  const { min, max } = controlRange(kind);
+  if (kind === 'q') {
+    const q = Math.max(min, Math.min(max, value));
+    return -KNOB_HALF + 2 * KNOB_HALF * Math.log(q / min) / Math.log(max / min);
+  }
+  return value < 0 ? KNOB_HALF * value / -min : KNOB_HALF * value / max;
+}
+
+/** The control value a knob angle stands for, rounded to the control's step. */
+export function eqKnobValue(kind, angle) {
+  const { min, max } = controlRange(kind);
+  const turn = Math.max(-KNOB_HALF, Math.min(KNOB_HALF, angle));
+  if (kind === 'q') {
+    const q = min * (max / min) ** ((turn + KNOB_HALF) / (2 * KNOB_HALF));
+    return Math.round(q * 100) / 100;
+  }
+  return roundEqDb(turn < 0 ? turn / KNOB_HALF * -min : turn / KNOB_HALF * max);
+}
+
+function knobMarkup() {
+  const ticks = Array.from({ length: 11 }, (_, step) => {
+    const radians = (-KNOB_HALF + step * 27 - 90) * Math.PI / 180;
+    const point = (radius) => `${(32 + radius * Math.cos(radians)).toFixed(2)} ${(32 + radius * Math.sin(radians)).toFixed(2)}`;
+    return `M${point(29)} L${point(31.5)}`;
+  }).join(' ');
+  // One 270-degree arc; pathLength makes dash lengths read as degrees.
+  const arc = 'M13.62 50.38 A26 26 0 1 1 50.38 50.38';
+  return `<i class="eq-knob" data-eq-knob aria-hidden="true">
+      <svg viewBox="0 0 64 64" focusable="false">
+        <path class="eq-knob-ticks" d="${ticks}" />
+        <path class="eq-knob-track" d="${arc}" pathLength="270" />
+        <path class="eq-knob-value" d="${arc}" pathLength="270" />
+        <circle class="eq-knob-bezel" cx="32" cy="32" r="21" />
+        <circle class="eq-knob-cap" cx="32" cy="32" r="17.5" />
+        <ellipse class="eq-knob-shine" cx="28.5" cy="26" rx="10" ry="6.5" />
+        <g class="eq-knob-rotor"><line x1="32" y1="17" x2="32" y2="25" /><circle cx="32" cy="14.5" r="1.6" /></g>
+      </svg>
+    </i>`;
+}
 
 function sliderMarkup(kind, index, label, minimum, maximum) {
   const dataIndex = index == null ? '' : ` data-index="${index}"`;
   const name = kind === 'preamp' ? 'Preamp' : `${label}Hz band`;
-  return `<label class="eq-band${kind === 'preamp' ? ' is-preamp' : ''}">
+  const visual = kind === 'preamp' ? knobMarkup()
+    : '<i class="eq-fader-well" aria-hidden="true"><i class="eq-fader-zero"></i><i class="eq-fader-fill"></i></i>';
+  return `<label class="eq-band${kind === 'preamp' ? ' is-preamp eq-knob-host' : ''}" data-eq-control>
     <output data-eq-value="${kind}${index ?? ''}">0 dB</output>
+    ${visual}
     <input class="eq-band-slider" type="range" min="${minimum}" max="${maximum}" step="${EQ_GAIN_STEP_DB}" value="0"
       data-kind="${kind}"${dataIndex} aria-orientation="vertical" aria-label="${name} gain" aria-valuetext="0 decibels" />
     <span>${label}</span>
   </label>`;
+}
+
+function graphGridMarkup() {
+  const rows = GRAPH_GRID_DB.map((db) => (
+    `<line class="eq-grid-db" x1="0" y1="${graphY(db).toFixed(2)}" x2="640" y2="${graphY(db).toFixed(2)}" />`
+  )).join('');
+  const columns = BAND_HZ.map((hz) => (
+    `<line class="eq-grid-hz" x1="${graphX(hz).toFixed(2)}" y1="0" x2="${graphX(hz).toFixed(2)}" y2="116" />`
+  )).join('');
+  return `<g class="eq-grid">${columns}${rows}</g>`;
+}
+
+// <b>, not <span>: base.css places the -18 / 0 dB / +18 spans by nth-of-type.
+function graphLabelMarkup() {
+  return GRAPH_GRID_DB.map((value) => (
+    `<b class="eq-grid-label${Math.abs(value) < 12 ? ' is-minor' : ''}" style="top: ${(graphY(value) / 116 * 100).toFixed(2)}%">${value > 0 ? '+' : ''}${value}</b>`
+  )).join('');
 }
 
 function displayDb(value) {
@@ -71,7 +162,8 @@ function buildOverlay() {
     sliderMarkup('preamp', null, 'Preamp', EQ_PREAMP_MIN_DB, EQ_PREAMP_MAX_DB),
     ...BAND_LABELS.map((label, index) => sliderMarkup('band', index, label, EQ_MIN_DB, EQ_MAX_DB)),
   ].join('');
-  const widths = BAND_LABELS.map((label, index) => `<label class="eq-width">
+  const widths = BAND_LABELS.map((label, index) => `<label class="eq-width eq-knob-host" data-eq-control>
+    ${knobMarkup()}
     <span>${label} Hz Q</span>
     <input type="range" min="${EQ_MIN_Q}" max="${EQ_MAX_Q}" step="any" value="1"
       data-kind="q" data-index="${index}" aria-label="${label} Hz Q">
@@ -90,10 +182,11 @@ function buildOverlay() {
       </div>
       <div class="eq-content">
       <p class="eq-station-message" data-eq-save-message role="status" hidden></p>
+      <div class="eq-deck">
       <div class="eq-toolbar">
         <div class="eq-scope-wrap">
           <span data-eq-scope-label>Saving to</span><strong data-eq-scope>Main EQ</strong>
-          <button class="btn eq-favorite-scope" type="button" data-eq-favorite aria-pressed="false">☆ Add favorite</button>
+          <button class="btn eq-favorite-scope" type="button" data-eq-favorite aria-pressed="false">Add favorite</button>
         </div>
         <label class="eq-bypass"><input type="checkbox" class="switch" data-eq-bypass /> Bypass</label>
       </div>
@@ -109,6 +202,7 @@ function buildOverlay() {
         <button class="btn" type="button" data-eq-act="new-preset">Save new preset</button>
         <button class="btn" type="button" data-eq-act="rename-preset" disabled>Rename preset</button>
         <button class="btn btn-danger-subtle" type="button" data-eq-act="delete-preset" disabled>Delete preset</button>
+      </div>
       </div>
       <div class="eq-assigned" data-eq-assigned hidden>
         <span data-eq-assigned-name></span>
@@ -129,10 +223,13 @@ function buildOverlay() {
       </details>
       <div class="eq-response" role="img" aria-label="Equalizer frequency response" data-eq-response-wrap>
         <svg viewBox="0 0 640 116" preserveAspectRatio="none" aria-hidden="true">
-          <line x1="0" y1="58" x2="640" y2="58" />
-          <path data-eq-response d="M0 58 L640 58" />
+          ${graphGridMarkup()}
+          <path class="eq-response-fill" data-eq-response-fill d="M0 58 L640 58 Z" />
+          <line class="eq-zero-line" x1="0" y1="58" x2="640" y2="58" />
+          <path class="eq-response-curve" data-eq-response d="M0 58 L640 58" />
         </svg>
         <span>-18</span><span>0 dB</span><span>+18</span>
+        ${graphLabelMarkup()}
       </div>
       <div class="eq-bands" aria-label="Equalizer gain controls">${bands}</div>
       <details class="eq-advanced">
@@ -168,6 +265,9 @@ function buildOverlay() {
   const scopeLabel = root.querySelector('[data-eq-scope-label]');
   const favoriteButton = root.querySelector('[data-eq-favorite]');
   const responsePath = root.querySelector('[data-eq-response]');
+  const responseFill = root.querySelector('[data-eq-response-fill]');
+  const content = root.querySelector('.eq-content');
+  const advanced = root.querySelector('.eq-advanced');
   const responseWrap = root.querySelector('[data-eq-response-wrap]');
   const announcement = root.querySelector('[data-eq-announcement]');
   const saveMessage = root.querySelector('[data-eq-save-message]');
@@ -234,10 +334,13 @@ function buildOverlay() {
     const response = getAudioFrequencyResponse(RESPONSE_FREQUENCIES);
     const points = [...response].map((gain, index) => {
       const x = index * 10;
-      const y = 58 - Math.max(-18, Math.min(18, Number(gain) || 0)) * (58 / 18);
+      const y = graphY(Number(gain) || 0);
       return `${index ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
     }).join(' ');
     responsePath.setAttribute('d', points);
+    // The shaded area runs between the curve and the 0 dB line.
+    const lastX = Math.max(0, response.length - 1) * 10;
+    responseFill.setAttribute('d', `${points} L${lastX.toFixed(1)} ${GRAPH_MID} L0 ${GRAPH_MID} Z`);
     const low = Number(response[1] || 0).toFixed(1);
     const mid = Number(response[36] || 0).toFixed(1);
     const high = Number(response[63] || 0).toFixed(1);
@@ -310,9 +413,30 @@ function buildOverlay() {
       slider.disabled = locked;
       const text = kind === 'q' ? Number(value.toFixed(2)).toString() : displayDb(value);
       slider.setAttribute('aria-valuetext', text.replace('dB', 'decibels'));
-      slider.closest('label').querySelector('output').textContent = text;
+      const host = slider.closest('label');
+      host.querySelector('output').textContent = text;
+      paintControl(host, kind, Number(index), value);
     }
     updateResponse();
+  }
+
+  /** Sync a fader's fill bar or a knob's angle and arc to its value. */
+  function paintControl(host, kind, index, value) {
+    const set = (name, next) => host.style.setProperty(name, next);
+    const origin = controlDefault(kind, index);
+    if (kind === 'band') {
+      const span = EQ_MAX_DB - EQ_MIN_DB;
+      set('--eq-fill-top', `${((EQ_MAX_DB - Math.max(value, 0)) / span * 100).toFixed(2)}%`);
+      set('--eq-fill-height', `${(Math.abs(value) / span * 100).toFixed(2)}%`);
+      host.classList.toggle('is-cut', value < 0);
+    } else {
+      const angle = eqKnobAngle(kind, value);
+      const start = eqKnobAngle(kind, origin);
+      set('--eq-knob-angle', `${angle.toFixed(1)}deg`);
+      set('--eq-arc-from', `${(Math.min(angle, start) + KNOB_HALF).toFixed(1)}px`);
+      set('--eq-arc-len', `${Math.abs(angle - start).toFixed(1)}px`);
+    }
+    host.classList.toggle('is-changed', Math.abs(value - origin) > 0.004);
   }
 
   function updateSelection() {
@@ -405,9 +529,7 @@ function buildOverlay() {
     queuePersistence(curve, eq);
   }
 
-  root.addEventListener('input', (event) => {
-    const slider = event.target.closest('input[data-kind]');
-    if (!slider || slider.disabled) return;
+  function applySlider(slider) {
     const next = curveAfterEqInput(curve, {
       kind: slider.dataset.kind,
       index: Number(slider.dataset.index),
@@ -415,7 +537,117 @@ function buildOverlay() {
     });
     if (!editKey && customEqPresetKey(next.presetId)) next.presetId = 'manual';
     preview(next);
+  }
+
+  root.addEventListener('input', (event) => {
+    const slider = event.target.closest('input[data-kind]');
+    if (!slider || slider.disabled) return;
+    applySlider(slider);
   });
+
+  // ---- Studio gestures: double-click reset, wheel fine-tune, knob drag ----
+  // Every gesture writes the real range input and runs the same path as a
+  // keyboard or pointer edit on it, so the input stays the source of truth.
+
+  function controlInput(target) {
+    const host = target?.closest?.('[data-eq-control]');
+    const slider = host?.querySelector('input[data-kind]');
+    return slider && !slider.disabled ? slider : null;
+  }
+
+  function controlValue(slider) {
+    const { kind, index } = slider.dataset;
+    if (kind === 'preamp') return curve.preamp;
+    return (kind === 'q' ? curve.q : curve.bands)[Number(index)];
+  }
+
+  function setControl(slider, value) {
+    const { kind } = slider.dataset;
+    const { min, max } = controlRange(kind);
+    const clamped = Math.max(min, Math.min(max, value));
+    // Knob turns arrive pre-rounded; a Q reset keeps its exact default.
+    const next = kind === 'q' ? clamped : roundEqDb(clamped);
+    if (Math.abs(next - controlValue(slider)) < 1e-9) return false;
+    slider.value = String(next);
+    applySlider(slider);
+    return true;
+  }
+
+  root.addEventListener('dblclick', (event) => {
+    const slider = controlInput(event.target);
+    if (!slider) return;
+    event.preventDefault();
+    const { kind, index } = slider.dataset;
+    if (setControl(slider, controlDefault(kind, Number(index)))) {
+      announce(`${slider.getAttribute('aria-label')} reset.`);
+    }
+  });
+
+  const wheel = { slider: null, px: 0 };
+  root.addEventListener('wheel', (event) => {
+    if (event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    const slider = controlInput(event.target);
+    if (!slider) return;
+    event.preventDefault();
+    if (wheel.slider !== slider) Object.assign(wheel, { slider, px: 0 });
+    const unit = event.deltaMode === 1 ? WHEEL_NOTCH_PX / 3 : (event.deltaMode === 2 ? WHEEL_NOTCH_PX * 3 : 1);
+    wheel.px += event.deltaY * unit;
+    const notches = Math.trunc(wheel.px / WHEEL_NOTCH_PX);
+    if (!notches) return;
+    wheel.px -= notches * WHEEL_NOTCH_PX;
+    const { kind } = slider.dataset;
+    const value = controlValue(slider);
+    // Wheel up turns the control up.
+    setControl(slider, kind === 'q'
+      ? eqKnobValue('q', eqKnobAngle('q', value) - notches * KNOB_Q_WHEEL_DEG)
+      : value - notches * EQ_GAIN_STEP_DB);
+  }, { passive: false });
+
+  let drag = null;
+  root.addEventListener('pointerdown', (event) => {
+    const knob = event.target?.closest?.('[data-eq-knob]');
+    const slider = knob && controlInput(knob);
+    if (!slider || event.button !== 0 || drag) return;
+    event.preventDefault();
+    knob.setPointerCapture(event.pointerId);
+    slider.focus({ preventScroll: true });
+    const host = knob.closest('[data-eq-control]');
+    host.classList.add('is-dragging');
+    drag = {
+      id: event.pointerId, knob, slider, host, y: event.clientY,
+      angle: eqKnobAngle(slider.dataset.kind, controlValue(slider)),
+    };
+  });
+  root.addEventListener('pointermove', (event) => {
+    if (drag?.id !== event.pointerId || drag.slider.disabled) return;
+    // Drag up to turn clockwise; Shift turns four times finer.
+    const scale = (2 * KNOB_HALF / KNOB_DRAG_PX) * (event.shiftKey ? 0.25 : 1);
+    const angle = Math.max(-KNOB_HALF, Math.min(KNOB_HALF, drag.angle + (drag.y - event.clientY) * scale));
+    drag.y = event.clientY;
+    drag.angle = angle;
+    setControl(drag.slider, eqKnobValue(drag.slider.dataset.kind, angle));
+  });
+  function endDrag(event) {
+    if (!drag || (event && drag.id !== event.pointerId)) return;
+    const { knob, host, id } = drag;
+    drag = null;
+    host.classList.remove('is-dragging');
+    if (knob.hasPointerCapture?.(id)) knob.releasePointerCapture(id);
+  }
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) root.addEventListener(type, endDrag);
+
+  /** Bring an opened Advanced or Stations panel into view inside the scroller. */
+  function revealDetails(details) {
+    if (!details.open) return;
+    const reduce = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    if (typeof details.scrollIntoView === 'function') {
+      const fits = !content?.clientHeight || details.getBoundingClientRect().height <= content.clientHeight;
+      details.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: fits ? 'end' : 'start' });
+    } else if (content) {
+      content.scrollTop = content.scrollHeight;
+    }
+  }
+  advanced.addEventListener('toggle', () => revealDetails(advanced));
 
   bypass.addEventListener('change', () => {
     const bypassed = bypass.checked;
@@ -526,6 +758,7 @@ function buildOverlay() {
     if (!stations.open) return;
     stationLoadFailed = false;
     renderStations();
+    revealDetails(stations);
     if (!playlistsLoaded()) {
       loadPlaylists().catch(() => {
         if (disposed) return;

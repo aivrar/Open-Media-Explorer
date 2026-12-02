@@ -17,6 +17,10 @@ SUPPORTED_THEMES = (
     "forest",
     "ember",
     "amethyst",
+    "synthwave",
+    "sunset",
+    "nordic",
+    "studio",
 )
 
 # Keep these caption colors aligned with --chrome, --text, and --border in
@@ -29,6 +33,10 @@ NATIVE_THEME_PALETTES = {
     "forest": {"dark": True, "caption": "#10231a", "text": "#eef8f2", "border": "#294137"},
     "ember": {"dark": True, "caption": "#2a1511", "text": "#fff3ee", "border": "#493029"},
     "amethyst": {"dark": True, "caption": "#21112f", "text": "#f7f0ff", "border": "#3e2b54"},
+    "synthwave": {"dark": True, "caption": "#26103b", "text": "#f5f2ff", "border": "#4e2a6e"},
+    "sunset": {"dark": True, "caption": "#2f1428", "text": "#fff4ef", "border": "#592e4b"},
+    "nordic": {"dark": True, "caption": "#112636", "text": "#eff7ff", "border": "#2c4a66"},
+    "studio": {"dark": True, "caption": "#152428", "text": "#f7f4ee", "border": "#3d4847"},
 }
 
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20

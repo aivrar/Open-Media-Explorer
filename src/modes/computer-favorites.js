@@ -3,7 +3,7 @@ import { reportOfflineComputerFolder } from '../lib/computer-play.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupsSnapshot, UNCATEGORIZED } from '../lib/favorite-groups.js';
 import { mountComputerTable, SONG_COLUMNS } from './computer-table.js';
 import { compareLocalFileStars, subscribe } from '../lib/state.js';
-import { closeCategoryMenu, openCategoryMenu } from './library/card-category.js';
+import { closeCategoryMenu, toggleCategoryMenu } from './library/card-category.js';
 
 function favoriteTitle(entry) {
   return entry.kind === 'video' ? videoTitle(entry) : (entry.title || fileName(entry));
@@ -22,7 +22,7 @@ function renderListsCell(cell, entry) {
     btn.addEventListener('click', (event) => {
       event.stopPropagation();
       const target = btn.__favItem;
-      if (target) openCategoryMenu(btn, null, target);
+      if (target) toggleCategoryMenu(btn, null, target);
     });
     cell.replaceChildren(btn);
   }

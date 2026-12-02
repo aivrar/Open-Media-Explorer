@@ -288,9 +288,34 @@ export function openCategoryMenu(button, card, item, { focus = 'checked', ensure
   button.setAttribute('aria-expanded', 'true');
 
   const state = open;
+  let buttonPointerDown = false;
+  const clearButtonPointer = () => {
+    if (!buttonPointerDown) return;
+    buttonPointerDown = false;
+    doc.removeEventListener?.('pointerup', onPointerUp, true);
+    doc.removeEventListener?.('pointercancel', onPointerUp, true);
+  };
+  const onPointerUp = (event) => {
+    clearButtonPointer();
+    const target = event.target;
+    if (open === state && !element.contains?.(target) && !button.contains?.(target)) {
+      closeCategoryMenu({ restoreFocus: false });
+    }
+  };
   const onPointerDown = (event) => {
     const target = event.target;
-    if (element.contains?.(target) || button.contains?.(target)) return;
+    if (element.contains?.(target)) return;
+    if (button.contains?.(target)) {
+      // Pressing the toggle button moves focus out of the menu before click
+      // fires. Hold the menu open through focusout so the button's click
+      // handler closes it instead of closing and immediately reopening.
+      if (!buttonPointerDown) {
+        buttonPointerDown = true;
+        doc.addEventListener?.('pointerup', onPointerUp, true);
+        doc.addEventListener?.('pointercancel', onPointerUp, true);
+      }
+      return;
+    }
     if (open === state) closeCategoryMenu({ restoreFocus: false });
   };
   const onViewportChange = (event) => {
@@ -304,6 +329,7 @@ export function openCategoryMenu(button, card, item, { focus = 'checked', ensure
   const onFocusOut = (event) => {
     if (open !== state) return;
     const next = event.relatedTarget;
+    if (buttonPointerDown && (!next || button.contains?.(next))) return;
     if (next) {
       if (!element.contains?.(next)) closeCategoryMenu({ restoreFocus: false });
       return;
@@ -312,6 +338,7 @@ export function openCategoryMenu(button, card, item, { focus = 'checked', ensure
     focusTimer = setTimeout(() => {
       focusTimer = null;
       if (open !== state || doc.hasFocus?.() === false) return;
+      if (buttonPointerDown && button.contains?.(doc.activeElement)) return;
       if (!element.contains?.(doc.activeElement)) closeCategoryMenu({ restoreFocus: false });
     }, 0);
   };
@@ -322,6 +349,7 @@ export function openCategoryMenu(button, card, item, { focus = 'checked', ensure
   state.cleanup = () => {
     clearTimeout(focusTimer);
     focusTimer = null;
+    clearButtonPointer();
     element.removeEventListener('focusout', onFocusOut);
     element.removeEventListener('keydown', onMenuKeydown);
     doc.removeEventListener?.('pointerdown', onPointerDown, true);
@@ -330,6 +358,15 @@ export function openCategoryMenu(button, card, item, { focus = 'checked', ensure
   };
   focusItem(focus);
   return true;
+}
+
+/** Toggle the menu for one trigger button: close if already open for it, else open. */
+export function toggleCategoryMenu(button, card, item, options = {}) {
+  if (open?.button === button) {
+    closeCategoryMenu();
+    return false;
+  }
+  return openCategoryMenu(button, card, item, options);
 }
 
 /** Close the menu; by default focus goes back to the button that opened it. */

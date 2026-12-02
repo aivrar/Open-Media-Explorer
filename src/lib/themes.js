@@ -13,6 +13,10 @@ export const THEME_OPTIONS = Object.freeze([
   Object.freeze({ id: 'forest', label: 'Forest · Green', mode: 'dark' }),
   Object.freeze({ id: 'ember', label: 'Ember · Orange', mode: 'dark' }),
   Object.freeze({ id: 'amethyst', label: 'Amethyst · Violet', mode: 'dark' }),
+  Object.freeze({ id: 'synthwave', label: 'Synthwave · Cyan & Magenta', mode: 'dark' }),
+  Object.freeze({ id: 'sunset', label: 'Sunset · Coral & Gold', mode: 'dark' }),
+  Object.freeze({ id: 'nordic', label: 'Nordic · Emerald & Frost', mode: 'dark' }),
+  Object.freeze({ id: 'studio', label: 'Studio · Amber & Teal', mode: 'dark' }),
 ]);
 
 export const THEME_IDS = Object.freeze(THEME_OPTIONS.map(({ id }) => id));

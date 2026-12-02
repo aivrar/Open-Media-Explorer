@@ -212,7 +212,8 @@ test('tone knobs share the dial shadow and hover colors with room for the scaled
   assert.match(css, /--dial-glow-halo: color-mix\(in srgb, var\(--accent\) 32%, transparent\);/);
   assert.match(css, /\.tuner-dial \{[^}]*drop-shadow\(0 12px 32px var\(--dial-shadow-color\)\)/);
   assert.match(css, /\.tuner-dial\.can-turn:hover \{[^}]*var\(--dial-glow-ring\)[^}]*var\(--dial-glow-halo\)/);
-  assert.match(css, /\.tuner-dial\.can-turn:hover ~ \.tuner-tone-column \.tuner-tone-knob svg \{[^}]*max\(3px, calc\(16px \* var\(--tone-glow-scale\)\)\)[^}]*max\(0\.75px, calc\(2px \* var\(--tone-glow-scale\)\)\) var\(--dial-glow-halo\)/);
+  assert.match(css, /\.tuner-tone-knob:hover svg \{[^}]*max\(3px, calc\(16px \* var\(--tone-glow-scale\)\)\)[^}]*max\(0\.75px, calc\(2px \* var\(--tone-glow-scale\)\)\) var\(--dial-glow-halo\)/);
+  assert.doesNotMatch(css, /\.tuner-dial\.can-turn:hover\s*~\s*\.tuner-tone-column/);
   assert.match(css, /\.tuner-tone-knob svg \{[^}]*overflow: visible;[^}]*border-radius: 50%;[^}]*var\(--dial-shadow-color\)/);
   assert.doesNotMatch(css, /\.tuner-tone-(?:knob|column) \{[^}]*overflow: (?:hidden|clip)/);
 });

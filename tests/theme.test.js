@@ -24,6 +24,7 @@ function fakeRoot() {
 test('theme catalog is stable, unique, and accepted by settings migration', () => {
   assert.deepEqual(THEME_IDS, [
     'system', 'dark', 'light', 'midnight', 'forest', 'ember', 'amethyst',
+    'synthwave', 'sunset', 'nordic', 'studio',
   ]);
   assert.equal(new Set(THEME_IDS).size, THEME_IDS.length);
   assert.equal(THEME_OPTIONS.length, THEME_IDS.length);

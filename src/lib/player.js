@@ -41,7 +41,7 @@ import {
   isWebBookmarkItem, openInBrowser, pauseBrowserMedia, syncBrowserEq, syncBrowserVolume, toggleBrowserPlay,
 } from './browser-client.js';
 import { FAVORITE_GROUPS_EVENT } from './favorite-groups.js';
-import { openCategoryMenu } from '../modes/library/card-category.js';
+import { toggleCategoryMenu } from '../modes/library/card-category.js';
 import { bindVolumeStepper, clampVolume, elementVolumeChange } from './volume-stepper.js';
 import { getEffectiveEq, loadEqState } from './eq-store.js';
 import { createDashPlayback } from './dash-player.js';
@@ -2747,7 +2747,7 @@ function bindControls() {
     const item = activeBarFavoriteItem();
     if (!item) return;
     const openMenu = () => {
-      openCategoryMenu(elements.favCat, null, item, {
+      toggleCategoryMenu(elements.favCat, null, item, {
         ensureFavorite: () => {
           if (!isFavorite(item.id)) addFavorite(item);
         },

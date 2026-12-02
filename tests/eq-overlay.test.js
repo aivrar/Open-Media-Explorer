@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import {
-  curveAfterEqInput, flushEqPersistence, initEqOverlay, openEqOverlay,
+  curveAfterEqInput, eqKnobAngle, eqKnobValue, flushEqPersistence, initEqOverlay, openEqOverlay,
 } from '../src/lib/eq-overlay.js';
+import { EQ_DEFAULT_Q } from '../src/lib/eq-curve.js';
 import {
   BUILT_IN_EQ_PRESETS, createCustomEqPresetKey, customEqPresetId,
   customEqPresetKey, getBuiltInEqPreset, snapshotEqPreset,
@@ -143,6 +144,10 @@ test('short EQ fits the faders and labels at 640px and the Advanced row at 800px
 
 function withOverlay(run) {
   class Element extends FakeElement {
+    constructor(...args) {
+      super(...args);
+      this.style = { setProperty(name, value) { this[name] = value; } };
+    }
     get childElementCount() { return this.children.length; }
     get childNodes() { return this.children; }
     append(...children) { for (const child of children) this.appendChild(child); }
@@ -168,7 +173,7 @@ function withOverlay(run) {
   const slider = new Element();
   slider.dataset = { kind: 'band', index: '0' };
   slider.closest = (selector) => selector === 'input[data-kind]' ? slider : op('band-label');
-  op('band-label').querySelector = () => op('band-value');
+  op('band-label').querySelector = (selector) => selector === 'input[data-kind]' ? slider : op('band-value');
   const root = new Element();
   root.querySelector = op;
   root.querySelectorAll = () => [slider];
@@ -323,4 +328,199 @@ test('the EQ editor shows why a save would exceed the combined profile limit', (
     assert.match(op('[data-eq-save-message]').textContent, /profile is full/i);
     assert.equal(op('[data-eq-save-message]').hidden, false);
   });
+});
+
+function fire(root, type, target, props = {}) {
+  const event = new Event(type, { cancelable: true });
+  Object.defineProperty(event, 'target', { value: target });
+  for (const [name, value] of Object.entries(props)) Object.defineProperty(event, name, { value });
+  root.dispatchEvent(event);
+  return event;
+}
+
+test('opening Advanced or Stations scrolls the panel into view inside the EQ scroller', () => {
+  withOverlay(({ op }) => {
+    openEqOverlay();
+    const content = op('.eq-content');
+    content.clientHeight = 400;
+    const advanced = op('.eq-advanced');
+    const calls = [];
+    advanced.scrollIntoView = (options) => calls.push(options);
+    advanced.getBoundingClientRect = () => ({ height: 220 });
+
+    advanced.open = false;
+    advanced.dispatchEvent(new Event('toggle'));
+    assert.deepEqual(calls, [], 'closing does not scroll');
+
+    advanced.open = true;
+    advanced.dispatchEvent(new Event('toggle'));
+    assert.deepEqual(calls, [{ behavior: 'smooth', block: 'end' }]);
+
+    globalThis.window.matchMedia = (query) => ({ matches: query === '(prefers-reduced-motion: reduce)' });
+    advanced.dispatchEvent(new Event('toggle'));
+    assert.deepEqual(calls.at(-1), { behavior: 'auto', block: 'end' });
+
+    // Taller than the scroller: show its top (the summary) rather than its end.
+    advanced.getBoundingClientRect = () => ({ height: 600 });
+    advanced.dispatchEvent(new Event('toggle'));
+    assert.deepEqual(calls.at(-1), { behavior: 'auto', block: 'start' });
+
+    delete advanced.scrollIntoView;
+    content.scrollHeight = 900;
+    advanced.dispatchEvent(new Event('toggle'));
+    assert.equal(content.scrollTop, 900, 'falls back to scrolling the content to the end');
+
+    const stations = op('[data-eq-stations]');
+    const stationCalls = [];
+    stations.scrollIntoView = (options) => stationCalls.push(options);
+    stations.getBoundingClientRect = () => ({ height: 200 });
+    stations.open = true;
+    stations.dispatchEvent(new Event('toggle'));
+    assert.deepEqual(stationCalls, [{ behavior: 'auto', block: 'end' }]);
+  });
+});
+
+test('double-click resets a band to 0 dB, Preamp to 0 dB and Q to its default', () => {
+  withOverlay(({ op, slider, change }) => {
+    const root = openEqOverlay();
+    const host = op('band-label');
+    change(6);
+    assert.equal(loadEqState().global.bands[0], 6);
+    assert.equal(host.style['--eq-fill-top'], '25.00%', 'the fill rises from 0 dB to +6 dB');
+    assert.equal(host.style['--eq-fill-height'], '25.00%');
+    assert.equal(host.classList.contains('is-changed'), true);
+
+    const reset = fire(root, 'dblclick', slider);
+    flushEqPersistence();
+    assert.equal(reset.defaultPrevented, true);
+    assert.equal(slider.value, '0');
+    assert.equal(loadEqState().global.bands[0], 0);
+    assert.equal(host.style['--eq-fill-height'], '0.00%');
+    assert.equal(host.classList.contains('is-changed'), false);
+    assert.equal(op('[data-eq-announcement]').textContent, `${slider.getAttribute('aria-label')} reset.`);
+
+    change(-4.5);
+    assert.equal(host.classList.contains('is-cut'), true);
+    assert.equal(host.style['--eq-fill-top'], '50.00%', 'a cut hangs below the 0 dB line');
+    assert.equal(host.style['--eq-fill-height'], '18.75%');
+    op('band-value').closest = (selector) => selector === '[data-eq-control]' ? host : null;
+    fire(root, 'dblclick', op('band-value'));
+    flushEqPersistence();
+    assert.equal(loadEqState().global.bands[0], 0, 'double-clicking the readout resets too');
+
+    slider.dataset = { kind: 'preamp' };
+    change(-4);
+    assert.equal(loadEqState().global.preamp, -4);
+    fire(root, 'dblclick', slider);
+    flushEqPersistence();
+    assert.equal(loadEqState().global.preamp, 0);
+
+    slider.dataset = { kind: 'q', index: '3' };
+    change(3);
+    assert.equal(loadEqState().global.q[3], 3);
+    fire(root, 'dblclick', slider);
+    flushEqPersistence();
+    assert.equal(loadEqState().global.q[3], EQ_DEFAULT_Q[3]);
+    assert.equal(host.classList.contains('is-changed'), false);
+
+    // A locked (assigned preset) control ignores the gesture.
+    slider.dataset = { kind: 'band', index: '0' };
+    change(2);
+    slider.disabled = true;
+    fire(root, 'dblclick', slider);
+    flushEqPersistence();
+    assert.equal(loadEqState().global.bands[0], 2);
+  });
+});
+
+test('knob angles: Preamp is 0 dB at the top and Q turns on a log scale', () => {
+  assert.equal(eqKnobAngle('preamp', 0), 0);
+  assert.equal(eqKnobAngle('preamp', -12), -135);
+  assert.equal(eqKnobAngle('preamp', 6), 135);
+  assert.equal(eqKnobAngle('q', 0.25), -135);
+  assert.equal(eqKnobAngle('q', 8), 135);
+  assert.ok(Math.abs(eqKnobAngle('q', Math.SQRT2)) < 1e-9, 'the peaking default points straight up');
+  for (const value of [-12, -6.5, 0, 2.5, 6]) assert.equal(eqKnobValue('preamp', eqKnobAngle('preamp', value)), value);
+  for (const value of [0.25, 1, 2.5, 8]) assert.equal(eqKnobValue('q', eqKnobAngle('q', value)), value);
+  assert.equal(eqKnobValue('preamp', 400), 6, 'turns clamp to the end stops');
+});
+
+test('knob drag and wheel turn the real range input and redraw the EQ curve', () => {
+  withOverlay(({ op, slider, document, change }) => {
+    slider.dataset = { kind: 'preamp' };
+    const root = openEqOverlay();
+    const host = op('band-label');
+    const curvePath = op('[data-eq-response]');
+    const fillPath = op('[data-eq-response-fill]');
+    const flatCurve = curvePath.getAttribute('d');
+    const knob = document.createElement('i');
+    let captured = null;
+    knob.closest = (selector) => selector === '[data-eq-knob]' ? knob : host;
+    knob.setPointerCapture = (id) => { captured = id; };
+    knob.hasPointerCapture = (id) => captured === id;
+    knob.releasePointerCapture = () => { captured = null; };
+
+    const down = fire(root, 'pointerdown', knob, { button: 0, pointerId: 7, clientY: 200 });
+    assert.equal(down.defaultPrevented, true);
+    assert.equal(captured, 7);
+    assert.equal(document.activeElement, slider, 'the hidden range input takes focus');
+    assert.equal(host.classList.contains('is-dragging'), true);
+    // 40 px up is a quarter of the 160 px travel: 67.5 degrees, +3 dB.
+    fire(root, 'pointermove', knob, { pointerId: 7, clientY: 160 });
+    assert.equal(slider.value, '3');
+    assert.equal(host.style['--eq-knob-angle'], '67.5deg');
+    assert.equal(host.style['--eq-arc-from'], '135.0px');
+    assert.equal(host.style['--eq-arc-len'], '67.5px');
+    assert.equal(host.classList.contains('is-changed'), true);
+    assert.notEqual(curvePath.getAttribute('d'), flatCurve, 'the response curve follows the knob');
+    assert.match(fillPath.getAttribute('d'), /^M0\.0 [\d.]+ .* L640\.0 58 L0 58 Z$/);
+    fire(root, 'pointermove', knob, { pointerId: 8, clientY: 0 });
+    assert.equal(slider.value, '3', 'another pointer does not turn it');
+    fire(root, 'pointerup', knob, { pointerId: 7 });
+    assert.equal(captured, null);
+    assert.equal(host.classList.contains('is-dragging'), false);
+    fire(root, 'pointermove', knob, { pointerId: 7, clientY: 0 });
+    assert.equal(slider.value, '3', 'the drag ended');
+    flushEqPersistence();
+    assert.equal(loadEqState().global.preamp, 3);
+
+    const up = fire(root, 'wheel', knob, { deltaY: -100, deltaX: 0, deltaMode: 0 });
+    assert.equal(up.defaultPrevented, true, 'the modal does not scroll under the knob');
+    assert.equal(slider.value, '3.5');
+    fire(root, 'wheel', knob, { deltaY: 3, deltaX: 0, deltaMode: 1 });
+    assert.equal(slider.value, '3', 'three lines are one notch down');
+    fire(root, 'wheel', knob, { deltaY: 40, deltaX: 0, deltaMode: 0 });
+    assert.equal(slider.value, '3', 'small touchpad deltas add up first');
+    fire(root, 'wheel', knob, { deltaY: 60, deltaX: 0, deltaMode: 0 });
+    assert.equal(slider.value, '2.5');
+    const zoom = fire(root, 'wheel', knob, { deltaY: -100, deltaX: 0, deltaMode: 0, ctrlKey: true });
+    assert.equal(zoom.defaultPrevented, false);
+    flushEqPersistence();
+    assert.equal(loadEqState().global.preamp, 2.5);
+
+    slider.dataset = { kind: 'q', index: '0' };
+    change(1);
+    fire(root, 'wheel', knob, { deltaY: -100, deltaX: 0, deltaMode: 0 });
+    flushEqPersistence();
+    assert.ok(loadEqState().global.q[0] > 1, 'wheel up widens Q');
+
+    slider.dataset = { kind: 'band', index: '0' };
+    change(0);
+    fire(root, 'wheel', slider, { deltaY: -200, deltaX: 0, deltaMode: 0 });
+    flushEqPersistence();
+    assert.equal(loadEqState().global.bands[0], 1, 'two notches over a band fader add 1 dB');
+  });
+});
+
+test('the EQ markup keeps real inputs under its studio knobs and loads eq.css', () => {
+  const overlay = readFileSync(new URL('../src/lib/eq-overlay.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/styles/eq.css', import.meta.url), 'utf8');
+  assert.match(overlay, /^if \(import\.meta\.env\) import\.meta\.glob\('\.\.\/styles\/eq\.css', \{ eager: true \}\);/m);
+  assert.match(overlay, /data-eq-response-fill/);
+  assert.match(overlay, /class="eq-width eq-knob-host" data-eq-control>\s*\$\{knobMarkup\(\)\}/);
+  assert.match(overlay, /<input type="range" min="\$\{EQ_MIN_Q\}" max="\$\{EQ_MAX_Q\}" step="any"/);
+  assert.match(css, /\.eq-modal \.eq-widths \{\s*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\);/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(css, /@media \(forced-colors: active\)/);
+  for (const source of [overlay, css]) assert.ok(/^[\x00-\x7f]*$/.test(source), 'ASCII only');
 });

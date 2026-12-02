@@ -8,11 +8,16 @@ import {
   bytePowerTable, createAudioSignal, frameDt, levelFromRms, logBarRanges, valueToDb, waveformStats,
 } from '../src/lib/audio-signal.js';
 import {
-  METER_BARS, METER_FPS, METER_GAIN, METER_HYSTERESIS, METER_SPAN_DB, METER_TIMING, METER_TOP_DB,
-  createMeterState, createPlayerMeter, dbToMeter, meterLayout, quantizeMeter, resetMeter, segmentCount,
+  DEFAULT_METER_APPEARANCE, METER_BARS, METER_BAND_OPTIONS, METER_FPS, METER_GAIN, METER_HYSTERESIS,
+  METER_PALETTE_OPTIONS, METER_SPAN_DB, METER_STYLE_OPTIONS, METER_TIMING, METER_TOP_DB, WAVE_POINTS,
+  createMeterState, createPlayerMeter, dbToMeter, drawMeter, initPlayerMeter, meterAppearanceFromSettings,
+  meterBandCount, meterLayout, meterPaletteId, meterPaletteSwatch, meterScale, meterStyleId,
+  meterTargetsFromFrame, nextMeterStyle, playerMeterLabel, quantizeMeter, resetMeter, segmentCount,
   smoothToward, stepMeter, stepPeak,
 } from '../src/lib/player-meter.js';
-import { STORAGE_KEYS, normalizeSettings } from '../src/lib/state.js';
+import {
+  METER_BAND_COUNTS, METER_PALETTES, METER_STYLES, STORAGE_KEYS, normalizeSettings,
+} from '../src/lib/state.js';
 import { LEGACY_PROFILE_STORAGE_KEYS, PROFILE_STORAGE_KEYS } from '../src/lib/profile-transfer.js';
 import { EQ_STORAGE_KEY } from '../src/lib/eq-store.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
@@ -1029,8 +1034,513 @@ test('switched off, the meter stays hidden at every width', async () => {
   assert.match(css, /\.player-time \{ flex: none; \}/);
 });
 
+/* ---------------- Looks: ten styles, seven palettes, bands, peak hold ---------------- */
+
+const LOOK_STYLES = ['led', 'vu', 'mirror', 'smooth', 'dots', 'blocks', 'wave', 'dual', 'ember', 'horizon'];
+const LOOK_PALETTES = ['theme', 'hifi', 'neon', 'sunset', 'ocean', 'rainbow', 'amber'];
+const DOT = String.fromCharCode(0xb7);
+
+/** A canvas whose context records what is drawn and what is set. */
+function recordingCanvas(width = 90, height = 36) {
+  const rects = [];
+  const bad = [];
+  const calls = [];
+  const gradients = [];
+  const fillStyles = [];
+  const ctx = {
+    calls, rects, bad, gradients, fillStyles,
+    lineWidth: 1, lineJoin: '', lineCap: '', strokeStyle: '', globalCompositeOperation: 'source-over',
+  };
+  let alpha = 1;
+  let fill = '';
+  Object.defineProperty(ctx, 'globalAlpha', { get: () => alpha, set(value) { alpha = value; if (!(value >= 0 && value <= 1)) bad.push(`alpha ${value}`); } });
+  Object.defineProperty(ctx, 'fillStyle', { get: () => fill, set(value) { fill = value; fillStyles.push(value); } });
+  for (const name of ['clearRect', 'beginPath', 'rect', 'fill', 'moveTo', 'lineTo', 'quadraticCurveTo', 'closePath', 'stroke', 'fillRect', 'roundRect']) {
+    ctx[name] = (...args) => {
+      calls.push(name);
+      if (args.some((value) => typeof value === 'number' && !Number.isFinite(value))) bad.push(`${name} ${args}`);
+      if (name === 'rect' || name === 'fillRect') rects.push(args);
+    };
+  }
+  ctx.createLinearGradient = () => {
+    const stops = [];
+    const gradient = { stops, addColorStop: (offset, color) => stops.push([offset, color]) };
+    gradients.push(gradient);
+    return gradient;
+  };
+  return { width, height, getContext: () => ctx, ctx };
+}
+
+function lookFrame(overrides = {}) {
+  return {
+    active: true, dt: 1 / METER_FPS, minDecibels: -85, maxDecibels: -15,
+    bars: (_count, out) => out.fill(0.85), ...overrides,
+  };
+}
+
+function movingFrame(step, overrides = {}) {
+  return lookFrame({
+    bars: (count, out) => {
+      for (let index = 0; index < count; index += 1) out[index] = 0.35 + 0.55 * Math.abs(Math.sin(step * 0.7 + index * 0.45));
+      return out;
+    },
+    ...overrides,
+  });
+}
+
+function sineWave(amplitude = 0.3, period = 256, phase = 0.4, length = 2048) {
+  const samples = new Uint8Array(length);
+  for (let index = 0; index < length; index += 1) {
+    samples[index] = Math.round(128 + 127 * amplitude * Math.sin((2 * Math.PI * (index + phase * period)) / period));
+  }
+  return samples;
+}
+
+function lookMeter(options = {}, size = [90, 36], dpr = 1) {
+  const canvas = recordingCanvas();
+  const signal = fakeSignal();
+  const meter = createPlayerMeter({
+    root: { hidden: false }, canvas, signal, win: { devicePixelRatio: dpr }, doc: null, ...options,
+  });
+  meter.resize(size[0], size[1]);
+  return { meter, canvas, signal, ctx: canvas.ctx, listener: [...signal.subs][0] };
+}
+
+test('the ten styles, seven palettes and four band counts are listed in order and match the saved settings', () => {
+  assert.deepEqual(METER_STYLE_OPTIONS.map((option) => option.id), LOOK_STYLES);
+  assert.deepEqual(METER_STYLE_OPTIONS.map((option) => option.label), [
+    'Classic LED', 'Hi-Fi VU', 'Mirror', 'Smooth Bars', 'Peak Dots', 'Retro Blocks', 'Scope Wave', 'Dual Rail', 'Fire Glow', 'Spectrum Ribbon',
+  ]);
+  assert.deepEqual(METER_PALETTE_OPTIONS.map((option) => option.id), LOOK_PALETTES);
+  assert.deepEqual(METER_PALETTE_OPTIONS.map((option) => option.label), [
+    'Theme Accent', 'Classic Hi-Fi', 'Neon', 'Sunset', 'Ocean', 'Rainbow', 'Retro Amber',
+  ]);
+  assert.deepEqual([...METER_BAND_OPTIONS], [14, 24, 32, 48]);
+  assert.deepEqual([...METER_STYLES], LOOK_STYLES, 'the same ids as the saved setting');
+  assert.deepEqual([...METER_PALETTES], LOOK_PALETTES);
+  assert.deepEqual([...METER_BAND_COUNTS], [...METER_BAND_OPTIONS]);
+  assert.ok(Object.isFrozen(METER_STYLE_OPTIONS) && METER_STYLE_OPTIONS.every((option) => Object.isFrozen(option)));
+  assert.ok(Object.isFrozen(METER_PALETTE_OPTIONS) && Object.isFrozen(METER_BAND_OPTIONS));
+  assert.deepEqual({ ...DEFAULT_METER_APPEARANCE }, { style: 'led', palette: 'theme', bars: 14, peakHold: true });
+  for (const style of LOOK_STYLES) assert.equal(meterStyleId(style), style);
+  assert.equal(meterStyleId('nope'), 'led');
+  assert.equal(meterPaletteId(undefined), 'theme');
+  assert.equal(meterBandCount('24'), 24);
+  assert.equal(meterBandCount(7), 14);
+});
+
+test('the style button cycles through all ten styles and wraps round to the first', () => {
+  const seen = [];
+  let current = 'led';
+  for (let step = 0; step < LOOK_STYLES.length; step += 1) {
+    seen.push(current);
+    current = nextMeterStyle(current);
+  }
+  assert.deepEqual(seen, LOOK_STYLES);
+  assert.equal(current, 'led', 'back at the start after ten');
+  assert.equal(nextMeterStyle('horizon'), 'led');
+  assert.equal(nextMeterStyle('nope'), 'vu', 'an unknown style counts as Classic LED');
+  assert.equal(nextMeterStyle(undefined), 'vu');
+  assert.deepEqual(meterAppearanceFromSettings({}), { style: 'led', palette: 'theme', bars: 14, peakHold: true });
+  assert.deepEqual(meterAppearanceFromSettings({ meterStyle: 'wave', meterPalette: 'neon', meterBands: 48, meterPeakHold: false }),
+    { style: 'wave', palette: 'neon', bars: 48, peakHold: false });
+  assert.deepEqual(meterAppearanceFromSettings({ meterStyle: 9, meterPalette: null, meterBands: 'x' }),
+    { style: 'led', palette: 'theme', bars: 14, peakHold: true });
+  assert.equal(meterAppearanceFromSettings({ meterBands: 48 }, 14).bars, 14, 'the player bar keeps 14');
+  for (const id of LOOK_PALETTES) assert.match(meterPaletteSwatch(id), /^linear-gradient\(90deg, /);
+  assert.match(meterPaletteSwatch('theme'), /var\(--accent\)/);
+  assert.equal(meterPaletteSwatch('rainbow').match(/hsl\(/g).length, 8);
+  assert.equal(playerMeterLabel('mirror'), `Sound meter: Mirror ${DOT} Click to switch style`);
+});
+
+function loggedContext() {
+  const log = [];
+  const ctx = {
+    log,
+    clearRect: (...args) => log.push(['clearRect', ...args]),
+    beginPath: () => log.push(['beginPath']),
+    rect: (...args) => log.push(['rect', ...args]),
+    fill: () => log.push(['fill']),
+  };
+  let alpha = 1;
+  let fill = '';
+  Object.defineProperty(ctx, 'globalAlpha', { get: () => alpha, set(value) { alpha = value; log.push(['globalAlpha', value]); } });
+  Object.defineProperty(ctx, 'fillStyle', { get: () => fill, set(value) { fill = value; log.push(['fillStyle', value]); } });
+  return ctx;
+}
+
+test('Classic LED with the theme colours, 14 bands and peak hold is the original drawing, call for call', () => {
+  for (const options of [{}, { style: 'led', palette: 'theme', bars: 14, peakHold: true }]) {
+    const real = loggedContext();
+    const canvas = { width: 90, height: 36, getContext: () => real };
+    const signal = fakeSignal();
+    const meter = createPlayerMeter({ root: { hidden: false }, canvas, signal, win: {}, doc: null, ...options });
+    meter.resize(90, 36);
+    // The original pipeline, step by step, on its own arrays.
+    const expected = loggedContext();
+    const layout = meterLayout(90, 36, meterScale(36, 1, 0), METER_BARS);
+    const state = createMeterState(METER_BARS);
+    const lit = new Int8Array(METER_BARS);
+    const peak = new Int8Array(METER_BARS).fill(-1);
+    const colors = { on: '#5eead4', hot: '#f6b44b', offAlpha: 0.16 };
+    drawMeter(expected, layout, lit, peak, colors, 90, 36);
+    const listener = [...signal.subs][0];
+    for (let step = 0; step < 60; step += 1) {
+      const frame = movingFrame(step);
+      listener(frame);
+      meterTargetsFromFrame(state, frame);
+      stepMeter(state, state.targets, frame.dt);
+      if (quantizeMeter(state, layout.segments, lit, peak)) drawMeter(expected, layout, lit, peak, colors, 90, 36);
+    }
+    assert.ok(real.log.length > 200, 'it drew');
+    assert.deepEqual(real.log, expected.log);
+    assert.deepEqual([...meter.lit], [...lit]);
+    assert.deepEqual([...meter.peak], [...peak]);
+    assert.equal(meter.state.levels.length, METER_BARS);
+    meter.destroy();
+  }
+});
+
+test('every style in every palette draws inside the canvas with finite numbers, at the bar and Now Playing sizes', () => {
+  const sizes = [
+    { size: [90, 36], dpr: 1, segments: 0, bars: [14] },
+    { size: [113, 45], dpr: 1.25, segments: 0, bars: [14] },
+    { size: [640, 240], dpr: 1, segments: 20, bars: [14, 24, 32, 48] },
+  ];
+  for (const { size, dpr, segments, bars } of sizes) {
+    for (const count of bars) {
+      for (const style of LOOK_STYLES) {
+        for (const palette of LOOK_PALETTES) {
+          const label = `${style}/${palette}/${count} bars at ${size}`;
+          const { meter, ctx, listener } = lookMeter({ style, palette, bars: count, segments }, size, dpr);
+          assert.ok(ctx.calls.includes('fill') || ctx.calls.includes('stroke') || ctx.calls.includes('fillRect'), `${label}: the resting meter shows something`);
+          for (let step = 0; step < 30; step += 1) listener(movingFrame(step, { waveform: sineWave(0.3, 200 + step) }));
+          assert.ok(meter.stats.draws > 1, `${label}: it moved`);
+          assert.deepEqual(ctx.bad, [], label);
+          for (const [x, y, w, h] of ctx.rects) {
+            assert.ok(x >= 0 && y >= 0 && w >= 0 && h >= 0 && x + w <= size[0] && y + h <= size[1], `${label}: rect ${x},${y},${w},${h}`);
+          }
+          assert.equal(meter.lit.length, count, label);
+          if (style === 'led' && palette === 'theme') assert.equal(ctx.gradients.length, 0, 'the original uses plain colours');
+          else assert.ok(ctx.gradients.length >= 1, `${label}: a gradient`);
+          meter.destroy();
+        }
+      }
+    }
+  }
+});
+
+test('palettes: three-zone hi-fi steps, smooth blends, a hue per band for Rainbow, the theme colours for Theme', () => {
+  const stopsOf = (style, palette) => lookMeter({ style, palette }).ctx.gradients[0].stops;
+  const zoned = stopsOf('vu', 'hifi');
+  assert.deepEqual(zoned.map(([offset]) => offset), [0, 0.6, 0.6, 0.8, 0.8, 1], 'hard edges at 60 and 80 percent');
+  assert.deepEqual(zoned.map(([, color]) => color), ['#22c55e', '#22c55e', '#fbbf24', '#fbbf24', '#ef4444', '#ef4444']);
+  const smooth = stopsOf('smooth', 'hifi');
+  assert.deepEqual(smooth.map(([offset]) => offset), [0, 0.55, 1]);
+  assert.deepEqual(smooth.map(([, color]) => color), ['#22c55e', '#fbbf24', '#ef4444'], 'emerald, amber, crimson');
+  assert.deepEqual(stopsOf('smooth', 'neon').map(([, color]) => color).filter((_c, at) => at !== 1), ['#00e5ff', '#ff2bd6']);
+  assert.equal(stopsOf('smooth', 'sunset')[0][1], '#ff7a59');
+  assert.equal(stopsOf('smooth', 'ocean')[2][1], '#eaf9ff');
+  assert.equal(stopsOf('smooth', 'amber')[2][1], '#ff4d1a');
+  const rainbow = stopsOf('smooth', 'rainbow');
+  assert.equal(rainbow.length, 8);
+  assert.ok(rainbow.every(([, color]) => /^hsl\(\d+, 88%, 58%\)$/.test(color)));
+  assert.equal(new Set(rainbow.map(([, color]) => color)).size, 8, 'a different hue at each stop');
+  // Theme: the canvas's own CSS colours, low to high.
+  const canvas = recordingCanvas();
+  const win = {
+    devicePixelRatio: 1,
+    getComputedStyle: () => ({
+      color: 'rgb(1, 2, 3)', borderTopColor: 'rgb(9, 8, 7)', getPropertyValue: () => '0.3',
+    }),
+  };
+  const meter = createPlayerMeter({ root: { hidden: false }, canvas, signal: fakeSignal(), win, doc: null, style: 'smooth' });
+  meter.resize(90, 36);
+  assert.deepEqual(canvas.ctx.gradients[0].stops.map(([, color]) => color), ['rgb(1, 2, 3)', 'rgb(1, 2, 3)', 'rgb(9, 8, 7)']);
+  // The mirrored looks run out from the centre.
+  const mirrored = stopsOf('mirror', 'hifi');
+  assert.equal(mirrored[0][0], 0);
+  assert.equal(mirrored[mirrored.length - 1][0], 1);
+  assert.ok(mirrored.some(([offset]) => offset === 0.5));
+  assert.deepEqual(mirrored.map(([offset]) => offset), [...mirrored.map(([offset]) => offset)].sort((a, b) => a - b), 'ascending');
+});
+
+test('a look that does not move is not redrawn, in every style', () => {
+  for (const style of LOOK_STYLES) {
+    const { meter, listener } = lookMeter({ style, palette: style === 'led' ? 'neon' : 'theme' });
+    const frame = lookFrame({ waveform: sineWave() });
+    for (let step = 0; step < 150; step += 1) listener(frame);
+    const draws = meter.stats.draws;
+    for (let step = 0; step < 40; step += 1) listener(frame);
+    assert.equal(meter.stats.draws, draws, `${style}: a steady sound is not redrawn`);
+    listener({ ...frame, active: false, dt: 0 });
+    assert.ok(meter.lit.every((count) => count === 0), `${style}: rests`);
+    const resting = meter.stats.draws;
+    for (let step = 0; step < 40; step += 1) listener({ ...frame, active: false, dt: 0 });
+    assert.equal(meter.stats.draws, resting, `${style}: rest is not redrawn`);
+    meter.destroy();
+  }
+});
+
+test('muted shows the same steady red row in every style, with no audio frames', () => {
+  for (const style of LOOK_STYLES) {
+    const { meter, ctx, signal } = lookMeter({ style, palette: 'rainbow' });
+    assert.equal(signal.subs.size, 1);
+    meter.setMuted(true);
+    assert.equal(signal.subs.size, 0, `${style}: no audio frames while muted`);
+    assert.ok(meter.lit.every((count) => count === 1), `${style}: one lit segment per bar`);
+    assert.ok(meter.peak.every((index) => index === -1));
+    assert.equal(ctx.fillStyles[ctx.fillStyles.length - 1], '#f04848', `${style}: red`);
+    const rows = meter.layout.bars;
+    const draws = meter.stats.draws;
+    meter.setAppearance({ style: 'dots', palette: 'amber' });
+    meter.setAppearance({ style });
+    assert.ok(meter.lit.every((count) => count === 1), `${style}: a new look keeps the mute display`);
+    assert.equal(ctx.fillStyles[ctx.fillStyles.length - 1], '#f04848');
+    assert.ok(meter.stats.draws > draws);
+    assert.equal(meter.layout.bars, rows);
+    meter.setMuted(false);
+    assert.equal(signal.subs.size, 1, `${style}: live again`);
+    assert.ok(meter.lit.every((count) => count === 0));
+    meter.destroy();
+  }
+});
+
+test('setAppearance changes the look at once, and makes new arrays only when the bands change', () => {
+  const { meter, ctx, signal } = lookMeter();
+  const { state, lit, peak } = meter;
+  assert.deepEqual(meter.appearance, { style: 'led', palette: 'theme', bars: 14, peakHold: true });
+  const draws = meter.stats.draws;
+  assert.equal(meter.setAppearance({}), false, 'nothing given, nothing changed');
+  assert.equal(meter.setAppearance({ style: 'led', palette: 'theme', bars: 14, peakHold: true }), false);
+  assert.equal(meter.stats.draws, draws);
+  assert.equal(meter.setAppearance({ style: 'mirror', palette: 'neon', peakHold: false }), true);
+  assert.deepEqual(meter.appearance, { style: 'mirror', palette: 'neon', bars: 14, peakHold: false });
+  assert.equal(meter.stats.draws, draws + 1, 'redrawn once');
+  assert.ok(meter.state === state && meter.lit === lit && meter.peak === peak, 'the same arrays');
+  for (let step = 0; step < 20; step += 1) [...signal.subs][0](movingFrame(step));
+  assert.ok(meter.state === state && meter.lit === lit && meter.peak === peak, 'the same arrays through frames');
+  assert.equal(meter.setAppearance({ palette: 'rainbow' }), true);
+  assert.ok(meter.lit === lit, 'a new palette makes no arrays');
+  assert.equal(meter.setAppearance({ style: 'nope', palette: 'nope', bars: 7 }), true, 'unknown values fall back to the defaults');
+  assert.deepEqual(meter.appearance, { style: 'led', palette: 'theme', bars: 14, peakHold: false });
+  assert.equal(meter.setAppearance({ bars: 48 }), true);
+  assert.equal(meter.state.levels.length, 48);
+  assert.equal(meter.lit.length, 48);
+  assert.equal(meter.peak.length, 48);
+  assert.equal(meter.layout.bars, 48);
+  assert.ok(meter.state !== state && meter.lit !== lit);
+  const counts = [];
+  [...signal.subs][0](lookFrame({ bars: (count, out) => { counts.push(count); return out.fill(0.8); } }));
+  assert.deepEqual(counts, [48], 'the signal is asked for 48 bands');
+  assert.equal(meter.setAppearance({ bars: 14 }), true);
+  assert.equal(meter.lit.length, 14);
+  assert.deepEqual(ctx.bad, []);
+  // Set before the first size: it simply starts that way.
+  const early = createPlayerMeter({ root: { hidden: false }, canvas: recordingCanvas(), signal: fakeSignal(), win: {}, doc: null });
+  assert.equal(early.setAppearance({ style: 'wave', bars: 24 }), true);
+  early.resize(120, 40);
+  assert.equal(early.layout.bars, 24);
+  assert.equal(early.appearance.style, 'wave');
+});
+
+test('peak hold off shows no peak markers at all, and a falling peak never causes a redraw', () => {
+  for (const style of ['led', 'smooth', 'dots', 'vu']) {
+    const { meter, listener } = lookMeter({ style, peakHold: true });
+    const loud = lookFrame({ bars: (_count, out) => out.fill(0.95) });
+    const quiet = lookFrame({ bars: (_count, out) => out.fill(0.4) });
+    for (let step = 0; step < 15; step += 1) listener(loud);
+    for (let step = 0; step < 3; step += 1) listener(quiet);
+    assert.ok(meter.peak.some((index) => index >= 0), `${style}: a held peak above the falling bars`);
+    meter.setAppearance({ peakHold: false });
+    assert.ok(meter.peak.every((index) => index === -1), `${style}: no markers`);
+    for (let step = 0; step < 40; step += 1) {
+      listener(step % 10 < 3 ? loud : quiet);
+      assert.ok(meter.peak.every((index) => index === -1), `${style}: still none`);
+    }
+    for (let step = 0; step < 150; step += 1) listener(quiet);
+    const draws = meter.stats.draws;
+    for (let step = 0; step < 40; step += 1) listener(quiet);
+    assert.equal(meter.stats.draws, draws, `${style}: a steady level is not redrawn`);
+    meter.setAppearance({ peakHold: true });
+    for (let step = 0; step < 6; step += 1) listener(loud);
+    for (let step = 0; step < 2; step += 1) listener(quiet);
+    assert.ok(meter.peak.some((index) => index >= 0), `${style}: markers are back`);
+    meter.destroy();
+  }
+});
+
+test('Scope Wave draws the live waveform, and falls back to the smoothed bar envelope without one', () => {
+  const { meter, ctx, listener } = lookMeter({ style: 'wave' }, [320, 120]);
+  const half = meter.layout.segments;
+  const points = meter.wave.points;
+  assert.equal(meter.wave.live, false);
+  listener(lookFrame({ waveform: sineWave(0.3, 256, 0.4) }));
+  listener(lookFrame({ waveform: sineWave(0.3, 256, 0.4) }));
+  assert.equal(meter.wave.live, true, 'the frame had a waveform');
+  assert.ok(meter.wave.points === points, 'filled in place');
+  assert.equal(meter.wave.px.length, WAVE_POINTS);
+  const biggest = Math.max(...meter.wave.px.map(Math.abs));
+  assert.ok(biggest > 0 && biggest <= half, `amplitude ${biggest} within ${half}`);
+  assert.ok(Math.abs(meter.wave.px[0]) < biggest * 0.5, 'it starts near a rising zero crossing');
+  assert.ok(ctx.calls.includes('quadraticCurveTo') && ctx.calls.includes('stroke'));
+  // A quiet waveform is brightened, a silent one stays flat.
+  for (let step = 0; step < 80; step += 1) listener(lookFrame({ waveform: sineWave(0.02, 256, 0.4) }));
+  assert.ok(meter.wave.gain > 4, 'quiet sound is scaled up over a few seconds');
+  assert.ok(Math.max(...meter.wave.px.map(Math.abs)) > 0);
+  const silent = new Uint8Array(2048).fill(128);
+  for (let step = 0; step < 3; step += 1) listener(lookFrame({ waveform: silent, bars: (_c, out) => out.fill(0) }));
+  assert.ok(meter.wave.px.every((px) => px === 0), 'flat line');
+  // No waveform on the frame: the envelope ribbon, drawn on both sides of the centre.
+  const fallback = lookMeter({ style: 'wave' }, [320, 120]);
+  fallback.ctx.calls.length = 0;
+  for (let step = 0; step < 20; step += 1) fallback.listener(movingFrame(step));
+  assert.equal(fallback.meter.wave.live, false);
+  assert.ok(fallback.ctx.calls.filter((name) => name === 'stroke').length >= 4, 'an upper and a lower curve');
+  assert.ok(fallback.ctx.calls.includes('closePath') && fallback.ctx.calls.includes('fill'));
+  assert.deepEqual(fallback.ctx.bad, []);
+  // The inactive frame clears the scope.
+  listener(lookFrame({ active: false, dt: 0 }));
+  assert.equal(meter.wave.live, false);
+  assert.ok(meter.wave.px.every((px) => px === 0));
+  // Other styles never read the waveform.
+  const other = lookMeter({ style: 'smooth' });
+  other.listener(lookFrame({ waveform: sineWave() }));
+  other.listener(lookFrame({ waveform: sineWave() }));
+  assert.equal(other.meter.wave.live, false);
+});
+
+test('reduced motion: every style rests once and never subscribes', () => {
+  for (const style of LOOK_STYLES) {
+    const signal = fakeSignal();
+    const canvas = recordingCanvas();
+    const win = {
+      devicePixelRatio: 1,
+      matchMedia: (query) => ({ matches: query.includes('reduced-motion'), addEventListener() {}, removeEventListener() {} }),
+    };
+    const meter = createPlayerMeter({ root: { hidden: false }, canvas, signal, win, doc: null, style, palette: 'ocean' });
+    meter.resize(90, 36);
+    assert.equal(signal.subs.size, 0, `${style}: no subscription`);
+    assert.ok(canvas.ctx.calls.length > 0, `${style}: the resting meter is drawn`);
+    meter.setAppearance({ style: 'dots', bars: 24 });
+    assert.equal(signal.subs.size, 0);
+    meter.destroy();
+  }
+});
+
+/** The player bar's meter block: just enough of an element and a document. */
+function playerBarRoot() {
+  const root = new EventTarget();
+  const attributes = new Map();
+  Object.assign(root, {
+    hidden: false,
+    style: {},
+    attributes,
+    setAttribute: (name, value) => attributes.set(name, String(value)),
+    getAttribute: (name) => (attributes.has(name) ? attributes.get(name) : null),
+    hasAttribute: (name) => attributes.has(name),
+    removeAttribute: (name) => attributes.delete(name),
+    canvas: recordingCanvas(),
+    querySelector() { return this.canvas; },
+  });
+  attributes.set('aria-hidden', 'true');
+  return root;
+}
+
+function key(name) {
+  return Object.assign(new Event('keydown', { cancelable: true }), { key: name });
+}
+
+test('the player bar meter is a keyboard-reachable button that cycles the style, always with 14 bands', () => {
+  const root = playerBarRoot();
+  const doc = { querySelectorAll: () => [root] };
+  const settings = { soundMeter: true, meterStyle: 'led', meterPalette: 'neon', meterBands: 48, meterPeakHold: false };
+  const listeners = [];
+  const saved = [];
+  const meters = initPlayerMeter({
+    signal: fakeSignal(), doc,
+    getSettings: () => settings,
+    subscribeSettings: (fn) => listeners.push(fn),
+    saveSettings: (partial) => {
+      saved.push(partial);
+      Object.assign(settings, partial);
+      for (const fn of listeners) fn(settings);
+    },
+  });
+  assert.equal(meters.length, 1);
+  assert.deepEqual(meters[0].appearance, { style: 'led', palette: 'neon', bars: 14, peakHold: false }, 'compact: 14 bands');
+  assert.equal(root.getAttribute('role'), 'button');
+  assert.equal(root.getAttribute('tabindex'), '0');
+  assert.equal(root.hasAttribute('aria-hidden'), false, 'a focusable button is not hidden from assistive tech');
+  assert.equal(root.style.cursor, 'pointer');
+  const label = `Sound meter: Classic LED ${DOT} Click to switch style`;
+  assert.equal(root.getAttribute('title'), label);
+  assert.equal(root.getAttribute('aria-label'), label);
+
+  root.dispatchEvent(new Event('click'));
+  assert.deepEqual(saved, [{ meterStyle: 'vu' }], 'a click saves the next style');
+  assert.equal(meters[0].appearance.style, 'vu');
+  assert.equal(root.getAttribute('title'), `Sound meter: Hi-Fi VU ${DOT} Click to switch style`);
+  assert.equal(root.getAttribute('aria-label'), root.getAttribute('title'));
+  const enter = key('Enter');
+  root.dispatchEvent(enter);
+  assert.equal(settings.meterStyle, 'mirror');
+  assert.equal(enter.defaultPrevented, true);
+  const space = key(' ');
+  root.dispatchEvent(space);
+  assert.equal(settings.meterStyle, 'smooth');
+  assert.equal(space.defaultPrevented, true, 'Space does not scroll the page');
+  const other = key('a');
+  root.dispatchEvent(other);
+  root.dispatchEvent(key('Tab'));
+  root.dispatchEvent(key('Escape'));
+  assert.equal(settings.meterStyle, 'smooth', 'other keys do nothing');
+  assert.equal(other.defaultPrevented, false);
+  assert.equal(saved.length, 3);
+  assert.deepEqual(meters[0].appearance, { style: 'smooth', palette: 'neon', bars: 14, peakHold: false });
+  // Eight more clicks go round the other styles and back to Classic LED.
+  const order = [];
+  for (let step = 0; step < 8; step += 1) {
+    root.dispatchEvent(new Event('click'));
+    order.push(settings.meterStyle);
+  }
+  assert.deepEqual(order, ['dots', 'blocks', 'wave', 'dual', 'ember', 'horizon', 'led', 'vu']);
+  // A change made anywhere else (the Now Playing controls) reaches the bar meter and its label.
+  for (const fn of listeners) fn({ ...settings, meterStyle: 'ember', meterPalette: 'sunset', meterPeakHold: true, meterBands: 32 });
+  assert.deepEqual(meters[0].appearance, { style: 'ember', palette: 'sunset', bars: 14, peakHold: true });
+  assert.equal(root.getAttribute('title'), `Sound meter: Fire Glow ${DOT} Click to switch style`);
+  // Switched off in Settings: hidden, so neither shown nor focusable.
+  for (const fn of listeners) fn({ ...settings, soundMeter: false });
+  assert.equal(root.hidden, true);
+});
+
+test('without a way to save, the player bar meter stays decorative', () => {
+  const root = playerBarRoot();
+  const meters = initPlayerMeter({
+    signal: fakeSignal(), doc: { querySelectorAll: () => [root] },
+    getSettings: () => ({}), subscribeSettings: () => {},
+  });
+  assert.equal(meters.length, 1);
+  assert.equal(root.hasAttribute('role'), false);
+  assert.equal(root.hasAttribute('tabindex'), false);
+  assert.equal(root.getAttribute('aria-hidden'), 'true');
+  assert.equal(root.style.cursor, undefined);
+});
+
+test('the style cycling is wired in main.js and adds nothing to the player bar markup', async () => {
+  const main = await read('src/main.js');
+  assert.match(main, /initPlayerMeter\(\{\s+signal: getAudioSignal\(\),[\s\S]*?saveSettings,\s+\}\);/);
+  const html = await read('src/index.html');
+  const progress = html.match(/<div class="player-progress">[\s\S]*?<\/div>\s+<span id="player-time"/)[0];
+  assert.doesNotMatch(progress, /tabindex|role=|<button/, 'no extra chrome in the bar');
+  assert.equal((html.match(/data-player-meter/g) || []).length, 1);
+  const css = await read('src/styles/base.css');
+  assert.match(css, /\[role="button"\]:focus-visible/, 'the shared focus ring covers the meter button');
+  assert.match(await read('src/lib/player-meter.js'), /String\.fromCharCode\(0xb7\)/, 'the separator is built, the file stays ASCII');
+});
+
 test('new files are ASCII only', async () => {
-  for (const path of ['src/lib/audio-signal.js', 'src/lib/player-meter.js', 'tests/sound-meter.test.js']) {
+  for (const path of ['src/lib/audio-signal.js', 'src/lib/player-meter.js', 'src/styles/meter-stylizer.css', 'tests/sound-meter.test.js']) {
     const text = await read(path);
     assert.ok(/^[\x00-\x7f]*$/.test(text), `${path} has non-ASCII characters`);
   }

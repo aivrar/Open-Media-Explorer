@@ -388,12 +388,32 @@
 
 /* The large sound meter: the player bar's meter (its colours come from
    .player-meter-canvas in base.css), only bigger. */
-.np-meter { max-width: clamp(300px, 52cqw, 1200px); }
+.np-meter {
+  position: relative;
+  max-width: clamp(300px, 52cqw, 1200px);
+}
 .np-meter .np-meter-canvas {
   width: 100%;
   height: clamp(56px, 13cqmin, 300px);
 }
-.np-meter-muted { font-size: 0.85em; }
+/* Sits inside the fixed-height .np-meter-bar row opposite the meter toggle so
+   showing or clearing "Muted" never changes the meter block's height. */
+.np-meter-muted {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16em 0.6em;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--danger) 16%, var(--bg-elev-1));
+  border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--border));
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.np-meter-muted:empty { display: none; }
 
 .np-facts {
   margin: 0;

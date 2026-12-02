@@ -31,7 +31,7 @@ import {
 } from '../../lib/favorite-names.js';
 import { renameFavorite, resetFavoriteName } from '../../lib/favorite-rename.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupsSnapshot } from '../../lib/favorite-groups.js';
-import { openCategoryMenu } from './card-category.js';
+import { toggleCategoryMenu } from './card-category.js';
 import { didNotPlayNote, isSavedItem } from '../../lib/did-not-play-view.js';
 import { mountPictureDropPreview } from './picture-drop.js';
 import {
@@ -256,8 +256,9 @@ export function openDetail(item, options = {}) {
       className: 'btn',
       text: 'Lists',
       attrs: { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
-      on: { click: () => {
-        if (isFavorite(item.id)) openCategoryMenu(listsBtn, null, item);
+      on: { click: (event) => {
+        event?.stopPropagation?.();
+        if (isFavorite(item.id)) toggleCategoryMenu(listsBtn, null, item);
       } },
     });
     const syncListsBtn = () => {

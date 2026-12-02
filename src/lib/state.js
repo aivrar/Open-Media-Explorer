@@ -148,6 +148,27 @@ export function saveVolume(pct) {
   } catch (_) {}
 }
 
+export const METER_STYLES = Object.freeze([
+  'led', 'vu', 'mirror', 'smooth', 'dots', 'blocks', 'wave', 'dual', 'ember', 'horizon',
+]);
+export const METER_PALETTES = Object.freeze([
+  'theme', 'hifi', 'neon', 'sunset', 'ocean', 'rainbow', 'amber',
+]);
+export const METER_BAND_COUNTS = Object.freeze([14, 24, 32, 48]);
+
+export function normalizeMeterStyle(value) {
+  return METER_STYLES.includes(value) ? value : 'led';
+}
+
+export function normalizeMeterPalette(value) {
+  return METER_PALETTES.includes(value) ? value : 'theme';
+}
+
+export function normalizeMeterBands(value) {
+  const n = Number(value);
+  return METER_BAND_COUNTS.includes(n) ? n : 14;
+}
+
 const DEFAULT_SETTINGS = {
   version: SETTINGS_VERSION,
   theme: 'system',
@@ -171,6 +192,10 @@ const DEFAULT_SETTINGS = {
   tunerCardSize: TUNER_CARD_SMALL,
   nowPlayingBackgroundBlur: DEFAULT_NOW_PLAYING_BACKGROUND_BLUR,
   soundMeter: true,
+  meterStyle: 'led',
+  meterPalette: 'theme',
+  meterBands: 14,
+  meterPeakHold: true,
   computerMusicView: 'albums',
   computerVideoView: 'movies',
   volumeLevelling: 'off',
@@ -245,6 +270,10 @@ export function normalizeSettings(value) {
     nowPlayingBackgroundBlur: normalizeNowPlayingBackgroundBlur(source.nowPlayingBackgroundBlur),
     // Only an explicit false turns it off; older builds keep the field as is.
     soundMeter: source.soundMeter !== false,
+    meterStyle: normalizeMeterStyle(source.meterStyle),
+    meterPalette: normalizeMeterPalette(source.meterPalette),
+    meterBands: normalizeMeterBands(source.meterBands),
+    meterPeakHold: source.meterPeakHold !== false,
     computerMusicView: ['albums', 'artists', 'songs', 'genres', 'folders'].includes(source.computerMusicView)
       ? source.computerMusicView
       : DEFAULT_SETTINGS.computerMusicView,

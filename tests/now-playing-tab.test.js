@@ -292,6 +292,8 @@ class FakeEl extends EventTarget {
       beginPath() {},
       rect() {},
       fill() { if (this.globalAlpha === 1) this.litColor = this.fillStyle; },
+      fillRect() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, closePath() {}, stroke() {}, roundRect() {},
+      createLinearGradient: () => ({ addColorStop() {} }),
     };
     return this.ctx;
   }
@@ -1785,8 +1787,289 @@ test('text over the blurred picture reads at 4.5:1 or better in every theme, 7:1
   }
 });
 
+/* ---------------- Customize meter: a closed panel of style, colors, bands and peak hold ---------------- */
+
+function keydown(name) {
+  return Object.assign(new Event('keydown', { cancelable: true }), { key: name });
+}
+
+function pressed(chips) {
+  return chips.filter(([, chip]) => chip.getAttribute('aria-pressed') === 'true').map(([value]) => value);
+}
+
+const STYLE_IDS = ['led', 'vu', 'mirror', 'smooth', 'dots', 'blocks', 'wave', 'dual', 'ember', 'horizon'];
+const PALETTE_IDS = ['theme', 'hifi', 'neon', 'sunset', 'ocean', 'rainbow', 'amber'];
+
+test('Customize meter is one button under the meter and the panel is closed until it is asked', (t) => {
+  const h = harness({ item: radio(), playing: true });
+  t.after(() => h.view.destroy());
+  const { meterToggle, meterPanel, meterBox, canvas, mutedLabel } = h.view.parts;
+  assert.equal(meterToggle.tagName, 'BUTTON');
+  assert.equal(meterToggle.getAttribute('type'), 'button');
+  assert.equal(meterToggle.textContent, 'Customize meter');
+  assert.equal(meterToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(meterToggle.getAttribute('aria-controls'), 'np-meter-stylizer');
+  assert.equal(meterPanel.getAttribute('id'), 'np-meter-stylizer');
+  assert.equal(meterPanel.getAttribute('role'), 'group');
+  assert.equal(meterPanel.getAttribute('aria-label'), 'Customize meter');
+  assert.equal(meterPanel.hidden, true, 'closed by default, for neatness');
+  // The meter, its Muted line and the button are in the meter's block; nothing else changed there.
+  assert.ok(meterBox.children.includes(canvas));
+  assert.ok(meterBox.all().includes(mutedLabel) && meterBox.all().includes(meterToggle) && meterBox.all().includes(meterPanel));
+  assert.equal(canvas.getAttribute('aria-hidden'), 'true', 'the picture of the meter stays decorative');
+  assert.equal(meterBox.hasAttribute('aria-hidden'), false);
+  // Opening and closing with the button.
+  meterToggle.click();
+  assert.equal(meterPanel.hidden, false);
+  assert.equal(meterToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(meterToggle.classList.contains('is-open'), true);
+  meterToggle.click();
+  assert.equal(meterPanel.hidden, true);
+  assert.equal(meterToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(meterToggle.classList.contains('is-open'), false);
+});
+
+test('Escape closes the panel and puts focus back on its button; other keys and a closed panel do nothing', (t) => {
+  const h = harness({ item: radio(), playing: true });
+  t.after(() => h.view.destroy());
+  const { meterToggle, meterPanel, meterBox } = h.view.parts;
+  let focused = 0;
+  meterToggle.focus = () => { focused += 1; };
+  const closedEscape = keydown('Escape');
+  meterBox.dispatchEvent(closedEscape);
+  assert.equal(closedEscape.defaultPrevented, false, 'a closed panel leaves Escape to the rest of the app');
+  assert.equal(focused, 0);
+  meterToggle.click();
+  meterBox.dispatchEvent(keydown('Enter'));
+  meterBox.dispatchEvent(keydown('a'));
+  assert.equal(meterPanel.hidden, false, 'other keys leave it open');
+  const escape = keydown('Escape');
+  meterBox.dispatchEvent(escape);
+  assert.equal(meterPanel.hidden, true);
+  assert.equal(meterToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(focused, 1, 'focus is back on the button');
+  assert.equal(escape.defaultPrevented, true);
+  meterBox.dispatchEvent(keydown('Escape'));
+  assert.equal(focused, 1);
+});
+
+test('the panel offers all ten styles, seven colors with swatches, four band counts, peak hold On and Off, and Reset', (t) => {
+  const h = harness({ item: radio(), playing: true });
+  t.after(() => h.view.destroy());
+  const { meterPanel, meterStyleSelect, meterPaletteChips, meterBandChips, meterPeakChips, meterReset } = h.view.parts;
+  const labels = (node) => node.children.map((child) => child.textContent);
+  assert.deepEqual(meterStyleSelect.children.map((option) => option.getAttribute('value')), STYLE_IDS);
+  assert.deepEqual(labels(meterStyleSelect), [
+    'Classic LED', 'Hi-Fi VU', 'Mirror', 'Smooth Bars', 'Peak Dots', 'Retro Blocks', 'Scope Wave', 'Dual Rail', 'Fire Glow', 'Spectrum Ribbon',
+  ]);
+  assert.equal(meterStyleSelect.tagName, 'SELECT');
+  const rows = meterPanel.children.slice(0, 4);
+  assert.deepEqual(rows.map((row) => row.children[0].textContent), ['Style', 'Colors', 'Bands', 'Peak hold']);
+  assert.equal(rows[0].children[0].tagName, 'LABEL');
+  assert.equal(rows[0].children[0].getAttribute('for'), meterStyleSelect.getAttribute('id'), 'the select has its label');
+  for (const [at, group] of [[1, 'np-ms-colors-label'], [2, 'np-ms-bands-label'], [3, 'np-ms-peak-label']]) {
+    assert.equal(rows[at].children[0].getAttribute('id'), group);
+    assert.equal(rows[at].children[1].getAttribute('role'), 'group');
+    assert.equal(rows[at].children[1].getAttribute('aria-labelledby'), group, 'each group is named by its label');
+  }
+  assert.deepEqual(meterPaletteChips.map(([id]) => id), PALETTE_IDS);
+  assert.deepEqual(meterPaletteChips.map(([, chip]) => chip.children[1].textContent), [
+    'Theme Accent', 'Classic Hi-Fi', 'Neon', 'Sunset', 'Ocean', 'Rainbow', 'Retro Amber',
+  ]);
+  for (const [id, chip] of meterPaletteChips) {
+    assert.equal(chip.children[0].getAttribute('aria-hidden'), 'true', `${id}: the swatch is decoration`);
+    assert.match(chip.children[0].style.props.get('--np-ms-swatch'), /^linear-gradient\(90deg, /, `${id}: a swatch`);
+  }
+  assert.deepEqual(meterBandChips.map(([count]) => count), [14, 24, 32, 48]);
+  assert.deepEqual(meterBandChips.map(([, chip]) => chip.children[0].textContent), ['14', '24', '32', '48']);
+  assert.deepEqual(meterPeakChips.map(([value]) => value), [true, false]);
+  assert.deepEqual(meterPeakChips.map(([, chip]) => chip.children[0].textContent), ['On', 'Off']);
+  for (const [, chip] of [...meterPaletteChips, ...meterBandChips, ...meterPeakChips]) {
+    assert.equal(chip.tagName, 'BUTTON');
+    assert.equal(chip.getAttribute('type'), 'button');
+  }
+  assert.equal(meterReset.textContent, 'Reset');
+  assert.equal(meterReset.getAttribute('type'), 'button');
+  // Nothing to save: every control acts at once.
+  const buttons = meterPanel.all().filter((node) => node.tagName === 'BUTTON').map((node) => node.textContent);
+  assert.ok(buttons.every((text) => !/save|apply|ok/i.test(text)), buttons.join(', '));
+  // The defaults.
+  assert.equal(meterStyleSelect.value, 'led');
+  assert.deepEqual(pressed(meterPaletteChips), ['theme']);
+  assert.deepEqual(pressed(meterBandChips), [14]);
+  assert.deepEqual(pressed(meterPeakChips), [true]);
+  assert.deepEqual(h.view.meter.appearance, { style: 'led', palette: 'theme', bars: 14, peakHold: true });
+});
+
+test('every control saves at once and changes the large meter live; Reset goes back to the classic look in one save', (t) => {
+  const h = harness({ item: radio(), playing: true });
+  t.after(() => h.view.destroy());
+  const { meterStyleSelect, meterPaletteChips, meterBandChips, meterPeakChips, meterReset } = h.view.parts;
+  const meter = h.view.meter;
+  h.win.observers[0].fire(800, 200);
+  const emitted = [];
+  h.bus.subscribe('settings-change', () => emitted.push({ ...h.state.settings }));
+  const chip = (chips, value) => chips.find(([id]) => id === value)[1];
+
+  meterStyleSelect.value = 'mirror';
+  meterStyleSelect.dispatchEvent(new Event('change'));
+  assert.equal(h.state.settings.meterStyle, 'mirror', 'saved');
+  assert.equal(meter.appearance.style, 'mirror', 'live');
+  assert.equal(emitted.length, 1);
+  chip(meterPaletteChips, 'neon').click();
+  assert.equal(h.state.settings.meterPalette, 'neon');
+  assert.equal(meter.appearance.palette, 'neon');
+  assert.deepEqual(pressed(meterPaletteChips), ['neon']);
+  assert.equal(chip(meterPaletteChips, 'neon').classList.contains('is-active'), true);
+  assert.equal(chip(meterPaletteChips, 'theme').classList.contains('is-active'), false);
+  chip(meterBandChips, 32).click();
+  assert.equal(h.state.settings.meterBands, 32);
+  assert.equal(meter.appearance.bars, 32);
+  assert.equal(meter.lit.length, 32, 'the meter now has 32 bands');
+  assert.deepEqual(pressed(meterBandChips), [32]);
+  chip(meterPeakChips, false).click();
+  assert.equal(h.state.settings.meterPeakHold, false);
+  assert.equal(meter.appearance.peakHold, false);
+  assert.deepEqual(pressed(meterPeakChips), [false]);
+  assert.equal(emitted.length, 4, 'one save for each change');
+  assert.deepEqual(meter.appearance, { style: 'mirror', palette: 'neon', bars: 32, peakHold: false });
+  // The large meter keeps moving through all of it.
+  assert.equal(h.signalSubs.size, 1);
+  for (const fn of h.signalSubs) fn({ active: true, dt: 1 / 15, minDecibels: -85, maxDecibels: -15, bars: (_c, out) => out.fill(0.8) });
+  assert.ok(meter.lit.some((count) => count > 0));
+
+  meterReset.click();
+  assert.equal(emitted.length, 5, 'Reset is one save');
+  assert.deepEqual(
+    { style: h.state.settings.meterStyle, palette: h.state.settings.meterPalette, bands: h.state.settings.meterBands, hold: h.state.settings.meterPeakHold },
+    { style: 'led', palette: 'theme', bands: 14, hold: true },
+  );
+  assert.deepEqual(meter.appearance, { style: 'led', palette: 'theme', bars: 14, peakHold: true });
+  assert.equal(meterStyleSelect.value, 'led');
+  assert.deepEqual(pressed(meterPaletteChips), ['theme']);
+  assert.deepEqual(pressed(meterBandChips), [14]);
+  assert.deepEqual(pressed(meterPeakChips), [true]);
+  assert.equal(meter.lit.length, 14);
+});
+
+test('a look saved elsewhere (the player bar meter, a restored profile) reaches the large meter and the controls', (t) => {
+  const h = harness({ item: radio(), playing: true });
+  t.after(() => h.view.destroy());
+  const { meterStyleSelect, meterPaletteChips, meterBandChips, meterPeakChips } = h.view.parts;
+  Object.assign(h.state.settings, { meterStyle: 'ember', meterPalette: 'sunset', meterBands: 24, meterPeakHold: false });
+  h.bus.emit('settings-change', h.state.settings);
+  assert.deepEqual(h.view.meter.appearance, { style: 'ember', palette: 'sunset', bars: 24, peakHold: false });
+  assert.equal(meterStyleSelect.value, 'ember');
+  assert.deepEqual(pressed(meterPaletteChips), ['sunset']);
+  assert.deepEqual(pressed(meterBandChips), [24]);
+  assert.deepEqual(pressed(meterPeakChips), [false]);
+  // Unusable saved values fall back to the classic look.
+  Object.assign(h.state.settings, { meterStyle: 'sparkle', meterPalette: 7, meterBands: 99, meterPeakHold: undefined });
+  h.bus.emit('settings-change', h.state.settings);
+  assert.deepEqual(h.view.meter.appearance, { style: 'led', palette: 'theme', bars: 14, peakHold: true });
+  assert.equal(meterStyleSelect.value, 'led');
+});
+
+test('the large meter opens in the saved look, with the bar count and colors from the settings', (t) => {
+  const h = harness({
+    item: radio(), playing: true,
+    settings: { meterStyle: 'wave', meterPalette: 'ocean', meterBands: 24, meterPeakHold: false },
+  });
+  t.after(() => h.view.destroy());
+  const { meterStyleSelect, meterPaletteChips, meterBandChips, meterPeakChips } = h.view.parts;
+  assert.deepEqual(h.view.meter.appearance, { style: 'wave', palette: 'ocean', bars: 24, peakHold: false });
+  assert.equal(h.view.meter.lit.length, 24);
+  assert.equal(meterStyleSelect.value, 'wave');
+  assert.deepEqual(pressed(meterPaletteChips), ['ocean']);
+  assert.deepEqual(pressed(meterBandChips), [24]);
+  assert.deepEqual(pressed(meterPeakChips), [false]);
+  h.win.observers[0].fire(800, 200);
+  assert.equal(h.signalSubs.size, 1, 'it listens like the classic meter');
+  assert.equal(h.view.parts.canvas.ctx.draws > 0, true);
+});
+
+test('muted playback shows the same steady red row in every style, and leaves it when unmuted', (t) => {
+  for (const style of STYLE_IDS) {
+    const h = harness({ item: radio(), playing: true, settings: { meterStyle: style, meterPalette: 'rainbow', meterBands: 24 } });
+    t.after(() => h.view.destroy());
+    const { canvas, mutedLabel } = h.view.parts;
+    h.win.observers[0].fire(800, 200);
+    assert.equal(h.signalSubs.size, 1, `${style}: live`);
+    h.state.silent = true;
+    h.bus.emit(PLAYER_SILENT_CHANGE, true);
+    assert.equal(mutedLabel.textContent, 'Muted');
+    assert.equal(canvas.ctx.litColor, '#f04848', `${style}: red`);
+    assert.ok(h.view.meter.lit.every((count) => count === 1), `${style}: one lit segment per bar`);
+    assert.equal(h.view.meter.lit.length, 24);
+    assert.equal(h.signalSubs.size, 0, `${style}: no audio frames while muted`);
+    // Changing the look while muted keeps the red row.
+    h.state.settings.meterStyle = 'dots';
+    h.bus.emit('settings-change', h.state.settings);
+    assert.equal(canvas.ctx.litColor, '#f04848');
+    assert.ok(h.view.meter.lit.every((count) => count === 1));
+    h.state.silent = false;
+    h.bus.emit(PLAYER_SILENT_CHANGE, false);
+    assert.equal(mutedLabel.textContent, '');
+    assert.equal(h.signalSubs.size, 1, `${style}: live again`);
+    h.view.destroy();
+  }
+});
+
+test('reduced motion: any look rests and never subscribes on the large meter', () => {
+  const h = harness({ item: radio(), playing: true, settings: { meterStyle: 'horizon', meterPalette: 'neon', meterBands: 48 } });
+  h.motion.set(true);
+  h.win.observers[0].fire(800, 200);
+  assert.equal(h.signalSubs.size, 0);
+  h.state.settings.meterStyle = 'wave';
+  h.bus.emit('settings-change', h.state.settings);
+  assert.equal(h.signalSubs.size, 0);
+  h.motion.set(false);
+  assert.equal(h.signalSubs.size, 1);
+  h.view.destroy();
+  assert.equal(h.signalSubs.size, 0);
+});
+
+test('leaving the tab with the panel open leaves no listener behind, and the controls do nothing afterwards', () => {
+  const h = harness({ item: radio(), playing: true });
+  const { meterToggle, meterStyleSelect, meterPaletteChips, meterBandChips, meterPeakChips, meterReset, meterBox } = h.view.parts;
+  meterToggle.click();
+  meterPaletteChips[2][1].click();
+  h.win.observers[0].fire(800, 200);
+  assert.ok(h.view.root.listenerTotal() > 0);
+  h.view.destroy();
+  assert.equal(h.view.root.listenerTotal(), 0, 'no element listener');
+  assert.equal(h.bus.count(), 0, `still subscribed: ${h.bus.events().join(', ')}`);
+  assert.equal(h.signalSubs.size, 0);
+  const before = { ...h.state.settings };
+  meterToggle.click();
+  meterBandChips[1][1].click();
+  meterPeakChips[1][1].click();
+  meterReset.click();
+  meterStyleSelect.value = 'dual';
+  meterStyleSelect.dispatchEvent(new Event('change'));
+  meterBox.dispatchEvent(keydown('Escape'));
+  assert.deepEqual(h.state.settings, before, 'nothing saved after the tab is gone');
+});
+
+test('the meter styles load with the tab, as their own file, and stay out of the shared style sheets', async () => {
+  const source = await read('src/modes/now-playing.js');
+  assert.match(source, /^import\('\.\.\/styles\/meter-stylizer\.css'\)\.catch\(\(\) => \{\}\);$/m, 'loaded with the tab, ignored where a .css cannot load');
+  assert.doesNotMatch(source, /^import '\.\.\/styles\/meter-stylizer\.css';/m, 'a plain Node test could not import the tab then');
+  const css = await read('src/styles/meter-stylizer.css');
+  for (const selector of ['.np-meter-bar', '.np-meter-toggle', '.np-meter-stylizer', '.np-meter-stylizer[hidden]', '.np-ms-row', '.np-ms-chip', '.np-ms-swatch', '.np-ms-reset']) {
+    assert.ok(css.includes(selector), `${selector} is styled`);
+  }
+  assert.match(css, /\.np-meter-stylizer\[hidden\] \{ display: none; \}/, 'closed means gone, whatever else sets display');
+  assert.match(css, /prefers-reduced-motion: no-preference/, 'the arrow only turns when motion is welcome');
+  assert.match(css, /forced-colors: active/);
+  assert.doesNotMatch(css, /!important/);
+  for (const shared of ['src/styles/now-playing.css', 'src/styles/base.css']) {
+    assert.doesNotMatch(await read(shared), /np-meter-stylizer|np-ms-/, `${shared} is not where these live`);
+  }
+});
+
 test('new files are ASCII with Windows line ends', async () => {
-  for (const path of ['src/modes/now-playing.js', 'src/lib/play-clock.js', 'src/styles/now-playing.css', 'tests/now-playing-tab.test.js']) {
+  for (const path of ['src/modes/now-playing.js', 'src/lib/play-clock.js', 'src/styles/now-playing.css', 'src/styles/meter-stylizer.css', 'src/lib/player-meter.js', 'tests/now-playing-tab.test.js']) {
     const text = await read(path);
     assert.ok(/^[\x00-\x7f]*$/.test(text), `${path} is ASCII`);
     assert.ok(!/[^\r]\n/.test(text), `${path} has CRLF line ends`);

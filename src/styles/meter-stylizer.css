@@ -1,0 +1,103 @@
+/* Customize meter (modes/now-playing.js): one small button under the large
+   sound meter opens a compact panel with the style, colors, bands and peak
+   hold. Closed (the hidden attribute) until asked. Loaded with the Now Playing
+   tab's code; the colours are the tab's own variables. */
+
+.np-meter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin-top: 4px;
+}
+.np-meter-toggle {
+  appearance: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--np-dim);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.np-meter-toggle::after {
+  content: '\25BE';
+  font-size: 0.9em;
+}
+.np-meter-toggle:hover,
+.np-meter-toggle.is-open {
+  color: var(--text);
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--bg-elev-1) 80%, transparent);
+}
+.np-meter-toggle.is-open::after { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .np-meter-toggle::after { transition: transform 0.15s ease; }
+}
+
+.np-meter-stylizer {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-elev-1) 90%, transparent);
+  font-size: 12px;
+}
+.np-meter-stylizer[hidden] { display: none; }
+.np-ms-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.np-ms-label {
+  flex: none;
+  width: 68px;
+  color: var(--np-dim);
+  font-weight: 600;
+}
+.np-ms-select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 28px;
+}
+.np-ms-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.np-ms-chip {
+  min-height: 26px;
+  padding: 3px 9px;
+  white-space: nowrap;
+}
+.np-ms-swatch {
+  flex: none;
+  width: 20px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--np-ms-swatch, var(--accent));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 28%, transparent);
+}
+.np-ms-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.np-ms-reset {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+@media (forced-colors: active) {
+  .np-ms-chip[aria-pressed='true'] { border-color: Highlight; }
+  .np-meter-toggle.is-open { border-color: Highlight; }
+}

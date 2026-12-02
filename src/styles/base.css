@@ -177,7 +177,11 @@ body.has-favorite-selection .favorite-undo-toast {
   [data-theme='midnight'],
   [data-theme='forest'],
   [data-theme='ember'],
-  [data-theme='amethyst']
+  [data-theme='amethyst'],
+  [data-theme='synthwave'],
+  [data-theme='sunset'],
+  [data-theme='nordic'],
+  [data-theme='studio']
 ) {
   color-scheme: dark;
 }
@@ -252,6 +256,82 @@ body.has-favorite-selection .favorite-undo-toast {
   --accent-deep: #6d36a0;
   --accent-contrast: #170620;
   --chrome: #21112f;
+}
+
+:root[data-theme='synthwave'] {
+  --bg: #0c081a;
+  --bg-elev-1: #150e2b;
+  --bg-elev-2: #1f143c;
+  --bg-elev-3: #2a1c4f;
+  --border: #4e2a6e;
+  --border-strong: #8747b0;
+  --text: #f5f2ff;
+  --text-dim: #c9bfe6;
+  --text-mute: #a89bc9;
+  --accent: #38e8ff;
+  --accent-soft: rgba(56, 232, 255, 0.15);
+  --accent-strong: #94f3ff;
+  --accent-deep: #0f7894;
+  --accent-contrast: #06141c;
+  --chrome: #26103b;
+  --warm: #ff5ec4;
+}
+
+:root[data-theme='sunset'] {
+  --bg: #140b17;
+  --bg-elev-1: #201123;
+  --bg-elev-2: #2c182f;
+  --bg-elev-3: #3a213d;
+  --border: #592e4b;
+  --border-strong: #8c4b68;
+  --text: #fff4ef;
+  --text-dim: #dabcc2;
+  --text-mute: #bc9aa3;
+  --accent: #ff7a6b;
+  --accent-soft: rgba(255, 122, 107, 0.15);
+  --accent-strong: #ffb3a8;
+  --accent-deep: #a8372e;
+  --accent-contrast: #1f0706;
+  --chrome: #2f1428;
+  --warm: #ffd166;
+}
+
+:root[data-theme='nordic'] {
+  --bg: #0b121c;
+  --bg-elev-1: #121c2b;
+  --bg-elev-2: #19273a;
+  --bg-elev-3: #22344d;
+  --border: #2c4a66;
+  --border-strong: #497296;
+  --text: #eff7ff;
+  --text-dim: #b6cbe0;
+  --text-mute: #95afc8;
+  --accent: #4ade9a;
+  --accent-soft: rgba(74, 222, 154, 0.15);
+  --accent-strong: #93f5c4;
+  --accent-deep: #15754b;
+  --accent-contrast: #04170f;
+  --chrome: #112636;
+  --warm: #60b8ff;
+}
+
+:root[data-theme='studio'] {
+  --bg: #11100e;
+  --bg-elev-1: #1b1916;
+  --bg-elev-2: #25221e;
+  --bg-elev-3: #312d27;
+  --border: #3d4847;
+  --border-strong: #676e66;
+  --text: #f7f4ee;
+  --text-dim: #c9c1b4;
+  --text-mute: #aba293;
+  --accent: #f7b944;
+  --accent-soft: rgba(247, 185, 68, 0.15);
+  --accent-strong: #ffd88a;
+  --accent-deep: #9c680e;
+  --accent-contrast: #1a1102;
+  --chrome: #152428;
+  --warm: #4dd0c8;
 }
 
 /* System has no data-theme attribute. Mirror the complete light palette when

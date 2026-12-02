@@ -214,7 +214,7 @@
       0 0 0 1px var(--dial-glow-ring),
       0 0 16px 2px var(--dial-glow-halo);
   }
-  .tuner-dial.can-turn:hover ~ .tuner-tone-column .tuner-tone-knob svg {
+  .tuner-tone-knob:hover svg {
     box-shadow:
       0 0 0 max(0.5px, calc(1px * var(--tone-glow-scale))) var(--dial-glow-ring),
       0 0 max(3px, calc(16px * var(--tone-glow-scale)))

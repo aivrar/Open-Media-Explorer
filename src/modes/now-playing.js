@@ -36,7 +36,7 @@ import { bindSongStar as appBindSongStar } from '../lib/song-star.js';
 import { songStarBlock, starredSongs } from '../lib/starred-songs.js';
 import { favoriteNamesSnapshot, withFavoriteName } from '../lib/favorite-names.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupsSnapshot } from '../lib/favorite-groups.js';
-import { closeCategoryMenu, openCategoryMenu } from './library/card-category.js';
+import { closeCategoryMenu, toggleCategoryMenu } from './library/card-category.js';
 import { getSourceLabel } from '../lib/sources.js';
 import { cleanBitrate, cleanCodec, formatStreamQuality } from '../lib/stream-quality.js';
 import { onPlayedStreamChange, playedStreamOf, stationStreamLabel } from '../lib/played-streams.js';
@@ -46,7 +46,10 @@ import {
 } from '../lib/artwork.js';
 import { onStationImagesChange as appOnStationImagesChange } from '../lib/station-images.js';
 import { artworkInitials, initialsHue } from '../lib/initials.js';
-import { createPlayerMeter } from '../lib/player-meter.js';
+import {
+  DEFAULT_METER_APPEARANCE, METER_BAND_OPTIONS, METER_PALETTE_OPTIONS, METER_STYLE_OPTIONS, createPlayerMeter,
+  meterAppearanceFromSettings, meterPaletteSwatch, meterStyleId,
+} from '../lib/player-meter.js';
 import { MEDIA_ADVANCING_EVENT, playClock as appPlayClock } from '../lib/play-clock.js';
 import { COPIED_LABEL, COPIED_MS, COPY_FAILED, COPY_LABEL } from '../lib/copy-labels.js';
 import { bestStreamAutoOn } from '../lib/best-stream.js';
@@ -62,6 +65,11 @@ import {
 } from '../lib/browser-client.js';
 import { createBestStreamStatus } from './library/other-streams.js';
 import { enabledSurpriseSources, mountSurprise } from './now-playing-surprise.js';
+
+// The meter customizer's styles (src/styles/meter-stylizer.css) load with this
+// module. A dynamic import, so the bundler makes a stylesheet of it while a
+// plain Node test, which cannot load a .css file, just skips it.
+import('../styles/meter-stylizer.css').catch(() => {});
 
 export const NOW_PLAYING_MODE = 'now-playing';
 
@@ -85,6 +93,20 @@ export const NOW_PLAYING_TEXT = Object.freeze({
   untitled: 'Untitled',
   notYet: 'Not playing yet',
   paused: 'paused',
+});
+
+/** The words on the meter customizer under the large meter. */
+export const NOW_PLAYING_METER_TEXT = Object.freeze({
+  toggle: 'Customize meter',
+  toggleTitle: 'Change the sound meter\'s style, colors and bands',
+  panel: 'Customize meter',
+  style: 'Style',
+  colors: 'Colors',
+  bands: 'Bands',
+  peakHold: 'Peak hold',
+  on: 'On',
+  off: 'Off',
+  reset: 'Reset',
 });
 
 /* ---------------- Pure parts: what is shown ---------------- */
@@ -450,7 +472,48 @@ export function mountNowPlaying(host, options = {}) {
   const mutedLabel = make('span', 'np-meter-muted', {
     role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true',
   });
-  append(meterBox, canvas, mutedLabel);
+  // Customize meter: one small button under the meter opens a panel (closed
+  // until asked) with the style, colors, bands and peak hold. Every control
+  // saves at once; there is no Save button.
+  const meterToggle = make('button', 'np-meter-toggle', {
+    type: 'button', 'aria-expanded': 'false', 'aria-controls': 'np-meter-stylizer', title: NOW_PLAYING_METER_TEXT.toggleTitle,
+  }, NOW_PLAYING_METER_TEXT.toggle);
+  const meterPanel = make('div', 'np-meter-stylizer', {
+    id: 'np-meter-stylizer', role: 'group', 'aria-label': NOW_PLAYING_METER_TEXT.panel,
+  });
+  meterPanel.hidden = true;
+  const meterStyleSelect = make('select', 'np-ms-select', { id: 'np-ms-style' });
+  for (const option of METER_STYLE_OPTIONS) append(meterStyleSelect, make('option', '', { value: option.id }, option.label));
+  // A group of toggle chips: [value, button] pairs, one pressed at a time.
+  function chipGroup(labelId, entries) {
+    const group = make('div', 'np-ms-chips', { role: 'group', 'aria-labelledby': labelId });
+    const chips = entries.map(([value, label, swatch]) => {
+      const chip = make('button', 'chip np-ms-chip', { type: 'button', 'aria-pressed': 'false' });
+      if (swatch) {
+        const dot = make('span', 'np-ms-swatch', { 'aria-hidden': 'true' });
+        dot.style?.setProperty?.('--np-ms-swatch', swatch);
+        append(chip, dot);
+      }
+      append(chip, make('span', '', null, label));
+      append(group, chip);
+      return [value, chip];
+    });
+    return { group, chips };
+  }
+  const meterPalettes = chipGroup('np-ms-colors-label',
+    METER_PALETTE_OPTIONS.map((option) => [option.id, option.label, meterPaletteSwatch(option.id)]));
+  const meterBands = chipGroup('np-ms-bands-label', METER_BAND_OPTIONS.map((count) => [count, String(count)]));
+  const meterHolds = chipGroup('np-ms-peak-label',
+    [[true, NOW_PLAYING_METER_TEXT.on], [false, NOW_PLAYING_METER_TEXT.off]]);
+  const meterReset = make('button', 'btn np-ms-reset', { type: 'button' }, NOW_PLAYING_METER_TEXT.reset);
+  const meterRow = (label, control) => append(make('div', 'np-ms-row'), label, control);
+  append(meterPanel,
+    meterRow(make('label', 'np-ms-label', { for: 'np-ms-style' }, NOW_PLAYING_METER_TEXT.style), meterStyleSelect),
+    meterRow(make('span', 'np-ms-label', { id: 'np-ms-colors-label' }, NOW_PLAYING_METER_TEXT.colors), meterPalettes.group),
+    meterRow(make('span', 'np-ms-label', { id: 'np-ms-bands-label' }, NOW_PLAYING_METER_TEXT.bands), meterBands.group),
+    meterRow(make('span', 'np-ms-label', { id: 'np-ms-peak-label' }, NOW_PLAYING_METER_TEXT.peakHold), meterHolds.group),
+    append(make('div', 'np-ms-actions'), meterReset));
+  append(meterBox, canvas, append(make('div', 'np-meter-bar'), mutedLabel, meterToggle), meterPanel);
 
   const details = make('section', 'np-details', { 'aria-labelledby': 'np-details-heading' });
   const facts = make('dl', 'np-facts');
@@ -867,7 +930,7 @@ export function mountNowPlaying(host, options = {}) {
   listen(listBtn, 'click', () => {
     const item = activeItem();
     if (!item) return;
-    openCategoryMenu(listBtn, null, item, {
+    toggleCategoryMenu(listBtn, null, item, {
       ensureFavorite: () => {
         if (!deps.isFavorite(item.id)) deps.addFavorite(item);
       },
@@ -923,8 +986,53 @@ export function mountNowPlaying(host, options = {}) {
     win: deps.win,
     doc,
     segments: NOW_PLAYING_METER_SEGMENTS,
+    ...meterAppearanceFromSettings(deps.getSettings?.()),
   });
   stops.push(() => meter?.destroy?.());
+
+  // The meter and its controls follow the saved look (style, colors, bands,
+  // peak hold), whoever changed it: these controls, the player bar's meter
+  // (a click cycles the style) or a restored profile.
+  function setPressed(chip, on) {
+    chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+    chip.classList.toggle('is-active', on);
+  }
+  function syncMeterLook() {
+    const look = meterAppearanceFromSettings(deps.getSettings?.());
+    meter?.setAppearance?.(look);
+    if (meterStyleSelect.value !== look.style) meterStyleSelect.value = look.style;
+    for (const [id, chip] of meterPalettes.chips) setPressed(chip, id === look.palette);
+    for (const [count, chip] of meterBands.chips) setPressed(chip, count === look.bars);
+    for (const [hold, chip] of meterHolds.chips) setPressed(chip, hold === look.peakHold);
+  }
+  function saveMeterLook(partial) {
+    deps.saveSettings(partial);
+    syncMeterLook();
+  }
+  function setMeterPanelOpen(open) {
+    meterPanel.hidden = !open;
+    meterToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    meterToggle.classList.toggle('is-open', open);
+  }
+  listen(meterToggle, 'click', () => setMeterPanelOpen(meterPanel.hidden));
+  // Escape closes the panel and puts focus back on its button.
+  listen(meterBox, 'keydown', (event) => {
+    if (event.key !== 'Escape' || meterPanel.hidden) return;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    setMeterPanelOpen(false);
+    meterToggle.focus?.();
+  });
+  listen(meterStyleSelect, 'change', () => saveMeterLook({ meterStyle: meterStyleId(meterStyleSelect.value) }));
+  for (const [id, chip] of meterPalettes.chips) listen(chip, 'click', () => saveMeterLook({ meterPalette: id }));
+  for (const [count, chip] of meterBands.chips) listen(chip, 'click', () => saveMeterLook({ meterBands: count }));
+  for (const [hold, chip] of meterHolds.chips) listen(chip, 'click', () => saveMeterLook({ meterPeakHold: hold }));
+  listen(meterReset, 'click', () => saveMeterLook({
+    meterStyle: DEFAULT_METER_APPEARANCE.style,
+    meterPalette: DEFAULT_METER_APPEARANCE.palette,
+    meterBands: DEFAULT_METER_APPEARANCE.bars,
+    meterPeakHold: DEFAULT_METER_APPEARANCE.peakHold,
+  }));
 
   /* -- Events -- */
   const on = (event, fn) => {
@@ -954,6 +1062,7 @@ export function mountNowPlaying(host, options = {}) {
     syncSurprise();
     syncTabLinks();
     syncBackdropBlur();
+    syncMeterLook();
     syncBest(current);
     syncWiki(current);
     if (isComputerItem(current)) renderFacts(view().rows);
@@ -1003,6 +1112,7 @@ export function mountNowPlaying(host, options = {}) {
   syncSurprise();
   syncTabLinks();
   syncBackdropBlur();
+  syncMeterLook();
   render();
   if (deps.getBrowserState?.()?.ready === true && typeof deps.fetchBrowserState === 'function') {
     void deps.fetchBrowserState().catch(() => {});
@@ -1035,6 +1145,8 @@ export function mountNowPlaying(host, options = {}) {
     parts: {
       empty, layout, surpriseToggle, surpriseArea, title, kind, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
       announcer, part, detailsHeading, facts, convertedCopy, bestHost, wiki, wikiHeading, wikiBody, wikiCredit, art, artImg, artInitials, backdrop, backdropImg, meterBox, canvas, mutedLabel, libraryBtn, tunerBtn,
+      meterToggle, meterPanel, meterStyleSelect, meterReset,
+      meterPaletteChips: meterPalettes.chips, meterBandChips: meterBands.chips, meterPeakChips: meterHolds.chips,
     },
     get timerPending() { return tick !== null || copyTimer !== null; },
     get pictureLoading() { return Boolean(picture.abort); },

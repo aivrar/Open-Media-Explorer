@@ -16,7 +16,7 @@ import { view, renderedIds } from '../src/modes/library/state.js';
 import { ui } from '../src/modes/library/shell-refs.js';
 import { onMoveFavorite, renderResults } from '../src/modes/library/render.js';
 import { setCategoryConfirm, syncFavoriteCategories } from '../src/modes/library/favorite-categories.js';
-import { closeCategoryMenu, menuPosition, openCategoryMenuElement } from '../src/modes/library/card-category.js';
+import { closeCategoryMenu, menuPosition, openCategoryMenuElement, toggleCategoryMenu } from '../src/modes/library/card-category.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 const KEY = 'worldmedia.favgroups.v1';
@@ -963,6 +963,49 @@ test('every way the menu closes removes its page and window listeners', () => {
     } finally {
       listeners.restore();
     }
+  });
+});
+
+test('clicking the toggle button while the menu is open closes it even when focusout fires before click', () => {
+  withLibrary(four(), ({ page }) => {
+    rockAndTalk();
+    const item = getState().favorites[0];
+    const listsBtn = globalThis.document.createElement('button');
+    listsBtn.setAttribute('aria-expanded', 'false');
+    globalThis.document.body.appendChild(listsBtn);
+    listsBtn.addEventListener('click', (event) => {
+      event.stopPropagation?.();
+      toggleCategoryMenu(listsBtn, null, item);
+    });
+
+    // First click opens the menu.
+    click(listsBtn);
+    const menu = openCategoryMenuElement();
+    assert.ok(menu);
+    assert.equal(listsBtn.getAttribute('aria-expanded'), 'true');
+
+    // Second click in a real browser fires pointerdown -> focusout(button) -> pointerup -> click.
+    const down = new Event('pointerdown');
+    Object.defineProperty(down, 'target', { value: listsBtn });
+    page.dispatchEvent(down);
+    menu.dispatchEvent(focusOut(listsBtn));
+    assert.equal(openCategoryMenuElement(), menu, 'menu waits for the click toggle instead of closing early');
+    const up = new Event('pointerup');
+    Object.defineProperty(up, 'target', { value: listsBtn });
+    page.dispatchEvent(up);
+    click(listsBtn);
+    assert.equal(openCategoryMenuElement(), null, 'second click closes the menu cleanly');
+    assert.equal(listsBtn.getAttribute('aria-expanded'), 'false');
+
+    // Re-open, press pointerdown on the toggle button, then drag off before pointerup: menu still closes.
+    click(listsBtn);
+    assert.ok(openCategoryMenuElement());
+    page.dispatchEvent(down);
+    openCategoryMenuElement().dispatchEvent(focusOut(listsBtn));
+    const upElsewhere = new Event('pointerup');
+    Object.defineProperty(upElsewhere, 'target', { value: ui.resultsHost });
+    page.dispatchEvent(upElsewhere);
+    assert.equal(openCategoryMenuElement(), null);
   });
 });
 

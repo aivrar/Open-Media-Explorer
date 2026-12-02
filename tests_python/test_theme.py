@@ -216,6 +216,7 @@ class ThemeTests(unittest.TestCase):
         css = (ROOT / "src" / "styles" / "base.css").read_text(encoding="utf-8")
         self.assertEqual(SUPPORTED_THEMES, (
             "system", "dark", "light", "midnight", "forest", "ember", "amethyst",
+            "synthwave", "sunset", "nordic", "studio",
         ))
         root_block = css.split(":root {", 1)[1].split("}", 1)[0]
         for theme, palette in NATIVE_THEME_PALETTES.items():
