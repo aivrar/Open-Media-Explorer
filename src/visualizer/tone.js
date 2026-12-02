@@ -18,12 +18,11 @@
  *               reading 1
  *
  * Music only: nothing here tells speech apart. Used by the shuffle as a
- * gentle weighting (shuffle.js toneWeight), held while MOOD_TONE_RELEASED is
- * false. It never reaches brightness limits, speed caps or the flash rules.
+ * gentle weighting for scenes and looks (shuffle.js). It never reaches brightness limits, speed caps or the flash rules.
  */
 
 /** Whether tone steers the shuffle (the tracker runs only then). */
-export const MOOD_TONE_RELEASED = false;
+export const MOOD_TONE_RELEASED = true;
 export const TONE_EVERY_S = 0.25;
 export const TONE_SMOOTH_S = 4;
 export const TONE_DARK_HZ = 400;

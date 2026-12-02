@@ -15,8 +15,8 @@
  *   Break   a bar BREAK_DB or more below the mean of the BREAK_BARS before
  *           it: a drop may follow for BREAK_WAIT_BARS bars, back to that
  *           mean.
- *   Drop    at a bar line, confirmed by the first 0.2 beats. A drop may
- *           follow if their mean level is at least the reference
+ *   Drop    at a bar line, confirmed just after the first quarter beat.
+ *           Its mean and the confirming level must both reach the reference
  *           less DROP_FULL_DB (the level before the break, or the top of the
  *           build) and DROP_JUMP_DB over the previous bar and its tail.
  *           step() returns 'drop' once, then waits DROP_COOLDOWN_BARS.
@@ -43,7 +43,8 @@ export const BREAK_WAIT_BARS = 16;
 export const DROP_FULL_DB = 2;
 export const DROP_JUMP_DB = 3;
 export const DROP_COOLDOWN_BARS = 8;
-const DROP_SAMPLE_BEATS = 0.2;
+const DROP_SAMPLE_BEATS = 0.25;
+const DROP_START_BEATS = 0.2;
 const DROP_LATEST_BEAT = 0.4;
 /** The quietest level counted (dB): silence reads this. */
 export const STRUCTURE_FLOOR_DB = -90;
@@ -195,14 +196,16 @@ export function createStructureDetector() {
         tailCount += 1;
       }
       if (firstBeatJudged) return null;
-      if (inBar < DROP_SAMPLE_BEATS) nearBarLine = true;
+      if (inBar < DROP_START_BEATS) nearBarLine = true;
       if (inBar > DROP_LATEST_BEAT || !nearBarLine) {
         firstBeatJudged = true;
         return null;
       }
-      beatSum += level;
-      beatCount += 1;
-      if (inBar < DROP_SAMPLE_BEATS || beatCount < 2) return null;
+      if (inBar <= DROP_SAMPLE_BEATS) {
+        beatSum += level;
+        beatCount += 1;
+        return null;
+      }
       firstBeatJudged = true;
       const canDrop = (building || bar <= afterBuildUntil || bar <= breakUntil) && bar > quietUntil && filled >= 1;
       if (!canDrop) return null;
@@ -210,8 +213,8 @@ export function createStructureDetector() {
       const inBreak = bar <= breakUntil;
       const reference = inBreak ? breakRef : buildTop;
       if (!Number.isFinite(reference)) return null;
-      if (first >= reference - DROP_FULL_DB && first >= meanAgo(1) + DROP_JUMP_DB
-        && first >= previousTail + DROP_JUMP_DB) {
+      const threshold = Math.max(reference - DROP_FULL_DB, meanAgo(1) + DROP_JUMP_DB, previousTail + DROP_JUMP_DB);
+      if (first >= threshold && level >= threshold) {
         stats.drops += 1;
         building = false;
         buildAmount = 0;

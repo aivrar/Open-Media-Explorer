@@ -132,7 +132,7 @@ export function createVisualizerLoop({
   let reactFailed = false;
   const audio = { bass: 0, mid: 0, high: 0, level: 0 };
   const beat = { kick: 0, snare: 0, hat: 0, clock: 0 }; // filled by `react`
-  // speed: the time surge (1 = normal); zoom: the zoom punch (1 = none);
+  // speed: limited tempo pace and time surge (1 = normal); zoom: the zoom punch (1 = none);
   // sources: the limited values the scene's parameter links read (null:
   // links at rest).
   const state = {

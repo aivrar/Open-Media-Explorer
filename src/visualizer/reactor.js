@@ -321,13 +321,14 @@ export function createReactorBridge({ EffectRegistry = null, ledger = null, limi
   // The mood's reaction strength (mood.js): the hits and the time surge are
   // scaled by it before the limiter, which caps them whatever it is.
   let strength = 1;
+  let baseSpeed = 1;
 
   /** One frame: the loop's `react` hook. Fills state.audio, state.beat,
    *  state.speed (the reactor's time surge, slew-limited) and state.sources
    *  (the limited values links read) and state.zoom (the zoom punch); all of
    *  it through the limiter. `frame` is the signal frame, or null for
    *  silence. */
-  function react(state, frame, nowSec, dt) {
+  function react(state, frame, nowSec, dt, bpm = 0) {
     adapter.setFrame(frame);
     if (!frame) stats.silent += 1;
     stats.steps += 1;
@@ -352,7 +353,15 @@ export function createReactorBridge({ EffectRegistry = null, ledger = null, limi
       raw.beat *= strength;
       raw.speed = 1 + (raw.speed - 1) * strength;
     }
-    const out = limiter.step(nowSec, raw);
+    // 70 / 118 / 160 BPM anchor the base pace. Reach 95% of a new
+    // target in two seconds, including the return to 1 when the beat is lost.
+    let target = 1;
+    if (frame?.active && bpm > 0 && Number.isFinite(bpm)) {
+      target += bpm < 118 ? 0.22 * Math.max(-1, (bpm - 118) / 48) : 0.25 * Math.min(1, (bpm - 118) / 42);
+    }
+    if (dt > 0) baseSpeed += (target - baseSpeed) * (1 - Math.exp(-1.5 * dt));
+    raw.speed *= baseSpeed;
+    const out = limiter.step(nowSec, raw, dt);
     state.audio.bass = out.bass;
     state.audio.mid = out.mid;
     state.audio.high = out.high;
@@ -398,7 +407,7 @@ export function createReactorBridge({ EffectRegistry = null, ledger = null, limi
      *  it is charged); false: it must not fire (flash-limiter.js charge). */
     charge() { return limiter.charge(); },
     /** The scene's cap on the time surge (scenes.js maxSpeed; none: the limiter's). */
-    setSpeedCap(cap) { limiter.setSpeedCap(cap); },
+    setSpeedCap: limiter.setSpeedCap,
     /** The links for a registered scene: the rows of its scenes.js entry
      *  (or of a bare table) that pass the link rule; none without one. */
     linksFor(def, entry = null) {

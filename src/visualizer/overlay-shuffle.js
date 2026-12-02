@@ -27,8 +27,9 @@ import {
   OVERLAY_BLEND_COST, OVERLAY_COSTS, OVERLAY_COST_UNITS, OVERLAY_IDS, OVERLAY_LIVELY_BLENDS, OVERLAY_MAX,
   PLAIN_BLEND, isBlendIn, overlayOrder, overlayRow, overlaysKey,
 } from './overlay-catalog.js';
-import { seededRandom } from './shuffle.js';
+import { characterWeight, moodTag, seededRandom } from './shuffle.js';
 
+export const OVERLAY_MOOD_WEIGHT = 2.5;
 export const OVERLAY_RECENT_SETS = 6;
 export const OVERLAY_RECENT_FACTOR = 0.3;
 /** Chance of a set with nothing in it (never twice running). */
@@ -116,6 +117,7 @@ export function createOverlayShuffle({ random = seededRandom(Date.now()) } = {})
     const count = Math.min(most, random() < 0.5 ? 1 : (random() < 0.75 ? 2 : 3));
     const budget = context.costBudget ?? Infinity;
     const maxRank = OVERLAY_COSTS.includes(context.costMax) ? OVERLAY_COSTS.indexOf(context.costMax) : OVERLAY_COSTS.length - 1;
+    const tag = moodTag(context.mood);
     const chosen = [];
     let cost = 0;
     for (let slot = 0; slot < count; slot += 1) {
@@ -128,7 +130,10 @@ export function createOverlayShuffle({ random = seededRandom(Date.now()) } = {})
         if (OVERLAY_COSTS.indexOf(row.cost) > maxRank) continue;
         if (last && last.includes(id)) continue;
         if (cost + OVERLAY_COST_UNITS[row.cost] > budget) continue;
-        pool.push([id, recentIds.some((set) => set.includes(id)) ? OVERLAY_RECENT_FACTOR : 1]);
+        let odds = characterWeight(row.character, context.rhythm);
+        if (tag && row.tags?.includes(tag)) odds *= OVERLAY_MOOD_WEIGHT;
+        if (recentIds.some((set) => set.includes(id))) odds *= OVERLAY_RECENT_FACTOR;
+        pool.push([id, odds]);
       }
       if (!pool.length) break;
       const id = pickWeighted(pool);

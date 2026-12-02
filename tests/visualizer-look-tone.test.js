@@ -109,8 +109,8 @@ test('the shuffle\'s look: weighted by the tone, every look still chosen; withou
   for (let n = 0; n < 40; n += 1) assert.equal(a.look(`x${n % 5}`, [0, 1, 2, 3]), b.look(`x${n % 5}`, [0, 1, 2, 3], null, null));
 });
 
-test('held with the tone: the tab weighs looks only when the tone is on and ready', () => {
-  assert.equal(MOOD_TONE_RELEASED, false);
+test('released tone weighs looks once sound is ready', () => {
+  assert.equal(MOOD_TONE_RELEASED, true);
   const index = readFileSync('src/visualizer/index.js', 'utf8');
   assert.match(index, /const toneNow = tone \? tone\.tone : null;/);
   assert.match(index, /const weightOf = toneNow\?\.ready \? \(number\) => lookToneWeight\(lookDarkness\(id, number, lookStart\), toneNow\) : null;/);

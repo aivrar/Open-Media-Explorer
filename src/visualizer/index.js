@@ -68,7 +68,7 @@ import { TUNER_BACKGROUND_FPS_MAX } from '../lib/tuner-background.js';
 import { createVisualizerLoop, LOOP_MODES } from './loop.js';
 import { createSceneRenderer, createWebglContext, ownsPasses, sceneDefaults } from './scene-renderer.js';
 import { simSupport } from './sim-host.js';
-import { createSceneSwitcher, SWITCH_STATES } from './scene-switcher.js';
+import { createSceneSwitcher, SWITCH_STATES, WAIT_FOR_FRAME } from './scene-switcher.js';
 import { createSceneList } from './scene-list.js';
 import { americanText } from './spelling.js';
 import { createReactorBridge } from './reactor.js';
@@ -77,7 +77,7 @@ import {
   DEFAULT_SCENE, drawableScenes, scenesForVisualizer, orderedScenes, sceneCappedParams, sceneCaps, sceneMaxPixels, sceneSimRate, stepScene,
 } from './scenes.js';
 import {
-  DRIFT_FADE_S, createDriftClock, driftScale, sceneDriftPlan,
+  DRIFT_FADE_S, DRIFT_MAX_STRENGTH, createDriftClock, driftScale, sceneDriftPlan,
 } from './drift.js';
 import { createStepDown, STEP_DOWN_NOTE } from './step-down.js';
 import {
@@ -91,7 +91,7 @@ import {
   costFilterMax, createShuffle, createShuffleTimer, lighterCost, lookToneWeight, seededRandom, shuffleCostCap,
 } from './shuffle.js';
 import {
-  MOOD_CALM_BELOW, MOOD_ENERGETIC_ABOVE, MOOD_STRENGTH, createMoodTracker,
+  MOOD_CALM_BELOW, MOOD_ENERGETIC_ABOVE, MOOD_QUIET_DB, createMoodTracker,
 } from './mood.js';
 import { SONG_STRUCTURE_RELEASED, bringDropForward, createStructureDetector, structureDriftScale } from './structure.js';
 import { COLOUR_TRAVEL_RELEASED, colourTravelAllowed, createColourTravel } from './colour-travel.js';
@@ -1012,6 +1012,8 @@ function buildVisualizer(root, {
   let lastMode = null;
   let lastThrottled = false;
   function onStatus(status) {
+    // Match drawStill's neutral motion while preserving lastNow and the rolling flash ledger.
+    if (status.mode === LOOP_MODES.still && lastMode !== LOOP_MODES.still) bridge.limiter.resetMotion();
     // The step-down measures one spell of live, shown frames at a time.
     if (status.mode !== lastMode || status.throttled !== lastThrottled) {
       lastMode = status.mode;
@@ -1030,6 +1032,7 @@ function buildVisualizer(root, {
       say(MESSAGES.stillMotion);
     }
     else if (!lost && message.textContent === MESSAGES.stillMotion) say('');
+    if (status.mode === LOOP_MODES.rest || status.mode === LOOP_MODES.still) parts.switcher?.retryFrameHold();
     const text = fpsText(status);
     if (text !== lastReadout) {
       lastReadout = text;
@@ -1046,8 +1049,8 @@ function buildVisualizer(root, {
   const structure = SONG_STRUCTURE_RELEASED && dev?.structure ? createStructureDetector() : null;
   const colourClock = colourTravelEnabled ? createColourTravel() : null;
   // The deepest drift the flash check measured: a loud swell at the
-  // energetic mood's strength.
-  const driftMost = driftScale(1, Math.max(...Object.values(MOOD_STRENGTH)));
+  // maximum tested strength, independent of the reactor's mood contrast.
+  const driftMost = driftScale(1, DRIFT_MAX_STRENGTH);
   // What the renderer and the FX chain read each frame (state.drift): one
   // object, filled in again.
   const driftState = { bars: 0, scale: 0 };
@@ -1274,7 +1277,7 @@ function buildVisualizer(root, {
   // The pool had nothing to pick: not asked again until it changes.
   let poolEmpty = false;
   const poolContext = {
-    current: null, pool: 'all', favourites: [], costMax: 'heavy', mood: 'steady', tone: null,
+    current: null, pool: 'all', favourites: [], costMax: 'heavy', mood: 'steady', rhythm: 'neutral', tone: null,
   };
   // Scenes shown, for previous / next while shuffle is on.
   let trail = [];
@@ -1293,8 +1296,7 @@ function buildVisualizer(root, {
       lookToPick.delete(id);
       const numbers = sceneLooks(def).map((look) => look.number);
       const allowed = shufflePool === 'favourites' ? favouriteLooks(favourites, id) : null;
-      // The tone leans the choice toward looks as dark as the sound (held
-      // with the tone: MOOD_TONE_RELEASED; look-darkness.js).
+      // The tone leans the choice toward looks as dark as the sound.
       const toneNow = tone ? tone.tone : null;
       const lookStart = toneNow?.ready ? startLook(sceneLooks(def), sceneDefaults(def, entryOf(id)?.defaults || null)) : 0;
       const weightOf = toneNow?.ready ? (number) => lookToneWeight(lookDarkness(id, number, lookStart), toneNow) : null;
@@ -1376,7 +1378,8 @@ function buildVisualizer(root, {
       react: (state, source, nowSec, dt) => {
         if (source) noteSoundSource(source, nowSec);
         stepDown.tick(nowSec * 1000);
-        bridge.react(state, source, nowSec, dt);
+        bridge.react(state, source, nowSec, dt, mood.tempo.sure && !mood.quiet ? mood.tempo.bpm : 0);
+        if (state.speed <= bridge.limiter.speedCap) parts.switcher?.retryFrameHold();
         if (source && loop?.mode === LOOP_MODES.live) liveStep(nowSec);
       },
       onStatus,
@@ -1449,7 +1452,7 @@ function buildVisualizer(root, {
       structure?.reset();
       musicStats.resets += 1;
     }
-    tone?.step(nowSec, bridge.adapter.analysis);
+    if (sound.levelDb >= MOOD_QUIET_DB) tone?.step(nowSec, bridge.adapter.analysis);
     // A drop brings the shuffle's next change forward (only once the scene
     // has shown its minimum time; never an extra change). Its bar clock is
     // the mood's own beat count, which runs only while that tempo is sure.
@@ -1507,6 +1510,7 @@ function buildVisualizer(root, {
     poolContext.favourites = favouriteEntries(favourites);
     poolContext.costMax = shuffleCostMax();
     poolContext.mood = mood.mood;
+    poolContext.rhythm = mood.reading.rhythm;
     poolContext.tone = tone ? tone.tone : null;
     return poolContext;
   }
@@ -1621,6 +1625,20 @@ function buildVisualizer(root, {
       // CROSSFADE_STRETCH_MS), judged by its mean brightness as shown.
       beforeInstall: (id) => {
         const from = switcher.current;
+        // Let the outgoing clock slew down before installing a scene with
+        // a lower cap. Hidden and throttled frames cannot pay down the
+        // excess; the next active frames complete the same request.
+        const cap = entryOf(id)?.maxSpeed;
+        if (cap < bridge.limiter.speedCap) bridge.setSpeedCap(cap);
+        if (bridge.limiter.out.speed > cap) {
+          if (loop.mode === LOOP_MODES.paused || loop.mode === LOOP_MODES.live || loop.mode === LOOP_MODES.idle) {
+            return WAIT_FOR_FRAME;
+          }
+          // No motion to slew. Cap both the next reaction and any redraw of
+          // the cached frame during installation.
+          bridge.limiter.out.speed = cap;
+          loop.state.speed = cap;
+        }
         let dissolve = false;
         if (from && id !== from) {
           if (!WARP_DISSOLVE_RELEASED || !dev?.warpDissolve) dissolve = 'disabled';
@@ -1633,6 +1651,9 @@ function buildVisualizer(root, {
         return transition.begin({ ...densityFadeFor(id), dissolve });
       },
       timers: { setTimer: loopOptions.setTimer, clearTimer: loopOptions.clearTimer, clock: loopOptions.clock },
+      // The switcher's token owns the provisional cap for as long as the
+      // compiled request is held, including a wait for a transition.
+      onInvalidate: (current) => bridge.setSpeedCap(entryOf(current)?.maxSpeed),
       onChange: ({ state, id, current }) => {
         if (destroyed) return;
         if (state === SWITCH_STATES.loading) {
@@ -1695,6 +1716,7 @@ function buildVisualizer(root, {
             saveScene();
           }
         } else if (state === SWITCH_STATES.failed) {
+          bridge.setSpeedCap(entryOf(current)?.maxSpeed);
           if (automaticScene === id) {
             automaticScene = null;
             sceneAsked = current || savedScene;
@@ -2088,6 +2110,7 @@ function buildVisualizer(root, {
       ...fxShuffle.next({
         intensity: fxIntensity,
         mood: mood.mood,
+        rhythm: mood.reading.rhythm,
         maxCount: entry?.fxNone ? 0 : (entry?.fxCalm ? Math.min(FX_CALM_MAX, most) : most),
         costBudget: fxCostBudget(),
         costMax: shuffleCostMax(),
@@ -2591,13 +2614,14 @@ function buildVisualizer(root, {
     return {
       ...overlayShuffle.next({
         maxCount: Math.max(0, Math.min(overlayMaxNow(), overlayDrawMax())),
-      costBudget: OVERLAY_COST_BUDGET[tq()] ?? OVERLAY_COST_BUDGET.medium,
-      // The scene shuffle's cost filter, and no heavy overlay on Low.
-      costMax: lighterCost(shuffleCostMax(), OVERLAY_SHUFFLE_COST_MAX[tq()] ?? 'heavy'),
-      entry,
-      blendIns: Boolean(fxChain),
-      bend: OVERLAY_BEND_OFFERED,
-      mood: mood.mood,
+        costBudget: OVERLAY_COST_BUDGET[tq()] ?? OVERLAY_COST_BUDGET.medium,
+        // The scene shuffle's cost filter, and no heavy overlay on Low.
+        costMax: lighterCost(shuffleCostMax(), OVERLAY_SHUFFLE_COST_MAX[tq()] ?? 'heavy'),
+        entry,
+        blendIns: Boolean(fxChain),
+        bend: OVERLAY_BEND_OFFERED,
+        mood: mood.mood,
+        rhythm: mood.reading.rhythm,
         allowed: overlayFailedIds().length ? new Set(OVERLAY_IDS.filter((id) => !overlayFailedIds().includes(id))) : null,
       }),
       shuffled: true,

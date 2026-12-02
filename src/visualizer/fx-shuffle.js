@@ -41,7 +41,7 @@
 
 import { FX_COSTS, FX_COST_UNITS, fxClash } from './fx-catalog.js';
 import { linkRuleViolation } from './reactor.js';
-import { seededRandom } from './shuffle.js';
+import { characterWeight, moodTag, seededRandom } from './shuffle.js';
 import { fxDriftPlan } from './drift.js';
 
 export const FX_INTENSITIES = Object.freeze(['subtle', 'normal', 'strong']);
@@ -91,7 +91,13 @@ export const FX_LINK_SOURCES_SWELL = Object.freeze({
  *  the intensity's scale. */
 export const FX_LINK_AMOUNT = Object.freeze([0.08, 0.18]);
 
-const MOOD_TAG = Object.freeze({ calm: 'calm', energetic: 'lively' });
+// Mood moves strength and link draws within the intensity's existing range.
+function strengthRoll(random, mood) {
+  const roll = random();
+  if (mood === 'calm') return 0.82 * roll;
+  if (mood === 'energetic') return 0.18 + 0.82 * roll;
+  return roll;
+}
 
 export function normalizeFxIntensity(value) {
   return FX_INTENSITIES.includes(value) ? value : DEFAULT_FX_INTENSITY;
@@ -147,7 +153,7 @@ export function fxRangeBounds(fx, name) {
 
 /** Values for `fx`: every param drawn from its curated range (strength
  *  ranges only as far as `strength` of the way), the rest its default. */
-export function fxValues(fx, random, strength = 1) {
+export function fxValues(fx, random, strength = 1, mood) {
   const values = {};
   for (const [name, p] of Object.entries(fx.def.params)) {
     const spec = fx.ranges[name];
@@ -160,7 +166,7 @@ export function fxValues(fx, random, strength = 1) {
       value = spec.pick[Math.floor(random() * spec.pick.length)];
     } else if (spec && Array.isArray(spec.strength)) {
       const [lo, hi] = spec.strength;
-      value = lo + random() * (hi - lo) * strength;
+      value = lo + strengthRoll(random, mood) * (hi - lo) * strength;
     }
     values[name] = value;
   }
@@ -170,7 +176,7 @@ export function fxValues(fx, random, strength = 1) {
 /** Links for a combination: `fxList` [{ fx, values }], at most `max`, one
  *  per FX, sources by kind; every one passes the link rule. Returns
  *  [{ fx: id, param, source, amount, min, max, span }]. */
-export function fxLinks(fxList, random, { max = 2, amountScale = 1, swell = false } = {}) {
+export function fxLinks(fxList, random, { max = 2, amountScale = 1, swell = false, mood } = {}) {
   const table = swell ? FX_LINK_SOURCES_SWELL : FX_LINK_SOURCES;
   const candidates = [];
   for (const { fx } of fxList) {
@@ -195,7 +201,7 @@ export function fxLinks(fxList, random, { max = 2, amountScale = 1, swell = fals
     const [lo, hi] = fxRangeBounds(fx, param);
     const [aLo, aHi] = FX_LINK_AMOUNT;
     links.push({
-      fx: fx.id, param, source, amount: (aLo + random() * (aHi - aLo)) * amountScale, min: lo, max: hi, span: hi - lo,
+      fx: fx.id, param, source, amount: (aLo + strengthRoll(random, mood) * (aHi - aLo)) * amountScale, min: lo, max: hi, span: hi - lo,
     });
   }
   return links;
@@ -234,17 +240,22 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } =
     const most = Math.max(0, Math.min(budget.count, context.maxCount ?? FX_MAX_ACTIVE));
     if (!most) return [];
     // A plain picture now and then, never twice running.
-    if (last?.length && random() < budget.none) return [];
-    const count = 1 + Math.floor(random() * most);
+    const calm = context.mood === 'calm';
+    const energetic = context.mood === 'energetic';
+    const none = budget.none * (calm ? 1.4 : (energetic ? 0.7 : 1));
+    if (last?.length && random() < none) return [];
+    const roll = random();
+    const countRoll = calm ? roll ** 1.5 : (energetic ? roll ** (1 / 1.5) : roll);
+    const count = 1 + Math.floor(countRoll * most);
     const chosen = [];
     let weight = 0;
     let cost = 0;
     const groups = new Set();
-    const costMax = context.costBudget ?? Infinity;
+    const costMax = Math.min(context.costBudget ?? FX_COST_BUDGET.high, FX_COST_BUDGET.high);
     // The cost filter the scene shuffle uses (its 'light' or 'medium'): no
     // effect of a heavier class, whatever the budget left.
     const costMaxRank = FX_COSTS.includes(context.costMax) ? FX_COSTS.indexOf(context.costMax) : FX_COSTS.length - 1;
-    const moodTag = MOOD_TAG[context.mood] || null;
+    const tag = moodTag(context.mood);
     for (let slot = 0; slot < count; slot += 1) {
       const pool = [];
       for (const fx of catalog) {
@@ -255,8 +266,8 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } =
         if (fx.groups.some((group) => groups.has(group))) continue;
         if (weight + fx.weight > budget.weight + 1e-9) continue;
         if (cost + FX_COST_UNITS[fx.cost] > costMax) continue;
-        let odds = 1;
-        if (moodTag && fx.tags.includes(moodTag)) odds *= FX_MOOD_WEIGHT;
+        let odds = characterWeight(fx.character, context.rhythm);
+        if (tag && fx.tags.includes(tag)) odds *= FX_MOOD_WEIGHT;
         if (inRecentFx(fx.id)) odds *= FX_RECENT_FACTOR;
         pool.push([fx, odds]);
       }
@@ -271,10 +282,10 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } =
   }
 
   /** Values and links for `ids` (in chain order). */
-  function build(ids, intensity = DEFAULT_FX_INTENSITY, rnd = random) {
+  function build(ids, intensity = DEFAULT_FX_INTENSITY, rnd = random, mood) {
     const budget = FX_BUDGETS[normalizeFxIntensity(intensity)];
-    const list = catalog.filter((fx) => ids.includes(fx.id)).map((fx) => ({ fx, values: fxValues(fx, rnd, budget.strength) }));
-    const links = fxLinks(list, rnd, { max: budget.links, amountScale: budget.amount, swell: swellLinks });
+    const list = catalog.filter((fx) => ids.includes(fx.id)).map((fx) => ({ fx, values: fxValues(fx, rnd, budget.strength, mood) }));
+    const links = fxLinks(list, rnd, { max: budget.links, amountScale: budget.amount, swell: swellLinks, mood });
     const weight = list.reduce((sum, item) => sum + item.fx.weight, 0);
     const cost = list.reduce((sum, item) => sum + FX_COST_UNITS[item.fx.cost], 0);
     return {
@@ -316,7 +327,7 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } =
       ids = pickIds(context);
     }
     if (!ids.length) stats.empty += 1;
-    return build(ids, context.intensity);
+    return build(ids, context.intensity, random, context.mood);
   }
 
   /** `combo` is now showing: remembered against repeats. */

@@ -188,30 +188,22 @@ function untilChange(tracker, track, seconds, from, word) {
   return { changedAt, askedAt, t };
 }
 
-test('on sounding music the word changes at most once in MOOD_MIN_CHANGE_S, a new word holds MOOD_HOLD_S first, and the strength follows slowly', () => {
+test('large shifts take the shorter hold and cooldown, with strength following gradually', () => {
   const tracker = createMoodTracker();
   // The first decision (at once, when the reading is ready): energetic.
   const first = untilChange(tracker, beatTrack(BREAKS), 15, 0, 'energetic');
   assert.equal(tracker.mood, 'energetic');
   assert.ok(first.changedAt >= MOOD_HOLD_S, `first word at ${first.changedAt}`);
-  // Straight after that decision, a pad: the energy asks for calm well
-  // before ten seconds are up, but the word waits for MOOD_MIN_CHANGE_S
-  // since the last change.
   const toCalm = untilChange(tracker, padTrack(), 30, first.t, 'calm');
   assert.equal(tracker.mood, 'calm');
-  assert.ok(toCalm.askedAt - first.changedAt < MOOD_MIN_CHANGE_S - MOOD_HOLD_S,
-    `calm asked for ${(toCalm.askedAt - first.changedAt).toFixed(1)} s after the last change`);
-  assert.ok(toCalm.changedAt - first.changedAt >= MOOD_MIN_CHANGE_S - 1e-6,
-    `calm ${(toCalm.changedAt - first.changedAt).toFixed(2)} s after the last change`);
-  assert.ok(toCalm.changedAt - first.changedAt < MOOD_MIN_CHANGE_S + 0.6, 'and then at once');
-  // Straight after that, the busy beat again: energetic, again not within
-  // MOOD_MIN_CHANGE_S of the last change, and only once the new word has
-  // held MOOD_HOLD_S.
   const back = untilChange(tracker, beatTrack({ ...BREAKS, seed: 7 }), 30, toCalm.t, 'energetic');
   assert.equal(tracker.mood, 'energetic');
-  assert.ok(back.changedAt - toCalm.changedAt >= MOOD_MIN_CHANGE_S - 1e-6,
-    `energetic ${(back.changedAt - toCalm.changedAt).toFixed(2)} s after the last change`);
-  assert.ok(back.changedAt - back.askedAt >= MOOD_HOLD_S - 0.6, 'held first');
+  for (const [before, after] of [[first, toCalm], [toCalm, back]]) {
+    assert.ok(after.changedAt - before.changedAt >= 4.5 - 1e-6);
+    assert.ok(after.changedAt - after.askedAt >= 1.5 - 1e-6, 'sustained evidence');
+  }
+  assert.ok(toCalm.changedAt - first.changedAt < MOOD_MIN_CHANGE_S, 'fast cooldown');
+  assert.ok(back.changedAt - back.askedAt < MOOD_HOLD_S, 'fast hold');
   assert.equal(tracker.stats.changes, 3);
   // The strength follows at STRENGTH_SLEW a second: after a calm stretch
   // it has reached calm's.

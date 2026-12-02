@@ -76,18 +76,24 @@ test('the drift clock: the tempo integrated over drawn frames, 4 beats to a bar;
   assert.equal(clock.bars, held);
 });
 
-test('the drift clock never runs faster than at the top of its range: a faster tempo is followed at half (again until inside), a slower one at double, eased the same, never a jump', () => {
+test('the drift clock never runs faster than at the top of its range: a faster tempo stays at the ceiling, a slower one at double, eased the same, never a jump', () => {
   const [lowest, highest] = DRIFT_BPM_RANGE;
   assert.equal(highest, 150);
   assert.equal(driftTempo(120), 120);
   assert.equal(driftTempo(150), 150);
-  assert.equal(driftTempo(174), 87);
-  assert.equal(driftTempo(320), 80);
+  for (const bpm of [151, 160, 174, 180, 200]) assert.equal(driftTempo(bpm), 150);
+  assert.equal(driftTempo(320), 150);
+  for (const idleBpm of [320, Infinity, NaN, 45]) {
+    const idle = createDriftClock({ idleBpm });
+    assert.equal(idle.pace, driftTempo(idleBpm) / 240);
+    idle.step(1 / 30, 0);
+    assert.equal(idle.pace, driftTempo(idleBpm) / 240);
+  }
   assert.equal(driftTempo(50), 100);
   assert.equal(driftTempo(lowest), lowest);
   assert.equal(driftTempo(0), IDLE_BPM);
   for (let bpm = 20; bpm <= 400; bpm += 0.5) assert.ok(driftTempo(bpm) >= lowest && driftTempo(bpm) <= highest, String(bpm));
-  // 149 BPM to 152: the pace eases down to 76's, each frame between the two.
+  // 149 BPM to 152: the pace eases up to the ceiling, each frame between the two.
   const clock = createDriftClock();
   for (let frame = 0; frame < 200; frame += 1) clock.step(1 / 30, 149);
   let before = clock.bars;
@@ -95,33 +101,22 @@ test('the drift clock never runs faster than at the top of its range: a faster t
     clock.step(1 / 30, 152);
     assert.ok(clock.pace <= highest / 240 + 1e-12);
     const moved = clock.bars - before < 0 ? clock.bars - before + 32 : clock.bars - before;
-    assert.ok(moved <= (149 / 240) / 30 + 1e-12 && moved >= (76 / 240) / 30 - 1e-12, `frame ${frame}: ${moved}`);
+    assert.ok(moved <= (150 / 240) / 30 + 1e-12 && moved >= (149 / 240) / 30 - 1e-12, `frame ${frame}: ${moved}`);
     before = clock.bars;
   }
-  assert.ok(Math.abs(clock.pace - 76 / 240) < 1e-3);
+  assert.ok(Math.abs(clock.pace - 150 / 240) < 1e-3);
 });
 
 test('the drift clock keeps its octave while a tempo estimate hovers at an edge of its range, and comes back only well inside; never above the top', () => {
   const [lowest, highest] = DRIFT_BPM_RANGE;
   const [up, down] = DRIFT_BPM_RETURN;
-  assert.ok(up > lowest && down < highest);
-  // Hovering at 150: folded down once, then steady at half.
+  assert.deepEqual([up, down], [66, 135]);
+  assert.ok(Object.isFrozen(DRIFT_BPM_RETURN));
   const top = createDriftClock();
-  for (let frame = 0; frame < 300; frame += 1) top.step(1 / 30, frame % 2 ? 150.1 : 150);
-  let low = Infinity;
-  let high = -Infinity;
   for (let frame = 0; frame < 300; frame += 1) {
     top.step(1 / 30, frame % 2 ? 150.1 : 150);
-    assert.equal(top.fold, 0.5, `frame ${frame}`);
-    low = Math.min(low, top.pace);
-    high = Math.max(high, top.pace);
+    assert.equal(top.pace, highest / 240);
   }
-  assert.ok(high - low < 0.06 / 240 && high <= 75.05 / 240 + 1e-9, `steady near 75: ${low * 240} to ${high * 240}`);
-  // Back as heard only below DRIFT_BPM_RETURN's top.
-  top.step(1 / 30, down + 1);
-  assert.equal(top.fold, 0.5);
-  top.step(1 / 30, down - 1);
-  assert.equal(top.fold, 1);
   // Hovering at 60: folded up once, then steady at double; back above 66.
   const bottom = createDriftClock();
   for (let frame = 0; frame < 300; frame += 1) {
@@ -249,7 +244,7 @@ test('the depth scale: about 0.6 in a quiet passage or silence, about 1.4 in a l
   assert.equal(driftScale(0), DRIFT_SCALE_QUIET);
   assert.equal(driftScale(1), DRIFT_SCALE_LOUD);
   assert.ok(driftScale(0.5) > DRIFT_SCALE_QUIET && driftScale(0.5) < DRIFT_SCALE_LOUD);
-  assert.ok(Math.abs(driftScale(1, MOOD_STRENGTH.energetic) - DRIFT_SCALE_LOUD * MOOD_STRENGTH.energetic) < 1e-12);
+  assert.ok(Math.abs(driftScale(1, MOOD_STRENGTH.energetic) - DRIFT_SCALE_LOUD * 1.15) < 1e-12);
   assert.ok(Math.abs(driftScale(0, MOOD_STRENGTH.calm) - DRIFT_SCALE_QUIET * MOOD_STRENGTH.calm) < 1e-12);
 });
 

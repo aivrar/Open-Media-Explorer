@@ -52,8 +52,19 @@ export const SHUFFLE_TEMPO_CONFIDENCE = 0.5;
 export const SHUFFLE_FALLBACK_BPM = 120;
 export const MOOD_WEIGHT = 3;
 export const SAME_HUE_WEIGHT = 0.5;
-/** The most the tone moves a scene's weight, either way (PROPOSED). */
+/** The most the tone moves a scene's weight, either way. */
 export const TONE_WEIGHT = 0.6;
+
+/** Shuffle odds only, after eligibility checks. Untagged entries keep their odds. */
+export function characterWeight(character, rhythm) {
+  return (rhythm === 'locked' && character === 'geometric') || (rhythm === 'organic' && character === 'organic') ? 1.9 : 1;
+}
+
+export function moodTag(mood) {
+  if (mood === 'calm') return 'calm';
+  if (mood === 'energetic') return 'lively';
+  return null;
+}
 
 /**
  * How the tone ({ brightness, weight, swell }, 0..1; tone.js) weighs scene
@@ -156,21 +167,20 @@ export function createShuffle({ scenes, random = seededRandom(Date.now()) } = {}
     return scenes.filter((scene) => (!wanted || wanted.has(scene.id)) && costRank(scene.cost) <= max).map((scene) => scene.id);
   }
 
-  function weightOf(id, mood, previous, left, tone) {
+  function weightOf(id, context, previous, left) {
     const scene = byId.get(id);
     // Categories with more scenes left in the bag go sooner, so the bag does
     // not end on a run of one category.
     let weight = left?.get(scene.category) || 1;
-    if (mood === 'calm' && scene.mood === 'calm') weight *= MOOD_WEIGHT;
-    if (mood === 'energetic' && scene.mood === 'lively') weight *= MOOD_WEIGHT;
+    if (scene.mood && scene.mood === moodTag(context.mood)) weight *= MOOD_WEIGHT;
     if (previous && scene.hue === previous.hue) weight *= SAME_HUE_WEIGHT;
-    if (tone) weight *= toneWeight(scene, tone);
-    return weight;
+    if (context.tone) weight *= toneWeight(scene, context.tone);
+    return weight * characterWeight(scene.character, context.rhythm);
   }
 
-  function weighted(ids, mood, previous, left, tone) {
+  function weighted(ids, context, previous, left) {
     let total = 0;
-    const weights = ids.map((id) => { const w = weightOf(id, mood, previous, left, tone); total += w; return w; });
+    const weights = ids.map((id) => { const w = weightOf(id, context, previous, left); total += w; return w; });
     let r = random() * total;
     for (let i = 0; i < ids.length; i += 1) {
       r -= weights[i];
@@ -234,7 +244,7 @@ export function createShuffle({ scenes, random = seededRandom(Date.now()) } = {}
       const category = byId.get(bagId)?.category;
       if (ids.includes(bagId)) left.set(category, (left.get(category) || 0) + 1);
     }
-    const id = weighted(tiers[level], context.mood, byId.get(current), left, context.tone || null);
+    const id = weighted(tiers[level], context, byId.get(current), left);
     stats.picks += 1;
     // Nothing is remembered yet: the bag, the last scenes and categories
     // change only when it is shown (shown()), so a pick dropped before then

@@ -128,14 +128,17 @@ const COLOR_MODE = Object.freeze({ pick: [0, 1, 2] });
  *  Fireflies +0.12 and +0.14. */
 export const HELD_OVERLAY_ROWS = Object.freeze({
   ripples: {
+    tags: ['calm'], character: 'organic',
     label: 'Ripples', source: 'ours', category: 'Ours', cost: 'light', flash: 'steady', blends: SOFT, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
   fireflies: {
+    tags: ['calm'], character: 'organic',
     label: 'Fireflies', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: SOFT, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.4, 1], speed: [0.4, 1.4] },
   },
   orbits: {
+    tags: ['calm'], character: 'geometric',
     label: 'Orbits', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: SOFT, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
@@ -144,6 +147,7 @@ export const HELD_OVERLAY_ROWS = Object.freeze({
 export const OVERLAY_TABLE = Object.freeze({
   /* ---- Light Show (Psychedelia) ---- */
   lasers: {
+    tags: ['lively'], character: 'geometric',
     // Not under the effects: under Mirror (Kaleidoscope) and Swirl at Strong
     // its beams, copied round the picture, stepped by 0.152 (Screen), 0.148
     // (Lighten) and 0.147 (Add) on Starfield and by 0.108 (Difference) and
@@ -160,6 +164,7 @@ export const OVERLAY_TABLE = Object.freeze({
     },
   },
   spotlights: {
+    tags: ['lively'], character: 'organic',
     // Not under the effects: under Mirror (Kaleidoscope) and Swirl at Strong
     // its beams stepped by 0.105 (Screen) and 0.104 (Add, Lighten) on
     // Starfield (the effects alone 0.021).
@@ -172,6 +177,7 @@ export const OVERLAY_TABLE = Object.freeze({
     },
   },
   lightning: {
+    tags: ['lively'], character: 'organic',
     // A sky flash lights the whole picture: kept to Add and Screen, low, and
     // left to a choice by hand (as Psychedelia keeps it out of its shuffle).
     // Not under the effects: under Mirror (Kaleidoscope) alone at Strong its
@@ -184,6 +190,7 @@ export const OVERLAY_TABLE = Object.freeze({
     ranges: { bolt_sync: { pick: [1, 2, 5] } },
   },
   fireworks: {
+    tags: ['lively'], character: 'organic',
     // Not under the effects: under Mirror (Kaleidoscope) and Swirl at Strong
     // its bursts, copied round the picture, stepped by 0.191 (Screen), 0.187
     // (Lighten) and 0.187 (Add) on Starfield and 0.118 (Screen) on Voronoi
@@ -197,6 +204,7 @@ export const OVERLAY_TABLE = Object.freeze({
     },
   },
   laser_room: {
+    tags: ['lively'], character: 'geometric',
     label: '3D Laser Room', source: 'psychedelia', category: 'Light show', cost: 'light', flash: 'trigger', blends: ALL, under: true, shuffle: true,
     // No haze: it drew each beam again seven times as wide (8.7 ms a frame on
     // Medium with it, 1.4 ms without).
@@ -209,6 +217,7 @@ export const OVERLAY_TABLE = Object.freeze({
   },
   /* ---- Shapes (Psychedelia) ---- */
   figures: {
+    tags: ['lively'], character: 'geometric',
     label: 'Figures', source: 'psychedelia', category: 'Shapes', cost: 'light', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {},
     auto: {},
@@ -218,6 +227,7 @@ export const OVERLAY_TABLE = Object.freeze({
     },
   },
   rings: {
+    tags: ['lively'], character: 'geometric',
     label: 'Pulse Rings', source: 'psychedelia', category: 'Shapes', cost: 'light', flash: 'trigger', blends: ALL, under: true, shuffle: true,
     pins: {},
     auto: { ring_sync: 1 },
@@ -227,6 +237,7 @@ export const OVERLAY_TABLE = Object.freeze({
     },
   },
   plexus: {
+    tags: ['calm'], character: 'geometric',
     label: 'Plexus', source: 'psychedelia', category: 'Shapes', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: { px_glow: 0 },
     auto: {},
@@ -236,6 +247,7 @@ export const OVERLAY_TABLE = Object.freeze({
     },
   },
   hexgrid: {
+    tags: ['lively'], character: 'geometric',
     label: 'Tron Hex Grid', source: 'psychedelia', category: 'Shapes', cost: 'heavy', flash: 'trigger', blends: ALL, under: true, shuffle: true,
     // Heavy: about 3.8 ms a frame on Medium and 5 on High with its halo
     // (OVERLAY_HALO), its thin line and fewer, larger cells
@@ -250,6 +262,7 @@ export const OVERLAY_TABLE = Object.freeze({
     },
   },
   sacred: {
+    tags: ['calm'], character: 'geometric',
     label: 'Sacred Geometry', source: 'psychedelia', category: 'Shapes', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {},
     auto: {},
@@ -259,6 +272,7 @@ export const OVERLAY_TABLE = Object.freeze({
     },
   },
   frame: {
+    tags: ['lively'], character: 'geometric',
     label: 'Neon Frame', source: 'psychedelia', category: 'Shapes', cost: 'light', flash: 'steady', blends: SOFT, under: true, shuffle: true, anchored: true,
     pins: {},
     auto: {},
@@ -269,6 +283,7 @@ export const OVERLAY_TABLE = Object.freeze({
   },
   /* ---- Atmosphere (Psychedelia) ---- */
   particles: {
+    tags: ['calm'], character: 'organic',
     label: 'Particles', source: 'psychedelia', category: 'Atmosphere', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {},
     auto: {},
@@ -278,6 +293,7 @@ export const OVERLAY_TABLE = Object.freeze({
     },
   },
   bokeh: {
+    tags: ['calm'], character: 'organic',
     // Its flares (35% of the lights, up to 2.4 times as bright, on a hit) are
     // its steps of light. At its strongest here (32 lights, opacity 0.45):
     // 0.065 at most over plain, every mode on top, the masks, tint and bend
@@ -294,6 +310,7 @@ export const OVERLAY_TABLE = Object.freeze({
     },
   },
   matrix: {
+    tags: ['lively'], character: 'geometric',
     label: 'Matrix Rain', source: 'psychedelia', category: 'Atmosphere', cost: 'medium', flash: 'trigger', blends: ALL, under: true, shuffle: true, anchored: true,
     // Darken Behind would lay a black veil over the whole picture.
     pins: { mx_dim: 0, mx_glow: 0 },
@@ -304,12 +321,14 @@ export const OVERLAY_TABLE = Object.freeze({
     },
   },
   vignette: {
+    tags: ['calm'],
     label: 'Vignette', source: 'psychedelia', category: 'Atmosphere', cost: 'light', flash: 'steady', blends: ADD_ONLY, under: true, shuffle: true, anchored: true,
     pins: {},
     auto: {},
     ranges: { vignette_strength: [0.3, 0.6], vignette_size: [0.15, 0.35], vignette_shape: { pick: [0, 1] } },
   },
   scanlines: {
+    tags: ['lively'], character: 'geometric',
     // Lines scrolled fast shimmer at 15 fps: held to a slow drift.
     label: 'Scanlines', source: 'psychedelia', category: 'Atmosphere', cost: 'light', flash: 'steady', blends: ADD_ONLY, under: true, shuffle: true, anchored: true,
     pins: {},
@@ -317,6 +336,7 @@ export const OVERLAY_TABLE = Object.freeze({
     ranges: { scanline_density: [1, 3, 'int'], scanline_opacity: [0.1, 0.25], scanline_speed: [-12, 12], scanline_orientation: { pick: [0, 1, 2] } },
   },
   cinematic: {
+    tags: ['calm'],
     // Letterbox bars and a warm film burn on the bar; the dip to black and
     // the projector flicker change the whole picture's light: pinned off.
     label: 'Cinematic', source: 'psychedelia', category: 'Atmosphere', cost: 'light', flash: 'trigger', blends: ADD_ONLY, under: false, shuffle: true, anchored: true,
@@ -325,6 +345,7 @@ export const OVERLAY_TABLE = Object.freeze({
     ranges: { cn_aspect: { pick: [1, 2, 3, 4] }, cn_burn_sync: { pick: [5] } },
   },
   spectrum: {
+    tags: ['lively'],
     // Steady: its bars follow the music, never a hit. Psychedelia raises them
     // at once with the FFT; at its brightest here (white mirrored bars from
     // the middle, 64 bars, 0.3 high) a kick then stepped the light by up to
@@ -345,36 +366,44 @@ export const OVERLAY_TABLE = Object.freeze({
   },
   /* ---- Ours (overlay-patterns.js) ---- */
   petals: {
+    tags: ['calm'], character: 'organic',
     label: 'Petal Mandala', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
   ribbons: {
+    tags: ['calm'], character: 'organic',
     label: 'Ribbons', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
   dot_spiral: {
+    tags: ['lively'], character: 'geometric',
     label: 'Dot Spiral', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
   contours: {
+    tags: ['calm'], character: 'organic',
     // Medium: its halo (OVERLAY_HALO) takes it to about 1.6 ms a frame on
     // Medium and 1.8 on High (0.8 to 0.9 without).
     label: 'Contour Lines', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true, anchored: true,
     pins: {}, auto: {}, ranges: { size: [0.4, 1], speed: [0.4, 1.4] },
   },
   starburst: {
+    tags: ['lively'], character: 'geometric',
     label: 'Starburst', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
   tri_grid: {
+    tags: ['lively'], character: 'geometric',
     label: 'Triangle Grid', source: 'ours', category: 'Ours', cost: 'medium', flash: 'trigger', blends: ALL, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.4, 1], speed: [0.4, 1.4] },
   },
   harmonograph: {
+    tags: ['calm'], character: 'geometric',
     label: 'Harmonograph', source: 'ours', category: 'Ours', cost: 'light', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
   color_strobe: {
+    tags: ['lively'],
     // Ours (overlay-patterns.js strobe): a soft coloured pulse on a hit, picked
     // by the shuffle only while the music is energetic. At its strongest
     // (size 1, the green colour, on the kick, peak STROBE_PEAK 0.4), 40 s of

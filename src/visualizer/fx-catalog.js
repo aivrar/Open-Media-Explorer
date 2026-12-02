@@ -69,12 +69,14 @@ export const FX_SYNC = Object.freeze({ free: 0, beat: 3, bar: 4 });
 export const FX_TABLE = Object.freeze({
   /* ---- Distort ---- */
   mirror: {
+    character: 'geometric',
     cost: 'light', weight: 0.8, tags: ['calm', 'lively'], groups: ['geometry'],
     ranges: {
       mode: { pick: [0, 1, 2, 3, 4] }, segments: [3, 10, 'int'], rotation: [0, 1], spin: [-0.06, 0.06], zoom: [0.8, 1.6],
     },
   },
   droste: {
+    character: 'geometric',
     cost: 'light', weight: 0.9, tags: ['calm'], groups: ['geometry'],
     ranges: {
       zoom_speed: [0.12, 0.45], scale: [2.2, 5], twist: { pick: [-1, 0, 1] }, spin: [-0.05, 0.05], mix: MIX,
@@ -82,6 +84,7 @@ export const FX_TABLE = Object.freeze({
     links: { scale: 'punch' },
   },
   swirl: {
+    character: 'organic',
     cost: 'light', weight: 0.6, tags: ['calm'], groups: ['geometry'],
     ranges: {
       strength: { strength: [0.35, 1.2] }, radius: [0.45, 1.1], wobble: [0.1, 0.5], speed: [0.3, 1.2],
@@ -89,6 +92,7 @@ export const FX_TABLE = Object.freeze({
     links: { strength: 'size' },
   },
   wave: {
+    character: 'organic',
     cost: 'light', weight: 0.4, tags: ['calm'], groups: ['geometry'],
     ranges: {
       mode: { pick: [0, 1, 2, 3] }, amplitude: { strength: [0.006, 0.03] }, frequency: [4, 18], speed: [0.4, 1.6], turbulence: [0.1, 0.5],
@@ -101,6 +105,7 @@ export const FX_TABLE = Object.freeze({
     links: { strength: 'punch' },
   },
   shockwave: {
+    character: 'geometric',
     cost: 'light', weight: 0.4, tags: ['lively'], groups: [],
     ranges: {
       sync: { pick: [FX_SYNC.beat, FX_SYNC.bar] }, interval: [1, 2.5], strength: { strength: [0.03, 0.08] },
@@ -113,10 +118,12 @@ export const FX_TABLE = Object.freeze({
     links: { strength: 'punch' },
   },
   pixelate: {
+    character: 'geometric',
     cost: 'light', weight: 0.7, tags: ['lively'], groups: ['replace'],
     ranges: { size: [3, 10, 'int'], shape: { pick: [0, 1, 2] }, gap: [0, 0.3] },
   },
   heat_haze: {
+    character: 'organic',
     cost: 'light', weight: 0.5, tags: ['calm'], groups: ['geometry'],
     ranges: {
       mode: 0, strength: { strength: [0.3, 1.2] }, scale: [1, 4], speed: [0.4, 1.4], mix: MIX,
@@ -126,6 +133,7 @@ export const FX_TABLE = Object.freeze({
 
   /* ---- Feedback ---- */
   trails: {
+    character: 'organic',
     cost: 'light', weight: 0.7, tags: ['calm'], groups: ['feedback'],
     ranges: {
       amount: { strength: [0.55, 0.88] }, zoom: [0.996, 1.012], rotate: [-0.006, 0.006], hue: [-0.004, 0.004],
@@ -134,12 +142,14 @@ export const FX_TABLE = Object.freeze({
     links: { zoom: 'punch' },
   },
   rgb_echo: {
+    character: 'geometric',
     cost: 'light', weight: 0.6, tags: ['lively'], groups: ['feedback'],
     ranges: {
       mode: { pick: [0, 1, 2, 3] }, lag1: [0.4, 0.75], lag2: [0.6, 0.9], drift: [-0.006, 0.008], twist: [-0.008, 0.008], mix: MIX,
     },
   },
   slit_scan: {
+    character: 'geometric',
     cost: 'light', weight: 0.9, tags: ['lively'], groups: ['feedback', 'geometry'],
     ranges: {
       mode: { pick: [0, 1, 2, 3] }, speed: [1, 4], slit: [0.3, 0.7], width: [2, 12], mix: MIX,
@@ -198,6 +208,7 @@ export const FX_TABLE = Object.freeze({
     },
   },
   halftone: {
+    character: 'geometric',
     cost: 'light', weight: 1, tags: ['calm', 'lively'], groups: ['replace'],
     ranges: {
       size: [5, 14], angle: [0, 0.25], mode: { pick: [0, 1, 2] }, contrast: [1, 1.4], mix: MIX,
@@ -205,6 +216,7 @@ export const FX_TABLE = Object.freeze({
     links: { size: 'size' },
   },
   led_wall: {
+    character: 'geometric',
     cost: 'light', weight: 0.9, tags: ['lively'], groups: ['replace', 'glow'],
     ranges: {
       cell: [6, 14], roundness: [0.3, 1], gap: [0.06, 0.2], glow: [0.2, 0.5], brightness: [1, 1.2],
@@ -216,12 +228,14 @@ export const FX_TABLE = Object.freeze({
     links: { radius: 'detail' },
   },
   oil_paint: {
+    character: 'organic',
     cost: 'heavy', weight: 0.8, tags: ['calm'], groups: ['replace'],
     ranges: {
       radius: [2, 5, 'int'], spacing: [1, 2, 'int'], saturation: [1, 1.3], canvas: [0.15, 0.45], mix: MIX,
     },
   },
   relief: {
+    character: 'organic',
     cost: 'light', weight: 0.8, tags: ['calm'], groups: ['replace'],
     ranges: {
       material: { pick: [0, 1, 2, 3] }, height: { strength: [1.2, 4] }, angle: [0, 1], elevation: [0.3, 0.6], shine: [0.2, 0.5], spread: [1, 2.5], mix: MIX,
@@ -236,6 +250,7 @@ export const FX_TABLE = Object.freeze({
     links: { scale: 'size' },
   },
   pixel_sort: {
+    character: 'geometric',
     cost: 'heavy', weight: 0.9, tags: ['lively'], groups: ['replace'],
     ranges: {
       direction: { pick: [0, 1, 2, 3] }, mode: { pick: [0, 1, 2] }, low: [0.25, 0.5], high: [0.85, 1], length: [60, 220, 'int'], mix: MIX,
@@ -250,6 +265,7 @@ export const FX_TABLE = Object.freeze({
     links: { cell: 'size' },
   },
   watercolour: {
+    character: 'organic',
     cost: 'medium', weight: 0.8, tags: ['calm'], groups: ['replace'],
     ranges: {
       bleed: { strength: [1.2, 3.5] }, levels: [4, 9, 'int'], edges: [0.4, 0.9], paper: [0.2, 0.6], granulation: [0.2, 0.5], mix: MIX,
@@ -259,6 +275,7 @@ export const FX_TABLE = Object.freeze({
 
   /* ---- Glow & Blur ---- */
   bloom: {
+    character: 'organic',
     cost: 'medium', weight: 0.5, tags: ['calm'], groups: ['glow'],
     ranges: {
       intensity: { strength: [0.3, 0.8] }, threshold: [0.45, 0.75], radius: [2, 5], softness: [0.4, 0.8], tint_hue: [0, 1], tint: [0, 0.4], blend: 1,
@@ -272,6 +289,7 @@ export const FX_TABLE = Object.freeze({
     links: { blur: 'size' },
   },
   god_rays: {
+    character: 'organic',
     cost: 'heavy', weight: 0.6, tags: ['calm'], groups: ['glow'],
     ranges: {
       light_x: [0.3, 0.7], light_y: [0.35, 0.7], length: [0.4, 0.9], decay: [0.95, 0.98], threshold: [0.45, 0.75],
@@ -295,6 +313,7 @@ export const FX_TABLE = Object.freeze({
     links: { amount: 'punch' },
   },
   glitch: {
+    character: 'geometric',
     cost: 'light', weight: 0.7, tags: ['lively'], groups: ['retro'],
     ranges: {
       intensity: { strength: [0.3, 0.9] }, speed: [0.3, 1.2], block_size: [15, 50, 'int'], rgb_shift: [0.4, 1.2],
@@ -316,12 +335,14 @@ export const FX_TABLE = Object.freeze({
     links: { curvature: 'punch' },
   },
   ascii: {
+    character: 'geometric',
     cost: 'light', weight: 1, tags: ['lively'], groups: ['replace'],
     ranges: {
       size: [7, 14], mode: { pick: [0, 1, 2, 3, 4] }, contrast: [1, 1.5], background: [0.04, 0.12], mix: MIX,
     },
   },
   dither: {
+    character: 'geometric',
     cost: 'light', weight: 0.9, tags: ['lively'], groups: ['replace'],
     ranges: {
       mode: { pick: [1, 2, 3, 4, 5] }, pixel: [1, 3, 'int'], levels: [3, 6, 'int'], dither: [0.6, 1.2], contrast: [1, 1.3], brightness: 0, mix: MIX,
@@ -479,6 +500,7 @@ export function fxCatalog(library, palettes = null) {
       cost: row.cost,
       weight: row.weight,
       tags: row.tags,
+      character: row.character,
       groups: row.groups,
       ranges: row.ranges,
       links: row.links || {},

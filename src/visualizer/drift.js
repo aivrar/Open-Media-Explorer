@@ -8,11 +8,9 @@
  *   Drift clock   a phase in bars that only ever moves on smoothly: the tempo
  *                 (the reactor's when it is sure of one, else IDLE_BPM) is
  *                 integrated over each drawn frame's time step, 4 beats to a
- *                 bar. A tempo above DRIFT_BPM_RANGE is followed at half
- *                 (again until inside), one below at double, so a fast track
- *                 never drifts faster than the flash check measured; the
- *                 fold is kept until the tempo leaves the range again or
- *                 unfolding lands well inside it (DRIFT_BPM_RETURN). A new
+ *                 bar. Fast tempos saturate at the measured 150 BPM ceiling. Below
+ *                 the range the tempo is doubled, with hysteresis at the
+ *                 lower edge (DRIFT_BPM_RETURN). A new
  *                 tempo changes its pace only, eased over about 2 s
  *                 (DRIFT_PACE_EASE_S); a new station or a pause neither resets
  *                 nor skips it. Not the reactor's beat clock, which is
@@ -73,13 +71,10 @@ export const DRIFT_DEPTH = 0.1;
  *  drift takes to come in or go out when switched on or off. */
 export const DRIFT_PACE_EASE_S = 2;
 export const DRIFT_FADE_S = 2;
-/** Tempos the clock follows as they are; above, it follows half (again
- *  until inside), below, double. The flash check runs it at the top. */
+/** Effective tempos the clock may follow. The flash check uses the top. */
 export const DRIFT_BPM_RANGE = Object.freeze([60, 150]);
-/** A folded tempo is followed as heard again (an octave back) only when
- *  that lands above the first or below the second of these, well inside
- *  DRIFT_BPM_RANGE, so an estimate hovering at an edge does not swing the
- *  pace between two octaves. */
+/** Octave return thresholds [up, down]. Only the doubled low octave now
+ *  needs hysteresis; the upper end saturates at DRIFT_BPM_RANGE[1]. */
 export const DRIFT_BPM_RETURN = Object.freeze([66, 135]);
 /** The depth scale from the swell: DRIFT_SCALE_QUIET at a swell of
  *  SWELL_QUIET or less (silence too), DRIFT_SCALE_LOUD at SWELL_LOUD or
@@ -90,6 +85,8 @@ export const SWELL_QUIET = 0.25;
 export const SWELL_LOUD = 0.75;
 export const DRIFT_SCALE_QUIET = 0.6;
 export const DRIFT_SCALE_LOUD = 1.4;
+// Largest mood multiplier used in the drift flash measurements.
+export const DRIFT_MAX_STRENGTH = 1.15;
 
 /** Params never drifted by the automatic choice: the beat reaction's
  *  strength (how hard the scene's own shader flashes on the beat), a
@@ -232,31 +229,28 @@ export function applyDrift(base, plan, bars, scale, out) {
 export function driftScale(swell, strength = 1) {
   const share = clamp01((swell - SWELL_QUIET) / (SWELL_LOUD - SWELL_QUIET));
   const most = DRIFT_SCALE_QUIET + (DRIFT_SCALE_LOUD - DRIFT_SCALE_QUIET) * share;
-  return most * (strength > 0 ? strength : 1);
+  return most * (strength > 0 ? Math.min(strength, DRIFT_MAX_STRENGTH) : 1);
 }
 
-/** The fold (a power of two) the drift clock follows tempo `bpm` at, given
- *  the fold it follows at now (`fold`): the same unless `bpm` x fold leaves
- *  DRIFT_BPM_RANGE (then halved or doubled until inside), or unfolding by an
- *  octave would land well inside it (DRIFT_BPM_RETURN), so an estimate
- *  hovering at an edge keeps one fold. `bpm` x the fold is never outside
- *  DRIFT_BPM_RANGE. */
+/** Multiply raw BPM by the returned factor. Below 60, double by octaves
+ *  until in range; pass the previous factor to retain each doubling until
+ *  the next lower octave exceeds 66 BPM. At or above 150 the factor is
+ *  150 / bpm. An invalid input returns the identity multiplier, 1. */
 export function driftFold(bpm, fold = 1) {
-  const [lowest, highest] = DRIFT_BPM_RANGE;
-  const [up, down] = DRIFT_BPM_RETURN;
-  let at = fold > 0 && Number.isFinite(fold) ? fold : 1;
-  while (at < 1 && bpm * at * 2 < down) at *= 2;
-  while (at > 1 && (bpm * at) / 2 > up) at /= 2;
-  while (bpm * at > highest) at /= 2;
-  while (bpm * at < lowest) at *= 2;
+  const lowest = DRIFT_BPM_RANGE[0];
+  const highest = DRIFT_BPM_RANGE[1];
+  if (!(bpm > 0) || !Number.isFinite(bpm)) return 1;
+  if (bpm >= highest) return highest / bpm;
+  let at = fold > 1 && Number.isFinite(fold) ? fold : 1;
+  while (at > 1 && bpm * at / 2 > DRIFT_BPM_RETURN[0]) at /= 2;
+  while (bpm * at < lowest && at < Number.MAX_VALUE / 2) at *= 2;
   return at;
 }
 
-/** The tempo the drift clock follows for `bpm` coming to it unfolded:
- *  halved while above DRIFT_BPM_RANGE, doubled while below. */
+/** Effective drift tempo, in the flash-verified range. */
 export function driftTempo(bpm) {
   const tempo = Number.isFinite(bpm) && bpm > 0 ? bpm : IDLE_BPM;
-  return tempo * driftFold(tempo, 1);
+  return Math.max(DRIFT_BPM_RANGE[0], Math.min(DRIFT_BPM_RANGE[1], tempo * driftFold(tempo)));
 }
 
 /**
@@ -265,15 +259,16 @@ export function driftTempo(bpm) {
  * @param {number} [options.idleBpm]  the pace with no tempo heard
  */
 export function createDriftClock({ idleBpm = IDLE_BPM } = {}) {
+  const idleTempo = driftTempo(idleBpm);
   let bars = 0;
   let pace = Number.NaN; // bars a second
   let fold = 1; // the octave the tempo is followed at (driftFold)
   return {
     /** One drawn frame of `dt` seconds at tempo `bpm` (0 or unknown: idle). */
     step(dt, bpm) {
-      const heard = Number.isFinite(bpm) && bpm > 0 ? bpm : (idleBpm > 0 ? idleBpm : IDLE_BPM);
+      const heard = Number.isFinite(bpm) && bpm > 0 ? bpm : idleTempo;
       fold = driftFold(heard, fold);
-      const target = (heard * fold) / 240;
+      const target = Math.max(DRIFT_BPM_RANGE[0], Math.min(DRIFT_BPM_RANGE[1], heard * fold)) / 240;
       if (!Number.isFinite(pace)) pace = target;
       if (!(dt > 0)) return bars;
       // Eased: 95% of the way in DRIFT_PACE_EASE_S.
@@ -286,6 +281,6 @@ export function createDriftClock({ idleBpm = IDLE_BPM } = {}) {
     /** The fold the tempo is followed at now (driftFold). */
     get fold() { return fold; },
     /** Bars a second now. */
-    get pace() { return Number.isFinite(pace) ? pace : idleBpm / 240; },
+    get pace() { return Number.isFinite(pace) ? pace : idleTempo / 240; },
   };
 }

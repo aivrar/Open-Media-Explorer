@@ -83,12 +83,14 @@
  * readings in a row agree on it. `sure` once TEMPO_SURE_SHARE of the last
  * TEMPO_KEEP readings agree, the pulse is at least TEMPO_SURE_PULSE and the
  * onset at least TEMPO_SURE_ONSET; it stays sure down to TEMPO_STAY_SHARE
- * and TEMPO_STAY_PULSE. Else "not sure" (bpm reads 0 for the panel).
+ * and TEMPO_STAY_PULSE. Weak pulses can bridge two windows without moving
+ * the estimate. Else "not sure" (bpm reads 0 for the panel).
  *
  * The word. Hysteresis: calm below MOOD_CALM_BELOW (left above
  * MOOD_CALM_LEAVE), energetic above MOOD_ENERGETIC_ABOVE (left below
  * MOOD_ENERGETIC_LEAVE). A new word must hold for MOOD_HOLD_S, and the word
- * changes at most once every MOOD_MIN_CHANGE_S. The first reading after a
+ * normally changes at most once every MOOD_MIN_CHANGE_S. Direct changes
+ * between calm and energetic use the shorter fast hold and cooldown. The first reading after a
  * start (MOOD_HOLD_S of sound and a full first window: `ready`) decides at
  * once; until then the word from before stays, so a change of station shows
  * no passing "steady", and the line, the shuffle and the strength all use
@@ -112,7 +114,9 @@ export const MOODS = Object.freeze(['calm', 'steady', 'energetic']);
 export const MOOD_WINDOW_S = 8;
 export const MOOD_HOLD_S = 3;
 export const MOOD_MIN_CHANGE_S = 10;
-export const MOOD_STRENGTH = Object.freeze({ calm: 0.8, steady: 1, energetic: 1.15 });
+const MOOD_FAST_HOLD_S = 1.5;
+const MOOD_FAST_CHANGE_S = 4.5;
+export const MOOD_STRENGTH = Object.freeze({ calm: 0.72, steady: 1, energetic: 1.22 });
 /** How fast the reaction strength follows the mood (per second). */
 export const STRENGTH_SLEW = 0.25;
 /** The grid the envelopes are kept on (steps a second), and how often the
@@ -184,7 +188,11 @@ export const TEMPO_KEEP = 8;
 export const TEMPO_SURE_SHARE = 0.75;
 export const TEMPO_STAY_SHARE = 0.5;
 export const TEMPO_SURE_PULSE = 0.3;
-export const TEMPO_STAY_PULSE = 0.15;
+export const TEMPO_STAY_PULSE = 0.12;
+const TEMPO_UPDATE_PULSE = 0.22;
+const TEMPO_FILL_WINDOWS = 2;
+const RHYTHM_HOLD_WINDOWS = 3;
+const boundedTempo = (bpm) => Math.max(TEMPO_MIN, Math.min(TEMPO_MAX, bpm));
 export const TEMPO_SURE_ONSET = 0.7;
 
 const BANDS = MOOD_BAND_EDGES.length - 1;
@@ -224,6 +232,29 @@ export function moodParts(reading, out = {}) {
   out.shine = clamp01((bright - MOOD_BRIGHT_FROM) / MOOD_BRIGHT_SPAN);
   out.beat = clamp01((pulse - MOOD_BEAT_FROM) / MOOD_BEAT_SPAN);
   return out;
+}
+
+/** Character of a percussive window. A repeating envelope alone can be a
+ *  pulsing pad. Require both broadband onsets and attacks in the top bands. */
+export function rhythmCharacter(reading, tempoSure = false, energy = moodEnergy(reading)) {
+  const { onset, busy, pulse, bright, sway } = reading;
+  if (energy < MOOD_CALM_BELOW || !(onset >= 1.2 && busy >= 0.7)) return 'neutral';
+  if (pulse >= 0.7) return 'locked';
+
+  // On bright, sustained mixes the broadband beat can be faint. Upper-band
+  // attacks at a dance beat's rate corroborate it (the hard techno stream).
+  // Sparser attacks need a stronger pulse (trance); a metal wall alone
+  // supplies neither cue.
+  const evenTop = bright >= MOOD_WALL_FROM && sway < MOOD_SWAY_BELOW;
+  const danceRate = busy >= 2 && busy <= TEMPO_MAX / 60;
+  if (evenTop && danceRate && pulse >= TEMPO_STAY_PULSE) return 'locked';
+  // A moderate pulse also carries weight against an even wall (metal) or
+  // clearly articulated cymbal accents (rock). An uncertain tempo with
+  // only irregular syllable-like onsets supplies neither.
+  const accented = busy >= 4 && sway >= 6 && pulse >= TEMPO_SURE_PULSE;
+  if (!tempoSure && pulse < 0.5 && !(evenTop && pulse >= TEMPO_UPDATE_PULSE) && !accented) return 'neutral';
+  if (evenTop && busy <= TEMPO_MAX / 60 && pulse >= TEMPO_SURE_PULSE) return 'locked';
+  return 'organic';
 }
 
 const partsScratch = {};
@@ -305,10 +336,13 @@ export function bestBeat(acf, rate, out) {
   return out;
 }
 
-/** Whether `a` is within 4% of `b` x one of the related ratios. */
+/** Whether `a` is within 6% of `b` x one of the related ratios. */
 const RELATED = Object.freeze([1, 2, 0.5, 1.5, 2 / 3]);
 function relatedRatio(a, b) {
-  for (let i = 0; i < RELATED.length; i += 1) if (Math.abs(a / (b * RELATED[i]) - 1) < 0.04) return RELATED[i];
+  for (let i = 0; i < RELATED.length; i += 1) {
+    const center = b * RELATED[i];
+    if (a >= center * 0.94 && a <= center * 1.06) return RELATED[i];
+  }
   return 0;
 }
 
@@ -319,6 +353,7 @@ export function createTempoReader() {
   let sure = false;
   let pending = 0;
   let pendingCount = 0;
+  let weakWindows = 0;
   let lastCandidate = 0;
   const agreed = new Uint8Array(TEMPO_KEEP);
   let seen = 0;
@@ -339,23 +374,26 @@ export function createTempoReader() {
      *  TEMPO_SURE_ONSET nothing starts often enough to be a beat. */
     update(beat, onset = Infinity) {
       let agree = 0;
-      const candidate = beat.pulse > 0 && onset >= TEMPO_SURE_ONSET ? beat.bpm : 0;
+      const candidate = beat.pulse > 0 && onset >= TEMPO_SURE_ONSET && Number.isFinite(beat.bpm)
+        && beat.bpm > 0 ? beat.bpm : 0;
       lastCandidate = candidate;
-      if (!candidate) {
+      const weak = beat.pulse < TEMPO_UPDATE_PULSE;
+      weakWindows = weak ? weakWindows + 1 : 0;
+      if (!candidate || weak) {
         pendingCount = 0;
       } else if (!bpm) {
-        bpm = candidate;
+        bpm = boundedTempo(candidate);
         agree = 1;
       } else {
         const ratio = relatedRatio(candidate, bpm);
         if (ratio) {
-          bpm += (candidate / ratio - bpm) * 0.3;
+          bpm += (boundedTempo(candidate / ratio) - bpm) * 0.3;
           pendingCount = 0;
           agree = 1;
         } else {
           if (pendingCount && relatedRatio(candidate, pending) === 1) pendingCount += 1;
           else { pending = candidate; pendingCount = 1; }
-          if (pendingCount >= TEMPO_SWITCH) { bpm = pending; pendingCount = 0; agree = 1; }
+          if (pendingCount >= TEMPO_SWITCH) { bpm = boundedTempo(pending); pendingCount = 0; agree = 1; }
         }
       }
       agreed[seen % TEMPO_KEEP] = agree;
@@ -365,7 +403,7 @@ export function createTempoReader() {
       const share = sure ? TEMPO_STAY_SHARE : TEMPO_SURE_SHARE;
       const pulse = sure ? TEMPO_STAY_PULSE : TEMPO_SURE_PULSE;
       sure = candidate > 0 && seen >= TEMPO_KEEP / 2 && agreeing() >= share * Math.min(seen, TEMPO_KEEP)
-        && beat.pulse >= pulse;
+        && beat.pulse >= pulse && weakWindows <= TEMPO_FILL_WINDOWS;
       return reading;
     },
     reset() {
@@ -373,6 +411,7 @@ export function createTempoReader() {
       sure = false;
       pending = 0;
       pendingCount = 0;
+      weakWindows = 0;
       lastCandidate = 0;
       seen = 0;
       agreed.fill(0);
@@ -447,6 +486,8 @@ export function createMoodTracker() {
   let energy = 0;
   let strength = 1;
   let evaluated = false;
+  let rhythmCandidate = 'neutral';
+  let rhythmWindows = 0;
   let nextEval = Number.NaN;
   let beats = Number.NaN;
   // This frame's bands, their followed levels, and the frame before.
@@ -491,7 +532,7 @@ export function createMoodTracker() {
   const beat = { bpm: 0, pulse: 0 };
   const tempo = createTempoReader();
   // What the panel and tests read: the last window's numbers.
-  const reading = { onset: 0, busy: 0, pulse: 0, bright: 0, sway: 0 };
+  const reading = { onset: 0, busy: 0, pulse: 0, bright: 0, sway: 0, rhythm: 'neutral' };
   const stats = { changes: 0, evaluations: 0, restarts: 0 };
 
   function prepareBins(sampleRate, fftSize, length) {
@@ -689,6 +730,10 @@ export function createMoodTracker() {
     reading.pulse = beat.pulse;
     tempo.update(beat, reading.onset);
     energy = moodEnergy(reading);
+    const rhythm = rhythmCharacter(reading, tempo.sure, energy);
+    rhythmWindows = rhythm === rhythmCandidate ? rhythmWindows + 1 : 1;
+    rhythmCandidate = rhythm;
+    if (rhythmWindows >= RHYTHM_HOLD_WINDOWS) reading.rhythm = rhythm;
     evaluated = true;
     stats.evaluations += 1;
   }
@@ -750,6 +795,8 @@ export function createMoodTracker() {
     reading.pulse = 0;
     reading.bright = 0;
     reading.sway = 0;
+    reading.rhythm = 'neutral';
+    rhythmWindows = 0;
     tempo.reset();
   }
 
@@ -807,6 +854,8 @@ export function createMoodTracker() {
       if (!tempo.sure) beats = Number.NaN;
       else beats = (Number.isFinite(beats) ? beats : 0) + (dt * tempo.bpm) / 60;
       if (gap) {
+        reading.rhythm = 'neutral';
+        rhythmWindows = 0;
         // A gap keeps the word; quiet long enough is calm at once. This is
         // the one change that does not wait for MOOD_MIN_CHANGE_S since the
         // last: nothing is playing, so the word must not stay lively.
@@ -826,7 +875,9 @@ export function createMoodTracker() {
       } else {
         const next = wanted(energy);
         if (next !== candidate) { candidate = next; candidateSince = now; }
-        if (candidate !== mood && now - candidateSince >= MOOD_HOLD_S && now - lastChange >= MOOD_MIN_CHANGE_S) {
+        const fast = candidate !== 'steady' && mood !== 'steady';
+        if (candidate !== mood && now - candidateSince >= (fast ? MOOD_FAST_HOLD_S : MOOD_HOLD_S)
+          && now - lastChange >= (fast ? MOOD_FAST_CHANGE_S : MOOD_MIN_CHANGE_S)) {
           change(candidate, now);
         }
       }

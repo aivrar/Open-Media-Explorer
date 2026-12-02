@@ -177,7 +177,7 @@ test('the mood line carries the mood\'s numbers as data attributes, at most once
 test('the mood tracker gives its reading; the energy formula on idealized readings', () => {
   const tracker = createMoodTracker();
   assert.deepEqual({ ...tracker.reading }, {
-    onset: 0, busy: 0, pulse: 0, bright: 0, sway: 0,
+    onset: 0, busy: 0, pulse: 0, bright: 0, sway: 0, rhythm: 'neutral',
   });
   // A steady beat with hats on the eighths at 120: two strong high onsets a
   // second (the hats on the off beats, with the snare's), a clear pulse.

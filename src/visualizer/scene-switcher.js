@@ -35,6 +35,9 @@ function changedValues(prepared, wanted) {
   return changed;
 }
 
+// beforeInstall can wait for the frame loop instead of scheduling a timer.
+export const WAIT_FOR_FRAME = Symbol('wait for frame');
+
 export const SWITCH_STATES = Object.freeze({
   loading: 'loading',
   ready: 'ready',
@@ -51,6 +54,7 @@ export function createSceneSwitcher({
   overridesFor = (entry) => entry.defaults || null,
   onChange = null,
   beforeInstall = null,
+  onInvalidate = null,
   timers = {},
 } = {}) {
   let token = 0;
@@ -64,7 +68,7 @@ export function createSceneSwitcher({
   let stage = null;
   let stageToken = 0;
   // A compiled scene waiting for the picture to be ready for it
-  // (beforeInstall asked to wait): { timer, program }.
+  // (beforeInstall asked to wait): { timer, program, retry }.
   let held = null;
   const setTimer = timers.setTimer || ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = timers.clearTimer || ((handle) => clearTimeout(handle));
@@ -78,12 +82,14 @@ export function createSceneSwitcher({
     try { onChange?.({ state, id, current, error }); } catch (_) {}
   }
 
-  function cancelJob() {
+  function invalidateRequest(contextLost = false) {
+    token += 1;
+    onInvalidate?.(current);
     if (held) {
       const waiting = held;
       held = null;
-      clearTimer(waiting.timer);
-      renderer.discard(waiting.program);
+      if (waiting.timer !== null) clearTimer(waiting.timer);
+      if (!contextLost) renderer.discard(waiting.program);
       stats.abandoned += 1;
     }
     if (job) {
@@ -112,7 +118,9 @@ export function createSceneSwitcher({
    *  compiled into the shader means preparing it once more.
    *  beforeInstall(id) may return a number of ms to wait first (a change of
    *  picture still in progress): the compiled scene is held that long and
-   *  asked again; a newer request drops it. */
+   *  asked again. WAIT_FOR_FRAME parks it until retryFrameHold(). Either
+   *  kind of hold belongs to this request; invalidating it releases the cap
+   *  via onInvalidate and discards its program. */
   function finish(entry, def, prepared, program, mine = token) {
     const changed = changedValues(prepared, sceneDefaults(def, overridesFor(entry, def)));
     const compiled = new Set(def.specialize || []);
@@ -122,15 +130,16 @@ export function createSceneSwitcher({
       return;
     }
     let wait = 0;
-    try { wait = Number(beforeInstall?.(entry.id)) || 0; } catch (_) {}
-    if (wait > 0) {
+    try { wait = beforeInstall?.(entry.id); } catch (_) {}
+    if (wait === WAIT_FOR_FRAME || wait > 0) {
       stats.held += 1;
-      held = { program, timer: 0 };
-      held.timer = setTimer(() => {
+      const retry = () => {
+        if (mine !== token || destroyed || suspended) return;
         held = null;
-        if (mine !== token || destroyed || suspended) { renderer.discard(program); return; }
         finish(entry, def, prepared, program, mine);
-      }, wait);
+      };
+      held = { program, timer: null, retry };
+      if (wait !== WAIT_FOR_FRAME) held.timer = setTimer(retry, wait);
       return;
     }
     renderer.install(prepared, program, linksFor(def));
@@ -196,9 +205,8 @@ export function createSceneSwitcher({
     const entry = entryFor(id) || entryFor(fallback);
     if (!entry) return null;
     stats.requests += 1;
-    token += 1;
+    invalidateRequest();
     const mine = token;
-    cancelJob();
     wanted = entry.id;
     inFlight = false;
     if (suspended) return entry.id;
@@ -242,6 +250,8 @@ export function createSceneSwitcher({
   return {
     /** Show scene `id` (unknown ids show Plasma). Returns the id asked for. */
     request,
+    /** The outgoing frame reached the requested speed, or motion stopped. */
+    retryFrameHold() { if (held && held.timer === null) held.retry(); },
     preload,
     /** Scene `id` is compiled ahead and would be shown on the spot. */
     staged(id) { return Boolean(stage && stage.ready && stage.id === id); },
@@ -252,10 +262,7 @@ export function createSceneSwitcher({
     suspend() {
       suspended = true;
       inFlight = false;
-      token += 1;
-      // A held program went with the context.
-      if (held) { clearTimer(held.timer); held = null; }
-      cancelJob();
+      invalidateRequest(true); // a held program went with the context
       // A staged program went with the context.
       if (stage) {
         if (stage.job) stage.job.cancel();
@@ -282,8 +289,7 @@ export function createSceneSwitcher({
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      token += 1;
-      cancelJob();
+      invalidateRequest();
       dropStage();
     },
     get current() { return current; },

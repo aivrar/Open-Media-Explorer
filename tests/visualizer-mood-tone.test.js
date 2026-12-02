@@ -117,6 +117,12 @@ test('tone: smoothed over seconds, worked out a few times a second, swell from l
   const held = { ...tracker.tone };
   tracker.step(30, { active: false });
   assert.deepEqual({ ...tracker.tone }, held);
+  tracker.reset();
+  assert.equal(tracker.tone, object);
+  assert.equal(tracker.step(31, analysis(new Float32Array(1024).fill(-Infinity))).ready, false);
+  tracker.step(32, analysis(spectrum(6000)));
+  assert.ok(tracker.tone.ready && tracker.tone.brightness > 0.9);
+  assert.equal(tracker.tone.swell, 0, 'a new station starts with its own level');
 });
 
 /* ---- The shuffle's lean ---- */
@@ -160,8 +166,8 @@ test('over many first picks, dark sound favours calm cool scenes and bright soun
   for (const id of SCENES.map((s) => s.id)) assert.ok(dark.get(id) > 0 && bright.get(id) > 0, id);
 });
 
-test('held: tone is not tracked or used until released', () => {
-  assert.equal(MOOD_TONE_RELEASED, false);
+test('released tone feeds the scene shuffle', () => {
+  assert.equal(MOOD_TONE_RELEASED, true);
   const viz = readFileSync('src/visualizer/index.js', 'utf8');
   assert.match(viz, /const tone = MOOD_TONE_RELEASED \? createToneTracker\(\) : null;/);
   assert.match(viz, /tone\?\.step\(nowSec, bridge\.adapter\.analysis\);/);

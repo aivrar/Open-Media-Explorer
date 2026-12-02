@@ -250,9 +250,11 @@ export function createFlashLimiter({ ledger: givenLedger = null, ...options } = 
 
   /** Limit one frame of raw values (`input`: any of the channel names, 0..1,
    *  and `speed`, the time surge) at `now` seconds. Returns the limiter's
-   *  own output object (rewritten every call). */
-  function step(now, input) {
+   *  own output object (rewritten every call). The loop supplies activeDt
+   *  for motion; callers on an uninterrupted clock may omit it. */
+  function step(now, input, activeDt) {
     const dt = Number.isFinite(lastNow) && now > lastNow ? Math.min(1, now - lastNow) : 0;
+    const motionDt = activeDt === undefined ? dt : Math.max(0, Math.min(dt, activeDt || 0));
     lastNow = now;
     steps += 1;
     for (const name of PULSE_CHANNELS) {
@@ -300,7 +302,7 @@ export function createFlashLimiter({ ledger: givenLedger = null, ...options } = 
     let speed = Number(input?.speed);
     if (!(speed > 0)) speed = 1;
     if (speed > speedCap) speed = speedCap;
-    const most = limits.maxSpeedSlew * dt;
+    const most = limits.maxSpeedSlew * motionDt;
     const change = speed - out.speed;
     if (change > most || change < -most) {
       out.speed += change > 0 ? most : -most;
@@ -313,7 +315,7 @@ export function createFlashLimiter({ ledger: givenLedger = null, ...options } = 
     const punch = k * k * (3 - 2 * k);
     let zoom = 1 + limits.zoomPunch * (0.1 * punch + 0.025 * out.bass);
     if (zoom > limits.maxZoom) zoom = limits.maxZoom;
-    const zoomMost = limits.maxZoomSlew * dt;
+    const zoomMost = limits.maxZoomSlew * motionDt;
     const zoomChange = zoom - out.zoom;
     out.zoom = zoomChange > zoomMost ? out.zoom + zoomMost : (zoomChange < -zoomMost ? out.zoom - zoomMost : zoom);
     return out;
@@ -365,6 +367,11 @@ export function createFlashLimiter({ ledger: givenLedger = null, ...options } = 
     return current;
   }
 
+  function resetMotion() {
+    out.speed = Math.min(1, speedCap);
+    out.zoom = 1;
+  }
+
   function reset() {
     // (Not the window: what was shown in the last second stays counted.)
     eventStep = -1;
@@ -377,8 +384,7 @@ export function createFlashLimiter({ ledger: givenLedger = null, ...options } = 
     clockIn = Number.NaN;
     clockOut = 0;
     clockGiven = 0;
-    out.speed = 1;
-    out.zoom = 1;
+    resetMotion();
     for (const name of CHANNELS) { out[name] = 0; drives[name] = 0; armed[name] = true; held[name] = false; }
     for (const name of LEVEL_CHANNELS) average[name] = Number.NaN;
   }
@@ -408,6 +414,7 @@ export function createFlashLimiter({ ledger: givenLedger = null, ...options } = 
     /** A trigger effect fires now: charge(now, 'trigger'). */
     charge: (now = lastNow) => charge(now, FLASH_KINDS.trigger),
     transition,
+    resetMotion,
     reset,
     /** The scene shows the beat clock as a pulse: its wraps are charged
      *  (beatClock) and part of the budget is kept free for them. */
