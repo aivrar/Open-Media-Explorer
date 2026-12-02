@@ -78,18 +78,24 @@ export const METER_GAIN = Object.freeze({
 
 const freezeAll = (list) => Object.freeze(list.map((entry) => Object.freeze(entry)));
 
-/** The ten styles, in the order the player bar's meter cycles through them. */
+/** The sixteen styles, in the order the player bar's meter cycles through them. */
 export const METER_STYLE_OPTIONS = freezeAll([
   { id: 'led', label: 'Classic LED' },
-  { id: 'vu', label: 'Hi-Fi VU' },
+  { id: 'vu', label: 'Analog VU' },
   { id: 'mirror', label: 'Mirror' },
-  { id: 'smooth', label: 'Smooth Bars' },
-  { id: 'dots', label: 'Peak Dots' },
-  { id: 'blocks', label: 'Retro Blocks' },
   { id: 'wave', label: 'Scope Wave' },
-  { id: 'dual', label: 'Dual Rail' },
+  { id: 'radial', label: 'Arc Gauge' },
+  { id: 'matrix', label: 'Dot Matrix' },
+  { id: 'smooth', label: 'Smooth Bars' },
+  { id: 'ribbons', label: 'Harmonic Ribbons' },
+  { id: 'dots', label: 'Peak Dots' },
+  { id: 'pulse', label: 'Pulse Rings' },
   { id: 'ember', label: 'Fire Glow' },
+  { id: 'dual', label: 'Stereo Rails' },
+  { id: 'waterfall', label: 'Waterfall' },
   { id: 'horizon', label: 'Spectrum Ribbon' },
+  { id: 'blocks', label: 'Retro Blocks' },
+  { id: 'spark', label: 'Starburst' },
 ]);
 
 export const METER_PALETTE_OPTIONS = freezeAll([
@@ -368,15 +374,21 @@ export function meterScale(height, dpr = 1, segments = 0) {
  *  colours run out from the centre; `zoned`: green/amber/red style steps. */
 const STYLE_DEFS = Object.freeze({
   led: Object.freeze({ geom: 'led' }),
-  vu: Object.freeze({ geom: 'rows', barGap: 3, segHeight: 3, segGap: 1, zoned: true }),
-  blocks: Object.freeze({ geom: 'rows', barGap: 3, segHeight: 5, segGap: 2 }),
+  vu: Object.freeze({ geom: 'cont', barGap: 2, pad: 2, horizontal: true, zoned: true }),
   mirror: Object.freeze({ geom: 'half', barGap: 2, segHeight: 2, segGap: 1, centerGap: 1, mirror: true }),
-  dual: Object.freeze({ geom: 'half', barGap: 3, segHeight: 3, segGap: 1, centerGap: 3, mirror: true, zoned: true }),
-  smooth: Object.freeze({ geom: 'cont', barGap: 2, pad: 0 }),
-  dots: Object.freeze({ geom: 'cont', barGap: 2, pad: 2 }),
-  ember: Object.freeze({ geom: 'cont', barGap: 2, pad: 0 }),
-  horizon: Object.freeze({ geom: 'cont', barGap: 1, pad: 3, curve: true }),
   wave: Object.freeze({ geom: 'cont', barGap: 1, pad: 4, curve: true, mirror: true, centered: true }),
+  radial: Object.freeze({ geom: 'cont', barGap: 1, pad: 2, horizontal: true }),
+  matrix: Object.freeze({ geom: 'rows', barGap: 2, segHeight: 3, segGap: 2 }),
+  smooth: Object.freeze({ geom: 'cont', barGap: 2, pad: 0 }),
+  ribbons: Object.freeze({ geom: 'cont', barGap: 1, pad: 3, curve: true, horizontal: true }),
+  dots: Object.freeze({ geom: 'cont', barGap: 2, pad: 2 }),
+  pulse: Object.freeze({ geom: 'cont', barGap: 2, pad: 2, horizontal: true }),
+  ember: Object.freeze({ geom: 'cont', barGap: 2, pad: 0 }),
+  dual: Object.freeze({ geom: 'cont', barGap: 2, pad: 2, horizontal: true, zoned: true }),
+  waterfall: Object.freeze({ geom: 'cont', barGap: 1, pad: 1, horizontal: true }),
+  horizon: Object.freeze({ geom: 'cont', barGap: 1, pad: 3, curve: true }),
+  blocks: Object.freeze({ geom: 'rows', barGap: 3, segHeight: 5, segGap: 2 }),
+  spark: Object.freeze({ geom: 'cont', barGap: 2, pad: 2, mirror: true, centered: true }),
 });
 
 /** Fill in the sizes the drawing needs from a bars layout. */
@@ -503,29 +515,642 @@ function drawRows(view) {
   rowsPath(ctx, g, view.lit, view.peak, true, g.mode);
 }
 
-/** The lower rail is the upper one's dimmer reflection. */
-const REFLECTION_ALPHA = 0.5;
-
-/** Dual Rail: two VU rails and a glowing centre line between them. */
+/** Stereo Rails: two horizontal segmented VU bars (lows on top, highs on
+ *  bottom) growing left-to-right across the canvas with a centre divider. */
 function drawDual(view) {
   const { ctx, g, lit, peak } = view;
-  const off = view.colors.offAlpha;
+  const w = view.width;
+  const h = view.height;
+  const seg = Math.max(1, g.segments);
+  const bars = g.bars;
+  const split = Math.max(1, Math.floor(bars / 2));
+  let lowSum = 0;
+  let lowPeak = 0;
+  let highSum = 0;
+  let highPeak = 0;
+  for (let i = 0; i < bars; i += 1) {
+    const v = lit[i] / seg;
+    const p = peak[i] >= 0 ? (peak[i] + 1) / seg : v;
+    if (i < split) {
+      lowSum += v;
+      if (p > lowPeak) lowPeak = p;
+    } else {
+      highSum += v;
+      if (p > highPeak) highPeak = p;
+    }
+  }
+  const topVal = Math.min(1, lowSum / split);
+  const botVal = Math.min(1, highSum / Math.max(1, bars - split));
+  const pad = Math.max(1, g.unit);
+  const divH = Math.max(1, g.unit);
+  const gapY = Math.max(2, g.unit * 2);
+  const railH = Math.max(2, Math.floor((h - pad * 2 - gapY * 2 - divH) / 2));
+  const topY = Math.max(0, Math.floor((h - (railH * 2 + gapY * 2 + divH)) / 2));
+  const divY = topY + railH + gapY;
+  const botY = divY + divH + gapY;
+  const stepW = Math.max(2, Math.round(3 * g.unit));
+  const segGap = Math.max(1, g.unit);
+  const pitch = stepW + segGap;
+  const availW = Math.max(stepW, w - pad * 2);
+  const count = Math.max(4, Math.floor((availW + segGap) / pitch));
+  const usedW = count * stepW + (count - 1) * segGap;
+  const startX = Math.max(0, Math.floor((w - usedW) / 2));
+  const topLit = Math.round(topVal * count);
+  const botLit = Math.round(botVal * count);
+  const topPk = view.peakHold && lowPeak > topVal ? Math.min(count - 1, Math.floor(lowPeak * count)) : -1;
+  const botPk = view.peakHold && highPeak > botVal ? Math.min(count - 1, Math.floor(highPeak * count)) : -1;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = view.fill;
+  ctx.globalAlpha = view.colors.offAlpha;
+  ctx.beginPath();
+  for (let i = 0; i < count; i += 1) {
+    const x = startX + i * pitch;
+    if (i >= topLit && i !== topPk) ctx.rect(x, topY, stepW, railH);
+    if (i >= botLit && i !== botPk) ctx.rect(x, botY, stepW, railH);
+  }
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.beginPath();
+  let any = false;
+  for (let i = 0; i < count; i += 1) {
+    const x = startX + i * pitch;
+    if (i < topLit || i === topPk) { ctx.rect(x, topY, stepW, railH); any = true; }
+    if (i < botLit || i === botPk) { ctx.rect(x, botY, stepW, railH); any = true; }
+  }
+  if (any) ctx.fill();
+  ctx.fillStyle = view.crest;
+  ctx.globalAlpha = 0.35;
+  ctx.fillRect(startX, divY, usedW, divH);
+  ctx.globalAlpha = 1;
+}
+
+/** Analog VU: vintage backlit curved scale arc with tick marks and a live
+ *  swinging needle pivoting from the bottom centre. */
+function drawVu(view) {
+  const { ctx, g, lit, peak } = view;
+  const w = view.width;
+  const h = view.height;
+  const seg = Math.max(1, g.segments);
+  let sum = 0;
+  let maxVal = 0;
+  let peakMax = 0;
+  for (let i = 0; i < g.bars; i += 1) {
+    const v = lit[i] / seg;
+    sum += v;
+    if (v > maxVal) maxVal = v;
+    if (peak[i] >= 0) {
+      const p = (peak[i] + 1) / seg;
+      if (p > peakMax) peakMax = p;
+    }
+  }
+  const level = Math.min(1, (sum / Math.max(1, g.bars)) * 0.55 + maxVal * 0.45);
+  const peakLevel = Math.min(1, peakMax);
+  const startA = -Math.PI * 0.84;
+  const endA = -Math.PI * 0.16;
+  const spanA = endA - startA;
+  const pad = Math.max(2, g.unit * 2);
+  const cx = w / 2;
+  const cy = h - pad;
+  const radius = Math.max(6, Math.min(w * 0.44, h - pad * 2.5));
+  const arcW = Math.max(2, Math.round(g.line * 1.6));
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Background curved scale arc
+  ctx.strokeStyle = view.fill;
+  ctx.globalAlpha = Math.min(1, view.colors.offAlpha * 1.45);
+  ctx.lineWidth = arcW;
+  ctx.beginPath();
+  if (typeof ctx.arc === 'function') ctx.arc(cx, cy, radius, startA, endA);
+  ctx.stroke();
+
+  // 11 radial scale ticks along the arc
+  const tickIn = radius - Math.max(2, radius * 0.14);
+  const tickOut = radius + Math.max(1, arcW * 0.35);
+  ctx.lineWidth = Math.max(1, g.unit);
+  ctx.beginPath();
+  for (let t = 0; t <= 10; t += 1) {
+    const a = startA + (t / 10) * spanA;
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    const lenIn = t % 2 === 0 ? tickIn : (tickIn + radius) * 0.5;
+    ctx.moveTo(cx + cos * lenIn, cy + sin * lenIn);
+    ctx.lineTo(cx + cos * tickOut, cy + sin * tickOut);
+  }
+  ctx.stroke();
+
+  // Active swept glow arc up to current level
+  const needleA = startA + level * spanA;
+  if (level > 0.01 && typeof ctx.arc === 'function') {
+    ctx.strokeStyle = view.fill;
+    ctx.globalAlpha = 0.32;
+    ctx.lineWidth = arcW * 2.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, startA, needleA);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = arcW;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, startA, needleA);
+    ctx.stroke();
+  }
+
+  // Optional peak-hold ghost needle
+  if (view.peakHold && peakLevel > level + 0.02) {
+    const peakA = startA + peakLevel * spanA;
+    ctx.strokeStyle = view.crest;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = Math.max(1, g.unit);
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(peakA) * (radius * 0.35), cy + Math.sin(peakA) * (radius * 0.35));
+    ctx.lineTo(cx + Math.cos(peakA) * (radius * 0.96), cy + Math.sin(peakA) * (radius * 0.96));
+    ctx.stroke();
+  }
+
+  // Swinging analog needle
+  const tipR = radius * 0.92;
+  const nx = cx + Math.cos(needleA) * tipR;
+  const ny = cy + Math.sin(needleA) * tipR;
+  ctx.strokeStyle = view.crest;
+  ctx.globalAlpha = 0.3;
+  ctx.lineWidth = g.line * 3;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(nx, ny);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = Math.max(1.25, g.line * 1.15);
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(nx, ny);
+  ctx.stroke();
+
+  // Pivot hub
+  const hubR = Math.max(2, Math.min(radius * 0.14, g.unit * 3));
+  ctx.fillStyle = view.crest;
+  ctx.beginPath();
+  if (typeof ctx.arc === 'function') ctx.arc(cx, cy, hubR, Math.PI, 0);
+  else ctx.rect(Math.max(0, cx - hubR), Math.max(0, cy - hubR), hubR * 2, hubR);
+  ctx.fill();
+}
+
+/** Arc Gauge: semicircular radial spectrum fan radiating out from bottom centre. */
+function drawRadial(view) {
+  const { ctx, g, lit, peak } = view;
+  const w = view.width;
+  const h = view.height;
+  const seg = Math.max(1, g.segments);
+  const bars = g.bars;
+  const pad = Math.max(2, g.unit * 2);
+  const cx = w / 2;
+  const cy = h - pad;
+  const rOut = Math.max(6, Math.min(w * 0.47, h - pad * 2));
+  const rIn = Math.max(2, rOut * 0.2);
+  const rSpan = Math.max(2, rOut - rIn);
+  const startA = -Math.PI * 0.92;
+  const endA = -Math.PI * 0.08;
+  const spanA = endA - startA;
+  const spokeW = Math.max(1.2, Math.min(g.barWidth * 0.9, (Math.PI * rOut) / Math.max(8, bars * 1.9)));
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = view.fill;
+  ctx.lineWidth = spokeW;
+
+  // Dim resting spokes
+  ctx.globalAlpha = view.colors.offAlpha;
+  ctx.beginPath();
+  for (let i = 0; i < bars; i += 1) {
+    const a = bars > 1 ? startA + (i / (bars - 1)) * spanA : (startA + endA) / 2;
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    ctx.moveTo(cx + cos * rIn, cy + sin * rIn);
+    ctx.lineTo(cx + cos * rOut, cy + sin * rOut);
+  }
+  ctx.stroke();
+
+  // Active glowing spokes
+  ctx.globalAlpha = 1;
+  ctx.beginPath();
+  let any = false;
+  for (let i = 0; i < bars; i += 1) {
+    const v = lit[i] / seg;
+    if (v <= 0) continue;
+    const a = bars > 1 ? startA + (i / (bars - 1)) * spanA : (startA + endA) / 2;
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    const r = rIn + v * rSpan;
+    ctx.moveTo(cx + cos * rIn, cy + sin * rIn);
+    ctx.lineTo(cx + cos * r, cy + sin * r);
+    any = true;
+  }
+  if (any) ctx.stroke();
+
+  // Peak dots along the outer arc
+  if (view.peakHold) {
+    const dotR = Math.max(1, spokeW * 0.55);
+    ctx.fillStyle = view.crest;
+    ctx.beginPath();
+    let hasPeak = false;
+    for (let i = 0; i < bars; i += 1) {
+      if (peak[i] < 0) continue;
+      const p = (peak[i] + 1) / seg;
+      const a = bars > 1 ? startA + (i / (bars - 1)) * spanA : (startA + endA) / 2;
+      const px = cx + Math.cos(a) * (rIn + p * rSpan);
+      const py = cy + Math.sin(a) * (rIn + p * rSpan);
+      if (typeof ctx.arc === 'function') {
+        ctx.moveTo(px + dotR, py);
+        ctx.arc(px, py, dotR, 0, Math.PI * 2);
+      } else {
+        ctx.rect(Math.max(0, px - dotR), Math.max(0, py - dotR), dotR * 2, dotR * 2);
+      }
+      hasPeak = true;
+    }
+    if (hasPeak) ctx.fill();
+  }
+}
+
+/** Dot Matrix: retro circular LED dot grid (dim unlit circles + bright lit
+ *  circles and held peak dots). */
+function drawMatrix(view) {
+  const { ctx, g, lit, peak } = view;
+  const { bars, barWidth, barGap, segHeight, pitch, segments, left, baseY } = g;
+  const radius = Math.max(1, Math.min(barWidth, segHeight) * 0.48);
+  const paintPass = (wantLit) => {
+    let any = false;
+    ctx.beginPath();
+    for (let bar = 0; bar < bars; bar += 1) {
+      const cx = left + bar * (barWidth + barGap) + barWidth / 2;
+      const count = lit[bar];
+      const marked = peak[bar];
+      for (let row = 0; row < segments; row += 1) {
+        if ((row < count || row === marked) !== wantLit) continue;
+        const cy = baseY - row * pitch - segHeight / 2;
+        if (typeof ctx.arc === 'function') {
+          ctx.moveTo(cx + radius, cy);
+          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        } else {
+          ctx.rect(Math.max(0, cx - radius), Math.max(0, cy - radius), radius * 2, radius * 2);
+        }
+        any = true;
+      }
+    }
+    if (any) ctx.fill();
+  };
   ctx.clearRect(0, 0, view.width, view.height);
   ctx.fillStyle = view.fill;
-  ctx.globalAlpha = off;
-  rowsPath(ctx, g, lit, peak, false, 0);
-  ctx.globalAlpha = off * REFLECTION_ALPHA * 1.5;
-  rowsPath(ctx, g, lit, peak, false, 1);
+  ctx.globalAlpha = view.colors.offAlpha;
+  paintPass(false);
   ctx.globalAlpha = 1;
-  rowsPath(ctx, g, lit, peak, true, 0);
-  ctx.globalAlpha = REFLECTION_ALPHA;
-  rowsPath(ctx, g, lit, peak, true, 1);
-  const gap = g.baseDown - g.baseY;
-  ctx.fillStyle = view.crest;
-  ctx.globalAlpha = 0.28;
-  ctx.fillRect(g.left, g.baseY, g.usedW, gap);
+  paintPass(true);
+}
+
+/** Harmonic Ribbons: three layered smooth Bezier waves with translucent fills
+ *  and a bright harmonic crest. */
+function drawRibbons(view) {
+  const { ctx, g, lit, peak } = view;
+  const { bars, baseY, line } = g;
+  const xs = view.envX;
+  const ys = view.envY;
+  const ys2 = view.envY2;
+  const count = bars + 2;
+  let any = false;
+
+  // Back smoothed harmonic layer
+  for (let i = 0; i < bars; i += 1) {
+    const prev = i > 0 ? lit[i - 1] : lit[i];
+    const next = i < bars - 1 ? lit[i + 1] : lit[i];
+    const avg = (prev + lit[i] * 2 + next) * 0.25;
+    ys2[i + 1] = baseY - avg * 0.92;
+    ys[i + 1] = baseY - lit[i];
+    if (lit[i] > 0) any = true;
+  }
+  ys2[0] = ys2[1];
+  ys2[count - 1] = ys2[bars];
+  ys[0] = ys[1];
+  ys[count - 1] = ys[bars];
+
+  ctx.clearRect(0, 0, view.width, view.height);
+  const restAlpha = Math.min(1, view.colors.offAlpha * 2.2);
+
+  // Layer 1 (back smoothed shadow ribbon)
+  if (any) {
+    ctx.fillStyle = view.fill;
+    ctx.globalAlpha = 0.22;
+    ctx.beginPath();
+    ctx.moveTo(xs[0], baseY);
+    curveThrough(ctx, xs, ys2, count, true);
+    ctx.lineTo(xs[count - 1], baseY);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.beginPath();
+  curveThrough(ctx, xs, ys2, count, false);
+  ctx.strokeStyle = view.fill;
+  ctx.globalAlpha = any ? 0.5 : restAlpha * 0.7;
+  ctx.lineWidth = Math.max(1, line * 0.9);
+  ctx.stroke();
+
+  // Layer 2 (mid-level ribbon, 58% height)
+  for (let i = 0; i < bars; i += 1) ys2[i + 1] = baseY - lit[i] * 0.58;
+  ys2[0] = ys2[1];
+  ys2[count - 1] = ys2[bars];
+  if (any) {
+    ctx.fillStyle = view.fill;
+    ctx.globalAlpha = 0.32;
+    ctx.beginPath();
+    ctx.moveTo(xs[0], baseY);
+    curveThrough(ctx, xs, ys2, count, true);
+    ctx.lineTo(xs[count - 1], baseY);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.beginPath();
+  curveThrough(ctx, xs, ys2, count, false);
+  ctx.strokeStyle = view.crest;
+  ctx.globalAlpha = any ? 0.65 : restAlpha * 0.8;
+  ctx.lineWidth = Math.max(1, line * 0.85);
+  ctx.stroke();
+
+  // Layer 3 (front crisp glowing ribbon)
+  ctx.beginPath();
+  curveThrough(ctx, xs, ys, count, false);
+  strokeGlow(ctx, view, line, any ? 1 : restAlpha);
+
+  // Peak crest line
+  if (any && view.peakHold) {
+    for (let i = 0; i < bars; i += 1) ys2[i + 1] = baseY - (peak[i] >= 0 ? peak[i] + 1 : lit[i]);
+    ys2[0] = ys2[1];
+    ys2[count - 1] = ys2[bars];
+    ctx.strokeStyle = view.crest;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = Math.max(1, g.unit);
+    ctx.beginPath();
+    curveThrough(ctx, xs, ys2, count, false);
+    ctx.stroke();
+  }
   ctx.globalAlpha = 1;
-  ctx.fillRect(g.left, g.baseY + Math.floor((gap - g.unit) / 2), g.usedW, g.unit);
+}
+
+/** Pulse Rings: concentric bass / mid / treble sonar rings expanding from the
+ *  centre with side harmonic wings so wide canvases stay balanced. */
+function drawPulse(view) {
+  const { ctx, g, lit, peak } = view;
+  const w = view.width;
+  const h = view.height;
+  const seg = Math.max(1, g.segments);
+  const bars = g.bars;
+  const b1 = Math.max(1, Math.floor(bars / 3));
+  const b2 = Math.max(b1 + 1, Math.floor((bars * 2) / 3));
+  let bass = 0;
+  let mid = 0;
+  let treb = 0;
+  let pk = 0;
+  for (let i = 0; i < bars; i += 1) {
+    const v = lit[i] / seg;
+    if (i < b1) bass += v;
+    else if (i < b2) mid += v;
+    else treb += v;
+    if (peak[i] >= 0) {
+      const p = (peak[i] + 1) / seg;
+      if (p > pk) pk = p;
+    }
+  }
+  bass = Math.min(1, bass / b1);
+  mid = Math.min(1, mid / Math.max(1, b2 - b1));
+  treb = Math.min(1, treb / Math.max(1, bars - b2));
+
+  const cx = w / 2;
+  const cy = h / 2;
+  const pad = Math.max(2, g.unit * 2);
+  const maxR = Math.max(4, Math.min(w / 2, h / 2) - pad);
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = view.fill;
+  ctx.fillStyle = view.fill;
+
+  // Resting concentric guide rings
+  ctx.globalAlpha = view.colors.offAlpha;
+  ctx.lineWidth = Math.max(1, g.unit);
+  if (typeof ctx.arc === 'function') {
+    for (const frac of [0.32, 0.64, 0.96]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, maxR * frac, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else {
+    ctx.fillRect(Math.max(0, cx - maxR), Math.max(0, cy - 1), maxR * 2, 2);
+  }
+
+  // Side stereo energy wings when canvas is wide
+  const wingGap = maxR + Math.max(4, g.unit * 3);
+  const wingW = Math.floor(cx - wingGap - pad);
+  if (wingW > 6) {
+    const wings = Math.min(6, Math.max(3, Math.floor(wingW / Math.max(4, g.unit * 5))));
+    const stepX = wingW / wings;
+    const barW = Math.max(1, Math.floor(stepX * 0.45));
+    const maxWingH = Math.max(4, h - pad * 2);
+    ctx.globalAlpha = view.colors.offAlpha;
+    ctx.beginPath();
+    for (let i = 0; i < wings; i += 1) {
+      const xL = Math.max(0, Math.floor(cx - wingGap - (i + 1) * stepX));
+      const xR = Math.min(w - barW, Math.floor(cx + wingGap + i * stepX));
+      const restH = Math.max(2, Math.floor(maxWingH * 0.14));
+      const y = Math.floor(cy - restH / 2);
+      ctx.rect(xL, y, barW, restH);
+      ctx.rect(xR, y, barW, restH);
+    }
+    ctx.fill();
+    ctx.globalAlpha = 0.88;
+    ctx.beginPath();
+    let anyWing = false;
+    for (let i = 0; i < wings; i += 1) {
+      const bandIdx = Math.min(bars - 1, Math.floor((i / wings) * bars));
+      const v = lit[bandIdx] / seg;
+      if (v <= 0) continue;
+      const bh = Math.max(2, Math.floor(v * maxWingH * (1 - i * 0.08)));
+      const y = Math.max(0, Math.floor(cy - bh / 2));
+      const xL = Math.max(0, Math.floor(cx - wingGap - (i + 1) * stepX));
+      const xR = Math.min(w - barW, Math.floor(cx + wingGap + i * stepX));
+      ctx.rect(xL, y, barW, bh);
+      ctx.rect(xR, y, barW, bh);
+      anyWing = true;
+    }
+    if (anyWing) ctx.fill();
+  }
+
+  // Pulsing rings: treble outer, mid middle, bass core
+  const drawRing = (r, width, alpha, strokeColor) => {
+    if (r < 1) return;
+    ctx.strokeStyle = strokeColor;
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    if (typeof ctx.arc === 'function') ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    else ctx.rect(Math.max(0, cx - r), Math.max(0, cy - r), Math.min(w, r * 2), Math.min(h, r * 2));
+    ctx.stroke();
+  };
+  if (treb > 0) drawRing(maxR * (0.48 + 0.48 * treb), Math.max(1.2, g.line * 1.2), 0.72, view.fill);
+  if (mid > 0) drawRing(maxR * (0.3 + 0.44 * mid), Math.max(1.5, g.line * 1.6), 0.9, view.fill);
+  if (view.peakHold && pk > 0.05) drawRing(maxR * (0.38 + 0.58 * pk), Math.max(1, g.unit), 0.5, view.crest);
+
+  // Bass core disc
+  const coreR = Math.max(2, maxR * (0.14 + 0.28 * bass));
+  ctx.fillStyle = bass > 0.02 ? view.crest : view.fill;
+  ctx.globalAlpha = bass > 0.02 ? 0.92 : Math.min(1, view.colors.offAlpha * 1.6);
+  ctx.beginPath();
+  if (typeof ctx.arc === 'function') ctx.arc(cx, cy, coreR, 0, Math.PI * 2);
+  else ctx.rect(Math.max(0, cx - coreR), Math.max(0, cy - coreR), coreR * 2, coreR * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+const WATERFALL_COLS = 24;
+const WATERFALL_ROWS = 6;
+
+/** Waterfall: scrolling horizontal spectrogram strip. Each moving frame shifts
+ *  the 24-column history ring buffer one step left and paints the newest
+ *  6-band spectrum column on the right. */
+function drawWaterfall(view) {
+  const { ctx, g, lit } = view;
+  const w = view.width;
+  const h = view.height;
+  const seg = Math.max(1, g.segments);
+  const bars = g.bars;
+  const hist = view.wfHist;
+  let anyLit = false;
+  for (let i = 0; i < bars; i += 1) if (lit[i] > 0) { anyLit = true; break; }
+
+  if (!anyLit) {
+    hist.fill(0);
+    view.wfHead = 0;
+  } else {
+    view.wfHead = (view.wfHead + 1) % WATERFALL_COLS;
+    const base = view.wfHead * WATERFALL_ROWS;
+    for (let row = 0; row < WATERFALL_ROWS; row += 1) {
+      const from = Math.floor((row * bars) / WATERFALL_ROWS);
+      const to = Math.max(from + 1, Math.floor(((row + 1) * bars) / WATERFALL_ROWS));
+      let sum = 0;
+      for (let i = from; i < to; i += 1) sum += lit[i] / seg;
+      hist[base + row] = Math.min(1, sum / (to - from));
+    }
+  }
+
+  const gap = Math.max(1, g.unit);
+  const colW = Math.max(1, Math.floor((w - gap * (WATERFALL_COLS - 1)) / WATERFALL_COLS));
+  const usedW = WATERFALL_COLS * colW + (WATERFALL_COLS - 1) * gap;
+  const startX = Math.max(0, Math.floor((w - usedW) / 2));
+  const rowH = Math.max(1, Math.floor((h - gap * (WATERFALL_ROWS - 1)) / WATERFALL_ROWS));
+  const usedH = WATERFALL_ROWS * rowH + (WATERFALL_ROWS - 1) * gap;
+  const startY = Math.max(0, Math.floor((h - usedH) / 2));
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = view.fill;
+
+  // Faint resting grid
+  ctx.globalAlpha = view.colors.offAlpha * 0.75;
+  ctx.beginPath();
+  for (let col = 0; col < WATERFALL_COLS; col += 1) {
+    const x = startX + col * (colW + gap);
+    for (let row = 0; row < WATERFALL_ROWS; row += 1) {
+      const y = startY + (WATERFALL_ROWS - 1 - row) * (rowH + gap);
+      ctx.rect(x, y, colW, rowH);
+    }
+  }
+  ctx.fill();
+
+  // Heat cells across 4 intensity buckets (4 batched fills, zero allocations)
+  const bands = [
+    [0.12, 0.35, 0.32],
+    [0.35, 0.6, 0.58],
+    [0.6, 0.82, 0.82],
+    [0.82, 1.01, 1.0],
+  ];
+  for (let b = 0; b < bands.length; b += 1) {
+    const [lo, hi, alpha] = bands[b];
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    let has = false;
+    for (let col = 0; col < WATERFALL_COLS; col += 1) {
+      const histCol = (view.wfHead + 1 + col) % WATERFALL_COLS;
+      const base = histCol * WATERFALL_ROWS;
+      const ageFade = 0.45 + 0.55 * (col / (WATERFALL_COLS - 1));
+      const x = startX + col * (colW + gap);
+      for (let row = 0; row < WATERFALL_ROWS; row += 1) {
+        const val = hist[base + row] * ageFade;
+        if (val >= lo && val < hi) {
+          const y = startY + (WATERFALL_ROWS - 1 - row) * (rowH + gap);
+          ctx.rect(x, y, colW, rowH);
+          has = true;
+        }
+      }
+    }
+    if (has) ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** Starburst: glowing centre rail with sharp tapered laser needles radiating
+ *  up and down and bright diamond tips at held peaks. */
+function drawSpark(view) {
+  const { ctx, g, lit, peak } = view;
+  const { bars, barWidth, barGap, left, baseY, unit, usedW } = g;
+  const w = view.width;
+  const h = view.height;
+  const halfBase = Math.max(1, Math.min(barWidth * 0.45, unit * 2.5));
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = view.fill;
+  ctx.globalAlpha = Math.min(1, view.colors.offAlpha * 1.5);
+  ctx.fillRect(left, Math.max(0, baseY - Math.floor(unit / 2)), usedW, Math.max(1, unit));
+
+  // Tapered diamond spikes up & down from centre rail
+  ctx.globalAlpha = 1;
+  ctx.beginPath();
+  let any = false;
+  for (let i = 0; i < bars; i += 1) {
+    const len = lit[i];
+    if (len <= 0) continue;
+    const cx = left + i * (barWidth + barGap) + barWidth / 2;
+    const topY = Math.max(0, baseY - len);
+    const botY = Math.min(h, baseY + len);
+    ctx.moveTo(cx - halfBase, baseY);
+    ctx.lineTo(cx, topY);
+    ctx.lineTo(cx + halfBase, baseY);
+    ctx.lineTo(cx, botY);
+    ctx.closePath();
+    any = true;
+  }
+  if (any) ctx.fill();
+
+  // Bright starburst diamond tips at held peaks
+  if (view.peakHold) {
+    const tip = Math.max(1.5, Math.min(barWidth * 0.4, unit * 2.2));
+    ctx.fillStyle = view.crest;
+    ctx.beginPath();
+    let hasPeak = false;
+    for (let i = 0; i < bars; i += 1) {
+      if (peak[i] < 0) continue;
+      const cx = left + i * (barWidth + barGap) + barWidth / 2;
+      const pyTop = Math.max(tip, baseY - peak[i] - 1);
+      const pyBot = Math.min(h - tip, baseY + peak[i] + 1);
+      ctx.moveTo(cx, pyTop - tip);
+      ctx.lineTo(cx + tip, pyTop);
+      ctx.lineTo(cx, pyTop + tip);
+      ctx.lineTo(cx - tip, pyTop);
+      ctx.closePath();
+      ctx.moveTo(cx, pyBot - tip);
+      ctx.lineTo(cx + tip, pyBot);
+      ctx.lineTo(cx, pyBot + tip);
+      ctx.lineTo(cx - tip, pyBot);
+      ctx.closePath();
+      hasPeak = true;
+    }
+    if (hasPeak) ctx.fill();
+  }
 }
 
 function addBar(ctx, x, y, w, h, radii) {
@@ -873,15 +1498,21 @@ function drawWave(view) {
 }
 
 const STYLE_DRAWERS = Object.freeze({
-  vu: drawRows,
-  blocks: drawRows,
+  vu: drawVu,
   mirror: drawRows,
-  dual: drawDual,
-  smooth: drawSmooth,
-  dots: drawDots,
-  ember: drawEmber,
-  horizon: drawHorizon,
   wave: drawWave,
+  radial: drawRadial,
+  matrix: drawMatrix,
+  smooth: drawSmooth,
+  ribbons: drawRibbons,
+  dots: drawDots,
+  pulse: drawPulse,
+  ember: drawEmber,
+  dual: drawDual,
+  waterfall: drawWaterfall,
+  horizon: drawHorizon,
+  blocks: drawRows,
+  spark: drawSpark,
 });
 
 /** The three colours (low, middle, high) of a palette, or null for Rainbow. */
@@ -892,7 +1523,7 @@ function paletteColors(palette, colors) {
 }
 
 /** The gradient a look fills with: bottom to top (centre out for the mirrored
- *  looks), or across the bands for Rainbow. */
+ *  looks, left to right for horizontal looks), or across the bands for Rainbow. */
 function makeGradient(ctx, def, g, colors, rainbow) {
   if (typeof ctx.createLinearGradient !== 'function') return colors ? colors[1] : '#5eead4';
   if (rainbow) {
@@ -901,6 +1532,11 @@ function makeGradient(ctx, def, g, colors, rainbow) {
     return gradient;
   }
   const stops = def.zoned ? ZONED_STOPS : SMOOTH_STOPS;
+  if (def.horizontal) {
+    const gradient = ctx.createLinearGradient(g.left, 0, g.left + Math.max(1, g.usedW), 0);
+    for (let index = 0; index < stops.length; index += 1) gradient.addColorStop(stops[index][0], colors[stops[index][1]]);
+    return gradient;
+  }
   const yTop = g.baseY - g.usedH;
   if (def.mirror) {
     const gradient = ctx.createLinearGradient(0, yTop, 0, g.baseDown + g.usedH);
@@ -961,6 +1597,8 @@ export function createPlayerMeter({
     envY2: new Float32Array(bars + 2),
     waveX: new Float32Array(WAVE_POINTS),
     waveY: new Float32Array(WAVE_POINTS),
+    wfHist: new Float32Array(WATERFALL_COLS * WATERFALL_ROWS),
+    wfHead: 0,
   };
   let ctx = null;
   let layout = null;
@@ -1163,6 +1801,8 @@ export function createPlayerMeter({
       lit.fill(0);
       peak.fill(-1);
       state.tops.fill(0);
+      view.wfHist.fill(0);
+      view.wfHead = 0;
       resetWave(wave);
       if (shown) rebuildGeometry();
     }

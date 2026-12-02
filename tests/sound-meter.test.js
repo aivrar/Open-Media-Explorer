@@ -1036,7 +1036,10 @@ test('switched off, the meter stays hidden at every width', async () => {
 
 /* ---------------- Looks: ten styles, seven palettes, bands, peak hold ---------------- */
 
-const LOOK_STYLES = ['led', 'vu', 'mirror', 'smooth', 'dots', 'blocks', 'wave', 'dual', 'ember', 'horizon'];
+const LOOK_STYLES = [
+  'led', 'vu', 'mirror', 'wave', 'radial', 'matrix', 'smooth', 'ribbons',
+  'dots', 'pulse', 'ember', 'dual', 'waterfall', 'horizon', 'blocks', 'spark',
+];
 const LOOK_PALETTES = ['theme', 'hifi', 'neon', 'sunset', 'ocean', 'rainbow', 'amber'];
 const DOT = String.fromCharCode(0xb7);
 
@@ -1055,7 +1058,7 @@ function recordingCanvas(width = 90, height = 36) {
   let fill = '';
   Object.defineProperty(ctx, 'globalAlpha', { get: () => alpha, set(value) { alpha = value; if (!(value >= 0 && value <= 1)) bad.push(`alpha ${value}`); } });
   Object.defineProperty(ctx, 'fillStyle', { get: () => fill, set(value) { fill = value; fillStyles.push(value); } });
-  for (const name of ['clearRect', 'beginPath', 'rect', 'fill', 'moveTo', 'lineTo', 'quadraticCurveTo', 'closePath', 'stroke', 'fillRect', 'roundRect']) {
+  for (const name of ['clearRect', 'beginPath', 'rect', 'fill', 'moveTo', 'lineTo', 'quadraticCurveTo', 'arc', 'closePath', 'stroke', 'fillRect', 'roundRect']) {
     ctx[name] = (...args) => {
       calls.push(name);
       if (args.some((value) => typeof value === 'number' && !Number.isFinite(value))) bad.push(`${name} ${args}`);
@@ -1106,10 +1109,12 @@ function lookMeter(options = {}, size = [90, 36], dpr = 1) {
   return { meter, canvas, signal, ctx: canvas.ctx, listener: [...signal.subs][0] };
 }
 
-test('the ten styles, seven palettes and four band counts are listed in order and match the saved settings', () => {
+test('the sixteen styles, seven palettes and four band counts are listed in order and match the saved settings', () => {
   assert.deepEqual(METER_STYLE_OPTIONS.map((option) => option.id), LOOK_STYLES);
   assert.deepEqual(METER_STYLE_OPTIONS.map((option) => option.label), [
-    'Classic LED', 'Hi-Fi VU', 'Mirror', 'Smooth Bars', 'Peak Dots', 'Retro Blocks', 'Scope Wave', 'Dual Rail', 'Fire Glow', 'Spectrum Ribbon',
+    'Classic LED', 'Analog VU', 'Mirror', 'Scope Wave', 'Arc Gauge', 'Dot Matrix',
+    'Smooth Bars', 'Harmonic Ribbons', 'Peak Dots', 'Pulse Rings', 'Fire Glow',
+    'Stereo Rails', 'Waterfall', 'Spectrum Ribbon', 'Retro Blocks', 'Starburst',
   ]);
   assert.deepEqual(METER_PALETTE_OPTIONS.map((option) => option.id), LOOK_PALETTES);
   assert.deepEqual(METER_PALETTE_OPTIONS.map((option) => option.label), [
@@ -1129,7 +1134,7 @@ test('the ten styles, seven palettes and four band counts are listed in order an
   assert.equal(meterBandCount(7), 14);
 });
 
-test('the style button cycles through all ten styles and wraps round to the first', () => {
+test('the style button cycles through all sixteen styles and wraps round to the first', () => {
   const seen = [];
   let current = 'led';
   for (let step = 0; step < LOOK_STYLES.length; step += 1) {
@@ -1137,8 +1142,8 @@ test('the style button cycles through all ten styles and wraps round to the firs
     current = nextMeterStyle(current);
   }
   assert.deepEqual(seen, LOOK_STYLES);
-  assert.equal(current, 'led', 'back at the start after ten');
-  assert.equal(nextMeterStyle('horizon'), 'led');
+  assert.equal(current, 'led', 'back at the start after sixteen');
+  assert.equal(nextMeterStyle('spark'), 'led');
   assert.equal(nextMeterStyle('nope'), 'vu', 'an unknown style counts as Classic LED');
   assert.equal(nextMeterStyle(undefined), 'vu');
   assert.deepEqual(meterAppearanceFromSettings({}), { style: 'led', palette: 'theme', bars: 14, peakHold: true });
@@ -1480,7 +1485,7 @@ test('the player bar meter is a keyboard-reachable button that cycles the style,
   root.dispatchEvent(new Event('click'));
   assert.deepEqual(saved, [{ meterStyle: 'vu' }], 'a click saves the next style');
   assert.equal(meters[0].appearance.style, 'vu');
-  assert.equal(root.getAttribute('title'), `Sound meter: Hi-Fi VU ${DOT} Click to switch style`);
+  assert.equal(root.getAttribute('title'), `Sound meter: Analog VU ${DOT} Click to switch style`);
   assert.equal(root.getAttribute('aria-label'), root.getAttribute('title'));
   const enter = key('Enter');
   root.dispatchEvent(enter);
@@ -1488,23 +1493,26 @@ test('the player bar meter is a keyboard-reachable button that cycles the style,
   assert.equal(enter.defaultPrevented, true);
   const space = key(' ');
   root.dispatchEvent(space);
-  assert.equal(settings.meterStyle, 'smooth');
+  assert.equal(settings.meterStyle, 'wave');
   assert.equal(space.defaultPrevented, true, 'Space does not scroll the page');
   const other = key('a');
   root.dispatchEvent(other);
   root.dispatchEvent(key('Tab'));
   root.dispatchEvent(key('Escape'));
-  assert.equal(settings.meterStyle, 'smooth', 'other keys do nothing');
+  assert.equal(settings.meterStyle, 'wave', 'other keys do nothing');
   assert.equal(other.defaultPrevented, false);
   assert.equal(saved.length, 3);
-  assert.deepEqual(meters[0].appearance, { style: 'smooth', palette: 'neon', bars: 14, peakHold: false });
-  // Eight more clicks go round the other styles and back to Classic LED.
+  assert.deepEqual(meters[0].appearance, { style: 'wave', palette: 'neon', bars: 14, peakHold: false });
+  // Fourteen more clicks go round the other styles and back to Classic LED -> Analog VU.
   const order = [];
-  for (let step = 0; step < 8; step += 1) {
+  for (let step = 0; step < 14; step += 1) {
     root.dispatchEvent(new Event('click'));
     order.push(settings.meterStyle);
   }
-  assert.deepEqual(order, ['dots', 'blocks', 'wave', 'dual', 'ember', 'horizon', 'led', 'vu']);
+  assert.deepEqual(order, [
+    'radial', 'matrix', 'smooth', 'ribbons', 'dots', 'pulse', 'ember',
+    'dual', 'waterfall', 'horizon', 'blocks', 'spark', 'led', 'vu',
+  ]);
   // A change made anywhere else (the Now Playing controls) reaches the bar meter and its label.
   for (const fn of listeners) fn({ ...settings, meterStyle: 'ember', meterPalette: 'sunset', meterPeakHold: true, meterBands: 32 });
   assert.deepEqual(meters[0].appearance, { style: 'ember', palette: 'sunset', bars: 14, peakHold: true });

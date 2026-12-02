@@ -460,13 +460,13 @@ test('knob drag and wheel turn the real range input and redraw the EQ curve', ()
     knob.hasPointerCapture = (id) => captured === id;
     knob.releasePointerCapture = () => { captured = null; };
 
-    const down = fire(root, 'pointerdown', knob, { button: 0, pointerId: 7, clientY: 200 });
+    const down = fire(root, 'pointerdown', knob, { button: 0, pointerId: 7, clientX: 100, clientY: 200 });
     assert.equal(down.defaultPrevented, true);
     assert.equal(captured, 7);
     assert.equal(document.activeElement, slider, 'the hidden range input takes focus');
     assert.equal(host.classList.contains('is-dragging'), true);
-    // 40 px up is a quarter of the 160 px travel: 67.5 degrees, +3 dB.
-    fire(root, 'pointermove', knob, { pointerId: 7, clientY: 160 });
+    // 60 px up is a quarter of the 240 px travel: 67.5 degrees, +3 dB.
+    fire(root, 'pointermove', knob, { pointerId: 7, clientX: 100, clientY: 140 });
     assert.equal(slider.value, '3');
     assert.equal(host.style['--eq-knob-angle'], '67.5deg');
     assert.equal(host.style['--eq-arc-from'], '135.0px');
@@ -474,7 +474,12 @@ test('knob drag and wheel turn the real range input and redraw the EQ curve', ()
     assert.equal(host.classList.contains('is-changed'), true);
     assert.notEqual(curvePath.getAttribute('d'), flatCurve, 'the response curve follows the knob');
     assert.match(fillPath.getAttribute('d'), /^M0\.0 [\d.]+ .* L640\.0 58 L0 58 Z$/);
-    fire(root, 'pointermove', knob, { pointerId: 8, clientY: 0 });
+    // Dragging right (horizontal) turns clockwise too; dragging left returns back to +3 dB.
+    fire(root, 'pointermove', knob, { pointerId: 7, clientX: 130, clientY: 140 });
+    assert.equal(slider.value, '4.5', 'horizontal drag right increases cleanly');
+    fire(root, 'pointermove', knob, { pointerId: 7, clientX: 100, clientY: 140 });
+    assert.equal(slider.value, '3', 'horizontal drag left decreases cleanly');
+    fire(root, 'pointermove', knob, { pointerId: 8, clientX: 100, clientY: 0 });
     assert.equal(slider.value, '3', 'another pointer does not turn it');
     fire(root, 'pointerup', knob, { pointerId: 7 });
     assert.equal(captured, null);

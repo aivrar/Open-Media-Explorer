@@ -198,6 +198,11 @@ export function renderAbout(host) {
             <a href="${PROJECT_URL}/releases" target="_blank" rel="noopener noreferrer">Release history and downloads</a><br>
             <span class="about-build-line">Runtime: bundled Python + localhost HTTP server + WebView2 shell.</span>
           </p>
+          <p class="about-updates-note">
+            Check for updates often — new features, stream fixes, and polish arrive regularly.
+            Open <strong>Settings &gt; Updates</strong> and click <strong>Check for updates</strong>,
+            or visit <a href="${PROJECT_URL}/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>.
+          </p>
         </section>
 
       </div>

@@ -1,5 +1,5 @@
 const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/about-credits-load-B4Ogd2Fm.js","assets/scenes-CrdJ4Qnl.js","assets/preload-helper-Cwb9H5Wa.js"])))=>i.map(i=>d[i]);
-import{r as u,t as p}from"./sources-Dvd6viDy.js";import"./processor-budget-CxltLoGI.js";import{t as m}from"./preload-helper-Cwb9H5Wa.js";var g="0.2.0",h="https://github.com/aivrar/Open-Media-Explorer";function R(t){t.innerHTML=`
+import{r as u,t as p}from"./sources-CemvA3tl.js";import"./processor-budget-CxltLoGI.js";import{t as m}from"./preload-helper-Cwb9H5Wa.js";var g="0.2.0",l="https://github.com/aivrar/Open-Media-Explorer";function R(t){t.innerHTML=`
     <div class="about-root">
       <div class="about-page">
 
@@ -8,7 +8,7 @@ import{r as u,t as p}from"./sources-Dvd6viDy.js";import"./processor-budget-CxltL
           <p class="about-tagline">
             Radio, live TV, podcasts, public archives, and independent media in one portable player.
           </p>
-          <a class="about-project-link" href="${h}" target="_blank" rel="noopener noreferrer">
+          <a class="about-project-link" href="${l}" target="_blank" rel="noopener noreferrer">
             View World Media on GitHub <span aria-hidden="true">↗</span>
           </a>
         </header>
@@ -181,11 +181,16 @@ import{r as u,t as p}from"./sources-Dvd6viDy.js";import"./processor-budget-CxltL
           <p class="about-version">
             World Media v${g}<br>
             Windows-native desktop build.<br>
-            <a href="${h}/releases" target="_blank" rel="noopener noreferrer">Release history and downloads</a><br>
+            <a href="${l}/releases" target="_blank" rel="noopener noreferrer">Release history and downloads</a><br>
             <span class="about-build-line">Runtime: bundled Python + localhost HTTP server + WebView2 shell.</span>
+          </p>
+          <p class="about-updates-note">
+            Check for updates often — new features, stream fixes, and polish arrive regularly.
+            Open <strong>Settings &gt; Updates</strong> and click <strong>Check for updates</strong>,
+            or visit <a href="${l}/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>.
           </p>
         </section>
 
       </div>
     </div>
-  `,E(t)}var b=Object.freeze(["At Balanced and High the Visualizer can also draw a Very high picture quality on large screens such as 2560 x 1440 (the heaviest scenes stay at High). At High, three of the simulations also start at a larger size at High quality.","No level shows more effects or overlays at once. It stays at three of each, because only combinations of up to three have been checked for flashes and brightness, and each one added multiplies the ways they can brighten together."]);function f(t=!0){return t?b.map(e=>`<p data-about-processor-extras>${o(e)}</p>`).join(""):""}var y="The Visualizer credits could not be loaded. They are also in the ",T="packaged third-party notices";function E(t,{load:e=()=>m(()=>import("./about-credits-load-B4Ogd2Fm.js"),__vite__mapDeps([0,1,2])),doc:s=typeof document>"u"?null:document}={}){const a=t.querySelector("[data-about-credits-slot]");return!a||!s?Promise.resolve():Promise.resolve().then(e).then(({visualizerCredits:n})=>{a.isConnected&&a.replaceWith(n(s))}).catch(n=>{console.error("about: visualizer credits:",n);const i=s.createElement("section");i.className="about-section",i.setAttribute("data-about-credits-failed","");const l=s.createElement("p"),d=s.createElement("span");d.textContent=y;const r=s.createElement("a");r.setAttribute("href","/THIRD_PARTY_NOTICES.txt"),r.setAttribute("target","_blank"),r.setAttribute("rel","noreferrer"),r.textContent=T;const c=s.createElement("span");c.textContent=".",l.append(d,r,c),i.append(l),a.replaceChildren(i)})}function o(t){return String(t).replace(/[&<>"']/g,e=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[e])}function I(t){return String(t).replace(/^https?:\/\//,"")}export{y as CREDITS_FAILED_TEXT,T as NOTICES_LINK_TEXT,b as PROCESSOR_EXTRAS_TEXT,f as processorExtrasParagraph,R as renderAbout,E as showVisualizerCredits};
+  `,E(t)}var b=Object.freeze(["At Balanced and High the Visualizer can also draw a Very high picture quality on large screens such as 2560 x 1440 (the heaviest scenes stay at High). At High, three of the simulations also start at a larger size at High quality.","No level shows more effects or overlays at once. It stays at three of each, because only combinations of up to three have been checked for flashes and brightness, and each one added multiplies the ways they can brighten together."]);function f(t=!0){return t?b.map(e=>`<p data-about-processor-extras>${o(e)}</p>`).join(""):""}var y="The Visualizer credits could not be loaded. They are also in the ",T="packaged third-party notices";function E(t,{load:e=()=>m(()=>import("./about-credits-load-B4Ogd2Fm.js"),__vite__mapDeps([0,1,2])),doc:s=typeof document>"u"?null:document}={}){const a=t.querySelector("[data-about-credits-slot]");return!a||!s?Promise.resolve():Promise.resolve().then(e).then(({visualizerCredits:n})=>{a.isConnected&&a.replaceWith(n(s))}).catch(n=>{console.error("about: visualizer credits:",n);const i=s.createElement("section");i.className="about-section",i.setAttribute("data-about-credits-failed","");const d=s.createElement("p"),c=s.createElement("span");c.textContent=y;const r=s.createElement("a");r.setAttribute("href","/THIRD_PARTY_NOTICES.txt"),r.setAttribute("target","_blank"),r.setAttribute("rel","noreferrer"),r.textContent=T;const h=s.createElement("span");h.textContent=".",d.append(c,r,h),i.append(d),a.replaceChildren(i)})}function o(t){return String(t).replace(/[&<>"']/g,e=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[e])}function I(t){return String(t).replace(/^https?:\/\//,"")}export{y as CREDITS_FAILED_TEXT,T as NOTICES_LINK_TEXT,b as PROCESSOR_EXTRAS_TEXT,f as processorExtrasParagraph,R as renderAbout,E as showVisualizerCredits};

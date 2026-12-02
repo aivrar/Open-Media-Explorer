@@ -35,9 +35,10 @@ const GRAPH_DB = 18;
 const GRAPH_GRID_DB = Object.freeze([12, 6, -6, -12]);
 // Rotary knobs turn through 270 degrees, 0 at the top.
 const KNOB_HALF = 135;
-const KNOB_DRAG_PX = 160;
+const KNOB_DRAG_PX = 240;
 const KNOB_Q_WHEEL_DEG = 270 / 40;
 const WHEEL_NOTCH_PX = 100;
+const KNOB_HINT = 'Drag up/right or down/left to turn (Shift for fine), scroll, or double-click to reset';
 
 let activeOverlay = null;
 
@@ -83,7 +84,7 @@ function knobMarkup() {
   }).join(' ');
   // One 270-degree arc; pathLength makes dash lengths read as degrees.
   const arc = 'M13.62 50.38 A26 26 0 1 1 50.38 50.38';
-  return `<i class="eq-knob" data-eq-knob aria-hidden="true">
+  return `<i class="eq-knob" data-eq-knob title="${KNOB_HINT}" aria-hidden="true">
       <svg viewBox="0 0 64 64" focusable="false">
         <path class="eq-knob-ticks" d="${ticks}" />
         <path class="eq-knob-track" d="${arc}" pathLength="270" />
@@ -614,16 +615,26 @@ function buildOverlay() {
     const host = knob.closest('[data-eq-control]');
     host.classList.add('is-dragging');
     drag = {
-      id: event.pointerId, knob, slider, host, y: event.clientY,
+      id: event.pointerId, knob, slider, host,
+      x: Number.isFinite(event.clientX) ? event.clientX : 0,
+      y: Number.isFinite(event.clientY) ? event.clientY : 0,
       angle: eqKnobAngle(slider.dataset.kind, controlValue(slider)),
     };
   });
   root.addEventListener('pointermove', (event) => {
     if (drag?.id !== event.pointerId || drag.slider.disabled) return;
-    // Drag up to turn clockwise; Shift turns four times finer.
+    // Drag up or right to turn clockwise, down or left to turn counter-clockwise.
+    // Blend the secondary axis at half weight so curving naturally around the
+    // knob never reverses direction and diagonals stay smooth; Shift is 4x finer.
+    const nextX = Number.isFinite(event.clientX) ? event.clientX : drag.x;
+    const nextY = Number.isFinite(event.clientY) ? event.clientY : drag.y;
+    const dx = nextX - drag.x;
+    const dy = drag.y - nextY;
+    const delta = Math.abs(dx) >= Math.abs(dy) ? dx + dy * 0.5 : dy + dx * 0.5;
     const scale = (2 * KNOB_HALF / KNOB_DRAG_PX) * (event.shiftKey ? 0.25 : 1);
-    const angle = Math.max(-KNOB_HALF, Math.min(KNOB_HALF, drag.angle + (drag.y - event.clientY) * scale));
-    drag.y = event.clientY;
+    const angle = Math.max(-KNOB_HALF, Math.min(KNOB_HALF, drag.angle + delta * scale));
+    drag.x = nextX;
+    drag.y = nextY;
     drag.angle = angle;
     setControl(drag.slider, eqKnobValue(drag.slider.dataset.kind, angle));
   });

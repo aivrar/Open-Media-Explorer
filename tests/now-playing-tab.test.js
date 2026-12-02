@@ -1797,7 +1797,10 @@ function pressed(chips) {
   return chips.filter(([, chip]) => chip.getAttribute('aria-pressed') === 'true').map(([value]) => value);
 }
 
-const STYLE_IDS = ['led', 'vu', 'mirror', 'smooth', 'dots', 'blocks', 'wave', 'dual', 'ember', 'horizon'];
+const STYLE_IDS = [
+  'led', 'vu', 'mirror', 'wave', 'radial', 'matrix', 'smooth', 'ribbons',
+  'dots', 'pulse', 'ember', 'dual', 'waterfall', 'horizon', 'blocks', 'spark',
+];
 const PALETTE_IDS = ['theme', 'hifi', 'neon', 'sunset', 'ocean', 'rainbow', 'amber'];
 
 test('Customize meter is one button under the meter and the panel is closed until it is asked', (t) => {
@@ -1853,14 +1856,16 @@ test('Escape closes the panel and puts focus back on its button; other keys and 
   assert.equal(focused, 1);
 });
 
-test('the panel offers all ten styles, seven colors with swatches, four band counts, peak hold On and Off, and Reset', (t) => {
+test('the panel offers all sixteen styles, seven colors with swatches, four band counts, peak hold On and Off, and Reset', (t) => {
   const h = harness({ item: radio(), playing: true });
   t.after(() => h.view.destroy());
   const { meterPanel, meterStyleSelect, meterPaletteChips, meterBandChips, meterPeakChips, meterReset } = h.view.parts;
   const labels = (node) => node.children.map((child) => child.textContent);
   assert.deepEqual(meterStyleSelect.children.map((option) => option.getAttribute('value')), STYLE_IDS);
   assert.deepEqual(labels(meterStyleSelect), [
-    'Classic LED', 'Hi-Fi VU', 'Mirror', 'Smooth Bars', 'Peak Dots', 'Retro Blocks', 'Scope Wave', 'Dual Rail', 'Fire Glow', 'Spectrum Ribbon',
+    'Classic LED', 'Analog VU', 'Mirror', 'Scope Wave', 'Arc Gauge', 'Dot Matrix',
+    'Smooth Bars', 'Harmonic Ribbons', 'Peak Dots', 'Pulse Rings', 'Fire Glow',
+    'Stereo Rails', 'Waterfall', 'Spectrum Ribbon', 'Retro Blocks', 'Starburst',
   ]);
   assert.equal(meterStyleSelect.tagName, 'SELECT');
   const rows = meterPanel.children.slice(0, 4);

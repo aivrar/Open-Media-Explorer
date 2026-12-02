@@ -503,11 +503,13 @@ html, body {
   appearance: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: var(--topbar-control-height);
   gap: var(--topbar-gap);
   /* Used once per session: a quiet outline that only turns red on hover. */
   background: transparent;
   color: var(--text-dim);
-  padding: 0 9px;
+  padding: 0 7px;
   font: inherit;
   font-size: 12px;
   font-weight: 600;

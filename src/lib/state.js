@@ -149,7 +149,8 @@ export function saveVolume(pct) {
 }
 
 export const METER_STYLES = Object.freeze([
-  'led', 'vu', 'mirror', 'smooth', 'dots', 'blocks', 'wave', 'dual', 'ember', 'horizon',
+  'led', 'vu', 'mirror', 'wave', 'radial', 'matrix', 'smooth', 'ribbons',
+  'dots', 'pulse', 'ember', 'dual', 'waterfall', 'horizon', 'blocks', 'spark',
 ]);
 export const METER_PALETTES = Object.freeze([
   'theme', 'hifi', 'neon', 'sunset', 'ocean', 'rainbow', 'amber',
