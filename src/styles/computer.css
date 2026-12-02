@@ -285,7 +285,7 @@
 }
 .computer-table-tracks [data-column="title"] { width: 44%; }
 
-.computer-table tbody tr[tabindex] { cursor: default; }
+.computer-table tbody tr[tabindex] { cursor: pointer; }
 .computer-table tr[tabindex]:hover { background: var(--bg-elev-1); }
 .computer-root .has-error { color: var(--text-dim); }
 .computer-album-card.has-error .computer-cover { opacity: .65; }

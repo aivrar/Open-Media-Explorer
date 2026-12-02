@@ -159,9 +159,19 @@ export function mountComputerTable(host, {
     });
 
     let openOnClick;
-    node.addEventListener('click', () => { if (openOnClick) action(); });
+    let lastClickAt = 0;
+    const isInteractiveChild = (target) => Boolean(target && (target.tagName === 'BUTTON' || target.closest?.('button')));
+    node.addEventListener('click', (event) => {
+      if (isInteractiveChild(event.target)) return;
+      if ((event.detail ?? 1) > 1) return;
+      lastClickAt = Date.now();
+      action();
+    });
     node.addEventListener('dblclick', (event) => {
-      if (!openOnClick && event.target.tagName !== 'BUTTON') action();
+      if (openOnClick || isInteractiveChild(event.target)) return;
+      // Avoid double-triggering after a real single-click; still honor standalone synthetic dblclick.
+      if (lastClickAt && (Date.now() - lastClickAt) <= 500) return;
+      action();
     });
     node.addEventListener('keydown', (event) => {
       if (event.target !== node || event.key !== 'Enter' || event.repeat) return;

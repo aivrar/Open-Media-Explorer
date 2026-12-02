@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import {
-  activeTunerStop, computerSelection, computerStops, favoriteComputerStops, playingBand, tunerFollow, visibleBands,
+  activeTunerStop, BAND_ORDER, computerSelection, computerStops, favoriteComputerStops, interleaveBandLists, mixedBandsLabel,
+  mixedStopsCaption, normalizeSelectedBands, ownStopBand, ownStopTag, playingBand, sameSelectedBands, toggleSelectedBands,
+  tunerFollow, visibleBands,
 } from '../src/modes/tuner-media.js';
+import { isMixedBands, tunerBand, tunerSelectedBands } from '../src/modes/tuner.js';
 import { tunerStageLayout } from '../src/modes/tuner-layout.js';
 import { PART_RESUME_KEY } from '../src/lib/part-resume.js';
 
@@ -169,4 +173,367 @@ test('large libraries reuse their indexes until the snapshot changes', t => {
     t.diagnostic(band + ' index ' + Math.round(elapsed) + ' ms');
   }
   assert.notEqual(computerStops(rows.slice(0, 10), 'music'), computerStops(rows, 'music'));
+});
+
+/* ---------------- Mixed bands: more than one band on the dial ---------------- */
+
+const ALL_BANDS = ['favorites', ...BAND_ORDER];
+const stopOf = (id, extra = {}) => ({ id, title: id, ...extra });
+
+test('the bands keep the order of the bar, with Web last and Favorites apart', () => {
+  assert.deepEqual([...BAND_ORDER], ['radio', 'tv', 'music', 'videos', 'audiobooks', 'web']);
+});
+
+test('a click on a band from Favorites leaves Favorites for that band alone', () => {
+  for (const band of BAND_ORDER) {
+    assert.deepEqual(toggleSelectedBands(['favorites'], band, ALL_BANDS), [band], band);
+  }
+});
+
+test('clicking more bands adds them in bar order: the second, third and fifth', () => {
+  let bands = ['radio'];
+  bands = toggleSelectedBands(bands, 'music', ALL_BANDS);
+  assert.deepEqual(bands, ['radio', 'music'], 'second');
+  bands = toggleSelectedBands(bands, 'web', ALL_BANDS);
+  assert.deepEqual(bands, ['radio', 'music', 'web'], 'third');
+  bands = toggleSelectedBands(bands, 'tv', ALL_BANDS);
+  assert.deepEqual(bands, ['radio', 'tv', 'music', 'web'], 'fourth, slotted into bar order');
+  bands = toggleSelectedBands(bands, 'videos', ALL_BANDS);
+  assert.deepEqual(bands, ['radio', 'tv', 'music', 'videos', 'web'], 'fifth');
+  bands = toggleSelectedBands(bands, 'audiobooks', ALL_BANDS);
+  assert.deepEqual(bands, ['radio', 'tv', 'music', 'videos', 'audiobooks', 'web'], 'all six');
+  assert.deepEqual(toggleSelectedBands(['web'], 'radio', ALL_BANDS), ['radio', 'web'], 'order is the bar, not the clicks');
+  assert.deepEqual(toggleSelectedBands(['videos'], 'tv', ALL_BANDS), ['tv', 'videos']);
+});
+
+test('a click on a band already in a mix takes it out, and one band left is that band alone', () => {
+  const all = ['radio', 'tv', 'music', 'videos', 'audiobooks', 'web'];
+  assert.deepEqual(toggleSelectedBands(all, 'tv', ALL_BANDS), ['radio', 'music', 'videos', 'audiobooks', 'web']);
+  assert.deepEqual(toggleSelectedBands(['radio', 'music', 'web'], 'radio', ALL_BANDS), ['music', 'web']);
+  assert.deepEqual(toggleSelectedBands(['music', 'web'], 'web', ALL_BANDS), ['music']);
+  assert.deepEqual(toggleSelectedBands(['radio', 'tv'], 'radio', ALL_BANDS), ['tv']);
+  // Taken out and put back: the same mix.
+  const mix = ['radio', 'music', 'web'];
+  assert.deepEqual(toggleSelectedBands(toggleSelectedBands(mix, 'music', ALL_BANDS), 'music', ALL_BANDS), mix);
+});
+
+test('a click can never leave no band: the last band stays and is asked again', () => {
+  for (const band of BAND_ORDER) {
+    assert.deepEqual(toggleSelectedBands([band], band, ALL_BANDS), [band], band);
+  }
+  // Taking every band of a mix out one by one stops at the last one.
+  let bands = ['radio', 'tv', 'music', 'videos', 'audiobooks', 'web'];
+  for (const band of ['web', 'audiobooks', 'videos', 'music', 'tv', 'radio', 'radio']) {
+    bands = toggleSelectedBands(bands, band, ALL_BANDS);
+    assert.ok(bands.length >= 1, band);
+  }
+  assert.deepEqual(bands, ['radio']);
+  assert.deepEqual(toggleSelectedBands([], 'radio', ALL_BANDS), ['radio'], 'nothing selected is Radio, then toggled');
+});
+
+test('Favorites clears a mix and stands alone', () => {
+  assert.deepEqual(toggleSelectedBands(['radio', 'music', 'web'], 'favorites', ALL_BANDS), ['favorites']);
+  assert.deepEqual(toggleSelectedBands(['favorites'], 'favorites', ALL_BANDS), ['favorites']);
+  assert.deepEqual(toggleSelectedBands(['radio'], 'favorites', ALL_BANDS), ['favorites']);
+  // With no favorites on the bar there is nothing to switch to.
+  const noFavorites = BAND_ORDER;
+  assert.deepEqual(toggleSelectedBands(['radio', 'music'], 'favorites', noFavorites), ['radio', 'music']);
+});
+
+test('toggling follows the bar: hidden bands are not added, and hidden ones in the mix are dropped', () => {
+  const bar = ['radio', 'tv', 'music'];
+  assert.deepEqual(toggleSelectedBands(['radio'], 'web', bar), ['radio']);
+  assert.deepEqual(toggleSelectedBands(['radio'], 'videos', bar), ['radio']);
+  assert.deepEqual(toggleSelectedBands(['radio'], 'nonsense', bar), ['radio']);
+  assert.deepEqual(toggleSelectedBands(['radio', 'videos', 'web'], 'music', bar), ['radio', 'music']);
+  assert.deepEqual(toggleSelectedBands(['favorites'], 'music', ['radio', 'tv', 'music']), ['music'],
+    'Favorites gone from the bar: the new band alone');
+});
+
+test('toggling never changes the list it was given', () => {
+  const current = Object.freeze(['radio', 'music']);
+  const visible = Object.freeze([...ALL_BANDS]);
+  assert.deepEqual(toggleSelectedBands(current, 'tv', visible), ['radio', 'tv', 'music']);
+  assert.deepEqual(toggleSelectedBands(current, 'radio', visible), ['music']);
+  assert.deepEqual([...current], ['radio', 'music']);
+  assert.notEqual(toggleSelectedBands(current, 'radio', 'oops'), current);
+});
+
+test('the bands kept are those on the bar, once each, in bar order; none left is Radio', () => {
+  assert.deepEqual(normalizeSelectedBands(['web', 'radio', 'radio', 'music'], ALL_BANDS), ['radio', 'music', 'web']);
+  assert.deepEqual(normalizeSelectedBands(['music', 'videos'], ['radio', 'tv']), ['radio']);
+  assert.deepEqual(normalizeSelectedBands([], ALL_BANDS), ['radio']);
+  assert.deepEqual(normalizeSelectedBands(undefined, ALL_BANDS), ['radio']);
+  assert.deepEqual(normalizeSelectedBands(['favorites', 'radio', 'music'], ALL_BANDS), ['favorites']);
+  assert.deepEqual(normalizeSelectedBands(['favorites', 'radio', 'music'], BAND_ORDER), ['radio', 'music'],
+    'Favorites not on the bar: dropped');
+  assert.deepEqual(normalizeSelectedBands(['tv', 'bogus'], ALL_BANDS), ['tv']);
+  assert.equal(sameSelectedBands(['radio', 'tv'], ['radio', 'tv']), true);
+  assert.equal(sameSelectedBands(['radio', 'tv'], ['tv', 'radio']), false);
+  assert.equal(sameSelectedBands(['radio'], ['radio', 'tv']), false);
+  assert.equal(sameSelectedBands(null, []), true);
+});
+
+test('a mix takes its stops in turn from each band, so a long list cannot bury a short one', () => {
+  const radio = Array.from({ length: 500 }, (_, i) => stopOf('radio:' + i, { type: 'radio' }));
+  const music = ['album:a', 'album:b', 'album:c'].map((id) => stopOf(id, { type: 'audio' }));
+  const web = [stopOf('web:1', { type: 'video' })];
+  const merged = interleaveBandLists([radio, music, web]);
+  assert.deepEqual(merged.slice(0, 8).map((stop) => stop.id), [
+    'radio:0', 'album:a', 'web:1', 'radio:1', 'album:b', 'radio:2', 'album:c', 'radio:3',
+  ]);
+  assert.equal(merged.length, 504);
+  assert.equal(merged.filter((stop) => stop.id.startsWith('album:')).length, 3);
+  // Within the first 10 stops all three bands are heard.
+  const early = new Set(merged.slice(0, 10).map((stop) => stop.id.split(':')[0]));
+  assert.deepEqual([...early].sort(), ['album', 'radio', 'web']);
+  // Each list keeps its own order.
+  assert.deepEqual(merged.filter((stop) => stop.id.startsWith('radio:')).map((stop) => stop.id), radio.map((stop) => stop.id));
+});
+
+test('stops are in turn also when the lists are equal, and a one-band mix is that band as it was', () => {
+  const a = ['a1', 'a2', 'a3'].map((id) => stopOf(id));
+  const b = ['b1', 'b2', 'b3'].map((id) => stopOf(id));
+  assert.deepEqual(interleaveBandLists([a, b]).map((stop) => stop.id), ['a1', 'b1', 'a2', 'b2', 'a3', 'b3']);
+  assert.deepEqual(interleaveBandLists([a]).map((stop) => stop.id), ['a1', 'a2', 'a3']);
+  assert.deepEqual(interleaveBandLists([b, a]).map((stop) => stop.id), ['b1', 'a1', 'b2', 'a2', 'b3', 'a3'],
+    'the first list starts');
+});
+
+test('a stop on the dial already (same id) is never listed twice, in the same list or another', () => {
+  const radio = [stopOf('s1'), stopOf('s2'), stopOf('s1'), stopOf('s3')];
+  const tv = [stopOf('s2'), stopOf('t1'), stopOf('s3'), stopOf('t2')];
+  const merged = interleaveBandLists([radio, tv]);
+  const ids = merged.map((stop) => stop.id);
+  // Round one: s1, s2. Round two: radio's s2 and s1 are on the dial, so its s3; then tv's t1.
+  assert.deepEqual(ids, ['s1', 's2', 's3', 't1', 't2']);
+  assert.equal(new Set(ids).size, ids.length);
+  // The first copy is the one kept.
+  const first = stopOf('same', { source: 'first' });
+  const second = stopOf('same', { source: 'second' });
+  assert.equal(interleaveBandLists([[first], [second]])[0], first);
+  // A skipped copy does not cost the other bands their turn.
+  assert.deepEqual(interleaveBandLists([[stopOf('x'), stopOf('x'), stopOf('y')], [stopOf('p'), stopOf('q')]])
+    .map((stop) => stop.id), ['x', 'p', 'y', 'q']);
+});
+
+test('empty, missing and odd lists are skipped, and the lists given are left alone', () => {
+  assert.deepEqual(interleaveBandLists([]), []);
+  assert.deepEqual(interleaveBandLists(undefined), []);
+  assert.deepEqual(interleaveBandLists(null), []);
+  assert.deepEqual(interleaveBandLists([[], []]), []);
+  assert.deepEqual(interleaveBandLists([[], [stopOf('only')], null, undefined, 'text']).map((stop) => stop.id), ['only']);
+  assert.deepEqual(interleaveBandLists([[null, stopOf('a'), undefined], [stopOf('b')]]).map((stop) => stop.id), ['a', 'b']);
+  // A stop without an id cannot be compared: it stays.
+  assert.equal(interleaveBandLists([[{ title: 'one' }, { title: 'two' }]]).length, 2);
+  const left = Object.freeze([stopOf('l1'), stopOf('l2')]);
+  const right = Object.freeze([stopOf('r1')]);
+  assert.deepEqual(interleaveBandLists(Object.freeze([left, right])).map((stop) => stop.id), ['l1', 'r1', 'l2']);
+  assert.equal(left.length, 2);
+});
+
+test('a big mix is built at once', () => {
+  const lists = [20000, 20000, 5000].map((size, list) => Array.from({ length: size }, (_, i) => stopOf(`l${list}:${i}`)));
+  const start = performance.now();
+  const merged = interleaveBandLists(lists);
+  const elapsed = performance.now() - start;
+  assert.equal(merged.length, 45000);
+  assert.ok(elapsed < 1000, `${Math.round(elapsed)} ms`);
+});
+
+test('the line under a mix names its bands, and says when more are coming', () => {
+  assert.equal(mixedBandsLabel(['radio', 'music', 'web']), 'Radio + Music + Web');
+  assert.equal(mixedBandsLabel(['radio', 'tv', 'music', 'videos', 'audiobooks', 'web']),
+    'Radio + TV + Music + Videos + Audiobooks + Web');
+  assert.equal(mixedBandsLabel([]), '');
+  assert.equal(mixedStopsCaption({ count: 142, bands: ['radio', 'music', 'web'] }), '142 stops across Radio + Music + Web');
+  assert.equal(mixedStopsCaption({ count: 1, bands: ['radio', 'tv'] }), '1 stop across Radio + TV');
+  assert.equal(mixedStopsCaption({ count: 142, bands: ['radio', 'music'], loadingMore: true }),
+    '142 stops across Radio + Music \u00b7 loading more\u2026');
+  assert.equal(mixedStopsCaption({ count: 9, bands: ['radio', 'music'], favorites: true }), '9 favorites across Radio + Music');
+  assert.equal(mixedStopsCaption({ count: 1, bands: ['radio', 'music'], favorites: true }), '1 favorite across Radio + Music');
+  assert.equal(mixedStopsCaption({ count: 4, bands: ['radio', 'music'], favorites: true, groupName: 'Rock' }), '4 favorites in Rock');
+  assert.equal(mixedStopsCaption({ count: 0, bands: ['tv', 'web'] }), '0 stops across TV + Web');
+  assert.equal(mixedStopsCaption({ count: 'x', bands: ['tv', 'web'] }), '0 stops across TV + Web');
+});
+
+test('Computer stops in a mix say what they are: music, video or audiobook', () => {
+  const albums = computerStops(items, 'music').stations;
+  const films = computerStops(items, 'videos').stations;
+  const books = computerStops(items, 'audiobooks').stations;
+  assert.ok(albums.length && films.length && books.length);
+  for (const [stops, band, tag] of [[albums, 'music', 'Music'], [films, 'videos', 'Video'], [books, 'audiobooks', 'Audiobook']]) {
+    for (const stop of stops) {
+      assert.equal(ownStopBand(stop), band);
+      assert.equal(ownStopTag(stop), tag);
+    }
+  }
+  const songs = computerStops(items, 'music', { musicView: 'songs' }).stations;
+  assert.ok(songs.every((stop) => ownStopBand(stop) === 'music'));
+});
+
+test('a mix of Computer bands, live stations and web stops is one dial in turn, and each stop maps to its band', () => {
+  const radio = ['r1', 'r2', 'r3', 'r4'].map((id) => stopOf(id, { type: 'radio', source: 'radio-browser' }));
+  const web = [stopOf('w1', { source: 'browser', type: 'video', stream_kind: 'web' })];
+  const albums = computerStops(items, 'music').stations;
+  const films = computerStops(items, 'videos').stations;
+  const merged = interleaveBandLists([radio, albums, films, web]);
+  assert.equal(merged.length, radio.length + albums.length + films.length + web.length);
+  assert.deepEqual(merged.slice(0, 4).map((stop) => playingBand(stop) || ownStopBand(stop)), ['radio', 'music', 'videos', 'web']);
+  assert.equal(new Set(merged.map((stop) => stop.id)).size, merged.length);
+  // Computer stops keep their files, so the dial can find the playing file and tune it.
+  const album = merged.find((stop) => stop.id.startsWith('album:'));
+  assert.ok(album.entries.length > 0);
+  assert.equal(computerSelection(album, () => true).entries.length, album.entries.length);
+});
+
+test('a single band leaves the Tuner as it was: not a mix, its own band, live bands report Radio or TV', () => {
+  assert.equal(isMixedBands(), false);
+  assert.deepEqual(tunerSelectedBands(), ['radio']);
+  assert.equal(tunerBand(), 'radio');
+  // The list handed out is a copy.
+  tunerSelectedBands().push('tv');
+  assert.deepEqual(tunerSelectedBands(), ['radio']);
+});
+
+const read = async (path) => (await readFile(new URL(`../${path}`, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+
+test('the band buttons add and remove bands, show every chosen one pressed, and say how they work', async () => {
+  const tuner = await read('src/modes/tuner.js');
+  assert.match(tuner, /selectedBands: \['radio'\],/);
+  assert.match(tuner, /const next = toggleSelectedBands\(state\.selectedBands, b, visibleBandIds\(\)\);/);
+  assert.match(tuner, /if \(!sameSelectedBands\(next, state\.selectedBands\)\) \{\n\s+cardArt\.clear\(\);\n\s+shuffleBag\.reset\(\);/);
+  assert.match(tuner, /applySelectedBands\(next\);/);
+  const sync = tuner.slice(tuner.indexOf('function syncBandButtons() {'), tuner.indexOf('// Copy decoded pixels only.'));
+  assert.match(sync, /const active = state\.selectedBands\.includes\(btn\.dataset\.band\);/);
+  assert.match(sync, /btn\.classList\.toggle\('is-active', active\);\n\s+btn\.setAttribute\('aria-pressed', active \? 'true' : 'false'\);/);
+  assert.match(tuner, /const BAND_MIX_HINT = 'Click to include or remove from the Tuner mix';/);
+  assert.match(sync, /BAND_MIX_HINT/);
+  const shell = tuner.slice(tuner.indexOf('function buildShell() {'), tuner.indexOf('function buildVizLevel() {'));
+  assert.match(shell, /const on = state\.selectedBands\.includes\(b\.id\);/);
+  assert.match(shell, /'aria-pressed': on \? 'true' : 'false'/);
+  // The state only ever changes through the two helpers, so band and selection agree.
+  assert.deepEqual(tuner.match(/state\.band = /g), ['state.band = ', 'state.band = ']);
+});
+
+test('a mix is on when more than one band is chosen, and is not a Radio or TV band', async () => {
+  const tuner = await read('src/modes/tuner.js');
+  assert.match(tuner, /export function isMixedBands\(\) \{\n\s+return state\.selectedBands\.length > 1;\n\}/);
+  assert.match(tuner, /export function tunerBand\(\) \{ return !isMixedBands\(\) && isLiveBand\(state\.band\) \? state\.band : ''; \}/);
+  assert.match(tuner, /function applySelectedBands\(next\) \{\n\s+state\.selectedBands = next;\n\s+state\.band = next\[0\];\n\}/);
+  assert.match(tuner, /function setSingleBand\(band\) \{\n\s+state\.band = band;\n\s+state\.selectedBands = \[band\];\n\}/);
+});
+
+test('a mix offers Country for live bands, Show for Music, no Next, and its own Source list', async () => {
+  const tuner = await read('src/modes/tuner.js');
+  const rebuild = tuner.match(/function rebuildSourceSelect\(\) \{[\s\S]*?\n\}/)[0];
+  assert.match(rebuild, /if \(isMixedBands\(\)\) \{\n\s+rebuildMixedSourceSelect\(\);\n\s+return;\n\s+\}/);
+  const mixed = tuner.match(/function rebuildMixedSourceSelect\(\) \{[\s\S]*?\n\}/)[0];
+  assert.match(mixed, /ui\.countrySel\.hidden = ui\.countryLabel\.hidden = !bands\.some\(isLiveBand\);/);
+  assert.match(mixed, /ui\.musicViewLabel\.hidden = ui\.musicViewSel\.hidden = !bands\.includes\('music'\);/);
+  assert.match(mixed, /ui\.nextScopeLabel\.hidden = ui\.nextScopeSel\.hidden = true;/);
+  assert.match(mixed, /text: 'All selected sources'/);
+  assert.match(mixed, /attrs: \{ value: FAVORITES \}, text: '\\u2605 My favorites'/);
+  assert.match(mixed, /for \(const group of groups\)/);
+  assert.match(mixed, /if \(!isFavoritesSource\(state\.sourceFilter\)\) state\.sourceFilter = 'all';/);
+  assert.match(tuner, /return !isMixedBands\(\) && state\.band === 'music' && state\.musicView === 'albums' && state\.nextScope === 'album';/);
+  // The categories offered are those holding a favorite in a chosen band.
+  const groups = tuner.match(/function mixedFavoriteGroupsOf\(bands\) \{[\s\S]*?\n\}/)[0];
+  assert.match(groups, /ownFavoriteGroups\(band\)/);
+  assert.match(groups, /webFavoriteGroups\(\)/);
+  assert.match(groups, /favoriteStations\(favorites, \{ band, country: state\.country, settings \}\)/);
+});
+
+test('a mix loads local stops at once, then live sources as they answer, without touching a single band', async () => {
+  const tuner = await read('src/modes/tuner.js');
+  assert.match(tuner, /if \(isMixedBands\(\)\) \{\n\s+if \(mixedIsLocal\(\)\) loadFavoriteStations\(\);\n\s+else await loadMixedStops\(\{ onlySourceIds, preserve, automatic \}\);\n\s+return;\n\s+\}/);
+  const collect = tuner.match(/function collectMixedStops\(\) \{[\s\S]*?\n\}/)[0];
+  assert.match(collect, /interleaveBandLists\(state\.selectedBands\.map\(/);
+  assert.match(collect, /ownStopView\(band, favoritesOnly, groupId\)\.stations/);
+  assert.match(collect, /webStopsForFilter\(favoritesOnly \? state\.sourceFilter : 'all'\)/);
+  assert.match(collect, /favoriteStations\(favorites, \{ band, country: state\.country, settings, groupId \}\)/);
+  assert.match(collect, /liveSources\(band\)\.flatMap\(/);
+  const load = tuner.slice(tuner.indexOf('async function loadMixedStops('), tuner.indexOf('function applyContentPreference('));
+  assert.match(load, /cachedLiveSourceItems\(cand\.sourceId, \{/);
+  assert.match(load, /catalogScheduler\.enqueue\(\{/);
+  assert.match(load, /priority: CATALOG_PRIORITY\.USER,/);
+  assert.match(load, /await runLiveLoad\(\{\n\s+candidates,\n\s+signal: controller\.signal,/);
+  assert.match(load, /isCurrent: \(\) => gen === state\.loadGen,/);
+  assert.match(load, /onDone: finishLoad,/);
+  assert.match(load, /rebuildMixedList\(selectedId\);/);
+  assert.match(load, /scheduleSourceGrowth\(gen, cand\.source\);/);
+  assert.match(load, /sourceRetries\.fail\(cand, retrySource,/);
+  assert.doesNotMatch(load, /autoRetry\.settle\(|Promise\.allSettled/, 'the one settle stays in finishLoad');
+  // Paged growth works for every chosen live band, and single-band growth is as it was.
+  assert.match(tuner, /const band = source\.types\.find\(\(type\) => state\.selectedBands\.includes\(type\)\) \|\| state\.band;/);
+  assert.match(tuner, /!state\.selectedBands\.includes\(item\.type\) \|\| item\.delivery !== 'live'/);
+  // A reload of the favorites or Computer part never cuts a live mix short.
+  const favorites = tuner.match(/function loadFavoriteStations\(\) \{[\s\S]*?\n\}/)[0];
+  assert.match(favorites, /if \(isMixedBands\(\) && !mixedIsLocal\(\)\) \{\n\s+refreshMixedStops\(\);\n\s+return;\n\s+\}/);
+  assert.match(favorites, /if \(isMixedBands\(\)\) \{[\s\S]*?setStations\(collectMixedStops\(\)\);/);
+});
+
+test('the single-band load is untouched: still its own sources, key and growth', async () => {
+  const tuner = await read('src/modes/tuner.js');
+  const single = tuner.slice(tuner.indexOf('async function loadStations('), tuner.indexOf('function finishLoad()'));
+  assert.match(single, /const candidates = liveSources\(\)\.filter\(/);
+  assert.match(single, /const opts = \{ limit: 240, type: state\.band \};/);
+  assert.match(single, /publishStations\(source\.id, items, selectedId\);/);
+  assert.doesNotMatch(single.slice(single.indexOf('const gen = ++state.loadGen;')), /isMixedBands|mixedLive/);
+  assert.match(tuner, /band: state\.selectedBands\.join\('\+'\), country: state\.country, sourceFilter: state\.sourceFilter,/);
+});
+
+test('cards, captions, the dial and playback treat a mix like Favorites', async () => {
+  const tuner = await read('src/modes/tuner.js');
+  assert.match(tuner, /return state\.selectedBands\.some\(isOwnBand\) \|\| tunerCardsShowPictures\(state\.cardSize\);/);
+  const caption = tuner.match(/function renderStationCaption\(\) \{[\s\S]*?\n\}/)[0];
+  assert.match(caption, /if \(isMixedBands\(\)\) \{[\s\S]*?mixedStopsCaption\(\{[\s\S]*?loadingMore:[\s\S]*?growthActiveSources\.size > 0/);
+  assert.match(tuner, /const tagged = isFavoritesBand\(state\.band\) \|\| isMixedBands\(\);/);
+  assert.match(tuner, /text = tagged \? `Web \\u00b7 \$\{webHost\}`/);
+  assert.match(tuner, /if \(isMixedBands\(\)\) sourceLine\.textContent = \[ownStopTag\(station\), sourceLine\.textContent\]/);
+  assert.match(tuner, /if \(isMixedBands\(\)\) return dialPosition\(state\.stations, item\.id\);/);
+  assert.match(tuner, /function mixedHasWeb\(\) \{\n\s+return isMixedBands\(\) && state\.selectedBands\.includes\(WEB_BAND\);\n\}/);
+  assert.match(tuner, /const webSelected = \(isWebBand\(state\.band\) \|\| isFavoritesBand\(state\.band\) \|\| mixedHasWeb\(\)\)/);
+  assert.match(tuner, /\(\(isFavoritesBand\(state\.band\) \|\| mixedHasWeb\(\)\) && !getState\(\)\.currentItem\)/);
+  // A Computer stop is playing when one of its files is, in any band or mix.
+  assert.match(tuner, /s\.entries\.some\(\(entry\) => computerItemId\(entry\) === current\?\.id\)/);
+  assert.doesNotMatch(tuner, /ownView\?\.positions\.get\(current\?\.id\) === state\.index/);
+});
+
+test('following playback keeps a mix when the playing item is in it, and leaves it for another band', async () => {
+  const tuner = await read('src/modes/tuner.js');
+  const follow = tuner.slice(tuner.indexOf('function followPlayback('), tuner.indexOf('function syncPlaceholder('));
+  assert.match(follow, /const staysInMix = isMixedBands\(\) && \(!item\n\s+\|\| \(!userChoice && \(state\.selectedBands\.includes\(target\) \|\| index >= 0\)\)\);/);
+  assert.match(follow, /const decision = staysInMix\n\s+\? \{ band: state\.band, source: state\.sourceFilter, country: state\.country, index,/);
+  assert.match(follow, /if \(decision\.band !== state\.band\) setSingleBand\(decision\.band\);/);
+  assert.match(follow, /if \(!userChoice && !isMixedBands\(\) && bands\.includes\(target\) && isOwnBand\(target\)/);
+  assert.match(follow, /if \(mixedHasWeb\(\) && !isFavoritesSource\(state\.sourceFilter\) && !onDial\(\)\) refreshMixedStops\(\);/);
+  // A page that is playing but not listed leaves the mix for the Web band alone.
+  assert.match(follow, /setSingleBand\(WEB_BAND\);/);
+  const position = tuner.match(/function positionInLiveList\(index\) \{[\s\S]*?\n\}/)[0];
+  assert.match(position, /!selectedLiveBands\(\)\.includes\(followed\.type\)/);
+  assert.match(position, /liveStateKey\(followed\.type, followed\.source\)/);
+});
+
+test('Computer, Browser, favorites and settings changes reach a mix without cutting a live load short', async () => {
+  const tuner = await read('src/modes/tuner.js');
+  const refresh = tuner.match(/function refreshMixedStops\(\) \{[\s\S]*?\n\}/)[0];
+  assert.match(refresh, /if \(mixedIsLocal\(\)\) \{\n\s+loadFavoriteStations\(\);\n\s+return;\n\s+\}\n\s+rebuildSourceSelect\(\);\n\s+rebuildMixedList\(\);/);
+  assert.match(tuner, /if \(isMixedBands\(\)\) refreshMixedStops\(\);\n\s+else loadFavoriteStations\(\);/, 'Show Albums / All songs');
+  assert.match(tuner, /\} else if \(isMixedBands\(\)\) refreshMixedStops\(\);\n\s+else if \(isFavoritesBand\(state\.band\)/, 'favorites change');
+  assert.match(tuner, /if \(isMixedBands\(\)\) refreshMixedStops\(\);\n\s+else if \(isFavoritesBand\(state\.band\) \|\| isWebBand\(state\.band\) \|\| isFavoritesSource\(state\.sourceFilter\)\) loadFavoriteStations\(\);/, 'categories change');
+  assert.match(tuner, /if \(wasMixed\) \{\n\s+\/\/ A hidden tab takes its band out of the mix/);
+  assert.match(tuner, /subscribe\('computer-queue-ended', \(\) => \{\n\s+if \(getState\(\)\.mode === 'tuner' && \(isFavoritesBand\(state\.band\) \|\| isMixedBands\(\)/);
+  assert.match(tuner, /\} else if \(isFavoritesBand\(state\.band\) \|\| mixedHasWeb\(\)\) \{\n\s+renderStationList\(\);/);
+  // Tuning in a mix leaves the single-band shuffle and Computer shuffle alone.
+  assert.match(tuner, /const shuffledOwn = !isMixedBands\(\) && isOwnBand\(state\.band\)/);
+  assert.match(tuner, /if \(isOwnBand\(state\.band\) && state\.band !== 'audiobooks' && !isMixedBands\(\)\) setComputerShuffle\(next\);/);
+  assert.match(tuner, /if \(!isWebBand\(state\.band\) && !isFavoritesBand\(state\.band\) && !isMixedBands\(\)\) \{/, 'a mix never saves the favorites-only choice');
+});
+
+test('the new helper code is plain ASCII', async () => {
+  const media = await readFile(new URL('../src/modes/tuner-media.js', import.meta.url), 'utf8');
+  const added = media.slice(media.indexOf('export const BAND_ORDER'), media.indexOf('const libraries = new WeakMap()'));
+  assert.ok(added.length > 500);
+  assert.ok(!/[^\x00-\x7f]/.test(added));
 });

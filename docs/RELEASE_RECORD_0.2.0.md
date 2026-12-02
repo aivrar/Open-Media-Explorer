@@ -62,6 +62,12 @@ Authenticode signing workflow. See the [release notes](RELEASE_NOTES_0.2.0.md).
     applying at 0 or 4 digits), added a one-click **Clear filters** button to
     empty filtered views (`src/modes/library/render.js`), and wired the
     `search` event alongside `input` on the search field.
+  - Enabled single-click playback on **Computer** track rows with pointer cursor
+    and accidental double-click suppression (`src/modes/computer-table.js`,
+    `src/styles/computer.css`), and multi-select source mixing on **Tuner** so
+    any combination of **Radio**, **TV**, **Music**, **Videos**, **Audiobooks**,
+    and **Web** interleaves cleanly on one dial while **★ Favorites** stays
+    standalone (`src/modes/tuner.js`, `src/modes/tuner-media.js`).
 - **Post-4-way-audit UI responsiveness, security & reliability pass.**
   - Removed persistent `backdrop-filter: blur(...)` layers on opaque toolbars
     and modal scrims, shrank `.player-bar` shadow, dropped `box-shadow`
@@ -95,9 +101,10 @@ Authenticode signing workflow. See the [release notes](RELEASE_NOTES_0.2.0.md).
 - `npm run build` produced `v0.2.0` assets with `index-*.js` at `432.3 KB` and
   all lazy mode/dialog chunks cleanly separated.
 - `ruff check --select F,E9 .` reported 0 issues across all Python files.
-- `npm test` passed 2,358 JavaScript tests (0 failures), including all contract,
-  player, lazy-chunk, accessibility, My Playlists filter isolation, and browser
-  script syntax tests.
+- `npm test` passed 2,386 JavaScript tests (0 failures), including all contract,
+  player, lazy-chunk, accessibility, My Playlists filter isolation, Computer
+  single-click playback, Tuner multi-select source mixing, and browser script
+  syntax tests.
 - `python -m unittest discover -s tests_python -p "test_*.py"` passed 1,093
   Python tests (0 failures, 15 opt-in live/integration tests skipped), including
   4 new security/concurrency regression tests in
@@ -128,5 +135,5 @@ Authenticode signing workflow. See the [release notes](RELEASE_NOTES_0.2.0.md).
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `WorldMediaWindows.exe` | 14,303,534 | `60ACF4601B1D88E409127F8F40EDA6B222B2A914B341A9EAC204BEE87834F68B` |
-| `WorldMediaWindows-0.2.0-portable.zip` | 15,646,050 | `CDDABC3A116C9CDE211980FB909C37991121EAD0D5E793C367E5A377512F4B10` |
+| `WorldMediaWindows.exe` | 14,305,643 | `6295A77CD81F407F92AFEF86DC1ACE98D72FD623C8F3FCCC286CD1E1E9ED0943` |
+| `WorldMediaWindows-0.2.0-portable.zip` | 15,648,476 | `60E024183BF1B997AF2EC6ACF9271F6D7913EE6E1BDC919267899FDA9C8779D3` |

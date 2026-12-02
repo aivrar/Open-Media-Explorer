@@ -14,6 +14,126 @@ export const isOwnBand = (band) => ownBands.some(({ id }) => id === band);
 export const isWebBand = (band) => band === WEB_BAND;
 export const isFavoritesBand = (band) => band === FAVORITES_BAND;
 
+/** The band buttons after Favorites, in the order they sit on the bar. A mix
+ *  of bands always lists its bands in this order. */
+export const BAND_ORDER = Object.freeze(['radio', 'tv', 'music', 'videos', 'audiobooks', WEB_BAND]);
+export const LIVE_BANDS = Object.freeze(['radio', 'tv']);
+export const BAND_LABELS = Object.freeze({
+  [FAVORITES_BAND]: '\u2605 Favorites', radio: 'Radio', tv: 'TV', music: 'Music', videos: 'Videos',
+  audiobooks: 'Audiobooks', [WEB_BAND]: 'Web',
+});
+export const isLiveBand = (band) => LIVE_BANDS.includes(band);
+
+const sameBands = (a, b) => a.length === b.length && a.every((band, index) => band === b[index]);
+
+/**
+ * The bands to keep selected: only those on the bar right now (`visible`),
+ * each once, in the order of the bar. Favorites stands alone (it is never part
+ * of a mix). Nothing left means Radio.
+ */
+export function normalizeSelectedBands(bands, visible = [FAVORITES_BAND, ...BAND_ORDER]) {
+  const shown = Array.isArray(visible) ? visible : [];
+  const chosen = new Set(Array.isArray(bands) ? bands : []);
+  if (chosen.has(FAVORITES_BAND) && shown.includes(FAVORITES_BAND)) return [FAVORITES_BAND];
+  const kept = BAND_ORDER.filter((band) => chosen.has(band) && shown.includes(band));
+  return kept.length ? kept : ['radio'];
+}
+
+/**
+ * What a click on a band button does to the bands on the dial (a pure
+ * decision; the caller applies it). `currentBands` is what is selected now,
+ * `visible` the bands on the bar.
+ *  - Favorites always stands alone: it replaces any mix.
+ *  - On Favorites, any other band replaces Favorites.
+ *  - A band not selected yet joins the mix; one already in a mix leaves it
+ *    (a click can never empty the dial: the last band stays and is simply
+ *    asked again).
+ *  - A band that is not on the bar changes nothing.
+ */
+export function toggleSelectedBands(currentBands, clickedBand, visible = [FAVORITES_BAND, ...BAND_ORDER]) {
+  const shown = Array.isArray(visible) ? visible : [];
+  const onFavorites = Array.isArray(currentBands) && currentBands.includes(FAVORITES_BAND);
+  if (clickedBand === FAVORITES_BAND) return shown.includes(FAVORITES_BAND) ? [FAVORITES_BAND] : normalizeSelectedBands(currentBands, shown);
+  const current = normalizeSelectedBands(currentBands, shown);
+  if (!BAND_ORDER.includes(clickedBand) || !shown.includes(clickedBand)) return current;
+  if (onFavorites) return [clickedBand];
+  if (!current.includes(clickedBand)) return BAND_ORDER.filter((band) => band === clickedBand || current.includes(band));
+  return current.length > 1 ? current.filter((band) => band !== clickedBand) : [clickedBand];
+}
+
+/** True when `a` and `b` select the same bands. */
+export const sameSelectedBands = (a, b) => sameBands(Array.isArray(a) ? a : [], Array.isArray(b) ? b : []);
+
+/**
+ * One dial list out of several: stops are taken in turn from each non-empty
+ * list (the first of each, then the second of each, ...), so a long list
+ * cannot bury a short one. A stop whose id is already on the dial is skipped
+ * (the next one of that list takes its turn).
+ */
+export function interleaveBandLists(lists) {
+  const queues = (Array.isArray(lists) ? lists : []).filter((list) => Array.isArray(list) && list.length > 0);
+  const positions = queues.map(() => 0);
+  const seen = new Set();
+  const merged = [];
+  let live = queues.length;
+  while (live > 0) {
+    live = 0;
+    for (let q = 0; q < queues.length; q += 1) {
+      const list = queues[q];
+      let at = positions[q];
+      while (at < list.length) {
+        const stop = list[at];
+        at += 1;
+        if (!stop) continue;
+        if (stop.id != null) {
+          if (seen.has(stop.id)) continue;
+          seen.add(stop.id);
+        }
+        merged.push(stop);
+        break;
+      }
+      positions[q] = at;
+      if (at < list.length) live += 1;
+    }
+  }
+  return merged;
+}
+
+/** "Radio + Music + Web": the bands of a mix as the buttons name them. */
+export function mixedBandsLabel(bands) {
+  return (Array.isArray(bands) ? bands : []).map((band) => BAND_LABELS[band] || band).join(' + ');
+}
+
+/**
+ * The line under the list for a mix: "142 stops across Radio + Music + Web",
+ * "9 favorites across Radio + Music" for the favorites source, or
+ * "4 favorites in Rock" for one category; `loadingMore` adds the sign that
+ * live stations are still arriving.
+ */
+export function mixedStopsCaption({ count, bands, favorites = false, groupName = '', loadingMore = false }) {
+  const n = Math.max(0, Number(count) || 0);
+  const label = mixedBandsLabel(bands);
+  const base = groupName
+    ? `${n} favorite${n === 1 ? '' : 's'} in ${groupName}`
+    : favorites
+      ? `${n} favorite${n === 1 ? '' : 's'} across ${label}`
+      : `${n} stop${n === 1 ? '' : 's'} across ${label}`;
+  return base + (loadingMore ? ' \u00b7 loading more\u2026' : '');
+}
+
+/** The band a Computer stop belongs to ('music', 'videos' or 'audiobooks'). */
+export function ownStopBand(station) {
+  if (station?.type === 'video') return 'videos';
+  return station?.book ? 'audiobooks' : 'music';
+}
+
+const OWN_STOP_TAGS = Object.freeze({ music: 'Music', videos: 'Video', audiobooks: 'Audiobook' });
+
+/** The kind shown first on a Computer stop's card inside a mix. */
+export function ownStopTag(station) {
+  return OWN_STOP_TAGS[ownStopBand(station)];
+}
+
 const libraries = new WeakMap();
 function libraryIndex(items) {
   let index = libraries.get(items);

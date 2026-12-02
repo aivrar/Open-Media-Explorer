@@ -83,6 +83,15 @@ and optional Authenticode signing workflow.
   from `type="number"` to numeric text so wheel scrolling cannot silently filter
   out items, added a clickable **Clear filters** button to empty states, and
   wired the native `search` event alongside `input` on the search box.
+- **Single-click Computer track playback:** Track rows in **Computer** album
+  and detail tables now play immediately on single click (with `cursor: pointer`
+  and accidental double-click dedupe) while keeping star and action buttons
+  independent (`src/modes/computer-table.js`, `src/styles/computer.css`).
+- **Tuner multi-select source mixing:** Source buttons next to **★ Favorites**
+  (**Radio**, **TV**, **Music**, **Videos**, **Audiobooks**, **Web**) can now
+  be toggled on and off together to mix multiple bands on one interleaved dial
+  while snapping smoothly between audio and video player layouts
+  (`src/modes/tuner.js`, `src/modes/tuner-media.js`).
 
 ### Reproducible Releases & Windows SmartScreen Readiness
 

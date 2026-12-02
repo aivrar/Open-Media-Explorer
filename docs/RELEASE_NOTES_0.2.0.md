@@ -67,6 +67,12 @@ release & optional Authenticode signing workflow.
   (preventing accidental scroll-wheel changes), the search box listens to both
   `input` and `search` events, and empty filtered views now include a one-click
   **Clear filters** button.
+- **Single-click Computer tracks & Tuner multi-select mixing:** Track rows in
+  **Computer** now start playing on a single click (no double-click required),
+  and **Tuner** source buttons (**Radio**, **TV**, **Music**, **Videos**,
+  **Audiobooks**, **Web**) can now be toggled on/off together to interleave
+  multiple sources on one dial while automatically snapping between radio and
+  video player layouts.
 
 ### Reproducible Releases & SmartScreen Readiness
 

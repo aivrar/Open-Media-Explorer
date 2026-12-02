@@ -39,8 +39,9 @@ import { createShuffleBag } from '../lib/auto-advance.js';
 import { computerItemId } from '../lib/computer-catalog.js';
 import { computerGroupStar } from './computer-star.js';
 import {
-  activeTunerStop, computerSelection, computerStops, FAVORITES_BAND, favoriteComputerStops, isFavoritesBand, isOwnBand, isWebBand,
-  mixedComputerFavoriteStop, ownBands, playingBand, tunerFollow, visibleBands, WEB_BAND,
+  activeTunerStop, computerSelection, computerStops, FAVORITES_BAND, favoriteComputerStops, interleaveBandLists, isFavoritesBand,
+  isLiveBand, isOwnBand, isWebBand, mixedComputerFavoriteStop, mixedStopsCaption, normalizeSelectedBands, ownBands, ownStopBand,
+  ownStopTag, playingBand, sameSelectedBands, toggleSelectedBands, tunerFollow, visibleBands, WEB_BAND,
 } from './tuner-media.js';
 import { catalogScheduler, CATALOG_PRIORITY } from '../lib/catalog-scheduler.js';
 import { SOURCES, getSourceLabel } from '../lib/sources.js';
@@ -94,6 +95,10 @@ const COUNTRIES = [
 
 const state = {
   band: 'radio',
+  // The bands on the dial. One band is the Tuner as it always was; several
+  // (Radio, TV, Music, Videos, Audiobooks, Web) mix their stops on one dial.
+  // Favorites always stands alone. `band` is always one of them.
+  selectedBands: ['radio'],
   country: '',
   stations: [],
   index: 0,
@@ -125,6 +130,39 @@ let ownView = null;
 let extraStation = null;
 const favoriteViews = new Map();
 let offlineFolders = new Set();
+
+/** True while more than one band is chosen: the dial then holds a mix. */
+export function isMixedBands() {
+  return state.selectedBands.length > 1;
+}
+
+/** The bands chosen on the bar, in bar order. */
+export function tunerSelectedBands() {
+  return [...state.selectedBands];
+}
+
+function selectedLiveBands() {
+  return state.selectedBands.filter(isLiveBand);
+}
+
+/** A band chosen alone: the Tuner as it was before bands could be mixed. */
+function setSingleBand(band) {
+  state.band = band;
+  state.selectedBands = [band];
+}
+
+/** Take a new choice of bands. `band` is the first of them: in a mix that is
+ *  never Web (last on the bar) or Favorites (alone), so the single-band
+ *  checks on `band` never mistake a mix for those. */
+function applySelectedBands(next) {
+  state.selectedBands = next;
+  state.band = next[0];
+}
+
+// What each live band's sources last answered while bands are mixed, by
+// "<band>:<source id>". The dial's mixed list is built from these, the
+// Computer lists and the Web stops (see collectMixedStops).
+const mixedLive = new Map();
 
 const PAGED_LIVE_SOURCES = new Set(['radio-browser', 'iptv-org']);
 let growthAbort = null;
@@ -234,8 +272,10 @@ function changeListByHand() {
   // Browsing a band or source leaves the current picture or unbanded item playing.
   // Browsing the Web band never auto-loads a website in the background Browser.
   const hasVideo = ui.root.closest('#app')?.classList.contains('has-video');
+  // In a mix, a station of a band that stays in the mix keeps playing.
+  const staysInMix = isMixedBands() && state.selectedBands.includes(playingBand(item));
   tuneAfterLoad = !isWebBand(state.band)
-    && (!item || Boolean(playingBand(item) && !expectsPicture(item) && !hasVideo));
+    && (!item || Boolean(playingBand(item) && !expectsPicture(item) && !hasVideo && !staysInMix));
   loadStations();
 }
 
@@ -294,7 +334,7 @@ const cardArt = createTunerCardArt({
 });
 
 function cardPictures() {
-  return isOwnBand(state.band) || tunerCardsShowPictures(state.cardSize);
+  return state.selectedBands.some(isOwnBand) || tunerCardsShowPictures(state.cardSize);
 }
 
 function el(tag, opts = {}, ...children) {
@@ -328,9 +368,10 @@ function buildShell() {
   const band = el('div', { className: 'tuner-band-switch' });
   ui.bandSwitch = band;
   for (const b of [{ id: FAVORITES_BAND, label: '\u2605 Favorites' }, { id: 'radio', label: 'Radio' }, { id: 'tv', label: 'TV' }, ...ownBands, { id: WEB_BAND, label: 'Web' }]) {
+    const on = state.selectedBands.includes(b.id);
     const btn = el('button', {
-      className: state.band === b.id ? 'is-active' : '',
-      attrs: { 'data-band': b.id, 'aria-pressed': state.band === b.id ? 'true' : 'false' },
+      className: on ? 'is-active' : '',
+      attrs: { 'data-band': b.id, 'aria-pressed': on ? 'true' : 'false' },
       on: { click: () => setBand(b.id) },
       text: b.label,
     });
@@ -353,7 +394,7 @@ function buildShell() {
     attrs: { 'aria-label': 'Media source' },
     on: { change: () => {
       state.sourceFilter = ui.sourceSel.value;
-      if (!isWebBand(state.band) && !isFavoritesBand(state.band)) {
+      if (!isWebBand(state.band) && !isFavoritesBand(state.band) && !isMixedBands()) {
         const favoritesOnly = isFavoritesSource(state.sourceFilter);
         if ((getState().settings.tunerFavoritesOnly === true) !== favoritesOnly) {
           saveSettings({ tunerFavoritesOnly: favoritesOnly });
@@ -373,7 +414,8 @@ function buildShell() {
       state.musicView = ui.musicViewSel.value === 'songs' ? 'songs' : 'albums';
       shuffleBag.reset();
       cardArt.clear();
-      loadFavoriteStations();
+      if (isMixedBands()) refreshMixedStops();
+      else loadFavoriteStations();
     } },
   },
   el('option', { attrs: { value: 'albums' }, text: 'Albums' }),
@@ -453,7 +495,7 @@ function buildShell() {
       click: () => {
         const next = getState().settings.tunerShuffle !== true;
         saveSettings({ tunerShuffle: next });
-        if (isOwnBand(state.band) && state.band !== 'audiobooks') setComputerShuffle(next);
+        if (isOwnBand(state.band) && state.band !== 'audiobooks' && !isMixedBands()) setComputerShuffle(next);
       },
       keydown: (event) => event.stopPropagation(),
     },
@@ -918,6 +960,10 @@ function reconcileFavoriteGroupSource() {
 }
 
 function rebuildSourceSelect() {
+  if (isMixedBands()) {
+    rebuildMixedSourceSelect();
+    return;
+  }
   const own = isOwnBand(state.band);
   const web = isWebBand(state.band);
   const favBand = isFavoritesBand(state.band);
@@ -1002,9 +1048,61 @@ function rebuildSourceSelect() {
   ui.sourceSel.value = state.sourceFilter;
 }
 
+/** The categories holding a favorite in any of the chosen bands, in the
+ *  order they were made. */
+function mixedFavoriteGroupsOf(bands) {
+  const ids = new Set();
+  const { favorites, settings } = getState();
+  for (const band of bands) {
+    let groups;
+    if (isOwnBand(band)) groups = ownFavoriteGroups(band);
+    else if (isWebBand(band)) groups = webFavoriteGroups();
+    else {
+      const { counts } = favoriteGroupCounts(favoriteStations(favorites, { band, country: state.country, settings }));
+      groups = favoriteGroupsSnapshot().groups.filter((group) => (counts.get(group.id) || 0) > 0);
+    }
+    for (const group of groups) ids.add(group.id);
+  }
+  return favoriteGroupsSnapshot().groups.filter((group) => ids.has(group.id));
+}
+
+/** The controls for a mix: Country for the live bands, Show for Music, no
+ *  Next (it moves along the whole mixed dial), and a Source list of the
+ *  whole mix, My favorites and the categories with a favorite in it. */
+function rebuildMixedSourceSelect() {
+  const bands = state.selectedBands;
+  ui.countrySel.hidden = ui.countryLabel.hidden = !bands.some(isLiveBand);
+  if (ui.musicViewSel) {
+    ui.musicViewLabel.hidden = ui.musicViewSel.hidden = !bands.includes('music');
+    ui.musicViewSel.value = state.musicView;
+  }
+  if (ui.nextScopeSel) ui.nextScopeLabel.hidden = ui.nextScopeSel.hidden = true;
+  const groups = mixedFavoriteGroupsOf(bands);
+  if (!isFavoritesSource(state.sourceFilter)) state.sourceFilter = 'all';
+  else if (favoriteGroupSource() && !groups.some((group) => group.id === favoriteGroupSource())) state.sourceFilter = FAVORITES;
+  ui.sourceSel.innerHTML = '';
+  ui.sourceSel.appendChild(el('option', { attrs: { value: 'all' }, text: 'All selected sources' }));
+  ui.sourceSel.appendChild(el('option', { attrs: { value: FAVORITES }, text: '\u2605 My favorites' }));
+  for (const group of groups) {
+    ui.sourceSel.appendChild(el('option', {
+      attrs: { value: FAVORITE_GROUP_PREFIX + group.id, title: group.name }, text: `\u2605 ${group.name}`,
+    }));
+  }
+  ui.sourceSel.value = state.sourceFilter;
+}
+
 function renderStationCaption() {
   if (!ui.status) return;
   const count = state.stations.length;
+  if (isMixedBands()) {
+    const groupName = favoriteGroupsSnapshot().nameOf(favoriteGroupSource());
+    const label = mixedStopsCaption({
+      count, bands: state.selectedBands, favorites: isFavoritesSource(state.sourceFilter), groupName,
+      loadingMore: !isFavoritesSource(state.sourceFilter) && (state.loading || growthActiveSources.size > 0),
+    });
+    setStationCaption(label, label);
+    return;
+  }
   if (isFavoritesBand(state.band)) {
     const groupId = favoriteGroupSource();
     const groupName = groupId === UNCATEGORIZED ? 'Uncategorized' : favoriteGroupsSnapshot().nameOf(groupId);
@@ -1087,12 +1185,21 @@ function appendLiveStations(sourceId, incoming) {
   const seen = new Set(state.stations.map((item) => item?.id).filter(Boolean));
   const added = [];
   for (const item of incoming || []) {
-    if (!item?.id || item.type !== state.band || item.delivery !== 'live') continue;
+    if (!item?.id || !state.selectedBands.includes(item.type) || item.delivery !== 'live') continue;
     if (seen.has(item.id)) continue;
     seen.add(item.id);
     added.push(item);
   }
   if (!added.length) return 0;
+  // A mix remembers what grew, so the mixed list built again later has it too.
+  if (isMixedBands()) {
+    for (const item of added) {
+      const key = `${item.type}:${sourceId}`;
+      const known = mixedLive.get(key);
+      if (known) known.push(item);
+      else mixedLive.set(key, [item]);
+    }
+  }
   setStations([...state.stations, ...added]);
   const prevStatus = state.sourceStates.get(sourceId);
   if (prevStatus) {
@@ -1159,7 +1266,8 @@ function scheduleSourceGrowth(gen, source) {
       return;
     }
     const country = state.country;
-    const band = state.band;
+    // The band this source is on the dial for (a mix may have it beside others).
+    const band = source.types.find((type) => state.selectedBands.includes(type)) || state.band;
     const cur = pagedCursors.get(source.id);
     if (!cur || cur.exhausted) {
       growthActiveSources.delete(source.id);
@@ -1239,7 +1347,7 @@ export function alreadyPlaying(station, appState) {
 }
 
 function isAlbumOnlyScope() {
-  return state.band === 'music' && state.musicView === 'albums' && state.nextScope === 'album';
+  return !isMixedBands() && state.band === 'music' && state.musicView === 'albums' && state.nextScope === 'album';
 }
 
 function advanceNext({ automatic = false } = {}) {
@@ -1337,8 +1445,9 @@ async function tuneCurrent({ restart = true, pointer = false } = {}) {
     return;
   }
   const current = getState().currentItem;
+  // A Computer stop is playing when the item playing is one of its files.
   if (!restart && (alreadyPlaying(s, getState()) || (getState().isPlaying && s.entries
-      && ownView?.positions.get(current?.id) === state.index))) {
+      && s.entries.some((entry) => computerItemId(entry) === current?.id)))) {
     ignoredId = '';
     followPlayback();
     return;
@@ -1350,10 +1459,13 @@ async function tuneCurrent({ restart = true, pointer = false } = {}) {
     return;
   }
 
-  const shuffledOwn = isOwnBand(state.band) && state.band === 'music' && getState().settings.tunerShuffle === true;
+  const shuffledOwn = !isMixedBands() && isOwnBand(state.band) && state.band === 'music' && getState().settings.tunerShuffle === true;
   const playIndex = entries && shuffledOwn && entries.length > 1 ? Math.floor(Math.random() * entries.length) : index;
   const playOptions = entries
-    ? { ...options, ...(shuffledOwn ? { shuffle: true } : {}), tunerOrigin: { band: state.band, stopId: s.id } }
+    ? {
+      ...options, ...(shuffledOwn ? { shuffle: true } : {}),
+      tunerOrigin: { band: isMixedBands() ? ownStopBand(s) : state.band, stopId: s.id },
+    }
     : options;
   const itemId = entries ? computerItemId(entries[playIndex]) : s.id;
   const start = pendingStart = { itemId, stopId: s.id };
@@ -1415,7 +1527,8 @@ export function tunerListKey({ band, country = '', sourceFilter = 'all', enabled
 
 function currentListKey() {
   return tunerListKey({
-    band: state.band, country: state.country, sourceFilter: state.sourceFilter,
+    // One band: its id, as it was. A mix: its bands ("radio+music").
+    band: state.selectedBands.join('+'), country: state.country, sourceFilter: state.sourceFilter,
     enabled: enabledSignature(), showExplicit: getState().settings.showExplicitContent === true,
   });
 }
@@ -1442,6 +1555,11 @@ export function keptStationIndex(stations, selectedId) {
 }
 
 function loadFavoriteStations() {
+  // A mix that is still asking live sources is never cut short from here.
+  if (isMixedBands() && !mixedIsLocal()) {
+    refreshMixedStops();
+    return;
+  }
   state.loadGen += 1;
   state.requestAbort?.abort();
   state.requestAbort = null;
@@ -1452,7 +1570,11 @@ function loadFavoriteStations() {
   autoRetry.reset();
   sourceRetries.stop();
   const selectedId = state.stations[state.index]?.id || getState().currentItem?.id || '';
-  if (isFavoritesBand(state.band)) {
+  if (isMixedBands()) {
+    // A mix with nothing to ask the network for (or only favorites).
+    rebuildSourceSelect();
+    setStations(collectMixedStops());
+  } else if (isFavoritesBand(state.band)) {
     rebuildSourceSelect();
     setStations(mixedFavoriteStops(getState().favorites, {
       settings: getState().settings,
@@ -1483,6 +1605,11 @@ function loadFavoriteStations() {
 }
 
 async function loadStations({ onlySourceIds = null, preserve = false, automatic = false } = {}) {
+  if (isMixedBands()) {
+    if (mixedIsLocal()) loadFavoriteStations();
+    else await loadMixedStops({ onlySourceIds, preserve, automatic });
+    return;
+  }
   if (isFavoritesBand(state.band) || isWebBand(state.band) || isOwnBand(state.band) || isFavoritesSource(state.sourceFilter)) {
     loadFavoriteStations();
     return;
@@ -1647,6 +1774,197 @@ function finishLoad() {
   renderStationCaption();
 }
 
+/* ---------------------------------------------------------------------------
+ * Mixed bands: more than one band chosen on the bar.
+ *
+ * The dial holds the stops of every chosen band taken in turn (a long Radio
+ * list cannot bury Music): Computer lists and Web stops are there at once,
+ * the live bands from the library's cache at once and then from each source
+ * as it answers (see loadMixedStops). One band chosen is not a mix: it uses
+ * loadStations and loadFavoriteStations exactly as before.
+ * ------------------------------------------------------------------------- */
+
+/** A mix with no live band, or on the favorites source, needs no network. */
+function mixedIsLocal() {
+  return isFavoritesSource(state.sourceFilter) || selectedLiveBands().length === 0;
+}
+
+/** The key a live source's state and stops are kept under: in a mix a source
+ *  can serve two bands (Radio and TV), so the band is part of it. */
+function liveStateKey(band, sourceId) {
+  return isMixedBands() ? `${band}:${sourceId}` : sourceId;
+}
+
+/** The mix's stops: one list per chosen band, taken in turn. */
+function collectMixedStops() {
+  const favoritesOnly = isFavoritesSource(state.sourceFilter);
+  const groupId = favoriteGroupSource();
+  const { favorites, settings } = getState();
+  return interleaveBandLists(state.selectedBands.map((band) => {
+    if (isOwnBand(band)) return ownStopView(band, favoritesOnly, groupId).stations;
+    if (isWebBand(band)) return webStopsForFilter(favoritesOnly ? state.sourceFilter : 'all');
+    if (favoritesOnly) return favoriteStations(favorites, { band, country: state.country, settings, groupId });
+    return liveSources(band).flatMap((source) => mixedLive.get(liveStateKey(band, source.id)) || []);
+  }));
+}
+
+/** The mix's list built again from what is known, the dial staying on the
+ *  same stop and nothing asked of the network or the player. */
+function rebuildMixedList(fallbackId = '') {
+  const selectedId = state.stations[state.index]?.id || fallbackId;
+  setStations(collectMixedStops());
+  state.index = keptStationIndex(state.stations, selectedId);
+  showSelection();
+  renderStationCaption();
+}
+
+/** The Computer lists, Web stops or favorites of a mix changed: show them
+ *  without disturbing a live load in progress. */
+function refreshMixedStops() {
+  if (mixedIsLocal()) {
+    loadFavoriteStations();
+    return;
+  }
+  rebuildSourceSelect();
+  rebuildMixedList();
+}
+
+/** The (band, source) pairs a mixed load asks. */
+function mixedLiveCandidates(onlySourceIds = null) {
+  return selectedLiveBands().flatMap((band) => liveSources(band)
+    .filter((source) => !onlySourceIds || onlySourceIds.has(source.id))
+    .map((source) => ({ id: liveStateKey(band, source.id), band, sourceId: source.id, source })));
+}
+
+/** What one live source gives for one band: the same ways as loadStations
+ *  asks it (a paged source starts from the library's cursor). */
+async function fetchMixedLiveItems(source, band, country, signal) {
+  if (!PAGED_LIVE_SOURCES.has(source.id)) {
+    return browseLiveOne(source.id, { limit: 240, type: band, ...(country ? { country } : {}), signal });
+  }
+  const cached = cachedLiveSourceItems(source.id, { band, country, settings: getState().settings });
+  const libProgress = !country ? libraryView.sourceProgress?.get(source.id) : null;
+  if (!country && libProgress?.exhausted === true && cached.length > 0) {
+    pagedCursors.set(source.id, { cursor: libProgress.cursor ?? null, exhausted: true });
+    return cached;
+  }
+  const page = await browsePageOne(source.id, {
+    limit: source.id === 'iptv-org' ? 240 : LIBRARY_PAGE_SIZE,
+    country: country || undefined,
+    cursor: !country ? (libProgress?.cursor ?? null) : null,
+    signal,
+  });
+  if (!country) syncPagedItemsToLibrary(source.id, page);
+  pagedCursors.set(source.id, { cursor: page.cursor ?? null, exhausted: page.exhausted === true });
+  const livePage = (page.items || []).filter((item) => (
+    item?.delivery === 'live' && item.type === band
+    && (!country || String(item.country || '').toUpperCase() === country)
+  ));
+  return cached.length ? [...cached, ...livePage] : livePage;
+}
+
+/** The mix on the dial. Local stops and what the library already holds of the
+ *  live bands show at once; each live source's stations join (interleaved
+ *  with the rest, the dial staying on the same stop) as it answers, and its
+ *  later pages are added to the end (scheduleSourceGrowth). */
+async function loadMixedStops({ onlySourceIds = null, preserve = false, automatic = false } = {}) {
+  if (!automatic) autoRetry.reset();
+  const gen = ++state.loadGen;
+  state.requestAbort?.abort();
+  state.requestAbort = null;
+  stopLiveGrowth();
+  state.loading = true;
+  const selectedId = state.stations[state.index]?.id || '';
+  rebuildSourceSelect();
+  const key = currentListKey();
+  const refresh = !preserve && refreshKeepsList(state.listKey, key, state.stations);
+  state.listKey = key;
+  if (!preserve) state.sourceStates = new Map();
+  if (!preserve && !refresh) mixedLive.clear();
+  const candidates = mixedLiveCandidates(onlySourceIds);
+  sourceRetries.stop(preserve ? candidates.map((cand) => cand.id) : null);
+  for (const cand of candidates) {
+    state.sourceStates.set(cand.id, refresh
+      ? { state: 'loading', count: mixedLive.get(cand.id)?.length || 0, refreshing: true }
+      : { state: 'loading', count: 0 });
+    if (!preserve && !refresh) {
+      const cached = cachedLiveSourceItems(cand.sourceId, {
+        band: cand.band, country: state.country, settings: getState().settings,
+      });
+      if (cached.length) {
+        mixedLive.set(cand.id, cached);
+        state.sourceStates.set(cand.id, { state: 'loading', count: cached.length, refreshing: true });
+      }
+    }
+  }
+  setStations(collectMixedStops());
+  state.index = keptStationIndex(state.stations, followed?.id || selectedId);
+  showSelection();
+  renderStationCaption();
+  tuneChosenList();
+  if (candidates.length === 0) {
+    finishLoad();
+    return;
+  }
+  try {
+    const controller = new AbortController();
+    state.requestAbort = controller;
+    const country = state.country;
+    const ask = (cand, signal, attempt = 0) => catalogScheduler.enqueue({
+      sourceId: cand.sourceId,
+      key: `tuner:${gen}:${cand.band}${attempt ? `:retry${attempt}` : ''}`,
+      priority: CATALOG_PRIORITY.USER,
+      signal,
+      task: ({ signal: taskSignal }) => fetchMixedLiveItems(cand.source, cand.band, country, taskSignal),
+    });
+    const onItems = (cand, items) => {
+      const stops = (items || []).filter((item) => item?.id && item.type === cand.band);
+      mixedLive.set(cand.id, stops);
+      state.sourceStates.set(cand.id, { state: 'ready', count: stops.length });
+      sourceRetries.succeeded(cand.id);
+      rebuildMixedList(selectedId);
+      tuneChosenList();
+      if (PAGED_LIVE_SOURCES.has(cand.sourceId) && pagedCursors.get(cand.sourceId)?.exhausted !== true) {
+        scheduleSourceGrowth(gen, cand.source);
+      }
+    };
+    const onFailed = (cand, message, error) => {
+      // Its stations from the previous answer stay on the dial, and it is
+      // asked again by itself while the Tuner stays open.
+      state.sourceStates.set(cand.id, failedSourceState(mixedLive.get(cand.id) || [], cand.sourceId, message));
+      renderStationCaption();
+      sourceRetries.fail(cand, retrySource, {
+        error, declaredMs: catalogScheduler.declaredCooldownRemainingMs(cand.sourceId),
+      });
+    };
+    const retrySource = (cand, signal, isCurrent, attempt) => runLiveLoad({
+      candidates: [cand],
+      signal,
+      ask: (one, oneSignal) => ask(one, oneSignal, attempt),
+      isCurrent,
+      onItems: (one, items) => {
+        onItems(one, items);
+        if (state.stations.length === 0) renderStationList();
+      },
+      onFailed,
+      onDone() {},
+    });
+    await runLiveLoad({
+      candidates,
+      signal: controller.signal,
+      ask,
+      isCurrent: () => gen === state.loadGen,
+      onItems,
+      onFailed,
+      onDone: finishLoad,
+    });
+  } catch (err) {
+    if (gen !== state.loadGen) return;
+    if (err?.name !== 'AbortError') console.warn('Tuner mix load failed:', err);
+    finishLoad();
+  }
+}
+
 function applyContentPreference(showExplicit) {
   // A policy change owns the active generation. If the initial/all-source
   // load has not settled, restart that generation under the new policy so
@@ -1687,34 +2005,55 @@ function applyContentPreference(showExplicit) {
 }
 
 function setBand(b) {
-  if (state.band !== b) {
+  // A click adds a band to the mix or takes it out; Favorites stands alone.
+  const next = toggleSelectedBands(state.selectedBands, b, visibleBandIds());
+  if (!sameSelectedBands(next, state.selectedBands)) {
     cardArt.clear();
     shuffleBag.reset();
   }
-  state.band = b;
-  // "My favorites" (and its categories) applies to both bands; a specific source may not.
+  applySelectedBands(next);
+  // "My favorites" (and its categories) applies to every band; a specific source may not.
   if (!isFavoritesSource(state.sourceFilter)) state.sourceFilter = 'all';
   syncBandButtons();
   changeListByHand();
   ui.layout?.sync();
 }
 
-function syncBandButtons() {
-  const bands = visibleBands(getComputerLibrary().items, getState().settings, {
+function visibleBandIds() {
+  return visibleBands(getComputerLibrary().items, getState().settings, {
     hasWeb: hasWebStops(),
     hasFavorites: hasFavoritesBand(),
   });
+}
+
+const BAND_MIX_HINT = 'Click to include or remove from the Tuner mix';
+
+function syncBandButtons() {
+  const bands = visibleBandIds();
   let bandChanged = false;
   if ((isWebBand(state.band) && !bands.includes(WEB_BAND))
       || (isFavoritesBand(state.band) && !bands.includes(FAVORITES_BAND))) {
-    state.band = 'radio';
+    setSingleBand('radio');
     state.sourceFilter = getState().settings.tunerFavoritesOnly === true ? FAVORITES : 'all';
     bandChanged = true;
+  } else if (isMixedBands()) {
+    // A band that is no longer on the bar (its tab hidden, its files gone)
+    // leaves the mix; what is left of it may be one band.
+    const kept = normalizeSelectedBands(state.selectedBands, bands);
+    if (!sameSelectedBands(kept, state.selectedBands)) {
+      cardArt.clear();
+      applySelectedBands(kept);
+      bandChanged = true;
+    }
   }
   for (const btn of ui.bandSwitch.children) {
     btn.hidden = !bands.includes(btn.dataset.band);
-    const active = btn.dataset.band === state.band;
-    if (!active) btn.removeAttribute('title');
+    const active = state.selectedBands.includes(btn.dataset.band);
+    // The count a Computer band shows on its own button (renderStationCaption)
+    // stays while that band is alone on the dial; otherwise the hint shows.
+    if (!active || isMixedBands() || !btn.title) {
+      btn.title = btn.dataset.band === FAVORITES_BAND ? 'Show only your favorites' : BAND_MIX_HINT;
+    }
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
@@ -1763,8 +2102,31 @@ function syncPlaybackLine() {
   ui.playback.hidden = !message;
 }
 
+// Where each id sits on a mixed dial, found once per list: a big mix is asked
+// on every redraw, and walking it each time would cost a few milliseconds.
+const dialIndexes = new WeakMap();
+
+/** The place of an item on a mixed dial: a stop with that id, or a Computer
+ *  stop (album, book, song) holding that file. */
+function dialPosition(stations, itemId) {
+  let index = dialIndexes.get(stations);
+  if (!index) {
+    index = new Map();
+    stations.forEach((station, position) => {
+      if (station?.id != null && !index.has(station.id)) index.set(station.id, position);
+      for (const entry of station?.entries || []) {
+        const id = computerItemId(entry);
+        if (!index.has(id)) index.set(id, position);
+      }
+    });
+    dialIndexes.set(stations, index);
+  }
+  return index.get(itemId) ?? -1;
+}
+
 function stationPosition(item) {
   if (!item) return -1;
+  if (isMixedBands()) return dialPosition(state.stations, item.id);
   if (isFavoritesBand(state.band)) {
     return state.stations.findIndex((station) => (
       station.id === item.id
@@ -1778,10 +2140,11 @@ function stationPosition(item) {
 
 // A personal stream or a station outside the directory's first page can still be tuned.
 function positionInLiveList(index) {
-  if (index >= 0 || !followed || followed.type !== state.band || isFavoritesSource(state.sourceFilter)
-      || isOwnBand(state.band) || isFavoritesBand(state.band) || !isContentAllowed(followed, getState().settings)) return index;
-  if (state.loading && liveSources().some(source => source.id === followed.source)
-      && state.sourceStates.get(followed.source)?.state !== 'ready') return -1;
+  // Only a live band on the dial (Radio, TV, or either of them in a mix) takes it.
+  if (index >= 0 || !followed || !selectedLiveBands().includes(followed.type) || isFavoritesSource(state.sourceFilter)
+      || !isContentAllowed(followed, getState().settings)) return index;
+  if (state.loading && liveSources(followed.type).some(source => source.id === followed.source)
+      && state.sourceStates.get(liveStateKey(followed.type, followed.source))?.state !== 'ready') return -1;
   extraStation = followed;
   setStations([...state.stations, followed]);
   return state.stations.length - 1;
@@ -1807,11 +2170,14 @@ function followPlayback({ reload = false } = {}) {
   const liveWeb = !item && !userChoice ? activeBrowserStop() : null;
   if (liveWeb && bands.includes(WEB_BAND)) {
     const bUrl = normalizeUrlKey(webItemUrl(liveWeb));
-    const alreadyOnFavsWithIt = isFavoritesBand(state.band)
-      && state.stations.some((s) => isWebBookmarkItem(s) && normalizeUrlKey(webItemUrl(s)) === bUrl);
+    const onDial = () => state.stations.some((s) => isWebBookmarkItem(s) && normalizeUrlKey(webItemUrl(s)) === bUrl);
+    // A mix with Web in it lists the page that is playing among its Web stops.
+    if (mixedHasWeb() && !isFavoritesSource(state.sourceFilter) && !onDial()) refreshMixedStops();
+    // Favorites, or a mix with Web in it, that lists the page stays as it is.
+    const alreadyOnFavsWithIt = (isFavoritesBand(state.band) || mixedHasWeb()) && onDial();
     if (!alreadyOnFavsWithIt && (!isWebBand(state.band) || state.sourceFilter !== 'all')) {
       cardArt.clear();
-      state.band = WEB_BAND;
+      setSingleBand(WEB_BAND);
       state.sourceFilter = 'all';
       syncBandButtons();
       ui.layout?.sync();
@@ -1823,26 +2189,32 @@ function followPlayback({ reload = false } = {}) {
     return;
   }
   let index = band === state.band ? stationPosition(item) : -1;
-  if (!userChoice && bands.includes(target) && isOwnBand(target)
+  if (!userChoice && !isMixedBands() && bands.includes(target) && isOwnBand(target)
       && (state.sourceFilter === 'all' || isFavoritesSource(state.sourceFilter))) {
     // The player may have advanced or stars may have changed while this tab was closed.
     index = ownStopView(target, isFavoritesSource(state.sourceFilter), favoriteGroupSource()).positions.get(item.id) ?? -1;
   }
   const activeGroupId = favoriteGroupSource();
   const inActiveGroup = activeGroupId && item && favoriteGroupsSnapshot().inGroup(item.id, activeGroupId);
-  const decision = tunerFollow({
-    item, status: tunerPlaybackStatus(), band, source: state.sourceFilter, country: state.country, bands,
-    index, starred: item && isFavorite(item.id),
-    group: inActiveGroup ? activeGroupId : '',
-    sources: liveSources(target).map(source => source.id),
-    sourceAnswered: band === target && state.sourceStates.get(item?.source)?.state === 'ready'
-      && (!state.country || state.country === String(item?.country || '').toUpperCase()),
-    userChoice,
-  });
+  // In a mix, what is playing from one of its bands (or already on its dial),
+  // or nothing playing, leaves the mix as it is and only marks the place.
+  const staysInMix = isMixedBands() && (!item
+    || (!userChoice && (state.selectedBands.includes(target) || index >= 0)));
+  const decision = staysInMix
+    ? { band: state.band, source: state.sourceFilter, country: state.country, index, status: item ? tunerPlaybackStatus() : 'Stopped' }
+    : tunerFollow({
+      item, status: tunerPlaybackStatus(), band, source: state.sourceFilter, country: state.country, bands,
+      index, starred: item && isFavorite(item.id),
+      group: inActiveGroup ? activeGroupId : '',
+      sources: liveSources(target).map(source => source.id),
+      sourceAnswered: band === target && state.sourceStates.get(item?.source)?.state === 'ready'
+        && (!state.country || state.country === String(item?.country || '').toUpperCase()),
+      userChoice,
+    });
   if (!decision) {
     if (!bands.includes(state.band)) {
       chooseManually();
-      state.band = band;
+      setSingleBand(band);
       syncBandButtons();
       ui.layout?.sync();
       loadStations();
@@ -1864,7 +2236,8 @@ function followPlayback({ reload = false } = {}) {
   tuneAfterLoad = false;
   state.sourceFilter = decision.source;
   state.country = ui.countrySel.value = decision.country;
-  state.band = decision.band;
+  // Following to another band leaves a mix: that band alone is on the dial.
+  if (decision.band !== state.band) setSingleBand(decision.band);
   syncBandButtons();
   ui.layout?.sync();
   if (changed || reload) loadStations();
@@ -1888,6 +2261,11 @@ function syncPlaceholder() {
     document.getElementById('player-art'), status);
 }
 
+/** A mix with Web among its bands: web stops sit beside the others. */
+function mixedHasWeb() {
+  return isMixedBands() && state.selectedBands.includes(WEB_BAND);
+}
+
 function syncOpenBrowserButton() {
   if (!ui.openBrowserBtn) return;
   const allowBrowser = isTabShown('browser', getState().settings);
@@ -1898,13 +2276,14 @@ function syncOpenBrowserButton() {
   const currentStop = state.stations[state.index];
   const bState = getBrowserState();
   const webPlaying = !getState().currentItem && Boolean(bState.url) && (bState.playing_audio === true || isWebBookmarkItem(currentStop));
-  const webSelected = (isWebBand(state.band) || isFavoritesBand(state.band)) && isWebBookmarkItem(currentStop) && Boolean(webItemUrl(currentStop));
+  const webSelected = (isWebBand(state.band) || isFavoritesBand(state.band) || mixedHasWeb())
+    && isWebBookmarkItem(currentStop) && Boolean(webItemUrl(currentStop));
   ui.openBrowserBtn.hidden = !(webPlaying || webSelected);
 }
 
 function activeStationIndex() {
   if (queuedStopId && state.stations[state.index]?.id === queuedStopId) return state.index;
-  if (isWebBand(state.band) || (isFavoritesBand(state.band) && !getState().currentItem)) {
+  if (isWebBand(state.band) || ((isFavoritesBand(state.band) || mixedHasWeb()) && !getState().currentItem)) {
     if (getState().currentItem) return -1;
     if (pendingStart?.stopId) {
       const idx = state.stations.findIndex((s) => s.id === pendingStart.stopId);
@@ -1937,7 +2316,16 @@ function renderStationList(force = false) {
     { waiting: autoRetry.waiting(), tries: autoRetry.tries() });
   const groupId = favoriteGroupSource();
   const groupName = groupId === UNCATEGORIZED ? 'Uncategorized' : favoriteGroupsSnapshot().nameOf(groupId);
-  if (isFavoritesBand(state.band)) {
+  if (isMixedBands()) {
+    // On All selected sources the live lines above apply (loading, none found, not loaded).
+    if (isFavoritesSource(state.sourceFilter)) {
+      text = groupName
+        ? `No favorites in ${groupName} in these bands.`
+        : 'No favorites in these bands yet. Star stations, local files, or Browser links to add them.';
+    } else if (selectedLiveBands().length === 0) {
+      text = 'Nothing to play in these bands yet.';
+    }
+  } else if (isFavoritesBand(state.band)) {
     text = groupName
       ? `No favorites in ${groupName} yet.`
       : 'No favorites yet. Star stations, local files, or Browser links to build your mix.';
@@ -1992,6 +2380,8 @@ export function makeStationOption(station, selected) {
     } else {
       sourceLine.textContent = available ? station.detail || 'Computer' : 'Unavailable';
     }
+    // In a mix a Computer card says its kind first, like the live and web cards do.
+    if (isMixedBands()) sourceLine.textContent = [ownStopTag(station), sourceLine.textContent].filter(Boolean).join(' \u00b7 ');
     if (!available) pill.setAttribute('aria-disabled', 'true');
     return pill;
   }
@@ -2041,7 +2431,9 @@ function setPillStream(pill) {
     bitrate: facts.bitrate || station._extra?.bitrate,
   } : null;
   const quality = radio ? compactStreamLabel(radioFacts) : '';
-  const typeTag = isFavoritesBand(state.band)
+  // Favorites and a mix hold stops of different kinds: each card says which.
+  const tagged = isFavoritesBand(state.band) || isMixedBands();
+  const typeTag = tagged
     ? (isWebBookmarkItem(station) ? 'Web'
       : station.type === 'radio' ? 'Radio'
         : station.type === 'tv' ? 'TV'
@@ -2054,7 +2446,7 @@ function setPillStream(pill) {
     let webHost = '';
     try { webHost = new URL(webItemUrl(station)).hostname.replace(/^www\./, ''); } catch (_) {}
     if (webHost) {
-      text = isFavoritesBand(state.band) ? `Web · ${webHost}` : `${source} · ${webHost}`;
+      text = tagged ? `Web \u00b7 ${webHost}` : `${source} \u00b7 ${webHost}`;
     }
   }
   if (pill.__sourceLine && pill.__sourceLine.textContent !== text) pill.__sourceLine.textContent = text;
@@ -2076,7 +2468,7 @@ function applyCardSize(size) {
 }
 
 /** The band the Tuner is on ('radio' or 'tv'); used for dropped playlists. */
-export function tunerBand() { return (isOwnBand(state.band) || isWebBand(state.band)) ? '' : state.band; }
+export function tunerBand() { return !isMixedBands() && isLiveBand(state.band) ? state.band : ''; }
 // main.js asks through lib/tuner-band.js, so it need not load this module to know the band.
 setTunerBandReader(tunerBand);
 
@@ -2256,7 +2648,8 @@ export function renderTuner(host) {
     else if (pendingStart && pendingStart.itemId !== item.id) pendingStart = null;
     followPlayback();
   }), subscribe('computer-queue-ended', () => {
-    if (getState().mode === 'tuner' && (isFavoritesBand(state.band) || (isOwnBand(state.band) && state.band !== 'audiobooks'))
+    if (getState().mode === 'tuner' && (isFavoritesBand(state.band) || isMixedBands()
+        || (isOwnBand(state.band) && state.band !== 'audiobooks'))
         && !isAlbumOnlyScope() && state.stations.length > 1) {
       advanceNext({ automatic: true });
     }
@@ -2273,21 +2666,33 @@ export function renderTuner(host) {
     if (!computerShown) return;
     if (foldersChanged) readFolders();
     if (itemsChanged || artChanged) {
-      syncBandButtons();
+      const wasMixed = isMixedBands();
+      const bandChanged = syncBandButtons();
       const target = playingBand(followed);
-      if (isFavoritesBand(state.band)) {
+      if (wasMixed) {
+        // A mix takes the new Computer lists in place; a band that left it
+        // (its files are gone) is loaded again.
+        cardArt.clear();
+        if (bandChanged) loadStations();
+        else if (state.selectedBands.some(isOwnBand)) refreshMixedStops();
+      } else if (isFavoritesBand(state.band)) {
         cardArt.clear();
         loadFavoriteStations();
       } else if (isOwnBand(state.band) || (isOwnBand(target) && visibleBands(next.items, getState().settings).includes(target))) {
         cardArt.clear();
         followPlayback({ reload: true });
       }
-    } else if (availabilityChanged && (isOwnBand(state.band) || isFavoritesBand(state.band))) renderStationList(true);
+    } else if (availabilityChanged && (state.selectedBands.some(isOwnBand) || isFavoritesBand(state.band))) renderStationList(true);
   }));
   subs.push(subscribe(BROWSER_BAR_CHANGE, () => {
     if (getState().mode !== 'tuner') return;
-    syncBandButtons();
-    if (!getState().currentItem && activeBrowserStop()) {
+    const wasMixed = isMixedBands();
+    const bandChanged = syncBandButtons();
+    if (wasMixed && bandChanged) {
+      // Web left the mix (nothing saved there any more).
+      ui.layout?.sync();
+      loadStations();
+    } else if (!getState().currentItem && activeBrowserStop()) {
       followPlayback();
     } else if (isWebBand(state.band)) {
       loadFavoriteStations();
@@ -2313,7 +2718,7 @@ export function renderTuner(host) {
       }
     } else if (!getState().currentItem && next.playing_audio && !prev?.playing_audio) {
       followPlayback();
-    } else if (isFavoritesBand(state.band)) {
+    } else if (isFavoritesBand(state.band) || mixedHasWeb()) {
       renderStationList();
     } else {
       syncOpenBrowserButton();
@@ -2324,6 +2729,7 @@ export function renderTuner(host) {
     webBookmarks = Array.isArray(list) ? list : [];
     syncBandButtons();
     if (isWebBand(state.band)) loadFavoriteStations();
+    else if (mixedHasWeb()) refreshMixedStops();
   }).catch(() => {});
   followPlayback({ reload: true });
   root.focus();
@@ -2344,11 +2750,13 @@ export function renderTuner(host) {
     state.favoritesSort = nextSort;
     const nextShown = settings.tabsShown?.computer !== false;
     const computerTabChanged = nextShown !== computerShown;
+    const wasMixed = isMixedBands();
+    let bandsMoved = false;
     if (computerTabChanged) {
       computerShown = nextShown;
       readFolders();
-      syncBandButtons();
-      if (isOwnBand(state.band) || followed?.source === 'computer') {
+      bandsMoved = syncBandButtons();
+      if (!wasMixed && (isOwnBand(state.band) || followed?.source === 'computer')) {
         chooseManually();
         ignoredId = '';
         followPlayback({ reload: true });
@@ -2358,6 +2766,18 @@ export function renderTuner(host) {
     const nextBrowserShown = settings.tabsShown?.browser !== false;
     const browserTabChanged = nextBrowserShown !== browserShown;
     if (browserTabChanged) browserShown = nextBrowserShown;
+    if (wasMixed) {
+      // A hidden tab takes its band out of the mix; what is left of it may be one band.
+      bandsMoved = syncBandButtons() || bandsMoved;
+      if (bandsMoved) {
+        ui.layout?.sync();
+        cardArt.clear();
+        loadStations();
+      } else if (sourcesChanged || contentChanged) loadStations();
+      else if (sortChanged || computerTabChanged || browserTabChanged) refreshMixedStops();
+      else syncOpenBrowserButton();
+      return;
+    }
     if (isFavoritesBand(state.band)) {
       syncBandButtons();
       if (sortChanged || contentChanged || computerTabChanged || browserTabChanged) loadFavoriteStations();
@@ -2383,14 +2803,16 @@ export function renderTuner(host) {
     if (bandChanged) {
       ui.layout?.sync();
       loadStations();
-    } else if (isFavoritesBand(state.band) || isWebBand(state.band) || isFavoritesSource(state.sourceFilter)) loadFavoriteStations();
+    } else if (isMixedBands()) refreshMixedStops();
+    else if (isFavoritesBand(state.band) || isWebBand(state.band) || isFavoritesSource(state.sourceFilter)) loadFavoriteStations();
     else { rebuildSourceSelect(); updateFrequencyDisplay(); renderStationList(true); }
     if (followed && state.index < 0) followPlayback();
   }));
   subs.push(subscribe(FAVORITE_GROUPS_EVENT, () => {
     if (getState().mode !== 'tuner') return;
     favoriteViews.clear();
-    if (isFavoritesBand(state.band) || isWebBand(state.band) || isFavoritesSource(state.sourceFilter)) loadFavoriteStations();
+    if (isMixedBands()) refreshMixedStops();
+    else if (isFavoritesBand(state.band) || isWebBand(state.band) || isFavoritesSource(state.sourceFilter)) loadFavoriteStations();
     else rebuildSourceSelect();
     if (followed && state.index < 0) followPlayback();
   }));

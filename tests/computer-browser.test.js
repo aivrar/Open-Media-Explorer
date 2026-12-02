@@ -2229,3 +2229,42 @@ test('returning to Computer Music Folders from Now Playing anchors the playing f
   const restoredBand18 = cardsOf(restoredGrid).find((c) => klass(c, 'computer-card-title').textContent === 'Band 18');
   assert.ok(restoredBand18, 'Band 18 must remain visible in the viewport on return');
 });
+
+test('single-clicking a Computer album track row plays immediately without restarting on double-click or star click', async (t) => {
+  await favoriteStorage(t);
+  const items = [
+    audio('Fortunate Son', { album: 'Greatest Hits', artist: 'CCR', track: 1 }),
+    audio('Come Together', { album: 'Greatest Hits', artist: 'Beatles', track: 2 }),
+  ];
+  const { host, play } = setup(t, { items }, { appState: getState });
+  event(text(host, 'Music 2'));
+  select(host, 'Music view', 'albums');
+  const [card] = cardsOf(host);
+  event(card, 'click', { detail: 1 });
+  const rows = tableRows(host);
+  assert.equal(rows.length, 2);
+
+  // Single click on row 2 plays immediately at index 1.
+  event(rows[1], 'click', { detail: 1 });
+  assert.equal(play.mock.callCount(), 1);
+  assert.equal(play.mock.calls[0].arguments[1], 1);
+
+  // Rapid second click + dblclick from an accidental double-click must not restart the track.
+  event(rows[1], 'click', { detail: 2 });
+  event(rows[1], 'dblclick');
+  assert.equal(play.mock.callCount(), 1);
+
+  // Clicking the star button inside row 1 toggles favorite without starting playback.
+  const starButton = rowStar(host, 'Fortunate Son');
+  assert.ok(starButton, 'track row should have a star button');
+  assert.equal(event(starButton, 'click', { detail: 1 }).cancelBubble, true);
+  // Even if a click from a child button reached the row listener, it must be ignored.
+  event(rows[0], 'click', { detail: 1, target: starButton });
+  assert.equal(play.mock.callCount(), 1);
+  assert.equal(isFavorite('computer:Fortunate Son'), true);
+
+  // Single click on row 1 plays track 0.
+  event(rows[0], 'click', { detail: 1 });
+  assert.equal(play.mock.callCount(), 2);
+  assert.equal(play.mock.calls[1].arguments[1], 0);
+});
