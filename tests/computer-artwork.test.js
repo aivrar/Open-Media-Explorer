@@ -221,3 +221,34 @@ test('cancelling a cover load aborts the fetch and never assigns a source to the
   assert.equal(fetchImpl.mock.calls[1].arguments[1].signal.aborted, true);
   assert.equal(image.getAttribute('src'), null);
 });
+
+test('cancelling a memory-cached cover load via globalThis.fetch aborts the shared HTTP fetch immediately', async (t) => {
+  resetControlSession();
+  clearMissingComputerArt();
+  const origFetch = globalThis.fetch;
+  let artSignal = null;
+  globalThis.fetch = async (url, opts = {}) => {
+    if (url === '/api/v1/session') return session();
+    artSignal = opts.signal;
+    return new Promise((_, reject) => opts.signal.addEventListener('abort', () => reject(opts.signal.reason), { once: true }));
+  };
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    clearMissingComputerArt();
+    resetControlSession();
+  });
+
+  const controller = new AbortController();
+  const image = new FakeElement('', 'img');
+  const pending = loadArtworkImage(image, computerArtSource('scrolled-off-cover'), {
+    signal: controller.signal,
+    requireConnected: false,
+  });
+  await settle();
+  assert.ok(artSignal, 'expected globalThis.fetch to receive an AbortSignal');
+  assert.equal(artSignal.aborted, false);
+
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(artSignal.aborted, true, 'aborting the sole scrolled-off cover must abort the shared server fetch');
+});

@@ -99,6 +99,14 @@ and optional Authenticode signing workflow.
   workers, and batched lock/journal publishing (`worldmedia_computer_library.py`)
   — achieving ~1,450–1,620 files/s on full audio tag scans (~12–14 s for 20,000
   files) and ~16,600 files/s on warm unchanged rescans (~1.2 s for 20,000 files).
+- **Instant Computer album-art scrolling:** Fixed scrolled-off Computer album
+  covers ignoring `AbortSignal` when `useMemoryCache` was active (which jammed
+  all localhost sockets and backend slots behind off-screen tiles), moved
+  Computer artwork onto its own un-throttled 6-slot loopback queue with a
+  500-cover RAM cache (`src/lib/artwork.js`), and added pure-Python 0.15 ms
+  embedded cover extraction (MP3 `APIC`/`PIC`, FLAC `PICTURE`, M4A/M4B `covr`,
+  OGG/Opus `METADATA_BLOCK_PICTURE`) plus fast direct JPEG sidecar serving
+  without spawning `ffmpeg.exe` (`worldmedia_computer_art.py`).
 - **Smooth bidirectional Library infinite scroll:** Fixed long playlists (500+
   channels) jumping to the end of a new slice when scrolling past 300 cards —
   `expandRenderWindow()` and `rewindRenderWindow()` now anchor the viewport card

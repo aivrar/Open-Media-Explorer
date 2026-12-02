@@ -35,7 +35,7 @@ export const PLAYBACK_ARTWORK_IMAGE_CONCURRENCY = 2;
 const LOCAL_ASSET_RELAY = /^\/api\/v1\/assets\/[A-Za-z0-9_-]{16,}$/;
 const COMPUTER_ART_ROUTE = /^\/api\/v1\/computer\/art\/[A-Za-z0-9_-]+(?:\?(?:size=large|folder=[0-9]{1,5}))?$/;
 const MISSING_COMPUTER_ART_LIMIT = 512;
-const COMPUTER_ART_CACHE_LIMIT = 160;
+const COMPUTER_ART_CACHE_LIMIT = 500;
 let missingComputerArt = new Set();
 let missingFolderArt = new Set();
 const folderArtRequests = new Map();
@@ -296,10 +296,11 @@ export async function retryArtworkLookup(task, opts = {}) {
 
 const artworkQueue = createTaskQueue();
 const artworkImageQueue = createTaskQueue(ARTWORK_IMAGE_MAX_CONCURRENT);
-// Local user station pictures read straight from disk over loopback; keep them
-// on their own fast queue so slow remote logos or playback-start throttling
-// never delay them.
+// Local user station pictures and Computer album covers read straight over
+// loopback; keep them on their own fast queues so slow remote logos or
+// playback-start throttling never delay them.
 const stationImageQueue = createTaskQueue(6);
+const computerArtQueue = createTaskQueue(6);
 const rawArtwork = new WeakMap();
 const artworkChecked = new WeakMap();
 const heldRefusals = new WeakMap(); // item -> address refused for a while only
@@ -511,7 +512,7 @@ async function loadComputerArtwork(image, source, {
       if (!kept) revokeUrl(url);
     }
   }
-  return artworkImageQueue.enqueue(async () => {
+  return computerArtQueue.enqueue(async () => {
     signal?.throwIfAborted();
     let blob, etag;
     if (folderKey) {
@@ -520,23 +521,34 @@ async function loadComputerArtwork(image, source, {
       if (computerArtBlobCache.has(source)) {
         ({ blob, etag } = computerArtBlobCache.get(source));
       } else {
-        if (!computerArtInflight.has(source)) {
+        let entry = computerArtInflight.get(source);
+        if (entry?.controller?.signal?.aborted) {
+          computerArtInflight.delete(source);
+          entry = null;
+        }
+        if (!entry) {
           const blobEpoch = computerBlobEpoch;
-          const req = fetchComputerArtwork(source, fetchImpl, AbortSignal.timeout(20_000))
+          const controller = new AbortController();
+          const fetchSignal = typeof AbortSignal.any === 'function'
+            ? AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
+            : controller.signal;
+          const promise = fetchComputerArtwork(source, fetchImpl, fetchSignal)
             .then(async (response) => {
               const tag = response.headers.get('ETag');
               const data = await response.blob();
               if (!computerImageTypes.has(data.type.split(';', 1)[0]) || !data.size) throw imageLoadError();
-              const entry = { blob: data, etag: tag };
-              if (blobEpoch === computerBlobEpoch) rememberComputerArtBlob(source, entry);
-              return entry;
+              const cached = { blob: data, etag: tag };
+              if (blobEpoch === computerBlobEpoch) rememberComputerArtBlob(source, cached);
+              return cached;
             })
             .finally(() => {
-              if (computerArtInflight.get(source) === req) computerArtInflight.delete(source);
+              if (computerArtInflight.get(source)?.promise === promise) computerArtInflight.delete(source);
             });
-          computerArtInflight.set(source, req);
+          promise.catch(() => {});
+          entry = { promise, controller, waiters: 0 };
+          computerArtInflight.set(source, entry);
         }
-        ({ blob, etag } = await computerArtInflight.get(source));
+        ({ blob, etag } = await raceSharedRequest(entry, signal));
       }
     } else {
       const response = await fetchComputerArtwork(source, fetchImpl, signal);

@@ -1,12 +1,14 @@
 """Artwork for the Computer library, with bounded local FFmpeg work."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
 import os
 import re
 import stat
+import struct
 import subprocess
 import tempfile
 import threading
@@ -33,9 +35,10 @@ CACHE_LIMIT = 400 * 1024 * 1024
 CACHE_TARGET = 320 * 1024 * 1024
 _FORMAT_VERSION = 3
 _MAX_IMAGE_BYTES = 6 * 1024 * 1024
+_DIRECT_IMAGE_MAX_BYTES = 1024 * 1024
 _IMAGE_FORMATS = {"image/jpeg": "jpeg_pipe", "image/png": "png_pipe", "image/webp": "webp_pipe"}
 _CACHE_FILE = re.compile(r"[0-9a-f]{64}\.jpg")
-_POLL_INTERVAL = 0.1
+_POLL_INTERVAL = 0.02
 
 
 _FOUND_FFMPEG: tuple[float, str] | None = None
@@ -134,12 +137,303 @@ def _image_type(data: bytes) -> str | None:
     return None
 
 
-def _image_bytes(path) -> bytes:
+def _image_bytes(path, *, limit: int = _MAX_IMAGE_BYTES) -> bytes:
     with open(path, "rb") as handle:
         size = os.fstat(handle.fileno())
-        if not stat.S_ISREG(size.st_mode) or size.st_size > _MAX_IMAGE_BYTES:
+        if not stat.S_ISREG(size.st_mode) or size.st_size > limit:
             return b""
         return handle.read(size.st_size + 1)
+
+
+def _synchsafe(data: bytes) -> int:
+    if len(data) != 4 or any(b & 0x80 for b in data):
+        return -1
+    return (data[0] << 21) | (data[1] << 14) | (data[2] << 7) | data[3]
+
+
+def _parse_flac_picture(payload: bytes, max_bytes: int) -> tuple[int, bytes, str] | None:
+    if len(payload) < 32:
+        return None
+    pic_type, mime_len = struct.unpack_from(">II", payload, 0)
+    pos = 8 + mime_len
+    if mime_len > 128 or pos + 24 > len(payload):
+        return None
+    (desc_len,) = struct.unpack_from(">I", payload, pos)
+    pos += 4 + desc_len + 16
+    if pos + 4 > len(payload):
+        return None
+    (img_len,) = struct.unpack_from(">I", payload, pos)
+    pos += 4
+    if not (8 <= img_len <= max_bytes) or pos + img_len > len(payload):
+        return None
+    raw = payload[pos:pos + img_len]
+    mime = _image_type(raw)
+    return (pic_type, raw, mime) if mime else None
+
+
+def _extract_mp3_cover(handle, file_size: int, max_bytes: int) -> tuple[bytes, str] | None:
+    header = handle.read(10)
+    if len(header) < 10 or header[:3] != b"ID3":
+        return None
+    version = header[3]
+    flags = header[5]
+    if version not in (2, 3, 4) or (flags & 0x80):
+        return None
+    tag_size = _synchsafe(header[6:10])
+    if tag_size <= 0:
+        return None
+    tag_end = min(file_size, 10 + tag_size)
+    if tag_end > _MAX_IMAGE_BYTES + 2 * 1024 * 1024:
+        return None
+    if flags & 0x40:
+        # Skip ID3v2.3/v2.4 extended header
+        ext_hdr = handle.read(4)
+        if len(ext_hdr) < 4:
+            return None
+        ext_size = _synchsafe(ext_hdr) if version == 4 else int.from_bytes(ext_hdr, "big")
+        if ext_size < 0:
+            return None
+        skip = ext_size - 4 if version == 4 else ext_size
+        if skip > 0:
+            handle.seek(handle.tell() + skip)
+    key_size = 3 if version == 2 else 4
+    hdr_size = 6 if version == 2 else 10
+    fallback = None
+    while handle.tell() + hdr_size <= tag_end:
+        fhdr = handle.read(hdr_size)
+        if len(fhdr) < hdr_size or not fhdr[0]:
+            break
+        key = fhdr[:key_size]
+        if version == 2:
+            frame_len = int.from_bytes(fhdr[3:6], "big")
+            frame_flags = 0
+        elif version == 4:
+            frame_len = _synchsafe(fhdr[4:8])
+            frame_flags = fhdr[9]
+        else:
+            frame_len = int.from_bytes(fhdr[4:8], "big")
+            frame_flags = fhdr[9]
+        if frame_len <= 0:
+            break
+        frame_start = handle.tell()
+        frame_end = frame_start + frame_len
+        if frame_end > tag_end:
+            break
+        if key in (b"APIC", b"PIC") and not (frame_flags & 0x0E) and frame_len <= max_bytes + 8192:
+            data = handle.read(frame_len)
+            pos = 4 if (version == 4 and (frame_flags & 0x01)) else 0
+            if pos + 4 < len(data):
+                encoding = data[pos]
+                pos += 1
+                if version == 2:
+                    pos += 3
+                else:
+                    nul = data.find(b"\x00", pos, min(len(data), pos + 128))
+                    if nul < 0:
+                        pos = len(data)
+                    else:
+                        pos = nul + 1
+                if pos + 2 < len(data):
+                    pic_type = data[pos]
+                    pos += 1
+                    if encoding in (1, 2):
+                        while pos + 1 < len(data) and not (data[pos] == 0 and data[pos + 1] == 0):
+                            pos += 2
+                        pos += 2
+                    else:
+                        nul = data.find(b"\x00", pos, min(len(data), pos + 4096))
+                        pos = nul + 1 if nul >= 0 else len(data)
+                    if pos + 8 <= len(data):
+                        raw = data[pos:]
+                        mime = _image_type(raw)
+                        if mime and len(raw) <= max_bytes:
+                            if pic_type == 3:
+                                return raw, mime
+                            if fallback is None:
+                                fallback = (raw, mime)
+        handle.seek(frame_end)
+    return fallback
+
+
+def _extract_flac_cover(handle, file_size: int, max_bytes: int) -> tuple[bytes, str] | None:
+    head = handle.read(4)
+    if head[:3] == b"ID3":
+        rest = handle.read(6)
+        if len(rest) < 6:
+            return None
+        tag_size = _synchsafe(rest[2:6])
+        if tag_size < 0:
+            return None
+        handle.seek(10 + tag_size)
+        head = handle.read(4)
+    if head != b"fLaC":
+        return None
+    fallback = None
+    for _ in range(128):
+        bhdr = handle.read(4)
+        if len(bhdr) < 4:
+            break
+        last_block = bool(bhdr[0] & 0x80)
+        btype = bhdr[0] & 0x7F
+        blen = int.from_bytes(bhdr[1:4], "big")
+        block_end = handle.tell() + blen
+        if block_end > file_size:
+            break
+        if btype == 6 and 32 <= blen <= max_bytes + 8192:
+            parsed = _parse_flac_picture(handle.read(blen), max_bytes)
+            if parsed is not None:
+                pic_type, raw, mime = parsed
+                if pic_type == 3:
+                    return raw, mime
+                if fallback is None:
+                    fallback = (raw, mime)
+        if last_block:
+            break
+        handle.seek(block_end)
+    return fallback
+
+
+def _iter_mp4_atoms(handle, start: int, end: int):
+    pos = start
+    while pos + 8 <= end:
+        handle.seek(pos)
+        hdr = handle.read(8)
+        if len(hdr) < 8:
+            break
+        size, key = struct.unpack(">I4s", hdr)
+        body = pos + 8
+        if size == 1:
+            ext = handle.read(8)
+            if len(ext) < 8:
+                break
+            (size,) = struct.unpack(">Q", ext)
+            body = pos + 16
+        elif size == 0:
+            size = end - pos
+        tail = pos + size
+        if tail < body or tail > end:
+            break
+        yield key, body, tail
+        pos = tail
+
+
+def _extract_mp4_cover(handle, file_size: int, max_bytes: int) -> tuple[bytes, str] | None:
+    first = handle.read(8)
+    if len(first) < 8 or first[4:8] != b"ftyp":
+        return None
+    for key, body, tail in _iter_mp4_atoms(handle, 0, file_size):
+        if key != b"moov":
+            continue
+        for atom, abody, atail in _iter_mp4_atoms(handle, body, tail):
+            if atom != b"udta":
+                continue
+            for child, cbody, ctail in _iter_mp4_atoms(handle, abody, atail):
+                if child != b"meta" or cbody + 4 > ctail:
+                    continue
+                for sub, sbody, stail in _iter_mp4_atoms(handle, cbody + 4, ctail):
+                    if sub != b"ilst":
+                        continue
+                    for item, ibody, itail in _iter_mp4_atoms(handle, sbody, stail):
+                        if item != b"covr":
+                            continue
+                        for data_key, dbody, dtail in _iter_mp4_atoms(handle, ibody, itail):
+                            if data_key != b"data" or dbody + 8 >= dtail:
+                                continue
+                            img_len = dtail - (dbody + 8)
+                            if not (8 <= img_len <= max_bytes):
+                                continue
+                            handle.seek(dbody + 8)
+                            raw = handle.read(img_len)
+                            mime = _image_type(raw)
+                            if mime:
+                                return raw, mime
+    return None
+
+
+def _extract_ogg_cover(handle, file_size: int, max_bytes: int) -> tuple[bytes, str] | None:
+    packet = bytearray()
+    headers = []
+    limit = min(file_size, max_bytes * 2 + 256 * 1024)
+    while handle.tell() < limit and len(headers) < 2:
+        page = handle.read(27)
+        if len(page) < 27 or page[:5] != b"OggS\0":
+            return None
+        segs = handle.read(page[26])
+        if len(segs) != page[26]:
+            return None
+        for seg in segs:
+            if len(headers) >= 2:
+                break
+            chunk = handle.read(seg)
+            if len(chunk) != seg:
+                return None
+            packet.extend(chunk)
+            if len(packet) > limit:
+                return None
+            if seg < 255:
+                headers.append(bytes(packet))
+                packet.clear()
+    if len(headers) < 2:
+        return None
+    comment = headers[1]
+    if comment.startswith(b"OpusTags"):
+        pos = 8
+    elif comment.startswith(b"\x03vorbis"):
+        pos = 7
+    else:
+        return None
+    if pos + 8 > len(comment):
+        return None
+    (vendor_len,) = struct.unpack_from("<I", comment, pos)
+    pos += 4 + vendor_len
+    if pos + 4 > len(comment):
+        return None
+    (count,) = struct.unpack_from("<I", comment, pos)
+    pos += 4
+    fallback = None
+    for _ in range(min(count, 256)):
+        if pos + 4 > len(comment):
+            break
+        (length,) = struct.unpack_from("<I", comment, pos)
+        pos += 4
+        if pos + length > len(comment):
+            break
+        entry = comment[pos:pos + length]
+        pos += length
+        if entry[:23].upper() == b"METADATA_BLOCK_PICTURE=":
+            try:
+                decoded = base64.b64decode(entry[23:], validate=False)
+            except Exception:
+                continue
+            parsed = _parse_flac_picture(decoded, max_bytes)
+            if parsed is not None:
+                pic_type, raw, mime = parsed
+                if pic_type == 3:
+                    return raw, mime
+                if fallback is None:
+                    fallback = (raw, mime)
+    return fallback
+
+
+def extract_embedded_cover(path: str, ext: str, *, max_bytes: int = _DIRECT_IMAGE_MAX_BYTES) -> tuple[bytes, str] | None:
+    """Fast pure-Python embedded cover extraction for common audio containers."""
+    ext = (ext or os.path.splitext(path)[1]).lower().lstrip(".")
+    if ext not in ("mp3", "flac", "m4a", "m4b", "ogg", "opus"):
+        return None
+    try:
+        with open(path, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size < 32:
+                return None
+            if ext == "mp3":
+                return _extract_mp3_cover(handle, info.st_size, max_bytes)
+            if ext == "flac":
+                return _extract_flac_cover(handle, info.st_size, max_bytes)
+            if ext in ("m4a", "m4b"):
+                return _extract_mp4_cover(handle, info.st_size, max_bytes)
+            return _extract_ogg_cover(handle, info.st_size, max_bytes)
+    except OSError:
+        return None
 
 
 def _frame_time(entry: dict) -> str:
@@ -261,6 +555,20 @@ class ComputerArt:
             path = folders.allowed_path(folder, rel)
             if path is None:
                 continue
+            direct_limit = _MAX_IMAGE_BYTES if large else _DIRECT_IMAGE_MAX_BYTES
+            if source == "cover":
+                extracted = extract_embedded_cover(path, entry.get("ext") or "", max_bytes=direct_limit)
+                if extracted is not None:
+                    data, content_type = extracted
+                    return data, content_type, '"' + hashlib.sha256(data).hexdigest() + '"'
+            elif source == "sidecar" and self._runner is _run_ffmpeg:
+                try:
+                    data = _image_bytes(path, limit=direct_limit)
+                except OSError:
+                    data = b""
+                content_type = _image_type(data) if data and len(data) <= direct_limit else None
+                if content_type == "image/jpeg":
+                    return data, content_type, '"' + hashlib.sha256(data).hexdigest() + '"'
             if not checked_ffmpeg:
                 executable = self._ffmpeg()
                 checked_ffmpeg = True
@@ -370,15 +678,20 @@ class ComputerArt:
 
     def _cached(self, target: Path) -> bytes | None:
         try:
-            data = _image_bytes(target)
+            with open(target, "rb") as handle:
+                info = os.fstat(handle.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_IMAGE_BYTES:
+                    return None
+                data = handle.read(info.st_size + 1)
         except OSError:
             return None
         if len(data) > _MAX_IMAGE_BYTES or _image_type(data) != "image/jpeg":
             return None
-        try:
-            os.utime(target, None)
-        except OSError:
-            pass
+        if time.time() - info.st_mtime >= 3600:
+            try:
+                os.utime(target, None)
+            except OSError:
+                pass
         self._schedule_trim()
         return data
 

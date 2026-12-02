@@ -79,6 +79,12 @@ release & optional Authenticode signing workflow.
   across up to 12 workers without per-folder stalls, and batched index updates
   for ~1,450–1,620 files/s cold/manual scans (~12–14 s for 20,000 files) and
   ~1.2 s warm rescans.
+- **Instant Computer album-art scrolling:** Eliminated `ffmpeg.exe` spawning on
+  embedded MP3/FLAC/M4A/M4B/OGG/Opus covers and JPEG sidecars via a pure-Python
+  in-process extractor (`0.15 ms/cover`, 6,500+ covers/s), fixed scrolled-off
+  album tiles aborting their server fetches immediately, and gave local
+  Computer art its own un-throttled 6-slot loopback queue and 500-cover RAM
+  cache.
 - **Smooth 500+ channel playlist scrolling & Stream address polish:** Fixed
   long Library playlists resetting the grid when scrolling past 300 items (now
   smoothly anchors the viewport card scrolling both down and back up), hid the

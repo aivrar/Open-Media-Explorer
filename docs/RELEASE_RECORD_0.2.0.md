@@ -71,14 +71,18 @@ Authenticode signing workflow. See the [release notes](RELEASE_NOTES_0.2.0.md).
   - Turbocharged the **Computer** local media scanner with parallel directory
     walking, singleflight `_DirectoryRealCache`, barrier-free multi-worker
     streaming tag reads (up to 12 workers), and batched publishing
-    (`worldmedia_computer_library.py`), fixed smooth anchored bidirectional
-    infinite scrolling on 500+ channel Library playlists
-    (`src/modes/library/render.js`, `src/modes/library/shell.js`), hid empty
-    `Favorites 0` on **Computer** and trailing `0` chip counts on **Browser
-    Home** (`src/modes/computer.js`, `src/modes/browser-dashboard.js`), and
-    updated **Stream address...** for instant duplicate URL rejection and
-    blank-backup-safe Save (`src/modes/library/stream-addresses.js`,
-    `src/lib/station-stream-edit.js`, `src/styles/library.css`).
+    (`worldmedia_computer_library.py`), made **Computer** album-art scrolling
+    instant with pure-Python 0.15 ms embedded cover extraction + direct JPEG
+    sidecar serving + ref-counted scrolled-off fetch cancellation + dedicated
+    un-throttled 6-slot local queue (`worldmedia_computer_art.py`,
+    `src/lib/artwork.js`), fixed smooth anchored bidirectional infinite
+    scrolling on 500+ channel Library playlists (`src/modes/library/render.js`,
+    `src/modes/library/shell.js`), hid empty `Favorites 0` on **Computer** and
+    trailing `0` chip counts on **Browser Home** (`src/modes/computer.js`,
+    `src/modes/browser-dashboard.js`), and updated **Stream address...** for
+    instant duplicate URL rejection and blank-backup-safe Save
+    (`src/modes/library/stream-addresses.js`, `src/lib/station-stream-edit.js`,
+    `src/styles/library.css`).
 - **Post-4-way-audit UI responsiveness, security & reliability pass.**
   - Removed persistent `backdrop-filter: blur(...)` layers on opaque toolbars
     and modal scrims, shrank `.player-bar` shadow, dropped `box-shadow`
@@ -112,15 +116,16 @@ Authenticode signing workflow. See the [release notes](RELEASE_NOTES_0.2.0.md).
 - `npm run build` produced `v0.2.0` assets with `index-*.js` at `432.3 KB` and
   all lazy mode/dialog chunks cleanly separated.
 - `ruff check --select F,E9 .` reported 0 issues across all Python files.
-- `npm test` passed 2,396 JavaScript tests (0 failures), including all contract,
+- `npm test` passed 2,397 JavaScript tests (0 failures), including all contract,
   player, lazy-chunk, accessibility, My Playlists filter isolation, Computer
   single-click playback, Tuner multi-select source mixing, smooth 500+ playlist
-  infinite scrolling, instant duplicate URL / blank-field Save, and browser
-  script syntax tests.
-- `python -m unittest discover -s tests_python -p "test_*.py"` passed 1,094
+  infinite scrolling, instant Computer album-art cancellation, instant duplicate
+  URL / blank-field Save, and browser script syntax tests.
+- `python -m unittest discover -s tests_python -p "test_*.py"` passed 1,095
   Python tests (0 failures, 15 opt-in live/integration tests skipped), including
-  the concurrent walk / singleflight realpath scanner test and 4 new
-  security/concurrency regression tests in `tests_python/test_audit_fixes.py`.
+  the concurrent walk / singleflight realpath scanner test, in-process MP3/FLAC/
+  M4A embedded cover extraction test, and 4 new security/concurrency regression
+  tests in `tests_python/test_audit_fixes.py`.
 - Live Playwright E2E verification in headless Chromium (`1366x860`) against
   built `frontend/` and an isolated `worldmedia_server` confirmed:
   - Heavy tab/dialog chunks (`tuner`, `computer`, `browser`, `now-playing`,
@@ -147,5 +152,5 @@ Authenticode signing workflow. See the [release notes](RELEASE_NOTES_0.2.0.md).
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `WorldMediaWindows.exe` | 14,311,884 | `FED7AB3D9CC50755878C9E6117B7708C984F3EF2E1383BFFE073E12374C3DA12` |
-| `WorldMediaWindows-0.2.0-portable.zip` | 15,651,139 | `BF4B64AB453681861B67DC281F5F590D1F33537F1FFE35E95DCE4E7AE8EE44B5` |
+| `WorldMediaWindows.exe` | 14,318,486 | `E204CC8E60359A75F7F29B064F1B662982873DCA9D66086019B2E3B85444392B` |
+| `WorldMediaWindows-0.2.0-portable.zip` | 15,653,817 | `877D2565176A12AFFF09AC6E95D94EF7903390EF76055FE8F7AC6FE4346AEC8E` |

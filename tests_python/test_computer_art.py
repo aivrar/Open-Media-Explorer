@@ -530,3 +530,39 @@ class ComputerArtTests(unittest.TestCase):
             self.assertTrue(data2.startswith(b"\xff\xd8\xff"))
         # Because purge happened mid-render, the stale output must NOT have been committed to disk cache.
         self.assertEqual(list(self.cache.glob("*.jpg")), [])
+
+    def test_embedded_mp3_flac_and_m4a_covers_extract_in_process_without_ffmpeg(self):
+        import struct
+        sample_jpeg = b"\xff\xd8\xff\xe0" + b"JFIF" + (b"\x42" * 64)
+
+        # 1. MP3 with ID3v2.3 APIC front cover
+        apic = b"\x00image/jpeg\x00\x03\x00" + sample_jpeg
+        frame = b"APIC" + struct.pack(">IH", len(apic), 0) + apic
+        sz = len(frame)
+        sync = bytes([(sz >> 21) & 0x7F, (sz >> 14) & 0x7F, (sz >> 7) & 0x7F, sz & 0x7F])
+        mp3 = self.media / "embedded.mp3"
+        mp3.write_bytes(b"ID3\x03\x00\x00" + sync + frame + (b"\x00" * 64))
+        mp3_id = self.item(mp3, has_cover=True, ext="mp3")
+
+        # 2. FLAC with PICTURE block (type 6)
+        mime_b = b"image/jpeg"
+        pic = (struct.pack(">II", 3, len(mime_b)) + mime_b
+               + struct.pack(">IIIIII", 0, 100, 100, 24, 0, len(sample_jpeg)) + sample_jpeg)
+        flac = self.media / "embedded.flac"
+        flac.write_bytes(b"fLaC" + struct.pack(">I", (0x86 << 24) | len(pic)) + pic + (b"\x00" * 32))
+        flac_id = self.item(flac, has_cover=True, ext="flac")
+
+        # 3. M4A with moov -> udta -> meta -> ilst -> covr -> data
+        def atom(tag, payload):
+            return struct.pack(">I4s", 8 + len(payload), tag) + payload
+        data_atom = atom(b"data", struct.pack(">II", 13, 0) + sample_jpeg)
+        moov = atom(b"moov", atom(b"udta", atom(b"meta", b"\x00\x00\x00\x00" + atom(b"ilst", atom(b"covr", data_atom)))))
+        m4a = self.media / "embedded.m4a"
+        m4a.write_bytes(atom(b"ftyp", b"M4A \x00\x00\x00\x00") + moov)
+        m4a_id = self.item(m4a, has_cover=True, ext="m4a")
+
+        for identity in (mp3_id, flac_id, m4a_id):
+            data, mime, _ = self.read(identity)
+            self.assertEqual(data, sample_jpeg)
+            self.assertEqual(mime, "image/jpeg")
+        self.runner.assert_not_called()
