@@ -1,6 +1,6 @@
 /**
  * Each look's darkness, 0 (bright) to 1 (dark), from its mean brightness
- * in the brightness sweep (488 rows, 119 scenes). Made by
+ * in the brightness sweep (520 rows, 127 scenes). Made by
  * scripts/look_darkness.mjs; do not edit by hand, run it again on a new
  * table. `d`: the scene as it starts (looks.js startLook);
  * a number: that look. A scene or look not in it has no darkness (the
@@ -12,6 +12,7 @@ export const LOOK_DARKNESS = Object.freeze({
   apollonian_foam_flight: { d: 0.76, 3: 0.62, 4: 0.78 },
   apollonian_glass: { d: 0.29, 1: 0.29, 2: 0.29, 3: 0.29 },
   aurora: { d: 0.8, 1: 0.89, 2: 0.84, 3: 0.82 },
+  aurora_vortex: { d: 0.2, 1: 0.18, 2: 0.18, 3: 0.17 },
   band_ridges: { d: 0.87, 1: 0.97, 2: 0.91, 3: 0.95 },
   band_ring: { d: 0.96, 1: 0.98, 2: 0.93, 3: 0.93 },
   batik_silk: { d: 0.4, 1: 0.5, 2: 0.4, 3: 0.4 },
@@ -19,9 +20,13 @@ export const LOOK_DARKNESS = Object.freeze({
   black_hole: { d: 0.79, 1: 0.75, 2: 0.78, 3: 0.87 },
   buddhabrot_lab: { d: 0.18, 1: 0.19, 2: 0.41, 3: 0.33, 4: 0.12, 5: 0.34 },
   burning_ship: { d: 0.4, 0: 0.63, 1: 0.63, 2: 0.33, 3: 0.69, 4: 0.42 },
+  chromatic_lava: { d: 0.23, 1: 0.25, 2: 0.28, 3: 0.23 },
   chromatic_wormhole: { d: 0.62, 1: 0.66, 2: 0.55, 3: 0.47 },
   color_cycle: { d: 0, 1: 0.19, 2: 0.04, 3: 0, 4: 0 },
+  constellation_loom: { d: 0.13, 1: 0.19, 2: 0.18, 3: 0.24 },
   contour_lines: { d: 0.94, 1: 0.94, 2: 0.94, 3: 0.91 },
+  coral_waves: { d: 0.23, 1: 0.13, 2: 0.17, 3: 0.2 },
+  cosmic_jellyfish: { d: 0.22, 1: 0.25, 2: 0.24, 3: 0.17 },
   crystal_geode: { d: 0.18, 1: 0.17, 2: 0, 3: 0.05, 4: 0, 5: 0, 6: 0 },
   curl_silk: { d: 0.87, 1: 0.95, 2: 0.92, 3: 0.9 },
   cymatics: { d: 0.9, 1: 0.96, 2: 0.92, 3: 0.97 },
@@ -101,6 +106,7 @@ export const LOOK_DARKNESS = Object.freeze({
   polytopes: { d: 0.85, 0: 0.84, 2: 0.84 },
   prism_temple: { d: 0.39, 1: 0.39, 2: 0.39, 3: 0.39 },
   procedural_field_lab: { d: 0, 1: 0.7, 2: 0, 3: 0.68, 4: 0.79, 5: 0.87, 6: 0, 7: 0.58, 8: 0.78, 9: 0.91, 10: 0.78 },
+  quantum_orbitals: { d: 0.07, 1: 0.1, 2: 0.06, 3: 0.03 },
   quasicrystal: { d: 0.41, 1: 0.47 },
   quaternion_julia_flight: { d: 0.55 },
   rainy_window: { d: 0.72, 1: 0.76, 2: 0.71, 3: 0.52 },
@@ -113,8 +119,10 @@ export const LOOK_DARKNESS = Object.freeze({
   sierpinski: { d: 0.28, 1: 0.94, 2: 0.8, 3: 0.93, 4: 0.14 },
   sine_interference: { d: 0, 1: 0, 2: 0.47, 3: 0.28 },
   soap_bubbles: { d: 0.9, 0: 0.89, 2: 0, 3: 0.84 },
+  sound_caustics: { d: 0.13, 1: 0.14, 2: 0.08, 3: 0.08 },
   spiral_galaxy: { d: 0.8, 1: 0.77, 2: 0.8, 3: 0.82 },
   spirograph: { d: 0.91, 1: 0.95, 2: 0.92 },
+  stained_vortex: { d: 0.11, 1: 0.15, 2: 0.11, 3: 0.12 },
   starfield: { d: 0.94 },
   strange_attractor_flight: { d: 0.64, 2: 0.86 },
   swirl: { d: 0.21, 1: 0.38 },

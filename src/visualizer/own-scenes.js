@@ -1,5 +1,5 @@
 /** Original scene modules, loaded individually. Sound Response scales the
- *  limited bands. The fractal materials use them for geometry and chroma.
+ *  limited bands. Scenes using the shared enamel material shift pigment hue.
  *  Each palette is offered as a look. */
 
 /** Whether World Media's own scenes are offered (scenes.js SCENES). */
@@ -33,6 +33,14 @@ export const OWN_SCENES_PROPOSED = Object.freeze({
   kaleidosphere: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
   mirror_corridor: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
   moire_mandala: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
+  aurora_vortex: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
+  sound_caustics: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
+  constellation_loom: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  chromatic_lava: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  cosmic_jellyfish: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  coral_waves: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  quantum_orbitals: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  stained_vortex: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
 });
 
 /** The settings used by the renderer and the scene picker. */
@@ -84,6 +92,14 @@ export const OWN_SCENE_ENTRIES = Object.freeze([
   own('kaleidosphere', 'Kaleidosphere', 'Optical', 'kaleidosphere', 'lively', 'rainbow', () => import('./own/kaleidosphere.js'), 'geometric'),
   own('mirror_corridor', 'Mirror Corridor', 'Optical', 'mirror-corridor', 'lively', 'rainbow', () => import('./own/mirror-corridor.js'), 'geometric'),
   own('moire_mandala', 'Moire Mandala', 'Patterns', 'moire-mandala', 'lively', 'rainbow', () => import('./own/moire-mandala.js'), 'geometric'),
+  own('aurora_vortex', 'Aurora Vortex', 'Cosmic', 'aurora-vortex', 'calm', 'rainbow', () => import('./own/aurora-vortex.js'), 'organic'),
+  own('sound_caustics', 'Sound Caustics', 'Cosmic', 'sound-caustics', 'lively', 'rainbow', () => import('./own/sound-caustics.js'), 'organic'),
+  own('constellation_loom', 'Constellation Loom', 'Cosmic', 'constellation-loom', 'calm', 'rainbow', () => import('./own/constellation-loom.js'), 'geometric'),
+  own('chromatic_lava', 'Chromatic Lava', 'Cosmic', 'chromatic-lava', 'calm', 'rainbow', () => import('./own/chromatic-lava.js'), 'organic'),
+  own('cosmic_jellyfish', 'Cosmic Jellyfish', 'Cosmic', 'cosmic-jellyfish', 'calm', 'rainbow', () => import('./own/cosmic-jellyfish.js'), 'organic'),
+  own('coral_waves', 'Coral Waves', 'Cosmic', 'coral-waves', 'calm', 'rainbow', () => import('./own/coral-waves.js'), 'organic'),
+  own('quantum_orbitals', 'Quantum Orbitals', 'Math', 'quantum-orbitals', 'calm', 'rainbow', () => import('./own/quantum-orbitals.js'), 'geometric'),
+  own('stained_vortex', 'Stained Vortex', 'Patterns', 'stained-vortex', 'lively', 'rainbow', () => import('./own/stained-vortex.js'), 'geometric'),
 ]);
 
 /** World Media's own scenes offered: all of them once released, else none. */

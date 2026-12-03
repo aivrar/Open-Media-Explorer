@@ -64,10 +64,10 @@ test('the scene set: one vendored file per scene file, every scene of each in sc
 
 test('every scene has a cost class; the counts are as measured', () => {
   const count = Object.fromEntries(COST_CLASSES.map((cost) => [cost, SCENES.filter((scene) => scene.cost === cost).length]));
-  // (Seven of them the line-drawing scenes; twenty-one World Media's own;
+  // (Seven of them the line-drawing scenes; twenty-nine World Media's own;
   // Buddhabrot Lab heavy; DIFS Tunnel and Quaternion Julia, back from the
   // held list, heavy.)
-  assert.deepEqual(count, { light: 37, medium: 33, heavy: 49 });
+  assert.deepEqual(count, { light: 39, medium: 39, heavy: 49 });
   for (const id of ['black_hole', 'nebula', 'endless_terrain', 'mandelbrot_deep', 'orbit_trap', 'seascape', 'gyroid_tunnels', 'liquid_chrome']) {
     assert.equal(sceneById(id).cost, 'heavy', id);
   }
@@ -84,7 +84,7 @@ test('the list order: by category, then by name; search by name, category or cos
   }
   assert.deepEqual(filterScenes(ordered, 'mandel').map((s) => s.id), ['mandelbox_flight', 'mandelbrot', 'mandelbrot_deep', 'mandelbulb_flight', 'mandelbulb_slice']);
   assert.deepEqual(filterScenes(ordered, 'HEAVY').map((s) => s.id), ordered.filter((s) => s.cost === 'heavy').map((s) => s.id));
-  assert.deepEqual(filterScenes(ordered, 'cosmic light').map((s) => s.id), ['spiral_galaxy']);
+  assert.deepEqual(filterScenes(ordered, 'cosmic light').map((s) => s.id), ['aurora_vortex', 'sound_caustics', 'spiral_galaxy']);
   assert.deepEqual(filterScenes(ordered, '  ').length, ordered.length);
   assert.deepEqual(filterScenes(ordered, 'zzz'), []);
 });

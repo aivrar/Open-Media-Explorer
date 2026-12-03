@@ -611,7 +611,7 @@ test('every scene is a lazily loaded vendored file that registers under its id, 
   // tests/visualizer-lines.test.js. And World Media's own scenes:
   // tests/visualizer-own-scenes.test.js. And Buddhabrot Lab, the first
   // accumulating lab released: tests/visualizer-accumulating.test.js.
-  assert.equal(SCENES.length, 119);
+  assert.equal(SCENES.length, 127);
   assert.equal(HELD_SCENE_ENTRIES.length, 1);
   assert.equal(SCENES[0].id, 'plasma');
   assert.equal(new Set(SCENES.map((scene) => scene.id)).size, SCENES.length);

@@ -1,15 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { checkAngle, temporalBursts } from './helpers/visualizer-angle.js';
 import { sceneById } from '../src/visualizer/scenes.js';
 import { createSceneRenderer } from '../src/visualizer/scene-renderer.js';
 import { sceneLooks } from '../src/visualizer/looks.js';
 import { lookDarkness } from '../src/visualizer/look-darkness.js';
-import { applyDrift, DRIFT_BPM_RANGE, DRIFT_MAX_STRENGTH, DRIFT_WRAP_BARS, driftScale, sceneDriftPlan } from '../src/visualizer/drift.js';
+import { sceneDriftPlan } from '../src/visualizer/drift.js';
 import { linkRuleViolation } from '../src/visualizer/reactor.js';
 import { LINEAR_COLOUR_GLSL, SAFE_ATAN_GLSL } from '../src/visualizer/shader-math.js';
 import { FX_LIVELY, fxCatalog, fxDrawnFor } from '../src/visualizer/fx-catalog.js';
@@ -134,20 +130,6 @@ for (const [id, label, category, cost, weight, tags, character, groups, link, ki
   });
 }
 
-// Sample contiguous four-frame bursts across two complete drift cycles. Only
-// adjacent frames within each burst count towards the displayed luma step.
-function temporalBursts(entry, def, values) {
-  const plan = sceneDriftPlan(def, { override: entry.drift });
-  const barsPerSecond = DRIFT_BPM_RANGE[1] / 240;
-  const scale = driftScale(1, DRIFT_MAX_STRENGTH);
-  const framesPerCycle = DRIFT_WRAP_BARS * 30 / barsPerSecond;
-  return Array.from({ length: 96 }, (_, burst) => Array.from({ length: 4 }, (_, step) => {
-    const seconds = (Math.floor(burst * 2 * framesPerCycle / 96) + step) / 30;
-    const drifted = applyDrift(values, plan, seconds * barsPerSecond, scale, {});
-    return { time: seconds * entry.maxSpeed, scale: drifted.scale };
-  }));
-}
-
 test('ANGLE links Wave 2 shaders and checks fractional taps and temporal luma on D3D11', {
   skip: process.platform !== 'win32' && 'requires Windows D3D11',
 }, async t => {
@@ -179,31 +161,7 @@ void main() { gl_FragColor = vec4(sampleLinearBilinear(u_tapPixel / u_resolution
       }
     }
   }
-  let dir;
-  try {
-    dir = mkdtempSync(join(tmpdir(), 'visualizer-wave2-'));
-    const input = join(dir, 'sources.json'), log = join(dir, 'angle.log');
-    writeFileSync(input, JSON.stringify(cases));
-    const fd = openSync(log, 'w');
-    let run;
-    try {
-      const helper = fileURLToPath(new URL('./helpers/visualizer-wave2-angle.py', import.meta.url));
-      run = spawnSync('python', [helper, input], { stdio: ['ignore', fd, fd], windowsHide: true, timeout: 120000 });
-    } finally {
-      closeSync(fd);
-    }
-    const report = readFileSync(log, 'utf8').trim();
-    if (run.error?.code === 'ENOENT') return t.skip('Python is unavailable');
-    if (run.error) throw run.error;
-    if (run.status === 77) return t.skip(report);
-    assert.equal(run.status, 0, report);
-    t.diagnostic(report);
-  } catch (error) {
-    if (['EPERM', 'EACCES', 'EROFS'].includes(error.code)) return t.skip(error.message);
-    throw error;
-  } finally {
-    if (dir) rmSync(dir, { recursive: true, force: true });
-  }
+  checkAngle(cases, t);
 });
 
 test('Fractal Mirror keeps the first geometry pass for every manual clash', () => {

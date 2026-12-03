@@ -1,4 +1,4 @@
-"""Draw renderer-prepared shaders on Windows ANGLE. Called by the Wave 2 Node test.
+"""Draw renderer-prepared shaders on Windows ANGLE. Used by the visualizer expansion tests.
 Uses the D3D11 libraries shipped with Playwright Chromium and Python's standard
 library. Exit 77 means there is no usable ANGLE installation or D3D11 display.
 """
@@ -100,7 +100,6 @@ def linked_program(gl, row):
 
 
 def setup_quad(gl):
-    gl.glViewport(0, 0, WIDTH, HEIGHT)
     gl.glDisable(0x0BD0)  # Disable dithering for byte comparisons.
     buffer = U()
     gl.glGenBuffers(1, ct.byref(buffer))
@@ -127,10 +126,10 @@ def setup_quad(gl):
     return bytes(data)
 
 
-def draw(gl):
+def draw(gl, width=WIDTH, height=HEIGHT):
     gl.glDrawArrays(4, 0, 3)
-    pixels = ct.create_string_buffer(WIDTH * HEIGHT * 4)
-    gl.glReadPixels(0, 0, WIDTH, HEIGHT, 0x1908, 0x1401, pixels)
+    pixels = ct.create_string_buffer(width * height * 4)
+    gl.glReadPixels(0, 0, width, height, 0x1908, 0x1401, pixels)
     assert gl.glGetError() == 0
     frame = pixels.raw
     assert min(frame[3::4]) == 255
@@ -156,9 +155,13 @@ def check_fractional_taps(gl, location):
     print('GL_LINEAR fractional taps (linear RGBA8):', *readings)
 
 
-def temporal_step(gl, row, location):
+def temporal_step(gl, row, location, width, height):
     time, scale, audio = (location(name) for name in ('time', 'scale', 'audio'))
     worst = 0
+    measure = row.get('measureBrightness', False)
+    min_linear = 1.0
+    displayed_sum = 0.0
+    count = 0
     for index, burst in enumerate(row['bursts']):
         previous = None
         # Silence to full scale, then opposing combinations of the three bands.
@@ -167,13 +170,25 @@ def temporal_step(gl, row, location):
             gl.glUniform1f(time, frame['time'])
             gl.glUniform1f(scale, frame['scale'])
             gl.glUniform4f(audio, bits & 1, (bits >> 1) & 1, bits >> 2, float(bits != 0))
-            pixels = draw(gl)
+            pixels = draw(gl, width, height)
             # fxCalm measures the mean Rec.709 luma of the displayed bytes.
-            current = (0.2126*sum(pixels[::4]) + 0.7152*sum(pixels[1::4]) +
-                       0.0722*sum(pixels[2::4])) / (255 * WIDTH * HEIGHT)
+            red, green, blue = pixels[::4], pixels[1::4], pixels[2::4]
+            current = (0.2126*sum(red) + 0.7152*sum(green) + 0.0722*sum(blue)) / (255 * width * height)
+            if measure:
+                # Check even the dimmest sampled frame in decoded linear light.
+                linear = (0.2126*sum(map(LINEAR.__getitem__, red)) +
+                          0.7152*sum(map(LINEAR.__getitem__, green)) +
+                          0.0722*sum(map(LINEAR.__getitem__, blue))) / (width * height)
+                min_linear = min(min_linear, linear)
+                displayed_sum += current
+                count += 1
             if previous is not None:
                 worst = max(worst, abs(current - previous))
             previous = current
+    if measure:
+        print('LOOK', json.dumps(dict(id=row['id'], look=row['look'], mode=row['mode'],
+                                      minLinearMean=min_linear, meanDisplayed=displayed_sum/count,
+                                      maxStep=worst)))
     return worst
 
 
@@ -187,7 +202,9 @@ def check_row(gl, row, texture, looks, temporal):
     pos = gl.glGetAttribLocation(program, b'a_position')
     gl.glEnableVertexAttribArray(pos)
     gl.glVertexAttribPointer(pos, 2, 0x1406, 0, 0, None)
-    gl.glUniform2f(location('resolution'), WIDTH, HEIGHT)
+    width, height = row.get('viewport', (WIDTH, HEIGHT))
+    gl.glViewport(0, 0, width, height)
+    gl.glUniform2f(location('resolution'), width, height)
     if row['id'] == 'fractional_tap':
         check_fractional_taps(gl, location)
         gl.glDeleteProgram(program)
@@ -199,7 +216,7 @@ def check_row(gl, row, texture, looks, temporal):
         gl.glUniform1f(location('time'), time)
         if 'look' in row:
             gl.glUniform4f(location('audio'), 0, 0, 0, 0)
-            base = draw(gl)
+            base = draw(gl, width, height)
             if step == 0:
                 seen = looks.setdefault(row['id'], set())
                 assert base not in seen, (row['id'], 'duplicate palette', row['look'])
@@ -208,7 +225,7 @@ def check_row(gl, row, texture, looks, temporal):
             assert max(reference)-min(reference) > 0.025, (row['id'], 'flat relief')
             for bands in [(1, 0.4, 0.8, 1), (0, 1, 0, 1)]:
                 gl.glUniform4f(location('audio'), *bands)
-                out = draw(gl)
+                out = draw(gl, width, height)
                 assert out != base, (row['id'], 'no pigment response')
                 worst = max(worst, max(abs(a-b) for a, b in zip(reference, luminances(out))))
         else:
@@ -226,7 +243,7 @@ def check_row(gl, row, texture, looks, temporal):
     # Two independently quantized scene renders vs. one quantized FX result.
     assert worst < (0.008 if 'look' in row else 0.005), (row['id'], worst)
     if 'look' in row:
-        temporal.setdefault(row['id'], []).append(temporal_step(gl, row, location))
+        temporal.setdefault(row['id'], []).append(temporal_step(gl, row, location, width, height))
     gl.glDeleteProgram(program)
     return worst
 
@@ -239,13 +256,15 @@ def main():
         # RGBA8 pbuffer. Disable backwards-compatible contexts to enforce ES2 on the ES2 run.
         config_attrs = attrs(0x3033, 1, 0x3040, 4 if version == 2 else 64, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8)
         assert egl.eglChooseConfig(display, config_attrs, ct.byref(config), 1, ct.byref(count)) and count.value == 1
-        surface = egl.eglCreatePbufferSurface(display, config, attrs(0x3057, WIDTH, 0x3056, HEIGHT))
+        cases = [row for row in rows if row['mode'] == mode]
+        viewports = [row.get('viewport', (WIDTH, HEIGHT)) for row in cases]
+        width, height = map(max, zip(*viewports))
+        surface = egl.eglCreatePbufferSurface(display, config, attrs(0x3057, width, 0x3056, height))
         context = egl.eglCreateContext(display, config, None, attrs(0x3098, version, 0x3483, 0, 0x33AC, 1))
         assert context and surface and egl.eglMakeCurrent(display, surface, surface, context), mode
         texture = setup_quad(gl)
         looks = {}
         temporal = {}
-        cases = [row for row in rows if row['mode'] == mode]
         worst = max(check_row(gl, row, texture, looks, temporal) for row in cases)
         print(mode, gl.glGetString(0x1F01).decode(), len(cases), 'programs, max linear luminance delta', round(worst, 6))
         for scene, steps in temporal.items():

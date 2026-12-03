@@ -12,7 +12,7 @@ import { sceneLooks } from '../src/visualizer/looks.js';
 import { FakeGL } from './helpers/visualizer-fakes.js';
 
 /* World Media's own scenes (own-scenes.js): released with their measured
-   settings, their sound moving shape only, their looks their palettes. No
+   settings, limited audio bands and four palette looks per scene. No
    GPU. */
 
 const IDS = Object.freeze([
@@ -21,6 +21,8 @@ const IDS = Object.freeze([
   'biomorph_reef', 'hyper_carpet', 'julia_morph', 'prism_temple',
   'chromatic_wormhole', 'lotus_portal', 'mobius_infinity', 'ferrofluid_bloom',
   'batik_silk', 'kaleidosphere', 'mirror_corridor', 'moire_mandala',
+  'aurora_vortex', 'sound_caustics', 'constellation_loom', 'chromatic_lava',
+  'cosmic_jellyfish', 'coral_waves', 'quantum_orbitals', 'stained_vortex',
 ]);
 const source = (entry) => readFileSync(join('src', 'visualizer', entry.file), 'utf8');
 
@@ -44,6 +46,8 @@ test('released: original scenes are offered with their assigned cost, a 1.5x spe
     biomorph_reef: 'medium', hyper_carpet: 'light', julia_morph: 'medium', prism_temple: 'heavy',
     chromatic_wormhole: 'light', lotus_portal: 'light', mobius_infinity: 'medium', ferrofluid_bloom: 'medium',
     batik_silk: 'medium', kaleidosphere: 'medium', mirror_corridor: 'light', moire_mandala: 'light',
+    aurora_vortex: 'light', sound_caustics: 'light', constellation_loom: 'medium', chromatic_lava: 'medium',
+    cosmic_jellyfish: 'medium', coral_waves: 'medium', quantum_orbitals: 'medium', stained_vortex: 'medium',
   });
   for (const entry of OWN_SCENE_ENTRIES) {
     assert.ok(SCENES.includes(entry), entry.id);
@@ -130,7 +134,7 @@ test('the compile check page builds every look of each own scene on both context
   }
 });
 
-test('their sound moves shape only: the bands after the flash limiter, scaled by Sound Response, never the beat', async () => {
+test('their sound uses the bands after the flash limiter, scaled by Sound Response, never the beat', async () => {
   for (const entry of OWN_SCENE_ENTRIES) {
     const def = await registered(entry.id);
     const shader = def.shader;
@@ -142,7 +146,7 @@ test('their sound moves shape only: the bands after the flash limiter, scaled by
     for (const line of reads) {
       assert.match(line, /^\s*float (bass|mid|high) = clamp\(u_audio\.[xyz], 0\.0, 1\.0\) \* (react|clamp\(u_react, 0\.0, 1\.0\));$/, `${entry.id}: ${line}`);
     }
-    // No band reaches a colour, brightness or palette call.
+    // Raw bands never directly control the palette selection or brightness.
     for (const line of shader.split('\n')) {
       if (/Palette\(|u_brightness/.test(line)) assert.doesNotMatch(line, /\b(bass|mid|high)\b/, `${entry.id}: ${line}`);
     }
