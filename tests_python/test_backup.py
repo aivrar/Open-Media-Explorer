@@ -321,9 +321,9 @@ class BackupContentsTests(BackupTestCase):
         self.assertEqual(parsed[1]["_extra"]["artworkUrl"], "")
 
     def test_a_playlist_with_nothing_exportable_gets_no_file(self) -> None:
-        # The app's parser accepts a direction mark in an address; the export does not.
+        # The app's parser accepts a BOM in an address; the export does not.
         stored = {"version": 1, "playlists": [
-            {"id": "c" * 64, "name": "Odd", "text": "https://tv.example.org/a\u202eb.m3u8\n", "default_type": "tv"},
+            {"id": "c" * 64, "name": "Odd", "text": "https://tv.example.org/a\ufeffb.m3u8\n", "default_type": "tv"},
         ]}
         (self.state / "playlists.json").write_text(json.dumps(stored), encoding="utf-8")
         self.assertEqual(playlist_export_text(stored["playlists"][0]), ("#EXTM3U\n", 0))

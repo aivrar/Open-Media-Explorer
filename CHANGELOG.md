@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.2.2 - 2026-12-02
+
+Massive **+48 Visualizer Expansion Pack** (bringing totals to **127 scenes**,
+**51 Post-FX**, and **41 overlays**) plus **6 community-requested UX upgrades**
+covering Loudness / Night Mode leveling & scheduling, custom playlist names &
+card badges, Equalizer station filters & knob detents, Now Playing visualizer
+menu polish, and recording save cursor polish.
+
+### Visualizer Expansion Pack (+48 Items: 24 Scenes, 12 Post-FX, 12 Overlays)
+
+- **+8 Deep & Intricate Fractal Scenes (32 palettes):** `Nebula Orbit`,
+  `Apollonian Glass`, `Escher Mirrors`, `Magnetic Basins`, `Biomorph Reef`,
+  `Hyper Carpet`, `Julia Morph`, and `Prism Temple` — all original lazy-loaded
+  WebGL1/WebGL2 shaders built with linear-light beat-dancing chroma (`enamel`)
+  so colors dance vividly while displayed luminance stays flash-safe.
+- **+8 Hypnotic Optical Voyage Scenes (32 palettes):** `Chromatic Wormhole`,
+  `Sacred Lotus Portal`, `Mobius Infinity`, `Opalescent Ferrofluid`,
+  `Psychedelic Batik`, `Kaleidosphere`, `Mirror Corridor`, and `Moire Mandala`.
+- **+8 Cosmic Flow & Bioluminescence Scenes (32 palettes):** `Aurora Vortex`,
+  `Sound Caustics`, `Constellation Loom`, `Chromatic Lava`, `Cosmic Jellyfish`,
+  `Coral Waves`, `Quantum Orbitals` (verified across 32:9 & 2.4:1 ultrawide
+  viewports), and `Stained Vortex`.
+- **+12 Native Post-FX (`src/visualizer/own-fx.js`):** `Beat Hue Wave`,
+  `Prism Split`, `Kaleido Spin`, `Hyperbolic Warp`, `Oil Slick`, `Spiral Echo`
+  (frame-rate-independent `u_fstep` decay), `Crystal Facets`, `Liquid Glass`,
+  `Neon Contour`, `Fractal Mirror`, `Starburst Glint`, and `Velvet Duotone` —
+  with 4-tap linear bilinear sampling, linear-light luminance preservation,
+  `FX_LIVELY` calm-scene safety, and manual `FX_CLASHES` protection.
+- **+12 Native Overlays (`src/visualizer/overlay-patterns.js`):** `Chromatic
+  Mandala`, `Flower of Life`, `Hypno Spirals`, `Beat Halos` (flash-gated),
+  `Dreamcatcher`, `Floating Prisms`, `Spirograph Lace`, `Aurora Curtains`,
+  `Fractal Ferns`, `Lissajous Rings`, `Stardust Trails`, and `Sonic Frame`.
+
+### Community UX Upgrades
+
+- **Loudness / Night Mode toggle & evening schedule:** Added a permanent
+  quick-toggle icon beside the bottom-bar Mute button controlling a shared
+  Web Audio dynamic-range compressor across IPTV, Radio, and Computer playback
+  with a delay-matched 6 ms dry path (zero comb filtering on toggle), plus an
+  optional overnight schedule (default `22:00-07:00`) in **Settings** with
+  manual overrides that expire cleanly at the next schedule boundary.
+- **Custom short playlist names & card source badges:** File and link playlist
+  imports now prompt for a short display name with live duplicate/reserved-name
+  collision validation (`409` on backend), playlists can be renamed anytime via
+  `POST /api/v1/playlists/rename` without losing channel IDs, favorites, or EQ
+  curves, and channel cards show the playlist's short name (e.g., `PLEX`) right
+  in the source badge slot instead of generic `My Playlists`.
+- **Equalizer station picker filters & center-detent knobs:** Added first-pass
+  **All / Favorites / TV / Radio** pills and a per-playlist selector alongside
+  text search (with match count & one-click reset), plus smooth continuous ±7°
+  center detents on every Q and Preamp knob (`Shift` bypasses detent).
+- **Cleaner Now Playing `•••` menu & recording cursor:** Replaced the Now
+  Playing visualizer Show/Hide toggle with a subtle centered horizontal `•••`
+  button underneath the LED bar, and replaced `cursor: not-allowed` with
+  `cursor: default` on disabled busy recording states (`checking`,
+  `installing`, `finalizing`).
+
 ## 0.2.1 - 2026-12-02
 
 Visualizer musical-responsiveness upgrade, redesigned Studio Equalizer with

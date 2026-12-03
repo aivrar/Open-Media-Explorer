@@ -4,6 +4,27 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.2
+
+Massive **+48 Visualizer Expansion Pack** and **6 community UX upgrades**:
+added **24 new original lazy-loaded scenes** (96 curated palettes across deep
+fractals, hypnotic optical voyages, and cosmic bioluminescence — all built in
+linear light and GPU-verified on WebGL1 & WebGL2), **12 new native Post-FX**
+(`Beat Hue Wave`, `Prism Split`, `Kaleido Spin`, `Hyperbolic Warp`, `Oil Slick`,
+`Spiral Echo`, `Crystal Facets`, `Liquid Glass`, `Neon Contour`, `Fractal
+Mirror`, `Starburst Glint`, `Velvet Duotone`), and **12 new native overlays**
+(bringing Visualizer totals to **127 scenes, 51 Post-FX, and 41 overlays**).
+Added **Loudness / Night Mode** dynamic-range leveling across IPTV, Radio, and
+local audio with a permanent quick-toggle icon next to Mute and optional
+overnight schedule in **Settings**, custom short display names & card source
+badges for imported **My Playlists** (with prompt on import, Rename anytime,
+and duplicate/reserved-name collision checks), first-pass **EQ** station
+filters, smooth continuous center-detent **EQ** Q & Preamp knobs, a centered
+horizontal `•••` visualizer toggle in **Now Playing**, and a default cursor
+while saving recordings.
+[Release notes](../RELEASE_NOTES_0.2.2.md) ·
+[Verification record](../RELEASE_RECORD_0.2.2.md)
+
 ## v0.2.1
 
 Musical-responsiveness upgrade for the **Visualizer**, **Studio Equalizer**
