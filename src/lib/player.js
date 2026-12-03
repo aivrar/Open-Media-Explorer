@@ -33,6 +33,7 @@ import {
 } from './live-resume.js';
 import { createRelayMemory } from './relay-memory.js';
 import { resolveFailureMessage } from './resolve-message.js';
+import { loudnessStatus, manualLoudness, watchLoudness } from './loudness-schedule.js';
 import { createAudioEngine } from './audio-engine.js';
 import { createAudioSignal } from './audio-signal.js';
 import { createPlayerWaveform } from './player-waveform.js';
@@ -135,10 +136,15 @@ let eqSignalMonitorToken = 0; // cancels stale/duplicate analyser checks
 let activeRelayId = '';
 let activePlaybackRelayed = false;
 const audioStarts = new Set();
+let loudnessScheduled = false;
 const audioEngine = createAudioEngine({
+  getActiveElement: () => activePlaybackRelayed ? playback.activeElement : null,
   isPlaybackPending: () => audioStarts.size > 0 || Boolean(pendingComputerStart)
     || (pendingPlay && playback.owns(pendingPlay.element, pendingPlay.generation)),
-  onStatus: (status) => emit('eq-engine-change', status),
+  onStatus: (status) => {
+    syncPlayerLoudness(status);
+    emit('eq-engine-change', status);
+  },
 });
 
 async function duringAudioStart(start) {
@@ -1532,6 +1538,7 @@ function invalidatePlaybackOwnership() {
   discardComputerStandby();
   eqSignalMonitorToken++;
   playback.invalidate();
+  syncPlayerLoudness();
   // The old element's events no longer count, including its `pause`.
   setMediaAdvancing(false);
   syncPlayerSilence();
@@ -2592,6 +2599,23 @@ export function getNowPlaying() {
     itemId: state.itemId, mediaId: state.mediaId, title: state.title, changedAt: state.changedAt,
   } : null;
 }
+function syncPlayerLoudness(status = audioEngine.getStatus()) {
+  const state = getState();
+  state.loudnessAvailable = status.loudnessAvailable;
+  state.loudnessEffective = status.loudnessEffective;
+  const button = elements?.loudness;
+  if (!button) return;
+  const label = !status.loudnessEnabled ? 'Off'
+    : !currentItem ? 'On (no active playback)'
+    : !state.loudnessAvailable ? 'On (unavailable for current playback)'
+    : !state.loudnessEffective ? 'On (waiting for playback)'
+    : loudnessScheduled ? 'On (Night schedule)' : 'On';
+  button.setAttribute('aria-pressed', String(status.loudnessEnabled));
+  button.setAttribute('data-effective', String(state.loudnessEffective));
+  button.setAttribute('title', 'Loudness leveling: ' + label);
+  button.setAttribute('aria-label', 'Loudness leveling: ' + label);
+}
+
 export function getAudioEngineStatus() { return audioEngine.getStatus(); }
 export function getAudioFrequencyResponse(frequencies) {
   return audioEngine.getFrequencyResponse(frequencies);
@@ -2677,6 +2701,10 @@ function bindControls() {
   elements.nextPart?.addEventListener('click', () => movePart(1));
   elements.resumePart?.addEventListener('click', () => chooseResume(true));
   elements.startOver?.addEventListener('click', () => chooseResume(false));
+  elements.loudness?.addEventListener('click', () => {
+    const settings = getState().settings;
+    saveSettings(manualLoudness(settings, !loudnessStatus(settings).enabled));
+  });
   elements.mute.addEventListener('click', () => {
     if (isBrowserLeadingBar()) {
       void browserAction({ action: 'mute', muted: !getBrowserState().muted }).catch(() => {});
@@ -2902,6 +2930,12 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   });
   // Station pictures listed, refreshed or failed: redraw the bar's picture.
   onStationImagesChange(syncPlayerStationImage);
+  watchLoudness(() => getState().settings, (fn) => subscribe('settings-change', fn),
+    ({ enabled, scheduled }) => {
+      loudnessScheduled = scheduled;
+      audioEngine.setLoudnessEnabled(enabled);
+      emit('loudness-change', enabled);
+    });
   bindPageLifecycle();
 }
 
@@ -2983,7 +3017,7 @@ const shared = {
   get gaplessSignalSource() { return gaplessSignalSource; },
   set gaplessSignalSource(value) { gaplessSignalSource = value; },
   get activePlaybackRelayed() { return activePlaybackRelayed; },
-  set activePlaybackRelayed(value) { activePlaybackRelayed = value; },
+  set activePlaybackRelayed(value) { activePlaybackRelayed = value; syncPlayerLoudness(); },
   get hlsLoader() { return hlsLoader; },
 };
 

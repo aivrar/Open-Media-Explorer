@@ -8,19 +8,19 @@
     <script>
       window.WORLDMEDIA_PROXY = "/api/proxy?url=";
     </script>
-    <script type="module" crossorigin src="/assets/index-BSFgA2m6.js"></script>
+    <script type="module" crossorigin src="/assets/index-DjuAIlG6.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/catalog-scheduler-OST5dj3V.js">
     <link rel="modulepreload" crossorigin href="/assets/capture-client-DfRAPOB9.js">
     <link rel="modulepreload" crossorigin href="/assets/item-model-CIm2N40l.js">
     <link rel="modulepreload" crossorigin href="/assets/preload-helper-Cwb9H5Wa.js">
-    <link rel="modulepreload" crossorigin href="/assets/sources-BtCGwlt-.js">
+    <link rel="modulepreload" crossorigin href="/assets/sources-BREIjMI0.js">
     <link rel="modulepreload" crossorigin href="/assets/catalog-client-BUK1-C1B.js">
     <link rel="modulepreload" crossorigin href="/assets/connection-evidence-CYOKW7o1.js">
     <link rel="modulepreload" crossorigin href="/assets/stream-quality-BCS7UeAR.js">
     <link rel="modulepreload" crossorigin href="/assets/processor-budget-CxltLoGI.js">
     <link rel="modulepreload" crossorigin href="/assets/tuner-background-EOGP5WUB.js">
-    <link rel="modulepreload" crossorigin href="/assets/state-CvJ6TG63.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-KrotrrX1.css">
+    <link rel="modulepreload" crossorigin href="/assets/state-BdWZqXPT.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-Bn0ibHuS.css">
   </head>
   <body>
     <div id="app">
@@ -61,7 +61,7 @@
       <main id="view-host" class="view-host">
         <div class="boot-state">
           <div class="boot-spinner" aria-hidden="true"></div>
-          <p>Starting World Media…</p>
+          <p>Starting World Media&#8230;</p>
         </div>
       </main>
 
@@ -171,6 +171,11 @@
             <svg class="icon-sound" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05a4.5 4.5 0 0 0 2.5-4.02z"/></svg>
             <svg class="icon-silent" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3z"/><path d="m15.5 9.5 5 5m0-5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           </button>
+          <button id="player-loudness-btn" class="player-btn" type="button" aria-label="Loudness leveling" aria-pressed="false" title="Loudness leveling: Off">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M3 12h3l2-5 4 10 3-8 2 3h4M4 4h16M4 20h16"/>
+            </svg>
+          </button>
           <!-- The volume: up, the level (0-100) and down, in a column on the
                wide bar (lib/volume-stepper.js). The hidden input holds the
                user's level for lib/player.js. -->
@@ -240,7 +245,7 @@
         <label for="picture-hue">Hue</label>
         <div class="picture-slider-row">
           <input id="picture-hue" type="range" min="-180" max="180" step="1" value="0" title="Double-click to reset Hue" />
-          <output id="picture-hue-value" class="picture-value" for="picture-hue">0°</output>
+          <output id="picture-hue-value" class="picture-value" for="picture-hue">0&#176;</output>
         </div>
         <label for="picture-fit">Fit</label>
         <select id="picture-fit">

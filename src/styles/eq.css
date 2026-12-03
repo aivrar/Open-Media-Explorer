@@ -378,3 +378,15 @@
   .eq-modal .eq-knob-host:has(input:focus-visible) .eq-knob { outline: 2px solid Highlight; box-shadow: none; }
   .eq-modal .is-changed > output { border: 1px solid Highlight; background: none; }
 }
+
+.eq-station-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 8px;
+}
+.eq-station-filters .btn { padding: 3px 10px; border-radius: 999px; }
+.eq-station-filters [aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+.eq-station-filters select { max-width: min(18rem, 100%); }
+.is-centered .eq-knob-rotor line { stroke: var(--accent); }

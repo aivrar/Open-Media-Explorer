@@ -106,6 +106,32 @@ class ControlApiTests(unittest.TestCase):
             self.assertEqual(response.status, 200)
             store.remove.assert_called_once_with('example')
 
+    def test_playlist_rename_validates_origin_token_body_and_returns_store_conflicts(self):
+        from worldmedia_playlists import PlaylistStore
+        store = PlaylistStore(Path('unused.json'))
+        records = []
+        store._read = lambda: records.copy()
+        store._save = lambda entries: records.__setitem__(slice(None), entries)
+        saved = store.import_file({'name': 'list.m3u', 'text': '#EXTM3U\nhttps://example.org/live', 'default_type': 'tv'})
+        identity = saved['playlist']['id']
+        path = '/api/v1/playlists/rename'
+        payload = {'id': identity, 'name': 'My stations'}
+        with mock.patch.object(worldmedia_server, 'PLAYLIST_STORE', store):
+            for headers in ({}, {'Origin': self.origin}, {'X-WorldMedia-Token': self.token},
+                            self.mutation_headers(Origin='https://example.org')):
+                response, _ = self.request('POST', path, headers=headers, body=json.dumps(payload).encode())
+                self.assertEqual(response.status, 403)
+            self.assertEqual(store.list()[0]['name'], 'list.m3u')
+            for fields, status in [(payload, 200), ({**payload, 'name': 'IPTV-ORG'}, 409),
+                                   ({**payload, 'name': ''}, 400), ({**payload, 'extra': 1}, 400)]:
+                response, result = self.request('POST', path, headers=self.mutation_headers(), body=json.dumps(fields).encode())
+                self.assertEqual(response.status, status)
+                if status == 409:
+                    self.assertEqual(result['error']['code'], 'PLAYLIST_NAME_CONFLICT')
+                elif status == 200:
+                    self.assertEqual(result['data']['playlist'], store.list()[0])
+            self.assertEqual(store.list()[0]['name'], 'My stations')
+
     def test_session_actions_require_origin_and_token_and_accept_an_empty_post(self):
         token = "1" * 64
         for kind, action in (("media", "release"), ("media", "keep"), ("hls", "release")):

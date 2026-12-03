@@ -16,6 +16,7 @@ export const EQ_FILTER_TYPES = Object.freeze([
   'lowshelf', 'peaking', 'peaking', 'peaking', 'peaking',
   'peaking', 'peaking', 'peaking', 'peaking', 'highshelf',
 ]);
+const COMPRESSOR_LOOKAHEAD_SECONDS = 0.006;
 const IDLE_SUSPEND_MS = 3000;
 const ACTIVE_MEDIA_EVENTS = ['play', 'playing'];
 const IDLE_MEDIA_EVENTS = ['pause', 'ended', 'emptied'];
@@ -76,12 +77,14 @@ function configureParam(param, value, now) {
 }
 
 export class AudioEngine {
-  constructor({ contextFactory = defaultContextFactory, onStatus = null, isPlaybackPending = () => false } = {}) {
+  constructor({ contextFactory = defaultContextFactory, onStatus = null, isPlaybackPending = () => false, getActiveElement = null } = {}) {
     this.contextFactory = contextFactory;
     this.isPlaybackPending = isPlaybackPending;
+    this.getActiveElement = getActiveElement;
     this.onStatus = typeof onStatus === 'function' ? onStatus : null;
     this.context = null;
     this.graph = null;
+    this.loudnessEnabled = false;
     this.sourceNodes = new Map();
     this.levellingNodes = new Map();
     this.curve = normalizeEqCurve(null);
@@ -97,11 +100,23 @@ export class AudioEngine {
     this._report();
   }
 
+  get loudnessAvailable() {
+    return Boolean(this.graph?.night && !this.externalReason && this.state !== 'error'
+      && (!this.getActiveElement || this.sourceNodes.get(this.getActiveElement())?.processed));
+  }
+
+  get loudnessEffective() {
+    return this.loudnessEnabled && this.loudnessAvailable && this.isRunning() && this.sourceNodes.size > 0;
+  }
+
   getStatus() {
     const external = Boolean(this.externalReason);
     return {
       state: external ? 'unavailable' : this.state,
       reason: external ? this.externalReason : (this.error?.message || ''),
+      loudnessEnabled: this.loudnessEnabled,
+      loudnessAvailable: this.loudnessAvailable,
+      loudnessEffective: this.loudnessEffective,
       bypassed: this.bypassed,
       sourceCount: this.sourceNodes.size,
       contextState: this.context?.state || 'none',
@@ -155,12 +170,12 @@ export class AudioEngine {
         configureParam(filter.frequency, EQ_FREQUENCIES[index], now);
         return filter;
       });
-      const compressor = context.createDynamicsCompressor();
-      configureParam(compressor.threshold, -3, now);
-      configureParam(compressor.knee, 0, now);
-      configureParam(compressor.ratio, 20, now);
-      configureParam(compressor.attack, 0.003, now);
-      configureParam(compressor.release, 0.25, now);
+      const compressor = context.createDynamicsCompressor?.();
+      configureParam(compressor?.threshold, -3, now);
+      configureParam(compressor?.knee, 0, now);
+      configureParam(compressor?.ratio, 20, now);
+      configureParam(compressor?.attack, 0.003, now);
+      configureParam(compressor?.release, 0.25, now);
       const wet = context.createGain();
       const analyser = context.createAnalyser();
       analyser.fftSize = 2048;
@@ -173,16 +188,36 @@ export class AudioEngine {
         previous.connect(filter);
         previous = filter;
       }
-      previous.connect(compressor);
-      compressor.connect(wet);
+      if (compressor) previous.connect(compressor);
+      (compressor || previous).connect(wet);
       dry.connect(analyser);
       wet.connect(analyser);
-      analyser.connect(context.destination);
+      let night;
+      if (compressor && context.createDelay) {
+        const nightCompressor = context.createDynamicsCompressor();
+        for (const [key, value] of Object.entries({ threshold: -24, knee: 18, ratio: 4, attack: 0.008, release: 0.22 })) {
+          configureParam(nightCompressor[key], value, now);
+        }
+        // Both branches stay primed. Apply their gain envelopes after the
+        // matched delays so they also change at the same output sample.
+        const delay = context.createDelay();
+        configureParam(delay.delayTime, COMPRESSOR_LOOKAHEAD_SECONDS, now);
+        night = { dry: context.createGain(), wet: context.createGain(), compressor: nightCompressor, delay };
+        analyser.connect(delay);
+        delay.connect(night.dry);
+        analyser.connect(nightCompressor);
+        nightCompressor.connect(night.wet);
+        night.dry.connect(context.destination);
+        night.wet.connect(context.destination);
+      } else {
+        analyser.connect(context.destination);
+      }
 
-      this.graph = { input, dry, preamp, bands, shelfResonances, compressor, wet, analyser };
+      this.graph = { input, dry, preamp, bands, shelfResonances, compressor, wet, analyser, night };
       this.state = context.state === 'running' ? 'ready' : 'suspended';
       this.error = null;
       this._applyParameters(true);
+      this.setLoudnessEnabled(this.loudnessEnabled, { immediate: true });
       this._report();
       return true;
     } catch (error) {
@@ -283,6 +318,7 @@ export class AudioEngine {
         // currentTime stopped with any unfinished automation. Commit its
         // targets before the graph renders again.
         this._applyParameters(true);
+        this.setLoudnessEnabled(this.loudnessEnabled, { immediate: true });
         for (const { gain, target } of this.levellingNodes.values()) {
           setImmediate(gain, target, context.currentTime || 0);
         }
@@ -341,6 +377,17 @@ export class AudioEngine {
     setter(this.graph.wet.gain, this.bypassed ? 0 : 1, now);
   }
 
+  setLoudnessEnabled(enabled, { immediate = false } = {}) {
+    this.loudnessEnabled = Boolean(enabled);
+    const { graph, context } = this;
+    if (!graph?.night) return this._report();
+    const now = context.currentTime;
+    const set = immediate || !this.isRunning() ? setImmediate : setSmooth;
+    set(graph.night.dry.gain, enabled ? 0 : 1, now);
+    set(graph.night.wet.gain, enabled ? dbToGain(3) : 0, now);
+    return this._report();
+  }
+
   setLevellingGain(element, value, { rampSeconds = 0 } = {}) {
     const level = this.levellingNodes.get(element);
     if (!level) return;
@@ -369,7 +416,7 @@ export class AudioEngine {
     return this.connectElement(element, levelledInput);
   }
 
-  _trackElement(element, source) {
+  _trackElement(element, source, processed = true) {
     const onActive = () => {
       if (element.paused || element.ended) return;
       this._cancelIdleSuspend();
@@ -382,7 +429,7 @@ export class AudioEngine {
         });
       }
     };
-    this.sourceNodes.set(element, { source, onActive });
+    this.sourceNodes.set(element, { source, onActive, processed });
     for (const name of ACTIVE_MEDIA_EVENTS) element.addEventListener?.(name, onActive);
     for (const name of IDLE_MEDIA_EVENTS) element.addEventListener?.(name, this.onMediaIdle);
     this.updateIdle();
@@ -390,7 +437,9 @@ export class AudioEngine {
 
   // Standby preparation uses the running graph without changing the sounding track's EQ.
   connectElement(element, levelledInput) {
-    if (this.sourceNodes.has(element)) {
+    const existing = this.sourceNodes.get(element);
+    if (existing) {
+      if (!existing.processed) return { processed: false, attached: true, sourceCreated: false };
       this.error = null;
       this.state = 'ready';
       this._report();
@@ -416,7 +465,7 @@ export class AudioEngine {
       if (source) {
         try {
           source.connect(this.context.destination);
-          this._trackElement(element, source);
+          this._trackElement(element, source, false);
         } catch (_) {}
       }
       this.error = error instanceof Error ? error : new Error(String(error));

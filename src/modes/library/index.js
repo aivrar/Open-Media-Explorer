@@ -1,18 +1,18 @@
 /**
- * Library mode — public entry point.
+ * Library mode - public entry point.
  *
  * The mode is split across several files in this directory:
- *   utils.js        — el() DOM helper
- *   state.js        — view singleton + constants + addItems
- *   shell-refs.js   — shared `ui` DOM-element registry
- *   filter.js       — pure functions deciding what to show
- *   thumbnails.js   — lazy artwork hydration
- *   render.js       — cards grid + stable summary + sentinel/sidebar statuses
- *   detail.js       — right-side detail panel
- *   sidebar.js      — the source-list sidebar + selectSource handler
- *   chain.js        — fetch orchestration (runSearch, loadMore, sentinel hook)
- *   shell.js        — top-level layout (sidebar + search bar + results + sentinel)
- *   index.js        — this file: mount/teardown lifecycle, state subscriptions
+ *   utils.js        - el() DOM helper
+ *   state.js        - view singleton + constants + addItems
+ *   shell-refs.js   - shared `ui` DOM-element registry
+ *   filter.js       - pure functions deciding what to show
+ *   thumbnails.js   - lazy artwork hydration
+ *   render.js       - cards grid + stable summary + sentinel/sidebar statuses
+ *   detail.js       - right-side detail panel
+ *   sidebar.js      - the source-list sidebar + selectSource handler
+ *   chain.js        - fetch orchestration (runSearch, loadMore, sentinel hook)
+ *   shell.js        - top-level layout (sidebar + search bar + results + sentinel)
+ *   index.js        - this file: mount/teardown lifecycle, state subscriptions
  *
  * The chain pulls from EVERY enabled source independent of the active
  * sidebar tab; sidebar / search / filter chips are all display filters
@@ -36,7 +36,7 @@ import {
 import { cancelThumbnailHydration, resetThumbnailHydrationScope } from './thumbnails.js';
 import {
   openDetail, closeDetail, getRestorableDetailItem, refreshDetailArtwork, refreshDetailPictureControls,
-  refreshDetailTrouble, refreshDetailQuality,
+  refreshDetailTrouble, refreshDetailQuality, refreshDetailPlaylistName,
 } from './detail.js';
 import { movedComputerDetail, nextPlayableLibraryItem, playLibraryItem, updateComputerHits } from './computer.js';
 import { libraryPool } from './personal.js';
@@ -159,7 +159,7 @@ export function renderLibrary(host, { showInComputer } = {}) {
   ui.showInComputer = showInComputer;
   subs.push(mountFavoriteTitles(ui.resultsHost, ui.favoriteTitles));
 
-  // buildShell() created a fresh resultsHost — so any ids we tracked as
+  // buildShell() created a fresh resultsHost - so any ids we tracked as
   // "mounted" from a previous visit no longer have a real card in the DOM.
   renderedIds.clear();
   resumeCatalogWork();
@@ -193,7 +193,7 @@ export function renderLibrary(host, { showInComputer } = {}) {
 
   // Start fresh when the pool is empty or when teardown canceled a pending
   // debounced query. The view object
-  // lives at module scope so it survives setMode() — switching to
+  // lives at module scope so it survives setMode() - switching to
   // Tuner/Discovery/About and back should preserve the loaded pool; reconnecting
   // a pending query keeps the search box and displayed cards consistent.
   const pendingQuery = (view.query || '').trim() !== (view.lastQuery || '').trim();
@@ -246,8 +246,9 @@ export function renderLibrary(host, { showInComputer } = {}) {
   // that text on the cards and in the open panel changes.
   subs.push(onPlayedStreamChange(() => { syncStreamLabels(); refreshDetailQuality(); }));
   subs.push(subscribe('playlists-change', () => {
+    refreshDetailPlaylistName();
     syncPersonalControls(); updateSidebarCounts();
-    if (view.activeSource === 'playlists') { renderResults(); renderStatus(); updateSentinelStatus(); }
+    if (view.activeSource === 'playlists' || view.activeSource === 'favorites') { renderResults(); renderStatus(); updateSentinelStatus(); }
     else { syncDidNotPlayMarks(); syncStreamLabels(); }
     refreshDetailTrouble();
   }));

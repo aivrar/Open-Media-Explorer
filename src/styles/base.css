@@ -1,4 +1,4 @@
-/* World Media — base styles. Theme via CSS custom properties. */
+/* World Media - base styles. Theme via CSS custom properties. */
 
 .persistence-notice {
   position: fixed;
@@ -1263,6 +1263,9 @@ html, body {
 .player-action[aria-disabled="true"],
 .player-action-secondary:disabled,
 .player-eq:disabled { opacity: .52; cursor: not-allowed; }
+.player-action:is([data-state="checking"], [data-state="installing"], [data-state="finalizing"]) {
+  cursor: default;
+}
 .player-action[data-state="stop-recording"] {
   color: #fff;
   background: var(--danger);
@@ -1789,7 +1792,7 @@ html, body {
   color: var(--accent-strong);
   font-weight: 600;
 }
-.eq-scope-wrap strong[data-scope="favorite"]::before { content: '★ '; }
+.eq-scope-wrap strong[data-scope="favorite"]::before { content: '\2605  '; }
 .eq-favorite-scope { white-space: nowrap; }
 .eq-bypass {
   display: flex;
@@ -2296,7 +2299,7 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
   vertical-align: -2px;
 }
 
-/* Scrollbar (WebKit only — KHTMLs use system) */
+/* Scrollbar (WebKit only - KHTMLs use system) */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--slider-track, var(--bg-elev-3)); border-radius: 6px; border: 2px solid var(--bg); }
 ::-webkit-scrollbar-thumb:hover { background: var(--slider-track, var(--border-strong)); }
@@ -2522,3 +2525,12 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
   border-color: var(--accent);
   color: var(--text);
 }
+
+#player-loudness-btn[aria-pressed="true"] { color: var(--accent); background: var(--bg-elev-2); }
+
+.playlist-name-dialog { width: min(26rem, 92vw); padding: 0; color: var(--text); }
+.playlist-name-dialog::backdrop { background: rgb(0 0 0 / 60%); }
+.playlist-name-dialog form { display: grid; gap: 10px; }
+.playlist-name-dialog input { width: 100%; }
+#playlist-name-error { margin: 0; color: var(--danger); }
+.playlist-name-actions { display: flex; justify-content: flex-end; gap: 8px; }

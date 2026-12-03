@@ -4,7 +4,7 @@
    tab's code; the colours are the tab's own variables. */
 
 .np-meter-bar {
-  display: flex;
+  display: grid;
   align-items: center;
   gap: 8px;
   min-height: 28px;
@@ -12,7 +12,9 @@
 }
 .np-meter-toggle {
   appearance: none;
-  margin-left: auto;
+  grid-area: 1 / 1;
+  justify-self: center;
+  min-height: 28px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -25,19 +27,19 @@
   font-size: 12px;
   cursor: pointer;
 }
-.np-meter-toggle::after {
-  content: '\25BE';
-  font-size: 0.9em;
-}
+.np-meter-bar .np-meter-muted { grid-area: 1 / 1; justify-self: start; }
 .np-meter-toggle:hover,
 .np-meter-toggle.is-open {
   color: var(--text);
   border-color: var(--border);
   background: color-mix(in srgb, var(--bg-elev-1) 80%, transparent);
 }
-.np-meter-toggle.is-open::after { transform: rotate(180deg); }
 @media (prefers-reduced-motion: no-preference) {
-  .np-meter-toggle::after { transition: transform 0.15s ease; }
+  .np-meter-stylizer {
+    transition: opacity 150ms ease, transform 150ms ease, display 150ms allow-discrete;
+  }
+  .np-meter-stylizer[hidden] { opacity: 0; transform: translateY(-4px); }
+  @starting-style { .np-meter-stylizer { opacity: 0; transform: translateY(-4px); } }
 }
 
 .np-meter-stylizer {

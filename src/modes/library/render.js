@@ -1,7 +1,7 @@
 /**
  * The render layer. Reads state.js + filter.js, writes DOM.
  *
- * All "show something on screen" lives here — the cards grid, the stable
+ * All "show something on screen" lives here - the cards grid, the stable
  * collection summary at the top of the results pane, the sentinel-status line
  * at the bottom, the sidebar counts/statuses, and the lazy-DOM render-window logic
  * that decides how many cards are actually mounted at once.
@@ -39,7 +39,7 @@ import { filterItems } from './filter.js';
 import { isPersonalSource, libraryPool, personalFilters } from './personal.js';
 import { normalizePersonalTypes, personalTypeFilterLabels, PERSONAL_TYPES, PLAYLIST_TYPES } from './personal-types.js';
 import { pressTypeButton, syncPersonalControls } from './personal-controls.js';
-import { getPlaylistItems, playlistsLoaded } from '../../lib/playlists.js';
+import { getPlaylistItems, playlistBadgeName, playlistsLoaded } from '../../lib/playlists.js';
 import { carriesFiles } from '../../lib/playlist-drop.js';
 import { mountPictureDropPreview } from './picture-drop.js';
 import { didNotPlayNote } from '../../lib/did-not-play-view.js';
@@ -56,7 +56,7 @@ import {
   contentBadgeText,
 } from '../../lib/content-rating.js';
 
-// Shared shell refs — set by shell.js once, read here.
+// Shared shell refs - set by shell.js once, read here.
 import { ui } from './shell-refs.js';
 
 const SOURCE_ID_SET = new Set(SOURCES.map((source) => source.id));
@@ -771,6 +771,7 @@ function personalEmptyMessage() {
 function cardContentKey(item) {
   return JSON.stringify([
     item.title || '', item.originalTitle || '', item.source || '', item.type || '', item.year || '', item.country || '',
+    item.source === 'playlist' ? playlistBadgeName(item) : '',
     item.license || '', item.content_rating || '', item.__contentHidden === true, Number(item.__revision) || 0,
     item.__computerMissing === true, item.__computerOffline === true, isComputerItem(item) ? computerCardSubtitle(item) : '',
   ]);
@@ -1552,7 +1553,7 @@ function retireCardArtwork(card) {
 }
 
 function renderCard(item, opts = {}) {
-  const sourceLabel = getSourceLabel(item.source);
+  const sourceLabel = item.source === 'playlist' ? playlistBadgeName(item) : getSourceLabel(item.source);
   const card = el('article', {
     className: 'card' + (view.currentId === item.id ? ' is-playing' : '') + ((item.__computerMissing || item.__computerOffline) ? ' is-missing' : ''),
     attrs: {
@@ -1590,7 +1591,7 @@ function renderCard(item, opts = {}) {
   } else {
     placeholder.innerHTML = sourceGlyph(item.type);
   }
-  placeholder.appendChild(el('div', { className: 'ph-label', text: getSourceLabel(item.source) }));
+  placeholder.appendChild(el('div', { className: 'ph-label', text: sourceLabel }));
   thumb.appendChild(placeholder);
   const star = el('button', {
     className: 'card-star' + (isFavorite(item.id) ? ' is-fav' : ''),
@@ -1777,7 +1778,7 @@ export function viewHasPendingSources(sources = effectiveStatusSources(), now = 
 }
 
 /** True while one of the view's own sources is fetching or still owes its
- *  first page: the "Loading more…" spinner. Background prefetch of sources
+ *  first page: the "Loading more\u2026" spinner. Background prefetch of sources
  *  outside the view does not count; retries are shown by their own line. */
 export function viewSourcesLoading(sources = effectiveStatusSources()) {
   if (isPersonalSource()) return false;
@@ -1936,26 +1937,26 @@ export function renderStatus() {
     totals[statusBucket(view.sourceStatus.get(id))] += 1;
   }
   const notice = currentSourceNotices(targets).join(' ');
-  const summaryText = `Collecting ${totals.collecting} · Waiting ${totals.waiting} · Done ${totals.done}`
-    + (notice ? ` · ${notice}` : '');
+  const summaryText = `Collecting ${totals.collecting} \u00b7 Waiting ${totals.waiting} \u00b7 Done ${totals.done}`
+    + (notice ? ` \u00b7 ${notice}` : '');
   if (ui.statusHost.dataset.summary === summaryText) return;
   ui.statusHost.dataset.summary = summaryText;
   const summary = el('span', { className: 'collection-summary' });
   summary.appendChild(el('span', {
     className: 'collection-summary-part is-collecting', text: `Collecting ${totals.collecting}`,
   }));
-  summary.appendChild(el('span', { className: 'collection-summary-separator', text: '·' }));
+  summary.appendChild(el('span', { className: 'collection-summary-separator', text: '\u00b7' }));
   summary.appendChild(el('span', {
     className: 'collection-summary-part is-waiting', text: `Waiting ${totals.waiting}`,
   }));
-  summary.appendChild(el('span', { className: 'collection-summary-separator', text: '·' }));
+  summary.appendChild(el('span', { className: 'collection-summary-separator', text: '\u00b7' }));
   summary.appendChild(el('span', {
     className: 'collection-summary-part is-done', text: `Done ${totals.done}`,
   }));
   if (notice) {
     // A source said in plain words why it is waiting (for example a
     // provider-side block). Keep it on the always-visible summary line.
-    summary.appendChild(el('span', { className: 'collection-summary-separator', text: '·' }));
+    summary.appendChild(el('span', { className: 'collection-summary-separator', text: '\u00b7' }));
     summary.appendChild(el('span', {
       className: 'collection-summary-notice', text: notice, attrs: { title: notice },
     }));
@@ -2036,10 +2037,10 @@ export function updateSentinelStatus() {
     const notices = currentSourceNotices(sources);
     ui.sentinelStatus.textContent = total === 0
       ? ''
-      : `${total} items${notices.length > 0 ? ` · ${notices.join(' ')}` : ''}`;
+      : `${total} items${notices.length > 0 ? ` \u00b7 ${notices.join(' ')}` : ''}`;
     ui.sentinelButton.style.display = 'none';
   } else if (!searching && viewSourcesLoading(sources)) {
-    ui.sentinelStatus.innerHTML = '<span class="spinner-inline"></span> Loading more…';
+    ui.sentinelStatus.innerHTML = '<span class="spinner-inline"></span> Loading more\u2026';
     ui.sentinelButton.style.display = 'none';
   } else if (retryingSources.length > 0) {
     const notices = currentSourceNotices(retryingSources);
@@ -2050,8 +2051,8 @@ export function updateSentinelStatus() {
     const waiting = slowOnes.length > 0 && slowOnes.length === retryingSources.length
       ? `${notAnsweringText(slowOnes)}; trying again every few minutes`
       : `${retryingSources.length} ${retryingSources.length === 1 ? 'source' : 'sources'} retrying`;
-    ui.sentinelStatus.textContent = `${total} items · ${waiting}`
-      + (notices.length > 0 ? ` · ${notices.join(' ')}` : '');
+    ui.sentinelStatus.textContent = `${total} items \u00b7 ${waiting}`
+      + (notices.length > 0 ? ` \u00b7 ${notices.join(' ')}` : '');
     ui.sentinelButton.textContent = 'Retry now';
     ui.sentinelButton.dataset.action = 'retry';
     ui.sentinelButton.dataset.restartExhausted = 'false';
@@ -2069,7 +2070,7 @@ export function updateSentinelStatus() {
     ui.sentinelButton.dataset.restartExhausted = 'true';
     ui.sentinelButton.style.display = 'inline-flex';
   } else if (total > 0) {
-    ui.sentinelStatus.textContent = `${total} matching items loaded · more available`;
+    ui.sentinelStatus.textContent = `${total} matching items loaded \u00b7 more available`;
     ui.sentinelButton.style.display = 'none';
   } else {
     ui.sentinelStatus.textContent = '';

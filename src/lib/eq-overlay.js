@@ -11,7 +11,7 @@ import {
   customEqPresetKey, getBuiltInEqPreset, isBuiltInEqPreset,
 } from './eq-presets.js';
 import { savedEqStations, trackEqStations } from './eq-stations.js';
-import { loadPlaylists, playlistsLoaded } from './playlists.js';
+import { getPlaylists, loadPlaylists, playlistsLoaded } from './playlists.js';
 import { getAudioFrequencyResponse, previewEqCurve } from './player.js';
 import { addFavorite, emit, getState, isFavorite, removeFavorite, subscribe } from './state.js';
 import { ProfileStorageBudgetError } from './profile-storage.js';
@@ -35,6 +35,7 @@ const GRAPH_DB = 18;
 const GRAPH_GRID_DB = Object.freeze([12, 6, -6, -12]);
 // Rotary knobs turn through 270 degrees, 0 at the top.
 const KNOB_HALF = 135;
+const DETENT_DEG = 7;
 const KNOB_DRAG_PX = 240;
 const KNOB_Q_WHEEL_DEG = 270 / 40;
 const WHEEL_NOTCH_PX = 100;
@@ -74,6 +75,16 @@ export function eqKnobValue(kind, angle) {
     return Math.round(q * 100) / 100;
   }
   return roundEqDb(turn < 0 ? turn / KNOB_HALF * -min : turn / KNOB_HALF * max);
+}
+
+// Drag coordinates reserve seven degrees on either side of the default.
+function detentAngle(angle, center, inverse = false) {
+  const delta = angle - center;
+  const span = KNOB_HALF - Math.sign(delta) * center;
+  const distance = Math.abs(delta);
+  const travel = inverse ? DETENT_DEG + distance * (span - DETENT_DEG) / span
+    : Math.max(0, distance - DETENT_DEG) * span / (span - DETENT_DEG);
+  return center + Math.sign(delta) * travel;
 }
 
 function knobMarkup() {
@@ -211,6 +222,12 @@ function buildOverlay() {
       </div>
       <details class="eq-stations" data-eq-stations>
         <summary>Stations...</summary>
+        <div class="eq-station-filters" role="group" aria-label="Station filters">
+          ${['All', 'Favorites', 'TV', 'Radio'].map((label) => `<button type="button" class="btn"
+            data-filter="${label}" aria-pressed="${label === 'All'}">${label}</button>`).join('')}
+          <label for="eq-playlist-filter">Playlist</label>
+          <select id="eq-playlist-filter"></select>
+        </div>
         <div class="eq-station-controls">
           <label for="eq-station-filter">Filter stations</label>
           <input id="eq-station-filter" type="search" />
@@ -220,6 +237,7 @@ function buildOverlay() {
           <span class="eq-station-count" role="status" data-eq-station-count></span>
         </div>
         <p class="eq-station-message" data-eq-station-message role="status" hidden></p>
+        <button type="button" class="btn" data-eq-act="clear-filters" hidden>Reset filters</button>
         <ul class="eq-station-list" aria-label="Saved stations"></ul>
       </details>
       <div class="eq-response" role="img" aria-label="Equalizer frequency response" data-eq-response-wrap>
@@ -274,6 +292,12 @@ function buildOverlay() {
   const saveMessage = root.querySelector('[data-eq-save-message]');
   const stations = root.querySelector('[data-eq-stations]');
   const stationFilter = root.querySelector('#eq-station-filter');
+  const playlistFilter = root.querySelector('#eq-playlist-filter');
+  const filterButtons = root.querySelectorAll('[data-filter]');
+  const clearFilters = action('clear-filters');
+  let favoritesOnly = false;
+  let mediaType = '';
+  let matchCount = 0;
   const stationPreset = root.querySelector('#eq-station-preset');
   const stationList = root.querySelector('.eq-station-list');
   const stationCount = root.querySelector('[data-eq-station-count]');
@@ -422,7 +446,7 @@ function buildOverlay() {
   }
 
   /** Sync a fader's fill bar or a knob's angle and arc to its value. */
-  function paintControl(host, kind, index, value) {
+  function paintControl(host, kind, index, value, dragAngle) {
     const set = (name, next) => host.style.setProperty(name, next);
     const origin = controlDefault(kind, index);
     if (kind === 'band') {
@@ -431,8 +455,9 @@ function buildOverlay() {
       set('--eq-fill-height', `${(Math.abs(value) / span * 100).toFixed(2)}%`);
       host.classList.toggle('is-cut', value < 0);
     } else {
-      const angle = eqKnobAngle(kind, value);
+      const angle = dragAngle ?? eqKnobAngle(kind, value);
       const start = eqKnobAngle(kind, origin);
+      host.classList.toggle('is-centered', angle === start);
       set('--eq-knob-angle', `${angle.toFixed(1)}deg`);
       set('--eq-arc-from', `${(Math.min(angle, start) + KNOB_HALF).toFixed(1)}px`);
       set('--eq-arc-len', `${Math.abs(angle - start).toFixed(1)}px`);
@@ -442,7 +467,7 @@ function buildOverlay() {
 
   function updateSelection() {
     applyStations.disabled = !checked.size || !stationPreset.value;
-    stationCount.textContent = `${checked.size} selected`;
+    stationCount.textContent = `${matchCount} matching, ${checked.size} selected`;
   }
 
   function renderStations(eq = loadEqState()) {
@@ -457,9 +482,26 @@ function buildOverlay() {
     const focused = document.activeElement;
     const focusedId = focused?.type === 'checkbox' && stationList.contains(focused) ? focused.value : '';
     let replacementFocus;
+    const lists = getPlaylists();
+    const playlistId = lists.some((entry) => entry.id === playlistFilter.value) ? playlistFilter.value : '';
+    playlistFilter.replaceChildren(...[{ id: '', name: 'All lists' }, ...lists].map((entry) => {
+      const option = document.createElement('option');
+      option.value = entry.id;
+      option.textContent = entry.name;
+      return option;
+    }));
+    playlistFilter.value = playlistId;
+    playlistFilter.disabled = !lists.length;
+    for (const button of filterButtons) {
+      const label = button.dataset.filter;
+      button.setAttribute('aria-pressed', String(label === 'All' ? !favoritesOnly && !mediaType
+        : label === 'Favorites' ? favoritesOnly : mediaType === label));
+    }
     const filter = stationFilter.value.trim().toLocaleLowerCase();
     const fragment = document.createDocumentFragment();
     for (const station of saved.values()) {
+      if ((favoritesOnly && !station.favorite) || (mediaType && station.type !== mediaType)
+          || (playlistId && !station.playlistIds.has(playlistId))) continue;
       const lists = [...station.lists].join(', ');
       if (filter && !`${station.name} ${station.original} ${station.type} ${lists}`.toLocaleLowerCase().includes(filter)) continue;
       const row = document.createElement('li');
@@ -473,14 +515,16 @@ function buildOverlay() {
       name.textContent = `${station.name} (${station.type}, ${lists})`;
       const assignment = document.createElement('span');
       assignment.textContent = getEqPreset(eq, eq.assignments[station.id])?.name
-        || (Object.hasOwn(eq.favorites, station.id) && station.lists.has('Favorites') ? 'Saved station curve' : 'No preset');
+        || (Object.hasOwn(eq.favorites, station.id) && station.favorite ? 'Saved station curve' : 'No preset');
       assignment.className = 'eq-station-assignment';
       label.append(checkbox, name, assignment);
       row.appendChild(label);
       fragment.appendChild(row);
     }
+    matchCount = fragment.childNodes.length;
+    clearFilters.hidden = matchCount > 0 || !(filter || mediaType || favoritesOnly || playlistId);
     stationMessage.textContent = stationLoadFailed ? 'My Playlists could not be loaded.'
-      : (!playlistsLoaded() ? 'Loading My Playlists...' : (!fragment.childNodes.length ? 'No stations found.' : ''));
+      : (!playlistsLoaded() ? 'Loading My Playlists...' : (!matchCount ? 'No stations match these filters.' : ''));
     stationMessage.hidden = !stationMessage.textContent;
     stationList.replaceChildren(fragment);
     if (focusedId) (replacementFocus || stationFilter).focus();
@@ -614,11 +658,16 @@ function buildOverlay() {
     slider.focus({ preventScroll: true });
     const host = knob.closest('[data-eq-control]');
     host.classList.add('is-dragging');
+    const { kind, index } = slider.dataset;
+    const center = controlDefault(kind, index);
+    const centerAngle = eqKnobAngle(kind, center);
+    const angle = eqKnobAngle(kind, controlValue(slider));
     drag = {
+      center, centerAngle, fine: Boolean(event.shiftKey),
       id: event.pointerId, knob, slider, host,
       x: Number.isFinite(event.clientX) ? event.clientX : 0,
       y: Number.isFinite(event.clientY) ? event.clientY : 0,
-      angle: eqKnobAngle(slider.dataset.kind, controlValue(slider)),
+      angle: event.shiftKey ? angle : detentAngle(angle, centerAngle, true),
     };
   });
   root.addEventListener('pointermove', (event) => {
@@ -632,16 +681,25 @@ function buildOverlay() {
     const dy = drag.y - nextY;
     const delta = Math.abs(dx) >= Math.abs(dy) ? dx + dy * 0.5 : dy + dx * 0.5;
     const scale = (2 * KNOB_HALF / KNOB_DRAG_PX) * (event.shiftKey ? 0.25 : 1);
+    if (drag.fine !== Boolean(event.shiftKey)) {
+      drag.fine = Boolean(event.shiftKey);
+      drag.angle = detentAngle(drag.angle, drag.centerAngle, !drag.fine);
+    }
     const angle = Math.max(-KNOB_HALF, Math.min(KNOB_HALF, drag.angle + delta * scale));
     drag.x = nextX;
     drag.y = nextY;
     drag.angle = angle;
-    setControl(drag.slider, eqKnobValue(drag.slider.dataset.kind, angle));
+    const turn = drag.fine ? angle : detentAngle(angle, drag.centerAngle);
+    const { kind, index } = drag.slider.dataset;
+    setControl(drag.slider, turn === drag.centerAngle ? drag.center : eqKnobValue(kind, turn));
+    // The preamp stores half-dB steps. Draw the continuous turn during a drag.
+    paintControl(drag.host, kind, index, controlValue(drag.slider), turn);
   });
   function endDrag(event) {
     if (!drag || (event && drag.id !== event.pointerId)) return;
-    const { knob, host, id } = drag;
+    const { knob, host, slider, id } = drag;
     drag = null;
+    paintControl(host, slider.dataset.kind, slider.dataset.index, controlValue(slider));
     host.classList.remove('is-dragging');
     if (knob.hasPointerCapture?.(id)) knob.releasePointerCapture(id);
   }
@@ -778,6 +836,22 @@ function buildOverlay() {
       });
     }
   });
+  function resetFilters() {
+    mediaType = '';
+    favoritesOnly = false;
+    playlistFilter.value = '';
+    stationFilter.value = '';
+    renderStations();
+  }
+  for (const button of filterButtons) button.addEventListener('click', () => {
+    const label = button.dataset.filter;
+    if (label === 'All') { favoritesOnly = false; mediaType = ''; }
+    else if (label === 'Favorites') favoritesOnly = !favoritesOnly;
+    else mediaType = mediaType === label ? '' : label;
+    renderStations();
+  });
+  clearFilters.addEventListener('click', () => { resetFilters(); stationFilter.focus(); });
+  playlistFilter.addEventListener('change', () => renderStations());
   stationFilter.addEventListener('input', () => renderStations());
   stationPreset.addEventListener('change', updateSelection);
   stationList.addEventListener('change', (event) => {

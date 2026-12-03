@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import {
   curveAfterEqInput, eqKnobAngle, eqKnobValue, flushEqPersistence, initEqOverlay, openEqOverlay,
 } from '../src/lib/eq-overlay.js';
+import { loadPlaylists, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
 import { EQ_DEFAULT_Q } from '../src/lib/eq-curve.js';
 import {
   BUILT_IN_EQ_PRESETS, createCustomEqPresetKey, customEqPresetId,
@@ -176,7 +177,12 @@ function withOverlay(run) {
   op('band-label').querySelector = (selector) => selector === 'input[data-kind]' ? slider : op('band-value');
   const root = new Element();
   root.querySelector = op;
-  root.querySelectorAll = () => [slider];
+  const pills = ['All', 'Favorites', 'TV', 'Radio'].map((label) => {
+    const pill = op(label);
+    pill.dataset.filter = label;
+    return pill;
+  });
+  root.querySelectorAll = (selector) => selector === '[data-filter]' ? pills : [slider];
   const document = createFakeDocument([new Element('app')]);
   document.createElement = (tag) => tag === 'div' ? root : new Element('', tag);
   document.createDocumentFragment = () => new Element('', '#fragment');
@@ -465,12 +471,17 @@ test('knob drag and wheel turn the real range input and redraw the EQ curve', ()
     assert.equal(captured, 7);
     assert.equal(document.activeElement, slider, 'the hidden range input takes focus');
     assert.equal(host.classList.contains('is-dragging'), true);
-    // 60 px up is a quarter of the 240 px travel: 67.5 degrees, +3 dB.
+    fire(root, 'pointermove', knob, { pointerId: 7, clientX: 100, clientY: 194 });
+    fire(root, 'pointermove', knob, { pointerId: 7, clientX: 100, clientY: 193 });
+    assert.equal(Number(slider.value), 0, 'one pixel past the detent stays within the first half-dB step');
+    const firstAngle = parseFloat(host.style['--eq-knob-angle']);
+    assert.ok(firstAngle > 0 && firstAngle < 2, 'the visible preamp knob leaves the center continuously');
+    // After detent compression and half-dB rounding, 60 px up gives +3 dB.
     fire(root, 'pointermove', knob, { pointerId: 7, clientX: 100, clientY: 140 });
     assert.equal(slider.value, '3');
-    assert.equal(host.style['--eq-knob-angle'], '67.5deg');
+    assert.equal(host.style['--eq-knob-angle'], '63.8deg');
     assert.equal(host.style['--eq-arc-from'], '135.0px');
-    assert.equal(host.style['--eq-arc-len'], '67.5px');
+    assert.equal(host.style['--eq-arc-len'], '63.8px');
     assert.equal(host.classList.contains('is-changed'), true);
     assert.notEqual(curvePath.getAttribute('d'), flatCurve, 'the response curve follows the knob');
     assert.match(fillPath.getAttribute('d'), /^M0\.0 [\d.]+ .* L640\.0 58 L0 58 Z$/);
@@ -528,4 +539,77 @@ test('the EQ markup keeps real inputs under its studio knobs and loads eq.css', 
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
   assert.match(css, /@media \(forced-colors: active\)/);
   for (const source of [overlay, css]) assert.ok(/^[\x00-\x7f]*$/.test(source), 'ASCII only');
+});
+
+test('station filters intersect playlist, favorite, media type and search, and reset in one click', async (t) => {
+  await resetPlaylistCacheForTests();
+  t.after(resetPlaylistCacheForTests);
+  const sports = { id: 'playlist:one', type: 'tv', title: 'Sports TV' };
+  const radio = { id: 'playlist:two', type: 'radio', title: 'Sports FM' };
+  await loadPlaylists(async () => ({ playlists: [
+    { id: 'list1', name: 'Sport', items: [sports, radio] },
+    { id: 'list2', name: 'Other', items: [{ id: 'playlist:three', type: 'tv', title: 'Sports news' }] },
+  ] }));
+  withOverlay(({ op, action, document }) => {
+    getState().favorites = [sports, radio];
+    openEqOverlay();
+    op('[data-eq-stations]').open = true;
+    emit('playlists-change');
+    const count = () => op('.eq-station-list').children.length;
+    const press = (label) => op(label).dispatchEvent(new Event('click'));
+    assert.equal(count(), 3);
+    press('Favorites');
+    press('TV');
+    assert.equal(op('Favorites').getAttribute('aria-pressed'), 'true');
+    assert.equal(op('TV').getAttribute('aria-pressed'), 'true');
+    assert.equal(count(), 1);
+    press('Radio');
+    assert.equal(op('TV').getAttribute('aria-pressed'), 'false');
+    const playlist = op('#eq-playlist-filter');
+    playlist.value = 'list1';
+    playlist.dispatchEvent(new Event('change'));
+    const search = op('#eq-station-filter');
+    search.value = 'FM';
+    search.dispatchEvent(new Event('input'));
+    assert.equal(count(), 1);
+    playlist.value = 'list2';
+    playlist.dispatchEvent(new Event('change'));
+    assert.equal(count(), 0);
+    assert.match(op('[data-eq-station-message]').textContent, /No stations match/);
+    assert.equal(action('clear-filters').hidden, false);
+    action('clear-filters').dispatchEvent(new Event('click'));
+    assert.equal(document.activeElement, search);
+    assert.equal(search.value, '');
+    assert.equal(playlist.value, '');
+    assert.equal(op('All').getAttribute('aria-pressed'), 'true');
+    assert.match(op('[data-eq-station-count]').textContent, /3 matching/);
+    assert.equal(count(), 3);
+  });
+});
+
+test('shelf and peaking knobs snap at their defaults, release past seven degrees and allow fine drag', () => {
+  for (const index of [0, 1, 9]) withOverlay(({ op, slider, document }) => {
+    slider.dataset = { kind: 'q', index: String(index) };
+    const root = openEqOverlay();
+    const host = op('band-label');
+    const knob = document.createElement('i');
+    knob.closest = (selector) => selector === '[data-eq-knob]' ? knob : host;
+    knob.setPointerCapture = () => {};
+    const move = (x, shiftKey = false) => fire(root, 'pointermove', knob, { pointerId: 1, clientX: x, clientY: 0, shiftKey });
+    fire(root, 'pointerdown', knob, { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    move(6);
+    assert.equal(Number(slider.value), EQ_DEFAULT_Q[index]);
+    assert.equal(host.classList.contains('is-centered'), true);
+    move(7);
+    const offset = () => eqKnobAngle('q', Number(slider.value)) - eqKnobAngle('q', EQ_DEFAULT_Q[index]);
+    assert.ok(offset() > 0 && offset() < 2, 'one pixel out of the detent moves less than two degrees');
+    assert.equal(host.classList.contains('is-centered'), false);
+    move(-7);
+    assert.ok(offset() < 0 && offset() > -2, 'release is continuous on the other side');
+    move(-6);
+    assert.equal(Number(slider.value), EQ_DEFAULT_Q[index]);
+    move(-10, true);
+    assert.ok(Number(slider.value) < EQ_DEFAULT_Q[index]);
+    fire(root, 'pointerup', knob, { pointerId: 1 });
+  });
 });

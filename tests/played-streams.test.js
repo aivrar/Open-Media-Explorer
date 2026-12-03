@@ -16,10 +16,11 @@ import { saveStationStreams } from '../src/lib/station-stream-edit.js';
 import { syncTunerMarks } from '../src/modes/tuner.js';
 import { view, renderedIds } from '../src/modes/library/state.js';
 import { ui } from '../src/modes/library/shell-refs.js';
+import { loadPlaylists, renamePlaylist } from '../src/lib/playlists.js';
 import { renderResults, syncStreamLabels } from '../src/modes/library/render.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
-const DOT = '·';
+const DOT = '\u00b7';
 
 class MemoryStorage {
   constructor() { this.data = new Map(); this.writes = 0; }
@@ -495,7 +496,7 @@ class Node extends FakeElement {
   }
 }
 
-test('Library cards: the full stream tooltip and a separate metadata row update in place', (t) => {
+test('Library cards: the full stream tooltip and a separate metadata row update in place', async (t) => {
   withStorage(t);
   // __contentHidden keeps these cards from asking the artwork relay for logos.
   withFavorites(t, [
@@ -559,6 +560,16 @@ test('Library cards: the full stream tooltip and a separate metadata row update 
   assert.equal(alpha.__open.getAttribute('title'), 'Alpha');
   assert.equal(radioQuality.parentNode, null);
   assert.equal(license.parentNode, beta.__meta);
+
+  const entry = { id: 'playlist:owner', name: 'First name', items: [getState().favorites[0]] };
+  await loadPlaylists(async () => ({ playlists: [entry] }));
+  renderResults();
+  const badge = () => host.children[0].__meta.children.find((child) => child.className === 'source-badge');
+  assert.equal(badge().textContent, 'First name');
+  await renamePlaylist(entry.id, 'New name', async () => ({ playlist: { ...entry, name: 'New name' } }));
+  renderResults();
+  assert.equal(badge().textContent, 'New name');
+  assert.equal(host.children[1], beta, 'renaming a playlist preserves unrelated mounted cards');
 });
 
 test('Tuner radio metadata stays on the same line and updates in place', (t) => {
@@ -613,7 +624,7 @@ test('technical stream details use a full-width row with up to two lines', async
   assert.doesNotMatch(quality, /white-space: nowrap;|(?:^|\n)\s*(?:min-|max-)?height:/);
   assert.match(libraryCss,
     /:root\[data-tech-details="on"\] \.library-root\.is-personal-view \.card-quality \{ flex: 0 0 100%; \}/);
-  assert.match(settings, /stream format and bitrate \(such as MP3 · 128 kbps\) once a station has played/);
+  assert.match(settings.replaceAll('\\u00b7', '\u00b7'), /stream format and bitrate \(such as MP3 \u00b7 128 kbps\) once a station has played/);
   assert.doesNotMatch(settings, /full source badges/);
   // A change shows at once, without rebuilding the station list.
   assert.match(tuner, /subs\.push\(onPlayedStreamChange\(\(\) => \{\s*if \(getState\(\)\.mode === 'tuner'\) syncTunerMarks\(\);/);

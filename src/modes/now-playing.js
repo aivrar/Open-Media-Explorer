@@ -97,7 +97,7 @@ export const NOW_PLAYING_TEXT = Object.freeze({
 
 /** The words on the meter customizer under the large meter. */
 export const NOW_PLAYING_METER_TEXT = Object.freeze({
-  toggle: 'Customize meter',
+  toggle: 'Customize sound visualizer',
   toggleTitle: 'Change the sound meter\'s style, colors and bands',
   panel: 'Customize meter',
   style: 'Style',
@@ -477,7 +477,10 @@ export function mountNowPlaying(host, options = {}) {
   // saves at once; there is no Save button.
   const meterToggle = make('button', 'np-meter-toggle', {
     type: 'button', 'aria-expanded': 'false', 'aria-controls': 'np-meter-stylizer', title: NOW_PLAYING_METER_TEXT.toggleTitle,
-  }, NOW_PLAYING_METER_TEXT.toggle);
+    'aria-label': NOW_PLAYING_METER_TEXT.toggle,
+  });
+  meterToggle.innerHTML = '<svg width="20" height="12" viewBox="0 0 20 12" fill="currentColor" aria-hidden="true">'
+    + '<circle cx="4" cy="6" r="1.6"/><circle cx="10" cy="6" r="1.6"/><circle cx="16" cy="6" r="1.6"/></svg>';
   const meterPanel = make('div', 'np-meter-stylizer', {
     id: 'np-meter-stylizer', role: 'group', 'aria-label': NOW_PLAYING_METER_TEXT.panel,
   });
@@ -1010,6 +1013,7 @@ export function mountNowPlaying(host, options = {}) {
     syncMeterLook();
   }
   function setMeterPanelOpen(open) {
+    meterPanel.inert = !open;
     meterPanel.hidden = !open;
     meterToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
     meterToggle.classList.toggle('is-open', open);

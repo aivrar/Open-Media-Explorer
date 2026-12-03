@@ -142,7 +142,7 @@ def _entry_lines(fields: dict[str, object], base_url: str = '') -> list[str]:
     mark = _radio_mark(fields)
     if mark:
         attributes += f' radio="{mark}"'
-    logo = _xspf_link(_text(_pick(fields, 'logo')))
+    logo = _xspf_link(_pick(fields, 'logo'))
     if logo and '"' not in logo and (_web_url(logo) or not _URL_SCHEME.match(logo)):
         attributes += f' tvg-logo="{logo}"'
     group_key, group_value = _pick_key(fields, 'group')

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -69,25 +70,25 @@ test('recording notices keep the full status and shorten preparing and saved tex
     const view = deriveCaptureView({ item, jobs: [job(state, {
       title: 'Other station', item_id: 'radio:other', elapsed_seconds: 0,
     })] });
-    assert.equal(view.status, 'Preparing recording “Other station” • 0:00');
-    assert.equal(view.notice, 'Preparing • 0:00');
+    assert.equal(view.status, 'Preparing recording \u201cOther station\u201d \u2022 0:00');
+    assert.equal(view.notice, 'Preparing \u2022 0:00');
   }
 
   const running = deriveCaptureView({ item, jobs: [job('running', {
     bytes_written: 512 * 1024, elapsed_seconds: 19,
   })] });
-  assert.equal(running.notice, 'Recording • 0:19 • 512.0 KB');
+  assert.equal(running.notice, 'Recording \u2022 0:19 \u2022 512.0 KB');
 
   const completed = deriveCaptureView({ item, jobs: [job('completed', {
     bytes_written: Math.round(641.4 * 1024), elapsed_seconds: 21,
   })] });
-  assert.equal(completed.status, 'Recording complete • 641.4 KB • 0:21');
-  assert.equal(completed.notice, 'Saved • 641 KB • 0:21');
+  assert.equal(completed.status, 'Recording complete \u2022 641.4 KB \u2022 0:21');
+  assert.equal(completed.notice, 'Saved \u2022 641 KB \u2022 0:21');
 
   const download = deriveCaptureView({ item, jobs: [job('completed', {
     kind: 'download', bytes_written: Math.round(641.4 * 1024), elapsed_seconds: 21,
   })] });
-  assert.equal(download.notice, 'Saved • 641.4 KB • 0:21');
+  assert.equal(download.notice, 'Saved \u2022 641.4 KB \u2022 0:21');
 });
 
 test('active recording remains global while downloads stay associated with the selected item', () => {
@@ -144,10 +145,10 @@ test('standing hints are hover text only; progress, results and errors are shown
     deriveCaptureView({ item, capability: 'record-audio', jobs: [job('completed')] }),
   ];
   assert.deepEqual(shown.map((view) => view.notice), [
-    'Preparing download…', 'Installing and verifying FFmpeg…', 'Stream closed.',
-    'Saved • 2 KB • 0:12',
+    'Preparing download\u2026', 'Installing and verifying FFmpeg\u2026', 'Stream closed.',
+    'Saved \u2022 2 KB \u2022 0:12',
   ]);
-  assert.equal(shown[3].status, 'Recording complete • 2.0 KB • 0:12');
+  assert.equal(shown[3].status, 'Recording complete \u2022 2.0 KB \u2022 0:12');
   // Two downloads elsewhere: the hint keeps the full sentence; the bar a short note.
   const two = [1, 2].map((n) => job('running', { id: `job_bg_${n}_1234567890`, item_id: `archive:${n}`, kind: 'download' }));
   const view = deriveCaptureView({ item, capability: 'record-audio', jobs: two });
@@ -163,4 +164,16 @@ test('ignored terminal jobs permit explicit repeat and EQ indication distinguish
   }).state, 'record');
   assert.equal(isEqCurveActive({ preamp: 0, bands: Array(10).fill(0) }), false);
   assert.equal(isEqCurveActive({ preamp: 0, bands: [0, 0, 1, 0] }), true);
+});
+
+test('busy capture actions stay disabled with a neutral cursor', () => {
+  const css = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const selectors = css.match(/\.player-action:is\(([^)]+)\)\s*\{\s*cursor: default;/)[1];
+  for (const state of ['checking', 'installing', 'finalizing']) {
+    assert.ok(selectors.includes(`[data-state="${state}"]`));
+    const view = deriveCaptureView({ item, capability: 'record-video',
+      ...(state === 'finalizing' ? { jobs: [job(state)] } : { transient: state }) });
+    assert.equal(view.state, state);
+    assert.equal(view.disabled, true);
+  }
 });

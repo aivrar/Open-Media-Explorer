@@ -6,19 +6,20 @@ import { emit, favoritesLoaded, getState, subscribe } from './state.js';
 
 export function eqStations(favorites, playlists, names = new Map()) {
   const stations = new Map();
-  function add(item, list, favorite = false) {
+  function add(item, list, favorite = false, playlistId = '') {
     if (!item.id || item.id.length > 512 || !isEqStation(item)) return;
     if (!stations.has(item.id)) {
       stations.set(item.id, {
         id: item.id, name: favorite && names.get(item.id) || item.title || 'Untitled station',
-        type: item.type === 'tv' ? 'TV' : 'Radio', original: item.title, lists: new Set(),
+        type: item.type === 'tv' ? 'TV' : 'Radio', original: item.title, lists: new Set(), favorite, playlistIds: new Set(),
       });
     }
     stations.get(item.id).lists.add(list);
+    if (playlistId) stations.get(item.id).playlistIds.add(playlistId);
   }
   for (const item of favorites) add(item, 'Favorites', true);
   for (const playlist of playlists) {
-    for (const item of playlist.items) add(item, playlist.name || 'My Playlists');
+    for (const item of playlist.items) add(item, playlist.name || 'My Playlists', false, playlist.id);
   }
   return stations;
 }

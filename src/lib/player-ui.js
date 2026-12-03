@@ -149,6 +149,7 @@ export function createPlayerUi(ctx) {
       volUp:    $('player-volume-up'),
       volReadout: $('player-volume-readout'),
       mute:     $('player-mute'),
+      loudness: $('player-loudness-btn'),
       nextBroken: $('player-next-broken'),
       capture: $('player-capture'),
       fav:      $('player-fav'),

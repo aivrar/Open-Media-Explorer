@@ -7,7 +7,8 @@ from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
-from worldmedia_playlists import MAX_IMPORT_CHANNELS, MAX_PLAYLIST_BYTES, PlaylistStore, parse_playlist
+from worldmedia_playlist_tables import clean_export_station, export_station_lines, read_csv_playlist, read_json_playlist
+from worldmedia_playlists import xspf_to_m3u, MAX_IMPORT_CHANNELS, MAX_PLAYLIST_BYTES, PlaylistStore, parse_playlist
 from worldmedia_catalog import BoundedFetcher
 from worldmedia_media import SafeConnector
 from worldmedia_security import ApiError
@@ -39,6 +40,48 @@ class PlaylistTests(unittest.TestCase):
         self.assertEqual(item['id'], second['playlist']['items'][0]['id'])
         self.assertEqual(len(records), 1)
         fetcher.fetch.assert_not_called()
+
+    def test_trailing_next_line_matches_existing_playlist(self):
+        url = 'https://example.org/list.m3u'
+        fetcher = mock.Mock()
+        fetcher.fetch.return_value = SimpleNamespace(data=SIMPLE.encode(), url=url)
+        store, records = self.link_store(fetcher)
+        payload = {'url': url, 'name': 'My list', 'kind': 'playlist', 'default_type': 'tv'}
+        original = store.import_link(payload)
+        replacement = store.import_link({**payload, 'url': payload['url'] + '?\u0085'})
+        self.assertTrue(replacement['replaced'])
+        self.assertEqual(replacement['playlist']['id'], original['playlist']['id'])
+        self.assertEqual(len(records), 1)
+
+    def test_generated_m3u_omits_logos_with_format_marks(self):
+        url = 'https://example.org/live'
+        for mark in '\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\x85\u2028\u2029':
+            for logo in (f'https://example.org/a{mark}.png', f'logo.png{mark}'):
+                station = {'url': url, 'type': 'tv', 'logo': logo}
+                track = f'<track><location>{url}</location><image>{logo}</image></track>'
+                for source, text in (
+                    ('xspf', xspf_to_m3u(f'<playlist><trackList>{track}</trackList></playlist>')),
+                    ('json', read_json_playlist(json.dumps([station])).text),
+                    ('csv', read_csv_playlist(f'url,logo\n{url},{logo}\n').text),
+                    ('export', '\n'.join(export_station_lines(clean_export_station(station)))),
+                ):
+                    with self.subTest(source=source, logo=ascii(logo)):
+                        self.assertIn(url, text.splitlines())
+                        self.assertNotIn('tvg-logo=', text)
+                        self.assertNotIn(mark, text)
+
+    def test_link_name_is_one_clean_m3u_label(self):
+        store, records = self.link_store()
+        name = 'One\u200e\u0085\u2028\u061c\u200f\u2029\u009fFM'
+        for kind in ('auto', 'radio'):
+            payload = {'url': 'https://example.org/live', 'name': name, 'kind': 'stream', 'default_type': kind}
+            playlist = store.import_link(payload)['playlist']
+            self.assertEqual(playlist['name'], 'OneFM')
+            self.assertEqual([item['title'] for item in playlist['items']], ['OneFM'])
+            lines = records[0]['text'].splitlines()
+            self.assertEqual(len(lines), 3)
+            self.assertTrue(lines[1].endswith(',OneFM'))
+            self.assertTrue(store.import_link({**payload, 'url': payload['url'] + '?#now'})['replaced'])
 
     def test_link_default_name_does_not_display_url_tokens(self):
         store, _ = self.link_store()
@@ -191,6 +234,60 @@ class PlaylistTests(unittest.TestCase):
         result = parse_playlist('#EXTM3U\n../ok.m3u8\n//127.0.0.1/private\nfile:///private\nhttps://example.org/a\tb\n', base_url='https://example.org/lists/test.m3u')
         self.assertEqual(result['items'][0]['stream_url'], 'https://example.org/ok.m3u8')
         self.assertEqual(result['skipped'], 3)
+
+    def test_short_names_keep_file_and_channel_ids_and_rename_atomically(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'playlists.json'
+            store = PlaylistStore(path)
+            payload = {'filename': 'plex-tv-234.m3u', 'name': 'PLEX', 'text': SIMPLE, 'default_type': 'tv'}
+            first = store.import_file(payload)['playlist']
+            renamed = store.rename(first['id'], '  My TV  ')
+            self.assertEqual((renamed['id'], renamed['items'], renamed['name']), (first['id'], first['items'], 'My TV'))
+            self.assertEqual(PlaylistStore(path).list(), [renamed])
+            original = path.read_bytes()
+            with mock.patch('worldmedia_playlists._atomic_write_json', side_effect=OSError('Disk full')) as writer:
+                with self.assertRaises(OSError):
+                    store.rename(first['id'], 'Unwritten')
+                writer.assert_called_once()
+            self.assertEqual(path.read_bytes(), original)
+            repeated = store.import_file({**payload, 'name': 'my tv'})
+            self.assertTrue(repeated['replaced'])
+            self.assertEqual(repeated['playlist']['id'], first['id'])
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_unnamed_links_from_one_host_receive_distinct_suggestions(self):
+        store, _ = self.link_store()
+        payload = {'url': 'https://example.org/one', 'kind': 'stream', 'name': '', 'default_type': 'tv'}
+        self.assertEqual(store.import_link(payload)['playlist']['name'], 'example.org')
+        payload['url'] = 'https://example.org/two'
+        self.assertEqual(store.import_link(payload)['playlist']['name'], 'example.org (2)')
+        self.assertTrue(store.import_link(payload)['replaced'])
+
+    def test_invalid_reserved_and_conflicting_names_cannot_modify_the_store(self):
+        store, records = self.link_store()
+        payload = {'filename': 'one.m3u', 'name': 'My TV', 'text': SIMPLE, 'default_type': 'tv'}
+        first = store.import_file(payload)['playlist']
+        link = {'url': 'https://example.org/radio', 'kind': 'stream', 'name': 'Music', 'default_type': 'radio'}
+        second = store.import_link(link)['playlist']
+        old = records.copy()
+        for value in ['', '  ', 'x' * 41, None, 123]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                store.rename(first['id'], value)
+        for update in (
+            lambda: store.rename(first['id'], ' music '),
+            lambda: store.import_file({**payload, 'filename': 'two.m3u', 'name': ' MY TV '}),
+            lambda: store.import_link({**link, 'name': 'mY Tv'}),
+            lambda: store.import_file({**payload, 'name': ' Web '}),
+            lambda: store.import_link({**link, 'name': 'Computer'}),
+        ):
+            with self.assertRaises(ApiError) as error:
+                update()
+            self.assertEqual((error.exception.status, error.exception.code), (409, 'PLAYLIST_NAME_CONFLICT'))
+        for reserved in [' iptv-ORG ', 'Radio Browser', 'Internet Archive', 'My Playlists', 'Favorites', 'NASA']:
+            with self.subTest(reserved=reserved), self.assertRaises(ApiError) as error:
+                store.rename(second['id'], reserved)
+            self.assertEqual(error.exception.status, 409)
+        self.assertEqual(old, records)
 
     def test_real_portable_store_survives_reload_and_removal(self):
         with tempfile.TemporaryDirectory() as folder:

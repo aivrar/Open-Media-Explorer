@@ -7,6 +7,7 @@ import {
   LIBRARY_CARD_SIZES, LIBRARY_CARD_SIZE_LABELS, normalizeLibraryCardSize,
   NOW_PLAYING_BACKGROUND_BLUR_LABELS,
 } from './state.js';
+import { loudnessStatus, manualLoudness } from './loudness-schedule.js';
 import { SOURCES } from './sources.js';
 import { openDownloadsFolder } from './download-client.js';
 import { THEME_OPTIONS } from './themes.js';
@@ -141,7 +142,7 @@ function buildModal() {
           <div class="row">
             <div>
               <label for="settings-tech-details">Show technical source details</label>
-              <span class="description">Shows per-source status labels (Pull, Wait, Done, Live, Stale), boxed source names and license notes, and on station cards the stream format and bitrate (such as MP3 · 128 kbps) once a station has played or its directory lists them. Off keeps the screen simpler; a source's status and a station's format and bitrate still show on hover.</span>
+              <span class="description">Shows per-source status labels (Pull, Wait, Done, Live, Stale), boxed source names and license notes, and on station cards the stream format and bitrate (such as MP3 \u00b7 128 kbps) once a station has played or its directory lists them. Off keeps the screen simpler; a source's status and a station's format and bitrate still show on hover.</span>
             </div>
             <input id="settings-tech-details" type="checkbox" class="switch" data-field="showTechnicalDetails" />
           </div>
@@ -175,6 +176,15 @@ function buildModal() {
               }).join('')}
             </select>
           </div>
+          <div class="row">
+            <div><label for="night-mode">Loudness leveling (Night mode)</label>
+              <span class="description" id="night-mode-hint">Smooths loud spikes and quiet passages across IPTV, radio, and local audio for late-night listening. Also toggleable next to Mute.</span></div>
+            <input id="night-mode" type="checkbox" class="switch" aria-describedby="night-mode-hint" />
+          </div>
+          <div class="row"><label for="night-schedule">Automatic night schedule</label>
+            <input id="night-schedule" type="checkbox" class="switch" /></div>
+          <div class="row"><label for="night-start">Start time</label><input id="night-start" type="time" /></div>
+          <div class="row"><label for="night-end">End time</label><input id="night-end" type="time" /></div>
         </section>
         <section data-content-settings>
           <h3>Content</h3>
@@ -233,7 +243,7 @@ function buildModal() {
               <button class="btn" type="button" data-act="save-server-port">Save for next launch</button>
             </div>
           </div>
-          <p id="settings-server-port-status" class="description" data-server-port-status role="status" aria-live="polite">Checking current port…</p>
+          <p id="settings-server-port-status" class="description" data-server-port-status role="status" aria-live="polite">Checking current port\u2026</p>
         </section>
         <section data-capture-settings>
           <h3>Capture &amp; storage</h3>
@@ -257,15 +267,15 @@ function buildModal() {
               <span class="description">Applies immediately to the next audio or video recording.</span>
             </div>
             <select id="recording-quality" data-field="recordingQuality">
-              <option value="compact">Compact — 96 kbps / 480p</option>
-              <option value="balanced">Balanced — 160 kbps / 720p</option>
-              <option value="high">High — 256 kbps / 1080p</option>
+              <option value="compact">Compact \u2014 96 kbps / 480p</option>
+              <option value="balanced">Balanced \u2014 160 kbps / 720p</option>
+              <option value="high">High \u2014 256 kbps / 1080p</option>
             </select>
           </div>
           <div class="runtime-card" data-runtime-card aria-live="polite">
-            <div class="runtime-path"><span>Portable root</span><code data-runtime-portable>Checking…</code></div>
-            <div class="runtime-path"><span>Downloads</span><code data-runtime-downloads>Checking…</code></div>
-            <div class="runtime-path"><span>FFmpeg tools</span><code data-runtime-tools>Checking…</code></div>
+            <div class="runtime-path"><span>Portable root</span><code data-runtime-portable>Checking\u2026</code></div>
+            <div class="runtime-path"><span>Downloads</span><code data-runtime-downloads>Checking\u2026</code></div>
+            <div class="runtime-path"><span>FFmpeg tools</span><code data-runtime-tools>Checking\u2026</code></div>
             <div class="runtime-card-footer">
               <span class="tool-status" data-runtime-writable>Checking writability</span>
               <button class="btn" type="button" data-act="open-downloads">Open downloads</button>
@@ -312,7 +322,7 @@ function buildModal() {
             <div class="row">
               <div>
                 <label for="src-${s.id}">${s.displayName}</label>
-                <span class="description">${s.description} ${s.capabilities.join(' · ')}.</span>
+                <span class="description">${s.description} ${s.capabilities.join(' \u00b7 ')}.</span>
               </div>
               <input id="src-${s.id}" type="checkbox" class="switch" data-source="${s.id}" />
             </div>
@@ -428,10 +438,10 @@ function buildModal() {
             </div>
           </div>
           <div style="font-size: 13px; color: var(--text-dim); line-height: 1.55;">
-            <p style="margin: 0 0 8px;"><strong style="color: var(--text);">World Media</strong> v${VERSION} — A unified player for free, open media.</p>
+            <p style="margin: 0 0 8px;"><strong style="color: var(--text);">World Media</strong> v${VERSION} \u2014 A unified player for free, open media.</p>
             <p style="margin: 0 0 8px;">Built with sincere thanks to the open archives and directories whose data this app surfaces:</p>
             <ul style="margin: 0 0 8px 18px; padding: 0; color: var(--text-dim);">
-              ${SOURCES.map((source) => `<li>${source.displayName} — ${source.description}</li>`).join('')}
+              ${SOURCES.map((source) => `<li>${source.displayName} \u2014 ${source.description}</li>`).join('')}
             </ul>
             <p style="margin: 0;">No accounts. No telemetry. No API keys. App and third-party license notices are available in About and the packaged localhost runtime.</p>
           </div>
@@ -507,7 +517,24 @@ function buildModal() {
   const levellingSel = root.querySelector('[data-field="volumeLevelling"]');
   const preampSel = root.querySelector('[data-field="levellingPreamp"]');
   const preampRow = root.querySelector('[data-levelling-preamp]');
+  const nightMode = root.querySelector('#night-mode');
+  const nightSchedule = root.querySelector('#night-schedule');
+  const nightStart = root.querySelector('#night-start');
+  const nightEnd = root.querySelector('#night-end');
+  nightMode.addEventListener('change', () => saveSettings(manualLoudness(getState().settings, nightMode.checked)));
+  nightSchedule.addEventListener('change', () => saveSettings({
+    loudnessScheduleEnabled: nightSchedule.checked, loudnessOverrideUntil: 0,
+  }));
+  for (const [input, field] of [[nightStart, 'loudnessScheduleStart'], [nightEnd, 'loudnessScheduleEnd']]) {
+    input.addEventListener('change', () => saveSettings({ [field]: input.value, loudnessOverrideUntil: 0 }));
+  }
+  const unsubscribeNight = subscribe('loudness-change', (enabled) => { nightMode.checked = enabled; });
   function syncLevellingControls(settings) {
+    nightMode.checked = loudnessStatus(settings).enabled;
+    nightSchedule.checked = settings.loudnessScheduleEnabled;
+    nightStart.value = settings.loudnessScheduleStart;
+    nightEnd.value = settings.loudnessScheduleEnd;
+    nightStart.disabled = nightEnd.disabled = !nightSchedule.checked;
     levellingSel.value = levellingMode(settings);
     preampSel.value = String(levellingPreamp(settings));
     preampRow.hidden = levellingSel.value === 'off';
@@ -668,7 +695,7 @@ function buildModal() {
       return;
     }
     saveServerPortButton.disabled = true;
-    serverPortStatus.textContent = 'Saving your profile and local server port…';
+    serverPortStatus.textContent = 'Saving your profile and local server port\u2026';
     serverPortStatus.dataset.state = 'checking';
     // No automatic retry starts while the port change writes the profile.
     const resumeRetries = suspendProfileRetries();
@@ -885,6 +912,7 @@ function buildModal() {
     unsubscribeTunerVisualizer?.();
     unsubscribeTabControls();
     unsubscribeLevelling();
+    unsubscribeNight();
     const app = document.getElementById('app');
     if (app) app.inert = false;
     root.remove();
@@ -982,7 +1010,7 @@ export function bindClearCache({ button, status, confirmClear, clear, onDone, is
     if (running || !confirmClear()) return;
     running = true;
     button.disabled = true;
-    button.textContent = 'Clearing…';
+    button.textContent = 'Clearing\u2026';
     status.hidden = true;
     status.textContent = '';
     try {

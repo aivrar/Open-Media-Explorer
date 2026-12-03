@@ -1,3 +1,4 @@
+import { validLoudnessOverride, validScheduleTime } from './loudness-schedule.js';
 /**
  * Central app state. The only place mutable globals live.
  *
@@ -199,6 +200,7 @@ const DEFAULT_SETTINGS = {
   meterPeakHold: true,
   computerMusicView: 'albums',
   computerVideoView: 'movies',
+  ...nightModeSettings({}),
   volumeLevelling: 'off',
   levellingPreamp: 0,
   bestStreamMode: DEFAULT_BEST_STREAM_MODE,
@@ -228,6 +230,18 @@ function freshDefaultSettings() {
     tabsShown: normalizeTabsShown(),
     enabledSources: { ...DEFAULT_SETTINGS.enabledSources },
   };
+}
+
+function nightModeSettings(source) {
+  const settings = {
+    loudnessEnabled: source.loudnessEnabled === true,
+    loudnessScheduleEnabled: source.loudnessScheduleEnabled === true,
+    loudnessScheduleStart: validScheduleTime(source.loudnessScheduleStart) ? source.loudnessScheduleStart : '22:00',
+    loudnessScheduleEnd: validScheduleTime(source.loudnessScheduleEnd) ? source.loudnessScheduleEnd : '07:00',
+    loudnessOverrideUntil: source.loudnessOverrideUntil,
+  };
+  settings.loudnessOverrideUntil = validLoudnessOverride(settings);
+  return settings;
 }
 
 export function normalizeSettings(value) {
@@ -281,6 +295,7 @@ export function normalizeSettings(value) {
     computerVideoView: ['movies', 'shows', 'videos', 'folders'].includes(source.computerVideoView)
       ? source.computerVideoView
       : DEFAULT_SETTINGS.computerVideoView,
+    ...nightModeSettings(source),
     volumeLevelling: levellingMode(source),
     levellingPreamp: levellingPreamp(source),
     bestStreamMode: bestStreamMode(source),
@@ -401,6 +416,8 @@ const state = {
   currentItem: null,
   currentStream: null,
   isPlaying: false,
+  loudnessAvailable: false,
+  loudnessEffective: false,
   favorites: [],
   settings: freshDefaultSettings(),
   sleepTimer: { until: null },
@@ -1274,6 +1291,7 @@ function extraSettings(settings) {
     libraryCardSize: normalizeLibraryCardSize(settings.libraryCardSize),
     hideFavoriteMoveButtons: settings.hideFavoriteMoveButtons === true,
     pictureFineTune: settings.pictureFineTune === true,
+    ...nightModeSettings(settings),
     volumeLevelling: levellingMode(settings),
     levellingPreamp: levellingPreamp(settings),
   };
@@ -1309,6 +1327,7 @@ export function saveSettings(partial, authorization = null) {
     const {
       tunerToneKnobs, tunerStations, tunerShuffle, nowPlayingSurprise, nowPlayingWikipedia,
       libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
+      loudnessEnabled, loudnessScheduleEnabled, loudnessScheduleStart, loudnessScheduleEnd, loudnessOverrideUntil,
       volumeLevelling, levellingPreamp, ...legacySettings
     } = state.settings;
     const raw = JSON.stringify(legacySettings);
@@ -1318,6 +1337,7 @@ export function saveSettings(partial, authorization = null) {
       Object.entries({
         tunerToneKnobs, tunerStations, tunerShuffle, nowPlayingSurprise, nowPlayingWikipedia,
         libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
+        loudnessEnabled, loudnessScheduleEnabled, loudnessScheduleStart, loudnessScheduleEnd, loudnessOverrideUntil,
         volumeLevelling, levellingPreamp,
       }).filter(([key]) => Object.hasOwn(requested, key)),
     );

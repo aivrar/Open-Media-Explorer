@@ -72,6 +72,11 @@ class IntegrationAudioContext {
     node.frequency = new Param(this); node.Q = new Param(this); node.gain = new Param(this);
     return node;
   }
+  createDelay() {
+    const node = new Node();
+    node.delayTime = new Param(this);
+    return node;
+  }
   createDynamicsCompressor() {
     const node = new Node();
     for (const name of ['threshold', 'knee', 'ratio', 'attack', 'release']) node[name] = new Param(this);
@@ -127,6 +132,7 @@ test('player routes relayed audio/video/HLS through one engine without breaking 
     navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator'),
   };
   const { elements, document } = createPlayerDom();
+  const loudnessButton = document.register(new FakeElement('player-loudness-btn'));
   const audioMenu = document.register(new FakeElement('player-audio-menu'));
   const audioButton = document.register(new FakeElement('player-audio'));
   audioButton.ownerDocument = document;
@@ -230,6 +236,7 @@ test('player routes relayed audio/video/HLS through one engine without breaking 
   try {
     player = await import(`../src/lib/player.js?audioIntegration=${Date.now()}`);
     player.initPlayer({ loadHls });
+    assert.equal(loudnessButton.getAttribute('aria-pressed'), 'false');
 
     await player.playItem(item('radio.mp3', 'audio'));
     assert.ok(
@@ -249,6 +256,24 @@ test('player routes relayed audio/video/HLS through one engine without breaking 
     assert.equal(player.getAudioEngineStatus().sourceCount, 1);
     await player.playItem(item('radio.mp3', 'audio'));
     assert.equal(player.getAudioEngineStatus().curve.preamp, -2);
+
+    loudnessButton.dispatchEvent(new Event('click'));
+    assert.equal(loudnessButton.getAttribute('title'), 'Loudness leveling: On');
+    assert.equal(getState().settings.loudnessEnabled, true);
+    loudnessButton.dispatchEvent(new Event('click'));
+    assert.equal(loudnessButton.getAttribute('aria-pressed'), 'false');
+    assert.equal(loudnessButton.getAttribute('title'), 'Loudness leveling: Off');
+
+    const localTime = (offset) => {
+      const time = new Date(Date.now() + offset * 60000);
+      return [time.getHours(), time.getMinutes()].map((value) => String(value).padStart(2, '0')).join(':');
+    };
+    saveSettings({ loudnessScheduleEnabled: true, loudnessScheduleStart: localTime(-5), loudnessScheduleEnd: localTime(5) });
+    assert.equal(loudnessButton.getAttribute('title'), 'Loudness leveling: On (Night schedule)');
+    loudnessButton.dispatchEvent(new Event('click'));
+    assert.equal(loudnessButton.getAttribute('aria-pressed'), 'false');
+    assert.ok(getState().settings.loudnessOverrideUntil > Date.now());
+    saveSettings({ loudnessScheduleEnabled: false, loudnessOverrideUntil: 0 });
 
     player.setVolume(35);
     assert.equal(elements['audio-el'].volume, 0.35);
@@ -446,8 +471,17 @@ test('player routes relayed audio/video/HLS through one engine without breaking 
       globalThis.cancelAnimationFrame = cancelAnimationFrame;
     }
 
+    saveSettings({ loudnessEnabled: true });
     relayAvailable = false;
     await player.playItem(item('unsafe-direct.mp3', 'audio'));
+    assert.equal(getState().settings.loudnessEnabled, true);
+    assert.equal(getState().loudnessAvailable, false);
+    assert.equal(getState().loudnessEffective, false);
+    assert.equal(player.getAudioEngineStatus().loudnessEffective, false);
+    assert.equal(loudnessButton.getAttribute('aria-pressed'), 'true');
+    assert.equal(loudnessButton.getAttribute('data-effective'), 'false');
+    assert.match(loudnessButton.getAttribute('title'), /On .*unavailable/);
+    assert.equal(loudnessButton.getAttribute('aria-label'), loudnessButton.getAttribute('title'));
     assert.equal(elements['audio-el'].paused, true);
     assert.equal(elements['audio-el'].src, '', 'relay failure must not attach the remote URL directly');
     assert.match(elements['player-source'].textContent, /Secure media relay unavailable/);
@@ -457,6 +491,11 @@ test('player routes relayed audio/video/HLS through one engine without breaking 
     assert.equal(context().state, 'suspended');
     relayAvailable = true;
     await player.playItem(item('radio-recovered.mp3', 'audio'));
+    assert.equal(getState().loudnessAvailable, true);
+    assert.equal(getState().loudnessEffective, true);
+    assert.equal(loudnessButton.getAttribute('data-effective'), 'true');
+    assert.equal(loudnessButton.getAttribute('aria-label'), 'Loudness leveling: On');
+    saveSettings({ loudnessEnabled: false });
     assert.equal(elements['audio-el'].paused, false);
     assert.equal(player.getAudioEngineStatus().state, 'ready');
     assert.equal(player.getAudioEngineStatus().sourceCount, 2);
@@ -602,7 +641,7 @@ test('Computer playback levels the next sound on the shared audio graph and meas
     assert.equal(graphInput.outputs.length, 2, 'one levelling stage feeds both dry and EQ paths');
     await choose({ ...tagged, rg_track_gain: 15 });
     assert.equal(playStarts.at(-1)[1], value(-6.4), 'fresh play tags are in effect before play()');
-    assert.equal(elements['player-source'].textContent, 'Artist · -6.4 dB');
+    assert.equal(elements['player-source'].textContent, 'Artist \u00b7 -6.4 dB');
     assert.match(elements['player-source'].title, /Volume levelling: track gain -8.4 dB, pre-amp \+2 dB/);
     assert.equal(player.getCurrentItem()._extra.computer.rg_album_gain, -3);
     assert.deepEqual(requests, []);

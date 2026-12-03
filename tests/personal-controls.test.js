@@ -145,7 +145,7 @@ test('Library shell exposes local collection controls without triggering provide
     assert.equal(end.className, 'playlist-action-end');
     const [manage, exporting] = end.children;
     assert.equal(manage.className, 'playlist-action-group');
-    assert.deepEqual(manage.children, [ui.playlistRemove, ui.playlistStarAll]);
+    assert.deepEqual(manage.children, [ui.playlistRename, ui.playlistRemove, ui.playlistStarAll]);
     assert.equal(exporting.className, 'playlist-action-group');
     assert.equal(exporting.children.length, 2);
     assert.equal(exporting.children[0].getAttribute('aria-label'), 'Export format');

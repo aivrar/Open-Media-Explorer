@@ -33,11 +33,45 @@ _ATTR = re.compile(r'([\w-]+)\s*=\s*(?:"([^"]*)"|\x27([^\x27]*)\x27|([^\s,]+))')
 
 
 def _label(value: str, limit: int = 512) -> str:
-    return re.sub(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]', '', value).strip()[:limit]
+    return re.sub(r'[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]', '', value).strip()[:limit]
+
+
+# Built-in source labels and personal collections shown in the Library.
+_RESERVED_NAMES = frozenset({
+    'iptv-org', 'radio browser', 'internet archive', 'my playlists', 'favorites', 'computer', 'web',
+    'browser', 'nasa', 'wikimedia commons', 'librivox', 'media.ccc.de', 'gpodder podcasts',
+    'peertube', 'owncast', 'library of congress', 'all sources',
+})
+
+
+def _display_name(value: str) -> str:
+    name = _label(value, 41) if isinstance(value, str) else ''
+    if not 1 <= len(name) <= 40:
+        raise ValueError('Enter a playlist name of 1 to 40 characters.')
+    return name
+
+
+def _available_name(entries: list[dict], identity: str, name: str, *, suggested=False) -> str:
+    taken = _RESERVED_NAMES.union(e['name'].strip().casefold() for e in entries if e['id'] != identity)
+    if name.casefold() not in taken:
+        return name
+    if not suggested:
+        raise ApiError(409, 'PLAYLIST_NAME_CONFLICT', 'That name is already in use. Choose another playlist name.')
+    # Two unnamed links from the same host can still be saved.
+    suffix = 2
+    while True:
+        ending = f' ({suffix})'
+        candidate = name[:40 - len(ending)] + ending
+        if candidate.casefold() not in taken:
+            return candidate
+        suffix += 1
+
+
+_URL_FORMAT_MARK = re.compile(r'[\x85\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]')
 
 
 def _web_url(value: str) -> str:
-    if not value or len(value) > 4096 or re.search(r'[\x00-\x20\x7f\\|]', value):
+    if not value or len(value) > 4096 or _URL_FORMAT_MARK.search(value) or re.search(r'[\x00-\x20\x7f\\|]', value):
         return ''
     try:
         url = urlsplit(value)
@@ -163,8 +197,11 @@ def is_xml(text: str) -> bool:
     return isinstance(text, str) and bool(_XML_START.match(text))
 
 
-def _xspf_link(value: str) -> str:
+def _xspf_link(value: object) -> str:
     """A value that can sit on one M3U line; parse_playlist still checks it."""
+    if not isinstance(value, str) or _URL_FORMAT_MARK.search(value):
+        return ''
+    value = value.strip()
     if not value or len(value) > 4096 or _LINE_BREAK.search(value) or value.startswith('#'):
         return ''
     return value
@@ -217,7 +254,7 @@ class _XspfReader:
         depth = len(self.path)
         local = self.path.pop()
         if self._text is not None and depth == self._text_depth:
-            value = ''.join(self._text).strip()
+            value = ''.join(self._text)
             self._text = None
             if depth == 2:
                 self.title = self.title or _xspf_name(value)[:160]
@@ -709,30 +746,35 @@ class PlaylistStore:
         return {**parsed, **counts}, linked
 
     def import_file(self, payload: dict) -> dict:
-        if set(payload) != {'name', 'text', 'default_type'} or not isinstance(payload['name'], str):
+        if set(payload) - {'filename'} != {'name', 'text', 'default_type'} or not isinstance(payload['name'], str):
             raise ValueError('Import requires a playlist name, text, and default channel type.')
-        name = _label(payload['name'], 160)
-        if not name:
-            raise ValueError('Playlist name is required.')
+        filename = payload.get('filename', payload['name'])
+        if not isinstance(filename, str) or not (filename := _label(filename, 160)):
+            raise ValueError('Playlist filename is required.')
+        legacy_filename = 'filename' not in payload and filename.lower().endswith(
+            ('.m3u', '.m3u8', '.pls', '.xspf', '.csv', '.json')
+        )
+        name = filename if legacy_filename else _display_name(payload['name'])
         # JSON and CSV lists are stored as M3U too (worldmedia_playlist_tables.py).
         from worldmedia_playlist_tables import read_table_playlist
-        table = read_table_playlist(payload['text'], name)
+        table = read_table_playlist(payload['text'], filename)
         text = table.text if table else as_m3u(payload['text'])
         source_size = len(payload['text'].encode('utf-8')) if isinstance(payload['text'], str) else 0
         parsed, linked = self._parse_import(text, payload['default_type'], source_size=source_size)
         if table:
             parsed['skipped'] += table.dropped
-        identity = hashlib.sha256(name.lower().encode('utf-8')).hexdigest()
+        identity = hashlib.sha256(filename.lower().encode('utf-8')).hexdigest()
         # "Auto" is saved as the type it chose, so the store keeps 'tv'/'radio'.
         entry = {'id': identity, 'name': name, 'text': text,
                  'default_type': parsed.get('default_type', payload['default_type'])}
         if linked or parsed['truncated']:
             entry['linked'] = linked
-        return self._store(entry, parsed)
+        return self._store(entry, parsed, suggested=legacy_filename)
 
-    def _store(self, entry: dict, parsed: dict) -> dict:
+    def _store(self, entry: dict, parsed: dict, *, suggested=False) -> dict:
         with self._lock:
             entries = self._read()
+            entry['name'] = _available_name(entries, entry['id'], entry['name'], suggested=suggested)
             replaced = any(old['id'] == entry['id'] for old in entries)
             entries = [old for old in entries if old['id'] != entry['id']]
             entries.append(entry)
@@ -751,7 +793,8 @@ class PlaylistStore:
         default_type = payload['default_type']
         if kind not in {'stream', 'playlist'} or default_type not in {'auto', 'tv', 'radio'}:
             raise ValueError('Choose Single channel or Online playlist, and Auto, TV or Radio.')
-        name = _label(payload['name'], 160) or _label(urlsplit(url).hostname or 'My channel', 160)
+        custom_name = _display_name(payload['name']) if payload['name'] else ''
+        name = custom_name or _label(urlsplit(url).hostname or 'My channel', 160)
         base_url = ''
         table = None
         linked = {}
@@ -779,7 +822,7 @@ class PlaylistStore:
                 table = read_table_playlist(text, base_url=fetched.url)
                 if table:
                     # With no name typed, a JSON list's own name beats the host name.
-                    name = _label(payload['name'], 160) or table.title or name
+                    name = custom_name or table.title or name
                     text = table.text
                 elif is_xml(text):
                     try:
@@ -787,7 +830,7 @@ class PlaylistStore:
                     except _NotXspf:
                         raise ValueError(not_a_list) from None
                     # With no name typed, the list's own title beats the host name.
-                    name = _label(payload['name'], 160) or title or name
+                    name = custom_name or title or name
                 else:
                     text = as_m3u(text)
                 if not text.lstrip().upper().startswith('#EXTM3U'):
@@ -805,7 +848,7 @@ class PlaylistStore:
             entry['base_url'] = base_url
         if linked or parsed.get('truncated'):
             entry['linked'] = linked
-        return {**self._store(entry, parsed), 'kind': kind}
+        return {**self._store(entry, parsed, suggested=not custom_name), 'kind': kind}
 
     def backup_snapshot(self, read_file) -> tuple[bytes | None, list[dict] | None]:
         """For a backup: the saved file's bytes and the playlists parsed from those same
@@ -823,6 +866,22 @@ class PlaylistStore:
                 return raw, self._entries(raw.decode('utf-8'))
             except (ValueError, UnicodeError, RecursionError):
                 return raw, None
+
+    def rename(self, playlist_id: str, new_name: str) -> dict:
+        if not isinstance(playlist_id, str) or not re.fullmatch(r'[a-f0-9]{64}', playlist_id):
+            raise ValueError('Playlist ID is invalid.')
+        name = _display_name(new_name)
+        with self._lock:
+            entries = self._read()
+            for index, entry in enumerate(entries):
+                if entry['id'] == playlist_id:
+                    _available_name(entries, playlist_id, name)
+                    updated = {**entry, 'name': name}
+                    result = self._public(updated)
+                    entries[index] = updated
+                    self._save(entries)
+                    return result
+            raise ApiError(404, 'PLAYLIST_NOT_FOUND', 'Playlist no longer exists.')
 
     def remove(self, identity: str) -> None:
         if not isinstance(identity, str) or not re.fullmatch(r'[a-f0-9]{64}', identity):

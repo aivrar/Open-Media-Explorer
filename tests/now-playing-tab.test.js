@@ -1809,7 +1809,9 @@ test('Customize meter is one button under the meter and the panel is closed unti
   const { meterToggle, meterPanel, meterBox, canvas, mutedLabel } = h.view.parts;
   assert.equal(meterToggle.tagName, 'BUTTON');
   assert.equal(meterToggle.getAttribute('type'), 'button');
-  assert.equal(meterToggle.textContent, 'Customize meter');
+  assert.equal(meterToggle.getAttribute('aria-label'), 'Customize sound visualizer');
+  assert.ok(meterToggle.getAttribute('title'));
+  assert.equal(meterToggle.innerHTML.match(/<circle /g).length, 3);
   assert.equal(meterToggle.getAttribute('aria-expanded'), 'false');
   assert.equal(meterToggle.getAttribute('aria-controls'), 'np-meter-stylizer');
   assert.equal(meterPanel.getAttribute('id'), 'np-meter-stylizer');

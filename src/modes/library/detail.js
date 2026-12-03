@@ -2,10 +2,11 @@
  * Right-side detail panel for the currently selected item. Opens when a
  * card is clicked, closes via its own Close button or when the user
  * navigates source/mode. The panel is mounted on demand and removed
- * when closed — no persistent DOM cost when nothing is selected.
+ * when closed.
  */
 
 import { getState, isFavorite, isLocalFileFavorite, addFavorite, removeFavorite, subscribe } from '../../lib/state.js';
+import { playlistBadgeName } from '../../lib/playlists.js';
 import { getSourceLabel } from '../../lib/sources.js';
 import { isComputerItem, safeExternalUrl, shownLicense } from '../../lib/item-model.js';
 import { isTabShown } from '../../lib/top-tabs.js';
@@ -213,7 +214,7 @@ export function openDetail(item, options = {}) {
     attrs: { id: 'library-detail-title' },
   }));
   const meta = el('div', { className: 'detail-meta' });
-  meta.appendChild(el('span', { className: 'source-badge', text: getSourceLabel(item.source) }));
+  meta.appendChild(el('span', { className: 'source-badge', text: item.source === 'playlist' ? playlistBadgeName(item) : getSourceLabel(item.source) }));
   if (item.year) meta.appendChild(el('span', { text: String(item.year) }));
   if (item.country) meta.appendChild(el('span', { text: item.country }));
   if (item.language) meta.appendChild(el('span', { text: item.language }));
@@ -271,7 +272,7 @@ export function openDetail(item, options = {}) {
     };
     const favBtn = el('button', {
       className: 'btn',
-      text: isFavorite(item.id) ? '★ Favorited' : '☆ Favorite',
+      text: isFavorite(item.id) ? '\u2605 Favorited' : '\u2606 Favorite',
       attrs: { 'aria-pressed': isFavorite(item.id) ? 'true' : 'false' },
       on: { click: () => {
         if (isFavorite(item.id)) {
@@ -284,7 +285,7 @@ export function openDetail(item, options = {}) {
     });
     const syncFavAndLists = () => {
       const starred = isFavorite(item.id);
-      favBtn.textContent = starred ? '★ Favorited' : '☆ Favorite';
+      favBtn.textContent = starred ? '\u2605 Favorited' : '\u2606 Favorite';
       favBtn.setAttribute('aria-pressed', starred ? 'true' : 'false');
       syncListsBtn();
     };
@@ -308,7 +309,7 @@ export function openDetail(item, options = {}) {
   }
   const sourceUrl = safeExternalUrl(item.source_url);
   if (sourceUrl && item.__contentHidden !== true) {
-    actions.appendChild(el('a', { className: 'btn', attrs: { href: sourceUrl, target: '_blank', rel: 'noopener' }, text: 'Source ↗' }));
+    actions.appendChild(el('a', { className: 'btn', attrs: { href: sourceUrl, target: '_blank', rel: 'noopener' }, text: 'Source \u2197' }));
   }
   const otherStreams = createOtherStreams(item, { onPlay: playOtherStream });
   detailOtherStreams = otherStreams;
@@ -498,7 +499,7 @@ function buildPictureControls(item) {
   });
   input.hidden = true;
   const choose = el('button', {
-    className: 'btn', text: 'Choose picture…',
+    className: 'btn', text: 'Choose picture\u2026',
     attrs: { type: 'button', 'data-act': 'choose-station-picture', title: 'Use a PNG, JPG, WebP or GIF picture (up to 2 MB) for this station' },
   });
   const remove = el('button', {
@@ -543,6 +544,12 @@ export function refreshDetailPictureControls() {
   if (!detailPicture) return false;
   detailPicture.remove.hidden = !stationImageSourceFor(detailPicture.item);
   return true;
+}
+
+export function refreshDetailPlaylistName() {
+  if (detailItem?.source !== 'playlist') return;
+  const badge = ui.detailPanel?.querySelector('.source-badge');
+  if (badge) badge.textContent = playlistBadgeName(detailItem);
 }
 
 /** The "Did not play last time" sentence of the open panel, kept current. */

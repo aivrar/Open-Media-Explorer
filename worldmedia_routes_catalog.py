@@ -128,7 +128,7 @@ def handle_post(handler, server, path: str, body: dict):
                 include_browser_cache=not browser_live,
             )
         )
-    if path in {"/api/v1/playlists/import", "/api/v1/playlists/link", "/api/v1/playlists/remove"}:
+    if path in {"/api/v1/playlists/import", "/api/v1/playlists/link", "/api/v1/playlists/remove", "/api/v1/playlists/rename"}:
         try:
             if path.endswith("/link") or path.endswith("/import"):
                 result = (server.PLAYLIST_STORE.import_link(body) if path.endswith("/link")
@@ -143,6 +143,11 @@ def handle_post(handler, server, path: str, body: dict):
                     result.get("replaced") is True,
                 )
                 return handler._send_api_success(result)
+            if path.endswith("/rename"):
+                if set(body) != {"id", "name"}:
+                    raise ValueError("Playlist rename requires its ID and a name.")
+                playlist = server.PLAYLIST_STORE.rename(body["id"], body["name"])
+                return handler._send_api_success({"playlist": playlist})
             if set(body) != {"id"}:
                 raise ValueError("Playlist removal requires only its ID.")
             server.PLAYLIST_STORE.remove(body["id"])
