@@ -35,14 +35,14 @@ const scenes = [
     ['Rose Cathedral', 'Rainbow Shard', 'Ruby Sapphire', 'Opal Spire']],
 ];
 
-test('the full expansion offers 29 own scenes and preserves the released effects and overlays', () => {
-  assert.equal(OWN_SCENE_ENTRIES.length, 29);
-  assert.deepEqual(OWN_SCENE_ENTRIES.slice(-8).map(entry => entry.id), scenes.map(([id]) => id));
-  assert.equal(SCENES.length, 127);
+test('the expanded catalog preserves the Wave 3 scene order', () => {
+  assert.equal(OWN_SCENE_ENTRIES.length, 41);
+  assert.deepEqual(OWN_SCENE_ENTRIES.slice(21, 29).map(entry => entry.id), scenes.map(([id]) => id));
+  assert.equal(SCENES.length, 139);
   const { PsyPalettes } = loadPalettes({});
   const { PostFxLibrary } = loadPostFx({ PsyPalettes });
-  assert.equal(fxCatalog(PostFxLibrary, PsyPalettes).length, 51);
-  assert.equal(OVERLAY_IDS.length, 41);
+  assert.equal(fxCatalog(PostFxLibrary, PsyPalettes).length, 57);
+  assert.equal(OVERLAY_IDS.length, 47);
 });
 
 for (const [id, label, category, mood, character, cost, palettes] of scenes) {

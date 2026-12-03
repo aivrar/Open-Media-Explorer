@@ -115,6 +115,13 @@ export async function loadPlaylists(requestImpl = controlRequest, { refresh = fa
   return pendingLoad;
 }
 
+// Mounts and favorite changes share the pending request in loadPlaylists.
+export function loadPlaylistBadgeNames(favorites, currentItem) {
+  if (!playlistsLoaded() && (currentItem?.source === 'playlist' || favorites.some(item => item.source === 'playlist'))) {
+    void loadPlaylists().catch(() => {}); // Saved item names still work offline.
+  }
+}
+
 export async function importPlaylistFile(file, defaultType = 'tv', options = {}) {
   const { name, requestImpl = controlRequest } = typeof options === 'function' ? { requestImpl: options } : options;
   if (!file || !/\.(m3u8?|pls|xspf|json|csv)$/i.test(file.name)) {

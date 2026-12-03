@@ -174,6 +174,37 @@ class PackTests(BackupTestCase):
         image, = self.images.listing()['images']
         self.assertEqual(image['key'], packs._save_stem('', item['id'])[0])
 
+    def test_pack_imports_both_backup_layouts_and_exports_adjacent_title_and_url(self):
+        desc = playlist()
+        text = """#EXTM3U
+#WORLDMEDIA-BACKUP:https://example.org/new
+#EXTINF:-1,One
+https://example.org/one
+#EXTINF:-1,Two
+#WORLDMEDIA-BACKUP:https://example.org/legacy
+https://example.org/two
+#EXTINF:-1,Orphan
+#WORLDMEDIA-BACKUP:https://example.org/orphan
+#EXTINF:-1,Withheld
+https://example.org/private?token=secret
+#EXTINF:-1,Three
+https://example.org/three"""
+        result = self.load(archive({'playlists': [desc]}, [(desc['file'], text)]))
+        saved, = result['playlists']
+        self.assertEqual([(i['title'], i['_extra'].get('backupStreamUrls', [])) for i in saved['items']], [
+            ('One', ['https://example.org/new']), ('Two', ['https://example.org/legacy']), ('Three', []),
+        ])
+        with zipfile.ZipFile(self.export(playlist_ids=[saved['id']])['path']) as out:
+            path = json.loads(out.read('pack.json'))['playlists'][0]['file']
+            lines = out.read(path).decode().splitlines()
+        self.assertEqual(len(lines), 9)
+        for index, name in [(2, 'One'), (5, 'Two'), (7, 'Three')]:
+            self.assertTrue(lines[index].startswith('#EXTINF:-1'))
+            self.assertTrue(lines[index].endswith(',' + name))
+            self.assertEqual(lines[index + 1], 'https://example.org/' + name.lower())
+        self.assertEqual((lines[1], lines[4]), ('#WORLDMEDIA-BACKUP:https://example.org/new',
+                                                '#WORLDMEDIA-BACKUP:https://example.org/legacy'))
+
     def test_public_download_address_survives_unshareable_local_stream(self):
         result = self.export(favorites=[favorite(stream_url='file:///temporary',
                                                  download_url='https://example.org/audio?format=aac')])

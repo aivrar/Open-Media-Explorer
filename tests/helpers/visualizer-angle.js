@@ -20,7 +20,7 @@ export function temporalBursts(entry, def, values) {
   }));
 }
 
-export function checkAngle(cases, t) {
+export function checkAngle(cases, t, { helper = './visualizer-wave2-angle.py', timeout = 120000, required = false } = {}) {
   let dir;
   try {
     dir = mkdtempSync(join(tmpdir(), 'visualizer-angle-'));
@@ -29,20 +29,21 @@ export function checkAngle(cases, t) {
     const fd = openSync(log, 'w');
     let run;
     try {
-      const helper = fileURLToPath(new URL('./visualizer-wave2-angle.py', import.meta.url));
-      run = spawnSync('python', [helper, input], { stdio: ['ignore', fd, fd], windowsHide: true, timeout: 120000 });
+      const script = fileURLToPath(new URL(helper, import.meta.url));
+      run = spawnSync('python', [script, input], { stdio: ['ignore', fd, fd], windowsHide: true, timeout });
     } finally {
       closeSync(fd);
     }
     const report = readFileSync(log, 'utf8').trim();
-    if (run.error?.code === 'ENOENT') return t.skip('Python is unavailable');
+    if (!required && run.error?.code === 'ENOENT') return t.skip('Python is unavailable');
     if (run.error) throw run.error;
-    if (run.status === 77) return t.skip(report);
+    if (!required && process.platform === 'win32' && run.status === 9009) return t.skip('Python is unavailable');
+    if (!required && run.status === 77) return t.skip(report);
     assert.equal(run.status, 0, report);
-    t.diagnostic(report);
+    t.diagnostic(report.split(/\r?\n/).filter(line => !line.startsWith('RESULT ')).join('\n'));
     return report;
   } catch (error) {
-    if (['EPERM', 'EACCES', 'EROFS'].includes(error.code)) return t.skip(error.message);
+    if (!required && ['EPERM', 'EACCES', 'EROFS'].includes(error.code)) return t.skip(error.message);
     throw error;
   } finally {
     if (dir) rmSync(dir, { recursive: true, force: true });

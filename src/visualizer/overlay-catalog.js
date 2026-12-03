@@ -144,6 +144,12 @@ export const HELD_OVERLAY_ROWS = Object.freeze({
   },
 });
 
+function ornamentRow(label, mood, character, cost, styles) {
+  const row = cosmicPattern(label, [mood], character, cost);
+  return { ...row, blends: SOFT, styles: Object.freeze(styles),
+    ranges: { ...row.ranges, style: { pick: [0, 1, 2] } } };
+}
+
 const cosmicPattern = (label, tags, character, cost, flash = 'steady') => ({
   label, source: 'ours', category: 'Ours', tags, character, cost, flash,
   blends: flash === 'trigger' ? SOFT : ALL, under: true, shuffle: true,
@@ -441,6 +447,18 @@ export const OVERLAY_TABLE = Object.freeze({
   lissajous_rings: cosmicPattern('Lissajous Rings', ['lively'], 'geometric', 'light'),
   stardust_trails: { ...cosmicPattern('Stardust Trails', ['calm'], 'organic', 'light'), blends: SOFT },
   sonic_frame: { ...cosmicPattern('Sonic Frame', ['lively'], 'geometric', 'light'), blends: SOFT, anchored: true },
+  sacred_filigree: ornamentRow('Sacred Filigree', 'calm', 'geometric', 'medium',
+    ['Sixfold', 'Eightfold', 'Tenfold']),
+  gothic_rosette: ornamentRow('Gothic Rosette', 'calm', 'geometric', 'light',
+    ['Six petals', 'Eight petals', 'Ten petals']),
+  infinity_scrolls: ornamentRow('Infinity Scrolls', 'calm', 'organic', 'light',
+    ['Twin scroll', 'Triple scroll', 'Fourfold scroll']),
+  temple_coffer: { ...ornamentRow('Temple Coffer', 'calm', 'geometric', 'light',
+    ['Five bays', 'Seven bays', 'Nine bays']), anchored: true },
+  mobius_ribbons: ornamentRow('Mobius Ribbons', 'lively', 'geometric', 'light',
+    ['Twin braid', 'Triple braid', 'Fourfold braid']),
+  chrome_caustics: ornamentRow('Chrome Caustics', 'calm', 'organic', 'medium',
+    ['Broad ripples', 'Fine ripples', 'Silk lace']),
 });
 
 /** Psychedelia overlays not offered, and why. */

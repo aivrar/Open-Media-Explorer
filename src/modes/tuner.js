@@ -1,12 +1,12 @@
 /**
- * Tuner Mode — skeuomorphic dial for live radio + live TV.
+ * Tuner Mode - skeuomorphic dial for live radio + live TV.
  *
  * v1 simplification: dial rotation maps linearly to a 1D index into the current
  * station array. Mouse-drag or the mouse wheel over the dial rotates it. Arrow keys also work. Each station
  * shows its honest position in the current list ("12 of 80"), not a made-up
  * frequency that would change whenever the list reloads.
  *
- * Source "★ My favorites" puts only the user's starred stations for the band
+ * Source "My favorites" puts only the user's starred stations for the band
  * on the dial (no network needed). That choice is remembered in settings.
  * Each favorites category with stations in it follows as its own entry
  * ("\u2605 Rock"), for this session; see lib/favorite-groups.js.
@@ -44,6 +44,7 @@ import {
   ownStopTag, playingBand, sameSelectedBands, toggleSelectedBands, tunerFollow, visibleBands, WEB_BAND,
 } from './tuner-media.js';
 import { catalogScheduler, CATALOG_PRIORITY } from '../lib/catalog-scheduler.js';
+import { loadPlaylistBadgeNames, playlistBadgeName } from '../lib/playlists.js';
 import { SOURCES, getSourceLabel } from '../lib/sources.js';
 import { contentBadgeText, filterContentItems, isContentAllowed } from '../lib/content-rating.js';
 import { normalizeTunerCardSize, tunerCardsShowPictures } from '../lib/tuner-card-size.js';
@@ -572,6 +573,7 @@ function buildShell() {
     onScroll: () => { if (cardPictures()) cardArt.poke(); },
   });
   ui.listContent = content;
+  subs.push(bindTunerPlaylistNames(content));
   stage.appendChild(ui.listColumn);
   const dialWrap = el('div', { className: 'tuner-dial' });
   ui.dialWrap = dialWrap;
@@ -580,9 +582,9 @@ function buildShell() {
   ui.unbindDial = bindDialEvents(dialWrap);
 
   const freq = el('div', { className: 'tuner-frequency' });
-  ui.freqNum = el('div', { className: 'freq-num', text: '—' });
+  ui.freqNum = el('div', { className: 'freq-num', text: '\u2014' });
   ui.freqUnit = el('div', { className: 'freq-unit', text: '' });
-  ui.stationName = el('div', { className: 'station-name', text: state.loading ? 'Loading…' : 'No station' });
+  ui.stationName = el('div', { className: 'station-name', text: state.loading ? 'Loading\u2026' : 'No station' });
   freq.appendChild(ui.freqNum);
   freq.appendChild(ui.freqUnit);
   freq.appendChild(ui.stationName);
@@ -783,9 +785,9 @@ function settleDial() {
 function updateFrequencyDisplay() {
   const s = state.stations[state.index] || followed;
   if (!s) {
-    ui.freqNum.textContent = '—';
+    ui.freqNum.textContent = '\u2014';
     ui.freqUnit.textContent = '';
-    ui.stationName.textContent = state.loading ? 'Loading…' : 'No station';
+    ui.stationName.textContent = state.loading ? 'Loading\u2026' : 'No station';
     ui.stationName.removeAttribute('title');
     ui.fitReadout();
     return;
@@ -795,7 +797,7 @@ function updateFrequencyDisplay() {
   // Only the name: the knob has little room. The source stays on the
   // station's option in the list: its second line (so also the option's
   // accessible name) and its tooltip.
-  if (s.entries) setDialStationName(ui.stationName, (stopSaved(s) ? '★ ' : '') + s.title);
+  if (s.entries) setDialStationName(ui.stationName, (stopSaved(s) ? '\u2605\u00a0' : '') + s.title);
   else setDialStationName(ui.stationName, `${isFavorite(s.id) ? '\u2605\u00a0' : ''}${s.title}`);
   // A long name ends in an ellipsis on the dial; the whole name on hover.
   ui.stationName.setAttribute('title', s.title || '');
@@ -1036,7 +1038,7 @@ function rebuildSourceSelect() {
   }
   ui.sourceSel.innerHTML = '';
   ui.sourceSel.appendChild(el('option', { attrs: { value: 'all' }, text: own ? `All (${ownStopView(state.band, false).stations.length})` : 'All live sources' }));
-  ui.sourceSel.appendChild(el('option', { attrs: { value: FAVORITES }, text: own ? `★ My favorites (${ownStopView(state.band, true).stations.length})` : '★ My favorites' }));
+  ui.sourceSel.appendChild(el('option', { attrs: { value: FAVORITES }, text: own ? `\u2605 My favorites (${ownStopView(state.band, true).stations.length})` : '\u2605 My favorites' }));
   for (const group of own ? ownFavoriteGroups(state.band) : tunerFavoriteGroups()) {
     ui.sourceSel.appendChild(el('option', {
       attrs: { value: FAVORITE_GROUP_PREFIX + group.id, title: group.name }, text: `\u2605 ${group.name}`,
@@ -1475,7 +1477,7 @@ async function tuneCurrent({ restart = true, pointer = false } = {}) {
   try {
     if (entries) await playComputerEntries(entries, playIndex, playOptions);
     else await playItem(withoutFavoriteName(s));
-    if (getState().currentItem?.id === itemId && tunerPlaybackStatus() === 'Loading…') return;
+    if (getState().currentItem?.id === itemId && tunerPlaybackStatus() === 'Loading\u2026') return;
   } catch (error) {
     console.warn('play failed:', error);
   }
@@ -1507,7 +1509,7 @@ export function favoriteStations(favorites, { band, country = '', settings = {},
  *  answer is not "no stations". `retry` tells whether an automatic try is
  *  waiting (`waiting`) and how many were made (`tries`). */
 export function emptyLiveText(loading, sourceStates, retry = {}) {
-  if (loading) return 'Loading stations…';
+  if (loading) return 'Loading stations\u2026';
   const failed = [...(sourceStates?.values?.() || [])].some((status) => status?.state === 'error');
   if (!failed) return 'No stations found for this country.';
   if (retry.waiting) {
@@ -1542,8 +1544,8 @@ export function favoriteStationCaption(count, favorites, { band, groupName, ...f
   const base = `${count} favorite ${noun}${count === 1 ? '' : 's'}${groupName ? ` in ${groupName}` : ''}`;
   if (!otherCount) return { text: base, title: base };
   return {
-    text: `${base} · ${otherCount} more in ${otherName}`,
-    title: `${base} · ${otherCount} more saved as ${other === 'tv' ? 'TV' : 'radio'} (switch to ${otherName} to see ${otherCount === 1 ? 'it' : 'them'})`,
+    text: `${base} \u00b7 ${otherCount} more in ${otherName}`,
+    title: `${base} \u00b7 ${otherCount} more saved as ${other === 'tv' ? 'TV' : 'radio'} (switch to ${otherName} to see ${otherCount === 1 ? 'it' : 'them'})`,
   };
 }
 
@@ -1640,7 +1642,7 @@ async function loadStations({ onlySourceIds = null, preserve = false, automatic 
     showSelection();
   } else {
     showSelection();
-    ui.stationName.textContent = 'Loading…';
+    ui.stationName.textContent = 'Loading\u2026';
     ui.stationName.removeAttribute('title');
     ui.fitReadout();
   }
@@ -2063,7 +2065,7 @@ function syncBandButtons() {
 // Copy decoded pixels only. Drawing an existing image never resolves a URL.
 export function paintTunerPlaceholder(parts, station, currentItem, playerArt, status) {
   parts.placeholderName.textContent = station?.title || '';
-  parts.placeholderStatus.textContent = status ?? (currentItem ? 'Loading…' : 'Stopped');
+  parts.placeholderStatus.textContent = status ?? (currentItem ? 'Loading\u2026' : 'Stopped');
   paintArtwork(parts.placeholderArt, station, decodedTunerArtwork(parts.list, station, playerArt));
 }
 
@@ -2344,7 +2346,7 @@ function renderStationList(force = false) {
     const what = state.band === 'radio' ? 'radio stations' : 'TV channels';
     text = state.country
       ? `No favorite ${what} for this country.`
-      : `No favorite ${what} yet. Choose All live sources, tune around, and star (☆) the ones you like.`;
+      : `No favorite ${what} yet. Choose All live sources, tune around, and star (\u2606) the ones you like.`;
   }
   if (ui.empty.textContent !== text) ui.empty.textContent = text;
 }
@@ -2362,7 +2364,7 @@ export function makeStationOption(station, selected) {
   },
   picture,
   el('div', { className: 'tuner-station-text' },
-    el('span', { className: 'tuner-station-name', attrs: { title }, text: saved ? `★ ${title}` : title }),
+    el('span', { className: 'tuner-station-name', attrs: { title }, text: saved ? `\u2605 ${title}` : title }),
     sourceLine),
   rating ? el('span', { className: 'content-rating-badge', text: rating }) : null);
   if (station.entries) {
@@ -2376,7 +2378,7 @@ export function makeStationOption(station, selected) {
     if (station.type === 'video') {
       const detail = station.detail || getComputerLibrary().folders.find(folder => folder.id === station.entries[0].folder)
         ?.path?.split(/[\\/]/u).filter(Boolean).at(-1);
-      sourceLine.textContent = [detail !== title && detail, !available && 'Unavailable'].filter(Boolean).join(' · ');
+      sourceLine.textContent = [detail !== title && detail, !available && 'Unavailable'].filter(Boolean).join(' \u00b7 ');
     } else {
       sourceLine.textContent = available ? station.detail || 'Computer' : 'Unavailable';
     }
@@ -2398,10 +2400,11 @@ function setPillTrouble(pill) {
   const s = pill.__station;
   if (!s) return;
   const trouble = didNotPlayNote(s);
-  const stream = streamTooltipLine(setPillStream(pill));
+  const source = s.source === 'playlist' ? playlistBadgeName(s) : getSourceLabel(s.source);
+  const stream = streamTooltipLine(setPillStream(pill, source));
   pill.classList.toggle('has-trouble', Boolean(trouble));
   pill.setAttribute('title',
-    `${pill.__saved ? '★ Favorite · ' : ''}${s.title} · ${getSourceLabel(s.source)}${stream ? `\n${stream}` : ''}`
+    `${pill.__saved ? '\u2605 Favorite \u00b7 ' : ''}${s.title} \u00b7 ${source}${stream ? `\n${stream}` : ''}`
     + `${trouble ? `\n${trouble}` : ''}`);
   let mark = pill.__trouble || null;
   if (!trouble) {
@@ -2419,10 +2422,9 @@ function setPillTrouble(pill) {
 }
 
 /** Update the second line and return the full stream label for the tooltip. */
-function setPillStream(pill) {
+function setPillStream(pill, source) {
   const station = pill.__station;
   const facts = stationStreamFacts(station);
-  const source = getSourceLabel(station.source);
   const country = String(station.country || '').toUpperCase();
   const radio = station.type === 'radio';
   // Directory facts are already on the item, even before its first play.
@@ -2440,8 +2442,8 @@ function setPillStream(pill) {
           : station.type === 'audio' ? 'Audio'
             : station.type === 'video' ? 'Video' : '')
     : '';
-  const baseText = [source, country, quality].filter(Boolean).join(' · ');
-  let text = typeTag ? [typeTag, baseText].filter(Boolean).join(' · ') : baseText;
+  const baseText = [source, country, quality].filter(Boolean).join(' \u00b7 ');
+  let text = typeTag ? [typeTag, baseText].filter(Boolean).join(' \u00b7 ') : baseText;
   if (isWebBookmarkItem(station)) {
     let webHost = '';
     try { webHost = new URL(webItemUrl(station)).hostname.replace(/^www\./, ''); } catch (_) {}
@@ -2451,6 +2453,15 @@ function setPillStream(pill) {
   }
   if (pill.__sourceLine && pill.__sourceLine.textContent !== text) pill.__sourceLine.textContent = text;
   return formatStreamQuality(radio ? { ...facts, ...radioFacts } : facts);
+}
+
+export function bindTunerPlaylistNames(content) {
+  loadPlaylistBadgeNames(getState().favorites);
+  return subscribe('playlists-change', () => {
+    for (const pill of content.children) {
+      if (pill.__station?.source === 'playlist') setPillTrouble(pill);
+    }
+  });
 }
 
 /** A mark or a stream label changes in place without moving the list. */
@@ -2654,7 +2665,7 @@ export function renderTuner(host) {
       advanceNext({ automatic: true });
     }
   }), subscribe('tuner-playback-status', (status) => {
-    if (status !== 'Loading…' && pendingStart?.itemId === getState().currentItem?.id) pendingStart = null;
+    if (status !== 'Loading\u2026' && pendingStart?.itemId === getState().currentItem?.id) pendingStart = null;
     renderStationList();
   }), subscribe('computer-track-message', syncPlaybackLine));
   subs.push(subscribeComputerLibrary(next => {
@@ -2798,6 +2809,7 @@ export function renderTuner(host) {
   }));
   subs.push(subscribe('favorites-change', () => {
     if (getState().mode !== 'tuner') return;
+    loadPlaylistBadgeNames(getState().favorites);
     favoriteViews.clear();
     const bandChanged = syncBandButtons();
     if (bandChanged) {

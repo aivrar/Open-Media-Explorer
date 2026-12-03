@@ -23,6 +23,10 @@ const IDS = Object.freeze([
   'batik_silk', 'kaleidosphere', 'mirror_corridor', 'moire_mandala',
   'aurora_vortex', 'sound_caustics', 'constellation_loom', 'chromatic_lava',
   'cosmic_jellyfish', 'coral_waves', 'quantum_orbitals', 'stained_vortex',
+  'filigree_cathedral', 'mercury_canyon', 'spiral_sanctum',
+  'obsidian_cloister', 'luminous_aqueduct', 'celestial_vault',
+  'inversion_maelstrom', 'filigree_vortex', 'silk_eddies',
+  'arabesque_infinity', 'mobius_scrollwork', 'chrono_tapestry',
 ]);
 const source = (entry) => readFileSync(join('src', 'visualizer', entry.file), 'utf8');
 
@@ -48,6 +52,10 @@ test('released: original scenes are offered with their assigned cost, a 1.5x spe
     batik_silk: 'medium', kaleidosphere: 'medium', mirror_corridor: 'light', moire_mandala: 'light',
     aurora_vortex: 'light', sound_caustics: 'light', constellation_loom: 'medium', chromatic_lava: 'medium',
     cosmic_jellyfish: 'medium', coral_waves: 'medium', quantum_orbitals: 'medium', stained_vortex: 'medium',
+    filigree_cathedral: 'heavy', mercury_canyon: 'heavy', spiral_sanctum: 'heavy',
+    obsidian_cloister: 'heavy', luminous_aqueduct: 'heavy', celestial_vault: 'heavy',
+    inversion_maelstrom: 'medium', filigree_vortex: 'light', silk_eddies: 'medium',
+    arabesque_infinity: 'medium', mobius_scrollwork: 'light', chrono_tapestry: 'medium',
   });
   for (const entry of OWN_SCENE_ENTRIES) {
     assert.ok(SCENES.includes(entry), entry.id);
@@ -151,7 +159,7 @@ test('their sound uses the bands after the flash limiter, scaled by Sound Respon
       if (/Palette\(|u_brightness/.test(line)) assert.doesNotMatch(line, /\b(bass|mid|high)\b/, `${entry.id}: ${line}`);
     }
     // Nothing borrowed, and said so.
-    assert.match(source(entry), /No borrowed code/);
+    assert.match(source(entry), /No borrowed code|Original distance field and surface carving/);
     assert.match(source(entry), /^[\x00-\x7f]*$/, `${entry.id}: ASCII`);
   }
 });

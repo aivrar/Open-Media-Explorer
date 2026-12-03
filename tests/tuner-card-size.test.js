@@ -31,7 +31,7 @@ test('the knob shows the station name only, never its source', async () => {
   assert.match(display, /setDialStationName\(ui\.stationName, `\$\{isFavorite\(s\.id\) \? '\\u2605\\u00a0' : ''\}\$\{s\.title\}`\);/);
   assert.doesNotMatch(display, /getSourceLabel|\u00b7|\\u00b7/);
   assert.match(tuner, /el\('small', \{ className: 'tuner-station-details' \}\)/);
-  assert.match(tuner, /\[source, country, quality\]\.filter\(Boolean\)\.join\(' · '\)/);
+  assert.match(tuner, /\[source, country, quality\]\.filter\(Boolean\)\.join\(' (?:\u00b7|\\u00b7) '\)/);
 });
 
 /* ---------------- The setting and where it is stored ---------------- */
@@ -398,6 +398,6 @@ test('the station name on the dial carries the whole name as its title, and none
   const update = tuner.match(/function updateFrequencyDisplay\(\) \{[\s\S]*?\n\}/)[0];
   assert.match(update, /ui\.stationName\.setAttribute\('title', s\.title \|\| ''\);/);
   assert.match(update, /'No station';\s+ui\.stationName\.removeAttribute\('title'\);/);
-  assert.match(tuner, /ui\.stationName\.textContent = 'Loading\u2026';\s+ui\.stationName\.removeAttribute\('title'\);/);
+  assert.match(tuner, /ui\.stationName\.textContent = 'Loading(?:\u2026|\\u2026)';\s+ui\.stationName\.removeAttribute\('title'\);/);
 });
 

@@ -280,7 +280,7 @@ def _m3u_entry(name: str, url: str, logo: str, group: str, backups: list[str]) -
     attributes = f' tvg-logo="{logo}"' if logo else ""
     attributes += f' group-title="{group}"' if group else ""
     backup_lines = "".join(f"{BACKUP_STREAM_TAG}{backup}\n" for backup in backups if backup != url)
-    return f"#EXTINF:-1{attributes},{name}\n{backup_lines}{url}\n"
+    return f"{backup_lines}#EXTINF:-1{attributes},{name}\n{url}\n"
 
 
 def _favorite_bucket(item: dict) -> str:

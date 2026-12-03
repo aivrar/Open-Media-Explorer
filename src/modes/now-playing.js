@@ -37,6 +37,7 @@ import { songStarBlock, starredSongs } from '../lib/starred-songs.js';
 import { favoriteNamesSnapshot, withFavoriteName } from '../lib/favorite-names.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupsSnapshot } from '../lib/favorite-groups.js';
 import { closeCategoryMenu, toggleCategoryMenu } from './library/card-category.js';
+import { loadPlaylistBadgeNames, playlistBadgeName } from '../lib/playlists.js';
 import { getSourceLabel } from '../lib/sources.js';
 import { cleanBitrate, cleanCodec, formatStreamQuality } from '../lib/stream-quality.js';
 import { onPlayedStreamChange, playedStreamOf, stationStreamLabel } from '../lib/played-streams.js';
@@ -273,7 +274,7 @@ export function detailRows(item, { stream = null, playedMs = null, playing = fal
     }
     return rows;
   }
-  const source = getSourceLabel(item.source);
+  const source = item.source === 'playlist' ? playlistBadgeName(item) : getSourceLabel(item.source);
   if (source) rows.push(['Source', source]);
   const kind = kindText(item);
   if (kind) rows.push(['Type', kind]);
@@ -1043,7 +1044,11 @@ export function mountNowPlaying(host, options = {}) {
     const stop = deps.subscribe(event, fn);
     if (typeof stop === 'function') stops.push(stop);
   };
-  on('current-item', render);
+  function refreshStation() {
+    loadPlaylistBadgeNames(deps.getFavorites(), activeItem());
+    render();
+  }
+  on('current-item', refreshStation);
   on('playing-change', render);
   on(PLAYER_SILENT_CHANGE, syncMeter);
   on(COMPUTER_CONVERTED_CHANGE, render);
@@ -1051,7 +1056,10 @@ export function mountNowPlaying(host, options = {}) {
   // The clock starts and stops with this (play-clock.js), and the timer too.
   on(MEDIA_ADVANCING_EVENT, render);
   on(NOW_PLAYING_EVENT, render);
-  on('favorites-change', render);
+  on('playlists-change', () => {
+    if (current?.source === 'playlist') renderFacts(view().rows);
+  });
+  on('favorites-change', refreshStation);
   on(FAVORITE_GROUPS_EVENT, render);
   // The stream that plays is known once the relay has connected.
   on('media-relay', render);
@@ -1117,7 +1125,7 @@ export function mountNowPlaying(host, options = {}) {
   syncTabLinks();
   syncBackdropBlur();
   syncMeterLook();
-  render();
+  refreshStation();
   if (deps.getBrowserState?.()?.ready === true && typeof deps.fetchBrowserState === 'function') {
     void deps.fetchBrowserState().catch(() => {});
   }

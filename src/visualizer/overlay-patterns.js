@@ -918,6 +918,177 @@ const sonicFrame = filigree((ctx, st, env, r, t) => {
   }
 });
 
+// Three named variations of each motif share the filigree envelope and
+// one-pixel stroke ceiling. Styles are discrete even for old saved values.
+const ornamentParams = Object.freeze({ ...PARAMS, style: Object.freeze({ min: 0, max: 2, default: 0 }) });
+function ornament(draw) {
+  const pattern = filigree((ctx, st, env, r, t) => {
+    ctx.lineJoin = 'round';
+    draw(ctx, st, env, r, t, Math.round(env.values.style));
+  });
+  return { ...pattern, params: ornamentParams };
+}
+
+const sacredFiligree = ornament((ctx, st, env, r, t, style) => {
+  const rings = Math.round(2 + env.detail), petals = 6 + 2*style;
+  for (let ring = 0; ring < rings; ring++) {
+    const radius = r*(0.34 + 0.27*ring);
+    const spin = (ring % 2 ? -1 : 1)*0.048*t;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, TAU);
+    for (let j = 0; j < petals; j++) {
+      const a = spin + TAU*j/petals, x = Math.cos(a), y = Math.sin(a);
+      for (const hand of [-1, 1]) {
+        for (let k = 0; k <= 24; k++) {
+          const u = k/24, curl = u*(1.25 + 0.16*style)*TAU;
+          const reach = r*(0.096 + 0.012*st.mid)*(1-u);
+          const radial = radius + r*0.092 - reach*Math.cos(curl);
+          const tangent = hand*(r*0.078*u + reach*Math.sin(curl));
+          const px = x*radial-y*tangent, py = y*radial+x*tangent;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+      }
+    }
+    ctx.strokeStyle = hsl(env.hue + 42*ring + 3*t, 71, 0.34);
+    ctx.stroke();
+  }
+});
+
+const gothicRosette = ornament((ctx, st, env, r, t, style) => {
+  const petals = 6+2*style;
+  ctx.rotate(0.036*t);
+  for (let tier = 0; tier < Math.round(2+env.detail); tier++) {
+    const outer = r*(0.98-0.29*tier), inner = 0.20*outer;
+    const width = outer*(0.72+0.05*Math.sin(0.42*t)+0.05*st.bass)/petals;
+    ctx.beginPath();
+    ctx.arc(0, 0, outer, 0, TAU);
+    for (let j = 0; j < petals; j++) {
+      const angle = (j+tier*0.5)*TAU/petals;
+      const x = Math.cos(angle), y = Math.sin(angle);
+      const radial = (u, v) => [x*u-y*v, y*u+x*v];
+      ctx.moveTo(inner*x, inner*y);
+      ctx.bezierCurveTo(...radial(outer*0.52, -3.6*width), ...radial(outer*0.78, -2.4*width), outer*x, outer*y);
+      ctx.bezierCurveTo(...radial(outer*0.78, 2.4*width), ...radial(outer*0.52, 3.6*width), inner*x, inner*y);
+      const cx = outer*0.72*x, cy = outer*0.72*y;
+      ctx.moveTo(cx+width, cy);
+      ctx.arc(cx, cy, width, 0, TAU);
+    }
+    ctx.strokeStyle = hsl(env.hue + 57*tier + 2*t, 68, 0.32);
+    ctx.stroke();
+  }
+});
+
+const infinityScrolls = ornament((ctx, st, env, r, t, style) => {
+  const arms = 2+style, steps = Math.round(48+24*env.detail);
+  // A golden spiral grows by phi every quarter turn. Positive dash offset
+  // transports the fine segments toward its origin without recycling paths.
+  const pitch = Math.log((1+Math.sqrt(5))/2)/(Math.PI/2);
+  for (let hub = -1; hub <= 1; hub++) {
+    ctx.save();
+    ctx.translate(hub*env.w*0.33, hub*r*0.19);
+    for (let arm = 0; arm < arms; arm++) {
+      ctx.beginPath();
+      for (let k = 0; k <= steps; k++) {
+        const a = 2.15*TAU*k/steps;
+        const radius = 1.48*r*Math.exp(pitch*(a-2.15*TAU));
+        const phi = a + arm*TAU/arms + hub*0.9 + t*0.045;
+        const x = radius*Math.cos(phi), y = radius*Math.sin(phi);
+        if (!k) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.setLineDash([]);
+      ctx.strokeStyle = hsl(env.hue + 23*hub, 64, 0.14);
+      ctx.stroke();
+      ctx.setLineDash([0.095*r, 0.14*r]);
+      ctx.lineDashOffset = t*r*0.047;
+      ctx.strokeStyle = hsl(env.hue + 23*hub + 32*arm + 8*st.high, 74, 0.28);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+});
+
+const templeCoffer = ornament((ctx, st, env, r, t, style) => {
+  const levels = Math.round(2+2*env.detail), bays = 5+2*style;
+  const wx = env.w/2, hy = env.h/2;
+  for (let j = 0; j < levels; j++) {
+    const u = (j/levels + 0.023*t) % 1;
+    const inset = (0.015 + 0.34*u)*r, depth = 0.052*r*(1.2-u);
+    const x = wx-inset, y = hy-inset;
+    const fade = Math.sin(Math.PI*u)**2;
+    ctx.beginPath();
+    ctx.rect(-x, -y, 2*x, 2*y);
+    ctx.rect(-x+depth, -y+depth, 2*(x-depth), 2*(y-depth));
+    for (const sign of [-1, 1]) {
+      for (let bay = 1; bay < bays; bay++) {
+        const along = 2*bay/bays-1;
+        ctx.moveTo(along*x, sign*y);
+        ctx.lineTo(along*(x-depth), sign*(y-depth));
+        ctx.moveTo(sign*x, along*y);
+        ctx.lineTo(sign*(x-depth), along*(y-depth));
+      }
+      for (const side of [-1, 1]) {
+        const curl = depth*(1.8+0.25*st.mid);
+        ctx.moveTo(side*(x-curl), sign*y);
+        ctx.quadraticCurveTo(side*(x-2*curl), sign*(y-2*curl), side*x, sign*(y-curl));
+      }
+    }
+    ctx.strokeStyle = hsl(env.hue + 31*u + 2*t, 68, 0.36*fade);
+    ctx.stroke();
+  }
+});
+
+const mobiusRibbons = ornament((ctx, st, env, r, t, style) => {
+  const steps = Math.round(64+32*env.detail);
+  ctx.rotate(0.031*t);
+  for (let band = 0; band < 2+style; band++) {
+    const shift = TAU*band/(2+style) + 0.087*t;
+    ctx.beginPath();
+    for (const rail of [-1, 1]) {
+      for (let k = 0; k <= steps; k++) {
+        const a = TAU*k/steps;
+        const x = r*(1.2*Math.cos(a) + rail*0.035*Math.cos(2*a+shift));
+        const y = r*((0.37+0.04*st.bass)*Math.sin(2*a) + 0.14*Math.sin(a+shift)
+          + rail*0.055*Math.cos(a+shift));
+        if (!k) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+    }
+    ctx.strokeStyle = hsl(env.hue + 45*band + 3*t, 74, 0.32);
+    ctx.stroke();
+  }
+});
+
+const chromeCaustics = ornament((ctx, st, env, r, t, style) => {
+  const pitch = Math.max(env.h*0.12, r*0.35)*(0.52-0.085*style)/0.35;
+  const segments = Math.round(7+4*env.detail);
+  const nx = Math.ceil(env.w/(2*pitch))+2, ny = Math.ceil(env.h/(2*pitch))+2;
+  // Two crossing wave families share one diagonal advection. Moving by a
+  // cell changes only the indices of the lines clipped outside the sheet.
+  const drift = 0.19*t;
+  for (const sense of [-1, 1]) {
+    ctx.beginPath();
+    const slide = (1-sense*0.46)*drift;
+    const offset = slide-Math.floor(slide), limit = ny+Math.ceil(0.46*nx);
+    for (let j = -limit; j <= limit; j++) {
+      const row = j-Math.floor(slide);
+      const n = 2*nx*segments;
+      for (let k = 0; k <= n; k++) {
+        const x = k/segments-nx, local = x-drift;
+        const y = sense*0.46*x + j + offset
+          + (0.30+0.035*st.high)*Math.sin(2.4*local+1.7*row+sense)
+          + 0.12*Math.sin(4.8*local-0.71*row+sense*2.1);
+        if (!k) ctx.moveTo(x*pitch, y*pitch);
+        else ctx.lineTo(x*pitch, y*pitch);
+      }
+    }
+    ctx.strokeStyle = hsl(env.hue + 42*sense + 3*t, 72, 0.26);
+    ctx.stroke();
+  }
+});
+
 export const OVERLAY_PATTERNS = Object.freeze({
   petals,
   ribbons,
@@ -940,6 +1111,12 @@ export const OVERLAY_PATTERNS = Object.freeze({
   lissajous_rings: lissajousRings,
   stardust_trails: stardustTrails,
   sonic_frame: sonicFrame,
+  sacred_filigree: sacredFiligree,
+  gothic_rosette: gothicRosette,
+  infinity_scrolls: infinityScrolls,
+  temple_coffer: templeCoffer,
+  mobius_ribbons: mobiusRibbons,
+  chrome_caustics: chromeCaustics,
 });
 
 /** The values a pattern draws with: `values` kept to its params' ranges,

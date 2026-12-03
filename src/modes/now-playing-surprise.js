@@ -1,4 +1,5 @@
 import { randomOne } from '../lib/search.js';
+import { playlistBadgeName } from '../lib/playlists.js';
 import { SOURCES, getSourceLabel } from '../lib/sources.js';
 import { getPlaybackActionCount, playItem } from '../lib/player.js';
 import { catalogScheduler, CATALOG_PRIORITY } from '../lib/catalog-scheduler.js';
@@ -274,13 +275,17 @@ export function mountSurprise(host, {
     syncAutoTimer();
   }
 
+  function selectionText(item) {
+    const source = item.source === 'playlist' ? playlistBadgeName(item)
+      : filter.source === 'favorites' ? 'My favorites' : getSourceLabel(item.source);
+    return `Selected from ${source}.`;
+  }
+
   function syncPick() {
     const current = getCurrentItem();
     const picked = isSwitchOn() && lastPick && current?.id === lastPick.id && current.source === lastPick.source;
     if (!picked) lastPick = null;
-    status.textContent = picked
-      ? (filter.source === 'favorites' ? 'Selected from My favorites.' : `Selected from ${getSourceLabel(lastPick.source)}.`)
-      : '';
+    status.textContent = picked ? selectionText(lastPick) : '';
   }
 
   function activeFilterTypes() {
@@ -324,7 +329,7 @@ export function mountSurprise(host, {
         if (chosen && canPlay(chosen)) {
           lastPick = { ...chosen };
           lastSource = chosen.source;
-          status.textContent = 'Selected from My favorites.';
+          status.textContent = selectionText(chosen);
           armConnectWatchdog(lastPick);
           play(lastPick).catch(() => {});
         } else {
@@ -398,7 +403,7 @@ export function mountSurprise(host, {
       if (chosen && canPlay(chosen)) {
         lastPick = { ...chosen };
         lastSource = chosen.source;
-        status.textContent = `Selected from ${getSourceLabel(chosen.source)}.`;
+        status.textContent = selectionText(chosen);
         armConnectWatchdog(lastPick);
         play(lastPick).catch(() => {});
       } else {
@@ -438,6 +443,9 @@ export function mountSurprise(host, {
     }
     syncAutoTimer();
   });
+  const unsubscribePlaylists = subscribe('playlists-change', () => {
+    if (!loading && lastPick?.source === 'playlist' && status.textContent.startsWith('Selected from ')) syncPick();
+  });
   const unsubscribeFavorites = subscribe('favorites-change', () => {
     syncSettings();
   });
@@ -467,6 +475,7 @@ export function mountSurprise(host, {
       unsubscribeFailed();
       unsubscribeItem();
       unsubscribePlaying();
+      unsubscribePlaylists();
       unsubscribeFavorites();
       unsubscribeEnded();
       unsubscribeQueueEnded();

@@ -16,7 +16,7 @@ import { saveStationStreams } from '../src/lib/station-stream-edit.js';
 import { syncTunerMarks } from '../src/modes/tuner.js';
 import { view, renderedIds } from '../src/modes/library/state.js';
 import { ui } from '../src/modes/library/shell-refs.js';
-import { loadPlaylists, renamePlaylist } from '../src/lib/playlists.js';
+import { loadPlaylists, renamePlaylist, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
 import { renderResults, syncStreamLabels } from '../src/modes/library/render.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -498,6 +498,8 @@ class Node extends FakeElement {
 
 test('Library cards: the full stream tooltip and a separate metadata row update in place', async (t) => {
   withStorage(t);
+  await resetPlaylistCacheForTests();
+  t.after(resetPlaylistCacheForTests);
   // __contentHidden keeps these cards from asking the artwork relay for logos.
   withFavorites(t, [
     { id: 'fav:a', title: 'Alpha', type: 'radio', source: 'playlist', __contentHidden: true },

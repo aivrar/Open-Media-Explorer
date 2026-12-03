@@ -124,6 +124,31 @@ export const FX_TABLE = Object.freeze({
     ranges: { amount: { strength: [0.3, 0.75] }, shift: [0, 1], mix: MIX }, links: { shift: 'size' },
   },
 
+  filigree_emboss: {
+    character: 'geometric', cost: 'light', weight: 0.5, tags: ['calm', 'lively'], groups: [],
+    ranges: { bevel: [0.25, 0.85], mix: MIX }, links: { bevel: 'detail' },
+  },
+  mercury_sheen: {
+    character: 'organic', cost: 'light', weight: 0.5, tags: ['calm'], groups: [],
+    ranges: { polish: [0.3, 0.85], mix: MIX }, links: { polish: 'size' },
+  },
+  spiral_current: {
+    character: 'organic', cost: 'light', weight: 0.8, tags: ['lively'], groups: ['geometry'],
+    ranges: { pitch: [0.25, 0.95], mix: MIX },
+  },
+  cathedral_bloom: {
+    character: 'geometric', cost: 'medium', weight: 0.6, tags: ['calm'], groups: ['glow'],
+    ranges: { radius: [0.008, 0.032], mix: MIX }, links: { radius: 'size' },
+  },
+  inversion_halo: {
+    character: 'geometric', cost: 'light', weight: 0.6, tags: ['calm', 'lively'], groups: ['geometry'],
+    ranges: { rim: [0.12, 0.32], mix: MIX }, links: { rim: 'size' },
+  },
+  silk_refract: {
+    character: 'organic', cost: 'light', weight: 0.5, tags: ['calm'], groups: ['geometry'],
+    ranges: { depth: [0.003, 0.012], mix: MIX },
+  },
+
   /* ---- Distort ---- */
   mirror: {
     character: 'geometric',
@@ -425,6 +450,7 @@ export const FX_TABLE = Object.freeze({
  *  light into larger ones (Kaleidoscope 0.018 to 0.083, Liquid Light 0.007
  *  to 0.074, Mandelbrot 0.014 to 0.075, strong, the most of 9 scenes 0.085). */
 export const FX_LIVELY = Object.freeze(new Set([
+  'spiral_current', 'inversion_halo',
   'crystal_facets', 'liquid_glass', 'neon_contour', 'fractal_mirror', 'starburst_glint',
   'anamorphic', 'color_wash', 'datamosh', 'dither', 'droste', 'edge_glow', 'glitch', 'god_rays', 'grain',
   'hyperbolic_warp', 'kaleido_spin', 'mirror', 'palette_map', 'posterize', 'stained_glass', 'swirl', 'vhs',
@@ -480,6 +506,14 @@ export function fxShuffleAllowed(entry, catalog, calmIds) {
 /** Pairs that look like mush together or fight over the same thing (beyond
  *  the groups): never combined. */
 export const FX_CLASHES = Object.freeze([
+  ['spiral_current', 'swirl'],
+  ['spiral_current', 'kaleido_spin'],
+  ['spiral_current', 'droste'],
+  ['spiral_current', 'hyperbolic_warp'],
+  ['spiral_current', 'fractal_mirror'],
+  ['spiral_current', 'inversion_halo'],
+  ['spiral_current', 'spiral_echo'],
+  ['spiral_current', 'mirror'],
   ['sharpen', 'grain'], // sharpening the grain
   ['sharpen', 'glitch'],
   ['posterize', 'dither'],

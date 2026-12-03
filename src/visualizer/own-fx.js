@@ -268,4 +268,84 @@ void main() {
     ink = rotateChroma(ink, 6.283185*u_shift + 0.35*sin(u_time*0.12));
     gl_FragColor = compositePigment(base, ink, u_amount);
 }`),
+  pass('filigree_emboss', 'Filigree Emboss', 'Stylize', {
+    bevel: number('Bevel depth', 0.15, 1, 0.62),
+  }, pigmentPass + `
+void main() {
+    vec3 base = sampleLinear(v_uv);
+    vec2 dx = vec2(1.0/u_resolution.x, 0.0), dy = vec2(0.0, 1.0/u_resolution.y);
+    vec2 slope = vec2(dot(sampleLinear(v_uv+dx)-sampleLinear(v_uv-dx),w),
+                      dot(sampleLinear(v_uv+dy)-sampleLinear(v_uv-dy),w));
+    float cut = dot(slope,vec2(0.8,0.6));
+    vec3 edge = 0.5+0.5*cos(vec3(0.0,2.1,4.2)+7.0*cut+0.18*u_time);
+    gl_FragColor = compositePigment(base, edge, 0.54*u_bevel*smoothstep(0.003,0.16,length(slope)));
+}`),
+  pass('mercury_sheen', 'Mercury Sheen', 'Colour', {
+    polish: number('Polish', 0.15, 1, 0.68),
+  }, geometry + pigmentPass + `
+void main() {
+    vec3 base = sampleLinear(v_uv);
+    float y = dot(base,w);
+    vec2 slope = vec2(dot(sampleLinear(v_uv+vec2(1.0/u_resolution.x,0.0)),w)-y,
+                      dot(sampleLinear(v_uv+vec2(0.0,1.0/u_resolution.y)),w)-y);
+    vec3 normal = normalize(vec3(-7.0*slope,1.0));
+    float fresnel = pow(1.0-normal.z, 2.0);
+    float reflection = dot(normal.xy+screenPoint(),vec2(3.4,-1.8))-0.21*u_time;
+    vec3 chrome = mix(vec3(0.28,0.56,0.78),vec3(0.96,0.71,0.45),0.5+0.5*cos(reflection));
+    gl_FragColor = compositePigment(base, chrome, u_polish*(0.22+0.64*fresnel)*smoothstep(0.045,0.48,y));
+}`),
+  pass('spiral_current', 'Spiral Current', 'Distort', {
+    pitch: number('Spiral pitch', 0.18, 1.2, 0.64),
+  }, refraction + `
+void main() {
+    vec2 p = screenPoint();
+    // Constant angular velocity at every radius. The softened logarithm
+    // winds inner streamlines more tightly and stays finite at the centre.
+    float angle = 0.105*u_time + u_pitch*log(0.035+length(p));
+    vec3 tap = sampleLinearBilinear(texPoint(rotateBy(angle)*p));
+    vec3 base = sampleLinear(v_uv);
+    gl_FragColor = compositePigment(base, refractedInk(base,tap), 0.78);
+}`),
+  pass('cathedral_bloom', 'Cathedral Bloom', 'Glow & Blur', {
+    radius: number('Glow radius', 0.003, 0.04, 0.017, 0.001),
+  }, geometry + pigmentPass + bilinear + `
+void main() {
+    vec3 base = sampleLinear(v_uv), halo = vec3(0.0);
+    float coverage = 0.0;
+    for (int i = 0; i < 8; i++) {
+        float k = float(i), r = sqrt((k+0.5)/8.0);
+        vec2 offset = vec2(cos(2.39996*k)/aspect(),sin(2.39996*k));
+        vec3 glass = sampleLinearBilinear(v_uv+u_radius*r*offset);
+        float peak = max(glass.r,max(glass.g,glass.b));
+        float span = peak-min(glass.r,min(glass.g,glass.b));
+        float weight = (1.0-0.52*r)*smoothstep(0.26,0.86,peak)*smoothstep(0.04,0.45,span);
+        halo += weight*glass;
+        coverage += weight;
+    }
+    float open = smoothstep(0.015,0.16,dot(base,w));
+    gl_FragColor = compositePigment(base, halo/max(coverage,0.0001), open*coverage/8.0);
+}`),
+  pass('inversion_halo', 'Inversion Halo', 'Distort', {
+    rim: number('Rim width', 0.08, 0.38, 0.22),
+  }, refraction + `
+void main() {
+    vec2 p = screenPoint();
+    float edge = 2.0*max(abs(v_uv.x-0.5),abs(v_uv.y-0.5));
+    // Circle inversion in isotropic coordinates. Only the outer frame is visible.
+    vec2 inner = p*(0.19/max(dot(p,p),0.02));
+    vec3 base = sampleLinear(v_uv), echo = sampleLinearBilinear(texPoint(inner));
+    gl_FragColor = compositePigment(base, refractedInk(base,echo), 0.68*smoothstep(1.0-u_rim,1.0,edge));
+}`),
+  pass('silk_refract', 'Silk Refract', 'Distort', {
+    depth: number('Glass depth', 0.001, 0.015, 0.007, 0.001),
+  }, refraction + `
+void main() {
+    vec2 p = screenPoint() - vec2(0.015,0.010)*u_time;
+    vec2 grain = vec2(dot(p,vec2(19.0,8.0)),dot(p,vec2(-11.0,22.0)));
+    vec2 slope = sin(grain) + 0.37*sin(2.13*grain.yx+0.72*cos(grain));
+    vec3 base = sampleLinear(v_uv);
+    vec3 tap = sampleLinearBilinear(texPoint(screenPoint()+u_depth*slope));
+    vec3 enamel = refractedInk(base,tap) + 0.035*dot(slope,vec2(0.6,0.4))*vec3(0.6,0.9,1.4);
+    gl_FragColor = compositePigment(base, enamel, 0.82);
+}`),
 ]);

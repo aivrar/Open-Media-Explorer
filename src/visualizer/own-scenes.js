@@ -41,6 +41,19 @@ export const OWN_SCENES_PROPOSED = Object.freeze({
   coral_waves: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
   quantum_orbitals: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
   stained_vortex: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  filigree_cathedral: Object.freeze({ cost: 'heavy', maxSpeed: 1.5, drift: true }),
+  // Up to 72 distance steps, including the reflected path, plus surface normals.
+  mercury_canyon: Object.freeze({ cost: 'heavy', maxSpeed: 1.5, drift: true }),
+  spiral_sanctum: Object.freeze({ cost: 'heavy', maxSpeed: 1.5, drift: true }),
+  obsidian_cloister: Object.freeze({ cost: 'heavy', maxSpeed: 1.5, drift: true }),
+  luminous_aqueduct: Object.freeze({ cost: 'heavy', maxSpeed: 1.5, drift: true }),
+  celestial_vault: Object.freeze({ cost: 'heavy', maxSpeed: 1.5, drift: true }),
+  inversion_maelstrom: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  filigree_vortex: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
+  silk_eddies: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  arabesque_infinity: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
+  mobius_scrollwork: Object.freeze({ cost: 'light', maxSpeed: 1.5, drift: true }),
+  chrono_tapestry: Object.freeze({ cost: 'medium', maxSpeed: 1.5, drift: true }),
 });
 
 /** The settings used by the renderer and the scene picker. */
@@ -100,6 +113,18 @@ export const OWN_SCENE_ENTRIES = Object.freeze([
   own('coral_waves', 'Coral Waves', 'Cosmic', 'coral-waves', 'calm', 'rainbow', () => import('./own/coral-waves.js'), 'organic'),
   own('quantum_orbitals', 'Quantum Orbitals', 'Math', 'quantum-orbitals', 'calm', 'rainbow', () => import('./own/quantum-orbitals.js'), 'geometric'),
   own('stained_vortex', 'Stained Vortex', 'Patterns', 'stained-vortex', 'lively', 'rainbow', () => import('./own/stained-vortex.js'), 'geometric'),
+  own('filigree_cathedral', 'Filigree Cathedral', 'Fractals', 'filigree-cathedral', 'calm', 'rainbow', () => import('./own/filigree-cathedral.js'), 'geometric'),
+  own('mercury_canyon', 'Mercury Canyon', 'Optical', 'mercury-canyon', 'lively', 'rainbow', () => import('./own/mercury-canyon.js'), 'geometric'),
+  own('spiral_sanctum', 'Spiral Sanctum', 'Fractals', 'spiral-sanctum', 'calm', 'rainbow', () => import('./own/spiral-sanctum.js'), 'geometric'),
+  own('obsidian_cloister', 'Obsidian Cloister', 'Fractals', 'obsidian-cloister', 'calm', 'rainbow', () => import('./own/obsidian-cloister.js'), 'geometric'),
+  own('luminous_aqueduct', 'Luminous Aqueduct', 'Optical', 'luminous-aqueduct', 'calm', 'rainbow', () => import('./own/luminous-aqueduct.js'), 'geometric'),
+  own('celestial_vault', 'Celestial Vault', 'Cosmic', 'celestial-vault', 'calm', 'rainbow', () => import('./own/celestial-vault.js'), 'geometric'),
+  own('inversion_maelstrom', 'Inversion Maelstrom', 'Fractals', 'inversion-maelstrom', 'lively', 'rainbow', () => import('./own/inversion-maelstrom.js'), 'organic'),
+  own('filigree_vortex', 'Filigree Vortex', 'Optical', 'filigree-vortex', 'lively', 'rainbow', () => import('./own/filigree-vortex.js'), 'organic'),
+  own('silk_eddies', 'Silk Eddies', 'Patterns', 'silk-eddies', 'calm', 'rainbow', () => import('./own/silk-eddies.js'), 'organic'),
+  own('arabesque_infinity', 'Arabesque Infinity', 'Patterns', 'arabesque-infinity', 'calm', 'rainbow', () => import('./own/arabesque-infinity.js'), 'geometric'),
+  own('mobius_scrollwork', 'Mobius Scrollwork', 'Math', 'mobius-scrollwork', 'lively', 'rainbow', () => import('./own/mobius-scrollwork.js'), 'geometric'),
+  own('chrono_tapestry', 'Chrono Tapestry', 'Optical', 'chrono-tapestry', 'calm', 'rainbow', () => import('./own/chrono-tapestry.js'), 'geometric'),
 ]);
 
 /** World Media's own scenes offered: all of them once released, else none. */

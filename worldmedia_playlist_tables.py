@@ -246,7 +246,7 @@ def export_station_lines(station: dict) -> list[str]:
     for key, field in (('tvg-name', 'name'), ('tvg-logo', 'logo'), ('group-title', 'group'),
                        ('tvg-country', 'country'), ('tvg-language', 'language')):
         attrs += _export_attribute(key, station[field])
-    lines = [f"#EXTINF:-1{attrs},{station['name']}"]
+    lines = []
     if '"' in station['group'] and "'" in station['group']:
         lines.append(f"#EXTGRP:{station['group']}")
     if referer := station['headers'].get('referer'):
@@ -254,6 +254,7 @@ def export_station_lines(station: dict) -> list[str]:
     if agent := station['headers'].get('userAgent'):
         lines.append(f'#EXTVLCOPT:http-user-agent={agent}')
     lines.extend(f'{BACKUP_STREAM_TAG}{backup}' for backup in station['backups'])
+    lines.append(f"#EXTINF:-1{attrs},{station['name']}")
     lines.append(station['url'])
     return lines
 

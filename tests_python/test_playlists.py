@@ -323,6 +323,82 @@ https://example.org/live.mp3
         self.assertNotIn('secret', tv['id'])
         self.assertEqual(tv['source_url'], '')
 
+    def test_exported_title_and_url_stay_adjacent_with_all_optional_comments(self):
+        station = clean_export_station({
+            'name': 'One', 'type': 'tv', 'url': 'https://example.org/main',
+            'group': 'The "live" station\'s group',
+            'headers': {'referer': 'https://example.org/ref', 'userAgent': 'World Media'},
+            'backups': ['https://example.org/first', 'https://example.org/second'],
+        })
+        lines = export_station_lines(station)
+        self.assertTrue(lines[-2].startswith('#EXTINF:-1'))
+        self.assertTrue(lines[-2].endswith(',One'))
+        self.assertEqual(lines[-1], station['url'])
+        self.assertEqual([s for s in lines[:-2] if s.startswith('#WORLDMEDIA-BACKUP:')], [
+            '#WORLDMEDIA-BACKUP:https://example.org/first', '#WORLDMEDIA-BACKUP:https://example.org/second',
+        ])
+        item, = parse_playlist('\n'.join(lines))['items']
+        self.assertEqual(item['capture_headers'], station['headers'])
+        self.assertEqual(item['description'], station['group'])
+
+    def test_backup_limit_counts_distinct_nonprimary_urls(self):
+        for scheme, port in [('https', 443), ('http', 80)]:
+            with self.subTest(scheme=scheme):
+                base = f'{scheme}://example.org'
+                variant = f'{scheme}://EXAMPLE.ORG.:{port}'
+                urls = [variant + '/main', base + '/a', variant + '/a']
+                urls += [base + '/' + suffix for suffix in 'bcdef']
+                lines = ['#WORLDMEDIA-BACKUP:' + url for url in urls] + [base + '/main']
+                item, = parse_playlist('\n'.join(lines))['items']
+                self.assertEqual(item['_extra']['backupStreamUrls'], [base + '/' + c for c in 'abcde'])
+
+    def test_user_agent_requires_printable_ascii_in_either_layout(self):
+        for value in ['Player\u202etest', 'Player\u2603', 'Caf\u00e9', 'Player\u00a0', '\u00a0Player', '']:
+            for before in [True, False]:
+                with self.subTest(value=value, before=before):
+                    option = '#EXTVLCOPT:http-user-agent=' + value
+                    title = '#EXTINF:-1,Station'
+                    lines = [option, title] if before else [title, option]
+                    item, = parse_playlist('\n'.join(lines + ['https://example.org/live']))['items']
+                    self.assertEqual(item['capture_headers'], {})
+
+    def test_backup_comments_belong_to_one_entry_in_either_layout(self):
+        text = """#EXTM3U
+#WORLDMEDIA-BACKUP:https://example.org/pre
+#EXTINF:-1,New
+https://example.org/one
+#EXTINF:-1,Legacy
+#WORLDMEDIA-BACKUP:https://example.org/post
+https://example.org/two
+#WORLDMEDIA-BACKUP:https://example.org/skipped
+#EXTINF:-1,Private
+http://127.0.0.1/private
+https://example.org/bare
+#EXTINF:-1,
+#WORLDMEDIA-BACKUP:https://example.org/orphan
+#EXTINF:-1,No backup
+https://example.org/three
+#EXTINF:-1,Legacy
+#WORLDMEDIA-BACKUP:https://example.org/duplicate
+https://example.org/two
+https://example.org/four"""
+        result = parse_playlist(text)
+        self.assertEqual((result['skipped'], result['duplicates']), (1, 1))
+        self.assertEqual([i['_extra'].get('backupStreamUrls', []) for i in result['items']], [
+            ['https://example.org/pre'], ['https://example.org/post'], [], [], [],
+        ])
+
+    def test_linked_list_consumes_parent_metadata_and_its_own_trailing_tags(self):
+        text = """#WORLDMEDIA-BACKUP:https://example.org/parent
+https://example.org/list.m3u
+#WORLDMEDIA-BACKUP:https://example.org/next
+#EXTINF:-1,Next
+https://example.org/main"""
+        child = """https://example.org/bare
+#WORLDMEDIA-BACKUP:https://example.org/orphan"""
+        items = parse_playlist(text, linked={'1': {'text': child, 'base_url': ''}})['items']
+        self.assertEqual([i['_extra'].get('backupStreamUrls', []) for i in items], [[], ['https://example.org/next']])
+
     def test_unsafe_entries_skipped_without_inheriting_metadata(self):
         result = parse_playlist(SIMPLE + '''#EXTINF:-1,Unsafe
 file:///c:/private.mp3

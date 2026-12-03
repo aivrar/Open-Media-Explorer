@@ -393,9 +393,9 @@ def _playlist_lines(text: str, base_url: str, linked=None):
             yield raw, base_url
         else:
             # The linked address consumes any metadata pending in the parent.
-            yield '#EXTINF:', base_url
+            yield '#EXTM3U', base_url
             yield from _playlist_lines(child['text'], child['base_url'])
-            yield '#EXTINF:', base_url
+            yield '#EXTM3U', base_url
 
 
 def typed_counts(text: str, base_url: str = '', *, linked=None) -> tuple[int, int]:
@@ -408,6 +408,9 @@ def typed_counts(text: str, base_url: str = '', *, linked=None) -> tuple[int, in
             continue
         if line.upper().startswith('#EXTINF:'):
             marked = _extinf_parts(line)[0].get('radio', '').lower()
+            continue
+        if line.upper() == '#EXTM3U':
+            marked = ''
             continue
         if line.startswith('#'):
             continue
@@ -458,36 +461,49 @@ def parse_playlist(text: str, default_type: str = 'tv', base_url: str = '', *,
     items, seen, names_at = [], set(), {}
     attrs, title, group, headers = {}, '', '', {}
     skipped = duplicates = defaulted = private = truncated = 0
-    backups = []
+    backups = {}
+    pending_extinf = False
     exported_duplicates = {}
     for raw, base_url in _playlist_lines(text, base_url, linked):
         line = raw.strip()
         if not line:
             continue
+        if line.upper() == '#EXTM3U':
+            # A linked list starts and ends a separate metadata scope.
+            attrs, title, group, headers, backups = {}, '', '', {}, {}
+            pending_extinf = False
+            continue
         if line.upper().startswith('#EXTINF:'):
-            backups = []
+            if pending_extinf:
+                # A second title abandons the entry that never supplied a URL.
+                group, headers, backups = '', {}, {}
+            pending_extinf = True
             attrs, title = _extinf_parts(line)
-            group = attrs.get('group-title', '')
-            headers = {}
+            group = group or attrs.get('group-title', '')
             continue
         if line.upper().startswith('#EXTGRP:'):
             group = line.partition(':')[2]
             continue
         if line.lower().startswith('#extvlcopt:'):
-            key, _, value = line.partition(':')[2].partition('=')
+            raw_opt = raw.lstrip(' \t').rstrip('\r\n')
+            key, _, value = raw_opt.partition(':')[2].partition('=')
             mapped = {'http-referrer': 'referer', 'http-referer': 'referer', 'http-user-agent': 'userAgent'}.get(key.lower())
-            if mapped and len(value) <= 1024 and not re.search(r'[\x00-\x1f\x7f]', value):
-                if mapped != 'referer' or _web_url(value):
+            if len(value) <= 1024:
+                if mapped == 'referer' and _web_url(value.strip()):
+                    headers[mapped] = value.strip()
+                elif mapped == 'userAgent' and re.fullmatch(r'[\x20-\x7e]+', value):
                     headers[mapped] = value
             continue
         if line.startswith(BACKUP_STREAM_TAG):
+            # One extra distinct address allows the primary to appear anywhere.
             if len(backups) <= MAX_BACKUP_STREAMS:
                 backup = _playlist_url(line[len(BACKUP_STREAM_TAG):], base_url)
-                if backup and backup not in backups:
-                    backups.append(backup)
+                if backup:
+                    backups.setdefault(normalized_stream_key(backup), backup)
             continue
         if line.startswith('#'):
             continue
+        pending_extinf = False
         url = _playlist_url(line, base_url)
         if not url:
             skipped += 1
@@ -537,7 +553,7 @@ def parse_playlist(text: str, default_type: str = 'tv', base_url: str = '', *,
                 names_at.setdefault(address, set()).add(name)
                 if max_channels is not None and len(items) >= max_channels:
                     truncated += 1
-                    attrs, title, group, headers, backups = {}, '', '', {}, []
+                    attrs, title, group, headers, backups = {}, '', '', {}, {}
                     continue
                 if radio not in TRUE_MARKS | FALSE_MARKS and not audio:
                     defaulted += 1
@@ -550,7 +566,9 @@ def parse_playlist(text: str, default_type: str = 'tv', base_url: str = '', *,
                         'logo': attrs.get('tvg-logo', ''),
                     }
                 group = _label(group)
-                alternates = [backup for backup in backups if backup != url][:MAX_BACKUP_STREAMS]
+                if backups:
+                    backups.pop(normalized_stream_key(url), None)
+                alternates = list(backups.values())[:MAX_BACKUP_STREAMS]
                 if alternates:
                     extra['backupStreamUrls'] = alternates
                 items.append({
@@ -565,7 +583,7 @@ def parse_playlist(text: str, default_type: str = 'tv', base_url: str = '', *,
                     '_extra': extra,
                 })
         attrs, title, group, headers = {}, '', '', {}
-        backups = []
+        backups = {}
     if not items:
         raise ValueError('No supported public HTTP(S) channels found. Local files, relative paths, private IPs and non-web streams are not supported.')
     result = {'items': items, 'skipped': skipped, 'duplicates': duplicates}

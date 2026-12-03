@@ -32,15 +32,27 @@ def bind(lib, name, result, *args):
 
 
 def load_angle():
-    cache = Path(os.environ.get('PLAYWRIGHT_BROWSERS_PATH') or
-                 Path(os.environ['LOCALAPPDATA']) / 'ms-playwright')
-    candidates = sorted(cache.glob('chromium*/*win64/libEGL.dll'), reverse=True)
-    if not candidates:
-        unavailable('Playwright Chromium ANGLE libraries are unavailable')
-    directory = candidates[0].parent
-    with os.add_dll_directory(str(directory)):
-        egl = ct.WinDLL(str(directory / 'libEGL.dll'))
-        gl = ct.WinDLL(str(directory / 'libGLESv2.dll'))
+    base = os.environ.get('PLAYWRIGHT_BROWSERS_PATH')
+    if not base:
+        local = os.environ.get('LOCALAPPDATA')
+        if not local:
+            print('Playwright Chromium ANGLE libraries are unavailable')
+            sys.exit(77)
+        base = Path(local) / 'ms-playwright'
+    cache = Path(base)
+    candidates = sorted(cache.glob('chromium*/*/libEGL.dll'), reverse=True)
+    reason = 'Playwright Chromium ANGLE libraries are unavailable'
+    for candidate in candidates:
+        directory = candidate.parent
+        try:
+            with os.add_dll_directory(str(directory)):
+                egl = ct.WinDLL(str(candidate))
+                gl = ct.WinDLL(str(directory / 'libGLESv2.dll'))
+            break
+        except OSError as error:
+            reason = f'Cannot load Playwright ANGLE libraries: {error}'
+    else:
+        unavailable(reason)
     for name, result, args in [
         ('eglGetProcAddress', P, [S]), ('eglInitialize', U, [P, P, P]),
         ('eglChooseConfig', U, [P, P, P, I, P]), ('eglCreateContext', P, [P, P, P, P]),
@@ -76,7 +88,7 @@ def load_angle():
     return egl, gl, display
 
 
-def linked_program(gl, row):
+def linked_program(gl, row, strict=False):
     program = gl.glCreateProgram()
     status = I()
     log = ct.create_string_buffer(8192)
@@ -86,16 +98,16 @@ def linked_program(gl, row):
         gl.glShaderSource(shader, 1, ct.byref(source), None)
         gl.glCompileShader(shader)
         gl.glGetShaderiv(shader, 0x8B81, ct.byref(status))
-        if not status.value:
+        if strict or not status.value:
             gl.glGetShaderInfoLog(shader, len(log), None, log)
-            raise AssertionError((row['id'], key, log.value))
+            assert status.value and not log.value.strip(), (row['id'], key, log.value)
         gl.glAttachShader(program, shader)
         gl.glDeleteShader(shader)
     gl.glLinkProgram(program)
     gl.glGetProgramiv(program, 0x8B82, ct.byref(status))
-    if not status.value:
+    if strict or not status.value:
         gl.glGetProgramInfoLog(program, len(log), None, log)
-        raise AssertionError((row['id'], log.value))
+        assert status.value and not log.value.strip(), (row['id'], log.value)
     return program
 
 

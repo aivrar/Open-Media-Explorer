@@ -7,7 +7,8 @@
  * player.js owns.
  */
 
-import { getState, emit, isFavorite } from './state.js';
+import { getState, emit, isFavorite, subscribe } from './state.js';
+import { playlistBadgeName } from './playlists.js';
 import { getSourceLabel } from './sources.js';
 import {
   computerItemArtKey, computerItemArtSource, createComputerArtworkSwap, STATION_IMAGE_CLASS,
@@ -61,6 +62,7 @@ export function createPlayerUi(ctx) {
     releaseBrowserBar, setMuted, isBrowserLeadingBar, activeBarFavoriteItem, syncIdleOrBrowserBar,
   } = ctx;
   let bar = null;
+  let stopPlaylistNames = null;
   let elements = null;
 
   let computerTrackMessage = '';
@@ -133,7 +135,14 @@ export function createPlayerUi(ctx) {
     });
   }
 
+  function refreshPlaylistName() {
+    if (metaLineShowsItem && shared.currentItem?.source === 'playlist' && !isBrowserLeadingBar()) {
+      setMetaText(shared.currentItem);
+    }
+  }
+
   function bindElements() {
+    stopPlaylistNames ??= subscribe('playlists-change', refreshPlaylistName);
     bar = $('player-bar');
     elements = {
       audio:    $('audio-el'),
@@ -298,7 +307,8 @@ export function createPlayerUi(ctx) {
       setSourceLine([line, levelling?.text].filter(Boolean).join(' \u00b7 '), { itemLine: true, hover: hover.join('\n') });
       return;
     }
-    const line = [getSourceLabel(item.source), item.country, item.language].filter(Boolean).join(' \u00B7 ');
+    const source = item.source === 'playlist' ? playlistBadgeName(item) : getSourceLabel(item.source);
+    const line = [source, item.country, item.language].filter(Boolean).join(' \u00B7 ');
     const song = currentSongTitle(item);
     // Stream format and bitrate go on hover only, after the normal line: the
     // visible column is too narrow for them.
@@ -542,6 +552,10 @@ export function createPlayerUi(ctx) {
   }
 
   return {
+    destroy() {
+      stopPlaylistNames?.();
+      stopPlaylistNames = null;
+    },
     applyBarVisibility, bindElements, clearComputerTrackMessage, getComputerPlayMessage,
     invalidateArtwork, onSongChange, refreshSongMetadata, resetComputerArtwork,
     restoreBarVisibility, setArtInitials, setMeta, setMetaText, setPlayerArtwork,

@@ -22,6 +22,9 @@ import { fakeMotion, fakeResizeObserverWin } from './helpers/visualizer-fakes.js
 import { createClockHarness, fakeAnalyser } from './helpers/signal-harness.js';
 import { createAudioSignal } from '../src/lib/audio-signal.js';
 import { makeComputerItem } from '../src/lib/computer-play.js';
+import { invalidateControlSession } from '../src/lib/capture-client.js';
+import { renamePlaylist, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
+import { subscribe } from '../src/lib/state.js';
 import { catalogScheduler } from '../src/lib/catalog-scheduler.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -2081,4 +2084,42 @@ test('new files are ASCII with Windows line ends', async () => {
     assert.ok(/^[\x00-\x7f]*$/.test(text), `${path} is ASCII`);
     assert.ok(!/[^\r]\n/.test(text), `${path} has CRLF line ends`);
   }
+});
+
+test('Now Playing source and Surprise selection follow playlist loading and renames', async (t) => {
+  await resetPlaylistCacheForTests();
+  t.after(resetPlaylistCacheForTests);
+  const item = { ...RADIO, id: 'playlist:shared', source: 'playlist', _extra: { playlistId: 'short' } };
+  const playlist = { id: 'short', name: 'PLEX', items: [item] };
+  let respond;
+  const pending = new Promise(resolve => { respond = resolve; });
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (path === '/api/v1/session') {
+      return { ok: true, json: async () => ({ ok: true, data: { token: 'np-test' } }) };
+    }
+    assert.equal(path, '/api/v1/playlists');
+    requests++;
+    return pending;
+  });
+  t.after(() => invalidateControlSession('np-test'));
+  const h = harness({ item, settings: { nowPlayingSurprise: true }, random: async () => [item] });
+  t.after(() => h.view.destroy());
+  t.after(subscribe('playlists-change', () => h.bus.emit('playlists-change')));
+  const source = () => h.view.parts.facts.children.find(row => row.children[0].textContent === 'Source').children[1].textContent;
+  const { nextBtn, status } = surpriseControls(h.view.parts.surpriseArea);
+  nextBtn.click();
+  await settle();
+  assert.equal(source(), 'My Playlists');
+  assert.equal(status.textContent, 'Selected from My Playlists.');
+  assert.equal(requests, 1);
+  const published = new Promise(resolve => t.after(subscribe('playlists-change', resolve)));
+  respond({ ok: true, json: async () => ({ ok: true, data: { playlists: [playlist] } }) });
+  await published;
+  assert.equal(source(), 'PLEX');
+  assert.equal(status.textContent, 'Selected from PLEX.');
+  await renamePlaylist(playlist.id, 'Jazz', async () => ({ playlist: { ...playlist, name: 'Jazz' } }));
+  assert.equal(source(), 'Jazz');
+  assert.equal(status.textContent, 'Selected from Jazz.');
+  assert.equal(h.state.playbackActions, 1);
 });

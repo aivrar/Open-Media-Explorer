@@ -86,6 +86,9 @@ class BackupExportTests(unittest.TestCase):
 
         exports, written, skipped = build_favorite_exports([item], edits=edits)
         self.assertEqual((written, skipped), (1, 0))
+        header, backup, info, primary = exports["favorites-radio.m3u8"].splitlines()
+        self.assertEqual((header, backup, primary), ("#EXTM3U", BACKUP_STREAM_TAG + second, first))
+        self.assertTrue(info.startswith("#EXTINF:-1"))
         radio, = parse_playlist(exports["favorites-radio.m3u8"], "radio")["items"]
         self.assertEqual(radio["stream_url"], first)
         self.assertEqual(radio["_extra"]["backupStreamUrls"], [second])
