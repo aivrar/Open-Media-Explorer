@@ -40,14 +40,16 @@ export function tunerStageLayout({
   const labelHeight = labelFont * 1.25;
   const labelGap = Math.max(8, knobWidth * 0.12);
   const toneHeight = knobWidth + labelGap + labelHeight;
-  const hasTone = tone && left >= 3 * labelWidth + 4 * unit
-    && bankHeight >= 200 + 2 * unit + toneHeight;
-  if (hasList && tone && !hasTone) {
-    return tunerStageLayout({ width, height, stations: false, tone, band, cardSize, reserved, hasVideo, large, count, captionWidth });
+  const fitsBelowDial = bankHeight >= 200 + 2 * unit + toneHeight;
+  const hasTone = tone && fitsBelowDial && left >= 3 * labelWidth + 4 * unit;
+  if (hasList && tone && fitsBelowDial && !hasTone) {
+    const expanded = tunerStageLayout({ width, height, stations: false, tone, band, cardSize, reserved, hasVideo, large, count, captionWidth });
+    if (expanded.knobs.length) return expanded;
   }
   const underDial = hasTone ? 2 * unit + toneHeight : 0;
   const diameter = Math.min(left, bankHeight - underDial);
-  const groupWidth = Math.max(diameter, hasTone ? 3 * labelWidth + 4 * unit : 0);
+  // Keep the station column and the dial axis fixed while the knobs open.
+  const groupWidth = Math.min(left, bankHeight);
   // Give the directory any width the instruments did not use. The outer
   // margins leave room for the list's 10px scrollport overhang.
   const regionWidth = hasList || short ? available - groupWidth : right;

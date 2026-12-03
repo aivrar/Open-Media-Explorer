@@ -72,6 +72,15 @@ export function setDialStationName(name, text) {
 }
 
 export function fitDialReadout(dial, readout, needle) {
+  const resizing = dial.getAnimations?.().find(animation => animation.transitionProperty === 'width');
+  if (resizing) {
+    // Fit against the final diameter once the tone controls finish moving.
+    resizing.finished.then(() => measureDialReadout(dial, readout, needle), () => {});
+  }
+  measureDialReadout(dial, readout, needle);
+}
+
+function measureDialReadout(dial, readout, needle) {
   const { left, top, width: diameter } = dial.getBoundingClientRect();
   if (!diameter) return;
 

@@ -14,6 +14,7 @@ import {
 import { artworkSourceFor, loadArtworkImage } from '../src/lib/artwork.js';
 import { captureProfileStorage, restoreProfileStorageValues } from '../src/lib/profile-transfer.js';
 import { STATION_IMAGE_OWNERS_KEY } from '../src/lib/profile-storage.js';
+import { resetPlaylistCacheForTests } from '../src/lib/playlists.js';
 import { getState } from '../src/lib/state.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -243,6 +244,18 @@ test('the list is fetched from the read-only route and opening uses the mutating
   ]);
 });
 
+test('an unreadable folder reports its problem and retains the last usable picture index', async () => {
+  const request = async () => ({ ...list(), version: 'failed', problem: 'The folder could not be read.' });
+  await loadStationImages({ request: async () => list(entry('local fm', 'a')) });
+  const previous = stationImagesSnapshot();
+  const result = await loadStationImages({ request });
+  assert.equal(result.problem, 'The folder could not be read.');
+  assert.deepEqual(stationImagesSnapshot(), previous);
+  assert.equal(stationImageSourceFor({ title: 'Local FM' }), source('a'));
+  await loadStationImages({ request: async () => list() });
+  assert.equal(stationImagesSnapshot().count, 0);
+});
+
 test('the status line says how many pictures were found and why others were ignored', () => {
   assert.equal(stationImagesStatusText({ exists: true, found: 12, ignored: 1,
     ignored_reasons: [{ reason: 'too_large', text: 'too large', count: 1 }] }),
@@ -415,6 +428,8 @@ test('a late picture refusal retries with the current token without clearing it'
 });
 
 test('startup binds images to the favorites and playlists already saved', async (t) => {
+  await resetPlaylistCacheForTests();
+  t.after(resetPlaylistCacheForTests);
   const values = new Map();
   const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const state = getState();

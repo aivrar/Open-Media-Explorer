@@ -509,6 +509,10 @@ export function stationImageSourceFor(item) {
 }
 
 function legacyPictureFor(item) {
+  return usablePicture(legacyPictureKey(item));
+}
+
+function legacyPictureKey(item) {
   const { owners, pictures, hidden } = legacyOwners();
   if (hidden.has(item.id)) return '';
   const own = item.__favoriteName === true ? item.originalTitle : '';
@@ -519,10 +523,26 @@ function legacyPictureFor(item) {
     ...bound,
     ...keys.filter((key) => !owners.has(key)),
   ]) {
-    const source = usablePicture(key);
-    if (source) return source;
+    if (usablePicture(key)) return key;
   }
   return '';
+}
+
+/** Resolved unscoped pictures for native pack transfers, using the same
+ *  custom titles, ownership and loose filename matches as the station cards. */
+export function packPictureKeys() {
+  if (!index.byKey.size) return {};
+  const { names } = favoriteNamesSnapshot();
+  const keys = new Map();
+  for (const item of getPlaylistItems()) {
+    const key = legacyPictureKey(item);
+    if (key) keys.set(item.id, key);
+  }
+  for (const item of getState().favorites) {
+    const key = legacyPictureKey(withFavoriteName(item, names));
+    if (key) keys.set(item.id, key);
+  }
+  return Object.fromEntries(keys);
 }
 
 function usablePicture(key) {
@@ -779,8 +799,9 @@ export function loadStationImages({ request = controlRequest, afterCurrent = fal
     : Promise.resolve().then(() => request(STATION_IMAGES_ROUTE));
   loading = Promise.all([listRequest, legacyStations])
     .then(async ([data, stations]) => {
+      if (data?.problem) return data;
       await warmScopedStationKeys(data, stations || favorites);
-      applyStationImageList(data, { retryFailed: true, legacyStations: data?.problem ? null : stations });
+      applyStationImageList(data, { retryFailed: true, legacyStations: stations });
       if (legacyOwners().raw) startupFavorites = null;
       return data;
     })

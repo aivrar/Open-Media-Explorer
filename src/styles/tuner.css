@@ -7,6 +7,7 @@
   grid-template-columns: minmax(0, 1fr);
   left: var(--tuner-picture-left);
   right: auto;
+  max-width: none;
   bottom: calc(var(--player-h) + var(--tuner-picture-bottom));
   width: var(--tuner-picture-width);
   transition: left 180ms ease, bottom 180ms ease, width 180ms ease;
@@ -61,6 +62,7 @@
   grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   background:
     radial-gradient(ellipse at 50% 18%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 58%),
     linear-gradient(180deg, var(--bg-elev-1), var(--bg));
@@ -205,7 +207,7 @@
   /* The drawn rim is the wheel and drag area. */
   border-radius: 50%;
   overflow: hidden;
-  transition: left 180ms ease, top 180ms ease, box-shadow 0.15s ease;
+  transition: left 180ms ease, top 180ms ease, width 180ms ease, height 180ms ease, box-shadow 0.15s ease;
 }
 /* Soft glow while the pointer is over a dial the wheel can turn. */
 @media (hover: hover) {
@@ -232,6 +234,20 @@
 }
 .tuner-dial.dragging svg { cursor: grabbing; }
 
+/* Opening moves the dial for 180ms. Keep the sliders hidden from focus
+   and hit testing until its rim clears them. Closing uses hidden immediately. */
+@media (prefers-reduced-motion: no-preference) {
+  .tuner-tone-column:not([hidden]) {
+    animation: tuner-tone-reveal 90ms ease-out 180ms backwards;
+  }
+  @keyframes tuner-tone-reveal {
+    from { opacity: 0; visibility: hidden; }
+    to { opacity: 1; visibility: visible; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tuner-dial { transition: none; }
+}
 .tuner-tone-knob {
   position: absolute;
   transition: left 180ms ease, top 180ms ease;

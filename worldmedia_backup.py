@@ -248,22 +248,27 @@ def _export_logo(*values: object) -> str:
     return ""
 
 
-def _effective_streams(item: dict, edits: dict) -> tuple[str, list[str]]:
+def _stream_candidates(item: dict, edits: dict) -> tuple[object, list]:
     item_id = item.get("id")
     edit = edits.get(item_id) if isinstance(item_id, str) else None
     if not isinstance(edit, dict) or item.get("type") not in {"radio", "tv"}:
         edit = {}
-    url = _export_url(edit.get("main")) or _export_url(item.get("stream_url"))
+    url = _export_url(edit.get("main")) or item.get("stream_url")
     extra = item.get("_extra") if isinstance(item.get("_extra"), dict) else {}
     backups = edit.get("backups")
     if not isinstance(backups, list):
         backups = extra.get("backupStreamUrls")
+    return url, backups[:MAX_BACKUP_STREAMS] if isinstance(backups, list) else []
+
+
+def _effective_streams(item: dict, edits: dict) -> tuple[str, list[str]]:
+    main, backups = _stream_candidates(item, edits)
+    url = _export_url(main)
     clean_backups = []
-    if isinstance(backups, list):
-        for value in backups[:MAX_BACKUP_STREAMS]:
-            backup = _export_url(value)
-            if backup and backup not in clean_backups:
-                clean_backups.append(backup)
+    for value in backups:
+        backup = _export_url(value)
+        if backup and backup not in clean_backups:
+            clean_backups.append(backup)
     if not url and clean_backups:
         url = clean_backups.pop(0)
     return url, clean_backups

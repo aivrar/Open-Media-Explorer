@@ -67,6 +67,23 @@ export function renameFavorite(favoriteId, value) {
   return commit(next, { action: 'rename', favoriteId });
 }
 
+/** Fill missing custom names from a pack in one write. */
+export function mergeFavoriteNames(entries) {
+  const doc = favoriteNamesSnapshot();
+  const next = new Map(doc.names);
+  const saved = new Map(getState().favorites.filter(item => !isLocalFileFavorite(item)).map(item => [item.id, item]));
+  const skipped = new Set();
+  for (const [id, raw] of entries) {
+    const name = cleanFavoriteName(raw);
+    if (!name || !saved.has(id) || name === saved.get(id).title || next.has(id)) continue;
+    if (next.size >= MAX_FAVORITE_NAMES) skipped.add(id);
+    else next.set(id, name);
+  }
+  if (next.size === doc.names.size) return { ok: true, skipped: skipped.size };
+  if (doc.locked) return { ok: false, error: 'Pack favorite names could not be added.' };
+  return { ...commit(next, { action: 'import' }), skipped: skipped.size };
+}
+
 /** Back to the station's own name. */
 export function resetFavoriteName(favoriteId) {
   return renameFavorite(favoriteId, '');

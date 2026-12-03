@@ -70,7 +70,7 @@ import { MEDIA_ADVANCING_EVENT, playClock } from './play-clock.js';
 import { createStartOutcome, startFailureKind } from './did-not-play.js';
 import { hasPartsSource, itemForPart, loadParts, resumablePart } from './media-parts.js';
 import { partResumeGeneration, readPartResume, rememberPartResume } from './part-resume.js';
-import { createPlayerUi, $, fmtTime } from './player-ui.js';
+import { createPlayerUi, $, fmtTime, seekArrowKey } from './player-ui.js';
 import { createPlayerBrowserSync } from './player-browser-sync.js';
 import { createPlayerComputer, COMPUTER_PREPARING_MS } from './player-computer.js';
 export { BROWSER_BAR_CHANGE, BROWSER_YIELD_HOME } from './player-browser-sync.js';
@@ -478,12 +478,17 @@ function syncVideoClearance(height) {
     // Measure the new picture after releasing the previous box's height.
     const measuredHeight = (!switching && height) || video.getBoundingClientRect().height;
     if (!(measuredHeight > 0)) return;
-    app.style.setProperty('--video-height', `${measuredHeight}px`);
+    app.style?.setProperty?.('--video-height', `${measuredHeight}px`);
   }
   setVideoClearance();
 }
 
 function syncVideoPicture() {
+  const { videoWidth, videoHeight } = elements.video;
+  const style = $('app')?.style;
+  if (videoWidth && videoHeight && typeof style?.setProperty === 'function') {
+    style.setProperty('--picture-ratio', String(videoWidth / videoHeight));
+  }
   const pictureStream = getActiveEl() === elements.video;
   if (pictureStream && hasPicture(elements.video)) showVideo(true);
   syncVideoClearance();
@@ -528,7 +533,7 @@ function bindVideoPicture() {
       const height = entry.borderBoxSize[0].blockSize;
       // Keep the old height through the provisional video box.
       if (app.dataset.videoClearance || app.classList.contains('video-switching')) syncVideoClearance(height);
-      else app.style.setProperty('--video-height', `${height}px`);
+      else app.style?.setProperty?.('--video-height', `${height}px`);
     },
   });
 }
@@ -815,8 +820,9 @@ function syncPlaybackUi(reason = 'sync') {
     if (withLength) {
       elements.seek.disabled = false;
       setClockText(elements.dur, fmtTime(duration));
-      elements.seek.max = String(Math.floor(duration));
-      if (!el.__seeking) elements.seek.value = String(Math.floor(position));
+      elements.seek.step = 'any';
+      elements.seek.max = String(duration);
+      if (!el.__seeking) elements.seek.value = String(position);
     } else {
       elements.seek.disabled = true;
       setClockText(elements.dur, '--:--');
@@ -2022,7 +2028,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     const app = $('app');
     if (!document.fullscreenElement && !app?.classList.contains('video-switching')) {
       const height = elements.video.getBoundingClientRect?.().height;
-      if (height > 0) app?.style.setProperty?.('--video-height', height + 'px');
+      if (height > 0) app?.style?.setProperty?.('--video-height', height + 'px');
     }
     app?.classList.add('video-switching');
     tunerVideoHandled = false;
@@ -2734,6 +2740,10 @@ function bindControls() {
   }
   playerWaveform?.destroy();
   playerWaveform = createPlayerWaveform({ canvas: elements.waveform, seek: elements.seek });
+  elements.seek.addEventListener('keydown', event => {
+    const el = getActiveEl();
+    seekArrowKey(event, el && !computerPlayback?.finished ? computerPosition(el) : undefined);
+  });
   elements.seek.addEventListener('input', (e) => {
     const el = getActiveEl();
     if (!el) return;

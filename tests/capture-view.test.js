@@ -169,6 +169,10 @@ test('ignored terminal jobs permit explicit repeat and EQ indication distinguish
 test('busy capture actions stay disabled with a neutral cursor', () => {
   const css = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
   const selectors = css.match(/\.player-action:is\(([^)]+)\)\s*\{\s*cursor: default;/)[1];
+  const stopping = deriveCaptureView({ item, jobs: [job('stopping')] });
+  assert.equal(stopping.state, 'stop-recording');
+  assert.equal(stopping.disabled, true);
+  assert.ok(selectors.includes('[data-state="stop-recording"]:disabled'));
   for (const state of ['checking', 'installing', 'finalizing']) {
     assert.ok(selectors.includes(`[data-state="${state}"]`));
     const view = deriveCaptureView({ item, capability: 'record-video',

@@ -91,6 +91,12 @@ def _web_url(value: str) -> str:
         return ''
 
 
+def normalized_stream_key(value: str) -> tuple:
+    url = urlsplit(value)
+    port = url.port or (443 if url.scheme == 'https' else 80)
+    return (url.scheme, url.hostname.rstrip('.').lower(), port, url.path or '/', url.query)
+
+
 def validate_stream_addresses(payload: dict) -> None:
     urls = payload.get('urls')
     if set(payload) != {'urls'} or not isinstance(urls, list) or not 1 <= len(urls) <= 1 + MAX_BACKUP_STREAMS:
@@ -416,7 +422,7 @@ def typed_counts(text: str, base_url: str = '', *, linked=None) -> tuple[int, in
 
 
 def parse_playlist(text: str, default_type: str = 'tv', base_url: str = '', *,
-                   count_defaulted: bool = False, linked=None, max_channels=None) -> dict:
+                   count_defaulted: bool = False, linked=None, max_channels=None, include_raw_metadata=False) -> dict:
     """Channels of an M3U text. With ``count_defaulted``, the result also says
     how many channels took ``default_type`` (the "Add as" choice) because
     neither a radio="..." mark nor an audio file ending told their type
@@ -460,13 +466,12 @@ def parse_playlist(text: str, default_type: str = 'tv', base_url: str = '', *,
             continue
         if line.upper().startswith('#EXTINF:'):
             backups = []
-            attrs, name = _extinf_parts(line)
-            title = _label(name)
-            group = _label(attrs.get('group-title', ''))
+            attrs, title = _extinf_parts(line)
+            group = attrs.get('group-title', '')
             headers = {}
             continue
         if line.upper().startswith('#EXTGRP:'):
-            group = _label(line.partition(':')[2])
+            group = line.partition(':')[2]
             continue
         if line.lower().startswith('#extvlcopt:'):
             key, _, value = line.partition(':')[2].partition('=')
@@ -506,7 +511,10 @@ def parse_playlist(text: str, default_type: str = 'tv', base_url: str = '', *,
                     delivery = attrs['worldmedia-delivery']
                 if attrs.get('worldmedia-rating') in {'explicit', 'not-explicit'}:
                     rating = attrs['worldmedia-rating']
-            name = title or _label(attrs.get('tvg-name', ''))
+            name = _label(title)
+            if not name:
+                title = attrs.get('tvg-name', '')
+                name = _label(title)
             address = 'playlist:' + hashlib.sha256((media_type + '\n' + url).encode('utf-8')).hexdigest()
             identity = address
             if address in seen:
@@ -534,6 +542,14 @@ def parse_playlist(text: str, default_type: str = 'tv', base_url: str = '', *,
                 if radio not in TRUE_MARKS | FALSE_MARKS and not audio:
                     defaulted += 1
                 extra = {'artworkUrl': _playlist_url(attrs.get('tvg-logo', ''), base_url)}
+                if include_raw_metadata:
+                    # Packs filter embedded addresses before display limits can cut off their credentials.
+                    extra['rawMetadata'] = {
+                        'name': title, 'group': group,
+                        'country': attrs.get('tvg-country', ''), 'language': attrs.get('tvg-language', ''),
+                        'logo': attrs.get('tvg-logo', ''),
+                    }
+                group = _label(group)
                 alternates = [backup for backup in backups if backup != url][:MAX_BACKUP_STREAMS]
                 if alternates:
                     extra['backupStreamUrls'] = alternates
@@ -649,9 +665,24 @@ def _expand_linked(fetcher, candidates: dict, remaining: int) -> tuple[dict, dic
     return linked, {'linked_playlists': len(linked), 'linked_failed': failed, 'linked_byte_limited': byte_limited}
 
 
-def parse_saved_playlist(entry: dict) -> dict:
+def parse_saved_playlist(entry: dict, *, include_raw_metadata=False) -> dict:
     return parse_playlist(entry.get('text'), entry.get('default_type'), entry.get('base_url', ''),
-                          linked=entry.get('linked'), max_channels=MAX_IMPORT_CHANNELS if 'linked' in entry else None)
+                          linked=entry.get('linked'), max_channels=MAX_IMPORT_CHANNELS if 'linked' in entry else None,
+                          include_raw_metadata=include_raw_metadata)
+
+
+def _retained_picture_channels(pictured, retained):
+    by_id = {item['id']: item for item in retained}
+    by_stream = {}
+    for item in retained:
+        key = (item['type'], normalized_stream_key(item['stream_url']))
+        # Several named channels can share a stream. Only remap an unambiguous match.
+        by_stream[key] = None if key in by_stream else item
+    for item in pictured:
+        key = (item['type'], normalized_stream_key(item['stream_url']))
+        match = by_id.get(item['id']) or by_stream.get(key)
+        if match:
+            yield item['id'], match
 
 
 class PlaylistStore:
@@ -849,6 +880,42 @@ class PlaylistStore:
         if linked or parsed.get('truncated'):
             entry['linked'] = linked
         return {**self._store(entry, parsed, suggested=not custom_name), 'kind': kind}
+
+    def merge_pack(self, candidates: list[dict], picture_ids: set[str]) -> tuple[list[dict], dict[str, str], dict]:
+        """Commit all new playlists together under the ordinary import/rename lock."""
+        def stream_set(items):
+            return frozenset(normalized_stream_key(item['stream_url']) for item in items)
+
+        with self._lock:
+            entries = self._read()
+            by_id = {entry['id']: entry for entry in entries}
+            by_streams = {stream_set(parse_saved_playlist(e)['items']): e for e in entries}
+            added = []
+            names = {}
+            destinations = {}
+            for entry in candidates:
+                public = self._public(entry)
+                pictured = [item for item in public['items'] if item['id'] in picture_ids]
+                streams = stream_set(public['items'])
+                existing = by_id.get(entry['id']) or by_streams.get(streams)
+                original = entry['name']
+                if existing:
+                    names[original] = existing['name']
+                    if pictured:
+                        retained = parse_saved_playlist(existing)['items']
+                        for station_id, match in _retained_picture_channels(pictured, retained):
+                            destinations.setdefault(station_id, match)
+                    continue
+                name = _available_name(entries, entry['id'], original, suggested=True)
+                saved = {**entry, 'name': name}
+                entries.append(saved)
+                by_id[entry['id']] = by_streams[streams] = saved
+                names[original] = name
+                added.append({**public, 'name': name})
+                destinations.update((item['id'], item) for item in pictured)
+            if added:
+                self._save(entries)
+            return added, names, destinations
 
     def backup_snapshot(self, read_file) -> tuple[bytes | None, list[dict] | None]:
         """For a backup: the saved file's bytes and the playlists parsed from those same

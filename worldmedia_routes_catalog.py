@@ -14,6 +14,7 @@ import urllib.parse
 from http import HTTPStatus
 
 from worldmedia_backup import BackupError
+from worldmedia_packs import export_pack, import_upload
 from worldmedia_media import MediaError
 from worldmedia_proxy_cache import decompress_gzip_bounded as _decompress_gzip_bounded
 from worldmedia_security import ApiError
@@ -72,7 +73,7 @@ def handle_get(handler, server, path: str, query: str):
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
     if path in {
         "/api/v1/backup/create", "/api/v1/song-log/export", "/api/v1/starred-songs/export",
-        "/api/v1/playlists/export",
+        "/api/v1/playlists/export", "/api/v1/packs/export", "/api/v1/packs/import",
     }:
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
     return server.ROUTE_NOT_HANDLED
@@ -80,6 +81,15 @@ def handle_get(handler, server, path: str, query: str):
 
 def handle_post(handler, server, path: str, body: dict):
     """Answer a validated POST (body already read) for a catalog route; ROUTE_NOT_HANDLED otherwise."""
+    if path in {"/api/v1/packs/export", "/api/v1/packs/import"}:
+        args = (body, server.RUNTIME_PATHS, server.PLAYLIST_STORE, server.STATION_IMAGES)
+        try:
+            result = export_pack(*args, token=server.SESSION_TOKEN) if path.endswith("/export") else import_upload(*args)
+        except BackupError as error:
+            raise ApiError(error.status, error.code, str(error), error.retryable) from error
+        except (ValueError, RecursionError) as error:
+            raise ApiError(400, "INVALID_MEDIA_PACK", str(error)) from error
+        return handler._send_api_success(result)
     if path == "/api/v1/playlists/export":
         return handler._send_api_success(server.export_library_playlist(body, server.RUNTIME_PATHS))
     if path == "/api/v1/playlists/validate-stream-addresses":

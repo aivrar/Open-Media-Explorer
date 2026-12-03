@@ -136,6 +136,25 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
   assert.equal(elements['player-seek'].classList.contains('is-no-length'), false);
   assert.equal(elements['player-dur'].classList.contains('is-no-length'), false);
 
+  const range = elements['player-seek'];
+  range.min = '0';
+  for (const [key, shiftKey, target] of [['ArrowRight', false, 10], ['ArrowLeft', true, 9]]) {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key, shiftKey });
+    range.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(elements['video-el'].currentTime, target);
+    assert.equal(elements['video-el'].__seeking, false);
+  }
+
+  elements['video-el'].duration = 10.6;
+  elements['video-el'].currentTime = 9.9;
+  elements['video-el'].emit('durationchange');
+  elements['video-el'].emit('timeupdate');
+  assert.equal(range.step, 'any');
+  assert.equal(range.value, '9.9');
+  range.dispatchEvent(Object.assign(new Event('keydown'), { key: 'ArrowRight', shiftKey: true }));
+  assert.equal(elements['video-el'].currentTime, 10.6);
+
   // A live stream reports an endless length.
   elements['video-el'].duration = Infinity;
   elements['video-el'].emit('durationchange');

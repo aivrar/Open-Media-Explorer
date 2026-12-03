@@ -12,6 +12,7 @@ import { SOURCES } from './sources.js';
 import { openDownloadsFolder } from './download-client.js';
 import { THEME_OPTIONS } from './themes.js';
 import { saveProfileHandoff, suspendProfileRetries } from './profile-transfer.js';
+import { bindPackControls } from './packs.js';
 import { bindBackupControls } from './backup.js';
 import { STATION_IMAGES_HINT, bindStationImageControls } from './station-images.js';
 import { getPlaylistItems, playlistsLoaded } from './playlists.js';
@@ -329,7 +330,7 @@ function buildModal() {
           `).join('')}
         </section>
         <section>
-          <h3>Storage</h3>
+          <h3>Data</h3>
           <div class="row backup-row">
             <div>
               <label>Back up my data</label>
@@ -341,6 +342,41 @@ function buildModal() {
               <button class="btn" type="button" data-act="backup-open-folder" hidden>Open folder</button>
             </div>
           </div>
+          <div class="row backup-row" data-media-packs>
+            <div>
+              <label>Media Packs (Share &amp; Import)</label>
+              <span class="description">Share playlists, favorites and station pictures. Importing adds to your collection.</span>
+              <span class="description backup-status" role="status" aria-live="polite"></span>
+            </div>
+            <div class="backup-actions">
+              <button type="button" class="btn" data-pack-export>Export Pack...</button>
+              <button type="button" class="btn" data-pack-import>Import Pack...</button>
+              <input type="file" accept=".zip" aria-label="Choose media pack" hidden />
+              <button type="button" class="btn" data-pack-folder hidden>Open folder</button>
+            </div>
+            <dialog class="pack-dialog" aria-labelledby="pack-dialog-title">
+              <form>
+                <h2 id="pack-dialog-title">Export media pack</h2>
+                <label>Pack name<input name="packName" required maxlength="80" /></label>
+                <label>Description (optional)<input name="description" maxlength="240" /></label>
+                <p class="description">Public stream parameters such as ?format=aac and ?channel=123 are kept. Addresses with credentials, unrecognized parameters in the query or path, or fragments are omitted.</p>
+                <fieldset><legend>Media types</legend>
+                  ${[['radio','Radio'], ['tv','TV'], ['audio','Audio'], ['video','Video']].map(([value, label]) =>
+                    `<label><input type="checkbox" name="type" value="${value}" checked /> ${label}</label>`).join('')}
+                </fieldset>
+                <fieldset><legend>Playlists</legend><div data-pack-playlists></div></fieldset>
+                <label><input type="checkbox" name="favorites" checked /> Include favorites &amp; chips</label>
+                <label><input type="checkbox" name="images" checked /> Include custom images</label>
+                <div class="backup-actions">
+                  <button type="button" class="btn" data-pack-cancel>Cancel</button>
+                  <button type="submit" class="btn">Export pack</button>
+                </div>
+              </form>
+            </dialog>
+          </div>
+        </section>
+        <section>
+          <h3>Storage</h3>
           <div class="row backup-row station-images-row" data-station-images>
             <div>
               <label>Station images</label>
@@ -766,6 +802,7 @@ function buildModal() {
       if (!disposed) openDownloads.disabled = false;
     }
   });
+  bindPackControls(root);
   bindBackupControls({
     button: root.querySelector('[data-act="create-backup"]'),
     status: root.querySelector('[data-backup-status]'),
@@ -884,6 +921,7 @@ function buildModal() {
   void refreshCacheStatus();
 
   const onKeyDown = (e) => {
+    if (root.querySelector('.pack-dialog[open]')) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       close();

@@ -1168,17 +1168,20 @@ html, body {
   bottom: calc(var(--player-h) + var(--video-gap));
   right: 16px;
   width: var(--video-w);
+  --dock-height-limit: calc(100vh - var(--player-h) - 96px);
+  max-width: calc((var(--dock-height-limit) - 2px) * var(--picture-ratio, 1.777778) + 2px);
+  border-radius: 10px;
+  overflow: clip;
   z-index: 20;
 }
 .video-dock video {
   width: 100%;
   height: auto;
-  max-height: calc(100vh - var(--player-h) - 96px);
+  max-height: var(--dock-height-limit);
   vertical-align: top;
   background: black;
   border-radius: 10px;
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-2);
 }
 #app.video-switching :where(#view-host:not([data-mode='tuner'])) ~ .video-dock video:where(:not(:fullscreen)) {
   height: var(--video-height, auto);
@@ -1263,7 +1266,7 @@ html, body {
 .player-action[aria-disabled="true"],
 .player-action-secondary:disabled,
 .player-eq:disabled { opacity: .52; cursor: not-allowed; }
-.player-action:is([data-state="checking"], [data-state="installing"], [data-state="finalizing"]) {
+.player-action:is([data-state="checking"], [data-state="installing"], [data-state="finalizing"], [data-state="stop-recording"]:disabled) {
   cursor: default;
 }
 .player-action[data-state="stop-recording"] {
@@ -2528,6 +2531,22 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 
 #player-loudness-btn[aria-pressed="true"] { color: var(--accent); background: var(--bg-elev-2); }
 
+.pack-dialog {
+  width: min(28rem, 92vw);
+  max-height: 85vh;
+  overflow: auto;
+  color: var(--text);
+  background: var(--bg-elev-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+}
+.pack-dialog::backdrop { background: rgb(0 0 0 / 60%); }
+.pack-dialog form, .pack-dialog [data-pack-playlists] { display: grid; gap: 8px; }
+.pack-dialog h2 { margin: 0 0 4px; }
+.pack-dialog fieldset { border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.pack-dialog input:not([type]) { display: block; width: 100%; }
+.pack-dialog label { overflow-wrap: anywhere; }
 .playlist-name-dialog { width: min(26rem, 92vw); padding: 0; color: var(--text); }
 .playlist-name-dialog::backdrop { background: rgb(0 0 0 / 60%); }
 .playlist-name-dialog form { display: grid; gap: 10px; }

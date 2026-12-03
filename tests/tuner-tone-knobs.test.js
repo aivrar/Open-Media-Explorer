@@ -20,6 +20,30 @@ import { tunerStageLayout } from '../src/modes/tuner-layout.js';
 import { mountToneKnobs } from '../src/modes/tuner-tone-knobs.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
+test('windowed tone toggle keeps the dial axis and station chips horizontally fixed', async () => {
+  for (const [width, height] of [[967, 382], [1024, 447], [1280, 607]]) {
+    for (const large of [true, false]) {
+      const inputs = { width, height, large, hasVideo: true, count: 25 };
+      const closed = tunerStageLayout(inputs);
+      const opened = tunerStageLayout({ ...inputs, tone: true });
+      assert.equal(opened.knobs.length, 3);
+      assert.deepEqual(opened.list, closed.list);
+      assert.deepEqual(opened.picture, closed.picture);
+      const center = d => d.x + d.width / 2;
+      assert.ok(Math.abs(center(opened.dial) - center(closed.dial)) < 1e-7);
+    }
+  }
+  const css = await readFile(new URL('../src/styles/tuner.css', import.meta.url), 'utf8');
+  const closed = tunerStageLayout({ width: 967, height: 382 });
+  const opened = tunerStageLayout({ width: 967, height: 382, tone: true });
+  assert.ok(closed.dial.y + closed.dial.height > opened.knobs[1].knob.y);
+  assert.ok(opened.dial.y + opened.dial.height < opened.knobs[1].knob.y);
+  assert.match(css, /prefers-reduced-motion: no-preference\) \{\s*\.tuner-tone-column:not\(\[hidden\]\) \{\s*animation: tuner-tone-reveal \d+ms ease-out 180ms backwards/);
+  assert.match(css, /@keyframes tuner-tone-reveal \{\s*from \{ opacity: 0; visibility: hidden;/);
+  const transition = css.match(/\.tuner-dial \{[^}]*transition: ([^;]+)/)[1];
+  for (const property of ['left', 'top', 'width', 'height']) assert.ok(transition.includes(property + ' 180ms ease'));
+});
+
 const { bass, treble, loudness } = TUNER_TONES;
 
 function memoryProfile(t) {
@@ -307,7 +331,7 @@ test('mounted knobs follow preset previews and scope, capture rotary drag and an
   });
   assert.equal(scope.className, 'sr-only');
   assert.doesNotMatch(bassKnob.innerHTML, /tuner-tone-value|dB/);
-  assert.equal(bassKnob.title, 'Bass · saved for Channel One · 0 dB');
+  assert.equal(bassKnob.title, 'Bass \u00b7 saved for Channel One \u00b7 0 dB');
   assert.equal(readTunerTone().curve.bypassed, true, 'showing the knobs never enables EQ');
   assert.equal(scope.textContent, '');
   assert.equal(scope.getAttribute('role'), 'status');
@@ -343,7 +367,7 @@ test('mounted knobs follow preset previews and scope, capture rotary drag and an
   assert.equal(bassKnob.classList.contains('is-pointer-input'), true);
   assert.equal(readTunerTone().curve.bypassed, false);
   assert.equal(scope.textContent, 'Saved for Channel One');
-  assert.equal(bassKnob.title, 'Bass · saved for Channel One · +7.5 dB');
+  assert.equal(bassKnob.title, 'Bass \u00b7 saved for Channel One \u00b7 +7.5 dB');
   assert.equal(status.textContent, '');
   dispatch(bassKnob, 'pointerup', { pointerId: 1 });
   assert.equal(status.textContent, 'Bass +7.5 dB');
@@ -375,7 +399,7 @@ test('mounted knobs follow preset previews and scope, capture rotary drag and an
   mounted.setLayout(tunerStageLayout({ width: 700, height: 330, tone: true }).knobs);
   assert.equal(stack.children[2].querySelector('.tuner-tone-label').style.height, '17.5px');
   assert.equal(scope.getAttribute('aria-live'), 'polite');
-  assert.equal(preampKnob.title, 'Loudness · saved for Channel One · 0 dB');
+  assert.equal(preampKnob.title, 'Loudness \u00b7 saved for Channel One \u00b7 0 dB');
 
   assert.deepEqual(stage.children, [column]);
   assert.deepEqual(column.children, [stack, scope, status]);
@@ -385,7 +409,7 @@ test('mounted knobs follow preset previews and scope, capture rotary drag and an
   assert.equal(bassKnob.getAttribute('aria-valuetext'), 'Bass +2.5 dB');
   assert.equal(preampKnob.getAttribute('aria-valuetext'), 'Loudness +4 dB');
   assert.equal(scope.textContent, 'Saved for SomaFM Groove Salad');
-  assert.equal(preampKnob.title, 'Loudness · saved for SomaFM Groove Salad · +4 dB');
+  assert.equal(preampKnob.title, 'Loudness \u00b7 saved for SomaFM Groove Salad \u00b7 +4 dB');
   assert.deepEqual(stage.style, compactGeometry);
   assert.equal(status.textContent, 'Loudness 0 dB');
   setCurrentItem(station);
@@ -414,7 +438,7 @@ test('an unfavorited item and paused playback use Main EQ and show the scope', (
   const [stack, scope, status] = stage.children[0].children;
   const [, , preamp] = stack.children;
   assert.equal(scope.textContent, 'Adjusting the main EQ');
-  assert.equal(preamp.title, 'Loudness · main EQ · 0 dB');
+  assert.equal(preamp.title, 'Loudness \u00b7 main EQ \u00b7 0 dB');
   dispatch(preamp, 'keydown', { key: 'ArrowUp' });
   assert.equal(status.textContent, '');
   dispatch(preamp, 'keyup', { key: 'ArrowUp' });

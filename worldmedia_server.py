@@ -98,6 +98,7 @@ from worldmedia_recording import RecordingError, RecordingService, normalize_rec
 from worldmedia_stream_probe import client_went_away, probe_pair as probe_pair
 from worldmedia_stream_title import peek_stream_title as peek_stream_title
 from worldmedia_processor import PROCESSOR_USE
+from worldmedia_packs import IMPORT_BODY_LIMIT as PACK_IMPORT_BODY_LIMIT
 from worldmedia_playlists import PlaylistStore, validate_stream_addresses as validate_stream_addresses
 from worldmedia_playlist_export import (
     EXPORT_BODY_LIMIT as PLAYLIST_EXPORT_BODY_LIMIT,
@@ -168,6 +169,7 @@ CONTROL_ROUTE_PREFIXES = (
     ("/api/v1/station-images", routes_catalog),
     ("/api/v1/song-log", routes_catalog),
     ("/api/v1/starred-songs", routes_catalog),
+    ("/api/v1/packs/", routes_catalog),
     ("/api/v1/backup/", routes_catalog),
 )
 
@@ -339,6 +341,8 @@ CATALOG_BODY_LIMITS = {
     "/api/v1/catalog/cache/clear": 1024,
     "/api/v1/assets/register": 24 * 1024,
     "/api/v1/runtime/server-port": 1024,
+    "/api/v1/packs/import": PACK_IMPORT_BODY_LIMIT,
+    "/api/v1/packs/export": 12 * 1024 * 1024,
     "/api/v1/backup/create": 1024,
     "/api/v1/computer/folders/add": 16 * 1024,
     "/api/v1/computer/folders/remove": 1024,

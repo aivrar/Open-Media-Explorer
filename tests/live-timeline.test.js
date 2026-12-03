@@ -200,7 +200,7 @@ test('in the player bar: live radio never shows a seek bar, a playlist MP3 liste
   audio.emit('timeupdate');
   assert.equal(seekShown(), true);
   assert.equal(elements['player-seek'].disabled, false);
-  assert.equal(elements['player-seek'].max, '245');
+  assert.equal(elements['player-seek'].max, '245.3');
   assert.equal(elements['player-dur'].textContent, '4:05');
   assert.equal(elements['player-time'].textContent, '0:10');
   elements['player-seek'].value = '120';

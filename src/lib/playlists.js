@@ -104,8 +104,9 @@ function publish(entries) {
   emit('playlists-change', playlists);
 }
 
-export async function loadPlaylists(requestImpl = controlRequest) {
-  if (loaded) return playlists;
+export async function loadPlaylists(requestImpl = controlRequest, { refresh = false } = {}) {
+  if (refresh && pendingLoad) await pendingLoad.catch(() => {});
+  if (!refresh && loaded) return playlists;
   if (pendingLoad) return pendingLoad;
   pendingLoad = requestImpl('/api/v1/playlists').then((data) => {
     publish(data.playlists);

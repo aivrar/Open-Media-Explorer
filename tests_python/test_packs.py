@@ -1,0 +1,414 @@
+import base64
+import http.client
+import io
+import json
+import stat
+import threading
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+
+import worldmedia_packs as packs
+import worldmedia_server as server
+from tests_python.test_backup import BackupTestCase, favorite
+from tests_python.test_station_images import gif, png
+from worldmedia_playlists import PlaylistStore
+from worldmedia_runtime import save_profile_transfer
+from worldmedia_station_images import StationImages
+
+
+def archive(manifest=None, extra=()):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, 'w', zipfile.ZIP_DEFLATED) as out:
+        out.writestr('pack.json', json.dumps({'format': 'worldmedia-pack', 'version': 1, 'name': 'Community',
+                                            **(manifest or {})}))
+        for key, data in extra:
+            out.writestr(key, data)
+    return stream.getvalue()
+
+
+def playlist(name='Community', path='playlists/community.m3u8'):
+    return {'name': name, 'file': path, 'default_type': 'tv'}
+
+
+class PackTests(BackupTestCase):
+    def setUp(self):
+        super().setUp()
+        self.images = StationImages(self.paths.state_root)
+        self.row = favorite(id='radio:one', stream_url='https://example.org/radio')
+        self.stream = '#EXTM3U\n#EXTINF:-1,One\nhttps://example.org/radio\n'
+
+    def save_list(self, name='Community', text=None, filename='first.m3u8'):
+        return self.store.import_file({'filename': filename, 'name': name, 'text': text or self.stream,
+                                       'default_type': 'tv'})['playlist']
+
+    def export(self, **body):
+        return packs.export_pack({'name': 'Community', **body}, self.paths, self.store, self.images)
+
+    def load(self, raw):
+        return packs.import_pack(raw, self.store, self.images)
+
+    def test_export_layout_filtering_profile_multigroup_and_custom_art(self):
+        mixed = self.stream + '#EXTINF:-1 radio="true",Radio\nhttps://example.org/fm\n'
+        saved = self.save_list(text=mixed)
+        self.save_list('Other', filename='second.m3u8')
+        group_data = {'version': 1, 'groups': [{'name': n, 'id': n} for n in ['News', 'Music']],
+                      'assign': {'radio:one': ['Music', 'News']}}
+        save_profile_transfer({
+            'worldmedia.favorites.v1': json.dumps([self.row, favorite(id='tv:a', type='tv')]),
+            'worldmedia.favgroups.v1': json.dumps(group_data),
+            'worldmedia.favnames.v1': json.dumps({'version': 1, 'names': {'radio:one': 'My FM'}}),
+        }, self.paths)
+        self.images.save('One FM', png(), station_id='radio:one')
+        result = self.export(media_types=['radio'], playlist_ids=[saved['id']])
+        self.assertEqual(result['summary'], dict(playlists=1, favorites=1, categories=2, images=1))
+        with zipfile.ZipFile(result['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+            self.assertEqual((doc['format'], doc['version']), ('worldmedia-pack', 1))
+            self.assertEqual(doc['media_types'], ['radio'])
+            item, = doc['favorites']
+            self.assertEqual((item['custom_name'], item['categories']), ('My FM', ['Music', 'News']))
+            desc, = doc['playlists']
+            self.assertEqual(set(out.namelist()), {'pack.json', item['image'], desc['file']})
+            self.assertEqual(out.read(item['image']), png())
+            m3u = out.read(desc['file']).decode()
+            self.assertIn('https://example.org/fm', m3u)
+            self.assertNotIn('https://example.org/radio', m3u)
+        self.assertEqual(self.export(playlist_ids=[], include_images=False, include_favorites=False)['summary'],
+                         dict(playlists=0, favorites=0, categories=0, images=0))
+        self.assertTrue(Path(result['path']).exists())
+        self.assertEqual(len(self.download_files()), 2)
+
+    def test_share_only_sanitized_fields_and_live_profile_override(self):
+        self.write_profile([favorite(id='stale')])
+        rows = [favorite(stream_url='https://example.org/play?token=SECRET'),
+                favorite(stream_url='http://127.0.0.1/test'),
+                favorite(id='new', title='One\u202e\nFM', backup_urls=['http://localhost/a', 'https://example.org/ok'],
+                         artwork_url='https://a.example/p.jpg?key=SECRET', capture_headers={'userAgent': 'SECRET'})]
+        self.save_list(text=self.stream + '#EXTINF:-1,Bad\nhttps://example.org/media?token=SECRET\n')
+        result = self.export(favorites=rows, categories=['News'], favorite_names={'new': 'Latest'})
+        with zipfile.ZipFile(result['path']) as out:
+            self.assertNotIn(b'SECRET', b''.join(out.read(n) for n in out.namelist()))
+            row, = json.loads(out.read('pack.json'))['favorites']
+            self.assertEqual((row['id'], row['title'], row['custom_name']), ('new', 'One FM', 'Latest'))
+            self.assertEqual(row['backup_urls'], ['https://example.org/ok'])
+            self.assertFalse(row['artwork_url'])
+
+    def test_public_parameters_and_withheld_addresses_on_export_and_import(self):
+        base = 'https://example.org/fm'
+        public = [base + '?format=aac', base + '?channel=123']
+        withheld = [';session=private', '/pass=private', '/secret=private', '/%74oken/private',
+                    '/auth/private', '/api_key/private', '/key/private', '/session/private',
+                    '?token=abc', '?sig=xyz', '?custom_sig=9876543210abcdef', '?format=aac&password=p',
+                    '?id=0123456789abcdef', '?id=aBcDeFgHiJkLmnop', '?id=deadbeef-face-feed-beef', '/fm;provider_signature=private']
+        rows = [favorite(id='r' + str(i), stream_url=base + suffix) for i, suffix in enumerate(withheld)]
+        rows += [favorite(id='promote', stream_url=base + '?sig=xyz',
+                          backup_urls=[public[0], base + ';session=private', public[1]]),
+                 favorite(id='public', stream_url=public[1])]
+        text = ('#EXTM3U\n#EXTINF:-1,One\n#WORLDMEDIA-BACKUP:' + public[1] +
+                '\n#WORLDMEDIA-BACKUP:' + base + '?token=abc\n' + base + '/pass=private\n')
+        self.save_list(text=text)
+        exported = self.export(favorites=rows)
+        with zipfile.ZipFile(exported['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+            bundle = b''.join(out.read(n) for n in out.namelist())
+            for suffix in withheld:
+                self.assertNotIn((base + suffix).encode(), bundle)
+            self.assertIn(public[1].encode(), out.read(doc['playlists'][0]['file']))
+        # Import independently authored, unfiltered rows and playlist bytes.
+        desc = playlist()
+        result = self.load(archive({'favorites': rows, 'playlists': [desc]}, [(desc['file'], text)]))
+        for report in (exported, result):
+            self.assertEqual(report['omitted_urls'], len(withheld) + 4)
+            self.assertEqual(report['promoted_backups'], 2)
+            self.assertEqual(report['omitted_streams'], len(withheld))
+        for favorites in (doc['favorites'], result['favorites']):
+            self.assertEqual([f['stream_url'] for f in favorites], public)
+            self.assertEqual(favorites[0]['backup_urls'], [public[1]])
+        item, = result['playlists'][0]['items']
+        self.assertEqual(item['stream_url'], public[1])
+        self.assertNotIn('backupStreamUrls', item['_extra'])
+
+    def test_embedded_playlist_metadata_urls_are_filtered_and_counted_both_ways(self):
+        # The country limit would cut this address before the query.
+        url = 'https://x.example/a?token=SECRET'
+        public = 'http://x.fm/en'
+        text = (f'#EXTM3U\n#EXTINF:-1 tvg-language="en {url}" tvg-country="{url}" '
+                f'group-title="News {url} {public}" tvg-logo="{url}",First {url}\nhttps://example.org/a\n'
+                f'#EXTINF:-1 tvg-name="Second {url}" tvg-language="{public}",\n'
+                f'#EXTGRP:Talk {url}\nhttps://example.org/b\n')
+        self.save_list(text=text)
+        exported = self.export()
+        desc = playlist()
+        dest = PlaylistStore(self.root / 'recipient.json')
+        imported = packs.import_pack(archive({'playlists': [desc]}, [(desc['file'], text)]), dest, self.images)
+        with zipfile.ZipFile(exported['path']) as out:
+            saved = json.loads(out.read('pack.json'))['playlists'][0]
+            published = out.read(saved['file']).decode()
+        received = json.loads(dest.path.read_text(encoding='utf-8'))['playlists'][0]['text']
+        for report, m3u in ((exported, published), (imported, received)):
+            self.assertEqual(report['omitted_urls'], 7)
+            self.assertNotIn('x.example', m3u)
+            self.assertNotIn('SECRET', m3u)
+            first, second = packs.parse_playlist(m3u)['items']
+            self.assertTrue(first['title'].startswith('First'))
+            self.assertTrue(first['language'].startswith('en'))
+            self.assertFalse(first['_extra']['artworkUrl'])
+            self.assertIn(public, first['description'])
+            self.assertTrue(second['title'].startswith('Second'))
+            self.assertEqual(second['language'], public)
+
+    def test_playlist_image_follows_promoted_backup_and_omitted_row_has_no_image(self):
+        ref = 'images/station.png'
+        desc = playlist()
+        text = ('#EXTM3U\n#EXTINF:-1,Drop\nhttps://example.org/a;session=private\n'
+                '#EXTINF:-1,Keep\n#WORLDMEDIA-BACKUP:https://example.org/b?channel=123\n'
+                'https://example.org/b?custom_sig=private\n')
+        original = packs.parse_playlist(text)['items']
+        desc['images'] = {row['id']: ref for row in original}
+        result = self.load(archive({'playlists': [desc]}, [(desc['file'], text), (ref, png())]))
+        item, = result['playlists'][0]['items']
+        self.assertEqual(item['stream_url'], 'https://example.org/b?channel=123')
+        self.assertEqual((result['omitted_urls'], result['omitted_streams'], result['promoted_backups']), (2, 1, 1))
+        image, = self.images.listing()['images']
+        self.assertEqual(image['key'], packs._save_stem('', item['id'])[0])
+
+    def test_public_download_address_survives_unshareable_local_stream(self):
+        result = self.export(favorites=[favorite(stream_url='file:///temporary',
+                                                 download_url='https://example.org/audio?format=aac')])
+        with zipfile.ZipFile(result['path']) as out:
+            item, = json.loads(out.read('pack.json'))['favorites']
+        self.assertEqual(item['stream_url'], 'https://example.org/audio?format=aac')
+        self.assertEqual((result['omitted_urls'], result['omitted_streams']), (1, 0))
+
+    def test_custom_name_legacy_art_and_normalized_duplicate_plan(self):
+        ref = 'images/pack.png'
+        existing = favorite(id='mine', stream_url='https://EXAMPLE.org.:443/radio')
+        self.images.save('My custom station', png(shade=200))
+        save_profile_transfer({
+            'worldmedia.favorites.v1': json.dumps([existing]),
+            'worldmedia.favnames.v1': json.dumps({'version': 1, 'names': {'mine': 'My custom station'}}),
+        }, self.paths)
+        with zipfile.ZipFile(self.export()['path']) as out:
+            item, = json.loads(out.read('pack.json'))['favorites']
+            self.assertEqual(out.read(item['image']), png(shade=200))
+        rows = [{**self.row, 'image': ref}, {**self.row, 'id': 'mine', 'stream_url': 'https://example.org/alias'},
+                {**self.row, 'id': 'second', 'stream_url': 'https://example.org/alias', 'image': ref}]
+        raw = archive({'favorites': rows}, [(ref, png())])
+        result = packs.import_upload({'data': base64.b64encode(raw).decode()}, self.paths, self.store, self.images)
+        self.assertEqual([row['destination_id'] for row in result['favorites']], ['mine'] * 3)
+        self.assertEqual(result['summary']['images'], 0)
+        own, = self.images.listing()['images']
+        self.assertEqual(self.images.read(own['id'])[0], png(shade=200))
+
+    def test_duplicate_with_edited_main_and_intra_pack_duplicate_get_only_canonical_images(self):
+        first = {**self.row, 'id': 'alias'}
+        fresh = {**self.row, 'id': 'fresh', 'stream_url': 'https://example.org/new'}
+        ref = 'images/pack.png'
+        rows = [{**first, 'image': ref}, fresh, {**fresh, 'id': 'discard', 'image': ref}]
+        raw = archive({'favorites': rows}, [(ref, png())])
+        existing = favorite(id='mine', effective_main='https://EXAMPLE.org:443/radio')
+        with self.assertRaisesRegex(ValueError, 'favorite limit'):
+            packs.import_pack(raw, self.store, self.images, local_favorites=[existing], favorite_room=0)
+        self.assertEqual(self.images.listing()['images'], [])
+        result = packs.import_pack(raw, self.store, self.images, local_favorites=[existing], favorite_room=1)
+        self.assertEqual([row['destination_id'] for row in result['favorites']], ['mine', 'fresh', 'fresh'])
+        self.assertEqual({i['key'] for i in self.images.listing()['images']},
+                         {packs._save_stem('', i)[0] for i in ('mine', 'fresh')})
+
+    def test_gif_station_picture_roundtrip(self):
+        for header in (b'GIF87a', b'GIF89a'):
+            identity = header.decode()
+            data = header + gif()[6:]
+            self.images.save('Station', data, station_id=identity)
+            exported = self.export(favorites=[{**self.row, 'id': identity}])
+            with zipfile.ZipFile(exported['path']) as out:
+                row, = json.loads(out.read('pack.json'))['favorites']
+                self.assertTrue(row['image'].endswith('.gif'))
+                self.assertEqual(out.read(row['image']), data)
+            root = self.root / identity
+            root.mkdir()
+            images = StationImages(root)
+            result = packs.import_pack(Path(exported['path']).read_bytes(), self.store, images)
+            self.assertEqual(result['summary']['images'], 1)
+            image, = images.listing()['images']
+            self.assertEqual(images.read(image['id'])[:2], (data, 'image/gif'))
+        with self.assertRaisesRegex(ValueError, 'file type'):
+            self.load(archive({'favorites': [{**self.row, 'image': 'images/wrong.gif'}]},
+                              [('images/wrong.gif', png())]))
+
+    def test_finite_media_types_survive_playlist_roundtrip(self):
+        mixed = ('#EXTM3U\n#EXTINF:-1 worldmedia-type="audio",Interview\nhttps://example.org/interview.mp3\n'
+                 '#EXTINF:-1 worldmedia-type="video",Film\nhttps://example.org/film.mp4\n')
+        self.save_list(text=mixed)
+        for kind in ('audio', 'video'):
+            result = self.export(media_types=[kind], include_images=False)
+            dest = PlaylistStore(self.root / kind / 'playlists.json')
+            imported = packs.import_pack(Path(result['path']).read_bytes(), dest, self.images)
+            item, = imported['playlists'][0]['items']
+            self.assertEqual(item['type'], kind)
+
+    def test_no_session_token_in_publication_or_partial_file(self):
+        with self.assertRaisesRegex(ValueError, 'session token'):
+            packs.export_pack({'name': 'My Pack', 'description': 'Example secret-test-token'},
+                              self.paths, self.store, self.images, token='secret-test-token')
+        self.assertEqual(self.download_files(), [])
+        with patch.object(packs, 'MAX_ZIP', 64), self.assertRaisesRegex(ValueError, '32 MiB'):
+            self.export()
+        self.assertEqual(self.download_files(), [])
+
+    def test_duplicate_url_image_uses_existing_favorite_identity(self):
+        existing = {**self.row, 'id': 'mine', 'title': 'My station'}
+        self.images.save('My station', png(shade=200), station_id='mine')
+        ref = 'images/one.png'
+        raw = archive({'favorites': [{**self.row, 'image': ref}]}, [(ref, png())])
+        result = packs.import_pack(raw, self.store, self.images, local_favorites=[existing])
+        self.assertEqual(result['summary']['images'], 0)
+        own, = self.images.listing()['images']
+        self.assertEqual(self.images.read(own['id'])[0], png(shade=200))
+
+    def test_duplicate_identity_normalized_stream_set_and_name_collision(self):
+        original = self.save_list()
+        original_bytes = self.store.path.read_bytes()
+        desc = playlist()
+        entry = desc['file']
+        for meta, url in [({'id': original['id']}, 'https://example.org/other'),
+                          ({}, 'https://EXAMPLE.org:443/radio')]:
+            result = self.load(archive({'playlists': [{**desc, **meta}]}, [(entry, url)]))
+            self.assertEqual((result['summary']['playlists_skipped'], result['playlists']), (1, []))
+            self.assertEqual(self.store.path.read_bytes(), original_bytes)
+        for title, expected in [('Community', 'Community (2)'), ('Favorites', 'Favorites (2)')]:
+            ref = playlist(title)
+            raw = archive({'playlists': [ref], 'favorites': [{**self.row, 'playlist_name': title}]},
+                          [(entry, 'https://example.org/' + title)])
+            result = self.load(raw)
+            self.assertEqual(result['playlists'][0]['name'], expected)
+            self.assertEqual(result['favorites'][0]['playlist_name'], expected)
+            self.assertEqual(self.load(raw)['summary']['playlists_skipped'], 1)
+
+    def test_duplicate_playlist_picture_only_uses_a_retained_channel(self):
+        text = self.stream + '#EXTINF:-1,Local Art\nhttps://example.org/local\n'
+        original = self.save_list(text=text)
+        retained, pictured = original['items']
+        self.images.save(pictured['title'], png(shade=200))
+        incoming = text.replace('example.org', 'EXAMPLE.ORG.:443').replace('Local Art', 'Incoming Name')
+        discarded = packs.parse_playlist(incoming)['items']
+        self.assertNotEqual(retained['id'], discarded[0]['id'])
+        ref = 'images/station.png'
+        desc = {**playlist(), 'images': {item['id']: ref for item in discarded}}
+        raw = archive({'playlists': [desc]}, [(desc['file'], incoming), (ref, png())])
+        result = self.load(raw)
+        self.assertEqual((result['summary']['playlists_skipped'], result['summary']['images']), (1, 1))
+        self.assertEqual(self.load(raw)['summary']['images'], 0)
+        # An ID-only playlist duplicate with an unrelated stream has no destination.
+        unmatched = self.stream.replace('/radio', '/other')
+        other, = packs.parse_playlist(unmatched)['items']
+        desc.update(id=original['id'], images={other['id']: ref})
+        result = self.load(archive({'playlists': [desc]}, [(desc['file'], unmatched), (ref, png())]))
+        self.assertEqual((result['summary']['playlists_skipped'], result['summary']['images']), (1, 0))
+        self.assertEqual({p['key']: self.images.read(p['id'])[0] for p in self.images.listing()['images']},
+                         {packs._save_stem('', retained['id'])[0]: png(), 'local art': png(shade=200)})
+
+    def test_concurrent_imports_save_one_playlist(self):
+        raw = archive({'playlists': [playlist()]}, [(playlist()['file'], self.stream)])
+        with ThreadPoolExecutor(2) as executor:
+            results = list(executor.map(self.load, [raw, raw]))
+        self.assertEqual(sum(r['summary']['playlists'] for r in results), 1)
+        self.assertEqual(len(self.store.list()), 1)
+
+    def test_playlist_only_images_roundtrip_and_existing_art_survives(self):
+        original = self.save_list()
+        channel, = original['items']
+        self.images.save('One', png(), station_id=channel['id'])
+        raw = Path(self.export(include_favorites=False)['path']).read_bytes()
+        dest = self.root / 'recipient'
+        dest.mkdir()
+        images = StationImages(dest)
+        store = PlaylistStore(dest / 'state' / 'playlists.json')
+        result = packs.import_pack(raw, store, images)
+        self.assertEqual(result['summary']['images'], 1)
+        own, = images.listing()['images']
+        self.assertEqual(images.read(own['id'])[0], png())
+        self.assertEqual(packs.import_pack(raw, store, images)['summary']['images'], 0)
+        for station_id in [None, 'radio:one']:
+            with self.subTest(station_id=station_id):
+                title = 'Legacy' if station_id is None else 'Scoped'
+                identity = station_id or 'radio:legacy'
+                images.save(title, png(shade=200), station_id=station_id)
+                ref = 'images/new.png'
+                pack = archive({'favorites': [{**self.row, 'id': identity, 'title': title, 'image': ref}]}, [(ref, png())])
+                self.assertEqual(packs.import_pack(pack, store, images)['summary']['images'], 0)
+        self.assertEqual(sum(images.read(p['id'])[0] == png(shade=200) for p in images.listing()['images']), 2)
+
+    def test_archive_validation_precedes_all_mutation(self):
+        good = playlist()
+        ref = 'images/pic.png'
+        row = {**self.row, 'image': ref}
+        doc = {'playlists': [good], 'favorites': [row]}
+        files = [(good['file'], self.stream), (ref, png())]
+        link = zipfile.ZipInfo('images/link.png')
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        fifo = zipfile.ZipInfo('images/pipe.png')
+        fifo.external_attr = (stat.S_IFIFO | 0o600) << 16
+        for path in ['../pack.json', '/images/a.png', 'C:/images/a.png', 'images/../a.png',
+                     'images\\file.png', 'images/AUX.png', 'images/PIC.png', link, fifo]:
+            with self.subTest(path=path):
+                with self.assertRaises(ValueError):
+                    self.load(archive(doc, files + [(path, b'x')]))
+        for invalid in [archive({**doc, 'format': 'other'}, files), archive({**doc, 'version': True}, files),
+                        archive(doc, files[:1]), archive(doc, [files[0], (ref, b'not a PNG')]),
+                        archive(doc, files + [('images/unused.png', png())])]:
+            with self.assertRaises(ValueError):
+                self.load(invalid)
+        self.assertFalse(self.store.path.exists())
+        self.assertFalse(self.images.listing()['images'])
+
+    def test_zip_file_count_compressed_and_uncompressed_budgets(self):
+        raw = archive(extra=[('images/a.png', b'0' * 65536)])
+        for attr, limit in [('MAX_ZIP', 40), ('MAX_TOTAL', 65535), ('MAX_MEMBERS', 1)]:
+            with self.subTest(attr=attr), patch.object(packs, attr, limit), self.assertRaises(ValueError):
+                self.load(raw)
+
+    def test_refuses_private_urls_credentials_bidi_and_excess_channels(self):
+        for bad in ['http://192.168.1.1/video', 'http://localhost/fm', 'http://127.1/one', 'http://127\u30020\u30020\u30021/video', 'file:///a',
+                    'https://example.org/hdnts=SECRET/stream', 'https://example.org/eyJ0eXAi.payload.signature/one',
+                    'https://user:pw@example.org/fm', 'https://example.org/a\u202eb', 'http://intranet.lan/fm']:
+            for field in ['stream_url', 'backup_urls', 'artwork_url']:
+                with self.subTest(bad=bad, field=field), self.assertRaises(ValueError):
+                    self.load(archive({'favorites': [{**self.row, field: [bad] if field == 'backup_urls' else bad}]}))
+            for text in [self.stream + bad, f'#EXTINF:-1 tvg-logo="{bad}",Station\nhttps://example.org/fm',
+                         '#WORLDMEDIA-BACKUP:' + bad + '\nhttps://example.org/fm']:
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    self.load(archive({'playlists': [playlist()]}, [(playlist()['file'], text)]))
+        with patch.object(packs, 'MAX_IMPORT_CHANNELS', 1), self.assertRaises(ValueError):
+            self.load(archive({'playlists': [playlist()]}, [(playlist()['file'], self.stream + 'https://example.org/two')]))
+        self.assertFalse(self.store.path.exists())
+
+
+class PackRouteTests(BackupTestCase):
+    def test_real_routes_require_post_origin_and_token(self):
+        images = StationImages(self.paths.state_root)
+        with server.ThreadingServer(('127.0.0.1', 0), server.WorldMediaHandler) as httpd:
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with patch.object(server, 'RUNTIME_PATHS', self.paths), patch.object(server, 'PLAYLIST_STORE', self.store), \
+                        patch.object(server, 'STATION_IMAGES', images):
+                    for route in ('export', 'import'):
+                        data = {'name': 'Test'} if route == 'export' else {'data': base64.b64encode(archive()).decode()}
+                        valid = {'Origin': f'http://127.0.0.1:{httpd.server_port}', 'X-WorldMedia-Token': server.SESSION_TOKEN,
+                                 'Content-Type': 'application/json'}
+                        for method, changes, status in [('POST', {'Origin': ''}, 403), ('POST', {'Origin': 'https://example.org'}, 403),
+                                                        ('POST', {'X-WorldMedia-Token': ''}, 403), ('POST', {'X-WorldMedia-Token': 'wrong'}, 403),
+                                                        ('GET', {}, 405), ('POST', {}, 200)]:
+                            headers = {k: v for k, v in {**valid, **changes}.items() if v}
+                            conn = http.client.HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
+                            conn.request(method, '/api/v1/packs/' + route, json.dumps(data) if method == 'POST' else None, headers)
+                            response = conn.getresponse()
+                            payload = json.loads(response.read())
+                            conn.close()
+                            self.assertEqual(response.status, status, payload)
+            finally:
+                httpd.shutdown()
+                thread.join()

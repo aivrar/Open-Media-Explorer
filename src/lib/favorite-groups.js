@@ -325,6 +325,47 @@ function savedFavorite(favoriteId) {
   return Boolean(favoriteId) && getState().favorites.some((favorite) => favorite?.id === favoriteId);
 }
 
+/** Merge pack categories and memberships with one storage write and redraw. */
+export function mergeFavoriteGroups(names, memberships) {
+  const doc = current();
+  const groups = [...doc.groups];
+  const byName = new Map(groups.map(group => [nameKey(group.name), group.id]));
+  const taken = new Set(byName.values());
+  const assign = cloneAssignments(doc.assign);
+  const saved = new Set(getState().favorites.map(item => item.id));
+  const skipped = new Set();
+  let changed = false;
+  for (const raw of names) {
+    const name = cleanGroupName(raw);
+    if (!name || byName.has(nameKey(name))) continue;
+    if (groups.length >= MAX_FAVORITE_GROUPS || nameLength(name) > MAX_GROUP_NAME_LENGTH) {
+      skipped.add(nameKey(name));
+      continue;
+    }
+    const id = newGroupId(taken);
+    taken.add(id);
+    byName.set(nameKey(name), id);
+    groups.push({ id, name });
+    changed = true;
+  }
+  for (const [id, categories] of memberships) {
+    if (!saved.has(id)) continue;
+    const previous = assign.get(id) || [];
+    const next = new Set(previous);
+    for (const name of categories) {
+      const gid = byName.get(nameKey(cleanGroupName(name)));
+      if (gid) next.add(gid);
+    }
+    if (next.size !== previous.length) {
+      assign.set(id, [...next]);
+      changed = true;
+    }
+  }
+  if (changed && doc.locked) return lockedResult();
+  const result = changed ? commit(groups, assign, { action: 'import' }) : { ok: true };
+  return { ...result, added: groups.length - doc.groups.length, skipped: skipped.size };
+}
+
 /** Make a category. With `assign`, also put that favorite in it (one save).
  *  When `append` is true, keep any existing categories on that favorite. */
 export function createFavoriteGroup(value, { assign = '', append = false } = {}) {

@@ -7,17 +7,18 @@ import { mountTunerStationList, stationListWindow, tunedScrollTop } from '../src
 import { tunerStageLayout } from '../src/modes/tuner-layout.js';
 
 const EPS = 1e-7;
-const near = (a, b) => assert.ok(Math.abs(a - b) < EPS, `${a} ≠ ${b}`);
+const near = (a, b) => assert.ok(Math.abs(a - b) < EPS, `${a} differs from ${b}`);
 const center = rect => rect.x + rect.width / 2;
 const bottom = rect => rect.y + rect.height;
 const rectangles = r => [r.dial, r.list, r.caption, r.picture, ...r.knobs.flatMap(k => [k.knob, k.label])].filter(Boolean);
-const range = (n, min, max) => assert.ok(n >= min - EPS && n <= max + EPS, `${n} outside ${min}–${max}`);
+const range = (n, min, max) => assert.ok(n >= min - EPS && n <= max + EPS, `${n} outside ${min}..${max}`);
 
 function checkGeometry(r, { width, height, stations, tone, hasVideo, reserved, large }) {
   const { unit, margin, dial, knobs, list, caption, picture, labelFont, labelGap } = r;
   const parts = rectangles(r);
-  const leftEdge = Math.min(dial.x, ...knobs.map(k => k.label.x));
-  const groupWidth = 2 * (center(dial) - leftEdge);
+  const bank = tone ? tunerStageLayout({ width, height, stations, hasVideo, reserved, large }).dial : dial;
+  const groupWidth = bank.width;
+  const leftEdge = center(dial) - groupWidth / 2;
   near(margin, 2 * unit);
   range(unit, 8, 16);
   assert.equal(Boolean(list), stations);
@@ -136,7 +137,7 @@ test('every 20 CSS pixels, every switch, both video sizes and live/stopped bands
           for (const previous of [lastWidth.get(columnKey), lastHeight.get(key + (height < 600))]) {
             if (!previous) continue;
             parts.forEach((p, i) => {
-              // 20 vertical pixels can supply up to 20 × 16/9 of picture width.
+              // 20 vertical pixels can supply up to 20 * 16/9 of picture width.
               range(Math.abs(p.width - previous[i].width), 0, 36);
               range(Math.abs(p.height - previous[i].height), 0, p === r.list ? r.rowHeight + 8 : 36);
             });
@@ -155,12 +156,12 @@ test('the four window compositions pin the faces, picture, whole rows and captio
     // window, stage height, band, dial, three knob x + y + size, picture, list, caption y, rows, columns
     [1920, 887, 'radio', [264, 71, 560], [342, 488, 634, 663, 112], null, [888, 44, 768, 632], 692, 10, 2],
     [1920, 887, 'tv', [264, 71, 560], [342, 488, 634, 663, 112], [888, 44, 768, 432], [888, 492, 768, 312], 820, 5, 2],
-    [1280, 607, 'radio', [114, 25, 414], [154, 279, 404, 464, 83], null, [578, 25, 589, 504], 542, 8, 1],
-    [1280, 607, 'tv', [114, 25, 414], [154, 279, 404, 464, 83], [578, 25, 589, 331], [578, 369, 589, 184], 566, 3, 1],
-    [1024, 447, 'radio', [115, 19, 304], [144, 236, 328, 341, 61], null, [456, 19, 454, 376], 404, 6, 1],
-    [1024, 447, 'tv', [115, 19, 304], [144, 236, 328, 341, 61], [456, 19, 454, 255], [456, 283, 454, 120], 412, 2, 1],
-    [967, 382, 'radio', [164, 16, 256], [176, 265, 354, 288, 53], null, [452, 16, 352, 312], 336, 5, 1],
-    [967, 382, 'tv', [164, 16, 256], [176, 265, 354, 288, 53], [452, 16, 352, 198], [452, 222, 352, 120], 350, 2, 1],
+    [1280, 607, 'radio', [114, 25, 414], [154, 279, 404, 464, 83], null, [636, 25, 589, 504], 542, 8, 1],
+    [1280, 607, 'tv', [114, 25, 414], [154, 279, 404, 464, 83], [636, 25, 589, 331], [636, 369, 589, 184], 566, 3, 1],
+    [1024, 447, 'radio', [115, 19, 304], [144, 236, 328, 341, 61], null, [509, 19, 454, 376], 404, 6, 1],
+    [1024, 447, 'tv', [115, 19, 304], [144, 236, 328, 341, 61], [509, 19, 454, 255], [509, 283, 454, 120], 412, 2, 1],
+    [967, 382, 'radio', [164, 16, 256], [176, 265, 354, 288, 53], null, [499, 16, 352, 312], 336, 5, 1],
+    [967, 382, 'tv', [164, 16, 256], [176, 265, 354, 288, 53], [499, 16, 352, 198], [499, 222, 352, 120], 350, 2, 1],
   ];
   const rect = ({ x, y, width, height }) => [x, y, width, height].map(Math.round);
   for (const [width, height, band, dial, knobs, picture, list, captionY, rows, columns] of samples) {
@@ -180,7 +181,7 @@ test('a 1280px stage keeps the enlarged TV picture centred beside the instrument
   const { picture, placeholder, dial } = tunerStageLayout({ ...inputs, stations: false });
   assert.equal(Math.round(picture.width), 707);
   assert.ok(picture.width > withList.picture.width);
-  near(dial.x, 1280 - picture.x - picture.width);
+  near(center(dial), center(tunerStageLayout({ ...inputs, stations: false, tone: false }).dial));
   assert.deepEqual(placeholder, picture);
 });
 
@@ -442,5 +443,14 @@ test('below the envelope the dial and TV picture share the available width', () 
     near(tv.dial.x, tv.margin);
     near(tv.picture.x - tv.dial.x - tv.dial.width, 4 * tv.unit);
     near(tv.picture.x + tv.picture.width, width - tv.margin);
+  }
+});
+
+test('tone leaves the entire 967x280 layout in place when knobs cannot fit', () => {
+  for (const hasVideo of [false, true]) {
+    const options = { width: 967, height: 280, hasVideo, count: 20 };
+    const closed = tunerStageLayout(options);
+    assert.ok(closed.list);
+    assert.deepEqual(tunerStageLayout({ ...options, tone: true }), closed);
   }
 });
