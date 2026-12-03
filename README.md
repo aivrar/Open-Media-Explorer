@@ -14,23 +14,22 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 127-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.2 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.2/WorldMediaWindows.exe)
-· [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.2/WorldMediaWindows-0.2.2-portable.zip)
-· [What's new in v0.2.2](docs/RELEASE_NOTES_0.2.2.md)
+[**Download v0.2.3 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.3/WorldMediaWindows.exe)
+· [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.3/WorldMediaWindows-0.2.3-portable.zip)
+· [What's new in v0.2.3](docs/RELEASE_NOTES_0.2.3.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer — Library view with uniform filters and waveform player bar](screenshots/v0.1.22/library.png)
 
-> **New in v0.2.2:** Massive **+48 Visualizer Expansion Pack** (**24 new original scenes** with 96
-> palettes — deep fractals, hypnotic optical voyages, and cosmic bioluminescence — **12 new native
-> Post-FX** including Beat Hue Wave, Prism Split, and Spiral Echo, and **12 new Canvas overlays**,
-> bringing totals to **127 scenes, 51 Post-FX, and 41 overlays**), plus **6 community UX upgrades**:
-> **Loudness / Night Mode** quick-toggle beside Mute with optional overnight schedule in **Settings**,
-> custom short display names & card badges for imported **My Playlists**, first-pass **EQ** station
-> filters, continuous center-detent **EQ** knobs, a cleaner `•••` visualizer toggle in **Now Playing**,
-> and a cleaner cursor while saving recordings. See the
-> [v0.2.2 Release Notes](docs/RELEASE_NOTES_0.2.2.md) or browse the full
+> **New in v0.2.3:** Additive **Export & Import Media Packs** in **Settings → Data** so you can
+> share curated playlists, favorites, categories, custom names, and station artwork as clean `.zip`
+> packs (automatically scrubbing credentials and private addresses, and merging additively on import
+> without overwriting or deleting existing data), plus **4 community UI polish fixes**: smoother
+> windowed **Tuner** tone-knob toggling without dial/chip jitter, exact-aspect floating video dock
+> framing with no dark right-edge strip, **5-second** (`Shift` = **1-second**) waveform seekbar
+> arrow-key skips, and a calm default cursor on the disabled **Stopping...** recording button. See
+> the [v0.2.3 Release Notes](docs/RELEASE_NOTES_0.2.3.md) or browse the full
 > [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -135,7 +134,7 @@ coloring.
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.2-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking — extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.3-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking — extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -188,7 +187,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 127 scenes, 51 effects, 41 overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.2 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.3 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -205,7 +204,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.2-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.3-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

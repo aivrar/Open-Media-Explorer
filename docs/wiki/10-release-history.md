@@ -4,6 +4,23 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.3
+
+Added additive **Export & Import Media Packs** in **Settings → Data** so users
+and community contributors can share curated playlists, favorites, categories,
+custom names, and station artwork (`PNG`, `JPEG`, `WebP`, `GIF`) as clean `.zip`
+packs (`pack.json`, `playlists/*.m3u8`, `images/*`) with automatic credential
+and private-address scrubbing and non-destructive additive merging on import.
+Also fixed **4 community-reported UI issues**: eliminated windowed **Tuner**
+dial/chip jitter and transient overlap when toggling the 3 tone knobs, fixed the
+dark right-edge strip behind the floating `.video-dock` by capping width from
+intrinsic aspect ratio, upgraded waveform seekbar arrow keys to **5-second**
+steps (`Shift` = **1-second**) with exact fractional precision, and switched the
+disabled **Stopping...** recording button from `not-allowed` to `default`
+cursor.
+[Release notes](../RELEASE_NOTES_0.2.3.md) ·
+[Verification record](../RELEASE_RECORD_0.2.3.md)
+
 ## v0.2.2
 
 Massive **+48 Visualizer Expansion Pack** and **6 community UX upgrades**:

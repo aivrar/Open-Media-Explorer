@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.2.3 - 2026-12-03
+
+Additive **Media Pack Export & Import** (`Settings -> Data -> Media Packs`) for
+sharing curated playlists, favorites, categories, custom names, and station
+artwork cleanly without overwriting a recipient's existing setup, plus **4
+community UI polish fixes** covering Tuner tone-knob transitions, floating video
+dock framing, waveform seekbar arrow-key skips, and the stopping-recording
+button cursor.
+
+### Additive Media Packs
+
+- **Export Media Pack (`POST /api/v1/packs/export`):** Exports selected
+  playlists, favorites, custom favorite names, category chips, and station
+  artwork (`PNG`, `JPEG`, `WebP`, `GIF`) as a clean, shareable `.zip`
+  (`pack.json`, `playlists/*.m3u8`, `images/*`) ready for direct sharing or
+  GitHub pull requests (`packs/<pack-name>/`).
+- **Privacy & public-stream URL safety:** Preserves legitimate public stream
+  query parameters (such as `?format=aac` and `?channel=123`) while withholding
+  credentialed, private-network, or unrecognized query/path/metadata URLs and
+  reporting withheld/omitted/promoted counts clearly in Settings.
+- **Additive Import Media Pack (`POST /api/v1/packs/import`):** Strictly
+  additive merge that never overwrites or deletes existing playlists, favorites,
+  custom names, category chips, or existing station pictures (including legacy
+  and custom-named pictures). Skips normalized duplicate streams/playlists
+  without orphaning artwork, auto-suffixes colliding playlist names, enforces
+  CSRF/Origin/token, zip-slip/symlink/size-cap, and image magic-byte checks, and
+  recovers cleanly with refreshed lists on partial client capacity limits.
+
+### Community UI Polish Fixes
+
+- **Windowed Tuner tone-knob toggle stability:** Keeps the main dial axis and
+  station column steady when opening or closing the 3 tone knobs, coordinates
+  knob reveal with the 180 ms dial shrink transition (respecting reduced
+  motion), and preserves the station list when the stage is too short for tone
+  controls.
+- **Floating video dock aspect framing:** Caps `.video-dock` width from the
+  video's intrinsic aspect ratio when `max-height` constrains height and clips
+  overlays cleanly to the rounded frame, eliminating the dark strip along the
+  right edge.
+- **Waveform seekbar 5-second arrow skips:** Pressing `ArrowLeft`/`ArrowRight`
+  (or `ArrowUp`/`ArrowDown`) on the seekbar now steps **5 seconds** (`Shift` +
+  Arrow = **1 second**) using exact fractional playback position and duration so
+  the end of every track is reachable cleanly.
+- **Recording `Stopping...` cursor:** Disabled `stop-recording` stays
+  non-clickable with `cursor: default` instead of `not-allowed`.
+
 ## 0.2.2 - 2026-12-02
 
 Massive **+48 Visualizer Expansion Pack** (bringing totals to **127 scenes**,
