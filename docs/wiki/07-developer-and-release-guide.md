@@ -110,7 +110,7 @@ Outputs are normally:
 ```text
 dist\WorldMediaWindows.exe
 dist\WorldMediaWindows\WorldMediaWindows.exe
-dist\WorldMediaWindows-0.2.3-portable.zip
+dist\WorldMediaWindows-0.2.4-portable.zip
 ```
 
 `--skip-frontend` assumes `frontend/` was already produced by `npm run build`.
@@ -145,8 +145,8 @@ EXE is tried; a test copy with its own data folder runs beside it.
 Do not use `git clean`, recursive deletion, or a profile reset against a user
 data directory without an explicit backup and approval.
 
-For the v0.2.3 checks and artifact hashes, see the
-[release record](../RELEASE_RECORD_0.2.3.md). The optional
+For the v0.2.4 checks and artifact hashes, see the
+[release record](../RELEASE_RECORD_0.2.4.md). The optional
 `tests_python/playlist_release_browser_smoke.py` uses Playwright and installed
 Edge to test the packaged app with disposable state. To prepare the GitHub wiki
 from these docs, run `python scripts/prepare_wiki.py <wiki-checkout>` and review

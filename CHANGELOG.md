@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.2.4 - 2026-12-03
+
+**Infinite Flow & Sacred Filigree Visualizer Expansion Pack (+24 new visuals)**
+bringing Visualizer totals to **139 scenes, 57 Post-FX, and 47 overlays**,
+paired with **2 community playlist fixes** (Issue #6) and the new `packs/`
+community media-pack contributor directory.
+
+### Infinite Flow & Sacred Filigree Visualizer Pack (+24 Items: 12 Scenes, 6 Post-FX, 6 Overlays)
+
+- **+6 Raymarched Sacred Architecture & Liquid Horizon Scenes (24 palettes):**
+  `Filigree Cathedral`, `Mercury Canyon`, `Spiral Sanctum`, `Obsidian Cloister`,
+  `Luminous Aqueduct`, and `Celestial Vault` — unbroken forward-gliding 3D
+  architecture with carved glowing scrollwork, deep crevice occlusion, and
+  iridescent liquid-chrome reflections.
+- **+6 Infinite Swirling Flow & Circle-Inversion Scenes (24 palettes):**
+  `Inversion Maelstrom`, `Filigree Vortex`, `Silk Eddies`, `Arabesque Infinity`,
+  `Mobius Scrollwork`, and `Chrono Tapestry` — unbroken multi-scale swirling
+  currents, log-polar arabesque descents, bipolar Mobius conveyors, and
+  concentric depth-sorted filigree rings filling standard and 32:9 ultrawide
+  viewports.
+- **+6 Infinite-Flow Native Post-FX (`src/visualizer/own-fx.js`; 51 -> 57):**
+  `Filigree Emboss`, `Mercury Sheen`, `Spiral Current`, `Cathedral Bloom`,
+  `Inversion Halo`, and `Silk Refract` — linear-light luminance-preserving
+  effects verified across WebGL1 & WebGL2.
+- **+6 Sacred-Filigree Overlays (`src/visualizer/overlay-patterns.js`; 41 -> 47):**
+  `Sacred Filigree`, `Gothic Rosette`, `Infinity Scrolls`, `Temple Coffer`,
+  `Mobius Ribbons`, and `Chrome Caustics` (all 3 styles distinct across sizes
+  `0.5-1.5`).
+- **Spatial per-pixel flash-safety verification:** Added contiguous-frame
+  per-pixel luminance reversal checks across `16:9`, `2.4:1`, and `32:9`
+  viewports (peak reversal `0.669%` vs `1.0%` limit) with portable GPU
+  capability gating.
+
+### Community Playlist Fixes & Contributor Hub
+
+- **Standard M3U/M3U8 export ordering:** All M3U/M3U8 exports (Backups,
+  Playlists, and Media Packs) now emit `#WORLDMEDIA-BACKUP:`, `#EXTGRP:`, and
+  `#EXTVLCOPT:` before `#EXTINF:-1`, keeping `#EXTINF` and the stream URL
+  strictly adjacent so third-party media players preserve every station name.
+  The importer remains backwards-compatible with both layouts, deduplicates
+  backups by canonical stream key before the 5-backup cap, and enforces
+  printable ASCII on `#EXTVLCOPT:http-user-agent`.
+- **Custom short playlist names everywhere:** **Tuner** station cards and
+  tooltips, the bottom player bar, **Now Playing**, and **Surprise Me** now
+  display custom short playlist names (instead of `"My Playlists"`), auto-load
+  playlist metadata when opening directly in Tuner, and live-refresh on rename.
+- **Community Media Packs folder (`packs/README.md`):** Added step-by-step PR
+  instructions for sharing curated Media Packs and becoming a GitHub
+  contributor.
+
 ## 0.2.3 - 2026-12-03
 
 Additive **Media Pack Export & Import** (`Settings -> Data -> Media Packs`) for

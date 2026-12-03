@@ -4,6 +4,27 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.4
+
+**Infinite Flow & Sacred Filigree Visualizer Expansion Pack (+24 new visuals)**
+plus **2 community playlist fixes** and the new `packs/` community contributor
+hub: added **12 new original lazy-loaded scenes** (48 palettes across
+raymarched carved temples, liquid-chrome canyons, circle-inversion maelstroms,
+and unbroken multi-scale curl currents — `Filigree Cathedral`, `Mercury Canyon`,
+`Spiral Sanctum`, `Obsidian Cloister`, `Luminous Aqueduct`, `Celestial Vault`,
+`Inversion Maelstrom`, `Filigree Vortex`, `Silk Eddies`, `Arabesque Infinity`,
+`Mobius Scrollwork`, and `Chrono Tapestry`), **6 new Infinite-Flow Post-FX**,
+and **6 new Sacred-Filigree Overlays** (bringing Visualizer totals to **139
+scenes, 57 Post-FX, and 47 overlays**, GPU-verified in WebGL1 & WebGL2 across
+`16:9`, `2.4:1`, and `32:9` with contiguous-frame spatial luminance reversal
+checks). Fixed M3U/M3U8 exports so `#WORLDMEDIA-BACKUP:` and optional tags
+precede `#EXTINF:-1` (keeping `#EXTINF` and stream URLs strictly adjacent for
+third-party players while keeping backwards-compatible imports), and unified
+custom short playlist names across **Tuner**, the player bar, and **Now
+Playing**.
+[Release notes](../RELEASE_NOTES_0.2.4.md) ·
+[Verification record](../RELEASE_RECORD_0.2.4.md)
+
 ## v0.2.3
 
 Added additive **Export & Import Media Packs** in **Settings → Data** so users
