@@ -48,6 +48,7 @@ import {
   resetThumbnailHydrationScope,
   THUMBNAIL_EAGER_CARD_COUNT,
 } from './thumbnails.js';
+import { streamFailoverStatus } from '../../lib/player.js';
 import { openDetail } from './detail.js';
 import { COMPUTER_OFFLINE_TOOLTIP } from '../../lib/computer-play.js';
 import { computerCardSubtitle, playLibraryItem, updateComputerHits } from './computer.js';
@@ -723,17 +724,25 @@ function setCardStream(card) {
   card.__titleNode?.setAttribute?.('title', tooltip);
 }
 
-function setBackupBadge(card) {
+function setBackupBadge(card, status = streamFailoverStatus()) {
   const index = card.__item?.__contentHidden ? null : lastPlayedStationAddress(card.__item);
-  if (card.__backupIndex === index || !card.__thumb) return;
-  card.__backupIndex = index;
+  const trying = status?.state === 'trying' && status.index > 1
+    && !card.__item?.__contentHidden && status.itemId === card.dataset.id;
+  const label = trying ? 'Trying backup ' + status.index + '/' + status.total + '...' : index > 0 ? 'Backup ' + index : '';
+  if (card.__backupLabel === label || !card.__thumb) return;
+  card.__backupLabel = label;
   card.__backupBadge?.remove();
   card.__backupBadge = null;
-  if (index > 0) {
-    card.__backupBadge = el('span', { className: 'card-backup', text: `Backup ${index}`,
-      attrs: { title: `The main address did not start; playing from backup ${index}` } });
+  if (label) {
+    card.__backupBadge = el('span', { className: 'card-backup', text: label,
+      attrs: { title: trying ? label : `The main address did not start; playing from backup ${index}` } });
     card.__thumb.appendChild(card.__backupBadge);
   }
+}
+
+export function refreshFailoverBadge(status) {
+  const card = mountedCard(status?.itemId || view.currentId);
+  if (card) setBackupBadge(card, status);
 }
 
 /** Bring mounted cards' stream labels in line with what is remembered. */
@@ -1654,6 +1663,7 @@ function renderCard(item, opts = {}) {
   // syncFavoriteOrderControls), so the tab order matches what is seen.
   card.__star = star;
   card.__thumb = thumb;
+  setBackupBadge(card);
   card.__open = openButton;
   card.__meta = meta;
   card.__titleNode = titleNode;

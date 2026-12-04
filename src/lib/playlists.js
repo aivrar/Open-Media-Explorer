@@ -77,6 +77,46 @@ export async function playlistImportId(value, link = false) {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+// Match the browser's playback URL while ignoring fragments and trailing host dots.
+export function playlistStreamKey(value) {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value.trim())) return '';
+  try {
+    const url = new URL(value);
+    if (url.username || url.password) return '';
+    const path = url.pathname.replace(/%[0-9a-f]{2}/gi, escape => escape.toUpperCase());
+    return JSON.stringify([url.protocol.slice(0, -1), url.hostname.replace(/\.+$/, ''),
+      Number(url.port) || (url.protocol === 'https:' ? 443 : 80), path, url.search.slice(1)]);
+  } catch {
+    return '';
+  }
+}
+
+let indexedPlaylists;
+let sourceNames;
+export function playlistForStream(value) {
+  const key = playlistStreamKey(value);
+  if (!key) return '';
+  if (indexedPlaylists !== playlists) {
+    sourceNames = new Map();
+    for (const entry of playlists) {
+      for (const item of entry.items) {
+        const backups = item._extra?.backupStreamUrls;
+        if (!Array.isArray(backups)) continue;
+        for (const url of backups) {
+          const address = playlistStreamKey(url);
+          if (!sourceNames.has(address)) sourceNames.set(address, entry.name);
+        }
+      }
+    }
+    // A playlist listing this as a main stream is the more specific source.
+    for (const entry of playlists) {
+      for (const item of entry.items) sourceNames.set(playlistStreamKey(item.stream_url), entry.name);
+    }
+    indexedPlaylists = playlists;
+  }
+  return sourceNames.get(key) || '';
+}
+
 export function playlistBadgeName(item) {
   return namesById.get(item._extra?.playlistId) || itemsById.get(item.id)?._extra.playlistName
     || item._extra?.playlistName || 'My Playlists';

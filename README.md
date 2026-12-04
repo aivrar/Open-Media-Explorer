@@ -14,24 +14,23 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.4 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.4/WorldMediaWindows.exe)
-· [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.4/WorldMediaWindows-0.2.4-portable.zip)
-· [What's new in v0.2.4](docs/RELEASE_NOTES_0.2.4.md)
+[**Download v0.2.5 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.5/WorldMediaWindows.exe)
+· [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.5/WorldMediaWindows-0.2.5-portable.zip)
+· [What's new in v0.2.5](docs/RELEASE_NOTES_0.2.5.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer — Library view with uniform filters and waveform player bar](screenshots/v0.1.22/library.png)
 
-> **New in v0.2.4:** **Infinite Flow & Sacred Filigree Visualizer Expansion Pack (+24 new visuals)**
-> — **12 new original lazy-loaded scenes** (48 curated palettes across raymarched carved temples,
-> liquid-chrome canyons, circle-inversion maelstroms, and unbroken multi-scale curl currents),
-> **6 new Infinite-Flow Post-FX**, and **6 new Sacred-Filigree Overlays** (bringing Visualizer totals
-> to **139 scenes, 57 Post-FX, and 47 overlays**, GPU-verified in WebGL1 & WebGL2 across standard and
-> 32:9 ultrawide viewports with spatial flash-safety checks), plus **2 community playlist fixes**
-> (standard-compliant M3U/M3U8 exports keeping `#EXTINF` and stream URLs adjacent for third-party
-> players, and custom short playlist names across **Tuner**, the bottom player bar, and **Now
-> Playing**) and the new [`packs/`](packs/README.md) community contributor hub. See the
-> [v0.2.4 Release Notes](docs/RELEASE_NOTES_0.2.4.md) or browse the full
+> **New in v0.2.5:** Five community workflow upgrades from Discussion #8 — bulletproof **Export
+> Media Pack** (pre-filled pack name, inline red validation, dialog stays open with live progress
+> and clear errors, graceful image-budget capping and unreadable-image skipping, and exact portable
+> `downloads\` folder path with highlighted **Open folder** button), a new **floating low horizontal
+> drawer** in the **Computer** tab (zero folder/artist grid reflow, zero artwork re-renders, and
+> persists across tab switches to Now Playing and back), **backup stream playlist/source notes** in
+> the Stream Address editor, **real-time stream failover status** across the player bar, Library
+> detail panel, and active card, and a **zero-jitter Subtitles button** when flipping IPTV channels.
+> See the [v0.2.5 Release Notes](docs/RELEASE_NOTES_0.2.5.md) or browse the full
 > [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -136,7 +135,7 @@ coloring.
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.4-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking — extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.5-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking — extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -189,7 +188,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 57 effects, 47 overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.4 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.5 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -206,7 +205,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.4-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.5-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

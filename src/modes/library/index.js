@@ -31,7 +31,7 @@ import {
 import {
   renderResults, renderStatus, updateSidebarCounts, updateSentinelStatus, syncCardStars, syncDidNotPlayMarks,
   syncStreamLabels, filteredItemsForCurrentView, bindLibraryVideoClearance, clearFavoriteSelection, resetFavoriteReorder,
-  markPlayingCard,
+  markPlayingCard, refreshFailoverBadge,
 } from './render.js';
 import { cancelThumbnailHydration, resetThumbnailHydrationScope } from './thumbnails.js';
 import {
@@ -214,6 +214,7 @@ export function renderLibrary(host, { showInComputer } = {}) {
   );
   if (restoredDetail) openDetail(restoredDetail);
 
+  subs.push(subscribe('stream-failover-status', refreshFailoverBadge));
   subs.push(subscribe('current-item', (item) => {
     view.currentId = item?.id || null;
     markPlayingCard(view.currentId);

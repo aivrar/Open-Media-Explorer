@@ -1068,6 +1068,7 @@ html, body {
 .player-picture { width: 64px; }
 .player-track-button { flex: none; }
 .player-track-button svg { flex: none; }
+#player-subtitles:disabled { opacity: 0.55; cursor: default; }
 #player-subtitles[aria-busy="true"] { position: relative; }
 #player-subtitles[aria-busy="true"]::after {
   content: "\2026";
@@ -2543,6 +2544,18 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 }
 .pack-dialog::backdrop { background: rgb(0 0 0 / 60%); }
 .pack-dialog form, .pack-dialog [data-pack-playlists] { display: grid; gap: 8px; }
+.pack-dialog-error, [data-media-packs] .backup-status[data-state="error"] {
+  color: var(--danger);
+  font-weight: 700;
+}
+.pack-dialog-footer {
+  position: sticky;
+  bottom: 0;
+  padding-block: 6px;
+  background: var(--bg-elev-1);
+}
+.pack-dialog-error { margin: 0 0 6px; }
+[data-pack-folder]:not([hidden]) { border-color: var(--accent); }
 .pack-dialog h2 { margin: 0 0 4px; }
 .pack-dialog fieldset { border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .pack-dialog input:not([type]) { display: block; width: 100%; }

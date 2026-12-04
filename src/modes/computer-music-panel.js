@@ -1,9 +1,11 @@
 import { albumsOf, newestAlbums } from '../lib/computer-catalog.js';
-import { mountAlbumPage, TWO_CARD_COLUMNS_WIDTH } from './computer-albums.js';
+import { mountAlbumPage } from './computer-albums.js';
 import { folderPlaybackEntries, mountFolderSongs, mountGroupedSongs } from './computer-browse.js';
 
-const PANEL_WIDTH = 390;
-const PANEL_GAP = 12;
+// The panel floats over the bottom of the results area, so opening, swapping
+// or closing it never changes the tile grid's width, columns or tiles. Below
+// this layout width it stretches to nearly the full width of the results.
+export const MUSIC_PANEL_COMPACT_WIDTH = 640;
 const tileTypes = { albums: 'album', artists: 'artist', genres: 'genre', folders: 'folder' };
 
 export function mountComputerMusicPanel(layout, {
@@ -14,9 +16,7 @@ export function mountComputerMusicPanel(layout, {
   panel.id = 'computer-music-panel';
   panel.className = 'computer-music-panel';
   panel.setAttribute('role', 'region');
-  panel.style.width = `${PANEL_WIDTH}px`;
   panel.hidden = true;
-  layout.style.columnGap = `${PANEL_GAP}px`;
   layout.append(panel);
 
   function button(text, action) {
@@ -75,10 +75,10 @@ export function mountComputerMusicPanel(layout, {
       && (dx * dx + dy * dy) <= DOUBLE_CLICK_RADIUS_PX * DOUBLE_CLICK_RADIUS_PX;
   }
 
-  // Opening or closing moves the tiles under the pointer. Catch the second
-  // press by native click count OR by short time + same spot (in case a newly
-  // shifted tile under the cursor resets event.detail to 1) so a double-click
-  // never accidentally selects whichever neighbor slid underneath.
+  // A double-click on a tile opens the panel on the first press and plays on
+  // the second. Catch the second press by native click count OR by short time
+  // + same spot (in case event.detail resets to 1) so a double-click never
+  // closes the panel again or opens whatever sits under the pointer.
   layout.addEventListener('mousedown', (event) => {
     secondPress = isFollowUpPress(event);
     suppressNextDblclick = false;
@@ -106,9 +106,7 @@ export function mountComputerMusicPanel(layout, {
   }, true);
 
   function resize() {
-    const grid = getScreen()?.viewport;
-    const gutter = (grid?.offsetWidth - grid?.clientWidth) || 0;
-    layout.classList.toggle('is-music-panel-overlay', layout.clientWidth < PANEL_WIDTH + PANEL_GAP + TWO_CARD_COLUMNS_WIDTH + gutter);
+    layout.classList.toggle('is-music-panel-compact', layout.clientWidth < MUSIC_PANEL_COMPACT_WIDTH);
   }
 
   function watchSize() {
@@ -172,11 +170,31 @@ export function mountComputerMusicPanel(layout, {
     resizeListener = null;
     details?.destroy();
     details = null;
-    panel.hidden = true;
-    layout.classList.remove('has-music-panel', 'is-music-panel-overlay');
     const screen = getScreen();
+    const grid = screen?.viewport;
+    const top = restoreFocus ? grid?.scrollTop : 0;
+    panel.hidden = true;
+    panel.classList.remove('is-restored');
+    layout.classList.remove('has-music-panel', 'is-music-panel-compact');
+    const space = grid?.firstElementChild;
+    if (top > 0 && grid.scrollTop < top && space) {
+      // The last rows can be scrolled into the drawer's bottom margin.
+      // Keep just enough room on the spacer so viewport height never changes.
+      const tail = Math.max(0, Math.ceil(top + grid.clientHeight - space.offsetHeight));
+      space.style.marginBottom = `${tail}px`;
+      grid.scrollTop = top;
+    }
     screen?.markSelection?.();
     if (restoreFocus) screen?.focusTile?.(key, index);
+  }
+
+  function reveal(restored) {
+    if (!observer && !resizeListener) watchSize();
+    panel.classList.toggle('is-restored', restored);
+    panel.hidden = false;
+    layout.classList.add('has-music-panel');
+    const space = getScreen()?.viewport?.firstElementChild;
+    if (space) space.style.marginBottom = '';
   }
 
   function open(type, next, index, event) {
@@ -200,20 +218,65 @@ export function mountComputerMusicPanel(layout, {
       close(true, true);
       return;
     }
-    const screen = getScreen();
-    const restoreAnchor = screen?.anchorTile(index);
+    // The grid keeps its width, so its scroll position and tiles stay put:
+    // only the selection marks change.
     const first = !selection;
     selection = { type, key: next.key, index };
     parents.length = 0;
-    if (first) {
-      watchSize();
-      panel.hidden = false;
-      layout.classList.add('has-music-panel');
-    }
+    if (first) reveal(false);
     show(next);
-    restoreAnchor?.();
-    screen?.markSelection();
+    getScreen()?.markSelection?.();
     closeButton.focus({ preventScroll: true });
+  }
+
+  // Plain data describing the open panel (tile, drilled-in subfolders and
+  // scroll spots), so the Computer tab can reopen it after a tab switch.
+  function snapshot() {
+    if (!selection || !item) return null;
+    const path = [];
+    let node = item;
+    for (let depth = 0; depth <= parents.length && node; depth++) {
+      path.unshift(node.key);
+      node = node.parent;
+    }
+    const location = details?.focusedRow?.() || { top: details?.viewport?.scrollTop ?? 0 };
+    return {
+      ...selection,
+      path: path[0] === selection.key ? path : [selection.key],
+      parents: path[0] === selection.key ? parents.map((entry) => ({ ...entry })) : [],
+      location: { ...location, panelTop: panel.scrollTop },
+    };
+  }
+
+  function restore(view, saved) {
+    const type = tileTypes[view];
+    if (!saved || selection || type !== saved.type) return false;
+    const root = find(type, saved.key);
+    if (!root) return false;
+    let chain = [root];
+    for (const key of saved.path?.slice(1) || []) {
+      const child = find('folder', key);
+      if (!child || child.parent !== chain.at(-1)) {
+        chain = [root];
+        break;
+      }
+      chain.push(child);
+    }
+    const drilled = chain.length > 1 && chain.length === (saved.parents?.length ?? 0) + 1;
+    selection = { type, key: root.key, index: saved.index };
+    parents.length = 0;
+    if (drilled) parents.push(...saved.parents.map((entry) => ({ ...entry })));
+    const exact = drilled || (saved.path?.length ?? 1) === 1;
+    reveal(true);
+    show(drilled ? chain.at(-1) : root, exact ? saved.location : undefined);
+    getScreen()?.markSelection?.();
+    return true;
+  }
+
+  // Reserve the grid's bottom scroll room before the grid restores its
+  // scroll position, so a saved spot near the end is not cut short.
+  function reserve(on) {
+    if (!selection) layout.classList.toggle('has-music-panel', Boolean(on));
   }
 
   function playTile(type, next) {
@@ -223,6 +286,9 @@ export function mountComputerMusicPanel(layout, {
 
   return {
     close,
+    snapshot,
+    restore,
+    reserve,
     hasDetails: () => Boolean(selection),
     selectedKey: () => selection?.key ?? null,
     markPlaying: () => details?.markPlaying(),

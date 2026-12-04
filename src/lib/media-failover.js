@@ -475,9 +475,27 @@ export async function connectMediaRelay(item, options = {}) {
   // `skipUrls`: streams that already connected for this start and did not
   // play (start-failover.js); the rest keep their order.
   const skip = new Set(Array.isArray(options.skipUrls) ? options.skipUrls : []);
-  const candidates = streamCandidatesForItem(item, {
+  const allCandidates = streamCandidatesForItem(item, {
     preferBest: options.preferBest, extraStreams: options.extraStreams, addresses,
-  }).filter((candidate) => !skip.has(candidate.url));
+  });
+  const candidates = allCandidates.filter(candidate => !skip.has(candidate.url));
+  const failed = new Set(allCandidates.map(candidate => candidate.url).filter(url => skip.has(url)));
+  function report(candidate, state) {
+    if (!addresses.ordered || !options.onStatus || options.signal?.aborted) return;
+    if (state === 'failed') failed.add(candidate.url);
+    else failed.delete(candidate.url);
+    options.onStatus({ itemId: item.id, index: allCandidates.indexOf(candidate) + 1, total: allCandidates.length,
+      url: candidate.url, state, failedUrls: [...failed] });
+  }
+  async function attempt(candidate, index, controller, tvBackup, shouldProbe) {
+    report(candidate, 'trying');
+    try {
+      return await connectCandidate(item, candidate, index, { ...settings, controller, tvBackup }, shouldProbe);
+    } catch (error) {
+      report(candidate, 'failed');
+      throw error;
+    }
+  }
   if (!candidates.length) {
     throw new MediaConnectionError('This item has no valid media stream.', { attempts: 0 });
   }
@@ -516,7 +534,7 @@ export async function connectMediaRelay(item, options = {}) {
       const entry = { controller };
       const begin = () => {
         options.onAttempt?.(candidate.url);
-        return connectCandidate(item, candidate, index, { ...settings, controller, tvBackup }, shouldProbe);
+        return attempt(candidate, index, controller, tvBackup, shouldProbe);
       };
       if (headTimer === null || batchIndex === 0) {
         entry.promise = begin();
@@ -560,9 +578,7 @@ export async function connectMediaRelay(item, options = {}) {
     if (settings.signal?.aborted) throw abortError(settings.signal.reason);
     const retryController = new AbortController();
     try {
-      const winner = await connectCandidate(item, candidates[0], 0, {
-        ...settings, controller: retryController, tvBackup: false,
-      }, true);
+      const winner = await attempt(candidates[0], 0, retryController, false, true);
       applyStreamCandidate(item, winner.candidate, addresses);
       return winner.relay;
     } catch (retryError) {

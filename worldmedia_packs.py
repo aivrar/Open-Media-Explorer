@@ -35,7 +35,7 @@ from worldmedia_station_images import (
 
 MAX_ZIP = 32 * 1024 * 1024
 MAX_TOTAL = 64 * 1024 * 1024
-MAX_MEMBERS = 500
+MAX_MEMBERS = 2000
 MAX_MANIFEST = 8 * 1024 * 1024
 MAX_ENCODED_ZIP = 4 * ((MAX_ZIP + 2) // 3)
 IMPORT_BODY_LIMIT = MAX_ENCODED_ZIP + MAX_PROFILE_FILE_BYTES
@@ -327,7 +327,7 @@ def _pack_profile(paths):
 
 
 def _profile_groups(values):
-    groups = json.loads(values.get(FAVORITE_GROUPS_KEY, '{}'))
+    groups = json.loads(values.get(FAVORITE_GROUPS_KEY, '').strip() or '{}')
     if not isinstance(groups, dict) or groups.get('version') != 1:
         return [], {}
     _require(isinstance(groups.get('groups'), list) and isinstance(groups.get('assign', {}), dict),
@@ -344,7 +344,7 @@ def _profile_groups(values):
 
 
 def _legacy_images(values):
-    doc = json.loads(values.get('worldmedia.stationimageowners.v1', '{}'))
+    doc = json.loads(values.get('worldmedia.stationimageowners.v1', '').strip() or '{}')
     if not isinstance(doc, dict) or doc.get('version') != 1:
         return {}, set()
     owners = {}
@@ -356,6 +356,66 @@ def _legacy_images(values):
                 if isinstance(identity, str):
                     owners.setdefault(identity, []).append(key)
     return owners, {key for key in doc.get('hidden', []) if isinstance(key, str)}
+
+
+def _write_pack(archive, members, manifest, attachments, images, token):
+    def manifest_bytes():
+        return (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode()
+
+    def write(path, data, compression=zipfile.ZIP_DEFLATED):
+        if token and (token.encode() in data or token in path):
+            raise ValueError('Pack contains a private session token.')
+        archive.writestr(path, data, compress_type=compression)
+
+    for path, data in members.items():
+        write(path, data)
+    # Pictures are already compressed formats. Store them verbatim so their
+    # ZIP cost is known before writing. Reserve both headers for each member,
+    # the end record, and the manifest (stored verbatim for this estimate).
+    directory = zipfile.sizeEndCentDir + sum(zipfile.sizeCentralDir + len(path.encode()) for path in members)
+    headers = zipfile.sizeFileHeader + zipfile.sizeCentralDir
+    zip_used = archive.fp.tell() + directory + headers + 2 * len('pack.json')
+    manifest_bound = len(manifest_bytes())
+    total_used = members.size
+    _require(manifest_bound <= MAX_MANIFEST, 'Pack manifest is too large.')
+    refs = set()
+    skipped_images = 0
+    for picture, targets in attachments.items():
+        try:
+            data, mime, _ = images.read(picture)
+            ext = PICTURE_EXT[mime]
+        except (ApiError, OSError, ValueError, KeyError):
+            skipped_images += 1
+            continue
+        ref = 'images/' + hashlib.sha256(data).hexdigest() + ext
+        fresh = ref not in refs
+        size = len(data) if fresh else 0
+        # Allow for JSON quoting, indentation and delimiters at each use.
+        growth = sum(len(json.dumps(key)) + len(ref) + 24 for _, key in targets)
+        next_manifest = manifest_bound + growth
+        cost = size + headers + 2 * len(ref) if fresh else 0
+        if (len(members) + len(refs) + int(fresh) + 1 > MAX_MEMBERS
+                or next_manifest > MAX_MANIFEST or total_used + size + next_manifest > MAX_TOTAL
+                or zip_used + cost + next_manifest > MAX_ZIP):
+            skipped_images += 1
+            continue
+        if fresh:
+            write(ref, data, zipfile.ZIP_STORED)
+            refs.add(ref)
+        for target, key in targets:
+            target[key] = ref
+        total_used += size
+        zip_used += cost
+        manifest_bound = next_manifest
+    for desc in manifest['playlists']:
+        if not desc.get('images'):
+            desc.pop('images', None)
+    raw = manifest_bytes()
+    members.add('pack.json', raw)
+    # A deflated manifest can be slightly larger than the original when
+    # incompressible. Use stored bytes when pictures consumed ZIP headroom.
+    write('pack.json', raw, zipfile.ZIP_STORED if refs else zipfile.ZIP_DEFLATED)
+    return len(refs), skipped_images
 
 
 def export_pack(body, paths, store, images, *, token=''):
@@ -374,7 +434,7 @@ def export_pack(body, paths, store, images, *, token=''):
     members = _ArchiveFiles()
     listed = images.listing()['images'] if body.get('include_images', True) else []
     pictures = {p['key']: p['id'] for p in listed}
-    image_refs = {}
+    attachments = {}
     owners, hidden = _legacy_images(values)
     bound = {key for keys in owners.values() for key in keys}
 
@@ -382,20 +442,13 @@ def export_pack(body, paths, store, images, *, token=''):
     names = body.get('favorite_names', favorite_names(values))
     _require(isinstance(names, dict), 'Invalid favorite names.')
 
-    def image_for(item):
-        if not pictures:
-            return ''
+    def request_picture(item, target, field):
         item = {**item, 'custom_name': names.get(item['id'], item.get('custom_name'))}
         keys = _picture_keys(item, owners, bound, hidden, displayed)
         picture = next((pictures[k] for k in keys if k in pictures), None)
-        if picture and picture not in image_refs:
-            data, mime, _ = images.read(picture)
-            ext = PICTURE_EXT.get(mime)
-            ref = 'images/' + hashlib.sha256(data).hexdigest() + ext if ext else ''
-            if ref:
-                members.add(ref, data)
-            image_refs[picture] = ref
-        return image_refs.get(picture, '')
+        if picture:
+            attachments.setdefault(picture, []).append((target, field))
+        return picture
 
     playlists = []
     policy = _PackFilter()
@@ -416,9 +469,13 @@ def export_pack(body, paths, store, images, *, token=''):
         desc = {'id': entry['id'], 'file': path, 'name': title, 'default_type': entry['default_type']}
         if pictures:
             portable = parse_playlist(text, entry['default_type'])['items']
-            refs = {row['id']: ref for original, row in zip(originals, portable) if (ref := image_for(original))}
-            if refs:
-                desc['images'] = refs
+            desc['images'] = {}
+            # Filtering or promoting a backup can give two rows the same portable ID.
+            attached = set()
+            for original, row in zip(originals, portable):
+                key = row['id']
+                if key not in attached and request_picture(original, desc['images'], key):
+                    attached.add(key)
         playlists.append(desc)
 
     favorites, categories = [], []
@@ -442,17 +499,12 @@ def export_pack(body, paths, store, images, *, token=''):
                              'custom_name': names.get(key, item.get('custom_name')),
                              'categories': item.get('categories', assignments.get(key, []))}, policy)
             if row:
-                if ref := image_for(item):
-                    row['image'] = ref
+                if pictures:
+                    request_picture(item, row, 'image')
                 favorites.append(row)
     manifest = {'format': 'worldmedia-pack', 'version': 1, 'name': name, 'description': _text(body.get('description'), 240),
                 'exported_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'media_types': types,
                 'playlists': playlists, 'categories': categories, 'favorites': favorites}
-    raw = (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode()
-    _require(len(raw) <= MAX_MANIFEST, 'Pack manifest is too large.')
-    members.add('pack.json', raw)
-    if token and any(token.encode() in data or token in path for path, data in members.items()):
-        raise ValueError('Pack contains a private session token.')
     root = _destination(paths)
     stem = sanitize_filename(name + '-pack', 'zip')[:-4]
     if not filename_allowed(stem + '.zip'):
@@ -461,8 +513,7 @@ def export_pack(body, paths, store, images, *, token=''):
         temporary = Path(handle.name)
     try:
         with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED) as archive:
-            for path, data in members.items():
-                archive.writestr(path, data)
+            image_count, skipped_images = _write_pack(archive, members, manifest, attachments, images, token)
         _require(temporary.stat().st_size <= MAX_ZIP, 'Compressed pack exceeds 32 MiB.')
         for copy in range(1, 101):
             suffix = '' if copy == 1 else f' ({copy})'
@@ -476,9 +527,9 @@ def export_pack(body, paths, store, images, *, token=''):
             raise ValueError('Choose another pack name.')
     finally:
         temporary.unlink(missing_ok=True)
-    return {'ok': True, 'filename': final.name, 'path': str(final), **policy.counts(),
+    return {'ok': True, 'filename': final.name, 'path': str(final), 'skipped_images': skipped_images, **policy.counts(),
             'summary': {'playlists': len(playlists), 'categories': len(categories), 'favorites': len(favorites),
-                        'images': sum(p.startswith('images/') for p in members)}}
+                        'images': image_count}}
 
 
 def _archive_files(data):
@@ -493,7 +544,7 @@ def _archive_files(data):
     with zipfile.ZipFile(stream) as archive:
         infos = archive.infolist()
         _require(len(infos) <= MAX_MEMBERS and sum(i.file_size for i in infos) <= MAX_TOTAL,
-                 'Pack exceeds 500 files or 64 MiB uncompressed.')
+                 f'Pack exceeds {MAX_MEMBERS} files or 64 MiB uncompressed.')
         for info in infos:
             path = info.orig_filename
             parent, _, leaf = path.partition('/')

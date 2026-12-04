@@ -59,10 +59,14 @@ export function renderComputer(host, {
   const trail = previous?.trail || [];
   let restore = previous?.location;
   let foldersOpen = previous?.foldersOpen ?? false;
+  // The songs panel that was open when the user left the tab. It reopens on
+  // the first render that shows the same tile view; Close or Escape clears it.
+  let pendingPanel = previous?.panel;
   let panelFolders = snapshot.loaded ? snapshot.folders : undefined;
   let screen;
   let screenType;
   let tilesUsePanel = false;
+  let panelView = null;
   let mounted;
   let sortedLists = new WeakMap();
   let groupIndices = new WeakMap();
@@ -118,6 +122,7 @@ export function renderComputer(host, {
 
   const toolbar = element('div', 'computer-toolbar');
   function chooseView(kind, value) {
+    pendingPanel = undefined;
     musicPanel.close(false);
     preferences[kind] = value;
     if (appState === getState) {
@@ -235,6 +240,7 @@ export function renderComputer(host, {
 
   function chooseKind(kind) {
     if (preferences.kind === kind) return;
+    pendingPanel = undefined;
     musicPanel.close(false);
     preferences.kind = kind;
     clearTrail();
@@ -242,6 +248,7 @@ export function renderComputer(host, {
   }
 
   function open(type, key, origin) {
+    pendingPanel = undefined;
     trail.push({ type, key, origin, query: preferences.search });
     setSearch('');
     render(true);
@@ -528,6 +535,24 @@ export function renderComputer(host, {
   }
 
   function render(resetScroll = false, saved, force = false) {
+    panelView = null;
+    renderScreen(resetScroll, saved, force);
+    settlePanel();
+  }
+
+  function settlePanel() {
+    if (!pendingPanel) return;
+    if (panelView && musicPanel.restore(panelView, pendingPanel)) {
+      pendingPanel = undefined;
+      return;
+    }
+    musicPanel.reserve(false);
+    if (musicPanel.hasDetails() || (snapshot.loaded && (snapshot.items.length || content.hidden))) {
+      pendingPanel = undefined;
+    }
+  }
+
+  function renderScreen(resetScroll, saved, force) {
     retryStars.hidden = true;
     results.hidden = false;
     summary.removeAttribute('title');
@@ -578,6 +603,8 @@ export function renderComputer(host, {
     const usePanel = kind === 'music' && !trail.length && !query.trim()
       && ['albums', 'artists', 'genres', 'folders'].includes(type);
     if (!usePanel) musicPanel.close(false);
+    panelView = usePanel ? type : null;
+    if (pendingPanel && usePanel) musicPanel.reserve(true);
     if (screenType !== type || tilesUsePanel !== usePanel) resetScreen(type);
     tilesUsePanel = usePanel;
     if (!trail.some(({ type }) => type === 'genre')) genreAlbums = undefined;
@@ -787,6 +814,7 @@ export function renderComputer(host, {
       trail,
       foldersOpen,
       location: screenLocation(musicPanel.selectedKey()) || restore,
+      panel: musicPanel.snapshot() || pendingPanel,
     });
     controller.abort();
     unsubscribeShuffle();

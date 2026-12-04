@@ -6,7 +6,7 @@ import { clearPlayedStationAddress, clearPlayedStream } from './played-streams.j
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import { emit } from './state.js';
 import {
-  cleanStreamAddress, MAX_BACKUP_STREAMS, stationStreamDocument, writeStationStreamEdits,
+  cleanStreamAddress, cleanStreamNote, MAX_BACKUP_STREAMS, stationStreamDocument, writeStationStreamEdits,
 } from './station-stream-addresses.js';
 
 const invalidAddress = 'Enter a public HTTP or HTTPS address without a username or password.';
@@ -37,13 +37,21 @@ export async function saveStationStreams(item, value, { request = controlRequest
   const imported = item._extra?.backupStreamUrls || [];
   const keptBackups = JSON.stringify(backups) === JSON.stringify(imported) ? null : backups;
   const previous = doc.edits.get(item.id);
-  if ((previous?.main || '') === main && JSON.stringify(previous?.backups ?? null) === JSON.stringify(keptBackups)) {
+  const notes = {};
+  const provided = value.notes ?? previous?.notes;
+  for (const url of backups) {
+    const note = cleanStreamNote(provided?.[url]);
+    if (note) notes[url] = note;
+  }
+  const hasNotes = Object.keys(notes).length > 0;
+  const addressesChanged = (previous?.main || '') !== main || JSON.stringify(previous?.backups ?? null) !== JSON.stringify(keptBackups);
+  if (!addressesChanged && JSON.stringify(previous?.notes || {}) === JSON.stringify(notes)) {
     return false;
   }
 
   // Use the same native URL checks as playlist imports, without fetching any stream.
   const urls = [...(main ? [main] : []), ...(keptBackups || [])];
-  if (urls.length) await request('/api/v1/playlists/validate-stream-addresses', {
+  if (addressesChanged && urls.length) await request('/api/v1/playlists/validate-stream-addresses', {
     method: 'POST', body: { urls }, ownConnection: true, signal,
   });
 
@@ -53,13 +61,15 @@ export async function saveStationStreams(item, value, { request = controlRequest
     throw new Error('The saved station changed. Open the editor again and retry.');
   }
   const edits = new Map(latest.edits);
-  if (main || keptBackups) edits.set(item.id, { main, backups: keptBackups });
+  if (main || keptBackups || hasNotes) edits.set(item.id, { main, backups: keptBackups, ...(hasNotes && { notes }) });
   else edits.delete(item.id);
   writeStationStreamEdits(edits, { checkBudget: true });
   scheduleProfileHandoff();
-  clearPlayedStationAddress(item.id);
-  emit('station-streams-change', item.id);
-  clearDidNotPlay(item.id);
+  if (addressesChanged) {
+    clearPlayedStationAddress(item.id);
+    emit('station-streams-change', item.id);
+    clearDidNotPlay(item.id);
+  }
   if (safeExternalUrl(previous?.main || original) !== safeExternalUrl(main || original)) {
     clearPlayedStream(item.id);
   }

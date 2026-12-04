@@ -10,10 +10,13 @@ import { markDidNotPlay, didNotPlayAt, forgetLoadedDidNotPlay } from '../src/lib
 import {
   forgetLoadedPlayedStreams, lastPlayedStationAddress, rememberPlayedStationAddress, rememberPlayedStream, stationStreamLabel,
 } from '../src/lib/played-streams.js';
-import { addFavorite, clearCache, getState, removeFavorite } from '../src/lib/state.js';
-import { importPlaylistFile, removePlaylist } from '../src/lib/playlists.js';
-import { MAX_STATION_STREAM_BYTES, stationStreamAddresses, STATION_STREAMS_KEY } from '../src/lib/station-stream-addresses.js';
+import { addFavorite, clearCache, emit, getState, removeFavorite } from '../src/lib/state.js';
+import { importPlaylistFile, playlistForStream, removePlaylist } from '../src/lib/playlists.js';
+import { MAX_STATION_STREAM_BYTES, stationStreamAddresses, stationStreamNotes, streamSourceNote, STATION_STREAMS_KEY } from '../src/lib/station-stream-addresses.js';
 import { saveStationStreams } from '../src/lib/station-stream-edit.js';
+import { refreshFailoverBadge } from '../src/modes/library/render.js';
+import { ui } from '../src/modes/library/shell-refs.js';
+import { view } from '../src/modes/library/state.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
 const original = 'https://station.example/live.mp3';
@@ -182,7 +185,7 @@ test('the editor store refuses a save over its UTF-8 budget and keeps saved addr
   const request = async () => {};
   const stationAt = (index) => ({ ...station, id: `budget:${index}` });
   const valueAt = (index) => ({
-    main: `https://station.example/${index}/${'é'.repeat(4000)}`,
+    main: `https://station.example/${index}/${'\u00e9'.repeat(4000)}`,
     backups: Array.from({ length: 5 }, (_, backup) => `https://backup.example/${backup}/${'x'.repeat(4000)}`),
   });
   const count = Math.floor(MAX_STATION_STREAM_BYTES / 28_200);
@@ -344,6 +347,55 @@ test('the editor supports ownership, cancel, adding, reordering, removing, and r
   assert.deepEqual(draft.at(-1), { main: original, backups: [backup2] });
 });
 
+test('editor shows imported sources, keeps the note with its row and follows live progress until destroyed', async t => {
+  setup(t);
+  const item = { ...station, _extra: { backupStreamUrls: [backup1, backup2] } };
+  addFavorite(item);
+  const src = { ...station, id: 'playlist:badge', stream_url: 'https://BACKUP.example.:443/one' };
+  await importPlaylistFile(new File(['one'], 'sources.m3u'), 'radio', async path => path.endsWith('/import')
+    ? { playlist: { id: 'test-badges', name: 'XUMO', items: [src] } } : { playlists: [] });
+  t.after(() => removePlaylist('test-badges', async () => {}));
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => Object.assign(new FakeElement('', tag), {
+    replaceChildren() { this.children = []; }, focus() {},
+  }) };
+  t.after(() => { globalThis.document = previous; });
+  const editor = createStreamAddressEditor(item, {
+    save: (item, edits) => saveStationStreams(item, edits, { request: async () => {} }),
+  });
+  t.after(editor.destroy);
+  const find = (node, label) => node.getAttribute('aria-label') === label ? node
+    : node.children.map(child => find(child, label)).find(Boolean);
+  const click = node => node.dispatchEvent(new Event('click'));
+  click(editor.button);
+  const list = find(editor.form, 'Backup addresses');
+  const badge = index => list.children[index].children.find(el => el.className === 'detail-stream-source');
+  const pill = index => list.children[index].children.find(el => el.className === 'detail-address-status');
+  assert.equal(badge(0).textContent, 'XUMO');
+  assert.equal(badge(1).hidden, true);
+  find(editor.form, 'Note for backup 1').value = ' Regional ';
+  click(find(editor.form, 'Move backup 1 down'));
+  assert.equal(badge(1).textContent, 'XUMO');
+  assert.equal(find(editor.form, 'Note for backup 2').value, ' Regional ');
+  editor.form.dispatchEvent(new Event('submit', { cancelable: true }));
+  await new Promise(resolve => setImmediate(resolve));
+  click(editor.button);
+  assert.equal(find(editor.form, 'Note for backup 2').value, 'Regional');
+  const status = { itemId: item.id, index: 3, total: 3, url: backup1, failedUrls: [original, backup2],
+    sourceNote: 'Regional', state: 'trying' };
+  emit('stream-failover-status', status);
+  assert.equal(pill(0).textContent, 'Failed');
+  assert.equal(pill(1).textContent, 'Trying...');
+  emit('stream-failover-status', { ...status, state: 'playing', failedUrls: [] });
+  assert.equal(pill(1).textContent, 'Playing');
+  assert.equal(pill(0).hidden, true);
+  emit('stream-failover-status', null);
+  assert.equal(pill(1).hidden, true);
+  editor.destroy();
+  emit('stream-failover-status', status);
+  assert.equal(editor.summary.textContent, '');
+});
+
 test('a type migration moves the addresses and rolls back if they cannot be saved', async (t) => {
   setup(t);
   addFavorite(station);
@@ -374,9 +426,9 @@ test('address edits cannot grow the combined UTF-8 profile past the handoff limi
   addFavorite(station);
   const bytes = new TextEncoder();
   const before = Object.values(captureProfileStorage()).reduce((total, value) => total + bytes.encode(value).length, 0);
-  localStorage.setItem('worldmedia.settings.v1', 'é'.repeat(Math.floor((2 * 1024 * 1024 - before - 200) / 2)));
+  localStorage.setItem('worldmedia.settings.v1', '\u00e9'.repeat(Math.floor((2 * 1024 * 1024 - before - 200) / 2)));
   assert.doesNotThrow(() => captureProfileStorage());
-  const main = `https://station.example/${'é'.repeat(150)}`;
+  const main = `https://station.example/${'\u00e9'.repeat(150)}`;
   await assert.rejects(saveStationStreams(station, { main, backups: [] }, { request: async () => {} }), /profile is full/i);
   assert.equal(localStorage.getItem(STATION_STREAMS_KEY), null);
 });
@@ -436,4 +488,76 @@ test('stream address editor ignores blank backup fields on save and rejects dupl
   await submit();
   assert.equal(editor.form.hidden, true);
   assert.deepEqual(stationStreamAddresses(station), { main: replacement, backups: [backup2], ordered: true });
+});
+
+test('backup notes sanitize, follow reordered addresses and survive profile transfer', async t => {
+  setup(t);
+  const item = { ...station, _extra: { backupStreamUrls: [backup1, backup2] } };
+  addFavorite(item);
+  const source = { ...station, id: 'playlist:source', stream_url: 'https://BACKUP.example.:443/one#source' };
+  await importPlaylistFile(new File(['one'], 'plex.m3u'), 'radio', async path => path.endsWith('/import')
+    ? { playlist: { id: 'plex', name: 'PLEX', items: [source] } } : { playlists: [] });
+  assert.equal(playlistForStream(backup1), 'PLEX');
+  assert.equal(playlistForStream(backup1 + '/'), '');
+  assert.equal(playlistForStream(backup1 + '?alt=1'), '');
+  assert.equal(playlistForStream(backup1.replace('https:', 'http:')), '');
+  const options = { request: async () => {} };
+  await saveStationStreams(item, { main: original, backups: [backup1, backup2], notes: {
+    [backup1]: ' \u202eStereo\u0000 ', [backup2]: 'x'.repeat(45),
+  } }, options);
+  assert.equal(stationStreamNotes(item)[backup2].length, 40);
+  assert.equal(streamSourceNote(item, backup1), 'Stereo');
+  const transferred = memoryStorage();
+  restoreProfileStorageValues(captureProfileStorage(localStorage), transferred);
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: transferred });
+  assert.equal(stationStreamNotes(item)[backup1], 'Stereo');
+  await saveStationStreams(item, { main: original, backups: [backup2, backup1] }, options);
+  assert.equal(streamSourceNote(item, backup1), 'Stereo');
+  await saveStationStreams(item, { main: original, backups: [backup1, backup2], notes: {} }, options);
+  assert.equal(stationStreamNotes(item), undefined);
+  assert.equal(streamSourceNote(item, backup1), 'PLEX');
+  await removePlaylist('plex', async () => {});
+  assert.equal(streamSourceNote(item, backup1), '');
+});
+
+test('playback finds saved notes and playlist sources for a Unicode backup URL', async t => {
+  setup(t);
+  const raw = 'https://example.org/caf\u00e9/live';
+  const encoded = 'https://example.org/caf%C3%A9/live';
+  const item = { ...station, _extra: { backupStreamUrls: [raw] } };
+  addFavorite(item);
+  await saveStationStreams(item, { main: original, backups: [raw], notes: { [raw]: 'Cafe feed' } });
+  assert.equal(streamSourceNote(item, encoded), 'Cafe feed');
+  assert.equal(streamSourceNote(item, 'https://example.org/caf%c3%a9/live'), 'Cafe feed');
+
+  const source = { ...station, id: 'playlist:cafe', stream_url: raw };
+  await importPlaylistFile(new File(['one'], 'cafe.m3u'), 'radio', async path => path.endsWith('/import')
+    ? { playlist: { id: 'cafe', name: 'Cafe Playlist', items: [source] } } : { playlists: [] });
+  t.after(() => removePlaylist('cafe', async () => {}));
+  assert.equal(playlistForStream(encoded), 'Cafe Playlist');
+  assert.equal(streamSourceNote(item, encoded), 'Cafe feed');
+});
+
+test('only the active Library card gets the temporary backup badge and it clears when settled', t => {
+  const previous = { host: ui.resultsHost, id: view.currentId, document: globalThis.document };
+  t.after(() => {
+    ui.resultsHost = previous.host;
+    view.currentId = previous.id;
+    globalThis.document = previous.document;
+  });
+  globalThis.document = { createElement: tag => new FakeElement('', tag) };
+  const card = { dataset: { id: station.id }, __item: station, __thumb: new FakeElement() };
+  const neighbor = { dataset: { id: 'other' }, __thumb: new FakeElement() };
+  ui.resultsHost = { children: [card, neighbor] };
+  view.currentId = station.id;
+  const status = { itemId: station.id, index: 2, total: 3, state: 'trying' };
+  refreshFailoverBadge(status);
+  const badge = card.__thumb.children[0];
+  assert.equal(badge.textContent, 'Trying backup 2/3...');
+  refreshFailoverBadge({ ...status, state: 'playing' });
+  assert.equal(badge.removed, true);
+  refreshFailoverBadge(status);
+  refreshFailoverBadge(null);
+  assert.equal(card.__thumb.children[1].removed, true);
+  assert.equal(neighbor.__thumb.children.length, 0);
 });

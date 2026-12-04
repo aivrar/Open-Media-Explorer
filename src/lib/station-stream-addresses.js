@@ -1,7 +1,7 @@
 /** Saved station addresses use the same stable item IDs as favorites. */
 import { isSavedItem } from './did-not-play-view.js';
 import { safeExternalUrl } from './item-model.js';
-import { loadPlaylists, playlistsLoaded } from './playlists.js';
+import { loadPlaylists, playlistForStream, playlistName, playlistStreamKey, playlistsLoaded } from './playlists.js';
 import { checkProfileStorageBudget, ProfileStorageBudgetError } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import { emit } from './state.js';
@@ -20,6 +20,22 @@ export function cleanStreamAddress(value) {
   return /^https?:\/\//i.test(url) && !/[\u0000-\u0020\u007f|]/.test(url) && safeExternalUrl(url) ? url : '';
 }
 
+export function cleanStreamNote(value) {
+  return typeof value === 'string' ? [...playlistName(value)].slice(0, 40).join('').trim() : '';
+}
+
+export function stationStreamNotes(item) {
+  return item?.id && isSavedItem(item.id) ? stationStreamDocument().edits.get(item.id)?.notes : undefined;
+}
+
+export function streamSourceNote(item, url) {
+  const key = playlistStreamKey(url);
+  if (!key) return '';
+  const notes = stationStreamNotes(item);
+  const match = notes && Object.keys(notes).find(address => playlistStreamKey(address) === key);
+  return notes?.[match] || playlistForStream(url);
+}
+
 function readDocument(raw) {
   try {
     const doc = JSON.parse(raw);
@@ -34,7 +50,16 @@ function readDocument(raw) {
       const backups = Array.isArray(value.backups)
         ? Object.freeze(value.backups.slice(0, MAX_BACKUP_STREAMS).map(cleanStreamAddress).filter(Boolean))
         : null;
-      if (main || backups) edits.set(id, Object.freeze({ main, backups }));
+      const notes = {};
+      for (const [url, text] of Object.entries(value.notes || {}).slice(0, MAX_BACKUP_STREAMS)) {
+        const address = cleanStreamAddress(url);
+        const note = cleanStreamNote(text);
+        if (address && note) notes[address] = note;
+      }
+      const hasNotes = Object.keys(notes).length > 0;
+      if (main || backups || hasNotes) edits.set(id, Object.freeze({
+        main, backups, ...(hasNotes && { notes: Object.freeze(notes) }),
+      }));
     }
     return { edits, locked: false };
   } catch (_) {

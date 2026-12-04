@@ -80,6 +80,66 @@ class PackTests(BackupTestCase):
         self.assertTrue(Path(result['path']).exists())
         self.assertEqual(len(self.download_files()), 2)
 
+    def test_sparse_heavy_profile_exports_with_unreadable_picture(self):
+        rows = [favorite(id=f'favorite:{i}', title=f'Station {i}', stream_url=f'https://example.org/{i}')
+                for i in range(145)]
+        self.write_profile(rows, **{packs.FAVORITE_GROUPS_KEY: '  ', 'worldmedia.stationimageowners.v1': ''})
+        for item in rows[:2]:
+            self.images.save(item['title'], png(), station_id=item['id'])
+        self.save_list()
+        self.save_list('Other', filename='second.m3u8')
+        read = self.images.read
+        good = read(self.images.listing()['images'][0]['id'])
+        for failure in (packs.ApiError(404, 'MISSING', 'Missing'), OSError('unreadable'), ValueError('invalid')):
+            with self.subTest(failure=failure), patch.object(self.images, 'read', side_effect=[failure, good]):
+                result = self.export()
+                self.assertEqual(result['skipped_images'], 1)
+                self.assertEqual(result['summary'], dict(playlists=2, categories=0, favorites=145, images=1))
+                with zipfile.ZipFile(result['path']) as out:
+                    manifest = json.loads(out.read('pack.json'))
+                    self.assertFalse(manifest['favorites'][0].get('image'))
+                    self.assertEqual(out.read(manifest['favorites'][1]['image']), png())
+
+    def test_export_reserves_playlist_and_manifest_before_adding_pictures(self):
+        rows = [favorite(id=f'station:{i}', title=f'Station {i}', stream_url=f'https://example.org/{i}')
+                for i in range(4)]
+        for index, row in enumerate(rows):
+            self.images.save(row['title'], png(shade=index), station_id=row['id'])
+        self.save_list()
+        base = Path(self.export(favorites=rows, include_images=False)['path'])
+        with zipfile.ZipFile(base) as out:
+            required = sum(info.file_size for info in out.infolist())
+        for limit, cap, kept in [('MAX_MEMBERS', 3, 1), ('MAX_TOTAL', required + 32, 0),
+                                 ('MAX_ZIP', base.stat().st_size + 32, 0)]:
+            with self.subTest(limit=limit), patch.object(packs, limit, cap):
+                result = self.export(favorites=rows)
+                self.assertEqual(result['skipped_images'], 4 - kept)
+                with zipfile.ZipFile(result['path']) as out:
+                    doc = json.loads(out.read('pack.json'))
+                    self.assertEqual(len(doc['favorites']), 4)
+                    self.assertIn(doc['playlists'][0]['file'], out.namelist())
+                    self.assertEqual(sum(bool(row.get('image')) for row in doc['favorites']), kept)
+                    self.assertEqual(sum(key.startswith('images/') for key in out.namelist()), kept)
+
+    def test_oversized_image_leaves_room_for_a_later_small_image(self):
+        rows = [favorite(id=f'station:{i}', title=f'Station {i}', stream_url=f'https://example.org/{i}')
+                for i in range(2)]
+        small = png()
+        large = png(512, 512)
+        for row, data in zip(rows, (large, small)):
+            self.images.save(row['title'], data, station_id=row['id'])
+        base = self.export(favorites=rows, include_images=False)
+        with zipfile.ZipFile(base['path']) as out:
+            manifest_size = out.getinfo('pack.json').file_size
+        with patch.object(packs, 'MAX_TOTAL', manifest_size + len(small) + 256):
+            result = self.export(favorites=rows)
+        self.assertEqual(result['skipped_images'], 1)
+        self.assertEqual(result['summary']['images'], 1)
+        with zipfile.ZipFile(result['path']) as out:
+            first, second = json.loads(out.read('pack.json'))['favorites']
+            self.assertNotIn('image', first)
+            self.assertEqual(out.read(second['image']), small)
+
     def test_share_only_sanitized_fields_and_live_profile_override(self):
         self.write_profile([favorite(id='stale')])
         rows = [favorite(stream_url='https://example.org/play?token=SECRET'),
@@ -394,6 +454,12 @@ https://example.org/three"""
                 self.load(invalid)
         self.assertFalse(self.store.path.exists())
         self.assertFalse(self.images.listing()['images'])
+
+    def test_accepts_2000_members_and_refuses_the_next_one(self):
+        entries = [(f'images/{i}.png', b'x') for i in range(1999)]
+        self.assertEqual(len(packs._archive_files(archive(extra=entries))), 2000)
+        with self.assertRaises(ValueError):
+            packs._archive_files(archive(extra=[*entries, ('images/extra.png', b'x')]))
 
     def test_zip_file_count_compressed_and_uncompressed_budgets(self):
         raw = archive(extra=[('images/a.png', b'0' * 65536)])

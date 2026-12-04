@@ -4,6 +4,22 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.5
+
+Five community workflow & polish upgrades from Discussion #8: hardened
+**Export Media Pack** (pre-filled pack name, inline red validation, dialog stays
+open during export and on errors, exact portable `downloads\` path with
+highlighted **Open folder** button, `2,000`-member cap, per-image budget and
+unreadable-image skipping), converted the **Computer** tab music drawer into a
+**floating low horizontal overlay panel** that never reflows grid columns or
+re-renders folder artwork and persists across tab switches to Now Playing and
+back, added **playlist badges and optional manual notes** beside backup stream
+addresses, added **real-time stream failover status** across the player bar,
+Library detail panel, and active card, and stabilized the **Subtitles** button
+slot during IPTV channel switches.
+[Release notes](../RELEASE_NOTES_0.2.5.md) ·
+[Verification record](../RELEASE_RECORD_0.2.5.md)
+
 ## v0.2.4
 
 **Infinite Flow & Sacred Filigree Visualizer Expansion Pack (+24 new visuals)**

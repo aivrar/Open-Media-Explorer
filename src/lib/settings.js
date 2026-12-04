@@ -48,7 +48,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.4';
+const VERSION = '0.2.5';
 
 function buildModal() {
   const state = getState();
@@ -346,16 +346,16 @@ function buildModal() {
             <div>
               <label>Media Packs (Share &amp; Import)</label>
               <span class="description">Share playlists, favorites and station pictures. Importing adds to your collection.</span>
-              <span class="description backup-status" role="status" aria-live="polite"></span>
+              <span id="pack-settings-status" class="description backup-status" role="status" aria-live="polite"></span>
             </div>
             <div class="backup-actions">
               <button type="button" class="btn" data-pack-export>Export Pack...</button>
               <button type="button" class="btn" data-pack-import>Import Pack...</button>
               <input type="file" accept=".zip" aria-label="Choose media pack" hidden />
-              <button type="button" class="btn" data-pack-folder hidden>Open folder</button>
+              <button type="button" class="btn" data-pack-folder aria-describedby="pack-settings-status" hidden>Open folder</button>
             </div>
             <dialog class="pack-dialog" aria-labelledby="pack-dialog-title">
-              <form>
+              <form novalidate>
                 <h2 id="pack-dialog-title">Export media pack</h2>
                 <label>Pack name<input name="packName" required maxlength="80" /></label>
                 <label>Description (optional)<input name="description" maxlength="240" /></label>
@@ -367,9 +367,12 @@ function buildModal() {
                 <fieldset><legend>Playlists</legend><div data-pack-playlists></div></fieldset>
                 <label><input type="checkbox" name="favorites" checked /> Include favorites &amp; chips</label>
                 <label><input type="checkbox" name="images" checked /> Include custom images</label>
-                <div class="backup-actions">
-                  <button type="button" class="btn" data-pack-cancel>Cancel</button>
-                  <button type="submit" class="btn">Export pack</button>
+                <div class="pack-dialog-footer">
+                  <p class="pack-dialog-error" role="alert" hidden></p>
+                  <div class="backup-actions">
+                    <button type="button" class="btn" data-pack-cancel>Cancel</button>
+                    <button type="submit" class="btn" aria-live="polite">Export pack</button>
+                  </div>
                 </div>
               </form>
             </dialog>

@@ -1,14 +1,16 @@
-import { cleanStreamAddress, MAX_BACKUP_STREAMS, numberedStationAddresses, stationStreamAddresses } from '../../lib/station-stream-addresses.js';
+import { cleanStreamAddress, MAX_BACKUP_STREAMS, numberedStationAddresses, stationStreamAddresses, stationStreamNotes } from '../../lib/station-stream-addresses.js';
 import { canEditStationStreams, saveStationStreams } from '../../lib/station-stream-edit.js';
+import { loadPlaylists, playlistForStream } from '../../lib/playlists.js';
 import { subscribe } from '../../lib/state.js';
 import { safeExternalUrl } from '../../lib/item-model.js';
 import { MEDIA_ADVANCING_EVENT } from '../../lib/play-clock.js';
 import { lastPlayedStationAddress, onPlayedStreamChange } from '../../lib/played-streams.js';
-import { playingStationAddress } from '../../lib/player.js';
+import { playingStationAddress, streamFailoverStatus } from '../../lib/player.js';
 import { el } from './utils.js';
 
 const FORM_ID = 'library-detail-stream-addresses';
 const MAIN_ID = 'library-detail-main-stream-address';
+const ADDRESS_STATES = { trying: 'Trying...', playing: 'Playing', failed: 'Failed' };
 const DUPLICATE_MESSAGE = 'Use a different address for each stream.';
 
 function button(text, onClick, attrs = {}) {
@@ -23,6 +25,8 @@ function addressInput(attrs) {
 }
 
 export function createStreamAddressEditor(item, { save = saveStationStreams, onSaved = () => {} } = {}) {
+  const summary = el('span', { className: 'detail-stream-progress', attrs: { role: 'status' } });
+  let progress = streamFailoverStatus();
   const main = addressInput({ id: MAIN_ID });
   const list = el('div', { className: 'detail-backup-streams', attrs: { role: 'group', 'aria-label': 'Backup addresses' } });
   const message = el('p', { className: 'detail-rename-message', attrs: { role: 'alert' } });
@@ -32,8 +36,11 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
     const canonical = safeExternalUrl(original);
     const backup = canonical && inputs.find((input) => safeExternalUrl(input.value) === canonical);
     if (backup && safeExternalUrl(main.value) !== canonical) {
-      if (main.value.trim()) backup.value = main.value;
-      else renderBackups(inputs.filter((input) => input !== backup).map((input) => input.value));
+      const index = inputs.indexOf(backup);
+      if (main.value.trim()) {
+        backup.value = main.value;
+        [notes[index].value, mainNote] = [mainNote, notes[index].value];
+      } else renderBackups(readBackups().filter((_, row) => row !== index));
     }
     main.value = original;
     syncAddressStatus();
@@ -43,6 +50,9 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
   let busy = null;
   let inputs = [];
   let backupStatuses = [];
+  let notes = [];
+  let badges = [];
+  let mainNote = '';
   const mainStatus = el('span', { className: 'detail-address-status' });
   mainStatus.hidden = true;
 
@@ -70,6 +80,11 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
   }
 
   function syncAddressStatus() {
+    const live = progress?.itemId === item.id ? progress : null;
+    const candidate = live && (live.index === 1 ? 'Main stream' : 'Stream ' + live.index + ' of ' + live.total);
+    summary.hidden = !live && !stationStreamAddresses(item).ordered;
+    const line = live ? candidate + ' - ' + ADDRESS_STATES[live.state] : '';
+    if (summary.textContent !== line) summary.textContent = line;
     if (form.hidden) return;
     const playing = playingStationAddress(item);
     const index = playing ?? lastPlayedStationAddress(item);
@@ -77,10 +92,20 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
     let marked = false;
     for (const [row, input] of [main, ...inputs].entries()) {
       const status = row === 0 ? mainStatus : backupStatuses[row - 1];
-      const match = !marked && Boolean(url) && safeExternalUrl(input.value) === url;
-      status.hidden = !match;
-      status.textContent = match ? (playing === null ? 'Last used' : 'Playing now') : '';
-      status.classList.toggle('is-playing', match && playing !== null);
+      if (row) {
+        const badge = badges[row - 1];
+        const source = playlistForStream(input.value);
+        badge.textContent = source;
+        badge.hidden = !source;
+      }
+      const address = safeExternalUrl(input.value);
+      const match = !marked && Boolean(url) && address === url;
+      const state = live && (live.url === address ? live.state : live.failedUrls.includes(address) && 'failed');
+      const label = ADDRESS_STATES[state];
+      status.textContent = label || (!live && match ? (playing === null ? 'Last used' : 'Playing now') : '');
+      status.hidden = !status.textContent;
+      status.classList.toggle('is-playing', state === 'playing' || (!live && match && playing !== null));
+      status.classList.toggle('is-failed', state === 'failed');
       if (match) marked = true;
     }
     const duplicate = hasDuplicateAddresses();
@@ -104,15 +129,26 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
     if (focus) toggle.focus();
   }
 
-  function readBackups() { return inputs.map((input) => input.value); }
+  function readBackups() {
+    return inputs.map((input, index) => ({ url: input.value, note: notes[index].value }));
+  }
 
   function renderBackups(values) {
     list.replaceChildren();
     backupStatuses = [];
-    inputs = values.map((value, index) => {
+    notes = [];
+    badges = [];
+    inputs = values.map(({ url, note }, index) => {
       const number = index + 1;
       const input = addressInput({ 'aria-label': `Backup address ${number}` });
-      input.value = value;
+      input.value = url;
+      const noteInput = el('input', { className: 'detail-rename-input detail-stream-note', attrs: {
+        type: 'text', placeholder: 'Note (optional)', maxlength: '40', 'aria-label': 'Note for backup ' + number,
+      } });
+      noteInput.value = note || '';
+      notes.push(noteInput);
+      const badge = el('span', { className: 'detail-stream-source' });
+      badges.push(badge);
       const move = (offset) => {
         const next = readBackups();
         const target = index + offset;
@@ -127,6 +163,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
           return;
         }
         [main.value, input.value] = [input.value, main.value];
+        [mainNote, noteInput.value] = [noteInput.value, mainNote];
         if (item.stream_url) restore.hidden = false;
         syncAddressStatus();
         main.focus();
@@ -143,7 +180,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
       const status = el('span', { className: 'detail-address-status' });
       status.hidden = true;
       backupStatuses.push(status);
-      list.appendChild(el('div', { className: 'detail-rename-row' }, input, controls, status));
+      list.appendChild(el('div', { className: 'detail-rename-row' }, input, controls, status, noteInput, badge));
       return input;
     });
     add.disabled = values.length >= MAX_BACKUP_STREAMS;
@@ -151,7 +188,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
   }
 
   const add = button('Add backup', () => {
-    renderBackups([...readBackups(), '']);
+    renderBackups([...readBackups(), { url: '' }]);
     inputs.at(-1).focus();
   });
   const toggle = button('Stream address...', () => {
@@ -159,7 +196,10 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
     const { main: savedMain, backups } = stationStreamAddresses(item);
     main.value = savedMain || item.stream_url || '';
     restore.hidden = !savedMain;
-    renderBackups(backups);
+    const savedNotes = stationStreamNotes(item);
+    mainNote = '';
+    renderBackups(backups.map(url => ({ url, note: savedNotes?.[url] })));
+    void loadPlaylists().catch(() => {});
     message.hidden = true;
     form.hidden = false;
     toggle.setAttribute('aria-expanded', 'true');
@@ -195,8 +235,11 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
     fields.disabled = saveButton.disabled = restore.disabled = true;
     message.hidden = true;
     try {
-      const backups = readBackups().filter((value) => value.trim());
-      const changed = await save(item, { main: main.value, backups }, { signal: controller.signal });
+      const rows = readBackups().filter(row => row.url.trim());
+      const backups = rows.map(row => row.url);
+      const notes = Object.fromEntries(rows.filter(row => row.note.trim()).map(row => [row.url.trim(), row.note]));
+      const includeNotes = Object.keys(notes).length || stationStreamNotes(item);
+      const changed = await save(item, { main: main.value, backups, ...(includeNotes && { notes }) }, { signal: controller.signal });
       if (controller.signal.aborted) return;
       busy = null;
       if (changed) onSaved();
@@ -217,12 +260,15 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
     if (toggle.hidden && !form.hidden) close(false);
   };
   const stops = [
-    subscribe('favorites-change', update), subscribe('playlists-change', update),
+    subscribe('favorites-change', update), subscribe('playlists-change', () => { update(); syncAddressStatus(); }),
+    subscribe('stream-failover-status', status => { progress = status; syncAddressStatus(); }),
     subscribe(MEDIA_ADVANCING_EVENT, syncAddressStatus), subscribe('current-item', syncAddressStatus),
     subscribe('station-streams-change', syncAddressStatus), onPlayedStreamChange(syncAddressStatus),
   ];
   update();
+  syncAddressStatus();
   return {
+    summary,
     button: toggle,
     form,
     destroy() {

@@ -563,65 +563,116 @@
 .computer-book-hero { grid-template-columns: 92px minmax(0, 1fr); }
 .computer-book-hero .computer-card-title:empty { display: none; }
 
+/* The songs panel floats over the bottom of the results. The grid behind it
+   never changes width, so tiles never reflow or redraw when it opens, swaps
+   or closes. The grid only gains bottom scroll room so its last rows can be
+   scrolled up above the panel. */
 .computer-results-layout {
+  position: relative;
   display: flex;
   flex: 1 1 0;
   min-width: 0;
   min-height: 0;
+  --computer-music-panel-space: 380px;
+  --computer-music-panel-inset: 16px;
+  --computer-music-panel-bottom: calc(var(--computer-clearance) + 14px);
 }
 
-.computer-results-layout.has-music-panel {
-  position: relative;
-  overflow-x: clip;
+.computer-results-layout.has-music-panel .computer-results .computer-viewport:not(.computer-artist-albums) {
+  scroll-padding-bottom: calc(var(--computer-clearance) + var(--computer-music-panel-space));
+}
+
+.computer-results-layout.has-music-panel .computer-results .computer-viewport:not(.computer-artist-albums) > .computer-grid-space {
+  margin-bottom: var(--computer-music-panel-space);
 }
 
 .computer-music-panel {
+  position: absolute;
+  inset-inline-end: var(--computer-music-panel-inset);
+  bottom: var(--computer-music-panel-bottom);
+  z-index: 3;
   display: flex;
-  flex: 0 0 auto;
   flex-direction: column;
   gap: 8px;
-  max-width: 100%;
-  min-height: 0;
-  padding: 10px;
-  margin-bottom: var(--computer-clearance);
+  box-sizing: border-box;
+  width: min(740px, calc(100% - 2 * var(--computer-music-panel-inset)));
+  height: min(360px, 46%);
+  min-height: min(240px, calc(100% - var(--computer-music-panel-bottom) - 12px));
+  max-height: calc(100% - var(--computer-music-panel-bottom) - 12px);
+  padding: 8px 10px 10px;
   overflow: auto;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--bg-elev-1);
-  animation: computer-music-panel-in 150ms ease-out;
+  box-shadow: var(--shadow-2);
+  animation: computer-music-panel-in 160ms ease-out;
 }
 .computer-music-panel[hidden] { display: none; }
+.computer-music-panel.is-restored { animation: none; }
 
 @keyframes computer-music-panel-in {
-  from { transform: translateX(100%); }
-  to { transform: translateX(0); }
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .computer-music-panel { animation: none; }
 }
 
-.is-music-panel-overlay .computer-music-panel {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
-  z-index: 2;
-  box-shadow: var(--shadow-2);
+@media (forced-colors: active) {
+  .computer-music-panel { border-color: CanvasText; }
+}
+
+.is-music-panel-compact .computer-music-panel {
+  inset-inline: 12px;
+  bottom: calc(var(--computer-clearance) + 12px);
+  width: auto;
 }
 
 .computer-music-panel-header {
   display: flex;
+  flex: none;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
+.computer-music-panel-header .btn {
+  min-height: 28px;
+  padding-block: 3px;
+}
 .computer-music-panel-header > :last-child { margin-inline-start: auto; }
-.computer-music-panel > .computer-album-page { flex-shrink: 0; }
+.computer-music-panel > .computer-album-page {
+  flex: 1 1 0;
+  min-height: 0;
+}
 .computer-music-panel .computer-album-hero {
-  align-items: start;
-  grid-template-columns: min(25%, 78px) minmax(0, 1fr);
-  gap: 10px;
+  flex: none;
+  align-items: center;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 12px;
+}
+.computer-music-panel .computer-album-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.computer-music-panel .computer-album-details h2 {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.computer-music-panel .computer-album-details > :not(h2, .computer-album-actions) { font-size: 12px; }
+.computer-music-panel .computer-album-details > .computer-album-actions {
+  flex: 1 1 100%;
+  margin-top: 4px;
 }
 .computer-music-panel .computer-album-actions { flex-wrap: wrap; }
+.computer-music-panel .computer-table-scroll { min-height: 96px; }
 .computer-music-panel .computer-table { min-width: 0; }
 .computer-music-panel .computer-table :is(th, td):not(.computer-star-column) { padding-inline: 6px; }
 .computer-music-panel .computer-table [data-column="track"] { width: 42px; }

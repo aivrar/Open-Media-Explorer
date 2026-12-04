@@ -56,7 +56,7 @@ import { isContentAllowed } from './content-rating.js';
 import { expectsPicture, hasPicture } from './video-picture.js';
 import { bindPicturePanel } from './picture-panel.js';
 import { createNowPlayingPoller } from './now-playing.js';
-import { stationAddressIndex, stationStreamAddresses } from './station-stream-addresses.js';
+import { stationAddressIndex, stationStreamAddresses, streamSourceNote } from './station-stream-addresses.js';
 import {
   createPlayedStreamNote, rememberPlayedStationAddress, streamFactsFromHlsLevel,
 } from './played-streams.js';
@@ -70,7 +70,7 @@ import { MEDIA_ADVANCING_EVENT, playClock } from './play-clock.js';
 import { createStartOutcome, startFailureKind } from './did-not-play.js';
 import { hasPartsSource, itemForPart, loadParts, resumablePart } from './media-parts.js';
 import { partResumeGeneration, readPartResume, rememberPartResume } from './part-resume.js';
-import { createPlayerUi, $, fmtTime, seekArrowKey } from './player-ui.js';
+import { createPlayerUi, streamSubtitleSlot, $, fmtTime, seekArrowKey } from './player-ui.js';
 import { createPlayerBrowserSync } from './player-browser-sync.js';
 import { createPlayerComputer, COMPUTER_PREPARING_MS } from './player-computer.js';
 export { BROWSER_BAR_CHANGE, BROWSER_YIELD_HOME } from './player-browser-sync.js';
@@ -91,6 +91,7 @@ let partPlayback = null;
 let computerPlayback = null;
 let pendingComputerStart = null;
 let computerTracks = null;
+let reserveSubtitleSlot;
 let computerOpenRetryable = false;
 let computerStartAt;
 let computerRetryConvert = false;
@@ -113,6 +114,7 @@ let verifiedPlaying = null;
 const startWatch = createStartWatch({
   onNext: (item, tried, token) => {
     // Not this start's result yet: the next stream has its own time limit.
+    finishStreamAttempt('failed');
     startOutcome.handOver(item.id);
     // Never inside the callback that reported the failure (hls.js, dash.js).
     queueMicrotask(() => {
@@ -269,6 +271,21 @@ function newPlaySession(token) {
   };
 }
 let playSession = newPlaySession(0);
+
+export function streamFailoverStatus() { return playSession.failover || null; }
+
+function publishStreamStatus(status) {
+  playSession.failover = status;
+  emit('stream-failover-status', status);
+  if (status && currentItem && elements) setMetaText(currentItem);
+}
+
+function finishStreamAttempt(state) {
+  const status = streamFailoverStatus();
+  if (!status || status.state === state) return;
+  const failedUrls = state === 'playing' ? [] : [...new Set([...status.failedUrls, status.url])];
+  publishStreamStatus({ ...status, state, failedUrls });
+}
 
 function streamAddressesCurrent() {
   return !isComputerItem(currentItem)
@@ -880,6 +897,7 @@ function reportUnplayable(item) {
 }
 
 function showBrokenState(msg, { showNext = true, retry = false } = {}) {
+  finishStreamAttempt('failed');
   const app = $('app');
   if (app?.classList.contains('video-switching')) {
     // Before attachment the failed start has no video box of its own.
@@ -1401,6 +1419,7 @@ function bindMediaEvents(el, generation) {
     setMediaPriority(true);
     // Listed and Auto: the first `playing` of this start (start-failover.js).
     startWatch.playing(playToken);
+    finishStreamAttempt('playing');
     startOutcome.answered(currentItem?.id);
     hlsRecoverySession?.notePlaying();
     if (playSession.lastTime == null) startProgressSample(el);
@@ -1428,6 +1447,11 @@ function bindMediaEvents(el, generation) {
   };
   const onPaused = owned(() => {
     if (computerPlayback && !el.error && !el.ended) playSession.userPaused = true;
+    const status = streamFailoverStatus();
+    if (status?.state === 'trying' || status?.state === 'playing') {
+      publishStreamStatus(null);
+      if (status.state === 'trying') setMetaText(currentItem);
+    }
     rememberCurrentPosition(el);
     pausedNow();
   });
@@ -1638,6 +1662,7 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
   const inactive = videoKind ? elements.audio : elements.video;
   clearMedia(inactive);
   if (!videoKind) {
+    reserveSubtitleSlot?.(false);
     releaseVideoClearance();
     showVideo(false);
   }
@@ -2039,6 +2064,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   // not show its song (or put it in Media Session) under the new station.
   nowPlaying.stop();
   clearComputerVideoStart();
+  if (streamFailoverStatus()) publishStreamStatus(null);
   playSession = newPlaySession(myToken);
   playSession.videoStarting = local && item.type === 'video' && !computerRowError;
   playSession.navigation = navigation;
@@ -2060,6 +2086,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   clearComputerAudioPoster();
   if (local && keepComputerTracks && currentItem?.id === item.id) computerTracks?.detach();
   else computerTracks?.reset();
+  reserveSubtitleSlot?.(!local && (item.type === 'tv' || item.type === 'video'));
   invalidatePlaybackOwnership();
   destroyHls();
   releaseComputerSession();
@@ -2215,6 +2242,9 @@ async function startPlaybackSession(item, myToken, sourceKey, {
       relay = await connectMediaRelay(relayItem, {
         signal: connectionController.signal, preferBest, extraStreams, skipUrls: skipStreams, addresses,
         onAttempt: addresses.ordered ? (url) => attempted.add(url) : undefined,
+        onStatus: status => {
+          if (myToken === playToken) publishStreamStatus({ ...status, sourceNote: streamSourceNote(item, status.url) });
+        },
       });
     } catch (firstErr) {
       if (
@@ -2441,6 +2471,7 @@ export async function togglePlay() {
 
 export function stop() {
   cancelReconnect();
+  if (streamFailoverStatus()) publishStreamStatus(null);
   clearComputerVideoStart();
   clearPendingComputerStart();
   playbackActions++;
@@ -2452,6 +2483,7 @@ export function stop() {
   clearComputerTrackMessage();
   clearComputerAudioPoster();
   computerTracks?.reset();
+  reserveSubtitleSlot?.(false);
   resetComputerArtwork();
   syncComputerMediaSession(null);
   partPlayback = null;
@@ -2831,6 +2863,8 @@ function bindMediaSession() {
 export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   hlsLoader = loadHls;
   bindElements();
+  reserveSubtitleSlot?.(false);
+  reserveSubtitleSlot = streamSubtitleSlot($('player-subtitles'), $('player-subtitles-menu'));
   computerTracks = bindComputerTracks(elements.video, $, {
     chooseAudio: (index) => chooseComputerAudio(index).catch(() => {}),
     showMessage: (message) => showComputerPlayMessage(message, { transient: true }),

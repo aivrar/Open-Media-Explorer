@@ -56,6 +56,39 @@ export function fmtTime(s) {
 
 const PLAYER_BAR_COLLAPSED_KEY = 'worldmedia.playerbar.collapsed';
 
+// The track menu owns its choices. Observe replacements (including late native
+// TextTracks) only while an online video needs a permanent button slot.
+export function streamSubtitleSlot(button, menu, Observer = globalThis.MutationObserver) {
+  let observer;
+  let reserved = false;
+  const title = button?.title;
+  const sync = () => {
+    if (!reserved) return;
+    const unavailable = !menu.children.length;
+    if (button.hidden) button.hidden = false;
+    button.disabled = unavailable;
+    button.setAttribute('aria-disabled', String(unavailable));
+    button.title = unavailable ? 'No subtitles available' : title;
+  };
+  return (reserve) => {
+    if (!button || !menu) return;
+    if (reserve && !reserved && Observer) {
+      observer = new Observer(sync);
+      observer.observe(menu, { childList: true });
+      // Reset can hide the control twice without changing an already empty menu.
+      observer.observe(button, { attributes: true, attributeFilter: ['hidden'] });
+    } else if (!reserve && reserved) {
+      observer?.disconnect();
+      button.hidden = !menu.children.length;
+      button.disabled = false;
+      button.removeAttribute('aria-disabled');
+      button.title = title;
+    }
+    reserved = reserve;
+    sync();
+  };
+}
+
 export function createPlayerUi(ctx) {
   const {
     shared, clearPendingComputerStart, getComputerLevellingDetails, currentSongTitle,
@@ -276,12 +309,17 @@ export function createPlayerUi(ctx) {
       setSourceLine(title, { hover: title, itemLine: true });
       return;
     }
-    // A reconnect attempt rebuilds the player bar; keep the status visible.
-    if (shared.reconnectStatus) {
-      setSourceLine(shared.reconnectStatus, { status: true });
+    const progress = shared.playSession.failover;
+    if (progress?.itemId === item.id && progress.state === 'trying' && progress.total > 1) {
+      const { index, total, sourceNote } = progress;
+      const source = sourceNote ? ' (' + sourceNote + ')' : '';
+      const trying = index === 1 ? 'Trying stream 1 of ' + total
+        : 'Stream ' + (index - 1) + ' failed - trying backup ' + index + ' of ' + total;
+      setSourceLine(trying + source + '...', { status: true });
       return;
     }
-    const message = computerTrackMessage || shared.playbackProblem?.message || shared.pendingComputerStart?.hint;
+    const message = shared.reconnectStatus || computerTrackMessage
+      || shared.playbackProblem?.message || shared.pendingComputerStart?.hint;
     if (message) {
       setSourceLine(message, { status: true });
       return;

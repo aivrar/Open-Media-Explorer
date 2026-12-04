@@ -363,7 +363,7 @@ test('albums use a window, cancel scrolled-off covers, and open tracks with disc
   assert.equal(klass(host, 'computer-album-grid').style.gridTemplateColumns, 'repeat(1, minmax(0, 156px))');
 });
 
-test('music tiles swap one panel, keep grid scroll and use an overlay below two columns', (t) => {
+test('music tiles swap one floating panel, keep grid scroll and go full width when the layout is narrow', (t) => {
   const items = Array.from({ length: 80 }, (_, index) => audio(`Track ${index}`, {
     album: `Record ${index} with a title that will overflow a narrow album column`,
     artist: `Artist ${index % 2}`, genre: index % 2 ? 'Folk' : 'Rock',
@@ -384,14 +384,19 @@ test('music tiles swap one panel, keep grid scroll and use an overlay below two 
   assert.equal(first.getAttribute('aria-expanded'), 'true');
   assert.equal(first.getAttribute('aria-controls'), panel.id);
   assert.equal(regions(host, `Songs in ${klass(first, 'computer-card-title').textContent}`), panel);
-  assert.equal(layout.classList.contains('is-music-panel-overlay'), false);
+  assert.equal(panel.style.width, undefined, 'the panel width comes from CSS, not from the grid');
+  assert.equal(layout.style.columnGap, undefined, 'the layout keeps no side-by-side gap');
+  assert.equal(layout.classList.contains('has-music-panel'), true);
+  assert.equal(layout.classList.contains('is-music-panel-compact'), false);
   const resize = observerFor(layout).resize;
-  layout.clientWidth = 725;
+  layout.clientWidth = 639;
   resize();
-  assert.equal(layout.classList.contains('is-music-panel-overlay'), true);
-  layout.clientWidth = 726;
+  assert.equal(layout.classList.contains('is-music-panel-compact'), true);
+  layout.clientWidth = 640;
   resize();
-  assert.equal(layout.classList.contains('is-music-panel-overlay'), false);
+  assert.equal(layout.classList.contains('is-music-panel-compact'), false);
+  layout.clientWidth = 639;
+  resize();
 
   const close = text(panel, 'Close');
   event(second, 'click', { detail: 1 });
@@ -410,6 +415,8 @@ test('music tiles swap one panel, keep grid scroll and use an overlay below two 
   assert.equal(second.getAttribute('aria-expanded'), 'false');
   assert.equal(grid.scrollTop, 3 * 242);
   assert.equal(observerFor(layout), undefined);
+  assert.equal(layout.classList.contains('has-music-panel'), false);
+  assert.equal(layout.classList.contains('is-music-panel-compact'), false);
 
   event(second, 'click', { detail: 1 });
   event(layout, 'mousedown', { target: close, button: 0, detail: 2 });
@@ -435,33 +442,116 @@ test('music tiles swap one panel, keep grid scroll and use an overlay below two 
   emit('mode-change', 'library');
   assert.equal(observers.size, 0);
   mount();
-  assert.ok(klass(host, 'computer-music-panel').hidden);
+  const reopened = klass(host, 'computer-music-panel');
+  assert.equal(reopened.hidden, false, 'the open genre panel comes back after a tab switch');
+  assert.ok(regions(reopened, 'Genre songs'));
+  assert.equal(cardsOf(host)[0].getAttribute('aria-expanded'), 'true');
+  doc.body.focus();
+  assert.ok(event(doc, 'keydown', { key: 'Escape' }).defaultPrevented);
+  assert.ok(reopened.hidden);
+  emit('mode-change', 'library');
+  mount();
+  assert.ok(klass(host, 'computer-music-panel').hidden, 'Escape forgets the panel for the next visit');
 });
 
-test('opening a songs panel redraws the grid at the selected tile in the same turn', (t) => {
+test('opening, swapping and closing the floating songs panel never moves or redraws the tile grid', (t) => {
   const items = Array.from({ length: 80 }, (_, index) => audio(`track-${index}`, { album: `Record ${index}` }));
   const { host, observers, flushFrame } = setup(t, { items });
   event(text(host, 'Music 80'));
   select(host, 'Music view', 'albums');
   const layout = klass(host, 'computer-results-layout');
   const grid = regions(host, 'Albums');
-  Object.defineProperty(grid, 'clientWidth', {
-    get: () => layout.classList.contains('has-music-panel') ? 390 : 1024,
-  });
+  const tiles = klass(grid, 'computer-album-grid');
   grid.scrollTop = 3 * 242 - 40;
   event(grid, 'scroll');
   flushFrame();
-  event(cardsOf(grid).find((card) => Number(card.dataset.index) === 18));
-  assert.equal(grid.scrollTop, 9 * 242 - 40);
-  assert.equal(cardsOf(grid).find((card) => Number(card.dataset.index) === 18).getAttribute('aria-expanded'), 'true');
-  assert.match(klass(grid, 'computer-album-grid').style.gridTemplateColumns, /^repeat\(2,/);
+  const columns = tiles.style.gridTemplateColumns;
+  const before = [...tiles.children];
+  const sameTiles = () => tiles.children.length === before.length
+    && before.every((node, index) => tiles.children[index] === node);
+  const target = cardsOf(grid).find((card) => Number(card.dataset.index) === 18);
+  event(target);
+  assert.equal(layout.classList.contains('has-music-panel'), true);
+  assert.equal(target.getAttribute('aria-expanded'), 'true');
+  assert.equal(grid.scrollTop, 3 * 242 - 40);
+  assert.equal(tiles.style.gridTemplateColumns, columns);
+  assert.ok(sameTiles(), 'the same tile nodes stay in place');
   [...observers].find(({ node }) => node === grid).resize();
-  assert.equal(grid.scrollTop, 9 * 242 - 40);
+  assert.equal(grid.scrollTop, 3 * 242 - 40);
+  assert.ok(sameTiles());
 
   const swap = cardsOf(grid).find((card) => Number(card.dataset.index) === 20);
   event(swap);
   assert.equal(swap.getAttribute('aria-expanded'), 'true');
-  assert.equal(grid.scrollTop, 10 * 242 + 230 - 396);
+  assert.equal(target.getAttribute('aria-expanded'), 'false');
+  assert.equal(grid.scrollTop, 3 * 242 - 40);
+  assert.ok(sameTiles());
+
+  event(text(klass(host, 'computer-music-panel'), 'Close'));
+  assert.equal(layout.classList.contains('has-music-panel'), false);
+  assert.equal(grid.scrollTop, 3 * 242 - 40);
+  assert.equal(tiles.style.gridTemplateColumns, columns);
+  assert.ok(sameTiles());
+});
+
+test('closing the songs panel after scrolling past its opener preserves the mounted albums', (t) => {
+  const items = Array.from({ length: 160 }, (_, index) => audio(`track-${index}`, { album: `Record ${index}` }));
+  const { host, doc, flushFrame } = setup(t, { items });
+  select(host, 'Music view', 'albums');
+  const grid = regions(host, 'Albums');
+  const panel = klass(host, 'computer-music-panel');
+  const opener = cardsOf(grid)[0];
+  event(opener);
+  assert.equal(panel.hidden, false);
+  grid.scrollTop = 2000;
+  event(grid, 'scroll');
+  flushFrame();
+  assert.equal(grid.contains(opener), false);
+  const mounted = cardsOf(grid);
+  event(text(panel, 'Close'));
+  flushFrame();
+  assert.equal(panel.hidden, true);
+  assert.equal(grid.scrollTop, 2000);
+  const after = cardsOf(grid);
+  assert.equal(after.length, mounted.length);
+  mounted.forEach((card, index) => assert.equal(after[index], card));
+  assert.equal(doc.activeElement, grid);
+});
+
+test('closing at the bottom preserves the scroll room occupied behind the songs panel', (t) => {
+  const items = Array.from({ length: 80 }, (_, index) => audio(`track-${index}`, { album: `Record ${index}` }));
+  const { host, flushFrame } = setup(t, { items });
+  select(host, 'Music view', 'albums');
+  const grid = regions(host, 'Albums');
+  const layout = klass(host, 'computer-results-layout');
+  const space = klass(grid, 'computer-grid-space');
+  space.offsetHeight = parseInt(space.style.height, 10);
+  grid.firstElementChild = space;
+  let position = 0;
+  const maxScroll = () => {
+    const retained = Number(space.style.marginBottom?.match(/(\d+)px/)?.[1] || 0);
+    const margin = layout.classList.contains('has-music-panel') ? 380 : retained;
+    return Math.max(0, space.offsetHeight + margin - grid.clientHeight);
+  };
+  Object.defineProperty(grid, 'scrollTop', {
+    get() {
+      position = Math.min(position, maxScroll());
+      return position;
+    },
+    set(top) { position = Math.min(top, maxScroll()); },
+  });
+  event(cardsOf(grid)[0]);
+  grid.scrollTop = maxScroll() - 32;
+  event(grid, 'scroll');
+  flushFrame();
+  const top = grid.scrollTop;
+  const before = cardsOf(grid);
+  event(text(klass(host, 'computer-music-panel'), 'Close'));
+  flushFrame();
+  assert.equal(grid.style.paddingBottom || '', '');
+  assert.equal(grid.scrollTop, top);
+  assert.equal(cardsOf(grid).length, before.length);
+  cardsOf(grid).forEach((card, i) => assert.equal(card, before[i]));
 });
 
 test('song headers sort and report aria-sort, search survives remounts, and 50,000 songs keep a bounded DOM', async (t) => {
@@ -2202,10 +2292,6 @@ test('returning to Computer Music Folders from Now Playing anchors the playing f
 
   const layout = klass(host, 'computer-results-layout');
   const grid = regions(host, 'Folders');
-  // 1024px full width (5 cols) narrows to 390px (2 cols) while the songs sidebar is open.
-  Object.defineProperty(grid, 'clientWidth', {
-    get: () => (layout.classList.contains('has-music-panel') ? 390 : 1024),
-  });
   // Scroll so Band 18 (row 3 in 5 cols) is near the top of the viewport.
   grid.scrollTop = 3 * 242 - 40;
   event(grid, 'scroll');
@@ -2213,21 +2299,77 @@ test('returning to Computer Music Folders from Now Playing anchors the playing f
   const band18 = cardsOf(grid).find((c) => klass(c, 'computer-card-title').textContent === 'Band 18');
   assert.ok(band18, 'Band 18 should be rendered at row 3 in 5-column layout');
 
-  // Opening Band 18's sidebar narrows the grid to 2 columns and shifts scrollTop down to row 9 (2138px).
+  // The floating panel opens over the grid without moving it.
   event(band18, 'click', { detail: 1 });
   assert.equal(klass(host, 'computer-music-panel').hidden, false);
-  assert.equal(grid.scrollTop, 9 * 242 - 40);
+  assert.equal(layout.classList.contains('has-music-panel'), true);
+  assert.equal(grid.scrollTop, 3 * 242 - 40);
 
-  // Switch away to Now Playing and return to Computer (full 5-column width again).
+  // Switch away to Now Playing and return to Computer.
   emit('mode-change', 'now-playing');
   assert.equal(host.children.length, 0);
   mount();
 
   const restoredGrid = regions(host, 'Folders');
-  // Without tile anchoring, raw scrollTop 2138 would drop to row 9 (Band 45), hiding Band 18 off-screen above.
-  assert.equal(restoredGrid.scrollTop, 3 * 242 - 40, 'Band 18 must return to its exact 5-column scroll position');
+  assert.equal(restoredGrid.scrollTop, 3 * 242 - 40, 'Band 18 must return to its exact scroll position');
   const restoredBand18 = cardsOf(restoredGrid).find((c) => klass(c, 'computer-card-title').textContent === 'Band 18');
   assert.ok(restoredBand18, 'Band 18 must remain visible in the viewport on return');
+  const panel = klass(host, 'computer-music-panel');
+  assert.equal(panel.hidden, false, 'the open folder panel comes back');
+  assert.equal(regions(host, 'Songs in Band 18'), panel);
+  assert.equal(restoredBand18.getAttribute('aria-expanded'), 'true');
+  assert.equal(klass(host, 'computer-results-layout').classList.contains('has-music-panel'), true);
+
+  // Close forgets it: the next return keeps the panel shut.
+  event(text(panel, 'Close'));
+  assert.ok(panel.hidden);
+  emit('mode-change', 'now-playing');
+  mount();
+  assert.ok(klass(host, 'computer-music-panel').hidden);
+  assert.equal(regions(host, 'Folders').scrollTop, 3 * 242 - 40);
+});
+
+test('a folder panel drilled into a subfolder comes back at the same subfolder after a tab switch', (t) => {
+  const items = [
+    audio('Top song', { album: 'Band', rel: 'Band/01.flac' }),
+    audio('Live one', { album: 'Band live', rel: 'Band/Live/01.flac' }),
+    audio('Live two', { album: 'Band live', rel: 'Band/Live/02.flac' }),
+    audio('Other song', { album: 'Other', rel: 'Other/01.flac' }),
+  ];
+  const { host, doc, mount, emit } = setup(t, { items });
+  event(text(host, 'Music 4'));
+  select(host, 'Music view', 'folders');
+  const band = cardsOf(host).find((c) => klass(c, 'computer-card-title').textContent === 'Band');
+  event(band, 'click', { detail: 1 });
+  const panel = klass(host, 'computer-music-panel');
+  const live = tableRows(panel).find((row) => text(row, 'Live'));
+  assert.ok(live, 'the Live subfolder is listed in the panel');
+  event(live, 'keydown', { key: 'Enter' });
+  assert.equal(regions(host, 'Songs in Live'), panel);
+  const backButton = children(panel).find((node) => node.getAttribute?.('aria-label') === 'Back to Band');
+  assert.ok(backButton && !backButton.hidden);
+
+  emit('mode-change', 'now-playing');
+  mount();
+  const restored = klass(host, 'computer-music-panel');
+  assert.equal(restored.hidden, false);
+  assert.equal(regions(host, 'Songs in Live'), restored);
+  const restoredRows = tableRows(restored);
+  assert.equal(restoredRows.length, 2);
+  assert.ok(text(restoredRows[0], 'Live one'));
+  assert.ok(text(restoredRows[1], 'Live two'));
+  const restoredBack = children(restored).find((node) => node.getAttribute?.('aria-label') === 'Back to Band');
+  assert.ok(restoredBack && !restoredBack.hidden);
+  event(restoredBack);
+  assert.equal(regions(host, 'Songs in Band'), restored);
+  assert.ok(restoredBack.hidden);
+
+  doc.body.focus();
+  assert.ok(event(doc, 'keydown', { key: 'Escape' }).defaultPrevented);
+  assert.ok(restored.hidden);
+  emit('mode-change', 'now-playing');
+  mount();
+  assert.ok(klass(host, 'computer-music-panel').hidden);
 });
 
 test('single-clicking a Computer album track row plays immediately without restarting on double-click or star click', async (t) => {

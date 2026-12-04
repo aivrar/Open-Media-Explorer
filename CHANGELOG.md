@@ -1,5 +1,63 @@
 # Changelog
 
+## 0.2.5 - 2026-12-03
+
+Five community workflow & polish upgrades from Discussion #8: bulletproof
+**Export Media Pack** UX & heavy-profile hardening, a non-shifting **floating
+horizontal Computer music drawer** that persists across tab switches, **backup
+stream source & manual notes**, **real-time stream failover status**, and a
+**zero-jitter Subtitles button** during IPTV channel switches.
+
+### Export Media Pack Hardening
+
+- **Clear dialog feedback & validation (`src/lib/packs.js`, `src/lib/settings.js`):**
+  Pre-fills a default pack name, uses inline `novalidate` red error alerts right
+  inside the dialog, keeps the dialog open with live progress while exporting
+  and on any error (with bold red `data-state="error"` styling), closes only on
+  success, displays the exact filename and portable app `downloads\` path, and
+  highlights the **Open folder** button.
+- **Heavy-profile backend resilience (`worldmedia_packs.py`):** Raises the ZIP
+  member limit to `2,000` (keeping `32 MiB` compressed / `64 MiB` uncompressed
+  caps), tolerates empty/whitespace `favoriteGroups` or `stationimageowners`
+  strings, skips unreadable station images individually instead of aborting, and
+  checks each image individually against the remaining pack budget (reporting
+  `skipped_images` cleanly while still exporting later smaller images that fit).
+
+### Computer Tab Floating Horizontal Drawer
+
+- **Zero grid reflow & zero artwork re-render (`src/modes/computer-music-panel.js`,
+  `src/modes/computer.js`, `src/styles/computer.css`):** Replaced the
+  grid-shrinking side flyout with an elevated floating low horizontal overlay
+  card anchored over the bottom-right (stretching across below `640px`). Opening,
+  swapping, or closing folders/artists/albums never changes grid columns,
+  scroll position, viewport height, or mounted tile nodes; extra bottom scroll
+  room on `.computer-grid-space` lets the last rows scroll cleanly above the
+  drawer.
+- **Persists across tab switches:** Switching from **Computer** to **Now
+  Playing** (or another tab) and back restores the open floating drawer and its
+  subfolder navigation stack automatically; explicit **Close** or **Escape**
+  clears the remembered panel.
+
+### IPTV Failover & Player Bar Polish
+
+- **Backup stream source & manual notes (`src/lib/station-stream-addresses.js`,
+  `src/modes/library/stream-addresses.js`):** Automatically displays matching
+  imported playlist badges next to backup stream URLs (matching canonical
+  normalized URLs including Unicode/percent-encoded paths) and supports an
+  optional sanitized 40-character manual note per backup address synced with
+  your profile.
+- **Real-time stream failover status (`src/lib/player.js`, `src/lib/player-ui.js`,
+  `src/modes/library/detail.js`, `src/modes/library/render.js`):** Displays live
+  attempt progress (`Trying stream 1 of N`, `Failed -> Trying backup 2 of N
+  (PLEX)`) across the bottom player bar (including during automatic reconnect),
+  the Library detail Stream Address rows (`Trying`, `Playing`, `Failed`), and
+  the active Library card, clearing cleanly on pause, stop, or connect.
+- **Zero-jitter Subtitles button (`src/lib/player.js`, `src/lib/player-ui.js`,
+  `src/styles/base.css`):** Reserves a steady layout slot for `#player-subtitles`
+  across IPTV and online video switches (dimmed/disabled when a stream has no
+  captions) so neighboring player-bar controls never jump horizontally, while
+  hiding cleanly for radio/audio-only items and TV-to-audio fallbacks.
+
 ## 0.2.4 - 2026-12-03
 
 **Infinite Flow & Sacred Filigree Visualizer Expansion Pack (+24 new visuals)**

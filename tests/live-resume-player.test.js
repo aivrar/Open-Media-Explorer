@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { createPlayerDom } from './helpers/fake-dom.js';
-import { emit, getState } from '../src/lib/state.js';
+import { emit, getState, subscribe } from '../src/lib/state.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import {
   RECONNECTING_TEXT, RECONNECT_GAVE_UP_TEXT, RECONNECT_STOPPED_TEXT, RECONNECT_WINDOW_MS,
@@ -46,7 +46,7 @@ function liveItem(id, overrides = {}) {
   };
 }
 
-async function setup(t, { storage = new MemoryStorage() } = {}) {
+async function setup(t, { storage = new MemoryStorage(), prepareDom } = {}) {
   t.mock.method(console, 'warn', () => {});
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const previous = {
@@ -55,6 +55,7 @@ async function setup(t, { storage = new MemoryStorage() } = {}) {
     navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator'),
   };
   const { elements, document } = createPlayerDom();
+  prepareDom?.(document);
   const win = new EventTarget();
   const net = {
     mode: 'ok', expireMode: 'ok', registrations: 0, urls: [], expired: [], held: [], keepalive: [],
@@ -155,6 +156,129 @@ async function setup(t, { storage = new MemoryStorage() } = {}) {
 }
 
 const sourceText = (elements) => elements['player-source'].textContent;
+
+test('ordered failover reports the active address through playing and clears it on switch and stop', async t => {
+  const { player, elements } = await setup(t);
+  const backup = 'https://backup.example/live';
+  const item = liveItem('ordered', { _extra: { backupStreamUrls: [backup] } });
+  const updates = [];
+  t.after(subscribe('stream-failover-status', value => updates.push(value)));
+  const send = globalThis.fetch;
+  let failMain, startBackup;
+  globalThis.fetch = async (path, init) => {
+    if (path === '/api/v1/media/register') {
+      const { url } = JSON.parse(init.body);
+      if (url === item.stream_url) await new Promise((_, reject) => { failMain = reject; });
+      if (url === backup) await new Promise(resolve => { startBackup = resolve; });
+    }
+    return send(path, init);
+  };
+  const first = player.playItem(item);
+  await settle();
+  assert.match(sourceText(elements), /Trying stream 1 of 2/);
+  failMain(new Error('Station offline'));
+  await settle();
+  assert.match(sourceText(elements), /Stream 1 failed - trying backup 2 of 2/);
+  assert.deepEqual(player.streamFailoverStatus(), { itemId: item.id, index: 2, total: 2,
+    state: 'trying', failedUrls: [item.stream_url], url: backup, sourceNote: '' });
+  startBackup();
+  await first;
+  assert.deepEqual(updates.map(u => u?.state), ['trying', 'failed', 'trying', 'playing']);
+  assert.deepEqual(player.streamFailoverStatus().failedUrls, []);
+  assert.doesNotMatch(sourceText(elements), /trying/i);
+  await player.playItem(liveItem('next'));
+  assert.equal(player.streamFailoverStatus(), null);
+  const interrupted = player.playItem(item);
+  await settle();
+  player.stop();
+  failMain(new Error('Late response'));
+  await interrupted;
+  assert.equal(updates.at(-1), null);
+  assert.equal(player.streamFailoverStatus(), null);
+});
+
+test('pausing an ordered start before playing clears progress in the bar and Library', async t => {
+  const { player, elements, audio } = await setup(t);
+  const held = holdPlay(audio, { playingEvent: false });
+  t.after(() => held.restore());
+  const updates = [];
+  t.after(subscribe('stream-failover-status', status => updates.push(status)));
+  const item = liveItem('pause-ordered', { _extra: { backupStreamUrls: ['https://backup.example/live'] } });
+  const start = player.playItem(item);
+  await settle();
+  assert.equal(held.pending, 1);
+  assert.equal(sourceText(elements), 'Trying stream 1 of 2...');
+  assert.equal(updates.at(-1)?.state, 'trying');
+  await player.togglePlay();
+  await start;
+  assert.equal(audio.paused, true);
+  assert.equal(sourceText(elements), 'Radio Browser');
+  assert.equal(player.streamFailoverStatus(), null);
+  assert.equal(updates.at(-1), null);
+});
+
+test('an ordered reconnect shows each pending address in the player bar', async t => {
+  const { elements, net, tick, playThenDrop } = await setup(t);
+  const backup = 'https://backup.example/live';
+  const item = liveItem('retry-progress', { _extra: { backupStreamUrls: [backup] } });
+  await playThenDrop(item);
+  assert.equal(sourceText(elements), RECONNECTING_TEXT);
+  const send = globalThis.fetch;
+  let failMain;
+  globalThis.fetch = async (path, init) => {
+    if (path === '/api/v1/media/register' && JSON.parse(init.body).url === item.stream_url) {
+      return new Promise((_, reject) => { failMain = reject; });
+    }
+    return send(path, init);
+  };
+  net.mode = 'hold';
+  await tick(2000);
+  assert.equal(sourceText(elements), 'Trying stream 1 of 2...');
+  failMain(new Error('Main stream offline'));
+  await settle();
+  assert.equal(net.urls.at(-1), backup);
+  assert.equal(sourceText(elements), 'Stream 1 failed - trying backup 2 of 2...');
+  net.held.shift()();
+  await settle();
+  assert.equal(sourceText(elements), 'Radio Browser');
+});
+
+test('a confirmed audio backup hides the subtitle control reserved for TV', async t => {
+  let button;
+  const { player, elements, audio } = await setup(t, { prepareDom(doc) {
+    button = doc.createElement('button');
+    button.id = 'player-subtitles';
+    button.ownerDocument = doc;
+    doc.register(button);
+    const menu = doc.createElement('div');
+    menu.id = 'player-subtitles-menu';
+    menu.matches = () => false;
+    menu.replaceChildren = (...rows) => { menu.children = rows; };
+    doc.register(menu);
+  } });
+  const item = liveItem('tv', { type: 'tv', stream_kind: 'video',
+    _extra: { backupStreamUrls: ['https://backup.example/live.mp3'] } });
+  const send = globalThis.fetch;
+  let failMain;
+  globalThis.fetch = async (path, init) => {
+    if (path === '/api/v1/media/register' && JSON.parse(init.body).url === item.stream_url) {
+      return new Promise((_, reject) => { failMain = reject; });
+    }
+    if (path.startsWith('/api/v1/media/') && path !== '/api/v1/media/register' && !path.endsWith('/expire')) {
+      return new Response('audio bytes', { headers: { 'Content-Type': 'audio/mpeg' } });
+    }
+    return send(path, init);
+  };
+  const start = player.playItem(item);
+  await settle();
+  assert.equal(button.hidden, false);
+  assert.equal(button.disabled, true);
+  failMain(new Error('TV stream offline'));
+  await start;
+  assert.equal(audio.paused, false);
+  assert.equal(elements['video-el'].hidden, true);
+  assert.equal(button.hidden, true);
+});
 
 test('a live station that drops reconnects on the backoff and settles after stable play', { timeout: TEST_TIMEOUT_MS }, async (t) => {
   const { player, elements, net, tick, playFor, drop, playThenDrop } = await setup(t);
@@ -746,7 +870,7 @@ test('a lookup refused with a plain message shows that message, as text, and sta
   await player.playItem(unresolvedItem('long', long));
   await settle();
   assert.equal(sourceText(elements).length, 240);
-  assert.ok(sourceText(elements).endsWith('…'));
+  assert.ok(sourceText(elements).endsWith('\u2026'));
   player.stop();
 });
 
@@ -866,7 +990,7 @@ for (const via of ['button', 'media-session']) {
   });
 }
 
-test('pausing an attempt before `playing` arrives shows the station line, not "Reconnecting…"', { timeout: TEST_TIMEOUT_MS }, async (t) => {
+test('pausing an attempt before `playing` arrives shows the station line, not "Reconnecting\u2026"', { timeout: TEST_TIMEOUT_MS }, async (t) => {
   const { player, elements, audio, tick, progress, drop } = await setup(t);
   await player.playItem(liveItem('status'));
   await settle();
@@ -920,7 +1044,7 @@ test('a pause racing the first play() hides only the interruption, not a real st
 });
 
 test('the reconnect texts are short enough for the player bar column', () => {
-  assert.equal(RECONNECTING_TEXT, 'Connection lost. Retrying…');
+  assert.equal(RECONNECTING_TEXT, 'Connection lost. Retrying\u2026');
   assert.equal(RECONNECT_GAVE_UP_TEXT, "Can't reconnect. Press Play.");
   assert.equal(RECONNECT_STOPPED_TEXT, 'Connection lost. Press Play.');
 });

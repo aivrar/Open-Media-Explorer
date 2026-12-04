@@ -181,12 +181,13 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     const el = new EventTarget();
     return Object.assign(el, {
       querySelector: key => children[key], click() { this.dispatchEvent(new Event('click')); },
-      focus() {}, replaceChildren() {},
+      dataset: {}, value: '', focus() { this.focused = true; }, replaceChildren() {},
     });
   }
   const choices = element();
   choices.parentElement = {};
-  const form = element({ '[data-pack-playlists]': choices, '[name="type"]': element() });
+  const errorLine = element(), submit = element(), firstType = element();
+  const form = element({ '.pack-dialog-error': errorLine, '[type="submit"]': submit, '[data-pack-playlists]': choices, '[name="type"]': firstType });
   form.elements = { packName: element() };
   const cancel = element();
   const dialog = element({ form, '[data-pack-cancel]': cancel });
@@ -197,9 +198,21 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     'input[type="file"]': upload, '[data-pack-export]': exp, '[data-pack-import]': imp });
   row.isConnected = true;
   const calls = [];
+  let createError, flushError, finishFlush;
+  let wait = false;
   bindPackControls(element({ '[data-media-packs]': row }), {
-    list: async () => [], flush: async () => { calls.push('flush'); return { saved: true }; },
-    create: async options => { calls.push(options); return { filename: 'News-pack.zip', omitted_urls: 2, promoted_backups: 1 }; },
+    list: async () => [], flush: async () => {
+      calls.push('flush');
+      if (flushError) throw flushError;
+      if (wait) await new Promise(resolve => { finishFlush = resolve; });
+      return { saved: true };
+    },
+    create: async options => {
+      calls.push(options);
+      if (createError) throw createError;
+      return { filename: 'News-pack.zip', path: 'E:/Portable/downloads/News-pack.zip', skipped_images: 1,
+        omitted_urls: 2, promoted_backups: 1 };
+    },
     openFolder: async () => calls.push('Downloads'),
     importFile: async f => { assert.equal(f, file); return { name: 'News', omitted_urls: 2, promoted_backups: 1, summary: {
       playlists: 2, favorites: 18, categories: 3, images: 10, playlists_skipped: 1, favorites_skipped: 0, categories_skipped: 2,
@@ -210,22 +223,65 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   await settle();
   assert.ok(dialog.open);
   assert.equal(choices.parentElement.hidden, true);
+  assert.equal(form.elements.packName.value, 'My Media Pack');
+  let selectedType = 'radio';
   const NativeFormData = globalThis.FormData;
   t.after(() => { globalThis.FormData = NativeFormData; });
   globalThis.FormData = class extends NativeFormData {
     constructor(submitted) {
       super();
       assert.equal(submitted, form);
-      for (const [key, value] of [['packName', 'News'], ['description', 'Daily'], ['type', 'radio'], ['favorites', 'on']]) {
-        this.append(key, value);
+      for (const [key, value] of [['packName', form.elements.packName.value], ['description', 'Daily'], ['type', selectedType], ['favorites', 'on']]) {
+        if (value) this.append(key, value);
       }
     }
   };
-  form.dispatchEvent(new Event('submit', { cancelable: true }));
+  const submitForm = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
+  form.elements.packName.value = '   ';
+  form.elements.packName.focused = false;
+  submitForm();
+  assert.equal(dialog.open, true);
+  assert.equal(errorLine.hidden, false);
+  assert.match(errorLine.textContent, /pack name/i);
+  assert.equal(form.elements.packName.focused, true);
+  form.elements.packName.value = ' News ';
+  selectedType = '';
+  submitForm();
+  assert.equal(firstType.focused, true);
+  assert.match(errorLine.textContent, /media type/i);
+  assert.deepEqual(calls, []);
+  selectedType = 'radio';
+  for (const failure of ['Profile write failed', 'Server refused export', 'Failed to fetch']) {
+    flushError = failure.startsWith('Profile') && new Error(failure);
+    createError = new Error(failure);
+    submitForm();
+    await settle();
+    assert.equal(dialog.open, true);
+    assert.equal(errorLine.hidden, false);
+    assert.equal(errorLine.textContent, failure);
+    assert.equal(status.dataset.state, 'error');
+    assert.equal(status.textContent, failure);
+    assert.equal(submit.disabled, false);
+    assert.equal(cancel.disabled, false);
+  }
+  calls.length = 0;
+  createError = null;
+  wait = true;
+  submitForm();
+  assert.equal(submit.disabled, true);
+  assert.equal(cancel.disabled, true);
+  cancel.click();
+  assert.equal(dialog.dispatchEvent(new Event('cancel', { cancelable: true })), false);
+  assert.equal(dialog.open, true);
+  assert.equal(submit.textContent, 'Exporting media pack...');
+  submitForm();
+  finishFlush();
   await settle();
+  assert.equal(dialog.open, false);
+  assert.equal(status.dataset.state, undefined);
   assert.deepEqual(calls, ['flush', { name: 'News', description: 'Daily', media_types: ['radio'],
     playlist_ids: [], include_favorites: true, include_images: false }]);
-  assert.equal(status.textContent, 'Saved News-pack.zip in Downloads. 2 withheld addresses, 1 promoted backup.');
+  assert.equal(status.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). 1 skipped image, 2 withheld addresses, 1 promoted backup.');
   assert.equal(folder.hidden, false);
   folder.click();
   assert.equal(calls.at(-1), 'Downloads');
@@ -246,6 +302,8 @@ test('Settings places the accessible pack dialog and file picker beside Backup',
   assert.match(settings, /<h3>Data<\/h3>[\s\S]*?data-media-packs/);
   assert.match(settings, /data-act="backup-open-folder"[\s\S]*?data-media-packs[\s\S]*?data-station-images/);
   assert.match(settings, /<dialog class="pack-dialog" aria-labelledby="pack-dialog-title">/);
+  assert.match(settings, /<form novalidate>/);
+  assert.match(settings, /class="pack-dialog-error" role="alert" hidden/);
   assert.match(settings, /type="file" accept="\.zip"/);
   assert.match(settings, /bindPackControls\(root\)/);
   const ui = read('packs.js');

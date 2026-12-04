@@ -329,6 +329,7 @@ export function openDetail(item, options = {}) {
       refreshDetailQuality();
       refreshDetailTrouble();
     } });
+    meta.appendChild(detailStreamEditor.summary);
     actions.appendChild(detailStreamEditor.button);
   }
   ui.detailPanel.appendChild(actions);

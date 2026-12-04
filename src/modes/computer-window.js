@@ -282,19 +282,15 @@ export function mountComputerWindow(viewport, list, {
       draw(matching < 0 ? previous : matching);
     },
     focusKey(key, fallback) {
-      measure();
       const index = indexOfKey(key);
-      if (index < 0) {
-        focus(fallback);
-        return;
-      }
-      if (!nodes.has(index)) {
-        const top = Math.floor(index / columns) * step;
-        scrollTo(Math.max(0, Math.min(top, Math.max(position(), top + step - extent))));
-        draw(index);
-      }
+      if (index < 0) return focus(fallback);
       const row = nodes.get(index);
-      (row?.focusNode || row?.node || viewport).focus({ preventScroll: true });
+      const start = Math.floor(index / columns) * step;
+      const offset = position();
+      // Overscan can keep a tile mounted beyond the visible edge.
+      const visible = row && start < offset + extent && start + step - columnGap > offset;
+      const control = visible ? (row.focusNode || row.node) : viewport;
+      control.focus({ preventScroll: true });
     },
     forEachRow(fn) { nodes.forEach(fn); },
     focus,

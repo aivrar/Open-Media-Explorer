@@ -108,8 +108,9 @@ export async function importMediaPack(file, requestImpl = controlRequest) {
   return { ...data, summary };
 }
 
-function filterMessage({ omitted_urls, omitted_streams, promoted_backups }) {
+function filterMessage({ omitted_urls, omitted_streams, promoted_backups, skipped_images }) {
   const counts = [];
+  if (skipped_images) counts.push(skipped_images + ' skipped ' + (skipped_images === 1 ? 'image' : 'images'));
   if (omitted_urls) counts.push(omitted_urls + ' withheld ' + (omitted_urls === 1 ? 'address' : 'addresses'));
   if (omitted_streams) counts.push(omitted_streams + ' omitted ' + (omitted_streams === 1 ? 'entry' : 'entries'));
   if (promoted_backups) counts.push(promoted_backups + ' promoted ' + (promoted_backups === 1 ? 'backup' : 'backups'));
@@ -140,12 +141,28 @@ export function bindPackControls(root, {
   const file = row.querySelector('input[type="file"]');
   const exportButton = row.querySelector('[data-pack-export]');
   const importButton = row.querySelector('[data-pack-import]');
+  const errorLine = form.querySelector('.pack-dialog-error');
+  const submit = form.querySelector('[type="submit"]');
+  const cancel = dialog.querySelector('[data-pack-cancel]');
+  const submitLabel = submit.textContent;
+  function showError(message, field) {
+    status.dataset.state = 'error';
+    status.textContent = message;
+    if (dialog.open) {
+      errorLine.textContent = message;
+      errorLine.hidden = false;
+      if (field) field.focus();
+      else errorLine.scrollIntoView?.({ block: 'nearest' });
+    } else status.scrollIntoView?.({ block: 'nearest' });
+  }
   async function run(action) {
     if (exportButton.disabled) return;
     exportButton.disabled = importButton.disabled = true;
     open.hidden = true;
+    delete status.dataset.state;
+    errorLine.hidden = true;
     try { await action(); }
-    catch (error) { status.textContent = error.message || 'Media pack operation failed.'; }
+    catch (error) { showError(error?.message || 'Media pack operation failed.'); }
     finally { exportButton.disabled = importButton.disabled = false; }
   }
   exportButton.addEventListener('click', () => run(async () => {
@@ -165,35 +182,43 @@ export function bindPackControls(root, {
       label.append(input, document.createTextNode(entry.name));
       choices.append(label);
     }
+    if (!form.elements.packName.value.trim()) {
+      form.elements.packName.value = (playlists.length === 1 && playlists[0].name?.trim()) || 'My Media Pack';
+    }
     status.textContent = '';
     dialog.showModal();
     form.elements.packName.focus();
   }));
-  dialog.addEventListener('close', () => exportButton.focus());
-  dialog.querySelector('[data-pack-cancel]').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => (open.hidden ? exportButton : open).focus());
+  dialog.addEventListener('cancel', event => { if (submit.disabled) event.preventDefault(); });
+  cancel.addEventListener('click', () => { if (!cancel.disabled) dialog.close(); });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (submit.disabled || !dialog.open) return;
     const data = new FormData(form);
+    const name = String(data.get('packName') || '').trim();
+    if (!name) return showError('Enter a pack name.', form.elements.packName);
     const types = data.getAll('type');
-    const first = form.querySelector('[name="type"]');
-    if (!types.length) {
-      first.setCustomValidity('Choose at least one media type.');
-      first.reportValidity();
-      first.setCustomValidity('');
-      return;
-    }
-    dialog.close();
+    if (!types.length) return showError('Choose at least one media type.', form.querySelector('[name="type"]'));
     void run(async () => {
-      status.textContent = 'Exporting media pack...';
-      const flushed = await flush();
-      if (!flushed?.saved) throw new Error('Could not save your latest profile before exporting.');
-      const result = await create({
-        name: data.get('packName'), description: data.get('description'), media_types: types,
-        playlist_ids: data.getAll('playlist'), include_favorites: data.has('favorites'), include_images: data.has('images'),
-      });
-      status.textContent = 'Saved ' + result.filename + ' in Downloads.';
-      status.textContent += filterMessage(result);
-      open.hidden = false;
+      cancel.disabled = submit.disabled = true;
+      submit.textContent = status.textContent = 'Exporting media pack...';
+      try {
+        const flushed = await flush();
+        if (!flushed?.saved) throw new Error(flushed?.error?.message || 'Could not save your latest profile before exporting.');
+        const result = await create({
+          name, description: data.get('description'), media_types: types,
+          playlist_ids: data.getAll('playlist'), include_favorites: data.has('favorites'), include_images: data.has('images'),
+        });
+        if (!result?.filename || !result.path) throw new Error('The app did not confirm where the pack was saved.');
+        status.textContent = 'Saved ' + result.filename + ' in app downloads (' + result.path + ').' + filterMessage(result);
+        open.hidden = false;
+        dialog.close();
+        status.scrollIntoView?.({ block: 'nearest' });
+      } finally {
+        cancel.disabled = submit.disabled = false;
+        submit.textContent = submitLabel;
+      }
     });
   });
   importButton.addEventListener('click', () => file.click());
@@ -206,6 +231,6 @@ export function bindPackControls(root, {
     });
   });
   open.addEventListener('click', async () => {
-    try { await openFolder(); } catch (error) { status.textContent = error.message; }
+    try { await openFolder(); } catch (error) { showError(error?.message || 'Could not open the downloads folder.'); }
   });
 }
