@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createAudioSignal } from '../src/lib/audio-signal.js';
 import { mountVisualizer } from '../src/visualizer/index.js';
 import { LOOP_MODES } from '../src/visualizer/loop.js';
-import { createFlashLedger, createFlashLimiter } from '../src/visualizer/flash-limiter.js';
+import { FLASH_KINDS, createFlashLedger, createFlashLimiter } from '../src/visualizer/flash-limiter.js';
 import { CLASSES } from './helpers/measured-mood-classes.js';
 import { danceTrack, simulatedAnalyser } from './helpers/audio-sim.js';
 import { createClockHarness, fakeAnalyser } from './helpers/signal-harness.js';
@@ -390,10 +390,17 @@ test('entering reduced motion keeps a full flash ledger and refuses Shockwave', 
   const { limiter } = session.bridge;
   try {
     await until(() => session.switcher.current === stars.id && limiter.triggersOn);
-    // Spend the trigger slot before the music fills the window at 6.134 s.
+    // Spend the trigger slot and let the music fill the rest of the window.
+    // When it does follows the musical clock (its beats and wraps), so wait
+    // for it rather than for a fixed moment. The slot is spent again once
+    // the old charge has left the window. With the trigger share kept free,
+    // the envelopes and the clock fill at most two, so a full window always
+    // holds the trigger charge.
     clock.run(6000 - clock.now);
-    assert.equal(limiter.charge(), true);
-    clock.run(134);
+    for (let step = 0; step < 3000 && limiter.inWindow < 3; step += 1) {
+      if (limiter.ledger.count(FLASH_KINDS.trigger) === 0) assert.equal(limiter.charge(), true);
+      clock.run(5);
+    }
     assert.equal(session.loop.mode, LOOP_MODES.live);
     assert.equal(limiter.inWindow, 3);
     const refused = session.fx.chain.stats.triggersRefused;

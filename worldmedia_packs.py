@@ -9,11 +9,15 @@ import re
 import stat
 import subprocess
 import tempfile
+import time
 import zipfile
 import zlib
+from collections import Counter
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from threading import Event
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 from worldmedia_backup import (
     FAVORITE_GROUPS_KEY, MAX_PROFILE_FILE_BYTES, SOURCE_NAMES, _check_state_folder, _clean_text, _destination,
@@ -23,7 +27,7 @@ from worldmedia_backup import (
 from worldmedia_playlist_tables import clean_export_station, export_station_lines
 from worldmedia_playlists import (
     BACKUP_STREAM_TAG, MAX_BACKUP_STREAMS, MAX_IMPORT_CHANNELS, MAX_PLAYLIST_BYTES,
-    MAX_STORE_BYTES, _extinf_parts, normalized_stream_key, parse_playlist, parse_saved_playlist,
+    MAX_STORE_BYTES, _extinf_parts, _label, normalized_stream_key, parse_playlist, parse_saved_playlist,
 )
 from worldmedia_runtime import (
     PROFILE_FILES_LOCK, PROFILE_TRANSFER_COPY_FILENAME, PROFILE_TRANSFER_EXTRA_FILENAME,
@@ -49,68 +53,137 @@ _LOCAL_HOST = re.compile(r'(?:^|\.)(?:local|localhost|localdomain|lan|internal|h
 _CREDENTIAL_KEYS = set((
     'token key apikey auth sig signature pass password passwd pwd secret session sess sid jwt bearer cookie '
     'cred credentials hmac hash nonce exp expires user username email account login pin code clientsecret '
-    'accesstoken refreshtoken idtoken hdnts hdnea'
+    'accesstoken refreshtoken idtoken hdnts hdnea jsessionid phpsessid'
 ).split())
 _PUBLIC_KEYS = set((
     'format codec type channel ch stream station quality bitrate br lang language region country profile mount '
     'feed live audio video resolution res ext output mode playlist hls mp3 aac kbps bandwidth variant category '
     'genre sort limit page version v id '
     'channel_id ch_id stream_id station_id service network provider source src device platform app client player '
-    'program content media protocol proto vcodec acodec abr adaptive auto hd sd fps rate channels sub subtitle '
+    'program content media brand protocol proto vcodec acodec abr adaptive auto hd sd fps rate channels sub subtitle '
     'captions cc audio_only dvr timeshift lowlatency ll locale tz timezone geo market affiliate dist partner '
-    'callsign freq band fm am dab epg guide group list cat subcat tag tags name title slug index master manifest '
+    'callsign freq band fm am dab radio icy icy_metadata epg guide group list cat subcat tag tags name title slug index master manifest '
     'track m3u8 dash mp4 ts ogg opus flac '
     'w h width height size s q f c r p m l d scale crop fit bg color theme icon logo img image thumb cover art '
-    'poster raw dl ver rev rel'
+    'poster raw dl ver rev rel dpr ixlib rect cb cachebuster redirect next url redirect_uri '
+    'playlist_id is_lat dnt us_privacy coppa gdpr server_side_ads terminate bmodel profile_limit profile_floor '
+    'app_name app_version device_id device_make device_model device_type device_version device_dnt '
+    'device_lat device_lon advertising_id embed_partner studio_id content_rating content_type rdid '
+    'samsung_app_name samsung_app_domain include_device_ua include_extended_events client_time dai_ah ref '
+    'imafw_csid imafw_description_url imafw_fw_h_referer imafw_fw_did imafw_fw_is_lat '
+    'imafw_fw_vcid2 imafw_fw_app_bundle imafw_fw_us_privacy imafw_is_lat'
 ).split())
 _PRIVATE_PATH = re.compile(
     r'(?:^|[/;~&])(?:hdnts|hdnea)[=/]|/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+'
-    r'|/(?:live|movie|series)/[^/]+/[^/]+/[0-9]+(?:\.[A-Za-z0-9]{1,5})?$', re.I,
+    r'|/(?:live|movie|series)/[^/]+/[^/]+/[0-9]+(?:\.[A-Za-z0-9]{1,5})?/?$', re.I,
 )
 
 
+_CHANNEL_ID_KEYS = frozenset(('channel_id', 'ch_id', 'channel', 'stream_id', 'station_id', 'playlist_id'))
+_KEY_WORD = re.compile(r'[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+')
+_PUBLIC_CHANNEL_ID = re.compile(r'[0-9a-f]{24}(?:-[0-9a-f]{24})?|[0-9]{1,24}', re.I)
+_MACRO = re.compile(r'(?:tifa:)?(?:\{[A-Za-z0-9_]{1,64}\}|\[[A-Za-z0-9_]{1,64}\]|\$[A-Za-z_][A-Za-z0-9_]{0,63}|\$\{[A-Za-z_][A-Za-z0-9_]{0,63}\})')
+_SESSION_MACROS = re.compile(r'(?:\{(?:uuid|psid)\}|\[(?:uuid|psid)\]|\$(?:uuid|psid)|\$\{(?:uuid|psid)\})', re.I)
+_PATH_CREDENTIAL_WORDS = frozenset(('token', 'secret', 'signature', 'password', 'passwd', 'credential', 'credentials'))
+_MAX_NESTED_URLS = 4
+
+
+def _key_words(key):
+    """Split a parameter key on _, -, . and camelCase: clientSecret -> client, secret."""
+    return [word.lower() for part in re.split(r'[_.-]+', key) for word in _KEY_WORD.findall(part)]
+
+
 def _credential_key(key):
-    return key.lower().replace('_', '').replace('-', '') in _CREDENTIAL_KEYS or key.lower().startswith('x-amz-')
+    lowered = key.lower()
+    return (re.sub(r'[_.-]', '', lowered) in _CREDENTIAL_KEYS or lowered.startswith('x-amz-')
+            or any(word in _CREDENTIAL_KEYS for word in _key_words(key)))
+
+
+def _credential_segment(part):
+    key = part.lower()
+    return (re.sub(r'[_.-]', '', key) in _CREDENTIAL_KEYS or key.startswith('x-amz-')
+            or bool(_PATH_CREDENTIAL_WORDS.intersection(_key_words(part))))
+
+
+def _case_transitions(text):
+    letters = [c.isupper() for c in text if c.isalpha()]
+    return sum(a != b for a, b in zip(letters, letters[1:]))
+
+
+def _opaque(value):
+    """True for values that look like a private token rather than a public selection."""
+    if value.isdecimal():
+        return len(value) > 12
+    parts = [part for part in re.split(r'[^A-Za-z0-9]+', value) if part]
+    if re.fullmatch(r'[0-9a-fA-F]{8,}', ''.join(parts)) or re.search(r'[0-9a-fA-F]{8,}', value):
+        return True
+    return any(len(part) > 32 or _case_transitions(part) >= 4 or (len(part) >= 12 and not part.isalpha())
+               for part in parts)
+
+
+def _parameter_problem(pair, depth=0, *, query=True):
+    """Return '' for a shareable query or matrix pair, otherwise a short withheld reason."""
+    if not pair:
+        return ''
+    raw_key, sep, raw_value = pair.partition('=')
+    decode = unquote_plus if query else unquote
+    key, value = decode(raw_key), decode(raw_value)
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,64}', key):
+        return 'unsafe_value'
+    if _credential_key(key):
+        if query and key.lower() == 'sid' and _SESSION_MACROS.fullmatch(value):
+            return ''
+        return 'credential'
+    public_key = re.sub(r'[_.-]+', '_', key.lower())
+    if public_key not in _PUBLIC_KEYS:
+        public_key = '_'.join(_key_words(key))
+    if not sep:
+        return '' if public_key in _PUBLIC_KEYS else 'unsafe_value'
+    # DistroTV's public ad video selector uses an 11-character ID.
+    if query and key.lower() == 'ads.vf' and re.fullmatch(r'[A-Za-z0-9_-]{11}', value):
+        return ''
+    if public_key not in _PUBLIC_KEYS:
+        return 'unsafe_value'
+    if not value or _MACRO.fullmatch(value):
+        return ''
+    if re.match(r'https?://', value, re.I):
+        if depth < _MAX_NESTED_URLS and value == value.strip() and _share_url(value, depth + 1):
+            return ''
+        return 'nested_address'
+    if (not re.fullmatch(r'[A-Za-z0-9._~,:/+ -]{1,128}', value) or value != value.strip()
+            or value.startswith(('/', '~')) or re.match(r'[A-Za-z][A-Za-z0-9+.-]*:', value)):
+        return 'unsafe_value'
+    if public_key in _CHANNEL_ID_KEYS and _PUBLIC_CHANNEL_ID.fullmatch(value):
+        return ''
+    return 'opaque_token' if _opaque(value) or (public_key == 'id' and value.isalpha() and len(value) > 10) else ''
 
 
 def _public_parameter(pair):
-    raw_key, sep, raw_value = pair.partition('=')
-    key, value = unquote(raw_key).lower(), unquote(raw_value)
-    if not sep or _credential_key(key) or key not in _PUBLIC_KEYS:
-        return False
-    if not re.fullmatch(r'[A-Za-z0-9._-]{1,32}', value):
-        return False
-    # Short numeric selections and simple slugs are common. Treat opaque
-    # alphanumeric identifiers, long hex runs and mixed-case blobs as tokens.
-    if value.isdecimal():
-        return len(value) <= 12
-    compact = re.sub(r'[._-]', '', value)
-    if len(set(compact.lower())) > 12:
-        return False
-    if len(value) >= 8 and (re.search(r'[a-z]', value) and re.search(r'[A-Z]', value)
-                            or re.fullmatch(r'[0-9a-fA-F]{8,}', compact)):
-        return False
-    if len(value) > 12 or key == 'id' and len(value) >= 8:
-        return all(re.fullmatch(r'[A-Za-z]{1,10}|[0-9]{1,8}', part) for part in re.split(r'[._-]', value))
-    return True
+    return not _parameter_problem(pair)
 
 
-def _public_parameters(url):
+def _parameters_problem(url, depth=0):
     parsed = urlsplit(url)
-    if parsed.query and not all(_public_parameter(pair) for pair in parsed.query.split('&')):
-        return False
+    for pair in re.split(r'[&;]', parsed.query) if parsed.query else ():
+        if problem := _parameter_problem(pair, depth):
+            return problem
     path = unquote(parsed.path)
     if '%' in path or '?' in path or '#' in path:
-        return False
+        return 'unsafe_path'
     for segment in path.split('/'):
         head, *matrix = segment.split(';')
-        if not all(_public_parameter(pair) for pair in matrix):
-            return False
+        for pair in matrix:
+            if problem := _parameter_problem(pair, depth, query=False):
+                return problem
         for part in re.split(r'[~&]', head):
-            if '=' in part and not _public_parameter(part):
-                return False
+            if '=' in part and (problem := _parameter_problem(part, depth, query=False)):
+                return problem
     parts = re.split(r'[/;~&]', path)
-    return not any(_credential_key(part) for part in parts[:-1])
+    return 'credential_path' if any(_credential_segment(part) for part in parts[:-1]) else ''
+
+
+def _public_parameters(url, depth=0):
+    return not _parameters_problem(url, depth)
 
 
 def _require(condition, message):
@@ -127,13 +200,14 @@ def _text(value, limit, policy=None):
     if isinstance(value, str):
         # Display names occasionally contain a pasted playlist or file URL.
         def replace(match):
-            url = _share_url(match[0])
-            if not url and policy is not None:
-                policy.omitted_urls += 1
+            url = _public_address(match[0])
+            problem = _parameters_problem(url) if url else 'not_public_address'
+            if problem and policy is not None:
+                policy.withhold(problem)
                 return '[withheld]'
-            return url or '[private address]'
+            return '[private address]' if problem else url
 
-        value = re.sub(r'(?:https?|file)://[^\s<>"]*?(?=(?:https?|file)://|[\s<>"]|$)',
+        value = re.sub(r'(?:https?|file)://[^\s<>"]*',
                        replace, value.replace('\u061c', ''), flags=re.I)
     return _clean_text(value, limit).strip()
 
@@ -177,15 +251,21 @@ def _public_address(value):
     return url
 
 
-def _share_url(value):
+def _share_url(value, depth=0):
     url = _public_address(value)
-    return url if url and _public_parameters(url) else ''
+    return url if url and _public_parameters(url, depth) else ''
 
 
 class _PackFilter:
     def __init__(self, *, importing=False):
         self.importing = importing
         self.omitted_urls = self.omitted_streams = self.promoted_backups = 0
+        # Reason names only, never the addresses themselves.
+        self.withheld_reasons = Counter()
+
+    def withhold(self, reason):
+        self.omitted_urls += 1
+        self.withheld_reasons[reason] += 1
 
     def address(self, value):
         if not value:
@@ -193,9 +273,10 @@ class _PackFilter:
         public = _public_address(value)
         if self.importing:
             _require(public, 'Invalid public pack address.')
-        if public and _public_parameters(public):
+        problem = _parameters_problem(public) if public else 'not_public_address'
+        if not problem:
             return public
-        self.omitted_urls += 1
+        self.withhold(problem)
         return ''
 
     def streams(self, main, backups, fallback=None):
@@ -281,11 +362,28 @@ def _m3u(items, edits, policy, *, stream_policy=None):
         })
         if station:
             lines.extend(export_station_lines(station))
-            written.append(item)
+            written.append((item, station))
     data = '\n'.join(lines) + '\n'
     _require(len(data.encode()) <= MAX_PLAYLIST_BYTES and len(written) <= MAX_IMPORT_CHANNELS,
              'A selected playlist exceeds the channel or size limit.')
     return data, written
+
+
+def _portable_picture_rows(written, text, default_type):
+    # Rebuilt rows are explicitly typed, so the parser gives duplicate streams
+    # separate IDs. Match by the emitted row in case the parser drops entries.
+    originals = {}
+    for item, station in written:
+        signature = (station['type'], station['url'], _label(station['name']))
+        originals.setdefault(signature, []).append(item)
+    parsed = {}
+    for row in parse_playlist(text, default_type)['items']:
+        signature = (row['type'], row['stream_url'], row['title'])
+        parsed.setdefault(signature, []).append(row)
+    for signature, items in originals.items():
+        rows = parsed.get(signature, ())
+        if len(items) == len(rows):
+            yield from zip(items, rows)
 
 
 def _picture_keys(item, owners, bound, hidden, displayed, extra_title=''):
@@ -368,31 +466,42 @@ def _legacy_images(values):
     return owners, {key for key in doc.get('hidden', []) if isinstance(key, str)}
 
 
-def _shrink_pack_image(data, mime, ffmpeg_path):
-    """Re-encode an oversized non-GIF station image to a compact 512px JPEG when raw bytes exceed pack headroom."""
-    pipe = {'image/png': 'png_pipe', 'image/jpeg': 'jpeg_pipe', 'image/webp': 'webp_pipe'}.get(mime)
-    if not ffmpeg_path or not pipe or len(data) <= 64 * 1024:
+_SHRINK_PIPES = {'image/png': 'png_pipe', 'image/jpeg': 'jpeg_pipe', 'image/webp': 'webp_pipe'}
+# (max edge, minimum current size, encoder settings). Step down only as far as the pack budget needs.
+_SHRINK_TIERS = ((512, 64 * 1024, None), (384, 32 * 1024, ('mjpeg', 8)),
+                 (256, 16 * 1024, ('mjpeg', 12)), (192, 8 * 1024, ('mjpeg', 18)))
+_SHRINK_WORKERS = 2
+_SHRINK_DEADLINE = 90.0
+
+
+def _shrink_pack_image(data, mime, ffmpeg_path, *, edge=512, codec='mjpeg', quality=4,
+                       deadline=float('inf'), stop=None):
+    """Re-encode a non-GIF station image within edge px as JPEG (mjpeg) or PNG. None unless strictly smaller."""
+    pipe = _SHRINK_PIPES.get(mime)
+    if not ffmpeg_path or not pipe:
         return None
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == 'nt' else 0
-    src_path = dst_path = None
+    encoder = ['-c:v', 'png', '-compression_level', '9'] if codec == 'png' else ['-c:v', 'mjpeg', '-q:v', str(quality)]
     try:
-        fd1, src_path = tempfile.mkstemp(prefix='pack-img-in-', suffix='.bin')
-        with os.fdopen(fd1, 'wb') as handle:
-            handle.write(data)
-        fd2, dst_path = tempfile.mkstemp(prefix='pack-img-out-', suffix='.jpg')
-        os.close(fd2)
-        cmd = [
-            ffmpeg_path, '-nostdin', '-hide_banner', '-v', 'error', '-y', '-filter_threads', '1',
-            '-protocol_whitelist', 'file', '-format_whitelist', pipe, '-f', pipe, '-i', src_path,
-            '-frames:v', '1', '-an', '-sn', '-dn', '-map_metadata', '-1',
-            '-vf', "scale=w='min(iw,512)':h='min(ih,512)':force_original_aspect_ratio=decrease",
-            '-c:v', 'mjpeg', '-threads', '1', '-q:v', '4', '-f', 'image2', '-update', '1', dst_path,
-        ]
-        result = subprocess.run(cmd, shell=False, creationflags=flags, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10.0)
-        if result.returncode != 0:
-            return None
-        raw = Path(dst_path).read_bytes()
+        with tempfile.TemporaryDirectory(prefix='pack-image-') as folder:
+            src_path = Path(folder) / 'input.bin'
+            dst_path = Path(folder) / ('output.png' if codec == 'png' else 'output.jpg')
+            src_path.write_bytes(data)
+            cmd = [
+                ffmpeg_path, '-nostdin', '-hide_banner', '-v', 'error', '-y', '-filter_threads', '1',
+                '-protocol_whitelist', 'file', '-format_whitelist', pipe, '-f', pipe, '-i', str(src_path),
+                '-frames:v', '1', '-an', '-sn', '-dn', '-map_metadata', '-1',
+                '-vf', f"scale=w='min(iw,{int(edge)})':h='min(ih,{int(edge)})':force_original_aspect_ratio=decrease",
+                *encoder, '-threads', '1', '-f', 'image2', '-update', '1', str(dst_path),
+            ]
+            timeout = min(10.0, deadline - time.monotonic())
+            if timeout <= 0 or (stop is not None and stop.is_set()):
+                return None
+            result = subprocess.run(cmd, shell=False, creationflags=flags, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
+            if result.returncode != 0 or dst_path.stat().st_size >= len(data):
+                return None
+            raw = dst_path.read_bytes()
         if not raw or len(raw) >= len(data):
             return None
         clean, out_mime = validated_picture(raw)
@@ -400,13 +509,65 @@ def _shrink_pack_image(data, mime, ffmpeg_path):
         return (clean, out_mime, ext) if ext else None
     except (OSError, subprocess.SubprocessError, _Refused, ValueError):
         return None
+
+
+def _tier_shrink(raw, mime, tier, ffmpeg_path, deadline, stop):
+    """Re-encode from the original bytes for one compaction tier."""
+    edge, _, setting = tier
+    limits = {'deadline': deadline, 'stop': stop}
+    if setting is not None:
+        return _shrink_pack_image(raw, mime, ffmpeg_path, edge=edge, codec=setting[0], quality=setting[1], **limits)
+    if mime == 'image/jpeg':
+        return _shrink_pack_image(raw, mime, ffmpeg_path, edge=edge, codec='mjpeg', quality=4, **limits)
+    # PNG first keeps transparency. Use JPEG when PNG is no smaller or still heavy.
+    best = _shrink_pack_image(raw, mime, ffmpeg_path, edge=edge, codec='png', **limits)
+    if (best is None or len(best[0]) > tier[1]) and not stop.is_set() and time.monotonic() < deadline:
+        jpeg = _shrink_pack_image(raw, mime, ffmpeg_path, edge=edge, codec='mjpeg', quality=4, **limits)
+        if jpeg is not None and (best is None or len(jpeg[0]) < len(best[0])):
+            best = jpeg
+    return best
+
+
+def _compact_images(entries, paths, fits):
+    """Shrink the largest pictures first, one tier at a time, until the pack fits its budget."""
+    smallest = _SHRINK_TIERS[-1][1]
+    eligible = [e for e in entries if e['raw_mime'] in _SHRINK_PIPES and len(e['data']) > smallest]
+    if not eligible:
+        return
+    deadline = time.monotonic() + _SHRINK_DEADLINE
+    ffmpeg_path = find_art_ffmpeg(paths)
+    if not ffmpeg_path:
+        return
+    stop = Event()
+    pool = ThreadPoolExecutor(_SHRINK_WORKERS, thread_name_prefix='pack-image')
+    try:
+        for tier in _SHRINK_TIERS:
+            pending = iter(sorted(eligible, key=lambda e: len(e['data']), reverse=True))
+            running = {}
+            while not fits() and time.monotonic() < deadline:
+                while len(running) < _SHRINK_WORKERS and time.monotonic() < deadline:
+                    entry = next((e for e in pending if len(e['data']) > tier[1]), None)
+                    if entry is None:
+                        break
+                    future = pool.submit(_tier_shrink, entry['raw'], entry['raw_mime'], tier, ffmpeg_path, deadline, stop)
+                    running[future] = entry
+                if not running:
+                    break
+                done, _ = wait(running, timeout=max(0.0, deadline - time.monotonic()), return_when=FIRST_COMPLETED)
+                for future in done:
+                    entry = running.pop(future)
+                    result = future.result()
+                    if result is not None and len(result[0]) < len(entry['data']):
+                        entry['data'], entry['mime'], entry['ext'] = result
+                        entry['digest'] = hashlib.sha256(entry['data']).hexdigest()
+                        if fits():
+                            return
+            if time.monotonic() >= deadline:
+                return
     finally:
-        for temp in (src_path, dst_path):
-            if temp:
-                try:
-                    os.unlink(temp)
-                except OSError:
-                    pass
+        # Stop follow-up encodes and join active jobs so their temporary files are removed.
+        stop.set()
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def _write_pack(archive, members, manifest, attachments, images, token, *, paths=None):
@@ -429,9 +590,10 @@ def _write_pack(archive, members, manifest, attachments, images, token, *, paths
     manifest_bound = len(manifest_bytes())
     total_used = members.size
     _require(manifest_bound <= MAX_MANIFEST, 'Pack manifest is too large.')
-    refs = set()
+    _require(len(members) < MAX_MEMBERS and total_used + manifest_bound <= MAX_TOTAL,
+             'Media pack exceeds its size or file limit.')
     skipped_images = 0
-    ready = []
+    unique = {}
     for picture, targets in attachments.items():
         try:
             data, mime, _ = images.read(picture)
@@ -439,56 +601,93 @@ def _write_pack(archive, members, manifest, attachments, images, token, *, paths
         except (ApiError, OSError, ValueError, KeyError):
             skipped_images += 1
             continue
-        ready.append((len(data), data, mime, ext, targets))
-    # Pack smaller images first so a few huge PNGs never crowd out dozens of normal station logos.
-    ready.sort(key=lambda item: item[0])
-    ffmpeg_checked = False
-    ffmpeg_path = None
-    for _, data, mime, ext, targets in ready:
-        ref = 'images/' + hashlib.sha256(data).hexdigest() + ext
-        fresh = ref not in refs
-        size = len(data) if fresh else 0
-        # Allow for JSON quoting, indentation and delimiters at each use.
-        growth = sum(len(json.dumps(key)) + len(ref) + 24 for _, key in targets)
-        next_manifest = manifest_bound + growth
-        cost = size + headers + 2 * len(ref) if fresh else 0
-        too_large = (total_used + size + next_manifest > MAX_TOTAL
-                     or zip_used + cost + next_manifest > MAX_ZIP)
-        if too_large and fresh and paths is not None and len(data) > 64 * 1024:
-            if not ffmpeg_checked:
-                ffmpeg_path = find_art_ffmpeg(paths)
-                ffmpeg_checked = True
-            shrunk = _shrink_pack_image(data, mime, ffmpeg_path)
-            if shrunk is not None:
-                data, mime, ext = shrunk
-                ref = 'images/' + hashlib.sha256(data).hexdigest() + ext
-                fresh = ref not in refs
-                size = len(data) if fresh else 0
-                growth = sum(len(json.dumps(key)) + len(ref) + 24 for _, key in targets)
-                next_manifest = manifest_bound + growth
-                cost = size + headers + 2 * len(ref) if fresh else 0
-        if (len(members) + len(refs) + int(fresh) + 1 > MAX_MEMBERS
+        # Identical bytes share one archive member, so process each unique image once.
+        digest = hashlib.sha256(data).hexdigest()
+        entry = unique.setdefault(digest, {
+            'digest': digest,
+            'raw': data, 'raw_mime': mime, 'data': data, 'mime': mime, 'ext': ext,
+            'targets': [], 'playlists': set(), 'key_cost': 0, 'count': 0})
+        entry['targets'].extend(targets)
+        entry['playlists'].update(id(target) for target, key in targets if key != 'image')
+        # Each reference adds a newline, indentation, comma, colon and quotes.
+        entry['key_cost'] += sum(len(json.dumps(key)) + (12 if key == 'image' else 14) for _, key in targets)
+        entry['count'] += 1
+
+    def needs(entry):
+        ref_length = len('images/') + 64 + len(entry['ext'])
+        size = len(entry['data'])
+        return size, size + headers + 2 * ref_length, entry['key_cost'] + len(entry['targets']) * ref_length
+
+    entries = list(unique.values())
+    # A playlist's first reference also adds the enclosing images property and braces.
+    playlist_overhead = 26
+    all_playlists = set().union(*(entry['playlists'] for entry in entries))
+
+    def bytes_fit():
+        size = cost = 0
+        growth = playlist_overhead * len(all_playlists)
+        seen = set()
+        for entry in entries:
+            raw_size, zip_size, json_size = needs(entry)
+            growth += json_size
+            if entry['digest'] not in seen:
+                size += raw_size
+                cost += zip_size
+                seen.add(entry['digest'])
+        bound = manifest_bound + growth
+        return total_used + size + bound <= MAX_TOTAL and zip_used + cost + bound <= MAX_ZIP
+
+    # Small packs fit verbatim: no FFmpeg at all and every picture stays byte-for-byte lossless.
+    if entries and paths is not None and not bytes_fit():
+        _compact_images(entries, paths, bytes_fit)
+    merged = {}
+    for entry in entries:
+        digest = entry['digest']
+        if same := merged.get(digest):
+            same['targets'] += entry['targets']
+            same['playlists'].update(entry['playlists'])
+            same['key_cost'] += entry['key_cost']
+            same['count'] += entry['count']
+        else:
+            merged[digest] = entry
+    # Smaller images first, so anything still over budget drops the largest outliers
+    # rather than dozens of normal station logos.
+    written = 0
+    playlists_with_images = set()
+    for entry in sorted(merged.values(), key=lambda item: len(item['data'])):
+        size, cost, growth = needs(entry)
+        ref = 'images/' + entry['digest'] + entry['ext']
+        next_manifest = manifest_bound + growth + playlist_overhead * len(entry['playlists'] - playlists_with_images)
+        if (len(members) + written + 2 > MAX_MEMBERS
                 or next_manifest > MAX_MANIFEST or total_used + size + next_manifest > MAX_TOTAL
                 or zip_used + cost + next_manifest > MAX_ZIP):
-            skipped_images += 1
+            skipped_images += entry['count']
             continue
-        if fresh:
-            write(ref, data, zipfile.ZIP_STORED)
-            refs.add(ref)
-        for target, key in targets:
-            target[key] = ref
+        write(ref, entry['data'], zipfile.ZIP_STORED)
+        written += 1
+        playlists_with_images.update(entry['playlists'])
+        for target, key in entry['targets']:
+            if key == 'image':
+                target[key] = ref
+            else:
+                target.setdefault('images', {})[key] = ref
         total_used += size
         zip_used += cost
         manifest_bound = next_manifest
-    for desc in manifest['playlists']:
-        if not desc.get('images'):
-            desc.pop('images', None)
     raw = manifest_bytes()
     members.add('pack.json', raw)
-    # A deflated manifest can be slightly larger than the original when
-    # incompressible. Use stored bytes when pictures consumed ZIP headroom.
-    write('pack.json', raw, zipfile.ZIP_STORED if refs else zipfile.ZIP_DEFLATED)
-    return len(refs), skipped_images
+    compression = zipfile.ZIP_STORED
+    payload_size = len(raw)
+    if not written:
+        # Match ZipFile's raw DEFLATE stream and account for possible expansion.
+        encoder = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        compressed_size = len(encoder.compress(raw)) + len(encoder.flush())
+        if compressed_size < payload_size:
+            payload_size = compressed_size
+            compression = zipfile.ZIP_DEFLATED
+    _require(zip_used + payload_size <= MAX_ZIP, 'Compressed pack exceeds 32 MiB.')
+    write('pack.json', raw, compression)
+    return written, skipped_images
 
 
 def export_pack(body, paths, store, images, *, token=''):
@@ -515,9 +714,9 @@ def export_pack(body, paths, store, images, *, token=''):
     names = body.get('favorite_names', favorite_names(values))
     _require(isinstance(names, dict), 'Invalid favorite names.')
 
-    def request_picture(item, target, field):
+    def request_picture(item, target, field, extra_title=''):
         item = {**item, 'custom_name': names.get(item['id'], item.get('custom_name'))}
-        keys = _picture_keys(item, owners, bound, hidden, displayed)
+        keys = _picture_keys(item, owners, bound, hidden, displayed, extra_title)
         picture = next((pictures[k] for k in keys if k in pictures), None)
         if picture:
             attachments.setdefault(picture, []).append((target, field))
@@ -541,14 +740,9 @@ def export_pack(body, paths, store, images, *, token=''):
         members.add(path, text.encode())
         desc = {'id': entry['id'], 'file': path, 'name': title, 'default_type': entry['default_type']}
         if pictures:
-            portable = parse_playlist(text, entry['default_type'])['items']
-            desc['images'] = {}
-            # Filtering or promoting a backup can give two rows the same portable ID.
-            attached = set()
-            for original, row in zip(originals, portable):
-                key = row['id']
-                if key not in attached and request_picture(original, desc['images'], key):
-                    attached.add(key)
+            for original, row in _portable_picture_rows(originals, text, entry['default_type']):
+                extra_title = original['_extra']['rawMetadata'].get('name') or ''
+                request_picture(original, desc, row['id'], extra_title)
         playlists.append(desc)
 
     favorites, categories = [], []
@@ -601,6 +795,7 @@ def export_pack(body, paths, store, images, *, token=''):
     finally:
         temporary.unlink(missing_ok=True)
     return {'ok': True, 'filename': final.name, 'path': str(final), 'skipped_images': skipped_images, **policy.counts(),
+            'withheld_reasons': dict(policy.withheld_reasons),
             'summary': {'playlists': len(playlists), 'categories': len(categories), 'favorites': len(favorites),
                         'images': image_count}}
 
@@ -680,9 +875,7 @@ def _read_playlist(raw, desc, types, policy):
     policy.promoted_backups += rebuilt.promoted_backups
     channels = dict.fromkeys(item['id'] for item in parsed['items'])
     if kept and desc.get('images'):
-        portable = parse_playlist(text, default)['items']
-        _require(len(portable) == len(kept), 'Invalid rebuilt playlist.')
-        channels.update((old['id'], new) for old, new in zip(kept, portable))
+        channels.update((old['id'], new) for old, new in _portable_picture_rows(kept, text, default))
     identity = desc.get('id', hashlib.sha256(text.encode()).hexdigest())
     _require(isinstance(identity, str) and re.fullmatch('[a-f0-9]{64}', identity), 'Invalid saved playlist ID.')
     name = _text(desc.get('name'), 40, policy)

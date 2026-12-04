@@ -10,14 +10,17 @@ import { loadStationImages, packPictureKeys, stationImagesSnapshot } from './sta
 import { openDownloadsFolder } from './download-client.js';
 import { stationStreamAddresses } from './station-stream-addresses.js';
 
-async function pictureKeys(request) {
+async function pictureKeys(request, { ensurePlaylists = false } = {}) {
+  // Export can run before any playlist view loaded the saved lists; their channels need keys too.
+  if (ensurePlaylists) await loadPlaylists(request);
   if (!getState().favorites.length && !getPlaylistItems().length) return {};
   if (!stationImagesSnapshot().loaded) await loadStationImages({ request });
   return packPictureKeys();
 }
 
 export async function exportMediaPack(options, requestImpl = controlRequest) {
-  const keys = options.include_images !== false && await pictureKeys(requestImpl);
+  const keys = options.include_images !== false
+    && await pictureKeys(requestImpl, { ensurePlaylists: options.playlist_ids?.length !== 0 });
   const body = keys && Object.keys(keys).length ? { ...options, picture_keys: keys } : options;
   return requestImpl('/api/v1/packs/export', { method: 'POST', body });
 }
@@ -70,7 +73,8 @@ function mergeFavorites(data, summary) {
 
 export async function importMediaPack(file, requestImpl = controlRequest) {
   if (!file || !/\.zip$/i.test(file.name)) throw new Error('Choose a media pack .zip file.');
-  if (!file.size || file.size > 32 * 1024 * 1024) throw new Error('Choose a ZIP up to 32 MiB.');
+  if (!file.size) throw new Error('The chosen ZIP file is empty.');
+  if (file.size > 32 * 1024 * 1024) throw new Error('Choose a ZIP up to 32 MiB.');
   if (!favoritesLoaded()) throw new Error('Your saved favorites must finish loading before importing a pack.');
   const [encoded, keys] = await Promise.all([fileToBase64(file), pictureKeys(requestImpl)]);
   const { names } = favoriteNamesSnapshot();
@@ -115,6 +119,14 @@ function filterMessage({ omitted_urls, omitted_streams, promoted_backups, skippe
   if (omitted_streams) counts.push(omitted_streams + ' omitted ' + (omitted_streams === 1 ? 'entry' : 'entries'));
   if (promoted_backups) counts.push(promoted_backups + ' promoted ' + (promoted_backups === 1 ? 'backup' : 'backups'));
   return counts.length ? ' ' + counts.join(', ') + '.' : '';
+}
+
+function includedMessage(summary) {
+  if (!summary) return '';
+  const counts = [[summary.playlists, 'playlist', 'playlists'], [summary.favorites, 'favorite', 'favorites'],
+    [summary.categories, 'category', 'categories'], [summary.images, 'image', 'images']]
+    .filter(([n]) => n > 0).map(([n, one, many]) => n + ' ' + (n === 1 ? one : many));
+  return counts.length ? ' Included ' + counts.join(', ') + '.' : '';
 }
 
 function importMessage({ name, summary: s, ...filter }) {
@@ -211,7 +223,8 @@ export function bindPackControls(root, {
           playlist_ids: data.getAll('playlist'), include_favorites: data.has('favorites'), include_images: data.has('images'),
         });
         if (!result?.filename || !result.path) throw new Error('The app did not confirm where the pack was saved.');
-        status.textContent = 'Saved ' + result.filename + ' in app downloads (' + result.path + ').' + filterMessage(result);
+        status.textContent = 'Saved ' + result.filename + ' in app downloads (' + result.path + ').'
+          + includedMessage(result.summary) + filterMessage(result);
         open.hidden = false;
         dialog.close();
         status.scrollIntoView?.({ block: 'nearest' });

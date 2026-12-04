@@ -1,4 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -21,16 +23,27 @@ from worldmedia_security import ApiError
 
 JPEG = b"\xff\xd8\xff\xd9"
 PNG = b"\x89PNG\r\n\x1a\n"
+WEBP = bytes.fromhex(
+    "524946463c0000005745425056503820300000001002009d012a0200020002003425a00274ba01f801f80003c800"
+    "fee669dffb5a038355fe67fffbef8511dbaff3140000"
+)
+WEBP_LOSSLESS = bytes.fromhex("524946461c000000574542505650384c0f0000002f0140000007d0ffc8fe0722a2ff0100")
 FFMPEG = shutil.which("ffmpeg")
 
 
-def write_png(path, width, height):
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+def png_chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
+
+def write_png(path, width, height, *, size=None):
     pixels = (b"\0" + b"\x00\x80\xff" * width) * height
-    path.write_bytes(PNG + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-                     + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+    header = png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+    image = png_chunk(b"IDAT", zlib.compress(pixels)) + png_chunk(b"IEND", b"")
+    padding = b""
+    if size is not None:
+        keyword = b"Comment\0"
+        padding = png_chunk(b"tEXt", keyword + b"x" * (size - len(PNG + header + image + keyword) - 12))
+    path.write_bytes(PNG + header + padding + image)
 
 
 def jpeg_dimensions(data):
@@ -126,6 +139,77 @@ class ComputerArtTests(unittest.TestCase):
         with self.assertRaises(ApiError) as error:
             self.read(film, folder_depth=2)
         self.assertEqual(error.exception.status, 404)
+
+    def test_file_thumbnails_keep_format_3_and_folder_covers_use_format_4(self):
+        identity = self.item(has_cover=True)
+        info = self.song.stat()
+
+        def key(version):
+            fields = (identity, "cover", "Song.wav", info.st_size, info.st_mtime_ns, None, None, "small", "", version)
+            return hashlib.sha256(json.dumps(fields).encode("ascii")).hexdigest() + ".jpg"
+
+        self.read(identity)
+        self.assertEqual({path.name for path in self.cache.glob("*.jpg")}, {key(3)})
+        self.read(identity, folder_depth=0)
+        self.assertEqual({path.name for path in self.cache.glob("*.jpg")}, {key(3), key(4)})
+        self.assertEqual(self.runner.call_count, 2)
+
+    def test_small_jpeg_png_and_webp_sidecars_skip_ffmpeg(self):
+        self.art = self.service(runner=_run_ffmpeg)
+        write_png(self.cover, 32, 32, size=512 * 1024)
+        fixtures = (
+            ("Poster.jpg", JPEG, "image/jpeg"),
+            (self.cover.name, self.cover.read_bytes(), "image/png"),
+            ("Poster.webp", WEBP, "image/webp"),
+            ("Lossless.webp", WEBP_LOSSLESS, "image/webp"),
+        )
+        with mock.patch("worldmedia_computer_art.subprocess.Popen", side_effect=OSError("no ffmpeg")) as popen:
+            for name, data, mime in fixtures:
+                with self.subTest(name=name):
+                    (self.media / name).write_bytes(data)
+                    identity = self.item(art={"file": name})
+                    self.assertEqual(self.read(identity)[:2], (data, mime))
+                    self.assertEqual(self.read(identity, large=True)[:2], (data, mime))
+            write_png(self.cover, 32, 32, size=6 * 1024 * 1024)
+            identity = self.item(art={"file": self.cover.name})
+            self.assertEqual(self.read(identity, large=True)[:2], (self.cover.read_bytes(), "image/png"))
+            popen.assert_not_called()
+            write_png(self.cover, 32, 32, size=512 * 1024 + 1)
+            self.assert_missing(identity)
+            write_png(self.cover, 32, 32, size=6 * 1024 * 1024 + 1)
+            with self.assertRaises(ApiError) as error:
+                self.read(identity, large=True)
+            self.assertEqual(error.exception.status, 404)
+            self.assertEqual(popen.call_count, 2)
+
+    def test_animated_truncated_corrupt_and_oversized_rasters_skip_direct_serving(self):
+        self.art = self.service(runner=_run_ffmpeg)
+        write_png(self.cover, 32, 32)
+        png = self.cover.read_bytes()
+        apng = png[:33] + png_chunk(b"acTL", struct.pack(">II", 1, 0)) + png[33:]
+        huge_png = PNG + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 65536, 65536, 8, 2, 0, 0, 0)) + png[33:]
+
+        def webp_chunk(kind, data):
+            return struct.pack("<4sI", kind, len(data)) + data + b"\0" * (len(data) % 2)
+
+        frame = webp_chunk(b"ANMF", b"\0" * 6 + b"\1\0\0" * 2 + b"\x64\0\0\0" + WEBP[12:])
+        animated = (b"WEBP" + webp_chunk(b"VP8X", b"\x02\0\0\0" + b"\1\0\0" * 2)
+                    + webp_chunk(b"ANIM", b"\0" * 6) + frame * 2)
+        animated_webp = b"RIFF" + struct.pack("<I", len(animated)) + animated
+        bad_chunk_size = WEBP[:16] + struct.pack("<I", 2 ** 32 - 1) + WEBP[20:]
+        huge_webp = WEBP_LOSSLESS[:21] + struct.pack("<I", (1 << 28) - 1) + WEBP_LOSSLESS[25:]
+        rejected = (
+            PNG, png[:-1], png[:-1] + bytes([png[-1] ^ 1]), apng, huge_png,
+            WEBP[:12], WEBP[:-1], bad_chunk_size, animated_webp, huge_webp,
+        )
+        identity = self.item(art={"file": self.cover.name})
+        with mock.patch("worldmedia_computer_art.subprocess.Popen", side_effect=OSError("no ffmpeg")) as popen:
+            for data in rejected:
+                with self.subTest(header=data[:32]):
+                    popen.reset_mock()
+                    self.cover.write_bytes(data)
+                    self.assert_missing(identity)
+                    popen.assert_called_once()
 
     def test_folder_falls_back_to_readable_direct_tracks_then_child_folders_across_media_types(self):
         generated = self.media / "Generated"
@@ -280,12 +364,15 @@ class ComputerArtTests(unittest.TestCase):
     def test_passthrough_checks_magic_and_size_when_ffmpeg_is_unavailable(self):
         self.art = self.service(ffmpeg=None)
         identity = self.item(art={"file": self.cover.name}, has_cover=True, kind="video")
-        for data, mime in ((JPEG, "image/jpeg"), (PNG, "image/png"), (b"RIFF\x00\x00\x00\x00WEBP", "image/webp")):
+        write_png(self.cover, 32, 32)
+        png = self.cover.read_bytes()
+        for data, mime in ((JPEG, "image/jpeg"), (png, "image/png"), (WEBP, "image/webp")):
             with self.subTest(mime=mime):
                 self.cover.write_bytes(data)
                 self.assertEqual(self.read(identity, large=True)[:2], (data, mime))
-        self.cover.write_bytes(b"<svg/>")
-        self.assert_missing(identity)
+        for data in (b"<svg/>", PNG, WEBP[:-1]):
+            self.cover.write_bytes(data)
+            self.assert_missing(identity)
         with self.cover.open("wb") as handle:
             handle.write(PNG)
             handle.truncate(6 * 1024 * 1024 + 1)
@@ -504,7 +591,8 @@ class ComputerArtTests(unittest.TestCase):
         write_png(self.media / "cover1.png", 32, 32)
         for path in (self.cover, self.media / "cover%d.png"):
             with self.subTest(name=path.name):
-                write_png(path, 640, 32)
+                # A valid oversized PNG exercises the real renderer at both output sizes.
+                write_png(path, 640, 32, size=6 * 1024 * 1024 + 1)
                 identity = self.item(art={"file": path.name})
                 data, mime, _ = self.read(identity)
                 self.assertEqual(mime, "image/jpeg")

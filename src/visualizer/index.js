@@ -1742,12 +1742,14 @@ function buildVisualizer(root, {
   }
 
   /** A pick waiting to be shown is dropped (the pool or its rules changed). */
-  function forgetNext() {
+  function forgetNext({ keepStageFor = null } = {}) {
     stagedLook = null;
     choreography.clearDrop();
     fxOnlyPick = false;
     nextPick = null;
-    switcher?.dropStage();
+    // Reuse a ready stage for a hand pick that can consume it. The switcher
+    // checks the requested values again before installing it.
+    if (!switcher?.staged(keepStageFor) || switcher.current === keepStageFor) switcher?.dropStage();
   }
 
   /* ---- Scenes ---- */
@@ -1846,7 +1848,7 @@ function buildVisualizer(root, {
           showLook();
           // A favourite picked by hand for this scene comes first; the
           // shuffle's choices below then have nothing to make for it.
-          const asked = recall;
+          const asked = recall?.scene === id ? recall : null;
           recall = null;
           const automatic = automaticScene === id;
           const star = asked || pick?.favourite || (favouritesOnly() ? favouriteForCurrentLook(id) : null);
@@ -3007,7 +3009,10 @@ function buildVisualizer(root, {
     }
     automaticScene = null;
     installingLook = null;
-    if (manual || nextPick === sceneAsked) forgetNext();
+    // Settings can change the scene and its look together. A fresh request
+    // reads the new look after applySettings finishes.
+    if (manual) forgetNext({ keepStageFor: sceneAsked });
+    else if (nextPick === sceneAsked || switcher?.stagedId === sceneAsked) forgetNext();
     if (started || manual) shuffleTimer.restart({ hold: manual });
     if (!started) return;
     // The shuffle may pick heavier scenes again. The step-down is the

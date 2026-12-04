@@ -26,10 +26,34 @@ test('pack export sends the chosen options through the authenticated control cli
 });
 
 test('invalid pack files are refused before reading bytes or contacting the backend', async () => {
-  for (const value of [null, { name: 'f.png', size: 4 }, { name: 'f.zip', size: 0 },
-    { name: 'f.zip', size: 32 * 1024 * 1024 + 1 }]) {
+  for (const value of [null, { name: 'f.png', size: 4 }]) {
     await assert.rejects(importMediaPack(value, () => assert.fail()), /zip/i);
   }
+  await assert.rejects(importMediaPack({ name: 'f.zip', size: 0 }, () => assert.fail()), /empty/);
+  await assert.rejects(importMediaPack({ name: 'f.zip', size: 32 * 1024 * 1024 + 1 }, () => assert.fail()), /up to 32 MiB/);
+});
+
+test('pack export loads saved playlists once before choosing picture keys', async t => {
+  const previous = getState().favorites;
+  t.after(async () => {
+    getState().favorites = previous;
+    applyStationImageList({ images: [] });
+    await resetPlaylistCacheForTests();
+  });
+  getState().favorites = [];
+  await resetPlaylistCacheForTests();
+  applyStationImageList({ images: [{ key: 'old_picture', id: '3'.repeat(32), v: '1' }] });
+  const station = row('retained', 'https://radio.example/one', { title: 'Old/Picture' });
+  const calls = [];
+  const send = async (path, init) => {
+    calls.push(path);
+    if (path === '/api/v1/playlists') return { playlists: [{ id: 'old', name: 'Local', items: [station] }] };
+    assert.deepEqual(init.body.picture_keys, { retained: 'old_picture' });
+    return { filename: 'A-pack.zip' };
+  };
+  await Promise.all([exportMediaPack({ name: 'A' }, send), exportMediaPack({ name: 'B' }, send)]);
+  await exportMediaPack({ name: 'C' }, send);
+  assert.deepEqual(calls, ['/api/v1/playlists', '/api/v1/packs/export', '/api/v1/packs/export', '/api/v1/packs/export']);
 });
 
 test('import preserves existing items, names and chips, refreshes playlists, and is repeatable', async t => {
@@ -199,6 +223,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   row.isConnected = true;
   const calls = [];
   let createError, flushError, finishFlush;
+  let exportSummary = { playlists: 2, favorites: 1, categories: 0, images: 1 };
   let wait = false;
   bindPackControls(element({ '[data-media-packs]': row }), {
     list: async () => [], flush: async () => {
@@ -211,7 +236,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
       calls.push(options);
       if (createError) throw createError;
       return { filename: 'News-pack.zip', path: 'E:/Portable/downloads/News-pack.zip', skipped_images: 1,
-        omitted_urls: 2, promoted_backups: 1 };
+        omitted_urls: 2, promoted_backups: 1, summary: exportSummary };
     },
     openFolder: async () => calls.push('Downloads'),
     importFile: async f => { assert.equal(f, file); return { name: 'News', omitted_urls: 2, promoted_backups: 1, summary: {
@@ -281,10 +306,19 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   assert.equal(status.dataset.state, undefined);
   assert.deepEqual(calls, ['flush', { name: 'News', description: 'Daily', media_types: ['radio'],
     playlist_ids: [], include_favorites: true, include_images: false }]);
-  assert.equal(status.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). 1 skipped image, 2 withheld addresses, 1 promoted backup.');
+  assert.equal(status.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). Included 2 playlists, 1 favorite, 1 image. 1 skipped image, 2 withheld addresses, 1 promoted backup.');
   assert.equal(folder.hidden, false);
   folder.click();
   assert.equal(calls.at(-1), 'Downloads');
+  wait = false;
+  for (const summary of [undefined, { playlists: 0, favorites: 0, categories: 0, images: 0 }]) {
+    exportSummary = summary;
+    exp.click();
+    await settle();
+    submitForm();
+    await settle();
+    assert.equal(status.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). 1 skipped image, 2 withheld addresses, 1 promoted backup.');
+  }
   upload.addEventListener('click', () => calls.push('picker'));
   imp.click();
   assert.equal(calls.at(-1), 'picker');

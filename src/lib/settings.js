@@ -47,7 +47,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.9';
+const VERSION = '0.2.10';
 
 function buildModal() {
   const state = getState();
@@ -345,7 +345,7 @@ function buildModal() {
                 <h2 id="pack-dialog-title">Export media pack</h2>
                 <label>Pack name<input name="packName" required maxlength="80" /></label>
                 <label>Description (optional)<input name="description" maxlength="240" /></label>
-                <p class="description">Public stream parameters such as ?format=aac and ?channel=123 are kept. Addresses with credentials, unrecognized parameters in the query or path, or fragments are omitted.</p>
+                <p class="description">Public radio and IPTV stream parameters are kept. Addresses with credentials, opaque tokens, private hosts, or fragments are omitted.</p>
                 <fieldset><legend>Media types</legend>
                   ${[['radio','Radio'], ['tv','TV'], ['audio','Audio'], ['video','Video']].map(([value, label]) =>
                     `<label><input type="checkbox" name="type" value="${value}" checked /> ${label}</label>`).join('')}

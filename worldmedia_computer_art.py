@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import zlib
 from collections import OrderedDict, deque
 from contextlib import contextmanager
 from enum import Enum
@@ -33,9 +34,12 @@ FAILURE_TTL = 10 * 60
 TRIM_INTERVAL = 60.0
 CACHE_LIMIT = 400 * 1024 * 1024
 CACHE_TARGET = 320 * 1024 * 1024
-_FORMAT_VERSION = 4
+_FORMAT_VERSION = 3
+_FOLDER_FORMAT_VERSION = 4
 _MAX_IMAGE_BYTES = 6 * 1024 * 1024
 _DIRECT_IMAGE_MAX_BYTES = 1024 * 1024
+_DIRECT_PNG_MAX_BYTES = 512 * 1024
+_DIRECT_IMAGE_MAX_PIXELS = 16 * 1024 * 1024
 _IMAGE_FORMATS = {"image/jpeg": "jpeg_pipe", "image/png": "png_pipe", "image/webp": "webp_pipe"}
 _CACHE_FILE = re.compile(r"[0-9a-f]{64}\.jpg")
 _POLL_INTERVAL = 0.02
@@ -143,6 +147,80 @@ def _image_bytes(path, *, limit: int = _MAX_IMAGE_BYTES) -> bytes:
         if not stat.S_ISREG(size.st_mode) or size.st_size > limit:
             return b""
         return handle.read(size.st_size + 1)
+
+
+def _static_png(data: bytes) -> bool:
+    if len(data) < 45 or struct.unpack_from(">I4s", data, 8) != (13, b"IHDR"):
+        return False
+    width, height = struct.unpack_from(">II", data, 16)
+    if not 0 < width * height <= _DIRECT_IMAGE_MAX_PIXELS:
+        return False
+    view = memoryview(data)
+    offset = 8
+    has_pixels = False
+    while offset + 12 <= len(data):
+        size, kind = struct.unpack_from(">I4s", data, offset)
+        end = offset + 8 + size
+        if end + 4 > len(data) or kind in (b"acTL", b"fcTL", b"fdAT"):
+            return False
+        if zlib.crc32(view[offset + 4:end]) != struct.unpack_from(">I", data, end)[0]:
+            return False
+        if kind == b"IEND":
+            return has_pixels and size == 0 and end + 4 == len(data)
+        if kind == b"IDAT" and size:
+            has_pixels = True
+        offset = end + 4
+    return False
+
+
+def _static_webp(data: bytes) -> bool:
+    if int.from_bytes(data[4:8], "little") != len(data) - 8:
+        return False
+    offset = 12
+    canvas = dimensions = None
+    while offset + 8 <= len(data):
+        kind, size = struct.unpack_from("<4sI", data, offset)
+        start = offset + 8
+        end = start + size + (size & 1)
+        if end > len(data) or kind in (b"ANIM", b"ANMF"):
+            return False
+        if kind == b"VP8X":
+            if offset != 12 or size != 10 or data[start] & 0x02:
+                return False
+            canvas = (1 + int.from_bytes(data[start + 4:start + 7], "little"),
+                      1 + int.from_bytes(data[start + 7:start + 10], "little"))
+        elif kind in (b"VP8 ", b"VP8L"):
+            if dimensions is not None:
+                return False
+            if kind == b"VP8 ":
+                tag = int.from_bytes(data[start:start + 3], "little")
+                if not 0 < tag >> 5 < size - 10 or tag & 1 or data[start + 3:start + 6] != b"\x9d\x01\x2a":
+                    return False
+                width, height = struct.unpack_from("<HH", data, start + 6)
+                dimensions = (width & 0x3fff, height & 0x3fff)
+            else:
+                if size <= 5 or data[start] != 0x2f:
+                    return False
+                header = struct.unpack_from("<I", data, start + 1)[0]
+                if header >> 29:
+                    return False
+                dimensions = (1 + (header & 0x3fff), 1 + ((header >> 14) & 0x3fff))
+        offset = end
+    return (offset == len(data) and dimensions is not None
+            and (canvas is None or canvas == dimensions)
+            and 0 < dimensions[0] * dimensions[1] <= _DIRECT_IMAGE_MAX_PIXELS)
+
+
+def _direct_image_type(data: bytes, *, limit: int, png_limit: int) -> str | None:
+    if len(data) > limit:
+        return None
+    content_type = _image_type(data)
+    # Check containers without decoding pixels. Leave animation and large rasters to FFmpeg.
+    if content_type == "image/png" and (len(data) > png_limit or not _static_png(data)):
+        return None
+    if content_type == "image/webp" and not _static_webp(data):
+        return None
+    return content_type
 
 
 def _synchsafe(data: bytes) -> int:
@@ -574,6 +652,7 @@ class ComputerArt:
             parent = tuple(segments[:folder_depth])
             prefix = "/".join(parent) + "/" if parent else ""
             sources = _folder_sources(folders.library.entries_below(entry["folder"], prefix), parent)
+        folder_scope = folder_depth is not None
         executable = None
         checked_ffmpeg = False
         sidecars = set()
@@ -597,22 +676,24 @@ class ComputerArt:
                     data = _image_bytes(path, limit=direct_limit)
                 except OSError:
                     data = b""
-                content_type = _image_type(data) if data and len(data) <= direct_limit else None
-                if content_type == "image/jpeg":
+                # Let FFmpeg shrink large PNGs for grid tiles.
+                png_limit = direct_limit if large else _DIRECT_PNG_MAX_BYTES
+                content_type = _direct_image_type(data, limit=direct_limit, png_limit=png_limit)
+                if content_type:
                     return data, content_type, '"' + hashlib.sha256(data).hexdigest() + '"'
             if not checked_ffmpeg:
                 executable = self._ffmpeg()
                 checked_ffmpeg = True
             if executable:
                 data = self._thumbnail(folders, entry, executable, source, rel, path, large, client_gone,
-                                       folder_picture=folder_picture)
+                                       folder_picture=folder_picture, folder_scope=folder_scope)
                 content_type = "image/jpeg" if data else None
             elif source == "sidecar":
                 try:
                     data = _image_bytes(path)
                 except OSError:
                     continue
-                content_type = _image_type(data) if len(data) <= _MAX_IMAGE_BYTES else None
+                content_type = _direct_image_type(data, limit=_MAX_IMAGE_BYTES, png_limit=_MAX_IMAGE_BYTES)
             else:
                 continue
             if content_type:
@@ -642,11 +723,11 @@ class ComputerArt:
         return removed
 
     def _thumbnail(self, folders, entry, executable, source, rel, path, large, client_gone,
-                   *, folder_picture=False) -> bytes | None:
+                   *, folder_picture=False, folder_scope=False) -> bytes | None:
         for _attempt in range(2):
             with self._condition:
                 purge_gen = self._purge_gen
-            fingerprint = self._fingerprint(entry, source, rel, path, large)
+            fingerprint = self._fingerprint(entry, source, rel, path, large, folder_scope)
             if fingerprint is None:
                 return None
             key, cover_stream = fingerprint
@@ -665,18 +746,18 @@ class ComputerArt:
                 folder = folders.saved_folder(entry["folder"])
                 media = folders.allowed_path(folder, entry["rel"]) if not folder_picture else None
                 checked = folders.allowed_path(folder, rel) if source == "sidecar" and (folder_picture or media) else media
-                if checked != path or self._fingerprint(entry, source, rel, path, large) != fingerprint:
+                if checked != path or self._fingerprint(entry, source, rel, path, large, folder_scope) != fingerprint:
                     source_changed = True
                 else:
                     render_entry = {**entry, "cover_stream": cover_stream} if source == "cover" else entry
                     data = self._render(
                         executable, render_entry, source, path, large, target, client_gone,
-                        verify=lambda: self._fingerprint(entry, source, rel, path, large) == fingerprint,
+                        verify=lambda: self._fingerprint(entry, source, rel, path, large, folder_scope) == fingerprint,
                         can_cache=lambda: self._purge_gen == purge_gen,
                     )
                     if data is not None:
                         return data
-                    if self._fingerprint(entry, source, rel, path, large) != fingerprint:
+                    if self._fingerprint(entry, source, rel, path, large, folder_scope) != fingerprint:
                         source_changed = True
                     else:
                         with self._condition:
@@ -688,7 +769,7 @@ class ComputerArt:
         return None
 
     @staticmethod
-    def _fingerprint(entry, source, rel, path, large) -> tuple[str, int | None] | None:
+    def _fingerprint(entry, source, rel, path, large, folder_scope: bool = False) -> tuple[str, int | None] | None:
         try:
             info = os.stat(path)
         except OSError:
@@ -702,8 +783,11 @@ class ComputerArt:
         frame_time = _frame_time(entry) if source == "frame" else None
         identity = entry["folder"] if source == "sidecar" else entry["id"]
         art_ver = entry.get("art_ver") or ""
+        # File thumbnails keep version 3 so upgrades reuse the disk cache. Folder covers rendered
+        # from a track use their own version; sidecar pictures stay shared with the file cache.
+        version = _FOLDER_FORMAT_VERSION if folder_scope and source != "sidecar" else _FORMAT_VERSION
         fields = (identity, source, rel, info.st_size, info.st_mtime_ns, cover_stream, frame_time,
-                  "large" if large else "small", art_ver, _FORMAT_VERSION)
+                  "large" if large else "small", art_ver, version)
         key = hashlib.sha256(json.dumps(fields).encode("ascii")).hexdigest()
         return key, cover_stream
 

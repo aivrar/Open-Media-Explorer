@@ -3,11 +3,13 @@ import http.client
 import io
 import json
 import stat
+import subprocess
 import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import quote
 
 import worldmedia_packs as packs
 import worldmedia_server as server
@@ -500,6 +502,207 @@ https://example.org/three"""
         self.assertIn('https://cdn.example.org/live/us/news/index.m3u8?device=web', exported)
         self.assertIn('https://cdn.example.org/logo.png?width=200', exported)
         self.assertNotIn('secret99', exported)
+
+    def test_public_fast_tv_and_iptv_addresses_export_and_import(self):
+        pluto = ('https://service-stitcher.clusters.pluto.tv/stitch/hls/channel/5ca673e4d0bd6c2689c94ce3/master.m3u8'
+                 '?advertisingId={PSID}&appName=rokuchannel&appVersion=1.0&deviceType=roku-web&deviceId='
+                 '&sid=[UUID]&deviceMake=$DEVICE_MAKE&content_rating=ROKU_ADS_CONTENT_RATING'
+                 '&channel_id=5ca673e4d0bd6c2689c94ce3&serverSideAds=true&us_privacy=1YNN&')
+        public = [pluto,
+                  'https://stitcher-ipv4.pluto.tv/v1/stitch/embed/hls/channel/64c109a4798def0008a6e03e/master.m3u8'
+                  '?advertisingId=%7BPSID%7D&deviceType=samsung-tvplus&profileFloor=&profileLimit=&us_privacy=1YNY',
+                  'https://linear-12.frequency.stream/dist/plex/12/hls/master/playlist.m3u8',
+                  'https://xumo-drct-ch812-n4996.fast.nbcuni.com/live/master.m3u8?advertisingId=',
+                  'https://d21x3vavxu7p2x.cloudfront.net/DistroTV/416.m3u8?ads.vf=nn5CUAdOxVu',
+                  'https://aegis-cloudfront-1.tubi.video/a53514a7-f2aa-4d34-802e-c2b5594fc0d7/playlist.m3u8',
+                  'http://stream.example.com/mp3_128?icy=http',
+                  'https://iptv.example.net/news/index.m3u8?hd',
+                  'https://redirect.example.org/play?url=https%3A%2F%2Fcdn.example.org%2Flive.m3u8&&',
+                  'https://cdn.example.org/play?imafw__fw_did=tifa%3A%7BPSID%7D&imafw__fw_vcid2=%7BPSID%7D&dai-ah=1']
+        logo = 'https://images.example.tv/logos/news.png?width=200&h=300&fit=crop&tz=Europe-London'
+        text = '#EXTM3U\n' + ''.join(f'#EXTINF:-1 tvg-logo="{logo}",Channel {i}\n{url}\n' for i, url in enumerate(public))
+        self.save_list(text=text)
+        rows = [favorite(id=f'fast:{i}', stream_url=url, artwork_url=logo) for i, url in enumerate(public)]
+        exported = self.export(favorites=rows)
+        self.assertEqual((exported['omitted_urls'], exported['omitted_streams'], exported['withheld_reasons']), (0, 0, {}))
+        with zipfile.ZipFile(exported['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+            m3u = out.read(doc['playlists'][0]['file']).decode()
+        self.assertEqual([f['stream_url'] for f in doc['favorites']], public)
+        self.assertEqual({f['artwork_url'] for f in doc['favorites']}, {logo})
+        for url in public + [logo]:
+            self.assertIn(url, m3u)
+        dest = PlaylistStore(self.root / 'fast' / 'playlists.json')
+        imported = packs.import_pack(Path(exported['path']).read_bytes(), dest, self.images)
+        self.assertEqual((imported['omitted_urls'], imported['omitted_streams']), (0, 0))
+        self.assertEqual([i['stream_url'] for i in imported['playlists'][0]['items']], public)
+        self.assertEqual([f['stream_url'] for f in imported['favorites']], public)
+
+    def test_credentials_opaque_tokens_and_private_addresses_stay_withheld(self):
+        base = 'https://example.org/fm'
+        uuid = '0b7c1e52-3f0a-4c55-9d7e-0a1b2c3d4e5f'
+        withheld = ['?token=abc', '?sig=xyz', '?custom_sig=9876543210abcdef', '?provider_signature=abc',
+                    '?clientSecret=abc', '?apiKey=abc', '?sid=' + uuid, '?key=SECRET', '?format=aac&password=p',
+                    '?token', ';session=private', '/pass=private', '/fm;provider_signature=private',
+                    '?id=0123456789abcdef', '?id=aBcDeFgHiJkLmnop', '?id=deadbeef-face-feed-beef', '?ref=' + uuid,
+                    '?v=k3j4h5g6f7d8s9a0', '?next=http://127.0.0.1/x', '?X-Amz-Signature=abc', '?name=a%0ab',
+                    '?%74oken=abc', '?token=%7Bdefault%7D', '?api%2Ekey=abc', '?token=', '?X-Plex-Token=abc',
+                    '?format=aac;token=abc', '?format=aac%3Btoken%3Dabc', '?format=%2561ac', '?%2574oken=abc',
+                    '?url=https%3A%2F%2Fcdn.example.org%2Fx%3F%2574oken%3Dabc', '?url=%2F%2F127.0.0.1/x',
+                    '?url=https://127.0.0.1/x', '?channel_id=1234567890abcdef', '/provider_signature/abc']
+        private = ['http://provider.example/live/alice/secret99/12345.ts', 'http://192.168.1.10/live.m3u8',
+                   'http://10.0.0.2/fm']
+        for url in [base + suffix for suffix in withheld] + private:
+            with self.subTest(url=url):
+                self.assertEqual(packs._share_url(url), '')
+        rows = [favorite(id=f'w{i}', stream_url=base + suffix) for i, suffix in enumerate(withheld)]
+        rows += [favorite(id=f'p{i}', stream_url=url) for i, url in enumerate(private)]
+        exported = self.export(favorites=rows)
+        reasons = exported['withheld_reasons']
+        self.assertEqual((exported['summary']['favorites'], exported['omitted_urls']), (0, len(rows)))
+        self.assertEqual(sum(reasons.values()), len(rows))
+        self.assertEqual(reasons['not_public_address'], len(private))
+        self.assertGreaterEqual(reasons['credential'], 10)
+        self.assertNotIn('example', json.dumps(reasons))
+        with zipfile.ZipFile(exported['path']) as out:
+            bundle = b''.join(out.read(n) for n in out.namelist())
+        for marker in (b'example.org/fm', b'secret99', b'192.168', b'10.0.0.2'):
+            self.assertNotIn(marker, bundle)
+        # Independently authored rows are filtered the same way on import.
+        result = self.load(archive({'favorites': rows[:len(withheld)]}))
+        self.assertEqual((result['favorites'], result['omitted_urls']), ([], len(withheld)))
+
+    def test_nested_url_checks_stop_at_the_depth_limit(self):
+        url = 'https://example.org/fm?hd'
+        for _ in range(packs._MAX_NESTED_URLS):
+            url = 'https://example.org/fm?url=' + quote(url, safe='')
+        self.assertEqual(packs._share_url(url), url)
+        url = 'https://example.org/fm?url=' + quote(url, safe='')
+        self.assertEqual(packs._share_url(url), '')
+        result = self.export(favorites=[favorite(stream_url=url)])
+        self.assertEqual(result['withheld_reasons'], {'nested_address': 1})
+
+    def big_pictures(self, sides):
+        import random
+        from worldmedia_catalog import _encode_png_rgba
+        pictures = []
+        for side in sides:
+            noise = random.Random(side)
+            pictures.append(_encode_png_rgba(side, side, [noise.randbytes(side * 4) for _ in range(side)]))
+        return pictures
+
+    def test_over_budget_pack_compacts_largest_first_and_keeps_every_image(self):
+        big, mid, medium = self.big_pictures((200, 180, 150))
+        small = png()
+        rows = [favorite(id=f'station:{i}', title=f'Station {i}', stream_url=f'https://example.org/{i}')
+                for i in range(4)]
+        for row, data in zip(rows, (medium, big, small, mid)):
+            self.images.save(row['title'], data, station_id=row['id'])
+        base = Path(self.export(favorites=rows, include_images=False)['path']).stat().st_size
+        tiny = iter(png(shade=shade) for shade in range(1, 10))
+        calls = []
+
+        def shrink(data, mime, ffmpeg_path, **options):
+            calls.append((data, options))
+            return next(tiny), 'image/png', '.png'
+
+        with patch.object(packs, 'MAX_ZIP', base + len(medium) + 16 * 1024), \
+                patch.object(packs, '_SHRINK_WORKERS', 1), \
+                patch.object(packs, 'find_art_ffmpeg', return_value='ffmpeg'), \
+                patch.object(packs, '_shrink_pack_image', side_effect=shrink):
+            result = self.export(favorites=rows)
+            self.assertLessEqual(Path(result['path']).stat().st_size, packs.MAX_ZIP)
+        self.assertEqual([data for data, _ in calls], [big, mid])
+        self.assertEqual((calls[0][1]['edge'], calls[0][1]['codec']), (512, 'png'))
+        self.assertEqual((result['skipped_images'], result['summary']['images']), (0, 4))
+        with zipfile.ZipFile(result['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+            stored = [out.read(row['image']) for row in doc['favorites']]
+        self.assertEqual(stored, [medium, png(shade=1), small, png(shade=2)])
+
+    def test_compaction_reuses_matching_bytes_before_shrinking_another_picture(self):
+        big, medium = self.big_pictures((200, 150))
+        small = png()
+        rows = [favorite(id=f'station:{i}', stream_url=f'https://example.org/{i}') for i in range(3)]
+        for row, data in zip(rows, (big, medium, small)):
+            self.images.save(row['title'], data, station_id=row['id'])
+        base = Path(self.export(favorites=rows, include_images=False)['path']).stat().st_size
+        with patch.object(packs, 'MAX_ZIP', base + len(medium) + 4096), \
+                patch.object(packs, '_SHRINK_WORKERS', 1), \
+                patch.object(packs, 'find_art_ffmpeg', return_value='ffmpeg'), \
+                patch.object(packs, '_shrink_pack_image', return_value=(small, 'image/png', '.png')) as shrink:
+            result = self.export(favorites=rows)
+            self.assertLessEqual(Path(result['path']).stat().st_size, packs.MAX_ZIP)
+        shrink.assert_called_once()
+        self.assertEqual((result['skipped_images'], result['summary']['images']), (0, 2))
+        with zipfile.ZipFile(result['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+            self.assertEqual([out.read(row['image']) for row in doc['favorites']], [small, medium, small])
+
+    def test_shrink_deadline_limits_ffmpeg_and_cleans_up_temporary_files(self):
+        inputs = []
+
+        def time_out(cmd, **options):
+            self.assertEqual(options['timeout'], 0.5)
+            folder = Path(cmd[-1]).parent
+            inputs.append(folder)
+            self.assertEqual((folder / 'input.bin').read_bytes(), png())
+            Path(cmd[-1]).write_bytes(b'partial')
+            raise subprocess.TimeoutExpired(cmd, options['timeout'])
+
+        with patch.object(packs.time, 'monotonic', return_value=10), \
+                patch.object(packs.subprocess, 'run', side_effect=time_out) as run:
+            self.assertIsNone(packs._shrink_pack_image(png(), 'image/png', 'ffmpeg', deadline=10.5))
+            self.assertIsNone(packs._shrink_pack_image(png(), 'image/png', 'ffmpeg', deadline=10))
+        run.assert_called_once()
+        self.assertFalse(inputs[0].exists())
+
+    def test_exact_zip_budget_includes_playlist_refs_and_multibyte_member_names(self):
+        saved = self.save_list(name='Caf\u00e9', text=self.stream + '#EXTINF:-1,Two\nhttps://example.org/two\n')
+        for index, item in enumerate(saved['items']):
+            self.images.save(item['title'], png(shade=index), station_id=item['id'])
+        self.images.save(self.row['title'], png(shade=1), station_id=self.row['id'])
+        first = self.export(favorites=[self.row])
+        cap = Path(first['path']).stat().st_size
+        with patch.object(packs, 'MAX_ZIP', cap), patch.object(packs, 'find_art_ffmpeg') as finder:
+            result = self.export(favorites=[self.row])
+        finder.assert_not_called()
+        self.assertEqual(Path(result['path']).stat().st_size, cap)
+        self.assertEqual((result['skipped_images'], result['summary']['images']), (0, 2))
+
+    def test_picture_mapping_recovers_when_reparse_drops_a_row(self):
+        saved = self.save_list(text=self.stream + '#EXTINF:-1,Two\nhttps://example.org/two\n')
+        for index, item in enumerate(saved['items']):
+            self.images.save(item['title'], png(shade=index), station_id=item['id'])
+        parse = packs.parse_playlist
+
+        def deduplicate(*args, **kwargs):
+            result = parse(*args, **kwargs)
+            result['items'] = result['items'][1:]
+            return result
+
+        with patch.object(packs, 'parse_playlist', side_effect=deduplicate):
+            result = self.export()
+        with zipfile.ZipFile(result['path']) as out:
+            desc, = json.loads(out.read('pack.json'))['playlists']
+            self.assertEqual(list(desc['images']), [saved['items'][1]['id']])
+            self.assertEqual(out.read(desc['images'][saved['items'][1]['id']]), png(shade=1))
+
+    def test_small_pack_stays_verbatim_without_ffmpeg_and_shares_identical_pictures(self):
+        big, medium = self.big_pictures((200, 150))
+        rows = [favorite(id=f'station:{i}', title=f'Station {i}', stream_url=f'https://example.org/{i}')
+                for i in range(3)]
+        for row, data in zip(rows, (big, medium, big)):
+            self.images.save(row['title'], data, station_id=row['id'])
+        with patch.object(packs, 'find_art_ffmpeg') as finder, patch.object(packs, '_shrink_pack_image') as shrink:
+            result = self.export(favorites=rows)
+        finder.assert_not_called()
+        shrink.assert_not_called()
+        self.assertEqual((result['skipped_images'], result['summary']['images']), (0, 2))
+        with zipfile.ZipFile(result['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+            self.assertEqual([out.read(row['image']) for row in doc['favorites']], [big, medium, big])
+            self.assertEqual(sum(name.startswith('images/') for name in out.namelist()), 2)
 
 
 class PackRouteTests(BackupTestCase):

@@ -43,6 +43,7 @@ import {
   isLiveBand, isOwnBand, isWebBand, mixedComputerFavoriteStop, mixedStopsCaption, normalizeSelectedBands, ownBands, ownStopBand,
   ownStopTag, playingBand, sameSelectedBands, toggleSelectedBands, tunerFollow, visibleBands, WEB_BAND,
 } from './tuner-media.js';
+import { receiverLine } from './tuner-receiver.js';
 import { catalogScheduler, CATALOG_PRIORITY } from '../lib/catalog-scheduler.js';
 import { loadPlaylistBadgeNames, playlistBadgeName } from '../lib/playlists.js';
 import { SOURCES, getSourceLabel } from '../lib/sources.js';
@@ -274,6 +275,8 @@ function chooseManually() {
   ui.cancelDial?.();
 }
 
+function isIdle() { return !getState().currentItem && !isBrowserLeadingBar(); }
+
 function changeListByHand() {
   const item = getState().currentItem;
   chooseManually();
@@ -282,7 +285,7 @@ function changeListByHand() {
   const hasVideo = ui.root.closest('#app')?.classList.contains('has-video');
   // In a mix, a station of a band that stays in the mix keeps playing.
   const staysInMix = isMixedBands() && state.selectedBands.includes(playingBand(item));
-  tuneAfterLoad = !isWebBand(state.band)
+  tuneAfterLoad = !isIdle() && !isWebBand(state.band)
     && (!item || Boolean(playingBand(item) && !expectsPicture(item) && !hasVideo && !staysInMix));
   loadStations();
 }
@@ -566,8 +569,9 @@ function buildShell() {
   ui.receiverStation = el('strong', { className: 'tuner-receiver-station' });
   ui.playbackText = el('span', { className: 'tuner-receiver-program' });
   ui.receiverStatus = el('span', { className: 'tuner-receiver-status' });
+  ui.receiverText = el('div', { className: 'tuner-receiver-text' }, ui.receiverStation, ui.playbackText);
   ui.playback = el('div', { className: 'tuner-playback' },
-    ui.receiverStatus, el('div', { className: 'tuner-receiver-text' }, ui.receiverStation, ui.playbackText),
+    ui.receiverStatus, ui.receiverText,
     el('div', { className: 'tuner-transport', attrs: { role: 'group', 'aria-label': 'Playback' } },
       ui.shuffleToggle, ui.nextBtn, ui.openBrowserBtn));
   controls.appendChild(ui.playback);
@@ -2126,20 +2130,25 @@ function paintArtwork(canvas, station, img) {
 
 function showSelectionMessage(text) {
   if (showComputerPlayMessage(text, { transient: true })) return;
+  ui.receiverText.hidden = false;
   ui.playbackText.textContent = ui.playbackText.title = text;
 }
 
 function syncPlaybackLine() {
   const { currentItem } = getState();
   const web = !currentItem && activeBrowserStop() ? getBrowserState() : null;
-  const station = currentItem?.title || web?.title || state.stations[state.index]?.title || '';
-  const song = getNowPlaying();
-  const program = currentItem && song?.itemId === currentItem.id ? song.title : web?.media_title;
   const status = web ? (web.muted ? 'Muted' : (web.playing_audio ? 'Playing' : 'Paused')) : tunerPlaybackStatus();
-  const live = status === 'Playing' && currentItem?.delivery === 'live';
-  ui.receiverStation.textContent = ui.receiverStation.title = station;
-  ui.playbackText.textContent = ui.playbackText.title = getComputerPlayMessage() || (program !== station && program) || '';
-  ui.receiverStatus.textContent = ui.receiverStatus.title = live ? 'Live' : status;
+  const song = getNowPlaying();
+  const line = receiverLine({
+    currentItem, web, selected: state.stations[state.index], status,
+    program: currentItem && song?.itemId === currentItem.id ? song.title : '',
+    message: getComputerPlayMessage(),
+  });
+  ui.receiverText.hidden = !(line.stationText || line.detailText);
+  ui.receiverStatus.hidden = !line.statusText;
+  ui.receiverStation.textContent = ui.receiverStation.title = line.stationText;
+  ui.playbackText.textContent = ui.playbackText.title = line.detailText;
+  ui.receiverStatus.textContent = ui.receiverStatus.title = line.statusText;
   ui.receiverStatus.classList.toggle('is-playing', status === 'Playing');
 }
 

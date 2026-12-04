@@ -453,7 +453,8 @@ export function createReactorBridge({
     }
     // 70 / 118 / 160 BPM anchor the base pace, following the locked or coasting
     // musical clock first (with caller BPM as fallback) plus subtle build / drop /
-    // breakdown phrasing. Reaches 95% of a new target in two seconds.
+    // breakdown phrasing. Reaches 95% of a new target in two seconds,
+    // including the return to 1 on silent frames (no jump when sound stops).
     const activeBpm = oursLead() ? clockState.bpm : (bpm > 0 && Number.isFinite(bpm) ? bpm : 0);
     let target = 1;
     if (frame?.active && activeBpm > 0) {
@@ -463,10 +464,9 @@ export function createReactorBridge({
       else if (ss) target += 0.06 * ss.buildAmount + 0.08 * ss.dropGlow;
       target = Math.max(0.72, Math.min(1.32, target));
     }
-    if (!frame?.active) clock.baseSpeed = 1;
-    else if (dt > 0) {
+    if (dt > 0) {
       clock.baseSpeed += (target - clock.baseSpeed) * (1 - Math.exp(-1.5 * dt));
-      if (target === 1 && Math.abs(clock.baseSpeed - 1) < 1e-9) clock.baseSpeed = 1;
+      if (target === 1 && Math.abs(clock.baseSpeed - 1) < 1e-4) clock.baseSpeed = 1;
     }
     raw.speed *= clock.baseSpeed;
     const out = limiter.step(nowSec, raw, dt);

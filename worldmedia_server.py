@@ -192,11 +192,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.9"
+APP_VERSION = "0.2.10"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.9 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.10 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -901,7 +901,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             return self.send_error(HTTPStatus.TOO_MANY_REQUESTS, "rate limit")
 
         if parsed.path == "/api/v1" or parsed.path.startswith("/api/v1/"):
-            if method == "GET" and parsed.path == "/api/v1/computer/library":
+            if method == "GET" and parsed.path in {"/api/v1/computer/library", "/api/v1/computer/book-extras"}:
                 return self._handle_control_api(method, parsed.path, parsed.query)
             if parsed.query:
                 return self._send_api_error(ApiError(

@@ -388,7 +388,10 @@ test('a slow dissolve with no new frames hands the last composite to a slow comp
   assert.deepEqual(fadeCopies, [lastDrawn]);
   assert.equal(transition.dissolveStats.completed, 0);
   assert.equal(transition.dissolveStats.fallbacks, 1);
-  assert.deepEqual(transition.dissolveStats.last, { outcome: 'fallbacks', drawnFrames: 2, durationMs: h.now });
+  const { expectedMs, ...last } = transition.dissolveStats.last;
+  assert.deepEqual(last, { outcome: 'fallbacks', drawnFrames: 2, durationMs: h.now });
+  // The planned length of the slow (uncharged) dissolve at 60 fps.
+  assert.ok(Math.abs(expectedMs - 2500) < 1e-6, `expectedMs ${expectedMs}`);
   assert.equal(gl.textures.size, 0);
   assert.equal(counts().redraws, 1);
   assert.equal(transition.duration, CROSSFADE_SLOW_MS);
@@ -530,6 +533,15 @@ test('a hand pick starts a slow dissolve at once with a full limiter and a new r
     assert.equal(debug.completed, 1);
     assert.equal(debug.fallbacks, 0);
     assert.equal(debug.last.drawnFrames, frames.length);
+
+    session.switcher.preload('black_hole');
+    await settle(() => false, 10);
+    h.run(60);
+    assert.ok(session.switcher.staged('black_hole'));
+    const stageCharges = limiter.stats.transitions;
+    session.sceneList.pick('black_hole');
+    assert.equal(session.switcher.stagedId, null);
+    assert.equal(limiter.stats.transitions, stageCharges);
   } finally {
     session.destroy();
   }

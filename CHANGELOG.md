@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.2.10 - 2026-12-04
+
+Release focused on the **Media Pack Export** overhaul for public IPTV and FAST-TV streams,
+plus Computer, Visualizer and regression fixes.
+
+### Media Pack Export (public IPTV & FAST-TV URLs)
+- **URL filtering overhaul (`src/lib/packs.js`, `worldmedia_packs.py`):** Public stream addresses use a
+  credential denylist with safe handling of placeholder and macro values, channel-ID parameter support,
+  and bounded nested-URL validation. This removes thousands of false-positive withheld Pluto, Samsung,
+  DistroTV and IPTV entries and logos, while credentials, tokens, Xtream subscriber paths and private
+  hosts stay blocked.
+- **Proactive 32 MiB image budgeting (`worldmedia_packs.py`):** Exports check the image budget first. A
+  verbatim, zero-FFmpeg fast path is used when everything fits. Otherwise images are compacted in
+  progressive largest-first tiers (alpha-preserving PNG/WebP and JPEG) with a 2-worker low-CPU limit and
+  deduplication, so large station-logo libraries fit with 0 skipped images.
+- **Export summary:** The status now shows included counts (`Included X playlists, Y favorites, Z images.`).
+  Importing an empty ZIP gives a clearer error, and playlist picture keys load reliably.
+
+### Computer, Visualizer & Regression Fixes
+- **Faster Computer thumbnails** reuse the existing file thumbnail disk cache and serve eligible
+  PNG and WebP sidecars directly without FFmpeg. An eight-slot artwork queue lets other
+  thumbnails load while all four FFmpeg render slots are busy.
+- **Folder rows:** Row buttons are ordered `Rename`, `Locate`, `Remove`, and focus is restored after an
+  action (`src/modes/computer-folders.js`).
+- **Audiobook Maps & Art** finds loose images and CBZ/CBR archives in nested book and companion folders.
+- **Audiobook chapters** highlight the active chapter and follow playback and seeks.
+- **Tuner browsing** stays silent when you change bands or filters while idle.
+- **Tuner receiver** removes duplicate live station and song text while keeping playback controls and messages.
+- **Visualizer silence:** Tempo eases during silence and settles exactly within a `1e-4` deadband
+  (`src/visualizer/index.js`, `src/visualizer/reactor.js`).
+- **Hand-picked scenes:** Scene changes reuse the instant stage where possible.
+
 ## 0.2.9 - 2026-12-04
 
 Feature and stability release shipping the **Visualizer Beat Reactor & Musical Choreography**

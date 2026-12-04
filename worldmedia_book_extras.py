@@ -12,13 +12,17 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import zipfile
+import zlib
 from collections import OrderedDict
 from http import HTTPStatus
 from pathlib import Path, PurePosixPath
 
+from worldmedia_computer_library import _is_reparse, _relative
+from worldmedia_computer_probe import absolute_disk_path
 from worldmedia_security import ApiError
 
 
@@ -41,8 +45,10 @@ _IMAGE_MIMES = {
 _ARCHIVE_EXTS = {".cbz", ".cbr"}
 _ALLOWED_EXTS = set(_IMAGE_MIMES) | _ARCHIVE_EXTS
 _COVER_STEMS = {"cover", "folder", "front", "album", "albumart", "albumartsmall", "thumb", "thumbnail"}
+# Whole words only, so "Part 2" or "Martin" never count as companion folders.
 _COMPANION_DIR_RE = re.compile(
-    r"(?:art|artwork|map|maps|extra|extras|bonus|booklet|illustrat|image|images|gallery|companion|appendi|supplement)",
+    r"(?<![a-z])(?:art|arts|artwork|artworks|maps?|extras?|bonus|booklets?|illustrat[a-z]*"
+    r"|images?|gallery|galleries|companion[a-z]*|appendi[a-z]*|supplement[a-z]*)(?![a-z])",
     re.IGNORECASE,
 )
 _NATURAL_SPLIT_RE = re.compile(r"([0-9]+)")
@@ -88,6 +94,71 @@ def _is_valid_zip_bytes(data: bytes) -> bool:
     return data.startswith((b"PK\x03\x04", b"PK\x05\x06"))
 
 
+def _safe_rel(rel: object) -> bool:
+    """Same relative-path rules as the Computer tab, plus no control characters or colons."""
+    return (
+        _relative(rel)
+        and not rel.startswith("/")
+        and ":" not in rel
+        and not any(ord(ch) < 32 or ord(ch) == 127 for ch in rel)
+        and (os.name != "nt" or not os.path.isreserved(rel))
+    )
+
+
+def _resolve_dir(folder: dict | None, rel: str) -> Path | None:
+    """Return a directory inside the folder's real root, or None.
+
+    `folders.allowed_path` only accepts regular files, so directories are
+    checked here: every hop below the root must be a plain directory (no
+    symlinks or junctions) and the result must stay inside the real root.
+    """
+    if not folder or (rel not in ("", ".") and not _safe_rel(rel)):
+        return None
+    saved_root = folder.get("real")
+    root = saved_root or folder.get("path")
+    if not isinstance(root, str) or not os.path.isabs(root):
+        return None
+    try:
+        disk_root = absolute_disk_path(root)
+        root_real = absolute_disk_path(os.path.realpath(disk_root, strict=True))
+        if saved_root and os.path.normcase(root_real) != os.path.normcase(disk_root):
+            return None
+        current = root_real
+        info = os.lstat(current)
+        if not stat.S_ISDIR(info.st_mode) or _is_reparse(info):
+            return None
+        for part in rel.split("/") if rel not in ("", ".") else ():
+            current = os.path.join(current, part)
+            info = os.lstat(current)
+            if not stat.S_ISDIR(info.st_mode) or _is_reparse(info):
+                return None
+        resolved = absolute_disk_path(os.path.realpath(current, strict=True))
+        return Path(resolved) if os.path.normcase(resolved) == os.path.normcase(current) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _verified_file(folders, folder: dict | None, rel: str) -> Path | None:
+    """Accept plain files in this root, even when other roots are also saved."""
+    if not folder or not _safe_rel(rel):
+        return None
+    parent, _, name = rel.rpartition("/")
+    directory = _resolve_dir(folder, parent)
+    if directory is None:
+        return None
+    candidate = directory / name
+    try:
+        info = candidate.lstat()
+        if not stat.S_ISREG(info.st_mode) or _is_reparse(info):
+            return None
+        verified = folders.allowed_path(folder, rel)
+        if verified and os.path.normcase(absolute_disk_path(verified)) == os.path.normcase(str(candidate)):
+            return candidate
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def _book_bucket(book_key: str) -> str:
     return hashlib.sha256(book_key.encode("utf-8")).hexdigest()[:24]
 
@@ -112,9 +183,9 @@ def _is_archive_image_member(member: str) -> bool:
     if not member or member.endswith(("/", "\\")):
         return False
     norm = member.replace("\\", "/")
-    parts = [p for p in norm.split("/") if p]
-    if not parts:
+    if norm.startswith("@") or not _safe_rel(norm):
         return False
+    parts = norm.split("/")
     if any(p == "__MACOSX" or p.startswith(".") or p == ".." for p in parts):
         return False
     return _image_mime_for_name(parts[-1]) is not None
@@ -122,6 +193,13 @@ def _is_archive_image_member(member: str) -> bool:
 
 def _find_cbr_tool() -> tuple[str, str] | None:
     """Return ('tar', exe) or ('7z', exe) or ('unrar', exe) for RAR/CBR reading."""
+    if os.name == "nt":
+        system_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR")
+        if system_root:
+            # Git's GNU tar can come first on PATH, but Windows bsdtar reads RAR.
+            system_tar = Path(system_root) / "System32" / "tar.exe"
+            if system_tar.is_absolute() and system_tar.is_file():
+                return ("tar", str(system_tar))
     tar = shutil.which("tar")
     if tar:
         return ("tar", tar)
@@ -166,19 +244,19 @@ def _list_archive_pages(path: Path) -> tuple[list[str], str]:
             else:
                 cmd = [exe, "lb", "--", str(path)]
             proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=_CBR_TIMEOUT,
+                cmd, capture_output=True, text=True, errors="replace", timeout=_CBR_TIMEOUT,
                 creationflags=_subprocess_flags(),
             )
             if proc.returncode != 0:
                 return [], "This CBR archive could not be read (it may be RAR5-encrypted or unsupported)."
             if kind == "7z":
                 raw_names = [
-                    line[len("Path = "):].strip()
+                    line[len("Path = "):]
                     for line in proc.stdout.splitlines()
                     if line.startswith("Path = ")
                 ]
             else:
-                raw_names = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+                raw_names = proc.stdout.splitlines()
             names = [n for n in raw_names if _is_archive_image_member(n)]
             names.sort(key=_natural_key)
             return names[:MAX_ARCHIVE_PAGES], ""
@@ -189,15 +267,18 @@ def _list_archive_pages(path: Path) -> tuple[list[str], str]:
 
 def _read_archive_page(path: Path, member: str) -> bytes:
     if zipfile.is_zipfile(path):
-        with zipfile.ZipFile(path, "r") as zf:
-            info = zf.getinfo(member)
-            if info.file_size > MAX_IMAGE_READ_BYTES:
-                raise ApiError(HTTPStatus.CONTENT_TOO_LARGE, "BOOK_EXTRA_TOO_LARGE", "This image is too large to display.")
-            with zf.open(info, "r") as handle:
-                data = handle.read(MAX_IMAGE_READ_BYTES + 1)
-                if len(data) > MAX_IMAGE_READ_BYTES:
+        try:
+            with zipfile.ZipFile(path, "r") as zf:
+                info = zf.getinfo(member)
+                if info.file_size > MAX_IMAGE_READ_BYTES:
                     raise ApiError(HTTPStatus.CONTENT_TOO_LARGE, "BOOK_EXTRA_TOO_LARGE", "This image is too large to display.")
-                return data
+                with zf.open(info, "r") as handle:
+                    data = handle.read(MAX_IMAGE_READ_BYTES + 1)
+                    if len(data) > MAX_IMAGE_READ_BYTES:
+                        raise ApiError(HTTPStatus.CONTENT_TOO_LARGE, "BOOK_EXTRA_TOO_LARGE", "This image is too large to display.")
+                    return data
+        except (KeyError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error) as exc:
+            raise ApiError(HTTPStatus.NOT_FOUND, "BOOK_EXTRA_NOT_FOUND", "The archive page could not be read.") from exc
 
     if path.suffix.lower() == ".cbr":
         tool = _find_cbr_tool()
@@ -207,7 +288,7 @@ def _read_archive_page(path: Path, member: str) -> bytes:
         if kind == "tar":
             cmd = [exe, "-xOf", str(path), "--", member]
         elif kind == "7z":
-            cmd = [exe, "x", "-so", str(path), member]
+            cmd = [exe, "x", "-so", "-spd", "--", str(path), member]
         else:
             cmd = [exe, "p", "-inul", "--", str(path), member]
         try:
@@ -258,7 +339,7 @@ class BookExtrasService:
             st = path.stat()
         except OSError:
             return None
-        if not os.path.isfile(path) or st.st_size <= 0:
+        if not stat.S_ISREG(st.st_mode) or st.st_size <= 0:
             return None
         ext = path.suffix.lower()
         fp = f"{source}:{folder_id or storage_name}:{rel or path.name}:{st.st_mtime_ns}:{st.st_size}"
@@ -325,8 +406,8 @@ class BookExtrasService:
         if len(items) >= MAX_DISCOVERED_ITEMS:
             return
         rel_str = "" if str(rel_dir) == "." else rel_dir.as_posix()
-        disk_dir = Path(folder["path"]) if not rel_str else folders.allowed_path(folder, rel_str)
-        if disk_dir is None or not disk_dir.is_dir():
+        disk_dir = _resolve_dir(folder, rel_str)
+        if disk_dir is None:
             return
         try:
             entries = sorted(disk_dir.iterdir(), key=lambda p: _natural_key(p.name))
@@ -337,11 +418,6 @@ class BookExtrasService:
                 break
             if child.name.startswith("."):
                 continue
-            try:
-                if not child.is_file():
-                    continue
-            except OSError:
-                continue
             ext = child.suffix.lower()
             if ext not in _ALLOWED_EXTS:
                 continue
@@ -351,7 +427,7 @@ class BookExtrasService:
                 if child.stem.lower() in exclude_stems:
                     continue
             child_rel = (rel_dir / child.name).as_posix() if rel_str else child.name
-            verified = folders.allowed_path(folder, child_rel)
+            verified = _verified_file(folders, folder, child_rel)
             if verified is None:
                 continue
             norm_key = os.path.normcase(str(verified))
@@ -378,8 +454,8 @@ class BookExtrasService:
         seen_paths: set[str],
     ) -> None:
         rel_str = "" if str(base_rel) == "." else base_rel.as_posix()
-        disk_base = Path(folder["path"]) if not rel_str else folders.allowed_path(folder, rel_str)
-        if disk_base is None or not disk_base.is_dir():
+        disk_base = _resolve_dir(folder, rel_str)
+        if disk_base is None:
             return
         try:
             subdirs = sorted(disk_base.iterdir(), key=lambda p: _natural_key(p.name))
@@ -389,11 +465,6 @@ class BookExtrasService:
             if len(items) >= MAX_DISCOVERED_ITEMS:
                 break
             if sub.name.startswith(".") or not _COMPANION_DIR_RE.search(sub.name):
-                continue
-            try:
-                if not sub.is_dir():
-                    continue
-            except OSError:
                 continue
             sub_rel = (base_rel / sub.name) if rel_str else PurePosixPath(sub.name)
             self._scan_dir(
@@ -559,7 +630,7 @@ class BookExtrasService:
         path = record["path"]
         if record["source"] == "folder":
             folder = folders.saved_folder(record["folder_id"])
-            verified = folders.allowed_path(folder, record["rel"]) if folder else None
+            verified = _verified_file(folders, folder, record["rel"])
             if verified is None:
                 raise ApiError(HTTPStatus.NOT_FOUND, "BOOK_EXTRA_NOT_FOUND", "File is no longer available.")
             path = verified
@@ -569,10 +640,16 @@ class BookExtrasService:
         if record["kind"] == "image":
             if page != 0:
                 raise ApiError(HTTPStatus.NOT_FOUND, "BOOK_EXTRA_PAGE_NOT_FOUND", "Page out of range.")
-            st = path.stat()
-            if st.st_size > MAX_IMAGE_READ_BYTES:
+            try:
+                with path.open("rb") as handle:
+                    size = os.fstat(handle.fileno()).st_size
+                    if size > MAX_IMAGE_READ_BYTES:
+                        raise ApiError(HTTPStatus.CONTENT_TOO_LARGE, "BOOK_EXTRA_TOO_LARGE", "This image is too large to display.")
+                    data = handle.read(MAX_IMAGE_READ_BYTES + 1)
+            except (FileNotFoundError, NotADirectoryError) as exc:
+                raise ApiError(HTTPStatus.NOT_FOUND, "BOOK_EXTRA_NOT_FOUND", "File is no longer available.") from exc
+            if len(data) > MAX_IMAGE_READ_BYTES:
                 raise ApiError(HTTPStatus.CONTENT_TOO_LARGE, "BOOK_EXTRA_TOO_LARGE", "This image is too large to display.")
-            data = path.read_bytes()
             mime = _sniff_image_mime(data, record.get("mime", "image/jpeg"))
             etag = f'"{token}-0"'
             return data, mime, etag

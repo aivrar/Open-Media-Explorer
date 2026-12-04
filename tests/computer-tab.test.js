@@ -110,10 +110,24 @@ test('saved folders show the full path and the unavailable folder has a status',
   const locate = byText(second, 'Locate...');
   assert.equal(locate.tagName, 'BUTTON');
   assert.equal(locate.type, 'button');
-  assert.equal(second.children.at(-2), locate);
-  assert.equal(second.children.at(-1), removeOf(second, videos));
+  assert.deepEqual(first.children.slice(-2), [byText(first, 'Rename'), removeOf(first, longPath)]);
+  assert.deepEqual(second.children.slice(-3), [byText(second, 'Rename'), locate, removeOf(second, videos)]);
   assert.equal(removeOf(second, videos).textContent, 'Remove');
   assert.equal(removeOf(second, videos).title, 'Stop showing this folder. Files are not deleted.');
+});
+
+test('toggling the rename form closed focuses the rebuilt Rename button', async (t) => {
+  const { host, doc } = await mount(t, { initialFolders: [music] });
+  click(byText(host, 'Rename'));
+  assert.ok(byText(host, 'Save'));
+
+  const toggle = byText(host, 'Rename');
+  toggle.focus();
+  click(toggle);
+  assert.equal(byText(host, 'Save'), undefined);
+  const rebuilt = byText(host, 'Rename');
+  assert.notEqual(rebuilt, toggle);
+  assert.equal(doc.activeElement, rebuilt);
 });
 
 test('the native picker adds its chosen path and refreshes from the mutation response', async (t) => {

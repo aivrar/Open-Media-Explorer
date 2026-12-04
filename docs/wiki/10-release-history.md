@@ -4,6 +4,25 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.10
+
+Media Pack export update: public radio, IPTV and FAST-TV stream addresses are kept instead of
+being falsely withheld (Pluto, Samsung, DistroTV and other channel-ID URLs and their logos), while
+credentials, tokens, Xtream subscriber paths and private hosts stay blocked. Images are budgeted
+and compacted to fit the 32 MiB pack cap on a low-CPU, deduplicated path, and the export summary
+shows included counts. Also: Computer folder row button order and focus restore, and Visualizer
+silence tempo easing.
+[Release notes](../RELEASE_NOTES_0.2.10.md)
+
+## v0.2.9
+
+Major **Visualizer Beat Reactor & Musical Choreography** overhaul, **Audiobook Companion Maps &
+Art Reader**, **Audiobook Notes**, custom non-destructive **Folder Display Names**, auto-skipped
+single empty root folders, and an **Issue #6** fix pass (fast keyframe MKV thumbnails, Movies
+side-panel scroll, embedded `.m4b` covers, uncropped Now Playing posters, Tuner `Titles: File name`,
+and public IPTV Media Pack export fixes).
+[Release notes](../RELEASE_NOTES_0.2.9.md)
+
 ## v0.2.8
 
 Major **Audiobooks**, **Computer**, **Videos**, **Now Playing**, and **Favorites**

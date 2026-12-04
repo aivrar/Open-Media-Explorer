@@ -14,7 +14,7 @@ import {
 import { bookResumeInfo } from '../lib/computer-play.js';
 import { onPartResumeChange } from '../lib/part-resume.js';
 import { mountAlbumGrid, mountComputerCards, computerCover } from './computer-albums.js';
-import { chapterIndexAt, normalizeChapters } from './computer-chapters.js';
+import { chapterIndexAt, createChapterTracker, normalizeChapters } from './computer-chapters.js';
 import { mountComputerTable, SONG_COLUMNS, trackColumns, videoColumns } from './computer-table.js';
 import { computerFileStar, computerGroupStar } from './computer-star.js';
 
@@ -736,9 +736,15 @@ export function mountBookPage(host, book, {
     progressRow,
     marksRow,
   );
-  const playButton = button(doc, 'Play', () => playBook(book), true);
+  const playButton = button(doc, 'Play', () => {
+    tracker?.clearPin();
+    playBook(book);
+  }, true);
   playButton.className += ' computer-book-play';
-  const fromStart = button(doc, 'Play from start', () => playBook(book, 0, { startAt: 0 }));
+  const fromStart = button(doc, 'Play from start', () => {
+    tracker?.clearPin();
+    playBook(book, 0, { startAt: 0 });
+  });
   fromStart.className += ' computer-book-from-start';
   const extrasBtn = button(doc, 'Maps & Art', () => {
     openBookReader({
@@ -872,6 +878,7 @@ export function mountBookPage(host, book, {
   }
 
   function jump(mark) {
+    tracker?.clearPin();
     if (seekTo && currentId?.() === mark.fileId && seekTo(mark.position) !== false) return;
     const file = files.get(mark.fileId);
     if (!file) {
@@ -931,10 +938,18 @@ export function mountBookPage(host, book, {
     if (!key || key === book.key) drawMarks();
   });
   const unsubscribeResume = onPartResumeChange(() => syncResume());
+  const tracker = chapterList ? createChapterTracker({
+    chapters, fileId: computerItemId(first), playbackPosition, doc, onChange: () => table.markPlaying(),
+  }) : null;
   const rows = chapterList
     ? chapters.map(({ title, start }, index) => ({
       entry: { ...first, title: title || `Chapter ${index + 1}`, number: index + 1, start },
-      key: start, markPlaying: false, action: () => playBook(book, 0, { startAt: start }),
+      key: start,
+      isCurrent: () => tracker.index === index,
+      action: () => {
+        if (!first.error && !first.missing) tracker.pin(index);
+        playBook(book, 0, { startAt: start });
+      },
     }))
     : book.entries.map((entry, index) => ({ entry, action: () => playBook(book, index) }));
   const table = mountComputerTable(page, {
@@ -957,11 +972,13 @@ export function mountBookPage(host, book, {
       screen.empty = visible.length ? '' : empty(chapterList ? 'chapters' : 'files');
     },
     markPlaying() {
-      table.markPlaying?.();
+      if (tracker) tracker.refresh();
+      else table.markPlaying();
       syncAddMark();
     },
     markFavorites() { star?.sync(); table.markFavorites(); },
     destroy() {
+      tracker?.destroy();
       extrasAbort?.abort();
       closeBookNotes();
       clearStatus(false);
@@ -974,6 +991,7 @@ export function mountBookPage(host, book, {
     },
   };
   screen.updateQuery(query, saved);
+  tracker?.refresh();
   return screen;
 }
 

@@ -3,11 +3,12 @@
 Record date, commit, operator, commands, result, artifact SHA-256, and any
 expected upstream outage for every checked release.
 
-## Current release: v0.2.8 (2026-12-04)
+## Current release: v0.2.10 (2026-12-04)
 
-See [the v0.2.8 release notes](RELEASE_NOTES_0.2.8.md) for what changed.
-See [the v0.2.8 release record](RELEASE_RECORD_0.2.8.md) for what was
-checked and the artifact hashes. Previous releases include
+See [the v0.2.10 release notes](RELEASE_NOTES_0.2.10.md) for what changed.
+Previous releases include
+[v0.2.9](RELEASE_NOTES_0.2.9.md),
+[v0.2.8](RELEASE_RECORD_0.2.8.md),
 [v0.2.7](RELEASE_RECORD_0.2.7.md),
 [v0.2.4](RELEASE_RECORD_0.2.4.md),
 [v0.2.3](RELEASE_RECORD_0.2.3.md),

@@ -157,6 +157,8 @@ export function mountComputerFolders(host, {
           const inputNode = list.querySelector?.('.computer-folder-rename-input');
           inputNode?.focus?.();
           inputNode?.select?.();
+        } else {
+          rowControls.find((entry) => entry.id === id)?.rename.focus();
         }
       });
 
@@ -173,7 +175,7 @@ export function mountComputerFolders(host, {
         },
         (error) => showError(error, 'The folder could not be removed.', remove),
       ));
-      row.append(info, status);
+      row.append(info, status, rename);
       let locate;
       if (available === false) {
         locate = button('Locate...');
@@ -195,7 +197,7 @@ export function mountComputerFolders(host, {
         ));
         row.append(locate);
       }
-      row.append(rename, remove);
+      row.append(remove);
       if (renamingId === id) {
         const rForm = element('form', 'computer-folder-rename-form');
         const rInput = element('input', 'computer-folder-rename-input');

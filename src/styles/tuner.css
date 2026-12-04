@@ -170,8 +170,14 @@
   color: #bbc5cc;
 }
 .tuner-receiver-status.is-playing { color: #8ee9c5; }
+.tuner-receiver-text[hidden], .tuner-receiver-status[hidden] { display: none; }
+.tuner-receiver-text > :empty { display: none; }
 .tuner-receiver-program { color: #c9d3d9; }
-.tuner-transport { display: flex; gap: 4px; align-items: center; }
+.tuner-transport { display: flex; gap: 4px; align-items: center; margin-left: auto; }
+.tuner-transport:not(:has(> :not([hidden]))),
+.tuner-playback:not(:has(> .tuner-receiver-text:not([hidden]), > .tuner-receiver-status:not([hidden]), .tuner-transport > :not([hidden]))) {
+  display: none;
+}
 .tuner-transport .tuner-toggle {
   width: var(--tuner-control-height);
   height: var(--tuner-control-height);

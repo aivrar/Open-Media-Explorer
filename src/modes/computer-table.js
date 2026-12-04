@@ -129,11 +129,13 @@ export function mountComputerTable(host, {
     return structured ? data[offset] : { entry: data[offset], index: offset };
   }
 
-  function mark(row, entry) {
-    const playing = currentId() === `computer:${entry.id}`;
-    row.classList.toggle('is-playing', playing);
-    if (playing) row.setAttribute('aria-current', 'true');
-    else row.removeAttribute('aria-current');
+  // A row item may decide for itself with isCurrent (book chapters do).
+  function mark({ node, item, entry }) {
+    const playing = item?.isCurrent ? Boolean(item.isCurrent())
+      : Boolean(entry && currentId() === `computer:${entry.id}`);
+    node.classList.toggle('is-playing', playing);
+    if (playing) node.setAttribute('aria-current', 'true');
+    else node.removeAttribute('aria-current');
   }
 
   function buildFileRow(item) {
@@ -199,14 +201,11 @@ export function mountComputerTable(host, {
         action = disconnected ? onOffline : item.action || (() => onPlay(item.index, entry));
         openOnClick = item.openOnClick;
         this.key = item.key ?? entry.id;
+        this.item = item;
         this.entry = item.markPlaying === false ? null : entry;
         node.classList.toggle('has-error', Boolean(error));
         node.title = error || '';
-        if (this.entry) mark(node, entry);
-        else {
-          node.classList.remove('is-playing');
-          node.removeAttribute('aria-current');
-        }
+        mark(this);
         this.reindex = (next) => node.setAttribute('aria-rowindex', next + (inlineHeader ? 1 : 2));
         this.reindex(index);
         star?.update(item.favoriteEntry || entry, entryTitle(entry));
@@ -365,7 +364,7 @@ export function mountComputerTable(host, {
     },
     markFavorites() { windowed.forEachRow(({ syncStar }) => syncStar?.()); },
     markPlaying() {
-      windowed.forEachRow(({ node, entry }) => { if (entry) mark(node, entry); });
+      windowed.forEachRow((row) => { if (row.item) mark(row); });
     },
     destroy() { windowed.destroy(); viewport.remove(); },
   };
