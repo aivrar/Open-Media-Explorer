@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.6 - 2026-12-03
+
+Two surgical precision & layout fixes from Issue #6 and Discussion #8:
+
+### Waveform Seekbar Precision
+
+- **Zero click dead-zone near the playhead (`src/lib/player.js`, `src/styles/base.css`):**
+  Shrunk the invisible `.player-seek.is-waveform` range thumb from `14px` to
+  `2px` and added exact pointer-capture seeking (`pointerdown`, `pointermove`,
+  `pointerup`, `pointercancel`, `lostpointercapture`, plus non-passive
+  `touchstart`/`touchmove` suppression and `touch-action: none`) so clicking
+  even 1-5 s ahead of or behind the current playhead jumps immediately on the
+  first click without Chromium native range double-seek or interrupted-drag
+  freeze, while preserving slider focus for keyboard arrow seeking.
+
+### Computer Floating Panel Layout
+
+- **More vertical room for songs (`src/modes/computer-music-panel.js`, `src/styles/computer.css`):**
+  Moved the floating Computer panel's **Back** (`←`) and **Close** buttons down
+  into the empty right side of `.computer-album-hero` alongside **Play folder**
+  and **Shuffle** (reclaiming ~44 px of vertical space for the song list),
+  wrapping cleanly to a full-width row below `< 640px` compact layouts and
+  preserving **Back** button focus across live library refreshes.
+
 ## 0.2.5 - 2026-12-03
 
 Five community workflow & polish upgrades from Discussion #8: bulletproof

@@ -120,7 +120,28 @@ export function mountComputerMusicPanel(layout, {
     }
   }
 
+  function findHero(root) {
+    const found = typeof root.querySelector === 'function' ? root.querySelector('.computer-album-hero') : null;
+    if (found) return found;
+    const stack = [...(root.children || [])];
+    while (stack.length) {
+      const node = stack.shift();
+      if (node.classList?.contains('computer-album-hero')
+        || (typeof node.className === 'string' && node.className.split(/\s+/).includes('computer-album-hero'))) {
+        return node;
+      }
+      if (node.children?.length) stack.push(...node.children);
+    }
+    return null;
+  }
+
   function show(next, saved) {
+    const focusedHeaderControl = doc.activeElement === backButton
+      ? backButton
+      : doc.activeElement === closeButton
+        ? closeButton
+        : null;
+    panel.append(header);
     details?.destroy();
     item = next;
     panel.setAttribute('aria-label', `Songs in ${item.title}`);
@@ -145,6 +166,11 @@ export function mountComputerMusicPanel(layout, {
       const albums = type === 'genre' ? newestAlbums(albumsOf(item.entries)) : undefined;
       details = mountGroupedSongs(panel, type, item, albums, options);
     }
+    const hero = findHero(panel);
+    if (hero) hero.append(header);
+    if (focusedHeaderControl && !focusedHeaderControl.hidden && !panel.contains(doc.activeElement)) {
+      focusedHeaderControl.focus({ preventScroll: true });
+    }
     panel.scrollTop = saved?.panelTop ?? 0;
   }
 
@@ -168,6 +194,7 @@ export function mountComputerMusicPanel(layout, {
     observer = null;
     resizeListener?.abort();
     resizeListener = null;
+    panel.append(header);
     details?.destroy();
     details = null;
     const screen = getScreen();

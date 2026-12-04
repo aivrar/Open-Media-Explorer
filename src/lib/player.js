@@ -2776,7 +2776,47 @@ function bindControls() {
     const el = getActiveEl();
     seekArrowKey(event, el && !computerPlayback?.finished ? computerPosition(el) : undefined);
   });
+  let waveformPointerId = null;
+  let waveformLastX = null;
+  const seekWaveformPointer = (e, force = false) => {
+    const el = getActiveEl();
+    if (!el) return false;
+    const rect = elements.seek.getBoundingClientRect?.();
+    if (!rect || !(rect.width > 0) || !Number.isFinite(e.clientX)) return false;
+    const total = Number(elements.seek.max) || (Number.isFinite(el.duration) ? el.duration : 0);
+    if (!(total > 0)) return false;
+    if (!force && waveformLastX !== null && Math.abs(e.clientX - waveformLastX) < 0.5) return true;
+    waveformLastX = e.clientX;
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const target = ratio * total;
+    el.__seeking = true;
+    elements.seek.value = String(target);
+    playerWaveform?.setState({ enabled: true, position: target, total });
+    seekFromControls(el, target);
+    return true;
+  };
+  elements.seek.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.isPrimary === false || elements.seek.disabled || !elements.seek.classList.contains('is-waveform')) return;
+    if (!seekWaveformPointer(e, true)) return;
+    e.preventDefault();
+    elements.seek.focus?.({ preventScroll: true });
+    if (e.pointerId != null) {
+      waveformPointerId = e.pointerId;
+      try { elements.seek.setPointerCapture?.(e.pointerId); } catch {}
+    }
+  });
+  elements.seek.addEventListener('pointermove', (e) => {
+    if (waveformPointerId === null || e.pointerId !== waveformPointerId) return;
+    if (elements.seek.disabled || !elements.seek.classList.contains('is-waveform')) return;
+    seekWaveformPointer(e);
+  });
+  const suppressWaveformTouch = (e) => {
+    if (!elements.seek.disabled && elements.seek.classList.contains('is-waveform')) e.preventDefault();
+  };
+  elements.seek.addEventListener('touchstart', suppressWaveformTouch, { passive: false });
+  elements.seek.addEventListener('touchmove', suppressWaveformTouch, { passive: false });
   elements.seek.addEventListener('input', (e) => {
+    if (waveformPointerId !== null) return;
     const el = getActiveEl();
     if (!el) return;
     el.__seeking = true;
@@ -2787,7 +2827,15 @@ function bindControls() {
     }
     seekFromControls(el, target);
   });
-  const finishSeek = () => {
+  const finishSeek = (e) => {
+    if (waveformPointerId !== null && (!e || e.pointerId == null || e.pointerId === waveformPointerId)) {
+      const id = waveformPointerId;
+      waveformPointerId = null;
+      waveformLastX = null;
+      try {
+        if (elements.seek.hasPointerCapture?.(id)) elements.seek.releasePointerCapture?.(id);
+      } catch {}
+    }
     const el = getActiveEl();
     if (el) el.__seeking = false;
     if (elements.audio) elements.audio.__seeking = false;
@@ -2797,6 +2845,7 @@ function bindControls() {
   elements.seek.addEventListener('change', finishSeek);
   elements.seek.addEventListener('pointerup', finishSeek);
   elements.seek.addEventListener('pointercancel', finishSeek);
+  elements.seek.addEventListener('lostpointercapture', finishSeek);
   elements.seek.addEventListener('blur', finishSeek);
   elements.nextBroken.addEventListener('click', () => {
     emit('player-broken-next');

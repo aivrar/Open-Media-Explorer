@@ -1489,22 +1489,22 @@ html, body {
   cursor: pointer;
 }
 .player-seek:disabled { opacity: 0.5; cursor: default; }
-.player-seek.is-waveform { height: 32px; }
+.player-seek.is-waveform { height: 32px; touch-action: none; }
 .player-seek.is-waveform::-webkit-slider-runnable-track { background: transparent; height: 32px; }
 .player-seek.is-waveform::-moz-range-track { background: transparent; height: 32px; }
 .player-seek.is-waveform::-webkit-slider-thumb {
-  width: 14px;
+  width: 2px;
   height: 32px;
   margin-top: 0;
   background: transparent;
-  border-color: transparent;
+  border: 0;
   box-shadow: none;
 }
 .player-seek.is-waveform::-moz-range-thumb {
-  width: 14px;
+  width: 2px;
   height: 32px;
   background: transparent;
-  border-color: transparent;
+  border: 0;
   box-shadow: none;
 }
 .player-seek.is-waveform:focus-visible {

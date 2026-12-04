@@ -4,6 +4,19 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.6
+
+Two quick precision & layout fixes from Issue #6 and Discussion #8: eliminated
+the **waveform seekbar** ~5 s click dead-zone near the playhead with exact
+pointer-capture scrubbing (zero double-seek on mouse or touch, guaranteed
+release on capture loss, and preserved keyboard arrow focus), and moved the
+floating **Computer** panel's **Back** and **Close** buttons down into the
+right side of the hero row alongside **Play folder / Shuffle** (reclaiming
+~44 px of vertical space for songs, with clean narrow-window wrapping and
+preserved Back-button focus during live library refreshes).
+[Release notes](../RELEASE_NOTES_0.2.6.md) ·
+[Verification record](../RELEASE_RECORD_0.2.6.md)
+
 ## v0.2.5
 
 Five community workflow & polish upgrades from Discussion #8: hardened

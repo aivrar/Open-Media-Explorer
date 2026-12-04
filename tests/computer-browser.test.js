@@ -386,6 +386,8 @@ test('music tiles swap one floating panel, keep grid scroll and go full width wh
   assert.equal(regions(host, `Songs in ${klass(first, 'computer-card-title').textContent}`), panel);
   assert.equal(panel.style.width, undefined, 'the panel width comes from CSS, not from the grid');
   assert.equal(layout.style.columnGap, undefined, 'the layout keeps no side-by-side gap');
+  assert.equal(klass(panel, 'computer-album-hero').contains(klass(panel, 'computer-music-panel-header')), true,
+    'panel Back and Close controls sit inside the hero row to leave more height for songs');
   assert.equal(layout.classList.contains('has-music-panel'), true);
   assert.equal(layout.classList.contains('is-music-panel-compact'), false);
   const resize = observerFor(layout).resize;
@@ -2429,4 +2431,33 @@ test('Computer hides Favorites chip when count is 0 and shows it once a local fi
   event(star, 'click', { detail: 1 });
   assert.equal(favChip.textContent, 'Favorites 0');
   assert.equal(isVisible(favChip), false, 'Favorites chip should hide again after unstarring the last item');
+});
+
+test('refreshing a drilled-in folder panel keeps focus on the Back button even when moving the header blurs it', (t) => {
+  const items = [
+    audio('Top song', { album: 'Band', rel: 'Band/01.flac' }),
+    audio('Live one', { album: 'Band live', rel: 'Band/Live/01.flac' }),
+  ];
+  const { host, doc, library } = setup(t, { items });
+  event(text(host, 'Music 2'));
+  select(host, 'Music view', 'folders');
+  const band = cardsOf(host).find((c) => klass(c, 'computer-card-title').textContent === 'Band');
+  event(band, 'click', { detail: 1 });
+  const panel = klass(host, 'computer-music-panel');
+  const live = tableRows(panel).find((row) => text(row, 'Live'));
+  event(live, 'keydown', { key: 'Enter' });
+  const backButton = labelled(panel, 'Back to Band');
+  assert.ok(backButton && !backButton.hidden);
+  backButton.focus();
+  assert.equal(doc.activeElement, backButton);
+
+  library.change({
+    revision: 2,
+    items: [
+      ...items,
+      audio('Live two', { album: 'Band live', rel: 'Band/Live/02.flac' }),
+    ],
+  });
+  assert.equal(doc.activeElement, backButton, 'library refresh preserves Back button focus');
+  assert.equal(klass(panel, 'computer-album-hero').contains(klass(panel, 'computer-music-panel-header')), true);
 });

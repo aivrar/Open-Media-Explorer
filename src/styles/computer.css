@@ -633,14 +633,13 @@
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: 6px;
 }
 .computer-music-panel-header .btn {
   min-height: 28px;
   padding-block: 3px;
 }
-.computer-music-panel-header > :last-child { margin-inline-start: auto; }
 .computer-music-panel > .computer-album-page {
   flex: 1 1 0;
   min-height: 0;
@@ -648,8 +647,19 @@
 .computer-music-panel .computer-album-hero {
   flex: none;
   align-items: center;
-  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-columns: 64px minmax(0, 1fr) auto;
   gap: 12px;
+}
+.computer-music-panel .computer-album-hero > .computer-music-panel-header {
+  align-self: end;
+}
+.is-music-panel-compact .computer-music-panel .computer-album-hero {
+  grid-template-columns: 64px minmax(0, 1fr);
+  row-gap: 8px;
+}
+.is-music-panel-compact .computer-music-panel .computer-album-hero > .computer-music-panel-header {
+  grid-column: 1 / -1;
+  align-self: auto;
 }
 .computer-music-panel .computer-album-details {
   display: flex;

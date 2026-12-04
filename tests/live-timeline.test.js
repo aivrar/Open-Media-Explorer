@@ -208,6 +208,60 @@ test('in the player bar: live radio never shows a seek bar, a playlist MP3 liste
   assert.equal(audio.currentTime, 120, 'moved along');
   elements['player-seek'].dispatchEvent(new Event('change'));
 
+  // Clicking on the waveform within 5 s ahead or behind jumps immediately with no thumb dead-zone,
+  // prevents a competing native mousedown/input seek, focuses the slider, and clears __seeking on capture loss.
+  audio.duration = 240;
+  audio.currentTime = 85;
+  audio.emit('durationchange');
+  audio.emit('timeupdate');
+  elements['player-seek'].classList.add('is-waveform');
+  elements['player-seek'].getBoundingClientRect = () => ({ left: 100, width: 240 });
+  let seekFocusCalls = 0;
+  elements['player-seek'].focus = () => { seekFocusCalls += 1; };
+  const clickSeek = (clientX, releaseEvent = 'pointerup') => {
+    const down = new Event('pointerdown', { cancelable: true });
+    down.button = 0;
+    down.pointerId = 7;
+    down.clientX = clientX;
+    elements['player-seek'].dispatchEvent(down);
+    assert.equal(down.defaultPrevented, true, 'waveform pointerdown suppresses native range double-seek');
+    const up = new Event(releaseEvent);
+    up.pointerId = 7;
+    elements['player-seek'].dispatchEvent(up);
+  };
+  clickSeek(188);
+  assert.equal(audio.currentTime, 88, 'clicking 3 s ahead jumps cleanly');
+  assert.equal(seekFocusCalls, 1, 'clicking waveform focuses seek slider for arrow keys');
+  clickSeek(182);
+  assert.equal(audio.currentTime, 82, 'clicking 3 s behind jumps cleanly');
+
+  // Dragging across the waveform tracks pointermove and releases __seeking even if only lostpointercapture fires.
+  const dragDown = new Event('pointerdown', { cancelable: true });
+  dragDown.button = 0;
+  dragDown.pointerId = 9;
+  dragDown.clientX = 190;
+  elements['player-seek'].dispatchEvent(dragDown);
+  assert.equal(audio.currentTime, 90);
+  const dragMove = new Event('pointermove');
+  dragMove.pointerId = 9;
+  dragMove.clientX = 196;
+  elements['player-seek'].dispatchEvent(dragMove);
+  assert.equal(audio.currentTime, 96);
+  const touchStart = new Event('touchstart', { cancelable: true });
+  elements['player-seek'].dispatchEvent(touchStart);
+  assert.equal(touchStart.defaultPrevented, true, 'waveform touchstart suppresses native range touch double-seek');
+  elements['player-seek'].value = '140';
+  elements['player-seek'].dispatchEvent(new Event('input'));
+  assert.equal(audio.currentTime, 96, 'active waveform pointer gesture ignores competing native input');
+  const lost = new Event('lostpointercapture');
+  lost.pointerId = 9;
+  elements['player-seek'].dispatchEvent(lost);
+  assert.equal(audio.__seeking, false, 'lostpointercapture clears seeking state');
+  audio.currentTime = 98;
+  audio.emit('timeupdate');
+  assert.equal(elements['player-seek'].value, '98', 'playback resumes updating slider after capture loss');
+  elements['player-seek'].classList.remove('is-waveform');
+
   // A live TV channel played directly whose length keeps growing: live once
   // that is known, and it stays so with every later length.
   const channel = item('iptv-org:timeline-tv', { source: 'iptv-org', type: 'tv', delivery: 'live' });
