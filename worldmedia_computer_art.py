@@ -17,7 +17,7 @@ from collections import OrderedDict, deque
 from contextlib import contextmanager
 from enum import Enum
 from http import HTTPStatus
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from worldmedia_computer_library import _ordinary_path
 from worldmedia_computer_probe import _FORMATS
@@ -483,8 +483,24 @@ def _no_art() -> ApiError:
     return ApiError(HTTPStatus.NOT_FOUND, "COMPUTER_ART_NOT_FOUND", "No picture was found.")
 
 
+def _prefer_embedded_cover(entry, artwork: str) -> bool:
+    if entry.get("kind") != "audio" or not entry.get("has_cover") or not artwork:
+        return False
+    art_stem = PurePosixPath(artwork).stem.casefold()
+    media_stem = PurePosixPath(entry["rel"]).stem.casefold()
+    if art_stem == media_stem:
+        return False
+    if (entry.get("ext") or "").lower() == "m4b" or "audiobook" in (entry.get("genre") or "").lower():
+        return True
+    return art_stem not in {"cover", "folder", "front", "album"} and not art_stem.startswith("albumart")
+
+
 def _file_sources(entry):
     artwork = entry.get("art", {}).get("file")
+    if artwork and _prefer_embedded_cover(entry, artwork):
+        yield "cover", entry["rel"]
+        yield "sidecar", artwork
+        return
     if artwork:
         yield "sidecar", artwork
     if entry.get("has_cover"):

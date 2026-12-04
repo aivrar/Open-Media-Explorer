@@ -1552,7 +1552,7 @@
 .category-menu-item[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 .category-menu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .category-menu-separator { flex: 0 0 auto; height: 1px; margin: 4px 6px; background: var(--border); }
-.category-menu-form { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; }
+.category-menu-form { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 10px 6px; padding: 6px 6px 8px; }
 .category-menu-input {
   flex: 1 1 100%;
   min-width: 0;
@@ -1564,7 +1564,7 @@
   font: inherit;
   font-size: 13px;
 }
-.category-menu-message { padding: 4px 10px 6px; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.category-menu-message { flex: 0 0 auto; padding: 4px 10px 6px; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 .category-menu-message[hidden] { display: none; }
 
 /* ============ Library card sizes (Settings > Appearance > Library card size) ============ */

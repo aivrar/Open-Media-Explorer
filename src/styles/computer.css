@@ -338,6 +338,34 @@
   margin: auto;
 }
 
+/* With folders saved, the panel floats below the Folders button so opening
+   it never pushes the media grid down. computer.js sets its place and the
+   height left above the floating video; it sits above the video dock (z 20). */
+.computer-root { position: relative; }
+.computer-folders[data-floating="true"] {
+  position: absolute;
+  top: var(--computer-folders-top, 56px);
+  left: var(--computer-folders-left, auto);
+  right: var(--computer-folders-right, 16px);
+  z-index: 21;
+  width: min(620px, calc(100% - 16px));
+  max-width: 620px;
+  max-height: min(46vh, 380px, var(--computer-folders-max-height, 380px));
+  border-color: var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2), 0 1px 2px rgba(0, 0, 0, 0.18);
+  overscroll-behavior: contain;
+}
+.computer-folders[data-floating="true"] .computer-folders-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  gap: 8px;
+  background: var(--bg-elev-1);
+}
+.computer-folders[data-floating="true"] .computer-folders-header h3 { margin-inline-end: auto; }
+.computer-folders-close { padding-inline: 10px; }
+
 .computer-folders-header {
   min-height: 52px;
   border-bottom: 1px solid var(--border);
@@ -557,6 +585,140 @@
 .computer-table .computer-row-play { min-height: 26px; padding: 2px 9px; }
 .computer-book-hero { grid-template-columns: 92px minmax(0, 1fr); }
 .computer-book-hero .computer-card-title:empty { display: none; }
+
+/* Book page: listening progress and manual bookmarks under the length line. */
+.computer-book-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 420px;
+}
+.computer-book-progress-row[hidden] { display: none; }
+.computer-book-progress {
+  position: relative;
+  flex: 1 1 160px;
+  min-width: 80px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--bg-elev-3);
+}
+.computer-book-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.computer-book-progress-text {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.computer-book-marks-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  margin-top: 2px;
+}
+.computer-book-add-bookmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.computer-book-add-bookmark:disabled { opacity: .52; cursor: not-allowed; }
+.computer-book-mark-icon {
+  flex: none;
+  width: 12px;
+  height: 14px;
+}
+span.computer-book-mark-icon {
+  display: inline-block;
+  border: 1.5px solid currentColor;
+  border-bottom: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
+}
+span.computer-book-mark-icon.is-filled { background: currentColor; }
+.computer-book-bookmarks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.computer-book-bookmarks[hidden] { display: none; }
+.computer-book-bookmark-item {
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elev-2);
+}
+.computer-book-bookmark-item:hover { border-color: var(--border-strong); }
+.computer-book-bookmark,
+.computer-book-bookmark-remove {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.computer-book-bookmark {
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 6px 2px 9px;
+  font-variant-numeric: tabular-nums;
+}
+.computer-book-bookmark .computer-book-mark-icon { color: var(--accent); }
+.computer-book-bookmark-remove {
+  justify-content: center;
+  width: 24px;
+  padding: 0 8px 0 4px;
+  color: var(--text-dim);
+}
+.computer-book-bookmark:hover,
+.computer-book-bookmark-remove:hover { background: var(--bg-elev-3); }
+.computer-book-bookmark-remove:hover { color: var(--text); }
+.computer-book-bookmark-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.computer-book-bookmark-status:empty { display: none; }
+.computer-book-bookmark-undo { min-height: 24px; padding: 1px 9px; font-size: 12px; }
+
+/* Cards: a 3px strip along the cover's bottom edge for a started book. */
+.computer-card-progress {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 3px;
+  background: color-mix(in srgb, black 45%, transparent);
+  pointer-events: none;
+}
+.computer-card-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+@media (forced-colors: active) {
+  .computer-book-progress { border: 1px solid CanvasText; }
+  .computer-book-progress-fill,
+  .computer-card-progress-fill { background: Highlight; }
+  .computer-book-bookmark-item { border-color: ButtonText; }
+  .computer-book-bookmark .computer-book-mark-icon { color: ButtonText; }
+}
 
 /* The songs panel floats over the bottom of the results. The grid behind it
    never changes width, so tiles never reflow or redraw when it opens, swaps

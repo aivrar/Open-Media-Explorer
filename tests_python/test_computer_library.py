@@ -105,6 +105,13 @@ class ComputerLibraryTests(unittest.TestCase):
         self.assertEqual(video["art"], {"file": "Film.JPG"})
         self.assertTrue(all(not item["probed"] for item in (audio, video)))
 
+    def test_audio_sidecar_prefers_the_exact_filename(self):
+        self.create("Book.m4b", "Book.jpg", "cover.jpg")
+        scanner = self.make_scanner()
+        self.scan(scanner)
+        book, = scanner.snapshot()["items"]
+        self.assertEqual(book["art"], {"file": "Book.jpg"})
+
     def test_scoped_scan_reconciles_only_the_requested_subtree(self):
         self.create("Set/One/old.mp3", "Set/One/deep/changed.mp3", "Set/OneMore/keep.mp3")
         other = self.root / "Other"

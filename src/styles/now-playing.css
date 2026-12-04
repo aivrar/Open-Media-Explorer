@@ -337,6 +337,23 @@
   background: transparent;
   box-shadow: none;
 }
+
+.np-art.is-book-cover .np-art-img.loaded:not(.is-station-image) {
+  object-fit: contain;
+  background: transparent;
+  filter: drop-shadow(0 12px 28px color-mix(in srgb, black 42%, transparent));
+}
+.np-art.is-book-cover:has(> .np-art-img.loaded:not(.is-station-image)) {
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.np-art.is-book-cover:has(> .np-art-img.loaded:not(.is-station-image)) > .np-art-initials {
+  visibility: hidden;
+}
+@media (forced-colors: active) {
+  .np-art.is-book-cover .np-art-img.loaded:not(.is-station-image) { filter: none; }
+}
 .np-layout:has(.np-art-img.is-station-image.loaded) {
   gap: clamp(16px, 3.5cqmin, 84px);
   padding: clamp(12px, 3cqmin, 64px);
@@ -497,6 +514,67 @@
 .np-copy-status {
   color: var(--np-dim);
   font-size: 0.85em;
+}
+
+.np-bookmark-header,
+.np-bookmark-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35em 0.5em;
+}
+.np-bookmarks[hidden],
+.np-bookmark-resume[hidden] { display: none; }
+.np-bookmark-header .np-label { margin: 0 0.25em 0 0; }
+.np-bookmark-header .btn,
+.np-bookmark-chip {
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+}
+.np-bookmark-header .btn { padding: 0.25em 0.65em; }
+.np-bookmark-status {
+  color: var(--np-dim);
+  font-size: 0.85em;
+}
+.np-bookmark-list:not(:empty) { margin-top: 0.4em; }
+.np-bookmark-chip {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: 0.45em;
+  background: var(--bg-elev-1);
+}
+.np-bookmark-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3em;
+  min-height: 24px;
+  padding: 0.2em 0.5em;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.np-bookmark-jump svg,
+.np-bookmark-chip button:hover { color: var(--np-accent); }
+.np-bookmark-chip .np-bookmark-remove {
+  min-width: 24px;
+  border-inline-start: 1px solid var(--border);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  color: var(--np-dim);
+}
+.np-bookmark-chip button:focus-visible {
+  outline: 2px solid var(--np-accent);
+  outline-offset: 1px;
+}
+@media (forced-colors: active) {
+  .np-bookmark-chip,
+  .np-bookmark-chip .np-bookmark-remove { border-color: ButtonText; }
+  .np-bookmark-chip button:focus-visible { outline-color: Highlight; }
 }
 
 /* The large sound meter: the player bar's meter (its colours come from

@@ -133,6 +133,14 @@ class ComputerProbeTests(unittest.TestCase):
         self.assertEqual(probe.name_fields("Plain.mp3", "audio", "Root"),
                          {"title": "Plain", "album": "Root"})
 
+    def test_m4b_album_only_comes_from_tags(self):
+        for rel in ["Author/Book.m4b", "Author/Series/Book.M4B", "Book.m4b"]:
+            with self.subTest(rel=rel):
+                self.assertEqual(probe.name_fields(rel, "audio", "Books"), {"title": "Book"})
+                self.assertNotIn("album", probe.probe_fields(SAMPLES["m4b"], rel, "Books"))
+        tagged = {**SAMPLES["m4b"], "format": {"tags": {"ALBUM": "Tagged Book"}}}
+        self.assertEqual(probe.probe_fields(tagged, "Author/Part 1.m4b", "Books")["album"], "Tagged Book")
+
     def test_audio_names(self):
         for filename, numbered, fields in [
             ("03 - Song.mp3", False, {"title": "Song", "track": 3}),

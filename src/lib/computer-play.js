@@ -1,13 +1,13 @@
 import { normalizeChapters } from '../modes/computer-chapters.js';
 import {
-  audioLayout, bitrateText, computerFileFormat, computerFileKind, computerItemId,
+  audioLayout, bitrateText, computerBookKey, computerFileFormat, computerFileKind, computerItemId,
   episodeTitle, fileName, formatDetails, movieCodec, movieResolution, videoTitle,
 } from './computer-catalog.js';
 import { loudnessFields } from './computer-levelling.js';
 import { makeItem } from './item-model.js';
-import { applyComputerMoves, partResumeGeneration, readPartResume, rememberPartResume } from './part-resume.js';
-import { playItem, showComputerSelectionMessage, stopComputerQueueAfterSkip } from './player.js';
-import { emit } from './state.js';
+import { applyComputerMoves, findBookResumeByFileIds, partResumeGeneration, readPartResume, rememberPartResume } from './part-resume.js';
+import { getCurrentItem, playItem, showComputerSelectionMessage, stopComputerQueueAfterSkip } from './player.js';
+import { emit, getState } from './state.js';
 
 export const COMPUTER_OFFLINE_TOOLTIP = 'The folder is not connected.';
 const OFFLINE_MESSAGE = 'That folder is not connected.';
@@ -90,15 +90,17 @@ function computerVideoFormat(entry) {
   return [resolution, video, audioFormat].filter(Boolean).join(' \u00b7 ');
 }
 
-export function makeComputerItem(entry) {
+export function makeComputerItem(entry, { videoTitleSource } = {}) {
   const type = entry.kind === 'video' ? 'video' : 'audio';
+  const titleSource = type === 'video'
+    ? videoTitleSource ?? (getState()?.settings?.computerVideoTitles || 'metadata') : 'metadata';
   const { id, artist = '', album = '', duration = null } = entry;
   const chapters = normalizeChapters(entry.chapters);
   const kind = computerFileKind(entry);
   const format = (type === 'video' && computerVideoFormat(entry)) || computerFileFormat(entry);
   return makeItem({
     id: computerItemId(entry), source: 'computer', type, stream_kind: type,
-    delivery: 'on-demand', title: type === 'video' ? videoTitle(entry) : entry.title || fileName(entry), year: entry.year,
+    delivery: 'on-demand', title: type === 'video' ? videoTitle(entry, { titleSource }) : entry.title || fileName(entry), year: entry.year,
     description: type === 'video' ? '' : [artist, album].filter(Boolean).join(' \u00B7 '),
     _extra: { computer: {
       id, artist, album, duration, format,
@@ -113,8 +115,10 @@ export function makeComputerItem(entry) {
       ...(entry.art_ver && { artVer: entry.art_ver }),
       ...((entry.art || entry.has_cover) && { hasCover: true }), ...(kind && { kind }),
       ...(type === 'video' && !entry.art && entry.has_cover === false && { noPicture: true }),
-      ...(entry.folder && entry.art?.file && { coverKey: JSON.stringify([entry.folder, entry.art.file]) }),
-      ...(kind === 'Episode' && { episodeTitle: episodeTitle(entry) }),
+      ...(entry.folder && entry.art?.file && !entry.has_cover
+        && { coverKey: JSON.stringify([entry.folder, entry.art.file]) }),
+      ...(kind === 'Audiobook' && { bookKey: computerBookKey(entry) }),
+      ...(kind === 'Episode' && { episodeTitle: episodeTitle(entry, { titleSource }) }),
       ...(chapters.length ? { chapters } : {}),
     } },
   });
@@ -242,6 +246,11 @@ export function reconcileComputerQueueEntries(entriesById) {
     for (const [index, entry] of list.entries()) {
       const latest = entry?.id ? entriesById.get(entry.id) : null;
       if (latest && latest !== entry) {
+        if (list === queue.entries && index === queue.index && queue.bookKey != null
+            && computerBookKey(entry) !== computerBookKey(latest)) {
+          queue.bookKey = computerBookKey(latest);
+          if (list.length > 1) queue.regrouped = true;
+        }
         list[index] = latest;
         changed = true;
       }
@@ -343,11 +352,22 @@ const bookResumeId = (key) => `computer:book:${key}`;
 
 // Keep the active file and its successors by id so a rescan can remove
 // a part without sending the book back to its beginning.
-function readBookBookmark(key) {
-  const saved = readPartResume(bookResumeId(key));
+function parseBookBookmark(saved) {
   if (!saved) return null;
   const [fileId, ...laterIds] = saved.partKey.startsWith('[') ? JSON.parse(saved.partKey) : [saved.partKey];
   return { position: saved.position, fileId, laterIds };
+}
+
+function readBookBookmark(key, fileIds = []) {
+  const primary = parseBookBookmark(readPartResume(bookResumeId(key)));
+  if (primary && (!fileIds.length || [primary.fileId, ...primary.laterIds].some((id) => fileIds.includes(id)))) {
+    return primary;
+  }
+  if (fileIds.length) {
+    const recovered = parseBookBookmark(findBookResumeByFileIds(fileIds));
+    if (recovered) return recovered;
+  }
+  return primary;
 }
 
 function bookPartKey(entries, index) {
@@ -355,29 +375,72 @@ function bookPartKey(entries, index) {
   return ids.length === 1 ? ids[0] : JSON.stringify(ids);
 }
 
-export function bookResumeIndex(book) {
-  const bookmark = readBookBookmark(book.key);
-  if (!bookmark) return 0;
-  const indexById = new Map(book.entries.map((entry, index) => [computerItemId(entry), index]));
+function bookmarkIndex(entries, bookmark) {
+  const indexById = new Map(entries.map((entry, index) => [computerItemId(entry), index]));
   for (const id of [bookmark.fileId, ...bookmark.laterIds]) {
     if (indexById.has(id)) return indexById.get(id);
   }
-  return book.entries.length === 1 ? 0 : -1;
+  return -1;
+}
+
+export function bookResumeIndex(book) {
+  if (book.entries.length === 1) return 0;
+  const bookmark = readBookBookmark(book.key, book.entries.map(computerItemId));
+  if (!bookmark) return 0;
+  return bookmarkIndex(book.entries, bookmark);
+}
+
+function readBookOrFileBookmark(bookKey, fileIds) {
+  const bookmark = readBookBookmark(bookKey, fileIds);
+  const fileId = fileIds.length === 1 ? fileIds[0] : null;
+  if (bookmark || !fileId) return bookmark;
+  const saved = readPartResume(fileId);
+  return saved ? { fileId, position: saved.position, laterIds: [] } : null;
+}
+
+export function readBookResumeByKey(bookKey, fileId) {
+  const saved = readBookOrFileBookmark(bookKey, fileId ? [fileId] : []);
+  return saved?.position > 0 ? { fileId: saved.fileId, position: saved.position } : null;
+}
+
+export function bookResumeInfo(book) {
+  const entries = book.entries;
+  const saved = readBookOrFileBookmark(book.key, entries.map(computerItemId));
+  if (!saved) return null;
+  const index = bookmarkIndex(entries, saved);
+  if (index < 0 || (index === 0 && !(saved.position > 0))) return null;
+  const entry = entries[index];
+  const fileId = computerItemId(entry);
+  const position = fileId === saved.fileId ? saved.position : 0;
+  const elapsed = entries.slice(0, index).reduce((sum, part) => sum + (Number(part.duration) || 0), position);
+  const total = book.duration || 0;
+  const progress = total > 0 ? Math.max(0, Math.min(1, elapsed / total)) : 0;
+  const remaining = total > 0 ? Math.max(0, total - elapsed) : 0;
+  return { index, entry, fileId, position, elapsed, total, progress, remaining };
 }
 
 export function bookPlaybackOptions(book) {
-  const bookmark = readBookBookmark(book.key);
-  return book.entries.length > 1 || book.entries[0]?.album?.trim() || bookmark ? { bookKey: book.key } : {};
+  return book?.key ? { bookKey: book.key } : {};
 }
 
 export function createComputerResume(item, kind, reportedDuration) {
   const epoch = partResumeGeneration();
   const bookQueue = queue?.bookKey != null && computerItemId(queue.entries[queue.index]) === item.id ? queue : null;
-  const book = Boolean(bookQueue);
+  const metadata = item._extra?.computer;
+  const itemBookKey = queue?.bookKey == null && metadata?.kind === 'Audiobook' ? metadata.bookKey : null;
+  const book = Boolean(bookQueue || itemBookKey);
   const bookIndex = bookQueue?.index;
-  const bookmarkId = () => book ? bookResumeId(bookQueue.bookKey) : item.id;
-  const partKey = () => book ? bookPartKey(bookQueue.entries, bookIndex) : FILE_PART;
-  const bookmark = book ? readBookBookmark(bookQueue.bookKey) : readPartResume(bookmarkId());
+  const bookKey = () => {
+    if (bookQueue) return bookQueue.bookKey;
+    const current = getCurrentItem();
+    return current?.id === item.id ? current._extra?.computer?.bookKey ?? itemBookKey : itemBookKey;
+  };
+  const bookmarkId = () => book ? bookResumeId(bookKey()) : item.id;
+  const partKey = () => {
+    if (bookQueue && !bookQueue.regrouped) return bookPartKey(bookQueue.entries, bookIndex);
+    return book ? item.id : FILE_PART;
+  };
+  const bookmark = book ? readBookBookmark(bookQueue?.bookKey ?? itemBookKey, [item.id]) : readPartResume(item.id);
   const replacingPart = book && bookmark && bookmark.fileId !== item.id;
   const fileBookmark = book && !bookmark ? readPartResume(item.id) : null;
   const saved = book ? (bookmark?.fileId === item.id ? bookmark.position : fileBookmark?.position || 0)
@@ -386,7 +449,8 @@ export function createComputerResume(item, kind, reportedDuration) {
   const fileDuration = (duration) => Number.isFinite(duration) && duration > 0 ? duration : reportedDuration;
   const longEnough = (duration) => Number.isFinite(duration) && duration > (kind === 'video' ? 600 : 1_200);
   const finished = (position, duration) => duration - position <= 30 || position / duration > 0.97;
-  const clear = () => rememberPartResume(bookmarkId(), null, 0, epoch);
+  const remember = (part, position) => rememberPartResume(bookmarkId(), part, position, epoch, book ? item.id : null);
+  const clear = () => remember(null, 0);
 
   return {
     startPosition(elementDuration) {
@@ -407,12 +471,12 @@ export function createComputerResume(item, kind, reportedDuration) {
       const now = Date.now();
       if (!force && now - savedAt < RESUME_SAVE_MS) return;
       savedAt = now;
-      rememberPartResume(bookmarkId(), book || media.currentTime > 0 ? partKey() : null, media.currentTime, epoch);
+      remember(book || media.currentTime > 0 ? partKey() : null, media.currentTime);
     },
     clear(advanced) {
       if (replacingPart && !advanced) return;
       if (bookQueue?.entries[bookIndex + 1]) {
-        rememberPartResume(bookmarkId(), bookPartKey(bookQueue.entries, bookIndex + 1), 0, epoch);
+        remember(bookPartKey(bookQueue.entries, bookIndex + 1), 0);
       }
       else clear();
     },

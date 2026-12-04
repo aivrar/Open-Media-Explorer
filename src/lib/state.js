@@ -104,6 +104,7 @@ import {
   restoreStartupProfileHandoff,
   scheduleProfileHandoff,
 } from './profile-transfer.js';
+import { clearBookBookmarks } from './book-bookmarks.js';
 import { clearPartResume, removeComputerResumePaths } from './part-resume.js';
 
 export const STORAGE_KEYS = {
@@ -214,6 +215,8 @@ const DEFAULT_SETTINGS = {
   meterPeakHold: true,
   computerMusicView: 'albums',
   computerVideoView: 'movies',
+  computerVideoTitles: 'metadata',
+  computerAudiobookView: 'books',
   ...nightModeSettings({}),
   volumeLevelling: 'off',
   levellingPreamp: 0,
@@ -313,6 +316,12 @@ export function normalizeSettings(value) {
     computerVideoView: ['movies', 'shows', 'videos', 'folders'].includes(source.computerVideoView)
       ? source.computerVideoView
       : DEFAULT_SETTINGS.computerVideoView,
+    computerVideoTitles: ['metadata', 'filename'].includes(source.computerVideoTitles)
+      ? source.computerVideoTitles
+      : DEFAULT_SETTINGS.computerVideoTitles,
+    computerAudiobookView: ['books', 'authors', 'genres', 'folders'].includes(source.computerAudiobookView)
+      ? source.computerAudiobookView
+      : DEFAULT_SETTINGS.computerAudiobookView,
     ...nightModeSettings(source),
     volumeLevelling: levellingMode(source),
     levellingPreamp: levellingPreamp(source),
@@ -1562,6 +1571,7 @@ export function clearCache() {
     localStorage.removeItem(PICTURE_STORAGE_KEY);
   } catch (_) {}
   clearPartResume();
+  clearBookBookmarks();
   emit('part-resume-cleared');
   emit('picture-settings-cleared');
   emit('favorites-cleared');

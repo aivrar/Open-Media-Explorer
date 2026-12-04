@@ -3,11 +3,16 @@ import assert from 'node:assert/strict';
 import { resolveObjectURL } from 'node:buffer';
 
 import { AudioEngine } from '../src/lib/audio-engine.js';
-import { artworkSourceFor } from '../src/lib/artwork.js';
+import { addBookBookmark, listBookBookmarks, removeBookBookmark } from '../src/lib/book-bookmarks.js';
+import { booksOf } from '../src/lib/computer-catalog.js';
+import { artworkSourceFor, computerItemArtKey } from '../src/lib/artwork.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { computerLibrary, createComputerLibrary } from '../src/lib/computer-library.js';
 import { initCaptureUi } from '../src/lib/capture-ui.js';
-import { bookPlaybackOptions, bookResumeIndex, computerQueueState, makeComputerItem, playComputerEntries } from '../src/lib/computer-play.js';
+import {
+  bookPlaybackOptions, bookResumeIndex, bookResumeInfo, computerQueueState, makeComputerItem,
+  playComputerEntries, readBookResumeByKey,
+} from '../src/lib/computer-play.js';
 import { computerTrackFileKey, loadComputerTrackPrefs, rememberComputerTracks } from '../src/lib/computer-track-prefs.js';
 import { didNotPlayAt } from '../src/lib/did-not-play.js';
 import { makeItem, validateItem } from '../src/lib/item-model.js';
@@ -187,9 +192,22 @@ test('Computer items are ordinary favorites with a local address and no web or d
   }
 });
 
+test('sidecar artwork shares a cache key only when embedded fallback is impossible', () => {
+  const keys = has_cover => ['one', 'two'].map(id => {
+    const item = makeComputerItem(entry(id, { has_cover, folder: 'music', art: { file: 'cover.jpg' } }));
+    return computerItemArtKey(item, artworkSourceFor(item));
+  });
+  const [first, second] = keys(true);
+  assert.notEqual(first, second);
+  const [sharedFirst, sharedSecond] = keys(false);
+  assert.equal(sharedFirst, sharedSecond);
+});
+
 test('Computer files use the global player and in-memory queue', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 });
   const { document, elements } = createPlayerDom();
+  document.register(new FakeElement('player-waveform', 'canvas'));
+  elements['player-seek'].getBoundingClientRect = () => ({ left: 0, width: 240 });
   const visibilityEvents = new EventTarget();
   document.addEventListener = visibilityEvents.addEventListener.bind(visibilityEvents);
   document.removeEventListener = visibilityEvents.removeEventListener.bind(visibilityEvents);
@@ -263,6 +281,7 @@ test('Computer files use the global player and in-memory queue', async (t) => {
         assert.equal(options.headers['X-WorldMedia-Token'], 'computer-player');
         return new Response(new Uint8Array([255, 216, 255, 217]), { headers: { 'Content-Type': 'image/jpeg' } });
       }
+      if (String(path).startsWith('/api/v1/computer/waveform/')) return response({ peaks: [] });
       if (String(path).startsWith('/api/v1/computer/art/')) return new Response(null, { status: 404 });
       if (path === '/api/v1/media/register') {
         return response({ media_id: 'remote_test_media_0001', relay_url: '/api/v1/media/remote_test_media_0001' });
@@ -2507,6 +2526,135 @@ test('Computer files use the global player and in-memory queue', async (t) => {
     ended(audio);
     await settle();
     assert.equal(bookResumeIndex(book), 0);
+  });
+
+  await t.test('book resume info resolves file bookmarks, surviving parts and elapsed time', () => {
+    const entries = ['one', 'two', 'three'].map((id) => entry(id, { duration: 100 }));
+    const book = { key: 'resume-info', entries, duration: 300 };
+    const single = { ...book, entries: [entries[0]], duration: 100 };
+    const previous = storage.get(PART_RESUME_KEY);
+    const file = { id: 'computer:one', partKey: 'file', position: 10 };
+    const saved = { id: 'computer:book:resume-info', partKey: 'computer:two', position: 20 };
+    const store = (...marks) => storage.set(PART_RESUME_KEY, JSON.stringify(marks));
+    try {
+      store(file);
+      assert.equal(bookResumeInfo(book), null);
+      assert.deepEqual(bookResumeInfo(single), {
+        index: 0, entry: entries[0], fileId: file.id, position: 10, elapsed: 10, total: 100, progress: 0.1, remaining: 90,
+      });
+      assert.deepEqual(readBookResumeByKey(book.key, file.id), { fileId: file.id, position: 10 });
+      store(file, saved);
+      assert.deepEqual(readBookResumeByKey(book.key, file.id), { fileId: 'computer:two', position: 20 });
+      assert.deepEqual(bookResumeInfo(book), {
+        index: 1, entry: entries[1], fileId: 'computer:two', position: 20, elapsed: 120, total: 300, progress: 0.4, remaining: 180,
+      });
+      assert.equal(bookResumeInfo(single), null);
+      store({ ...saved, partKey: JSON.stringify(['computer:missing', 'computer:three']) });
+      assert.deepEqual(bookResumeInfo(book), {
+        index: 2, entry: entries[2], fileId: 'computer:three', position: 0, elapsed: 200, total: 300, progress: 2 / 3, remaining: 100,
+      });
+      store(file, { ...saved, partKey: 'computer:one', position: 0 });
+      assert.equal(bookResumeInfo(book), null);
+      assert.equal(readBookResumeByKey(book.key, file.id), null);
+      store({ ...saved, position: 0 });
+      assert.equal(bookResumeInfo(book).elapsed, 100);
+    } finally {
+      if (previous === undefined) storage.delete(PART_RESUME_KEY);
+      else storage.set(PART_RESUME_KEY, previous);
+    }
+  });
+
+  await t.test('regrouped books recover the active file and position from its previous book', async () => {
+    const files = ['part1', 'part2'].map(id => entry(id, { album: 'Grouped', title: id, ext: 'm4b' }));
+    const [group] = booksOf(files);
+    const [single] = booksOf([{ ...files[1], album: '', title: 'A standalone novel' }]);
+    const play = book => playComputerEntries(book.entries, bookResumeIndex(book), bookPlaybackOptions(book));
+    await playComputerEntries(files, 1, bookPlaybackOptions(group));
+    metadata(audio, 120);
+    audio.currentTime = 38;
+    player.stop();
+    assert.equal(bookResumeInfo(single).position, 38);
+    await play(single);
+    metadata(audio, 120);
+    assert.equal(audio.currentTime, 35);
+    audio.currentTime = 50;
+    player.stop();
+    assert.equal(readPartResume('computer:book:' + group.key), null);
+    assert.equal(bookResumeIndex(group), 1);
+    assert.equal(bookResumeInfo(group).position, 50);
+    await play(group);
+    metadata(audio, 120);
+    assert.equal(audio.currentTime, 47);
+    ended(audio);
+    await settle();
+    assert.equal(bookResumeInfo(group), null);
+    assert.equal(bookResumeInfo(single), null);
+  });
+
+  await t.test('a short untagged audiobook resumes from a book, a mixed folder or a direct play', async () => {
+    const file = entry('brief-novel', { album: '', ext: 'm4b' });
+    const [book] = booksOf([file]);
+    assert.deepEqual(bookPlaybackOptions(book), { bookKey: book.key });
+    const fileId = 'computer:' + file.id;
+    const records = JSON.parse(storage.get(PART_RESUME_KEY) || '[]');
+    storage.set(PART_RESUME_KEY, JSON.stringify([{ id: fileId, partKey: 'file', position: 10 }, ...records]));
+    const play = [
+      () => playComputerEntries([file], 0, bookPlaybackOptions(book)),
+      () => playComputerEntries([entry('unrelated-music'), file], 1),
+      () => player.playItem(makeComputerItem(file)),
+    ];
+    for (const [i, start] of play.entries()) {
+      await start();
+      metadata(audio, 120);
+      assert.equal(audio.currentTime, i ? i * 20 - 3 : 7);
+      audio.currentTime = (i + 1) * 20;
+      player.stop();
+      assert.deepEqual(readBookResumeByKey(book.key, fileId), { fileId, position: (i + 1) * 20 });
+      assert.equal(readPartResume(fileId), null);
+    }
+  });
+
+  await t.test('a chapter scan rekeys the playing book, queue, bookmarks and waveform together', async (t) => {
+    const file = entry('chapter-scan', { ext: 'm4b', album: 'Collected Works', title: 'A Novel' });
+    const [book] = booksOf([file]);
+    let catalog = { revision: 1, folders: [], items: [file] };
+    const status = async () => ({ scanning: false, revision: catalog.revision });
+    const library = createComputerLibrary({
+      loadComputerLibrary: async () => catalog, startComputerScan: status, computerStatus: status,
+    });
+    t.after(library.closeComputerLibrary);
+    await library.openComputerLibrary();
+    await playComputerEntries([file], 0, bookPlaybackOptions(book));
+    metadata(audio, 120);
+    const mark = addBookBookmark(book.key, { fileId: 'computer:chapter-scan', position: 60, label: 'Passage' });
+    const updated = { ...file, chapters: [{ start: 0, title: 'Opening' }] };
+    const [standalone] = booksOf([updated]);
+    assert.notEqual(standalone.key, book.key);
+    catalog = { ...catalog, revision: 2, items: [updated] };
+    await library.refreshAvailability();
+    assert.deepEqual(listBookBookmarks(book.key), []);
+    assert.deepEqual(listBookBookmarks(standalone.key), [mark]);
+    assert.equal(player.getCurrentItem()._extra.computer.bookKey, standalone.key);
+    assert.equal(getState().currentItem._extra.computer.bookKey, standalone.key);
+    assert.equal(computerQueueState().bookKey, standalone.key);
+    assert.match(source.textContent, /Opening/);
+    const seek = elements['player-seek'];
+    seek.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 120 }));
+    assert.match(seek.getAttribute('title'), /Opening - Bookmark: Passage/);
+    removeBookBookmark(standalone.key, mark.id);
+    audio.currentTime = 25;
+    player.stop();
+    assert.equal(readPartResume('computer:book:' + standalone.key).position, 25);
+
+    await player.playItem(makeComputerItem(updated));
+    metadata(audio, 120);
+    assert.equal(audio.currentTime, 22);
+    catalog = { ...catalog, revision: 3, items: [file] };
+    await library.refreshAvailability();
+    audio.currentTime = 32;
+    player.stop();
+    assert.equal(readPartResume('computer:book:' + book.key).position, 32);
+    assert.equal(readPartResume('computer:book:' + standalone.key), null);
   });
 
   await t.test('a missing bookmarked audiobook file resumes at the next surviving file', async () => {

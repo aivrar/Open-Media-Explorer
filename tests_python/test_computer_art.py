@@ -13,7 +13,7 @@ import wave
 import zlib
 
 from worldmedia_computer import ComputerFolders
-from worldmedia_computer_art import ART_TIMEOUT, FAILURE_TTL, MAX_WAITING, ComputerArt, _run_ffmpeg
+from worldmedia_computer_art import ART_TIMEOUT, FAILURE_TTL, MAX_WAITING, ComputerArt, _file_sources, _run_ffmpeg
 from worldmedia_computer_library import _file_id
 from worldmedia_computer_probe import probe_fields
 from worldmedia_security import ApiError
@@ -91,6 +91,25 @@ class ComputerArtTests(unittest.TestCase):
         with self.assertRaises(ApiError) as error:
             self.read(identity)
         self.assertEqual((error.exception.status, error.exception.code), (404, "COMPUTER_ART_NOT_FOUND"))
+
+    def test_file_cover_priority_keeps_both_candidates(self):
+        for ext, genre, image, embedded_first in [
+            ("M4B", "", "cover.jpg", True),
+            ("m4b", "", "Map of Narnia.jpg", True),
+            ("m4b", "", "Book.jpg", False),
+            ("mp3", "Spoken Audiobook", "folder.jpg", True),
+            ("mp3", "", "Map.jpg", True),
+            ("mp3", "", "cover.jpg", False),
+            ("mp3", "", "AlbumArtLarge.jpg", False),
+        ]:
+            with self.subTest(ext=ext, genre=genre, image=image):
+                rel = f"Library/Book.{ext}"
+                artwork = f"Library/{image}"
+                entry = {"kind": "audio", "rel": rel, "ext": ext, "genre": genre,
+                         "has_cover": True, "art": {"file": artwork}}
+                cover = ("cover", rel)
+                sidecar = ("sidecar", artwork)
+                self.assertEqual(list(_file_sources(entry)), [cover, sidecar] if embedded_first else [sidecar, cover])
 
     def test_folder_picture_is_scoped_to_ancestors_and_shares_the_sidecar_cache(self):
         sub = self.media / "Sub"

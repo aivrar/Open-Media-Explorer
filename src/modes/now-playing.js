@@ -24,12 +24,14 @@ import {
 import {
   BROWSER_BAR_CHANGE, COMPUTER_CONVERTED_CHANGE, COMPUTER_LEVELLING_CHANGE, PLAYER_SILENT_CHANGE,
   getAudioSignal, getComputerLevellingDetails, getCurrentItem as appCurrentItem,
-  getNowPlaying as appNowPlaying, getCurrentPart, isBrowserLeadingBar as appIsBrowserLeadingBar,
-  isComputerPlaybackConverted, isMediaAdvancing, isPlayerSilent,
+  getNowPlaying as appNowPlaying, getCurrentPart, getPlaybackActionCount, isBrowserLeadingBar as appIsBrowserLeadingBar,
+  getCurrentPlaybackPosition, isComputerPlaybackConverted, isMediaAdvancing, isPlayerSilent, seekToPosition,
 } from '../lib/player.js';
-import { durationTooltip, entryDurationText } from '../lib/computer-catalog.js';
+import { addBookBookmark, listBookBookmarks, onBookBookmarksChange, removeBookBookmark } from '../lib/book-bookmarks.js';
+import { durationText, durationTooltip, entryDurationText } from '../lib/computer-catalog.js';
 import { getComputerLibrary as appGetComputerLibrary, subscribeComputerLibrary as appSubscribeComputerLibrary } from '../lib/computer-library.js';
-import { isComputerShuffle, onComputerShuffleChange } from '../lib/computer-play.js';
+import { isComputerShuffle, onComputerShuffleChange, readBookResumeByKey } from '../lib/computer-play.js';
+import { chapterIndexAt, normalizeChapters } from './computer-chapters.js';
 import { isComputerItem } from '../lib/item-model.js';
 import { partLabel } from '../lib/media-parts.js';
 import { NOW_PLAYING_EVENT } from '../lib/now-playing.js';
@@ -138,7 +140,10 @@ export function kindText(item) {
   if (isWebBookmarkItem(item)) return 'Web Browser';
   const type = item?.type;
   const live = item?.delivery === 'live';
-  if (isComputerItem(item)) return type === 'video' ? 'Video' : 'Music';
+  if (isComputerItem(item)) {
+    if (item._extra?.computer?.kind === 'Audiobook') return 'Audiobook';
+    return type === 'video' ? 'Video' : 'Music';
+  }
   if (type === 'radio') return 'Radio station';
   if (type === 'tv') return 'TV channel';
   if (item?.source === 'gpodder') return type === 'video' ? 'Video podcast' : 'Podcast';
@@ -335,6 +340,7 @@ export function nowPlayingView({
     favorite: favorite === true,
     initials: artworkInitials(name),
     hue: initialsHue(name),
+    bookCover: !web && ((local && item._extra?.computer?.kind === 'Audiobook') || item.source === 'librivox'),
     logo: !web && (item.type === 'radio' || item.type === 'tv'),
     song: songView(item, nowPlaying),
     rows: detailRows(item, { stream, playedMs, playing, technical, levelling }),
@@ -348,12 +354,22 @@ const STAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
   + '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>'
   + '</svg>';
 
+let lastLiveResume = { session: -1, itemId: '', target: null };
+
 function defaultDeps() {
   return {
     doc: globalThis.document,
     win: globalThis.window,
     subscribe: appSubscribe,
     getCurrentItem: appCurrentItem,
+    getPlaybackPosition: getCurrentPlaybackPosition,
+    getPlaybackSession: null,
+    seekToPosition,
+    listBookBookmarks,
+    addBookBookmark,
+    removeBookBookmark,
+    onBookBookmarksChange,
+    readBookResumeByKey,
     getBrowserState: appGetBrowserState,
     isBrowserLeadingBar: appIsBrowserLeadingBar,
     fetchBrowserState: appFetchBrowserState,
@@ -492,6 +508,17 @@ export function mountNowPlaying(host, options = {}) {
       append(make('div', 'np-song-actions'), songStarBtn, copyBtn, copyStatus)),
     announcer);
 
+  const bookmarkSection = make('section', 'np-bookmarks', { 'aria-labelledby': 'np-bookmarks-heading' });
+  const bookmarkAdd = make('button', 'btn np-bookmark-add', { type: 'button' }, '+ Bookmark');
+  const bookmarkResume = make('button', 'btn np-bookmark-resume', { type: 'button' });
+  const bookmarkStatus = make('span', 'np-bookmark-status', { role: 'status' });
+  const bookmarkList = make('div', 'np-bookmark-list');
+  append(bookmarkSection, append(make('div', 'np-bookmark-header'),
+    make('h3', 'np-label', { id: 'np-bookmarks-heading' }, 'Bookmarks'),
+    bookmarkAdd, bookmarkResume, bookmarkStatus), bookmarkList);
+  bookmarkSection.hidden = true;
+  bookmarkResume.hidden = true;
+
   const meterBox = make('div', 'np-meter');
   const canvas = make('canvas', 'player-meter-canvas np-meter-canvas', { 'aria-hidden': 'true' });
   const mutedLabel = make('span', 'np-meter-muted', {
@@ -563,6 +590,7 @@ export function mountNowPlaying(host, options = {}) {
     category,
     part,
     song,
+    bookmarkSection,
     meterBox,
     details,
     wiki);
@@ -624,6 +652,11 @@ export function mountNowPlaying(host, options = {}) {
   let lastSong = deps.getNowPlaying?.()?.title || ''; // never announced on opening
   let tick = null;
   let copyTimer = null;
+  let bookmarkTimer = null;
+  let bookKey = '';
+  let bookmarkFile = null;
+  let bookmarkRevision = 0;
+  let savedResume = null;
   let picture = { key: '', abort: null };
   let wikiState = { key: '', abort: null };
   let best = null;
@@ -952,11 +985,151 @@ export function mountNowPlaying(host, options = {}) {
     }, msToNextMinute(played ?? 0) + 50);
   }
 
+  function liveBookPosition() {
+    const live = deps.getPlaybackPosition();
+    return live && live.itemId === bookmarkFile && Number.isFinite(live.position) && live.position >= 0
+      ? live.position : null;
+  }
+
+  function clearSavedResume() {
+    savedResume = null;
+    if (sharedResumeSession() != null && lastLiveResume.itemId === bookmarkFile) {
+      lastLiveResume = { ...lastLiveResume, target: null };
+    }
+  }
+
+  function sharedResumeSession() {
+    if (typeof deps.getPlaybackSession === 'function') {
+      const value = deps.getPlaybackSession();
+      return Number.isFinite(value) ? value : null;
+    }
+    return deps.getCurrentItem === appCurrentItem ? getPlaybackActionCount() : null;
+  }
+
+  function syncResume() {
+    const pos = savedResume ? liveBookPosition() : null;
+    if (pos != null && savedResume && Math.abs(savedResume.position - pos) <= 5) clearSavedResume();
+    bookmarkResume.hidden = pos == null || !savedResume || savedResume.itemId !== bookmarkFile;
+    if (!bookmarkResume.hidden) setText(bookmarkResume, `Resume ${durationText(savedResume.position)}`);
+  }
+
+  function renderBookmarks() {
+    bookmarkRevision++;
+    const marks = bookKey ? deps.listBookBookmarks(bookKey).filter(mark => mark.fileId === bookmarkFile) : [];
+    bookmarkList.replaceChildren(...marks.map(mark => {
+      const time = durationText(mark.position);
+      const jump = make('button', 'np-bookmark-jump', {
+        type: 'button', title: mark.label ? `${time} - ${mark.label}` : time,
+        'aria-label': `Jump to bookmark at ${time}`,
+      });
+      jump.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">'
+        + '<path d="M4 2h8v12l-4-3-4 3z"/></svg>';
+      append(jump, make('span', '', null, time));
+      const remove = make('button', 'np-bookmark-remove', {
+        type: 'button', 'aria-label': `Remove bookmark at ${time}`,
+      });
+      remove.innerHTML = '&#215;';
+      jump.addEventListener('click', () => {
+        if (!destroyed && deps.getCurrentItem()?.id === mark.fileId) {
+          deps.seekToPosition(mark.position);
+          syncResume();
+        }
+      });
+      remove.addEventListener('click', () => {
+        if (!destroyed && deps.getCurrentItem()?.id === mark.fileId) {
+          const revision = bookmarkRevision;
+          deps.removeBookBookmark(bookKey, mark.id);
+          if (revision === bookmarkRevision) renderBookmarks();
+          bookmarkAdd.focus?.();
+        }
+      });
+      return append(make('span', 'np-bookmark-chip'), jump, remove);
+    }));
+  }
+
+  function clearBookmarkStatus() {
+    if (bookmarkTimer !== null) deps.clearTimer(bookmarkTimer);
+    bookmarkTimer = null;
+    setText(bookmarkStatus, '');
+  }
+
+  function syncBook(item) {
+    const comp = isComputerItem(item) ? item._extra?.computer : null;
+    const nextKey = comp?.kind === 'Audiobook' ? comp.bookKey || '' : '';
+    const nextFile = nextKey ? item.id : null;
+    if (nextKey !== bookKey || nextFile !== bookmarkFile) {
+      clearBookmarkStatus();
+      if (nextFile !== bookmarkFile) {
+        const session = sharedResumeSession();
+        if (nextFile && session != null && lastLiveResume.session === session && lastLiveResume.itemId === nextFile) {
+          savedResume = lastLiveResume.target;
+        } else {
+          const saved = nextFile && deps.readBookResumeByKey(nextKey, nextFile);
+          const live = nextFile ? deps.getPlaybackPosition() : null;
+          const livePos = live && live.itemId === nextFile && Number.isFinite(live.position) ? live.position : null;
+          const rollingCheckpoint = saved && livePos != null && livePos >= saved.position && livePos - saved.position <= 20;
+          savedResume = saved && saved.fileId === nextFile && !rollingCheckpoint
+            ? { itemId: nextFile, position: saved.position } : null;
+          if (nextFile && session != null) {
+            lastLiveResume = { session, itemId: nextFile, target: savedResume };
+          }
+        }
+      }
+      bookKey = nextKey;
+      bookmarkFile = nextFile;
+      bookmarkSection.hidden = !bookKey;
+      renderBookmarks();
+      if (bookKey) {
+        doc.addEventListener?.('timeupdate', syncResume, { capture: true });
+        doc.addEventListener?.('seeked', syncResume, { capture: true });
+      } else {
+        stopResumeUpdates();
+      }
+    }
+    syncResume();
+  }
+
+  listen(bookmarkAdd, 'click', () => {
+    const item = deps.getCurrentItem();
+    if (!bookKey || item?.id !== bookmarkFile) return;
+    const position = liveBookPosition();
+    if (position == null) return;
+    const chapters = normalizeChapters(item._extra.computer.chapters);
+    const label = chapters[chapterIndexAt(chapters, position)]?.title || '';
+    const revision = bookmarkRevision;
+    const saved = deps.addBookBookmark(bookKey, { fileId: item.id, position, label });
+    if (revision === bookmarkRevision) renderBookmarks();
+    clearBookmarkStatus();
+    setText(bookmarkStatus, saved === null ? 'Could not save bookmark' : `Bookmarked ${durationText(position)}`);
+    bookmarkTimer = deps.setTimer(clearBookmarkStatus, 2500);
+  });
+  listen(bookmarkResume, 'click', () => {
+    if (bookKey && !bookmarkResume.hidden && deps.getCurrentItem()?.id === bookmarkFile) {
+      const position = savedResume.position;
+      clearSavedResume();
+      deps.seekToPosition(position);
+      syncResume();
+    }
+  });
+  stops.push(deps.onBookBookmarksChange(key => {
+    if (bookKey && (!key || key === bookKey)) renderBookmarks();
+  }));
+  function stopResumeUpdates() {
+    doc.removeEventListener?.('timeupdate', syncResume, { capture: true });
+    doc.removeEventListener?.('seeked', syncResume, { capture: true });
+  }
+  stops.push(() => {
+    stopResumeUpdates();
+    clearBookmarkStatus();
+    bookmarkList.replaceChildren();
+  });
+
   function render() {
     if (destroyed) return;
     const item = activeItem();
     const v = view();
     current = item || null;
+    syncBook(item);
     syncShuffleBadge();
     root.dataset.state = v.empty ? 'empty' : 'playing';
     empty.hidden = !v.empty;
@@ -984,6 +1157,7 @@ export function mountNowPlaying(host, options = {}) {
     art.style?.setProperty?.('--ph-hue', String(v.hue));
     root.style?.setProperty?.('--np-tint-hue', String(v.hue));
     art.classList.toggle('is-logo', v.logo);
+    art.classList.toggle('is-book-cover', Boolean(v.bookCover));
     renderSong(v.song);
     setText(detailsHeading, isComputerItem(item) ? 'File details' : isWebBookmarkItem(item) ? 'Web details' : NOW_PLAYING_TEXT.detailsHeading);
     renderFacts(v.rows);
@@ -1289,7 +1463,7 @@ export function mountNowPlaying(host, options = {}) {
       meterPaletteChips: meterPalettes.chips, meterBandChips: meterBands.chips, meterPeakChips: meterHolds.chips,
     },
     optionsPopover: npOptions,
-    get timerPending() { return tick !== null || copyTimer !== null; },
+    get timerPending() { return tick !== null || copyTimer !== null || bookmarkTimer !== null; },
     get pictureLoading() { return Boolean(picture.abort); },
     get destroyed() { return destroyed; },
   };

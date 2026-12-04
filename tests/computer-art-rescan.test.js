@@ -270,3 +270,53 @@ test('albums, shows, books, and genres pick readable cover representatives (L2, 
   assert.equal(book.artEntryId, 'b2');
   assert.equal(book.artError, '');
 });
+
+test('Issue #6: acceptPlayedEntry keeps artwork caches when only the length or probe result changes', async (t) => {
+  purgeComputerArtworkCaches();
+  t.after(purgeComputerArtworkCaches);
+  const entry = {
+    id: 'clip-1', folder: 'f1', kind: 'video', rel: 'Clip.mkv', title: 'Clip', has_cover: true, art_ver: 'verA',
+    duration: 100, probed: false,
+  };
+  const library = createComputerLibrary({
+    computerStatus: async () => ({ scanning: false, revision: 1 }),
+    loadComputerLibrary: async () => ({
+      generation: 'g1', revision: 1, items: [entry], folders: [{ id: 'f1', path: 'C:\\Videos', available: true }],
+    }),
+    startComputerScan: async () => ({ scanning: false, revision: 1 }),
+  });
+  t.after(library.closeComputerLibrary);
+  await library.openComputerLibrary();
+  const published = [];
+  const unsubscribe = library.subscribeComputerLibrary((next) => published.push(next));
+  t.after(unsubscribe);
+  published.length = 0;
+
+  const epochBefore = getComputerArtEpoch();
+  const genBefore = library.getComputerLibrary().artGeneration;
+  const probedEntry = {
+    ...entry, duration: 5400.5, duration_validated: true, probed: true, width: 1920, height: 1080,
+    audio_tracks: [{ codec: 'aac' }], subtitle_tracks: [{ language: 'eng' }],
+  };
+  library.acceptPlayedEntry('clip-1', probedEntry);
+  const after = library.getComputerLibrary();
+  assert.equal(getComputerArtEpoch(), epochBefore, 'artwork caches are kept');
+  assert.equal(after.artGeneration, genBefore, 'artGeneration is not bumped');
+  assert.equal(after.items[0].duration, 5400.5, 'the new length still reaches the library');
+  assert.equal(after.items[0].probed, true);
+  assert.equal(published.length, 1);
+
+  // The same entry again publishes nothing.
+  library.acceptPlayedEntry('clip-1', { ...probedEntry });
+  assert.equal(published.length, 1);
+
+  // A new cover still clears the caches and bumps artGeneration.
+  library.acceptPlayedEntry('clip-1', { ...probedEntry, art_ver: 'verB' });
+  assert.notEqual(getComputerArtEpoch(), epochBefore);
+  assert.equal(library.getComputerLibrary().artGeneration, genBefore + 1);
+  for (const [field, value] of [['has_cover', false], ['error', 'bad'], ['folder_art', 'cover.jpg'], ['cover_stream', 1], ['art', { file: 'x.jpg' }]]) {
+    const gen = library.getComputerLibrary().artGeneration;
+    library.acceptPlayedEntry('clip-1', { ...library.getComputerLibrary().items[0], [field]: value });
+    assert.equal(library.getComputerLibrary().artGeneration, gen + 1, field);
+  }
+});

@@ -6,6 +6,7 @@ export function mountComputerFolders(host, {
   doc = host.ownerDocument,
   initialFolders,
   onFoldersChanged,
+  onClose,
   listComputerFolders: listFolders = listComputerFolders,
   addComputerFolder: addFolder = addComputerFolder,
   removeComputerFolder: removeFolder = removeComputerFolder,
@@ -37,6 +38,17 @@ export function mountComputerFolders(host, {
   const heading = element('h3', '', 'Folders');
   const addButton = button('Add folder...', 'btn btn-primary computer-folder-add');
   header.append(heading, addButton);
+  // A floating panel gets its own Close button while it is open (setOpen).
+  let open = false;
+  const closeButton = onClose ? button('Close', 'btn computer-folders-close') : null;
+  closeButton?.setAttribute('aria-label', 'Close folders');
+  closeButton?.addEventListener('click', () => onClose());
+
+  function syncClose() {
+    if (!closeButton) return;
+    if (open && displayedFolders?.length > 0) header.append(closeButton);
+    else if (closeButton.parentElement) closeButton.remove();
+  }
 
   const alert = element('div', 'computer-folders-alert');
   alert.setAttribute('role', 'alert');
@@ -168,6 +180,7 @@ export function mountComputerFolders(host, {
       empty.hidden = hasFolders;
       (hasFolders ? header : empty).appendChild(addButton);
     }
+    syncClose();
   }
 
   function applyChange(data) {
@@ -262,6 +275,11 @@ export function mountComputerFolders(host, {
   return {
     refresh,
     setFolders(folders) { if (!signal.aborted) showFolders({ folders }); },
+    setOpen(next) {
+      if (signal.aborted || open === Boolean(next)) return;
+      open = Boolean(next);
+      syncClose();
+    },
     destroy() {
       if (signal.aborted) return;
       controller.abort();

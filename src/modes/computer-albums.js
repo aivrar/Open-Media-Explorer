@@ -74,7 +74,7 @@ export function mountAlbumGrid(host, options) {
 
 export function mountComputerCards(host, {
   onOpen, onPlay, selected, loadImage, windowOptions, label, describe, fileEntry, offline, coverSource,
-  poster = false, width = CARD_WIDTH, height = CARD_HEIGHT, artist, compact, overscan, controls, expanded,
+  poster = false, width = CARD_WIDTH, height = CARD_HEIGHT, artist, compact, overscan, controls, expanded, sameItem,
 }) {
   const doc = host.ownerDocument;
   const viewport = element(doc, 'div', 'computer-viewport computer-album-scroll');
@@ -117,7 +117,9 @@ export function mountComputerCards(host, {
     },
     makeRow(index) {
       const item = items[index];
-      const { subtitle, subtitleTooltip, facts, factsTooltip, badges } = describe(item);
+      // A reused card keeps its picture; its place in the list can change.
+      const at = { index, item };
+      const { subtitle, subtitleTooltip, facts, factsTooltip, badges, progress } = describe(item);
       const disconnected = offline?.(item.entry);
       const error = disconnected ? COMPUTER_OFFLINE_TOOLTIP : item.error;
       const card = element(doc, 'button', 'card computer-album-card');
@@ -130,6 +132,15 @@ export function mountComputerCards(host, {
         disconnected ? { ...item, error, artError: error } : item,
         { loadImage, poster, coverSource },
       );
+      // A thin strip along the cover's bottom edge shows how far a book has been heard.
+      if (progress > 0) {
+        const bar = element(doc, 'span', 'computer-card-progress');
+        bar.setAttribute('aria-hidden', 'true');
+        const fill = element(doc, 'span', 'computer-card-progress-fill');
+        fill.style.width = `${(Math.min(1, progress) * 100).toFixed(2)}%`;
+        bar.append(fill);
+        tile.append(bar);
+      }
       const body = element(doc, 'span', 'computer-card-body');
       const title = element(doc, 'span', 'computer-card-title', item.title);
       title.title = disconnected ? error : item.title;
@@ -148,24 +159,30 @@ export function mountComputerCards(host, {
       mark(card, item);
       if (controls) card.setAttribute('aria-controls', controls);
       card.addEventListener('click', (event) => {
-        if (!controls || (event.detail ?? 0) <= 1) onOpen(item, index, event);
+        if (!controls || (event.detail ?? 0) <= 1) onOpen(at.item, at.index, event);
       });
-      if (onPlay) card.addEventListener('dblclick', () => onPlay(item));
+      if (onPlay) card.addEventListener('dblclick', () => onPlay(at.item));
       if (onPlay || controls) {
         card.addEventListener('keydown', (event) => {
           if (event.defaultPrevented || event.isComposing || event.key !== 'Enter') return;
           event.preventDefault();
           if (event.repeat) return;
-          if (controls) onOpen(item, index, event);
-          else onPlay(item);
+          if (controls) onOpen(at.item, at.index, event);
+          else onPlay(at.item);
         });
       }
+      const reindex = function (next) {
+        at.index = next;
+        at.item = this.item = items[next];
+      };
       const entry = fileEntry?.(item);
-      if (!entry) return { node: card, key: item.key, item, dispose };
+      if (!entry) return { node: card, key: item.key, item, dispose, reindex };
       const wrapper = element(doc, 'div', 'computer-file-card');
       const star = computerFileStar(card, entry, item.title);
       wrapper.append(card, star.button);
-      return { node: wrapper, focusNode: card, key: item.key, item, dispose, star: star.button, syncStar: star.sync };
+      return {
+        node: wrapper, focusNode: card, key: item.key, item, dispose, reindex, star: star.button, syncStar: star.sync,
+      };
     },
   });
 
@@ -177,9 +194,20 @@ export function mountComputerCards(host, {
     focusTile: windowed.focusKey,
     anchorTile: windowed.anchorRow,
     focusedRow: windowed.focusedRow,
-    update(next, top, restoreFocus) {
+    // With reuse, cards whose item looks the same (sameItem) stay mounted, so
+    // a live refresh does not reload every picture on screen.
+    update(next, top, restoreFocus, { reuse = false } = {}) {
+      const previous = items;
       items = next;
-      windowed.update(items.length, top, restoreFocus);
+      let indexOfRow;
+      if (reuse && sameItem && previous.length) {
+        const indices = new Map(next.map((item, index) => [item.key, index]));
+        indexOfRow = (row) => {
+          const index = indices.get(row.key);
+          return index != null && sameItem(row.item, next[index]) ? index : -1;
+        };
+      }
+      windowed.update(items.length, top, restoreFocus, indexOfRow);
     },
     markSelection() { windowed.forEachRow(({ node, focusNode, item }) => mark(focusNode || node, item)); },
     markFavorites() { windowed.forEachRow(({ syncStar }) => syncStar?.()); },

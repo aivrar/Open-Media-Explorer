@@ -1,6 +1,7 @@
 import { purgeComputerArtworkCaches } from './artwork.js';
-import { prepareEntrySearch } from './computer-catalog.js';
+import { audiobooksOf, booksOf, prepareEntrySearch } from './computer-catalog.js';
 import { moveComputerTrackPrefs } from './computer-track-prefs.js';
+import { hasBookBookmarks, moveComputerBookBookmarks, reconcileBookBookmarks } from './book-bookmarks.js';
 import { moveComputerResumeMarks } from './part-resume.js';
 import { followComputerPlaybackMoves, syncComputerPlaybackLibrary } from './player.js';
 import { emit, getState, moveComputerStars } from './state.js';
@@ -14,6 +15,7 @@ const POLL_MS = 1_500;
 const STATUS_UNKNOWN = 'Scan status is not available.';
 const LIBRARY_INTERVAL_MS = 5_000;
 const REBUILD_INTERVAL_MULTIPLIER = 20;
+const ARTWORK_FIELDS = ['art', 'art_ver', 'has_cover', 'folder_art', 'cover_stream', 'error'];
 
 function equalFields(a, b) {
   if (a === b) return true;
@@ -114,10 +116,12 @@ export function createComputerLibrary({
     if (moves.length) {
       byId = new Map(state.items.map((entry) => [entry.id, entry]));
       moveComputerResumeMarks(moves);
+      moveComputerBookBookmarks(moves);
       moveComputerTrackPrefs(moves);
       starsChanged = moveComputerStars(moves);
       followComputerPlaybackMoves(moves, byId);
     }
+    if (state.items !== prevItems && hasBookBookmarks()) reconcileBookBookmarks(booksOf(audiobooksOf(state.items)));
     if (state.items !== prevItems || state.artGeneration !== prevArtGen) {
       byId ||= new Map(state.items.map((entry) => [entry.id, entry]));
       syncComputerPlaybackLibrary(byId, state.artGeneration);
@@ -425,8 +429,14 @@ export function createComputerLibrary({
       if (items !== state.items || missingFiles.size !== state.missingFiles.size) {
         let artGeneration = state.artGeneration;
         if (items !== state.items) {
-          purgeComputerArtworkCaches();
-          artGeneration += 1;
+          // Only a cover change needs the artwork caches wiped; a fresh duration or
+          // probe result must not reload every thumbnail in a big video grid.
+          const old = state.items[index];
+          const artChanged = ARTWORK_FIELDS.some((key) => !equalFields(old?.[key], entry[key]));
+          if (artChanged) {
+            purgeComputerArtworkCaches();
+            artGeneration += 1;
+          }
           if (session?.library) session.library.fullFollowUp = true;
         }
         publish({ items, missingFiles, artGeneration });

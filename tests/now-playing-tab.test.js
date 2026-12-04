@@ -50,6 +50,9 @@ const radio = (extra = {}) => ({ ...RADIO, _extra: { ...RADIO._extra }, ...extra
 /* ---------------- What is shown for each kind of item ---------------- */
 
 test('each kind of item is named plainly', () => {
+  assert.equal(kindText(makeComputerItem({ id: 'a', kind: 'audio', ext: 'm4b' })), 'Audiobook');
+  assert.equal(kindText(makeComputerItem({ id: 'm', kind: 'audio', ext: 'mp3' })), 'Music');
+  assert.equal(kindText(makeComputerItem({ id: 'v', kind: 'video', ext: 'mp4' })), 'Video');
   assert.equal(kindText(radio()), 'Radio station');
   assert.equal(kindText({ type: 'tv', delivery: 'live', source: 'iptv-org' }), 'TV channel');
   assert.equal(kindText({ type: 'audio', delivery: 'on-demand', source: 'gpodder' }), 'Podcast');
@@ -469,6 +472,195 @@ function harness({
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+function byClass(root, name) {
+  return root.all().find(node => node.className.split(' ').includes(name));
+}
+
+test('Now Playing selects full cover art for local audiobooks and LibriVox', (t) => {
+  const h = harness();
+  t.after(() => h.view.destroy());
+  for (const [item, expected] of [
+    [makeComputerItem({ id: 'book', kind: 'audio', ext: 'm4b' }), true],
+    [makeComputerItem({ id: 'music', kind: 'audio', ext: 'mp3' }), false],
+    [radio({ id: 'librivox:book', type: 'audio', source: 'librivox' }), true],
+    [radio(), false],
+    [radio({ type: 'tv' }), false],
+    [makeComputerItem({ id: 'video', kind: 'video' }), false],
+    [radio({ source: 'browser', stream_kind: 'web' }), false],
+  ]) {
+    assert.equal(nowPlayingView({ item }).bookCover, expected, item.id);
+    h.state.item = item;
+    h.bus.emit('current-item');
+    assert.equal(h.view.parts.art.classList.contains('is-book-cover'), expected, item.id);
+  }
+});
+
+test('loaded book covers use the whole rectangle on a transparent tile', async () => {
+  const css = await read('src/styles/now-playing.css');
+  const image = '.np-art.is-book-cover .np-art-img.loaded:not(.is-station-image)';
+  const tile = '.np-art.is-book-cover:has(> .np-art-img.loaded:not(.is-station-image))';
+  const rules = selector => css.split(selector + ' {')[1].split('}')[0];
+  assert.match(rules(image), /object-fit: contain;/);
+  assert.match(rules(image), /background: transparent;/);
+  assert.match(rules(image), /filter: drop-shadow\(/);
+  assert.match(rules(tile), /background: transparent;/);
+  assert.match(rules(tile), /border-radius: 0;/);
+  assert.match(rules(tile), /box-shadow: none;/);
+  assert.match(rules(tile + ' > .np-art-initials'), /visibility: hidden;/);
+  assert.ok(css.includes('@media (forced-colors: active) {\r\n  ' + image + ' { filter: none; }'));
+});
+
+test('the bookmark section is shown only for local audiobooks with a book key', (t) => {
+  const h = harness();
+  t.after(() => h.view.destroy());
+  const section = byClass(h.host, 'np-bookmarks');
+  assert.equal(section.hidden, true);
+  for (const item of [radio(), radio({ type: 'tv' }), radio({ type: 'audio', source: 'gpodder' }),
+    radio({ source: 'browser', stream_kind: 'web' }), makeComputerItem({ id: 'm', kind: 'audio' }),
+    makeComputerItem({ id: 'v', kind: 'video' }),
+    radio({ source: 'computer', _extra: { computer: { kind: 'Audiobook' } } })]) {
+    h.state.item = item;
+    h.bus.emit('current-item');
+    assert.equal(section.hidden, true);
+  }
+  h.state.item = makeComputerItem({ id: 'book', kind: 'audio', ext: 'm4b' });
+  h.bus.emit('current-item');
+  assert.equal(section.hidden, false);
+  assert.equal(h.view.parts.kind.textContent, 'Audiobook');
+  h.state.item = null;
+  h.bus.emit('current-item');
+  assert.equal(section.hidden, true);
+});
+
+test('audiobook bookmarks use the live chapter, seek, remove and follow changes on the Book page', (t) => {
+  const item = makeComputerItem({ id: 'book', kind: 'audio', ext: 'm4b', chapters: [
+    { start: 60, title: 'The crossing' }, { start: 0, title: 'Departure' },
+  ] });
+  const key = item._extra.computer.bookKey;
+  const marks = [{ id: 'other', fileId: 'computer:other-file', position: 12 }];
+  const changes = fakeBus();
+  let live = { itemId: item.id, position: 0 };
+  const add = t.mock.fn((bookKey, mark) => {
+    marks.push({ id: 'new', ...mark });
+    changes.emit('change', bookKey);
+    return marks.at(-1);
+  });
+  const remove = t.mock.fn((bookKey, id) => {
+    marks.splice(marks.findIndex(mark => mark.id === id), 1);
+    changes.emit('change', bookKey);
+  });
+  const seek = t.mock.fn();
+  const h = harness({ item, playing: true, extra: {
+    getPlaybackPosition: () => live, seekToPosition: seek,
+    listBookBookmarks: bookKey => { assert.equal(bookKey, key); return marks; },
+    addBookBookmark: add, removeBookBookmark: remove,
+    onBookBookmarksChange: fn => changes.subscribe('change', fn), readBookResumeByKey: () => null,
+  } });
+  t.after(() => h.view.destroy());
+  const get = name => byClass(h.host, 'np-bookmark-' + name);
+  assert.equal(get('list').children.length, 0);
+  live = { itemId: 'computer:other-file', position: 20 };
+  get('add').click();
+  assert.equal(add.mock.callCount(), 0);
+  live = { itemId: item.id, position: 75.25 };
+  get('add').click();
+  assert.deepEqual(add.mock.calls[0].arguments, [key, { fileId: item.id, position: 75.25, label: 'The crossing' }]);
+  assert.equal(get('status').textContent, 'Bookmarked 1:15');
+  assert.equal(get('jump').getAttribute('title'), '1:15 - The crossing');
+  get('jump').click();
+  assert.deepEqual(seek.mock.calls[0].arguments, [75.25]);
+  assert.equal(get('remove').getAttribute('aria-label'), 'Remove bookmark at 1:15');
+  get('remove').click();
+  assert.deepEqual(remove.mock.calls[0].arguments, [key, 'new']);
+  assert.equal(get('list').children.length, 0);
+  [...h.timers].find(timer => timer.ms === 2500).fn();
+  assert.equal(get('status').textContent, '');
+
+  marks.push({ id: 'external', fileId: item.id, position: 3753, label: 'Chapter 4' });
+  changes.emit('change', key);
+  assert.equal(get('jump').getAttribute('title'), '1:02:33 - Chapter 4');
+  marks.pop();
+  changes.emit('change', '');
+  assert.equal(get('list').children.length, 0);
+  get('add').click();
+  const pending = [...h.timers].find(timer => timer.ms === 2500);
+  assert.ok(pending);
+  h.view.destroy();
+  assert.equal(changes.count(), 0);
+  assert.equal(h.timers.has(pending), false);
+});
+
+test('Resume captures one target per item and stays dismissed after approach, autosaves or a click', (t) => {
+  const book = id => makeComputerItem({ id, kind: 'audio', ext: 'm4b' });
+  const first = book('one');
+  let live = { itemId: first.id, position: 0 };
+  let saved = { fileId: first.id, position: 40 };
+  const read = t.mock.fn(() => saved);
+  const seek = t.mock.fn();
+  const h = harness({ item: first, playing: true, extra: {
+    getPlaybackPosition: () => live, seekToPosition: seek, readBookResumeByKey: read,
+  } });
+  t.after(() => h.view.destroy());
+  const resume = byClass(h.host, 'np-bookmark-resume');
+  function advance(position) {
+    live.position = position;
+    for (const fn of h.docListeners.get('timeupdate')) fn(new Event('timeupdate'));
+  }
+  function load(id, fileId, position) {
+    const item = book(id);
+    live = { itemId: item.id, position: 0 };
+    saved = position == null ? null : { fileId, position };
+    h.state.item = item;
+    h.bus.emit('current-item');
+  }
+  assert.equal(resume.hidden, false);
+  assert.equal(resume.textContent, 'Resume 0:40');
+  saved.position = 15;
+  advance(21);
+  assert.equal(resume.textContent, 'Resume 0:40');
+  advance(35);
+  assert.equal(resume.hidden, true);
+  advance(60);
+  h.view.refresh();
+  assert.equal(resume.hidden, true);
+  assert.equal(read.mock.callCount(), 1);
+
+  load('two', 'computer:two', 75);
+  assert.equal(resume.textContent, 'Resume 1:15');
+  resume.click();
+  assert.deepEqual(seek.mock.calls[0].arguments, [75]);
+  assert.equal(resume.hidden, true);
+  advance(15);
+  assert.equal(resume.hidden, true);
+
+  load('three', 'computer:other', 90);
+  assert.equal(resume.hidden, true);
+  load('four', null, null);
+  saved = { fileId: 'computer:four', position: 15 };
+  advance(21);
+  assert.equal(resume.hidden, true);
+  assert.equal(read.mock.callCount(), 4);
+});
+
+test('a regrouped playing file immediately displays bookmarks for its current book', (t) => {
+  const entry = { id: 'novel', kind: 'audio', ext: 'm4b', title: 'A Novel', album: 'Anthology' };
+  const item = makeComputerItem(entry);
+  const mark = { fileId: item.id, id: 'mark', position: 15, label: 'Saved passage' };
+  const read = t.mock.fn(() => null);
+  const h = harness({ item, playing: true, extra: {
+    readBookResumeByKey: read,
+    listBookBookmarks: key => key === JSON.stringify([entry.id]) ? [mark] : [],
+  } });
+  t.after(() => h.view.destroy());
+  const list = byClass(h.host, 'np-bookmark-list');
+  assert.equal(list.children.length, 0);
+  h.state.item = makeComputerItem({ ...entry, chapters: [{ start: 0 }] });
+  h.bus.emit('current-item');
+  assert.equal(list.children.length, 1);
+  assert.equal(byClass(h.host, 'np-bookmark-jump').getAttribute('title'), '0:15 - Saved passage');
+  assert.equal(read.mock.callCount(), 1);
+});
 
 function surpriseControls(surpriseArea) {
   const [typeGroup, filterGroup, timingGroup, status] = surpriseArea.children;

@@ -4,6 +4,22 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.8
+
+Major **Audiobooks**, **Computer**, **Videos**, **Now Playing**, and **Favorites**
+update addressing Discussion #8 and Issue #6: added the **`AUDIOBOOK`** badge and
+full uncropped book covers on Now Playing, embedded `.m4b` cover art priority over
+loose folder images (while keeping exact-stem sidecars), Book page and Now Playing
+**Resume** + manual timestamp **Bookmarks** (with Undo and profile backup),
+**Books / Authors / Genres / Folders** views and book sorting, standalone `.m4b`
+series/author folder grouping fix, waveform **chapter markers**, **bookmark dots**,
+and magnetic **snap-to-chapter** (hold Shift to scrub freely), floating
+**`Folders (N)`** popover on Computer, **`Titles: Metadata` / `Titles: File name`**
+video title toggle, Issue #6 scroll/thumbnail/details preservation for large Movies
+grids, and Favorites card `New category...` popover placement & spacing polish.
+[Release notes](../RELEASE_NOTES_0.2.8.md) -
+[Verification record](../RELEASE_RECORD_0.2.8.md)
+
 ## v0.2.7
 
 Major polish pass across **Computer**, **Now Playing**, **Tuner**, and **IPTV

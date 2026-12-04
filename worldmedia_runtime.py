@@ -35,6 +35,7 @@ PROFILE_TRANSFER_KEYS = frozenset({
     "worldmedia.ownstream.v1",  # Stations kept on their own stream (src/lib/stream-verify.js)
     "worldmedia.stationstreams.v1",  # Main and backup addresses for saved stations
     "worldmedia.partresume.v1",  # Playback position for chapters and tracks
+    "worldmedia.bookbookmarks.v1",  # Saved audiobook bookmarks (src/lib/book-bookmarks.js)
 })
 # Releases up to 0.1.8 know only these keys, and they treat a profile file that
 # holds any other key as unreadable: the whole file, favorites included. So the

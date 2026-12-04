@@ -321,7 +321,7 @@ def _sidecars(stem: str, subtitles: list, images: dict, album_art: str | None, o
     subs = (exact + variants)[:20]
     video = next((images[key] for key in (stem, stem + "-poster", "poster", "folder", "cover", "movie")
                   if key in images), None)
-    audio = next((images[key] for key in ("cover", "folder", "front", "album") if key in images),
+    audio = next((images[key] for key in (stem, "cover", "folder", "front", "album") if key in images),
                  album_art or only_image)
     return subs, audio, video
 

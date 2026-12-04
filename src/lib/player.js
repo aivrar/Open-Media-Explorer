@@ -13,7 +13,7 @@ import { isComputerItem } from './item-model.js';
 import { isComputerMusic, levellingMode, levellingPreamp } from './computer-levelling.js';
 import { bindComputerTracks } from './computer-tracks.js';
 import { isTabShown } from './top-tabs.js';
-import { chapterSteps } from '../modes/computer-chapters.js';
+import { chapterSteps, normalizeChapters } from '../modes/computer-chapters.js';
 import {
   cancelComputerAdvance, clearComputerQueue, setComputerQueue, computerOpenMessage, computerQueueState,
   resetComputerTrackFailures, isComputerFormatError, moveComputerQueue, isComputerFolderRefusal,
@@ -37,6 +37,7 @@ import { loudnessStatus, manualLoudness, watchLoudness } from './loudness-schedu
 import { createAudioEngine } from './audio-engine.js';
 import { createAudioSignal } from './audio-signal.js';
 import { createPlayerWaveform } from './player-waveform.js';
+import { listBookBookmarks, onBookBookmarksChange } from './book-bookmarks.js';
 import {
   browserAction, getBrowserSourceKey, getBrowserState, isBrowserAudible, isBrowserPlayingAudio,
   isWebBookmarkItem, openInBrowser, pauseBrowserMedia, syncBrowserEq, syncBrowserVolume, toggleBrowserPlay,
@@ -415,6 +416,19 @@ function cancelPendingResolution(reason = 'Playback selection changed') {
 }
 
 let playerWaveform = null;
+let waveformBookKey = null;
+let waveformFileId = null;
+let unsubscribeWaveformBookmarks = null;
+
+function syncWaveformBookmarks(item, force = false) {
+  if (!playerWaveform) return;
+  const bookKey = isComputerItem(item) ? item._extra?.computer?.bookKey || null : null;
+  const fileId = bookKey ? item.id : null;
+  if (!force && bookKey === waveformBookKey && fileId === waveformFileId) return;
+  waveformBookKey = bookKey;
+  waveformFileId = fileId;
+  playerWaveform.setBookmarks(bookKey ? listBookBookmarks(bookKey).filter(mark => mark.fileId === fileId) : []);
+}
 
 async function loadHlsIfNeeded() {
   if (Hls) return Hls;
@@ -887,7 +901,9 @@ function syncPlaybackUi(reason = 'sync') {
       elements.seek.value = '0';
     }
     const useWaveform = Boolean(currentItem && showSeek && !timeline.live);
-    playerWaveform?.setItem(useWaveform ? currentItem : null);
+    const waveformItem = useWaveform ? currentItem : null;
+    playerWaveform?.setItem(waveformItem);
+    syncWaveformBookmarks(waveformItem);
     playerWaveform?.setState({
       enabled: useWaveform,
       position: el.__seeking ? Number(elements.seek.value) : position,
@@ -905,6 +921,7 @@ function syncPlaybackUi(reason = 'sync') {
     elements.seek.disabled = true;
     elements.seek.value = '0';
     playerWaveform?.setItem(null);
+    syncWaveformBookmarks(null);
     playerWaveform?.setState({ enabled: false });
   } else {
     elements.seek.classList.remove('is-no-length');
@@ -915,6 +932,7 @@ function syncPlaybackUi(reason = 'sync') {
     elements.seek.disabled = true;
     elements.seek.value = '0';
     playerWaveform?.setItem(null);
+    syncWaveformBookmarks(null);
     playerWaveform?.setState({ enabled: false });
   }
   if (!el) noteTimeline();
@@ -2739,6 +2757,29 @@ export function getPlaybackActionCount() { return playbackActions; }
 
 export function getCurrentItem() { return currentItem; }
 
+export function getCurrentPlaybackPosition() {
+  if (!currentItem) return null;
+  const el = getActiveEl();
+  if (!el) return null;
+  const position = isComputerItem(currentItem) ? computerPosition(el) : Number(el.currentTime);
+  if (!Number.isFinite(position) || position < 0) return null;
+  const reported = Number(currentItem._extra?.computer?.duration);
+  const duration = Number.isFinite(el.duration) && el.duration > 0
+    ? el.duration
+    : (Number.isFinite(reported) && reported > 0 ? reported : 0);
+  const bookKey = computerQueueState()?.bookKey ?? currentItem._extra?.computer?.bookKey ?? null;
+  return { itemId: currentItem.id, position, duration, bookKey };
+}
+
+export function seekToPosition(seconds) {
+  const target = Number(seconds);
+  if (!currentItem || !Number.isFinite(target) || target < 0) return false;
+  const el = getActiveEl();
+  if (!el || el.error) return false;
+  seekFromControls(el, target);
+  return true;
+}
+
 export function tunerPlaybackStatus() {
   if (!currentItem) return 'Stopped';
   if (playbackProblem) return playbackProblem.message || 'Unavailable';
@@ -2915,6 +2956,7 @@ function bindControls() {
   });
   let waveformPointerId = null;
   let waveformLastX = null;
+  let waveformLastSnappedTime = null;
   const seekWaveformPointer = (e, force = false) => {
     const el = getActiveEl();
     if (!el) return false;
@@ -2922,10 +2964,15 @@ function bindControls() {
     if (!rect || !(rect.width > 0) || !Number.isFinite(e.clientX)) return false;
     const total = Number(elements.seek.max) || (Number.isFinite(el.duration) ? el.duration : 0);
     if (!(total > 0)) return false;
-    if (!force && waveformLastX !== null && Math.abs(e.clientX - waveformLastX) < 0.5) return true;
+    const rawRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const resolved = playerWaveform?.resolveSeekRatio?.(rawRatio, { shiftKey: Boolean(e.shiftKey) });
+    const ratio = resolved ? resolved.ratio : rawRatio;
+    const target = Math.max(0, Math.min(total, resolved ? resolved.time : ratio * total));
+    if (!force && resolved?.snappedChapter && waveformLastSnappedTime === target) return true;
+    if (!force && !resolved?.snappedChapter && waveformLastSnappedTime === null &&
+        waveformLastX !== null && Math.abs(e.clientX - waveformLastX) < 0.5) return true;
     waveformLastX = e.clientX;
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const target = ratio * total;
+    waveformLastSnappedTime = resolved?.snappedChapter ? target : null;
     el.__seeking = true;
     elements.seek.value = String(target);
     playerWaveform?.setState({ enabled: true, position: target, total });
@@ -2965,12 +3012,13 @@ function bindControls() {
     seekFromControls(el, target);
   });
   const finishSeek = (e) => {
-    if (waveformPointerId !== null && (!e || e.pointerId == null || e.pointerId === waveformPointerId)) {
+    if (waveformPointerId === null || e?.pointerId == null || e.pointerId === waveformPointerId) {
       const id = waveformPointerId;
       waveformPointerId = null;
       waveformLastX = null;
+      waveformLastSnappedTime = null;
       try {
-        if (elements.seek.hasPointerCapture?.(id)) elements.seek.releasePointerCapture?.(id);
+        if (id !== null && elements.seek.hasPointerCapture?.(id)) elements.seek.releasePointerCapture?.(id);
       } catch {}
     }
     const el = getActiveEl();
@@ -3056,6 +3104,11 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
     showMessage: (message) => showComputerPlayMessage(message, { transient: true }),
   });
   bindControls();
+  waveformBookKey = waveformFileId = null;
+  unsubscribeWaveformBookmarks?.();
+  unsubscribeWaveformBookmarks = onBookBookmarksChange(bookKey => {
+    if (waveformBookKey && (!bookKey || bookKey === waveformBookKey)) syncWaveformBookmarks(currentItem, true);
+  });
   unsubscribeShuffle?.();
   unsubscribeShuffle = onComputerShuffleChange(syncShuffleControl);
   bindMediaSession();
@@ -3351,7 +3404,26 @@ export function showComputerPlayMessage(...args) { return ui.showComputerPlayMes
 export function showComputerSelectionMessage(...args) { return ui.showComputerSelectionMessage(...args); }
 export function syncPlayerStationImage(...args) { return ui.syncPlayerStationImage(...args); }
 export function isBrowserLeadingBar(...args) { return browserSync.isBrowserLeadingBar(...args); }
-export function syncComputerPlaybackLibrary(...args) { return computer.syncComputerPlaybackLibrary(...args); }
+export function syncComputerPlaybackLibrary(entriesById, artGeneration) {
+  const previous = currentItem?._extra?.computer;
+  computer.syncComputerPlaybackLibrary(entriesById, artGeneration);
+  const metadata = currentItem?._extra?.computer;
+  const latest = metadata && entriesById?.get(metadata.id);
+  if (!latest) return;
+  const chapters = normalizeChapters(latest.chapters);
+  const existing = metadata.chapters || [];
+  if (chapters.length !== existing.length || chapters.some((ch, i) =>
+    ch.start !== existing[i].start || ch.title !== existing[i].title)) {
+    const nextComputer = { ...metadata };
+    if (chapters.length) nextComputer.chapters = chapters;
+    else delete nextComputer.chapters;
+    currentItem = { ...currentItem, _extra: { ...currentItem._extra, computer: nextComputer } };
+    setCurrentItem(currentItem, getState().currentStream);
+  }
+  if (previous?.bookKey !== metadata.bookKey || previous?.chapters !== currentItem._extra.computer.chapters) {
+    syncPlaybackUi('chapters');
+  }
+}
 export function followComputerPlaybackMoves(...args) { return computer.followComputerPlaybackMoves(...args); }
 export function stopComputerQueueAfterSkip(...args) { return computer.stopComputerQueueAfterSkip(...args); }
 export function getComputerLevellingDetails(...args) { return computer.getComputerLevellingDetails(...args); }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlayerWaveform, resamplePeaks, syntheticWaveformPeaks } from '../src/lib/player-waveform.js';
+import { createPlayerWaveform, resamplePeaks, snapChapterRatio, syntheticWaveformPeaks } from '../src/lib/player-waveform.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
 const settle = () => new Promise(setImmediate);
@@ -15,6 +15,7 @@ function makeCanvas() {
     scale() {},
     clearRect() { fills.length = 0; },
     beginPath() {},
+    arc(x, y, r) { fills.push({ x, y, r, color: this.fillStyle, alpha: this.globalAlpha }); },
     roundRect(x, y, w, h) { fills.push({ x, y, w, h, color: this.fillStyle, alpha: this.globalAlpha }); },
     fill() {},
     fillRect(x, y, w, h) { fills.push({ x, y, w, h, color: this.fillStyle, alpha: this.globalAlpha }); },
@@ -28,6 +29,145 @@ function makeCanvas() {
   canvas.getContext = () => ctx;
   return { canvas, fills };
 }
+
+function chapterWaveform(t, chapters = []) {
+  const { canvas, fills } = makeCanvas();
+  const seek = new FakeElement('', 'input');
+  seek.getBoundingClientRect = canvas.getBoundingClientRect;
+  const palette = { '--accent': 'played', '--accent-strong': 'strong', '--slider-track': 'unplayed' };
+  const win = { getComputedStyle: () => ({ getPropertyValue: key => palette[key] }) };
+  const wf = createPlayerWaveform({ canvas, seek, win });
+  t.after(() => wf.destroy());
+  const item = { id: 'computer:book', source: 'computer', _extra: { computer: { chapters } } };
+  wf.setItem(item);
+  wf.setState({ enabled: true, position: 20, total: 120 });
+  const hover = (clientX, shiftKey = false) => {
+    seek.dispatchEvent(Object.assign(new Event('pointermove'), { clientX, shiftKey }));
+    return seek.getAttribute('title');
+  };
+  return { wf, item, fills, hover, seek };
+}
+
+test('chapter snapping uses an inclusive eight-pixel radius and leaves room between dense markers', () => {
+  const markers = [{ start: 0 }, { start: 50, title: 'Woods' }];
+  const at = (px, chapters = markers, options) => snapChapterRatio(px / 200, 100, chapters, 200, options);
+  assert.deepEqual(at(92), { ratio: 0.5, time: 50, snappedChapter: { index: 1, start: 50, title: 'Woods' } });
+  assert.equal(at(109).snappedChapter, null);
+  assert.equal(at(1).time, 0);
+  assert.deepEqual(at(96, markers, { snap: false }), { ratio: 0.48, time: 48, snappedChapter: null });
+  const dense = [...markers, { start: 55 }];
+  assert.equal(at(104, dense).time, 50);
+  assert.equal(at(105, dense).snappedChapter, null);
+  assert.equal(at(106, dense).time, 55);
+  for (const chapters of [[], [{ start: -1 }, { start: 0 }, { start: 100 }]]) {
+    assert.deepEqual(at(1, chapters), { ratio: 0.005, time: 0.5, snappedChapter: null });
+  }
+  assert.deepEqual(at(250), { ratio: 1, time: 100, snappedChapter: null });
+  assert.deepEqual(snapChapterRatio(-1, 100, markers, 0), { ratio: 0, time: 0, snappedChapter: null });
+  assert.deepEqual(snapChapterRatio(0.5, 0, markers, 200), { ratio: 0.5, time: 0, snappedChapter: null });
+});
+
+test('hover and seek agree on a snapped chapter and Shift restores free scrubbing', (t) => {
+  const { wf, fills, hover } = chapterWaveform(t, [{ start: 0 }, { start: 60, title: 'Woods' }]);
+  assert.equal(wf.resolveSeekRatio(0.525).time, 60);
+  assert.equal(hover(126), '1:00 / 2:00 - Ch 2: Woods (Shift: free)');
+  const needle = fills.at(-1);
+  const tick = fills.find(fill => fill.y === 1 && fill.h === 5);
+  assert.equal(needle.x + needle.w / 2, tick.x + tick.w / 2);
+  assert.deepEqual([needle.w, needle.alpha], [2, 1]);
+  assert.deepEqual(wf.resolveSeekRatio(0.525, { shiftKey: true }), { ratio: 0.525, time: 63, snappedChapter: null });
+  assert.equal(hover(126, true), '1:03 / 2:00 - Ch 2: Woods');
+  assert.deepEqual([fills.at(-1).w, fills.at(-1).alpha], [1.5, 0.7]);
+});
+
+test('chapter ticks thin dense boundaries and highlight both edges and unplayed bars of the hovered chapter', (t) => {
+  const chapters = [0, 10, 11, 12, 30, 45, 60, 120, 130].map(start => ({ start }));
+  const { fills, hover } = chapterWaveform(t, chapters);
+  const top = () => fills.filter(fill => fill.y === 1);
+  assert.deepEqual(top().map(({ w, h, alpha, color }) => [w, h, alpha, color]), [
+    [1, 4, 0.9, 'played'], [1, 4, 0.9, 'played'], [1, 2, 0.5, 'played'], [1, 4, 0.9, 'unplayed'],
+    [1, 4, 0.9, 'unplayed'], [1, 4, 0.9, 'unplayed'],
+  ]);
+  for (const tick of top()) {
+    assert.ok(fills.some(fill => fill.x === tick.x && fill.y === 31 - tick.h && fill.h === tick.h));
+  }
+  const [start, end] = top().slice(3, 5).map(tick => tick.x + tick.w / 2);
+  hover(80);
+  assert.deepEqual(top().filter(tick => tick.h === 5).map(tick => [tick.x + tick.w / 2, tick.w, tick.alpha]),
+    [[start, 1.6, 1], [end, 1.6, 1]]);
+  const bars = fills.filter(fill => fill.w === 2.5);
+  assert.ok(bars.some(fill => fill.color === 'played' && fill.alpha === 0.96));
+  const band = bars.filter(fill => fill.x + fill.w / 2 >= start && fill.x + fill.w / 2 <= end);
+  assert.ok(band.length > 0);
+  assert.ok(band.every(fill => Math.abs(fill.alpha - (fill.color === 'strong' ? 0.70 : 0.67)) < 1e-6));
+  assert.ok(bars.filter(fill => fill.x > end).every(fill => fill.alpha === 0.52));
+});
+
+test('drawing and hover use the current duration and a zero-length timeline clears hover', (t) => {
+  const { wf, fills, hover, seek } = chapterWaveform(t, [
+    { start: -1, title: 'Negative' }, { start: 0, title: 'First' },
+    { start: 120, title: 'Second' }, { start: 130, title: 'Third' },
+  ]);
+  const ticks = () => fills.filter(fill => fill.y === 1).length;
+  assert.equal(ticks(), 1);
+  assert.equal(hover(240), '2:00 / 2:00 - Ch 1: First');
+  wf.setState({ enabled: true, total: 130 });
+  assert.equal(ticks(), 2);
+  assert.equal(seek.getAttribute('title'), '2:10 / 2:10 - Ch 2: Second');
+  for (const total of [0, NaN]) {
+    wf.setState({ enabled: true, total });
+    assert.equal(ticks(), 0);
+    assert.equal(hover(240), null);
+    wf.setState({ enabled: true, total: 120 });
+    assert.equal(seek.hasAttribute('title'), false);
+    assert.equal(hover(240), '2:00 / 2:00 - Ch 1: First');
+  }
+});
+
+test('bookmark dots normalize, draw before the playhead, and update the nearest hover label within six pixels', (t) => {
+  const { wf, fills, hover, seek } = chapterWaveform(t, [{ start: 0, title: 'Overture' }]);
+  const marks = [{ position: 120 }, { position: '62', label: 'Aside' }, { position: 60 }, { position: 0 },
+    { position: 121 }, { position: -1 }, { position: NaN }, { position: Infinity }, null];
+  wf.setBookmarks(marks);
+  const dots = fills.filter(fill => fill.r);
+  assert.equal(dots.length, 4);
+  assert.ok(dots.every(({ r, y, alpha, color }) => r === 2.2 && y === 3.2 && alpha === 0.95 && color === 'strong'));
+  assert.deepEqual(dots.map(dot => dot.x), [...dots.map(dot => dot.x)].sort((a, b) => a - b));
+  assert.equal(dots[1].x, 120);
+  assert.ok(dots[0].x > 0 && dots[3].x < 240);
+  assert.equal(fills.at(-1).w, 2.2);
+  assert.equal(hover(120), '1:00 / 2:00 - Ch 1: Overture - Bookmark');
+  assert.equal(hover(125), '1:02 / 2:00 - Ch 1: Overture - Bookmark: Aside');
+  assert.equal(hover(113), '0:56 / 2:00 - Ch 1: Overture');
+  hover(120);
+  const previous = fills[0];
+  wf.setBookmarks([...marks].reverse());
+  assert.equal(fills[0], previous, 'equivalent bookmarks do not repaint');
+  wf.setBookmarks([]);
+  assert.equal(fills.some(fill => fill.r), false);
+  assert.equal(seek.getAttribute('title'), '1:00 / 2:00 - Ch 1: Overture');
+});
+
+test('late chapters on the same item redraw and refresh the stationary tooltip, including untitled and long chapters', (t) => {
+  const { wf, item, fills, hover, seek } = chapterWaveform(t);
+  assert.equal(hover(80), '0:40 / 2:00');
+  const long = 'A'.repeat(70);
+  item._extra.computer.chapters.push({ start: 60, title: long }, { start: 30 });
+  wf.setItem(item);
+  assert.equal(fills.filter(fill => fill.y === 1).length, 2);
+  assert.equal(seek.getAttribute('title'), '0:40 / 2:00 - Chapter 1');
+  assert.equal(hover(20), '0:10 / 2:00');
+  assert.equal(hover(120), '1:00 / 2:00 - Ch 2: ' + 'A'.repeat(45) + '... (Shift: free)');
+  const previous = fills[0];
+  wf.setItem(item);
+  assert.equal(fills[0], previous);
+  item._extra.computer.chapters[0].title = 'New title';
+  wf.setItem(item);
+  assert.equal(seek.getAttribute('title'), '1:00 / 2:00 - Ch 2: New title (Shift: free)');
+  wf.setItem({ id: 'different' });
+  assert.equal(seek.hasAttribute('title'), false);
+  assert.equal(fills.filter(fill => fill.y === 1).length, 0);
+});
 
 test('syntheticWaveformPeaks is deterministic and bounded; resamplePeaks interpolates smoothly', () => {
   const a = syntheticWaveformPeaks('archive:item-1', 64);

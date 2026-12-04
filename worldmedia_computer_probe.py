@@ -324,7 +324,7 @@ def name_fields(rel: str, kind: str, root_name: str, *, numbered: bool = False) 
         track, title = prefix.groups() if prefix else (None, path.stem)
     return _compact({
         "title": title, "track": _positive(track), "disc": _positive(disc),
-        "album": path.parent.name or root_name or None,
+        "album": None if path.suffix.lower() == ".m4b" else path.parent.name or root_name or None,
     })
 
 

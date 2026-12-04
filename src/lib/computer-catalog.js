@@ -46,6 +46,24 @@ export function sortBy(list, key, { numeric = false, descending = false } = {}) 
 
 export const isAudiobook = (entry) => entry.kind === 'audio'
   && (entry.ext?.toLowerCase() === 'm4b' || /audiobook/i.test(entry.genre || ''));
+
+function pathStem(path) {
+  const name = path.split('/').at(-1);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
+// Match casefold expansions such as sharp s to SS, while keeping dotless i distinct.
+const foldStem = (stem) => stem.toLowerCase().split('\u0131').map((s) => s.toUpperCase()).join('\u0131');
+const isStandardCoverStem = (stem) => /^(?:cover|folder|front|album)$|^albumart/iu.test(stem);
+
+export function prefersEmbeddedCover(entry) {
+  if (entry?.kind !== 'audio' || !entry.has_cover || !entry.art?.file) return false;
+  const artStem = pathStem(entry.art.file);
+  return foldStem(artStem) !== foldStem(pathStem(entry.rel || ''))
+    && (isAudiobook(entry) || !isStandardCoverStem(artStem));
+}
+
 export const isAudioSnippet = ({ kind, duration }) => kind === 'audio'
   && Number.isFinite(duration) && duration >= 0 && duration < 2;
 export const musicOf = (items, { includeSnippets = false } = {}) => items.filter((entry) =>
@@ -283,7 +301,15 @@ export function totalDurationText(seconds, includeDays = false) {
   return hours ? `${hours} h ${String(minutes % 60).padStart(2, '0')} min` : `${minutes} min`;
 }
 
-export function videoTitle(entry) {
+// The file name without its extension, for the File name title choice.
+export function videoFileNameTitle(entry) {
+  const name = fileName(entry);
+  const dot = name.lastIndexOf('.');
+  return (dot > 0 ? name.slice(0, dot).trim() : '') || name;
+}
+
+export function videoTitle(entry, { titleSource = 'metadata' } = {}) {
+  if (titleSource === 'filename') return videoFileNameTitle(entry) || entry.title || fileName(entry);
   if (!videoTitles.has(entry)) {
     const title = entry.title || fileName(entry);
     videoTitles.set(entry, hasEpisode(entry) ? [showName(entry), episodeCode(entry)].join(' · ') : title);
@@ -344,13 +370,17 @@ export function artistsOf(songs) {
   return sortGroups(artists, 'various artists');
 }
 
+function genreLabels(value) {
+  return (value || '').split(/[;,]/u).flatMap((label) => {
+    const parts = label.split('/').map((part) => part.trim());
+    if (parts.every((part) => part.length >= 3)) return parts;
+    return parts.some(Boolean) ? [label.trim()] : [];
+  }).filter(Boolean);
+}
+
 export function genresOf(songs) {
   const genres = groupEntries(songs, (entry) => {
-    const names = (entry.genre || '').split(/[;,]/u).flatMap((label) => {
-      const parts = label.split('/').map((part) => part.trim());
-      if (parts.every((part) => part.length >= 3)) return parts;
-      return parts.some(Boolean) ? [label.trim()] : [];
-    }).filter(Boolean);
+    const names = genreLabels(entry.genre);
     return names.length ? new Map(names.map((name) => [normalize(name), name])).values() : ['Unknown'];
   });
   for (const genre of genres) {
@@ -452,8 +482,10 @@ export function folderTree(saved, entries) {
 }
 
 const hasEpisode = (entry) => entry.season != null || entry.episode != null;
-export const episodeTitle = (entry) => entry.episode_title
-  ?? (entry.title?.trim().toLowerCase() !== showName(entry).toLowerCase() ? entry.title?.trim() || '' : '');
+export const episodeTitle = (entry, { titleSource = 'metadata' } = {}) => (titleSource === 'filename'
+  ? videoFileNameTitle(entry)
+  : entry.episode_title
+    ?? (entry.title?.trim().toLowerCase() !== showName(entry).toLowerCase() ? entry.title?.trim() || '' : ''));
 export const moviesOf = (videos) => videos.filter((entry) => !hasEpisode(entry));
 
 export function computerFolderKeys(entry) {
@@ -546,31 +578,106 @@ export function movieBadges(entry) {
 export const bookFileOrder = (entry) => [discNumber(entry), Number(entry.track) || 0, entry.rel || ''];
 export const compareBookFileOrder = (a, b) => a[0] - b[0] || a[1] - b[1] || collator.compare(a[2], b[2]);
 
-const bookTitle = (entry) => entry.album?.trim() || entry.title?.trim() || fileName(entry) || 'Unknown book';
 const bookAuthor = (entry) => entry.artist?.trim() || entry.album_artist?.trim() || '';
+const partNumber = /^(?:(?:part|pt|disc|disk|cd|track|chapter|ch|vol|volume|file|side|book)[ ._-]*\d+|\d+)(?:\s*(?:of|\/)\s*\d+)?$/iu;
+
+function isPartLikeTitle(title, album) {
+  const name = normalize(title?.trim() || '');
+  const prefix = normalize(album?.trim() || '');
+  if (!name || name === prefix || partNumber.test(name)) return true;
+  if (!prefix || !name.startsWith(prefix)) return false;
+  const suffix = name.slice(prefix.length);
+  const part = suffix.replace(/^[\s:._\u2013\u2014-]+/u, '');
+  return part.length < suffix.length && partNumber.test(part);
+}
+
+// A descriptive m4b title can identify a novel within an author or series folder.
+function bookGroupInfo(entry) {
+  const album = entry.album?.trim();
+  if (entry.ext?.toLowerCase() !== 'm4b') {
+    return album ? { title: album, key: JSON.stringify([normalize(album), normalize(bookAuthor(entry))]) } : null;
+  }
+  const dir = directoryOf(entry);
+  const parent = dir.split('/').at(-1).trim();
+  if (!album) {
+    const title = entry.title?.trim() || pathStem(entry.rel || '');
+    if (title && isPartLikeTitle(title, parent)) {
+      return {
+        title: parent || title,
+        key: JSON.stringify(['folder', entry.folder || '', dir, normalize(bookAuthor(entry))]),
+      };
+    }
+    return null;
+  }
+  const albumKey = normalize(album);
+  if (isPartLikeTitle(entry.title, album)) {
+    return { title: album, key: JSON.stringify([albumKey, normalize(bookAuthor(entry))]) };
+  }
+  const numberedPart = Number(entry.track) > 0 || Number(entry.disc) > 0 || Number(entry.track_total) > 1;
+  if (albumKey === normalize(bookAuthor(entry)) || albumKey === normalize(parent)
+      || (!numberedPart && Array.isArray(entry.chapters) && entry.chapters.length > 0)) return null;
+  return { title: album, key: JSON.stringify([albumKey, normalize(bookAuthor(entry))]) };
+}
 
 export function computerBookKey(entry) {
-  return JSON.stringify(entry.album?.trim() ? [normalize(bookTitle(entry)), normalize(bookAuthor(entry))] : [entry.id]);
+  return bookGroupInfo(entry)?.key || JSON.stringify([entry.id]);
+}
+
+function cleanBookGenres(labels) {
+  const specific = new Map();
+  let taggedAudiobook = false;
+  for (const name of labels) {
+    const key = normalize(name);
+    if (key === 'audiobook' || key === 'audiobooks') taggedAudiobook = true;
+    else if (!specific.has(key)) specific.set(key, name);
+  }
+  return specific.size ? [...specific.values()] : taggedAudiobook ? ['Audiobook'] : [];
 }
 
 export function booksOf(entries) {
   const books = new Map();
   for (const entry of entries) {
-    const title = bookTitle(entry);
-    const author = bookAuthor(entry);
-    const key = computerBookKey(entry);
-    if (!books.has(key)) books.set(key, { key, title, author, entries: [], duration: 0 });
+    const group = bookGroupInfo(entry);
+    const key = group?.key || JSON.stringify([entry.id]);
+    if (!books.has(key)) books.set(key, {
+      key, title: group?.title || entry.title?.trim()
+        || (entry.ext?.toLowerCase() === 'm4b' && pathStem(entry.rel || '')) || fileName(entry) || 'Unknown book',
+      author: bookAuthor(entry), entries: [], duration: 0, added: Number(entry.mtime) || 0,
+    });
     const book = books.get(key);
     book.entries.push(entry);
     book.narrator ||= entry.composer?.trim();
     book.duration += Number(entry.duration) || 0;
+    book.added = Math.max(book.added, Number(entry.mtime) || 0);
     if (entry.duration_estimated === true) book.duration_estimated = true;
     book.error ||= entry.error;
     if (!book.artEntryId && !entry.error && (entry.art || entry.has_cover)) book.artEntryId = entry.id;
   }
   for (const book of books.values()) {
+    book.genres = cleanBookGenres(book.entries.flatMap((entry) => [...genreLabels(entry.genre), ...genreLabels(entry.theme)]));
     book.artError = book.artEntryId ? '' : book.error;
     book.entries.sort((a, b) => compareBookFileOrder(bookFileOrder(a), bookFileOrder(b)));
   }
   return sortGroups([...books.values()]);
+}
+
+function groupBooks(books, namesFor, last) {
+  const groups = groupEntries(books, namesFor);
+  for (const group of groups) {
+    group.books = group.entries.sort((a, b) => compareNames(a.title, b.title));
+    group.entries = group.books.flatMap((book) => book.entries);
+    group.duration = group.books.reduce((sum, book) => sum + (book.duration || 0), 0);
+    group.duration_estimated = group.books.some((book) => book.duration_estimated === true);
+    group.artEntryId = group.books.find((book) => book.artEntryId)?.artEntryId || '';
+    group.artError = group.artEntryId ? '' : group.error;
+  }
+  return sortGroups(groups, last);
+}
+
+export function bookAuthorsOf(books) {
+  return groupBooks(books, (book) => [book.author?.trim() || 'Unknown author'], 'unknown author');
+}
+
+export function bookGenresOf(books) {
+  return groupBooks(books, (book) => book.genres?.length ? book.genres : ['Unknown'], 'unknown');
 }

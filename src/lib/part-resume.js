@@ -9,6 +9,19 @@ const MAX_BOOKMARK_BYTES = 8 * 1024;
 const MAX_BOOKMARKS_BYTES = 128 * 1024;
 const utf8 = new TextEncoder();
 let generation = 0;
+const listeners = new Set();
+
+function notifyResume(id = '') {
+  for (const listener of [...listeners]) {
+    try { listener(id); } catch (_) {}
+  }
+}
+
+export function onPartResumeChange(listener) {
+  if (typeof listener !== 'function') return () => {};
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
 
 function read() {
   try {
@@ -47,18 +60,33 @@ export function readPartResume(id) {
   return read().find((entry) => entry.id === id) || null;
 }
 
-export function rememberPartResume(id, partKey, seconds, epoch) {
+function activeBookFile(entry) {
+  return entry.partKey.startsWith('[') ? JSON.parse(entry.partKey)[0] : entry.partKey;
+}
+
+export function findBookResumeByFileIds(fileIds) {
+  const ids = new Set(fileIds);
+  return read().find(entry => entry.id.startsWith('computer:book:') && ids.has(activeBookFile(entry))) || null;
+}
+
+export function rememberPartResume(id, partKey, seconds, epoch, bookFileId) {
   if (epoch !== generation || !id || !Number.isFinite(seconds) || seconds < 0) return;
   const position = Math.floor(seconds);
   const entries = read();
   const existing = entries.find((entry) => entry.id === id);
-  if (!partKey && !existing) return;
-  if (entries[0] === existing && existing?.partKey === partKey && existing?.position === position) return;
+  // Retire old resume keys for this file when its current book saves or finishes.
+  const rest = entries.filter(entry => {
+    if (entry.id === id || entry.id === bookFileId) return false;
+    return !bookFileId || !entry.id.startsWith('computer:book:') || activeBookFile(entry) !== bookFileId;
+  });
+  if (!partKey && rest.length === entries.length) return;
+  if (entries[0] === existing && existing?.partKey === partKey && existing?.position === position
+      && rest.length === entries.length - 1) return;
   const bookmark = { id, partKey, position };
   if (partKey && utf8.encode(JSON.stringify(bookmark)).byteLength > MAX_BOOKMARK_BYTES) return;
-  const rest = entries.filter((entry) => entry.id !== id);
   if (partKey) rest.unshift(bookmark);
   write(rest, Boolean(partKey));
+  notifyResume(id);
 }
 
 function write(entries, keepIfEmpty = false) {
@@ -184,11 +212,15 @@ export function moveComputerResumeMarks(moves) {
       changed ||= id !== record.id || partKey !== record.partKey;
       updated.push({ ...record, id, partKey });
     }
-    if (changed) write(updated, true);
+    if (changed) {
+      write(updated, true);
+      notifyResume('');
+    }
   });
 }
 
 export function clearPartResume() {
   generation += 1;
   try { globalThis.localStorage?.removeItem(PART_RESUME_KEY); } catch (_) {}
+  notifyResume('');
 }

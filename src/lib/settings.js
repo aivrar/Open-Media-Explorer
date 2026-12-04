@@ -47,7 +47,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.7';
+const VERSION = '0.2.8';
 
 function buildModal() {
   const state = getState();

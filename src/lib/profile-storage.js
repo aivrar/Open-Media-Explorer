@@ -19,6 +19,7 @@ export const PROFILE_STORAGE_KEYS = Object.freeze([
   'worldmedia.ownstream.v1', // Stations kept on their own stream (lib/stream-verify.js)
   'worldmedia.stationstreams.v1', // Main and backup addresses for saved stations
   'worldmedia.partresume.v1', // Playback position for chapters and tracks
+  'worldmedia.bookbookmarks.v1', // Saved audiobook bookmarks (lib/book-bookmarks.js)
 ]);
 
 export const MAX_PROFILE_BYTES = 2 * 1024 * 1024;

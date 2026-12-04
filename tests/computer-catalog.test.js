@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  bookAuthorsOf, bookGenresOf, computerBookKey, prefersEmbeddedCover,
   albumsOf, artistsOf, audiobooksOf, booksOf, compareNames, discNumber, durationText, durationTooltip, entryDurationText, episodeCode, folderTree, isAudioSnippet,
   episodeTitle, formatDetails, formatLabel, genresOf, movieBadges, movieCodecs, moviesOf, musicOf, prepareEntrySearch,
-  searchEntries, showsOf, sizeText, sortBy, totalDurationText, totalLengthText, videoQuality, videoTitle, videosOf,
+  searchEntries, showsOf, sizeText, sortBy, totalDurationText, totalLengthText, videoFileNameTitle, videoQuality, videoTitle, videosOf,
 } from '../src/lib/computer-catalog.js';
-import { computerQueueState, playComputerEntries } from '../src/lib/computer-play.js';
+import { computerQueueState, makeComputerItem, playComputerEntries } from '../src/lib/computer-play.js';
 
 test('audio, audiobooks and videos are separate', () => {
   const entries = [
@@ -362,4 +363,148 @@ test('audiobooks group album tags by author, order parts and fall back to the fi
   assert.deepEqual(book.entries.map(({ id }) => id), ['first', 'last']);
   assert.ok(books.some(({ title }) => title === 'Solo Book'));
   assert.ok(books.some(({ title }) => title === 'unlabelled.m4b'));
+});
+
+test('standalone m4b files keep their own titles and identities in author and series folders', () => {
+  const series = Array.from({ length: 5 }, (_, i) => ({
+    id: 'volume-' + i, artist: 'Dean Koontz', album: 'Frankenstein Quintology', title: 'Frankenstein #' + (i + 1),
+    rel: 'Dean Koontz/Frankenstein Quintology/Frankenstein #' + (i + 1) + '.m4b',
+    chapters: i === 4 ? [{ start: 0 }] : [],
+  }));
+  const entries = [
+    ...['The Day of the Triffids', 'Chocky'].map((title) => ({
+      id: title, artist: 'John Wyndham', album: 'John Wyndham', title, rel: 'John Wyndham/' + title + '.m4b',
+    })),
+    ...series,
+    { id: 'chapters', title: 'A Novel', album: 'Collected Works', chapters: [{ start: 0 }], rel: 'Other/A Novel.m4b' },
+    { id: 'untagged', rel: 'Author/A Book.m4b' },
+  ].map((entry) => ({ ...entry, kind: 'audio', ext: 'M4B' }));
+  const books = booksOf(entries);
+  assert.equal(books.length, entries.length);
+  for (const book of books) {
+    const [entry] = book.entries;
+    assert.equal(book.title, entry.title || 'A Book');
+    assert.equal(book.key, JSON.stringify([entry.id]));
+    assert.equal(makeComputerItem(entry)._extra.computer.bookKey, book.key);
+  }
+});
+
+test('untagged m4b parts group by directory and author while descriptive novels keep their identities', () => {
+  for (const stems of [['01', '02'], ['Part 1', 'Part 2'], ['book1', 'book2']]) {
+    const entries = stems.map((stem, index) => ({
+      id: stem, rel: 'Books/My Novel/' + stem + '.m4b', artist: 'Writer', ext: 'M4B',
+      title: index ? stem : undefined,
+    }));
+    const books = booksOf(entries);
+    assert.equal(books.length, 1);
+    assert.equal(books[0].title, 'My Novel');
+    assert.equal(books[0].key, JSON.stringify(['folder', '', 'Books/My Novel', 'writer']));
+    assert.deepEqual(books[0].entries, entries);
+    assert.ok(entries.every(entry => computerBookKey(entry) === books[0].key));
+  }
+  const crossRoot = [
+    { id: 'r1', folder: 'rootA', rel: 'Series/Part 1.m4b', artist: 'Writer', ext: 'm4b' },
+    { id: 'r2', folder: 'rootB', rel: 'Series/Part 2.m4b', artist: 'Writer', ext: 'm4b' },
+  ];
+  assert.equal(booksOf(crossRoot).length, 2);
+  const rootParts = [
+    { id: 'p1', folder: 'rootA', rel: 'Part 1.m4b', artist: 'Writer', ext: 'm4b' },
+    { id: 'p2', folder: 'rootA', rel: 'Part 2.m4b', artist: 'Writer', ext: 'm4b' },
+  ];
+  assert.equal(booksOf(rootParts).length, 1);
+  const novels = ['The Day of the Triffids', 'Chocky'].map((title, i) => ({
+    id: 'novel' + i, title, rel: 'Author/' + i + '.m4b', ext: 'm4b',
+  }));
+  assert.deepEqual(booksOf(novels).map(book => [book.title, book.key]).sort(),
+    novels.map(entry => [entry.title, JSON.stringify([entry.id])]).sort());
+});
+
+test('numbered m4b files and album-prefixed part titles share one book', () => {
+  const titles = [undefined, '  ', '01', 'Part 2', 'CD 3', '4 of 8', 'Novel', 'Novel - Disc 6',
+    'Novel: Track 7/8', 'NOVEL_08'];
+  const entries = titles.map((title, i) => ({
+    id: 'part-' + i, title, rel: 'Novel/' + i + '.m4b', ext: 'm4b', album: 'Novel', chapters: [{ start: 0 }],
+  }));
+  const books = booksOf(entries);
+  assert.equal(books.length, 1);
+  assert.equal(books[0].title, 'Novel');
+  assert.deepEqual(books[0].entries, entries);
+  assert.ok(entries.every((entry) => computerBookKey(entry) === books[0].key));
+});
+
+test('book authors and genres aggregate whole books and keep unknown groups last', () => {
+  const entries = [
+    { id: 'z2', album: 'Zulu', artist: 'Writer', track: 2, duration: 60, mtime: 3, genre: 'audiobooks; Mystery' },
+    { id: 'z1', album: 'Zulu', artist: 'Writer', track: 1, duration: 40, mtime: 8, theme: 'mystery/Crime',
+      has_cover: true, duration_estimated: true },
+    { id: 'a', title: 'The Apple', artist: ' writer ', duration: 35, genre: 'Crime, Audiobook', error: 'Unreadable' },
+    { id: 'b', title: 'Bare', artist: 'Zed', genre: 'AUDIOBOOKS' }, { id: 'u', title: 'Untagged' },
+  ];
+  const books = booksOf(entries);
+  const zulu = books.find((book) => book.title === 'Zulu');
+  assert.equal(zulu.added, 8);
+  assert.deepEqual(zulu.genres, ['Mystery', 'Crime']);
+  const authors = bookAuthorsOf(books);
+  assert.deepEqual(authors.map((group) => group.key), ['writer', 'zed', 'unknown author']);
+  const genres = bookGenresOf(books);
+  assert.deepEqual(genres.map((group) => group.title), ['Audiobook', 'Crime', 'Mystery', 'Unknown']);
+  for (const group of [authors[0], genres[1]]) {
+    assert.deepEqual(group.books.map((book) => book.title), ['The Apple', 'Zulu']);
+    assert.deepEqual(group.entries.map((entry) => entry.id), ['a', 'z1', 'z2']);
+    assert.equal(group.duration, 135);
+    assert.equal(group.duration_estimated, true);
+    assert.equal(group.artEntryId, 'z1');
+    assert.equal(group.error, 'Unreadable');
+    assert.equal(group.artError, '');
+  }
+  assert.deepEqual(genres[0].entries, [entries[3]]);
+  assert.deepEqual(genres[3].entries, [entries[4]]);
+});
+
+test('artwork preference and shared cover keys follow per-file cover priority', () => {
+  const audio = { kind: 'audio', folder: 'f', rel: 'Books/Book.mp3', ext: 'mp3', has_cover: true };
+  for (const [changes, image, embedded] of [
+    [{ ext: 'M4B' }, 'COVER.jpg', true], [{ genre: 'Audiobooks' }, 'front.jpg', true],
+    [{ ext: 'm4b' }, 'bOok.png', false], [{}, 'Map of Narnia.jpg', true],
+    [{}, 'AlbumArtSmall.jpg', false], [{}, 'album.png', false], [{}, 'folder.jpg', false],
+    [{ has_cover: false }, 'Map.jpg', false], [{ kind: 'video' }, 'Map.jpg', false],
+    [{ rel: 'Stra\u00dfe.m4b', ext: 'm4b' }, 'STRASSE.jpg', false],
+  ]) {
+    const entry = { ...audio, ...changes, art: { file: 'Books/' + image } };
+    assert.equal(prefersEmbeddedCover(entry), embedded);
+    assert.equal(makeComputerItem(entry)._extra.computer.coverKey, entry.has_cover ? undefined : JSON.stringify(['f', entry.art.file]));
+  }
+  assert.equal(prefersEmbeddedCover(audio), false);
+  assert.equal(prefersEmbeddedCover(null), false);
+});
+
+test('Discussion #8: video titles can come from the file name instead of the metadata', () => {
+  const episode = {
+    id: 'tx10', kind: 'video', folder: 'v', title: '10 - Conclusion // MeGaTroN',
+    episode_title: '10 - Conclusion // MeGaTroN', season: 1, episode: 10,
+    rel: 'Anime/Texhnolyze/Texhnolyze - Episode 10 - Conclusion.mkv',
+  };
+  const movie = { id: 'm1', kind: 'video', folder: 'v', title: 'Tagged Name', rel: 'Films/My.Film.2010.mp4' };
+  assert.equal(videoFileNameTitle(episode), 'Texhnolyze - Episode 10 - Conclusion');
+  assert.equal(videoFileNameTitle(movie), 'My.Film.2010');
+  assert.equal(videoFileNameTitle({ rel: 'Films/.hidden' }), '.hidden');
+  assert.equal(videoFileNameTitle({ rel: 'Films/NoExtension' }), 'NoExtension');
+  assert.equal(videoTitle(movie, { titleSource: 'filename' }), 'My.Film.2010');
+  assert.equal(videoTitle(movie), 'Tagged Name');
+  assert.equal(videoTitle(movie, { titleSource: 'metadata' }), 'Tagged Name');
+  assert.equal(videoTitle({ title: 'Only tag' }, { titleSource: 'filename' }), 'Only tag');
+  assert.equal(videoTitle(episode, { titleSource: 'filename' }), 'Texhnolyze - Episode 10 - Conclusion');
+  assert.equal(episodeTitle(episode), '10 - Conclusion // MeGaTroN');
+  assert.equal(episodeTitle(episode, { titleSource: 'filename' }), 'Texhnolyze - Episode 10 - Conclusion');
+  // The metadata cache does not leak into the File name choice or back.
+  assert.equal(videoTitle(episode), videoTitle(episode));
+  assert.notEqual(videoTitle(episode), videoTitle(episode, { titleSource: 'filename' }));
+
+  const item = makeComputerItem(episode, { videoTitleSource: 'filename' });
+  assert.equal(item.title, 'Texhnolyze - Episode 10 - Conclusion');
+  assert.equal(item._extra.computer.episodeTitle, 'Texhnolyze - Episode 10 - Conclusion');
+  const tagged = makeComputerItem(episode, { videoTitleSource: 'metadata' });
+  assert.equal(tagged._extra.computer.episodeTitle, '10 - Conclusion // MeGaTroN');
+  // Audio keeps its tag title whatever the video choice is.
+  assert.equal(makeComputerItem({ id: 'a', kind: 'audio', title: 'Song', rel: 'A/x.mp3' }, { videoTitleSource: 'filename' }).title, 'Song');
 });

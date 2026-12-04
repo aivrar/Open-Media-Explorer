@@ -94,6 +94,8 @@ function showMessage(text) {
     if (text) open.input.setAttribute('aria-invalid', 'true');
     else open.input.removeAttribute('aria-invalid');
   }
+  place(open.element, open.button);
+  if (text && 'scrollHeight' in open.element) open.element.scrollTop = open.element.scrollHeight;
 }
 
 /** After a change the card may have left the view (a category filter is on):
@@ -175,7 +177,9 @@ function showNewForm() {
   open.hideForm = hideForm;
   if (typeof open.element.insertBefore === 'function') open.element.insertBefore(form, open.message);
   else open.element.appendChild(form);
-  input.focus?.();
+  place(open.element, open.button);
+  if ('scrollHeight' in open.element) open.element.scrollTop = open.element.scrollHeight;
+  input.focus?.({ preventScroll: true });
 }
 
 function menuEntry(role, text, { checked = null, disabled = false, title = '', onChoose }) {

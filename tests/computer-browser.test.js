@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { getEventListeners } from 'node:events';
 import { loadArtworkImage } from '../src/lib/artwork.js';
+import { addBookBookmark } from '../src/lib/book-bookmarks.js';
+import { partResumeGeneration, rememberPartResume } from '../src/lib/part-resume.js';
 import { createComputerLibrary } from '../src/lib/computer-library.js';
 import { clearComputerQueue, computerQueueState, makeComputerItem, moveComputerQueue, playComputerEntries, setComputerQueue } from '../src/lib/computer-play.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
@@ -1608,7 +1610,7 @@ test('Shows search cleaned names and episode titles, and play through the follow
 
 test('Audiobooks search by title and author, show chapter and part lists, and hide their empty chip', (t) => {
   const book = audio('book', {
-    title: 'Book file', album: 'A Book', artist: 'The Author', ext: 'm4b', composer: 'The Narrator',
+    title: 'A Book', album: 'A Book', artist: 'The Author', rel: 'Books/A Book.m4b', ext: 'm4b', composer: 'The Narrator',
     duration: 29520, chapters: [{ start: 180, title: 'Second' }, { start: 0, title: 'First' }],
   });
   const parts = [audio('Part 2', { album: 'Other Book', genre: 'Audiobook', track: 2 }),
@@ -2516,4 +2518,497 @@ test('refreshing a drilled-in folder panel keeps focus on the Back button even w
   });
   assert.equal(doc.activeElement, backButton, 'library refresh preserves Back button focus');
   assert.equal(klass(panel, 'computer-album-hero').contains(klass(panel, 'computer-music-panel-header')), true);
+});
+
+// Book page, audiobook views and the floating Folders panel.
+
+function bookStorage(t) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const values = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => { values.set(key, String(value)); },
+    removeItem: (key) => { values.delete(key); },
+  } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else delete globalThis.localStorage;
+  });
+  return values;
+}
+
+const cardTitles = (host) => cardsOf(host).map((card) => klass(card, 'computer-card-title').textContent);
+const bookmarkChips = (host) => klass(host, 'computer-book-bookmarks').children;
+const chipTime = (chip) => klass(chip, 'computer-book-bookmark-time').textContent;
+
+test('Book page resumes, plays from the start, shows progress and keeps live manual bookmarks', (t) => {
+  bookStorage(t);
+  const book = audio('book', {
+    title: 'A Book', album: 'A Book', artist: 'The Author', rel: 'Books/A Book.m4b', ext: 'm4b',
+    duration: 29520, chapters: [{ start: 180, title: 'Second' }, { start: 0, title: 'First' }],
+  });
+  const bookKey = '["a book","the author"]';
+  let live = null;
+  const seekTo = t.mock.fn(() => true);
+  const { host, doc, play, app, emit } = setup(t, { items: [book] }, { playbackPosition: () => live, seekTo });
+  event(text(host, 'Audiobooks 1'));
+  select(host, 'Audiobook view', 'books');
+  event(cardsOf(host)[0]);
+
+  // Nothing heard yet: one Play button, no progress, no bookmarks.
+  const playButton = klass(host, 'computer-book-play');
+  const fromStart = text(host, 'Play from start');
+  const add = klass(host, 'computer-book-add-bookmark');
+  assert.equal(playButton.textContent, 'Play');
+  assert.equal(isVisible(fromStart), false);
+  assert.equal(isVisible(klass(host, 'computer-book-progress-row')), false);
+  assert.equal(isVisible(klass(host, 'computer-book-bookmarks')), false);
+  assert.equal(add.disabled, true);
+  assert.equal(add.title, 'Play this book to add a bookmark');
+
+  // A saved spot one hour in updates the page without a reload.
+  rememberPartResume(`computer:book:${bookKey}`, 'computer:book', 3_600, partResumeGeneration());
+  assert.equal(playButton.textContent, 'Resume 1:00:00');
+  assert.equal(playButton.title, 'Resume from Second');
+  assert.ok(isVisible(fromStart));
+  assert.ok(isVisible(klass(host, 'computer-book-progress-row')));
+  assert.equal(klass(host, 'computer-book-progress-text').textContent, '12% - 7 h 12 min left');
+  assert.equal(klass(host, 'computer-book-progress').getAttribute('aria-valuenow'), '12');
+  assert.equal(klass(host, 'computer-book-progress-fill').style.width, '12.20%');
+  assert.equal(add.disabled, false);
+  assert.equal(add.title, 'Bookmark 1:00:00');
+
+  event(playButton);
+  event(fromStart);
+  assert.deepEqual(play.mock.calls[0].arguments, [[book], 0, { bookKey }]);
+  assert.deepEqual(play.mock.calls[1].arguments, [[book], 0, { bookKey, startAt: 0 }]);
+
+  // Not playing: + Bookmark uses the saved spot and its chapter.
+  event(add);
+  assert.deepEqual(bookmarkChips(host).map(chipTime), ['1:00:00']);
+  const saved = klass(bookmarkChips(host)[0], 'computer-book-bookmark');
+  assert.equal(saved.getAttribute('aria-label'), 'Go to bookmark 1:00:00, Second');
+  assert.equal(saved.title, 'Second - 1:00:00');
+
+  // Playing: the live position and chapter win over the saved spot.
+  live = { itemId: 'computer:book', position: 100.4, duration: 29520, bookKey };
+  emit('current-item');
+  assert.equal(add.title, 'Bookmark 1:40');
+  event(add);
+  assert.deepEqual(bookmarkChips(host).map(chipTime), ['1:40', '1:00:00']);
+  assert.equal(klass(bookmarkChips(host)[0], 'computer-book-bookmark').getAttribute('aria-label'), 'Go to bookmark 1:40, First');
+  event(add);
+  assert.equal(bookmarkChips(host).length, 2, 'the same spot twice is one bookmark');
+
+  // Another file plays: the bookmark starts the book there.
+  event(klass(bookmarkChips(host)[1], 'computer-book-bookmark'));
+  assert.deepEqual(play.mock.calls[2].arguments, [[book], 0, { bookKey, startAt: 3_600 }]);
+  // This book's file plays: the bookmark seeks in place.
+  app.currentItem = { id: 'computer:book' };
+  event(klass(bookmarkChips(host)[0], 'computer-book-bookmark'));
+  assert.deepEqual(seekTo.mock.calls.map((call) => call.arguments), [[100]]);
+  assert.equal(play.mock.callCount(), 3);
+  // If the seek fails the book plays from the bookmark instead.
+  seekTo.mock.mockImplementation(() => false);
+  event(klass(bookmarkChips(host)[0], 'computer-book-bookmark'));
+  assert.deepEqual(play.mock.calls[3].arguments, [[book], 0, { bookKey, startAt: 100 }]);
+
+  // Remove, then Undo.
+  event(labelled(host, 'Remove bookmark at 1:40'));
+  assert.deepEqual(bookmarkChips(host).map(chipTime), ['1:00:00']);
+  const status = klass(host, 'computer-book-bookmark-status');
+  assert.equal(status.children[0].textContent, 'Bookmark removed');
+  assert.equal(doc.activeElement.textContent, 'Undo');
+  event(doc.activeElement);
+  assert.deepEqual(bookmarkChips(host).map(chipTime), ['1:40', '1:00:00']);
+  assert.equal(status.children.length, 0);
+  assert.equal(doc.activeElement.getAttribute('aria-label'), 'Go to bookmark 1:40, First', 'Undo focuses the restored bookmark');
+
+  // The removed message and its Undo clear themselves after 6 s.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  event(labelled(host, 'Remove bookmark at 1:00:00'));
+  assert.equal(status.children[0].textContent, 'Bookmark removed');
+  t.mock.timers.tick(5_999);
+  assert.equal(status.children.length, 2);
+  t.mock.timers.tick(1);
+  assert.equal(status.children.length, 0);
+  assert.deepEqual(bookmarkChips(host).map(chipTime), ['1:40']);
+
+  // The cards show the saved progress as a strip on the cover.
+  event(text(host, 'Back'));
+  assert.equal(klass(cardsOf(host)[0], 'computer-card-progress-fill').style.width, '12.20%');
+});
+
+test('Book page Undo says so when the removed bookmark cannot be saved back', (t) => {
+  bookStorage(t);
+  const book = audio('solo', { album: 'Solo Book', artist: 'Writer', genre: 'Audiobook', duration: 4_000 });
+  assert.ok(addBookBookmark('["solo book","writer"]', { fileId: 'computer:solo', position: 100 }));
+  const { host, doc } = setup(t, { items: [book] });
+  event(text(host, 'Audiobooks 1'));
+  select(host, 'Audiobook view', 'books');
+  event(cardsOf(host)[0]);
+  assert.deepEqual(bookmarkChips(host).map(chipTime), ['1:40']);
+  event(labelled(host, 'Remove bookmark at 1:40'));
+  const status = klass(host, 'computer-book-bookmark-status');
+  assert.equal(status.children[0].textContent, 'Bookmark removed');
+  const storage = globalThis.localStorage;
+  const setItem = storage.setItem;
+  storage.setItem = () => { throw new Error('storage full'); };
+  try {
+    event(doc.activeElement);
+  } finally {
+    storage.setItem = setItem;
+  }
+  assert.equal(status.children.length, 1);
+  assert.equal(status.children[0].textContent, 'Bookmark could not be restored.');
+  assert.equal(bookmarkChips(host).length, 0);
+});
+
+test('a Book page stops listening for bookmark and resume changes when it closes', (t) => {
+  bookStorage(t);
+  const book = audio('solo', { album: 'Solo Book', artist: 'Writer', genre: 'Audiobook', duration: 4_000 });
+  const { host } = setup(t, { items: [book] });
+  event(text(host, 'Audiobooks 1'));
+  select(host, 'Audiobook view', 'books');
+  event(cardsOf(host)[0]);
+  const playButton = klass(host, 'computer-book-play');
+  const bookKey = '["solo book","writer"]';
+  event(text(host, 'Back'));
+  assert.equal(klass(host, 'computer-book-play'), undefined);
+  // A closed page ignores later changes instead of redrawing detached nodes.
+  rememberPartResume(`computer:book:${bookKey}`, 'computer:solo', 600, partResumeGeneration());
+  addBookBookmark(bookKey, { fileId: 'computer:solo', position: 600 });
+  assert.equal(playButton.textContent, 'Play');
+  event(cardsOf(host)[0]);
+  assert.equal(klass(host, 'computer-book-play').textContent, 'Resume 10:00');
+  assert.deepEqual(bookmarkChips(host).map(chipTime), ['10:00']);
+});
+
+test('Audiobooks switch between Books, Authors, Genres and Folders and sort books', (t) => {
+  bookStorage(t);
+  const book = (id, album, artist, genre, rel, fields = {}) => audio(id, {
+    album, artist, genre: `Audiobook; ${genre}`, rel, ext: 'mp3', ...fields,
+  });
+  const alpha = book('a1', 'Alpha', 'Ann Author', 'Mystery', 'Books/Ann/Alpha/01.mp3', { duration: 3_600, mtime: 100 });
+  const zulu = book('z1', 'Zulu', 'Ann Author', 'Fantasy', 'Books/Ann/Zulu/01.mp3', { duration: 36_000, mtime: 300 });
+  const middle = [1, 2].map((track) => book(`m${track}`, 'Middle', 'Bob Writer', 'Mystery',
+    `Books/Bob/Middle/0${track}.mp3`, { track, duration: 7_200, mtime: 200 }));
+  const { host, doc, play, app, mount } = setup(t, { items: [alpha, zulu, ...middle, audio('Song')] });
+  event(text(host, 'Audiobooks 4'));
+  select(host, 'Audiobook view', 'books');
+  select(host, 'Sort audiobooks', '0');
+  assert.ok(isVisible(labelled(host, 'Audiobook view')));
+  assert.ok(isVisible(labelled(host, 'Sort audiobooks')));
+
+  // Books and their sorts.
+  assert.deepEqual(cardTitles(host), ['Alpha', 'Middle', 'Zulu']);
+  select(host, 'Sort audiobooks', '1');
+  assert.deepEqual(cardTitles(host), ['Alpha', 'Zulu', 'Middle']);
+  select(host, 'Sort audiobooks', '2');
+  assert.deepEqual(cardTitles(host), ['Zulu', 'Middle', 'Alpha']);
+  select(host, 'Sort audiobooks', '3');
+  assert.deepEqual(cardTitles(host), ['Zulu', 'Middle', 'Alpha']);
+  searchFor(host, 'Search audiobooks', 'bob');
+  assert.deepEqual(cardTitles(host), ['Middle']);
+  searchFor(host, 'Search audiobooks', '');
+  select(host, 'Sort audiobooks', '0');
+
+  // Authors drill into one author's books, then into a book, and Back returns.
+  select(host, 'Audiobook view', 'authors');
+  assert.equal(isVisible(labelled(host, 'Sort audiobooks')), false);
+  assert.ok(regions(host, 'Authors'));
+  assert.deepEqual(cardTitles(host), ['Ann Author', 'Bob Writer']);
+  const annFacts = klass(cardsOf(host)[0], 'computer-card-facts').textContent;
+  assert.ok(annFacts.startsWith('2 books'), annFacts);
+  assert.ok(annFacts.endsWith('11 h 00 min'), annFacts);
+  assert.ok(klass(cardsOf(host)[1], 'computer-card-facts').textContent.startsWith('1 book'));
+  event(cardsOf(host)[0]);
+  assert.equal(doc.activeElement.textContent, 'Back');
+  assert.ok(text(host, 'Ann Author'));
+  assert.ok(regions(host, 'Author audiobooks'));
+  assert.deepEqual(cardTitles(host), ['Alpha', 'Zulu']);
+  assert.equal(isVisible(labelled(host, 'Sort audiobooks')), false);
+  searchFor(host, 'Search audiobooks', 'zulu');
+  assert.deepEqual(cardTitles(host), ['Zulu']);
+  searchFor(host, 'Search audiobooks', '');
+  event(cardsOf(host).find((card) => text(card, 'Zulu')));
+  assert.ok(regions(host, 'Book files'));
+  event(text(host, 'Play'));
+  assert.deepEqual(play.mock.calls[0].arguments.slice(0, 2), [[zulu], 0]);
+  event(text(host, 'Back'));
+  assert.ok(regions(host, 'Author audiobooks'));
+  assert.ok(text(doc.activeElement, 'Zulu'));
+  event(text(host, 'Back'));
+  assert.ok(regions(host, 'Authors'));
+  assert.ok(text(doc.activeElement, 'Ann Author'));
+  searchFor(host, 'Search audiobooks', 'bob');
+  assert.deepEqual(cardTitles(host), ['Bob Writer']);
+  searchFor(host, 'Search audiobooks', '');
+
+  // Genres.
+  select(host, 'Audiobook view', 'genres');
+  assert.ok(regions(host, 'Genres'));
+  assert.deepEqual(cardTitles(host), ['Fantasy', 'Mystery']);
+  assert.ok(klass(cardsOf(host)[1], 'computer-card-facts').textContent.startsWith('2 books'));
+  event(cardsOf(host)[1]);
+  assert.ok(regions(host, 'Genre audiobooks'));
+  assert.deepEqual(cardTitles(host), ['Alpha', 'Middle']);
+  event(text(host, 'Back'));
+  assert.deepEqual(cardTitles(host), ['Fantasy', 'Mystery']);
+
+  // Folders count books, drill in with breadcrumbs and open a file's book.
+  select(host, 'Audiobook view', 'folders');
+  assert.deepEqual(cardTitles(host), ['Music']);
+  assert.equal(klass(cardsOf(host)[0], 'computer-card-facts').textContent, '3 books');
+  event(cardsOf(host)[0]);
+  event(cardsOf(host).find((card) => text(card, 'Books')));
+  assert.deepEqual(cardTitles(host), ['Ann', 'Bob']);
+  assert.deepEqual(cardsOf(host).map((card) => klass(card, 'computer-card-facts').textContent), ['2 books', '1 book']);
+  event(cardsOf(host).find((card) => text(card, 'Bob')));
+  event(cardsOf(host).find((card) => text(card, 'Middle')));
+  assert.ok(labelled(host, 'Folder path'));
+  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['m1', 'm2']);
+  event(text(host, 'Play folder'));
+  assert.deepEqual(play.mock.calls[1].arguments.slice(0, 2), [middle, 0]);
+  // A folder holding one book plays as that book, so its resume follows the book.
+  assert.equal(play.mock.calls[1].arguments[2]?.bookKey, '["middle","bob writer"]');
+  event(tableRows(host)[1], 'keydown', { key: 'Enter' });
+  assert.ok(regions(host, 'Book files'), 'a file opens its book page');
+  assert.equal(play.mock.callCount(), 2);
+  event(text(host, 'Back'));
+  assert.equal(regions(host, 'Book files'), undefined);
+  assert.ok(text(host, 'Play folder'));
+  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['m1', 'm2']);
+
+  // The saved view comes back on the next visit; other kinds hide the view menu.
+  event(text(host, 'Music 1'));
+  assert.equal(isVisible(labelled(host, 'Audiobook view')), false);
+  event(text(host, 'Audiobooks 4'));
+  app.settings.computerAudiobookView = 'genres';
+  mount();
+  assert.equal(labelled(host, 'Audiobook view').value, 'genres');
+  assert.deepEqual(cardTitles(host), ['Fantasy', 'Mystery']);
+  app.settings.computerAudiobookView = 'books';
+  select(host, 'Audiobook view', 'books');
+  assert.deepEqual(cardTitles(host), ['Alpha', 'Middle', 'Zulu']);
+});
+
+test('the floating Folders panel stays inside the page, above the video, and removes its listeners and observer', (t) => {
+  const { host, doc, win, observers, emit } = setup(t, { items: [audio('Song')] });
+  event(text(host, 'Music 1'));
+  select(host, 'Music view', 'albums');
+  const folders = klass(host, 'computer-folders');
+  const toggle = text(host, 'Folders (1)');
+  const root = klass(host, 'computer-root');
+  const toolbar = klass(host, 'computer-toolbar');
+  root.clientWidth = 500;
+  root.clientHeight = 600;
+  root.getBoundingClientRect = () => ({ top: 100, right: 500, bottom: 700, left: 0 });
+  folders.getBoundingClientRect = () => ({ width: 484 });
+  // A wrapped toolbar puts the Folders button near the left edge.
+  toggle.getBoundingClientRect = () => ({ top: 180, right: 120, bottom: 210, left: 20 });
+  let dockBox = { top: 500, bottom: 690, left: 200, right: 490 };
+  const dock = doc.createElement('div');
+  dock.getBoundingClientRect = () => dockBox;
+  doc.querySelector = (selector) => (selector === '.video-dock' ? dock : null);
+
+  event(toggle);
+  const style = folders.style;
+  assert.equal(style['--computer-folders-left'], '8px', 'never past the left edge');
+  assert.equal(style['--computer-folders-right'], 'auto');
+  assert.equal(style['--computer-folders-top'], '116px');
+  assert.equal(style['--computer-folders-max-height'], '276px', 'stops above the floating video');
+
+  // A narrower panel lines up with the button but never passes the right edge.
+  folders.getBoundingClientRect = () => ({ width: 300 });
+  toggle.getBoundingClientRect = () => ({ top: 140, right: 480, bottom: 170, left: 380 });
+  dockBox = { top: 500, bottom: 690, left: 0, right: 100 };
+  const toolbarWatch = [...observers].find((observer) => observer.node === toolbar || observer.node === root);
+  assert.ok(toolbarWatch, 'the toolbar is watched while the tab is open');
+  toolbarWatch.resize();
+  assert.equal(style['--computer-folders-left'], '180px');
+  assert.equal(style['--computer-folders-top'], '76px');
+  assert.equal(style['--computer-folders-max-height'], '516px', 'a video off to the side leaves the full height');
+  toggle.getBoundingClientRect = () => ({ top: 140, right: 560, bottom: 170, left: 460 });
+  win.dispatchEvent(new Event('resize'));
+  assert.equal(style['--computer-folders-left'], '192px');
+
+  // The panel sits above the video dock (z-index 20).
+  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const rule = css.match(/\.computer-folders\[data-floating="true"\] \{[^}]*\}/)[0];
+  assert.ok(Number(rule.match(/z-index: (\d+)/)[1]) > 20, rule);
+
+  assert.equal(getEventListeners(doc, 'keydown').length, 1);
+  assert.equal(getEventListeners(doc, 'pointerdown').length, 1);
+  emit('mode-change', 'library');
+  assert.equal(getEventListeners(doc, 'keydown').length, 0);
+  assert.equal(getEventListeners(doc, 'pointerdown').length, 0);
+  assert.equal(getEventListeners(win, 'resize').length, 0);
+  assert.equal(getEventListeners(win, 'mouseup').length, 0);
+  assert.equal([...observers].some((observer) => observer === toolbarWatch), false);
+});
+
+test('the Folders panel floats over the results and closes with Escape, Close, outside clicks or a tab switch', (t) => {
+  const { host, doc, win, mount } = setup(t, { items: [audio('Song')] });
+  event(text(host, 'Music 1'));
+  select(host, 'Music view', 'albums');
+  const folders = klass(host, 'computer-folders');
+  const toggle = text(host, 'Folders (1)');
+  const root = klass(host, 'computer-root') || host.children[0];
+  root.getBoundingClientRect = () => ({ top: 100, right: 900, bottom: 700, left: 0 });
+  toggle.getBoundingClientRect = () => ({ top: 140, right: 820, bottom: 170, left: 720 });
+  assert.equal(folders.hidden, true);
+  assert.equal(labelled(host, 'Close folders'), undefined);
+
+  event(toggle);
+  assert.equal(folders.hidden, false);
+  assert.equal(folders.getAttribute('data-floating'), 'true');
+  assert.equal(folders.getAttribute('data-empty-state'), 'false');
+  // The fake root is 1024 wide; the panel is 620 wide, right-aligned to the button.
+  assert.equal(folders.style['--computer-folders-top'], '76px');
+  assert.equal(folders.style['--computer-folders-left'], '200px');
+  assert.equal(folders.style['--computer-folders-right'], 'auto');
+  assert.ok(labelled(host, 'Close folders'));
+  toggle.getBoundingClientRect = () => ({ top: 140, right: 700, bottom: 180, left: 600 });
+  win.dispatchEvent(new Event('resize'));
+  assert.equal(folders.style['--computer-folders-top'], '86px');
+  assert.equal(folders.style['--computer-folders-left'], '80px');
+
+  // Escape closes the panel and returns focus to its button.
+  assert.ok(event(doc, 'keydown', { key: 'Escape' }).defaultPrevented);
+  assert.equal(folders.hidden, true);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(doc.activeElement, toggle);
+
+  // Close does the same.
+  event(toggle);
+  event(labelled(host, 'Close folders'));
+  assert.equal(folders.hidden, true);
+  assert.equal(doc.activeElement, toggle);
+  assert.equal(labelled(host, 'Close folders'), undefined);
+
+  // Presses inside the panel or on its button keep it open; others close it.
+  event(toggle);
+  event(doc, 'pointerdown', { target: klass(folders, 'computer-folder-list') });
+  event(doc, 'pointerdown', { target: toggle });
+  assert.equal(folders.hidden, false);
+  event(doc, 'pointerdown', { target: klass(host, 'computer-results') });
+  assert.equal(folders.hidden, true);
+
+  // Escape closes the panel before it closes the songs panel.
+  event(cardsOf(host)[0], 'click', { detail: 1 });
+  const songs = klass(host, 'computer-music-panel');
+  assert.equal(songs.hidden, false);
+  event(toggle);
+  event(doc, 'keydown', { key: 'Escape' });
+  assert.equal(folders.hidden, true);
+  assert.equal(songs.hidden, false);
+  event(doc, 'keydown', { key: 'Escape' });
+  assert.equal(songs.hidden, true);
+
+  // Leaving and returning starts with the panel closed.
+  event(toggle);
+  assert.equal(folders.hidden, false);
+  mount();
+  const next = klass(host, 'computer-folders');
+  assert.equal(next.hidden, true);
+  assert.equal(text(host, 'Folders (1)').getAttribute('aria-expanded'), 'false');
+});
+
+test('Issue #6: playing a movie or a live scan keeps the Movies grid, details and pictures where they were', (t) => {
+  const items = Array.from({ length: 60 }, (_, i) => video(`film-${i}`, {
+    title: `Film ${i}`, rel: `Films/Film ${i}.mkv`, has_cover: true, probed: true,
+  }));
+  const loadImage = t.mock.fn(async () => {});
+  const { host, doc, library, flushFrame } = setup(t, { items }, { loadImage });
+  event(text(host, 'Videos 60'));
+  select(host, 'Video view', 'movies');
+  select(host, 'Sort movies', '0');
+  const viewport = regions(host, 'Movies');
+  viewport.scrollTop = 3 * 322;
+  event(viewport, 'scroll');
+  flushFrame();
+  const card = cardsOf(host).find((node) => text(node, 'Film 18'));
+  event(card);
+  const side = labelled(host, 'Movie details');
+  const heading = klass(side, 'computer-detail-title');
+  side.scrollTop = 120;
+  text(side, 'Back').focus();
+  const neighbour = cardsOf(host).find((node) => text(node, 'Film 20'));
+
+  // A played file comes back with its real length and probe result.
+  const played = items.with(20, { ...items[20], duration: 5400, duration_validated: true, width: 1920, height: 1080 });
+  library.change({ items: played });
+  assert.equal(regions(host, 'Movies').scrollTop, 3 * 322, 'the grid stays where it was');
+  assert.equal(side.scrollTop, 120, 'the details keep their scroll');
+  assert.equal(klass(side, 'computer-detail-title'), heading, 'the open details are not redrawn');
+  assert.equal(doc.activeElement, text(side, 'Back'), 'focus stays on Back');
+  assert.equal(host.contains(card), true, 'an unchanged card stays mounted with its picture');
+  assert.equal(host.contains(neighbour), false, 'only the changed card is drawn again');
+  assert.ok(text(cardsOf(host).find((node) => text(node, 'Film 20')), '1 h 30 min'));
+
+  // The open movie itself gets a new length: its details redraw at the same scroll.
+  const openPlayed = played.with(18, { ...played[18], duration: 6000 });
+  library.change({ items: openPlayed });
+  assert.equal(side.scrollTop, 120);
+  assert.equal(doc.activeElement, text(side, 'Back'));
+  assert.equal(regions(host, 'Movies').scrollTop, 3 * 322);
+
+  // A scan adds twelve movies that sort above the open one; the row stays in view.
+  const added = Array.from({ length: 12 }, (_, i) => video(`new-${i}`, { title: `Aaa ${i}`, rel: `Films/Aaa ${i}.mkv` }));
+  library.change({ items: [...added, ...openPlayed] });
+  assert.equal(regions(host, 'Movies').scrollTop, 5 * 322, 'the open movie keeps its place on screen');
+  assert.ok(cardsOf(host).some((node) => text(node, 'Film 18')));
+  assert.equal(labelled(host, 'Movie details'), side);
+  assert.equal(side.scrollTop, 120);
+});
+
+test('Discussion #8: Video titles switch Movies, All videos, Shows and video folders between metadata and file names', async (t) => {
+  await favoriteStorage(t);
+  const items = [
+    video('tx10', { title: '10 - Conclusion // MeGaTroN', rel: 'Anime/Texhnolyze/Texhnolyze - Episode 10 - Conclusion.mkv' }),
+    video('ep1', { title: 'Pilot tag', rel: 'Show/Show.S01E01.Pilot.File.mkv', season: 1, episode: 1, episode_title: 'Pilot tag' }),
+  ];
+  const { host, emit, mount } = setup(t, { items }, { appState: getState });
+  event(text(host, 'Videos 2'));
+  select(host, 'Video view', 'movies');
+  const titles = labelled(host, 'Video titles');
+  assert.equal(isVisible(titles), true);
+  assert.equal(titles.value, 'metadata');
+  assert.deepEqual(titles.children.map((option) => option.textContent), ['Titles: Metadata', 'Titles: File name']);
+  const cardTitle = () => klass(cardsOf(host)[0], 'computer-card-title').textContent;
+  assert.equal(cardTitle(), '10 - Conclusion // MeGaTroN');
+
+  select(host, 'Video titles', 'filename');
+  assert.equal(cardTitle(), 'Texhnolyze - Episode 10 - Conclusion');
+  assert.equal(getState().settings.computerVideoTitles, 'filename');
+
+  select(host, 'Video view', 'videos');
+  const titleCells = () => tableRows(host).map((row) => dataCells(row)[0].textContent);
+  assert.ok(titleCells().includes('Texhnolyze - Episode 10 - Conclusion'));
+  assert.ok(titleCells().includes('Show.S01E01.Pilot.File'));
+
+  select(host, 'Video view', 'folders');
+  event(cardsOf(host)[0]);
+  event(cardsOf(host).find((node) => text(node, 'Anime')));
+  event(cardsOf(host).find((node) => text(node, 'Texhnolyze')));
+  assert.deepEqual(titleCells(), ['Texhnolyze - Episode 10 - Conclusion']);
+
+  // Another window changes the setting: the open view follows at once.
+  getState().settings = { ...getState().settings, computerVideoTitles: 'metadata' };
+  emit('settings-change');
+  assert.equal(labelled(host, 'Video titles').value, 'metadata');
+  assert.deepEqual(titleCells(), ['10 - Conclusion // MeGaTroN']);
+
+  select(host, 'Video view', 'shows');
+  event(cardsOf(host)[0]);
+  assert.ok(text(host, 'Pilot tag'));
+  select(host, 'Video titles', 'filename');
+  assert.ok(text(host, 'Show.S01E01.Pilot.File'));
+
+  // Music hides the choice; a new Computer tab starts with the saved one.
+  event(text(host, 'Music 0'));
+  assert.equal(isVisible(labelled(host, 'Video titles')), false);
+  mount();
+  assert.equal(labelled(host, 'Video titles').value, 'filename');
 });

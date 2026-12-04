@@ -1,11 +1,17 @@
 import { computerArtSource } from '../lib/artwork.js';
 import {
-  audioLayout, durationText, durationTooltip, entrySearch, episodeCode, episodeTitle, fileName, movieBadges,
-  isAudioSnippet, movieCodec, movieCodecs, movieResolution, pluralCount, sizeText, totalLengthText,
+  addBookBookmark, listBookBookmarks, onBookBookmarksChange, removeBookBookmark, restoreBookBookmark,
+} from '../lib/book-bookmarks.js';
+import {
+  audioLayout, booksOf, computerItemId, durationText, durationTooltip, entrySearch, episodeCode, episodeTitle, fileName,
+  groupSearch, movieBadges, isAudioSnippet, movieCodec, movieCodecs, movieResolution, pluralCount, sizeText,
+  totalDurationText, totalLengthText,
 } from '../lib/computer-catalog.js';
+import { bookResumeInfo } from '../lib/computer-play.js';
+import { onPartResumeChange } from '../lib/part-resume.js';
 import { mountAlbumGrid, mountComputerCards, computerCover } from './computer-albums.js';
-import { normalizeChapters } from './computer-chapters.js';
-import { mountComputerTable, SONG_COLUMNS, VIDEO_COLUMNS, trackColumns } from './computer-table.js';
+import { chapterIndexAt, normalizeChapters } from './computer-chapters.js';
+import { mountComputerTable, SONG_COLUMNS, trackColumns, videoColumns } from './computer-table.js';
 import { computerFileStar, computerGroupStar } from './computer-star.js';
 
 const facts = (...parts) => parts.filter(Boolean).join(' · ');
@@ -56,6 +62,22 @@ function update(list, rows, saved, { part, table = false, leading } = {}) {
   else list.update(rows, location?.top, restore);
 }
 
+function describeBook(book) {
+  const progress = bookResumeInfo(book)?.progress;
+  return {
+    subtitle: book.author, facts: totalLengthText(book), factsTooltip: durationTooltip(book),
+    progress: progress > 0 ? progress : undefined,
+  };
+}
+
+function describeBookGroup(group) {
+  return {
+    facts: facts(pluralCount(group.books.length, 'book'), totalLengthText(group)), factsTooltip: durationTooltip(group),
+  };
+}
+
+const bookFileEntry = (book) => book.entries.length === 1 ? book.entries[0] : null;
+
 export function mountGroupCards(host, type, entries, { open, loadImage, windowOptions, saved, empty, tileActions }) {
   const [label, detail, describe, poster] = {
     artists: ['Artists', 'artist', (item) => ({
@@ -65,18 +87,51 @@ export function mountGroupCards(host, type, entries, { open, loadImage, windowOp
     shows: ['Shows', 'show', (item) => ({
       facts: facts(pluralCount(item.seasons.size, 'season'), pluralCount(item.entries.length, 'episode')),
     }), true],
-    audiobooks: ['Audiobooks', 'book', (item) => ({
-      subtitle: item.author, facts: totalLengthText(item), factsTooltip: durationTooltip(item),
-    })],
+    audiobooks: ['Audiobooks', 'book', describeBook],
+    'book-authors': ['Authors', 'book-author', describeBookGroup],
+    'book-genres': ['Genres', 'book-genre', describeBookGroup],
   }[type];
   const cards = mountComputerCards(host, {
     label, describe, poster, width: poster ? 144 : undefined, height: poster ? 290 : undefined,
     onOpen: (item, index) => open(detail, item.key, remember(cards, item, index)),
     loadImage, windowOptions, ...tileActions,
-    fileEntry: type === 'audiobooks' ? (book) => book.entries.length === 1 ? book.entries[0] : null : undefined,
+    fileEntry: type === 'audiobooks' ? bookFileEntry : undefined,
   });
   update(cards, entries, saved);
   return { ...cards, empty: entries.length ? '' : empty(label.toLowerCase()) };
+}
+
+// One author's or genre's audiobooks as cards. Opening a book keeps this
+// page in the trail, so Back returns here.
+export function mountBookGroupPage(host, group, {
+  type, onBack, open, loadImage, windowOptions, saved, query, empty,
+}) {
+  const doc = host.ownerDocument;
+  const { page, header, focus } = detailPage(host, group, onBack);
+  page.className += ' computer-book-group-page';
+  const summary = describeBookGroup(group);
+  header.append(
+    titled(element(doc, 'h2', 'computer-detail-title', group.title), group.title, group.error),
+    titled(element(doc, 'span', 'computer-quiet', summary.facts), summary.factsTooltip),
+  );
+  const cards = mountComputerCards(page, {
+    label: type === 'book-genre' ? 'Genre audiobooks' : 'Author audiobooks', describe: describeBook,
+    onOpen: (book, index) => open('book', book.key, remember(cards, book, index)),
+    loadImage, windowOptions, fileEntry: bookFileEntry,
+  });
+  const screen = {
+    ...cards, focus,
+    updateQuery(text, location) {
+      const matches = groupSearch(text);
+      const visible = matches ? group.books.filter(matches) : group.books;
+      cards.viewport.hidden = !visible.length;
+      update(cards, visible, location);
+      screen.empty = visible.length ? '' : empty('audiobooks');
+    },
+    destroy() { cards.destroy(); page.remove(); },
+  };
+  screen.updateQuery(query, saved);
+  return screen;
 }
 
 export function mountGenres(host, entries, { open, currentId, technical, windowOptions, saved, empty }) {
@@ -184,6 +239,12 @@ export function mountMusicCollection(host, item, albums, {
 export const folderPlaybackEntries = (folder) => folder.entries.slice(folder.start, folder.end)
   .filter((entry) => !isAudioSnippet(entry));
 const folderCount = (folder) => folder.trackCount || folder.end - folder.start;
+const folderBooks = new WeakMap();
+// Audiobook folders count books, not files: a ten-part book is one book.
+function folderBookCount(folder) {
+  if (!folderBooks.has(folder)) folderBooks.set(folder, booksOf(folder.entries.slice(folder.start, folder.end)).length);
+  return folderBooks.get(folder);
+}
 
 function playFolderRow(play, entries, index, fallbackFolder = null) {
   const entry = entries[index];
@@ -204,11 +265,14 @@ function folderCoverSource(folder) {
 
 export function mountFolderBrowser(host, tree, folder, {
   kind, query, open, onBack, goToFolder, play, currentId, technical, windowOptions, saved, empty, offline, onOffline, loadImage, tileActions,
+  openBook, videoTitleSource,
 }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'section', 'computer-album-page');
   const isVideo = kind === 'videos';
-  const noun = isVideo ? 'video' : 'song';
+  const isBooks = kind === 'audiobooks';
+  const noun = isVideo ? 'video' : isBooks ? 'book' : 'song';
+  const countOf = isBooks ? folderBookCount : folderCount;
   let entries;
   let directories;
   if (folder) {
@@ -240,7 +304,9 @@ export function mountFolderBrowser(host, tree, folder, {
       }
       crumbs.append(crumb);
     }
-    const playFolder = button(doc, 'Play folder', () => play(folderPlaybackEntries(folder), 0), true);
+    const playFolder = button(doc, 'Play folder', () => play(
+      folderPlaybackEntries(folder), 0, kind === 'audiobooks' ? { resume: true } : undefined,
+    ), true);
     const shuffleFolder = button(doc, 'Shuffle', () => {
       const list = folderPlaybackEntries(folder);
       if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true });
@@ -254,7 +320,7 @@ export function mountFolderBrowser(host, tree, folder, {
   const grid = mountComputerCards(page, {
     label: 'Folders', loadImage, windowOptions, coverSource: folderCoverSource, overscan: 0,
     describe: (directory) => ({
-      facts: directory.offline ? 'Not connected' : pluralCount(folderCount(directory), noun),
+      facts: directory.offline ? 'Not connected' : pluralCount(countOf(directory), noun),
     }),
     onOpen: (directory, index) => open('folder', directory.key, {
       ...remember(grid, directory, index, 'folders'), filesTop: table.viewport.scrollTop,
@@ -267,9 +333,12 @@ export function mountFolderBrowser(host, tree, folder, {
     return { ...grid, empty: directories.length ? '' : empty('folders'), destroy() { grid.destroy(); page.remove(); } };
   }
   const table = mountComputerTable(page, {
-    columns: isVideo ? VIDEO_COLUMNS : SONG_COLUMNS, layout: isVideo ? 'videos' : 'songs',
+    columns: isVideo ? videoColumns(videoTitleSource) : SONG_COLUMNS, layout: isVideo ? 'videos' : 'songs',
     label: folder?.title || 'Folder files', currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
-    onPlay: (index) => playFolderRow(play, entries, index, folder),
+    // An audiobook file opens its book page, with Resume and chapters.
+    onPlay: (index) => openBook && !isAudioSnippet(entries[index])
+      ? openBook(entries[index], { ...screen.location(), key: entries[index].id, index, part: 'files' })
+      : playFolderRow(play, entries, index, folder),
   });
   const screen = {
     focus: () => back ? back.focus() : (grid.viewport.hidden ? table : grid).focus(0),
@@ -398,7 +467,9 @@ export function mountFolderSongs(host, folder, {
   return { ...list, destroy() { dispose?.(); list.destroy(); page.remove(); } };
 }
 
-export function mountShowPage(host, show, { onBack, play, currentId, technical, windowOptions, saved, query, empty, offline, onOffline }) {
+export function mountShowPage(host, show, {
+  onBack, play, currentId, technical, windowOptions, saved, query, empty, offline, onOffline, videoTitleSource,
+}) {
   const doc = host.ownerDocument;
   const { page, header, focus } = detailPage(host, show, onBack);
   const star = computerGroupStar(doc, show.entries, 'show');
@@ -412,7 +483,7 @@ export function mountShowPage(host, show, { onBack, play, currentId, technical, 
   const table = mountComputerTable(page, {
     columns: [
       { name: 'Episode', key: episodeCode },
-      { name: 'Title', key: episodeTitle, wrap: true, empty: '' },
+      { name: 'Title', key: (entry) => episodeTitle(entry, { titleSource: videoTitleSource?.() }), wrap: true, empty: '' },
       { name: 'Length', key: totalLengthText, tooltip: durationTooltip },
       actionColumn,
     ],
@@ -444,27 +515,225 @@ export function mountShowPage(host, show, { onBack, play, currentId, technical, 
   return screen;
 }
 
-export function mountBookPage(host, book, { onBack, playBook, currentId, technical, loadImage, windowOptions, saved, query, empty, offline, onOffline }) {
+const SVG = 'http://www.w3.org/2000/svg';
+const UNDO_MS = 6_000;
+
+// A small bookmark ribbon. Pages without SVG support get a CSS-drawn span.
+function bookmarkIcon(doc, filled) {
+  if (typeof doc.createElementNS !== 'function') {
+    const icon = element(doc, 'span', `computer-book-mark-icon${filled ? ' is-filled' : ''}`);
+    icon.setAttribute('aria-hidden', 'true');
+    return icon;
+  }
+  const icon = doc.createElementNS(SVG, 'svg');
+  icon.setAttribute('class', 'computer-book-mark-icon');
+  icon.setAttribute('viewBox', '0 0 12 14');
+  icon.setAttribute('width', '12');
+  icon.setAttribute('height', '14');
+  icon.setAttribute('aria-hidden', 'true');
+  icon.setAttribute('focusable', 'false');
+  const path = doc.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M2.5 1.5h7a1 1 0 0 1 1 1v10l-4.5-3-4.5 3v-10a1 1 0 0 1 1-1z');
+  path.setAttribute('fill', filled ? 'currentColor' : 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.4');
+  path.setAttribute('stroke-linejoin', 'round');
+  icon.append(path);
+  return icon;
+}
+
+export function mountBookPage(host, book, {
+  onBack, playBook, currentId, technical, loadImage, windowOptions, saved, query, empty, offline, onOffline,
+  playbackPosition, seekTo,
+}) {
   const doc = host.ownerDocument;
   const { page, header, focus } = detailPage(host, book, onBack);
   const hero = element(doc, 'div', 'computer-album-hero computer-book-hero');
   const { tile, dispose } = computerCover(doc, book, { loadImage, large: true, priority: 30 });
   const details = element(doc, 'div', 'computer-album-details');
+  const single = book.entries.length === 1;
+  const first = book.entries[0];
+  const chapters = single ? normalizeChapters(first.chapters) : [];
+  const chapterList = chapters.length > 0;
+  const files = new Map(book.entries.map((entry, index) => [computerItemId(entry), { entry, index }]));
+
+  // Where a position sits in the book, for tooltips and bookmark labels.
+  function placeName(fileId, position) {
+    const file = files.get(fileId);
+    if (!file) return '';
+    if (chapterList) {
+      const index = chapterIndexAt(chapters, position);
+      if (index >= 0) return chapters[index].title || `Chapter ${index + 1}`;
+    }
+    return file.entry.title || fileName(file.entry) || '';
+  }
+
+  const progressRow = element(doc, 'div', 'computer-book-progress-row');
+  const progressBar = element(doc, 'div', 'computer-book-progress');
+  progressBar.setAttribute('role', 'progressbar');
+  progressBar.setAttribute('aria-label', 'Listening progress');
+  progressBar.setAttribute('aria-valuemin', '0');
+  progressBar.setAttribute('aria-valuemax', '100');
+  const progressFill = element(doc, 'span', 'computer-book-progress-fill');
+  progressBar.append(progressFill);
+  const progressText = element(doc, 'span', 'computer-book-progress-text computer-quiet');
+  progressRow.append(progressBar, progressText);
+
+  const marksRow = element(doc, 'div', 'computer-book-marks-row');
+  const addMark = element(doc, 'button', 'btn computer-book-add-bookmark');
+  addMark.type = 'button';
+  addMark.append(bookmarkIcon(doc, false), element(doc, 'span', '', '+ Bookmark'));
+  const marks = element(doc, 'div', 'computer-book-bookmarks');
+  marks.setAttribute('role', 'group');
+  marks.setAttribute('aria-label', 'Bookmarks');
+  const status = element(doc, 'div', 'computer-book-bookmark-status');
+  status.setAttribute('role', 'status');
+  marksRow.append(addMark, marks, status);
+
   details.append(
     titled(element(doc, 'h2', 'computer-detail-title', book.title), book.title, book.error),
     titled(element(doc, 'div', 'computer-card-title', book.author), book.author),
     titled(element(doc, 'div', 'computer-card-title', book.narrator ? `Narrator ${book.narrator}` : ''), book.narrator),
     titled(element(doc, 'div', 'computer-quiet', totalLengthText(book)), durationTooltip(book)),
+    progressRow,
+    marksRow,
   );
-  header.append(button(doc, 'Play', () => playBook(book), true));
+  const playButton = button(doc, 'Play', () => playBook(book), true);
+  playButton.className += ' computer-book-play';
+  const fromStart = button(doc, 'Play from start', () => playBook(book, 0, { startAt: 0 }));
+  fromStart.className += ' computer-book-from-start';
+  header.append(playButton, fromStart);
   hero.append(tile, details);
   page.append(hero);
-  const single = book.entries.length === 1;
-  const first = book.entries[0];
-  const chapters = single ? normalizeChapters(first.chapters) : [];
-  const chapterList = chapters.length > 0;
   const star = single && chapterList ? computerFileStar(header, first, book.title) : null;
   if (star) header.append(star.button);
+
+  let resume = null;
+  function syncResume() {
+    resume = bookResumeInfo(book);
+    const label = resume ? `Resume ${durationText(resume.elapsed)}` : 'Play';
+    if (playButton.textContent !== label) playButton.textContent = label;
+    playButton.title = resume ? `Resume from ${placeName(resume.fileId, resume.position) || 'where you stopped'}` : '';
+    fromStart.hidden = !resume;
+    const shown = Boolean(resume && resume.total > 0 && resume.progress > 0);
+    progressRow.hidden = !shown;
+    if (shown) {
+      const percent = Math.min(99, Math.floor(resume.progress * 100));
+      progressFill.style.width = `${(resume.progress * 100).toFixed(2)}%`;
+      progressBar.setAttribute('aria-valuenow', String(percent));
+      const left = resume.remaining >= 60 ? ` - ${totalDurationText(resume.remaining)} left` : '';
+      progressText.textContent = `${percent}%${left}`;
+      progressBar.setAttribute('aria-valuetext', progressText.textContent);
+    }
+    syncAddMark();
+  }
+
+  // The live position wins while this book plays; otherwise the saved spot.
+  function bookmarkTarget() {
+    const live = playbackPosition?.();
+    if (live && files.has(live.itemId) && Number.isFinite(live.position)) {
+      return { fileId: live.itemId, position: live.position, label: placeName(live.itemId, live.position) };
+    }
+    if (resume) return { fileId: resume.fileId, position: resume.position, label: placeName(resume.fileId, resume.position) };
+    return null;
+  }
+
+  function syncAddMark() {
+    const target = bookmarkTarget();
+    addMark.disabled = !target;
+    addMark.title = target ? `Bookmark ${durationText(target.position)}` : 'Play this book to add a bookmark';
+  }
+
+  addMark.addEventListener('click', () => {
+    const target = bookmarkTarget();
+    if (!target) {
+      syncAddMark();
+      return;
+    }
+    if (addBookBookmark(book.key, target)) clearStatus();
+    else showStatus('The bookmark could not be saved.');
+  });
+
+  let statusTimer;
+  function clearStatus(refocus = true) {
+    clearTimeout(statusTimer);
+    statusTimer = undefined;
+    const hadFocus = refocus && status.contains(doc.activeElement);
+    status.replaceChildren();
+    // Keep keyboard focus on the page when the Undo button goes away.
+    if (hadFocus) {
+      if (addMark.disabled) focus();
+      else addMark.focus();
+    }
+  }
+
+  function showStatus(message, undo) {
+    clearStatus();
+    status.append(element(doc, 'span', '', message));
+    if (undo) status.append(undo);
+    statusTimer = setTimeout(clearStatus, UNDO_MS);
+  }
+
+  function jump(mark) {
+    if (seekTo && currentId?.() === mark.fileId && seekTo(mark.position) !== false) return;
+    const file = files.get(mark.fileId);
+    if (!file) {
+      showStatus('That part of the book is no longer in your folders.');
+      return;
+    }
+    playBook(book, file.index, { startAt: mark.position });
+  }
+
+  function remove(mark) {
+    const removed = removeBookBookmark(book.key, mark.id);
+    if (!removed) return;
+    const undo = button(doc, 'Undo', () => {
+      clearStatus();
+      if (!restoreBookBookmark(book.key, removed)) {
+        showStatus('Bookmark could not be restored.');
+        return;
+      }
+      for (const item of marks.children) {
+        if (item.children[0]?.dataset?.bookmarkId === removed.id) item.children[0].focus();
+      }
+    });
+    undo.className += ' computer-book-bookmark-undo';
+    showStatus('Bookmark removed', undo);
+    undo.focus();
+  }
+
+  function drawMarks() {
+    const list = listBookBookmarks(book.key).filter((mark) => files.has(mark.fileId));
+    const focused = marks.contains(doc.activeElement) ? doc.activeElement?.dataset?.bookmarkId : undefined;
+    marks.replaceChildren(...list.map((mark) => {
+      const time = durationText(mark.position);
+      const where = mark.label || placeName(mark.fileId, mark.position);
+      const item = element(doc, 'span', 'computer-book-bookmark-item');
+      const go = element(doc, 'button', 'computer-book-bookmark');
+      go.type = 'button';
+      go.dataset.bookmarkId = mark.id;
+      go.title = where ? `${where} - ${time}` : time;
+      go.setAttribute('aria-label', where ? `Go to bookmark ${time}, ${where}` : `Go to bookmark ${time}`);
+      go.append(bookmarkIcon(doc, true), element(doc, 'span', 'computer-book-bookmark-time', time));
+      go.addEventListener('click', () => jump(mark));
+      const drop = element(doc, 'button', 'computer-book-bookmark-remove', 'x');
+      drop.type = 'button';
+      drop.title = 'Remove bookmark';
+      drop.setAttribute('aria-label', `Remove bookmark at ${time}`);
+      drop.addEventListener('click', () => remove(mark));
+      item.append(go, drop);
+      return item;
+    }));
+    marks.hidden = !list.length;
+    if (focused) [...marks.children].find((item) => item.children[0]?.dataset?.bookmarkId === focused)?.children[0]?.focus();
+  }
+
+  syncResume();
+  drawMarks();
+  const unsubscribeMarks = onBookBookmarksChange((key) => {
+    if (!key || key === book.key) drawMarks();
+  });
+  const unsubscribeResume = onPartResumeChange(() => syncResume());
   const rows = chapterList
     ? chapters.map(({ title, start }, index) => ({
       entry: { ...first, title: title || `Chapter ${index + 1}`, number: index + 1, start },
@@ -490,8 +759,19 @@ export function mountBookPage(host, book, { onBack, playBook, currentId, technic
       table.viewport.hidden = !visible.length;
       screen.empty = visible.length ? '' : empty(chapterList ? 'chapters' : 'files');
     },
+    markPlaying() {
+      table.markPlaying?.();
+      syncAddMark();
+    },
     markFavorites() { star?.sync(); table.markFavorites(); },
-    destroy() { dispose?.(); table.destroy(); page.remove(); },
+    destroy() {
+      clearStatus(false);
+      unsubscribeMarks();
+      unsubscribeResume();
+      dispose?.();
+      table.destroy();
+      page.remove();
+    },
   };
   screen.updateQuery(query, saved);
   return screen;
@@ -515,6 +795,7 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
     }),
     selected: (movie) => movie.key === selected?.key,
     fileEntry: (movie) => movie.entry,
+    sameItem: (a, b) => a.entry === b.entry && a.title === b.title,
     onOpen(movie, index) {
       if (selected?.key === movie.key) return;
       origin = remember(cards, movie, index);
@@ -553,22 +834,32 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
       origin,
       sideTop: side.scrollTop,
     }),
-    update(next, top, saved) {
+    update(next, top, saved, { reuse = false } = {}) {
       movies = next;
       const movie = movies.find(({ key }) => key === (saved?.selected ?? selected?.key));
       if (saved?.selected) origin = saved.origin;
-      if (movie !== selected || !side.children.length) {
+      // A live refresh (a scan, or a played file's new length) keeps the row
+      // the user is looking at in place, even when movies arrive above it.
+      const liveAnchor = !saved && top == null && movies.length ? cards.captureAnchor?.(selected?.key) : null;
+      const same = movie && selected && movie.key === selected.key && movie.entry === selected.entry
+        && movie.title === selected.title && side.children.length;
+      if (same) selected = movie;
+      else if (movie !== selected || !side.children.length) {
         const focus = side.contains(doc.activeElement);
+        const sameMovie = movie != null && movie.key === selected?.key;
+        const sideTop = side.scrollTop;
         selected = movie;
         drawDetails();
-        if (focus) (details?.back || cards.viewport).focus();
+        if (sameMovie) side.scrollTop = sideTop;
+        if (focus) (details?.back || cards.viewport).focus({ preventScroll: true });
       }
       if (saved?.sideTop != null) side.scrollTop = saved.sideTop;
       split.hidden = !movies.length;
       cards.update(
         next,
         top,
-        saved?.anchorKey != null ? { anchorKey: saved.anchorKey, anchorOffset: saved.anchorOffset } : null,
+        saved?.anchorKey != null ? { anchorKey: saved.anchorKey, anchorOffset: saved.anchorOffset } : liveAnchor,
+        { reuse },
       );
       this.empty = movies.length ? '' : empty('movies');
     },

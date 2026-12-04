@@ -1,23 +1,25 @@
 import {
-  albumsOf, artistsOf, audiobooksOf, booksOf, entrySearch, fileName, folderArtAnchors, folderTree, genresOf, groupSearch, moviesOf,
+  albumsOf, artistsOf, audiobooksOf, bookAuthorsOf, bookGenresOf, booksOf, entrySearch, fileName, folderArtAnchors, folderTree, genresOf, groupSearch, moviesOf,
   computerAlbumKey, computerBookKey, computerFolderKeys, durationTooltip, isAudioSnippet, isAudiobook, musicOf, newestAlbums, prepareEntrySearch, showsOf,
-  sortBy, totalLengthText, videosOf,
+  sortBy, totalLengthText, videoFileNameTitle, videosOf,
 } from '../lib/computer-catalog.js';
 import { computerLibrary } from '../lib/computer-library.js';
 import {
   bookPlaybackOptions, bookResumeIndex, computerOpenMessage,
   playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder, setComputerShuffle,
 } from '../lib/computer-play.js';
+import { getCurrentPlaybackPosition, seekToPosition } from '../lib/player.js';
 import { getComputerStarsStatus, getState, isLocalFileFavorite, loadComputerStars, saveSettings, subscribe } from '../lib/state.js';
 import { mountAlbumGrid, mountAlbumPage } from './computer-albums.js';
 import {
-  mountBookPage, mountFolderBrowser, mountGenres, mountGroupCards, mountMovies, mountMusicCollection, mountShowPage,
+  mountBookGroupPage, mountBookPage, mountFolderBrowser, mountGenres, mountGroupCards, mountMovies, mountMusicCollection,
+  mountShowPage,
 } from './computer-browse.js';
 import { mountComputerFavorites } from './computer-favorites.js';
 import { mountComputerFolders } from './computer-folders.js';
 import { mountComputerMusicPanel } from './computer-music-panel.js';
 import { toggleFocusedComputerFavorite } from './computer-star.js';
-import { mountComputerTable, SONG_COLUMNS, VIDEO_COLUMNS } from './computer-table.js';
+import { mountComputerTable, SONG_COLUMNS, videoColumns } from './computer-table.js';
 
 const albumSorts = [
   ['Album A-Z', 'title', false], ['Artist A-Z', 'artist', false],
@@ -29,17 +31,28 @@ const movieSorts = [
 ];
 const musicViews = [['albums', 'Albums'], ['artists', 'Artists'], ['songs', 'Songs'], ['genres', 'Genres'], ['folders', 'Folders']];
 const videoViews = [['movies', 'Movies'], ['shows', 'Shows'], ['videos', 'All videos'], ['folders', 'Folders']];
+const videoTitleViews = [['metadata', 'Titles: Metadata'], ['filename', 'Titles: File name']];
+const bookViews = [['books', 'Books'], ['authors', 'Authors'], ['genres', 'Genres'], ['folders', 'Folders']];
+const bookSorts = [
+  ['Title A-Z', 'title', false], ['Author A-Z', 'author', false],
+  ['Recently added', 'added', true, true], ['Longest', 'duration', true, true],
+];
+// The screen type each audiobook view shows when nothing is open.
+const bookViewTypes = { books: 'audiobooks', authors: 'book-authors', genres: 'book-genres', folders: 'folders' };
 const preferences = {
-  kind: 'music', music: 'albums', video: 'movies', albumSort: 0, movieSort: 0, search: '',
+  kind: 'music', music: 'albums', video: 'movies', audiobook: 'books', albumSort: 0, movieSort: 0, bookSort: 0, search: '',
+  videoTitles: 'metadata',
   songs: { column: 0, descending: false }, videos: { column: 0, descending: false },
 };
 const count = (value) => (Number(value) || 0).toLocaleString();
+const videoTitleSource = (settings) => (settings?.computerVideoTitles === 'filename' ? 'filename' : 'metadata');
 let unmount;
 const lastView = new WeakMap();
 
 export function renderComputer(host, {
   doc = host.ownerDocument, win = doc.defaultView, library = computerLibrary,
   appState = getState, onState = subscribe, play = playComputerEntries, loadImage, windowOptions, entry,
+  playbackPosition = getCurrentPlaybackPosition, seekTo = seekToPosition,
   ...folderDeps
 } = {}) {
   unmount?.();
@@ -58,7 +71,9 @@ export function renderComputer(host, {
   const previous = entry ? null : lastView.get(host);
   const trail = previous?.trail || [];
   let restore = previous?.location;
-  let foldersOpen = previous?.foldersOpen ?? false;
+  // The floating Folders panel always starts closed when the tab opens.
+  let foldersOpen = false;
+  let foldersShown = false;
   // The songs panel that was open when the user left the tab. It reopens on
   // the first render that shows the same tile view; Close or Escape clears it.
   let pendingPanel = previous?.panel;
@@ -82,6 +97,12 @@ export function renderComputer(host, {
   if (videoViews.some(([value]) => value === initialSettings.computerVideoView)) {
     preferences.video = initialSettings.computerVideoView;
   }
+  if (bookViews.some(([value]) => value === initialSettings.computerAudiobookView)) {
+    preferences.audiobook = initialSettings.computerAudiobookView;
+  }
+  preferences.videoTitles = videoTitleSource(initialSettings);
+  const videoTitleOf = () => preferences.videoTitles;
+  const videoTableColumns = videoColumns(videoTitleOf);
 
   function element(tag, className = '', text = '') {
     const node = doc.createElement(tag);
@@ -126,13 +147,15 @@ export function renderComputer(host, {
     musicPanel.close(false);
     preferences[kind] = value;
     if (appState === getState) {
-      saveSettings(kind === 'music' ? { computerMusicView: value } : { computerVideoView: value });
+      saveSettings(kind === 'music' ? { computerMusicView: value }
+        : kind === 'audiobook' ? { computerAudiobookView: value } : { computerVideoView: value });
     }
     clearTrail();
     render();
   }
   const view = select('Music view', musicViews, preferences.music, (value) => chooseView('music', value));
   const videoView = select('Video view', videoViews, preferences.video, (value) => chooseView('video', value));
+  const bookView = select('Audiobook view', bookViews, preferences.audiobook, (value) => chooseView('audiobook', value));
   const searchBox = element('div', 'computer-search');
   const search = element('input');
   search.type = 'search';
@@ -150,6 +173,14 @@ export function renderComputer(host, {
     preferences.movieSort = Number(value);
     render(true);
   });
+  const videoTitles = select('Video titles', videoTitleViews, preferences.videoTitles, (value) => {
+    if (appState === getState) saveSettings({ computerVideoTitles: value });
+    setVideoTitles(value);
+  });
+  const bookSort = select('Sort audiobooks', bookSorts.map(([label], index) => [String(index), label]), String(preferences.bookSort), (value) => {
+    preferences.bookSort = Number(value);
+    render(true);
+  });
   const folders = element('div', 'computer-folders');
   folders.id = 'computer-folder-panel';
   const folderButton = button('Folders', () => {
@@ -158,6 +189,50 @@ export function renderComputer(host, {
     if (foldersOpen) void library.refreshAvailability?.();
   });
   folderButton.setAttribute('aria-controls', folders.id);
+
+  // With folders saved, the panel floats over the results instead of pushing them down.
+  function foldersFloating() {
+    return folders.getAttribute('data-floating') === 'true' && !folders.hidden;
+  }
+
+  function closeFolders(focusButton = false) {
+    if (!foldersOpen) return;
+    foldersOpen = false;
+    syncFrame();
+    if (focusButton) folderButton.focus();
+  }
+
+  // Keeps the floating panel inside the Computer page: below the Folders
+  // button, never past the left or right edge (even when the toolbar wraps),
+  // and never running under the floating video or off the bottom.
+  function placeFolders() {
+    if (!foldersFloating()) return;
+    const box = root.getBoundingClientRect?.();
+    const anchor = folderButton.getBoundingClientRect?.();
+    if (!box || !anchor) return;
+    const pad = 8;
+    const gap = 6;
+    const rootWidth = root.clientWidth || Math.max(0, box.right - box.left);
+    const room = Math.max(0, rootWidth - pad * 2);
+    const panelWidth = Math.min(folders.getBoundingClientRect?.()?.width || 620, room);
+    const wanted = anchor.right - box.left - panelWidth;
+    const left = Math.max(pad, Math.min(wanted, rootWidth - pad - panelWidth));
+    const top = anchor.bottom - box.top + (root.scrollTop || 0) + gap;
+    const rootHeight = root.clientHeight || Math.max(0, box.bottom - box.top);
+    let bottom = box.top + rootHeight - pad;
+    const dock = doc.querySelector?.('.video-dock');
+    const dockBox = dock && !dock.hidden ? dock.getBoundingClientRect?.() : null;
+    const panelLeft = box.left + left;
+    if (dockBox && dockBox.bottom > dockBox.top && dockBox.right > dockBox.left
+      && dockBox.left < panelLeft + panelWidth && dockBox.right > panelLeft) {
+      bottom = Math.min(bottom, dockBox.top - pad);
+    }
+    const maxHeight = Math.max(0, Math.floor(bottom - anchor.bottom - gap));
+    folders.style.setProperty('--computer-folders-top', `${Math.round(top)}px`);
+    folders.style.setProperty('--computer-folders-left', `${Math.round(left + (root.scrollLeft || 0))}px`);
+    folders.style.setProperty('--computer-folders-right', 'auto');
+    folders.style.setProperty('--computer-folders-max-height', `${maxHeight}px`);
+  }
 
   let favoriteIds;
   function shuffleSource() {
@@ -197,7 +272,7 @@ export function renderComputer(host, {
   rescan.title = 'Look for new, changed and removed files';
   const cancel = button('Cancel', () => library.cancel());
   scan.append(scanText, rescan, cancel);
-  toolbar.append(view, videoView, searchBox, sort, movieSort, shuffleAll, folderButton, scan);
+  toolbar.append(view, videoView, bookView, searchBox, sort, movieSort, videoTitles, bookSort, shuffleAll, folderButton, scan);
 
   const notes = element('div', 'computer-notes');
   const ffmpeg = element('div', 'computer-quiet', 'Install FFmpeg in Settings to read tags, covers and lengths.');
@@ -248,9 +323,24 @@ export function renderComputer(host, {
       foldersOpen = true;
       library.foldersChanged(next);
     },
+    onClose: () => closeFolders(true),
   });
 
   function technical() { return appState().settings?.showTechnicalDetails === true; }
+
+  // Movies, Shows, All videos and video folders all show the new titles at once,
+  // and the user stays at the same place in the list.
+  function setVideoTitles(value) {
+    const next = videoTitleViews.some(([choice]) => choice === value) ? value : 'metadata';
+    if (videoTitles.value !== next) videoTitles.value = next;
+    if (preferences.videoTitles === next) return;
+    preferences.videoTitles = next;
+    delete catalog.movies;
+    delete catalog.shows;
+    sortedLists = new WeakMap();
+    groupIndices = new WeakMap();
+    if (preferences.kind === 'videos') render(false, screenLocation(), true);
+  }
   function currentId() { return appState().currentItem?.id; }
 
   function setSearch(value) {
@@ -308,12 +398,17 @@ export function renderComputer(host, {
     return target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName);
   }
 
-  doc.addEventListener?.('keydown', (event) => {
+  // These four document and window listeners are named and removed by hand in
+  // destroy(); an abort signal alone could leave keydown attached on Node 24.
+  function onDocKeydown(event) {
     if (event.defaultPrevented || event.isComposing) return;
     const target = doc.activeElement || event.target;
     if (overlayOpen(target)) return;
     const key = event.key;
-    if (canGoBack() && (key === 'BrowserBack' || (event.altKey && key === 'ArrowLeft')
+    if (key === 'Escape' && foldersFloating() && (target === doc.body || root.contains(target))) {
+      event.preventDefault();
+      closeFolders(true);
+    } else if (canGoBack() && (key === 'BrowserBack' || (event.altKey && key === 'ArrowLeft')
       || (key === 'Escape' && (target === doc.body || root.contains(target))))) {
       event.preventDefault();
       back();
@@ -326,12 +421,39 @@ export function renderComputer(host, {
       && !event.shiftKey && !event.repeat && key?.toLowerCase() === 'f' && toggleFocusedComputerFavorite(target)) {
       event.preventDefault();
     }
-  }, options);
-  win?.addEventListener?.('mouseup', (event) => {
+  }
+  function onDocPointerDown(event) {
+    const target = event.target;
+    if (!foldersFloating() || folders.contains(target) || folderButton.contains(target)) return;
+    // Dialogs and pickers opened from the panel are not outside clicks.
+    if (overlayOpen(target)) return;
+    closeFolders(false);
+  }
+  function onWinMouseUp(event) {
     if (!canGoBack() || event.button !== 3 || overlayOpen(doc.activeElement)) return;
     event.preventDefault();
     back();
-  }, options);
+  }
+  doc.addEventListener?.('keydown', onDocKeydown);
+  doc.addEventListener?.('pointerdown', onDocPointerDown, { capture: true });
+  win?.addEventListener?.('resize', placeFolders);
+  win?.addEventListener?.('mouseup', onWinMouseUp);
+  // A wrapping toolbar or a resized page moves the Folders button while the panel is open.
+  let toolbarObserver = null;
+  function syncFoldersObserver(active) {
+    if (active) {
+      if (!toolbarObserver && win?.ResizeObserver) {
+        toolbarObserver = new win.ResizeObserver(() => placeFolders());
+        const dock = doc.querySelector?.('.video-dock');
+        if (dock) toolbarObserver.observe(dock);
+        toolbarObserver.observe(toolbar);
+        toolbarObserver.observe(root);
+      }
+    } else if (toolbarObserver) {
+      toolbarObserver.disconnect();
+      toolbarObserver = null;
+    }
+  }
 
   function searchFor(value) {
     setSearch(value);
@@ -383,6 +505,31 @@ export function renderComputer(host, {
     }
   }
 
+  // Play folder in the Audiobooks folder view. A folder that holds exactly one
+  // book plays as that book, so resume and bookmarks follow the book; other
+  // folders skip files that are gone or unreadable, keeping the chosen one so
+  // an offline pick still reports the missing drive.
+  function playBookFolder(entries, index, opts) {
+    const chosen = entries[index];
+    if (!chosen) return undefined;
+    const key = computerBookKey(chosen);
+    const book = opts?.shuffle !== true && entries.every((entry) => computerBookKey(entry) === key)
+      ? groupByKey(collection('audiobooks'), key) : null;
+    if (book && book.entries.length === entries.length) {
+      const ids = new Set(book.entries.map((entry) => entry.id));
+      const at = book.entries.findIndex((entry) => entry.id === chosen.id);
+      if (at >= 0 && entries.every((entry) => ids.has(entry.id))) {
+        const resumeAt = opts?.resume ? bookResumeIndex(book) : -1;
+        const targetIndex = resumeAt >= 0 ? resumeAt : at;
+        const { resume: _resume, ...playOpts } = opts || {};
+        return playFrom(book.entries, targetIndex, { ...bookPlaybackOptions(book), ...playOpts });
+      }
+    }
+    const list = entries.filter((entry) => entry === chosen
+      || (!entry.error && !offline(entry) && !snapshot.missingFiles?.has(entry.id)));
+    return playFrom(list, list.indexOf(chosen), opts);
+  }
+
   function showBrowser() {
     return (snapshot.loaded && snapshot.folders.length > 0) || favorites.length > 0 || preferences.kind === 'favorites';
   }
@@ -403,7 +550,13 @@ export function renderComputer(host, {
     chips.hidden = toolbar.hidden = content.hidden = !browsing;
     folders.setAttribute('data-empty-state', String(!browsing && snapshot.loaded && !saved.length));
     folders.hidden = browsing && !foldersOpen && saved.length > 0;
+    folders.setAttribute('data-floating', String(browsing && saved.length > 0));
     folderButton.setAttribute('aria-expanded', String(!folders.hidden));
+    const shown = foldersFloating();
+    folderPanel.setOpen(shown);
+    syncFoldersObserver(shown);
+    if (shown && !foldersShown) placeFolders();
+    foldersShown = shown;
     folderButton.textContent = `Folders (${count(saved.length)})`;
     const kind = preferences.kind;
     for (const [chip, type, label, total] of [
@@ -420,10 +573,15 @@ export function renderComputer(host, {
     syncFavoriteChip();
     view.hidden = kind !== 'music';
     videoView.hidden = kind !== 'videos';
+    videoTitles.hidden = kind !== 'videos';
+    if (videoTitles.value !== preferences.videoTitles) videoTitles.value = preferences.videoTitles;
+    bookView.hidden = kind !== 'audiobooks';
     if (view.value !== preferences.music) view.value = preferences.music;
     if (videoView.value !== preferences.video) videoView.value = preferences.video;
+    if (bookView.value !== preferences.audiobook) bookView.value = preferences.audiobook;
     sort.hidden = kind !== 'music' || preferences.music !== 'albums' || trail.length > 0;
     movieSort.hidden = kind !== 'videos' || preferences.video !== 'movies';
+    bookSort.hidden = kind !== 'audiobooks' || preferences.audiobook !== 'books' || trail.length > 0;
     shuffleAll.hidden = !shuffleSource().some(playable);
     search.placeholder = `Search ${kind}`;
     search.setAttribute('aria-label', search.placeholder);
@@ -499,9 +657,10 @@ export function renderComputer(host, {
   }
 
   function foldersFor(kind) {
-    const key = kind === 'videos' ? 'videoFolders' : 'musicFolders';
+    const key = kind === 'videos' ? 'videoFolders' : kind === 'audiobooks' ? 'bookFolders' : 'musicFolders';
     if (!catalog[key]) {
-      const entries = kind === 'videos' ? videos : musicOf(snapshot.items, { includeSnippets: true });
+      const entries = kind === 'videos' ? videos : kind === 'audiobooks' ? audioBooks
+        : musicOf(snapshot.items, { includeSnippets: true });
       const tree = folderTree(snapshot.folders, entries);
       const anchors = catalog.folderArt ||= folderArtAnchors(snapshot.items);
       for (const [key, folder] of tree.nodes) folder.artEntryId = anchors.get(key);
@@ -517,10 +676,26 @@ export function renderComputer(host, {
       case 'genres': return catalog.genres ||= genresOf(music);
       case 'shows': return catalog.shows ||= showsOf(videos);
       case 'audiobooks': return catalog.books ||= booksOf(audioBooks);
+      case 'book-authors': return catalog.bookAuthors ||= bookAuthorsOf(collection('audiobooks'));
+      case 'book-genres': return catalog.bookGenres ||= bookGenresOf(collection('audiobooks'));
       case 'movies': return catalog.movies ||= moviesOf(videos).map((entry) => ({
-        key: entry.id, title: entry.title || fileName(entry) || 'Unknown movie', artEntryId: entry.id, error: entry.error, entry,
+        key: entry.id,
+        title: preferences.videoTitles === 'filename' ? (videoFileNameTitle(entry) || 'Unknown movie')
+          : (entry.title || fileName(entry) || 'Unknown movie'),
+        artEntryId: entry.id, error: entry.error, entry,
       }));
     }
+  }
+
+  function sortedBooks() {
+    const choice = bookSorts[preferences.bookSort] || bookSorts[0];
+    const list = collection('audiobooks');
+    let sorted = sortedLists.get(list);
+    if (sorted?.choice !== choice) {
+      sorted = { choice, entries: sortBy(list, (book) => book[choice[1]], { numeric: choice[2], descending: choice[3] }) };
+      sortedLists.set(list, sorted);
+    }
+    return sorted.entries;
   }
 
   function groupByKey(list, key) {
@@ -537,6 +712,8 @@ export function renderComputer(host, {
         case 'genre': item = groupByKey(collection('genres'), page.key); break;
         case 'show': item = groupByKey(collection('shows'), page.key); break;
         case 'book': item = groupByKey(collection('audiobooks'), page.key); break;
+        case 'book-author': item = groupByKey(collection('book-authors'), page.key); break;
+        case 'book-genre': item = groupByKey(collection('book-genres'), page.key); break;
         case 'album': item = groupByKey(item?.albums || (item === genreAlbums?.group && genreAlbums?.albums)
           || collection('albums'), page.key); break;
       }
@@ -601,6 +778,7 @@ export function renderComputer(host, {
       offlineFolders = next;
       delete catalog.musicFolders;
       delete catalog.videoFolders;
+      delete catalog.bookFolders;
     }
     syncFrame();
     if (content.hidden) {
@@ -621,7 +799,8 @@ export function renderComputer(host, {
       return;
     }
     const kind = preferences.kind;
-    const type = trail.at(-1)?.type || (kind === 'music' ? preferences.music : kind === 'videos' ? preferences.video : kind);
+    const type = trail.at(-1)?.type || (kind === 'music' ? preferences.music : kind === 'videos' ? preferences.video
+      : kind === 'audiobooks' ? bookViewTypes[preferences.audiobook] || kind : kind);
     const query = preferences.search;
     const usePanel = kind === 'music' && !trail.length && !query.trim()
       && ['albums', 'artists', 'genres', 'folders'].includes(type);
@@ -664,7 +843,9 @@ export function renderComputer(host, {
         });
       }
       if (force || screen.entries !== entries || saved) {
-        screen.update(entries, resetScroll ? 0 : saved?.top, saved);
+        // A live scan keeps the row the user is looking at in place.
+        const anchor = !resetScroll && !saved && screen.entries ? screen.captureAnchor?.() : null;
+        screen.update(entries, resetScroll ? 0 : saved?.top, saved || anchor);
         screen.entries = entries;
       }
       summary.textContent = entries.length ? '' : emptyMessage('albums');
@@ -672,7 +853,7 @@ export function renderComputer(host, {
     }
 
     if (type === 'songs' || type === 'videos') {
-      const columns = type === 'songs' ? SONG_COLUMNS : VIDEO_COLUMNS;
+      const columns = type === 'songs' ? SONG_COLUMNS : videoTableColumns;
       const choice = preferences[type];
       const column = columns[choice.column];
       const list = filteredList(type === 'songs' ? music : videos, choice, column.key, column.numeric);
@@ -709,15 +890,18 @@ export function renderComputer(host, {
         choice[2], false, (movie) => movie.entry).entries;
       screen ||= mountMovies(results, options);
       if (force || screen.entries !== entries || screen.technical !== technicalDetails) {
+        // Unchanged movie cards stay mounted unless every picture must reload.
+        const reuse = !force && !resetScroll && !saved && screen.technical === technicalDetails;
         screen.entries = entries;
         screen.technical = technicalDetails;
-        screen.update(entries, resetScroll ? 0 : saved?.top, saved);
+        screen.update(entries, resetScroll ? 0 : saved?.top, saved, { reuse });
       }
       summary.textContent = screen.empty;
       return;
     }
 
-    const data = type === 'folders' || type === 'folder' ? foldersFor(kind) : item || collection(type);
+    const data = type === 'folders' || type === 'folder' ? foldersFor(kind)
+      : type === 'audiobooks' && !item ? sortedBooks() : item || collection(type);
     const detailTechnical = kind === 'videos' && technicalDetails;
     if (!force && mounted?.data === data && mounted?.item === item && mounted?.technical === detailTechnical && !saved) {
       if (mounted.query === query) return;
@@ -746,11 +930,11 @@ export function renderComputer(host, {
         screen = mountMusicCollection(results, item, item.albums || genreAlbums.albums, { ...options, type });
         break;
       case 'show':
-        screen = mountShowPage(results, item, options);
+        screen = mountShowPage(results, item, { ...options, videoTitleSource: videoTitleOf });
         break;
       case 'book':
         screen = mountBookPage(results, item, {
-          ...options,
+          ...options, playbackPosition, seekTo,
           playBook: (book, index, opts) => {
             index ??= bookResumeIndex(book);
             if (index < 0) {
@@ -761,9 +945,17 @@ export function renderComputer(host, {
           },
         });
         break;
+      case 'book-author':
+      case 'book-genre':
+        screen = mountBookGroupPage(results, item, { ...options, type });
+        break;
       case 'folders':
       case 'folder':
-        screen = mountFolderBrowser(results, data, item, { ...options, kind, goToFolder });
+        screen = mountFolderBrowser(results, data, item, {
+          ...options, kind, goToFolder, videoTitleSource: kind === 'videos' ? videoTitleOf : undefined,
+          play: kind === 'audiobooks' ? playBookFolder : options.play,
+          openBook: kind === 'audiobooks' ? (entry, origin) => open('book', computerBookKey(entry), origin) : undefined,
+        });
         break;
       default: {
         const matches = groupSearch(query);
@@ -829,6 +1021,8 @@ export function renderComputer(host, {
   });
   const unsubscribeStarOrder = onState('computer-stars-order', refreshFavorites);
   const unsubscribeSettings = onState('settings-change', () => {
+    const titles = videoTitleSource(appState().settings);
+    if (titles !== preferences.videoTitles) setVideoTitles(titles);
     if (technicalDetails === technical()) return;
     technicalDetails = technical();
     if (preferences.kind === 'videos') render();
@@ -840,11 +1034,15 @@ export function renderComputer(host, {
     if (controller.signal.aborted) return;
     lastView.set(host, {
       trail,
-      foldersOpen,
       location: screenLocation(musicPanel.selectedKey()) || restore,
       panel: musicPanel.snapshot() || pendingPanel,
     });
     controller.abort();
+    doc.removeEventListener?.('keydown', onDocKeydown);
+    doc.removeEventListener?.('pointerdown', onDocPointerDown, { capture: true });
+    win?.removeEventListener?.('resize', placeFolders);
+    win?.removeEventListener?.('mouseup', onWinMouseUp);
+    syncFoldersObserver(false);
     unsubscribeMode();
     unsubscribeSettings();
     unsubscribePlaying();

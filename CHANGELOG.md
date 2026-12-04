@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.2.8 - 2026-12-04
+
+Focused quality-of-life release covering **Audiobooks**, **Computer tab layout & Videos**,
+**Now Playing**, **Waveform scrubbing**, and **Favorites categories**, addressing community
+requests from Discussion #8 and Issue #6:
+
+### Audiobooks & Now Playing (Discussion #8)
+
+- **Audiobook badge (`src/modes/now-playing.js`, `src/lib/player-computer.js`):** `.m4b` and
+  audiobook files now display `AUDIOBOOK` instead of `MUSIC` on Now Playing.
+- **Embedded cover priority (`worldmedia_computer_art.py`, `worldmedia_computer_library.py`,
+  `src/lib/computer-catalog.js`, `src/lib/computer-play.js`):** Audiobooks prefer embedded `.m4b`
+  cover art over loose incidental folder images (e.g. `Map of Narnia.jpg`), while exact
+  filename-stem sidecars (`Book.jpg` beside `Book.m4b`) still win.
+- **Resume & multiple timestamp Bookmarks (`src/lib/book-bookmarks.js`, `src/lib/part-resume.js`,
+  `src/modes/computer-browse.js`, `src/modes/now-playing.js`, `src/lib/profile-storage.js`,
+  `worldmedia_runtime.py`):** Book pages show a **Resume** button, progress bar, and manual
+  timestamp bookmarks (add, one-click jump, remove with Undo) persisted across restarts and
+  profile backups; Now Playing includes a live Resume & Bookmarks strip while playing an
+  audiobook.
+- **Audiobook grouping & sorting (`src/modes/computer.js`, `src/lib/computer-catalog.js`):**
+  Added **Books / Authors / Genres / Folders** views and a **Books** sort dropdown.
+- **Standalone `.m4b` grouping fix (`worldmedia_computer_probe.py`,
+  `src/lib/computer-catalog.js`):** Standalone `.m4b` novels inside author or series folders keep
+  their own titles and identities instead of merging into one combined book, while genuine
+  multipart `.m4b` and `.mp3` books stay grouped.
+- **Waveform chapter markers, bookmark dots & snap-to-chapter (`src/lib/player-waveform.js`,
+  `src/lib/player.js`):** Waveform seekbar draws chapter ticks, chapter-aware hover tooltips,
+  and bookmark dots with magnetic **snap-to-chapter** (hold **Shift** to bypass snap and scrub
+  freely).
+- **Full uncropped audiobook covers on Now Playing (`src/styles/now-playing.css`):** Portrait
+  and landscape book covers display uncropped (`object-fit: contain`).
+
+### Computer Tab, Videos & Favorites
+
+- **Floating `Folders (N)` popover (`src/modes/computer.js`, `src/modes/computer-folders.js`,
+  `src/styles/computer.css`):** Keeps the folder manager inline only when no folders are added;
+  once folders exist, `Folders (N)` opens a clamped floating popover below the button instead of
+  pushing the grid down ~180 px.
+- **Video title source toggle (`src/lib/state.js`, `src/lib/computer-catalog.js`,
+  `src/lib/computer-play.js`, `src/modes/computer-table.js`, `src/modes/computer.js`):** Added
+  `Titles: Metadata` / `Titles: File name` selector in the Videos toolbar (saved as
+  `settings.computerVideoTitles`) across Movies, Shows, All videos, Video Folders, and playback.
+- **Preserve Movies grid scroll, details & thumbnails on play/scan (Issue #6;
+  `src/lib/computer-library.js`, `src/modes/computer-albums.js`, `src/modes/computer-browse.js`):**
+  Non-artwork metadata updates (duration/probe completion) no longer purge artwork caches;
+  unchanged movie cards stay mounted in place, scroll anchors across live scans, and open Movie
+  details keep their scroll position and focus.
+- **Favorites card category popover polish (`src/modes/library/card-category.js`,
+  `src/styles/library.css`):** Expanding `New category...` (or showing a message) now
+  repositions the popover above the fold, scrolls the form into view with `flex: 0 0 auto`, and
+  adds cleaner vertical spacing between the input and `Add` / `Cancel` buttons.
+
 ## 0.2.7 - 2026-12-03
 
 Major usability and visual overhaul across **Computer**, **Now Playing**,

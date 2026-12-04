@@ -10,11 +10,12 @@
  *   /api/v1/computer/waveform/<id> (aborted immediately on track switch).
  * - Remote on-demand files (and Computer files during the ~50 ms decode) show a
  *   deterministic, musical silhouette seeded by item ID with zero extra bandwidth.
- * - Draws strictly on demand (progress, hover, resize, theme) — zero idle loops.
+ * - Draws strictly on demand (progress, hover, resize, theme) with zero idle loops.
  */
 
 import { loadComputerWaveform } from './computer-client.js';
 import { isComputerItem } from './item-model.js';
+import { chapterIndexAt, normalizeChapters } from '../modes/computer-chapters.js';
 
 const DEFAULT_BARS = 120;
 const PEAK_CACHE_LIMIT = 64;
@@ -72,6 +73,34 @@ export function resamplePeaks(peaks, barCount) {
   return out;
 }
 
+export function snapChapterRatio(ratio, duration, chapters, widthPx, { snap = true } = {}) {
+  const clamped = Math.max(0, Math.min(1, ratio));
+  const free = { ratio: clamped, time: clamped * duration, snappedChapter: null };
+  if (!snap || !(duration > 0) || !(widthPx > 0)) return free;
+  const markers = chapters.filter(ch => ch.start >= 0 && ch.start < duration);
+  if (!markers.some(ch => ch.start > 0)) return free;
+
+  const px = clamped * widthPx;
+  const positions = markers.map(ch => ch.start / duration * widthPx);
+  let bestIndex = 0;
+  let dist = Math.abs(px - positions[0]);
+  for (let i = 1; i < positions.length; i += 1) {
+    const candidate = Math.abs(px - positions[i]);
+    if (candidate < dist) {
+      dist = candidate;
+      bestIndex = i;
+    }
+  }
+  const bestPx = positions[bestIndex];
+  const minGap = positions.reduce((gap, pos, i) =>
+    i === bestIndex ? gap : Math.min(gap, Math.abs(pos - bestPx)), Infinity);
+  const radius = Math.min(8, minGap * 0.4);
+  // Pixel coordinates can round in opposite directions at an inclusive boundary.
+  if (dist > radius + Number.EPSILON * widthPx) return free;
+  const { start, title } = markers[bestIndex];
+  return { ratio: start / duration, time: start, snappedChapter: { index: bestIndex, start, title } };
+}
+
 function fmtTooltipTime(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return '';
   const total = Math.floor(seconds);
@@ -101,16 +130,23 @@ export function createPlayerWaveform({
   fetchWaveform = loadComputerWaveform,
 } = {}) {
   if (!canvas || !seek) {
-    return { setItem() {}, setState() {}, refreshTheme() {}, destroy() {} };
+    return { setItem() {}, setBookmarks() {}, setState() {}, refreshTheme() {}, destroy() {} };
   }
 
   const peakCache = new Map();
   let active = false;
   let itemKey = '';
   let peaks = syntheticWaveformPeaks('idle');
+  let allChapters = [];
+  let chapters = [];
+  let bookmarks = [];
   let progress = 0;
   let duration = 0;
   let hoverRatio = null;
+  let hoverSnapped = null;
+  let rawHoverRatio = null;
+  let hoverShiftKey = false;
+  let barInsetRatio = 0;
   let drawnActive = false;
   let drawnProgress = -1;
   let drawnDuration = -1;
@@ -188,6 +224,10 @@ export function createPlayerWaveform({
     const clampedProg = Math.max(0, Math.min(1, progress));
     const playheadX = startX + clampedProg * totalW;
     const hoverX = hoverRatio != null ? startX + Math.max(0, Math.min(1, hoverRatio)) * totalW : null;
+    const hoverIdx = hoverX != null && duration > 0 ? (hoverSnapped?.index ?? chapterIndexAt(chapters, hoverRatio * duration)) : -1;
+    const timeX = seconds => startX + seconds / duration * totalW;
+    const hoverStartX = hoverIdx >= 0 ? timeX(chapters[hoverIdx].start) : Infinity;
+    const hoverEndX = hoverIdx >= 0 ? timeX(Math.min(duration, chapters[hoverIdx + 1]?.start ?? duration)) : -Infinity;
 
     for (let i = 0; i < barCount; i += 1) {
       const x = startX + i * stride;
@@ -204,11 +244,38 @@ export function createPlayerWaveform({
         ctx.globalAlpha = 0.52;
         ctx.fillStyle = unplayed;
       }
+      if (center > playheadX && center >= hoverStartX && center <= hoverEndX) {
+        ctx.globalAlpha = Math.min(0.85, ctx.globalAlpha + 0.15);
+      }
       fillRoundedBar(ctx, x, y, barW, h, 1.25);
     }
 
-    // Crisp vertical playhead pill at exact playback position.
     if (duration > 0) {
+      let lastTickX = -Infinity;
+      for (const { start } of chapters) {
+        const x = timeX(start);
+        const spacing = x - lastTickX;
+        if (spacing < 3) continue;
+        lastTickX = x;
+        const highlighted = x === hoverStartX || x === hoverEndX;
+        const w = highlighted ? 1.6 : 1;
+        const h = highlighted ? 5 : spacing < 6 ? 2 : 4;
+        ctx.globalAlpha = highlighted ? 1 : spacing < 6 ? 0.5 : 0.9;
+        ctx.fillStyle = x <= playheadX ? accent : unplayed;
+        ctx.fillRect(x - w / 2, 1, w, h);
+        ctx.fillRect(x - w / 2, cssHeight - 1 - h, w, h);
+      }
+
+      ctx.fillStyle = accentStrong;
+      ctx.globalAlpha = 0.95;
+      for (const mark of bookmarks) {
+        if (mark.position > duration) break;
+        ctx.beginPath();
+        ctx.arc(timeX(mark.position), 3.2, 2.2, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+
+      // Draw the playhead last over the chapter and bookmark markers.
       const headX = Math.max(startX, Math.min(startX + totalW - 2, playheadX - 1));
       ctx.globalAlpha = 1;
       ctx.fillStyle = accentStrong;
@@ -217,10 +284,11 @@ export function createPlayerWaveform({
 
     // Subtle hover cursor needle when scrubbing/hovering.
     if (hoverX != null && duration > 0) {
-      const cursorX = Math.max(startX, Math.min(startX + totalW - 1.5, hoverX - 0.75));
-      ctx.globalAlpha = 0.7;
+      const w = hoverSnapped ? 2 : 1.5;
+      const cursorX = hoverSnapped ? hoverX - w / 2 : Math.max(startX, Math.min(startX + totalW - 1.5, hoverX - 0.75));
+      ctx.globalAlpha = hoverSnapped ? 1 : 0.7;
       ctx.fillStyle = accentStrong;
-      fillRoundedBar(ctx, cursorX, 4, 1.5, cssHeight - 8, 0.75);
+      fillRoundedBar(ctx, cursorX, 4, w, cssHeight - 8, 0.75);
     }
 
     ctx.restore();
@@ -228,6 +296,8 @@ export function createPlayerWaveform({
     drawnProgress = clampedProg;
     drawnDuration = duration;
     drawnWidth = rect?.width ? Math.round(rect.width) : cssWidth;
+    barInsetRatio = startX / cssWidth;
+    if (hoverRatio != null && duration > 0) updateTooltip(drawnWidth);
   }
 
   function setItem(item) {
@@ -235,11 +305,22 @@ export function createPlayerWaveform({
     const id = item?.id || '';
     const comp = item?._extra?.computer;
     const nextKey = id ? `${id}|${comp?.artVer || comp?.size || ''}` : '';
-    if (nextKey === itemKey) return;
+    if (nextKey === itemKey && !comp?.chapters?.length && !allChapters.length) return;
+    const nextChapters = normalizeChapters(comp?.chapters || []);
+    if (nextKey === itemKey && nextChapters.length === allChapters.length && nextChapters.every((ch, i) =>
+      ch.start === allChapters[i].start && ch.title === allChapters[i].title)) return;
+    allChapters = nextChapters;
+    chapters = allChapters.filter(ch => ch.start < duration);
+    if (nextKey === itemKey) {
+      refreshHover();
+      if (active) draw();
+      return;
+    }
     controller?.abort();
     controller = null;
     itemKey = nextKey;
-    hoverRatio = null;
+    rawHoverRatio = hoverRatio = hoverSnapped = null;
+    seek.removeAttribute?.('title');
     drawnProgress = -1;
     drawnDuration = -1;
     if (!id) {
@@ -270,6 +351,19 @@ export function createPlayerWaveform({
     }
   }
 
+  function setBookmarks(list) {
+    if (destroyed) return;
+    const next = (Array.isArray(list) ? list : [])
+      .filter(mark => mark?.position != null && mark.position !== '')
+      .map(mark => ({ position: Number(mark.position), label: String(mark.label ?? '').trim() }))
+      .filter(mark => Number.isFinite(mark.position) && mark.position >= 0)
+      .sort((a, b) => a.position - b.position);
+    if (next.length === bookmarks.length && next.every((mark, i) =>
+      mark.position === bookmarks[i].position && mark.label === bookmarks[i].label)) return;
+    bookmarks = next;
+    if (active) draw();
+  }
+
   function setState({ enabled, position = 0, total = 0 }) {
     if (destroyed) return;
     const nextActive = Boolean(enabled);
@@ -285,35 +379,80 @@ export function createPlayerWaveform({
       || (rectWidth > 0 && rectWidth !== drawnWidth)
       || Math.abs(nextProg - drawnProgress) >= 0.0005;
     active = nextActive;
-    duration = nextDur;
+    if (duration !== nextDur) {
+      duration = nextDur;
+      chapters = allChapters.filter(ch => ch.start < duration);
+      refreshHover();
+    }
     progress = nextProg;
     seek.classList?.toggle?.('is-waveform', active);
     canvas.classList?.toggle?.('is-active', active);
+    if (!active || nextDur <= 0) {
+      rawHoverRatio = hoverRatio = hoverSnapped = null;
+      if (seek.hasAttribute?.('title')) seek.removeAttribute('title');
+    }
     if (!active) {
-      hoverRatio = null;
       drawnActive = false;
       drawnProgress = -1;
       drawnDuration = -1;
       drawnWidth = 0;
-      if (seek.hasAttribute?.('title')) seek.removeAttribute('title');
       return;
     }
     if (needsDraw) draw();
+  }
+
+  function resolveSeekRatio(ratio, { shiftKey = false } = {}) {
+    const width = seek.getBoundingClientRect?.()?.width || observedWidth || canvas.clientWidth || 0;
+    return snapChapterRatio(ratio, duration, chapters, width, { snap: !shiftKey });
+  }
+
+  function refreshHover() {
+    if (rawHoverRatio == null) return;
+    const snapped = resolveSeekRatio(rawHoverRatio, { shiftKey: hoverShiftKey });
+    hoverRatio = snapped.ratio;
+    hoverSnapped = snapped.snappedChapter;
+  }
+
+  function updateTooltip(width) {
+    const hoverTime = hoverSnapped?.start ?? hoverRatio * duration;
+    const parts = [`${fmtTooltipTime(hoverTime)} / ${fmtTooltipTime(duration)}`];
+    const idx = chapterIndexAt(chapters, hoverTime);
+    if (idx >= 0) {
+      const title = chapters[idx].title;
+      const short = title.length > 48 ? title.slice(0, 45).trimEnd() + '...' : title;
+      parts.push(short ? `Ch ${idx + 1}: ${short}` : `Chapter ${idx + 1}`);
+    }
+    let closest = null;
+    let distance = Infinity;
+    for (const mark of bookmarks) {
+      if (mark.position > duration) break;
+      const dotRatio = barInsetRatio + mark.position / duration * (1 - 2 * barInsetRatio);
+      const pixels = Math.abs(dotRatio - hoverRatio) * width;
+      if (pixels <= 6 && pixels < distance) {
+        closest = mark;
+        distance = pixels;
+      }
+    }
+    if (closest) parts.push(closest.label ? `Bookmark: ${closest.label}` : 'Bookmark');
+    const title = parts.join(' - ') + (hoverSnapped ? ' (Shift: free)' : '');
+    if (seek.getAttribute?.('title') !== title) seek.setAttribute?.('title', title);
   }
 
   const onMove = (event) => {
     if (!active || seek.disabled || duration <= 0) return;
     const rect = seek.getBoundingClientRect?.();
     if (!rect || !(rect.width > 0)) return;
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    hoverRatio = ratio;
-    const label = fmtTooltipTime(ratio * duration);
-    if (label) seek.setAttribute?.('title', `${label} / ${fmtTooltipTime(duration)}`);
+    rawHoverRatio = (event.clientX - rect.left) / rect.width;
+    hoverShiftKey = event.shiftKey;
+    const snapped = snapChapterRatio(rawHoverRatio, duration, chapters, rect.width, { snap: !event.shiftKey });
+    hoverRatio = snapped.ratio;
+    hoverSnapped = snapped.snappedChapter;
+    updateTooltip(rect.width);
     scheduleHoverDraw();
   };
   const onLeave = () => {
     if (hoverRatio == null) return;
-    hoverRatio = null;
+    rawHoverRatio = hoverRatio = hoverSnapped = null;
     if (seek.hasAttribute?.('title')) seek.removeAttribute('title');
     if (active) scheduleHoverDraw();
   };
@@ -324,13 +463,16 @@ export function createPlayerWaveform({
     observer = new win.ResizeObserver((entries) => {
       const boxWidth = entries?.[0]?.contentRect?.width;
       if (Number.isFinite(boxWidth) && boxWidth > 0) observedWidth = Math.round(boxWidth);
+      refreshHover();
       if (active) draw();
     });
     observer.observe(canvas);
   }
 
   return {
+    resolveSeekRatio,
     setItem,
+    setBookmarks,
     setState,
     refreshTheme() {
       cachedPalette = null;

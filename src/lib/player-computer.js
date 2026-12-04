@@ -46,7 +46,7 @@ function sameComputerDisplay(current, next) {
   const a = current._extra?.computer || {};
   const b = next._extra?.computer || {};
   for (const field of ['artist', 'album', 'duration', 'format', 'formatDetails', 'bitrate', 'hasCover', 'noPicture',
-    'folder', 'rel', 'unreadable', 'coverKey', 'artVer', 'episodeTitle', 'kind', 'size', 'mtime']) {
+    'folder', 'rel', 'unreadable', 'coverKey', 'artVer', 'episodeTitle', 'bookKey', 'kind', 'size', 'mtime']) {
     if (a[field] !== b[field]) return false;
   }
   return true;

@@ -21,11 +21,22 @@ const format = { name: 'Format', key: formatLabel, tooltip: formatDetails };
 export const SONG_COLUMNS = [
   title, artist, { name: 'Album', key: (entry) => entry.album, wrap: true }, year, length, format,
 ];
+const videoSize = { name: 'Size', key: (entry) => entry.size, numeric: true, text: (entry) => sizeText(entry.size) };
+const videoHeight = { name: 'Quality', key: (entry) => entry.height, numeric: true, text: videoQuality };
 export const VIDEO_COLUMNS = [
-  { name: 'Title', key: videoTitle, wrap: true }, year, length,
-  { name: 'Size', key: (entry) => entry.size, numeric: true, text: (entry) => sizeText(entry.size) },
-  { name: 'Quality', key: (entry) => entry.height, numeric: true, text: videoQuality },
+  { name: 'Title', key: (entry) => videoTitle(entry), wrap: true }, year, length, videoSize, videoHeight,
 ];
+
+// Video columns whose titles follow the Video titles choice. titleSource is
+// read on every call, so switching it only needs the rows drawn again.
+export function videoColumns(titleSource) {
+  if (!titleSource) return VIDEO_COLUMNS;
+  const source = typeof titleSource === 'function' ? titleSource : () => titleSource;
+  return [
+    { ...VIDEO_COLUMNS[0], key: (entry) => videoTitle(entry, { titleSource: source() || 'metadata' }) },
+    ...VIDEO_COLUMNS.slice(1),
+  ];
+}
 
 export function trackColumns(album) {
   return [
