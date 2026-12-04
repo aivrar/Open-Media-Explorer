@@ -198,14 +198,19 @@ export function openBookReader({
     if (scale === 0) {
       zoomBtn.textContent = 'Fit';
       img.classList.remove('is-zoomed');
+      stage.classList.remove('is-zoomed');
       img.style.width = '';
+      img.style.height = '';
       img.style.maxWidth = '';
       img.style.maxHeight = '';
+      stage.scrollTop = 0;
+      stage.scrollLeft = 0;
     } else {
       zoomBtn.textContent = `${Math.round(scale * 100)}%`;
       img.classList.add('is-zoomed');
-      const baseW = img.naturalWidth || 900;
-      img.style.width = `${Math.round(baseW * scale)}px`;
+      stage.classList.add('is-zoomed');
+      img.style.width = img.hidden || !img.naturalWidth ? '' : `${Math.round(img.naturalWidth * scale)}px`;
+      img.style.height = 'auto';
       img.style.maxWidth = 'none';
       img.style.maxHeight = 'none';
     }
@@ -279,20 +284,26 @@ export function openBookReader({
   }
 
   async function showPage(nextPage) {
+    pageAbort?.abort();
+    pageAbort = null;
+    img.hidden = true;
+    img.removeAttribute('src');
+    applyZoom();
+    stage.scrollTop = 0;
+    stage.scrollLeft = 0;
+
     const item = currentItem();
     if (!item) {
       syncChrome();
       return;
     }
     if (item.error) {
-      img.hidden = true;
       setStatus(item.error, true);
       syncChrome();
       return;
     }
     const total = item.page_count || 0;
     if (total <= 0) {
-      img.hidden = true;
       setStatus('No supported images were found inside this archive.', true);
       syncChrome();
       return;
@@ -302,17 +313,17 @@ export function openBookReader({
     setStatus('');
 
     const cacheKey = `${item.token}:${pageIndex}`;
-    if (blobUrls.has(cacheKey)) {
-      img.src = blobUrls.get(cacheKey);
+    function display(url) {
       img.alt = `${item.name} (page ${pageIndex + 1} of ${total})`;
+      img.src = url;
       img.hidden = false;
       applyZoom();
-      stage.scrollTop = 0;
-      stage.scrollLeft = 0;
+    }
+    if (blobUrls.has(cacheKey)) {
+      display(blobUrls.get(cacheKey));
       return;
     }
 
-    pageAbort?.abort();
     const controller = new AbortController();
     pageAbort = controller;
     setStatus('Loading image...');
@@ -320,18 +331,14 @@ export function openBookReader({
       const blob = await api.fetchBlob(item.token, pageIndex, { signal: controller.signal });
       if (destroyed || controller.signal.aborted) return;
       if (!blob) throw new Error('Image could not be loaded.');
-      const url = cacheBlobUrl(cacheKey, blob);
-      img.src = url;
-      img.alt = `${item.name} (page ${pageIndex + 1} of ${total})`;
-      img.hidden = false;
+      display(cacheBlobUrl(cacheKey, blob));
       setStatus('');
-      applyZoom();
-      stage.scrollTop = 0;
-      stage.scrollLeft = 0;
     } catch (error) {
       if (destroyed || controller.signal.aborted || error?.name === 'AbortError') return;
       img.hidden = true;
       setStatus(error?.message || 'Could not load image.', true);
+    } finally {
+      if (pageAbort === controller) pageAbort = null;
     }
   }
 
@@ -371,8 +378,7 @@ export function openBookReader({
       }
       pageIndex = 0;
       zoomIndex = 0;
-      syncChrome();
-      if (items.length) void showPage(0);
+      void showPage(0);
     } catch (error) {
       if (destroyed || controller.signal.aborted || error?.name === 'AbortError') return;
       setStatus(error?.message || 'Could not load companion maps and artwork.', true);

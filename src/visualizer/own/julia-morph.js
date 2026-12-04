@@ -13,12 +13,13 @@ export default function load(G) {
       '741ac9 da54f8 3c70ef',
       'df4825 ffbe55 c64294',
       '164c96 49d8d2 43976a',
-    ]) + `
+    ], { warp: 0 }) + `
 void main() {
     float t = u_time + seedPhase();
     // Both boundaries meet at -3/4. Ease the angular velocity to zero
     // at the join, so changing from the cardioid to the bulb is seamless.
-    float tour = mod(t * 0.014, 2.0);
+    float creep = 0.08 * clamp(u_trip.w, 0.0, 1.0) * sin(0.55 * u_trip.x);
+    float tour = mod(t * 0.014 + creep, 2.0);
     float a = 6.2831853 * smoothstep(0.0, 1.0, fract(tour));
     vec2 unit = vec2(cos(a), sin(a));
     vec2 c;
@@ -27,7 +28,7 @@ void main() {
     } else {
         c = vec2(-1.0, 0.0) + 0.25*vec2(unit.x, -unit.y);
     }
-    vec2 z = turn(0.06*sin(t*0.07)) * plane(v_uv) * 1.17;
+    vec2 z = turn(0.06*sin(t*0.07)) * plane(v_uv) * (1.17 * (1.0 + 0.07 * clamp(u_trip.w, 0.0, 1.0) * sin(0.35 * u_trip.x)));
     float trap = 2.0, braid = 0.0, age = 0.0;
     for (int i = 0; i < 56; i++) {
         z = vec2(z.x*z.x-z.y*z.y, 2.0*z.x*z.y) + c;

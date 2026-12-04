@@ -104,9 +104,19 @@
   min-height: 0;
   overflow: auto;
   display: grid;
+  /* Definite track so the image's max-height: 100% resolves and Fit shrinks it. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
   padding: 14px;
   background: #0b0e14;
+}
+
+.book-reader-stage.is-zoomed {
+  grid-template-columns: max-content;
+  grid-template-rows: max-content;
+  place-items: safe center;
+  place-content: safe center;
 }
 
 .book-reader-stage.is-panning {

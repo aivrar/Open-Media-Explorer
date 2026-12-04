@@ -356,7 +356,9 @@ test('as measured: Analytic Field Lab capped at 1x, Root Solver Bloom left out, 
   for (const id of ['escape_time_lab', 'procedural_field_lab', 'fractal_flame_lab', 'robot_foundry', 'cymatics']) assert.equal(SPEED_CAPS[id], undefined, id);
   assert.equal(SCENE_DRIFT.analytic_field_lab, false);
   assert.equal(SCENE_DRIFT.escape_time_lab, false);
-  for (const id of ['procedural_field_lab', 'fractal_flame_lab', 'robot_foundry', 'cymatics']) assert.equal(SCENE_DRIFT[id], undefined, `${id} drifts`);
+  for (const id of ['procedural_field_lab', 'fractal_flame_lab', 'cymatics']) assert.equal(SCENE_DRIFT[id], undefined, `${id} drifts`);
+  // Robot Foundry drifts too, all but its procession spacing (a lattice period).
+  assert.deepEqual(SCENE_DRIFT.robot_foundry, { exclude: ['crowd_spacing'] });
   for (const id of ['escape_time_lab', 'analytic_field_lab']) assert.ok(FX_CALM_SCENES.has(id), `${id} calm`);
   for (const id of NEW_IDS) assert.ok(!FX_NONE_SCENES.has(id), `${id} keeps its effects (under 0.085)`);
   for (const id of ['procedural_field_lab', 'fractal_flame_lab', 'robot_foundry', 'cymatics']) assert.ok(!FX_CALM_SCENES.has(id), id);

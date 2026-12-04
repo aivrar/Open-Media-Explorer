@@ -500,7 +500,7 @@ test('looks: a scene\'s colour-scheme list (a plain uniform), or Psychedelia\'s 
   assert.equal(startLook(shipLooks, sceneDefaults(ship, sceneById('burning_ship').defaults)), 5);
   assert.equal(currentLook(shipLooks, 2, 5), 2);
   assert.equal(currentLook(shipLooks, 99, 5), 5, 'out of range: the start');
-  assert.deepEqual(lookOverrides(sceneById('burning_ship'), ship, 1), { palette_type: 1 });
+  assert.deepEqual(lookOverrides(sceneById('burning_ship'), ship, 1), { palette_type: 1, zoom_depth: 9 });
   assert.deepEqual(lookOverrides(sceneById('nebula'), ship, null), { audio_react: 0.25 });
   // Presets (Psychedelia's smokePresets, on the scene or its metadata).
   const presetDef = {

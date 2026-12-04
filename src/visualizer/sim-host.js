@@ -163,6 +163,9 @@ export function createSimHost({
     /** The picture time this frame moved on by (0 on a still frame; at
      *  most SIM_MAX_DT): for the density host (density-host.js). */
     getFrameStep: () => visit?.step ?? 0,
+    /** The colour dance (creepPhase, huePhase, beatLevel, warpAmp), or null:
+     *  for the density host's display pass (density-host.js). */
+    getTrip: () => visit?.trip ?? null,
   });
   const Controls = Object.freeze({ getValues: () => visit?.values || {} });
   const SimMath = Object.create(Math, {
@@ -292,8 +295,9 @@ export function createSimHost({
 
     /** One frame of the scene: `values` as drawn, into `target` (null: the
      *  screen). The time given is what passed since its last frame, at most
-     *  SIM_MAX_DT; none for a still picture (its first frame too). */
-    draw(state, values, target) {
+     *  SIM_MAX_DT; none for a still picture (its first frame too).
+     *  `trip`: the colour dance's u_trip (color-dance.js), or null. */
+    draw(state, values, target, trip = null) {
       if (!visit || !context) return false;
       const time = Number(state.time) || 0;
       let dt = visit.last === null ? SIM_FIRST_DT : time - visit.last;
@@ -309,6 +313,7 @@ export function createSimHost({
       visit.target = target;
       visit.values = values;
       visit.sources = state.sources || null;
+      visit.trip = trip;
       if (dt > 0) { stir(dt, state.sources); stats.steps += 1; }
       const g = context;
       g.bindFramebuffer(g.FRAMEBUFFER, target);

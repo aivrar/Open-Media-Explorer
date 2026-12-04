@@ -51,7 +51,16 @@
  *     once (the worker's own measure jumps when it first has enough lit
  *     pixels to take a percentile instead of the brightest pixel, and when a
  *     pixel grows hot).
+ *
+ * The display pass alone (GPU, never the worker: no new picture) reads the
+ * colour dance (color-dance.js u_trip, through Renderer.getTrip): a slow,
+ * tiny swirl of the picture about its centre (inside a matching zoom in, so
+ * no edge shows) and a turn of its hues at each pixel's own luminance. Both
+ * scale with the dance's amount: at 0 (drift off, reduced motion, a still
+ * picture's start) the pass is exactly as without it.
  */
+
+import { LINEAR_COLOUR_GLSL } from './shader-math.js';
 
 /** Per quality: share (of one core the worker may be busy), budgetMs (one
  *  slice of work), scale and maxSide (the picture's size: a share of the
@@ -180,8 +189,27 @@ const FRAGMENT = [
   'uniform float u_mix;',
   'uniform float u_sharpness;',
   'uniform float u_zoom;',
+  'uniform vec4 u_trip;',
   'varying vec2 v_uv;',
   'const vec3 BACKGROUND = vec3(0.004, 0.005, 0.010);',
+  LINEAR_COLOUR_GLSL,
+  // The dance's swirl: at most 0.012 radians, inside a zoom in of 1.5%, so
+  // the turned corners stay on the picture.
+  'vec2 tripSwirl(vec2 uv, vec4 trip) {',
+  '  float amount = clamp(trip.w, 0.0, 1.0);',
+  '  vec2 p = (uv - 0.5) * (1.0 - 0.015 * amount);',
+  '  float a = amount * 0.012 * sin(6.2831853 * trip.x * 0.37 + length(p) * 4.0);',
+  '  float c = cos(a);',
+  '  float s = sin(a);',
+  '  return vec2(c * p.x - s * p.y, s * p.x + c * p.y) + 0.5;',
+  '}',
+  'vec3 tripHue(vec3 c, vec4 trip) {',
+  '  float amount = clamp(trip.w, 0.0, 1.0);',
+  '  if (amount <= 0.0) return c;',
+  '  vec3 linear = srgbToLinear(c);',
+  '  vec3 turned = rotateChroma(linear, 6.2831853 * trip.y);',
+  '  return linearToSrgb(mix(linear, turned, 0.6 * amount));',
+  '}',
   'vec3 picture(sampler2D tex, vec2 uv, vec2 texel) {',
   '  vec3 c = texture2D(tex, uv).rgb;',
   '  if (u_sharpness > 0.001) {',
@@ -192,10 +220,10 @@ const FRAGMENT = [
   '  return c;',
   '}',
   'void main() {',
-  '  vec2 uv = (v_uv - 0.5) / max(u_zoom, 1.0) + 0.5;',
+  '  vec2 uv = tripSwirl((v_uv - 0.5) / max(u_zoom, 1.0) + 0.5, u_trip);',
   '  vec3 back = u_has_back > 0.5 ? picture(u_back, uv, u_back_texel) : BACKGROUND;',
   '  vec3 front = u_has_front > 0.5 ? picture(u_front, uv, u_front_texel) : BACKGROUND;',
-  '  gl_FragColor = vec4(mix(back, front, u_mix), 1.0);',
+  '  gl_FragColor = vec4(tripHue(mix(back, front, u_mix), u_trip), 1.0);',
   '}',
 ].join('\n');
 
@@ -387,6 +415,7 @@ export function createDensityRenderer(G, {
       mix: gl.getUniformLocation(p, 'u_mix'),
       sharpness: gl.getUniformLocation(p, 'u_sharpness'),
       zoom: gl.getUniformLocation(p, 'u_zoom'),
+      trip: gl.getUniformLocation(p, 'u_trip'),
     };
     return true;
   };
@@ -714,6 +743,11 @@ export function createDensityRenderer(G, {
     gl.uniform1f(loc.mix, showFront ? this.mix : 0);
     gl.uniform1f(loc.sharpness, this.sharpness);
     gl.uniform1f(loc.zoom, Math.max(1, Number(Renderer.getViewZoom ? Renderer.getViewZoom() : 1) || 1));
+    // The colour dance (display only; the worker never sees it). None: neutral.
+    const trip = typeof Renderer.getTrip === 'function' ? Renderer.getTrip() : null;
+    if (loc.trip !== null && loc.trip !== undefined) {
+      gl.uniform4f(loc.trip, trip?.[0] || 0, trip?.[1] || 0, trip?.[2] || 0, trip?.[3] || 0);
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
     gl.enableVertexAttribArray(loc.position);
     gl.vertexAttribPointer(loc.position, 2, gl.FLOAT, false, 0, 0);

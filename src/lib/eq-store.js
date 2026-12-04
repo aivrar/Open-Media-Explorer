@@ -5,6 +5,7 @@ import { checkProfileStorageBudget, EQ_EXTRA_STORAGE_KEY, EQ_STORAGE_KEY, isComp
 export * from './eq-curve.js';
 
 export const EQ_VERSION = 1;
+export const MAX_EQ_PRESET_NAME = 80;
 export { EQ_EXTRA_STORAGE_KEY, EQ_STORAGE_KEY } from './profile-storage.js';
 
 function defineOwn(target, key, value) {
@@ -46,7 +47,7 @@ export function normalizeEqState(value) {
       defineOwn(customPresets, presetId, {
         ...normalizeEqCurve(preset),
         name: typeof preset.name === 'string' && preset.name.trim()
-          ? preset.name.trim().slice(0, 80)
+          ? truncateEqPresetName(preset.name.trim(), MAX_EQ_PRESET_NAME)
           : 'Custom preset',
       });
     }
@@ -164,12 +165,31 @@ export function setEqBypassed(eqState, itemId, favorited, bypassed) {
   return setScopedEq(state, itemId, stationCurve, { ...base, bypassed });
 }
 
+function truncateEqPresetName(name, limit) {
+  return name.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+}
+
+export function uniqueEqPresetName(name, existingNames = []) {
+  const label = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
+  const trimmed = truncateEqPresetName(label, MAX_EQ_PRESET_NAME);
+  if (!trimmed) return '';
+  const names = [...BUILT_IN_EQ_PRESETS.map((preset) => preset.name), ...existingNames];
+  const taken = new Set(names.map((n) => String(n).trim().replace(/\s+/g, ' ').toLowerCase()));
+  if (!taken.has(trimmed.toLowerCase())) return trimmed;
+  const base = trimmed.replace(/\s*\(\d+\)$/, '') || trimmed;
+  for (let n = 2; ; n++) {
+    const suffix = ` (${n})`;
+    const candidate = truncateEqPresetName(base, MAX_EQ_PRESET_NAME - suffix.length) + suffix;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
 export function setCustomEqPreset(eqState, presetId, name, curve) {
   const state = normalizeEqState(eqState);
   const key = typeof presetId === 'string' ? presetId.trim() : '';
   if (!isSafeCustomPresetKey(key)) return state;
   const safeName = typeof name === 'string' && name.trim()
-    ? name.trim().slice(0, 80)
+    ? truncateEqPresetName(name.trim(), MAX_EQ_PRESET_NAME)
     : 'Custom preset';
   return {
     ...state,

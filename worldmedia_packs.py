@@ -5,6 +5,7 @@ import ipaddress
 import io
 import json
 import os
+import posixpath
 import re
 import stat
 import subprocess
@@ -20,7 +21,7 @@ from threading import Event
 from urllib.parse import unquote, unquote_plus, urlsplit
 
 from worldmedia_backup import (
-    FAVORITE_GROUPS_KEY, MAX_PROFILE_FILE_BYTES, SOURCE_NAMES, _check_state_folder, _clean_text, _destination,
+    FAVORITE_GROUPS_KEY, MAX_PROFILE_FILE_BYTES, SOURCE_NAMES, BackupError, _check_state_folder, _clean_text, _destination,
     _stream_candidates, _export_url, _favorites_from_profile, _publish, _read_state_file,
     _extra_profile_copy, _profile_copy, _station_stream_edits, favorite_names, safe_export_name,
 )
@@ -34,6 +35,7 @@ from worldmedia_runtime import (
     PROFILE_TRANSFER_FILENAME, copied_profile_values,
 )
 from worldmedia_computer_art import find_art_ffmpeg
+from worldmedia_computer_stars import COMPUTER_STARS_FILENAME
 from worldmedia_media import _is_global_address
 from worldmedia_security import ApiError, sanitize_filename
 from worldmedia_station_images import (
@@ -49,42 +51,83 @@ IMPORT_BODY_LIMIT = MAX_ENCODED_ZIP + MAX_PROFILE_FILE_BYTES
 TYPES = ('radio', 'tv', 'audio', 'video')
 PICTURE_EXT = {'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif'}
 _ID = re.compile(r'[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,255}\Z')
-_LOCAL_HOST = re.compile(r'(?:^|\.)(?:local|localhost|localdomain|lan|internal|home|arpa)$', re.I)
+_LOCAL_HOST = re.compile(r'(?:^|\.)(?:local|localhost|localdomain|lan|internal|intranet|corp|home|arpa)$', re.I)
+# Keys that name a secret, a signature, a session or the account holder. Any key
+# whose compact form or any camelCase/_/-/. word is listed here is withheld.
 _CREDENTIAL_KEYS = set((
-    'token key apikey auth sig signature pass password passwd pwd secret session sess sid jwt bearer cookie '
-    'cred credentials hmac hash nonce exp expires user username email account login pin code clientsecret '
-    'accesstoken refreshtoken idtoken hdnts hdnea jsessionid phpsessid'
+    'token key apikey auth oauth sig sign signature pass password passwd pwd secret session sess sid jwt bearer '
+    'cookie cred credential credentials hmac hash md5 nonce exp expires policy user username email login pin code '
+    'account authorization authz access authorizationcode ticket sec otp secretkey signed sts srt srtpassphrase '
+    'clientsecret accesstoken refreshtoken idtoken authtoken hdnts hdnea hdntl jsessionid phpsessid '
+    'wmsauthsign wowzatokenhash sessionid sessid sessionkey accesskey authkey privatekey streamkey passkey '
+    'userpass usertoken'
 ).split())
-_PUBLIC_KEYS = set((
+# Public stream, picture and ad selectors observed in portable feeds.
+_PUBLIC_QUERY_KEYS = frozenset((
     'format codec type channel ch stream station quality bitrate br lang language region country profile mount '
-    'feed live audio video resolution res ext output mode playlist hls mp3 aac kbps bandwidth variant category '
-    'genre sort limit page version v id '
-    'channel_id ch_id stream_id station_id service network provider source src device platform app client player '
-    'program content media brand protocol proto vcodec acodec abr adaptive auto hd sd fps rate channels sub subtitle '
-    'captions cc audio_only dvr timeshift lowlatency ll locale tz timezone geo market affiliate dist partner '
-    'callsign freq band fm am dab radio icy icy_metadata epg guide group list cat subcat tag tags name title slug index master manifest '
-    'track m3u8 dash mp4 ts ogg opus flac '
-    'w h width height size s q f c r p m l d scale crop fit bg color theme icon logo img image thumb cover art '
-    'poster raw dl ver rev rel dpr ixlib rect cb cachebuster redirect next url redirect_uri '
-    'playlist_id is_lat dnt us_privacy coppa gdpr server_side_ads terminate bmodel profile_limit profile_floor '
-    'app_name app_version device_id device_make device_model device_type device_version device_dnt '
-    'device_lat device_lon advertising_id embed_partner studio_id content_rating content_type rdid '
-    'samsung_app_name samsung_app_domain include_device_ua include_extended_events client_time dai_ah ref '
-    'imafw_csid imafw_description_url imafw_fw_h_referer imafw_fw_did imafw_fw_is_lat '
-    'imafw_fw_vcid2 imafw_fw_app_bundle imafw_fw_us_privacy imafw_is_lat'
+    'app app_domain app_name app_version artist audio audio_only auto banner bandwidth direct '
+    'brand cachebuster callsign captions category cb cc channel_id channels ch_id client client_time '
+    'color content content_rating content_type coppa crop dai_ah dash device device_dnt device_id '
+    'device_lat device_lon device_make device_model device_type device_version dist dnt dpr dvr embed_partner '
+    'epg ext f feed file fit fm fps freq gdpr geo genre group guide h hd height hls i icy icy_metadata id '
+    'imafw_csid imafw_description_url imafw_fw_app_bundle imafw_fw_did imafw_fw_h_referer imafw_fw_is_lat '
+    'imafw_fw_us_privacy imafw_fw_vcid2 imafw_is_lat include_device_ua include_extended_events index is_lat '
+    'ixlib kbps l limit list live ll locale logo lowlatency m manifest market master media mode '
+    'mp mp3 mp4 m3u8 name network next ogg opus output page partner platform player playlist playlist_id poster '
+    'profile_floor profile_limit program proto protocol provider q r radio rate raw rdid rect redirect '
+    'redirect_uri ref rel res resolution rev samsung_app_domain samsung_app_name scale sd server_side_ads '
+    'service size slug sort source src station_id stream_id studio_id sub subcat subtitle tag tags terminate '
+    'theme thumb timeshift title track ts tz timezone updated url us_privacy usqp v variant vcodec ver version '
+    'video w width x audio_lang acodec abr advertising_id affiliate am art aw_collection_id aw_episode_id '
+    'awparams bg bmodel c cat cover dab dl flac icon image img s utm_source utm_medium utm_campaign '
+    'utm_content utm_term'
 ).split())
-_PRIVATE_PATH = re.compile(
-    r'(?:^|[/;~&])(?:hdnts|hdnea)[=/]|/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+'
-    r'|/(?:live|movie|series)/[^/]+/[^/]+/[0-9]+(?:\.[A-Za-z0-9]{1,5})?/?$', re.I,
+_PUBLIC_VENDOR_KEYS = frozenset((
+    'ads.vf ads.xumo_channel_id ads.appname ads.appversion ads.device_id ads.gdpr '
+    'ads._fw_app_bundle ads._fw_content_language ads._fw_did ads._fw_content_rating '
+    'aw_0_awz.listenerid aw_0_1st.playerid listenerid'
+).split())
+# Substrings that mark a secret even inside a single run-together word (wowzatokenhash, txSecret, sessionid).
+_CREDENTIAL_PARTS = ('token', 'secret', 'passw', 'signature', 'credential', 'session')
+# A path segment with one of these names is followed by the secret itself (/token/abc/...).
+# Plain words such as user, session, channel or live are public directory names.
+_PATH_SECRET_SEGMENTS = frozenset((
+    'token key apikey auth oauth sig signature pass password passwd pwd secret jwt bearer cookie cred '
+    'credential credentials accesstoken authtoken refreshtoken idtoken clientsecret hdnts hdnea hdntl '
+    'wmsauthsign authorization ticket passphrase username account'
+).split())
+_PATH_SECRET_WORDS = frozenset(('token', 'secret', 'signature', 'password', 'passwd', 'credential', 'credentials'))
+# Session-named path segments only hide a secret when an opaque value follows them.
+_PATH_SESSION_SEGMENTS = frozenset(('session', 'sessionid', 'sess', 'sid'))
+_XTREAM_PATH = re.compile(
+    r'/(?:live|movie|series)/[^/;]+/[^/;]+/[0-9]+(?:\.[A-Za-z0-9]+)?(?=[/;]|$)'
+    r'|^/[^/;]+/[^/;]+/[0-9]+\.(?:ts|m3u8|mp4|mkv)(?=[/;]|$)', re.I,
 )
+# Public HLS event manifests use a numeric event ID and a named rendition directory.
+_PUBLIC_EVENT_PATH = re.compile(r'/hls/live/[0-9]+/[A-Za-z0-9_-]+/[0-9]+\.m3u8/?$', re.I)
+_SIGNED_PATH = re.compile(r'(?:^|[/;~&])(?:hdnts|hdnea|hdntl)[=/]', re.I)
 
 
-_CHANNEL_ID_KEYS = frozenset(('channel_id', 'ch_id', 'channel', 'stream_id', 'station_id', 'playlist_id'))
 _KEY_WORD = re.compile(r'[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+')
-_PUBLIC_CHANNEL_ID = re.compile(r'[0-9a-f]{24}(?:-[0-9a-f]{24})?|[0-9]{1,24}', re.I)
-_MACRO = re.compile(r'(?:tifa:)?(?:\{[A-Za-z0-9_]{1,64}\}|\[[A-Za-z0-9_]{1,64}\]|\$[A-Za-z_][A-Za-z0-9_]{0,63}|\$\{[A-Za-z_][A-Za-z0-9_]{0,63}\})')
+# Ad and app template placeholders: {PSID}, {{DEVICE_ID}}, [UUID], $DEVICE_MAKE, ${X}, ~LSID~ (AdsWizz/Triton).
+_MACRO = re.compile(r'(?:tifa:)?(?:\{\{?[A-Za-z0-9_.]{1,64}\}\}?|\[[A-Za-z0-9_]{1,64}\]|\$[A-Za-z_][A-Za-z0-9_]{0,63}'
+                    r'|\$\{[A-Za-z_][A-Za-z0-9_]{0,63}\}|~[A-Za-z0-9_]{1,64}~)')
+_ANY_MACRO = re.compile(r'\{\{?[A-Za-z0-9_.]{1,64}\}\}?|\[[A-Za-z0-9_.]{1,64}\]|\$\{?[A-Za-z_][A-Za-z0-9_]{0,63}\}?'
+                        r'|~[A-Za-z0-9_]{1,64}~')
 _SESSION_MACROS = re.compile(r'(?:\{(?:uuid|psid)\}|\[(?:uuid|psid)\]|\$(?:uuid|psid)|\$\{(?:uuid|psid)\})', re.I)
-_PATH_CREDENTIAL_WORDS = frozenset(('token', 'secret', 'signature', 'password', 'passwd', 'credential', 'credentials'))
+_JWT = re.compile(r'eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*')
+_SECRET_VALUE = re.compile(
+    r'(?<![A-Za-z0-9])(?:AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{20,}|'
+    r'(?:sk_live_|rk_live_|glpat-)[A-Za-z0-9_-]{12,})'
+)
+_EMBEDDED_ADDRESS = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*:/|(?:file|data|javascript|vbscript|blob):|//', re.I)
+_IPV4_SYNTAX = re.compile(r'(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*', re.I)
+_NESTED_ADDRESS_KEYS = frozenset(('url', 'next', 'redirect', 'redirect_uri', 'src'))
+_TEXT_ADDRESS = re.compile(r'(?<![\w/])(?:[A-Za-z][A-Za-z0-9+.-]*://|//)[^\s<>"]*', re.I)
+_EMAIL = re.compile(r'[^\s@:/]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+')
+# Letters (any script), digits and the punctuation public selectors use. Never
+# ; = & ? # % @ quotes, angle brackets, backslashes or control characters.
+_PUBLIC_VALUE = re.compile(r'[\w.~,:/+ ()!*|$\[\]{}-]{1,512}')
 _MAX_NESTED_URLS = 4
 
 
@@ -95,91 +138,208 @@ def _key_words(key):
 
 def _credential_key(key):
     lowered = key.lower()
-    return (re.sub(r'[_.-]', '', lowered) in _CREDENTIAL_KEYS or lowered.startswith('x-amz-')
+    compact = re.sub(r'[_.-]', '', lowered)
+    return (compact in _CREDENTIAL_KEYS or lowered.startswith(('x-amz-', 'x-goog-', 'x-oss-'))
+            or any(part in compact for part in _CREDENTIAL_PARTS)
             or any(word in _CREDENTIAL_KEYS for word in _key_words(key)))
 
 
 def _credential_segment(part):
     key = part.lower()
-    return (re.sub(r'[_.-]', '', key) in _CREDENTIAL_KEYS or key.startswith('x-amz-')
-            or bool(_PATH_CREDENTIAL_WORDS.intersection(_key_words(part))))
-
-
-def _case_transitions(text):
-    letters = [c.isupper() for c in text if c.isalpha()]
-    return sum(a != b for a, b in zip(letters, letters[1:]))
+    compact = re.sub(r'[_.-]', '', key)
+    return (compact in _PATH_SECRET_SEGMENTS or key.startswith('x-amz-')
+            or bool(_PATH_SECRET_WORDS.intersection(_key_words(part))))
 
 
 def _opaque(value):
-    """True for values that look like a private token rather than a public selection."""
-    if value.isdecimal():
-        return len(value) > 12
-    parts = [part for part in re.split(r'[^A-Za-z0-9]+', value) if part]
-    if re.fullmatch(r'[0-9a-fA-F]{8,}', ''.join(parts)) or re.search(r'[0-9a-fA-F]{8,}', value):
-        return True
-    return any(len(part) > 32 or _case_transitions(part) >= 4 or (len(part) >= 12 and not part.isalpha())
-               for part in parts)
+    """True for a value shaped like a digest, signature or random secret.
+
+    Public channel, device, content and cache IDs (UUIDs, 24-hex channel IDs,
+    32-hex MD5 cache keys, 11-character video IDs, timestamps) stay shareable.
+    """
+    for run in re.findall(r'[A-Za-z0-9+/_=-]+', value):
+        bare = re.sub(r'[-_=]', '', run)
+        if len(bare) >= 40 and re.fullmatch(r'[0-9a-fA-F]+', bare):
+            return True
+        if (len(bare) >= 40 and re.search(r'[a-z]', bare) and re.search(r'[A-Z]', bare)
+                and re.search(r'[0-9]', bare)):
+            return True
+    return False
 
 
-def _parameter_problem(pair, depth=0, *, query=True):
-    """Return '' for a shareable query or matrix pair, otherwise a short withheld reason."""
-    if not pair:
+def _random_token(value):
+    """Withhold long alphanumeric runs, digests and encoded tokens on unlisted keys."""
+    for run in re.findall(r'[A-Za-z0-9+/_=-]{16,}', value):
+        if re.search(r'[A-Za-z0-9]{16}', run) or re.fullmatch(r'[0-9a-fA-F]{16,}', re.sub(r'[-_=]', '', run)):
+            return True
+        # Keep slugs such as my-station-2024 and News-Radio2. A separator alone
+        # does not make a mixed-case or mixed-alphanumeric token a slug.
+        pieces = re.split(r'[-_/]+', run.strip('/'))
+        if any(not re.fullmatch(r'(?:[A-Z]?[a-z]+|[A-Z]+)?[0-9]*', piece) for piece in pieces):
+            return True
+    return False
+
+
+def _parameter_problem(pair, depth=0, *, query=True, host=''):
+    """Return '' for a shareable query or matrix pair, otherwise a short withheld reason.
+
+    Withhold credential keys, even for short values. Unlisted query keys pass
+    with short plain values (vid=12345) but not with token-shaped ones, and
+    every value still goes through the checks below.
+    """
+    # Empty pairs and the bare '?/' some Shoutcast redirectors append carry nothing.
+    if not pair or (query and re.fullmatch(r'=?/?', pair)):
         return ''
     raw_key, sep, raw_value = pair.partition('=')
     decode = unquote_plus if query else unquote
     key, value = decode(raw_key), decode(raw_value)
-    if not re.fullmatch(r'[A-Za-z0-9._-]{1,64}', key):
+    if not query and not sep:
+        # A bare matrix part is a Shoutcast file name: /;stream.mp3, /;*.mp3
+        return 'credential' if _credential_key(key) or _opaque(key) else ''
+    # Path keys may be long public picture IDs (googleusercontent .../<id>=w300).
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,64}' if query else r'[A-Za-z0-9._-]{1,256}', key):
         return 'unsafe_value'
-    if _credential_key(key):
-        if query and key.lower() == 'sid' and _SESSION_MACROS.fullmatch(value):
+    lower_key = key.lower()
+    if query:
+        if lower_key == 'sid' and _SESSION_MACROS.fullmatch(value):
             return ''
+    public_account = (query and lower_key == 'account' and host == 'takeoff.jetstre.am'
+                      and re.fullmatch(r'[A-Za-z][A-Za-z0-9-]{0,31}', value))
+    public_timestamp = query and lower_key == 'aw_0_1st.skey' and re.fullmatch(r'[0-9]{10}', value)
+    public_selector = public_account or public_timestamp
+    if _credential_key(key) and not public_selector:
         return 'credential'
-    public_key = re.sub(r'[_.-]+', '_', key.lower())
-    if public_key not in _PUBLIC_KEYS:
-        public_key = '_'.join(_key_words(key))
-    if not sep:
-        return '' if public_key in _PUBLIC_KEYS else 'unsafe_value'
-    # DistroTV's public ad video selector uses an 11-character ID.
-    if query and key.lower() == 'ads.vf' and re.fullmatch(r'[A-Za-z0-9_-]{11}', value):
-        return ''
-    if public_key not in _PUBLIC_KEYS:
-        return 'unsafe_value'
+    words = '_'.join(_key_words(key))
+    unlisted = False
+    if query and not public_selector:
+        public_key = re.sub(r'[_.-]+', '_', lower_key)
+        vendor_key = re.sub(r'(?<=[a-z])(?=[A-Z])', '_', key).lower()
+        unlisted = (public_key not in _PUBLIC_QUERY_KEYS and words not in _PUBLIC_QUERY_KEYS
+                    and vendor_key not in _PUBLIC_VENDOR_KEYS)
+        if unlisted:
+            # A raw '+' can be part of Base64 or a separator between words.
+            token_value = unquote(raw_value.replace('+', '-'))
+            if _random_token(_ANY_MACRO.sub('', token_value)):
+                return 'opaque_token'
     if not value or _MACRO.fullmatch(value):
         return ''
+    if _JWT.search(value) or _EMAIL.search(value) or _SECRET_VALUE.search(value):
+        return 'credential'
     if re.match(r'https?://', value, re.I):
         if depth < _MAX_NESTED_URLS and value == value.strip() and _share_url(value, depth + 1):
             return ''
         return 'nested_address'
-    if (not re.fullmatch(r'[A-Za-z0-9._~,:/+ -]{1,128}', value) or value != value.strip()
-            or value.startswith(('/', '~')) or re.match(r'[A-Za-z][A-Za-z0-9+.-]*:', value)):
+    # A mount point (?mp=/stream) is public; a protocol-relative //host or ~home path is not.
+    # Selectors such as urn:bbc:..., companionAds:true or tifa:... are not addresses.
+    if (not _PUBLIC_VALUE.fullmatch(value) or value != value.strip() or value.startswith('~')
+            or _EMBEDDED_ADDRESS.search(value) or _private_path(value)):
         return 'unsafe_value'
-    if public_key in _CHANNEL_ID_KEYS and _PUBLIC_CHANNEL_ID.fullmatch(value):
+    if query:
+        schemeless_url = unlisted and '/' in value and not value.startswith('/')
+        if (words in _NESTED_ADDRESS_KEYS or schemeless_url) and _private_nested_host(value):
+            return 'nested_address'
+        if '/' in value and (problem := _path_parameters_problem(value)):
+            return problem
+    # Google Images thumbnails (encrypted-tbn0.gstatic.com/images?q=tbn:ANd9Gc...) are public picture IDs.
+    if query and host.endswith('.gstatic.com') and key == 'q' and re.fullmatch(r'tbn:ANd9Gc[A-Za-z0-9_-]{20,120}', value):
         return ''
-    return 'opaque_token' if _opaque(value) or (public_key == 'id' and value.isalpha() and len(value) > 10) else ''
+    return 'opaque_token' if _opaque(_ANY_MACRO.sub('', value)) else ''
+
+
+def _path_pairs(part):
+    """key=value selectors inside one path segment.
+
+    Packagers chain them: x=4, manifest(format=m3u8-cmaf),
+    main-audio_spa=128000-video=1500000.m3u8 (pairs audio_spa=128000 and
+    video=1500000.m3u8). Every key in the chain is checked, so 1-token=abc is
+    still a credential. Base64 padding (chunklist_t64MjQwcA==.m3u8) is no pair.
+    """
+    if '=' not in part:
+        return []
+    if not _credential_key(part.split('=', 1)[0]) and re.fullmatch(
+            r'[A-Za-z0-9+_-]+={1,2}(?:\.[A-Za-z0-9]{1,5})?', part):
+        return []
+    tokens = part.split('=')
+    pairs = []
+    for index in range(len(tokens) - 1):
+        key = tokens[index]
+        if index and not _credential_key(key):
+            key = key.rsplit('-', 1)[-1]
+        value = tokens[index + 1]
+        if index + 1 < len(tokens) - 1 and '-' in value:
+            value = value.rsplit('-', 1)[0]
+        pairs.append(key + '=' + value)
+    return pairs
 
 
 def _public_parameter(pair):
     return not _parameter_problem(pair)
 
 
+def _private_ipv4(host):
+    # Browsers also accept short, octal and hexadecimal IPv4 spellings.
+    if not _IPV4_SYNTAX.fullmatch(host):
+        return False
+    try:
+        return not _is_global_address(str(ipaddress.IPv4Address(host)))
+    except ValueError:
+        return True
+
+
+def _private_nested_host(value):
+    # A redirect-like selector can contain an address without a scheme.
+    authority = value.lstrip('/').split('/', 1)[0]
+    if authority.startswith('['):
+        host, _, _ = authority[1:].partition(']')
+        return not _is_global_address(host)
+    host, _, port = authority.lower().partition(':')
+    if (port and not port.isdecimal()) or ('.' not in host and '/' not in value and host != 'localhost'):
+        return False
+    try:
+        host = host.encode('idna').decode('ascii').rstrip('.')
+    except UnicodeError:
+        return True
+    return bool(_LOCAL_HOST.search(host)) or _private_ipv4(host)
+
+
+def _private_path(path, host=''):
+    if _JWT.search(path) or _SECRET_VALUE.search(path) or _EMAIL.search(path) or _SIGNED_PATH.search(path):
+        return True
+    event_host = host.endswith('.akamaized.net') or host == 'vidaa.kableone.com'
+    return any(_XTREAM_PATH.search(candidate) and not (event_host and _PUBLIC_EVENT_PATH.search(candidate))
+               for candidate in (path, posixpath.normpath(path)))
+
+
 def _parameters_problem(url, depth=0):
     parsed = urlsplit(url)
+    host = parsed.hostname.rstrip('.').lower()
     for pair in re.split(r'[&;]', parsed.query) if parsed.query else ():
-        if problem := _parameter_problem(pair, depth):
+        if problem := _parameter_problem(pair, depth, host=host):
             return problem
-    path = unquote(parsed.path)
-    if '%' in path or '?' in path or '#' in path:
+    return _path_parameters_problem(unquote(parsed.path), depth)
+
+
+def _path_parameters_problem(path, depth=0):
+    if any(marker in path for marker in ('%', '?', '#', '@', '://', '//')):
         return 'unsafe_path'
     for segment in path.split('/'):
         head, *matrix = segment.split(';')
         for pair in matrix:
             if problem := _parameter_problem(pair, depth, query=False):
                 return problem
-        for part in re.split(r'[~&]', head):
-            if '=' in part and (problem := _parameter_problem(part, depth, query=False)):
-                return problem
+        for part in re.split(r'[~&,()]', head):
+            for pair in _path_pairs(part):
+                if problem := _parameter_problem(pair, depth, query=False):
+                    return problem
     parts = re.split(r'[/;~&]', path)
-    return 'credential_path' if any(_credential_segment(part) for part in parts[:-1]) else ''
+    for index, part in enumerate(parts[:-1]):
+        if _credential_segment(part):
+            return 'credential_path'
+        following = parts[index + 1]
+        if re.sub(r'[_.-]', '', part.lower()) in _PATH_SESSION_SEGMENTS and (
+                following and not (following.isascii() and following.isdecimal())):
+            return 'credential_path'
+    return ''
 
 
 def _public_parameters(url, depth=0):
@@ -207,8 +367,10 @@ def _text(value, limit, policy=None):
                 return '[withheld]'
             return '[private address]' if problem else url
 
-        value = re.sub(r'(?:https?|file)://[^\s<>"]*',
-                       replace, value.replace('\u061c', ''), flags=re.I)
+        value = _TEXT_ADDRESS.sub(replace, value.replace('\u061c', ''))
+        value = _JWT.sub('[withheld]', value)
+        value = _EMAIL.sub('[withheld]', value)
+        value = _SECRET_VALUE.sub('[withheld]', value)
     return _clean_text(value, limit).strip()
 
 
@@ -234,21 +396,14 @@ def _public_address(value):
     except UnicodeError:
         return ''
     decoded = unquote(parsed.path)
-    if (parsed.fragment or '%' in parsed.netloc or _LOCAL_HOST.search(host)
-            or ('.' not in host and ':' not in host) or _PRIVATE_PATH.search(decoded)
+    if ('#' in url or '%' in parsed.netloc or _LOCAL_HOST.search(host)
+            or ('.' not in host and ':' not in host) or _private_path(decoded, host)
             or re.search(r'[\x00-\x1f\x7f\\\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]', decoded)):
         return ''
     if ':' not in host and not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]*[a-z0-9])?', label)
                                    for label in host.split('.')):
         return ''
-    # Browsers also accept short, octal and hexadecimal IPv4 spellings.
-    if re.fullmatch(r'(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*', host, re.I):
-        try:
-            if not _is_global_address(str(ipaddress.IPv4Address(host))):
-                return ''
-        except ValueError:
-            return ''
-    return url
+    return '' if _private_ipv4(host) else url
 
 
 def _share_url(value, depth=0):
@@ -310,7 +465,8 @@ def _categories(value):
 
 def _valid_id(value):
     return (isinstance(value, str) and _ID.fullmatch(value) and not value.startswith('computer:')
-            and value not in ('__proto__', 'constructor', 'prototype'))
+            and value not in ('__proto__', 'constructor', 'prototype')
+            and not _JWT.search(value) and not _SECRET_VALUE.search(value))
 
 
 def _favorite(row, policy):
@@ -467,9 +623,9 @@ def _legacy_images(values):
 
 
 _SHRINK_PIPES = {'image/png': 'png_pipe', 'image/jpeg': 'jpeg_pipe', 'image/webp': 'webp_pipe'}
-# (max edge, minimum current size, encoder settings). Step down only as far as the pack budget needs.
-_SHRINK_TIERS = ((512, 64 * 1024, None), (384, 32 * 1024, ('mjpeg', 8)),
-                 (256, 16 * 1024, ('mjpeg', 12)), (192, 8 * 1024, ('mjpeg', 18)))
+_MIN_SHRINK_BYTES = 64 * 1024
+# (max edge, JPEG quality). The first tier tries PNG for non-JPEG artwork.
+_SHRINK_TIERS = ((512, 4), (384, 8), (256, 12), (192, 18))
 _SHRINK_WORKERS = 2
 _SHRINK_DEADLINE = 90.0
 
@@ -482,27 +638,23 @@ def _shrink_pack_image(data, mime, ffmpeg_path, *, edge=512, codec='mjpeg', qual
         return None
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == 'nt' else 0
     encoder = ['-c:v', 'png', '-compression_level', '9'] if codec == 'png' else ['-c:v', 'mjpeg', '-q:v', str(quality)]
+    if codec == 'png' and _has_alpha(data, mime):
+        encoder += ['-pix_fmt', 'rgba']
+    cmd = [
+        ffmpeg_path, '-nostdin', '-hide_banner', '-v', 'error', '-filter_threads', '1',
+        '-protocol_whitelist', 'pipe', '-format_whitelist', pipe, '-f', pipe, '-i', 'pipe:0',
+        '-frames:v', '1', '-an', '-sn', '-dn', '-map_metadata', '-1',
+        '-vf', f"scale=w='min(iw,{int(edge)})':h='min(ih,{int(edge)})':force_original_aspect_ratio=decrease",
+        *encoder, '-threads', '1', '-f', 'image2pipe', 'pipe:1',
+    ]
+    timeout = min(10.0, deadline - time.monotonic())
+    if timeout <= 0 or (stop is not None and stop.is_set()):
+        return None
     try:
-        with tempfile.TemporaryDirectory(prefix='pack-image-') as folder:
-            src_path = Path(folder) / 'input.bin'
-            dst_path = Path(folder) / ('output.png' if codec == 'png' else 'output.jpg')
-            src_path.write_bytes(data)
-            cmd = [
-                ffmpeg_path, '-nostdin', '-hide_banner', '-v', 'error', '-y', '-filter_threads', '1',
-                '-protocol_whitelist', 'file', '-format_whitelist', pipe, '-f', pipe, '-i', str(src_path),
-                '-frames:v', '1', '-an', '-sn', '-dn', '-map_metadata', '-1',
-                '-vf', f"scale=w='min(iw,{int(edge)})':h='min(ih,{int(edge)})':force_original_aspect_ratio=decrease",
-                *encoder, '-threads', '1', '-f', 'image2', '-update', '1', str(dst_path),
-            ]
-            timeout = min(10.0, deadline - time.monotonic())
-            if timeout <= 0 or (stop is not None and stop.is_set()):
-                return None
-            result = subprocess.run(cmd, shell=False, creationflags=flags, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
-            if result.returncode != 0 or dst_path.stat().st_size >= len(data):
-                return None
-            raw = dst_path.read_bytes()
-        if not raw or len(raw) >= len(data):
+        result = subprocess.run(cmd, shell=False, creationflags=flags, input=data,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
+        raw = result.stdout
+        if result.returncode != 0 or not raw or len(raw) >= len(data):
             return None
         clean, out_mime = validated_picture(raw)
         ext = PICTURE_EXT.get(out_mime)
@@ -511,29 +663,59 @@ def _shrink_pack_image(data, mime, ffmpeg_path, *, edge=512, codec='mjpeg', qual
         return None
 
 
+def _has_alpha(data, mime):
+    """True when a PNG or WebP picture may carry transparency (logos on clear backgrounds)."""
+    if mime == 'image/png':
+        if len(data) > 25 and data[25] in (4, 6):
+            return True
+        offset = 8
+        while offset + 8 <= len(data):
+            length = int.from_bytes(data[offset:offset + 4], 'big')
+            kind = data[offset + 4:offset + 8]
+            if kind == b'tRNS':
+                return True
+            if kind == b'IDAT':
+                break
+            offset += 12 + length
+    if mime == 'image/webp':
+        chunk = data[12:16]
+        if chunk == b'VP8L':
+            return len(data) > 24 and bool(data[24] & 0x10)
+        return chunk == b'VP8X' and len(data) > 20 and bool(data[20] & 0x10)
+    return False
+
+
 def _tier_shrink(raw, mime, tier, ffmpeg_path, deadline, stop):
-    """Re-encode from the original bytes for one compaction tier."""
-    edge, _, setting = tier
+    """Re-encode from the original bytes for one compaction tier.
+
+    Every picture in a tier gets the same edge. Transparent pictures stay PNG at
+    every tier so their clear background never turns black; opaque pictures use
+    the tier's JPEG quality.
+    """
+    edge, quality = tier
     limits = {'deadline': deadline, 'stop': stop}
-    if setting is not None:
-        return _shrink_pack_image(raw, mime, ffmpeg_path, edge=edge, codec=setting[0], quality=setting[1], **limits)
-    if mime == 'image/jpeg':
-        return _shrink_pack_image(raw, mime, ffmpeg_path, edge=edge, codec='mjpeg', quality=4, **limits)
-    # PNG first keeps transparency. Use JPEG when PNG is no smaller or still heavy.
+    if _has_alpha(raw, mime):
+        return _shrink_pack_image(raw, mime, ffmpeg_path, edge=edge, codec='png', **limits)
+    if tier != _SHRINK_TIERS[0] or mime == 'image/jpeg':
+        return _shrink_pack_image(raw, mime, ffmpeg_path, edge=edge, codec='mjpeg', quality=quality, **limits)
     best = _shrink_pack_image(raw, mime, ffmpeg_path, edge=edge, codec='png', **limits)
-    if (best is None or len(best[0]) > tier[1]) and not stop.is_set() and time.monotonic() < deadline:
-        jpeg = _shrink_pack_image(raw, mime, ffmpeg_path, edge=edge, codec='mjpeg', quality=4, **limits)
+    if (best is None or len(best[0]) > _MIN_SHRINK_BYTES) and not stop.is_set() and time.monotonic() < deadline:
+        jpeg = _shrink_pack_image(raw, mime, ffmpeg_path, edge=edge, codec='mjpeg', quality=quality, **limits)
         if jpeg is not None and (best is None or len(jpeg[0]) < len(best[0])):
             best = jpeg
     return best
 
 
 def _compact_images(entries, paths, fits):
-    """Shrink the largest pictures first, one tier at a time, until the pack fits its budget."""
-    smallest = _SHRINK_TIERS[-1][1]
-    eligible = [e for e in entries if e['raw_mime'] in _SHRINK_PIPES and len(e['data']) > smallest]
+    """Step every oversized picture down together, one tier at a time, until the pack fits.
+
+    Each tier processes all eligible originals, largest first. Only a completed
+    tier is published to the pack. Small icons stay byte-for-byte untouched.
+    """
+    eligible = [e for e in entries if e['raw_mime'] in _SHRINK_PIPES and len(e['raw']) > _MIN_SHRINK_BYTES]
     if not eligible:
         return
+    eligible.sort(key=lambda entry: len(entry['raw']), reverse=True)
     deadline = time.monotonic() + _SHRINK_DEADLINE
     ffmpeg_path = find_art_ffmpeg(paths)
     if not ffmpeg_path:
@@ -542,11 +724,14 @@ def _compact_images(entries, paths, fits):
     pool = ThreadPoolExecutor(_SHRINK_WORKERS, thread_name_prefix='pack-image')
     try:
         for tier in _SHRINK_TIERS:
-            pending = iter(sorted(eligible, key=lambda e: len(e['data']), reverse=True))
+            if fits():
+                return
+            pending = iter(eligible)
             running = {}
-            while not fits() and time.monotonic() < deadline:
+            updates = []
+            while time.monotonic() < deadline:
                 while len(running) < _SHRINK_WORKERS and time.monotonic() < deadline:
-                    entry = next((e for e in pending if len(e['data']) > tier[1]), None)
+                    entry = next(pending, None)
                     if entry is None:
                         break
                     future = pool.submit(_tier_shrink, entry['raw'], entry['raw_mime'], tier, ffmpeg_path, deadline, stop)
@@ -558,14 +743,14 @@ def _compact_images(entries, paths, fits):
                     entry = running.pop(future)
                     result = future.result()
                     if result is not None and len(result[0]) < len(entry['data']):
-                        entry['data'], entry['mime'], entry['ext'] = result
-                        entry['digest'] = hashlib.sha256(entry['data']).hexdigest()
-                        if fits():
-                            return
+                        updates.append((entry, result))
             if time.monotonic() >= deadline:
                 return
+            for entry, result in updates:
+                entry['data'], entry['mime'], entry['ext'] = result
+                entry['digest'] = hashlib.sha256(entry['data']).hexdigest()
     finally:
-        # Stop follow-up encodes and join active jobs so their temporary files are removed.
+        # Stop follow-up encodes and wait for active FFmpeg jobs to exit.
         stop.set()
         pool.shutdown(wait=True, cancel_futures=True)
 
@@ -690,6 +875,32 @@ def _write_pack(archive, members, manifest, attachments, images, token, *, paths
     return written, skipped_images
 
 
+MAX_COMPUTER_STARS_BYTES = 256 * 1024 * 1024
+
+
+def _computer_star_ids(paths, types):
+    """Yield 'computer:<id>' for each starred local file whose type is in types.
+
+    Only used to count favorites the pack cannot carry, so any problem reading
+    the file counts nothing instead of stopping the export."""
+    try:
+        raw = _read_state_file(paths.state_root / 'state' / COMPUTER_STARS_FILENAME, MAX_COMPUTER_STARS_BYTES)
+        data = json.loads(raw) if raw else None
+    except (BackupError, OSError, ValueError, RecursionError):
+        return
+    stars = data.get('stars') if isinstance(data, dict) else None
+    if not isinstance(stars, list):
+        return
+    for row in stars:
+        if not isinstance(row, dict) or not isinstance(row.get('id'), str) or not row['id']:
+            continue
+        snap = row.get('snap') if isinstance(row.get('snap'), dict) else {}
+        # Same mapping as localFavoriteFromRecord in src/lib/state.js.
+        kind = 'video' if snap.get('kind') in ('video', 'Movie', 'Episode') else 'audio'
+        if kind in types:
+            yield 'computer:' + row['id'].lower()
+
+
 def export_pack(body, paths, store, images, *, token=''):
     _require(not set(body) - {'name', 'description', 'media_types', 'playlist_ids', 'include_favorites', 'include_images',
                               'favorites', 'categories', 'favorite_names', 'picture_keys'}, 'Unknown media pack export option.')
@@ -746,6 +957,10 @@ def export_pack(body, paths, store, images, *, token=''):
         playlists.append(desc)
 
     favorites, categories = [], []
+    # Favorites of files on this computer have no address anyone else can open.
+    # Count them so the summary explains every favorite that is not in the pack.
+    local_favorites = 0
+    local_ids = set()
     if body.get('include_favorites', True):
         categories, assignments = _profile_groups(values)
         categories = _categories(body.get('categories', categories))
@@ -755,7 +970,13 @@ def export_pack(body, paths, store, images, *, token=''):
             if not isinstance(item, dict) or item.get('type') not in types:
                 continue
             key = item.get('id')
-            if not isinstance(key, str) or key.startswith('computer:'):
+            if isinstance(key, str) and key.startswith('computer:'):
+                key = 'computer:' + key[9:].lower()
+                if key not in local_ids:
+                    local_ids.add(key)
+                    local_favorites += 1
+                continue
+            if not isinstance(key, str):
                 continue
             main, backups = _stream_candidates(item, edits)
             extra = item.get('_extra') if isinstance(item.get('_extra'), dict) else {}
@@ -769,6 +990,12 @@ def export_pack(body, paths, store, images, *, token=''):
                 if pictures:
                     request_picture(item, row, 'image')
                 favorites.append(row)
+        # The app keeps stars on local files in their own state file, not in the profile.
+        if 'favorites' not in body:
+            for key in _computer_star_ids(paths, types):
+                if key not in local_ids:
+                    local_ids.add(key)
+                    local_favorites += 1
     manifest = {'format': 'worldmedia-pack', 'version': 1, 'name': name, 'description': _text(body.get('description'), 240),
                 'exported_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'media_types': types,
                 'playlists': playlists, 'categories': categories, 'favorites': favorites}
@@ -795,7 +1022,7 @@ def export_pack(body, paths, store, images, *, token=''):
     finally:
         temporary.unlink(missing_ok=True)
     return {'ok': True, 'filename': final.name, 'path': str(final), 'skipped_images': skipped_images, **policy.counts(),
-            'withheld_reasons': dict(policy.withheld_reasons),
+            'withheld_reasons': dict(policy.withheld_reasons), 'local_favorites': local_favorites,
             'summary': {'playlists': len(playlists), 'categories': len(categories), 'favorites': len(favorites),
                         'images': image_count}}
 

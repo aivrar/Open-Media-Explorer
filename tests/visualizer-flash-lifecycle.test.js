@@ -30,10 +30,11 @@ const FAMILY = { kick: 'low', beat: 'low', snare: 'mid', hat: 'high', flash: 'fl
 const PULSES = Object.keys(FAMILY);
 
 /** One page: a clock, the sound, the page's flash window, and what was seen. */
-function page() {
+function page({ scene = 'islamic_stars', tripTimers = null } = {}) {
   const h = createClockHarness();
   const vis = fakeDocWithElements(LAYOUT);
-  const win = fakeResizeObserverWin(fakeMotion(false));
+  const motion = fakeMotion(false);
+  const win = fakeResizeObserverWin(motion);
   const node = simulatedAnalyser({ track: danceTrack({ bpm: 175, busy: true }), clock: h.io.clock });
   const source = {
     playing: true,
@@ -48,14 +49,14 @@ function page() {
   const slow = [];
   let current = normalizeSettings({
     visualizerNoticeSeen: true,
-    visualizerScene: 'islamic_stars', // shows the beat clock
+    visualizerScene: scene,
     visualizerFx: true,
     visualizerFxShuffle: false,
     visualizerFxSet: ['shockwave'],
     visualizerFps: 60,
   });
   const p = {
-    h, vis, win, signal, seen, slow, session: null, gl: null,
+    h, vis, win, motion, signal, seen, slow, session: null, gl: null,
     get ledger() { return p.session.bridge.limiter.ledger; },
     get settings() { return current; },
     now: () => h.now / 1000,
@@ -74,7 +75,14 @@ function page() {
         win,
         doc: vis.doc,
         createContext: () => ({ gl, mode: 'webgl2' }),
-        loopOptions: h.io,
+        loopOptions: tripTimers ? {
+          ...h.io,
+          setTimer(fn, ms) {
+            const timer = h.io.setTimer(fn, ms === 0 ? 5000 : ms);
+            if (ms === 0) tripTimers.push(timer);
+            return timer;
+          },
+        } : h.io,
         random: seededRandom(5),
         loadFxLibrary: async () => import('../src/visualizer/vendor/psychedelia/engine/post-fx-library.js'),
         // (No flashLedger: the page's own, index.js, as in the app.)
@@ -248,6 +256,42 @@ test('the flash budget over the tab\'s whole life: scene changes, closing and op
   const { most, at } = mostInASecond(p.seen);
   const near = p.seen.filter((event) => event.t >= at && event.t < at + 1).map((event) => `${event.kind}@${event.t.toFixed(3)}`).join(' ');
   assert.ok(most <= FLASH_LIMITS.maxPulsesPerSecond, `at most 3 in any second (${most} from ${at.toFixed(3)} s: ${near}); slow fades logged: ${p.slow.length}`);
+});
+
+test('an outgoing Trip Machine gesture is cancelled on pause, reduced motion, scene change or teardown', async () => {
+  const cases = {
+    pause: (p) => p.session.notice.buttons.decline.dispatchEvent(new Event('click')),
+    pauseDuringDip: (p, queued) => {
+      queued.live = false;
+      queued.fn();
+      assert.equal(p.session.transition.phase, 'out');
+      p.session.notice.buttons.decline.dispatchEvent(new Event('click'));
+      assert.equal(p.session.transition.phase, 'idle');
+    },
+    reducedMotion: (p) => p.motion.set(true),
+    sceneChange: (p) => p.session.sceneList.pick('tunnel'),
+    destroy: (p) => p.session.destroy(),
+  };
+  for (const [name, interrupt] of Object.entries(cases)) {
+    const tripTimers = [];
+    const p = page({ scene: 'multibrot', tripTimers });
+    await p.open();
+    try {
+      for (let i = 0; i < 60 && !tripTimers.length; i += 1) p.h.run(1000);
+      const queued = tripTimers.at(-1);
+      assert.ok(queued?.live, name);
+      interrupt(p, queued);
+      assert.equal(queued.live, false, name);
+      if (name === 'sceneChange') await p.until(() => p.session.switcher.current === 'tunnel', name);
+      p.h.run(1200);
+      const { stats } = p.session.transition;
+      const fades = stats.fades + stats.dips;
+      queued.fn();
+      assert.equal(stats.fades + stats.dips, fades, name);
+    } finally {
+      p.session.destroy();
+    }
+  }
 });
 
 test('the tab closed and opened again within the second goes on counting the second it closed in (the page keeps one window)', async () => {

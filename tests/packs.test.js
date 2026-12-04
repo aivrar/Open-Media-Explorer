@@ -224,6 +224,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   const calls = [];
   let createError, flushError, finishFlush;
   let exportSummary = { playlists: 2, favorites: 1, categories: 0, images: 1 };
+  let localFavorites = 0;
   let wait = false;
   bindPackControls(element({ '[data-media-packs]': row }), {
     list: async () => [], flush: async () => {
@@ -236,7 +237,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
       calls.push(options);
       if (createError) throw createError;
       return { filename: 'News-pack.zip', path: 'E:/Portable/downloads/News-pack.zip', skipped_images: 1,
-        omitted_urls: 2, promoted_backups: 1, summary: exportSummary };
+        omitted_urls: 2, promoted_backups: 1, local_favorites: localFavorites, summary: exportSummary };
     },
     openFolder: async () => calls.push('Downloads'),
     importFile: async f => { assert.equal(f, file); return { name: 'News', omitted_urls: 2, promoted_backups: 1, summary: {
@@ -319,6 +320,17 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     await settle();
     assert.equal(status.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). 1 skipped image, 2 withheld addresses, 1 promoted backup.');
   }
+  // Favorites of files on this computer are counted so every missing favorite is explained.
+  for (const [count, text] of [[1, '1 local-file favorite left out'], [31, '31 local-file favorites left out']]) {
+    localFavorites = count;
+    exp.click();
+    await settle();
+    submitForm();
+    await settle();
+    assert.equal(status.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). '
+      + text + ', 1 skipped image, 2 withheld addresses, 1 promoted backup.');
+  }
+  localFavorites = 0;
   upload.addEventListener('click', () => calls.push('picker'));
   imp.click();
   assert.equal(calls.at(-1), 'picker');

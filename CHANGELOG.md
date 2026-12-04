@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.2.11 - 2026-12-04
+
+Release focused on the **Visualizer Trip Machine** overhaul, plus Media Pack export accuracy and
+Audiobook and Equalizer fixes.
+
+### Visualizer Trip Machine
+- **Menger Citadel:** Lattice-period parameter guard and safe repetition cap fix the speeding-blur defect.
+- **Deep-dive fractals:** `mandelbrot`, `mandelbrot_deep`, `burning_ship`, `multibrot`, `tricorn` and
+  `julia` gain curated float32 boundary targets, deeper entry points, golden-angle per-cycle rotation
+  and palette travel.
+- **Tempo-locked creep:** `trip-motion.js` and 40 curated profiles in `creep-profiles.js` drift scene
+  parameters in time with the music.
+- **Color and view motion:** `color-dance.js` (luminance-neutral monotone color dance with a continuous
+  plateau drive for fast music) and `view-motion.js` (gentle view sway and ratchet).
+- **Scenes:** DIFS Tunnel beat-colored rings; Buddhabrot Lab GPU swirl and chroma dance; upgraded
+  built-in `own/` fractals (Escher Mirrors hyperbolic Moebius glide, Filigree Cathedral scrolling and
+  winding, Julia Morph beat-driven tour, shared `fractal-material.js` plane creep and enamel hue dance).
+
+### Media Pack Export (Issue #6)
+- **URL filter:** Public IPTV, radio and CDN playlist URLs (query parameters, Akamai, Radio France,
+  YouTube, Icecast and Shoutcast patterns) no longer get falsely withheld; credentials, JWTs, emails,
+  private and local hosts, and opaque random tokens stay blocked.
+- **Local favorites:** The summary counts local-file favorites left out (`N local-file favorites left out`),
+  including local stars in `computer-stars.json`.
+- **Image compaction:** Over-32 MiB compaction is uniform across large images and PNG transparency is
+  preserved at every tier.
+
+### Fixes
+- **Audiobook Maps & Art (Discussion #8):** Fit mode keeps large images inside the viewer stage, the
+  toggle to 100% is accurate, and the view resets to Fit when switching items.
+- **Audiobook Notes (Discussion #8):** Releasing the mouse after dragging the notes resize handle past
+  the dialog edge no longer dismisses the dialog.
+- **Custom EQ presets (Issue #6):** Duplicate built-in or custom names get a case-insensitive
+  `(2)`, `(3)` suffix on save and rename.
+
 ## 0.2.10 - 2026-12-04
 
 Release focused on the **Media Pack Export** overhaul for public IPTV and FAST-TV streams,

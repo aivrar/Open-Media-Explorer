@@ -322,6 +322,31 @@ test('the station list restores checkbox focus on refresh and falls back to the 
   });
 });
 
+test('the EQ editor saves and renames with unique names within the input limit', () => {
+  withOverlay(({ action, op }) => {
+    const longName = 'a'.repeat(80);
+    const eq = setCustomEqPreset(freshEqState(), 'long', longName, {});
+    saveEqState(eq);
+    openEqOverlay();
+    const name = op('[data-eq-preset-name]');
+    const savePreset = () => action('new-preset').dispatchEvent(new Event('click'));
+    const rename = () => action('rename-preset').dispatchEvent(new Event('click'));
+    name.value = longName.toUpperCase();
+    savePreset();
+    assert.equal(name.value, 'A'.repeat(76) + ' (2)');
+    name.value = '  rock  ';
+    rename();
+    assert.equal(name.value, 'rock (2)');
+    name.value = '   ';
+    rename();
+    assert.match(op('[data-eq-announcement]').textContent, /enter a preset name/i);
+    assert.ok(Object.values(loadEqState().customPresets).some((preset) => preset.name === 'rock (2)'));
+    savePreset();
+    assert.equal(name.value, 'Custom preset 3');
+    assert.equal(Object.keys(loadEqState().customPresets).length, 3);
+  });
+});
+
 test('the EQ editor shows why a save would exceed the combined profile limit', () => {
   withOverlay(({ action, op }) => {
     saveEqState(freshEqState());

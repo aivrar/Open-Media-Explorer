@@ -20,6 +20,11 @@ from worldmedia_runtime import save_profile_transfer
 from worldmedia_station_images import StationImages
 
 
+HEX64 = '967e33767f592e1aaf3d4019f38f380bf784e113b193d89c412d047059d6300d'
+MIXED48 = '3FZxZQeceI08NWbQwAxAKdpdnH8gYPtFSg2hr2m8v11h5bGwJYFZy9'
+JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJl'
+
+
 def archive(manifest=None, extra=()):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, 'w', zipfile.ZIP_DEFLATED) as out:
@@ -161,9 +166,9 @@ class PackTests(BackupTestCase):
         base = 'https://example.org/fm'
         public = [base + '?format=aac', base + '?channel=123']
         withheld = [';session=private', '/pass=private', '/secret=private', '/%74oken/private',
-                    '/auth/private', '/api_key/private', '/key/private', '/session/private',
+                    '/auth/private', '/api_key/private', '/key/private', '/session/a1b2c3d4e5f6a7b8c9d0',
                     '?token=abc', '?sig=xyz', '?custom_sig=9876543210abcdef', '?format=aac&password=p',
-                    '?id=0123456789abcdef', '?id=aBcDeFgHiJkLmnop', '?id=deadbeef-face-feed-beef', '/fm;provider_signature=private']
+                    '?p=' + HEX64, '?sec=' + MIXED48, '?data=' + JWT, '/fm;provider_signature=private']
         rows = [favorite(id='r' + str(i), stream_url=base + suffix) for i, suffix in enumerate(withheld)]
         rows += [favorite(id='promote', stream_url=base + '?sig=xyz',
                           backup_urls=[public[0], base + ';session=private', public[1]]),
@@ -544,12 +549,12 @@ https://example.org/three"""
         withheld = ['?token=abc', '?sig=xyz', '?custom_sig=9876543210abcdef', '?provider_signature=abc',
                     '?clientSecret=abc', '?apiKey=abc', '?sid=' + uuid, '?key=SECRET', '?format=aac&password=p',
                     '?token', ';session=private', '/pass=private', '/fm;provider_signature=private',
-                    '?id=0123456789abcdef', '?id=aBcDeFgHiJkLmnop', '?id=deadbeef-face-feed-beef', '?ref=' + uuid,
-                    '?v=k3j4h5g6f7d8s9a0', '?next=http://127.0.0.1/x', '?X-Amz-Signature=abc', '?name=a%0ab',
+                    '?p=' + HEX64, '?sec=' + MIXED48, '?data=' + JWT, '?contact=listener%40example.com',
+                    '?wmsAuthSign=c2VydmVyX3RpbWU9', '?next=http://127.0.0.1/x', '?X-Amz-Signature=abc', '?name=a%0ab',
                     '?%74oken=abc', '?token=%7Bdefault%7D', '?api%2Ekey=abc', '?token=', '?X-Plex-Token=abc',
                     '?format=aac;token=abc', '?format=aac%3Btoken%3Dabc', '?format=%2561ac', '?%2574oken=abc',
                     '?url=https%3A%2F%2Fcdn.example.org%2Fx%3F%2574oken%3Dabc', '?url=%2F%2F127.0.0.1/x',
-                    '?url=https://127.0.0.1/x', '?channel_id=1234567890abcdef', '/provider_signature/abc']
+                    '?url=https://127.0.0.1/x', '?hdnea=exp%3D1~acl%3D*~hmac%3Dabc', '/provider_signature/abc']
         private = ['http://provider.example/live/alice/secret99/12345.ts', 'http://192.168.1.10/live.m3u8',
                    'http://10.0.0.2/fm']
         for url in [base + suffix for suffix in withheld] + private:
@@ -571,6 +576,386 @@ https://example.org/three"""
         # Independently authored rows are filtered the same way on import.
         result = self.load(archive({'favorites': rows[:len(withheld)]}))
         self.assertEqual((result['favorites'], result['omitted_urls']), ([], len(withheld)))
+
+    # Real-world public addresses from iptv-org, Free-TV, Radio Browser and FAST-TV
+    # services. v0.2.10 withheld every one of these (issue report: 2717 withheld).
+    REAL_PUBLIC = [
+        # AWS MediaPackage: 32-hex channel ID in the path.
+        'https://d2abcxyz.cloudfront.net/out/v1/1a2b3c4d5e6f7890abcdef1234567890/index.m3u8',
+        # AWS MediaTailor / Rakuten / Xumo: 40-hex playback configuration ID in the path.
+        'https://d39g1vxj2ef6in.cloudfront.net/v1/master/3fec3e5cac39a52b2132f9c66c83dae043dc17d4/'
+        'prod-rakuten-stitched/master.m3u8?ads.xumo_channelId=88883104',
+        # DistroTV on MediaTailor with its ad video selector.
+        'https://d35j504z0x2vu2.cloudfront.net/v1/master/0bc8e8376bd8417a1b6761138aa41c26c7309312/'
+        'jbn-anime/playlist.m3u8?ads.vf=nn5CUAdOxVu',
+        # Amagi playout with ad template macros.
+        'https://amg30483-amg30483c23-amgplt0794.playout.now3.amagi.tv/ts-ap-s1-n1/playlist/'
+        'amg30483-amg30483c23-amgplt0794/playlist.m3u8?ads.appname=[APP_NAME]&ads.appversion=[APP_VERSION]'
+        '&ads.device_id={{DEVICE_ID}}&ads.gdpr=0',
+        # Wurl (Samsung TV Plus) and Samsung's FreeWheel parameters.
+        'https://fueltv-fueltv-5-nl.samsung.wurl.tv/playlist.m3u8',
+        'https://d4whmvwm0rdvi.cloudfront.net/10007/99951318/hls/master.m3u8?ads._fw_app_bundle=web.xumo.com'
+        '&ads._fw_content_language=en&ads._fw_did={DEVICE_ID}&ads._fw_content_rating=',
+        # Pluto TV with a concrete device UUID and a session macro.
+        'http://cfd-v4-service-channel-stitcher-use1-1.prd.pluto.tv/stitch/hls/channel/5d2cb7ac552e3773bc48982e/'
+        'master.m3u8?appName=web&appVersion=unknown&clientTime=0&deviceDNT=0'
+        '&deviceId=6c2d1028-30d3-11ef-9cf5-e9ddff8ff496&deviceMake=Chrome&serverSideAds=false&sid=%7BPSID%7D',
+        # Plex, Stirr (Google DAI), Tubi.
+        'https://epg.provider.plex.tv/library/parts/5e20b730f2f8d5003d739db7-646fab0a6a3b8a0001fe8ab3.m3u8',
+        'https://dai.google.com/linear/hls/event/cb1zPkuvTzO6-AqvXsZ3xw/master.m3u8',
+        'https://aegis-cloudfront-1.tubi.video/a53514a7-f2aa-4d34-802e-c2b5594fc0d7/playlist.m3u8',
+        # Akamai /hls/live/<event id>/<name>/<variant> is not an Xtream subscriber path.
+        'https://racingvic-i.akamaized.net/hls/live/598695/racingvic/1500.m3u8',
+        'https://vidaa.kableone.com/hls/live/2111218/YrfMusic/1.m3u8',
+        # Unified Streaming, Azure Media Services and BBC packager selectors.
+        'https://directos.divinity.es/orilinear04/live/linear04/main/main.isml/main-audio_spa=128000-video=1500000.m3u8',
+        'https://aprende-usea.streaming.media.azure.net/9317ea3f-03a0-4266-9292-ac97a0e41c4d/'
+        'output-manifest.ism/manifest(format=m3u8-cmaf).m3u8',
+        'https://vs-hls-pushb-uk-live.akamaized.net/x=4/i=urn:bbc:pips:service:bbc_one_scotland_hd/pc_hd_abr_v2.m3u8',
+        'https://sabconetanw.cdn.mangomolo.com/news/smil:news.stream.smil/chunklist_b250000_t64MjQwcA==.m3u8',
+        # YouTube and public directory names that are not secrets.
+        'https://www.youtube.com/watch?v=oUdd3CsxYaE',
+        'https://www.youtube.com/user/euronewsit/live',
+        'https://emisja.btb.j00r.us/iptv/session/2/hls.m3u8',
+        'https://takeoff.jetstre.am/?account=OmroepAssen&file=OmroepAssenTV/playlist.m3u8&output=playlist.m3u8'
+        '&protocol=https&service=webdav&type=live',
+        # Radio Browser / Icecast / Shoutcast / StreamTheWorld / AdsWizz.
+        'https://icecast.radiofrance.fr/franceinter-hifi.aac?id=radiofrance',
+        'https://server9.emitironline.com:19482/stream?cb=1708722000350',
+        'https://breakz-high.rautemusik.fm/?ref=rb-djclubcharts0326',
+        'https://stream.radios.rs:9038/;*.mp3',
+        'http://usa9.fastcast4u.com/proxy/jamz?mp=/1',
+        'https://playerservices.streamtheworld.com/api/livestream-redirect/JOY_TURK_SC?/',
+        'https://kexp.streamguys1.com/kexp160.aac?listenerid=f4bcb5c771d830fbdd4195088a946ea6&awparams=companionAds%3Atrue',
+        'https://stream-al.hellorayo.co.uk/kerrang.aac?direct=true&aw_0_1st.skey=1602676850'
+        '&aw_0_awz.listenerid=~LSID~&aw_0_1st.playerid=~PLAYER_ID~',
+        'https://tv.mitvparaguay.com/hls?device_id=dev-461bff6d-cacc-48ea-94b8-02271afb3525&id=snt',
+        # Podcast enclosure with tracking parameters, and an Internet Archive file.
+        'https://dts.podtrac.com/redirect.mp3/traffic.megaphone.fm/NPR1234567890.mp3?updated=1700000000'
+        '&utm_source=podcast&awCollectionId=1234&awEpisodeId=5678',
+        'https://archive.org/download/old_time_radio_01/episode_01.mp3',
+    ]
+    REAL_PUBLIC_ART = [
+        'https://static.wikia.nocookie.net/logopedia/images/2/27/TRT_Radyo_1_logo.svg/revision/latest/'
+        'scale-to-width-down/300?cb=20211026160210',
+        'https://play-lh.googleusercontent.com/dPiQ01OUKZVfRZUbbb-EVK5g9miS_K-xrxHgmBbynGG-GQ53yt3GzFKr0zUTnb-xswQ=s200-rw',
+        'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRLDeG4UfceNKx39_KEr8RQhM3QX5kSdpK6zQ&usqp=CAU',
+        'https://nl.nostalgie.be/icons/icon-144x144.png?v=f2b073e495322d52deec159c8bdcaf20',
+        'http://www.r101.it/favicon_7.ico?v=1722509814243',
+    ]
+    SENSITIVE_URLS = [
+        # Signed JWTs in the path or in any query value.
+        'https://fastly.live.brightcove.com/123/us-east-1/456/' + JWT + '/master.m3u8',
+        'https://cache1a.netplus.ch/tok_' + JWT + '/live/eds/tvm3/browser-HLS8/tvm3.m3u8',
+        'https://cdn.example.net/live.m3u8?data=' + JWT,
+        # Credential, signature and session keys.
+        'https://cdn.example.net/live/mono.m3u8?token=test-only-token',
+        'https://cdn.example.net/live/index.m3u8?wmsAuthSign=c2VydmVyX3RpbWU9MTIvMDEvMjAyNg',
+        'https://cdn.example.net/181224/smil:x.smil/playlist.m3u8?hdnts=st=1735898689~exp=1835898688~acl=*~hmac=f5fe24',
+        'https://cdn.example.net/a.m3u8?hdnea=exp%3D1~acl%3D*~hmac%3Dabc',
+        'https://bucket.s3.amazonaws.com/a.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIA%2F20261204'
+        '&X-Amz-Signature=abc123',
+        'https://bucket.s3.amazonaws.com/a.mp3?X-Amz-Security-Token=FwoGZXIvYXdzE',
+        'https://d1.cloudfront.net/a.m3u8?Policy=eyJTdGF0ZW1lbnQiOltd&Signature=abc&Key-Pair-Id=K2JCJMDEHXQW5F',
+        'rtmp://splay-qukan.cztv.com/live/1792059352668052?auth_key=1886667371-a351173879224e5f-0-de13c2186941',
+        'https://cdn.example.net/live.flv?auth_key=1886667371-a351173879224e5f-0-de13c2186941',
+        'https://cdn.example.net/live.flv?txSecret=abc&txTime=65A0',
+        'https://cdn.example.net/live/playlist.m3u8?wowzatokenhash=abc',
+        'https://cdn.example.net/live.m3u8?md5=abc&expires=1700000000',
+        'https://cdn.example.net/live.m3u8?sign=abc&t=1700000000',
+        'https://api.example.net/play?access_token=abc', 'https://api.example.net/play?refresh_token=abc',
+        'https://api.example.net/play?client_secret=abc', 'https://api.example.net/play?oauth_token=abc',
+        'https://api.example.net/play?apikey=abc', 'https://api.example.net/play?api_key=abc',
+        'https://api.example.net/play?key=abc', 'https://api.example.net/play?secret=abc',
+        'https://api.example.net/play?bearer=abc', 'https://api.example.net/play?cookie=abc',
+        'https://api.example.net/play?session=abc', 'https://api.example.net/play?session_id=abc',
+        'https://api.example.net/play?sessionid=abc', 'https://api.example.net/play?sig=abc',
+        'https://api.example.net/play?signature=abc', 'https://api.example.net/play?hmac=abc',
+        'https://api.example.net/play?hash=abc', 'https://api.example.net/play?exp=1',
+        'https://api.example.net/play?policy=abc', 'https://api.example.net/play?jwt=abc',
+        'https://api.example.net/play?username=bob&password=pw', 'https://api.example.net/play?user=bob',
+        'https://api.example.net/play?pass=pw', 'https://api.example.net/play?pwd=pw',
+        'https://api.example.net/play?passwd=pw', 'https://api.example.net/play?login=bob',
+        'https://api.example.net/play?email=bob%40mail.example', 'https://api.example.net/play?pin=1234',
+        'https://api.example.net/play?code=abc', 'https://api.example.net/play?auth=abc',
+        'https://api.example.net/play?auth_token=abc', 'https://api.example.net/play?token={TOKEN}',
+        'https://api.example.net/play?contact=bob%40mail.example',
+        # Digest-shaped secrets and signed tickets on any key.
+        'https://cdn.example.net/stream/tv/master.m3u8?p=' + HEX64 + '&u=sample-user',
+        'http://cdn.example.net:9981/stream/channelid/123?profile=pass&ticket=' + 'AB' * 20,
+        'https://www.dailymotion.com/cdn/live/video/x98rt88.m3u8?sec=' + MIXED48,
+        # Credentials in the path and chained packager selectors.
+        'https://cdn.example.net/token/abc123/live.m3u8', 'https://cdn.example.net/session/9f8e7d6c5b4a39281706/index.m3u8',
+        'https://cdn.example.net/main.isml/main-audio=1-token=abc.m3u8',
+        # Userinfo, Xtream Codes subscriber paths, private hosts, fragments, nested private URLs.
+        'https://user:pass@cdn.example.net/live.m3u8', 'https://user@cdn.example.net/live.m3u8',
+        'http://provider.example/live/alice/secret99/12345.ts', 'http://provider.example/live/alice/secret99/12345',
+        'http://provider.example/movie/alice/secret99/777.mkv', 'http://provider.example/series/alice/secret99/42.mp4',
+        'http://provider.example:8080/live/1234567890/example-password/10208.m3u8',
+        'http://192.168.1.5/live.m3u8', 'http://10.0.0.2/fm', 'http://172.16.0.1/fm', 'http://127.0.0.1/fm',
+        'http://localhost/fm', 'http://tuner.local/fm', 'http://intranet.lan/fm', 'http://[::1]/fm',
+        'file:///C:/music/a.mp3', 'data:audio/mpeg;base64,AAAA', 'https://cdn.example.net/live.m3u8#token=abc',
+        'https://cdn.example.net/play?src=rtmp%3A%2F%2Fuser%3Apw%40origin.example%2Flive',
+        'https://cdn.example.net/play?u=file%3A%2F%2F%2FC%3A%2Fprivate.m3u8',
+        'https://cdn.example.net/play?url=http%3A%2F%2F192.168.1.5%2Flive.m3u8',
+    ]
+
+    def test_real_world_public_streams_and_art_are_shared_on_export_and_import(self):
+        for url in self.REAL_PUBLIC + self.REAL_PUBLIC_ART:
+            with self.subTest(url=url):
+                self.assertEqual(packs._share_url(url), url)
+        art = self.REAL_PUBLIC_ART
+        text = '#EXTM3U\n' + ''.join(f'#EXTINF:-1 tvg-logo="{art[i % len(art)]}",Channel {i}\n{url}\n'
+                                     for i, url in enumerate(self.REAL_PUBLIC))
+        self.save_list(text=text)
+        rows = [favorite(id=f'real:{i}', stream_url=url, artwork_url=art[i % len(art)])
+                for i, url in enumerate(self.REAL_PUBLIC)]
+        exported = self.export(favorites=rows)
+        self.assertEqual((exported['omitted_urls'], exported['omitted_streams'], exported['withheld_reasons']), (0, 0, {}))
+        self.assertEqual(exported['summary']['favorites'], len(rows))
+        with zipfile.ZipFile(exported['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+            m3u = out.read(doc['playlists'][0]['file']).decode()
+        self.assertEqual([f['stream_url'] for f in doc['favorites']], self.REAL_PUBLIC)
+        for url in self.REAL_PUBLIC + art:
+            self.assertIn(url, m3u)
+        dest = PlaylistStore(self.root / 'real' / 'playlists.json')
+        imported = packs.import_pack(Path(exported['path']).read_bytes(), dest, self.images)
+        self.assertEqual((imported['omitted_urls'], imported['omitted_streams']), (0, 0))
+        self.assertEqual([i['stream_url'] for i in imported['playlists'][0]['items']], self.REAL_PUBLIC)
+        self.assertEqual([f['stream_url'] for f in imported['favorites']], self.REAL_PUBLIC)
+
+    def test_real_secrets_and_private_targets_stay_withheld(self):
+        for url in self.SENSITIVE_URLS:
+            with self.subTest(url=url):
+                self.assertEqual(packs._share_url(url), '')
+        public = 'https://archive.org/download/old_time_radio_01/episode_01.mp3'
+        rows = [favorite(id=f's{i}', stream_url=url) for i, url in enumerate(self.SENSITIVE_URLS)]
+        # A secret main address with a public backup keeps the favorite through backup promotion.
+        rows.append(favorite(id='kept', stream_url=self.SENSITIVE_URLS[0], backup_urls=[public]))
+        exported = self.export(favorites=rows)
+        self.assertEqual(exported['summary']['favorites'], 1)
+        self.assertEqual(exported['omitted_streams'], len(self.SENSITIVE_URLS))
+        self.assertEqual(exported['promoted_backups'], 1)
+        self.assertGreaterEqual(exported['withheld_reasons']['credential'], 40)
+        with zipfile.ZipFile(exported['path']) as out:
+            bundle = b''.join(out.read(n) for n in out.namelist())
+            kept, = json.loads(out.read('pack.json'))['favorites']
+        self.assertEqual((kept['id'], kept['stream_url']), ('kept', public))
+        for marker in (b'eyJ', b'test-only-token', b'wmsAuthSign', b'hdnts', b'X-Amz', b'secret99', b'192.168', b'sample-user',
+                       b'user:pass', b'abc123', b'mail.example', b'127.0.0.1', b'localhost'):
+            self.assertNotIn(marker, bundle)
+        # Import refuses a pack with a private host outright; parameter secrets are withheld per row.
+        hidden = [row for row in rows[:-1] if packs._public_address(row['stream_url'])]
+        self.assertGreaterEqual(len(hidden), 50)
+        result = self.load(archive({'favorites': hidden}))
+        self.assertEqual((result['favorites'], result['omitted_streams']), ([], len(hidden)))
+        for row in rows[:-1]:
+            if not packs._public_address(row['stream_url']):
+                with self.subTest(url=row['stream_url']), self.assertRaises(ValueError):
+                    self.load(archive({'favorites': [row]}))
+
+    def test_unlisted_query_keys_pass_plain_values_but_not_tokens(self):
+        shared = [
+            'https://racingvic-i.akamaized.net/hls/live/598695/racingvic/1500.m3u8?utm_source=guide&vid=12345',
+            'https://stream.example.org/live.m3u8?ads.partner=roku',
+            'https://stream.example.org/live.m3u8?aw_0_1st.station=fip&aw_0_1st.genre=rock',
+            'https://stream.example.org/live.m3u8?t=120&ads.foo=roku',
+            'https://stream.example.org/live.m3u8?slot=my-station-name-2024',
+            'https://stream.example.org/live.m3u8?slot=News-Talk-Radio2-2024',
+            'https://stream.example.org/live.m3u8?vid=1.0&mp=/1',
+            'https://stream.example.org/live.m3u8?vid=publicselectors',
+            'https://stream.example.org/live.m3u8?slot=Classic+Rock+Music',
+            'https://stream.example.org/live.m3u8?vid={DEVICE_ID}',
+        ]
+        for url in shared:
+            with self.subTest(url=url):
+                self.assertEqual(packs._share_url(url), url)
+        withheld = [
+            'https://stream.example.org/live.m3u8?custom_sig_val=9f86d081884c7d659a2feaa0c55ad015',
+            'https://stream.example.org/live.m3u8?token=12345',
+            'https://stream.example.org/live.m3u8?vid=9f86d081884c7d659a2feaa0c55ad015',
+            'https://stream.example.org/live.m3u8?blob=a1B2c3D4e5F6g7H8',
+            'https://stream.example.org/live.m3u8?blob=QWxhZGRpbjpvcGVu/c2VzYW1l',
+            'https://stream.example.org/live.m3u8?blob=9876543210abcdef',
+            'https://stream.example.org/live.m3u8?blob=0b7c1e52-3f0a-4c55-9d7e-0a1b2c3d4e5f',
+            'https://stream.example.org/live.m3u8?blob=qZvKpRmWxTnYsJbH',
+            'https://stream.example.org/live.m3u8?blob=qzvkprmwxtnysjbh',
+            'https://stream.example.org/live.m3u8?blob=QZVKPRMWXTNYSJBH',
+            'https://stream.example.org/live.m3u8?blob=qZvKpRmW-xTnYsJb',
+            'https://stream.example.org/live.m3u8?blob=qZvKpRmW_xTnYsJb',
+            'https://stream.example.org/live.m3u8?blob=a1b2c3d4-e5f6g7h8',
+            'https://stream.example.org/live.m3u8?blob=qzvkprmw%2Bxtnysjb',
+            'https://stream.example.org/live.m3u8?blob=qZvKpRm+WxTnYsJb',
+            'https://stream.example.org/live.m3u8?vid=a%40b.example',
+        ]
+        for url in withheld:
+            with self.subTest(url=url):
+                self.assertEqual(packs._share_url(url), '')
+        self.assertEqual(packs._parameter_problem('vid=9f86d081884c7d659a2feaa0c55ad015'), 'opaque_token')
+
+    def test_withholds_short_secrets_and_nested_or_disguised_private_addresses(self):
+        base = 'https://stream.example.org'
+        unsafe = [
+            base + '/live.m3u8?authorization=abc',
+            base + '/live.m3u8?account=short',
+            base + '/live.m3u8?ticket=short',
+            base + '/live.m3u8?unknown=Zm9vYmFyYmF6cXV4MTIz',
+            base + '/live.m3u8#',
+            base + '/session/short/live.m3u8',
+            base + '/live/u/p/123.ts;variant=1',
+            base + '/hls/live/123/p/456.m3u8',
+            base + '/u/p/123.ts',
+            base + '/password==.mp3',
+            base + '/audio=128000-auth-token-id=abc.m3u8',
+            base + '/redirect/https%3A%2F%2F127.0.0.1/stream',
+            base + '/play?url=' + quote('https://public.example.org/a#', safe=''),
+            base + '/play?src=' + quote('prefix:https://localhost/a', safe=''),
+            base + '/play?url=127.0.0.1/live',
+            base + '/play?redirect=tuner.local/live',
+            base + '/play?next=0x7f000001/live',
+            base + '/play?vid=127.0.0.1/live',
+            base + '/play?vid=tuner.local/live',
+            base + '/play?vid=/token/short/live',
+            base + '/play?vid=/session/short/live',
+            base + '/play?redirectUri=%5B::1%5D/live',
+            base + '/play?url=' + quote('https://public.example.org/play?url=http://127.0.0.1/a', safe=''),
+            'https://\uff11\uff12\uff17.\uff10.\uff10.\uff11/fm',
+            'https://[::ffff:127.0.0.1]/fm',
+        ]
+        for url in unsafe:
+            with self.subTest(url=url):
+                self.assertEqual(packs._share_url(url), '')
+        marker = 'private-sample'
+        row = favorite(id=JWT, title=f'News rtmp://user:{marker}@stream.example.org/live',
+                       custom_name=f'Name //user:{marker}@stream.example.org/live',
+                       stream_url=base + '/live.m3u8', backup_urls=[base + '/play?ticket=' + marker])
+        result = self.export(favorites=[row])
+        with zipfile.ZipFile(result['path']) as out:
+            bundle = b''.join(out.read(name) for name in out.namelist())
+        self.assertNotIn(marker.encode(), bundle)
+        self.assertNotIn(JWT.encode(), bundle)
+
+    def test_every_portable_favorite_type_exports_and_local_files_are_counted(self):
+        rows = [
+            favorite(id='rb:fip', type='radio', source='radio-browser',
+                     stream_url='https://icecast.radiofrance.fr/fip-hifi.aac?id=radiofrance'),
+            favorite(id='iptv:pluto', type='tv', source='iptv-org',
+                     stream_url='https://service-stitcher.clusters.pluto.tv/stitch/hls/channel/5ca673e4d0bd6c2689c94ce3/'
+                                'master.m3u8?deviceId=6c2d1028-30d3-11ef-9cf5-e9ddff8ff496&sid=%7BPSID%7D'),
+            favorite(id='ia:otr', type='audio', source='internet-archive',
+                     stream_url='https://archive.org/download/old_time_radio_01/episode_01.mp3'),
+            favorite(id='pod:ep', type='audio', source='gpodder',
+                     stream_url='https://dts.podtrac.com/redirect.mp3/traffic.megaphone.fm/NPR1.mp3?utm_source=podcast'),
+            favorite(id='lv:book', type='audio', source='librivox',
+                     stream_url='https://archive.org/download/book_librivox/book_01_64kb.mp3'),
+            favorite(id='nasa:clip', type='video', source='nasa',
+                     stream_url='https://images-assets.nasa.gov/video/a1b2c3d4e5f60718293a4b5c6d7e8f90/orig.mp4?v=1'),
+            favorite(id='pt:clip', type='video', source='peertube',
+                     stream_url='https://peertube.example.org/static/streaming-playlists/hls/'
+                                '0b7c1e52-3f0a-4c55-9d7e-0a1b2c3d4e5f/master.m3u8'),
+            favorite(id='yt:live', type='video', source='playlist', stream_url='https://www.youtube.com/watch?v=oUdd3CsxYaE'),
+            favorite(id='computer:abc', type='audio', source='computer', stream_url='computer:abc'),
+            favorite(id='computer:def', type='video', source='computer', stream_url='computer:def'),
+        ]
+        exported = self.export(favorites=rows)
+        self.assertEqual(exported['summary']['favorites'], len(rows) - 2)
+        self.assertEqual((exported['local_favorites'], exported['omitted_urls'], exported['omitted_streams']), (2, 0, 0))
+        with zipfile.ZipFile(exported['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+        self.assertEqual([f['id'] for f in doc['favorites']], [r['id'] for r in rows[:-2]])
+        self.assertEqual({f['type'] for f in doc['favorites']}, {'radio', 'tv', 'audio', 'video'})
+        self.assertEqual(self.export(favorites=rows[:2])['local_favorites'], 0)
+
+    def test_local_favorites_in_computer_stars_file_are_counted_once_per_type(self):
+        audio, video, movie, legacy = ('a' * 24, 'b' * 24, 'c' * 24, 'd' * 24)
+        folder = self.paths.state_root / 'state'
+        folder.mkdir(parents=True, exist_ok=True)
+        stars = [{'id': key, 't': 1, 'seq': seq, 'snap': {'kind': kind, 'title': 'T'}}
+                 for seq, (key, kind) in enumerate([(audio, 'audio'), (video, 'video'), (movie, 'Movie'),
+                                                    (legacy, 'audio')], 1)]
+        (folder / 'computer-stars.json').write_text(json.dumps({'version': 1, 'seq': 4, 'stars': stars}))
+        save_profile_transfer({'worldmedia.favorites.v1': json.dumps([
+            self.row, favorite(id='computer:' + legacy.upper(), type='audio', source='computer',
+                               stream_url='computer:' + legacy)])}, self.paths)
+        self.assertEqual(self.export()['local_favorites'], 4)
+        self.assertEqual(self.export(media_types=['audio'])['local_favorites'], 2)
+        self.assertEqual(self.export(media_types=['video'])['local_favorites'], 2)
+        self.assertEqual(self.export(media_types=['radio'])['local_favorites'], 0)
+        self.assertEqual(self.export(include_favorites=False)['local_favorites'], 0)
+        self.assertEqual(self.export(favorites=[self.row])['local_favorites'], 0)
+        (folder / 'computer-stars.json').write_text('{not json')
+        exported = self.export()
+        self.assertEqual((exported['local_favorites'], exported['summary']['favorites']), (1, 1))
+
+    def test_compaction_keeps_transparent_pictures_png_at_every_tier(self):
+        from worldmedia_catalog import _encode_png_rgba
+        clear = _encode_png_rgba(2, 2, [b'\x00\x00\x00\x00' * 2] * 2)
+        opaque = bytearray(png())
+        self.assertTrue(packs._has_alpha(clear, 'image/png'))
+        self.assertEqual(packs._has_alpha(bytes(opaque), 'image/png'), opaque[25] in (4, 6) or b'tRNS' in opaque)
+        opaque[25] = 2
+        self.assertFalse(packs._has_alpha(bytes(opaque).replace(b'tRNS', b'tEXt'), 'image/png'))
+        self.assertFalse(packs._has_alpha(b'\xff\xd8\xff' + b'\x00' * 40, 'image/jpeg'))
+        self.assertTrue(packs._has_alpha(b'RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x10' + b'\x00' * 20, 'image/webp'))
+        self.assertFalse(packs._has_alpha(b'RIFF\x00\x00\x00\x00WEBPVP8 ' + b'\x00' * 20, 'image/webp'))
+        with patch.object(packs, '_shrink_pack_image', return_value=None) as shrink:
+            for tier in packs._SHRINK_TIERS:
+                packs._tier_shrink(clear, 'image/png', tier, 'ffmpeg', float('inf'), threading.Event())
+                self.assertEqual((shrink.call_args.kwargs['edge'], shrink.call_args.kwargs['codec']), (tier[0], 'png'))
+            packs._tier_shrink(b'\xff\xd8\xff', 'image/jpeg', packs._SHRINK_TIERS[1], 'ffmpeg', float('inf'),
+                               threading.Event())
+            self.assertEqual((shrink.call_args.kwargs['edge'], shrink.call_args.kwargs['codec'],
+                              shrink.call_args.kwargs['quality']), (384, 'mjpeg', 8))
+
+    def test_compaction_applies_one_tier_to_all_oversized_pictures_and_spares_small_icons(self):
+        pictures = self.big_pictures((210, 190, 170, 160))
+        small, = self.big_pictures((112,))
+        self.assertTrue(32 * 1024 < len(small) < 64 * 1024)
+        rows = [favorite(id=f'station:{i}', title=f'Station {i}', stream_url=f'https://example.org/{i}')
+                for i in range(5)]
+        for row, data in zip(rows, pictures + [small]):
+            self.images.save(row['title'], data, station_id=row['id'])
+        base = Path(self.export(favorites=rows, include_images=False)['path']).stat().st_size
+        calls = []
+
+        def shrink(data, mime, ffmpeg_path, **options):
+            calls.append((len(data), options['edge']))
+            return png(shade=len(calls)), 'image/png', '.png'
+
+        # Over budget by a little: v0.2.10 shrank only the single largest picture here.
+        with patch.object(packs, 'MAX_ZIP', base + sum(map(len, pictures)) - 1024), \
+                patch.object(packs, '_SHRINK_WORKERS', 1), \
+                patch.object(packs, 'find_art_ffmpeg', return_value='ffmpeg'), \
+                patch.object(packs, '_shrink_pack_image', side_effect=shrink):
+            result = self.export(favorites=rows)
+        self.assertEqual([edge for _, edge in calls], [512] * len(pictures))
+        self.assertEqual([size for size, _ in calls], sorted(map(len, pictures), reverse=True))
+        self.assertEqual((result['skipped_images'], result['summary']['images']), (0, 5))
+        with zipfile.ZipFile(result['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+            self.assertEqual(out.read(doc['favorites'][-1]['image']), small)
+
+        # Force a second tier with distinct first-tier images. The same icon
+        # remains untouched even though its size exceeds the old 32 KiB floor.
+        first_tier = dict(zip(pictures, self.big_pictures((105, 103, 101, 99))))
+        calls.clear()
+
+        def shrink_again(data, mime, ffmpeg_path, **options):
+            calls.append((len(data), options['edge']))
+            value = first_tier[data] if options['edge'] == 512 else png(shade=len(calls))
+            return value, 'image/png', '.png'
+
+        with patch.object(packs, 'MAX_ZIP', base + len(small) + 24 * 1024), \
+                patch.object(packs, '_SHRINK_WORKERS', 1), \
+                patch.object(packs, 'find_art_ffmpeg', return_value='ffmpeg'), \
+                patch.object(packs, '_shrink_pack_image', side_effect=shrink_again):
+            result = self.export(favorites=rows)
+        self.assertEqual([edge for _, edge in calls], [512] * 4 + [384] * 4)
+        self.assertEqual((result['skipped_images'], result['summary']['images']), (0, 5))
+        with zipfile.ZipFile(result['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+            self.assertEqual(out.read(doc['favorites'][-1]['image']), small)
 
     def test_nested_url_checks_stop_at_the_depth_limit(self):
         url = 'https://example.org/fm?hd'
@@ -612,15 +997,17 @@ https://example.org/three"""
                 patch.object(packs, '_shrink_pack_image', side_effect=shrink):
             result = self.export(favorites=rows)
             self.assertLessEqual(Path(result['path']).stat().st_size, packs.MAX_ZIP)
-        self.assertEqual([data for data, _ in calls], [big, mid])
-        self.assertEqual((calls[0][1]['edge'], calls[0][1]['codec']), (512, 'png'))
+        # One uniform tier: every oversized picture (largest first) gets the same 512 px edge,
+        # transparent RGBA pictures stay PNG, and the small icon stays byte-for-byte.
+        self.assertEqual([data for data, _ in calls], [big, mid, medium])
+        self.assertEqual({(o['edge'], o['codec']) for _, o in calls}, {(512, 'png')})
         self.assertEqual((result['skipped_images'], result['summary']['images']), (0, 4))
         with zipfile.ZipFile(result['path']) as out:
             doc = json.loads(out.read('pack.json'))
             stored = [out.read(row['image']) for row in doc['favorites']]
-        self.assertEqual(stored, [medium, png(shade=1), small, png(shade=2)])
+        self.assertEqual(stored, [png(shade=3), png(shade=1), small, png(shade=2)])
 
-    def test_compaction_reuses_matching_bytes_before_shrinking_another_picture(self):
+    def test_compaction_shares_matching_shrunk_bytes_as_one_member(self):
         big, medium = self.big_pictures((200, 150))
         small = png()
         rows = [favorite(id=f'station:{i}', stream_url=f'https://example.org/{i}') for i in range(3)]
@@ -633,29 +1020,27 @@ https://example.org/three"""
                 patch.object(packs, '_shrink_pack_image', return_value=(small, 'image/png', '.png')) as shrink:
             result = self.export(favorites=rows)
             self.assertLessEqual(Path(result['path']).stat().st_size, packs.MAX_ZIP)
-        shrink.assert_called_once()
-        self.assertEqual((result['skipped_images'], result['summary']['images']), (0, 2))
+        self.assertEqual(shrink.call_count, 2)
+        self.assertEqual((result['skipped_images'], result['summary']['images']), (0, 1))
         with zipfile.ZipFile(result['path']) as out:
             doc = json.loads(out.read('pack.json'))
-            self.assertEqual([out.read(row['image']) for row in doc['favorites']], [small, medium, small])
+            self.assertEqual([out.read(row['image']) for row in doc['favorites']], [small, small, small])
+            self.assertEqual(sum(name.startswith('images/') for name in out.namelist()), 1)
 
-    def test_shrink_deadline_limits_ffmpeg_and_cleans_up_temporary_files(self):
-        inputs = []
-
+    def test_shrink_deadline_limits_ffmpeg_using_pipes(self):
         def time_out(cmd, **options):
             self.assertEqual(options['timeout'], 0.5)
-            folder = Path(cmd[-1]).parent
-            inputs.append(folder)
-            self.assertEqual((folder / 'input.bin').read_bytes(), png())
-            Path(cmd[-1]).write_bytes(b'partial')
-            raise subprocess.TimeoutExpired(cmd, options['timeout'])
+            self.assertEqual(options['input'], png())
+            self.assertEqual(cmd[cmd.index('-protocol_whitelist') + 1], 'pipe')
+            self.assertEqual(cmd[cmd.index('-i') + 1], 'pipe:0')
+            self.assertEqual(cmd[-1], 'pipe:1')
+            raise subprocess.TimeoutExpired(cmd, options['timeout'], output=b'partial')
 
         with patch.object(packs.time, 'monotonic', return_value=10), \
                 patch.object(packs.subprocess, 'run', side_effect=time_out) as run:
             self.assertIsNone(packs._shrink_pack_image(png(), 'image/png', 'ffmpeg', deadline=10.5))
             self.assertIsNone(packs._shrink_pack_image(png(), 'image/png', 'ffmpeg', deadline=10))
         run.assert_called_once()
-        self.assertFalse(inputs[0].exists())
 
     def test_exact_zip_budget_includes_playlist_refs_and_multibyte_member_names(self):
         saved = self.save_list(name='Caf\u00e9', text=self.stream + '#EXTINF:-1,Two\nhttps://example.org/two\n')

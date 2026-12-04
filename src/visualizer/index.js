@@ -67,6 +67,7 @@
 import { TUNER_BACKGROUND_FPS_MAX } from '../lib/tuner-background.js';
 import { createVisualizerLoop, LOOP_MODES } from './loop.js';
 import { createSceneRenderer, createWebglContext, ownsPasses, sceneDefaults } from './scene-renderer.js';
+import { createTripLayer } from './trip-motion.js';
 import { simSupport } from './sim-host.js';
 import { createSceneSwitcher, SWITCH_STATES, WAIT_FOR_FRAME } from './scene-switcher.js';
 import { createSceneList } from './scene-list.js';
@@ -1022,6 +1023,7 @@ function buildVisualizer(root, {
   let lastMode = null;
   let lastThrottled = false;
   function onStatus(status) {
+    if (status.throttled || (status.mode !== LOOP_MODES.live && status.mode !== LOOP_MODES.idle)) cancelTripChange();
     // Match drawStill's neutral motion while preserving lastNow and the rolling flash ledger.
     if (status.mode === LOOP_MODES.still && lastMode !== LOOP_MODES.still) bridge.limiter.resetMotion();
     // The step-down measures one spell of live, shown frames at a time.
@@ -1056,6 +1058,7 @@ function buildVisualizer(root, {
   // Its plans come from the ids alone: it draws no random numbers.
   const driftClock = createDriftClock();
   const colourClock = colourTravelEnabled ? createColourTravel() : null;
+  let colourPlaying = false;
   // The deepest drift the flash check measured: a loud swell at the
   // maximum tested strength, independent of the reactor's mood contrast.
   const driftMost = driftScale(1, DRIFT_MAX_STRENGTH);
@@ -1076,6 +1079,7 @@ function buildVisualizer(root, {
    *  now on may read the swell only while it is on. */
   function setDrift(on) {
     driftOn = on === true;
+    if (!driftOn) cancelTripChange();
     driftField.box.checked = driftOn;
     fxShuffle?.setSwellLinks(driftOn);
     redrawIfHeld();
@@ -1088,11 +1092,14 @@ function buildVisualizer(root, {
     const moved = state.time !== driftAt;
     const dt = moved && !state.still && state.dt > 0 ? state.dt : 0;
     const music = bridge.music();
+    // A readable analyser can still carry silence, even while the tempo coasts.
+    colourPlaying = state.live && Number.isFinite(sound.levelDb)
+      && (music.clockState ? music.clockState !== 'searching' : mood.tempo.sure);
     if (moved) {
       driftAt = state.time;
       driftClock.sync(state.live ? music : null);
       driftClock.step(dt, music.live ? music.bpm : 0);
-      colourClock?.step(driftClock.bars, state.live && (music?.clockState ? music.clockState !== 'searching' : mood.tempo.sure));
+      colourClock?.step(driftClock.bars, colourPlaying);
     }
     const target = driftOn ? 1 : 0;
     if (state.still) driftFade = target;
@@ -1126,6 +1133,48 @@ function buildVisualizer(root, {
     }
   }
   parts.renderer = renderer;
+  // Trip motion (trip-motion.js) on top of slow drift, through the renderer's
+  // motion hook; its seeds come from a visit count, not from `random`. A
+  // power or flight-mode step waits until after the draw to start its fade.
+  const pendingChanges = new Map();
+  let changeTimer = 0;
+  let tripTimer = null;
+  let tripDip = false;
+  let tripLayer = null;
+
+  function cancelTripChange() {
+    if (tripTimer !== null) clearTimer(tripTimer);
+    tripTimer = null;
+    tripLayer?.motion.cancel();
+    if (!pendingChanges.delete('trip') || pendingChanges.size) return;
+    if (changeTimer) clearTimer(changeTimer);
+    changeTimer = 0;
+    if (tripDip) transition.finishNow({ keepFade: true });
+    tripDip = false;
+  }
+
+  function tripChangeAllowed() {
+    return started && driftOn && !destroyed && !lost && !isHidden() && !switcher?.busy && !loop?.throttled
+      && !loop?.reducedMotion && (loop?.mode === LOOP_MODES.live || loop?.mode === LOOP_MODES.idle);
+  }
+
+  if (renderer?.setMotionHook && renderer.stats) {
+    tripLayer = createTripLayer({
+      renderer,
+      salt: Math.floor(clock()),
+      onDissolve: (commit) => {
+        if (!tripChangeAllowed() || transition.busy || pendingChanges.size) { cancelTripChange(); return; }
+        const timer = setTimer(() => {
+          if (tripTimer !== timer) return;
+          tripTimer = null;
+          if (!tripChangeAllowed() || transition.busy || pendingChanges.size) { cancelTripChange(); return; }
+          guardedChange(() => { if (tripChangeAllowed()) commit(); }, 'trip');
+        }, 0);
+        tripTimer = timer;
+      },
+    });
+    cleanups.push(() => { cancelTripChange(); tripLayer.detach(); });
+  }
 
   /* ---- Post effects (fx-chain.js): nothing made until some are on ---- */
   // Trigger firings are charged to the flash budget's rolling second (the
@@ -1208,8 +1257,11 @@ function buildVisualizer(root, {
       if (OVERLAY_VALUE_DRIFT_RELEASED) overlayLayer.drift(driftState.bars, overlayDepth);
     }
     if (colourClock) {
-      const angle = colourTravelOn && !loop?.reducedMotion && travelAllowed ? colourClock.angle : 0;
-      fxChain?.setColourTravel(angle);
+      // The colour dance (color-dance.js, stepped by the renderer) rides on
+      // the same setting: hues turn with the beat at constant luminance.
+      const travelling = colourPlaying && loop?.mode === LOOP_MODES.live
+        && colourTravelOn && !loop.reducedMotion && travelAllowed;
+      fxChain?.setColourTravel(travelling ? colourClock.angle : 0, travelling ? renderer.trip : null);
     }
     const showingWarp = transition?.showingWarp;
     const warpFrameAt = showingWarp && advanceWarp ? clock() : null;
@@ -1767,6 +1819,7 @@ function buildVisualizer(root, {
       // Into a density lab: the cross-fade waits for its picture (up to
       // CROSSFADE_STRETCH_MS), judged by its mean brightness as shown.
       beforeInstall: (id) => {
+        cancelTripChange();
         const from = switcher.current;
         // Let the outgoing clock slew down before installing a scene with
         // a lower cap. Hidden and throttled frames cannot pay down the
@@ -1803,6 +1856,7 @@ function buildVisualizer(root, {
       onChange: ({ state, id, current }) => {
         if (destroyed) return;
         if (state === SWITCH_STATES.loading) {
+          cancelTripChange();
           startPreparing();
         } else if (state === SWITCH_STATES.ready) {
           // The step-down is the scene's (step-down.js): the chosen quality and
@@ -1966,8 +2020,6 @@ function buildVisualizer(root, {
   }
   // Changes of look or effects waiting for the picture (per kind, the latest
   // one wins; all that wait are made under one fade).
-  const pendingChanges = new Map();
-  let changeTimer = 0;
   function guardedChange(apply, kind = 'look') {
     pendingChanges.set(kind, apply);
     if (!changeTimer) tryChange();
@@ -1978,8 +2030,14 @@ function buildVisualizer(root, {
     // a change made at once) begins no transition and charges nothing.
     if (pendingChanges.has('caps') && !destroyed && !capsDiffer()) pendingChanges.delete('caps');
     if (!pendingChanges.size || destroyed) return;
+    const wasIdle = !transition.busy;
     const wait = transition.begin();
-    if (wait > 0) { changeTimer = setTimer(tryChange, wait); return; }
+    if (wait > 0) {
+      if (wasIdle && transition.phase === 'out' && pendingChanges.has('trip')) tripDip = true;
+      changeTimer = setTimer(tryChange, wait);
+      return;
+    }
+    tripDip = false;
     const changes = [...pendingChanges.values()];
     pendingChanges.clear();
     for (const apply of changes) apply();
@@ -2039,6 +2097,7 @@ function buildVisualizer(root, {
    *  (no new compile), else the scene is prepared again (the switcher then
    *  asks for the transition). */
   function showLookValues() {
+    cancelTripChange();
     const values = lookValues();
     if (!values) return;
     const def = renderer.definition;
@@ -3163,6 +3222,7 @@ function buildVisualizer(root, {
   function pauseMotion() {
     if (!started) return;
     started = false;
+    cancelTripChange();
     loop.stop();
     hud.setActive(false);
     cancelAutomaticScene();
@@ -3204,6 +3264,7 @@ function buildVisualizer(root, {
       return;
     }
     hud.sleep();
+    cancelTripChange();
     suspendDensityWorker();
     transition?.finishNow();
     flushChange();
@@ -3444,6 +3505,7 @@ function buildVisualizer(root, {
     listen(canvas, 'webglcontextlost', (event) => {
       event.preventDefault(); // ask for the context back
       lost = true;
+      cancelTripChange();
       hasPresented = false;
       transition.finishNow();
       installingLook = null;

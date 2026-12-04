@@ -4,7 +4,7 @@ import {
   cloneEqCurve, EQ_GAIN_STEP_DB, EQ_MAX_DB, EQ_MAX_Q, EQ_MIN_DB, EQ_MIN_Q,
   EQ_PREAMP_MAX_DB, EQ_PREAMP_MIN_DB, getEffectiveEq, getEqPreset, hasFavoriteEq,
   loadEqState, normalizeEqCurve, removeCustomEqPreset, saveEqState, setCustomEqPreset,
-  roundEqDb, setEqBypassed, setScopedEq, setStationEqPreset,
+  MAX_EQ_PRESET_NAME, roundEqDb, setEqBypassed, setScopedEq, setStationEqPreset, uniqueEqPresetName,
 } from './eq-store.js';
 import {
   BUILT_IN_EQ_PRESETS, createCustomEqPresetKey, customEqPresetId,
@@ -210,7 +210,7 @@ function buildOverlay() {
       </div>
       <div class="eq-preset-row">
         <label for="eq-preset-name">Preset name</label>
-        <input id="eq-preset-name" type="text" data-eq-preset-name maxlength="80" />
+        <input id="eq-preset-name" type="text" data-eq-preset-name maxlength="${MAX_EQ_PRESET_NAME}" />
         <button class="btn" type="button" data-eq-act="new-preset">Save new preset</button>
         <button class="btn" type="button" data-eq-act="rename-preset" disabled>Rename preset</button>
         <button class="btn btn-danger-subtle" type="button" data-eq-act="delete-preset" disabled>Delete preset</button>
@@ -757,7 +757,8 @@ function buildOverlay() {
     let eq = loadEqState();
     let key = createCustomEqPresetKey();
     while (Object.hasOwn(eq.customPresets, key)) key = createCustomEqPresetKey();
-    const name = enteredName || `Custom preset ${Object.keys(eq.customPresets).length + 1}`;
+    const existing = Object.values(eq.customPresets).map((p) => p.name);
+    const name = uniqueEqPresetName(enteredName || `Custom preset ${existing.length + 1}`, existing);
     const next = { ...curve, presetId: customEqPresetId(key) };
     eq = setCustomEqPreset(eq, key, name, { ...next, bypassed: false });
     const id = item()?.id;
@@ -782,7 +783,8 @@ function buildOverlay() {
       nameInput.focus();
       return;
     }
-    if (!save(setCustomEqPreset(eq, key, name, preset))) return;
+    const others = Object.entries(eq.customPresets).filter(([k]) => k !== key).map(([, p]) => p.name);
+    if (!save(setCustomEqPreset(eq, key, uniqueEqPresetName(name, others), preset))) return;
     refreshFromStorage();
     announce('Preset renamed.');
   });

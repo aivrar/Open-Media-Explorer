@@ -31,8 +31,9 @@
  *                 per scene from its id (the same ones each visit). Not the
  *                 beat reaction's strength, a camera's place or view, a hue,
  *                 a fractal's power (between whole numbers its cut sweeps
- *                 across the picture), or a scene's detail settings
- *                 (DRIFT_AVOID, scenes.js SCENE_QUALITY_CAPS).
+ *                 across the picture), a scene's detail settings
+ *                 (DRIFT_AVOID, scenes.js SCENE_QUALITY_CAPS), or a
+ *                 lattice's repeat period (LATTICE_PERIOD_PARAM, never).
  *                 scenes.js SCENE_DRIFT may switch a scene's drift off, leave
  *                 params out, lower its depth or name its own params (ints
  *                 too, where its shader takes them as a continuous number).
@@ -61,6 +62,15 @@ export { SWELL_DOWN_S, SWELL_UP_S, createSwell } from './swell.js';
 export const DRIFT_PERIODS = Object.freeze([4, 8, 16, 32]);
 /** The phase wraps here (every period divides it, so the waves never jump). */
 export const DRIFT_WRAP_BARS = 32;
+
+/** Forward movement of the wrapped clock in one frame. A missing sample,
+ *  a redraw, or a discontinuity only establishes a new starting point. */
+export function driftBarDelta(bars, previous, dt) {
+  if (!Number.isFinite(bars) || !Number.isFinite(previous) || !(dt > 0 && dt <= 1)) return 0;
+  let delta = bars - previous;
+  if (delta < -DRIFT_WRAP_BARS / 2) delta += DRIFT_WRAP_BARS;
+  return delta > 0 && delta < DRIFT_WRAP_BARS / 2 ? delta : 0;
+}
 /** The fastest period's share of the depth. */
 export const DRIFT_FAST_SHARE = 0.5;
 export const DRIFT_SCENE_MAX = 3;
@@ -97,6 +107,13 @@ export const DRIFT_MAX_STRENGTH = 1.15;
  *  more). */
 export const DRIFT_AVOID = /(^|_)(audio_react|react|altitude|cam_height|distance|orbit_radius|fov|roll|bank|sway|look_down|latitude|inclination|hue|hue_shift|power|exponent|bailout|quality)(_|$)/;
 
+/** A lattice's repeat period (an endless scene's tower spacing, bay length,
+ *  cell size): the camera's distance travelled is folded by it, so far into
+ *  the clock (u_time large) the smallest change of it slides every repeat
+ *  past the camera at once, a speeding blur. Never drifted, not even when
+ *  a scene names it in a curated list. */
+export const LATTICE_PERIOD_PARAM = /(^|_)(spacing|bay_length|cell_size|crowd_spacing|grid_size)(_|$)/i;
+
 const TAU = Math.PI * 2;
 const clamp01 = (value) => (value > 1 ? 1 : (value > 0 ? value : 0)); // NaN -> 0
 
@@ -130,6 +147,7 @@ export function sceneDriftViolation(def, param, capped = null) {
   if (rule) return rule;
   if (param.type && param.type !== 'float') return 'not a plain float';
   if (DRIFT_AVOID.test(param.name)) return 'kept still (beat reaction, camera, hue or detail)';
+  if (LATTICE_PERIOD_PARAM.test(param.name)) return 'a lattice repeat period';
   if (capped && capped.includes(param.name)) return 'a detail setting';
   return null;
 }
@@ -169,7 +187,7 @@ export function sceneDriftPlan(def, { override = undefined, capped = null } = {}
   if (override?.params) {
     // A curated list: each must still pass the link rule (ints allowed).
     chosen = Object.entries(override.params)
-      .filter(([name]) => params.has(name) && !linkRuleViolation(def, params.get(name)))
+      .filter(([name]) => params.has(name) && !linkRuleViolation(def, params.get(name)) && !LATTICE_PERIOD_PARAM.test(name))
       .map(([name, own]) => [name, Number.isFinite(own) ? own : depth]);
   } else {
     const candidates = (def.params || [])

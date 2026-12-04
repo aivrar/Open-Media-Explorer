@@ -183,11 +183,9 @@ export const SPEED_CAPS = Object.freeze({
   // The curtains flare when the clock runs fast (in SwiftShader: 0.130 at 3x
   // and 2x, 0.034 at 1.5x).
   aurora: 1.5,
-  // At its own dive target (120 s, surge at its most, on the graphics card):
-  // 0.075 at 3x, 0.054 at 2x over its looks. Kept, as 2x stays under the
-  // 0.06 at which the FX shuffle would have to hold its effects back
-  // (FX_CALM_SCENES).
-  tricorn: 2,
+  // With phrase power steps, its old dive reached 0.172 at 2x. The
+  // shallower, slower dive at 1.5x keeps the steps below 0.10 (120 s).
+  tricorn: 1.5,
   // (Burning Ship's cap of 1.25 is gone: its Acid Smoke look stepped by 0.103
   // at 3x; since Psychedelia b4739fa it is 0.045, and 0.050 at most over all
   // its looks.)
@@ -254,6 +252,9 @@ export const SPEED_CAPS = Object.freeze({
   // 0.075.
   difs_tunnel_flight: 1,
   quaternion_julia_flight: 1,
+  // Its towers repeat along the flight: at 3x the surge slides the repeat
+  // past the camera so fast it reads as a blur. 2x at most.
+  menger_citadel: 2,
 });
 
 /** Scenes whose own frame-to-frame steps of light reach 0.06 with the
@@ -273,6 +274,8 @@ export const FX_CALM_SCENES = Object.freeze(new Set([
   'strange_attractor_flight',
   // 0.096 on one of its looks: no effects at all (FX_NONE_SCENES).
   'multibrot',
+  // Its new power cycle reaches 0.061 on the slower, shallower dive.
+  'tricorn',
   // Slice 12, back from the held list: 0.06 or more at 1x (SPEED_CAPS).
   'apollonian_foam_flight', 'mandelbox_flight', 'triplex_mutation_flight',
   // Slice 13: 2D Formula Lab's Magnet Gate 0.076, Analytic Field Lab's start
@@ -457,6 +460,8 @@ export const SCENE_DRIFT = Object.freeze({
   // A calm scene. Its zoom drifting: 0.120 at most, steps over 0.10 (0.096
   // without drift); without it: 0.094.
   glow_lab: { exclude: ['zoom'] },
+  // Trip motion steers blend and zoom together in a velocity-limited orbit.
+  fractal_flame: false,
   // Its zoom (its one param that drifts) at 0.10: 0.108 at most, steps over
   // 0.10 (0.055 without drift); at 0.05: 0.078.
   julia: { depth: 0.05 },
@@ -538,6 +543,14 @@ export const SCENE_DRIFT = Object.freeze({
   // Reaction-Diffusion's feed and kill rates drifting starve its pattern:
   // its third palette then sat under 0.05 for 109 s (none without). None.
   reaction_diffusion: false,
+  // The endless scenes' lattice repeat periods (drift.js
+  // LATTICE_PERIOD_PARAM refuses them anyway; named here so the table says
+  // so): the flight is folded by them, so far into the clock any change
+  // slides every repeat past the camera at once. Their other params drift.
+  menger_citadel: { exclude: ['spacing'] },
+  recursive_cathedral: { exclude: ['bay_length'] },
+  crystal_geode: { exclude: ['spacing'] },
+  robot_foundry: { exclude: ['crowd_spacing'] },
 });
 
 /** The caps for scene `id` at `quality` ({ param: most }), or null. */
@@ -640,8 +653,11 @@ const ALL_SCENES = Object.freeze([
   scene('burning_ship', 'Burning Ship', 'Fractals', 'burning-ship', 'medium', 'motion', () => import('./vendor/psychedelia/effects/burning-ship.js'), {
     // The Solar Ash palette (Psychedelia: Ember Hull), whose mean luminance
     // is about 0.27; every other palette leaves the default view at 0.02-0.04
-    // (most of it is the ship's black inside).
-    defaults: { palette_type: 5 },
+    // (most of it is the ship's black inside). A loop 9 deep (Psychedelia's
+    // own): the dive wrap (dive-wrap.js) starts each cycle 3 units in, so
+    // the deepest view is 3 + 9 = 12 units (2^-12), where float32 maths
+    // still draws the detail sharp; deeper loops go blocky.
+    defaults: { palette_type: 5, zoom_depth: 9 },
   }),
   scene('color_cycle', 'Color Cycling', 'Color', 'color-cycle', 'light', 'motion', () => import('./vendor/psychedelia/effects/color-cycle.js')),
   scene('domainwarp', 'Domain Warp', 'Noise', 'domain-warp', 'medium', 'links', () => import('./vendor/psychedelia/effects/domain-warp.js'), {
@@ -660,9 +676,9 @@ const ALL_SCENES = Object.freeze([
   scene('fbm', 'Fractal Brownian Motion', 'Noise', 'fractal-brownian', 'light', 'links', () => import('./vendor/psychedelia/effects/fractal-brownian.js'), {
     links: [link('scale', 'kick', 0.05)],
   }),
-  scene('fractal_flame', 'Flame Variation Field', 'Fractals', 'fractal-flame', 'light', 'links', () => import('./vendor/psychedelia/effects/fractal-flame.js'), {
-    links: [link('zoom', 'kick', 0.05), link('blend', 'bass', 0.15)],
-  }),
+  // The beat links moved zoom and blend together on the same frame and
+  // could flash. The Trip Machine now drives both with its bounded orbit.
+  scene('fractal_flame', 'Flame Variation Field', 'Fractals', 'fractal-flame', 'light', 'motion', () => import('./vendor/psychedelia/effects/fractal-flame.js')),
   scene('glow_lab', 'Glow Lab', 'Psychedelic', 'glow-lab', 'heavy', 'shader', () => import('./vendor/psychedelia/effects/glow-lab.js')),
   scene('gyroid_tunnels', 'Gyroid Tunnels', 'Geometry', 'gyroid-tunnels', 'heavy', 'shader', () => import('./vendor/psychedelia/effects/gyroid-tunnels.js'), {
     // Its own beat reaction at half. Psychedelia b4739fa halved its kick glow;
@@ -682,6 +698,9 @@ const ALL_SCENES = Object.freeze([
   }),
   scene('kleinian', 'Kleinian Group', 'Fractals', 'kleinian', 'heavy', 'links', () => import('./vendor/psychedelia/effects/kleinian.js'), {
     links: [link('zoom', 'kick', 0.03)],
+    // Its own 0.1 turns the picture once in about 58 minutes: it looks
+    // frozen. 0.55: a turn in about 10 minutes, its circles breathing.
+    defaults: { animate: 0.55 },
   }),
   scene('liquid_chrome', 'Liquid Chrome', 'Geometry', 'liquid-chrome', 'heavy', 'shader', () => import('./vendor/psychedelia/effects/liquid-chrome.js')),
   scene('liquid_light', 'Liquid Light Show', 'Psychedelic', 'liquid-light', 'medium', 'links', () => import('./vendor/psychedelia/effects/liquid-light.js'), {
@@ -694,18 +713,30 @@ const ALL_SCENES = Object.freeze([
   }),
   scene('lyapunov', 'Lyapunov Fractal', 'Fractals', 'lyapunov-fractal', 'heavy', 'links', () => import('./vendor/psychedelia/effects/lyapunov-fractal.js'), {
     links: [link('zoom', 'kick', 0.015)],
+    // Its own 0.2 barely moves the view; 0.42 lets it wander.
+    defaults: { animate: 0.42 },
   }),
-  // Motion only: dive depth and target jump, the rest are rates or light (its
-  // stripe density shows only in the Stripe colouring, not by default).
+  // Motion only: dive depth and target jump, the rest are rates or light.
+  // (Its default colouring is Stripe, so its stripe density shows from the
+  // start; it is a density, not light.)
   scene('mandelbrot_deep', 'Mandelbrot Deep', 'Fractals', 'mandelbrot-deep', 'heavy', 'motion', () => import('./vendor/psychedelia/effects/mandelbrot-deep.js')),
-  scene('multibrot', 'Multibrot', 'Fractals', 'mandelbrot-power', 'heavy', 'links', () => import('./vendor/psychedelia/effects/mandelbrot-power.js'), {
-    links: [link('power', 'kick', 0.02)],
-  }),
+  // No link: the power on the kick twitched the whole set (and a power off a
+  // whole number has no dive table). Trip motion (trip-motion.js) steps it
+  // through whole powers on phrases, under a fade; its other params are
+  // rates or jumps, which the link rule keeps off the music.
+  scene('multibrot', 'Multibrot', 'Fractals', 'mandelbrot-power', 'heavy', 'motion', () => import('./vendor/psychedelia/effects/mandelbrot-power.js')),
   // (Our slower dive, 0.5, is gone: Psychedelia's own 0.75 steps by 0.041 at
   // most over its looks since its b4739fa, with the speed cap.)
-  scene('mandelbrot', 'Mandelbrot', 'Fractals', 'mandelbrot', 'medium', 'motion', () => import('./vendor/psychedelia/effects/mandelbrot.js')),
+  // A loop 9 deep, as Burning Ship: each cycle starts 3 units in
+  // (dive-wrap.js), so the loop is all detail and peaks at 3 + 9 = 12
+  // units, inside float32's sharp range.
+  scene('mandelbrot', 'Mandelbrot', 'Fractals', 'mandelbrot', 'medium', 'motion', () => import('./vendor/psychedelia/effects/mandelbrot.js'), {
+    defaults: { zoom_depth: 9 },
+  }),
   scene('mandelbulb_slice', 'Mandelbulb Slice', 'Fractals', 'mandelbulb-slice', 'medium', 'links', () => import('./vendor/psychedelia/effects/mandelbulb-slice.js'), {
-    links: [link('zoom', 'kick', 0.04), link('power', 'bass', 0.08)],
+    // On the slow swell, not the kick and the bass: the slice breathes in and
+    // its shape melts with the music instead of twitching on every beat.
+    links: [link('zoom', 'swell', 0.03), link('power', 'bassSwell', 0.08)],
   }),
   scene('moire', 'Moire Patterns', 'Demoscene', 'moire', 'light', 'links', () => import('./vendor/psychedelia/effects/moire.js'), {
     links: [link('ring_width', 'kick', 0.016)],
@@ -723,18 +754,24 @@ const ALL_SCENES = Object.freeze([
   }),
   scene('nova', 'Nova Fractal', 'Fractals', 'nova-fractal', 'medium', 'links', () => import('./vendor/psychedelia/effects/nova-fractal.js'), {
     links: [link('zoom', 'kick', 0.04)],
+    // Its own auto morph of 0.2 looks nearly still; 0.42.
+    defaults: { morph: 0.42 },
   }),
   scene('op_art', 'Op Art', 'Patterns', 'op-art', 'light', 'links', () => import('./vendor/psychedelia/effects/op-art.js'), {
     links: [link('amplitude', 'kick', 0.05)],
   }),
   scene('orbit_trap', 'Orbit Trap', 'Fractals', 'orbit-trap', 'heavy', 'links', () => import('./vendor/psychedelia/effects/orbit-trap.js'), {
     links: [link('trap_size', 'kick', 0.04)],
+    // Its auto morph (the Julia point's wander) from 0.3 to 0.48.
+    defaults: { morph: 0.48 },
   }),
   scene('perlin', 'Perlin Noise', 'Noise', 'perlin-noise', 'light', 'links', () => import('./vendor/psychedelia/effects/perlin-noise.js'), {
     links: [link('scale', 'kick', 0.04)],
   }),
   scene('phoenix', 'Phoenix Fractal', 'Fractals', 'phoenix-fractal', 'medium', 'links', () => import('./vendor/psychedelia/effects/phoenix-fractal.js'), {
     links: [link('zoom', 'kick', 0.04)],
+    // Its auto morph from 0.3 to 0.48: the shape keeps evolving.
+    defaults: { morph: 0.48 },
   }),
   scene('phyllotaxis', 'Phyllotaxis', 'Math', 'phyllotaxis', 'heavy', 'shader', () => import('./vendor/psychedelia/effects/phyllotaxis.js')),
   scene('polar_spiral', 'Polar Spiral', 'Math', 'polar-spiral', 'light', 'links', () => import('./vendor/psychedelia/effects/polar-spiral.js'), {
@@ -769,7 +806,9 @@ const ALL_SCENES = Object.freeze([
   // (Our dive target -0.4 is gone: diving to Psychedelia's -1.0 stepped by
   // up to 0.119; since its b4739fa, 0.054 at most over its looks at the cap
   // of 2.)
-  scene('tricorn', 'Tricorn', 'Fractals', 'tricorn', 'heavy', 'motion', () => import('./vendor/psychedelia/effects/tricorn.js')),
+  scene('tricorn', 'Tricorn', 'Fractals', 'tricorn', 'heavy', 'motion', () => import('./vendor/psychedelia/effects/tricorn.js'), {
+    defaults: { zoom_depth: 6, zoom_speed: 0.4 },
+  }),
   scene('underwater', 'Underwater', 'Nature', 'underwater', 'medium', 'shader', () => import('./vendor/psychedelia/effects/underwater.js')),
   scene('water_ripple', 'Water Ripple', 'Demoscene', 'water-ripple', 'light', 'links', () => import('./vendor/psychedelia/effects/water-ripple.js'), {
     links: [link('refraction', 'kick', 0.1)],

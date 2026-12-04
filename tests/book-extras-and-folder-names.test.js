@@ -110,6 +110,9 @@ test('Discussion #8: Companion Maps & Art reader steps through CBZ pages, cycles
 
   const fetched = [];
   let countSeen = -1;
+  let finishDelayedPage;
+  let delayedSignal;
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
   const reader = openBookReader({
     doc,
     bookKey: 'book:perdido',
@@ -119,38 +122,85 @@ test('Discussion #8: Companion Maps & Art reader steps through CBZ pages, cycles
     api: {
       list: async () => ({
         items: [
-          { token: 'a'.repeat(32), kind: 'archive', name: 'Bas-Lag Art', folder: 'Artwork & Maps', source: 'folder', page_count: 2 },
+          { token: 'a'.repeat(32), kind: 'archive', name: 'Bas-Lag Art', folder: 'Artwork & Maps', source: 'folder', page_count: 3 },
+          { token: 'b'.repeat(32), kind: 'image', name: 'Cover', source: 'folder', page_count: 1 },
         ],
       }),
-      fetchBlob: async (token, page) => {
+      fetchBlob: async (token, page, { signal }) => {
         fetched.push([token, page]);
+        if (page === 2) {
+          delayedSignal = signal;
+          return new Promise((resolve) => { finishDelayedPage = resolve; });
+        }
         return { size: 10 };
       },
       add: async () => ({ item: null }),
       remove: async () => ({ removed: true }),
     },
   });
-  await new Promise((r) => setTimeout(r, 15));
+  await settle();
   assert.equal(isBookReaderOpen(), true);
-  assert.equal(countSeen, 1);
+  assert.equal(countSeen, 2);
   assert.deepEqual(fetched, [['a'.repeat(32), 0]]);
 
   const findAll = (n) => [n, ...n.children.flatMap(findAll)];
   const nodes = () => findAll(reader.dialog);
   const pageInfo = nodes().find((n) => n.className === 'book-reader-page-info');
-  assert.equal(pageInfo.textContent, '1 / 2');
+  assert.equal(pageInfo.textContent, '1 / 3');
 
   const nextBtn = nodes().find((n) => n.getAttribute('aria-label') === 'Next page');
   nextBtn.dispatchEvent(new Event('click'));
-  await new Promise((r) => setTimeout(r, 15));
-  assert.equal(pageInfo.textContent, '2 / 2');
+  await settle();
+  assert.equal(pageInfo.textContent, '2 / 3');
   assert.deepEqual(fetched, [['a'.repeat(32), 0], ['a'.repeat(32), 1]]);
 
   const zoomBtn = nodes().find((n) => n.textContent === 'Fit');
+  const stageEl = nodes().find((n) => n.className === 'book-reader-stage');
+  const imgEl = nodes().find((n) => n.className === 'book-reader-img');
+  assert.equal(imgEl.style.width, '');
+  assert.equal(stageEl.classList.contains('is-zoomed'), false);
+  zoomBtn.dispatchEvent(new Event('click'));
+  assert.equal(zoomBtn.textContent, '100%');
+  assert.equal(imgEl.style.width, '800px');
+  assert.equal(imgEl.style.maxWidth, 'none');
+  assert.equal(stageEl.classList.contains('is-zoomed'), true);
+  zoomBtn.dispatchEvent(new Event('click'));
+  assert.equal(imgEl.style.width, '1200px');
+  zoomBtn.dispatchEvent(new Event('click'));
+  assert.equal(imgEl.style.width, '1600px');
+  zoomBtn.dispatchEvent(new Event('click'));
+  assert.equal(zoomBtn.textContent, 'Fit');
+  assert.equal(imgEl.style.width, '');
+  assert.equal(imgEl.style.height, '');
+  assert.equal(imgEl.style.maxWidth, '');
+  assert.equal(stageEl.classList.contains('is-zoomed'), false);
   zoomBtn.dispatchEvent(new Event('click'));
   assert.equal(zoomBtn.textContent, '100%');
 
+  nextBtn.dispatchEvent(new Event('click'));
+  assert.equal(imgEl.hidden, true);
+  nodes().find((n) => n.getAttribute('aria-label') === 'Page 1').dispatchEvent(new Event('click'));
+  assert.equal(delayedSignal.aborted, true, 'a cached page cancels the outstanding request');
+  assert.equal(imgEl.src, 'blob:test-1');
+  imgEl.naturalWidth = 1600;
+  imgEl.dispatchEvent(new Event('load'));
+  assert.equal(imgEl.style.width, '1600px');
+  finishDelayedPage({ size: 10 });
+  await settle();
+  assert.equal(imgEl.src, 'blob:test-1', 'discard the superseded page response');
+
+  const itemSelect = nodes().find((n) => n.tagName === 'SELECT');
+  itemSelect.value = '1';
+  itemSelect.dispatchEvent(new Event('change'));
+  assert.equal(zoomBtn.textContent, 'Fit');
+  assert.equal(stageEl.classList.contains('is-zoomed'), false);
+  await settle();
+  imgEl.naturalWidth = 600;
+  imgEl.dispatchEvent(new Event('load'));
+  assert.equal(imgEl.style.width, '', 'late load uses the current Fit mode');
+  assert.equal(imgEl.src, 'blob:test-3');
+
   closeBookReader();
   assert.equal(isBookReaderOpen(), false);
-  assert.equal(revoked.length, 2);
+  assert.equal(revoked.length, 3);
 });

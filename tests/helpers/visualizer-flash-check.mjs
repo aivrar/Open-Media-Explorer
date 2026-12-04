@@ -4,7 +4,7 @@
  * slow and needs a browser, so it is not part of `npm test`):
  *
  *   node tests/helpers/visualizer-flash-check.mjs [out.json] [--worst] [--looks]
- *        [--seconds=N] [--fps=N] [--seed=N] [--quality=low|medium|high] [sceneId ...]
+ *        [--trip] [--seconds=N] [--fps=N] [--seed=N] [--quality=low|medium|high] [sceneId ...]
  *   python tests/helpers/visualizer-flash-check.py out.json [width height]
  *
  * Run it as the real window draws: on the graphics card, at the tab's size
@@ -22,6 +22,7 @@
  * track barely surged). The limiter still caps it, at the scene's own
  * maxSpeed (scenes.js) where it has one: this is the case that must pass.
  *
+ * --trip: use the live renderer with slow drift, dive tables and Trip Machine.
  * --all-looks: as --looks, with the looks left out (looks.js LOOKS_LEFT_OUT,
  *   PRESETS_LEFT_OUT) too, to look at them again.
  * --looks: every look of each scene too (looks.js: its colour schemes), as
@@ -139,7 +140,7 @@ const FPS = 30;
 
 /** The frames scene `entry` would get from a 120 BPM track. */
 export function recordScene(renderer, entry, def, {
-  recordMs = RECORD_MS, worst = false, fps = FPS, lean = false, speedCap = null, drift = false,
+  recordMs = RECORD_MS, worst = false, fps = FPS, lean = false, speedCap = null, drift = false, trip = false,
 } = {}) {
   const prepared = renderer.prepare(def, entry.defaults || null);
   const links = sceneLinks(def, entry);
@@ -160,6 +161,7 @@ export function recordScene(renderer, entry, def, {
   };
   const signal = createAudioSignal({ source, doc: vis.doc, ...h.io });
   const bridge = createReactorBridge();
+  if (trip) bridge.setSwellShare(1);
   // A hook that reads the Beat Reactor reads this one, as in the tab.
   renderer.setAudioReactor?.(bridge.reactor);
   const hookFrame = hookFrames(def);
@@ -189,7 +191,7 @@ export function recordScene(renderer, entry, def, {
       wrapsBefore = clockWraps;
       // (Stepped for every simulation too: the line-drawing scenes take
       // their beats from it, at its fastest pace here.)
-      if (plan.length || sim) driftClock.step(state.dt, 0);
+      if (plan.length || sim || trip) driftClock.step(state.dt, 0);
       if (h.now < WARM_UP_MS) return;
       const base = plan.length ? applyDrift(prepared.values, plan, driftClock.bars, DRIFT_CHECK_SCALE, driftBase) : prepared.values;
       const values = applyLinks(base, links, state.sources, scratch);
@@ -210,7 +212,7 @@ export function recordScene(renderer, entry, def, {
         hook: hookFrame ? hookFrame(values, state.time) : undefined,
         // What links and post effects read (visualizer-fx-check.*); not
         // kept in a lean (long) recording, which draws scenes only.
-        sources: sim
+        sources: sim || trip
           ? Object.fromEntries(Object.entries(state.sources || {})
             .filter(([, value]) => Number.isFinite(Number(value)))
             .map(([name, value]) => [name, +Number(value).toFixed(4)]))
@@ -219,7 +221,7 @@ export function recordScene(renderer, entry, def, {
         // The drift clock's bars (a simulation's drift is worked out in the
         // page by the renderer itself, as in the tab, and the line-drawing
         // scenes read their beats from it, drift or not).
-        bars: sim ? +driftClock.bars.toFixed(5) : undefined,
+        bars: sim || trip ? driftClock.bars : undefined,
       });
     },
     doc: vis.doc,
@@ -239,7 +241,7 @@ export function recordScene(renderer, entry, def, {
     frag: sim ? null : prepared.sources.frag,
     // Drawn by the app's renderer in the page: the scene's own overrides
     // (scenes.js defaults; a look's values on top), its drift on or off.
-    ...(sim ? { sim: true, overrides: { ...(entry.defaults || {}) }, driftOn: plan.length > 0, driftScale: DRIFT_CHECK_SCALE } : {}),
+    ...(sim || trip ? { sim, trip, overrides: { ...(entry.defaults || {}) }, driftOn: drift || trip, driftScale: DRIFT_CHECK_SCALE } : {}),
     values: prepared.values,
     uniforms: hookUniforms(def, prepared.values),
     links: links.map(({ param, source, amount }) => ({ param, source, amount })),
@@ -272,7 +274,10 @@ async function main() {
   const seconds = option('seconds');
   const fps = option('fps') || FPS;
   const seed = option('seed');
-  const drift = args.includes('--drift');
+  // --trip replays the frames through the real shader renderer, including
+  // its view steer, dive tables, creep and discrete gesture cross-fades.
+  const trip = args.includes('--trip');
+  const drift = trip || args.includes('--drift');
   const stretch = option('clock-stretch');
   const looksSeconds = option('looks-seconds');
   const qualityArg = args.find((a) => a.startsWith('--quality='));
@@ -290,7 +295,7 @@ async function main() {
     const cap = option('speed-cap') || entry.maxSpeed || FLASH_LIMITS.maxSpeed;
     const recordSeconds = stretch ? stretch / cap : seconds;
     const recorded = recordScene(renderer, entry, def, {
-      worst, fps, lean: long, speedCap: option('speed-cap'), drift, ...(recordSeconds ? { recordMs: recordSeconds * 1000 } : {}),
+      worst, fps, lean: long, speedCap: option('speed-cap'), drift, trip, ...(recordSeconds ? { recordMs: recordSeconds * 1000 } : {}),
     });
     const { linkedFor } = recorded;
     delete recorded.linkedFor;
@@ -305,6 +310,7 @@ async function main() {
     if (seed !== null) {
       // As scene-renderer.js install(): random() * 1000 and four randoms.
       const random = seededRandom(seed);
+      if (trip) recorded.seedNumber = seed;
       recorded.seed = random() * 1000;
       recorded.seedVec = [random(), random(), random(), random()];
     }
@@ -319,7 +325,7 @@ async function main() {
         // with drift, frames of its own, drifted around the look's values.
         const { frames, ...rest } = recorded;
         // (A simulation's drift is worked out in the page: its frames serve.)
-        let own = recorded.sim ? null : linkedFor(uncapped);
+        let own = recorded.sim || trip ? null : linkedFor(uncapped);
         if (looksSeconds) own = (own || frames).slice(0, Math.round(looksSeconds * fps));
         if (own && quality) own = own.map((frame) => ({ ...frame, linked: cappedValues(entry.id, quality, frame.linked) }));
         // A look that changes a param compiled into the shader (a 3D
@@ -330,7 +336,7 @@ async function main() {
           ...rest,
           uniforms: hookUniforms(def, uncapped),
           ...(shader ? { vert: shader.vert, frag: shader.frag } : {}),
-          ...(recorded.sim ? { overrides: { ...(entry.defaults || {}), ...look.values } } : {}),
+          ...(recorded.sim || trip ? { overrides: { ...(entry.defaults || {}), ...look.values } } : {}),
           id: `${entry.id}#${look.number}`,
           name: `${entry.name}: ${look.name}`,
           values,

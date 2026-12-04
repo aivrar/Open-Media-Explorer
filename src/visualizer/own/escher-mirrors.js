@@ -13,12 +13,26 @@ export default function load(G) {
       'fb3598 4945ff 35f5dc',
       '143484 49cfff b9d7ff',
       'ec306c acff49 822f9f',
-    ]) + `
+    ], { warp: 0 }) + `
+vec2 cmul(vec2 a, vec2 b) {
+    return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+vec2 cdiv(vec2 a, vec2 b) {
+    return cmul(a, vec2(b.x, -b.y)) / max(dot(b, b), 1e-6);
+}
+// A hyperbolic isometry of the Poincare disk: the tiling stays razor sharp.
+vec2 mobius(vec2 z, vec2 a) {
+    vec2 num = z - a;
+    vec2 den = vec2(1.0, 0.0) - cmul(vec2(a.x, -a.y), z);
+    return cdiv(num, den);
+}
 void main() {
     float t = u_time + seedPhase();
     vec2 p = turn(0.045*t) * plane(v_uv) * 0.91;
     float r2 = dot(p,p);
     p /= max(1.0, r2);
+    float glide = 0.28 * clamp(u_trip.w, 0.0, 1.0);
+    p = mobius(p, glide * vec2(cos(0.5 * u_trip.x), sin(0.5 * u_trip.x)));
     const float wedge = 0.44879895; // pi/7
     const float center = 2.01219217; // circle orthogonal to the unit disk
     const float mirror2 = center * center - 1.0;
@@ -37,7 +51,9 @@ void main() {
     float medallion = length((p - vec2(0.17, 0.038)) * vec2(0.8, 1.0));
     float arch = abs(length(p - vec2(0.16, -0.075)) - 0.144);
     float lines = exp(-170.0 * min(rib, min(arch, abs(medallion - 0.027))));
-    float phase = 0.09*folds + length(p)*2.9 + 0.12*lines + 0.017*t;
+    float parity = mod(folds, 2.0) * 2.0 - 1.0;
+    float counter = parity * clamp(u_trip.w, 0.0, 1.0) * (0.12 * sin(6.2831853 * u_trip.y) + 0.07 * clamp(u_trip.z, 0.0, 1.0));
+    float phase = 0.09*folds + length(p)*2.9 + 0.12*lines + 0.017*t + counter;
     vec3 col = enamel(phase, 0.22 + 0.49*lines + 0.16*cos(medallion*54.0), vec3(0.12*lines, 0.07, 0.0));
     FRAG_OUT = vec4(col, 1.0);
 }

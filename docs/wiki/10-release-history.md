@@ -4,6 +4,16 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.11
+
+**Visualizer Trip Machine** overhaul: Menger Citadel speeding-blur fix, deeper curated fractal dives
+with per-cycle rotation and palette travel, tempo-locked parameter creep, luminance-neutral color
+dance, gentle view sway, and upgraded DIFS Tunnel, Buddhabrot Lab and built-in `own/` fractals.
+Media Pack export no longer withholds public IPTV, radio and CDN URLs falsely, counts local-file
+favorites left out, and keeps PNG transparency when compacting images. Also: Audiobook Maps & Art
+Fit zoom, Audiobook Notes resize-handle dismissal, and unique names for duplicate custom EQ presets.
+[Release notes](../RELEASE_NOTES_0.2.11.md)
+
 ## v0.2.10
 
 Media Pack export update: public radio, IPTV and FAST-TV stream addresses are kept instead of

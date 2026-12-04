@@ -724,6 +724,29 @@ test('each lab is drawn through the host for scenes that own their passes, with 
   });
 });
 
+test('Buddhabrot sends the colour dance to its display with an empty parameter drift plan', async () => {
+  await withFakeWorker(async () => {
+    const { gl, renderer } = tabRenderer();
+    const entry = entryOf('buddhabrot_lab');
+    assert.equal(entry.drift, false);
+    renderer.useSceneNow(await registered(renderer, entry.id));
+    assert.deepEqual(renderer.drift, []);
+    const state = {
+      dt: 1 / 30, drift: { bars: 0, scale: 1 },
+      beat: { kick: 0.5 }, audio: { level: 0.5, high: 0.5, bass: 0.5 },
+    };
+    const time = frames(renderer, 1, 0, state);
+    FakeWorker.made.at(-1).reply({ lastBatchSize: 100000 });
+    const shownAt = frames(renderer, 1, time, state);
+    const trip = gl.uniforms.get('u_trip');
+    assert.equal(trip?.length, 4);
+    assert.ok(trip.every((channel) => channel > 0));
+    renderer.draw({ ...state, time: shownAt, reducedMotion: true, still: true });
+    assert.deepEqual(gl.uniforms.get('u_trip'), [0, 0, 0, 0]);
+    renderer.destroy();
+  });
+});
+
 test('in the tab the worker ends on a change of scene, when the tab closes and on a context loss; with no lab shown none starts', async () => {
   await withFakeWorker(async () => {
     const { gl, renderer } = tabRenderer();

@@ -13,7 +13,7 @@ export default function load(G) {
       '1945a4 c69a59 95e0ff',
       '146f59 e1b875 75c6a0',
       '61388b cb82a9 f3c991',
-    ]) + `
+    ], { warp: 0 }) + `
 float block(vec3 p, vec3 size) {
     vec3 d = abs(p) - size;
     return length(max(d, 0.0)) + min(max(d.x, max(d.y, d.z)), 0.0) - 0.035;
@@ -32,17 +32,21 @@ float nave(vec3 p) {
     return min(min(pier, floorStep), min(ceiling - 0.025, min(p.y+2.27,2.19-p.y)));
 }
 float scroll(vec2 uv, float drift) {
+    float tw = clamp(u_trip.w, 0.0, 1.0);
+    // Counter-shearing warp: smooth in uv, so the cells still meet.
+    uv += 0.03 * tw * vec2(sin(5.0 * uv.y + 0.7 * u_trip.x), -sin(4.3 * uv.x - 0.9 * u_trip.x + 1.1));
     vec2 q = fract(uv * 1.25) - 0.5;
     q = vec2(abs(q.x) - 0.24, q.y);
     float r = length(q);
-    float curl = 2.0 * safeAtan(q) - 22.0*r + drift;
+    float winding = 22.0 + 4.0 * tw * sin(0.4 * u_trip.x);
+    float curl = 2.0 * safeAtan(q) - winding*r + drift + 1.2 * tw * sin(0.48 * u_trip.x);
     return (0.5 + 0.5*cos(curl)) * (1.0-smoothstep(0.31,0.49,r));
 }
 void main() {
     float t = u_time + seedPhase();
     vec2 uv = plane(v_uv);
     vec3 eye = vec3(0.28,0.04,t*0.38);
-    vec3 ray = normalize(vec3(turn(0.024)*uv,1.32));
+    vec3 ray = normalize(vec3(turn(0.024 + clamp(u_trip.w, 0.0, 1.0) * (0.07 * sin(0.23 * u_trip.x) + 0.03 * sin(0.37 * u_trip.x + 1.0)))*uv,1.32));
     float d = 0.0, gap = 1.0;
     vec3 p = eye;
     for (int i = 0; i < 72; i++) {

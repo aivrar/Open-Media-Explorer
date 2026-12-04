@@ -33,7 +33,6 @@ renderer the run drew at."""
 import json
 import pathlib
 import sys
-import tempfile
 
 import numpy as np
 
@@ -104,10 +103,11 @@ window.run = (scene, W, H) => {
 // drift plan and quality caps as the tab gives them, the frames' clock and
 // sources one by one, each frame measured as drawn.
 window.runSim = async (scene, W, H, timing) => {
-  const [R, S, D, SH, P, LH] = await Promise.all([
+  const [R, S, D, SH, P, LH, RE] = await Promise.all([
     import('/src/visualizer/scene-renderer.js'), import('/src/visualizer/scenes.js'),
     import('/src/visualizer/drift.js'), import('/src/visualizer/shuffle.js'),
     import('/src/lib/processor-budget.js'), import('/src/visualizer/line-host.js'),
+    import('/src/visualizer/reactor.js'),
   ]);
   // The Processor use extras as the tab gives them (processor-budget.js):
   // extras.simUp draws the simulations one size up, as at the High level.
@@ -130,6 +130,17 @@ window.runSim = async (scene, W, H, timing) => {
   });
   if (scene.quality && scene.quality !== 'None') renderer.setQuality(scene.quality);
   const def = renderer.register(await entry.load(), id);
+  const links = RE.usableLinks(def, scene.links, { allowInt: true });
+  let tripCommit = null;
+  let tripFade = null;
+  let tripFadeMs = 0;
+  if (scene.trip) {
+    const [trip, transition] = await Promise.all([
+      import('/src/visualizer/trip-motion.js'), import('/src/visualizer/transition.js'),
+    ]);
+    tripFadeMs = transition.CROSSFADE_MS;
+    trip.createTripLayer({ renderer, salt: scene.seedNumber ?? 7, onDissolve: (commit) => { tripCommit = commit; } });
+  }
   // One size up: the larger size set as it starts (unless its look sets it).
   const startValues = P.simStartWithExtras(id, scene.quality, scene.overrides || entry.defaults || null,
     (def.params || []).map((param) => param.name), upLevel, true);
@@ -170,7 +181,7 @@ window.runSim = async (scene, W, H, timing) => {
       },
     };
   }
-  renderer.useSceneNow(def, scene.links, startValues);
+  renderer.useSceneNow(def, links, startValues);
   // A lost context, as the tab handles one (index.js): the renderer told,
   // then made again on its return.
   const lose = gl.getExtension('WEBGL_lose_context');
@@ -180,7 +191,7 @@ window.runSim = async (scene, W, H, timing) => {
     lost = false;
     renderer.restore();
     // The tab compiles the scene again (switcher.resume).
-    renderer.useSceneNow(def, scene.links, startValues);
+    renderer.useSceneNow(def, links, startValues);
   });
   // The density host's counts at moments that matter: the frame its first
   // picture finished, and its workers left running.
@@ -217,7 +228,7 @@ window.runSim = async (scene, W, H, timing) => {
       // A change of look (its values), a new visit of the scene, a lost
       // context and its return.
       if (change.values) renderer.setValues(change.values);
-      if (change.restart) renderer.useSceneNow(def, scene.links, startValues);
+      if (change.restart) renderer.useSceneNow(def, links, startValues);
       if (change.lose && lose) { aliveAt.beforeLoss = alive(); lose.loseContext(); await new Promise((r) => setTimeout(r, 50)); aliveAt.lost = alive(); }
       if (change.restore && lose) { lose.restoreContext(); await new Promise((r) => setTimeout(r, 100)); aliveAt.restored = alive(); }
     }
@@ -237,13 +248,19 @@ window.runSim = async (scene, W, H, timing) => {
     starts.push(started);
     renderer.draw({
       time: f.t, dt: 1 / scene.fps, still: false, zoom: f.zoom, sources: f.sources,
+      audio: f.audio ? { bass: f.audio[0], mid: f.audio[1], high: f.audio[2], level: f.audio[3] } : undefined,
+      beat: f.beat ? { kick: f.beat[0], snare: f.beat[1], hat: f.beat[2], clock: f.beat[3] } : undefined,
       drift: f.bars !== undefined && f.bars !== null ? { bars: f.bars, scale: scene.driftScale } : null,
     });
     gl.bindVertexArray(null);
     if (meter) {
       const own = meter.measure(c.width, c.height);
       const a = fadeSim ? fadeSim.opacity() : 0;
-      lumas.push(fadeSim ? a * scene.fadeFrom + (1 - a) * own : own);
+      const shown = fadeSim ? a * scene.fadeFrom + (1 - a) * own : own;
+      // The old snapshot fades linearly over the new frames. Use the fast
+      // fade duration and the recorded frame cadence to measure the blend.
+      const oldShare = tripFade ? Math.max(0, 1 - (index - tripFade.index) * 1000 / scene.fps / tripFadeMs) : 0;
+      lumas.push(oldShare > 0 ? oldShare * tripFade.luma + (1 - oldShare) * shown : shown);
     }
     else if (paced) times.push(performance.now() - started);
     else {
@@ -251,6 +268,10 @@ window.runSim = async (scene, W, H, timing) => {
       // (with one tiny read back).
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
       times.push(performance.now() - started);
+    }
+    if (tripCommit) {
+      if (tripCommit()) tripFade = { index, luma: lumas.at(-1) };
+      tripCommit = null;
     }
   }
   const ms = (performance.now() - t0) / scene.frames.length;
@@ -389,9 +410,8 @@ def main():
     for scene in scenes:
         if 'frames' not in scene:
             scene['frames'] = frames_of[scene['framesOf']]
-    page_file = pathlib.Path(tempfile.mkdtemp()) / 'flash-check.html'
     meter_js = (pathlib.Path(__file__).resolve().parent / 'luma-meter.js').read_text()
-    page_file.write_text(PAGE.replace('%LUMA_METER%', meter_js))
+    page_html = PAGE.replace('%LUMA_METER%', meter_js)
     # What this run drew at, first in the output and the report: a number is
     # the app's only at the size and quality the app draws (the .mjs half's
     # --quality caps the values, linked ones included, as the renderer does).
@@ -413,8 +433,6 @@ def main():
         page = browser.new_page()
         # Served from the repository (the simulations load the app's own
         # modules): the page itself at /, everything else from the repo.
-        page_html = page_file.read_text()
-
         def serve(route):
             path = route.request.url.split('check.test', 1)[1].split('?')[0]
             if path in ('/', '/index.html'):
@@ -435,7 +453,7 @@ def main():
         for scene in scenes:
             meter.begin(scene['id'])
             try:
-                if scene.get('sim'):
+                if scene.get('sim') or scene.get('trip'):
                     result = page.evaluate('([s, W, H, t]) => window.runSim(s, W, H, t)', [scene, width, height, timing])
                 else:
                     result = page.evaluate('([s, W, H]) => window.run(s, W, H)', [scene, width, height])

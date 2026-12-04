@@ -77,6 +77,7 @@ for (const [id, label, category, mood, character, cost, palettes] of scenes) {
         assert.match(material, /shift = dot\(vec3\(bass, mid, high\), bandWeights\)/);
         assert.equal(material.match(/\bshift\b/g).length, 2);
         assert.match(material, /ink = pigmentAt\(phase \+ shift\)/);
+        assert.match(material, /phase \+= tripHue \* clamp\(u_trip\.w, 0\.0, 1\.0\);/);
         assert.match(material, /float y = srgbToLinear\(vec3\(0\.16 \+ 0\.46 \* clamp\(relief, 0\.0, 1\.0\)\)\)\.r;/);
         assert.match(material, /return linearToSrgb\(fitChroma\(1\.25 \* \(ink - dot\(ink, w\)\), y\)\);/);
 

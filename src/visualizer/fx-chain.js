@@ -57,7 +57,7 @@ import { fxDriftFor } from './fx-shuffle.js';
 import { FX_SYNC } from './fx-catalog.js';
 import { OVERLAY_EXTRA_BLENDS_RELEASED } from './overlay-catalog.js';
 import { FLASH_LIMITS } from './flash-limiter.js';
-import { COLOUR_TRAVEL_GLSL } from './colour-travel.js';
+import { COLOUR_DANCE_COUNTER, COLOUR_TRAVEL_GLSL } from './colour-travel.js';
 import { WARP_AMOUNT, WARP_DISSOLVE_SHADER, WARP_FEATHER, WARP_LAYER_MIX, WARP_SWIRL } from './warp-dissolve.js';
 
 /** Psychedelia's post-process.js audio pass (its AUDIO_PASS_SRC), as there. */
@@ -316,8 +316,9 @@ export function fxFrameStep(dt) {
 const COLOUR_TRAVEL_SRC = [
   'uniform sampler2D u_tex;',
   'uniform float u_angle;',
+  'uniform vec3 u_dance;',
   COLOUR_TRAVEL_GLSL,
-  'void main() { gl_FragColor = vec4(colourTravel(texture2D(u_tex, v_uv).rgb, u_angle), 1.0); }',
+  'void main() { gl_FragColor = vec4(colourDance(texture2D(u_tex, v_uv).rgb, u_angle, u_dance), 1.0); }',
 ].join('\n');
 const WARP_SRC = WARP_DISSOLVE_SHADER.replace(/\bFRAG_OUT\b/g, 'gl_FragColor');
 
@@ -345,6 +346,10 @@ export function createFxChain({
   let pong = null;
   let passes = []; // { id, fx, values, links, drawValues, drift, driftValues, hist, beat, firedAt }
   let colourAngle = 0;
+  // The colour dance in the colour pass: (hue phase, amount, counter).
+  const colourDanceVec = [0, 0, COLOUR_DANCE_COUNTER];
+  /** The colour pass is wanted: a travel angle or some dance. */
+  const travelOn = () => Boolean(colourAngle) || colourDanceVec[1] > 0;
   let warpTexture = null;
   let warpInput = null;
   let warpProgress = 0;
@@ -481,6 +486,15 @@ export function createFxChain({
     countPrograms();
     return entry;
   }
+  function prepareColourTravel() {
+    if (!travelOn() || !alive()) return;
+    // The first guarded frame must already have the color pass.
+    if (start('colour-travel', COLOUR_TRAVEL_SRC, true).state === 'failed') {
+      colourAngle = 0;
+      colourDanceVec[1] = 0;
+    }
+  }
+
   /** Look at the programs still linking (cheap: one query each). */
   function poll() {
     if (!linking.length) return false;
@@ -725,6 +739,8 @@ export function createFxChain({
     } else {
       set1i(made, 'u_tex', 0);
       set1f(made, 'u_angle', colourAngle);
+      const danceAt = location(made, 'u_dance');
+      if (danceAt !== null && danceAt !== undefined) context.uniform3f(danceAt, colourDanceVec[0], colourDanceVec[1], colourDanceVec[2]);
     }
     drawQuad(made);
     if (warp) {
@@ -810,7 +826,7 @@ export function createFxChain({
      *  linking (drawnIds: those drawn). */
     get count() { return passes.length; },
     /** Whether any pass needs the scene capture. */
-    get active() { return passes.length > 0 || overlayOn() || Boolean(colourAngle || warpTexture); },
+    get active() { return passes.length > 0 || overlayOn() || travelOn() || Boolean(warpTexture); },
     /** A blended overlay is set and its pass can draw. */
     get overlayOn() { return overlayReady(); },
     get overlayFailed() { return overlayFailed; },
@@ -917,12 +933,19 @@ export function createFxChain({
       if (overlayTex && !overlayOn()) freeOverlayTexture();
     },
 
-    setColourTravel(angle) {
+    /** The colour pass: the travel `angle` (radians) and the colour dance
+     *  (`trip`: color-dance.js u_trip, or null for none). Bypassed when both
+     *  are neutral. */
+    setColourTravel(angle, trip = null) {
       colourAngle = Number.isFinite(angle) ? angle : 0;
-      if (colourAngle && alive()) {
-        // The first guarded frame must already have the color pass.
-        if (start('colour-travel', COLOUR_TRAVEL_SRC, true).state === 'failed') colourAngle = 0;
-      }
+      const hue = trip?.[1];
+      const beat = trip?.[2];
+      const amount = trip?.[3];
+      colourDanceVec[0] = Number.isFinite(hue) ? hue : 0;
+      // Warp amplitude follows drift depth, which is positive at rest too.
+      const dancing = colourDanceVec[0] !== 0 || beat > 0;
+      colourDanceVec[1] = dancing && amount > 0 ? Math.min(1, amount) : 0;
+      prepareColourTravel();
     },
 
     /** Copy the outgoing screen once. Returns true or the reason it failed. */
@@ -1005,7 +1028,7 @@ export function createFxChain({
       if (!chain.active) return null;
       const list = drawable();
       if (list.length < passes.length) stats.waitedLink += 1;
-      const travelReady = colourAngle && programs.get('colour-travel')?.state === 'ready';
+      const travelReady = travelOn() && programs.get('colour-travel')?.state === 'ready';
       if (!list.length && !overlayReady() && !travelReady && !warpTexture) return null;
       if (w !== width || h !== height) {
         const had = capture || passes.some((pass) => pass.hist);
@@ -1038,7 +1061,7 @@ export function createFxChain({
       const list = drawable();
       const sheet = overlayReady() ? overlaySheet() : null;
       const overlayMade = sheet ? programs.get('overlay') : null;
-      const travelMade = colourAngle && programs.get('colour-travel')?.state === 'ready'
+      const travelMade = travelOn() && programs.get('colour-travel')?.state === 'ready'
         ? programs.get('colour-travel') : null;
       const warpMade = warpTexture ? programs.get('warp-dissolve') : null;
       if (!list.length && !overlayMade && !travelMade && !warpMade) return false;
@@ -1229,7 +1252,7 @@ export function createFxChain({
       stats.resets += 1;
       if (passes.length && alive()) chain.setPasses(passes.map((pass) => ({ ...pass })));
       if (overlay && alive()) chain.setOverlay(overlay);
-      if (colourAngle && alive()) chain.setColourTravel(colourAngle);
+      prepareColourTravel();
     },
 
     /** Everything deleted, but a program still linking: deleting one mid-link

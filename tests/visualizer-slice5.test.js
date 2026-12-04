@@ -35,6 +35,7 @@ import { seededRandom } from '../src/visualizer/shuffle.js';
 import { COMPILE_POLL_MS, sceneDefaults } from '../src/visualizer/scene-renderer.js';
 import { CROSSFADE_SLOW_MS, NOTES, mountVisualizer } from '../src/visualizer/index.js';
 import { createClockHarness, fakeAnalyser } from './helpers/signal-harness.js';
+import { bassLineTrack, simulatedAnalyser } from './helpers/audio-sim.js';
 import {
   FakeGL, FakeNodeEl, StrictGL, fakeDocWithElements, fakeMotion, fakeResizeObserverWin, settle,
 } from './helpers/visualizer-fakes.js';
@@ -476,11 +477,11 @@ test('favourites keep scene + look + effects; slice 4 strings still read and mat
 
 const LAYOUT = { width: 1280, height: 720 };
 
-async function mount({ settings = {}, seed = 3, gl: givenGl = null } = {}) {
+async function mount({ settings = {}, seed = 3, gl: givenGl = null, track = null } = {}) {
   const h = createClockHarness();
   const vis = fakeDocWithElements(LAYOUT);
   const win = fakeResizeObserverWin(fakeMotion(false));
-  const node = fakeAnalyser({ level: 60, db: -60 });
+  const node = track ? simulatedAnalyser({ track, clock: h.io.clock }) : fakeAnalyser({ level: 60, db: -60 });
   const source = {
     playing: false,
     isPlaying() { return this.playing; },
@@ -554,6 +555,35 @@ test('in the tab, effects off (the default): the library is never loaded and fra
   assert.equal(m.controls.fxShuffle.disabled, true);
   assert.equal(m.controls.fxLine.hidden, true);
   m.session.destroy();
+});
+
+test('in the tab, colour dance draws for audible music and releases its capture when the tap goes silent', async (t) => {
+  const music = bassLineTrack();
+  let audible = false;
+  const { gl, session, start, play } = await mount({ track: (time) => (audible ? music(time) : 0) });
+  t.after(() => session.destroy());
+
+  start();
+  await play(1000);
+  assert.equal(session.loop.state.live, true, 'the silent tap still supplies live frames');
+  assert.equal(gl.framebuffersMade, 0);
+  assert.equal(gl.draws, gl.screenDraws);
+
+  audible = true;
+  await play(10000);
+  session.loop.redraw();
+  const [, hue, , amount] = session.renderer.trip;
+  assert.ok(hue > 0 && amount > 0);
+  assert.ok(Math.abs(gl.uniforms.get('u_angle')?.[0]) > 0);
+  assert.deepEqual(gl.uniforms.get('u_dance')?.slice(0, 2), [hue, amount]);
+  assert.equal(session.fx.chain.targets, 1);
+
+  audible = false;
+  const passes = session.fx.chain.stats.draws;
+  await play(500);
+  assert.equal(session.loop.state.live, true);
+  assert.equal(session.fx.chain.stats.draws, passes, 'silence bypasses the pass immediately');
+  assert.equal(gl.framebuffers.size, 0);
 });
 
 test('in the tab: effects on load once, change under a transition, follow the bar timer only while sound plays, and are freed when switched off and on leaving', async () => {

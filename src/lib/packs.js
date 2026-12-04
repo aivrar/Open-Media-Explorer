@@ -112,8 +112,10 @@ export async function importMediaPack(file, requestImpl = controlRequest) {
   return { ...data, summary };
 }
 
-function filterMessage({ omitted_urls, omitted_streams, promoted_backups, skipped_images }) {
+function filterMessage({ omitted_urls, omitted_streams, promoted_backups, skipped_images, local_favorites }) {
   const counts = [];
+  // Favorites of files on this computer cannot be shared, so say why they are not in the pack.
+  if (local_favorites) counts.push(local_favorites + ' local-file ' + (local_favorites === 1 ? 'favorite' : 'favorites') + ' left out');
   if (skipped_images) counts.push(skipped_images + ' skipped ' + (skipped_images === 1 ? 'image' : 'images'));
   if (omitted_urls) counts.push(omitted_urls + ' withheld ' + (omitted_urls === 1 ? 'address' : 'addresses'));
   if (omitted_streams) counts.push(omitted_streams + ' omitted ' + (omitted_streams === 1 ? 'entry' : 'entries'));

@@ -2,6 +2,9 @@
  * Turn chroma around the luminance axis in linear light and scale it
  * toward grey to fit the RGB gamut before encoding back to sRGB.
  * A gentle hue sweep follows the drift clock while music has a clear tempo.
+ * While music plays the colour dance (color-dance.js) turns the hues on
+ * further, one way, with a small counter-turn between bright and dark
+ * pixels; at the same luminance, so it changes no pixel's brightness.
  */
 
 import { LOOK_ADJUSTED, LOOKS_LEFT_OUT, PRESETS_LEFT_OUT } from './looks.js';
@@ -16,11 +19,27 @@ export const COLOUR_TRAVEL_BARS_PER_TURN = 64;
 export const COLOUR_TRAVEL_SPAN = 0.35;
 export const LUMA = Object.freeze([0.2126, 0.7152, 0.0722]);
 
-/** The same turn in GLSL (for the pass). */
+/** The colour dance's counter-turn (radians): bright and dark pixels turn
+ *  this much further each way, at their own luminance. */
+export const COLOUR_DANCE_COUNTER = 0.22;
+
+/** The same turn in GLSL (for the pass). colourDance adds the colour dance
+ *  (color-dance.js): `dance` = (hue phase in turns, amount 0..1, counter).
+ *  The danced colour is mixed in by the amount in linear light, where both
+ *  colours have the pixel's luminance, so the mix has it too. */
 export const COLOUR_TRAVEL_GLSL = `
 ${LINEAR_COLOUR_GLSL}
 vec3 colourTravel(vec3 c, float angle) {
     return linearToSrgb(rotateChroma(srgbToLinear(c), angle));
+}
+vec3 colourDance(vec3 c, float angle, vec3 dance) {
+    vec3 linear = srgbToLinear(c);
+    vec3 base = rotateChroma(linear, angle);
+    float amount = clamp(dance.y, 0.0, 1.0);
+    if (amount <= 0.0) return linearToSrgb(base);
+    float y = dot(linear, w);
+    float turn = angle + 6.2831853 * dance.x + dance.z * (2.0 * sqrt(y) - 1.0);
+    return linearToSrgb(mix(base, rotateChroma(linear, turn), amount));
 }
 `;
 
@@ -62,6 +81,48 @@ export function colourTravel(c, angle, out = [0, 0, 0]) {
   out[0] = toSrgb(y + t[0] * s);
   out[1] = toSrgb(y + t[1] * s);
   out[2] = toSrgb(y + t[2] * s);
+  return out;
+}
+
+function turnLinear(r, g, b, y, angle) {
+  const d0 = r - y;
+  const d1 = g - y;
+  const d2 = b - y;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const t = [
+    d0 * cos + (N[1] * d2 - N[2] * d1) * sin,
+    d1 * cos + (N[2] * d0 - N[0] * d2) * sin,
+    d2 * cos + (N[0] * d1 - N[1] * d0) * sin,
+  ];
+  let s = 1;
+  for (const ti of t) {
+    if (ti > 1e-6) s = Math.min(s, (1 - y) / ti);
+    else if (ti < -1e-6) s = Math.min(s, y / -ti);
+  }
+  s = Math.max(0, s);
+  return t.map((ti) => Math.max(0, Math.min(1, y + ti * s)));
+}
+
+/** colourDance on the CPU, as the shader does it: sRGB `c` turned by
+ *  `angle` and the dance (`dance` = [hue phase turns, amount, counter]),
+ *  luminance kept. */
+export function colourDance(c, angle, dance = [0, 0, COLOUR_DANCE_COUNTER], out = [0, 0, 0]) {
+  const r = fromSrgb(c[0]);
+  const g = fromSrgb(c[1]);
+  const b = fromSrgb(c[2]);
+  const y = LUMA[0] * r + LUMA[1] * g + LUMA[2] * b;
+  const base = turnLinear(r, g, b, y, angle);
+  const amount = Math.max(0, Math.min(1, Number(dance?.[1]) || 0));
+  let lin = base;
+  if (amount > 0) {
+    const turn = angle + 2 * Math.PI * (Number(dance[0]) || 0) + (Number(dance[2]) || 0) * (2 * Math.sqrt(y) - 1);
+    const danced = turnLinear(r, g, b, y, turn);
+    lin = base.map((v, k) => v + (danced[k] - v) * amount);
+  }
+  out[0] = toSrgb(lin[0]);
+  out[1] = toSrgb(lin[1]);
+  out[2] = toSrgb(lin[2]);
   return out;
 }
 

@@ -23,7 +23,16 @@
  *     param as u_<name> (drifted slowly, drift.js, and pushed by the scene's
  *     parameter links on top), and
  *     u_audio = (bass, mid, high, level), u_beat = (kick, snare, hat, beat
- *     clock).
+ *     clock), and our own u_trip (color-dance.js: creep phase, hue phase,
+ *     beat level, dance amount), which vendored shaders do not declare. u_mouse, u_global_rotation and the view zoom are steered
+ *     slowly by view-motion.js while slow drift is on (state.drift.scale
+ *     above 0, the picture not held still); otherwise centred, 0 and the
+ *     zoom punch alone;
+ *   - the dive fractals (dive-targets.js) get their table of boundary points
+ *     (u_dive_targets, u_dive_count), in a fresh order each visit, sent
+ *     again only when the table changes (a power or a fractal mode); their
+ *     shaders are adapted as they register (dive-wrap.js: each cycle starts
+ *     deeper, turned by the golden angle, its palette moved on).
  *
  * Compiling is done here, not by ShaderManager's own async compile (which
  * polls on free-running timers that cannot be stopped): ShaderManager builds
@@ -50,6 +59,10 @@ import loadLabHelpers from './vendor/psychedelia/effects/fractal-lab-common.js';
 import { applyLinks } from './reactor.js';
 import { applyDrift } from './drift.js';
 import { createSimHost } from './sim-host.js';
+import { diveTableKey, diveTargetsFor } from './dive-targets.js';
+import { createViewMotion } from './view-motion.js';
+import { diveRegistry } from './dive-wrap.js';
+import { createColorDance } from './color-dance.js';
 
 /** How often a background compile is checked, and how long it may take. */
 export const COMPILE_POLL_MS = 30;
@@ -282,9 +295,18 @@ function finishCompile(g, parts, label) {
  *   (drift.js sceneDriftPlan), asked once each time a scene is installed
  * @param {function} [options.rateFor]  (sceneId) => steps a second for a
  *   frame-feedback scene (scenes.js simRate), or null
+ * @param {object|null} [options.viewMotion]  the view steer (view-motion.js
+ *   createViewMotion); one of its own when not given, null for none
+ * @param {function|null} [options.motionHook]  ({ view, state, sceneId,
+ *   values }) => a view ({ rotation, zoomMul, mouse }) to draw instead, or
+ *   nothing to keep `view`: where a later motion layer (trip motion) steers
+ *   the view on top. The view it gives may carry `values`: the param values
+ *   to draw instead (`values` itself must not be changed). Also settable
+ *   with setMotionHook.
  */
 export function createSceneRenderer({
   canvas, gl, mode, random = Math.random, capsFor = null, driftFor = null, rateFor = null,
+  viewMotion = undefined, motionHook = null,
 }) {
   let context = gl;
   let quality = null; // the quality drawn now (setQuality), for capsFor
@@ -319,7 +341,16 @@ export function createSceneRenderer({
   });
   let buffer = null;
   let parallel; // KHR_parallel_shader_compile, or null; asked once per context
-  let scene = null; // { def, prepared, program, links, seed, seedVec, position, locations, drawValues, drift, driftValues }
+  let scene = null; // { def, prepared, program, links, seed, seedVec, position, locations, drawValues, drift, driftValues, diveKey }
+  const view = viewMotion === undefined ? createViewMotion() : viewMotion;
+  let hook = typeof motionHook === 'function' ? motionHook : null;
+  let installHook = null;
+  const NEUTRAL_VIEW = Object.freeze({ rotation: 0, zoomMul: 1, mouse: Object.freeze([0.5, 0.5]) });
+  let viewAt = Number.NaN; // the frame time the view last moved for
+  let baseView = NEUTRAL_VIEW;
+  let viewNow = NEUTRAL_VIEW;
+  const dance = createColorDance();
+  let danceAt = Number.NaN; // the frame time the colour dance last moved for
   const stats = {
     draws: 0, builds: 0, installs: 0, compiles: 0, abandoned: 0, deleted: 0, buried: 0,
   };
@@ -424,14 +455,87 @@ export function createSceneRenderer({
     try { return capsFor(def.name, quality) || null; } catch (_) { return null; }
   }
 
+  /** Send the dive table for the scene's values when it changed (a dive
+   *  fractal only; a mode with no table sends a count of 0, the shader's
+   *  own wander). */
+  function syncDive(values) {
+    const key = diveTableKey(scene.def.name, values);
+    if (key === null || key === scene.diveKey) return;
+    scene.diveKey = key;
+    const table = diveTargetsFor(scene.def.name, {
+      seed: scene.diveSeed, power: values.power, mode: values.fractal_type, morph: values.morph,
+    });
+    const at = table ? location('u_dive_targets') ?? location('u_dive_targets[0]') : null;
+    const sent = Boolean(table && at !== null && at !== undefined && typeof context.uniform2fv === 'function');
+    if (sent) context.uniform2fv(at, table.flat);
+    set1f('u_dive_count', sent ? table.count : 0);
+  }
+
+  /** The view this frame: steered while drift is on and the picture moves
+   *  (once a frame: a redraw keeps the last), then the motion hook's. */
+  function viewOf(state, values) {
+    const drift = state.drift;
+    const still = state.still === true || state.reducedMotion === true;
+    let next = NEUTRAL_VIEW;
+    if (view && drift && drift.scale > 0 && !still) {
+      const fresh = Number.isFinite(state.time) && state.time !== viewAt;
+      if (fresh || baseView === NEUTRAL_VIEW) {
+        baseView = view.step({
+          bars: drift.bars,
+          dt: fresh && state.dt > 0 ? state.dt : 0,
+          driftScale: drift.scale,
+          reducedMotion: false,
+          kick: state.beat?.kick || 0,
+          phraseCrossed: state.phraseCrossed === true,
+          sceneId: scene.def.name,
+        });
+      }
+      next = baseView;
+    } else {
+      view?.step({ bars: drift?.bars ?? Number.NaN, reducedMotion: true });
+      baseView = NEUTRAL_VIEW;
+    }
+    viewAt = state.time;
+    if (hook) {
+      try {
+        const given = hook({
+          view: next, state, sceneId: scene.def.name, values,
+        });
+        if (given && typeof given === 'object') next = given;
+      } catch (_) {}
+    }
+    viewNow = next;
+    return next;
+  }
+
+  /** The colour dance this frame (once a frame: a redraw keeps the last).
+   *  A still picture holds it; reduced motion makes it neutral. */
+  function danceOf(state) {
+    if (state.reducedMotion === true || (state.still === true && !(state.drift?.scale > 0))) {
+      danceAt = state.time;
+      return dance.reset();
+    }
+    if (state.time === danceAt) return dance.uniform;
+    danceAt = state.time;
+    const audio = state.audio || {};
+    const beat = state.beat || {};
+    return dance.step({
+      dt: state.still === true ? 0 : state.dt,
+      driftScale: state.drift?.scale ?? 0,
+      level: audio.level, highs: audio.high, mids: audio.mid, bass: audio.bass,
+      kick: beat.kick, snare: beat.snare,
+    });
+  }
+
   /** The scene's values this frame: drifted first (state.drift: { bars,
    *  scale }), then the links on top; `capped`: a copy with the quality
    *  caps applied (a simulation reads them as they are; a shader scene's
    *  are capped as they are set). */
   function valuesNow(state, capped) {
     const drift = state.drift;
-    const base = drift && drift.scale > 0 && scene.drift.length
-      ? applyDrift(scene.prepared.values, scene.drift, drift.bars, drift.scale, scene.driftValues)
+    if (Number.isFinite(drift?.bars)) scene.driftBars = drift.bars;
+    const base = Number.isFinite(drift?.scale) && drift.scale > 0 && scene.drift.length
+      ? applyDrift(scene.prepared.values, scene.drift, scene.driftBars, drift.scale, scene.driftValues)
       : scene.prepared.values;
     const values = scene.links.length
       ? applyLinks(base, scene.links, state.sources, scene.drawValues)
@@ -463,6 +567,29 @@ export function createSceneRenderer({
     get links() { return scene?.links || []; },
     /** The scene's slow drift plan (drift.js), [] for none. */
     get drift() { return scene?.drift || []; },
+    /** The view steer (view-motion.js), or null. */
+    get viewMotion() { return view; },
+    /** The view drawn last: { rotation, zoomMul, mouse }. */
+    get view() { return viewNow; },
+    /** The colour dance's u_trip drawn last (creepPhase, huePhase,
+     *  beatLevel, warpAmp): the FX chain's colour pass reads it too. */
+    get trip() { return dance.uniform; },
+    /** A motion layer's frame hook and optional new-visit notification. */
+    setMotionHook(fn, onInstall = null) {
+      hook = typeof fn === 'function' ? fn : null;
+      installHook = hook && typeof onInstall === 'function' ? onInstall : null;
+      if (scene) installHook?.(scene.def.name);
+    },
+    /** This visit's own seed (a motion layer's, so no random number is
+     *  drawn for it): the dive order and the view's phases follow it, the
+     *  dive table is sent again on the next frame. */
+    setVisitSeed(seed) {
+      if (!scene || !Number.isFinite(seed)) return;
+      scene.diveSeed = seed >>> 0;
+      scene.diveKey = null;
+      baseView = NEUTRAL_VIEW;
+      try { view?.setScene?.(scene.def.name, { seed: scene.diveSeed }); } catch (_) {}
+    },
     /** The scene being drawn can show the beat clock as a pulse. */
     get readsBeatClock() { return scene?.prepared.sources ? readsBeatClock(scene.prepared.sources.frag) : false; },
     /** The host for scenes that own their passes (sim-host.js). */
@@ -483,7 +610,8 @@ export function createSceneRenderer({
       let def = EffectRegistry.getDefinition(id);
       if (!def && typeof module?.default === 'function') {
         module.default({
-          EffectRegistry, FractalFlight, FractalLab, AudioReactor: sceneAudio, ...sim.globals,
+          // The dive fractals' shaders are adapted as they register (dive-wrap.js).
+          EffectRegistry: diveRegistry(EffectRegistry), FractalFlight, FractalLab, AudioReactor: sceneAudio, ...sim.globals,
           // The quality drawn now (setQuality), for the line host
           // (line-host.js: its persistence target and segment limit).
           sceneQuality: () => quality,
@@ -613,10 +741,20 @@ export function createSceneRenderer({
         locations: new Map(),
         drawValues: { ...prepared.values },
         caps: capsOf(prepared.def),
-        // Its waves this visit (new offsets; under the change of scene).
+        // Its waves (the same each visit: drift.js takes them from the id).
         drift: driftOf(prepared.def),
+        driftBars: 0,
         driftValues: { ...prepared.values },
+        // The dive table sent (dive-targets.js diveTableKey), and the order
+        // its points come in this visit (from the visit's seed).
+        diveKey: null,
+        diveSeed: 0,
       };
+      scene.diveSeed = Math.floor(scene.seed * 1000) >>> 0;
+      viewNow = NEUTRAL_VIEW;
+      baseView = NEUTRAL_VIEW;
+      viewAt = Number.NaN;
+      try { view?.setScene?.(prepared.def.name, { seed: scene.diveSeed }); } catch (_) {}
       if (previous) {
         if (previous.program === SIM_PROGRAM) sim.end(); // its cleanup, then all it made
         else { try { if (typeof previous.def.cleanup === 'function') previous.def.cleanup(g); } catch (_) {} }
@@ -628,6 +766,7 @@ export function createSceneRenderer({
         sim.start(prepared.def, rate);
       } else if (typeof prepared.def.init === 'function') prepared.def.init(g);
       stats.installs += 1;
+      installHook?.(prepared.def.name);
     },
 
     /** Delete a program that was compiled but is not wanted any more. */
@@ -690,10 +829,11 @@ export function createSceneRenderer({
       const g = context;
       if (!g || !scene || !scene.program || host.isContextLost()) return false;
       const { program, def } = scene;
+      const trip = danceOf(state);
       if (program === SIM_PROGRAM) {
         lastTime = state.time;
         lastBeats = Number.isFinite(state.drift?.bars) ? state.drift.bars * 4 : state.time * 2;
-        if (!sim.draw(state, valuesNow(state, true), target)) return false;
+        if (!sim.draw(state, valuesNow(state, true), target, trip)) return false;
         stats.draws += 1;
         return true;
       }
@@ -706,12 +846,18 @@ export function createSceneRenderer({
       set1f('u_unwrapped_time', state.time);
       const resolution = location('u_resolution');
       if (resolution !== null && resolution !== undefined) g.uniform2f(resolution, w, h);
+      const given = valuesNow(state, false);
+      const steer = viewOf(state, given);
+      // A motion hook may hand back the values to draw too (trip motion's creep).
+      const values = steer.values && typeof steer.values === 'object' ? steer.values : given;
       const mouse = location('u_mouse');
-      if (mouse !== null && mouse !== undefined) g.uniform2f(mouse, 0.5, 0.5);
-      set1f('u_global_rotation', 0);
+      if (mouse !== null && mouse !== undefined) g.uniform2f(mouse, steer.mouse[0], steer.mouse[1]);
+      set1f('u_global_rotation', steer.rotation);
       // The zoom punch goes through the view zoom ShaderManager builds into
-      // every scene (psyViewUV), as Psychedelia's post pass would apply it.
-      set1f('u_view_zoom', state.zoom > 0 ? state.zoom : 1);
+      // every scene (psyViewUV), as Psychedelia's post pass would apply it;
+      // the view steer's breath on top.
+      const punch = state.zoom > 0 ? state.zoom : 1;
+      set1f('u_view_zoom', steer.zoomMul === 1 ? punch : punch * steer.zoomMul);
       set1f('u_view_zoom_speed', 0.7);
       set1f('u_view_zoom_depth', 0);
       set1f('u_seed', scene.seed);
@@ -727,12 +873,15 @@ export function createSceneRenderer({
       if (beatAt !== null && beatAt !== undefined) {
         g.uniform4f(beatAt, beat.kick || 0, beat.snare || 0, beat.hat || 0, beat.clock || 0);
       }
-      const values = valuesNow(state, false);
+      // The colour dance (color-dance.js) for the shaders that read it.
+      const tripAt = location('u_trip');
+      if (tripAt !== null && tripAt !== undefined) g.uniform4f(tripAt, trip[0], trip[1], trip[2], trip[3]);
       const { caps } = scene;
       for (const name in values) {
         const most = caps ? caps[name] : undefined;
         setValue(name, most !== undefined && values[name] > most ? most : values[name]);
       }
+      syncDive(values);
       lastTime = state.time;
       if (typeof def.setUniforms === 'function') def.setUniforms(g, program, values, (p, n) => location(n), state.time);
       g.bindBuffer(g.ARRAY_BUFFER, buffer);
@@ -770,6 +919,7 @@ export function createSceneRenderer({
     /** Free everything and give the context back to the browser at once. */
     destroy() {
       audioReactor = null;
+      hook = installHook = null;
       const g = context;
       if (!g) return;
       if (scene) {

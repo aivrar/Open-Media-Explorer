@@ -448,7 +448,7 @@ test('our link table: every \'links\' scene moves shape, size or colour with the
   const renderer = createSceneRenderer({ canvas: { width: 16, height: 9 }, gl, mode: 'webgl2' });
   const bridge = createReactorBridge({ EffectRegistry: renderer.engine.EffectRegistry });
   const sources = {
-    kick: 0.6, snare: 0, hat: 0, beat: 0, bass: 0.3, mid: 0, high: 0, level: 0,
+    kick: 0.6, snare: 0, hat: 0, beat: 0, bass: 0.3, mid: 0, high: 0, level: 0, swell: 0.5, bassSwell: 0.5,
   };
   let kicked = 0;
   let tables = 0;
@@ -470,7 +470,9 @@ test('our link table: every \'links\' scene moves shape, size or colour with the
       assert.ok(!/speed|rate|spin|drift|rotation|depth|target|iter/.test(row.param), `${scene.id}.${row.param} is not a rate or a jump`);
       assert.ok(!clockScaled(def.shader, row.param), `${scene.id}.${row.param} is not multiplied by the clock`);
       assert.ok(!(def.specialize || []).includes(row.param), `${scene.id}.${row.param} is a uniform`);
-      assert.ok(['kick', 'bass'].includes(row.source));
+      // The beat, the bass, or the slow swell (swell.js) for a scene that
+      // should breathe rather than twitch.
+      assert.ok(['kick', 'bass', 'swell', 'bassSwell'].includes(row.source));
     }
     renderer.useSceneNow(def, links);
     renderer.draw({ time: 1, audio: {}, beat: {}, sources: null });

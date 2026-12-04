@@ -263,7 +263,7 @@ test('flash: the offered flights and endless scenes get their measured speed cap
   assert.deepEqual(caps, {
     mandelbulb_flight: null, kifs_flight: null, strange_attractor_flight: 1.5, lsystem_tube_flight: 1,
     polyfold_flight: 2, fractal_flame_volume_flight: 2, schottky_inversion_flight: 1.5,
-    menger_citadel: null, recursive_cathedral: null, fractal_canyon: null, infinite_lattice: 1.5,
+    menger_citadel: 2, recursive_cathedral: null, fractal_canyon: null, infinite_lattice: 1.5,
     crystal_geode: null, golden_hour_clouds: null, planet_sunrise: null,
     difs_tunnel_flight: 1, quaternion_julia_flight: 1,
   });

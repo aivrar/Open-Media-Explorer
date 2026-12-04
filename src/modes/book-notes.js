@@ -65,6 +65,8 @@ export function openBookNotes({ doc = globalThis.document, bookKey, bookTitle = 
   (doc.body || doc.documentElement)?.append(dialog);
 
   let closed = false;
+  const listeners = new AbortController();
+  const listen = { signal: listeners.signal };
   function updateCount(statusText = '') {
     const len = textarea.value.length;
     meta.textContent = statusText || `${len} / ${MAX_BOOK_NOTE_CHARS}`;
@@ -75,6 +77,7 @@ export function openBookNotes({ doc = globalThis.document, bookKey, bookTitle = 
   function close() {
     if (closed) return;
     closed = true;
+    listeners.abort();
     if (activeNotes?.dialog === dialog) activeNotes = null;
     try { dialog.close?.(); } catch (_) {}
     dialog.remove();
@@ -93,11 +96,11 @@ export function openBookNotes({ doc = globalThis.document, bookKey, bookTitle = 
     return true;
   }
 
-  closeBtn.addEventListener('click', close);
+  closeBtn.addEventListener('click', close, listen);
   clearBtn.addEventListener('click', () => {
     persist('');
-  });
-  textarea.addEventListener('input', () => updateCount());
+  }, listen);
+  textarea.addEventListener('input', () => updateCount(), listen);
   textarea.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault();
@@ -106,18 +109,35 @@ export function openBookNotes({ doc = globalThis.document, bookKey, bookTitle = 
       event.preventDefault();
       close();
     }
-  });
+  }, listen);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     persist(textarea.value);
-  });
+  }, listen);
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
     close();
-  });
+  }, listen);
+  dialog.addEventListener('close', close, listen);
+
+  // Native dialogs retarget backdrop clicks to the dialog itself. A resize drag
+  // can do the same even though the press began inside the dialog's bounds.
+  function isBackdrop(event) {
+    if (event.target !== dialog) return false;
+    const { left, top, right, bottom } = dialog.getBoundingClientRect();
+    const { clientX, clientY } = event;
+    return clientX < left || clientX >= right || clientY < top || clientY >= bottom;
+  }
+  let pressedOutside = false;
+  dialog.addEventListener('pointerdown', (event) => {
+    if (event.isPrimary && event.button === 0) pressedOutside = isBackdrop(event);
+  }, { ...listen, capture: true });
+  dialog.addEventListener('pointercancel', () => { pressedOutside = false; }, listen);
   dialog.addEventListener('click', (event) => {
-    if (event.target === dialog) close();
-  });
+    const dismiss = pressedOutside && isBackdrop(event);
+    pressedOutside = false;
+    if (dismiss) close();
+  }, listen);
 
   if (typeof dialog.showModal === 'function') {
     try { dialog.showModal(); } catch (_) {}
