@@ -306,6 +306,9 @@ class StreamTitleTests(unittest.TestCase):
 
 
 class StreamTitleRouteTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(worldmedia_server, "_rate_log", {}))
+
     def test_only_authenticated_post_can_trigger_a_peek(self):
         route = "/api/v1/streams/title-peek"
         with worldmedia_server.ThreadingServer(("127.0.0.1", 0), worldmedia_server.WorldMediaHandler) as server:

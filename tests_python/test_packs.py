@@ -706,6 +706,10 @@ https://example.org/three"""
 
 
 class PackRouteTests(BackupTestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(server, '_rate_log', {}))
+
     def test_real_routes_require_post_origin_and_token(self):
         images = StationImages(self.paths.state_root)
         with server.ThreadingServer(('127.0.0.1', 0), server.WorldMediaHandler) as httpd:

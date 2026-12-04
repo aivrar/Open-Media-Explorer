@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import worldmedia_server
 from worldmedia_browser import (
@@ -219,18 +220,23 @@ class LoopbackBufferTests(unittest.TestCase):
 
 
 class BrowserAudioHttpTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(mock.patch.object(worldmedia_server, "_rate_log", {}))
+
     def test_audio_pcm_route_accepts_since_query_and_returns_binary_frames(self) -> None:
-        server = worldmedia_server.ThreadingServer(("127.0.0.1", 0), worldmedia_server.WorldMediaHandler)
-        port = server.server_port
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        browser_data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        browser_host = NativeBrowserHost(browser_data)
+        self.enterContext(mock.patch.object(worldmedia_server, "BROWSER_HOST", browser_host))
         fake_packet = struct.pack("<II", 7, PCM_SAMPLE_RATE) + (b"\x00" * (PCM_SAMPLES * 4))
-        orig_read = worldmedia_server.BROWSER_HOST.read_audio_pcm
 
         def fake_read(*, since_seq: int = -1):
             return None if since_seq >= 7 else fake_packet
 
-        worldmedia_server.BROWSER_HOST.read_audio_pcm = fake_read
+        self.enterContext(mock.patch.object(browser_host, "read_audio_pcm", fake_read))
+        server = worldmedia_server.ThreadingServer(("127.0.0.1", 0), worldmedia_server.WorldMediaHandler)
+        port = server.server_port
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
         try:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             conn.request("GET", "/api/v1/session")
@@ -313,7 +319,6 @@ class BrowserAudioHttpTests(unittest.TestCase):
             self.assertEqual(r6.status, 400)
             conn.close()
         finally:
-            worldmedia_server.BROWSER_HOST.read_audio_pcm = orig_read
             server.shutdown()
             server.server_close()
 
