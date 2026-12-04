@@ -39,7 +39,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
       const index = inputs.indexOf(backup);
       if (main.value.trim()) {
         backup.value = main.value;
-        [notes[index].value, mainNote] = [mainNote, notes[index].value];
+        [notes[index], mainNote] = [mainNote, notes[index]];
       } else renderBackups(readBackups().filter((_, row) => row !== index));
     }
     main.value = original;
@@ -130,7 +130,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
   }
 
   function readBackups() {
-    return inputs.map((input, index) => ({ url: input.value, note: notes[index].value }));
+    return inputs.map((input, index) => ({ url: input.value, note: notes[index] || '' }));
   }
 
   function renderBackups(values) {
@@ -142,11 +142,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
       const number = index + 1;
       const input = addressInput({ 'aria-label': `Backup address ${number}` });
       input.value = url;
-      const noteInput = el('input', { className: 'detail-rename-input detail-stream-note', attrs: {
-        type: 'text', placeholder: 'Note (optional)', maxlength: '40', 'aria-label': 'Note for backup ' + number,
-      } });
-      noteInput.value = note || '';
-      notes.push(noteInput);
+      notes.push(note || '');
       const badge = el('span', { className: 'detail-stream-source' });
       badges.push(badge);
       const move = (offset) => {
@@ -163,7 +159,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
           return;
         }
         [main.value, input.value] = [input.value, main.value];
-        [mainNote, noteInput.value] = [noteInput.value, mainNote];
+        [mainNote, notes[index]] = [notes[index], mainNote];
         if (item.stream_url) restore.hidden = false;
         syncAddressStatus();
         main.focus();
@@ -180,7 +176,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
       const status = el('span', { className: 'detail-address-status' });
       status.hidden = true;
       backupStatuses.push(status);
-      list.appendChild(el('div', { className: 'detail-rename-row' }, input, controls, status, noteInput, badge));
+      list.appendChild(el('div', { className: 'detail-rename-row' }, input, controls, status, badge));
       return input;
     });
     add.disabled = values.length >= MAX_BACKUP_STREAMS;

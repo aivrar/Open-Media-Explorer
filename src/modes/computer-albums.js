@@ -73,7 +73,7 @@ export function mountAlbumGrid(host, options) {
 }
 
 export function mountComputerCards(host, {
-  onOpen, onPlay, selected, loadImage, windowOptions, label, describe, fileEntry, offline, coverSource,
+  onOpen, onPlay, selected, loadImage, windowOptions, label, describe, fileEntry, cardAction, offline, coverSource,
   poster = false, width = CARD_WIDTH, height = CARD_HEIGHT, artist, compact, overscan, controls, expanded, sameItem,
 }) {
   const doc = host.ownerDocument;
@@ -176,13 +176,19 @@ export function mountComputerCards(host, {
         at.item = this.item = items[next];
       };
       const entry = fileEntry?.(item);
-      if (!entry) return { node: card, key: item.key, item, dispose, reindex };
-      const wrapper = element(doc, 'div', 'computer-file-card');
-      const star = computerFileStar(card, entry, item.title);
-      wrapper.append(card, star.button);
-      return {
-        node: wrapper, focusNode: card, key: item.key, item, dispose, reindex, star: star.button, syncStar: star.sync,
-      };
+      if (entry) {
+        const wrapper = element(doc, 'div', 'computer-file-card');
+        const star = computerFileStar(card, entry, item.title);
+        wrapper.append(card, star.button);
+        return {
+          node: wrapper, focusNode: card, key: item.key, item, dispose, reindex, star: star.button, syncStar: star.sync,
+        };
+      }
+      const action = cardAction?.(at, doc);
+      if (!action) return { node: card, key: item.key, item, dispose, reindex };
+      const wrapper = element(doc, 'div', 'computer-file-card computer-folder-card');
+      wrapper.append(card, action);
+      return { node: wrapper, focusNode: card, key: item.key, item, dispose, reindex };
     },
   });
 

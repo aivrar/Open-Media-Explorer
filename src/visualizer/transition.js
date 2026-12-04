@@ -42,6 +42,7 @@
 export const CROSSFADE_MS = 600;
 export const CROSSFADE_SLOW_MS = 1500;
 export const WARP_DISSOLVE_MS = 1000;
+export const WARP_DROP_MS = 700;
 // A black-to-white blend at 60 fps advances by about 0.01 in luma per
 // frame, below the Visualizer flash check's 0.10 step threshold.
 const WARP_DISSOLVE_SLOW_MS = 2500;
@@ -50,6 +51,12 @@ const WARP_FRAME_MS = 1000 / 60;
 // Allow slower frames to catch up by at most three 60 fps intervals.
 const WARP_MAX_FRAME_MS = 3 * WARP_FRAME_MS;
 export const WARP_MAX_FRAME_STEP = WARP_MAX_FRAME_MS / WARP_DISSOLVE_MS;
+/** Duration after applying the per-presented-frame blend limits. */
+export function effectiveWarpDuration(duration, frameMs = WARP_FRAME_MS) {
+  const step = Math.min(WARP_MAX_FRAME_STEP, Math.min(frameMs, WARP_MAX_FRAME_MS) / duration);
+  return Math.max(duration, Math.ceil(1 / step - 1e-9) * frameMs);
+}
+
 /** The longest a stretched cross-fade runs. */
 export const CROSSFADE_STRETCH_MS = 4000;
 /** How often a stretched cross-fade asks whether the picture is there. */
@@ -64,6 +71,7 @@ export const CROSSFADE_STRETCH_POLL_MS = 100;
  */
 export function createTransition({
   canvas, fade, setTimer, clearTimer, clock, brightness, enabled, drawOld, charge, warp = null, debug = false,
+  frameMs = () => WARP_FRAME_MS,
 }) {
   let phase = 'idle'; // idle | warping | warp-out | fading | out | dark | in
   let warpAt = 0;
@@ -86,6 +94,7 @@ export function createTransition({
     started: 0, slow: 0, completed: 0, fallbacks: 0, interrupted: 0, skipped: 0, skipReasons: {}, last: null,
   } : null;
   let warpDrawnFrames;
+  let warpExpectedMs = 0;
 
   function skipWarp(reason) {
     if (!dissolveStats) return;
@@ -95,7 +104,9 @@ export function createTransition({
   function endWarp(outcome) {
     if (!dissolveStats) return;
     dissolveStats[outcome] += 1;
-    dissolveStats.last = { outcome, drawnFrames: warpDrawnFrames, durationMs: clock() - warpAt };
+    dissolveStats.last = {
+      outcome, drawnFrames: warpDrawnFrames, durationMs: clock() - warpAt, expectedMs: warpExpectedMs,
+    };
   }
 
   const level = () => {
@@ -264,13 +275,15 @@ export function createTransition({
     /** Ms to wait before the change may be made; 0: make it now.
      *  `ready` (optional): stretch the cross-fade until it is true.
      *  `dissolve`: true to try it, or a skip reason for a scene change. */
-    begin({ ready = null, dissolve = false } = {}) {
+    begin({ ready = null, dissolve = false, style = 'normal', forceSlow = false } = {}) {
       if (phase === 'dark') return 0;
       if (phase !== 'idle') {
         stats.waits += 1;
         // A stretched fade gives way: the rest at the normal pace.
         settleStretch();
-        const by = phase === 'warping' ? warpAt + duration : endAt;
+        const by = phase === 'warping'
+          ? warpFrameAt === null ? warpAt + warpExpectedMs : warpFrameAt + (1 - warpProgress) * effectiveWarpDuration(duration, frameMs())
+          : endAt;
         return Math.max(phase === 'warping' ? Math.ceil(2 * WARP_FRAME_MS) : 1, Math.ceil(by - clock()));
       }
       if (!enabled()) {
@@ -281,18 +294,19 @@ export function createTransition({
       duration = CROSSFADE_MS;
       // A hand pick can start a slower ramp even when the flash budget is
       // full. A later change waits for this one to finish before it charges.
-      const charged = charge();
+      const charged = !forceSlow && charge();
       if (!charged) { duration = CROSSFADE_SLOW_MS; stats.slow += 1; }
       if (dissolve) {
         let result = dissolve;
         if (dissolve === true) {
           if (ready) result = 'stretched-fade';
-          else result = warp?.capture(drawOld) ?? 'unavailable';
+          else result = warp?.capture(drawOld, style === 'drop' ? 1.6 : 1) ?? 'unavailable';
         }
         if (result === true) {
           phase = 'warping';
-          duration = charged ? WARP_DISSOLVE_MS : WARP_DISSOLVE_SLOW_MS;
+          duration = charged ? (style === 'drop' ? WARP_DROP_MS : WARP_DISSOLVE_MS) : WARP_DISSOLVE_SLOW_MS;
           warpAt = clock();
+          warpExpectedMs = effectiveWarpDuration(duration, frameMs());
           arm(WARP_FALLBACK_MS, checkWarpFallback);
           if (dissolveStats) {
             stats.warps += 1;
@@ -334,7 +348,7 @@ export function createTransition({
     nextWarpProgress(at = clock()) {
       if (phase !== 'warping' || warpFrameAt === null) return warpProgress;
       const elapsed = Math.max(0, Math.min(WARP_MAX_FRAME_MS, at - warpFrameAt));
-      return Math.min(1, warpProgress + elapsed / duration);
+      return Math.min(1, warpProgress + Math.min(WARP_MAX_FRAME_STEP, elapsed / duration));
     },
     /** Commit progress only after a new composite has drawn to the screen.
      *  Redraws (at === null) keep the last frame's clock. */
@@ -353,6 +367,7 @@ export function createTransition({
     get busy() { return phase !== 'idle'; },
     get phase() { return phase; },
     get duration() { return duration; },
+    get effectiveDuration() { return phase === 'warping' ? warpExpectedMs : duration; },
     get pending() { return Boolean(timer); },
     /** A stretched cross-fade is waiting for its picture. */
     get stretching() { return Boolean(stretch); },

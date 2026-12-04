@@ -51,6 +51,11 @@ from worldmedia_proxy_cache import (
 from worldmedia_catalog import AssetRegistry, CatalogService, FIXED_METADATA_HOSTS
 from worldmedia_computer import COMPUTER_FOLDERS_FILENAME, ComputerFolders
 from worldmedia_computer_art import ART_ROUTE as COMPUTER_ART_ROUTE, ComputerArt, find_art_ffmpeg
+from worldmedia_book_extras import (
+    BOOK_EXTRA_ROUTE as COMPUTER_BOOK_EXTRA_ROUTE,
+    BookExtrasService,
+    MAX_UPLOAD_BODY_BYTES as BOOK_EXTRA_UPLOAD_BODY_LIMIT,
+)
 from worldmedia_computer_waveform import WAVEFORM_ROUTE as COMPUTER_WAVEFORM_ROUTE, ComputerWaveform
 from worldmedia_computer_convert import ComputerConvert
 from worldmedia_computer_video import HLS_ROUTE, ComputerVideo
@@ -187,11 +192,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.8"
+APP_VERSION = "0.2.9"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.8 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.9 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -235,6 +240,7 @@ COMPUTER_FOLDERS = ComputerFolders(
 )
 COMPUTER_ART = ComputerArt(RUNTIME_PATHS.state_root / "cache" / "computer-art",
                            ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths))
+BOOK_EXTRAS = BookExtrasService(RUNTIME_PATHS.state_root)
 COMPUTER_WAVEFORM = ComputerWaveform(ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths))
 COMPUTER_MEDIA = ComputerMedia(
     ComputerConvert(RUNTIME_PATHS.state_root / "cache" / "computer-convert",
@@ -350,6 +356,8 @@ CATALOG_BODY_LIMITS = {
     "/api/v1/computer/stars": 4 * 1024 * 1024,
     "/api/v1/computer/play": 1024,
     "/api/v1/computer/loudness": 1024,
+    "/api/v1/computer/book-extras/add": BOOK_EXTRA_UPLOAD_BODY_LIMIT,
+    "/api/v1/computer/book-extras/remove": 8 * 1024,
     "/api/v1/song-log": SONG_LOG_BODY_LIMIT,
     "/api/v1/song-log/export": SONG_LOG_BODY_LIMIT,
     "/api/v1/starred-songs": STARRED_SONGS_BODY_LIMIT,
@@ -869,6 +877,8 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             return self._handle_station_image(method, station_image_match.group(1), parsed.query)
         if parsed.path.startswith(COMPUTER_ART_ROUTE):
             return self._handle_computer_art(method, parsed.path[len(COMPUTER_ART_ROUTE):], parsed.query)
+        if parsed.path.startswith(COMPUTER_BOOK_EXTRA_ROUTE):
+            return self._handle_computer_book_extra(method, parsed.path[len(COMPUTER_BOOK_EXTRA_ROUTE):], parsed.query)
         if parsed.path.startswith(COMPUTER_WAVEFORM_ROUTE):
             return self._handle_computer_waveform(method, parsed.path[len(COMPUTER_WAVEFORM_ROUTE):])
         if parsed.path.startswith(HLS_ROUTE):
@@ -1125,6 +1135,9 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
     # handler for the dispatcher, worldmedia_computer_subtitles and tests.
     def _handle_computer_art(self, method: str, identity: str, query: str) -> None:
         return routes_computer.handle_computer_art(self, _server_module(), method, identity, query)
+
+    def _handle_computer_book_extra(self, method: str, token: str, query: str) -> None:
+        return routes_computer.handle_computer_book_extra(self, _server_module(), method, token, query)
 
     def _handle_computer_waveform(self, method: str, identity: str) -> None:
         return routes_computer.handle_computer_waveform(self, _server_module(), method, identity)

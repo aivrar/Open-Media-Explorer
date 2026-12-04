@@ -104,15 +104,19 @@
   scroll-padding-bottom: 0;
 }
 
-/* Keep one card row in the grid. When space is tight, the root can scroll
-   the toolbar away and still reserve the full dock clearance at the end. */
-#app.has-video .computer-album-scroll:not(.computer-artist-albums) {
-  min-height: var(--computer-card-height);
+/* Keep one card row visible only on very short windows when the docked video
+   player is open. On normal desktop heights, keep grids and the Movies side
+   pane independently scrollable so starting/stopping playback never switches
+   scroll containers or resets scroll position. */
+@media (max-height: 520px) {
+  #app.has-video .computer-album-scroll:not(.computer-artist-albums) {
+    min-height: var(--computer-card-height);
+  }
+  #app.has-video :is(.computer-content, .computer-results-layout, .computer-results, .computer-album-page):has(.computer-album-scroll:not([hidden], .computer-artist-albums)) {
+    min-height: min-content;
+  }
+  #app.has-video .computer-movies { grid-template-rows: minmax(min-content, 1fr); }
 }
-#app.has-video :is(.computer-content, .computer-results-layout, .computer-results, .computer-album-page):has(.computer-album-scroll:not([hidden], .computer-artist-albums)) {
-  min-height: min-content;
-}
-#app.has-video .computer-movies { grid-template-rows: minmax(min-content, 1fr); }
 
 .computer-grid-space { position: relative; }
 .computer-album-grid {
@@ -939,3 +943,71 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 @media (forced-colors: active) {
   .computer-star.card-star { border: 1px solid ButtonText; }
 }
+
+.computer-folder-rename {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-elev-1) 88%, transparent);
+  color: var(--text);
+  cursor: pointer;
+  transition: opacity 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+.computer-folder-rename:hover,
+.computer-folder-rename:focus-visible {
+  border-color: var(--accent);
+  background: var(--bg-elev-2);
+}
+@media (hover: hover) and (pointer: fine) and (forced-colors: none) {
+  .computer-folder-card:not(:hover):not(:focus-within) > .computer-folder-rename { opacity: 0; }
+}
+
+.computer-rename-popover {
+  position: fixed;
+  left: 8px;
+  top: 8px;
+  z-index: 1010;
+  width: min(300px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-elev-1);
+  box-shadow: var(--shadow-2);
+  display: grid;
+  gap: 8px;
+}
+.computer-rename-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.computer-rename-note { font-size: 11px; color: var(--text-dim); line-height: 1.35; }
+.computer-rename-form { display: grid; gap: 10px; }
+.computer-rename-input,
+.computer-folder-rename-input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.computer-rename-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.computer-folder-info { flex: 1 1 180px; min-width: 0; display: grid; gap: 2px; }
+.computer-folder-label { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.computer-folder-rename-form {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+}
+.computer-folder-rename-form .computer-folder-rename-input { flex: 1 1 180px; }

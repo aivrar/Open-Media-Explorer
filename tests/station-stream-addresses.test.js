@@ -347,7 +347,7 @@ test('the editor supports ownership, cancel, adding, reordering, removing, and r
   assert.deepEqual(draft.at(-1), { main: original, backups: [backup2] });
 });
 
-test('editor shows imported sources, keeps the note with its row and follows live progress until destroyed', async t => {
+test('editor shows imported sources, omits backup note inputs and follows live progress until destroyed', async t => {
   setup(t);
   const item = { ...station, _extra: { backupStreamUrls: [backup1, backup2] } };
   addFavorite(item);
@@ -373,14 +373,13 @@ test('editor shows imported sources, keeps the note with its row and follows liv
   const pill = index => list.children[index].children.find(el => el.className === 'detail-address-status');
   assert.equal(badge(0).textContent, 'XUMO');
   assert.equal(badge(1).hidden, true);
-  find(editor.form, 'Note for backup 1').value = ' Regional ';
+  assert.equal(find(editor.form, 'Note for backup 1'), undefined);
   click(find(editor.form, 'Move backup 1 down'));
   assert.equal(badge(1).textContent, 'XUMO');
-  assert.equal(find(editor.form, 'Note for backup 2').value, ' Regional ');
   editor.form.dispatchEvent(new Event('submit', { cancelable: true }));
   await new Promise(resolve => setImmediate(resolve));
   click(editor.button);
-  assert.equal(find(editor.form, 'Note for backup 2').value, 'Regional');
+  assert.equal(badge(1).textContent, 'XUMO');
   const status = { itemId: item.id, index: 3, total: 3, url: backup1, failedUrls: [original, backup2],
     sourceNote: 'Regional', state: 'trying' };
   emit('stream-failover-status', status);

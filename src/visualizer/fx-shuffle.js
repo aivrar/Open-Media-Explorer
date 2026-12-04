@@ -240,8 +240,9 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } =
     const most = Math.max(0, Math.min(budget.count, context.maxCount ?? FX_MAX_ACTIVE));
     if (!most) return [];
     // A plain picture now and then, never twice running.
-    const calm = context.mood === 'calm';
-    const energetic = context.mood === 'energetic';
+    const mood = context.intent === 'drop' ? 'energetic' : context.mood;
+    const calm = mood === 'calm';
+    const energetic = mood === 'energetic';
     const none = budget.none * (calm ? 1.4 : (energetic ? 0.7 : 1));
     if (last?.length && random() < none) return [];
     const roll = random();
@@ -255,7 +256,7 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } =
     // The cost filter the scene shuffle uses (its 'light' or 'medium'): no
     // effect of a heavier class, whatever the budget left.
     const costMaxRank = FX_COSTS.includes(context.costMax) ? FX_COSTS.indexOf(context.costMax) : FX_COSTS.length - 1;
-    const tag = moodTag(context.mood);
+    const tag = moodTag(mood);
     for (let slot = 0; slot < count; slot += 1) {
       const pool = [];
       for (const fx of catalog) {
@@ -327,7 +328,7 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } =
       ids = pickIds(context);
     }
     if (!ids.length) stats.empty += 1;
-    return build(ids, context.intensity, random, context.mood);
+    return build(ids, context.intensity, random, context.intent === 'drop' ? 'energetic' : context.mood);
   }
 
   /** `combo` is now showing: remembered against repeats. */

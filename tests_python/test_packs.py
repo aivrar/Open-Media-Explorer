@@ -482,6 +482,25 @@ https://example.org/three"""
             self.load(archive({'playlists': [playlist()]}, [(playlist()['file'], self.stream + 'https://example.org/two')]))
         self.assertFalse(self.store.path.exists())
 
+    def test_public_hls_live_paths_allowed_while_xtream_credential_paths_withheld(self):
+        text = (
+            '#EXTM3U\n'
+            '#EXTINF:-1 tvg-logo="https://cdn.example.org/logo.png?width=200",Public News\n'
+            'https://cdn.example.org/live/us/news/index.m3u8?device=web\n'
+            '#EXTINF:-1,Xtream Private\n'
+            'http://provider.example/live/alice/secret99/12345.ts\n'
+        )
+        self.save_list(text=text)
+        result = self.export()
+        self.assertEqual(result['summary']['playlists'], 1)
+        self.assertEqual(result['omitted_streams'], 1)
+        with zipfile.ZipFile(result['path']) as out:
+            path = json.loads(out.read('pack.json'))['playlists'][0]['file']
+            exported = out.read(path).decode()
+        self.assertIn('https://cdn.example.org/live/us/news/index.m3u8?device=web', exported)
+        self.assertIn('https://cdn.example.org/logo.png?width=200', exported)
+        self.assertNotIn('secret99', exported)
+
 
 class PackRouteTests(BackupTestCase):
     def test_real_routes_require_post_origin_and_token(self):

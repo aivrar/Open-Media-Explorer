@@ -78,6 +78,32 @@ export function loadComputerSubtitle(id, key, options = {}) {
   return controlRequest(COMPUTER_ROUTE + '/subtitle' + query, { ...options, responseType: 'text' });
 }
 
+export function listComputerBookExtras({ entryId = '', bookKey = '' } = {}, options = {}) {
+  const parts = [];
+  if (entryId) parts.push('entry_id=' + encodeURIComponent(entryId));
+  if (bookKey) parts.push('book_key=' + encodeURIComponent(bookKey));
+  const query = parts.length ? '?' + parts.join('&') : '';
+  return controlRequest(COMPUTER_ROUTE + '/book-extras' + query, options);
+}
+
+export function addComputerBookExtra({ bookKey, filename, data }, options = {}) {
+  return controlRequest(COMPUTER_ROUTE + '/book-extras/add', {
+    ...options, method: 'POST', body: { book_key: bookKey, filename, data },
+  });
+}
+
+export function removeComputerBookExtra({ bookKey, storageName }, options = {}) {
+  return controlRequest(COMPUTER_ROUTE + '/book-extras/remove', {
+    ...options, method: 'POST', body: { book_key: bookKey, storage_name: storageName },
+  });
+}
+
+export function fetchComputerBookExtraBlob(token, page = 0, options = {}) {
+  if (typeof token !== 'string' || !/^[0-9a-f]{32}$/.test(token)) return Promise.resolve(null);
+  const query = page > 0 ? `?page=${Math.floor(page)}` : '';
+  return controlRequest(`${COMPUTER_ROUTE}/book-extra/${token}${query}`, { ...options, responseType: 'blob' });
+}
+
 export function computerHlsToken(playlistUrl) {
   const hlsRoute = COMPUTER_ROUTE + '/hls/';
   if (typeof playlistUrl !== 'string' || !playlistUrl.startsWith(hlsRoute)) return null;

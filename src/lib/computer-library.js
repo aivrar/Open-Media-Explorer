@@ -2,6 +2,7 @@ import { purgeComputerArtworkCaches } from './artwork.js';
 import { audiobooksOf, booksOf, prepareEntrySearch } from './computer-catalog.js';
 import { moveComputerTrackPrefs } from './computer-track-prefs.js';
 import { hasBookBookmarks, moveComputerBookBookmarks, reconcileBookBookmarks } from './book-bookmarks.js';
+import { moveComputerBookNotes } from './book-notes.js';
 import { moveComputerResumeMarks } from './part-resume.js';
 import { followComputerPlaybackMoves, syncComputerPlaybackLibrary } from './player.js';
 import { emit, getState, moveComputerStars } from './state.js';
@@ -117,6 +118,7 @@ export function createComputerLibrary({
       byId = new Map(state.items.map((entry) => [entry.id, entry]));
       moveComputerResumeMarks(moves);
       moveComputerBookBookmarks(moves);
+      moveComputerBookNotes(moves);
       moveComputerTrackPrefs(moves);
       starsChanged = moveComputerStars(moves);
       followComputerPlaybackMoves(moves, byId);

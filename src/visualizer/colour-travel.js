@@ -80,18 +80,27 @@ export function colourTravelAllowed(entry) {
 export function createColourTravel({ barsPerTurn = COLOUR_TRAVEL_BARS_PER_TURN, wrapBars = DRIFT_WRAP_BARS } = {}) {
   let lastBars = Number.NaN;
   let turns = 0;
+  let direction = 1;
+  let nudgeBars = 0;
   return {
     get angle() { return COLOUR_TRAVEL_SPAN * Math.sin(2 * Math.PI * turns); },
+    nudge() { nudgeBars = 2; },
+    flipDirection() { direction = -direction; },
     step(bars, playing = true) {
       if (!Number.isFinite(bars)) return this.angle;
       if (playing && Number.isFinite(lastBars)) {
         let delta = bars - lastBars;
         if (delta < -wrapBars / 2) delta += wrapBars; // the clock wrapped
-        if (delta > 0 && delta < wrapBars / 2) turns = (turns + delta / barsPerTurn) % 1;
+        if (delta > 0 && delta < wrapBars / 2) {
+          const boosted = Math.min(delta, nudgeBars);
+          nudgeBars -= boosted;
+          turns = (turns + direction * (delta + 3 * boosted) / barsPerTurn) % 1;
+        }
       }
       lastBars = bars;
       return this.angle;
     },
-    reset() { lastBars = Number.NaN; turns = 0; },
+    resetCues() { direction = 1; nudgeBars = 0; },
+    reset() { lastBars = Number.NaN; turns = 0; this.resetCues(); },
   };
 }

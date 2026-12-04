@@ -585,3 +585,38 @@ class ComputerArtTests(unittest.TestCase):
             self.assertEqual(data, sample_jpeg)
             self.assertEqual(mime, "image/jpeg")
         self.runner.assert_not_called()
+
+    def test_audiobook_folder_prefers_embedded_m4b_cover_over_loose_map_jpg(self):
+        book_dir = self.media / "Narnia"
+        book_dir.mkdir()
+        (book_dir / "Map of Narnia.jpg").write_bytes(JPEG + b"map")
+        book = book_dir / "The Chronicles of Narnia.m4b"
+        book.write_bytes(b"embedded-m4b-cover")
+        book_id = self.item(
+            book, ext="m4b", has_cover=True,
+            art={"file": "Narnia/Map of Narnia.jpg"},
+            folder_art=["Narnia/Map of Narnia.jpg"],
+        )
+        self.assertEqual(self.read(book_id, folder_depth=1)[0], JPEG + b"embedded-m4b-cover")
+
+    def test_video_frame_timeout_returns_503_without_poisoning_failure_cache(self):
+        from worldmedia_computer_art import FfmpegResult
+        movie = self.media / "Anime.mkv"
+        movie.write_bytes(b"video-data")
+        vid_id = self.item(movie, kind="video", duration=1400)
+        calls = []
+
+        def flaky(command, **kwargs):
+            calls.append(command)
+            if len(calls) == 1:
+                return FfmpegResult.TIMEOUT
+            return self.render(command, **kwargs)
+
+        self.runner.side_effect = flaky
+        with self.assertRaises(ApiError) as error:
+            self.read(vid_id)
+        self.assertEqual((error.exception.status, error.exception.code), (503, "COMPUTER_ART_TIMEOUT"))
+        self.assertEqual(self.read(vid_id)[0], JPEG + b"video-data")
+        cmd = calls[0]
+        self.assertIn("-noaccurate_seek", cmd)
+        self.assertLess(cmd.index("-noaccurate_seek"), cmd.index("-i"))

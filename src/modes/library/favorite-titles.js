@@ -58,7 +58,13 @@ export function splitFavoriteTitle(title) {
 
 export function favoriteTitlesButton() {
   return el('button', {
-    className: 'chip', text: "Show what's playing", attrs: { type: 'button', 'aria-pressed': 'false' },
+    className: 'chip',
+    text: "Show what's playing",
+    attrs: {
+      type: 'button',
+      'aria-pressed': 'false',
+      title: 'Peek live song titles on your favorite radio stations',
+    },
     on: { click: () => saveSettings({ showFavoriteTitles: getState().settings.showFavoriteTitles !== true }) },
   });
 }

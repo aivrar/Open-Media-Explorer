@@ -212,6 +212,24 @@ test('the strip\'s clock rate is the beat clock the scene gets: the tempo, halve
   assert.ok(Math.abs(shown.snapshot.bpm - 120) <= 2, 'the tempo shown is still the tempo heard');
 });
 
+test('the timed shown clock folds 120.02 BPM to half rate and caps every delivered step', () => {
+  const limiter = createFlashLimiter();
+  limiter.setClockShown(true);
+  const dt = 1 / 60;
+  const bpm = 120.02;
+  let given = limiter.beatClock(0, bpm, 0);
+  for (let i = 1; i <= 300; i += 1) {
+    const now = i * dt;
+    limiter.step(now, null, dt);
+    const next = limiter.beatClock(now * bpm / 60, bpm, dt);
+    assert.ok(next >= given && next - given <= dt + 1e-9);
+    given = next;
+  }
+  assert.equal(limiter.clockFactor, 0.5);
+  assert.ok(given > 4.9, String(given));
+  assert.ok(limiter.stats.clockWraps >= 4);
+});
+
 /* ---------------- The volume slider does not starve the reactor ---------------- */
 
 test('volumeGainDb: -20 log10(volume), capped at +40 dB (volume 0.01) and clamped below it', () => {
@@ -311,7 +329,9 @@ test('the tester\'s 120 BPM track reads as 120 at volume 1.0, 0.12 and 0.03, and
   const track = () => bassLineTrack({ bpm: 120 });
   // Without the make-up the quiet one fell to 60 (the real-window finding).
   const starved = playTrack({ fps: 30, track: track(), gain: 0.03, reportVolume: false });
-  assert.ok(Math.abs(starved.snapshot.bpm - 60) <= 2, `without make-up: ${starved.snapshot.bpm} BPM`);
+  const legacyBpm = starved.bridge.reactor.getState().bpm;
+  assert.ok(Math.abs(legacyBpm - 60) <= 2, `legacy reactor without make-up: ${legacyBpm} BPM`);
+  assert.equal(starved.snapshot.bpm, starved.bridge.music().bpm, 'the strip uses the leading clock');
   for (const gain of [1, 0.12, 0.03]) {
     const run = playTrack({ fps: 30, track: track(), gain });
     assert.ok(Math.abs(run.snapshot.bpm - 120) <= 2, `volume ${gain}: ${run.snapshot.bpm} BPM`);

@@ -1,6 +1,9 @@
 import {
   addComputerFolder, listComputerFolders, pickComputerFolder, relocateComputerFolder, removeComputerFolder,
 } from '../lib/computer-client.js';
+import {
+  getComputerFolderName, removeComputerFolderNamesForRoot, setComputerFolderName,
+} from '../lib/computer-folder-names.js';
 
 export function mountComputerFolders(host, {
   doc = host.ownerDocument,
@@ -79,8 +82,9 @@ export function mountComputerFolders(host, {
 
   function syncControls() {
     for (const control of [addButton, retry, submit, cancel]) control.disabled = busy;
-    for (const { id, row, status, remove, locate } of rowControls) {
+    for (const { id, row, status, remove, locate, rename } of rowControls) {
       remove.disabled = busy;
+      if (rename) rename.disabled = busy;
       if (!locate) continue;
       locate.disabled = busy;
       const locating = id === locatingId;
@@ -116,20 +120,45 @@ export function mountComputerFolders(host, {
     return controls?.locate || controls?.remove || addButton;
   }
 
-  function showFolders({ folders }) {
+  let renamingId = null;
+
+  function showFolders({ folders }, force = false) {
     const previous = displayedFolders;
-    if (previous?.length === folders.length && previous.every((folder, index) => (
+    if (!force && previous?.length === folders.length && previous.every((folder, index) => (
       folder.id === folders[index].id && folder.path === folders[index].path
         && folder.available === folders[index].available
     ))) return;
     displayedFolders = folders;
     rowControls = [];
     const rows = folders.map(({ id, path, available }, index) => {
+      const rootKey = JSON.stringify([id]);
+      const custom = getComputerFolderName(rootKey);
+      const defaultTitle = path.split(/[\\/]/u).filter(Boolean).at(-1) || path;
       const row = element('li', 'row computer-folder-row');
+      const info = element('div', 'computer-folder-info');
+      if (custom) {
+        const customNode = element('div', 'computer-folder-label', custom);
+        customNode.title = `Display name: ${custom}`;
+        info.append(customNode);
+      }
       const pathText = element('div', 'computer-folder-path', path);
       pathText.title = path;
+      info.append(pathText);
       const status = element('span', 'computer-folder-status', 'Not connected');
       if (available !== false) status.setAttribute('aria-hidden', 'true');
+
+      const rename = button('Rename');
+      rename.setAttribute('aria-label', `Rename ${custom || defaultTitle}`);
+      rename.title = 'Set a custom display name for this folder (does not rename on disk)';
+      rename.addEventListener('click', () => {
+        renamingId = renamingId === id ? null : id;
+        showFolders({ folders: displayedFolders }, true);
+        if (renamingId === id) {
+          const inputNode = list.querySelector?.('.computer-folder-rename-input');
+          inputNode?.focus?.();
+          inputNode?.select?.();
+        }
+      });
 
       const remove = button('Remove');
       remove.setAttribute('aria-label', `Remove ${path}`);
@@ -137,12 +166,14 @@ export function mountComputerFolders(host, {
       remove.addEventListener('click', () => run(
         () => removeFolder(id, options),
         (data) => {
+          removeComputerFolderNamesForRoot(id);
+          if (renamingId === id) renamingId = null;
           applyChange(data);
           return rowControls[index]?.remove || addButton;
         },
         (error) => showError(error, 'The folder could not be removed.', remove),
       ));
-      row.append(pathText, status);
+      row.append(info, status);
       let locate;
       if (available === false) {
         locate = button('Locate...');
@@ -164,8 +195,56 @@ export function mountComputerFolders(host, {
         ));
         row.append(locate);
       }
-      row.append(remove);
-      rowControls.push({ id, row, status, remove, locate });
+      row.append(rename, remove);
+      if (renamingId === id) {
+        const rForm = element('form', 'computer-folder-rename-form');
+        const rInput = element('input', 'computer-folder-rename-input');
+        rInput.type = 'text';
+        rInput.maxLength = 120;
+        rInput.autocomplete = 'off';
+        rInput.spellcheck = false;
+        rInput.value = custom || defaultTitle;
+        rInput.placeholder = defaultTitle;
+        rInput.setAttribute('aria-label', `Display name for ${path}`);
+        const rSave = button('Save', 'btn btn-primary');
+        rSave.type = 'submit';
+        const rCancel = button('Cancel');
+        rCancel.addEventListener('click', () => {
+          renamingId = null;
+          showFolders({ folders: displayedFolders }, true);
+          rowControls.find((entry) => entry.id === id)?.rename?.focus?.();
+        });
+        rForm.append(rInput, rSave);
+        if (custom) {
+          const rReset = button('Reset');
+          rReset.addEventListener('click', () => {
+            setComputerFolderName(rootKey, '');
+            renamingId = null;
+            showFolders({ folders: displayedFolders }, true);
+            rowControls.find((entry) => entry.id === id)?.rename?.focus?.();
+          });
+          rForm.append(rReset);
+        }
+        rForm.append(rCancel);
+        rForm.addEventListener('submit', (event) => {
+          event.preventDefault();
+          const next = rInput.value.trim();
+          setComputerFolderName(rootKey, next === defaultTitle ? '' : next);
+          renamingId = null;
+          showFolders({ folders: displayedFolders }, true);
+          rowControls.find((entry) => entry.id === id)?.rename?.focus?.();
+        });
+        rForm.addEventListener('keydown', (event) => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          renamingId = null;
+          showFolders({ folders: displayedFolders }, true);
+          rowControls.find((entry) => entry.id === id)?.rename?.focus?.();
+        });
+        row.append(rForm);
+      }
+      rowControls.push({ id, row, status, remove, locate, rename });
       return row;
     });
     list.replaceChildren(...rows);
@@ -274,6 +353,7 @@ export function mountComputerFolders(host, {
   else refresh();
   return {
     refresh,
+    refreshNames() { if (!signal.aborted && displayedFolders) showFolders({ folders: displayedFolders }, true); },
     setFolders(folders) { if (!signal.aborted) showFolders({ folders }); },
     setOpen(next) {
       if (signal.aborted || open === Boolean(next)) return;

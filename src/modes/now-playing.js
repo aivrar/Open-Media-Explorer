@@ -28,9 +28,13 @@ import {
   getCurrentPlaybackPosition, isComputerPlaybackConverted, isMediaAdvancing, isPlayerSilent, seekToPosition,
 } from '../lib/player.js';
 import { addBookBookmark, listBookBookmarks, onBookBookmarksChange, removeBookBookmark } from '../lib/book-bookmarks.js';
+import { onBookNotesChange, readBookNote } from '../lib/book-notes.js';
+import { listComputerBookExtras } from '../lib/computer-client.js';
 import { durationText, durationTooltip, entryDurationText } from '../lib/computer-catalog.js';
 import { getComputerLibrary as appGetComputerLibrary, subscribeComputerLibrary as appSubscribeComputerLibrary } from '../lib/computer-library.js';
 import { isComputerShuffle, onComputerShuffleChange, readBookResumeByKey } from '../lib/computer-play.js';
+import { closeBookNotes, openBookNotes } from './book-notes.js';
+import { openBookReader } from './book-reader.js';
 import { chapterIndexAt, normalizeChapters } from './computer-chapters.js';
 import { isComputerItem } from '../lib/item-model.js';
 import { partLabel } from '../lib/media-parts.js';
@@ -341,6 +345,7 @@ export function nowPlayingView({
     initials: artworkInitials(name),
     hue: initialsHue(name),
     bookCover: !web && ((local && item._extra?.computer?.kind === 'Audiobook') || item.source === 'librivox'),
+    videoPoster: !web && local && item.type === 'video',
     logo: !web && (item.type === 'radio' || item.type === 'tv'),
     song: songView(item, nowPlaying),
     rows: detailRows(item, { stream, playedMs, playing, technical, levelling }),
@@ -407,8 +412,15 @@ function defaultDeps() {
     fetchWikipedia: (spec, opts) => (globalThis.window?.WORLDMEDIA_PROXY
       ? fetchWikipediaSummary(spec, opts)
       : Promise.resolve(null)),
-    // The same as pressing the tab's button in the top bar.
-    openMode: (mode) => globalThis.document?.querySelector?.(`.mode-btn[data-mode="${mode}"]`)?.click?.(),
+    // The same as pressing the tab's button in the top bar. If the tab was
+    // hidden in Settings (for example Visualizer), re-enable it so the jump works.
+    openMode: (mode) => {
+      const settings = getState().settings;
+      if (settings?.tabsShown?.[mode] === false) {
+        saveSettings({ tabsShown: { ...(settings.tabsShown || {}), [mode]: true } });
+      }
+      globalThis.document?.querySelector?.(`.mode-btn[data-mode="${mode}"]`)?.click?.();
+    },
     // The Visualizer behind the tab (modes/visualizer-backdrop.js), on the
     // app's own state; replaced in tests.
     attachBackdrop: (root, options) => attachVisualizerBackdrop(root, options),
@@ -511,11 +523,19 @@ export function mountNowPlaying(host, options = {}) {
   const bookmarkSection = make('section', 'np-bookmarks', { 'aria-labelledby': 'np-bookmarks-heading' });
   const bookmarkAdd = make('button', 'btn np-bookmark-add', { type: 'button' }, '+ Bookmark');
   const bookmarkResume = make('button', 'btn np-bookmark-resume', { type: 'button' });
+  const bookExtrasBtn = make('button', 'btn np-book-extras-btn', {
+    type: 'button',
+    title: 'View or drop maps, artwork, and .cbz/.cbr files for this book',
+  }, 'Maps & Art');
+  const bookNotesBtn = make('button', 'btn np-book-notes-btn', {
+    type: 'button',
+    title: 'Add notes for this audiobook',
+  }, 'Notes');
   const bookmarkStatus = make('span', 'np-bookmark-status', { role: 'status' });
   const bookmarkList = make('div', 'np-bookmark-list');
   append(bookmarkSection, append(make('div', 'np-bookmark-header'),
     make('h3', 'np-label', { id: 'np-bookmarks-heading' }, 'Bookmarks'),
-    bookmarkAdd, bookmarkResume, bookmarkStatus), bookmarkList);
+    bookmarkAdd, bookmarkResume, bookExtrasBtn, bookNotesBtn, bookmarkStatus), bookmarkList);
   bookmarkSection.hidden = true;
   bookmarkResume.hidden = true;
 
@@ -654,7 +674,9 @@ export function mountNowPlaying(host, options = {}) {
   let copyTimer = null;
   let bookmarkTimer = null;
   let bookKey = '';
+  let bookEntryId = '';
   let bookmarkFile = null;
+  let bookExtrasAbort = null;
   let bookmarkRevision = 0;
   let savedResume = null;
   let picture = { key: '', abort: null };
@@ -1076,8 +1098,24 @@ export function mountNowPlaying(host, options = {}) {
         }
       }
       bookKey = nextKey;
+      bookEntryId = nextKey ? (comp?.entryId || item.id.replace(/^computer:/, '')) : '';
       bookmarkFile = nextFile;
       bookmarkSection.hidden = !bookKey;
+      syncBookNotesBtn();
+      setText(bookExtrasBtn, 'Maps & Art');
+      bookExtrasAbort?.abort();
+      bookExtrasAbort = null;
+      if (bookKey && bookEntryId && globalThis.location?.origin?.startsWith?.('http')) {
+        const controller = new AbortController();
+        bookExtrasAbort = controller;
+        listComputerBookExtras({ entryId: bookEntryId, bookKey }, { signal: controller.signal })
+          .then((data) => {
+            if (destroyed || controller.signal.aborted) return;
+            const count = Array.isArray(data?.items) ? data.items.length : 0;
+            if (count > 0) setText(bookExtrasBtn, `Maps & Art (${count})`);
+          })
+          .catch(() => {});
+      }
       renderBookmarks();
       if (bookKey) {
         doc.addEventListener?.('timeupdate', syncResume, { capture: true });
@@ -1111,6 +1149,52 @@ export function mountNowPlaying(host, options = {}) {
       syncResume();
     }
   });
+  listen(bookExtrasBtn, 'click', () => {
+    if (!bookKey) return;
+    const item = deps.getCurrentItem();
+    openBookReader({
+      doc,
+      bookKey,
+      entryId: bookEntryId,
+      bookTitle: item?.title || 'Audiobook',
+      opener: bookExtrasBtn,
+      onCountChange: (count) => setText(bookExtrasBtn, count > 0 ? `Maps & Art (${count})` : 'Maps & Art'),
+    });
+  });
+  listen(bookExtrasBtn, 'dragover', (event) => event.preventDefault());
+  listen(bookExtrasBtn, 'drop', (event) => {
+    event.preventDefault();
+    const dropped = event.dataTransfer?.files;
+    if (!bookKey || !dropped?.length) return;
+    const item = deps.getCurrentItem();
+    const reader = openBookReader({
+      doc,
+      bookKey,
+      entryId: bookEntryId,
+      bookTitle: item?.title || 'Audiobook',
+      opener: bookExtrasBtn,
+      onCountChange: (count) => setText(bookExtrasBtn, count > 0 ? `Maps & Art (${count})` : 'Maps & Art'),
+    });
+    void reader?.addFiles?.(dropped);
+  });
+  function syncBookNotesBtn() {
+    const savedNote = bookKey ? readBookNote(bookKey) : '';
+    bookNotesBtn.classList.toggle('has-note', Boolean(savedNote));
+    bookNotesBtn.title = savedNote ? 'Edit your saved notes for this audiobook' : 'Add notes for this audiobook';
+  }
+  listen(bookNotesBtn, 'click', () => {
+    if (!bookKey) return;
+    const item = deps.getCurrentItem();
+    openBookNotes({
+      doc,
+      bookKey,
+      bookTitle: item?.title || 'Audiobook',
+      opener: bookNotesBtn,
+    });
+  });
+  stops.push(onBookNotesChange((key) => {
+    if (bookKey && (!key || key === bookKey)) syncBookNotesBtn();
+  }));
   stops.push(deps.onBookBookmarksChange(key => {
     if (bookKey && (!key || key === bookKey)) renderBookmarks();
   }));
@@ -1119,6 +1203,9 @@ export function mountNowPlaying(host, options = {}) {
     doc.removeEventListener?.('seeked', syncResume, { capture: true });
   }
   stops.push(() => {
+    bookExtrasAbort?.abort();
+    bookExtrasAbort = null;
+    closeBookNotes();
     stopResumeUpdates();
     clearBookmarkStatus();
     bookmarkList.replaceChildren();
@@ -1158,6 +1245,7 @@ export function mountNowPlaying(host, options = {}) {
     root.style?.setProperty?.('--np-tint-hue', String(v.hue));
     art.classList.toggle('is-logo', v.logo);
     art.classList.toggle('is-book-cover', Boolean(v.bookCover));
+    art.classList.toggle('is-video-poster', Boolean(v.videoPoster));
     renderSong(v.song);
     setText(detailsHeading, isComputerItem(item) ? 'File details' : isWebBookmarkItem(item) ? 'Web details' : NOW_PLAYING_TEXT.detailsHeading);
     renderFacts(v.rows);

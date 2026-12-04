@@ -117,7 +117,7 @@ export function createOverlayShuffle({ random = seededRandom(Date.now()) } = {})
     const count = Math.min(most, random() < 0.5 ? 1 : (random() < 0.75 ? 2 : 3));
     const budget = context.costBudget ?? Infinity;
     const maxRank = OVERLAY_COSTS.includes(context.costMax) ? OVERLAY_COSTS.indexOf(context.costMax) : OVERLAY_COSTS.length - 1;
-    const tag = moodTag(context.mood);
+    const tag = context.intent === 'drop' ? 'lively' : moodTag(context.mood);
     const chosen = [];
     let cost = 0;
     for (let slot = 0; slot < count; slot += 1) {

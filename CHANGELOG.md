@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.2.9 - 2026-12-04
+
+Feature and stability release shipping the **Visualizer Beat Reactor & Musical Choreography**
+overhaul, **Audiobook Maps & Art Reader**, **Audiobook Notes**, custom **Folder Display Names**,
+and a complete **Issue #6** & **Discussion #8** fix pass:
+
+### Visualizer Beat Reactor, Musical Clock & Song Structure
+- **Multi-band musical analysis (`src/visualizer/music-features.js`, `src/visualizer/musical-clock.js`, `src/visualizer/structure.js`):**
+  Tracks real musical tempo, beats, 4-beat bars, and 4/8/16-bar phrases alongside multi-band spectral flux,
+  chroma novelty, build/drop/breakdown/bridge detection, and musical tone.
+- **Phrase-aware choreography & tempo-coupled motion (`src/visualizer/choreography.js`, `src/visualizer/reactor.js`, `src/visualizer/transition.js`, `src/visualizer/shuffle.js`, `src/visualizer/fx-shuffle.js`, `src/visualizer/overlay-shuffle.js`, `src/visualizer/drift.js`, `src/visualizer/colour-travel.js`, `src/visualizer/tone.js`):**
+  Aligns dramatic scene/effect transitions with real drops, builds, and phrase boundaries while scaling
+  scene drift, colour travel, and animation speed to match song tempo and tone cleanly (still strictly
+  guarded by the photosensitive flash limiter).
+
+### Audiobooks & Computer Library (Discussion #8)
+- **Audiobook Companion Maps & Art Reader (`worldmedia_book_extras.py`, `src/modes/book-reader.js`, `src/modes/computer-browse.js`, `src/modes/now-playing.js`):**
+  Auto-discovers loose images and `.cbz`/`.cbr` archives in the book folder and `Artwork & Maps` subfolders,
+  supports drag-and-drop into portable storage (`WorldMediaWindows-data/book-extras/`), and opens an in-app
+  reader from both the Book page and Now Playing.
+- **Audiobook Notes (`src/lib/book-notes.js`, `src/modes/book-notes.js`, `src/modes/computer-browse.js`, `src/modes/now-playing.js`):**
+  Adds a **Notes** button (with a saved-note indicator dot) on Book pages and Now Playing, stored portably
+  in the profile backup and following moved audiobook files.
+- **Custom Folder Display Names (`src/lib/computer-folder-names.js`, `src/modes/computer-browse.js`, `src/modes/computer-folders.js`):**
+  Rename Computer folder cards non-destructively inside the app without renaming folders on disk.
+- **Auto-skip single empty root folder (`src/modes/computer-browse.js`):**
+  Folders view across Music, Videos, and Audiobooks skips straight past a single root folder that only holds subfolders.
+- **Removed Streaming URL backup Notes input (`src/modes/library/stream-addresses.js`):**
+  Decluttered backup stream rows while staying backwards-compatible with existing saved stream data.
+
+### Bug Fixes (Issue #6)
+- **Fast MKV thumbnails & timeout recovery (`worldmedia_computer_art.py`, `src/lib/artwork.js`):**
+  Uses `-noaccurate_seek` before `-ss` for fast keyframe extraction on large HEVC/H.264 MKV folders, falls back once to frame 0 when needed, and returns retryable HTTP `503` on timeout instead of poisoning the 404 miss cache.
+- **Movies scroll & side-panel independence (`src/styles/computer.css`):**
+  Keeps the Movies grid and right-side details panel independently scrollable on desktop heights so starting/stopping playback no longer chains scrolling or snaps back to the top.
+- **Audiobook folder cards prefer embedded `.m4b` covers (`worldmedia_computer_art.py`):**
+  Folder tiles now prefer embedded `.m4b`/audiobook covers over loose incidental pictures (such as `Map of Narnia.jpg`), with `_FORMAT_VERSION` bumped to refresh cached folder thumbnails.
+- **"Open the Visualizer" works when the Visualizer tab is hidden (`src/modes/now-playing-options.js`, `src/modes/now-playing.js`):**
+  Automatically re-enables the Visualizer tab if it was hidden in Settings so the flashing-lights notice can always be opened.
+- **Tuner respects `Titles: File name` (`src/modes/tuner-media.js`, `src/modes/tuner.js`):**
+  Both the Videos band and mixed Favorites band now honor `computerVideoTitles` and live-update on change.
+- **Uncropped Video posters on Now Playing (`src/modes/now-playing.js`, `src/styles/now-playing.css`):**
+  Local video posters now render whole (`object-fit: contain`) instead of square-cropped.
+- **Library Favorites "Show what's playing" tooltip (`src/modes/library/favorite-titles.js`):**
+  Adds a clear hover tooltip explaining it peeks live song titles on favorite radio stations.
+- **Media Pack Export for public IPTV & station images (`worldmedia_packs.py`):**
+  Stops withholding public `/live/.../index.m3u8` HLS CDN streams while still strictly blocking Xtream credential URLs and tokens, expands benign public IPTV/logo query keys, packs smaller station images first, and compacts oversized non-GIF images to fit inside the 32 MiB pack cap instead of skipping dozens of logos.
+
 ## 0.2.8 - 2026-12-04
 
 Focused quality-of-life release covering **Audiobooks**, **Computer tab layout & Videos**,

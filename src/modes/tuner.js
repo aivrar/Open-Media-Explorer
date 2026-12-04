@@ -114,6 +114,7 @@ const state = {
   contentPreference: false,
   favoritesSort: '',
   cardSize: 'small', // Settings > Appearance > Tuner card size
+  videoTitles: 'metadata', // Computer Videos > Titles: Metadata | File name
   listKey: '', // band, country, source and settings the live list on the dial was loaded for
   musicView: 'albums', // 'albums' | 'songs' on Music band
   nextScope: 'all', // 'all' (whole source list) | 'album' (current album only on Music > Albums)
@@ -225,16 +226,21 @@ function stopSaved(stop) {
   return stop.entries ? (stop.starEntries || stop.entries).every(entry => isFavorite(computerItemId(entry))) : isFavorite(stop.id);
 }
 
+function videoTitleSource(settings) {
+  return settings?.computerVideoTitles === 'filename' ? 'filename' : 'metadata';
+}
+
 function ownStopView(band, favorites, groupId = '') {
   const musicView = band === 'music' ? state.musicView : 'albums';
-  const all = computerStops(getComputerLibrary().items, band, { musicView });
+  const titleSource = band === 'videos' ? videoTitleSource(getState().settings) : undefined;
+  const all = computerStops(getComputerLibrary().items, band, { musicView, titleSource });
   if (!favorites && !groupId) return all;
   if (groupId) {
     const groups = favoriteGroupsSnapshot();
     const inChosen = (id) => isFavorite(id) && groups.inGroup(id, groupId);
     return favoriteComputerStops(all, band, inChosen);
   }
-  const cacheKey = band === 'music' ? `${band}:${musicView}` : band;
+  const cacheKey = band === 'music' ? `${band}:${musicView}` : band === 'videos' ? `${band}:${titleSource}` : band;
   if (favoriteViews.get(cacheKey)?.all !== all) {
     favoriteViews.set(cacheKey, { all, view: favoriteComputerStops(all, band, isFavorite) });
   }
@@ -893,10 +899,11 @@ export function mixedFavoriteStops(
     return true;
   });
   const { names } = favoriteNamesSnapshot();
+  const titleSource = videoTitleSource(settings);
   return filterContentItems(matches, settings).map((item) => {
     const named = withFavoriteName(item, names);
     if (named.source === 'computer' || isComputerFavoriteId(named.id)) {
-      return mixedComputerFavoriteStop(named, computerItems);
+      return mixedComputerFavoriteStop(named, computerItems, { titleSource });
     }
     return named;
   });
@@ -2688,6 +2695,7 @@ export function renderTuner(host) {
   state.enabledSignature = enabledSignature();
   state.contentPreference = getState().settings.showExplicitContent === true;
   state.favoritesSort = normalizeFavoritesSort(getState().settings.favoritesSort);
+  state.videoTitles = videoTitleSource(getState().settings);
   syncTunerToggles(getState().settings);
   const layout = bindTunerLayout(host, ui.stage, (result) => {
     applyTunerLayout(ui, result);
@@ -2802,9 +2810,13 @@ export function renderTuner(host) {
     const contentChanged = nextPreference !== state.contentPreference;
     const nextSort = normalizeFavoritesSort(settings.favoritesSort);
     const sortChanged = nextSort !== state.favoritesSort;
+    const nextVideoTitles = videoTitleSource(settings);
+    const videoTitlesChanged = nextVideoTitles !== state.videoTitles;
     state.enabledSignature = nextSignature;
     state.contentPreference = nextPreference;
     state.favoritesSort = nextSort;
+    state.videoTitles = nextVideoTitles;
+    if (videoTitlesChanged) favoriteViews.clear();
     const nextShown = settings.tabsShown?.computer !== false;
     const computerTabChanged = nextShown !== computerShown;
     const wasMixed = isMixedBands();
@@ -2831,13 +2843,13 @@ export function renderTuner(host) {
         cardArt.clear();
         loadStations();
       } else if (sourcesChanged || contentChanged) loadStations();
-      else if (sortChanged || computerTabChanged || browserTabChanged) refreshMixedStops();
+      else if (sortChanged || videoTitlesChanged || computerTabChanged || browserTabChanged) refreshMixedStops();
       else syncOpenBrowserButton();
       return;
     }
     if (isFavoritesBand(state.band)) {
       syncBandButtons();
-      if (sortChanged || contentChanged || computerTabChanged || browserTabChanged) loadFavoriteStations();
+      if (sortChanged || videoTitlesChanged || contentChanged || computerTabChanged || browserTabChanged) loadFavoriteStations();
       else syncOpenBrowserButton();
       return;
     }
@@ -2847,7 +2859,10 @@ export function renderTuner(host) {
       if (sortChanged || contentChanged) loadFavoriteStations();
       return;
     }
-    if (isOwnBand(state.band)) return;
+    if (isOwnBand(state.band)) {
+      if (videoTitlesChanged && state.band === 'videos') loadFavoriteStations();
+      return;
+    }
     if (isFavoritesSource(state.sourceFilter)) {
       if (sourcesChanged || contentChanged || sortChanged) loadFavoriteStations();
     } else if (sourcesChanged) loadStations();

@@ -28,15 +28,19 @@ def handle_get(handler, server, path: str, query: str):
     if path == "/api/v1/computer/stars":
         data = _computer_stars_call(server.COMPUTER_FOLDERS.stars.snapshot)
         return handler._send_api_success(data, compress=True)
+    if path == "/api/v1/computer/book-extras":
+        return handle_computer_book_extras_list(handler, server, query)
     if path in {"/api/v1/computer/folders/add", "/api/v1/computer/folders/remove",
-                "/api/v1/computer/folders/relocate", "/api/v1/computer/scan", "/api/v1/computer/play", "/api/v1/computer/loudness"}:
+                "/api/v1/computer/folders/relocate", "/api/v1/computer/scan", "/api/v1/computer/play",
+                "/api/v1/computer/loudness", "/api/v1/computer/book-extras/add", "/api/v1/computer/book-extras/remove"}:
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
     return server.ROUTE_NOT_HANDLED
 
 
 def handle_post(handler, server, path: str, body: dict):
     """Answer a validated POST (body already read) for a computer route; ROUTE_NOT_HANDLED otherwise."""
-    if path in {"/api/v1/computer/folders", "/api/v1/computer/status", "/api/v1/computer/library"}:
+    if path in {"/api/v1/computer/folders", "/api/v1/computer/status", "/api/v1/computer/library",
+                "/api/v1/computer/book-extras"}:
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "GET is required.")
     if path in {"/api/v1/computer/folders/add", "/api/v1/computer/folders/remove",
                 "/api/v1/computer/folders/relocate"}:
@@ -75,6 +79,20 @@ def handle_post(handler, server, path: str, body: dict):
             return handler._send_api_success(data)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return handler._abort_relay_response()
+    if path == "/api/v1/computer/book-extras/add":
+        if set(body) != {"book_key", "filename", "data"}:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOOK_EXTRA", "Provide book_key, filename, and data.")
+        data = server.BOOK_EXTRAS.add_extra(
+            book_key=body["book_key"], filename=body["filename"], data_b64=body["data"],
+        )
+        return handler._send_api_success(data)
+    if path == "/api/v1/computer/book-extras/remove":
+        if set(body) != {"book_key", "storage_name"}:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOOK_EXTRA", "Provide book_key and storage_name.")
+        data = server.BOOK_EXTRAS.remove_extra(
+            book_key=body["book_key"], storage_name=body["storage_name"],
+        )
+        return handler._send_api_success(data)
     if path == "/api/v1/computer/play":
         if ("id" not in body or set(body) - {"id", "convert", "audio", "standby"}
                 or type(body.get("convert", False)) is not bool or type(body.get("standby", False)) is not bool
@@ -313,6 +331,68 @@ def handle_computer_media(handler, server, method: str, token: str, query: str, 
                                           "The file could not be read.", retryable=True))
     except Exception as error:
         computer_response_failed(handler, server, "media", error, response_started)
+
+
+def handle_computer_book_extras_list(handler, server, query: str) -> None:
+    try:
+        params = urllib.parse.parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=4) if query else {}
+        if params.keys() - {"entry_id", "book_key"} or any(len(values) != 1 for values in params.values()):
+            raise ValueError
+        entry_id = params.get("entry_id", [""])[0]
+        book_key = params.get("book_key", [""])[0]
+        if len(entry_id) > 128 or len(book_key) > 512:
+            raise ValueError
+    except ValueError:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOOK_EXTRAS_QUERY", "Invalid book extras parameters.") from None
+    data = server.BOOK_EXTRAS.list_extras(server.COMPUTER_FOLDERS, entry_id=entry_id, book_key=book_key)
+    return handler._send_api_success(data)
+
+
+def handle_computer_book_extra(handler, server, method: str, token: str, query: str) -> None:
+    response_started = False
+    try:
+        server.validate_authenticated_get(handler.headers, handler.server.server_port, server.SESSION_TOKEN)
+        if method not in {"GET", "HEAD"}:
+            raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "Companion images support GET and HEAD only.")
+        page = 0
+        if query:
+            match = re.fullmatch(r"page=([0-9]{1,4})", query)
+            if not match:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOOK_EXTRA_PAGE", "Choose a valid page number.")
+            page = int(match[1])
+        validators = handler.headers.get_all("If-None-Match", [])
+        if len(validators) > 1:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "DUPLICATE_HEADER", "If-None-Match must appear at most once.")
+        validator = validators[0] if validators else ""
+        if not validator.isascii() or len(validator) > 1024 or re.search(r"[\r\n\0]", validator):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_VALIDATOR", "Cache validator is invalid.")
+        data, mime, etag = server.BOOK_EXTRAS.read_image(server.COMPUTER_FOLDERS, token, page)
+        not_modified = any(value.strip().removeprefix("W/") in {"*", etag} for value in validator.split(","))
+        handler.send_response(HTTPStatus.NOT_MODIFIED if not_modified else HTTPStatus.OK)
+        if not not_modified:
+            handler.send_header("Content-Type", mime)
+            handler.send_header("Content-Length", str(len(data)))
+        handler.send_header("ETag", etag)
+        handler.send_header("Cache-Control", "private, max-age=300")
+        handler._send_upstream_safety_headers()
+        handler.send_header("X-Request-ID", getattr(handler, "request_id", server.new_request_id()))
+        response_started = True
+        handler.end_headers()
+        if not not_modified and method == "GET":
+            handler.wfile.write(data)
+    except ApiError as error:
+        handler._send_api_error(error)
+    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        handler._abort_relay_response()
+    except OSError as error:
+        if response_started:
+            handler._abort_relay_response()
+        else:
+            handler.log_message("computer book extra failure type=%s", type(error).__name__)
+            handler._send_api_error(ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "BOOK_EXTRA_UNAVAILABLE",
+                                             "The companion image could not be read.", retryable=True))
+    except Exception as error:
+        computer_response_failed(handler, server, "book-extra", error, response_started)
 
 
 def computer_response_failed(handler, server, resource: str, error: Exception, response_started: bool) -> None:

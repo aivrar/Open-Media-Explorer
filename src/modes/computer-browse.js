@@ -1,7 +1,11 @@
 import { computerArtSource } from '../lib/artwork.js';
+import { listComputerBookExtras } from '../lib/computer-client.js';
 import {
   addBookBookmark, listBookBookmarks, onBookBookmarksChange, removeBookBookmark, restoreBookBookmark,
 } from '../lib/book-bookmarks.js';
+import { onBookNotesChange, readBookNote } from '../lib/book-notes.js';
+import { closeBookNotes, openBookNotes } from './book-notes.js';
+import { openBookReader } from './book-reader.js';
 import {
   audioLayout, booksOf, computerItemId, durationText, durationTooltip, entrySearch, episodeCode, episodeTitle, fileName,
   groupSearch, movieBadges, isAudioSnippet, movieCodec, movieCodecs, movieResolution, pluralCount, sizeText,
@@ -17,6 +21,107 @@ import { computerFileStar, computerGroupStar } from './computer-star.js';
 const facts = (...parts) => parts.filter(Boolean).join(' · ');
 const songs = (count) => pluralCount(count, 'song');
 const actionColumn = { name: 'Play', action: true };
+const RENAME_ICON = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" '
+  + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+  + '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+
+let activeFolderRename = null;
+
+function closeFolderRename({ restoreFocus = false } = {}) {
+  const current = activeFolderRename;
+  if (!current) return;
+  activeFolderRename = null;
+  current.cleanup();
+  current.panel.remove();
+  if (restoreFocus) current.anchor?.focus?.();
+}
+
+function openFolderRenamePopover(doc, anchor, folder, onRename) {
+  closeFolderRename();
+  if (!doc?.body || !folder?.key || typeof onRename !== 'function') return;
+  const panel = element(doc, 'div', 'computer-rename-popover');
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', `Rename ${folder.title}`);
+  const heading = element(doc, 'div', 'computer-rename-title', 'Folder display name');
+  const note = element(doc, 'div', 'computer-rename-note', 'Changes the label in World Media only; folder on disk is not renamed.');
+  const form = element(doc, 'form', 'computer-rename-form');
+  const input = element(doc, 'input', 'computer-rename-input');
+  input.type = 'text';
+  input.maxLength = 120;
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  input.value = folder.customTitle || folder.title || '';
+  input.placeholder = folder.defaultTitle || folder.title || 'Folder name';
+  input.setAttribute('aria-label', 'Folder display name');
+  const actions = element(doc, 'div', 'computer-rename-actions');
+  const save = element(doc, 'button', 'btn btn-primary', 'Save');
+  save.type = 'submit';
+  const cancel = element(doc, 'button', 'btn', 'Cancel');
+  cancel.type = 'button';
+  cancel.addEventListener('click', () => closeFolderRename({ restoreFocus: true }));
+  actions.append(save);
+  if (folder.customTitle) {
+    const reset = element(doc, 'button', 'btn', 'Reset');
+    reset.type = 'button';
+    reset.title = `Restore "${folder.defaultTitle || folder.title}"`;
+    reset.addEventListener('click', () => {
+      onRename(folder.key, '');
+      closeFolderRename({ restoreFocus: true });
+    });
+    actions.append(reset);
+  }
+  actions.append(cancel);
+  form.append(input, actions);
+  panel.append(heading, note, form);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const next = input.value.trim();
+    const fallback = (folder.defaultTitle || '').trim();
+    onRename(folder.key, next === fallback ? '' : next);
+    closeFolderRename({ restoreFocus: true });
+  });
+  panel.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeFolderRename({ restoreFocus: true });
+  });
+  panel.addEventListener('click', (event) => event.stopPropagation());
+  doc.body.append(panel);
+
+  const rect = anchor?.getBoundingClientRect?.();
+  if (rect && panel.style) {
+    const win = doc.defaultView || globalThis;
+    const vw = Number(win?.innerWidth) || doc.documentElement?.clientWidth || 1024;
+    const vh = Number(win?.innerHeight) || doc.documentElement?.clientHeight || 768;
+    const w = panel.offsetWidth || 280;
+    const h = panel.offsetHeight || 136;
+    const margin = 8;
+    const left = Math.max(margin, Math.min(rect.right - w, vw - w - margin));
+    let top = rect.bottom + 6;
+    if (top + h > vh - margin) {
+      const above = rect.top - h - 6;
+      top = above >= margin ? above : Math.max(margin, vh - h - margin);
+    }
+    panel.style.left = `${Math.round(left)}px`;
+    panel.style.top = `${Math.round(top)}px`;
+  }
+
+  const onPointerDown = (event) => {
+    const target = event.target;
+    if (panel.contains?.(target) || anchor?.contains?.(target)) return;
+    closeFolderRename();
+  };
+  doc.addEventListener?.('pointerdown', onPointerDown, { capture: true });
+  activeFolderRename = {
+    panel, anchor,
+    cleanup() {
+      doc.removeEventListener?.('pointerdown', onPointerDown, { capture: true });
+    },
+  };
+  input.focus?.({ preventScroll: true });
+  input.select?.();
+}
 
 function element(doc, tag, className = '', text = '') {
   const node = doc.createElement(tag);
@@ -265,7 +370,7 @@ function folderCoverSource(folder) {
 
 export function mountFolderBrowser(host, tree, folder, {
   kind, query, open, onBack, goToFolder, play, currentId, technical, windowOptions, saved, empty, offline, onOffline, loadImage, tileActions,
-  openBook, videoTitleSource,
+  openBook, videoTitleSource, onRenameFolder,
 }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'section', 'computer-album-page');
@@ -279,8 +384,10 @@ export function mountFolderBrowser(host, tree, folder, {
     directories = [...folder.children.values()];
   } else {
     const nonEmptyRoots = tree.roots.filter((root) => root.end > root.start);
-    const onlyRoot = !isVideo && tileActions && nonEmptyRoots.length === 1 ? nonEmptyRoots[0] : null;
-    directories = onlyRoot && onlyRoot.children.size > 0
+    const onlyRoot = nonEmptyRoots.length === 1 ? nonEmptyRoots[0] : null;
+    const unwrapRoot = onlyRoot && onlyRoot.children.size > 0
+      && (onlyRoot.files.length === 0 || (!isVideo && Boolean(tileActions)));
+    directories = unwrapRoot
       ? [...onlyRoot.children.values(), ...(onlyRoot.files.length ? [onlyRoot] : [])]
       : nonEmptyRoots;
   }
@@ -313,12 +420,39 @@ export function mountFolderBrowser(host, tree, folder, {
     });
     playFolder.disabled = shuffleFolder.disabled = !folder.trackCount;
     header.append(back, crumbs, playFolder, shuffleFolder);
+    if (onRenameFolder) {
+      const renameBtn = button(doc, 'Rename', (event) => {
+        event.stopPropagation();
+        openFolderRenamePopover(doc, renameBtn, folder, onRenameFolder);
+      });
+      renameBtn.title = 'Set a custom display name for this folder';
+      header.append(renameBtn);
+    }
     page.append(header);
   }
   host.append(page);
 
+  const renameCardAction = onRenameFolder ? (at, ownerDoc) => {
+    const btn = element(ownerDoc, 'button', 'computer-folder-rename');
+    btn.type = 'button';
+    btn.innerHTML = RENAME_ICON;
+    const syncTitle = () => {
+      const target = at.item;
+      const label = `Rename ${target?.title || 'folder'}`;
+      btn.setAttribute('aria-label', label);
+      btn.title = 'Rename folder card (display name only)';
+    };
+    syncTitle();
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openFolderRenamePopover(ownerDoc, btn, at.item, onRenameFolder);
+    });
+    return btn;
+  } : undefined;
+
   const grid = mountComputerCards(page, {
     label: 'Folders', loadImage, windowOptions, coverSource: folderCoverSource, overscan: 0,
+    cardAction: renameCardAction,
     describe: (directory) => ({
       facts: directory.offline ? 'Not connected' : pluralCount(countOf(directory), noun),
     }),
@@ -330,7 +464,11 @@ export function mountFolderBrowser(host, tree, folder, {
   if (tileActions) {
     update(grid, directories, { ...saved, top: saved?.top ?? saved?.foldersTop, part: 'folders' }, { part: 'folders' });
     grid.viewport.hidden = !directories.length;
-    return { ...grid, empty: directories.length ? '' : empty('folders'), destroy() { grid.destroy(); page.remove(); } };
+    return {
+      ...grid,
+      empty: directories.length ? '' : empty('folders'),
+      destroy() { closeFolderRename(); grid.destroy(); page.remove(); },
+    };
   }
   const table = mountComputerTable(page, {
     columns: isVideo ? videoColumns(videoTitleSource) : SONG_COLUMNS, layout: isVideo ? 'videos' : 'songs',
@@ -378,7 +516,7 @@ export function mountFolderBrowser(host, tree, folder, {
       }, { part: 'files', table: true });
       screen.empty = grid.viewport.hidden && table.viewport.hidden ? empty(folder || matches ? `${noun}s` : 'folders') : '';
     },
-    destroy() { grid.destroy(); table.destroy(); page.remove(); },
+    destroy() { closeFolderRename(); grid.destroy(); table.destroy(); page.remove(); },
   };
   screen.updateQuery(query, saved);
   return screen;
@@ -602,7 +740,66 @@ export function mountBookPage(host, book, {
   playButton.className += ' computer-book-play';
   const fromStart = button(doc, 'Play from start', () => playBook(book, 0, { startAt: 0 }));
   fromStart.className += ' computer-book-from-start';
-  header.append(playButton, fromStart);
+  const extrasBtn = button(doc, 'Maps & Art', () => {
+    openBookReader({
+      doc,
+      bookKey: book.key,
+      entryId: first.id,
+      bookTitle: book.title,
+      opener: extrasBtn,
+      onCountChange: (count) => {
+        extrasBtn.textContent = count > 0 ? `Maps & Art (${count})` : 'Maps & Art';
+      },
+    });
+  });
+  extrasBtn.className += ' computer-book-extras-btn';
+  extrasBtn.title = 'View or drop maps, artwork, and .cbz/.cbr files for this book';
+  extrasBtn.addEventListener('dragover', (event) => event.preventDefault());
+  extrasBtn.addEventListener('drop', (event) => {
+    event.preventDefault();
+    const dropped = event.dataTransfer?.files;
+    if (!dropped?.length) return;
+    const reader = openBookReader({
+      doc,
+      bookKey: book.key,
+      entryId: first.id,
+      bookTitle: book.title,
+      opener: extrasBtn,
+      onCountChange: (count) => {
+        extrasBtn.textContent = count > 0 ? `Maps & Art (${count})` : 'Maps & Art';
+      },
+    });
+    void reader?.addFiles?.(dropped);
+  });
+  let extrasAbort = null;
+  if (first?.id && globalThis.location?.origin?.startsWith?.('http')) {
+    extrasAbort = new AbortController();
+    listComputerBookExtras({ entryId: first.id, bookKey: book.key }, { signal: extrasAbort.signal })
+      .then((data) => {
+        const count = Array.isArray(data?.items) ? data.items.length : 0;
+        if (!extrasAbort.signal.aborted && count > 0) extrasBtn.textContent = `Maps & Art (${count})`;
+      })
+      .catch(() => {});
+  }
+  const notesBtn = button(doc, 'Notes', () => {
+    openBookNotes({
+      doc,
+      bookKey: book.key,
+      bookTitle: book.title,
+      opener: notesBtn,
+    });
+  });
+  notesBtn.className += ' computer-book-notes-btn';
+  function syncNotesBtn() {
+    const savedNote = readBookNote(book.key);
+    notesBtn.classList.toggle('has-note', Boolean(savedNote));
+    notesBtn.title = savedNote ? 'Edit your saved notes for this audiobook' : 'Add notes for this audiobook';
+  }
+  syncNotesBtn();
+  const unsubscribeNotes = onBookNotesChange((key) => {
+    if (!key || key === book.key) syncNotesBtn();
+  });
+  header.append(playButton, fromStart, extrasBtn, notesBtn);
   hero.append(tile, details);
   page.append(hero);
   const star = single && chapterList ? computerFileStar(header, first, book.title) : null;
@@ -765,8 +962,11 @@ export function mountBookPage(host, book, {
     },
     markFavorites() { star?.sync(); table.markFavorites(); },
     destroy() {
+      extrasAbort?.abort();
+      closeBookNotes();
       clearStatus(false);
       unsubscribeMarks();
+      unsubscribeNotes();
       unsubscribeResume();
       dispose?.();
       table.destroy();

@@ -108,6 +108,7 @@ const FAMILY_NAMES = Object.freeze([...new Set(Object.values(FAMILY))]);
 
 /** How far short of its next wrap a held beat clock waits (cycles). */
 const CLOCK_HOLD_MARGIN = 0.001;
+const CLOCK_FOLD_SLACK_HZ = 0.05;
 
 const clamp01 = (value) => (value > 1 ? 1 : (value > 0 ? value : 0)); // NaN -> 0
 
@@ -177,10 +178,7 @@ export function createFlashLimiter({ ledger: givenLedger = null, ...options } = 
   let triggersOn = false;
   let speedCap = limits.maxSpeed;
   // Beat clock.
-  let clockFactor = 1;
-  let clockIn = Number.NaN;
-  let clockOut = 0; // the anchor: the clock given at clockIn
-  let clockGiven = 0; // the last clock given
+  const beatClockState = { factor: 1, input: Number.NaN, output: 0, given: 0 };
   const stats = {
     pulses: 0, held: 0, heldFrames: 0, depthCapped: 0, slewed: 0, clockHeld: 0, transitions: 0,
     charges: 0, // charge() let through: trigger firings and clock wraps
@@ -323,47 +321,47 @@ export function createFlashLimiter({ ledger: givenLedger = null, ...options } = 
 
   /** The beat clock a scene gets, from the reactor's clock (`beats`) at
    *  `bpm` (0 or unknown: 120). */
-  function beatClock(beats, bpm) {
+  function beatClock(beats, bpm, dt) {
     const value = Number(beats);
-    if (!Number.isFinite(value)) return clockGiven;
-    const rate = (Number(bpm) > 0 ? Number(bpm) : 120) / 60;
+    if (!Number.isFinite(value)) return beatClockState.given;
+    const tempo = Number(bpm);
+    const rate = (Number.isFinite(tempo) && tempo > 0 ? tempo : 120) / 60;
     const most = clockLimit();
-    let factor = clockFactor;
-    while (rate * factor > most + 1e-9 && factor > 1 / 64) factor /= 2;
-    while (factor < 1 && rate * factor * 2 <= most * 0.95) factor *= 2;
-    if (!Number.isFinite(clockIn) || value < clockIn) {
+    const timed = Number.isFinite(dt);
+    const foldAt = most + CLOCK_FOLD_SLACK_HZ;
+    let factor = 1;
+    while (rate * factor > foldAt && factor > 1 / 64) factor /= 2;
+    if (!Number.isFinite(beatClockState.input) || value < beatClockState.input) {
       // First call, or the clock went back (a reset): follow it from here.
-      clockIn = value;
-      clockOut = value * factor;
-      clockFactor = factor;
-      clockGiven = clockOut;
-      return clockOut;
+      beatClockState.input = value;
+      beatClockState.output = value * factor;
+      beatClockState.factor = factor;
+      beatClockState.given = beatClockState.output;
+      return beatClockState.output;
     }
-    // The music's clock at the limited pace (never held back itself).
-    const current = clockOut + (value - clockIn) * clockFactor;
-    if (factor !== clockFactor) {
-      // Re-anchor so it carries on from where it is, at the new pace.
-      clockOut = current;
-      clockIn = value;
-      clockFactor = factor;
+    // Re-anchor each sample. The fold tolerates tempo jitter, while the
+    // timed path independently caps phase advances, including PLL catch-up.
+    const move = (value - beatClockState.input) * beatClockState.factor;
+    const current = beatClockState.output + (timed ? Math.min(move, Math.max(0, dt) * most) : move);
+    if (timed || factor !== beatClockState.factor) {
+      beatClockState.output = current;
+      beatClockState.input = value;
+      beatClockState.factor = factor;
     }
     // A shown clock's wrap is a large change of light, charged to the
     // clock's own share. With no room the clock given waits just short of
-    // the wrap; once admitted it takes the music's phase again (that jump is
-    // the charged wrap), so the wait never leaves a lag behind it.
-    if (clockShown && Math.floor(current) > Math.floor(clockGiven)) {
+    // the wrap. A timed clock restarts there so it needs no catch-up jump.
+    if (clockShown && Math.floor(current) > Math.floor(beatClockState.given)) {
       if (!charge(lastNow, FLASH_KINDS.clock)) {
         stats.clockHeld += 1;
-        clockGiven = Math.max(clockGiven, Math.floor(clockGiven) + 1 - CLOCK_HOLD_MARGIN);
-        return clockGiven;
+        beatClockState.given = Math.max(beatClockState.given, Math.floor(beatClockState.given) + 1 - CLOCK_HOLD_MARGIN);
+        if (timed) beatClockState.output = beatClockState.given;
+        return beatClockState.given;
       }
       stats.clockWraps += 1;
     }
-    // After a held wrap the jump to the music's phase is the charged wrap
-    // itself, never larger than an ordinary one; it may bring the next wrap
-    // nearer, but that one again needs the clock's own slot (charge() never
-    // gives the clock a free envelope slot), so wraps stay a second apart.
-    clockGiven = current;
+    // Every later wrap still needs the clock's own rolling ledger slot.
+    beatClockState.given = current;
     return current;
   }
 
@@ -380,10 +378,10 @@ export function createFlashLimiter({ ledger: givenLedger = null, ...options } = 
     lastNow = Number.NaN;
     drive = 0;
     holding = false;
-    clockFactor = 1;
-    clockIn = Number.NaN;
-    clockOut = 0;
-    clockGiven = 0;
+    beatClockState.factor = 1;
+    beatClockState.input = Number.NaN;
+    beatClockState.output = 0;
+    beatClockState.given = 0;
     resetMotion();
     for (const name of CHANNELS) { out[name] = 0; drives[name] = 0; armed[name] = true; held[name] = false; }
     for (const name of LEVEL_CHANNELS) average[name] = Number.NaN;
@@ -443,6 +441,6 @@ export function createFlashLimiter({ ledger: givenLedger = null, ...options } = 
     get drive() { return drive; },
     /** Some channel is held this frame. */
     get holding() { return holding; },
-    get clockFactor() { return clockFactor; },
+    get clockFactor() { return beatClockState.factor; },
   };
 }

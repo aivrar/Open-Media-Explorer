@@ -5,6 +5,9 @@ import {
 } from '../lib/computer-catalog.js';
 import { computerLibrary } from '../lib/computer-library.js';
 import {
+  getComputerFolderName, onComputerFolderNamesChange, setComputerFolderName,
+} from '../lib/computer-folder-names.js';
+import {
   bookPlaybackOptions, bookResumeIndex, computerOpenMessage,
   playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder, setComputerShuffle,
 } from '../lib/computer-play.js';
@@ -661,7 +664,7 @@ export function renderComputer(host, {
     if (!catalog[key]) {
       const entries = kind === 'videos' ? videos : kind === 'audiobooks' ? audioBooks
         : musicOf(snapshot.items, { includeSnippets: true });
-      const tree = folderTree(snapshot.folders, entries);
+      const tree = folderTree(snapshot.folders, entries, { folderName: getComputerFolderName });
       const anchors = catalog.folderArt ||= folderArtAnchors(snapshot.items);
       for (const [key, folder] of tree.nodes) folder.artEntryId = anchors.get(key);
       catalog[key] = tree;
@@ -955,6 +958,7 @@ export function renderComputer(host, {
           ...options, kind, goToFolder, videoTitleSource: kind === 'videos' ? videoTitleOf : undefined,
           play: kind === 'audiobooks' ? playBookFolder : options.play,
           openBook: kind === 'audiobooks' ? (entry, origin) => open('book', computerBookKey(entry), origin) : undefined,
+          onRenameFolder: (folderKey, name) => setComputerFolderName(folderKey, name),
         });
         break;
       default: {
@@ -1027,6 +1031,14 @@ export function renderComputer(host, {
     technicalDetails = technical();
     if (preferences.kind === 'videos') render();
   });
+  const unsubscribeFolderNames = onComputerFolderNamesChange(() => {
+    delete catalog.musicFolders;
+    delete catalog.videoFolders;
+    delete catalog.bookFolders;
+    folderPanel.refreshNames?.();
+    render();
+    musicPanel.refresh(true);
+  });
   const unsubscribeMode = onState('mode-change', (mode) => {
     if (mode !== 'computer') unmount?.();
   });
@@ -1044,6 +1056,7 @@ export function renderComputer(host, {
     win?.removeEventListener?.('mouseup', onWinMouseUp);
     syncFoldersObserver(false);
     unsubscribeMode();
+    unsubscribeFolderNames();
     unsubscribeSettings();
     unsubscribePlaying();
     unsubscribeFavorites();

@@ -172,8 +172,15 @@ export function createShuffle({ scenes, random = seededRandom(Date.now()) } = {}
     // Categories with more scenes left in the bag go sooner, so the bag does
     // not end on a run of one category.
     let weight = left?.get(scene.category) || 1;
-    if (scene.mood && scene.mood === moodTag(context.mood)) weight *= MOOD_WEIGHT;
-    if (previous && scene.hue === previous.hue) weight *= SAME_HUE_WEIGHT;
+    if (context.intent === 'drop') {
+      if (scene.mood === 'lively') weight *= 4;
+      if (scene.mood === 'calm') weight *= 0.25;
+      if (previous && scene.hue !== previous.hue) weight *= 1.5;
+      if (previous && scene.category !== previous.category) weight *= 1.5;
+    } else {
+      if (scene.mood && scene.mood === moodTag(context.mood)) weight *= MOOD_WEIGHT;
+      if (previous && scene.hue === previous.hue) weight *= SAME_HUE_WEIGHT;
+    }
     if (context.tone) weight *= toneWeight(scene, context.tone);
     return weight * characterWeight(scene.character, context.rhythm);
   }
@@ -260,7 +267,7 @@ export function createShuffle({ scenes, random = seededRandom(Date.now()) } = {}
    * `weightOf` (number -> weight; the tone, lookToneWeight): how likely each
    * is, or null for all alike. Returns a look number, or null (no looks).
    */
-  function look(id, offered, allowed = null, weightOf = null) {
+  function look(id, offered, allowed = null, weightOf = null, provisional = false) {
     const numbers = Array.isArray(offered) ? offered : Array.from({ length: Math.max(0, offered || 0) }, (_, n) => n);
     let options = Array.isArray(allowed) && allowed.length
       ? allowed.filter((n) => Number.isInteger(n) && numbers.includes(n))
@@ -281,7 +288,7 @@ export function createShuffle({ scenes, random = seededRandom(Date.now()) } = {}
         }
       } else pick = options[0];
     } else pick = options[Math.floor(random() * options.length) % options.length];
-    lastLook.set(id, pick);
+    if (!provisional) lastLook.set(id, pick);
     return pick;
   }
 
@@ -289,6 +296,7 @@ export function createShuffle({ scenes, random = seededRandom(Date.now()) } = {}
     next,
     look,
     shown,
+    shownLook(id, pick) { if (pick != null) lastLook.set(id, pick); },
     poolOf,
     get history() { return history.slice(); },
     get bag() { return [...bag]; },
@@ -303,7 +311,7 @@ export function createShuffle({ scenes, random = seededRandom(Date.now()) } = {}
  *   minDwell, maxDwell  seconds
  */
 export function createShuffleTimer({
-  bars = 16, minDwell = SHUFFLE_MIN_DWELL_S, maxDwell = SHUFFLE_MAX_DWELL_S,
+  bars = 16, minDwell: minDwellDefault = SHUFFLE_MIN_DWELL_S, maxDwell = SHUFFLE_MAX_DWELL_S, leadS = 0,
 } = {}) {
   let barsWanted = bars;
   let dwell = 0; // seconds of sound since the last change
@@ -311,28 +319,45 @@ export function createShuffleTimer({
   let lastBar = 0;
   let lastNow = Number.NaN;
   let byClock = false;
-  let due = false;
+  let scheduled = false;
+  let broughtForward = false;
   let holdForInterval = false;
+  let deferred = false;
+  let lastDownbeat = null;
+
+  function isDue() {
+    return broughtForward || dwell >= maxDwell || (scheduled && !deferred);
+  }
+
+  function dwellAt(now) {
+    const dt = Number.isFinite(lastNow) && now > lastNow ? Math.min(0.5, now - lastNow) : 0;
+    return dwell + dt;
+  }
 
   function fallbackSeconds() {
-    return Math.min(maxDwell, Math.max(minDwell, (barsWanted * 4 * 60) / SHUFFLE_FALLBACK_BPM));
+    return Math.min(maxDwell, Math.max(minDwellDefault, (barsWanted * 4 * 60) / SHUFFLE_FALLBACK_BPM));
   }
 
   // Keep the manual hold when the scene installs and restarts the clock.
   function restart({ hold = holdForInterval } = {}) {
     holdForInterval = hold;
-    due = false;
+    scheduled = false;
+    broughtForward = false;
     dwell = 0;
     startBeats = Number.NaN;
     lastBar = 0;
     lastNow = Number.NaN;
+    lastDownbeat = null;
   }
 
   return {
     restart,
+    dwellAt,
+    defer(on) { deferred = Boolean(on); },
     setBars(next) { barsWanted = next; },
     get bars() { return barsWanted; },
     get dwell() { return dwell; },
+    get held() { return holdForInterval; },
     /** Bars were counted on the beat clock at the last step. */
     get byClock() { return byClock; },
     /** Seconds the fallback waits for `bars` (N bars at 120 BPM). */
@@ -342,27 +367,27 @@ export function createShuffleTimer({
      * (`beats`, counting up) and tempo `confidence` (0..1). Returns true when
      * the change is due (it stays due until restart()).
      */
-    step(now, beats, confidence) {
-      due = due || check(now, beats, confidence);
-      return due;
+    step(now, beats, confidence, music = null) {
+      dwell = dwellAt(now);
+      lastNow = now;
+      if (!scheduled && check(beats, confidence, music)) scheduled = true;
+      return isDue();
     },
     /** A drop (structure.js): the change is due now, when the scene has
      *  shown for minDwell. Manual picks wait for the full timer interval.
      *  Returns true when the drop replaced the scheduled change. */
-    bringForward() {
-      if (holdForInterval || due || dwell < minDwell) return false;
-      due = true;
+    bringForward({ minDwell = minDwellDefault } = {}) {
+      if (holdForInterval || isDue() || dwell < minDwell) return false;
+      broughtForward = true;
       return true;
     },
-    get due() { return due; },
+    get due() { return isDue(); },
   };
 
-  function check(now, beats, confidence) {
-    const dt = Number.isFinite(lastNow) && now > lastNow ? Math.min(0.5, now - lastNow) : 0;
-    lastNow = now;
-    dwell += dt;
-    if (dwell >= maxDwell) return true;
-    const sure = confidence >= SHUFFLE_TEMPO_CONFIDENCE && Number.isFinite(beats);
+  function check(beats, confidence, music) {
+    const aligned = music?.phaseConfidence >= 0.35 && Number.isInteger(music.barInPhrase)
+      && Number.isInteger(music.beatInBar);
+    const sure = (aligned || confidence >= SHUFFLE_TEMPO_CONFIDENCE) && Number.isFinite(beats);
     byClock = sure;
     if (sure) {
       if (!Number.isFinite(startBeats) || beats < startBeats) {
@@ -371,11 +396,30 @@ export function createShuffleTimer({
         lastBar = 0;
       }
       const bar = Math.floor((beats - startBeats) / 4);
+      if (aligned) {
+        if (deferred || dwell < minDwellDefault) return false;
+        const confidence8 = music.phraseConfidence8 ?? music.phraseConfidence;
+        const confidence16 = music.phraseConfidence16 ?? music.phraseConfidence;
+        const snap = barsWanted >= 16 && confidence16 >= 0.5 ? 16
+          : (barsWanted >= 8 && confidence8 >= 0.5 ? 8 : 4);
+        const downbeat = music.beatInBar === 1 || music.barCrossed;
+        const absoluteBar = Number.isInteger(music.bar) ? music.bar : music.barInPhrase;
+        const boundary = downbeat && absoluteBar !== lastDownbeat && (music.barInPhrase - 1) % snap === 0;
+        if (downbeat) lastDownbeat = absoluteBar;
+        const elapsed = (beats - startBeats) / 4;
+        const threshold = holdForInterval ? barsWanted : barsWanted - snap / 2;
+        if (boundary && elapsed >= threshold) return true;
+        const lead = music.leadS ?? (typeof leadS === 'function' ? leadS() : leadS);
+        const next = music.nextBarIn > 0 ? music.nextBarIn : music.nextPhraseIn;
+        return lead > 0 && next >= 0 && next <= lead && music.barInPhrase % snap === 0
+          && elapsed + next * (music.bpm ?? 0) / 240 >= threshold;
+      }
+      lastDownbeat = null;
+      if (deferred || dwell < minDwellDefault) return false;
       const crossed = bar > lastBar;
       lastBar = bar;
-      if (dwell < minDwell) return false;
       return bar >= barsWanted && crossed;
     }
-    return dwell >= fallbackSeconds();
+    return !deferred && dwell >= fallbackSeconds();
   }
 }

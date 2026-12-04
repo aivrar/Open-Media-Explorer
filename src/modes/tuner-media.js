@@ -196,9 +196,11 @@ function indexStops(stations) {
 }
 
 // The library reuses its items array until a file changes. Build only the band being opened.
-export function computerStops(items, band, { musicView = 'albums' } = {}) {
+export function computerStops(items, band, { musicView = 'albums', titleSource } = {}) {
   const { bands } = libraryIndex(items);
-  const key = band === 'music' && musicView === 'songs' ? 'music:songs' : band;
+  const key = band === 'music' && musicView === 'songs'
+    ? 'music:songs'
+    : band === 'videos' ? `videos:${titleSource || 'metadata'}` : band;
   if (bands.has(key)) return bands.get(key);
   let stations;
   if (band === 'music' && musicView === 'songs') {
@@ -231,14 +233,15 @@ export function computerStops(items, band, { musicView = 'albums' } = {}) {
       stop('book:' + book.key, book.title, book.entries, book.author, book.artEntryId, book));
   } else {
     const videos = videosOf(items);
-    stations = sortBy(moviesOf(videos), videoTitle).map(entry =>
-      single(entry, videoTitle(entry), videoStopDetail(entry)));
+    const titleOpts = titleSource ? { titleSource } : undefined;
+    stations = sortBy(moviesOf(videos), (entry) => videoTitle(entry, titleOpts)).map(entry =>
+      single(entry, videoTitle(entry, titleOpts), videoStopDetail(entry)));
     for (const show of showsOf(videos)) {
       for (const entry of show.entries) {
         const code = episodeCode(entry);
         const fallback = `${show.title} ${code}`;
         const label = `${show.title} · ${code}`;
-        const title = episodeTitle(entry).trim();
+        const title = episodeTitle(entry, titleOpts).trim();
         const titled = title && ![fallback, label].some(text => text.toLowerCase() === title.toLowerCase());
         stations.push(single(entry, titled ? title : fallback, titled ? label : videoStopDetail(entry)));
       }
@@ -262,14 +265,15 @@ export function favoriteComputerStops(all, band, isFavorite) {
 }
 
 /** Turn a saved Computer favorite item into a playable Tuner stop for the mixed Favorites band. */
-export function mixedComputerFavoriteStop(item, computerItems) {
+export function mixedComputerFavoriteStop(item, computerItems, { titleSource } = {}) {
   const localId = item?._extra?.computer?.id
     || (typeof item?.id === 'string' && item.id.startsWith('computer:') ? item.id.slice(9) : '');
   const entry = localId && Array.isArray(computerItems)
     ? computerItems.find((candidate) => candidate?.id === localId)
     : null;
   if (entry) {
-    const liveTitle = entry.kind === 'video' ? videoTitle(entry) : entry.title || fileName(entry);
+    const titleOpts = titleSource ? { titleSource } : undefined;
+    const liveTitle = entry.kind === 'video' ? videoTitle(entry, titleOpts) : entry.title || fileName(entry);
     const title = liveTitle || item.title;
     const detail = entry.kind === 'video'
       ? videoStopDetail(entry)

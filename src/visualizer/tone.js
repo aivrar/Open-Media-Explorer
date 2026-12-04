@@ -42,21 +42,23 @@ const clamp01 = (value) => (value > 0 ? (value < 1 ? value : 1) : 0);
  * i x sampleRate / fftSize Hz.
  */
 export function measureTone(db, sampleRate, fftSize, out) {
-  if (!db || !db.length || !(sampleRate > 0) || !(fftSize > 0)) return false;
+  if (!db?.length || !(sampleRate > 0) || !(fftSize > 0)
+    || !Number.isFinite(sampleRate) || !Number.isFinite(fftSize)) return false;
   const hzPerBin = sampleRate / fftSize;
+  if (!(hzPerBin > 0) || !Number.isFinite(hzPerBin * db.length)) return false;
   let total = 0;
   let weighted = 0;
   let low = 0;
   for (let i = 1; i < db.length; i += 1) {
     const value = db[i];
-    if (!(value > FLOOR_DB)) continue;
-    const power = 10 ** (value / 10);
+    if (!(value > FLOOR_DB) || !Number.isFinite(value)) continue;
+    const power = 10 ** (Math.min(0, value) / 10);
     const hz = i * hzPerBin;
     total += power;
     weighted += power * hz;
     if (hz < TONE_BASS_HZ) low += power;
   }
-  if (!(total > 0)) return false;
+  if (!(total > 0) || !Number.isFinite(weighted)) return false;
   const centroid = weighted / total;
   out.brightness = clamp01(Math.log(centroid / TONE_DARK_HZ) / Math.log(TONE_BRIGHT_HZ / TONE_DARK_HZ));
   out.weight = clamp01(low / total / TONE_BASS_FULL);
@@ -68,6 +70,7 @@ export function createToneTracker() {
   // What the shuffle reads: one object, filled in again.
   const tone = { brightness: 0.5, weight: 0.5, swell: 0, ready: false };
   const sample = { brightness: 0, weight: 0, levelDb: 0 };
+  const instant = { brightness: 0.5, weight: 0.5, swell: 0, ready: false, levelDb: 0 };
   let lastAt = Number.NaN;
   let meanDb = Number.NaN;
   let distance = 0;
@@ -75,6 +78,12 @@ export function createToneTracker() {
   return {
     tone,
     stats,
+    instantSample(analysis) {
+      instant.ready = Boolean(analysis?.active
+        && measureTone(analysis.spectrumDb, analysis.sampleRate, analysis.fftSize, instant));
+      instant.swell = tone.swell;
+      return instant.ready ? instant : tone;
+    },
     /**
      * One step while sound plays: `now` (s) and the adapter's analysis for
      * this frame ({ active, spectrumDb, sampleRate, fftSize }).

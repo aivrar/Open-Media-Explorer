@@ -300,7 +300,7 @@ const artworkImageQueue = createTaskQueue(ARTWORK_IMAGE_MAX_CONCURRENT);
 // loopback; keep them on their own fast queues so slow remote logos or
 // playback-start throttling never delay them.
 const stationImageQueue = createTaskQueue(6);
-const computerArtQueue = createTaskQueue(6);
+const computerArtQueue = createTaskQueue(4);
 const rawArtwork = new WeakMap();
 const artworkChecked = new WeakMap();
 const heldRefusals = new WeakMap(); // item -> address refused for a while only
@@ -469,7 +469,9 @@ async function fetchComputerArtwork(source, fetchImpl, signal, folderKey) {
       if (payload?.error?.code === 'INVALID_TOKEN') invalidateControlSession(token);
     }
     await response.body?.cancel().catch(() => {});
-    throw imageLoadError();
+    const err = imageLoadError();
+    err.status = response.status;
+    throw err;
   }
   return response;
 }
@@ -532,7 +534,19 @@ async function loadComputerArtwork(image, source, {
           const fetchSignal = typeof AbortSignal.any === 'function'
             ? AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
             : controller.signal;
-          const promise = fetchComputerArtwork(source, fetchImpl, fetchSignal)
+          const fetchWithRetry = async () => {
+            try {
+              return await fetchComputerArtwork(source, fetchImpl, fetchSignal);
+            } catch (error) {
+              if (error?.status === 503 && !fetchSignal.aborted) {
+                await delay(600);
+                fetchSignal.throwIfAborted();
+                return fetchComputerArtwork(source, fetchImpl, fetchSignal);
+              }
+              throw error;
+            }
+          };
+          const promise = fetchWithRetry()
             .then(async (response) => {
               const tag = response.headers.get('ETag');
               const data = await response.blob();

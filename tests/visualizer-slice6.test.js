@@ -903,7 +903,7 @@ test('the overlay shuffle offers no heavy overlay on Low (OVERLAY_SHUFFLE_COST_M
   assert.ok(picks(OVERLAY_SHUFFLE_COST_MAX.medium).has('hexgrid'), 'offered on Medium');
   // (Its 4 units are over Low's budget of 3 too.) The tab rolls with the cap for its quality.
   const tab = readFileSync(new URL('../src/visualizer/index.js', import.meta.url), 'utf8');
-  const roll = tab.slice(tab.indexOf('function rollOverlays()'), tab.indexOf('function applyOverlays('));
+  const roll = tab.slice(tab.indexOf('function rollOverlays('), tab.indexOf('function applyOverlays('));
   // (tq(): the quality whose table rows apply, High's at Very high.)
   assert.match(roll, /costMax: lighterCost\(shuffleCostMax\(\), OVERLAY_SHUFFLE_COST_MAX\[tq\(\)\]/);
   assert.match(tab, /const tq = \(\) => tableQuality\(stepDown\.quality\);/);

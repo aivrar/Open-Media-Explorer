@@ -412,19 +412,26 @@ export function folderArtAnchors(entries) {
 }
 
 // Each folder stores a range of its root's path-ordered entries and its direct files.
-export function folderTree(saved, entries) {
-  const roots = saved.map(({ id, path, available }) => ({
-    key: id, offline: available === false, title: path.split(/[\\/]/u).filter(Boolean).at(-1) || path, path,
-    parent: null, children: new Map(), files: [], trackCount: 0,
-  }));
+export function folderTree(saved, entries, { folderName } = {}) {
+  const roots = saved.map(({ id, path, available }) => {
+    const defaultTitle = path.split(/[\\/]/u).filter(Boolean).at(-1) || path;
+    const key = JSON.stringify([id]);
+    const customTitle = folderName?.(key) || '';
+    return {
+      key: id, offline: available === false, defaultTitle, customTitle,
+      title: customTitle || defaultTitle, path,
+      parent: null, children: new Map(), files: [], trackCount: 0,
+    };
+  });
   const rootIds = new Set(roots.map((root) => root.key));
   const names = new Map();
   for (const root of roots) {
+    if (root.customTitle) continue;
     const key = normalize(root.title);
     names.set(key, (names.get(key) || 0) + 1);
   }
   for (const root of roots) {
-    if (names.get(normalize(root.title)) > 1) root.title += ` (${root.path})`;
+    if (!root.customTitle && names.get(normalize(root.title)) > 1) root.title += ` (${root.path})`;
   }
   const paths = new Map();
   for (const entry of entries) {
@@ -458,8 +465,11 @@ export function folderTree(saved, entries) {
         const segment = segments[depth];
         if (!node.children.has(segment)) {
           const key = JSON.stringify([id, ...segments.slice(0, depth + 1)]);
+          const customTitle = folderName?.(key) || '';
           const child = {
-            key, offline: root.offline, title: segment, path: `${node.path.replace(/[\\/]$/u, '')}\\${segment}`, parent: node,
+            key, offline: root.offline, defaultTitle: segment, customTitle,
+            title: customTitle || segment,
+            path: `${node.path.replace(/[\\/]$/u, '')}\\${segment}`, parent: node,
             children: new Map(), files: [],
             entries: root.entries, start: index, trackCount: 0,
           };

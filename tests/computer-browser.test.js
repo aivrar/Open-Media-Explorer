@@ -1018,7 +1018,6 @@ test('50 cycles through every Computer view release observers, listeners, frames
     await visit(openCard, 'Show episodes');
     await visit(choice('Video view', 'videos'), 'Videos');
     await visit(choice('Video view', 'folders'), 'Folders');
-    await visit(openFolder, 'Music');
     await visit(openFolder, 'Films');
     await visit(clickText('Audiobooks 1'), 'Audiobooks');
     await visit(openCard, 'Book files');
@@ -1262,12 +1261,12 @@ test('Music folders show subfolders first and keep Back inside the panel while v
   select(host, 'Video view', 'folders');
   assert.equal(klass(host, 'computer-inline-header'), undefined);
   event(cardsOf(host)[0]);
-  assert.equal(klass(host, 'computer-inline-header'), undefined);
+  assert.equal(klass(host, 'computer-inline-header').nextElementSibling, tableRows(host)[0]);
   searchFor(host, 'Search videos', 'film');
   assert.equal(klass(host, 'computer-inline-header').nextElementSibling, tableRows(host)[0]);
   assert.equal(dataCells(tableRows(host)[0])[0].textContent, 'Film');
   event(text(host, 'Back'));
-  assert.equal(doc.activeElement.title, 'D:\\Music');
+  assert.ok(doc.activeElement.title.endsWith('Films'));
 });
 
 test('Shuffle all plays the entire playable collection even with a filtered view', (t) => {
@@ -2756,11 +2755,10 @@ test('Audiobooks switch between Books, Authors, Genres and Folders and sort book
   event(text(host, 'Back'));
   assert.deepEqual(cardTitles(host), ['Fantasy', 'Mystery']);
 
-  // Folders count books, drill in with breadcrumbs and open a file's book.
+  // Folders skip a single empty root, count books, drill in with breadcrumbs and open a file's book.
   select(host, 'Audiobook view', 'folders');
-  assert.deepEqual(cardTitles(host), ['Music']);
+  assert.deepEqual(cardTitles(host), ['Books']);
   assert.equal(klass(cardsOf(host)[0], 'computer-card-facts').textContent, '3 books');
-  event(cardsOf(host)[0]);
   event(cardsOf(host).find((card) => text(card, 'Books')));
   assert.deepEqual(cardTitles(host), ['Ann', 'Bob']);
   assert.deepEqual(cardsOf(host).map((card) => klass(card, 'computer-card-facts').textContent), ['2 books', '1 book']);
@@ -2989,7 +2987,6 @@ test('Discussion #8: Video titles switch Movies, All videos, Shows and video fol
   assert.ok(titleCells().includes('Show.S01E01.Pilot.File'));
 
   select(host, 'Video view', 'folders');
-  event(cardsOf(host)[0]);
   event(cardsOf(host).find((node) => text(node, 'Anime')));
   event(cardsOf(host).find((node) => text(node, 'Texhnolyze')));
   assert.deepEqual(titleCells(), ['Texhnolyze - Episode 10 - Conclusion']);

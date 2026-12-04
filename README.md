@@ -14,24 +14,23 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.8 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.8/WorldMediaWindows.exe)
-· [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.8/WorldMediaWindows-0.2.8-portable.zip)
-· [What's new in v0.2.8](docs/RELEASE_NOTES_0.2.8.md)
+[**Download v0.2.9 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.9/WorldMediaWindows.exe)
+· [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.9/WorldMediaWindows-0.2.9-portable.zip)
+· [What's new in v0.2.9](docs/RELEASE_NOTES_0.2.9.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer — Library view with uniform filters and waveform player bar](screenshots/v0.1.22/library.png)
 
-> **New in v0.2.8:** Major **Audiobooks**, **Computer**, **Videos**, and **Now Playing**
-> upgrade - `AUDIOBOOK` badge and full uncropped book covers on Now Playing, embedded `.m4b`
-> cover priority over loose folder images, Book page & Now Playing **Resume** + manual
-> timestamp **Bookmarks** (with Undo and profile backup), **Books / Authors / Genres / Folders**
-> views and sorting, standalone `.m4b` series/author folder grouping fix, waveform **chapter
-> markers**, **bookmark dots**, and magnetic **snap-to-chapter** (hold Shift to scrub freely),
-> floating **`Folders (N)`** popover on Computer, **`Titles: Metadata` / `Titles: File name`**
-> toggle for Videos, Issue #6 fix keeping large Movies grids/thumbnails/details anchored on play
-> and scan, plus Favorites card `New category...` popover placement & spacing polish.
-> See the [v0.2.8 Release Notes](docs/RELEASE_NOTES_0.2.8.md) or browse the full
+> **New in v0.2.9:** Major **Visualizer Beat Reactor & Musical Choreography** overhaul
+> (multi-band song structure, phrase/bar musical clock, tempo-coupled motion & tone),
+> **Audiobook Companion Maps & Art Reader** (loose images + `.cbz`/`.cbr` with drag-and-drop),
+> **Audiobook Notes** on Book pages & Now Playing, custom non-destructive **Folder Display Names**,
+> auto-skipping single empty root folders, plus a sweeping **Issue #6** fix pass (fast keyframe
+> MKV thumbnails, unchained Movies side-panel & scroll retention on Play/Stop, embedded `.m4b`
+> folder covers, uncropped Now Playing video posters, Tuner `Titles: File name`, Visualizer
+> opener when hidden, and public IPTV Media Pack export fixes).
+> See the [v0.2.9 Release Notes](docs/RELEASE_NOTES_0.2.9.md) or browse the full
 > [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -136,7 +135,7 @@ coloring.
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.8-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking — extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.9-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking — extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -189,7 +188,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 57 effects, 47 overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.8 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.9 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -206,7 +205,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.8-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.9-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

@@ -33,7 +33,7 @@ FAILURE_TTL = 10 * 60
 TRIM_INTERVAL = 60.0
 CACHE_LIMIT = 400 * 1024 * 1024
 CACHE_TARGET = 320 * 1024 * 1024
-_FORMAT_VERSION = 3
+_FORMAT_VERSION = 4
 _MAX_IMAGE_BYTES = 6 * 1024 * 1024
 _DIRECT_IMAGE_MAX_BYTES = 1024 * 1024
 _IMAGE_FORMATS = {"image/jpeg": "jpeg_pipe", "image/png": "png_pipe", "image/webp": "webp_pipe"}
@@ -472,7 +472,8 @@ def _command(executable: str, path: str, source: str, entry: dict, width: int, o
             filters = ["-filter_complex_threads", "1", "-filter_complex", scale + "[cover]"]
             mapping = ["-map", "[cover]"]
     if source == "frame":
-        command.extend(["-ss", _frame_time(entry)])
+        seek = "0.000000" if entry.get("_seek_zero") else _frame_time(entry)
+        command.extend(["-noaccurate_seek", "-ss", seek])
         mapping = ["-map", "0:V:0"]
     return [*command, "-i", path, *mapping, "-frames:v", "1", "-an", "-sn", "-dn",
             "-map_metadata", "-1", *filters, "-c:v", "mjpeg", "-threads", "1", "-q:v", "3",
@@ -511,18 +512,32 @@ def _file_sources(entry):
 
 def _folder_sources(entries, parent):
     # Sorting by directory puts each folder's art and direct files before its children.
+    # For audiobook folders (and incidental non-cover images next to tracks with embedded art),
+    # let embedded covers win over loose folder pictures like maps while keeping them as fallback.
     pictures = {}
     files = []
+    dir_files: dict[tuple[str, ...], list[dict]] = {}
     for entry in entries:
-        for rel in entry.get("folder_art", []):
-            directory = tuple(rel.split("/")[:-1])
-            if directory[:len(parent)] == parent:
-                pictures.setdefault(rel, (directory, 0, rel, entry))
         duration = entry.get("duration")
         snippet = entry["kind"] == "audio" and duration is not None and 0 <= duration < 2
         if not snippet and not entry.get("error"):
-            files.append((tuple(entry["rel"].split("/")[:-1]), 1, entry["rel"], entry))
-    for _, is_file, rel, entry in sorted([*pictures.values(), *files], key=lambda candidate: candidate[:3]):
+            directory = tuple(entry["rel"].split("/")[:-1])
+            files.append((directory, 1, entry["rel"], entry))
+            dir_files.setdefault(directory, []).append(entry)
+    for entry in entries:
+        for rel in entry.get("folder_art", []):
+            directory = tuple(rel.split("/")[:-1])
+            if directory[:len(parent)] == parent and rel not in pictures:
+                siblings = dir_files.get(directory, ())
+                art_stem = PurePosixPath(rel).stem.casefold()
+                exact_match = any(PurePosixPath(item["rel"]).stem.casefold() == art_stem for item in siblings)
+                defer_picture = (
+                    not exact_match
+                    and any(_prefer_embedded_cover(item, rel) for item in siblings)
+                )
+                pictures[rel] = (directory, 2 if defer_picture else 0, rel, entry)
+    for _, rank, rel, entry in sorted([*pictures.values(), *files], key=lambda candidate: candidate[:3]):
+        is_file = rank == 1
         sources = _file_sources(entry) if is_file else (("sidecar", rel),)
         for source, path in sources:
             yield entry, source, path, not is_file
@@ -773,21 +788,36 @@ class ComputerArt:
             self._check_request(client_gone)
             ok = self._runner(command, timeout=ART_TIMEOUT, cancelled=lambda: self._cancel.is_set() or client_gone())
             self._check_request(client_gone)
-            if ok:
-                data = _image_bytes(temporary)
-                if len(data) <= _MAX_IMAGE_BYTES and _image_type(data) == "image/jpeg":
-                    still_valid = True if verify is None else bool(verify())
-                    if not still_valid:
-                        return None
-                    allow_cache = cacheable and (True if can_cache is None else bool(can_cache()))
-                    if allow_cache:
-                        try:
-                            os.replace(temporary, target)
-                        except OSError:
-                            pass
-                        else:
-                            self._schedule_trim()
-                    return data
+            if ok is FfmpegResult.TIMEOUT:
+                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "COMPUTER_ART_TIMEOUT",
+                               "The picture timed out.", retryable=True)
+            data = _image_bytes(temporary) if ok else b""
+            if (source == "frame" and not (data and len(data) <= _MAX_IMAGE_BYTES and _image_type(data) == "image/jpeg")
+                    and _frame_time(entry) != "0.000000"):
+                # Seeking past the last keyframe in an MKV/MP4 can emit zero frames; fall back once to frame 0.
+                zero_cmd = _command(executable, path, source, {**entry, "_seek_zero": True},
+                                    1200 if large else 480, temporary, image_format=image_format)
+                self._check_request(client_gone)
+                ok_zero = self._runner(zero_cmd, timeout=ART_TIMEOUT,
+                                       cancelled=lambda: self._cancel.is_set() or client_gone())
+                self._check_request(client_gone)
+                if ok_zero is FfmpegResult.TIMEOUT:
+                    raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "COMPUTER_ART_TIMEOUT",
+                                   "The picture timed out.", retryable=True)
+                data = _image_bytes(temporary) if ok_zero else b""
+            if data and len(data) <= _MAX_IMAGE_BYTES and _image_type(data) == "image/jpeg":
+                still_valid = True if verify is None else bool(verify())
+                if not still_valid:
+                    return None
+                allow_cache = cacheable and (True if can_cache is None else bool(can_cache()))
+                if allow_cache:
+                    try:
+                        os.replace(temporary, target)
+                    except OSError:
+                        pass
+                    else:
+                        self._schedule_trim()
+                return data
         except ConnectionAbortedError:
             raise
         except (OSError, subprocess.SubprocessError):

@@ -292,6 +292,10 @@ export function createNowPlayingOptions(deps) {
   listen(wikiSwitch.input, 'change', () => save({ nowPlayingWikipedia: wikiSwitch.input.checked }));
   listen(openVisualizer, 'click', () => {
     close();
+    const s = settings();
+    if (s.tabsShown?.visualizer === false) {
+      deps.saveSettings?.({ tabsShown: { ...(s.tabsShown || {}), visualizer: true } });
+    }
     deps.openMode?.('visualizer');
   });
   listen(reset, 'click', () => save({ ...NOW_PLAYING_DISPLAY_DEFAULTS }));

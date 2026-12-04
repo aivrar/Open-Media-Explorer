@@ -32,17 +32,30 @@
  * Psychedelia's conservative suggestions), the time surge and the zoom
  * punch. The swell links may read (swell.js) is made from the limiter's
  * output, low-passed: slower and smaller than what it lets through.
+ *
+ * Tempo, beat, bar, phrase and song structure come from our own modules,
+ * stepped in react() on every tick (silent ones too): music-features.js,
+ * musical-clock.js and structure.js createSongStructure. While the musical
+ * clock is locked or coasting and there is sound, its beats and tempo pace
+ * the scene's beat clock and fill music(); otherwise the reactor's own clock
+ * does, as before. The two are spliced so the count never goes back: a
+ * switch carries on from where it was, moved forward to the new clock's
+ * phase (less than a beat).
  */
 
 import loadAudioSignal from './vendor/psychedelia/engine/audio-signal.js';
 import loadAudioReactor from './vendor/psychedelia/engine/audio-reactor.js';
 import { createFlashLimiter } from './flash-limiter.js';
 import { createSwell } from './swell.js';
+import { createMusicFeatures } from './music-features.js';
+import { createMusicalClock } from './musical-clock.js';
+import { createSongStructure } from './structure.js';
 
 /** What Psychedelia's own analyser reports (audio-analysis.js). */
 export const PSYCHEDELIA_DB = Object.freeze({ min: -100, max: -30 });
 /** The reactor's clock pace with no tempo (its fallback without Studio Music). */
 export const IDLE_BPM = 120;
+const CLOCK_HANDOFF_SHARE = 0.035;
 /** Link sources the limiter gives values for, and the swell made from its
  *  output (swell.js: level and bass, low-passed). */
 export const LINK_SOURCES = Object.freeze(new Set(['kick', 'snare', 'hat', 'beat', 'bass', 'mid', 'high', 'level', 'swell', 'bassSwell']));
@@ -303,7 +316,9 @@ export function sceneLinks(def, entry) {
  * @param {object} [options.ledger]  the flash budget's window to share
  *        (flash-limiter.js createFlashLedger; none: its own)
  */
-export function createReactorBridge({ EffectRegistry = null, ledger = null, limiter = createFlashLimiter({ ledger }) } = {}) {
+export function createReactorBridge({
+  EffectRegistry = null, ledger = null, limiter = createFlashLimiter({ ledger }), structureEnabled = true,
+} = {}) {
   const adapter = createAudioAdapter();
   const { AudioSignal } = loadAudioSignal({});
   const { AudioReactor } = loadAudioReactor({ AudioSignal, AudioAnalysis: adapter, EffectRegistry });
@@ -321,7 +336,89 @@ export function createReactorBridge({ EffectRegistry = null, ledger = null, limi
   // The mood's reaction strength (mood.js): the hits and the time surge are
   // scaled by it before the limiter, which caps them whatever it is.
   let strength = 1;
-  let baseSpeed = 1;
+  // Our musical engine.
+  const musicFeatures = createMusicFeatures();
+  const musicalClock = createMusicalClock();
+  const songStructure = structureEnabled ? createSongStructure() : null;
+  const hardReset = { hard: true };
+  const softReset = { hard: false };
+  const clockState = musicalClock.state;
+  let heard = false;
+  // The beat count handed on: spliced from whichever clock leads.
+  const clock = {
+    beats: Number.NaN, oursFrom: Number.NaN, reactorFrom: Number.NaN, shown: Number.NaN,
+    rate: 0, ours: false, phaseCorrection: 0, baseSpeed: 1,
+  };
+  const transport = { version: null, tap: null, at: Number.NaN, interrupted: false };
+  const TRANSPORT_GAP_S = 1.5;
+  let resetOnFrame = false;
+
+  /** Our clock leads: locked or coasting, with a tempo, on sound. */
+  function oursLead() {
+    return heard && clockState.bpm > 0 && clockState.clockState !== 'searching';
+  }
+
+  /** The leading clock's beats, as one count that never goes back. */
+  function splice(ours, dt, bpm) {
+    const reactorBeats = AudioReactor.getBeatClock();
+    const source = ours ? clockState.beats : reactorBeats;
+    const previous = ours ? clock.oursFrom : clock.reactorFrom;
+    clock.oursFrom = clockState.beats;
+    clock.reactorFrom = reactorBeats;
+    if (!Number.isFinite(source)) return clock.beats;
+    if (!Number.isFinite(clock.beats)) clock.beats = source;
+    else {
+      const nominal = dt * bpm / 60;
+      const move = source >= previous ? source - previous : nominal;
+      if (ours !== clock.ours || source < previous) {
+        const error = (source - clock.beats - move) % 1;
+        clock.phaseCorrection = error > 0.5 ? error - 1 : (error < -0.5 ? error + 1 : error);
+      }
+      // The scene sees a gently paced handoff, even while the musical PLL
+      // is finishing a larger phase correction for the meter.
+      const limit = nominal * CLOCK_HANDOFF_SHARE;
+      const correction = Math.max(-limit, Math.min(limit, clock.phaseCorrection));
+      const advance = ours ? nominal + Math.max(-limit, Math.min(limit, move + correction - nominal))
+        : Math.max(0, move + correction);
+      clock.beats += advance;
+      clock.phaseCorrection += move - advance;
+    }
+    clock.ours = ours;
+    return clock.beats;
+  }
+
+  /** Starts the music readings afresh. `hard`: a new item (tempo forgotten);
+   *  soft: a pause or gap (the tempo kept as a prior; the song structure
+   *  kept, so a drop after the gap is still heard). */
+  function resetMusic({ hard = true } = {}) {
+    musicFeatures.reset();
+    musicalClock.reset(hard ? hardReset : softReset);
+    songStructure?.reset(hard ? hardReset : softReset);
+    resetOnFrame = true;
+  }
+
+  /** Steps the music engine on this tick (frame: the signal frame or null). */
+  function stepMusic(frame, nowSec, dt) {
+    heard = frame?.active === true;
+    if (heard) {
+      if (!resetOnFrame && transport.version !== null) {
+        if (frame.version !== transport.version) resetMusic(hardReset);
+        else if (transport.interrupted || frame.tapVersion !== transport.tap || nowSec - transport.at > TRANSPORT_GAP_S) {
+          resetMusic(softReset);
+        }
+      }
+      transport.version = frame.version;
+      transport.tap = frame.tapVersion;
+      transport.at = nowSec;
+      transport.interrupted = false;
+      resetOnFrame = false;
+    } else if (transport.version !== null) {
+      transport.interrupted = true;
+    }
+    const features = musicFeatures.step(nowSec, heard ? adapter.analysis : null, adapter.levelDb);
+    musicalClock.step(nowSec, dt, features);
+    if (heard) songStructure?.advance(nowSec, musicalClock, features);
+  }
 
   /** One frame: the loop's `react` hook. Fills state.audio, state.beat,
    *  state.speed (the reactor's time surge, slew-limited) and state.sources
@@ -333,6 +430,7 @@ export function createReactorBridge({ EffectRegistry = null, ledger = null, limi
     if (!frame) stats.silent += 1;
     stats.steps += 1;
     AudioReactor.update(nowSec, dt);
+    stepMusic(frame, nowSec, dt);
     raw.kick = AudioReactor.getSource('kick');
     raw.snare = AudioReactor.getSource('snare');
     raw.hat = AudioReactor.getSource('hat');
@@ -353,14 +451,24 @@ export function createReactorBridge({ EffectRegistry = null, ledger = null, limi
       raw.beat *= strength;
       raw.speed = 1 + (raw.speed - 1) * strength;
     }
-    // 70 / 118 / 160 BPM anchor the base pace. Reach 95% of a new
-    // target in two seconds, including the return to 1 when the beat is lost.
+    // 70 / 118 / 160 BPM anchor the base pace, following the locked or coasting
+    // musical clock first (with caller BPM as fallback) plus subtle build / drop /
+    // breakdown phrasing. Reaches 95% of a new target in two seconds.
+    const activeBpm = oursLead() ? clockState.bpm : (bpm > 0 && Number.isFinite(bpm) ? bpm : 0);
     let target = 1;
-    if (frame?.active && bpm > 0 && Number.isFinite(bpm)) {
-      target += bpm < 118 ? 0.22 * Math.max(-1, (bpm - 118) / 48) : 0.25 * Math.min(1, (bpm - 118) / 42);
+    if (frame?.active && activeBpm > 0) {
+      target += activeBpm < 118 ? 0.22 * Math.max(-1, (activeBpm - 118) / 48) : 0.25 * Math.min(1, (activeBpm - 118) / 42);
+      const ss = songStructure?.state;
+      if (ss?.sectionState === 'breakdown') target -= 0.08;
+      else if (ss) target += 0.06 * ss.buildAmount + 0.08 * ss.dropGlow;
+      target = Math.max(0.72, Math.min(1.32, target));
     }
-    if (dt > 0) baseSpeed += (target - baseSpeed) * (1 - Math.exp(-1.5 * dt));
-    raw.speed *= baseSpeed;
+    if (!frame?.active) clock.baseSpeed = 1;
+    else if (dt > 0) {
+      clock.baseSpeed += (target - clock.baseSpeed) * (1 - Math.exp(-1.5 * dt));
+      if (target === 1 && Math.abs(clock.baseSpeed - 1) < 1e-9) clock.baseSpeed = 1;
+    }
+    raw.speed *= clock.baseSpeed;
     const out = limiter.step(nowSec, raw, dt);
     state.audio.bass = out.bass;
     state.audio.mid = out.mid;
@@ -370,7 +478,12 @@ export function createReactorBridge({ EffectRegistry = null, ledger = null, limi
     state.beat.snare = out.snare;
     state.beat.hat = out.hat;
     const st = AudioReactor.getState();
-    state.beat.clock = limiter.beatClock(AudioReactor.getBeatClock(), AudioReactor.isLive() && st.bpm > 0 ? st.bpm : IDLE_BPM);
+    const ours = oursLead();
+    const clockBpm = ours ? clockState.bpm : (AudioReactor.isLive() && st.bpm > 0 ? st.bpm : IDLE_BPM);
+    const elapsed = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    const shown = limiter.beatClock(splice(ours, elapsed, clockBpm), clockBpm, elapsed);
+    clock.rate = elapsed > 0 && Number.isFinite(clock.shown) ? Math.max(0, shown - clock.shown) / elapsed : 0;
+    clock.shown = state.beat.clock = shown;
     state.speed = out.speed;
     state.zoom = out.zoom;
     swell.step(dt, out);
@@ -382,13 +495,39 @@ export function createReactorBridge({ EffectRegistry = null, ledger = null, limi
 
   /** Beat-clock cycles a second the scene gets now. */
   function clockRate() {
-    const st = AudioReactor.getState();
-    const bpm = AudioReactor.isLive() && st.bpm > 0 ? st.bpm : IDLE_BPM;
-    return (bpm / 60) * limiter.clockFactor;
+    return clock.rate;
   }
 
   const music = {
-    live: false, beats: 0, bpm: 0, confidence: 0,
+    live: false,
+    beats: 0,
+    bpm: 0,
+    confidence: 0,
+    clockState: 'searching',
+    beatPhase: 0,
+    beatInBar: 1,
+    bar: 0,
+    barInPhrase: 1,
+    phaseConfidence: 0,
+    phraseConfidence: 0,
+    phraseConfidence8: 0,
+    phraseConfidence16: 0,
+    barCrossed: false,
+    phraseCrossed: false,
+    nextBeatIn: 0,
+    nextBarIn: 0,
+    nextPhraseIn: 0,
+    nextPhraseLevel: 4,
+    sectionState: 'idle',
+    tension: 0,
+    buildAmount: 0,
+    armed: false,
+    dropGlow: 0,
+    lift: 0,
+    dropCount: 0,
+    sectionCount: 0,
+    phraseCount: 0,
+    lastPhraseLevel: 0,
   };
 
   return {
@@ -428,17 +567,62 @@ export function createReactorBridge({ EffectRegistry = null, ledger = null, limi
     /** The reaction strength (mood.js MOOD_STRENGTH; 1 = as the reactor gives it). */
     setStrength(value) { strength = Number.isFinite(value) && value > 0 ? value : 1; },
     get strength() { return strength; },
-    /** What the shuffle and the mood read each frame: the reactor's beat
-     *  clock (beats, counting up), tempo and how sure it is of it. One
-     *  object, filled in again on each call (nothing allocated per frame). */
+    /** What the shuffle, the mood and the choreography read each frame:
+     *  the beat count (counting up, never back), tempo and how sure it is,
+     *  from the musical clock while it leads (else the reactor's, as
+     *  before), with beat, bar and phrase position and the song structure.
+     *  One object, filled in again on each call (nothing allocated). */
     music() {
-      const st = AudioReactor.getState();
-      music.live = AudioReactor.isLive();
-      music.beats = AudioReactor.getBeatClock();
-      music.bpm = st.bpm || 0;
-      music.confidence = st.tempoConfidence || 0;
+      const ours = oursLead();
+      if (ours) {
+        music.live = true;
+        music.bpm = clockState.bpm;
+        music.confidence = clockState.confidence;
+      } else {
+        const st = AudioReactor.getState();
+        music.live = AudioReactor.isLive();
+        music.bpm = st.bpm || 0;
+        music.confidence = st.tempoConfidence || 0;
+      }
+      music.beats = Number.isFinite(clock.beats) ? clock.beats : AudioReactor.getBeatClock();
+      music.clockState = clockState.clockState;
+      music.beatPhase = clockState.beatPhase;
+      music.beatInBar = clockState.beatInBar;
+      music.bar = clockState.bar;
+      music.barInPhrase = clockState.barInPhrase;
+      music.phaseConfidence = clockState.phaseConfidence;
+      music.phraseConfidence = clockState.phraseConfidence;
+      music.phraseConfidence8 = clockState.phraseConfidence8;
+      music.phraseConfidence16 = clockState.phraseConfidence16;
+      music.barCrossed = clockState.barCrossed;
+      music.phraseCrossed = clockState.phraseCrossed;
+      music.nextBeatIn = clockState.nextBeatIn;
+      music.nextBarIn = clockState.nextBarIn;
+      music.nextPhraseIn = clockState.nextPhraseIn;
+      music.nextPhraseLevel = clockState.nextPhraseLevel;
+      if (!songStructure) return music;
+      const song = songStructure.state;
+      music.sectionState = song.sectionState;
+      music.tension = song.tension;
+      music.buildAmount = song.buildAmount;
+      music.armed = song.armed;
+      music.dropGlow = song.dropGlow;
+      music.lift = song.lift;
+      music.dropCount = song.dropCount;
+      music.sectionCount = song.sectionCount;
+      music.phraseCount = song.phraseCount;
+      music.lastPhraseLevel = song.lastPhraseLevel;
       return music;
     },
+    /** The song structure (structure.js createSongStructure): step() hands
+     *  out 'drop' | 'section' | 'phrase' | null, once each. */
+    structure: songStructure,
+    /** The musical clock and the music features (for checking). */
+    musicalClock,
+    musicFeatures,
+    /** Starts the music readings afresh: `hard` for a new item, soft for a
+     *  pause or a gap (the tempo is kept as a prior). */
+    resetMusic,
     /** What the developer strip shows. */
     snapshot() {
       const st = AudioReactor.getState();
@@ -450,13 +634,21 @@ export function createReactorBridge({ EffectRegistry = null, ledger = null, limi
         kick: limiter.out.kick,
         snare: limiter.out.snare,
         hat: limiter.out.hat,
-        // The tempo the reactor detected, not the pace scenes are given:
-        bpm: st.bpm || 0,
-        confidence: st.tempoConfidence || 0,
+        bpm: heard ? (oursLead() ? clockState.bpm : st.bpm || 0) : 0,
+        confidence: oursLead() ? clockState.confidence : st.tempoConfidence || 0,
         // the beat clock the scene gets (after the limiter), cycles a second.
         clock: clockRate(),
         zoom: limiter.out.zoom,
         held: limiter.stats.held,
+        // The musical clock and the song structure.
+        beatInBar: structureEnabled ? clockState.beatInBar : undefined,
+        barInPhrase: structureEnabled ? clockState.barInPhrase : undefined,
+        phaseConfidence: structureEnabled ? clockState.phaseConfidence : undefined,
+        clockState: clockState.clockState,
+        sectionState: songStructure?.state.sectionState,
+        tension: songStructure?.state.tension,
+        dropCount: songStructure?.state.dropCount,
+        sectionCount: songStructure?.state.sectionCount,
       };
     },
   };

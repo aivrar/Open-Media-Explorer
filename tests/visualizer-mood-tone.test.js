@@ -90,6 +90,19 @@ test('tone: bright, dark and bass-heavy spectra', () => {
   assert.equal(measureTone(null, 48000, 2048, out), false);
 });
 
+test('an event sample ignores invalid bins and leaves the slow tone history alone', () => {
+  const tracker = createToneTracker();
+  const dark = { active: true, spectrumDb: spectrum(150), sampleRate: 48000, fftSize: 2048 };
+  tracker.step(0, dark);
+  const bright = { ...dark, spectrumDb: spectrum(6000) };
+  bright.spectrumDb[1] = Infinity;
+  const instant = tracker.instantSample(bright);
+  assert.ok(instant.ready && instant.brightness > 0.9);
+  assert.ok(tracker.tone.brightness < 0.1);
+  assert.equal(tracker.stats.measured, 1);
+  assert.equal(tracker.instantSample({ ...bright, sampleRate: Infinity }), tracker.tone);
+});
+
 test('tone: smoothed over seconds, worked out a few times a second, swell from level moving over bars', () => {
   const steady = createToneTracker();
   const swelling = createToneTracker();

@@ -351,8 +351,22 @@
 .np-art.is-book-cover:has(> .np-art-img.loaded:not(.is-station-image)) > .np-art-initials {
   visibility: hidden;
 }
+.np-art.is-video-poster .np-art-img.loaded:not(.is-station-image) {
+  object-fit: contain;
+  background: transparent;
+  filter: drop-shadow(0 12px 28px color-mix(in srgb, black 42%, transparent));
+}
+.np-art.is-video-poster:has(> .np-art-img.loaded:not(.is-station-image)) {
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.np-art.is-video-poster:has(> .np-art-img.loaded:not(.is-station-image)) > .np-art-initials {
+  visibility: hidden;
+}
 @media (forced-colors: active) {
   .np-art.is-book-cover .np-art-img.loaded:not(.is-station-image) { filter: none; }
+  .np-art.is-video-poster .np-art-img.loaded:not(.is-station-image) { filter: none; }
 }
 .np-layout:has(.np-art-img.is-station-image.loaded) {
   gap: clamp(16px, 3.5cqmin, 84px);

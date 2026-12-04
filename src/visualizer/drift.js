@@ -260,27 +260,44 @@ export function driftTempo(bpm) {
  */
 export function createDriftClock({ idleBpm = IDLE_BPM } = {}) {
   const idleTempo = driftTempo(idleBpm);
-  let bars = 0;
-  let pace = Number.NaN; // bars a second
-  let fold = 1; // the octave the tempo is followed at (driftFold)
+  const v = { bars: 0, pace: Number.NaN, fold: 1, syncRate: 1, musicBar: Number.NaN, targetBar: 0 };
   return {
+    /** Close the lead over the musical bar clock without advancing the wave
+     *  discontinuously or raising the measured maximum pace. */
+    sync(music) {
+      v.syncRate = 1;
+      const beat = music?.beatInBar ?? 1;
+      if (music?.clockState === 'searching' || !(music?.phaseConfidence >= 0.35)
+        || !Number.isFinite(music.bar) || !Number.isFinite(music.beatPhase) || !Number.isFinite(beat)) {
+        v.musicBar = Number.NaN;
+        return;
+      }
+      const position = music.bar + (beat - 1 + music.beatPhase) / 4;
+      const factor = driftFold(music.bpm, v.fold);
+      const change = position - v.musicBar;
+      if (!Number.isFinite(change) || change < 0 || change > 1) v.targetBar = (position * factor) % DRIFT_WRAP_BARS;
+      else v.targetBar = (v.targetBar + change * factor) % DRIFT_WRAP_BARS;
+      v.musicBar = position;
+      const half = DRIFT_WRAP_BARS / 2;
+      const lead = ((v.bars - v.targetBar + half + DRIFT_WRAP_BARS) % DRIFT_WRAP_BARS) - half;
+      if (lead > 0.02 && lead < 1) v.syncRate -= Math.min(0.1, lead * 0.25);
+    },
     /** One drawn frame of `dt` seconds at tempo `bpm` (0 or unknown: idle). */
     step(dt, bpm) {
+      if (!(dt > 0) || !Number.isFinite(dt)) return v.bars;
       const heard = Number.isFinite(bpm) && bpm > 0 ? bpm : idleTempo;
-      fold = driftFold(heard, fold);
-      const target = Math.max(DRIFT_BPM_RANGE[0], Math.min(DRIFT_BPM_RANGE[1], heard * fold)) / 240;
-      if (!Number.isFinite(pace)) pace = target;
-      if (!(dt > 0)) return bars;
+      v.fold = driftFold(heard, v.fold);
+      const target = Math.max(DRIFT_BPM_RANGE[0], Math.min(DRIFT_BPM_RANGE[1], heard * v.fold)) * v.syncRate / 240;
+      if (!Number.isFinite(v.pace)) v.pace = target;
       // Eased: 95% of the way in DRIFT_PACE_EASE_S.
-      pace += (target - pace) * (1 - Math.exp((-3 * dt) / DRIFT_PACE_EASE_S));
-      bars += pace * dt;
-      if (bars >= DRIFT_WRAP_BARS) bars -= DRIFT_WRAP_BARS * Math.floor(bars / DRIFT_WRAP_BARS);
-      return bars;
+      v.pace += (target - v.pace) * (1 - Math.exp((-3 * dt) / DRIFT_PACE_EASE_S));
+      v.bars = (v.bars + v.pace * dt) % DRIFT_WRAP_BARS;
+      return v.bars;
     },
-    get bars() { return bars; },
+    get bars() { return v.bars; },
     /** The fold the tempo is followed at now (driftFold). */
-    get fold() { return fold; },
+    get fold() { return v.fold; },
     /** Bars a second now. */
-    get pace() { return Number.isFinite(pace) ? pace : idleTempo / 240; },
+    get pace() { return Number.isFinite(v.pace) ? v.pace : idleTempo / 240; },
   };
 }

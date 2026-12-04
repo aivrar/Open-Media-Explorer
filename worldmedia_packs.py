@@ -4,8 +4,10 @@ import hashlib
 import ipaddress
 import io
 import json
+import os
 import re
 import stat
+import subprocess
 import tempfile
 import zipfile
 import zlib
@@ -27,6 +29,7 @@ from worldmedia_runtime import (
     PROFILE_FILES_LOCK, PROFILE_TRANSFER_COPY_FILENAME, PROFILE_TRANSFER_EXTRA_FILENAME,
     PROFILE_TRANSFER_FILENAME, copied_profile_values,
 )
+from worldmedia_computer_art import find_art_ffmpeg
 from worldmedia_media import _is_global_address
 from worldmedia_security import ApiError, sanitize_filename
 from worldmedia_station_images import (
@@ -51,11 +54,18 @@ _CREDENTIAL_KEYS = set((
 _PUBLIC_KEYS = set((
     'format codec type channel ch stream station quality bitrate br lang language region country profile mount '
     'feed live audio video resolution res ext output mode playlist hls mp3 aac kbps bandwidth variant category '
-    'genre sort limit page version v id'
+    'genre sort limit page version v id '
+    'channel_id ch_id stream_id station_id service network provider source src device platform app client player '
+    'program content media protocol proto vcodec acodec abr adaptive auto hd sd fps rate channels sub subtitle '
+    'captions cc audio_only dvr timeshift lowlatency ll locale tz timezone geo market affiliate dist partner '
+    'callsign freq band fm am dab epg guide group list cat subcat tag tags name title slug index master manifest '
+    'track m3u8 dash mp4 ts ogg opus flac '
+    'w h width height size s q f c r p m l d scale crop fit bg color theme icon logo img image thumb cover art '
+    'poster raw dl ver rev rel'
 ).split())
 _PRIVATE_PATH = re.compile(
     r'(?:^|[/;~&])(?:hdnts|hdnea)[=/]|/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+'
-    r'|/(?:live|movie|series)/[^/]+/[^/]+/[^/]+$', re.I,
+    r'|/(?:live|movie|series)/[^/]+/[^/]+/[0-9]+(?:\.[A-Za-z0-9]{1,5})?$', re.I,
 )
 
 
@@ -358,7 +368,48 @@ def _legacy_images(values):
     return owners, {key for key in doc.get('hidden', []) if isinstance(key, str)}
 
 
-def _write_pack(archive, members, manifest, attachments, images, token):
+def _shrink_pack_image(data, mime, ffmpeg_path):
+    """Re-encode an oversized non-GIF station image to a compact 512px JPEG when raw bytes exceed pack headroom."""
+    pipe = {'image/png': 'png_pipe', 'image/jpeg': 'jpeg_pipe', 'image/webp': 'webp_pipe'}.get(mime)
+    if not ffmpeg_path or not pipe or len(data) <= 64 * 1024:
+        return None
+    flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == 'nt' else 0
+    src_path = dst_path = None
+    try:
+        fd1, src_path = tempfile.mkstemp(prefix='pack-img-in-', suffix='.bin')
+        with os.fdopen(fd1, 'wb') as handle:
+            handle.write(data)
+        fd2, dst_path = tempfile.mkstemp(prefix='pack-img-out-', suffix='.jpg')
+        os.close(fd2)
+        cmd = [
+            ffmpeg_path, '-nostdin', '-hide_banner', '-v', 'error', '-y', '-filter_threads', '1',
+            '-protocol_whitelist', 'file', '-format_whitelist', pipe, '-f', pipe, '-i', src_path,
+            '-frames:v', '1', '-an', '-sn', '-dn', '-map_metadata', '-1',
+            '-vf', "scale=w='min(iw,512)':h='min(ih,512)':force_original_aspect_ratio=decrease",
+            '-c:v', 'mjpeg', '-threads', '1', '-q:v', '4', '-f', 'image2', '-update', '1', dst_path,
+        ]
+        result = subprocess.run(cmd, shell=False, creationflags=flags, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10.0)
+        if result.returncode != 0:
+            return None
+        raw = Path(dst_path).read_bytes()
+        if not raw or len(raw) >= len(data):
+            return None
+        clean, out_mime = validated_picture(raw)
+        ext = PICTURE_EXT.get(out_mime)
+        return (clean, out_mime, ext) if ext else None
+    except (OSError, subprocess.SubprocessError, _Refused, ValueError):
+        return None
+    finally:
+        for temp in (src_path, dst_path):
+            if temp:
+                try:
+                    os.unlink(temp)
+                except OSError:
+                    pass
+
+
+def _write_pack(archive, members, manifest, attachments, images, token, *, paths=None):
     def manifest_bytes():
         return (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode()
 
@@ -380,6 +431,7 @@ def _write_pack(archive, members, manifest, attachments, images, token):
     _require(manifest_bound <= MAX_MANIFEST, 'Pack manifest is too large.')
     refs = set()
     skipped_images = 0
+    ready = []
     for picture, targets in attachments.items():
         try:
             data, mime, _ = images.read(picture)
@@ -387,6 +439,12 @@ def _write_pack(archive, members, manifest, attachments, images, token):
         except (ApiError, OSError, ValueError, KeyError):
             skipped_images += 1
             continue
+        ready.append((len(data), data, mime, ext, targets))
+    # Pack smaller images first so a few huge PNGs never crowd out dozens of normal station logos.
+    ready.sort(key=lambda item: item[0])
+    ffmpeg_checked = False
+    ffmpeg_path = None
+    for _, data, mime, ext, targets in ready:
         ref = 'images/' + hashlib.sha256(data).hexdigest() + ext
         fresh = ref not in refs
         size = len(data) if fresh else 0
@@ -394,6 +452,21 @@ def _write_pack(archive, members, manifest, attachments, images, token):
         growth = sum(len(json.dumps(key)) + len(ref) + 24 for _, key in targets)
         next_manifest = manifest_bound + growth
         cost = size + headers + 2 * len(ref) if fresh else 0
+        too_large = (total_used + size + next_manifest > MAX_TOTAL
+                     or zip_used + cost + next_manifest > MAX_ZIP)
+        if too_large and fresh and paths is not None and len(data) > 64 * 1024:
+            if not ffmpeg_checked:
+                ffmpeg_path = find_art_ffmpeg(paths)
+                ffmpeg_checked = True
+            shrunk = _shrink_pack_image(data, mime, ffmpeg_path)
+            if shrunk is not None:
+                data, mime, ext = shrunk
+                ref = 'images/' + hashlib.sha256(data).hexdigest() + ext
+                fresh = ref not in refs
+                size = len(data) if fresh else 0
+                growth = sum(len(json.dumps(key)) + len(ref) + 24 for _, key in targets)
+                next_manifest = manifest_bound + growth
+                cost = size + headers + 2 * len(ref) if fresh else 0
         if (len(members) + len(refs) + int(fresh) + 1 > MAX_MEMBERS
                 or next_manifest > MAX_MANIFEST or total_used + size + next_manifest > MAX_TOTAL
                 or zip_used + cost + next_manifest > MAX_ZIP):
@@ -513,7 +586,7 @@ def export_pack(body, paths, store, images, *, token=''):
         temporary = Path(handle.name)
     try:
         with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED) as archive:
-            image_count, skipped_images = _write_pack(archive, members, manifest, attachments, images, token)
+            image_count, skipped_images = _write_pack(archive, members, manifest, attachments, images, token, paths=paths)
         _require(temporary.stat().st_size <= MAX_ZIP, 'Compressed pack exceeds 32 MiB.')
         for copy in range(1, 101):
             suffix = '' if copy == 1 else f' ({copy})'

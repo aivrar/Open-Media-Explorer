@@ -348,6 +348,7 @@ export function createFxChain({
   let warpTexture = null;
   let warpInput = null;
   let warpProgress = 0;
+  let warpScale = 1;
   let reactions = null; // this frame's global reaction values, or null
   // The blended overlay (overlay-layer.js blendSheet getter: () => sheet or
   // null), its texture (one, reused) and the sheet version last uploaded.
@@ -717,8 +718,8 @@ export function createFxChain({
       g.bindTexture(g.TEXTURE_2D, warpTexture);
       set1i(made, 'u_from', 1);
       set1f(made, 'u_progress', warpProgress);
-      set1f(made, 'u_amount', WARP_AMOUNT);
-      set1f(made, 'u_swirl', WARP_SWIRL);
+      set1f(made, 'u_amount', WARP_AMOUNT * warpScale);
+      set1f(made, 'u_swirl', WARP_SWIRL * warpScale);
       set1f(made, 'u_feather', WARP_FEATHER);
       set1f(made, 'u_layer_mix', WARP_LAYER_MIX);
     } else {
@@ -925,7 +926,7 @@ export function createFxChain({
     },
 
     /** Copy the outgoing screen once. Returns true or the reason it failed. */
-    captureWarp(w, h, drawOld) {
+    captureWarp(w, h, drawOld, dropStyle = 1) {
       if (!alive() || !w || !h || typeof context.copyTexImage2D !== 'function') return 'snapshot-unavailable';
       // The small shader is compiled on the first eligible scene change,
       // so no work is queued ahead of the transition.
@@ -952,6 +953,7 @@ export function createFxChain({
           chain.endWarp();
           return 'snapshot-copy';
         }
+        warpScale = dropStyle;
         warpProgress = 0;
         return true;
       } catch (_) {

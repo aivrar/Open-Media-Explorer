@@ -126,6 +126,7 @@ export async function controlRequest(path, {
   beforeSend?.();
   const response = await fetchImpl(path, options);
   if (response.ok && responseType === 'text') return response.text();
+  if (response.ok && responseType === 'blob') return response.blob();
   let envelope = null;
   try { envelope = await response.json(); } catch (_) { /* normalized below */ }
   if (!response.ok || !envelope?.ok) {
