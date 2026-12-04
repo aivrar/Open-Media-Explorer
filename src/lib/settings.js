@@ -5,7 +5,6 @@
 import {
   getState, saveSettings, setShowExplicitContent, setSourceEnabled, clearCache, subscribe,
   LIBRARY_CARD_SIZES, LIBRARY_CARD_SIZE_LABELS, normalizeLibraryCardSize,
-  NOW_PLAYING_BACKGROUND_BLUR_LABELS,
 } from './state.js';
 import { loudnessStatus, manualLoudness } from './loudness-schedule.js';
 import { SOURCES } from './sources.js';
@@ -48,7 +47,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.6';
+const VERSION = '0.2.7';
 
 function buildModal() {
   const state = getState();
@@ -120,19 +119,6 @@ function buildModal() {
             </div>
             <input id="settings-tuner-visualizer" type="checkbox" class="switch" data-field="tunerVisualizerBackground" />
           </div>` : ''}
-          <div class="row">
-            <label for="settings-now-playing-background-blur">Now Playing background blur</label>
-            <select id="settings-now-playing-background-blur" data-field="nowPlayingBackgroundBlur">
-              ${Object.entries(NOW_PLAYING_BACKGROUND_BLUR_LABELS).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}
-            </select>
-          </div>
-          <div class="row">
-            <div>
-              <label for="settings-now-playing-wikipedia">Wikipedia info on Now Playing</label>
-              <span class="description">Shows a subtle, scrollable Wikipedia summary for the artist, film or station on the Now Playing tab.</span>
-            </div>
-            <input id="settings-now-playing-wikipedia" type="checkbox" class="switch" data-field="nowPlayingWikipedia" />
-          </div>
           <div class="row">
             <div>
               <label for="settings-sound-meter">Sound meter in the player bar</label>
@@ -536,14 +522,6 @@ function buildModal() {
       tunerVisualizerToggle.checked = settings.tunerVisualizerBackground === true;
     });
   }
-
-  const blurSel = root.querySelector('select[data-field="nowPlayingBackgroundBlur"]');
-  blurSel.value = state.settings.nowPlayingBackgroundBlur;
-  blurSel.addEventListener('change', () => saveSettings({ nowPlayingBackgroundBlur: blurSel.value }));
-
-  const wikiToggle = root.querySelector('input[data-field="nowPlayingWikipedia"]');
-  wikiToggle.checked = state.settings.nowPlayingWikipedia !== false;
-  wikiToggle.addEventListener('change', () => saveSettings({ nowPlayingWikipedia: wikiToggle.checked }));
 
   const meterToggle = root.querySelector('input[data-field="soundMeter"]');
   meterToggle.checked = state.settings.soundMeter !== false;

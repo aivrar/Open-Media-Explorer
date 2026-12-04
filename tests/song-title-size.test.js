@@ -59,7 +59,7 @@ test('a long song or station name still ends in an ellipsis', async () => {
 test('the Tuner dial\'s station name grows with the window too', async () => {
   const css = await read('src/styles/tuner.css');
   const name = rule(css, '.tuner-frequency .station-name');
-  assert.equal(fontSize(name), 'clamp(12px, 3.6cqw, 18px)');
+  assert.equal(fontSize(name), 'clamp(12px, 5cqw, 26px)');
   assert.match(rule(css, '.tuner-frequency'), /width: var\(--dial-name-width, 32cqw\);/);
   const tuner = await read('src/modes/tuner.js');
   assert.match(tuner, /ui\.stationName\.setAttribute\('title', s\.title \|\| ''\);/);

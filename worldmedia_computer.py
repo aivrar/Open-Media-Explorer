@@ -305,8 +305,10 @@ class ComputerFolders:
                 result.set_result(real)
                 del self._probes[key]
 
-    def list(self, *, include_real: bool = False, strict: bool = False) -> list[dict]:
+    def list(self, *, include_real: bool = False, strict: bool = False, folder_id: str | None = None) -> list[dict]:
         folders = self._snapshot(strict=strict)
+        if folder_id is not None:
+            folders = [folder for folder in folders if folder["id"] == folder_id]
         entries = []
         offline = self.library.offline_roots() if not include_real else set()
         for folder, real in zip(folders, self._available_roots(folders)):

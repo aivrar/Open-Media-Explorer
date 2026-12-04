@@ -101,6 +101,7 @@ function fakeLibrary(t, initial) {
     closeComputerLibrary: t.mock.fn(),
     foldersChanged: t.mock.fn((folders) => change({ folders })),
     rescan: t.mock.fn(),
+    rescanFolder: t.mock.fn(),
     cancel: t.mock.fn(),
     retry: t.mock.fn(),
     refreshAvailability: t.mock.fn(),
@@ -379,8 +380,12 @@ test('music tiles swap one floating panel, keep grid scroll and go full width wh
   event(grid, 'scroll');
   flushFrame();
   const [first, second] = cardsOf(grid).filter((card) => Number(card.dataset.index) >= 18);
+  layout.getBoundingClientRect = () => ({ left: 100, width: layout.clientWidth });
+  first.getBoundingClientRect = () => ({ left: 840, width: 156 });
+  second.getBoundingClientRect = () => ({ left: 110, width: 156 });
   event(first);
   assert.equal(panel.hidden, false);
+  assert.ok(panel.classList.contains('is-panel-start'), 'a right-hand tile opens the sheet on the left');
   assert.equal(first.getAttribute('aria-expanded'), 'true');
   assert.equal(first.getAttribute('aria-controls'), panel.id);
   assert.equal(regions(host, `Songs in ${klass(first, 'computer-card-title').textContent}`), panel);
@@ -391,6 +396,15 @@ test('music tiles swap one floating panel, keep grid scroll and go full width wh
   assert.equal(layout.classList.contains('has-music-panel'), true);
   assert.equal(layout.classList.contains('is-music-panel-compact'), false);
   const resize = observerFor(layout).resize;
+  const app = doc.createElement('div');
+  doc.getElementById = (id) => id === 'app' ? app : null;
+  app.classList.add('has-video');
+  layout.clientWidth = 819;
+  resize();
+  assert.equal(layout.classList.contains('is-music-panel-video-stack'), true);
+  layout.clientWidth = 820;
+  resize();
+  assert.equal(layout.classList.contains('is-music-panel-video-stack'), false);
   layout.clientWidth = 639;
   resize();
   assert.equal(layout.classList.contains('is-music-panel-compact'), true);
@@ -406,6 +420,7 @@ test('music tiles swap one floating panel, keep grid scroll and go full width wh
   event(second, 'dblclick');
   assert.equal(first.getAttribute('aria-expanded'), 'false');
   assert.equal(second.getAttribute('aria-expanded'), 'true');
+  assert.ok(panel.classList.contains('is-panel-start'), 'swapping albums keeps the original side');
   assert.equal(text(panel, 'Close'), close);
   assert.equal(play.mock.calls[0].arguments[0][0].album, klass(second, 'computer-card-title').textContent);
   assert.equal(play.mock.calls[0].arguments[1], 0);
@@ -413,6 +428,7 @@ test('music tiles swap one floating panel, keep grid scroll and go full width wh
   assert.equal(grid.scrollTop, 3 * 242);
   event(second);
   assert.ok(panel.hidden);
+  assert.equal(panel.classList.contains('is-panel-start'), false);
   assert.equal(doc.activeElement, second);
   assert.equal(second.getAttribute('aria-expanded'), 'false');
   assert.equal(grid.scrollTop, 3 * 242);
@@ -421,22 +437,26 @@ test('music tiles swap one floating panel, keep grid scroll and go full width wh
   assert.equal(layout.classList.contains('is-music-panel-compact'), false);
 
   event(second, 'click', { detail: 1 });
+  assert.ok(panel.classList.contains('is-panel-start'), 'video takes priority even for a left-hand tile');
   event(layout, 'mousedown', { target: close, button: 0, detail: 2 });
   assert.ok(event(layout, 'click', { target: close, detail: 1 }).defaultPrevented);
   assert.equal(play.mock.callCount(), 2);
   assert.equal(play.mock.calls[1].arguments[0][0].album, klass(second, 'computer-card-title').textContent);
   select(host, 'Music view', 'artists');
+  app.classList.remove('has-video');
   assert.ok(panel.hidden);
   event(cardsOf(host)[0]);
   const artistSongs = regions(panel, 'Artist songs');
   const albumCell = dataCells(tableRows(artistSongs)[0])[2];
   assert.match(albumCell.textContent, /^Record /);
+  assert.equal(albumCell.dataset.column, 'album');
   assert.equal(albumCell.title, albumCell.textContent);
   assert.equal(klass(albumCell, 'computer-cell-wrap'), undefined);
   assert.ok(text(panel, 'Play all'));
   select(host, 'Music view', 'genres');
   assert.ok(panel.hidden);
-  event(cardsOf(host)[0]);
+  event(cardsOf(host)[0], 'click', { clientX: 700 });
+  assert.ok(panel.classList.contains('is-panel-start'), 'a click coordinate works without tile bounds');
   assert.ok(regions(panel, 'Genre songs'));
   const albumHeading = klass(panel, 'computer-disc').children[0];
   assert.match(albumHeading.textContent, /^Record /);
@@ -446,6 +466,7 @@ test('music tiles swap one floating panel, keep grid scroll and go full width wh
   mount();
   const reopened = klass(host, 'computer-music-panel');
   assert.equal(reopened.hidden, false, 'the open genre panel comes back after a tab switch');
+  assert.ok(reopened.classList.contains('is-panel-start'));
   assert.ok(regions(reopened, 'Genre songs'));
   assert.equal(cardsOf(host)[0].getAttribute('aria-expanded'), 'true');
   doc.body.focus();
@@ -520,40 +541,32 @@ test('closing the songs panel after scrolling past its opener preserves the moun
   assert.equal(doc.activeElement, grid);
 });
 
-test('closing at the bottom preserves the scroll room occupied behind the songs panel', (t) => {
+test('opening and closing at the bottom preserves the grid spacer, scroll and mounted albums', (t) => {
   const items = Array.from({ length: 80 }, (_, index) => audio(`track-${index}`, { album: `Record ${index}` }));
   const { host, flushFrame } = setup(t, { items });
   select(host, 'Music view', 'albums');
   const grid = regions(host, 'Albums');
-  const layout = klass(host, 'computer-results-layout');
   const space = klass(grid, 'computer-grid-space');
-  space.offsetHeight = parseInt(space.style.height, 10);
-  grid.firstElementChild = space;
-  let position = 0;
-  const maxScroll = () => {
-    const retained = Number(space.style.marginBottom?.match(/(\d+)px/)?.[1] || 0);
-    const margin = layout.classList.contains('has-music-panel') ? 380 : retained;
-    return Math.max(0, space.offsetHeight + margin - grid.clientHeight);
-  };
-  Object.defineProperty(grid, 'scrollTop', {
-    get() {
-      position = Math.min(position, maxScroll());
-      return position;
-    },
-    set(top) { position = Math.min(top, maxScroll()); },
-  });
-  event(cardsOf(grid)[0]);
-  grid.scrollTop = maxScroll() - 32;
+  const height = space.style.height;
+  const top = parseInt(height, 10) - grid.clientHeight;
+  grid.scrollTop = top;
   event(grid, 'scroll');
   flushFrame();
-  const top = grid.scrollTop;
   const before = cardsOf(grid);
+  function assertGridUnchanged() {
+    assert.equal(space.style.height, height);
+    assert.equal(space.style.marginBottom || '', '');
+    assert.equal(grid.style.paddingBottom || '', '');
+    assert.equal(grid.scrollTop, top);
+    assert.equal(cardsOf(grid).length, before.length);
+    cardsOf(grid).forEach((card, i) => assert.equal(card, before[i]));
+  }
+  event(before.at(-1));
+  flushFrame();
+  assertGridUnchanged();
   event(text(klass(host, 'computer-music-panel'), 'Close'));
   flushFrame();
-  assert.equal(grid.style.paddingBottom || '', '');
-  assert.equal(grid.scrollTop, top);
-  assert.equal(cardsOf(grid).length, before.length);
-  cardsOf(grid).forEach((card, i) => assert.equal(card, before[i]));
+  assertGridUnchanged();
 });
 
 test('song headers sort and report aria-sort, search survives remounts, and 50,000 songs keep a bounded DOM', async (t) => {
@@ -1187,7 +1200,7 @@ test('Music folders show subfolders first and keep Back inside the panel while v
     audio('Backup track', { folder: 'backup', rel: 'Backup track.flac' }),
     video('Film'),
   ];
-  const { host, doc, flushFrame, play } = setup(t, { items, folders });
+  const { host, doc, flushFrame, library, play } = setup(t, { items, folders });
   event(text(host, 'Music 33'));
   searchFor(host, 'Search music', '');
   select(host, 'Music view', 'folders');
@@ -1208,6 +1221,16 @@ test('Music folders show subfolders first and keep Back inside the panel while v
   set.focus();
   event(set, 'keydown', { key: 'Enter' });
   assert.equal(regions(host, 'Songs in Set 18'), panel);
+  const rescan = labelled(panel, 'Rescan this folder');
+  assert.equal(rescan.textContent, 'Rescan');
+  assert.equal(rescan.nextElementSibling, text(panel, 'Close'));
+  assert.equal(isVisible(rescan), true);
+  event(rescan);
+  assert.deepEqual(library.rescanFolder.mock.calls[0].arguments, ['music', 'Set 18']);
+  library.change({ status: { scanning: true, phase: 'walking' } });
+  assert.equal(rescan.disabled, true);
+  library.change({ status: idle });
+  assert.equal(rescan.disabled, false);
   const [folder, song] = tableRows(panel);
   assert.ok(folder.title.endsWith('Disc 2'));
   assert.equal(dataCells(song)[1].textContent, 'Track 18');
@@ -1243,6 +1266,39 @@ test('Music folders show subfolders first and keep Back inside the panel while v
   assert.equal(dataCells(tableRows(host)[0])[0].textContent, 'Film');
   event(text(host, 'Back'));
   assert.equal(doc.activeElement.title, 'D:\\Music');
+});
+
+test('Shuffle all plays the entire playable collection even with a filtered view', (t) => {
+  const first = audio('First');
+  const other = audio('Other', { album: 'Other album' });
+  const film = video('Film');
+  const book = audio('Book', { ext: 'm4b' });
+  const missing = audio('Missing');
+  const items = [first, other, film, book, missing, audio('Snippet', { duration: 1 }), audio('Broken', { error: 'Unreadable' })];
+  const { host, play, app, emit, library } = setup(t, { items, missingFiles: new Set([missing.id]) });
+  event(text(host, 'Music 4'));
+  searchFor(host, 'Search music', 'First');
+  const shuffle = text(host, 'Shuffle all');
+  function check(expected) {
+    assert.ok(isVisible(shuffle));
+    event(shuffle);
+    const [entries, index, opts] = play.mock.calls.at(-1).arguments;
+    assert.deepEqual(new Set(entries), new Set(expected));
+    assert.equal(index, 0);
+    assert.deepEqual(opts, { shuffle: true });
+  }
+  check([first, other]);
+  event(text(host, 'Videos 1'));
+  check([film]);
+  event(text(host, 'Audiobooks 1'));
+  assert.equal(isVisible(shuffle), false);
+  app.favorites = [first, film, missing].map(makeComputerItem);
+  emit('favorites-change');
+  event(text(host, 'Favorites 3'));
+  check([first, film]);
+  library.change({ items: [] });
+  assert.equal(isVisible(shuffle), false);
+  searchFor(host, 'Search favorites', '');
 });
 
 test('Music keeps snippets in folders and out of collections and automatic queues', async (t) => {

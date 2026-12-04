@@ -2,14 +2,14 @@ import { albumsOf, newestAlbums } from '../lib/computer-catalog.js';
 import { mountAlbumPage } from './computer-albums.js';
 import { folderPlaybackEntries, mountFolderSongs, mountGroupedSongs } from './computer-browse.js';
 
-// The panel floats over the bottom of the results area, so opening, swapping
-// or closing it never changes the tile grid's width, columns or tiles. Below
-// this layout width it stretches to nearly the full width of the results.
+// Both breakpoints use the results area, which can be narrower than the window.
 export const MUSIC_PANEL_COMPACT_WIDTH = 640;
+const MUSIC_PANEL_VIDEO_STACK_WIDTH = 820;
+const MUSIC_PANEL_LARGE_VIDEO_STACK_WIDTH = 1020;
 const tileTypes = { albums: 'album', artists: 'artist', genres: 'genre', folders: 'folder' };
 
 export function mountComputerMusicPanel(layout, {
-  find, getScreen, play, loadImage, currentId, technical, offline, onOffline, windowOptions,
+  find, getScreen, play, loadImage, currentId, technical, offline, onOffline, onRescanFolder, windowOptions,
 }) {
   const { doc, win, ResizeObserver = win?.ResizeObserver } = windowOptions;
   const panel = doc.createElement('section');
@@ -32,14 +32,20 @@ export function mountComputerMusicPanel(layout, {
   header.className = 'computer-music-panel-header';
   const closeButton = button('Close', () => close());
   const backButton = button('\u2190', back);
-  header.append(backButton, closeButton);
+  const rescanButton = button('Rescan', () => onRescanFolder?.(item));
+  rescanButton.setAttribute('aria-label', 'Rescan this folder');
+  rescanButton.title = 'Rescan this folder for added or removed files';
+  rescanButton.hidden = true;
+  header.append(backButton, rescanButton, closeButton);
   panel.append(header);
 
   let selection;
   let item;
   let details;
   let observer;
+  let appObserver;
   let resizeListener;
+  let restoreRescanFocus = false;
   const parents = [];
   let pointerPlayback;
   let secondPress = false;
@@ -106,7 +112,28 @@ export function mountComputerMusicPanel(layout, {
   }, true);
 
   function resize() {
+    const largeVideo = doc.getElementById?.('app')?.classList.contains('video-large') === true;
+    const stackWidth = largeVideo ? MUSIC_PANEL_LARGE_VIDEO_STACK_WIDTH : MUSIC_PANEL_VIDEO_STACK_WIDTH;
     layout.classList.toggle('is-music-panel-compact', layout.clientWidth < MUSIC_PANEL_COMPACT_WIDTH);
+    // CSS applies this breakpoint only while video is visible, even if playback
+    // starts or stops without resizing the layout.
+    layout.classList.toggle('is-music-panel-video-stack', layout.clientWidth < stackWidth);
+  }
+
+  function dockAtStart(event) {
+    if (doc.getElementById?.('app')?.classList.contains('has-video')) return true;
+    const bounds = layout.getBoundingClientRect?.();
+    if (!(bounds?.width > 0)) return false;
+    const withinLayout = (x) => Number.isFinite(x) && x >= bounds.left && x <= bounds.left + bounds.width;
+    const midpoint = bounds.left + bounds.width / 2;
+    for (const target of [event?.currentTarget, event?.target]) {
+      const rect = target?.getBoundingClientRect?.();
+      if (rect?.width > 0) {
+        const center = rect.left + rect.width / 2;
+        if (withinLayout(center)) return center > midpoint;
+      }
+    }
+    return withinLayout(event?.clientX) && event.clientX > midpoint;
   }
 
   function watchSize() {
@@ -117,6 +144,12 @@ export function mountComputerMusicPanel(layout, {
     } else if (win) {
       resizeListener = new AbortController();
       win.addEventListener('resize', resize, { signal: resizeListener.signal });
+    }
+    const app = doc.getElementById?.('app');
+    const MutationObs = win?.MutationObserver || globalThis.MutationObserver;
+    if (app && typeof MutationObs === 'function') {
+      appObserver = new MutationObs(resize);
+      appObserver.observe(app, { attributes: true, attributeFilter: ['class'] });
     }
   }
 
@@ -136,11 +169,7 @@ export function mountComputerMusicPanel(layout, {
   }
 
   function show(next, saved) {
-    const focusedHeaderControl = doc.activeElement === backButton
-      ? backButton
-      : doc.activeElement === closeButton
-        ? closeButton
-        : null;
+    const focusedHeaderControl = header.contains(doc.activeElement) ? doc.activeElement : null;
     panel.append(header);
     details?.destroy();
     item = next;
@@ -149,6 +178,7 @@ export function mountComputerMusicPanel(layout, {
     if (item.parent && parents.length) backButton.setAttribute('aria-label', `Back to ${item.parent.title}`);
     const options = { loadImage, play, currentId, technical, offline, onOffline, windowOptions, saved };
     const { type } = selection;
+    rescanButton.hidden = type !== 'folder' || !onRescanFolder;
     if (type === 'album') {
       details = mountAlbumPage(panel, item, {
         ...options, onPlay: (index, opts) => play(item.tracks, index, opts),
@@ -187,41 +217,33 @@ export function mountComputerMusicPanel(layout, {
       suppressNextDblclick = false;
     }
     if (!selection) return;
+    restoreRescanFocus = false;
     const { key, index } = selection;
     selection = item = null;
     parents.length = 0;
     observer?.disconnect();
     observer = null;
+    appObserver?.disconnect();
+    appObserver = null;
     resizeListener?.abort();
     resizeListener = null;
     panel.append(header);
     details?.destroy();
     details = null;
     const screen = getScreen();
-    const grid = screen?.viewport;
-    const top = restoreFocus ? grid?.scrollTop : 0;
     panel.hidden = true;
-    panel.classList.remove('is-restored');
-    layout.classList.remove('has-music-panel', 'is-music-panel-compact');
-    const space = grid?.firstElementChild;
-    if (top > 0 && grid.scrollTop < top && space) {
-      // The last rows can be scrolled into the drawer's bottom margin.
-      // Keep just enough room on the spacer so viewport height never changes.
-      const tail = Math.max(0, Math.ceil(top + grid.clientHeight - space.offsetHeight));
-      space.style.marginBottom = `${tail}px`;
-      grid.scrollTop = top;
-    }
+    panel.classList.remove('is-restored', 'is-panel-start');
+    layout.classList.remove('has-music-panel', 'is-music-panel-compact', 'is-music-panel-video-stack');
     screen?.markSelection?.();
     if (restoreFocus) screen?.focusTile?.(key, index);
   }
 
-  function reveal(restored) {
+  function reveal(restored, atStart) {
     if (!observer && !resizeListener) watchSize();
     panel.classList.toggle('is-restored', restored);
+    panel.classList.toggle('is-panel-start', atStart);
     panel.hidden = false;
     layout.classList.add('has-music-panel');
-    const space = getScreen()?.viewport?.firstElementChild;
-    if (space) space.style.marginBottom = '';
   }
 
   function open(type, next, index, event) {
@@ -250,7 +272,7 @@ export function mountComputerMusicPanel(layout, {
     const first = !selection;
     selection = { type, key: next.key, index };
     parents.length = 0;
-    if (first) reveal(false);
+    if (first) reveal(false, dockAtStart(event));
     show(next);
     getScreen()?.markSelection?.();
     closeButton.focus({ preventScroll: true });
@@ -269,6 +291,7 @@ export function mountComputerMusicPanel(layout, {
     const location = details?.focusedRow?.() || { top: details?.viewport?.scrollTop ?? 0 };
     return {
       ...selection,
+      atStart: panel.classList.contains('is-panel-start'),
       path: path[0] === selection.key ? path : [selection.key],
       parents: path[0] === selection.key ? parents.map((entry) => ({ ...entry })) : [],
       location: { ...location, panelTop: panel.scrollTop },
@@ -294,16 +317,10 @@ export function mountComputerMusicPanel(layout, {
     parents.length = 0;
     if (drilled) parents.push(...saved.parents.map((entry) => ({ ...entry })));
     const exact = drilled || (saved.path?.length ?? 1) === 1;
-    reveal(true);
+    reveal(true, saved.atStart === true || dockAtStart());
     show(drilled ? chain.at(-1) : root, exact ? saved.location : undefined);
     getScreen()?.markSelection?.();
     return true;
-  }
-
-  // Reserve the grid's bottom scroll room before the grid restores its
-  // scroll position, so a saved spot near the end is not cut short.
-  function reserve(on) {
-    if (!selection) layout.classList.toggle('has-music-panel', Boolean(on));
   }
 
   function playTile(type, next) {
@@ -315,8 +332,25 @@ export function mountComputerMusicPanel(layout, {
     close,
     snapshot,
     restore,
-    reserve,
     hasDetails: () => Boolean(selection),
+    setScanning(scanning) {
+      const busy = Boolean(scanning);
+      if (busy) {
+        if (doc.activeElement === rescanButton) {
+          restoreRescanFocus = true;
+          closeButton.focus({ preventScroll: true });
+        }
+        rescanButton.disabled = true;
+        return;
+      }
+      rescanButton.disabled = false;
+      if (restoreRescanFocus) {
+        restoreRescanFocus = false;
+        if (doc.activeElement === closeButton && !rescanButton.hidden) {
+          rescanButton.focus({ preventScroll: true });
+        }
+      }
+    },
     selectedKey: () => selection?.key ?? null,
     markPlaying: () => details?.markPlaying(),
     markFavorites: () => details?.markFavorites(),

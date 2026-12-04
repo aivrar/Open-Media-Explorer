@@ -102,6 +102,7 @@ export function makeComputerItem(entry) {
     description: type === 'video' ? '' : [artist, album].filter(Boolean).join(' \u00B7 '),
     _extra: { computer: {
       id, artist, album, duration, format,
+      ...(entry.folder && { folder: entry.folder, rel: entry.rel }),
       ...loudnessFields(entry),
       ...(entry.duration_estimated === true && { duration_estimated: true }),
       ...(type === 'video' && Number.isFinite(entry.size) && Number.isFinite(entry.mtime)

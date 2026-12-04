@@ -5,7 +5,7 @@ import {
 } from '../lib/computer-catalog.js';
 import { computerLibrary } from '../lib/computer-library.js';
 import {
-  bookPlaybackOptions, bookResumeIndex, computerOpenMessage, isComputerShuffle, onComputerShuffleChange,
+  bookPlaybackOptions, bookResumeIndex, computerOpenMessage,
   playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder, setComputerShuffle,
 } from '../lib/computer-play.js';
 import { getComputerStarsStatus, getState, isLocalFileFavorite, loadComputerStars, saveSettings, subscribe } from '../lib/state.js';
@@ -159,19 +159,32 @@ export function renderComputer(host, {
   });
   folderButton.setAttribute('aria-controls', folders.id);
 
-  const shuffleToggle = button('Shuffle: Off', () => {
-    setComputerShuffle(!isComputerShuffle());
-    syncShuffleButton();
-  }, 'btn computer-shuffle-toggle');
-  function syncShuffleButton() {
-    const on = isComputerShuffle();
-    shuffleToggle.setAttribute('aria-pressed', String(on));
-    shuffleToggle.textContent = on ? 'Shuffle: On' : 'Shuffle: Off';
-    shuffleToggle.title = on
-      ? 'Shuffle is on for queues and playback (click to turn off)'
-      : 'Turn shuffle on for queues and playback';
+  let favoriteIds;
+  function shuffleSource() {
+    switch (preferences.kind) {
+      case 'music': return music;
+      case 'videos': return videos;
+      case 'favorites': return snapshot.items;
+      default: return [];
+    }
   }
-  syncShuffleButton();
+
+  function playable(entry) {
+    if (entry.error || offline(entry) || snapshot.missingFiles?.has(entry.id)) return false;
+    if (preferences.kind !== 'favorites') return true;
+    favoriteIds ||= new Set(favorites.map((item) => item._extra?.computer?.id));
+    return favoriteIds.has(entry.id) && !isAudioSnippet(entry);
+  }
+
+  const shuffleAll = button('Shuffle all', () => {
+    const entries = shuffleSource().filter(playable);
+    if (!entries.length) return;
+    // The queue keeps the selected first entry when it shuffles the rest.
+    const first = Math.floor(Math.random() * entries.length);
+    [entries[0], entries[first]] = [entries[first], entries[0]];
+    void playFrom(entries, 0, { shuffle: true });
+  }, 'btn computer-shuffle-toggle');
+  shuffleAll.title = 'Shuffle and play your entire collection';
 
   const scan = element('div', 'computer-scan');
   const phase = element('span', 'computer-scan-text');
@@ -184,7 +197,7 @@ export function renderComputer(host, {
   rescan.title = 'Look for new, changed and removed files';
   const cancel = button('Cancel', () => library.cancel());
   scan.append(scanText, rescan, cancel);
-  toolbar.append(view, videoView, searchBox, sort, movieSort, shuffleToggle, folderButton, scan);
+  toolbar.append(view, videoView, searchBox, sort, movieSort, shuffleAll, folderButton, scan);
 
   const notes = element('div', 'computer-notes');
   const ffmpeg = element('div', 'computer-quiet', 'Install FFmpeg in Settings to read tags, covers and lengths.');
@@ -209,6 +222,17 @@ export function renderComputer(host, {
   const musicPanel = mountComputerMusicPanel(resultsLayout, {
     getScreen: () => screen, play: playFrom, loadImage, currentId, technical, offline, onOffline,
     windowOptions: geometry,
+    onRescanFolder(node) {
+      const entries = node.entries.slice(node.start, node.end);
+      const first = entries[0];
+      if (!first) {
+        const root = snapshot.folders.find(({ id }) => JSON.stringify([id]) === node.key);
+        return root ? library.rescanFolder(root.id) : library.rescan();
+      }
+      const depth = computerFolderKeys(first).indexOf(node.key);
+      if (depth < 0 || entries.some((entry) => entry.folder !== first.folder)) return library.rescan();
+      return library.rescanFolder(first.folder, first.rel.split('/').slice(0, depth).join('/'));
+    },
     find(type, key) {
       if (type === 'folder') return foldersFor('music').nodes.get(key);
       return groupByKey(collection(type === 'artist' ? 'artists' : `${type}s`), key);
@@ -348,7 +372,7 @@ export function renderComputer(host, {
     clearOfflineMessage();
     playError.textContent = '';
     try {
-      if (opts?.shuffle === true && play === playComputerEntries && !isComputerShuffle()) {
+      if (opts?.shuffle === true && play === playComputerEntries) {
         setComputerShuffle(true);
       }
       await play(entries, index, opts);
@@ -400,13 +424,13 @@ export function renderComputer(host, {
     if (videoView.value !== preferences.video) videoView.value = preferences.video;
     sort.hidden = kind !== 'music' || preferences.music !== 'albums' || trail.length > 0;
     movieSort.hidden = kind !== 'videos' || preferences.video !== 'movies';
-    shuffleToggle.hidden = kind === 'audiobooks';
-    syncShuffleButton();
+    shuffleAll.hidden = !shuffleSource().some(playable);
     search.placeholder = `Search ${kind}`;
     search.setAttribute('aria-label', search.placeholder);
     clear.hidden = !preferences.search;
 
     const scanning = status?.scanning === true;
+    musicPanel.setScanning(scanning);
     const walking = scanning && status.phase === 'walking';
     const reading = scanning && status.phase === 'reading';
     const cancelling = scanning && status.phase === 'cancelling';
@@ -546,7 +570,6 @@ export function renderComputer(host, {
       pendingPanel = undefined;
       return;
     }
-    musicPanel.reserve(false);
     if (musicPanel.hasDetails() || (snapshot.loaded && (snapshot.items.length || content.hidden))) {
       pendingPanel = undefined;
     }
@@ -604,7 +627,6 @@ export function renderComputer(host, {
       && ['albums', 'artists', 'genres', 'folders'].includes(type);
     if (!usePanel) musicPanel.close(false);
     panelView = usePanel ? type : null;
-    if (pendingPanel && usePanel) musicPanel.reserve(true);
     if (screenType !== type || tilesUsePanel !== usePanel) resetScreen(type);
     tilesUsePanel = usePanel;
     if (!trail.some(({ type }) => type === 'genre')) genreAlbums = undefined;
@@ -764,7 +786,10 @@ export function renderComputer(host, {
   }
 
   const unsubscribeLibrary = library.subscribeComputerLibrary((next) => {
-    if (next.moved !== snapshot.moved) favorites = (appState().favorites || []).filter(isLocalFileFavorite);
+    if (next.moved !== snapshot.moved) {
+      favorites = (appState().favorites || []).filter(isLocalFileFavorite);
+      favoriteIds = null;
+    }
     const previous = snapshot;
     snapshot = next;
     if (next.loaded && next.folders !== panelFolders) {
@@ -784,11 +809,15 @@ export function renderComputer(host, {
     musicPanel.markPlaying();
   });
   function refreshFavorites() {
+    favoriteIds = null;
     favorites = (appState().favorites || []).filter(isLocalFileFavorite);
     if (content.hidden !== !showBrowser()) render();
     else {
       syncFavoriteChip();
-      if (screenType === 'favorites') updateFavoriteScreen();
+      if (screenType === 'favorites') {
+        shuffleAll.hidden = !shuffleSource().some(playable);
+        updateFavoriteScreen();
+      }
     }
     screen?.markFavorites?.();
     musicPanel.markFavorites();
@@ -804,7 +833,6 @@ export function renderComputer(host, {
     technicalDetails = technical();
     if (preferences.kind === 'videos') render();
   });
-  const unsubscribeShuffle = onComputerShuffleChange(syncShuffleButton);
   const unsubscribeMode = onState('mode-change', (mode) => {
     if (mode !== 'computer') unmount?.();
   });
@@ -817,7 +845,6 @@ export function renderComputer(host, {
       panel: musicPanel.snapshot() || pendingPanel,
     });
     controller.abort();
-    unsubscribeShuffle();
     unsubscribeMode();
     unsubscribeSettings();
     unsubscribePlaying();

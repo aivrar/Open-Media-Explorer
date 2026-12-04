@@ -10,7 +10,7 @@
   max-width: none;
   bottom: calc(var(--player-h) + var(--tuner-picture-bottom));
   width: var(--tuner-picture-width);
-  transition: left 180ms ease, bottom 180ms ease, width 180ms ease;
+  transition: left 180ms ease, bottom 180ms ease, width 180ms ease, opacity 240ms ease, transform 240ms ease;
 }
 :where(#view-host[data-mode='tuner']) ~ .video-dock video:where(:not(:fullscreen)) {
   height: var(--tuner-picture-height);
@@ -26,9 +26,11 @@
 .tuner-picture-placeholder {
   position: absolute;
   box-sizing: border-box;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--bg-elev-2) 82%, transparent);
+  border: 3px solid #293139;
+  border-radius: 12px;
+  background: linear-gradient(155deg, #1b2228, #0d1014);
+  box-shadow: inset 0 2px 6px #070a0d, 0 1px 0 var(--border);
+  color: #eef2f6;
   display: grid;
   gap: 3px;
   place-content: center;
@@ -46,7 +48,7 @@
   box-sizing: border-box;
   padding: 8px;
   border-radius: 10px;
-  background: #7a8694;
+  background: var(--logo-tile, #7a8694);
   color: #fff;
 }
 .tuner-picture-placeholder strong {
@@ -55,7 +57,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.tuner-picture-placeholder small { color: var(--text-dim); }
+.tuner-picture-placeholder small { color: #bbc5cc; }
 
 .tuner-root {
   display: grid;
@@ -112,38 +114,73 @@
   padding: 1px;
   box-shadow: inset 0 0 0 1px var(--viz-stepper-border, var(--border));
 }
+.tuner-band-switch {
+  gap: 1px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--bg-elev-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
 .tuner-band-switch button {
   appearance: none;
-  background: var(--bg-elev-2);
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
   color: var(--text-dim);
-  width: 68px;
-  padding: 0;
+  padding-inline: clamp(8px, 0.8vw, 16px);
   font: inherit;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
 }
-.tuner-band-switch { flex-wrap: wrap; }
-.tuner-band-switch button[data-band='audiobooks'],
-.tuner-band-switch button[data-band='favorites'] {
-  width: auto;
-  padding-inline: 10px;
+.tuner-band-switch button:hover { color: var(--text); }
+.tuner-band-switch button.is-active {
+  background: var(--accent);
+  color: var(--accent-contrast);
 }
 .tuner-playback {
   grid-column: 1 / -1;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0;
+  gap: 12px;
+  padding: 4px 6px 4px 12px;
+  border: 1px solid #343f47;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(#11171b, #1b2328);
+  box-shadow: inset 0 1px 3px #080c0f;
+  color: #eef2f6;
   font-size: 13px;
-  color: var(--text-dim);
 }
-.tuner-playback span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tuner-playback[hidden] { display: none; }
-.tuner-band-switch button.is-active {
-  background: var(--accent);
-  color: var(--accent-contrast);
+.tuner-receiver-text {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  min-width: 0;
+  gap: 12px;
+}
+.tuner-receiver-text > *, .tuner-receiver-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tuner-receiver-status {
+  max-width: 36%;
+  font: 600 12px/1.4 var(--font-mono);
+  color: #bbc5cc;
+}
+.tuner-receiver-status.is-playing { color: #8ee9c5; }
+.tuner-receiver-program { color: #c9d3d9; }
+.tuner-transport { display: flex; gap: 4px; align-items: center; }
+.tuner-transport .tuner-toggle {
+  width: var(--tuner-control-height);
+  height: var(--tuner-control-height);
+  color: #d3dce2;
+}
+.tuner-transport .tuner-toggle:hover,
+.tuner-transport .tuner-toggle[aria-pressed='true'] {
+  background: #34434b;
+  color: #a7f3d0;
 }
 
 .tuner-filter { min-width: 0; }
@@ -168,18 +205,45 @@
 }
 
 .tuner-tools { justify-self: end; }
-.tuner-controls .tuner-tools { flex-wrap: wrap; }
-@media (max-width: 1080px) {
-  .tuner-controls {
-    grid-template-columns: auto minmax(0, 1fr);
-    row-gap: 8px;
-  }
-  .tuner-controls .tuner-tools {
-    grid-column: 1 / -1;
-    justify-self: end;
-  }
+.tuner-view-button {
+  anchor-name: --tuner-view;
+  font: 700 20px/1 var(--font-mono);
 }
-
+.tuner-view-panel {
+  position: fixed;
+  position-anchor: --tuner-view;
+  inset: anchor(bottom) anchor(right) auto auto;
+  margin: 6px 0 0;
+  width: min(240px, calc(100vw - 24px));
+  max-height: 65vh;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-2);
+  color: var(--text);
+  background: var(--bg-elev-1);
+}
+.tuner-view-panel:popover-open { display: grid; gap: 6px; }
+.tuner-view-panel .tuner-toggle {
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 6px 10px;
+  font: inherit;
+}
+.tuner-view-panel .tuner-toggle[aria-pressed='true']::after {
+  content: '\2713' / '';
+  margin-left: auto;
+}
+.tuner-card-size,
+.tuner-view-panel .tuner-viz-level {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 2px;
+}
+.tuner-card-size select { height: var(--tuner-control-height); }
 .tuner-tools > .tuner-toggle {
   width: var(--tuner-control-height);
   padding: 0;
@@ -280,17 +344,13 @@
   filter: drop-shadow(0 2px 3px var(--dial-shadow-color));
   transition: box-shadow 0.15s ease;
 }
-.tuner-list-caption,
-.tuner-tone-label,
-.tuner-empty {
-  -webkit-text-stroke: 2px var(--bg);
-  paint-order: stroke fill;
-  text-shadow: 0 0 4px var(--bg);
-}
 .tuner-tone-label {
   position: absolute;
   text-align: center;
   white-space: nowrap;
+  -webkit-text-stroke: 2px var(--bg);
+  paint-order: stroke fill;
+  text-shadow: 0 0 4px var(--bg);
 }
 
 /* The dial body is always drawn dark, so its text stays light in every
@@ -311,15 +371,14 @@
 }
 .tuner-frequency .freq-num {
   font-family: var(--font-mono);
-  font-size: min(7cqw, 38px);
+  font-size: min(3.8cqw, 17px);
   line-height: 1.1;
   font-weight: 600;
   color: var(--accent);
-  text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 36%, transparent);
 }
 .tuner-frequency .freq-unit {
   font-family: var(--font-mono);
-  font-size: min(4.5cqw, 15px);
+  font-size: min(3.3cqw, 13px);
   line-height: 1.2;
   color: var(--dial-text-dim);
   letter-spacing: 0.3px;
@@ -334,7 +393,9 @@
   text-overflow: ellipsis;
 }
 .tuner-frequency .station-name {
-  font-size: clamp(12px, 3.6cqw, 18px);
+  order: -1;
+  font-size: clamp(12px, 5cqw, 26px);
+  font-weight: 700;
   color: var(--dial-text);
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -356,6 +417,10 @@
 /* The light theme's teal is tuned for white pages; use a brighter teal on the dark dial. */
 :root[data-theme='light'] .tuner-frequency .freq-num { color: #2dd4bf; }
 
+.tuner-station-column {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-elev-1) 74%, transparent);
+}
 .tuner-station-list {
   position: absolute;
   overflow: hidden auto;
@@ -378,8 +443,8 @@
 }
 .station-pill {
   position: absolute;
-  background: var(--bg-elev-2);
-  border: 1px solid var(--border);
+  background: transparent;
+  border: 0;
   border-radius: var(--radius-sm);
   box-sizing: border-box;
   width: 100%;
@@ -392,6 +457,16 @@
   font-size: var(--card-name, 13px);
   line-height: var(--card-name-line, 15px);
   cursor: pointer;
+}
+.station-pill::before {
+  content: 'CH ' attr(aria-posinset) / '';
+  flex: none;
+  color: var(--text-dim);
+  font: 600 11px/1.2 var(--font-mono);
+  white-space: nowrap;
+}
+.has-viz-bg .station-pill {
+  --text-dim: var(--text);
 }
 .tuner-station-text { flex: 1; min-width: 0; }
 .tuner-station-name {
@@ -414,10 +489,9 @@
   line-height: var(--card-source-line, 14px);
   font-weight: 500;
 }
-.station-pill:hover { color: var(--text); border-color: var(--border-strong); }
+.station-pill:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
 .station-pill.is-active {
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg-elev-2));
-  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   box-shadow: inset 3px 0 var(--accent);
   font-weight: 650;
 }
@@ -553,10 +627,10 @@
   .tuner-frequency .station-name { font-size: 6cqw; }
 }
 @container (max-width: 159px) {
-  .tuner-frequency .station-name { display: none; }
+  .tuner-frequency .freq-unit { display: none; }
 }
 @container (max-width: 99px) {
-  .tuner-frequency .freq-unit { display: none; }
+  .tuner-frequency .freq-num { display: none; }
 }
 
 .tuner-pointer { fill: var(--accent); }
@@ -572,14 +646,10 @@
     padding: 10px 12px;
   }
 
-  .tuner-band-switch { grid-column: 1 / -1; }
-}
-
-/* How strongly the Visualizer shows behind the Tuner (modes/tuner.js
-   buildVizLevel): a label like Country and Source, then the stepper. At 0
-   (the setting off) its number is dimmed. */
-@media (max-width: 560px) {
-  .tuner-controls { grid-template-columns: minmax(0, 1fr); }
+  .tuner-band-switch { grid-column: 1 / -1; justify-self: start; max-width: 100%; flex-wrap: wrap; }
+  .tuner-filter { flex-wrap: wrap; }
+  .tuner-receiver-text { flex-direction: column; gap: 0; }
+  .tuner-receiver-text > * { max-width: 100%; }
 }
 
 .tuner-viz-level .volume-led {

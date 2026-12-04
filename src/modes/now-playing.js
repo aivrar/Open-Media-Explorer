@@ -29,6 +29,7 @@ import {
 } from '../lib/player.js';
 import { durationTooltip, entryDurationText } from '../lib/computer-catalog.js';
 import { getComputerLibrary as appGetComputerLibrary, subscribeComputerLibrary as appSubscribeComputerLibrary } from '../lib/computer-library.js';
+import { isComputerShuffle, onComputerShuffleChange } from '../lib/computer-play.js';
 import { isComputerItem } from '../lib/item-model.js';
 import { partLabel } from '../lib/media-parts.js';
 import { NOW_PLAYING_EVENT } from '../lib/now-playing.js';
@@ -59,6 +60,7 @@ import { fetchWikipediaSummary, wikipediaQueryFor } from '../lib/wikipedia.js';
 import {
   fetchBrowserState as appFetchBrowserState,
   getBrowserState as appGetBrowserState,
+  isBrowserPlayingAudio,
   isWebBookmarkItem,
   makeLiveBrowserItem,
   subscribeBrowserState as appSubscribeBrowserState,
@@ -66,11 +68,20 @@ import {
 } from '../lib/browser-client.js';
 import { createBestStreamStatus } from './library/other-streams.js';
 import { enabledSurpriseSources, mountSurprise } from './now-playing-surprise.js';
+import { createNowPlayingOptions } from './now-playing-options.js';
+import { attachVisualizerBackdrop } from './visualizer-backdrop.js';
+import {
+  backgroundHasVisualizer, nowPlayingDisplay, nowPlayingLevelOpacity, nowPlayingVisualizerWanted, prefersReducedMotion,
+} from '../lib/now-playing-background.js';
+import { TUNER_BACKGROUND_RELEASED, tunerBackgroundAllowsPlayback, tunerBackgroundWanted } from '../lib/tuner-background.js';
 
 // The meter customizer's styles (src/styles/meter-stylizer.css) load with this
 // module. A dynamic import, so the bundler makes a stylesheet of it while a
 // plain Node test, which cannot load a .css file, just skips it.
 import('../styles/meter-stylizer.css').catch(() => {});
+// The options popover's styles, the same way (now-playing.css itself has no
+// transitions; the popover's own sheet is kept apart).
+import('../styles/now-playing-options.css').catch(() => {});
 
 export const NOW_PLAYING_MODE = 'now-playing';
 
@@ -382,6 +393,12 @@ function defaultDeps() {
       : Promise.resolve(null)),
     // The same as pressing the tab's button in the top bar.
     openMode: (mode) => globalThis.document?.querySelector?.(`.mode-btn[data-mode="${mode}"]`)?.click?.(),
+    // The Visualizer behind the tab (modes/visualizer-backdrop.js), on the
+    // app's own state; replaced in tests.
+    attachBackdrop: (root, options) => attachVisualizerBackdrop(root, options),
+    isBrowserPlaying: isBrowserPlayingAudio,
+    reducedMotion: null,
+    visualizerLoad: undefined,
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (id) => clearTimeout(id),
   };
@@ -417,7 +434,13 @@ export function mountNowPlaying(host, options = {}) {
   }
 
   /* -- The shell -- */
+  // Layers, back to front: the ambient tint (cover modes, no picture), the
+  // blurred cover, the Visualizer (added only while it is wanted), the scrim,
+  // the scrolling content, the Surprise bar docked at the bottom, and the
+  // options button with its popover.
   const root = make('div', 'np-root');
+  const tint = make('div', 'np-tint', { 'aria-hidden': 'true' });
+  tint.hidden = true;
   const backdrop = make('div', 'np-backdrop', { 'aria-hidden': 'true' });
   const backdropImg = make('img', 'np-backdrop-img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' });
   backdrop.hidden = true;
@@ -441,6 +464,7 @@ export function mountNowPlaying(host, options = {}) {
 
   const info = make('div', 'np-info');
   const kind = make('p', 'np-kind');
+  const shuffleBadge = make('span', 'np-shuffle-badge', null, 'Shuffle');
   const title = make('h2', 'np-title', { id: 'np-title' });
   const fav = make('button', 'np-fav', { type: 'button', 'aria-pressed': 'false' });
   fav.innerHTML = STAR_SVG;
@@ -534,7 +558,7 @@ export function mountNowPlaying(host, options = {}) {
   append(wiki, wikiHeading, wikiBody, wikiCredit);
 
   append(info,
-    kind,
+    append(make('div', 'np-kind-row'), kind, shuffleBadge),
     append(make('div', 'np-heading-row'), title, fav, listBtn),
     category,
     part,
@@ -543,7 +567,8 @@ export function mountNowPlaying(host, options = {}) {
     details,
     wiki);
   append(layout, art, info);
-  // The picture and its scrim stay put; only this part scrolls (a short window).
+  // The Surprise bar is docked at the bottom of the tab, under the content
+  // (which alone scrolls in a short window).
   const surpriseToggle = make('input', 'switch', { type: 'checkbox', 'aria-controls': 'np-surprise-area' });
   const surpriseArea = make('div', 'np-surprise-area', { id: 'np-surprise-area' });
   const surpriseBar = append(make('div', 'np-surprise'),
@@ -574,9 +599,23 @@ export function mountNowPlaying(host, options = {}) {
   });
   stops.push(() => surprise?.destroy());
 
+  const reducedMotion = () => (typeof deps.reducedMotion === 'function'
+    ? deps.reducedMotion() === true
+    : prefersReducedMotion(deps.win));
+  const npOptions = createNowPlayingOptions({
+    doc,
+    win: deps.win,
+    getSettings: deps.getSettings,
+    saveSettings: deps.saveSettings,
+    openMode: deps.openMode,
+    reducedMotion,
+    timers: deps.stepperTimers,
+  });
+  stops.push(() => npOptions.destroy());
+
   const scroller = make('div', 'np-scroll');
-  append(scroller, surpriseBar, empty, layout);
-  append(root, backdrop, scrim, scroller);
+  append(scroller, empty, layout);
+  append(root, tint, backdrop, scrim, scroller, surpriseBar, npOptions.button, npOptions.panel);
   host.appendChild(root);
 
   /* -- State kept between renders -- */
@@ -625,6 +664,7 @@ export function mountNowPlaying(host, options = {}) {
     backdropImg.removeAttribute('src');
     backdrop.hidden = true;
     root.classList.remove('has-picture');
+    syncBackdropLayers();
   }
 
   // The user's own station picture first, then the item's relay artwork,
@@ -689,6 +729,7 @@ export function mountNowPlaying(host, options = {}) {
     backdropImg.setAttribute('src', url);
     backdrop.hidden = false;
     root.classList.add('has-picture');
+    syncBackdropLayers();
   }
 
   const computerPicture = createComputerArtworkSwap(doc, (url) => {
@@ -867,6 +908,29 @@ export function mountNowPlaying(host, options = {}) {
     if (root.dataset.backgroundBlur !== blur) root.dataset.backgroundBlur = blur;
   }
 
+  // What is drawn behind the content: the cover (when the mode has one and a
+  // picture loaded), the ambient tint in its place (a cover mode, an item,
+  // no picture), and the Visualizer layer (its own controller adds
+  // has-viz-bg). Either class puts the plate behind the text (the CSS).
+  function syncBackdropLayers() {
+    const display = nowPlayingDisplay(deps.getSettings?.());
+    if (root.dataset.background !== display.background) root.dataset.background = display.background;
+    root.style?.setProperty?.('--np-cover-opacity', String(nowPlayingLevelOpacity(display.coverLevel)));
+    const picture = root.classList.contains('has-picture');
+    const tinted = display.cover && Boolean(current) && !picture;
+    backdrop.hidden = !(display.cover && picture);
+    tint.hidden = !tinted;
+    root.classList.toggle('has-tint', tinted);
+    root.classList.toggle('has-backdrop', display.cover && (picture || tinted));
+    details.hidden = !display.details;
+  }
+
+  function syncBackdrop() {
+    syncBackdropBlur();
+    syncBackdropLayers();
+    npOptions.sync();
+  }
+
   function clearTick() {
     if (tick !== null) deps.clearTimer(tick);
     tick = null;
@@ -893,6 +957,7 @@ export function mountNowPlaying(host, options = {}) {
     const item = activeItem();
     const v = view();
     current = item || null;
+    syncShuffleBadge();
     root.dataset.state = v.empty ? 'empty' : 'playing';
     empty.hidden = !v.empty;
     layout.hidden = v.empty;
@@ -903,6 +968,7 @@ export function mountNowPlaying(host, options = {}) {
       syncWiki(null);
       renderFacts([]);
       clearTick();
+      syncBackdropLayers();
       return;
     }
     setText(kind, v.kind);
@@ -916,11 +982,13 @@ export function mountNowPlaying(host, options = {}) {
     setText(artInitials, v.initials);
     artInitials.hidden = !v.initials;
     art.style?.setProperty?.('--ph-hue', String(v.hue));
+    root.style?.setProperty?.('--np-tint-hue', String(v.hue));
     art.classList.toggle('is-logo', v.logo);
     renderSong(v.song);
     setText(detailsHeading, isComputerItem(item) ? 'File details' : isWebBookmarkItem(item) ? 'Web details' : NOW_PLAYING_TEXT.detailsHeading);
     renderFacts(v.rows);
     syncPicture(item);
+    syncBackdropLayers();
     syncBest(item);
     syncWiki(item);
     syncTick();
@@ -1048,6 +1116,10 @@ export function mountNowPlaying(host, options = {}) {
     loadPlaylistBadgeNames(deps.getFavorites(), activeItem());
     render();
   }
+  function syncShuffleBadge() {
+    shuffleBadge.hidden = !isComputerItem(current) || current._extra?.computer?.kind === 'Audiobook' || !isComputerShuffle();
+  }
+  stops.push(onComputerShuffleChange(syncShuffleBadge));
   on('current-item', refreshStation);
   on('playing-change', render);
   on(PLAYER_SILENT_CHANGE, syncMeter);
@@ -1073,7 +1145,7 @@ export function mountNowPlaying(host, options = {}) {
   on('settings-change', () => {
     syncSurprise();
     syncTabLinks();
-    syncBackdropBlur();
+    syncBackdrop();
     syncMeterLook();
     syncBest(current);
     syncWiki(current);
@@ -1123,11 +1195,65 @@ export function mountNowPlaying(host, options = {}) {
 
   syncSurprise();
   syncTabLinks();
-  syncBackdropBlur();
+  syncBackdrop();
   syncMeterLook();
   refreshStation();
   if (deps.getBrowserState?.()?.ready === true && typeof deps.fetchBrowserState === 'function') {
     void deps.fetchBrowserState().catch(() => {});
+  }
+
+  // The Visualizer behind the tab: its own controller (the Tuner's, made
+  // general) adds a dimmed layer under the scrim while it is wanted, follows
+  // the strength through the layer's opacity only, and hands the live
+  // Visualizer on when the tab is left for the Visualizer or for a Tuner
+  // that shows it too. Nothing of the Visualizer loads until it is wanted.
+  const detachBackdrop = deps.attachBackdrop?.(root, {
+    owner: NOW_PLAYING_MODE,
+    mode: NOW_PLAYING_MODE,
+    layerClass: 'np-viz-bg',
+    activeClass: 'has-viz-bg',
+    doc,
+    // The app as this tab sees it (its own deps, so tests can stand in).
+    state: () => ({
+      mode: deps.getMode(),
+      settings: deps.getSettings() || {},
+      isPlaying: deps.isPlaying() === true,
+      currentItem: deps.getCurrentItem(),
+    }),
+    on: deps.subscribe,
+    save: deps.saveSettings,
+    browserPlaying: () => deps.isBrowserPlaying?.() === true,
+    onBrowser: deps.subscribeBrowserState,
+    load: deps.visualizerLoad,
+    signal: () => deps.signal,
+    setTimer: deps.setTimer,
+    clearTimer: deps.clearTimer,
+    wanted: (appState, context) => nowPlayingVisualizerWanted(appState, { ...context, reducedMotion: reducedMotion() }),
+    armed: (appState) => {
+      const settings = appState.settings || {};
+      return backgroundHasVisualizer(settings.nowPlayingBackground) && settings.visualizerNoticeSeen === true
+        && !reducedMotion() && tunerBackgroundAllowsPlayback(appState.currentItem);
+    },
+    level: (appState) => nowPlayingLevelOpacity(nowPlayingDisplay(appState.settings).visualizerLevel),
+    insert: (parent, layer) => {
+      if (typeof parent.insertBefore === 'function') parent.insertBefore(layer, scrim);
+      else parent.appendChild(layer);
+    },
+    handoff: (appState, context) => appState.mode === 'visualizer'
+      || (appState.mode === 'tuner' && TUNER_BACKGROUND_RELEASED && tunerBackgroundWanted(appState, context)),
+  });
+  if (typeof detachBackdrop === 'function') stops.push(() => detachBackdrop());
+  // The system's reduced-motion choice can change while the tab is open.
+  let motionQuery = null;
+  try { motionQuery = deps.win?.matchMedia?.('(prefers-reduced-motion: reduce)') || null; } catch (_) { motionQuery = null; }
+  if (typeof motionQuery?.addEventListener === 'function') {
+    const onMotion = () => {
+      if (destroyed) return;
+      detachBackdrop?.refresh?.();
+      npOptions.sync();
+    };
+    motionQuery.addEventListener('change', onMotion);
+    stops.push(() => motionQuery.removeEventListener('change', onMotion));
   }
 
   function destroy() {
@@ -1155,11 +1281,14 @@ export function mountNowPlaying(host, options = {}) {
     destroy,
     meter,
     parts: {
-      empty, layout, surpriseToggle, surpriseArea, title, kind, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
+      empty, layout, surpriseToggle, surpriseArea, title, kind, shuffleBadge, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
       announcer, part, detailsHeading, facts, convertedCopy, bestHost, wiki, wikiHeading, wikiBody, wikiCredit, art, artImg, artInitials, backdrop, backdropImg, meterBox, canvas, mutedLabel, libraryBtn, tunerBtn,
       meterToggle, meterPanel, meterStyleSelect, meterReset,
+      tint, scrim, scroller, surpriseBar, details,
+      optionsBtn: npOptions.button, optionsPanel: npOptions.panel, options: npOptions.parts,
       meterPaletteChips: meterPalettes.chips, meterBandChips: meterBands.chips, meterPeakChips: meterHolds.chips,
     },
+    optionsPopover: npOptions,
     get timerPending() { return tick !== null || copyTimer !== null; },
     get pictureLoading() { return Boolean(picture.abort); },
     get destroyed() { return destroyed; },

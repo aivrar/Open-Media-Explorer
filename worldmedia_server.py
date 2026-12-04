@@ -187,11 +187,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.6"
+APP_VERSION = "0.2.7"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.6 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.7 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -346,7 +346,7 @@ CATALOG_BODY_LIMITS = {
     "/api/v1/backup/create": 1024,
     "/api/v1/computer/folders/add": 16 * 1024,
     "/api/v1/computer/folders/remove": 1024,
-    "/api/v1/computer/scan": 1024,
+    "/api/v1/computer/scan": 32 * 1024,
     "/api/v1/computer/stars": 4 * 1024 * 1024,
     "/api/v1/computer/play": 1024,
     "/api/v1/computer/loudness": 1024,

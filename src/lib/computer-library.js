@@ -72,6 +72,7 @@ export function createComputerLibrary({
   const listeners = new Set();
   const errors = new Map();
   const pendingLoudness = new Map();
+  const missingRescans = new Map();
   let session = null;
   let preload = null;
   let viewOpen = false;
@@ -196,7 +197,7 @@ export function createComputerLibrary({
           return;
         }
       }
-      const isManualFinish = manualRescanPending && !scanRunning;
+      const isManualFinish = manualRescanPending && !scanRunning && !scope.statusPending && job.full;
       if (finishRefresh === final) finishRefresh = null;
       if (isManualFinish) manualRescanPending = false;
       staleOnClose = false;
@@ -258,7 +259,7 @@ export function createComputerLibrary({
     }, POLL_MS * 2 ** Math.min(3, Math.max(0, statusFailures - 1)));
   }
 
-  async function updateStatus(scope, action) {
+  async function updateStatus(scope, action, target) {
     const initialFetch = !state.loaded && (action === 'open' || action === 'retry')
       ? fetchLibrary(scope) : null;
 
@@ -268,18 +269,18 @@ export function createComputerLibrary({
     let ok;
     if (starting || cancelling) {
       if (!cancelling) {
-        firstScan = false;
-        scope.actions.delete('start');
+        if (action !== 'retry') scope.lastScan = target;
+        if (!scope.lastScan?.folderId) firstScan = false;
       }
       let receivedStatus = false;
-      const manual = action === 'start' && manualRescanPending;
       const runScanAction = cancelling ? cancelScan
-        : (options) => startScan(manual ? { ...options, manual: true } : options);
+        : (options) => startScan({ ...options, ...scope.lastScan });
       ok = await request(scope, cancelling ? 'cancel' : 'start', runScanAction, (status) => {
         receivedStatus = typeof status?.scanning === 'boolean';
         if (receivedStatus) applyStatus(status);
       });
       if (ok && !receivedStatus && session === scope) ok = await request(scope, 'status', readStatus, applyStatus);
+      if (!ok && !viewOpen && !scope.actions.size && !scanRunning) manualRescanPending = false;
     } else ok = await request(scope, 'status', readStatus, applyStatus);
     return { ok, initialFetch };
   }
@@ -297,11 +298,12 @@ export function createComputerLibrary({
     closeDetachedIfIdle(scope);
   }
 
-  function run(scope, action) {
+  function run(scope, action, target) {
     if (session !== scope) return;
     if (scope.statusPending) {
-      if (action === 'folders' || ((action === 'cancel' || action === 'start') && action !== scope.action)) {
-        scope.actions.add(action);
+      if (action === 'folders' || action === 'cancel' || action === 'start') {
+        const key = JSON.stringify([action, target]);
+        if (key !== scope.actionKey) scope.actions.set(key, [action, target]);
       }
       return scope.update;
     }
@@ -309,18 +311,19 @@ export function createComputerLibrary({
       clearTimer(scope.timer);
       scope.timer = null;
     }
-    scope.action = action;
+    scope.actionKey = JSON.stringify([action, target]);
     scope.statusPending = true;
     scope.update = Promise.resolve().then(() => {
-      if (session === scope) return updateStatus(scope, action);
+      if (session === scope) return updateStatus(scope, action, target);
     }).then((result) => {
       scope.statusPending = false;
       if (session !== scope) return;
       // Keep polling and allow scan controls while the library is downloading.
-      const next = scope.actions.values().next().value;
+      const next = scope.actions.keys().next().value;
       if (next) {
+        const args = scope.actions.get(next);
         scope.actions.delete(next);
-        run(scope, next);
+        run(scope, ...args);
       } else schedule(scope);
       return updateLibrary(scope, action, result);
     });
@@ -332,7 +335,16 @@ export function createComputerLibrary({
   }
 
   function newScope() {
-    return { controller: new AbortController(), timer: null, library: null, folderVersion: 0, actions: new Set() };
+    return { controller: new AbortController(), timer: null, library: null, folderVersion: 0, actions: new Map() };
+  }
+
+  function rescanFolder(folderId = '', subdir = '') {
+    if (!session) {
+      session = preload || newScope();
+      preload = null;
+    }
+    manualRescanPending = true;
+    return run(session, 'start', folderId ? { manual: true, folderId, subdir } : { manual: true });
   }
 
   return {
@@ -353,8 +365,9 @@ export function createComputerLibrary({
       return () => listeners.delete(fn);
     },
     openComputerLibrary() {
+      if (session && viewOpen) return session.update;
       viewOpen = true;
-      if (session) return session.update;
+      if (session) return firstScan ? run(session, 'start') : session.update;
       session = preload || newScope();
       preload = null;
       return act('open');
@@ -376,8 +389,22 @@ export function createComputerLibrary({
       if (session && state.loaded) return fetchLibrary(session);
       if (state.loaded) staleOnClose = true;
     },
-    markFileMissing(id) {
+    markFileMissing(id, scope) {
       if (id && !state.missingFiles.has(id)) publish({ missingFiles: new Set([...state.missingFiles, id]) });
+      if (scope?.folder) {
+        const rel = scope.rel || '';
+        const subdir = rel.slice(0, Math.max(0, rel.lastIndexOf('/')));
+        const key = JSON.stringify([scope.folder, subdir]);
+        const time = now();
+        for (const [recent, until] of missingRescans) {
+          if (until <= time) missingRescans.delete(recent);
+        }
+        if (!missingRescans.has(key)) {
+          missingRescans.set(key, time + 5_000);
+          void rescanFolder(scope.folder, subdir);
+        }
+        return;
+      }
       if (session) void fetchLibrary(session);
     },
     acceptLoudness(entry, fields) {
@@ -405,10 +432,8 @@ export function createComputerLibrary({
         publish({ items, missingFiles, artGeneration });
       }
     },
-    rescan() {
-      manualRescanPending = true;
-      return act('start');
-    },
+    rescan: () => rescanFolder(),
+    rescanFolder,
     cancel: () => act('cancel'),
     foldersChanged(folders) {
       if (!session) return;

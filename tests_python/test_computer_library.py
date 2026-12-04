@@ -105,6 +105,31 @@ class ComputerLibraryTests(unittest.TestCase):
         self.assertEqual(video["art"], {"file": "Film.JPG"})
         self.assertTrue(all(not item["probed"] for item in (audio, video)))
 
+    def test_scoped_scan_reconciles_only_the_requested_subtree(self):
+        self.create("Set/One/old.mp3", "Set/One/deep/changed.mp3", "Set/OneMore/keep.mp3")
+        other = self.root / "Other"
+        other.mkdir()
+        (other / "elsewhere.mp3").write_bytes(b"old")
+        self.folders.add(str(other))
+        scanner = self.make_scanner()
+        self.scan(scanner)
+        before = {row["rel"]: row for row in scanner.snapshot()["items"]}
+        (self.media / "Set/One/old.mp3").unlink()
+        (self.media / "Set/OneMore/keep.mp3").unlink()
+        (other / "elsewhere.mp3").unlink()
+        self.create("Set/One/new.mp3", "Set/OneMore/ignore.mp3")
+        (self.media / "Set/One/deep/changed.mp3").write_bytes(b"changed")
+        with mock.patch.object(library, "_files_in_directory", wraps=library._files_in_directory) as walk:
+            scanner.start_scan(folder_id=self.folder["id"], subdir="Set/One")
+            status = wait_for_scan(scanner)
+        self.assertIsNone(status["last_error"])
+        self.assertEqual({Path(call.args[0]).name for call in walk.call_args_list}, {"One", "deep"})
+        after = {row["rel"]: row for row in self.make_scanner().snapshot()["items"]}
+        self.assertEqual(set(after), {"Set/One/new.mp3", "Set/One/deep/changed.mp3", "Set/OneMore/keep.mp3", "elsewhere.mp3"})
+        self.assertEqual(after["Set/One/deep/changed.mp3"]["size"], 7)
+        for rel in ("Set/OneMore/keep.mp3", "elsewhere.mp3"):
+            self.assertEqual(after[rel], before[rel])
+
     def test_folder_art_is_indexed_with_descendants_even_without_direct_media(self):
         self.create("Folder.png", "Films/Cover.png", "Films/Movie.png", "Films/Movie.MKV",
                     "Music/Track.mp3", "Elsewhere/Track.mp3")
@@ -246,6 +271,11 @@ class ComputerLibraryTests(unittest.TestCase):
         self.create("Track.mp3")
         scanner = self.make_scanner()
         self.scan(scanner)
+        self.assertEqual([item["rel"] for item in scanner.snapshot()["items"]], ["Track.mp3"])
+        (outside / "Nested").mkdir()
+        (outside / "Nested" / "Hidden.mp3").touch()
+        scanner.start_scan(folder_id=self.folder["id"], subdir="Junction/Nested")
+        self.assertIsNone(wait_for_scan(scanner)["last_error"])
         self.assertEqual([item["rel"] for item in scanner.snapshot()["items"]], ["Track.mp3"])
 
     def test_scan_migrates_legacy_root_and_uses_its_saved_location_after_alias_changes(self):
@@ -1449,6 +1479,20 @@ class ComputerLibraryRouteTests(unittest.TestCase):
                 actual, payload, _ = self.request(method, self.base + suffix, headers, body)
                 self.assertEqual((actual, payload["error"]["code"]), (status, code))
         self.assertFalse(self.store.library._loaded)
+
+    def test_scoped_scan_route_validates_saved_root_and_relative_path(self):
+        identity = self.store.add(str(self.media))["id"]
+        for scope in ({"subdir": "one"}, {"folder_id": "f" * 32}, {"folder_id": None},
+                      *({"folder_id": identity, "subdir": path}
+                        for path in ("../escape", "one/../two", "/other", "C:/other", "one/C:/two", None))):
+            with self.subTest(scope=scope):
+                status, payload, _ = self.request("POST", self.base + "/scan", self.mutation, {"action": "start", **scope})
+                self.assertEqual((status, payload["error"]["code"]), (400, "INVALID_COMPUTER_SCAN"))
+        status, payload, _ = self.request("POST", self.base + "/scan", self.mutation,
+                                          {"action": "start", "folder_id": identity})
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["data"]["scanning"])
+        self.assertEqual(wait_for_scan(self.store.library)["counts"]["audio"], 1)
 
     def test_folder_routes_work_when_index_cannot_open(self):
         self.store.library.path.mkdir()

@@ -137,6 +137,7 @@ export function mountComputerTable(host, {
     let action;
     const cells = columns.map((column) => {
       const cell = doc.createElement('td');
+      cell.dataset.column = column.name.toLowerCase();
       node.append(cell);
       if (column.action) {
         const button = doc.createElement('button');

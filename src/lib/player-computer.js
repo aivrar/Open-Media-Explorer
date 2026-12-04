@@ -46,7 +46,7 @@ function sameComputerDisplay(current, next) {
   const a = current._extra?.computer || {};
   const b = next._extra?.computer || {};
   for (const field of ['artist', 'album', 'duration', 'format', 'formatDetails', 'bitrate', 'hasCover', 'noPicture',
-    'unreadable', 'coverKey', 'artVer', 'episodeTitle', 'kind', 'size', 'mtime']) {
+    'folder', 'rel', 'unreadable', 'coverKey', 'artVer', 'episodeTitle', 'kind', 'size', 'mtime']) {
     if (a[field] !== b[field]) return false;
   }
   return true;
@@ -641,8 +641,10 @@ export function createPlayerComputer(ctx) {
   }
 
   function markMissingComputerFile(item, error) {
-    if (error?.code === 'COMPUTER_FILE_GONE') computerLibrary.markFileMissing(item._extra?.computer?.id);
-    else if (error?.code === 'COMPUTER_FOLDER_OFFLINE' || error?.code === 'COMPUTER_FILE_UNREADABLE') {
+    if (error?.code === 'COMPUTER_FILE_GONE') {
+      const { id, folder, rel } = item._extra?.computer || {};
+      computerLibrary.markFileMissing(id, { folder, rel });
+    } else if (error?.code === 'COMPUTER_FOLDER_OFFLINE' || error?.code === 'COMPUTER_FILE_UNREADABLE') {
       void computerLibrary.refreshAvailability();
     }
   }

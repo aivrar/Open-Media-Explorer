@@ -21,6 +21,7 @@ import {
   renderLibrary, showFavorites, showMyPlaylists, importLocalPlaylist, dropStationPicture, pictureDropTarget,
 } from './modes/library.js';
 import { renderVisualizer } from './modes/visualizer.js';
+import { holdVisualizerHandoff } from './lib/visualizer-slot.js';
 import { setOpenBrowserHandler, subscribeBrowserState } from './lib/browser-client.js';
 import { playClock } from './lib/play-clock.js';
 import { clearPersistenceFailure, initPersistenceNotice, reportPersistenceFailure } from './lib/persistence-notice.js';
@@ -126,20 +127,24 @@ function setMode(mode, options) {
   if (!Object.hasOwn(MODES, mode)) mode = 'library';
   if (!selectTopTab(mode, getState().settings, document.querySelectorAll('.mode-btn'))) return;
   modeGeneration += 1;
+  const releaseHandoff = holdVisualizerHandoff();
   setStateMode(mode);
   const host = document.getElementById('view-host');
   host.innerHTML = '';
   host.dataset.mode = mode;
+  let pending;
   try {
     const modeOptions = mode === 'library'
       ? { showInComputer: (entry) => setMode('computer', { entry }) }
       : mode === 'browser'
         ? { ...(options || {}), openFavorites: (groupId = '') => { showFavorites(groupId); setMode('library'); } }
         : options;
-    MODES[mode](host, modeOptions);
+    pending = MODES[mode](host, modeOptions);
   } catch (err) {
     renderModeError(host, err);
   }
+  if (pending && typeof pending.finally === 'function') pending.finally(releaseHandoff);
+  else releaseHandoff();
   // Library search and Favorites share Computer's snapshot even with its tab hidden.
   if (mode !== 'computer') void computerLibrary.ensureComputerLibrary();
 }

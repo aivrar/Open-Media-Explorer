@@ -429,7 +429,7 @@ test('a mix offers Country for live bands, Show for Music, no Next, and its own 
   const rebuild = tuner.match(/function rebuildSourceSelect\(\) \{[\s\S]*?\n\}/)[0];
   assert.match(rebuild, /if \(isMixedBands\(\)\) \{\n\s+rebuildMixedSourceSelect\(\);\n\s+return;\n\s+\}/);
   const mixed = tuner.match(/function rebuildMixedSourceSelect\(\) \{[\s\S]*?\n\}/)[0];
-  assert.match(mixed, /ui\.countrySel\.hidden = ui\.countryLabel\.hidden = !bands\.some\(isLiveBand\);/);
+  assert.match(mixed, /ui\.countrySel\.hidden = !bands\.some\(isLiveBand\);/);
   assert.match(mixed, /ui\.musicViewLabel\.hidden = ui\.musicViewSel\.hidden = !bands\.includes\('music'\);/);
   assert.match(mixed, /ui\.nextScopeLabel\.hidden = ui\.nextScopeSel\.hidden = true;/);
   assert.match(mixed, /text: 'All selected sources'/);

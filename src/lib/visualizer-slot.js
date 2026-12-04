@@ -1,14 +1,36 @@
 /**
- * One live Visualizer moves between the tab and the Tuner. A mode change
+ * One live Visualizer moves between the tab, the Tuner and Now Playing. A mode change
  * announces the old view's departure before main.js renders the next view
  * in the same turn. Keep the mount (or pending import) through that handoff.
  */
 
 let active = null;
+let handoffHolds = 0;
+let deferredRelease = null;
+
+function flushDeferredRelease() {
+  if (handoffHolds > 0 || !deferredRelease) return;
+  const run = deferredRelease;
+  deferredRelease = null;
+  queueMicrotask(run);
+}
+
+/** Keep a handed-off Visualizer mount alive across an async lazy tab load. */
+export function holdVisualizerHandoff() {
+  let released = false;
+  handoffHolds += 1;
+  return () => {
+    if (released) return;
+    released = true;
+    handoffHolds = Math.max(0, handoffHolds - 1);
+    flushDeferredRelease();
+  };
+}
 
 function close(entry) {
   if (active !== entry) return;
   active = null;
+  entry.pendingMount = null;
   const session = entry.session;
   entry.session = null;
   try { session?.destroy(); } catch (error) { console.error('visualizer teardown failed:', error); }
@@ -22,28 +44,42 @@ export function hostVisualizer(host, { owner, doc, load, options, onError }) {
     entry?.view.leaving
     && !entry.failed
     && entry.view.owner !== owner
-    && !(owner === 'tuner' && entry.session && entry.session.started === false)
+    && !(owner !== 'tab' && entry.session && entry.session.started === false)
   ) {
     entry.view = view;
-    const background = owner === 'tuner';
+    // Every owner but the tab (the Tuner, Now Playing) shows it as a background.
+    const background = owner !== 'tab';
     if (background) {
       if (entry.session) entry.session.setBackground?.(true);
       else entry.root.replaceChildren?.();
     }
     host.append(entry.root);
-    if (!background) entry.session?.setBackground?.(false);
+    if (entry.pendingMount && !entry.session) {
+      const mountVisualizer = entry.pendingMount;
+      entry.pendingMount = null;
+      entry.root.replaceChildren?.();
+      const session = mountVisualizer(entry.root, { ...options(), background });
+      if (active === entry) entry.session = session;
+      else session.destroy();
+    } else if (!background) {
+      entry.session?.setBackground?.(false);
+    }
   } else {
     if (entry) close(entry);
     const root = doc.createElement('div');
     root.className = 'visualizer-root';
     if (owner === 'tab') root.innerHTML = '<div class="boot-state"><p>Loading the visualizer...</p></div>';
     host.append(root);
-    entry = { root, view, session: null };
+    entry = { root, view, session: null, pendingMount: null };
     active = entry;
     load().then(({ mountVisualizer }) => {
-      if (active !== entry || entry.view.leaving) return;
+      if (active !== entry) return;
+      if (entry.view.leaving) {
+        if (handoffHolds > 0) entry.pendingMount = mountVisualizer;
+        return;
+      }
       root.replaceChildren?.();
-      const session = mountVisualizer(root, { ...options(), background: entry.view.owner === 'tuner' });
+      const session = mountVisualizer(root, { ...options(), background: entry.view.owner !== 'tab' });
       if (active !== entry) {
         session.destroy();
         return;
@@ -61,6 +97,10 @@ export function hostVisualizer(host, { owner, doc, load, options, onError }) {
     const release = () => { if (entry.view === view) close(entry); };
     if (!handoff) { release(); return; }
     view.leaving = true;
+    if (handoffHolds > 0) {
+      deferredRelease = release;
+      return;
+    }
     queueMicrotask(release);
   };
 }

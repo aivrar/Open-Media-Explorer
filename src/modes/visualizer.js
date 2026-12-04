@@ -1,8 +1,9 @@
-/** The Visualizer tab and the Tuner share a lazy-loaded Visualizer mount. */
+/** The Visualizer tab, the Tuner and Now Playing share a lazy-loaded Visualizer mount. */
 import { getState, saveSettings, subscribe } from '../lib/state.js';
 import { getAudioSignal } from '../lib/player.js';
 import { isBrowserPlayingAudio } from '../lib/browser-client.js';
 import { TUNER_BACKGROUND_RELEASED, tunerBackgroundWanted } from '../lib/tuner-background.js';
+import { nowPlayingVisualizerWanted, prefersReducedMotion } from '../lib/now-playing-background.js';
 import { hostVisualizer, visualizerHolder } from '../lib/visualizer-slot.js';
 
 const defaultLoad = () => import('../visualizer/visualizer.js');
@@ -49,10 +50,13 @@ export function renderVisualizer(host, options) {
   const on = options?.on || subscribe;
   const unsubscribe = on('mode-change', (mode) => {
     if (mode !== 'visualizer') {
+      const browserPlaying = isBrowserPlayingAudio();
       leaveTab(
-        mode === 'tuner'
-        && TUNER_BACKGROUND_RELEASED
-        && tunerBackgroundWanted(state(), { browserPlaying: isBrowserPlayingAudio() }),
+        (mode === 'tuner'
+          && TUNER_BACKGROUND_RELEASED
+          && tunerBackgroundWanted(state(), { browserPlaying }))
+        || (mode === 'now-playing'
+          && nowPlayingVisualizerWanted(state(), { browserPlaying, reducedMotion: prefersReducedMotion() })),
       );
     }
   });

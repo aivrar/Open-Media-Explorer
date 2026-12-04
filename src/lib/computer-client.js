@@ -29,9 +29,10 @@ export function computerStatus(options = {}) {
   return controlRequest(COMPUTER_ROUTE + '/status', options);
 }
 
-export function startComputerScan({ manual = false, ...options } = {}) {
+export function startComputerScan({ manual = false, folderId = '', subdir = '', ...options } = {}) {
   return controlRequest(COMPUTER_ROUTE + '/scan', {
-    ...options, method: 'POST', body: { action: 'start', ...(manual && { manual: true }) },
+    ...options, method: 'POST',
+    body: { action: 'start', ...(manual && { manual: true }), ...(folderId && { folder_id: folderId }), ...(subdir && { subdir }) },
   });
 }
 

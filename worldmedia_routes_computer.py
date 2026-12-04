@@ -45,18 +45,24 @@ def handle_post(handler, server, path: str, body: dict):
         action = body.get("action")
         manual = body.get("manual", False)
         if (
-            not set(body).issubset({"action", "manual"})
+            not set(body).issubset({"action", "manual", "folder_id", "subdir"})
+            or ("folder_id" in body and not isinstance(body["folder_id"], str))
+            or ("subdir" in body and "folder_id" not in body)
+            or (action == "cancel" and ("folder_id" in body or "subdir" in body))
             or action not in ("start", "cancel")
             or type(manual) is not bool
         ):
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_COMPUTER_SCAN", "Choose start or cancel.")
         library = server.COMPUTER_FOLDERS.library
         if action == "start":
-            if manual:
+            if manual and "folder_id" not in body:
                 server.COMPUTER_ART.purge(remove_files=True)
-            return handler._send_api_success(
-                _computer_library_call(lambda: library.start(manual=manual))
-            )
+            try:
+                status = _computer_library_call(lambda: library.start_scan(
+                    manual=manual, folder_id=body.get("folder_id"), subdir=body.get("subdir", "")))
+            except ValueError as error:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_COMPUTER_SCAN", str(error)) from error
+            return handler._send_api_success(status)
         return handler._send_api_success(_computer_library_call(library.cancel))
     if path == "/api/v1/computer/stars":
         return handler._send_api_success(_computer_stars_call(server.COMPUTER_FOLDERS.stars.update, body))

@@ -38,11 +38,6 @@
 .computer-toolbar { flex-wrap: wrap; }
 .computer-toolbar .btn,
 .computer-toolbar :is(select, input) { min-height: 34px; }
-.computer-shuffle-toggle[aria-pressed="true"] {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent-strong);
-}
 
 .computer-toolbar :is(select, input) {
   min-width: 0;
@@ -573,38 +568,31 @@
   flex: 1 1 0;
   min-width: 0;
   min-height: 0;
-  --computer-music-panel-space: 380px;
-  --computer-music-panel-inset: 16px;
   --computer-music-panel-bottom: calc(var(--computer-clearance) + 14px);
-}
-
-.computer-results-layout.has-music-panel .computer-results .computer-viewport:not(.computer-artist-albums) {
-  scroll-padding-bottom: calc(var(--computer-clearance) + var(--computer-music-panel-space));
-}
-
-.computer-results-layout.has-music-panel .computer-results .computer-viewport:not(.computer-artist-albums) > .computer-grid-space {
-  margin-bottom: var(--computer-music-panel-space);
 }
 
 .computer-music-panel {
   position: absolute;
-  inset-inline-end: var(--computer-music-panel-inset);
-  bottom: var(--computer-music-panel-bottom);
+  top: 0;
+  bottom: 14px;
+  inset-inline-end: 16px;
   z-index: 3;
   display: flex;
   flex-direction: column;
   gap: 8px;
   box-sizing: border-box;
-  width: min(740px, calc(100% - 2 * var(--computer-music-panel-inset)));
-  height: min(360px, 46%);
-  min-height: min(240px, calc(100% - var(--computer-music-panel-bottom) - 12px));
-  max-height: calc(100% - var(--computer-music-panel-bottom) - 12px);
-  padding: 8px 10px 10px;
-  overflow: auto;
+  width: clamp(400px, 36%, 520px);
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  padding: 10px 12px 12px;
+  overflow: hidden;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--bg-elev-1);
   box-shadow: var(--shadow-2);
+  container-type: inline-size;
+  transition: inset-inline-end 200ms ease, inset-inline-start 200ms ease;
   animation: computer-music-panel-in 160ms ease-out;
 }
 .computer-music-panel[hidden] { display: none; }
@@ -616,16 +604,29 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .computer-music-panel { animation: none; }
+  .computer-music-panel { animation: none; transition: none; }
 }
 
 @media (forced-colors: active) {
   .computer-music-panel { border-color: CanvasText; }
 }
 
+.computer-music-panel.is-panel-start {
+  inset-inline-start: 16px;
+  inset-inline-end: auto;
+}
+#app.has-video .computer-results-layout:not(.is-music-panel-video-stack) > .computer-music-panel:not(.is-panel-start) {
+  inset-inline-end: calc(var(--video-w, 320px) + 16px);
+}
+#app.has-video .is-music-panel-video-stack:not(.is-music-panel-compact) > .computer-music-panel {
+  inset-inline-start: 16px;
+  inset-inline-end: auto;
+  max-width: calc(100% - 32px);
+  bottom: min(var(--computer-music-panel-bottom), max(14px, calc(100% - 220px)));
+  overflow: auto;
+}
 .is-music-panel-compact .computer-music-panel {
-  inset-inline: 12px;
-  bottom: calc(var(--computer-clearance) + 12px);
+  inset: 8px 12px var(--computer-music-panel-bottom) 12px;
   width: auto;
 }
 
@@ -638,7 +639,7 @@
 }
 .computer-music-panel-header .btn {
   min-height: 28px;
-  padding-block: 3px;
+  padding: 3px 7px;
 }
 .computer-music-panel > .computer-album-page {
   flex: 1 1 0;
@@ -653,13 +654,15 @@
 .computer-music-panel .computer-album-hero > .computer-music-panel-header {
   align-self: end;
 }
-.is-music-panel-compact .computer-music-panel .computer-album-hero {
-  grid-template-columns: 64px minmax(0, 1fr);
-  row-gap: 8px;
+@container (width < 440px) {
+  .computer-music-panel .computer-album-hero {
+    grid-template-columns: 64px minmax(0, 1fr);
+    row-gap: 8px;
+  }
+  .computer-music-panel .computer-album-hero > .computer-music-panel-header { grid-column: 1 / -1; }
 }
-.is-music-panel-compact .computer-music-panel .computer-album-hero > .computer-music-panel-header {
-  grid-column: 1 / -1;
-  align-self: auto;
+@container (max-width: 540px) {
+  .computer-music-panel .computer-table :is([data-column="format"], [data-column="album"]) { display: none; }
 }
 .computer-music-panel .computer-album-details {
   display: flex;
@@ -682,7 +685,7 @@
   margin-top: 4px;
 }
 .computer-music-panel .computer-album-actions { flex-wrap: wrap; }
-.computer-music-panel .computer-table-scroll { min-height: 96px; }
+.computer-music-panel .computer-table-scroll { min-height: 0; }
 .computer-music-panel .computer-table { min-width: 0; }
 .computer-music-panel .computer-table :is(th, td):not(.computer-star-column) { padding-inline: 6px; }
 .computer-music-panel .computer-table [data-column="track"] { width: 42px; }

@@ -21,11 +21,14 @@ import { COPIED_LABEL, COPY_FAILED, COPY_LABEL } from '../src/lib/song-log-panel
 import { fakeMotion, fakeResizeObserverWin } from './helpers/visualizer-fakes.js';
 import { createClockHarness, fakeAnalyser } from './helpers/signal-harness.js';
 import { createAudioSignal } from '../src/lib/audio-signal.js';
-import { makeComputerItem } from '../src/lib/computer-play.js';
+import { isComputerShuffle, makeComputerItem, setComputerShuffle } from '../src/lib/computer-play.js';
 import { invalidateControlSession } from '../src/lib/capture-client.js';
 import { renamePlaylist, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
 import { subscribe } from '../src/lib/state.js';
 import { catalogScheduler } from '../src/lib/catalog-scheduler.js';
+import { visualizerHolder } from '../src/lib/visualizer-slot.js';
+import { NOW_PLAYING_OPTIONS_TEXT } from '../src/modes/now-playing-options.js';
+import { NOW_PLAYING_DISPLAY_DEFAULTS } from '../src/lib/now-playing-background.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -282,6 +285,13 @@ class FakeEl extends EventTarget {
   hasAttribute(name) { return this.attributes.has(name); }
   removeAttribute(name) { this.attributes.delete(name); }
   appendChild(child) { this.children.push(child); return child; }
+  append(...nodes) { for (const node of nodes) this.appendChild(node); }
+  insertBefore(child, ref) {
+    const at = this.children.indexOf(ref);
+    if (at < 0) this.children.push(child); else this.children.splice(at, 0, child);
+    return child;
+  }
+  contains(node) { return node === this || this.all().includes(node); }
   replaceChildren(...children) { this.children = children; }
   remove() { this.removed = true; }
   set innerHTML(html) { this.html = html; }
@@ -339,7 +349,7 @@ function harness({
   item = null, playing = false, title = '', favorite = false, names = new Map(), groups = null,
   custom = '', customFails = false, resolveTo = '', clipboard = undefined, openMode = () => {},
   bestStream = () => null, settings = {}, makeSignal = null, loadImage = null, random, randomNumber,
-  isComputerPlaybackConverted = () => false,
+  isComputerPlaybackConverted = () => false, extra = {},
 } = {}) {
   const bus = fakeBus();
   const docListeners = new Map();
@@ -441,6 +451,7 @@ function harness({
     openMode,
     setTimer: (fn, ms) => { const timer = { fn, ms }; timers.add(timer); return timer; },
     clearTimer: (timer) => { timers.delete(timer); },
+    ...extra,
   };
   const host = new FakeEl('main');
   const view = mountNowPlaying(host, deps);
@@ -466,6 +477,31 @@ function surpriseControls(surpriseArea) {
   const [, timer, nextBtn, countdown] = timingGroup.children;
   return { radio, tv, video, audio, country, tag, source, timer, nextBtn, countdown, status };
 }
+
+test('Now Playing updates its Computer shuffle badge and releases the listener on destroy', (t) => {
+  const previous = isComputerShuffle();
+  t.after(() => setComputerShuffle(previous));
+  setComputerShuffle(false);
+  const item = makeComputerItem({ id: 'local', kind: 'audio', title: 'Track' });
+  const { view, state, bus } = harness({ item, playing: true });
+  t.after(() => view.destroy());
+  const badge = view.parts.shuffleBadge;
+  assert.equal(badge.hidden, true);
+  setComputerShuffle(true);
+  assert.equal(badge.hidden, false);
+  state.item = radio();
+  bus.emit('current-item');
+  assert.equal(badge.hidden, true);
+  state.item = makeComputerItem({ id: 'book', kind: 'audio', ext: 'm4b' });
+  bus.emit('current-item');
+  assert.equal(badge.hidden, true);
+  state.item = item;
+  bus.emit('current-item');
+  assert.equal(badge.hidden, false);
+  view.destroy();
+  setComputerShuffle(false);
+  assert.equal(badge.hidden, false);
+});
 
 test('Surprise drops late picks after Next, another play, Pause, or Stop', async (t) => {
   const local = makeComputerItem({ id: 'current', kind: 'audio', title: 'Track' });
@@ -1596,13 +1632,16 @@ test('the tab sits after Computer and before Visualizer, with its own styles, an
   assert.match(state, /defaultMode: \['library', 'tuner', 'computer', 'about'\]\.includes/);
 });
 
-test('Settings offers the Now Playing blur levels in Appearance', async () => {
+test('Settings no longer lists the Now Playing-only rows (they live in the tab\'s options); the shared rows stay', async () => {
   const settings = await read('src/lib/settings.js');
   const appearance = settings.match(/<h3>Appearance<\/h3>[\s\S]*?<\/section>/)[0];
-  assert.match(appearance, /<label for="settings-now-playing-background-blur">Now Playing background blur<\/label>/);
-  assert.match(appearance, /<select id="settings-now-playing-background-blur" data-field="nowPlayingBackgroundBlur">/);
-  assert.match(settings, /blurSel.value = state.settings.nowPlayingBackgroundBlur;/);
-  assert.match(settings, /blurSel.addEventListener\('change', \(\) => saveSettings\(\{ nowPlayingBackgroundBlur: blurSel.value \}\)\);/);
+  assert.doesNotMatch(settings, /settings-now-playing-background-blur|Now Playing background blur/);
+  assert.doesNotMatch(settings, /settings-now-playing-wikipedia|Wikipedia info on Now Playing/);
+  assert.doesNotMatch(settings, /data-field="nowPlayingBackgroundBlur"|data-field="nowPlayingWikipedia"/);
+  assert.doesNotMatch(settings, /NOW_PLAYING_BACKGROUND_BLUR_LABELS/);
+  assert.match(appearance, /data-field="tunerVisualizerBackground"/);
+  assert.match(appearance, /<label for="settings-sound-meter">Sound meter in the player bar<\/label>/);
+  assert.match(settings, /Show technical source details/);
 });
 
 test('nothing in the tab\'s styles moves, and the backdrop is a still CSS blur', async () => {
@@ -1757,9 +1796,13 @@ function themeVar(css, theme, name) {
 test('text over the blurred picture reads at 4.5:1 or better in every theme, 7:1 for dark text on a light theme, over any picture', async () => {
   const base = await read('src/styles/base.css');
   const css = await read('src/styles/now-playing.css');
-  const scrim = css.match(/\.np-scrim \{[^}]*background: color-mix\(in srgb, var\(--bg\) (\d+)%, transparent\);/);
-  assert.ok(scrim, 'the scrim is the theme background over the picture');
-  const alpha = Number(scrim[1]) / 100;
+  // The text sits on a plate of the theme's background whenever anything
+  // (cover, tint, Visualizer) is drawn behind the tab; the veil only helps.
+  const plate = css.match(/\.np-root\.has-backdrop \.np-info,\s*\.np-root\.has-viz-bg \.np-info \{[^}]*background: color-mix\(in srgb, var\(--bg\) (\d+)%, transparent\);/);
+  assert.ok(plate, 'the plate is the theme background over the picture');
+  assert.doesNotMatch(css, /backdrop-filter/);
+  const alpha = Number(plate[1]) / 100;
+  assert.ok(alpha >= 0.8);
   // The text uses only the theme's main text colour and the tab's dim one.
   const textColors = new Set(css.match(/color: var\(--[a-z-]+\)/g).map((rule) => rule.slice(11, -1)));
   for (const name of textColors) assert.ok(['--text', '--np-dim', '--np-accent'].includes(name), name);
@@ -2122,4 +2165,314 @@ test('Now Playing source and Surprise selection follow playlist loading and rena
   assert.equal(source(), 'Jazz');
   assert.equal(status.textContent, 'Selected from Jazz.');
   assert.equal(h.state.playbackActions, 1);
+});
+
+/* ---------------- Now Playing options, background and sections ---------------- */
+
+const chipOf = (chips, value) => chips.find(([id]) => id === value)[1];
+const pressedOf = (chips) => chips.filter(([, chip]) => chip.getAttribute('aria-pressed') === 'true').map(([id]) => id);
+
+test('the layers sit in order, the Surprise bar is docked at the bottom, and the options button is labelled at the top right', (t) => {
+  const h = harness({ item: radio(), playing: true });
+  t.after(() => h.view.destroy());
+  const { root, parts } = h.view;
+  assert.deepEqual(root.children.map((node) => node.className), [
+    'np-tint', 'np-backdrop', 'np-scrim', 'np-scroll', 'np-surprise', 'np-options-btn', 'np-options',
+  ]);
+  assert.equal(parts.scroller.children.includes(parts.surpriseBar), false, 'not in the scrolling part');
+  const button = parts.optionsBtn;
+  assert.equal(button.tagName, 'BUTTON');
+  assert.equal(button.getAttribute('type'), 'button');
+  assert.equal(button.getAttribute('aria-label'), NOW_PLAYING_OPTIONS_TEXT.button);
+  assert.equal(button.getAttribute('aria-haspopup'), 'dialog');
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+  assert.equal(button.getAttribute('aria-controls'), 'np-options');
+  const panel = parts.optionsPanel;
+  assert.equal(panel.getAttribute('id'), 'np-options');
+  assert.equal(panel.getAttribute('role'), 'dialog');
+  assert.equal(panel.getAttribute('aria-label'), 'Now Playing options');
+  assert.equal(panel.hidden, true);
+  assert.equal(panel.inert, true);
+  button.click();
+  assert.equal(panel.hidden, false);
+  assert.equal(panel.inert, false);
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+  button.click();
+  assert.equal(panel.hidden, true);
+  assert.equal(panel.inert, true);
+});
+
+test('the popover: Escape puts focus back on the button, a press or focus outside closes it, and its page listener lives only while open', (t) => {
+  const h = harness({ item: radio(), playing: true });
+  t.after(() => h.view.destroy());
+  const { optionsBtn: button, optionsPanel: panel, options } = h.view.parts;
+  let focused = 0;
+  button.focus = () => { focused += 1; };
+  const before = h.docListenerCount();
+  button.click();
+  assert.equal(h.docListenerCount(), before + 1, 'the outside listener while open');
+  const outside = (target) => { for (const fn of [...(h.docListeners.get('pointerdown') || [])]) fn({ target }); };
+  outside(chipOf(options.modeChips, 'off'));
+  assert.equal(panel.hidden, false, 'a press inside leaves it open');
+  outside(button);
+  assert.equal(panel.hidden, false, 'its own button toggles it instead');
+  outside(new FakeEl('div'));
+  assert.equal(panel.hidden, true, 'a press outside closes it');
+  assert.equal(h.docListenerCount(), before, 'and its listener goes');
+  assert.equal(focused, 0, 'a press elsewhere keeps focus where it went');
+  // Escape.
+  button.click();
+  const escape = keydown('Escape');
+  panel.dispatchEvent(escape);
+  assert.equal(panel.hidden, true);
+  assert.equal(escape.defaultPrevented, true);
+  assert.equal(focused, 1, 'focus is back on the button');
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+  const closedEscape = keydown('Escape');
+  panel.dispatchEvent(closedEscape);
+  assert.equal(closedEscape.defaultPrevented, false, 'closed: Escape is left to the app');
+  // Focus moving out of it.
+  button.click();
+  panel.dispatchEvent(Object.assign(new Event('focusout'), { relatedTarget: options.reset }));
+  assert.equal(panel.hidden, false, 'focus inside stays open');
+  panel.dispatchEvent(Object.assign(new Event('focusout'), { relatedTarget: h.view.parts.fav }));
+  assert.equal(panel.hidden, true, 'focus outside closes it');
+  button.click();
+  h.view.destroy();
+  assert.equal(h.docListenerCount(), 0, 'nothing left after leaving the tab');
+});
+
+test('Background: Off, Cover, Visualizer, Cover + Visualizer save at once; the strength and blur rows follow the mode', (t) => {
+  const h = harness({ item: radio(), playing: true });
+  t.after(() => h.view.destroy());
+  const { root, parts } = h.view;
+  const { options } = parts;
+  assert.deepEqual(options.modeChips.map(([, chip]) => chip.textContent), ['Off', 'Cover', 'Visualizer', 'Cover + Visualizer']);
+  assert.deepEqual(options.blurChips.map(([, chip]) => chip.textContent), ['Sharp', 'Light', 'Medium', 'Strong']);
+  assert.deepEqual(pressedOf(options.modeChips), ['cover'], 'the default');
+  assert.deepEqual(pressedOf(options.blurChips), ['medium']);
+  assert.equal(options.coverReadout.textContent, '60');
+  assert.equal(options.vizReadout.textContent, '35');
+  assert.equal(root.dataset.background, 'cover');
+  assert.equal(root.style.props.get('--np-cover-opacity'), '0.6');
+  const rows = () => [options.coverRow.hidden, options.blurRow.hidden, options.vizRow.hidden, options.vizNote.hidden];
+  assert.deepEqual(rows(), [false, false, true, true]);
+  chipOf(options.modeChips, 'visualizer').click();
+  assert.equal(h.state.settings.nowPlayingBackground, 'visualizer');
+  assert.equal(root.dataset.background, 'visualizer');
+  assert.deepEqual(rows(), [true, true, false, false]);
+  chipOf(options.modeChips, 'cover-visualizer').click();
+  assert.deepEqual(rows(), [false, false, false, false]);
+  chipOf(options.modeChips, 'off').click();
+  assert.deepEqual(rows(), [true, true, true, true]);
+  assert.equal(root.classList.contains('has-backdrop'), false);
+  chipOf(options.modeChips, 'cover').click();
+  // Blur chips: the old saved values, 'off' read as Sharp.
+  chipOf(options.blurChips, 'off').click();
+  assert.equal(h.state.settings.nowPlayingBackgroundBlur, 'off');
+  assert.equal(root.dataset.backgroundBlur, 'off');
+  assert.deepEqual(pressedOf(options.blurChips), ['off']);
+  // Cover strength: a stepper of 1 to 100, saved at once, only the opacity changes.
+  options.coverUp.dispatchEvent(new Event('click'));
+  assert.equal(h.state.settings.nowPlayingCoverLevel, 61);
+  assert.equal(options.coverReadout.textContent, '61');
+  assert.equal(root.style.props.get('--np-cover-opacity'), '0.61');
+  for (let i = 0; i < 9; i += 1) options.coverGroup.dispatchEvent(keydown('PageDown'));
+  assert.equal(h.state.settings.nowPlayingCoverLevel, 1, 'never below 1');
+  options.coverGroup.dispatchEvent(keydown('End'));
+  assert.equal(h.state.settings.nowPlayingCoverLevel, 100);
+  // Reset: the display defaults back.
+  options.reset.click();
+  for (const [key, value] of Object.entries(NOW_PLAYING_DISPLAY_DEFAULTS)) assert.equal(h.state.settings[key], value, key);
+  assert.deepEqual(pressedOf(options.modeChips), ['cover']);
+  assert.equal(options.coverReadout.textContent, '60');
+});
+
+test('the cover: the picture at the cover strength, the ambient tint without one, the plate behind the text either way', async (t) => {
+  const bare = harness({ item: radio(), playing: true });
+  t.after(() => bare.view.destroy());
+  await settle();
+  const { root, parts } = bare.view;
+  assert.equal(root.classList.contains('has-picture'), false);
+  assert.equal(parts.tint.hidden, false, 'no picture: the tint in its place');
+  assert.equal(root.classList.contains('has-tint'), true);
+  assert.equal(root.classList.contains('has-backdrop'), true);
+  assert.ok(root.style.props.has('--np-tint-hue'));
+  bare.deps.saveSettings({ nowPlayingBackground: 'visualizer' });
+  assert.equal(parts.tint.hidden, true, 'no cover mode: no tint');
+  assert.equal(root.classList.contains('has-backdrop'), false);
+
+  const pictured = harness({ item: radio(), custom: 'station-image:abc:1', playing: true });
+  t.after(() => pictured.view.destroy());
+  await settle();
+  assert.equal(pictured.view.root.classList.contains('has-picture'), true);
+  assert.equal(pictured.view.parts.backdrop.hidden, false);
+  assert.equal(pictured.view.parts.tint.hidden, true);
+  assert.equal(pictured.view.root.classList.contains('has-backdrop'), true);
+  pictured.deps.saveSettings({ nowPlayingBackground: 'off' });
+  assert.equal(pictured.view.parts.backdrop.hidden, true, 'Off: no cover');
+  assert.equal(pictured.view.parts.backdropImg.getAttribute('src'), 'blob:station-picture', 'kept, not loaded again');
+  assert.equal(pictured.loads.length, 1);
+  pictured.deps.saveSettings({ nowPlayingBackground: 'cover-visualizer' });
+  assert.equal(pictured.view.parts.backdrop.hidden, false);
+
+  // Nothing playing: nothing behind.
+  const none = harness();
+  t.after(() => none.view.destroy());
+  assert.equal(none.view.parts.tint.hidden, true);
+  assert.equal(none.view.root.classList.contains('has-backdrop'), false);
+});
+
+test('Sections: File / stream details and About (Wikipedia) switch at once', (t) => {
+  const h = harness({ item: radio(), playing: true });
+  t.after(() => h.view.destroy());
+  const { details, options } = h.view.parts;
+  assert.equal(options.detailsSwitch.checked, true);
+  assert.equal(options.wikiSwitch.checked, true);
+  assert.equal(details.hidden, false);
+  options.detailsSwitch.checked = false;
+  options.detailsSwitch.dispatchEvent(new Event('change'));
+  assert.equal(h.state.settings.nowPlayingDetails, false);
+  assert.equal(details.hidden, true);
+  options.wikiSwitch.checked = false;
+  options.wikiSwitch.dispatchEvent(new Event('change'));
+  assert.equal(h.state.settings.nowPlayingWikipedia, false);
+  assert.equal(h.view.parts.wiki.hidden, true);
+  // Changed elsewhere (a restored profile): the switches follow.
+  h.deps.saveSettings({ nowPlayingDetails: true });
+  assert.equal(options.detailsSwitch.checked, true);
+  assert.equal(details.hidden, false);
+});
+
+function vizRig(t, { settings = {}, playing = true, item = radio(), reducedMotion = false } = {}) {
+  const mounts = [];
+  let loads = 0;
+  const opened = [];
+  const h = harness({
+    item, playing, openMode: (mode) => opened.push(mode),
+    settings: { nowPlayingBackground: 'visualizer', visualizerNoticeSeen: true, ...settings },
+    extra: {
+      reducedMotion: () => reducedMotion,
+      visualizerLoad: async () => {
+        loads += 1;
+        return {
+          mountVisualizer(host, options) {
+            const mount = { host, options, destroyed: 0, destroy() { mount.destroyed += 1; } };
+            mounts.push(mount);
+            return mount;
+          },
+        };
+      },
+    },
+  });
+  t.after(() => h.view.destroy());
+  const layer = () => h.view.root.children.find((node) => node.className === 'np-viz-bg' && !node.removed) || null;
+  return { h, mounts, layer, opened, get loads() { return loads; } };
+}
+
+test('the Visualizer behind Now Playing: a layer under the scrim, a background mount on the shared slot, strength through opacity only', async (t) => {
+  const r = vizRig(t, { settings: { nowPlayingVisualizerLevel: 40 } });
+  const { root, parts } = r.h.view;
+  const layer = r.layer();
+  assert.ok(layer);
+  assert.equal(layer.getAttribute('aria-hidden'), 'true');
+  assert.equal(layer.inert, true);
+  assert.equal(layer.style.opacity, '0.4');
+  assert.equal(root.classList.contains('has-viz-bg'), true);
+  assert.deepEqual(root.children.map((node) => node.className).slice(0, 4), ['np-tint', 'np-backdrop', 'np-viz-bg', 'np-scrim']);
+  await settle();
+  assert.equal(r.mounts.length, 1);
+  assert.equal(r.mounts[0].options.background, true, 'drawn as a background');
+  assert.equal(r.mounts[0].options.signal, r.h.signal, 'the tab\'s shared signal');
+  assert.equal(visualizerHolder(), 'now-playing');
+  parts.options.vizUp.dispatchEvent(new Event('click'));
+  assert.equal(r.h.state.settings.nowPlayingVisualizerLevel, 41);
+  assert.equal(layer.style.opacity, '0.41');
+  assert.equal(parts.options.vizReadout.textContent, '41');
+  await settle();
+  assert.equal(r.mounts.length, 1, 'not started again');
+  assert.equal(r.loads, 1);
+  // Cover + Visualizer keeps it; Cover alone takes it away at once.
+  r.h.deps.saveSettings({ nowPlayingBackground: 'cover-visualizer' });
+  assert.equal(r.layer(), layer);
+  r.h.deps.saveSettings({ nowPlayingBackground: 'cover' });
+  assert.equal(r.mounts[0].destroyed, 1);
+  assert.equal(layer.removed, true);
+  assert.equal(root.classList.contains('has-viz-bg'), false);
+  assert.equal(visualizerHolder(), null);
+});
+
+test('the Visualizer behind Now Playing waits for the notice, rests for reduced motion and speech, and leaves with the tab', async (t) => {
+  // The flashing-lights notice not yet accepted: nothing loads; the popover says why and opens the Visualizer.
+  const gate = vizRig(t, { settings: { visualizerNoticeSeen: false } });
+  await settle();
+  assert.equal(gate.layer(), null);
+  assert.equal(gate.loads, 0);
+  const { options } = gate.h.view.parts;
+  assert.equal(options.vizNoteText.textContent, NOW_PLAYING_OPTIONS_TEXT.noticeNote);
+  assert.equal(options.openVisualizer.hidden, false);
+  gate.h.view.parts.optionsBtn.click();
+  options.openVisualizer.click();
+  assert.deepEqual(gate.opened, ['visualizer']);
+  assert.equal(gate.h.view.parts.optionsPanel.hidden, true);
+
+  const reduced = vizRig(t, { reducedMotion: true });
+  await settle();
+  assert.equal(reduced.layer(), null);
+  assert.equal(reduced.loads, 0);
+  assert.equal(reduced.h.view.parts.options.vizNoteText.textContent, NOW_PLAYING_OPTIONS_TEXT.reducedMotionNote);
+  assert.equal(reduced.h.view.parts.options.openVisualizer.hidden, true);
+
+  const speech = vizRig(t, { item: radio({ tags: ['talk radio'] }) });
+  await settle();
+  assert.equal(speech.layer(), null);
+
+  const quiet = vizRig(t, { playing: false });
+  await settle();
+  assert.equal(quiet.layer(), null);
+
+  // Playing: shown; the tab left for the Library: everything goes at once.
+  const r = vizRig(t);
+  await settle();
+  assert.equal(r.h.view.parts.options.vizNoteText.textContent, NOW_PLAYING_OPTIONS_TEXT.playbackNote);
+  assert.equal(r.mounts.length, 1);
+  const subscribed = r.h.bus.count();
+  r.h.state.mode = 'library';
+  r.h.bus.emit('mode-change', 'library');
+  assert.equal(r.mounts[0].destroyed, 1);
+  assert.equal(r.layer(), null);
+  assert.ok(r.h.bus.count() < subscribed, 'the backdrop\'s own listeners are gone');
+  assert.equal(visualizerHolder(), null);
+});
+
+test('the sound stops behind Now Playing: the layer waits out the grace on the tab\'s timer, and destroy clears it', async (t) => {
+  const r = vizRig(t);
+  await settle();
+  r.h.state.playing = false;
+  r.h.bus.emit('playing-change', false);
+  assert.equal(r.mounts[0].destroyed, 0, 'not at once');
+  const grace = [...r.h.timers].find((timer) => timer.ms === 3000);
+  assert.ok(grace, 'the grace wait on the tab\'s timer');
+  r.h.view.destroy();
+  assert.equal(r.mounts[0].destroyed, 1);
+  assert.equal(r.h.timers.size, 0, 'no timer left');
+  assert.equal(r.h.bus.count(), 0);
+});
+
+test('the styles: the bottom Surprise bar, the options button, the plate, and the options sheet loaded apart', async () => {
+  const css = await read('src/styles/now-playing.css');
+  assert.doesNotMatch(css, /@keyframes|animation|transition|backdrop-filter/);
+  assert.match(css, /\.np-root \{[^}]*display: flex;\s*flex-direction: column;/);
+  assert.match(css, /\.np-scroll \{[^}]*flex: 1 1 auto;\s*min-height: 0;/);
+  assert.match(css, /\.np-surprise \{[^}]*border-top: 1px solid var\(--border\);[^}]*border-bottom: 0;/);
+  assert.match(css, /\.np-surprise \{[^}]*margin-bottom: min\(var\(--video-clearance\),/);
+  assert.match(css, /#app\.has-video \.np-surprise \{[^}]*padding-right: calc\(var\(--video-w, 0px\) \+ 34px\);/);
+  assert.match(css, /\.np-options-btn \{[^}]*position: absolute;\s*top: 10px;\s*right: 12px;\s*z-index: 3;[^}]*width: 32px;\s*height: 32px;/);
+  assert.match(css, /\.np-backdrop \{[^}]*opacity: var\(--np-cover-opacity, 0\.6\);/);
+  assert.match(css, /\.np-info \{[^}]*padding: [^;]+;\s*border-radius: [^;]+;/, 'the plate never moves the layout');
+  const source = await read('src/modes/now-playing.js');
+  assert.match(source, /import\('\.\.\/styles\/now-playing-options\.css'\)\.catch\(\(\) => \{\}\);/);
+  const sheet = await read('src/styles/now-playing-options.css');
+  assert.match(sheet, /\.np-options \{[^}]*position: absolute;/);
+  assert.doesNotMatch(sheet, /backdrop-filter/);
 });

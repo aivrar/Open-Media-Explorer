@@ -156,7 +156,7 @@ export function mountComputerCards(host, {
           if (event.defaultPrevented || event.isComposing || event.key !== 'Enter') return;
           event.preventDefault();
           if (event.repeat) return;
-          if (controls) onOpen(item, index);
+          if (controls) onOpen(item, index, event);
           else onPlay(item);
         });
       }

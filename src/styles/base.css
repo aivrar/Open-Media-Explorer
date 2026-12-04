@@ -997,6 +997,11 @@ html, body {
 }
 .player-btn:hover { background: var(--bg-elev-3); }
 .player-btn:active { transform: scale(0.96); }
+.player-shuffle { width: 32px; }
+.player-shuffle[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
 #player-mute .icon-silent,
 #player-mute[data-silent="true"] .icon-sound { display: none; }
 #player-mute[data-silent="true"] .icon-silent { display: block; }
@@ -1175,6 +1180,13 @@ html, body {
   overflow: clip;
   z-index: 20;
 }
+.video-dock.is-leaving {
+  opacity: 0;
+  transform: scale(0.98);
+  transition: opacity 240ms ease, transform 240ms ease;
+  pointer-events: none;
+}
+.video-dock.is-leaving video { height: var(--video-height, auto); }
 .video-dock video {
   width: 100%;
   height: auto;

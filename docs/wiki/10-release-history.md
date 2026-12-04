@@ -4,6 +4,26 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.7
+
+Major polish pass across **Computer**, **Now Playing**, **Tuner**, and **IPTV
+HLS playback**: upgraded the Computer floating drawer into a **full-height
+floating side sheet** (15–20+ songs visible, zero grid reflow/redraw, smart
+opposite-side docking, beside floating video, `240ms` video dock fade-out),
+added **scoped folder/subfolder rescan**, **auto-rescan on deleted local
+files**, an in-panel **Rescan** button, **Shuffle all**, and a live player-bar
+**Shuffle** toggle/indicator + Now Playing badge; redesigned **Now Playing**
+with **Surprise Me** on the bottom, an out-of-the-way top-right **`⋯` options
+popover** unifying Cover / Visualizer / Cover + Visualizer / Off backdrops,
+lush cover visibility over an 84% text plate, Show/Hide **File / stream
+details** and **About (Wikipedia)** toggles, and the shared live **Visualizer**
+backdrop; overhauled **Tuner** into a clean single-row hi-fi receiver (`⋯` View
+popover, segmented pill bands, inset receiver strip with Shuffle/Next/Open,
+borderless preset bank, station-first dial readout); and fixed **Issue #6**'s
+half-open IPTV HLS `Loading...` stall with bounded auto-resume.
+[Release notes](../RELEASE_NOTES_0.2.7.md) ·
+[Verification record](../RELEASE_RECORD_0.2.7.md)
+
 ## v0.2.6
 
 Two quick precision & layout fixes from Issue #6 and Discussion #8: eliminated

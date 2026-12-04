@@ -293,12 +293,12 @@ test('the name uses its padded chord and the needle clears the visible text thro
   });
 
   const samples = [
-    [200, 77.81, 68.97, 20],
-    [256, 101.54, 93.78, 25.6],
-    [304, 121.78, 114.58, 30.4],
-    [380, 154.06, 146.45, 38],
-    [414, 168.55, 160.46, 41.4],
-    [560, 232.07, 223.51, 56],
+    [200, 82.47, 75.93, 20],
+    [256, 106.64, 100.37, 25.6],
+    [304, 126.63, 119.19, 30.4],
+    [380, 158.29, 148.99, 38],
+    [414, 172.74, 162.74, 41.4],
+    [560, 237.77, 227.17, 56],
   ];
   for (const [diameter, singleWidth, doubleWidth, fullLength] of samples) {
     const px = value => {
@@ -336,21 +336,22 @@ test('the name uses its padded chord and the needle clears the visible text thro
       const lines = () => textWidth > width() ? 2 : 1;
       const height = () => number + unit + 2 * gap + lines() * name;
       const top = () => centerY - height() / 2;
-      const nameTop = () => top() + number + unit + 2 * gap;
+      const nameTop = top;
+      const numberTop = () => top() + lines() * name + gap;
       const numberNode = {
-        getBoundingClientRect: () => rect(0.32 * diameter, top(), number),
-        textRects: () => [rect(0.06 * diameter, top(), number)],
+        getBoundingClientRect: () => rect(0.32 * diameter, numberTop(), number),
+        textRects: () => [rect(0.06 * diameter, numberTop(), number)],
       };
       const unitNode = {
-        getBoundingClientRect: () => rect(0.32 * diameter, top() + number + gap, unit),
-        textRects: () => [rect(0.1 * diameter, top() + number + gap, unit)],
+        getBoundingClientRect: () => rect(0.32 * diameter, numberTop() + number + gap, unit),
+        textRects: () => [rect(0.1 * diameter, numberTop() + number + gap, unit)],
       };
       const nameNode = {
         computedStyle: { display: '-webkit-box', lineHeight: String(name) },
         getBoundingClientRect: () => rect(width(), nameTop(), lines() * name),
         textRects: () => lines() === 1
           ? [rect(textWidth, nameTop(), name)]
-          : [rect(width() / 2, nameTop(), name), rect(width(), nameTop() + name, name),
+          : [rect(width(), nameTop(), name), rect(width() / 2, nameTop() + name, name),
             rect(diameter, nameTop() + 2 * name - 1, name)],
       };
       const readout = {

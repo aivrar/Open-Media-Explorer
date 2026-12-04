@@ -409,8 +409,8 @@ test('the dim: the stylesheet uses the designed opacity, and every theme\'s text
   assert.match(rule, /pointer-events: none;/);
   assert.match(tunerCss, /\.tuner-root\.has-viz-bg \{\s*position: relative;\s*isolation: isolate;\s*\}/);
   assert.match(tunerCss, /\.tuner-root\.has-viz-bg > \.tuner-controls \{ background: var\(--bg-elev-1\);/);
-  assert.match(tunerCss, /\.tuner-tone-label,\s*\.tuner-empty \{[^}]*-webkit-text-stroke: 2px var\(--bg\);[^}]*paint-order: stroke fill;/);
-  assert.doesNotMatch(tunerCss, /\.tuner-(?:stage|station-list|tone-label|tone-letter|empty)[^{]*\{[^}]*background:/);
+  assert.match(tunerCss, /\.tuner-station-column \{[^}]*background: color-mix\(in srgb, var\(--bg-elev-1\) 74%, transparent\);/);
+  assert.doesNotMatch(tunerCss, /backdrop-filter/);
   const videoDock = read('src/styles/base.css').match(/\.video-dock \{([^}]*)\}/)[1];
   assert.match(videoDock, /position: absolute;/);
   assert.match(videoDock, /z-index: 20;/);

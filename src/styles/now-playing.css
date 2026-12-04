@@ -7,9 +7,13 @@
 .np-root {
   position: relative;
   height: 100%;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   isolation: isolate;
   container: np / size;
+  /* The cover's strength (Now Playing options), set from the saved level. */
+  --np-cover-opacity: 0.6;
   /* Stars and pressed controls: the accent, a deeper one on light themes
      (set below) so they keep 3:1 against the light scrim. */
   --np-accent: var(--accent);
@@ -25,18 +29,36 @@
   :root:not([data-theme]) .np-root { --np-accent: var(--accent-strong); --np-dim: #33363d; }
 }
 
-/* The background: a blurred copy of the same picture, drawn once (CSS only),
-   under a scrim of the theme's own background colour, so text reads the same
-   over any picture in a dark or a light theme. Without a picture neither is
-   shown and the app's plain background stays. */
+/* The background, back to front: an ambient tint in the item's hue (a cover
+   mode without a picture), a blurred copy of the same picture drawn once
+   (CSS only) at the cover strength, the Visualizer layer (its controller adds
+   it while it plays), and a soft veil at the top and the bottom. The text
+   itself sits on a plate of the theme's background (.np-info below), so it
+   reads the same over any picture or Visualizer frame in every theme.
+   With nothing behind, the app's plain background stays. */
+.np-tint,
 .np-backdrop,
+.np-viz-bg,
 .np-scrim {
   position: absolute;
   inset: 0;
   z-index: 0;
   pointer-events: none;
 }
-.np-backdrop { overflow: hidden; }
+.np-tint {
+  opacity: var(--np-cover-opacity, 0.6);
+  background:
+    radial-gradient(ellipse 70% 60% at 28% 38%, hsl(var(--np-tint-hue, 200) 58% 46% / 0.7), transparent 72%),
+    radial-gradient(ellipse 60% 55% at 82% 78%, hsl(calc(var(--np-tint-hue, 200) + 40) 52% 38% / 0.55), transparent 70%);
+}
+.np-backdrop {
+  overflow: hidden;
+  opacity: var(--np-cover-opacity, 0.6);
+}
+.np-viz-bg {
+  overflow: hidden;
+  opacity: 0.35;
+}
 .np-backdrop-img {
   position: absolute;
   inset: -10%;
@@ -48,32 +70,99 @@
 .np-root[data-background-blur='off'] { --np-background-blur: 0px; }
 .np-root[data-background-blur='light'] { --np-background-blur: 8px; }
 .np-root[data-background-blur='strong'] { --np-background-blur: 56px; }
+/* The veil: deeper at the top and the bottom (the options button and the
+   Surprise bar), lighter in the middle where the picture shows. A sharp
+   cover gets more of it, a strongly blurred one less. */
 .np-scrim {
   display: none;
-  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  --np-veil-edge: 62%;
+  --np-veil-mid: 22%;
+  background: linear-gradient(to bottom,
+    color-mix(in srgb, var(--bg) var(--np-veil-edge), transparent) 0%,
+    color-mix(in srgb, var(--bg) var(--np-veil-mid), transparent) 30%,
+    color-mix(in srgb, var(--bg) var(--np-veil-mid), transparent) 70%,
+    color-mix(in srgb, var(--bg) var(--np-veil-edge), transparent) 100%);
 }
-.np-root.has-picture .np-scrim { display: block; }
+.np-root.has-backdrop .np-scrim,
+.np-root.has-viz-bg .np-scrim { display: block; }
+.np-root[data-background-blur='off'] .np-scrim { --np-veil-edge: 72%; --np-veil-mid: 34%; }
+.np-root[data-background-blur='light'] .np-scrim { --np-veil-edge: 66%; --np-veil-mid: 28%; }
+.np-root[data-background-blur='strong'] .np-scrim { --np-veil-edge: 56%; --np-veil-mid: 16%; }
 
 .np-scroll {
   position: relative;
   z-index: 1;
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: auto;
   padding-bottom: var(--video-clearance);
 }
+/* With the Surprise bar shown, the bar keeps clear of the floating video
+   (below), so the content above it needs no room of its own for it. */
+.np-root:has(> .np-surprise:not([hidden])) > .np-scroll { padding-bottom: 0; }
 
+/* The options button: small and quiet, at the top right of the tab. Its
+   popover's styles load with the tab (now-playing-options.css). */
+.np-options-btn {
+  appearance: none;
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-elev-1) 72%, transparent);
+  color: var(--np-dim);
+  cursor: pointer;
+}
+.np-options-btn:hover,
+.np-options-btn.is-open {
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg-elev-2) 92%, transparent);
+  border: 1px solid var(--border-strong);
+}
+.np-options-btn svg {
+  width: 18px;
+  height: 18px;
+}
+@media (forced-colors: active) {
+  .np-options-btn { border-color: ButtonText; }
+}
+
+/* The Surprise bar, docked at the bottom of the tab. On wide windows a
+   floating video sits beside it on the right; on narrow windows it lifts above
+   the video without pushing off the top of the tab. */
 .np-surprise {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 14px;
   padding: 10px 18px;
+  margin-bottom: min(var(--video-clearance), max(0px, calc(100cqh - 140px)));
   font-size: 12px;
   background: color-mix(in srgb, var(--bg-elev-1) 88%, transparent);
-  border-bottom: 1px solid var(--border);
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+}
+#app.has-video .np-surprise {
+  padding-right: min(calc(var(--video-w, 0px) + 24px), max(18px, calc(100cqw - 220px)));
+}
+@container np (min-width: 720px) {
+  #app.has-video .np-surprise {
+    margin-bottom: 0;
+    padding-right: calc(var(--video-w, 0px) + 34px);
+  }
 }
 .np-surprise[hidden] { display: none; }
 .np-surprise-toggle {
@@ -260,6 +349,30 @@
   display: flex;
   flex-direction: column;
   gap: clamp(10px, 2.2cqmin, 40px);
+  /* Always the same padding and corners, so the plate below comes and goes
+     without moving anything. */
+  padding: clamp(10px, 1.8cqmin, 32px);
+  border-radius: clamp(10px, 1.6cqmin, 28px);
+}
+/* The plate: the theme's own background behind the text whenever something
+   is drawn behind the tab (a cover, the tint or the Visualizer), so every
+   text keeps its contrast over any picture or frame using plain alpha only. */
+.np-root.has-backdrop .np-info,
+.np-root.has-viz-bg .np-info {
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+}
+.np-kind-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5em;
+}
+.np-shuffle-badge {
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  padding: 0.05em 0.5em;
+  color: var(--np-accent);
+  font-size: 0.75em;
 }
 .np-kind,
 .np-label {

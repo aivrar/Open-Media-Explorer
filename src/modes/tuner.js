@@ -15,7 +15,7 @@
 import { browseLiveOne, browsePageOne } from '../lib/search.js';
 import { view as libraryView, addItems as addLibraryItems, PAGE_SIZE as LIBRARY_PAGE_SIZE } from './library/state.js';
 import {
-  BROWSER_BAR_CHANGE, getComputerPlayMessage, isBrowserLeadingBar, playItem,
+  BROWSER_BAR_CHANGE, getComputerPlayMessage, getNowPlaying, isBrowserLeadingBar, playItem,
   showComputerPlayMessage, stop as stopNativePlayer, tunerPlaybackStatus,
 } from '../lib/player.js';
 import {
@@ -47,7 +47,8 @@ import { catalogScheduler, CATALOG_PRIORITY } from '../lib/catalog-scheduler.js'
 import { loadPlaylistBadgeNames, playlistBadgeName } from '../lib/playlists.js';
 import { SOURCES, getSourceLabel } from '../lib/sources.js';
 import { contentBadgeText, filterContentItems, isContentAllowed } from '../lib/content-rating.js';
-import { normalizeTunerCardSize, tunerCardsShowPictures } from '../lib/tuner-card-size.js';
+import { NOW_PLAYING_EVENT } from '../lib/now-playing.js';
+import { TUNER_CARD_SIZES, TUNER_CARD_SIZE_LABELS, normalizeTunerCardSize, tunerCardsShowPictures } from '../lib/tuner-card-size.js';
 import { artworkInitials } from '../lib/initials.js';
 import { expectsPicture, hasPicture } from '../lib/video-picture.js';
 import { createTunerCardArt } from '../lib/tuner-card-art.js';
@@ -366,7 +367,7 @@ function buildShell() {
   ui.root = root;
   // Controls
   const controls = el('div', { className: 'tuner-controls' });
-  const band = el('div', { className: 'tuner-band-switch' });
+  const band = el('div', { className: 'tuner-band-switch tuner-bands', attrs: { role: 'group', 'aria-label': 'Bands' } });
   ui.bandSwitch = band;
   for (const b of [{ id: FAVORITES_BAND, label: '\u2605 Favorites' }, { id: 'radio', label: 'Radio' }, { id: 'tv', label: 'TV' }, ...ownBands, { id: WEB_BAND, label: 'Web' }]) {
     const on = state.selectedBands.includes(b.id);
@@ -380,8 +381,6 @@ function buildShell() {
   }
   controls.appendChild(band);
   const filter = el('div', { className: 'tuner-filter' });
-  ui.countryLabel = el('label', { text: 'Country:' });
-  filter.appendChild(ui.countryLabel);
   ui.countrySel = el('select', { attrs: { 'aria-label': 'Country' } });
   for (const c of COUNTRIES) {
     const opt = el('option', { attrs: { value: c.code }, text: c.label });
@@ -405,7 +404,6 @@ function buildShell() {
       changeListByHand();
     } },
   });
-  filter.appendChild(el('label', { text: 'Source:' }));
   filter.appendChild(ui.sourceSel);
   ui.musicViewLabel = el('label', { text: 'Show:' });
   ui.musicViewSel = el('select', {
@@ -442,7 +440,21 @@ function buildShell() {
   filter.appendChild(ui.nextScopeSel);
   controls.appendChild(filter);
   const tools = el('div', { className: 'tuner-tools' });
-  if (TUNER_BACKGROUND_RELEASED) tools.appendChild(buildVizLevel());
+  ui.viewButton = el('button', {
+    className: 'icon-btn tuner-toggle tuner-view-button',
+    attrs: {
+      type: 'button', 'aria-label': 'View', title: 'View', 'aria-haspopup': 'dialog',
+      'aria-controls': 'tuner-view-panel', popovertarget: 'tuner-view-panel',
+    },
+    text: '\u22ef',
+  });
+  const panel = el('div', {
+    className: 'tuner-view-panel',
+    attrs: { id: 'tuner-view-panel', popover: 'auto', role: 'dialog', 'aria-label': 'View' },
+  });
+  tools.appendChild(ui.viewButton);
+  tools.appendChild(panel);
+  controls.appendChild(tools);
   ui.stationsToggle = el('button', {
     className: 'icon-btn tuner-toggle',
     attrs: {
@@ -460,7 +472,9 @@ function buildShell() {
       keydown: (event) => event.stopPropagation(),
     },
   });
-  tools.appendChild(ui.stationsToggle);
+  ui.stationsToggle.appendChild(el('span', { text: 'Stations' }));
+  ui.stationsToggle.setAttribute('autofocus', '');
+  panel.appendChild(ui.stationsToggle);
   ui.toneToggle = el('button', {
     className: 'icon-btn tuner-toggle tuner-tone-toggle',
     attrs: {
@@ -479,7 +493,17 @@ function buildShell() {
       keydown: (event) => event.stopPropagation(),
     },
   });
-  tools.appendChild(ui.toneToggle);
+  ui.toneToggle.appendChild(el('span', { text: 'Tone knobs' }));
+  panel.appendChild(ui.toneToggle);
+  if (TUNER_BACKGROUND_RELEASED) panel.appendChild(buildVizLevel());
+  ui.cardSizeSelect = el('select', {
+    attrs: { id: 'tuner-card-size' },
+    on: { change: () => saveSettings({ tunerCardSize: ui.cardSizeSelect.value }) },
+  }, ...TUNER_CARD_SIZES.map(value => el('option', { attrs: { value }, text: TUNER_CARD_SIZE_LABELS[value] })));
+  ui.cardSizeSelect.value = state.cardSize;
+  panel.appendChild(el('div', { className: 'tuner-card-size' },
+    el('label', { attrs: { for: 'tuner-card-size' }, text: 'Card size' }), ui.cardSizeSelect));
+
   ui.shuffleToggle = el('button', {
     className: 'icon-btn tuner-toggle tuner-shuffle-toggle',
     attrs: {
@@ -501,7 +525,6 @@ function buildShell() {
       keydown: (event) => event.stopPropagation(),
     },
   });
-  tools.appendChild(ui.shuffleToggle);
   ui.nextBtn = el('button', {
     className: 'icon-btn tuner-toggle tuner-next-btn',
     attrs: {
@@ -516,7 +539,6 @@ function buildShell() {
       keydown: (event) => event.stopPropagation(),
     },
   });
-  tools.appendChild(ui.nextBtn);
   ui.openBrowserBtn = el('button', {
     className: 'btn tuner-open-browser-btn',
     text: 'Open in Browser',
@@ -535,10 +557,13 @@ function buildShell() {
     },
   });
   ui.openBrowserBtn.hidden = true;
-  tools.appendChild(ui.openBrowserBtn);
-  controls.appendChild(tools);
-  ui.playbackText = el('span');
-  ui.playback = el('div', { className: 'tuner-playback' }, ui.playbackText);
+  ui.receiverStation = el('strong', { className: 'tuner-receiver-station' });
+  ui.playbackText = el('span', { className: 'tuner-receiver-program' });
+  ui.receiverStatus = el('span', { className: 'tuner-receiver-status' });
+  ui.playback = el('div', { className: 'tuner-playback' },
+    ui.receiverStatus, el('div', { className: 'tuner-receiver-text' }, ui.receiverStation, ui.playbackText),
+    el('div', { className: 'tuner-transport', attrs: { role: 'group', 'aria-label': 'Playback' } },
+      ui.shuffleToggle, ui.nextBtn, ui.openBrowserBtn));
   controls.appendChild(ui.playback);
   root.appendChild(controls);
 
@@ -970,7 +995,7 @@ function rebuildSourceSelect() {
   const web = isWebBand(state.band);
   const favBand = isFavoritesBand(state.band);
   const isMusic = state.band === 'music';
-  ui.countrySel.hidden = ui.countryLabel.hidden = own || web || favBand;
+  ui.countrySel.hidden = own || web || favBand;
   if (ui.musicViewSel) {
     ui.musicViewLabel.hidden = ui.musicViewSel.hidden = !isMusic;
     ui.musicViewSel.value = state.musicView;
@@ -1073,7 +1098,7 @@ function mixedFavoriteGroupsOf(bands) {
  *  whole mix, My favorites and the categories with a favorite in it. */
 function rebuildMixedSourceSelect() {
   const bands = state.selectedBands;
-  ui.countrySel.hidden = ui.countryLabel.hidden = !bands.some(isLiveBand);
+  ui.countrySel.hidden = !bands.some(isLiveBand);
   if (ui.musicViewSel) {
     ui.musicViewLabel.hidden = ui.musicViewSel.hidden = !bands.includes('music');
     ui.musicViewSel.value = state.musicView;
@@ -2094,14 +2119,21 @@ function paintArtwork(canvas, station, img) {
 
 function showSelectionMessage(text) {
   if (showComputerPlayMessage(text, { transient: true })) return;
-  ui.playback.hidden = false;
-  ui.playbackText.textContent = text;
+  ui.playbackText.textContent = ui.playbackText.title = text;
 }
 
 function syncPlaybackLine() {
-  const message = getComputerPlayMessage();
-  ui.playbackText.textContent = message || '';
-  ui.playback.hidden = !message;
+  const { currentItem } = getState();
+  const web = !currentItem && activeBrowserStop() ? getBrowserState() : null;
+  const station = currentItem?.title || web?.title || state.stations[state.index]?.title || '';
+  const song = getNowPlaying();
+  const program = currentItem && song?.itemId === currentItem.id ? song.title : web?.media_title;
+  const status = web ? (web.muted ? 'Muted' : (web.playing_audio ? 'Playing' : 'Paused')) : tunerPlaybackStatus();
+  const live = status === 'Playing' && currentItem?.delivery === 'live';
+  ui.receiverStation.textContent = ui.receiverStation.title = station;
+  ui.playbackText.textContent = ui.playbackText.title = getComputerPlayMessage() || (program !== station && program) || '';
+  ui.receiverStatus.textContent = ui.receiverStatus.title = live ? 'Live' : status;
+  ui.receiverStatus.classList.toggle('is-playing', status === 'Playing');
 }
 
 // Where each id sits on a mixed dial, found once per list: a big mix is asked
@@ -2474,6 +2506,7 @@ function applyCardSize(size) {
   const next = normalizeTunerCardSize(size);
   if (next === state.cardSize) return;
   state.cardSize = next;
+  ui.cardSizeSelect.value = next;
   ui.root?.setAttribute('data-card-size', next);
   if (!cardPictures()) cardArt.clear();
 }
@@ -2558,9 +2591,14 @@ export function applyTunerLayout(parts, { band, dial, list, empty, columns, plac
   if (placeholder) placeTunerPart(parts.placeholder, placeholder);
   placeTunerPart(parts.dialWrap, dial);
   parts.fitReadout?.();
-  if (!list && parts.listColumn.contains(document.activeElement)) parts.stationsToggle.focus();
+  if (!list && parts.listColumn.contains(document.activeElement)) focusViewControl(parts, parts.stationsToggle);
   parts.listColumn.hidden = !list;
   if (list) {
+    // The panel sits in normal flow. Its absolute children still use stage coordinates.
+    Object.assign(parts.listColumn.style, {
+      marginLeft: list.x + 'px', marginTop: list.y + 'px', width: list.width + 'px',
+      height: caption.y + caption.height - list.y + 'px',
+    });
     placeTunerPart(parts.list, list);
     placeTunerPart(parts.empty, empty || list);
     placeTunerPart(parts.status, caption);
@@ -2570,8 +2608,15 @@ export function applyTunerLayout(parts, { band, dial, list, empty, columns, plac
   if (knobs.length) {
     parts.stage.style.setProperty('--tone-label-font', labelFont + 'px');
     parts.stage.style.setProperty('--tone-glow-scale', knobs[0].knob.width / dial.width);
-  } else if (parts.tone?.column.contains(document.activeElement)) parts.toneToggle.focus();
+  } else if (parts.tone?.column.contains(document.activeElement)) focusViewControl(parts, parts.toneToggle);
   parts.tone?.setLayout(knobs);
+}
+
+function focusViewControl(parts, toggle) {
+  let open = false;
+  try { open = Boolean(toggle?.closest?.(':popover-open')); } catch (_) { open = false; }
+  const button = open ? toggle : parts.viewButton;
+  button?.focus?.();
 }
 
 function syncTunerToggles(settings) {
@@ -2591,7 +2636,7 @@ function syncTunerToggles(settings) {
   }
   if (shown) ui.tone ||= mountToneKnobs(ui.stage);
   else if (ui.tone) {
-    if (ui.tone.column.contains(document.activeElement)) ui.toneToggle.focus();
+    if (ui.tone.column.contains(document.activeElement)) focusViewControl(ui, ui.toneToggle);
     ui.tone.destroy();
     ui.tone = null;
   }
@@ -2667,7 +2712,7 @@ export function renderTuner(host) {
   }), subscribe('tuner-playback-status', (status) => {
     if (status !== 'Loading\u2026' && pendingStart?.itemId === getState().currentItem?.id) pendingStart = null;
     renderStationList();
-  }), subscribe('computer-track-message', syncPlaybackLine));
+  }), subscribe(NOW_PLAYING_EVENT, syncPlaybackLine), subscribe('computer-track-message', syncPlaybackLine));
   subs.push(subscribeComputerLibrary(next => {
     const itemsChanged = snapshot.items !== next.items;
     const artChanged = snapshot.artGeneration !== next.artGeneration;
@@ -2720,6 +2765,7 @@ export function renderTuner(host) {
       || next.media_title !== prev?.media_title
       || next.artwork !== prev?.artwork;
     if (!changed) return;
+    syncPlaybackLine();
     if (isWebBand(state.band)) {
       const liveKey = activeBrowserStop() ? normalizeUrlKey(next.url) : '';
       loadFavoriteStations();

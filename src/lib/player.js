@@ -17,7 +17,7 @@ import { chapterSteps } from '../modes/computer-chapters.js';
 import {
   cancelComputerAdvance, clearComputerQueue, setComputerQueue, computerOpenMessage, computerQueueState,
   resetComputerTrackFailures, isComputerFormatError, moveComputerQueue, isComputerFolderRefusal,
-  playNextComputerQueueEntry,
+  isComputerShuffle, onComputerShuffleChange, playNextComputerQueueEntry, setComputerShuffle,
 } from './computer-play.js';
 import { onStationImagesChange } from './station-images.js';
 import { createPlaybackState } from './player-state.js';
@@ -571,18 +571,59 @@ function syncVideoTrack(video) {
   }
 }
 
-function showVideo(show) {
-  elements.video.hidden = !show;
-  setPictureItem(show ? currentItem : null);
+let cancelVideoFade = null;
+
+function canFadeVideoDock() {
   const app = $('app');
-  if (!show) {
-    elements.video.classList.remove('is-live-video');
-    app?.classList.remove('video-switching');
+  const video = elements.video;
+  const dock = $('video-dock');
+  return Boolean(dock && app?.classList.contains('has-video') && !video.hidden
+    && !document.fullscreenElement
+    && globalThis.window?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === false);
+}
+
+function showVideo(show, { onHidden } = {}) {
+  const app = $('app');
+  const video = elements.video;
+  if (show) {
+    cancelVideoFade?.();
+    video.hidden = false;
+    setPictureItem(currentItem);
+    app?.classList.add('has-video');
+    reserveTunerVideoSpace();
+    videoQuality?.sync();
+    return;
   }
-  app?.classList.toggle('has-video', !!show);
-  if (show) reserveTunerVideoSpace();
-  else tunerVideoHandled = false;
-  if (show) videoQuality?.sync();
+
+  setPictureItem(null);
+  video.classList.remove('is-live-video');
+  app?.classList.remove('video-switching');
+  tunerVideoHandled = false;
+  const dock = $('video-dock');
+  const canFade = canFadeVideoDock();
+  function hide() {
+    video.hidden = true;
+    app?.classList.remove('has-video');
+    cancelVideoFade?.();
+    onHidden?.();
+  }
+  if (!canFade) {
+    hide();
+    return;
+  }
+  if (cancelVideoFade) return;
+  const onEnd = (event) => {
+    if (event.target === dock && event.propertyName === 'opacity') hide();
+  };
+  const timer = setTimeout(hide, 260);
+  cancelVideoFade = () => {
+    clearTimeout(timer);
+    dock.removeEventListener('transitionend', onEnd);
+    dock.classList.remove('is-leaving');
+    cancelVideoFade = null;
+  };
+  dock.addEventListener('transitionend', onEnd);
+  dock.classList.add('is-leaving');
 }
 
 function getActiveEl() {
@@ -1022,6 +1063,7 @@ function pauseFromUser() {
   // A pause during a start is no result for "Did not play last time".
   startOutcome.cancel();
   const el = getActiveEl();
+  if (el === elements?.video && activeStreamKind() === 'hls') playSession.userPaused = true;
   if (isComputerItem(currentItem)) {
     playSession.userPaused = true;
     clearComputerVideoStart();
@@ -1184,7 +1226,7 @@ function noteStartFailure(error, token) {
   reconnectStatus = '';
 }
 
-async function attemptMediaPlay(el) {
+async function attemptMediaPlay(el, { allowAutoplayRetry = true } = {}) {
   const attempt = ++playAttemptToken;
   const generation = playback.generation;
   pendingPlay = { element: el, attempt, generation };
@@ -1205,7 +1247,7 @@ async function attemptMediaPlay(el) {
       await el.play();
     } catch (error) {
       const videoStart = el === elements.video && (!computerPlayback || !computerPlayback.started);
-      if (error?.name !== 'NotAllowedError' || !videoStart
+      if (!allowAutoplayRetry || error?.name !== 'NotAllowedError' || !videoStart
           || playSession.videoAutoplayRetried || playSession.userPaused || attempt !== playAttemptToken
           || !playback.owns(el, generation)) throw error;
       playSession.videoAutoplayRetried = true;
@@ -1280,7 +1322,20 @@ function finishPart(el) {
   }
 }
 
+function syncShuffleControl() {
+  const button = elements?.shuffle;
+  if (!button) return;
+  button.hidden = !isComputerItem(currentItem) || Boolean(partPlayback)
+    || currentItem._extra?.computer?.kind === 'Audiobook' || computerQueueState()?.bookKey != null;
+  const on = isComputerShuffle();
+  if (button.getAttribute('aria-pressed') !== String(on)) {
+    button.setAttribute('aria-pressed', String(on));
+    button.title = on ? 'Shuffle: On' : 'Shuffle: Off';
+  }
+}
+
 function syncPartControls() {
+  syncShuffleControl();
   const local = isComputerItem(currentItem);
   const selection = local ? computerQueueState() : partPlayback;
   const count = selection?.parts?.length ?? selection?.entries?.length ?? 0;
@@ -1322,7 +1377,7 @@ function syncPartControls() {
   }
 }
 
-function bindMediaEvents(el, generation) {
+function bindMediaEvents(el, generation, onHlsReady) {
   unbindMediaEvents(el);
   const owned = (handler) => (event) => {
     if (playback.owns(el, generation)) handler(event);
@@ -1412,6 +1467,7 @@ function bindMediaEvents(el, generation) {
     setMediaAdvancing(getState().isPlaying === true);
   };
   const onPlaying = owned(() => {
+    if (onHlsReady && !el.paused) playSession.userPaused = false;
     if (el === elements.video) clearComputerAudioPoster();
     if (el === elements.video) syncVideoClearance();
     if (computerPlayback) return onComputerPlaying();
@@ -1446,7 +1502,9 @@ function bindMediaEvents(el, generation) {
     syncPlaybackUi('pause');
   };
   const onPaused = owned(() => {
-    if (computerPlayback && !el.error && !el.ended) playSession.userPaused = true;
+    // The native video controls can also pause a playing, rebuffering or recovering HLS channel.
+    const hlsPause = onHlsReady && el.paused && playSession.lastTime != null && !pendingPlay;
+    if ((computerPlayback || hlsPause) && !el.error && !el.ended) playSession.userPaused = true;
     const status = streamFailoverStatus();
     if (status?.state === 'trying' || status?.state === 'playing') {
       publishStreamStatus(null);
@@ -1495,7 +1553,7 @@ function bindMediaEvents(el, generation) {
     if (hlsRecoverySession?.isRecovering) return;
     if ((el.error || pendingPlay?.element !== el) && el === elements.video) {
       if (dashSession?.recoverFixed()) return;
-      if (hlsVideoQuality && !hlsInstance.autoLevelEnabled) {
+      if (hlsVideoQuality && !hlsInstance.autoLevelEnabled && !playSession.userPaused) {
         hlsVideoQuality.resumeAuto();
         hlsRecoverySession?.handleFatal({ fatal: true, type: 'mediaError' });
         return;
@@ -1518,6 +1576,7 @@ function bindMediaEvents(el, generation) {
     ['durationchange', onDurationChange],
     ...(computerPlayback?.hls ? [['canplay', onComputerFrame], ['loadeddata', onComputerFrame]]
       : computerPlayback ? [['canplay', owned(() => seekComputerPosition(el, true))]] : []),
+    ...(onHlsReady ? [['canplay', onHlsReady], ['loadeddata', onHlsReady]] : []),
     ['loadedmetadata', onData],
     ['loadeddata', onData],
     ['progress', onData],
@@ -1653,18 +1712,28 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
   const stale = () => token != null && token !== playToken;
   if (stale()) return;
   invalidatePlaybackOwnership();
-  destroyHls();
-  destroyDash();
-  hideBrokenState();
   const kind = item.stream_kind;
   const videoKind = kind === 'video' || kind === 'hls' || kind === 'dash';
+  if (videoKind || !cancelVideoFade) {
+    destroyHls();
+    destroyDash();
+  }
+  hideBrokenState();
   const target = videoKind ? elements.video : elements.audio;
   const inactive = videoKind ? elements.audio : elements.video;
-  clearMedia(inactive);
+  if (videoKind || !cancelVideoFade) clearMedia(inactive);
   if (!videoKind) {
     reserveSubtitleSlot?.(false);
     releaseVideoClearance();
-    showVideo(false);
+    showVideo(false, {
+      onHidden: () => {
+        if (getActiveEl() !== elements.video) {
+          destroyHls();
+          destroyDash();
+          clearMedia(elements.video);
+        }
+      },
+    });
   }
   // Explicit anonymous mode keeps MediaElementAudioSourceNode origin-clean for
   // HLS/MSE and redirected media served by our same-origin relay. Remove it for
@@ -1678,7 +1747,23 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
   }
   activePlaybackRelayed = relayAvailable;
   const generation = playback.activate(target);
-  bindMediaEvents(target, generation);
+  const publicHls = kind === 'hls' && !computerPlayback;
+  let hlsStartupAttempted = false;
+  let hlsAutoResumeCount = 0;
+  function resumeBufferedHls() {
+    if (!publicHls || !playback.owns(target, generation) || !(target.readyState >= 2)) return;
+    if (playSession.userPaused) {
+      if (hasPicture(target) && $('app')?.classList.contains('video-switching')) syncVideoClearance();
+      return;
+    }
+    if (!hlsStartupAttempted || hlsAutoResumeCount >= 2 || !target.paused || target.ended
+        || playbackProblem || pendingPlay || playSession.stopReason === 'NotAllowedError') return;
+    hlsAutoResumeCount++;
+    attemptMediaPlay(target, { allowAutoplayRetry: false }).catch(error => {
+      if (playback.owns(target, generation)) noteStartFailure(error, token);
+    });
+  }
+  bindMediaEvents(target, generation, publicHls ? resumeBufferedHls : null);
   syncPlayerSilence();
   const eqPreparation = await prepareEqualizer(target, currentItem || item, relayAvailable);
   if (stale() || !playback.owns(target, generation)) return;
@@ -1731,8 +1816,9 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
               setSourceLine(message, { status: true });
             },
             onRecovered: () => {
-              if (!playback.owns(target, generation)) return;
-              attemptMediaPlay(target).catch(() => {});
+              if (playSession.userPaused) return;
+              hlsStartupAttempted = true;
+              resumeBufferedHls();
             },
             selectLowerRendition: qualitySource.lower,
             fallBackToAuto: () => videoQuality?.fallBack(qualitySource),
@@ -1749,6 +1835,7 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
             if (frag.type === 'main' && playback.owns(target, generation)) {
               qualitySource.fragmentReady(frag.level);
             }
+            resumeBufferedHls();
           });
           instance.on(HlsLib.Events.LEVEL_SWITCHED, (_evt, data) => {
             if (stale() || !playback.owns(target, generation) || !streamAddressesCurrent()) return;
@@ -1785,7 +1872,7 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
           instance.loadSource(item.stream_url);
           instance.attachMedia(elements.video);
           instance.on(HlsLib.Events.ERROR, (_evt, data) => {
-            if (data?.fatal && playback.owns(target, generation)) {
+            if (data?.fatal && !playSession.userPaused && playback.owns(target, generation)) {
               qualitySource.resumeAuto();
               hlsRecoverySession?.handleFatal(data);
             }
@@ -1855,17 +1942,23 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
       });
       if (stale() || !playback.owns(target, generation)) return;
     }
-    if (computerPlayback && playSession.userPaused) {
+    if ((computerPlayback || publicHls) && playSession.userPaused) {
+      if (publicHls) resumeBufferedHls();
       setMediaPriority(false);
-      syncPlaybackUi('computer-paused');
+      syncPlaybackUi('paused-during-start');
       return;
     }
+    // Recovery can already have requested play while the startup cushion filled.
+    if (publicHls && hlsStartupAttempted
+        && (pendingPlay || !target.paused || playSession.stopReason === 'NotAllowedError')) return;
+    hlsStartupAttempted = publicHls;
     try {
       playbackStarted = await attemptMediaPlay(target);
     } catch (e) {
       if (pausedDuringStart(e, token)) {
         syncPlaybackUi('paused-during-start');
-      } else if (playback.owns(target, generation) && !hlsRecoverySession?.isRecovering) {
+      } else if (playback.owns(target, generation)
+          && (!hlsRecoverySession?.isRecovering || e?.name === 'NotAllowedError')) {
         if (computerPlayback) return handleComputerMediaError(target, e);
         console.warn('video play() rejected:', e);
         noteStartFailure(e, token);
@@ -2050,6 +2143,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   reserveVideoClearance(item);
   const keepVideo = expectsPicture(item) && !elements.video.hidden && !!$('app')?.classList.contains('has-video');
   if (keepVideo) {
+    cancelVideoFade?.();
     const app = $('app');
     if (!document.fullscreenElement && !app?.classList.contains('video-switching')) {
       const height = elements.video.getBoundingClientRect?.().height;
@@ -2088,17 +2182,36 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   else computerTracks?.reset();
   reserveSubtitleSlot?.(!local && (item.type === 'tv' || item.type === 'video'));
   invalidatePlaybackOwnership();
-  destroyHls();
+  const fadeOutgoingVideo = !keepVideo && canFadeVideoDock();
+  if (fadeOutgoingVideo) {
+    try { hlsInstance?.stopLoad?.(); } catch (_) {}
+  } else {
+    destroyHls();
+    destroyDash();
+  }
   releaseComputerSession();
-  destroyDash();
   clearMedia(elements.audio);
-  clearMedia(elements.video);
+  if (keepVideo) {
+    clearMedia(elements.video);
+  } else {
+    try { elements.video.pause(); } catch (_) {}
+  }
   // Ordinary starts always use the original radio element and its relay/CORS path.
   if (prepared || elements.audio.id !== 'audio-el') {
     [elements.audio, elements.standby] = [elements.standby, elements.audio];
   }
   applyComputerLevelling(null, { immediate: true });
-  if (!keepVideo) showVideo(false);
+  if (!keepVideo) {
+    showVideo(false, {
+      onHidden: () => {
+        if (getActiveEl() !== elements.video) {
+          destroyHls();
+          destroyDash();
+          clearMedia(elements.video);
+        }
+      },
+    });
+  }
   currentItem = item;
   computerStartAt = local && Number.isFinite(startAt) && startAt >= 0 ? startAt : undefined;
   computerPlayback = null;
@@ -2503,18 +2616,31 @@ export function stop() {
   if (isComputerItem(currentItem)) setSourceLine('');
   releaseRelay(0);
   invalidatePlaybackOwnership();
-  destroyHls();
+  const fadeOutgoingVideo = canFadeVideoDock();
+  if (fadeOutgoingVideo) {
+    try { hlsInstance?.stopLoad?.(); } catch (_) {}
+  } else {
+    destroyHls();
+    destroyDash();
+  }
   releaseComputerSession();
   computerPlayback = null;
-  destroyDash();
   clearMedia(elements.audio);
-  clearMedia(elements.video);
+  try { elements.video.pause(); } catch (_) {}
   applyComputerLevelling(null, { immediate: true });
   activePlaybackRelayed = false;
   invalidateArtwork();
   hideBrokenState();
   applyBarVisibility();
-  showVideo(false);
+  showVideo(false, {
+    onHidden: () => {
+      if (getActiveEl() !== elements.video) {
+        destroyHls();
+        destroyDash();
+        clearMedia(elements.video);
+      }
+    },
+  });
   setVideoClearance();
   currentItem = null;
   if (elements.capture && !elements.capture.dataset?.captureUiMounted) elements.capture.hidden = false;
@@ -2685,7 +2811,18 @@ export function setMuted(m) {
   syncVolumeUi();
 }
 
+let unbindShuffleClick = null;
+let unsubscribeShuffle = null;
+
 function bindControls() {
+  unbindShuffleClick?.();
+  unbindShuffleClick = null;
+  if (elements.shuffle) {
+    const shuffleBtn = elements.shuffle;
+    const onShuffleClick = () => setComputerShuffle(!isComputerShuffle());
+    shuffleBtn.addEventListener('click', onShuffleClick);
+    unbindShuffleClick = () => shuffleBtn.removeEventListener('click', onShuffleClick);
+  }
   elements.play.addEventListener('click', () => {
     if (isBrowserLeadingBar()) {
       const bState = getBrowserState();
@@ -2919,6 +3056,8 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
     showMessage: (message) => showComputerPlayMessage(message, { transient: true }),
   });
   bindControls();
+  unsubscribeShuffle?.();
+  unsubscribeShuffle = onComputerShuffleChange(syncShuffleControl);
   bindMediaSession();
   bindVideoSizeButton();
   videoQuality = createVideoQuality(elements.video, () => setPictureItem.renderQuality?.());

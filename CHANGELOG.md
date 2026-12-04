@@ -1,5 +1,82 @@
 # Changelog
 
+## 0.2.7 - 2026-12-03
+
+Major usability and visual overhaul across **Computer**, **Now Playing**,
+**Tuner**, and **IPTV HLS playback**, driven by live feedback and Discussion #8
+/ Issue #6:
+
+### Computer Tab, Scoped Rescan & Shuffle
+
+- **Full-height floating side sheet (`src/modes/computer-music-panel.js`,
+  `src/styles/computer.css`):** Upgraded the cramped bottom popup into a
+  full-height floating side sheet (`position: absolute` — zero grid reflow, zero
+  column shifts, zero artwork re-renders) fitting 15–20+ songs cleanly with a
+  fixed hero and scrolling track list. Opens on the side opposite the clicked
+  tile, sits at full height to the left of floating video on desktop widths, and
+  stacks cleanly on narrow windows.
+- **240ms floating video fade-out (`src/lib/player.js`, `src/styles/base.css`,
+  `src/styles/tuner.css`):** Dismissing the floating video dock (e.g. clicking a
+  song or stopping) now fades the outgoing frame smoothly over 240 ms while
+  audio starts immediately; starting a new video cancels dismissal with zero
+  flicker (instant under reduced motion and fullscreen).
+- **Scoped folder/subfolder rescan & auto-rescan on deleted files
+  (`worldmedia_computer_library.py`, `worldmedia_routes_computer.py`,
+  `src/lib/computer-library.js`, `src/lib/player-computer.js`):** Extended
+  `POST /api/v1/computer/scan` with optional validated `folder_id` + `subdir`
+  scoping (case-aware on Windows, preserving move recovery across later full
+  scans). Playing a deleted local file (`COMPUTER_FILE_GONE`) now automatically
+  triggers a cooldown-guarded scoped rescan of that directory, and open Computer
+  folder panels include a **Rescan** button right beside **Close**.
+- **Collection-wide Shuffle all & live player-bar indicator (`src/index.html`,
+  `src/lib/player.js`, `src/modes/computer.js`, `src/modes/now-playing.js`):**
+  Converted Computer's top-left Shuffle control into an active **Shuffle all**
+  action that immediately shuffles and plays the active collection, added a live
+  **Shuffle** toggle/indicator (`#player-shuffle`) to the bottom player bar for
+  Computer music/video queues, and added a subtle **Shuffle** badge on **Now
+  Playing**.
+
+### Now Playing Redesign & Live Visualizer Backdrop
+
+- **Bottom Surprise Me bar (`src/modes/now-playing.js`, `src/styles/now-playing.css`):**
+  Moved **Surprise Me** from the top to the bottom of the Now Playing tab with
+  video-dock clearance.
+- **Top-right `⋯` Options popover (`src/modes/now-playing-options.js`,
+  `src/styles/now-playing-options.css`, `src/lib/settings.js`):** Consolidated
+  **Background** (`Off`, `Cover`, `Visualizer`, `Cover + Visualizer`), **Cover
+  strength** (`1–100`), **Cover blur** (`Sharp`, `Light`, `Medium`, `Strong`),
+  **Visualizer strength** (`1–100`), and **File / stream details** & **About
+  (Wikipedia)** show/hide toggles into one out-of-the-way popover on Now
+  Playing, removing those two Now-Playing-only rows from Settings.
+- **Lush cover backdrop, ambient tint & shared Visualizer backdrop
+  (`src/modes/visualizer-backdrop.js`, `src/lib/now-playing-background.js`,
+  `src/lib/visualizer-slot.js`, `src/main.js`):** Moved the WCAG text contrast
+  guarantee onto an 84% translucent plate behind `.np-info` so album covers
+  shine cleanly behind the soft veil (with a hue-matched ambient tint when no
+  artwork exists), and generalized the Tuner's live Visualizer backdrop host to
+  power Now Playing too with zero-remount tab handoff even on cold lazy tabs.
+
+### Tuner Hi-Fi Receiver Overhaul
+
+- **Cleaner single-row receiver layout (`src/modes/tuner.js`,
+  `src/styles/tuner.css`):** Grouped secondary view toggles (`Stations`, `Tone
+  knobs`, `Visualizer` strength stepper, `Card size`) into one **`⋯` View**
+  popover, joined bands into a unified segmented pill control, restyled
+  `.tuner-playback` into an inset hi-fi receiver display strip with **Shuffle**,
+  **Next**, and **Open in Browser** docked onto it, turned the station list into
+  a borderless preset bank with monospace channel numbers over a translucent
+  panel, elevated the dial station name as the primary readout with a dark
+  artwork bezel, and kept clean dark text-stroke labels on `Bass` / `Treble` /
+  `Loudness`.
+
+### IPTV HLS Playback Reliability
+
+- **Self-healing half-open HLS auto-resume (`src/lib/player.js`):** Added a
+  bounded (max 2 retries per attach) automatic resume when a non-user-paused
+  IPTV HLS stream finishes buffering (`canplay` / `loadeddata` / `FRAG_BUFFERED`)
+  while stuck paused under `Loading...`, strictly honoring intentional Pause
+  (including native Pause during rebuffering or recovery) and autoplay denial.
+
 ## 0.2.6 - 2026-12-03
 
 Two surgical precision & layout fixes from Issue #6 and Discussion #8:

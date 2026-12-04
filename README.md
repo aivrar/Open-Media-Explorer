@@ -14,21 +14,26 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.6 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.6/WorldMediaWindows.exe)
-· [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.6/WorldMediaWindows-0.2.6-portable.zip)
-· [What's new in v0.2.6](docs/RELEASE_NOTES_0.2.6.md)
+[**Download v0.2.7 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.7/WorldMediaWindows.exe)
+· [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.7/WorldMediaWindows-0.2.7-portable.zip)
+· [What's new in v0.2.7](docs/RELEASE_NOTES_0.2.7.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer — Library view with uniform filters and waveform player bar](screenshots/v0.1.22/library.png)
 
-> **New in v0.2.6:** Two quick precision & layout fixes from Issue #6 and Discussion #8 —
-> clicking anywhere along the **waveform seekbar** (even 1-5 s ahead of or behind the playhead)
-> now jumps cleanly on the first click with exact pointer capture and zero thumb dead-zone or
-> double-seek, and the floating **Computer** panel moves its **Back** and **Close** buttons down
-> into the right side of the hero row alongside **Play folder / Shuffle** (reclaiming ~44 px of
-> vertical space for the song list, with clean narrow-window wrapping).
-> See the [v0.2.6 Release Notes](docs/RELEASE_NOTES_0.2.6.md) or browse the full
+> **New in v0.2.7:** Major polish pass across **Computer**, **Now Playing**, **Tuner**, and
+> **IPTV playback** — full-height floating **Computer** side sheet (15–20+ songs visible with zero
+> grid reflow, smart opposite-side docking, beside floating video, `240ms` video dock fade-out,
+> scoped folder/subfolder rescan + automatic rescan on deleted local files, folder **Rescan**
+> button, **Shuffle all**, and live player-bar **Shuffle** toggle/indicator), redesigned **Now
+> Playing** (bottom **Surprise Me** bar, top-right **`⋯` options popover** unifying Cover /
+> Visualizer / Cover + Visualizer / Off backdrops, adjustable Cover & live Visualizer strength,
+> blur presets, Show/Hide File Details & About, lush cover visibility over a translucent text
+> plate, and Shuffle badge), **Tuner** hi-fi receiver overhaul (single-row bar with **`⋯` View**
+> popover, segmented pill bands, inset receiver display strip with Shuffle/Next/Open, borderless
+> preset bank, and station-first dial readout), plus self-healing **IPTV HLS** half-open recovery.
+> See the [v0.2.7 Release Notes](docs/RELEASE_NOTES_0.2.7.md) or browse the full
 > [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -133,7 +138,7 @@ coloring.
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.6-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking — extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.7-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking — extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -186,7 +191,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 57 effects, 47 overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.6 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.7 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -203,7 +208,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.6-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.7-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

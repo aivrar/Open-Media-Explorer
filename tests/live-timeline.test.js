@@ -127,9 +127,7 @@ function item(id, overrides) {
   };
 }
 
-test('in the player bar: live radio never shows a seek bar, a playlist MP3 listed as a station gets one, growing streams stay live, a corrected file keeps it', async (t) => {
-  t.mock.method(console, 'warn', () => {});
-  t.mock.timers.enable({ apis: ['Date'], now: 1_795_228_000_000 });
+async function timelinePlayer(options) {
   const { elements, document } = createPlayerDom();
   const pictureSlot = document.register(new FakeElement('player-picture-slot'));
   pictureSlot.setAttribute('inert', '');
@@ -156,7 +154,14 @@ test('in the player bar: live radio never shows a seek bar, a playlist MP3 liste
   };
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
   const player = await import(`../src/lib/player.js?timeline=${Date.now()}`);
-  player.initPlayer();
+  player.initPlayer(options);
+  return { player, elements, pictureSlot };
+}
+
+test('in the player bar: live radio never shows a seek bar, a playlist MP3 listed as a station gets one, growing streams stay live, a corrected file keeps it', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  t.mock.timers.enable({ apis: ['Date'], now: 1_795_228_000_000 });
+  const { player, elements, pictureSlot } = await timelinePlayer();
   const video = elements['video-el'];
   const seekShown = () => !elements['player-seek'].classList.contains('is-no-length');
   const nativeTimelineHidden = () => video.classList.contains('is-live-video');
@@ -347,4 +352,142 @@ test('in the player bar: live radio never shows a seek bar, a playlist MP3 liste
   player.stop();
   assert.equal(nativeTimelineHidden(), false);
   assert.equal(pictureSlot.hasAttribute('inert'), true);
+});
+
+test('buffered IPTV resumes a rejected recovery play, respecting user pause, autoplay policy and the retry limit', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let hls;
+  let onAttach;
+  class TestHls {
+    static Events = Hls.Events;
+    static ErrorTypes = Hls.ErrorTypes;
+    static isSupported() { return true; }
+    handlers = new Map();
+    levels = [];
+    on(name, fn) { this.handlers.set(name, fn); }
+    emit(name, data) { this.handlers.get(name)(name, data); }
+    loadSource() {}
+    attachMedia() { hls = this; onAttach?.(); }
+    recoverMediaError() {}
+    destroy() {}
+  }
+  const { player, elements } = await timelinePlayer({ loadHls: async () => TestHls });
+  t.after(() => player.stop());
+  const video = elements['video-el'];
+  const app = elements.app;
+  video.getBoundingClientRect = () => ({ height: 240 });
+  video.videoWidth = 640;
+  video.videoHeight = 360;
+  const play = t.mock.method(video, 'play');
+  const buffered = () => hls.emit(Hls.Events.FRAG_BUFFERED, { frag: { type: 'main', level: 0 } });
+  function tune(id) {
+    return player.playItem(item('iptv-org:' + id, {
+      source: 'iptv-org', type: 'tv', delivery: 'live', stream_kind: 'hls',
+      stream_url: 'https://media.example/' + id + '.m3u8', _extra: { streamCandidates: [] },
+    }));
+  }
+  async function start(id) {
+    video.playError = null;
+    video.readyState = 2;
+    await tune(id);
+    assert.equal(video.paused, false);
+    play.mock.resetCalls();
+  }
+  async function rejectRecovery(error) {
+    hls.emit(Hls.Events.ERROR, { fatal: true, type: Hls.ErrorTypes.MEDIA_ERROR });
+    video.paused = true;
+    video.playError = error;
+    app.classList.add('video-switching');
+    t.mock.timers.tick(0);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(video.paused, true);
+    assert.ok(play.mock.callCount() > 0);
+  }
+
+  // No readiness event may jump the initial buffer wait. The first play()
+  // then rejects during recovery, before there is a decoded frame.
+  video.buffered = { length: 0 };
+  video.readyState = 2;
+  const attached = new Promise(resolve => { onAttach = resolve; });
+  const startup = tune('startup');
+  await attached;
+  onAttach = null;
+  video.emit('canplay');
+  buffered();
+  assert.equal(play.mock.callCount(), 0);
+  hls.emit(Hls.Events.ERROR, { fatal: true, type: Hls.ErrorTypes.MEDIA_ERROR });
+  video.readyState = 1;
+  video.playError = new DOMException('Decoder not ready', 'AbortError');
+  video.buffered = { length: 1, start: () => 0, end: () => 8 };
+  video.emit('progress');
+  await startup;
+  assert.equal(play.mock.callCount(), 1);
+  assert.equal(video.paused, true);
+  t.mock.timers.tick(0);
+  assert.equal(play.mock.callCount(), 1);
+  video.playError = null;
+  video.readyState = 2;
+  video.emit('canplay');
+  assert.equal(play.mock.callCount(), 2);
+  assert.equal(video.paused, false);
+
+  for (const ready of ['canplay', 'loadeddata', 'fragment']) {
+    await start(ready);
+    await rejectRecovery(new DOMException('Decoder not ready', 'AbortError'));
+    video.playError = null;
+    video.readyState = 1;
+    buffered();
+    assert.equal(play.mock.callCount(), 1);
+    video.readyState = 2;
+    if (ready === 'fragment') buffered();
+    else video.emit(ready);
+    assert.equal(play.mock.callCount(), 2, ready);
+    assert.equal(video.paused, false);
+    assert.equal(app.classList.contains('video-switching'), false);
+  }
+
+  await start('paused');
+  await player.togglePlay();
+  assert.equal(video.paused, true);
+  app.classList.add('video-switching');
+  buffered();
+  video.emit('canplay');
+  assert.equal(play.mock.callCount(), 0);
+  assert.equal(app.classList.contains('video-switching'), false);
+  // A late fatal HLS error while user-paused must not trigger recovery or resume playback.
+  hls.emit(Hls.Events.ERROR, { fatal: true, type: Hls.ErrorTypes.NETWORK_ERROR });
+  t.mock.timers.tick(5_000);
+  assert.equal(play.mock.callCount(), 0);
+  assert.equal(video.paused, true);
+
+  // Native pause while rebuffering (readyState < 2) also marks userPaused so next canplay stays paused.
+  await start('native-pause-rebuffering');
+  video.readyState = 1;
+  video.pause();
+  video.readyState = 2;
+  video.emit('canplay');
+  buffered();
+  assert.equal(play.mock.callCount(), 0);
+  assert.equal(video.paused, true);
+
+  await start('autoplay');
+  await rejectRecovery(new DOMException('Gesture required', 'NotAllowedError'));
+  const blockedCalls = play.mock.callCount();
+  video.playError = null;
+  video.emit('canplay');
+  buffered();
+  assert.equal(play.mock.callCount(), blockedCalls);
+  assert.equal(video.paused, true);
+
+  // Two-call retry budget holds even when NotAllowedError follows AbortError.
+  await start('budget');
+  await rejectRecovery(new DOMException('Decoder not ready', 'AbortError'));
+  video.playError = new DOMException('Gesture required', 'NotAllowedError');
+  buffered();
+  await new Promise(resolve => setImmediate(resolve));
+  video.playError = null;
+  video.emit('loadeddata');
+  buffered();
+  assert.equal(play.mock.callCount(), 2);
+  assert.equal(video.paused, true);
 });

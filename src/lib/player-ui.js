@@ -191,6 +191,7 @@ export function createPlayerUi(ctx) {
       stop:     $('player-stop'),
       previousPartSlot: $('player-previous-part-slot'),
       nextPartSlot: $('player-next-part-slot'),
+      shuffle: $('player-shuffle'),
       previousPart: $('player-previous-part'),
       nextPart: $('player-next-part'),
       resumeActions: $('player-resume-actions'),

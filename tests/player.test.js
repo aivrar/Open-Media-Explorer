@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { createPlayerDom, FakeElement } from './helpers/fake-dom.js';
 import { emit, getState, setMode, subscribe } from '../src/lib/state.js';
+import { isComputerShuffle, makeComputerItem, setComputerShuffle } from '../src/lib/computer-play.js';
 import { START_FAILOVER_MS } from '../src/lib/start-failover.js';
 import { bindTunerLayout } from '../src/modes/tuner.js';
 
@@ -14,6 +15,7 @@ const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator
 test('player owns lifecycle state across pause, errors, rejection, stop, and rapid switches', async (t) => {
   t.mock.method(console, 'warn', () => {});
   const { elements, document } = createPlayerDom();
+  const shuffle = document.register(new FakeElement('player-shuffle'));
   const mediaActions = new Map();
   const mediaSession = {
     playbackState: 'none',
@@ -58,6 +60,9 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
         error: null,
       });
     }
+    if (path === '/api/v1/computer/play') return apiResponse(200, {
+      ok: true, data: { url: '/api/v1/computer/media/local', kind: 'audio', duration: 180 },
+    });
     if (String(path).endsWith('/expire')) return apiResponse(202, {
       ok: true, data: { state: 'expired' }, error: null,
     });
@@ -76,6 +81,28 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
   for (const length of [Infinity, Number.NaN, 0, -1, undefined, null]) {
     assert.equal(player.hasSeekableLength(length), false, String(length));
   }
+
+  await t.test('shuffle follows Computer music and hides for audiobooks and idle', async () => {
+    const previous = isComputerShuffle();
+    try {
+      setComputerShuffle(false);
+      assert.equal(shuffle.hidden, true);
+      await player.playItem(makeComputerItem({ id: 'song', title: 'Song', kind: 'audio' }));
+      assert.equal(shuffle.hidden, false);
+      assert.equal(shuffle.getAttribute('aria-pressed'), 'false');
+      shuffle.dispatchEvent(new Event('click'));
+      assert.equal(isComputerShuffle(), true);
+      assert.equal(shuffle.title, 'Shuffle: On');
+      setComputerShuffle(false);
+      assert.equal(shuffle.title, 'Shuffle: Off');
+      await player.playItem(makeComputerItem({ id: 'book', title: 'Book', kind: 'audio', ext: 'm4b' }));
+      assert.equal(shuffle.hidden, true);
+      player.stop();
+      assert.equal(shuffle.hidden, true);
+    } finally {
+      setComputerShuffle(previous);
+    }
+  });
 
   const audioItem = item('audio-one', 'audio', 'audio');
   await player.playItem(audioItem);
@@ -662,6 +689,48 @@ test('floating video clearance survives hand-over and ends when no picture arriv
   picture(1280, 720, 180);
   assert.equal(state(), undefined);
   assert.equal(clearance(), 188);
+
+  await t.test('audio plays during the dock fade and a new video cancels dismissal', async () => {
+    const dock = document.register(new FakeElement('video-dock'));
+    window.matchMedia = () => ({ matches: false });
+    const leaving = () => dock.classList.contains('is-leaving');
+    const endOpacity = () => dock.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName: 'opacity' }));
+    const playAudio = () => player.playItem(item('fade-audio', 'radio', 'audio'));
+
+    await playAudio();
+    assert.equal(elements['audio-el'].paused, false);
+    assert.ok(leaving() && !video.hidden && app.classList.contains('has-video'));
+    t.mock.timers.tick(240);
+    endOpacity();
+    assert.ok(video.hidden && !leaving() && !app.classList.contains('has-video'));
+
+    await startPicture('before-interrupted-fade');
+    await playAudio();
+    t.mock.timers.tick(120);
+    const next = player.playItem(television('interrupt-fade'));
+    assert.ok(!leaving() && !video.hidden && app.classList.contains('has-video'));
+    endOpacity();
+    t.mock.timers.tick(260);
+    await next;
+    assert.ok(!video.hidden && app.classList.contains('has-video'));
+
+    player.stop();
+    t.mock.timers.tick(259);
+    assert.ok(leaving() && !video.hidden);
+    t.mock.timers.tick(1);
+    assert.ok(video.hidden && !leaving() && !app.classList.contains('has-video'));
+
+    await startPicture('before-reduced-motion');
+    window.matchMedia = () => ({ matches: true });
+    player.stop();
+    assert.ok(video.hidden && !leaving() && !app.classList.contains('has-video'));
+
+    await startPicture('before-fullscreen');
+    window.matchMedia = () => ({ matches: false });
+    document.fullscreenElement = video;
+    player.stop();
+    assert.ok(video.hidden && !leaving() && !app.classList.contains('has-video'));
+  });
 });
 
 test.after(() => {

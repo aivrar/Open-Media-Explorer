@@ -50,6 +50,47 @@ function setup(t, overrides = {}) {
   };
 }
 
+test('missing files rescan their parent once per five seconds, independently per scope', async (t) => {
+  let time = 0;
+  const app = setup(t, { now: () => time });
+  await app.openComputerLibrary();
+  const start = app.deps.startComputerScan;
+  start.mock.resetCalls();
+  const missing = (rel) => app.markFileMissing(rel, { folder: 'root', rel });
+  missing('album/one.mp3');
+  missing('album/two.mp3');
+  missing('another.mp3');
+  await settle();
+  time = 4999;
+  missing('album/three.mp3');
+  await settle();
+  assert.deepEqual(start.mock.calls.map(({ arguments: [options] }) => [options.folderId, options.subdir]),
+    [['root', 'album'], ['root', '']]);
+  time = 5000;
+  missing('album/one.mp3');
+  await settle();
+  assert.equal(start.mock.callCount(), 3);
+  assert.equal(start.mock.calls[2].arguments[0].subdir, 'album');
+});
+
+test('a detached missing-file rescan prunes the snapshot and leaves the first full scan due', async (t) => {
+  let items = [{ id: 'gone' }];
+  const app = setup(t, {
+    loadComputerLibrary: async () => ({ revision: items.length ? 1 : 2, items, folders: [] }),
+    startComputerScan: t.mock.fn(async () => {
+      items = [];
+      return idle(2);
+    }),
+  });
+  await app.ensureComputerLibrary();
+  app.markFileMissing('gone', { folder: 'root', rel: 'gone.mp3' });
+  await settle();
+  assert.deepEqual(app.getComputerLibrary().items, []);
+  await app.openComputerLibrary();
+  assert.deepEqual(app.deps.startComputerScan.mock.calls.map(({ arguments: [options] }) => options.folderId),
+    ['root', undefined]);
+});
+
 test('Library can preload one snapshot without opening Computer or starting a scan', async (t) => {
   const load = Promise.withResolvers();
   const app = setup(t, { loadComputerLibrary: t.mock.fn(() => load.promise) });

@@ -1,0 +1,126 @@
+/* Now Playing options popover (modes/now-playing-options.js).
+   Loaded with the tab by a dynamic import. The button itself is styled in
+   now-playing.css so it never shows unstyled. Non-modal: it floats under the
+   button at the top right and leaves the rest of the tab usable. */
+
+.np-options {
+  position: absolute;
+  top: 50px;
+  right: 12px;
+  z-index: 4;
+  width: min(340px, calc(100% - 24px));
+  max-height: calc(100% - 62px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-elev-2);
+  box-shadow: var(--shadow-2);
+  color: var(--text);
+  font-size: 13px;
+}
+#app.has-video .np-options {
+  left: 12px;
+  right: auto;
+  width: min(340px, max(220px, calc(100% - var(--video-w, 0px) - 28px)));
+  max-width: calc(100% - 24px);
+}
+#app.has-video.video-large .np-options {
+  width: min(340px, calc(100% - 24px));
+  max-height: max(180px, calc(100% - 62px - var(--video-clearance, 0px)));
+}
+@container np (min-width: 720px) {
+  #app.has-video:not(.video-large) .np-options {
+    left: auto;
+    right: calc(var(--video-w, 0px) + 28px);
+    width: min(340px, calc(100% - var(--video-w, 0px) - 40px));
+    max-height: calc(100% - 62px);
+  }
+}
+@container np (min-width: 960px) {
+  #app.has-video.video-large .np-options {
+    left: auto;
+    right: calc(var(--video-w, 0px) + 28px);
+    width: min(340px, calc(100% - var(--video-w, 0px) - 40px));
+    max-height: calc(100% - 62px);
+  }
+}
+.np-options[hidden] { display: none; }
+
+.np-opt-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.np-opt-section + .np-opt-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.np-opt-heading {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.np-opt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.np-opt-row[hidden] { display: none; }
+.np-opt-label {
+  color: var(--text);
+  font-weight: 500;
+}
+.np-opt-switch-row .np-opt-label { cursor: pointer; }
+.np-opt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.np-opt-show .np-opt-chips { width: 100%; }
+.np-opt-chip {
+  min-height: 28px;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+.np-opt-stepper { height: 28px; }
+.np-opt-stepper .volume-led { min-width: 3.2em; }
+
+.np-opt-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.np-opt-note[hidden] { display: none; }
+.np-opt-open-viz {
+  font-size: 12px;
+  padding: 4px 10px;
+}
+.np-opt-open-viz[hidden] { display: none; }
+
+.np-opt-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.np-opt-reset {
+  font-size: 12px;
+  padding: 4px 12px;
+}
+
+@media (forced-colors: active) {
+  .np-options { border-color: CanvasText; box-shadow: none; }
+}

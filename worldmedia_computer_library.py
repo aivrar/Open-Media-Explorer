@@ -483,6 +483,24 @@ class _DirectoryRead:
             return info, None
         return info, _files_in_directory(path, self)
 
+    def read_subdir(self, root, subdir):
+        path = root
+        root_info = os.lstat(root)
+        if not _directory_is_real(root, {}):
+            raise OSError("The saved folder is no longer at its approved path.")
+        info = root_info
+        for part in PurePosixPath(subdir).parts:
+            if not stat.S_ISDIR(info.st_mode) or _is_reparse(info) or self.is_set():
+                return root_info, None
+            path = os.path.join(path, part)
+            try:
+                info = os.lstat(path)
+            except (FileNotFoundError, NotADirectoryError):
+                return root_info, None
+        if not stat.S_ISDIR(info.st_mode) or _is_reparse(info):
+            return root_info, None
+        return root_info, _files_in_directory(path, self)
+
 
 class _DriveStalled(Exception):
     pass
@@ -578,6 +596,7 @@ class ComputerLibrary:
         self._saved_roots = {}
         self._offline_roots = set()
         self._moves = deque(maxlen=_MOVE_LIMIT)
+        self._scoped_removed = {}
         self._loaded = False
         self._damaged = False
         self._saved_revision = None
@@ -598,7 +617,8 @@ class ComputerLibrary:
         self._thread: threading.Thread | None = None
         self._cancel = threading.Event()
         self._closing = False
-        self._rescan = False
+        self._scan_scope = (None, "")
+        self._queued_scans = {}
         self._manual_scan_gen = 0
         self._force_reverify = False
         self._progress = {"ffprobe": False, **self._scan_progress(scanning=False)}
@@ -981,36 +1001,43 @@ class ComputerLibrary:
             self._invalidate_journal()
             if self._progress["scanning"]:
                 self._removed.add(identity)
-                self._rescan = True
+                self._queue_scan((None, ""), False)
             elif not self._closing:
                 self._start()
             return folder
 
-    def start(self, *, folder_added: bool = False, manual: bool = False) -> dict:
-        """Start a scan, or queue one after a folder change or while cancelling.
+    def _queue_scan(self, scope, manual):
+        self._queued_scans[scope] = manual or self._queued_scans.get(scope, False)
 
-        Repeated requests share one queued scan. Cancel clears that queue.
-        """
-        loaded = self._load_for_status()
+    def start(self, *, folder_added: bool = False, manual: bool = False,
+              folder_id: str | None = None, subdir: str = "") -> dict:
+        """Start a walk or coalesce a follow-up by scope. Cancel clears queued walks."""
         folder_ids = self._saved_folder_ids()
+        if folder_id is not None and (not isinstance(folder_id, str) or not _FOLDER_ID.fullmatch(folder_id)
+                                      or folder_id not in folder_ids):
+            raise ValueError("Choose a saved folder to scan.")
+        if subdir != "" and (folder_id is None or not _relative(subdir)
+                             or any(":" in part or part.endswith((" ", ".")) for part in subdir.split("/"))):
+            raise ValueError("Choose a relative subdirectory inside the saved folder.")
+        scope = (folder_id, subdir)
+        loaded = self._load_for_status()
         with self._lock:
             if not loaded or self._closing:
                 return self._status(folder_ids)
             if folder_added:
                 self._folder_generation += 1
                 self._invalidate_journal()
-            if manual:
-                self._retried.clear()
-                self._manual_scan_gen += 1
-                self._force_reverify = True
             if self._progress["scanning"]:
-                self._rescan |= folder_added or manual or self._cancel.is_set()
+                if folder_added or manual or folder_id or self._scan_scope[0] or self._cancel.is_set():
+                    self._queue_scan(scope, manual)
             else:
-                self._start()
+                self._start(scope, manual)
             return self._status(folder_ids)
 
-    def _start(self) -> None:
-        self._prepare_scan()
+    start_scan = start
+
+    def _start(self, scope=(None, ""), manual=False) -> None:
+        self._prepare_scan(scope, manual)
         try:
             thread = threading.Thread(target=self._run, name="computer-library-scan", daemon=True)
             thread.start()
@@ -1020,7 +1047,12 @@ class ComputerLibrary:
         else:
             self._thread = thread
 
-    def _prepare_scan(self) -> None:
+    def _prepare_scan(self, scope, manual) -> None:
+        self._scan_scope = scope
+        self._force_reverify = manual
+        if manual:
+            self._retried.clear()
+            self._manual_scan_gen += 1
         self._cancel = threading.Event()
         self._removed.clear()
         self._progress.update(self._scan_progress(scanning=True))
@@ -1046,7 +1078,7 @@ class ComputerLibrary:
                 if remaining:
                     # Keep existing rows for the next walk to reuse under a remaining root.
                     if scanning:
-                        self._rescan = True
+                        self._queue_scan((None, ""), False)
                     elif not self._closing:
                         self._start()
                     return
@@ -1060,7 +1092,7 @@ class ComputerLibrary:
                 self._progress["last_error"] = "The library could not be saved."
 
     def _request_cancel(self) -> None:
-        self._rescan = False
+        self._queued_scans.clear()
         if self._progress["scanning"]:
             self._cancel.set()
             self._progress["phase"] = "cancelling"
@@ -1119,10 +1151,10 @@ class ComputerLibrary:
             finally:
                 with self._lock:
                     self._progress.update(scanning=False, phase="idle", finished=_now(), last_error=error)
-                    rescan = can_rescan and self._rescan and not self._closing
-                    self._rescan = False
+                    rescan = can_rescan and bool(self._queued_scans) and not self._closing
                     if rescan:
-                        self._prepare_scan()
+                        scope = next(iter(self._queued_scans))
+                        self._prepare_scan(scope, self._queued_scans.pop(scope))
             if not rescan:
                 return
 
@@ -1133,7 +1165,8 @@ class ComputerLibrary:
         blocked = _tag_reads_blocked()
         try:
             try:
-                folders = self.folders.list(include_real=True, strict=True)
+                folder_id, _ = self._scan_scope
+                folders = self.folders.list(include_real=True, strict=True, folder_id=folder_id)
             except OSError:
                 return "The folder list could not be read."
             pending = self._walk(folders)
@@ -1163,7 +1196,7 @@ class ComputerLibrary:
             with self._lock:
                 if self._cancel.is_set():
                     return None
-                refresh_tags = self._tags_version < TAGS_VERSION
+                refresh_tags = not folder_id and self._tags_version < TAGS_VERSION
                 if refresh_tags:
                     self._tags_version = TAGS_VERSION
             if refresh_tags:
@@ -1188,13 +1221,28 @@ class ComputerLibrary:
             manual_gen = self._manual_scan_gen
             force_reverify = self._force_reverify
             self._force_reverify = False
+        folder_id, subdir = self._scan_scope
+
+        def in_scope(item):
+            if item["folder"] != folder_id:
+                return False
+            if not subdir:
+                return True
+            if os.name == "nt":
+                rel, target = item["rel"].casefold(), subdir.casefold()
+                return rel == target or rel.startswith(target + "/")
+            return item["rel"] == subdir or item["rel"].startswith(subdir + "/")
+
         root_ids, offline = {}, set()
         recent = time.time_ns() - _SETTLING_NS
         old_by_folder = {}
+        found, pending, kept = {}, {}, {}
         for key, item in previous.items():
+            if folder_id and not in_scope(item):
+                found[key] = item
+                continue
             old_by_folder.setdefault(item["folder"], {})[key] = item
 
-        found, pending, kept = {}, {}, {}
         reserved = {key for folder in folders if folder.get("relocated") for key in old_by_folder.get(folder["id"], {})}
         seen_paths = set() if reserved else None
         for folder in folders:
@@ -1219,7 +1267,7 @@ class ComputerLibrary:
                         root_id = self._walk_root(root, identity, found, pending, previous, unreadable, kept,
                                                   by_rel, previous_roots.get(identity), bool(old), recent, submit,
                                                   reserved, seen_paths, manual_gen=manual_gen,
-                                                  force_reverify=force_reverify)
+                                                  force_reverify=force_reverify, subdir=subdir)
                 if root_id is not None:
                     root_ids[identity] = root_id
                 elif PurePosixPath() in unreadable:
@@ -1266,6 +1314,8 @@ class ComputerLibrary:
                                                          item.get("art", {}).get("file"), item.get("folder_art", []),
                                                          art_ver=item.get("art_ver"))
                 if completed:
+                    if folder_id:
+                        offline |= self._offline_roots - {folder_id}
                     offline = (self._offline_roots & self._removed) | (offline - self._removed)
                     if offline != self._offline_roots:
                         self._offline_roots = offline
@@ -1274,7 +1324,23 @@ class ComputerLibrary:
                     self._roots = {**self._roots, **{key: value for key, value in root_ids.items()
                                                     if key not in self._removed}}
                     self._carry_moves(pairs, found, pending, recent)
+                revision = self._revision
+                if folder_id:
+                    # Other scopes may have changed or been removed while this walk ran.
+                    found = {key: row for key, row in found.items() if in_scope(row)}
+                    if completed:
+                        for key, row in self._items.items():
+                            if in_scope(row) and key not in found and row["folder"] not in self._removed:
+                                self._scoped_removed[key] = row
+                        for key in found:
+                            self._scoped_removed.pop(key, None)
+                    found.update((key, row) for key, row in self._items.items() if not in_scope(row))
+                elif completed:
+                    self._scoped_removed.clear()
                 self._replace_items(found)
+                if folder_id and completed and self._revision == revision:
+                    self._revision += 1
+                    self._full_snapshot = None
                 self._moves.extend((self._revision, pair) for pair in pairs)
                 work = [(item, *pending[key]) for key, item in found.items()
                         if item["folder"] not in self._removed and key in pending
@@ -1291,15 +1357,19 @@ class ComputerLibrary:
                     by_fingerprint[signature] = None if signature in by_fingerprint else item
             return by_fingerprint
 
-        missing = unmatched(self._items, found)
+        existing = {**self._scoped_removed, **self._items}
+        missing = unmatched(existing, found)
         if not missing:
             return []
         return [(missing[signature]["id"], new["id"])
-                for signature, new in unmatched(found, self._items).items() if new and missing.get(signature)]
+                for signature, new in unmatched(found, existing).items() if new and missing.get(signature)]
 
     def _carry_moves(self, pairs, found, pending, recent):
         for old_id, key in pairs:
-            old, new = self._items[old_id], found[key]
+            old = self._items.get(old_id) or self._scoped_removed.get(old_id)
+            new = found.get(key)
+            if old is None or new is None:
+                continue
             if (old["probed"] and not old.get("error")
                     and all(old[field] == new[field] for field in _SYNC_FIELDS)):
                 old_dir = old["rel"].rsplit("/", 1)[0] if "/" in old["rel"] else ""
@@ -1314,9 +1384,29 @@ class ComputerLibrary:
 
     def _walk_root(self, root: str, identity: str, found: dict, pending: dict, previous: dict,
                    unreadable: set, kept: dict, by_rel: dict, old_root, has_rows: bool, recent: int, submit,
-                   reserved: set, seen_paths: set | None, *, manual_gen: int = 0, force_reverify: bool = False):
+                   reserved: set, seen_paths: set | None, *, manual_gen: int = 0, force_reverify: bool = False,
+                   subdir: str = ""):
         root_name = os.path.basename(root)
-        remaining = [("", (), {})]
+        if subdir and os.name == "nt":
+            try:
+                real_root = os.path.realpath(root)
+                real_sub = os.path.realpath(os.path.join(root, subdir.replace("/", os.sep)))
+                if os.path.isdir(real_sub) and os.path.commonpath([real_root, real_sub]) == real_root:
+                    canonical = os.path.relpath(real_sub, real_root).replace(os.sep, "/")
+                    if canonical != "." and canonical.casefold() == subdir.casefold():
+                        subdir = canonical
+            except OSError:
+                pass
+        start_prefix = subdir + "/" if subdir else ""
+        # Ancestor pictures were discovered by the full walk. Keep them when
+        # entering directly at a child, without enumerating sibling folders.
+        inherited = ()
+        if subdir:
+            ancestors = set(PurePosixPath(subdir).parents)
+            covers = {art for row in previous.values() if row["folder"] == identity
+                      for art in row.get("folder_art", ()) if PurePosixPath(art).parent in ancestors}
+            inherited = tuple(sorted(covers, key=lambda rel: (rel.count("/"), rel)))
+        remaining = [(start_prefix, inherited, {})]
         active = {}
         entries = {}
         root_id = None
@@ -1329,7 +1419,10 @@ class ComputerLibrary:
                     prefix, inherited_art, inherited_stats = remaining.pop()
                     path = os.path.normpath(os.path.join(root, prefix))
                     operation = _DirectoryRead(self._cancel)
-                    future = submit(operation.read, path)
+                    if self._scan_scope[0] and prefix == start_prefix:
+                        future = submit(operation.read_subdir, root, subdir)
+                    else:
+                        future = submit(operation.read, path)
                     active[future] = (operation, prefix, path, inherited_art, inherited_stats)
                 if not active:
                     break
@@ -1350,6 +1443,8 @@ class ComputerLibrary:
                         unreadable.add(PurePosixPath(prefix))
                         self._advance_walk(skipped=1)
                         continue
+                    if subdir and prefix == start_prefix:
+                        root_id = (info.st_dev, info.st_ino)
                     if contents is None:
                         if not prefix:
                             unreadable.add(PurePosixPath(prefix))

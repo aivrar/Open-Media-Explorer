@@ -24,7 +24,11 @@ import { validLoudnessOverride, validScheduleTime } from './loudness-schedule.js
  *     videoSize: 'normal' | 'large',
  *     favoritesSort: 'manual' | 'name',   // "My order" (stored order) or "A-Z"
  *     tunerCardSize: 'small' | 'medium' | 'large',   // Tuner strip cards (tuner-card-size.js)
- *     nowPlayingBackgroundBlur: 'off' | 'light' | 'medium' | 'strong',
+ *     nowPlayingBackgroundBlur: 'off' | 'light' | 'medium' | 'strong',   // 'off' is shown as "Sharp"
+ *     nowPlayingBackground: 'off' | 'cover' | 'visualizer' | 'cover-visualizer',   // lib/now-playing-background.js, default 'cover'
+ *     nowPlayingCoverLevel: number,   // cover strength, 1-100 (% opacity), default 60
+ *     nowPlayingVisualizerLevel: number,   // Visualizer strength behind Now Playing, 1-100, default 35
+ *     nowPlayingDetails: bool,   // the file / stream details section on Now Playing, default on
  *     soundMeter: bool,   // LED sound meter in the player bar (player-meter.js), default on
  *     bestStreamMode: 'off' | 'listed' | 'auto',   // "Pick the best stream" (best-stream.js), default 'listed'
  *     processorUse: 'light' | 'balanced' | 'high',   // Processor use (processor-budget.js), default 'light'
@@ -81,6 +85,11 @@ import {
   normalizeVisualizerQuality, normalizeVisualizerScene, normalizeVisualizerLooks, normalizeVisualizerExtras,
 } from './visualizer-settings.js';
 import { TUNER_BACKGROUND_DEFAULT_LEVEL, normalizeTunerBackgroundLevel } from './tuner-background.js';
+import {
+  DEFAULT_NOW_PLAYING_BACKGROUND, DEFAULT_NOW_PLAYING_COVER_LEVEL, DEFAULT_NOW_PLAYING_DETAILS,
+  DEFAULT_NOW_PLAYING_VISUALIZER_LEVEL, normalizeNowPlayingBackground, normalizeNowPlayingCoverLevel,
+  normalizeNowPlayingVisualizerLevel,
+} from './now-playing-background.js';
 import { songLog } from './song-log.js';
 import { FAVORITE_NAMES_KEY, withoutFavoriteName } from './favorite-names.js';
 import {
@@ -111,7 +120,8 @@ export const STORAGE_KEYS = {
 export const SETTINGS_VERSION = 1;
 
 export const NOW_PLAYING_BACKGROUND_BLUR_LABELS = Object.freeze({
-  off: 'Off', light: 'Light', medium: 'Medium', strong: 'Strong',
+  // 'off' stays the saved value (older profiles keep it); it reads "Sharp".
+  off: 'Sharp', light: 'Light', medium: 'Medium', strong: 'Strong',
 });
 const DEFAULT_NOW_PLAYING_BACKGROUND_BLUR = 'medium';
 
@@ -193,6 +203,10 @@ const DEFAULT_SETTINGS = {
   showFavoriteTitles: false,
   tunerCardSize: TUNER_CARD_SMALL,
   nowPlayingBackgroundBlur: DEFAULT_NOW_PLAYING_BACKGROUND_BLUR,
+  nowPlayingBackground: DEFAULT_NOW_PLAYING_BACKGROUND,
+  nowPlayingCoverLevel: DEFAULT_NOW_PLAYING_COVER_LEVEL,
+  nowPlayingVisualizerLevel: DEFAULT_NOW_PLAYING_VISUALIZER_LEVEL,
+  nowPlayingDetails: DEFAULT_NOW_PLAYING_DETAILS,
   soundMeter: true,
   meterStyle: 'led',
   meterPalette: 'theme',
@@ -283,6 +297,10 @@ export function normalizeSettings(value) {
     showFavoriteTitles: source.showFavoriteTitles === true,
     tunerCardSize: normalizeTunerCardSize(source.tunerCardSize),
     nowPlayingBackgroundBlur: normalizeNowPlayingBackgroundBlur(source.nowPlayingBackgroundBlur),
+    nowPlayingBackground: normalizeNowPlayingBackground(source.nowPlayingBackground),
+    nowPlayingCoverLevel: normalizeNowPlayingCoverLevel(source.nowPlayingCoverLevel),
+    nowPlayingVisualizerLevel: normalizeNowPlayingVisualizerLevel(source.nowPlayingVisualizerLevel),
+    nowPlayingDetails: source.nowPlayingDetails !== false,
     // Only an explicit false turns it off; older builds keep the field as is.
     soundMeter: source.soundMeter !== false,
     meterStyle: normalizeMeterStyle(source.meterStyle),

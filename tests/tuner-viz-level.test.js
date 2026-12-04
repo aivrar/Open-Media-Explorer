@@ -277,9 +277,9 @@ test('without the notice accepted or without sound, a level above 0 turns the se
   quiet.detach();
 });
 
-test('the Tuner shows the stepper in its bar, and the Settings switch follows it while Settings is open', async () => {
+test('the Tuner shows the stepper in its View popover, and the Settings switch follows it while Settings is open', async () => {
   const tuner = await read('src/modes/tuner.js');
-  assert.match(tuner, /if \(TUNER_BACKGROUND_RELEASED\) tools\.appendChild\(buildVizLevel\(\)\);/);
+  assert.match(tuner, /if \(TUNER_BACKGROUND_RELEASED\) panel\.appendChild\(buildVizLevel\(\)\);/);
   assert.match(tuner, /className: 'volume-stepper is-row',\s+attrs: \{ role: 'group', 'aria-label': 'Visualizer behind the Tuner' \},\s+\}, down, readout, up\);/);
   assert.match(tuner, /el\('output', \{ className: 'volume-led', attrs: \{ 'aria-live': 'polite' \} \}\)/);
   assert.match(tuner, /getVolume: \(\) => tunerBackgroundShownLevel\(getState\(\)\.settings\),/);
