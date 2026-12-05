@@ -5,10 +5,13 @@ shader that does not compile is found first.
 
     python tests/helpers/visualizer-compile-check.py [scene ids...] [--gpu]
     python tests/helpers/visualizer-compile-check.py --overlays [--gpu]
+    python tests/helpers/visualizer-compile-check.py --fx [--gpu]
 
 With no ids: World Media's own scenes (own-scenes.js), held ones included.
 --overlays: the GPU shader overlays' passes instead (overlay-passes.js, every
 blend mode, mask, tint and bend).
+--fx: the native post effects instead (own-fx.js OWN_FX_DEFS, with
+own-fx-extra.js's), as fx-chain.js builds them.
 Every look of each scene is built (held and left-out looks too). --gpu
 compiles on the graphics card (ANGLE on Direct3D 11) as the app does;
 without it SwiftShader. Serves src/ and tests/helpers/ from a local port for
@@ -69,6 +72,8 @@ def main():
         page.wait_for_function('window.compileReady === true', timeout=30_000)
         if '--overlays' in sys.argv:
             rows = page.evaluate('() => window.checkOverlayCompile()')
+        elif '--fx' in sys.argv:
+            rows = page.evaluate('() => window.checkFxCompile()')
         else:
             rows = page.evaluate('(ids) => window.checkCompile(ids)', ids)
         browser.close()

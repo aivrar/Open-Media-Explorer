@@ -296,16 +296,18 @@ export function createOverlayFavouritesState({ extras, save }) {
 /** The layer the tab draws overlays on (overlay-layer.js), its hits through
  *  the flash limiter: `bridge()` the reactor bridge, `sources()` the
  *  limiter's output now. With the bridge's musical clock (music()), hits
- *  pass on its rhythm grid (overlay-sync.js). With `chain` (fx-chain.js),
+ *  pass on its rhythm grid (overlay-sync.js); with `arbiter`
+ *  (createFlashArbiter) they share admissions with the trigger effects. With `chain` (fx-chain.js),
  *  the GPU overlays are drawn as its passes (withShaderOverlays). */
 export function makeOverlayLayer({
-  canvas, doc, loadModule, bridge, sources, onError, onReady, chain = null,
+  canvas, doc, loadModule, bridge, sources, onError, onReady, chain = null, arbiter = null,
 }) {
   const gate = createFlashGate({
     reactor: () => bridge()?.reactor || null,
     charge: () => (bridge() ? bridge().charge() : true),
     sources,
     music: () => (bridge()?.music ? bridge().music() : null),
+    arbiter, // one admission shared with the trigger effects (overlay-sync.js)
   });
   const layer = createOverlayLayer({
     topCanvas: canvas,

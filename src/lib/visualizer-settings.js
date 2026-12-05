@@ -264,6 +264,46 @@ export function normalizeVisualizerOverlayFavourites(value) {
   return out.length > VISUALIZER_OVERLAY_FAVOURITES_MAX ? out.slice(out.length - VISUALIZER_OVERLAY_FAVOURITES_MAX) : out;
 }
 
+/** Saved effect sets on their own (`visualizerFxFavourites`; effects phase 1,
+ *  visualizer/fx-favourites.js): up to VISUALIZER_FX_FAVOURITE_IDS_MAX effect
+ *  ids, sorted, joined by "+", then "@" and the seed their values are drawn
+ *  from when there is one ("hue_wave+kaleido_spin@k3f9z1"). Any id of the
+ *  shape is kept, so one from a later build survives a visit here. Oldest
+ *  first, at most VISUALIZER_FX_FAVOURITES_MAX. */
+export const VISUALIZER_FX_FAVOURITES_MAX = 64;
+export const VISUALIZER_FX_FAVOURITE_IDS_MAX = 3;
+/** Where the FX shuffle draws from: every effect, or the saved sets. */
+export const VISUALIZER_FX_POOLS = Object.freeze(['all', 'favourites']);
+/** How full the FX shuffle's sets are (visualizer/fx-density.js). */
+export const VISUALIZER_FX_DENSITIES = Object.freeze(['normal', 'wild']);
+const FX_FAVOURITE = new RegExp(`^(${FX_ID}(?:[+]${FX_ID}){0,${VISUALIZER_FX_FAVOURITE_IDS_MAX - 1}})(?:@([a-z0-9]{1,8}))?$`);
+
+/** { ids, seed } of a saved effect set's string (seed: null for none), or
+ *  null (empty, too many, an effect twice, another shape). */
+export function parseVisualizerFxFavourite(value) {
+  const match = typeof value === 'string' ? FX_FAVOURITE.exec(value) : null;
+  if (!match) return null;
+  const ids = match[1].split('+');
+  if (new Set(ids).size !== ids.length) return null;
+  return { ids, seed: match[2] === undefined ? null : match[2] };
+}
+
+/** The saved effect sets: well-formed ones, no two alike, at most
+ *  VISUALIZER_FX_FAVOURITES_MAX (the newest kept). */
+export function normalizeVisualizerFxFavourites(value) {
+  if (!Array.isArray(value)) return [];
+  const bySet = new Map();
+  for (const item of value) {
+    const parsed = parseVisualizerFxFavourite(item);
+    if (!parsed) continue;
+    const key = parsed.ids.sort().join('+');
+    if (bySet.get(key) === item) continue;
+    bySet.delete(key);
+    bySet.set(key, item);
+  }
+  return [...bySet.values()].slice(-VISUALIZER_FX_FAVOURITES_MAX);
+}
+
 /* ---- A visit to release 0.1.12 and back ----
    Release 0.1.12 reads `visualizerFavourites` and `visualizerOverlaySet`
    more strictly than this build. A blend-in letter other than a, s, m, o or
@@ -428,7 +468,13 @@ function normalizeFxTiming(value) {
  *    visualizerFxTiming       'scene' | 4 | 8 | 16 bars
  *    visualizerFxFlash        the global beat flash, limited (default off)
  *    visualizerFxSet          the effects chosen by hand (ids)
- *    visualizerOverlays       overlays on (default off)
+ *    visualizerFxFavourites   saved effect sets (see
+ *                             normalizeVisualizerFxFavourites)
+ *    visualizerFxPool         the FX shuffle draws from 'all' | 'favourites'
+ *                             (the saved sets; default all)
+ *    visualizerFxDensity      how full its sets are: 'normal' | 'wild'
+ *                             (visualizer/fx-density.js; default normal)
+ *    visualizerOverlays      overlays on (default off)
  *    visualizerOverlayShuffle the overlay shuffle picks them (default on)
  *    visualizerOverlayDensity how full its sets are: 'normal' | 'wild'
  *                             (visualizer/overlay-density.js; default normal)
@@ -469,6 +515,9 @@ export function normalizeVisualizerExtras(source = {}) {
     visualizerFxTiming: normalizeFxTiming(value.visualizerFxTiming),
     visualizerFxFlash: value.visualizerFxFlash === true,
     visualizerFxSet: normalizeVisualizerFxSet(value.visualizerFxSet),
+    visualizerFxFavourites: normalizeVisualizerFxFavourites(value.visualizerFxFavourites),
+    visualizerFxPool: VISUALIZER_FX_POOLS.includes(value.visualizerFxPool) ? value.visualizerFxPool : 'all',
+    visualizerFxDensity: VISUALIZER_FX_DENSITIES.includes(value.visualizerFxDensity) ? value.visualizerFxDensity : 'normal',
     visualizerOverlays: value.visualizerOverlays === true,
     visualizerOverlayShuffle: value.visualizerOverlayShuffle !== false,
     visualizerOverlayDensity: VISUALIZER_OVERLAY_DENSITIES.includes(value.visualizerOverlayDensity) ? value.visualizerOverlayDensity : 'normal',

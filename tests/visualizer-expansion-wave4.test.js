@@ -31,7 +31,9 @@ const overlays = [
 ];
 
 test('Wave 4 appends its passes and ornaments and keeps competing spiral warps apart', () => {
-  assert.deepEqual(fxCatalog().slice(-6).map(row => row.id), effects);
+  // Effects phase 5 appends its two passes after Wave 4's six.
+  assert.deepEqual(fxCatalog().slice(-8, -2).map(row => row.id), effects);
+  assert.deepEqual(fxCatalog().slice(-2).map(row => row.id), ['chroma_ghost', 'tempo_ripple']);
   // The canvas overlays (the GPU shader overlays come after them).
   assert.deepEqual(OVERLAY_IDS.filter((id) => !OVERLAY_TABLE[id].gpu).slice(-6), overlays);
   assert.deepEqual(fxDrawnFor({ fxCalm: true }, ['spiral_current']), []);

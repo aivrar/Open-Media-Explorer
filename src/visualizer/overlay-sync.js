@@ -30,19 +30,58 @@ export function overlaySyncDivider(bpm, held = 0) {
 
 const mod = (value, n) => ((value % n) + n) % n;
 
-/** The nearest grid beat and its distance. The local beat phase and bar
- *  position come from the same clock. The spliced beat count can have a
- *  different phase during a handoff, and is used when no meter is known. */
+const scratch = {};
+
+/** The nearest grid beat and its distance ({ beat, off } only). */
 export function overlayGridBeat(music, out = {}) {
+  if (!overlayBeatPhase(music, scratch)) return null;
+  out.beat = scratch.beat;
+  out.off = scratch.off;
+  return out;
+}
+
+/** overlayGridBeat plus the beat just begun (`floor`) and how far into it
+ *  (`phase`). The local beat phase and bar position come from the same
+ *  clock. The spliced beat count can have a different phase during a
+ *  handoff, and is used when no meter is known. */
+export function overlayBeatPhase(music, out = {}) {
   if (!Number.isFinite(music?.beats)) return null;
   const { beats, beatPhase, bar, beatInBar } = music;
   const metered = music.clockState !== 'searching' && Number.isInteger(bar)
     && Number.isInteger(beatInBar) && beatInBar >= 1 && beatInBar <= 4;
   const phase = metered && Number.isFinite(beatPhase) && beatPhase >= 0 && beatPhase < 1 ? beatPhase : beats - Math.floor(beats);
   const nearest = Math.round(phase);
-  out.beat = (metered ? bar * 4 + beatInBar - 1 : Math.floor(beats)) + nearest;
+  // The beat just begun and how far into it (for a clock-driven firing,
+  // which must not come early).
+  out.floor = metered ? bar * 4 + beatInBar - 1 : Math.floor(beats);
+  out.phase = phase;
+  out.beat = out.floor + nearest;
   out.off = Math.abs(phase - nearest);
   return out;
+}
+
+/**
+ * One flash admission for trigger overlays (overlay-layer.js flash gate) and
+ * trigger effects (fx-triggers.js): hits at the same moment (`at`, the
+ * reactor's clock: one drawn frame) share one charge, instead of the second
+ * being refused because the first took the trigger share. `charge` asks the
+ * flash budget (null: no budget); `now` the moment when none is given.
+ * admit() returns 'admitted', 'shared' or '' (refused).
+ */
+export function createFlashArbiter({ charge = null, now = null } = {}) {
+  let admittedAt = Number.NaN;
+  const stats = { admitted: 0, shared: 0, refused: 0 };
+  return {
+    stats,
+    get admittedAt() { return admittedAt; },
+    admit(at = now ? now() : Number.NaN) {
+      if (Number.isFinite(at) && at === admittedAt) { stats.shared += 1; return 'shared'; }
+      if (charge && !charge()) { stats.refused += 1; return ''; }
+      admittedAt = at;
+      stats.admitted += 1;
+      return 'admitted';
+    },
+  };
 }
 
 const resetStream = (stream) => {

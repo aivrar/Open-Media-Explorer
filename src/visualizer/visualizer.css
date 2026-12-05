@@ -562,11 +562,113 @@ select.viz-select {
 .viz-start-text { margin: 0; }
 
 /* ---- Effects (fx-chain.js): the switches and one per effect ---- */
-/* "New effects now" and "New overlays now": text buttons among the panel's
-   choices, so the size of those choices (the panel's text, the lists'
-   padding), not the larger arrow buttons of .viz-btn. */
+.viz-fx-now-row,
+.viz-ov-now-row,
+.viz-fx-favs,
+.viz-ov-favs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.viz-fx-now-row[hidden],
+.viz-ov-now-row[hidden],
+.viz-fx-favs[hidden],
+.viz-ov-favs[hidden] { display: none; }
+
 .viz-fx-now,
-.viz-ov-now { align-self: flex-start; padding: 3px 6px; font-size: inherit; }
+.viz-fx-reroll,
+.viz-ov-now {
+  min-height: 24px;
+  max-width: 100%;
+  padding: 3px 6px;
+  font-size: inherit;
+  overflow-wrap: anywhere;
+}
+
+.viz-fx-star,
+.viz-ov-star {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-height: 24px;
+  padding: 2px 4px;
+}
+
+.viz-btn.viz-fx-starred:enabled,
+.viz-btn.viz-ov-starred:enabled {
+  color: #f4ca76;
+  border-color: #a78649;
+  background: #352b1d;
+}
+
+.viz-fx-star:disabled,
+.viz-ov-star:disabled,
+.viz-fx-now:disabled,
+.viz-ov-now:disabled,
+.viz-fx-reroll:disabled { color: #7d8692; cursor: default; }
+
+.viz-fx-chip,
+.viz-ov-chip {
+  display: inline-flex;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  background: #242830;
+  border: 1px solid #6c7685;
+  border-radius: 14px;
+}
+
+.viz-fx-chip > button,
+.viz-ov-chip > button {
+  appearance: none;
+  min-height: 24px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.viz-fx-chip-apply,
+.viz-ov-chip-apply {
+  min-width: 0;
+  padding: 3px 8px;
+  border-radius: 13px 0 0 13px;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.viz-fx-chip > .viz-fx-chip-remove,
+.viz-ov-chip > .viz-ov-chip-remove {
+  flex: 0 0 24px;
+  padding: 0;
+  border-inline-start: 1px solid #6c7685;
+  border-radius: 0 13px 13px 0;
+  color: #c9d1db;
+  font-size: 14px;
+}
+
+.viz-fx-chip > button:focus-visible,
+.viz-ov-chip > button:focus-visible {
+  outline: 2px solid #f1f4f7;
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .viz-fx-chip > button:hover,
+  .viz-ov-chip > button:hover { background: rgba(255, 255, 255, 0.10); }
+}
+
+@media (forced-colors: active) {
+  .viz-btn.viz-fx-starred:enabled,
+  .viz-btn.viz-ov-starred:enabled { border-color: Highlight; color: Highlight; }
+  .viz-fx-chip > button:focus-visible,
+  .viz-ov-chip > button:focus-visible { outline-color: Highlight; }
+}
 /* Under a blend choice that set another overlay back to plain. */
 .viz-ov-blend-note { flex-basis: 100%; margin: 0; color: #c9b27a; font-size: 0.9em; white-space: normal; }
 .viz-ov-blend-note[hidden] { display: none; }

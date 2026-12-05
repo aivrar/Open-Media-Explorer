@@ -105,7 +105,7 @@ function makeToneKnob(tone, announce, signal) {
     knob.classList.add('is-pointer-input');
     if (event.ctrlKey) return;
     event.preventDefault();
-    // Three lines are a standard wheel notch in line mode.
+    // Three lines are a standard notch. Wheel-up has a negative delta.
     const steps = wheelSteps(wheel, event, 100 / 3);
     if (steps && turnTunerTone(tone, value - steps * EQ_GAIN_STEP_DB)) announceValue();
   }, { passive: false, signal });

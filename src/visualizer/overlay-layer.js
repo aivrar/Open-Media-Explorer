@@ -178,9 +178,11 @@ function makeHaloLevel(level, from) {
  * @param {() => object|null} deps.sources  the limiter's output (state.sources)
  * @param {() => object|null} [deps.music]  the musical clock (reactor.js
  *        music()): given, hits pass only on its rhythm grid (overlay-sync.js)
+ * @param {object} [deps.arbiter]  overlay-sync.js createFlashArbiter, shared
+ *        with the trigger effects; given, it decides admissions instead of `charge`
  */
 export function createFlashGate({
-  reactor, charge, sources, music = null,
+  reactor, charge, sources, music = null, arbiter = null,
 }) {
   const grid = music ? createOverlaySyncGrid() : null;
   const given = {};
@@ -232,6 +234,12 @@ export function createFlashGate({
     return r?.getClock ? r.getClock() : 0;
   };
   function admit(at) {
+    // Shared with the trigger effects (overlay-sync.js createFlashArbiter).
+    if (arbiter) {
+      const result = arbiter.admit(at);
+      stats[result || 'refused'] += 1;
+      return Boolean(result);
+    }
     if (at === admittedAt) { stats.shared += 1; return true; }
     if (charge && !charge()) { stats.refused += 1; return false; }
     admittedAt = at;

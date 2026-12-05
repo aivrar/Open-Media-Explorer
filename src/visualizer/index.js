@@ -107,7 +107,7 @@ import {
 } from './favourites.js';
 import {
   OVERLAY_BEND_OFFERED, OVERLAY_COST_BUDGET, OVERLAY_EXTRA_GLOW_RELEASED, OVERLAY_IDS, OVERLAY_SHUFFLE_COST_MAX,
-  isBlendIn, isGpuOverlay, normalizeBlend, overlayRow, overlayToken, overlaysDrawnFor, overlaysKey,
+  isBlendIn, isGpuOverlay, normalizeBlend, overlayToken, overlaysDrawnFor, overlaysKey,
 } from './overlay-catalog.js';
 import {
   blendedOverlays, chosenOf, createOverlayReroll, dropBlendNotAllowed, lightestOverlays, makeOverlayLayer, manualOverlayTokens, overlayComboFrom, overlayMaxFor, overlayStateOf,
@@ -122,17 +122,16 @@ import {
 } from './overlay-panel.js';
 import { OVERLAY_VALUE_DRIFT_RELEASED } from './overlay-drift.js';
 import { createOverlayShuffle } from './overlay-shuffle.js';
-import {
-  FX_CALM_MAX, FX_COST_UNITS, FX_LIVELY, fxCalmIds, fxCatalog, fxClash, fxClashedFor, fxDrawnFor, fxOrder, fxShuffleAllowed,
-} from './fx-catalog.js';
+import { fxDrawnFor } from './fx-catalog.js';
 import { createFxChain } from './fx-chain.js';
-import {
-  FX_BUDGETS, FX_COST_BUDGET, FX_MAX_ACTIVE, FX_MAX_BY_QUALITY, createFxShuffle,
-} from './fx-shuffle.js';
+import { buildFxPanel, wireFxPanel } from './fx-panel.js';
+import { createFxFlow } from './fx-controller.js';
 import { createGlobalReactions } from './fx-reactions.js';
+import { createFxMotion } from './fx-drive.js';
+import { createFlashArbiter } from './overlay-sync.js';
 import {
   DEFAULT_VISUALIZER_QUALITY, DEFAULT_VISUALIZER_SHUFFLE_COST, VISUALIZER_BRIGHTNESS_MAX, VISUALIZER_BRIGHTNESS_MIN, VISUALIZER_BRIGHTNESS_STEP, VISUALIZER_FRAME_RATES,
-  VISUALIZER_FX_INTENSITIES, VISUALIZER_FX_TIMINGS, VISUALIZER_SHUFFLE_BARS,
+  VISUALIZER_SHUFFLE_BARS,
   normalizeVisualizerBrightness, normalizeVisualizerExtras, normalizeVisualizerFps, normalizeVisualizerLooks,
   normalizeVisualizerQuality, normalizeVisualizerScene, tableQuality, visualizerFavouritesToSave, visualizerOverlaySetToSave, visualizerPreset,
   VISUALIZER_ALL_QUALITIES, VISUALIZER_QUALITY_HIGH, VISUALIZER_QUALITY_VERY_HIGH, VISUALIZER_VERY_HIGH_PRESET,
@@ -208,29 +207,11 @@ export const MOOD_ANNOUNCE_MS = 150;
 export const SHUFFLE_COST_CHOICES = Object.freeze([
   ['light', 'Light only'], ['medium', 'Light and medium'], ['all', 'All, heavy too'],
 ]);
-/** Post effect choices as the panel names them. */
-export const FX_INTENSITY_CHOICES = Object.freeze(VISUALIZER_FX_INTENSITIES.map((id) => [id, id[0].toUpperCase() + id.slice(1)]));
-export const FX_TIMING_CHOICES = Object.freeze(VISUALIZER_FX_TIMINGS.map((value) => [value, value === 'scene' ? 'With the scene' : `Every ${value} bars`]));
-/** The FX shuffle's dwell when it counts bars (s): sooner and later than this
- *  it does not change. */
-export const FX_MIN_DWELL_S = 6;
-export const FX_MAX_DWELL_S = 90;
-export const FX_TEXT = Object.freeze({
-  loading: 'Loading effects...',
-  failed: 'The effects could not be loaded.',
-  none: 'Effects: none now',
-  /** A calm scene (scenes.js fxCalm) and one with none (fxNone). */
-  calmHere: 'Grayed effects are not shown with this scene: it would flicker.',
-  notHere: 'Not shown with this scene: it would flicker',
-  noneHere: 'No effects are shown with this scene: it would flicker.',
-  /** One of a pair never drawn together (fx-catalog.js FX_CLASHES). */
-  pairHere: 'Grayed effects are not shown together with another one chosen: they would flicker.',
-  notWith: (name) => `Not shown together with ${name}: they would flicker`,
-  /** Effects whose programs did not compile on this computer. */
-  failed1: (names) => `Could not be drawn on this computer: ${names}.`,
-  failedOne: 'Could not be drawn on this computer',
-  cap: (count) => `At most ${count} at once`,
-});
+// The Effects section's texts and choices live in fx-panel.js, the FX
+// shuffle's dwell in fx-controller.js; their names are exported from here as
+// before.
+export { FX_INTENSITY_CHOICES, FX_TEXT, FX_TIMING_CHOICES } from './fx-panel.js';
+export { FX_MAX_DWELL_S, FX_MIN_DWELL_S } from './fx-controller.js';
 export { OVERLAY_TEXT } from './overlay-panel.js';
 /** How many scenes back previous can go with shuffle on. */
 const TRAIL_MAX = 50;
@@ -413,15 +394,10 @@ function buildVisualizer(root, {
   // saved through visualizerFavouritesToSave and visualizerOverlaySetToSave.
   let favourites = [];
   let noticeSeen = extras.visualizerNoticeSeen;
-  let fxOn = extras.visualizerFx;
-  let fxShuffleOn = extras.visualizerFxShuffle;
-  let fxIntensity = extras.visualizerFxIntensity;
-  let fxTiming = extras.visualizerFxTiming;
-  let fxFlash = extras.visualizerFxFlash;
+  // (The effects' settings and state: fx-controller.js createFxFlow, below.)
   let driftOn = extras.visualizerDrift;
   let colourTravelChoice = extras.visualizerColorTravel;
   let colourTravelOn = colourTravelChoice;
-  let fxSet = extras.visualizerFxSet;
   let overlaysOn = extras.visualizerOverlays;
   let overlayShuffleOn = extras.visualizerOverlayShuffle;
   let overlayDensity = extras.visualizerOverlayDensity; // overlay-density.js
@@ -629,12 +605,7 @@ function buildVisualizer(root, {
     field.append(box, el('span', '', {}, label));
     return { field, box };
   };
-  const fxMaster = checkField('Effects on', 'viz-fx-on');
-  const fxShuffleField = checkField('Shuffle effects', 'viz-fx-shuffle');
   const fxNow = el('button', 'viz-btn viz-fx-now', { type: 'button' }, 'New effects now');
-  const fxTimingField = selectField('Change effects', 'viz-fx-timing', FX_TIMING_CHOICES);
-  const fxIntensityField = selectField('Strength', 'viz-fx-intensity', FX_INTENSITY_CHOICES);
-  const fxFlashField = checkField('Beat flash (limited)', 'viz-fx-flash');
   // Slow drift (drift.js): with the scene, as it moves the scene's settings
   // (and the effects' when they are on).
   const driftField = checkField('Slow drift', 'viz-drift');
@@ -645,18 +616,57 @@ function buildVisualizer(root, {
   colourTravelField.box.title = 'Colors shift slowly with the music';
   colourTravelField.box.checked = colourTravelChoice;
   if (colourTravelEnabled) fxSection.body.append(colourTravelField.field);
-  const fxLine = el('p', 'viz-fx-line', { 'aria-live': 'polite' });
-  fxLine.hidden = true;
-  const fxNote = el('p', 'viz-fx-note', { 'aria-live': 'polite' });
-  fxNote.hidden = true;
-  // One switch per effect: filled in when the library has loaded.
-  const fxListEl = el('div', 'viz-fx-list', { role: 'group', 'aria-label': 'Effects by hand' });
-  const fxBoxes = new Map(); // id -> checkbox
-  const fxFields = new Map(); // id -> its label
-  // The switch is always there; the rest only while effects are on.
-  const fxMore = el('div', 'viz-section-more viz-fx-more');
-  fxMore.append(fxShuffleField.field, fxNow, fxTimingField.field, fxIntensityField.field, fxFlashField.field, fxLine, fxNote, fxListEl);
-  fxSection.body.append(fxMaster.field, fxMore);
+  // (fx-panel.js makes the rest of the section.)
+  const fxPanel = buildFxPanel({
+    el, checkField, selectField, section: fxSection, now: fxNow,
+  });
+  // The effects' settings, state and events (fx-controller.js); what they
+  // need of the tab is read when needed (much of it is made further down).
+  const fxFlow = createFxFlow(extras, fxPanel, {
+    chain: () => fxChain,
+    current: () => switcher?.current,
+    quality: () => quality,
+    tableQuality: () => tq(),
+    stepDownFx: () => stepDown.fx,
+    destroyed: () => destroyed,
+    driftOn: () => driftOn,
+    started: () => started,
+    lost: () => lost,
+    mood: () => mood,
+    bridge: () => bridge,
+    renderer: () => renderer,
+    overlayDrawn: () => overlayDrawn,
+    pendingChanges: () => pendingChanges,
+    shownShuffleFavourite: () => shownShuffleFavourite,
+    overlaysOn: () => overlaysOn,
+    overlayShuffleOn: () => overlayShuffleOn,
+    changeTimer: () => changeTimer,
+    structure: () => structure,
+    transition: () => transition,
+    bars: () => driftState.bars,
+    summarize,
+    entryOf,
+    loadFxLibrary,
+    loadPalettes,
+    random,
+    clock,
+    listen,
+    saveSettings,
+    shuffleCostMax,
+    redrawUnderCaps,
+    showStar,
+    redrawIfHeld,
+    guardedChange,
+    favouritesOnly,
+    tryChange,
+    rollOverlays,
+    applyOverlays,
+  });
+  const fxs = fxFlow.state;
+  const {
+    applyFx, changeFx, changeSectionEffects, comboFor, cutShuffledFx, ensureFx, fxDrawnChanged, fxForScene, fxMaxNow, fxPlan,
+    fxReady, fxStep, rollFx, setFxOn, showFx, showFxChoice, startFx, syncFx, trimFx, updateClockShown,
+  } = fxFlow;
   // Overlays: as the effects (the switch always, the rest while they are on).
   // (overlay-panel.js makes the rest of the section.)
   const ovSection = section('Overlays', 'ov');
@@ -762,10 +772,10 @@ function buildVisualizer(root, {
     // Post effects go before quality (fx-chain.js), then overlays. Counted
     // as drawn (one that failed here takes no slot); the choice stays whole:
     // the cap only shortens what is drawn (syncFx, syncOverlays).
-    fxInUse: () => fxDrawnCount,
+    fxInUse: () => fxs.drawnCount,
     overlaysInUse: () => overlayDrawn.length,
     onStep: (to) => {
-      if (fxDrawnCount > to.fx || overlayDrawn.length > to.overlays) {
+      if (fxs.drawnCount > to.fx || overlayDrawn.length > to.overlays) {
         redrawUnderCaps();
         showNote();
         return;
@@ -1016,7 +1026,7 @@ function buildVisualizer(root, {
     driftOn = on === true;
     if (!driftOn) cancelTripChange();
     driftField.box.checked = driftOn;
-    fxShuffle?.setSwellLinks(driftOn);
+    fxs.shuffle?.setSwellLinks(driftOn);
     redrawIfHeld();
   }
   /** One drawn frame: the clock moves on (once a frame: not again for a
@@ -1115,51 +1125,25 @@ function buildVisualizer(root, {
   // Trigger firings are charged to the flash budget's rolling second (the
   // bridge is made below; firings come only once frames are drawn). A link
   // finishing or failing later updates what the tab shows as drawn.
+  // Trigger effects and trigger overlays share one admission (a hit of both
+  // on one frame is one charge) and the downbeat grid (overlay-sync.js).
+  const flashArbiter = createFlashArbiter({
+    charge: () => (bridge ? bridge.charge() : true),
+    now: () => (bridge?.reactor?.getClock ? bridge.reactor.getClock() : Number.NaN), // NaN: never shared
+  });
   const fxChain = renderer && made ? createFxChain({
     gl: made.gl,
     mode: made.mode,
     charge: () => (bridge ? bridge.charge() : true),
+    arbiter: flashArbiter,
+    music: () => (bridge?.music ? bridge.music() : null),
     onChange: () => { if (!destroyed) fxDrawnChanged(); },
   }) : null;
   const reactions = createGlobalReactions();
-  let fxItems = null; // the catalog, once the library has loaded
-  let fxById = new Map();
-  let fxShuffle = null;
-  let fxLoading = null;
-  let fxFailed = false;
-  let fxCombo = null; // the combination made now (shuffle, by hand, favourite)
-  // The effects chosen: the latest choice, made or still waiting for the
-  // picture (a change waits for the flash budget or a fade in progress).
-  // The panel's ticks show it, and every choice by hand starts from it;
-  // what is drawn may lag behind it, never rewrite it.
-  // One rule orders the choices: the latest made wins. A change waiting is
-  // replaced by a later one (changeFx), and dropped when one is made at once
-  // (applyFx: a scene's own effects), so it never overwrites a newer one.
-  // The bar timer waits while a change waits (fxStep).
-  let fxChosen = [];
-  // The choice came from the shuffle (rollFx's mark): kept when a lower
-  // quality trims it (trimFx), so the step-down may still cut it.
-  let fxChosenShuffled = false;
-  let fxDrawn = []; // its ids drawn now: the scene allows them (fxDrawnFor) and their programs are ready
-  let fxFailedIds = []; // its ids whose programs failed
-  // What syncFx last gave the chain: the pass ids, how many of them count
-  // (not failed), and the chosen ones the step-down's cap left out (kept in
-  // the choice and in a favourite of it; drawn again when the cap goes).
-  let fxPassIds = '';
-  let fxDrawnCount = 0;
-  let fxCapped = [];
-  let fxScene = null; // the scene the effects were last chosen for
-  let fxCalmSet = null; // the effects a calm scene may get (scenes.js fxCalm)
-  const fxTimer = createShuffleTimer({
-    bars: fxTiming === 'scene' ? 8 : fxTiming, minDwell: FX_MIN_DWELL_S, maxDwell: FX_MAX_DWELL_S,
-    leadS: CROSSFADE_MS / 2000,
-  });
-  const fxStats = {
-    changes: 0, waitedBudget: 0, byHand: 0, trimmed: 0, favourites: 0,
-    /** Effect programs held now: the chain's, up to FX_PROGRAM_CACHE others, and any linking. */
-    get programs() { return fxChain ? fxChain.stats.programs : 0; },
-    get linking() { return fxChain ? fxChain.linking : 0; },
-  };
+  const fxMotion = createFxMotion(); // tempo clock and link drive (fx-clock.js, fx-drive.js)
+  let fxMoving = false;
+  // (The effects' state, bar timer and counts: fxFlow, above.)
+  const { timer: fxTimer, stats: fxStats } = fxFlow;
   cleanups.push(() => fxChain?.destroy());
 
   /** The scene, through the FX chain when effects are on (else straight to
@@ -1210,6 +1194,11 @@ function buildVisualizer(root, {
     if (fxChain && !fxChain.active && fxChain.holding) fxChain.release();
     const target = fxChain?.active && !lost ? fxChain.begin(renderer.width, renderer.height) : null;
     // Keep the last drawn picture if the dissolve cannot be composited.
+    if (fxMoving && (!target || !fxChain.hasDrawnEffects)) {
+      fxMoving = false;
+      fxMotion.reset();
+      fxChain.setDrive(Number.NaN);
+    }
     if (!target) {
       const presented = warpProgress === null && renderer.draw(state);
       hasPresented ||= presented;
@@ -1219,7 +1208,12 @@ function buildVisualizer(root, {
     // old scene under a cross-fade) moves them once.
     const fresh = state.time !== reactionsAt;
     reactionsAt = state.time;
-    fxChain.setReactions(reactions.step(state.sources, fxIntensity, fxFlash, fresh ? state.dt : 0));
+    fxChain.setReactions(reactions.step(state.sources, fxs.intensity, fxs.flash, fresh ? state.dt : 0));
+    if (fxChain.hasDrawnEffects) {
+      fxMoving = true;
+      const motion = fxMotion.step(state, fresh, bridge?.music ? bridge.music() : null);
+      fxChain.setDrive(motion.time, motion.sources, motion.trip);
+    }
     const drawn = renderer.draw(state, target);
     const composited = drawn && fxChain.finish(state);
     const presented = composited || (!hasPresented && warpProgress === 0 && fxChain.drawFrozenWarp());
@@ -1705,11 +1699,11 @@ function buildVisualizer(root, {
    *  (showing) at the look shown that differ from what is drawn now (each as
    *  the scene draws it; only the parts that are on count). */
   function favouriteFxToShow(id) {
-    const fxCounts = fxOn && fxReady();
+    const fxCounts = fxs.on && fxReady();
     if (shufflePool !== 'favourites' || (!fxCounts && !overlaysOn)) return [];
     const entry = entryOf(id);
     const keyOf = (fx, overlays) => `${fxCounts ? fxDrawnFor(entry, fx).slice().sort().join('+') : ''}/${overlaysOn ? overlaysKey(overlaysDrawnFor(entry, overlays)) : ''}`;
-    const now = keyOf(fxChosen, overlayChosen);
+    const now = keyOf(fxs.chosen, overlayChosen);
     const separateOverlays = overlayShuffleOn && overlayFavs.pool === 'favourites' && overlayFavs.list.length;
     return combosForCurrentLook(id).filter((combo) => keyOf(combo.fx, separateOverlays && !combo.overlays.length ? overlayChosen : combo.overlays) !== now);
   }
@@ -1725,9 +1719,9 @@ function buildVisualizer(root, {
     fxTimer.restart();
     shuffleTimer.restart();
     shownShuffleFavourite = { scene: id, ...pick };
-    if (fxOn && fxReady()) {
+    if (fxs.on && fxReady()) {
       const combo = comboFor(pick.fx, { fresh: true });
-      pendingChanges.set('fx', () => applyFx(combo));
+      pendingChanges.set('fx', fxFlow.queueFx(combo));
     }
     if (overlaysOn && (pick.overlays.length || !overlayShuffleOn || overlayFavs.pool !== 'favourites' || !overlayFavs.list.length)) {
       const combo = overlayComboFor(pick.overlays, { fresh: true });
@@ -2095,7 +2089,7 @@ function buildVisualizer(root, {
       scene: id,
       look: current ? current.index : null,
       // What was chosen, though: not shortened by the step-down's cap.
-      fx: fxOn ? (fxCapped.length && fxCombo ? fxCombo.ids.filter((fx) => fxDrawn.includes(fx) || fxCapped.includes(fx)) : fxDrawn.slice()) : [],
+      fx: fxs.on ? (fxs.capped.length && fxs.combo ? fxs.combo.ids.filter((fx) => fxs.drawn.includes(fx) || fxs.capped.includes(fx)) : fxs.drawn.slice()) : [],
       overlays: overlaysOn ? overlayUncapped.map((item) => ({ id: item.id, blend: item.blend })) : [],
     };
   }
@@ -2120,395 +2114,7 @@ function buildVisualizer(root, {
     showStar();
   }
 
-  /* ---- Post effects ---- */
-  /** Most effects in the choice: the quality chosen (choosing a lower one by
-   *  hand trims the choice, trimFx). */
-  function fxMaxNow() {
-    return Math.min(FX_MAX_ACTIVE, FX_MAX_BY_QUALITY[quality] ?? FX_MAX_ACTIVE);
-  }
-  /** Most effects drawn now: the quality drawn (the step-down's), under the
-   *  step-down's cap. Only what is drawn is shortened (syncFx). */
-  function fxDrawMax() {
-    return Math.min(FX_MAX_ACTIVE, FX_MAX_BY_QUALITY[tq()] ?? FX_MAX_ACTIVE, stepDown.fx);
-  }
-  const fxCostBudget = () => FX_COST_BUDGET[tq()] ?? FX_COST_BUDGET.medium;
-  const fxReady = () => Boolean(fxShuffle && fxChain);
-
-  /** The effects' settings as the panel shows them. */
-  function showFxChoice() {
-    fxMaster.box.checked = fxOn;
-    fxShuffleField.box.checked = fxShuffleOn;
-    fxTimingField.select.value = String(fxTiming);
-    fxIntensityField.select.value = fxIntensity;
-    fxFlashField.box.checked = fxFlash;
-    for (const node of [fxShuffleField.box, fxTimingField.select, fxIntensityField.select, fxFlashField.box]) node.disabled = !fxOn;
-    fxNow.disabled = !fxOn;
-    fxMore.hidden = !fxOn;
-    summarize('fx', fxOn ? 'On' : 'Off');
-  }
-  /** What is on now: the line and the list's switches. */
-  function showFx() {
-    const ids = fxChosen;
-    const drawn = fxOn ? fxDrawn : [];
-    let text = '';
-    if (fxOn) {
-      if (fxFailed) text = FX_TEXT.failed;
-      else if (!fxItems) text = FX_TEXT.loading;
-      else text = drawn.length ? `Effects: ${drawn.map((id) => fxById.get(id)?.label || id).join(', ')}` : FX_TEXT.none;
-    }
-    if (fxLine.textContent !== text) fxLine.textContent = text;
-    fxLine.hidden = !text;
-    // The scene drawn now may not allow some (scenes.js fxCalm, fxNone): they
-    // stay chosen, look unavailable, and come back on a scene that allows them.
-    const entry = entryOf(switcher?.current);
-    const failed = fxOn ? fxFailedIds : [];
-    const sceneNote = fxOn && fxItems ? (entry?.fxNone ? FX_TEXT.noneHere : (entry?.fxCalm || entry?.fxLeftOut?.length ? FX_TEXT.calmHere : '')) : '';
-    const failedNote = failed.length ? FX_TEXT.failed1(failed.map((id) => fxById?.get(id)?.label || id).join(', ')) : '';
-    // Chosen with one it is never drawn with (FX_CLASHES): the later in the
-    // chain stays chosen and is not drawn (fxDrawnFor), on any scene.
-    const paired = fxOn && fxItems ? fxClashedFor(entry, ids.filter((id) => !failed.includes(id))) : [];
-    const note = [sceneNote, paired.length ? FX_TEXT.pairHere : '', failedNote].filter(Boolean).join(' ');
-    if (fxNote.textContent !== note) fxNote.textContent = note;
-    fxNote.hidden = !note;
-    const most = fxMaxNow();
-    // An effect that failed here holds no slot: the cap counts the others.
-    const usable = ids.filter((id) => !failed.includes(id)).length;
-    for (const [id, box] of fxBoxes) {
-      const broken = failed.includes(id);
-      const on = ids.includes(id) && !broken;
-      box.checked = on;
-      box.disabled = !fxOn || !fxItems || broken || (!on && usable >= most);
-      // Left out by the step-down's cap: still chosen, not drawn here now.
-      const pairedOut = paired.includes(id);
-      const unavailable = broken || (fxOn && on && fxCapped.includes(id)) || pairedOut
-        || (Boolean(sceneNote) && (Boolean(entry?.fxNone) || (entry?.fxCalm && FX_LIVELY.has(id)) || Boolean(entry?.fxLeftOut?.includes(id)) || (on && !fxDrawnFor(entry, ids).includes(id))));
-      box.setAttribute('aria-disabled', unavailable ? 'true' : 'false');
-      const field = fxFields.get(id);
-      if (field) {
-        if (unavailable) field.classList.add('viz-fx-unavailable'); else field.classList.remove('viz-fx-unavailable');
-        const fx = fxById.get(id);
-        const partner = pairedOut ? ids.find((other) => other !== id && fxClash(other, id) && !paired.includes(other)) : null;
-        field.title = broken ? FX_TEXT.failedOne
-          : (partner ? FX_TEXT.notWith(fxById.get(partner)?.label || partner)
-            : (unavailable ? FX_TEXT.notHere : `${fx.category}, ${fx.cost}`));
-      }
-    }
-    fxListEl.title = FX_TEXT.cap(most);
-  }
-
-  /** The library's chunk, loaded once (the first time effects are on). */
-  function ensureFx() {
-    if (fxShuffle || fxLoading || !fxChain || fxFailed) return fxLoading;
-    fxLoading = Promise.resolve()
-      .then(() => Promise.all([loadFxLibrary(), loadPalettes()]))
-      .then(([module, palettesModule]) => {
-        fxLoading = null;
-        if (destroyed) return;
-        // The palettes go to the library (its Palette Map pass) and to the
-        // catalog (the pass's look-up textures), not to the scenes.
-        const PsyPalettes = palettesModule?.default?.({})?.PsyPalettes || null;
-        const { PostFxLibrary } = module.default(PsyPalettes ? { PsyPalettes } : {});
-        fxItems = fxCatalog(PostFxLibrary, PsyPalettes);
-        fxById = new Map(fxItems.map((fx) => [fx.id, fx]));
-        fxCalmSet = fxCalmIds(fxItems);
-        fxShuffle = createFxShuffle({ catalog: fxItems, random: random || seededRandom(Math.floor(clock() * 1000) ^ 0xf00d) });
-        fxShuffle.setSwellLinks(driftOn);
-        for (const fx of fxItems) {
-          const field = el('label', 'viz-fx-item', { title: `${fx.category}, ${fx.cost}` });
-          const box = el('input', 'viz-fx-box', { type: 'checkbox', 'data-fx': fx.id });
-          field.append(box, el('span', '', {}, fx.label));
-          fxListEl.append(field);
-          fxBoxes.set(fx.id, box);
-          fxFields.set(fx.id, field);
-          listen(box, 'change', () => toggleFx(fx.id, box.checked));
-        }
-        if (fxOn && started) startFx();
-        showFx();
-      })
-      .catch((error) => {
-        fxLoading = null;
-        fxFailed = true;
-        console.error('visualizer: effects failed to load:', error);
-        showFx();
-      });
-    showFx();
-    return fxLoading;
-  }
-
-  /** Effects `ids` with values and links; those already on keep theirs
-   *  (unless `fresh`). At most fxMaxNow() of them, the links under the
-   *  intensity's count (kept ones first). */
-  function comboFor(ids, { fresh = false } = {}) {
-    const chosen = fxOrder(fxItems, ids).slice(0, fxMaxNow());
-    const combo = fxShuffle.build(chosen, fxIntensity);
-    const kept = new Set();
-    if (!fresh && fxCombo) {
-      for (const item of combo.fx) {
-        const old = fxCombo.fx.find((other) => other.id === item.id);
-        if (old) { item.values = old.values; item.links = old.links; kept.add(item.id); }
-      }
-    }
-    let room = FX_BUDGETS[fxIntensity].links;
-    const byKept = [...combo.fx].sort((a, b) => Number(kept.has(b.id)) - Number(kept.has(a.id)));
-    for (const item of byKept) {
-      item.links = item.links.slice(0, Math.max(0, room));
-      room -= item.links.length;
-    }
-    combo.links = combo.fx.flatMap((item) => item.links);
-    return combo;
-  }
-  /** A calm scene (scenes.js fxCalm: its own steps of light are already
-   *  near the limit) draws no effect that enlarges them, and at most two;
-   *  one marked fxNone draws none (fx-catalog.js fxDrawnFor, applied in
-   *  syncFx whatever chose them). The shuffle chooses within that. */
-  function rollFx(intent = null) {
-    const entry = entryOf(fxScene || switcher?.current);
-    // Never more than is drawn now: the calm rule and the step-down's cap
-    // (fxDrawMax). Marked as the shuffle's: it may be cut to what is drawn
-    // (syncFx), a set chosen by hand or a favourite never is.
-    const most = Math.min(fxMaxNow(), fxDrawMax());
-    return {
-      ...fxShuffle.next({
-        intensity: fxIntensity,
-        mood: intent === 'breakdown' ? 'calm' : mood.mood,
-        intent,
-        rhythm: mood.reading.rhythm,
-        maxCount: entry?.fxNone ? 0 : (entry?.fxCalm ? Math.min(FX_CALM_MAX, most) : most),
-        costBudget: fxCostBudget(),
-        costMax: shuffleCostMax(),
-        allowed: fxShuffleAllowed(entry, fxItems, fxCalmSet),
-      }),
-      shuffled: true,
-    };
-  }
-  /** Shuffled effects that scene `id` would not all draw. */
-  // (A fresh calm set suits it better than what is left; on a scene that
-  // draws none they are kept for the next one.)
-  // Judged on the latest choice (fxChosen: a change still waiting included),
-  // not on what is drawn now.
-  const tooLivelyFor = (id) => fxChosen.length > 0 && !entryOf(id)?.fxNone
-    && fxDrawnFor(entryOf(id), fxChosen).length !== fxChosen.length;
-  /** The pulse budget's share for the beat clock: the scene shows it, or an
-   *  effect fires on it (fx-chain.js usesClock). */
-  function updateClockShown() {
-    bridge?.setClockShown(Boolean(renderer?.readsBeatClock));
-    bridge?.setTriggersOn(Boolean(fxChain?.usesClock) || overlayDrawn.some((item) => overlayRow(item.id)?.flash === 'trigger'));
-  }
-  /** What the chain draws now (ready programs only), and what failed. */
-  function readDrawn() {
-    fxDrawn = fxChain ? fxChain.drawnIds : [];
-    fxFailedIds = fxChain ? fxChain.failedIds : [];
-    updateClockShown();
-  }
-  /** A link finished or failed after the effects were set. */
-  function fxDrawnChanged() {
-    if (fxChain) {
-      // One that failed while linking left the chain at once (that needs no
-      // guard) and holds no slot: counted afresh on every link done or
-      // failed. One the cap held back taking its place is a new change of
-      // picture: through the transition (redrawUnderCaps).
-      fxDrawnCount = fxCountOf(fxPassIds);
-      redrawUnderCaps();
-    }
-    readDrawn();
-    showFx();
-    showStar();
-    if (!lost) redrawIfHeld();
-  }
-  /** The passes for the chosen effects: those the scene drawn now allows,
-   *  at most fxDrawMax() of them that have not failed here (the heaviest left
-   *  out first). { passes, ids, failed, capped }: `passes` keeps the failed
-   *  ones too (the chain knows them so), `failed` those known when planned. */
-  function fxPlan() {
-    const chosen = fxOn && fxCombo ? fxCombo : null;
-    const failed = fxChain ? fxChain.failedIds : [];
-    // Failed ones are taken out before the pair rule, so one that failed here
-    // never keeps its partner from being drawn; they stay in `passes` (the
-    // chain knows them) as the scene would allow them.
-    const entry = entryOf(switcher?.current);
-    const allowed = chosen ? fxDrawnFor(entry, chosen.ids.filter((id) => !failed.includes(id))) : [];
-    const allowedFailed = chosen ? fxDrawnFor(entry, chosen.ids) : [];
-    const items = chosen ? chosen.fx.filter((item) => fxById?.has(item.id)
-      && (failed.includes(item.id) ? allowedFailed.includes(item.id) : allowed.includes(item.id))) : [];
-    const usable = items.filter((item) => !failed.includes(item.id));
-    const most = Math.max(0, fxDrawMax());
-    const keep = usable.length > most
-      ? new Set([...usable].sort((a, b) => FX_COST_UNITS[fxById.get(a.id).cost] - FX_COST_UNITS[fxById.get(b.id).cost]).slice(0, most))
-      : new Set(usable);
-    const passes = items.filter((item) => keep.has(item) || failed.includes(item.id)).map((item) => ({ ...item, fx: fxById.get(item.id) }));
-    return {
-      passes,
-      ids: passes.map((pass) => pass.id).join('+'),
-      failed,
-      capped: usable.filter((item) => !keep.has(item)).map((item) => item.id),
-    };
-  }
-  /** How many of the passes `ids` ('a+b') count toward the cap: those that
-   *  have not failed here (still linking ones count: they are on their way). */
-  function fxCountOf(ids) {
-    const failed = fxChain ? fxChain.failedIds : [];
-    return ids ? ids.split('+').filter((id) => !failed.includes(id)).length : 0;
-  }
-  /** The chain draws the chosen effects the scene drawn now allows, under
-   *  the caps (fxPlan). The one place passes are set: nothing reaches the
-   *  picture past fxDrawnFor. */
-  function syncFx() {
-    if (!fxChain) return;
-    let plan = fxPlan();
-    fxChain.setPasses(plan.passes);
-    // One kept that turned out to have failed here (known only once asked
-    // for) holds no slot: planned again until no kept one newly failed. Each
-    // round learns at least one failure, so at most one round per effect.
-    const newlyFailed = () => plan.passes.some((pass) => !plan.failed.includes(pass.id) && fxChain.failedIds.includes(pass.id));
-    for (let round = 0; round < plan.passes.length + plan.capped.length && newlyFailed(); round += 1) {
-      plan = fxPlan();
-      fxChain.setPasses(plan.passes);
-    }
-    fxPassIds = plan.ids;
-    fxDrawnCount = fxCountOf(fxPassIds);
-    fxCapped = plan.capped;
-    if (fxCombo?.shuffled && fxCapped.length) cutShuffledFx();
-    readDrawn();
-  }
-  /** A set the shuffle made (rollFx) that the step-down's cap shortens is
-   *  cut to what is drawn, so the panel ticks what is on the screen: the
-   *  ones left out go from it (the drawn passes stay as they are). A set
-   *  chosen by hand or a favourite is never cut (it comes back whole where
-   *  the cap goes). A change still waiting stays the latest choice. */
-  function cutShuffledFx() {
-    const keep = fxCombo.fx.filter((item) => !fxCapped.includes(item.id));
-    fxCombo = keep.length
-      ? { ...fxCombo, ids: keep.map((item) => item.id), fx: keep, links: keep.flatMap((item) => item.links || []) }
-      : null;
-    fxCapped = [];
-    fxStats.trimmed += 1;
-    // What is shown is the cut set: the shuffle's history says so.
-    fxShuffle?.cut(fxCombo || { ids: [] });
-    if (!pendingChanges.has('fx')) fxChosen = fxCombo ? fxCombo.ids.slice() : [];
-  }
-  /** The ids of `combo` this build has (none when effects are off). */
-  function knownFx(combo) { return combo && fxOn ? combo.fx.filter((item) => fxById.has(item.id)) : []; }
-  /** Make `combo` (null: none) now; drawn from the next frame, as the scene
-   *  allows. A change still waiting is dropped: this one is the latest. */
-  function applyFx(combo) {
-    if (!fxChain) return;
-    pendingChanges.delete('fx');
-    const known = knownFx(combo);
-    fxCombo = known.length ? { ...combo, ids: known.map((item) => item.id), fx: known } : null;
-    fxChosen = fxCombo ? fxCombo.ids.slice() : [];
-    fxChosenShuffled = Boolean(fxCombo?.shuffled);
-    if (combo) fxShuffle?.shown(fxCombo || { ids: [] });
-    syncFx();
-    fxStats.changes += 1;
-    showFx();
-    showStar();
-    redrawIfHeld();
-  }
-  /** A change of effects to `combo` (null: none), through the transition
-   *  (charged to the flash budget; the latest asked for wins). It is the
-   *  choice from now on (fxChosen, the panel's ticks), made or not yet. */
-  function changeFx(combo) {
-    fxChosen = knownFx(combo).map((item) => item.id);
-    fxChosenShuffled = Boolean(combo?.shuffled);
-    showFx();
-    guardedChange(() => { if (fxReady()) applyFx(fxOn ? combo : null); }, 'fx');
-  }
-  /** Effects for the start: the shuffle's, or the ones chosen by hand. */
-  function startFx() {
-    if (!fxReady() || !fxOn) return;
-    fxTimer.restart();
-    fxScene = switcher?.current || null;
-    if (favouritesOnly()) {
-      if (shownShuffleFavourite?.scene === fxScene) changeFx(comboFor(shownShuffleFavourite.fx, { fresh: true }));
-      else changeFx(comboFor(fxSet, { fresh: true }));
-    } else changeFx(fxShuffleOn ? rollFx() : comboFor(fxSet, { fresh: true }));
-  }
-  /** "New effects now", and the bar timer's change. */
-  function newFx() {
-    if (!fxReady() || !fxOn) return;
-    fxTimer.restart();
-    changeFx(rollFx());
-  }
-  /** Queue both layers before asking the transition for a single charge. */
-  function changeSectionEffects(withOverlays) {
-    if (favouritesOnly()) return;
-    let changed = false;
-    if (fxOn && fxShuffleOn && fxReady()) {
-      const combo = rollFx(withOverlays ? 'section' : 'breakdown');
-      pendingChanges.set('fx', () => applyFx(combo));
-      fxTimer.restart();
-      changed = true;
-    }
-    if (withOverlays && overlaysOn && overlayShuffleOn) {
-      const combo = rollOverlays('section');
-      pendingChanges.set('overlay', () => applyOverlays(combo));
-      changed = true;
-    }
-    if (changed && !changeTimer) tryChange();
-  }
-  /** Apply scene-timed effects under the scene's own transition. */
-  function fxForScene(id, intent) {
-    if (!fxReady() || !fxOn || (id === fxScene && !intent)) return;
-    fxScene = id;
-    if (fxShuffleOn && (intent || fxTiming === 'scene' || tooLivelyFor(id))) {
-      fxTimer.restart();
-      applyFx(rollFx(intent));
-    }
-  }
-  /** One frame of sound: the bar timer (it rests with no sound: not stepped). */
-  function fxStep(nowSec, music) {
-    if (!fxOn || !fxShuffleOn || fxTiming === 'scene' || !fxReady() || !started || lost || favouritesOnly()) return;
-    const due = structure ? fxTimer.step(nowSec, music.beats, music.confidence, music)
-      : fxTimer.step(nowSec, music.beats, music.confidence);
-    if (!due || transition.busy || pendingChanges.has('fx')) return;
-    if (!bridge.limiter.room(nowSec)) { fxStats.waitedBudget += 1; return; }
-    newFx();
-  }
-  /** Fewer effects allowed in the choice (a lower quality chosen by hand):
-   *  the heaviest go first. (The step-down only shortens what is drawn.) */
-  function trimFx() {
-    if (!fxChosen.length || !fxReady()) return;
-    const most = fxMaxNow();
-    if (fxChosen.length <= most) return;
-    const keep = [...fxChosen]
-      .sort((a, b) => FX_COST_UNITS[fxById.get(a).cost] - FX_COST_UNITS[fxById.get(b).cost])
-      .slice(0, most);
-    fxStats.trimmed += 1;
-    // A shuffled set stays the shuffle's (the step-down may cut it); one
-    // chosen by hand or a favourite stays unmarked.
-    const combo = comboFor(keep);
-    changeFx(fxChosenShuffled ? { ...combo, shuffled: true } : combo);
-  }
-  /** One effect switched on or off by hand (remembered as the hand set). */
-  function toggleFx(id, on) {
-    if (!fxReady() || !fxOn) { showFx(); return; }
-    // From the choice as it stands (a change still waiting included), not
-    // from what is drawn: ticks made in quick succession all count. An
-    // effect that failed here leaves the choice with the next tick (it held
-    // no slot; its box cannot be un-ticked).
-    const ids = fxChosen.filter((other) => other !== id && !fxFailedIds.includes(other));
-    if (on) {
-      if (ids.length >= fxMaxNow()) { showFx(); return; }
-      ids.push(id);
-    }
-    fxSet = fxOrder(fxItems, ids);
-    fxStats.byHand += 1;
-    changeFx(comboFor(fxSet));
-    saveSettings?.({ visualizerFxSet: fxSet });
-  }
-  function setFxOn(on, { save = true } = {}) {
-    if (on === fxOn) return;
-    fxOn = on;
-    showFxChoice();
-    if (on) {
-      if (fxReady()) { if (started) startFx(); } else if (started) ensureFx();
-    } else {
-      fxScene = null;
-      if (fxChain?.count || fxChosen.length) changeFx(null);
-    }
-    showFx();
-    if (save) saveSettings?.({ visualizerFx: fxOn });
-  }
+  /* ---- Post effects: fx-controller.js createFxFlow (fxFlow, above) ---- */
 
   /* ---- Overlays (overlay-layer.js): nothing made until one is on ---- */
   const overlayShuffle = createOverlayShuffle({ random: random || seededRandom(Math.floor(clock() * 1000) ^ 0x0ae1) });
@@ -2536,6 +2142,7 @@ function buildVisualizer(root, {
       loadModule: loadOverlays,
       bridge: () => bridge,
       sources: () => lastState?.sources || null,
+      arbiter: flashArbiter,
       onError: () => {
         // After the frame (it may come from inside the layer's render): the
         // ones that cannot be drawn leave the drawn set and its slots at once
@@ -2801,7 +2408,7 @@ function buildVisualizer(root, {
   }
   /** The caps now would draw other effects or overlays than are drawn. */
   function capsDiffer() {
-    if (fxChain && fxPlan().ids !== fxPassIds) return true;
+    if (fxChain && fxPlan().ids !== fxs.passIds) return true;
     return overlayStateOf(overlayPlan().drawn) !== overlayDrawnState;
   }
   /** Draw with the step-down's quality and frame rate now. */
@@ -2917,8 +2524,8 @@ function buildVisualizer(root, {
       showLookValues();
       showLook();
     }
-    if (fxOn && fxReady()) {
-      fxScene = id;
+    if (fxs.on && fxReady()) {
+      fxs.scene = id;
       fxTimer.restart();
       fxStats.favourites += 1;
       const combo = comboFor(entry.fx, { fresh: true });
@@ -3010,9 +2617,9 @@ function buildVisualizer(root, {
     loop.start();
     if (switcher.wanted !== sceneAsked || !switcher.current) askScene(sceneAsked);
     // Effects: their library is loaded the first time they are on.
-    if (fxOn) {
+    if (fxs.on) {
       if (!fxReady()) ensureFx();
-      else if (!fxCombo && !pendingChanges.has('fx')) startFx();
+      else if (!fxs.combo && !pendingChanges.has('fx')) startFx();
     }
     if (overlaysOn && !overlayCombo && !pendingChanges.has('overlay')) startOverlays();
     showMood();
@@ -3245,21 +2852,25 @@ function buildVisualizer(root, {
       showFavourites();
       poolChanged();
     }
-    if (more.visualizerFxShuffle !== fxShuffleOn) {
-      fxShuffleOn = more.visualizerFxShuffle;
+    if (more.visualizerFxShuffle !== fxs.shuffleOn) {
+      fxs.shuffleOn = more.visualizerFxShuffle;
+      if (!fxs.shuffleOn) fxFlow.cancelAutomaticFx();
       fxTimer.restart();
     }
-    if (more.visualizerFxTiming !== fxTiming) {
-      fxTiming = more.visualizerFxTiming;
-      if (fxTiming !== 'scene') fxTimer.setBars(fxTiming);
+    if (more.visualizerFxTiming !== fxs.timing) {
+      fxs.timing = more.visualizerFxTiming;
+      if (fxs.timing !== 'scene') fxTimer.setBars(fxs.timing);
       fxTimer.restart();
     }
-    if (more.visualizerFxIntensity !== fxIntensity) fxIntensity = more.visualizerFxIntensity;
-    fxFlash = more.visualizerFxFlash;
+    if (more.visualizerFxIntensity !== fxs.intensity) fxs.intensity = more.visualizerFxIntensity;
+    fxs.flash = more.visualizerFxFlash;
+    fxs.favourites = more.visualizerFxFavourites;
+    fxs.pool = more.visualizerFxPool;
+    fxs.density = more.visualizerFxDensity;
     if (more.visualizerDrift !== driftOn) setDrift(more.visualizerDrift);
     setColourTravel(more.visualizerColorTravel);
-    fxSet = more.visualizerFxSet;
-    if (more.visualizerFx !== fxOn) setFxOn(more.visualizerFx, { save: false });
+    fxs.set = more.visualizerFxSet;
+    if (more.visualizerFx !== fxs.on) setFxOn(more.visualizerFx, { save: false });
     showFxChoice();
     overlayShuffleOn = more.visualizerOverlayShuffle;
     overlayDensity = more.visualizerOverlayDensity;
@@ -3369,14 +2980,7 @@ function buildVisualizer(root, {
       poolChanged();
       saveSettings?.({ visualizerShuffleCost: shuffleCost, visualizerShuffleCostPicked: true });
     });
-    listen(fxMaster.box, 'change', () => setFxOn(fxMaster.box.checked));
-    listen(fxShuffleField.box, 'change', () => {
-      fxShuffleOn = fxShuffleField.box.checked;
-      fxTimer.restart();
-      if (fxShuffleOn && fxOn && fxReady() && !fxChosen.length) newFx();
-      saveSettings?.({ visualizerFxShuffle: fxShuffleOn });
-    });
-    listen(fxNow, 'click', () => newFx());
+    wireFxPanel(fxPanel, listen, fxFlow.handlers);
     for (const [id, part] of sections) listen(part.head, 'click', () => setFolded(id, !folded.has(id)));
     wireOverlayPanel(ovPanel, listen, {
       master: (on) => setOverlaysOn(on),
@@ -3406,25 +3010,6 @@ function buildVisualizer(root, {
       pool: (id) => { if (overlayFavs.setPool(id) && overlaysOn && overlayShuffleOn) newOverlays(); showOverlays(); },
       applyFavourite: (entry) => { if (overlaysOn) changeOverlays(overlayFavouriteComboFrom(overlayShuffle, entry)); },
       removeFavourite: (entry) => { overlayFavs.remove(entry); showOverlays(); },
-    });
-    listen(fxTimingField.select, 'change', () => {
-      fxTiming = normalizeVisualizerExtras({ visualizerFxTiming: fxTimingField.select.value }).visualizerFxTiming;
-      if (fxTiming !== 'scene') fxTimer.setBars(fxTiming);
-      fxTimer.restart();
-      saveSettings?.({ visualizerFxTiming: fxTiming });
-    });
-    listen(fxIntensityField.select, 'change', () => {
-      fxIntensity = normalizeVisualizerExtras({ visualizerFxIntensity: fxIntensityField.select.value }).visualizerFxIntensity;
-      // The budget changed: new effects now (or the hand set drawn again).
-      if (fxOn && fxReady()) {
-        if (fxShuffleOn) newFx();
-        else changeFx(comboFor(fxSet, { fresh: true }));
-      }
-      saveSettings?.({ visualizerFxIntensity: fxIntensity });
-    });
-    listen(fxFlashField.box, 'change', () => {
-      fxFlash = fxFlashField.box.checked;
-      saveSettings?.({ visualizerFxFlash: fxFlash });
     });
     listen(driftField.box, 'change', () => {
       setDrift(driftField.box.checked);
@@ -3526,22 +3111,22 @@ function buildVisualizer(root, {
     },
     fx: {
       get chain() { return fxChain; },
-      get shuffle() { return fxShuffle; },
-      get catalog() { return fxItems; },
-      get combo() { return fxCombo; },
+      get shuffle() { return fxs.shuffle; },
+      get catalog() { return fxs.items; },
+      get combo() { return fxs.combo; },
       /** The ids drawn now (the combination as the scene allows it). */
-      get drawn() { return fxDrawn; },
+      get drawn() { return fxs.drawn; },
       /** How many count toward the step-down's cap, and the chosen ones it
        *  holds back (fxPlan). */
-      get drawnCount() { return fxDrawnCount; },
-      get capped() { return fxCapped; },
-      get failedIds() { return fxFailedIds; },
-      get note() { return fxNote; },
-      get loading() { return fxLoading; },
+      get drawnCount() { return fxs.drawnCount; },
+      get capped() { return fxs.capped; },
+      get failedIds() { return fxs.failedIds; },
+      get note() { return fxPanel.note; },
+      get loading() { return fxs.loading; },
       get maxNow() { return fxMaxNow(); },
-      get on() { return fxOn; },
+      get on() { return fxs.on; },
       reactions,
-      boxes: fxBoxes,
+      boxes: fxPanel.boxes,
       timer: fxTimer,
       stats: fxStats,
     },
@@ -3587,19 +3172,23 @@ function buildVisualizer(root, {
       shuffleCost: shuffleCostField.select,
       shuffleBars: shuffleBarsField.select,
       moodLine,
-      fxToggle: fxMaster.box,
-      fxShuffle: fxShuffleField.box,
+      fxToggle: fxPanel.master.box,
+      fxShuffle: fxPanel.shuffleField.box,
       fxNow,
-      fxTiming: fxTimingField.select,
-      fxIntensity: fxIntensityField.select,
-      fxFlash: fxFlashField.box,
+      fxTiming: fxPanel.timingField.select,
+      fxIntensity: fxPanel.intensityField.select,
+      fxFlash: fxPanel.flashField.box,
       drift: driftField.box,
       colorTravel: colourTravelField.box,
-      fxLine,
-      fxList: fxListEl,
+      fxLine: fxPanel.line,
+      fxList: fxPanel.listEl,
+      fxStar: fxPanel.star,
+      fxPoolButtons: fxPanel.poolButtons,
+      fxPoolNote: fxPanel.poolNote,
+      fxFavourites: fxPanel.favsEl,
       sectionHeads: [...sections.values()].map((part) => part.head),
       sectionBodies: [...sections.values()].map((part) => part.body),
-      effectsMore: fxMore,
+      effectsMore: fxPanel.more,
       ...overlayControls(ovPanel),
       noticeLine,
       qualitySelect,

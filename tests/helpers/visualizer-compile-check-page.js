@@ -110,4 +110,26 @@ window.checkOverlayCompile = async () => {
   return rows;
 };
 
+/** The native post effects (own-fx.js OWN_FX_DEFS, own-fx-extra.js's
+ *  included), as fx-chain.js builds them, on WebGL 2 and WebGL 1. One row
+ *  per effect and context: { id, mode, ok, vertex, fragment, link }. */
+window.checkFxCompile = async () => {
+  const { fxFragment, fxVertex } = await import('../../src/visualizer/fx-chain.js');
+  const { OWN_FX_DEFS } = await import('../../src/visualizer/own-fx.js');
+  const rows = [];
+  for (const mode of ['webgl2', 'webgl']) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 36;
+    const gl = canvas.getContext(mode);
+    if (!gl) { rows.push({ id: '*', mode, ok: false, link: 'no context' }); continue; }
+    for (const def of OWN_FX_DEFS) {
+      const logs = compileLog(gl, { vert: fxVertex(mode), frag: fxFragment(def.src, mode) });
+      rows.push({ id: def.name, mode, ok: !logs.vertex && !logs.fragment && !logs.link, ...logs });
+    }
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+  return rows;
+};
+
 window.compileReady = true;

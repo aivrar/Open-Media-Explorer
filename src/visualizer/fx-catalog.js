@@ -15,7 +15,11 @@
  *            the picture around), 'replace' (redraws it in another medium),
  *            'feedback' (keeps past frames), 'glow' (adds light), 'retro'
  *   ranges   param -> [lo, hi] (a float drawn uniformly in it), [lo, hi,
- *            'int'], { pick: [...] } (one of these values), { strength:
+ *            'int'], [lo, hi, 'signed'] (a rate that crosses zero: either
+ *            way at even odds, never within FX_SIGNED_DEADZONE of its end
+ *            from zero, so a shuffle never lands on a nearly frozen
+ *            effect; fx-shuffle.js fxSignedValue), { pick: [...] } (one of
+ *            these values), { strength:
  *            [lo, hi] } (a float drawn in the part of it the intensity
  *            allows), or a number (always that). Params not named keep
  *            Psychedelia's default.
@@ -61,16 +65,49 @@ export const PALETTE_MAP_LAST = 70;
 
 const MIX = 1; // an FX's own mix stays full: the shuffle never fades one half in
 
+/** A signed rate ([lo, hi, 'signed']) is never drawn nearer zero than this
+ *  share of its end on that side: [-1.5, 1.5] gives 0.375..1.5 either way. */
+export const FX_SIGNED_DEADZONE = 0.25;
+/** The params drawn so ("table id.param"): the rates, spins and cycles
+ *  whose range crosses zero. */
+export const FX_SIGNED_RATES = Object.freeze([
+  'hue_wave.speed', 'kaleido_spin.spin', 'hyperbolic_warp.spin', 'oil_slick.speed',
+  'mirror.spin', 'droste.spin', 'color_wash.speed', 'palette_map.cycle',
+  'chroma_ghost.drift', 'chroma_ghost.shift',
+]);
+
 /* Sync choices of the trigger passes, as indexes into Psychedelia's list
  * (SYNC_OPTIONS: Free Run, Kick, Snare, Beat, Bar, Drops, Hi-hat). Only
  * these are used here; fx-chain.js times them from the limited beat clock. */
 export const FX_SYNC = Object.freeze({ free: 0, beat: 3, bar: 4 });
 
-export const FX_TABLE = Object.freeze({
+/** Roles (effects phase 3), in the order the chain draws them: 'warp'
+ *  (geometry and spatial distortion) first, then 'optic' (colour, grading
+ *  and stylization), 'echo' (feedback trails, blur, bloom, rays, glows) and
+ *  last 'finish' (screen-space surface textures), so a warp never mirrors
+ *  CRT scanlines or bends halftone dots. Within a role, the table's order. */
+export const FX_ROLES = Object.freeze(['warp', 'optic', 'echo', 'finish']);
+export const FX_ROLE_ORDER = Object.freeze({ warp: 0, optic: 1, echo: 2, finish: 3 });
+const FX_ROLE_MEMBERS = Object.freeze({
+  warp: [
+    'kaleido_spin', 'hyperbolic_warp', 'fractal_mirror', 'mirror', 'droste', 'swirl', 'wave', 'fisheye', 'heat_haze', 'liquid_glass',
+    'silk_refract', 'spiral_current', 'crystal_facets', 'inversion_halo', 'shockwave', 'slit_scan', 'tilt_shift', 'prism_split', 'relief',
+    'filigree_emboss', 'tempo_ripple',
+  ],
+  optic: [
+    'hue_wave', 'oil_slick', 'color_grade', 'palette_map', 'velvet_duotone', 'mercury_sheen', 'color_wash', 'holo_foil', 'stained_glass',
+    'watercolour', 'oil_paint', 'posterize', 'pixelate', 'pixel_sort', 'chromatic', 'edge_glow', 'neon_contour', 'vision', 'glitch',
+    'datamosh', 'rgb_echo',
+  ],
+  echo: ['spiral_echo', 'chroma_ghost', 'trails', 'zoom_blur', 'bloom', 'cathedral_bloom', 'anamorphic', 'god_rays', 'starburst_glint', 'sharpen'],
+  finish: ['crt', 'vhs', 'grain', 'halftone', 'led_wall', 'ascii', 'dither'],
+});
+
+const FX_ROWS = {
   /* ---- Native passes ---- */
   hue_wave: {
     character: 'organic', cost: 'light', weight: 0.5, tags: ['calm', 'lively'], groups: [],
-    ranges: { mode: { pick: [0, 1, 2] }, amount: { strength: [0.25, 0.8] }, waves: [1, 8], speed: [-1.5, 1.5], shift: [0, 1], mix: MIX },
+    ranges: { mode: { pick: [0, 1, 2] }, amount: { strength: [0.25, 0.8] }, waves: [1, 8], speed: [-1.5, 1.5, 'signed'], shift: [0, 1], mix: MIX },
     links: { shift: 'size' },
   },
   prism_split: {
@@ -80,17 +117,17 @@ export const FX_TABLE = Object.freeze({
   },
   kaleido_spin: {
     character: 'geometric', cost: 'light', weight: 0.8, tags: ['lively', 'calm'], groups: ['geometry'],
-    ranges: { segments: [3, 12, 'int'], spin: [-0.4, 0.4], twist: { strength: [0.15, 0.9] }, zoom: [0.7, 1.6], mix: MIX },
+    ranges: { segments: [3, 12, 'int'], spin: [-0.4, 0.4, 'signed'], twist: { strength: [0.15, 0.9] }, zoom: [0.7, 1.6], mix: MIX },
     links: { twist: 'punch' },
   },
   hyperbolic_warp: {
     character: 'geometric', cost: 'light', weight: 0.6, tags: ['calm', 'lively'], groups: ['geometry'],
-    ranges: { amount: { strength: [0.25, 0.85] }, spin: [-0.3, 0.3], zoom: [0.7, 1.5], mix: MIX },
+    ranges: { amount: { strength: [0.25, 0.85] }, spin: [-0.3, 0.3, 'signed'], zoom: [0.7, 1.5], mix: MIX },
     links: { amount: 'size' },
   },
   oil_slick: {
     character: 'organic', cost: 'light', weight: 0.6, tags: ['calm', 'lively'], groups: [],
-    ranges: { amount: { strength: [0.25, 0.7] }, scale: [1, 6], speed: [-1, 1], mix: MIX },
+    ranges: { amount: { strength: [0.25, 0.7] }, scale: [1, 6], speed: [-1, 1, 'signed'], mix: MIX },
     links: { scale: 'size' },
   },
   spiral_echo: {
@@ -148,20 +185,35 @@ export const FX_TABLE = Object.freeze({
     character: 'organic', cost: 'light', weight: 0.5, tags: ['calm'], groups: ['geometry'],
     ranges: { depth: [0.003, 0.012], mix: MIX },
   },
+  // Effects phase 5 (own-fx-extra.js): luminance pinned to the live frame.
+  // Chroma Ghost has no link (its drift is a rate, its hue turn a hue, its
+  // persistence light); Tempo Ripple's depth is not linkable (reactor.js
+  // JUMP_PARAM), so its prism spread moves with the bass instead.
+  chroma_ghost: {
+    character: 'organic', cost: 'light', weight: 0.7, tags: ['calm', 'lively'], groups: ['feedback'],
+    ranges: {
+      decay: { strength: [0.55, 0.86] }, drift: [-0.014, 0.014, 'signed'], shift: [-0.02, 0.02, 'signed'], mix: MIX,
+    },
+  },
+  tempo_ripple: {
+    character: 'organic', cost: 'light', weight: 0.6, tags: ['calm', 'lively'], groups: ['geometry'],
+    ranges: { rings: [2.5, 7], depth: { strength: [0.005, 0.022] }, spread: [0.003, 0.014], mix: MIX },
+    links: { spread: 'size' },
+  },
 
   /* ---- Distort ---- */
   mirror: {
     character: 'geometric',
     cost: 'light', weight: 0.8, tags: ['calm', 'lively'], groups: ['geometry'],
     ranges: {
-      mode: { pick: [0, 1, 2, 3, 4] }, segments: [3, 10, 'int'], rotation: [0, 1], spin: [-0.06, 0.06], zoom: [0.8, 1.6],
+      mode: { pick: [0, 1, 2, 3, 4] }, segments: [3, 10, 'int'], rotation: [0, 1], spin: [-0.06, 0.06, 'signed'], zoom: [0.8, 1.6],
     },
   },
   droste: {
     character: 'geometric',
     cost: 'light', weight: 0.9, tags: ['calm'], groups: ['geometry'],
     ranges: {
-      zoom_speed: [0.12, 0.45], scale: [2.2, 5], twist: { pick: [-1, 0, 1] }, spin: [-0.05, 0.05], mix: MIX,
+      zoom_speed: [0.12, 0.45], scale: [2.2, 5], twist: { pick: [-1, 0, 1] }, spin: [-0.05, 0.05, 'signed'], mix: MIX,
     },
     links: { scale: 'punch' },
   },
@@ -257,7 +309,7 @@ export const FX_TABLE = Object.freeze({
   color_wash: {
     cost: 'light', weight: 0.6, tags: ['calm', 'lively'], groups: [],
     ranges: {
-      mode: { pick: [0, 1, 2, 3] }, amount: { strength: [0.25, 0.6] }, scale: [1, 5], speed: [-1, 1], saturation: [0.9, 1.4],
+      mode: { pick: [0, 1, 2, 3] }, amount: { strength: [0.25, 0.6] }, scale: [1, 5], speed: [-1, 1, 'signed'], saturation: [0.9, 1.4],
     },
   },
   posterize: {
@@ -270,7 +322,7 @@ export const FX_TABLE = Object.freeze({
   palette_map: {
     cost: 'light', weight: 0.8, tags: ['calm', 'lively'], groups: ['replace'],
     ranges: {
-      palette: [0, PALETTE_MAP_LAST, 'int'], mix: { strength: [0.35, 0.7] }, spread: [0.6, 1.6], cycle: [-0.03, 0.03],
+      palette: [0, PALETTE_MAP_LAST, 'int'], mix: { strength: [0.35, 0.7] }, spread: [0.6, 1.6], cycle: [-0.03, 0.03, 'signed'],
       source: { pick: [0, 1, 2] }, offset: [0, 1], posterize: 0,
     },
     links: { spread: 'size' },
@@ -437,7 +489,24 @@ export const FX_TABLE = Object.freeze({
     },
     links: { size: 'detail' },
   },
-});
+};
+for (const [role, ids] of Object.entries(FX_ROLE_MEMBERS)) for (const id of ids) FX_ROWS[id].role = role;
+
+/** Per FX (see above), and its `role` (FX_ROLES). */
+export const FX_TABLE = Object.freeze(FX_ROWS);
+
+/** Where effect `id` comes in the chain by role (unknown: last). */
+export function fxRoleRank(id) {
+  const role = Object.hasOwn(FX_TABLE, id) ? FX_TABLE[id].role : null;
+  return role ? FX_ROLE_ORDER[role] : FX_ROLES.length;
+}
+
+/** The rows of `list` (catalog rows, or anything with an id) in the chain's
+ *  order: by role, then as they were (stable). */
+export function fxChainSort(list) {
+  return list.map((row, index) => [row, fxRoleRank(row.id), index])
+    .sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(([row]) => row);
+}
 
 /** The effects that most enlarge a scene's own frame-to-frame changes of
  *  light: the FX flash check (tests/helpers/visualizer-fx-check.*, 900 runs
@@ -450,7 +519,7 @@ export const FX_TABLE = Object.freeze({
  *  light into larger ones (Kaleidoscope 0.018 to 0.083, Liquid Light 0.007
  *  to 0.074, Mandelbrot 0.014 to 0.075, strong, the most of 9 scenes 0.085). */
 export const FX_LIVELY = Object.freeze(new Set([
-  'spiral_current', 'inversion_halo',
+  'spiral_current', 'inversion_halo', 'tempo_ripple',
   'crystal_facets', 'liquid_glass', 'neon_contour', 'fractal_mirror', 'starburst_glint',
   'anamorphic', 'color_wash', 'datamosh', 'dither', 'droste', 'edge_glow', 'glitch', 'god_rays', 'grain',
   'hyperbolic_warp', 'kaleido_spin', 'mirror', 'palette_map', 'posterize', 'stained_glass', 'swirl', 'vhs',
@@ -542,6 +611,10 @@ export const FX_CLASHES = Object.freeze([
   // (strong, flash on); with the other pairs measured 0.085 at most.
   ['palette_map', 'halftone'],
   ['palette_map', 'fisheye'],
+  // Two sets of travelling rings over each other.
+  ['tempo_ripple', 'shockwave'],
+  // A spiral pulled through a spectral trail smears into mush.
+  ['spiral_current', 'chroma_ghost'],
 ]);
 
 const CLASH = new Set(FX_CLASHES.flatMap(([a, b]) => [`${a}|${b}`, `${b}|${a}`]));
@@ -582,14 +655,15 @@ export const FX_LABELS = Object.freeze({
   heat_haze: 'Heat Haze',
 });
 
-/** The FX the app offers, in the library's own order (the chain's order):
- *  [{ id, label, category, cost, weight, tags, groups, ranges, links, def,
- *  lut }] from the loaded library (`PostFxLibrary`). A pass that samples a
+/** The FX the app offers, in the library's own order (the chain draws them
+ *  by role: fxOrder, fxChainSort): [{ id, label, category, cost, weight,
+ *  tags, groups, role, ranges, links, def, lut }] from the loaded library (`PostFxLibrary`). A pass that samples a
  *  palette (its options.lut: Palette Map) gets `lut(index)`, its look-up
  *  texture data from `palettes` (Psychedelia's PsyPalettes, the same one
  *  the library was given); without them it is not offered. */
 export function fxCatalog(library, palettes = null) {
   const list = [];
+  CATALOG_ROWS.clear();
   for (const def of [...(library?.list?.() || []), ...OWN_FX_DEFS]) {
     const row = FX_TABLE[def.name];
     if (!row || FX_EXCLUDED[def.name]) continue;
@@ -605,18 +679,33 @@ export function fxCatalog(library, palettes = null) {
       tags: row.tags,
       character: row.character,
       groups: row.groups,
+      role: row.role,
       ranges: row.ranges,
       links: row.links || {},
       def,
       ...(lut ? { lut } : {}),
     }));
+    CATALOG_ROWS.set(def.name, list[list.length - 1]);
   }
   return list;
 }
 
-/** Order `ids` as the chain draws them (the catalog's order); unknown ids
- *  dropped, duplicates once. */
+/** The rows of the catalog made last (fxCatalog), by id. */
+const CATALOG_ROWS = new Map();
+
+/** Effect `id` as the app shows it: its row of the catalog made last, else
+ *  (the library not loaded yet) { id, label } from the table, the id's words
+ *  capitalised; null for an id this build does not have. */
+export function fxRow(id) {
+  if (CATALOG_ROWS.has(id)) return CATALOG_ROWS.get(id);
+  if (!Object.hasOwn(FX_TABLE, id)) return null;
+  const words = id.split('_').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+  return { id, label: FX_LABELS[id] || americanText(words) };
+}
+
+/** Order `ids` as the chain draws them (by role: warp, optic, echo, finish;
+ *  then the catalog's order); unknown ids dropped, duplicates once. */
 export function fxOrder(catalog, ids) {
   const wanted = new Set(ids || []);
-  return catalog.filter((fx) => wanted.has(fx.id)).map((fx) => fx.id);
+  return fxChainSort(catalog.filter((fx) => wanted.has(fx.id))).map((fx) => fx.id);
 }

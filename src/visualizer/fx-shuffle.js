@@ -35,11 +35,40 @@
  *   Mood           FX tagged with the music's mood count FX_MOOD_WEIGHT
  *                  times (calm -> calm, energetic -> lively).
  *
- * The combination comes out in the chain's order (the library's), so the
- * same set always looks the same and has one key ("a+b+c").
+ *   Frozen       a rate that crosses zero ([lo, hi, 'signed'], fx-catalog.js)
+ *                is drawn either way at even odds, never nearly still.
+ *   Saved sets   every combination carries a seed of its own (combo.seed,
+ *                fx-favourites.js) from a generator of its own
+ *                (`seedRandom`), and next() draws its values from it, each
+ *                effect from fxSeedForId(seed, id): buildSeeded(ids, seed)
+ *                gives them again at the Strength asked for. context.pool
+ *                'favourites' with saved sets (context.favourites) shuffles
+ *                whole saved sets; with none usable, every effect as before.
+ *
+ *   Density      context.density 'normal' | 'wild' (fx-density.js): how
+ *                many effects, how much weight and how many links a set
+ *                takes. Wild always aims for three.
+ *   Roles        after the first, an effect whose role (fx-catalog.js
+ *                FX_ROLES: warp, optic, echo, finish) the set already has
+ *                counts FX_ROLE_REPEAT_FACTOR as much, so sets mix a warp,
+ *                a colour and a glow or finish instead of three washes.
+ *   New settings rerollValues(ids) gives the same effects again with a new
+ *                seed: fresh values and links.
+ *
+ * The combination comes out in the chain's order (by role, then the
+ * library's: fx-catalog.js fxChainSort), so the same set always looks the
+ * same and has one key ("a+b+c").
  */
 
-import { FX_COSTS, FX_COST_UNITS, fxClash } from './fx-catalog.js';
+import {
+  FX_COSTS, FX_COST_UNITS, FX_SIGNED_DEADZONE, fxChainSort, fxClash,
+} from './fx-catalog.js';
+import {
+  FX_ROLE_REPEAT_FACTOR, fxCountFor, fxDensityProfile,
+} from './fx-density.js';
+import {
+  FX_FAVOURITE_RECENT, fxSeedForId, generateFxSeed, parseFxFavourite, pickFxFavourite,
+} from './fx-favourites.js';
 import { linkRuleViolation } from './reactor.js';
 import { characterWeight, moodTag, seededRandom } from './shuffle.js';
 import { fxDriftPlan } from './drift.js';
@@ -72,11 +101,16 @@ export const FX_RECENT_COMBOS = 8;
 export const FX_RECENT_FX = 3;
 export const FX_RECENT_FACTOR = 0.3;
 export const FX_MOOD_WEIGHT = 2.5;
+/** The seeds' generator's own fixed start when none is given. */
+const FX_SEED_STREAM = 0x5eedf0f0;
+/** The links of a seeded set are drawn from fxSeedForId(seed, this): not an
+ *  effect id's shape, so never one effect's own stream. */
+const LINKS_STREAM = '+links';
 
 /** Link sources per kind of param, with their odds. */
 export const FX_LINK_SOURCES = Object.freeze({
   punch: Object.freeze([['kick', 0.7], ['snare', 0.3]]),
-  size: Object.freeze([['bass', 0.75], ['level', 0.25]]),
+  size: Object.freeze([['bass', 0.6], ['level', 0.2], ['mid', 0.2]]),
   detail: Object.freeze([['hat', 0.6], ['high', 0.4]]),
 });
 /** The same with slow drift on: a size or a fine detail may also breathe
@@ -151,6 +185,17 @@ export function fxRangeBounds(fx, name) {
   return [p.min, p.max];
 }
 
+/** A signed rate of [lo, hi] (lo < 0 < hi) from one roll in [0, 1): the
+ *  lower half of the rolls goes below zero, the upper half above (even
+ *  odds), each uniform from FX_SIGNED_DEADZONE of its end out to the end. */
+export function fxSignedValue(lo, hi, roll) {
+  const down = roll < 0.5;
+  const t = Math.min(1, Math.max(0, down ? roll * 2 : (roll - 0.5) * 2));
+  const end = down ? lo : hi;
+  const near = end * FX_SIGNED_DEADZONE;
+  return near + t * (end - near);
+}
+
 /** Values for `fx`: every param drawn from its curated range (strength
  *  ranges only as far as `strength` of the way), the rest its default. */
 export function fxValues(fx, random, strength = 1, mood) {
@@ -161,7 +206,8 @@ export function fxValues(fx, random, strength = 1, mood) {
     if (typeof spec === 'number') value = spec;
     else if (Array.isArray(spec)) {
       const [lo, hi, kind] = spec;
-      value = kind === 'int' ? lo + Math.floor(random() * (hi - lo + 1)) : lo + random() * (hi - lo);
+      if (kind === 'int') value = lo + Math.floor(random() * (hi - lo + 1));
+      else value = kind === 'signed' ? fxSignedValue(lo, hi, random()) : lo + random() * (hi - lo);
     } else if (spec && Array.isArray(spec.pick)) {
       value = spec.pick[Math.floor(random() * spec.pick.length)];
     } else if (spec && Array.isArray(spec.strength)) {
@@ -219,14 +265,23 @@ export function fxDriftFor(fx) {
  * @param {object} options
  * @param {Array} options.catalog  fx-catalog.js fxCatalog()
  * @param {() => number} [options.random]
+ * @param {() => number} [options.seedRandom] the seeds' own generator (the
+ *   same fixed one by default, so two shuffles with the same `random` make
+ *   the same combinations; the tab gives Math.random)
  */
-export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } = {}) {
+export function createFxShuffle({ catalog, random = seededRandom(Date.now()), seedRandom = seededRandom(FX_SEED_STREAM) } = {}) {
   const byId = new Map(catalog.map((fx) => [fx.id, fx]));
+  // The catalog in the chain's order (by role): every set comes out so. The
+  // pool is still walked in the catalog's own order.
+  const chain = fxChainSort(catalog);
+  const recentFavourites = []; // saved sets shuffled to, newest last
   const recentCombos = []; // keys, newest last
   const recentFx = []; // sets of ids, newest last
   let last = null; // the combination showing now (ids)
   let lastKeyed = false; // recentCombos ends with the key of the one showing
-  const stats = { rolls: 0, retries: 0, empty: 0 };
+  const stats = {
+    rolls: 0, retries: 0, empty: 0, favourites: 0,
+  };
   let swellLinks = false; // links may read the swell (slow drift on)
 
   function inRecentFx(id) {
@@ -237,55 +292,71 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } =
   /** One attempt at a set of ids. */
   function pickIds(context) {
     const budget = FX_BUDGETS[normalizeFxIntensity(context.intensity)];
-    const most = Math.max(0, Math.min(budget.count, context.maxCount ?? FX_MAX_ACTIVE));
+    const profile = fxDensityProfile(context.density);
+    const allowedMost = Math.min(FX_MAX_ACTIVE, context.maxCount ?? FX_MAX_ACTIVE);
+    const most = Math.max(0, Math.min(Math.max(budget.count, profile.minCount), allowedMost));
     if (!most) return [];
-    // A plain picture now and then, never twice running.
+    // A plain picture now and then, never twice running (never in Wild).
     const mood = context.intent === 'drop' ? 'energetic' : context.mood;
     const calm = mood === 'calm';
     const energetic = mood === 'energetic';
-    const none = budget.none * (calm ? 1.4 : (energetic ? 0.7 : 1));
+    const none = budget.none * profile.noneChance * (calm ? 1.4 : (energetic ? 0.7 : 1));
     if (last?.length && random() < none) return [];
     const roll = random();
     const countRoll = calm ? roll ** 1.5 : (energetic ? roll ** (1 / 1.5) : roll);
-    const count = 1 + Math.floor(countRoll * most);
-    const chosen = [];
-    let weight = 0;
-    let cost = 0;
-    const groups = new Set();
+    const count = fxCountFor(profile.countWeights, most, countRoll);
+    const weightMax = budget.weight * profile.weightBudget;
     const costMax = Math.min(context.costBudget ?? FX_COST_BUDGET.high, FX_COST_BUDGET.high);
     // The cost filter the scene shuffle uses (its 'light' or 'medium'): no
     // effect of a heavier class, whatever the budget left.
     const costMaxRank = FX_COSTS.includes(context.costMax) ? FX_COSTS.indexOf(context.costMax) : FX_COSTS.length - 1;
     const tag = moodTag(mood);
-    for (let slot = 0; slot < count; slot += 1) {
-      const pool = [];
-      for (const fx of catalog) {
-        if (context.allowed && !context.allowed.has(fx.id)) continue;
-        if (costMaxRank < FX_COSTS.length - 1 && FX_COSTS.indexOf(fx.cost) > costMaxRank) continue;
-        if (last && last.includes(fx.id)) continue; // no FX twice running
-        if (chosen.some((other) => fxClash(other.id, fx.id))) continue;
-        if (fx.groups.some((group) => groups.has(group))) continue;
-        if (weight + fx.weight > budget.weight + 1e-9) continue;
-        if (cost + FX_COST_UNITS[fx.cost] > costMax) continue;
-        let odds = characterWeight(fx.character, context.rhythm);
-        if (tag && fx.tags.includes(tag)) odds *= FX_MOOD_WEIGHT;
-        if (inRecentFx(fx.id)) odds *= FX_RECENT_FACTOR;
-        pool.push([fx, odds]);
+    const fill = () => {
+      const chosen = [];
+      let weight = 0;
+      let cost = 0;
+      const groups = new Set();
+      const roles = new Set();
+      for (let slot = 0; slot < count; slot += 1) {
+        const pool = [];
+        for (const fx of catalog) {
+          if (context.allowed && !context.allowed.has(fx.id)) continue;
+          if (costMaxRank < FX_COSTS.length - 1 && FX_COSTS.indexOf(fx.cost) > costMaxRank) continue;
+          if (last && last.includes(fx.id)) continue; // no FX twice running
+          if (chosen.some((other) => fxClash(other.id, fx.id))) continue;
+          if (fx.groups.some((group) => groups.has(group))) continue;
+          if (weight + fx.weight > weightMax + 1e-9) continue;
+          if (cost + FX_COST_UNITS[fx.cost] > costMax) continue;
+          let odds = characterWeight(fx.character, context.rhythm);
+          if (tag && fx.tags.includes(tag)) odds *= FX_MOOD_WEIGHT;
+          if (inRecentFx(fx.id)) odds *= FX_RECENT_FACTOR;
+          if (profile.preferDistinctRoles && fx.role && roles.has(fx.role)) odds *= FX_ROLE_REPEAT_FACTOR;
+          pool.push([fx, odds]);
+        }
+        if (!pool.length) break;
+        const fx = pickWeighted(pool, random);
+        chosen.push(fx);
+        weight += fx.weight;
+        cost += FX_COST_UNITS[fx.cost];
+        for (const group of fx.groups) groups.add(group);
+        if (fx.role) roles.add(fx.role);
       }
-      if (!pool.length) break;
-      const fx = pickWeighted(pool, random);
-      chosen.push(fx);
-      weight += fx.weight;
-      cost += FX_COST_UNITS[fx.cost];
-      for (const group of fx.groups) groups.add(group);
+      return chosen;
+    };
+    let chosen = fill();
+    // Wild aims for the whole count: a set that ran out of room is tried
+    // again a few times (the fullest kept).
+    for (let tries = 0; profile.minCount && chosen.length < count && tries < 4; tries += 1) {
+      const again = fill();
+      if (again.length > chosen.length) chosen = again;
     }
-    return catalog.filter((fx) => chosen.includes(fx)).map((fx) => fx.id);
+    return chain.filter((fx) => chosen.includes(fx)).map((fx) => fx.id);
   }
 
   /** Values and links for `ids` (in chain order). */
   function build(ids, intensity = DEFAULT_FX_INTENSITY, rnd = random, mood) {
     const budget = FX_BUDGETS[normalizeFxIntensity(intensity)];
-    const list = catalog.filter((fx) => ids.includes(fx.id)).map((fx) => ({ fx, values: fxValues(fx, rnd, budget.strength, mood) }));
+    const list = chain.filter((fx) => ids.includes(fx.id)).map((fx) => ({ fx, values: fxValues(fx, rnd, budget.strength, mood) }));
     const links = fxLinks(list, rnd, { max: budget.links, amountScale: budget.amount, swell: swellLinks, mood });
     const weight = list.reduce((sum, item) => sum + item.fx.weight, 0);
     const cost = list.reduce((sum, item) => sum + FX_COST_UNITS[item.fx.cost], 0);
@@ -300,6 +371,96 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } =
     };
   }
 
+  /** A fresh seed (from seedRandom, never `random`). */
+  function newSeed() { return generateFxSeed(seedRandom); }
+
+  /**
+   * `ids` built with values from `seed` (a fresh one when none): each
+   * effect's from seededRandom(fxSeedForId(seed, id)) at the Strength asked
+   * for (`context.strength` or `context.intensity`: 'subtle' | 'normal' |
+   * 'strong'), so another effect beside it never changes them; the links
+   * from the seed too. `context.mood` leans the strength ranges as next()
+   * does (none for a saved set: its values follow only the Strength). The
+   * combo carries its seed (and the mood it was drawn with).
+   */
+  function buildSeeded(ids, seed = null, context = {}) {
+    const used = typeof seed === 'string' && seed ? seed : newSeed();
+    const intensity = normalizeFxIntensity(context.strength ?? context.intensity);
+    const budget = FX_BUDGETS[intensity];
+    const { mood } = context;
+    // Wild (fx-density.js linkBoost) uses every link slot.
+    const boost = fxDensityProfile(context.density).linkBoost;
+    const list = chain.filter((fx) => ids.includes(fx.id))
+      .map((fx) => ({ fx, values: fxValues(fx, seededRandom(fxSeedForId(used, fx.id)), budget.strength, mood) }));
+    const links = fxLinks(list, seededRandom(fxSeedForId(used, LINKS_STREAM)), {
+      max: Math.max(budget.links, Math.round(FX_MAX_ACTIVE * boost)), amountScale: budget.amount, swell: swellLinks, mood,
+    });
+    return {
+      key: fxKey(list.map((item) => item.fx.id)),
+      ids: list.map((item) => item.fx.id),
+      fx: list.map((item) => ({ id: item.fx.id, values: item.values, links: links.filter((link) => link.fx === item.fx.id) })),
+      links,
+      weight: list.reduce((sum, item) => sum + item.fx.weight, 0),
+      cost: list.reduce((sum, item) => sum + FX_COST_UNITS[item.fx.cost], 0),
+      intensity,
+      seed: used,
+      ...(mood ? { mood } : {}),
+    };
+  }
+
+  /** "Same effects, new settings": exactly the effects `ids` (those this
+   *  build has, in chain order) with a brand-new seed (never
+   *  `context.avoidSeed`, the one showing), so fresh values and links.
+   *  `context` as buildSeeded (strength or intensity, mood, density). */
+  function rerollValues(ids, context = {}) {
+    let seed = newSeed();
+    for (let tries = 0; seed === context.avoidSeed && tries < 8; tries += 1) seed = newSeed();
+    if (seed === context.avoidSeed) {
+      seed = ((Number.parseInt(seed, 36) + 1) % 36 ** seed.length).toString(36).padStart(seed.length, '0');
+    }
+    return buildSeeded(ids || [], seed, context);
+  }
+
+  /** The effects of saved set `ids` the shuffle may draw now (`context` as
+   *  next()): ones this build has, allowed here, of an allowed cost class,
+   *  the later of a clashing pair left out, then the heaviest left out
+   *  while there are more than maxCount or they cost more than costBudget. */
+  function favouriteIds(context, ids) {
+    const costMaxRank = FX_COSTS.includes(context.costMax) ? FX_COSTS.indexOf(context.costMax) : FX_COSTS.length - 1;
+    const kept = [];
+    for (const fx of chain) {
+      if (!ids.includes(fx.id)) continue;
+      if (context.allowed && !context.allowed.has(fx.id)) continue;
+      if (FX_COSTS.indexOf(fx.cost) > costMaxRank) continue;
+      if (kept.some((other) => fxClash(other.id, fx.id))) continue;
+      kept.push(fx);
+    }
+    const most = Math.max(0, Math.min(FX_MAX_ACTIVE, context.maxCount ?? FX_MAX_ACTIVE));
+    const budget = Math.min(context.costBudget ?? FX_COST_BUDGET.high, FX_COST_BUDGET.high);
+    const units = (list) => list.reduce((sum, fx) => sum + FX_COST_UNITS[fx.cost], 0);
+    while (kept.length && (kept.length > most || units(kept) > budget)) {
+      const heaviest = kept.reduce((a, b) => (FX_COST_UNITS[b.cost] >= FX_COST_UNITS[a.cost] ? b : a));
+      kept.splice(kept.indexOf(heaviest), 1);
+    }
+    return kept.map((fx) => fx.id);
+  }
+
+  /** A whole saved set of context.favourites, not one of the last few
+   *  (pickFxFavourite), as far as it may be drawn now (favouriteIds), with
+   *  its seed's values at the Strength asked for; null when none may. */
+  function favouriteCombo(context) {
+    const usable = new Map();
+    for (const entry of context.favourites) {
+      const parsed = parseFxFavourite(entry);
+      const ids = parsed ? favouriteIds(context, parsed.ids) : [];
+      if (ids.length) usable.set(entry, { parsed, ids });
+    }
+    const entry = pickFxFavourite([...usable.keys()], recentFavourites, random);
+    if (!entry) return null;
+    const { parsed, ids } = usable.get(entry);
+    return { ...buildSeeded(ids, parsed.seed, { intensity: context.intensity }), favourite: entry };
+  }
+
   /**
    * The next combination (not yet counted as shown: shown() does that).
    * @param {object} context
@@ -310,6 +471,9 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } =
    *   costMax    heaviest cost class allowed ('light' | 'medium' | 'heavy';
    *              the scene shuffle's cost filter)
    *   allowed    Set of ids, or null for all
+   *   density    'normal' (default) | 'wild' (fx-density.js)
+   *   pool       'all' (default) | 'favourites': whole saved sets
+   *   favourites the saved sets (strings; none usable: every effect)
    */
   function next(context = {}) {
     stats.rolls += 1;
@@ -318,6 +482,13 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } =
     if (context.maxCount !== undefined && context.maxCount !== null && !(context.maxCount > 0)) {
       stats.empty += 1;
       return build([], context.intensity);
+    }
+    if (context.pool === 'favourites' && Array.isArray(context.favourites) && context.favourites.length) {
+      const saved = favouriteCombo(context);
+      if (saved) {
+        stats.favourites += 1;
+        return saved;
+      }
     }
     let ids = pickIds(context);
     for (let tries = 0; tries < 12; tries += 1) {
@@ -328,12 +499,21 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } =
       ids = pickIds(context);
     }
     if (!ids.length) stats.empty += 1;
-    return build(ids, context.intensity, random, context.intent === 'drop' ? 'energetic' : context.mood);
+    const mood = context.intent === 'drop' ? 'energetic' : context.mood;
+    // The stream is drawn on as before (so the picks after this one stay as
+    // they were); the values and links shown come from the set's own seed,
+    // so a star gives them again.
+    build(ids, context.intensity, random, mood);
+    return buildSeeded(ids, null, { intensity: context.intensity, density: context.density });
   }
 
   /** `combo` is now showing: remembered against repeats. */
   function shown(combo) {
     const ids = combo?.ids || [];
+    if (combo?.favourite && ids.length) {
+      recentFavourites.push(combo.favourite);
+      if (recentFavourites.length > FX_FAVOURITE_RECENT) recentFavourites.shift();
+    }
     last = ids.slice();
     lastKeyed = ids.length > 0;
     if (ids.length) {
@@ -359,6 +539,9 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()) } =
   return {
     next,
     build,
+    buildSeeded,
+    rerollValues,
+    newSeed,
     shown,
     cut,
     byId,

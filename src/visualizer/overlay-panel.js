@@ -359,8 +359,10 @@ export function renderOverlayFavourites(panel, {
   }
   panel.poolNote.hidden = !(on && pool === 'favourites' && !list.length);
   const shown = list.join('|');
-  panel.favsEl.hidden = !on || !list.length;
-  if (panel.favsShown === shown) return;
+  if (panel.favsShown === shown) {
+    panel.favsEl.hidden = !on || !list.length;
+    return;
+  }
   panel.favsShown = shown;
   const { el } = panel;
   const focused = panel.favsEl.ownerDocument?.activeElement;
@@ -380,6 +382,7 @@ export function renderOverlayFavourites(panel, {
     return chip;
   });
   panel.favsEl.replaceChildren(...chips);
+  panel.favsEl.hidden = !on || !list.length;
   if (focusIndex >= 0) {
     const same = list.indexOf(focused.getAttribute('data-favourite'));
     const target = on && chips[same >= 0 ? same : Math.min(focusIndex, chips.length - 1)]?.children[action === 'remove' ? 1 : 0];

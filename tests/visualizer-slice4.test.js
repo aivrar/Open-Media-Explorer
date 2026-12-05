@@ -322,9 +322,11 @@ test('the slice 4 settings: defaults, checked values, kept by normalizeSettings'
     visualizerFx, visualizerFxShuffle, visualizerFxIntensity, visualizerFxTiming, visualizerFxFlash, visualizerFxSet,
     visualizerOverlays, visualizerOverlayShuffle, visualizerOverlaySet, visualizerOverlayGlow, visualizerDrift,
     visualizerColorTravel, visualizerOverlayStyles, visualizerFolded, visualizerFavouritesAll, visualizerOverlaySetAll,
-    visualizerOverlayDensity, visualizerOverlayFavourites, visualizerOverlayPool, ...slice4
+    visualizerOverlayDensity, visualizerOverlayFavourites, visualizerOverlayPool, visualizerFxFavourites, visualizerFxPool, visualizerFxDensity, ...slice4
   } = normalizeVisualizerExtras({});
   assert.equal(visualizerOverlayDensity, 'normal', 'the overlay shuffle: Normal (overhaul phase 1)');
+  assert.equal(visualizerFxDensity, 'normal', 'the effect shuffle: Normal (effects phase 3)');
+  assert.deepEqual([visualizerFxFavourites, visualizerFxPool], [[], 'all'], 'no saved effect sets, shuffled from all (effects phase 1)');
   assert.deepEqual([visualizerOverlayFavourites, visualizerOverlayPool], [[], 'all'], 'no saved overlay sets, shuffled from all (overhaul phase 3)');
   assert.deepEqual([visualizerFavouritesAll, visualizerOverlaySetAll], [[], []], 'the whole lists, kept beside the fields release 0.1.12 reads');
   assert.deepEqual(visualizerFolded, [], 'every section of the side panel open');

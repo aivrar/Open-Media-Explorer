@@ -650,8 +650,9 @@ test('in the tab: effects by hand up to the cap, intensity, flash off by default
   await m.play(CROSSFADE_SLOW_MS + 200);
   change(boxes.get('chromatic'), true);
   await m.play(CROSSFADE_SLOW_MS + 200);
-  assert.deepEqual(session.fx.chain.ids, ['bloom', 'chromatic', 'grain']);
-  assert.deepEqual(m.settings.visualizerFxSet, ['bloom', 'chromatic', 'grain']);
+  // The chain's order by role (effects phase 3): optic, echo, finish.
+  assert.deepEqual(session.fx.chain.ids, ['chromatic', 'bloom', 'grain']);
+  assert.deepEqual(m.settings.visualizerFxSet, ['chromatic', 'bloom', 'grain']);
   assert.equal(boxes.get('trails').disabled, true, `at most ${session.fx.maxNow}`);
   change(boxes.get('trails'), true);
   await m.play(CROSSFADE_SLOW_MS + 200);
@@ -777,7 +778,7 @@ test('scenes with no room left get no effects at all: the ones whose own steps r
   assert.deepEqual(session.fx.chain.ids, [], 'nothing drawn');
   assert.equal(session.fx.note.hidden, false);
   assert.equal(session.fx.note.textContent, 'No effects are shown with this scene: it would flicker.');
-  for (const id of ['bloom', 'chromatic', 'trails']) assert.equal(session.fx.boxes.get(id).getAttribute('aria-disabled'), 'true', id);
+  for (const id of ['bloom', 'chromatic', 'trails']) assert.equal(session.fx.boxes.get(id).attributes.has('aria-description'), true, id);
   session.destroy();
 });
 
@@ -832,7 +833,7 @@ test('a calm scene may leave out single effects (FX_LEFT_OUT): Plasma never gets
   await m.play(CROSSFADE_SLOW_MS + 200);
   assert.ok(session.fx.combo.ids.includes('watercolour'));
   assert.ok(!session.fx.chain.ids.includes('watercolour'));
-  assert.equal(session.fx.boxes.get('watercolour').getAttribute('aria-disabled'), 'true');
+  assert.equal(session.fx.boxes.get('watercolour').attributes.has('aria-description'), true);
   session.destroy();
 });
 
@@ -877,11 +878,11 @@ test('the calm rule on every path: start-up settings, by hand on a calm scene, s
   assertCalmRule(session, 'start-up');
   const boxes = session.fx.boxes;
   assert.equal(boxes.get('glitch').checked, true, 'glitch stays chosen');
-  assert.equal(boxes.get('glitch').getAttribute('aria-disabled'), 'true', 'and is marked unavailable');
-  assert.equal(boxes.get('vhs').getAttribute('aria-disabled'), 'true', 'a lively one not chosen too');
-  assert.equal(boxes.get('bloom').getAttribute('aria-disabled'), 'true', 'Bloom: left out on plasma');
-  assert.equal(boxes.get('wave').getAttribute('aria-disabled'), 'false');
-  assert.equal(boxes.get('chromatic').getAttribute('aria-disabled'), 'false');
+  assert.equal(boxes.get('glitch').attributes.has('aria-description'), true, 'and is marked unavailable');
+  assert.equal(boxes.get('vhs').attributes.has('aria-description'), true, 'a lively one not chosen too');
+  assert.equal(boxes.get('bloom').attributes.has('aria-description'), true, 'Bloom: left out on plasma');
+  assert.equal(boxes.get('wave').attributes.has('aria-description'), false);
+  assert.equal(boxes.get('chromatic').attributes.has('aria-description'), false);
   assert.equal(session.fx.note.hidden, false);
   assert.equal(session.fx.note.textContent, 'Grayed effects are not shown with this scene: it would flicker.');
   assert.match(controls.fxLine.textContent, /^Effects: Chromatic Aberration$/i, 'the line says what is drawn');
@@ -900,7 +901,7 @@ test('the calm rule on every path: start-up settings, by hand on a calm scene, s
   assert.ok(m.settings.visualizerFxSet.includes('vhs'), 'vhs is chosen and saved');
   assert.ok(!session.fx.chain.ids.includes('vhs'), 'but not drawn on plasma');
   assert.equal(boxes.get('vhs').checked, true);
-  assert.equal(boxes.get('vhs').getAttribute('aria-disabled'), 'true');
+  assert.equal(boxes.get('vhs').attributes.has('aria-description'), true);
   assertCalmRule(session, 'lively by hand');
   // A third calm one by hand: chosen, but a calm scene draws two.
   change(boxes.get('vhs'), false);
@@ -911,7 +912,7 @@ test('the calm rule on every path: start-up settings, by hand on a calm scene, s
   assert.equal(session.fx.chain.count, FX_CALM_MAX);
   assertCalmRule(session, 'three by hand');
   const leftOut = session.fx.combo.ids.find((fx) => !session.fx.chain.ids.includes(fx));
-  assert.equal(boxes.get(leftOut).getAttribute('aria-disabled'), 'true', `${leftOut} is marked as left out`);
+  assert.equal(boxes.get(leftOut).attributes.has('aria-description'), true, `${leftOut} is marked as left out`);
   // The star saves only what is drawn.
   click(controls.star);
   const fav = m.settings.visualizerFavourites.at(-1);
@@ -932,7 +933,7 @@ test('the calm rule on every path: start-up settings, by hand on a calm scene, s
   await m.play(CROSSFADE_SLOW_MS + 200);
   assert.deepEqual(sorted(session.fx.chain.ids), chosen, 'all of the chosen set on tunnel');
   assert.equal(session.fx.note.hidden, true);
-  assert.equal(boxes.get('glitch').getAttribute('aria-disabled'), 'false');
+  assert.equal(boxes.get('glitch').attributes.has('aria-description'), false);
   session.sceneList.pick('aurora');
   await m.until(() => session.switcher.current === 'aurora', 'aurora');
   assertCalmRule(session, 'picked aurora');
@@ -941,7 +942,7 @@ test('the calm rule on every path: start-up settings, by hand on a calm scene, s
   await m.until(() => session.switcher.current === 'mandelbrot', 'mandelbrot');
   assertCalmRule(session, 'picked mandelbrot');
   assert.ok(!session.fx.chain.ids.includes('glitch'));
-  assert.equal(boxes.get('glitch').getAttribute('aria-disabled'), 'true', 'the lively one unavailable on mandelbrot');
+  assert.equal(boxes.get('glitch').attributes.has('aria-description'), true, 'the lively one unavailable on mandelbrot');
   assert.deepEqual(sorted(session.fx.combo.ids), chosen, 'still chosen on mandelbrot');
   // Through the whole list by next: the rule holds on every scene, from its first frame.
   const seen = new Set();
@@ -1276,7 +1277,8 @@ test('effect programs compile without blocking a frame: the pass joins when its 
   gl.finishCompiles();
   chain.begin(64, 36);
   chain.finish({ ...STATE, dt: 1 / 30 });
-  assert.deepEqual(chain.drawnIds, ['bloom', 'chromatic']);
+  // The chain's order by role (effects phase 3): Chromatic (optic) before Bloom (echo).
+  assert.deepEqual(chain.drawnIds, ['chromatic', 'bloom']);
   // Cycling faster than links finish: nothing still linking is deleted.
   for (const fx of CATALOG.slice(0, 12)) {
     chain.setPasses(passesFor([fx.id]));
@@ -1346,7 +1348,7 @@ test('the tab shows and stars only effects actually drawn: one still linking is 
   const box = session.fx.boxes.get('chromatic');
   assert.equal(box.checked, false, 'not shown as on');
   assert.equal(box.disabled, true);
-  assert.equal(box.getAttribute('aria-disabled'), 'true');
+  assert.equal(box.attributes.has('aria-description'), true);
   assert.equal(session.fx.note.hidden, false);
   assert.match(session.fx.note.textContent, /Could not be drawn on this computer: Chromatic/i);
   click(controls.star);
