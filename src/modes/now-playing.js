@@ -881,21 +881,54 @@ export function mountNowPlaying(host, options = {}) {
     }
   }
 
-  function clearWiki() {
-    wikiState.abort?.abort();
-    wikiState = { key: '', abort: null };
+  function emptyWiki() {
     wiki.hidden = true;
     setText(wikiHeading, '');
     wikiBody.replaceChildren();
   }
 
-  function renderWikiSummary(summary) {
-    if (!summary?.paragraphs?.length) {
-      wiki.hidden = true;
-      setText(wikiHeading, '');
-      wikiBody.replaceChildren();
+  let stopWikiLeaving = null;
+  // Fades out like the video dock (240 ms, 260 ms fallback timer) instead of
+  // jolting the layout; at once with reduced motion or when asked.
+  function hideWiki(smooth = true) {
+    if (!smooth || wiki.hidden || reducedMotion()) {
+      stopWikiLeaving?.();
+      emptyWiki();
       return;
     }
+    if (stopWikiLeaving) return;
+    const finish = () => {
+      if (stopWikiLeaving !== cancel) return;
+      cancel();
+      emptyWiki();
+    };
+    const onEnd = (event) => {
+      if (event.target === wiki && event.propertyName === 'opacity') finish();
+    };
+    const cancel = () => {
+      stopWikiLeaving = null;
+      deps.clearTimer(timer);
+      wiki.removeEventListener('transitionend', onEnd);
+      wiki.classList.remove('is-leaving');
+    };
+    stopWikiLeaving = cancel;
+    const timer = deps.setTimer(finish, 260);
+    wiki.addEventListener('transitionend', onEnd);
+    wiki.classList.add('is-leaving');
+  }
+
+  function clearWiki(smooth = true) {
+    wikiState.abort?.abort();
+    wikiState = { key: '', abort: null };
+    hideWiki(smooth);
+  }
+
+  function renderWikiSummary(summary) {
+    if (!summary?.paragraphs?.length) {
+      hideWiki();
+      return;
+    }
+    stopWikiLeaving?.();
     setText(wikiHeading, `About ${summary.title}`);
     wikiBody.replaceChildren(...summary.paragraphs.map((text) => make('p', 'np-wiki-paragraph', null, text)));
     wikiBody.scrollTop = 0;
@@ -905,7 +938,7 @@ export function mountNowPlaying(host, options = {}) {
   function syncWiki(item) {
     const enabled = deps.getSettings?.()?.nowPlayingWikipedia !== false;
     if (!enabled || !item || isWebBookmarkItem(item) || hidden() || typeof deps.fetchWikipedia !== 'function') {
-      if (!enabled || !item || isWebBookmarkItem(item)) clearWiki();
+      if (!enabled || !item || isWebBookmarkItem(item)) clearWiki(enabled);
       return;
     }
     const shown = shownItem(item, favorite(item), deps.favoriteNames());
@@ -916,16 +949,20 @@ export function mountNowPlaying(host, options = {}) {
     }
     if (spec.cacheKey === wikiState.key) return;
     wikiState.abort?.abort();
+    stopWikiLeaving?.();
     const controller = new AbortController();
     const mine = { key: spec.cacheKey, abort: controller };
     wikiState = mine;
-    wiki.hidden = true;
+    // The last entry stays in place while the next one loads (Issue 6).
     deps.fetchWikipedia(spec, { signal: controller.signal }).then((summary) => {
       if (destroyed || wikiState !== mine || controller.signal.aborted) return;
       mine.abort = null;
       renderWikiSummary(summary);
     }, () => {
-      if (wikiState === mine) mine.abort = null;
+      if (wikiState !== mine) return;
+      mine.abort = null;
+      // No entry for this one: the last one must not stay behind.
+      if (!destroyed && !controller.signal.aborted) hideWiki();
     });
   }
 
@@ -1511,6 +1548,7 @@ export function mountNowPlaying(host, options = {}) {
   if (typeof motionQuery?.addEventListener === 'function') {
     const onMotion = () => {
       if (destroyed) return;
+      if (stopWikiLeaving && reducedMotion()) hideWiki(false);
       detachBackdrop?.refresh?.();
       npOptions.sync();
     };
@@ -1528,7 +1566,7 @@ export function mountNowPlaying(host, options = {}) {
     picture.abort?.abort();
     computerPicture.show('', '');
     picture = { key: '', abort: null };
-    clearWiki();
+    clearWiki(false);
     best?.destroy?.();
     best = null;
     for (const stop of stops.splice(0).reverse()) {

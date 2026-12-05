@@ -1,0 +1,413 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import { bindPicturePanel } from '../src/lib/picture-panel.js';
+import { eqCurveHasGain, isEqCurveActive, isEqCurveBypassed } from '../src/lib/eq-store.js';
+import { isEqCurveActive as captureViewEqActive } from '../src/lib/capture-view.js';
+import {
+  clearComputerQueue, computerQueueState, isComputerShuffle, playComputerEntries, setComputerQueue, setComputerShuffle,
+} from '../src/lib/computer-play.js';
+import { isAudiobooksOnly, retuneAfterListChange, tunerShuffleActive } from '../src/modes/tuner.js';
+import { mountNowPlaying } from '../src/modes/now-playing.js';
+import { cancelScheduledProfileHandoff } from '../src/lib/profile-transfer.js';
+import { initState } from '../src/lib/state.js';
+import { FakeElement } from './helpers/fake-dom.js';
+
+const read = (path) => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8');
+const rect = (left, top, width, height) => ({
+  left, top, width, height, right: left + width, bottom: top + height,
+});
+
+function memoryStorage() {
+  const values = new Map();
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+}
+
+function pressOn(doc, target) {
+  const event = new Event('pointerdown');
+  Object.defineProperty(event, 'target', { value: target });
+  doc.dispatchEvent(event);
+}
+
+// ---- Bug 1a / 1b: Picture options ----
+
+test('Issue 6: Picture opens hidden beside docked video, is placed before paint, and closes on an outside press', async (t) => {
+  const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: memoryStorage() });
+  t.after(() => {
+    cancelScheduledProfileHandoff();
+    if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
+    else delete globalThis.localStorage;
+  });
+  await initState();
+
+  const ids = [
+    'player-picture', 'player-picture-slot', 'picture-panel', 'picture-scope', 'picture-scope-channel', 'picture-fit',
+    'picture-session-note', 'picture-feedback', 'picture-brightness', 'picture-contrast', 'picture-saturation',
+    'picture-hue', 'picture-reset',
+  ];
+  const nodes = new Map(ids.map((id) => [id, new FakeElement(id)]));
+  const panel = nodes.get('picture-panel');
+  const pictureButton = nodes.get('player-picture');
+  const inside = new FakeElement('inside');
+  const outside = new FakeElement('outside');
+  panel.contains = (node) => node === panel || node === inside;
+  pictureButton.contains = (node) => node === pictureButton;
+
+  const view = new EventTarget();
+  view.innerWidth = 1280;
+  view.setTimeout = () => 1;
+  view.clearTimeout = () => {};
+  let frames = [];
+  view.requestAnimationFrame = (callback) => frames.push(callback);
+  view.cancelAnimationFrame = (id) => { frames[id - 1] = null; };
+  view.getComputedStyle = () => ({
+    visibility: 'visible', objectFit: 'contain',
+    borderLeftWidth: '0px', borderRightWidth: '0px', borderTopWidth: '0px', borderBottomWidth: '0px',
+  });
+  const doc = new EventTarget();
+  doc.defaultView = view;
+  panel.ownerDocument = doc;
+  let panelReads = 0;
+  panel.getBoundingClientRect = () => {
+    panelReads++;
+    return rect(parseFloat(panel.style.left) || 612, 300, 320, 418);
+  };
+
+  const video = new FakeElement('video-el', 'video');
+  video.style.removeProperty = (name) => { delete video.style[name]; };
+  video.videoWidth = 1920;
+  video.videoHeight = 1080;
+  video.getBoundingClientRect = () => rect(578, 144, 589, 331);
+
+  const setItem = bindPicturePanel(video, (id) => nodes.get(id), null);
+  let closes = 0;
+  const fire = (type, newState) => panel.dispatchEvent(Object.assign(new Event(type), { newState }));
+  const open = () => { fire('beforetoggle', 'open'); };
+  panel.hidePopover = () => {
+    closes++;
+    fire('beforetoggle', 'closed');
+    fire('toggle', 'closed');
+  };
+  setItem({ id: 'tv:one', type: 'tv', title: 'One' });
+
+  // 1a: hidden until placed; the frame before paint moves it to the edge.
+  open();
+  assert.equal(panel.classList.contains('is-placing'), true);
+  assert.equal(panel.style.left, '');
+  assert.equal(panelReads, 0, 'a closed popover is not measured');
+  assert.equal(frames.length, 1);
+  frames[0]();
+  assert.equal(panel.style.left, '12px');
+  assert.equal(panel.classList.contains('is-placing'), false);
+  fire('toggle', 'open');
+  assert.equal(panelReads, 1, 'the toggle event does not place it a second time');
+
+  // 1b: presses inside the panel or on the Picture button leave it open ...
+  pressOn(doc, inside);
+  pressOn(doc, pictureButton);
+  assert.equal(closes, 0);
+  // ... and closing does not re-apply an unchanged picture.
+  video.style.filter = 'marker';
+  pressOn(doc, outside);
+  assert.equal(closes, 1, 'an outside press closes on press');
+  assert.equal(video.style.filter, 'marker');
+  assert.equal(panel.style.left, '');
+  pressOn(doc, outside);
+  assert.equal(closes, 1, 'the press listener goes away when closed');
+
+  // Closed before the frame ran: the frame is cancelled and the panel is shown normally next time.
+  frames = [];
+  open();
+  panel.hidePopover();
+  assert.equal(frames[0], null);
+  assert.equal(panel.classList.contains('is-placing'), false);
+
+  // No docked picture: nothing to avoid, so it opens in place at once.
+  video.hidden = true;
+  frames = [];
+  open();
+  assert.equal(panel.classList.contains('is-placing'), false);
+  assert.equal(frames.length, 0);
+  fire('toggle', 'open');
+  assert.equal(panel.style.left, '');
+  panel.hidePopover();
+});
+
+test('Issue 6: the Apply to list no longer takes focus when Picture opens, and placing hides the panel', () => {
+  const html = read('index.html');
+  assert.match(html, /<select id="picture-scope">/);
+  assert.doesNotMatch(html, /id="picture-scope"[^>]*autofocus/);
+  assert.match(html, /id="picture-panel"[^>]*tabindex="-1" autofocus/);
+  assert.match(html, /id="player-picture"[^>]*popovertarget="picture-panel"/);
+  assert.match(read('styles/base.css'), /\.picture-panel\.is-placing \{ visibility: hidden; \}/);
+});
+
+// ---- Bug 2: Equalizer Bypass ----
+
+test('Issue 6: EQ gain, active and bypassed states treat a flat curve as flat', () => {
+  const flat = { preamp: 0, bands: Array(10).fill(0) };
+  const boosted = { preamp: -3, bands: [4, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
+  assert.equal(eqCurveHasGain(flat), false);
+  assert.equal(eqCurveHasGain({ ...flat, preamp: -0.5 }), true);
+  assert.equal(eqCurveHasGain(boosted), true);
+  assert.equal(eqCurveHasGain(null), false);
+  assert.equal(isEqCurveActive(boosted), true);
+  assert.equal(isEqCurveActive({ ...boosted, bypassed: true }), false);
+  assert.equal(isEqCurveActive({ ...flat, bypassed: false }), false);
+  assert.equal(isEqCurveBypassed({ ...flat, bypassed: true }), false, 'a flat curve is Flat, not Bypassed');
+  assert.equal(isEqCurveBypassed({ ...boosted, bypassed: true }), true);
+  assert.equal(isEqCurveBypassed(boosted), false);
+  assert.equal(captureViewEqActive, isEqCurveActive, 'one shared check');
+});
+
+// ---- Bug 3: Audiobooks never shuffle ----
+
+const song = (id) => ({ id, kind: 'audio', title: id, ext: 'flac' });
+const bookPart = (id) => ({ id, kind: 'audio', title: id, ext: 'm4b', album: 'The Book' });
+
+test('Issue 6: playing an audiobook never shuffles, even when asked to', async (t) => {
+  t.after(() => {
+    setComputerShuffle(false);
+    clearComputerQueue();
+  });
+  const play = async (_item, opts) => setComputerQueue(opts.computerQueue);
+  const parts = ['p1', 'p2', 'p3', 'p4'].map(bookPart);
+
+  await playComputerEntries(parts, 1, { play, shuffle: true, random: () => 0 });
+  assert.deepEqual(computerQueueState().entries.map((e) => e.id), ['p1', 'p2', 'p3', 'p4']);
+  assert.equal(computerQueueState().index, 1);
+  assert.equal(computerQueueState().shuffled, false);
+
+  // Shuffle turned on (from Music) while a book plays leaves the book in order.
+  setComputerShuffle(true, { random: () => 0 });
+  assert.equal(isComputerShuffle(), true);
+  assert.deepEqual(computerQueueState().entries.map((e) => e.id), ['p1', 'p2', 'p3', 'p4']);
+  assert.equal(computerQueueState().index, 1);
+
+  // With Shuffle on, a book still starts in order ...
+  await playComputerEntries(parts, 0, { play });
+  assert.deepEqual(computerQueueState().entries.map((e) => e.id), ['p1', 'p2', 'p3', 'p4']);
+  // ... and music still shuffles.
+  await playComputerEntries(['a', 'b', 'c'].map(song), 0, { play, random: () => 0 });
+  assert.equal(computerQueueState().shuffled, true);
+  const mixed = [song('intro'), ...parts, song('outro')];
+  await playComputerEntries(mixed, 0, { play, random: () => 0 });
+  assert.deepEqual(computerQueueState().entries, mixed);
+  setComputerShuffle(false);
+  setComputerShuffle(true, { random: () => 0 });
+  assert.deepEqual(computerQueueState().entries, mixed);
+});
+
+test('Issue 6: Audiobooks folders have no Shuffle and Computer Shuffle all skips books', () => {
+  const browse = read('modes/computer-browse.js');
+  assert.match(browse, /shuffleFolder\.hidden = isBooks;/);
+  const computer = read('modes/computer.js');
+  assert.match(computer, /opts\?\.shuffle === true && play === playComputerEntries && !entries\.some\(isAudiobook\)/);
+  assert.match(computer, /const shufflable = \(entry\) => playable\(entry\) && !isAudiobook\(entry\);/);
+  assert.match(computer, /const entries = shuffleSource\(\)\.filter\(shufflable\);/);
+});
+
+test('Issue 6: Tuner Shuffle is off and locked when Audiobooks is the only band', () => {
+  assert.equal(isAudiobooksOnly(['audiobooks']), true);
+  assert.equal(isAudiobooksOnly(['music', 'audiobooks']), false);
+  assert.equal(isAudiobooksOnly(['radio']), false);
+  const on = { tunerShuffle: true };
+  assert.equal(tunerShuffleActive(on, ['audiobooks']), false);
+  assert.equal(tunerShuffleActive(on, ['music']), true);
+  assert.equal(tunerShuffleActive(on, ['music', 'audiobooks']), true);
+  assert.equal(tunerShuffleActive({ tunerShuffle: false }, ['music']), false);
+  const tuner = read('modes/tuner.js');
+  assert.match(tuner, /if \(isAudiobooksOnly\(state\.selectedBands\)\) return;\s*const next = getState\(\)\.settings\.tunerShuffle !== true;/);
+  assert.match(tuner, /ui\.shuffleToggle\.disabled = locked;/);
+  assert.match(tuner, /const shuffled = tunerShuffleActive\(getState\(\)\.settings\);/);
+});
+
+// ---- Bug 4: Wikipedia box ----
+
+function wikiHarness() {
+  const doc = {
+    visibilityState: 'visible',
+    createElement: (tag) => {
+      const el = new FakeElement('', tag);
+      el.replaceChildren = (...nodes) => {
+        el.children = [];
+        for (const n of nodes) el.appendChild(n);
+      };
+      return el;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const listeners = new Map();
+  const subscribe = (event, fn) => {
+    if (!listeners.has(event)) listeners.set(event, new Set());
+    listeners.get(event).add(fn);
+    return () => listeners.get(event)?.delete(fn);
+  };
+  const emit = (event, value) => { for (const fn of listeners.get(event) || []) fn(value); };
+  const settings = { nowPlayingWikipedia: true, nowPlayingSurprise: false, enabledSources: {} };
+  const h = {
+    item: { id: 'iptv-org:Alpha', source: 'iptv-org', type: 'tv', delivery: 'live', title: 'Alpha Television' },
+    reduced: false,
+    fetches: [],
+    timers: [],
+    cleared: [],
+  };
+  h.view = mountNowPlaying(doc.createElement('div'), {
+    doc,
+    win: {},
+    subscribe,
+    getCurrentItem: () => h.item,
+    getCurrentPart: () => null,
+    getComputerLevellingDetails: () => null,
+    isComputerPlaybackConverted: () => false,
+    getNowPlaying: () => null,
+    isPlaying: () => true,
+    isAdvancing: () => true,
+    isSilent: () => false,
+    getSettings: () => settings,
+    getMode: () => 'now-playing',
+    saveSettings: (patch) => Object.assign(settings, patch),
+    getFavorites: () => [],
+    isFavorite: () => false,
+    addFavorite() {},
+    removeFavorite() {},
+    favoriteNames: () => new Map(),
+    favoriteGroups: () => ({ groupOf: () => '', nameOf: () => '' }),
+    signal: { subscribe: () => () => {} },
+    starred: { has: () => false, subscribe: () => () => {} },
+    bindSongStar: () => ({ sync() {}, destroy() {} }),
+    createMeter: () => ({ setMuted() {}, destroy() {} }),
+    playClock: { played: () => 0, running: false, itemId: '' },
+    loadImage: async () => {},
+    resolveArtwork: async () => {},
+    customSourceFor: () => '',
+    onStationImagesChange: () => () => {},
+    playedStream: () => null,
+    bestStream: () => null,
+    openMode() {},
+    reducedMotion: () => h.reduced,
+    setTimer: (fn, ms) => { h.timers.push({ fn, ms }); return h.timers.length; },
+    clearTimer: (id) => { h.cleared.push(id); },
+    fetchWikipedia: () => new Promise((resolve) => h.fetches.push(resolve)),
+  });
+  h.play = (title) => {
+    h.item = { id: 'iptv-org:' + title, source: 'iptv-org', type: 'tv', delivery: 'live', title };
+    emit('current-item', h.item);
+  };
+  h.answer = async (summary) => {
+    h.fetches.at(-1)(summary);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  return h;
+}
+
+const summary = (title) => ({ title, paragraphs: [title + ' is a television channel.'], url: 'https://en.wikipedia.org/' });
+
+test('Issue 6: the Wikipedia box stays while the next entry loads and fades out when there is none', async (t) => {
+  const h = wikiHarness();
+  t.after(() => h.view.destroy());
+  const { wiki, wikiHeading } = h.view.parts;
+  await h.answer(summary('Alpha Television'));
+  assert.equal(wiki.hidden, false);
+  assert.equal(h.fetches.length, 1);
+
+  // A new track: no jump, the last entry stays until the next one is known.
+  h.play('Beta Television');
+  assert.equal(h.fetches.length, 2);
+  assert.equal(wiki.hidden, false);
+  assert.equal(wikiHeading.textContent, 'About Alpha Television');
+  await h.answer(summary('Beta Television'));
+  assert.equal(wiki.hidden, false);
+  assert.equal(wikiHeading.textContent, 'About Beta Television');
+
+  // No entry: it fades (is-leaving) and hides when the fade ends.
+  h.play('Gamma Television');
+  await h.answer(null);
+  assert.equal(wiki.hidden, false);
+  assert.equal(wiki.classList.contains('is-leaving'), true);
+  assert.equal(h.timers.at(-1).ms, 260);
+  wiki.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName: 'opacity' }));
+  assert.equal(wiki.hidden, true);
+  assert.equal(wiki.classList.contains('is-leaving'), false);
+  assert.equal(h.cleared.at(-1), h.timers.length, 'the fallback timer is cleared');
+
+  // An entry arriving during a fade shows at once; the fallback timer also ends a fade.
+  h.play('Delta Television');
+  await h.answer(summary('Delta Television'));
+  h.play('Epsilon Television');
+  await h.answer(null);
+  assert.equal(wiki.classList.contains('is-leaving'), true);
+  const staleFade = h.timers.at(-1);
+  h.play('Zeta Television');
+  assert.equal(wiki.classList.contains('is-leaving'), false);
+  await h.answer(summary('Zeta Television'));
+  staleFade.fn();
+  assert.equal(wiki.classList.contains('is-leaving'), false);
+  assert.equal(wiki.hidden, false);
+  assert.equal(wikiHeading.textContent, 'About Zeta Television');
+  h.play('Eta Television');
+  await h.answer(null);
+  staleFade.fn();
+  assert.equal(wiki.classList.contains('is-leaving'), true);
+  h.timers.at(-1).fn();
+  assert.equal(wiki.hidden, true);
+  assert.equal(wikiHeading.textContent, '');
+
+  // Reduced motion: no fade, it hides at once.
+  h.reduced = true;
+  h.play('Theta Television');
+  await h.answer(summary('Theta Television'));
+  const timers = h.timers.length;
+  h.play('Iota Television');
+  await h.answer(null);
+  assert.equal(wiki.hidden, true);
+  assert.equal(wiki.classList.contains('is-leaving'), false);
+  assert.equal(h.timers.length, timers);
+});
+
+test('Issue 6: the Wikipedia text box keeps a steady height and its fade respects reduced motion', () => {
+  const css = read('styles/now-playing.css');
+  assert.match(css, /\.np-wiki-body \{[^}]*\bheight: clamp\(120px, 24cqh, 280px\);/);
+  assert.doesNotMatch(css, /\.np-wiki-body \{[^}]*max-height/);
+  assert.match(css, /\.np-wiki\.is-leaving \{\s*opacity: 0;\s*transition: opacity 240ms ease;/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.np-wiki\.is-leaving \{ transition: none; \}/);
+});
+
+// ---- Bug 5: Show what's playing ----
+
+test('Issue 6: Show what\'s playing says it shows songs on radio favorite cards in Library', () => {
+  const source = read('modes/library/favorite-titles.js');
+  assert.match(source,
+    /title: 'Show the current song on radio favorite cards in Library \(checked every few minutes\)',/);
+  assert.doesNotMatch(source, /Peek live song titles/);
+});
+
+// ---- Bug 6: Tuner band changes never steal playback ----
+
+test('Issue 6: changing Tuner bands only retunes media that was on the dial', () => {
+  const song = { id: 'computer:song', source: 'computer', type: 'audio' };
+  const station = { id: 'radio:one', source: 'radio-browser', type: 'radio' };
+  const base = { idle: false, webBand: false, expectsPicture: false, hasVideo: false, staysInMix: false };
+  // (a) A local Computer song plays; Radio -> TV leaves it playing.
+  assert.equal(retuneAfterListChange({ ...base, item: song, band: 'music', wasOnDial: false }), false);
+  // (b) A Tuner dial Radio station plays; Radio -> TV tunes the TV list.
+  assert.equal(retuneAfterListChange({ ...base, item: station, band: 'radio', wasOnDial: true }), true);
+  // (c) Nothing plays: Radio -> TV does not start anything.
+  assert.equal(retuneAfterListChange({ ...base, idle: true, item: null, band: '', wasOnDial: false }), false);
+  // A station that stays in the mix keeps playing.
+  assert.equal(retuneAfterListChange({ ...base, item: station, band: 'radio', wasOnDial: true, staysInMix: true }), false);
+
+  const tuner = read('modes/tuner.js');
+  const setBand = tuner.slice(tuner.indexOf('function setBand('), tuner.indexOf('function visibleBandIds('));
+  assert.match(setBand, /if \(!reload && sameSelectedBands\(next, state\.selectedBands\)\) return;/);
+  assert.ok(setBand.indexOf('const wasOnDial = stationPosition(') < setBand.indexOf('applySelectedBands(next)'),
+    'the dial position is read before the list changes');
+  assert.match(setBand, /changeListByHand\(\{ wasOnDial \}\)/);
+});

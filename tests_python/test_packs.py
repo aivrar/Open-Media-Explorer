@@ -551,7 +551,7 @@ https://example.org/three"""
                     '?token', ';session=private', '/pass=private', '/fm;provider_signature=private',
                     '?p=' + HEX64, '?sec=' + MIXED48, '?data=' + JWT, '?contact=listener%40example.com',
                     '?wmsAuthSign=c2VydmVyX3RpbWU9', '?next=http://127.0.0.1/x', '?X-Amz-Signature=abc', '?name=a%0ab',
-                    '?%74oken=abc', '?token=%7Bdefault%7D', '?api%2Ekey=abc', '?token=', '?X-Plex-Token=abc',
+                    '?%74oken=abc', '?token=%7Bdefault%7D', '?api%2Ekey=abc', '?X-Plex-Token=abc',
                     '?format=aac;token=abc', '?format=aac%3Btoken%3Dabc', '?format=%2561ac', '?%2574oken=abc',
                     '?url=https%3A%2F%2Fcdn.example.org%2Fx%3F%2574oken%3Dabc', '?url=%2F%2F127.0.0.1/x',
                     '?url=https://127.0.0.1/x', '?hdnea=exp%3D1~acl%3D*~hmac%3Dabc', '/provider_signature/abc']
@@ -566,7 +566,8 @@ https://example.org/three"""
         reasons = exported['withheld_reasons']
         self.assertEqual((exported['summary']['favorites'], exported['omitted_urls']), (0, len(rows)))
         self.assertEqual(sum(reasons.values()), len(rows))
-        self.assertEqual(reasons['not_public_address'], len(private))
+        self.assertEqual(reasons['not_public_address'], 2)
+        self.assertGreaterEqual(reasons['credential_path'], 1)
         self.assertGreaterEqual(reasons['credential'], 10)
         self.assertNotIn('example', json.dumps(reasons))
         with zipfile.ZipFile(exported['path']) as out:
@@ -576,6 +577,7 @@ https://example.org/three"""
         # Independently authored rows are filtered the same way on import.
         result = self.load(archive({'favorites': rows[:len(withheld)]}))
         self.assertEqual((result['favorites'], result['omitted_urls']), ([], len(withheld)))
+        self.assertEqual(sum(result['withheld_reasons'].values()), len(withheld))
 
     # Real-world public addresses from iptv-org, Free-TV, Radio Browser and FAST-TV
     # services. v0.2.10 withheld every one of these (issue report: 2717 withheld).
@@ -778,7 +780,6 @@ https://example.org/three"""
             'https://stream.example.org/live.m3u8?blob=a1B2c3D4e5F6g7H8',
             'https://stream.example.org/live.m3u8?blob=QWxhZGRpbjpvcGVu/c2VzYW1l',
             'https://stream.example.org/live.m3u8?blob=9876543210abcdef',
-            'https://stream.example.org/live.m3u8?blob=0b7c1e52-3f0a-4c55-9d7e-0a1b2c3d4e5f',
             'https://stream.example.org/live.m3u8?blob=qZvKpRmWxTnYsJbH',
             'https://stream.example.org/live.m3u8?blob=qzvkprmwxtnysjbh',
             'https://stream.example.org/live.m3u8?blob=QZVKPRMWXTNYSJBH',
@@ -956,6 +957,138 @@ https://example.org/three"""
         with zipfile.ZipFile(result['path']) as out:
             doc = json.loads(out.read('pack.json'))
             self.assertEqual(out.read(doc['favorites'][-1]['image']), small)
+
+    # Public shapes the v0.2.11 filter withheld (issue #6: 2119 addresses, 22 favorites).
+    FALSE_POSITIVES = [
+        'http://s1.example-radio.com:8000/stream?sid=1', 'http://s1.example-radio.com:8000/;?sid=2',
+        'https://service-stitcher.clusters.pluto.tv/stitch/hls/channel/5ca673e4d0bd6c2689c94ce3/master.m3u8'
+        '?advertisingId=&appName=web&userId=&sid=&token=&deviceId=',
+        'http://host.example.com:8000//stream', 'https://cdn.example.com//live/index.m3u8',
+        'https://www.youtube.com/@LofiGirl/live', 'https://www.youtube.com/@some.handle-1/streams',
+        'https://cdn.example.com/img/logo@2x.png', 'https://cdn.example.com/img/logo@3x.jpg',
+        'https://cdn.example.com/hls/channel/1.m3u8', 'https://cdn.example.com/a/b/720.mp4',
+        'https://cdn.example.com/live/x/y/1/index.m3u8', 'https://cdn.example.com/tv/news/2.m3u8',
+        'https://cdn.example.com/channels/news/2.ts', 'https://cdn.example.com/playlist/news/3.m3u8',
+        'https://cdn.example.com/live.m3u8?country_code=US&lang_code=en&region_code=CA&area_code=212&zip_code=90210',
+        'https://cdn.example.com/live.m3u8?user_agent=Roku&ua=web', 'https://cdn.example.com/live.m3u8?hash=1700000000123',
+        'https://cdn.example.com/live.m3u8?rnd=1234567890123456',
+        'https://cdn.example.com/live.m3u8?trk=0b7c1e52-3f0a-4c55-9d7e-0a1b2c3d4e5f',
+        'https://cdn.example.com/live.m3u8?title=Rock%20%26%20Roll', 'https://cdn.example.com/live.m3u8?title=Joe%27s',
+        'https://cdn.example.com/live.m3u8?x=profile:main&y=metadata:1',
+        'https://cdn.example.com/stream.mp3#.mp3', 'https://cdn.example.com/stream#live',
+        'https://my_radio.example.com/stream',
+    ]
+    STILL_BLOCKED = [
+        'http://s1.example.com:8000/stream?sid=12345', 'http://s1.example.com:8000/stream?sid=abc',
+        'http://s1.example.com:8000/stream?sid=0b7c1e52-3f0a-4c55-9d7e-0a1b2c3d4e5f',
+        'http://s1.example.com:8000/stream?sid=\u0661',
+        'https://cdn.example.com/live.m3u8?userId=abc123', 'https://cdn.example.com/live.m3u8?token=secret',
+        'https://cdn.example.com/live.m3u8?token', 'https://cdn.example.com/live.m3u8?api_key=abc',
+        'https://cdn.example.com/live.m3u8?access_token=abc', 'https://cdn.example.com/live.m3u8?auth=abc',
+        'https://cdn.example.com/live.m3u8?password=abc', 'https://cdn.example.com/live.m3u8?pass=abc',
+        'https://cdn.example.com/live.m3u8?secret=abc', 'https://cdn.example.com/live.m3u8?sig=abc',
+        'https://cdn.example.com/live.m3u8?signature=abc', 'https://cdn.example.com/live.m3u8?jwt=abc',
+        'https://cdn.example.com/live.m3u8?session_id=abc', 'https://cdn.example.com/live.m3u8?hash=abc',
+        'https://cdn.example.com/live.m3u8?hash=9f86d081884c7d659a2feaa0c55ad015', 'https://cdn.example.com/live.m3u8?code=abc',
+        'https://cdn.example.com/live.m3u8?country_code=' + JWT, 'https://cdn.example.com/live.m3u8?rnd=' + HEX64,
+        'https://cdn.example.com/live.m3u8?blob=' + JWT, 'https://cdn.example.com/live.m3u8?blob=qZvKpRmWxTnYsJbH',
+        'https://cdn.example.com/live.m3u8?blob=9876543210abcdef', 'https://cdn.example.com/live.m3u8?blob=' + MIXED48,
+        'https://cdn.example.com/live.m3u8?title=a%3Btoken%3Dabc', 'https://cdn.example.com/live.m3u8?x=file:///c',
+        'https://cdn.example.com/live.m3u8?x=data:text/html', 'https://cdn.example.com/live.m3u8?x=%2F%2Fevil.example/a',
+        'https://cdn.example.com/live.m3u8#token=abc', 'https://cdn.example.com/live.m3u8#access_token=abc',
+        'https://cdn.example.com/live.m3u8#', 'https://cdn.example.com/live.m3u8#' + MIXED48,
+        'https://cdn.example.com/live/redirect://evil.example/a', 'https://cdn.example.com/x/http://127.0.0.1/a',
+        'https://cdn.example.com/user@mail.example/live', 'https://cdn.example.com/@a@mail.example/live',
+        'https://cdn.example.com/mail@example.com', 'https://cdn.example.com/user:pass@host.example/live',
+        'https://user:pass@cdn.example.com/live', 'https://cdn.example.com/@/live@home.example.org',
+        'http://127.0.0.1:8000/stream?sid=1', 'http://localhost/x', 'http://my_radio.local/x', 'http://192.168.0.5/hls/channel/1.m3u8',
+        'http://203.0.113.9:8080/live/user/pass/12345.ts', 'http://203.0.113.9:8080/movie/user/pass/123.mkv',
+        'http://host.example.com:8080/user/pass/12345', 'http://host.example.com:8080/user/pass/12345.ts',
+        'http://203.0.113.9/user/pass/12345', 'http://203.0.113.9/user/pass/12345.m3u8',
+        'http://host.example.com:8080/hls/channel/1.m3u8', 'http://host.example.com:8080/a/b/720.mp4',
+        'http://provider.example/live/user/pass/12345.ts', 'http://provider.example/series/user/pass/42',
+        'https://cdn.example.com/user/pass/12345.ts', 'https://cdn.example.com//live/user/pass/12345.ts',
+        'https://cdn.example.com/token/abc/live.m3u8', 'https://cdn.example.com/session/9f8e7d6c5b4a39281706/index.m3u8',
+    ]
+
+    def test_public_url_exceptions_do_not_mask_credentials_or_private_hosts(self):
+        base = 'https://cdn.example.com'
+        google_key = 'AIza' + 'A' * 35
+        private = [
+            base + '/watch.m3u8?sid=1234',
+            base + '/watch.m3u8?country_code=sample-secret',
+            base + '/watch.m3u8?blob=0b7c1e52-3f0a-4c55-9d7e-0a1b2c3d4e5f',
+            base + '/watch.m3u8?blob=1234567890123456',
+            base + '/watch.m3u8?' + JWT + '=',
+            base + '/watch.m3u8?' + google_key + '=',
+            base + '/watch.m3u8?channel=' + google_key,
+            base + '/watch.m3u8#' + google_key,
+            base + '/watch.m3u8#%74oken=abc',
+            base + '/watch.m3u8?title=Rock%26token%3Dabc',
+            base + '/watch.m3u8?channel=192.168.1.10/live',
+            base + '/watch.m3u8?url=' + quote(base + '/watch.m3u8#token=abc', safe=''),
+            base + '//192.168.1.10/live',
+            base + '/session//sample/live',
+            base + '/img/listener@2x.png.example/live',
+            base + '/alice/sample/12345',
+            base + '/alice/sample/720.mp4',
+            base + '//live/alice/sample/12345/index.m3u8',
+            base + '/hls/alice/12345.m3u8',
+            'http://0x7f000001/live', 'http://[::1]/live', 'http://feeds.internal/live',
+        ]
+        for url in private:
+            with self.subTest(url=url):
+                self.assertEqual(packs._share_url(url), '')
+
+    def test_public_shapes_that_were_withheld_are_shared_and_secrets_stay_blocked(self):
+        for url in self.FALSE_POSITIVES:
+            with self.subTest(url=url):
+                shared = packs._share_url(url)
+                self.assertEqual(shared, url.split('#', 1)[0])
+        for url in self.STILL_BLOCKED:
+            with self.subTest(url=url):
+                self.assertEqual(packs._share_url(url), '')
+        self.assertEqual(packs._parameter_problem('userId='), '')
+        self.assertEqual(packs._parameter_problem('userId=abc123'), 'credential')
+        self.assertEqual(packs._parameter_problem('sid=1', shoutcast=True), '')
+        self.assertEqual(packs._parameter_problem('sid=1'), 'credential')
+        self.assertEqual(packs._parameter_problem('sid=abc1'), 'credential')
+        self.assertEqual(packs._parameter_problem('token'), 'credential')
+        self.assertEqual(packs._parameter_problem('token=x'), 'credential')
+
+    def test_false_positive_streams_export_and_logo_shapes_are_counted_apart(self):
+        rows = [favorite(id=f'fp{i}', stream_url=url, artwork_url='//cdn.example.com/logo@2x.png')
+                for i, url in enumerate(self.FALSE_POSITIVES)]
+        rows.append(favorite(id='sp', stream_url='https://cdn.example.com/a.mp3',
+                             artwork_url='/relative/logo.png'))
+        rows.append(favorite(id='sp2', stream_url='https://cdn.example.com/b.mp3',
+                             artwork_url='https://cdn.example.com/my logo.png'))
+        exported = self.export(favorites=rows)
+        self.assertEqual(exported['summary']['favorites'], len(rows))
+        self.assertEqual((exported['omitted_urls'], exported['omitted_streams']), (0, 0))
+        self.assertEqual(exported['omitted_logos'], 1)
+        with zipfile.ZipFile(exported['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+        by_id = {f['id']: f for f in doc['favorites']}
+        self.assertEqual(by_id['fp0']['artwork_url'], 'https://cdn.example.com/logo@2x.png')
+        self.assertEqual(by_id['sp']['artwork_url'], '')
+        self.assertEqual(by_id['sp2']['artwork_url'], 'https://cdn.example.com/my%20logo.png')
+        secret = self.export(favorites=[favorite(id='x', stream_url='https://cdn.example.com/a.mp3',
+                                                 artwork_url='https://cdn.example.com/l.png?token=abc')])
+        self.assertEqual((secret['omitted_urls'], secret['omitted_logos']), (1, 0))
+        self.assertEqual(secret['withheld_reasons'], {'credential': 1})
+        secret_paths = [
+            'https://cdn.example.com/l.png#token=abc', 'https://user:pw@cdn.example.com/l.png',
+            'https://cdn.example.com/token/abc/l.png', 'https://cdn.example.com/l.png?contact=listener%402x.png',
+        ]
+        secret = self.export(favorites=[favorite(id=f'secret{i}', stream_url='https://cdn.example.com/a.mp3',
+                                                 artwork_url=url) for i, url in enumerate(secret_paths)])
+        self.assertEqual((secret['omitted_urls'], secret['omitted_logos']), (len(secret_paths), 0))
+        with zipfile.ZipFile(secret['path']) as out:
+            self.assertTrue(all(not row['artwork_url'] for row in json.loads(out.read('pack.json'))['favorites']))
+        # Imported packs stay strict about every address.
+        with self.assertRaises(ValueError):
+            self.load(archive({'favorites': [{**self.row, 'artwork_url': '//cdn.example.com/logo.png'}]}))
 
     def test_nested_url_checks_stop_at_the_depth_limit(self):
         url = 'https://example.org/fm?hd'

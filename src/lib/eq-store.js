@@ -8,6 +8,23 @@ export const EQ_VERSION = 1;
 export const MAX_EQ_PRESET_NAME = 80;
 export { EQ_EXTRA_STORAGE_KEY, EQ_STORAGE_KEY } from './profile-storage.js';
 
+/** True when the curve changes the sound at all (preamp or any band off 0 dB). */
+export function eqCurveHasGain(curve) {
+  if (!curve || typeof curve !== 'object') return false;
+  return Math.abs(Number(curve.preamp) || 0) > 0.01
+    || Array.isArray(curve.bands) && curve.bands.some((value) => Math.abs(Number(value) || 0) > 0.01);
+}
+
+/** True when the curve has gain and is not bypassed. */
+export function isEqCurveActive(curve) {
+  return eqCurveHasGain(curve) && curve.bypassed !== true;
+}
+
+/** Bypass only means something on a curve with gain; a flat curve is just flat. */
+export function isEqCurveBypassed(curve) {
+  return eqCurveHasGain(curve) && curve.bypassed === true;
+}
+
 function defineOwn(target, key, value) {
   Object.defineProperty(target, key, {
     value, enumerable: true, configurable: true, writable: true,

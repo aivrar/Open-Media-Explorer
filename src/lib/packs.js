@@ -112,12 +112,52 @@ export async function importMediaPack(file, requestImpl = controlRequest) {
   return { ...data, summary };
 }
 
-function filterMessage({ omitted_urls, omitted_streams, promoted_backups, skipped_images, local_favorites }) {
+// Group reason codes that share a display label before ranking the counts.
+const OTHER_REASON = ['other reason', 'other reasons'];
+const WITHHELD_REASONS = [
+  [['credential', 'credential_path'], ['private credential', 'private credentials']],
+  [['opaque_token'], ['access token', 'access tokens']],
+  [['not_public_address'], ['local address', 'local addresses']],
+  [['nested_address'], ['address inside an address', 'addresses inside addresses']],
+  [['unsafe_value', 'unsafe_path'], ['unsafe address', 'unsafe addresses']],
+];
+const reasonLabels = new Map(WITHHELD_REASONS.flatMap(([keys, label]) => keys.map((key) => [key, label])));
+const plural = (n, [one, many]) => n + ' ' + (n === 1 ? one : many);
+
+// "(3 private credentials, 1 local address)": the two most common reasons, the rest as "other".
+function reasonsMessage(reasons) {
+  if (!reasons || typeof reasons !== 'object' || Array.isArray(reasons)) return '';
+  const totals = new Map();
+  for (const [key, value] of Object.entries(reasons)) {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n <= 0) continue;
+    const label = reasonLabels.get(key) ?? OTHER_REASON;
+    totals.set(label, (totals.get(label) || 0) + n);
+  }
+  const ranked = [...totals].sort((a, b) => (a[0] === OTHER_REASON) - (b[0] === OTHER_REASON) || b[1] - a[1]);
+  const shown = ranked.slice(0, 2).filter(([label]) => label !== OTHER_REASON);
+  const rest = ranked.reduce((sum, [, n]) => sum + n, 0) - shown.reduce((sum, [, n]) => sum + n, 0);
+  const parts = shown.map(([label, n]) => plural(n, label));
+  if (rest) parts.push(plural(rest, OTHER_REASON));
+  return parts.length ? ' (' + parts.join(', ') + ')' : '';
+}
+
+function filterMessage({
+  omitted_urls, omitted_streams, promoted_backups, skipped_images, local_favorites,
+  withheld_reasons, skipped_unsupported_favorites, withheld_images, omitted_logos,
+}) {
   const counts = [];
   // Favorites of files on this computer cannot be shared, so say why they are not in the pack.
   if (local_favorites) counts.push(local_favorites + ' local-file ' + (local_favorites === 1 ? 'favorite' : 'favorites') + ' left out');
+  if (skipped_unsupported_favorites > 0) {
+    counts.push(plural(skipped_unsupported_favorites, ['unsupported favorite', 'unsupported favorites']) + ' left out');
+  }
   if (skipped_images) counts.push(skipped_images + ' skipped ' + (skipped_images === 1 ? 'image' : 'images'));
-  if (omitted_urls) counts.push(omitted_urls + ' withheld ' + (omitted_urls === 1 ? 'address' : 'addresses'));
+  if (withheld_images > 0) counts.push(plural(withheld_images, ['withheld image', 'withheld images']));
+  if (omitted_logos > 0) counts.push(plural(omitted_logos, ['omitted logo', 'omitted logos']));
+  if (omitted_urls) {
+    counts.push(omitted_urls + ' withheld ' + (omitted_urls === 1 ? 'address' : 'addresses') + reasonsMessage(withheld_reasons));
+  }
   if (omitted_streams) counts.push(omitted_streams + ' omitted ' + (omitted_streams === 1 ? 'entry' : 'entries'));
   if (promoted_backups) counts.push(promoted_backups + ' promoted ' + (promoted_backups === 1 ? 'backup' : 'backups'));
   return counts.length ? ' ' + counts.join(', ') + '.' : '';

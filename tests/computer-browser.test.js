@@ -2276,6 +2276,35 @@ test('Favorites shows failed loads, retries on reopen, and loads before a file s
   assert.equal(rowStar(host, song.title).getAttribute('aria-pressed'), 'false');
 });
 
+test('Issue 6: Favorites Shuffle leaves audiobooks out, and a lone audiobook cannot be shuffled', async (t) => {
+  await favoriteStorage(t);
+  t.after(clearComputerQueue);
+  const song = audio('Song');
+  const other = audio('Other');
+  const book = audio('Book part', { ext: 'm4b', rel: 'Books/Book part.m4b', album: 'A Book', genre: 'Audiobook' });
+  for (const entry of [song, other, book]) assert.equal(addFavorite(makeComputerItem(entry)), true);
+  const play = t.mock.fn(async (_item, { computerQueue }) => setComputerQueue(computerQueue));
+  const { host } = setup(t, { items: [song, other, book] }, {
+    appState: getState,
+    play: (entries, index, opts) => playComputerEntries(entries, index, { ...opts, play, random: () => 0 }),
+  });
+  event(text(host, 'Favorites 3'));
+  try {
+    searchFor(host, 'Search favorites', '');
+    event(text(host, 'Shuffle'));
+    assert.equal(computerQueueState().entries.length, 2);
+    assert.equal(computerQueueState().entries.includes(book), false);
+    assert.equal(computerQueueState().shuffled, true);
+    searchFor(host, 'Search favorites', 'Book part');
+    assert.equal(text(host, 'Play all').disabled, false);
+    assert.equal(text(host, 'Shuffle').disabled, true);
+  } finally {
+    // The Computer tab remembers its view and search across mounts.
+    searchFor(host, 'Search favorites', '');
+    event(text(host, 'Music 2'));
+  }
+});
+
 test('Music Folders omits empty root folders, unwraps a single root into subfolders, and empty Favorites hides Play all and Shuffle', (t) => {
   const song1 = audio('Track One', { folder: 'music-root', rel: 'Band A/Album 1/Track One.flac', has_cover: true });
   const song2 = audio('Track Two', { folder: 'music-root', rel: 'Band B/Album 2/Track Two.flac', has_cover: true });

@@ -646,11 +646,21 @@
   min-width: 0;
   max-width: clamp(320px, 56cqw, 1200px);
 }
+/* No entry for the new track: fade out like the video dock, then hide. */
+.np-wiki.is-leaving {
+  opacity: 0;
+  transition: opacity 240ms ease;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .np-wiki.is-leaving { transition: none; }
+}
 #app.has-video:not(.video-large) .np-wiki {
   max-width: max(240px, calc(100% - var(--video-w, 0px) - 24px));
 }
 .np-wiki-body {
-  max-height: clamp(120px, 24cqh, 280px);
+  /* A steady height: entries of any length swap without moving the layout. */
+  height: clamp(120px, 24cqh, 280px);
   overflow-y: auto;
   padding: 0.7em 0.9em;
   border-radius: var(--radius);

@@ -192,9 +192,4 @@ export function deriveCaptureView({
   return view;
 }
 
-export function isEqCurveActive(curve) {
-  if (!curve || typeof curve !== 'object') return false;
-  if (curve.bypassed === true) return false;
-  return Math.abs(Number(curve.preamp) || 0) > 0.01
-    || Array.isArray(curve.bands) && curve.bands.some((value) => Math.abs(Number(value) || 0) > 0.01);
-}
+export { isEqCurveActive } from './eq-store.js';

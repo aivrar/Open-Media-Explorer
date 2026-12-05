@@ -1,4 +1,4 @@
-import { computerFileFormat, computerFileKind, computerItemId, fileName, isAudioSnippet, searchEntries, videoTitle } from '../lib/computer-catalog.js';
+import { computerFileFormat, computerFileKind, computerItemId, fileName, isAudioSnippet, isAudiobook, searchEntries, videoTitle } from '../lib/computer-catalog.js';
 import { reportOfflineComputerFolder } from '../lib/computer-play.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupsSnapshot, UNCATEGORIZED } from '../lib/favorite-groups.js';
 import { mountComputerTable, SONG_COLUMNS } from './computer-table.js';
@@ -75,7 +75,11 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
   }
 
   const playAll = button('Play all', () => play(playable, 0), true);
-  const shuffle = button('Shuffle', () => play(playable, Math.floor(Math.random() * playable.length), { shuffle: true }));
+  // Audiobooks always play in order, so Shuffle leaves them out.
+  const shuffle = button('Shuffle', () => {
+    const list = playable.filter((entry) => !isAudiobook(entry));
+    if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true });
+  });
   const listFilter = doc.createElement('select');
   listFilter.className = 'computer-sort';
   listFilter.setAttribute('aria-label', 'Filter favorites by list');
@@ -167,7 +171,8 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
       if (lostLastRow) onEmptyFocus?.();
     }
     actions.hidden = !ordered.length;
-    playAll.disabled = shuffle.disabled = !playable.length;
+    playAll.disabled = !playable.length;
+    shuffle.disabled = !playable.some((entry) => !isAudiobook(entry));
     table.viewport.hidden = !visible.length;
     api.empty = visible.length ? '' : (selectedGroup ? 'No starred files in this list.' : empty('favorites'));
   }

@@ -638,3 +638,41 @@ test('shelf and peaking knobs snap at their defaults, release past seven degrees
     fire(root, 'pointerup', knob, { pointerId: 1 });
   });
 });
+
+test('Issue 6: Bypass is off and disabled while the curve is flat, and works once it has gain', () => {
+  withOverlay(({ action, op, change }) => {
+    // An old stored Bypass flag on a flat curve does not show as bypassed.
+    saveEqState(setScopedEq(loadEqState(), '', false, { bypassed: true }));
+    openEqOverlay();
+    const bypass = op('[data-eq-bypass]');
+    assert.equal(bypass.disabled, true);
+    assert.equal(bypass.checked, false);
+    bypass.checked = true;
+    bypass.dispatchEvent(new Event('change'));
+    assert.equal(bypass.checked, false, 'a flat curve ignores the Bypass switch');
+    assert.equal(loadEqState().global.bypassed, true, 'the stored flag is left as it was');
+
+    change(4);
+    assert.equal(bypass.disabled, false);
+    assert.equal(bypass.checked, true, 'with gain the stored flag shows again');
+    bypass.checked = false;
+    bypass.dispatchEvent(new Event('change'));
+    assert.equal(loadEqState().global.bypassed, false);
+    bypass.checked = true;
+    bypass.dispatchEvent(new Event('change'));
+    assert.equal(loadEqState().global.bypassed, true);
+    assert.equal(bypass.checked, true);
+
+    action('reset').dispatchEvent(new Event('click'));
+    assert.equal(bypass.disabled, true, 'Reset leaves nothing to bypass');
+    assert.equal(bypass.checked, false);
+
+    change(-3);
+    assert.equal(bypass.disabled, false);
+    const select = op('[data-eq-preset]');
+    select.value = 'builtin:flat';
+    select.dispatchEvent(new Event('change'));
+    assert.equal(bypass.disabled, true, 'the Flat preset leaves nothing to bypass');
+    assert.equal(bypass.checked, false);
+  });
+});

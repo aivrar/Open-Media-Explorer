@@ -1,7 +1,7 @@
 /** Accessible, automatically persisted equalizer overlay. */
 
 import {
-  cloneEqCurve, EQ_GAIN_STEP_DB, EQ_MAX_DB, EQ_MAX_Q, EQ_MIN_DB, EQ_MIN_Q,
+  cloneEqCurve, eqCurveHasGain, EQ_GAIN_STEP_DB, EQ_MAX_DB, EQ_MAX_Q, EQ_MIN_DB, EQ_MIN_Q,
   EQ_PREAMP_MAX_DB, EQ_PREAMP_MIN_DB, getEffectiveEq, getEqPreset, hasFavoriteEq,
   loadEqState, normalizeEqCurve, removeCustomEqPreset, saveEqState, setCustomEqPreset,
   MAX_EQ_PRESET_NAME, roundEqDb, setEqBypassed, setScopedEq, setStationEqPreset, uniqueEqPresetName,
@@ -429,7 +429,10 @@ function buildOverlay() {
     favoriteButton.textContent = favorited ? 'Remove favorite' : 'Add favorite';
     favoriteButton.setAttribute('aria-pressed', String(favorited));
     favoriteButton.setAttribute('aria-label', favorited ? 'Remove this item from Favorites' : 'Add this item to Favorites');
-    bypass.checked = curve.bypassed;
+    // Bypass has nothing to bypass on a flat curve (reset, Flat preset, all 0 dB).
+    const hasGain = eqCurveHasGain(curve);
+    bypass.disabled = !hasGain;
+    bypass.checked = hasGain && Boolean(curve.bypassed);
     action('reset').disabled = locked;
     for (const slider of root.querySelectorAll('input[data-kind]')) {
       const { kind, index } = slider.dataset;
@@ -719,6 +722,10 @@ function buildOverlay() {
   advanced.addEventListener('toggle', () => revealDetails(advanced));
 
   bypass.addEventListener('change', () => {
+    if (!eqCurveHasGain(curve)) {
+      bypass.checked = false;
+      return;
+    }
     const bypassed = bypass.checked;
     persistNow();
     const id = item()?.id;

@@ -1,7 +1,7 @@
 import { normalizeChapters } from '../modes/computer-chapters.js';
 import {
   audioLayout, bitrateText, computerBookKey, computerFileFormat, computerFileKind, computerItemId,
-  episodeTitle, fileName, formatDetails, movieCodec, movieResolution, videoTitle,
+  episodeTitle, fileName, formatDetails, isAudiobook, movieCodec, movieResolution, videoTitle,
 } from './computer-catalog.js';
 import { loudnessFields } from './computer-levelling.js';
 import { makeItem } from './item-model.js';
@@ -57,7 +57,7 @@ export function setComputerShuffle(enabled, { random = Math.random } = {}) {
   shuffleMode = next;
   let queueUpdated = false;
   if (queue && queue.entries.length > 1 && queue.bookKey == null) {
-    if (next && !queue.shuffled) {
+    if (next && !queue.shuffled && !queue.entries.some(isAudiobook)) {
       queue.originalEntries ||= [...queue.entries];
       queue.entries = shuffleOrder(queue.entries, queue.index, random);
       queue.index = 0;
@@ -298,7 +298,8 @@ export async function playComputerEntries(entries, startIndex, {
     }
     return;
   }
-  const useShuffle = shuffle != null ? Boolean(shuffle) : (bookKey == null && shuffleMode);
+  const useShuffle = bookKey == null && (shuffle != null ? Boolean(shuffle) : shuffleMode)
+    && !entries.some(isAudiobook);
   const originalEntries = [...entries];
   let order = [...entries];
   let index = startIndex;

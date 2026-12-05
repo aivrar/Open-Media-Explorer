@@ -1836,9 +1836,16 @@ test('Settings no longer lists the Now Playing-only rows (they live in the tab\'
   assert.match(settings, /Show technical source details/);
 });
 
-test('nothing in the tab\'s styles moves, and the backdrop is a still CSS blur', async () => {
+test('only the Wikipedia exit fades, and the backdrop is a still CSS blur', async () => {
   const css = await read('src/styles/now-playing.css');
-  assert.doesNotMatch(css, /@keyframes|animation|transition/);
+  assert.doesNotMatch(css, /@keyframes/);
+  const motion = cssRules(css).flatMap(({ media, selectors, decls }) =>
+    [...decls].filter(([name]) => /^(animation|transition)(-|$)/.test(name))
+      .map(([name, value]) => ({ media, selectors, name, value })));
+  assert.deepEqual(motion, [
+    { media: '', selectors: ['.np-wiki.is-leaving'], name: 'transition', value: 'opacity 240ms ease' },
+    { media: '@media (prefers-reduced-motion: reduce)', selectors: ['.np-wiki.is-leaving'], name: 'transition', value: 'none' },
+  ]);
   assert.match(css, /\.np-backdrop-img \{[^}]*filter: blur\(var\(--np-background-blur, 24px\)\) saturate\(1.25\);/);
   for (const [level, radius] of [['off', 0], ['light', 8], ['strong', 56]]) {
     assert.ok(css.includes(`.np-root[data-background-blur='${level}'] { --np-background-blur: ${radius}px; }`));
@@ -2653,7 +2660,7 @@ test('the sound stops behind Now Playing: the layer waits out the grace on the t
 
 test('the styles: the bottom Surprise bar, the options button, the plate, and the options sheet loaded apart', async () => {
   const css = await read('src/styles/now-playing.css');
-  assert.doesNotMatch(css, /@keyframes|animation|transition|backdrop-filter/);
+  assert.doesNotMatch(css, /backdrop-filter/);
   assert.match(css, /\.np-root \{[^}]*display: flex;\s*flex-direction: column;/);
   assert.match(css, /\.np-scroll \{[^}]*flex: 1 1 auto;\s*min-height: 0;/);
   assert.match(css, /\.np-surprise \{[^}]*border-top: 1px solid var\(--border\);[^}]*border-bottom: 0;/);

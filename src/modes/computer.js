@@ -254,8 +254,11 @@ export function renderComputer(host, {
     return favoriteIds.has(entry.id) && !isAudioSnippet(entry);
   }
 
+  // Audiobooks always play in order, so Shuffle all leaves starred books out.
+  const shufflable = (entry) => playable(entry) && !isAudiobook(entry);
+
   const shuffleAll = button('Shuffle all', () => {
-    const entries = shuffleSource().filter(playable);
+    const entries = shuffleSource().filter(shufflable);
     if (!entries.length) return;
     // The queue keeps the selected first entry when it shuffles the rest.
     const first = Math.floor(Math.random() * entries.length);
@@ -497,7 +500,7 @@ export function renderComputer(host, {
     clearOfflineMessage();
     playError.textContent = '';
     try {
-      if (opts?.shuffle === true && play === playComputerEntries) {
+      if (opts?.shuffle === true && play === playComputerEntries && !entries.some(isAudiobook)) {
         setComputerShuffle(true);
       }
       await play(entries, index, opts);
@@ -585,7 +588,7 @@ export function renderComputer(host, {
     sort.hidden = kind !== 'music' || preferences.music !== 'albums' || trail.length > 0;
     movieSort.hidden = kind !== 'videos' || preferences.video !== 'movies';
     bookSort.hidden = kind !== 'audiobooks' || preferences.audiobook !== 'books' || trail.length > 0;
-    shuffleAll.hidden = !shuffleSource().some(playable);
+    shuffleAll.hidden = !shuffleSource().some(shufflable);
     search.placeholder = `Search ${kind}`;
     search.setAttribute('aria-label', search.placeholder);
     clear.hidden = !preferences.search;
@@ -1011,7 +1014,7 @@ export function renderComputer(host, {
     else {
       syncFavoriteChip();
       if (screenType === 'favorites') {
-        shuffleAll.hidden = !shuffleSource().some(playable);
+        shuffleAll.hidden = !shuffleSource().some(shufflable);
         updateFavoriteScreen();
       }
     }

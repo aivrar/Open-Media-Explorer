@@ -99,10 +99,14 @@ _PATH_SECRET_SEGMENTS = frozenset((
 _PATH_SECRET_WORDS = frozenset(('token', 'secret', 'signature', 'password', 'passwd', 'credential', 'credentials'))
 # Session-named path segments only hide a secret when an opaque value follows them.
 _PATH_SESSION_SEGMENTS = frozenset(('session', 'sessionid', 'sess', 'sid'))
-_XTREAM_PATH = re.compile(
-    r'/(?:live|movie|series)/[^/;]+/[^/;]+/[0-9]+(?:\.[A-Za-z0-9]+)?(?=[/;]|$)'
-    r'|^/[^/;]+/[^/;]+/[0-9]+\.(?:ts|m3u8|mp4|mkv)(?=[/;]|$)', re.I,
-)
+# Xtream Codes subscriber URLs carry a numeric stream ID after two credentials.
+_XTREAM_PATH = re.compile(r'/(?:live|movie|series)/[^/;]+/[^/;]+/[0-9]+(?:\.[A-Za-z0-9]+)?(?=[/;]|$)', re.I)
+_XTREAM_BARE_PATH = re.compile(r'^/[^/;]+/[^/;]+/[0-9]+(?:\.(?:ts|m3u8|mp4|mkv)(?=[/;]|$)|(?=;|/?$))', re.I)
+# Public CDN paths on a standard DNS host use named folders or rendition numbers.
+_PUBLIC_CDN_PATH = re.compile(
+    r'^/(?:(?:hls|dash|tv|channels?|streams?|playlists?|videos?|radio|audio|vod)/[\w-]+/[0-9]{1,4}\.(?:m3u8|ts)'
+    r'|[a-z]/[a-z]/(?:360|480|540|576|720|1080|1440|2160)\.mp4'
+    r'|live/[\w-]+/[\w-]+/[0-9]{1,4}/(?:index|master|playlist)\.m3u8)/?$', re.I)
 # Public HLS event manifests use a numeric event ID and a named rendition directory.
 _PUBLIC_EVENT_PATH = re.compile(r'/hls/live/[0-9]+/[A-Za-z0-9_-]+/[0-9]+\.m3u8/?$', re.I)
 _SIGNED_PATH = re.compile(r'(?:^|[/;~&])(?:hdnts|hdnea|hdntl)[=/]', re.I)
@@ -117,17 +121,31 @@ _ANY_MACRO = re.compile(r'\{\{?[A-Za-z0-9_.]{1,64}\}\}?|\[[A-Za-z0-9_.]{1,64}\]|
 _SESSION_MACROS = re.compile(r'(?:\{(?:uuid|psid)\}|\[(?:uuid|psid)\]|\$(?:uuid|psid)|\$\{(?:uuid|psid)\})', re.I)
 _JWT = re.compile(r'eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*')
 _SECRET_VALUE = re.compile(
-    r'(?<![A-Za-z0-9])(?:AKIA[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{20,}|'
-    r'(?:sk_live_|rk_live_|glpat-)[A-Za-z0-9_-]{12,})'
+    r'(?<![A-Za-z0-9])(?:(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|gh[pousr]_[A-Za-z0-9]{20,}|'
+    r'(?:sk_live_|rk_live_|glpat-|xox[baprs]-)[A-Za-z0-9_-]{12,})'
 )
-_EMBEDDED_ADDRESS = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*:/|(?:file|data|javascript|vbscript|blob):|//', re.I)
+_EMBEDDED_ADDRESS = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*:/|(?<![\w.-])(?:file|data|javascript|vbscript|blob):|//', re.I)
 _IPV4_SYNTAX = re.compile(r'(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*', re.I)
 _NESTED_ADDRESS_KEYS = frozenset(('url', 'next', 'redirect', 'redirect_uri', 'src'))
 _TEXT_ADDRESS = re.compile(r'(?<![\w/])(?:[A-Za-z][A-Za-z0-9+.-]*://|//)[^\s<>"]*', re.I)
 _EMAIL = re.compile(r'[^\s@:/]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+')
-# Letters (any script), digits and the punctuation public selectors use. Never
-# ; = & ? # % @ quotes, angle brackets, backslashes or control characters.
-_PUBLIC_VALUE = re.compile(r'[\w.~,:/+ ()!*|$\[\]{}-]{1,512}')
+_RETINA_SUFFIX = re.compile(r'(?<=[A-Za-z0-9_-])@[0-9]x(?=\.(?:png|jpe?g|gif|webp|svg|ico)$)', re.I)
+_UUID = re.compile(
+    r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', re.I)
+# Keys whose words collide with credential words (code, user) but carry public selectors.
+_LANGUAGE_CODE = r'[a-z]{2,3}(?:[-_][a-z]{2,4}){0,2}'
+_PUBLIC_CODE_VALUES = {
+    'country_code': r'[a-z]{2,3}', 'currency_code': r'[a-z]{3}',
+    'lang_code': _LANGUAGE_CODE, 'language_code': _LANGUAGE_CODE,
+    'region_code': r'[a-z0-9]{1,3}(?:-[a-z0-9]{1,3})?', 'area_code': r'[0-9]{1,5}',
+    'zip_code': r'[0-9]{5}(?:-[0-9]{4})?', 'postal_code': r'[a-z0-9]{1,6}(?:[ -][a-z0-9]{1,4})?',
+    'user_agent': r'[\w. /()+-]{1,128}', 'ua': r'[\w. /()+-]{1,128}',
+    'hash': r'[0-9]{10}(?:[0-9]{3})?',
+}
+
+# Public values may include an apostrophe or an encoded ampersand in a title.
+# Assignment characters, angle brackets, backslashes and controls stay blocked.
+_PUBLIC_VALUE = re.compile(r"[\w.~,:/+ ()!*|$\[\]{}'&-]{1,512}")
 _MAX_NESTED_URLS = 4
 
 
@@ -180,7 +198,7 @@ def _random_token(value):
     return False
 
 
-def _parameter_problem(pair, depth=0, *, query=True, host=''):
+def _parameter_problem(pair, depth=0, *, query=True, host='', shoutcast=False):
     """Return '' for a shareable query or matrix pair, otherwise a short withheld reason.
 
     Withhold credential keys, even for short values. Unlisted query keys pass
@@ -193,6 +211,8 @@ def _parameter_problem(pair, depth=0, *, query=True, host=''):
     raw_key, sep, raw_value = pair.partition('=')
     decode = unquote_plus if query else unquote
     key, value = decode(raw_key), decode(raw_value)
+    if _JWT.search(key) or _SECRET_VALUE.search(key):
+        return 'credential'
     if not query and not sep:
         # A bare matrix part is a Shoutcast file name: /;stream.mp3, /;*.mp3
         return 'credential' if _credential_key(key) or _opaque(key) else ''
@@ -201,22 +221,30 @@ def _parameter_problem(pair, depth=0, *, query=True, host=''):
         return 'unsafe_value'
     lower_key = key.lower()
     if query:
-        if lower_key == 'sid' and _SESSION_MACROS.fullmatch(value):
+        if lower_key == 'sid' and (_SESSION_MACROS.fullmatch(value)
+                                   or (shoutcast and re.fullmatch(r'[0-9]{1,4}', value))):
+            return ''
+        # An empty value (&userId=, &token=) is a placeholder and carries no secret.
+        if sep and not value:
             return ''
     public_account = (query and lower_key == 'account' and host == 'takeoff.jetstre.am'
                       and re.fullmatch(r'[A-Za-z][A-Za-z0-9-]{0,31}', value))
     public_timestamp = query and lower_key == 'aw_0_1st.skey' and re.fullmatch(r'[0-9]{10}', value)
     public_selector = public_account or public_timestamp
-    if _credential_key(key) and not public_selector:
+    code_key = re.sub(r'[_.-]+', '_', re.sub(r'(?<=[a-z])(?=[A-Z])', '_', key)).lower()
+    code_value = _PUBLIC_CODE_VALUES.get(code_key)
+    public_code = query and code_value and re.fullmatch(code_value, value, re.I | re.ASCII)
+    if _credential_key(key) and not public_selector and not public_code:
         return 'credential'
     words = '_'.join(_key_words(key))
-    unlisted = False
     if query and not public_selector:
         public_key = re.sub(r'[_.-]+', '_', lower_key)
         vendor_key = re.sub(r'(?<=[a-z])(?=[A-Z])', '_', key).lower()
         unlisted = (public_key not in _PUBLIC_QUERY_KEYS and words not in _PUBLIC_QUERY_KEYS
                     and vendor_key not in _PUBLIC_VENDOR_KEYS)
-        if unlisted:
+        public_tracking = (lower_key == 'trk' and _UUID.fullmatch(value)
+                           or lower_key == 'rnd' and re.fullmatch(r'[0-9]{1,16}', value))
+        if unlisted and not public_tracking:
             # A raw '+' can be part of Base64 or a separator between words.
             token_value = unquote(raw_value.replace('+', '-'))
             if _random_token(_ANY_MACRO.sub('', token_value)):
@@ -226,7 +254,7 @@ def _parameter_problem(pair, depth=0, *, query=True, host=''):
     if _JWT.search(value) or _EMAIL.search(value) or _SECRET_VALUE.search(value):
         return 'credential'
     if re.match(r'https?://', value, re.I):
-        if depth < _MAX_NESTED_URLS and value == value.strip() and _share_url(value, depth + 1):
+        if depth < _MAX_NESTED_URLS and '#' not in value and value == value.strip() and _share_url(value, depth + 1):
             return ''
         return 'nested_address'
     # A mount point (?mp=/stream) is public; a protocol-relative //host or ~home path is not.
@@ -235,7 +263,7 @@ def _parameter_problem(pair, depth=0, *, query=True, host=''):
             or _EMBEDDED_ADDRESS.search(value) or _private_path(value)):
         return 'unsafe_value'
     if query:
-        schemeless_url = unlisted and '/' in value and not value.startswith('/')
+        schemeless_url = '/' in value and not value.startswith('/')
         if (words in _NESTED_ADDRESS_KEYS or schemeless_url) and _private_nested_host(value):
             return 'nested_address'
         if '/' in value and (problem := _path_parameters_problem(value)):
@@ -302,26 +330,42 @@ def _private_nested_host(value):
     return bool(_LOCAL_HOST.search(host)) or _private_ipv4(host)
 
 
-def _private_path(path, host=''):
-    if _JWT.search(path) or _SECRET_VALUE.search(path) or _EMAIL.search(path) or _SIGNED_PATH.search(path):
+def _private_path(path, host='', standard_host=False):
+    if (_JWT.search(path) or _SECRET_VALUE.search(path) or _EMAIL.search(_RETINA_SUFFIX.sub('', path))
+            or _SIGNED_PATH.search(path)):
         return True
     event_host = host.endswith('.akamaized.net') or host == 'vidaa.kableone.com'
-    return any(_XTREAM_PATH.search(candidate) and not (event_host and _PUBLIC_EVENT_PATH.search(candidate))
-               for candidate in (path, posixpath.normpath(path)))
+    collapsed = re.sub(r'/+', '/', path)
+    for candidate in (collapsed, posixpath.normpath(collapsed)):
+        if event_host and _PUBLIC_EVENT_PATH.search(candidate):
+            continue
+        if standard_host and _PUBLIC_CDN_PATH.fullmatch(candidate):
+            continue
+        if _XTREAM_PATH.search(candidate) or _XTREAM_BARE_PATH.match(candidate):
+            return True
+    return False
 
 
 def _parameters_problem(url, depth=0):
     parsed = urlsplit(url)
     host = parsed.hostname.rstrip('.').lower()
+    path = unquote(parsed.path)
+    shoutcast = parsed.port is not None and re.fullmatch(r'/*(?:stream/?|;)?', path, re.I)
     for pair in re.split(r'[&;]', parsed.query) if parsed.query else ():
-        if problem := _parameter_problem(pair, depth, host=host):
+        if problem := _parameter_problem(pair, depth, host=host, shoutcast=shoutcast):
             return problem
-    return _path_parameters_problem(unquote(parsed.path), depth)
+    return _path_parameters_problem(path, depth)
 
 
 def _path_parameters_problem(path, depth=0):
-    if any(marker in path for marker in ('%', '?', '#', '@', '://', '//')):
+    # Leading @handle folders (/@Channel/live) and @2x picture suffixes are public.
+    plain = re.sub(r'(?<=/)@[A-Za-z0-9._-]+(?=/|$)', '', path)
+    plain = _RETINA_SUFFIX.sub('', plain)
+    if any(marker in plain for marker in ('%', '?', '#', '@', '://')):
         return 'unsafe_path'
+    if any(_private_nested_host(suffix) for suffix in re.split(r'/{2,}', path)[1:]):
+        return 'nested_address'
+    path = re.sub(r'/+', '/', path)
     for segment in path.split('/'):
         head, *matrix = segment.split(';')
         for pair in matrix:
@@ -360,8 +404,9 @@ def _text(value, limit, policy=None):
     if isinstance(value, str):
         # Display names occasionally contain a pasted playlist or file URL.
         def replace(match):
-            url = _public_address(match[0])
-            problem = _parameters_problem(url) if url else 'not_public_address'
+            url, problem = _public_address_result(match[0])
+            if url:
+                problem = _parameters_problem(url)
             if problem and policy is not None:
                 policy.withhold(problem)
                 return '[withheld]'
@@ -387,23 +432,49 @@ def _types(value):
 
 
 def _public_address(value):
+    return _public_address_result(value)[0]
+
+
+def _public_address_result(value):
     url = _export_url(value)
     if not url:
-        return ''
+        if isinstance(value, str):
+            try:
+                parsed = urlsplit(value)
+                if parsed.username is not None:
+                    return '', 'credential'
+            except ValueError:
+                pass
+        return '', 'not_public_address'
     parsed = urlsplit(url)
     try:
         host = parsed.hostname.encode('idna').decode('ascii').lower().rstrip('.')
     except UnicodeError:
-        return ''
+        return '', 'not_public_address'
+    if _JWT.search(parsed.netloc) or _SECRET_VALUE.search(parsed.netloc):
+        return '', 'credential'
     decoded = unquote(parsed.path)
-    if ('#' in url or '%' in parsed.netloc or _LOCAL_HOST.search(host)
-            or ('.' not in host and ':' not in host) or _private_path(decoded, host)
-            or re.search(r'[\x00-\x1f\x7f\\\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]', decoded)):
-        return ''
-    if ':' not in host and not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]*[a-z0-9])?', label)
+    if '#' in url:
+        # A plain anchor (.../stream#.mp3) is not sent to the server; drop it. Empty or
+        # parameter-like fragments (#token=abc) withhold the whole address.
+        fragment = url.split('#', 1)[1]
+        if _JWT.search(fragment) or _SECRET_VALUE.search(fragment):
+            return '', 'credential'
+        if not re.fullmatch(r'[A-Za-z0-9._-]{1,64}', fragment) or _opaque(fragment) or _random_token(fragment):
+            return '', _parameter_problem(fragment, query=False) or 'unsafe_value'
+        url = url.split('#', 1)[0]
+    standard_host = parsed.port is None and ':' not in host and not _IPV4_SYNTAX.fullmatch(host)
+    if _private_path(decoded, host, standard_host):
+        return '', 'credential_path'
+    if re.search(r'[\x00-\x1f\x7f\\\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]', decoded):
+        return '', 'unsafe_path'
+    if ('%' in parsed.netloc or _LOCAL_HOST.search(host) or ('.' not in host and ':' not in host)
+            or _private_ipv4(host)):
+        return '', 'not_public_address'
+    if ':' not in host and not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?', label)
                                    for label in host.split('.')):
-        return ''
-    return '' if _private_ipv4(host) else url
+        return '', 'not_public_address'
+    return url, ''
 
 
 def _share_url(value, depth=0):
@@ -414,7 +485,7 @@ def _share_url(value, depth=0):
 class _PackFilter:
     def __init__(self, *, importing=False):
         self.importing = importing
-        self.omitted_urls = self.omitted_streams = self.promoted_backups = 0
+        self.omitted_urls = self.omitted_streams = self.promoted_backups = self.omitted_logos = 0
         # Reason names only, never the addresses themselves.
         self.withheld_reasons = Counter()
 
@@ -422,16 +493,28 @@ class _PackFilter:
         self.omitted_urls += 1
         self.withheld_reasons[reason] += 1
 
-    def address(self, value):
+    def address(self, value, *, logo=False):
         if not value:
             return ''
-        public = _public_address(value)
+        if logo and not self.importing and isinstance(value, str):
+            # Exporting only: tidy harmless picture-address shapes (//cdn/x.png, spaces).
+            value = value.strip()
+            if value.startswith('//'):
+                value = 'https:' + value
+            value = value.replace(' ', '%20')
+        public, problem = _public_address_result(value)
         if self.importing:
             _require(public, 'Invalid public pack address.')
-        problem = _parameters_problem(public) if public else 'not_public_address'
+        if public:
+            problem = _parameters_problem(public)
         if not problem:
             return public
-        self.withhold(problem)
+        if logo and not self.importing and problem == 'not_public_address':
+            # A relative or private picture path never removes a station and hides no secret;
+            # count it apart from withheld stream addresses.
+            self.omitted_logos += 1
+        else:
+            self.withhold(problem)
         return ''
 
     def streams(self, main, backups, fallback=None):
@@ -448,7 +531,7 @@ class _PackFilter:
 
     def counts(self):
         return dict(omitted_urls=self.omitted_urls, omitted_streams=self.omitted_streams,
-                    promoted_backups=self.promoted_backups)
+                    promoted_backups=self.promoted_backups, omitted_logos=self.omitted_logos)
 
 
 def _categories(value):
@@ -481,7 +564,7 @@ def _favorite(row, policy):
     main = row.get('stream_url')
     fallback = row.get('download_url') if not policy.importing and not _export_url(main) else None
     url, clean_backups = policy.streams(main, backups, fallback)
-    logo = policy.address(row.get('artwork_url'))
+    logo = policy.address(row.get('artwork_url'), logo=True)
     if not url or media_type not in TYPES:
         return None
     if not _valid_id(identity):
@@ -509,7 +592,7 @@ def _m3u(items, edits, policy, *, stream_policy=None):
         metadata = extra['rawMetadata']
         station = clean_export_station({
             'url': main, 'backups': backups,
-            'logo': stream_policy.address(extra.get('artworkUrl') or metadata['logo']),
+            'logo': stream_policy.address(extra.get('artworkUrl') or metadata['logo'], logo=True),
             'group': _text(metadata['group'], 200, policy),
             'name': _text(metadata['name'] or item['title'], 300, policy), 'type': item['type'],
             'kind': item['stream_kind'] if main == _export_url(original) else '',
@@ -1206,6 +1289,7 @@ def import_pack(data, store, images, *, local_favorites=(), owners=None, hidden=
         original = item['playlist_name']
         item['playlist_name'] = names.get(original, original)
     return {'ok': True, 'name': name, 'favorites': favorites, 'categories': categories, 'playlists': added, **policy.counts(),
+            'withheld_reasons': dict(policy.withheld_reasons),
             'favorite_names': {f['id']: f['custom_name'] for f in favorites if f['custom_name']},
             'summary': {'playlists': len(added), 'playlists_skipped': len(playlists) - len(added),
                         'favorites': len(favorites), 'categories': len(categories), 'images': saved_images}}

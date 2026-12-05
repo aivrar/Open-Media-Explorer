@@ -23,6 +23,12 @@ export function choosePicturePanelLeft(panel, picture, viewportWidth) {
   return best;
 }
 
+function samePicture(a, b) {
+  if (!a || !b) return a === b;
+  return a.fit === b.fit && JSON.stringify(a.quality) === JSON.stringify(b.quality)
+    && Object.keys(PICTURE_SLIDERS).every((name) => a[name] === b[name]);
+}
+
 function visiblePictureRect(video, view) {
   if (video.hidden || !video.videoWidth || !video.videoHeight) return null;
   const style = view.getComputedStyle(video);
@@ -79,6 +85,7 @@ export function bindPicturePanel(video, getElement, quality) {
   let open = false;
   let resizeTimer;
   let saveError = '';
+  let shown = null;
 
   function forChannel() {
     return Boolean(channelId && scope.value === 'channel');
@@ -162,7 +169,8 @@ export function bindPicturePanel(video, getElement, quality) {
     const current = currentPicture();
     if (item) quality?.setPreference(current.quality, picks.get(current.quality), chosen === true);
     const picture = open ? scopedPicture() : current;
-    applyVideoPicture(video, item ? picture : null);
+    shown = item ? picture : null;
+    applyVideoPicture(video, shown);
     if (!open) return;
     syncModeButtons();
     for (const [name, slider, output] of sliders) syncSliderControl(name, slider, output, picture[name]);
@@ -237,25 +245,65 @@ export function bindPicturePanel(video, getElement, quality) {
     resizeTimer = view.setTimeout(positionPanel, 220);
   }
 
+  // A closed popover cannot be measured, so when docked video may push the
+  // panel to an edge it opens hidden and is placed before its first paint
+  // (the animation frame runs before paint; 'toggle' is the fallback).
+  let placed = true;
+  let placeFrame = 0;
+  function placePanel() {
+    if (placeFrame) view?.cancelAnimationFrame?.(placeFrame);
+    placeFrame = 0;
+    if (!open || placed) return;
+    placed = true;
+    positionPanel();
+    panel.classList.remove('is-placing');
+  }
+
+  function onOutsidePress(event) {
+    const target = event.target;
+    if (!open || panel.contains(target) || getElement('player-picture')?.contains(target)) return;
+    // Close on press, not on release as popover light dismiss does.
+    panel.hidePopover();
+  }
+
+  function stopWatching() {
+    view?.removeEventListener('resize', onResize);
+    view?.clearTimeout(resizeTimer);
+    panel.ownerDocument?.removeEventListener?.('pointerdown', onOutsidePress, true);
+    if (placeFrame) view?.cancelAnimationFrame?.(placeFrame);
+    placeFrame = 0;
+    placed = true;
+    panel.classList.remove('is-placing');
+  }
+
   panel.addEventListener('toggle', (event) => {
     if (!view || !open || event.newState !== 'open') return;
-    positionPanel();
+    placePanel();
     view.addEventListener('resize', onResize);
   });
   panel.addEventListener('beforetoggle', (event) => {
+    const wasOpen = open;
     open = event.newState === 'open';
     if (open) {
       saveError = feedback.textContent = '';
       channelOption.hidden = channelOption.disabled = !channelId;
       scope.value = channelId ? 'channel' : 'all';
       if (channelId) loadPlaylists().catch(() => {});
-    } else {
-      view?.removeEventListener('resize', onResize);
-      view?.clearTimeout(resizeTimer);
       panel.style.left = '';
-      clearQuality();
+      if (view && !video.hidden) {
+        placed = false;
+        panel.classList.add('is-placing');
+        if (view.requestAnimationFrame) placeFrame = view.requestAnimationFrame(placePanel);
+      }
+      panel.ownerDocument?.addEventListener?.('pointerdown', onOutsidePress, true);
+      render();
+      return;
     }
-    render();
+    stopWatching();
+    panel.style.left = '';
+    clearQuality();
+    // Only put back the saved picture if the open panel showed something else.
+    if (wasOpen && item && !samePicture(shown, currentPicture())) render();
   });
   // Refresh when the decoder starts showing a different resolution.
   video.addEventListener?.('resize', renderQuality);
@@ -277,7 +325,7 @@ export function bindPicturePanel(video, getElement, quality) {
     };
     slider.addEventListener('input', () => {
       applySnap();
-      if (open && item) applyVideoPicture(video, readControls());
+      if (open && item) applyVideoPicture(video, shown = readControls());
     });
     slider.addEventListener('change', () => {
       applySnap();

@@ -15,7 +15,7 @@ import {
 } from './ffmpeg-client.js';
 import { resolveMediaAction } from './media-capabilities.js';
 import { captureJobMatches, deriveCaptureView, isEqCurveActive } from './capture-view.js';
-import { getEffectiveEq, loadEqState } from './eq-store.js';
+import { getEffectiveEq, isEqCurveBypassed, loadEqState } from './eq-store.js';
 import { emit, getState, isFavorite, subscribe } from './state.js';
 import { isContentAllowed } from './content-rating.js';
 
@@ -151,7 +151,8 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
       || (eqEngineStatus.state === 'suspended' && nativePlaying)
     );
     const curve = effectiveUiCurve();
-    const bypassed = curve?.bypassed === true;
+    // A flat curve reads Flat even if its stored Bypass flag is still on.
+    const bypassed = isEqCurveBypassed(curve);
     const browserSuspended = Boolean(
       browserPlaying && !bypassed && isEqCurveActive(curve) && browserState?.eq_status === 'suspended',
     );

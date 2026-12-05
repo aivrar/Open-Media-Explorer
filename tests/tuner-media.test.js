@@ -402,7 +402,8 @@ test('the band buttons add and remove bands, show every chosen one pressed, and 
   const tuner = await read('src/modes/tuner.js');
   assert.match(tuner, /selectedBands: \['radio'\],/);
   assert.match(tuner, /const next = toggleSelectedBands\(state\.selectedBands, b, visibleBandIds\(\)\);/);
-  assert.match(tuner, /if \(!sameSelectedBands\(next, state\.selectedBands\)\) \{\n\s+cardArt\.clear\(\);\n\s+shuffleBag\.reset\(\);/);
+  assert.match(tuner, /if \(!reload && sameSelectedBands\(next, state\.selectedBands\)\) return;\s+cardArt\.clear\(\);\s+shuffleBag\.reset\(\);/);
+  assert.match(tuner, /settings\.tabsShown\?\.browser === false\) \{ setBand\('radio', \{ reload: true \}\); return; \}/);
   assert.match(tuner, /applySelectedBands\(next\);/);
   const sync = tuner.slice(tuner.indexOf('function syncBandButtons() {'), tuner.indexOf('// Copy decoded pixels only.'));
   assert.match(sync, /const active = state\.selectedBands\.includes\(btn\.dataset\.band\);/);

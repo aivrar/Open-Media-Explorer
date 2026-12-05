@@ -415,10 +415,13 @@ export function mountFolderBrowser(host, tree, folder, {
       folderPlaybackEntries(folder), 0, kind === 'audiobooks' ? { resume: true } : undefined,
     ), true);
     const shuffleFolder = button(doc, 'Shuffle', () => {
+      if (isBooks) return;
       const list = folderPlaybackEntries(folder);
       if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true });
     });
     playFolder.disabled = shuffleFolder.disabled = !folder.trackCount;
+    // Audiobooks always play in order, so their folders have no Shuffle.
+    shuffleFolder.hidden = isBooks;
     header.append(back, crumbs, playFolder, shuffleFolder);
     if (onRenameFolder) {
       const renameBtn = button(doc, 'Rename', (event) => {

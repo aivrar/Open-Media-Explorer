@@ -1143,6 +1143,8 @@ html, body {
   align-items: center;
 }
 .picture-panel:popover-open { display: grid; }
+/* Hidden for the moment between opening and being placed beside docked video. */
+.picture-panel.is-placing { visibility: hidden; }
 .picture-panel h2, .picture-panel p { grid-column: 1 / -1; margin: 0; }
 .picture-panel h2 { font-size: 16px; }
 .picture-panel p { color: var(--text-mute); }

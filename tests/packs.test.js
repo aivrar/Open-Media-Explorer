@@ -237,10 +237,12 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
       calls.push(options);
       if (createError) throw createError;
       return { filename: 'News-pack.zip', path: 'E:/Portable/downloads/News-pack.zip', skipped_images: 1,
-        omitted_urls: 2, promoted_backups: 1, local_favorites: localFavorites, summary: exportSummary };
+        omitted_urls: 2, promoted_backups: 1, local_favorites: localFavorites, summary: exportSummary,
+        withheld_reasons: { credential: 1, not_public_address: 1 }, withheld_images: 1, omitted_logos: 2 };
     },
     openFolder: async () => calls.push('Downloads'),
-    importFile: async f => { assert.equal(f, file); return { name: 'News', omitted_urls: 2, promoted_backups: 1, summary: {
+    importFile: async f => { assert.equal(f, file); return { name: 'News', omitted_urls: 4, promoted_backups: 1,
+      withheld_reasons: { credential: 1, mystery_reason: 1, opaque_token: 1, credential_path: 1 }, skipped_unsupported_favorites: 2, summary: {
       playlists: 2, favorites: 18, categories: 3, images: 10, playlists_skipped: 1, favorites_skipped: 0, categories_skipped: 2,
     } }; },
   });
@@ -307,7 +309,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   assert.equal(status.dataset.state, undefined);
   assert.deepEqual(calls, ['flush', { name: 'News', description: 'Daily', media_types: ['radio'],
     playlist_ids: [], include_favorites: true, include_images: false }]);
-  assert.equal(status.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). Included 2 playlists, 1 favorite, 1 image. 1 skipped image, 2 withheld addresses, 1 promoted backup.');
+  assert.equal(status.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). Included 2 playlists, 1 favorite, 1 image. 1 skipped image, 1 withheld image, 2 omitted logos, 2 withheld addresses (1 private credential, 1 local address), 1 promoted backup.');
   assert.equal(folder.hidden, false);
   folder.click();
   assert.equal(calls.at(-1), 'Downloads');
@@ -318,7 +320,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     await settle();
     submitForm();
     await settle();
-    assert.equal(status.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). 1 skipped image, 2 withheld addresses, 1 promoted backup.');
+    assert.equal(status.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). 1 skipped image, 1 withheld image, 2 omitted logos, 2 withheld addresses (1 private credential, 1 local address), 1 promoted backup.');
   }
   // Favorites of files on this computer are counted so every missing favorite is explained.
   for (const [count, text] of [[1, '1 local-file favorite left out'], [31, '31 local-file favorites left out']]) {
@@ -328,7 +330,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     submitForm();
     await settle();
     assert.equal(status.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). '
-      + text + ', 1 skipped image, 2 withheld addresses, 1 promoted backup.');
+      + text + ', 1 skipped image, 1 withheld image, 2 omitted logos, 2 withheld addresses (1 private credential, 1 local address), 1 promoted backup.');
   }
   localFavorites = 0;
   upload.addEventListener('click', () => calls.push('picker'));
@@ -337,7 +339,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   upload.files = [file];
   upload.dispatchEvent(new Event('change'));
   await settle();
-  assert.equal(status.textContent, 'Imported "News": +2 playlists, +18 favorites, +3 categories, +10 images (1 duplicate skipped) (2 categories skipped at the limit) 2 withheld addresses, 1 promoted backup.');
+  assert.equal(status.textContent, 'Imported "News": +2 playlists, +18 favorites, +3 categories, +10 images (1 duplicate skipped) (2 categories skipped at the limit) 2 unsupported favorites left out, 4 withheld addresses (2 private credentials, 1 access token, 1 other reason), 1 promoted backup.');
   assert.equal(upload.value, '');
   assert.equal(folder.hidden, true);
 });

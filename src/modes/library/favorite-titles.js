@@ -63,7 +63,7 @@ export function favoriteTitlesButton() {
     attrs: {
       type: 'button',
       'aria-pressed': 'false',
-      title: 'Peek live song titles on your favorite radio stations',
+      title: 'Show the current song on radio favorite cards in Library (checked every few minutes)',
     },
     on: { click: () => saveSettings({ showFavoriteTitles: getState().settings.showFavoriteTitles !== true }) },
   });

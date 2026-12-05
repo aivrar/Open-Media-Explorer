@@ -277,7 +277,28 @@ function chooseManually() {
 
 function isIdle() { return !getState().currentItem && !isBrowserLeadingBar(); }
 
-function changeListByHand() {
+/** Whether a new choice of list should tune its first stop once it loads.
+ *  Only media that was on the dial before the change follows it: a local
+ *  song or a station picked elsewhere keeps playing (Issue 6). */
+export function retuneAfterListChange({
+  idle, webBand, item, band, expectsPicture = false, hasVideo = false, staysInMix = false, wasOnDial = true,
+}) {
+  if (idle || webBand) return false;
+  if (!item) return true;
+  return Boolean(band) && !expectsPicture && !hasVideo && !staysInMix && wasOnDial;
+}
+
+/** Audiobooks alone on the dial always play in order. */
+export function isAudiobooksOnly(bands) {
+  return Array.isArray(bands) && bands.length === 1 && bands[0] === 'audiobooks';
+}
+
+/** The Tuner Shuffle setting as it applies to the chosen bands. */
+export function tunerShuffleActive(settings, bands = state.selectedBands) {
+  return settings?.tunerShuffle === true && !isAudiobooksOnly(bands);
+}
+
+function changeListByHand({ wasOnDial = true } = {}) {
   const item = getState().currentItem;
   chooseManually();
   // Browsing a band or source leaves the current picture or unbanded item playing.
@@ -285,8 +306,10 @@ function changeListByHand() {
   const hasVideo = ui.root.closest('#app')?.classList.contains('has-video');
   // In a mix, a station of a band that stays in the mix keeps playing.
   const staysInMix = isMixedBands() && state.selectedBands.includes(playingBand(item));
-  tuneAfterLoad = !isIdle() && !isWebBand(state.band)
-    && (!item || Boolean(playingBand(item) && !expectsPicture(item) && !hasVideo && !staysInMix));
+  tuneAfterLoad = retuneAfterListChange({
+    idle: isIdle(), webBand: isWebBand(state.band), item, band: playingBand(item),
+    expectsPicture: Boolean(item) && expectsPicture(item), hasVideo, staysInMix, wasOnDial,
+  });
   loadStations();
 }
 
@@ -527,6 +550,7 @@ function buildShell() {
     </svg>`,
     on: {
       click: () => {
+        if (isAudiobooksOnly(state.selectedBands)) return;
         const next = getState().settings.tunerShuffle !== true;
         saveSettings({ tunerShuffle: next });
         if (isOwnBand(state.band) && state.band !== 'audiobooks' && !isMixedBands()) setComputerShuffle(next);
@@ -1390,7 +1414,7 @@ function isAlbumOnlyScope() {
 
 function advanceNext({ automatic = false } = {}) {
   if (state.stations.length === 0) return;
-  const shuffled = getState().settings.tunerShuffle === true;
+  const shuffled = tunerShuffleActive(getState().settings);
   if (isAlbumOnlyScope()) {
     const queue = computerQueueState();
     const currentStop = state.stations[state.index];
@@ -2042,18 +2066,20 @@ function applyContentPreference(showExplicit) {
   renderStationCaption();
 }
 
-function setBand(b) {
+function setBand(b, { reload = false } = {}) {
   // A click adds a band to the mix or takes it out; Favorites stands alone.
   const next = toggleSelectedBands(state.selectedBands, b, visibleBandIds());
-  if (!sameSelectedBands(next, state.selectedBands)) {
-    cardArt.clear();
-    shuffleBag.reset();
-  }
+  // Clicking the band that is already alone on the dial changes nothing.
+  if (!reload && sameSelectedBands(next, state.selectedBands)) return;
+  cardArt.clear();
+  shuffleBag.reset();
+  // Read before the dial list changes: only media on the old dial follows the change.
+  const wasOnDial = stationPosition(getState().currentItem) >= 0;
   applySelectedBands(next);
   // "My favorites" (and its categories) applies to every band; a specific source may not.
   if (!isFavoritesSource(state.sourceFilter)) state.sourceFilter = 'all';
   syncBandButtons();
-  changeListByHand();
+  changeListByHand({ wasOnDial });
   ui.layout?.sync();
 }
 
@@ -2095,6 +2121,7 @@ function syncBandButtons() {
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
+  syncShuffleToggle(getState().settings);
   return bandChanged;
 }
 
@@ -2635,21 +2662,30 @@ function focusViewControl(parts, toggle) {
   button?.focus?.();
 }
 
+// Audiobooks alone on the dial always play in order, so Shuffle is off and
+// locked there; the saved setting comes back with any other band.
+function syncShuffleToggle(settings) {
+  const shuffled = tunerShuffleActive(settings);
+  if (ui.shuffleToggle) {
+    const locked = isAudiobooksOnly(state.selectedBands);
+    ui.shuffleToggle.disabled = locked;
+    ui.shuffleToggle.setAttribute('aria-pressed', String(shuffled));
+    ui.shuffleToggle.title = locked ? 'Audiobooks always play in order'
+      : shuffled ? 'Shuffle: On (click to turn off)' : 'Shuffle stations and stops';
+  }
+  if (ui.nextBtn) {
+    const scopeHint = isAlbumOnlyScope() ? ' in this album' : '';
+    ui.nextBtn.title = shuffled
+      ? `Play next (shuffled${scopeHint})`
+      : `Play next${scopeHint || ' station or stop'}`;
+  }
+}
+
 function syncTunerToggles(settings) {
   ui.stationsToggle.setAttribute('aria-pressed', String(settings.tunerStations !== false));
   const shown = settings.tunerToneKnobs === true;
   ui.toneToggle.setAttribute('aria-pressed', String(shown));
-  if (ui.shuffleToggle) {
-    const shuffled = settings.tunerShuffle === true;
-    ui.shuffleToggle.setAttribute('aria-pressed', String(shuffled));
-    ui.shuffleToggle.title = shuffled ? 'Shuffle: On (click to turn off)' : 'Shuffle stations and stops';
-  }
-  if (ui.nextBtn) {
-    const scopeHint = isAlbumOnlyScope() ? ' in this album' : '';
-    ui.nextBtn.title = settings.tunerShuffle === true
-      ? `Play next (shuffled${scopeHint})`
-      : `Play next${scopeHint || ' station or stop'}`;
-  }
+  syncShuffleToggle(settings);
   if (shown) ui.tone ||= mountToneKnobs(ui.stage);
   else if (ui.tone) {
     if (ui.tone.column.contains(document.activeElement)) focusViewControl(ui, ui.toneToggle);
@@ -2864,7 +2900,7 @@ export function renderTuner(host) {
     }
     if (isWebBand(state.band)) {
       syncBandButtons();
-      if (settings.tabsShown?.browser === false) { setBand('radio'); return; }
+      if (settings.tabsShown?.browser === false) { setBand('radio', { reload: true }); return; }
       if (sortChanged || contentChanged) loadFavoriteStations();
       return;
     }
