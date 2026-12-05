@@ -414,6 +414,6 @@ test('the player bar has the speaker, then up, the level and down, and no visibl
   const player = await read('src/lib/player.js');
   const sync = player.match(/function syncVolumeUi\(\) \{[\s\S]*?\n\}/)[0];
   assert.match(sync, /elements\.volReadout\.textContent = level;/);
-  assert.match(sync, /elements\.volReadout\.setAttribute\('aria-label', `Volume \$\{level\}`\);/);
+  assert.match(sync, /elements\.volReadout\.setAttribute\('aria-label', `Volume \$\{level\}\$\{ducked\}`\);/);
   assert.match(player, /bindVolumeStepper\(\{\s+group: elements\.volControl, down: elements\.volDown, up: elements\.volUp,\s+getVolume: \(\) => Number\(elements\.vol\.value\), setVolume,/);
 });

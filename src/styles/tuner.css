@@ -2,7 +2,7 @@
 
 /* The dock remains a sibling of the view so native controls, fullscreen
    and Picture keep their original video element and stacking context. */
-#view-host[data-mode='tuner'] ~ .video-dock {
+#view-host[data-mode='tuner'] ~ .video-dock:not(:fullscreen) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   left: var(--tuner-picture-left);
@@ -12,7 +12,7 @@
   width: var(--tuner-picture-width);
   transition: left 180ms ease, bottom 180ms ease, width 180ms ease, opacity 240ms ease, transform 240ms ease;
 }
-:where(#view-host[data-mode='tuner']) ~ .video-dock video:where(:not(:fullscreen)) {
+:where(#view-host[data-mode='tuner']) ~ .video-dock:where(:not(:fullscreen)) video {
   height: var(--tuner-picture-height);
   transition: height 180ms ease;
   min-width: 0;
@@ -20,7 +20,7 @@
   max-height: none;
 }
 
-#view-host:has(.tuner-picture-placeholder:not([hidden])) ~ .video-dock {
+#view-host:has(.tuner-picture-placeholder:not([hidden])) ~ .video-dock:not(:fullscreen) {
   visibility: hidden;
 }
 .tuner-picture-placeholder {

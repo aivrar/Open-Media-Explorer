@@ -84,6 +84,7 @@ export function bindPicturePanel(video, getElement, quality) {
   let channelId = '';
   let open = false;
   let resizeTimer;
+  let pictureObserver;
   let saveError = '';
   let shown = null;
 
@@ -245,6 +246,13 @@ export function bindPicturePanel(video, getElement, quality) {
     resizeTimer = view.setTimeout(positionPanel, 220);
   }
 
+  function onFullscreenChange() {
+    const fullscreen = panel.ownerDocument?.fullscreenElement;
+    if (open && fullscreen && (fullscreen === video || fullscreen === getElement('video-dock'))) {
+      panel.hidePopover();
+    } else if (open && view) onResize();
+  }
+
   // A closed popover cannot be measured, so when docked video may push the
   // panel to an edge it opens hidden and is placed before its first paint
   // (the animation frame runs before paint; 'toggle' is the fallback).
@@ -269,6 +277,9 @@ export function bindPicturePanel(video, getElement, quality) {
   function stopWatching() {
     view?.removeEventListener('resize', onResize);
     view?.clearTimeout(resizeTimer);
+    pictureObserver?.disconnect();
+    pictureObserver = null;
+    panel.ownerDocument?.removeEventListener?.('fullscreenchange', onFullscreenChange);
     panel.ownerDocument?.removeEventListener?.('pointerdown', onOutsidePress, true);
     if (placeFrame) view?.cancelAnimationFrame?.(placeFrame);
     placeFrame = 0;
@@ -280,6 +291,10 @@ export function bindPicturePanel(video, getElement, quality) {
     if (!view || !open || event.newState !== 'open') return;
     placePanel();
     view.addEventListener('resize', onResize);
+    if (view.ResizeObserver && !pictureObserver) {
+      pictureObserver = new view.ResizeObserver(onResize);
+      pictureObserver.observe(video);
+    }
   });
   panel.addEventListener('beforetoggle', (event) => {
     const wasOpen = open;
@@ -296,6 +311,7 @@ export function bindPicturePanel(video, getElement, quality) {
         if (view.requestAnimationFrame) placeFrame = view.requestAnimationFrame(placePanel);
       }
       panel.ownerDocument?.addEventListener?.('pointerdown', onOutsidePress, true);
+      panel.ownerDocument?.addEventListener?.('fullscreenchange', onFullscreenChange);
       render();
       return;
     }

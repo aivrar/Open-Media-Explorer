@@ -47,7 +47,7 @@ test('Issue 6: Picture opens hidden beside docked video, is placed before paint,
   await initState();
 
   const ids = [
-    'player-picture', 'player-picture-slot', 'picture-panel', 'picture-scope', 'picture-scope-channel', 'picture-fit',
+    'video-dock', 'player-picture', 'player-picture-slot', 'picture-panel', 'picture-scope', 'picture-scope-channel', 'picture-fit',
     'picture-session-note', 'picture-feedback', 'picture-brightness', 'picture-contrast', 'picture-saturation',
     'picture-hue', 'picture-reset',
   ];
@@ -61,8 +61,15 @@ test('Issue 6: Picture opens hidden beside docked video, is placed before paint,
 
   const view = new EventTarget();
   view.innerWidth = 1280;
-  view.setTimeout = () => 1;
-  view.clearTimeout = () => {};
+  let reposition;
+  let observePicture;
+  view.setTimeout = (callback) => { reposition = callback; return 1; };
+  view.clearTimeout = () => { reposition = null; };
+  view.ResizeObserver = class {
+    constructor(callback) { observePicture = callback; }
+    observe() {}
+    disconnect() { observePicture = null; }
+  };
   let frames = [];
   view.requestAnimationFrame = (callback) => frames.push(callback);
   view.cancelAnimationFrame = (id) => { frames[id - 1] = null; };
@@ -108,6 +115,16 @@ test('Issue 6: Picture opens hidden beside docked video, is placed before paint,
   fire('toggle', 'open');
   assert.equal(panelReads, 1, 'the toggle event does not place it a second time');
 
+  // A rail resnap can resize the dock without a window resize.
+  video.getBoundingClientRect = () => rect(1000, 360, 260, 146);
+  observePicture();
+  reposition();
+  assert.equal(panel.style.left, '');
+  video.getBoundingClientRect = () => rect(578, 144, 589, 331);
+  observePicture();
+  reposition();
+  assert.equal(panel.style.left, '12px');
+
   // 1b: presses inside the panel or on the Picture button leave it open ...
   pressOn(doc, inside);
   pressOn(doc, pictureButton);
@@ -118,6 +135,7 @@ test('Issue 6: Picture opens hidden beside docked video, is placed before paint,
   assert.equal(closes, 1, 'an outside press closes on press');
   assert.equal(video.style.filter, 'marker');
   assert.equal(panel.style.left, '');
+  assert.equal(observePicture, null);
   pressOn(doc, outside);
   assert.equal(closes, 1, 'the press listener goes away when closed');
 
@@ -127,6 +145,15 @@ test('Issue 6: Picture opens hidden beside docked video, is placed before paint,
   panel.hidePopover();
   assert.equal(frames[0], null);
   assert.equal(panel.classList.contains('is-placing'), false);
+
+  // The fullscreen dock owns the top layer, so an open Picture panel closes.
+  open();
+  fire('toggle', 'open');
+  doc.fullscreenElement = nodes.get('video-dock');
+  doc.dispatchEvent(new Event('fullscreenchange'));
+  assert.equal(closes, 3);
+  assert.equal(observePicture, null);
+  doc.fullscreenElement = null;
 
   // No docked picture: nothing to avoid, so it opens in place at once.
   video.hidden = true;

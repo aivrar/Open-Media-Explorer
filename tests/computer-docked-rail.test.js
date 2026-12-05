@@ -1,0 +1,485 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { renderComputer } from '../src/modes/computer.js';
+import {
+  computerRailGeometry, computerRailMinimum, DEFAULT_GUTTER, MOVIE_TILE_STRIDE, MUSIC_TILE_STRIDE,
+  RAIL_GAP, RAIL_MIN_LAYOUT_WIDTH, TILE_GAP,
+} from '../src/modes/computer-music-panel.js';
+import { FakeElement } from './helpers/fake-dom.js';
+
+const saved = [{ id: 'music', path: 'D:\\Music', available: true }];
+const idle = { scanning: false, phase: 'idle', ffprobe: true, revision: 1 };
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+
+class Node extends FakeElement {
+  style = { setProperty(name, value) { this[name] = value; } };
+  dataset = {};
+  scrollTop = 0;
+  scrollLeft = 0;
+  clientWidth = 1024;
+  clientHeight = 396;
+
+  get textContent() {
+    return this.tagName === 'TD' && this.children.length ? this.children.map((child) => child.textContent).join('') : this.text;
+  }
+  set textContent(value) { this.text = value; }
+
+  get nextElementSibling() {
+    const siblings = this.parentElement?.children;
+    return siblings?.[siblings.indexOf(this) + 1] ?? null;
+  }
+
+  append(...nodes) { for (const node of nodes) this.insertBefore(node, null); }
+  insertBefore(node, next) {
+    node.remove();
+    node.parentElement = this;
+    this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, node);
+  }
+  remove() {
+    const parent = this.parentElement;
+    if (!parent) return;
+    if (this.contains(this.ownerDocument.activeElement)) this.ownerDocument.activeElement = null;
+    parent.children.splice(parent.children.indexOf(this), 1);
+    this.parentElement = null;
+  }
+  replaceChildren(...nodes) {
+    for (const child of [...this.children]) child.remove();
+    this.append(...nodes);
+  }
+  contains(node) {
+    return node === this || this.children.some((child) => child.contains(node));
+  }
+  focus() {
+    if (this.ownerDocument.activeElement === this) return;
+    this.ownerDocument.activeElement = this;
+    this.dispatchEvent(new Event('focus'));
+  }
+}
+
+function event(node, name = 'click', fields = {}) {
+  const evt = new Event(name, { cancelable: true, bubbles: name === 'dblclick' });
+  for (const [key, value] of Object.entries(fields)) Object.defineProperty(evt, key, { value, configurable: true });
+  if (evt.bubbles) Object.defineProperty(evt, 'target', { value: fields.target ?? node, configurable: true });
+  for (let current = node; current; current = evt.bubbles && !evt.cancelBubble ? current.parentElement : null) {
+    current.dispatchEvent(evt);
+  }
+  return evt;
+}
+const children = (node) => node.children.flatMap((child) => [child, ...children(child)]);
+const text = (node, value) => children(node).find((child) => child.textContent === value);
+const klass = (node, name) => children(node).find((child) => child.className?.split(' ').includes(name));
+const labelled = (node, label) => children(node).find((child) => child.getAttribute('aria-label') === label);
+const tag = (node, name) => children(node).find((child) => child.tagName === name.toUpperCase());
+const regions = (host, label) => children(host).find((node) => node.getAttribute('role') === 'region' && node.getAttribute('aria-label') === label);
+const cardsOf = (host) => children(host).filter((node) => node.className?.split(' ').includes('computer-album-card'));
+const cardTitled = (host, title) => cardsOf(host).find((card) => klass(card, 'computer-card-title')?.textContent === title);
+const tableRows = (host) => tag(host, 'tbody').children.filter((row) => row.getAttribute('aria-hidden') !== 'true'
+  && row.className !== 'computer-inline-header');
+
+function select(host, label, value) {
+  const field = labelled(host, label);
+  field.value = value;
+  event(field, 'change');
+}
+
+function searchFor(host, label, value) {
+  const field = labelled(host, label);
+  field.value = value;
+  event(field, 'input');
+}
+
+const audio = (id, fields = {}) => ({
+  id, kind: 'audio', folder: 'music', title: id, album: 'Record', artist: 'Artist',
+  rel: `Record/${id}.flac`, duration: 180, ext: 'flac', probed: true,
+  ...fields,
+});
+const video = (id, fields = {}) => ({
+  id, kind: 'video', title: id, folder: 'music', rel: `Films/${id}.mkv`, duration: 2520, ...fields,
+});
+
+// Twelve one-song albums, added in order, plus a starred-style audiobook that
+// Shuffle all must leave out.
+function library12() {
+  return [
+    ...Array.from({ length: 12 }, (_, index) => audio(`Song ${index}`, {
+      album: `Album ${index}`, rel: `Album ${index}/01.flac`, mtime: index + 1,
+    })),
+    audio('Book', { ext: 'm4b', album: 'Book', rel: 'Books/Book.m4b' }),
+  ];
+}
+
+function setup(t, items) {
+  const doc = new EventTarget();
+  doc.createElement = (tagName) => Object.assign(new Node('', tagName), { ownerDocument: doc });
+  doc.body = doc.createElement('body');
+  const host = doc.createElement('main');
+  doc.body.append(host);
+  doc.body.focus();
+  const app = doc.createElement('div');
+  doc.getElementById = (id) => (id === 'app' ? app : null);
+  const win = new EventTarget();
+  const observers = new Set();
+  win.requestAnimationFrame = () => 0;
+  win.cancelAnimationFrame = () => {};
+  win.ResizeObserver = class {
+    constructor(callback) { this.resize = callback; }
+    observe(node) { this.node = node; observers.add(this); }
+    disconnect() { observers.delete(this); }
+  };
+  const listeners = new Map();
+  function onState(name, fn) {
+    if (!listeners.has(name)) listeners.set(name, new Set());
+    listeners.get(name).add(fn);
+    return () => listeners.get(name).delete(fn);
+  }
+  const emit = (name, value) => { for (const fn of listeners.get(name) || []) fn(value); };
+  const appState = { currentItem: null, settings: {} };
+  let state = { revision: 1, loaded: true, folders: saved, items, error: '', status: idle };
+  const subscribers = new Set();
+  const library = {
+    getComputerLibrary: () => state,
+    subscribeComputerLibrary(fn) { subscribers.add(fn); return () => subscribers.delete(fn); },
+    change(next) { state = { ...state, ...next }; for (const fn of subscribers) fn(state); },
+    openComputerLibrary() {},
+    closeComputerLibrary() {},
+    foldersChanged() {},
+    rescan() {},
+    rescanFolder() {},
+    cancel() {},
+    retry() {},
+    refreshAvailability() {},
+  };
+  const play = t.mock.fn(async () => {});
+  renderComputer(host, {
+    doc, win, library, appState: () => appState, onState, play, loadImage: async () => {},
+  });
+  t.after(() => emit('mode-change', 'library'));
+  const music = items.filter((item) => item.kind === 'audio' && item.ext !== 'm4b').length;
+  event(text(host, `Music ${music}`));
+  searchFor(host, 'Search music', '');
+  select(host, 'Music view', 'albums');
+  const layout = klass(host, 'computer-results-layout');
+  const observerFor = (node) => [...observers].find((observer) => observer.node === node);
+  // Gives the results area a laid-out box and lets its ResizeObserver fire.
+  function size(width) {
+    layout.clientWidth = width;
+    layout.getBoundingClientRect = () => ({ left: 0, right: width, top: 0, bottom: 600, width, height: 600 });
+    // The Computer page has 20px of padding on the right of the results.
+    app.getBoundingClientRect = () => ({ left: 0, right: width + 20, top: 0, bottom: 700, width: width + 20, height: 700 });
+    observerFor(layout)?.resize();
+  }
+  return { doc, host, app, appState, emit, play, layout, observers, observerFor, size, library };
+}
+
+test('rail geometry snaps the grid to whole tile columns with no dead strip at common widths', () => {
+  assert.equal(MUSIC_TILE_STRIDE, 156 + TILE_GAP);
+  assert.equal(MOVIE_TILE_STRIDE, 144 + TILE_GAP);
+  const expected = {
+    1024: { columns: 3, grid: 502, rail: 510 },
+    1280: { columns: 5, grid: 838, rail: 430 },
+    1440: { columns: 6, grid: 1006, rail: 422 },
+    1920: { columns: 8, grid: 1342, rail: 566 },
+    2560: { columns: 11, grid: 1846, rail: 702 },
+    3840: { columns: 18, grid: 3022, rail: 806 },
+  };
+  for (const [key, want] of Object.entries(expected)) {
+    const width = Number(key);
+    const geometry = computerRailGeometry(width);
+    assert.deepEqual({ columns: geometry.columns, grid: geometry.grid, rail: geometry.rail }, want, `width ${width}`);
+    // The grid holds exactly N cards and N - 1 gaps beside its scrollbar gutter.
+    const content = geometry.grid - DEFAULT_GUTTER;
+    assert.equal(content, geometry.columns * 156 + (geometry.columns - 1) * TILE_GAP, `no dead strip at ${width}`);
+    // The tile window (computer-window.js) fits the same number of columns.
+    assert.equal(Math.floor((content + TILE_GAP) / MUSIC_TILE_STRIDE), geometry.columns);
+    // The rail takes all the rest, at least its minimum and less than one more column.
+    assert.equal(geometry.grid + RAIL_GAP + geometry.rail, width);
+    assert.ok(geometry.rail >= geometry.railMin, `rail minimum at ${width}`);
+    assert.ok(geometry.rail < geometry.railMin + MUSIC_TILE_STRIDE, `no spare column at ${width}`);
+    assert.equal(geometry.railMin, Math.min(640, Math.max(360, width * 0.24)));
+    // Same inputs, same answer: only a resize can change the split.
+    assert.deepEqual(computerRailGeometry(width), geometry);
+  }
+});
+
+test('rail geometry covers Large video, movie posters, other gutters and the narrow cut-off', () => {
+  const large = computerRailGeometry(1920, { large: true });
+  assert.equal(computerRailMinimum(1920, true), 768);
+  assert.deepEqual({ columns: large.columns, grid: large.grid, rail: large.rail }, { columns: 6, grid: 1006, rail: 902 });
+  assert.ok(large.rail >= 0.4 * 1920);
+  for (const width of [1024, 1280, 1440, 1920, 2560, 3840]) {
+    const normal = computerRailGeometry(width);
+    const wide = computerRailGeometry(width, { large: true });
+    assert.ok(wide.rail >= normal.rail, `Large video never shrinks the rail at ${width}`);
+    assert.equal((wide.grid - DEFAULT_GUTTER + TILE_GAP) % MUSIC_TILE_STRIDE, 0);
+  }
+  const movies = computerRailGeometry(1920, { stride: MOVIE_TILE_STRIDE });
+  assert.deepEqual({ columns: movies.columns, grid: movies.grid, rail: movies.rail }, { columns: 9, grid: 1402, rail: 506 });
+  assert.equal(movies.grid - DEFAULT_GUTTER, 9 * 144 + 8 * TILE_GAP);
+  const overlay = computerRailGeometry(1920, { gutter: 0 });
+  assert.equal(overlay.grid, 8 * MUSIC_TILE_STRIDE - TILE_GAP);
+  assert.equal(RAIL_MIN_LAYOUT_WIDTH, 720);
+  assert.equal(computerRailGeometry(719), null);
+  assert.equal(computerRailGeometry(0), null);
+  const smallest = computerRailGeometry(720);
+  assert.deepEqual({ columns: smallest.columns, grid: smallest.grid, rail: smallest.rail }, { columns: 2, grid: 334, rail: 374 });
+});
+
+test('the docked rail keeps the grid width through pin, swap, Close and Escape', (t) => {
+  const { doc, host, app, layout, size } = setup(t, library12());
+  const panel = klass(host, 'computer-music-panel');
+  assert.ok(panel.hidden, 'an unmeasured results area has no rail yet');
+  size(1920);
+  assert.ok(layout.classList.contains('has-docked-rail'));
+  assert.equal(layout.classList.contains('is-music-panel-compact'), false);
+  assert.equal(layout.dataset.rail, 'music');
+  assert.equal(layout.style['--computer-grid-w'], '1342px');
+  assert.equal(layout.style['--computer-rail-w'], '566px');
+  assert.equal(app.style['--computer-rail-w'], '566px');
+  assert.equal(app.style['--computer-rail-right'], '20px');
+  assert.equal(panel.hidden, false, 'the rail is never empty');
+
+  const writes = [];
+  const setProperty = layout.style.setProperty;
+  layout.style.setProperty = function (name, value) {
+    writes.push(name);
+    return setProperty.call(this, name, value);
+  };
+  const tiles = klass(host, 'computer-album-grid');
+  const columns = tiles.style.gridTemplateColumns;
+  const card = cardTitled(host, 'Album 3');
+  event(card);
+  assert.equal(regions(host, 'Songs in Album 3'), panel);
+  assert.equal(card.getAttribute('aria-expanded'), 'true');
+  assert.equal(doc.activeElement, text(panel, 'Close'));
+  event(cardTitled(host, 'Album 4'));
+  assert.equal(regions(host, 'Songs in Album 4'), panel);
+  event(text(panel, 'Close'));
+  assert.equal(panel.hidden, false, 'Close unpins instead of collapsing the rail');
+  assert.equal(panel.getAttribute('aria-label'), 'Music overview');
+  assert.equal(doc.activeElement, cardTitled(host, 'Album 4'));
+  event(cardTitled(host, 'Album 5'));
+  doc.body.focus();
+  doc.fullscreenElement = { id: 'video-dock' };
+  assert.equal(event(doc, 'keydown', { key: 'Escape' }).defaultPrevented, false);
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Album 5');
+  doc.fullscreenElement = null;
+  assert.ok(event(doc, 'keydown', { key: 'Escape' }).defaultPrevented);
+  assert.equal(panel.getAttribute('aria-label'), 'Music overview');
+  assert.deepEqual(writes, [], 'pinning and closing never touch the grid or rail widths');
+  assert.equal(tiles.style.gridTemplateColumns, columns);
+  assert.ok(layout.classList.contains('has-docked-rail'));
+
+  // Only a resize or the Large video switch moves the split.
+  app.classList.add('video-large');
+  size(1920);
+  assert.equal(layout.style['--computer-grid-w'], '1006px');
+  assert.equal(app.style['--computer-rail-w'], '902px');
+  app.classList.remove('video-large');
+  size(2560);
+  assert.equal(layout.style['--computer-grid-w'], '1846px');
+  assert.equal(app.style['--computer-rail-w'], '702px');
+});
+
+test('the rail shows the pinned tile, then the playing album, then the overview', (t) => {
+  const { host, appState, emit, play, size } = setup(t, library12());
+  size(1440);
+  const panel = klass(host, 'computer-music-panel');
+
+  // Overview: counts, total length, Shuffle all and the newest albums.
+  assert.equal(panel.getAttribute('aria-label'), 'Music overview');
+  assert.ok(text(panel, 'Your music'));
+  for (const line of ['12 albums', '12 songs', '1 artist', '1 folder']) assert.ok(text(panel, line), line);
+  assert.ok(children(klass(panel, 'computer-rail-stats')).some((node) => / in total$/.test(node.textContent)));
+  const recent = children(panel).filter((node) => node.className === 'computer-rail-card');
+  assert.equal(recent.length, 12);
+  assert.equal(klass(recent[0], 'computer-rail-card-title').textContent, 'Album 11', 'the newest file comes first');
+  event(text(panel, 'Shuffle all'));
+  const [entries, index, opts] = play.mock.calls.at(-1).arguments;
+  assert.equal(entries.length, 12);
+  assert.equal(entries.some((entry) => entry.id === 'Book'), false, 'audiobooks stay out of Shuffle all');
+  assert.equal(index, 0);
+  assert.deepEqual(opts, { shuffle: true });
+
+  // A recently added album pins in the rail; Close goes back to the overview.
+  event(recent[2]);
+  assert.equal(regions(host, 'Songs in Album 9'), panel);
+  event(text(panel, 'Close'));
+  assert.equal(panel.getAttribute('aria-label'), 'Music overview');
+  assert.equal(panel.ownerDocument.activeElement, children(panel).find((node) => node.className === 'computer-rail-card'
+    && klass(node, 'computer-rail-card-title').textContent === 'Album 9'));
+
+  // Local playback: the rail follows the playing album and marks the row.
+  appState.currentItem = { id: 'computer:Song 5' };
+  emit('current-item', appState.currentItem);
+  assert.equal(panel.getAttribute('aria-label'), 'Now playing from Album 5');
+  assert.equal(text(panel, 'Close').hidden, true, 'nothing is pinned, so there is nothing to close');
+  assert.equal(tableRows(panel)[0].getAttribute('aria-current'), 'true');
+
+  // A pin wins over playback; Close returns to the playing album.
+  event(cardTitled(host, 'Album 7'));
+  assert.equal(regions(host, 'Songs in Album 7'), panel);
+  emit('current-item', appState.currentItem);
+  assert.equal(regions(host, 'Songs in Album 7'), panel, 'playback does not move a pin');
+  event(text(panel, 'Close'));
+  assert.equal(panel.getAttribute('aria-label'), 'Now playing from Album 5');
+
+  // Folders follow the playing folder.
+  select(host, 'Music view', 'folders');
+  assert.equal(panel.hidden, false);
+  assert.equal(panel.getAttribute('aria-label'), 'Now playing from Album 5');
+
+  // Non-local playback falls back to the overview.
+  appState.currentItem = { id: 'radio:station' };
+  emit('current-item', appState.currentItem);
+  assert.equal(panel.getAttribute('aria-label'), 'Music overview');
+  select(host, 'Music view', 'albums');
+});
+
+test('below 720px the rail drops and a picked tile opens the full-area sheet', (t) => {
+  const { host, app, layout, size } = setup(t, library12());
+  const panel = klass(host, 'computer-music-panel');
+  size(1280);
+  assert.equal(panel.hidden, false);
+  size(719);
+  assert.equal(layout.classList.contains('has-docked-rail'), false);
+  assert.ok(layout.classList.contains('is-music-panel-compact'));
+  assert.equal(layout.dataset.rail, undefined);
+  assert.equal(layout.style['--computer-grid-w'], '');
+  assert.equal(app.style['--computer-rail-w'], '');
+  assert.ok(panel.hidden, 'no overview in the narrow layout');
+  event(cardTitled(host, 'Album 2'));
+  assert.equal(panel.hidden, false);
+  assert.equal(regions(host, 'Songs in Album 2'), panel);
+  assert.ok(layout.classList.contains('has-music-panel'));
+  event(text(panel, 'Close'));
+  assert.ok(panel.hidden);
+  assert.equal(layout.classList.contains('has-music-panel'), false);
+  // Widening again docks the rail with the overview.
+  size(1280);
+  assert.ok(layout.classList.contains('has-docked-rail'));
+  assert.equal(panel.getAttribute('aria-label'), 'Music overview');
+});
+
+test('search keeps the docked rail and its pin; the narrow layout keeps the search pages', (t) => {
+  const { host, layout, size } = setup(t, library12());
+  const panel = klass(host, 'computer-music-panel');
+  size(1920);
+  event(cardTitled(host, 'Album 3'));
+  searchFor(host, 'Search music', 'album 3');
+  assert.ok(layout.classList.contains('has-docked-rail'));
+  assert.equal(layout.style['--computer-grid-w'], '1342px');
+  assert.equal(regions(host, 'Songs in Album 3'), panel, 'the pin survives typing');
+  searchFor(host, 'Search music', 'album');
+  const card = cardTitled(host, 'Album 6');
+  assert.equal(card.getAttribute('aria-controls'), panel.id, 'search results still pin in the rail');
+  event(card);
+  assert.equal(regions(host, 'Songs in Album 6'), panel);
+  assert.ok(regions(host, 'Albums'), 'the grid stays; no album page replaces it');
+
+  // Narrowing while searching redraws the tiles for the search pages.
+  size(700);
+  assert.ok(panel.hidden);
+  const narrowCard = cardTitled(host, 'Album 6');
+  assert.equal(narrowCard.getAttribute('aria-controls'), null);
+  event(narrowCard);
+  const tracks = regions(host, 'Album tracks');
+  assert.ok(tracks);
+  assert.equal(panel.contains(tracks), false);
+});
+
+test('Movies share the stride-snapped rail and show an overview when nothing is picked', (t) => {
+  const items = [
+    ...library12(),
+    video('Old film', { title: 'Old film', mtime: 1, duration: 3600 }),
+    video('New film', { title: 'New film', mtime: 9, duration: 5400 }),
+  ];
+  const { host, app, layout, size, library, doc } = setup(t, items);
+  size(1920);
+  event(text(host, 'Videos 2'));
+  select(host, 'Video view', 'movies');
+  assert.equal(layout.dataset.rail, 'movies');
+  assert.equal(layout.style['--computer-grid-w'], '1402px');
+  assert.equal(app.style['--computer-rail-w'], '506px');
+  assert.ok(klass(host, 'computer-music-panel').hidden);
+  const side = labelled(host, 'Movie details');
+  assert.ok(text(side, 'Your movies'));
+  assert.ok(text(side, '2 movies'));
+  assert.ok(text(side, '2 h 30 min in total') || children(side).some((node) => / in total$/.test(node.textContent)));
+  const [newest] = children(side).filter((node) => node.className === 'computer-rail-card');
+  assert.equal(newest.title, 'New film');
+  searchFor(host, 'Search videos', 'no matching title');
+  assert.ok(layout.classList.contains('has-docked-rail'));
+  assert.equal(klass(host, 'computer-movies').hidden, false);
+  event(newest);
+  assert.ok(text(side, 'Play from the beginning'), 'a recent movie opens outside the current search');
+  event(text(side, 'Back'));
+  assert.equal(doc.activeElement.title, 'New film');
+  library.change({ items: [...items, video('Latest film', { title: 'Latest film', mtime: 12 })] });
+  assert.ok(text(side, '3 movies'));
+  assert.equal(children(side).find((node) => node.className === 'computer-rail-card').title, 'Latest film');
+  event(text(host, 'Music 12'));
+  select(host, 'Music view', 'albums');
+  assert.equal(layout.dataset.rail, 'music');
+});
+
+test('an unpinned music overview updates as the library changes', (t) => {
+  const items = library12();
+  const { host, library, size } = setup(t, items);
+  size(1440);
+  const panel = klass(host, 'computer-music-panel');
+  assert.ok(text(panel, '12 songs'));
+  library.change({ items: items.filter((item) => item.id !== 'Song 11') });
+  assert.ok(text(panel, '11 songs'));
+  assert.equal(text(panel, 'Album 11'), undefined);
+});
+
+test('leaving Computer disconnects the rail observer and clears the rail values', (t) => {
+  const { app, observers, size, emit } = setup(t, library12());
+  size(1920);
+  assert.equal(app.style['--computer-rail-w'], '566px');
+  emit('mode-change', 'library');
+  assert.equal(observers.size, 0);
+  assert.equal(app.style['--computer-rail-w'], '');
+  assert.equal(app.style['--computer-rail-right'], '');
+});
+
+test('the docked video and rail share one right edge and width in Computer CSS', () => {
+  const css = read('src/styles/computer.css');
+  assert.match(css, /\.computer-results-layout\.has-docked-rail \{ gap: 12px; \}/);
+  assert.match(css, /\.has-docked-rail\[data-rail="music"\] > \.computer-results \{ flex: 0 0 var\(--computer-grid-w\); \}/);
+  assert.match(css, /#view-host\[data-mode="computer"\]:has\(\.computer-results-layout\.has-docked-rail\) ~ \.video-dock:not\(:fullscreen\) \{\s*right: var\(--computer-rail-right, 20px\);\s*width: var\(--computer-rail-w, var\(--video-w\)\);/);
+  assert.match(css, /#app\.has-video \.has-docked-rail > \.computer-music-panel \{ margin-bottom: var\(--computer-clearance\); \}/);
+  assert.match(css, /\.has-docked-rail\[data-rail="movies"\] \.computer-movies \{\s*grid-template-columns: var\(--computer-grid-w\) minmax\(0, 1fr\);/);
+  assert.match(css, /@container \(width < 520px\) \{\s*\.computer-music-panel \.computer-table \[data-column="album"\] \{ display: none; \}/);
+  assert.doesNotMatch(css, /is-panel-start|is-music-panel-video-stack/);
+  assert.equal(RAIL_GAP, 12);
+});
+
+test('Computer and Tuner windowed dock rules cannot constrain fullscreen geometry', () => {
+  const base = read('src/styles/base.css');
+  assert.match(base, /#video-dock:fullscreen \{[^}]*position: fixed;[^}]*inset: 0;[^}]*width: 100%;[^}]*height: 100%;[^}]*max-width: none;/);
+  for (const path of ['src/styles/computer.css', 'src/styles/tuner.css']) {
+    const css = read(path);
+    const rules = [...css.matchAll(/(^[^{}\r\n]*~ \.video-dock[^{}\r\n]*) \{/gm)].map(([, selector]) => selector);
+    assert.ok(rules.length > 1, path);
+    for (const selector of rules) assert.match(selector, /\.video-dock(?::not\(:fullscreen\)|:where\(:not\(:fullscreen\)\))/, path);
+  }
+});
+
+test('rail files are ASCII with consistent line endings and no trailing spaces', () => {
+  for (const path of ['src/modes/computer-music-panel.js', 'tests/computer-docked-rail.test.js']) {
+    const source = read(path);
+    assert.doesNotMatch(source, /[^\x00-\x7f]/, `${path} is ASCII`);
+    assert.doesNotMatch(source, /[ \t]+\r?$/m, `${path} has no trailing whitespace`);
+  }
+  for (const path of [
+    'src/modes/computer-music-panel.js', 'src/modes/computer.js', 'src/modes/computer-browse.js',
+    'src/styles/computer.css', 'tests/computer-docked-rail.test.js', 'tests/computer-browser.test.js',
+  ]) {
+    const source = read(path);
+    const crlf = (source.match(/\r\n/g) || []).length;
+    const lf = (source.match(/\n/g) || []).length;
+    assert.equal(crlf, lf, `${path} uses CRLF`);
+  }
+});

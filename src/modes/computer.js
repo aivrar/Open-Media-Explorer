@@ -1,6 +1,6 @@
 import {
   albumsOf, artistsOf, audiobooksOf, bookAuthorsOf, bookGenresOf, booksOf, entrySearch, fileName, folderArtAnchors, folderTree, genresOf, groupSearch, moviesOf,
-  computerAlbumKey, computerBookKey, computerFolderKeys, durationTooltip, isAudioSnippet, isAudiobook, musicOf, newestAlbums, prepareEntrySearch, showsOf,
+  computerAlbumKey, computerBookKey, computerFolderKeys, durationTooltip, isAudioSnippet, isAudiobook, musicOf, newestAlbums, pluralCount, prepareEntrySearch, showsOf,
   sortBy, totalLengthText, videoFileNameTitle, videosOf,
 } from '../lib/computer-catalog.js';
 import { computerLibrary } from '../lib/computer-library.js';
@@ -85,6 +85,7 @@ export function renderComputer(host, {
   let screenType;
   let tilesUsePanel = false;
   let panelView = null;
+  let railView = null;
   let mounted;
   let sortedLists = new WeakMap();
   let groupIndices = new WeakMap();
@@ -257,14 +258,15 @@ export function renderComputer(host, {
   // Audiobooks always play in order, so Shuffle all leaves starred books out.
   const shufflable = (entry) => playable(entry) && !isAudiobook(entry);
 
-  const shuffleAll = button('Shuffle all', () => {
+  function shuffleEverything() {
     const entries = shuffleSource().filter(shufflable);
     if (!entries.length) return;
     // The queue keeps the selected first entry when it shuffles the rest.
     const first = Math.floor(Math.random() * entries.length);
     [entries[0], entries[first]] = [entries[first], entries[0]];
     void playFrom(entries, 0, { shuffle: true });
-  }, 'btn computer-shuffle-toggle');
+  }
+  const shuffleAll = button('Shuffle all', shuffleEverything, 'btn computer-shuffle-toggle');
   shuffleAll.title = 'Shuffle and play your entire collection';
 
   const scan = element('div', 'computer-scan');
@@ -318,6 +320,12 @@ export function renderComputer(host, {
       if (type === 'folder') return foldersFor('music').nodes.get(key);
       return groupByKey(collection(type === 'artist' ? 'artists' : `${type}s`), key);
     },
+    nowPlaying: playingInRail,
+    overview: musicOverview,
+    onShuffleAll: shuffleEverything,
+    onDockChange() {
+      if (searchingTiles() && !options.signal.aborted) render(false, screenLocation());
+    },
   });
   root.append(chips, toolbar, folders, notes, content);
   host.append(root);
@@ -334,6 +342,74 @@ export function renderComputer(host, {
 
   function technical() { return appState().settings?.showTechnicalDetails === true; }
 
+  // What the unpinned music rail follows: the album (or, in Folders, the
+  // folder) of the local song that is playing. Anything else shows the overview.
+  function playingInRail(view) {
+    const id = currentId();
+    if (typeof id !== 'string' || !id.startsWith('computer:')) return null;
+    catalog.musicById ||= new Map(music.map((song) => [song.id, song]));
+    const song = catalog.musicById.get(id.slice('computer:'.length));
+    if (!song) return null;
+    if (view === 'folders') {
+      const folder = foldersFor('music').nodes.get(computerFolderKeys(song).at(-1));
+      return folder ? { type: 'folder', item: folder } : null;
+    }
+    const album = groupByKey(collection('albums'), computerAlbumKey(song));
+    return album ? { type: 'album', item: album } : null;
+  }
+
+  // Count, total running time and the newest movies for the Movies rail.
+  function movieOverview() {
+    if (!catalog.movieOverview) {
+      const movies = collection('movies');
+      let duration = 0;
+      let duration_estimated = false;
+      for (const { entry } of movies) {
+        duration += Number(entry.duration) || 0;
+        duration_estimated ||= entry.duration_estimated === true;
+      }
+      const length = totalLengthText({ duration, duration_estimated }, true);
+      catalog.movieOverview = {
+        counts: [pluralCount(movies.length, 'movie')],
+        length: length && `${length} in total`,
+        recent: [...movies].sort((a, b) => (Number(b.entry.mtime) || 0) - (Number(a.entry.mtime) || 0)).slice(0, 8),
+      };
+    }
+    return catalog.movieOverview;
+  }
+
+  // Library counts, total length and the newest albums for the music rail.
+  function musicOverview() {
+    if (!catalog.overview) {
+      const albums = collection('albums');
+      let duration = 0;
+      let duration_estimated = false;
+      for (const song of music) {
+        duration += Number(song.duration) || 0;
+        duration_estimated ||= song.duration_estimated === true;
+      }
+      const length = totalLengthText({ duration, duration_estimated }, true);
+      catalog.overview = {
+        counts: [
+          pluralCount(albums.length, 'album'), pluralCount(music.length, 'song'),
+          pluralCount(collection('artists').length, 'artist'),
+        ],
+        length: length && `${length} in total`,
+        // Newest year first, then the most recently added files on top.
+        recent: newestAlbums(albums).sort((a, b) => (Number(b.added) || 0) - (Number(a.added) || 0)).slice(0, 12),
+        canShuffle: music.some(shufflable),
+      };
+    }
+    const folderCount = snapshot.folders?.length || 0;
+    if (catalog.overviewWithFolders?.folderCount !== folderCount) {
+      catalog.overviewWithFolders = {
+        ...catalog.overview, folderCount,
+        counts: [...catalog.overview.counts, folderCount ? pluralCount(folderCount, 'folder') : ''].filter(Boolean),
+      };
+    }
+    return catalog.overviewWithFolders;
+  }
+
   // Movies, Shows, All videos and video folders all show the new titles at once,
   // and the user stays at the same place in the list.
   function setVideoTitles(value) {
@@ -342,6 +418,7 @@ export function renderComputer(host, {
     if (preferences.videoTitles === next) return;
     preferences.videoTitles = next;
     delete catalog.movies;
+    delete catalog.movieOverview;
     delete catalog.shows;
     sortedLists = new WeakMap();
     groupIndices = new WeakMap();
@@ -396,7 +473,7 @@ export function renderComputer(host, {
 
   function overlayOpen(target) {
     const picture = doc.getElementById?.('picture-panel');
-    return doc.getElementById?.('app')?.inert || doc.querySelector?.('dialog[open]')
+    return doc.fullscreenElement?.id === 'video-dock' || doc.getElementById?.('app')?.inert || doc.querySelector?.('dialog[open]')
       || picture?.matches?.(':popover-open') || picture?.contains?.(target);
   }
 
@@ -741,9 +818,31 @@ export function renderComputer(host, {
     if (summary.textContent !== message) summary.textContent = message;
   }
 
+  function isTileView(kind, type) {
+    return kind === 'music' && !trail.length && ['albums', 'artists', 'genres', 'folders'].includes(type);
+  }
+
+  // While searching, tiles pin in the rail only when it is docked, so docking
+  // or undocking redraws the tiles with the right click action.
+  function searchingTiles() {
+    return Boolean(preferences.search.trim()) && isTileView(preferences.kind, preferences.music);
+  }
+
   function render(resetScroll = false, saved, force = false) {
     panelView = null;
+    railView = null;
+    const location = saved ?? restore;
     renderScreen(resetScroll, saved, force);
+    // Measure and dock the rail before a saved pin comes back, so it returns
+    // straight into the docked column.
+    const wasDocked = musicPanel.isDocked();
+    musicPanel.setRail(railView, screen?.viewport);
+    if (musicPanel.isDocked() !== wasDocked && searchingTiles()) {
+      panelView = null;
+      railView = null;
+      renderScreen(resetScroll, location ?? screenLocation(), force);
+      musicPanel.setRail(railView, screen?.viewport);
+    }
     settlePanel();
   }
 
@@ -808,10 +907,14 @@ export function renderComputer(host, {
     const type = trail.at(-1)?.type || (kind === 'music' ? preferences.music : kind === 'videos' ? preferences.video
       : kind === 'audiobooks' ? bookViewTypes[preferences.audiobook] || kind : kind);
     const query = preferences.search;
-    const usePanel = kind === 'music' && !trail.length && !query.trim()
-      && ['albums', 'artists', 'genres', 'folders'].includes(type);
+    // The docked rail stays while searching, so a pinned tile and the grid
+    // width both survive typing. The narrow sheet keeps the search pages
+    // (open a tile, Back returns to the results).
+    const tileView = isTileView(kind, type);
+    const usePanel = tileView && (!query.trim() || musicPanel.isDocked());
     if (!usePanel) musicPanel.close(false);
     panelView = usePanel ? type : null;
+    railView = tileView ? type : kind === 'videos' && type === 'movies' && !trail.length ? 'movies' : null;
     if (screenType !== type || tilesUsePanel !== usePanel) resetScreen(type);
     tilesUsePanel = usePanel;
     if (!trail.some(({ type }) => type === 'genre')) genreAlbums = undefined;
@@ -894,13 +997,13 @@ export function renderComputer(host, {
       const choice = movieSorts[preferences.movieSort];
       const entries = filteredList(collection(type), choice, (movie) => movie[choice[1]] ?? movie.entry[choice[1]],
         choice[2], false, (movie) => movie.entry).entries;
-      screen ||= mountMovies(results, options);
+      screen ||= mountMovies(results, { ...options, overview: movieOverview });
       if (force || screen.entries !== entries || screen.technical !== technicalDetails) {
         // Unchanged movie cards stay mounted unless every picture must reload.
         const reuse = !force && !resetScroll && !saved && screen.technical === technicalDetails;
         screen.entries = entries;
         screen.technical = technicalDetails;
-        screen.update(entries, resetScroll ? 0 : saved?.top, saved, { reuse });
+        screen.update(entries, resetScroll ? 0 : saved?.top, saved, { reuse, force });
       }
       summary.textContent = screen.empty;
       return;
@@ -1068,7 +1171,7 @@ export function renderComputer(host, {
     unsubscribeLibrary();
     library.closeComputerLibrary({ keepActiveScan: true });
     folderPanel.destroy();
-    musicPanel.close(false);
+    musicPanel.destroy();
     resetScreen(null);
     root.remove();
     unmount = null;

@@ -998,7 +998,7 @@ export function mountBookPage(host, book, {
   return screen;
 }
 
-export function mountMovies(host, { play, loadImage, windowOptions, technical, empty, onBack, offline }) {
+export function mountMovies(host, { play, loadImage, windowOptions, technical, empty, onBack, offline, overview }) {
   const doc = host.ownerDocument;
   const split = element(doc, 'div', 'computer-movies');
   const side = element(doc, 'aside', 'computer-movie-side');
@@ -1006,6 +1006,7 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
   let selected;
   let origin;
   let details;
+  let overviewData;
   let movies = [];
   const cards = mountComputerCards(split, {
     label: 'Movies', poster: true, width: 144, height: 310, loadImage, windowOptions, offline,
@@ -1032,17 +1033,30 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
     details?.dispose();
     side.replaceChildren();
     side.scrollTop = 0;
+    split.classList.toggle('has-details', Boolean(selected));
     cards.markSelection();
-    details = selected ? movieDetails(side, selected, { loadImage, close: onBack, play }) : null;
-    if (!details) side.append(element(doc, 'p', 'computer-quiet', 'Select a movie.'));
+    details = selected ? movieDetails(side, selected, { loadImage, close: onBack, play })
+      : movieOverview(side, overviewData, { loadImage, pick });
+  }
+
+  // A movie picked from the overview opens like a picked poster.
+  function pick(movie) {
+    origin = { key: movie.key, fromOverview: true };
+    selected = movie;
+    drawDetails();
+    details?.back?.focus({ preventScroll: true });
   }
 
   function close() {
     if (!selected) return false;
     selected = null;
     drawDetails();
-    const index = movies.findIndex((movie) => movie.key === origin.key);
-    cards.update(movies, origin.top, { ...origin, index });
+    if (origin?.fromOverview) {
+      (details.recentCards.get(origin.key) || cards.viewport).focus({ preventScroll: true });
+    } else if (origin) {
+      const index = movies.findIndex((movie) => movie.key === origin.key);
+      cards.update(movies, origin.top, { ...origin, index });
+    }
     return true;
   }
 
@@ -1055,27 +1069,33 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
       origin,
       sideTop: side.scrollTop,
     }),
-    update(next, top, saved, { reuse = false } = {}) {
+    update(next, top, saved, { reuse = false, force = false } = {}) {
       movies = next;
-      const movie = movies.find(({ key }) => key === (saved?.selected ?? selected?.key));
       if (saved?.selected) origin = saved.origin;
+      const data = overview?.();
+      const overviewChanged = data !== overviewData;
+      overviewData = data;
+      const selectedKey = saved?.selected ?? selected?.key;
+      const movie = movies.find(({ key }) => key === selectedKey)
+        ?? (origin?.fromOverview ? data?.recent.find(({ key }) => key === selectedKey) : undefined);
       // A live refresh (a scan, or a played file's new length) keeps the row
       // the user is looking at in place, even when movies arrive above it.
       const liveAnchor = !saved && top == null && movies.length ? cards.captureAnchor?.(selected?.key) : null;
-      const same = movie && selected && movie.key === selected.key && movie.entry === selected.entry
+      const same = !force && movie && selected && movie.key === selected.key && movie.entry === selected.entry
         && movie.title === selected.title && side.children.length;
       if (same) selected = movie;
-      else if (movie !== selected || !side.children.length) {
+      else if (force || movie !== selected || (!movie && overviewChanged) || !side.children.length) {
+        const focusedRecent = details?.recentCards && [...details.recentCards].find(([, card]) => card === doc.activeElement)?.[0];
         const focus = side.contains(doc.activeElement);
         const sameMovie = movie != null && movie.key === selected?.key;
         const sideTop = side.scrollTop;
         selected = movie;
         drawDetails();
         if (sameMovie) side.scrollTop = sideTop;
-        if (focus) (details?.back || cards.viewport).focus({ preventScroll: true });
+        if (focus) (details.back || details.recentCards?.get(focusedRecent) || cards.viewport).focus({ preventScroll: true });
       }
       if (saved?.sideTop != null) side.scrollTop = saved.sideTop;
-      split.hidden = !movies.length;
+      split.classList.toggle('is-empty', !movies.length);
       cards.update(
         next,
         top,
@@ -1086,6 +1106,41 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
     },
     destroy() { details?.dispose(); cards.destroy(); split.remove(); },
   };
+}
+
+// The Movies rail with nothing picked: count, total running time and the
+// most recently added movies, each opening its details.
+function movieOverview(host, data, { loadImage, pick }) {
+  const doc = host.ownerDocument;
+  const page = element(doc, 'div', 'computer-rail-overview');
+  page.append(element(doc, 'h2', 'computer-rail-title', 'Your movies'));
+  const stats = element(doc, 'ul', 'computer-rail-stats');
+  for (const line of [...(data?.counts || []), data?.length].filter(Boolean)) stats.append(element(doc, 'li', '', line));
+  page.append(stats);
+  const disposers = [];
+  const recentCards = new Map();
+  const recent = data?.recent || [];
+  if (recent.length) {
+    const list = element(doc, 'ul', 'computer-rail-recent');
+    for (const movie of recent) {
+      const entry = element(doc, 'li');
+      const card = element(doc, 'button', 'computer-rail-card');
+      card.type = 'button';
+      card.title = movie.title;
+      recentCards.set(movie.key, card);
+      card.addEventListener('click', () => pick(movie));
+      const { tile, dispose } = computerCover(doc, movie, { loadImage, poster: true, priority: 20 });
+      if (dispose) disposers.push(dispose);
+      card.append(tile, element(doc, 'span', 'computer-rail-card-title', movie.title),
+        element(doc, 'span', 'computer-rail-card-artist', facts(movie.entry.year, totalLengthText(movie.entry))));
+      entry.append(card);
+      list.append(entry);
+    }
+    page.append(element(doc, 'h3', 'computer-rail-subtitle', 'Recently added'), list);
+  }
+  page.append(element(doc, 'p', 'computer-quiet', 'Select a movie to see its details.'));
+  host.append(page);
+  return { recentCards, dispose() { for (const dispose of disposers) dispose(); } };
 }
 
 function movieDetails(host, movie, { loadImage, close, play }) {

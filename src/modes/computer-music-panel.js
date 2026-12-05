@@ -1,28 +1,69 @@
 import { albumsOf, newestAlbums } from '../lib/computer-catalog.js';
-import { mountAlbumPage } from './computer-albums.js';
+import { computerCover, mountAlbumPage } from './computer-albums.js';
 import { folderPlaybackEntries, mountFolderSongs, mountGroupedSongs } from './computer-browse.js';
 
-// Both breakpoints use the results area, which can be narrower than the window.
-export const MUSIC_PANEL_COMPACT_WIDTH = 640;
-const MUSIC_PANEL_VIDEO_STACK_WIDTH = 820;
-const MUSIC_PANEL_LARGE_VIDEO_STACK_WIDTH = 1020;
+// Below this results-area width the rail is dropped: tiles go full width and a
+// picked tile opens the full-area sheet with Close.
+export const RAIL_MIN_LAYOUT_WIDTH = 720;
+// Space between the tile grid and the rail.
+export const RAIL_GAP = 12;
+export const TILE_GAP = 12;
+// Card width + gap: music cards are 156px, movie posters 144px.
+export const MUSIC_TILE_STRIDE = 168;
+export const MOVIE_TILE_STRIDE = 156;
+// The tile grid's stable scrollbar gutter (base.css draws 10px scrollbars).
+export const DEFAULT_GUTTER = 10;
+const RECENT_LIMIT = 12;
 const tileTypes = { albums: 'album', artists: 'artist', genres: 'genre', folders: 'folder' };
+
+const clamp = (low, value, high) => Math.min(high, Math.max(low, value));
+
+// The rail's minimum width: clamp(360px, 24%, 640px), or about 40% while the
+// large video is on, so the docked video fits the rail.
+export function computerRailMinimum(width, large = false) {
+  return large ? clamp(480, width * 0.4, 1400) : clamp(360, width * 0.24, 640);
+}
+
+// Splits the results area into a tile grid that holds a whole number of
+// columns (plus its scrollbar gutter, with no dead strip) and a rail that takes
+// all of the rest. Only the area width, the large-video switch, the gutter and
+// the tile stride change the answer, so picking or closing a tile never
+// reflows the grid.
+export function computerRailGeometry(width, {
+  stride = MUSIC_TILE_STRIDE, gap = TILE_GAP, gutter = DEFAULT_GUTTER, large = false, railGap = RAIL_GAP,
+} = {}) {
+  if (!(width >= RAIL_MIN_LAYOUT_WIDTH)) return null;
+  const railMin = computerRailMinimum(width, large);
+  const columns = Math.max(1, Math.floor((width - railGap - railMin - gutter + gap) / stride));
+  const grid = columns * stride - gap + gutter;
+  return { columns, grid, rail: width - grid - railGap, railMin };
+}
+
+function setStyle(node, name, value) {
+  const style = node?.style;
+  if (!style) return;
+  if (value != null) style.setProperty?.(name, value);
+  else if (typeof style.removeProperty === 'function') style.removeProperty(name);
+  else style.setProperty?.(name, '');
+}
 
 export function mountComputerMusicPanel(layout, {
   find, getScreen, play, loadImage, currentId, technical, offline, onOffline, onRescanFolder, windowOptions,
+  nowPlaying, overview, onShuffleAll, onDockChange,
 }) {
   const { doc, win, ResizeObserver = win?.ResizeObserver } = windowOptions;
   const panel = doc.createElement('section');
   panel.id = 'computer-music-panel';
   panel.className = 'computer-music-panel';
   panel.setAttribute('role', 'region');
+  panel.tabIndex = -1;
   panel.hidden = true;
   layout.append(panel);
 
-  function button(text, action) {
+  function button(text, action, className = 'btn') {
     const node = doc.createElement('button');
     node.type = 'button';
-    node.className = 'btn';
+    node.className = className;
     node.textContent = text;
     node.addEventListener('click', action);
     return node;
@@ -31,7 +72,8 @@ export function mountComputerMusicPanel(layout, {
   const header = doc.createElement('div');
   header.className = 'computer-music-panel-header';
   const closeButton = button('Close', () => close());
-  const backButton = button('\u2190', back);
+  // Left arrow, written as a code point so this file stays ASCII.
+  const backButton = button(String.fromCharCode(0x2190), back);
   const rescanButton = button('Rescan', () => onRescanFolder?.(item));
   rescanButton.setAttribute('aria-label', 'Rescan this folder');
   rescanButton.title = 'Rescan this folder for added or removed files';
@@ -39,12 +81,24 @@ export function mountComputerMusicPanel(layout, {
   header.append(backButton, rescanButton, closeButton);
   panel.append(header);
 
+  // selection: the tile the user pinned. Without one, the docked rail follows
+  // local playback (following) or shows the library overview.
   let selection;
+  let following;
+  let idleKey = null;
+  let idleData;
+  let recentCards = new Map();
   let item;
   let details;
   let observer;
   let appObserver;
   let resizeListener;
+  let railView = null;
+  let gridViewport = null;
+  let docked = false;
+  let inSetRail = false;
+  let geometryKey = '';
+  let railRight = null;
   let restoreRescanFocus = false;
   const parents = [];
   let pointerPlayback;
@@ -54,6 +108,8 @@ export function mountComputerMusicPanel(layout, {
   const DOUBLE_CLICK_MS = 500;
   const DOUBLE_CLICK_RADIUS_PX = 14;
   const nowMs = () => (win?.performance || performance).now();
+  const appNode = () => doc.getElementById?.('app');
+  const musicRail = () => docked && railView != null && railView !== 'movies';
 
   function isTilePlaying(type, next) {
     const activeId = currentId?.();
@@ -81,10 +137,10 @@ export function mountComputerMusicPanel(layout, {
       && (dx * dx + dy * dy) <= DOUBLE_CLICK_RADIUS_PX * DOUBLE_CLICK_RADIUS_PX;
   }
 
-  // A double-click on a tile opens the panel on the first press and plays on
-  // the second. Catch the second press by native click count OR by short time
+  // A double-click on a tile pins it on the first press and plays on the
+  // second. Catch the second press by native click count OR by short time
   // + same spot (in case event.detail resets to 1) so a double-click never
-  // closes the panel again or opens whatever sits under the pointer.
+  // unpins it again or opens whatever sits under the pointer.
   layout.addEventListener('mousedown', (event) => {
     secondPress = isFollowUpPress(event);
     suppressNextDblclick = false;
@@ -111,33 +167,63 @@ export function mountComputerMusicPanel(layout, {
     }
   }, true);
 
-  function resize() {
-    const largeVideo = doc.getElementById?.('app')?.classList.contains('video-large') === true;
-    const stackWidth = largeVideo ? MUSIC_PANEL_LARGE_VIDEO_STACK_WIDTH : MUSIC_PANEL_VIDEO_STACK_WIDTH;
-    layout.classList.toggle('is-music-panel-compact', layout.clientWidth < MUSIC_PANEL_COMPACT_WIDTH);
-    // CSS applies this breakpoint only while video is visible, even if playback
-    // starts or stops without resizing the layout.
-    layout.classList.toggle('is-music-panel-video-stack', layout.clientWidth < stackWidth);
+  function gutterWidth() {
+    const outer = Number(gridViewport?.offsetWidth);
+    const inner = Number(gridViewport?.clientWidth);
+    if (outer > 0 && inner > 0 && outer >= inner) return outer - inner;
+    return DEFAULT_GUTTER;
   }
 
-  function dockAtStart(event) {
-    if (doc.getElementById?.('app')?.classList.contains('has-video')) return true;
-    const bounds = layout.getBoundingClientRect?.();
-    if (!(bounds?.width > 0)) return false;
-    const withinLayout = (x) => Number.isFinite(x) && x >= bounds.left && x <= bounds.left + bounds.width;
-    const midpoint = bounds.left + bounds.width / 2;
-    for (const target of [event?.currentTarget, event?.target]) {
-      const rect = target?.getBoundingClientRect?.();
-      if (rect?.width > 0) {
-        const center = rect.left + rect.width / 2;
-        if (withinLayout(center)) return center > midpoint;
-      }
+  // A results area with no box (not laid out, or hidden) never docks.
+  function layoutWidth() {
+    const width = Number(layout.getBoundingClientRect?.()?.width);
+    return width > 0 ? width : 0;
+  }
+
+  // Measures the results area and docks or drops the rail. The grid and rail
+  // widths go to CSS as --computer-grid-w and --computer-rail-w (the rail width
+  // and right edge also on #app, so the docked video can line up with it).
+  function resize() {
+    const app = appNode();
+    const width = railView ? layoutWidth() : 0;
+    const nextDocked = railView != null && width >= RAIL_MIN_LAYOUT_WIDTH;
+    const large = app?.classList.contains('video-large') === true;
+    const geometry = nextDocked ? computerRailGeometry(width, {
+      stride: railView === 'movies' ? MOVIE_TILE_STRIDE : MUSIC_TILE_STRIDE, gutter: gutterWidth(), large,
+    }) : null;
+    const key = geometry ? `${railView === 'movies' ? 'movies' : 'music'}:${geometry.grid}:${geometry.rail}` : '';
+    if (key !== geometryKey) {
+      geometryKey = key;
+      setStyle(layout, '--computer-grid-w', geometry ? `${geometry.grid}px` : null);
+      setStyle(layout, '--computer-rail-w', geometry ? `${geometry.rail}px` : null);
+      setStyle(app, '--computer-rail-w', geometry ? `${geometry.rail}px` : null);
     }
-    return withinLayout(event?.clientX) && event.clientX > midpoint;
+    let right = null;
+    if (geometry) {
+      const box = app?.getBoundingClientRect?.();
+      const own = layout.getBoundingClientRect?.();
+      if (box && own && Number.isFinite(box.right - own.right)) right = `${Math.max(0, box.right - own.right)}px`;
+    }
+    if (right !== railRight) {
+      railRight = right;
+      setStyle(app, '--computer-rail-right', right);
+    }
+    layout.classList.toggle('has-docked-rail', Boolean(geometry));
+    if (layout.dataset) {
+      if (geometry) layout.dataset.rail = railView === 'movies' ? 'movies' : 'music';
+      else delete layout.dataset.rail;
+    }
+    layout.classList.toggle('is-music-panel-compact', !geometry && railView != null && railView !== 'movies');
+    if (nextDocked !== docked) {
+      docked = nextDocked;
+      settle();
+      // setRail runs inside a render, which checks the dock itself.
+      if (!inSetRail) onDockChange?.(docked);
+    }
   }
 
   function watchSize() {
-    resize();
+    if (observer || resizeListener) return;
     if (ResizeObserver) {
       observer = new ResizeObserver(resize);
       observer.observe(layout);
@@ -145,12 +231,21 @@ export function mountComputerMusicPanel(layout, {
       resizeListener = new AbortController();
       win.addEventListener('resize', resize, { signal: resizeListener.signal });
     }
-    const app = doc.getElementById?.('app');
+    const app = appNode();
     const MutationObs = win?.MutationObserver || globalThis.MutationObserver;
     if (app && typeof MutationObs === 'function') {
       appObserver = new MutationObs(resize);
       appObserver.observe(app, { attributes: true, attributeFilter: ['class'] });
     }
+  }
+
+  function unwatchSize() {
+    observer?.disconnect();
+    observer = null;
+    appObserver?.disconnect();
+    appObserver = null;
+    resizeListener?.abort();
+    resizeListener = null;
   }
 
   function findHero(root) {
@@ -168,17 +263,25 @@ export function mountComputerMusicPanel(layout, {
     return null;
   }
 
-  function show(next, saved) {
+  function syncHeader() {
+    closeButton.hidden = !selection;
+    header.hidden = closeButton.hidden && backButton.hidden && rescanButton.hidden;
+  }
+
+  function show(next, saved, type = selection?.type ?? following?.type) {
     const focusedHeaderControl = header.contains(doc.activeElement) ? doc.activeElement : null;
     panel.append(header);
     details?.destroy();
+    recentCards.clear();
     item = next;
-    panel.setAttribute('aria-label', `Songs in ${item.title}`);
+    panel.classList.remove('is-overview');
+    panel.classList.toggle('is-following', !selection);
+    panel.setAttribute('aria-label', selection ? `Songs in ${item.title}` : `Now playing from ${item.title}`);
     backButton.hidden = !parents.length;
     if (item.parent && parents.length) backButton.setAttribute('aria-label', `Back to ${item.parent.title}`);
     const options = { loadImage, play, currentId, technical, offline, onOffline, windowOptions, saved };
-    const { type } = selection;
     rescanButton.hidden = type !== 'folder' || !onRescanFolder;
+    syncHeader();
     if (type === 'album') {
       details = mountAlbumPage(panel, item, {
         ...options, onPlay: (index, opts) => play(item.tracks, index, opts),
@@ -187,6 +290,13 @@ export function mountComputerMusicPanel(layout, {
     } else if (type === 'folder') {
       details = mountFolderSongs(panel, item, {
         ...options, openFolder(child, location) {
+          // Browsing into a followed folder pins it, so playback stops moving it.
+          if (!selection && following) {
+            selection = { type: 'folder', key: following.item.key, index: -1, origin: 'rail' };
+            following = null;
+            idleKey = null;
+            getScreen()?.markSelection?.();
+          }
           parents.push({ ...location, panelTop: panel.scrollTop });
           show(child);
           backButton.focus({ preventScroll: true });
@@ -204,11 +314,145 @@ export function mountComputerMusicPanel(layout, {
     panel.scrollTop = saved?.panelTop ?? 0;
   }
 
+  // The rail's resting page when nothing is pinned or playing: library counts,
+  // Shuffle all and the most recently added albums.
+  function showOverview(data) {
+    panel.append(header);
+    details?.destroy();
+    recentCards.clear();
+    item = null;
+    following = null;
+    parents.length = 0;
+    backButton.hidden = true;
+    rescanButton.hidden = true;
+    syncHeader();
+    panel.classList.add('is-overview');
+    panel.classList.remove('is-following');
+    panel.setAttribute('aria-label', 'Music overview');
+    const page = doc.createElement('div');
+    page.className = 'computer-rail-overview';
+    const title = doc.createElement('h2');
+    title.className = 'computer-rail-title';
+    title.textContent = 'Your music';
+    const stats = doc.createElement('ul');
+    stats.className = 'computer-rail-stats';
+    for (const line of [...(data.counts || []), data.length].filter(Boolean)) {
+      const stat = doc.createElement('li');
+      stat.textContent = line;
+      stats.append(stat);
+    }
+    page.append(title, stats);
+    if (data.canShuffle && onShuffleAll) {
+      const actions = doc.createElement('div');
+      actions.className = 'computer-album-actions';
+      const shuffle = button('Shuffle all', () => onShuffleAll(), 'btn btn-primary');
+      shuffle.title = 'Shuffle and play your entire collection';
+      actions.append(shuffle);
+      page.append(actions);
+    }
+    const disposers = [];
+    const recent = (data.recent || []).slice(0, RECENT_LIMIT);
+    if (recent.length) {
+      const heading = doc.createElement('h3');
+      heading.className = 'computer-rail-subtitle';
+      heading.textContent = 'Recently added';
+      const list = doc.createElement('ul');
+      list.className = 'computer-rail-recent';
+      for (const album of recent) {
+        const entry = doc.createElement('li');
+        const card = button('', () => pin('album', album), 'computer-rail-card');
+        recentCards.set(album.key, card);
+        card.title = [album.title, album.artist].filter(Boolean).join(' - ');
+        const { tile, dispose } = computerCover(doc, album, { loadImage, priority: 20 });
+        if (dispose) disposers.push(dispose);
+        const name = doc.createElement('span');
+        name.className = 'computer-rail-card-title';
+        name.textContent = album.title;
+        const artist = doc.createElement('span');
+        artist.className = 'computer-rail-card-artist';
+        artist.textContent = album.artist || '';
+        card.append(tile, name, artist);
+        entry.append(card);
+        list.append(entry);
+      }
+      page.append(heading, list);
+    }
+    panel.append(page);
+    details = {
+      viewport: page,
+      focusedRow: () => null,
+      markPlaying() {},
+      markFavorites() {},
+      destroy() {
+        for (const dispose of disposers) dispose();
+        page.remove();
+      },
+    };
+    panel.scrollTop = 0;
+  }
+
+  // Unpinned rail: follow local playback, else show the overview. Re-renders
+  // only when what it should show has changed.
+  function showIdle(force = false) {
+    const target = nowPlaying?.(railView) || null;
+    const key = target ? `${target.type}:${target.item.key}` : 'overview';
+    const data = target?.item ?? overview?.();
+    const same = key === idleKey && data === idleData;
+    reveal(true);
+    if (same && !force) {
+      details?.markPlaying?.();
+      return;
+    }
+    const focusInside = panel.contains(doc.activeElement) && doc.activeElement !== panel;
+    const focusedRecent = focusInside && [...recentCards].find(([, card]) => card === doc.activeElement)?.[0];
+    idleKey = key;
+    idleData = data;
+    parents.length = 0;
+    if (target) {
+      following = target;
+      show(target.item, undefined, target.type);
+    } else showOverview(data || {});
+    if (focusInside && !panel.contains(doc.activeElement)) {
+      (recentCards.get(focusedRecent) || panel).focus({ preventScroll: true });
+    }
+  }
+
+  function hide() {
+    idleKey = null;
+    idleData = null;
+    recentCards.clear();
+    following = null;
+    item = null;
+    parents.length = 0;
+    panel.append(header);
+    details?.destroy();
+    details = null;
+    panel.hidden = true;
+    panel.classList.remove('is-restored', 'is-overview', 'is-following');
+    layout.classList.remove('has-music-panel');
+  }
+
+  // Puts the panel in the state that fits now when nothing is pinned.
+  function settle() {
+    if (selection) {
+      reveal(true);
+      return;
+    }
+    if (musicRail()) showIdle();
+    else if (!panel.hidden || details) {
+      const focused = panel.contains(doc.activeElement);
+      hide();
+      if (focused) getScreen()?.focus?.();
+    }
+  }
+
   function back() {
     if (!parents.length || !item.parent) return;
     show(item.parent, parents.pop());
   }
 
+  // Close unpins: the docked rail falls back to playback or the overview, and
+  // the narrow sheet closes.
   function close(restoreFocus = true, preservePointer = false) {
     if (!preservePointer) {
       pointerPlayback = null;
@@ -218,32 +462,38 @@ export function mountComputerMusicPanel(layout, {
     }
     if (!selection) return;
     restoreRescanFocus = false;
-    const { key, index } = selection;
+    const { key, index, origin } = selection;
     selection = item = null;
     parents.length = 0;
-    observer?.disconnect();
-    observer = null;
-    appObserver?.disconnect();
-    appObserver = null;
-    resizeListener?.abort();
-    resizeListener = null;
     panel.append(header);
     details?.destroy();
     details = null;
+    idleKey = null;
     const screen = getScreen();
-    panel.hidden = true;
-    panel.classList.remove('is-restored', 'is-panel-start');
-    layout.classList.remove('has-music-panel', 'is-music-panel-compact', 'is-music-panel-video-stack');
+    if (musicRail()) showIdle(true);
+    else hide();
     screen?.markSelection?.();
-    if (restoreFocus) screen?.focusTile?.(key, index);
+    if (!restoreFocus) return;
+    if (origin === 'rail' && !panel.hidden) {
+      (recentCards.get(key) || panel).focus({ preventScroll: true });
+    } else screen?.focusTile?.(key, index);
   }
 
-  function reveal(restored, atStart) {
-    if (!observer && !resizeListener) watchSize();
+  function reveal(restored) {
     panel.classList.toggle('is-restored', restored);
-    panel.classList.toggle('is-panel-start', atStart);
     panel.hidden = false;
     layout.classList.add('has-music-panel');
+  }
+
+  function pin(type, next, index = -1, origin = 'rail') {
+    selection = { type, key: next.key, index, origin };
+    following = null;
+    idleKey = null;
+    parents.length = 0;
+    reveal(true);
+    show(next);
+    getScreen()?.markSelection?.();
+    closeButton.focus({ preventScroll: true });
   }
 
   function open(type, next, index, event) {
@@ -269,17 +519,19 @@ export function mountComputerMusicPanel(layout, {
     }
     // The grid keeps its width, so its scroll position and tiles stay put:
     // only the selection marks change.
-    const first = !selection;
-    selection = { type, key: next.key, index };
+    const first = !selection && panel.hidden;
+    selection = { type, key: next.key, index, origin: 'tile' };
+    following = null;
+    idleKey = null;
     parents.length = 0;
-    if (first) reveal(false, dockAtStart(event));
+    reveal(!first);
     show(next);
     getScreen()?.markSelection?.();
     closeButton.focus({ preventScroll: true });
   }
 
-  // Plain data describing the open panel (tile, drilled-in subfolders and
-  // scroll spots), so the Computer tab can reopen it after a tab switch.
+  // Plain data describing the pinned tile (drilled-in subfolders and scroll
+  // spots), so the Computer tab can pin it again after a tab switch.
   function snapshot() {
     if (!selection || !item) return null;
     const path = [];
@@ -291,7 +543,6 @@ export function mountComputerMusicPanel(layout, {
     const location = details?.focusedRow?.() || { top: details?.viewport?.scrollTop ?? 0 };
     return {
       ...selection,
-      atStart: panel.classList.contains('is-panel-start'),
       path: path[0] === selection.key ? path : [selection.key],
       parents: path[0] === selection.key ? parents.map((entry) => ({ ...entry })) : [],
       location: { ...location, panelTop: panel.scrollTop },
@@ -299,8 +550,9 @@ export function mountComputerMusicPanel(layout, {
   }
 
   function restore(view, saved) {
-    const type = tileTypes[view];
-    if (!saved || selection || type !== saved.type) return false;
+    if (!saved || selection) return false;
+    const { type, origin = 'tile' } = saved;
+    if (tileTypes[view] !== type && !(origin === 'rail' && type === 'album')) return false;
     const root = find(type, saved.key);
     if (!root) return false;
     let chain = [root];
@@ -313,11 +565,13 @@ export function mountComputerMusicPanel(layout, {
       chain.push(child);
     }
     const drilled = chain.length > 1 && chain.length === (saved.parents?.length ?? 0) + 1;
-    selection = { type, key: root.key, index: saved.index };
+    selection = { type, key: root.key, index: saved.index, origin };
+    following = null;
+    idleKey = null;
     parents.length = 0;
     if (drilled) parents.push(...saved.parents.map((entry) => ({ ...entry })));
     const exact = drilled || (saved.path?.length ?? 1) === 1;
-    reveal(true, saved.atStart === true || dockAtStart());
+    reveal(true);
     show(drilled ? chain.at(-1) : root, exact ? saved.location : undefined);
     getScreen()?.markSelection?.();
     return true;
@@ -328,17 +582,49 @@ export function mountComputerMusicPanel(layout, {
     if (entries.length) play(entries, 0);
   }
 
+  // view: the tile view that owns the rail ('albums', 'artists', 'genres',
+  // 'folders' or 'movies'), or null when the current view has no rail.
+  function setRail(view, viewport) {
+    const next = view || null;
+    const changed = next !== railView;
+    const viewportChanged = gridViewport !== viewport;
+    gridViewport = viewport;
+    railView = next;
+    inSetRail = true;
+    try {
+      if (railView) {
+        // The observers catch later size changes; measure now only when the
+        // rail is new, so typing in the search box forces no layout.
+        const fresh = !observer && !resizeListener;
+        watchSize();
+        if (changed || fresh || viewportChanged) resize();
+      } else if (changed) {
+        unwatchSize();
+        resize();
+      }
+    } finally {
+      inSetRail = false;
+    }
+    if (changed || !selection) {
+      if (changed) idleKey = null;
+      settle();
+    }
+  }
+
   return {
     close,
     snapshot,
     restore,
+    setRail,
+    resize,
+    isDocked: () => docked,
     hasDetails: () => Boolean(selection),
     setScanning(scanning) {
       const busy = Boolean(scanning);
       if (busy) {
         if (doc.activeElement === rescanButton) {
           restoreRescanFocus = true;
-          closeButton.focus({ preventScroll: true });
+          (closeButton.hidden ? panel : closeButton).focus({ preventScroll: true });
         }
         rescanButton.disabled = true;
         return;
@@ -346,13 +632,16 @@ export function mountComputerMusicPanel(layout, {
       rescanButton.disabled = false;
       if (restoreRescanFocus) {
         restoreRescanFocus = false;
-        if (doc.activeElement === closeButton && !rescanButton.hidden) {
+        if ((doc.activeElement === closeButton || doc.activeElement === panel) && !rescanButton.hidden) {
           rescanButton.focus({ preventScroll: true });
         }
       }
     },
     selectedKey: () => selection?.key ?? null,
-    markPlaying: () => details?.markPlaying(),
+    markPlaying() {
+      if (!selection && musicRail()) showIdle();
+      else details?.markPlaying();
+    },
     markFavorites: () => details?.markFavorites(),
     tileActions(view) {
       const type = tileTypes[view];
@@ -367,7 +656,10 @@ export function mountComputerMusicPanel(layout, {
       };
     },
     refresh(force) {
-      if (!selection) return;
+      if (!selection) {
+        if (musicRail()) showIdle(force);
+        return;
+      }
       const { type, key } = selection;
       const selected = find(type, key);
       const focus = panel.contains(doc.activeElement);
@@ -381,6 +673,11 @@ export function mountComputerMusicPanel(layout, {
       const location = details.focusedRow() || { top: details.viewport.scrollTop };
       show(next || selected, next && { ...location, panelTop: panel.scrollTop });
       if (focus && !panel.contains(doc.activeElement)) closeButton.focus({ preventScroll: true });
+    },
+    destroy() {
+      selection = null;
+      setRail(null, null);
+      hide();
     },
   };
 }

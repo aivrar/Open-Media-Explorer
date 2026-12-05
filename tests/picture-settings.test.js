@@ -304,7 +304,7 @@ test('the Picture controls are labelled, and live CSS hides only the three timel
   const css = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8');
   assert.match(html, /id="player-picture-slot" class="player-picture-slot" inert>\s*<button[^>]* popovertarget="picture-panel">Picture<\/button>/);
   assert.match(css, /\.player-picture-slot \{ display: flex; flex: none; \}/);
-  assert.match(html, /<video id="video-el"[^>]*\bcontrols controlslist="nodownload"/);
+  assert.match(html, /<video id="video-el"[^>]*\bcontrols controlslist="nodownload nofullscreen"/);
   assert.match(css, /\.video-size-btn \{\s*position: absolute;\s*top: 8px;\s*right: 8px;/);
   const hiddenSlot = [...css.matchAll(/\.player-picture-slot\[inert\] \{([^}]*)\}/g)];
   assert.deepEqual(hiddenSlot.map((rule) => rule[1].trim()), ['display: none;']);
@@ -329,7 +329,8 @@ test('native controls use a short scrim and keep the play and fullscreen buttons
   const css = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8');
   assert.match(html, /<video id="video-el"[^>]*\scontrols\b/);
   assert.match(css, /#video-el::-webkit-media-controls-panel \{[^}]*rgb\(0 0 0 \/ 55%\), transparent 48px/);
-  assert.match(css, /#video-el:fullscreen::-webkit-media-controls-panel \{[^}]*transparent 64px/);
+  // Full screen is the dock's (#video-dock), so the video's scrim follows it there.
+  assert.match(css, /#video-dock:fullscreen #video-el::-webkit-media-controls-panel \{[^}]*transparent 64px/);
   assert.match(css, /#video-el::-webkit-media-controls-timeline \{[^}]*filter: drop-shadow/);
   const shadowRules = [...css.matchAll(/([^{}]+)\{[^{}]*filter:\s*drop-shadow[^{}]*\}/g)];
   for (const [, selectors] of shadowRules) {

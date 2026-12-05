@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
 import { SLOW_MIRROR_MS, mirrorTooSlow } from '../src/adapters/radio-browser.js';
-import { emptyLiveText } from '../src/modes/tuner.js';
+import { emptyLiveText, retuneAfterListChange } from '../src/modes/tuner.js';
 import { LIVE_SOURCE_TIMEOUT_MS } from '../src/lib/live-load.js';
 import { CHECK_LOOKUP_MS } from '../src/lib/best-stream-auto.js';
 
@@ -38,21 +38,22 @@ test('an empty Tuner says the stations could not be loaded when a source did not
   assert.doesNotMatch(failed, /country/);
 });
 
-test('the band buttons reload the dial, also the band already chosen', async () => {
+test('a band change reloads the dial and carries the previous dial membership forward', async () => {
   const tuner = (await read('src/modes/tuner.js')).replace(/\r\n/g, '\n');
-  const setBand = tuner.slice(tuner.indexOf('function setBand(b) {'), tuner.indexOf('function syncBandButtons() {'));
-  assert.match(setBand, /\n {2}changeListByHand\(\);/);
-  assert.match(tuner, /function changeListByHand\(\) \{[\s\S]*?\n {2}loadStations\(\);\n\}/);
+  const setBand = tuner.slice(tuner.indexOf('function setBand('), tuner.indexOf('function visibleBandIds('));
+  assert.match(setBand, /if \(!reload && sameSelectedBands\(next, state\.selectedBands\)\) return;/);
+  assert.match(setBand, /const wasOnDial = stationPosition\(getState\(\)\.currentItem\) >= 0;\s*applySelectedBands\(next\);[\s\S]*changeListByHand\(\{ wasOnDial \}\);/);
+  assert.match(tuner, /function changeListByHand\(\{ wasOnDial = true \} = \{\}\) \{[\s\S]*?\n {2}loadStations\(\);\n\}/);
   assert.match(tuner, /countrySel\.addEventListener\('change'.*changeListByHand\(\)/);
   assert.match(tuner, /className: 'tuner-source-select',[\s\S]*?changeListByHand\(\);/);
-  assert.doesNotMatch(setBand, /if \(state\.band === b\) return/);
   assert.match(tuner, /\{ id: 'radio', label: 'Radio' \}, \{ id: 'tv', label: 'TV' \}/);
   assert.match(tuner, /let text = emptyLiveText\(state\.loading, state\.sourceStates,\n\s+\{ waiting: autoRetry\.waiting\(\), tries: autoRetry\.tries\(\) \}\);/);
 });
 
 test('cached and local dial loads see the idle guard before they can tune', async () => {
   const tuner = (await read('src/modes/tuner.js')).replace(/\r\n/g, '\n');
-  const change = tuner.slice(tuner.indexOf('function isIdle()'), tuner.indexOf('function scheduleTune('));
+  const idle = tuner.match(/^function isIdle\(\).+$/m)[0];
+  const change = tuner.slice(tuner.indexOf('function changeListByHand('), tuner.indexOf('function scheduleTune('));
   for (const [band, selectedBands] of [
     ['radio', ['radio']], ['radio', ['radio', 'music']], ['favorites', ['favorites']], ['web', ['web']],
   ]) {
@@ -64,11 +65,11 @@ test('cached and local dial loads see the idle guard before they can tune', asyn
       state, ui: { root: { closest: () => null } }, tuneAfterLoad: true,
       getState: () => ({ currentItem }), isBrowserLeadingBar: () => browserLeading,
       chooseManually() { context.tuneAfterLoad = false; },
-      isMixedBands: () => selectedBands.length > 1, playingBand: (item) => item?.band,
+      retuneAfterListChange, isMixedBands: () => selectedBands.length > 1, playingBand: (item) => item?.band,
       expectsPicture: () => false, isWebBand: (value) => value === 'web', isWebBookmarkItem: () => false,
       loadStations() { context.tuneChosenList(); }, scheduleTune() { tunes++; },
     };
-    runInNewContext(change, context);
+    runInNewContext(`${idle}\n${change}`, context);
     context.changeListByHand();
     assert.equal(tunes, 0, band);
     assert.equal(context.tuneAfterLoad, false, band);

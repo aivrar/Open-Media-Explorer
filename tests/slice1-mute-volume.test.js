@@ -46,8 +46,9 @@ test('volume, mute and startup all keep the icon and the volume text up to date'
   // Read from the slider, not the media element, which a sleep-timer fade lowers.
   assert.match(sync, /const pct = Number\(elements\.vol\.value\);/);
   assert.doesNotMatch(sync, /elements\.(audio|video)\.volume/);
-  assert.match(sync, /elements\.vol\.title = `Volume \$\{text\}`;/);
-  assert.match(sync, /elements\.vol\.setAttribute\('aria-valuetext', text\);/);
+  // A commercial adds its note after the saved level; it never changes the level.
+  assert.match(sync, /elements\.vol\.title = `Volume \$\{text\}\$\{ducked\}`;/);
+  assert.match(sync, /elements\.vol\.setAttribute\('aria-valuetext', text \+ ducked\);/);
   assert.match(sync, /elements\.mute\.dataset\.silent = String\(isSilent\(elements\.audio\.muted, pct\)\);/);
   // aria-pressed still means "muted" only.
   assert.doesNotMatch(sync, /aria-pressed/);

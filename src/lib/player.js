@@ -74,6 +74,10 @@ import { partResumeGeneration, readPartResume, rememberPartResume } from './part
 import { createPlayerUi, streamSubtitleSlot, $, fmtTime, seekArrowKey } from './player-ui.js';
 import { createPlayerBrowserSync } from './player-browser-sync.js';
 import { createPlayerComputer, COMPUTER_PREPARING_MS } from './player-computer.js';
+import {
+  bindDockFullscreen, COMMERCIAL_DUCK, COMMERCIAL_PERCENT, COMMERCIAL_RAMP_MS, createVideoVeil,
+  exitDockFullscreen, rampValue,
+} from './video-veil.js';
 export { BROWSER_BAR_CHANGE, BROWSER_YIELD_HOME } from './player-browser-sync.js';
 export { COMPUTER_CONVERTED_CHANGE, COMPUTER_LEVELLING_CHANGE } from './player-computer.js';
 
@@ -466,6 +470,168 @@ function bindVideoSizeButton() {
   syncVideoSize();
 }
 
+// The dock's veil (lib/video-veil.js): black while one video replaces
+// another, see-through dark during a commercial. Every show and lift of it
+// goes through this one controller.
+let videoVeil = createVideoVeil();
+
+// Commercial (live TV only): the veil, and the volume multiplied by
+// COMMERCIAL_DUCK until the user restores it. Transient: the saved volume
+// (#player-volume, saveVolume) never holds the lowered level, and nothing of
+// it is kept across a restart. Mute is separate and left as it is.
+let commercialOn = false;
+let commercialDuck = 1;
+let cancelDuckRamp = null;
+let liveVideoShown = false;
+let commercialUiKey = '';
+let unbindVideoDock = null;
+
+function mediaElements() {
+  return [elements.audio, elements.standby, elements.video].filter(Boolean);
+}
+
+function userVolume() {
+  return Math.max(0, Math.min(1, Number(elements.vol.value) / 100));
+}
+
+/** Gives every element the user's volume times `factor`. During a
+ *  sleep-timer fade the fade keeps the live volume; the level it puts back
+ *  (data-pre-fade-vol) is updated instead, so the two never fight. */
+function applyDuck(factor) {
+  commercialDuck = factor;
+  const level = userVolume() * factor;
+  for (const el of mediaElements()) {
+    if (el.dataset?.preFadeVol) el.dataset.preFadeVol = String(level);
+    else el.volume = level;
+  }
+}
+
+function rampDuck(target, immediate) {
+  if (commercialDuck === target && !cancelDuckRamp) return;
+  cancelDuckRamp?.();
+  cancelDuckRamp = null;
+  const cancel = rampValue({
+    from: commercialDuck,
+    to: target,
+    durationMs: immediate ? 0 : COMMERCIAL_RAMP_MS,
+    onStep: (value, last) => {
+      applyDuck(value);
+      if (last) cancelDuckRamp = null;
+    },
+  });
+  if (commercialDuck !== target) cancelDuckRamp = cancel;
+}
+
+function canUseCommercial() {
+  return liveVideoShown && getActiveEl() === elements.video && !elements.video.hidden;
+}
+
+function syncCommercialButton() {
+  const available = liveVideoShown || commercialOn;
+  const fullscreen = Boolean(document.fullscreenElement);
+  const key = `${available}:${commercialOn}:${fullscreen}`;
+  if (key === commercialUiKey) return;
+  commercialUiKey = key;
+  $('video-dock')?.classList.toggle('is-live-video', available);
+  const button = $('video-commercial-btn');
+  if (!button) return;
+  button.hidden = !available;
+  button.setAttribute('aria-pressed', commercialOn ? 'true' : 'false');
+  button.setAttribute('aria-label', commercialOn
+    ? 'End commercial break: restore the picture and volume'
+    : 'Commercial break: dim the picture and lower the volume');
+  button.title = commercialOn
+    ? `End commercial break${fullscreen ? '' : ' (Esc)'}`
+    : `Commercial break: dim and lower the volume by ${COMMERCIAL_PERCENT}%`;
+}
+
+function showCommercialVeil(on) {
+  const button = $('video-commercial-btn');
+  const restore = $('video-dock')?.querySelector?.('.video-veil-restore');
+  if (!on && restore && document.activeElement === restore) button?.focus?.({ preventScroll: true });
+  videoVeil.setCommercial(on);
+  syncCommercialButton();
+  syncVolumeUi();
+}
+
+/** Commercial on or off. On only while live video plays; `immediate` skips
+ *  the 200 ms volume ramp (Stop, another item, audio only). */
+export function setCommercial(on, { immediate = false } = {}) {
+  const next = on === true;
+  if (next && !commercialOn && !canUseCommercial()) return false;
+  if (next !== commercialOn) {
+    commercialOn = next;
+    showCommercialVeil(next);
+  }
+  rampDuck(next ? COMMERCIAL_DUCK : 1, immediate);
+  return commercialOn;
+}
+
+export function toggleCommercial() {
+  return setCommercial(!commercialOn);
+}
+
+export function isCommercialActive() { return commercialOn; }
+
+/** The user moved the video's own volume during a commercial: it ends, and
+ *  the level they chose is theirs (adopted by the caller), not lowered. */
+function endCommercialForUserVolume(el) {
+  cancelDuckRamp?.();
+  cancelDuckRamp = null;
+  commercialDuck = 1;
+  if (commercialOn) {
+    commercialOn = false;
+    showCommercialVeil(false);
+  }
+  for (const other of mediaElements()) {
+    if (other !== el) other.volume = el.volume;
+  }
+}
+
+function higherLayerOpen() {
+  try {
+    return Boolean(document.querySelector?.('.modal-backdrop, .category-menu, dialog[open], :popover-open'));
+  } catch (_) {
+    return false;
+  }
+}
+
+// Escape ends a commercial, unless it belongs to something above the dock
+// (a dialog, a popover) or to leaving full screen.
+function onCommercialEscape(event) {
+  if (event.key !== 'Escape' || !commercialOn || event.defaultPrevented) return;
+  if (document.fullscreenElement || higherLayerOpen()) return;
+  event.preventDefault?.();
+  setCommercial(false);
+}
+
+function bindVideoDock() {
+  unbindVideoDock?.();
+  const dock = $('video-dock');
+  setCommercial(false, { immediate: true });
+  videoVeil.clear();
+  liveVideoShown = false;
+  commercialUiKey = '';
+  videoVeil = createVideoVeil({ dock, video: elements.video });
+  const doc = document;
+  const fullscreen = bindDockFullscreen({
+    dock, doc, button: $('video-fullscreen-btn'), video: elements.video, onChange: syncCommercialButton,
+  });
+  const button = $('video-commercial-btn');
+  const restore = dock?.querySelector?.('.video-veil-restore');
+  const onRestore = () => setCommercial(false);
+  button?.addEventListener('click', toggleCommercial);
+  restore?.addEventListener('click', onRestore);
+  doc.addEventListener?.('keydown', onCommercialEscape);
+  unbindVideoDock = () => {
+    fullscreen.destroy();
+    button?.removeEventListener('click', toggleCommercial);
+    restore?.removeEventListener('click', onRestore);
+    doc.removeEventListener?.('keydown', onCommercialEscape);
+  };
+  syncCommercialButton();
+}
+
 let setPictureItem = () => {};
 let videoClearanceTimer = null;
 
@@ -498,7 +664,11 @@ function syncVideoClearance(height) {
   const video = elements.video;
   if (!app || getActiveEl() !== video || !(video.readyState >= 2)) return;
   const switching = app.classList.contains('video-switching');
-  if (switching) app.classList.remove('video-switching');
+  if (switching) {
+    app.classList.remove('video-switching');
+    // The veil lifts on the new picture's first decoded frame.
+    if (hasPicture(video)) videoVeil.revealOnFirstFrame();
+  }
   if (!hasPicture(video)) {
     if (switching) showVideo(false);
     releaseVideoClearance();
@@ -553,7 +723,12 @@ function bindVideoPicture() {
   });
   elements.video.addEventListener?.('loadedmetadata', syncVideoPicture);
   elements.video.addEventListener?.('loadeddata', () => syncVideoClearance());
-  elements.video.addEventListener?.('playing', () => syncVideoClearance());
+  elements.video.addEventListener?.('playing', () => {
+    syncVideoClearance();
+    // Playing again under a failed start's message (a recovered stream).
+    if (videoVeil.isSwitching() && getActiveEl() === elements.video && hasPicture(elements.video)
+        && !$('app')?.classList.contains('video-switching')) videoVeil.revealOnFirstFrame();
+  });
   elements.video.addEventListener?.('resize', syncVideoPicture);
   const app = $('app');
   stopObservingPictureSize?.();
@@ -612,10 +787,16 @@ function showVideo(show, { onHidden } = {}) {
   setPictureItem(null);
   video.classList.remove('is-live-video');
   app?.classList.remove('video-switching');
+  // No veil when the video goes: the dock fades out on its own.
+  setCommercial(false, { immediate: true });
+  videoVeil.clear();
+  liveVideoShown = false;
+  syncCommercialButton();
   tunerVideoHandled = false;
   const dock = $('video-dock');
   const canFade = canFadeVideoDock();
   function hide() {
+    exitDockFullscreen(dock);
     video.hidden = true;
     app?.classList.remove('has-video');
     cancelVideoFade?.();
@@ -937,6 +1118,12 @@ function syncPlaybackUi(reason = 'sync') {
   }
   if (!el) noteTimeline();
   elements.video.classList.toggle('is-live-video', liveVideo);
+  const liveTv = liveVideo && currentItem?.type === 'tv';
+  if (liveTv !== liveVideoShown) {
+    liveVideoShown = liveTv;
+    syncCommercialButton();
+  }
+  if (commercialOn && el && !liveTv) setCommercial(false, { immediate: true });
 
   const mediaSession = globalThis.navigator?.mediaSession;
   if (mediaSession && 'playbackState' in mediaSession) {
@@ -958,10 +1145,11 @@ function reportUnplayable(item) {
 function showBrokenState(msg, { showNext = true, retry = false } = {}) {
   finishStreamAttempt('failed');
   const app = $('app');
-  if (app?.classList.contains('video-switching')) {
-    // Before attachment the failed start has no video box of its own.
-    if (getActiveEl() !== elements.video) showVideo(false);
-    else app.classList.remove('video-switching');
+  // Keep the message in the dock even if the relay failed before attachment.
+  const video = elements.video;
+  if (!video.hidden && (app?.classList.contains('video-switching') || videoVeil.isSwitching()
+    || (getActiveEl() === video && !(video.readyState >= 2)))) {
+    videoVeil.showError(reconnectStatus || msg || 'This stream could not be played');
   }
   releaseVideoClearance();
   stallWatchdog.stop();
@@ -2159,7 +2347,8 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     ? item._extra?.computer?.id : null;
   loudnessRequests.retain(measureId);
   reserveVideoClearance(item);
-  const keepVideo = expectsPicture(item) && !elements.video.hidden && !!$('app')?.classList.contains('has-video');
+  const pictureExpected = expectsPicture(item);
+  const keepVideo = pictureExpected && !elements.video.hidden && !!$('app')?.classList.contains('has-video');
   if (keepVideo) {
     cancelVideoFade?.();
     const app = $('app');
@@ -2168,8 +2357,13 @@ async function startPlaybackSession(item, myToken, sourceKey, {
       if (height > 0) app?.style?.setProperty?.('--video-height', height + 'px');
     }
     app?.classList.add('video-switching');
+    // Before clearMedia below: the veil keeps the old frame and fades it.
+    videoVeil.showSwitching();
     tunerVideoHandled = false;
   }
+  // Hand the veil to the switch before ending Commercial so the advertising
+  // frame stays covered. Reconnects and backups for the same channel keep it.
+  if (currentItem?.id !== item.id || !pictureExpected) setCommercial(false, { immediate: true });
   cancelScheduledCheck();
   verifiedPlaying = null;
   // Before any await: a poll still on its way for the previous station must
@@ -2626,6 +2820,7 @@ export function stop() {
   stallWatchdog.stop();
   // Bump the token so any in-flight playItem aborts.
   playToken++;
+  setCommercial(false, { immediate: true });
   clearAudioStarts();
   cancelScheduledCheck();
   verifiedPlaying = null;
@@ -2676,7 +2871,9 @@ export function setVolume(pct) {
     // element from the level it started at and, when it ends or is
     // cancelled, puts back the level in data-pre-fade-vol. The new level goes
     // there, so that is what comes back; the fade keeps the live volume.
-    if (el.dataset?.preFadeVol) { el.dataset.preFadeVol = String(v); continue; }
+    // A commercial keeps its lower level on top of the new one.
+    if (el.dataset?.preFadeVol) { el.dataset.preFadeVol = String(v * commercialDuck); continue; }
+    if (commercialDuck !== 1) { el.volume = v * commercialDuck; continue; }
     // An element already at this level (the video whose own control was just
     // moved) is left as it is: no write back, no rounding drift, no loop.
     if (clampVolume(Number(el.volume) * 100) !== level) el.volume = v;
@@ -2693,12 +2890,24 @@ export function setVolume(pct) {
  *  elements carry data-pre-fade-vol while it runs) is not the user's volume. */
 function adoptElementVolume(el) {
   const browserLeading = isBrowserLeadingBar();
+  const fading = mediaElements().some((media) => media?.dataset?.preFadeVol);
+  // Sleep cancellation and the ramp both restore the current effective level.
+  // Only a different level came from the video's native volume control.
+  let volume = el.volume;
+  if (!fading && (commercialOn || commercialDuck !== 1)) {
+    const saved = userVolume();
+    if (Math.abs(Number(el.volume) - saved * commercialDuck) < 1e-4) {
+      volume = saved;
+    } else {
+      endCommercialForUserVolume(el);
+    }
+  }
   const change = elementVolumeChange({
-    volume: el.volume,
+    volume,
     muted: el.muted,
     storedPct: elements.vol.value,
     storedMuted: browserLeading ? el.muted : elements.mute.getAttribute('aria-pressed') === 'true',
-    fading: [elements.audio, elements.standby, elements.video].filter(Boolean).some((media) => media?.dataset?.preFadeVol),
+    fading,
   });
   if (change) {
     if (change.muted !== null && !browserLeading) setMuted(change.muted);
@@ -2737,8 +2946,10 @@ function syncVolumeUi() {
   // (It is hidden: the stepper's buttons, wheel and keys set it through setVolume.)
   const pct = Number(elements.vol.value);
   const text = volumeText(pct);
-  elements.vol.title = `Volume ${text}`;
-  elements.vol.setAttribute('aria-valuetext', text);
+  // A commercial lowers what plays, never the saved level: the readout says so.
+  const ducked = commercialOn ? ` (commercial -${COMMERCIAL_PERCENT}%)` : '';
+  elements.vol.title = `Volume ${text}${ducked}`;
+  elements.vol.setAttribute('aria-valuetext', text + ducked);
   if (isBrowserLeadingBar()) {
     syncMuteButtonForBrowser(getBrowserState().muted, pct);
   } else {
@@ -2747,9 +2958,10 @@ function syncVolumeUi() {
   if (elements.volReadout) {
     const level = String(clampVolume(pct));
     elements.volReadout.textContent = level;
-    elements.volReadout.setAttribute('aria-label', `Volume ${level}`);
+    elements.volReadout.setAttribute('aria-label', `Volume ${level}${ducked}`);
+    elements.volReadout.classList?.toggle('is-commercial-ducked', commercialOn);
   }
-  if (elements.volControl) elements.volControl.title = `Volume ${text}`;
+  if (elements.volControl) elements.volControl.title = `Volume ${text}${ducked}`;
   syncPlayerSilence();
 }
 
@@ -3113,6 +3325,7 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   unsubscribeShuffle = onComputerShuffleChange(syncShuffleControl);
   bindMediaSession();
   bindVideoSizeButton();
+  bindVideoDock();
   videoQuality = createVideoQuality(elements.video, () => setPictureItem.renderQuality?.());
   setPictureItem = bindPicturePanel(elements.video, $, videoQuality);
   bindVideoPicture();

@@ -366,7 +366,7 @@ test('albums use a window, cancel scrolled-off covers, and open tracks with disc
   assert.equal(klass(host, 'computer-album-grid').style.gridTemplateColumns, 'repeat(1, minmax(0, 156px))');
 });
 
-test('music tiles swap one floating panel, keep grid scroll and go full width when the layout is narrow', (t) => {
+test('music tiles swap one songs panel, keep grid scroll and use the full-area sheet when the layout is narrow', (t) => {
   const items = Array.from({ length: 80 }, (_, index) => audio(`Track ${index}`, {
     album: `Record ${index} with a title that will overflow a narrow album column`,
     artist: `Artist ${index % 2}`, genre: index % 2 ? 'Folk' : 'Rock',
@@ -377,17 +377,16 @@ test('music tiles swap one floating panel, keep grid scroll and go full width wh
   const grid = regions(host, 'Albums');
   const observerFor = (node) => [...observers].find((observer) => observer.node === node);
   assert.ok(panel.hidden);
-  assert.equal(observerFor(layout), undefined);
+  assert.ok(observerFor(layout), 'the rail watches the results area while a tile view shows');
+  // A results area with no laid-out box never docks: the narrow sheet applies.
+  assert.equal(layout.classList.contains('has-docked-rail'), false);
+  assert.equal(layout.classList.contains('is-music-panel-compact'), true);
   grid.scrollTop = 3 * 242;
   event(grid, 'scroll');
   flushFrame();
   const [first, second] = cardsOf(grid).filter((card) => Number(card.dataset.index) >= 18);
-  layout.getBoundingClientRect = () => ({ left: 100, width: layout.clientWidth });
-  first.getBoundingClientRect = () => ({ left: 840, width: 156 });
-  second.getBoundingClientRect = () => ({ left: 110, width: 156 });
   event(first);
   assert.equal(panel.hidden, false);
-  assert.ok(panel.classList.contains('is-panel-start'), 'a right-hand tile opens the sheet on the left');
   assert.equal(first.getAttribute('aria-expanded'), 'true');
   assert.equal(first.getAttribute('aria-controls'), panel.id);
   assert.equal(regions(host, `Songs in ${klass(first, 'computer-card-title').textContent}`), panel);
@@ -396,25 +395,30 @@ test('music tiles swap one floating panel, keep grid scroll and go full width wh
   assert.equal(klass(panel, 'computer-album-hero').contains(klass(panel, 'computer-music-panel-header')), true,
     'panel Back and Close controls sit inside the hero row to leave more height for songs');
   assert.equal(layout.classList.contains('has-music-panel'), true);
-  assert.equal(layout.classList.contains('is-music-panel-compact'), false);
+  assert.equal(layout.classList.contains('is-music-panel-compact'), true);
   const resize = observerFor(layout).resize;
   const app = doc.createElement('div');
   doc.getElementById = (id) => id === 'app' ? app : null;
   app.classList.add('has-video');
-  layout.clientWidth = 819;
-  resize();
-  assert.equal(layout.classList.contains('is-music-panel-video-stack'), true);
-  layout.clientWidth = 820;
-  resize();
-  assert.equal(layout.classList.contains('is-music-panel-video-stack'), false);
-  layout.clientWidth = 639;
+  layout.getBoundingClientRect = () => ({ left: 0, right: layout.clientWidth, width: layout.clientWidth });
+  // 719px keeps the sheet; 720px docks the rail with whole tile columns.
+  layout.clientWidth = 719;
   resize();
   assert.equal(layout.classList.contains('is-music-panel-compact'), true);
-  layout.clientWidth = 640;
+  assert.equal(layout.classList.contains('has-docked-rail'), false);
+  layout.clientWidth = 720;
   resize();
   assert.equal(layout.classList.contains('is-music-panel-compact'), false);
-  layout.clientWidth = 639;
+  assert.equal(layout.classList.contains('has-docked-rail'), true);
+  assert.equal(layout.dataset.rail, 'music');
+  assert.equal(layout.style['--computer-grid-w'], '334px');
+  assert.equal(app.style['--computer-rail-w'], '374px');
+  assert.equal(panel.hidden, false, 'the pinned album stays in the docked rail');
+  layout.clientWidth = 719;
   resize();
+  assert.equal(layout.classList.contains('is-music-panel-compact'), true);
+  assert.equal(layout.classList.contains('has-docked-rail'), false);
+  assert.equal(app.style['--computer-rail-w'] || '', '');
 
   const close = text(panel, 'Close');
   event(second, 'click', { detail: 1 });
@@ -422,24 +426,22 @@ test('music tiles swap one floating panel, keep grid scroll and go full width wh
   event(second, 'dblclick');
   assert.equal(first.getAttribute('aria-expanded'), 'false');
   assert.equal(second.getAttribute('aria-expanded'), 'true');
-  assert.ok(panel.classList.contains('is-panel-start'), 'swapping albums keeps the original side');
   assert.equal(text(panel, 'Close'), close);
   assert.equal(play.mock.calls[0].arguments[0][0].album, klass(second, 'computer-card-title').textContent);
   assert.equal(play.mock.calls[0].arguments[1], 0);
   assert.equal(doc.activeElement, close);
   assert.equal(grid.scrollTop, 3 * 242);
   event(second);
-  assert.ok(panel.hidden);
-  assert.equal(panel.classList.contains('is-panel-start'), false);
+  assert.ok(panel.hidden, 'Close shuts the narrow sheet');
   assert.equal(doc.activeElement, second);
   assert.equal(second.getAttribute('aria-expanded'), 'false');
   assert.equal(grid.scrollTop, 3 * 242);
-  assert.equal(observerFor(layout), undefined);
+  assert.ok(observerFor(layout), 'the rail keeps watching so a wider window docks it again');
   assert.equal(layout.classList.contains('has-music-panel'), false);
-  assert.equal(layout.classList.contains('is-music-panel-compact'), false);
+  assert.equal(layout.classList.contains('is-music-panel-compact'), true);
 
   event(second, 'click', { detail: 1 });
-  assert.ok(panel.classList.contains('is-panel-start'), 'video takes priority even for a left-hand tile');
+  assert.equal(panel.hidden, false);
   event(layout, 'mousedown', { target: close, button: 0, detail: 2 });
   assert.ok(event(layout, 'click', { target: close, detail: 1 }).defaultPrevented);
   assert.equal(play.mock.callCount(), 2);
@@ -458,7 +460,7 @@ test('music tiles swap one floating panel, keep grid scroll and go full width wh
   select(host, 'Music view', 'genres');
   assert.ok(panel.hidden);
   event(cardsOf(host)[0], 'click', { clientX: 700 });
-  assert.ok(panel.classList.contains('is-panel-start'), 'a click coordinate works without tile bounds');
+  assert.equal(panel.hidden, false);
   assert.ok(regions(panel, 'Genre songs'));
   const albumHeading = klass(panel, 'computer-disc').children[0];
   assert.match(albumHeading.textContent, /^Record /);
@@ -468,7 +470,6 @@ test('music tiles swap one floating panel, keep grid scroll and go full width wh
   mount();
   const reopened = klass(host, 'computer-music-panel');
   assert.equal(reopened.hidden, false, 'the open genre panel comes back after a tab switch');
-  assert.ok(reopened.classList.contains('is-panel-start'));
   assert.ok(regions(reopened, 'Genre songs'));
   assert.equal(cardsOf(host)[0].getAttribute('aria-expanded'), 'true');
   doc.body.focus();
@@ -1558,7 +1559,11 @@ test('Movies sort and search posters, expose details and both play actions, and 
   assert.equal(doc.activeElement.title, 'Some tags failed');
   assert.equal(regions(host, 'Movies').scrollTop, 3 * 322);
   assert.equal(doc.activeElement.getAttribute('aria-pressed'), 'false');
-  assert.ok(text(side, 'Select a movie.'));
+  // With nothing picked, the side shows the movie overview instead of a bare hint.
+  assert.ok(text(side, 'Your movies'));
+  assert.ok(text(side, '42 movies'));
+  assert.ok(text(side, 'Select a movie to see its details.'));
+  assert.equal(text(side, 'Recently added') && klass(side, 'computer-rail-card').title, 'Film 41');
 });
 
 test('Shows search cleaned names and episode titles, and play through the following seasons', (t) => {
