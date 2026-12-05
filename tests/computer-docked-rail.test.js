@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { renderComputer } from '../src/modes/computer.js';
+import { computerSearchHits, folderTree, prepareEntrySearch } from '../src/lib/computer-catalog.js';
+import { searchFolders, topFolders } from '../src/modes/computer-browse.js';
 import {
   computerRailGeometry, computerRailMinimum, DEFAULT_GUTTER, MOVIE_TILE_STRIDE, MUSIC_TILE_STRIDE,
   RAIL_GAP, RAIL_MIN_LAYOUT_WIDTH, TILE_GAP,
@@ -109,7 +111,7 @@ function library12() {
   ];
 }
 
-function setup(t, items) {
+function setup(t, items, folders = saved) {
   const doc = new EventTarget();
   doc.createElement = (tagName) => Object.assign(new Node('', tagName), { ownerDocument: doc });
   doc.body = doc.createElement('body');
@@ -135,7 +137,7 @@ function setup(t, items) {
   }
   const emit = (name, value) => { for (const fn of listeners.get(name) || []) fn(value); };
   const appState = { currentItem: null, settings: {} };
-  let state = { revision: 1, loaded: true, folders: saved, items, error: '', status: idle };
+  let state = { revision: 1, loaded: true, folders, items, error: '', status: idle };
   const subscribers = new Set();
   const library = {
     getComputerLibrary: () => state,
@@ -386,6 +388,291 @@ test('search keeps the docked rail and its pin; the narrow layout keeps the sear
   const tracks = regions(host, 'Album tracks');
   assert.ok(tracks);
   assert.equal(panel.contains(tracks), false);
+});
+
+// ATB is an artist in two folders (one of them a nested folder named ATB);
+// 2 Chainz and 50 Cent are unrelated; a loose file sits in the saved folder.
+function searchLibrary() {
+  return [
+    audio('Ecstasy', { artist: 'ATB', album: 'Addicted to Music', genre: 'Trance', rel: 'Trance/Mixes/Ecstasy.flac' }),
+    audio('9 PM', { artist: 'ATB', album: 'Two Worlds', genre: 'Trance', rel: 'Dance/ATB/Two Worlds/9 PM.flac' }),
+    audio('No Lie', { artist: '2 Chainz', album: 'Based', genre: 'Hip Hop', rel: '2 Chainz/Based/No Lie.flac' }),
+    audio('In da Club', { artist: '50 Cent', album: 'Get Rich', genre: 'Hip Hop', rel: '50 Cent/Get Rich/In da Club.flac' }),
+    audio('Loose song', { artist: 'Solo', album: 'Loose', genre: 'Folk', rel: 'Loose song.flac' }),
+  ];
+}
+const cardTitles = (viewport) => cardsOf(viewport).map((card) => klass(card, 'computer-card-title').textContent);
+const jumpPills = (host) => children(klass(host, 'computer-search-jumps'))
+  .filter((node) => node.className === 'computer-search-jump');
+
+test('the search hit index narrows the last query and counts folder hits in O(1) from prefix sums', () => {
+  const items = searchLibrary();
+  prepareEntrySearch(items);
+  let scans = 0;
+  const iterate = items[Symbol.iterator].bind(items);
+  items[Symbol.iterator] = () => {
+    scans++;
+    return iterate();
+  };
+  assert.equal(computerSearchHits(items, '  '), null, 'no words, no search');
+  const wide = computerSearchHits(items, 'a');
+  assert.equal(scans, 1);
+  assert.equal(computerSearchHits(items, 'A'), wide, 'the same query is cached');
+  const atb = computerSearchHits(items, 'atb');
+  assert.equal(scans, 1, 'a longer query only re-checks the previous hits');
+  assert.deepEqual(atb.hits.map(({ id }) => id), ['Ecstasy', '9 PM']);
+  assert.equal(atb.has(items[0]), true);
+  assert.equal(atb.has(items[2]), false);
+  computerSearchHits(items, 'chainz');
+  assert.equal(scans, 2, 'an unrelated query scans the list again');
+
+  const tree = folderTree(saved, items);
+  const hits = computerSearchHits(tree.entries, 'atb');
+  const [root] = tree.roots;
+  const node = (...path) => tree.nodes.get(JSON.stringify(['music', ...path]));
+  assert.equal(hits.folderHits(root), 2);
+  assert.equal(hits.folderHits(node('Dance')), 1);
+  assert.equal(hits.folderHits(node('Dance', 'ATB', 'Two Worlds')), 1);
+  assert.equal(hits.folderHits(node('Trance', 'Mixes')), 1);
+  assert.equal(hits.folderHits(node('2 Chainz')), 0);
+  assert.equal(hits.folderHits(node('50 Cent', 'Get Rich')), 0);
+  const prefix = hits.rootPrefixes(root.entries);
+  assert.equal(prefix.length, root.entries.length + 1);
+  assert.equal(prefix.at(-1), 2);
+
+  // Docked (the saved folder unwrapped): name matches first, then holders.
+  const docked = topFolders(tree, null, { docked: true });
+  assert.deepEqual(docked.map(({ title }) => title), ['2 Chainz', '50 Cent', 'Dance', 'Trance', 'Music']);
+  assert.deepEqual(searchFolders(tree.roots, 'atb', hits).map(({ title }) => title),
+    ['ATB', 'Two Worlds', 'Mixes']);
+  const loose = computerSearchHits(tree.entries, 'loose');
+  assert.deepEqual(searchFolders(tree.roots, 'loose', loose).map(({ title }) => title), ['Music'],
+    'the saved folder card stands for its own loose files');
+  assert.equal(searchFolders(docked, '', null), docked);
+  assert.deepEqual(topFolders(tree, null), [root], 'the compact unfiltered view starts at the saved folder');
+});
+
+test('docked Music Folders search filters by folder name and the songs inside, in place, and keeps the rail', (t) => {
+  const { host, layout, size } = setup(t, searchLibrary());
+  size(1920);
+  select(host, 'Music view', 'folders');
+  assert.ok(layout.classList.contains('has-docked-rail'));
+  const panel = klass(host, 'computer-music-panel');
+  const grid = regions(host, 'Folders');
+  const all = ['2 Chainz', '50 Cent', 'Dance', 'Music', 'Trance'];
+  assert.deepEqual(cardTitles(grid).sort(), all);
+  event(cardTitled(host, '50 Cent'));
+  assert.equal(regions(host, 'Songs in 50 Cent'), panel);
+
+  searchFor(host, 'Search music', 'ATB');
+  assert.equal(regions(host, 'Folders'), grid, 'typing filters the same grid: no remount');
+  assert.deepEqual(cardTitles(grid), ['ATB', 'Two Worlds', 'Mixes'], 'the named folder, then folders holding songs');
+  assert.equal(regions(host, 'Songs in 50 Cent'), panel, 'the pin survives typing');
+  event(cardTitled(host, 'ATB'));
+  assert.equal(regions(host, 'Songs in ATB'), panel, 'a surfaced nested folder pins in the rail');
+
+  searchFor(host, 'Search music', 'atb two');
+  assert.deepEqual(cardTitles(grid), ['Two Worlds']);
+  searchFor(host, 'Search music', 'chainz');
+  assert.deepEqual(cardTitles(grid), ['2 Chainz', 'Based']);
+  searchFor(host, 'Search music', 'nothing like this');
+  assert.deepEqual(cardTitles(grid), []);
+  assert.equal(grid.hidden, true);
+  assert.ok(text(host, 'No matching folders.'));
+
+  searchFor(host, 'Search music', '');
+  assert.equal(regions(host, 'Folders'), grid);
+  assert.equal(grid.hidden, false);
+  assert.deepEqual(cardTitles(grid).sort(), all, 'clearing restores every folder');
+  assert.equal(regions(host, 'Songs in ATB'), panel, 'and the rail keeps its pin');
+  assert.ok(layout.classList.contains('has-docked-rail'));
+});
+
+test('Artists and Genres filter in place by name or by the songs they hold', (t) => {
+  const { host, size } = setup(t, searchLibrary());
+  size(1920);
+  select(host, 'Music view', 'artists');
+  const artists = regions(host, 'Artists');
+  searchFor(host, 'Search music', 'atb');
+  assert.equal(regions(host, 'Artists'), artists, 'no remount per keystroke');
+  assert.deepEqual(cardTitles(artists), ['ATB']);
+  searchFor(host, 'Search music', 'club');
+  assert.deepEqual(cardTitles(artists), ['50 Cent'], 'an artist holding a matching song');
+  searchFor(host, 'Search music', '');
+  assert.equal(regions(host, 'Artists'), artists);
+  assert.equal(cardTitles(artists).length, 4);
+
+  select(host, 'Music view', 'genres');
+  const genres = regions(host, 'Genres');
+  searchFor(host, 'Search music', 'hip');
+  assert.equal(regions(host, 'Genres'), genres);
+  assert.deepEqual(cardTitles(genres), ['Hip Hop']);
+  searchFor(host, 'Search music', 'atb');
+  assert.deepEqual(cardTitles(genres), ['Trance']);
+  searchFor(host, 'Search music', '');
+  assert.equal(regions(host, 'Genres'), genres);
+  assert.deepEqual(cardTitles(genres).sort(), ['Folk', 'Hip Hop', 'Trance']);
+});
+
+test('23,891 songs across four roots filter in place and pin the actual matching folder', (t) => {
+  const folders = [
+    { id: 'root0', path: 'D:\\Zulu' },
+    { id: 'root1', path: 'E:\\Alpha' },
+    { id: 'root2', path: 'F:\\Beta' },
+    { id: 'root3', path: 'G:\\Gamma' },
+  ];
+  const tracks = [
+    audio('First', { folder: 'root0', artist: 'Duo', rel: 'Electronic/Trance/ATB/First.flac' }),
+    audio('Second', { folder: 'root2', artist: 'Duo', rel: 'Various/Trance/ATB - 9PM.flac' }),
+    audio('Third', { folder: 'root3', artist: 'Duo', rel: 'Electronic/Trance/ATB/Third.flac' }),
+  ];
+  const items = [...tracks, ...Array.from({ length: 23_888 }, (_, index) => audio('Noise ' + index, {
+    folder: folders[index % folders.length].id, artist: 'Duo', album: 'Misc',
+    ext: 'mp3', rel: 'Other/Noise ' + index + '.mp3',
+  }))];
+  const tree = folderTree(folders, items);
+  const hits = computerSearchHits(items, 'ATB');
+  assert.deepEqual(tree.roots.map((root) => hits.folderHits(root)), [0, 1, 0, 0]);
+  const nodes = folders.map(({ id }) => tree.nodes.get(JSON.stringify([id])));
+  assert.notEqual(hits.rootPrefixes(nodes[0].entries), hits.rootPrefixes(nodes[1].entries));
+  assert.equal(hits.folderHits(nodes[2].children.get('Various').children.get('Trance')), 1);
+
+  const { host, size } = setup(t, items, folders);
+  size(1920);
+  select(host, 'Music view', 'folders');
+  const grid = regions(host, 'Folders');
+  const wholeLibrary = ['Alpha', 'Beta', 'Gamma', 'Zulu'];
+  for (const query of ['A', 'AT', 'ATB', 'AT', 'A', '', 'A', 'AT', 'ATB']) {
+    searchFor(host, 'Search music', query);
+    assert.equal(regions(host, 'Folders'), grid, 'the same grid updates on every keystroke');
+    assert.deepEqual(cardTitles(grid), query === 'A'
+      ? ['Alpha', 'Beta', 'Various', 'Trance', 'Gamma', 'Trance', 'ATB', 'Trance', 'ATB']
+      : query ? ['ATB', 'ATB', 'Trance'] : wholeLibrary);
+  }
+  const copies = cardsOf(grid).filter((card) => klass(card, 'computer-card-title').textContent === 'ATB');
+  assert.deepEqual(copies.map((card) => klass(card, 'computer-card-artist').textContent),
+    ['G:\\Gamma\\Electronic\\Trance', 'D:\\Zulu\\Electronic\\Trance']);
+  event(copies[0]);
+  const panel = regions(host, 'Songs in ATB');
+  assert.ok(text(panel, 'Third'));
+  assert.equal(text(panel, 'First'), undefined);
+  event(copies[1]);
+  assert.equal(regions(host, 'Songs in ATB'), panel);
+  assert.ok(text(panel, 'First'));
+  assert.equal(text(panel, 'Third'), undefined);
+  event(cardTitled(grid, 'Trance'));
+  assert.ok(text(regions(host, 'Songs in Trance'), 'Second'));
+  event(labelled(host, 'Clear search'));
+  assert.deepEqual(cardTitles(grid), wholeLibrary);
+  assert.ok(text(regions(host, 'Songs in Trance'), 'Second'), 'clearing keeps the nested folder pinned');
+});
+
+test('"Also in" pills count the other Music views and switch view keeping the search', (t) => {
+  const { doc, host, size } = setup(t, searchLibrary());
+  size(1920);
+  select(host, 'Music view', 'folders');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const jumps = klass(host, 'computer-search-jumps');
+  assert.equal(jumps.hidden, true);
+  assert.equal(jumps.getAttribute('role'), 'group');
+
+  searchFor(host, 'Search music', 'ATB');
+  assert.equal(jumps.hidden, true, 'counts wait for a pause in typing');
+  t.mock.timers.tick(1_000);
+  assert.equal(jumps.hidden, false);
+  assert.equal(children(jumps)[0].textContent, 'Also in:');
+  assert.deepEqual(jumpPills(host).map((pill) => pill.textContent),
+    ['Artists (1)', 'Albums (2)', 'Songs (2)', 'Genres (1)'], 'every view but the current one, with matches');
+  assert.ok(jumpPills(host).every((pill) => pill.tagName === 'BUTTON' && pill.type === 'button'));
+
+  const artistPill = jumpPills(host)[0];
+  artistPill.focus();
+  event(artistPill);
+  assert.equal(labelled(host, 'Music view').value, 'artists');
+  assert.equal(labelled(host, 'Search music').value, 'ATB', 'the search stays');
+  assert.deepEqual(cardTitles(regions(host, 'Artists')), ['ATB']);
+  assert.equal(doc.activeElement, cardTitled(host, 'ATB'), 'activation moves focus into the destination');
+  assert.deepEqual(jumpPills(host).map((pill) => pill.textContent),
+    ['Albums (2)', 'Folders (3)', 'Songs (2)', 'Genres (1)'], 'known counts redraw at once for the new view');
+
+  event(jumpPills(host).find((pill) => pill.textContent === 'Songs (2)'));
+  assert.equal(labelled(host, 'Music view').value, 'songs');
+  assert.equal(tableRows(regions(host, 'Songs')).length, 2);
+  assert.equal(labelled(host, 'Search music').value, 'ATB');
+
+  // A search no other view matches shows no strip; clearing hides it at once.
+  searchFor(host, 'Search music', 'chainz');
+  t.mock.timers.tick(1_000);
+  assert.deepEqual(jumpPills(host).map((pill) => pill.textContent),
+    ['Artists (1)', 'Albums (1)', 'Folders (2)', 'Genres (1)']);
+  searchFor(host, 'Search music', '');
+  assert.equal(jumps.hidden, true);
+  assert.deepEqual(jumpPills(host), []);
+  select(host, 'Music view', 'albums');
+});
+
+test('search shortcuts hide stale counts and cancel pending work on clear, tab switches and teardown', (t) => {
+  const entries = [...searchLibrary(), video('Film', { rel: 'Shows/Thriller/Film.mkv' }),
+    audio('Book', { ext: 'm4b', rel: 'Books/Adventure/Book.m4b' })];
+  const { doc, host, size, library, emit } = setup(t, entries);
+  size(640);
+  select(host, 'Music view', 'folders');
+  const jumps = klass(host, 'computer-search-jumps');
+  const field = labelled(host, 'Search music');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  searchFor(host, 'Search music', 'atb');
+  t.mock.timers.tick(179);
+  assert.equal(jumps.hidden, true);
+  t.mock.timers.tick(1);
+  assert.equal(jumps.hidden, false);
+  const songsPill = jumpPills(host).find((pill) => pill.dataset.view === 'songs');
+  songsPill.focus();
+  library.change({
+    revision: 2,
+    items: entries.map((entry) => entry.id === 'Ecstasy' ? { ...entry, artist: 'Guest' } : entry),
+  });
+  assert.equal(jumps.hidden, true, 'a rescan invalidates the stale shortcuts immediately');
+  assert.equal(doc.activeElement, field, 'focus has a destination when a shortcut disappears');
+  assert.deepEqual(cardTitles(regions(host, 'Folders')), ['ATB', 'Two Worlds']);
+  t.mock.timers.tick(180);
+  assert.ok(jumpPills(host).some((pill) => pill.textContent === 'Songs (1)'));
+
+  searchFor(host, 'Search music', 'chainz');
+  assert.equal(jumps.hidden, true, 'an old shortcut cannot be used for a newer query');
+  field.focus();
+  assert.equal(event(doc, 'keydown', { key: 'Escape' }).defaultPrevented, true);
+  assert.equal(field.value, '');
+  assert.equal(doc.activeElement, field);
+  t.mock.timers.tick(180);
+  assert.equal(jumps.hidden, true);
+
+  searchFor(host, 'Search music', 'atb');
+  event(labelled(host, 'Clear search'));
+  t.mock.timers.tick(180);
+  assert.equal(jumps.hidden, true);
+  assert.equal(field.value, '');
+  assert.equal(doc.activeElement, field);
+
+  for (const [chip, view, query] of [
+    ['Videos 1', 'Video view', 'thriller'], ['Audiobooks 1', 'Audiobook view', 'adventure'],
+  ]) {
+    searchFor(host, 'Search music', 'atb');
+    event(text(host, chip));
+    select(host, view, 'folders');
+    searchFor(host, field.getAttribute('aria-label'), query);
+    t.mock.timers.tick(180);
+    assert.equal(jumps.hidden, true);
+    assert.equal(regions(host, 'Folders').hidden, true, 'video and audiobook folder search still shows only files');
+    assert.equal(tableRows(regions(host, 'Folder files')).length, 1);
+    event(text(host, 'Music 5'));
+  }
+  searchFor(host, 'Search music', 'atb');
+  const replace = t.mock.method(jumps, 'replaceChildren');
+  emit('mode-change', 'tuner');
+  t.mock.timers.tick(180);
+  assert.equal(host.contains(jumps), false);
+  assert.equal(replace.mock.callCount(), 0, 'the pending timer never writes to the detached strip');
 });
 
 test('Movies share the stride-snapped rail and show an overview when nothing is picked', (t) => {

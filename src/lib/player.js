@@ -282,6 +282,7 @@ function newPlaySession(token) {
     videoPlayRequested: false,
     videoPlaying: false, // this attachment has reported playing
     videoReattaching: false,
+    videoReattached: false,
     handingOver: false,
     sleepExpired: false,
   };
@@ -674,19 +675,25 @@ function reserveVideoClearance(keepVideo) {
  * (loadeddata) is not enough: public HLS waits paused for its startup buffer,
  * and a start watch can still hand a stream over to a backup, so lifting
  * early would flash a frame and drop back to black. A picture the user
- * paused during its start shows its frame at once.
+ * paused during its start shows its frame at once. An hls.js recovery in
+ * flight holds the veil. Remote video waits for steady frames after a
+ * re-attach or an initial start that still needs playback confirmation.
  */
 function maybeRevealVideoVeil() {
   const video = elements?.video;
   if (!video || !videoVeil.isSwitching() || getActiveEl() !== video || !hasPicture(video)
     || !(video.readyState >= 2) || video.seeking || playbackProblem
     || playSession.videoReattaching || playSession.handingOver) return false;
+  // A user pause shows its frame even mid-recovery (onPaused asks before
+  // notePaused ends the recovery, so it must not wait for that).
   if (playSession.userPaused) return videoVeil.revealOnFirstFrame({ paused: true });
+  if (hlsRecoverySession?.isRecovering) return false;
   // A watched stream can fail over until its full confirmation completes.
   if (startWatch.active || !playSession.videoPlaying) return false;
   if (video.ended) return videoVeil.revealOnFirstFrame({ paused: true });
   if (video.paused) return false;
-  return videoVeil.revealOnFirstFrame();
+  const steady = !isComputerItem(currentItem) && (playSession.videoReattached || !playSession.played);
+  return videoVeil.revealOnFirstFrame({ steady });
 }
 
 /** The media is re-attached (hls.js media recovery, a DASH retry): the
@@ -695,6 +702,7 @@ function veilVideoReattach(item) {
   const video = elements?.video;
   if (!video || video.hidden || getActiveEl() !== video || !expectsPicture(item)) return;
   playSession.videoPlaying = false;
+  playSession.videoReattached = true;
   reserveVideoClearance(true);
   $('app')?.classList.add('video-switching');
   videoVeil.showSwitching({ caption: 'Recovering\u2026' });
@@ -707,7 +715,7 @@ function syncVideoClearance(height) {
   if (hlsRecoverySession?.isRecovering && !playSession.videoPlaying && !playSession.userPaused) return;
   const switching = app.classList.contains('video-switching');
   if (switching) app.classList.remove('video-switching');
-  // The veil lifts on the new picture's first frame once it really plays.
+  // A decoded picture can reveal once playback satisfies the veil's wait.
   maybeRevealVideoVeil();
   if (!hasPicture(video)) {
     if (switching) showVideo(false);
@@ -1648,6 +1656,7 @@ function bindMediaEvents(el, generation, onHlsReady) {
   };
   const onTimeUpdate = owned(() => {
     if (el === elements.video && playSession.videoReattaching) return;
+    const wasRecovering = hlsRecoverySession?.isRecovering;
     if (playSession.videoPlaying && !el.paused && !el.seeking) hlsRecoverySession?.noteProgress(el.currentTime);
     if (!computerPlayback) {
       if (el !== elements.video || playSession.videoPlaying) {
@@ -1658,6 +1667,7 @@ function bindMediaEvents(el, generation, onHlsReady) {
       handleComputerMediaError(el, null, { noFrames: true }).catch(() => {});
       return;
     }
+    if (wasRecovering && !hlsRecoverySession?.isRecovering && el === elements.video) maybeRevealVideoVeil();
     noteComputerHlsFrame(el);
     if (finishComputerBufferedEnd(el)) return;
     rememberCurrentPosition(el, { force: false });
@@ -2156,6 +2166,7 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
               // recoverMediaError re-attaches the MediaSource; a network
               // recovery keeps the frozen frame, so it needs no veil.
               if (media) coverMediaReattach();
+              else if (hlsRecoverySession?.isRecovering) videoVeil.cancelReveal();
             },
             onRecovered: () => {
               if (detachedForRecovery) {

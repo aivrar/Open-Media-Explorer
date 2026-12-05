@@ -4,6 +4,16 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.15 (2026-12-05)
+
+**Flash-free IPTV transitions:** remote/live video starts and mid-playback HLS/DASH recoveries confirm
+steady advancing video frames before lifting the switching veil, and reveal is blocked while `hls.js`
+recovery is in flight; local videos, user-paused starts and backup-failover-confirmed streams still lift
+immediately. **Computer Folders search fixed:** Folders, Albums, Artists and Genres share one fast cached
+search (parent-path labels on folder results), with clickable **Also in:** pills to jump to matches in
+other views while keeping your query.
+[Release notes](../RELEASE_NOTES_0.2.15.md)
+
 ## v0.2.14
 
 **Cleaner IPTV switches:** the switching veil stays closed through paused HLS startup buffering and the

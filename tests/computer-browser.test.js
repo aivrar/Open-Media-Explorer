@@ -1071,6 +1071,9 @@ test('Artists search names, open albums and songs, and restore both levels of na
   searchFor(host, 'Search music', '');
   select(host, 'Music view', 'artists');
   searchFor(host, 'Search music', 'guest');
+  // No artist is named Guest, but Band 48 holds a song by Guest.
+  assert.deepEqual(cardsOf(host).map((card) => card.title), ['Band 48']);
+  searchFor(host, 'Search music', 'absent name');
   assert.ok(text(host, 'No matching artists.'));
   searchFor(host, 'Search music', 'band 48');
   assert.equal(cardsOf(host).length, 1);
@@ -1792,6 +1795,27 @@ test('typing five characters reuses sort orders and search keys in 50,000-file v
   type();
   select(host, 'Music view', 'folders');
   type();
+});
+
+test('typing in All videos and Movies searches video files only', (t) => {
+  const songs = Array.from({ length: 40 }, (_, index) => audio(`Unrelated song ${index}`));
+  const film = { id: 'film', title: 'Film title', kind: 'video', folder: 'music', rel: 'Film.mkv' };
+  const { host } = setup(t, { items: [...songs, film] });
+  event(text(host, 'Videos 1'));
+  const includes = String.prototype.includes;
+  const matchingSongKeys = t.mock.method(String.prototype, 'includes', function (query, ...args) {
+    if (query === 'film' && includes.call(this, 'unrelated song')) {
+      assert.fail('typing a video search must not scan any of the music search keys');
+    }
+    return includes.call(this, query, ...args);
+  });
+  for (const view of ['videos', 'movies']) {
+    select(host, 'Video view', view);
+    searchFor(host, 'Search videos', 'film');
+    assert.ok(text(host, 'Film title'));
+    searchFor(host, 'Search videos', '');
+  }
+  assert.ok(matchingSongKeys.mock.callCount() > 0);
 });
 
 test('opening from Library goes directly to an album, video folder or audiobook', (t) => {

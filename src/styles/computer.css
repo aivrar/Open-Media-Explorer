@@ -74,6 +74,46 @@
 .computer-summary:empty { display: none; }
 .computer-summary { padding: 0 4px 2px; }
 
+/* "Also in": other Music views with matches for the same search. */
+.computer-search-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 2px;
+  font-size: 12px;
+}
+.computer-search-jumps[hidden] { display: none; }
+.computer-search-jumps-label { color: var(--text-dim); }
+.computer-search-jump {
+  min-height: 26px;
+  padding: 2px 10px;
+  border: 1px solid var(--text-mute);
+  border-radius: 999px;
+  background: var(--bg-elev-1);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.computer-search-jump:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.computer-search-jump:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  .computer-search-jump { border-color: ButtonText; color: ButtonText; background: ButtonFace; }
+  .computer-search-jump:hover,
+  .computer-search-jump:focus-visible { border-color: Highlight; outline-color: Highlight; }
+}
+@media (max-width: 560px) {
+  .computer-search-jump { padding-inline: 8px; }
+}
+
 .computer-content,
 .computer-results,
 .computer-album-page {

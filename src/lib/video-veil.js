@@ -29,6 +29,15 @@ export const VEIL_FADE_MS = 220;
 export const SNAPSHOT_FADE_MS = 200;
 /** With requestVideoFrameCallback: lifts the veil if no frame callback comes. */
 export const FIRST_FRAME_SAFETY_MS = 2500;
+/** A steady reveal (a live stream's first start) waits for this many frames, */
+export const STEADY_FRAME_MIN_FRAMES = 3;
+/** this much media time moving forward from the first of them, */
+export const STEADY_FRAME_MIN_MEDIA_S = 0.25;
+/** and this much wall time; without frame callbacks it waits this long. */
+export const STEADY_FRAME_MIN_WALL_MS = 300;
+/** Media time ahead of wall time by more than this is a seek (a live-edge
+ *  jump), not playback: the steady window starts again. */
+export const STEADY_FRAME_JUMP_SLACK_S = 0.5;
 /** Commercial: the volume is multiplied by this (-60%) while it lasts. */
 export const COMMERCIAL_DUCK = 0.4;
 export const COMMERCIAL_RAMP_MS = 200;
@@ -202,8 +211,12 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
   }
 
   /** The new picture has data: lift the veil on its first decoded frame.
-   *  `paused`: the user paused the start, so a paused frame may show. */
-  function revealOnFirstFrame({ paused = false } = {}) {
+   *  `paused`: the user paused the start, so a paused frame may show.
+   *  `steady`: wait for the picture to really move (STEADY_FRAME_*) instead
+   *  of frame 0, so a recovery or re-attach right after the start cannot
+   *  flash one frame and drop back to black. FIRST_FRAME_SAFETY_MS still
+   *  lifts a playing picture, however slowly it submits frames. */
+  function revealOnFirstFrame({ paused = false, steady = false } = {}) {
     if (!switching || pictureNotReady(paused)) return false;
     // A paused or finished clip has a picture but may never submit another frame.
     if (paused) {
@@ -219,19 +232,76 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
       else lift();
     };
     if (typeof video?.requestVideoFrameCallback === 'function') {
-      try {
-        frameHandle = video.requestVideoFrameCallback(() => {
-          if (wait !== frameWait) return;
+      // The steady window: its first frame's media and wall time, and frames since.
+      let anchorMedia = null;
+      let anchorWall = null;
+      let frames = 0;
+      const request = () => {
+        try {
+          frameHandle = video.requestVideoFrameCallback(onFrame);
+        } catch (_) {
           frameHandle = null;
-          done();
-        });
-      } catch (_) {
+        }
+        return frameHandle !== null;
+      };
+      const anchor = (mediaTime, wallNow) => {
+        anchorMedia = mediaTime;
+        anchorWall = wallNow;
+        frames = 1;
+      };
+      const steadyFrame = (now, metadata) => {
+        if (pictureNotReady(false)) {
+          anchorMedia = null;
+          anchorWall = null;
+          frames = 0;
+          return false;
+        }
+        const wallNow = Number.isFinite(now) ? now : Date.now();
+        const mediaTime = metadata?.mediaTime == null ? Number.NaN : Number(metadata.mediaTime);
+        if (Number.isFinite(mediaTime)) {
+          if (anchorMedia === null) {
+            anchor(mediaTime, wallNow);
+            return false;
+          }
+          const wallElapsedS = Math.max(0, (wallNow - anchorWall) / 1000);
+          const mediaDelta = mediaTime - anchorMedia;
+          // Backwards, or further than the clock allows (a live-edge seek).
+          if (mediaDelta < 0 || mediaDelta > wallElapsedS + STEADY_FRAME_JUMP_SLACK_S) {
+            anchor(mediaTime, wallNow);
+            return false;
+          }
+          frames += 1;
+          return frames >= STEADY_FRAME_MIN_FRAMES && mediaDelta >= STEADY_FRAME_MIN_MEDIA_S
+            && wallNow - anchorWall >= STEADY_FRAME_MIN_WALL_MS;
+        }
+        // No frame metadata: count frames and wall time only.
+        if (anchorWall === null) {
+          anchor(null, wallNow);
+          return false;
+        }
+        frames += 1;
+        return frames >= STEADY_FRAME_MIN_FRAMES && wallNow - anchorWall >= STEADY_FRAME_MIN_WALL_MS;
+      };
+      function onFrame(now, metadata) {
+        if (wait !== frameWait) return;
         frameHandle = null;
+        if (!switching) return;
+        if (!steady || steadyFrame(now, metadata)) {
+          done();
+          return;
+        }
+        // Not steady yet: the next frame; the safety timer stays the ceiling.
+        request();
       }
-      if (frameHandle !== null) {
+      if (request()) {
         frameTimer = setTimeout(done, FIRST_FRAME_SAFETY_MS);
         return true;
       }
+    }
+    if (steady) {
+      // No frame callbacks: give the picture the steady wall time first.
+      frameTimer = setTimeout(done, STEADY_FRAME_MIN_WALL_MS);
+      return true;
     }
     done();
     return true;
@@ -269,6 +339,7 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
   return {
     showSwitching,
     revealOnFirstFrame,
+    cancelReveal: cancelFrameWait,
     showError,
     setCommercial,
     clear,

@@ -7,9 +7,9 @@ import { onBookNotesChange, readBookNote } from '../lib/book-notes.js';
 import { closeBookNotes, openBookNotes } from './book-notes.js';
 import { openBookReader } from './book-reader.js';
 import {
-  audioLayout, booksOf, computerItemId, durationText, durationTooltip, entrySearch, episodeCode, episodeTitle, fileName,
-  groupSearch, movieBadges, isAudioSnippet, movieCodec, movieCodecs, movieResolution, pluralCount, sizeText,
-  totalDurationText, totalLengthText,
+  audioLayout, booksOf, computerItemId, computerSearchHits, durationText, durationTooltip, entrySearch, episodeCode,
+  episodeTitle, fileName, folderSearch, groupSearch, movieBadges, isAudioSnippet, movieCodec, movieCodecs,
+  movieResolution, pluralCount, searchGroups, sizeText, totalDurationText, totalLengthText,
 } from '../lib/computer-catalog.js';
 import { bookResumeInfo } from '../lib/computer-play.js';
 import { onPartResumeChange } from '../lib/part-resume.js';
@@ -183,7 +183,17 @@ function describeBookGroup(group) {
 
 const bookFileEntry = (book) => book.entries.length === 1 ? book.entries[0] : null;
 
-export function mountGroupCards(host, type, entries, { open, loadImage, windowOptions, saved, empty, tileActions }) {
+// Music groups (artists, genres) also show when they hold a matching song.
+const songGroupTypes = new Set(['artists', 'genres']);
+
+/**
+ * Cards for every group of one kind. `query` filters them in place
+ * (updateQuery, no remount per keystroke): a matching name first, then, for
+ * artists and genres, any group holding a song in `searchHits(query)`.
+ */
+export function mountGroupCards(host, type, entries, {
+  open, loadImage, windowOptions, saved, empty, tileActions, query = '', searchHits,
+}) {
   const [label, detail, describe, poster] = {
     artists: ['Artists', 'artist', (item) => ({
       facts: facts(pluralCount(item.albums.length, 'album'), songs(item.entries.length)),
@@ -202,8 +212,17 @@ export function mountGroupCards(host, type, entries, { open, loadImage, windowOp
     loadImage, windowOptions, ...tileActions,
     fileEntry: type === 'audiobooks' ? bookFileEntry : undefined,
   });
-  update(cards, entries, saved);
-  return { ...cards, empty: entries.length ? '' : empty(label.toLowerCase()) };
+  const songHits = songGroupTypes.has(type) ? searchHits || null : null;
+  const screen = {
+    ...cards,
+    updateQuery(text, location) {
+      const visible = searchGroups(entries, text, songHits?.(text) || null);
+      update(cards, visible, location);
+      screen.empty = visible.length ? '' : empty(label.toLowerCase());
+    },
+  };
+  screen.updateQuery(query, saved);
+  return screen;
 }
 
 // One author's or genre's audiobooks as cards. Opening a book keeps this
@@ -368,9 +387,46 @@ function folderCoverSource(folder) {
   return computerArtSource(folder.artEntryId, { folderDepth: JSON.parse(folder.key).length - 1 });
 }
 
+/**
+ * The folders a Folders page lists with no search: a folder's subfolders,
+ * or at the top the saved folders. A single saved folder shows its
+ * subfolders instead, plus itself when it holds loose files.
+ */
+export function topFolders(tree, folder, { isVideo = false, docked = false } = {}) {
+  if (folder) return [...folder.children.values()];
+  const nonEmptyRoots = tree.roots.filter((root) => root.end > root.start);
+  const onlyRoot = nonEmptyRoots.length === 1 ? nonEmptyRoots[0] : null;
+  const unwrapRoot = onlyRoot && onlyRoot.children.size > 0
+    && (onlyRoot.files.length === 0 || (!isVideo && docked));
+  if (!unwrapRoot) return nonEmptyRoots;
+  return [...onlyRoot.children.values(), ...(onlyRoot.files.length ? [onlyRoot] : [])];
+}
+
+/**
+ * The folders a search shows, each once: first every folder at or below
+ * `directories` whose title matches (tree order, so a deep "ATB" folder
+ * surfaces), then the folders with a matching file directly inside them.
+ * Opening one of those cards puts the matching file in the folder's list.
+ */
+export function searchFolders(directories, text, hits) {
+  const named = folderSearch(text);
+  if (!named) return directories;
+  const names = [];
+  const files = [];
+  const pending = directories.filter(({ start, end }) => end > start).reverse();
+  while (pending.length) {
+    const node = pending.pop();
+    if (named(node)) names.push(node);
+    else if (hits?.folderHits(node) > 0 && (!node.children.size || node.files.some(hits.has))) files.push(node);
+    const below = [...node.children.values()];
+    for (let index = below.length - 1; index >= 0; index--) pending.push(below[index]);
+  }
+  return names.concat(files);
+}
+
 export function mountFolderBrowser(host, tree, folder, {
   kind, query, open, onBack, goToFolder, play, currentId, technical, windowOptions, saved, empty, offline, onOffline, loadImage, tileActions,
-  openBook, videoTitleSource, onRenameFolder,
+  openBook, videoTitleSource, onRenameFolder, searchHits,
 }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'section', 'computer-album-page');
@@ -379,18 +435,11 @@ export function mountFolderBrowser(host, tree, folder, {
   const noun = isVideo ? 'video' : isBooks ? 'book' : 'song';
   const countOf = isBooks ? folderBookCount : folderCount;
   let entries;
-  let directories;
-  if (folder) {
-    directories = [...folder.children.values()];
-  } else {
-    const nonEmptyRoots = tree.roots.filter((root) => root.end > root.start);
-    const onlyRoot = nonEmptyRoots.length === 1 ? nonEmptyRoots[0] : null;
-    const unwrapRoot = onlyRoot && onlyRoot.children.size > 0
-      && (onlyRoot.files.length === 0 || (!isVideo && Boolean(tileActions)));
-    directories = unwrapRoot
-      ? [...onlyRoot.children.values(), ...(onlyRoot.files.length ? [onlyRoot] : [])]
-      : nonEmptyRoots;
-  }
+  const directories = topFolders(tree, folder, { isVideo, docked: Boolean(tileActions) });
+  const searchRoots = folder ? directories : tree.roots;
+  const hitsFor = searchHits || ((text) => computerSearchHits(tree.entries, text));
+  const foldersMatching = (text) => searchFolders(searchRoots, text, hitsFor(text));
+  let searchingFolders = false;
   let back;
   if (folder) {
     const header = element(doc, 'div', 'computer-detail-header');
@@ -457,6 +506,7 @@ export function mountFolderBrowser(host, tree, folder, {
     label: 'Folders', loadImage, windowOptions, coverSource: folderCoverSource, overscan: 0,
     cardAction: renameCardAction,
     describe: (directory) => ({
+      subtitle: searchingFolders ? directory.parent?.path : undefined,
       facts: directory.offline ? 'Not connected' : pluralCount(countOf(directory), noun),
     }),
     onOpen: (directory, index) => open('folder', directory.key, {
@@ -465,13 +515,20 @@ export function mountFolderBrowser(host, tree, folder, {
     ...tileActions,
   });
   if (tileActions) {
-    update(grid, directories, { ...saved, top: saved?.top ?? saved?.foldersTop, part: 'folders' }, { part: 'folders' });
-    grid.viewport.hidden = !directories.length;
-    return {
+    // Docked Music Folders: only the folder grid; typing filters it in place.
+    const tiles = {
       ...grid,
-      empty: directories.length ? '' : empty('folders'),
+      updateQuery(text, location) {
+        searchingFolders = Boolean(text.trim());
+        const visible = searchingFolders ? foldersMatching(text) : directories;
+        update(grid, visible, { ...location, top: location?.top ?? location?.foldersTop, part: 'folders' }, { part: 'folders' });
+        grid.viewport.hidden = !visible.length;
+        tiles.empty = visible.length ? '' : empty('folders');
+      },
       destroy() { closeFolderRename(); grid.destroy(); page.remove(); },
     };
+    tiles.updateQuery(query, saved);
+    return tiles;
   }
   const table = mountComputerTable(page, {
     columns: isVideo ? videoColumns(videoTitleSource) : SONG_COLUMNS, layout: isVideo ? 'videos' : 'songs',
@@ -506,7 +563,8 @@ export function mountFolderBrowser(host, tree, folder, {
         }
         entries = entries.concat(snippets);
       }
-      const visible = matches ? [] : directories;
+      searchingFolders = Boolean(matches) && kind === 'music';
+      const visible = searchingFolders ? foldersMatching(text) : matches ? [] : directories;
       grid.viewport.hidden = !visible.length;
       table.viewport.hidden = !entries.length;
       update(grid, visible, {

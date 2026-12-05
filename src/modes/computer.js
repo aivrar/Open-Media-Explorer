@@ -1,7 +1,7 @@
 import {
-  albumsOf, artistsOf, audiobooksOf, bookAuthorsOf, bookGenresOf, booksOf, entrySearch, fileName, folderArtAnchors, folderTree, genresOf, groupSearch, moviesOf,
+  albumsOf, artistsOf, audiobooksOf, bookAuthorsOf, bookGenresOf, booksOf, fileName, folderArtAnchors, folderTree, genresOf, groupSearch, moviesOf,
   computerAlbumKey, computerBookKey, computerFolderKeys, durationTooltip, isAudioSnippet, isAudiobook, musicOf, newestAlbums, pluralCount, prepareEntrySearch, showsOf,
-  sortBy, totalLengthText, videoFileNameTitle, videosOf,
+  computerSearchHits, searchGroups, sortBy, totalLengthText, videoFileNameTitle, videosOf,
 } from '../lib/computer-catalog.js';
 import { computerLibrary } from '../lib/computer-library.js';
 import {
@@ -16,7 +16,7 @@ import { getComputerStarsStatus, getState, isLocalFileFavorite, loadComputerStar
 import { mountAlbumGrid, mountAlbumPage } from './computer-albums.js';
 import {
   mountBookGroupPage, mountBookPage, mountFolderBrowser, mountGenres, mountGroupCards, mountMovies, mountMusicCollection,
-  mountShowPage,
+  mountShowPage, searchFolders,
 } from './computer-browse.js';
 import { mountComputerFavorites } from './computer-favorites.js';
 import { mountComputerFolders } from './computer-folders.js';
@@ -33,6 +33,10 @@ const movieSorts = [
   ['Recently added', 'mtime', true, true], ['Longest', 'duration', true, true],
 ];
 const musicViews = [['albums', 'Albums'], ['artists', 'Artists'], ['songs', 'Songs'], ['genres', 'Genres'], ['folders', 'Folders']];
+// The order of the "Also in" search pills.
+const searchJumpViews = [['artists', 'Artists'], ['albums', 'Albums'], ['folders', 'Folders'], ['songs', 'Songs'], ['genres', 'Genres']];
+const SEARCH_JUMP_DELAY_MS = 180;
+const isSong = (entry) => entry.kind === 'audio' && !isAudiobook(entry) && !isAudioSnippet(entry);
 const videoViews = [['movies', 'Movies'], ['shows', 'Shows'], ['videos', 'All videos'], ['folders', 'Folders']];
 const videoTitleViews = [['metadata', 'Titles: Metadata'], ['filename', 'Titles: File name']];
 const bookViews = [['books', 'Books'], ['authors', 'Authors'], ['genres', 'Genres'], ['folders', 'Folders']];
@@ -87,6 +91,9 @@ export function renderComputer(host, {
   let panelView = null;
   let railView = null;
   let mounted;
+  // The last "Also in" counts (musicSearchCounts) and what they were counted from.
+  let jumpCounts = null;
+  let jumpTimer = null; let jumpSignature = '';
   let sortedLists = new WeakMap();
   let groupIndices = new WeakMap();
   let genreAlbums;
@@ -301,7 +308,12 @@ export function renderComputer(host, {
   const results = element('div', 'computer-results');
   const resultsLayout = element('div', 'computer-results-layout');
   resultsLayout.append(results);
-  content.append(summary, retryStars, resultsLayout);
+  // "Also in": other Music views with matches for the same search.
+  const searchJumps = element('div', 'computer-search-jumps');
+  searchJumps.setAttribute('role', 'group');
+  searchJumps.setAttribute('aria-label', 'Matches in other views');
+  searchJumps.hidden = true;
+  content.append(summary, searchJumps, retryStars, resultsLayout);
   const musicPanel = mountComputerMusicPanel(resultsLayout, {
     getScreen: () => screen, play: playFrom, loadImage, currentId, technical, offline, onOffline,
     windowOptions: geometry,
@@ -488,7 +500,10 @@ export function renderComputer(host, {
     const target = doc.activeElement || event.target;
     if (overlayOpen(target)) return;
     const key = event.key;
-    if (key === 'Escape' && foldersFloating() && (target === doc.body || root.contains(target))) {
+    if (key === 'Escape' && target === search && preferences.search) {
+      event.preventDefault();
+      searchFor('');
+    } else if (key === 'Escape' && foldersFloating() && (target === doc.body || root.contains(target))) {
       event.preventDefault();
       closeFolders(true);
     } else if (canGoBack() && (key === 'BrowserBack' || (event.altKey && key === 'ArrowLeft')
@@ -701,6 +716,89 @@ export function renderComputer(host, {
     mounted = null;
   }
 
+  // One cached search pass over every file (computerSearchHits): each view
+  // and the "Also in" counts read it, and a longer query narrows the last one.
+  function searchHits(text) {
+    return computerSearchHits(source, text);
+  }
+
+  function albumMatches(album, named, hits) {
+    return Boolean(named?.(album)) || album.tracks.some(hits.has);
+  }
+
+  // How many matches each Music view shows for `text`, by the views' own
+  // rules. The first count builds the other views' lists once.
+  function musicSearchCounts(text, hits) {
+    const tree = foldersFor('music');
+    const albumList = collection('albums');
+    const named = groupSearch(text);
+    let songs = 0;
+    for (const entry of hits.hits) if (isSong(entry)) songs++;
+    let albums = 0;
+    for (const album of albumList) if (albumMatches(album, named, hits)) albums++;
+    const counts = {
+      songs, albums,
+      artists: searchGroups(collection('artists'), text, hits).length,
+      genres: searchGroups(collection('genres'), text, hits).length,
+      folders: searchFolders(tree.roots, text, hits).length,
+    };
+    jumpCounts = { hits, tree, albums: albumList, counts };
+    return counts;
+  }
+
+  // The "Also in" pills. Counts known for this search show at once (a view
+  // switch); new ones wait for a pause in typing, so keystrokes never pay
+  // for the other views or offer shortcuts with stale counts.
+  function syncSearchJumps({ now = false } = {}) {
+    if (jumpTimer !== null) clearTimeout(jumpTimer);
+    jumpTimer = null;
+    const text = preferences.search;
+    const show = preferences.kind === 'music' && !trail.length && !content.hidden && Boolean(text.trim());
+    const hits = show ? searchHits(text) : null;
+    if (!hits) {
+      drawSearchJumps(null);
+      return;
+    }
+    const known = jumpCounts?.hits === hits && jumpCounts.tree === catalog.musicFolders
+      && jumpCounts.albums === catalog.albums;
+    if (known || now) {
+      drawSearchJumps(known ? jumpCounts.counts : musicSearchCounts(text, hits));
+      return;
+    }
+    drawSearchJumps(null);
+    jumpTimer = setTimeout(() => {
+      jumpTimer = null;
+      if (!controller.signal.aborted) syncSearchJumps({ now: true });
+    }, SEARCH_JUMP_DELAY_MS);
+  }
+
+  // Kept while the pills stay the same, so a focused pill survives a redraw.
+  function drawSearchJumps(counts) {
+    const pills = counts ? searchJumpViews.filter(([value]) => value !== preferences.music && counts[value] > 0) : [];
+    const signature = pills.map(([value]) => `${value}:${counts[value]}`).join('|');
+    if (jumpSignature === signature) return;
+    jumpSignature = signature;
+    if (!pills.length && searchJumps.contains?.(doc.activeElement)) search.focus({ preventScroll: true });
+    searchJumps.hidden = !pills.length;
+    if (!pills.length) {
+      searchJumps.replaceChildren();
+      return;
+    }
+    searchJumps.replaceChildren(element('span', 'computer-search-jumps-label', 'Also in:'), ...pills.map(([value, name]) => {
+      const pill = button(`${name} (${count(counts[value])})`, () => jumpToView(value), 'computer-search-jump');
+      if (pill.dataset) pill.dataset.view = value; else pill.setAttribute?.('data-view', value);
+      pill.title = `Show ${name.toLowerCase()} matching this search`;
+      return pill;
+    }));
+  }
+
+  // A pill switches the Music view and keeps the search.
+  function jumpToView(value) {
+    if (preferences.kind !== 'music' || preferences.music === value) return;
+    chooseView('music', value);
+    screen?.focus?.(0);
+  }
+
   function filteredList(list, choice, key, numeric, isAlbums = false, getEntry) {
     let sorted = sortedLists.get(list);
     if (sorted?.choice !== choice) {
@@ -718,17 +816,19 @@ export function renderComputer(host, {
     }
     const text = preferences.search;
     if (sorted.filtered?.text === text) return sorted.filtered;
-    const matches = entrySearch(text);
-    if (!matches) {
+    // Music views share their search pass. Video typing only scans videos.
+    const hits = preferences.kind === 'videos' ? computerSearchHits(videos, text) : searchHits(text);
+    if (!hits) {
       const { entries, duration, duration_estimated } = sorted;
       sorted.filtered = { text, entries, duration, duration_estimated };
       return sorted.filtered;
     }
+    const named = isAlbums ? groupSearch(text) : null;
     let duration = 0;
     let duration_estimated = false;
     const entries = sorted.entries.filter((item) => {
-      if (isAlbums) return item.tracks.some(matches);
-      if (!matches(getEntry ? getEntry(item) : item)) return false;
+      if (isAlbums) return albumMatches(item, named, hits);
+      if (!hits.has(getEntry ? getEntry(item) : item)) return false;
       if (!getEntry) {
         duration += Number(item.duration) || 0;
         duration_estimated ||= item.duration_estimated === true;
@@ -844,6 +944,7 @@ export function renderComputer(host, {
       musicPanel.setRail(railView, screen?.viewport);
     }
     settlePanel();
+    syncSearchJumps();
   }
 
   function settlePanel() {
@@ -1061,17 +1162,17 @@ export function renderComputer(host, {
       case 'folders':
       case 'folder':
         screen = mountFolderBrowser(results, data, item, {
-          ...options, kind, goToFolder, videoTitleSource: kind === 'videos' ? videoTitleOf : undefined,
+          ...options, kind, goToFolder, searchHits, videoTitleSource: kind === 'videos' ? videoTitleOf : undefined,
           play: kind === 'audiobooks' ? playBookFolder : options.play,
           openBook: kind === 'audiobooks' ? (entry, origin) => open('book', computerBookKey(entry), origin) : undefined,
           onRenameFolder: (folderKey, name) => setComputerFolderName(folderKey, name),
         });
         break;
       default: {
-        const matches = groupSearch(query);
-        const entries = matches ? data.filter(matches) : data;
-        screen = type === 'genres' && !usePanel ? mountGenres(results, entries, options)
-          : mountGroupCards(results, type, entries, options);
+        // Artists and Genres: a matching name first, then any holding a matching song.
+        screen = type === 'genres' && !usePanel
+          ? mountGenres(results, searchGroups(data, query, searchHits(query)), options)
+          : mountGroupCards(results, type, data, { ...options, searchHits });
       }
     }
     if (restorePageFocus && location?.key == null && !results.contains?.(doc.activeElement)) {
@@ -1156,6 +1257,8 @@ export function renderComputer(host, {
       panel: musicPanel.snapshot() || pendingPanel,
     });
     controller.abort();
+    if (jumpTimer !== null) clearTimeout(jumpTimer);
+    jumpTimer = null;
     doc.removeEventListener?.('keydown', onDocKeydown);
     doc.removeEventListener?.('pointerdown', onDocPointerDown, { capture: true });
     win?.removeEventListener?.('resize', placeFolders);

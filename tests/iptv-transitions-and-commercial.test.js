@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 import { createPlayerDom, FakeElement, FakeMediaElement } from './helpers/fake-dom.js';
-import { getState, setMode } from '../src/lib/state.js';
+import { loadDashLibrary, resetDashLibraryForTests } from '../src/lib/dash-player.js';
+import { PICTURE_STORAGE_KEY } from '../src/lib/profile-storage.js';
+import { emit, getState, setMode } from '../src/lib/state.js';
 import { START_CONFIRM_MS, START_FAILOVER_MS } from '../src/lib/start-failover.js';
 import {
   bindDockFullscreen, COMMERCIAL_DUCK, COMMERCIAL_PERCENT, COMMERCIAL_RAMP_MS, createVideoVeil,
-  FIRST_FRAME_SAFETY_MS, rampValue, setVideoVeil, VEIL_LOGO_DELAY_MS,
+  FIRST_FRAME_SAFETY_MS, rampValue, setVideoVeil, STEADY_FRAME_JUMP_SLACK_S, STEADY_FRAME_MIN_FRAMES,
+  STEADY_FRAME_MIN_MEDIA_S, STEADY_FRAME_MIN_WALL_MS, VEIL_LOGO_DELAY_MS,
 } from '../src/lib/video-veil.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -55,6 +58,35 @@ function makeDock({ frameCallbacks = true } = {}) {
 }
 
 const veilState = (veil) => veil.dataset.veil ?? '';
+
+/**
+ * Plays the pending frame wait like a real stream: frames 150 ms apart with
+ * media time moving in step (requestVideoFrameCallback metadata), until the
+ * wait stops asking. A steady wait lifts on the third frame, a plain one on
+ * the first. The chained callbacks are dropped again so the frame counts
+ * the tests assert stay what they were.
+ */
+function playSteadyFrames(frames, { count = 4, stepMs = 150, startMs = 10_000 } = {}) {
+  const start = frames.length;
+  let callback = frames.at(-1);
+  for (let i = 0; i < count && callback; i++) {
+    const before = frames.length;
+    callback(startMs + i * stepMs, { mediaTime: (i * stepMs) / 1000 });
+    callback = frames.length > before ? frames.at(-1) : null;
+  }
+  frames.length = start;
+}
+
+/** Counts every lift of the veil (aria-hidden going to true). */
+function countLifts(veil) {
+  const lifts = [];
+  const setAttribute = veil.setAttribute.bind(veil);
+  veil.setAttribute = (name, value) => {
+    if (name === 'aria-hidden' && value === 'true') lifts.push(name);
+    setAttribute(name, value);
+  };
+  return lifts;
+}
 
 test('a channel switch shows black at once, fades the last frame and shows the mark only after 250 ms', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -166,6 +198,140 @@ test('the frame wait stops polling when playback loses its picture', (t) => {
   assert.equal(veilState(veil), '');
 });
 
+test('steady: frames 0 and 1 never lift, a backwards step or live-edge leap restarts, steady playback lifts', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  assert.equal(STEADY_FRAME_MIN_FRAMES, 3);
+  assert.equal(STEADY_FRAME_MIN_MEDIA_S, 0.25);
+  assert.equal(STEADY_FRAME_MIN_WALL_MS, 300);
+  assert.equal(STEADY_FRAME_JUMP_SLACK_S, 0.5);
+  const { dock, veil, video, frames } = makeDock();
+  const lifts = countLifts(veil);
+  const controller = createVideoVeil({ dock, video, reducedMotion: () => false });
+  const frame = (now, mediaTime) => frames.at(-1)(now, { mediaTime });
+
+  controller.showSwitching();
+  assert.equal(controller.revealOnFirstFrame({ steady: true }), true);
+  assert.equal(controller.revealOnFirstFrame({ steady: true }), true, 'a second ask keeps the one wait');
+  assert.equal(frames.length, 1);
+  frame(1000, 10);
+  assert.equal(veilState(veil), 'switching', 'frame 0 never lifts');
+  assert.equal(frames.length, 2, 'frame 0 asks for the next frame');
+  frame(1040, 10.04);
+  assert.equal(veilState(veil), 'switching', 'frame 1 never lifts');
+
+  // Backwards: the window starts again at this frame.
+  frame(1080, 9);
+  frame(1400, 9.32);
+  assert.equal(veilState(veil), 'switching', 'two frames since the restart are not enough');
+  // A live-edge leap: far more media time than wall time.
+  frame(1440, 30);
+  frame(1540, 30.1);
+  frame(1640, 30.2);
+  assert.equal(veilState(veil), 'switching', 'three frames, but only 0.2 s of media');
+  frame(1700, 30.26);
+  assert.equal(veilState(veil), 'switching', 'enough media, but only 260 ms of wall time');
+  frame(1740, 30.3);
+  assert.equal(veilState(veil), '', 'steady: frames, media time and wall time all met');
+  assert.equal(lifts.length, 1);
+  assert.equal(frames.length, 9, 'no frame is asked for after the lift');
+
+  // Paused or lost data mid-window restarts it instead of lifting.
+  controller.showSwitching();
+  controller.revealOnFirstFrame({ steady: true });
+  frame(2000, 40);
+  frame(2150, 40.15);
+  video.paused = true;
+  frame(2300, 40.3);
+  assert.equal(veilState(veil), 'switching', 'a paused frame cannot complete the window');
+  video.paused = false;
+  frame(2450, 40.45);
+  frame(2600, 40.6);
+  assert.equal(veilState(veil), 'switching', 'the window started again after the pause');
+  frame(2750, 40.75);
+  assert.equal(veilState(veil), '');
+
+  // Without frame metadata (minimal mocks): frames and wall time only.
+  controller.showSwitching();
+  controller.revealOnFirstFrame({ steady: true });
+  frames.at(-1)(3000);
+  frames.at(-1)(3150);
+  assert.equal(veilState(veil), 'switching');
+  frames.at(-1)(3300);
+  assert.equal(veilState(veil), '', 'three frames over 300 ms lift without mediaTime');
+
+  // A 1 fps stream: the safety ceiling still lifts a playing picture.
+  controller.showSwitching();
+  controller.revealOnFirstFrame({ steady: true });
+  frame(5000, 50);
+  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS - 1);
+  assert.equal(veilState(veil), 'switching');
+  t.mock.timers.tick(1);
+  assert.equal(veilState(veil), '', 'never stuck behind the veil');
+
+  // steady: false (the default) keeps the instant first-frame lift.
+  controller.showSwitching();
+  controller.revealOnFirstFrame();
+  frames[frames.length - 1]();
+  assert.equal(veilState(veil), '', 'frame 0 lifts a plain wait');
+});
+
+test('steady: a re-veil (media detaching) after frame 1 keeps the veil closed with no lift in between', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { dock, veil, video, frames, cancelled } = makeDock();
+  const lifts = countLifts(veil);
+  const controller = createVideoVeil({ dock, video, reducedMotion: () => false });
+
+  controller.showSwitching({ caption: 'Loading' });
+  controller.revealOnFirstFrame({ steady: true });
+  frames.at(-1)(1000, { mediaTime: 0 });
+  frames.at(-1)(1040, { mediaTime: 0.04 });
+  const pending = frames.at(-1);
+  // hls.js recovery detaches the media: the player re-veils.
+  controller.showSwitching({ caption: 'Recovering' });
+  assert.equal(cancelled.at(-1), frames.length, 'the pending frame callback is cancelled');
+  pending(1400, { mediaTime: 0.4 });
+  assert.equal(veilState(veil), 'switching', 'the old wait cannot lift the new veil');
+  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS * 2);
+  assert.equal(veilState(veil), 'switching', 'nor can its safety timer');
+  assert.equal(lifts.length, 0, 'zero flash');
+
+  // The re-attached media plays steadily: one lift.
+  controller.revealOnFirstFrame({ steady: true });
+  playSteadyFrames(frames);
+  assert.equal(veilState(veil), '');
+  assert.equal(lifts.length, 1);
+});
+
+test('steady without frame callbacks waits the steady wall time, and not on a lost picture', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { dock, veil, video } = makeDock({ frameCallbacks: false });
+  const controller = createVideoVeil({ dock, video, reducedMotion: () => false });
+
+  controller.showSwitching();
+  assert.equal(controller.revealOnFirstFrame({ steady: true }), true);
+  assert.equal(veilState(veil), 'switching', 'not on tick 0');
+  t.mock.timers.tick(STEADY_FRAME_MIN_WALL_MS - 1);
+  assert.equal(veilState(veil), 'switching');
+  t.mock.timers.tick(1);
+  assert.equal(veilState(veil), '');
+
+  controller.showSwitching();
+  controller.revealOnFirstFrame({ steady: true });
+  video.readyState = 1;
+  t.mock.timers.tick(STEADY_FRAME_MIN_WALL_MS);
+  assert.equal(veilState(veil), 'switching', 'a picture lost in the wait keeps the veil');
+  video.readyState = 4;
+  assert.equal(controller.revealOnFirstFrame({ steady: true }), true, 'the next media event asks again');
+  t.mock.timers.tick(STEADY_FRAME_MIN_WALL_MS);
+  assert.equal(veilState(veil), '');
+
+  // A user pause stays instant.
+  controller.showSwitching();
+  video.paused = true;
+  assert.equal(controller.revealOnFirstFrame({ paused: true, steady: true }), true);
+  assert.equal(veilState(veil), '');
+});
+
 test('hls.js media recovery (a re-attach) asks for the veil; a network recovery keeps the frozen frame', async () => {
   const { createHlsRecoveryController } = await import('../src/lib/hls-recovery.js');
   const recovering = [];
@@ -271,7 +437,7 @@ test('commercial outranks switching, and clear() always lifts the veil', (t) => 
   controller.showSwitching();
   assert.equal(veilState(veil), 'commercial');
   controller.revealOnFirstFrame();
-  frames.at(-1)();
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), 'commercial');
   controller.setCommercial(false);
   assert.equal(veilState(veil), '');
@@ -640,7 +806,7 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
     assert.equal(bar.classList.contains('is-connecting'), false);
     assert.equal(playButton.getAttribute('aria-busy'), null);
     assert.equal(veilState(veil), 'switching');
-    frames.at(-1)();
+    playSteadyFrames(frames);
     assert.equal(veilState(veil), '');
     assert.equal(caption.textContent, '');
     elements['player-stop'].dispatchEvent(new Event('click'));
@@ -674,7 +840,7 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   // A film (on demand): no Commercial button, and Commercial cannot start.
   await player.playItem(item('film', 'video', { delivery: 'on-demand' }));
   picture();
-  frames.at(-1)();
+  playSteadyFrames(frames);
   assert.equal(video.hidden, false);
   assert.equal(commercialButton.hidden, true);
   assert.equal(dock.classList.contains('is-live-video'), false);
@@ -703,7 +869,7 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   assert.equal(frames.length, 1);
   video.emit('playing');
   assert.equal(frames.length, 1, 'playing does not replace the pending frame callback');
-  frames[0]();
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), '');
 
   // Buffering mid-stream never raises the veil.
@@ -805,7 +971,7 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   assert.equal(player.isCommercialActive(), true);
   assert.equal(veilState(veil), 'commercial');
   picture();
-  frames.at(-1)?.();
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), 'commercial');
   settle();
   near(video.volume, 0.7 * COMMERCIAL_DUCK);
@@ -821,7 +987,7 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   near(video.volume, 0.7);
   await nextChannel;
   picture();
-  frames.at(-1)();
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), '');
 
   // Rapid surfing: a channel passed before its frame cannot lift the veil.
@@ -833,7 +999,7 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   staleFrame();
   assert.equal(veilState(veil), 'switching');
   picture();
-  frames.at(-1)();
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), '');
 
   // A backup stream after a refused one: the veil stays up, no error flashes.
@@ -872,7 +1038,7 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   assert.equal(veilState(veil), 'switching');
   assert.equal(veil.dataset.veilError, undefined);
   picture();
-  frames.at(-1)();
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), '');
   refusedUrl = '';
 
@@ -890,7 +1056,7 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   await player.playItem(item('recovered-tv', 'tv'));
   assert.equal(veil.dataset.veilError, undefined);
   picture();
-  frames.at(-1)();
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), '');
 
   // A relay failure before attachment keeps the dock and its error visible.
@@ -902,7 +1068,7 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   refusedUrl = '';
   await player.playItem(item('reachable-tv', 'tv'));
   picture();
-  frames.at(-1)();
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), '');
 
   // Audio only ends the commercial and the video leaves without a veil.
@@ -922,7 +1088,7 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   // Stop restores the full volume at once.
   await player.playItem(item('before-stop', 'tv'));
   picture();
-  frames.at(-1)?.();
+  playSteadyFrames(frames);
   player.toggleCommercial();
   settle();
   near(video.volume, 0.7 * COMMERCIAL_DUCK);
@@ -946,7 +1112,7 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   await player.playItem(item('after-ramp-switch', 'tv'));
   near(video.volume, 0.7);
   picture();
-  frames.at(-1)();
+  playSteadyFrames(frames);
 
   // The full-screen button asks for the dock.
   await player.playItem(item('fullscreen-tv', 'tv'));
@@ -969,11 +1135,16 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   const video = elements['video-el'];
   const { dock, veil, caption } = makeDock();
   document.register(dock);
+  for (const id of ['player-picture-slot', 'picture-panel', 'picture-scope', 'picture-fit', 'picture-reset',
+    'picture-brightness', 'picture-saturation', 'picture-contrast', 'picture-hue', 'picture-feedback']) {
+    document.register(new FakeElement(id));
+  }
   video.hidden = true;
   video.getBoundingClientRect = () => ({ height: video.hidden ? 0 : 180 });
   let frames = [];
+  const cancelledFrames = [];
   video.requestVideoFrameCallback = (callback) => frames.push(callback);
-  video.cancelVideoFrameCallback = () => {};
+  video.cancelVideoFrameCallback = (handle) => cancelledFrames.push(handle);
   t.mock.method(video, 'load', function () {
     this.readyState = this.videoWidth = this.videoHeight = 0;
   });
@@ -1042,6 +1213,7 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
       this.dispatchEvent(new CustomEvent(name, { detail }));
     }
     loadSource() {}
+    startLoad() {}
     stopLoad() {}
     destroy() {}
     attachMedia(target) {
@@ -1101,7 +1273,7 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   startPlaying();
   await flush();
   assert.equal(frames.length, 1, 'playing asks for the first frame');
-  frames.at(-1)();
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), '');
   assert.equal(lifts.length, 1);
 
@@ -1141,7 +1313,7 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   await flush();
   // The backup is the last stream: no watch, so its `playing` lifts it.
   assert.equal(frames.length, 1);
-  frames.at(-1)();
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), '');
   assert.equal(lifts.length, 1);
 
@@ -1162,7 +1334,8 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   assert.equal(frames.length, 0, 'the first movement is still provisional');
   advance(750);
   assert.equal(frames.length, 1, 'confirmation asks for the first frame');
-  frames.at(-1)();
+  frames.at(-1)(1000, { mediaTime: 1 });
+  assert.equal(frames.length, 1, 'the confirmed start skips the extra steady wait');
   assert.equal(veilState(veil), '');
   t.mock.timers.tick(START_FAILOVER_MS);
   await flush();
@@ -1187,6 +1360,32 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   t.mock.timers.tick(START_FAILOVER_MS * 2);
   await flush();
   assert.equal(veilState(veil), '', 'a pause ends the start watch: no hand-over');
+
+  // Editing the station ends the watch before it has credited the first second.
+  frames = [];
+  video.currentTime = 0;
+  const edited = item('backup-edited-tv', 'tv');
+  edited._extra = { backupStreamUrls: ['https://media.example/edited-backup.mp4'] };
+  const editing = player.playItem(edited);
+  await flush();
+  picture();
+  startPlaying();
+  await editing;
+  advance(40);
+  assert.equal(frames.length, 0);
+  emit('station-streams-change', edited.id);
+  frames.at(-1)(1000, { mediaTime: 0.04 });
+  frames.at(-1)(1040, { mediaTime: 0.08 });
+  assert.equal(veilState(veil), 'switching', 'the early watch exit still waits for steady frames');
+
+  const beforePause = frames.at(-1);
+  elements['player-play'].dispatchEvent(new Event('click'));
+  assert.equal(video.paused, true);
+  assert.equal(veilState(veil), '', 'Pause lifts before the 300 ms window is up');
+  assert.equal(cancelledFrames.at(-1), frames.length);
+  beforePause(1400, { mediaTime: 0.44 });
+  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
+  assert.equal(frames.length, 3, 'the cancelled frame never rearms the wait');
 
   const hlsItem = (name) => ({
     ...item(name, 'tv', { delivery: 'live' }),
@@ -1215,10 +1414,10 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   picture();
   startPlaying();
   await flush();
-  frames.at(-1)();
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), '');
 
-  // A media error after more than a second of live HLS progress.
+  // A media error after 30 seconds of confirmed live playback.
   frames = [];
   video.currentTime = 0;
   const recovering = player.playItem(hlsItem('recovery'));
@@ -1232,8 +1431,8 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   await flush();
   startPlaying();
   await recovering;
-  frames.at(-1)();
-  advance(1_250);
+  playSteadyFrames(frames);
+  for (let second = 0; second < 30; second++) advance(1_000);
   assert.equal(veilState(veil), '');
 
   hls.send('error', { fatal: true, type: 'mediaError' });
@@ -1257,7 +1456,12 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   assert.equal(app.classList.contains('video-switching'), true, 'the dock is still recovering');
   startPlaying();
   assert.equal(frames.length, 2, 'recovery does not require another timeupdate');
-  frames.at(-1)();
+  frames.at(-1)(10_000, { mediaTime: 30 });
+  assert.equal(veilState(veil), 'switching', 'old playback cannot credit the recovered attachment');
+  frames.at(-1)(10_150, { mediaTime: 30.15 });
+  assert.equal(veilState(veil), 'switching');
+  frames.at(-1)(10_300, { mediaTime: 30.3 });
+  const requestsAfterRecovery = frames.length;
   assert.equal(veilState(veil), '');
   assert.equal(app.classList.contains('video-switching'), false);
   await flush();
@@ -1267,10 +1471,78 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   assert.equal(veilState(veil), 'switching');
   hls.send('attached');
   picture();
-  assert.equal(frames.length, 2);
+  assert.equal(frames.length, requestsAfterRecovery);
   startPlaying();
-  frames.at(-1)();
+  frames.at(-1)(11_000, { mediaTime: 30 });
+  assert.equal(veilState(veil), 'switching', 'a self-reattach needs new steady frames too');
+  frames.at(-1)(11_150, { mediaTime: 30.15 });
+  frames.at(-1)(11_300, { mediaTime: 30.3 });
   assert.equal(veilState(veil), '');
+  await flush();
+
+  // A new single stream re-attached (MEDIA_DETACHING) just after its first
+  // two frames: frame 0 and 1 never lift the veil, so there is no flash.
+  frames = [];
+  lifts.length = 0;
+  video.currentTime = 0;
+  const detachEarly = player.playItem(hlsItem('detach-early'));
+  await flush();
+  hls.send('attached');
+  picture();
+  video.buffered = { length: 1, start: () => 0, end: () => 10 };
+  video.emit('progress');
+  await flush();
+  startPlaying();
+  await detachEarly;
+  assert.equal(frames.length, 1, 'playing asks for steady frames');
+  frames.at(-1)(20_000, { mediaTime: 0 });
+  frames.at(-1)(20_040, { mediaTime: 0.04 });
+  assert.equal(veilState(veil), 'switching', 'frames 0 and 1 of a new stream are not steady yet');
+  const pendingFrame = frames.at(-1);
+  hls.recoverMediaError();
+  assert.equal(veilState(veil), 'switching');
+  pendingFrame(20_400, { mediaTime: 0.4 });
+  assert.equal(veilState(veil), 'switching', 'the cancelled wait cannot lift the re-veil');
+  assert.equal(lifts.length, 0, 'zero lifts in between: no flash');
+  hls.send('attached');
+  picture();
+  startPlaying();
+  playSteadyFrames(frames);
+  assert.equal(veilState(veil), '');
+  assert.equal(lifts.length, 1, 'one lift, on steady playback after the re-attach');
+  await flush();
+
+  // An hls.js recovery in flight (here a network one, which keeps the media
+  // attached) never lifts the veil, whatever media event asks.
+  frames = [];
+  lifts.length = 0;
+  video.currentTime = 0;
+  const networkStart = player.playItem(hlsItem('network-start'));
+  await flush();
+  hls.send('attached');
+  picture();
+  video.buffered = { length: 1, start: () => 0, end: () => 10 };
+  video.emit('progress');
+  await flush();
+  startPlaying();
+  await networkStart;
+  assert.equal(frames.length, 1);
+  frames.at(-1)(10_000, { mediaTime: 0 });
+  frames.at(-1)(10_150, { mediaTime: 0.15 });
+  const beforeNetworkRetry = frames.at(-1);
+  hls.send('error', { fatal: true, type: 'networkError' });
+  assert.equal(cancelledFrames.at(-1), frames.length, 'network recovery cancels the pending reveal');
+  beforeNetworkRetry(10_300, { mediaTime: 0.3 });
+  picture();
+  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
+  assert.equal(frames.length, 3, 'no old frame, timer or media event can arm or lift it');
+  assert.equal(veilState(veil), 'switching');
+  assert.equal(lifts.length, 0);
+  advance(40);
+  assert.equal(frames.length, 4, 'progress re-arms the reveal without another loadeddata or playing');
+  playSteadyFrames(frames);
+  assert.equal(veilState(veil), '');
+  assert.equal(lifts.length, 1);
   await flush();
 
   frames = [];
@@ -1292,27 +1564,35 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
   assert.equal(veilState(veil), '');
 
-  // Rapid channel changes cancel frame waits, dock fades and HLS buffers.
+  // Three single-URL channels each reach their first decoded frame.
   frames = [];
   const channelA = player.playItem(item('surf-a', 'tv'));
   await flush();
   picture();
   startPlaying();
   await channelA;
-  assert.equal(frames.length, 1);
-  const channelB = player.playItem(hlsItem('surf-b'));
+  frames.at(-1)(1000, { mediaTime: 0 });
+  const staleA = frames.at(-1);
+  const channelB = player.playItem(item('surf-b', 'tv'));
   await flush();
+  assert.equal(cancelledFrames.at(-1), 2);
   picture();
-  assert.equal(frames.length, 1, 'B is still buffering');
+  startPlaying();
+  await channelB;
+  frames.at(-1)(2000, { mediaTime: 0 });
+  const staleB = frames.at(-1);
   const channelC = player.playItem(item('surf-c', 'tv'));
   await flush();
-  await channelB;
-  frames[0]();
-  assert.equal(veilState(veil), 'switching', 'A cannot lift the veil for C');
+  assert.equal(cancelledFrames.at(-1), 4);
+  staleA(1300, { mediaTime: 0.3 });
+  staleB(2300, { mediaTime: 0.3 });
+  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
+  assert.equal(frames.length, 4, 'both stale callbacks are inert');
+  assert.equal(veilState(veil), 'switching', 'neither old safety timer can lift the veil for C');
   picture();
   startPlaying();
   await channelC;
-  frames.at(-1)();
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), '');
   await player.playItem(item('surf-radio', 'radio'));
   assert.equal(veilState(veil), '');
@@ -1330,7 +1610,7 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   picture();
   startPlaying();
   await afterStop;
-  frames.at(-1)();
+  playSteadyFrames(frames);
   t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
   assert.equal(veilState(veil), '');
 
@@ -1346,7 +1626,7 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   assert.equal(typeof startPlaying, 'function');
   startPlaying();
   await native;
-  frames.at(-1)();
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), '');
   assert.equal(video.currentTime, 0);
 
@@ -1377,4 +1657,88 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   assert.equal(veilState(veil), '');
   shortFrame();
   assert.equal(veilState(veil), '');
+
+  // A fixed-quality DASH error retries in Auto once, on a new attachment.
+  const dashPlayers = [];
+  const level = { id: 'hd', width: 1280, height: 720, bandwidth: 2_800_000 };
+  const lower = { id: 'sd', width: 640, height: 360, bandwidth: 600_000 };
+  const dash = {
+    MediaPlayer: Object.assign(() => ({
+      create() {
+        const events = new Map();
+        const instance = {
+          events,
+          on: (name, handler) => events.set(name, handler),
+          off: (name) => events.delete(name),
+          initialize(target) {
+            target.src = 'blob:fake-dash';
+            target.load();
+            events.get('ready')();
+          },
+          destroy() { video.pause(); },
+          getRepresentationsByTypeUnfiltered: () => [lower, level],
+          updateSettings() {},
+          setRepresentationForTypeById() {},
+        };
+        dashPlayers.push(instance);
+        return instance;
+      },
+    }), { events: { STREAM_INITIALIZED: 'ready', ERROR: 'error' } }),
+  };
+  resetDashLibraryForTests();
+  await loadDashLibrary({ importer: async () => dash });
+  t.after(resetDashLibraryForTests);
+  const oldStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem(key) {
+      return key === PICTURE_STORAGE_KEY ? JSON.stringify({ main: { quality: { height: 720 } } }) : null;
+    },
+  } });
+  t.after(() => {
+    if (oldStorage) Object.defineProperty(globalThis, 'localStorage', oldStorage);
+    else delete globalThis.localStorage;
+  });
+  emit('picture-settings-cleared');
+
+  for (const confirmed of [false, true]) {
+    frames = [];
+    lifts.length = 0;
+    video.currentTime = 0;
+    const startingDash = player.playItem({
+      ...item('dash-' + confirmed, 'tv', { delivery: 'live' }),
+      stream_kind: 'dash', stream_url: 'https://media.example/fixed.mpd',
+    });
+    await flush();
+    picture();
+    startPlaying();
+    await startingDash;
+    if (confirmed) {
+      playSteadyFrames(frames);
+      advance(1250);
+      assert.equal(lifts.length, 1);
+    } else {
+      frames.at(-1)(10_000, { mediaTime: 0 });
+      frames.at(-1)(10_040, { mediaTime: 0.04 });
+      assert.equal(lifts.length, 0);
+    }
+    const beforeRetry = frames.at(-1);
+    const beforeCount = dashPlayers.length;
+    const previousLifts = lifts.length;
+    dashPlayers.at(-1).events.get('error')({ error: { code: 27 } });
+    await flush();
+    assert.equal(dashPlayers.length, beforeCount + 1);
+    beforeRetry(10_400, { mediaTime: 0.4 });
+    assert.equal(veilState(veil), 'switching');
+    assert.equal(lifts.length, previousLifts);
+
+    picture();
+    startPlaying();
+    await flush();
+    frames.at(-1)(11_000, { mediaTime: 1.25 });
+    assert.equal(veilState(veil), 'switching', 'the DASH retry needs new steady frames');
+    frames.at(-1)(11_150, { mediaTime: 1.4 });
+    frames.at(-1)(11_300, { mediaTime: 1.55 });
+    assert.equal(veilState(veil), '');
+    assert.equal(lifts.length, previousLifts + 1);
+  }
 });

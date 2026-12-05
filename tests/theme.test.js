@@ -103,6 +103,28 @@ test('the seek and volume controls stand out from the player bar in the light pa
 });
 
 
+test('Computer search shortcuts have visible boundaries and focus in light and forced colors', async () => {
+  const base = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  const rule = css.match(/\.computer-search-jump \{([^}]*)\}/s)[1];
+  const focus = css.match(/\.computer-search-jump:focus-visible \{([^}]*)\}/s)[1];
+  const borderToken = rule.match(/border: 1px solid var\((--[\w-]+)\)/)[1];
+  const focusToken = focus.match(/outline: 2px solid var\((--[\w-]+)\)/)[1];
+  for (const theme of [
+    base.match(/:root\[data-theme='light'\]\s*\{([^}]*)\}/s)[1],
+    base.match(/@media \(prefers-color-scheme: light\)\s*\{\s*:root:not\(\[data-theme\]\)\s*\{([^}]*)\}/s)[1],
+  ]) {
+    const token = (name) => theme.match(new RegExp(name + ': (#[0-9a-f]{6});'))[1];
+    for (const surface of ['--bg', '--bg-elev-1']) {
+      assert.ok(contrast(token(borderToken), token(surface)) >= 3, 'the shortcut boundary is visible');
+      assert.ok(contrast(token(focusToken), token(surface)) >= 3, 'the keyboard focus ring is visible');
+    }
+  }
+  assert.match(css, /@media \(forced-colors: active\) \{\s*\.computer-search-jump \{ border-color: ButtonText; color: ButtonText; background: ButtonFace; \}/);
+  assert.match(css, /\.computer-search-jump:focus-visible \{ border-color: Highlight; outline-color: Highlight; \}/);
+  assert.match(css, /\.computer-search-jumps \{[\s\S]*?flex-wrap: wrap;/);
+});
+
 test('native theme bridge receives only the normalized persisted theme', async () => {
   const previousWindow = globalThis.window;
   const calls = [];

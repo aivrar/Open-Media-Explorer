@@ -124,6 +124,97 @@ export function entrySearch(text, { paths = false } = {}) {
   } : null;
 }
 
+const searchHitCache = new WeakMap();
+const groupHitCache = new WeakMap();
+const folderTitleKeys = new WeakMap();
+
+// A query whose words each contain one of the previous query's words can
+// only match a subset of the previous hits ("at" -> "atb", "atb" -> "atb x").
+const narrows = (previous, words) => previous.every((word) => words.some((next) => next.includes(word)));
+
+/**
+ * The entries of `list` that a search matches, by entrySearch's rule (the
+ * keys prepareEntrySearch builds). One result per list is cached: the same
+ * query costs nothing, and a longer query only re-checks the previous hits.
+ * `has(entry)` answers in O(1); `folderHits(folder)` counts the hits inside
+ * a folderTree node in O(1) after one prefix-count pass over its root's
+ * entries (folders are `start`/`end` ranges of `root.entries`).
+ */
+export function computerSearchHits(list, text) {
+  const words = searchWords(normalize(String(text ?? '')));
+  if (!words.length || !list) return null;
+  const query = words.join(' ');
+  const previous = searchHitCache.get(list);
+  if (previous?.query === query) return previous;
+  const from = previous && narrows(previous.words, words) ? previous.hits : list;
+  const hits = [];
+  for (const entry of from) {
+    if (containsWords(entrySearchKey(entry).text, words)) hits.push(entry);
+  }
+  const hitSet = new Set(hits);
+  const prefixes = new WeakMap();
+  const rootPrefixes = (entries) => {
+    let prefix = prefixes.get(entries);
+    if (!prefix) {
+      prefix = new Uint32Array(entries.length + 1);
+      for (let index = 0; index < entries.length; index++) {
+        prefix[index + 1] = prefix[index] + (hitSet.has(entries[index]) ? 1 : 0);
+      }
+      prefixes.set(entries, prefix);
+    }
+    return prefix;
+  };
+  const result = {
+    query, words, hits, hitSet, rootPrefixes,
+    has: (entry) => hitSet.has(entry),
+    folderHits(folder) {
+      if (!hitSet.size || !Array.isArray(folder?.entries)) return 0;
+      const prefix = rootPrefixes(folder.entries);
+      const start = Math.max(0, Math.min(folder.start ?? 0, folder.entries.length));
+      const end = Math.max(start, Math.min(folder.end ?? folder.entries.length, folder.entries.length));
+      return prefix[end] - prefix[start];
+    },
+  };
+  searchHitCache.set(list, result);
+  return result;
+}
+
+/**
+ * Groups (artists, genres) a search shows: those whose name matches first,
+ * then those holding a matching entry (`hits` from computerSearchHits), each
+ * part in the list's own order. Without `hits` only names match. Cached per
+ * list for the last query.
+ */
+export function searchGroups(groups, text, hits = null) {
+  const named = groupSearch(text);
+  if (!named) return groups;
+  const cached = groupHitCache.get(groups);
+  if (cached?.text === text && cached.hits === hits) return cached.result;
+  const first = [];
+  const more = [];
+  for (const group of groups) {
+    if (named(group)) first.push(group);
+    else if (hits?.hitSet.size && group.entries?.some(hits.has)) more.push(group);
+  }
+  const result = more.length ? first.concat(more) : first;
+  groupHitCache.set(groups, { text, hits, result });
+  return result;
+}
+
+/** Matches folderTree nodes by their shown title (a rename counts at once). */
+export function folderSearch(text) {
+  const words = searchWords(normalize(String(text ?? '')));
+  return words.length ? (folder) => {
+    const title = folder?.title || '';
+    let cached = folderTitleKeys.get(folder);
+    if (cached?.title !== title) {
+      cached = { title, key: normalize(title) };
+      folderTitleKeys.set(folder, cached);
+    }
+    return containsWords(cached.key, words);
+  } : null;
+}
+
 export function rankedComputerEntries(entries, text, limit, available) {
   const query = normalize(text).trim();
   const words = searchWords(query);
