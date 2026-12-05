@@ -376,7 +376,7 @@ for (const [mode, pending] of [
   });
 }
 
-test('entering reduced motion keeps a full flash ledger and refuses Shockwave', async () => {
+test('entering reduced motion keeps a full flash ledger and stops Shockwave firings', async () => {
   const clock = createClockHarness();
   const analyser = simulatedAnalyser({ track: danceTrack({ bpm: 175, busy: true }), clock: clock.io.clock });
   const stars = sceneById('islamic_stars');
@@ -403,12 +403,13 @@ test('entering reduced motion keeps a full flash ledger and refuses Shockwave', 
     }
     assert.equal(session.loop.mode, LOOP_MODES.live);
     assert.equal(limiter.inWindow, 3);
-    const refused = session.fx.chain.stats.triggersRefused;
+    const { triggers, triggersRefused } = session.fx.chain.stats;
     motion.set(true);
     assert.equal(session.loop.mode, LOOP_MODES.still);
     assert.equal(limiter.inWindow, 3);
     assert.equal(limiter.ledger.total, 3);
-    assert.equal(session.fx.chain.stats.triggersRefused, refused + 1);
+    assert.equal(session.fx.chain.stats.triggers, triggers, 'the still draw cannot fire Shockwave');
+    assert.equal(session.fx.chain.stats.triggersRefused, triggersRefused, 'the still draw skips trigger admission');
     assert.equal(limiter.charge(), false);
     assert.equal(limiter.ledger.total, 3);
   } finally {

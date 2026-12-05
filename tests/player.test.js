@@ -377,6 +377,7 @@ test('the Tuner keeps the video band between TV stations and releases it for rad
   const video = elements['video-el'];
   const audio = elements['audio-el'];
   const sizeButton = document.register(new FakeElement('video-size-btn'));
+  const { veil, message } = registerVideoVeil(document);
   video.hidden = true;
   globalThis.document = document;
   globalThis.window = {};
@@ -461,10 +462,15 @@ test('the Tuner keeps the video band between TV stations and releases it for rad
   await changingStation;
   assert.equal(video.hidden, false);
   assert.equal(reserved(), true);
+  const switchingPicture = tuner.picture;
+  assert.ok(switchingPicture);
   await player.playItem({ ...television('failed-tv'), stream_url: '' });
   layout.sync();
-  assert.equal(video.hidden, true);
-  assert.ok(tuner.placeholder);
+  assert.equal(video.hidden, false);
+  assert.equal(veil.dataset.veilError, 'true');
+  assert.match(message.textContent, /No stream URL/);
+  assert.deepEqual(tuner.picture, switchingPicture, 'the error veil keeps the TV band in place');
+  assert.equal(tuner.placeholder, null);
   assert.equal(reserved(), true);
   getState().settings = { ...settings, videoSize: 'normal' };
   emit('settings-change', getState().settings);
@@ -533,6 +539,7 @@ test('floating video clearance survives hand-over and ends when no picture arriv
   const { app } = elements;
   const video = elements['video-el'];
   const { mode } = getState();
+  const { dock, veil, message } = registerVideoVeil(document);
   const properties = new Map();
   const observer = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
   let reportSize;
@@ -652,18 +659,21 @@ test('floating video clearance survives hand-over and ends when no picture arriv
   const failed = player.playItem(television('failed'));
   assert.equal(clearance(), 188);
   await failed;
-  assert.equal(switching(), false);
   assert.equal(video.hidden, false, 'the failed attached stream still shows its box');
+  assert.equal(veil.dataset.veilError, 'true');
+  assert.ok(message.textContent);
   assert.equal(state(), 'released');
   assert.equal(clearance(), 0);
   video.playError = null;
 
-  await startPicture('before-unavailable');
+  // The next attempt starts from the error dock, with no decoded picture.
   const unavailable = player.playItem({ ...television('unavailable'), stream_url: '' });
-  assert.equal(clearance(), 188);
+  assert.equal(state(), 'reserved');
   await unavailable;
-  assert.equal(video.hidden, true);
-  assert.equal(switching(), false);
+  assert.equal(video.hidden, false, 'the error is also visible before attachment');
+  assert.equal(veil.dataset.veilError, 'true');
+  assert.match(message.textContent, /No stream URL/);
+  assert.equal(state(), 'released');
   assert.equal(clearance(), 0);
 
   await startPicture('before-audio-only');
@@ -691,7 +701,6 @@ test('floating video clearance survives hand-over and ends when no picture arriv
   assert.equal(clearance(), 188);
 
   await t.test('audio plays during the dock fade and a new video cancels dismissal', async () => {
-    const dock = document.register(new FakeElement('video-dock'));
     window.matchMedia = () => ({ matches: false });
     const leaving = () => dock.classList.contains('is-leaving');
     const endOpacity = () => dock.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName: 'opacity' }));
@@ -740,6 +749,15 @@ test.after(() => {
   if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
   else delete globalThis.navigator;
 });
+
+function registerVideoVeil(document) {
+  const dock = document.register(new FakeElement('video-dock'));
+  const veil = new FakeElement();
+  const message = new FakeElement();
+  dock.querySelector = (selector) => selector === '.video-veil' ? veil : null;
+  veil.querySelector = (selector) => selector === '.video-veil-message' ? message : null;
+  return { dock, veil, message };
+}
 
 function apiResponse(status, payload) {
   return new Response(JSON.stringify(payload), {

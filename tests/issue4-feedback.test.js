@@ -124,10 +124,12 @@ test('a visible video leaves room in the other tabs even in fullscreen', async (
 
 test('only the Tuner positions the original dock from the predicted picture', async () => {
   const css = await read('src/styles/tuner.css');
-  const dock = css.match(/#view-host\[data-mode='tuner'\] ~ \.video-dock \{([^}]*)\}/)[1];
+  const rule = css.match(/#view-host\[data-mode='tuner'\] ~ \.video-dock:not\(:fullscreen\) \{([^}]*)\}/);
+  assert.ok(rule, 'the predicted picture positions the windowed dock');
+  const [, dock] = rule;
   for (const edge of ['left', 'bottom', 'width']) assert.ok(dock.includes('--tuner-picture-' + edge));
   assert.match(dock, /var\(--player-h\)/);
-  assert.match(css, /video:where\(:not\(:fullscreen\)\) \{\s*height: var\(--tuner-picture-height\);/);
+  assert.match(css, /:where\(#view-host\[data-mode='tuner'\]\) ~ \.video-dock:where\(:not\(:fullscreen\)\) video \{\s*height: var\(--tuner-picture-height\);/);
   assert.doesNotMatch(css, /var\(--video-(?:height|clearance)\b/);
 });
 
@@ -269,7 +271,7 @@ test('the TV placeholder paints decoded artwork for the tuned station and follow
   image.dataset.stationId = item.id;
   paintTunerPlaceholder(parts, item, item, image);
   assert.equal(parts.placeholderName.textContent, 'France 24');
-  assert.equal(parts.placeholderStatus.textContent, 'Loading…');
+  assert.equal(parts.placeholderStatus.textContent, 'Loading\u2026');
   const [drawn, ...coords] = ctx.drawImage.mock.calls[0].arguments;
   assert.equal(drawn, image);
   coords.forEach((value, i) => assert.ok(Math.abs(value - [0, 28, 112, 56][i]) < 1e-7));

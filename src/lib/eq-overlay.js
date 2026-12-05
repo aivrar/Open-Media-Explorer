@@ -645,10 +645,10 @@ function buildOverlay() {
     wheel.px -= notches * WHEEL_NOTCH_PX;
     const { kind } = slider.dataset;
     const value = controlValue(slider);
-    // Wheel up turns the control up.
+    // Follow the big Tuner dial: positive delta (wheel down) turns clockwise / up.
     setControl(slider, kind === 'q'
-      ? eqKnobValue('q', eqKnobAngle('q', value) - notches * KNOB_Q_WHEEL_DEG)
-      : value - notches * EQ_GAIN_STEP_DB);
+      ? eqKnobValue('q', eqKnobAngle('q', value) + notches * KNOB_Q_WHEEL_DEG)
+      : value + notches * EQ_GAIN_STEP_DB);
   }, { passive: false });
 
   let drag = null;

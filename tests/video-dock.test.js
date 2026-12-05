@@ -13,5 +13,6 @@ test('floating frame and overlays share one height-limited intrinsic width at ei
   assert.match(dock, /border-radius: 10px;\s*overflow: clip/);
   assert.doesNotMatch(dock + video, /box-shadow:/);
   assert.match(read('src/lib/player.js'), /setProperty\('--picture-ratio', String\(videoWidth \/ videoHeight\)\)/);
-  assert.match(read('src/styles/tuner.css'), /~ \.video-dock \{[^}]*max-width: none;[^}]*width: var\(--tuner-picture-width\)/);
+  assert.match(read('src/styles/tuner.css'),
+    /#view-host\[data-mode='tuner'\] ~ \.video-dock:not\(:fullscreen\) \{[^}]*max-width: none;[^}]*width: var\(--tuner-picture-width\)/);
 });

@@ -63,7 +63,7 @@ export function fxComboFrom(shuffle, items, ids, {
 }) {
   const chosen = fxOrder(items, ids).slice(0, most);
   const previous = !fresh && current?.intensity === intensity ? current : null;
-  const combo = shuffle.buildSeeded(chosen, previous?.seed, { intensity, mood: previous?.mood });
+  const combo = shuffle.buildSeeded(chosen, previous?.seed, { intensity });
   const kept = new Set();
   if (previous?.seed) {
     for (const item of combo.fx) {

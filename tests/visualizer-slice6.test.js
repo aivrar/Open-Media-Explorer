@@ -2094,6 +2094,15 @@ test('in the tab: the cap cuts a shuffled set of overlays to what is drawn, but 
 });
 /* ---------------- Pairs never drawn together ---------------- */
 
+function assertFxAvailability(session, id, description = null) {
+  const box = session.fx.boxes.get(id);
+  assert.equal(box.getAttribute('aria-description'), description, id);
+  const field = session.panel.descendants().find((node) => node.children.includes(box));
+  assert.ok(field, id);
+  assert.equal(field.classList.contains('viz-fx-unavailable'), description !== null, id);
+  assert.equal(box.disabled, false, id);
+}
+
 test('a pair never combined (FX_CLASHES): of two chosen only the first in the chain is drawn, on any scene; the other stays chosen; a scene that drops one draws the other', () => {
   const tunnel = SCENES.find((scene) => scene.id === 'tunnel');
   const plasma = SCENES.find((scene) => scene.id === 'plasma');
@@ -2131,14 +2140,14 @@ test('in the tab: a pair ticked by hand in either order, restored from the setti
     assert.deepEqual(session.fx.combo.ids, ['palette_map', 'halftone'], `${order.join(' then ')}: both stay chosen`);
     assert.deepEqual(session.fx.chain.ids, ['palette_map'], `${order.join(' then ')}: one drawn`);
     assert.equal(session.fx.boxes.get('halftone').checked, true);
-    assert.equal(session.fx.boxes.get('halftone').getAttribute('aria-disabled'), 'true');
-    assert.equal(session.fx.boxes.get('palette_map').getAttribute('aria-disabled'), 'false');
+    assertFxAvailability(session, 'halftone', FX_TEXT.notWith('Palette Map'));
+    assertFxAvailability(session, 'palette_map');
     assert.ok(session.fx.note.textContent.includes(FX_TEXT.pairHere), session.fx.note.textContent);
     // Untick the drawn one: the other comes in.
     change(session.fx.boxes.get('palette_map'), false);
     await m.play(SETTLE_MS);
     assert.deepEqual(session.fx.chain.ids, ['halftone']);
-    assert.equal(session.fx.boxes.get('halftone').getAttribute('aria-disabled'), 'false');
+    assertFxAvailability(session, 'halftone');
     assert.ok(!session.fx.note.textContent.includes(FX_TEXT.pairHere));
     session.destroy();
   }
@@ -2150,7 +2159,8 @@ test('in the tab: a pair ticked by hand in either order, restored from the setti
     m.start();
     await m.play(SETTLE_MS);
     assert.deepEqual(session.fx.chain.ids, drawn, `reload: ${set.join('+')}`);
-    assert.equal(session.fx.boxes.get(greyed).getAttribute('aria-disabled'), 'true');
+    const partner = CATALOG6.find((fx) => fx.id === drawn[0]);
+    assertFxAvailability(session, greyed, FX_TEXT.notWith(partner.label));
     session.destroy();
   }
   // Recalled from a favourite (the favourites shuffle).
@@ -2217,7 +2227,7 @@ test('in the tab: the first of a pair failing here never holds its partner back;
     await m.play(SETTLE_MS);
     assert.deepEqual(session.fx.failedIds, [first]);
     assert.deepEqual(session.fx.drawn, [second], `${first} failed: ${second} drawn`);
-    assert.equal(session.fx.boxes.get(second).getAttribute('aria-disabled'), 'false');
+    assertFxAvailability(session, second);
     assert.ok(!session.fx.note.textContent.includes(FX_TEXT.pairHere), session.fx.note.textContent);
     session.destroy();
   }

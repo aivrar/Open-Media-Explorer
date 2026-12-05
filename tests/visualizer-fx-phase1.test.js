@@ -675,8 +675,11 @@ test('hand-picked and mood-shuffled effect sets recall their saved base values',
   for (const mood of ['calm', 'energetic']) {
     const shuffle = newShuffle(3, 4);
     const combo = shuffle.next({ intensity: 'normal', mood, density: 'wild' });
-    const recalled = shuffle.buildSeeded(combo.ids, combo.seed, { intensity: 'normal' });
-    assert.deepEqual(recalled.fx.map((item) => item.values), combo.fx.map((item) => item.values));
+    const [saved] = toggleFxFavourite([], combo).list;
+    const parsed = parseFxFavourite(saved);
+    assert.equal(parsed.seed, combo.seed);
+    const recalled = shuffle.buildSeeded(parsed.ids, parsed.seed, { intensity: 'normal', density: 'wild' });
+    assert.deepEqual(recalled.fx, combo.fx);
   }
 });
 

@@ -379,20 +379,21 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()), se
    * effect's from seededRandom(fxSeedForId(seed, id)) at the Strength asked
    * for (`context.strength` or `context.intensity`: 'subtle' | 'normal' |
    * 'strong'), so another effect beside it never changes them; the links
-   * from the seed too. `context.mood` leans the strength ranges as next()
-   * does (none for a saved set: its values follow only the Strength). The
-   * combo carries its seed (and the mood it was drawn with).
+   * from the seed too. The seed records a calm or energetic roll so a
+   * favorite can recall its strength and link amounts at the chosen Strength.
+   * Unmarked seeds use the original uniform draws.
    */
   function buildSeeded(ids, seed = null, context = {}) {
-    const used = typeof seed === 'string' && seed ? seed : newSeed();
+    const [baseSeed, savedMood] = (typeof seed === 'string' && seed ? seed : newSeed()).split('~');
+    const mood = savedMood ?? context.mood;
+    const used = mood === 'calm' || mood === 'energetic' ? `${baseSeed}~${mood}` : baseSeed;
     const intensity = normalizeFxIntensity(context.strength ?? context.intensity);
     const budget = FX_BUDGETS[intensity];
-    const { mood } = context;
     // Wild (fx-density.js linkBoost) uses every link slot.
     const boost = fxDensityProfile(context.density).linkBoost;
     const list = chain.filter((fx) => ids.includes(fx.id))
-      .map((fx) => ({ fx, values: fxValues(fx, seededRandom(fxSeedForId(used, fx.id)), budget.strength, mood) }));
-    const links = fxLinks(list, seededRandom(fxSeedForId(used, LINKS_STREAM)), {
+      .map((fx) => ({ fx, values: fxValues(fx, seededRandom(fxSeedForId(baseSeed, fx.id)), budget.strength, mood) }));
+    const links = fxLinks(list, seededRandom(fxSeedForId(baseSeed, LINKS_STREAM)), {
       max: Math.max(budget.links, Math.round(FX_MAX_ACTIVE * boost)), amountScale: budget.amount, swell: swellLinks, mood,
     });
     return {
@@ -404,7 +405,6 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()), se
       cost: list.reduce((sum, item) => sum + FX_COST_UNITS[item.fx.cost], 0),
       intensity,
       seed: used,
-      ...(mood ? { mood } : {}),
     };
   }
 
@@ -413,9 +413,10 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()), se
    *  `context.avoidSeed`, the one showing), so fresh values and links.
    *  `context` as buildSeeded (strength or intensity, mood, density). */
   function rerollValues(ids, context = {}) {
+    const avoidSeed = context.avoidSeed?.split('~')[0];
     let seed = newSeed();
-    for (let tries = 0; seed === context.avoidSeed && tries < 8; tries += 1) seed = newSeed();
-    if (seed === context.avoidSeed) {
+    for (let tries = 0; seed === avoidSeed && tries < 8; tries += 1) seed = newSeed();
+    if (seed === avoidSeed) {
       seed = ((Number.parseInt(seed, 36) + 1) % 36 ** seed.length).toString(36).padStart(seed.length, '0');
     }
     return buildSeeded(ids || [], seed, context);
@@ -504,7 +505,7 @@ export function createFxShuffle({ catalog, random = seededRandom(Date.now()), se
     // they were); the values and links shown come from the set's own seed,
     // so a star gives them again.
     build(ids, context.intensity, random, mood);
-    return buildSeeded(ids, null, { intensity: context.intensity, density: context.density });
+    return buildSeeded(ids, null, { intensity: context.intensity, density: context.density, mood });
   }
 
   /** `combo` is now showing: remembered against repeats. */

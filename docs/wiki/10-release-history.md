@@ -4,6 +4,17 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.12
+
+**Visualizer Overlays and Effects** overhaul: 8 new GPU shader overlays (Rose Window, Guilloche, Neon
+Wire, Phyllotaxis, Poincare Lace, Prism Veil, Liquid Ribbons, Moire Lens), 2 new flash-safe post-FX
+(Chroma Ghost, Tempo Ripple), Normal / Wild shuffle for both, standalone favorites, tempo-coupled FX
+clock and safe parameter creep. The **Computer tab** gets a stride-snapped docked right rail with
+anchored bottom video. IPTV gets smooth channel transitions, dock fullscreen and a **Commercial**
+button. Also: one shared mousewheel direction for all rotary knobs (Tuner tone knobs and Equalizer knobs match the big Tuner dial), Picture popover, Equalizer Bypass, Audiobook Shuffle leaks,
+Now Playing fade, and Media Pack export URL filtering with withheld-reason counts.
+[Release notes](../RELEASE_NOTES_0.2.12.md)
+
 ## v0.2.11
 
 **Visualizer Trip Machine** overhaul: Menger Citadel speeding-blur fix, deeper curated fractal dives

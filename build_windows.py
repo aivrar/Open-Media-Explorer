@@ -22,7 +22,7 @@ DIST_DIR = ROOT / "dist"
 BUILD_DIR = ROOT / "build"
 LOCAL_CACHE_DIR = BUILD_DIR / "local-cache"
 OUTPUT_DIR = DIST_DIR / "WorldMediaWindows"
-ARCHIVE_PATH = DIST_DIR / "WorldMediaWindows-0.2.11-portable.zip"
+ARCHIVE_PATH = DIST_DIR / "WorldMediaWindows-0.2.12-portable.zip"
 PYTHON_VERSION = "3.13.14"
 PYTHON_ARCHIVE = f"python-{PYTHON_VERSION}-embed-amd64.zip"
 PYTHON_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/{PYTHON_ARCHIVE}"
@@ -155,7 +155,7 @@ def write_runtime_configuration() -> None:
     shutil.copy2(ASSET_DIR / "embedded" / "sitecustomize.py", site_packages / "sitecustomize.py")
     manifest = {
         "application": "World Media",
-        "version": "0.2.11",
+        "version": "0.2.12",
         "python": PYTHON_VERSION,
         "python_archive": PYTHON_ARCHIVE,
         "python_archive_sha256": PYTHON_SHA256,

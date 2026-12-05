@@ -23,7 +23,6 @@ export { VISUALIZER_FX_FAVOURITES_MAX, VISUALIZER_FX_FAVOURITE_IDS_MAX };
  *  many (and always one fewer than the list, so there is a pick). */
 export const FX_FAVOURITE_RECENT = 6;
 const SEED_LENGTH = 6;
-const SEED = /^[a-z0-9]{1,8}$/;
 
 /** { ids, seed } of a saved set's string (seed: null for none), or null. */
 export function parseFxFavourite(value) {
@@ -41,7 +40,9 @@ export function formatFxFavourite(ids, seed = null) {
   }
   if (!list.length || list.length > VISUALIZER_FX_FAVOURITE_IDS_MAX) return null;
   list.sort();
-  const text = typeof seed === 'string' && SEED.test(seed) ? `${list.join('+')}@${seed}` : list.join('+');
+  const text = list.join('+');
+  const seeded = typeof seed === 'string' ? `${text}@${seed}` : '';
+  if (parseFxFavourite(seeded)) return seeded;
   return parseFxFavourite(text) ? text : null;
 }
 

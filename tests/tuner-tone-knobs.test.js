@@ -376,11 +376,20 @@ test('mounted knobs follow preset previews and scope, capture rotary drag and an
   assert.equal(bassKnob.classList.contains('is-pointer-input'), false);
 
   assert.equal(trebleKnob.getAttribute('aria-valuetext'), 'Treble +6 dB');
+  // Wheel follows the big Tuner dial: deltaY > 0 is clockwise (value up), deltaY < 0 counter-clockwise (value down).
+  const trebleAngle = () => trebleKnob.querySelector('svg').querySelector('.dial-body').getAttribute('transform');
+  assert.equal(trebleAngle(), 'rotate(67.5 200 200)');
   dispatch(trebleKnob, 'wheel', { deltaY: 3, deltaMode: 1 });
-  assert.equal(trebleKnob.getAttribute('aria-valuetext'), 'Treble +5.5 dB');
+  assert.equal(trebleKnob.getAttribute('aria-valuetext'), 'Treble +6.5 dB');
+  assert.equal(trebleAngle(), 'rotate(73.125 200 200)');
   dispatch(trebleKnob, 'wheel', { deltaY: -100, deltaMode: 0 });
   assert.equal(trebleKnob.getAttribute('aria-valuetext'), 'Treble +6 dB');
-  const wheel = dispatch(trebleKnob, 'wheel', { deltaY: -3, deltaMode: 1 });
+  assert.equal(trebleAngle(), 'rotate(67.5 200 200)');
+  dispatch(trebleKnob, 'wheel', { deltaY: -3, deltaMode: 1 });
+  assert.equal(trebleKnob.getAttribute('aria-valuetext'), 'Treble +5.5 dB');
+  dispatch(trebleKnob, 'wheel', { deltaY: 100, deltaMode: 0 });
+  assert.equal(trebleKnob.getAttribute('aria-valuetext'), 'Treble +6 dB');
+  const wheel = dispatch(trebleKnob, 'wheel', { deltaY: 3, deltaMode: 1 });
   assert.equal(wheel.defaultPrevented, true);
   assert.equal(trebleKnob.classList.contains('is-pointer-input'), true);
   dispatch(document, 'keydown', { key: 'Tab' });

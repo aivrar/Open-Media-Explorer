@@ -648,10 +648,9 @@ function releaseVideoClearance() {
   if (videoClearanceTimer !== null) setVideoClearance('released');
 }
 
-function reserveVideoClearance(item) {
-  const expected = expectsPicture(item);
-  if (expected && videoClearanceTimer !== null) return;
-  if (!expected || elements.video.hidden || !hasPicture(elements.video)) {
+function reserveVideoClearance(keepVideo) {
+  if (keepVideo && videoClearanceTimer !== null) return;
+  if (!keepVideo) {
     setVideoClearance();
     return;
   }
@@ -2346,9 +2345,10 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   const measureId = isComputerMusic(item) && levellingMode(getState().settings) !== 'off'
     ? item._extra?.computer?.id : null;
   loudnessRequests.retain(measureId);
-  reserveVideoClearance(item);
   const pictureExpected = expectsPicture(item);
   const keepVideo = pictureExpected && !elements.video.hidden && !!$('app')?.classList.contains('has-video');
+  // A retry can keep the provisional dock after its old picture is gone.
+  reserveVideoClearance(keepVideo);
   if (keepVideo) {
     cancelVideoFade?.();
     const app = $('app');

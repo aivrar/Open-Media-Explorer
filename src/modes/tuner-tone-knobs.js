@@ -105,9 +105,9 @@ function makeToneKnob(tone, announce, signal) {
     knob.classList.add('is-pointer-input');
     if (event.ctrlKey) return;
     event.preventDefault();
-    // Three lines are a standard notch. Wheel-up has a negative delta.
+    // Three lines are a standard notch. Follow the big Tuner dial: positive delta turns clockwise.
     const steps = wheelSteps(wheel, event, 100 / 3);
-    if (steps && turnTunerTone(tone, value - steps * EQ_GAIN_STEP_DB)) announceValue();
+    if (steps && turnTunerTone(tone, value + steps * EQ_GAIN_STEP_DB)) announceValue();
   }, { passive: false, signal });
   knob.addEventListener('keydown', (event) => {
     const target = keyValue(tone, value, event.key);

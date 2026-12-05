@@ -525,14 +525,14 @@ test('knob drag and wheel turn the real range input and redraw the EQ curve', ()
     flushEqPersistence();
     assert.equal(loadEqState().global.preamp, 3);
 
-    const up = fire(root, 'wheel', knob, { deltaY: -100, deltaX: 0, deltaMode: 0 });
+    const up = fire(root, 'wheel', knob, { deltaY: 100, deltaX: 0, deltaMode: 0 });
     assert.equal(up.defaultPrevented, true, 'the modal does not scroll under the knob');
     assert.equal(slider.value, '3.5');
-    fire(root, 'wheel', knob, { deltaY: 3, deltaX: 0, deltaMode: 1 });
-    assert.equal(slider.value, '3', 'three lines are one notch down');
-    fire(root, 'wheel', knob, { deltaY: 40, deltaX: 0, deltaMode: 0 });
+    fire(root, 'wheel', knob, { deltaY: -3, deltaX: 0, deltaMode: 1 });
+    assert.equal(slider.value, '3', 'three lines up are one notch counter-clockwise');
+    fire(root, 'wheel', knob, { deltaY: -40, deltaX: 0, deltaMode: 0 });
     assert.equal(slider.value, '3', 'small touchpad deltas add up first');
-    fire(root, 'wheel', knob, { deltaY: 60, deltaX: 0, deltaMode: 0 });
+    fire(root, 'wheel', knob, { deltaY: -60, deltaX: 0, deltaMode: 0 });
     assert.equal(slider.value, '2.5');
     const zoom = fire(root, 'wheel', knob, { deltaY: -100, deltaX: 0, deltaMode: 0, ctrlKey: true });
     assert.equal(zoom.defaultPrevented, false);
@@ -541,13 +541,13 @@ test('knob drag and wheel turn the real range input and redraw the EQ curve', ()
 
     slider.dataset = { kind: 'q', index: '0' };
     change(1);
-    fire(root, 'wheel', knob, { deltaY: -100, deltaX: 0, deltaMode: 0 });
+    fire(root, 'wheel', knob, { deltaY: 100, deltaX: 0, deltaMode: 0 });
     flushEqPersistence();
-    assert.ok(loadEqState().global.q[0] > 1, 'wheel up widens Q');
+    assert.ok(loadEqState().global.q[0] > 1, 'wheel down (clockwise) widens Q');
 
     slider.dataset = { kind: 'band', index: '0' };
     change(0);
-    fire(root, 'wheel', slider, { deltaY: -200, deltaX: 0, deltaMode: 0 });
+    fire(root, 'wheel', slider, { deltaY: 200, deltaX: 0, deltaMode: 0 });
     flushEqPersistence();
     assert.equal(loadEqState().global.bands[0], 1, 'two notches over a band fader add 1 dB');
   });

@@ -267,7 +267,8 @@ export function normalizeVisualizerOverlayFavourites(value) {
 /** Saved effect sets on their own (`visualizerFxFavourites`; effects phase 1,
  *  visualizer/fx-favourites.js): up to VISUALIZER_FX_FAVOURITE_IDS_MAX effect
  *  ids, sorted, joined by "+", then "@" and the seed their values are drawn
- *  from when there is one ("hue_wave+kaleido_spin@k3f9z1"). Any id of the
+ *  from when there is one ("hue_wave+kaleido_spin@k3f9z1"). A seed can
+ *  carry the mood of the original roll, such as "k3f9z1~calm". Any id of the
  *  shape is kept, so one from a later build survives a visit here. Oldest
  *  first, at most VISUALIZER_FX_FAVOURITES_MAX. */
 export const VISUALIZER_FX_FAVOURITES_MAX = 64;
@@ -276,7 +277,7 @@ export const VISUALIZER_FX_FAVOURITE_IDS_MAX = 3;
 export const VISUALIZER_FX_POOLS = Object.freeze(['all', 'favourites']);
 /** How full the FX shuffle's sets are (visualizer/fx-density.js). */
 export const VISUALIZER_FX_DENSITIES = Object.freeze(['normal', 'wild']);
-const FX_FAVOURITE = new RegExp(`^(${FX_ID}(?:[+]${FX_ID}){0,${VISUALIZER_FX_FAVOURITE_IDS_MAX - 1}})(?:@([a-z0-9]{1,8}))?$`);
+const FX_FAVOURITE = new RegExp(`^(${FX_ID}(?:[+]${FX_ID}){0,${VISUALIZER_FX_FAVOURITE_IDS_MAX - 1}})(?:@([a-z0-9]{1,8}(?:~(?:calm|energetic))?))?$`);
 
 /** { ids, seed } of a saved effect set's string (seed: null for none), or
  *  null (empty, too many, an effect twice, another shape). */
