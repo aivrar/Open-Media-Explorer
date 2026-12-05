@@ -100,7 +100,8 @@ test('the 0.1.12 overlay list excludes later additions', () => {
   assert.deepEqual(newer, [...Object.keys(HELD_OVERLAY_ROWS),
     'chroma_mandala', 'flower_of_life', 'hypno_spirals', 'beat_halos', 'dreamcatcher', 'floating_prisms',
     'spiro_lace', 'aurora_curtains', 'fractal_ferns', 'lissajous_rings', 'stardust_trails', 'sonic_frame',
-    'sacred_filigree', 'gothic_rosette', 'infinity_scrolls', 'temple_coffer', 'mobius_ribbons', 'chrome_caustics']);
+    'sacred_filigree', 'gothic_rosette', 'infinity_scrolls', 'temple_coffer', 'mobius_ribbons', 'chrome_caustics',
+    'rose_window', 'guilloche', 'neon_wire', 'phyllotaxis', 'poincare_lace', 'prism_veil', 'liquid_ribbons', 'moire_lens']);
   for (const id of newer) assert.equal(olderReleaseReadsOverlay(id), false, id);
   // Its five blend letters only.
   for (const letter of 'asmod') assert.equal(olderReleaseReadsOverlay(`petals~${letter}`), true, letter);
@@ -257,6 +258,8 @@ test('a change of the overlay set in 0.1.12 wins over the copy kept beside it', 
   assert.deepEqual(backHere(visit0112(newer)).overlaySet, ['petals~c', 'orbits']);
   // A set saved before the copy existed (the field alone) is read as it is.
   assert.deepEqual(mergedVisualizerOverlaySet(['petals~l', 'rings'], undefined), ['petals~l', 'rings']);
+  assert.deepEqual(mergedVisualizerOverlaySet(undefined, ['rings', 'future_shader~qv']), ['rings', 'future_shader~qv']);
+  assert.deepEqual(mergedVisualizerOverlaySet([], ['rings', 'future_shader~qv']), [], 'an explicit clear from 0.1.12 takes effect');
   assert.deepEqual(normalizeVisualizerExtras({ visualizerOverlaySet: ['petals~l'] }).visualizerOverlaySetAll, ['petals~l']);
 });
 
@@ -285,9 +288,11 @@ test('sizes and limits: one limit for both kinds, a star added in 0.1.12 at the 
   assert.equal(normalizeVisualizerFavourites(longest).length, VISUALIZER_FAVOURITES_MAX);
   const bytes = JSON.stringify(visualizerFavouritesToSave(longest)).length;
   assert.ok(bytes < 64 * 1024, `${bytes} bytes`);
-  // The overlay set: three at most in each field.
-  const set = visualizerOverlaySetToSave(['rings', 'petals~l', 'orbits', 'matrix']);
-  assert.deepEqual(set, { visualizerOverlaySet: ['rings'], visualizerOverlaySetAll: ['rings', 'petals~l', 'orbits'] });
+  // The overlay set: six at most here, three at most (that it reads) for 0.1.12.
+  const set = visualizerOverlaySetToSave(['rings', 'petals~l', 'orbits', 'matrix', 'lasers', 'plexus', 'ripples']);
+  assert.deepEqual(set, {
+    visualizerOverlaySet: ['rings', 'matrix', 'lasers'], visualizerOverlaySetAll: ['rings', 'petals~l', 'orbits', 'matrix', 'lasers', 'plexus'],
+  });
 });
 
 test('looking forward: an unknown blend letter or overlay drops that blend-in or that overlay, never the favorite', () => {
@@ -327,7 +332,7 @@ test('the Visualizer reads the whole lists and saves both fields each time', () 
   assert.equal(index.match(/saveSettings\?\.\(visualizerFavouritesToSave\(favourites\)\)/g).length, 1);
   assert.match(index, /favourites = favouritesSaved\(extras\);\n    const fields = visualizerFavouritesToSave\(favourites\);\n/);
   assert.match(index, /saveSettings\?\.\(fields\);/);
-  assert.equal(index.match(/saveSettings\?\.\(visualizerOverlaySetToSave\(overlaySet\)\)/g).length, 1);
+  assert.match(index, /const saved = visualizerOverlaySetToSave\(manualOverlayTokens\([^\n]+\)\);\n    overlaySet = saved\.visualizerOverlaySetAll;[\s\S]*?saveSettings\?\.\(saved\);/);
   // Read: both fields put together the same way at the start and on a change.
   assert.match(index, /const favouritesSaved = \(settings\) => favouritesFromSaved\(\n    settings\.visualizerFavourites,\n    settings\.visualizerFavouritesAll,/);
   assert.match(index, /const moreFavourites = favouritesSaved\(more\);/);

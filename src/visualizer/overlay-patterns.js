@@ -10,7 +10,9 @@
  *
  * Rules every one keeps (the overlays' rules, overlay-catalog.js):
  *   - Real time, not frames: every motion is `time` (seconds) times a rate,
- *     or eased with exp(-dt / tau); the same at 15, 30 or 60 fps.
+ *     or eased with exp(-dt / tau); the same at 15, 30 or 60 fps. A rate
+ *     set by `speed` goes through overlay-phase.js advancePhase (exactly
+ *     time x speed while the speed holds; no jump when it creeps).
  *   - Cheap: no shadow blur (a canvas shadow is drawn again per shape);
  *     shapes batched into as few paths as the look needs; counts scaled by
  *     the quality (`env.detail`: 1 High, 0.75 Medium, 0.5 Low).
@@ -25,10 +27,27 @@
  *
  * Each: { params: { size, speed } ({ min, max, default }), create(), draw(ctx,
  * state, env) }. env: { w, h (the sheet), ph (the picture's height), time, dt,
- * values, sources, trigger(type), detail, hue }.
+ * values, sources, trigger(type), detail, hue, drive, trip } (trip: null, or
+ * overlay-trip.js patternTrip's turn, breath and ornament cross-fade).
  */
 
+import { advancePhase } from './overlay-phase.js';
+
 const TAU = Math.PI * 2;
+/** The overlay trip's turn and breath (overlay-trip.js patternTrip, in
+ *  env.trip) on a pattern, about (cx, cy). Its hue is in env.hue already
+ *  (overlay-layer.js). Nothing without a trip or while it is at rest; a
+ *  turn and a scale of a few per cent move light, they add none. */
+export function tripFrame(ctx, env, cx, cy) {
+  const trip = env.trip;
+  if (!trip) return;
+  const turn = trip.spin + trip.twist;
+  if (turn === 0 && trip.bloom === 1) return;
+  ctx.translate(cx, cy);
+  if (turn !== 0) ctx.rotate(turn);
+  if (trip.bloom !== 1) ctx.scale(trip.bloom, trip.bloom);
+  ctx.translate(-cx, -cy);
+}
 const clamp = (value, lo, hi) => (value < lo ? lo : (value > hi ? hi : value));
 /** Eased towards `target` with time constant `tau` (s) over `dt` (s). */
 const ease = (value, target, dt, tau) => value + (target - value) * (1 - Math.exp(-Math.max(0, dt) / tau));
@@ -56,7 +75,8 @@ const petals = {
     const cy = h / 2;
     const R = Math.min(w, h) * 0.46 * values.size;
     const rings = env.detail < 0.6 ? 2 : 3;
-    const t = time * values.speed;
+    const t = advancePhase(st, 't', time, env.dt, values.speed);
+    tripFrame(ctx, env, cx, cy);
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineJoin = 'round';
     for (let ring = 0; ring < rings; ring += 1) {
@@ -102,7 +122,7 @@ const ribbons = {
     st.swing = ease(st.swing, 0.25 + 0.75 * clamp(env.sources.mid || 0, 0, 1), env.dt, 0.6);
     const count = env.detail < 0.8 ? 3 : 4;
     const steps = Math.max(24, Math.round(64 * env.detail));
-    const t = time * values.speed;
+    const t = advancePhase(st, 't', time, env.dt, values.speed);
     const amp = h * 0.16 * values.size * st.swing;
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
@@ -140,8 +160,9 @@ const dotSpiral = {
     st.push = ease(st.push, clamp(env.sources.kick || 0, 0, 1), env.dt, 0.15);
     const n = Math.max(40, Math.round(160 * env.detail));
     const R = Math.min(w, h) * 0.48 * values.size * (1 + 0.06 * st.push);
-    const spin = time * values.speed * 0.25;
+    const spin = advancePhase(st, 't', time, env.dt, values.speed) * 0.25;
     const bands = 4;
+    tripFrame(ctx, env, w / 2, h / 2);
     ctx.globalCompositeOperation = 'lighter';
     for (let band = 0; band < bands; band += 1) {
       ctx.beginPath();
@@ -171,7 +192,7 @@ const contours = {
     const { w, h, time, values } = env;
     const rows = Math.max(6, Math.round((8 + 12 * values.size) * env.detail));
     const steps = Math.max(24, Math.round(56 * env.detail));
-    const t = time * values.speed * 0.35;
+    const t = advancePhase(st, 't', time, env.dt, values.speed) * 0.35;
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineWidth = Math.min(1, lineScale(env) * 1.2); // up to a pixel: drawn directly
     for (let group = 0; group < 2; group += 1) {
@@ -203,9 +224,11 @@ const starburst = {
     st.reach = ease(st.reach, clamp(env.sources.bass || 0, 0, 1), env.dt, 0.8);
     const rays = env.detail < 0.6 ? 16 : 24;
     const R = Math.hypot(w, h) * 0.5 * (0.45 + 0.55 * values.size) * (0.9 + 0.1 * st.reach);
-    const turn = time * values.speed * 0.05;
+    const phase = advancePhase(st, 't', time, env.dt, values.speed);
+    const turn = phase * 0.05;
     const cx = w / 2;
     const cy = h / 2;
+    tripFrame(ctx, env, cx, cy);
     const hue = env.hue + time * 5;
     const fill = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
     fill.addColorStop(0, hsl(hue, 75, 0.32));
@@ -215,7 +238,7 @@ const starburst = {
     ctx.beginPath();
     for (let k = 0; k < rays; k += 1) {
       const a = turn + (k / rays) * TAU;
-      const reach = R * (0.55 + 0.45 * (0.5 + 0.5 * Math.sin(time * values.speed * 0.4 + k * 2.3)));
+      const reach = R * (0.55 + 0.45 * (0.5 + 0.5 * Math.sin(phase * 0.4 + k * 2.3)));
       const half = (TAU / rays) * 0.18;
       ctx.moveTo(cx, cy);
       ctx.lineTo(cx + Math.cos(a - half) * reach, cy + Math.sin(a - half) * reach);
@@ -326,8 +349,9 @@ const harmonograph = {
     // qualities, and kept to a pixel wide (a wider line is outlined on the
     // processor first: 5 to 7 ms a frame on High with a soft halo).
     const points = Math.max(120, Math.round(360 * env.detail));
-    const t = time * values.speed * 0.08;
+    const t = advancePhase(st, 't', time, env.dt, values.speed) * 0.08;
     const A = Math.min(w, h) * 0.42 * values.size;
+    tripFrame(ctx, env, w / 2, h / 2);
     const f1 = 2 + 0.02 * Math.sin(t);
     const f2 = 3 + 0.015 * Math.cos(t * 0.7);
     const p1 = t * 1.3;
@@ -503,7 +527,7 @@ const ripples = {
     st.swell = ease(st.swell, clamp(env.sources.bass || 0, 0, 1), env.dt, 0.8);
     const rings = env.detail < 0.6 ? 4 : 6;
     const R = Math.hypot(w, h) * 0.5 * (0.5 + 0.5 * values.size) * (1 + 0.06 * st.swell);
-    const flow = time * values.speed * 0.05;
+    const flow = advancePhase(st, 't', time, env.dt, values.speed) * 0.05;
     const cx = w / 2;
     const cy = h / 2;
     ctx.globalCompositeOperation = 'lighter';
@@ -529,7 +553,7 @@ const fireflies = {
   draw(ctx, st, env) {
     const { w, h, time, values } = env;
     const count = Math.max(16, Math.round(48 * env.detail));
-    const t = time * values.speed;
+    const t = advancePhase(st, 't', time, env.dt, values.speed);
     const r = lineScale(env) * (2 + 3 * values.size);
     ctx.globalCompositeOperation = 'lighter';
     for (let level = 0; level < FIREFLY_LEVELS.length; level += 1) {
@@ -560,10 +584,11 @@ const orbits = {
     const { w, h, time, values } = env;
     st.open = ease(st.open, clamp(env.sources.mid || 0, 0, 1), env.dt, 0.7);
     const count = env.detail < 0.6 ? 2 : 3;
-    const t = time * values.speed;
+    const t = advancePhase(st, 't', time, env.dt, values.speed);
     const R = Math.min(w, h) * 0.44 * values.size;
     const cx = w / 2;
     const cy = h / 2;
+    tripFrame(ctx, env, cx, cy);
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineWidth = Math.min(1, lineScale(env) * 1.2);
     for (let k = 0; k < count; k += 1) {
@@ -606,8 +631,9 @@ function filigree(draw) {
       const radius = Math.min(env.w, env.h) * 0.45 * env.values.size;
       ctx.save();
       ctx.translate(env.w / 2, env.h / 2);
+      tripFrame(ctx, env, 0, 0);
       ctx.lineWidth = Math.min(1, lineScale(env));
-      draw(ctx, st, env, radius, env.time * env.values.speed);
+      draw(ctx, st, env, radius, advancePhase(st, 't', env.time, env.dt, env.values.speed));
       ctx.restore();
     },
   };
@@ -920,11 +946,27 @@ const sonicFrame = filigree((ctx, st, env, r, t) => {
 
 // Three named variations of each motif share the filigree envelope and
 // one-pixel stroke ceiling. Styles are discrete even for old saved values.
+// On the overlay trip a style morphs into the next by a cross-fade: both
+// drawn, their alphas summing to one (no more light than either alone).
 const ornamentParams = Object.freeze({ ...PARAMS, style: Object.freeze({ min: 0, max: 2, default: 0 }) });
 function ornament(draw) {
   const pattern = filigree((ctx, st, env, r, t) => {
     ctx.lineJoin = 'round';
-    draw(ctx, st, env, r, t, Math.round(env.values.style));
+    const trip = env.trip;
+    const mix = trip ? clamp(Number(trip.styleMix) || 0, 0, 1) : 0;
+    if (!(mix > 0)) {
+      draw(ctx, st, env, r, t, trip ? trip.styleA : Math.round(env.values.style));
+      return;
+    }
+    const alpha = ctx.globalAlpha;
+    ctx.save();
+    ctx.globalAlpha = alpha * (1 - mix);
+    draw(ctx, st, env, r, t, trip.styleA);
+    ctx.restore();
+    ctx.save();
+    ctx.globalAlpha = alpha * mix;
+    draw(ctx, st, env, r, t, trip.styleB);
+    ctx.restore();
   });
   return { ...pattern, params: ornamentParams };
 }

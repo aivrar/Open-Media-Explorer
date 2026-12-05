@@ -55,10 +55,13 @@ import { applyLinks } from './reactor.js';
 import { applyDrift } from './drift.js';
 import { fxDriftFor } from './fx-shuffle.js';
 import { FX_SYNC } from './fx-catalog.js';
-import { OVERLAY_EXTRA_BLENDS_RELEASED } from './overlay-catalog.js';
+import {
+  OVERLAY_BEND_MAX, OVERLAY_BLEND_SRC, OVERLAY_MODE_INDEX, OVERLAY_MODE_STRENGTH,
+} from './overlay-blend-glsl.js';
 import { FLASH_LIMITS } from './flash-limiter.js';
 import { COLOUR_DANCE_COUNTER, COLOUR_TRAVEL_GLSL } from './colour-travel.js';
 import { WARP_AMOUNT, WARP_DISSOLVE_SHADER, WARP_FEATHER, WARP_LAYER_MIX, WARP_SWIRL } from './warp-dissolve.js';
+import { createOverlayPasses } from './overlay-passes.js';
 
 /** Psychedelia's post-process.js audio pass (its AUDIO_PASS_SRC), as there. */
 export const REACTION_SRC = [
@@ -100,163 +103,12 @@ export const REACTION_SRC = [
 
 const BLIT_SRC = 'uniform sampler2D u_tex;\nvoid main() { gl_FragColor = texture2D(u_tex, v_uv); }';
 
-/** The blend modes' numbers in OVERLAY_BLEND_SRC (overlay-catalog.js OVERLAY_BLENDS). */
-export const OVERLAY_MODE_INDEX = Object.freeze({
-  add: 0, screen: 1, multiply: 2, soft: 3, difference: 4, lighten: 5, colour: 6,
-});
-/** How far each blend mode may go (its share of the overlay's own alpha):
- *  Difference and Multiply can turn a bright overlay over a bright scene into
- *  a large step of light, so they are held lower (measured, the overlay
- *  flash check). */
-export const OVERLAY_MODE_STRENGTH = Object.freeze({
-  add: 1, screen: 1, multiply: 0.8, soft: 1, difference: 0.6, lighten: 1, colour: 1,
-});
-/** The most the overlay bends the scene: uv offset per unit of the overlay's
- *  luminance slope (a share of the picture). */
-export const OVERLAY_BEND_MAX = 0.012;
-/** Mask from the scene's luminance: shown where it is between these. */
-export const OVERLAY_MASK_EDGES = Object.freeze([0.12, 0.55]);
-
-/** The added blend-ins' lines (overlay-catalog.js OVERLAY_EXTRA_BLENDS), in
- *  the shader while OVERLAY_EXTRA_BLENDS_RELEASED is on; off, it is the
- *  shader as it was before them.
- *  Colour keeps the scene's luma exactly: the overlay's chroma (its colour
- *  less its own luma, which has luma 0) is laid on the scene's luma and,
- *  where that leaves the 0..1 cube, shrunk toward grey just enough to fit
- *  (also luma 0); so mix(s, b, a) has the scene's luma at any a. */
-const EXTRA_BLEND_FUNCTIONS = [
-  'vec3 colourBlend(vec3 s, vec3 c) {',
-  '    float y = luma(s);',
-  '    vec3 d = c - vec3(luma(c));',
-  '    float k = 1.0;',
-  '    if (d.r > 1e-5) k = min(k, (1.0 - y) / d.r); else if (d.r < -1e-5) k = min(k, y / -d.r);',
-  '    if (d.g > 1e-5) k = min(k, (1.0 - y) / d.g); else if (d.g < -1e-5) k = min(k, y / -d.g);',
-  '    if (d.b > 1e-5) k = min(k, (1.0 - y) / d.b); else if (d.b < -1e-5) k = min(k, y / -d.b);',
-  '    return vec3(y) + d * max(k, 0.0);',
-  '}',
-];
-const EXTRA_BLEND_MODES = [
-  '    if (u_mode > 5.5) b = colourBlend(s, c);',
-  '    else if (u_mode > 4.5) b = max(s, c);',
-];
-
-/** The Colour blend-in for one pixel, as its shader computes it (for the
- *  tests): scene `s`, overlay `c` (straight, 0..1). Returns [r, g, b]. */
-export function overlayColourBlend(s, c) {
-  const luma = (v) => 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
-  const y = luma(s);
-  const yc = luma(c);
-  const d = c.map((v) => v - yc);
-  let k = 1;
-  for (const v of d) {
-    if (v > 1e-5) k = Math.min(k, (1 - y) / v);
-    else if (v < -1e-5) k = Math.min(k, y / -v);
-  }
-  return d.map((v) => y + v * Math.max(k, 0));
-}
-
-/** One blended overlay (overlay-layer.js blend sheet, uploaded to u_ov,
- *  premultiplied, its top row first) on the picture so far (u_tex).
- *  `extraBlends`: with the held blend-ins (overlayBlendSource). */
-export function overlayBlendSource({ extraBlends = OVERLAY_EXTRA_BLENDS_RELEASED } = {}) {
-  return OVERLAY_BLEND_LINES
-    .flatMap((line) => {
-      if (line === EXTRA_FUNCTIONS_AT) return extraBlends ? EXTRA_BLEND_FUNCTIONS : [];
-      if (line === EXTRA_MODES_AT) return extraBlends ? EXTRA_BLEND_MODES : [];
-      if (extraBlends && line === DIFFERENCE_LINE) return [line.replace('    if (', '    else if (')];
-      return [line];
-    })
-    .join('\n');
-}
-const EXTRA_FUNCTIONS_AT = '<extra blend functions>';
-const EXTRA_MODES_AT = '<extra blend modes>';
-const DIFFERENCE_LINE = '    if (u_mode > 3.5) b = abs(s - c);';
-const OVERLAY_BLEND_LINES = [
-  'uniform sampler2D u_tex;',
-  'uniform sampler2D u_ov;',
-  'uniform vec2 u_ovsize;',
-  'uniform float u_mode;',
-  'uniform float u_strength;',
-  'uniform float u_mask;',
-  'uniform float u_tint;',
-  // The least saturation the tint may leave (overlay-catalog.js tintFloor).
-  'uniform float u_tintsat;',
-  'uniform float u_bend;',
-  'uniform float u_gain;',
-  // Its motion (overlay-motion.js motionUv): moving 1, the mapping, the shift.
-  'uniform float u_ovmove;',
-  'uniform vec4 u_ovm;',
-  'uniform vec2 u_ovoff;',
-  'float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }',
-  'float sat(vec3 c) { float hi = max(c.r, max(c.g, c.b)); return hi > 0.0001 ? (hi - min(c.r, min(c.g, c.b))) / hi : 0.0; }',
-  'vec3 softLight(vec3 b, vec3 s) {',
-  '    vec3 d = mix(sqrt(b), ((16.0 * b - 12.0) * b + 4.0) * b, step(b, vec3(0.25)));',
-  '    return mix(b - (1.0 - 2.0 * s) * b * (1.0 - b), b + (2.0 * s - 1.0) * (d - b), step(vec3(0.5), s));',
-  '}',
-  EXTRA_FUNCTIONS_AT,
-  'void main() {',
-  '    vec2 ouv = vec2(v_uv.x, 1.0 - v_uv.y);',
-  '    if (u_ovmove > 0.5) {',
-  '        vec2 q = vec2(v_uv.x - 0.5, 0.5 - v_uv.y) - u_ovoff;',
-  '        ouv = vec2(dot(u_ovm.xy, q), dot(u_ovm.zw, q)) + 0.5;',
-  '    }',
-  '    vec4 o = texture2D(u_ov, ouv);',
-  '    vec2 uv = v_uv;',
-  '    if (u_bend > 0.0) {',
-  '        vec2 px = 2.0 / max(u_ovsize, vec2(1.0));',
-  '        float gx = luma(texture2D(u_ov, ouv + vec2(px.x, 0.0)).rgb) - luma(texture2D(u_ov, ouv - vec2(px.x, 0.0)).rgb);',
-  '        float gy = luma(texture2D(u_ov, ouv + vec2(0.0, px.y)).rgb) - luma(texture2D(u_ov, ouv - vec2(0.0, px.y)).rgb);',
-  '        uv = clamp(uv + vec2(gx, -gy) * u_bend, 0.0, 1.0);',
-  '    }',
-  '    vec3 s = texture2D(u_tex, uv).rgb;',
-  '    float a = o.a;',
-  '    vec3 c = a > 0.0001 ? clamp(o.rgb / a, 0.0, 1.0) : vec3(0.0);',
-  '    if (u_tint > 0.0) {',
-  '        vec3 c0 = c;',
-  '        vec3 sc = clamp(s / max(max(s.r, max(s.g, s.b)), 0.08), 0.0, 1.0);',
-  '        c = mix(c, sc * max(c.r, max(c.g, c.b)), u_tint);',
-  // Back towards its own colour until saturated enough (twice: the second
-  // step corrects the first where the two colours peak in other channels).
-  '        float so = sat(c0);',
-  '        for (int i = 0; i < 2; i++) {',
-  '            float st = sat(c);',
-  '            if (st < u_tintsat && so > st) c = mix(c, c0, clamp((u_tintsat - st) / (so - st), 0.0, 1.0));',
-  '        }',
-  '    }',
-  '    if (u_mask > 0.5) {',
-  `        float m = smoothstep(${OVERLAY_MASK_EDGES[0].toFixed(2)}, ${OVERLAY_MASK_EDGES[1].toFixed(2)}, luma(s));`,
-  '        a *= u_mask > 1.5 ? 1.0 - m : m;',
-  '    }',
-  '    a *= u_gain * u_strength;',
-  '    vec3 b = c;',
-  EXTRA_MODES_AT,
-  DIFFERENCE_LINE,
-  '    else if (u_mode > 2.5) b = softLight(s, c);',
-  '    else if (u_mode > 1.5) b = s * c;',
-  '    else if (u_mode > 0.5) b = 1.0 - (1.0 - s) * (1.0 - c);',
-  '    gl_FragColor = vec4(mix(s, b, a), 1.0);',
-  '}',
-];
-export const OVERLAY_BLEND_SRC = overlayBlendSource();
-
-/** The blend pass's "Scene colours" for one pixel, as its shader computes it
- *  (for the tests): overlay colour `c` (straight, 0..1) tinted by scene
- *  colour `s` at `tint` (0 or 1), its saturation kept at `floor` or more
- *  where the overlay's own colour had that much. Returns [r, g, b]. */
-export function overlayTint(c, s, tint, floor = 0) {
-  if (!(tint > 0)) return c.slice(0, 3);
-  const satOf = (v) => { const hi = Math.max(v[0], v[1], v[2]); return hi > 0.0001 ? (hi - Math.min(v[0], v[1], v[2])) / hi : 0; };
-  const top = Math.max(s[0], s[1], s[2], 0.08);
-  const hi = Math.max(c[0], c[1], c[2]);
-  const mix = (a, b, k) => a.map((x, i) => x + (b[i] - x) * k);
-  let out = mix(c, s.map((x) => Math.max(0, Math.min(1, x / top)) * hi), tint);
-  const so = satOf(c);
-  for (let i = 0; i < 2; i += 1) {
-    const st = satOf(out);
-    if (st < floor && so > st) out = mix(out, c, Math.max(0, Math.min(1, (floor - st) / (so - st))));
-  }
-  return out.slice(0, 3);
-}
+// The blended overlay's pass lives in overlay-blend-glsl.js; its names are
+// exported from here as before.
+export {
+  OVERLAY_BEND_MAX, OVERLAY_BLEND_SRC, OVERLAY_MASK_EDGES, OVERLAY_MODE_INDEX, OVERLAY_MODE_STRENGTH,
+  overlayBlendSource, overlayColourBlend, overlayTint,
+} from './overlay-blend-glsl.js';
 
 /** Vertex shader of every pass (post-process.js getVertexSrc). */
 export function fxVertex(mode) {
@@ -323,6 +175,7 @@ const COLOUR_TRAVEL_SRC = [
 const WARP_SRC = WARP_DISSOLVE_SHADER.replace(/\bFRAG_OUT\b/g, 'gl_FragColor');
 
 const INTERNAL = new Set(['colour-travel', 'warp-dissolve', 'reactions', 'blit', 'overlay']);
+const internal = (key) => INTERNAL.has(key) || key.startsWith('gpu:'); // and the GPU overlays' (overlay-passes.js)
 /** The texture unit a palette pass (Palette Map) reads its look-up texture
  *  from (u_lut), as Psychedelia's post-process.js binds it. */
 export const FX_LUT_UNIT = 2;
@@ -365,6 +218,11 @@ export function createFxChain({
   let overlayW = 0;
   let overlayH = 0;
   let overlayFailed = false;
+  // The GPU overlays (shader-overlay-layer.js activeLayers; none: nothing compiled) and their passes.
+  let gpuLayers = [];
+  const gpuPasses = createOverlayPasses({
+    program: ready, drop: dropProgram, location, set1f, set1i, drawQuad, gl: () => context, width: () => width, height: () => height,
+  });
   // key -> { state: 'linking' | 'ready' | 'failed', program, vs, fs,
   //          position, locations, used }
   const programs = new Map();
@@ -425,11 +283,11 @@ export function createFxChain({
   }
   function countPrograms() {
     let held = 0;
-    for (const entry of programs.values()) if (!INTERNAL.has(entry.key) && entry.state !== 'failed') held += 1;
+    for (const entry of programs.values()) if (!internal(entry.key) && entry.state !== 'failed') held += 1;
     stats.programs = held;
   }
-  function dropEntry(entry) {
-    if (alive()) {
+  function dropEntry(entry, deleteObjects = alive()) {
+    if (deleteObjects) {
       try { if (entry.program) context.deleteProgram(entry.program); } catch (_) {}
       try { if (entry.vs) context.deleteShader(entry.vs); } catch (_) {}
       try { if (entry.fs) context.deleteShader(entry.fs); } catch (_) {}
@@ -437,6 +295,8 @@ export function createFxChain({
     entry.program = null;
     entry.vs = null;
     entry.fs = null;
+    entry.locations?.clear();
+    entry.locations = null;
   }
   /** Read a finished link: ready, or failed (and deleted). */
   function settle(key, entry) {
@@ -510,6 +370,7 @@ export function createFxChain({
       if (!done) continue;
       linking.splice(index, 1);
       settle(entry.key, entry);
+      if (entry.key.startsWith('gpu:')) gpuPasses.linksChanged();
       changed = true;
     }
     if (!changed) return false;
@@ -531,7 +392,7 @@ export function createFxChain({
     const inChain = new Set(passes.map((pass) => pass.id));
     const spare = [];
     for (const [key, entry] of programs) {
-      if (INTERNAL.has(key) || inChain.has(key) || entry.state === 'linking') continue;
+      if (internal(key) || inChain.has(key) || entry.state === 'linking') continue;
       if (entry.state === 'failed') continue; // nothing held; kept so it is not tried again
       spare.push([key, entry]);
     }
@@ -548,6 +409,19 @@ export function createFxChain({
   function ready(key, src) {
     const entry = start(key, src);
     return entry.state === 'ready' ? entry : null;
+  }
+  /** Eviction skips pending links. Explicit free waits for a GPU overlay's
+   *  link status before deleting it, since the context may stay in use. */
+  function dropProgram(key, complete = false) {
+    const entry = programs.get(key);
+    if (!entry) return false;
+    if (entry.state === 'linking') {
+      if (!complete) return false;
+      if (alive()) context.getProgramParameter(entry.program, context.LINK_STATUS);
+      const index = linking.indexOf(entry);
+      if (index >= 0) linking.splice(index, 1);
+    }
+    dropEntry(entry); programs.delete(key); return true;
   }
 
   function location(made, name) {
@@ -703,6 +577,8 @@ export function createFxChain({
     set1f(made, 'u_tintsat', Math.max(0, Math.min(1, Number(sheet.tintFloor) || 0)));
     set1f(made, 'u_bend', blend.bend ? OVERLAY_BEND_MAX : 0);
     set1f(made, 'u_gain', Math.max(0, Math.min(1, Number(sheet.gain ?? 1))));
+    // The overlay trip's hue turn (overlay-trip.js; 0: none, exactly as before).
+    set1f(made, 'u_ovhue', Number.isFinite(sheet.ovHue) ? sheet.ovHue : 0);
     // Its motion: the sheet turned, scaled and moved (none: as it is).
     const move = sheet.move;
     set1f(made, 'u_ovmove', move ? 1 : 0);
@@ -747,6 +623,13 @@ export function createFxChain({
       g.bindTexture(g.TEXTURE_2D, null);
       g.activeTexture(g.TEXTURE0);
     }
+  }
+
+  /** One GPU overlay's pass from `readTex` (`last`: to the picture's target); its target, or null (the screen). */
+  function gpuPass(layer, readTex, usePing, last, warpMade) {
+    const target = last ? pictureTarget(warpMade) : spare(usePing);
+    gpuPasses.draw(layer, readTex, target ? target.fb : null);
+    return target;
   }
 
   function drawQuad(made) {
@@ -826,7 +709,7 @@ export function createFxChain({
      *  linking (drawnIds: those drawn). */
     get count() { return passes.length; },
     /** Whether any pass needs the scene capture. */
-    get active() { return passes.length > 0 || overlayOn() || travelOn() || Boolean(warpTexture); },
+    get active() { return passes.length > 0 || overlayOn() || travelOn() || Boolean(warpTexture) || gpuLayers.length > 0; },
     /** A blended overlay is set and its pass can draw. */
     get overlayOn() { return overlayReady(); },
     get overlayFailed() { return overlayFailed; },
@@ -836,7 +719,10 @@ export function createFxChain({
     /** The blended overlay's texture is held. */
     get overlayHeld() { return Boolean(overlayTex); },
     release() {
-      if (!chain.active) freeTargets();
+      if (!chain.active) {
+        gpuPasses.prepare(gpuLayers);
+        freeTargets();
+      }
     },
     get ids() { return passes.map((pass) => pass.id); },
     get drawnIds() { return drawable().map((pass) => pass.id); },
@@ -849,7 +735,7 @@ export function createFxChain({
     /** Effect programs still linking. */
     get linking() {
       let count = 0;
-      for (const entry of linking) if (!INTERNAL.has(entry.key) && entry.state === 'linking') count += 1;
+      for (const entry of linking) if (!internal(entry.key) && entry.state === 'linking') count += 1;
       return count;
     },
     /** Framebuffers and textures held now. */
@@ -926,6 +812,15 @@ export function createFxChain({
         chain.release();
       }
     },
+
+    /** The GPU overlays (shader-overlay-layer.js activeLayers, read each frame; null: none). */
+    setGpuOverlays(layers) {
+      if (layers === gpuLayers) return;
+      for (const layer of gpuLayers) layer.made = null;
+      gpuLayers = Array.isArray(layers) ? layers : [];
+      chain.release();
+    },
+    get gpuPasses() { return gpuPasses; },
 
     /** No blended overlay on the picture now (the getter gives null): its
      *  texture is freed at once, whether effects stay on or not. */
@@ -1029,7 +924,8 @@ export function createFxChain({
       const list = drawable();
       if (list.length < passes.length) stats.waitedLink += 1;
       const travelReady = travelOn() && programs.get('colour-travel')?.state === 'ready';
-      if (!list.length && !overlayReady() && !travelReady && !warpTexture) return null;
+      const gpuReady = gpuPasses.prepare(gpuLayers);
+      if (!list.length && !overlayReady() && !travelReady && !warpTexture && !gpuReady) return null;
       if (w !== width || h !== height) {
         const had = capture || passes.some((pass) => pass.hist);
         freeTargets();
@@ -1064,11 +960,12 @@ export function createFxChain({
       const travelMade = travelOn() && programs.get('colour-travel')?.state === 'ready'
         ? programs.get('colour-travel') : null;
       const warpMade = warpTexture ? programs.get('warp-dissolve') : null;
-      if (!list.length && !overlayMade && !travelMade && !warpMade) return false;
+      const gpuReady = gpuPasses.under + gpuPasses.over;
+      if (!list.length && !overlayMade && !travelMade && !warpMade && !gpuReady) return false;
       const under = Boolean(overlayMade && sheet.blend?.under);
       const over = Boolean(overlayMade && !under);
       const reactionsMade = list.length && reactions && !reactionsIdle(reactions) ? ready('reactions', REACTION_SRC) : null;
-      const total = (under ? 1 : 0) + list.length + (reactionsMade ? 1 : 0) + (over ? 1 : 0) + (travelMade ? 1 : 0);
+      const total = gpuReady + list.length + Number(Boolean(overlayMade)) + Number(Boolean(reactionsMade)) + Number(Boolean(travelMade));
       let readTex = capture.tex;
       let usePing = true;
       let onScreen = false;
@@ -1080,6 +977,12 @@ export function createFxChain({
         const last = step === total - 1;
         const target = last ? pictureTarget(warpMade) : spare(usePing);
         drawOverlay(overlayMade, sheet, readTex, target ? target.fb : null);
+        step += 1;
+        if (target) { readTex = target.tex; usePing = !usePing; } else onScreen = true;
+      }
+      for (let i = 0; i < gpuLayers.length; i += 1) {
+        if (!gpuLayers[i].made || !gpuLayers[i].under) continue;
+        const target = gpuPass(gpuLayers[i], readTex, usePing, step === total - 1, warpMade);
         step += 1;
         if (target) { readTex = target.tex; usePing = !usePing; } else onScreen = true;
       }
@@ -1163,7 +1066,7 @@ export function createFxChain({
       }
       if (reactionsMade) {
         const made = reactionsMade;
-        const target = over || travelMade ? spare(usePing) : pictureTarget(warpMade);
+        const target = step === total - 1 ? pictureTarget(warpMade) : spare(usePing);
         g.bindFramebuffer(g.FRAMEBUFFER, target ? target.fb : null);
         g.viewport(0, 0, width, height);
         g.useProgram(made.program);
@@ -1186,8 +1089,15 @@ export function createFxChain({
       }
       if (over) {
         // Blend over the effects before the final colour and scene passes.
-        const target = travelMade ? spare(usePing) : pictureTarget(warpMade);
+        const target = step === total - 1 ? pictureTarget(warpMade) : spare(usePing);
         drawOverlay(overlayMade, sheet, readTex, target?.fb || null);
+        step += 1;
+        if (target) { readTex = target.tex; usePing = !usePing; } else onScreen = true;
+      }
+      for (let i = 0; i < gpuLayers.length; i += 1) {
+        if (!gpuLayers[i].made || gpuLayers[i].under) continue;
+        const target = gpuPass(gpuLayers[i], readTex, usePing, step === total - 1, warpMade);
+        step += 1;
         if (target) { readTex = target.tex; usePing = !usePing; } else onScreen = true;
       }
       if (travelMade) {
@@ -1218,8 +1128,12 @@ export function createFxChain({
       return onScreen;
     },
 
-    /** Free the framebuffers and textures (they are made again when needed). */
-    free() { freeTargets(); },
+    /** Free targets and GPU overlay programs (remade when needed). */
+    free() {
+      freeTargets();
+      if (alive()) context.useProgram(null);
+      gpuPasses.free(gpuLayers);
+    },
 
     /** The context was lost: everything went with it. */
     contextLost() {
@@ -1235,6 +1149,8 @@ export function createFxChain({
       overlayH = 0;
       luts.clear();
       for (const pass of passes) { pass.hist = null; pass.beat = null; }
+      gpuPasses.lost(gpuLayers);
+      for (const entry of programs.values()) dropEntry(entry, false);
       programs.clear();
       linking.length = 0;
       drawDirty = true;
@@ -1255,13 +1171,13 @@ export function createFxChain({
       prepareColourTravel();
     },
 
-    /** Everything deleted, but a program still linking: deleting one mid-link
-     *  is what made drivers warn (scene-renderer.js); the context is lost next
-     *  (the renderer's destroy), which frees it. */
+    /** Pending FX links are released with the renderer's context. GPU
+     *  overlay links are completed and freed by the overlay cache. */
     destroy() {
       chain.endWarp();
-      freeTargets();
+      chain.free();
       poll(); // links finished by now are deleted below
+      gpuLayers = [];
       for (const entry of programs.values()) {
         if (entry.state === 'linking') continue;
         if (entry.program || entry.vs || entry.fs) stats.programsDeleted += 1;

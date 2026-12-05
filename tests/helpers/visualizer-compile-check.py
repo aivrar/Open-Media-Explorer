@@ -4,8 +4,11 @@ any that fail. Draws and measures nothing: run it before a measuring run so a
 shader that does not compile is found first.
 
     python tests/helpers/visualizer-compile-check.py [scene ids...] [--gpu]
+    python tests/helpers/visualizer-compile-check.py --overlays [--gpu]
 
 With no ids: World Media's own scenes (own-scenes.js), held ones included.
+--overlays: the GPU shader overlays' passes instead (overlay-passes.js, every
+blend mode, mask, tint and bend).
 Every look of each scene is built (held and left-out looks too). --gpu
 compiles on the graphics card (ANGLE on Direct3D 11) as the app does;
 without it SwiftShader. Serves src/ and tests/helpers/ from a local port for
@@ -64,7 +67,10 @@ def main():
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(f'http://127.0.0.1:{port}/compile-check.html')
         page.wait_for_function('window.compileReady === true', timeout=30_000)
-        rows = page.evaluate('(ids) => window.checkCompile(ids)', ids)
+        if '--overlays' in sys.argv:
+            rows = page.evaluate('() => window.checkOverlayCompile()')
+        else:
+            rows = page.evaluate('(ids) => window.checkCompile(ids)', ids)
         browser.close()
     server.shutdown()
     for row in rows:

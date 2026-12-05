@@ -46,6 +46,7 @@ import {
 } from './overlay-catalog.js';
 import { OVERLAY_PATTERNS, STROBE_SYNCS, patternValues } from './overlay-patterns.js';
 import { applyDrift } from './drift.js';
+import { createOverlaySyncGrid } from './overlay-sync.js';
 import { overlayDriftPlan, overlayDriftScale } from './overlay-drift.js';
 import {
   motionUv, overlayMotion, quantiseMotion,
@@ -57,6 +58,10 @@ export const OVERLAY_FADE_IN_S = 0.4;
 export const OVERLAY_DETAIL = Object.freeze({ high: 1, medium: 0.75, low: 0.5 });
 
 const TRIGGER_TYPES = Object.freeze(['kick', 'snare', 'hat', 'beat', 'bar', 'drop']);
+/** env.drive when none is given (overlay-drive.js at rest). */
+const RESTING_DRIVE = Object.freeze({
+  twist: 0, phase: 0, hue: 0, punch: 0, energy: 0, active: false,
+});
 /* (Bokeh's and Particles' sprite caches are bounded by Psychedelia itself
  * since its e2cc5c2: at most 48 of each, the oldest dropped. The sheet used
  * to get a fresh instance when one of them left, to let its cache go; no
@@ -171,8 +176,13 @@ function makeHaloLevel(level, from) {
  * @param {() => object|null} deps.reactor  the Beat Reactor (reactor.js bridge.reactor)
  * @param {() => boolean} deps.charge  a trigger firing: true when the flash budget has room (and it is charged)
  * @param {() => object|null} deps.sources  the limiter's output (state.sources)
+ * @param {() => object|null} [deps.music]  the musical clock (reactor.js
+ *        music()): given, hits pass only on its rhythm grid (overlay-sync.js)
  */
-export function createFlashGate({ reactor, charge, sources }) {
+export function createFlashGate({
+  reactor, charge, sources, music = null,
+}) {
+  const grid = music ? createOverlaySyncGrid() : null;
   const given = {};
   for (const type of TRIGGER_TYPES) {
     given[type] = {
@@ -180,7 +190,9 @@ export function createFlashGate({ reactor, charge, sources }) {
     };
   }
   let admittedAt = Number.NaN;
-  const stats = { hits: 0, admitted: 0, shared: 0, refused: 0 };
+  const stats = {
+    hits: 0, admitted: 0, shared: 0, refused: 0, offGrid: 0,
+  };
   // The analysis as Spectrum gets it: its bins rise no faster than
   // OVERLAY_SPECTRUM_RISE_PER_S (one array and one object, reused).
   const slewed = { at: Number.NaN, source: null, bins: null, view: {} };
@@ -235,11 +247,12 @@ export function createFlashGate({ reactor, charge, sources }) {
       const at = now();
       const raw = r?.getTrigger ? r.getTrigger(type) : null;
       if (raw) {
-        if (slot.raw === null || !raw.live) slot.raw = raw.count;
+        if (slot.raw === null || !raw.live || raw.count < slot.raw) slot.raw = raw.count;
         else if (raw.count !== slot.raw) {
           slot.raw = raw.count;
           stats.hits += 1;
-          if (admit(at)) { slot.count += 1; slot.at = at; }
+          if (grid && !grid.admits(type, music(), at)) stats.offGrid += 1;
+          else if (admit(at)) { slot.count += 1; slot.at = at; }
         }
       }
       slot.out.count = slot.count;
@@ -265,6 +278,7 @@ export function createFlashGate({ reactor, charge, sources }) {
     isSource: () => false,
     applyMod: (base) => base,
     stats,
+    grid,
   };
   return gate;
 }
@@ -304,6 +318,8 @@ export function createOverlayLayer({
   // the tab turns it on.
   let extraGlow = false;
   let drifted = false; // the values were last drifted (not as chosen)
+  let tripper = null; // the overlay trip (overlay-trip.js) given by trip(), or none
+  const tripOut = { spin: 0, twist: 0, bloom: 1, hue: 0, styleA: 0, styleB: 0, styleMix: 0 };
   // Overlays that threw while drawing here: not drawn again (failedIds).
   const broken = new Set();
   const stats = {
@@ -599,6 +615,15 @@ export function createOverlayLayer({
       for (const [id, entry] of sheet.patterns) {
         if (broken.has(id)) continue;
         env.values = entry.values;
+        env.trip = null;
+        env.hue = hue;
+        if (tripper) {
+          // The trip's creep (into its own copy: the values stay as they are),
+          // its turn, breath, style morph and hue (overlay-patterns.js tripFrame).
+          env.values = tripper.patternValues(id, entry.values, (entry.tripValues ||= {}));
+          env.trip = tripper.patternTrip(id, tripOut);
+          if (env.trip) env.hue = hue + env.trip.hue;
+        }
         ctx.save();
         try { OVERLAY_PATTERNS[id].draw(ctx, entry.state, env); } catch (error) { broken.add(id); onError?.(error); }
         ctx.restore();
@@ -718,7 +743,7 @@ export function createOverlayLayer({
   }
 
   const env = {
-    w: 0, h: 0, ph: 0, time: 0, dt: 0, values: null, sources: null, trigger: (type) => gate.getTrigger(type), detail: 1, hue: 0,
+    w: 0, h: 0, ph: 0, time: 0, dt: 0, values: null, sources: null, trigger: (type) => gate.getTrigger(type), detail: 1, hue: 0, drive: RESTING_DRIVE, trip: null,
   };
 
   const layer = {
@@ -747,6 +772,8 @@ export function createOverlayLayer({
       return {
         canvas: blend.canvas, version: blend.version, blend: item.blend, gain, id: item.id, move: blendUv,
         tintFloor: overlayRow(item.id)?.tintFloor || 0,
+        // The trip's hue turn for a Psychedelia overlay (ours turn their own).
+        ovHue: tripper && isPsy(item.id) ? tripper.hueOffset : 0,
       };
     },
     get top() { return top; },
@@ -796,8 +823,9 @@ export function createOverlayLayer({
     },
 
     /** One drawn frame at `time` (s, real time), `dt` (s): both sheets, as
-     *  their overlays are. Returns true when anything was drawn. */
-    render(time, dt, sources) {
+     *  their overlays are; `drive` the overlays' drive (overlay-drive.js;
+     *  none: at rest). Returns true when anything was drawn. */
+    render(time, dt, sources, drive = null) {
       if (freed) return false;
       lastTime = time;
       if (fade.phase === 'out') {
@@ -823,6 +851,7 @@ export function createOverlayLayer({
       env.time = time;
       env.dt = dt > 0 && dt < 0.25 ? dt : 0;
       env.sources = sources || {};
+      env.drive = drive || RESTING_DRIVE;
       env.detail = OVERLAY_DETAIL[quality] ?? 1;
       env.hue = hue;
       if (topOn) { drawSheet(top, time, dt, env); stats.topFrames += 1; }
@@ -867,6 +896,15 @@ export function createOverlayLayer({
       drifted = scale > 0;
       driftSheet(top, bars, scale);
       driftSheet(blend, bars, scale);
+    },
+    /** The overlay trip (overlay-trip.js, stepped this frame; null: none) at
+     *  drift clock `bars` and depth `depth`: ours take it as they draw, the
+     *  Psychedelia ones by setParam (after drift(): on top of its values). */
+    trip(next, bars, depth) {
+      if (freed) return;
+      tripper = next || null;
+      tripper?.applyPsyTrip(top, drifted);
+      if (blend) tripper?.applyPsyTrip(blend, drifted);
     },
     /** Seeded colour start (tests and the checks). */
     setHue(value) { hue = Number(value) || 0; },

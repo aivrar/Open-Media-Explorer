@@ -79,4 +79,35 @@ window.checkCompile = async (ids) => {
   return rows;
 };
 
+/** The GPU shader overlays' passes (overlay-passes.js), as fx-chain.js
+ *  builds them, on WebGL 2 and WebGL 1: every overlay with every blend mode,
+ *  and with each mask, the tint and the bend (Screen). One row per overlay,
+ *  context and blend: { id, mode, blend, ok, vertex, fragment, link }. */
+window.checkOverlayCompile = async () => {
+  const { fxFragment, fxVertex } = await import('../../src/visualizer/fx-chain.js');
+  const { gpuOverlaySource } = await import('../../src/visualizer/overlay-passes.js');
+  const { SHADER_OVERLAY_IDS } = await import('../../src/visualizer/shader-overlays.js');
+  const { OVERLAY_BLENDS } = await import('../../src/visualizer/overlay-catalog.js');
+  const blends = [
+    ...OVERLAY_BLENDS.map((mode) => ({ mode })),
+    { mode: 'screen', mask: 'bright' }, { mode: 'screen', mask: 'dark' }, { mode: 'screen', tint: true }, { mode: 'screen', bend: true },
+  ];
+  const rows = [];
+  for (const mode of ['webgl2', 'webgl']) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 36;
+    const gl = canvas.getContext(mode);
+    if (!gl) { rows.push({ id: '*', mode, ok: false, link: 'no context' }); continue; }
+    for (const id of SHADER_OVERLAY_IDS) {
+      for (const blend of blends) {
+        const logs = compileLog(gl, { vert: fxVertex(mode), frag: fxFragment(gpuOverlaySource(id, blend), mode) });
+        rows.push({ id, mode, blend: JSON.stringify(blend), ok: !logs.vertex && !logs.fragment && !logs.link, ...logs });
+      }
+    }
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+  return rows;
+};
+
 window.compileReady = true;

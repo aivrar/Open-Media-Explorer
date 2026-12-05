@@ -106,11 +106,20 @@ import {
   withFavourite,
 } from './favourites.js';
 import {
-  OVERLAY_BEND_OFFERED, OVERLAY_BLEND_LABELS, OVERLAY_COST_BUDGET, OVERLAY_COST_UNITS, OVERLAY_EXTRA_GLOW_RELEASED, OVERLAY_IDS, OVERLAY_LIVELY_BLENDS,
-  OVERLAY_MASKS, OVERLAY_MASK_LABELS, OVERLAY_MAX, OVERLAY_MAX_BY_QUALITY, OVERLAY_SHUFFLE_COST_MAX, PLAIN_BLEND, isBlendIn, normalizeBlend,
-  overlayOrder, overlayRow, overlayToken, overlaysDrawnFor, overlaysKey, readOverlayToken,
+  OVERLAY_BEND_OFFERED, OVERLAY_COST_BUDGET, OVERLAY_EXTRA_GLOW_RELEASED, OVERLAY_IDS, OVERLAY_SHUFFLE_COST_MAX,
+  isBlendIn, isGpuOverlay, normalizeBlend, overlayRow, overlayToken, overlaysDrawnFor, overlaysKey,
 } from './overlay-catalog.js';
-import { createFlashGate, createOverlayLayer } from './overlay-layer.js';
+import {
+  blendedOverlays, chosenOf, createOverlayReroll, dropBlendNotAllowed, lightestOverlays, makeOverlayLayer, manualOverlayTokens, overlayComboFrom, overlayMaxFor, overlayStateOf,
+  pickedStyleOf, pickedStylesFrom, planOverlays, toggledOverlays, withPickedStyles, withoutCapped,
+  createOverlayFavouritesState, overlayFavouriteComboFrom, overlaySourceFor,
+} from './overlay-controller.js';
+import { normalizeOverlayDensity, overlayDensityProfile } from './overlay-density.js';
+import { createOverlayDrive } from './overlay-drive.js';
+import { createOverlayTrip } from './overlay-trip.js';
+import {
+  buildOverlayPanel, noteBlendTaken, overlayControls, renderOverlays, showOverlaySwitches, wireOverlayPanel,
+} from './overlay-panel.js';
 import { OVERLAY_VALUE_DRIFT_RELEASED } from './overlay-drift.js';
 import { createOverlayShuffle } from './overlay-shuffle.js';
 import {
@@ -222,27 +231,7 @@ export const FX_TEXT = Object.freeze({
   failedOne: 'Could not be drawn on this computer',
   cap: (count) => `At most ${count} at once`,
 });
-export const OVERLAY_TEXT = Object.freeze({
-  loading: 'Loading overlays...',
-  failed: 'The overlays could not be loaded.',
-  /** Overlays that could not be drawn on this computer. */
-  failed1: (names) => `Could not be drawn on this computer: ${names}.`,
-  failedOne: 'Could not be drawn on this computer',
-  none: 'Overlays: none now',
-  noneHere: 'Overlays are drawn plain on top with this scene: blending them in would flicker.',
-  calmHere: 'Grayed blends are not used with this scene: they would flicker.',
-  oneBlend: 'Only one overlay can be blended in at a time.',
-  cap: (count) => `At most ${count} at once`,
-  blend: 'Blend',
-  under: 'Under the effects',
-  /** Why "Under the effects" is grayed for an overlay that cannot go there. */
-  underNone: 'Not available for this overlay.',
-  mask: 'Show',
-  tint: 'Scene colors',
-  bend: 'Bend the scene',
-  style: 'Style',
-  styleAny: 'Any',
-});
+export { OVERLAY_TEXT } from './overlay-panel.js';
 /** How many scenes back previous can go with shuffle on. */
 const TRAIL_MAX = 50;
 
@@ -435,10 +424,15 @@ function buildVisualizer(root, {
   let fxSet = extras.visualizerFxSet;
   let overlaysOn = extras.visualizerOverlays;
   let overlayShuffleOn = extras.visualizerOverlayShuffle;
+  let overlayDensity = extras.visualizerOverlayDensity; // overlay-density.js
+  const overlayReroll = createOverlayReroll(); // Wild: a new set every few bars
+  const overlayDrive = createOverlayDrive(); // stepped once per drawn overlay frame
+  const overlayTrip = createOverlayTrip(); // the overlays' creep and hue (overhaul phase 2), the same frames
   // "Extra glow" (overlay-catalog.js OVERLAY_EXTRA_GLOW_RELEASED).
   let overlayGlowOn = extras.visualizerOverlayGlow;
   const extraGlowNow = () => OVERLAY_EXTRA_GLOW_RELEASED && overlayGlowOn;
   let overlaySet = extras.visualizerOverlaySetAll; // saved tokens
+  const overlayFavs = createOverlayFavouritesState({ extras, save: (partial) => saveSettings?.(partial) }); // saved sets, pool
   let overlayLayer = null; // made the first time an overlay is drawn
   let overlayCombo = null; // the set made now: { key, ids, items: [{ id, blend, values }] }
   // The overlays chosen ([{ id, blend }]): the latest choice, made or still
@@ -448,8 +442,7 @@ function buildVisualizer(root, {
   // Styles picked by hand (id -> its `style` value), saved with the settings
   // (visualizerOverlayStyles): every set of overlays drawn takes them; "Any"
   // (or a style the overlay does not have) leaves it to the shuffle.
-  const overlayStylePicked = new Map(Object.entries(extras.visualizerOverlayStyles || {})
-    .filter(([id, style]) => style < (overlayRow(id)?.styles?.length || 0)));
+  const overlayStylePicked = pickedStylesFrom(extras.visualizerOverlayStyles);
   const saveOverlayStyles = () => {
     saveSettings?.({ visualizerOverlayStyles: Object.fromEntries(overlayStylePicked) });
   };
@@ -665,74 +658,16 @@ function buildVisualizer(root, {
   fxMore.append(fxShuffleField.field, fxNow, fxTimingField.field, fxIntensityField.field, fxFlashField.field, fxLine, fxNote, fxListEl);
   fxSection.body.append(fxMaster.field, fxMore);
   // Overlays: as the effects (the switch always, the rest while they are on).
+  // (overlay-panel.js makes the rest of the section.)
   const ovSection = section('Overlays', 'ov');
-  const ovHead = ovSection.head;
-  const ovBody = ovSection.body;
   const ovMaster = checkField('Overlays on', 'viz-ov-on');
   const ovShuffleField = checkField('Shuffle overlays', 'viz-ov-shuffle');
   const ovGlowField = checkField('Extra glow (Medium and High quality)', 'viz-ov-glow');
   ovGlowField.field.hidden = !OVERLAY_EXTRA_GLOW_RELEASED;
   const ovNow = el('button', 'viz-btn viz-ov-now', { type: 'button' }, 'New overlays now');
-  const ovLine = el('p', 'viz-fx-line viz-ov-line', { 'aria-live': 'polite' });
-  ovLine.hidden = true;
-  const ovNote = el('p', 'viz-fx-note viz-ov-note', { 'aria-live': 'polite' });
-  ovNote.hidden = true;
-  // How each chosen overlay is blended in (one row per chosen overlay).
-  const ovBlendEl = el('div', 'viz-ov-blends', { role: 'group', 'aria-label': 'How overlays blend in' });
-  const ovRows = [];
-  // The overlay whose Blend choice last set another one back to plain; its
-  // row says why (OVERLAY_TEXT.oneBlend). Null when none.
-  let blendNoteFor = null;
-  // The overlays and blends (tokens) that change left; null until its row
-  // is drawn after it.
-  let blendNoteSet = '';
-  for (let index = 0; index < OVERLAY_MAX; index += 1) {
-    // A group named by its overlay; each control's name says which overlay
-    // it is for too (a screen reader moving from control to control).
-    const name = el('span', 'viz-ov-name', { id: `viz-ov-name-${index}` });
-    const row = el('div', 'viz-ov-row', { role: 'group', 'aria-labelledby': `viz-ov-name-${index}` });
-    const mode = selectField(OVERLAY_TEXT.blend, 'viz-ov-mode', []);
-    mode.field.classList.add('viz-ov-mode-field'); // beside the name (its label read, not shown)
-    // Under the Blend choice, shown when that choice set another overlay
-    // back to plain (setOverlayBlend): only one is blended in at a time.
-    const note = el('p', 'viz-ov-blend-note', { 'aria-live': 'polite' }, OVERLAY_TEXT.oneBlend);
-    note.hidden = true;
-    const under = checkField(OVERLAY_TEXT.under, 'viz-ov-under');
-    // Read with the box (and shown on hover) while its overlay cannot go
-    // under the effects.
-    const underWhy = el('span', 'viz-ov-under-why', { id: `viz-ov-under-why-${index}` }, OVERLAY_TEXT.underNone);
-    underWhy.hidden = true;
-    under.field.append(underWhy);
-    const mask = selectField(OVERLAY_TEXT.mask, 'viz-ov-mask', OVERLAY_MASKS.map((id) => [id, OVERLAY_MASK_LABELS[id]]));
-    const tint = checkField(OVERLAY_TEXT.tint, 'viz-ov-tint');
-    const bend = checkField(OVERLAY_TEXT.bend, 'viz-ov-bend');
-    bend.field.hidden = !OVERLAY_BEND_OFFERED;
-    // Only for an overlay with named styles (overlay-catalog.js `styles`).
-    const style = selectField(OVERLAY_TEXT.style, 'viz-ov-style', []);
-    style.field.hidden = true;
-    row.append(name, mode.field, note, style.field, mask.field, under.field, tint.field, bend.field);
-    row.hidden = true;
-    ovBlendEl.append(row);
-    ovRows.push({
-      row, name, mode: mode.select, under: under.box, underField: under.field, mask: mask.select, tint: tint.box, bend: bend.box,
-      id: null, modes: '', style: style.select, styleField: style.field, note,
-    });
-  }
-  const ovListEl = el('div', 'viz-fx-list viz-ov-list', { role: 'group', 'aria-label': 'Overlays by hand' });
-  const ovBoxes = new Map(); // id -> checkbox
-  const ovFields = new Map(); // id -> its label
-  for (const id of OVERLAY_IDS) {
-    const row = overlayRow(id);
-    const field = el('label', 'viz-fx-item viz-ov-item', { title: `${row.category}, ${row.cost}${row.source === 'ours' ? ', ours' : ''}` });
-    const box = el('input', 'viz-fx-box viz-ov-box', { type: 'checkbox', 'data-overlay': id });
-    field.append(box, el('span', '', {}, row.label));
-    ovListEl.append(field);
-    ovBoxes.set(id, box);
-    ovFields.set(id, field);
-  }
-  const ovMore = el('div', 'viz-section-more viz-ov-more');
-  ovMore.append(ovShuffleField.field, ovGlowField.field, ovNow, ovLine, ovNote, ovBlendEl, ovListEl);
-  ovBody.append(ovMaster.field, ovMore);
+  const ovPanel = buildOverlayPanel({
+    el, checkField, selectField, section: ovSection, master: ovMaster, shuffleField: ovShuffleField, glowField: ovGlowField, now: ovNow,
+  });
   // Picture: quality, frame rate, brightness.
   const pictureSection = section('Picture', 'picture');
   const qualityField = el('label', 'viz-field');
@@ -1245,7 +1180,9 @@ function buildVisualizer(root, {
       const now = clock() / 1000;
       const dt = Number.isFinite(overlayClock) ? now - overlayClock : 0;
       overlayClock = now;
-      overlayLayer.render(now, dt, state.sources);
+      overlayLayer.render(now, dt, state.sources, overlayDrive.step(state.sources, dt, state.live));
+      // The trip steps after (ours take it on the next frame, Psychedelia's in trip() below).
+      overlayTrip.step(driftState.bars, dt, state.sources, overlayDrive.value, driftState.scale);
     }
     // Their sheets turn, breathe and sway with slow drift (its clock and
     // depth; a still picture keeps the depth it had, so nothing moves, but
@@ -1255,6 +1192,8 @@ function buildVisualizer(root, {
       overlayLayer.move(driftState.bars, overlayDepth);
       // Their settings drift too (overlay-drift.js OVERLAY_VALUE_DRIFT_RELEASED).
       if (OVERLAY_VALUE_DRIFT_RELEASED) overlayLayer.drift(driftState.bars, overlayDepth);
+      // And creep, surge and turn their hue on the trip (overlay-trip.js).
+      overlayLayer.trip(overlayTrip, driftState.bars, overlayDepth);
     }
     if (colourClock) {
       // The colour dance (color-dance.js, stepped by the renderer) rides on
@@ -1606,6 +1545,9 @@ function buildVisualizer(root, {
       bridge.setStrength(mood.strength);
     }
     showMood();
+    // Wild overlays: a fresh set every reRollBars bars (overlay-density.js).
+    const rerollOn = overlaysOn && overlayShuffleOn && started && !lost && !favouritesOnly();
+    if (overlayReroll.step(driftState.bars, rerollOn, overlayDensityProfile(overlayDensity).reRollBars) && !pendingChanges.has('overlay')) newOverlays();
     const active = shuffleOn && started && !lost && !loop.reducedMotion && switcher?.current && !heldPreview;
     if (active && nextPick && !fxOnlyPick && switcher.stagedId !== nextPick) {
       shuffleStats.notPrepared += 1;
@@ -1768,7 +1710,8 @@ function buildVisualizer(root, {
     const entry = entryOf(id);
     const keyOf = (fx, overlays) => `${fxCounts ? fxDrawnFor(entry, fx).slice().sort().join('+') : ''}/${overlaysOn ? overlaysKey(overlaysDrawnFor(entry, overlays)) : ''}`;
     const now = keyOf(fxChosen, overlayChosen);
-    return combosForCurrentLook(id).filter((combo) => keyOf(combo.fx, combo.overlays) !== now);
+    const separateOverlays = overlayShuffleOn && overlayFavs.pool === 'favourites' && overlayFavs.list.length;
+    return combosForCurrentLook(id).filter((combo) => keyOf(combo.fx, separateOverlays && !combo.overlays.length ? overlayChosen : combo.overlays) !== now);
   }
   /** The timer's change when only the effects change: one of the
    *  favourite's sets, under the usual change of picture (transition.js: a
@@ -1786,7 +1729,7 @@ function buildVisualizer(root, {
       const combo = comboFor(pick.fx, { fresh: true });
       pendingChanges.set('fx', () => applyFx(combo));
     }
-    if (overlaysOn) {
+    if (overlaysOn && (pick.overlays.length || !overlayShuffleOn || overlayFavs.pool !== 'favourites' || !overlayFavs.list.length)) {
       const combo = overlayComboFor(pick.overlays, { fresh: true });
       pendingChanges.set('overlay', () => applyOverlays(combo));
     }
@@ -1911,7 +1854,7 @@ function buildVisualizer(root, {
           if (!recalled && !favouritesOnly()) {
             fxForScene(id, automatic && installCues.rerollFx ? installCues.intent : null);
             overlaysForScene(id, automatic && installCues.rerollOverlay ? installCues.intent : null);
-          }
+          } else if (favouritesOnly() && overlaySourceFor({ scenePool: shufflePool, sceneFavourite: star, ...overlayFavs.context() }) === 'favourites') overlaysForScene(id, 'favourite');
           if (automatic && installCues.nudgeColour) colourClock?.nudge();
           showFx(); // what this scene draws, and what it leaves out
           showOverlays();
@@ -2578,32 +2521,22 @@ function buildVisualizer(root, {
 
   /** Most overlays in the choice: the quality chosen (choosing a lower one
    *  by hand trims the choice, trimOverlays). */
-  function overlayMaxNow() {
-    return Math.min(OVERLAY_MAX, OVERLAY_MAX_BY_QUALITY[quality] ?? OVERLAY_MAX);
-  }
+  function overlayMaxNow() { return overlayMaxFor(quality); }
   /** Most overlays drawn now: the quality drawn (the step-down's), under the
    *  step-down's cap. Only what is drawn is shortened (syncOverlays). */
-  function overlayDrawMax() {
-    return Math.min(OVERLAY_MAX, OVERLAY_MAX_BY_QUALITY[tq()] ?? OVERLAY_MAX, stepDown.overlays);
-  }
-  const chosenOf = (list) => overlayOrder(list).map((item) => ({ id: item.id, blend: normalizeBlend(item.blend) }));
+  function overlayDrawMax() { return Math.min(overlayMaxFor(tq()), stepDown.overlays); }
   /** Overlays that cannot be drawn on this computer (overlay-layer.js failedIds). */
   function overlayFailedIds() { return overlayLayer ? overlayLayer.failedIds : []; }
 
   function ensureOverlayLayer() {
     if (overlayLayer || destroyed) return overlayLayer;
-    const gate = createFlashGate({
-      reactor: () => bridge?.reactor || null,
-      charge: () => (bridge ? bridge.charge() : true),
-      sources: () => lastState?.sources || null,
-    });
-    overlayLayer = createOverlayLayer({
-      topCanvas: overlayCanvas,
-      makeCanvas: () => doc.createElement('canvas'),
+    overlayLayer = makeOverlayLayer({
+      canvas: overlayCanvas,
+      doc,
       loadModule: loadOverlays,
-      gate,
-      onError: (error) => {
-        console.error('visualizer: overlays:', error);
+      bridge: () => bridge,
+      sources: () => lastState?.sources || null,
+      onError: () => {
         // After the frame (it may come from inside the layer's render): the
         // ones that cannot be drawn leave the drawn set and its slots at once
         // (no guard needed); one the cap held back taking a slot is a new
@@ -2616,6 +2549,7 @@ function buildVisualizer(root, {
         });
       },
       onReady: () => { if (!destroyed) { showOverlays(); redrawIfHeld(); } },
+      chain: fxChain, // the GPU overlays' passes (overlay-controller.js withShaderOverlays)
     });
     if (renderer) overlayLayer.resize(renderer.width, renderer.height, tq());
     overlayLayer.setBrightness(brightness >= VISUALIZER_BRIGHTNESS_MAX ? 1 : brightness / 100);
@@ -2623,26 +2557,14 @@ function buildVisualizer(root, {
     return overlayLayer;
   }
 
-  /** The chosen overlays as the scene drawn now allows them
-   *  (overlaysDrawnFor), with their values: `allowed`, and `drawn`, at most
-   *  overlayDrawMax() of them (the heaviest left out first). */
+  /** The chosen overlays as the scene drawn now allows them, with their
+   *  values: `allowed`, and `drawn`, at most overlayDrawMax() of them
+   *  (overlay-controller.js planOverlays). */
   function overlayPlan() {
-    const entry = entryOf(switcher?.current);
-    // One that could not be drawn here holds no slot (overlayFailedIds).
-    const failed = overlayFailedIds();
-    const made = overlaysOn && overlayCombo ? overlayCombo.items.filter((item) => !failed.includes(item.id)) : [];
-    const values = new Map(made.map((item) => [item.id, item.values]));
-    const allowed = (entry?.devOnly ? [] : overlaysDrawnFor(entry, made)).map((item) => ({ ...item, values: values.get(item.id) || {} }));
-    const most = Math.max(0, overlayDrawMax());
-    if (allowed.length <= most) return { allowed, drawn: allowed };
-    const keep = new Set([...allowed]
-      .sort((a, b) => OVERLAY_COST_UNITS[overlayRow(a.id).cost] - OVERLAY_COST_UNITS[overlayRow(b.id).cost])
-      .slice(0, most));
-    return { allowed, drawn: allowed.filter((item) => keep.has(item)) };
+    return planOverlays({
+      entry: entryOf(switcher?.current), on: overlaysOn, combo: overlayCombo, failed: overlayFailedIds(), most: overlayDrawMax(), quality: tq(),
+    });
   }
-  /** What the layer draws, values included: the same overlays with other
-   *  values are another drawing (overlaysKey alone is their identity). */
-  const overlayStateOf = (drawn) => `${overlaysKey(drawn)}#${JSON.stringify(drawn.map((item) => item.values))}`;
   /** The layer draws the chosen overlays as the scene drawn now allows them,
    *  under the caps (overlayPlan). The one place the layer is set: nothing
    *  reaches the picture past that rule. */
@@ -2658,25 +2580,15 @@ function buildVisualizer(root, {
     // cutShuffledFx does for effects (never a set chosen by hand or a
     // favourite).
     if (overlayCombo?.shuffled && plan.drawn.length < allowed.length) {
-      // Only those the cap left out go; one that failed here stays (its
-      // note still shows).
-      const left = allowed.filter((item) => !plan.drawn.some((other) => other.id === item.id)).map((item) => item.id);
-      const kept = overlayCombo.items.filter((item) => !left.includes(item.id));
-      overlayCombo = kept.length ? { ...overlayCombo, items: kept, ids: kept.map((item) => item.id), key: overlaysKey(kept) } : null;
+      // Only those the cap left out go; one that failed here stays.
+      overlayCombo = withoutCapped(overlayCombo, allowed, plan.drawn);
       overlayUncapped = plan.drawn;
       overlayStats.trimmed += 1;
       overlayShuffle.cut(overlayCombo || { items: [] });
       if (!pendingChanges.has('overlay')) overlayChosen = overlayCombo ? chosenOf(overlayCombo.items) : [];
     }
-    // The blend-in on the picture now, if the scene drawn now does not allow
-    // it as it is (a calm or fxNone scene came in), goes at once: it is not
-    // blended over this scene even for the fade out.
-    const shownBlend = overlayLayer?.blendSheet;
-    if (shownBlend) {
-      const asShown = { id: shownBlend.id, blend: shownBlend.blend };
-      const allowed = overlaysDrawnFor(entry, [asShown])[0];
-      if (!allowed || overlayToken(allowed) !== overlayToken(asShown)) overlayLayer.dropBlend();
-    }
+    // A blend-in the scene drawn now does not allow goes at once.
+    dropBlendNotAllowed(overlayLayer, entry, drawn);
     // No blend-in on the picture: its texture goes now, effects on or not.
     if (fxChain && !overlayLayer?.blendSheet) fxChain.freeOverlay();
     const state = overlayStateOf(drawn);
@@ -2685,14 +2597,15 @@ function buildVisualizer(root, {
     overlayDrawn = drawn;
     if (drawn.length) ensureOverlayLayer();
     if (overlayLayer) {
-      // Without motion (paused, hidden) there is no fade to run.
-      overlayLayer.set(drawn, { now: now || !started || isHidden() });
-      if (!drawn.length && (now || !started || isHidden())) overlayLayer.free();
+      // Without motion (paused, hidden, held still or at rest) there is no fade to run.
+      const immediate = now || !started || isHidden() || loop?.mode === LOOP_MODES.still || loop?.mode === LOOP_MODES.rest;
+      overlayLayer.set(drawn, { now: immediate });
+      if (!drawn.length && immediate) overlayLayer.free();
       if (fxChain && !overlayLayer.blendSheet) fxChain.freeOverlay();
     }
     // The chain gets the blend sheet the first time one is blended in (its
     // program compiles then); until then plain overlays cost it nothing.
-    if (fxChain && overlayLayer && !overlayProvided && drawn.some((item) => isBlendIn(item.blend))) {
+    if (fxChain && overlayLayer && !overlayProvided && drawn.some((item) => isBlendIn(item.blend) && !isGpuOverlay(item.id))) {
       overlayProvided = true;
       const layer = overlayLayer;
       fxChain.setOverlay(() => layer.blendSheet);
@@ -2702,163 +2615,64 @@ function buildVisualizer(root, {
 
   /** The overlays' settings as the panel shows them. */
   function showOverlayChoice() {
-    ovMaster.box.checked = overlaysOn;
-    ovShuffleField.box.checked = overlayShuffleOn;
-    ovShuffleField.box.disabled = !overlaysOn;
-    ovGlowField.box.checked = overlayGlowOn;
-    ovGlowField.box.disabled = !overlaysOn;
-    ovNow.disabled = !overlaysOn;
-    ovMore.hidden = !overlaysOn;
+    showOverlaySwitches(ovPanel, {
+      on: overlaysOn, shuffle: overlayShuffleOn, density: overlayDensity, glow: overlayGlowOn,
+    });
     summarize('ov', overlaysOn ? 'On' : 'Off');
   }
-  /** What is on now: the line, the note, the blend rows and the switches. */
+  /** What is on now: the line, the note, the blend rows and the switches
+   *  (overlay-panel.js renderOverlays). */
   function showOverlays() {
-    const entry = entryOf(switcher?.current);
-    const drawnIds = overlaysOn ? overlayDrawn.map((item) => item.id) : [];
-    let text = '';
-    const failed = overlaysOn ? overlayFailedIds() : [];
-    if (overlaysOn) {
-      if (overlayLayer?.loading) text = OVERLAY_TEXT.loading;
-      else {
-        text = drawnIds.length
-          ? `Overlays: ${overlayDrawn.map((item) => overlayRow(item.id).label + (isBlendIn(item.blend) ? ` (${OVERLAY_BLEND_LABELS[item.blend.mode]})` : '')).join(', ')}`
-          : OVERLAY_TEXT.none;
-      }
-    }
-    if (ovLine.textContent !== text) ovLine.textContent = text;
-    ovLine.hidden = !text;
-    const sceneNote = overlaysOn && overlayChosen.length ? (entry?.fxNone ? OVERLAY_TEXT.noneHere : (entry?.fxCalm ? OVERLAY_TEXT.calmHere : '')) : '';
-    const failedChosen = overlayChosen.filter((item) => failed.includes(item.id)).map((item) => overlayRow(item.id).label);
-    const failedNote = failedChosen.length ? OVERLAY_TEXT.failed1(failedChosen.join(', ')) : '';
-    // "Only one overlay can be blended in at a time" is said in the row
-    // where the choice is made (blendNoteFor), not here.
-    const note = [sceneNote, failedNote].filter(Boolean).join(' ');
-    if (ovNote.textContent !== note) ovNote.textContent = note;
-    ovNote.hidden = !note;
-    const most = overlayMaxNow();
-    const chosenIds = overlayChosen.map((item) => item.id);
-    // One that could not be drawn here holds no slot: the cap counts the others.
-    const usable = chosenIds.filter((id) => !failed.includes(id)).length;
-    for (const [id, box] of ovBoxes) {
-      const brokenHere = failed.includes(id);
-      const on = chosenIds.includes(id) && !brokenHere;
-      box.checked = on;
-      box.disabled = !overlaysOn || brokenHere || (!on && usable >= most);
-      const field = ovFields.get(id);
-      const unavailable = brokenHere || (overlaysOn && on && !drawnIds.includes(id) && Boolean(switcher?.current));
-      box.setAttribute('aria-disabled', unavailable ? 'true' : 'false');
-      if (unavailable) field.classList.add('viz-fx-unavailable'); else field.classList.remove('viz-fx-unavailable');
-      const row = overlayRow(id);
-      field.title = brokenHere ? OVERLAY_TEXT.failedOne : `${row.category}, ${row.cost}${row.source === 'ours' ? ', ours' : ''}`;
-    }
-    ovListEl.title = OVERLAY_TEXT.cap(most);
-    // One row per chosen overlay: its blend-in (the choice, not the drawn
-    // one; what this scene leaves out is greyed).
-    // The note describes the change that made it: any later change of the
-    // overlays or of a blend (one removed, a shuffle, a favorite recalled,
-    // new overlays now, another blend choice) takes it away.
-    if (blendNoteFor) {
-      const set = overlaysOn ? overlayChosen.map(overlayToken).join(',') : '';
-      if (blendNoteSet === null && overlaysOn) blendNoteSet = set;
-      if (set !== blendNoteSet || !(overlaysOn && chosenIds.includes(blendNoteFor))) {
-        blendNoteFor = null;
-        blendNoteSet = '';
-      }
-    }
-    for (let index = 0; index < ovRows.length; index += 1) {
-      const row = ovRows[index];
-      const item = overlaysOn ? overlayChosen[index] : null;
-      row.row.hidden = !item;
-      row.note.hidden = !item || item.id !== blendNoteFor;
-      if (!item) { row.id = null; continue; }
-      const def = overlayRow(item.id);
-      if (row.id !== item.id) {
-        row.id = item.id;
-        row.name.textContent = def.label;
-        row.mode.setAttribute('aria-label', `${OVERLAY_TEXT.blend}: ${def.label}`);
-        row.mask.setAttribute('aria-label', `${OVERLAY_TEXT.mask}: ${def.label}`);
-        row.under.setAttribute('aria-label', `${OVERLAY_TEXT.under}: ${def.label}`);
-        row.tint.setAttribute('aria-label', `${OVERLAY_TEXT.tint}: ${def.label}`);
-        row.bend.setAttribute('aria-label', `${OVERLAY_TEXT.bend}: ${def.label}`);
-        row.style.setAttribute('aria-label', `${OVERLAY_TEXT.style}: ${def.label}`);
-        const styles = def.styles || [];
-        row.styleField.hidden = !styles.length;
-        row.style.replaceChildren(
-          Object.assign(el('option', '', {}, OVERLAY_TEXT.styleAny), { value: 'any' }),
-          ...styles.map((text, index) => Object.assign(el('option', '', {}, text), { value: String(index) })),
-        );
-        row.mode.replaceChildren(...def.blends.map((mode) => Object.assign(el('option', '', {}, OVERLAY_BLEND_LABELS[mode]), { value: mode })));
-      }
-      const plainOnly = Boolean(entry?.fxNone) || Boolean(entry?.fxCalm && def.calmPlain) || def.blends.length < 2;
-      row.mode.value = item.blend.mode;
-      row.mode.disabled = plainOnly;
-      for (const option of row.mode.children || []) {
-        option.disabled = Boolean(entry?.fxCalm) && OVERLAY_LIVELY_BLENDS.has(option.value);
-      }
-      row.under.checked = item.blend.under;
-      row.under.disabled = !def.under || Boolean(entry?.fxNone) || Boolean(entry?.fxCalm && def.calmPlain) || !fxChain;
-      // An overlay that cannot go under the effects says so (OVERLAY_TEXT.underNone).
-      row.underField.title = def.under ? '' : OVERLAY_TEXT.underNone;
-      row.under.title = row.underField.title;
-      if (def.under) row.under.removeAttribute('aria-describedby');
-      else row.under.setAttribute('aria-describedby', `viz-ov-under-why-${index}`);
-      row.mask.value = item.blend.mask;
-      row.mask.disabled = plainOnly || Boolean(entry?.fxCalm);
-      row.tint.checked = item.blend.tint;
-      row.tint.disabled = plainOnly;
-      row.bend.checked = item.blend.bend;
-      row.bend.disabled = plainOnly || Boolean(entry?.fxCalm);
-      row.style.value = overlayStylePicked.has(item.id) ? String(overlayStylePicked.get(item.id)) : 'any';
-    }
+    renderOverlays(ovPanel, {
+      entry: entryOf(switcher?.current),
+      on: overlaysOn,
+      chosen: overlayChosen,
+      favouriteItems: overlayCombo?.items || [],
+      drawn: overlayDrawn,
+      loading: Boolean(overlaysOn && overlayLayer?.loading),
+      failed: overlaysOn ? overlayFailedIds() : [],
+      most: overlayMaxNow(),
+      quality,
+      scene: Boolean(switcher?.current),
+      chain: Boolean(fxChain),
+      stylePicked: overlayStylePicked,
+      ...overlayFavs.context(),
+    });
   }
 
   /** Overlays `list` ([{ id, blend }]) with settings; those already on keep
    *  theirs (unless `fresh`). At most overlayMaxNow(), one blended in. */
   function overlayComboFor(list, { fresh = false } = {}) {
-    const items = (Array.isArray(list) ? list : []).map((item) => (typeof item === 'string' ? readOverlayToken(item) : item)).filter(Boolean);
-    const combo = overlayShuffle.build(chosenOf(items).slice(0, overlayMaxNow()));
-    if (!fresh && overlayCombo) {
-      for (const item of combo.items) {
-        const old = overlayCombo.items.find((other) => other.id === item.id);
-        if (old) item.values = old.values;
-      }
-    }
-    return combo;
+    return overlayComboFrom(overlayShuffle, list, { most: overlayMaxNow(), current: overlayCombo, fresh, quality });
   }
   function rollOverlays(intent = null) {
     const entry = entryOf(overlayScene || switcher?.current);
     // Never more than is drawn now (overlayDrawMax: the step-down's cap); the
     // calm rule is the shuffle's own (entry). Marked as the shuffle's, as
     // rollFx's.
-    return {
-      ...overlayShuffle.next({
-        intent,
-        maxCount: Math.max(0, Math.min(overlayMaxNow(), overlayDrawMax())),
-        costBudget: OVERLAY_COST_BUDGET[tq()] ?? OVERLAY_COST_BUDGET.medium,
-        // The scene shuffle's cost filter, and no heavy overlay on Low.
-        costMax: lighterCost(shuffleCostMax(), OVERLAY_SHUFFLE_COST_MAX[tq()] ?? 'heavy'),
-        entry,
-        blendIns: Boolean(fxChain),
-        bend: OVERLAY_BEND_OFFERED,
-        mood: mood.mood,
-        rhythm: mood.reading.rhythm,
-        allowed: overlayFailedIds().length ? new Set(OVERLAY_IDS.filter((id) => !overlayFailedIds().includes(id))) : null,
-      }),
-      shuffled: true,
-    };
+    const combo = overlayShuffle.next({
+      intent,
+      maxCount: Math.max(0, Math.min(overlayMaxNow(), overlayDrawMax())),
+      costBudget: OVERLAY_COST_BUDGET[tq()] ?? OVERLAY_COST_BUDGET.medium,
+      // The scene shuffle's cost filter, and no heavy overlay on Low.
+      costMax: lighterCost(shuffleCostMax(), OVERLAY_SHUFFLE_COST_MAX[tq()] ?? 'heavy'),
+      entry,
+      blendIns: Boolean(fxChain),
+      bend: OVERLAY_BEND_OFFERED,
+      mood: mood.mood,
+      rhythm: mood.reading.rhythm,
+      density: overlayDensity,
+      quality: tq(), gpu: Boolean(fxChain), // the GPU overlays' caps (overlay-shuffle.js)
+      allowed: overlayFailedIds().length ? new Set(OVERLAY_IDS.filter((id) => !overlayFailedIds().includes(id))) : null,
+      ...overlayFavs.context(),
+    });
+    return { ...combo, shuffled: !combo.favourite };
   }
-  /** Make `combo` (null: none) now; drawn from the next frame, as the scene
-   *  allows. A change still waiting is dropped: this one is the latest. */
-  /** `combo` with the styles picked by hand (overlayStylePicked). */
-  function withPickedStyles(combo) {
-    if (!combo?.items || !overlayStylePicked.size) return combo;
-    const items = combo.items.map((item) => (overlayStylePicked.has(item.id)
-      ? { ...item, values: { ...item.values, style: overlayStylePicked.get(item.id) } }
-      : item));
-    return { ...combo, items };
-  }
+  /** Make `combo` (null: none) now, with the styles picked by hand; drawn
+   *  from the next frame, as the scene allows. A change still waiting is
+   *  dropped: this one is the latest. */
   function applyOverlays(given) {
-    const combo = withPickedStyles(given);
+    const combo = withPickedStyles(given, overlayStylePicked);
     pendingChanges.delete('overlay');
     overlayCombo = overlaysOn && combo?.items?.length ? combo : null;
     overlayChosen = overlayCombo ? chosenOf(overlayCombo.items) : [];
@@ -2883,9 +2697,9 @@ function buildVisualizer(root, {
   function startOverlays() {
     if (!overlaysOn) return;
     overlayScene = switcher?.current || null;
-    if (favouritesOnly()) {
-      const saved = shownShuffleFavourite?.scene === overlayScene ? shownShuffleFavourite.overlays : overlaySet;
-      changeOverlays(overlayComboFor(saved, { fresh: true }));
+    const star = shownShuffleFavourite?.scene === overlayScene ? shownShuffleFavourite : null;
+    if (favouritesOnly() && (!overlayShuffleOn || overlaySourceFor({ scenePool: shufflePool, sceneFavourite: star, ...overlayFavs.context() }) !== 'favourites')) {
+      changeOverlays(overlayComboFor(star?.overlays ?? overlaySet, { fresh: true }));
     } else changeOverlays(overlayShuffleOn ? rollOverlays() : overlayComboFor(overlaySet, { fresh: true }));
   }
   /** "New overlays now". */
@@ -2905,58 +2719,44 @@ function buildVisualizer(root, {
     const most = overlayMaxNow();
     const failed = overlayFailedIds();
     const usable = overlayChosen.filter((item) => !failed.includes(item.id));
-    if (usable.length <= most) return;
-    const keep = [...usable]
-      .sort((a, b) => OVERLAY_COST_UNITS[overlayRow(a.id).cost] - OVERLAY_COST_UNITS[overlayRow(b.id).cost])
-      .slice(0, most);
+    const keep = lightestOverlays(usable, most, quality);
+    if (keep.length >= usable.length) return;
     overlayStats.trimmed += 1;
     // As trimFx: a shuffled set stays the shuffle's.
     const combo = overlayComboFor(keep);
     changeOverlays(overlayChosenShuffled ? { ...combo, shuffled: true } : combo);
   }
   /** The hand set saved (tokens), and made. */
-  function chooseOverlays(list) {
-    const failed = overlayFailedIds();
-    overlaySet = chosenOf(list).filter((item) => !failed.includes(item.id)).map(overlayToken);
+  function chooseOverlays(list, blendChanged = null) {
+    const saved = visualizerOverlaySetToSave(manualOverlayTokens(list, overlaySet, overlayFailedIds(), blendChanged));
+    overlaySet = saved.visualizerOverlaySetAll;
     overlayStats.byHand += 1;
     changeOverlays(overlayComboFor(overlaySet));
-    saveSettings?.(visualizerOverlaySetToSave(overlaySet));
+    saveSettings?.(saved);
   }
   /** One overlay switched on or off by hand. */
   function toggleOverlay(id, on) {
     if (!overlaysOn) { showOverlays(); return; }
     // From the choice as it stands (a change still waiting included).
-    // One that could not be drawn here leaves the choice with the next tick.
-    const failed = overlayFailedIds();
-    const list = overlayChosen.filter((item) => item.id !== id && !failed.includes(item.id));
-    if (on) {
-      if (failed.includes(id)) { showOverlays(); return; }
-      if (list.length >= overlayMaxNow()) { showOverlays(); return; }
-      list.push({ id, blend: { ...PLAIN_BLEND } });
-    }
+    const list = toggledOverlays(overlayChosen, id, on, { failed: overlayFailedIds(), most: overlayMaxNow(), quality });
+    if (!list) { showOverlays(); return; }
     chooseOverlays(list);
   }
   /** A blend row changed: overlay `id` blended in as `blend`. Only one is
    *  blended in at a time: the others go back to plain on top. */
   function setOverlayBlend(id, blend) {
     if (!overlaysOn) return;
-    const next = normalizeBlend(blend);
+    const { list, taken } = blendedOverlays(overlayChosen, id, normalizeBlend(blend));
     // Said under this choice when it takes the blend-in from another overlay.
-    blendNoteFor = isBlendIn(next) && overlayChosen.some((item) => item.id !== id && isBlendIn(item.blend)) ? id : null;
-    blendNoteSet = blendNoteFor ? null : '';
-    const list = overlayChosen.map((item) => {
-      if (item.id === id) return { id, blend: next };
-      return { id: item.id, blend: isBlendIn(next) ? { ...PLAIN_BLEND } : item.blend };
-    });
-    chooseOverlays(list);
+    noteBlendTaken(ovPanel, taken ? id : null);
+    chooseOverlays(list, id);
   }
   /** A Style choice changed: overlay `id` drawn in style `value` ('any':
    *  the shuffle's choice again, from its next set). */
   function setOverlayStyle(id, value) {
     if (!overlaysOn) return;
-    const count = overlayRow(id)?.styles?.length || 0;
-    const style = value === 'any' ? -1 : Number(value);
-    if (!(Number.isInteger(style) && style >= 0 && style < count)) {
+    const style = pickedStyleOf(id, value);
+    if (style === null) {
       if (overlayStylePicked.delete(id)) saveOverlayStyles();
       showOverlays();
       return;
@@ -3462,11 +3262,14 @@ function buildVisualizer(root, {
     if (more.visualizerFx !== fxOn) setFxOn(more.visualizerFx, { save: false });
     showFxChoice();
     overlayShuffleOn = more.visualizerOverlayShuffle;
+    overlayDensity = more.visualizerOverlayDensity;
     overlayGlowOn = more.visualizerOverlayGlow;
     overlayLayer?.setExtraGlow(extraGlowNow());
     overlaySet = more.visualizerOverlaySetAll;
+    const overlayFavouritesChanged = overlayFavs.follow(more);
     if (more.visualizerOverlays !== overlaysOn) setOverlaysOn(more.visualizerOverlays, { save: false });
     showOverlayChoice();
+    if (overlayFavouritesChanged) showOverlays();
     if (more.visualizerPanelOpen !== panelOpen) setPanelOpen(more.visualizerPanelOpen, { save: false });
     if (more.visualizerNoticeSeen && !noticeSeen) {
       noticeSeen = true;
@@ -3575,31 +3378,35 @@ function buildVisualizer(root, {
     });
     listen(fxNow, 'click', () => newFx());
     for (const [id, part] of sections) listen(part.head, 'click', () => setFolded(id, !folded.has(id)));
-    listen(ovMaster.box, 'change', () => setOverlaysOn(ovMaster.box.checked));
-    listen(ovShuffleField.box, 'change', () => {
-      overlayShuffleOn = ovShuffleField.box.checked;
-      if (overlayShuffleOn && overlaysOn && !overlayChosen.length) newOverlays();
-      saveSettings?.({ visualizerOverlayShuffle: overlayShuffleOn });
+    wireOverlayPanel(ovPanel, listen, {
+      master: (on) => setOverlaysOn(on),
+      shuffle: (on) => {
+        overlayShuffleOn = on;
+        if (overlayShuffleOn && overlaysOn && !overlayChosen.length) newOverlays();
+        saveSettings?.({ visualizerOverlayShuffle: overlayShuffleOn });
+      },
+      density: (id) => {
+        if (normalizeOverlayDensity(id) === overlayDensity) return;
+        overlayDensity = normalizeOverlayDensity(id);
+        showOverlayChoice();
+        if (overlaysOn && overlayShuffleOn) newOverlays();
+        saveSettings?.({ visualizerOverlayDensity: overlayDensity });
+      },
+      glow: (on) => {
+        overlayGlowOn = on;
+        overlayLayer?.setExtraGlow(extraGlowNow());
+        redrawIfHeld();
+        saveSettings?.({ visualizerOverlayGlow: overlayGlowOn });
+      },
+      now: () => newOverlays(),
+      toggle: (id, on) => toggleOverlay(id, on),
+      blend: (id, blend) => setOverlayBlend(id, blend),
+      style: (id, value) => setOverlayStyle(id, value),
+      star: () => { overlayFavs.toggle(overlayShuffle, overlayCombo); showOverlays(); },
+      pool: (id) => { if (overlayFavs.setPool(id) && overlaysOn && overlayShuffleOn) newOverlays(); showOverlays(); },
+      applyFavourite: (entry) => { if (overlaysOn) changeOverlays(overlayFavouriteComboFrom(overlayShuffle, entry)); },
+      removeFavourite: (entry) => { overlayFavs.remove(entry); showOverlays(); },
     });
-    listen(ovGlowField.box, 'change', () => {
-      overlayGlowOn = ovGlowField.box.checked;
-      overlayLayer?.setExtraGlow(extraGlowNow());
-      redrawIfHeld();
-      saveSettings?.({ visualizerOverlayGlow: overlayGlowOn });
-    });
-    listen(ovNow, 'click', () => newOverlays());
-    for (const [id, box] of ovBoxes) listen(box, 'change', () => toggleOverlay(id, box.checked));
-    for (const row of ovRows) {
-      const changed = () => {
-        if (!row.id) return;
-        setOverlayBlend(row.id, {
-          mode: row.mode.value, under: row.under.checked, mask: row.mask.value, tint: row.tint.checked, bend: row.bend.checked,
-        });
-      };
-      for (const node of [row.mode, row.mask]) listen(node, 'change', changed);
-      listen(row.style, 'change', () => { if (row.id) setOverlayStyle(row.id, row.style.value); });
-      for (const node of [row.under, row.tint, row.bend]) listen(node, 'change', changed);
-    }
     listen(fxTimingField.select, 'change', () => {
       fxTiming = normalizeVisualizerExtras({ visualizerFxTiming: fxTimingField.select.value }).visualizerFxTiming;
       if (fxTiming !== 'scene') fxTimer.setBars(fxTiming);
@@ -3747,10 +3554,7 @@ function buildVisualizer(root, {
       get drawn() { return overlayDrawn; },
       get on() { return overlaysOn; },
       get maxNow() { return overlayMaxNow(); },
-      get note() { return ovNote; },
-      boxes: ovBoxes,
-      fields: ovFields,
-      rows: ovRows,
+      note: ovPanel.note, boxes: ovPanel.boxes, fields: ovPanel.fields, rows: ovPanel.rows,
       stats: overlayStats,
     },
     canvas,
@@ -3796,15 +3600,7 @@ function buildVisualizer(root, {
       sectionHeads: [...sections.values()].map((part) => part.head),
       sectionBodies: [...sections.values()].map((part) => part.body),
       effectsMore: fxMore,
-      overlaysMore: ovMore,
-      overlaysHead: ovHead,
-      overlaysBody: ovBody,
-      overlaysToggle: ovMaster.box,
-      overlaysShuffle: ovShuffleField.box,
-      overlaysGlow: ovGlowField.box,
-      overlaysNow: ovNow,
-      overlaysLine: ovLine,
-      overlaysList: ovListEl,
+      ...overlayControls(ovPanel),
       noticeLine,
       qualitySelect,
       qualityNote,

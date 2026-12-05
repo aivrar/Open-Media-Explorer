@@ -21,25 +21,86 @@
  *   Mood        an overlay with `moods` is picked only while the mood
  *               (mood.js) is one of them (Strobe: energetic); one picked
  *               stays until the next roll when the mood changes.
+ *   Density     context.density ('normal' | 'wild', overlay-density.js) sets
+ *               how many overlays, how often none, and the blend-in odds.
+ *   Roles       after the first, an overlay whose role (overlay-catalog.js
+ *               OVERLAY_ROLES) the set already has counts
+ *               OVERLAY_ROLE_REPEAT_FACTOR as much: a field, a motif and a
+ *               frame or light, not three mandalas.
+ *   Shared sync the trigger overlays of one set (two or more with a sync
+ *               setting) all fire on one pick they all allow, so they flash
+ *               together on one charge instead of taking turns.
+ *   Seeds       a set's settings (and its shared sync) are drawn from its
+ *               own seed (combo.seed, overlay-favourites.js), the seed from a
+ *               generator of its own (`seedRandom`): buildSeeded(list, seed)
+ *               gives the same settings again, and the picks above stay the
+ *               shared `random`'s alone.
+ *   Saved sets  context.pool 'favourites' with saved sets
+ *               (context.favourites, overlay-favourites.js) shuffles whole
+ *               saved sets, none of the last few again, each with its own
+ *               seed's settings; with none saved, every overlay as before.
+ *   GPU         with context.gpu (the tab can draw them: fx-chain.js), GPU
+ *               shader overlays (overlay-catalog.js isGpuOverlay) join the
+ *               set after the canvas ones (so those are drawn as before):
+ *               Normal one to three in all with at most one of them, Wild one
+ *               or two on top of its canvas ones; at most OVERLAY_GPU_MAX of
+ *               the quality (context.quality), within their own cost budget
+ *               (OVERLAY_GPU_COST_BUDGET), each with a soft blend of its own.
+ *               Without context.gpu none is ever picked.
  */
 
 import {
-  OVERLAY_BLEND_COST, OVERLAY_COSTS, OVERLAY_COST_UNITS, OVERLAY_IDS, OVERLAY_LIVELY_BLENDS, OVERLAY_MAX,
-  PLAIN_BLEND, isBlendIn, overlayOrder, overlayRow, overlaysKey,
+  OVERLAY_BLEND_COST, OVERLAY_COMBINED_MAX, OVERLAY_COSTS, OVERLAY_COST_UNITS, OVERLAY_GPU_COST_BUDGET, OVERLAY_GPU_MAX,
+  OVERLAY_IDS, OVERLAY_LIVELY_BLENDS, OVERLAY_MAX, OVERLAY_MAX_BY_QUALITY,
+  PLAIN_BLEND, isBlendIn, isGpuOverlay, overlayOrder, overlayRow, overlaysDrawnFor, overlaysKey, readOverlayToken,
 } from './overlay-catalog.js';
+import { OVERLAY_DENSITY_PROFILES, overlayCountFor, overlayDensityProfile } from './overlay-density.js';
+import {
+  OVERLAY_FAVOURITE_RECENT, generateOverlaySeed, parseOverlayFavourite, pickOverlayFavourite, seedToNumber,
+} from './overlay-favourites.js';
 import { characterWeight, moodTag, seededRandom } from './shuffle.js';
 
 export const OVERLAY_MOOD_WEIGHT = 2.5;
 export const OVERLAY_RECENT_SETS = 6;
 export const OVERLAY_RECENT_FACTOR = 0.3;
-/** Chance of a set with nothing in it (never twice running). */
-export const OVERLAY_NONE_CHANCE = 0.1;
-/** Chance that one overlay of a set is blended in, and of each part of it. */
-export const OVERLAY_BLEND_CHANCE = 0.75;
-export const OVERLAY_UNDER_CHANCE = 0.5;
-export const OVERLAY_MASK_CHANCE = 0.5;
-export const OVERLAY_TINT_CHANCE = 0.4;
-export const OVERLAY_BEND_CHANCE = 0.3;
+/** An overlay whose role the set already has counts this much. */
+export const OVERLAY_ROLE_REPEAT_FACTOR = 0.1;
+const NORMAL = OVERLAY_DENSITY_PROFILES.normal;
+/** Normal's chances (overlay-density.js): a set with nothing in it (never
+ *  twice running), one overlay of a set blended in, and each part of it. */
+export const OVERLAY_NONE_CHANCE = NORMAL.noneChance;
+export const OVERLAY_BLEND_CHANCE = NORMAL.blendChance;
+export const OVERLAY_UNDER_CHANCE = NORMAL.underChance;
+export const OVERLAY_MASK_CHANCE = NORMAL.maskChance;
+export const OVERLAY_TINT_CHANCE = NORMAL.tintChance;
+export const OVERLAY_BEND_CHANCE = NORMAL.bendChance;
+
+/** Overlay `id`'s sync setting (a `sync` or `*_sync` range), when it fires
+ *  on hits; else null. */
+export function overlaySyncParam(id) {
+  const row = overlayRow(id);
+  if (!row || row.flash !== 'trigger') return null;
+  return Object.keys(row.ranges || {}).find((name) => /(^|_)sync$/.test(name)) || null;
+}
+
+/** The trigger overlays of `items` ([{ id, values }]) given one sync pick
+ *  they all allow (in place). True when they share one now. */
+export function shareSync(items, random) {
+  const synced = [];
+  let common = null;
+  for (const item of items) {
+    const name = overlaySyncParam(item.id);
+    if (!name) continue;
+    const spec = overlayRow(item.id).ranges[name];
+    const picks = Array.isArray(spec?.pick) ? spec.pick : (typeof spec === 'number' ? [spec] : []);
+    common = common ? common.filter((value) => picks.includes(value)) : picks.slice();
+    synced.push([item, name]);
+  }
+  if (synced.length < 2 || !common.length) return false;
+  const value = common[Math.floor(random() * common.length)];
+  for (const [item, name] of synced) item.values[name] = value;
+  return true;
+}
 
 /** Settings drawn for overlay `id` from its ranges. */
 export function overlayValues(id, random) {
@@ -68,13 +129,19 @@ export function overlayModesFor(id, entry) {
 /**
  * @param {object} options
  * @param {() => number} [options.random]
+ * @param {() => number} [options.seedRandom] the seeds' own generator
  */
-export function createOverlayShuffle({ random = seededRandom(Date.now()) } = {}) {
+export function createOverlayShuffle({
+  random = seededRandom(Date.now()), seedRandom = seededRandom((Date.now() ^ 0x5eed0ae1) >>> 0),
+} = {}) {
   const recentSets = [];
   const recentIds = [];
+  const recentFavourites = []; // saved sets shuffled to, oldest first
   let last = null;
   let lastKeyed = false; // recentSets ends with the key of the set showing
-  const stats = { rolls: 0, retries: 0, empty: 0, blended: 0 };
+  const stats = {
+    rolls: 0, retries: 0, empty: 0, blended: 0, sharedSync: 0, favourites: 0, gpu: 0,
+  };
 
   function pickWeighted(pool) {
     let total = 0;
@@ -87,10 +154,10 @@ export function createOverlayShuffle({ random = seededRandom(Date.now()) } = {})
     return pool[pool.length - 1][0];
   }
 
-  /** A blend-in for one of `ids`, or none. */
-  function pickBlend(ids, context) {
+  /** A blend-in for one of `ids`, or none (the odds of `profile`). */
+  function pickBlend(ids, context, profile) {
     const entry = context.entry || null;
-    if (!context.blendIns || entry?.fxNone || random() >= OVERLAY_BLEND_CHANCE) return null;
+    if (!context.blendIns || entry?.fxNone || random() >= profile.blendChance) return null;
     const able = ids.filter((id) => overlayModesFor(id, entry).length > 1 || (overlayRow(id).under && !(entry?.fxCalm && overlayRow(id).calmPlain)));
     if (!able.length) return null;
     const id = able[Math.floor(random() * able.length)];
@@ -99,39 +166,43 @@ export function createOverlayShuffle({ random = seededRandom(Date.now()) } = {})
     const blend = {
       ...PLAIN_BLEND,
       mode: modes[Math.floor(random() * modes.length)],
-      under: row.under && random() < OVERLAY_UNDER_CHANCE,
+      under: row.under && random() < profile.underChance,
     };
     if (!entry?.fxCalm) {
-      if (random() < OVERLAY_MASK_CHANCE) blend.mask = random() < 0.5 ? 'bright' : 'dark';
-      if (context.bend && random() < OVERLAY_BEND_CHANCE) blend.bend = true;
+      if (random() < profile.maskChance) blend.mask = random() < 0.5 ? 'bright' : 'dark';
+      if (context.bend && random() < profile.bendChance) blend.bend = true;
     }
-    if (random() < OVERLAY_TINT_CHANCE) blend.tint = true;
+    if (random() < profile.tintChance) blend.tint = true;
     return isBlendIn(blend) ? { id, blend } : null;
   }
 
-  function pickSet(context) {
-    const most = Math.max(0, Math.min(OVERLAY_MAX, context.maxCount ?? OVERLAY_MAX));
-    if (!most) return [];
-    if (last?.length && random() < OVERLAY_NONE_CHANCE) return [];
-    // One or two mostly; three now and then.
-    const count = Math.min(most, random() < 0.5 ? 1 : (random() < 0.75 ? 2 : 3));
-    const budget = context.costBudget ?? Infinity;
-    const maxRank = OVERLAY_COSTS.includes(context.costMax) ? OVERLAY_COSTS.indexOf(context.costMax) : OVERLAY_COSTS.length - 1;
-    const tag = context.intent === 'drop' ? 'lively' : moodTag(context.mood);
+  /** A GPU overlay's own blend (it holds no canvas blend-in). */
+  function gpuBlend(id, context, profile) {
+    const entry = context.entry || null;
+    const modes = overlayModesFor(id, entry);
+    const blend = { ...PLAIN_BLEND, mode: modes[Math.floor(random() * modes.length)] };
+    if (overlayRow(id).under && random() < profile.underChance) blend.under = true;
+    if (!entry?.fxCalm && random() < profile.maskChance / 2) blend.mask = random() < 0.5 ? 'bright' : 'dark';
+    if (random() < profile.tintChance / 2) blend.tint = true;
+    return blend;
+  }
+
+  /** Up to `count` GPU overlays for a set (none of the last set's), within
+   *  their cost budget. */
+  function pickGpu(context, count, maxRank) {
     const chosen = [];
+    const budget = OVERLAY_GPU_COST_BUDGET[context.quality] ?? OVERLAY_GPU_COST_BUDGET.high;
     let cost = 0;
     for (let slot = 0; slot < count; slot += 1) {
       const pool = [];
       for (const id of OVERLAY_IDS) {
         const row = overlayRow(id);
-        if (!row.shuffle || chosen.includes(id)) continue;
+        if (!row.gpu || !row.shuffle || chosen.includes(id)) continue;
         if (context.allowed && !context.allowed.has(id)) continue;
-        if (row.moods && !row.moods.includes(context.mood)) continue;
         if (OVERLAY_COSTS.indexOf(row.cost) > maxRank) continue;
         if (last && last.includes(id)) continue;
         if (cost + OVERLAY_COST_UNITS[row.cost] > budget) continue;
         let odds = characterWeight(row.character, context.rhythm);
-        if (tag && row.tags?.includes(tag)) odds *= OVERLAY_MOOD_WEIGHT;
         if (recentIds.some((set) => set.includes(id))) odds *= OVERLAY_RECENT_FACTOR;
         pool.push([id, odds]);
       }
@@ -140,10 +211,63 @@ export function createOverlayShuffle({ random = seededRandom(Date.now()) } = {})
       chosen.push(id);
       cost += OVERLAY_COST_UNITS[overlayRow(id).cost];
     }
+    return chosen;
+  }
+
+  function pickSet(context, profile) {
+    const most = Math.max(0, Math.min(OVERLAY_MAX, context.maxCount ?? OVERLAY_MAX, OVERLAY_MAX_BY_QUALITY[context.quality] ?? OVERLAY_MAX));
+    const total = Math.max(0, Math.min(OVERLAY_COMBINED_MAX, context.maxCount ?? OVERLAY_COMBINED_MAX));
+    const gpuMost = context.gpu && !context.entry?.fxNone
+      ? Math.min(total, OVERLAY_GPU_MAX[context.quality] ?? OVERLAY_GPU_MAX.high) : 0;
+    if (!most && !gpuMost) return [];
+    if (last?.length && profile.noneChance > 0 && random() < profile.noneChance) return [];
+    let count = overlayCountFor(profile.countWeights, random());
+    let gpuCount = 0;
+    if (gpuMost > 0) {
+      gpuCount = Math.min(gpuMost, overlayCountFor(profile.gpuWeights || [1], random()) - 1);
+      if (profile.gpuWithin) {
+        gpuCount = Math.min(gpuCount, count);
+        count -= gpuCount;
+      }
+    }
+    count = Math.min(most, count);
+    gpuCount = Math.min(gpuCount, total - count);
+    const budget = context.costBudget ?? Infinity;
+    const maxRank = OVERLAY_COSTS.includes(context.costMax) ? OVERLAY_COSTS.indexOf(context.costMax) : OVERLAY_COSTS.length - 1;
+    const tag = context.intent === 'drop' ? 'lively' : moodTag(context.mood);
+    const chosen = [];
+    const roles = new Set();
+    let cost = 0;
+    for (let slot = 0; slot < count; slot += 1) {
+      const pool = [];
+      for (const id of OVERLAY_IDS) {
+        const row = overlayRow(id);
+        if (row.gpu || !row.shuffle || chosen.includes(id)) continue;
+        if (context.allowed && !context.allowed.has(id)) continue;
+        if (row.moods && !row.moods.includes(context.mood)) continue;
+        if (OVERLAY_COSTS.indexOf(row.cost) > maxRank) continue;
+        if (last && last.includes(id)) continue;
+        if (cost + OVERLAY_COST_UNITS[row.cost] > budget) continue;
+        let odds = characterWeight(row.character, context.rhythm);
+        if (tag && row.tags?.includes(tag)) odds *= OVERLAY_MOOD_WEIGHT;
+        if (recentIds.some((set) => set.includes(id))) odds *= OVERLAY_RECENT_FACTOR;
+        if (profile.preferDistinctRoles && roles.has(row.role)) odds *= OVERLAY_ROLE_REPEAT_FACTOR;
+        pool.push([id, odds]);
+      }
+      if (!pool.length) break;
+      const id = pickWeighted(pool);
+      chosen.push(id);
+      roles.add(overlayRow(id).role);
+      cost += OVERLAY_COST_UNITS[overlayRow(id).cost];
+    }
     const blendRoom = cost + OVERLAY_BLEND_COST <= budget;
-    const blended = blendRoom ? pickBlend(chosen, context) : null;
+    const blended = blendRoom ? pickBlend(chosen, context, profile) : null;
     if (blended) stats.blended += 1;
-    return overlayOrder(chosen.map((id) => ({ id, blend: blended?.id === id ? blended.blend : { ...PLAIN_BLEND } })));
+    const canvasItems = chosen.map((id) => ({ id, blend: blended?.id === id ? blended.blend : { ...PLAIN_BLEND } }));
+    if (!gpuCount) return overlayOrder(canvasItems);
+    const gpuItems = pickGpu(context, gpuCount, maxRank).map((id) => ({ id, blend: gpuBlend(id, context, profile) }));
+    stats.gpu += gpuItems.length;
+    return overlayOrder([...canvasItems, ...gpuItems]);
   }
 
   /** Settings for each of `list` ([{ id, blend }]), freshly drawn. */
@@ -152,6 +276,69 @@ export function createOverlayShuffle({ random = seededRandom(Date.now()) } = {})
       id: item.id, blend: { ...PLAIN_BLEND, ...(item.blend || {}) }, values: overlayValues(item.id, rnd),
     }));
     return { key: overlaysKey(items), ids: items.map((item) => item.id), items };
+  }
+
+  /** A fresh seed (from seedRandom, never `random`). */
+  function newSeed() { return generateOverlaySeed(seedRandom); }
+
+  /** `list` built with settings from `seed` (a fresh one when none), the
+   *  trigger overlays' shared sync too: the same seed, the same settings.
+   *  The combo carries its seed; `shared` says the sync was shared. */
+  function buildSeeded(list, seed = null) {
+    const used = typeof seed === 'string' && seed ? seed : newSeed();
+    const rnd = seededRandom(seedToNumber(used));
+    const combo = build(list, rnd);
+    const shared = shareSync(combo.items, rnd);
+    return { ...combo, seed: used, shared };
+  }
+
+  /** What can actually draw from a saved set under the current caps. */
+  function favouritePlan(context, items) {
+    let drawn = overlaysDrawnFor(context.entry || null, items)
+      .filter((item) => (!context.allowed || context.allowed.has(item.id)) && (context.gpu || !isGpuOverlay(item.id)));
+    const most = Math.max(0, Math.min(OVERLAY_MAX, context.maxCount ?? OVERLAY_MAX, OVERLAY_MAX_BY_QUALITY[context.quality] ?? OVERLAY_MAX));
+    const total = Math.max(0, Math.min(OVERLAY_COMBINED_MAX, context.maxCount ?? OVERLAY_COMBINED_MAX));
+    const gpuMost = Math.min(total, OVERLAY_GPU_MAX[context.quality] ?? OVERLAY_GPU_MAX.high);
+    const budget = context.costBudget ?? Infinity;
+    const gpuBudget = OVERLAY_GPU_COST_BUDGET[context.quality] ?? OVERLAY_GPU_COST_BUDGET.high;
+    const unitsOf = (list) => list.reduce((sum, item) => sum + OVERLAY_COST_UNITS[overlayRow(item.id).cost]
+      + (isBlendIn(item.blend) ? OVERLAY_BLEND_COST : 0), 0);
+    const heaviestOf = (list) => list.reduce((a, b) => (OVERLAY_COST_UNITS[overlayRow(b.id).cost] > OVERLAY_COST_UNITS[overlayRow(a.id).cost] ? b : a));
+    for (;;) {
+      const canvas = drawn.filter((item) => !isGpuOverlay(item.id));
+      const gpu = drawn.filter((item) => isGpuOverlay(item.id));
+      const gpuUnits = gpu.reduce((sum, item) => sum + OVERLAY_COST_UNITS[overlayRow(item.id).cost], 0);
+      let from = null;
+      if (canvas.length && (canvas.length > most || unitsOf(canvas) > budget)) from = canvas;
+      else if (gpu.length && (gpu.length > gpuMost || gpuUnits > gpuBudget)) from = gpu;
+      else if (drawn.length > total) from = gpu.length ? gpu : canvas;
+      if (!from) break;
+      const heaviest = heaviestOf(from);
+      drawn = drawn.filter((item) => item !== heaviest);
+    }
+    return drawn;
+  }
+
+  function favouriteSet(context) {
+    const usable = new Map();
+    for (const entry of context.favourites) {
+      const parsed = parseOverlayFavourite(entry);
+      if (!parsed) continue;
+      const items = parsed.tokens.map(readOverlayToken).filter((item) => item && overlayRow(item.id));
+      const drawn = favouritePlan(context, items);
+      if (drawn.length) usable.set(entry, { parsed, items, drawn });
+    }
+    const entry = pickOverlayFavourite([...usable.keys()], recentFavourites, random);
+    if (!entry) return null;
+    recentFavourites.push(entry);
+    if (recentFavourites.length > OVERLAY_FAVOURITE_RECENT) recentFavourites.shift();
+    const { parsed, items, drawn } = usable.get(entry);
+    // Seed the full set before taking the visible subset.
+    const full = buildSeeded(items, parsed.seed);
+    const kept = drawn.map((item) => ({ ...item, values: full.items.find((other) => other.id === item.id).values }));
+    return {
+      key: overlaysKey(kept), ids: kept.map((item) => item.id), items: kept, seed: full.seed, shared: full.shared, favourite: entry,
+    };
   }
 
   /**
@@ -165,6 +352,9 @@ export function createOverlayShuffle({ random = seededRandom(Date.now()) } = {})
    *   bend        bending may be picked
    *   allowed     Set of ids, or null
    *   mood        the mood now (mood.js; overlays with `moods`)
+   *   density     'normal' (default) | 'wild' (overlay-density.js)
+   *   pool        'all' (default) | 'favourites': whole saved sets
+   *   favourites  the saved sets (strings; none: every overlay)
    */
   function next(context = {}) {
     stats.rolls += 1;
@@ -174,16 +364,28 @@ export function createOverlayShuffle({ random = seededRandom(Date.now()) } = {})
       stats.empty += 1;
       return build([]);
     }
-    let list = pickSet(context);
+    if (context.pool === 'favourites' && Array.isArray(context.favourites) && context.favourites.length) {
+      const picked = favouriteSet(context);
+      if (picked) {
+        const { shared, ...saved } = picked;
+        stats.favourites += 1;
+        if (shared) stats.sharedSync += 1;
+        return saved;
+      }
+    }
+    const profile = overlayDensityProfile(context.density);
+    let list = pickSet(context, profile);
     for (let tries = 0; tries < 12; tries += 1) {
       const key = overlaysKey(list);
       const repeat = list.length ? recentSets.includes(key) : !last?.length;
       if (!repeat) break;
       stats.retries += 1;
-      list = pickSet(context);
+      list = pickSet(context, profile);
     }
     if (!list.length) stats.empty += 1;
-    return build(list);
+    const { shared, ...combo } = buildSeeded(list);
+    if (shared) stats.sharedSync += 1;
+    return combo;
   }
 
   function shown(combo) {
@@ -213,6 +415,8 @@ export function createOverlayShuffle({ random = seededRandom(Date.now()) } = {})
   return {
     next,
     build,
+    buildSeeded,
+    newSeed,
     shown,
     cut,
     get last() { return last ? last.slice() : null; },

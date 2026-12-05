@@ -32,7 +32,8 @@ const overlays = [
 
 test('Wave 4 appends its passes and ornaments and keeps competing spiral warps apart', () => {
   assert.deepEqual(fxCatalog().slice(-6).map(row => row.id), effects);
-  assert.deepEqual(OVERLAY_IDS.slice(-6), overlays);
+  // The canvas overlays (the GPU shader overlays come after them).
+  assert.deepEqual(OVERLAY_IDS.filter((id) => !OVERLAY_TABLE[id].gpu).slice(-6), overlays);
   assert.deepEqual(fxDrawnFor({ fxCalm: true }, ['spiral_current']), []);
   for (const other of ['mirror', 'fractal_mirror', 'inversion_halo', 'swirl', 'droste',
     'kaleido_spin', 'hyperbolic_warp', 'spiral_echo']) {

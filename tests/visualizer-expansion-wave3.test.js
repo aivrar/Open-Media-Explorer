@@ -42,7 +42,7 @@ test('the expanded catalog preserves the Wave 3 scene order', () => {
   const { PsyPalettes } = loadPalettes({});
   const { PostFxLibrary } = loadPostFx({ PsyPalettes });
   assert.equal(fxCatalog(PostFxLibrary, PsyPalettes).length, 57);
-  assert.equal(OVERLAY_IDS.length, 47);
+  assert.equal(OVERLAY_IDS.length, 55, '47 and the eight GPU shader overlays');
 });
 
 for (const [id, label, category, mood, character, cost, palettes] of scenes) {

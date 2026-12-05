@@ -32,6 +32,10 @@
  *   blends    the blend modes that make sense for it (OVERLAY_BLENDS); 'add'
  *             (drawn on top, as in Psychedelia) always
  *   under     it may go under the effects (most can)
+ *   role      what part it plays in a set (OVERLAY_ROLES): 'field' (a
+ *             texture over the whole screen), 'motif' (a centered ornament),
+ *             'frame' (on the edges) or 'light' (beams, bursts, flashes);
+ *             the shuffle mixes roles so a set looks layered
  *   shuffle   the overlay shuffle may pick it (false: by hand only)
  *   moods     (optional) the moods (mood.js) in which the shuffle may pick
  *             it; by hand it can be chosen in any
@@ -129,29 +133,42 @@ const COLOR_MODE = Object.freeze({ pick: [0, 1, 2] });
 export const HELD_OVERLAY_ROWS = Object.freeze({
   ripples: {
     tags: ['calm'], character: 'organic',
-    label: 'Ripples', source: 'ours', category: 'Ours', cost: 'light', flash: 'steady', blends: SOFT, under: true, shuffle: true,
+    role: 'field', label: 'Ripples', source: 'ours', category: 'Ours', cost: 'light', flash: 'steady', blends: SOFT, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
   fireflies: {
     tags: ['calm'], character: 'organic',
-    label: 'Fireflies', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: SOFT, under: true, shuffle: true,
+    role: 'field', label: 'Fireflies', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: SOFT, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.4, 1], speed: [0.4, 1.4] },
   },
   orbits: {
     tags: ['calm'], character: 'geometric',
-    label: 'Orbits', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: SOFT, under: true, shuffle: true,
+    role: 'motif', label: 'Orbits', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: SOFT, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
 });
 
-function ornamentRow(label, mood, character, cost, styles) {
-  const row = cosmicPattern(label, [mood], character, cost);
+function ornamentRow(label, role, mood, character, cost, styles) {
+  const row = cosmicPattern(label, role, [mood], character, cost);
   return { ...row, blends: SOFT, styles: Object.freeze(styles),
     ranges: { ...row.ranges, style: { pick: [0, 1, 2] } } };
 }
 
-const cosmicPattern = (label, tags, character, cost, flash = 'steady') => ({
-  label, source: 'ours', category: 'Ours', tags, character, cost, flash,
+/** A GPU shader overlay's row (shader-overlays.js; drawn in a pass of its
+ *  own by the graphics card, overlay-passes.js): steady, the soft blends,
+ *  under the effects or over them. Its seeded settings (u_ov_p0): symmetry
+ *  (or variant), detail, crisp, hue; speed scales its turning. `role`: a
+ *  motif, or a field over the whole picture; `more`: the row's own (refract:
+ *  it bends the scene behind it, never on a calm scene; ranges of its own). */
+const gpuShader = (label, cost, first, role = 'motif', more = {}) => ({
+  role, label, source: 'gpu', gpu: true, category: 'GPU Shaders', tags: ['calm', 'lively'], character: 'geometric',
+  cost, flash: 'steady', blends: SOFT, under: true, shuffle: true, pins: {}, auto: {},
+  ...more,
+  ranges: { ...first, detail: [0.6, 1], crisp: [0.5, 1], hue: [0, 1], speed: [0.5, 1.3], ...(more.ranges || {}) },
+});
+
+const cosmicPattern = (label, role, tags, character, cost, flash = 'steady') => ({
+  role, label, source: 'ours', category: 'Ours', tags, character, cost, flash,
   blends: flash === 'trigger' ? SOFT : ALL, under: true, shuffle: true,
   pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
 });
@@ -164,7 +181,7 @@ export const OVERLAY_TABLE = Object.freeze({
     // its beams, copied round the picture, stepped by 0.152 (Screen), 0.148
     // (Lighten) and 0.147 (Add) on Starfield and by 0.108 (Difference) and
     // 0.105 (Multiply) on Voronoi (the effects alone 0.021 and 0.095).
-    label: 'Lasers', source: 'psychedelia', category: 'Light show', cost: 'medium', flash: 'trigger', blends: ALL, under: false, shuffle: true,
+    role: 'light', label: 'Lasers', source: 'psychedelia', category: 'Light show', cost: 'medium', flash: 'trigger', blends: ALL, under: false, shuffle: true,
     // Drawn as beams with their own glow (overlay-layer.js laserBeam): 1.1
     // to 1.3 ms a frame on Medium and High, less than as Psychedelia's lines
     // (1.8 to 4.1). Its own glow stays off: a shadow blur for every beam.
@@ -180,7 +197,7 @@ export const OVERLAY_TABLE = Object.freeze({
     // Not under the effects: under Mirror (Kaleidoscope) and Swirl at Strong
     // its beams stepped by 0.105 (Screen) and 0.104 (Add, Lighten) on
     // Starfield (the effects alone 0.021).
-    label: 'Stage Lights', source: 'psychedelia', category: 'Light show', cost: 'medium', flash: 'trigger', blends: ALL, under: false, shuffle: true, anchored: true,
+    role: 'light', label: 'Stage Lights', source: 'psychedelia', category: 'Light show', cost: 'medium', flash: 'trigger', blends: ALL, under: false, shuffle: true, anchored: true,
     pins: {},
     auto: { spot_sync: 4 },
     ranges: {
@@ -196,7 +213,7 @@ export const OVERLAY_TABLE = Object.freeze({
     // bolts, copied round the picture, stepped by 0.115 (Screen) and 0.108
     // (Add) on Voronoi (the effect alone 0.102) and by 0.091 and 0.090 on
     // Starfield (the effect alone 0.022).
-    label: 'Lightning', source: 'psychedelia', category: 'Light show', cost: 'medium', flash: 'trigger', blends: Object.freeze(['add', 'screen']), under: false, shuffle: false, anchored: true,
+    role: 'light', label: 'Lightning', source: 'psychedelia', category: 'Light show', cost: 'medium', flash: 'trigger', blends: Object.freeze(['add', 'screen']), under: false, shuffle: false, anchored: true,
     pins: { bolt_flash: 0.2 },
     auto: { bolt_sync: 2 },
     ranges: { bolt_sync: { pick: [1, 2, 5] } },
@@ -207,7 +224,7 @@ export const OVERLAY_TABLE = Object.freeze({
     // its bursts, copied round the picture, stepped by 0.191 (Screen), 0.187
     // (Lighten) and 0.187 (Add) on Starfield and 0.118 (Screen) on Voronoi
     // (the effects alone 0.021 and 0.095).
-    label: 'Fireworks', source: 'psychedelia', category: 'Light show', cost: 'medium', flash: 'trigger', blends: ALL, under: false, shuffle: true,
+    role: 'light', label: 'Fireworks', source: 'psychedelia', category: 'Light show', cost: 'medium', flash: 'trigger', blends: ALL, under: false, shuffle: true,
     pins: {},
     auto: { fw_sync: 5 },
     ranges: {
@@ -217,7 +234,7 @@ export const OVERLAY_TABLE = Object.freeze({
   },
   laser_room: {
     tags: ['lively'], character: 'geometric',
-    label: '3D Laser Room', source: 'psychedelia', category: 'Light show', cost: 'light', flash: 'trigger', blends: ALL, under: true, shuffle: true,
+    role: 'light', label: '3D Laser Room', source: 'psychedelia', category: 'Light show', cost: 'light', flash: 'trigger', blends: ALL, under: true, shuffle: true,
     // No haze: it drew each beam again seven times as wide (8.7 ms a frame on
     // Medium with it, 1.4 ms without).
     pins: { lr_glow: 0, lr_haze: 0 },
@@ -230,7 +247,7 @@ export const OVERLAY_TABLE = Object.freeze({
   /* ---- Shapes (Psychedelia) ---- */
   figures: {
     tags: ['lively'], character: 'geometric',
-    label: 'Figures', source: 'psychedelia', category: 'Shapes', cost: 'light', flash: 'steady', blends: ALL, under: true, shuffle: true,
+    role: 'motif', label: 'Figures', source: 'psychedelia', category: 'Shapes', cost: 'light', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {},
     auto: {},
     ranges: {
@@ -240,7 +257,7 @@ export const OVERLAY_TABLE = Object.freeze({
   },
   rings: {
     tags: ['lively'], character: 'geometric',
-    label: 'Pulse Rings', source: 'psychedelia', category: 'Shapes', cost: 'light', flash: 'trigger', blends: ALL, under: true, shuffle: true,
+    role: 'motif', label: 'Pulse Rings', source: 'psychedelia', category: 'Shapes', cost: 'light', flash: 'trigger', blends: ALL, under: true, shuffle: true,
     pins: {},
     auto: { ring_sync: 1 },
     ranges: {
@@ -250,7 +267,7 @@ export const OVERLAY_TABLE = Object.freeze({
   },
   plexus: {
     tags: ['calm'], character: 'geometric',
-    label: 'Plexus', source: 'psychedelia', category: 'Shapes', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
+    role: 'field', label: 'Plexus', source: 'psychedelia', category: 'Shapes', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: { px_glow: 0 },
     auto: {},
     ranges: {
@@ -260,7 +277,7 @@ export const OVERLAY_TABLE = Object.freeze({
   },
   hexgrid: {
     tags: ['lively'], character: 'geometric',
-    label: 'Tron Hex Grid', source: 'psychedelia', category: 'Shapes', cost: 'heavy', flash: 'trigger', blends: ALL, under: true, shuffle: true,
+    role: 'field', label: 'Tron Hex Grid', source: 'psychedelia', category: 'Shapes', cost: 'heavy', flash: 'trigger', blends: ALL, under: true, shuffle: true,
     // Heavy: about 3.8 ms a frame on Medium and 5 on High with its halo
     // (OVERLAY_HALO), its thin line and fewer, larger cells
     // (OVERLAY_QUALITY_LIMITS; 13 and 21 ms with its own glow and line).
@@ -275,7 +292,7 @@ export const OVERLAY_TABLE = Object.freeze({
   },
   sacred: {
     tags: ['calm'], character: 'geometric',
-    label: 'Sacred Geometry', source: 'psychedelia', category: 'Shapes', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
+    role: 'motif', label: 'Sacred Geometry', source: 'psychedelia', category: 'Shapes', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {},
     auto: {},
     ranges: {
@@ -285,7 +302,7 @@ export const OVERLAY_TABLE = Object.freeze({
   },
   frame: {
     tags: ['lively'], character: 'geometric',
-    label: 'Neon Frame', source: 'psychedelia', category: 'Shapes', cost: 'light', flash: 'steady', blends: SOFT, under: true, shuffle: true, anchored: true,
+    role: 'frame', label: 'Neon Frame', source: 'psychedelia', category: 'Shapes', cost: 'light', flash: 'steady', blends: SOFT, under: true, shuffle: true, anchored: true,
     pins: {},
     auto: {},
     ranges: {
@@ -296,7 +313,7 @@ export const OVERLAY_TABLE = Object.freeze({
   /* ---- Atmosphere (Psychedelia) ---- */
   particles: {
     tags: ['calm'], character: 'organic',
-    label: 'Particles', source: 'psychedelia', category: 'Atmosphere', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
+    role: 'field', label: 'Particles', source: 'psychedelia', category: 'Atmosphere', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {},
     auto: {},
     ranges: {
@@ -313,7 +330,7 @@ export const OVERLAY_TABLE = Object.freeze({
     // plain; Plasma's own steps are 0.062). Under Mirror (Kaleidoscope) and
     // Swirl at Strong: 0.057 on Starfield (Screen; the effects alone 0.021)
     // and 0.095 at most on Voronoi (the effects alone 0.095), every mode.
-    label: 'Bokeh Lights', source: 'psychedelia', category: 'Atmosphere', cost: 'medium', flash: 'trigger', blends: ALL, under: true, shuffle: true,
+    role: 'field', label: 'Bokeh Lights', source: 'psychedelia', category: 'Atmosphere', cost: 'medium', flash: 'trigger', blends: ALL, under: true, shuffle: true,
     pins: {},
     auto: { bk_sync: 1 },
     ranges: {
@@ -323,7 +340,7 @@ export const OVERLAY_TABLE = Object.freeze({
   },
   matrix: {
     tags: ['lively'], character: 'geometric',
-    label: 'Matrix Rain', source: 'psychedelia', category: 'Atmosphere', cost: 'medium', flash: 'trigger', blends: ALL, under: true, shuffle: true, anchored: true,
+    role: 'field', label: 'Matrix Rain', source: 'psychedelia', category: 'Atmosphere', cost: 'medium', flash: 'trigger', blends: ALL, under: true, shuffle: true, anchored: true,
     // Darken Behind would lay a black veil over the whole picture.
     pins: { mx_dim: 0, mx_glow: 0 },
     auto: { mx_sync: 1 },
@@ -334,7 +351,7 @@ export const OVERLAY_TABLE = Object.freeze({
   },
   vignette: {
     tags: ['calm'],
-    label: 'Vignette', source: 'psychedelia', category: 'Atmosphere', cost: 'light', flash: 'steady', blends: ADD_ONLY, under: true, shuffle: true, anchored: true,
+    role: 'frame', label: 'Vignette', source: 'psychedelia', category: 'Atmosphere', cost: 'light', flash: 'steady', blends: ADD_ONLY, under: true, shuffle: true, anchored: true,
     pins: {},
     auto: {},
     ranges: { vignette_strength: [0.3, 0.6], vignette_size: [0.15, 0.35], vignette_shape: { pick: [0, 1] } },
@@ -342,7 +359,7 @@ export const OVERLAY_TABLE = Object.freeze({
   scanlines: {
     tags: ['lively'], character: 'geometric',
     // Lines scrolled fast shimmer at 15 fps: held to a slow drift.
-    label: 'Scanlines', source: 'psychedelia', category: 'Atmosphere', cost: 'light', flash: 'steady', blends: ADD_ONLY, under: true, shuffle: true, anchored: true,
+    role: 'frame', label: 'Scanlines', source: 'psychedelia', category: 'Atmosphere', cost: 'light', flash: 'steady', blends: ADD_ONLY, under: true, shuffle: true, anchored: true,
     pins: {},
     auto: {},
     ranges: { scanline_density: [1, 3, 'int'], scanline_opacity: [0.1, 0.25], scanline_speed: [-12, 12], scanline_orientation: { pick: [0, 1, 2] } },
@@ -351,7 +368,7 @@ export const OVERLAY_TABLE = Object.freeze({
     tags: ['calm'],
     // Letterbox bars and a warm film burn on the bar; the dip to black and
     // the projector flicker change the whole picture's light: pinned off.
-    label: 'Cinematic', source: 'psychedelia', category: 'Atmosphere', cost: 'light', flash: 'trigger', blends: ADD_ONLY, under: false, shuffle: true, anchored: true,
+    role: 'frame', label: 'Cinematic', source: 'psychedelia', category: 'Atmosphere', cost: 'light', flash: 'trigger', blends: ADD_ONLY, under: false, shuffle: true, anchored: true,
     pins: { cn_dip: 0, cn_flicker: 0, cn_burn: 0.35 },
     auto: { cn_burn_sync: 5 },
     ranges: { cn_aspect: { pick: [1, 2, 3, 4] }, cn_burn_sync: { pick: [5] } },
@@ -368,7 +385,7 @@ export const OVERLAY_TABLE = Object.freeze({
     // 0.062). Not under the effects: under Mirror (Kaleidoscope) alone at
     // Strong its bars, copied round the picture, stepped by 0.112 (Add,
     // Screen, Lighten) on Starfield (the effect alone 0.022).
-    label: 'Spectrum', source: 'psychedelia', category: 'Audio', cost: 'light', flash: 'steady', blends: ALL, under: false, shuffle: true, anchored: true,
+    role: 'frame', label: 'Spectrum', source: 'psychedelia', category: 'Audio', cost: 'light', flash: 'steady', blends: ALL, under: false, shuffle: true, anchored: true,
     pins: { spectrum_smoothing: 0.75, spectrum_glow: 0 },
     auto: {},
     ranges: {
@@ -379,39 +396,39 @@ export const OVERLAY_TABLE = Object.freeze({
   /* ---- Ours (overlay-patterns.js) ---- */
   petals: {
     tags: ['calm'], character: 'organic',
-    label: 'Petal Mandala', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
+    role: 'motif', label: 'Petal Mandala', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
   ribbons: {
     tags: ['calm'], character: 'organic',
-    label: 'Ribbons', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
+    role: 'motif', label: 'Ribbons', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
   dot_spiral: {
     tags: ['lively'], character: 'geometric',
-    label: 'Dot Spiral', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
+    role: 'motif', label: 'Dot Spiral', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
   contours: {
     tags: ['calm'], character: 'organic',
     // Medium: its halo (OVERLAY_HALO) takes it to about 1.6 ms a frame on
     // Medium and 1.8 on High (0.8 to 0.9 without).
-    label: 'Contour Lines', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true, anchored: true,
+    role: 'field', label: 'Contour Lines', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true, anchored: true,
     pins: {}, auto: {}, ranges: { size: [0.4, 1], speed: [0.4, 1.4] },
   },
   starburst: {
     tags: ['lively'], character: 'geometric',
-    label: 'Starburst', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
+    role: 'motif', label: 'Starburst', source: 'ours', category: 'Ours', cost: 'medium', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
   tri_grid: {
     tags: ['lively'], character: 'geometric',
-    label: 'Triangle Grid', source: 'ours', category: 'Ours', cost: 'medium', flash: 'trigger', blends: ALL, under: true, shuffle: true,
+    role: 'field', label: 'Triangle Grid', source: 'ours', category: 'Ours', cost: 'medium', flash: 'trigger', blends: ALL, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.4, 1], speed: [0.4, 1.4] },
   },
   harmonograph: {
     tags: ['calm'], character: 'geometric',
-    label: 'Harmonograph', source: 'ours', category: 'Ours', cost: 'light', flash: 'steady', blends: ALL, under: true, shuffle: true,
+    role: 'motif', label: 'Harmonograph', source: 'ours', category: 'Ours', cost: 'light', flash: 'steady', blends: ALL, under: true, shuffle: true,
     pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
   },
   color_strobe: {
@@ -426,7 +443,7 @@ export const OVERLAY_TABLE = Object.freeze({
     // step above its own 0.079. About one hit a second let through the gate
     // (39 of 79), never more than the limiter's three large changes a
     // second. Light: 0.3 to 0.6 ms a frame on Medium and High, as Rings.
-    label: 'Strobe', source: 'ours', category: 'Light show', cost: 'light', flash: 'trigger', blends: SOFT, under: true, shuffle: true,
+    role: 'light', label: 'Strobe', source: 'ours', category: 'Light show', cost: 'light', flash: 'trigger', blends: SOFT, under: true, shuffle: true,
     moods: Object.freeze(['energetic']), calmPlain: true, tintFloor: STROBE_TINT_FLOOR,
     // Its `style` values by name, for the Style choice in the tab (all four
     // were in the measurement above).
@@ -435,30 +452,43 @@ export const OVERLAY_TABLE = Object.freeze({
     ranges: { size: [0.4, 1], style: { pick: [0, 1, 2, 3] }, sync: HITS, color: { pick: [0, 1, 2, 3, 4, 5] } },
   },
   ...(OVERLAY_NEW_PATTERNS_RELEASED ? HELD_OVERLAY_ROWS : {}),
-  chroma_mandala: cosmicPattern('Chromatic Mandala', ['calm', 'lively'], 'geometric', 'medium'),
-  flower_of_life: cosmicPattern('Flower of Life', ['calm'], 'geometric', 'medium'),
-  hypno_spirals: cosmicPattern('Hypno Spirals', ['lively'], 'geometric', 'light'),
-  beat_halos: cosmicPattern('Beat Halos', ['lively'], 'geometric', 'light', 'trigger'),
-  dreamcatcher: cosmicPattern('Dreamcatcher', ['calm'], 'organic', 'medium'),
-  floating_prisms: cosmicPattern('Floating Prisms', ['calm', 'lively'], 'geometric', 'light'),
-  spiro_lace: cosmicPattern('Spirograph Lace', ['calm', 'lively'], 'geometric', 'light'),
-  aurora_curtains: { ...cosmicPattern('Aurora Curtains', ['calm'], 'organic', 'light'), blends: SOFT, anchored: true },
-  fractal_ferns: { ...cosmicPattern('Fractal Ferns', ['calm'], 'organic', 'medium'), anchored: true },
-  lissajous_rings: cosmicPattern('Lissajous Rings', ['lively'], 'geometric', 'light'),
-  stardust_trails: { ...cosmicPattern('Stardust Trails', ['calm'], 'organic', 'light'), blends: SOFT },
-  sonic_frame: { ...cosmicPattern('Sonic Frame', ['lively'], 'geometric', 'light'), blends: SOFT, anchored: true },
-  sacred_filigree: ornamentRow('Sacred Filigree', 'calm', 'geometric', 'medium',
+  chroma_mandala: cosmicPattern('Chromatic Mandala', 'motif', ['calm', 'lively'], 'geometric', 'medium'),
+  flower_of_life: cosmicPattern('Flower of Life', 'motif', ['calm'], 'geometric', 'medium'),
+  hypno_spirals: cosmicPattern('Hypno Spirals', 'motif', ['lively'], 'geometric', 'light'),
+  beat_halos: cosmicPattern('Beat Halos', 'light', ['lively'], 'geometric', 'light', 'trigger'),
+  dreamcatcher: cosmicPattern('Dreamcatcher', 'motif', ['calm'], 'organic', 'medium'),
+  floating_prisms: cosmicPattern('Floating Prisms', 'motif', ['calm', 'lively'], 'geometric', 'light'),
+  spiro_lace: cosmicPattern('Spirograph Lace', 'motif', ['calm', 'lively'], 'geometric', 'light'),
+  aurora_curtains: { ...cosmicPattern('Aurora Curtains', 'field', ['calm'], 'organic', 'light'), blends: SOFT, anchored: true },
+  fractal_ferns: { ...cosmicPattern('Fractal Ferns', 'field', ['calm'], 'organic', 'medium'), anchored: true },
+  lissajous_rings: cosmicPattern('Lissajous Rings', 'motif', ['lively'], 'geometric', 'light'),
+  stardust_trails: { ...cosmicPattern('Stardust Trails', 'field', ['calm'], 'organic', 'light'), blends: SOFT },
+  sonic_frame: { ...cosmicPattern('Sonic Frame', 'frame', ['lively'], 'geometric', 'light'), blends: SOFT, anchored: true },
+  sacred_filigree: ornamentRow('Sacred Filigree', 'motif', 'calm', 'geometric', 'medium',
     ['Sixfold', 'Eightfold', 'Tenfold']),
-  gothic_rosette: ornamentRow('Gothic Rosette', 'calm', 'geometric', 'light',
+  gothic_rosette: ornamentRow('Gothic Rosette', 'motif', 'calm', 'geometric', 'light',
     ['Six petals', 'Eight petals', 'Ten petals']),
-  infinity_scrolls: ornamentRow('Infinity Scrolls', 'calm', 'organic', 'light',
+  infinity_scrolls: ornamentRow('Infinity Scrolls', 'motif', 'calm', 'organic', 'light',
     ['Twin scroll', 'Triple scroll', 'Fourfold scroll']),
-  temple_coffer: { ...ornamentRow('Temple Coffer', 'calm', 'geometric', 'light',
+  temple_coffer: { ...ornamentRow('Temple Coffer', 'field', 'calm', 'geometric', 'light',
     ['Five bays', 'Seven bays', 'Nine bays']), anchored: true },
-  mobius_ribbons: ornamentRow('Mobius Ribbons', 'lively', 'geometric', 'light',
+  mobius_ribbons: ornamentRow('Mobius Ribbons', 'motif', 'lively', 'geometric', 'light',
     ['Twin braid', 'Triple braid', 'Fourfold braid']),
-  chrome_caustics: ornamentRow('Chrome Caustics', 'calm', 'organic', 'medium',
+  chrome_caustics: ornamentRow('Chrome Caustics', 'field', 'calm', 'organic', 'medium',
     ['Broad ripples', 'Fine ripples', 'Silk lace']),
+  /* ---- GPU shaders (shader-overlays.js) ---- */
+  rose_window: gpuShader('Rose Window', 'light', { symmetry: { pick: [8, 12, 16] } }),
+  guilloche: gpuShader('Guilloche Weave', 'light', { symmetry: [24, 32, 'int'] }),
+  neon_wire: gpuShader('Neon Wire', 'medium', { variant: { pick: [0, 1, 2] } }),
+  phyllotaxis: gpuShader('Phyllotaxis Bloom', 'light', { symmetry: { pick: [13, 21, 34] } }),
+  poincare_lace: gpuShader('Poincare Lace', 'medium', { symmetry: { pick: [7, 8] } }, 'motif',
+    { ranges: { detail: [0.7, 1], speed: [0.5, 1.1] } }),
+  prism_veil: gpuShader('Prism Veil', 'light', { variant: { pick: [0, 1, 2] } }, 'field',
+    { refract: true, ranges: { crisp: [0.6, 1], speed: [0.4, 1] } }),
+  liquid_ribbons: gpuShader('Liquid Glass Ribbons', 'light', { variant: { pick: [0, 1] } }, 'field',
+    { refract: true, ranges: { speed: [0.5, 1.2] } }),
+  moire_lens: gpuShader('Moire Lens', 'light', { variant: { pick: [0, 1, 2] } }, 'field',
+    { ranges: { detail: [0.8, 1], speed: [0.4, 1] } }),
 });
 
 /** Psychedelia overlays not offered, and why. */
@@ -470,12 +500,22 @@ export const OVERLAY_EXCLUDED = Object.freeze({
   flash: 'internal (Psychedelia\'s triggerFlash, a white full-screen flash); never offered',
 });
 
+/** The parts an overlay plays in a set (each row's `role`). */
+export const OVERLAY_ROLES = Object.freeze(['field', 'motif', 'frame', 'light']);
+
 export const OVERLAY_COSTS = Object.freeze(['light', 'medium', 'heavy']);
 export const OVERLAY_COST_UNITS = Object.freeze({ light: 1, medium: 2, heavy: 4 });
 /** Most overlays at once, per quality, and the cost units they may use. */
 export const OVERLAY_MAX = 3;
 export const OVERLAY_MAX_BY_QUALITY = Object.freeze({ high: 3, medium: 3, low: 2 });
 export const OVERLAY_COST_BUDGET = Object.freeze({ high: 6, medium: 5, low: 3 });
+/** GPU shader overlays (overhaul phase 4A, `gpu: true` rows) come on top of
+ *  the canvas ones: at most OVERLAY_GPU_MAX of them per quality, and
+ *  OVERLAY_COMBINED_MAX overlays in all. Their work is the graphics card's
+ *  (a pass each), so they have a cost budget of their own (units as above). */
+export const OVERLAY_GPU_MAX = Object.freeze({ low: 1, medium: 2, high: 3 });
+export const OVERLAY_COMBINED_MAX = 6;
+export const OVERLAY_GPU_COST_BUDGET = Object.freeze({ low: 1, medium: 3, high: 4 });
 /** The heaviest cost class the overlay shuffle offers per quality (with the
  *  scene shuffle's cost filter): no heavy one on Low. */
 export const OVERLAY_SHUFFLE_COST_MAX = Object.freeze({ high: 'heavy', medium: 'heavy', low: 'medium' });
@@ -685,6 +725,40 @@ export const OVERLAY_IDS = Object.freeze(Object.keys(OVERLAY_TABLE));
 /** One overlay's row, or null. */
 export const overlayRow = (id) => (Object.prototype.hasOwnProperty.call(OVERLAY_TABLE, id) ? OVERLAY_TABLE[id] : null);
 
+/** Overlay `id` is a GPU shader overlay (drawn by overlay-passes.js, never on
+ *  a canvas sheet). */
+export const isGpuOverlay = (id) => overlayRow(id)?.gpu === true;
+
+/** The caps for a list of at most `most` overlays at quality `quality`
+ *  (none: the most any quality allows): { canvas, gpu, total }. */
+export function overlayCapsFor(most, quality = null) {
+  const total = Math.max(0, Math.min(OVERLAY_COMBINED_MAX, Number.isFinite(most) ? most : OVERLAY_COMBINED_MAX));
+  const canvas = Math.min(total, OVERLAY_MAX, OVERLAY_MAX_BY_QUALITY[quality] ?? OVERLAY_MAX);
+  const gpu = Math.min(total, OVERLAY_GPU_MAX[quality] ?? OVERLAY_GPU_MAX.high);
+  return { canvas, gpu, total };
+}
+
+/** The first of `list` ([{ id }]) within the caps (overlayCapsFor): the
+ *  canvas ones and the GPU ones each up to their own, `most` in all. */
+export function cappedOverlays(list, most, quality = null) {
+  const caps = overlayCapsFor(most, quality);
+  const out = [];
+  let canvas = 0;
+  let gpu = 0;
+  for (const item of Array.isArray(list) ? list : []) {
+    if (out.length >= caps.total) break;
+    if (isGpuOverlay(item?.id)) {
+      if (gpu >= caps.gpu) continue;
+      gpu += 1;
+    } else {
+      if (canvas >= caps.canvas) continue;
+      canvas += 1;
+    }
+    out.push(item);
+  }
+  return out;
+}
+
 /* ---- The chosen form: { id, blend: { mode, under, mask, tint, bend } } ----
    Saved as a short token: the id, then "~" and the blend-in when there is one:
    the mode's letter (a add, s screen, m multiply, o soft light, d difference),
@@ -756,14 +830,33 @@ export function readOverlayToken(token) {
  *  blend-in kept to what the overlay allows and the scene allows (fxNone:
  *  none; fxCalm: no lively blend, no mask, no bending, none at all for one
  *  marked calmPlain). The one rule for every
- *  way overlays come (shuffle, by hand, favourites, settings). */
+ *  way overlays come (shuffle, by hand, favourites, settings).
+ *  GPU overlays (isGpuOverlay) come on top: up to OVERLAY_GPU_MAX.high of
+ *  them, OVERLAY_COMBINED_MAX in all, each with its own blend (they hold no
+ *  canvas blend-in); none on an fxNone scene, and on an fxCalm one only the
+ *  soft blends, no mask and no bending (one that refracts the scene, row
+ *  `refract`, comes marked `calm: true` there: shader-overlay-layer.js
+ *  turns its refraction off). */
 export function overlaysDrawnFor(entry, list) {
   const out = [];
   let blended = false;
+  let canvas = 0;
+  let gpu = 0;
   for (const item of overlayOrder(list)) {
     const row = overlayRow(item?.id);
     if (!row || out.some((other) => other.id === item.id)) continue;
-    if (out.length >= OVERLAY_MAX) break;
+    if (row.gpu) {
+      if (entry?.fxNone || gpu >= OVERLAY_GPU_MAX.high || out.length >= OVERLAY_COMBINED_MAX) continue;
+      let blend = normalizeBlend(item.blend);
+      if (!row.blends.includes(blend.mode)) blend = { ...blend, mode: 'add' };
+      if (!row.under) blend = { ...blend, under: false };
+      if (entry?.fxCalm) blend = { ...blend, mode: SOFT.includes(blend.mode) ? blend.mode : 'add', mask: 'none', bend: false };
+      gpu += 1;
+      out.push(entry?.fxCalm && row.refract ? { id: item.id, blend, calm: true } : { id: item.id, blend });
+      continue;
+    }
+    if (canvas >= OVERLAY_MAX) continue;
+    canvas += 1;
     let blend = normalizeBlend(item.blend);
     if (!row.blends.includes(blend.mode)) blend = { ...blend, mode: 'add' };
     if (!row.under) blend = { ...blend, under: false };

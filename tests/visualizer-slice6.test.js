@@ -69,9 +69,11 @@ test('the catalog: every Psychedelia overlay is offered or left out with a reaso
   for (const def of DEFS) assert.ok(OVERLAY_TABLE[def.id] || OVERLAY_EXCLUDED[def.id], `${def.id}: offered or left out`);
   assert.ok(OVERLAY_EXCLUDED.strobe, 'the Psychedelia Strobe stays out (strobes by design); ours is color_strobe');
   for (const [id, row] of Object.entries(OVERLAY_TABLE)) {
-    assert.ok(['psychedelia', 'ours'].includes(row.source), id);
+    assert.ok(['psychedelia', 'ours', 'gpu'].includes(row.source), id);
     assert.ok(OVERLAY_COST_UNITS[row.cost], `${id} cost`);
     assert.ok(row.blends.includes('add') && row.blends.every((mode) => OVERLAY_BLENDS.includes(mode)), `${id} blends`);
+    // The GPU shader overlays: tested in visualizer-overlay-phase4.test.js.
+    if (row.source === 'gpu') continue;
     if (row.source === 'ours') {
       assert.ok(OVERLAY_PATTERNS[id], `${id} is one of our patterns`);
       assert.ok(!DEFS.some((def) => def.id === id), `${id} is not a Psychedelia id`);
@@ -149,7 +151,7 @@ test('saved tokens: every blend-in round-trips, plain overlays save as their id,
     }
   }
   assert.equal(parseOverlayToken('rings~x'), null);
-  assert.deepEqual(normalizeVisualizerOverlaySet(['rings', 'rings~s', 'Bad', 'a', 'b', 'c']), ['rings', 'a', 'b'], 'one per overlay, three at most');
+  assert.deepEqual(normalizeVisualizerOverlaySet(['rings', 'rings~s', 'Bad', 'a', 'b', 'c', 'd', 'e', 'f']), ['rings', 'a', 'b', 'c', 'd', 'e'], 'one per overlay, six at most');
   const extras = normalizeVisualizerExtras({ visualizerOverlays: 'yes', visualizerOverlayShuffle: 0, visualizerOverlaySet: 'rings' });
   assert.deepEqual([extras.visualizerOverlays, extras.visualizerOverlayShuffle, extras.visualizerOverlaySet], [false, true, []]);
   const kept = normalizeSettings({ visualizerOverlays: true, visualizerOverlayShuffle: false, visualizerOverlaySet: ['petals~mk'] });
@@ -930,7 +932,8 @@ test('favourites save the exact overlays and blend-ins; older strings still load
   list = withFavourite(list, 'tunnel', null, false, null, ['bloom'], overlays);
   assert.deepEqual(list, old);
   assert.equal(parseVisualizerFavourite('tunnel/rings+rings~s'), null, 'one per overlay');
-  assert.equal(parseVisualizerFavourite('tunnel/a+b+c+d'), null, 'three at most');
+  assert.equal(parseVisualizerFavourite('tunnel/a+b+c+d+e+f+g'), null, 'six at most');
+  assert.equal(parseVisualizerFavourite('tunnel/a+b+c+d+e+f').overlays.length, 6);
   // As drawn: a calm scene's favourite keeps no lively blend.
   const drawn = favouritesAsDrawn([`${calm.id}/rings~d`], (id, fx) => fx, (id, x) => overlaysDrawnFor(SCENES.find((s) => s.id === id), x));
   assert.deepEqual(drawn, [`${calm.id}/rings`]);
@@ -1151,7 +1154,7 @@ test('in the tab: overlays by hand, quick ticks all count, plain ones cost the c
   assert.deepEqual(session.overlays.chosen.map((x) => overlayToken(x)), ['rings', 'petals~o']);
   // Said in one line under the choice just made, not in the other row.
   assert.equal(row2.note.hidden, false);
-  assert.equal(row2.note.textContent, 'Only one overlay can be blended in at a time.');
+  assert.equal(row2.note.textContent, 'Only one canvas overlay can be blended in at a time.');
   assert.equal(row.note.hidden, true);
   const parts = [...row2.row.children];
   assert.equal(parts[parts.indexOf(row2.note) - 1]?.classList?.contains('viz-ov-mode-field'), true, 'right under the Blend choice');
@@ -1219,7 +1222,7 @@ test('in the tab: an overlay that cannot go under the effects says why its box i
   session.destroy();
 });
 
-test('in the tab: "Only one overlay can be blended in" goes with the next change of the overlays: one removed, or new overlays now', async () => {
+test('in the tab: the canvas blend limit note goes with the next change of overlays', async () => {
   const m = await mount({ settings: { visualizerScene: 'tunnel', visualizerOverlays: true, visualizerOverlayShuffle: false } });
   const { session, controls } = m;
   await m.until(() => session.switcher.current === 'tunnel', 'tunnel');
@@ -1819,7 +1822,8 @@ const SHUFFLED_FX = {
 };
 /** Effects ticked in the panel that are also marked as not drawn here. */
 const fxTickedAndStruck = (session) => [...session.fx.boxes]
-  .filter(([, box]) => box.checked && box.getAttribute('aria-disabled') === 'true').map(([id]) => id);
+  .filter(([, box]) => box.checked && !box.disabled && box.getAttribute('aria-disabled') === null
+    && box.getAttribute('aria-description')).map(([id]) => id);
 const ovTickedAndStruck = (session) => [...session.overlays.boxes]
   .filter(([id, box]) => box.checked && session.overlays.fields.get(id).classList.contains('viz-fx-unavailable')).map(([id]) => id);
 /** "New effects now" until at least `count` are drawn. */

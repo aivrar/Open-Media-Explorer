@@ -140,6 +140,11 @@ export const VISUALIZER_FAVOURITES_MAX = 128;
 export const VISUALIZER_FX_MAX = 3;
 /** Most overlays at once (visualizer/overlay-catalog.js OVERLAY_MAX). */
 export const VISUALIZER_OVERLAY_MAX = 3;
+/** Most overlays in a favourite and in the set chosen by hand: the canvas
+ *  ones and the GPU shader ones together (overlay-catalog.js
+ *  OVERLAY_COMBINED_MAX). Release 0.1.12's own fields keep at most
+ *  VISUALIZER_OVERLAY_MAX. */
+export const VISUALIZER_FAVOURITE_OVERLAY_MAX = 6;
 const FX_ID = '[a-z][a-z0-9_]{0,23}';
 /** An overlay as saved: its id, then "~" and its blend-in when it has one
  *  (visualizer/overlay-catalog.js overlayToken). Only the shape is checked
@@ -149,8 +154,8 @@ const FX_ID = '[a-z][a-z0-9_]{0,23}';
  *  plain, and drops an overlay whose id it does not have
  *  (overlay-catalog.js readOverlayToken, overlaysDrawnFor). */
 const OVERLAY = '[a-z][a-z0-9_]{0,23}(?:~[a-z0-9]{1,8})?';
-const favouritePattern = (overlay) => new RegExp(`^([a-z][a-z0-9_]{0,47})(?::([0-9]{1,2}))?(?:[|](${FX_ID}(?:[+]${FX_ID}){0,${VISUALIZER_FX_MAX - 1}}))?(?:[/](${overlay}(?:[+]${overlay}){0,${VISUALIZER_OVERLAY_MAX - 1}}))?$`);
-const FAVOURITE = favouritePattern(OVERLAY);
+const favouritePattern = (overlay, most) => new RegExp(`^([a-z][a-z0-9_]{0,47})(?::([0-9]{1,2}))?(?:[|](${FX_ID}(?:[+]${FX_ID}){0,${VISUALIZER_FX_MAX - 1}}))?(?:[/](${overlay}(?:[+]${overlay}){0,${most - 1}}))?$`);
+const FAVOURITE = favouritePattern(OVERLAY, VISUALIZER_FAVOURITE_OVERLAY_MAX);
 const overlayIdOf = (token) => token.split('~')[0];
 
 /** { scene, look, fx, overlays } of a favourite's string, or null (look:
@@ -192,6 +197,9 @@ export const DEFAULT_VISUALIZER_SHUFFLE_BARS = 16;
 /** Post effects (visualizer/fx-chain.js). Off unless switched on; when on,
  *  shuffled by default, changing with the scene. */
 export const VISUALIZER_FX_INTENSITIES = Object.freeze(['subtle', 'normal', 'strong']);
+/** The overlay shuffle's densities (visualizer/overlay-density.js
+ *  OVERLAY_DENSITY_MODES; kept here too: this file imports nothing). */
+export const VISUALIZER_OVERLAY_DENSITIES = Object.freeze(['normal', 'wild']);
 export const DEFAULT_VISUALIZER_FX_INTENSITY = 'normal';
 /** When the FX shuffle changes them: with each scene, or every N bars. */
 export const VISUALIZER_FX_TIMINGS = Object.freeze(['scene', 4, 8, 16]);
@@ -209,17 +217,51 @@ export function normalizeVisualizerFxSet(value) {
   return out;
 }
 
-/** The overlays chosen by hand (saved tokens, at most VISUALIZER_OVERLAY_MAX,
- *  one per overlay). */
+/** The overlays chosen by hand (saved tokens, at most
+ *  VISUALIZER_FAVOURITE_OVERLAY_MAX: canvas and GPU ones, one per overlay). */
 export function normalizeVisualizerOverlaySet(value) {
   if (!Array.isArray(value)) return [];
   const out = [];
   const token = new RegExp(`^${OVERLAY}$`);
   for (const item of value) {
-    if (out.length >= VISUALIZER_OVERLAY_MAX) break;
+    if (out.length >= VISUALIZER_FAVOURITE_OVERLAY_MAX) break;
     if (typeof item === 'string' && token.test(item) && !out.some((other) => overlayIdOf(other) === overlayIdOf(item))) out.push(item);
   }
   return out;
+}
+
+/** Saved overlay sets on their own (`visualizerOverlayFavourites`; overhaul
+ *  phase 3, visualizer/overlay-favourites.js): each up to
+ *  VISUALIZER_OVERLAY_FAVOURITE_TOKENS_MAX saved tokens joined by "+" (one per
+ *  overlay; any id and blend letters of the lenient shape kept, as for the
+ *  overlay set), then "@" and the seed their settings are drawn from when
+ *  there is one ("rings~su+petals@k3f9z1"). Oldest first, at most
+ *  VISUALIZER_OVERLAY_FAVOURITES_MAX. New keys: older builds ignore them. */
+export const VISUALIZER_OVERLAY_FAVOURITES_MAX = 64;
+export const VISUALIZER_OVERLAY_FAVOURITE_TOKENS_MAX = 6;
+/** Where the overlay shuffle draws from: every overlay, or the saved sets. */
+export const VISUALIZER_OVERLAY_POOLS = Object.freeze(['all', 'favourites']);
+const OVERLAY_FAVOURITE = new RegExp(`^(${OVERLAY}(?:[+]${OVERLAY}){0,${VISUALIZER_OVERLAY_FAVOURITE_TOKENS_MAX - 1}})(?:@([a-z0-9]{1,8}))?$`);
+
+/** { tokens, seed } of a saved overlay set's string (seed: null for none),
+ *  or null (empty, too many, an overlay twice, another shape). */
+export function parseVisualizerOverlayFavourite(value) {
+  const match = typeof value === 'string' ? OVERLAY_FAVOURITE.exec(value) : null;
+  if (!match) return null;
+  const tokens = match[1].split('+');
+  if (new Set(tokens.map(overlayIdOf)).size !== tokens.length) return null;
+  return { tokens, seed: match[2] === undefined ? null : match[2] };
+}
+
+/** The saved overlay sets: well-formed ones, no two alike, at most
+ *  VISUALIZER_OVERLAY_FAVOURITES_MAX (the newest kept). */
+export function normalizeVisualizerOverlayFavourites(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const item of value) {
+    if (parseVisualizerOverlayFavourite(item) && !out.includes(item)) out.push(item);
+  }
+  return out.length > VISUALIZER_OVERLAY_FAVOURITES_MAX ? out.slice(out.length - VISUALIZER_OVERLAY_FAVOURITES_MAX) : out;
 }
 
 /* ---- A visit to release 0.1.12 and back ----
@@ -260,7 +302,8 @@ const RELEASE_0_1_12_OVERLAY_IDS = Object.freeze(new Set([
 /** An overlay token as release 0.1.12 checks it (its five blend letters). */
 const RELEASE_0_1_12_OVERLAY = '[a-z][a-z0-9_]{0,23}(?:~[asmod]u?[bk]?t?n?)?';
 const RELEASE_0_1_12_TOKEN = new RegExp(`^${RELEASE_0_1_12_OVERLAY}$`);
-const RELEASE_0_1_12_FAVOURITE = favouritePattern(RELEASE_0_1_12_OVERLAY);
+// Release 0.1.12 reads at most three overlays in a favourite.
+const RELEASE_0_1_12_FAVOURITE = favouritePattern(RELEASE_0_1_12_OVERLAY, 3);
 
 /** Release 0.1.12 reads overlay token `token` as it is (its form, one of its
  *  overlays) and keeps it. */
@@ -297,12 +340,13 @@ export function visualizerFavouriteFields(older, all) {
 
 /** The whole overlay set from the two saved fields: `all`
  *  (visualizerOverlaySetAll) while `older` (visualizerOverlaySet) still
- *  holds the part of it 0.1.12 reads, else `older`. */
+ *  holds the part of it 0.1.12 reads or is absent, else `older`. */
 export function mergedVisualizerOverlaySet(older, all) {
   const kept = normalizeVisualizerOverlaySet(older);
   if (!Array.isArray(all)) return kept;
   const whole = normalizeVisualizerOverlaySet(all);
-  const part = whole.filter(olderReleaseReadsOverlay);
+  if (!Array.isArray(older)) return whole;
+  const part = olderReleaseOverlayPart(whole);
   return part.length === kept.length && part.every((token, index) => token === kept[index]) ? whole : kept;
 }
 
@@ -317,7 +361,13 @@ export function visualizerFavouritesToSave(list) {
  *  favourites. */
 export function visualizerOverlaySetToSave(set) {
   const all = normalizeVisualizerOverlaySet(set);
-  return { visualizerOverlaySet: all.filter(olderReleaseReadsOverlay), visualizerOverlaySetAll: all };
+  return { visualizerOverlaySet: olderReleaseOverlayPart(all), visualizerOverlaySetAll: all };
+}
+
+/** The part of overlay set `set` release 0.1.12 reads: its overlays, at most
+ *  VISUALIZER_OVERLAY_MAX of them (the GPU ones are newer). */
+function olderReleaseOverlayPart(set) {
+  return set.filter(olderReleaseReadsOverlay).slice(0, VISUALIZER_OVERLAY_MAX);
 }
 
 /** Most overlays with a Style picked by hand that are kept, and the most
@@ -380,6 +430,8 @@ function normalizeFxTiming(value) {
  *    visualizerFxSet          the effects chosen by hand (ids)
  *    visualizerOverlays       overlays on (default off)
  *    visualizerOverlayShuffle the overlay shuffle picks them (default on)
+ *    visualizerOverlayDensity how full its sets are: 'normal' | 'wild'
+ *                             (visualizer/overlay-density.js; default normal)
  *    visualizerOverlaySet     the overlays chosen by hand (saved tokens) that
  *                             release 0.1.12 reads as they are
  *    visualizerOverlaySetAll  the whole set chosen by hand
@@ -387,6 +439,10 @@ function normalizeFxTiming(value) {
  *    visualizerOverlayGlow    "Extra glow" on the overlays (default off)
  *    visualizerOverlayStyles  the overlays' Style picked by hand
  *                             ({ id: index }; none: Any)
+ *    visualizerOverlayFavourites  saved overlay sets (see
+ *                             normalizeVisualizerOverlayFavourites)
+ *    visualizerOverlayPool    the overlay shuffle draws from 'all' |
+ *                             'favourites' (the saved sets; default all)
  *    visualizerDrift          slow drift of the scene's, the effects' and
  *                             the overlays' settings (drift.js,
  *                             overlay-drift.js; default on)
@@ -415,9 +471,12 @@ export function normalizeVisualizerExtras(source = {}) {
     visualizerFxSet: normalizeVisualizerFxSet(value.visualizerFxSet),
     visualizerOverlays: value.visualizerOverlays === true,
     visualizerOverlayShuffle: value.visualizerOverlayShuffle !== false,
+    visualizerOverlayDensity: VISUALIZER_OVERLAY_DENSITIES.includes(value.visualizerOverlayDensity) ? value.visualizerOverlayDensity : 'normal',
     ...overlaySet,
     visualizerOverlayGlow: value.visualizerOverlayGlow === true,
     visualizerOverlayStyles: normalizeVisualizerOverlayStyles(value.visualizerOverlayStyles),
+    visualizerOverlayFavourites: normalizeVisualizerOverlayFavourites(value.visualizerOverlayFavourites),
+    visualizerOverlayPool: VISUALIZER_OVERLAY_POOLS.includes(value.visualizerOverlayPool) ? value.visualizerOverlayPool : 'all',
     // Only an explicit false turns it off.
     visualizerDrift: value.visualizerDrift !== false,
     visualizerColorTravel: value.visualizerColorTravel !== false,
