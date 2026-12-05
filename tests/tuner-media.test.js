@@ -9,6 +9,7 @@ import {
 import { isMixedBands, tunerBand, tunerSelectedBands } from '../src/modes/tuner.js';
 import { tunerStageLayout } from '../src/modes/tuner-layout.js';
 import { PART_RESUME_KEY } from '../src/lib/part-resume.js';
+import { createTunerListHarness, tunerFunction, tunerSource } from './helpers/tuner-list-harness.js';
 
 const song = (id, album, track, extra = {}) => ({
   id, album, track, title: id, kind: 'audio', folder: 'music', rel: album + '/' + id + '.mp3', duration: 180, ...extra,
@@ -524,7 +525,7 @@ test('Computer, Browser, favorites and settings changes reach a mix without cutt
   assert.match(tuner, /\} else if \(isMixedBands\(\)\) refreshMixedStops\(\);\n\s+else if \(isFavoritesBand\(state\.band\)/, 'favorites change');
   assert.match(tuner, /if \(isMixedBands\(\)\) refreshMixedStops\(\);\n\s+else if \(isFavoritesBand\(state\.band\) \|\| isWebBand\(state\.band\) \|\| isFavoritesSource\(state\.sourceFilter\)\) loadFavoriteStations\(\);/, 'categories change');
   assert.match(tuner, /if \(wasMixed\) \{\n\s+\/\/ A hidden tab takes its band out of the mix/);
-  assert.match(tuner, /subscribe\('computer-queue-ended', \(\) => \{\n\s+if \(getState\(\)\.mode === 'tuner' && \(isFavoritesBand\(state\.band\) \|\| isMixedBands\(\)/);
+  assert.match(tuner, /subscribe\('computer-queue-ended', advanceEndedQueue\)/);
   assert.match(tuner, /\} else if \(isFavoritesBand\(state\.band\) \|\| mixedHasWeb\(\)\) \{\n\s+renderStationList\(\);/);
   // Tuning in a mix leaves the single-band shuffle and Computer shuffle alone.
   assert.match(tuner, /const shuffledOwn = !isMixedBands\(\) && isOwnBand\(state\.band\)/);
@@ -537,4 +538,136 @@ test('the new helper code is plain ASCII', async () => {
   const added = media.slice(media.indexOf('export const BAND_ORDER'), media.indexOf('const libraries = new WeakMap()'));
   assert.ok(added.length > 500);
   assert.ok(!/[^\x00-\x7f]/.test(added));
+});
+
+test('an empty list followed by a full reload never starts the first station', () => {
+  for (const currentItem of [null, { id: 'radio:elsewhere', source: 'other', type: 'radio' }]) {
+    const { context, state, calls } = createTunerListHarness({ band: 'radio', currentItem, lists: { radio: [] } });
+    context.changeListByHand();
+    assert.equal(state.stations.length, 0);
+    // An automatic retry (or a later reload) finds stations this time.
+    context.lists.radio = [{ id: 'radio:1', source: 'src', type: 'radio' }, { id: 'radio:2', source: 'src', type: 'radio' }];
+    context.loadStations();
+    assert.equal(state.stations.length, 2);
+    // A source that answers after the load ended adds its stations too.
+    context.publishStations('late', [{ id: 'radio:3', source: 'late', type: 'radio' }]);
+    assert.equal(state.stations.length, 3);
+    assert.equal(calls.tunes, 0, currentItem ? 'station playing elsewhere' : 'idle');
+  }
+});
+
+test('no Tuner list change can start playback: only the dial, the list, keys and Next/Prev tune', () => {
+  for (const gone of ['tuneAfterLoad', 'tuneChosenList', 'wasOnDial', 'retuneAfterListChange']) {
+    assert.ok(!tunerSource.includes(gone), `${gone} is gone`);
+  }
+  const listChanges = [
+    'chooseManually', 'changeListByHand', 'setBand', 'syncBandButtons', 'loadStations', 'loadFavoriteStations',
+    'loadMixedStops', 'refreshMixedStops', 'rebuildMixedList', 'seedCachedLiveStations', 'publishStations',
+    'finishLoad', 'applyContentPreference', 'followPlayback', 'showSelection',
+  ];
+  for (const name of listChanges) {
+    assert.doesNotMatch(tunerFunction(name),
+      /scheduleTune\(|tuneCurrent\(|playItem\(|playComputerEntries\(|dialSettle\.schedule\(/, name);
+  }
+  // List clicks and Enter tune immediately. The rotary inputs and transport
+  // steps settle before they tune.
+  const callers = new Set();
+  for (const match of tunerSource.matchAll(/(?<!function )scheduleTune\(/g)) {
+    const heads = [...tunerSource.slice(0, match.index).matchAll(/^(?:export )?(?:async )?function (\w+)\(/gm)];
+    callers.add(heads.at(-1)[1]);
+  }
+  assert.deepEqual([...callers].sort(), ['advanceNext', 'bindDialEvents', 'step']);
+  assert.match(tunerSource,
+    /countrySel\.addEventListener\('change', \(\) => \{ state\.country = ui\.countrySel\.value; changeListByHand\(\); \}\);/);
+});
+
+test('an ending Computer queue advances only while Tuner follows a stop still on the dial', () => {
+  const song = { id: 'computer:song', source: 'computer', type: 'audio' };
+  const other = { id: 'computer:other', source: 'computer', type: 'audio' };
+  const { context, calls, state } = createTunerListHarness({ band: 'music', currentItem: song, followed: song, stations: [other, song] });
+  const event = { queue: { originalEntries: [song] }, item: song };
+  context.advanceEndedQueue(event);
+  assert.equal(calls.scheduled.stopId, other.id, 'continues from the followed song');
+
+  context.changeListByHand();
+  state.stations = [other, song];
+  context.advanceEndedQueue(event);
+  assert.equal(calls.scheduled, undefined, 'browsing even a list containing the song breaks dial follow');
+});
+
+test('Tuner shell band and filter events stay passive, and transport, station clicks and keys tune', async () => {
+  const radio = { id: 'radio:1', source: 'src', type: 'radio' };
+  const { context, state, calls, app } = createTunerListHarness({ currentItem: radio, followed: radio });
+  const root = context.buildShell();
+  const { ui } = context;
+  context.loadStations();
+  const fire = (target, type, data = {}) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), data);
+    target.dispatchEvent(event);
+  };
+  const clickBand = (id) => fire(ui.bandSwitch.children.find((node) => node.getAttribute('data-band') === id), 'click');
+  clickBand('tv');
+  clickBand('radio');
+  ui.countrySel.value = 'DE';
+  fire(ui.countrySel, 'change');
+  ui.sourceSel.value = 'favorites';
+  fire(ui.sourceSel, 'change');
+  assert.equal(state.band, 'tv');
+  assert.equal(app.currentItem, radio);
+  assert.equal(calls.tunes, 0);
+  assert.equal(calls.plays, 0);
+
+  ui.stationList.update(state.stations, state.index, 150, 'small');
+  const stationClick = new Event('click');
+  Object.defineProperty(stationClick, 'target', { value: ui.listContent.children[1] });
+  ui.list.dispatchEvent(stationClick);
+  assert.equal(calls.lastPlayed, 'tv:2', 'station click invokes playback before a settle timer');
+  assert.equal(calls.tunes, 0);
+
+  fire(ui.prevBtn, 'click');
+  assert.equal(calls.scheduled.stopId, 'tv:1');
+  await context.tuneCurrent(calls.scheduled);
+  fire(ui.nextBtn, 'click');
+  assert.equal(calls.scheduled.stopId, 'tv:2');
+  await context.tuneCurrent(calls.scheduled);
+  fire(root, 'keydown', { key: 'ArrowLeft' });
+  assert.equal(calls.scheduled.stopId, 'tv:1');
+  fire(root, 'keydown', { key: 'Enter' });
+  assert.equal(calls.scheduled, undefined, 'Enter supersedes the pending settle');
+  assert.equal(calls.lastPlayed, 'tv:1');
+  ui.stationList.destroy();
+});
+
+test('clicking or cancelling a dial drag is passive, and a settled turn keeps its stop through a refresh', async () => {
+  const { context, state, calls } = createTunerListHarness();
+  context.loadStations();
+  const dial = new EventTarget();
+  dial.classList = { add() {}, remove() {} };
+  dial.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 });
+  const fire = (target, type, data = {}) => target.dispatchEvent(Object.assign(new Event(type), data));
+  context.bindDialEvents(dial);
+
+  fire(dial, 'mousedown', { clientX: 100, clientY: 50 });
+  fire(context.window, 'mouseup');
+  fire(dial, 'touchstart', { touches: [{ clientX: 100, clientY: 50 }] });
+  fire(context.window, 'touchmove', { touches: [{ clientX: 100, clientY: 60 }] });
+  fire(context.window, 'touchcancel');
+  assert.equal(calls.tunes, 0);
+  assert.equal(state.index, 0);
+
+  fire(dial, 'mousedown', { clientX: 100, clientY: 50 });
+  fire(context.window, 'mousemove', { clientX: 100, clientY: 60 });
+  fire(context.window, 'mouseup');
+  assert.equal(calls.scheduled.stopId, 'radio:2');
+  assert.equal(calls.plays, 0, 'drag waits for the settle');
+  state.stations.reverse();
+  // A refresh rebuilt the dial without following the original position.
+  await context.tuneCurrent(calls.scheduled);
+  assert.equal(calls.lastPlayed, 'radio:2');
+
+  fire(dial, 'wheel', { deltaY: 100 });
+  assert.equal(calls.scheduled.stopId, 'radio:1');
+  state.stations.pop();
+  await context.tuneCurrent(calls.scheduled);
+  assert.equal(calls.plays, 1, 'a removed stop cannot tune its replacement');
 });

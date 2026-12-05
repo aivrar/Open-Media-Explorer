@@ -4,18 +4,21 @@
  * The veil (.video-veil) lies over the picture in two states, written only
  * by setVideoVeil:
  *
- * - data-veil="switching": one video replaces another (a TV channel change,
- *   the next film). Black at once; the last frame of the old picture, drawn
- *   on .video-veil-snapshot, fades to black over it. The app's mark shows
- *   only after VEIL_LOGO_DELAY_MS, so a quick change never flashes it. The
+ * - data-veil="switching": a picture is opening or replacing another one.
+ *   The old frame, when available, fades to black over the veil. A new dock
+ *   shows the mark and caption at once. A switch waits VEIL_LOGO_DELAY_MS
+ *   so a quick change never flashes them. The
  *   first decoded frame of the new picture lifts the veil (revealOnFirstFrame,
  *   token-guarded so a channel passed while surfing cannot lift it). A
- *   failed start writes its message in the veil instead of a dead black box.
+ *   failed start writes its message in the veil instead of a dead black box
+ *   (the caption goes; the message says what happened).
  * - data-veil="commercial": a see-through dark veil while the user sits out
  *   an advert on live TV. It is a button: a click anywhere restores.
  *
- * Nothing here runs a continuous animation: CSS transitions only, and timers
- * that end. prefers-reduced-motion: no snapshot fade, no logo delay.
+ * The only continuous animation is the mark's slow breathing (base.css),
+ * which runs only while a switching veil shows the mark and stops when the
+ * veil lifts; everything else is transitions and timers that end.
+ * prefers-reduced-motion: no snapshot fade, no logo delay, no breathing.
  *
  * The full-screen control makes the dock (not the bare <video>) full screen,
  * so the dock's own buttons and the veil stay over the picture there.
@@ -48,11 +51,14 @@ export function prefersReducedMotion(win = globalThis.window) {
  * '' (lifted). A lifted veil keeps what it showed (data-veil-was, its mark
  * and message) so it fades out as it looked; the next state replaces them.
  */
-export function setVideoVeil(veil, state, { message = '', logo = false } = {}) {
+export function setVideoVeil(veil, state, { message = '', logo = false, caption = '' } = {}) {
   if (!veil) return;
   const previous = veil.dataset.veil || '';
   if (!state) {
     if (!previous) return;
+    // The caption shows only on a switching veil, so it goes at once.
+    const captionNode = veil.querySelector?.('.video-veil-caption');
+    if (captionNode && captionNode.textContent) captionNode.textContent = '';
     delete veil.dataset.veil;
     veil.dataset.veilWas = previous;
     veil.setAttribute?.('aria-hidden', 'true');
@@ -68,6 +74,11 @@ export function setVideoVeil(veil, state, { message = '', logo = false } = {}) {
   else delete veil.dataset.veilError;
   const node = veil.querySelector?.('.video-veil-message');
   if (node && node.textContent !== text) node.textContent = text;
+  // What is loading, under the mark. CSS shows it only with the mark, so it
+  // keeps the mark's delay and hides under an error message.
+  const captionText = state === 'switching' && !text ? String(caption || '') : '';
+  const captionNode = veil.querySelector?.('.video-veil-caption');
+  if (captionNode && captionNode.textContent !== captionText) captionNode.textContent = captionText;
 }
 
 /**
@@ -81,14 +92,20 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
   let commercial = false;
   let message = '';
   let logo = false;
+  let caption = '';
   let token = 0;
   let logoTimer = null;
   let frameTimer = null;
   let frameHandle = null;
   let onPlaying = null;
 
+  function state() {
+    if (commercial && !message) return 'commercial';
+    return switching ? 'switching' : '';
+  }
+
   function render() {
-    setVideoVeil(veil, commercial ? 'commercial' : switching ? 'switching' : '', { message, logo });
+    setVideoVeil(veil, state(), { message, logo, caption });
   }
 
   function cancelLogo() {
@@ -141,12 +158,15 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
     cancelFrameWait();
     cancelLogo();
     switching = false;
+    message = '';
+    caption = '';
     render();
   }
 
   /** One video replaces another: call before the old one is cleared.
-   *  Returns the switch's token. */
-  function showSwitching() {
+   *  `caption` names what is loading; a later call (the next channel, a
+   *  backup stream) replaces it. Returns the switch's token. */
+  function showSwitching({ caption: text = '', immediate = false } = {}) {
     token += 1;
     cancelFrameWait();
     const fresh = !switching;
@@ -155,16 +175,17 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
     const afterError = !fresh && Boolean(message);
     switching = true;
     message = '';
+    caption = String(text || '');
     if (fresh || afterError) {
       cancelLogo();
       logo = false;
       const reduce = reducedMotion();
       hideSnapshot();
-      if (fresh && !commercial && !reduce && drawSnapshot()) {
+      if (fresh && !commercial && !reduce && !immediate && drawSnapshot()) {
         void canvas.offsetWidth; // restart the fade
         canvas.classList.add('is-fading');
       }
-      if (reduce) logo = true;
+      if (reduce || immediate) logo = true;
       else {
         logoTimer = setTimeout(() => {
           logoTimer = null;
@@ -220,6 +241,7 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
     hideSnapshot();
     switching = true;
     message = String(text || '');
+    caption = '';
     logo = false;
     render();
   }
@@ -236,7 +258,6 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
   function clear() {
     token += 1;
     commercial = false;
-    message = '';
     hideSnapshot();
     lift();
   }
@@ -247,10 +268,11 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
     showError,
     setCommercial,
     clear,
-    state: () => (commercial ? 'commercial' : switching ? 'switching' : ''),
+    state,
     isSwitching: () => switching,
     hasLogo: () => logo,
     message: () => message,
+    caption: () => caption,
     token: () => token,
   };
 }

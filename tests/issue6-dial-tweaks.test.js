@@ -39,7 +39,7 @@ test('drag, wheel and arrow keys leave a one-station dial fixed', async () => {
   assert.match(step, /if \(!dialCanTurn\(state\.stations\.length\)\) \{\s+showSelection\(0\);\s+scheduleTune\(\{ restart: false \}\);\s+return;\s+\}/);
   assert.ok(step.indexOf('applyRotation();') > step.indexOf('scheduleTune({ restart: false });'));
   // Releasing the dial on the station it started on does not restart it.
-  assert.match(tuner, /scheduleTune\(\{ restart: state\.index !== downIndex \}\);/);
+  assert.match(tuner, /if \(state\.index !== downIndex\) scheduleTune\(\);/);
   assert.match(tuner, /if \(!restart && \(alreadyPlaying\(s, getState\(\)\)[\s\S]*?\{[^}]*\breturn;\s+\}/);
 });
 
@@ -79,7 +79,7 @@ test('the knob rests at the same angle for the same station', async () => {
   assert.match(tuner, /state\.rotationDeg = \(state\.index \+ steps\) \* 12;\s+applyRotation\(\);\s+settleDial\(\);/);
   const step = tuner.match(/function step\(dir\) \{[\s\S]*?\n\}/)[0];
   assert.match(step, /applyRotation\(\);\s+settleDial\(\);\s+scheduleTune\(\{ scroll: false \}\);/);
-  assert.match(tuner, /wrap\.classList\.remove\('dragging'\);\s+settleDial\(\);/);
+  assert.match(tuner, /if \(!moved\) return;[\s\S]*?touchcancel[\s\S]*?showSelection\(downIndex\);\s+return;\s+\}\s+settleDial\(\);/);
   assert.match(tuner, /state\.rotationDeg = restingRotation\(state\.index\);/);
   // The centre dot that sat behind the station number is gone.
   assert.doesNotMatch(tuner, /<circle cx="200" cy="200" r="6"/);

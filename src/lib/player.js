@@ -737,7 +737,7 @@ function bindVideoPicture() {
       if (document.fullscreenElement || !app) return;
       const height = entry.borderBoxSize[0].blockSize;
       // Keep the old height through the provisional video box.
-      if (app.dataset.videoClearance || app.classList.contains('video-switching')) syncVideoClearance(height);
+      if (app.dataset.videoClearance) syncVideoClearance(height);
       else app.style?.setProperty?.('--video-height', `${height}px`);
     },
   });
@@ -1026,6 +1026,13 @@ function syncPlaybackUi(reason = 'sync') {
     elements.play.hidden = !currentItem || (!hasSource && !canRetry && !switching);
     elements.play.disabled = Boolean(pendingPartResume || (!hasSource && !canRetry));
   }
+  // `play` can fire before a stream has buffered its first data. The first
+  // `playing` event initializes lastTime and ends the startup cue.
+  const connecting = Boolean(currentItem && !isComputerItem(currentItem) && !pendingPartResume
+    && !isBrowserLeadingBar() && !playbackProblem && !playSession.userPaused && playSession.lastTime == null);
+  bar?.classList.toggle('is-connecting', connecting);
+  if (connecting) elements.play.setAttribute('aria-busy', 'true');
+  else elements.play.removeAttribute?.('aria-busy');
   syncPartControls();
 
   let liveVideo = false;
@@ -1147,7 +1154,8 @@ function showBrokenState(msg, { showNext = true, retry = false } = {}) {
   // Keep the message in the dock even if the relay failed before attachment.
   const video = elements.video;
   if (!video.hidden && (app?.classList.contains('video-switching') || videoVeil.isSwitching()
-    || (getActiveEl() === video && !(video.readyState >= 2)))) {
+    || (getActiveEl() === video && (!isComputerItem(currentItem) || !(video.readyState >= 2))))) {
+    app?.classList.add('video-switching');
     videoVeil.showError(reconnectStatus || msg || 'This stream could not be played');
   }
   releaseVideoClearance();
@@ -1347,7 +1355,9 @@ function abandonReconnectAttempt() {
   clearMedia(elements.audio);
   clearMedia(elements.video);
   activePlaybackRelayed = false;
-  showVideo(false);
+  // The retry status still needs a dock after the timed-out attempt is gone.
+  if (!elements.video.hidden && expectsPicture(currentItem)) $('app')?.classList.add('video-switching');
+  else showVideo(false);
   releaseVideoClearance();
   syncPlaybackUi('reconnect-abandoned');
 }
@@ -1973,8 +1983,8 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
   const eqPreparation = await prepareEqualizer(target, currentItem || item, relayAvailable);
   if (stale() || !playback.owns(target, generation)) return;
   if (!eqPreparation.safe) {
-    if ($('app')?.classList.contains('video-switching')) showVideo(false);
     if (computerPlayback) {
+      if ($('app')?.classList.contains('video-switching')) showVideo(false);
       failComputerPlayback(eqPreparation.reason, { countFailure: false });
       return;
     }
@@ -2346,19 +2356,27 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     ? item._extra?.computer?.id : null;
   loudnessRequests.retain(measureId);
   const pictureExpected = expectsPicture(item);
-  const keepVideo = pictureExpected && !elements.video.hidden && !!$('app')?.classList.contains('has-video');
+  const app = $('app');
+  const keepVideo = pictureExpected && !elements.video.hidden && !!app?.classList.contains('has-video');
+  const openVideo = pictureExpected && !local && !keepVideo;
   // A retry can keep the provisional dock after its old picture is gone.
   reserveVideoClearance(keepVideo);
   if (keepVideo) {
     cancelVideoFade?.();
-    const app = $('app');
     if (!document.fullscreenElement && !app?.classList.contains('video-switching')) {
       const height = elements.video.getBoundingClientRect?.().height;
       if (height > 0) app?.style?.setProperty?.('--video-height', height + 'px');
     }
+  }
+  if (keepVideo || openVideo) {
     app?.classList.add('video-switching');
-    // Before clearMedia below: the veil keeps the old frame and fades it.
-    videoVeil.showSwitching();
+    // Before clearMedia: a switch can fade the previous picture. A newly
+    // opened dock shows its loading message right away.
+    const loadingTitle = shownTitle(item);
+    videoVeil.showSwitching({
+      caption: loadingTitle ? `Loading ${loadingTitle}\u2026` : 'Loading\u2026',
+      immediate: openVideo,
+    });
     tunerVideoHandled = false;
   }
   // Hand the veil to the switch before ending Commercial so the advertising
@@ -2403,7 +2421,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   }
   releaseComputerSession();
   clearMedia(elements.audio);
-  if (keepVideo) {
+  if (keepVideo || openVideo) {
     clearMedia(elements.video);
   } else {
     try { elements.video.pause(); } catch (_) {}
@@ -2413,7 +2431,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     [elements.audio, elements.standby] = [elements.standby, elements.audio];
   }
   applyComputerLevelling(null, { immediate: true });
-  if (!keepVideo) {
+  if (!keepVideo && !openVideo) {
     showVideo(false, {
       onHidden: () => {
         if (getActiveEl() !== elements.video) {
@@ -2425,6 +2443,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     });
   }
   currentItem = item;
+  if (openVideo) showVideo(true);
   computerStartAt = local && Number.isFinite(startAt) && startAt >= 0 ? startAt : undefined;
   computerPlayback = null;
   computerOpenRetryable = false;
@@ -2452,13 +2471,18 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     setMeta(item);
     return startComputerMedia(item, myToken, media, { requestedAudio, convert, promote: true });
   }
+  if (!local) {
+    hideBrokenState();
+    setMeta(item);
+    syncPlaybackUi('source-switch');
+  }
   await audioEngine.resume({ create: true });
   // A switch or Stop during that await owns the player bar now.
   if (myToken !== playToken) return;
-  hideBrokenState();
-  setMeta(item);
-  syncPlaybackUi('source-switch');
   if (local) {
+    hideBrokenState();
+    setMeta(item);
+    syncPlaybackUi('source-switch');
     if (computerRowError) {
       showBrokenState(computerRowError, { showNext: false });
       return;
@@ -2473,7 +2497,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   const needsParts = !parts && hasPartsSource(item);
   if (needsStream || needsParts) {
     setTitleLine(shownTitle(item) || 'Loading\u2026');
-    setSourceLine(reconnectStatus || 'Resolving stream\u2026', { status: Boolean(reconnectStatus) });
+    setSourceLine(reconnectStatus || 'Resolving stream\u2026', { status: true });
     const controller = new AbortController();
     resolutionController = controller;
     try {

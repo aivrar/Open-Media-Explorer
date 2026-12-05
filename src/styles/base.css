@@ -997,6 +997,48 @@ html, body {
 }
 .player-btn:hover { background: var(--bg-elev-3); }
 .player-btn:active { transform: scale(0.96); }
+
+/* A station or stream connecting (player.js syncPlaybackUi sets
+   #player-bar.is-connecting): a thin ring turns around Play and
+   the source line starts "Loading... ". Both wait 250ms, so a stream that
+   starts at once shows nothing; nothing runs once it plays, fails or stops. */
+#player-play { position: relative; }
+#player-play::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+#player-bar.is-connecting #player-play::after {
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  opacity: .9;
+  transition: opacity 150ms ease 250ms;
+  animation: player-connecting-spin 900ms linear 250ms infinite;
+}
+@keyframes player-connecting-spin {
+  to { transform: rotate(360deg); }
+}
+/* Only before the item's own line (source, country): a status line such as
+   "Resolving stream..." or "Trying stream 1 of 2" already says it. */
+#player-bar.is-connecting #player-source.is-item-line::before {
+  content: "Loading\2026  \00b7  ";
+  animation: player-connecting-wait 250ms step-end;
+}
+@keyframes player-connecting-wait {
+  from { font-size: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #player-bar.is-connecting #player-play::after {
+    border-color: var(--accent);
+    opacity: .6;
+    transition: none;
+    animation: none;
+  }
+}
 .player-shuffle { width: 32px; }
 .player-shuffle[aria-pressed="true"] {
   color: var(--accent);
@@ -1198,7 +1240,7 @@ html, body {
   border-radius: 10px;
   border: 1px solid var(--border);
 }
-#app.video-switching :where(#view-host:not([data-mode='tuner'])) ~ .video-dock:where(:not(:fullscreen)) video {
+#app.video-switching[data-video-clearance] :where(#view-host:not([data-mode='tuner'])) ~ .video-dock:where(:not(:fullscreen)) video {
   height: var(--video-height, auto);
 }
 
@@ -1281,6 +1323,34 @@ html, body {
 .video-veil:is([data-veil="switching"], :not([data-veil])[data-veil-was="switching"])[data-veil-logo] .video-veil-logo {
   opacity: .25;
 }
+/* A switch that takes a moment: the mark breathes slowly. Only while the
+   switching veil shows it, so nothing runs while the veil rests. */
+.video-veil[data-veil="switching"][data-veil-logo] .video-veil-logo {
+  animation: video-veil-breathe 2400ms ease-in-out 200ms infinite;
+}
+@keyframes video-veil-breathe {
+  0%, 100% { opacity: .25; }
+  50% { opacity: .5; }
+}
+/* What is loading, under the mark; shown only with the mark (its delay, and
+   never over an error message). */
+.video-veil-caption {
+  align-self: center;
+  max-width: 85%;
+  margin: calc(clamp(32px, 14%, 72px) + 32px) 0 0;
+  padding: 0 12px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: rgba(255, 255, 255, 0.72);
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+.video-veil[data-veil="switching"][data-veil-logo] .video-veil-caption { opacity: 1; }
+.video-veil:is([data-veil-error], [data-veil="commercial"]) :is(.video-veil-logo, .video-veil-caption) { visibility: hidden; }
 .video-veil-message {
   margin: 0;
   max-width: min(36ch, 86%);
@@ -1319,7 +1389,9 @@ html, body {
 @media (prefers-reduced-motion: reduce) {
   .video-veil,
   .video-veil[data-veil="commercial"],
-  .video-veil-logo { transition: none; }
+  .video-veil-logo,
+  .video-veil-caption { transition: none; }
+  .video-veil[data-veil="switching"][data-veil-logo] .video-veil-logo { animation: none; }
   .video-veil-snapshot.is-fading { animation: none; opacity: 0; }
 }
 

@@ -55,7 +55,7 @@ test('the dial listens for the wheel and tunes once it rests', async () => {
   assert.match(tuner, /addEventListener\('wheel', onWheel, \{ passive: false \}\)/);
   assert.match(tuner, /createDialSettle\(tuneCurrent, \{ onSchedule: markTuningStop \}\)/);
   assert.match(tuner, /function onWheel\(e\) \{[\s\S]*?settleDial\(\);\s+scheduleTune\(\{ scroll: false \}\);/);
-  assert.match(tuner, /state\.rotationDeg \+= dialTurn\(lastAngle, a\)/);
+  assert.match(tuner, /const turn = dialTurn\(lastAngle, a\);\s+if \(!turn\) return;[\s\S]*?state\.rotationDeg \+= turn;/);
 });
 
 test('video size is a saved setting that only accepts normal or large', () => {

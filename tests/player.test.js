@@ -379,6 +379,7 @@ test('the Tuner keeps the video band between TV stations and releases it for rad
   const sizeButton = document.register(new FakeElement('video-size-btn'));
   const { veil, message } = registerVideoVeil(document);
   video.hidden = true;
+  video.getBoundingClientRect = () => ({ height: video.hidden ? 0 : 180 });
   globalThis.document = document;
   globalThis.window = {};
   const { mode, settings } = getState();
@@ -518,7 +519,7 @@ test('the Tuner keeps the video band between TV stations and releases it for rad
   assert.equal(reserved(), false);
 
   const returningToTv = player.playItem(television('back-to-tv'));
-  assert.equal(reserved(), false);
+  assert.equal(reserved(), true, 'the incoming TV dock opens before attachment');
   await returningToTv;
   assert.equal(reserved(), true);
 
@@ -612,7 +613,9 @@ test('floating video clearance survives hand-over and ends when no picture arriv
 
   const firstStart = player.playItem(television('first-picture'));
   assert.equal(state(), undefined);
-  assert.equal(clearance(), 0);
+  assert.equal(video.hidden, false);
+  reportSize(150);
+  assert.equal(clearance(), 158, 'the first loading dock reserves its measured height');
   await firstStart;
   picture(640, 480, 240);
   reportSize(240);

@@ -259,6 +259,10 @@ export function createPlayerUi(ctx) {
     metaLineShowsItem = itemLine && !status;
     // The song stands out (larger, brighter; base.css .player-source.is-song).
     elements.source.classList?.toggle?.('is-song', song === true && !status);
+    // The item's own source line. Only it takes the "Loading..." prefix while
+    // a stream connects (base.css #player-bar.is-connecting): a status line
+    // (Resolving, Trying stream, Reconnecting) already says what is going on.
+    elements.source.classList?.toggle?.('is-item-line', itemLine === true && !status && song !== true);
   }
 
   function setComputerTrackMessage(message) {

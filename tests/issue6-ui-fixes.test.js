@@ -8,11 +8,12 @@ import { isEqCurveActive as captureViewEqActive } from '../src/lib/capture-view.
 import {
   clearComputerQueue, computerQueueState, isComputerShuffle, playComputerEntries, setComputerQueue, setComputerShuffle,
 } from '../src/lib/computer-play.js';
-import { isAudiobooksOnly, retuneAfterListChange, tunerShuffleActive } from '../src/modes/tuner.js';
+import { isAudiobooksOnly, tunerShuffleActive } from '../src/modes/tuner.js';
 import { mountNowPlaying } from '../src/modes/now-playing.js';
 import { cancelScheduledProfileHandoff } from '../src/lib/profile-transfer.js';
 import { initState } from '../src/lib/state.js';
 import { FakeElement } from './helpers/fake-dom.js';
+import { createTunerListHarness } from './helpers/tuner-list-harness.js';
 
 const read = (path) => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8');
 const rect = (left, top, width, height) => ({
@@ -418,23 +419,56 @@ test('Issue 6: Show what\'s playing says it shows songs on radio favorite cards 
 
 // ---- Bug 6: Tuner band changes never steal playback ----
 
-test('Issue 6: changing Tuner bands only retunes media that was on the dial', () => {
-  const song = { id: 'computer:song', source: 'computer', type: 'audio' };
-  const station = { id: 'radio:one', source: 'radio-browser', type: 'radio' };
-  const base = { idle: false, webBand: false, expectsPicture: false, hasVideo: false, staysInMix: false };
-  // (a) A local Computer song plays; Radio -> TV leaves it playing.
-  assert.equal(retuneAfterListChange({ ...base, item: song, band: 'music', wasOnDial: false }), false);
-  // (b) A Tuner dial Radio station plays; Radio -> TV tunes the TV list.
-  assert.equal(retuneAfterListChange({ ...base, item: station, band: 'radio', wasOnDial: true }), true);
-  // (c) Nothing plays: Radio -> TV does not start anything.
-  assert.equal(retuneAfterListChange({ ...base, idle: true, item: null, band: '', wasOnDial: false }), false);
-  // A station that stays in the mix keeps playing.
-  assert.equal(retuneAfterListChange({ ...base, item: station, band: 'radio', wasOnDial: true, staysInMix: true }), false);
+test('Issue 6: a local song marked on the dial keeps playing when Radio is swapped for TV', () => {
+  const song = { id: 'computer:song', source: 'computer', type: 'audio', band: 'music' };
+  // followPlayback has put the playing song on the dial.
+  const { context, state, calls, app } = createTunerListHarness({
+    band: 'radio', currentItem: song, followed: song, stations: [song],
+  });
+  context.setBand('tv'); // Radio + TV
+  context.setBand('radio'); // TV alone
+  assert.deepEqual([...state.selectedBands], ['tv']);
+  assert.equal(calls.loads, 2);
+  assert.equal(state.stations[0].id, 'tv:1', 'the TV list is shown');
+  assert.equal(calls.tunes, 0, 'TV CH 1 is never started');
+  assert.equal(calls.plays, 0);
+  assert.equal(app.currentItem, song);
+});
 
-  const tuner = read('modes/tuner.js');
-  const setBand = tuner.slice(tuner.indexOf('function setBand('), tuner.indexOf('function visibleBandIds('));
-  assert.match(setBand, /if \(!reload && sameSelectedBands\(next, state\.selectedBands\)\) return;/);
-  assert.ok(setBand.indexOf('const wasOnDial = stationPosition(') < setBand.indexOf('applySelectedBands(next)'),
-    'the dial position is read before the list changes');
-  assert.match(setBand, /changeListByHand\(\{ wasOnDial \}\)/);
+test('Issue 6: a Tuner station keeps playing through band, country and source changes', () => {
+  const playing = { id: 'radio:1', source: 'src', type: 'radio' };
+  const { context, state, calls, app } = createTunerListHarness({
+    band: 'radio', currentItem: playing, stations: [playing],
+  });
+  context.setBand('tv');
+  context.setBand('radio');
+  assert.deepEqual([...state.selectedBands], ['tv']);
+  // The Country and Media source selects both end in changeListByHand().
+  state.country = 'DE';
+  context.changeListByHand();
+  state.sourceFilter = 'iptv-org';
+  context.changeListByHand();
+  assert.equal(calls.loads, 4);
+  assert.equal(calls.tunes, 0, 'CH 1 of the new list is never started');
+  assert.equal(app.currentItem, playing);
+});
+
+test('Issue 6: Browser audio and an idle player stay as they are on a list change', () => {
+  for (const browserLeading of [true, false]) {
+    const { context, state, calls } = createTunerListHarness({ band: 'radio', browserLeading });
+    context.setBand('tv');
+    state.country = 'FR';
+    context.changeListByHand();
+    state.sourceFilter = 'iptv-org';
+    context.changeListByHand();
+    assert.equal(calls.tunes, 0, browserLeading ? 'browser audio' : 'idle');
+  }
+});
+
+test('Issue 6: the dial itself still tunes, so the harness can see a tune', () => {
+  const { context, calls } = createTunerListHarness({ band: 'radio' });
+  context.changeListByHand();
+  assert.equal(calls.tunes, 0);
+  context.step(1);
+  assert.equal(calls.tunes, 1);
 });

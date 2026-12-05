@@ -51,7 +51,7 @@ import { contentBadgeText, filterContentItems, isContentAllowed } from '../lib/c
 import { NOW_PLAYING_EVENT } from '../lib/now-playing.js';
 import { TUNER_CARD_SIZES, TUNER_CARD_SIZE_LABELS, normalizeTunerCardSize, tunerCardsShowPictures } from '../lib/tuner-card-size.js';
 import { artworkInitials } from '../lib/initials.js';
-import { expectsPicture, hasPicture } from '../lib/video-picture.js';
+import { hasPicture } from '../lib/video-picture.js';
 import { createTunerCardArt } from '../lib/tuner-card-art.js';
 import { onStationImagesChange } from '../lib/station-images.js';
 import {
@@ -128,8 +128,8 @@ const shuffleBag = createShuffleBag();
 let queuedStopId = '';
 let pendingStart = null;
 let ignoredId = '';
+let ignoredQueue = null;
 let turning = false;
-let tuneAfterLoad = false;
 let ownView = null;
 let extraStation = null;
 const favoriteViews = new Map();
@@ -264,28 +264,15 @@ function availableEntry(entry) {
   return !entry.error && !offlineFolders.has(entry.folder) && !getComputerLibrary().missingFiles.has(entry.id);
 }
 
-function chooseManually() {
+function chooseManually({ cancelDrag = true } = {}) {
   ignoredId = getState().currentItem?.id || '';
+  ignoredQueue = computerQueueState()?.originalEntries ?? null;
   followed = null;
   turning = false;
-  tuneAfterLoad = false;
   queuedStopId = '';
   pendingStart = null;
   dialSettle.cancel();
-  ui.cancelDial?.();
-}
-
-function isIdle() { return !getState().currentItem && !isBrowserLeadingBar(); }
-
-/** Whether a new choice of list should tune its first stop once it loads.
- *  Only media that was on the dial before the change follows it: a local
- *  song or a station picked elsewhere keeps playing (Issue 6). */
-export function retuneAfterListChange({
-  idle, webBand, item, band, expectsPicture = false, hasVideo = false, staysInMix = false, wasOnDial = true,
-}) {
-  if (idle || webBand) return false;
-  if (!item) return true;
-  return Boolean(band) && !expectsPicture && !hasVideo && !staysInMix && wasOnDial;
+  if (cancelDrag) ui.cancelDial?.();
 }
 
 /** Audiobooks alone on the dial always play in order. */
@@ -298,31 +285,19 @@ export function tunerShuffleActive(settings, bands = state.selectedBands) {
   return settings?.tunerShuffle === true && !isAudiobooksOnly(bands);
 }
 
-function changeListByHand({ wasOnDial = true } = {}) {
-  const item = getState().currentItem;
+/** A band, country, source or list change only shows the new list: it never
+ *  starts playback. Whatever is playing (a station, a local song, Browser
+ *  audio) keeps playing until the user turns the dial or picks a station. */
+function changeListByHand() {
   chooseManually();
-  // Browsing a band or source leaves the current picture or unbanded item playing.
-  // Browsing the Web band never auto-loads a website in the background Browser.
-  const hasVideo = ui.root.closest('#app')?.classList.contains('has-video');
-  // In a mix, a station of a band that stays in the mix keeps playing.
-  const staysInMix = isMixedBands() && state.selectedBands.includes(playingBand(item));
-  tuneAfterLoad = retuneAfterListChange({
-    idle: isIdle(), webBand: isWebBand(state.band), item, band: playingBand(item),
-    expectsPicture: Boolean(item) && expectsPicture(item), hasVideo, staysInMix, wasOnDial,
-  });
   loadStations();
 }
 
-function tuneChosenList() {
-  if (!tuneAfterLoad || !state.stations.length) return;
-  tuneAfterLoad = false;
-  if (isWebBand(state.band) || isWebBookmarkItem(state.stations[state.index])) return;
-  scheduleTune({ restart: false });
-}
-
 function scheduleTune(options) {
+  const stopId = state.stations[state.index]?.id;
+  if (!stopId) return;
   turning = true;
-  dialSettle.schedule(options);
+  dialSettle.schedule({ ...options, stopId });
 }
 
 function markTuningStop({ scroll = true } = {}) {
@@ -442,6 +417,7 @@ function buildShell() {
     className: 'tuner-music-select',
     attrs: { 'aria-label': 'Music stops view' },
     on: { change: () => {
+      chooseManually();
       state.musicView = ui.musicViewSel.value === 'songs' ? 'songs' : 'albums';
       shuffleBag.reset();
       cardArt.clear();
@@ -558,6 +534,14 @@ function buildShell() {
       keydown: (event) => event.stopPropagation(),
     },
   });
+  ui.prevBtn = el('button', {
+    className: 'icon-btn tuner-toggle',
+    attrs: { type: 'button', 'aria-label': 'Play previous', title: 'Play previous station or stop' },
+    html: `<svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true">
+      <path d="M15.5 4.8L10 10l5.5 5.2V4.8zM6.3 5h1.9v10H6.3z"/>
+    </svg>`,
+    on: { click: () => step(-1), keydown: (event) => event.stopPropagation() },
+  });
   ui.nextBtn = el('button', {
     className: 'icon-btn tuner-toggle tuner-next-btn',
     attrs: {
@@ -597,7 +581,7 @@ function buildShell() {
   ui.playback = el('div', { className: 'tuner-playback' },
     ui.receiverStatus, ui.receiverText,
     el('div', { className: 'tuner-transport', attrs: { role: 'group', 'aria-label': 'Playback' } },
-      ui.shuffleToggle, ui.nextBtn, ui.openBrowserBtn));
+      ui.shuffleToggle, ui.prevBtn, ui.nextBtn, ui.openBrowserBtn));
   controls.appendChild(ui.playback);
   root.appendChild(controls);
 
@@ -626,7 +610,7 @@ function buildShell() {
       chooseManually();
       state.rotationDeg = restingRotation(index);
       applyRotation({ pointer });
-      scheduleTune({ pointer });
+      void tuneCurrent({ pointer });
     },
     onRender: () => { if (cardPictures()) cardArt.commit(); },
     onScroll: () => { if (cardPictures()) cardArt.poke(); },
@@ -661,7 +645,11 @@ function buildShell() {
     if (ui.vizLevel?.contains?.(e.target)) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
-    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); scheduleTune(); }
+    else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      chooseManually();
+      void tuneCurrent();
+    }
   });
 
   return root;
@@ -743,6 +731,7 @@ export function dialCanTurn(count) {
 
 function bindDialEvents(wrap) {
   let dragging = false;
+  let moved = false;
   let lastAngle = 0;
   let downIndex = 0;
   const wheelPool = { px: 0 };
@@ -757,10 +746,9 @@ function bindDialEvents(wrap) {
   }
 
   function onDown(e) {
-    if (state.stations.length === 0) return;
-    chooseManually();
-    turning = true;
+    if (e.button > 0 || !dialCanTurn(state.stations.length)) return;
     dragging = true;
+    moved = false;
     downIndex = state.index;
     wrap.classList.add('dragging');
     lastAngle = angleFromEvent(e);
@@ -769,7 +757,13 @@ function bindDialEvents(wrap) {
   function onMove(e) {
     if (!dragging || !dialCanTurn(state.stations.length)) return;
     const a = angleFromEvent(e);
-    state.rotationDeg += dialTurn(lastAngle, a);
+    const turn = dialTurn(lastAngle, a);
+    if (!turn) return;
+    if (!moved) {
+      chooseManually({ cancelDrag: false });
+      turning = moved = true;
+    }
+    state.rotationDeg += turn;
     lastAngle = a;
     applyRotation();
   }
@@ -790,13 +784,19 @@ function bindDialEvents(wrap) {
     settleDial();
     scheduleTune({ scroll: false });
   }
-  function onUp() {
+  function onUp(event) {
     if (!dragging) return;
     dragging = false;
     wrap.classList.remove('dragging');
+    if (!moved) return;
+    if (event.type === 'touchcancel') {
+      turning = false;
+      showSelection(downIndex);
+      return;
+    }
     settleDial();
-    // Letting go on the station that is already playing must not restart it.
-    scheduleTune({ restart: state.index !== downIndex });
+    turning = false;
+    if (state.index !== downIndex) scheduleTune();
   }
 
   wrap.addEventListener('mousedown', onDown);
@@ -1400,7 +1400,6 @@ function publishStations(sourceId, items, fallbackId = '') {
   state.index = kept >= 0 ? kept : Math.min(state.index, Math.max(0, state.stations.length - 1));
   showSelection();
   renderStationCaption();
-  tuneChosenList();
 }
 
 /** True when `station` is the item the player is playing right now. */
@@ -1410,6 +1409,16 @@ export function alreadyPlaying(station, appState) {
 
 function isAlbumOnlyScope() {
   return !isMixedBands() && state.band === 'music' && state.musicView === 'albums' && state.nextScope === 'album';
+}
+
+function advanceEndedQueue({ queue, item }) {
+  if (!queue || getState().mode !== 'tuner' || turning || followed?.id !== item?.id
+      || !(isFavoritesBand(state.band) || isMixedBands() || (isOwnBand(state.band) && state.band !== 'audiobooks'))
+      || isAlbumOnlyScope() || state.stations.length < 2) return;
+  const index = stationPosition(item);
+  if (index < 0) return;
+  if (index !== state.index) showSelection(index);
+  advanceNext({ automatic: true });
 }
 
 function advanceNext({ automatic = false } = {}) {
@@ -1477,11 +1486,14 @@ function step(dir) {
   scheduleTune({ scroll: false });
 }
 
-async function tuneCurrent({ restart = true, pointer = false } = {}) {
+async function tuneCurrent({ restart = true, pointer = false, stopId } = {}) {
   turning = false;
   queuedStopId = '';
-  const s = state.stations[state.index];
+  // A source or library update can move the stop while the dial settles.
+  const indexOnDial = stopId ? state.stations.findIndex((station) => station.id === stopId) : state.index;
+  const s = state.stations[indexOnDial];
   if (!s) return;
+  if (indexOnDial !== state.index) showSelection(indexOnDial);
   if (!pointer) ui.stationList?.clearPointerSelection();
   if (isWebBookmarkItem(s) && webItemUrl(s)) {
     const targetUrl = webItemUrl(s);
@@ -1511,6 +1523,7 @@ async function tuneCurrent({ restart = true, pointer = false } = {}) {
   if (!restart && (alreadyPlaying(s, getState()) || (getState().isPlaying && s.entries
       && s.entries.some((entry) => computerItemId(entry) === current?.id)))) {
     ignoredId = '';
+    ignoredQueue = null;
     followPlayback();
     return;
   }
@@ -1663,7 +1676,6 @@ function loadFavoriteStations() {
   state.index = keptStationIndex(state.stations, selectedId);
   showSelection();
   renderStationCaption();
-  tuneChosenList();
 }
 
 async function loadStations({ onlySourceIds = null, preserve = false, automatic = false } = {}) {
@@ -1722,9 +1734,8 @@ async function loadStations({ onlySourceIds = null, preserve = false, automatic 
       ? { state: 'loading', count: state.stations.filter((item) => item.source === source.id).length, refreshing: true }
       : { state: 'loading', count: 0 });
   }
-  const seeded = !preserve && !refresh && seedCachedLiveStations(candidates, selectedId);
+  if (!preserve && !refresh) seedCachedLiveStations(candidates, selectedId);
   renderStationCaption();
-  if (refresh || seeded) tuneChosenList();
   try {
     const opts = { limit: 240, type: state.band };
     if (state.country) opts.country = state.country;
@@ -1829,7 +1840,6 @@ function finishLoad() {
   state.requestAbort = null;
   state.loading = false;
   // While the whole dial is tried again, single sources are not.
-  tuneAfterLoad = false;
   if (autoRetry.settle(state.stations.length === 0
     && [...state.sourceStates.values()].some((status) => status.state === 'error'))) sourceRetries.stop();
   showSelection();
@@ -1963,7 +1973,6 @@ async function loadMixedStops({ onlySourceIds = null, preserve = false, automati
   state.index = keptStationIndex(state.stations, followed?.id || selectedId);
   showSelection();
   renderStationCaption();
-  tuneChosenList();
   if (candidates.length === 0) {
     finishLoad();
     return;
@@ -1985,7 +1994,6 @@ async function loadMixedStops({ onlySourceIds = null, preserve = false, automati
       state.sourceStates.set(cand.id, { state: 'ready', count: stops.length });
       sourceRetries.succeeded(cand.id);
       rebuildMixedList(selectedId);
-      tuneChosenList();
       if (PAGED_LIVE_SOURCES.has(cand.sourceId) && pagedCursors.get(cand.sourceId)?.exhausted !== true) {
         scheduleSourceGrowth(gen, cand.source);
       }
@@ -2073,13 +2081,11 @@ function setBand(b, { reload = false } = {}) {
   if (!reload && sameSelectedBands(next, state.selectedBands)) return;
   cardArt.clear();
   shuffleBag.reset();
-  // Read before the dial list changes: only media on the old dial follows the change.
-  const wasOnDial = stationPosition(getState().currentItem) >= 0;
   applySelectedBands(next);
   // "My favorites" (and its categories) applies to every band; a specific source may not.
   if (!isFavoritesSource(state.sourceFilter)) state.sourceFilter = 'all';
   syncBandButtons();
-  changeListByHand({ wasOnDial });
+  changeListByHand();
   ui.layout?.sync();
 }
 
@@ -2243,7 +2249,8 @@ function followPlayback({ reload = false } = {}) {
   });
   const band = bands.includes(state.band) ? state.band : 'radio';
   const target = playingBand(item);
-  const userChoice = turning || Boolean(ignoredId && ignoredId === item?.id);
+  const userChoice = turning || Boolean(ignoredId && ignoredId === item?.id)
+    || Boolean(ignoredQueue && ignoredQueue === computerQueueState()?.originalEntries);
   const liveWeb = !item && !userChoice ? activeBrowserStop() : null;
   if (liveWeb && bands.includes(WEB_BAND)) {
     const bUrl = normalizeUrlKey(webItemUrl(liveWeb));
@@ -2310,7 +2317,7 @@ function followPlayback({ reload = false } = {}) {
   if (extraStation?.id !== item?.id) extraStation = null;
   followed = item;
   ignoredId = '';
-  tuneAfterLoad = false;
+  ignoredQueue = null;
   state.sourceFilter = decision.source;
   state.country = ui.countrySel.value = decision.country;
   // Following to another band leaves a mix: that band alone is on the dial.
@@ -2379,6 +2386,7 @@ function activeStationIndex() {
 
 function renderStationList(force = false) {
   if (ui.nextBtn) ui.nextBtn.disabled = state.stations.length === 0;
+  if (ui.prevBtn) ui.prevBtn.disabled = state.stations.length === 0;
   syncOpenBrowserButton();
   if (!ui.stationList) return;
   const empty = state.stations.length === 0;
@@ -2698,7 +2706,8 @@ const subs = [];
 function tearDown() {
   followed = null;
   ignoredId = '';
-  turning = tuneAfterLoad = false;
+  ignoredQueue = null;
+  turning = false;
   queuedStopId = '';
   pendingStart = null;
   dialSettle.cancel();
@@ -2756,13 +2765,7 @@ export function renderTuner(host) {
     if (!item) chooseManually();
     else if (pendingStart && pendingStart.itemId !== item.id) pendingStart = null;
     followPlayback();
-  }), subscribe('computer-queue-ended', () => {
-    if (getState().mode === 'tuner' && (isFavoritesBand(state.band) || isMixedBands()
-        || (isOwnBand(state.band) && state.band !== 'audiobooks'))
-        && !isAlbumOnlyScope() && state.stations.length > 1) {
-      advanceNext({ automatic: true });
-    }
-  }), subscribe('tuner-playback-status', (status) => {
+  }), subscribe('computer-queue-ended', advanceEndedQueue), subscribe('tuner-playback-status', (status) => {
     if (status !== 'Loading\u2026' && pendingStart?.itemId === getState().currentItem?.id) pendingStart = null;
     renderStationList();
   }), subscribe(NOW_PLAYING_EVENT, syncPlaybackLine), subscribe('computer-track-message', syncPlaybackLine));
@@ -2873,6 +2876,7 @@ export function renderTuner(host) {
       if (!wasMixed && (isOwnBand(state.band) || followed?.source === 'computer')) {
         chooseManually();
         ignoredId = '';
+        ignoredQueue = null;
         followPlayback({ reload: true });
         return;
       }

@@ -10,6 +10,7 @@ import {
 } from '../src/lib/video-veil.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
+const ELLIPSIS = String.fromCharCode(0x2026);
 const originalDocument = globalThis.document;
 const originalWindow = globalThis.window;
 
@@ -21,6 +22,7 @@ test.after(() => {
 /** A dock with the veil, snapshot canvas, message and restore button. */
 function makeDock({ frameCallbacks = true } = {}) {
   const message = new FakeElement('', 'p');
+  const caption = new FakeElement('', 'p');
   const restore = new FakeElement('', 'button');
   const canvas = new FakeElement('', 'canvas');
   const drawn = [];
@@ -33,7 +35,10 @@ function makeDock({ frameCallbacks = true } = {}) {
     },
   });
   const veil = new FakeElement('', 'div');
-  const parts = { '.video-veil-snapshot': canvas, '.video-veil-message': message, '.video-veil-restore': restore };
+  const parts = {
+    '.video-veil-snapshot': canvas, '.video-veil-caption': caption, '.video-veil-message': message,
+    '.video-veil-restore': restore,
+  };
   veil.querySelector = (selector) => parts[selector] ?? null;
   const dock = new FakeElement('video-dock');
   dock.querySelector = (selector) => (selector === '.video-veil' ? veil : veil.querySelector(selector));
@@ -45,7 +50,7 @@ function makeDock({ frameCallbacks = true } = {}) {
     video.requestVideoFrameCallback = (callback) => frames.push(callback);
     video.cancelVideoFrameCallback = (handle) => cancelled.push(handle);
   }
-  return { dock, veil, canvas, message, restore, video, drawn, frames, cancelled };
+  return { dock, veil, canvas, message, caption, restore, video, drawn, frames, cancelled };
 }
 
 const veilState = (veil) => veil.dataset.veil ?? '';
@@ -171,6 +176,37 @@ test('a failed start shows its message in the veil; a retry brings the mark back
   assert.equal(veil.dataset.veilError, undefined);
   t.mock.timers.tick(VEIL_LOGO_DELAY_MS);
   assert.equal(veil.dataset.veilLogo, 'true');
+});
+
+test('the switching veil names what is loading; an error or clear() removes the caption', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { dock, veil, caption, message, video } = makeDock();
+  const controller = createVideoVeil({ dock, video, reducedMotion: () => false });
+  controller.showSwitching({ caption: `Loading News One${ELLIPSIS}` });
+  assert.equal(caption.textContent, `Loading News One${ELLIPSIS}`);
+  assert.equal(controller.caption(), `Loading News One${ELLIPSIS}`);
+  // CSS shows it only with the mark, so it waits for the same 250 ms.
+  assert.equal(veil.dataset.veilLogo, undefined);
+  t.mock.timers.tick(VEIL_LOGO_DELAY_MS);
+  assert.equal(veil.dataset.veilLogo, 'true');
+  // The next channel (or a backup stream) replaces it while the veil stays.
+  controller.showSwitching({ caption: `Loading News Two${ELLIPSIS}` });
+  assert.equal(caption.textContent, `Loading News Two${ELLIPSIS}`);
+  controller.showError('This stream could not be played');
+  assert.equal(caption.textContent, '', 'the error message says what happened');
+  assert.equal(message.textContent, 'This stream could not be played');
+  controller.showSwitching({ caption: `Loading News Two${ELLIPSIS}` });
+  assert.equal(caption.textContent, `Loading News Two${ELLIPSIS}`, 'a retry names it again');
+  controller.clear();
+  assert.equal(controller.caption(), '');
+  assert.equal(caption.textContent, '');
+  assert.equal(veilState(veil), '');
+  // Without a caption (older callers) nothing is written.
+  controller.showSwitching();
+  assert.equal(caption.textContent, '');
+  // The commercial veil never shows a caption.
+  setVideoVeil(veil, 'commercial', { caption: `Loading X${ELLIPSIS}` });
+  assert.equal(caption.textContent, '');
 });
 
 test('reduced motion: no snapshot fade and the mark at once', (t) => {
@@ -315,6 +351,8 @@ test('markup and CSS: native full screen off, dock full screen, veil states and 
   assert.match(dock, /<button id="video-size-btn"[\s\S]*<button id="video-fullscreen-btn" class="video-fullscreen-btn" type="button" aria-pressed="false"/);
   assert.match(dock, /<button id="video-commercial-btn" class="video-commercial-btn" type="button" hidden aria-pressed="false"/);
   assert.match(dock, /<div class="video-veil" aria-hidden="true">\s*<canvas class="video-veil-snapshot"/);
+  assert.match(dock, /<svg class="video-veil-logo"[^>]*>[\s\S]*?<\/svg>\n\s*<p class="video-veil-caption" aria-hidden="true"><\/p>\n\s*<p class="video-veil-message"/);
+  assert.ok(!html.includes('\r\n'), 'index.html keeps LF line ends');
   assert.match(dock, /<button type="button" class="video-veil-restore"[^>]*>\s*<span class="video-veil-pill">Commercial break &mdash; click to restore<\/span>/);
   assert.doesNotMatch(html, /video-loading/);
 
@@ -329,14 +367,30 @@ test('markup and CSS: native full screen off, dock full screen, veil states and 
   assert.match(css, /\[data-veil-logo\] \.video-veil-logo \{\s*opacity: \.25;/);
   const veilRules = [...css.matchAll(/[^{}]*video-veil[^{}]*\{[^}]*\}/g)].map(([rule]) => rule);
   assert.ok(veilRules.length > 5);
-  for (const rule of veilRules) assert.doesNotMatch(rule, /infinite/, 'no endless animation: 0% CPU at rest');
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.video-veil,\s*\.video-veil\[data-veil="commercial"\],\s*\.video-veil-logo \{ transition: none; \}\s*\.video-veil-snapshot\.is-fading \{ animation: none; opacity: 0; \}/);
+  // The only endless animation is the mark's breathing, and only while a
+  // switching veil shows the mark: 0% CPU at rest.
+  const endless = veilRules.filter((rule) => /infinite/.test(rule));
+  assert.equal(endless.length, 1);
+  assert.match(endless[0], /\n\.video-veil\[data-veil="switching"\]\[data-veil-logo\] \.video-veil-logo \{\s*animation: video-veil-breathe 2400ms ease-in-out 200ms infinite;/);
+  assert.match(css, /@keyframes video-veil-breathe \{\s*0%, 100% \{ opacity: \.25; \}\s*50% \{ opacity: \.5; \}/);
+  // The caption: hidden unless the mark shows (its delay; never over an error).
+  assert.match(css, /\.video-veil-caption \{[^}]*max-width: 85%;[^}]*font-size: 12px;[^}]*white-space: nowrap;\s*text-overflow: ellipsis;\s*color: rgba\(255, 255, 255, 0\.72\);\s*opacity: 0;/);
+  assert.match(css, /\.video-veil\[data-veil="switching"\]\[data-veil-logo\] \.video-veil-caption \{ opacity: 1; \}/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.video-veil,\s*\.video-veil\[data-veil="commercial"\],\s*\.video-veil-logo,\s*\.video-veil-caption \{ transition: none; \}\s*\.video-veil\[data-veil="switching"\]\[data-veil-logo\] \.video-veil-logo \{ animation: none; \}\s*\.video-veil-snapshot\.is-fading \{ animation: none; opacity: 0; \}/);
+  // The player bar while a stream connects: a ring on Play and "Loading..."
+  // before the item's own line, both after 250 ms; a static ring for reduced motion.
+  assert.match(css, /#player-play::after \{[^}]*opacity: 0;/);
+  assert.match(css, /#player-bar\.is-connecting #player-play::after \{[^}]*transition: opacity 150ms ease 250ms;\s*animation: player-connecting-spin 900ms linear 250ms infinite;/);
+  assert.match(css, /#player-bar\.is-connecting #player-source\.is-item-line::before \{\s*content: "Loading\\2026  \\00b7  ";\s*animation: player-connecting-wait 250ms step-end;/);
+  assert.match(css, /@keyframes player-connecting-wait \{\s*from \{ font-size: 0; \}/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*#player-bar\.is-connecting #player-play::after \{[^}]*animation: none;/);
+  assert.doesNotMatch(css, /[^\x00-\x7f]/, 'base.css stays ASCII');
   // The buttons sit over the veil and show on hover or focus, also in full screen.
   assert.match(css, /\.video-dock:hover :is\(\.video-fullscreen-btn, \.video-commercial-btn\),\s*:is\(\.video-fullscreen-btn, \.video-commercial-btn\):focus-visible/);
   assert.match(css, /\.video-commercial-btn\[hidden\] \{ display: none; \}/);
   assert.match(css, /\.is-commercial-ducked \{ opacity: \.6; \}/);
   // The windowed switching height never applies to the full-screen dock.
-  assert.match(css, /#app\.video-switching [^{]*\.video-dock:where\(:not\(:fullscreen\)\) video \{/);
+  assert.match(css, /#app\.video-switching\[data-video-clearance\] [^{]*\.video-dock:where\(:not\(:fullscreen\)\) video \{/);
 });
 
 test('ASCII only in the new veil module and test', async () => {
@@ -373,7 +427,9 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   const volume = elements['player-volume'];
   const readout = elements['player-volume-readout'];
   const parts = makeDock();
-  const { dock, veil, message, restore, drawn } = parts;
+  const { dock, veil, message, caption, restore, drawn } = parts;
+  const bar = elements['player-bar'];
+  const playButton = elements['player-play'];
   document.register(dock);
   const commercialButton = document.register(new FakeElement('video-commercial-btn', 'button'));
   commercialButton.hidden = true;
@@ -402,10 +458,18 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   globalThis.window = { matchMedia: () => ({ matches: false }) };
   let refusedUrl = '';
   let nextRelay = 0;
+  let gateRelay;
+  let gateResolution;
   t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === 'https://media.example/manifest.json') {
+      await gateResolution();
+      return apiResponse(200, ['https://media.example/resolved.mp4']);
+    }
     if (path === '/api/v1/session') return apiResponse(200, { ok: true, data: { token: 'commercial-test' }, error: null });
     if (path === '/api/v1/media/register') {
-      if (JSON.parse(options.body).url === refusedUrl) {
+      const { url } = JSON.parse(options.body);
+      if (gateRelay) await gateRelay(url);
+      if (url === refusedUrl) {
         return apiResponse(502, { ok: false, error: { code: 'MEDIA_CONNECT_FAILED' } });
       }
       const id = `commercial_test_media_1234567890_${++nextRelay}`;
@@ -441,9 +505,78 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   assert.equal(volume.value, '80');
   near(video.volume, 0.8);
 
+  setMode('tuner');
+  for (const from of ['idle', 'radio']) {
+    if (from === 'radio') await player.playItem(item('outgoing-radio', 'radio'));
+    assert.equal(video.hidden, true);
+    let relayReady;
+    const holdRelay = new Promise((resolve) => { relayReady = resolve; });
+    const relayStarted = new Promise((resolve) => {
+      gateRelay = () => { resolve(); return holdRelay; };
+    });
+    video.autoEvents = false;
+    frames = [];
+    const opening = player.playItem(item(`first-from-${from}`, 'tv'));
+    assert.equal(video.hidden, false, `dock opens from ${from} before relay setup`);
+    assert.equal(app.classList.contains('has-video'), true);
+    assert.equal(app.classList.contains('video-switching'), true, 'Tuner shows the dock instead of its placeholder');
+    assert.equal(veilState(veil), 'switching');
+    assert.equal(veil.dataset.veilLogo, 'true');
+    assert.equal(caption.textContent, `Loading first-from-${from}${ELLIPSIS}`);
+    assert.equal(bar.classList.contains('is-connecting'), true);
+    assert.equal(playButton.getAttribute('aria-busy'), 'true');
+    assert.equal(elements['player-source'].classList.contains('is-item-line'), true);
+    await relayStarted;
+    t.mock.timers.tick(3_000);
+    assert.equal(veilState(veil), 'switching');
+    assert.equal(bar.classList.contains('is-connecting'), true);
+    gateRelay = null;
+    relayReady();
+    await opening;
+    assert.equal(drawn.length, 0, 'a new dock never snapshots another item');
+    video.emit('play');
+    video.emit('waiting');
+    assert.equal(bar.classList.contains('is-connecting'), true, 'play can precede usable media');
+    picture();
+    video.emit('playing');
+    assert.equal(bar.classList.contains('is-connecting'), false);
+    assert.equal(playButton.getAttribute('aria-busy'), null);
+    assert.equal(veilState(veil), 'switching');
+    frames.at(-1)();
+    assert.equal(veilState(veil), '');
+    assert.equal(caption.textContent, '');
+    elements['player-stop'].dispatchEvent(new Event('click'));
+    t.mock.timers.tick(260);
+    video.autoEvents = true;
+  }
+
+  let resolveManifest;
+  const holdManifest = new Promise((resolve) => { resolveManifest = resolve; });
+  const resolutionStarted = new Promise((resolve) => {
+    gateResolution = () => { resolve(); return holdManifest; };
+  });
+  const resolving = player.playItem({
+    ...item('resolving-tv', 'tv'), source: 'nasa', stream_url: '',
+    _extra: { needsResolve: true, manifestUrl: 'https://media.example/manifest.json' },
+  });
+  await resolutionStarted;
+  const sourceLine = elements['player-source'];
+  assert.equal(sourceLine.textContent, `Resolving stream${ELLIPSIS}`);
+  assert.equal(sourceLine.classList.contains('is-item-line'), false);
+  assert.equal(bar.classList.contains('is-connecting'), true);
+  elements['player-stop'].dispatchEvent(new Event('click'));
+  resolveManifest();
+  await resolving;
+  t.mock.timers.tick(260);
+  assert.equal(video.hidden, true);
+  assert.equal(veilState(veil), '');
+  assert.equal(bar.classList.contains('is-connecting'), false);
+  setMode('library');
+
   // A film (on demand): no Commercial button, and Commercial cannot start.
   await player.playItem(item('film', 'video', { delivery: 'on-demand' }));
   picture();
+  frames.at(-1)();
   assert.equal(video.hidden, false);
   assert.equal(commercialButton.hidden, true);
   assert.equal(dock.classList.contains('is-live-video'), false);
@@ -456,8 +589,12 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   assert.equal(veilState(veil), 'switching');
   assert.equal(app.classList.contains('video-switching'), true);
   assert.equal(drawn.length, 1, 'the last frame was drawn before the video was cleared');
+  assert.equal(caption.textContent, `Loading first-tv${ELLIPSIS}`, 'the veil names the channel coming');
   await changing;
   assert.equal(veilState(veil), 'switching', 'attached but no picture yet');
+  // Playing: the bar's connecting cue is gone.
+  assert.equal(bar.classList.contains('is-connecting'), false);
+  assert.equal(playButton.getAttribute('aria-busy'), null);
   // Live TV shows the Commercial button.
   assert.equal(commercialButton.hidden, false);
   assert.equal(dock.classList.contains('is-live-video'), true);
@@ -581,6 +718,7 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   const nextChannel = player.playItem(item('second-tv', 'tv'));
   assert.equal(player.isCommercialActive(), false);
   assert.equal(veilState(veil), 'switching');
+  assert.equal(caption.textContent, `Loading second-tv${ELLIPSIS}`, 'the caption follows the channel');
   assert.equal(drawn.length, beforeSwitch, 'the outgoing advertising frame stays covered');
   near(video.volume, 0.7);
   await nextChannel;
@@ -603,9 +741,36 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   // A backup stream after a refused one: the veil stays up, no error flashes.
   const withBackup = item('tv-with-backup', 'tv');
   refusedUrl = withBackup.stream_url;
-  withBackup._extra = { streamCandidates: [{ url: 'https://media.example/tv-backup.mp4', kind: 'video' }] };
+  withBackup._extra = { backupStreamUrls: ['https://media.example/tv-backup.mp4'] };
+  let releaseFirstAttempt;
+  let releaseBackup;
+  let sawFirstAttempt;
+  let sawBackup;
+  const firstAttempt = new Promise((resolve) => { sawFirstAttempt = resolve; });
+  const backupAttempt = new Promise((resolve) => { sawBackup = resolve; });
+  gateRelay = (url) => new Promise((resolve) => {
+    if (url === refusedUrl) {
+      releaseFirstAttempt = resolve;
+      sawFirstAttempt();
+    } else {
+      releaseBackup = resolve;
+      sawBackup();
+    }
+  });
   frames = [];
-  await player.playItem(withBackup);
+  const failingOver = player.playItem(withBackup);
+  await firstAttempt;
+  assert.match(sourceLine.textContent, /^Trying stream 1 of 2/);
+  assert.equal(sourceLine.classList.contains('is-item-line'), false);
+  releaseFirstAttempt();
+  await backupAttempt;
+  assert.match(sourceLine.textContent, /^Stream 1 failed - trying backup 2 of 2/);
+  assert.equal(sourceLine.classList.contains('is-item-line'), false);
+  assert.equal(bar.classList.contains('is-connecting'), true);
+  assert.equal(caption.textContent, `Loading tv-with-backup${ELLIPSIS}`);
+  gateRelay = null;
+  releaseBackup();
+  await failingOver;
   assert.equal(veilState(veil), 'switching');
   assert.equal(veil.dataset.veilError, undefined);
   picture();
@@ -619,6 +784,8 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   assert.equal(veilState(veil), 'switching');
   assert.equal(veil.dataset.veilError, 'true');
   assert.notEqual(message.textContent, '');
+  assert.equal(caption.textContent, '', 'the error message replaces the caption');
+  assert.equal(bar.classList.contains('is-connecting'), false, 'a failed start is not still connecting');
   video.playError = null;
   // Playing again under it (Play pressed) lifts it on the first frame.
   frames = [];
@@ -643,6 +810,12 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   // Audio only ends the commercial and the video leaves without a veil.
   player.toggleCommercial();
   settle();
+  video.readyState = 0;
+  video.emit('error');
+  assert.equal(veil.dataset.veilError, 'true', 'a TV error is visible even during Commercial');
+  assert.equal(app.classList.contains('video-switching'), true, 'the Tuner keeps the dock visible without a frame');
+  assert.equal(caption.textContent, '');
+  assert.equal(bar.classList.contains('is-connecting'), false);
   await player.playItem(item('radio', 'radio'));
   assert.equal(player.isCommercialActive(), false);
   assert.equal(veilState(veil), '');
@@ -658,6 +831,9 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   player.stop();
   assert.equal(player.isCommercialActive(), false);
   near(video.volume, 0.7);
+  assert.equal(bar.classList.contains('is-connecting'), false, 'Stop ends the connecting cue');
+  assert.equal(playButton.getAttribute('aria-busy'), null);
+  assert.equal(caption.textContent, '');
   assert.equal(veilState(veil), '');
   assert.equal(volume.value, '70');
 

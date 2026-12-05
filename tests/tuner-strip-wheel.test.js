@@ -17,9 +17,7 @@ test('the wheel scrolls the list and turns the dial only over its rim', async ()
   assert.match(onWheel, /if \(e\.ctrlKey\) return;\s+e\.preventDefault\(\);/);
   assert.match(onWheel, /settleDial\(\);\s+scheduleTune\(\{ scroll: false \}\);/);
   assert.match(tuner, /const dialSettle = createDialSettle\(tuneCurrent, \{ onSchedule: markTuningStop \}\);/);
-  assert.match(tuner, /function scheduleTune\(options\) \{[^}]*dialSettle\.schedule\(options\);/);
   assert.match(tuner, /else ui\.stationList\?\.select\(activeStationIndex\(\)\);/);
-  assert.match(tuner, /tune\(index, \{ pointer = false \} = \{\}\) \{[\s\S]*?applyRotation\(\{ pointer \}\);\s+scheduleTune\(\{ pointer \}\);/);
 });
 
 test('a burst requests only its last stop after 250 ms of rest', t => {

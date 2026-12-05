@@ -4,6 +4,16 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.13
+
+**Tuner zero autoplay:** changing bands, country, media source or refreshing lists never starts or
+hijacks playback (`tuneAfterLoad` and `tuneChosenList` removed); playback starts only from explicit
+actions, and pending dial turns survive list refreshes. **IPTV and live stream loading cues:** a
+breathing-logo video veil with a `Loading <channel>...` caption (after 250 ms, and opening the dock
+immediately on the first IPTV tune), plus a spinning ring and `Loading...` prefix in the bottom player
+bar, with `prefers-reduced-motion` support.
+[Release notes](../RELEASE_NOTES_0.2.13.md)
+
 ## v0.2.12
 
 **Visualizer Overlays and Effects** overhaul: 8 new GPU shader overlays (Rose Window, Guilloche, Neon
