@@ -404,6 +404,30 @@ test('Issue 6: the Wikipedia text box keeps a steady height and its fade respect
   const css = read('styles/now-playing.css');
   assert.match(css, /\.np-wiki-body \{[^}]*\bheight: clamp\(120px, 24cqh, 280px\);/);
   assert.doesNotMatch(css, /\.np-wiki-body \{[^}]*max-height/);
+  // Side by side the layout is bounded to the tab and only the Wikipedia box
+  // gives way, so a two-line title never adds a page scrollbar (Issue 6 #3).
+  const wide = css.match(/@container np \(width > 760px\) \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(wide, 'the bounded rules apply only to the wide layout');
+  assert.match(wide, /\.np-layout \{\s*flex: 1 1 auto;\s*height: 100%;\s*min-height: 0;\s*grid-template-rows: minmax\(0, 1fr\);\s*align-items: safe center;\s*padding-block: clamp\(14px, 2\.8cqh, 64px\);\s*\}/);
+  assert.match(wide, /\.np-info \{\s*align-self: start;\s*max-height: 100%;\s*min-height: 0;\s*\}/);
+  assert.match(wide, /\.np-info > \* \{ flex: 0 0 auto; \}/);
+  assert.match(wide, /\.np-info > \.np-wiki \{\s*flex: 0 1 auto;\s*min-height: 0;\s*display: flex;\s*flex-direction: column;\s*\}/);
+  assert.match(wide, /\.np-wiki > \* \{ flex: 0 0 auto; \}/);
+  assert.match(wide, /\.np-wiki > \.np-wiki-body \{\s*flex: 0 1 auto;\s*min-height: 4\.5em;\s*\}/);
+  assert.doesNotMatch(wide, /overflow-y/, 'overlong details scroll the page, including the heading');
+  // The scroller reserves the dock's room with padding, never a margin that
+  // would cut the bottom off the stage (Issue 6 visual QA).
+  assert.match(css, /\.np-scroll \{[^}]*padding-bottom: var\(--video-clearance\);/);
+  assert.match(css, /\.np-root:has\(> \.np-surprise:not\(\[hidden\]\)\) > \.np-scroll \{ padding-bottom: 0; \}/);
+  assert.doesNotMatch(css, /\.np-scroll \{[^}]*margin-bottom/);
+  assert.match(css, /#app\.has-video:not\(\.video-large\) \.np-wiki \{\s*max-width: max\(240px, calc\(100% - var\(--video-w, 0px\) - 24px\)\);/);
+  assert.match(css, /\.np-wiki-body \{[^}]*overscroll-behavior: contain;/);
+  assert.doesNotMatch(wide, /height: clamp/, 'the steady height itself stays on .np-wiki-body');
+  // The stacked layout keeps growing with its content and scrolls the page.
+  const narrow = css.match(/@container np \(max-width: 760px\) \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(narrow);
+  assert.doesNotMatch(narrow, /max-height|overflow/);
+  assert.match(css, /\.np-layout \{\s*flex: 1 0 auto;/);
   assert.match(css, /\.np-wiki\.is-leaving \{\s*opacity: 0;\s*transition: opacity 240ms ease;/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.np-wiki\.is-leaving \{ transition: none; \}/);
 });

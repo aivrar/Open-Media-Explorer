@@ -750,7 +750,7 @@ test('Surprise me uses the filters, enabled sources and content rating, and star
   const { radio, tv, video, audio, country, tag, source, nextBtn, status } = surpriseControls(surpriseArea);
 
   assert.equal(empty.hidden, false);
-  assert.equal(surpriseArea.hidden, false);
+  assert.equal(surpriseArea.hidden, true, 'inputs hidden while Surprise me is OFF');
   assert.equal(surpriseToggle.checked, false);
   assert.equal(surpriseToggle.getAttribute('type'), 'checkbox');
   assert.equal(nextBtn.hidden, true);
@@ -777,6 +777,12 @@ test('Surprise me uses the filters, enabled sources and content rating, and star
     surpriseToggle.dispatchEvent(new Event('change'));
   };
   toggle(true);
+  assert.equal(surpriseArea.hidden, false, 'turning ON shows all controls');
+  assert.equal(surpriseToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(radio.getAttribute('aria-pressed'), 'true', 'saved chip state kept');
+  assert.equal(country.value, 'us');
+  assert.equal(tag.value, 'Jazz');
+  assert.equal(source.value, 'radio-browser');
   assert.equal(h.state.settings.nowPlayingSurprise, true);
   assert.equal(nextBtn.hidden, false);
   assert.equal(nextBtn.disabled, true);
@@ -810,6 +816,8 @@ test('Surprise me uses the filters, enabled sources and content rating, and star
   assert.equal(calls.length, 2, 'disallowing the pick clears its retry ID');
   toggle(false);
   assert.equal(h.state.settings.nowPlayingSurprise, false);
+  assert.equal(surpriseArea.hidden, true, 'turning OFF hides the inputs again');
+  assert.equal(surpriseToggle.getAttribute('aria-expanded'), 'false');
   assert.equal(nextBtn.hidden, true);
   h.bus.emit('player-broken-next');
   await settle();
@@ -825,6 +833,11 @@ test('Surprise me uses the filters, enabled sources and content rating, and star
   tag.dispatchEvent(new Event('input'));
   source.value = 'all';
   source.dispatchEvent(new Event('change'));
+});
+
+test('Surprise area CSS honours the hidden attribute despite display: contents', async () => {
+  const css = await read('src/styles/now-playing.css');
+  assert.match(css, /\.np-surprise-area\[hidden\] \{ display: none; \}/);
 });
 
 test('Surprise me can pick during Computer playback and hides when no catalog is enabled', async (t) => {
@@ -907,6 +920,64 @@ test('Surprise me retries the last pick by ID in Now Playing and cancels work wh
   h.bus.emit('player-broken-next');
   await settle();
   assert.equal(calls, 3);
+});
+
+test('Surprise discards a canceled search even when the switch is turned back on immediately', async (t) => {
+  const enabledSources = Object.fromEntries(SOURCES.map(({ id }) => [id, id === 'radio-browser']));
+  const calls = [];
+  t.mock.method(catalogScheduler, 'enqueue', ({ signal }) => {
+    const pending = Promise.withResolvers();
+    calls.push({ signal, ...pending });
+    return pending.promise;
+  });
+  const h = harness({ settings: { enabledSources } });
+  t.after(() => h.view.destroy());
+  const { surpriseArea, surpriseBar, surpriseToggle } = h.view.parts;
+  const { status, nextBtn } = surpriseControls(surpriseArea);
+  const toggle = (on) => {
+    surpriseToggle.checked = on;
+    surpriseToggle.dispatchEvent(new Event('change'));
+  };
+
+  toggle(true);
+  calls[0].resolve(null);
+  await settle();
+  assert.match(status.textContent, /No matching item/);
+  nextBtn.click();
+  assert.match(status.textContent, /Searching/);
+  toggle(false);
+  assert.equal(surpriseArea.hidden, true);
+  assert.equal(status.textContent, '', 'even an in-flight status is cleared');
+  assert.equal(calls[1].signal.aborted, true);
+  toggle(true);
+  assert.equal(calls.length, 3, 'turning back on starts a new search immediately');
+
+  const stale = { id: 'stale', source: 'radio-browser', title: 'Old result', type: 'radio' };
+  calls[1].resolve(stale);
+  await settle();
+  assert.equal(h.state.item, null, 'the canceled result did not play');
+  assert.equal(calls[2].signal.aborted, false, 'old cleanup kept the new search alive');
+  assert.equal(nextBtn.disabled, true);
+  assert.match(status.textContent, /Searching/);
+
+  h.deps.saveSettings({ enabledSources: { ...enabledSources, 'radio-browser': false } });
+  assert.equal(surpriseBar.hidden, true);
+  assert.equal(surpriseToggle.checked, false);
+  assert.equal(surpriseToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(calls[2].signal.aborted, true);
+  h.deps.saveSettings({ enabledSources });
+  assert.equal(surpriseBar.hidden, false);
+  assert.equal(surpriseArea.hidden, false);
+  assert.equal(surpriseToggle.checked, true);
+  assert.equal(surpriseToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(surpriseToggle.getAttribute('role'), 'switch');
+  assert.equal(surpriseToggle.getAttribute('aria-controls'), surpriseArea.getAttribute('id'));
+
+  const reopened = surpriseControls(surpriseArea);
+  calls[2].resolve(stale);
+  await settle();
+  assert.equal(reopened.status.textContent, '');
+  assert.equal(h.state.item, null);
 });
 
 test('Surprise skips a slow source after four seconds and puts the last pick source last', async (t) => {
@@ -2665,6 +2736,7 @@ test('the styles: the bottom Surprise bar, the options button, the plate, and th
   assert.match(css, /\.np-scroll \{[^}]*flex: 1 1 auto;\s*min-height: 0;/);
   assert.match(css, /\.np-surprise \{[^}]*border-top: 1px solid var\(--border\);[^}]*border-bottom: 0;/);
   assert.match(css, /\.np-surprise \{[^}]*margin-bottom: min\(var\(--video-clearance\),/);
+  assert.match(css, /#app\.has-video \.np-surprise \{\s*padding-right: min\(calc\(var\(--video-w, 0px\) \+ 24px\), max\(18px, calc\(100cqw - 220px\)\)\);/);
   assert.match(css, /#app\.has-video \.np-surprise \{[^}]*padding-right: calc\(var\(--video-w, 0px\) \+ 34px\);/);
   assert.match(css, /\.np-options-btn \{[^}]*position: absolute;\s*top: 10px;\s*right: 12px;\s*z-index: 3;[^}]*width: 32px;\s*height: 32px;/);
   assert.match(css, /\.np-backdrop \{[^}]*opacity: var\(--np-cover-opacity, 0\.6\);/);

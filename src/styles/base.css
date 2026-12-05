@@ -1484,11 +1484,20 @@ html, body {
 #video-dock:fullscreen .video-size-btn { display: none; }
 #video-dock:fullscreen .video-fullscreen-btn { right: 8px; }
 #video-dock:fullscreen .video-commercial-btn { right: 44px; }
+/* On live TV the Commercial button stays gently in view, so it is found
+   without hovering; hover, focus, touch and the pressed state show it fully. */
+:where(.video-dock.is-live-video) > .video-commercial-btn { opacity: .72; }
 .video-dock:hover :is(.video-fullscreen-btn, .video-commercial-btn),
 :is(.video-fullscreen-btn, .video-commercial-btn):focus-visible,
 .video-commercial-btn[aria-pressed="true"] { opacity: 1; }
 :is(.video-fullscreen-btn, .video-commercial-btn):hover { background: rgba(0, 0, 0, .82); }
-.video-commercial-btn[aria-pressed="true"] { color: var(--accent); }
+/* Commercial on: a filled accent badge, readable at a glance in any theme. */
+.video-commercial-btn[aria-pressed="true"] {
+  color: var(--accent-contrast);
+  background: var(--accent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35);
+}
+.video-commercial-btn[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 84%, #000); }
 .video-fullscreen-btn .icon-exit-fullscreen,
 .video-fullscreen-btn[aria-pressed="true"] .icon-enter-fullscreen { display: none; }
 .video-fullscreen-btn[aria-pressed="true"] .icon-exit-fullscreen { display: block; }
@@ -1503,6 +1512,22 @@ html, body {
   .video-size-btn,
   .video-fullscreen-btn,
   .video-commercial-btn { transition: none; }
+}
+@media (forced-colors: active) {
+  .video-commercial-btn {
+    forced-color-adjust: none;
+    color: ButtonText;
+    background: ButtonFace;
+    border: 1px solid ButtonText;
+    opacity: 1;
+  }
+  .video-commercial-btn:hover { background: ButtonFace; }
+  .video-commercial-btn[aria-pressed="true"],
+  .video-commercial-btn[aria-pressed="true"]:hover {
+    color: HighlightText;
+    background: Highlight;
+    border-color: HighlightText;
+  }
 }
 /* The bar's volume while a commercial lowers it (lib/player.js). */
 .is-commercial-ducked { opacity: .6; }

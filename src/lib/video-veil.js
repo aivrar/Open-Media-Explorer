@@ -27,8 +27,6 @@
 export const VEIL_LOGO_DELAY_MS = 250;
 export const VEIL_FADE_MS = 220;
 export const SNAPSHOT_FADE_MS = 200;
-/** Without requestVideoFrameCallback: the longest wait for `playing`. */
-export const FIRST_FRAME_FALLBACK_MS = 400;
 /** With requestVideoFrameCallback: lifts the veil if no frame callback comes. */
 export const FIRST_FRAME_SAFETY_MS = 2500;
 /** Commercial: the volume is multiplied by this (-60%) while it lasts. */
@@ -97,7 +95,7 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
   let logoTimer = null;
   let frameTimer = null;
   let frameHandle = null;
-  let onPlaying = null;
+  let frameWait = 0;
 
   function state() {
     if (commercial && !message) return 'commercial';
@@ -114,14 +112,18 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
   }
 
   function cancelFrameWait() {
+    frameWait++;
     if (frameTimer !== null) clearTimeout(frameTimer);
     frameTimer = null;
     if (frameHandle !== null) {
       try { video?.cancelVideoFrameCallback?.(frameHandle); } catch (_) {}
       frameHandle = null;
     }
-    if (onPlaying) video?.removeEventListener?.('playing', onPlaying);
-    onPlaying = null;
+  }
+
+  function pictureNotReady(paused) {
+    return video && (video.seeking || (!paused && (video.paused || video.ended))
+      || (typeof video.readyState === 'number' && video.readyState < 2));
   }
 
   function hideSnapshot() {
@@ -199,19 +201,27 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
     return token;
   }
 
-  /** The new picture has data: lift the veil on its first decoded frame. */
-  function revealOnFirstFrame() {
-    if (!switching) return false;
-    if (frameTimer !== null) return true;
-    const myToken = token;
-    const done = () => {
-      if (myToken !== token || !switching) return;
+  /** The new picture has data: lift the veil on its first decoded frame.
+   *  `paused`: the user paused the start, so a paused frame may show. */
+  function revealOnFirstFrame({ paused = false } = {}) {
+    if (!switching || pictureNotReady(paused)) return false;
+    // A paused or finished clip has a picture but may never submit another frame.
+    if (paused) {
       lift();
+      return true;
+    }
+    if (frameTimer !== null) return true;
+    const wait = ++frameWait;
+    const done = () => {
+      if (wait !== frameWait) return;
+      // If playback lost its picture, the next media event can ask again.
+      if (pictureNotReady(false)) cancelFrameWait();
+      else lift();
     };
     if (typeof video?.requestVideoFrameCallback === 'function') {
       try {
         frameHandle = video.requestVideoFrameCallback(() => {
-          if (myToken !== token) return;
+          if (wait !== frameWait) return;
           frameHandle = null;
           done();
         });
@@ -223,13 +233,7 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
         return true;
       }
     }
-    if (!video || video.paused === false) {
-      done();
-      return true;
-    }
-    onPlaying = () => done();
-    video.addEventListener?.('playing', onPlaying, { once: true });
-    frameTimer = setTimeout(done, FIRST_FRAME_FALLBACK_MS);
+    done();
     return true;
   }
 

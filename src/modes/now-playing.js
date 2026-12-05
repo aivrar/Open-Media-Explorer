@@ -617,8 +617,8 @@ export function mountNowPlaying(host, options = {}) {
   append(layout, art, info);
   // The Surprise bar is docked at the bottom of the tab, under the content
   // (which alone scrolls in a short window).
-  const surpriseToggle = make('input', 'switch', { type: 'checkbox', 'aria-controls': 'np-surprise-area' });
-  const surpriseArea = make('div', 'np-surprise-area', { id: 'np-surprise-area' });
+  const surpriseToggle = make('input', 'switch', { type: 'checkbox', role: 'switch', 'aria-controls': 'np-surprise-area' });
+  const surpriseArea = make('div', 'np-surprise-area', { id: 'np-surprise-area', role: 'group', 'aria-label': 'Surprise me controls' });
   const surpriseBar = append(make('div', 'np-surprise'),
     append(make('label', 'np-surprise-toggle'), surpriseToggle, make('span', '', null, 'Surprise me')),
     surpriseArea);
@@ -626,11 +626,12 @@ export function mountNowPlaying(host, options = {}) {
   function syncSurprise() {
     const settings = deps.getSettings();
     const hasSources = enabledSurpriseSources(settings).length > 0;
-    const on = settings.nowPlayingSurprise === true;
+    const expanded = hasSources && settings.nowPlayingSurprise === true;
     surpriseBar.hidden = !hasSources;
-    surpriseBar.classList.toggle('is-active', on && hasSources);
-    surpriseToggle.checked = on;
-    surpriseArea.hidden = !hasSources;
+    surpriseBar.classList.toggle('is-active', expanded);
+    surpriseToggle.checked = expanded;
+    surpriseArea.hidden = !expanded;
+    surpriseToggle.setAttribute('aria-expanded', String(expanded));
     if (hasSources) {
       if (surprise) surprise.syncSettings();
       else surprise = mountSurprise(surpriseArea, deps);

@@ -119,11 +119,18 @@ let verifiedPlaying = null;
 const startWatch = createStartWatch({
   onNext: (item, tried, token) => {
     // Not this start's result yet: the next stream has its own time limit.
+    playSession.handingOver = true;
     finishStreamAttempt('failed');
     startOutcome.handOver(item.id);
     // Never inside the callback that reported the failure (hls.js, dash.js).
     queueMicrotask(() => {
-      if (token === playToken && currentItem?.id === item.id && streamAddressesCurrent()) playNextStreams(item, tried);
+      if (token !== playToken || currentItem?.id !== item.id) return;
+      if (playSession.userPaused || !streamAddressesCurrent()) {
+        playSession.handingOver = false;
+        maybeRevealVideoVeil();
+        return;
+      }
+      playNextStreams(item, tried);
     });
   },
 });
@@ -271,7 +278,11 @@ function newPlaySession(token) {
     hasVideoTrack: null,
     hlsLive: null, // hls.js playlist type, once known
     stopReason: '', // a failure that must end an auto-reconnect episode
-    userPaused: false, // the user paused while the first play() was pending
+    userPaused: false,
+    videoPlayRequested: false,
+    videoPlaying: false, // this attachment has reported playing
+    videoReattaching: false,
+    handingOver: false,
     sleepExpired: false,
   };
 }
@@ -658,16 +669,46 @@ function reserveVideoClearance(keepVideo) {
   videoClearanceTimer = setTimeout(releaseVideoClearance, START_FAILOVER_MS);
 }
 
+/**
+ * Lifts the switching veil once the new picture really plays. Data alone
+ * (loadeddata) is not enough: public HLS waits paused for its startup buffer,
+ * and a start watch can still hand a stream over to a backup, so lifting
+ * early would flash a frame and drop back to black. A picture the user
+ * paused during its start shows its frame at once.
+ */
+function maybeRevealVideoVeil() {
+  const video = elements?.video;
+  if (!video || !videoVeil.isSwitching() || getActiveEl() !== video || !hasPicture(video)
+    || !(video.readyState >= 2) || video.seeking || playbackProblem
+    || playSession.videoReattaching || playSession.handingOver) return false;
+  if (playSession.userPaused) return videoVeil.revealOnFirstFrame({ paused: true });
+  // A watched stream can fail over until its full confirmation completes.
+  if (startWatch.active || !playSession.videoPlaying) return false;
+  if (video.ended) return videoVeil.revealOnFirstFrame({ paused: true });
+  if (video.paused) return false;
+  return videoVeil.revealOnFirstFrame();
+}
+
+/** The media is re-attached (hls.js media recovery, a DASH retry): the
+ *  picture fades into the veil instead of flashing raw black. */
+function veilVideoReattach(item) {
+  const video = elements?.video;
+  if (!video || video.hidden || getActiveEl() !== video || !expectsPicture(item)) return;
+  playSession.videoPlaying = false;
+  reserveVideoClearance(true);
+  $('app')?.classList.add('video-switching');
+  videoVeil.showSwitching({ caption: 'Recovering\u2026' });
+}
+
 function syncVideoClearance(height) {
   const app = $('app');
   const video = elements.video;
-  if (!app || getActiveEl() !== video || !(video.readyState >= 2)) return;
+  if (!app || getActiveEl() !== video || playSession.videoReattaching || !(video.readyState >= 2)) return;
+  if (hlsRecoverySession?.isRecovering && !playSession.videoPlaying && !playSession.userPaused) return;
   const switching = app.classList.contains('video-switching');
-  if (switching) {
-    app.classList.remove('video-switching');
-    // The veil lifts on the new picture's first decoded frame.
-    if (hasPicture(video)) videoVeil.revealOnFirstFrame();
-  }
+  if (switching) app.classList.remove('video-switching');
+  // The veil lifts on the new picture's first frame once it really plays.
+  maybeRevealVideoVeil();
   if (!hasPicture(video)) {
     if (switching) showVideo(false);
     releaseVideoClearance();
@@ -722,12 +763,7 @@ function bindVideoPicture() {
   });
   elements.video.addEventListener?.('loadedmetadata', syncVideoPicture);
   elements.video.addEventListener?.('loadeddata', () => syncVideoClearance());
-  elements.video.addEventListener?.('playing', () => {
-    syncVideoClearance();
-    // Playing again under a failed start's message (a recovered stream).
-    if (videoVeil.isSwitching() && getActiveEl() === elements.video && hasPicture(elements.video)
-        && !$('app')?.classList.contains('video-switching')) videoVeil.revealOnFirstFrame();
-  });
+  elements.video.addEventListener?.('canplay', () => syncVideoClearance());
   elements.video.addEventListener?.('resize', syncVideoPicture);
   const app = $('app');
   stopObservingPictureSize?.();
@@ -989,6 +1025,11 @@ function setClockText(node, text) {
   if (node && node.textContent !== text) node.textContent = text;
 }
 
+function canPauseVideoBuffer() {
+  return Boolean(hlsStartupBuffer && getActiveEl() === elements?.video && expectsPicture(currentItem)
+    && !playSession.userPaused && !playbackProblem);
+}
+
 function syncPlaybackUi(reason = 'sync') {
   if (!elements) return;
   const el = playback.activeElement;
@@ -1009,9 +1050,10 @@ function syncPlaybackUi(reason = 'sync') {
   // Not playing is never advancing; only `playing` sets it (bindMediaEvents).
   if (!isPlaying) setMediaAdvancing(false);
   if (!isBrowserLeadingBar()) {
-    elements.iconPlay.toggleAttribute('hidden', isPlaying);
-    elements.iconPause.toggleAttribute('hidden', !isPlaying);
-    const action = isPlaying ? 'Pause' : 'Play';
+    const canPause = isPlaying || canPauseVideoBuffer();
+    elements.iconPlay.toggleAttribute('hidden', canPause);
+    elements.iconPause.toggleAttribute('hidden', !canPause);
+    const action = canPause ? 'Pause' : 'Play';
     elements.play.title = action;
     elements.play.setAttribute('aria-label', action);
     elements.play.setAttribute('aria-pressed', isPlaying ? 'true' : 'false');
@@ -1276,7 +1318,10 @@ function pauseFromUser() {
   // A pause during a start is no result for "Did not play last time".
   startOutcome.cancel();
   const el = getActiveEl();
-  if (el === elements?.video && activeStreamKind() === 'hls') playSession.userPaused = true;
+  if (el === elements?.video || (!el && currentItem && expectsPicture(currentItem))) {
+    playSession.userPaused = true;
+    hlsStartupBuffer?.abort();
+  }
   if (isComputerItem(currentItem)) {
     playSession.userPaused = true;
     clearComputerVideoStart();
@@ -1292,9 +1337,12 @@ function pauseFromUser() {
     // rewritten it; show the station's normal line again.
     if (currentItem) setMetaText(currentItem);
     el.pause();
+    if (el === elements.video) syncVideoClearance();
     return true;
   }
   if (!stopReconnecting()) el?.pause();
+  if (el === elements?.video) syncVideoClearance();
+  syncPlaybackUi('pause-requested');
   return true;
 }
 
@@ -1402,6 +1450,7 @@ function notePlaybackProgress(el) {
   if (playSession.progressed >= 1) {
     playSession.played = true;
     startWatch.end();
+    if (el === elements.video) maybeRevealVideoVeil();
     if (streamAddressesCurrent()) {
       // It plays: forget an earlier failure and remember the stream facts.
       startOutcome.played(currentItem?.id);
@@ -1598,10 +1647,13 @@ function bindMediaEvents(el, generation, onHlsReady) {
     if (playback.owns(el, generation)) handler(event);
   };
   const onTimeUpdate = owned(() => {
-    hlsRecoverySession?.noteProgress(el.currentTime);
+    if (el === elements.video && playSession.videoReattaching) return;
+    if (playSession.videoPlaying && !el.paused && !el.seeking) hlsRecoverySession?.noteProgress(el.currentTime);
     if (!computerPlayback) {
-      notePlaybackProgress(el);
-      watchForStall();
+      if (el !== elements.video || playSession.videoPlaying) {
+        notePlaybackProgress(el);
+        watchForStall();
+      }
     } else if (updateComputerProgress(computerPlayback, el)) {
       handleComputerMediaError(el, null, { noFrames: true }).catch(() => {});
       return;
@@ -1647,6 +1699,10 @@ function bindMediaEvents(el, generation, onHlsReady) {
     setMediaAdvancing(false);
   });
   const onPlay = owned(() => {
+    if (el === elements.video) {
+      if (playSession.videoReattaching || el.paused) return;
+      playSession.videoPlayRequested = true;
+    }
     if (computerPlayback?.hls && computerPlayback.finished) {
       playFromUser().catch(() => {});
       return;
@@ -1674,6 +1730,7 @@ function bindMediaEvents(el, generation, onHlsReady) {
     playSession.userPaused = false;
     noteDuration(el);
     hideBrokenState();
+    if (el === elements.video) syncVideoClearance();
     if (playSession.navigation?.skipped) {
       playSession.navigation.skipped = false;
       showComputerPlayMessage('Skipped unreadable files.', { transient: true });
@@ -1681,10 +1738,16 @@ function bindMediaEvents(el, generation, onHlsReady) {
     syncPlaybackUi('playing');
     setMediaAdvancing(getState().isPlaying === true);
   };
+  function beginVideoPlaying(el) {
+    if (el.paused || playSession.videoReattaching) return false;
+    if (!playSession.videoPlaying && !computerPlayback) startProgressSample(el);
+    playSession.userPaused = false;
+    playSession.videoPlaying = true;
+    clearComputerAudioPoster();
+    return true;
+  }
   const onPlaying = owned(() => {
-    if (onHlsReady && !el.paused) playSession.userPaused = false;
-    if (el === elements.video) clearComputerAudioPoster();
-    if (el === elements.video) syncVideoClearance();
+    if (el === elements.video && !beginVideoPlaying(el)) return;
     if (computerPlayback) return onComputerPlaying();
     if (partPlayback) partPlayback.started = true;
     setMediaPriority(true);
@@ -1697,6 +1760,7 @@ function bindMediaEvents(el, generation, onHlsReady) {
     noteDuration(el);
     if (reconnectingCurrentItem()) reconnectStatus = '';
     hideBrokenState();
+    if (el === elements.video) syncVideoClearance();
     if (currentItem) setMetaText(currentItem);
     watchForStall();
     syncPlaybackUi('playing');
@@ -1717,9 +1781,22 @@ function bindMediaEvents(el, generation, onHlsReady) {
     syncPlaybackUi('pause');
   };
   const onPaused = owned(() => {
-    // The native video controls can also pause a playing, rebuffering or recovering HLS channel.
-    const hlsPause = onHlsReady && el.paused && playSession.lastTime != null && !pendingPlay;
-    if ((computerPlayback || hlsPause) && !el.error && !el.ended) playSession.userPaused = true;
+    // Detaching a MediaSource can emit pause during recovery.
+    const started = playSession.videoPlayRequested || playSession.videoPlaying;
+    if (playSession.videoReattaching
+        || (hlsRecoverySession?.isRecovering && !started && !playSession.userPaused)) return;
+    if (el === elements.video && !el.ended) {
+      playSession.videoPlayRequested = false;
+      playSession.videoPlaying = false;
+      if (started && el.paused && !el.error && !playbackProblem) {
+        playSession.userPaused = true;
+        startWatch.end();
+        hlsStartupBuffer?.abort();
+      }
+      maybeRevealVideoVeil();
+    } else if (computerPlayback && !el.error && !el.ended) {
+      playSession.userPaused = true;
+    }
     const status = streamFailoverStatus();
     if (status?.state === 'trying' || status?.state === 'playing') {
       publishStreamStatus(null);
@@ -1729,6 +1806,7 @@ function bindMediaEvents(el, generation, onHlsReady) {
     pausedNow();
   });
   const onEnded = owned(() => {
+    if (el === elements.video) maybeRevealVideoVeil();
     const prepared = readyComputerStandby(el);
     if (prepared) {
       prepared.unbind();
@@ -1817,6 +1895,7 @@ function bindMediaEvents(el, generation, onHlsReady) {
     })],
     ['seeked', owned(() => {
       noteSeeking(el, false);
+      if (el === elements.video) maybeRevealVideoVeil();
       if (computerPlayback) {
         computerPlayback.resumeOrigin = computerPlayback.videoTime = el.currentTime;
         if (computerPlayback.explicitSeekIssued) {
@@ -1829,7 +1908,13 @@ function bindMediaEvents(el, generation, onHlsReady) {
       rememberCurrentPosition(el);
       if (computerPlayback) syncPlaybackUi('computer-seeked');
     })],
-    ['emptied', owned(pausedNow)],
+    ['emptied', owned(() => {
+      if (el === elements.video) {
+        playSession.videoPlayRequested = false;
+        playSession.videoPlaying = false;
+      }
+      if (!playSession.videoReattaching && !hlsRecoverySession?.isRecovering) pausedNow();
+    })],
     ['waiting', onWaiting],
     ['stalled', onStalled],
     ['error', onError],
@@ -1838,7 +1923,11 @@ function bindMediaEvents(el, generation, onHlsReady) {
   mediaEventBindings.set(el, bindings);
 }
 
+let hlsStartupBuffer = null;
+
 function invalidatePlaybackOwnership() {
+  hlsStartupBuffer?.abort();
+  hlsStartupBuffer = null;
   discardComputerStandby();
   eqSignalMonitorToken++;
   playback.invalidate();
@@ -1927,6 +2016,9 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
   const stale = () => token != null && token !== playToken;
   if (stale()) return;
   invalidatePlaybackOwnership();
+  playSession.videoPlayRequested = false;
+  playSession.videoPlaying = false;
+  playSession.videoReattaching = false;
   const kind = item.stream_kind;
   const videoKind = kind === 'video' || kind === 'hls' || kind === 'dash';
   if (videoKind || !cancelVideoFade) {
@@ -1966,9 +2058,10 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
   let hlsStartupAttempted = false;
   let hlsAutoResumeCount = 0;
   function resumeBufferedHls() {
-    if (!publicHls || !playback.owns(target, generation) || !(target.readyState >= 2)) return;
+    if (!publicHls || !playback.owns(target, generation) || playSession.videoReattaching
+        || !(target.readyState >= 2)) return;
     if (playSession.userPaused) {
-      if (hasPicture(target) && $('app')?.classList.contains('video-switching')) syncVideoClearance();
+      syncVideoClearance();
       return;
     }
     if (!hlsStartupAttempted || hlsAutoResumeCount >= 2 || !target.paused || target.ended
@@ -2021,17 +2114,62 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
           hlsVideoQuality = qualitySource;
           hlsInstance = instance;
           videoQuality?.setSource(qualitySource);
+          let detachedForRecovery = false;
+          let recoveredDuringDetach = false;
+          const coverMediaReattach = () => {
+            if (playSession.videoReattaching) return;
+            recoveredDuringDetach = false;
+            playSession.videoReattaching = true;
+            playSession.videoPlayRequested = false;
+            playSession.videoPlaying = false;
+            hlsAutoResumeCount = 0;
+            veilVideoReattach(currentItem || item);
+          };
+          instance.on(HlsLib.Events.MEDIA_DETACHING, () => {
+            if (!playback.owns(target, generation)) return;
+            // hls.js can re-attach on its own after a SourceBuffer error.
+            coverMediaReattach();
+            detachedForRecovery = true;
+          });
+          instance.on(HlsLib.Events.MEDIA_ATTACHED, () => {
+            if (!playback.owns(target, generation) || !detachedForRecovery) return;
+            detachedForRecovery = false;
+            playSession.videoReattaching = false;
+            if (!recoveredDuringDetach) return;
+            // onRecovered ran while detached: resume now that media is back.
+            recoveredDuringDetach = false;
+            if (playSession.userPaused) {
+              syncVideoClearance();
+              return;
+            }
+            hlsStartupAttempted = true;
+            resumeBufferedHls();
+          });
           hlsRecoverySession = createHlsRecoveryController({
             hls: instance,
             errorTypes: HlsLib.ErrorTypes,
             owns: () => hlsInstance === instance && playback.owns(target, generation),
             getCurrentTime: () => target.currentTime,
-            onRecovering: (message) => {
+            onRecovering: (message, { media = false } = {}) => {
               if (currentItem) setTitleLine(shownTitle(currentItem) || 'Live stream');
               setSourceLine(message, { status: true });
+              // recoverMediaError re-attaches the MediaSource; a network
+              // recovery keeps the frozen frame, so it needs no veil.
+              if (media) coverMediaReattach();
             },
             onRecovered: () => {
-              if (playSession.userPaused) return;
+              if (detachedForRecovery) {
+                // Wait for MEDIA_ATTACHED before resuming.
+                recoveredDuringDetach = true;
+                return;
+              }
+              // In-place recovery (no detach/attach): lift the veil now.
+              playSession.videoReattaching = false;
+              if (playSession.userPaused) {
+                hlsRecoverySession?.notePaused();
+                syncVideoClearance();
+                return;
+              }
               hlsStartupAttempted = true;
               resumeBufferedHls();
             },
@@ -2117,6 +2255,7 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
             queueMicrotask(() => {
               if (stale() || !playback.owns(target, generation)) return;
               playedStreamNote.renditionChanged();
+              veilVideoReattach(item);
               attachStream(item, token, { relayAvailable, dashStart: position }).catch(() => {
                 if (!stale()) failPlayback('DASH playback failed.', { showNext: true });
               });
@@ -2151,14 +2290,19 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
     if (stale() || !playback.owns(target, generation)) return;
     if (computerPlayback?.kind === 'video') computerTracks?.attach();
     else computerTracks?.attachStream({ hls: hlsInstance, dash: dashSession });
-    if (kind === 'hls' && !computerPlayback?.hls) {
+    if (kind === 'hls' && !computerPlayback?.hls && !playSession.userPaused) {
+      const bufferWait = new AbortController();
+      hlsStartupBuffer = bufferWait;
+      syncPlaybackUi('video-buffering');
       await waitForHlsStartupBuffer(target, {
         owns: () => !stale() && playback.owns(target, generation),
+        signal: bufferWait.signal,
       });
+      if (hlsStartupBuffer === bufferWait) hlsStartupBuffer = null;
       if (stale() || !playback.owns(target, generation)) return;
     }
-    if ((computerPlayback || publicHls) && playSession.userPaused) {
-      if (publicHls) resumeBufferedHls();
+    if (playSession.userPaused) {
+      syncVideoClearance();
       setMediaPriority(false);
       syncPlaybackUi('paused-during-start');
       return;
@@ -2794,7 +2938,7 @@ async function playFromUser() {
   }
   if (!active) return false;
   playSession.sleepExpired = false;
-  if (local) playSession.userPaused = false;
+  if (local || active === elements.video) playSession.userPaused = false;
   if (finishComputerBufferedEnd(active)) return false;
   return duringAudioStart(playActive);
 }
@@ -2810,6 +2954,7 @@ export async function togglePlay() {
   }
   const el = getActiveEl();
   const playing = Boolean(el && !playbackProblem && !el.paused && !el.ended);
+  if (canPauseVideoBuffer()) return pauseFromUser();
   // Sounding means Pause, also while a reconnect attempt is still settling.
   if (!playing || (currentItem && !isContentAllowed(currentItem, getState().settings))) {
     return playFromUser();
@@ -3434,6 +3579,7 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
     if (currentItem?.id !== id) return;
     reconnectTried = new Set();
     startWatch.end();
+    maybeRevealVideoVeil();
     cancelScheduledCheck();
   });
   // "Pick the best stream" changed away from Auto: its check's session ends

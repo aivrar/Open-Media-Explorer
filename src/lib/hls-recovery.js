@@ -70,10 +70,11 @@ export function waitForHlsStartupBuffer(media, {
   targetSeconds = HLS_STARTUP_BUFFER_SECONDS,
   timeoutMs = HLS_STARTUP_BUFFER_TIMEOUT_MS,
   owns = () => true,
+  signal,
   setTimer = (fn, delay) => setTimeout(fn, delay),
   clearTimer = (timer) => clearTimeout(timer),
 } = {}) {
-  if (!media?.buffered || typeof media.addEventListener !== 'function') {
+  if (signal?.aborted || !media?.buffered || typeof media.addEventListener !== 'function') {
     return Promise.resolve(false);
   }
   const target = Math.max(0, Number(targetSeconds) || 0);
@@ -91,6 +92,7 @@ export function waitForHlsStartupBuffer(media, {
       settled = true;
       if (timer != null) clearTimer(timer);
       for (const event of events) media.removeEventListener(event, check);
+      signal?.removeEventListener('abort', abort);
       resolve(buffered);
     };
     const check = (event) => {
@@ -98,7 +100,9 @@ export function waitForHlsStartupBuffer(media, {
       if (bufferedSecondsAhead(media) >= target || bufferedToEnd(media)) return finish(true);
       return undefined;
     };
+    const abort = () => finish(false);
     for (const event of events) media.addEventListener(event, check);
+    signal?.addEventListener('abort', abort, { once: true });
     timer = setTimer(() => finish(false), timeout);
     check();
   });
@@ -250,7 +254,7 @@ export function createHlsRecoveryController({
       }
       const delay = MEDIA_DELAYS_MS[mediaAttempts++];
       recovering = true;
-      onRecovering('Recovering stream audio/video…');
+      onRecovering('Recovering stream audio/video\u2026', { media: true });
       schedule(delay, () => hls.recoverMediaError());
       return true;
     }

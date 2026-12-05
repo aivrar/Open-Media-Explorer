@@ -99,8 +99,7 @@
   overflow: auto;
   padding-bottom: var(--video-clearance);
 }
-/* With the Surprise bar shown, the bar keeps clear of the floating video
-   (below), so the content above it needs no room of its own for it. */
+/* The Surprise bar reserves the dock's space below it instead. */
 .np-root:has(> .np-surprise:not([hidden])) > .np-scroll { padding-bottom: 0; }
 
 /* The options button: small and quiet, at the top right of the tab. Its
@@ -159,6 +158,7 @@
   padding-right: min(calc(var(--video-w, 0px) + 24px), max(18px, calc(100cqw - 220px)));
 }
 @container np (min-width: 720px) {
+  /* The bar sits beside the dock. */
   #app.has-video .np-surprise {
     margin-bottom: 0;
     padding-right: calc(var(--video-w, 0px) + 34px);
@@ -175,6 +175,7 @@
   cursor: pointer;
 }
 .np-surprise-area { display: contents; }
+.np-surprise-area[hidden] { display: none; }
 .np-surprise-group {
   display: inline-flex;
   flex-wrap: wrap;
@@ -646,6 +647,10 @@
   min-width: 0;
   max-width: clamp(320px, 56cqw, 1200px);
 }
+/* Keep the box to the left of a floating video dock. */
+#app.has-video:not(.video-large) .np-wiki {
+  max-width: max(240px, calc(100% - var(--video-w, 0px) - 24px));
+}
 /* No entry for the new track: fade out like the video dock, then hide. */
 .np-wiki.is-leaving {
   opacity: 0;
@@ -655,13 +660,11 @@
 @media (prefers-reduced-motion: reduce) {
   .np-wiki.is-leaving { transition: none; }
 }
-#app.has-video:not(.video-large) .np-wiki {
-  max-width: max(240px, calc(100% - var(--video-w, 0px) - 24px));
-}
 .np-wiki-body {
   /* A steady height: entries of any length swap without moving the layout. */
   height: clamp(120px, 24cqh, 280px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.7em 0.9em;
   border-radius: var(--radius);
   border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
@@ -669,7 +672,6 @@
   color: var(--text);
   font-size: 0.88em;
   line-height: 1.55;
-  overscroll-behavior: contain;
 }
 .np-wiki-body:focus-visible {
   outline: 2px solid var(--np-accent);
@@ -685,6 +687,37 @@
   margin: 0.35em 0 0;
   color: var(--np-dim);
   font-size: 0.76em;
+}
+
+/* Bound the wide grid to the scroller. The bio gives up height first.
+   When its minimum and the other details still overflow, the outer page
+   scrolls. Keep the start of each column reachable in very short windows. */
+@container np (width > 760px) {
+  .np-layout {
+    flex: 1 1 auto;
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: safe center;
+    padding-block: clamp(14px, 2.8cqh, 64px);
+  }
+  .np-info {
+    align-self: start;
+    max-height: 100%;
+    min-height: 0;
+  }
+  .np-info > * { flex: 0 0 auto; }
+  .np-info > .np-wiki {
+    flex: 0 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .np-wiki > * { flex: 0 0 auto; }
+  .np-wiki > .np-wiki-body {
+    flex: 0 1 auto;
+    min-height: 4.5em;
+  }
 }
 
 /* Little width, or a tall room: the picture goes above the text. */

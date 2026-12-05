@@ -43,7 +43,8 @@ export function mountSurprise(host, {
   connectTimeoutMs = CONNECT_TIMEOUT_MS,
 }) {
   let destroyed = false;
-  let loading = false;
+  let activeRequest = null;
+  const isLoading = () => activeRequest !== null;
   let cancelRequest = null;
   let connectTimer = null;
   let skipTimer = null;
@@ -149,7 +150,7 @@ export function mountSurprise(host, {
   }
 
   function skipUnavailable(reason, failedId) {
-    if (!isActive() || loading) return;
+    if (!isActive() || isLoading()) return;
     clearWatchdogs();
     rememberFailed(failedId);
     if (consecutiveSkips >= MAX_AUTO_SKIPS) {
@@ -160,7 +161,7 @@ export function mountSurprise(host, {
     status.textContent = reason;
     skipTimer = setTimeoutTimer(() => {
       skipTimer = null;
-      if (isActive() && !loading) surprise({ autoSkip: true });
+      if (isActive() && !isLoading()) surprise({ autoSkip: true });
     }, AUTO_SKIP_DELAY_MS);
   }
 
@@ -170,7 +171,7 @@ export function mountSurprise(host, {
     const expectedId = pick.id;
     connectTimer = setTimeoutTimer(() => {
       connectTimer = null;
-      if (!isActive() || loading) return;
+      if (!isActive() || isLoading()) return;
       if (lastPick?.id !== expectedId) return;
       if (getCurrentItem()?.id === expectedId && isPlaying()) return;
       skipUnavailable('Slow or unavailable \u2014 trying next\u2026', expectedId);
@@ -179,7 +180,7 @@ export function mountSurprise(host, {
 
   const autoTimer = createAutoAdvanceTimer({
     onTrigger: () => {
-      if (isActive() && timerState.seconds > 0 && !loading) {
+      if (isActive() && timerState.seconds > 0 && !isLoading()) {
         consecutiveSkips = 0;
         surprise();
       }
@@ -197,12 +198,12 @@ export function mountSurprise(host, {
     const on = isSwitchOn();
     timerSelect.value = String(timerState.seconds);
     nextBtn.hidden = !on;
-    nextBtn.disabled = loading || !on;
+    nextBtn.disabled = isLoading() || !on;
     timerLabel.classList.toggle('is-dim', !on);
   }
 
   function syncAutoTimer() {
-    const activePlay = isActive() && timerState.seconds > 0 && !loading
+    const activePlay = isActive() && timerState.seconds > 0 && !isLoading()
       && Boolean(getCurrentItem()) && Boolean(isPlaying());
     if (activePlay && lastPick && getCurrentItem()?.id === lastPick.id) {
       clearWatchdogs();
@@ -256,19 +257,20 @@ export function mountSurprise(host, {
     sourceSelect.value = filter.source;
     syncTypes();
     if (!isSwitchOn()) {
+      activeRequest = null;
       cancelRequest?.();
       cancelRequest = null;
       clearWatchdogs();
       lastPick = null;
       consecutiveSkips = 0;
       autoTimer.setIntervalSeconds(0);
-      if (!loading) status.textContent = '';
+      status.textContent = '';
     } else {
       autoTimer.setIntervalSeconds(timerState.seconds);
       if (lastPick && !canPlay(lastPick)) {
         lastPick = null;
         clearWatchdogs();
-        if (!loading) syncPick();
+        if (!isLoading()) syncPick();
       }
     }
     syncTimingUi();
@@ -297,12 +299,12 @@ export function mountSurprise(host, {
   }
 
   async function surprise({ autoSkip = false } = {}) {
-    if (loading || !isActive()) return;
+    if (isLoading() || !isActive()) return;
     if (!autoSkip) consecutiveSkips = 0;
     clearWatchdogs();
     const requestGen = ++nextRequest;
     const actionCount = playbackActionCount();
-    loading = true;
+    activeRequest = requestGen;
     syncTimingUi();
 
     try {
@@ -352,11 +354,14 @@ export function mountSurprise(host, {
       let last = lastIndex >= 0 ? candidatePool.splice(lastIndex, 1)[0] : null;
 
       const controller = new AbortController();
-      const deadline = setTimeout(() => controller.abort(), SURPRISE_DEADLINE_MS);
-      cancelRequest = () => {
+      let sourceTimer = null;
+      const cancel = () => {
         clearTimeout(deadline);
+        clearTimeout(sourceTimer);
         controller.abort();
       };
+      const deadline = setTimeout(cancel, SURPRISE_DEADLINE_MS);
+      cancelRequest = cancel;
       let chosen = null;
       try {
         while ((candidatePool.length || last) && !controller.signal.aborted) {
@@ -364,7 +369,7 @@ export function mountSurprise(host, {
           const source = candidatePool.length ? candidatePool.splice(index, 1)[0] : last;
           if (source === last) last = null;
           const attempt = new AbortController();
-          const timer = setTimeout(() => attempt.abort(), SOURCE_DEADLINE_MS);
+          sourceTimer = setTimeout(() => attempt.abort(), SOURCE_DEADLINE_MS);
           try {
             const item = await catalogScheduler.enqueue({
               sourceId: source.id,
@@ -388,14 +393,15 @@ export function mountSurprise(host, {
               break;
             }
           } finally {
-            clearTimeout(timer);
+            clearTimeout(sourceTimer);
+            sourceTimer = null;
           }
         }
       } finally {
-        cancelRequest?.();
-        cancelRequest = null;
+        cancel();
+        if (cancelRequest === cancel) cancelRequest = null;
       }
-      if (!isActive()) return;
+      if (activeRequest !== requestGen || !isActive()) return;
       if (playbackActionCount() !== actionCount) {
         status.textContent = '';
         return;
@@ -411,13 +417,15 @@ export function mountSurprise(host, {
       }
     } catch (error) {
       if (error?.name !== 'AbortError') console.warn('Surprise me failed:', error);
-      if (isActive()) {
+      if (activeRequest === requestGen && isActive()) {
         status.textContent = 'Something went wrong. Try again.';
       }
     } finally {
-      loading = false;
-      syncTimingUi();
-      syncAutoTimer();
+      if (activeRequest === requestGen) {
+        activeRequest = null;
+        syncTimingUi();
+        syncAutoTimer();
+      }
     }
   }
 
@@ -426,13 +434,13 @@ export function mountSurprise(host, {
     if (isActive() && lastPick && getCurrentItem()?.id === lastPick.id) surprise({ autoSkip: true });
   });
   const unsubscribeFailed = subscribe('playback-failed', (payload) => {
-    if (!isActive() || loading || !lastPick) return;
+    if (!isActive() || isLoading() || !lastPick) return;
     const failedId = payload?.item?.id || getCurrentItem()?.id || '';
     if (failedId && failedId !== lastPick.id) return;
     skipUnavailable('Unavailable \u2014 trying next\u2026', lastPick.id);
   });
   const unsubscribeItem = subscribe('current-item', () => {
-    if (!loading) syncPick();
+    if (!isLoading()) syncPick();
     autoTimer.reset();
     syncAutoTimer();
   });
@@ -444,16 +452,16 @@ export function mountSurprise(host, {
     syncAutoTimer();
   });
   const unsubscribePlaylists = subscribe('playlists-change', () => {
-    if (!loading && lastPick?.source === 'playlist' && status.textContent.startsWith('Selected from ')) syncPick();
+    if (!isLoading() && lastPick?.source === 'playlist' && status.textContent.startsWith('Selected from ')) syncPick();
   });
   const unsubscribeFavorites = subscribe('favorites-change', () => {
     syncSettings();
   });
   const unsubscribeEnded = subscribe('media-ended', () => {
-    if (isActive() && timerState.seconds > 0 && !loading) surprise();
+    if (isActive() && timerState.seconds > 0 && !isLoading()) surprise();
   });
   const unsubscribeQueueEnded = subscribe('computer-queue-ended', () => {
-    if (isActive() && timerState.seconds > 0 && !loading) surprise();
+    if (isActive() && timerState.seconds > 0 && !isLoading()) surprise();
   });
   autoTimer.setIntervalSeconds(isSwitchOn() ? timerState.seconds : 0);
   syncSettings();
@@ -466,6 +474,7 @@ export function mountSurprise(host, {
     syncSettings,
     destroy() {
       destroyed = true;
+      activeRequest = null;
       if (!isSwitchOn()) lastPick = null;
       clearWatchdogs();
       autoTimer.destroy();

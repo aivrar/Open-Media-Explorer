@@ -4,6 +4,16 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.14
+
+**Cleaner IPTV switches:** the switching veil stays closed through paused HLS startup buffering and the
+failover confirmation window, lifting only on real playback; media re-attach and DASH retries fade into
+the veil (`Recovering...`) instead of flashing black. **Now Playing:** `.np-info` is bounded to the
+viewport so Wikipedia scrolls inside its box with no outer scrollbar, and the **Surprise me** bar shows
+only its switch while off. **Commercial button:** a distinctive retro TV icon, gently visible on live TV
+without hovering, with a filled accent badge when active (forced-colors aware).
+[Release notes](../RELEASE_NOTES_0.2.14.md)
+
 ## v0.2.13
 
 **Tuner zero autoplay:** changing bands, country, media source or refreshing lists never starts or

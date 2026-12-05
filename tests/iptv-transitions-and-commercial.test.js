@@ -4,9 +4,10 @@ import { readFile } from 'node:fs/promises';
 
 import { createPlayerDom, FakeElement, FakeMediaElement } from './helpers/fake-dom.js';
 import { getState, setMode } from '../src/lib/state.js';
+import { START_CONFIRM_MS, START_FAILOVER_MS } from '../src/lib/start-failover.js';
 import {
   bindDockFullscreen, COMMERCIAL_DUCK, COMMERCIAL_PERCENT, COMMERCIAL_RAMP_MS, createVideoVeil,
-  FIRST_FRAME_FALLBACK_MS, FIRST_FRAME_SAFETY_MS, rampValue, setVideoVeil, VEIL_LOGO_DELAY_MS,
+  FIRST_FRAME_SAFETY_MS, rampValue, setVideoVeil, VEIL_LOGO_DELAY_MS,
 } from '../src/lib/video-veil.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -43,7 +44,7 @@ function makeDock({ frameCallbacks = true } = {}) {
   const dock = new FakeElement('video-dock');
   dock.querySelector = (selector) => (selector === '.video-veil' ? veil : veil.querySelector(selector));
   const video = new FakeMediaElement('video-el', 'video');
-  Object.assign(video, { videoWidth: 1280, videoHeight: 720, readyState: 4 });
+  Object.assign(video, { videoWidth: 1280, videoHeight: 720, readyState: 4, paused: false });
   const frames = [];
   const cancelled = [];
   if (frameCallbacks) {
@@ -104,42 +105,82 @@ test('the veil lifts on the first decoded frame, and a passed channel cannot lif
   controller.showSwitching();
   assert.equal(cancelled.at(-1), 3, 'stale frames leave the current frame handle intact');
 
-  // No frame callback at all: the safety timer lifts it, never stuck.
+  // No frame callback at all: the safety timer lifts a playing picture, never stuck.
+  video.paused = false;
   controller.showSwitching();
   controller.revealOnFirstFrame();
   t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
   assert.equal(veilState(veil), '');
 });
 
-test('without requestVideoFrameCallback the veil waits for playing or a short timer', (t) => {
+test('without frame callbacks, ready playback or a user pause reveals immediately', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { dock, veil, video } = makeDock({ frameCallbacks: false });
   const controller = createVideoVeil({ dock, video, reducedMotion: () => false });
 
   video.paused = true;
   controller.showSwitching();
-  controller.revealOnFirstFrame();
+  assert.equal(controller.revealOnFirstFrame(), false);
+  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
   assert.equal(veilState(veil), 'switching');
-  video.emit('playing');
-  assert.equal(veilState(veil), '');
-
-  controller.showSwitching();
-  controller.revealOnFirstFrame();
-  t.mock.timers.tick(FIRST_FRAME_FALLBACK_MS - 1);
-  assert.equal(veilState(veil), 'switching');
-  t.mock.timers.tick(1);
-  assert.equal(veilState(veil), '');
-
-  // Already playing: lifted at once.
   video.paused = false;
-  controller.showSwitching();
-  controller.revealOnFirstFrame();
+  assert.equal(controller.revealOnFirstFrame(), true);
   assert.equal(veilState(veil), '');
-  // A `playing` from a lifted, older switch changes nothing.
+
   video.paused = true;
   controller.showSwitching();
-  video.emit('playing');
+  assert.equal(controller.revealOnFirstFrame({ paused: true }), true);
+  assert.equal(veilState(veil), '');
+});
+
+test('the frame wait stops polling when playback loses its picture', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { dock, veil, video, frames, cancelled } = makeDock();
+  const controller = createVideoVeil({ dock, video, reducedMotion: () => false });
+
+  controller.showSwitching();
+  controller.revealOnFirstFrame();
+  video.readyState = 1;
+  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
   assert.equal(veilState(veil), 'switching');
+  assert.deepEqual(cancelled, [1]);
+
+  video.readyState = 2;
+  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS * 3);
+  assert.equal(veilState(veil), 'switching', 'the old timer did not rearm');
+  controller.revealOnFirstFrame();
+  frames[0]();
+  assert.equal(veilState(veil), 'switching', 'the old frame cannot complete the new wait');
+  video.paused = true;
+  frames[1]();
+  assert.equal(veilState(veil), 'switching', 'a late callback cannot reveal an unintentional pause');
+
+  assert.equal(controller.revealOnFirstFrame({ paused: true }), true);
+  assert.equal(veilState(veil), '', 'a user pause shows the decoded frame immediately');
+
+  controller.showSwitching();
+  video.readyState = 1;
+  assert.equal(controller.revealOnFirstFrame({ paused: true }), false);
+  video.readyState = 2;
+  assert.equal(controller.revealOnFirstFrame({ paused: true }), true, 'loadeddata can reveal while paused');
+  assert.equal(veilState(veil), '');
+});
+
+test('hls.js media recovery (a re-attach) asks for the veil; a network recovery keeps the frozen frame', async () => {
+  const { createHlsRecoveryController } = await import('../src/lib/hls-recovery.js');
+  const recovering = [];
+  const controller = () => createHlsRecoveryController({
+    hls: { stopLoad() {}, startLoad() {}, recoverMediaError() {} },
+    errorTypes: { NETWORK_ERROR: 'network', MEDIA_ERROR: 'media' },
+    onRecovering: (message, options) => recovering.push(options?.media === true),
+    setTimer: () => ({}),
+    clearTimer() {},
+  });
+  assert.equal(controller().handleFatal({ fatal: true, type: 'media' }), true);
+  assert.equal(controller().handleFatal({ fatal: true, type: 'network' }), true);
+  assert.deepEqual(recovering, [true, false]);
+
+
 });
 
 test('a frame that cannot be drawn leaves a plain black veil', (t) => {
@@ -391,6 +432,63 @@ test('markup and CSS: native full screen off, dock full screen, veil states and 
   assert.match(css, /\.is-commercial-ducked \{ opacity: \.6; \}/);
   // The windowed switching height never applies to the full-screen dock.
   assert.match(css, /#app\.video-switching\[data-video-clearance\] [^{]*\.video-dock:where\(:not\(:fullscreen\)\) video \{/);
+});
+
+test('the Commercial button: a retro TV with a zigzag, gently shown on live TV, a filled badge when on', async () => {
+  const [html, css] = await Promise.all([read('src/index.html'), read('src/styles/base.css')]);
+  const button = html.match(/<button id="video-commercial-btn" class="video-commercial-btn" type="button" hidden aria-pressed="false"[^>]*>([\s\S]*?)<\/button>/)?.[1];
+  assert.ok(button, 'the button keeps its opening tag');
+  assert.doesNotMatch(button, /M3 9v6h4l5 5V4L7 9H3z/, 'no longer the speaker (volume) icon');
+  const svg = button.match(/<svg class="icon-commercial-tv"[^>]*>[\s\S]*?<\/svg>/)?.[0];
+  assert.ok(svg, 'the retro TV icon');
+  assert.match(svg, /^<svg class="icon-commercial-tv" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1\.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">/);
+  assert.match(svg, /<path d="M8\.5 2\.5L12 6l3\.5-3\.5"\/>/, 'rabbit-ear antennas');
+  assert.match(svg, /<rect x="2\.5" y="6" width="19" height="13" rx="2\.5"\/>/, 'the rounded set');
+  assert.match(svg, /<path d="M12 19v2\.5M8 21\.5h8"\/>/, 'the stand');
+  const wave = svg.match(/<path d="(M5\.5 16[^"]*)" stroke-width="1\.6"\/>/)?.[1];
+  assert.ok(wave, 'the zigzag inside the screen');
+  // Three peaks, every point inside the screen with room to spare.
+  const points = [[5.5, 16]];
+  assert.match(wave, /^M5\.5 16l[-\d. ]+$/, 'one relative polyline');
+  const steps = wave.slice('M5.5 16l'.length).match(/-?\d*\.?\d+/g).map(Number);
+  assert.equal(steps.length, 12);
+  for (let i = 0; i < steps.length; i += 2) {
+    const [x, y] = points.at(-1);
+    points.push([x + steps[i], y + steps[i + 1]]);
+  }
+  assert.equal(points.filter(([, y]) => Math.abs(y - 9.5) < 1e-9).length, 3, 'three peaks');
+  assert.ok(Math.abs(points.at(-1)[0] - 18.5) < 1e-9, 'symmetric about the middle');
+  for (const [x, y] of points) assert.ok(x >= 5 && x <= 19 && y >= 9 && y <= 16.5, `${x},${y} inside the screen`);
+  assert.doesNotMatch(button, /[^\x00-\x7f]/, 'ASCII markup');
+  assert.ok(!html.includes('\r\n'), 'index.html keeps LF line ends');
+
+  // Idle on live TV: gently visible (not hidden until hover); full on hover,
+  // focus, touch and while on. The rule is weak (:where) so those all win.
+  assert.match(css, /:where\(\.video-dock\.is-live-video\) > \.video-commercial-btn \{ opacity: \.72; \}\r?\n\.video-dock:hover :is\(\.video-fullscreen-btn, \.video-commercial-btn\),/);
+  assert.match(css, /\.video-fullscreen-btn,\s*\.video-commercial-btn \{[^}]*opacity: 0;/, 'still hidden away from live TV');
+  assert.match(css, /@media \(hover: none\) \{\s*\.video-size-btn,\s*\.video-fullscreen-btn,\s*\.video-commercial-btn \{ opacity: 1; \}/);
+  // On: a filled accent badge with the theme's own contrast colour.
+  assert.match(css, /\.video-commercial-btn\[aria-pressed="true"\] \{\s*color: var\(--accent-contrast\);\s*background: var\(--accent\);/);
+  assert.match(css, /\.video-commercial-btn\[aria-pressed="true"\]:hover \{ background: color-mix\(in srgb, var\(--accent\) 84%, #000\); \}/);
+  assert.doesNotMatch(css, /\.video-commercial-btn\[aria-pressed="true"\] \{ color: var\(--accent\); \}/);
+  const themes = (css.match(/^ {2}--accent: /gm) || []).length;
+  assert.ok(themes > 1 && (css.match(/^ {2}--accent-contrast: /gm) || []).length >= themes, 'every theme has its accent contrast');
+  const rgb = (hex) => hex.match(/[\da-f]{2}/gi).map((pair) => Number.parseInt(pair, 16) / 255);
+  const luminance = (channels) => channels.reduce((sum, v, i) =>
+    sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), 0);
+  for (const theme of [':root {', ":root[data-theme='light'] {"]) {
+    const tokens = css.slice(css.indexOf(theme)).split('}')[0];
+    const accent = rgb(tokens.match(/--accent: #([\da-f]{6});/i)[1]);
+    const icon = luminance(rgb(tokens.match(/--accent-contrast: #([\da-f]{6});/i)[1]));
+    for (const mix of [1, 0.84]) {
+      const badge = luminance(accent.map((v) => mix * v));
+      const ratio = (Math.max(icon, badge) + 0.05) / (Math.min(icon, badge) + 0.05);
+      assert.ok(ratio >= 3, 'pressed icon contrast in ' + theme);
+    }
+  }
+  const forced = css.match(/@media \(forced-colors: active\) \{\s*\.video-commercial-btn \{[\s\S]*?\n\}/)?.[0];
+  assert.match(forced, /forced-color-adjust: none;\s*color: ButtonText;\s*background: ButtonFace;/);
+  assert.match(forced, /\.video-commercial-btn\[aria-pressed="true"\]:hover \{\s*color: HighlightText;\s*background: Highlight;/);
 });
 
 test('ASCII only in the new veil module and test', async () => {
@@ -861,4 +959,422 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   player.stop();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(document.fullscreenElement, null);
+});
+
+test('player: the veil holds through a paused start and a backup hand-over, and lifts on real playback', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  t.mock.method(console, 'warn', () => {});
+  const { elements, document } = createPlayerDom();
+  const { app } = elements;
+  const video = elements['video-el'];
+  const { dock, veil, caption } = makeDock();
+  document.register(dock);
+  video.hidden = true;
+  video.getBoundingClientRect = () => ({ height: video.hidden ? 0 : 180 });
+  let frames = [];
+  video.requestVideoFrameCallback = (callback) => frames.push(callback);
+  video.cancelVideoFrameCallback = () => {};
+  t.mock.method(video, 'load', function () {
+    this.readyState = this.videoWidth = this.videoHeight = 0;
+  });
+  // Every lift of the veil, to prove none happens in between.
+  const lifts = [];
+  const setAttribute = veil.setAttribute.bind(veil);
+  veil.setAttribute = (name, value) => {
+    if (name === 'aria-hidden' && value === 'true') lifts.push(caption.textContent);
+    setAttribute(name, value);
+  };
+  // play() resolves only when the test says so, like a stream that waits
+  // paused for its startup buffer (waitForHlsStartupBuffer).
+  let startPlaying = null;
+  video.play = function () {
+    return new Promise((resolve) => {
+      startPlaying = () => {
+        startPlaying = null;
+        this.paused = false;
+        this.ended = false;
+        this.emit('play');
+        this.emit('playing');
+        resolve();
+      };
+    });
+  };
+  globalThis.document = document;
+  globalThis.window = { matchMedia: () => ({ matches: false }) };
+  const registered = [];
+  const hlsRelays = new Set();
+  let nextRelay = 0;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/v1/session') return apiResponse(200, { ok: true, data: { token: 'veil-hold-test' }, error: null });
+    if (path === '/api/v1/media/register') {
+      const { url } = JSON.parse(options.body);
+      registered.push(url);
+      const id = `veil_hold_test_media_1234567890_${++nextRelay}`;
+      const relayUrl = `/api/v1/media/${id}`;
+      if (url.endsWith('.m3u8')) hlsRelays.add(relayUrl);
+      return apiResponse(201, { ok: true, data: { media_id: id, relay_url: relayUrl }, error: null });
+    }
+    if (hlsRelays.has(path)) {
+      return new Response('#EXTM3U\n#EXTINF:3,\n/api/v1/media/example_fragment.ts\n');
+    }
+    if (options?.headers?.Range) return new Response(null, { status: 206 });
+    if (String(path).endsWith('/expire')) return apiResponse(202, { ok: true, data: { state: 'expired' }, error: null });
+    throw new Error(`Unexpected player request: ${path}`);
+  });
+  let hls;
+  let hasHlsJs = true;
+  class RecoveryHls extends EventTarget {
+    static isSupported() { return hasHlsJs; }
+
+    static Events = {
+      MEDIA_ATTACHED: 'attached', MEDIA_DETACHING: 'detaching', LEVEL_LOADED: 'level-loaded',
+      FRAG_BUFFERED: 'frag-buffered', LEVEL_SWITCHED: 'level-switched',
+      MANIFEST_PARSED: 'manifest-parsed', LEVELS_UPDATED: 'levels-updated', ERROR: 'error',
+    };
+
+    autoLevelEnabled = true;
+    recoveries = 0;
+    constructor() { super(); hls = this; }
+    on(name, handler) {
+      this.addEventListener(name, (event) => handler(name, event.detail));
+    }
+    send(name, detail) {
+      this.dispatchEvent(new CustomEvent(name, { detail }));
+    }
+    loadSource() {}
+    stopLoad() {}
+    destroy() {}
+    attachMedia(target) {
+      target.src = 'blob:fake-hls';
+      target.buffered = { length: 0 };
+    }
+    recoverMediaError() {
+      this.recoveries++;
+      this.send('detaching');
+      video.pause();
+      video.load();
+      video.emit('emptied');
+    }
+  }
+  video.canPlayType = () => 'probably';
+  const player = await import('../src/lib/player.js?iptv-veil-hold');
+  player.initPlayer({ loadHls: async () => RecoveryHls });
+  const { mode } = getState();
+  setMode('tuner');
+  t.after(() => {
+    player.stop();
+    setMode(mode);
+  });
+  const flush = async () => {
+    for (let i = 0; i < 30; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  const picture = () => {
+    Object.assign(video, { videoWidth: 1280, videoHeight: 720, readyState: 1 });
+    video.emit('loadedmetadata');
+    video.readyState = 2;
+    video.emit('loadeddata');
+  };
+  // Playback moves the playhead in real time.
+  const advance = (ms) => {
+    t.mock.timers.tick(ms);
+    video.currentTime += ms / 1000;
+    video.emit('timeupdate');
+  };
+
+  // 1. A single stream (no backup, no start watch): paused data never lifts
+  //    the veil; its first real `playing` does.
+  const single = item('single-tv', 'tv');
+  void player.playItem(single);
+  await flush();
+  assert.equal(typeof startPlaying, 'function', 'play() is pending');
+  picture();
+  assert.equal(video.paused, true);
+  assert.equal(app.classList.contains('video-switching'), false, 'the dock still sizes to the picture');
+  assert.equal(veilState(veil), 'switching', 'paused loadeddata keeps the veil');
+  assert.equal(frames.length, 0, 'no frame wait while paused');
+  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS * 2);
+  assert.equal(veilState(veil), 'switching');
+  video.paused = false;
+  video.emit('play');
+  video.emit('loadeddata');
+  assert.equal(frames.length, 0, 'play requested with data still waits for playing');
+  startPlaying();
+  await flush();
+  assert.equal(frames.length, 1, 'playing asks for the first frame');
+  frames.at(-1)();
+  assert.equal(veilState(veil), '');
+  assert.equal(lifts.length, 1);
+
+  // 2. Listed streams with a backup (start watch armed): paused data and
+  //    even a decoded frame followed by a stall keep the veil up until
+  //    the backup takes over.
+  lifts.length = 0;
+  frames = [];
+  registered.length = 0;
+  video.currentTime = 0;
+  const watched = item('watched-tv', 'tv');
+  watched._extra = { backupStreamUrls: ['https://media.example/watched-backup.mp4'] };
+  void player.playItem(watched);
+  await flush();
+  assert.deepEqual(registered, [watched.stream_url]);
+  assert.equal(veilState(veil), 'switching');
+  picture();
+  assert.equal(veilState(veil), 'switching', 'paused data under an armed start watch');
+  startPlaying();
+  await flush();
+  assert.equal(video.paused, false);
+  assert.equal(veilState(veil), 'switching', 'playing without movement: the watch can still hand over');
+  assert.equal(frames.length, 0);
+  advance(250);
+  assert.equal(frames.length, 0, 'one frame can still fail the confirmation window');
+  video.emit('waiting');
+  t.mock.timers.tick(START_CONFIRM_MS - 250);
+  await flush();
+  assert.deepEqual(registered, [watched.stream_url, 'https://media.example/watched-backup.mp4']);
+  assert.equal(veilState(veil), 'switching', 'the hand-over stays under the veil');
+  assert.equal(veil.dataset.veilError, undefined);
+  assert.equal(lifts.length, 0, 'the veil never lifted in between');
+  picture();
+  assert.equal(veilState(veil), 'switching');
+  assert.equal(typeof startPlaying, 'function');
+  startPlaying();
+  await flush();
+  // The backup is the last stream: no watch, so its `playing` lifts it.
+  assert.equal(frames.length, 1);
+  frames.at(-1)();
+  assert.equal(veilState(veil), '');
+  assert.equal(lifts.length, 1);
+
+  // 3. A successful watched stream lifts after a full second of playback.
+  lifts.length = 0;
+  frames = [];
+  video.currentTime = 0;
+  const moving = item('moving-tv', 'tv');
+  moving._extra = { backupStreamUrls: ['https://media.example/moving-backup.mp4'] };
+  void player.playItem(moving);
+  await flush();
+  picture();
+  startPlaying();
+  await flush();
+  assert.equal(veilState(veil), 'switching');
+  assert.equal(frames.length, 0);
+  advance(250);
+  assert.equal(frames.length, 0, 'the first movement is still provisional');
+  advance(750);
+  assert.equal(frames.length, 1, 'confirmation asks for the first frame');
+  frames.at(-1)();
+  assert.equal(veilState(veil), '');
+  t.mock.timers.tick(START_FAILOVER_MS);
+  await flush();
+  assert.equal(veilState(veil), '', 'a confirmed stream is not handed over');
+  assert.equal(lifts.length, 1);
+
+  // 4. The user pauses during the start (watch still armed, no movement):
+  //    the paused frame shows at once, never stuck behind the veil.
+  frames = [];
+  video.currentTime = 0;
+  const pausedStart = item('paused-start-tv', 'tv');
+  pausedStart._extra = { backupStreamUrls: ['https://media.example/paused-backup.mp4'] };
+  void player.playItem(pausedStart);
+  await flush();
+  picture();
+  startPlaying();
+  await flush();
+  assert.equal(veilState(veil), 'switching');
+  await player.togglePlay();
+  assert.equal(video.paused, true);
+  assert.equal(veilState(veil), '', 'the paused frame shows');
+  t.mock.timers.tick(START_FAILOVER_MS * 2);
+  await flush();
+  assert.equal(veilState(veil), '', 'a pause ends the start watch: no hand-over');
+
+  const hlsItem = (name) => ({
+    ...item(name, 'tv', { delivery: 'live' }),
+    stream_url: 'https://media.example/' + name + '.m3u8',
+    stream_kind: 'hls',
+  });
+
+  // A backup takes over while HLS is still paused in its real buffer wait.
+  frames = [];
+  lifts.length = 0;
+  const hlsWithBackup = {
+    ...hlsItem('buffer-timeout'),
+    _extra: { backupStreamUrls: ['https://media.example/buffer-backup.mp4'] },
+  };
+  const buffering = player.playItem(hlsWithBackup);
+  await flush();
+  hls.send('attached');
+  picture();
+  assert.equal(startPlaying, null);
+  assert.equal(veilState(veil), 'switching');
+  t.mock.timers.tick(START_FAILOVER_MS);
+  await flush();
+  await buffering;
+  assert.equal(registered.at(-1), hlsWithBackup._extra.backupStreamUrls[0]);
+  assert.equal(lifts.length, 0, 'paused HLS data never flashes before its backup');
+  picture();
+  startPlaying();
+  await flush();
+  frames.at(-1)();
+  assert.equal(veilState(veil), '');
+
+  // A media error after more than a second of live HLS progress.
+  frames = [];
+  video.currentTime = 0;
+  const recovering = player.playItem(hlsItem('recovery'));
+  await flush();
+  hls.send('attached');
+  picture();
+  assert.equal(startPlaying, null, 'loadeddata is still paused in the HLS buffer wait');
+  assert.equal(frames.length, 0);
+  video.buffered = { length: 1, start: () => 0, end: () => 10 };
+  video.emit('progress');
+  await flush();
+  startPlaying();
+  await recovering;
+  frames.at(-1)();
+  advance(1_250);
+  assert.equal(veilState(veil), '');
+
+  hls.send('error', { fatal: true, type: 'mediaError' });
+  assert.equal(app.classList.contains('video-switching'), true);
+  assert.equal(veilState(veil), 'switching');
+  picture();
+  video.emit('playing');
+  assert.equal(frames.length, 1, 'old data and playing cannot arm a reveal');
+  assert.equal(app.classList.contains('video-switching'), true);
+  advance(0);
+  assert.equal(hls.recoveries, 1);
+  assert.equal(video.paused, true);
+
+  picture();
+  assert.equal(startPlaying, null, 'no play request before the new attachment');
+  assert.equal(frames.length, 1);
+  hls.send('attached');
+  picture();
+  assert.equal(typeof startPlaying, 'function', 'the internal pause did not block recovery');
+  assert.equal(frames.length, 1, 'new loadeddata still waits for playing');
+  assert.equal(app.classList.contains('video-switching'), true, 'the dock is still recovering');
+  startPlaying();
+  assert.equal(frames.length, 2, 'recovery does not require another timeupdate');
+  frames.at(-1)();
+  assert.equal(veilState(veil), '');
+  assert.equal(app.classList.contains('video-switching'), false);
+  await flush();
+
+  // hls.js also performs its own re-attach without sending a fatal error.
+  hls.recoverMediaError();
+  assert.equal(veilState(veil), 'switching');
+  hls.send('attached');
+  picture();
+  assert.equal(frames.length, 2);
+  startPlaying();
+  frames.at(-1)();
+  assert.equal(veilState(veil), '');
+  await flush();
+
+  frames = [];
+  const pausedHls = player.playItem(hlsItem('pause-buffer'));
+  await flush();
+  assert.equal(elements['player-play'].getAttribute('aria-label'), 'Pause');
+  await player.togglePlay();
+  await pausedHls;
+  assert.equal(elements['player-play'].getAttribute('aria-label'), 'Play');
+  assert.equal(veilState(veil), 'switching', 'there is no decoded picture yet');
+  picture();
+  assert.equal(video.paused, true);
+  assert.equal(veilState(veil), '', 'the first paused picture lifts the veil');
+  assert.equal(frames.length, 0);
+  const unpausing = player.togglePlay();
+  await flush();
+  startPlaying();
+  assert.equal(await unpausing, true);
+  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
+  assert.equal(veilState(veil), '');
+
+  // Rapid channel changes cancel frame waits, dock fades and HLS buffers.
+  frames = [];
+  const channelA = player.playItem(item('surf-a', 'tv'));
+  await flush();
+  picture();
+  startPlaying();
+  await channelA;
+  assert.equal(frames.length, 1);
+  const channelB = player.playItem(hlsItem('surf-b'));
+  await flush();
+  picture();
+  assert.equal(frames.length, 1, 'B is still buffering');
+  const channelC = player.playItem(item('surf-c', 'tv'));
+  await flush();
+  await channelB;
+  frames[0]();
+  assert.equal(veilState(veil), 'switching', 'A cannot lift the veil for C');
+  picture();
+  startPlaying();
+  await channelC;
+  frames.at(-1)();
+  assert.equal(veilState(veil), '');
+  await player.playItem(item('surf-radio', 'radio'));
+  assert.equal(veilState(veil), '');
+  const fromRadio = player.playItem(item('surf-after-radio', 'tv'));
+  await flush();
+  picture();
+  startPlaying();
+  await fromRadio;
+  const beforeStop = frames.at(-1);
+  player.stop();
+  const afterStop = player.playItem(item('surf-after-stop', 'tv'));
+  await flush();
+  beforeStop();
+  assert.equal(veilState(veil), 'switching');
+  picture();
+  startPlaying();
+  await afterStop;
+  frames.at(-1)();
+  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
+  assert.equal(veilState(veil), '');
+
+  // Native HLS can report playing before its playhead moves.
+  hasHlsJs = false;
+  video.currentTime = 0;
+  const native = player.playItem(hlsItem('native'));
+  await flush();
+  picture();
+  video.buffered = { length: 1, start: () => 0, end: () => 10 };
+  video.emit('progress');
+  await flush();
+  assert.equal(typeof startPlaying, 'function');
+  startPlaying();
+  await native;
+  frames.at(-1)();
+  assert.equal(veilState(veil), '');
+  assert.equal(video.currentTime, 0);
+
+  const seeking = player.playItem(item('seeking', 'video', { delivery: 'on-demand' }));
+  await flush();
+  video.seeking = true;
+  picture();
+  startPlaying();
+  await seeking;
+  await player.togglePlay();
+  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
+  assert.equal(veilState(veil), 'switching', 'a user pause during a seek waits for its destination frame');
+  video.seeking = false;
+  video.emit('seeked');
+  assert.equal(veilState(veil), '', 'seeked reveals the destination without unpausing');
+  assert.equal(video.paused, true);
+
+  // A short clip can finish before its frame callback and still reveal.
+  const short = player.playItem(item('short', 'video', { delivery: 'on-demand' }));
+  await flush();
+  video.duration = 0.15;
+  picture();
+  startPlaying();
+  await short;
+  const shortFrame = frames.at(-1);
+  Object.assign(video, { ended: true, paused: true });
+  video.emit('ended');
+  assert.equal(veilState(veil), '');
+  shortFrame();
+  assert.equal(veilState(veil), '');
 });
