@@ -340,11 +340,21 @@
 }
 
 .np-art.is-book-cover .np-art-img.loaded:not(.is-station-image) {
+  position: static;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
+  border-radius: clamp(10px, 1.6cqmin, 22px);
   background: transparent;
   filter: drop-shadow(0 12px 28px color-mix(in srgb, black 42%, transparent));
 }
 .np-art.is-book-cover:has(> .np-art-img.loaded:not(.is-station-image)) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
@@ -353,11 +363,21 @@
   visibility: hidden;
 }
 .np-art.is-video-poster .np-art-img.loaded:not(.is-station-image) {
+  position: static;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
+  border-radius: clamp(10px, 1.6cqmin, 22px);
   background: transparent;
   filter: drop-shadow(0 12px 28px color-mix(in srgb, black 42%, transparent));
 }
 .np-art.is-video-poster:has(> .np-art-img.loaded:not(.is-station-image)) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
   border-radius: 0;
   background: transparent;
   box-shadow: none;

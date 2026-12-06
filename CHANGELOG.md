@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.20 - 2026-12-06
+
+Release focused on the **Now Playing full-width waveform & floating chapter hover card**, **targeted Computer rescans with unexpected full-rescan fixes**, and **consistent rounded artwork corners** across non-square covers and posters.
+
+### Now Playing Full-Width Waveform & Floating Chapter Hover Card
+- **Full-width waveform toggle:** Added **Full-width waveform** in **Now Playing -> Options** to dock a high-resolution (up to 360 bars) seekbar across the bottom of Now Playing for seekable media. It hides automatically on live Radio/TV streams, hides the duplicate mini waveform in the bottom player bar (`#app[data-wide-waveform="true"]`), and remains usable even when the bottom player bar is collapsed.
+- **Floating Chapter Hover Card:** Hovering either the Now Playing wide waveform or the bottom player bar waveform now shows a floating chapter card with chapter number, title, time range, duration, and diamond/tick chapter markers with gentle snapping on audiobooks, chaptered MKVs, and podcasts (and a compact timestamp pill on non-chaptered tracks).
+- **Opt-in `Show Surprise me` toggle:** Added **Show Surprise me** in **Now Playing -> Options** (OFF by default) so the bottom of Now Playing stays clean until opted in.
+
+### Targeted Rescan & Unexpected Full-Rescan Fixes
+- **Context-aware toolbar Rescan:** Toolbar **Rescan** now displays explicit scope labels (`Rescan folder`, `Rescan audiobooks`, `Rescan videos`, `Rescan music`, or `Rescan all`) and only walks the active folder/subfolder or the saved roots containing that media type instead of scanning all 23,000+ files.
+- **Per-folder Rescan buttons:** Added a per-folder **Rescan** button beside Rename/Remove on every saved folder row in **Folders (N)**, plus a **Rescan all folders** header button.
+- **Eliminated 5 unexpected full-rescan triggers:** Preloaded saved libraries no longer trigger an automatic full walk on first Computer/Music tab visit, scoped rescans clear `firstScan`, `markFileMissing` uses non-manual scoped scans, `onRescanFolder` no longer falls back to all roots, and `relocate_folder` and manual art-version bumps stay scoped per root.
+
+### Consistent Rounded Artwork Corners
+- Non-square audiobook covers and movie posters on Now Playing, Tuner station thumbnails, Player bar station pictures, Computer artist-album/movie-side covers, and Library thumbnails now hug their natural aspect ratio with uniform rounded corners and zero cropping.
+
 ## 0.2.19 - 2026-12-06
 
 Release focused on **dynamic auto-refreshing online playlists**, **upgraded Subtitles & Audio track popovers**, **auto-scrolling player-bar status messages**, and **Computer / Now Playing polish**.

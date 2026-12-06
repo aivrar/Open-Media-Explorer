@@ -265,18 +265,25 @@ export function createComputerLibrary({
     }, POLL_MS * 2 ** Math.min(3, Math.max(0, statusFailures - 1)));
   }
 
+  function hasIndexedLibrary() {
+    return state.loaded && state.items.length > 0;
+  }
+
   async function updateStatus(scope, action, target) {
     const initialFetch = !state.loaded && (action === 'open' || action === 'retry')
       ? fetchLibrary(scope) : null;
 
-    const starting = action === 'start' || (action === 'retry' && errors.has('start'))
-      || (action === 'open' && firstScan);
+    const openNeedsScan = action === 'open' && firstScan && !hasIndexedLibrary();
+    if (action === 'open' && hasIndexedLibrary()) firstScan = false;
+    const starting = action === 'start' || (action === 'retry' && errors.has('start')) || openNeedsScan;
     const cancelling = action === 'cancel' || (action === 'retry' && errors.has('cancel'));
     let ok;
     if (starting || cancelling) {
       if (!cancelling) {
         if (action !== 'retry') scope.lastScan = target;
-        if (!scope.lastScan?.folderId) firstScan = false;
+        if (scope.lastScan?.manual || (!scope.lastScan?.folderId && !scope.lastScan?.folderIds?.length)) {
+          firstScan = false;
+        }
       }
       let receivedStatus = false;
       const runScanAction = cancelling ? cancelScan
@@ -344,13 +351,24 @@ export function createComputerLibrary({
     return { controller: new AbortController(), timer: null, library: null, folderVersion: 0, actions: new Map() };
   }
 
-  function rescanFolder(folderId = '', subdir = '') {
+  function startScopedScan(target, { manual = true } = {}) {
     if (!session) {
       session = preload || newScope();
       preload = null;
     }
-    manualRescanPending = true;
-    return run(session, 'start', folderId ? { manual: true, folderId, subdir } : { manual: true });
+    if (manual) manualRescanPending = true;
+    return run(session, 'start', target);
+  }
+
+  function rescanFolder(folderId = '', subdir = '') {
+    return startScopedScan(folderId ? { manual: true, folderId, subdir } : { manual: true });
+  }
+
+  function rescanFolders(folderIds = []) {
+    const unique = [...new Set((Array.isArray(folderIds) ? folderIds : []).filter(Boolean))];
+    if (!unique.length) return rescanFolder();
+    if (unique.length === 1) return rescanFolder(unique[0]);
+    return startScopedScan({ manual: true, folderIds: unique });
   }
 
   return {
@@ -373,7 +391,13 @@ export function createComputerLibrary({
     openComputerLibrary() {
       if (session && viewOpen) return session.update;
       viewOpen = true;
-      if (session) return firstScan ? run(session, 'start') : session.update;
+      if (session) {
+        if (hasIndexedLibrary()) {
+          firstScan = false;
+          return session.update;
+        }
+        return firstScan ? run(session, 'start') : session.update;
+      }
       session = preload || newScope();
       preload = null;
       return act('open');
@@ -407,7 +431,7 @@ export function createComputerLibrary({
         }
         if (!missingRescans.has(key)) {
           missingRescans.set(key, time + 5_000);
-          void rescanFolder(scope.folder, subdir);
+          void startScopedScan({ manual: false, folderId: scope.folder, subdir }, { manual: false });
         }
         return;
       }
@@ -446,6 +470,7 @@ export function createComputerLibrary({
     },
     rescan: () => rescanFolder(),
     rescanFolder,
+    rescanFolders,
     cancel: () => act('cancel'),
     foldersChanged(folders) {
       if (!session) return;

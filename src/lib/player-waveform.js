@@ -112,6 +112,23 @@ function fmtTooltipTime(seconds) {
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+export function formatChapterLength(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '';
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+  if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
+  return `${s}s`;
+}
+
+function isGenericChapterTitle(title, number) {
+  const clean = String(title || '').trim();
+  if (!clean) return true;
+  return clean.toLowerCase() === `chapter ${number}`;
+}
+
 function fillRoundedBar(ctx, x, y, w, h, r) {
   const radius = Math.min(r, w / 2, h / 2);
   if (typeof ctx.roundRect === 'function') {
@@ -123,14 +140,84 @@ function fillRoundedBar(ctx, x, y, w, h, r) {
   ctx.fillRect(x, y, w, h);
 }
 
+function fillDiamond(ctx, cx, topY, radius) {
+  if (typeof ctx.moveTo === 'function' && typeof ctx.lineTo === 'function') {
+    ctx.beginPath();
+    ctx.moveTo(cx, topY);
+    ctx.lineTo(cx + radius, topY + radius);
+    ctx.lineTo(cx, topY + radius * 2);
+    ctx.lineTo(cx - radius, topY + radius);
+    ctx.closePath?.();
+    ctx.fill();
+    return;
+  }
+  ctx.fillRect(cx - radius, topY, radius * 2, radius * 2);
+}
+
 export function createPlayerWaveform({
   canvas,
   seek,
+  hoverCard,
+  wide = false,
+  doc: providedDoc,
   win = globalThis.window,
   fetchWaveform = loadComputerWaveform,
 } = {}) {
   if (!canvas || !seek) {
     return { setItem() {}, setBookmarks() {}, setState() {}, refreshTheme() {}, destroy() {} };
+  }
+
+  const cardDoc = providedDoc || hoverCard?.ownerDocument || seek?.ownerDocument || win?.document || globalThis.document;
+  let card = hoverCard || null;
+  let ownsCard = false;
+  if (!card && hoverCard !== false && seek.parentElement) {
+    card = seek.parentElement.querySelector?.('.waveform-hover-card') || null;
+    if (!card && typeof cardDoc?.createElement === 'function') {
+      card = cardDoc.createElement('div');
+      card.className = 'waveform-hover-card';
+      card.hidden = true;
+      card.setAttribute?.('aria-hidden', 'true');
+      seek.parentElement.appendChild?.(card);
+      ownsCard = true;
+    }
+  }
+  if (card) card.hidden = true;
+  let cardParts = null;
+
+  function ensureCardParts() {
+    if (!card) return null;
+    if (cardParts) return cardParts;
+    if (typeof cardDoc?.createElement !== 'function') return null;
+    const makeEl = (tag, className) => {
+      const el = cardDoc.createElement(tag);
+      el.className = className;
+      return el;
+    };
+    const metaEl = makeEl('div', 'waveform-hover-meta');
+    const chapterEl = makeEl('span', 'waveform-hover-chapter');
+    const timeEl = makeEl('span', 'waveform-hover-time');
+    metaEl.appendChild(chapterEl);
+    metaEl.appendChild(timeEl);
+    const titleEl = makeEl('div', 'waveform-hover-title');
+    const rangeEl = makeEl('div', 'waveform-hover-range');
+    const bookmarkEl = makeEl('div', 'waveform-hover-bookmark');
+    titleEl.hidden = true;
+    rangeEl.hidden = true;
+    bookmarkEl.hidden = true;
+    card.replaceChildren?.();
+    if (!card.replaceChildren && Array.isArray(card.children)) card.children.length = 0;
+    card.appendChild(metaEl);
+    card.appendChild(titleEl);
+    card.appendChild(rangeEl);
+    card.appendChild(bookmarkEl);
+    cardParts = { metaEl, chapterEl, timeEl, titleEl, rangeEl, bookmarkEl };
+    return cardParts;
+  }
+
+  function hideHoverCard() {
+    if (!card) return;
+    card.hidden = true;
+    card.classList?.remove?.('is-visible');
   }
 
   const peakCache = new Map();
@@ -210,17 +297,33 @@ export function createPlayerWaveform({
     ctx.clearRect(0, 0, cssWidth, cssHeight);
 
     const { accent, accentStrong, unplayed } = themePalette();
-    const barW = 2.5;
-    const gap = 1.75;
-    const stride = barW + gap;
-    const padX = 2;
-    const usableW = Math.max(24, cssWidth - padX * 2);
-    const barCount = Math.max(16, Math.floor((usableW + gap) / stride));
+    let barW = 2.5;
+    let gap = 1.75;
+    let stride = barW + gap;
+    const padX = wide ? 4 : 2;
+    const usableW = Math.max(wide ? 48 : 24, cssWidth - padX * 2);
+    let barCount;
+    if (wide) {
+      barCount = Math.max(48, Math.min(360, Math.floor(usableW / 4.5)));
+      stride = usableW / barCount;
+      gap = Math.max(1.5, Math.min(2.6, stride * 0.36));
+      barW = Math.max(2, stride - gap);
+    } else {
+      barCount = Math.max(16, Math.floor((usableW + gap) / stride));
+      if (barCount > 180) {
+        barCount = 180;
+        stride = (usableW + gap) / barCount;
+        gap = Math.max(1.5, Math.min(2.5, stride * 0.35));
+        barW = Math.max(2, stride - gap);
+      }
+    }
     const bars = resamplePeaks(peaks, barCount);
     const totalW = barCount * stride - gap;
     const startX = (cssWidth - totalW) / 2;
-    const midY = cssHeight / 2;
-    const maxBarH = cssHeight - 6;
+    const hasWideDiamonds = Boolean(wide && chapters.length > 0 && duration > 0);
+    const topPad = hasWideDiamonds ? 9 : 3;
+    const maxBarH = Math.max(8, cssHeight - (hasWideDiamonds ? 12 : 6));
+    const midY = hasWideDiamonds ? topPad + maxBarH / 2 : cssHeight / 2;
     const clampedProg = Math.max(0, Math.min(1, progress));
     const playheadX = startX + clampedProg * totalW;
     const hoverX = hoverRatio != null ? startX + Math.max(0, Math.min(1, hoverRatio)) * totalW : null;
@@ -258,12 +361,24 @@ export function createPlayerWaveform({
         if (spacing < 3) continue;
         lastTickX = x;
         const highlighted = x === hoverStartX || x === hoverEndX;
+        const snappedHere = Boolean(hoverSnapped && hoverSnapped.start === start);
         const w = highlighted ? 1.6 : 1;
         const h = highlighted ? 5 : spacing < 6 ? 2 : 4;
-        ctx.globalAlpha = highlighted ? 1 : spacing < 6 ? 0.5 : 0.9;
-        ctx.fillStyle = x <= playheadX ? accent : unplayed;
-        ctx.fillRect(x - w / 2, 1, w, h);
-        ctx.fillRect(x - w / 2, cssHeight - 1 - h, w, h);
+        if (wide) {
+          const markerColor = (highlighted || snappedHere) ? accentStrong : (x <= playheadX ? accent : unplayed);
+          ctx.fillStyle = markerColor;
+          ctx.globalAlpha = (highlighted || snappedHere) ? 0.85 : (spacing < 6 ? 0.22 : 0.42);
+          ctx.fillRect(x - w / 2, 7, w, Math.max(4, cssHeight - 10));
+          const diamondR = (highlighted || snappedHere) ? 3.5 : (spacing < 6 ? 2 : 2.6);
+          ctx.globalAlpha = (highlighted || snappedHere) ? 1 : (spacing < 6 ? 0.55 : 0.9);
+          fillDiamond(ctx, x, 1, diamondR);
+          ctx.fillRect(x - w / 2, cssHeight - 1 - h, w, h);
+        } else {
+          ctx.globalAlpha = highlighted ? 1 : spacing < 6 ? 0.5 : 0.9;
+          ctx.fillStyle = x <= playheadX ? accent : unplayed;
+          ctx.fillRect(x - w / 2, 1, w, h);
+          ctx.fillRect(x - w / 2, cssHeight - 1 - h, w, h);
+        }
       }
 
       ctx.fillStyle = accentStrong;
@@ -321,6 +436,7 @@ export function createPlayerWaveform({
     itemKey = nextKey;
     rawHoverRatio = hoverRatio = hoverSnapped = null;
     seek.removeAttribute?.('title');
+    hideHoverCard();
     drawnProgress = -1;
     drawnDuration = -1;
     if (!id) {
@@ -390,6 +506,7 @@ export function createPlayerWaveform({
     if (!active || nextDur <= 0) {
       rawHoverRatio = hoverRatio = hoverSnapped = null;
       if (seek.hasAttribute?.('title')) seek.removeAttribute('title');
+      hideHoverCard();
     }
     if (!active) {
       drawnActive = false;
@@ -413,15 +530,100 @@ export function createPlayerWaveform({
     hoverSnapped = snapped.snappedChapter;
   }
 
+  function updateHoverCard(width, { hoverTime, idx, closest }) {
+    if (!card) return;
+    const parts = ensureCardParts();
+    const hasChapter = idx >= 0 && idx < chapters.length;
+    if (hasChapter) {
+      const ch = chapters[idx];
+      const chNum = idx + 1;
+      const chStart = ch.start;
+      const chEnd = Math.min(duration, chapters[idx + 1]?.start ?? duration);
+      const chLen = Math.max(0, chEnd - chStart);
+      const chapterLabel = `Chapter ${chNum} of ${chapters.length}`;
+      const timeLabel = fmtTooltipTime(hoverTime);
+      const showTitle = !isGenericChapterTitle(ch.title, chNum);
+      const cleanTitle = showTitle ? ch.title.trim() : '';
+      const rangeLabel = `${fmtTooltipTime(chStart)} - ${fmtTooltipTime(chEnd)} (${formatChapterLength(chLen)})`;
+      card.classList?.add?.('is-chapter');
+      card.classList?.remove?.('is-compact');
+      if (card.dataset) {
+        card.dataset.mode = 'chapter';
+        card.dataset.snapped = hoverSnapped ? 'true' : 'false';
+      }
+      if (parts) {
+        parts.chapterEl.hidden = false;
+        parts.chapterEl.textContent = chapterLabel;
+        parts.chapterEl.classList?.toggle?.('is-snapped', Boolean(hoverSnapped));
+        parts.timeEl.textContent = timeLabel;
+        parts.titleEl.hidden = !showTitle;
+        parts.titleEl.textContent = cleanTitle;
+        parts.rangeEl.hidden = false;
+        parts.rangeEl.textContent = rangeLabel;
+        parts.bookmarkEl.hidden = !closest;
+        parts.bookmarkEl.textContent = closest ? (closest.label ? `Bookmark: ${closest.label}` : 'Bookmark') : '';
+      } else {
+        card.textContent = [chapterLabel, timeLabel, cleanTitle, rangeLabel].filter(Boolean).join(' - ');
+      }
+    } else {
+      const pillLabel = `${fmtTooltipTime(hoverTime)} / ${fmtTooltipTime(duration)}`;
+      card.classList?.add?.('is-compact');
+      card.classList?.remove?.('is-chapter');
+      if (card.dataset) {
+        card.dataset.mode = 'compact';
+        card.dataset.snapped = 'false';
+      }
+      if (parts) {
+        parts.chapterEl.hidden = true;
+        parts.chapterEl.textContent = '';
+        parts.chapterEl.classList?.remove?.('is-snapped');
+        parts.timeEl.textContent = pillLabel;
+        parts.titleEl.hidden = true;
+        parts.titleEl.textContent = '';
+        parts.rangeEl.hidden = true;
+        parts.rangeEl.textContent = '';
+        parts.bookmarkEl.hidden = !closest;
+        parts.bookmarkEl.textContent = closest ? (closest.label ? `Bookmark: ${closest.label}` : 'Bookmark') : '';
+      } else {
+        card.textContent = closest ? `${pillLabel} - ${closest.label ? `Bookmark: ${closest.label}` : 'Bookmark'}` : pillLabel;
+      }
+    }
+
+    card.hidden = false;
+    card.classList?.add?.('is-visible');
+
+    const seekRect = seek.getBoundingClientRect?.();
+    const container = card.offsetParent || seek.parentElement;
+    const containerRect = container?.getBoundingClientRect?.() || seekRect;
+    const seekLeft = Number.isFinite(seekRect?.left) ? seekRect.left : 0;
+    const seekWidth = Number.isFinite(seekRect?.width) && seekRect.width > 0 ? seekRect.width : width;
+    const contLeft = Number.isFinite(containerRect?.left) ? containerRect.left : seekLeft;
+    const contWidth = Number.isFinite(containerRect?.width) && containerRect.width > 0 ? containerRect.width : seekWidth;
+    const visualRatio = barInsetRatio + hoverRatio * (1 - 2 * barInsetRatio);
+    let centerX = (seekLeft - contLeft) + visualRatio * seekWidth;
+    const measuredW = card.offsetWidth || card.getBoundingClientRect?.()?.width || 0;
+    if (measuredW > 0 && contWidth > 0) {
+      const half = measuredW / 2;
+      const pad = 4;
+      const minX = Math.min(contWidth / 2, half + pad);
+      const maxX = Math.max(contWidth / 2, contWidth - half - pad);
+      centerX = Math.max(minX, Math.min(maxX, centerX));
+      const viewportW = Number(win?.innerWidth) || 0;
+      if (viewportW > 0) {
+        const absLeft = contLeft + centerX - half;
+        const absRight = contLeft + centerX + half;
+        if (absLeft < 8) centerX += 8 - absLeft;
+        else if (absRight > viewportW - 8) centerX -= absRight - (viewportW - 8);
+      }
+    } else if (contWidth > 0) {
+      centerX = Math.max(0, Math.min(contWidth, centerX));
+    }
+    if (card.style) card.style.left = `${Math.round(centerX)}px`;
+  }
+
   function updateTooltip(width) {
     const hoverTime = hoverSnapped?.start ?? hoverRatio * duration;
-    const parts = [`${fmtTooltipTime(hoverTime)} / ${fmtTooltipTime(duration)}`];
-    const idx = chapterIndexAt(chapters, hoverTime);
-    if (idx >= 0) {
-      const title = chapters[idx].title;
-      const short = title.length > 48 ? title.slice(0, 45).trimEnd() + '...' : title;
-      parts.push(short ? `Ch ${idx + 1}: ${short}` : `Chapter ${idx + 1}`);
-    }
+    const idx = hoverSnapped ? hoverSnapped.index : chapterIndexAt(chapters, hoverTime);
     let closest = null;
     let distance = Infinity;
     for (const mark of bookmarks) {
@@ -432,6 +634,17 @@ export function createPlayerWaveform({
         closest = mark;
         distance = pixels;
       }
+    }
+    if (card) {
+      if (seek.hasAttribute?.('title')) seek.removeAttribute('title');
+      updateHoverCard(width, { hoverTime, idx, closest });
+      return;
+    }
+    const parts = [`${fmtTooltipTime(hoverTime)} / ${fmtTooltipTime(duration)}`];
+    if (idx >= 0) {
+      const title = chapters[idx].title;
+      const short = title.length > 48 ? title.slice(0, 45).trimEnd() + '...' : title;
+      parts.push(short ? `Ch ${idx + 1}: ${short}` : `Chapter ${idx + 1}`);
     }
     if (closest) parts.push(closest.label ? `Bookmark: ${closest.label}` : 'Bookmark');
     const title = parts.join(' - ') + (hoverSnapped ? ' (Shift: free)' : '');
@@ -451,14 +664,19 @@ export function createPlayerWaveform({
     scheduleHoverDraw();
   };
   const onLeave = () => {
-    if (hoverRatio == null) return;
+    if (hoverRatio == null) {
+      hideHoverCard();
+      return;
+    }
     rawHoverRatio = hoverRatio = hoverSnapped = null;
     if (seek.hasAttribute?.('title')) seek.removeAttribute('title');
+    hideHoverCard();
     if (active) scheduleHoverDraw();
   };
 
   seek.addEventListener?.('pointermove', onMove);
   seek.addEventListener?.('pointerleave', onLeave);
+  seek.addEventListener?.('mouseleave', onLeave);
   if (typeof win?.ResizeObserver === 'function') {
     observer = new win.ResizeObserver((entries) => {
       const boxWidth = entries?.[0]?.contentRect?.width;
@@ -490,6 +708,10 @@ export function createPlayerWaveform({
       observer = null;
       seek.removeEventListener?.('pointermove', onMove);
       seek.removeEventListener?.('pointerleave', onLeave);
+      seek.removeEventListener?.('mouseleave', onLeave);
+      hideHoverCard();
+      if (ownsCard) card?.remove?.();
+      cardParts = null;
     },
   };
 }

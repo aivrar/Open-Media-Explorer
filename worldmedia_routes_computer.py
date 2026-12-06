@@ -48,22 +48,27 @@ def handle_post(handler, server, path: str, body: dict):
     if path == "/api/v1/computer/scan":
         action = body.get("action")
         manual = body.get("manual", False)
+        folder_ids = body.get("folder_ids")
         if (
-            not set(body).issubset({"action", "manual", "folder_id", "subdir"})
+            not set(body).issubset({"action", "manual", "folder_id", "folder_ids", "subdir"})
+            or ("folder_id" in body and "folder_ids" in body)
             or ("folder_id" in body and not isinstance(body["folder_id"], str))
+            or ("folder_ids" in body and (not isinstance(folder_ids, list) or not folder_ids
+                                          or any(not isinstance(item, str) for item in folder_ids)))
             or ("subdir" in body and "folder_id" not in body)
-            or (action == "cancel" and ("folder_id" in body or "subdir" in body))
+            or (action == "cancel" and ("folder_id" in body or "folder_ids" in body or "subdir" in body))
             or action not in ("start", "cancel")
             or type(manual) is not bool
         ):
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_COMPUTER_SCAN", "Choose start or cancel.")
         library = server.COMPUTER_FOLDERS.library
         if action == "start":
-            if manual and "folder_id" not in body:
+            if manual and "folder_id" not in body and "folder_ids" not in body:
                 server.COMPUTER_ART.purge(remove_files=True)
             try:
                 status = _computer_library_call(lambda: library.start_scan(
-                    manual=manual, folder_id=body.get("folder_id"), subdir=body.get("subdir", "")))
+                    manual=manual, folder_id=body.get("folder_id"), folder_ids=folder_ids,
+                    subdir=body.get("subdir", "")))
             except ValueError as error:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_COMPUTER_SCAN", str(error)) from error
             return handler._send_api_success(status)

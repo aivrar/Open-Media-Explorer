@@ -283,8 +283,8 @@ export function renderComputer(host, {
   progress.setAttribute('aria-label', 'Tags read');
   const scanText = element('div', 'computer-scan-progress');
   scanText.append(phase, progress);
-  const rescan = button('Rescan', () => library.rescan());
-  rescan.title = 'Look for new, changed and removed files';
+  const rescan = button('Rescan all', () => currentRescanTarget().run());
+  rescan.title = 'Rescan all saved folders';
   const cancel = button('Cancel', () => library.cancel());
   scan.append(scanText, rescan, cancel);
   toolbar.append(view, videoView, bookView, searchBox, sort, movieSort, videoTitles, bookSort, shuffleAll, folderButton, scan);
@@ -318,15 +318,10 @@ export function renderComputer(host, {
     getScreen: () => screen, play: playFrom, loadImage, currentId, technical, offline, onOffline,
     windowOptions: geometry,
     onRescanFolder(node) {
-      const entries = node.entries.slice(node.start, node.end);
-      const first = entries[0];
-      if (!first) {
-        const root = snapshot.folders.find(({ id }) => JSON.stringify([id]) === node.key);
-        return root ? library.rescanFolder(root.id) : library.rescan();
-      }
-      const depth = computerFolderKeys(first).indexOf(node.key);
-      if (depth < 0 || entries.some((entry) => entry.folder !== first.folder)) return library.rescan();
-      return library.rescanFolder(first.folder, first.rel.split('/').slice(0, depth).join('/'));
+      const scope = folderScopeOfNode(node);
+      if (scope?.folderId) return library.rescanFolder(scope.folderId, scope.subdir);
+      if (scope?.folderIds?.length) return rescanFolderIds(scope.folderIds);
+      return library.rescan();
     },
     find(type, key) {
       if (type === 'folder') return foldersFor('music').nodes.get(key);
@@ -343,13 +338,158 @@ export function renderComputer(host, {
 
   const folderPanel = mountComputerFolders(folders, {
     ...folderDeps, doc, initialFolders: panelFolders,
+    scanning: snapshot.status?.scanning === true,
     onFoldersChanged(next) {
       panelFolders = next;
       foldersOpen = true;
       library.foldersChanged(next);
     },
+    onRescan: (id) => library.rescanFolder(id),
+    onRescanAll: () => library.rescan(),
     onClose: () => closeFolders(true),
   });
+
+  function rescanFolderIds(ids) {
+    const unique = [...new Set(ids.filter(Boolean))];
+    if (!unique.length) return library.rescan();
+    if (unique.length === 1) return library.rescanFolder(unique[0]);
+    if (typeof library.rescanFolders === 'function') return library.rescanFolders(unique);
+    return library.rescan();
+  }
+
+  function folderDisplayName(folderId) {
+    const custom = getComputerFolderName(JSON.stringify([folderId]));
+    if (custom) return custom;
+    const found = (snapshot.folders || []).find(({ id }) => id === folderId);
+    if (!found?.path) return folderId;
+    return found.path.split(/[\\/]/u).filter(Boolean).at(-1) || found.path;
+  }
+
+  function folderScopeOfNode(node) {
+    if (!node?.key) return null;
+    try {
+      const parts = JSON.parse(node.key);
+      if (Array.isArray(parts) && typeof parts[0] === 'string' && parts[0]) {
+        const subdir = parts.slice(1).filter((part) => typeof part === 'string' && part).join('/');
+        const name = node.title || parts.at(-1) || folderDisplayName(parts[0]);
+        return { folderId: parts[0], subdir, name };
+      }
+    } catch {
+      // Fall through to entry inspection.
+    }
+    const entries = node.entries?.slice(node.start, node.end) || [];
+    const ids = [...new Set(entries.map((entry) => entry.folder).filter(Boolean))];
+    if (ids.length === 1) {
+      const first = entries[0];
+      const depth = computerFolderKeys(first).indexOf(node.key);
+      const subdir = depth > 0 ? first.rel.split('/').slice(0, depth).join('/') : '';
+      return { folderId: ids[0], subdir, name: node.title || folderDisplayName(ids[0]) };
+    }
+    if (ids.length > 1) return { folderIds: ids, name: node.title || 'folder' };
+    return null;
+  }
+
+  function commonSubdirOf(entries) {
+    if (!entries.length) return '';
+    let prefix = (entries[0].rel || '').split('/').slice(0, -1);
+    for (let index = 1; index < entries.length && prefix.length; index++) {
+      const parts = (entries[index].rel || '').split('/').slice(0, -1);
+      let matched = 0;
+      while (matched < prefix.length && matched < parts.length
+        && prefix[matched].toLowerCase() === parts[matched].toLowerCase()) {
+        matched++;
+      }
+      prefix = prefix.slice(0, matched);
+    }
+    return prefix.filter(Boolean).join('/');
+  }
+
+  function entriesOfTrailItem(pageType, item) {
+    if (!item) return [];
+    if (pageType === 'album') return item.tracks || [];
+    if (pageType === 'artist') return item.songs || [];
+    if (pageType === 'book-author' || pageType === 'book-genre') {
+      return (item.books || []).flatMap((book) => book.entries || []);
+    }
+    return item.entries || [];
+  }
+
+  function currentRescanTarget() {
+    const saved = snapshot.folders || [];
+    const savedIds = new Set(saved.map(({ id }) => id));
+    const tabLabel = (kind) => (kind === 'audiobooks' ? 'audiobooks' : kind === 'videos' ? 'videos' : 'music');
+    const kind = preferences.kind;
+    const top = trail.at(-1);
+
+    if (top?.type === 'folder') {
+      const node = foldersFor(kind).nodes.get(top.key) || { key: top.key };
+      const scope = folderScopeOfNode(node);
+      if (scope?.folderId && savedIds.has(scope.folderId)) {
+        return {
+          label: 'Rescan folder',
+          title: `Rescan only "${scope.name}"`,
+          run: () => library.rescanFolder(scope.folderId, scope.subdir),
+        };
+      }
+      if (scope?.folderIds?.length) {
+        const valid = scope.folderIds.filter((id) => savedIds.has(id));
+        if (valid.length && valid.length < saved.length) {
+          const names = valid.map(folderDisplayName).join(', ');
+          return {
+            label: 'Rescan folder',
+            title: `Rescan only "${scope.name}" (${names})`,
+            run: () => rescanFolderIds(valid),
+          };
+        }
+      }
+    } else if (top && snapshot.loaded) {
+      const { item } = resolveTrail();
+      const entries = entriesOfTrailItem(top.type, item);
+      const ids = [...new Set(entries.map((entry) => entry.folder).filter((id) => savedIds.has(id)))];
+      if (ids.length === 1) {
+        const subdir = commonSubdirOf(entries);
+        const leafName = subdir
+          ? (getComputerFolderName(JSON.stringify([ids[0], ...subdir.split('/')])) || subdir.split('/').at(-1))
+          : folderDisplayName(ids[0]);
+        return {
+          label: 'Rescan folder',
+          title: `Rescan only "${leafName}"`,
+          run: () => library.rescanFolder(ids[0], subdir),
+        };
+      }
+      if (ids.length > 1 && ids.length < saved.length) {
+        const noun = tabLabel(kind);
+        const names = ids.map(folderDisplayName).join(', ');
+        return {
+          label: `Rescan ${noun}`,
+          title: `Rescan folders with ${noun} (${names})`,
+          run: () => rescanFolderIds(ids),
+        };
+      }
+    }
+
+    if (kind === 'music' || kind === 'videos' || kind === 'audiobooks') {
+      const tabEntries = kind === 'audiobooks' ? audioBooks
+        : kind === 'videos' ? videos
+        : musicOf(source || [], { includeSnippets: true });
+      const ids = [...new Set(tabEntries.map((entry) => entry.folder).filter((id) => savedIds.has(id)))];
+      if (ids.length > 0 && ids.length < saved.length) {
+        const noun = tabLabel(kind);
+        const names = ids.map(folderDisplayName).join(', ');
+        return {
+          label: `Rescan ${noun}`,
+          title: `Rescan folders with ${noun} (${names})`,
+          run: () => rescanFolderIds(ids),
+        };
+      }
+    }
+
+    return {
+      label: 'Rescan all',
+      title: 'Rescan all saved folders',
+      run: () => library.rescan(),
+    };
+  }
 
   function technical() { return appState().settings?.showTechnicalDetails === true; }
 
@@ -685,6 +825,7 @@ export function renderComputer(host, {
 
     const scanning = status?.scanning === true;
     musicPanel.setScanning(scanning);
+    folderPanel.setScanning(scanning);
     const walking = scanning && status.phase === 'walking';
     const reading = scanning && status.phase === 'reading';
     const cancelling = scanning && status.phase === 'cancelling';
@@ -700,6 +841,9 @@ export function renderComputer(host, {
     }
     cancel.hidden = !scanning || cancelling;
     rescan.hidden = scanning;
+    const rescanTarget = currentRescanTarget();
+    if (rescan.textContent !== rescanTarget.label) rescan.textContent = rescanTarget.label;
+    if (rescan.title !== rescanTarget.title) rescan.title = rescanTarget.title;
     ffmpeg.hidden = !items.length || status?.ffprobe !== false || !unprobed;
     lastError.textContent = status?.last_error || '';
     failureText.textContent = error || '';

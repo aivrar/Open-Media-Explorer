@@ -256,3 +256,21 @@ test('Computer folder picker uses the native API when available', async (t) => {
   delete api.pick_media_folder;
   assert.deepEqual(await pickComputerFolder(), { path: '', available: false });
 });
+
+test('startComputerScan sends folder_ids for multi-root scans and folder_id for single-root scans', async () => {
+  resetControlSession();
+  const bodies = [];
+  const fetchImpl = async (path, request) => {
+    if (path === '/api/v1/session') return Response.json({ ok: true, data: { token: 'scan-token' } });
+    bodies.push(JSON.parse(request.body));
+    return Response.json({ ok: true, data: { scanning: true } });
+  };
+  await startComputerScan({ manual: true, folderIds: ['books'], fetchImpl });
+  await startComputerScan({ manual: true, folderIds: ['books', 'extra', 'books'], fetchImpl });
+  await startComputerScan({ manual: true, folderId: 'books', subdir: 'Author/Book', fetchImpl });
+  assert.deepEqual(bodies, [
+    { action: 'start', manual: true, folder_id: 'books' },
+    { action: 'start', manual: true, folder_ids: ['books', 'extra'] },
+    { action: 'start', manual: true, folder_id: 'books', subdir: 'Author/Book' },
+  ]);
+});

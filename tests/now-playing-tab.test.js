@@ -700,7 +700,7 @@ test('Surprise drops late picks after Next, another play, Pause, or Stop', async
   const localNext = makeComputerItem({ id: 'next', kind: 'audio', title: 'Next track' });
   let pending;
   const random = t.mock.fn(() => pending.promise);
-  const h = harness({ item: local, playing: true, settings: { nowPlayingSurprise: true }, random });
+  const h = harness({ item: local, playing: true, settings: { nowPlayingShowSurprise: true, nowPlayingSurprise: true }, random });
   t.after(() => h.view.destroy());
   const { source, nextBtn, status } = surpriseControls(h.view.parts.surpriseArea);
   source.value = 'radio-browser';
@@ -733,7 +733,7 @@ test('Surprise me uses the filters, enabled sources and content rating, and star
   const calls = [];
   let allowMatch = false;
   const h = harness({
-    settings: { nowPlayingSurprise: false },
+    settings: { nowPlayingShowSurprise: true, nowPlayingSurprise: false },
     random: async (id, opts) => {
       calls.push({ id, ...opts });
       return [
@@ -845,7 +845,7 @@ test('Surprise me can pick during Computer playback and hides when no catalog is
   const item = makeComputerItem({ id: 'file', kind: 'audio', title: 'Own track' });
   const picked = { source: 'radio-browser', id: 'picked', type: 'radio', title: 'Picked station' };
   const random = t.mock.fn(async () => [picked]);
-  const h = harness({ item, playing: true, settings: { enabledSources, nowPlayingSurprise: true }, random });
+  const h = harness({ item, playing: true, settings: { enabledSources, nowPlayingShowSurprise: true, nowPlayingSurprise: true }, random });
   t.after(() => h.view.destroy());
   const { surpriseArea } = h.view.parts;
   assert.equal(surpriseArea.hidden, true);
@@ -865,7 +865,7 @@ test('Surprise me retries the last pick by ID in Now Playing and cancels work wh
   let calls = 0;
   let waiting;
   const h = harness({
-    settings: { nowPlayingSurprise: true },
+    settings: { nowPlayingShowSurprise: true, nowPlayingSurprise: true },
     random: async (_source, { signal }) => {
       calls += 1;
       if (calls === 1) return [entry];
@@ -930,7 +930,7 @@ test('Surprise discards a canceled search even when the switch is turned back on
     calls.push({ signal, ...pending });
     return pending.promise;
   });
-  const h = harness({ settings: { enabledSources } });
+  const h = harness({ settings: { enabledSources, nowPlayingShowSurprise: true } });
   t.after(() => h.view.destroy());
   const { surpriseArea, surpriseBar, surpriseToggle } = h.view.parts;
   const { status, nextBtn } = surpriseControls(surpriseArea);
@@ -989,7 +989,7 @@ test('Surprise skips a slow source after four seconds and puts the last pick sou
   let stalled;
   let onlyMatch;
   const h = harness({
-    settings: { enabledSources, nowPlayingSurprise: true },
+    settings: { enabledSources, nowPlayingShowSurprise: true, nowPlayingSurprise: true },
     randomNumber: () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 2 ** 32;
@@ -1047,6 +1047,7 @@ test('Surprise caps the whole search at 20 seconds', async (t) => {
   const calls = [];
   const settings = {
     enabledSources: Object.fromEntries(SOURCES.map(({ id }, index) => [id, index < 6])),
+    nowPlayingShowSurprise: true,
     nowPlayingSurprise: true,
   };
   const h = harness({
@@ -1076,7 +1077,7 @@ test('Surprise caps the whole search at 20 seconds', async (t) => {
 });
 
 test('Surprise me replaces the searching status when the search throws', (t) => {
-  const h = harness({ settings: { nowPlayingSurprise: true } });
+  const h = harness({ settings: { nowPlayingShowSurprise: true, nowPlayingSurprise: true } });
   t.after(() => h.view.destroy());
   const { nextBtn, status } = surpriseControls(h.view.parts.surpriseArea);
   const error = new Error('Search failed');
@@ -2421,7 +2422,7 @@ test('Now Playing source and Surprise selection follow playlist loading and rena
     return pending;
   });
   t.after(() => invalidateControlSession('np-test'));
-  const h = harness({ item, settings: { nowPlayingSurprise: true }, random: async () => [item] });
+  const h = harness({ item, settings: { nowPlayingShowSurprise: true, nowPlayingSurprise: true }, random: async () => [item] });
   t.after(() => h.view.destroy());
   t.after(subscribe('playlists-change', () => h.bus.emit('playlists-change')));
   const source = () => h.view.parts.facts.children.find(row => row.children[0].textContent === 'Source').children[1].textContent;
@@ -2452,7 +2453,7 @@ test('the layers sit in order, the Surprise bar is docked at the bottom, and the
   t.after(() => h.view.destroy());
   const { root, parts } = h.view;
   assert.deepEqual(root.children.map((node) => node.className), [
-    'np-tint', 'np-backdrop', 'np-scrim', 'np-scroll', 'np-surprise', 'np-options-btn', 'np-options',
+    'np-tint', 'np-backdrop', 'np-scrim', 'np-scroll', 'np-wide-waveform', 'np-surprise', 'np-options-btn', 'np-options',
   ]);
   assert.equal(parts.scroller.children.includes(parts.surpriseBar), false, 'not in the scrolling part');
   const button = parts.optionsBtn;

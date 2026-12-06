@@ -620,6 +620,7 @@ class ComputerLibrary:
         self._scan_scope = (None, "")
         self._queued_scans = {}
         self._manual_scan_gen = 0
+        self._folder_manual_gen: dict[str, int] = {}
         self._force_reverify = False
         self._progress = {"ffprobe": False, **self._scan_progress(scanning=False)}
 
@@ -824,8 +825,9 @@ class ComputerLibrary:
             art_file = context["art"] if context is not None else old.get("art", {}).get("file")
             folder_art = context["folder_art"] if context is not None else old.get("folder_art", [])
             image_stats = context["image_stats"] if context is not None else {}
+            manual_gen = self._manual_scan_gen + self._folder_manual_gen.get(old["folder"], 0)
             art_ver = _art_version(
-                fingerprint[0], fingerprint[1], art_file, folder_art, image_stats, self._manual_scan_gen
+                fingerprint[0], fingerprint[1], art_file, folder_art, image_stats, manual_gen
             )
             updated = _apply_sidecars(updated, subs, art_file, folder_art, art_ver=art_ver)
             if updated != old:
@@ -1001,38 +1003,49 @@ class ComputerLibrary:
             self._invalidate_journal()
             if self._progress["scanning"]:
                 self._removed.add(identity)
-                self._queue_scan((None, ""), False)
+                self._queue_scan(((identity,), ""), False)
             elif not self._closing:
-                self._start()
+                self._start(((identity,), ""), False)
             return folder
 
     def _queue_scan(self, scope, manual):
         self._queued_scans[scope] = manual or self._queued_scans.get(scope, False)
 
     def start(self, *, folder_added: bool = False, manual: bool = False,
-              folder_id: str | None = None, subdir: str = "") -> dict:
+              folder_id: str | None = None, folder_ids: list[str] | tuple[str, ...] | None = None,
+              subdir: str = "") -> dict:
         """Start a walk or coalesce a follow-up by scope. Cancel clears queued walks."""
-        folder_ids = self._saved_folder_ids()
-        if folder_id is not None and (not isinstance(folder_id, str) or not _FOLDER_ID.fullmatch(folder_id)
-                                      or folder_id not in folder_ids):
-            raise ValueError("Choose a saved folder to scan.")
+        saved_ids = self._saved_folder_ids()
+        if folder_id is not None and folder_ids is not None:
+            raise ValueError("Choose either folder_id or folder_ids.")
+        scope_ids: tuple[str, ...] | None = None
+        if folder_id is not None:
+            if not isinstance(folder_id, str) or not _FOLDER_ID.fullmatch(folder_id) or folder_id not in saved_ids:
+                raise ValueError("Choose a saved folder to scan.")
+            scope_ids = (folder_id,)
+        elif folder_ids is not None:
+            if (not isinstance(folder_ids, (list, tuple)) or not folder_ids
+                    or any(not isinstance(item, str) or not _FOLDER_ID.fullmatch(item) or item not in saved_ids
+                           for item in folder_ids)):
+                raise ValueError("Choose one or more saved folders to scan.")
+            scope_ids = tuple(sorted(set(folder_ids)))
         if subdir != "" and (folder_id is None or not _relative(subdir)
                              or any(":" in part or part.endswith((" ", ".")) for part in subdir.split("/"))):
             raise ValueError("Choose a relative subdirectory inside the saved folder.")
-        scope = (folder_id, subdir)
+        scope = (scope_ids, subdir)
         loaded = self._load_for_status()
         with self._lock:
             if not loaded or self._closing:
-                return self._status(folder_ids)
+                return self._status(saved_ids)
             if folder_added:
                 self._folder_generation += 1
                 self._invalidate_journal()
             if self._progress["scanning"]:
-                if folder_added or manual or folder_id or self._scan_scope[0] or self._cancel.is_set():
+                if folder_added or manual or scope_ids or self._scan_scope[0] or self._cancel.is_set():
                     self._queue_scan(scope, manual)
             else:
                 self._start(scope, manual)
-            return self._status(folder_ids)
+            return self._status(saved_ids)
 
     start_scan = start
 
@@ -1052,7 +1065,12 @@ class ComputerLibrary:
         self._force_reverify = manual
         if manual:
             self._retried.clear()
-            self._manual_scan_gen += 1
+            scope_ids, _ = scope
+            if scope_ids is None:
+                self._manual_scan_gen += 1
+            else:
+                for identity in scope_ids:
+                    self._folder_manual_gen[identity] = self._folder_manual_gen.get(identity, 0) + 1
         self._cancel = threading.Event()
         self._removed.clear()
         self._progress.update(self._scan_progress(scanning=True))
@@ -1065,6 +1083,7 @@ class ComputerLibrary:
                 self._folder_generation += 1
                 self._roots = {key: value for key, value in self._roots.items() if key != identity}
                 self._offline_roots = self._offline_roots - {identity}
+                self._folder_manual_gen.pop(identity, None)
                 self._invalidate_journal()
             scanning = self._progress["scanning"]
             if scanning:
@@ -1165,8 +1184,13 @@ class ComputerLibrary:
         blocked = _tag_reads_blocked()
         try:
             try:
-                folder_id, _ = self._scan_scope
-                folders = self.folders.list(include_real=True, strict=True, folder_id=folder_id)
+                scope_ids, _ = self._scan_scope
+                if scope_ids is None:
+                    folders = self.folders.list(include_real=True, strict=True)
+                else:
+                    folders = []
+                    for identity in scope_ids:
+                        folders.extend(self.folders.list(include_real=True, strict=True, folder_id=identity))
             except OSError:
                 return "The folder list could not be read."
             pending = self._walk(folders)
@@ -1196,7 +1220,7 @@ class ComputerLibrary:
             with self._lock:
                 if self._cancel.is_set():
                     return None
-                refresh_tags = not folder_id and self._tags_version < TAGS_VERSION
+                refresh_tags = not scope_ids and self._tags_version < TAGS_VERSION
                 if refresh_tags:
                     self._tags_version = TAGS_VERSION
             if refresh_tags:
@@ -1219,12 +1243,14 @@ class ComputerLibrary:
             self._progress["folders_total"] = len(folders)
             previous_roots = self._roots
             manual_gen = self._manual_scan_gen
+            folder_manual_gens = dict(self._folder_manual_gen)
             force_reverify = self._force_reverify
             self._force_reverify = False
-        folder_id, subdir = self._scan_scope
+        scope_ids, subdir = self._scan_scope
+        scope_set = set(scope_ids) if scope_ids else None
 
         def in_scope(item):
-            if item["folder"] != folder_id:
+            if scope_set is not None and item["folder"] not in scope_set:
                 return False
             if not subdir:
                 return True
@@ -1238,7 +1264,7 @@ class ComputerLibrary:
         old_by_folder = {}
         found, pending, kept = {}, {}, {}
         for key, item in previous.items():
-            if folder_id and not in_scope(item):
+            if scope_set is not None and not in_scope(item):
                 found[key] = item
                 continue
             old_by_folder.setdefault(item["folder"], {})[key] = item
@@ -1266,7 +1292,8 @@ class ComputerLibrary:
                     with _tag_workers(_WALK_WORKERS, abandoned=_ABANDONED_WALKS, name="computer-walk") as submit:
                         root_id = self._walk_root(root, identity, found, pending, previous, unreadable, kept,
                                                   by_rel, previous_roots.get(identity), bool(old), recent, submit,
-                                                  reserved, seen_paths, manual_gen=manual_gen,
+                                                  reserved, seen_paths,
+                                                  manual_gen=manual_gen + folder_manual_gens.get(identity, 0),
                                                   force_reverify=force_reverify, subdir=subdir)
                 if root_id is not None:
                     root_ids[identity] = root_id
@@ -1314,8 +1341,8 @@ class ComputerLibrary:
                                                          item.get("art", {}).get("file"), item.get("folder_art", []),
                                                          art_ver=item.get("art_ver"))
                 if completed:
-                    if folder_id:
-                        offline |= self._offline_roots - {folder_id}
+                    if scope_set is not None:
+                        offline |= self._offline_roots - scope_set
                     offline = (self._offline_roots & self._removed) | (offline - self._removed)
                     if offline != self._offline_roots:
                         self._offline_roots = offline
@@ -1325,7 +1352,7 @@ class ComputerLibrary:
                                                     if key not in self._removed}}
                     self._carry_moves(pairs, found, pending, recent)
                 revision = self._revision
-                if folder_id:
+                if scope_set is not None:
                     # Other scopes may have changed or been removed while this walk ran.
                     found = {key: row for key, row in found.items() if in_scope(row)}
                     if completed:
@@ -1338,7 +1365,7 @@ class ComputerLibrary:
                 elif completed:
                     self._scoped_removed.clear()
                 self._replace_items(found)
-                if folder_id and completed and self._revision == revision:
+                if scope_set is not None and completed and self._revision == revision:
                     self._revision += 1
                     self._full_snapshot = None
                 self._moves.extend((self._revision, pair) for pair in pairs)

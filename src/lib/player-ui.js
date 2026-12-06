@@ -177,6 +177,15 @@ export function createPlayerUi(ctx) {
   function bindElements() {
     stopPlaylistNames ??= subscribe('playlists-change', refreshPlaylistName);
     bar = $('player-bar');
+    const seek = $('player-seek');
+    let waveformHoverCard = seek?.parentElement?.querySelector?.('.waveform-hover-card') || null;
+    if (!waveformHoverCard && seek?.parentElement && typeof document?.createElement === 'function') {
+      waveformHoverCard = document.createElement('div');
+      waveformHoverCard.className = 'waveform-hover-card';
+      waveformHoverCard.hidden = true;
+      waveformHoverCard.setAttribute('aria-hidden', 'true');
+      seek.parentElement.appendChild(waveformHoverCard);
+    }
     elements = {
       audio:    $('audio-el'),
       standby:  $('computer-audio-el'),
@@ -197,8 +206,9 @@ export function createPlayerUi(ctx) {
       resumeActions: $('player-resume-actions'),
       resumePart: $('player-resume-part'),
       startOver: $('player-start-over'),
-      seek:     $('player-seek'),
+      seek,
       waveform: $('player-waveform'),
+      waveformHoverCard,
       time:     $('player-time'),
       dur:      $('player-dur'),
       vol:      $('player-volume'),

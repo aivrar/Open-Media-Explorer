@@ -137,6 +137,40 @@ class ComputerLibraryTests(unittest.TestCase):
         for rel in ("Set/OneMore/keep.mp3", "elsewhere.mp3"):
             self.assertEqual(after[rel], before[rel])
 
+    def test_multi_folder_scoped_scan_walks_only_selected_roots_and_preserves_untouched_art_ver(self):
+        self.create("MusicTrack.mp3")
+        books_a = self.root / "BooksA"
+        books_b = self.root / "BooksB"
+        books_a.mkdir()
+        books_b.mkdir()
+        (books_a / "one.mp3").write_bytes(b"old-a")
+        (books_b / "two.mp3").write_bytes(b"old-b")
+        folder_a = self.folders.add(str(books_a))
+        folder_b = self.folders.add(str(books_b))
+        scanner = self.make_scanner()
+        self.scan(scanner)
+        before = {row["rel"]: row for row in scanner.snapshot()["items"]}
+
+        (books_a / "added_a.mp3").write_bytes(b"new-a")
+        (books_b / "added_b.mp3").write_bytes(b"new-b")
+        self.create("UntouchedNew.mp3")
+        with mock.patch.object(library, "_files_in_directory", wraps=library._files_in_directory) as walk:
+            scanner.start_scan(manual=True, folder_ids=[folder_a["id"], folder_b["id"]])
+            status = wait_for_scan(scanner)
+        self.assertIsNone(status["last_error"])
+        walked = {Path(call.args[0]).name for call in walk.call_args_list}
+        self.assertEqual(walked, {"BooksA", "BooksB"})
+        after = {row["rel"]: row for row in scanner.snapshot()["items"]}
+        self.assertEqual(set(after), {"MusicTrack.mp3", "one.mp3", "two.mp3", "added_a.mp3", "added_b.mp3"})
+        self.assertEqual(after["MusicTrack.mp3"], before["MusicTrack.mp3"])
+        self.assertNotEqual(after["one.mp3"]["art_ver"], before["one.mp3"]["art_ver"])
+        self.assertNotEqual(after["two.mp3"]["art_ver"], before["two.mp3"]["art_ver"])
+
+        # A later non-manual full scan must not rewrite MusicTrack's art_ver from the scoped manual scan.
+        self.scan(scanner)
+        after_full = {row["rel"]: row for row in scanner.snapshot()["items"]}
+        self.assertEqual(after_full["MusicTrack.mp3"]["art_ver"], before["MusicTrack.mp3"]["art_ver"])
+
     def test_folder_art_is_indexed_with_descendants_even_without_direct_media(self):
         self.create("Folder.png", "Films/Cover.png", "Films/Movie.png", "Films/Movie.MKV",
                     "Music/Track.mp3", "Elsewhere/Track.mp3")
@@ -1489,17 +1523,32 @@ class ComputerLibraryRouteTests(unittest.TestCase):
 
     def test_scoped_scan_route_validates_saved_root_and_relative_path(self):
         identity = self.store.add(str(self.media))["id"]
+        second_dir = self.media.with_name("Second")
+        second_dir.mkdir()
+        (second_dir / "Extra.mp3").write_bytes(b"extra audio")
+        second = self.store.add(str(second_dir))["id"]
         for scope in ({"subdir": "one"}, {"folder_id": "f" * 32}, {"folder_id": None},
+                      {"folder_ids": []}, {"folder_ids": "bad"}, {"folder_ids": ["f" * 32]},
+                      {"folder_id": identity, "folder_ids": [identity]},
+                      {"folder_ids": [identity], "subdir": "one"},
                       *({"folder_id": identity, "subdir": path}
                         for path in ("../escape", "one/../two", "/other", "C:/other", "one/C:/two", None))):
             with self.subTest(scope=scope):
                 status, payload, _ = self.request("POST", self.base + "/scan", self.mutation, {"action": "start", **scope})
                 self.assertEqual((status, payload["error"]["code"]), (400, "INVALID_COMPUTER_SCAN"))
         status, payload, _ = self.request("POST", self.base + "/scan", self.mutation,
+                                          {"action": "cancel", "folder_ids": [identity]})
+        self.assertEqual((status, payload["error"]["code"]), (400, "INVALID_COMPUTER_SCAN"))
+        status, payload, _ = self.request("POST", self.base + "/scan", self.mutation,
                                           {"action": "start", "folder_id": identity})
         self.assertEqual(status, 200)
         self.assertTrue(payload["data"]["scanning"])
         self.assertEqual(wait_for_scan(self.store.library)["counts"]["audio"], 1)
+        status, payload, _ = self.request("POST", self.base + "/scan", self.mutation,
+                                          {"action": "start", "manual": True, "folder_ids": [identity, second]})
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["data"]["scanning"])
+        self.assertEqual(wait_for_scan(self.store.library)["counts"]["audio"], 2)
 
     def test_folder_routes_work_when_index_cannot_open(self):
         self.store.library.path.mkdir()

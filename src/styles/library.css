@@ -1314,7 +1314,7 @@
   height: var(--card-thumb-size);
   aspect-ratio: auto;
   margin: var(--card-thumb-margin) 0 var(--card-thumb-margin) var(--card-thumb-margin);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .library-root.is-personal-view .card-thumb .placeholder svg { width: 26px; height: 26px; }
 .library-root.is-personal-view .card-thumb .placeholder .ph-label { display: none; }

@@ -29,10 +29,15 @@ export function computerStatus(options = {}) {
   return controlRequest(COMPUTER_ROUTE + '/status', options);
 }
 
-export function startComputerScan({ manual = false, folderId = '', subdir = '', ...options } = {}) {
+export function startComputerScan({ manual = false, folderId = '', folderIds = null, subdir = '', ...options } = {}) {
+  const ids = Array.isArray(folderIds) ? [...new Set(folderIds.filter(Boolean))] : [];
+  const scope = folderId ? { folder_id: folderId, ...(subdir && { subdir }) }
+    : ids.length === 1 ? { folder_id: ids[0] }
+    : ids.length > 1 ? { folder_ids: ids }
+    : {};
   return controlRequest(COMPUTER_ROUTE + '/scan', {
     ...options, method: 'POST',
-    body: { action: 'start', ...(manual && { manual: true }), ...(folderId && { folder_id: folderId }), ...(subdir && { subdir }) },
+    body: { action: 'start', ...(manual && { manual: true }), ...scope },
   });
 }
 

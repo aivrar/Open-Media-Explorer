@@ -30,6 +30,9 @@ export const NOW_PLAYING_OPTIONS_TEXT = Object.freeze({
   sectionsHeading: 'Sections',
   details: 'File / stream details',
   wikipedia: 'About (Wikipedia)',
+  showSurprise: 'Show Surprise me',
+  wideWaveform: 'Full-width waveform',
+  wideWaveformDesc: 'Show a wide seekbar with chapter markers on Now Playing for seekable media',
   reset: 'Reset',
   resetTitle: 'Put the Now Playing display back to its defaults',
   noticeNote: 'The Visualizer can show flashing lights. Open it once to read the notice; then it can play here.',
@@ -153,16 +156,27 @@ export function createNowPlayingOptions(deps) {
 
   // Sections
   const sectionsHeading = make('h3', 'np-opt-heading', { id: 'np-opt-sections-heading' }, NOW_PLAYING_OPTIONS_TEXT.sectionsHeading);
-  function switchRow(id, label) {
-    const input = make('input', 'switch', { id, type: 'checkbox' });
-    const wrap = append(make('div', 'np-opt-row np-opt-switch-row'),
-      make('label', 'np-opt-label', { for: id }, label), input);
+  function switchRow(id, label, desc = '') {
+    const descId = desc ? `${id}-desc` : '';
+    const attrs = descId ? { id, type: 'checkbox', 'aria-describedby': descId } : { id, type: 'checkbox' };
+    const input = make('input', 'switch', attrs);
+    const labelNode = make('label', 'np-opt-label', { for: id }, label);
+    const textNode = desc
+      ? append(make('div', 'np-opt-label-group'), labelNode, make('span', 'np-opt-desc', { id: descId }, desc))
+      : labelNode;
+    const wrap = append(make('div', 'np-opt-row np-opt-switch-row'), textNode, input);
     return { wrap, input };
   }
   const detailsSwitch = switchRow('np-opt-details', NOW_PLAYING_OPTIONS_TEXT.details);
   const wikiSwitch = switchRow('np-opt-wiki', NOW_PLAYING_OPTIONS_TEXT.wikipedia);
+  const showSurpriseSwitch = switchRow('np-opt-surprise', NOW_PLAYING_OPTIONS_TEXT.showSurprise);
+  const wideWaveformSwitch = switchRow(
+    'np-opt-wide-waveform',
+    NOW_PLAYING_OPTIONS_TEXT.wideWaveform,
+    NOW_PLAYING_OPTIONS_TEXT.wideWaveformDesc,
+  );
   const sections = append(make('div', 'np-opt-section', { role: 'group', 'aria-labelledby': 'np-opt-sections-heading' }),
-    sectionsHeading, detailsSwitch.wrap, wikiSwitch.wrap);
+    sectionsHeading, detailsSwitch.wrap, wikiSwitch.wrap, showSurpriseSwitch.wrap, wideWaveformSwitch.wrap);
 
   const reset = make('button', 'btn np-opt-reset', { type: 'button', title: NOW_PLAYING_OPTIONS_TEXT.resetTitle },
     NOW_PLAYING_OPTIONS_TEXT.reset);
@@ -201,6 +215,10 @@ export function createNowPlayingOptions(deps) {
     openVisualizer.hidden = noticeSeen;
     if (detailsSwitch.input.checked !== display.details) detailsSwitch.input.checked = display.details;
     if (wikiSwitch.input.checked !== display.wikipedia) wikiSwitch.input.checked = display.wikipedia;
+    const showSurpriseOn = s.nowPlayingShowSurprise === true;
+    if (showSurpriseSwitch.input.checked !== showSurpriseOn) showSurpriseSwitch.input.checked = showSurpriseOn;
+    const wideOn = s.nowPlayingWideWaveform === true;
+    if (wideWaveformSwitch.input.checked !== wideOn) wideWaveformSwitch.input.checked = wideOn;
   }
 
   function save(partial) {
@@ -290,6 +308,11 @@ export function createNowPlayingOptions(deps) {
   }
   listen(detailsSwitch.input, 'change', () => save({ nowPlayingDetails: detailsSwitch.input.checked }));
   listen(wikiSwitch.input, 'change', () => save({ nowPlayingWikipedia: wikiSwitch.input.checked }));
+  listen(showSurpriseSwitch.input, 'change', () => {
+    const on = showSurpriseSwitch.input.checked;
+    save(on ? { nowPlayingShowSurprise: true } : { nowPlayingShowSurprise: false, nowPlayingSurprise: false });
+  });
+  listen(wideWaveformSwitch.input, 'change', () => save({ nowPlayingWideWaveform: wideWaveformSwitch.input.checked }));
   listen(openVisualizer, 'click', () => {
     close();
     const s = settings();
@@ -298,7 +321,12 @@ export function createNowPlayingOptions(deps) {
     }
     deps.openMode?.('visualizer');
   });
-  listen(reset, 'click', () => save({ ...NOW_PLAYING_DISPLAY_DEFAULTS }));
+  listen(reset, 'click', () => save({
+    ...NOW_PLAYING_DISPLAY_DEFAULTS,
+    nowPlayingShowSurprise: false,
+    nowPlayingSurprise: false,
+    nowPlayingWideWaveform: false,
+  }));
 
   sync();
 
@@ -325,7 +353,9 @@ export function createNowPlayingOptions(deps) {
       blurRow,
       vizRow, vizGroup: viz.group, vizDown: viz.down, vizUp: viz.up, vizReadout: viz.readout,
       vizNote, vizNoteText, openVisualizer,
-      detailsSwitch: detailsSwitch.input, wikiSwitch: wikiSwitch.input, reset,
+      detailsSwitch: detailsSwitch.input, wikiSwitch: wikiSwitch.input,
+      showSurpriseSwitch: showSurpriseSwitch.input,
+      wideWaveformSwitch: wideWaveformSwitch.input, reset,
     },
   };
 }

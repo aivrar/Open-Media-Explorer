@@ -532,3 +532,73 @@ test('Issue 6: overflowing capture error text scrolls smoothly, pauses on hover,
   assert.match(css, /@keyframes capture-status-scroll \{[\s\S]*?var\(--overflow-px, 0px\)/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.player-capture-status\.is-overflowing #player-capture-status-text \{[^}]*animation: none;/);
 });
+
+// ---- Consistent rounded corners on artwork ----
+
+test('Issue 6: Now Playing book covers and video posters hug their aspect ratio with rounded corners', () => {
+  const css = read('styles/now-playing.css');
+  for (const kind of ['is-book-cover', 'is-video-poster']) {
+    const imgRule = css.split(`.np-art.${kind} .np-art-img.loaded:not(.is-station-image) {`)[1]?.split('}')[0];
+    const boxRule = css.split(`.np-art.${kind}:has(> .np-art-img.loaded:not(.is-station-image)) {`)[1]?.split('}')[0];
+    assert.ok(imgRule, kind + ' image rule');
+    assert.ok(boxRule, kind + ' container rule');
+    assert.match(boxRule, /display: flex;/);
+    assert.match(boxRule, /align-items: center;/);
+    assert.match(boxRule, /justify-content: center;/);
+    assert.match(boxRule, /overflow: visible;/);
+    assert.match(imgRule, /position: static;/);
+    assert.match(imgRule, /width: auto;/);
+    assert.match(imgRule, /height: auto;/);
+    assert.match(imgRule, /max-width: 100%;/);
+    assert.match(imgRule, /max-height: 100%;/);
+    assert.match(imgRule, /object-fit: contain;/);
+    assert.match(imgRule, /border-radius: clamp\(10px, 1\.6cqmin, 22px\);/);
+  }
+});
+
+test('Issue 6: Tuner, Player bar, Library and Computer artwork thumbnails round corners consistently without inset gaps', () => {
+  const tuner = read('styles/tuner.css');
+  const pillArt = tuner.split('\n.pill-art {')[1]?.split('}')[0];
+  const pillImg = tuner.split('\n.pill-art-img {')[1]?.split('}')[0];
+  const pillWeb = tuner.split('\n.pill-art-img.is-web-art {')[1]?.split('}')[0];
+  assert.ok(pillArt && pillImg && pillWeb);
+  assert.match(pillArt, /display: flex;/);
+  assert.match(pillArt, /align-items: center;/);
+  assert.match(pillArt, /justify-content: center;/);
+  assert.match(pillArt, /border-radius: var\(--radius-sm\);/);
+  assert.match(pillImg, /width: auto;/);
+  assert.match(pillImg, /height: auto;/);
+  assert.match(pillImg, /max-width: 100%;/);
+  assert.match(pillImg, /max-height: 100%;/);
+  assert.match(pillImg, /padding: 0;/);
+  assert.match(pillImg, /object-fit: contain;/);
+  assert.match(pillImg, /border-radius: var\(--radius-sm\);/);
+  assert.match(pillImg, /background: var\(--bg-elev-3\);/);
+  assert.match(tuner, /\.pill-art:has\(> \.pill-art-img\.loaded\) \{ background: transparent; \}/);
+  assert.match(tuner, /\.pill-art:has\(> \.pill-art-img\.loaded\) > \.pill-initials \{ visibility: hidden; \}/);
+  assert.match(pillWeb, /width: 100%;/);
+  assert.match(pillWeb, /height: 100%;/);
+  assert.match(pillWeb, /object-fit: cover;/);
+
+  const base = read('styles/base.css');
+  const playerBox = base.split('\n.player-art-box {')[1]?.split('}')[0];
+  const playerArt = base.split('\n#player-art {')[1]?.split('}')[0];
+  const playerCustom = base.split('\n#player-art.is-station-image {')[1]?.split('}')[0];
+  assert.ok(playerBox && playerArt && playerCustom);
+  assert.match(playerBox, /display: flex;/);
+  assert.match(playerArt, /border-radius: inherit;/);
+  assert.match(playerCustom, /width: auto;/);
+  assert.match(playerCustom, /height: auto;/);
+  assert.match(playerCustom, /max-width: 100%;/);
+  assert.match(playerCustom, /max-height: 100%;/);
+  assert.match(playerCustom, /border-radius: var\(--radius-sm\);/);
+
+  const library = read('styles/library.css');
+  assert.match(library, /\.library-root\.is-personal-view \.card-thumb \{[^}]*border-radius: var\(--radius-sm\);/);
+
+  const computer = read('styles/computer.css');
+  assert.match(computer, /\.computer-artist-albums \.computer-cover \{\s*border-radius: var\(--radius-sm\);\s*\}/);
+  assert.match(computer, /:is\(\.computer-album-hero, \.computer-movie-side, \.computer-rail-card\) \.computer-poster:has\(> img\.loaded\) \{[^}]*display: flex;/);
+  assert.match(computer, /:is\(\.computer-album-hero, \.computer-movie-side, \.computer-rail-card\) \.computer-poster > img\.loaded \{[^}]*width: auto;[^}]*height: auto;[^}]*border-radius: var\(--radius-sm\);/);
+  assert.match(computer, /\.computer-album-hero \.computer-poster > img\.loaded \{\s*border-radius: var\(--radius\);\s*\}/);
+});

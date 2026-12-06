@@ -1,0 +1,272 @@
+/* Full-width Now Playing waveform and floating chapter hover card
+   (lib/player-waveform.js, lib/player-ui.js, modes/now-playing.js). */
+
+.player-progress {
+  position: relative;
+}
+
+/* ---- Floating chapter hover card (player bar and Now Playing) ---- */
+.waveform-hover-card {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 0;
+  transform: translateX(-50%);
+  z-index: 30;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm, 8px);
+  background: color-mix(in srgb, var(--bg-elev-2) 96%, transparent);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-2, 0 8px 24px rgba(0, 0, 0, 0.36));
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: nowrap;
+  max-width: min(320px, 80vw);
+}
+.waveform-hover-card[hidden] {
+  display: none;
+}
+.waveform-hover-card.is-compact {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+}
+.waveform-hover-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.waveform-hover-chapter {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.waveform-hover-chapter.is-snapped {
+  color: var(--accent-strong, var(--accent));
+}
+.waveform-hover-chapter[hidden] {
+  display: none;
+}
+.waveform-hover-time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.waveform-hover-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 292px;
+}
+.waveform-hover-title[hidden] {
+  display: none;
+}
+.waveform-hover-range {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+.waveform-hover-range[hidden] {
+  display: none;
+}
+.waveform-hover-bookmark {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-strong, var(--accent));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 292px;
+}
+.waveform-hover-bookmark[hidden] {
+  display: none;
+}
+
+/* ---- Now Playing dedicated full-width waveform strip ---- */
+.np-root:has(> .np-wide-waveform:not([hidden])) > .np-scroll {
+  padding-bottom: 0;
+}
+.np-wide-waveform {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  display: grid;
+  grid-template-columns: auto minmax(120px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px;
+  margin-bottom: min(var(--video-clearance), max(0px, calc(100cqh - 140px)));
+  background: color-mix(in srgb, var(--bg-elev-1) 88%, transparent);
+  border-top: 1px solid var(--border);
+}
+/* When Surprise me is also shown below it, Surprise me reserves the video clearance. */
+.np-wide-waveform:has(+ .np-surprise:not([hidden])) {
+  margin-bottom: 0;
+}
+#app.has-video .np-wide-waveform {
+  padding-right: min(calc(var(--video-w, 0px) + 24px), max(18px, calc(100cqw - 220px)));
+}
+@container np (min-width: 720px) {
+  #app.has-video .np-wide-waveform {
+    margin-bottom: 0;
+    padding-right: calc(var(--video-w, 0px) + 34px);
+  }
+}
+.np-wide-waveform[hidden] {
+  display: none;
+}
+.np-wf-time {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--np-dim, var(--text-dim));
+  min-width: 44px;
+  text-align: center;
+  user-select: none;
+}
+.np-wf-current {
+  text-align: right;
+}
+.np-wf-duration {
+  text-align: left;
+}
+.np-wf-wrap {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+  height: 40px;
+}
+.np-wf-canvas {
+  grid-column: 1;
+  grid-row: 1;
+  width: 100%;
+  height: 40px;
+  display: block;
+  pointer-events: none;
+  z-index: 1;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.np-wf-canvas.is-active {
+  visibility: visible;
+  opacity: 1;
+}
+.np-wf-seek {
+  grid-column: 1;
+  grid-row: 1;
+  z-index: 2;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  outline: none;
+  cursor: pointer;
+}
+.np-wf-seek:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.np-wf-seek.is-waveform {
+  touch-action: none;
+}
+.np-wf-seek.is-waveform::-webkit-slider-runnable-track {
+  background: transparent;
+  height: 40px;
+}
+.np-wf-seek.is-waveform::-moz-range-track {
+  background: transparent;
+  height: 40px;
+}
+.np-wf-seek.is-waveform::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 2px;
+  height: 40px;
+  margin-top: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.np-wf-seek.is-waveform::-moz-range-thumb {
+  width: 2px;
+  height: 40px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.np-wf-seek.is-waveform:focus-visible {
+  outline: 2px solid var(--np-accent, var(--accent));
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* ---- Deduplicate bottom player bar seekbar while wide waveform is active ---- */
+#app[data-wide-waveform="true"] .player-bar:not(.is-capture-only) {
+  grid-template-columns: minmax(160px, 1fr) auto auto auto auto;
+}
+#app[data-wide-waveform="true"] .player-progress {
+  grid-template-columns: auto;
+}
+#app[data-wide-waveform="true"] .player-progress > :is(#player-time, #player-waveform, #player-seek, #player-dur, .waveform-hover-card) {
+  display: none;
+}
+#app[data-wide-waveform="true"] .player-bar:not(.is-capture-only):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) {
+  grid-template-columns: minmax(160px, 1fr) auto auto auto;
+  grid-template-areas: "meta controls actions volume";
+}
+#app[data-wide-waveform="true"] .player-bar:not(.is-capture-only):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) .player-progress {
+  display: none;
+}
+#app[data-wide-waveform="true"] .player-bar[data-fit="stack"] .player-progress {
+  grid-template-columns: auto;
+  justify-content: center;
+}
+
+/* ---- Options popover switch description ---- */
+.np-opt-label-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.np-opt-desc {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-dim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .np-wf-canvas {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .waveform-hover-card {
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+  .np-wf-seek.is-waveform:focus-visible {
+    outline-color: Highlight;
+  }
+}

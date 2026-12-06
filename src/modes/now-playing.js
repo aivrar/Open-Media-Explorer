@@ -58,6 +58,8 @@ import {
   DEFAULT_METER_APPEARANCE, METER_BAND_OPTIONS, METER_PALETTE_OPTIONS, METER_STYLE_OPTIONS, createPlayerMeter,
   meterAppearanceFromSettings, meterPaletteSwatch, meterStyleId,
 } from '../lib/player-meter.js';
+import { createPlayerWaveform } from '../lib/player-waveform.js';
+import { fmtTime, seekArrowKey } from '../lib/player-ui.js';
 import { MEDIA_ADVANCING_EVENT, playClock as appPlayClock } from '../lib/play-clock.js';
 import { COPIED_LABEL, COPIED_MS, COPY_FAILED, COPY_LABEL } from '../lib/copy-labels.js';
 import { bestStreamAutoOn } from '../lib/best-stream.js';
@@ -401,6 +403,7 @@ function defaultDeps() {
     starred: starredSongs,
     bindSongStar: appBindSongStar,
     createMeter: createPlayerMeter,
+    createWaveform: createPlayerWaveform,
     playClock: appPlayClock,
     clipboard: globalThis.navigator?.clipboard,
     loadImage: loadArtworkImage,
@@ -458,9 +461,9 @@ export function mountNowPlaying(host, options = {}) {
   function setText(node, text) {
     if (node.textContent !== text) node.textContent = text;
   }
-  function listen(node, type, fn) {
-    node.addEventListener(type, fn);
-    stops.push(() => node.removeEventListener(type, fn));
+  function listen(node, type, fn, opts) {
+    node.addEventListener(type, fn, opts);
+    stops.push(() => node.removeEventListener(type, fn, opts));
   }
 
   /* -- The shell -- */
@@ -621,29 +624,50 @@ export function mountNowPlaying(host, options = {}) {
     details,
     wiki);
   append(layout, art, info);
-  // The Surprise bar is docked at the bottom of the tab, under the content
-  // (which alone scrolls in a short window).
+  // The full-width waveform and Surprise bar are docked at the bottom of the
+  // tab, under the content (which alone scrolls in a short window). Surprise
+  // me is hidden by default until enabled in Now Playing options.
+  const wideWaveformBar = make('div', 'np-wide-waveform');
+  wideWaveformBar.hidden = true;
+  const wfCurrent = make('span', 'np-wf-time np-wf-current', null, '--:--');
+  const wfWrap = make('div', 'np-wf-wrap');
+  const wfCanvas = make('canvas', 'np-wf-canvas', { width: '640', height: '40', 'aria-hidden': 'true' });
+  const wfSeek = make('input', 'np-wf-seek', {
+    type: 'range', min: '0', max: '100', step: 'any', value: '0', 'aria-label': 'Seek position',
+  });
+  wfSeek.disabled = true;
+  const wfHoverCard = make('div', 'waveform-hover-card', { 'aria-hidden': 'true' });
+  wfHoverCard.hidden = true;
+  append(wfWrap, wfCanvas, wfSeek, wfHoverCard);
+  const wfDuration = make('span', 'np-wf-time np-wf-duration', null, '--:--');
+  append(wideWaveformBar, wfCurrent, wfWrap, wfDuration);
+
   const surpriseToggle = make('input', 'switch', { type: 'checkbox', role: 'switch', 'aria-controls': 'np-surprise-area' });
   const surpriseArea = make('div', 'np-surprise-area', { id: 'np-surprise-area', role: 'group', 'aria-label': 'Surprise me controls' });
   const surpriseBar = append(make('div', 'np-surprise'),
     append(make('label', 'np-surprise-toggle'), surpriseToggle, make('span', '', null, 'Surprise me')),
     surpriseArea);
   let surprise = null;
+  let wideVisible = false;
   function syncSurprise() {
     const settings = deps.getSettings();
     const hasSources = enabledSurpriseSources(settings).length > 0;
-    const expanded = hasSources && settings.nowPlayingSurprise === true;
-    surpriseBar.hidden = !hasSources;
+    const shown = hasSources && settings.nowPlayingShowSurprise === true;
+    const expanded = shown && settings.nowPlayingSurprise === true;
+    surpriseBar.hidden = !shown;
     surpriseBar.classList.toggle('is-active', expanded);
     surpriseToggle.checked = expanded;
     surpriseArea.hidden = !expanded;
     surpriseToggle.setAttribute('aria-expanded', String(expanded));
-    if (hasSources) {
+    if (shown) {
       if (surprise) surprise.syncSettings();
       else surprise = mountSurprise(surpriseArea, deps);
     } else {
       surprise?.destroy();
       surprise = null;
+      if (settings.nowPlayingSurprise === true && settings.nowPlayingShowSurprise !== true) {
+        deps.saveSettings({ nowPlayingSurprise: false });
+      }
     }
   }
   listen(surpriseToggle, 'change', () => {
@@ -670,7 +694,7 @@ export function mountNowPlaying(host, options = {}) {
 
   const scroller = make('div', 'np-scroll');
   append(scroller, empty, layout);
-  append(root, tint, backdrop, scrim, scroller, surpriseBar, npOptions.button, npOptions.panel);
+  append(root, tint, backdrop, scrim, scroller, wideWaveformBar, surpriseBar, npOptions.button, npOptions.panel);
   host.appendChild(root);
 
   /* -- State kept between renders -- */
@@ -1111,6 +1135,7 @@ export function mountNowPlaying(host, options = {}) {
       });
       return append(make('span', 'np-bookmark-chip'), jump, remove);
     }));
+    syncWideBookmarks();
   }
 
   function clearBookmarkStatus() {
@@ -1255,6 +1280,201 @@ export function mountNowPlaying(host, options = {}) {
     bookmarkList.replaceChildren();
   });
 
+  /* -- Full-width waveform -- */
+  let wideWaveform = null;
+  let wideMediaWatching = false;
+  let wfDurationSec = 0;
+  let wfPointerId = null;
+  let wfLastX = null;
+  let wfLastSnappedTime = null;
+  let wfScrubbing = false;
+
+  function setAppWideWaveform(visible) {
+    const app = doc?.getElementById?.('app');
+    if (!app?.dataset) return;
+    if (visible) app.dataset.wideWaveform = 'true';
+    else delete app.dataset.wideWaveform;
+  }
+
+  const WIDE_MEDIA_EVENTS = ['timeupdate', 'seeked', 'durationchange', 'loadedmetadata'];
+  function onWideMediaEvent() {
+    if (!destroyed) syncWideWaveform();
+  }
+  function setWideMediaWatch(on) {
+    const next = Boolean(on);
+    if (next === wideMediaWatching) return;
+    wideMediaWatching = next;
+    for (const type of WIDE_MEDIA_EVENTS) {
+      if (next) doc?.addEventListener?.(type, onWideMediaEvent, { capture: true });
+      else doc?.removeEventListener?.(type, onWideMediaEvent, { capture: true });
+    }
+  }
+
+  function syncWideBookmarks() {
+    if (!wideWaveform) return;
+    const marks = bookKey ? deps.listBookBookmarks(bookKey).filter((mark) => mark.fileId === bookmarkFile) : [];
+    wideWaveform.setBookmarks(marks);
+  }
+
+  function readSeekableInfo(item) {
+    if (!item || isWebBookmarkItem(item)) return null;
+    if (item.delivery === 'live' || item.type === 'radio' || item.type === 'tv') return null;
+    const barSeek = doc?.getElementById?.('player-seek');
+    if (barSeek?.classList?.contains?.('is-live')) return null;
+    const live = deps.getPlaybackPosition?.();
+    const matched = live && live.itemId === item.id ? live : null;
+    if (!matched) return null;
+    const reported = isComputerItem(item) ? Number(item._extra?.computer?.duration) : 0;
+    const total = Number.isFinite(matched.duration) && matched.duration > 0
+      ? matched.duration
+      : (Number.isFinite(reported) && reported > 0 ? reported : 0);
+    if (!(total > 0)) return null;
+    const position = Number.isFinite(matched.position) && matched.position >= 0
+      ? Math.min(total, matched.position)
+      : 0;
+    return { position, duration: total };
+  }
+
+  function ensureWideWaveform() {
+    if (wideWaveform) return wideWaveform;
+    wideWaveform = deps.createWaveform({
+      canvas: wfCanvas,
+      seek: wfSeek,
+      hoverCard: wfHoverCard,
+      wide: true,
+      doc,
+      win: deps.win,
+    });
+    return wideWaveform;
+  }
+
+  function syncWideWaveform() {
+    if (destroyed) return;
+    const enabled = deps.getSettings?.()?.nowPlayingWideWaveform === true;
+    setWideMediaWatch(enabled);
+    const item = current;
+    const info = enabled ? readSeekableInfo(item) : null;
+    const visible = Boolean(enabled && info);
+    wideVisible = visible;
+    wideWaveformBar.hidden = !visible;
+    setAppWideWaveform(visible);
+    if (!visible) {
+      wfDurationSec = 0;
+      wfSeek.disabled = true;
+      wfSeek.value = '0';
+      setText(wfCurrent, '--:--');
+      setText(wfDuration, '--:--');
+      if (wideWaveform) {
+        wideWaveform.setItem(null);
+        wideWaveform.setBookmarks([]);
+        wideWaveform.setState({ enabled: false });
+        if (!enabled) {
+          wideWaveform.destroy();
+          wideWaveform = null;
+        }
+      }
+      return;
+    }
+    const wf = ensureWideWaveform();
+    wfDurationSec = info.duration;
+    wfSeek.disabled = false;
+    wfSeek.min = '0';
+    wfSeek.max = String(info.duration);
+    wfSeek.step = 'any';
+    const pos = wfScrubbing ? Number(wfSeek.value) : info.position;
+    if (!wfScrubbing) wfSeek.value = String(info.position);
+    setText(wfCurrent, fmtTime(pos));
+    setText(wfDuration, fmtTime(info.duration));
+    wf.setItem(item);
+    syncWideBookmarks();
+    wf.setState({ enabled: true, position: pos, total: info.duration });
+  }
+
+  function seekWidePointer(e, force = false) {
+    if (!wideVisible || wfSeek.disabled) return false;
+    const rect = wfSeek.getBoundingClientRect?.();
+    if (!rect || !(rect.width > 0) || !Number.isFinite(e.clientX)) return false;
+    const total = wfDurationSec > 0 ? wfDurationSec : Number(wfSeek.max);
+    if (!(total > 0)) return false;
+    const rawRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const resolved = wideWaveform?.resolveSeekRatio?.(rawRatio, { shiftKey: Boolean(e.shiftKey) });
+    const ratio = resolved ? resolved.ratio : rawRatio;
+    const target = Math.max(0, Math.min(total, resolved ? resolved.time : ratio * total));
+    if (!force && resolved?.snappedChapter && wfLastSnappedTime === target) return true;
+    if (!force && !resolved?.snappedChapter && wfLastSnappedTime === null
+      && wfLastX !== null && Math.abs(e.clientX - wfLastX) < 0.5) return true;
+    wfLastX = e.clientX;
+    wfLastSnappedTime = resolved?.snappedChapter ? target : null;
+    wfScrubbing = true;
+    wfSeek.value = String(target);
+    setText(wfCurrent, fmtTime(target));
+    wideWaveform?.setState({ enabled: true, position: target, total });
+    deps.seekToPosition(target);
+    return true;
+  }
+
+  listen(wfSeek, 'keydown', (event) => {
+    const live = deps.getPlaybackPosition?.();
+    const pos = live && live.itemId === current?.id && Number.isFinite(live.position) ? live.position : undefined;
+    seekArrowKey(event, pos);
+  });
+  listen(wfSeek, 'pointerdown', (e) => {
+    if (e.button !== 0 || e.isPrimary === false || wfSeek.disabled || !wfSeek.classList.contains('is-waveform')) return;
+    if (!seekWidePointer(e, true)) return;
+    e.preventDefault?.();
+    wfSeek.focus?.({ preventScroll: true });
+    if (e.pointerId != null) {
+      wfPointerId = e.pointerId;
+      try { wfSeek.setPointerCapture?.(e.pointerId); } catch (_) {}
+    }
+  });
+  listen(wfSeek, 'pointermove', (e) => {
+    if (wfPointerId === null || e.pointerId !== wfPointerId) return;
+    if (wfSeek.disabled || !wfSeek.classList.contains('is-waveform')) return;
+    seekWidePointer(e);
+  });
+  const suppressWideTouch = (e) => {
+    if (!wfSeek.disabled && wfSeek.classList.contains('is-waveform')) e.preventDefault?.();
+  };
+  listen(wfSeek, 'touchstart', suppressWideTouch, { passive: false });
+  listen(wfSeek, 'touchmove', suppressWideTouch, { passive: false });
+  listen(wfSeek, 'input', (e) => {
+    if (wfPointerId !== null || wfSeek.disabled) return;
+    const total = wfDurationSec > 0 ? wfDurationSec : Number(wfSeek.max);
+    if (!(total > 0)) return;
+    wfScrubbing = true;
+    const target = Math.max(0, Math.min(total, Number(e.target.value) || 0));
+    setText(wfCurrent, fmtTime(target));
+    wideWaveform?.setState({ enabled: true, position: target, total });
+    deps.seekToPosition(target);
+  });
+  const finishWideSeek = (e) => {
+    if (wfPointerId === null || e?.pointerId == null || e.pointerId === wfPointerId) {
+      const id = wfPointerId;
+      wfPointerId = null;
+      wfLastX = null;
+      wfLastSnappedTime = null;
+      try {
+        if (id !== null && wfSeek.hasPointerCapture?.(id)) wfSeek.releasePointerCapture?.(id);
+      } catch (_) {}
+    }
+    if (wfScrubbing) {
+      wfScrubbing = false;
+      syncWideWaveform();
+    }
+  };
+  listen(wfSeek, 'change', finishWideSeek);
+  listen(wfSeek, 'pointerup', finishWideSeek);
+  listen(wfSeek, 'pointercancel', finishWideSeek);
+  listen(wfSeek, 'lostpointercapture', finishWideSeek);
+  listen(wfSeek, 'blur', finishWideSeek);
+  stops.push(() => {
+    setWideMediaWatch(false);
+    setAppWideWaveform(false);
+    wideWaveform?.destroy?.();
+    wideWaveform = null;
+  });
+
   function render() {
     if (destroyed) return;
     const item = activeItem();
@@ -1273,6 +1493,7 @@ export function mountNowPlaying(host, options = {}) {
       renderFacts([]);
       clearTick();
       syncBackdropLayers();
+      syncWideWaveform();
       return;
     }
     setText(kind, v.kind);
@@ -1298,6 +1519,7 @@ export function mountNowPlaying(host, options = {}) {
     syncBest(item);
     syncWiki(item);
     syncTick();
+    syncWideWaveform();
   }
 
   /* -- Controls -- */
@@ -1455,6 +1677,8 @@ export function mountNowPlaying(host, options = {}) {
     syncMeterLook();
     syncBest(current);
     syncWiki(current);
+    wideWaveform?.refreshTheme?.();
+    syncWideWaveform();
     if (isComputerItem(current)) renderFacts(view().rows);
   });
   const stopPictures = deps.onStationImagesChange?.(() => {
@@ -1592,6 +1816,7 @@ export function mountNowPlaying(host, options = {}) {
       announcer, part, detailsHeading, facts, convertedCopy, bestHost, wiki, wikiHeading, wikiBody, wikiCredit, art, artImg, artInitials, backdrop, backdropImg, meterBox, canvas, mutedLabel, libraryBtn, tunerBtn,
       meterToggle, meterPanel, meterStyleSelect, meterReset,
       tint, scrim, scroller, surpriseBar, details,
+      wideWaveformBar, wfCurrent, wfWrap, wfCanvas, wfSeek, wfHoverCard, wfDuration,
       optionsBtn: npOptions.button, optionsPanel: npOptions.panel, options: npOptions.parts,
       meterPaletteChips: meterPalettes.chips, meterBandChips: meterBands.chips, meterPeakChips: meterHolds.chips,
     },

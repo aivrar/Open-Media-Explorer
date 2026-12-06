@@ -1,0 +1,566 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+import { createPlayerWaveform, formatChapterLength } from '../src/lib/player-waveform.js';
+import { mountNowPlaying, NOW_PLAYING_MODE } from '../src/modes/now-playing.js';
+import { NOW_PLAYING_OPTIONS_TEXT } from '../src/modes/now-playing-options.js';
+import { makeComputerItem } from '../src/lib/computer-play.js';
+import { initState, getState, saveSettings, clearCache, STORAGE_KEYS } from '../src/lib/state.js';
+import { EXTRA_SETTINGS_STORAGE_KEY } from '../src/lib/profile-storage.js';
+import { cancelScheduledProfileHandoff } from '../src/lib/profile-transfer.js';
+import { createPlayClock } from '../src/lib/play-clock.js';
+import { fakeMotion, fakeResizeObserverWin } from './helpers/visualizer-fakes.js';
+import { FakeElement } from './helpers/fake-dom.js';
+
+const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
+
+function memoryStorage(entries = []) {
+  const values = new Map(entries);
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+}
+
+function makeRichCanvas(width = 240, height = 32) {
+  const fills = [];
+  const polygons = [];
+  let pathPoints = [];
+  const ctx = {
+    globalAlpha: 1,
+    fillStyle: '',
+    save() {},
+    restore() {},
+    scale() {},
+    clearRect() { fills.length = 0; polygons.length = 0; },
+    beginPath() { pathPoints = []; },
+    moveTo(x, y) { pathPoints.push([x, y]); },
+    lineTo(x, y) { pathPoints.push([x, y]); },
+    closePath() {},
+    arc(x, y, r) { fills.push({ x, y, r, color: this.fillStyle, alpha: this.globalAlpha }); },
+    roundRect(x, y, w, h) { fills.push({ x, y, w, h, color: this.fillStyle, alpha: this.globalAlpha }); },
+    fill() {
+      if (pathPoints.length >= 3) {
+        polygons.push({ points: [...pathPoints], color: this.fillStyle, alpha: this.globalAlpha });
+      }
+      pathPoints = [];
+    },
+    fillRect(x, y, w, h) { fills.push({ x, y, w, h, color: this.fillStyle, alpha: this.globalAlpha }); },
+  };
+  const canvas = new FakeElement('', 'canvas');
+  canvas.width = width;
+  canvas.height = height;
+  canvas.clientWidth = width;
+  canvas.clientHeight = height;
+  canvas.getBoundingClientRect = () => ({ left: 0, width, height });
+  canvas.getContext = () => ctx;
+  return { canvas, fills, polygons };
+}
+
+function findByClass(root, cls) {
+  if (!root) return null;
+  if (typeof root.className === 'string' && root.className.split(/\s+/).includes(cls)) return root;
+  for (const child of root.children || []) {
+    const found = findByClass(child, cls);
+    if (found) return found;
+  }
+  return null;
+}
+
+function fakeCardDoc() {
+  return {
+    createElement: (tag) => {
+      const el = new FakeElement('', tag);
+      el.className = '';
+      el.replaceChildren = (...nodes) => { el.children = nodes; };
+      return el;
+    },
+  };
+}
+
+class TabFakeEl extends EventTarget {
+  constructor(tag = 'div') {
+    super();
+    this.tagName = String(tag).toUpperCase();
+    this.children = [];
+    this.attributes = new Map();
+    this.className = '';
+    this.textContent = '';
+    this.title = '';
+    this.hidden = false;
+    this.disabled = false;
+    this.value = '';
+    this.min = '';
+    this.max = '';
+    this.step = '';
+    this.dataset = {};
+    this.listeners = 0;
+    this.removed = false;
+    this.width = 640;
+    this.height = 40;
+    this.clientWidth = 640;
+    this.clientHeight = 40;
+    const props = new Map();
+    this.style = { props, setProperty: (name, value) => props.set(name, value) };
+    const names = new Set();
+    this.classList = {
+      add: (...list) => list.forEach((name) => names.add(name)),
+      remove: (...list) => list.forEach((name) => names.delete(name)),
+      contains: (name) => names.has(name),
+      toggle: (name, force) => {
+        const on = force === undefined ? !names.has(name) : Boolean(force);
+        if (on) names.add(name); else names.delete(name);
+        return on;
+      },
+    };
+  }
+  addEventListener(type, fn, options) { this.listeners += 1; super.addEventListener(type, fn, options); }
+  removeEventListener(type, fn, options) { this.listeners -= 1; super.removeEventListener(type, fn, options); }
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
+  hasAttribute(name) { return this.attributes.has(name); }
+  removeAttribute(name) { this.attributes.delete(name); }
+  appendChild(child) {
+    child.parentElement = this;
+    this.children.push(child);
+    return child;
+  }
+  append(...nodes) { for (const node of nodes) this.appendChild(node); }
+  insertBefore(child, ref) {
+    child.parentElement = this;
+    const at = this.children.indexOf(ref);
+    if (at < 0) this.children.push(child); else this.children.splice(at, 0, child);
+    return child;
+  }
+  contains(node) { return node === this || this.all().includes(node); }
+  replaceChildren(...children) { this.children = children; }
+  remove() { this.removed = true; }
+  set innerHTML(html) { this.html = html; }
+  get innerHTML() { return this.html || ''; }
+  click() { this.dispatchEvent(new Event('click')); }
+  getBoundingClientRect() { return { left: 0, width: this.clientWidth || 640, height: this.clientHeight || 40 }; }
+  getContext(kind) {
+    if (this.tagName !== 'CANVAS' || kind !== '2d') return null;
+    this.ctx ||= {
+      draws: 0, globalAlpha: 1, fillStyle: '',
+      save() {}, restore() {}, scale() {},
+      clearRect() { this.draws += 1; },
+      beginPath() {}, rect() {}, arc() {}, fill() {},
+      fillRect() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, closePath() {}, stroke() {}, roundRect() {},
+      createLinearGradient: () => ({ addColorStop() {} }),
+    };
+    return this.ctx;
+  }
+  all() { return this.children.flatMap((child) => (child instanceof TabFakeEl ? [child, ...child.all()] : [])); }
+  listenerTotal() { return this.listeners + this.all().reduce((sum, child) => sum + child.listeners, 0); }
+}
+
+function nowPlayingHarness({
+  item = null, playing = true, settings = {}, playbackPosition = null,
+} = {}) {
+  const busMap = new Map();
+  const bus = {
+    subscribe(event, fn) {
+      if (!busMap.has(event)) busMap.set(event, new Set());
+      busMap.get(event).add(fn);
+      return () => busMap.get(event)?.delete(fn);
+    },
+    emit(event, payload) { for (const fn of [...(busMap.get(event) || [])]) fn(payload); },
+  };
+  const appEl = new TabFakeEl('div');
+  const playerSeekEl = new TabFakeEl('input');
+  const docListeners = new Map();
+  const doc = {
+    visibilityState: 'visible',
+    getElementById: (id) => (id === 'app' ? appEl : id === 'player-seek' ? playerSeekEl : null),
+    createElement: (tag) => new TabFakeEl(tag),
+    addEventListener: (name, fn) => {
+      if (!docListeners.has(name)) docListeners.set(name, new Set());
+      docListeners.get(name).add(fn);
+    },
+    removeEventListener: (name, fn) => docListeners.get(name)?.delete(fn),
+    emitCapture: (name) => {
+      for (const fn of [...(docListeners.get(name) || [])]) fn(new Event(name));
+    },
+  };
+  const win = fakeResizeObserverWin(fakeMotion(false));
+  const clock = createPlayClock({ now: () => 0 });
+  const seeks = [];
+  const state = {
+    mode: NOW_PLAYING_MODE,
+    item,
+    playing,
+    position: playbackPosition,
+    settings: { ...settings },
+  };
+  const host = new TabFakeEl('main');
+  const view = mountNowPlaying(host, {
+    doc,
+    win,
+    subscribe: bus.subscribe,
+    getCurrentItem: () => state.item,
+    getPlaybackPosition: () => state.position,
+    seekToPosition: (seconds) => {
+      seeks.push(seconds);
+      if (state.position) state.position = { ...state.position, position: seconds };
+      return true;
+    },
+    getNowPlaying: () => null,
+    isPlaying: () => state.playing,
+    isAdvancing: () => state.playing,
+    isSilent: () => false,
+    getSettings: () => state.settings,
+    getMode: () => state.mode,
+    saveSettings: (partial) => {
+      Object.assign(state.settings, partial);
+      bus.emit('settings-change', state.settings);
+    },
+    isFavorite: () => false,
+    getFavorites: () => [],
+    addFavorite: () => {},
+    removeFavorite: () => {},
+    favoriteNames: () => new Map(),
+    favoriteGroups: () => ({ namesOf: () => [] }),
+    signal: { subscribe: () => () => {} },
+    starred: { starredFor: () => null, onChange: () => () => {} },
+    bindSongStar: () => ({ sync() {}, destroy() {} }),
+    createMeter: () => ({ setMuted() {}, setAppearance() {}, destroy() {} }),
+    playClock: clock,
+    loadImage: () => Promise.resolve(),
+    resolveArtwork: () => Promise.resolve(),
+    customSourceFor: () => '',
+    onStationImagesChange: () => () => {},
+    getComputerLibrary: () => ({ artGeneration: 0 }),
+    subscribeComputerLibrary: () => () => {},
+    getBrowserState: () => null,
+    isBrowserLeadingBar: () => false,
+    fetchBrowserState: () => Promise.resolve(null),
+    subscribeBrowserState: () => () => {},
+    getCurrentPart: () => null,
+    getComputerLevellingDetails: () => null,
+    isComputerPlaybackConverted: () => false,
+    playedStream: () => null,
+    bestStream: () => null,
+    fetchWikipedia: () => Promise.resolve(null),
+    attachBackdrop: () => () => {},
+    listBookBookmarks: () => [],
+    onBookBookmarksChange: () => () => {},
+    readBookResumeByKey: () => null,
+  });
+  return {
+    view, appEl, playerSeekEl, doc, docListeners, win, bus, state, seeks,
+    docListenerCount: () => [...docListeners.values()].reduce((sum, set) => sum + set.size, 0),
+  };
+}
+
+test('nowPlayingWideWaveform and nowPlayingShowSurprise default to false and persist in extraSettings only', async (t) => {
+  const storage = memoryStorage();
+  const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  t.after(() => {
+    cancelScheduledProfileHandoff();
+    if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
+    else delete globalThis.localStorage;
+  });
+
+  await initState();
+  assert.equal(getState().settings.nowPlayingWideWaveform, false);
+  assert.equal(getState().settings.nowPlayingShowSurprise, false);
+
+  saveSettings({ nowPlayingWideWaveform: true, nowPlayingShowSurprise: true });
+  assert.equal(getState().settings.nowPlayingWideWaveform, true);
+  assert.equal(getState().settings.nowPlayingShowSurprise, true);
+
+  const legacy = JSON.parse(storage.getItem(STORAGE_KEYS.settings) || '{}');
+  const extra = JSON.parse(storage.getItem(EXTRA_SETTINGS_STORAGE_KEY) || '{}');
+  assert.equal(Object.hasOwn(legacy, 'nowPlayingWideWaveform'), false);
+  assert.equal(Object.hasOwn(legacy, 'nowPlayingShowSurprise'), false);
+  assert.equal(extra.nowPlayingWideWaveform, true);
+  assert.equal(extra.nowPlayingShowSurprise, true);
+
+  await initState();
+  assert.equal(getState().settings.nowPlayingWideWaveform, true);
+  assert.equal(getState().settings.nowPlayingShowSurprise, true);
+
+  await clearCache();
+  assert.equal(getState().settings.nowPlayingWideWaveform, false);
+  assert.equal(getState().settings.nowPlayingShowSurprise, false);
+});
+
+test('floating chapter hover card renders chapter badge, title, time range, duration, snap highlight, clamping, and compact pill', (t) => {
+  assert.equal(formatChapterLength(373), '6m 13s');
+  assert.equal(formatChapterLength(3900), '1h 05m');
+  assert.equal(formatChapterLength(42), '42s');
+
+  const doc = fakeCardDoc();
+  const container = doc.createElement('div');
+  container.getBoundingClientRect = () => ({ left: 0, width: 400, height: 40 });
+  const { canvas } = makeRichCanvas(400, 40);
+  const seek = new FakeElement('', 'input');
+  seek.parentElement = container;
+  seek.getBoundingClientRect = () => ({ left: 0, width: 400, height: 40 });
+  const hoverCard = doc.createElement('div');
+  hoverCard.className = 'waveform-hover-card';
+  hoverCard.offsetParent = container;
+  hoverCard.offsetWidth = 180;
+  container.appendChild(hoverCard);
+
+  const wf = createPlayerWaveform({ canvas, seek, hoverCard, wide: true, doc, win: { innerWidth: 1000 } });
+  t.after(() => wf.destroy());
+
+  // Chaptered audiobook (duration 1000s, 3 chapters).
+  wf.setItem({
+    id: 'computer:book-1',
+    source: 'computer',
+    _extra: {
+      computer: {
+        chapters: [
+          { start: 0, title: 'Opening' },
+          { start: 300, title: 'Chapter 2' },
+          { start: 600, title: 'The Long Road' },
+        ],
+      },
+    },
+  });
+  wf.setState({ enabled: true, position: 50, total: 1000 });
+  assert.equal(hoverCard.hidden, true);
+
+  // Hover snapped to chapter 3 start (600s -> 60% of 400px = 240px; hover at 243px snaps).
+  seek.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 243, shiftKey: false }));
+  assert.equal(hoverCard.hidden, false);
+  assert.equal(hoverCard.classList.contains('is-chapter'), true);
+  assert.equal(hoverCard.dataset.snapped, 'true');
+  assert.equal(findByClass(hoverCard, 'waveform-hover-chapter').textContent, 'Chapter 3 of 3');
+  assert.equal(findByClass(hoverCard, 'waveform-hover-chapter').classList.contains('is-snapped'), true);
+  assert.equal(findByClass(hoverCard, 'waveform-hover-time').textContent, '10:00');
+  assert.equal(findByClass(hoverCard, 'waveform-hover-title').hidden, false);
+  assert.equal(findByClass(hoverCard, 'waveform-hover-title').textContent, 'The Long Road');
+  assert.equal(findByClass(hoverCard, 'waveform-hover-range').textContent, '10:00 - 16:40 (6m 40s)');
+
+  // Hover inside chapter 2 whose title is generic "Chapter 2" -> hides duplicate title line.
+  seek.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 180, shiftKey: false }));
+  assert.equal(findByClass(hoverCard, 'waveform-hover-chapter').textContent, 'Chapter 2 of 3');
+  assert.equal(findByClass(hoverCard, 'waveform-hover-chapter').classList.contains('is-snapped'), false);
+  assert.equal(findByClass(hoverCard, 'waveform-hover-title').hidden, true);
+  assert.equal(findByClass(hoverCard, 'waveform-hover-range').textContent, '5:00 - 10:00 (5m 00s)');
+
+  // Clamping near far-left (8px viewport margin -> 90 + 8 = 98px) and far-right (4px container margin -> 400 - 94 = 306px).
+  seek.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 5, shiftKey: true }));
+  assert.equal(hoverCard.style.left, '98px');
+  seek.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 398, shiftKey: true }));
+  assert.equal(hoverCard.style.left, '306px');
+
+  // Pointer leave hides card cleanly.
+  seek.dispatchEvent(new Event('pointerleave'));
+  assert.equal(hoverCard.hidden, true);
+
+  // Non-chaptered track renders compact timestamp pill.
+  wf.setItem({ id: 'internet-archive:song-1', source: 'internet-archive', delivery: 'on-demand' });
+  wf.setState({ enabled: true, position: 30, total: 223 });
+  seek.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 200, shiftKey: false }));
+  assert.equal(hoverCard.hidden, false);
+  assert.equal(hoverCard.classList.contains('is-compact'), true);
+  assert.equal(findByClass(hoverCard, 'waveform-hover-chapter').hidden, true);
+  assert.equal(findByClass(hoverCard, 'waveform-hover-title').hidden, true);
+  assert.equal(findByClass(hoverCard, 'waveform-hover-range').hidden, true);
+  assert.equal(findByClass(hoverCard, 'waveform-hover-time').textContent, '1:51 / 3:43');
+
+  // mouseleave also hides cleanly.
+  seek.dispatchEvent(new Event('mouseleave'));
+  assert.equal(hoverCard.hidden, true);
+});
+
+test('bottom player bar auto-binds to .waveform-hover-card on seek.parentElement', (t) => {
+  const doc = fakeCardDoc();
+  const progress = doc.createElement('div');
+  progress.getBoundingClientRect = () => ({ left: 100, width: 300, height: 32 });
+  const card = doc.createElement('div');
+  card.className = 'waveform-hover-card';
+  card.hidden = true;
+  progress.appendChild(card);
+  progress.querySelector = (sel) => (sel === '.waveform-hover-card' ? card : null);
+
+  const { canvas } = makeRichCanvas(240, 32);
+  const seek = new FakeElement('', 'input');
+  seek.parentElement = progress;
+  seek.getBoundingClientRect = () => ({ left: 140, width: 200, height: 32 });
+
+  const wf = createPlayerWaveform({ canvas, seek, doc, win: { innerWidth: 1000 } });
+  t.after(() => wf.destroy());
+
+  wf.setItem({
+    id: 'computer:bar-book',
+    source: 'computer',
+    _extra: { computer: { chapters: [{ start: 0, title: 'Intro' }, { start: 100, title: 'Chapter Two: Dawn' }] } },
+  });
+  wf.setState({ enabled: true, position: 10, total: 200 });
+
+  seek.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 240, shiftKey: false }));
+  assert.equal(card.hidden, false);
+  assert.equal(findByClass(card, 'waveform-hover-chapter').textContent, 'Chapter 2 of 2');
+  assert.equal(findByClass(card, 'waveform-hover-title').textContent, 'Chapter Two: Dawn');
+  assert.equal(findByClass(card, 'waveform-hover-range').textContent, '1:40 - 3:20 (1m 40s)');
+  seek.dispatchEvent(new Event('pointerleave'));
+  assert.equal(card.hidden, true);
+});
+
+test('wide waveform scales bar count up to 360 on ultrawide canvases and draws diamond chapter markers', (t) => {
+  const { canvas, fills, polygons } = makeRichCanvas(2500, 40);
+  const seek = new FakeElement('', 'input');
+  seek.getBoundingClientRect = () => ({ left: 0, width: 2500, height: 40 });
+  const palette = { '--accent': 'played', '--accent-strong': 'strong', '--slider-track': 'unplayed' };
+  const win = { getComputedStyle: () => ({ getPropertyValue: (k) => palette[k] }) };
+  const wf = createPlayerWaveform({ canvas, seek, wide: true, win });
+  t.after(() => wf.destroy());
+
+  wf.setItem({
+    id: 'computer:wide-book',
+    source: 'computer',
+    _extra: { computer: { chapters: [{ start: 0, title: 'Ch 1' }, { start: 120, title: 'Ch 2' }] } },
+  });
+  wf.setState({ enabled: true, position: 60, total: 240 });
+
+  // Resampled bars capped cleanly at 360 across 2500px (bar width > 2, not chunky blocks).
+  const bars = fills.filter((f) => f.w > 2.5 && f.h >= 3);
+  assert.equal(bars.length, 360);
+  assert.equal(polygons.length, 2, 'two chapter diamond caps drawn');
+
+  // Hovering chapter 2 highlights its diamond cap in accent-strong.
+  seek.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 1250, shiftKey: false }));
+  assert.equal(polygons[1].color, 'strong');
+  assert.equal(polygons[1].alpha, 1);
+});
+
+test('Now Playing hides Surprise me by default, toggles it via Options, and clears nowPlayingSurprise when turned off', (t) => {
+  const h = nowPlayingHarness({
+    item: { id: 'radio-browser:1', title: 'Jazz FM', source: 'radio-browser', type: 'radio', delivery: 'live' },
+    settings: {},
+  });
+  t.after(() => h.view.destroy());
+  const { surpriseBar, surpriseToggle, options } = h.view.parts;
+
+  assert.equal(surpriseBar.hidden, true, 'Surprise bar is hidden by default');
+  assert.equal(options.showSurpriseSwitch.checked, false);
+
+  // Enable Show Surprise me via Options.
+  options.showSurpriseSwitch.checked = true;
+  options.showSurpriseSwitch.dispatchEvent(new Event('change'));
+  assert.equal(h.state.settings.nowPlayingShowSurprise, true);
+  assert.equal(surpriseBar.hidden, false);
+
+  // Turn Surprise me active.
+  surpriseToggle.checked = true;
+  surpriseToggle.dispatchEvent(new Event('change'));
+  assert.equal(h.state.settings.nowPlayingSurprise, true);
+
+  // Turning Show Surprise me OFF also disables nowPlayingSurprise so it never runs invisibly.
+  options.showSurpriseSwitch.checked = false;
+  options.showSurpriseSwitch.dispatchEvent(new Event('change'));
+  assert.equal(h.state.settings.nowPlayingShowSurprise, false);
+  assert.equal(h.state.settings.nowPlayingSurprise, false);
+  assert.equal(surpriseBar.hidden, true);
+  assert.equal(surpriseToggle.checked, false);
+});
+
+test('Now Playing full-width waveform shows only when toggle ON + finite media, deduplicates bottom bar, scrubs with chapter snap, and cleans up on unmount', (t) => {
+  const book = makeComputerItem({
+    id: 'book-wide',
+    kind: 'audio',
+    ext: 'm4b',
+    title: 'Dune',
+    duration: 600,
+    chapters: [{ start: 0, title: 'Caladan' }, { start: 300, title: 'Arrakis' }],
+  });
+  const radio = { id: 'radio-browser:live', title: 'Live FM', source: 'radio-browser', type: 'radio', delivery: 'live' };
+  const tv = { id: 'iptv-org:tv', title: 'Live TV', source: 'iptv-org', type: 'tv', delivery: 'live' };
+
+  const h = nowPlayingHarness({
+    item: book,
+    playing: true,
+    playbackPosition: { itemId: book.id, position: 60, duration: 600 },
+    settings: {},
+  });
+  const { wideWaveformBar, wfSeek, wfCurrent, wfDuration, options } = h.view.parts;
+
+  // Toggle OFF by default -> hidden and app attribute unset.
+  assert.equal(options.wideWaveformSwitch.checked, false);
+  assert.equal(options.wideWaveformSwitch.getAttribute('aria-describedby'), 'np-opt-wide-waveform-desc');
+  assert.equal(wideWaveformBar.hidden, true);
+  assert.equal(h.appEl.dataset.wideWaveform, undefined);
+
+  // Toggle ON -> visible for finite audiobook, sets #app[data-wide-waveform="true"].
+  options.wideWaveformSwitch.checked = true;
+  options.wideWaveformSwitch.dispatchEvent(new Event('change'));
+  assert.equal(h.state.settings.nowPlayingWideWaveform, true);
+  assert.equal(wideWaveformBar.hidden, false);
+  assert.equal(h.appEl.dataset.wideWaveform, 'true');
+  assert.equal(wfCurrent.textContent, '1:00');
+  assert.equal(wfDuration.textContent, '10:00');
+  assert.equal(wfSeek.disabled, false);
+
+  // Scrubbing near chapter 2 (300s / 600s = 50% of 640px = 320px; pointer at 324px snaps to 300s).
+  wfSeek.dispatchEvent(Object.assign(new Event('pointerdown'), {
+    button: 0, isPrimary: true, clientX: 324, pointerId: 1, shiftKey: false,
+  }));
+  assert.equal(h.seeks.at(-1), 300);
+  assert.equal(wfCurrent.textContent, '5:00');
+  wfSeek.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 1 }));
+
+  // Shift disables snap for free scrubbing.
+  wfSeek.dispatchEvent(Object.assign(new Event('pointerdown'), {
+    button: 0, isPrimary: true, clientX: 324, pointerId: 2, shiftKey: true,
+  }));
+  assert.ok(Math.abs(h.seeks.at(-1) - (324 / 640) * 600) < 0.01);
+  wfSeek.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 2 }));
+
+  // Live media capture event updates readout.
+  h.state.position = { itemId: book.id, position: 125, duration: 600 };
+  h.doc.emitCapture('timeupdate');
+  assert.equal(wfCurrent.textContent, '2:05');
+
+  // Switching to live Radio hides wide waveform and clears #app[data-wide-waveform].
+  h.state.item = radio;
+  h.state.position = { itemId: radio.id, position: 10, duration: 0 };
+  h.bus.emit('current-item', radio);
+  assert.equal(wideWaveformBar.hidden, true);
+  assert.equal(h.appEl.dataset.wideWaveform, undefined);
+
+  // Live TV stays hidden.
+  h.state.item = tv;
+  h.state.position = { itemId: tv.id, position: 10, duration: 60 };
+  h.bus.emit('current-item', tv);
+  assert.equal(wideWaveformBar.hidden, true);
+  assert.equal(h.appEl.dataset.wideWaveform, undefined);
+
+  // Back to finite audiobook -> visible again.
+  h.state.item = book;
+  h.state.position = { itemId: book.id, position: 90, duration: 600 };
+  h.bus.emit('current-item', book);
+  assert.equal(wideWaveformBar.hidden, false);
+  assert.equal(h.appEl.dataset.wideWaveform, 'true');
+
+  // Unmounting Now Playing clears #app[data-wide-waveform] and every listener/observer.
+  h.view.destroy();
+  assert.equal(h.appEl.dataset.wideWaveform, undefined);
+  assert.equal(h.docListenerCount(), 0);
+  assert.equal(h.view.root.listenerTotal(), 0);
+  assert.ok(h.win.observers.every((observer) => observer.disconnected));
+});
+
+test('wide waveform CSS and HTML link preserve hygiene, deduplication, and video clearance', async () => {
+  const html = await read('src/index.html');
+  assert.equal(html.includes('\r\n'), false, 'src/index.html preserves LF line endings');
+  assert.match(html, /<link rel="stylesheet" href="\.\/styles\/wide-waveform\.css" \/>/);
+
+  const css = await read('src/styles/wide-waveform.css');
+  assert.equal(css.includes('\r\n'), true, 'wide-waveform.css uses CRLF');
+  assert.doesNotMatch(css, /[^\x00-\x7F]/, 'wide-waveform.css is ASCII-only');
+  assert.doesNotMatch(css, /backdrop-filter/);
+  assert.match(css, /#app\[data-wide-waveform="true"\][^{]*\.player-progress > :is\(#player-time, #player-waveform, #player-seek, #player-dur, \.waveform-hover-card\)/);
+  assert.match(css, /#app\.has-video \.np-wide-waveform/);
+  assert.match(css, /\.waveform-hover-card/);
+  assert.equal(NOW_PLAYING_OPTIONS_TEXT.wideWaveform, 'Full-width waveform');
+  assert.equal(NOW_PLAYING_OPTIONS_TEXT.showSurprise, 'Show Surprise me');
+});

@@ -445,3 +445,38 @@ test('leaving Computer tears down the tab and reopening loads the list once', as
   assert.equal(byText(host, music.path), undefined);
   assert.equal(byText(root, music.path), undefined);
 });
+
+test('per-folder Rescan and Rescan all folders honor offline and scanning states', async (t) => {
+  const onRescan = t.mock.fn();
+  const onRescanAll = t.mock.fn();
+  const books = folder('books', 'D:\\Audiobooks');
+  const session = await mount(t, {
+    initialFolders: [music],
+    onRescan,
+    onRescanAll,
+  });
+  const { host } = session;
+  assert.equal(byText(host, 'Rescan all folders'), undefined, 'hidden when only one folder exists');
+  const musicRescan = host.descendants().find((node) => node.getAttribute('aria-label') === 'Rescan Music');
+  assert.equal(musicRescan.title, 'Rescan only this folder');
+  click(musicRescan);
+  assert.deepEqual(onRescan.mock.calls[0].arguments, [music.id]);
+
+  session.setFolders([music, books, videos]);
+  const rescanAll = byText(host, 'Rescan all folders');
+  assert.ok(visible(rescanAll));
+  click(rescanAll);
+  assert.equal(onRescanAll.mock.callCount(), 1);
+
+  const offlineRescan = host.descendants().find((node) => node.getAttribute('aria-label') === 'Rescan Videos');
+  assert.equal(offlineRescan.disabled, true);
+  assert.equal(offlineRescan.title, 'Folder is not connected');
+  click(offlineRescan);
+  assert.equal(onRescan.mock.callCount(), 1);
+
+  session.setScanning(true);
+  assert.equal(rescanAll.disabled, true);
+  assert.equal(host.descendants().find((node) => node.getAttribute('aria-label') === 'Rescan Audiobooks').disabled, true);
+  session.setScanning(false);
+  assert.equal(rescanAll.disabled, false);
+});

@@ -184,6 +184,24 @@
 .computer-poster img { object-fit: contain; }
 .computer-poster:has(img.loaded) > .placeholder { visibility: hidden; }
 .computer-cover img { transition: none; }
+:is(.computer-album-hero, .computer-movie-side, .computer-rail-card) .computer-poster:has(> img.loaded) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border-color: transparent;
+}
+:is(.computer-album-hero, .computer-movie-side, .computer-rail-card) .computer-poster > img.loaded {
+  position: static;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius-sm);
+}
+.computer-album-hero .computer-poster > img.loaded {
+  border-radius: var(--radius);
+}
 
 .computer-card-body {
   display: grid;
@@ -572,6 +590,9 @@
   grid-template-columns: 62px minmax(0, 1fr);
   align-items: center;
   padding-inline-start: 3px;
+}
+.computer-artist-albums .computer-cover {
+  border-radius: var(--radius-sm);
 }
 .computer-artist-albums .computer-card-body { grid-template-rows: 32px 26px; }
 .computer-artist-albums .computer-card-artist { display: none; }

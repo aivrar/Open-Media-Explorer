@@ -104,6 +104,7 @@ function fakeLibrary(t, initial) {
     foldersChanged: t.mock.fn((folders) => change({ folders })),
     rescan: t.mock.fn(),
     rescanFolder: t.mock.fn(),
+    rescanFolders: t.mock.fn(),
     cancel: t.mock.fn(),
     retry: t.mock.fn(),
     refreshAvailability: t.mock.fn(),
@@ -244,8 +245,8 @@ test('empty state, folder toggle, scan phases, Retry and FFmpeg hint', async (t)
   assert.ok(isVisible(text(host, 'Connection lost.')));
   event(text(host, 'Retry'));
   assert.equal(library.retry.mock.callCount(), 1);
-  const rescan = text(host, 'Rescan');
-  assert.equal(rescan.title, 'Look for new, changed and removed files');
+  const rescan = text(host, 'Rescan all');
+  assert.equal(rescan.title, 'Rescan all saved folders');
   event(rescan);
   assert.equal(library.rescan.mock.callCount(), 1);
 });
@@ -3132,4 +3133,120 @@ test('Issue 6: single-book Audiobook folders skip the intermediary table while m
   event(text(host, 'Back'));
   assert.ok(labelled(host, 'Folder path'));
   assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['Dune Messiah', 'Dune']);
+});
+
+test('toolbar Rescan targets the active tab, folder, subfolder, or single book instead of scanning all roots', (t) => {
+  const roots = [
+    { id: 'music', path: 'D:\\Music', available: true },
+    { id: 'videos', path: 'D:\\Videos', available: true },
+    { id: 'books', path: 'D:\\Audiobooks', available: true },
+    { id: 'extra', path: 'E:\\MoreBooks', available: true },
+  ];
+  const items = [
+    audio('Song 1', { folder: 'music', rel: 'Rock/Song 1.mp3' }),
+    { id: 'vid1', kind: 'video', folder: 'videos', title: 'Movie', rel: 'Action/Movie.mp4', duration: 3600, ext: 'mp4', probed: true },
+    audio('Part 1', { folder: 'books', ext: 'm4b', album: 'Dune', artist: 'Frank Herbert', rel: 'Frank Herbert/Dune/01.m4b', duration: 1800 }),
+    audio('Part 2', { folder: 'books', ext: 'm4b', album: 'Dune', artist: 'Frank Herbert', rel: 'Frank Herbert/Dune/02.m4b', duration: 1800 }),
+    audio('Other', { folder: 'books', ext: 'm4b', album: 'Dune Messiah', artist: 'Frank Herbert', rel: 'Frank Herbert/Messiah/01.m4b', duration: 1800 }),
+  ];
+  const { host, library } = setup(t, { folders: roots, items });
+  const toolbarRescan = () => klass(host, 'computer-scan').children.find((node) => node.tagName === 'BUTTON' && node.textContent !== 'Cancel');
+
+  // Music tab top level only has songs in D:\Music -> Rescan music (only 'music', never full rescan).
+  event(text(host, 'Music 1'));
+  assert.equal(toolbarRescan().textContent, 'Rescan music');
+  assert.equal(toolbarRescan().title, 'Rescan folders with music (Music)');
+  event(toolbarRescan());
+  assert.deepEqual(library.rescanFolder.mock.calls.at(-1).arguments, ['music']);
+  assert.equal(library.rescan.mock.callCount(), 0);
+
+  // Audiobooks tab top level only has books in D:\Audiobooks -> Rescan audiobooks.
+  event(text(host, 'Audiobooks 3'));
+  assert.equal(toolbarRescan().textContent, 'Rescan audiobooks');
+  assert.equal(toolbarRescan().title, 'Rescan folders with audiobooks (Audiobooks)');
+  event(toolbarRescan());
+  assert.deepEqual(library.rescanFolder.mock.calls.at(-1).arguments, ['books']);
+  assert.equal(library.rescan.mock.callCount(), 0);
+
+  // Inside a single audiobook page -> Rescan folder scoped to that book's subfolder.
+  select(host, 'Audiobook view', 'books');
+  event(cardsOf(host).find((card) => text(card, 'Dune')));
+  assert.equal(toolbarRescan().textContent, 'Rescan folder');
+  assert.equal(toolbarRescan().title, 'Rescan only "Dune"');
+  event(toolbarRescan());
+  assert.deepEqual(library.rescanFolder.mock.calls.at(-1).arguments, ['books', 'Frank Herbert/Dune']);
+  assert.equal(library.rescan.mock.callCount(), 0);
+
+  // Inside an Audiobooks folder/subfolder -> Rescan folder scoped to that subfolder.
+  select(host, 'Audiobook view', 'folders');
+  event(cardsOf(host).find((card) => text(card, 'Frank Herbert')));
+  assert.equal(toolbarRescan().textContent, 'Rescan folder');
+  assert.equal(toolbarRescan().title, 'Rescan only "Frank Herbert"');
+  event(toolbarRescan());
+  assert.deepEqual(library.rescanFolder.mock.calls.at(-1).arguments, ['books', 'Frank Herbert']);
+  assert.equal(library.rescan.mock.callCount(), 0);
+
+  // Videos tab top level -> Rescan videos scoped only to D:\Videos.
+  event(text(host, 'Videos 1'));
+  assert.equal(toolbarRescan().textContent, 'Rescan videos');
+  assert.equal(toolbarRescan().title, 'Rescan folders with videos (Videos)');
+  event(toolbarRescan());
+  assert.deepEqual(library.rescanFolder.mock.calls.at(-1).arguments, ['videos']);
+  assert.equal(library.rescan.mock.callCount(), 0);
+
+  // Multiple audiobook folders (2 of 4 roots) -> rescanFolders(['books', 'extra']).
+  library.change({
+    items: [
+      ...items,
+      audio('Extra Book', { folder: 'extra', ext: 'm4b', album: 'Extra', artist: 'Someone', rel: 'Extra.m4b', duration: 1800 }),
+    ],
+  });
+  event(text(host, 'Audiobooks 4'));
+  select(host, 'Audiobook view', 'books');
+  assert.equal(toolbarRescan().textContent, 'Rescan audiobooks');
+  assert.equal(toolbarRescan().title, 'Rescan folders with audiobooks (Audiobooks, MoreBooks)');
+  event(toolbarRescan());
+  assert.deepEqual(library.rescanFolders.mock.calls.at(-1).arguments, [['books', 'extra']]);
+  assert.equal(library.rescan.mock.callCount(), 0);
+});
+
+test('Folders pop-out panel exposes per-folder Rescan and Rescan all folders actions', (t) => {
+  const roots = [
+    { id: 'music', path: 'D:\\Music', available: true },
+    { id: 'books', path: 'D:\\Audiobooks', available: true },
+    { id: 'offline', path: 'E:\\External', available: false },
+  ];
+  const { host, library } = setup(t, {
+    folders: roots,
+    items: [audio('Song 1', { folder: 'music', rel: 'Song 1.mp3' })],
+  });
+  const toggle = klass(host, 'computer-toolbar').children.find((node) => node.textContent === 'Folders (3)');
+  event(toggle);
+  const panel = klass(host, 'computer-folders');
+  assert.equal(panel.hidden, false);
+
+  const rescanAll = text(panel, 'Rescan all folders');
+  assert.ok(isVisible(rescanAll));
+  event(rescanAll);
+  assert.equal(library.rescan.mock.callCount(), 1);
+
+  const rescanBooks = labelled(panel, 'Rescan Audiobooks');
+  assert.equal(rescanBooks.title, 'Rescan only this folder');
+  assert.equal(rescanBooks.disabled, false);
+  event(rescanBooks);
+  assert.deepEqual(library.rescanFolder.mock.calls.at(-1).arguments, ['books']);
+
+  const rescanOffline = labelled(panel, 'Rescan External');
+  assert.equal(rescanOffline.disabled, true);
+  assert.equal(rescanOffline.title, 'Folder is not connected');
+  event(rescanOffline);
+  assert.equal(library.rescanFolder.mock.callCount(), 1);
+
+  // Scanning disables per-folder Rescan and Rescan all folders.
+  library.change({ status: { ...idle, scanning: true, phase: 'walking', files_found: 5 } });
+  assert.equal(rescanBooks.disabled, true);
+  assert.equal(rescanAll.disabled, true);
+  library.change({ status: idle });
+  assert.equal(rescanBooks.disabled, false);
+  assert.equal(rescanAll.disabled, false);
 });

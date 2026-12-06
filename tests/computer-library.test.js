@@ -650,3 +650,48 @@ test('fresh play metadata replaces an unreadable row and clears its missing mark
   assert.equal(app.getComputerLibrary().items[0], fresh);
   assert.equal(app.getComputerLibrary().missingFiles.has('song'), false);
 });
+
+test('visiting Computer with an already-preloaded library does not trigger an unexpected full rescan', async (t) => {
+  const app = setup(t);
+  await app.ensureComputerLibrary();
+  assert.equal(app.getComputerLibrary().items.length, 1);
+  assert.equal(app.deps.startComputerScan.mock.callCount(), 0);
+
+  await app.openComputerLibrary();
+  assert.equal(app.deps.startComputerScan.mock.callCount(), 0);
+  assert.deepEqual(app.calls, ['library', 'status']);
+
+  app.closeComputerLibrary();
+  await app.openComputerLibrary();
+  assert.equal(app.deps.startComputerScan.mock.callCount(), 0);
+});
+
+test('manual scoped rescan clears firstScan so revisiting Computer/Music never fires a full scan', async (t) => {
+  const app = setup(t);
+  await app.rescanFolder('books', 'Dune');
+  assert.equal(app.deps.startComputerScan.mock.callCount(), 1);
+  assert.deepEqual(app.deps.startComputerScan.mock.calls[0].arguments[0], {
+    signal: app.deps.startComputerScan.mock.calls[0].arguments[0].signal,
+    manual: true, folderId: 'books', subdir: 'Dune',
+  });
+
+  app.closeComputerLibrary();
+  await app.openComputerLibrary();
+  assert.equal(app.deps.startComputerScan.mock.callCount(), 1);
+
+  await app.rescanFolders(['books', 'extra']);
+  assert.equal(app.deps.startComputerScan.mock.callCount(), 2);
+  assert.deepEqual(app.deps.startComputerScan.mock.calls[1].arguments[0].folderIds, ['books', 'extra']);
+});
+
+test('missing-file rescan runs non-manually so it never force-reverifies untouched audio tags', async (t) => {
+  const app = setup(t);
+  await app.openComputerLibrary();
+  app.deps.startComputerScan.mock.resetCalls();
+  app.markFileMissing('gone', { folder: 'music', rel: 'Album/gone.mp3' });
+  await settle();
+  assert.equal(app.deps.startComputerScan.mock.callCount(), 1);
+  assert.equal(app.deps.startComputerScan.mock.calls[0].arguments[0].manual, false);
+  assert.equal(app.deps.startComputerScan.mock.calls[0].arguments[0].folderId, 'music');
+  assert.equal(app.deps.startComputerScan.mock.calls[0].arguments[0].subdir, 'Album');
+});

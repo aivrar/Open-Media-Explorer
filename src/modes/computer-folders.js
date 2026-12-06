@@ -9,7 +9,10 @@ export function mountComputerFolders(host, {
   doc = host.ownerDocument,
   initialFolders,
   onFoldersChanged,
+  onRescan,
+  onRescanAll,
   onClose,
+  scanning = false,
   listComputerFolders: listFolders = listComputerFolders,
   addComputerFolder: addFolder = addComputerFolder,
   removeComputerFolder: removeFolder = removeComputerFolder,
@@ -20,6 +23,7 @@ export function mountComputerFolders(host, {
   const { signal } = controller;
   const options = { signal };
   let busy = false;
+  let scanActive = Boolean(scanning);
   let locatingId;
   let rowControls = [];
   let displayedFolders;
@@ -39,6 +43,15 @@ export function mountComputerFolders(host, {
 
   const header = element('div', 'row computer-folders-header');
   const heading = element('h3', '', 'Folders');
+  const rescanAllButton = onRescanAll ? button('Rescan all folders') : null;
+  if (rescanAllButton) {
+    rescanAllButton.title = 'Rescan every saved folder';
+    rescanAllButton.addEventListener('click', () => {
+      if (busy || scanActive || signal.aborted) return;
+      if (!displayedFolders?.some((folder) => folder.available !== false)) return;
+      onRescanAll();
+    });
+  }
   const addButton = button('Add folder...', 'btn btn-primary computer-folder-add');
   header.append(heading, addButton);
   // A floating panel gets its own Close button while it is open (setOpen).
@@ -47,10 +60,15 @@ export function mountComputerFolders(host, {
   closeButton?.setAttribute('aria-label', 'Close folders');
   closeButton?.addEventListener('click', () => onClose());
 
-  function syncClose() {
-    if (!closeButton) return;
-    if (open && displayedFolders?.length > 0) header.append(closeButton);
-    else if (closeButton.parentElement) closeButton.remove();
+  function syncHeaderActions() {
+    const count = displayedFolders?.length || 0;
+    const hasFolders = count > 0;
+    const nodes = [heading];
+    if (rescanAllButton && count >= 2) nodes.push(rescanAllButton);
+    if (hasFolders || displayedFolders == null) nodes.push(addButton);
+    if (closeButton && open && hasFolders) nodes.push(closeButton);
+    header.replaceChildren(...nodes);
+    if (displayedFolders != null && !hasFolders) empty.appendChild(addButton);
   }
 
   const alert = element('div', 'computer-folders-alert');
@@ -82,7 +100,11 @@ export function mountComputerFolders(host, {
 
   function syncControls() {
     for (const control of [addButton, retry, submit, cancel]) control.disabled = busy;
-    for (const { id, row, status, remove, locate, rename } of rowControls) {
+    if (rescanAllButton) {
+      rescanAllButton.disabled = busy || scanActive || !displayedFolders?.some((folder) => folder.available !== false);
+    }
+    for (const { id, row, status, rescan, remove, locate, rename, available } of rowControls) {
+      if (rescan) rescan.disabled = busy || scanActive || available === false;
       remove.disabled = busy;
       if (rename) rename.disabled = busy;
       if (!locate) continue;
@@ -147,6 +169,18 @@ export function mountComputerFolders(host, {
       const status = element('span', 'computer-folder-status', 'Not connected');
       if (available !== false) status.setAttribute('aria-hidden', 'true');
 
+      let rescan;
+      if (onRescan) {
+        rescan = button('Rescan');
+        rescan.setAttribute('aria-label', `Rescan ${custom || defaultTitle}`);
+        rescan.title = available === false ? 'Folder is not connected' : 'Rescan only this folder';
+        rescan.disabled = available === false;
+        rescan.addEventListener('click', () => {
+          if (busy || scanActive || available === false || signal.aborted) return;
+          onRescan(id);
+        });
+      }
+
       const rename = button('Rename');
       rename.setAttribute('aria-label', `Rename ${custom || defaultTitle}`);
       rename.title = 'Set a custom display name for this folder (does not rename on disk)';
@@ -175,7 +209,9 @@ export function mountComputerFolders(host, {
         },
         (error) => showError(error, 'The folder could not be removed.', remove),
       ));
-      row.append(info, status, rename);
+      row.append(info, status);
+      if (rescan) row.append(rescan);
+      row.append(rename);
       let locate;
       if (available === false) {
         locate = button('Locate...');
@@ -246,22 +282,19 @@ export function mountComputerFolders(host, {
         });
         row.append(rForm);
       }
-      rowControls.push({ id, row, status, remove, locate, rename });
+      rowControls.push({ id, row, status, rescan, remove, locate, rename, available });
       return row;
     });
     list.replaceChildren(...rows);
-    syncControls();
 
     heading.textContent = `Folders (${folders.length})`;
     loading.hidden = true;
     retry.hidden = true;
     alert.textContent = '';
     const hasFolders = folders.length > 0;
-    if (empty.hidden !== hasFolders) {
-      empty.hidden = hasFolders;
-      (hasFolders ? header : empty).appendChild(addButton);
-    }
-    syncClose();
+    empty.hidden = hasFolders;
+    syncHeaderActions();
+    syncControls();
   }
 
   function applyChange(data) {
@@ -357,10 +390,16 @@ export function mountComputerFolders(host, {
     refresh,
     refreshNames() { if (!signal.aborted && displayedFolders) showFolders({ folders: displayedFolders }, true); },
     setFolders(folders) { if (!signal.aborted) showFolders({ folders }); },
+    setScanning(next) {
+      const active = Boolean(next);
+      if (signal.aborted || scanActive === active) return;
+      scanActive = active;
+      syncControls();
+    },
     setOpen(next) {
       if (signal.aborted || open === Boolean(next)) return;
       open = Boolean(next);
-      syncClose();
+      syncHeaderActions();
     },
     destroy() {
       if (signal.aborted) return;

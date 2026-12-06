@@ -4,6 +4,29 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.20 (2026-12-06)
+
+**Now Playing full-width waveform & floating chapter hover card:** a new **Full-width waveform**
+toggle in **Now Playing -> Options** docks a high-resolution (up to 360 bars) seekbar across the
+bottom of Now Playing for seekable media, hides automatically on live Radio/TV streams, hides the
+duplicate mini waveform in the bottom player bar (`#app[data-wide-waveform="true"]`), and works
+even when the bottom player bar is collapsed. Hovering either the wide waveform or the bottom
+player bar waveform shows a floating **Chapter Hover Card** with chapter number, title, time range,
+duration, and diamond/tick chapter markers with gentle snapping on audiobooks, chaptered MKVs, and
+podcasts (or a compact timestamp pill on non-chaptered tracks). A new **Show Surprise me** toggle
+in **Now Playing -> Options** (OFF by default) keeps the bottom of Now Playing clean until opted
+in. **Targeted Computer rescans:** the toolbar **Rescan** button is now context-aware (`Rescan
+folder`, `Rescan audiobooks`, `Rescan videos`, `Rescan music`, or `Rescan all`), every saved folder
+row in **Folders (N)** has a per-folder **Rescan** button alongside a **Rescan all folders** header
+action, and five causes of unexpected full rescans when visiting Computer / Music were fixed.
+**Consistent rounded artwork corners:** non-square audiobook covers and movie posters across Now
+Playing, Tuner, the player bar, Computer, and Library now hug their natural aspect ratio with
+uniform rounded corners and zero cropping. (Also rolls up v0.2.19's dynamic online playlists,
+upgraded Subtitles & Audio track popovers, auto-scrolling player-bar errors, single-book Audiobook
+shortcut, Music overview cleanup, and `"Playing a converted copy"` tooltip into the public GitHub
+Release.)
+[Release notes](../RELEASE_NOTES_0.2.20.md)
+
 ## v0.2.19 (2026-12-06)
 
 **Dynamic online playlists:** pasting a GitHub `/blob/`, `/raw/`, or Gist playlist link into

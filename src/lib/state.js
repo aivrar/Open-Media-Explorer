@@ -194,7 +194,9 @@ const DEFAULT_SETTINGS = {
   tunerStations: true,
   tunerShuffle: false,
   nowPlayingSurprise: false,
+  nowPlayingShowSurprise: false,
   nowPlayingWikipedia: true,
+  nowPlayingWideWaveform: false,
   libraryCardSize: 'default',
   hideFavoriteMoveButtons: false,
   pictureFineTune: false,
@@ -290,7 +292,9 @@ export function normalizeSettings(value) {
     tunerStations: source.tunerStations !== false,
     tunerShuffle: source.tunerShuffle === true,
     nowPlayingSurprise: source.nowPlayingSurprise === true,
+    nowPlayingShowSurprise: source.nowPlayingShowSurprise === true,
     nowPlayingWikipedia: source.nowPlayingWikipedia !== false,
+    nowPlayingWideWaveform: source.nowPlayingWideWaveform === true,
     libraryCardSize: normalizeLibraryCardSize(source.libraryCardSize),
     hideFavoriteMoveButtons: source.hideFavoriteMoveButtons === true,
     pictureFineTune: source.pictureFineTune === true,
@@ -1383,7 +1387,9 @@ function extraSettings(settings) {
     tunerStations: settings.tunerStations !== false,
     tunerShuffle: settings.tunerShuffle === true,
     nowPlayingSurprise: settings.nowPlayingSurprise === true,
+    nowPlayingShowSurprise: settings.nowPlayingShowSurprise === true,
     nowPlayingWikipedia: settings.nowPlayingWikipedia !== false,
+    nowPlayingWideWaveform: settings.nowPlayingWideWaveform === true,
     libraryCardSize: normalizeLibraryCardSize(settings.libraryCardSize),
     hideFavoriteMoveButtons: settings.hideFavoriteMoveButtons === true,
     pictureFineTune: settings.pictureFineTune === true,
@@ -1421,7 +1427,8 @@ export function saveSettings(partial, authorization = null) {
   state.settings = normalizeSettings({ ...currentSettings, ...requested });
   try {
     const {
-      tunerToneKnobs, tunerStations, tunerShuffle, nowPlayingSurprise, nowPlayingWikipedia,
+      tunerToneKnobs, tunerStations, tunerShuffle, nowPlayingSurprise, nowPlayingShowSurprise,
+      nowPlayingWikipedia, nowPlayingWideWaveform,
       libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
       loudnessEnabled, loudnessScheduleEnabled, loudnessScheduleStart, loudnessScheduleEnd, loudnessOverrideUntil,
       volumeLevelling, levellingPreamp, ...legacySettings
@@ -1431,7 +1438,8 @@ export function saveSettings(partial, authorization = null) {
     savedSettingsRaw = raw;
     const updates = Object.fromEntries(
       Object.entries({
-        tunerToneKnobs, tunerStations, tunerShuffle, nowPlayingSurprise, nowPlayingWikipedia,
+        tunerToneKnobs, tunerStations, tunerShuffle, nowPlayingSurprise, nowPlayingShowSurprise,
+        nowPlayingWikipedia, nowPlayingWideWaveform,
         libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
         loudnessEnabled, loudnessScheduleEnabled, loudnessScheduleStart, loudnessScheduleEnd, loudnessOverrideUntil,
         volumeLevelling, levellingPreamp,
