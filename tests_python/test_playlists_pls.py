@@ -156,7 +156,7 @@ class PlsTests(unittest.TestCase):
         self.assertEqual([item['stream_url'] for item in saved['playlist']['items']],
                          ['https://cdn.example.org/lists/streams/live', 'https://other.example.org/a.aac'])
         self.assertTrue(records[0]['text'].startswith('#EXTM3U\n'))
-        self.assertEqual(set(records[0]), {'id', 'name', 'text', 'default_type', 'base_url'})
+        self.assertEqual(set(records[0]), {'id', 'name', 'text', 'default_type', 'base_url', 'source_url', 'refresh_mode', 'refreshed_at'})
         self.assertEqual(store.list()[0]['items'], saved['playlist']['items'])
 
     def test_pls_link_saved_as_a_single_channel_is_refused(self):

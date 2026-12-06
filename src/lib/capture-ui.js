@@ -56,6 +56,26 @@ function setData(node, key, value) {
   if (node && node.dataset[key] !== next) node.dataset[key] = next;
 }
 
+function setCssVar(node, name, value) {
+  const style = node?.style;
+  if (!style) return;
+  if (typeof style.setProperty === 'function') {
+    if (style.getPropertyValue?.(name) !== value) style.setProperty(name, value);
+  } else if (style[name] !== value) {
+    style[name] = value;
+  }
+}
+
+function clearCssVar(node, name) {
+  const style = node?.style;
+  if (!style) return;
+  if (typeof style.removeProperty === 'function') {
+    if (style.getPropertyValue?.(name)) style.removeProperty(name);
+  } else if (name in style) {
+    delete style[name];
+  }
+}
+
 function installConfirmation(destination) {
   const location = destination === 'portable'
     ? 'the tools folder next to World Media'
@@ -239,6 +259,37 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
     return view;
   }
 
+  function syncStatusOverflow() {
+    if (elements.status.hidden || !elements.statusText.textContent) {
+      if (elements.status.classList.contains('is-overflowing')) {
+        elements.status.classList.remove('is-overflowing');
+      }
+      clearCssVar(elements.status, '--overflow-px');
+      clearCssVar(elements.status, '--overflow-duration');
+      return;
+    }
+    const visibleWidth = elements.status.clientWidth > 0
+      ? elements.status.clientWidth
+      : (elements.statusText.clientWidth || 0);
+    const contentWidth = elements.statusText.scrollWidth || 0;
+    const overflow = visibleWidth > 0 ? Math.ceil(contentWidth - visibleWidth) : 0;
+    if (overflow > 2) {
+      const travel = overflow + 14;
+      const duration = Math.min(24, Math.max(6, Math.round((travel / 35) * 10) / 10));
+      setCssVar(elements.status, '--overflow-px', `${travel}px`);
+      setCssVar(elements.status, '--overflow-duration', `${duration}s`);
+      if (!elements.status.classList.contains('is-overflowing')) {
+        elements.status.classList.add('is-overflowing');
+      }
+    } else {
+      if (elements.status.classList.contains('is-overflowing')) {
+        elements.status.classList.remove('is-overflowing');
+      }
+      clearCssVar(elements.status, '--overflow-px');
+      clearCssVar(elements.status, '--overflow-duration');
+    }
+  }
+
   function render() {
     const view = viewForCurrent();
     const hasActiveCapture = jobs.some(
@@ -297,7 +348,9 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
     setProp(elements.status, 'hidden', !notice);
     setData(elements.status, 'tone', view.tone);
     setProp(elements.status, 'title', full);
+    setProp(elements.statusText, 'title', full);
     setText(elements.statusText, notice);
+    syncStatusOverflow();
     // Accessible name stays the full sentence when the visible line is
     // shorter. The element is not a live region; the polite announcement
     // already speaks `status`. aria-label covers reading the status itself.
@@ -714,10 +767,13 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
     }
   }));
   const onFocus = () => refresh();
+  const onResize = () => syncStatusOverflow();
   const onVisibility = () => {
     if (document.visibilityState === 'visible') refresh();
   };
-  globalThis.addEventListener?.('focus', onFocus);
+  const host = typeof window?.addEventListener === 'function' ? window : globalThis;
+  host.addEventListener?.('focus', onFocus);
+  host.addEventListener?.('resize', onResize);
   document.addEventListener('visibilitychange', onVisibility);
   elements.primary.dataset.captureUiMounted = 'true';
   render();
@@ -734,7 +790,8 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
       installWait?.abort();
       window.clearTimeout(timer);
       for (const unsubscribe of unsubscribers) unsubscribe();
-      globalThis.removeEventListener?.('focus', onFocus);
+      host.removeEventListener?.('focus', onFocus);
+      host.removeEventListener?.('resize', onResize);
       document.removeEventListener('visibilitychange', onVisibility);
     },
   };

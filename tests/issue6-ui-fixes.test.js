@@ -513,3 +513,22 @@ test('Issue 6: the dial itself still tunes, so the harness can see a tune', () =
   context.step(1);
   assert.equal(calls.tunes, 1);
 });
+
+// ---- Player bar popovers & capture error scrolling ----
+
+test('Issue 6: track menus use generous sizing, row dividers, and numbered audio columns', () => {
+  const css = read('styles/base.css');
+  assert.match(css, /\.player-track-menu \{[^}]*max-height: min\(68vh, calc\(100vh - var\(--player-h\) - 20px\)\);/);
+  assert.match(css, /#player-audio-menu \{[^}]*min-width: 220px;[^}]*max-width: min\(440px, calc\(100vw - 24px\)\);/);
+  assert.match(css, /\.player-track-menu button \+ button \{[^}]*border-top: 1px solid /);
+  assert.match(css, /\.player-track-menu\.is-numbered button \{[^}]*grid-template-columns: 2em minmax\(0, 1fr\) 2\.5em;/);
+  assert.match(css, /\.player-track-menu\.is-numbered button > \.player-track-num \{[^}]*font-variant-numeric: tabular-nums;/);
+});
+
+test('Issue 6: overflowing capture error text scrolls smoothly, pauses on hover, and respects reduced motion', () => {
+  const css = read('styles/base.css');
+  assert.match(css, /\.player-capture-status\.is-overflowing #player-capture-status-text \{[^}]*animation: capture-status-scroll var\(--overflow-duration, 8s\) linear infinite;/);
+  assert.match(css, /\.player-capture-status\.is-overflowing:is\(:hover, :focus-within\) #player-capture-status-text \{[^}]*animation-play-state: paused;/);
+  assert.match(css, /@keyframes capture-status-scroll \{[\s\S]*?var\(--overflow-px, 0px\)/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.player-capture-status\.is-overflowing #player-capture-status-text \{[^}]*animation: none;/);
+});

@@ -4,6 +4,24 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.19 (2026-12-06)
+
+**Dynamic online playlists:** pasting a GitHub `/blob/`, `/raw/`, or Gist playlist link into
+**Library -> My Playlists -> Add link** automatically converts it to its raw URL and saves a
+live-refreshable M3U/PLS/XSPF subscription (`source_url`, `refresh_mode`, `refreshed_at`) with a
+status bar, one-click **Refresh**, and **Auto-refresh** schedule (`On launch`, `Every 6h`,
+`Daily`, or `Manual`). Smart in-place refresh matches items across rotating query tokens (such as
+`?jwt=...`), `tvg-id`, and title/group so stable item IDs and saved **Favorites** (custom names,
+categories, EQ curves, and backup streams) stay intact while stream URLs update automatically, and
+failed fetches keep existing items intact. **Subtitles & Audio track popovers** now sit 8 px above
+the player bar border with taller/wider menus (`#player-audio-menu` up to `440px`), `1.` / `2.` /
+`3.` audio numbering, subtle row dividers, and deduplicated `Track N:` prefixes. Long player-bar
+capture/error messages show a full tooltip and auto-scroll horizontally when truncated (pausing on
+hover and respecting reduced motion). Single-book **Audiobooks** folders jump straight to the
+Book/Chapters page, the duplicate `Shuffle all` button was removed from Computer -> Music `Your
+music`, and **Now Playing** gained an explanatory `"Playing a converted copy"` tooltip.
+[Release notes](../RELEASE_NOTES_0.2.19.md)
+
 ## v0.2.18 (2026-12-06)
 
 **Faster staggered backup-stream failover:** user backup streams (`addresses.ordered`) now launch in a

@@ -285,7 +285,7 @@ class XspfTests(unittest.TestCase):
         # With no name typed, the playlist's own title is used instead of the host name.
         self.assertEqual(saved['playlist']['name'], 'My Stations')
         self.assertTrue(records[0]['text'].startswith('#EXTM3U\n'))
-        self.assertEqual(set(records[0]), {'id', 'name', 'text', 'default_type', 'base_url'})
+        self.assertEqual(set(records[0]), {'id', 'name', 'text', 'default_type', 'base_url', 'source_url', 'refresh_mode', 'refreshed_at'})
         self.assertEqual(store.list()[0]['items'], items)
 
     def test_typed_name_beats_the_xspf_title(self):

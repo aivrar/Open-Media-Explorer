@@ -334,7 +334,6 @@ export function renderComputer(host, {
     },
     nowPlaying: playingInRail,
     overview: musicOverview,
-    onShuffleAll: shuffleEverything,
     onDockChange() {
       if (searchingTiles() && !options.signal.aborted) render(false, screenLocation());
     },
@@ -409,7 +408,6 @@ export function renderComputer(host, {
         length: length && `${length} in total`,
         // Newest year first, then the most recently added files on top.
         recent: newestAlbums(albums).sort((a, b) => (Number(b.added) || 0) - (Number(a.added) || 0)).slice(0, 12),
-        canShuffle: music.some(shufflable),
       };
     }
     const folderCount = snapshot.folders?.length || 0;

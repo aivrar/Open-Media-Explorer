@@ -738,3 +738,76 @@ test('capture button hides dynamically when unavailable (idle, Browser, non-down
     resetControlSession();
   }
 });
+
+test('Issue 6: truncated capture/error status sets full title tooltips and toggles overflow scrolling', async () => {
+  const previous = {
+    document: globalThis.document,
+    window: globalThis.window,
+    localStorage: globalThis.localStorage,
+  };
+  const { elements, document } = createPlayerDom();
+  document.visibilityState = 'visible';
+  const win = Object.assign(new EventTarget(), { setTimeout, clearTimeout });
+  globalThis.document = document;
+  globalThis.window = win;
+  globalThis.localStorage = memoryStorage();
+  const longError = 'Error opening input files: Invalid data found when processing input';
+  let jobs = [{
+    id: 'job_failed_long', kind: 'record-video', state: 'failed', title: 'Live TV',
+    item_id: 'tv:long-error', error: { message: longError },
+  }];
+  const fetchImpl = async (path) => {
+    if (path === '/api/v1/session') return response({ token: 'overflow-token' });
+    if (path === '/api/v1/jobs') return response({ jobs });
+    if (path === '/api/v1/ffmpeg/status') return response({ state: 'ready' });
+    throw new Error(`unexpected route ${path}`);
+  };
+  resetControlSession();
+  saveSettings({ recordingEnabled: true });
+  setCurrentItem({
+    id: 'tv:long-error', title: 'Live TV', source: 'iptv-org',
+    delivery: 'live', stream_url: 'https://tv.example/live.m3u8',
+    stream_kind: 'hls', type: 'tv', content_rating: 'not-explicit',
+  });
+  const status = elements['player-capture-status'];
+  const statusText = elements['player-capture-status-text'];
+  status.clientWidth = 200;
+  statusText.clientWidth = 200;
+  statusText.scrollWidth = 390;
+
+  const controller = initCaptureUi({ fetchImpl, confirmImpl: () => false });
+  try {
+    await controller.refresh();
+    assert.equal(status.hidden, false);
+    assert.equal(status.dataset.tone, 'danger');
+    assert.equal(status.title, longError);
+    assert.equal(statusText.title, longError);
+    assert.equal(status.classList.contains('is-overflowing'), true);
+    assert.equal(status.style['--overflow-px'], '204px');
+    assert.match(status.style['--overflow-duration'], /^\d+(?:\.\d+)?s$/);
+
+    // Widening container clears overflow scrolling on resize.
+    status.clientWidth = 420;
+    statusText.clientWidth = 420;
+    win.dispatchEvent(new Event('resize'));
+    assert.equal(status.classList.contains('is-overflowing'), false);
+    assert.equal(status.style['--overflow-px'], undefined);
+    assert.equal(status.style['--overflow-duration'], undefined);
+
+    // Narrowing again re-enables overflow scrolling, and clearing jobs clears it.
+    status.clientWidth = 180;
+    statusText.clientWidth = 180;
+    win.dispatchEvent(new Event('resize'));
+    assert.equal(status.classList.contains('is-overflowing'), true);
+    jobs = [];
+    await controller.refresh();
+    assert.equal(status.hidden, true);
+    assert.equal(status.classList.contains('is-overflowing'), false);
+    assert.equal(status.style['--overflow-px'], undefined);
+  } finally {
+    controller.destroy();
+    setCurrentItem(null);
+    Object.assign(globalThis, previous);
+    resetControlSession();
+  }
+});

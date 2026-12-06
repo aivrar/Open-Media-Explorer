@@ -365,9 +365,15 @@ export const folderPlaybackEntries = (folder) => folder.entries.slice(folder.sta
 const folderCount = (folder) => folder.trackCount || folder.end - folder.start;
 const folderBooks = new WeakMap();
 // Audiobook folders count books, not files: a ten-part book is one book.
-function folderBookCount(folder) {
-  if (!folderBooks.has(folder)) folderBooks.set(folder, booksOf(folder.entries.slice(folder.start, folder.end)).length);
+function folderBooksFor(folder) {
+  if (!folderBooks.has(folder)) folderBooks.set(folder, booksOf(folder.entries.slice(folder.start, folder.end)));
   return folderBooks.get(folder);
+}
+const folderBookCount = (folder) => folderBooksFor(folder).length;
+function singleBookInFolder(folder) {
+  if (!folder || folder.children.size > 0) return null;
+  const books = folderBooksFor(folder);
+  return books.length === 1 && books[0].entries.length > 0 ? books[0] : null;
 }
 
 function playFolderRow(play, entries, index, fallbackFolder = null) {
@@ -511,9 +517,12 @@ export function mountFolderBrowser(host, tree, folder, {
       subtitle: searchingFolders ? directory.parent?.path : undefined,
       facts: directory.offline ? 'Not connected' : pluralCount(countOf(directory), noun),
     }),
-    onOpen: (directory, index) => open('folder', directory.key, {
-      ...remember(grid, directory, index, 'folders'), filesTop: table.viewport.scrollTop,
-    }),
+    onOpen: (directory, index) => {
+      const origin = { ...remember(grid, directory, index, 'folders'), filesTop: table.viewport.scrollTop };
+      const singleBook = isBooks && openBook ? singleBookInFolder(directory) : null;
+      if (singleBook) return openBook(singleBook.entries[0], origin);
+      return open('folder', directory.key, origin);
+    },
     ...tileActions,
   });
   if (tileActions) {

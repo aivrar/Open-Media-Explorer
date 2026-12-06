@@ -2813,7 +2813,7 @@ test('Audiobooks switch between Books, Authors, Genres and Folders and sort book
   event(text(host, 'Back'));
   assert.deepEqual(cardTitles(host), ['Fantasy', 'Mystery']);
 
-  // Folders skip a single empty root, count books, drill in with breadcrumbs and open a file's book.
+  // Folders skip a single empty root, count books, drill in with breadcrumbs and open single-book folders directly.
   select(host, 'Audiobook view', 'folders');
   assert.deepEqual(cardTitles(host), ['Books']);
   assert.equal(klass(cardsOf(host)[0], 'computer-card-facts').textContent, '3 books');
@@ -2821,20 +2821,22 @@ test('Audiobooks switch between Books, Authors, Genres and Folders and sort book
   assert.deepEqual(cardTitles(host), ['Ann', 'Bob']);
   assert.deepEqual(cardsOf(host).map((card) => klass(card, 'computer-card-facts').textContent), ['2 books', '1 book']);
   event(cardsOf(host).find((card) => text(card, 'Bob')));
-  event(cardsOf(host).find((card) => text(card, 'Middle')));
   assert.ok(labelled(host, 'Folder path'));
-  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['m1', 'm2']);
+  assert.deepEqual(cardTitles(host), ['Middle']);
   event(text(host, 'Play folder'));
   assert.deepEqual(play.mock.calls[1].arguments.slice(0, 2), [middle, 0]);
   // A folder holding one book plays as that book, so its resume follows the book.
   assert.equal(play.mock.calls[1].arguments[2]?.bookKey, '["middle","bob writer"]');
-  event(tableRows(host)[1], 'keydown', { key: 'Enter' });
-  assert.ok(regions(host, 'Book files'), 'a file opens its book page');
+  event(cardsOf(host).find((card) => text(card, 'Middle')));
+  assert.ok(regions(host, 'Book files'), 'a single-book leaf folder opens its book page directly');
+  assert.equal(labelled(host, 'Folder path'), undefined);
+  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['m1', 'm2']);
   assert.equal(play.mock.callCount(), 2);
   event(text(host, 'Back'));
   assert.equal(regions(host, 'Book files'), undefined);
   assert.ok(text(host, 'Play folder'));
-  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['m1', 'm2']);
+  assert.deepEqual(cardTitles(host), ['Middle']);
+  assert.ok(text(doc.activeElement, 'Middle'));
 
   // The saved view comes back on the next visit; other kinds hide the view menu.
   event(text(host, 'Music 1'));
@@ -3066,4 +3068,68 @@ test('Discussion #8: Video titles switch Movies, All videos, Shows and video fol
   assert.equal(isVisible(labelled(host, 'Video titles')), false);
   mount();
   assert.equal(labelled(host, 'Video titles').value, 'filename');
+});
+
+test('Issue 6: single-book Audiobook folders skip the intermediary table while multi-book and nested folders open normally', (t) => {
+  bookStorage(t);
+  const psycho = audio('American Psycho', {
+    album: 'American Psycho', artist: 'Bret Easton Ellis', ext: 'm4b',
+    rel: 'Audiobooks/Bret Easton Ellis/American Psycho.m4b', duration: 54_000,
+    chapters: [{ start: 0, title: 'Chapter 1' }, { start: 600, title: 'Chapter 2' }],
+  });
+  const dune1 = audio('Dune', {
+    album: 'Dune', artist: 'Frank Herbert', ext: 'm4b',
+    rel: 'Audiobooks/Frank Herbert/Dune.m4b', duration: 75_000,
+  });
+  const dune2 = audio('Dune Messiah', {
+    album: 'Dune Messiah', artist: 'Frank Herbert', ext: 'm4b',
+    rel: 'Audiobooks/Frank Herbert/Dune Messiah.m4b', duration: 32_000,
+  });
+  const multiPart = [1, 2].map((track) => audio(`Part ${track}`, {
+    album: 'Multi Part', artist: 'Bob Writer', genre: 'Audiobook', ext: 'mp3', track,
+    rel: `Audiobooks/Bob/Multi Part/0${track}.mp3`, duration: 3_600,
+  }));
+  const { host, doc } = setup(t, { items: [psycho, dune1, dune2, ...multiPart] });
+  event(text(host, 'Audiobooks 5'));
+  select(host, 'Audiobook view', 'folders');
+  assert.deepEqual(cardTitles(host), ['Audiobooks']);
+  event(cardsOf(host).find((card) => text(card, 'Audiobooks')));
+  assert.deepEqual(cardTitles(host), ['Bob', 'Bret Easton Ellis', 'Frank Herbert']);
+  assert.deepEqual(cardsOf(host).map((card) => klass(card, 'computer-card-facts').textContent),
+    ['1 book', '1 book', '2 books']);
+
+  // Single-file 1-book folder with no subfolders skips the 1-row table straight to Chapters.
+  event(cardsOf(host).find((card) => text(card, 'Bret Easton Ellis')));
+  assert.ok(regions(host, 'Chapters'), 'opens Book/Chapter view directly');
+  assert.equal(labelled(host, 'Folder path'), undefined, 'skips intermediary folder table');
+  assert.ok(text(host, 'American Psycho'));
+  // Back returns cleanly to the parent Folders grid with no loop.
+  event(text(host, 'Back'));
+  assert.equal(regions(host, 'Chapters'), undefined);
+  assert.deepEqual(cardTitles(host), ['Bob', 'Bret Easton Ellis', 'Frank Herbert']);
+  assert.ok(text(doc.activeElement, 'Bret Easton Ellis'));
+
+  // Folder with a subfolder still opens the folder view; clicking the 1-book leaf opens the Book page.
+  event(cardsOf(host).find((card) => text(card, 'Bob')));
+  assert.ok(labelled(host, 'Folder path'));
+  assert.deepEqual(cardTitles(host), ['Multi Part']);
+  event(cardsOf(host).find((card) => text(card, 'Multi Part')));
+  assert.ok(regions(host, 'Book files'), 'single multi-file book leaf opens Book view directly');
+  assert.equal(labelled(host, 'Folder path'), undefined);
+  event(text(host, 'Back'));
+  assert.ok(labelled(host, 'Folder path'));
+  assert.deepEqual(cardTitles(host), ['Multi Part']);
+  assert.ok(text(doc.activeElement, 'Multi Part'));
+  event(text(host, 'Back'));
+  assert.deepEqual(cardTitles(host), ['Bob', 'Bret Easton Ellis', 'Frank Herbert']);
+
+  // Multi-book folder (2+ books) still opens the folder table normally.
+  event(cardsOf(host).find((card) => text(card, 'Frank Herbert')));
+  assert.ok(labelled(host, 'Folder path'));
+  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['Dune Messiah', 'Dune']);
+  event(tableRows(host)[0], 'keydown', { key: 'Enter' });
+  assert.ok(regions(host, 'Book files'));
+  event(text(host, 'Back'));
+  assert.ok(labelled(host, 'Folder path'));
+  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['Dune Messiah', 'Dune']);
 });

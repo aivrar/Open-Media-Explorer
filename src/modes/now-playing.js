@@ -111,6 +111,8 @@ export const NOW_PLAYING_TEXT = Object.freeze({
   untitled: 'Untitled',
   notYet: 'Not playing yet',
   paused: 'paused',
+  convertedCopyTitle: 'This file uses a format or audio track Windows WebView2 cannot decode directly, '
+    + 'so a temporary compatible copy is streamed with FFmpeg. Your original file is never modified.',
 });
 
 /** The words on the meter customizer under the large meter. */
@@ -592,7 +594,11 @@ export function mountNowPlaying(host, options = {}) {
 
   const details = make('section', 'np-details', { 'aria-labelledby': 'np-details-heading' });
   const facts = make('dl', 'np-facts');
-  const convertedCopy = make('p', '', null, 'Playing a converted copy');
+  const convertedCopy = make('p', 'np-converted-copy', {
+    title: NOW_PLAYING_TEXT.convertedCopyTitle,
+    'aria-label': `Playing a converted copy. ${NOW_PLAYING_TEXT.convertedCopyTitle}`,
+  }, 'Playing a converted copy');
+  convertedCopy.title = NOW_PLAYING_TEXT.convertedCopyTitle;
   const bestHost = make('div', 'np-best');
   const detailsHeading = make('h3', 'np-label', { id: 'np-details-heading' }, NOW_PLAYING_TEXT.detailsHeading);
   append(details, detailsHeading, facts, convertedCopy, bestHost);

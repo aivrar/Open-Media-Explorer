@@ -1128,16 +1128,20 @@ html, body {
   position: fixed;
   inset: auto;
   margin: 0;
-  min-width: 144px;
-  max-width: min(280px, calc(100vw - 16px));
-  max-height: min(18rem, 45vh);
+  min-width: 160px;
+  max-width: min(360px, calc(100vw - 24px));
+  max-height: min(68vh, calc(100vh - var(--player-h) - 20px));
   overflow-y: auto;
-  padding: 4px;
+  padding: 5px;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: var(--bg-elev-2);
   color: var(--text);
   box-shadow: var(--shadow-2);
+}
+#player-audio-menu {
+  min-width: 220px;
+  max-width: min(440px, calc(100vw - 24px));
 }
 .player-track-menu button {
   display: grid;
@@ -1145,19 +1149,52 @@ html, body {
   grid-template-columns: minmax(0, 1fr) 2.5em;
   align-items: center;
   gap: 8px;
-  padding: 7px 8px;
+  padding: 8px 9px;
   border: 0;
   border-radius: 5px;
   background: transparent;
   color: inherit;
   font: inherit;
   font-size: 12px;
+  line-height: 1.35;
   text-align: left;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.player-track-menu button:is(:hover, :focus-visible) { background: var(--bg-elev-3); }
+.player-track-menu button + button {
+  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.player-track-menu button:is(:hover, :focus-visible) {
+  background: var(--bg-elev-3);
+  border-radius: 5px;
+  border-top-color: transparent;
+}
+.player-track-menu button:is(:hover, :focus-visible) + button {
+  border-top-color: transparent;
+}
 .player-track-menu button > :last-child { text-align: right; }
+.player-track-menu.is-numbered button {
+  grid-template-columns: 2em minmax(0, 1fr) 2.5em;
+  align-items: start;
+}
+.player-track-menu.is-numbered button > :first-child {
+  grid-column: 2;
+  grid-row: 1;
+}
+.player-track-menu.is-numbered button > .player-track-num {
+  grid-column: 1;
+  grid-row: 1;
+  color: var(--text-mute);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+.player-track-menu.is-numbered button > :last-child {
+  grid-column: 3;
+  grid-row: 1;
+}
 .player-bar:not([data-fit="full"]) .player-track-button { width: 36px; padding: 0; }
 .player-bar:not([data-fit="full"]) .player-track-button span { display: none; }
 @media (max-width: 1024px) {
@@ -1659,7 +1696,10 @@ html, body {
   line-height: 1;
 }
 .player-capture-status[hidden] { display: none; }
-.player-capture-status[data-tone="danger"] { color: var(--danger); }
+.player-capture-status[data-tone="danger"] {
+  color: var(--danger);
+  max-width: min(280px, 24vw);
+}
 .player-capture-status[data-tone="success"] { color: var(--accent-strong); }
 #player-capture-status-text {
   overflow: hidden;
@@ -1667,6 +1707,39 @@ html, body {
   white-space: nowrap;
   /* Room for descenders (g, y, p). */
   line-height: 1.4;
+}
+.player-capture-status.is-overflowing {
+  overflow: hidden;
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+}
+.player-capture-status.is-overflowing #player-capture-status-text {
+  display: inline-block;
+  width: max-content;
+  overflow: visible;
+  text-overflow: clip;
+  will-change: transform;
+  animation: capture-status-scroll var(--overflow-duration, 8s) linear infinite;
+}
+.player-capture-status.is-overflowing:is(:hover, :focus-within) #player-capture-status-text {
+  animation-play-state: paused;
+}
+@keyframes capture-status-scroll {
+  0%, 16% { transform: translateX(0); }
+  68%, 84% { transform: translateX(calc(var(--overflow-px, 0px) * -1)); }
+  100% { transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .player-capture-status.is-overflowing {
+    mask-image: none;
+  }
+  .player-capture-status.is-overflowing #player-capture-status-text {
+    display: block;
+    width: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    will-change: auto;
+    animation: none;
+  }
 }
 .player-capture-progress {
   position: relative;

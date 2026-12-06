@@ -1340,7 +1340,12 @@ test('Computer files show file details and share one retained large cover with t
 
   h.deps.saveSettings({ showTechnicalDetails: true });
   assert.equal(parts.convertedCopy.hidden, false);
+  assert.equal(parts.convertedCopy.className, 'np-converted-copy');
   assert.equal(parts.convertedCopy.textContent, 'Playing a converted copy');
+  assert.equal(parts.convertedCopy.title, NOW_PLAYING_TEXT.convertedCopyTitle);
+  assert.equal(parts.convertedCopy.getAttribute('title'), NOW_PLAYING_TEXT.convertedCopyTitle);
+  assert.match(NOW_PLAYING_TEXT.convertedCopyTitle, /WebView2.*FFmpeg.*original file is never modified/i);
+  assert.equal(parts.convertedCopy.getAttribute('aria-label'), `Playing a converted copy. ${NOW_PLAYING_TEXT.convertedCopyTitle}`);
   assert.deepEqual(facts()[0], ['Format', 'FLAC \u00b7 24-bit \u00b7 96 kHz \u00b7 Stereo']);
   h.state.item = video;
   h.bus.emit('current-item', video);

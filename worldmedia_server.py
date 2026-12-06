@@ -192,11 +192,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.18"
+APP_VERSION = "0.2.19"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.18 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.19 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -351,6 +351,8 @@ CATALOG_BODY_LIMITS = {
     "/api/v1/playlists/import": 48 * 1024 * 1024 + 8 * 1024,
     "/api/v1/playlists/export": PLAYLIST_EXPORT_BODY_LIMIT,
     "/api/v1/playlists/validate-stream-addresses": 128 * 1024,
+    "/api/v1/playlists/refresh": 4 * 1024,
+    "/api/v1/playlists/refresh-settings": 8 * 1024,
     "/api/v1/catalog/feed/resolve": 12 * 1024,
     "/api/v1/catalog/peertube/resolve": 16 * 1024,
     "/api/v1/catalog/cache/clear": 1024,

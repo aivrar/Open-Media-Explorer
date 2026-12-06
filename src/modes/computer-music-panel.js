@@ -49,7 +49,7 @@ function setStyle(node, name, value) {
 
 export function mountComputerMusicPanel(layout, {
   find, getScreen, play, loadImage, currentId, technical, offline, onOffline, onRescanFolder, windowOptions,
-  nowPlaying, overview, onShuffleAll, onDockChange,
+  nowPlaying, overview, onDockChange,
 }) {
   const { doc, win, ResizeObserver = win?.ResizeObserver } = windowOptions;
   const panel = doc.createElement('section');
@@ -314,8 +314,8 @@ export function mountComputerMusicPanel(layout, {
     panel.scrollTop = saved?.panelTop ?? 0;
   }
 
-  // The rail's resting page when nothing is pinned or playing: library counts,
-  // Shuffle all and the most recently added albums.
+  // The rail's resting page when nothing is pinned or playing: library counts
+  // and the most recently added albums.
   function showOverview(data) {
     panel.append(header);
     details?.destroy();
@@ -342,14 +342,6 @@ export function mountComputerMusicPanel(layout, {
       stats.append(stat);
     }
     page.append(title, stats);
-    if (data.canShuffle && onShuffleAll) {
-      const actions = doc.createElement('div');
-      actions.className = 'computer-album-actions';
-      const shuffle = button('Shuffle all', () => onShuffleAll(), 'btn btn-primary');
-      shuffle.title = 'Shuffle and play your entire collection';
-      actions.append(shuffle);
-      page.append(actions);
-    }
     const disposers = [];
     const recent = (data.recent || []).slice(0, RECENT_LIMIT);
     if (recent.length) {

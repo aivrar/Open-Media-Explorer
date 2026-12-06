@@ -634,6 +634,15 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.np-converted-copy {
+  display: inline-block;
+  margin: 0.45em 0 0;
+  color: var(--np-dim);
+  cursor: help;
+  text-decoration: underline dotted color-mix(in srgb, currentColor 55%, transparent);
+  text-underline-offset: 3px;
+}
+.np-converted-copy[hidden] { display: none; }
 .np-best:empty { display: none; }
 .np-best { margin-top: 0.6em; }
 .np-best .detail-best-stream-line {

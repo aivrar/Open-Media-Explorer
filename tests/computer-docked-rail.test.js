@@ -298,15 +298,16 @@ test('the rail shows the pinned tile, then the playing album, then the overview'
   size(1440);
   const panel = klass(host, 'computer-music-panel');
 
-  // Overview: counts, total length, Shuffle all and the newest albums.
+  // Overview: counts, total length and the newest albums (Shuffle all stays in the top toolbar).
   assert.equal(panel.getAttribute('aria-label'), 'Music overview');
   assert.ok(text(panel, 'Your music'));
+  assert.equal(text(panel, 'Shuffle all'), undefined, 'Shuffle all is already in the top toolbar');
   for (const line of ['12 albums', '12 songs', '1 artist', '1 folder']) assert.ok(text(panel, line), line);
   assert.ok(children(klass(panel, 'computer-rail-stats')).some((node) => / in total$/.test(node.textContent)));
   const recent = children(panel).filter((node) => node.className === 'computer-rail-card');
   assert.equal(recent.length, 12);
   assert.equal(klass(recent[0], 'computer-rail-card-title').textContent, 'Album 11', 'the newest file comes first');
-  event(text(panel, 'Shuffle all'));
+  event(text(host, 'Shuffle all'));
   const [entries, index, opts] = play.mock.calls.at(-1).arguments;
   assert.equal(entries.length, 12);
   assert.equal(entries.some((entry) => entry.id === 'Book'), false, 'audiobooks stay out of Shuffle all');

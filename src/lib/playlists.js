@@ -2,7 +2,7 @@
 import { controlRequest } from './capture-client.js';
 import { makeItem } from './item-model.js';
 import { SOURCES, RETIRED_SOURCES } from './sources.js';
-import { emit } from './state.js';
+import { emit, syncPlaylistFavorites } from './state.js';
 import { removeUnusedStationStreams } from './station-stream-addresses.js';
 
 let playlists = [];
@@ -21,6 +21,20 @@ const reserved = new Set([
 let pendingLoad = null;
 let loaded = false;
 let revision = 0;
+const sessionRefreshedIds = new Set();
+const inFlightRefreshes = new Map();
+
+export const REFRESH_MODES = Object.freeze(['launch', '6h', '24h', 'manual']);
+export const REFRESH_MODE_LABELS = Object.freeze({
+  launch: 'On launch',
+  '6h': 'Every 6h',
+  '24h': 'Daily',
+  manual: 'Manual',
+});
+export const REFRESH_INTERVAL_MS = Object.freeze({
+  '6h': 6 * 60 * 60 * 1000,
+  '24h': 24 * 60 * 60 * 1000,
+});
 
 export async function resetPlaylistCacheForTests() {
   // Let any outstanding load finish before discarding its published indexes.
@@ -29,6 +43,8 @@ export async function resetPlaylistCacheForTests() {
   combinedItems = [];
   itemsById = new Map();
   namesById = new Map();
+  sessionRefreshedIds.clear();
+  inFlightRefreshes.clear();
   loaded = false;
   revision = 0;
 }
@@ -67,11 +83,72 @@ function trimPlaylistUrl(value) {
   return value.replace(/^[\p{White_Space}\u001c-\u001f]+|[\p{White_Space}\u001c-\u001f]+$/gu, '');
 }
 
+const GITHUB_BLOB_HOSTS = new Set(['github.com', 'www.github.com']);
+const GIST_HOSTS = new Set(['gist.github.com']);
+
+/** Mirror worldmedia_playlists.normalize_online_playlist_url for GitHub /blob/ and Gist URLs. */
+export function normalizeOnlinePlaylistUrl(value) {
+  const cleaned = trimPlaylistUrl(String(value || ''));
+  if (!cleaned || /[\u0000-\u0020\u007f\\|]/.test(cleaned)) return '';
+  let parsed;
+  try { parsed = new URL(cleaned); } catch (_) { return ''; }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return '';
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  const port = parsed.port;
+  const standardPort = !port || port === '80' || port === '443';
+  if (GITHUB_BLOB_HOSTS.has(host) && standardPort) {
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (segments.length >= 5 && (segments[2] === 'blob' || segments[2] === 'raw')
+        && segments.every((seg) => seg !== '.' && seg !== '..')) {
+      const rawPath = '/' + [segments[0], segments[1], ...segments.slice(3)].join('/');
+      const rawQuery = parsed.search.slice(1);
+      const query = ['raw=true', 'raw=1', 'plain=1'].includes(rawQuery.toLowerCase()) ? '' : rawQuery;
+      return `https://raw.githubusercontent.com${rawPath}${query ? '?' + query : ''}`;
+    }
+  }
+  if (GIST_HOSTS.has(host) && standardPort) {
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (segments.length >= 2 && segments.every((seg) => seg !== '.' && seg !== '..')) {
+      const rawPath = segments.length === 2
+        ? `/${segments[0]}/${segments[1]}/raw`
+        : segments[2] === 'raw' ? '/' + segments.join('/') : '';
+      if (rawPath) return `https://gist.githubusercontent.com${rawPath}`;
+    }
+  }
+  return cleaned.split('#', 1)[0].replace(/^https?:/i, (scheme) => scheme.toLowerCase())
+    .replace(/^([^?]*)\?$/, '$1');
+}
+
+export function looksLikeOnlinePlaylistUrl(value) {
+  const cleaned = trimPlaylistUrl(String(value || ''));
+  if (!cleaned) return false;
+  let parsed;
+  try { parsed = new URL(cleaned); } catch (_) { return false; }
+  if (!['http:', 'https:'].includes(parsed.protocol)) return false;
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  const path = parsed.pathname.toLowerCase();
+  if (/\.(m3u|pls|xspf|json|csv)$/i.test(path)) return true;
+  if ((GITHUB_BLOB_HOSTS.has(host) || host === 'raw.githubusercontent.com' || GIST_HOSTS.has(host) || host === 'gist.githubusercontent.com')
+      && /\.(m3u8?|pls|xspf|json|csv)$/i.test(path)) {
+    return true;
+  }
+  return false;
+}
+
 export async function playlistImportId(value, link = false) {
   // urlsplit/urlunsplit lowercases the scheme and omits empty query and
   // fragment delimiters, preserving the authority, path and nonempty query.
-  const url = link && trimPlaylistUrl(value).split('#', 1)[0].replace(/^https?:/i, (scheme) => scheme.toLowerCase())
-    .replace(/^([^?]*)\?$/, '$1');
+  let url = '';
+  if (link) {
+    const trimmed = trimPlaylistUrl(value);
+    const normalized = normalizeOnlinePlaylistUrl(trimmed);
+    const isGitHubRaw = normalized.startsWith('https://raw.githubusercontent.com/')
+      || normalized.startsWith('https://gist.githubusercontent.com/');
+    url = isGitHubRaw
+      ? normalized
+      : trimmed.split('#', 1)[0].replace(/^https?:/i, (scheme) => scheme.toLowerCase())
+        .replace(/^([^?]*)\?$/, '$1');
+  }
   const key = link ? 'link\n' + url : playlistName(value).toLowerCase();
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -201,7 +278,90 @@ export async function removePlaylist(id, requestImpl = controlRequest) {
   publish(playlists.filter((entry) => entry.id !== id));
 }
 
-export async function addPlaylistLink({ url, name = '', defaultType = 'tv', kind = 'stream' }, requestImpl = controlRequest) {
+export function isDynamicPlaylist(entry) {
+  return Boolean(entry && typeof entry.source_url === 'string' && entry.source_url.trim());
+}
+
+export function isDynamicPlaylistDue(entry, { now = Date.now(), sessionRefreshed = sessionRefreshedIds } = {}) {
+  if (!isDynamicPlaylist(entry)) return false;
+  const mode = entry.refresh_mode || 'launch';
+  if (mode === 'manual') return false;
+  if (mode === 'launch') return !sessionRefreshed.has(entry.id);
+  const interval = REFRESH_INTERVAL_MS[mode];
+  if (!interval) return false;
+  if (!entry.refreshed_at) return true;
+  const timestamp = Date.parse(entry.refreshed_at);
+  if (!Number.isFinite(timestamp)) return true;
+  return (now - timestamp) >= interval;
+}
+
+export function isPlaylistRefreshing(id) {
+  return inFlightRefreshes.has(id);
+}
+
+export async function refreshPlaylist(id, requestImpl = controlRequest) {
+  if (inFlightRefreshes.has(id)) return inFlightRefreshes.get(id);
+  const work = (async () => {
+    await loadPlaylists(requestImpl);
+    try {
+      const data = await requestImpl('/api/v1/playlists/refresh', { method: 'POST', body: { id } });
+      sessionRefreshedIds.add(id);
+      publish(playlists.map((entry) => entry.id === id ? data.playlist : entry));
+      syncPlaylistFavorites(getPlaylistItems(id));
+      return data;
+    } catch (error) {
+      const message = String(error?.message || 'Could not refresh online playlist.').slice(0, 240);
+      if (playlists.some((entry) => entry.id === id)) {
+        playlists = playlists.map((entry) => entry.id === id ? { ...entry, last_refresh_error: message } : entry);
+        emit('playlists-change', playlists);
+      }
+      throw error;
+    }
+  })().finally(() => {
+    inFlightRefreshes.delete(id);
+  });
+  inFlightRefreshes.set(id, work);
+  return work;
+}
+
+export async function updatePlaylistRefreshSettings(id, { refreshMode, sourceUrl } = {}, requestImpl = controlRequest) {
+  await loadPlaylists(requestImpl);
+  const body = { id };
+  if (typeof refreshMode === 'string' && refreshMode) body.refresh_mode = refreshMode;
+  if (typeof sourceUrl === 'string' && sourceUrl.trim()) body.source_url = trimPlaylistUrl(sourceUrl);
+  const data = await requestImpl('/api/v1/playlists/refresh-settings', { method: 'POST', body });
+  publish(playlists.map((entry) => entry.id === id ? data.playlist : entry));
+  return data.playlist;
+}
+
+export async function checkDueDynamicPlaylists({ requestImpl = controlRequest, concurrency = 2, now = () => Date.now() } = {}) {
+  const due = playlists.filter((entry) => !inFlightRefreshes.has(entry.id)
+    && isDynamicPlaylistDue(entry, { now: now(), sessionRefreshed: sessionRefreshedIds }));
+  if (due.length === 0) return { refreshed: 0, failed: 0, skipped: playlists.length };
+  for (const entry of due) {
+    if ((entry.refresh_mode || 'launch') === 'launch') sessionRefreshedIds.add(entry.id);
+  }
+  const queue = [...due];
+  let refreshed = 0;
+  let failed = 0;
+  const workerCount = Math.max(1, Math.min(2, Number(concurrency) || 2, queue.length));
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (queue.length > 0) {
+      const entry = queue.shift();
+      if (!entry) break;
+      try {
+        await refreshPlaylist(entry.id, requestImpl);
+        refreshed += 1;
+      } catch (_) {
+        failed += 1;
+      }
+    }
+  });
+  await Promise.all(workers);
+  return { refreshed, failed, skipped: Math.max(0, playlists.length - due.length) };
+}
+
+export async function addPlaylistLink({ url, name = '', defaultType = 'tv', kind = 'stream', refreshMode }, requestImpl = controlRequest) {
   let parsed;
   const value = trimPlaylistUrl(String(url || ''));
   try { parsed = new URL(value); } catch (_) { /* Validation below. */ }
@@ -210,9 +370,11 @@ export async function addPlaylistLink({ url, name = '', defaultType = 'tv', kind
     throw new Error('Paste a valid HTTP or HTTPS stream/playlist link.');
   }
   await loadPlaylists(requestImpl);
-  const data = await requestImpl('/api/v1/playlists/link', {
-    method: 'POST', body: { url: value, name: [...playlistName(name)].slice(0, 40).join(''), default_type: defaultType, kind },
-  });
+  const body = { url: value, name: [...playlistName(name)].slice(0, 40).join(''), default_type: defaultType, kind };
+  if (typeof refreshMode === 'string' && refreshMode) body.refresh_mode = refreshMode;
+  const data = await requestImpl('/api/v1/playlists/link', { method: 'POST', body });
+  if (kind === 'playlist' && data.playlist?.id) sessionRefreshedIds.add(data.playlist.id);
   publish([...playlists.filter((entry) => entry.id !== data.playlist.id), data.playlist]);
+  if (data.replaced && data.playlist?.id) syncPlaylistFavorites(getPlaylistItems(data.playlist.id));
   return data;
 }

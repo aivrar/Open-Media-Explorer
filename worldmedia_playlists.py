@@ -10,6 +10,7 @@ import ipaddress
 import json
 import re
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -28,8 +29,16 @@ _HLS_TAG = re.compile(r'^\s*#EXT-X-', re.MULTILINE | re.IGNORECASE)
 MAX_STORE_BYTES = 64 * 1024 * 1024
 MAX_BACKUP_STREAMS = 5
 PLAYLIST_TYPES = frozenset({'radio', 'tv', 'audio', 'video'})
+REFRESH_MODES = frozenset({'manual', 'launch', '6h', '24h'})
+DEFAULT_ONLINE_REFRESH_MODE = 'launch'
+MAX_REFRESH_ERROR_LEN = 240
 BACKUP_STREAM_TAG = '#WORLDMEDIA-BACKUP:'  # Older readers ignore this comment in converted JSON lists.
 _ATTR = re.compile(r'([\w-]+)\s*=\s*(?:"([^"]*)"|\x27([^\x27]*)\x27|([^\s,]+))')
+_GITHUB_BLOB_HOSTS = frozenset({'github.com', 'www.github.com'})
+_GIST_HOSTS = frozenset({'gist.github.com'})
+_ITEM_ID_RE = re.compile(r'^playlist:[a-f0-9]{64}$')
+_ISO_UTC_RE = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$')
+_GENERIC_CHANNEL_TITLE_RE = re.compile(r'^channel \d+$', re.IGNORECASE)
 
 
 def _label(value: str, limit: int = 512) -> str:
@@ -95,6 +104,44 @@ def normalized_stream_key(value: str) -> tuple:
     url = urlsplit(value)
     port = url.port or (443 if url.scheme == 'https' else 80)
     return (url.scheme, url.hostname.rstrip('.').lower(), port, url.path or '/', url.query)
+
+
+def _stream_path_key(value: str) -> tuple:
+    url = urlsplit(value)
+    port = url.port or (443 if url.scheme == 'https' else 80)
+    return (url.scheme.lower(), (url.hostname or '').rstrip('.').lower(), port, url.path or '/')
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+
+
+def normalize_online_playlist_url(value: str) -> str:
+    """Normalize supported online playlist web links (such as GitHub /blob/ and
+    Gist URLs) to their raw file URL while preserving public HTTP(S) safety."""
+    cleaned = _web_url(value.strip()) if isinstance(value, str) else ''
+    if not cleaned:
+        return ''
+    parts = urlsplit(cleaned)._replace(fragment='')
+    host = (parts.hostname or '').lower().rstrip('.')
+    if host in _GITHUB_BLOB_HOSTS and parts.port in (None, 80, 443):
+        segments = [seg for seg in parts.path.split('/') if seg]
+        if (len(segments) >= 5 and segments[2] in {'blob', 'raw'}
+                and all(seg not in {'.', '..'} for seg in segments)):
+            raw_path = '/' + '/'.join([segments[0], segments[1], *segments[3:]])
+            query = '' if parts.query.lower() in {'raw=true', 'raw=1', 'plain=1'} else parts.query
+            return _web_url(urlunsplit(('https', 'raw.githubusercontent.com', raw_path, query, '')))
+    if host in _GIST_HOSTS and parts.port in (None, 80, 443):
+        segments = [seg for seg in parts.path.split('/') if seg]
+        if len(segments) >= 2 and all(seg not in {'.', '..'} for seg in segments):
+            raw_path = ''
+            if len(segments) == 2:
+                raw_path = f'/{segments[0]}/{segments[1]}/raw'
+            elif segments[2] == 'raw':
+                raw_path = '/' + '/'.join(segments)
+            if raw_path:
+                return _web_url(urlunsplit(('https', 'gist.githubusercontent.com', raw_path, '', '')))
+    return _web_url(urlunsplit(parts))
 
 
 def validate_stream_addresses(payload: dict) -> None:
@@ -558,6 +605,9 @@ def parse_playlist(text: str, default_type: str = 'tv', base_url: str = '', *,
                 if radio not in TRUE_MARKS | FALSE_MARKS and not audio:
                     defaulted += 1
                 extra = {'artworkUrl': _playlist_url(attrs.get('tvg-logo', ''), base_url)}
+                tvg_id = _label(attrs.get('tvg-id', ''), 128)
+                if tvg_id:
+                    extra['tvgId'] = tvg_id
                 if include_raw_metadata:
                     # Packs filter embedded addresses before display limits can cut off their credentials.
                     extra['rawMetadata'] = {
@@ -683,10 +733,124 @@ def _expand_linked(fetcher, candidates: dict, remaining: int) -> tuple[dict, dic
     return linked, {'linked_playlists': len(linked), 'linked_failed': failed, 'linked_byte_limited': byte_limited}
 
 
+def _apply_item_ids(items: list[dict], item_ids: dict | None) -> None:
+    if not item_ids:
+        return
+    used = {item['id'] for item in items if item['id'] not in item_ids}
+    for item in items:
+        mapped = item_ids.get(item['id'])
+        if mapped and mapped not in used:
+            item['id'] = mapped
+            used.add(mapped)
+        else:
+            used.add(item['id'])
+
+
+def _item_changed(old_item: dict, new_item: dict) -> bool:
+    old_extra = old_item.get('_extra') or {}
+    new_extra = new_item.get('_extra') or {}
+    return (
+        old_item.get('stream_url') != new_item.get('stream_url')
+        or old_item.get('title') != new_item.get('title')
+        or old_item.get('description') != new_item.get('description')
+        or old_item.get('type') != new_item.get('type')
+        or old_item.get('stream_kind') != new_item.get('stream_kind')
+        or old_item.get('country') != new_item.get('country')
+        or old_item.get('language') != new_item.get('language')
+        or old_item.get('capture_headers') != new_item.get('capture_headers')
+        or old_extra.get('artworkUrl') != new_extra.get('artworkUrl')
+        or old_extra.get('backupStreamUrls') != new_extra.get('backupStreamUrls')
+    )
+
+
+def _match_refreshed_items(old_items: list[dict], new_items: list[dict]) -> tuple[dict[str, str], dict[str, int]]:
+    """Match refreshed playlist items against previous items so rotating stream
+    URLs (such as short-lived ?jwt=... tokens) keep their stable item IDs."""
+    matches: dict[int, int] = {}
+    matched_old: set[int] = set()
+
+    def pair(key_fn, *, allow_fifo: bool = False) -> None:
+        old_buckets: dict[tuple, list[int]] = {}
+        new_buckets: dict[tuple, list[int]] = {}
+        for old_idx, item in enumerate(old_items):
+            if old_idx in matched_old:
+                continue
+            key = key_fn(item)
+            if key is not None:
+                old_buckets.setdefault(key, []).append(old_idx)
+        for new_idx, item in enumerate(new_items):
+            if new_idx in matches:
+                continue
+            key = key_fn(item)
+            if key is not None:
+                new_buckets.setdefault(key, []).append(new_idx)
+        for key, new_list in new_buckets.items():
+            old_list = old_buckets.get(key)
+            if not old_list:
+                continue
+            if len(old_list) == 1 and len(new_list) == 1:
+                matches[new_list[0]] = old_list[0]
+                matched_old.add(old_list[0])
+            elif allow_fifo:
+                for new_idx, old_idx in zip(new_list, old_list):
+                    matches[new_idx] = old_idx
+                    matched_old.add(old_idx)
+
+    def _title_key(item: dict) -> str:
+        return (item.get('title') or '').strip().casefold()
+
+    def _group_key(item: dict) -> str:
+        return (item.get('description') or '').strip().casefold()
+
+    def _tvg_id_key(item: dict) -> str:
+        return ((item.get('_extra') or {}).get('tvgId') or '').strip().casefold()
+
+    # 1. Exact stream URL (with title first, then URL alone).
+    pair(lambda item: (item['type'], normalized_stream_key(item['stream_url']), _title_key(item)), allow_fifo=True)
+    pair(lambda item: (item['type'], normalized_stream_key(item['stream_url'])))
+    # 2. Path-only URL ignoring volatile query params like ?jwt=...
+    pair(lambda item: (item['type'], _stream_path_key(item['stream_url']), _title_key(item)), allow_fifo=True)
+    pair(lambda item: (item['type'], _stream_path_key(item['stream_url'])))
+    # 3. tvg-id attribute when present.
+    pair(lambda item: (item['type'], _tvg_id_key(item), _title_key(item)) if _tvg_id_key(item) else None)
+    pair(lambda item: (item['type'], _tvg_id_key(item)) if _tvg_id_key(item) else None)
+    # 4. Normalized (group-title, title).
+    pair(lambda item: (item['type'], _group_key(item), _title_key(item)) if _group_key(item) and _title_key(item) else None)
+    # 5. Normalized title alone (skip generic placeholder names like "Channel 1").
+    pair(lambda item: (item['type'], _title_key(item))
+         if _title_key(item) and not _GENERIC_CHANNEL_TITLE_RE.fullmatch(_title_key(item)) else None)
+
+    used_ids = {new_items[i]['id'] for i in range(len(new_items)) if i not in matches}
+    item_ids: dict[str, str] = {}
+    updated = 0
+    for new_idx, old_idx in sorted(matches.items()):
+        new_item = new_items[new_idx]
+        old_item = old_items[old_idx]
+        raw_id = new_item['id']
+        stable_id = old_item['id']
+        if (stable_id != raw_id and stable_id not in used_ids
+                and _ITEM_ID_RE.fullmatch(stable_id) and _ITEM_ID_RE.fullmatch(raw_id)):
+            item_ids[raw_id] = stable_id
+            used_ids.add(stable_id)
+        else:
+            used_ids.add(raw_id)
+        if _item_changed(old_item, new_item):
+            updated += 1
+    stats = {
+        'total': len(new_items),
+        'added': len(new_items) - len(matches),
+        'updated': updated,
+        'removed': len(old_items) - len(matches),
+    }
+    return item_ids, stats
+
+
 def parse_saved_playlist(entry: dict, *, include_raw_metadata=False) -> dict:
-    return parse_playlist(entry.get('text'), entry.get('default_type'), entry.get('base_url', ''),
-                          linked=entry.get('linked'), max_channels=MAX_IMPORT_CHANNELS if 'linked' in entry else None,
-                          include_raw_metadata=include_raw_metadata)
+    parsed = parse_playlist(entry.get('text'), entry.get('default_type'), entry.get('base_url', ''),
+                            linked=entry.get('linked'), max_channels=MAX_IMPORT_CHANNELS if 'linked' in entry else None,
+                            include_raw_metadata=include_raw_metadata)
+    _apply_item_ids(parsed['items'], entry.get('item_ids'))
+    return parsed
 
 
 def _retained_picture_channels(pictured, retained):
@@ -726,13 +890,30 @@ class PlaylistStore:
         data = json.loads(text)
         if not isinstance(data, dict) or data.get('version') != 1 or not isinstance(data.get('playlists'), list):
             raise ValueError('Invalid playlist store.')
+        optional_keys = {'base_url', 'linked', 'source_url', 'refresh_mode', 'refreshed_at', 'last_refresh_error', 'item_ids'}
         for entry in data['playlists']:
             required = {'id', 'name', 'text', 'default_type'}
             if (not isinstance(entry, dict) or not required.issubset(entry)
-                    or set(entry) - required - {'base_url', 'linked'}):
+                    or set(entry) - required - optional_keys):
                 raise ValueError('Invalid saved playlist.')
-            if any(not isinstance(value, str) for key, value in entry.items() if key != 'linked'):
+            if any(not isinstance(value, str) for key, value in entry.items() if key not in {'linked', 'item_ids'}):
                 raise ValueError('Invalid saved playlist values.')
+            if 'source_url' in entry and (not entry['source_url'] or not _web_url(entry['source_url'])):
+                raise ValueError('Invalid playlist source URL.')
+            if 'refresh_mode' in entry and entry['refresh_mode'] not in REFRESH_MODES:
+                raise ValueError('Invalid playlist refresh mode.')
+            if 'refreshed_at' in entry and (len(entry['refreshed_at']) > 64
+                                            or (entry['refreshed_at'] and not _ISO_UTC_RE.fullmatch(entry['refreshed_at']))):
+                raise ValueError('Invalid playlist refresh timestamp.')
+            if 'last_refresh_error' in entry and len(entry['last_refresh_error']) > MAX_REFRESH_ERROR_LEN:
+                raise ValueError('Invalid playlist refresh error.')
+            if 'item_ids' in entry:
+                mapping = entry['item_ids']
+                if (not isinstance(mapping, dict) or len(mapping) > MAX_IMPORT_CHANNELS
+                        or any(not isinstance(k, str) or not isinstance(v, str)
+                               or not _ITEM_ID_RE.fullmatch(k) or not _ITEM_ID_RE.fullmatch(v)
+                               for k, v in mapping.items())):
+                    raise ValueError('Invalid saved playlist item IDs.')
             if 'linked' in entry:
                 linked = entry['linked']
                 if not isinstance(linked, dict) or len(linked) > MAX_LINKED_PLAYLISTS:
@@ -752,8 +933,23 @@ class PlaylistStore:
         return data['playlists']
 
     @staticmethod
+    def _dynamic_metadata(entry: dict) -> dict:
+        source_url = entry.get('source_url') or entry.get('base_url') or ''
+        if not source_url:
+            return {}
+        meta = {
+            'source_url': source_url,
+            'refresh_mode': entry.get('refresh_mode', DEFAULT_ONLINE_REFRESH_MODE),
+            'refreshed_at': entry.get('refreshed_at', ''),
+        }
+        if entry.get('last_refresh_error'):
+            meta['last_refresh_error'] = entry['last_refresh_error']
+        return meta
+
+    @staticmethod
     def _public(entry: dict) -> dict:
-        return {'id': entry['id'], 'name': entry['name'], **parse_saved_playlist(entry)}
+        return {'id': entry['id'], 'name': entry['name'], **PlaylistStore._dynamic_metadata(entry),
+                **parse_saved_playlist(entry)}
 
     def list(self) -> list[dict]:
         with self._lock:
@@ -828,24 +1024,64 @@ class PlaylistStore:
             entries = [old for old in entries if old['id'] != entry['id']]
             entries.append(entry)
             self._save(entries)
-        return {'playlist': {'id': entry['id'], 'name': entry['name'], **parsed}, 'replaced': replaced}
+        return {'playlist': {'id': entry['id'], 'name': entry['name'], **self._dynamic_metadata(entry), **parsed},
+                'replaced': replaced}
+
+    def _fetch_and_parse_remote(self, url: str, default_type: str) -> tuple[str, str, dict, dict, str]:
+        self._acquire_import_slot()
+        try:
+            fetcher = self._playlist_fetcher()
+            fetched = _fetch_playlist(fetcher, url, MAX_PLAYLIST_BYTES)
+            text = _decode_playlist(fetched.data)
+            not_a_list = ('That URL did not return an M3U, PLS, XSPF, JSON or CSV channel list. For a stream, choose '
+                          'Single channel; website pages and login pages cannot be imported.')
+            from worldmedia_playlist_tables import read_table_playlist
+            inferred_title = ''
+            table = read_table_playlist(text, base_url=fetched.url)
+            if table:
+                inferred_title = table.title or ''
+                text = table.text
+            elif is_xml(text):
+                try:
+                    title, text = read_xspf(text)
+                except _NotXspf:
+                    raise ValueError(not_a_list) from None
+                inferred_title = title or ''
+            else:
+                text = as_m3u(text)
+            if not text.lstrip().upper().startswith('#EXTM3U'):
+                raise ValueError(not_a_list)
+            base_url = fetched.url  # Relative entries follow the final redirect location.
+            parsed, linked = self._parse_import(text, default_type, base_url, fetcher=fetcher,
+                                                source_size=max(len(fetched.data), getattr(fetched, 'body_bytes', 0)))
+            if table:
+                parsed['skipped'] += table.dropped
+            return text, base_url, parsed, linked, inferred_title
+        finally:
+            self._import_slots.release()
 
     def import_link(self, payload: dict) -> dict:
-        if (set(payload) != {'url', 'name', 'default_type', 'kind'}
+        required = {'url', 'name', 'default_type', 'kind'}
+        allowed = required | {'refresh_mode'}
+        if (not required.issubset(payload) or set(payload) - allowed
                 or not all(isinstance(value, str) for value in payload.values())):
             raise ValueError('Add link requires a URL, optional name, TV/Radio choice, and link type.')
-        url = _web_url(payload['url'].strip())
-        if not url:
-            raise ValueError('Paste a public HTTP or HTTPS stream/playlist URL, without embedded login credentials.')
-        url = urlunsplit(urlsplit(url)._replace(fragment=''))
         kind = payload['kind']
         default_type = payload['default_type']
         if kind not in {'stream', 'playlist'} or default_type not in {'auto', 'tv', 'radio'}:
             raise ValueError('Choose Single channel or Online playlist, and Auto, TV or Radio.')
+        requested_refresh_mode = payload.get('refresh_mode', '')
+        if requested_refresh_mode and requested_refresh_mode not in REFRESH_MODES:
+            raise ValueError('Refresh schedule must be On launch, Every 6 hours, Daily, or Manual.')
+        raw_url = payload['url'].strip()
+        url = normalize_online_playlist_url(raw_url) if kind == 'playlist' else _web_url(raw_url)
+        if not url:
+            raise ValueError('Paste a public HTTP or HTTPS stream/playlist URL, without embedded login credentials.')
+        if kind == 'stream':
+            url = urlunsplit(urlsplit(url)._replace(fragment=''))
         custom_name = _display_name(payload['name']) if payload['name'] else ''
         name = custom_name or _label(urlsplit(url).hostname or 'My channel', 160)
         base_url = ''
-        table = None
         linked = {}
         if kind == 'stream':
             # Do not download a live stream just to save its address. A real
@@ -860,44 +1096,138 @@ class PlaylistStore:
                 text = f'#EXTM3U\n#EXTINF:-1 radio="{radio}",{name}\n{url}\n'
             parsed = parse_playlist(text, default_type, count_defaulted=True)
         else:
-            self._acquire_import_slot()
-            try:
-                fetcher = self._playlist_fetcher()
-                fetched = _fetch_playlist(fetcher, url, MAX_PLAYLIST_BYTES)
-                text = _decode_playlist(fetched.data)
-                not_a_list = ('That URL did not return an M3U, PLS, XSPF, JSON or CSV channel list. For a stream, choose '
-                              'Single channel; website pages and login pages cannot be imported.')
-                from worldmedia_playlist_tables import read_table_playlist
-                table = read_table_playlist(text, base_url=fetched.url)
-                if table:
-                    # With no name typed, a JSON list's own name beats the host name.
-                    name = custom_name or table.title or name
-                    text = table.text
-                elif is_xml(text):
-                    try:
-                        title, text = read_xspf(text)
-                    except _NotXspf:
-                        raise ValueError(not_a_list) from None
-                    # With no name typed, the list's own title beats the host name.
-                    name = custom_name or title or name
-                else:
-                    text = as_m3u(text)
-                if not text.lstrip().upper().startswith('#EXTM3U'):
-                    raise ValueError(not_a_list)
-                base_url = fetched.url  # Relative entries follow the final redirect location.
-                parsed, linked = self._parse_import(text, default_type, base_url, fetcher=fetcher,
-                                                    source_size=max(len(fetched.data), getattr(fetched, 'body_bytes', 0)))
-            finally:
-                self._import_slots.release()
-        if kind == 'playlist' and table:
-            parsed['skipped'] += table.dropped
+            text, base_url, parsed, linked, inferred_title = self._fetch_and_parse_remote(url, default_type)
+            if not custom_name and inferred_title:
+                name = inferred_title
         identity = hashlib.sha256(('link\n' + url).encode('utf-8')).hexdigest()
         entry = {'id': identity, 'name': name, 'text': text, 'default_type': parsed.get('default_type', default_type)}
         if base_url:
             entry['base_url'] = base_url
         if linked or parsed.get('truncated'):
             entry['linked'] = linked
+        if kind == 'playlist':
+            entry['source_url'] = url
+            entry['refreshed_at'] = _utc_now_iso()
+            with self._lock:
+                entries = self._read()
+                existing = next((old for old in entries if old['id'] == identity), None)
+                entry['refresh_mode'] = (
+                    requested_refresh_mode
+                    or (existing.get('refresh_mode') if existing else '')
+                    or DEFAULT_ONLINE_REFRESH_MODE
+                )
+                if existing:
+                    old_items = parse_saved_playlist(existing)['items']
+                    item_ids, _ = _match_refreshed_items(old_items, parsed['items'])
+                    if item_ids:
+                        entry['item_ids'] = item_ids
+                        _apply_item_ids(parsed['items'], item_ids)
+                entry['name'] = _available_name(entries, entry['id'], entry['name'], suggested=not custom_name)
+                replaced = existing is not None
+                entries = [old for old in entries if old['id'] != entry['id']]
+                entries.append(entry)
+                self._save(entries)
+            return {'playlist': {'id': entry['id'], 'name': entry['name'], **self._dynamic_metadata(entry), **parsed},
+                    'replaced': replaced, 'kind': kind}
         return {**self._store(entry, parsed, suggested=not custom_name), 'kind': kind}
+
+    def _record_refresh_error(self, playlist_id: str, error_text: str) -> None:
+        short = _label(error_text, MAX_REFRESH_ERROR_LEN) or 'Could not refresh online playlist.'
+        try:
+            with self._lock:
+                entries = self._read()
+                for index, entry in enumerate(entries):
+                    if entry['id'] == playlist_id:
+                        entries[index] = {**entry, 'last_refresh_error': short}
+                        self._save(entries)
+                        return
+        except (OSError, ValueError):
+            pass
+
+    def refresh_playlist(self, playlist_id: str) -> dict:
+        if not isinstance(playlist_id, str) or not re.fullmatch(r'[a-f0-9]{64}', playlist_id):
+            raise ValueError('Playlist ID is invalid.')
+        with self._lock:
+            entries = self._read()
+            current = next((entry for entry in entries if entry['id'] == playlist_id), None)
+            if current is None:
+                raise ApiError(404, 'PLAYLIST_NOT_FOUND', 'Playlist no longer exists.')
+            raw_source = current.get('source_url') or current.get('base_url') or ''
+            if not raw_source:
+                raise ValueError('Only online playlists can be refreshed.')
+            fetch_url = normalize_online_playlist_url(raw_source)
+            if not fetch_url:
+                raise ValueError('Playlist source URL is invalid.')
+            default_type = current['default_type']
+        try:
+            text, base_url, parsed, linked, _ = self._fetch_and_parse_remote(fetch_url, default_type)
+        except Exception as error:
+            self._record_refresh_error(playlist_id, str(error))
+            raise
+        with self._lock:
+            entries = self._read()
+            index = next((i for i, entry in enumerate(entries) if entry['id'] == playlist_id), -1)
+            if index < 0:
+                raise ApiError(404, 'PLAYLIST_NOT_FOUND', 'Playlist no longer exists.')
+            latest = entries[index]
+            old_items = parse_saved_playlist(latest)['items']
+            item_ids, stats = _match_refreshed_items(old_items, parsed['items'])
+            updated_entry = {
+                'id': latest['id'],
+                'name': latest['name'],
+                'text': text,
+                'default_type': latest['default_type'],
+                'base_url': base_url,
+                'source_url': fetch_url,
+                'refresh_mode': latest.get('refresh_mode', DEFAULT_ONLINE_REFRESH_MODE),
+                'refreshed_at': _utc_now_iso(),
+            }
+            if linked or parsed.get('truncated'):
+                updated_entry['linked'] = linked
+            if item_ids:
+                updated_entry['item_ids'] = item_ids
+            entries[index] = updated_entry
+            self._save(entries)
+            public = self._public(updated_entry)
+        return {'playlist': public, 'stats': stats}
+
+    def update_refresh_settings(self, payload: dict) -> dict:
+        if (not isinstance(payload, dict) or 'id' not in payload
+                or set(payload) - {'id', 'refresh_mode', 'source_url'}
+                or not (set(payload) & {'refresh_mode', 'source_url'})
+                or not all(isinstance(v, str) for v in payload.values())):
+            raise ValueError('Update requires a playlist ID and a refresh schedule or source URL.')
+        playlist_id = payload['id']
+        if not re.fullmatch(r'[a-f0-9]{64}', playlist_id):
+            raise ValueError('Playlist ID is invalid.')
+        new_mode = payload.get('refresh_mode')
+        if new_mode is not None and new_mode not in REFRESH_MODES:
+            raise ValueError('Refresh schedule must be On launch, Every 6 hours, Daily, or Manual.')
+        new_source = None
+        if 'source_url' in payload:
+            new_source = normalize_online_playlist_url(payload['source_url'])
+            if not new_source:
+                raise ValueError('Paste a public HTTP or HTTPS playlist URL, without embedded login credentials.')
+        with self._lock:
+            entries = self._read()
+            for index, entry in enumerate(entries):
+                if entry['id'] == playlist_id:
+                    existing_source = entry.get('source_url') or entry.get('base_url') or ''
+                    if not existing_source and new_source is None:
+                        raise ValueError('Only online playlists support auto-refresh settings.')
+                    updated = {**entry}
+                    if new_source is not None:
+                        updated['source_url'] = new_source
+                        updated.pop('last_refresh_error', None)
+                    elif existing_source and 'source_url' not in updated:
+                        updated['source_url'] = existing_source
+                    if new_mode is not None:
+                        updated['refresh_mode'] = new_mode
+                    result = self._public(updated)
+                    entries[index] = updated
+                    self._save(entries)
+                    return result
+            raise ApiError(404, 'PLAYLIST_NOT_FOUND', 'Playlist no longer exists.')
 
     def merge_pack(self, candidates: list[dict], picture_ids: set[str]) -> tuple[list[dict], dict[str, str], dict]:
         """Commit all new playlists together under the ordinary import/rename lock."""

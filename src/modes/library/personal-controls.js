@@ -1,6 +1,8 @@
 import {
-  addPlaylistLink, getPlaylistItems, getPlaylists, importPlaylistFile, loadPlaylists, playlistImportId, playlistsLoaded,
-  exportPlaylist, removePlaylist, renamePlaylist, suggestPlaylistName,
+  addPlaylistLink, checkDueDynamicPlaylists, exportPlaylist, getPlaylistItems, getPlaylists, importPlaylistFile,
+  isDynamicPlaylist, isPlaylistRefreshing, loadPlaylists, looksLikeOnlinePlaylistUrl, playlistImportId,
+  playlistsLoaded, REFRESH_MODE_LABELS, REFRESH_MODES, refreshPlaylist, removePlaylist, renamePlaylist,
+  suggestPlaylistName, updatePlaylistRefreshSettings,
 } from '../../lib/playlists.js';
 import { askPlaylistName } from './playlist-name-dialog.js';
 import { moveFavoritesToNewIds, planTypeMoves, typeMoveMessage } from '../../lib/favorite-migration.js';
@@ -29,13 +31,17 @@ function refresh() { renderResults(); renderStatus(); updateSentinelStatus(); }
  *  Playlists is opened, instead of leaving the list empty for the session.
  *  The error is shown under the playlist buttons. */
 export function ensurePlaylistsLoaded(load = loadPlaylists) {
-  if (playlistsLoaded()) return Promise.resolve(true);
+  if (playlistsLoaded()) {
+    if (load === loadPlaylists) void checkDueDynamicPlaylists().catch(() => {});
+    return Promise.resolve(true);
+  }
   const mountedRoot = ui.root;
   return Promise.resolve().then(() => load()).then(() => {
     if (ui.root === mountedRoot && ui.playlistMessage?.dataset?.loadError === 'true') {
       ui.playlistMessage.textContent = '';
       delete ui.playlistMessage.dataset.loadError;
     }
+    if (load === loadPlaylists) void checkDueDynamicPlaylists().catch(() => {});
     return true;
   }, (error) => {
     if (ui.root === mountedRoot && ui.playlistMessage) {
@@ -88,6 +94,37 @@ export function starAllListed({ confirmImpl = (text) => globalThis.confirm(text)
  *  radio or TV the type most channels in the same file say; TV and Radio
  *  give it that type (worldmedia_playlists.py auto_type). */
 export const ADD_AS_CHOICES = [['auto', 'Auto'], ['tv', 'TV'], ['radio', 'Radio']];
+export const REFRESH_MODE_CHOICES = REFRESH_MODES.map((mode) => [mode, REFRESH_MODE_LABELS[mode]]);
+
+/** Plain-words result of refreshing a dynamic online playlist. */
+export function refreshResultMessage(data) {
+  const stats = data?.stats || {};
+  const total = Number.isInteger(stats.total) ? stats.total : (data?.playlist?.items?.length || 0);
+  const added = Number.isInteger(stats.added) && stats.added > 0 ? stats.added : 0;
+  const updated = Number.isInteger(stats.updated) && stats.updated > 0 ? stats.updated : 0;
+  const removed = Number.isInteger(stats.removed) && stats.removed > 0 ? stats.removed : 0;
+  if (!added && !updated && !removed) return 'Already up to date.';
+  const parts = [];
+  if (added) parts.push(`${added} new`);
+  if (updated) parts.push(`${updated} updated`);
+  if (removed) parts.push(`${removed} removed`);
+  return `Updated ${total} ${total === 1 ? 'item' : 'items'} (${parts.join(', ')}).`;
+}
+
+/** Compact relative timestamp for dynamic playlist badges. */
+export function formatUpdatedAgo(isoString, now = Date.now()) {
+  if (!isoString) return '';
+  const ts = Date.parse(isoString);
+  if (!Number.isFinite(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
+  if (diffSec < 60) return 'just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d ago`;
+}
 
 /** Plain-words result of an import or an added online playlist. `type` is the
  *  "Add as" choice ('auto', 'tv' or 'radio'); with Auto the backend says which
@@ -361,22 +398,59 @@ export function buildPersonalControls() {
   const linkForm = el('form', { className: 'playlist-link-form', attrs: { 'aria-label': 'Add a channel or playlist link' } });
   linkForm.hidden = true;
   const linkUrl = el('input', { className: 'chip', attrs: {
-    type: 'url', required: '', maxlength: '4096', placeholder: 'https://example.com/stream.m3u8',
+    type: 'url', required: '', maxlength: '4096', placeholder: 'https://example.com/stream.m3u8 or GitHub M3U link',
     'aria-label': 'Stream or playlist URL', autocomplete: 'off', spellcheck: 'false',
   } });
   const linkName = el('input', { className: 'chip', attrs: {
     type: 'text', maxlength: '40', placeholder: 'Name (optional)', 'aria-label': 'Channel or playlist name', autocomplete: 'off',
   } });
-  const linkKind = selectControl('Link type', [['stream', 'Single channel'], ['playlist', 'Online playlist']], () => {});
+  let linkKindTouched = false;
+  const linkRefresh = selectControl('Auto-refresh schedule', REFRESH_MODE_CHOICES, () => {});
+  const linkRefreshLabel = el('label', { text: 'Auto-refresh' }, linkRefresh);
+  linkRefreshLabel.hidden = true;
+  const syncLinkRefreshVisibility = () => { linkRefreshLabel.hidden = linkKind.value !== 'playlist'; };
+  const linkKind = selectControl('Link type', [['stream', 'Single channel'], ['playlist', 'Online playlist']], () => {
+    linkKindTouched = true;
+    syncLinkRefreshVisibility();
+  });
+  linkUrl.addEventListener('input', () => {
+    if (!linkKindTouched && looksLikeOnlinePlaylistUrl(linkUrl.value)) {
+      linkKind.value = 'playlist';
+      syncLinkRefreshVisibility();
+    }
+  });
   const saveLink = el('button', { className: 'btn', text: 'Add', attrs: { type: 'submit' } });
   const addLink = el('button', { className: 'btn', text: 'Add link', attrs: { type: 'button', 'aria-expanded': 'false' },
-    on: { click: () => { linkForm.hidden = !linkForm.hidden; addLink.setAttribute('aria-expanded', String(!linkForm.hidden)); if (!linkForm.hidden) linkUrl.focus?.(); } } });
+    on: { click: () => {
+      linkForm.hidden = !linkForm.hidden;
+      addLink.setAttribute('aria-expanded', String(!linkForm.hidden));
+      if (!linkForm.hidden) {
+        linkKindTouched = false;
+        syncLinkRefreshVisibility();
+        linkUrl.focus?.();
+      }
+    } } });
   const cancelLink = el('button', { className: 'btn', text: 'Cancel', attrs: { type: 'button' },
     on: { click: () => { linkForm.hidden = true; addLink.setAttribute('aria-expanded', 'false'); addLink.focus?.(); } } });
   linkForm.append(el('label', { text: 'Link' }, linkUrl), el('label', { text: 'Name (optional)' }, linkName),
-    el('label', { text: 'Link contains' }, linkKind), saveLink, cancelLink,
-    el('p', { className: 'playlist-link-help', text: 'Paste a direct TV/radio stream, or select Online playlist for an M3U, PLS, XSPF, JSON or CSV channel list. Adding the same link updates it; favorites are kept. Website and login pages are not supported.' }));
+    el('label', { text: 'Link contains' }, linkKind), linkRefreshLabel, saveLink, cancelLink,
+    el('p', { className: 'playlist-link-help', text: 'Paste a direct TV/radio stream, or select Online playlist for an M3U, PLS, XSPF, JSON or CSV channel list. Adding the same link updates it; favorites are kept. GitHub links and online playlists stay live-refreshable. Website and login pages are not supported.' }));
   ui.playlistLinkForm = linkForm;
+  const dynamicBadge = el('span', { className: 'playlist-dynamic-badge' });
+  const refreshButton = el('button', { className: 'btn', text: 'Refresh', attrs: {
+    type: 'button', title: 'Fetch the latest channels and stream links from this online playlist',
+  } });
+  const refreshModeSelect = selectControl('Auto-refresh schedule', REFRESH_MODE_CHOICES);
+  const dynamicBar = el('div', { className: 'playlist-dynamic-bar' },
+    dynamicBadge,
+    refreshButton,
+    el('label', { className: 'playlist-media-type', text: 'Auto-refresh ' }, refreshModeSelect));
+  dynamicBar.hidden = true;
+  dynamicBar.style.display = 'none';
+  ui.playlistDynamicBar = dynamicBar;
+  ui.playlistDynamicBadge = dynamicBadge;
+  ui.playlistRefresh = refreshButton;
+  ui.playlistRefreshMode = refreshModeSelect;
   const removeButton = el('button', { className: 'btn', text: 'Remove playlist', attrs: {
     type: 'button', title: 'Remove the playlist chosen in the list from My Playlists. Favorites and your own file are kept.',
   } });
@@ -387,16 +461,57 @@ export function buildPersonalControls() {
     on: { click: () => { if (!busy) message.textContent = starAllListed().message; } } });
   ui.playlistStarAll = starAll;
   let busy = false;
+  const selectedPlaylist = () => {
+    const lists = getPlaylists();
+    return lists.find((entry) => entry.id === view.playlistId) || (lists.length === 1 ? lists[0] : null);
+  };
   const setBusy = (value) => {
     busy = value;
     importButton.disabled = value;
-    for (const control of [addLink, linkUrl, linkName, linkKind, saveLink, cancelLink]) control.disabled = value;
+    for (const control of [addLink, linkUrl, linkName, linkKind, linkRefresh, saveLink, cancelLink]) control.disabled = value;
     defaultType.disabled = value;
+    const selected = selectedPlaylist();
+    const dynamic = isDynamicPlaylist(selected);
+    refreshButton.disabled = value || !dynamic || isPlaylistRefreshing(selected?.id);
+    refreshModeSelect.disabled = value || !dynamic;
     renameButton.disabled = value || !(view.playlistId || getPlaylists().length === 1);
     removeButton.disabled = value || getPlaylists().length === 0;
     starAll.disabled = value;
     ui.playlistSelect.disabled = value;
   };
+  refreshButton.addEventListener('click', async () => {
+    const selected = selectedPlaylist();
+    if (busy || !selected || !isDynamicPlaylist(selected)) return;
+    setBusy(true);
+    refreshButton.textContent = 'Refreshing...';
+    message.textContent = 'Refreshing online playlist...';
+    try {
+      const data = await refreshPlaylist(selected.id);
+      message.textContent = refreshResultMessage(data);
+      syncPersonalControls(); refresh();
+    } catch (error) {
+      message.textContent = `${error?.message || 'Could not refresh online playlist.'} Saved channels were kept.`;
+      syncPersonalControls();
+    } finally {
+      refreshButton.textContent = 'Refresh';
+      setBusy(false);
+      refreshButton.focus?.();
+    }
+  });
+  refreshModeSelect.addEventListener('change', async () => {
+    const selected = selectedPlaylist();
+    if (busy || !selected || !isDynamicPlaylist(selected)) return;
+    const mode = refreshModeSelect.value;
+    setBusy(true);
+    try {
+      await updatePlaylistRefreshSettings(selected.id, { refreshMode: mode });
+      message.textContent = `Auto-refresh set to ${REFRESH_MODE_LABELS[mode] || mode}.`;
+      syncPersonalControls();
+    } catch (error) {
+      message.textContent = error?.message || 'Could not update auto-refresh schedule.';
+      syncPersonalControls();
+    } finally { setBusy(false); }
+  });
   linkForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (busy) return;
@@ -410,12 +525,19 @@ export function buildPersonalControls() {
       const name = await askPlaylistName(linkName.value.trim() || current?.name || suggestPlaylistName(linkUrl.value), id,
         current ? 'Replace playlist' : 'Name playlist', current?.name);
       if (name === null) { message.textContent = 'Cancelled.'; return; }
-      const data = await addPlaylistLink({ url: linkUrl.value, name, kind: linkKind.value, defaultType: defaultType.value });
+      const data = await addPlaylistLink({
+        url: linkUrl.value,
+        name,
+        kind: linkKind.value,
+        defaultType: defaultType.value,
+        ...(linkKind.value === 'playlist' ? { refreshMode: linkRefresh.value } : {}),
+      });
       view.playlistId = data.playlist.id;
       message.textContent = (data.kind === 'stream'
         ? 'Channel saved. Select it below to play.'
         : importResultMessage(data, defaultType.value)) + followTypeChanges(before, data);
       linkUrl.value = ''; linkName.value = '';
+      linkKindTouched = false;
       linkForm.hidden = true;
       addLink.setAttribute('aria-expanded', 'false');
       syncPersonalControls(); refresh();
@@ -523,7 +645,7 @@ export function buildPersonalControls() {
   // The selection note floats above the player bar; the search bar's backdrop filter would trap it.
   (ui.root || ui.personalControls).appendChild(ui.favoriteSelection);
   ui.personalControls.append(ui.personalType, ui.favoritesSort, ui.favoritesActions, ui.favoriteCategories,
-    ui.playlistActions, message);
+    ui.playlistActions, ui.playlistDynamicBar, message);
   syncPersonalControls();
   return ui.personalControls;
 }
@@ -618,6 +740,37 @@ export function syncPersonalControls() {
   // press says which list to choose it in.
   ui.playlistRename.disabled = !(view.playlistId || lists.length === 1);
   ui.playlistRemove.disabled = lists.length === 0;
+  if (ui.playlistDynamicBar) {
+    const selected = lists.find((entry) => entry.id === view.playlistId) || (lists.length === 1 ? lists[0] : null);
+    const dynamic = playlist && isDynamicPlaylist(selected);
+    ui.playlistDynamicBar.hidden = !dynamic;
+    ui.playlistDynamicBar.style.display = dynamic ? 'flex' : 'none';
+    if (dynamic) {
+      if (ui.playlistRefreshMode) {
+        ui.playlistRefreshMode.value = selected.refresh_mode || 'launch';
+        ui.playlistRefreshMode.disabled = false;
+      }
+      if (ui.playlistRefresh) {
+        ui.playlistRefresh.disabled = isPlaylistRefreshing(selected.id);
+      }
+      if (ui.playlistDynamicBadge) {
+        const ago = formatUpdatedAgo(selected.refreshed_at);
+        if (selected.last_refresh_error) {
+          ui.playlistDynamicBadge.textContent = ago
+            ? `Live - Refresh failed (updated ${ago})`
+            : 'Live - Refresh failed';
+          ui.playlistDynamicBadge.classList.add('is-error');
+          ui.playlistDynamicBadge.setAttribute('title', selected.last_refresh_error);
+        } else {
+          ui.playlistDynamicBadge.textContent = ago ? `Live - Updated ${ago}` : 'Live online playlist';
+          ui.playlistDynamicBadge.classList.remove('is-error');
+          let host = '';
+          try { host = new URL(selected.source_url).hostname; } catch (_) {}
+          ui.playlistDynamicBadge.setAttribute('title', host ? `Online playlist from ${host}` : 'Online playlist');
+        }
+      }
+    }
+  }
   syncFavoritesActions();
   if (ui.searchInput) {
     ui.searchInput.value = personal ? personalFilters().query : view.query;

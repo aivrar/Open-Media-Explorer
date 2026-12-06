@@ -4,11 +4,18 @@ import {
 } from './computer-track-prefs.js';
 import { createStreamCaptions } from './stream-captions.js';
 
-function bindTrackMenu(button, menu, choose, video) {
+function formatNumberedTrackLabel(label, number) {
+  const text = String(label ?? '');
+  const redundant = new RegExp(`^Track\\s+${number}:\\s+(?=\\S)`, 'i');
+  return text.replace(redundant, '');
+}
+
+function bindTrackMenu(button, menu, choose, video, { numbered = false } = {}) {
   if (!button || !menu) return { setRows() {}, select() {} };
   const doc = button.ownerDocument;
   let rows = [];
   let focusOnOpen = 'checked';
+  if (numbered) menu.classList?.add('is-numbered');
   const isOpen = () => menu.matches(':popover-open');
   const hide = (focus = false) => {
     if (isOpen()) menu.hidePopover();
@@ -16,10 +23,16 @@ function bindTrackMenu(button, menu, choose, video) {
   };
   const place = () => {
     const anchor = button.getBoundingClientRect();
-    const { width, height } = menu.getBoundingClientRect();
+    const bar = button.closest?.('#player-bar') ?? doc.getElementById?.('player-bar');
+    const barRect = bar && !bar.hidden ? bar.getBoundingClientRect?.() : null;
+    const clearanceTop = Number.isFinite(barRect?.top) && barRect.top > 0
+      ? Math.min(anchor.top, barRect.top)
+      : anchor.top;
     const { clientWidth, clientHeight } = doc.documentElement;
-    const bottom = Math.max(8, clientHeight - anchor.top + 6);
-    const rightLimit = clientWidth - width - 8;
+    const bottom = Math.max(8, clientHeight - clearanceTop + 8);
+    menu.style.maxHeight = Math.max(120, Math.floor(clearanceTop - 20)) + 'px';
+    const { width, height } = menu.getBoundingClientRect();
+    const rightLimit = Math.max(8, clientWidth - width - 8);
     let left = Math.max(8, Math.min(anchor.left, rightLimit));
     const picture = !video.hidden && video.getBoundingClientRect?.();
     if (picture?.width && picture.height
@@ -71,16 +84,25 @@ function bindTrackMenu(button, menu, choose, video) {
     setRows(choices) {
       hide();
       button.hidden = choices.length === 0;
-      rows = choices.map(({ value, label }) => {
+      rows = choices.map(({ value, label }, index) => {
         const row = doc.createElement('button');
         row.type = 'button';
         row.tabIndex = -1;
         row.setAttribute('role', 'menuitemradio');
         const text = doc.createElement('span');
-        text.textContent = label;
+        text.textContent = numbered ? formatNumberedTrackLabel(label, index + 1) : label;
         const mark = doc.createElement('span');
         mark.setAttribute('aria-hidden', 'true');
-        row.append(text, mark);
+        if (numbered) {
+          const num = doc.createElement('span');
+          num.className = 'player-track-num';
+          num.setAttribute('aria-hidden', 'true');
+          num.textContent = `${index + 1}.`;
+          row.dataset.trackNumber = String(index + 1);
+          row.append(text, num, mark);
+        } else {
+          row.append(text, mark);
+        }
         row.addEventListener('click', () => {
           hide(true);
           choose(value);
@@ -141,7 +163,9 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
       subtitleMenu.select(value, false);
     },
   });
-  const audioMenu = bindTrackMenu(getElement('player-audio'), getElement('player-audio-menu'), chooseAudio, video);
+  const audioMenu = bindTrackMenu(
+    getElement('player-audio'), getElement('player-audio-menu'), chooseAudio, video, { numbered: true },
+  );
 
   function removeTrack() {
     const track = trackElement;

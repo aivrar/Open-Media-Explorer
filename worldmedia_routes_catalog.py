@@ -73,7 +73,8 @@ def handle_get(handler, server, path: str, query: str):
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
     if path in {
         "/api/v1/backup/create", "/api/v1/song-log/export", "/api/v1/starred-songs/export",
-        "/api/v1/playlists/export", "/api/v1/packs/export", "/api/v1/packs/import",
+        "/api/v1/playlists/export", "/api/v1/playlists/refresh", "/api/v1/playlists/refresh-settings",
+        "/api/v1/packs/export", "/api/v1/packs/import",
     }:
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
     return server.ROUTE_NOT_HANDLED
@@ -140,7 +141,10 @@ def handle_post(handler, server, path: str, body: dict):
                 include_browser_cache=not browser_live,
             )
         )
-    if path in {"/api/v1/playlists/import", "/api/v1/playlists/link", "/api/v1/playlists/remove", "/api/v1/playlists/rename"}:
+    if path in {
+        "/api/v1/playlists/import", "/api/v1/playlists/link", "/api/v1/playlists/remove",
+        "/api/v1/playlists/rename", "/api/v1/playlists/refresh", "/api/v1/playlists/refresh-settings",
+    }:
         try:
             if path.endswith("/link") or path.endswith("/import"):
                 result = (server.PLAYLIST_STORE.import_link(body) if path.endswith("/link")
@@ -155,6 +159,20 @@ def handle_post(handler, server, path: str, body: dict):
                     result.get("replaced") is True,
                 )
                 return handler._send_api_success(result)
+            if path.endswith("/refresh"):
+                if set(body) != {"id"}:
+                    raise ValueError("Playlist refresh requires only its ID.")
+                result = server.PLAYLIST_STORE.refresh_playlist(body["id"])
+                stats = result.get("stats") or {}
+                handler.log_message(
+                    "playlist refreshed total=%d added=%d updated=%d removed=%d",
+                    int(stats.get("total") or 0), int(stats.get("added") or 0),
+                    int(stats.get("updated") or 0), int(stats.get("removed") or 0),
+                )
+                return handler._send_api_success(result)
+            if path.endswith("/refresh-settings"):
+                playlist = server.PLAYLIST_STORE.update_refresh_settings(body)
+                return handler._send_api_success({"playlist": playlist})
             if path.endswith("/rename"):
                 if set(body) != {"id", "name"}:
                     raise ValueError("Playlist rename requires its ID and a name.")
@@ -166,6 +184,13 @@ def handle_post(handler, server, path: str, body: dict):
             return handler._send_api_success({"removed": True})
         except ValueError as error:
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_PLAYLIST", str(error)) from error
+        except (OSError, TimeoutError, MediaError) as error:
+            raise ApiError(
+                HTTPStatus.BAD_GATEWAY,
+                "PLAYLIST_REFRESH_FAILED",
+                str(error) or "Could not refresh the online playlist.",
+                retryable=True,
+            ) from error
     if path == "/api/v1/streams/title-peek":
         try:
             return handler._send_api_success(server.peek_stream_title(

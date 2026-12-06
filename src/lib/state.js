@@ -1247,6 +1247,75 @@ export function persistFavoriteMetadata(item) {
   return true;
 }
 
+/** Update saved Favorites whose playlist items refreshed (for example when a
+ *  dynamic online M3U rotates stream tokens), keeping favorite membership,
+ *  order, categories, custom display names, EQ curves, and stream edits intact. */
+export function syncPlaylistFavorites(items) {
+  if (!Array.isArray(items) || items.length === 0 || state.favorites.length === 0) return 0;
+  const freshById = new Map();
+  for (const item of items) {
+    if (item && typeof item.id === 'string' && item.id && item.source === 'playlist') {
+      freshById.set(item.id, item);
+    }
+  }
+  if (freshById.size === 0) return 0;
+  let updated = 0;
+  const next = state.favorites.map((saved) => {
+    if (!saved || isLocalFileFavorite(saved)) return saved;
+    const fresh = freshById.get(saved.id);
+    if (!fresh) return saved;
+    const savedExtra = saved._extra && typeof saved._extra === 'object' && !Array.isArray(saved._extra) ? saved._extra : {};
+    const freshExtra = fresh._extra && typeof fresh._extra === 'object' && !Array.isArray(fresh._extra) ? fresh._extra : {};
+    const savedArtwork = savedExtra.artworkUrl || '';
+    const freshArtwork = freshExtra.artworkUrl || '';
+    const savedBackups = Array.isArray(savedExtra.backupStreamUrls) ? savedExtra.backupStreamUrls : [];
+    const freshBackups = Array.isArray(freshExtra.backupStreamUrls) ? freshExtra.backupStreamUrls : [];
+    const changed = (
+      saved.stream_url !== fresh.stream_url
+      || saved.stream_kind !== fresh.stream_kind
+      || saved.delivery !== fresh.delivery
+      || saved.title !== fresh.title
+      || saved.description !== fresh.description
+      || saved.country !== fresh.country
+      || saved.language !== fresh.language
+      || saved.content_rating !== fresh.content_rating
+      || JSON.stringify(saved.tags || []) !== JSON.stringify(fresh.tags || [])
+      || JSON.stringify(saved.capture_headers || {}) !== JSON.stringify(fresh.capture_headers || {})
+      || savedArtwork !== freshArtwork
+      || JSON.stringify(savedBackups) !== JSON.stringify(freshBackups)
+      || (savedExtra.playlistName || '') !== (freshExtra.playlistName || '')
+    );
+    if (!changed) return saved;
+    const mergedExtra = { ...savedExtra, ...freshExtra };
+    if (!freshBackups.length) delete mergedExtra.backupStreamUrls;
+    const normalized = normalizeFavoriteItem({
+      ...saved,
+      title: fresh.title,
+      description: fresh.description,
+      stream_url: fresh.stream_url,
+      stream_kind: fresh.stream_kind,
+      delivery: fresh.delivery,
+      country: fresh.country,
+      language: fresh.language,
+      tags: Array.isArray(fresh.tags) ? [...fresh.tags] : [],
+      content_rating: fresh.content_rating,
+      capture_headers: fresh.capture_headers ? { ...fresh.capture_headers } : {},
+      thumbnail: savedArtwork !== freshArtwork ? '' : saved.thumbnail,
+      _extra: mergedExtra,
+    });
+    if (!normalized) return saved;
+    keepStreamQuality(normalized, saved);
+    normalized.__revision = (Number(saved.__revision) || 0) + 1;
+    updated += 1;
+    return normalized;
+  });
+  if (updated === 0) return 0;
+  if (!persistFavorites(next)) return 0;
+  state.favorites = next;
+  emit('favorites-change', state.favorites);
+  return updated;
+}
+
 export function portableFavoritesText(favorites) {
   return JSON.stringify(favorites.filter((item) => !isLocalFileFavorite(item)));
 }
