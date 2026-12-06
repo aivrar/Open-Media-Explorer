@@ -4,6 +4,30 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.23 (2026-12-06)
+
+**1-click in-app self-updater (`Settings -> About -> Check for updates`):** detects both
+single-file EXE (`WorldMediaWindows.exe`) and portable ZIP installs, downloads directly from
+official GitHub Releases over HTTPS with live progress and Cancel, verifies the exact
+`SHA256SUMS.txt` digest plus PE/ZIP safety checks, and performs an atomic `.bak`-protected swap
++ auto-relaunch while leaving `WorldMediaWindows-data/` completely untouched. **Draggable
+High-Pass & Low-Pass filters on the EQ graph:** added left (`20-600 Hz` High-Pass / Low-Cut)
+and right (`1-20 kHz` Low-Pass / High-Cut) draggable vertical cutoff handles with gold top
+thumbs, shaded cut regions, and live frequency readout pills directly on the Equalizer's
+frequency-response graph, backed by exact 2nd-order Butterworth Web Audio biquad filters
+(bit-transparent when Off or bypassed), synced to Browser-tab EQ, with keyboard/wheel/double-click
+reset support and automatic saving in custom presets and per-station EQ curves. **Eliminated local
+music artwork re-rendering & flicker:** upgraded the Computer artwork memory cache to 2,000
+persistent reusable object URLs (including folder covers), painted cached covers synchronously on
+mount with zero blank/initials flicker, and preserved mounted main-screen and right-rail DOM cards
+across artist/subfolder selections and loudness/probe metadata updates. **Fixed Now Playing
+`Stream Details` overflow on Large video:** bounded `.np-info` cleanly with internal vertical
+scrolling and compact Large-video spacing/meter sizing so `Stream Details` never spills past the
+bottom of the rounded card frame at any window or video size. **CI test stability:** stabilized
+`test_oldest_used_trim_and_protect_open_file` in `tests_python/test_computer_convert.py` with
+explicit monotonic timestamps to prevent NTFS same-millisecond mtime tie flakes.
+[Release notes](../RELEASE_NOTES_0.2.23.md)
+
 ## v0.2.22 (2026-12-06)
 
 **Glitch-free bottom bar & full-width waveform on track switches (`<` / `>`):** separated

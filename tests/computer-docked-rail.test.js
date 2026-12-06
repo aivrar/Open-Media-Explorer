@@ -121,7 +121,7 @@ function library12() {
   ];
 }
 
-function setup(t, items, folders = saved) {
+function setup(t, items, folders = saved, { loadImage = async () => {} } = {}) {
   const doc = new EventTarget();
   doc.createElement = (tagName) => Object.assign(new Node('', tagName), { ownerDocument: doc });
   doc.body = doc.createElement('body');
@@ -147,7 +147,7 @@ function setup(t, items, folders = saved) {
   }
   const emit = (name, value) => { for (const fn of listeners.get(name) || []) fn(value); };
   const appState = { currentItem: null, settings: {} };
-  let state = { revision: 1, loaded: true, folders, items, error: '', status: idle };
+  let state = { revision: 1, artGeneration: 0, loaded: true, folders, items, error: '', status: idle };
   const subscribers = new Set();
   const library = {
     getComputerLibrary: () => state,
@@ -164,7 +164,7 @@ function setup(t, items, folders = saved) {
   };
   const play = t.mock.fn(async () => {});
   renderComputer(host, {
-    doc, win, library, appState: () => appState, onState, play, loadImage: async () => {},
+    doc, win, library, appState: () => appState, onState, play, loadImage,
   });
   t.after(() => emit('mode-change', 'library'));
   const music = items.filter((item) => item.kind === 'audio' && item.ext !== 'm4b').length;
@@ -740,6 +740,117 @@ test('leaving Computer disconnects the rail observer and clears the rail values'
   assert.equal(observers.size, 0);
   assert.equal(app.style['--computer-rail-w'], '');
   assert.equal(app.style['--computer-rail-right'], '');
+});
+
+test('Issue #6: selecting artists or subfolders and non-artwork updates keep main-screen and rail artwork mounted', async (t) => {
+  const settle = () => new Promise(setImmediate);
+  const items = [
+    audio('song-a1', { title: 'Song A1', artist: 'Alpha', album: 'Alpha One', rel: 'Alpha/Disc 1/01.flac', has_cover: true, folder_art: ['Alpha/folder.jpg', 'Alpha/Disc 1/folder.jpg'] }),
+    audio('song-a2', { title: 'Song A2', artist: 'Alpha', album: 'Alpha Two', rel: 'Alpha/Disc 2/01.flac', has_cover: true, folder_art: ['Alpha/Disc 2/folder.jpg'] }),
+    audio('song-b1', { title: 'Song B1', artist: 'Beta', album: 'Beta One', rel: 'Beta/Sub/01.flac', has_cover: true, folder_art: ['Beta/folder.jpg', 'Beta/Sub/folder.jpg'] }),
+    audio('song-c1', { title: 'Song C1', artist: 'Gamma', album: 'Gamma One', rel: 'Gamma/01.flac', has_cover: true, folder_art: ['Gamma/folder.jpg'] }),
+  ];
+  const loadCalls = [];
+  const loadImage = async (img, source) => { loadCalls.push({ img, source }); };
+  const { host, size, library } = setup(t, items, saved, { loadImage });
+  size(1920);
+  const panel = klass(host, 'computer-music-panel');
+  const results = klass(host, 'computer-results');
+  await settle();
+
+  // Unpinned overview survives a loudness update on a played track without rebuilding cards.
+  const overviewCard = children(panel).find((node) => node.className === 'computer-rail-card');
+  const overviewImg = tag(overviewCard, 'img');
+  assert.ok(overviewImg, 'overview card renders a cover image');
+  const withLoudness0 = items.with(0, { ...items[0], rg_track_gain: -6.2, rg_track_peak: 0.9, rg_measured: true });
+  library.change({ items: withLoudness0 });
+  await settle();
+  assert.equal(panel.contains(overviewCard), true, 'overview card stays mounted across loudness update');
+  assert.equal(panel.contains(overviewImg), true, 'overview image stays mounted across loudness update');
+
+  // Artists view: selecting new artists never rebuilds main-screen tiles or re-requests their images.
+  select(host, 'Music view', 'artists');
+  await settle();
+  const alphaCard = cardTitled(results, 'Alpha');
+  const betaCard = cardTitled(results, 'Beta');
+  const alphaImg = tag(alphaCard, 'img');
+  const betaImg = tag(betaCard, 'img');
+  assert.ok(alphaImg && betaImg, 'artist tiles render cover images');
+  loadCalls.length = 0;
+
+  event(alphaCard);
+  await settle();
+  assert.equal(regions(host, 'Songs in Alpha'), panel);
+  assert.equal(cardTitled(results, 'Alpha'), alphaCard);
+  assert.equal(tag(alphaCard, 'img'), alphaImg);
+  assert.equal(cardTitled(results, 'Beta'), betaCard);
+  assert.equal(tag(betaCard, 'img'), betaImg);
+  assert.equal(loadCalls.filter(({ img }) => results.contains(img)).length, 0, 'selecting Alpha does not re-render main-screen artist images');
+
+  event(betaCard);
+  await settle();
+  assert.equal(regions(host, 'Songs in Beta'), panel);
+  assert.equal(cardTitled(results, 'Alpha'), alphaCard);
+  assert.equal(tag(alphaCard, 'img'), alphaImg);
+  assert.equal(loadCalls.filter(({ img }) => results.contains(img)).length, 0, 'selecting Beta does not re-render main-screen artist images');
+
+  // Loudness finishing on an Alpha track while Beta is pinned keeps BOTH main screen and Beta rail mounted.
+  const betaRailHeroImg = tag(panel, 'img');
+  assert.ok(betaRailHeroImg, 'pinned artist rail renders a hero cover image');
+  loadCalls.length = 0;
+  const withLoudness1 = withLoudness0.with(1, { ...withLoudness0[1], rg_track_gain: -5.1, rg_measured: true });
+  library.change({ items: withLoudness1 });
+  await settle();
+  assert.equal(cardTitled(results, 'Alpha'), alphaCard, 'Alpha card stays mounted after loudness update');
+  assert.equal(tag(alphaCard, 'img'), alphaImg, 'Alpha image stays mounted after loudness update');
+  assert.equal(cardTitled(results, 'Beta'), betaCard, 'Beta card stays mounted after loudness update');
+  assert.equal(tag(panel, 'img'), betaRailHeroImg, 'pinned Beta rail hero image stays mounted when Alpha updates');
+  assert.equal(loadCalls.length, 0, 'no artwork reloads for unaffected artists');
+
+  // Folders view: selecting folders and drilling into subfolders keeps main-screen folder tiles untouched.
+  select(host, 'Music view', 'folders');
+  await settle();
+  const alphaFolderCard = cardTitled(results, 'Alpha');
+  const betaFolderCard = cardTitled(results, 'Beta');
+  const alphaFolderImg = tag(alphaFolderCard, 'img');
+  const betaFolderImg = tag(betaFolderCard, 'img');
+  assert.ok(alphaFolderImg && betaFolderImg, 'folder tiles render cover images');
+  loadCalls.length = 0;
+
+  event(alphaFolderCard);
+  await settle();
+  assert.equal(regions(host, 'Songs in Alpha'), panel);
+  assert.equal(cardTitled(results, 'Alpha'), alphaFolderCard);
+  assert.equal(tag(alphaFolderCard, 'img'), alphaFolderImg);
+  assert.equal(loadCalls.filter(({ img }) => results.contains(img)).length, 0, 'selecting a folder does not re-render main-screen folder images');
+
+  // Drill into Disc 1 subfolder in the right-side track bar.
+  event(tableRows(panel).find((row) => text(row, 'Disc 1')));
+  await settle();
+  assert.equal(regions(host, 'Songs in Disc 1'), panel);
+  assert.equal(cardTitled(results, 'Alpha'), alphaFolderCard);
+  assert.equal(tag(alphaFolderCard, 'img'), alphaFolderImg);
+  assert.equal(loadCalls.filter(({ img }) => results.contains(img)).length, 0, 'drilling into a subfolder does not re-render main-screen folder images');
+
+  // Loudness finishing on a Beta song while Alpha/Disc 1 is open keeps both main folder grid and Disc 1 rail mounted.
+  const disc1HeroImg = tag(panel, 'img');
+  assert.ok(disc1HeroImg, 'open subfolder rail renders a hero cover image');
+  loadCalls.length = 0;
+  const withLoudness2 = withLoudness1.with(2, { ...withLoudness1[2], rg_track_gain: -7.4, rg_measured: true });
+  library.change({ items: withLoudness2 });
+  await settle();
+  assert.equal(cardTitled(results, 'Alpha'), alphaFolderCard, 'main folder tile stays mounted after loudness update');
+  assert.equal(cardTitled(results, 'Beta'), betaFolderCard, 'other folder tile stays mounted after loudness update');
+  assert.equal(tag(betaFolderCard, 'img'), betaFolderImg);
+  assert.equal(tag(panel, 'img'), disc1HeroImg, 'open subfolder rail hero image stays mounted when another folder updates');
+  assert.equal(loadCalls.length, 0, 'no artwork reloads on loudness update');
+
+  // Explicit artGeneration bump (manual rescan / art purge) still reloads artwork cleanly.
+  library.change({ artGeneration: 1 });
+  await settle();
+  assert.notEqual(cardTitled(results, 'Alpha'), alphaFolderCard, 'artGeneration bump rebuilds cards for fresh artwork');
+  assert.ok(loadCalls.some(({ img }) => results.contains(img)), 'artGeneration bump reloads main-screen artwork');
+  assert.ok(loadCalls.some(({ img }) => panel.contains(img)), 'artGeneration bump reloads right-side rail artwork');
 });
 
 test('the docked video and rail share one right edge and width in Computer CSS', () => {

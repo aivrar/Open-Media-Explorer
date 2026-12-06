@@ -16,7 +16,9 @@ import { getAudioFrequencyResponse, previewEqCurve } from './player.js';
 import { addFavorite, emit, getState, isFavorite, removeFavorite, subscribe } from './state.js';
 import { ProfileStorageBudgetError } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
-import { EQ_DEFAULT_Q } from './eq-curve.js';
+import {
+  EQ_DEFAULT_Q, EQ_HPF_MAX_HZ, EQ_HPF_MIN_HZ, EQ_LPF_MAX_HZ, EQ_LPF_MIN_HZ,
+} from './eq-curve.js';
 
 // The studio styles live in ../styles/eq.css. Vite turns this eager glob into
 // a plain side-effect import of the stylesheet; Node (the unit tests) has no
@@ -32,6 +34,10 @@ const RESPONSE_FREQUENCIES = Object.freeze(Array.from({ length: 65 }, (_, index)
 // Graph geometry: 640 x 116 view box, 0 dB at y 58, +/-18 dB at the edges.
 const GRAPH_MID = 58;
 const GRAPH_DB = 18;
+const GRAPH_MIN_HZ = 20;
+const GRAPH_MAX_HZ = 20000;
+const GRAPH_LOG_SPAN = Math.log(GRAPH_MAX_HZ / GRAPH_MIN_HZ);
+const CUTOFF_EDGE_SNAP = 0.006;
 const GRAPH_GRID_DB = Object.freeze([12, 6, -6, -12]);
 // Rotary knobs turn through 270 degrees, 0 at the top.
 const KNOB_HALF = 135;
@@ -44,7 +50,76 @@ const KNOB_HINT = 'Drag up/right or down/left to turn (Shift for fine), scroll, 
 let activeOverlay = null;
 
 const graphY = (db) => GRAPH_MID - Math.max(-GRAPH_DB, Math.min(GRAPH_DB, db)) * (GRAPH_MID / GRAPH_DB);
-const graphX = (hz) => 640 * Math.log(hz / 20) / Math.log(1000);
+const graphX = (hz) => 640 * Math.log(hz / GRAPH_MIN_HZ) / GRAPH_LOG_SPAN;
+
+export function formatCutoffHz(hz) {
+  const value = Math.round(Number(hz) || 0);
+  if (value <= 0) return 'Off';
+  if (value >= 1000) {
+    const khz = (value / 1000).toFixed(1).replace(/\.0$/, '');
+    return `${khz} kHz`;
+  }
+  return `${value} Hz`;
+}
+
+function formatCutoffSpeech(hz) {
+  const value = Math.round(Number(hz) || 0);
+  if (value <= 0) return 'Off';
+  if (value >= 1000) {
+    const khz = (value / 1000).toFixed(1).replace(/\.0$/, '');
+    return `${khz} kilohertz`;
+  }
+  return `${value} hertz`;
+}
+
+export function cutoffRatioFromHz(kind, hz) {
+  const value = Number(hz) || 0;
+  if (value <= 0) return kind === 'lowPass' ? 1 : 0;
+  const clamped = Math.max(GRAPH_MIN_HZ, Math.min(GRAPH_MAX_HZ, value));
+  return Math.log(clamped / GRAPH_MIN_HZ) / GRAPH_LOG_SPAN;
+}
+
+export function cutoffHzFromRatio(kind, ratio) {
+  const t = Math.max(0, Math.min(1, Number(ratio) || 0));
+  if (kind === 'highPass') {
+    if (t <= CUTOFF_EDGE_SNAP) return 0;
+    const hz = GRAPH_MIN_HZ * ((GRAPH_MAX_HZ / GRAPH_MIN_HZ) ** t);
+    return Math.round(Math.max(EQ_HPF_MIN_HZ, Math.min(EQ_HPF_MAX_HZ, hz)));
+  }
+  if (1 - t <= CUTOFF_EDGE_SNAP) return 0;
+  const hz = GRAPH_MIN_HZ * ((GRAPH_MAX_HZ / GRAPH_MIN_HZ) ** t);
+  const rounded = Math.round(hz / 50) * 50;
+  return Math.max(EQ_LPF_MIN_HZ, Math.min(EQ_LPF_MAX_HZ, rounded));
+}
+
+export function stepCutoffHz(kind, currentHz, direction, { fine = false, large = false } = {}) {
+  const dir = Math.sign(direction);
+  if (!dir) return Math.round(Number(currentHz) || 0);
+  const hz = Math.round(Number(currentHz) || 0);
+  const factor = 2 ** (large ? 0.5 : (fine ? 1 / 24 : 1 / 6));
+  if (kind === 'highPass') {
+    if (dir > 0) {
+      if (hz <= 0) return fine ? EQ_HPF_MIN_HZ : 25;
+      return Math.min(EQ_HPF_MAX_HZ, Math.max(hz + 1, Math.round(hz * factor)));
+    }
+    if (hz <= 0) return 0;
+    const next = Math.min(hz - 1, Math.round(hz / factor));
+    return hz <= EQ_HPF_MIN_HZ || next < EQ_HPF_MIN_HZ ? 0 : next;
+  }
+  if (dir < 0) {
+    if (hz <= 0) {
+      const start = Math.round((EQ_LPF_MAX_HZ / factor) / 50) * 50;
+      return Math.max(EQ_LPF_MIN_HZ, Math.min(EQ_LPF_MAX_HZ, start));
+    }
+    const raw = Math.round((hz / factor) / 50) * 50;
+    const next = raw >= hz ? hz - 50 : raw;
+    return Math.max(EQ_LPF_MIN_HZ, next);
+  }
+  if (hz <= 0) return 0;
+  const raw = Math.round((hz * factor) / 50) * 50;
+  const next = raw <= hz ? hz + 50 : raw;
+  return next >= EQ_LPF_MAX_HZ ? 0 : next;
+}
 
 function controlRange(kind) {
   if (kind === 'preamp') return { min: EQ_PREAMP_MIN_DB, max: EQ_PREAMP_MAX_DB };
@@ -160,6 +235,9 @@ export function curveAfterEqInput(value, { kind, index = -1, gain }) {
   }
   const key = customEqPresetKey(curve.presetId);
   const presetId = key ? curve.presetId : 'manual';
+  if (kind === 'highPass' || kind === 'lowPass') {
+    return normalizeEqCurve({ ...curve, [`${kind}Hz`]: gain, presetId });
+  }
   const values = kind === 'q' ? curve.q : curve.bands;
   if (Number.isInteger(index) && index >= 0 && index < values.length) values[index] = gain;
   return normalizeEqCurve({ ...curve, presetId });
@@ -240,13 +318,31 @@ function buildOverlay() {
         <button type="button" class="btn" data-eq-act="clear-filters" hidden>Reset filters</button>
         <ul class="eq-station-list" aria-label="Saved stations"></ul>
       </details>
-      <div class="eq-response" role="img" aria-label="Equalizer frequency response" data-eq-response-wrap>
+      <div class="eq-response" role="group" aria-label="Equalizer frequency response" data-eq-response-wrap>
         <svg viewBox="0 0 640 116" preserveAspectRatio="none" aria-hidden="true">
           ${graphGridMarkup()}
+          <rect class="eq-cutoff-shade" data-eq-cutoff-shade="highPass" x="0" y="0" width="0" height="116" />
+          <rect class="eq-cutoff-shade" data-eq-cutoff-shade="lowPass" x="640" y="0" width="0" height="116" />
           <path class="eq-response-fill" data-eq-response-fill d="M0 58 L640 58 Z" />
           <line class="eq-zero-line" x1="0" y1="58" x2="640" y2="58" />
           <path class="eq-response-curve" data-eq-response d="M0 58 L640 58" />
         </svg>
+        <div class="eq-cutoff eq-cutoff-hp" data-eq-cutoff="highPass" role="slider" tabindex="0"
+          aria-orientation="horizontal" aria-label="High-pass filter"
+          aria-valuemin="0" aria-valuemax="${EQ_HPF_MAX_HZ}" aria-valuenow="0" aria-valuetext="Off"
+          title="High-pass (low-cut) filter: drag, use arrow keys, scroll, or double-click to turn off">
+          <i class="eq-cutoff-line" aria-hidden="true"></i>
+          <i class="eq-cutoff-thumb" aria-hidden="true"></i>
+          <output class="eq-cutoff-pill" data-eq-cutoff-readout="highPass">Off</output>
+        </div>
+        <div class="eq-cutoff eq-cutoff-lp" data-eq-cutoff="lowPass" role="slider" tabindex="0"
+          aria-orientation="horizontal" aria-label="Low-pass filter"
+          aria-valuemin="${EQ_LPF_MIN_HZ}" aria-valuemax="${EQ_LPF_MAX_HZ}" aria-valuenow="${EQ_LPF_MAX_HZ}" aria-valuetext="Off"
+          title="Low-pass (high-cut) filter: drag, use arrow keys, scroll, or double-click to turn off">
+          <i class="eq-cutoff-line" aria-hidden="true"></i>
+          <i class="eq-cutoff-thumb" aria-hidden="true"></i>
+          <output class="eq-cutoff-pill" data-eq-cutoff-readout="lowPass">Off</output>
+        </div>
         <span>-18</span><span>0 dB</span><span>+18</span>
         ${graphLabelMarkup()}
       </div>
@@ -285,6 +381,18 @@ function buildOverlay() {
   const favoriteButton = root.querySelector('[data-eq-favorite]');
   const responsePath = root.querySelector('[data-eq-response]');
   const responseFill = root.querySelector('[data-eq-response-fill]');
+  const cutoffControls = {
+    highPass: {
+      el: root.querySelector('[data-eq-cutoff="highPass"]'),
+      readout: root.querySelector('[data-eq-cutoff-readout="highPass"]'),
+      shade: root.querySelector('[data-eq-cutoff-shade="highPass"]'),
+    },
+    lowPass: {
+      el: root.querySelector('[data-eq-cutoff="lowPass"]'),
+      readout: root.querySelector('[data-eq-cutoff-readout="lowPass"]'),
+      shade: root.querySelector('[data-eq-cutoff-shade="lowPass"]'),
+    },
+  };
   const content = root.querySelector('.eq-content');
   const advanced = root.querySelector('.eq-advanced');
   const responseWrap = root.querySelector('[data-eq-response-wrap]');
@@ -369,7 +477,44 @@ function buildOverlay() {
     const low = Number(response[1] || 0).toFixed(1);
     const mid = Number(response[36] || 0).toFixed(1);
     const high = Number(response[63] || 0).toFixed(1);
-    responseWrap.setAttribute('aria-label', `Equalizer response: low ${low} dB, mid ${mid} dB, high ${high} dB`);
+    const filters = [
+      curve.highPassHz > 0 ? `high-pass ${formatCutoffHz(curve.highPassHz)}` : '',
+      curve.lowPassHz > 0 ? `low-pass ${formatCutoffHz(curve.lowPassHz)}` : '',
+    ].filter(Boolean);
+    const suffix = filters.length ? `, ${filters.join(', ')}` : '';
+    responseWrap.setAttribute('aria-label', `Equalizer response: low ${low} dB, mid ${mid} dB, high ${high} dB${suffix}`);
+  }
+
+  function renderCutoffs(locked) {
+    for (const kind of ['highPass', 'lowPass']) {
+      const control = cutoffControls[kind];
+      if (!control?.el) continue;
+      const hz = kind === 'highPass' ? curve.highPassHz : curve.lowPassHz;
+      const active = hz > 0;
+      const ratio = cutoffRatioFromHz(kind, hz);
+      control.el.style.setProperty('--eq-cutoff-x', `${(ratio * 100).toFixed(2)}%`);
+      control.el.classList.toggle('is-active', active);
+      control.el.classList.toggle('is-locked', locked);
+      control.el.classList.toggle('is-pill-outer', kind === 'highPass' ? hz > 200 : (active && hz < 3000));
+      control.el.setAttribute('aria-valuenow', String(active ? hz : (kind === 'lowPass' ? EQ_LPF_MAX_HZ : 0)));
+      control.el.setAttribute('aria-valuetext', formatCutoffSpeech(hz));
+      control.el.setAttribute('aria-disabled', String(locked));
+      control.el.setAttribute('tabindex', locked ? '-1' : '0');
+      control.el.tabIndex = locked ? -1 : 0;
+      if (control.readout) {
+        control.readout.textContent = active ? `${kind === 'highPass' ? 'HP' : 'LP'} ${formatCutoffHz(hz)}` : 'Off';
+      }
+      if (control.shade) {
+        if (kind === 'highPass') {
+          control.shade.setAttribute('x', '0');
+          control.shade.setAttribute('width', active ? graphX(hz).toFixed(2) : '0');
+        } else {
+          const lx = active ? graphX(hz) : 640;
+          control.shade.setAttribute('x', lx.toFixed(2));
+          control.shade.setAttribute('width', active ? Math.max(0, 640 - lx).toFixed(2) : '0');
+        }
+      }
+    }
   }
 
   function presetGroups(eq, forStations = false) {
@@ -445,6 +590,7 @@ function buildOverlay() {
       host.querySelector('output').textContent = text;
       paintControl(host, kind, Number(index), value);
     }
+    renderCutoffs(locked);
     updateResponse();
   }
 
@@ -621,7 +767,43 @@ function buildOverlay() {
     return true;
   }
 
+  function isLocked(eq = loadEqState()) {
+    return Boolean(assignedPreset(eq) && !editKey);
+  }
+
+  function cutoffKind(element) {
+    if (!element) return '';
+    const raw = element.dataset?.eqCutoff || element.getAttribute?.('data-eq-cutoff');
+    if (raw === 'highPass' || raw === 'lowPass') return raw;
+    if (element === cutoffControls.highPass.el) return 'highPass';
+    if (element === cutoffControls.lowPass.el) return 'lowPass';
+    return '';
+  }
+
+  function applyCutoff(kind, hz) {
+    if (isLocked()) return false;
+    const currentHz = kind === 'highPass' ? curve.highPassHz : curve.lowPassHz;
+    const next = curveAfterEqInput(curve, { kind, gain: hz });
+    if (!editKey && customEqPresetKey(next.presetId)) next.presetId = 'manual';
+    const appliedHz = kind === 'highPass' ? next.highPassHz : next.lowPassHz;
+    if (appliedHz === currentHz) return false;
+    preview(next);
+    return true;
+  }
+
   root.addEventListener('dblclick', (event) => {
+    const cutoffEl = event.target?.closest?.('[data-eq-cutoff]');
+    const cutoff = cutoffKind(cutoffEl);
+    if (cutoff) {
+      if (isLocked()) return;
+      event.preventDefault();
+      const label = cutoff === 'highPass' ? 'High-pass filter' : 'Low-pass filter';
+      if (applyCutoff(cutoff, 0)) {
+        persistNow();
+        announce(`${label} reset.`);
+      }
+      return;
+    }
     const slider = controlInput(event.target);
     if (!slider) return;
     event.preventDefault();
@@ -633,7 +815,27 @@ function buildOverlay() {
 
   const wheel = { slider: null, px: 0 };
   root.addEventListener('wheel', (event) => {
-    if (event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    const cutoffEl = event.target?.closest?.('[data-eq-cutoff]');
+    const cutoff = cutoffKind(cutoffEl);
+    if (cutoff) {
+      if (isLocked()) return;
+      event.preventDefault();
+      if (wheel.slider !== cutoffEl) Object.assign(wheel, { slider: cutoffEl, px: 0 });
+      const unit = event.deltaMode === 1 ? WHEEL_NOTCH_PX / 3 : (event.deltaMode === 2 ? WHEEL_NOTCH_PX * 3 : 1);
+      wheel.px += event.deltaY * unit;
+      const notches = Math.trunc(wheel.px / WHEEL_NOTCH_PX);
+      if (!notches) return;
+      wheel.px -= notches * WHEEL_NOTCH_PX;
+      const dir = Math.sign(notches);
+      let nextHz = cutoff === 'highPass' ? curve.highPassHz : curve.lowPassHz;
+      for (let step = 0; step < Math.abs(notches); step++) {
+        nextHz = stepCutoffHz(cutoff, nextHz, dir, { fine: true });
+      }
+      applyCutoff(cutoff, nextHz);
+      return;
+    }
+    if (event.shiftKey) return;
     const slider = controlInput(event.target);
     if (!slider) return;
     event.preventDefault();
@@ -651,11 +853,53 @@ function buildOverlay() {
       : value + notches * EQ_GAIN_STEP_DB);
   }, { passive: false });
 
+  root.addEventListener('keydown', (event) => {
+    const cutoffEl = event.target?.closest?.('[data-eq-cutoff]');
+    if (!cutoffEl) return;
+    const kind = cutoffKind(cutoffEl);
+    if (!kind || isLocked()) return;
+    const currentHz = kind === 'highPass' ? curve.highPassHz : curve.lowPassHz;
+    const label = kind === 'highPass' ? 'High-pass filter' : 'Low-pass filter';
+    let nextHz = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+      nextHz = stepCutoffHz(kind, currentHz, 1, { fine: event.shiftKey });
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+      nextHz = stepCutoffHz(kind, currentHz, -1, { fine: event.shiftKey });
+    } else if (event.key === 'PageUp') {
+      nextHz = stepCutoffHz(kind, currentHz, 1, { large: true });
+    } else if (event.key === 'PageDown') {
+      nextHz = stepCutoffHz(kind, currentHz, -1, { large: true });
+    } else if (event.key === 'Home') {
+      nextHz = kind === 'highPass' ? 0 : EQ_LPF_MIN_HZ;
+    } else if (event.key === 'End') {
+      nextHz = kind === 'highPass' ? EQ_HPF_MAX_HZ : 0;
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      nextHz = 0;
+    }
+    if (nextHz === null) return;
+    event.preventDefault();
+    if (applyCutoff(kind, nextHz)) {
+      announce(`${label} ${formatCutoffSpeech(nextHz)}.`);
+    }
+  });
+
   let drag = null;
+  let cutoffDrag = null;
   root.addEventListener('pointerdown', (event) => {
+    const cutoffEl = event.target?.closest?.('[data-eq-cutoff]');
+    const cutoff = cutoffKind(cutoffEl);
+    if (cutoff) {
+      if (event.button !== 0 || drag || cutoffDrag || isLocked()) return;
+      event.preventDefault();
+      cutoffEl.setPointerCapture?.(event.pointerId);
+      cutoffEl.focus?.({ preventScroll: true });
+      cutoffEl.classList.add('is-dragging');
+      cutoffDrag = { kind: cutoff, id: event.pointerId, el: cutoffEl };
+      return;
+    }
     const knob = event.target?.closest?.('[data-eq-knob]');
     const slider = knob && controlInput(knob);
-    if (!slider || event.button !== 0 || drag) return;
+    if (!slider || event.button !== 0 || drag || cutoffDrag) return;
     event.preventDefault();
     knob.setPointerCapture(event.pointerId);
     slider.focus({ preventScroll: true });
@@ -674,6 +918,15 @@ function buildOverlay() {
     };
   });
   root.addEventListener('pointermove', (event) => {
+    if (cutoffDrag?.id === event.pointerId) {
+      if (isLocked()) return;
+      const rect = responseWrap.getBoundingClientRect?.();
+      if (!rect || !(rect.width > 0)) return;
+      const x = Number.isFinite(event.clientX) ? event.clientX : rect.left;
+      const ratio = (x - rect.left) / rect.width;
+      applyCutoff(cutoffDrag.kind, cutoffHzFromRatio(cutoffDrag.kind, ratio));
+      return;
+    }
     if (drag?.id !== event.pointerId || drag.slider.disabled) return;
     // Drag up or right to turn clockwise, down or left to turn counter-clockwise.
     // Blend the secondary axis at half weight so curving naturally around the
@@ -699,6 +952,13 @@ function buildOverlay() {
     paintControl(drag.host, kind, index, controlValue(drag.slider), turn);
   });
   function endDrag(event) {
+    if (cutoffDrag && (!event || cutoffDrag.id === event.pointerId)) {
+      const { el, id } = cutoffDrag;
+      cutoffDrag = null;
+      el.classList.remove('is-dragging');
+      if (el.hasPointerCapture?.(id)) el.releasePointerCapture(id);
+      persistNow();
+    }
     if (!drag || (event && drag.id !== event.pointerId)) return;
     const { knob, host, slider, id } = drag;
     drag = null;
@@ -891,7 +1151,7 @@ function buildOverlay() {
     }
     if (event.key !== 'Tab') return;
     const focusable = [...root.querySelectorAll(
-      'button:not([disabled]), select:not([disabled]), input:not([disabled]), summary',
+      'button:not([disabled]), select:not([disabled]), input:not([disabled]), summary, [role="slider"][tabindex="0"]',
     )].filter((element) => element.getClientRects().length > 0
       && (element.tagName === 'SUMMARY' || !element.closest('details:not([open])')));
     if (!focusable.length) return;

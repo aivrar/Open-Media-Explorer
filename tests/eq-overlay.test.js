@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import {
-  curveAfterEqInput, eqKnobAngle, eqKnobValue, flushEqPersistence, initEqOverlay, openEqOverlay,
+  curveAfterEqInput, cutoffHzFromRatio, cutoffRatioFromHz, eqKnobAngle, eqKnobValue,
+  flushEqPersistence, formatCutoffHz, initEqOverlay, openEqOverlay, stepCutoffHz,
 } from '../src/lib/eq-overlay.js';
 import { loadPlaylists, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
 import { EQ_DEFAULT_Q } from '../src/lib/eq-curve.js';
@@ -674,5 +675,151 @@ test('Issue 6: Bypass is off and disabled while the curve is flat, and works onc
     select.dispatchEvent(new Event('change'));
     assert.equal(bypass.disabled, true, 'the Flat preset leaves nothing to bypass');
     assert.equal(bypass.checked, false);
+  });
+});
+
+test('cutoff handle math formats, maps logarithmically, snaps at edges, and steps cleanly', () => {
+  assert.equal(formatCutoffHz(0), 'Off');
+  assert.equal(formatCutoffHz(80), '80 Hz');
+  assert.equal(formatCutoffHz(1000), '1 kHz');
+  assert.equal(formatCutoffHz(8500), '8.5 kHz');
+  assert.equal(formatCutoffHz(20000), '20 kHz');
+
+  assert.equal(cutoffRatioFromHz('highPass', 0), 0);
+  assert.equal(cutoffRatioFromHz('lowPass', 0), 1);
+  assert.ok(Math.abs(cutoffRatioFromHz('highPass', 200) - Math.log(200 / 20) / Math.log(1000)) < 1e-9);
+  assert.equal(cutoffHzFromRatio('highPass', 0.002), 0, 'far left snaps HPF Off');
+  assert.equal(cutoffHzFromRatio('highPass', 0.9), 600, 'HPF clamps at 600 Hz');
+  assert.equal(cutoffHzFromRatio('lowPass', 0.998), 0, 'far right snaps LPF Off');
+  assert.equal(cutoffHzFromRatio('lowPass', 0.1), 1000, 'LPF clamps at 1 kHz');
+
+  assert.equal(stepCutoffHz('highPass', 0, 1), 25);
+  assert.ok(stepCutoffHz('highPass', 25, 1) > 25);
+  assert.equal(stepCutoffHz('highPass', 20, -1), 0);
+  const lpStart = stepCutoffHz('lowPass', 0, -1);
+  assert.ok(lpStart >= 1000 && lpStart < 20000);
+  assert.equal(stepCutoffHz('lowPass', lpStart, 1), 0);
+});
+
+test('draggable HPF and LPF handles update audio, curve, readouts, presets, keyboard, and Reset to flat', () => {
+  withOverlay(({ action, op, document }) => {
+    const root = openEqOverlay();
+    const wrap = op('[data-eq-response-wrap]');
+    wrap.getBoundingClientRect = () => ({ left: 100, width: 640, right: 740 });
+    const hp = op('[data-eq-cutoff="highPass"]');
+    const lp = op('[data-eq-cutoff="lowPass"]');
+    const hpReadout = op('[data-eq-cutoff-readout="highPass"]');
+    const lpReadout = op('[data-eq-cutoff-readout="lowPass"]');
+    const hpShade = op('[data-eq-cutoff-shade="highPass"]');
+    const lpShade = op('[data-eq-cutoff-shade="lowPass"]');
+    const bypass = op('[data-eq-bypass]');
+    const curvePath = op('[data-eq-response]');
+
+    let captured = null;
+    for (const [el, kind] of [[hp, 'highPass'], [lp, 'lowPass']]) {
+      el.dataset.eqCutoff = kind;
+      el.closest = (selector) => selector === '[data-eq-cutoff]' ? el : null;
+      el.setPointerCapture = (id) => { captured = id; };
+      el.hasPointerCapture = (id) => captured === id;
+      el.releasePointerCapture = () => { captured = null; };
+    }
+
+    const flatPath = curvePath.getAttribute('d');
+    assert.equal(hpReadout.textContent, 'Off');
+    assert.equal(lpReadout.textContent, 'Off');
+    assert.equal(bypass.disabled, true);
+
+    // Drag HPF to ~80 Hz (log(80/20)/log(1000) = 0.2007 -> x = 100 + 640 * 0.2007 = 228.4).
+    const downHp = fire(root, 'pointerdown', hp, { button: 0, pointerId: 3, clientX: 100 });
+    assert.equal(downHp.defaultPrevented, true);
+    assert.equal(captured, 3);
+    assert.equal(document.activeElement, hp);
+    assert.equal(hp.classList.contains('is-dragging'), true);
+    fire(root, 'pointermove', hp, { pointerId: 3, clientX: 100 + 640 * cutoffRatioFromHz('highPass', 80) });
+    assert.equal(hpReadout.textContent, 'HP 80 Hz');
+    assert.equal(hp.getAttribute('aria-valuetext'), '80 hertz');
+    assert.equal(hp.classList.contains('is-active'), true);
+    assert.ok(Number(hpShade.getAttribute('width')) > 100);
+    assert.equal(bypass.disabled, false, 'active HPF enables Bypass even with flat bands');
+    assert.notEqual(curvePath.getAttribute('d'), flatPath, 'response graph redraws with HPF rolloff');
+    fire(root, 'pointerup', hp, { pointerId: 3 });
+    assert.equal(captured, null);
+    assert.equal(hp.classList.contains('is-dragging'), false);
+    assert.equal(loadEqState().global.highPassHz, 80, 'pointerup commits HPF immediately');
+
+    // Drag LPF to ~8.5 kHz.
+    fire(root, 'pointerdown', lp, { button: 0, pointerId: 4, clientX: 740 });
+    fire(root, 'pointermove', lp, { pointerId: 4, clientX: 100 + 640 * cutoffRatioFromHz('lowPass', 8500) });
+    assert.equal(lpReadout.textContent, 'LP 8.5 kHz');
+    assert.equal(lp.getAttribute('aria-valuetext'), '8.5 kilohertz');
+    assert.ok(Number(lpShade.getAttribute('width')) > 50);
+    fire(root, 'pointerup', lp, { pointerId: 4 });
+    assert.equal(loadEqState().global.lowPassHz, 8500);
+
+    // Save custom preset preserves HPF & LPF, Reset to flat clears them, selecting preset restores them.
+    op('[data-eq-preset-name]').value = 'Telephone Cut';
+    action('new-preset').dispatchEvent(new Event('click'));
+    const presetEntry = Object.entries(loadEqState().customPresets).find(([, p]) => p.name === 'Telephone Cut');
+    assert.ok(presetEntry);
+    assert.equal(presetEntry[1].highPassHz, 80);
+    assert.equal(presetEntry[1].lowPassHz, 8500);
+
+    action('reset').dispatchEvent(new Event('click'));
+    flushEqPersistence();
+    assert.equal(loadEqState().global.highPassHz, 0);
+    assert.equal(loadEqState().global.lowPassHz, 0);
+    assert.equal(hpReadout.textContent, 'Off');
+    assert.equal(lpReadout.textContent, 'Off');
+    assert.equal(bypass.disabled, true);
+
+    const select = op('[data-eq-preset]');
+    select.value = customEqPresetId(presetEntry[0]);
+    select.dispatchEvent(new Event('change'));
+    flushEqPersistence();
+    assert.equal(loadEqState().global.highPassHz, 80);
+    assert.equal(loadEqState().global.lowPassHz, 8500);
+
+    // Double-click resets each handle to Off.
+    const dbl = fire(root, 'dblclick', hp);
+    assert.equal(dbl.defaultPrevented, true);
+    assert.equal(loadEqState().global.highPassHz, 0);
+    assert.equal(hpReadout.textContent, 'Off');
+    assert.match(op('[data-eq-announcement]').textContent, /high-pass filter reset/i);
+
+    fire(root, 'dblclick', lp);
+    assert.equal(loadEqState().global.lowPassHz, 0);
+    assert.equal(lpReadout.textContent, 'Off');
+
+    // Keyboard Arrow, Home/End, and Wheel adjust cutoffs cleanly.
+    const keyRight = fire(root, 'keydown', hp, { key: 'ArrowRight' });
+    assert.equal(keyRight.defaultPrevented, true);
+    flushEqPersistence();
+    assert.equal(loadEqState().global.highPassHz, 25);
+    fire(root, 'keydown', hp, { key: 'End' });
+    flushEqPersistence();
+    assert.equal(loadEqState().global.highPassHz, 600);
+    fire(root, 'keydown', hp, { key: 'Home' });
+    flushEqPersistence();
+    assert.equal(loadEqState().global.highPassHz, 0);
+
+    fire(root, 'keydown', lp, { key: 'ArrowLeft' });
+    flushEqPersistence();
+    const steppedLp = loadEqState().global.lowPassHz;
+    assert.ok(steppedLp >= 1000 && steppedLp < 20000);
+    fire(root, 'wheel', lp, { deltaY: -100, deltaX: 0, deltaMode: 0 });
+    flushEqPersistence();
+    assert.ok(loadEqState().global.lowPassHz < steppedLp, 'wheel adjusts LPF cutoff');
+    fire(root, 'keydown', lp, { key: 'End' });
+    flushEqPersistence();
+    assert.equal(loadEqState().global.lowPassHz, 0);
+
+    // Dragging back to far-left edge snaps HPF Off.
+    fire(root, 'pointerdown', hp, { button: 0, pointerId: 5, clientX: 100 });
+    fire(root, 'pointermove', hp, { pointerId: 5, clientX: 250 });
+    assert.ok(hp.classList.contains('is-active'));
+    fire(root, 'pointermove', hp, { pointerId: 5, clientX: 100 });
+    fire(root, 'pointerup', hp, { pointerId: 5 });
+    assert.equal(loadEqState().global.highPassHz, 0);
+    assert.equal(hpReadout.textContent, 'Off');
   });
 });

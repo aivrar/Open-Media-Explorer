@@ -1195,9 +1195,11 @@ export function renderComputer(host, {
         });
       }
       if (force || screen.entries !== entries || saved) {
-        // A live scan keeps the row the user is looking at in place.
+        // A live scan keeps the row the user is looking at in place, and
+        // unchanged cards stay mounted unless every picture must reload.
+        const reuse = !force;
         const anchor = !resetScroll && !saved && screen.entries ? screen.captureAnchor?.() : null;
-        screen.update(entries, resetScroll ? 0 : saved?.top, saved || anchor);
+        screen.update(entries, resetScroll ? 0 : saved?.top, saved || anchor, { reuse });
         screen.entries = entries;
       }
       summary.textContent = entries.length ? '' : emptyMessage('albums');
@@ -1255,12 +1257,21 @@ export function renderComputer(host, {
     const data = type === 'folders' || type === 'folder' ? foldersFor(kind)
       : type === 'audiobooks' && !item ? sortedBooks() : item || collection(type);
     const detailTechnical = kind === 'videos' && technicalDetails;
-    if (!force && mounted?.data === data && mounted?.item === item && mounted?.technical === detailTechnical && !saved) {
-      if (mounted.query === query) return;
-      if (screen.updateQuery) {
+    if (!force && mounted?.item === item && mounted?.technical === detailTechnical && !saved) {
+      if (mounted.data === data) {
+        if (mounted.query === query) return;
+        if (screen.updateQuery) {
+          mounted.query = query;
+          screen.updateQuery(query, resetScroll ? { top: 0 } : undefined);
+          summary.textContent = screen.empty || '';
+          return;
+        }
+      } else if (screen?.updateData) {
+        const anchor = !resetScroll ? screen.captureAnchor?.() : null;
+        mounted.data = data;
         mounted.query = query;
-        screen.updateQuery(query, resetScroll ? { top: 0 } : undefined);
-        summary.textContent = screen.empty;
+        screen.updateData(data, query, resetScroll ? { top: 0 } : anchor, { reuse: true });
+        summary.textContent = screen.empty || '';
         return;
       }
     }

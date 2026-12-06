@@ -424,14 +424,17 @@ test('Issue 6: the Wikipedia text box keeps a steady height and its fade respect
   assert.ok(wide, 'the bounded rules apply only to the wide layout');
   assert.match(wide, /\.np-layout \{\s*flex: 1 1 auto;\s*height: 100%;\s*min-height: 0;\s*grid-template-rows: minmax\(0, 1fr\);\s*align-items: safe center;\s*padding-block: clamp\(14px, 2\.8cqh, 64px\);\s*\}/);
   // .np-info stays vertically centered with 1, 2 or 3 sections, falls back to
-  // start on overflow, and .np-wiki-body shrinks first.
+  // start on overflow, shrinks .np-wiki-body first, and scrolls inside its own
+  // card so Stream Details never spills past the rounded border when height is
+  // capped (e.g. above a Large video dock).
   assert.doesNotMatch(wide, /\.np-info \{[^}]*align-self: start;/);
-  assert.match(wide, /\.np-info \{\s*align-self: safe center;\s*max-height: 100%;\s*min-height: 0;\s*\}/);
+  assert.match(wide, /\.np-info \{\s*align-self: safe center;\s*max-height: 100%;\s*min-height: 0;\s*overflow-y: auto;\s*overscroll-behavior: contain;\s*\}/);
   assert.match(wide, /\.np-info > \* \{ flex: 0 0 auto; \}/);
   assert.match(wide, /\.np-info > \.np-wiki \{\s*flex: 0 1 auto;\s*min-height: 0;\s*display: flex;\s*flex-direction: column;\s*\}/);
   assert.match(wide, /\.np-wiki > \* \{ flex: 0 0 auto; \}/);
   assert.match(wide, /\.np-wiki > \.np-wiki-body \{\s*flex: 0 1 auto;\s*min-height: 4\.5em;\s*\}/);
-  assert.doesNotMatch(wide, /overflow-y/, 'overlong details scroll the page, including the heading');
+  assert.match(css, /#app\.has-video\.video-large \.np-info \{\s*gap: clamp\(8px, 1\.4cqmin, 24px\);\s*\}/);
+  assert.match(css, /#app\.has-video\.video-large \.np-meter \.np-meter-canvas \{\s*height: clamp\(56px, 8cqmin, 160px\);\s*\}/);
   // The scroller reserves the dock's room with padding, never a margin that
   // would cut the bottom off the stage (Issue 6 visual QA).
   assert.match(css, /\.np-scroll \{[^}]*padding-bottom: var\(--video-clearance\);/);

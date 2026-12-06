@@ -14,10 +14,13 @@
     'peaking', 'peaking', 'peaking', 'peaking', 'highshelf',
   ];
   const DEFAULT_Q = [1, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2, 1];
+  const PASS_Q_DB = 20 * Math.log10(Math.SQRT1_2);
 
-  let curve = { preamp: 0, bands: Array(10).fill(0), q: [...DEFAULT_Q], bypassed: true };
+  let curve = { preamp: 0, bands: Array(10).fill(0), q: [...DEFAULT_Q], highPassHz: 0, lowPassHz: 0, bypassed: true };
   let ctx = null;
   let preamp = null;
+  let highPass = null;
+  let lowPass = null;
   let filters = [];
   const hooked = new WeakMap();
   const sourceEntries = new Set(); // { elRef, node, bypassed }
@@ -433,8 +436,16 @@
     return 0;
   }
 
+  function clampCutoff(raw, lo, hi) {
+    if (typeof raw === 'boolean') return 0;
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return Math.round(Math.max(lo, Math.min(hi, num)));
+  }
+
   function isFlatBypassed(c) {
     if (!c || c.bypassed === true) return true;
+    if ((Number(c.highPassHz) || 0) > 0 || (Number(c.lowPassHz) || 0) > 0) return false;
     const pre = Math.abs(Number(c.preamp) || 0);
     if (pre >= 0.05) return false;
     const bands = Array.isArray(c.bands) ? c.bands : [];
@@ -447,6 +458,16 @@
     if (!AudioCtx) return null;
     ctx = new AudioCtx();
     preamp = ctx.createGain();
+    highPass = ctx.createBiquadFilter();
+    highPass.type = 'peaking';
+    highPass.frequency.value = 20;
+    highPass.Q.value = 1;
+    highPass.gain.value = 0;
+    lowPass = ctx.createBiquadFilter();
+    lowPass.type = 'peaking';
+    lowPass.frequency.value = 20000;
+    lowPass.Q.value = 1;
+    lowPass.gain.value = 0;
     filters = FREQS.map((freq, idx) => {
       const node = ctx.createBiquadFilter();
       node.type = TYPES[idx];
@@ -456,7 +477,7 @@
       return node;
     });
     let prev = preamp;
-    for (const node of filters) {
+    for (const node of [highPass, lowPass, ...filters]) {
       prev.connect(node);
       prev = node;
     }
@@ -532,12 +553,34 @@
     }
   }
 
+  function applyPassNode(node, activeType, hz, defaultHz, now) {
+    if (!node) return;
+    if (hz > 0) {
+      if (node.type !== activeType) {
+        node.frequency.setValueAtTime(hz, now);
+        node.Q.setValueAtTime(PASS_Q_DB, now);
+        node.gain.setValueAtTime(0, now);
+        node.type = activeType;
+      } else {
+        node.frequency.setTargetAtTime(hz, now, 0.015);
+        node.Q.setTargetAtTime(PASS_Q_DB, now, 0.015);
+      }
+      return;
+    }
+    if (node.type !== 'peaking') node.type = 'peaking';
+    node.gain.setValueAtTime(0, now);
+    node.Q.setValueAtTime(1, now);
+    node.frequency.setValueAtTime(defaultHz, now);
+  }
+
   function applyParams() {
     if (!ctx || !preamp || filters.length !== 10) return;
     pruneSources();
     const now = ctx.currentTime;
     const gain = Math.pow(10, Number(curve.preamp || 0) / 20);
     preamp.gain.setTargetAtTime(gain, now, 0.015);
+    applyPassNode(highPass, 'highpass', Number(curve.highPassHz) || 0, 20, now);
+    applyPassNode(lowPass, 'lowpass', Number(curve.lowPassHz) || 0, 20000, now);
     for (let i = 0; i < 10; i += 1) {
       const g = Number(curve.bands?.[i] || 0);
       const q = Number(curve.q?.[i] || DEFAULT_Q[i]);
@@ -583,6 +626,8 @@
       preamp: Number(nextCurve.preamp) || 0,
       bands: Array.from({ length: 10 }, (_, i) => Number(nextCurve.bands?.[i]) || 0),
       q: Array.from({ length: 10 }, (_, i) => Number(nextCurve.q?.[i]) || DEFAULT_Q[i]),
+      highPassHz: clampCutoff(nextCurve.highPassHz, 20, 600),
+      lowPassHz: clampCutoff(nextCurve.lowPassHz, 1000, 20000),
       bypassed: nextCurve.bypassed === true,
     };
     if (!isFlatBypassed(curve)) {

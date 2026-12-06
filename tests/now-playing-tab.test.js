@@ -2892,3 +2892,17 @@ test('the styles: the bottom Surprise bar, the options button, the plate, and th
   assert.match(sheet, /\.np-options \{[^}]*position: absolute;/);
   assert.doesNotMatch(sheet, /backdrop-filter/);
 });
+
+test('Now Playing .np-info contains overflow cleanly inside its rounded card when video dock caps height', async () => {
+  const css = await read('src/styles/now-playing.css');
+  const wide = css.match(/@container np \(width > 760px\) \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(wide, 'wide container block exists');
+  const infoRule = wide.match(/\.np-info \{([^}]*)\}/)?.[1];
+  assert.ok(infoRule, '.np-info rule in wide container exists');
+  assert.match(infoRule, /max-height: 100%;/);
+  assert.match(infoRule, /overflow-y: auto;/);
+  assert.match(infoRule, /overscroll-behavior: contain;/);
+  assert.match(css, /\.np-meter\[hidden\] \{ display: none; \}/);
+  assert.match(css, /#app\.has-video\.video-large \.np-info \{[^}]*gap: clamp\(8px, 1\.4cqmin, 24px\);/);
+  assert.match(css, /#app\.has-video\.video-large \.np-meter \.np-meter-canvas \{[^}]*height: clamp\(56px, 8cqmin, 160px\);/);
+});

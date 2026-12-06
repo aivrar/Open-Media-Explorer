@@ -362,6 +362,12 @@ def _run(paths, instance, *, headless: bool) -> int:
         prune_caches(paths.state_root)
     except Exception:
         pass
+    try:
+        from worldmedia_updates import cleanup_old_update_artifacts
+
+        cleanup_old_update_artifacts()
+    except Exception:
+        pass
     preferred = configured_server_port(paths)
     forced = _forced_port()
     port, port_note = choose_port(preferred, wait_seconds=PREFERRED_PORT_WAIT_SECONDS)

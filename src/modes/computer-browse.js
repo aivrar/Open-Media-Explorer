@@ -160,11 +160,11 @@ function remember(list, item, index, part) {
   return { key: item.key, index, top: list.position?.() ?? list.viewport.scrollTop, part };
 }
 
-function update(list, rows, saved, { part, table = false, leading } = {}) {
+function update(list, rows, saved, { part, table = false, leading, reuse = false } = {}) {
   const location = saved?.part === part ? saved : null;
   const restore = location && (location.key != null || location.anchorKey != null) ? location : null;
   if (table) list.update(rows, undefined, location?.top, restore, leading);
-  else list.update(rows, location?.top, restore);
+  else list.update(rows, location?.top, restore, { reuse });
 }
 
 function describeBook(book) {
@@ -206,22 +206,37 @@ export function mountGroupCards(host, type, entries, {
     'book-authors': ['Authors', 'book-author', describeBookGroup],
     'book-genres': ['Genres', 'book-genre', describeBookGroup],
   }[type];
+  let list = entries;
+  function sameGroup(a, b) {
+    if (a.key !== b.key || a.title !== b.title || a.artEntryId !== b.artEntryId
+      || a.artError !== b.artError || a.error !== b.error) return false;
+    if (type === 'audiobooks' && bookFileEntry(a) !== bookFileEntry(b)) return false;
+    const da = describe(a);
+    const db = describe(b);
+    return da.subtitle === db.subtitle && da.facts === db.facts
+      && da.factsTooltip === db.factsTooltip && da.progress === db.progress;
+  }
   const cards = mountComputerCards(host, {
     label, describe, poster, width: poster ? 144 : undefined, height: poster ? 290 : undefined,
     onOpen: (item, index) => open(detail, item.key, remember(cards, item, index)),
     loadImage, windowOptions, ...tileActions,
     fileEntry: type === 'audiobooks' ? bookFileEntry : undefined,
+    sameItem: sameGroup,
   });
   const songHits = songGroupTypes.has(type) ? searchHits || null : null;
   const screen = {
     ...cards,
-    updateQuery(text, location) {
-      const visible = searchGroups(entries, text, songHits?.(text) || null);
-      update(cards, visible, location);
+    updateQuery(text, location, opts) {
+      const visible = searchGroups(list, text, songHits?.(text) || null);
+      update(cards, visible, location, { reuse: opts?.reuse ?? true });
       screen.empty = visible.length ? '' : empty(label.toLowerCase());
     },
+    updateData(nextEntries, text, location, opts) {
+      list = nextEntries;
+      screen.updateQuery(text, location, opts);
+    },
   };
-  screen.updateQuery(query, saved);
+  screen.updateQuery(query, saved, { reuse: false });
   return screen;
 }
 
@@ -443,11 +458,13 @@ export function mountFolderBrowser(host, tree, folder, {
   const noun = isVideo ? 'video' : isBooks ? 'book' : 'song';
   const countOf = isBooks ? folderBookCount : folderCount;
   let entries;
-  const directories = topFolders(tree, folder, { isVideo, docked: Boolean(tileActions) });
-  const searchRoots = folder ? directories : tree.roots;
-  const hitsFor = searchHits || ((text) => computerSearchHits(tree.entries, text));
+  let currentTree = tree;
+  let directories = topFolders(currentTree, folder, { isVideo, docked: Boolean(tileActions) });
+  let searchRoots = folder ? directories : currentTree.roots;
+  const hitsFor = searchHits || ((text) => computerSearchHits(currentTree.entries, text));
   const foldersMatching = (text) => searchFolders(searchRoots, text, hitsFor(text));
   let searchingFolders = false;
+  let lastSearchingFolders = false;
   let back;
   if (folder) {
     const header = element(doc, 'div', 'computer-detail-header');
@@ -510,9 +527,17 @@ export function mountFolderBrowser(host, tree, folder, {
     return btn;
   } : undefined;
 
+  const sameFolder = (a, b) => a.key === b.key && a.title === b.title
+    && a.offline === b.offline && a.error === b.error
+    && a.artEntryId === b.artEntryId && (a.start === a.end) === (b.start === b.end)
+    && countOf(a) === countOf(b)
+    && (lastSearchingFolders === searchingFolders
+      ? (!searchingFolders || a.parent?.path === b.parent?.path)
+      : !a.parent?.path && !b.parent?.path);
+
   const grid = mountComputerCards(page, {
     label: 'Folders', loadImage, windowOptions, coverSource: folderCoverSource, overscan: 0,
-    cardAction: renameCardAction,
+    cardAction: renameCardAction, sameItem: sameFolder,
     describe: (directory) => ({
       subtitle: searchingFolders ? directory.parent?.path : undefined,
       facts: directory.offline ? 'Not connected' : pluralCount(countOf(directory), noun),
@@ -529,16 +554,25 @@ export function mountFolderBrowser(host, tree, folder, {
     // Docked Music Folders: only the folder grid; typing filters it in place.
     const tiles = {
       ...grid,
-      updateQuery(text, location) {
+      updateQuery(text, location, opts) {
         searchingFolders = Boolean(text.trim());
         const visible = searchingFolders ? foldersMatching(text) : directories;
-        update(grid, visible, { ...location, top: location?.top ?? location?.foldersTop, part: 'folders' }, { part: 'folders' });
+        update(grid, visible, { ...location, top: location?.top ?? location?.foldersTop, part: 'folders' }, {
+          part: 'folders', reuse: opts?.reuse ?? true,
+        });
+        lastSearchingFolders = searchingFolders;
         grid.viewport.hidden = !visible.length;
         tiles.empty = visible.length ? '' : empty('folders');
       },
+      updateData(nextTree, text, location, opts) {
+        currentTree = nextTree;
+        directories = topFolders(currentTree, folder, { isVideo, docked: true });
+        searchRoots = folder ? directories : currentTree.roots;
+        tiles.updateQuery(text, location, opts);
+      },
       destroy() { closeFolderRename(); grid.destroy(); page.remove(); },
     };
-    tiles.updateQuery(query, saved);
+    tiles.updateQuery(query, saved, { reuse: false });
     return tiles;
   }
   const table = mountComputerTable(page, {
@@ -551,6 +585,7 @@ export function mountFolderBrowser(host, tree, folder, {
   });
   const screen = {
     focus: () => back ? back.focus() : (grid.viewport.hidden ? table : grid).focus(0),
+    captureAnchor: (preferredKey) => grid.captureAnchor?.(preferredKey),
     markPlaying: table.markPlaying,
     markFavorites: table.markFavorites,
     location() {
@@ -560,13 +595,13 @@ export function mountFolderBrowser(host, tree, folder, {
       const file = table.focusedRow();
       return file ? { ...positions, ...file, part: 'files' } : positions;
     },
-    updateQuery(text, location) {
+    updateQuery(text, location, opts) {
       const matches = entrySearch(text, { paths: true });
       entries = folder?.files || [];
       if (matches) {
         entries = [];
         const snippets = [];
-        const all = folder?.entries || tree.entries;
+        const all = folder?.entries || currentTree.entries;
         const end = folder?.end ?? all.length;
         for (let index = folder?.start ?? 0; index < end; index++) {
           const entry = all[index];
@@ -580,17 +615,28 @@ export function mountFolderBrowser(host, tree, folder, {
       table.viewport.hidden = !entries.length;
       update(grid, visible, {
         top: location?.foldersTop ?? location?.top, part: 'folders',
-        ...(location?.part === 'folders' && location),
-      }, { part: 'folders' });
+        ...(location?.part === 'folders' ? location : location?.anchorKey != null ? {
+          anchorKey: location.anchorKey, anchorOffset: location.anchorOffset,
+        } : null),
+      }, { part: 'folders', reuse: opts?.reuse ?? true });
+      lastSearchingFolders = searchingFolders;
       update(table, entries, {
         top: location?.filesTop ?? location?.top, part: 'files',
         ...(location?.part === 'files' && location),
       }, { part: 'files', table: true });
       screen.empty = grid.viewport.hidden && table.viewport.hidden ? empty(folder || matches ? `${noun}s` : 'folders') : '';
     },
+    ...(folder ? {} : {
+      updateData(nextTree, text, location, opts) {
+        currentTree = nextTree;
+        directories = topFolders(currentTree, folder, { isVideo, docked: false });
+        searchRoots = currentTree.roots;
+        screen.updateQuery(text, location, opts);
+      },
+    }),
     destroy() { closeFolderRename(); grid.destroy(); table.destroy(); page.remove(); },
   };
-  screen.updateQuery(query, saved);
+  screen.updateQuery(query, saved, { reuse: false });
   return screen;
 }
 

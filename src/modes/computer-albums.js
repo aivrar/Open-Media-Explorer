@@ -1,4 +1,4 @@
-import { computerArtSource, computerArtworkTile, loadArtworkImage } from '../lib/artwork.js';
+import { computerArtSource, computerArtworkTile, loadArtworkImage, peekComputerArtUrl } from '../lib/artwork.js';
 import { discNumber, durationTooltip, entrySearch, pluralCount, totalLengthText } from '../lib/computer-catalog.js';
 import { COMPUTER_OFFLINE_TOOLTIP } from '../lib/computer-play.js';
 import { mountComputerWindow } from './computer-window.js';
@@ -30,8 +30,24 @@ export function computerCover(doc, item, {
   const source = !blockArt && (coverSource ? coverSource(item) : computerArtSource(item.artEntryId, { large }));
   if (!source) return { tile };
 
+  const folderArtKey = coverSource ? item.key : undefined;
   const img = doc.createElement('img');
   img.alt = '';
+  const cachedUrl = loadImage === loadArtworkImage ? peekComputerArtUrl(source, { folderArtKey }) : '';
+  if (cachedUrl) {
+    img.decoding = 'sync';
+    img.src = cachedUrl;
+    img.classList.add('loaded');
+    img.addEventListener('error', () => {
+      if ((img.getAttribute('src') ?? img.src) !== cachedUrl) return;
+      img.classList.remove('loaded');
+      if (coverSource) img.remove();
+      else img.classList.add('errored');
+    }, { once: true });
+    tile.append(img);
+    return { tile, dispose() { img.removeAttribute('src'); } };
+  }
+
   img.loading = 'lazy';
   img.decoding = 'async';
   tile.append(img);
@@ -41,7 +57,7 @@ export function computerCover(doc, item, {
   Promise.resolve().then(async () => {
     if (signal.aborted) return;
     try {
-      await loadImage(img, source, { priority, signal, folderArtKey: coverSource ? item.key : undefined });
+      await loadImage(img, source, { priority, signal, folderArtKey });
       if (!signal.aborted) img.classList.add('loaded');
     } catch (error) {
       if (signal.aborted || error?.name === 'AbortError') return;
@@ -55,9 +71,16 @@ export function computerCover(doc, item, {
   } };
 }
 
+function sameAlbum(a, b) {
+  return a.key === b.key && a.title === b.title && a.artist === b.artist && a.year === b.year
+    && a.tracks.length === b.tracks.length && a.duration === b.duration
+    && a.duration_estimated === b.duration_estimated
+    && a.artEntryId === b.artEntryId && a.artError === b.artError && a.error === b.error;
+}
+
 export function mountAlbumGrid(host, options) {
   return mountComputerCards(host, {
-    ...options, label: 'Albums',
+    ...options, label: 'Albums', sameItem: options.sameItem || sameAlbum,
     describe(album) {
       const facts = [album.year, songCount(album.tracks.length), totalLengthText(album)].filter(Boolean);
       return {
@@ -175,6 +198,7 @@ export function mountComputerCards(host, {
       const reindex = function (next) {
         at.index = next;
         at.item = this.item = items[next];
+        mark(card, at.item);
       };
       const entry = fileEntry?.(item);
       if (entry) {

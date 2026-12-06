@@ -19,6 +19,19 @@ export const EQ_MIN_Q = 0.25;
 export const EQ_MAX_Q = 8;
 export const EQ_FILTER_Q = Math.SQRT2;
 export const EQ_DEFAULT_Q = Object.freeze([1, ...Array(EQ_BAND_COUNT - 2).fill(EQ_FILTER_Q), 1]);
+export const EQ_HPF_MIN_HZ = 20;
+export const EQ_HPF_MAX_HZ = 600;
+export const EQ_LPF_MIN_HZ = 1000;
+export const EQ_LPF_MAX_HZ = 20000;
+export const EQ_PASS_FILTER_Q = Math.SQRT1_2;
+export const EQ_PASS_FILTER_Q_DB = 20 * Math.log10(EQ_PASS_FILTER_Q);
+
+function clampCutoffHz(value, minimum, maximum) {
+  if (typeof value === 'boolean') return 0;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return 0;
+  return Math.round(Math.max(minimum, Math.min(maximum, number)));
+}
 
 export function normalizeEqCurve(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -34,6 +47,8 @@ export function normalizeEqCurve(value) {
       const q = Number(source.q?.[index]);
       return q > 0 && Number.isFinite(q) ? Math.max(EQ_MIN_Q, Math.min(EQ_MAX_Q, q)) : fallback;
     }),
+    highPassHz: clampCutoffHz(source.highPassHz, EQ_HPF_MIN_HZ, EQ_HPF_MAX_HZ),
+    lowPassHz: clampCutoffHz(source.lowPassHz, EQ_LPF_MIN_HZ, EQ_LPF_MAX_HZ),
     presetId,
     bypassed: source.bypassed === true,
   };

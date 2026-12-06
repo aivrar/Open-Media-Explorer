@@ -21,6 +21,7 @@ from worldmedia_security import ApiError
 from worldmedia_songlog import SongLogError
 from worldmedia_starred import StarredSongsError
 from worldmedia_stream_probe import ProbeBusy
+from worldmedia_updates import SelfUpdateError, UpdateCheckError
 
 
 def handle_get(handler, server, path: str, query: str):
@@ -75,8 +76,19 @@ def handle_get(handler, server, path: str, query: str):
         "/api/v1/backup/create", "/api/v1/song-log/export", "/api/v1/starred-songs/export",
         "/api/v1/playlists/export", "/api/v1/playlists/refresh", "/api/v1/playlists/refresh-settings",
         "/api/v1/packs/export", "/api/v1/packs/import",
+        "/api/v1/updates/download", "/api/v1/updates/cancel", "/api/v1/updates/apply",
     }:
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
+    if path == "/api/v1/updates/check":
+        try:
+            result = server.check_latest_release(server.APP_VERSION, user_agent=server.USER_AGENT)
+        except UpdateCheckError as error:
+            raise ApiError(
+                HTTPStatus.BAD_GATEWAY, error.code, str(error), retryable=True
+            ) from error
+        return handler._send_api_success(result)
+    if path == "/api/v1/updates/status":
+        return handler._send_api_success(server.SELF_UPDATER.status())
     return server.ROUTE_NOT_HANDLED
 
 
@@ -332,6 +344,24 @@ def handle_post(handler, server, path: str, body: dict):
             result = server.export_starred_songs(body, server.RUNTIME_PATHS)
         except StarredSongsError as error:
             raise ApiError(error.status, error.code, str(error), error.retryable) from error
+        return handler._send_api_success(result)
+    if path in {"/api/v1/updates/check", "/api/v1/updates/status"}:
+        raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "GET is required.")
+    if path in {"/api/v1/updates/download", "/api/v1/updates/cancel", "/api/v1/updates/apply"}:
+        if body:
+            raise ApiError(
+                HTTPStatus.BAD_REQUEST, "UNEXPECTED_FIELDS",
+                "This update action accepts an empty JSON object.",
+            )
+        try:
+            if path == "/api/v1/updates/download":
+                result = server.SELF_UPDATER.start_download()
+            elif path == "/api/v1/updates/cancel":
+                result = server.SELF_UPDATER.cancel()
+            else:
+                result = server.SELF_UPDATER.apply(server.schedule_process_exit)
+        except SelfUpdateError as error:
+            raise ApiError(HTTPStatus(error.status), error.code, str(error), retryable=error.retryable) from error
         return handler._send_api_success(result)
     return server.ROUTE_NOT_HANDLED
 

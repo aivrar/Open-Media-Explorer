@@ -35,15 +35,41 @@ export const PLAYBACK_ARTWORK_IMAGE_CONCURRENCY = 2;
 const LOCAL_ASSET_RELAY = /^\/api\/v1\/assets\/[A-Za-z0-9_-]{16,}$/;
 const COMPUTER_ART_ROUTE = /^\/api\/v1\/computer\/art\/[A-Za-z0-9_-]+(?:\?(?:size=large|folder=[0-9]{1,5}))?$/;
 const MISSING_COMPUTER_ART_LIMIT = 512;
-const COMPUTER_ART_CACHE_LIMIT = 500;
+const COMPUTER_ART_CACHE_LIMIT = 2000;
 let missingComputerArt = new Set();
 let missingFolderArt = new Set();
 const folderArtRequests = new Map();
+const folderArtCache = new Map();
 const computerArtBlobCache = new Map();
 const computerArtInflight = new Map();
 let computerBlobEpoch = 0;
 let computerArtEpoch = 0;
 const computerImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+function revokeCachedObjectUrl(url) {
+  if (!url || typeof URL?.revokeObjectURL !== 'function') return;
+  try { URL.revokeObjectURL(url); } catch (_) { /* already gone */ }
+}
+
+function ensureCachedObjectUrl(entry) {
+  if (!entry.url && entry.blob && typeof URL?.createObjectURL === 'function') {
+    entry.url = URL.createObjectURL(entry.blob);
+  }
+  return entry.url || '';
+}
+
+function rememberCachedArt(cache, key, entry) {
+  const existing = cache.get(key);
+  if (existing && existing !== entry) revokeCachedObjectUrl(existing.url);
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, entry);
+  while (cache.size > COMPUTER_ART_CACHE_LIMIT) {
+    const oldestKey = cache.keys().next().value;
+    const oldest = cache.get(oldestKey);
+    cache.delete(oldestKey);
+    revokeCachedObjectUrl(oldest?.url);
+  }
+}
 
 export function getComputerArtEpoch() {
   return `${computerBlobEpoch}:${computerArtEpoch}`;
@@ -52,6 +78,7 @@ export function getComputerArtEpoch() {
 export function clearMissingComputerArt() {
   computerBlobEpoch += 1;
   missingComputerArt = new Set();
+  for (const entry of computerArtBlobCache.values()) revokeCachedObjectUrl(entry.url);
   computerArtBlobCache.clear();
   computerArtInflight.clear();
 }
@@ -59,6 +86,8 @@ export function clearMissingComputerArt() {
 export function clearMissingFolderArt() {
   computerArtEpoch += 1;
   missingFolderArt = new Set();
+  for (const entry of folderArtCache.values()) revokeCachedObjectUrl(entry.url);
+  folderArtCache.clear();
   folderArtRequests.clear();
 }
 
@@ -68,11 +97,30 @@ export function purgeComputerArtworkCaches() {
 }
 
 function rememberComputerArtBlob(source, entry) {
-  if (computerArtBlobCache.has(source)) computerArtBlobCache.delete(source);
-  computerArtBlobCache.set(source, entry);
-  while (computerArtBlobCache.size > COMPUTER_ART_CACHE_LIMIT) {
-    computerArtBlobCache.delete(computerArtBlobCache.keys().next().value);
+  rememberCachedArt(computerArtBlobCache, source, entry);
+}
+
+function rememberFolderArt(key, entry) {
+  rememberCachedArt(folderArtCache, key, entry);
+}
+
+/** Return the live cached object URL for local Computer artwork if already in memory. */
+export function peekComputerArtUrl(source, { folderArtKey } = {}) {
+  const normalized = typeof source === 'string' ? source.trim() : '';
+  if (!COMPUTER_ART_ROUTE.test(normalized)) return '';
+  const folderKey = normalized.includes('?folder=') ? folderArtKey || normalized : '';
+  if (folderKey) {
+    if (missingFolderArt.has(folderKey)) return '';
+    const cached = folderArtCache.get(folderKey);
+    if (!cached) return '';
+    rememberFolderArt(folderKey, cached);
+    return ensureCachedObjectUrl(cached);
   }
+  if (missingComputerArt.has(normalized.split('?')[0])) return '';
+  const cached = computerArtBlobCache.get(normalized);
+  if (!cached) return '';
+  rememberComputerArtBlob(normalized, cached);
+  return ensureCachedObjectUrl(cached);
 }
 
 export function computerArtSource(entryId, { large = false, folderDepth } = {}) {
@@ -477,19 +525,52 @@ async function fetchComputerArtwork(source, fetchImpl, signal, folderKey) {
 }
 
 function fetchFolderArtwork(source, fetchImpl, key) {
+  if (folderArtCache.has(key)) {
+    const cached = folderArtCache.get(key);
+    rememberFolderArt(key, cached);
+    return Promise.resolve(cached);
+  }
   if (!folderArtRequests.has(key)) {
     const epoch = computerArtEpoch;
     // Tiles and the songs header keep the same folder key across library updates.
     const request = fetchComputerArtwork(source, fetchImpl, AbortSignal.timeout(60_000), key)
-      .then(async (response) => ({ etag: response.headers.get('ETag'), blob: await response.blob() }))
-      .catch((error) => {
+      .then(async (response) => {
+        const etag = response.headers.get('ETag');
+        const blob = await response.blob();
+        if (!computerImageTypes.has(blob.type.split(';', 1)[0]) || !blob.size) throw imageLoadError();
+        const cached = { etag, blob, url: '' };
+        if (epoch === computerArtEpoch) rememberFolderArt(key, cached);
+        return cached;
+      })
+      .finally(() => {
         if (folderArtRequests.get(key) === request) folderArtRequests.delete(key);
-        throw error;
       });
+    request.catch(() => {});
     if (epoch === computerArtEpoch) folderArtRequests.set(key, request);
     return request;
   }
   return folderArtRequests.get(key);
+}
+
+async function applyComputerArtBlob(image, cached, {
+  cache, cacheKey, reuseObjectUrl, createUrl, revokeUrl,
+  signal, requireConnected, imageTimeoutMs, keepObjectUrl,
+}) {
+  if (reuseObjectUrl && cache?.get(cacheKey) === cached) {
+    const url = ensureCachedObjectUrl(cached);
+    if (url) {
+      return waitForArtworkImage(image, url, signal, requireConnected !== false, imageTimeoutMs);
+    }
+  }
+  const url = createUrl(cached.blob);
+  let kept = false;
+  try {
+    const loaded = await waitForArtworkImage(image, url, signal, requireConnected !== false, imageTimeoutMs);
+    kept = keepObjectUrl?.(url, cached.etag) === true;
+    return loaded;
+  } finally {
+    if (!kept) revokeUrl(url);
+  }
 }
 
 async function loadComputerArtwork(image, source, {
@@ -500,28 +581,38 @@ async function loadComputerArtwork(image, source, {
   const folderKey = source.includes('?folder=') ? folderArtKey || source : '';
   if (folderKey ? missingFolderArt.has(folderKey) : missingComputerArt.has(source.split('?')[0])) throw imageLoadError();
   const useMemoryCache = !folderKey && !isCurrentContent && fetchImpl === globalThis.fetch;
+  const reuseObjectUrl = !keepObjectUrl && !isCurrentContent
+    && createUrl === URL.createObjectURL && revokeUrl === URL.revokeObjectURL;
+  const applyOpts = {
+    reuseObjectUrl, createUrl, revokeUrl, signal, requireConnected, imageTimeoutMs, keepObjectUrl,
+  };
+  if (folderKey && folderArtCache.has(folderKey)) {
+    const cached = folderArtCache.get(folderKey);
+    rememberFolderArt(folderKey, cached);
+    signal?.throwIfAborted();
+    return applyComputerArtBlob(image, cached, { ...applyOpts, cache: folderArtCache, cacheKey: folderKey });
+  }
   if (useMemoryCache && computerArtBlobCache.has(source)) {
     const cached = computerArtBlobCache.get(source);
     rememberComputerArtBlob(source, cached);
     signal?.throwIfAborted();
-    const url = createUrl(cached.blob);
-    let kept = false;
-    try {
-      const loaded = await waitForArtworkImage(image, url, signal, requireConnected !== false, imageTimeoutMs);
-      kept = keepObjectUrl?.(url, cached.etag) === true;
-      return loaded;
-    } finally {
-      if (!kept) revokeUrl(url);
-    }
+    return applyComputerArtBlob(image, cached, { ...applyOpts, cache: computerArtBlobCache, cacheKey: source });
   }
   return computerArtQueue.enqueue(async () => {
     signal?.throwIfAborted();
-    let blob, etag;
+    let cached;
+    let cache = null;
+    let cacheKey = '';
     if (folderKey) {
-      ({ blob, etag } = await fetchFolderArtwork(source, fetchImpl, folderKey));
+      cached = await fetchFolderArtwork(source, fetchImpl, folderKey);
+      cache = folderArtCache;
+      cacheKey = folderKey;
     } else if (useMemoryCache) {
+      cache = computerArtBlobCache;
+      cacheKey = source;
       if (computerArtBlobCache.has(source)) {
-        ({ blob, etag } = computerArtBlobCache.get(source));
+        cached = computerArtBlobCache.get(source);
+        rememberComputerArtBlob(source, cached);
       } else {
         let entry = computerArtInflight.get(source);
         if (entry?.controller?.signal?.aborted) {
@@ -551,9 +642,9 @@ async function loadComputerArtwork(image, source, {
               const tag = response.headers.get('ETag');
               const data = await response.blob();
               if (!computerImageTypes.has(data.type.split(';', 1)[0]) || !data.size) throw imageLoadError();
-              const cached = { blob: data, etag: tag };
-              if (blobEpoch === computerBlobEpoch) rememberComputerArtBlob(source, cached);
-              return cached;
+              const item = { blob: data, etag: tag, url: '' };
+              if (blobEpoch === computerBlobEpoch) rememberComputerArtBlob(source, item);
+              return item;
             })
             .finally(() => {
               if (computerArtInflight.get(source)?.promise === promise) computerArtInflight.delete(source);
@@ -562,28 +653,21 @@ async function loadComputerArtwork(image, source, {
           entry = { promise, controller, waiters: 0 };
           computerArtInflight.set(source, entry);
         }
-        ({ blob, etag } = await raceSharedRequest(entry, signal));
+        cached = await raceSharedRequest(entry, signal);
       }
     } else {
       const response = await fetchComputerArtwork(source, fetchImpl, signal);
-      etag = response.headers.get('ETag');
+      const etag = response.headers.get('ETag');
       if (isCurrentContent?.(etag)) {
         await response.body?.cancel().catch(() => {});
         return image;
       }
-      blob = await response.blob();
+      const blob = await response.blob();
+      cached = { blob, etag, url: '' };
     }
     signal?.throwIfAborted();
-    if (!computerImageTypes.has(blob.type.split(';', 1)[0]) || !blob.size) throw imageLoadError();
-    const url = createUrl(blob);
-    let kept = false;
-    try {
-      const loaded = await waitForArtworkImage(image, url, signal, requireConnected !== false, imageTimeoutMs);
-      kept = keepObjectUrl?.(url, etag) === true;
-      return loaded;
-    } finally {
-      if (!kept) revokeUrl(url);
-    }
+    if (!computerImageTypes.has(cached.blob.type.split(';', 1)[0]) || !cached.blob.size) throw imageLoadError();
+    return applyComputerArtBlob(image, cached, { ...applyOpts, cache, cacheKey });
   }, priority, { signal });
 }
 

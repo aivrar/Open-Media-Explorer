@@ -614,6 +614,7 @@
 
 /* The large sound meter: the player bar's meter (its colours come from
    .player-meter-canvas in base.css), only bigger. */
+.np-meter[hidden] { display: none; }
 .np-meter {
   position: relative;
   max-width: clamp(300px, 52cqw, 1200px);
@@ -621,6 +622,12 @@
 .np-meter .np-meter-canvas {
   width: 100%;
   height: clamp(56px, 13cqmin, 300px);
+}
+#app.has-video.video-large .np-info {
+  gap: clamp(8px, 1.4cqmin, 24px);
+}
+#app.has-video.video-large .np-meter .np-meter-canvas {
+  height: clamp(56px, 8cqmin, 160px);
 }
 /* Sits inside the fixed-height .np-meter-bar row opposite the meter toggle so
    showing or clearing "Muted" never changes the meter block's height. */
@@ -775,8 +782,10 @@
 }
 
 /* Bound the wide grid to the scroller. The bio gives up height first.
-   When its minimum and the other details still overflow, the outer page
-   scrolls. Columns stay vertically centered with 1, 2 or 3 sections, and
+   When its minimum and the other details still exceed the available height
+   (for example above a Large video dock), .np-info scrolls cleanly inside its
+   own rounded card so Stream Details and other children never spill past the
+   bottom border. Columns stay vertically centered with 1, 2 or 3 sections, and
    "safe" falls back to start so the top stays reachable in very short windows. */
 @container np (width > 760px) {
   .np-layout {
@@ -791,6 +800,8 @@
     align-self: safe center;
     max-height: 100%;
     min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .np-info > * { flex: 0 0 auto; }
   .np-info > .np-wiki {

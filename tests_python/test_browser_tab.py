@@ -329,6 +329,8 @@ class BrowserEqAndHandoffTests(unittest.TestCase):
             "preamp": 99,
             "bands": [20, -25, "bad", float("nan"), 3.5],
             "q": [0.01, 50, "x"],
+            "highPassHz": 9999,
+            "lowPassHz": 200,
             "bypassed": False,
         })
         self.assertEqual(curve["preamp"], 6.0)
@@ -336,7 +338,12 @@ class BrowserEqAndHandoffTests(unittest.TestCase):
         self.assertEqual(len(curve["bands"]), 10)
         self.assertEqual(curve["q"][0], 0.25)
         self.assertEqual(curve["q"][1], 8.0)
+        self.assertEqual(curve["highPassHz"], 600)
+        self.assertEqual(curve["lowPassHz"], 1000)
         self.assertFalse(curve["bypassed"])
+        legacy = normalize_eq_curve_payload({"bypassed": False})
+        self.assertEqual(legacy["highPassHz"], 0)
+        self.assertEqual(legacy["lowPassHz"], 0)
 
     def test_pause_media_auto_mutes_when_browser_still_reports_audio(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

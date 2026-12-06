@@ -246,7 +246,7 @@ test('syncBrowserEq keeps one POST in flight, coalesces drags, and numbers each 
     return new Promise((resolve) => { releases.push(() => resolve({ available: true, ready: true })); });
   };
   await browserAction({ action: 'bounds' }, fakeReq);
-  const curve = (gain) => ({ preamp: 0, bands: Array(10).fill(gain), bypassed: false });
+  const curve = (gain) => ({ preamp: 0, bands: Array(10).fill(gain), highPassHz: gain === 3 ? 90 : 0, lowPassHz: gain === 3 ? 9000 : 0, bypassed: false });
   try {
     syncBrowserEq(curve(1), fakeReq);
     await new Promise((r) => setTimeout(r, 80));
@@ -259,6 +259,8 @@ test('syncBrowserEq keeps one POST in flight, coalesces drags, and numbers each 
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(posted.length, 2);
     assert.equal(posted[1].curve.bands[0], 3);
+    assert.equal(posted[1].curve.highPassHz, 90);
+    assert.equal(posted[1].curve.lowPassHz, 9000);
     assert.ok(posted[1].curve.seq > posted[0].curve.seq);
     releases[1]();
     await new Promise((r) => setTimeout(r, 20));

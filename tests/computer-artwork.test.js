@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { artworkSourceFor, clearMissingComputerArt, computerArtSource, loadArtworkImage } from '../src/lib/artwork.js';
+import {
+  artworkSourceFor, clearMissingComputerArt, clearMissingFolderArt, computerArtSource,
+  loadArtworkImage, peekComputerArtUrl, purgeComputerArtworkCaches,
+} from '../src/lib/artwork.js';
+import { computerCover } from '../src/modes/computer-albums.js';
+import { folderCoverSource } from '../src/modes/computer-browse.js';
 import { computerStops } from '../src/modes/tuner-media.js';
 import { createComputerLibrary } from '../src/lib/computer-library.js';
 import { makeComputerItem } from '../src/lib/computer-play.js';
@@ -251,4 +256,100 @@ test('cancelling a memory-cached cover load via globalThis.fetch aborts the shar
   controller.abort();
   await assert.rejects(pending, { name: 'AbortError' });
   assert.equal(artSignal.aborted, true, 'aborting the sole scrolled-off cover must abort the shared server fetch');
+});
+
+test('Issue #6: cached local music and folder covers reuse persistent object URLs and paint synchronously', async (t) => {
+  resetControlSession();
+  purgeComputerArtworkCaches();
+  const origFetch = globalThis.fetch;
+  const origCreateUrl = URL.createObjectURL;
+  const origRevokeUrl = URL.revokeObjectURL;
+  let artFetches = 0;
+  let created = 0;
+  const revoked = [];
+  globalThis.fetch = async (url) => {
+    if (url === '/api/v1/session') return session();
+    artFetches += 1;
+    return new Response(new Uint8Array([255, 216, 255, 217]), {
+      headers: { 'Content-Type': 'image/jpeg', ETag: `"etag-${artFetches}"` },
+    });
+  };
+  URL.createObjectURL = () => `blob:persistent-${++created}`;
+  URL.revokeObjectURL = (url) => { revoked.push(url); };
+  t.after(() => {
+    purgeComputerArtworkCaches();
+    globalThis.fetch = origFetch;
+    URL.createObjectURL = origCreateUrl;
+    URL.revokeObjectURL = origRevokeUrl;
+    resetControlSession();
+  });
+
+  const makeDoc = () => ({
+    createElement(tagName) {
+      const el = new FakeElement('', tagName);
+      el.append = (...nodes) => {
+        for (const node of nodes) {
+          node.parentElement = el;
+          el.children.push(node);
+        }
+      };
+      return el;
+    },
+  });
+  const doc = makeDoc();
+
+  // Regular album/artist cover: first load populates cache; second render applies synchronously.
+  const artistSource = computerArtSource('artist-art-1');
+  assert.equal(peekComputerArtUrl(artistSource), '');
+  const firstImg = imageTarget();
+  await loadArtworkImage(firstImg, artistSource, { requireConnected: false });
+  assert.equal(artFetches, 1);
+  assert.equal(created, 1);
+  assert.deepEqual(revoked, [], 'cached object URL must stay alive after load');
+  const cachedArtistUrl = peekComputerArtUrl(artistSource);
+  assert.equal(cachedArtistUrl, 'blob:persistent-1');
+
+  const secondImg = imageTarget();
+  await loadArtworkImage(secondImg, artistSource, { requireConnected: false });
+  assert.equal(artFetches, 1, 'cached cover must not re-fetch');
+  assert.equal(created, 1, 'cached cover must reuse the same object URL');
+  assert.equal(secondImg.getAttribute('src'), cachedArtistUrl);
+
+  const artistCover = computerCover(doc, { title: 'Artist One', artEntryId: 'artist-art-1' });
+  const artistCoverImg = artistCover.tile.children.find((node) => node.tagName === 'IMG');
+  assert.equal(artistCoverImg.src, cachedArtistUrl, 'computerCover applies cached URL synchronously');
+  assert.equal(artistCoverImg.decoding, 'sync');
+  assert.equal(artistCoverImg.classList.contains('loaded'), true, 'cached cover starts loaded without flicker');
+  assert.equal(artFetches, 1);
+  assert.equal(created, 1);
+
+  // Folder cover: first load populates folderArtCache; right-side rail applies synchronously.
+  const folderItem = { key: JSON.stringify(['music', 'ATB']), title: 'ATB', artEntryId: 'folder-art-1', start: 0, end: 2 };
+  const folderSource = folderCoverSource(folderItem);
+  assert.equal(peekComputerArtUrl(folderSource, { folderArtKey: folderItem.key }), '');
+  const folderImg = imageTarget();
+  await loadArtworkImage(folderImg, folderSource, { folderArtKey: folderItem.key, requireConnected: false });
+  assert.equal(artFetches, 2);
+  assert.equal(created, 2);
+  assert.deepEqual(revoked, [], 'cached folder object URL must stay alive after load');
+  const cachedFolderUrl = peekComputerArtUrl(folderSource, { folderArtKey: folderItem.key });
+  assert.equal(cachedFolderUrl, 'blob:persistent-2');
+
+  const folderCover = computerCover(doc, folderItem, { coverSource: folderCoverSource });
+  const folderCoverImg = folderCover.tile.children.find((node) => node.tagName === 'IMG');
+  assert.equal(folderCoverImg.src, cachedFolderUrl, 'folder cover applies synchronously from cache');
+  assert.equal(folderCoverImg.decoding, 'sync');
+  assert.equal(folderCoverImg.classList.contains('loaded'), true);
+  assert.equal(artFetches, 2);
+  assert.equal(created, 2);
+
+  // Clearing caches revokes persistent object URLs cleanly and resets peek.
+  clearMissingComputerArt();
+  assert.equal(peekComputerArtUrl(artistSource), '');
+  assert.equal(peekComputerArtUrl(folderSource, { folderArtKey: folderItem.key }), cachedFolderUrl);
+  assert.deepEqual(revoked, ['blob:persistent-1']);
+
+  clearMissingFolderArt();
+  assert.equal(peekComputerArtUrl(folderSource, { folderArtKey: folderItem.key }), '');
+  assert.deepEqual(revoked, ['blob:persistent-1', 'blob:persistent-2']);
 });

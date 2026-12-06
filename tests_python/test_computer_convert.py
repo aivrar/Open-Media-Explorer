@@ -145,14 +145,18 @@ class ConversionTests(unittest.TestCase):
         convert = self.converter(limit=3 * len(FLAC_AUDIO))
         self.assertFalse(stale.exists())
         inputs = [self.entry(identity) for identity in "abcde"]
+        base = 1_000_000
         a, b, c = [self.prepare(convert, path, entry) for path, entry in inputs[:3]]
-        for stamp, path in enumerate((a, b, c), start=1):
-            os.utime(path, (stamp, stamp))
+        for offset, path in ((10, a), (20, b), (30, c)):
+            os.utime(path, (base + offset, base + offset))
         self.assertEqual(self.prepare(convert, *inputs[0]), a)  # A is now most recently used.
         d = self.prepare(convert, *inputs[3])
         self.assertEqual(set(self.cache.iterdir()), {a, c, d})
+        # Give a and d explicit strictly increasing timestamps so fast NTFS clocks never tie them.
+        os.utime(a, (base + 40, base + 40))
+        os.utime(d, (base + 50, base + 50))
         with convert.open(c) as (handle, _):
-            os.utime(c, (1, 1))  # Oldest, but in use.
+            os.utime(c, (base + 10, base + 10))  # Oldest, but in use.
             e = self.prepare(convert, *inputs[4])
             self.assertEqual(handle.read(4), b"fLaC")
             self.assertEqual(set(self.cache.iterdir()), {c, d, e})

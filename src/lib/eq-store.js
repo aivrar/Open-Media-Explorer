@@ -8,10 +8,14 @@ export const EQ_VERSION = 1;
 export const MAX_EQ_PRESET_NAME = 80;
 export { EQ_EXTRA_STORAGE_KEY, EQ_STORAGE_KEY } from './profile-storage.js';
 
-/** True when the curve changes the sound at all (preamp or any band off 0 dB). */
+/** True when the curve changes the sound at all (preamp, any band, or pass filter active). */
 export function eqCurveHasGain(curve) {
   if (!curve || typeof curve !== 'object') return false;
+  const hpf = Number(curve.highPassHz);
+  const lpf = Number(curve.lowPassHz);
   return Math.abs(Number(curve.preamp) || 0) > 0.01
+    || (Number.isFinite(hpf) && hpf > 0)
+    || (Number.isFinite(lpf) && lpf > 0)
     || Array.isArray(curve.bands) && curve.bands.some((value) => Math.abs(Number(value) || 0) > 0.01);
 }
 
@@ -277,18 +281,25 @@ export function loadEqState(storage) {
   }
 }
 
+function compactCurve(curve) {
+  const out = { ...curve };
+  if (!out.highPassHz) delete out.highPassHz;
+  if (!out.lowPassHz) delete out.lowPassHz;
+  return out;
+}
+
 /** Keep advanced settings and station assignments in the extra profile. */
 export function eqStorageEntries(eqState) {
   const { assignments, ...legacy } = normalizeEqState(eqState);
   const q = {};
   const { q: globalQ, ...global } = legacy.global;
-  legacy.global = global;
+  legacy.global = compactCurve(global);
   const changed = (values) => values.some((value, index) => value !== EQ_DEFAULT_Q[index]);
   if (changed(globalQ)) q.global = globalQ;
   for (const scope of ['favorites', 'customPresets']) {
     const widths = {};
     for (const [key, { q: values, ...curve }] of Object.entries(legacy[scope])) {
-      defineOwn(legacy[scope], key, curve);
+      defineOwn(legacy[scope], key, compactCurve(curve));
       if (changed(values)) defineOwn(widths, key, values);
     }
     if (Object.keys(widths).length) q[scope] = widths;

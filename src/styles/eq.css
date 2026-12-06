@@ -65,16 +65,106 @@
   stroke-linejoin: round;
   filter: drop-shadow(0 0 5px var(--eq-glow));
 }
-/* dB scale on the left; base.css keeps -18 / 0 dB / +18 on the right. Each
-   label sits just above its line, like "0 dB". */
+.eq-modal .eq-response .eq-cutoff-shade {
+  fill: color-mix(in srgb, var(--bg) 52%, transparent);
+  stroke: none;
+}
+/* dB scale on the left; base.css keeps -18 / 0 dB / +18 on the right. Leave a
+   narrow gutter at both edges so the parked HPF/LPF handles never cover text. */
 .eq-modal .eq-grid-label {
   position: absolute;
-  left: 7px;
+  left: 15px;
   transform: translateY(-100%);
   color: var(--text-mute);
   font: 9px/10px var(--font-mono);
   pointer-events: none;
 }
+.eq-modal .eq-response > span { right: 15px; }
+
+/* ---- Draggable High-Pass / Low-Pass cutoff handles ---- */
+
+.eq-modal .eq-cutoff {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: clamp(7px, var(--eq-cutoff-x, 0%), calc(100% - 7px));
+  width: 22px;
+  transform: translateX(-50%);
+  z-index: 3;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+.eq-modal .eq-cutoff.is-locked { cursor: default; opacity: 0.5; }
+.eq-modal .eq-cutoff:focus-visible { outline: none; }
+.eq-modal .eq-cutoff-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  background: color-mix(in srgb, #fff 36%, transparent);
+  pointer-events: none;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+.eq-modal .eq-cutoff.is-active .eq-cutoff-line {
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.35);
+}
+.eq-modal .eq-cutoff:not(.is-locked):hover .eq-cutoff-line,
+.eq-modal .eq-cutoff.is-dragging .eq-cutoff-line {
+  background: #fff;
+  box-shadow: 0 0 6px var(--eq-glow);
+}
+.eq-modal .eq-cutoff:focus-visible .eq-cutoff-line {
+  background: var(--accent-strong);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 8px var(--eq-glow);
+}
+.eq-modal .eq-cutoff-thumb {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 13px;
+  height: 10px;
+  transform: translateX(-50%);
+  background: var(--accent);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.65));
+  pointer-events: none;
+  transition: transform 0.12s ease, background-color 0.12s ease, filter 0.12s ease;
+}
+.eq-modal .eq-cutoff:not(.is-locked):hover .eq-cutoff-thumb,
+.eq-modal .eq-cutoff.is-dragging .eq-cutoff-thumb,
+.eq-modal .eq-cutoff:focus-visible .eq-cutoff-thumb {
+  background: var(--accent-strong);
+  transform: translateX(-50%) scale(1.18);
+  filter: drop-shadow(0 0 5px var(--eq-glow));
+}
+.eq-modal .eq-cutoff.is-dragging .eq-cutoff-thumb { transition: none; }
+.eq-modal .eq-cutoff-pill {
+  position: absolute;
+  top: 12px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg) 88%, #000);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--accent-strong);
+  font: 600 10px/1.2 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.eq-modal .eq-cutoff-hp .eq-cutoff-pill { left: calc(50% + 6px); }
+.eq-modal .eq-cutoff-hp.is-pill-outer .eq-cutoff-pill { left: auto; right: calc(50% + 6px); }
+.eq-modal .eq-cutoff-lp .eq-cutoff-pill { right: calc(50% + 6px); }
+.eq-modal .eq-cutoff-lp.is-pill-outer .eq-cutoff-pill { right: auto; left: calc(50% + 6px); }
+.eq-modal .eq-cutoff.is-active .eq-cutoff-pill,
+.eq-modal .eq-cutoff.is-dragging .eq-cutoff-pill,
+.eq-modal .eq-cutoff:not(.is-locked):hover .eq-cutoff-pill,
+.eq-modal .eq-cutoff:focus-visible .eq-cutoff-pill { opacity: 1; }
 
 /* ---- Band faders ---- */
 
@@ -340,7 +430,10 @@
   .eq-modal .eq-width output,
   .eq-modal .eq-fader-fill,
   .eq-modal .eq-knob,
-  .eq-modal .eq-knob-rotor { transition: none; }
+  .eq-modal .eq-knob-rotor,
+  .eq-modal .eq-cutoff-line,
+  .eq-modal .eq-cutoff-thumb,
+  .eq-modal .eq-cutoff-pill { transition: none; }
 }
 
 @media (forced-colors: active) {
@@ -356,6 +449,11 @@
   .eq-modal .eq-response .eq-zero-line { stroke: CanvasText; }
   .eq-modal .eq-response path.eq-response-fill { fill: none; }
   .eq-modal .eq-response path.eq-response-curve { stroke: Highlight; filter: none; }
+  .eq-modal .eq-response .eq-cutoff-shade { fill: none; }
+  .eq-modal .eq-cutoff-line { background: CanvasText; box-shadow: none; }
+  .eq-modal .eq-cutoff-thumb { background: Highlight; filter: none; }
+  .eq-modal .eq-cutoff-pill { background: Canvas; color: CanvasText; border-color: Highlight; }
+  .eq-modal .eq-cutoff:focus-visible .eq-cutoff-line { outline: 2px solid Highlight; box-shadow: none; }
   .eq-modal .eq-fader-well { background: Canvas; box-shadow: 0 0 0 1px CanvasText; }
   .eq-modal .eq-fader-well::before,
   .eq-modal .eq-fader-zero { background: CanvasText; }

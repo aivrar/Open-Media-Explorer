@@ -52,7 +52,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.22';
+const VERSION = '0.2.23';
 
 function buildModal() {
   const state = getState();
@@ -472,11 +472,14 @@ function buildModal() {
             <div>
               <label>Updates</label>
               <span class="description">Checks GitHub for a newer release of Open Media Explorer. Only runs when you press this button.</span>
+              <progress id="setting-update-progress" max="1" value="0" style="width:100%; max-width:360px; margin-top:6px;" hidden></progress>
               <span class="description backup-status" data-update-status role="status" aria-live="polite"></span>
             </div>
             <div class="backup-actions">
               <button class="btn" type="button" data-act="check-updates">Check for updates</button>
-              <a class="btn btn-primary" data-update-link href="https://github.com/aivrar/Open-Media-Explorer/releases/latest" target="_blank" rel="noreferrer" hidden>View release</a>
+              <button class="btn btn-primary" id="setting-update-install" type="button" hidden>Update</button>
+              <button class="btn" id="setting-update-cancel" type="button" hidden>Cancel</button>
+              <a class="btn" data-update-link href="https://github.com/aivrar/Open-Media-Explorer/releases/latest" target="_blank" rel="noreferrer" hidden>View release</a>
             </div>
           </div>
           <div style="font-size: 13px; color: var(--text-dim); line-height: 1.55;">
@@ -826,9 +829,17 @@ function buildModal() {
     button: root.querySelector('[data-act="check-updates"]'),
     status: root.querySelector('[data-update-status]'),
     link: root.querySelector('[data-update-link]'),
+    installButton: root.querySelector('#setting-update-install'),
+    cancelButton: root.querySelector('#setting-update-cancel'),
+    progress: root.querySelector('#setting-update-progress'),
     check: ({ signal }) => controlRequest('/api/v1/updates/check', { method: 'GET', signal }),
+    getStatus: () => controlRequest('/api/v1/updates/status', { method: 'GET' }),
+    startDownload: () => controlRequest('/api/v1/updates/download', { method: 'POST', body: {} }),
+    cancelDownload: () => controlRequest('/api/v1/updates/cancel', { method: 'POST', body: {} }),
+    applyUpdate: () => controlRequest('/api/v1/updates/apply', { method: 'POST', body: {} }),
     isDisposed: () => disposed,
   });
+  void updateCheck.refresh();
 
   bindClearCache({
     button: root.querySelector('[data-act="clear-cache"]'),
@@ -956,7 +967,7 @@ function buildModal() {
   function close() {
     if (disposed) return;
     disposed = true;
-    updateCheck.cancel();
+    updateCheck.destroy();
     precacheControl.destroy();
     window.clearTimeout(ffmpegTimer);
     unsubscribeTunerVisualizer?.();
@@ -1363,34 +1374,337 @@ export function bindLibraryPrecache({
   return { start, cancel, refresh, syncSaveCachesState, destroy };
 }
 
-/** Check GitHub for a newer release only when the user presses the button. */
-export function bindUpdateCheck({ button, status, link, check, isDisposed = () => false }) {
-  if (!button || !status) return { run: async () => {}, cancel: () => {} };
+function formatUpdateMegabytes(downloadedBytes, totalBytes) {
+  const downloadedMb = (Number(downloadedBytes) || 0) / (1024 * 1024);
+  const totalMb = (Number(totalBytes) || 0) / (1024 * 1024);
+  if (totalMb > 0) return `${downloadedMb.toFixed(1)} / ${totalMb.toFixed(1)} MB`;
+  return `${downloadedMb.toFixed(1)} MB`;
+}
+
+/** Check GitHub for a newer release and orchestrate optional 1-click staged self-updating. */
+export function bindUpdateCheck({
+  button,
+  status,
+  link,
+  installButton = null,
+  cancelButton = null,
+  progress = null,
+  check,
+  getStatus = null,
+  startDownload = null,
+  cancelDownload = null,
+  applyUpdate = null,
+  pollMs = 400,
+  setTimer = (fn, ms) => (typeof window !== 'undefined' ? window.setTimeout(fn, ms) : setTimeout(fn, ms)),
+  clearTimer = (id) => (typeof window !== 'undefined' ? window.clearTimeout(id) : clearTimeout(id)),
+  isDisposed = () => false,
+}) {
+  if (!button || !status) {
+    return {
+      run: async () => {},
+      refresh: async () => {},
+      download: async () => {},
+      cancelDownload: async () => {},
+      apply: async () => {},
+      cancel: () => {},
+      destroy: () => {},
+    };
+  }
   const label = button.textContent;
+  let destroyed = false;
   let running = false;
+  let busy = false;
+  let applying = false;
   let controller = null;
+  let pollTimer = null;
+  let latestVersion = '';
+  let canSelfUpdate = false;
+  let installAction = 'download';
+
+  const isClosed = () => destroyed || isDisposed();
+
+  function clearPoll() {
+    if (pollTimer !== null) {
+      clearTimer(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function hideProgress() {
+    if (!progress) return;
+    progress.hidden = true;
+  }
+
+  function setProgressIndeterminate() {
+    if (!progress) return;
+    progress.hidden = false;
+    progress.max = 1;
+    progress.removeAttribute('value');
+  }
+
+  function setProgressValue(done, total) {
+    if (!progress) return;
+    const safeTotal = Number(total) || 0;
+    if (safeTotal <= 0) {
+      setProgressIndeterminate();
+      return;
+    }
+    const safeDone = Math.max(0, Math.min(Number(done) || 0, safeTotal));
+    progress.hidden = false;
+    progress.max = safeTotal;
+    progress.value = safeDone;
+    progress.setAttribute('value', String(safeDone));
+  }
+
+  function showDownloadButton(version) {
+    if (!installButton || !version) return;
+    installAction = 'download';
+    installButton.textContent = `Update to v${version}`;
+    installButton.hidden = false;
+    installButton.disabled = false;
+  }
+
+  function showApplyButton(version) {
+    if (!installButton || !version) return;
+    installAction = 'apply';
+    installButton.textContent = `Restart & install v${version}`;
+    installButton.hidden = false;
+    installButton.disabled = false;
+  }
+
+  function schedulePoll() {
+    clearPoll();
+    if (isClosed() || typeof getStatus !== 'function') return;
+    pollTimer = setTimer(() => {
+      pollTimer = null;
+      void pollOnce();
+    }, pollMs);
+  }
+
+  function applyStatus(state) {
+    if (isClosed() || !state || typeof state !== 'object') return;
+    const phase = String(state.phase || 'idle');
+    const ver = String(state.version || latestVersion || '');
+    if (ver) latestVersion = ver;
+
+    if (state.running || phase === 'checking' || phase === 'downloading' || phase === 'verifying' || phase === 'extracting') {
+      busy = true;
+      button.disabled = true;
+      if (installButton) installButton.hidden = true;
+      if (cancelButton) {
+        cancelButton.hidden = false;
+        cancelButton.disabled = false;
+      }
+      delete status.dataset.state;
+      if (phase === 'downloading') {
+        const prefix = ver ? `Downloading v${ver}` : 'Downloading update';
+        status.textContent = `${prefix} (${formatUpdateMegabytes(state.downloaded_bytes, state.total_bytes)})...`;
+        if (Number(state.total_bytes) > 0) {
+          setProgressValue(state.downloaded_bytes, state.total_bytes);
+        } else {
+          setProgressIndeterminate();
+        }
+      } else if (phase === 'verifying') {
+        status.textContent = 'Verifying SHA-256 checksum...';
+        setProgressIndeterminate();
+      } else if (phase === 'extracting') {
+        status.textContent = ver ? `Extracting v${ver}...` : 'Extracting update...';
+        setProgressIndeterminate();
+      } else {
+        status.textContent = state.message || 'Checking release metadata...';
+        setProgressIndeterminate();
+      }
+      schedulePoll();
+      return;
+    }
+
+    busy = false;
+    clearPoll();
+    hideProgress();
+    if (cancelButton) {
+      cancelButton.hidden = true;
+      cancelButton.disabled = false;
+    }
+
+    if (phase === 'ready' || state.ready) {
+      button.disabled = false;
+      const versionLabel = ver ? `v${ver}` : 'The update';
+      status.textContent = `${versionLabel} is verified and ready. Your favorites and data folder stay untouched.`;
+      status.dataset.state = 'ok';
+      showApplyButton(ver || 'latest');
+      return;
+    }
+
+    if (phase === 'applying') {
+      applying = true;
+      button.disabled = true;
+      if (installButton) installButton.disabled = true;
+      if (cancelButton) cancelButton.disabled = true;
+      delete status.dataset.state;
+      status.textContent = ver ? `Restarting to install v${ver}...` : 'Restarting to install update...';
+      return;
+    }
+
+    if (phase === 'cancelled') {
+      button.disabled = false;
+      delete status.dataset.state;
+      status.textContent = state.message || 'Update download cancelled.';
+      if (latestVersion && canSelfUpdate) showDownloadButton(latestVersion);
+      return;
+    }
+
+    if (phase === 'error') {
+      button.disabled = false;
+      status.textContent = state.error || state.message || 'Automatic update failed.';
+      status.dataset.state = 'error';
+      if (latestVersion && canSelfUpdate) showDownloadButton(latestVersion);
+    }
+  }
+
+  async function pollOnce() {
+    if (isClosed() || typeof getStatus !== 'function') return;
+    try {
+      const state = await getStatus();
+      if (isClosed()) return;
+      applyStatus(state);
+    } catch (error) {
+      if (isClosed()) return;
+      busy = false;
+      clearPoll();
+      hideProgress();
+      button.disabled = false;
+      if (cancelButton) cancelButton.hidden = true;
+      status.textContent = error?.message || 'Could not read update status.';
+      status.dataset.state = 'error';
+    }
+  }
+
+  async function refresh() {
+    if (isClosed() || typeof getStatus !== 'function') return;
+    try {
+      const state = await getStatus();
+      if (isClosed() || !state) return;
+      if (state.running || state.ready || state.phase === 'ready' || state.phase === 'applying') {
+        applyStatus(state);
+      }
+    } catch (_) {
+      // Initial status sync on Settings open is best-effort.
+    }
+  }
+
+  async function download() {
+    if (isClosed() || running || busy || applying || typeof startDownload !== 'function') return;
+    busy = true;
+    clearPoll();
+    button.disabled = true;
+    if (installButton) installButton.hidden = true;
+    if (cancelButton) {
+      cancelButton.hidden = false;
+      cancelButton.disabled = false;
+    }
+    setProgressIndeterminate();
+    delete status.dataset.state;
+    status.textContent = latestVersion ? `Starting download for v${latestVersion}...` : 'Starting update download...';
+    try {
+      const state = await startDownload();
+      if (isClosed()) return;
+      applyStatus(state);
+    } catch (error) {
+      if (isClosed()) return;
+      busy = false;
+      clearPoll();
+      hideProgress();
+      button.disabled = false;
+      if (cancelButton) cancelButton.hidden = true;
+      status.textContent = error?.message || 'Could not start the update download.';
+      status.dataset.state = 'error';
+      if (latestVersion && canSelfUpdate) showDownloadButton(latestVersion);
+    }
+  }
+
+  async function stopDownload() {
+    if (isClosed() || !busy || applying || typeof cancelDownload !== 'function') return;
+    clearPoll();
+    if (cancelButton) cancelButton.disabled = true;
+    status.textContent = 'Cancelling update...';
+    try {
+      const state = await cancelDownload();
+      if (isClosed()) return;
+      applyStatus(state || { running: false, phase: 'cancelled', message: 'Update download cancelled.' });
+    } catch (error) {
+      if (isClosed()) return;
+      busy = false;
+      hideProgress();
+      button.disabled = false;
+      if (cancelButton) cancelButton.hidden = true;
+      status.textContent = error?.message || 'Could not cancel the update download.';
+      status.dataset.state = 'error';
+    }
+  }
+
+  async function apply() {
+    if (isClosed() || applying || typeof applyUpdate !== 'function') return;
+    applying = true;
+    clearPoll();
+    button.disabled = true;
+    if (installButton) installButton.disabled = true;
+    if (cancelButton) {
+      cancelButton.hidden = true;
+      cancelButton.disabled = true;
+    }
+    hideProgress();
+    delete status.dataset.state;
+    const ver = latestVersion;
+    status.textContent = ver ? `Restarting to install v${ver}...` : 'Restarting to install update...';
+    try {
+      const state = await applyUpdate();
+      if (isClosed()) return;
+      if (state) applyStatus({ ...state, phase: 'applying' });
+    } catch (error) {
+      if (isClosed()) return;
+      applying = false;
+      button.disabled = false;
+      if (installButton) installButton.disabled = false;
+      status.textContent = error?.message || 'Could not install the update.';
+      status.dataset.state = 'error';
+    }
+  }
 
   function cancel() {
+    clearPoll();
     controller?.abort();
     controller = null;
   }
 
+  function destroy() {
+    destroyed = true;
+    cancel();
+  }
+
   async function run() {
-    if (running) return;
+    if (running || busy || applying || isClosed()) return;
     running = true;
     controller = new AbortController();
     button.disabled = true;
-    button.textContent = 'Checking\u2026';
-    status.textContent = 'Checking GitHub for the latest release\u2026';
+    button.textContent = 'Checking...';
+    status.textContent = 'Checking GitHub for the latest release...';
     delete status.dataset.state;
     if (link) link.hidden = true;
+    if (installButton) installButton.hidden = true;
+    if (cancelButton) cancelButton.hidden = true;
+    hideProgress();
     try {
       const result = await check({ signal: controller.signal });
-      if (isDisposed() || controller?.signal.aborted) return;
+      if (isClosed() || controller?.signal.aborted) return;
       const current = result?.current_version || VERSION;
       const latest = result?.latest_version || '';
       if (result?.update_available && latest) {
-        status.textContent = `Update available: v${latest} (you have v${current}).`;
+        latestVersion = latest;
+        canSelfUpdate = result.can_self_update === true;
+        const baseText = `Update available: v${latest} (you have v${current}).`;
+        status.textContent = !canSelfUpdate && result.update_disabled_reason
+          ? `${baseText} ${result.update_disabled_reason}`
+          : baseText;
         status.dataset.state = 'ok';
         if (link) {
           const url = typeof result.release_url === 'string'
@@ -1400,29 +1714,49 @@ export function bindUpdateCheck({ button, status, link, check, isDisposed = () =
           link.href = url;
           link.hidden = false;
         }
+        if (installButton) {
+          if (canSelfUpdate) {
+            showDownloadButton(latest);
+          } else {
+            installButton.hidden = true;
+          }
+        }
       } else if (latest) {
+        latestVersion = '';
+        canSelfUpdate = false;
         status.textContent = `You are up to date (v${current}).`;
         status.dataset.state = 'ok';
+        if (installButton) installButton.hidden = true;
       } else {
+        latestVersion = '';
+        canSelfUpdate = false;
         status.textContent = UPDATE_CHECK_FAILED;
         status.dataset.state = 'error';
       }
     } catch (_) {
-      if (isDisposed() || controller?.signal.aborted) return;
+      if (isClosed() || controller?.signal.aborted) return;
       status.textContent = UPDATE_CHECK_FAILED;
       status.dataset.state = 'error';
     } finally {
       running = false;
       controller = null;
-      if (!isDisposed()) {
-        button.disabled = false;
+      if (!isClosed()) {
+        if (!busy && !applying) button.disabled = false;
         button.textContent = label;
       }
     }
   }
 
   button.addEventListener('click', () => { void run(); });
-  return { run, cancel };
+  installButton?.addEventListener('click', () => {
+    if (installAction === 'apply') {
+      void apply();
+    } else {
+      void download();
+    }
+  });
+  cancelButton?.addEventListener('click', () => { void stopDownload(); });
+  return { run, refresh, download, cancelDownload: stopDownload, apply, cancel, destroy };
 }
 
 /**

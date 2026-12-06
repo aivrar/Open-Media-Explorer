@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.22. Learn to install the app, browse ten public sources,
+It covers version 0.2.23. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,25 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.22
+## New in 0.2.16 to 0.2.23
+
+- **1-click in-app self-updater, draggable EQ HPF/LPF filters & Computer/Now Playing polish (v0.2.23):**
+  **Settings -> About -> Check for updates** now detects both single-file EXE
+  (`WorldMediaWindows.exe`) and portable ZIP installs, downloads directly from
+  official GitHub Releases over HTTPS with live progress and Cancel, verifies
+  `SHA256SUMS.txt` plus PE/ZIP safety checks, and performs an atomic
+  `.bak`-protected swap + auto-relaunch while leaving `WorldMediaWindows-data/`
+  untouched. The Equalizer graph adds left (`20-600 Hz` High-Pass) and right
+  (`1-20 kHz` Low-Pass) draggable vertical cutoff handles with gold top thumbs,
+  shaded cut regions, and live frequency pills backed by exact 2nd-order
+  Butterworth Web Audio biquad filters (synced to Browser-tab EQ, bit-transparent
+  when Off or bypassed, with keyboard/wheel/double-click reset and preset/station
+  saving). Computer music artwork now uses a 2,000-entry persistent reusable
+  object-URL cache with synchronous cached paint and preserved main-screen and
+  right-rail DOM cards (zero flicker), Now Playing `.np-info` scrolls cleanly so
+  `Stream Details` never overflows on Large video, and
+  `test_oldest_used_trim_and_protect_open_file` is stabilized against NTFS
+  same-millisecond mtime ties.
 
 - **Glitch-free bottom bar & full-width waveform on track switches (v0.2.22):**
   Switching between finite/on-demand tracks (`<` / `>`, Computer files,
@@ -89,8 +107,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.22.md) |
-[Full release history (v0.2.22 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.23.md) |
+[Full release history (v0.2.23 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -111,7 +129,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.22 back to v0.1.2.
+  v0.2.23 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

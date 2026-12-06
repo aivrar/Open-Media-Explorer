@@ -116,6 +116,17 @@ def normalize_eq_curve_payload(curve: object) -> dict:
             return fallback
         return max(lo, min(hi, num))
 
+    def clamp_cutoff(val: object, lo: float, hi: float) -> int:
+        if isinstance(val, bool):
+            return 0
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            return 0
+        if num != num or abs(num) == float("inf") or num <= 0.0:
+            return 0
+        return int(round(max(lo, min(hi, num))))
+
     raw_bands = src.get("bands") if isinstance(src.get("bands"), list) else []
     raw_q = src.get("q") if isinstance(src.get("q"), list) else []
     bands = [clamp(raw_bands[i] if i < len(raw_bands) else 0.0, -12.0, 12.0, 0.0) for i in range(10)]
@@ -124,6 +135,8 @@ def normalize_eq_curve_payload(curve: object) -> dict:
         "preamp": clamp(src.get("preamp", 0.0), -12.0, 6.0, 0.0),
         "bands": bands,
         "q": q,
+        "highPassHz": clamp_cutoff(src.get("highPassHz", 0), 20.0, 600.0),
+        "lowPassHz": clamp_cutoff(src.get("lowPassHz", 0), 1000.0, 20000.0),
         "bypassed": bool(src.get("bypassed", True)),
     }
 

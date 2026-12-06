@@ -5,11 +5,12 @@
  */
 
 import {
-  cloneEqCurve, EQ_DEFAULT_Q, EQ_FILTER_Q, EQ_MAX_DB, EQ_MIN_DB,
+  cloneEqCurve, EQ_DEFAULT_Q, EQ_FILTER_Q, EQ_HPF_MIN_HZ, EQ_LPF_MAX_HZ,
+  EQ_MAX_DB, EQ_MIN_DB, EQ_PASS_FILTER_Q, EQ_PASS_FILTER_Q_DB,
   EQ_PREAMP_MAX_DB, EQ_PREAMP_MIN_DB, normalizeEqCurve,
 } from './eq-curve.js';
 
-export { EQ_FILTER_Q } from './eq-curve.js';
+export { EQ_FILTER_Q, EQ_PASS_FILTER_Q, EQ_PASS_FILTER_Q_DB } from './eq-curve.js';
 
 export const EQ_FREQUENCIES = Object.freeze([31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
 export const EQ_FILTER_TYPES = Object.freeze([
@@ -74,6 +75,26 @@ function defaultContextFactory() {
 
 function configureParam(param, value, now) {
   if (param) setImmediate(param, value, now);
+}
+
+function applyPassFilter(filter, activeType, hz, defaultHz, now, setter) {
+  if (!filter) return;
+  if (hz > 0) {
+    if (filter.type !== activeType) {
+      setImmediate(filter.frequency, hz, now);
+      setImmediate(filter.Q, EQ_PASS_FILTER_Q_DB, now);
+      setImmediate(filter.gain, 0, now);
+      filter.type = activeType;
+    } else {
+      setter(filter.frequency, hz, now);
+      setter(filter.Q, EQ_PASS_FILTER_Q_DB, now);
+    }
+    return;
+  }
+  if (filter.type !== 'peaking') filter.type = 'peaking';
+  setImmediate(filter.gain, 0, now);
+  setImmediate(filter.Q, 1, now);
+  setImmediate(filter.frequency, defaultHz, now);
 }
 
 export class AudioEngine {
@@ -154,6 +175,18 @@ export class AudioEngine {
       const input = context.createGain();
       const dry = context.createGain();
       const preamp = context.createGain();
+      // Peaking at 0 dB is a bit-transparent identity filter (0 dB, 0 deg phase)
+      // while HPF/LPF are parked Off, switching to Butterworth highpass/lowpass when active.
+      const highPass = context.createBiquadFilter();
+      highPass.type = 'peaking';
+      configureParam(highPass.frequency, EQ_HPF_MIN_HZ, now);
+      configureParam(highPass.Q, 1, now);
+      configureParam(highPass.gain, 0, now);
+      const lowPass = context.createBiquadFilter();
+      lowPass.type = 'peaking';
+      configureParam(lowPass.frequency, EQ_LPF_MAX_HZ, now);
+      configureParam(lowPass.Q, 1, now);
+      configureParam(lowPass.gain, 0, now);
       const bands = EQ_FREQUENCIES.map((frequency, index) => {
         const filter = context.createBiquadFilter();
         filter.type = EQ_FILTER_TYPES[index];
@@ -184,7 +217,7 @@ export class AudioEngine {
       input.connect(dry);
       input.connect(preamp);
       let previous = preamp;
-      for (const filter of [...bands, ...shelfResonances]) {
+      for (const filter of [highPass, lowPass, ...bands, ...shelfResonances]) {
         previous.connect(filter);
         previous = filter;
       }
@@ -213,7 +246,7 @@ export class AudioEngine {
         analyser.connect(context.destination);
       }
 
-      this.graph = { input, dry, preamp, bands, shelfResonances, compressor, wet, analyser, night };
+      this.graph = { input, dry, preamp, highPass, lowPass, bands, shelfResonances, compressor, wet, analyser, night };
       this.state = context.state === 'running' ? 'ready' : 'suspended';
       this.error = null;
       this._applyParameters(true);
@@ -363,6 +396,8 @@ export class AudioEngine {
     const now = this.context.currentTime || 0;
     const preampDb = clamp(this.curve.preamp, EQ_PREAMP_MIN_DB, EQ_PREAMP_MAX_DB);
     setter(this.graph.preamp.gain, dbToGain(preampDb), now);
+    applyPassFilter(this.graph.highPass, 'highpass', this.curve.highPassHz, EQ_HPF_MIN_HZ, now, setter);
+    applyPassFilter(this.graph.lowPass, 'lowpass', this.curve.lowPassHz, EQ_LPF_MAX_HZ, now, setter);
     this.graph.bands.forEach((filter, index) => {
       setter(filter.gain, clamp(this.curve.bands[index], EQ_MIN_DB, EQ_MAX_DB), now);
       if (EQ_FILTER_TYPES[index] === 'peaking') setter(filter.Q, this.curve.q[index], now);
@@ -598,7 +633,15 @@ function biquadCoefficients(type, frequency, gainDb, sampleRate, q = EQ_FILTER_Q
   const sine = Math.sin(w0);
   const A = 10 ** (gainDb / 40);
   let b0; let b1; let b2; let a0; let a1; let a2;
-  if (type === 'peaking') {
+  if (type === 'highpass' || type === 'lowpass') {
+    const alpha = sine / (2 * q);
+    if (type === 'highpass') {
+      b0 = (1 + cosine) / 2; b1 = -(1 + cosine); b2 = (1 + cosine) / 2;
+    } else {
+      b0 = (1 - cosine) / 2; b1 = 1 - cosine; b2 = (1 - cosine) / 2;
+    }
+    a0 = 1 + alpha; a1 = -2 * cosine; a2 = 1 - alpha;
+  } else if (type === 'peaking') {
     const alpha = sine / (2 * q);
     b0 = 1 + alpha * A; b1 = -2 * cosine; b2 = 1 - alpha * A;
     a0 = 1 + alpha / A; a1 = -2 * cosine; a2 = 1 - alpha / A;
@@ -639,9 +682,18 @@ export function computeEqResponseDb(value, frequencies, sampleRate = 48000) {
   const curve = normalizeEqCurve(value);
   const targets = Array.from(frequencies || [], (frequency) => Number(frequency));
   if (curve.bypassed) return Float32Array.from(targets, () => 0);
-  const filters = EQ_FREQUENCIES.map((frequency, index) => biquadCoefficients(
-    EQ_FILTER_TYPES[index], frequency, curve.bands[index], sampleRate, curve.q[index],
-  ));
+  const filters = [];
+  if (curve.highPassHz > 0) {
+    filters.push(biquadCoefficients('highpass', curve.highPassHz, 0, sampleRate, EQ_PASS_FILTER_Q));
+  }
+  if (curve.lowPassHz > 0) {
+    filters.push(biquadCoefficients('lowpass', curve.lowPassHz, 0, sampleRate, EQ_PASS_FILTER_Q));
+  }
+  for (let index = 0; index < EQ_FREQUENCIES.length; index++) {
+    filters.push(biquadCoefficients(
+      EQ_FILTER_TYPES[index], EQ_FREQUENCIES[index], curve.bands[index], sampleRate, curve.q[index],
+    ));
+  }
   for (const index of SHELF_BANDS) {
     const gain = shelfResonanceGain(curve.bands[index], curve.q[index]);
     if (gain) filters.push(biquadCoefficients('peaking', EQ_FREQUENCIES[index], gain, sampleRate, curve.q[index]));

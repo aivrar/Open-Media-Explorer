@@ -47,6 +47,66 @@ function setStyle(node, name, value) {
   else style.setProperty?.(name, '');
 }
 
+function sameEntryList(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index++) {
+    if (a[index] !== b[index]) return false;
+  }
+  return true;
+}
+
+function sameFolderSubtree(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.key !== b.key || a.title !== b.title || a.offline !== b.offline
+    || a.error !== b.error || a.artEntryId !== b.artEntryId || a.trackCount !== b.trackCount
+    || (a.end - a.start) !== (b.end - b.start) || a.children.size !== b.children.size) return false;
+  if (!sameEntryList(a.files, b.files)) return false;
+  for (let offset = 0; offset < a.end - a.start; offset++) {
+    if (a.entries[a.start + offset] !== b.entries[b.start + offset]) return false;
+  }
+  for (const [name, child] of a.children) {
+    const other = b.children.get(name);
+    if (!other || child.key !== other.key || child.title !== other.title
+      || child.offline !== other.offline || child.trackCount !== other.trackCount
+      || (child.end - child.start) !== (other.end - other.start)) return false;
+  }
+  return true;
+}
+
+function samePanelItem(type, a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.key !== b.key || a.title !== b.title || a.error !== b.error
+    || a.artEntryId !== b.artEntryId || a.artError !== b.artError) return false;
+  if (type === 'album') {
+    return a.artist === b.artist && a.year === b.year && a.genre === b.genre
+      && a.duration === b.duration && a.duration_estimated === b.duration_estimated
+      && a.format === b.format && a.formatDetails === b.formatDetails
+      && a.showTrackArtist === b.showTrackArtist && sameEntryList(a.tracks, b.tracks);
+  }
+  if (type === 'artist') return sameEntryList(a.songs, b.songs);
+  if (type === 'genre') return sameEntryList(a.entries, b.entries);
+  if (type === 'folder') return sameFolderSubtree(a, b);
+  return false;
+}
+
+function sameOverview(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  const ca = a.counts || [];
+  const cb = b.counts || [];
+  if (ca.length !== cb.length || ca.some((line, index) => line !== cb[index])) return false;
+  const ra = (a.recent || []).slice(0, RECENT_LIMIT);
+  const rb = (b.recent || []).slice(0, RECENT_LIMIT);
+  if (ra.length !== rb.length) return false;
+  return ra.every((album, index) => {
+    const other = rb[index];
+    return album.key === other.key && album.title === other.title && album.artist === other.artist
+      && album.artEntryId === other.artEntryId && album.artError === other.artError
+      && album.error === other.error;
+  });
+}
+
 export function mountComputerMusicPanel(layout, {
   find, getScreen, play, loadImage, currentId, technical, offline, onOffline, onRescanFolder, windowOptions,
   nowPlaying, overview, onDockChange,
@@ -298,7 +358,7 @@ export function mountComputerMusicPanel(layout, {
             getScreen()?.markSelection?.();
           }
           parents.push({ ...location, panelTop: panel.scrollTop });
-          show(child);
+          show(find('folder', child.key) || child);
           backButton.focus({ preventScroll: true });
         },
       });
@@ -352,7 +412,7 @@ export function mountComputerMusicPanel(layout, {
       list.className = 'computer-rail-recent';
       for (const album of recent) {
         const entry = doc.createElement('li');
-        const card = button('', () => pin('album', album), 'computer-rail-card');
+        const card = button('', () => pin('album', find('album', album.key) || album), 'computer-rail-card');
         recentCards.set(album.key, card);
         card.title = [album.title, album.artist].filter(Boolean).join(' - ');
         const { tile, dispose } = computerCover(doc, album, { loadImage, priority: 20 });
@@ -389,9 +449,15 @@ export function mountComputerMusicPanel(layout, {
     const target = nowPlaying?.(railView) || null;
     const key = target ? `${target.type}:${target.item.key}` : 'overview';
     const data = target?.item ?? overview?.();
-    const same = key === idleKey && data === idleData;
+    const same = key === idleKey && (data === idleData
+      || (target ? samePanelItem(target.type, idleData, data) : sameOverview(idleData, data)));
     reveal(true);
     if (same && !force) {
+      idleData = data;
+      if (target) {
+        following = target;
+        item = target.item;
+      }
       details?.markPlaying?.();
       return;
     }
@@ -440,7 +506,7 @@ export function mountComputerMusicPanel(layout, {
 
   function back() {
     if (!parents.length || !item.parent) return;
-    show(item.parent, parents.pop());
+    show(find('folder', item.parent.key) || item.parent, parents.pop());
   }
 
   // Close unpins: the docked rail falls back to playback or the overview, and
@@ -660,7 +726,10 @@ export function mountComputerMusicPanel(layout, {
         return;
       }
       const next = item.key === key ? selected : find(type, item.key);
-      if (next === item && !force) return;
+      if (!force && next && samePanelItem(type, item, next)) {
+        item = next;
+        return;
+      }
       if (!next) parents.length = 0;
       const location = details.focusedRow() || { top: details.viewport.scrollTop };
       show(next || selected, next && { ...location, panelTop: panel.scrollTop });

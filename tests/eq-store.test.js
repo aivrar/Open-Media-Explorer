@@ -7,8 +7,11 @@ import {
   EQ_STORAGE_KEY,
   addFavoriteEq,
   deleteFavoriteEq,
+  eqCurveHasGain,
   freshEqState,
   getEffectiveEq,
+  isEqCurveActive,
+  isEqCurveBypassed,
   loadEqState,
   normalizeEqCurve,
   normalizeEqState,
@@ -416,4 +419,57 @@ test('removing a shared assignment restores the favorite snapshot and bypass', (
     assert.equal(getEffectiveEq(cleared, id, true).bands[0], 2);
     assert.equal(getEffectiveEq(cleared, id, true).bypassed, true);
   }
+});
+
+test('high-pass and low-pass cutoffs normalize, stay non-crossing, activate flat curves, and round-trip cleanly', () => {
+  // Legacy curves without HPF/LPF default to 0 (Off).
+  const legacy = normalizeEqCurve({ preamp: 0, bands: Array(10).fill(0) });
+  assert.equal(legacy.highPassHz, 0);
+  assert.equal(legacy.lowPassHz, 0);
+  assert.equal(eqCurveHasGain(legacy), false);
+  assert.equal(isEqCurveActive(legacy), false);
+  assert.equal(isEqCurveBypassed(legacy), false);
+
+  // Clamping & invalid value handling.
+  assert.equal(normalizeEqCurve({ highPassHz: 5 }).highPassHz, 20);
+  assert.equal(normalizeEqCurve({ highPassHz: 2500 }).highPassHz, 600);
+  assert.equal(normalizeEqCurve({ highPassHz: -10 }).highPassHz, 0);
+  assert.equal(normalizeEqCurve({ highPassHz: 'bad' }).highPassHz, 0);
+  assert.equal(normalizeEqCurve({ highPassHz: true }).highPassHz, 0);
+  assert.equal(normalizeEqCurve({ lowPassHz: 500 }).lowPassHz, 1000);
+  assert.equal(normalizeEqCurve({ lowPassHz: 40000 }).lowPassHz, 20000);
+  assert.equal(normalizeEqCurve({ lowPassHz: 0 }).lowPassHz, 0);
+  assert.equal(normalizeEqCurve({ lowPassHz: NaN }).lowPassHz, 0);
+  const clampedBoth = normalizeEqCurve({ highPassHz: 9999, lowPassHz: 100 });
+  assert.ok(clampedBoth.highPassHz < clampedBoth.lowPassHz, 'HPF and LPF can never cross');
+
+  // Active & bypassed detection when only HPF or LPF is set on an otherwise flat curve.
+  const hpOnly = normalizeEqCurve({ highPassHz: 80 });
+  assert.equal(eqCurveHasGain(hpOnly), true);
+  assert.equal(isEqCurveActive(hpOnly), true);
+  assert.equal(isEqCurveBypassed(hpOnly), false);
+  assert.equal(isEqCurveActive({ ...hpOnly, bypassed: true }), false);
+  assert.equal(isEqCurveBypassed({ ...hpOnly, bypassed: true }), true);
+
+  const lpOnly = normalizeEqCurve({ lowPassHz: 8500 });
+  assert.equal(isEqCurveActive(lpOnly), true);
+
+  // Persistence omits default 0 cutoffs for backwards compatibility and preserves active cutoffs across scopes.
+  const storage = new MemoryStorage();
+  saveEqState(freshEqState(), storage);
+  const flatDisk = JSON.parse(storage.getItem(EQ_STORAGE_KEY));
+  assert.equal(flatDisk.global.highPassHz, undefined);
+  assert.equal(flatDisk.global.lowPassHz, undefined);
+
+  let state = setScopedEq(freshEqState(), '', false, { highPassHz: 90, lowPassHz: 12000, presetId: 'manual' });
+  state = setScopedEq(state, 'radio:one', true, { highPassHz: 120, presetId: 'manual' });
+  state = setCustomEqPreset(state, 'voice-cut', 'Voice Cut', { highPassHz: 100, lowPassHz: 7500 });
+  saveEqState(state, storage);
+  const reloaded = loadEqState(storage);
+  assert.equal(reloaded.global.highPassHz, 90);
+  assert.equal(reloaded.global.lowPassHz, 12000);
+  assert.equal(reloaded.favorites['radio:one'].highPassHz, 120);
+  assert.equal(reloaded.favorites['radio:one'].lowPassHz, 0);
+  assert.equal(reloaded.customPresets['voice-cut'].highPassHz, 100);
+  assert.equal(reloaded.customPresets['voice-cut'].lowPassHz, 7500);
 });

@@ -148,7 +148,13 @@ from worldmedia_security import (
     validate_mutation,
     validate_token as validate_token,
 )
-from worldmedia_updates import UpdateCheckError, check_latest_release
+from worldmedia_updates import (
+    SelfUpdateError,
+    SelfUpdater,
+    UpdateCheckError,
+    check_latest_release,
+    cleanup_old_update_artifacts,
+)
 
 import worldmedia_routes_browser as routes_browser
 import worldmedia_routes_capture as routes_capture
@@ -177,6 +183,7 @@ CONTROL_ROUTE_PREFIXES = (
     ("/api/v1/starred-songs", routes_catalog),
     ("/api/v1/packs/", routes_catalog),
     ("/api/v1/backup/", routes_catalog),
+    ("/api/v1/updates/", routes_catalog),
 )
 
 
@@ -193,11 +200,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.22"
+APP_VERSION = "0.2.23"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.22 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.23 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -283,6 +290,7 @@ ICY_REFUSED_HOSTS = RefusedIcyHosts()
 BROWSER_BOOKMARKS = BrowserBookmarkStore(RUNTIME_PATHS.state_root / "state" / "browser-bookmarks.json")
 PROXY_CATALOG_CACHE = ProxyCatalogCache(RUNTIME_PATHS.state_root / "cache")
 WEB_PREVIEW_CACHE = WebPreviewCache(RUNTIME_PATHS.state_root / "cache")
+SELF_UPDATER = SelfUpdater(current_version=APP_VERSION, user_agent=USER_AGENT)
 _WEB_PREVIEW_MAX_BYTES = 128 * 1024
 
 
@@ -369,6 +377,9 @@ CATALOG_BODY_LIMITS = {
     "/api/v1/packs/import": PACK_IMPORT_BODY_LIMIT,
     "/api/v1/packs/export": 12 * 1024 * 1024,
     "/api/v1/backup/create": 1024,
+    "/api/v1/updates/download": 1024,
+    "/api/v1/updates/cancel": 1024,
+    "/api/v1/updates/apply": 1024,
     "/api/v1/computer/folders/add": 16 * 1024,
     "/api/v1/computer/folders/remove": 1024,
     "/api/v1/computer/scan": 32 * 1024,
@@ -689,6 +700,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
     jobs_stopped = JOB_REGISTRY.shutdown(timeout=remaining())
     downloads_stopped = DOWNLOAD_SERVICE.shutdown(timeout=remaining())
     ffmpeg_stopped = FFMPEG_SERVICE.shutdown(timeout=remaining())
+    updates_stopped = SELF_UPDATER.close(timeout=remaining())
     MEDIA_REGISTRY.clear()
     try:
         if load_cache_policy(RUNTIME_PATHS.state_root).get("save_caches") is False:
@@ -709,6 +721,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
         and jobs_stopped
         and downloads_stopped
         and ffmpeg_stopped
+        and updates_stopped
     )
 
 
@@ -1006,14 +1019,6 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                     return self._send_api_success(
                         runtime_status(RUNTIME_PATHS, active_port=self.server.server_port)
                     )
-                if path == "/api/v1/updates/check":
-                    try:
-                        result = check_latest_release(APP_VERSION, user_agent=USER_AGENT)
-                    except UpdateCheckError as error:
-                        raise ApiError(
-                            HTTPStatus.BAD_GATEWAY, error.code, str(error), retryable=True
-                        ) from error
-                    return self._send_api_success(result)
                 if path == "/api/v1/runtime/server-port":
                     raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
                 if path == "/api/v1/system/processor-use":
@@ -1143,6 +1148,8 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             if error.code == "RECORDING_SERVICE_STOPPED":
                 status = HTTPStatus.SERVICE_UNAVAILABLE
             return self._send_api_error(ApiError(status, error.code, str(error), error.retryable))
+        except SelfUpdateError as error:
+            return self._send_api_error(ApiError(HTTPStatus(error.status), error.code, str(error), error.retryable))
         except ApiError as error:
             return self._send_api_error(error)
         except Exception as error:
@@ -1322,6 +1329,10 @@ def main() -> int:
     if not is_loopback:
         sys.stderr.write(f"[server] refusing non-loopback WORLDMEDIA_BIND: {bind_host!r}\n")
         return 2
+    try:
+        cleanup_old_update_artifacts()
+    except Exception:
+        pass
     server = ThreadingServer((bind_host, PORT), WorldMediaHandler)
     sys.stderr.write(f"[server] World Media listening on http://{bind_host}:{PORT}/ (frontend={ROOT})\n")
     sys.stderr.flush()

@@ -5,6 +5,7 @@ import {
   EQ_FILTER_Q,
   EQ_FILTER_TYPES,
   EQ_FREQUENCIES,
+  EQ_PASS_FILTER_Q_DB,
   AudioEngine,
   computeEqResponseDb,
   dbToGain,
@@ -30,14 +31,20 @@ test('one context builds the approved EQ topology and one source per media eleme
   assert.equal(second.sourceCreated, true);
   assert.equal(context.sources.length, 2);
   assert.equal(engine.getStatus().sourceCount, 2);
-  const { input, dry, preamp, bands, shelfResonances, compressor, wet, analyser } = engine.graph;
-  assert.deepEqual(context.filters, [...bands, ...shelfResonances]);
+  const { input, dry, preamp, highPass, lowPass, bands, shelfResonances, compressor, wet, analyser } = engine.graph;
+  assert.deepEqual(context.filters, [highPass, lowPass, ...bands, ...shelfResonances]);
+  assert.equal(highPass.type, 'peaking');
+  assert.equal(highPass.gain.value, 0);
+  assert.equal(lowPass.type, 'peaking');
+  assert.equal(lowPass.gain.value, 0);
   assert.deepEqual(bands.map((filter) => filter.type), EQ_FILTER_TYPES);
   assert.deepEqual(bands.map((filter) => filter.frequency.value), EQ_FREQUENCIES);
   assert.deepEqual(bands.map((filter) => filter.Q.value), [1, ...Array(8).fill(EQ_FILTER_Q), 1]);
   assert.deepEqual(shelfResonances.map((filter) => filter.gain.value), [0, 0]);
   assert.deepEqual(input.outputs, [dry, preamp]);
-  assert.equal(preamp.outputs[0], bands[0]);
+  assert.equal(preamp.outputs[0], highPass);
+  assert.equal(highPass.outputs[0], lowPass);
+  assert.equal(lowPass.outputs[0], bands[0]);
   for (let index = 0; index < bands.length - 1; index++) {
     assert.equal(bands[index].outputs[0], bands[index + 1]);
   }
@@ -299,4 +306,59 @@ test('Q changes a band width and shelf resonance using the same ramp as gain', a
   engine.applyCurve({ bands });
   assert.deepEqual(filters[5].Q.events.at(-1), ramp(EQ_FILTER_Q));
   assert.deepEqual(shelfResonances[0].gain.events.at(-1), ramp(0));
+});
+
+test('high-pass and low-pass filters attenuate cleanly, ramp smoothly, and stay transparent when Off or bypassed', async () => {
+  const context = new FakeContext();
+  const engine = new AudioEngine({ contextFactory: () => context });
+  await engine.attachElement(media('audio'));
+  const { highPass, lowPass } = engine.graph;
+
+  // Off by default: bit-transparent peaking at 0 dB gain.
+  assert.equal(highPass.type, 'peaking');
+  assert.equal(highPass.gain.value, 0);
+  assert.equal(lowPass.type, 'peaking');
+  assert.equal(lowPass.gain.value, 0);
+
+  // Activating HPF/LPF snaps initial frequency/Q immediately before switching filter type.
+  engine.applyCurve({ highPassHz: 120, lowPassHz: 6000 });
+  assert.equal(highPass.type, 'highpass');
+  assert.equal(highPass.frequency.value, 120);
+  assert.equal(highPass.frequency.events.at(-1)[0], 'value');
+  assert.ok(Math.abs(highPass.Q.value - EQ_PASS_FILTER_Q_DB) < 1e-9);
+  assert.equal(lowPass.type, 'lowpass');
+  assert.equal(lowPass.frequency.value, 6000);
+  assert.equal(lowPass.frequency.events.at(-1)[0], 'value');
+  assert.ok(Math.abs(lowPass.Q.value - EQ_PASS_FILTER_Q_DB) < 1e-9);
+
+  // Dragging while already active ramps frequency smoothly.
+  engine.applyCurve({ highPassHz: 250, lowPassHz: 4000 });
+  assert.deepEqual(highPass.frequency.events.at(-1), ['target', 250, context.currentTime, EQ_SMOOTHING_SECONDS]);
+  assert.deepEqual(lowPass.frequency.events.at(-1), ['target', 4000, context.currentTime, EQ_SMOOTHING_SECONDS]);
+
+  // Analytic response: -3 dB at cutoff, ~12 dB/oct rolloff beyond, ~0 dB in passband.
+  const probes = [20, 60, 125, 250, 1000, 4000, 8000, 16000];
+  const resp = [...engine.getFrequencyResponse(probes)];
+  assert.ok(resp[0] < -20, `expected steep sub-bass cut at 20 Hz, got ${resp[0]}`);
+  assert.ok(resp[2] < -11 && resp[2] > -14, `expected ~-12 dB an octave below 250 Hz, got ${resp[2]}`);
+  assert.ok(Math.abs(resp[3] - (-3.01)) < 0.25, `expected -3 dB at 250 Hz cutoff, got ${resp[3]}`);
+  assert.ok(Math.abs(resp[4]) < 0.2, `expected flat passband at 1 kHz, got ${resp[4]}`);
+  assert.ok(Math.abs(resp[5] - (-3.01)) < 0.25, `expected -3 dB at 4 kHz cutoff, got ${resp[5]}`);
+  assert.ok(resp[6] < -11 && resp[6] > -14, `expected ~-12 dB an octave above 4 kHz, got ${resp[6]}`);
+  assert.ok(resp[7] < -20, `expected strong high cut at 16 kHz, got ${resp[7]}`);
+
+  // Bypass returns exact 0 dB across all frequencies while retaining wet filter params.
+  engine.setBypassed(true);
+  assert.deepEqual([...engine.getFrequencyResponse(probes)], Array(probes.length).fill(0));
+  assert.equal(highPass.type, 'highpass');
+  assert.equal(lowPass.type, 'lowpass');
+
+  // Turning both back Off restores transparent peaking at 0 dB and exact 0 dB response.
+  engine.applyCurve({ highPassHz: 0, lowPassHz: 0, bypassed: false });
+  assert.equal(highPass.type, 'peaking');
+  assert.equal(highPass.gain.value, 0);
+  assert.equal(lowPass.type, 'peaking');
+  assert.equal(lowPass.gain.value, 0);
+  const flat = [...computeEqResponseDb({ highPassHz: 0, lowPassHz: 0 }, probes)];
+  assert.ok(flat.every((db) => Math.abs(db) < 1e-6));
 });

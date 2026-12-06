@@ -351,6 +351,8 @@ export function syncBrowserEq(curve, requestImpl = controlRequest) {
     preamp: Number(curve.preamp) || 0,
     bands: Array.from({ length: 10 }, (_, idx) => Number(curve.bands?.[idx]) || 0),
     q: Array.from({ length: 10 }, (_, idx) => Number(curve.q?.[idx]) || (idx === 0 || idx === 9 ? 1 : Math.SQRT2)),
+    highPassHz: Number(curve.highPassHz) || 0,
+    lowPassHz: Number(curve.lowPassHz) || 0,
     bypassed: curve.bypassed === true,
   };
   eqRequestImpl = requestImpl;

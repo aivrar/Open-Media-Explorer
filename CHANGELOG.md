@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.23 - 2026-12-06
+
+Release focused on a **1-click in-app self-updater**, **draggable High-Pass & Low-Pass filters on the EQ graph**, **eliminating local music artwork re-rendering & flicker**, **fixing Now Playing `Stream Details` overflow on Large video**, and **CI test stability**.
+
+### 1-Click In-App Self-Updater (`Settings -> About -> Check for updates`)
+- **Single-file EXE & portable ZIP auto-detection:** Checking for updates detects both single-file EXE (`WorldMediaWindows.exe`) and portable ZIP installs automatically.
+- **Verified HTTPS download & atomic swap:** Downloads directly from official GitHub Releases over HTTPS with live progress and **Cancel**, verifies the exact `SHA256SUMS.txt` digest plus PE/ZIP safety checks, and performs an atomic `.bak`-protected swap + auto-relaunch while leaving `WorldMediaWindows-data/` completely untouched.
+
+### Draggable High-Pass & Low-Pass Filters on the EQ Graph
+- **Interactive cutoff handles on the EQ response curve:** Added left (`20-600 Hz` High-Pass / Low-Cut) and right (`1-20 kHz` Low-Pass / High-Cut) draggable vertical cutoff handles with gold top thumbs, shaded cut regions, and live frequency readout pills directly on the Equalizer's frequency-response graph.
+- **Exact 2nd-order Butterworth DSP & persistence:** Powered by exact 2nd-order Butterworth Web Audio biquad filters (bit-transparent when Off or bypassed) and synced to Browser-tab EQ as well, with full keyboard/wheel/double-click reset support and automatic saving in custom presets and per-station EQ curves.
+
+### Eliminated Local Music Artwork Re-Rendering & Flicker
+- **2,000-entry persistent reusable object-URL cache:** Upgraded the Computer artwork memory cache to 2,000 persistent reusable object URLs (including folder covers) and painted cached covers synchronously on mount with zero blank/initials flicker.
+- **Preserved mounted DOM cards:** Preserved mounted main-screen and right-rail DOM cards across artist/subfolder selections and loudness/probe metadata updates so covers never re-render or blink during browsing.
+
+### Fixed Now Playing `Stream Details` Overflow on Large Video
+- **Bounded card scrolling & compact Large-video spacing:** Bounded `.np-info` cleanly with internal vertical scrolling and compact Large-video spacing/meter sizing so `Stream Details` never spills past the bottom of the rounded card frame at any window or video size.
+
+### CI Test Stability
+- **Deterministic NTFS mtime ordering:** Stabilized `test_oldest_used_trim_and_protect_open_file` in `tests_python/test_computer_convert.py` with explicit monotonic timestamps to prevent NTFS same-millisecond mtime tie flakes.
+
 ## 0.2.22 - 2026-12-06
 
 Release focused on **eliminating the bottom-bar & full-width waveform glitch when switching tracks (`<` / `>`)**.
