@@ -20,6 +20,10 @@ import { HLS_STARTUP_BUFFER_TIMEOUT_MS } from './hls-recovery.js';
 import { streamCandidatesForItem } from './media-failover.js';
 
 export const START_FAILOVER_MS = HLS_STARTUP_BUFFER_TIMEOUT_MS;
+/** Ordered backup streams: a stream that connected (answered its manifest or
+ *  headers) but stalls without playing hands over to the next untried backup
+ *  sooner than the full 30 s startup buffer window. */
+export const BACKUP_START_FAILOVER_MS = 8_000;
 /** After the first `playing` and some movement: how long (from that
  *  `playing`) a stream has to play its first whole second. */
 export const START_CONFIRM_MS = 10_000;
@@ -60,15 +64,18 @@ export function createStartWatch({
   };
   const mineFor = (token) => (watch && watch.token === token ? watch : null);
   return {
-    arm(token, item, tried) {
+    arm(token, item, tried, armTimeoutMs = timeoutMs) {
       end();
+      const limit = Number.isFinite(Number(armTimeoutMs)) && Number(armTimeoutMs) >= 0
+        ? Number(armTimeoutMs)
+        : timeoutMs;
       const mine = {
         token, item, tried: [...tried], timer: null, playingAt: null, confirming: false,
       };
       watch = mine;
       mine.timer = setTimer(() => {
         if (watch === mine) next(token);
-      }, timeoutMs);
+      }, limit);
     },
     /** Its first `playing` (later ones, after buffering, change nothing). */
     playing(token) {

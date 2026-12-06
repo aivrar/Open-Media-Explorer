@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.18 - 2026-12-06
+
+Release focused on **faster staggered backup-stream failover**, a **Picture** button active indicator, and eliminating the 1-2 px dead click rim on buttons and cards.
+
+### Faster Staggered Backup-Stream Failover
+- **Staggered parallel race:** User backup streams (`addresses.ordered`) now launch in a staggered parallel race (3 s head start for the primary stream, then backup 1 joins in parallel, then backup 2 after another 3 s, up to 3 concurrent attempts). Immediate failures still advance with zero delay, and the first healthy stream wins while cleanly aborting and expiring all losing relays without marking aborted losers as failed.
+- **Faster post-connect handover:** Ordered backup streams now hand over in 8 s (`BACKUP_START_FAILOVER_MS`) instead of waiting 30 s when a primary stream answers its manifest and then stalls before playback starts.
+
+### Picture Button Active Indicator
+- The player bar **Picture** button now mirrors the **EQ** button with a stacked `Picture` + `Default` / `Active` readout and accent highlight whenever brightness, contrast, saturation, hue, fit mode, or video quality is non-default, updating live during slider adjustments and channel switches.
+
+### Eliminated 1-2 px Dead Click Rim on Buttons and Cards
+- Removed hit-box-shrinking `:active { transform: scale(...); }` and hover-drop `:active` transforms across player bar buttons (including **Picture**, **EQ**, play/transport, favorite, and shutdown) and hovered cards/pinned tiles, replacing them with non-shrinking press feedback so clicks anywhere inside the pointer cursor area register reliably.
+
 ## 0.2.17 - 2026-12-06
 
 Release focused on **persistent Computer artwork and waveform caches**, a faster online artwork cache, and **Picture** panel placement beside the video.

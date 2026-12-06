@@ -14,20 +14,20 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.17 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.17/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.17/WorldMediaWindows-0.2.17-portable.zip)
-&middot; [What's new in v0.2.17](docs/RELEASE_NOTES_0.2.17.md)
+[**Download v0.2.18 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.18/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.18/WorldMediaWindows-0.2.18-portable.zip)
+&middot; [What's new in v0.2.18](docs/RELEASE_NOTES_0.2.18.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.17:** **Computer artwork is now cached on disk**, so folder and album covers load
-> instantly on repeat visits and still show when a drive or NAS share is not connected. Online
-> station artwork is cached for longer (4,096 entries, 7 days), local track **waveforms** are cached
-> across restarts, and the **Picture** panel now opens right beside the video instead of at the
-> far-left edge of wide monitors.
-> See the [v0.2.17 Release Notes](docs/RELEASE_NOTES_0.2.17.md)
+> **New in v0.2.18:** **Faster staggered backup-stream failover** races ordered backup streams
+> after a 3 s primary head start (with an 8 s post-connect stall handover) and cleanly aborts losing
+> relays, the **Picture** button now shows a live `Default` / `Active` readout and accent highlight
+> matching **EQ**, and removing shrinking `:active` transforms eliminates the 1-2 px dead click rim
+> on player bar buttons and hovered cards.
+> See the [v0.2.18 Release Notes](docs/RELEASE_NOTES_0.2.18.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -153,7 +153,7 @@ Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - 
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.17-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.18-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -206,7 +206,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.17 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.18 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -223,7 +223,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.17-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.18-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

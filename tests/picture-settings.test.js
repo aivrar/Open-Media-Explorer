@@ -5,11 +5,12 @@ import { FakeElement } from './helpers/fake-dom.js';
 import { createVideoQuality, videoQualityLevel } from '../src/lib/video-quality.js';
 import { bindPicturePanel, choosePicturePanelLeft } from '../src/lib/picture-panel.js';
 import {
-  applyVideoPicture, effectivePicture, loadPictureSettings, normalizePicture, pictureFilter, savePictureSettings,
+  applyVideoPicture, effectivePicture, isPictureActive, loadPictureSettings, normalizePicture,
+  pictureFilter, savePictureSettings,
 } from '../src/lib/picture-settings.js';
 import { MAX_PROFILE_BYTES, PICTURE_STORAGE_KEY, ProfileStorageBudgetError } from '../src/lib/profile-storage.js';
 import { cancelScheduledProfileHandoff, captureProfileStorage, restoreProfileStorageValues } from '../src/lib/profile-transfer.js';
-import { loadPlaylists, removePlaylist } from '../src/lib/playlists.js';
+import { loadPlaylists, removePlaylist, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
 import { clearCache, initState, removeFavorite, STORAGE_KEYS } from '../src/lib/state.js';
 
 function memoryStorage(entries = []) {
@@ -68,6 +69,125 @@ test('neutral picture uses no filter and only changed settings contribute to the
     'brightness(110%) contrast(80%) saturate(130%) hue-rotate(-20deg)');
   assert.equal(pictureFilter({ brightness: 500, contrast: NaN, saturation: -2, hue: 180.5 }),
     'brightness(200%) saturate(0%) hue-rotate(180deg)');
+});
+
+test('isPictureActive detects any non-neutral slider, fit mode or non-auto quality', () => {
+  assert.equal(isPictureActive(null), false);
+  assert.equal(isPictureActive(undefined), false);
+  assert.equal(isPictureActive({}), false);
+  assert.equal(isPictureActive({
+    brightness: 100, contrast: 100, saturation: 100, hue: 0, fit: 'whole', quality: 'auto',
+  }), false);
+  assert.equal(isPictureActive({
+    brightness: 100, contrast: 100, saturation: 100, hue: -0, fit: 'whole', quality: null,
+  }), false);
+  assert.equal(isPictureActive({ fit: 'unknown', quality: { height: 0 } }), false);
+
+  assert.equal(isPictureActive({ brightness: 100.5 }), true);
+  assert.equal(isPictureActive({ contrast: 90 }), true);
+  assert.equal(isPictureActive({ saturation: 115 }), true);
+  assert.equal(isPictureActive({ hue: -12 }), true);
+  for (const fit of ['fill', 'zoom-110', 'zoom-125', 'zoom-133']) {
+    assert.equal(isPictureActive({ fit }), true, fit);
+  }
+  assert.equal(isPictureActive({ quality: 'best' }), true);
+  assert.equal(isPictureActive({ quality: { height: 720 } }), true);
+  assert.equal(isPictureActive({ quality: { height: 1080, frameRate: 60 } }), true);
+  assert.equal(isPictureActive({ quality: { bitrate: 600_000 } }), true);
+});
+
+test('Picture button mirrors EQ active state across preview, commit, reset, channel switch and cache clear', async (t) => {
+  const ch1 = { id: 'tv:alpha', type: 'tv', title: 'Alpha' };
+  const ch2 = { id: 'tv:beta', type: 'tv', title: 'Beta' };
+  const storage = memoryStorage([[STORAGE_KEYS.favorites, JSON.stringify([ch1, ch2])]]);
+  const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  t.after(async () => {
+    cancelScheduledProfileHandoff();
+    await resetPlaylistCacheForTests();
+    if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
+    else delete globalThis.localStorage;
+  });
+  await initState();
+  await loadPlaylists(async () => ({ playlists: [] }));
+
+  const ids = [
+    'player-picture-slot', 'player-picture', 'player-picture-state', 'picture-panel',
+    'picture-scope', 'picture-scope-channel', 'picture-fit', 'picture-session-note',
+    'picture-feedback', 'picture-brightness', 'picture-contrast', 'picture-saturation',
+    'picture-hue', 'picture-reset', 'picture-quality', 'picture-quality-label',
+    'picture-quality-row', 'picture-quality-now', 'picture-quality-hint',
+  ];
+  const nodes = new Map(ids.map((id) => [id, new FakeElement(id)]));
+  const video = videoElement();
+  const panel = nodes.get('picture-panel');
+  const button = nodes.get('player-picture');
+  const stateLabel = nodes.get('player-picture-state');
+  const select = nodes.get('picture-quality');
+  select.ownerDocument = { createElement: (tag) => new FakeElement('', tag) };
+  select.replaceChildren = (...children) => { select.children = children; };
+  const quality = createVideoQuality(video, () => setItem.renderQuality());
+  const setItem = bindPicturePanel(video, (id) => nodes.get(id), quality);
+  const toggle = (newState) => {
+    panel.dispatchEvent(Object.assign(new Event('beforetoggle'), { newState }));
+    panel.dispatchEvent(Object.assign(new Event('toggle'), { newState }));
+  };
+  panel.hidePopover = () => toggle('closed');
+  const expectState = (active) => {
+    assert.equal(button.classList.contains('is-active'), active);
+    assert.equal(stateLabel.textContent, active ? 'Active' : 'Default');
+    const label = active ? 'Picture active' : 'Picture default';
+    assert.equal(button.title, label);
+    assert.equal(button.getAttribute('aria-label'), label);
+  };
+
+  // Idle -> Default.
+  expectState(false);
+
+  // Neutral channel -> Default.
+  setItem(ch1);
+  expectState(false);
+
+  // Live slider drag lights up immediately, and closing without committing reverts to Default.
+  toggle('open');
+  nodes.get('picture-brightness').value = '130';
+  nodes.get('picture-brightness').dispatchEvent(new Event('input'));
+  expectState(true);
+  toggle('closed');
+  expectState(false);
+
+  // Commit slider change -> stays Active after closing.
+  toggle('open');
+  nodes.get('picture-brightness').value = '130';
+  nodes.get('picture-brightness').dispatchEvent(new Event('input'));
+  nodes.get('picture-brightness').dispatchEvent(new Event('change'));
+  expectState(true);
+  toggle('closed');
+  expectState(true);
+
+  // Switching to a neutral channel -> Default; switching back -> Active; clearing item -> Default.
+  setItem(ch2);
+  expectState(false);
+  setItem(ch1);
+  expectState(true);
+  setItem(null);
+  expectState(false);
+
+  // Back on ch1 -> Active; Reset returns to Default.
+  setItem(ch1);
+  expectState(true);
+  toggle('open');
+  nodes.get('picture-reset').dispatchEvent(new Event('click'));
+  expectState(false);
+
+  // Fit mode activates button; picture-settings-cleared (clearCache) returns to Default.
+  nodes.get('picture-fit').value = 'fill';
+  nodes.get('picture-fit').dispatchEvent(new Event('change'));
+  expectState(true);
+  toggle('closed');
+  expectState(true);
+  await clearCache();
+  expectState(false);
 });
 
 test('fit classes are exclusive and resetting removes the filter property', () => {
@@ -318,8 +438,10 @@ test('channel values survive removal from one list, are pruned on the last remov
 test('the Picture controls are labelled, and live CSS hides only the three timeline controls', async () => {
   const html = await readFile(new URL('../src/index.html', import.meta.url), 'utf8');
   const css = await readFile(new URL('../src/styles/base.css', import.meta.url), 'utf8');
-  assert.match(html, /id="player-picture-slot" class="player-picture-slot" inert>\s*<button[^>]* popovertarget="picture-panel">Picture<\/button>/);
+  assert.match(html, /id="player-picture-slot" class="player-picture-slot" inert>\s*<button[^>]* popovertarget="picture-panel">\s*<span class="player-picture-label">Picture<\/span>\s*<span id="player-picture-state" class="player-picture-state">Default<\/span>\s*<\/button>/);
   assert.match(css, /\.player-picture-slot \{ display: flex; flex: none; \}/);
+  assert.match(css, /\.player-picture \{\s*width: 68px;/);
+  assert.match(css, /\.player-picture\.is-active \{\s*color: var\(--accent-strong\);/);
   assert.match(html, /<video id="video-el"[^>]*\bcontrols controlslist="nodownload nofullscreen"/);
   assert.match(css, /\.video-size-btn \{\s*position: absolute;\s*top: 8px;\s*right: 8px;/);
   const hiddenSlot = [...css.matchAll(/\.player-picture-slot\[inert\] \{([^}]*)\}/g)];

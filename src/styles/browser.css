@@ -368,8 +368,7 @@
 }
 
 .browser-pinned-tile:active {
-  transition-duration: 0s;
-  transform: translateY(0);
+  filter: brightness(0.95);
   box-shadow: 0 1px 2px color-mix(in srgb, black var(--browser-shade), transparent);
 }
 
@@ -1236,7 +1235,6 @@
 
   .browser-pinned-tile:hover,
   .browser-pinned-tile:has(:focus-visible),
-  .browser-pinned-tile:active,
   .browser-dash-items.is-cards .browser-fav-card:hover,
   .browser-dash-items.is-cards .browser-fav-card:has(:focus-visible) { transform: none; }
 }

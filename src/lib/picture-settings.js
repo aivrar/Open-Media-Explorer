@@ -67,6 +67,14 @@ export function formatPictureSliderValue(name, value) {
   return `${text}${spec.unit}`;
 }
 
+export function isPictureActive(value) {
+  if (!value) return false;
+  const picture = normalizePicture(value);
+  return picture.fit !== 'whole'
+    || picture.quality !== 'auto'
+    || Object.entries(PICTURE_SLIDERS).some(([name, { neutral }]) => picture[name] !== neutral);
+}
+
 export function pictureFilter(value) {
   const { brightness, contrast, saturation, hue } = normalizePicture(value);
   return [

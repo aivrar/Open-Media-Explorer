@@ -93,14 +93,14 @@ test('one-row measurement uses the visible buttons, gaps and title floor', async
   const css = await read('src/styles/base.css');
   assert.match(css, /#player-bar\[data-measuring\] \{\s*width: max-content;\s*grid-template-columns: 160px repeat\(4, max-content\)/);
   assert.match(css, /grid-template-columns: minmax\(160px, 1\.4fr\) auto auto minmax\(max-content, 1fr\) auto/);
-  assert.match(css, /\.player-picture \{ width: 64px;/);
+  assert.match(css, /\.player-picture \{\s*width: 68px;/);
   assert.match(css, /\.player-volume > \.volume-stepper \{ width: 30px;/);
   assert.match(css, /\.player-picture-slot\[inert\] \{ display: none;/);
   assert.match(css, /\.player-action \{ flex: none; width: 126px;/);
   assert.match(css, /\.player-eq \{\s*width: 68px;/);
   for (const [selector, states] of [['player-meter', ['meter', 'time', 'record', 'eq', 'stack']],
     ['player-time', ['time', 'record', 'eq', 'stack']], ['player-action-label', ['record', 'eq', 'stack']],
-    ['player-eq-state', ['eq', 'stack']]]) {
+    ['player-eq-state', ['eq', 'stack']], ['player-picture-state', ['eq', 'stack']]]) {
     const rule = css.split('\n').find(line => line.startsWith('.player-bar:is(') && line.includes(' .' + selector));
     assert.deepEqual([...rule.matchAll(/data-fit="(\w+)"/g)].map(m => m[1]), states);
   }

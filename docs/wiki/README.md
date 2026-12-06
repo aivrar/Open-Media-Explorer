@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.17. Learn to install the app, browse ten public sources,
+It covers version 0.2.18. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 and 0.2.17
+## New in 0.2.16 to 0.2.18
+
+- **Faster backup-stream failover & player polish (v0.2.18):** User backup streams
+  launch in a staggered parallel race (3 s head start, up to 3 concurrent attempts,
+  8 s post-connect stall handover), the **Picture** button shows a live
+  `Default` / `Active` readout and accent highlight like **EQ**, and player bar
+  buttons and hovered cards/pinned tiles no longer shrink on press (eliminating the
+  1-2 px dead click rim).
 
 - **Visualizer Clip Scenes (VJ mode):** `Scenes | Clips | Mix | Blend` mixes
   real video clips from public archives (and optionally your Computer library)
@@ -31,8 +38,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.17.md) |
-[Full release history (v0.2.17 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.18.md) |
+[Full release history (v0.2.18 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -53,7 +60,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.17 back to v0.1.2.
+  v0.2.18 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

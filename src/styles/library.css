@@ -430,7 +430,7 @@
   ));
 }
 .card:hover { transform: translateY(-2px); border-color: var(--border-strong); box-shadow: var(--shadow-2); }
-.card:active { transform: none; transition-duration: 0s; }
+.card:active { filter: brightness(0.95); }
 .card.is-playing { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 24px -8px var(--accent); }
 
 .card-open {

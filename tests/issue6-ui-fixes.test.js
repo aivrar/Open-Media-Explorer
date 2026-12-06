@@ -177,6 +177,19 @@ test('Issue 6: the Apply to list no longer takes focus when Picture opens, and p
   assert.match(read('styles/base.css'), /\.picture-panel\.is-placing \{ visibility: hidden; \}/);
 });
 
+test('Issue 6: clickable buttons never scale or shift their hit-box on :active', () => {
+  for (const file of ['styles/base.css', 'styles/library.css', 'styles/browser.css']) {
+    const css = read(file);
+    for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!selectors.includes(':active')) continue;
+      assert.doesNotMatch(body, /\btransform\s*:/, `${file}: ${selectors.trim()} must not transform on :active`);
+    }
+  }
+  const base = read('styles/base.css');
+  assert.match(base, /\.player-picture:active[\s\S]*?filter: brightness\(0\.92\);/);
+  assert.doesNotMatch(base, /\.player-picture:active[^{]*\{[^}]*transform:/);
+});
+
 // ---- Bug 2: Equalizer Bypass ----
 
 test('Issue 6: EQ gain, active and bypassed states treat a flat curve as flat', () => {

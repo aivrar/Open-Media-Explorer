@@ -2,8 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  connectMediaRelay, playedStream, probeMediaRelay, streamCandidatesForItem,
+  BACKUP_RACE_CONCURRENCY, BACKUP_STREAM_HEAD_START_MS, connectMediaRelay, playedStream, probeMediaRelay,
+  streamCandidatesForItem,
 } from '../src/lib/media-failover.js';
+import {
+  BACKUP_START_FAILOVER_MS, START_CONFIRM_MS, START_FAILOVER_MS, createStartWatch,
+} from '../src/lib/start-failover.js';
 import { startFailureKind } from '../src/lib/did-not-play.js';
 
 function tvItem() {
@@ -260,6 +264,7 @@ test('header-only HLS waits twelve seconds, then expires and tries its listed ba
   let emptyReads = 0;
   const connecting = connectMediaRelay(item, {
     addresses: { main: item.stream_url, backups: [backup], ordered: true },
+    concurrency: 1,
     registerImpl: async ({ stream_url }) => {
       registered.push(stream_url);
       const id = stream_url === backup ? 'backup_manifest' : 'empty_manifest';
@@ -467,4 +472,357 @@ test('HLS preflight omits credentials, tries backup variants in a master playlis
   });
   assert.equal(attempts, 2);
   assert.equal(relay.media_id, 'm2');
+});
+
+function orderedRaceFixture(plan, { ignoreAbort = [] } = {}) {
+  const clock = { now: 0, timers: [] };
+  clock.set = (fn, ms) => {
+    const timer = { at: clock.now + ms, fn };
+    clock.timers.push(timer);
+    return timer;
+  };
+  clock.clear = (timer) => {
+    clock.timers = clock.timers.filter((other) => other !== timer);
+  };
+  clock.advance = async (ms) => {
+    const target = clock.now + ms;
+    for (;;) {
+      const due = clock.timers.filter((timer) => timer.at <= target).sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      clock.clear(due);
+      clock.now = due.at;
+      due.fn();
+      await settle();
+    }
+    clock.now = target;
+    await settle();
+  };
+  const started = [];
+  const aborted = [];
+  const expired = [];
+  const lateResolvers = new Map();
+  const ignoreSet = new Set(ignoreAbort);
+  const options = {
+    timeoutMs: 15_000,
+    setTimer: clock.set,
+    clearTimer: clock.clear,
+    fetchImpl: async () => { throw new Error('probeImpl owns this fixture'); },
+    registerImpl: (candidate, { signal }) => {
+      const url = candidate.stream_url;
+      started.push(url);
+      const step = plan[url];
+      if (step === 'hang-late') {
+        return new Promise((resolve, reject) => {
+          lateResolvers.set(url, () => resolve({ media_id: `late_${url}`, relay_url: `/api/v1/media/${url}` }));
+          signal?.addEventListener('abort', () => {
+            aborted.push(url);
+            if (!ignoreSet.has(url)) reject(signal.reason);
+          }, { once: true });
+        });
+      }
+      return new Promise((resolve, reject) => {
+        const done = () => (step === 'fail'
+          ? reject(new Error(`failed ${url}`))
+          : resolve({ media_id: `m_${url}`, relay_url: `/api/v1/media/${url}` }));
+        const timer = clock.set(done, step === 'fail' ? 1 : step);
+        signal?.addEventListener('abort', () => {
+          clock.clear(timer);
+          aborted.push(url);
+          reject(signal.reason);
+        }, { once: true });
+      });
+    },
+    probeImpl: async () => true,
+    expireImpl: async (mediaId) => { expired.push(mediaId); },
+  };
+  return { clock, options, started, aborted, expired, lateResolvers };
+}
+
+test('ordered backups: fast primary wins alone before head-start without starting backups', async () => {
+  assert.equal(BACKUP_STREAM_HEAD_START_MS, 3_000);
+  assert.equal(BACKUP_RACE_CONCURRENCY, 3);
+  const main = 'https://main.example/live.mp3';
+  const backup1 = 'https://backup1.example/live.mp3';
+  const backup2 = 'https://backup2.example/live.mp3';
+  const item = { id: 'radio:ordered-fast', type: 'radio', stream_url: main, stream_kind: 'audio' };
+  const addresses = { main, backups: [backup1, backup2], ordered: true };
+  const { clock, options, started, aborted, expired } = orderedRaceFixture({
+    [main]: 500, [backup1]: 50, [backup2]: 50,
+  });
+  const attempts = [];
+  const statuses = [];
+  const connecting = connectMediaRelay(item, {
+    ...options,
+    addresses,
+    onAttempt: (url) => attempts.push(url),
+    onStatus: (status) => statuses.push(status),
+  });
+  await clock.advance(500);
+  const relay = await connecting;
+  assert.equal(relay.media_id, `m_${main}`);
+  assert.deepEqual(started, [main]);
+  assert.deepEqual(attempts, [main]);
+  assert.deepEqual(aborted, []);
+  assert.deepEqual(expired, []);
+  assert.equal(clock.timers.length, 0, 'no head-start timer left behind');
+  assert.deepEqual(statuses.map((s) => [s.url, s.state, s.failedUrls]), [[main, 'trying', []]]);
+});
+
+test('ordered backups: hanging primary triggers backup 1 after head-start, aborts loser, and expires late relay', async () => {
+  const main = 'https://main.example/hang.mp3';
+  const backup1 = 'https://backup1.example/fast.mp3';
+  const backup2 = 'https://backup2.example/spare.mp3';
+  const item = { id: 'radio:ordered-hang1', type: 'radio', stream_url: main, stream_kind: 'audio' };
+  const addresses = { main, backups: [backup1, backup2], ordered: true };
+  const { clock, options, started, aborted, expired, lateResolvers } = orderedRaceFixture(
+    { [main]: 'hang-late', [backup1]: 100, [backup2]: 50 },
+    { ignoreAbort: [main] },
+  );
+  const attempts = [];
+  const statuses = [];
+  const connecting = connectMediaRelay(item, {
+    ...options,
+    addresses,
+    onAttempt: (url) => attempts.push(url),
+    onStatus: (status) => statuses.push(status),
+  });
+  await clock.advance(BACKUP_STREAM_HEAD_START_MS - 1);
+  assert.deepEqual(started, [main]);
+  assert.deepEqual(attempts, [main]);
+  await clock.advance(1);
+  assert.deepEqual(started, [main, backup1]);
+  assert.deepEqual(attempts, [main, backup1]);
+  await clock.advance(100);
+  const relay = await connecting;
+  assert.equal(relay.media_id, `m_${backup1}`);
+  assert.deepEqual(aborted, [main]);
+  assert.deepEqual(started, [main, backup1], 'backup 2 never started');
+  // Late resolution of the aborted primary must expire cleanly instead of leaking.
+  lateResolvers.get(main)();
+  await settle();
+  await settle();
+  assert.deepEqual(expired, [`late_${main}`]);
+  // Aborted loser must NOT be reported as failed in onStatus.
+  assert.equal(statuses.some((s) => s.state === 'failed'), false);
+  assert.deepEqual(statuses.at(-1)?.failedUrls, []);
+  assert.equal(statuses.at(-1)?.url, backup1);
+
+  // If the primary finishes after backup 1 joined, primary wins, backup 1 is aborted,
+  // and onStatus updates back to primary without marking backup 1 failed.
+  const second = orderedRaceFixture({ [main]: 3_200, [backup1]: 1_000 });
+  const statuses2 = [];
+  const connecting2 = connectMediaRelay(item, {
+    ...second.options,
+    addresses: { main, backups: [backup1], ordered: true },
+    onStatus: (status) => statuses2.push(status),
+  });
+  await second.clock.advance(3_000);
+  assert.deepEqual(second.started, [main, backup1]);
+  await second.clock.advance(200);
+  const relay2 = await connecting2;
+  assert.equal(relay2.media_id, `m_${main}`);
+  assert.deepEqual(second.aborted, [backup1]);
+  assert.equal(statuses2.some((s) => s.state === 'failed'), false);
+  assert.deepEqual(statuses2.at(-1)?.url, main);
+  assert.deepEqual(statuses2.at(-1)?.index, 1);
+});
+
+test('ordered backups: primary and backup 1 both hang -> backup 2 joins at 2x head-start and wins; cap holds 4th until a slot opens', async () => {
+  const main = 'https://main.example/hang2.mp3';
+  const backup1 = 'https://backup1.example/hang2.mp3';
+  const backup2 = 'https://backup2.example/good.mp3';
+  const backup3 = 'https://backup3.example/fourth.mp3';
+  const item = { id: 'radio:ordered-hang2', type: 'radio', stream_url: main, stream_kind: 'audio' };
+
+  // Three streams: main and backup 1 hang, backup 2 joins at 6 s and wins.
+  {
+    const { clock, options, started, aborted, expired, lateResolvers } = orderedRaceFixture(
+      { [main]: 'hang-late', [backup1]: 'hang-late', [backup2]: 50 },
+      { ignoreAbort: [main, backup1] },
+    );
+    const connecting = connectMediaRelay(item, {
+      ...options,
+      addresses: { main, backups: [backup1, backup2], ordered: true },
+    });
+    await clock.advance(3_000);
+    assert.deepEqual(started, [main, backup1]);
+    await clock.advance(2_999);
+    assert.deepEqual(started, [main, backup1]);
+    await clock.advance(1);
+    assert.deepEqual(started, [main, backup1, backup2]);
+    await clock.advance(50);
+    assert.equal((await connecting).media_id, `m_${backup2}`);
+    assert.deepEqual(aborted, [main, backup1]);
+    lateResolvers.get(main)();
+    lateResolvers.get(backup1)();
+    await settle();
+    await settle();
+    assert.deepEqual(expired.sort(), [`late_${backup1}`, `late_${main}`].sort());
+  }
+
+  // Four streams with concurrency cap of 3: backup 3 waits until an in-flight stream fails, then launches at once.
+  {
+    const { clock, options, started, aborted } = orderedRaceFixture({
+      [main]: 'hang-late',
+      [backup1]: 'hang-late',
+      [backup2]: 'hang-late',
+      [backup3]: 50,
+    });
+    const statuses = [];
+    const connecting = connectMediaRelay(item, {
+      ...options,
+      timeoutMs: 10_000,
+      addresses: { main, backups: [backup1, backup2, backup3], ordered: true },
+      onStatus: (status) => statuses.push(status),
+    });
+    await clock.advance(9_999);
+    assert.deepEqual(started, [main, backup1, backup2], '4th stream held by concurrency cap');
+    // At t = 10_000, main times out (real timeout failure, not race abort) -> backup 3 launches immediately.
+    await clock.advance(1);
+    assert.deepEqual(started, [main, backup1, backup2, backup3]);
+    await clock.advance(50);
+    assert.equal((await connecting).media_id, `m_${backup3}`);
+    assert.deepEqual(aborted, [main, backup1, backup2]);
+    // Main timed out (real failure), while backup1 and backup2 were aborted by race win.
+    const failedEvents = statuses.filter((s) => s.state === 'failed').map((s) => s.url);
+    assert.deepEqual(failedEvents, [main]);
+  }
+});
+
+test('ordered backups: immediate primary failure launches backup 1 without waiting for head-start', async () => {
+  const main = 'https://main.example/dead.mp3';
+  const backup1 = 'https://backup1.example/dead.mp3';
+  const backup2 = 'https://backup2.example/ok.mp3';
+  const item = { id: 'radio:ordered-fast-fail', type: 'radio', stream_url: main, stream_kind: 'audio' };
+  const { clock, options, started } = orderedRaceFixture({
+    [main]: 'fail', [backup1]: 'fail', [backup2]: 20,
+  });
+  const attempts = [];
+  const statuses = [];
+  const connecting = connectMediaRelay(item, {
+    ...options,
+    addresses: { main, backups: [backup1, backup2], ordered: true },
+    onAttempt: (url) => attempts.push(url),
+    onStatus: (status) => statuses.push(status),
+  });
+  await clock.advance(1);
+  assert.deepEqual(started, [main, backup1], 'backup 1 started immediately on main failure');
+  await clock.advance(1);
+  assert.deepEqual(started, [main, backup1, backup2], 'backup 2 started immediately on backup 1 failure');
+  await clock.advance(20);
+  assert.equal((await connecting).media_id, `m_${backup2}`);
+  assert.deepEqual(attempts, [main, backup1, backup2]);
+  assert.deepEqual(statuses.map((s) => [s.url, s.state]), [
+    [main, 'trying'], [main, 'failed'],
+    [backup1, 'trying'], [backup1, 'failed'],
+    [backup2, 'trying'],
+  ]);
+  assert.deepEqual(statuses.at(-1)?.failedUrls, [main, backup1]);
+});
+
+test('ordered backups: custom headStartMs overrides default and header-only HLS fails over at 3 s by default', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const item = { ...tvItem(), id: 'iptv-org:fixture-staggered' };
+  const backup = 'https://good.example/live.m3u8';
+  const registered = [];
+  const expired = [];
+  const connecting = connectMediaRelay(item, {
+    addresses: { main: item.stream_url, backups: [backup], ordered: true },
+    registerImpl: async ({ stream_url }) => {
+      registered.push(stream_url);
+      const id = stream_url === backup ? 'backup_fast' : 'empty_slow';
+      return { media_id: id, relay_url: '/api/v1/media/' + id + '.m3u8' };
+    },
+    fetchImpl: async (path) => {
+      if (path.includes('empty_slow')) {
+        return new Response('#EXTM3U\n#EXT-X-MAP:URI="/api/v1/media/init_segment.mp4"\n', { headers: HLS_HEADERS });
+      }
+      if (path.endsWith('.m3u8')) {
+        return new Response('#EXTM3U\n#EXTINF:4,\n/api/v1/media/backup_segment.ts', { headers: HLS_HEADERS });
+      }
+      return new Response(new Uint8Array([0x47]));
+    },
+    expireImpl: async (id) => { expired.push(id); },
+  });
+  await settle();
+  t.mock.timers.tick(BACKUP_STREAM_HEAD_START_MS - 1);
+  await settle();
+  assert.deepEqual(registered, [item.stream_url]);
+  t.mock.timers.tick(1);
+  assert.equal((await connecting).media_id, 'backup_fast');
+  await settle();
+  assert.deepEqual(registered, [item.stream_url, backup]);
+  assert.deepEqual(expired, ['empty_slow']);
+
+  // Custom headStartMs override works for ordered backups.
+  const main = 'https://main.example/custom.mp3';
+  const alt = 'https://alt.example/custom.mp3';
+  const fixture = orderedRaceFixture({ [main]: 10_000, [alt]: 10 });
+  const customRace = connectMediaRelay({ id: 'radio:custom', type: 'radio', stream_url: main }, {
+    ...fixture.options,
+    headStartMs: 250,
+    addresses: { main, backups: [alt], ordered: true },
+  });
+  await fixture.clock.advance(249);
+  assert.deepEqual(fixture.started, [main]);
+  await fixture.clock.advance(11);
+  assert.equal((await customRace).media_id, `m_${alt}`);
+});
+
+test('createStartWatch supports per-arm BACKUP_START_FAILOVER_MS while keeping START_FAILOVER_MS default', () => {
+  assert.equal(BACKUP_START_FAILOVER_MS, 8_000);
+  assert.equal(START_FAILOVER_MS, 30_000);
+  let clock = 0;
+  const timers = new Map();
+  let nextId = 0;
+  const handoffs = [];
+  const watch = createStartWatch({
+    onNext: (item, tried, token) => handoffs.push({ id: item.id, tried, token, at: clock }),
+    setTimer: (fn, ms) => { nextId += 1; timers.set(nextId, { fn, at: clock + ms }); return nextId; },
+    clearTimer: (handle) => timers.delete(handle),
+    now: () => clock,
+  });
+  const advance = (ms) => {
+    const end = clock + ms;
+    for (;;) {
+      const due = [...timers.entries()].filter(([, timer]) => timer.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+      if (!due) break;
+      timers.delete(due[0]);
+      clock = due[1].at;
+      due[1].fn();
+    }
+    clock = end;
+  };
+
+  // Per-arm BACKUP_START_FAILOVER_MS hands off at 8 s instead of 30 s.
+  watch.arm(1, { id: 'ordered' }, ['https://main.example/a'], BACKUP_START_FAILOVER_MS);
+  advance(BACKUP_START_FAILOVER_MS - 1);
+  assert.equal(handoffs.length, 0);
+  advance(1);
+  assert.equal(handoffs.length, 1);
+  assert.equal(handoffs[0].at, BACKUP_START_FAILOVER_MS);
+
+  // Default arm (omitted 4th argument) still uses START_FAILOVER_MS (30 s).
+  const start2 = clock;
+  watch.arm(2, { id: 'listed' }, ['https://main.example/b']);
+  advance(BACKUP_START_FAILOVER_MS);
+  assert.equal(handoffs.length, 1, 'default watch does not fire at 8 s');
+  advance(START_FAILOVER_MS - BACKUP_START_FAILOVER_MS - 1);
+  assert.equal(handoffs.length, 1);
+  advance(1);
+  assert.equal(handoffs.length, 2);
+  assert.equal(handoffs[1].at - start2, START_FAILOVER_MS);
+
+  // Playing + movement before 8 s still switches to START_CONFIRM_MS.
+  watch.arm(3, { id: 'ordered-moving' }, ['https://main.example/c'], BACKUP_START_FAILOVER_MS);
+  advance(BACKUP_START_FAILOVER_MS - 500);
+  watch.playing(3);
+  watch.moved(3);
+  advance(1_000);
+  assert.equal(handoffs.length, 2, 'movement lifts the 8 s start timer');
+  advance(START_CONFIRM_MS - 1_000 - 1);
+  assert.equal(handoffs.length, 2);
+  advance(1);
+  assert.equal(handoffs.length, 3);
+  watch.end();
 });

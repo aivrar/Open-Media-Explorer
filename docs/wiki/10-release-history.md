@@ -4,6 +4,18 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.18 (2026-12-06)
+
+**Faster staggered backup-stream failover:** user backup streams (`addresses.ordered`) now launch in a
+staggered parallel race (3 s head start for the primary stream, then backup 1 joins in parallel, then
+backup 2 after another 3 s up to 3 concurrent attempts; immediate failures advance with zero delay;
+first healthy stream wins and cleanly aborts/expires losing relays), and post-connect startup handover
+takes 8 s instead of 30 s when a primary stream stalls after answering its manifest. The player bar
+**Picture** button now mirrors **EQ** with a live stacked `Picture` + `Default` / `Active` readout and
+accent highlight, and shrinking `:active` transforms were removed from player bar buttons and hovered
+cards/pinned tiles to eliminate the 1-2 px dead click rim.
+[Release notes](../RELEASE_NOTES_0.2.18.md)
+
 ## v0.2.17 (2026-12-06)
 
 **Computer artwork** (direct `poster.jpg`/`folder.jpg`/`cover.jpg` sidecars and embedded audio covers)

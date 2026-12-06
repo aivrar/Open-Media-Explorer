@@ -276,7 +276,7 @@ test('the next start leaves out the streams that connected without playing and t
 test('the player wires the start watch for Listed, Auto and saved backups', async () => {
   const player = await read('src/lib/player.js');
   // Arm after connecting if a station still has an untried stream.
-  assert.match(player, /if \(!partPlayback && \(addresses\.ordered \|\| preferBest\) && !reconnectingCurrentItem\(\) && streamAddressesCurrent\(\)\) \{\s*const tried = addresses\.ordered \? attempted : [^;]+;\s*if \(untriedStreams\(item, \{ addresses, extraStreams, tried \}\)\.length\) startWatch\.arm\(myToken, item, tried\);/);
+  assert.match(player, /if \(!partPlayback && \(addresses\.ordered \|\| preferBest\) && !reconnectingCurrentItem\(\) && streamAddressesCurrent\(\)\) \{\s*const tried = addresses\.ordered \? attempted : [^;]+;\s*if \(untriedStreams\(item, \{ addresses, extraStreams, tried \}\)\.length\) startWatch\.arm\(myToken, item, tried, addresses\.ordered \? BACKUP_START_FAILOVER_MS : undefined\);/);
   // The player's failures before a stream played release the next streams.
   assert.match(player, /if \(!shouldReconnect\(\)\) \{\s*\/\/[^\n]*\n\s*if \(startWatch\.failed\(playToken\)\) return;/);
   assert.equal((player.match(/e\?\.name === 'NotAllowedError' \|\| !startWatch\.failed\(token\)/g) || []).length, 2);

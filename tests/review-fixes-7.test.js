@@ -7,7 +7,7 @@ import { resetControlSession } from '../src/lib/capture-client.js';
 import {
   VERIFY_AFTER_MS, cancelScheduledCheck, checkPlannedFor, scheduleCheck, verifyStation,
 } from '../src/lib/best-stream-auto.js';
-import { START_CONFIRM_MS, START_FAILOVER_MS, createStartWatch } from '../src/lib/start-failover.js';
+import { BACKUP_START_FAILOVER_MS, START_CONFIRM_MS, START_FAILOVER_MS, createStartWatch } from '../src/lib/start-failover.js';
 import { storedVerification } from '../src/lib/stream-verify.js';
 import { CatalogScheduler } from '../src/lib/catalog-scheduler.js';
 import { ensureCatalogStore } from '../src/modes/library/catalog-store.js';
@@ -350,6 +350,20 @@ test('the player: a playing with no movement keeps the 30 s limit', { timeout: T
   assert.equal(net.registered.length, 1);
   await tickTo(START_FAILOVER_MS + 500);
   assert.equal(net.registered[1], 'https://radio.example/frozen/b.mp3', 'handed over at the start time limit');
+  player.stop();
+});
+
+test('the player: ordered backups hand over at BACKUP_START_FAILOVER_MS when primary stalls post-connect', { timeout: TEST_TIMEOUT_MS }, async (t) => {
+  const { player, net, tickTo, start } = await setup(t, 'listed');
+  const backup = 'https://radio.example/ordered-stall/backup1.mp3';
+  const item = station('ordered-stall', {
+    _extra: { backupStreamUrls: [backup] },
+  });
+  await start(item);
+  await tickTo(BACKUP_START_FAILOVER_MS - 500);
+  assert.equal(net.registered.length, 1, 'still waiting before BACKUP_START_FAILOVER_MS');
+  await tickTo(BACKUP_START_FAILOVER_MS + 500);
+  assert.equal(net.registered[1], backup, 'handed over to ordered backup after 8 s instead of 30 s');
   player.stop();
 });
 

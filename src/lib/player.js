@@ -66,7 +66,7 @@ import {
   afterStart as afterBestStreamStart, cancelScheduledCheck, followBestStreamSetting, resumeCheck,
   verifiedDidNotPlay, verifiedStreamFor,
 } from './best-stream-auto.js';
-import { createStartWatch, START_FAILOVER_MS, untriedStreams } from './start-failover.js';
+import { BACKUP_START_FAILOVER_MS, createStartWatch, START_FAILOVER_MS, untriedStreams } from './start-failover.js';
 import { MEDIA_ADVANCING_EVENT, playClock } from './play-clock.js';
 import { createStartOutcome, startFailureKind } from './did-not-play.js';
 import { hasPartsSource, itemForPart, loadParts, resumablePart } from './media-parts.js';
@@ -2813,7 +2813,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     // reconnect, which has its own rules.
     if (!partPlayback && (addresses.ordered || preferBest) && !reconnectingCurrentItem() && streamAddressesCurrent()) {
       const tried = addresses.ordered ? attempted : [...skipStreams, playSession.candidate?.url].filter(Boolean);
-      if (untriedStreams(item, { addresses, extraStreams, tried }).length) startWatch.arm(myToken, item, tried);
+      if (untriedStreams(item, { addresses, extraStreams, tried }).length) startWatch.arm(myToken, item, tried, addresses.ordered ? BACKUP_START_FAILOVER_MS : undefined);
     }
   } catch (error) {
     // Remote media is never attached directly. Besides enforcing the network

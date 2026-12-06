@@ -3,9 +3,9 @@ import { getState, favoritesLoaded, saveSettings, subscribe } from './state.js';
 import { ProfileStorageBudgetError } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import {
-  PICTURE_SLIDERS, applyVideoPicture, effectivePicture, formatPictureSliderValue, loadPictureSettings,
-  normalizePicture, pictureChannelId, pictureSliderBounds, prunePictureChannels, savePictureSettings,
-  snapPictureSlider,
+  PICTURE_SLIDERS, applyVideoPicture, effectivePicture, formatPictureSliderValue, isPictureActive,
+  loadPictureSettings, normalizePicture, pictureChannelId, pictureSliderBounds, prunePictureChannels,
+  savePictureSettings, snapPictureSlider,
 } from './picture-settings.js';
 
 const PANEL_EDGE_GAP = 12;
@@ -75,6 +75,8 @@ export function bindPicturePanel(video, getElement, quality) {
   const panel = getElement('picture-panel');
   if (!slot || !panel) return () => {};
 
+  const pictureButton = getElement('player-picture');
+  const pictureState = getElement('player-picture-state');
   const view = panel.ownerDocument?.defaultView;
   const scope = getElement('picture-scope');
   const channelOption = getElement('picture-scope-channel');
@@ -184,12 +186,25 @@ export function bindPicturePanel(video, getElement, quality) {
     if (output) output.textContent = formatPictureSliderValue(name, value);
   }
 
+  function syncPictureButton(picture) {
+    const resolved = picture && picture.quality == null ? { ...picture, quality: settings.main.quality } : picture;
+    const active = Boolean(item && isPictureActive(resolved));
+    pictureButton?.classList.toggle('is-active', active);
+    if (pictureState) pictureState.textContent = active ? 'Active' : 'Default';
+    if (pictureButton) {
+      const label = active ? 'Picture active' : 'Picture default';
+      pictureButton.title = label;
+      pictureButton.setAttribute?.('aria-label', label);
+    }
+  }
+
   function render(chosen = false) {
     const current = currentPicture();
     if (item) quality?.setPreference(current.quality, picks.get(current.quality), chosen === true);
     const picture = open ? scopedPicture() : current;
     shown = item ? picture : null;
     applyVideoPicture(video, shown);
+    syncPictureButton(shown);
     if (!open) return;
     syncModeButtons();
     for (const [name, slider, output] of sliders) syncSliderControl(name, slider, output, picture[name]);
@@ -287,7 +302,7 @@ export function bindPicturePanel(video, getElement, quality) {
 
   function onOutsidePress(event) {
     const target = event.target;
-    if (!open || panel.contains(target) || getElement('player-picture')?.contains(target)) return;
+    if (!open || panel.contains(target) || pictureButton?.contains(target)) return;
     // Close on press, not on release as popover light dismiss does.
     panel.hidePopover();
   }
@@ -359,7 +374,11 @@ export function bindPicturePanel(video, getElement, quality) {
     };
     slider.addEventListener('input', () => {
       applySnap();
-      if (open && item) applyVideoPicture(video, shown = readControls());
+      if (open && item) {
+        shown = readControls();
+        applyVideoPicture(video, shown);
+        syncPictureButton(shown);
+      }
     });
     slider.addEventListener('change', () => {
       applySnap();

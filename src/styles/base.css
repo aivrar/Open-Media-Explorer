@@ -515,9 +515,9 @@ html, body {
   font-weight: 600;
   letter-spacing: 0.3px;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, transform 0.06s ease;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, filter 0.06s ease;
 }
-.shutdown-btn:active { transform: scale(0.97); }
+.shutdown-btn:active { filter: brightness(0.92); }
 .shutdown-btn[disabled] { opacity: 0.5; cursor: default; }
 
 .sleep-timer {
@@ -848,13 +848,13 @@ html, body {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  transition: color 0.12s ease, transform 0.12s ease, background 0.12s ease;
+  transition: color 0.12s ease, background 0.12s ease, filter 0.06s ease;
 }
 .player-fav:hover {
   color: var(--text);
   background: var(--bg-elev-3);
 }
-.player-fav:active { transform: scale(0.94); }
+.player-fav:active { filter: brightness(0.9); }
 .player-fav.is-fav {
   color: var(--accent);
 }
@@ -993,10 +993,10 @@ html, body {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 0.12s ease, transform 0.06s ease;
+  transition: background 0.12s ease, filter 0.06s ease;
 }
 .player-btn:hover { background: var(--bg-elev-3); }
-.player-btn:active { transform: scale(0.96); }
+.player-btn:active { filter: brightness(0.92); }
 
 /* A station or stream connecting (player.js syncPlaybackUi sets
    #player-bar.is-connecting): a thin ring turns around Play and
@@ -1090,7 +1090,7 @@ html, body {
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transition: border-color .12s ease, background .12s ease, color .12s ease, transform .06s ease;
+  transition: border-color .12s ease, background .12s ease, color .12s ease, filter .06s ease;
 }
 /* The Record button in a state that has only a hint is aria-disabled but not
    disabled (lib/capture-ui.js: it keeps the focus for its hover text): it
@@ -1107,12 +1107,11 @@ html, body {
 .player-action-secondary:active:not(:disabled),
 .player-picture:active,
 .player-track-button:active,
-.player-eq:active:not(:disabled) { transform: scale(.97); }
+.player-eq:active:not(:disabled) { filter: brightness(0.92); }
 
 .player-action, .player-eq { flex-shrink: 0; }
 .player-picture-slot { display: flex; flex: none; }
 .player-picture-slot[inert] { display: none; }
-.player-picture { width: 64px; }
 .player-track-button { flex: none; }
 .player-track-button svg { flex: none; }
 #player-subtitles:disabled { opacity: 0.55; cursor: default; }
@@ -1600,6 +1599,23 @@ html, body {
   border-color: color-mix(in srgb, var(--danger) 48%, var(--border));
 }
 .player-eq.is-unavailable .player-eq-state { color: var(--danger); }
+
+/* Mirrors .player-eq: fixed width so Default/Active never shifts the bar. */
+.player-picture {
+  width: 68px;
+  padding-inline: 8px;
+  flex-direction: column;
+  gap: 0;
+  line-height: 1.05;
+}
+.player-picture-label { font-size: 12px; letter-spacing: .2px; }
+.player-picture-state { color: var(--text-mute); font-size: 9px; font-weight: 500; }
+.player-picture.is-active {
+  color: var(--accent-strong);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: var(--accent-soft);
+}
+.player-picture.is-active .player-picture-state { color: var(--accent); }
 
 /* Sound meter (lib/player-meter.js). Only a visible canvas listens to audio. */
 .player-meter { display: block; flex: none; }
@@ -2614,6 +2630,7 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
   .player-source.is-song { font-size: 13px; }
   .player-action-secondary { max-width: 112px; }
   .player-eq { flex: none; }
+  .player-picture { flex: none; }
   .player-capture-status { font-size: 10px; }
   .modal { width: min(96vw, 680px); max-height: min(92vh, 100%); }
   .modal-body { padding: 14px; }
@@ -2630,9 +2647,11 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 .player-bar:is([data-fit="meter"], [data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-meter,
 .player-bar:is([data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-time,
 .player-bar:is([data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-action-label,
-.player-bar:is([data-fit="eq"], [data-fit="stack"]) .player-eq-state { display: none; }
+.player-bar:is([data-fit="eq"], [data-fit="stack"]) .player-eq-state,
+.player-bar:is([data-fit="eq"], [data-fit="stack"]) .player-picture-state { display: none; }
 .player-bar:is([data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-action,
 .player-bar:is([data-fit="eq"], [data-fit="stack"]) .player-eq { width: 38px; padding: 0; }
+.player-bar:is([data-fit="eq"], [data-fit="stack"]) .player-picture { width: 58px; padding: 0; }
 
 /* With no live progress controls, remove that grid track and its gap. */
 .player-bar:has(:where(#player-seek.is-live)):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) {

@@ -18,6 +18,12 @@ const HLS_POLL_MS = 1_000;
 // too; from then on whichever delivers first plays. If the preferred one
 // fails outright, the next starts at once. (Proposed value.)
 export const BEST_STREAM_HEAD_START_MS = 6_000;
+// Ordered station backup streams: the main stream starts alone and gets this
+// long before the next backup joins in parallel; each additional pending
+// backup joins after another head-start interval up to BACKUP_RACE_CONCURRENCY.
+// An immediate failure launches the next backup at once.
+export const BACKUP_STREAM_HEAD_START_MS = 3_000;
+export const BACKUP_RACE_CONCURRENCY = 3;
 
 export const MEDIA_REGISTRY_FULL = 'MEDIA_REGISTRY_FULL';
 export const MEDIA_REGISTRY_FULL_MESSAGE = "The app's stream relay is full. Restart the app to clear it.";
@@ -486,6 +492,109 @@ function firstSuccessful(entries) {
   });
 }
 
+function raceStaggered(candidates, {
+  concurrency, headStartMs, signal, setTimer, clearTimer, startCandidate, expireResult,
+}) {
+  return new Promise((resolve, reject) => {
+    const errors = new Array(candidates.length);
+    const active = new Set();
+    let nextIndex = 0;
+    let failedCount = 0;
+    let finished = false;
+    let staggerTimer = null;
+
+    const clearStagger = () => {
+      if (staggerTimer !== null) {
+        clearTimer(staggerTimer);
+        staggerTimer = null;
+      }
+    };
+    const cleanup = () => {
+      clearStagger();
+      signal?.removeEventListener?.('abort', onCallerAbort);
+    };
+    const abortOthers = (reason, exclude = null) => {
+      for (const entry of active) {
+        if (entry === exclude) continue;
+        entry.abortedByRace = true;
+        entry.controller.abort(reason);
+      }
+    };
+    const onCallerAbort = () => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      const reason = abortError(signal.reason);
+      abortOthers(reason);
+      reject(reason);
+    };
+    if (signal?.aborted) {
+      reject(abortError(signal.reason));
+      return;
+    }
+    signal?.addEventListener?.('abort', onCallerAbort, { once: true });
+
+    const scheduleNext = () => {
+      if (finished || nextIndex >= candidates.length || active.size >= concurrency) return;
+      if (active.size === 0 || headStartMs <= 0) {
+        launchNext();
+        return;
+      }
+      if (staggerTimer === null) {
+        staggerTimer = setTimer(() => {
+          staggerTimer = null;
+          if (!finished) launchNext();
+        }, headStartMs);
+      }
+    };
+
+    const launchNext = () => {
+      while (!finished && nextIndex < candidates.length && active.size < concurrency) {
+        const index = nextIndex++;
+        const candidate = candidates[index];
+        const controller = new AbortController();
+        const entry = { index, candidate, controller, abortedByRace: false };
+        active.add(entry);
+        const promise = startCandidate(candidate, index, controller, () => finished || entry.abortedByRace);
+        promise.then((result) => {
+          active.delete(entry);
+          if (finished) {
+            expireResult(result);
+            return;
+          }
+          finished = true;
+          cleanup();
+          abortOthers(abortError('Another stream connected first.'), entry);
+          resolve(result);
+        }, (error) => {
+          active.delete(entry);
+          if (finished) return;
+          errors[index] = error;
+          failedCount += 1;
+          if (failedCount === candidates.length) {
+            finished = true;
+            cleanup();
+            reject(errors);
+            return;
+          }
+          clearStagger();
+          if (nextIndex < candidates.length && active.size < concurrency) {
+            launchNext();
+          } else {
+            scheduleNext();
+          }
+        });
+        if (headStartMs > 0) {
+          scheduleNext();
+          break;
+        }
+      }
+    };
+
+    launchNext();
+  });
+}
+
 function isTransientSingleRetry(error) {
   if (!error || error.name === 'AbortError') return false;
   const code = typeof error.code === 'string' ? error.code : '';
@@ -495,14 +604,18 @@ function isTransientSingleRetry(error) {
 }
 
 /** Register and verify the first reachable candidate. Explicit station addresses
- *  take turns. Directory candidates can race in pairs, with a head start for
+ *  start in order with a staggered parallel race so a hanging primary does not
+ *  block backups. Directory candidates can race in pairs, with a head start for
  *  the better stream when `preferBest` is enabled. */
 export async function connectMediaRelay(item, options = {}) {
   const addresses = options.addresses ?? stationStreamAddresses(item);
   const preferBest = !addresses.ordered && options.preferBest === true;
   const mainUrl = safeExternalUrl(addresses.main || item?.stream_url);
-  const headStartMs = preferBest
-    ? Math.max(0, Number(options.headStartMs ?? BEST_STREAM_HEAD_START_MS) || 0) : 0;
+  const headStartMs = addresses.ordered
+    ? Math.max(0, Number(options.headStartMs ?? BACKUP_STREAM_HEAD_START_MS) || 0)
+    : (preferBest
+      ? Math.max(0, Number(options.headStartMs ?? BEST_STREAM_HEAD_START_MS) || 0)
+      : 0);
   // `skipUrls`: streams that already connected for this start and did not
   // play (start-failover.js); the rest keep their order.
   const skip = new Set(Array.isArray(options.skipUrls) ? options.skipUrls : []);
@@ -511,19 +624,21 @@ export async function connectMediaRelay(item, options = {}) {
   });
   const candidates = allCandidates.filter(candidate => !skip.has(candidate.url));
   const failed = new Set(allCandidates.map(candidate => candidate.url).filter(url => skip.has(url)));
+  let lastReportedUrl = '';
   function report(candidate, state) {
     if (!addresses.ordered || !options.onStatus || options.signal?.aborted) return;
     if (state === 'failed') failed.add(candidate.url);
     else failed.delete(candidate.url);
+    lastReportedUrl = candidate.url;
     options.onStatus({ itemId: item.id, index: allCandidates.indexOf(candidate) + 1, total: allCandidates.length,
       url: candidate.url, state, failedUrls: [...failed] });
   }
-  async function attempt(candidate, index, controller, tvBackup, shouldProbe) {
+  async function attempt(candidate, index, controller, tvBackup, shouldProbe, isAbortedByRace = () => false) {
     report(candidate, 'trying');
     try {
       return await connectCandidate(item, candidate, index, { ...settings, controller, tvBackup }, shouldProbe);
     } catch (error) {
-      report(candidate, 'failed');
+      if (!isAbortedByRace()) report(candidate, 'failed');
       throw error;
     }
   }
@@ -541,61 +656,93 @@ export async function connectMediaRelay(item, options = {}) {
     probeImpl: options.probeImpl || probeMediaRelay,
   };
   const errors = [];
-  const concurrency = addresses.ordered ? 1 : Math.max(1, Math.min(
-    Number(options.concurrency || MEDIA_PROBE_CONCURRENCY),
-    MEDIA_PROBE_CONCURRENCY,
+  const maxConcurrency = addresses.ordered ? BACKUP_RACE_CONCURRENCY : MEDIA_PROBE_CONCURRENCY;
+  const concurrency = Math.max(1, Math.min(
+    Number(options.concurrency || maxConcurrency),
+    maxConcurrency,
   ));
-  for (let offset = 0; offset < candidates.length; offset += concurrency) {
-    if (settings.signal?.aborted) throw abortError(settings.signal.reason);
-    const batch = candidates.slice(offset, offset + concurrency);
-    // The head start: the later streams of the batch wait for the timer, an
-    // outright failure of the first, or the caller giving up.
-    let releaseLater = () => {};
-    const later = new Promise((resolve) => { releaseLater = resolve; });
-    const setTimer = settings.setTimer || setTimeout;
-    const clearTimer = settings.clearTimer || clearTimeout;
-    const headTimer = headStartMs > 0 && batch.length > 1 ? setTimer(() => releaseLater(), headStartMs) : null;
-    const onCallerAbort = () => releaseLater();
-    if (headTimer !== null) settings.signal?.addEventListener?.('abort', onCallerAbort, { once: true });
-    const entries = batch.map((candidate, batchIndex) => {
-      const controller = new AbortController();
-      const index = offset + batchIndex;
-      const tvBackup = item?.type === 'tv' && candidate.kind === 'video' && candidate.url !== mainUrl;
-      const shouldProbe = candidate.kind === 'hls' || candidate.kind === 'dash' || candidates.length > 1;
-      const entry = { controller };
-      const begin = () => {
-        options.onAttempt?.(candidate.url);
-        return attempt(candidate, index, controller, tvBackup, shouldProbe);
-      };
-      if (headTimer === null || batchIndex === 0) {
-        entry.promise = begin();
-        if (headTimer !== null) entry.promise.catch(() => releaseLater());
-      } else {
-        // Never started when the preferred stream already won.
-        entry.promise = later.then(() => {
-          if (controller.signal.aborted) throw abortError(controller.signal.reason);
-          return begin();
-        });
-      }
-      entry.expire = (result) => {
-        if (result?.relay?.media_id) {
-          settings.expireImpl(result.relay.media_id, 0, { fetchImpl: settings.fetchImpl }).catch(() => {});
-        }
-      };
-      return entry;
-    });
+  if (addresses.ordered) {
     try {
-      const winner = await firstSuccessful(entries);
+      const winner = await raceStaggered(candidates, {
+        concurrency,
+        headStartMs,
+        signal: settings.signal,
+        setTimer: settings.setTimer || setTimeout,
+        clearTimer: settings.clearTimer || clearTimeout,
+        startCandidate: (candidate, index, controller, isAbortedByRace) => {
+          const tvBackup = item?.type === 'tv' && candidate.kind === 'video' && candidate.url !== mainUrl;
+          const shouldProbe = candidate.kind === 'hls' || candidate.kind === 'dash' || candidates.length > 1;
+          options.onAttempt?.(candidate.url);
+          return attempt(candidate, index, controller, tvBackup, shouldProbe, isAbortedByRace);
+        },
+        expireResult: (result) => {
+          if (result?.relay?.media_id) {
+            settings.expireImpl(result.relay.media_id, 0, { fetchImpl: settings.fetchImpl }).catch(() => {});
+          }
+        },
+      });
+      const winnerSource = candidates[winner.index];
+      if (winnerSource && lastReportedUrl !== winnerSource.url) report(winnerSource, 'trying');
       applyStreamCandidate(item, winner.candidate, addresses);
       return winner.relay;
-    } catch (batchErrors) {
-      errors.push(...batchErrors);
-    } finally {
-      if (headTimer !== null) {
-        clearTimer(headTimer);
-        settings.signal?.removeEventListener?.('abort', onCallerAbort);
-        // A stream still waiting for its turn settles (as aborted) now.
-        releaseLater();
+    } catch (raceError) {
+      if (settings.signal?.aborted) throw abortError(settings.signal.reason);
+      if (Array.isArray(raceError)) errors.push(...raceError);
+      else throw raceError;
+    }
+  } else {
+    for (let offset = 0; offset < candidates.length; offset += concurrency) {
+      if (settings.signal?.aborted) throw abortError(settings.signal.reason);
+      const batch = candidates.slice(offset, offset + concurrency);
+      // The head start: the later streams of the batch wait for the timer, an
+      // outright failure of the first, or the caller giving up.
+      let releaseLater = () => {};
+      const later = new Promise((resolve) => { releaseLater = resolve; });
+      const setTimer = settings.setTimer || setTimeout;
+      const clearTimer = settings.clearTimer || clearTimeout;
+      const headTimer = headStartMs > 0 && batch.length > 1 ? setTimer(() => releaseLater(), headStartMs) : null;
+      const onCallerAbort = () => releaseLater();
+      if (headTimer !== null) settings.signal?.addEventListener?.('abort', onCallerAbort, { once: true });
+      const entries = batch.map((candidate, batchIndex) => {
+        const controller = new AbortController();
+        const index = offset + batchIndex;
+        const tvBackup = item?.type === 'tv' && candidate.kind === 'video' && candidate.url !== mainUrl;
+        const shouldProbe = candidate.kind === 'hls' || candidate.kind === 'dash' || candidates.length > 1;
+        const entry = { controller };
+        const begin = () => {
+          options.onAttempt?.(candidate.url);
+          return attempt(candidate, index, controller, tvBackup, shouldProbe);
+        };
+        if (headTimer === null || batchIndex === 0) {
+          entry.promise = begin();
+          if (headTimer !== null) entry.promise.catch(() => releaseLater());
+        } else {
+          // Never started when the preferred stream already won.
+          entry.promise = later.then(() => {
+            if (controller.signal.aborted) throw abortError(controller.signal.reason);
+            return begin();
+          });
+        }
+        entry.expire = (result) => {
+          if (result?.relay?.media_id) {
+            settings.expireImpl(result.relay.media_id, 0, { fetchImpl: settings.fetchImpl }).catch(() => {});
+          }
+        };
+        return entry;
+      });
+      try {
+        const winner = await firstSuccessful(entries);
+        applyStreamCandidate(item, winner.candidate, addresses);
+        return winner.relay;
+      } catch (batchErrors) {
+        errors.push(...batchErrors);
+      } finally {
+        if (headTimer !== null) {
+          clearTimer(headTimer);
+          settings.signal?.removeEventListener?.('abort', onCallerAbort);
+          // A stream still waiting for its turn settles (as aborted) now.
+          releaseLater();
+        }
       }
     }
   }
