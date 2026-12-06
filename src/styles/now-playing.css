@@ -691,7 +691,8 @@
 
 /* Bound the wide grid to the scroller. The bio gives up height first.
    When its minimum and the other details still overflow, the outer page
-   scrolls. Keep the start of each column reachable in very short windows. */
+   scrolls. Columns stay vertically centered with 1, 2 or 3 sections, and
+   "safe" falls back to start so the top stays reachable in very short windows. */
 @container np (width > 760px) {
   .np-layout {
     flex: 1 1 auto;
@@ -702,7 +703,7 @@
     padding-block: clamp(14px, 2.8cqh, 64px);
   }
   .np-info {
-    align-self: start;
+    align-self: safe center;
     max-height: 100%;
     min-height: 0;
   }

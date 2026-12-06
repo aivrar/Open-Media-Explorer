@@ -10,8 +10,17 @@ import {
   OVERLAY_BEND_OFFERED, OVERLAY_BLEND_LABELS, OVERLAY_IDS, OVERLAY_LIVELY_BLENDS, OVERLAY_MASKS, OVERLAY_MASK_LABELS,
   OVERLAY_COMBINED_MAX, isBlendIn, isGpuOverlay, overlayCapsFor, overlayRow, overlayToken,
 } from './overlay-catalog.js';
+import { overlaysMotionApplies } from './overlay-controller.js';
 import { OVERLAY_DENSITY_LABELS, OVERLAY_DENSITY_MODES } from './overlay-density.js';
 import { isOverlayFavourite, overlayFavouriteLabel } from './overlay-favourites.js';
+import { OVERLAY_MOTION_MODES, OVERLAY_MOTION_ORDER } from './overlay-motion.js';
+import { VISUALIZER_OVERLAY_MOTION_SHUFFLE } from '../lib/visualizer-settings.js';
+
+/** The Motion list: Shuffle, then each mode (overlay-motion.js). */
+export const OVERLAY_MOTION_CHOICES = Object.freeze([
+  [VISUALIZER_OVERLAY_MOTION_SHUFFLE, 'Shuffle'],
+  ...OVERLAY_MOTION_ORDER.map((id) => [id, OVERLAY_MOTION_MODES[id].label]),
+]);
 
 // Kept ASCII in the source: a star (empty, filled) and the remove cross.
 const STAR_EMPTY = String.fromCharCode(0x2606);
@@ -56,6 +65,11 @@ export const OVERLAY_TEXT = Object.freeze({
   favourites: 'Saved overlay sets',
   apply: (label) => `Show ${label}`,
   remove: (label) => `Remove ${label}`,
+  motion: 'Motion',
+  motionTitle: 'How the overlays move with slow drift: zooms, glides, rolls and bass pushes. Shuffle picks a different one at every new overlay set.',
+  /** The Motion's title while no overlay showing can be moved by it (GPU
+   *  shaders and overlays anchored to the screen stay put). */
+  motionCanvasOnly: 'Applies to canvas overlays',
 });
 
 /** An overlay's switch title: its category and cost. */
@@ -153,8 +167,12 @@ export function buildOverlayPanel({
     boxes.set(id, box);
     fields.set(id, field);
   }
+  // How the sheets move (overlay-motion.js): Shuffle or one mode.
+  const motionField = selectField(OVERLAY_TEXT.motion, 'viz-ov-motion', OVERLAY_MOTION_CHOICES);
+  motionField.field.setAttribute('title', OVERLAY_TEXT.motionTitle);
+  motionField.select.value = 'gentle';
   const more = el('div', 'viz-section-more viz-ov-more');
-  more.append(shuffleField.field, densityField, poolField, poolNote, glowField.field, nowRow, favsEl, line, note, blendEl, listEl);
+  more.append(shuffleField.field, densityField, poolField, poolNote, glowField.field, motionField.field, nowRow, favsEl, line, note, blendEl, listEl);
   section.body.append(master.field, more);
   return {
     el,
@@ -166,6 +184,8 @@ export function buildOverlayPanel({
     densityField,
     densityButtons,
     glowField,
+    motionField: motionField.field,
+    motionSelect: motionField.select,
     now,
     star,
     poolField,
@@ -198,10 +218,14 @@ export function noteBlendTaken(panel, id) {
 }
 
 /** The overlays' switches as set: on, shuffle, density ('normal' | 'wild'),
- *  extra glow. */
+ *  extra glow, motion (the Motion chosen; none: as it is). */
 export function showOverlaySwitches(panel, {
-  on, shuffle, density = 'normal', glow,
+  on, shuffle, density = 'normal', glow, motion = null,
 }) {
+  if (panel.motionSelect) {
+    if (motion && panel.motionSelect.value !== motion) panel.motionSelect.value = motion;
+    panel.motionSelect.disabled = !on;
+  }
   panel.master.box.checked = on;
   panel.shuffleField.box.checked = shuffle;
   panel.shuffleField.box.disabled = !on;
@@ -230,6 +254,10 @@ export function renderOverlays(panel, {
   });
   const { el, rows, blendNote } = panel;
   const drawnIds = on ? drawn.map((item) => item.id) : [];
+  // Nothing showing the Motion can move (GPU shaders, overlays anchored to
+  // the screen): its title says what it applies to.
+  const motionTitle = overlaysMotionApplies(on ? drawn : []) ? OVERLAY_TEXT.motionTitle : OVERLAY_TEXT.motionCanvasOnly;
+  if (panel.motionField && panel.motionField.getAttribute?.('title') !== motionTitle) panel.motionField.setAttribute?.('title', motionTitle);
   let text = '';
   if (on) {
     if (loading) text = OVERLAY_TEXT.loading;
@@ -395,10 +423,12 @@ export function renderOverlayFavourites(panel, {
  * The section's listeners, through `listen` (removed on destroy): `on` has
  * master(checked), shuffle(checked), density(id), glow(checked), now(),
  * toggle(id, checked), blend(id, blend) and style(id, value); for the saved
- * sets star(), pool(id), applyFavourite(entry) and removeFavourite(entry).
+ * sets star(), pool(id), applyFavourite(entry) and removeFavourite(entry);
+ * motion(id) for the Motion list.
  */
 export function wireOverlayPanel(panel, listen, on) {
   listen(panel.master.box, 'change', () => on.master(panel.master.box.checked));
+  if (panel.motionSelect) listen(panel.motionSelect, 'change', () => on.motion?.(panel.motionSelect.value));
   listen(panel.shuffleField.box, 'change', () => {
     on.shuffle(panel.shuffleField.box.checked);
     // The density is the shuffle's: greyed with it.
@@ -445,6 +475,7 @@ export function overlayControls(panel) {
     overlaysDensity: panel.densityField,
     overlaysDensityButtons: panel.densityButtons,
     overlaysGlow: panel.glowField.box,
+    overlaysMotion: panel.motionSelect,
     overlaysNow: panel.now,
     overlaysStar: panel.star,
     overlaysPool: panel.poolField,

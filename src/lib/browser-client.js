@@ -49,6 +49,9 @@ let stateSeq = 0;
 let openHandler = null;
 let pendingEqCurve = null;
 let eqSyncTimer = 0;
+let eqSyncInflight = false;
+let eqCmdSeq = 0;
+let eqRequestImpl = controlRequest;
 let pendingVolumePct = null;
 let volSyncTimer = 0;
 let volSyncInflight = false;
@@ -350,14 +353,31 @@ export function syncBrowserEq(curve, requestImpl = controlRequest) {
     q: Array.from({ length: 10 }, (_, idx) => Number(curve.q?.[idx]) || (idx === 0 || idx === 9 ? 1 : Math.SQRT2)),
     bypassed: curve.bypassed === true,
   };
+  eqRequestImpl = requestImpl;
   if (!state.ready) return;
   if (eqSyncTimer) return;
   eqSyncTimer = setTimeout(() => {
     eqSyncTimer = 0;
-    const nextCurve = pendingEqCurve;
-    if (!nextCurve || !state.ready) return;
-    void browserAction({ action: 'eq', curve: nextCurve }, requestImpl).catch(() => {});
+    flushBrowserEq();
   }, EQ_SYNC_DELAY_MS);
+}
+
+// One EQ POST in flight at a time; drags that arrive meanwhile coalesce so
+// the latest curve is sent after the current one completes. The sequence
+// number lets the host drop any request that still arrives out of order.
+function flushBrowserEq() {
+  if (eqSyncInflight) return;
+  const nextCurve = pendingEqCurve;
+  if (!nextCurve || !state.ready) return;
+  pendingEqCurve = null;
+  eqSyncInflight = true;
+  eqCmdSeq += 1;
+  void browserAction({ action: 'eq', curve: { ...nextCurve, seq: eqCmdSeq } }, eqRequestImpl)
+    .catch(() => {})
+    .finally(() => {
+      eqSyncInflight = false;
+      if (pendingEqCurve && !eqSyncTimer && state.ready) flushBrowserEq();
+    });
 }
 
 export function cancelPendingBrowserVolumeSync() {

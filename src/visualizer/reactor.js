@@ -30,7 +30,9 @@
  * first: u_audio, u_beat (with the beat clock), the parameter links (our
  * own table per scene in scenes.js, moving size, shape or colour; else
  * Psychedelia's conservative suggestions), the time surge and the zoom
- * punch. The swell links may read (swell.js) is made from the limiter's
+ * punch. The thump uses the raw kick and the 40-118 Hz transient measured
+ * here. It runs outside the flash budget and may only drive size parameters.
+ * The swell links may read (swell.js) is made from the limiter's
  * output, low-passed: slower and smaller than what it lets through.
  *
  * Tempo, beat, bar, phrase and song structure come from our own modules,
@@ -58,7 +60,106 @@ export const IDLE_BPM = 120;
 const CLOCK_HANDOFF_SHARE = 0.035;
 /** Link sources the limiter gives values for, and the swell made from its
  *  output (swell.js: level and bass, low-passed). */
-export const LINK_SOURCES = Object.freeze(new Set(['kick', 'snare', 'hat', 'beat', 'bass', 'mid', 'high', 'level', 'swell', 'bassSwell']));
+export const LINK_SOURCES = Object.freeze(new Set(['kick', 'snare', 'hat', 'beat', 'bass', 'mid', 'high', 'level', 'swell', 'bassSwell', 'thump']));
+/** Thump can move only the size parameters used by the scene tables. */
+const THUMP_PARAMS = new Set(['scale', 'size', 'zoom', 'frequency', 'ring_width']);
+export function motionOnlyBlocked(param) {
+  return !THUMP_PARAMS.has(param) || LIGHT_PARAM.test(param) || RATE_PARAM.test(param);
+}
+
+/* ---------------- Narrow sub-bass (40 to 118 Hz) ---------------- */
+
+/** The sub-bass band, Hz (bins ceil(lo / binHz) .. floor(hi / binHz): 2..5
+ *  at 44.1 and 48 kHz with the 2048-point FFT). */
+export const SUB_BASS_HZ = Object.freeze({ lo: 40, hi: 118 });
+/** The sub-bass tracker: below gateDb (dBFS) there is nothing to hear;
+ *  the floor follows the band down in floorFallSeconds and up in
+ *  floorRiseSeconds, so a kick's rise above it is the transient; a rise of
+ *  deadDb or less is nothing, and the auto-gain scales the rest by the
+ *  recent largest rise (at least minRangeDb, eased down in rangeSeconds). */
+export const SUB_BASS_TRACKER = Object.freeze({
+  gateDb: -80,
+  gateSpanDb: 12,
+  floorFallSeconds: 0.16,
+  floorRiseSeconds: 0.5,
+  deadDb: 2,
+  minRangeDb: 7,
+  rangeSeconds: 3,
+});
+
+/** The narrow sub-bass transient (0..1) from the reactor's analysis, one
+ *  step a frame: 0 with nothing to hear, and back to 0 within a fraction of
+ *  a second when the sound stops. No allocation per frame. */
+export function createSubBassTracker(options = {}) {
+  const limits = { ...SUB_BASS_TRACKER, ...options };
+  let floor = Number.NaN;
+  let range = limits.minRangeDb;
+  let value = 0;
+  let levelDb = Number.NEGATIVE_INFINITY;
+  function rest() {
+    floor = Number.NaN;
+    range = limits.minRangeDb;
+    value = 0;
+    levelDb = Number.NEGATIVE_INFINITY;
+    return 0;
+  }
+  /** The band's level (dBFS): 0.65 x peak + 0.35 x rms of its linear
+   *  magnitudes, -Infinity when it cannot be read. */
+  function bandDb(analysis) {
+    const db = analysis?.spectrumDb;
+    const rate = Number(analysis?.sampleRate);
+    if (!db?.length || !Number.isFinite(rate) || !(rate > 0)) return Number.NEGATIVE_INFINITY;
+    const fftSize = Number(analysis.fftSize);
+    const size = Number.isFinite(fftSize) && fftSize > 0 ? fftSize : db.length * 2;
+    const binHz = rate / size;
+    const loHz = Number.isFinite(limits.lo) ? limits.lo : SUB_BASS_HZ.lo;
+    const hiHz = Number.isFinite(limits.hi) ? limits.hi : SUB_BASS_HZ.hi;
+    const lo = Math.max(1, Math.ceil(loHz / binHz));
+    const hi = Math.min(db.length - 1, Math.floor(hiHz / binHz));
+    let peakDb = -200;
+    for (let index = lo; index <= hi; index += 1) {
+      const level = db[index];
+      if (Number.isFinite(level) && level > peakDb) peakDb = level;
+    }
+    if (peakDb === -200) return Number.NEGATIVE_INFINITY;
+    // Relative power keeps the calculation finite for any finite FFT bin.
+    let power = 0;
+    for (let index = lo; index <= hi; index += 1) {
+      const level = db[index];
+      if (Number.isFinite(level) && level > -200) power += 10 ** ((level - peakDb) / 10);
+    }
+    return peakDb + 20 * Math.log10(0.65 + 0.35 * Math.sqrt(power / (hi - lo + 1)));
+  }
+  return {
+    /** One frame: `analysis` (the adapter's, or null for silence), `dt` s. */
+    step(analysis, dt) {
+      if (analysis?.active !== true) return rest();
+      const level = bandDb(analysis);
+      if (!Number.isFinite(level)) return rest();
+      levelDb = level;
+      // Inaudible bins cannot drag the floor down and amplify the next note.
+      const sample = Math.max(level, limits.gateDb);
+      if (!Number.isFinite(floor)) floor = sample;
+      if (!(Number.isFinite(dt) && dt > 0)) { value = 0; return 0; }
+      const rise = sample - floor;
+      const tau = rise < 0 ? limits.floorFallSeconds : limits.floorRiseSeconds;
+      floor += rise * (1 - Math.exp(-dt / tau));
+      range = Math.max(rise, limits.minRangeDb + (range - limits.minRangeDb) * Math.exp(-dt / limits.rangeSeconds));
+      const span = 0.85 * range - limits.deadDb;
+      let transient = span > 0 ? (rise - limits.deadDb) / span : 0;
+      transient = transient > 1 ? 1 : (transient > 0 ? transient : 0);
+      let gate = (level - limits.gateDb) / limits.gateSpanDb;
+      gate = gate > 1 ? 1 : (gate > 0 ? gate : 0);
+      value = transient * gate;
+      if (!(value > 1e-4)) value = 0;
+      return value;
+    },
+    reset: rest,
+    get value() { return value; },
+    /** The band's last level (dBFS), for checking. */
+    get levelDb() { return levelDb; },
+  };
+}
 
 const EMPTY_SPECTRUM = new Uint8Array(0);
 
@@ -225,6 +326,8 @@ export function applyLinks(base, links, sources, out) {
   for (const link of links) {
     const value = sources[link.source];
     if (!(value > 0)) continue;
+    // A motion-only source never moves light or a rate.
+    if (link.source === 'thump' && motionOnlyBlocked(link.param)) continue;
     const pushed = base[link.param] + link.amount * value * link.span;
     out[link.param] = pushed < link.min ? link.min : (pushed > link.max ? link.max : pushed);
   }
@@ -241,6 +344,7 @@ export function usableLinks(def, suggested, { allowInt = false } = {}) {
     const param = params.get(row?.param);
     if (!param || (param.type && param.type !== 'float' && !(allowInt && param.type === 'int'))) continue;
     if (!LINK_SOURCES.has(row.source) || !Number.isFinite(row.amount) || !row.amount) continue;
+    if (row.source === 'thump' && motionOnlyBlocked(param.name)) continue;
     const min = Number(param.min);
     const max = Number(param.max);
     if (!(max > min)) continue;
@@ -324,7 +428,10 @@ export function createReactorBridge({
   const { AudioReactor } = loadAudioReactor({ AudioSignal, AudioAnalysis: adapter, EffectRegistry });
   const raw = {
     kick: 0, snare: 0, hat: 0, beat: 0, flash: 0, bass: 0, mid: 0, high: 0, level: 0, speed: 1,
+    subBass: 0, thumpActive: false,
   };
+  // The narrow sub-bass transient, for the limiter's thump.
+  const subBass = createSubBassTracker();
   const stats = { steps: 0, silent: 0 };
   // What links read: the limiter's output and the swell made from it (one
   // object, filled in again each step).
@@ -387,10 +494,21 @@ export function createReactorBridge({
     return clock.beats;
   }
 
+  /** Clear the punch even when the loop stops calling react. */
+  function resetThump(state) {
+    subBass.reset();
+    raw.subBass = sources.subBass = sources.thump = 0;
+    raw.thumpActive = false;
+    limiter.resetThump();
+    sources.zoom = 1;
+    if (state) state.zoom = 1;
+  }
+
   /** Starts the music readings afresh. `hard`: a new item (tempo forgotten);
    *  soft: a pause or gap (the tempo kept as a prior; the song structure
    *  kept, so a drop after the gap is still heard). */
   function resetMusic({ hard = true } = {}) {
+    resetThump();
     musicFeatures.reset();
     musicalClock.reset(hard ? hardReset : softReset);
     songStructure?.reset(hard ? hardReset : softReset);
@@ -426,6 +544,7 @@ export function createReactorBridge({
    *  it through the limiter. `frame` is the signal frame, or null for
    *  silence. */
   function react(state, frame, nowSec, dt, bpm = 0) {
+    if (frame?.active !== true || frame.running === false) frame = null;
     adapter.setFrame(frame);
     if (!frame) stats.silent += 1;
     stats.steps += 1;
@@ -444,7 +563,11 @@ export function createReactorBridge({
     raw.high = AudioReactor.getSource('high');
     raw.level = AudioReactor.getSource('level');
     raw.speed = AudioReactor.getSpeed();
+    // The adapter already corrects the float FFT for the element's volume.
+    raw.subBass = subBass.step(frame ? adapter.analysis : null, dt);
+    raw.thumpActive = Number.isFinite(subBass.levelDb);
     if (strength !== 1) {
+      raw.subBass = Math.min(1, raw.subBass * strength);
       raw.kick *= strength;
       raw.snare *= strength;
       raw.hat *= strength;
@@ -532,10 +655,13 @@ export function createReactorBridge({
 
   return {
     react,
+    resetThump,
     adapter,
     limiter,
     reactor: AudioReactor,
     raw,
+    /** The narrow sub-bass tracker (createSubBassTracker). */
+    subBass,
     stats,
     /** The scene being drawn shows the beat clock as a pulse (its shader
      *  wraps u_beat.w): the limiter reserves part of its budget for it. */
@@ -639,6 +765,9 @@ export function createReactorBridge({
         // the beat clock the scene gets (after the limiter), cycles a second.
         clock: clockRate(),
         zoom: limiter.out.zoom,
+        // motion only: the thump and the narrow sub-bass it hears.
+        thump: limiter.out.thump,
+        subBass: limiter.out.subBass,
         held: limiter.stats.held,
         // The musical clock and the song structure.
         beatInBar: structureEnabled ? clockState.beatInBar : undefined,

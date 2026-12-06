@@ -696,7 +696,6 @@
   padding: 1px 5px;
   overflow-wrap: anywhere;
 }
-.detail-rename-input.detail-stream-note { flex-basis: 9em; }
 .detail-stream-progress { flex-basis: 100%; min-height: 1.4em; font-variant-numeric: tabular-nums; }
 .detail-address-status[hidden] { display: block !important; visibility: hidden; }
 .detail-address-status.is-failed { background: var(--bg-elev-2); color: var(--danger); }

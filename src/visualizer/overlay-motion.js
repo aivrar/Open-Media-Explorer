@@ -90,17 +90,79 @@ export function coverScale(angle, dx, dy, aspect) {
 }
 
 /**
+ * The Motion choices (the panel's Motion list; lib/visualizer-settings.js
+ * VISUALIZER_OVERLAY_MOTIONS). Gentle is the slow motion above; the others
+ * are larger, cinematic moves on the same drift clock and depth (depth held
+ * to OVERLAY_CINEMA_DEPTH_MAX), always covering the picture (coverScale):
+ *
+ *   Cinematic Zoom  a deep zoom in and out over 8 bars, a wide pan, a bank
+ *   Orbit Drift     a wide figure-eight glide with a sweeping tilt
+ *   Dutch Roll      a cinema horizon roll of up to 16 degrees, a diagonal drift
+ *   Bass Push       zoom surges on the sub-bass thump, a rhythmic bank
+ */
+export const OVERLAY_MOTION_MODES = Object.freeze({
+  gentle: Object.freeze({ label: 'Gentle' }),
+  zoom: Object.freeze({ label: 'Cinematic Zoom' }),
+  orbit: Object.freeze({ label: 'Orbit Drift' }),
+  roll: Object.freeze({ label: 'Dutch Roll' }),
+  pulse: Object.freeze({ label: 'Bass Push' }),
+});
+/** The panel's order (after Shuffle). */
+export const OVERLAY_MOTION_ORDER = Object.freeze(['zoom', 'orbit', 'roll', 'pulse', 'gentle']);
+/** The modes Shuffle rolls from. */
+export const OVERLAY_CINEMA_MODES = Object.freeze(['zoom', 'orbit', 'roll', 'pulse']);
+/** The deepest drift the cinematic modes follow. */
+export const OVERLAY_CINEMA_DEPTH_MAX = 1.4;
+const DEG = Math.PI / 180;
+
+/** A cinematic mode's turn, sway and breath into `out` (d: the depth). */
+function cinemaMotion(mode, b, d, aspect, thump, out) {
+  let breath;
+  if (mode === 'zoom') {
+    breath = 1 + 0.36 * d * (0.5 + 0.5 * Math.sin(TAU * (b / 8 + BREATH_OFFSET)));
+    out.dx = 0.045 * d * Math.sin(TAU * (b / 12 + SWAYX_OFFSET));
+    out.dy = 0.032 * d * Math.sin(TAU * (b / 16 + SWAYY_OFFSET));
+    out.angle = 6.5 * DEG * d * Math.sin(TAU * (b / 16 + TURN_OFFSET));
+  } else if (mode === 'orbit') {
+    breath = 1 + 0.24 * d * (0.5 + 0.5 * Math.sin(TAU * (b / 12 + BREATH_OFFSET)));
+    out.dx = 0.055 * d * Math.sin(TAU * (b / 8 + SWAYX_OFFSET));
+    out.dy = 0.042 * d * Math.sin(TAU * (b / 16 + SWAYY_OFFSET));
+    out.angle = 10 * DEG * d * Math.sin(TAU * (b / 12 + TURN_OFFSET));
+  } else if (mode === 'roll') {
+    breath = 1 + 0.3 * d * (0.5 + 0.5 * Math.sin(TAU * (b / 8 + BREATH_OFFSET)));
+    out.dx = 0.035 * d * Math.sin(TAU * (b / 10 + SWAYX_OFFSET));
+    out.dy = 0.028 * d * Math.cos(TAU * (b / 10 + SWAYY_OFFSET));
+    out.angle = 16 * DEG * d * Math.sin(TAU * (b / 16 + TURN_OFFSET));
+  } else {
+    // Bass Push.
+    const t = thump > 1 ? 1 : (thump > 0 ? thump : 0); // NaN -> 0
+    breath = 1 + 0.14 * d * (0.5 + 0.5 * Math.sin(TAU * (b / 8 + BREATH_OFFSET))) + 0.22 * t;
+    out.dx = 0.03 * d * Math.sin(TAU * (b / 4 + SWAYX_OFFSET));
+    out.dy = 0.025 * d * Math.sin(TAU * (b / 8 + SWAYY_OFFSET));
+    out.angle = 7.5 * DEG * d * Math.sin(TAU * (b / 8 + TURN_OFFSET));
+  }
+  out.scale = coverScale(out.angle, out.dx, out.dy, aspect) * breath;
+  out.moving = true;
+  return out;
+}
+
+/**
  * The motion at drift clock `bars` and depth `depth` (drift's scale: 0 is
  * none), for a picture of shape `aspect`, into `out` ({ angle (radians),
- * scale, dx, dy (shares of the picture), moving }). Allocates nothing.
+ * scale, dx, dy (shares of the picture), moving }). `mode` one of
+ * OVERLAY_MOTION_MODES (else Gentle); `thump` the sub-bass punch (0..1,
+ * Bass Push). Allocates nothing.
  */
-export function overlayMotion(bars, depth, aspect, out = {}) {
+export function overlayMotion(bars, depth, aspect, out = {}, mode = 'gentle', thump = 0) {
   const d = depth > 0 && Number.isFinite(depth) ? depth : 0;
   if (!(d > OVERLAY_MOTION_EPSILON)) {
     out.angle = 0; out.scale = 1; out.dx = 0; out.dy = 0; out.moving = false;
     return out;
   }
   const b = Number.isFinite(bars) ? bars : 0;
+  if (mode === 'zoom' || mode === 'orbit' || mode === 'roll' || mode === 'pulse') {
+    return cinemaMotion(mode, b, d < OVERLAY_CINEMA_DEPTH_MAX ? d : OVERLAY_CINEMA_DEPTH_MAX, aspect, Number(thump), out);
+  }
   out.angle = TURN_RAD * d * Math.sin(TAU * (b / TURN_PERIOD + TURN_OFFSET));
   out.dx = OVERLAY_SWAY * d * Math.sin(TAU * (b / SWAYX_PERIOD + SWAYX_OFFSET));
   out.dy = OVERLAY_SWAY * d * Math.sin(TAU * (b / SWAYY_PERIOD + SWAYY_OFFSET));

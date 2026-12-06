@@ -20,6 +20,101 @@ function tvItem() {
   };
 }
 
+test('aborting mid-registration expires the late committed relay instead of leaking it', async () => {
+  const item = tvItem();
+  const expired = [];
+  const controller = new AbortController();
+  let finishRegister;
+  const sent = new Promise((resolve) => { finishRegister = resolve; });
+  let sawSignal = 'unset';
+  const connecting = connectMediaRelay(item, {
+    signal: controller.signal,
+    timeoutMs: 1_000,
+    fetchImpl: async () => { throw new Error('not used'); },
+    registerImpl: async (_candidate, opts) => {
+      sawSignal = opts.signal;
+      opts.beforeSend?.();
+      return sent;
+    },
+    probeImpl: async () => true,
+    expireImpl: async (mediaId) => { expired.push(mediaId); },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.abort();
+  await assert.rejects(connecting);
+  assert.ok(sawSignal, 'custom registerImpl receives the signal');
+  finishRegister({ media_id: 'late_media_1234567890', relay_url: '/api/v1/media/late' });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(expired.includes('late_media_1234567890'), 'late relay must be expired');
+});
+
+test('aborting mid-registration expires the late relay of a custom registerImpl that ignores the signal', async () => {
+  const item = tvItem();
+  const expired = [];
+  const controller = new AbortController();
+  let finishRegister;
+  const sent = new Promise((resolve) => { finishRegister = resolve; });
+  const connecting = connectMediaRelay(item, {
+    signal: controller.signal,
+    timeoutMs: 1_000,
+    fetchImpl: async () => { throw new Error('not used'); },
+    registerImpl: async () => sent,
+    probeImpl: async () => true,
+    expireImpl: async (mediaId) => { expired.push(mediaId); },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.abort();
+  await assert.rejects(connecting);
+  finishRegister({ media_id: 'late_ignored_1234567890', relay_url: '/api/v1/media/late' });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(expired.includes('late_ignored_1234567890'), 'late relay must be expired');
+});
+
+test('aborting mid-registration with the real registerMedia expires the late relay and never aborts the POST', async () => {
+  const item = tvItem();
+  const expired = [];
+  const controller = new AbortController();
+  let finishFetch;
+  let postSignal = 'unset';
+  const fetchImpl = (url, init = {}) => {
+    if (String(url).endsWith('/api/v1/session')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ ok: true, data: { token: 'test-session-token' } }),
+      });
+    }
+    postSignal = init.signal;
+    return new Promise((resolve) => {
+      finishFetch = () => resolve({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ ok: true, data: { media_id: 'late_real_1234567890', relay_url: '/api/v1/media/late' } }),
+      });
+    });
+  };
+  const connecting = connectMediaRelay(item, {
+    signal: controller.signal,
+    timeoutMs: 1_000,
+    fetchImpl,
+    probeImpl: async () => true,
+    expireImpl: async (mediaId) => { expired.push(mediaId); },
+  });
+  for (let i = 0; i < 10 && !finishFetch; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(finishFetch, 'the allocation POST was sent');
+  controller.abort();
+  await assert.rejects(connecting);
+  assert.notEqual(postSignal, controller.signal, 'the sent POST is not given the caller signal');
+  assert.equal(postSignal?.aborted ?? false, false, 'caller abort does not abort the sent POST');
+  finishFetch();
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(expired.includes('late_real_1234567890'), 'late relay must be expired');
+});
+
 test('candidate selection is bounded, canonical, de-duplicated, and rejects unsafe URLs', () => {
   const item = tvItem();
   item._extra.streamCandidates.push(

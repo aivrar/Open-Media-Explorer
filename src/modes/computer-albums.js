@@ -8,7 +8,6 @@ import { computerFileStar, computerGroupStar } from './computer-star.js';
 const CARD_WIDTH = 156;
 const CARD_HEIGHT = 230;
 const CARD_GAP = 12;
-export const TWO_CARD_COLUMNS_WIDTH = 2 * CARD_WIDTH + CARD_GAP;
 const COMPACT_CARD_WIDTH = 170;
 const ARTIST_CARD_WIDTH = 224;
 const ARTIST_CARD_HEIGHT = 74;

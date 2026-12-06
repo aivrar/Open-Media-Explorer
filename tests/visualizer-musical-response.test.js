@@ -376,6 +376,45 @@ for (const [mode, pending] of [
   });
 }
 
+test('pausing audio, stopping the visualizer, or reducing motion clears an active punch', async () => {
+  const analyser = fakeAnalyser();
+  let subDb = -45;
+  analyser.getFloatFrequencyData = (db) => { db.fill(-95); db[3] = subDb; };
+  const { session, clock, motion, setPlaying, until } = mountPlayingTab(analyser);
+  const { loop, bridge } = session;
+  const assertRest = () => {
+    assert.equal(loop.state.zoom, 1);
+    assert.equal(bridge.limiter.out.zoom, 1);
+    assert.equal(bridge.limiter.out.thump, 0);
+    assert.equal(bridge.subBass.value, 0);
+  };
+  function punch() {
+    subDb = -45;
+    clock.run(500);
+    subDb = -25;
+    clock.run(70);
+    assert.ok(loop.state.zoom > 1 && bridge.limiter.out.thump > 0);
+  }
+  try {
+    await until(() => session.switcher.current === 'plasma');
+    punch();
+    setPlaying(false);
+    assertRest();
+    setPlaying(true);
+    punch();
+    loop.stop();
+    assertRest();
+    loop.start();
+    punch();
+    const flashes = bridge.limiter.inWindow;
+    motion.set(true);
+    assertRest();
+    assert.equal(bridge.limiter.inWindow, flashes);
+  } finally {
+    session.destroy();
+  }
+});
+
 test('entering reduced motion keeps a full flash ledger and stops Shockwave firings', async () => {
   const clock = createClockHarness();
   const analyser = simulatedAnalyser({ track: danceTrack({ bpm: 175, busy: true }), clock: clock.io.clock });
@@ -417,7 +456,7 @@ test('entering reduced motion keeps a full flash ledger and stops Shockwave firi
   }
 });
 
-test('the flash ledger ages during a pause while zoom and speed wait for active time', () => {
+test('zero active time clears the punch, ages the flash ledger, and holds speed', () => {
   const limiter = createFlashLimiter();
   limiter.step(0, {});
   limiter.step(0.1, { kick: 1, speed: 3 }, 0.1);
@@ -425,10 +464,11 @@ test('the flash ledger ages during a pause while zoom and speed wait for active 
   assert.ok(zoom > 1 && speed > 1 && limiter.inWindow > 0);
   limiter.step(10, {}, 0);
   assert.equal(limiter.inWindow, 0);
-  assert.equal(limiter.out.zoom, zoom);
+  assert.equal(limiter.out.zoom, 1);
+  assert.equal(limiter.out.thump, 0);
   assert.equal(limiter.out.speed, speed);
   limiter.step(10.2, {}, 0.01);
-  assert.ok(Math.abs(zoom - limiter.out.zoom - limiter.limits.maxZoomSlew * 0.01) < 1e-9);
+  assert.equal(limiter.out.zoom, 1);
   assert.ok(Math.abs(speed - limiter.out.speed - limiter.limits.maxSpeedSlew * 0.01) < 1e-9);
 });
 

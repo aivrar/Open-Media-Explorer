@@ -300,10 +300,6 @@ def _path_pairs(part):
     return pairs
 
 
-def _public_parameter(pair):
-    return not _parameter_problem(pair)
-
-
 def _private_ipv4(host):
     # Browsers also accept short, octal and hexadecimal IPv4 spellings.
     if not _IPV4_SYNTAX.fullmatch(host):

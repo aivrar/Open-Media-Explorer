@@ -116,16 +116,6 @@
   color: var(--text);
 }
 
-.browser-pill-btn.is-playing {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.browser-pill-btn.is-muted {
-  border-color: var(--warm);
-  color: var(--warm);
-}
-
 .browser-save-btn {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }

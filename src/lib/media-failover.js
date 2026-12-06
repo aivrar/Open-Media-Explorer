@@ -395,10 +395,41 @@ async function connectCandidate(item, candidate, index, options, shouldProbe) {
       capture_headers: { ...candidate.headers },
       require_https: candidate.requireHttps === true,
     };
-    relay = await options.registerImpl(candidateItem, {
+    // The abort signal is not given to the POST: a request that was already
+    // sent must resolve so its relay can be expired, never dropped.
+    // Custom implementations (tests) may honor the signal; they still get the
+    // late-reply expiry below if they ignore it.
+    const registerOptions = {
       fetchImpl: options.fetchImpl,
-      signal: controller.signal,
+      beforeSend: () => controller.signal.throwIfAborted(),
+    };
+    if (options.registerImpl !== registerMedia) registerOptions.signal = controller.signal;
+    const registering = options.registerImpl(candidateItem, registerOptions);
+    const expireLate = (late) => {
+      if (late?.media_id) {
+        options.expireImpl(late.media_id, 0, { fetchImpl: options.fetchImpl }).catch(() => {});
+      }
+    };
+    let onRegisterAbort;
+    const aborted = new Promise((_, reject) => {
+      onRegisterAbort = () => reject(controller.signal.reason || abortError());
+      if (controller.signal.aborted) onRegisterAbort();
+      else controller.signal.addEventListener('abort', onRegisterAbort, { once: true });
     });
+    aborted.catch(() => {});
+    try {
+      relay = await Promise.race([registering, aborted]);
+    } catch (error) {
+      if (controller.signal.aborted) {
+        registering.then(expireLate, () => {});
+      }
+      throw error;
+    } finally {
+      controller.signal.removeEventListener('abort', onRegisterAbort);
+    }
+    if (controller.signal.aborted) {
+      throw controller.signal.reason || abortError();
+    }
     const possibleAudioBackup = options.tvBackup && detectStreamKind(new URL(candidate.url).pathname, 'video') === 'audio';
     if (shouldProbe || possibleAudioBackup) {
       try {

@@ -25,8 +25,6 @@
  */
 
 export const VEIL_LOGO_DELAY_MS = 250;
-export const VEIL_FADE_MS = 220;
-export const SNAPSHOT_FADE_MS = 200;
 /** With requestVideoFrameCallback: lifts the veil if no frame callback comes. */
 export const FIRST_FRAME_SAFETY_MS = 2500;
 /** A steady reveal (a live stream's first start) waits for this many frames, */

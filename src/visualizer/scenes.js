@@ -44,8 +44,12 @@
  *             by its clock (Psychedelia's own rule, so a change is a change of
  *             shape, not a jump through time). `amount` is the share of the
  *             param's range a full source pushes; kick pulses are capped at
- *             0.6 by the flash limiter and at most 3 a second. One link per
- *             param. Every scene also gets the limiter's zoom punch.
+ *             0.6 by the flash limiter and at most 3 a second. 'thump' (the
+ *             limiter's motion-only kick and 40-118 Hz sub-bass envelope,
+ *             outside the budget) drives only scale, size, zoom, frequency
+ *             or ring width, for an 8-18 % change on a strong kick.
+ *             One link per param. Every scene also gets the limiter's zoom
+ *             punch.
  *   mood, hue tags for the shuffle (TAGS below)
  *   drift     its slow drift where not the automatic one (SCENE_DRIFT)
  *   defaults  our own starting values for some params, in place of
@@ -599,8 +603,9 @@ export const HELD_SCENES = Object.freeze({
 /** Every ported scene, held ones too (HELD_SCENES). */
 const ALL_SCENES = Object.freeze([
   scene('plasma', 'Plasma', 'Demoscene', 'plasma', 'light', 'links', () => import('./vendor/psychedelia/effects/plasma.js'), {
-    // pattern scale (a zoom of the plasma) on the kick; colour depth with the bass
-    links: [link('scale', 'kick', 0.03), link('saturation', 'bass', 0.15)],
+    // pattern scale (a zoom of the plasma) on the thump: 0.86 of 6, 14 %;
+    // colour depth with the bass
+    links: [link('scale', 'thump', 0.045), link('saturation', 'bass', 0.15)],
   }),
   scene('tunnel', 'Tunnel', 'Demoscene', 'tunnel', 'light', 'links', () => import('./vendor/psychedelia/effects/tunnel.js'), {
     // the tunnel's sway on the kick (speed, twist and colour shift are clock-scaled)
@@ -616,8 +621,8 @@ const ALL_SCENES = Object.freeze([
     // about 0.095, so our old size override 0.15 is gone.)
   }),
   scene('metaballs', 'Metaballs', 'Demoscene', 'metaballs', 'light', 'links', () => import('./vendor/psychedelia/effects/metaballs.js'), {
-    // the balls swell on the kick
-    links: [link('size', 'kick', 0.1)],
+    // the balls swell on the thump (0.0144 of 0.08, 18 %)
+    links: [link('size', 'thump', 0.08)],
   }),
   scene('voronoi', 'Voronoi Cells', 'Math', 'voronoi', 'light', 'links', () => import('./vendor/psychedelia/effects/voronoi.js'), {
     // cell walls thicken on the kick; the cell grid scales with the bass
@@ -632,9 +637,9 @@ const ALL_SCENES = Object.freeze([
     links: [link('width', 'kick', 0.12), link('tiles', 'bass', 0.04)],
   }),
   scene('quasicrystal', 'Quasicrystal', 'Patterns', 'quasicrystal', 'light', 'links', () => import('./vendor/psychedelia/effects/quasicrystal.js'), {
-    // the interference pattern zooms on the kick (its contrast is light, so
-    // it has no bass link)
-    links: [link('frequency', 'kick', 0.02)],
+    // the interference pattern zooms on the thump (2.6 of 18, 14 %; its
+    // contrast is light, so it has no bass link)
+    links: [link('frequency', 'thump', 0.045)],
   }),
   scene('islamic_stars', 'Islamic Star Patterns', 'Patterns', 'islamic-stars', 'light', 'shader', () => import('./vendor/psychedelia/effects/islamic-stars.js')),
   scene('spiral_galaxy', 'Spiral Galaxy', 'Cosmic', 'spiral-galaxy', 'light', 'shader', () => import('./vendor/psychedelia/effects/spiral-galaxy.js')),
@@ -674,7 +679,8 @@ const ALL_SCENES = Object.freeze([
     links: [link('scale', 'kick', 0.05), link('color_spread', 'bass', 0.1)],
   }),
   scene('fbm', 'Fractal Brownian Motion', 'Noise', 'fractal-brownian', 'light', 'links', () => import('./vendor/psychedelia/effects/fractal-brownian.js'), {
-    links: [link('scale', 'kick', 0.05)],
+    // its scale on the thump: 0.275 of 2, 14 %
+    links: [link('scale', 'thump', 0.05)],
   }),
   // The beat links moved zoom and blend together on the same frame and
   // could flash. The Trip Machine now drives both with its bounded orbit.
@@ -691,10 +697,12 @@ const ALL_SCENES = Object.freeze([
     links: [link('line_width', 'kick', 0.05)],
   }),
   scene('julia', 'Julia Set', 'Fractals', 'julia-set', 'medium', 'links', () => import('./vendor/psychedelia/effects/julia-set.js'), {
-    links: [link('zoom', 'kick', 0.04)],
+    // its zoom on the thump: 0.2 of 1.5, 13 %
+    links: [link('zoom', 'thump', 0.045)],
   }),
   scene('kaleidoscope', 'Kaleidoscope', 'Distortion', 'kaleidoscope', 'medium', 'links', () => import('./vendor/psychedelia/effects/kaleidoscope.js'), {
-    links: [link('zoom', 'kick', 0.05), link('vividness', 'bass', 0.15)],
+    // its zoom on the thump: 0.27 of 2, 13.5 %
+    links: [link('zoom', 'thump', 0.06), link('vividness', 'bass', 0.15)],
   }),
   scene('kleinian', 'Kleinian Group', 'Fractals', 'kleinian', 'heavy', 'links', () => import('./vendor/psychedelia/effects/kleinian.js'), {
     links: [link('zoom', 'kick', 0.03)],
@@ -739,7 +747,8 @@ const ALL_SCENES = Object.freeze([
     links: [link('zoom', 'swell', 0.03), link('power', 'bassSwell', 0.08)],
   }),
   scene('moire', 'Moire Patterns', 'Demoscene', 'moire', 'light', 'links', () => import('./vendor/psychedelia/effects/moire.js'), {
-    links: [link('ring_width', 'kick', 0.016)],
+    // ring width on the thump, kept small (interference): 0.24 of 3, 8 %
+    links: [link('ring_width', 'thump', 0.025)],
   }),
   scene('nebula', 'Nebula Flythrough', 'Cosmic', 'nebula', 'heavy', 'shader', () => import('./vendor/psychedelia/effects/nebula.js'), {
     // Its shader brightens the gas on every kick (glow x (1 + 0.4 kick) since
@@ -750,10 +759,12 @@ const ALL_SCENES = Object.freeze([
     defaults: { audio_react: 0.25 },
   }),
   scene('newton', 'Newton Fractal', 'Fractals', 'newton-fractal', 'medium', 'links', () => import('./vendor/psychedelia/effects/newton-fractal.js'), {
-    links: [link('zoom', 'kick', 0.04), link('distort', 'bass', 0.08)],
+    // its zoom on the thump: 0.2 of 1.5, 13 %
+    links: [link('zoom', 'thump', 0.045), link('distort', 'bass', 0.08)],
   }),
   scene('nova', 'Nova Fractal', 'Fractals', 'nova-fractal', 'medium', 'links', () => import('./vendor/psychedelia/effects/nova-fractal.js'), {
-    links: [link('zoom', 'kick', 0.04)],
+    // its zoom on the thump: 0.21 of 1.5, 14 %
+    links: [link('zoom', 'thump', 0.045)],
     // Its own auto morph of 0.2 looks nearly still; 0.42.
     defaults: { morph: 0.42 },
   }),
@@ -766,10 +777,12 @@ const ALL_SCENES = Object.freeze([
     defaults: { morph: 0.48 },
   }),
   scene('perlin', 'Perlin Noise', 'Noise', 'perlin-noise', 'light', 'links', () => import('./vendor/psychedelia/effects/perlin-noise.js'), {
-    links: [link('scale', 'kick', 0.04)],
+    // its scale on the thump: 0.43 of 3, 14 %
+    links: [link('scale', 'thump', 0.045)],
   }),
   scene('phoenix', 'Phoenix Fractal', 'Fractals', 'phoenix-fractal', 'medium', 'links', () => import('./vendor/psychedelia/effects/phoenix-fractal.js'), {
-    links: [link('zoom', 'kick', 0.04)],
+    // its zoom on the thump: 0.21 of 1.5, 14 %
+    links: [link('zoom', 'thump', 0.045)],
     // Its auto morph from 0.3 to 0.48: the shape keeps evolving.
     defaults: { morph: 0.48 },
   }),
@@ -783,7 +796,8 @@ const ALL_SCENES = Object.freeze([
     defaults: { lightning: 0 },
   }),
   scene('rotozoom', 'Rotozoom', 'Demoscene', 'rotozoom', 'light', 'links', () => import('./vendor/psychedelia/effects/rotozoom.js'), {
-    links: [link('scale', 'kick', 0.05)],
+    // its scale on the thump: 1.14 of 8, 14 %
+    links: [link('scale', 'thump', 0.06)],
   }),
   scene('seascape', 'Seascape', 'Nature', 'seascape', 'heavy', 'shader', () => import('./vendor/psychedelia/effects/seascape.js')),
   scene('sierpinski', 'Sierpinski', 'Fractals', 'sierpinski', 'light', 'links', () => import('./vendor/psychedelia/effects/sierpinski.js'), {

@@ -14,11 +14,20 @@ import {
 import { createFlashGate, createOverlayLayer } from './overlay-layer.js';
 import { createShaderOverlayLayer } from './shader-overlay-layer.js';
 import {
-  VISUALIZER_OVERLAY_POOLS, normalizeVisualizerOverlayFavourites,
+  VISUALIZER_OVERLAY_MOTION_SHUFFLE, VISUALIZER_OVERLAY_POOLS, normalizeVisualizerOverlayFavourites, normalizeVisualizerOverlayMotion,
 } from '../lib/visualizer-settings.js';
+import { OVERLAY_CINEMA_MODES } from './overlay-motion.js';
 import {
   formatOverlayFavourite, parseOverlayFavourite, removeOverlayFavourite, toggleOverlayFavourite,
 } from './overlay-favourites.js';
+
+/** Some overlay in `drawn` ([{ id }]) is on a canvas sheet the Motion can
+ *  move: drawn on the canvas (not a GPU shader) and not anchored to the
+ *  screen. None (no overlays yet): true, the Motion is not grayed out. */
+export function overlaysMotionApplies(drawn) {
+  const list = Array.isArray(drawn) ? drawn : [];
+  return !list.length || list.some((item) => !isGpuOverlay(item?.id) && overlayRow(item?.id) && !overlayRow(item.id).anchored);
+}
 
 /** Most overlays at quality `quality`: the canvas ones it allows
  *  (overlay-catalog.js OVERLAY_MAX_BY_QUALITY) and the GPU ones
@@ -244,19 +253,68 @@ export function overlayFavouriteComboFrom(shuffle, entry) {
   return { ...combo, favourite: entry };
 }
 
+/** The overlays' Motion (visualizerOverlayMotion) from the settings `extras`:
+ *  `choice` as chosen ('shuffle' or a mode), `active` the mode the sheets
+ *  move by now. With Shuffle, roll() picks a fresh cinematic mode
+ *  (OVERLAY_CINEMA_MODES), never the same twice running; `save(partial)`
+ *  keeps a change made by hand. */
+export function createOverlayMotionState({ extras, save, random = Math.random } = {}) {
+  let choice = normalizeVisualizerOverlayMotion(extras?.visualizerOverlayMotion);
+  const fresh = (not) => {
+    const pool = OVERLAY_CINEMA_MODES.filter((id) => id !== not);
+    const at = Math.floor((Number(random()) || 0) * pool.length);
+    return pool[Math.min(pool.length - 1, Math.max(0, at))];
+  };
+  const pick = (previous) => (choice === VISUALIZER_OVERLAY_MOTION_SHUFFLE ? fresh(previous) : choice);
+  let active = pick('');
+  return {
+    get choice() { return choice; },
+    get active() { return active; },
+    get shuffled() { return choice === VISUALIZER_OVERLAY_MOTION_SHUFFLE; },
+    /** A new overlay set: with Shuffle, a fresh mode. Returns the mode now. */
+    roll() {
+      if (choice === VISUALIZER_OVERLAY_MOTION_SHUFFLE) active = fresh(active);
+      return active;
+    },
+    /** Chosen by hand: true when it changed (saved). Shuffle rolls at once. */
+    set(value) {
+      const next = normalizeVisualizerOverlayMotion(value);
+      if (next !== value || next === choice) return false;
+      choice = next;
+      active = pick(active);
+      save?.({ visualizerOverlayMotion: choice });
+      return true;
+    },
+    /** Follow settings loaded elsewhere without saving them again. */
+    follow(next) {
+      const value = normalizeVisualizerOverlayMotion(next?.visualizerOverlayMotion);
+      if (value === choice) return false;
+      choice = value;
+      active = pick(active);
+      return true;
+    },
+  };
+}
+
 /** The saved overlay sets and the overlay shuffle's pool, from the settings
- *  `extras` (normalizeVisualizerExtras); `save(partial)` keeps a change. */
-export function createOverlayFavouritesState({ extras, save }) {
+ *  `extras` (normalizeVisualizerExtras); `save(partial)` keeps a change.
+ *  `motion` is the overlays' Motion (createOverlayMotionState), kept here
+ *  as it follows the same settings. */
+export function createOverlayFavouritesState({ extras, save, random = Math.random }) {
   const poolOf = (value) => VISUALIZER_OVERLAY_POOLS.includes(value) ? value : 'all';
   let list = normalizeVisualizerOverlayFavourites(extras?.visualizerOverlayFavourites);
   let pool = poolOf(extras?.visualizerOverlayPool);
+  const motion = createOverlayMotionState({ extras, save, random });
   return {
+    motion,
     get list() { return list.slice(); },
     get pool() { return pool; },
     /** What the overlay shuffle's next() takes. */
     context() { return { pool, favourites: list.slice() }; },
-    /** Follow settings loaded elsewhere without saving them again. */
+    /** Follow settings loaded elsewhere without saving them again. True
+     *  when the pool or the saved sets changed (the Motion follows too). */
     follow(next) {
+      motion.follow(next);
       const nextPool = poolOf(next.visualizerOverlayPool);
       const nextList = normalizeVisualizerOverlayFavourites(next.visualizerOverlayFavourites);
       const changed = nextPool !== pool || nextList.length !== list.length || nextList.some((entry, i) => entry !== list[i]);
@@ -298,9 +356,10 @@ export function createOverlayFavouritesState({ extras, save }) {
  *  limiter's output now. With the bridge's musical clock (music()), hits
  *  pass on its rhythm grid (overlay-sync.js); with `arbiter`
  *  (createFlashArbiter) they share admissions with the trigger effects. With `chain` (fx-chain.js),
- *  the GPU overlays are drawn as its passes (withShaderOverlays). */
+ *  the GPU overlays are drawn as its passes (withShaderOverlays). With
+ *  `motion` (createOverlayMotionState) the sheets move by its mode. */
 export function makeOverlayLayer({
-  canvas, doc, loadModule, bridge, sources, onError, onReady, chain = null, arbiter = null,
+  canvas, doc, loadModule, bridge, sources, onError, onReady, chain = null, arbiter = null, motion = null,
 }) {
   const gate = createFlashGate({
     reactor: () => bridge()?.reactor || null,
@@ -320,7 +379,7 @@ export function makeOverlayLayer({
     },
     onReady,
   });
-  return withShaderOverlays(layer, createShaderOverlayLayer(), chain);
+  return withShaderOverlays(layer, createShaderOverlayLayer(), chain, motion);
 }
 
 /** The canvas overlay layer (`layer`, overlay-layer.js) and the GPU one
@@ -328,8 +387,10 @@ export function makeOverlayLayer({
  *  the GPU items of each set routed to `shaders` (never to a canvas sheet)
  *  and the rest to `layer`; `shaders` stepped once per drawn frame, only
  *  while it has items, with the drift depth, trip and quality the tab gives
- *  the canvas layer. Its active layers go to `chain` (setGpuOverlays). */
-export function withShaderOverlays(layer, shaders, chain = null) {
+ *  the canvas layer. Its active layers go to `chain` (setGpuOverlays). With
+ *  `motion` (createOverlayMotionState): every new set rolls its Shuffle, and
+ *  each move takes its mode now. */
+export function withShaderOverlays(layer, shaders, chain = null, motion = null) {
   let depth = 0;
   let quality = 'medium';
   chain?.setGpuOverlays(shaders.activeLayers);
@@ -343,6 +404,7 @@ export function withShaderOverlays(layer, shaders, chain = null) {
   return Object.assign(both, {
     set(list, options = {}) {
       const all = Array.isArray(list) ? list : [];
+      if (motion && all.length) motion.roll();
       layer.set(all.filter((item) => !isGpuOverlay(item?.id)), options);
       shaders.set(all.filter((item) => isGpuOverlay(item?.id)), options);
     },
@@ -353,6 +415,7 @@ export function withShaderOverlays(layer, shaders, chain = null) {
     },
     move(bars, nextDepth) {
       depth = Number(nextDepth) || 0;
+      if (motion && layer.motionMode !== motion.active) layer.setMotionMode?.(motion.active);
       return layer.move(bars, nextDepth);
     },
     trip(next, bars, nextDepth) {

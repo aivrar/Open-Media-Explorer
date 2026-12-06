@@ -200,6 +200,15 @@ export const VISUALIZER_FX_INTENSITIES = Object.freeze(['subtle', 'normal', 'str
 /** The overlay shuffle's densities (visualizer/overlay-density.js
  *  OVERLAY_DENSITY_MODES; kept here too: this file imports nothing). */
 export const VISUALIZER_OVERLAY_DENSITIES = Object.freeze(['normal', 'wild']);
+/** How the overlay sheets move (visualizer/overlay-motion.js
+ *  OVERLAY_MOTION_MODES; kept here too: this file imports nothing). Shuffle
+ *  rolls a cinematic one at every new overlay set. */
+export const VISUALIZER_OVERLAY_MOTIONS = Object.freeze(['gentle', 'zoom', 'orbit', 'roll', 'pulse']);
+export const VISUALIZER_OVERLAY_MOTION_SHUFFLE = 'shuffle';
+/** The overlays' Motion: Shuffle or one of VISUALIZER_OVERLAY_MOTIONS (else 'gentle'). */
+export function normalizeVisualizerOverlayMotion(value) {
+  return value === VISUALIZER_OVERLAY_MOTION_SHUFFLE || VISUALIZER_OVERLAY_MOTIONS.includes(value) ? value : 'gentle';
+}
 export const DEFAULT_VISUALIZER_FX_INTENSITY = 'normal';
 /** When the FX shuffle changes them: with each scene, or every N bars. */
 export const VISUALIZER_FX_TIMINGS = Object.freeze(['scene', 4, 8, 16]);
@@ -434,13 +443,238 @@ export function normalizeVisualizerOverlayStyles(value) {
 }
 
 /** The sections of the Visualizer's side panel, in its order. */
-export const VISUALIZER_PANEL_SECTIONS = Object.freeze(['scene', 'shuffle', 'fx', 'ov', 'picture']);
+export const VISUALIZER_PANEL_SECTIONS = Object.freeze(['scene', 'clips', 'shuffle', 'fx', 'ov', 'model3d', 'picture']);
+
+/** Clip Scenes (visualizer/clip-controller.js): short muted video clips drawn
+ *  through a stylized shader in place of, or between, the scenes. Off
+ *  ('scenes') by default, so nothing changes until it is chosen. */
+export const VISUALIZER_CLIP_MODES = Object.freeze(['scenes', 'clips', 'mix', 'blend']);
+/** Look, Framing and Blend may each be Shuffle: a fresh choice on every clip cut. */
+export const VISUALIZER_CLIP_SHUFFLE = 'shuffle';
+/** Blend mode: layer blend modes (as in a video editor) of the clip over the scene. */
+export const VISUALIZER_CLIP_BLENDS = Object.freeze(['screen', 'add', 'overlay', 'multiply', 'difference', 'lighten', 'darken', 'normal']);
+export const VISUALIZER_CLIP_BLEND_CHOICES = Object.freeze([...VISUALIZER_CLIP_BLENDS, VISUALIZER_CLIP_SHUFFLE]);
+export const DEFAULT_VISUALIZER_CLIP_BLEND = 'screen';
+/** Blend looks saved by earlier releases, and what they become. */
+const LEGACY_CLIP_BLENDS = Object.freeze({ alpha: 'normal', silhouette: 'multiply' });
+/** Framing: Fill the window, Mirror fill (whole clip centered, the rest
+ *  mirrored) or Fit the whole clip. */
+export const VISUALIZER_CLIP_FITS = Object.freeze(['fill', 'mirror', 'fit']);
+export const VISUALIZER_CLIP_FIT_CHOICES = Object.freeze([...VISUALIZER_CLIP_FITS, VISUALIZER_CLIP_SHUFFLE]);
+export const DEFAULT_VISUALIZER_CLIP_FIT = 'fill';
+export const VISUALIZER_CLIP_BLEND_MIN = 15;
+export const VISUALIZER_CLIP_BLEND_MAX = 100;
+export const VISUALIZER_CLIP_BLEND_STEP = 5;
+export const DEFAULT_VISUALIZER_CLIP_BLEND_AMOUNT = 70;
+/** A blend look (or Shuffle); older saved looks upgraded; else Screen. */
+export function normalizeVisualizerClipBlend(value) {
+  if (typeof value === 'string' && LEGACY_CLIP_BLENDS[value]) return LEGACY_CLIP_BLENDS[value];
+  return VISUALIZER_CLIP_BLEND_CHOICES.includes(value) ? value : DEFAULT_VISUALIZER_CLIP_BLEND;
+}
+/** A framing (or Shuffle); else Fill. */
+export function normalizeVisualizerClipFit(value) {
+  return VISUALIZER_CLIP_FIT_CHOICES.includes(value) ? value : DEFAULT_VISUALIZER_CLIP_FIT;
+}
+/** A whole percent from 15 to 100 (out of range: the nearest end; not a
+ *  number: 70). */
+export function normalizeVisualizerClipBlendAmount(value) {
+  const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  if (typeof number !== 'number' || !Number.isFinite(number)) return DEFAULT_VISUALIZER_CLIP_BLEND_AMOUNT;
+  const whole = Math.round(number);
+  return Math.min(VISUALIZER_CLIP_BLEND_MAX, Math.max(VISUALIZER_CLIP_BLEND_MIN, whole));
+}
+export const VISUALIZER_CLIP_STYLES = Object.freeze(['vivid', 'neon_edge', 'thermal', 'diff_glow', 'poster_crt', 'kaleido']);
+export const VISUALIZER_CLIP_STYLE_CHOICES = Object.freeze([...VISUALIZER_CLIP_STYLES, VISUALIZER_CLIP_SHUFFLE]);
+export const VISUALIZER_CLIP_SOURCES = Object.freeze(['all', 'internet-archive', 'nasa', 'wikimedia', 'peertube', 'computer']);
+/** The sources "Search in" can toggle, and those on by default (PeerTube and
+ *  Computer only when chosen). */
+export const VISUALIZER_CLIP_SOURCE_IDS = Object.freeze(['internet-archive', 'nasa', 'wikimedia', 'peertube', 'computer']);
+export const DEFAULT_VISUALIZER_CLIP_SOURCES = Object.freeze(['internet-archive', 'nasa', 'wikimedia']);
+/** The sources searched: known ids, each once, in the canonical order, never
+ *  none. Without a list, the single source saved by earlier releases
+ *  (`legacySingle`: 'all' or one id) is used. */
+export function normalizeVisualizerClipSources(value, legacySingle) {
+  if (Array.isArray(value)) {
+    const out = VISUALIZER_CLIP_SOURCE_IDS.filter((id) => value.includes(id));
+    return out.length ? out : DEFAULT_VISUALIZER_CLIP_SOURCES.slice();
+  }
+  if (typeof legacySingle === 'string' && VISUALIZER_CLIP_SOURCE_IDS.includes(legacySingle)) return [legacySingle];
+  return DEFAULT_VISUALIZER_CLIP_SOURCES.slice();
+}
+/** A look (or Shuffle); else Neon Edge. */
+export function normalizeVisualizerClipStyle(value) {
+  return VISUALIZER_CLIP_STYLE_CHOICES.includes(value) ? value : DEFAULT_VISUALIZER_CLIP_STYLE;
+}
+export const VISUALIZER_CLIP_POOLS = Object.freeze(['search', 'saved']);
+export const VISUALIZER_CLIP_BARS = Object.freeze([8, 16, 32]);
+export const VISUALIZER_CLIP_SAVED_MAX = 64;
+export const VISUALIZER_CLIP_HIDDEN_MAX = 256;
+export const DEFAULT_VISUALIZER_CLIP_MODE = 'scenes';
+export const DEFAULT_VISUALIZER_CLIP_STYLE = 'neon_edge';
+export const DEFAULT_VISUALIZER_CLIP_BARS = 16;
+const CLIP_QUERY_MAX = 120;
+
+/** A trimmed string of at most `most` characters, or '' (not a string,
+ *  or longer than `most`). */
+function boundedText(value, most) {
+  if (typeof value !== 'string') return '';
+  const text = value.trim();
+  return text.length <= most ? text : '';
+}
+
+/** One saved clip ({ id, source, title, url, identifier, thumb }), or null. */
+function normalizeClip(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const id = boundedText(value.id, 180);
+  const source = typeof value.source === 'string' ? value.source : '';
+  if (!id || source === 'all' || !VISUALIZER_CLIP_SOURCES.includes(source)) return null;
+  const title = typeof value.title === 'string' ? value.title.trim().slice(0, 160) : '';
+  const url = boundedText(value.url, 1024);
+  if (url && !/^(https:\/\/|http:\/\/|\/api\/)/.test(url)) return null;
+  return {
+    id,
+    source,
+    title: title || id,
+    url,
+    identifier: boundedText(value.identifier, 200),
+    thumb: boundedText(value.thumb, 1024),
+  };
+}
+
+/** The curated clip list ("My Clips"): well-formed clips, each id once,
+ *  oldest first, at most VISUALIZER_CLIP_SAVED_MAX. */
+export function normalizeVisualizerClipSaved(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of value) {
+    if (out.length >= VISUALIZER_CLIP_SAVED_MAX) break;
+    const clip = normalizeClip(item);
+    if (!clip || seen.has(clip.id)) continue;
+    seen.add(clip.id);
+    out.push(clip);
+  }
+  return out;
+}
+
+/** Clip ids hidden by hand (never shown again): unique, at most
+ *  VISUALIZER_CLIP_HIDDEN_MAX (the newest kept). */
+export function normalizeVisualizerClipHidden(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const item of value) {
+    const id = boundedText(item, 180);
+    if (id && !out.includes(id)) out.push(id);
+  }
+  return out.length > VISUALIZER_CLIP_HIDDEN_MAX ? out.slice(out.length - VISUALIZER_CLIP_HIDDEN_MAX) : out;
+}
 
 /** The side panel's folded sections: known ids, each once, in the panel's
  *  order. Anything else is dropped (none: every section open). */
 export function normalizeVisualizerFolded(value) {
   if (!Array.isArray(value)) return [];
   return VISUALIZER_PANEL_SECTIONS.filter((id) => value.includes(id));
+}
+
+/** 3D Overlays (visualizer/model3d-controller.js): real 3D models drawn over
+ *  the picture, spinning and morphing with the music. Off by default. */
+export const VISUALIZER_3D_SHUFFLE = 'shuffle';
+export const VISUALIZER_3D_SOURCES = Object.freeze(['builtin', 'internet-archive', 'wikimedia', 'polyhaven']);
+export const DEFAULT_VISUALIZER_3D_SOURCES = Object.freeze(['builtin', 'internet-archive', 'wikimedia']);
+export const VISUALIZER_3D_STYLES = Object.freeze([
+  'chrome', 'wireframe', 'hologram', 'thermal', 'glass', 'synthwave', 'gold', 'xray', 'comic', 'plasma', 'original',
+]);
+export const VISUALIZER_3D_DANCES = Object.freeze([
+  'flyby', 'deep_zoom', 'stage_sweep', 'bounce_stage', 'kaleido_ring', 'vortex_tunnel', 'trio_dance', 'swarm_flyby', 'meteor_shower', 'mirror_wave',
+  'swoop', 'groove', 'orbit', 'helix', 'pendulum', 'twist', 'turntable',
+]);
+export const VISUALIZER_3D_MORPHS = Object.freeze(['pulse', 'wave', 'twist', 'crystal', 'morph', 'clean']);
+export const VISUALIZER_3D_POOLS = Object.freeze(['search', 'saved']);
+export const VISUALIZER_3D_BARS = Object.freeze([8, 16, 32]);
+export const VISUALIZER_3D_OPACITY_MIN = 30;
+export const VISUALIZER_3D_OPACITY_MAX = 100;
+export const VISUALIZER_3D_OPACITY_STEP = 5;
+export const DEFAULT_VISUALIZER_3D_OPACITY = 90;
+export const VISUALIZER_3D_SAVED_MAX = 64;
+export const VISUALIZER_3D_HIDDEN_MAX = 256;
+const MODEL3D_QUERY_MAX = 120;
+const MODEL3D_SAVED_SOURCES = Object.freeze([...VISUALIZER_3D_SOURCES]);
+const MODEL3D_FORMATS = Object.freeze(['builtin', 'glb', 'stl']);
+
+/** A choice from `list` or Shuffle; else `fallback`. */
+function choiceOrShuffle(value, list, fallback) {
+  return value === VISUALIZER_3D_SHUFFLE || list.includes(value) ? value : fallback;
+}
+/** The 3D sources searched: known ids, each once, in the canonical order, never none. */
+export function normalizeVisualizer3dSources(value) {
+  if (!Array.isArray(value)) return DEFAULT_VISUALIZER_3D_SOURCES.slice();
+  const out = VISUALIZER_3D_SOURCES.filter((id) => value.includes(id));
+  return out.length ? out : DEFAULT_VISUALIZER_3D_SOURCES.slice();
+}
+function boundedPercent(value, min, max, step, fallback) {
+  const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  if (typeof number !== 'number' || !Number.isFinite(number)) return fallback;
+  const snapped = Math.round(number / step) * step;
+  return Math.min(max, Math.max(min, snapped));
+}
+/** The 3D model's strength: 30..100 percent in steps of 5 (else 90). */
+export function normalizeVisualizer3dOpacity(value) {
+  return boundedPercent(value, VISUALIZER_3D_OPACITY_MIN, VISUALIZER_3D_OPACITY_MAX, VISUALIZER_3D_OPACITY_STEP, DEFAULT_VISUALIZER_3D_OPACITY);
+}
+/** One saved 3D model ({ id, source, title, url, format, identifier }), or null. */
+function normalizeModel3d(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const id = boundedText(value.id, 200);
+  const source = typeof value.source === 'string' ? value.source : '';
+  if (!id || !MODEL3D_SAVED_SOURCES.includes(source)) return null;
+  const url = boundedText(value.url, 1024);
+  if (url && !/^https:\/\//.test(url)) return null;
+  const title = typeof value.title === 'string' ? value.title.trim().slice(0, 160) : '';
+  const format = MODEL3D_FORMATS.includes(value.format) ? value.format : (source === 'builtin' ? 'builtin' : 'glb');
+  return {
+    id, source, title: title || id, url, format, identifier: boundedText(value.identifier, 200),
+  };
+}
+/** My 3D Models: well-formed, each id once, oldest first, at most 64. */
+export function normalizeVisualizer3dSaved(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of value) {
+    if (out.length >= VISUALIZER_3D_SAVED_MAX) break;
+    const model = normalizeModel3d(item);
+    if (!model || seen.has(model.id)) continue;
+    seen.add(model.id);
+    out.push(model);
+  }
+  return out;
+}
+/** 3D model ids hidden by hand: unique, at most 256 (the newest kept). */
+export function normalizeVisualizer3dHidden(value) {
+  if (!Array.isArray(value)) return [];
+  const newest = new Set();
+  for (let at = value.length - 1; at >= 0 && newest.size < VISUALIZER_3D_HIDDEN_MAX; at -= 1) {
+    const id = boundedText(value[at], 200);
+    if (id) newest.add(id);
+  }
+  return [...newest].reverse();
+}
+/** Every visualizer3d* setting, normalized (normalizeVisualizerExtras). */
+function visualizer3dFields(value) {
+  const bars = Number(value.visualizer3dBars);
+  return {
+    visualizer3dOn: value.visualizer3dOn === true,
+    visualizer3dSources: normalizeVisualizer3dSources(value.visualizer3dSources),
+    visualizer3dStyle: choiceOrShuffle(value.visualizer3dStyle, VISUALIZER_3D_STYLES, 'chrome'),
+    visualizer3dDance: choiceOrShuffle(value.visualizer3dDance, VISUALIZER_3D_DANCES, 'shuffle'),
+    visualizer3dMorph: choiceOrShuffle(value.visualizer3dMorph, VISUALIZER_3D_MORPHS, 'pulse'),
+    visualizer3dPool: VISUALIZER_3D_POOLS.includes(value.visualizer3dPool) ? value.visualizer3dPool : 'search',
+    visualizer3dBars: VISUALIZER_3D_BARS.includes(bars) ? bars : 16,
+    visualizer3dOpacity: normalizeVisualizer3dOpacity(value.visualizer3dOpacity),
+    visualizer3dQuery: typeof value.visualizer3dQuery === 'string' ? value.visualizer3dQuery.trim().slice(0, MODEL3D_QUERY_MAX) : '',
+    visualizer3dSaved: normalizeVisualizer3dSaved(value.visualizer3dSaved),
+    visualizer3dHidden: normalizeVisualizer3dHidden(value.visualizer3dHidden),
+  };
 }
 
 function normalizeFxTiming(value) {
@@ -490,14 +724,35 @@ function normalizeFxTiming(value) {
  *                             normalizeVisualizerOverlayFavourites)
  *    visualizerOverlayPool    the overlay shuffle draws from 'all' |
  *                             'favourites' (the saved sets; default all)
- *    visualizerDrift          slow drift of the scene's, the effects' and
+ *    visualizerOverlayMotion  how the overlay sheets move: 'gentle' (default)
+ *                             | 'zoom' | 'orbit' | 'roll' | 'pulse' | 'shuffle'
+ *    visualizerDrift         slow drift of the scene's, the effects' and
  *                             the overlays' settings (drift.js,
  *                             overlay-drift.js; default on)
  *    visualizerFolded         the side panel's folded sections (default
- *                             none: every section open) */
+ *                             none: every section open)
+ *    visualizerClipMode       'scenes' (default) | 'clips' | 'mix' | 'blend'
+ *    visualizerClipBlend      Blend mode's layer blend (VISUALIZER_CLIP_BLENDS
+ *                             or 'shuffle'; 'alpha' and 'silhouette' upgraded)
+ *    visualizerClipBlendAmount  Blend mode's clip strength, 15..100 percent
+ *    visualizerClipStyle      the clips' look (VISUALIZER_CLIP_STYLES or 'shuffle')
+ *    visualizerClipFit        the clips' framing (VISUALIZER_CLIP_FITS or
+ *                             'shuffle', default 'fill')
+ *    visualizerClipSources    the sources searched (normalizeVisualizerClipSources)
+ *    visualizerClipSource     the same for earlier releases: the one source,
+ *                             or 'all' (default)
+ *    visualizerClipQuery      the last clip search (at most 120 characters)
+ *    visualizerClipPool       'search' (Free-Flow) | 'saved' (My Clips)
+ *    visualizerClipSaved      My Clips (normalizeVisualizerClipSaved)
+ *    visualizerClipHidden     clip ids hidden by hand
+ *    visualizerClipBars       8 | 16 | 32 bars between clips
+ *    visualizer3d*            3D Overlays (visualizer3dFields): on, sources,
+ *                             look, dance, morph, pool, bars, strength,
+ *                             query, My 3D Models, hidden ids */
 export function normalizeVisualizerExtras(source = {}) {
   const value = source || {};
   const bars = Number(value.visualizerShuffleBars);
+  const clipBars = Number(value.visualizerClipBars);
   const favourites = visualizerFavouriteFields(value.visualizerFavourites, value.visualizerFavouritesAll);
   const overlaySet = visualizerOverlaySetToSave(mergedVisualizerOverlaySet(value.visualizerOverlaySet, value.visualizerOverlaySetAll));
   return {
@@ -527,9 +782,23 @@ export function normalizeVisualizerExtras(source = {}) {
     visualizerOverlayStyles: normalizeVisualizerOverlayStyles(value.visualizerOverlayStyles),
     visualizerOverlayFavourites: normalizeVisualizerOverlayFavourites(value.visualizerOverlayFavourites),
     visualizerOverlayPool: VISUALIZER_OVERLAY_POOLS.includes(value.visualizerOverlayPool) ? value.visualizerOverlayPool : 'all',
+    visualizerOverlayMotion: normalizeVisualizerOverlayMotion(value.visualizerOverlayMotion),
     // Only an explicit false turns it off.
     visualizerDrift: value.visualizerDrift !== false,
     visualizerColorTravel: value.visualizerColorTravel !== false,
     visualizerFolded: normalizeVisualizerFolded(value.visualizerFolded),
+    visualizerClipMode: VISUALIZER_CLIP_MODES.includes(value.visualizerClipMode) ? value.visualizerClipMode : DEFAULT_VISUALIZER_CLIP_MODE,
+    visualizerClipStyle: normalizeVisualizerClipStyle(value.visualizerClipStyle),
+    visualizerClipSource: VISUALIZER_CLIP_SOURCES.includes(value.visualizerClipSource) ? value.visualizerClipSource : 'all',
+    visualizerClipSources: normalizeVisualizerClipSources(value.visualizerClipSources, value.visualizerClipSource),
+    visualizerClipQuery: typeof value.visualizerClipQuery === 'string' ? value.visualizerClipQuery.trim().slice(0, CLIP_QUERY_MAX) : '',
+    visualizerClipPool: VISUALIZER_CLIP_POOLS.includes(value.visualizerClipPool) ? value.visualizerClipPool : 'search',
+    visualizerClipSaved: normalizeVisualizerClipSaved(value.visualizerClipSaved),
+    visualizerClipHidden: normalizeVisualizerClipHidden(value.visualizerClipHidden),
+    visualizerClipBars: VISUALIZER_CLIP_BARS.includes(clipBars) ? clipBars : DEFAULT_VISUALIZER_CLIP_BARS,
+    visualizerClipBlend: normalizeVisualizerClipBlend(value.visualizerClipBlend),
+    visualizerClipBlendAmount: normalizeVisualizerClipBlendAmount(value.visualizerClipBlendAmount),
+    visualizerClipFit: normalizeVisualizerClipFit(value.visualizerClipFit),
+    ...visualizer3dFields(value),
   };
 }

@@ -385,7 +385,7 @@ test('Starfield is a dark sky with small stars and Tunnel shows its walls, at Ps
 
 /* ---------------- Moving with the music ---------------- */
 
-test('the zoom punch: from the limited kick and bass, capped and eased, and back to 1 at rest', () => {
+test('the zoom punch: from the thump and the limited bass, capped and eased, and back to 1 at rest', () => {
   const limiter = createFlashLimiter();
   const quiet = {
     kick: 0, snare: 0, hat: 0, beat: 0, flash: 0, bass: 0, mid: 0, high: 0, level: 0, speed: 1,
@@ -448,7 +448,7 @@ test('our link table: every \'links\' scene moves shape, size or colour with the
   const renderer = createSceneRenderer({ canvas: { width: 16, height: 9 }, gl, mode: 'webgl2' });
   const bridge = createReactorBridge({ EffectRegistry: renderer.engine.EffectRegistry });
   const sources = {
-    kick: 0.6, snare: 0, hat: 0, beat: 0, bass: 0.3, mid: 0, high: 0, level: 0, swell: 0.5, bassSwell: 0.5,
+    kick: 0.6, snare: 0, hat: 0, beat: 0, bass: 0.3, mid: 0, high: 0, level: 0, swell: 0.5, bassSwell: 0.5, thump: 0.6,
   };
   let kicked = 0;
   let tables = 0;
@@ -463,7 +463,7 @@ test('our link table: every \'links\' scene moves shape, size or colour with the
     tables += 1;
     assert.equal(links.length, scene.links.length, `${scene.id}: every link usable`);
     assert.equal(new Set(links.map((row) => row.param)).size, links.length, `${scene.id}: one link per param`);
-    kicked += links.some((row) => row.source === 'kick') ? 1 : 0;
+    kicked += links.some((row) => row.source === 'kick' || row.source === 'thump') ? 1 : 0;
     for (const row of links) {
       assert.equal(linkRuleViolation(def, def.params.find((p) => p.name === row.param)), null, `${scene.id}.${row.param} passes the rule`);
       assert.ok(!/glow|bright|exposure|intensity|lights|flash|contrast|gain/.test(row.param), `${scene.id}.${row.param} is not a light param`);
@@ -471,12 +471,30 @@ test('our link table: every \'links\' scene moves shape, size or colour with the
       assert.ok(!clockScaled(def.shader, row.param), `${scene.id}.${row.param} is not multiplied by the clock`);
       assert.ok(!(def.specialize || []).includes(row.param), `${scene.id}.${row.param} is a uniform`);
       // The beat, the bass, or the slow swell (swell.js) for a scene that
-      // should breathe rather than twitch.
-      assert.ok(['kick', 'bass', 'swell', 'bassSwell'].includes(row.source));
+      // should breathe rather than twitch; the motion-only thump only on
+      // scale, size, zoom or frequency.
+      assert.ok(['kick', 'bass', 'swell', 'bassSwell', 'thump'].includes(row.source));
+      if (row.source === 'thump') assert.ok(/scale|size|zoom|frequency|width/.test(row.param), `${scene.id}.${row.param}: thump moves size only`);
     }
-    renderer.useSceneNow(def, links);
+    renderer.useSceneNow(def, links, scene.defaults);
     renderer.draw({ time: 1, audio: {}, beat: {}, sources: null });
     const rest = new Map(links.map((row) => [row.param, gl.uniforms.get(`u_${row.param}`)[0]]));
+    const thumpRows = links.filter((row) => row.source === 'thump');
+    if (thumpRows.length || scene.id === 'voronoi') {
+      renderer.draw({ time: 1, audio: {}, beat: {}, sources: { thump: 1 } });
+      for (const row of links) {
+        const base = rest.get(row.param);
+        const moved = gl.uniforms.get(`u_${row.param}`)[0];
+        if (row.source === 'thump') {
+          const expected = base + row.amount * row.span;
+          assert.ok(Math.abs(moved - expected) < 1e-9, `${scene.id}.${row.param} reaches its full thump`);
+          assert.ok(moved > row.min + 0.05 * row.span && moved < row.max - 0.05 * row.span,
+            `${scene.id}.${row.param} at ${moved} stays inside [${row.min}, ${row.max}]`);
+        } else {
+          assert.equal(moved, base, `${scene.id}.${row.param} ignores thump`);
+        }
+      }
+    }
     renderer.draw({ time: 1, audio: {}, beat: {}, sources });
     for (const row of links) {
       const base = rest.get(row.param);
@@ -485,7 +503,7 @@ test('our link table: every \'links\' scene moves shape, size or colour with the
       assert.ok((moved - base) / Math.abs(base) >= 0.025, `${scene.id}.${row.param}: ${base} -> ${moved} on a limited ${row.source}`);
     }
   }
-  // Most move on the kick; a few have only a colour link on the bass.
+  // Most move on the kick or the thump; a few have only a colour link on the bass.
   assert.ok(kicked >= tables - 2, `${kicked} of ${tables} move on the kick`);
   renderer.destroy();
 });

@@ -49,6 +49,15 @@ export function tripFrame(ctx, env, cx, cy) {
   ctx.translate(-cx, -cy);
 }
 const clamp = (value, lo, hi) => (value < lo ? lo : (value > hi ? hi : value));
+/** How fast an overlay's size follows the thump (s): crisp, on the beat. */
+export const THUMP_EASE_S = 0.16;
+/** The thump an overlay's size breathes with (0..1): the limiter's motion-only
+ *  thump (flash-limiter.js), else `fallback` (the bass or the kick) where
+ *  none is given. Size only: never light. */
+export function thumpOf(sources, fallback = 'bass') {
+  const value = Number.isFinite(sources?.thump) ? sources.thump : sources?.[fallback];
+  return Number.isFinite(value) ? clamp(value, 0, 1) : 0;
+}
 /** Eased towards `target` with time constant `tau` (s) over `dt` (s). */
 const ease = (value, target, dt, tau) => value + (target - value) * (1 - Math.exp(-Math.max(0, dt) / tau));
 const hsl = (hue, light, alpha) => `hsla(${(((hue % 360) + 360) % 360).toFixed(1)},90%,${light}%,${alpha.toFixed(3)})`;
@@ -70,7 +79,7 @@ const petals = {
   create: () => ({ open: 0 }),
   draw(ctx, st, env) {
     const { w, h, time, values } = env;
-    st.open = ease(st.open, clamp(env.sources.bass || 0, 0, 1), env.dt, 0.5);
+    st.open = ease(st.open, thumpOf(env.sources), env.dt, THUMP_EASE_S);
     const cx = w / 2;
     const cy = h / 2;
     const R = Math.min(w, h) * 0.46 * values.size;
@@ -157,7 +166,7 @@ const dotSpiral = {
   create: () => ({ push: 0 }),
   draw(ctx, st, env) {
     const { w, h, time, values } = env;
-    st.push = ease(st.push, clamp(env.sources.kick || 0, 0, 1), env.dt, 0.15);
+    st.push = ease(st.push, thumpOf(env.sources, 'kick'), env.dt, THUMP_EASE_S);
     const n = Math.max(40, Math.round(160 * env.detail));
     const R = Math.min(w, h) * 0.48 * values.size * (1 + 0.06 * st.push);
     const spin = advancePhase(st, 't', time, env.dt, values.speed) * 0.25;
@@ -221,7 +230,7 @@ const starburst = {
   create: () => ({ reach: 0 }),
   draw(ctx, st, env) {
     const { w, h, time, values } = env;
-    st.reach = ease(st.reach, clamp(env.sources.bass || 0, 0, 1), env.dt, 0.8);
+    st.reach = ease(st.reach, thumpOf(env.sources), env.dt, THUMP_EASE_S);
     const rays = env.detail < 0.6 ? 16 : 24;
     const R = Math.hypot(w, h) * 0.5 * (0.45 + 0.55 * values.size) * (0.9 + 0.1 * st.reach);
     const phase = advancePhase(st, 't', time, env.dt, values.speed);
@@ -524,7 +533,7 @@ const ripples = {
   create: () => ({ swell: 0 }),
   draw(ctx, st, env) {
     const { w, h, time, values } = env;
-    st.swell = ease(st.swell, clamp(env.sources.bass || 0, 0, 1), env.dt, 0.8);
+    st.swell = ease(st.swell, thumpOf(env.sources), env.dt, THUMP_EASE_S);
     const rings = env.detail < 0.6 ? 4 : 6;
     const R = Math.hypot(w, h) * 0.5 * (0.5 + 0.5 * values.size) * (1 + 0.06 * st.swell);
     const flow = advancePhase(st, 't', time, env.dt, values.speed) * 0.05;
@@ -623,11 +632,13 @@ export const HELD_OVERLAY_PATTERNS = Object.freeze({ ripples, fireflies, orbits 
 function filigree(draw) {
   return {
     params: PARAMS,
-    create: () => ({ bass: 0, mid: 0, high: 0 }),
+    create: () => ({ bass: 0, mid: 0, high: 0, thump: 0 }),
     draw(ctx, st, env) {
-      st.bass = ease(st.bass, env.sources.bass || 0, env.dt, 0.65);
-      st.mid = ease(st.mid, env.sources.mid || 0, env.dt, 0.48);
-      st.high = ease(st.high, env.sources.high || 0, env.dt, 0.40);
+      const { sources, dt } = env;
+      st.bass = ease(st.bass, sources?.bass || 0, dt, 0.65);
+      st.thump = ease(st.thump, thumpOf(sources), dt, THUMP_EASE_S);
+      st.mid = ease(st.mid, sources?.mid || 0, dt, 0.48);
+      st.high = ease(st.high, sources?.high || 0, dt, 0.40);
       const radius = Math.min(env.w, env.h) * 0.45 * env.values.size;
       ctx.save();
       ctx.translate(env.w / 2, env.h / 2);
@@ -645,7 +656,7 @@ const chromaMandala = filigree((ctx, st, env, r, t) => {
     const petals = 8 + 4*k;
     const turn = (k % 2 ? -1 : 1) * (t*0.075 + 0.12*st.mid);
     const inner = r*(k+0.4)/(rings+1);
-    const outer = r*(k+1.6)/(rings+1)*(1+0.045*st.bass);
+    const outer = r*(k+1.6)/(rings+1)*(1+0.045*st.thump);
     ctx.save();
     ctx.rotate(turn);
     ctx.beginPath();
@@ -668,7 +679,7 @@ const chromaMandala = filigree((ctx, st, env, r, t) => {
 
 const flowerOfLife = filigree((ctx, st, env, r, t) => {
   const shells = Math.round(1 + 2*env.detail);
-  const unit = r/(shells+1)*(0.93 + 0.07*st.bass);
+  const unit = r/(shells+1)*(0.93 + 0.07*st.thump);
   ctx.rotate(t*0.035);
   for (let shell = 0; shell <= shells; shell += 1) {
     ctx.beginPath();
@@ -713,7 +724,7 @@ const beatHalos = {
     const hit = env.trigger(1);
     const { time } = env;
     const life = 1.65;
-    st.swell = ease(st.swell, env.sources.bass || 0, env.dt, 0.7);
+    st.swell = ease(st.swell, thumpOf(env.sources), env.dt, THUMP_EASE_S);
     st.rings = st.rings.filter((at) => time >= at && time-at < life);
     if (hit) {
       if (st.count !== null && hit.count > st.count) st.rings.push(time);
@@ -725,7 +736,7 @@ const beatHalos = {
       const alpha = 0.42*Math.sin(Math.PI*u)**2;
       if (alpha < 0.001) continue;
       for (let k = 0; k < bands; k += 1) {
-        const radius = Math.min(env.w,env.h)*env.values.size*(0.06+0.02*k+u*(0.22+0.11*env.values.speed+0.02*st.swell));
+        const radius = Math.min(env.w,env.h)*env.values.size*(0.06+0.02*k+u*(0.22+0.11*env.values.speed))*(1+0.04*st.swell);
         ctx.beginPath();
         ctx.arc(env.w/2, env.h/2, radius, 0, TAU);
         ctx.lineWidth = Math.min(1.4, 1.4*lineScale(env));
@@ -926,9 +937,9 @@ const sonicFrame = filigree((ctx, st, env, r, t) => {
     ctx.scale(corner%2 ? -1 : 1, corner < 2 ? 1 : -1);
     ctx.translate(-env.w/2,-env.h/2);
     for (let k = 0; k < shells; k++) {
-      const inset = margin*(1+0.52*k+0.10*st.bass);
+      const inset = margin*(1+0.52*k+0.10*st.thump);
       const cut = r*(0.10+0.030*k+0.015*st.high);
-      const reach = 0.29+0.04*Math.sin(t*0.32+k)+0.045*st.bass;
+      const reach = 0.29+0.04*Math.sin(t*0.32+k)+0.045*st.thump;
       ctx.beginPath();
       ctx.moveTo(env.w*reach,inset);
       ctx.lineTo(inset+cut,inset);
@@ -1002,7 +1013,7 @@ const gothicRosette = ornament((ctx, st, env, r, t, style) => {
   ctx.rotate(0.036*t);
   for (let tier = 0; tier < Math.round(2+env.detail); tier++) {
     const outer = r*(0.98-0.29*tier), inner = 0.20*outer;
-    const width = outer*(0.72+0.05*Math.sin(0.42*t)+0.05*st.bass)/petals;
+    const width = outer*(0.72+0.05*Math.sin(0.42*t)+0.05*st.thump)/petals;
     ctx.beginPath();
     ctx.arc(0, 0, outer, 0, TAU);
     for (let j = 0; j < petals; j++) {
@@ -1091,7 +1102,7 @@ const mobiusRibbons = ornament((ctx, st, env, r, t, style) => {
       for (let k = 0; k <= steps; k++) {
         const a = TAU*k/steps;
         const x = r*(1.2*Math.cos(a) + rail*0.035*Math.cos(2*a+shift));
-        const y = r*((0.37+0.04*st.bass)*Math.sin(2*a) + 0.14*Math.sin(a+shift)
+        const y = r*((0.37+0.04*st.thump)*Math.sin(2*a) + 0.14*Math.sin(a+shift)
           + rail*0.055*Math.cos(a+shift));
         if (!k) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);

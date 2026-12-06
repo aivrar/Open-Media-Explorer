@@ -937,11 +937,6 @@ export function mixedFavoriteStops(
   });
 }
 
-export function mixedFavoriteGroups(favorites = getState().favorites) {
-  const { counts } = favoriteGroupCounts(favorites || []);
-  return favoriteGroupsSnapshot().groups.filter((group) => (counts.get(group.id) || 0) > 0);
-}
-
 function hasFavoritesBand() {
   return mixedFavoriteStops(getState().favorites, { settings: getState().settings }).length > 0;
 }

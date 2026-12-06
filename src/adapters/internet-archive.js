@@ -36,7 +36,7 @@ const ALLOW_EMPTY_COLLECTIONS = new Set(['fedflix', 'tvnews']);
 const META_CACHE_MAX = 128;
 const metaCache = new Map(); // identifier -> pending or completed metadata request
 
-// Token-bucket rate limit — spec §3.2.3 asks for max 5 requests/sec.
+// Token-bucket rate limit: spec 3.2.3 asks for max 5 requests/sec.
 const RATE_WINDOW_MS = 1000;
 const RATE_MAX = 5;
 const rateWindow = [];
@@ -236,15 +236,15 @@ function toItemFromDoc(doc) {
 }
 
 /**
- * Lazy resolver — fetches the per-identifier metadata to discover the playable
- * file, then sets stream_url. Spec §3.2.3 prescribes fetching metadata "once"
+ * Lazy resolver: fetches the per-identifier metadata to discover the playable
+ * file, then sets stream_url. Spec 3.2.3 prescribes fetching metadata "once"
  * per item; we cache by identifier so concurrent resolves dedupe naturally.
  */
 export async function resolveStream(item, opts = {}) {
   if (!item || !item._extra?.needsResolve) return item;
   const meta = await fetchMetadata(item._extra.identifier, opts);
   const first = item.type === 'video'
-    ? playableFiles(meta, VIDEO_EXTS).sort(compareFormats).map((file) => ({
+    ? playableFiles(meta, opts.videoExtensions || VIDEO_EXTS).sort(compareFormats).map((file) => ({
       url: fileUrl(item._extra.identifier, file.name), downloadName: file.name,
     }))[0]
     : buildParts(meta, item._extra.identifier)[0];
@@ -257,8 +257,9 @@ export async function resolveStream(item, opts = {}) {
   return item;
 }
 
-function buildQuery(query, collection) {
+function buildQuery(query, collection, type) {
   const parts = [DEFAULT_FILTER];
+  if (type === 'video') parts.push('mediatype:movies');
   if (query) parts.push(`(${query})`);
   if (collection) parts.push(`collection:${collection}`);
   return parts.join(' AND ');
@@ -269,7 +270,7 @@ async function advancedSearchPage(query, opts) {
   const page = opts.page || Math.floor((opts.offset || 0) / rows) + 1;
   const fl = ['identifier', 'title', 'description', 'year', 'mediatype', 'licenseurl', 'subject', 'language', 'collection'];
   const params = new URLSearchParams();
-  params.set('q', buildQuery(query, opts.collection));
+  params.set('q', buildQuery(query, opts.collection, opts.type));
   for (const f of fl) params.append('fl[]', f);
   if (opts.sort === 'random') params.append('sort[]', 'random');
   else params.append('sort[]', '-downloads');

@@ -107,7 +107,7 @@ import {
 } from './favourites.js';
 import {
   OVERLAY_BEND_OFFERED, OVERLAY_COST_BUDGET, OVERLAY_EXTRA_GLOW_RELEASED, OVERLAY_IDS, OVERLAY_SHUFFLE_COST_MAX,
-  isBlendIn, isGpuOverlay, normalizeBlend, overlayToken, overlaysDrawnFor, overlaysKey,
+  isBlendIn, isGpuOverlay, normalizeBlend, overlaysDrawnFor, overlaysKey,
 } from './overlay-catalog.js';
 import {
   blendedOverlays, chosenOf, createOverlayReroll, dropBlendNotAllowed, lightestOverlays, makeOverlayLayer, manualOverlayTokens, overlayComboFrom, overlayMaxFor, overlayStateOf,
@@ -126,6 +126,8 @@ import { fxDrawnFor } from './fx-catalog.js';
 import { createFxChain } from './fx-chain.js';
 import { buildFxPanel, wireFxPanel } from './fx-panel.js';
 import { createFxFlow } from './fx-controller.js';
+import { createClipController } from './clip-controller.js';
+import { createModel3dController } from './model3d-controller.js';
 import { createGlobalReactions } from './fx-reactions.js';
 import { createFxMotion } from './fx-drive.js';
 import { createFlashArbiter } from './overlay-sync.js';
@@ -319,6 +321,9 @@ function buildVisualizer(root, {
   // Presentation at mount time. The same picture can move to the other view.
   background = false,
   keepIdling = null,
+  getArtworkUrl = () => '',
+  resolveArtworkUrl = null, // (url) => Promise<string>: a cover the 3D overlay can read (same origin)
+  subscribeArtwork = null,
 } = {}, unfinished = {}) {
   const cleanups = [];
   const listen = (target, name, fn, options) => {
@@ -712,7 +717,20 @@ function buildVisualizer(root, {
   fpsField.append(fpsToggle, el('span', '', {}, 'Show measured fps'));
   pictureSection.body.append(qualityField, qualityNote, rateField, brightField, fpsField);
   const noticeLine = el('button', 'viz-link viz-notice-again', { type: 'button' }, NOTICE.again);
-  panel.append(panelHead, sceneSection.node, shuffleSection.node, fxSection.node, ovSection.node, pictureSection.node, noticeLine);
+  // Clip Scenes (clip-controller.js), shown after Scene: nothing runs until Mix or Clips is chosen.
+  const clipsSection = section('Clip Scenes', 'clips');
+  const clipFlow = createClipController({
+    doc, el, selectField, section: clipsSection, listen, summarize, extras, saveSettings: (partial) => saveSettings?.(partial), setTimer, clearTimer, clock,
+    random: random || Math.random, gl: () => (made && !lost ? made.gl : null), glMode: made?.mode, size: () => renderer,
+    change: (apply) => (transition ? guardedChange(apply, 'clip') : apply()), redraw: () => redrawIfHeld(),
+    canPlay: () => started && !lost && !isHidden(), wake: () => loop?.wake(),
+  });
+  cleanups.push(() => clipFlow.destroy());
+  const model3dSection = section('3D Overlays', 'model3d');
+  const model3dFlow = createModel3dController({ el, selectField, checkField, section: model3dSection, stage, anchor: overlayCanvas, listen, summarize, extras, saveSettings: (partial) => saveSettings?.(partial), size: () => ({ width: deviceWidth || renderer?.width, height: deviceHeight || renderer?.height }), getArtworkUrl, resolveArtworkUrl, random: random || Math.random, clock, canPlay: () => started && !lost && !isHidden(), wake: () => { redrawIfHeld(); loop?.wake(); } });
+  cleanups.push(() => model3dFlow.destroy());
+  if (subscribeArtwork) cleanups.push(subscribeArtwork(model3dFlow.refreshArtwork));
+  panel.append(panelHead, sceneSection.node, clipsSection.node, shuffleSection.node, fxSection.node, ovSection.node, model3dSection.node, pictureSection.node, noticeLine);
   showSections();
   panel.hidden = true;
 
@@ -969,8 +987,14 @@ function buildVisualizer(root, {
   let lastThrottled = false;
   function onStatus(status) {
     if (status.throttled || (status.mode !== LOOP_MODES.live && status.mode !== LOOP_MODES.idle)) cancelTripChange();
-    // Match drawStill's neutral motion while preserving lastNow and the rolling flash ledger.
-    if (status.mode === LOOP_MODES.still && lastMode !== LOOP_MODES.still) bridge.limiter.resetMotion();
+    if (status.mode !== lastMode) {
+      if (status.mode === LOOP_MODES.still || status.mode === LOOP_MODES.off
+        || status.mode === LOOP_MODES.paused || (status.mode === LOOP_MODES.idle && lastMode === LOOP_MODES.live)) {
+        bridge.resetThump(parts.loop?.state);
+      }
+      // Match drawStill's neutral speed while preserving the rolling flash ledger.
+      if (status.mode === LOOP_MODES.still) bridge.limiter.resetMotion();
+    }
     // The step-down measures one spell of live, shown frames at a time.
     if (status.mode !== lastMode || status.throttled !== lastThrottled) {
       lastMode = status.mode;
@@ -981,6 +1005,7 @@ function buildVisualizer(root, {
       // density worker runs; a new picture starts when frames come again.
       const drawing = (status.mode === LOOP_MODES.live || status.mode === LOOP_MODES.idle) && !status.throttled;
       if (!drawing) suspendDensityWorker();
+      if (status.mode === LOOP_MODES.still) clipFlow.suspend();
     }
     if (status.mode === LOOP_MODES.rest && transition?.showingWarp) transition.finishNow({ keepFade: true });
     if (status.mode === LOOP_MODES.still) {
@@ -1157,6 +1182,8 @@ function buildVisualizer(root, {
   let hasPresented = false;
   function drawFrame(state, advanceWarp = false) {
     if (!renderer) return false;
+    clipFlow.tick(state, { bars: driftState.bars, reducedMotion: !started || Boolean(loop?.reducedMotion) }); // Clip Scenes: once a frame
+    model3dFlow.tick(state, { bars: driftState.bars, music: () => (bridge?.music ? bridge.music() : null), brightness, reducedMotion: !started || Boolean(loop?.reducedMotion) });
     // The overlays move once a frame (not again for the old scene under a
     // cross-fade), in real time, and only while the picture moves.
     if (overlayLayer?.on && !state.still && state.time !== overlayAt) {
@@ -1199,8 +1226,15 @@ function buildVisualizer(root, {
       fxMotion.reset();
       fxChain.setDrive(Number.NaN);
     }
+    // The scene, with Clip Scenes' Blend clip laid over it (before the FX chain finishes).
+    const sceneDraw = (to) => {
+      const into = clipFlow.blendSceneTarget(); // Blend: the scene into a backing, composited below
+      if (!renderer.draw(state, into || to)) return false;
+      if (into && !clipFlow.drawBlend(state, to)) return renderer.draw(state, to); // no composite: the plain scene
+      return true;
+    };
     if (!target) {
-      const presented = warpProgress === null && renderer.draw(state);
+      const presented = warpProgress === null && ((clipFlow.shouldDrawClip() && clipFlow.draw(state, null)) || sceneDraw(null));
       hasPresented ||= presented;
       return presented;
     }
@@ -1214,7 +1248,7 @@ function buildVisualizer(root, {
       const motion = fxMotion.step(state, fresh, bridge?.music ? bridge.music() : null);
       fxChain.setDrive(motion.time, motion.sources, motion.trip);
     }
-    const drawn = renderer.draw(state, target);
+    const drawn = (clipFlow.shouldDrawClip() && clipFlow.draw(state, target)) || sceneDraw(target);
     const composited = drawn && fxChain.finish(state);
     const presented = composited || (!hasPresented && warpProgress === 0 && fxChain.drawFrozenWarp());
     hasPresented ||= presented;
@@ -1448,7 +1482,7 @@ function buildVisualizer(root, {
         if (source && loop?.mode === LOOP_MODES.live) liveStep(nowSec, sourceReset);
       },
       onStatus,
-      keepIdling: typeof keepIdling === 'function' ? () => Boolean(keepIdling({ background })) : null,
+      keepIdling: () => clipFlow.needsFrames || model3dFlow.needsFrames || (typeof keepIdling === 'function' && Boolean(keepIdling({ background }))),
       draw: (state) => {
         if (!sized) return false;
         lastState = state;
@@ -2156,7 +2190,7 @@ function buildVisualizer(root, {
         });
       },
       onReady: () => { if (!destroyed) { showOverlays(); redrawIfHeld(); } },
-      chain: fxChain, // the GPU overlays' passes (overlay-controller.js withShaderOverlays)
+      chain: fxChain, motion: overlayFavs.motion, // the GPU overlays' passes, the sheets' Motion (overlay-controller.js withShaderOverlays)
     });
     if (renderer) overlayLayer.resize(renderer.width, renderer.height, tq());
     overlayLayer.setBrightness(brightness >= VISUALIZER_BRIGHTNESS_MAX ? 1 : brightness / 100);
@@ -2223,7 +2257,7 @@ function buildVisualizer(root, {
   /** The overlays' settings as the panel shows them. */
   function showOverlayChoice() {
     showOverlaySwitches(ovPanel, {
-      on: overlaysOn, shuffle: overlayShuffleOn, density: overlayDensity, glow: overlayGlowOn,
+      on: overlaysOn, shuffle: overlayShuffleOn, density: overlayDensity, glow: overlayGlowOn, motion: overlayFavs.motion.choice,
     });
     summarize('ov', overlaysOn ? 'On' : 'Off');
   }
@@ -2547,6 +2581,7 @@ function buildVisualizer(root, {
    *  the next shuffled scene). */
   function stepButton(step) {
     if (!started) return; // (the buttons are hidden then)
+    if (step > 0 && clipFlow.next()) return;
     if (!shuffleOn) {
       chooseScene(stepScene(sceneAsked, step, ordered));
       return;
@@ -2629,6 +2664,8 @@ function buildVisualizer(root, {
   function pauseMotion() {
     if (!started) return;
     started = false;
+    clipFlow.suspend();
+    model3dFlow.suspend();
     cancelTripChange();
     loop.stop();
     hud.setActive(false);
@@ -2671,6 +2708,8 @@ function buildVisualizer(root, {
       return;
     }
     hud.sleep();
+    clipFlow.suspend();
+    model3dFlow.suspend();
     cancelTripChange();
     suspendDensityWorker();
     transition?.finishNow();
@@ -2747,6 +2786,7 @@ function buildVisualizer(root, {
     }
     const changed = renderer.resize(size.width, size.height);
     if (changed) hasPresented = false;
+    const resizedOverlay = model3dFlow.resize();
     // A lower quality also lowers the heaviest scenes' own detail (scenes.js SCENE_QUALITY_CAPS).
     renderer.setQuality?.(tq());
     overlayLayer?.resize(renderer.width, renderer.height, tq());
@@ -2754,10 +2794,10 @@ function buildVisualizer(root, {
     const first = !sized;
     sized = true;
     if (!started) {
-      if (changed || first) drawStill();
+      if (changed || first || resizedOverlay) drawStill();
       return;
     }
-    if (changed || first) loop?.redraw();
+    if (changed || first || resizedOverlay) loop?.redraw();
   }
 
   /** The tab's size now, read from the layout, so the first picture is drawn
@@ -2793,7 +2833,7 @@ function buildVisualizer(root, {
     }, 'color-travel');
   }
 
-  function applySettings(settings) {
+  function applySettings(settings, changedKeys) {
     if (destroyed) return;
     const nextQuality = normalizeVisualizerQuality(settings?.visualizerQuality);
     const nextFps = normalizeVisualizerFps(settings?.visualizerFps);
@@ -2832,6 +2872,8 @@ function buildVisualizer(root, {
       showDebug();
     }
     const more = normalizeVisualizerExtras(settings);
+    if (!changedKeys || changedKeys.some((key) => key.startsWith('visualizer3d'))) model3dFlow.applySettings(more);
+    if (!changedKeys || changedKeys.some((key) => key.startsWith('visualizerClip'))) clipFlow.applySettings(more);
     if (more.visualizerShuffle !== shuffleOn || more.visualizerShufflePool !== shufflePool) {
       setShuffle(more.visualizerShuffle, more.visualizerShufflePool, { save: false });
     }
@@ -2926,6 +2968,7 @@ function buildVisualizer(root, {
       forgetNext();
       switcher.suspend();
       renderer.contextLost(); // programs still linking went with the context
+      clipFlow.contextLost(); // the clip renderer is made again once it is back
       fxChain?.contextLost(); // and the effects' framebuffers and programs
       if (fxChain) fxDrawnChanged(); // nothing draws until they are back
       loop.setSuspended(true);
@@ -3009,7 +3052,7 @@ function buildVisualizer(root, {
       star: () => { overlayFavs.toggle(overlayShuffle, overlayCombo); showOverlays(); },
       pool: (id) => { if (overlayFavs.setPool(id) && overlaysOn && overlayShuffleOn) newOverlays(); showOverlays(); },
       applyFavourite: (entry) => { if (overlaysOn) changeOverlays(overlayFavouriteComboFrom(overlayShuffle, entry)); },
-      removeFavourite: (entry) => { overlayFavs.remove(entry); showOverlays(); },
+      removeFavourite: (entry) => { overlayFavs.remove(entry); showOverlays(); }, motion: (id) => { if (overlayFavs.motion.set(id)) redrawIfHeld(); },
     });
     listen(driftField.box, 'change', () => {
       setDrift(driftField.box.checked);
@@ -3065,6 +3108,7 @@ function buildVisualizer(root, {
         saveSettings?.({ visualizerDebug: debug });
       });
     }
+    if (win?.addEventListener) listen(win, 'pagehide', () => clipFlow.resetPlayback());
     if (typeof subscribeSettings === 'function') cleanups.push(subscribeSettings(applySettings));
     showDebug();
     // Accepted before: the buttons, the scene and the loop start. If not,
@@ -3145,6 +3189,8 @@ function buildVisualizer(root, {
     canvas,
     overlayCanvas,
     fade,
+    clips: clipFlow,
+    model3d: model3dFlow,
     message,
     note,
     panel,

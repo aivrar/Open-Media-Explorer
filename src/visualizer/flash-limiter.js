@@ -57,10 +57,17 @@
  *      maxSpeed or the scene's own cap (setSpeedCap: a scene whose colours
  *      cycle or whose dive runs on its clock changes its light faster the
  *      faster its time runs; scenes.js maxSpeed).
- *   6. Zoom punch: Psychedelia's Beat Reactor zoom (1 + amount x (0.1 x
- *      kick punch + 0.025 x bass)), made here from the limited kick and bass,
- *      capped at maxZoom and eased by maxZoomSlew per second. It is motion,
- *      not light, and pulses only when a let-through kick does.
+ *   6. Thump and zoom punch: `thump` is a motion-only channel made from the
+ *      raw kick and the reactor's narrow sub-bass transient (`subBass`, 40 to
+ *      118 Hz) before the depth cap and the budget, so hats and snares that
+ *      fill the budget never starve it. Its envelope rises in about
+ *      thumpAttack (27 ms) and falls in about thumpRelease (180 ms), at most
+ *      thumpSlew a second, and runs on active time only. It is never charged
+ *      and never reaches light or rates (reactor.js keeps it to size and
+ *      shape links). The zoom punch scales with thump, with up to 1.2 %
+ *      extra depth from the limited bass on a full hit. It rises by at most
+ *      maxZoomSlew and falls by at most maxZoomReturn a second. Both return
+ *      to neutral in silence and reset immediately when motion stops.
  *
  *   7. Scene changes: a cross-fade between scenes (index.js) asks
  *      transition() first; it is charged to the budget like a pulse, and an
@@ -92,10 +99,23 @@ export const FLASH_LIMITS = Object.freeze({
   clockReserve: 1,
   maxSpeedSlew: 1.5,
   maxSpeed: 3,
-  zoomPunch: 0.5,
-  maxZoom: 1.1,
-  maxZoomSlew: 1,
+  zoomPunch: 1,
+  maxZoom: 1.12,
+  maxZoomSlew: 2.2,
+  maxZoomReturn: 0.7,
+  thumpAttack: 0.027,
+  thumpRelease: 0.18,
+  thumpSlew: 30,
 });
+
+/** Below this the thump is at rest (exactly 0). */
+const THUMP_REST = 0.005;
+const KICK_FLOOR_RISE_S = 0.28;
+const KICK_FLOOR_FALL_S = 0.075;
+/** The kick, sub-bass and bass tails below this move nothing: the thump and
+ *  the zoom come to rest exactly (no idle jitter), above it they rise from 0. */
+const THUMP_DEADBAND = 0.02;
+const overDeadband = (value) => (value > THUMP_DEADBAND ? (value - THUMP_DEADBAND) / (1 - THUMP_DEADBAND) : 0);
 
 export const PULSE_CHANNELS = Object.freeze(['kick', 'snare', 'hat', 'beat', 'flash']);
 export const LEVEL_CHANNELS = Object.freeze(['bass', 'mid', 'high', 'level']);
@@ -155,7 +175,9 @@ export function createFlashLedger(windowSeconds = FLASH_LIMITS.windowSeconds) {
 export function createFlashLimiter({ ledger: givenLedger = null, ...options } = {}) {
   const limits = { ...FLASH_LIMITS, ...options };
   const ledger = givenLedger || createFlashLedger(limits.windowSeconds);
-  const out = { speed: 1, zoom: 1 };
+  // thump and subBass: motion only, outside the channels and the budget.
+  const out = { speed: 1, zoom: 1, thump: 0, subBass: 0 };
+  let kickFloor = 0;
   const average = {};
   const drives = {}; // this frame's drive per channel, before holding
   const armed = {};
@@ -306,17 +328,38 @@ export function createFlashLimiter({ ledger: givenLedger = null, ...options } = 
       out.speed += change > 0 ? most : -most;
       stats.slewed += 1;
     } else out.speed = speed;
-    // Zoom punch (Psychedelia's Beat Reactor "zoom", applied through the
-    // view zoom every scene's shader already has): from the limited kick
-    // and bass, so it pulses no more often than they do, and eased in.
-    const k = out.kick;
-    const punch = k * k * (3 - 2 * k);
-    let zoom = 1 + limits.zoomPunch * (0.1 * punch + 0.025 * out.bass);
-    if (zoom > limits.maxZoom) zoom = limits.maxZoom;
-    const zoomMost = limits.maxZoomSlew * motionDt;
-    const zoomChange = zoom - out.zoom;
-    out.zoom = zoomChange > zoomMost ? out.zoom + zoomMost : (zoomChange < -zoomMost ? out.zoom - zoomMost : zoom);
+    stepThump(input, motionDt);
     return out;
+  }
+
+  /** A motion envelope driven by the raw kick and sub-bass, outside the
+   *  flash budget. The limited bass can deepen a punch while it lasts. */
+  function stepThump(input, motionDt) {
+    if (!(motionDt > 0) || input?.thumpActive === false) {
+      resetThump();
+      return;
+    }
+    const kick = clamp01(Number(input?.kick));
+    // A held kick reading on a dense mix must also release back to rest.
+    const kickRise = kick - kickFloor;
+    const kickTau = kickRise > 0 ? KICK_FLOOR_RISE_S : KICK_FLOOR_FALL_S;
+    kickFloor += kickRise * (1 - Math.exp(-motionDt / kickTau));
+    const kickTransient = Math.max(0, kickRise);
+    out.subBass = clamp01(Number(input?.subBass));
+    const target = overDeadband(1 - (1 - kickTransient) * (1 - out.subBass));
+    const from = out.thump;
+    const tau = target > from ? limits.thumpAttack : limits.thumpRelease;
+    const most = limits.thumpSlew * motionDt;
+    const change = (target - from) * (1 - Math.exp(-motionDt / tau));
+    const next = from + Math.max(-most, Math.min(most, change));
+    out.thump = next < THUMP_REST ? 0 : clamp01(next);
+
+    const k = out.thump;
+    const punch = k * k * (3 - 2 * k);
+    const zoom = Math.min(limits.maxZoom, 1 + limits.zoomPunch * punch * (0.07 + 0.012 * overDeadband(out.bass)));
+    const rise = limits.maxZoomSlew * motionDt;
+    const fall = limits.maxZoomReturn * motionDt;
+    out.zoom = Math.max(out.zoom - fall, Math.min(out.zoom + rise, zoom));
   }
 
   /** The beat clock a scene gets, from the reactor's clock (`beats`) at
@@ -365,9 +408,16 @@ export function createFlashLimiter({ ledger: givenLedger = null, ...options } = 
     return current;
   }
 
+  function resetThump() {
+    kickFloor = 0;
+    out.zoom = 1;
+    out.thump = 0;
+    out.subBass = 0;
+  }
+
   function resetMotion() {
     out.speed = Math.min(1, speedCap);
-    out.zoom = 1;
+    resetThump();
   }
 
   function reset() {
@@ -412,6 +462,7 @@ export function createFlashLimiter({ ledger: givenLedger = null, ...options } = 
     /** A trigger effect fires now: charge(now, 'trigger'). */
     charge: (now = lastNow) => charge(now, FLASH_KINDS.trigger),
     transition,
+    resetThump,
     resetMotion,
     reset,
     /** The scene shows the beat clock as a pulse: its wraps are charged

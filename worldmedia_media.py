@@ -36,7 +36,7 @@ DEFAULT_TTL_SECONDS = 6 * 60 * 60
 LIVE_TTL_MULTIPLIER = 4
 # A capture job's own relay root stays usable this long after the job ends.
 CAPTURE_RELEASE_GRACE_SECONDS = 5.0
-RELAY_USER_AGENT = "WorldMediaWindows/0.2.15"
+RELAY_USER_AGENT = "WorldMediaWindows/0.2.16"
 # One root may hold at most half the registry, so a long VOD playlist (more
 # than 2,048 segments) or several live renditions with long windows still fit.
 MAX_CHILDREN_PER_ROOT = 4096
@@ -1538,8 +1538,12 @@ class MediaRegistry:
             evicted = True
         # An evicted entry leaves its heap record behind until the root's expiry
         # (_prune_locked skips it); rebuild once those outnumber the live records.
+        if evicted:
+            self._compact_expiry_heap_locked()
+
+    def _compact_expiry_heap_locked(self) -> None:
         live_records = len(self._entries) + len(self._dash_templates)
-        if evicted and len(self._expiry_heap) > 4 * live_records + 1024:
+        if len(self._expiry_heap) > 4 * live_records + 1024:
             self._expiry_heap = [(entry.expires_at, "entry", token) for token, entry in self._entries.items()]
             self._expiry_heap.extend(
                 (template.expires_at, "template", token) for token, template in self._dash_templates.items()
@@ -1920,6 +1924,7 @@ class MediaRegistry:
             self._expiry_heap.clear()
             self._live_listed.clear()
             self._now_playing.clear()
+            self._playing_relays.clear()
 
     def _expire_roots_locked(self, roots: set[str], deadline: float) -> None:
         if not roots:
@@ -1938,6 +1943,7 @@ class MediaRegistry:
                 continue
             self._dash_templates[template_token] = replace(template, expires_at=deadline)
             heapq.heappush(self._expiry_heap, (deadline, "template", template_token))
+        self._compact_expiry_heap_locked()
 
     def _decrement_root_locked(self, root_token: str) -> None:
         remaining = self._root_child_counts.get(root_token, 0) - 1
@@ -1980,6 +1986,7 @@ class MediaRegistry:
                 template = self._dash_templates.get(token)
                 if template and template.expires_at <= now:
                     self._remove_template_locked(token)
+        self._compact_expiry_heap_locked()
 
 
 def _valid_dash_representation(value: str) -> bool:

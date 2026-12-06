@@ -725,7 +725,7 @@ function syncVideoClearance(height) {
   if ((!switching && !app.dataset.videoClearance) || video.hidden) return;
   if (!document.fullscreenElement) {
     // Measure the new picture after releasing the previous box's height.
-    const measuredHeight = (!switching && height) || video.getBoundingClientRect().height;
+    const measuredHeight = (!switching && height) || video.getBoundingClientRect?.().height;
     if (!(measuredHeight > 0)) return;
     app.style?.setProperty?.('--video-height', `${measuredHeight}px`);
   }
@@ -2513,7 +2513,9 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   const pictureExpected = expectsPicture(item);
   const app = $('app');
   const keepVideo = pictureExpected && !elements.video.hidden && !!app?.classList.contains('has-video');
-  const openVideo = pictureExpected && !local && !keepVideo;
+  // Local Computer videos open the same dark loading dock as TV, unless the
+  // row itself already failed (that error shows without a veil).
+  const openVideo = pictureExpected && !keepVideo && !(local && (computerRowError || keepComputerTracks));
   // A retry can keep the provisional dock after its old picture is gone.
   reserveVideoClearance(keepVideo);
   if (keepVideo) {
@@ -2598,7 +2600,11 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     });
   }
   currentItem = item;
-  if (openVideo) showVideo(true);
+  if (openVideo) {
+    // A fresh dock starts 16:9, not at the last picture's shape.
+    app?.style?.removeProperty?.('--picture-ratio');
+    showVideo(true);
+  }
   computerStartAt = local && Number.isFinite(startAt) && startAt >= 0 ? startAt : undefined;
   computerPlayback = null;
   computerOpenRetryable = false;

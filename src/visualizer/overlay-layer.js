@@ -49,7 +49,7 @@ import { applyDrift } from './drift.js';
 import { createOverlaySyncGrid } from './overlay-sync.js';
 import { overlayDriftPlan, overlayDriftScale } from './overlay-drift.js';
 import {
-  motionUv, overlayMotion, quantiseMotion,
+  OVERLAY_MOTION_MODES, motionUv, overlayMotion, quantiseMotion,
 } from './overlay-motion.js';
 
 export const OVERLAY_FADE_OUT_S = 0.25;
@@ -349,6 +349,10 @@ export function createOverlayLayer({
   };
   const blendUvOut = { m: [1, 0, 0, 1], off: [0, 0] };
   let blendUv = null;
+  // The Motion chosen (overlay-motion.js OVERLAY_MOTION_MODES) and the
+  // sub-bass thump it may follow (from render's sources, eased).
+  let motionMode = 'gentle';
+  let motionThump = 0;
   // The top sheet's transform as shown (rounded: quantiseMotion), and the
   // one wanted now; it is written only when the two differ, so a sheet that
   // is still or barely moving writes nothing.
@@ -836,6 +840,11 @@ export function createOverlayLayer({
     render(time, dt, sources, drive = null) {
       if (freed) return false;
       lastTime = time;
+      // The thump for Bass Push: up at once, down over about a fifth of a second.
+      const hit = Number(sources?.thump ?? sources?.bass ?? 0);
+      const thumpNow = hit > 1 ? 1 : (hit > 0 ? hit : 0);
+      const fall = dt > 0 && dt < 0.25 ? Math.exp(-dt / 0.2) : 1;
+      motionThump = thumpNow > motionThump ? thumpNow : thumpNow + (motionThump - thumpNow) * fall;
       if (fade.phase === 'out') {
         const k = (time - fade.from) / OVERLAY_FADE_OUT_S;
         gain = Math.max(0, (fade.start ?? 1) * (1 - k));
@@ -878,12 +887,22 @@ export function createOverlayLayer({
       const aspect = width > 0 && height > 0 ? width / height : 1;
       const topMoves = Boolean(top.items?.length) && overlaysMove(top.items);
       const blendMoves = Boolean(blend?.items?.length) && overlaysMove(blend.items);
-      overlayMotion(bars, topMoves || blendMoves ? depth : 0, aspect, motion);
+      overlayMotion(bars, topMoves || blendMoves ? depth : 0, aspect, motion, motionMode, motionThump);
       setTopMotion(topMoves && motion.moving ? motion : null);
       blendUv = blendMoves ? motionUv(motion, aspect, blendUvOut) : null;
       return motion.moving;
     },
     get motion() { return motion; },
+    /** How the sheets move (overlay-motion.js OVERLAY_MOTION_MODES; else
+     *  Gentle), from the next move(). */
+    setMotionMode(mode) { motionMode = OVERLAY_MOTION_MODES[mode] ? mode : 'gentle'; },
+    get motionMode() { return motionMode; },
+    /** The sub-bass thump by hand (0..1), until the next render reads it. */
+    setMotionThump(value) {
+      const v = Number(value);
+      motionThump = v > 1 ? 1 : (v > 0 ? v : 0);
+    },
+    get motionThump() { return motionThump; },
     /** The top sheet's transform as shown ('' none), and how often it was
      *  written. */
     get topTransform() { return topMoving ? cssText(shown) : ''; },
@@ -916,9 +935,7 @@ export function createOverlayLayer({
     },
     /** Seeded colour start (tests and the checks). */
     setHue(value) { hue = Number(value) || 0; },
-
-    /** Everything let go (the tab closing, or overlays switched off and
-     *  faded): the sheets emptied, the instances dropped. */
+    /** Everything let go (tab closing, or overlays off and faded). */
     free() {
       drawn = [];
       pending = null;

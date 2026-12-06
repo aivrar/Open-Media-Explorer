@@ -53,13 +53,6 @@ const LUT_SIZE = 481;
 const DB_TO_POWER = new Float64Array(LUT_SIZE);
 for (let index = 0; index < LUT_SIZE; index += 1) DB_TO_POWER[index] = 10 ** ((-120 + index * 0.25) / 10);
 
-/** Power of a dB value through the table (clamped to -120..0 dB). */
-export function dbToPower(db) {
-  if (!(db > -120) || !Number.isFinite(db)) return DB_TO_POWER[0];
-  if (db >= 0) return DB_TO_POWER[LUT_SIZE - 1];
-  return DB_TO_POWER[Math.round((db + 120) * 4)];
-}
-
 const toDb = (power) => (power > 1e-12 ? 10 * Math.log10(power) : FEATURE_FLOOR_DB);
 const BAND_NONE = 0;
 const BAND_SUB = 1;

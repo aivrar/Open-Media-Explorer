@@ -27,9 +27,11 @@ MAX_FILENAME_STEM = 120
 _WINDOWS_INVALID = re.compile(r'[<>:"/\\|?*]')
 _SAFE_EXTENSION = re.compile(r"^[A-Za-z0-9]{1,10}$")
 _RESERVED_WINDOWS_NAMES = frozenset(
-    {"CON", "PRN", "AUX", "NUL"}
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {f"COM{index}" for index in range(1, 10)}
     | {f"LPT{index}" for index in range(1, 10)}
+    | {f"COM{chr(code)}" for code in (0xB9, 0xB2, 0xB3)}  # superscript 1, 2, 3
+    | {f"LPT{chr(code)}" for code in (0xB9, 0xB2, 0xB3)}
 )
 _URL_IN_TEXT = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _TOKEN_ASSIGNMENT = re.compile(

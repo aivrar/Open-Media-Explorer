@@ -209,11 +209,13 @@ class PcmRingBuffer:
 
 _ACTIVE_COM_HANDLERS_LOCK = threading.Lock()
 _ACTIVE_COM_HANDLERS: dict[int, dict] = {}
-_WANTED_HANDLER_GUIDS = frozenset({
-    _guid_bytes(_IID_IUNKNOWN),
-    _guid_bytes(_IID_IAGILEOBJECT),
-    _guid_bytes(_IID_COMPLETION_HANDLER),
-})
+_WANTED_HANDLER_GUIDS: frozenset = frozenset()
+if os.name == "nt":
+    _WANTED_HANDLER_GUIDS = frozenset({
+        _guid_bytes(_IID_IUNKNOWN),
+        _guid_bytes(_IID_IAGILEOBJECT),
+        _guid_bytes(_IID_COMPLETION_HANDLER),
+    })
 
 
 def _com_handler_qi(this, riid, ppv):
@@ -614,18 +616,24 @@ class ProcessAudioLoopback:
                         pkt_frames.value = 0
                         break
                     frames_got = int(num_frames.value)
-                    if frames_got > 0 and not stop_event.is_set():
-                        with self._lock:
-                            still_owner = self._thread is current_thread
-                        if not still_owner:
-                            break
-                        silent = bool(buf_flags.value & _AUDCLNT_BUFFERFLAGS_SILENT)
-                        byte_len = frames_got * 4
-                        if silent or not data_ptr.value:
-                            self._ring.write_bytes(b"\x00" * byte_len, silent=True)
-                        else:
-                            self._ring.write_bytes(ctypes.string_at(data_ptr.value, byte_len), silent=False)
-                    _vtbl_call(capture, 4, ctypes.c_long, (wintypes.UINT, frames_got))  # ReleaseBuffer
+                    lost_ownership = False
+                    try:
+                        if frames_got > 0 and not stop_event.is_set():
+                            with self._lock:
+                                still_owner = self._thread is current_thread
+                            if not still_owner:
+                                lost_ownership = True
+                            else:
+                                silent = bool(buf_flags.value & _AUDCLNT_BUFFERFLAGS_SILENT)
+                                byte_len = frames_got * 4
+                                if silent or not data_ptr.value:
+                                    self._ring.write_bytes(b"\x00" * byte_len, silent=True)
+                                else:
+                                    self._ring.write_bytes(ctypes.string_at(data_ptr.value, byte_len), silent=False)
+                    finally:
+                        _vtbl_call(capture, 4, ctypes.c_long, (wintypes.UINT, frames_got))  # ReleaseBuffer
+                    if lost_ownership:
+                        break
                     hr = _vtbl_call(
                         capture,
                         5,

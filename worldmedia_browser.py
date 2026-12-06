@@ -148,6 +148,7 @@ class NativeBrowserHost:
         self._app_volume: int | None = None
         self._vol_cmd_gen = 0
         self._last_vol_cmd_seq = 0
+        self._last_eq_cmd_seq = 0
         self._last_page_vol_seq = 0
         self._last_vol_poll_at = 0.0
         self._vol_poll_inflight = False
@@ -1014,9 +1015,20 @@ class NativeBrowserHost:
         except Exception:
             pass
 
-    def set_eq(self, curve: object) -> dict:
+    def set_eq(self, curve: object, *, cmd_seq: object = None) -> dict:
         normalized = normalize_eq_curve_payload(curve)
+        raw_seq = cmd_seq if cmd_seq is not None else (curve.get("seq") if isinstance(curve, dict) else None)
+        parsed_seq: int | None = None
+        if raw_seq is not None and type(raw_seq) is not bool:
+            try:
+                parsed_seq = int(raw_seq)
+            except (TypeError, ValueError):
+                parsed_seq = None
         with self._lock:
+            if parsed_seq is not None and parsed_seq > 0:
+                if parsed_seq < self._last_eq_cmd_seq:
+                    return dict(self._state)
+                self._last_eq_cmd_seq = parsed_seq
             self._eq_curve = normalized
         self._run_on_ui(lambda: self._push_eq_on_ui(dict(normalized)), wait=False)
         return self.state()

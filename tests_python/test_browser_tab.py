@@ -422,6 +422,20 @@ class BrowserEqAndHandoffTests(unittest.TestCase):
             self.assertTrue(any("resumeLast" in s for s in fake_core.scripts))
             host.shutdown(timeout=0.2)
 
+    def test_stale_eq_sequence_never_overwrites_a_newer_curve(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            host = NativeBrowserHost(Path(tmp))
+            host._run_on_ui = lambda fn, wait=False, timeout=2.0: None
+            newer = {"preamp": 0, "bands": [5] * 10, "bypassed": False, "seq": 7}
+            older = {"preamp": 0, "bands": [-5] * 10, "bypassed": False}
+            host.set_eq(newer)
+            host.set_eq(older, cmd_seq=3)
+            self.assertEqual(host._eq_curve["bands"], [5.0] * 10)
+            host.set_eq({**older, "seq": 2})
+            self.assertEqual(host._eq_curve["bands"], [5.0] * 10)
+            host.set_eq({**older, "seq": 8})
+            self.assertEqual(host._eq_curve["bands"], [-5.0] * 10)
+
     def test_two_way_volume_and_mute_sync_guards_stale_polls_and_reapplies_on_nav(self) -> None:
         self.assertEqual(normalize_volume_pct(0), 0)
         self.assertEqual(normalize_volume_pct(54.6), 55)

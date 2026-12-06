@@ -15,6 +15,7 @@ import {
   canonicalWebUrl,
   isWebBookmarkItem,
   makeBrowserFavoriteItem,
+  syncBrowserEq,
   syncBrowserVolume,
 } from '../src/lib/browser-client.js';
 import { getSourceLabel } from '../src/lib/sources.js';
@@ -232,6 +233,36 @@ test('syncBrowserVolume coalesces rapid updates and posts trailing volume once B
     });
   } finally {
     // Stop background polling timer so Node exits cleanly.
+    await browserAction({ action: 'bounds' }, async () => ({ available: false, ready: false, visible: false, playing_audio: false }));
+  }
+});
+
+test('syncBrowserEq keeps one POST in flight, coalesces drags, and numbers each send', async () => {
+  const posted = [];
+  const releases = [];
+  const fakeReq = (path, opts) => {
+    if (opts?.body?.action === 'bounds') return Promise.resolve({ available: true, ready: true, visible: true });
+    posted.push(opts?.body);
+    return new Promise((resolve) => { releases.push(() => resolve({ available: true, ready: true })); });
+  };
+  await browserAction({ action: 'bounds' }, fakeReq);
+  const curve = (gain) => ({ preamp: 0, bands: Array(10).fill(gain), bypassed: false });
+  try {
+    syncBrowserEq(curve(1), fakeReq);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(posted.length, 1);
+    syncBrowserEq(curve(2), fakeReq);
+    syncBrowserEq(curve(3), fakeReq);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(posted.length, 1, 'no second EQ POST while the first is pending');
+    releases[0]();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(posted.length, 2);
+    assert.equal(posted[1].curve.bands[0], 3);
+    assert.ok(posted[1].curve.seq > posted[0].curve.seq);
+    releases[1]();
+    await new Promise((r) => setTimeout(r, 20));
+  } finally {
     await browserAction({ action: 'bounds' }, async () => ({ available: false, ready: false, visible: false, playing_audio: false }));
   }
 });

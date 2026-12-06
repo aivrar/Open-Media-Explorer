@@ -55,9 +55,9 @@ function urlExtension(rawUrl) {
   return dot < 0 ? '' : leaf.slice(dot + 1).toLowerCase();
 }
 
-function pickBest(urls, isVideo) {
+function pickBest(urls, isVideo, videoExtensions = VIDEO_RANK) {
   if (!urls || urls.length === 0) return null;
-  const ranks = isVideo ? VIDEO_RANK : AUDIO_RANK;
+  const ranks = isVideo ? videoExtensions : AUDIO_RANK;
   const playable = urls.filter((u) => ranks.includes(urlExtension(u)));
   if (playable.length === 0) return null;
   playable.sort((a, b) => {
@@ -73,15 +73,15 @@ function pickBest(urls, isVideo) {
 }
 
 /**
- * Lazy resolver — spec §3.2.4: "Implement this resolution on item-click,
- * not in the initial search loop (saves bandwidth)." Exported so the player
+ * Lazy resolver: spec 3.2.4 calls for resolution on item-click,
+ * away from the initial search loop to save bandwidth. Exported so the player
  * can call it just before play.
  */
 export async function resolveStream(item, opts = {}) {
   if (!item?._extra?.needsResolve || !item._extra.manifestUrl) return item;
   const files = await getJson(item._extra.manifestUrl, { signal: opts.signal, timeoutMs: opts.timeoutMs });
   if (Array.isArray(files)) {
-    const best = pickBest(files, item.type === 'video');
+    const best = pickBest(files, item.type === 'video', opts.videoExtensions);
     if (best) {
       item.stream_url = best.startsWith('http://') ? best.replace('http://', 'https://') : best;
       item.download_url = item.stream_url;
@@ -96,7 +96,7 @@ async function searchPage(query, opts = {}) {
   const pageSize = Math.min(opts.limit || 20, 100);
   const page = opts.page || Math.floor((opts.offset || 0) / pageSize) + 1;
   const params = new URLSearchParams({
-    media_type: 'video,audio',
+    media_type: opts.type === 'video' ? 'video' : 'video,audio',
     page: String(page),
     page_size: String(pageSize),
   });

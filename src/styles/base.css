@@ -1240,6 +1240,12 @@ html, body {
   border-radius: 10px;
   border: 1px solid var(--border);
 }
+/* A dock that opens while loading has no picture size yet: hold 16:9 instead
+   of the short default box. The kept height takes over once reserved. */
+#app.video-switching :where(#view-host:not([data-mode='tuner'])) ~ .video-dock:where(:not(:fullscreen)) video {
+  aspect-ratio: var(--picture-ratio, 1.777778);
+  height: auto;
+}
 #app.video-switching[data-video-clearance] :where(#view-host:not([data-mode='tuner'])) ~ .video-dock:where(:not(:fullscreen)) video {
   height: var(--video-height, auto);
 }

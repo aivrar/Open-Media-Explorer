@@ -51,6 +51,18 @@
 }
 .viz-overlay[hidden] { display: none; }
 
+/* 3D Overlays (model3d-controller.js): the model's own transparent canvas
+   over the picture. Made only once 3D Overlays are on; hidden while off. */
+.viz-model3d {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+.viz-model3d[hidden] { display: none; }
+
 .viz-message {
   position: absolute;
   left: 50%;
@@ -751,6 +763,180 @@ select.viz-select {
 .viz-ov-row select:disabled,
 .viz-ov-row input:disabled + span { color: #7d8692; }
 
+/* Clip Scenes (clip-panel.js): Scenes | Clips | Mix | Blend, the clip playing
+   now, the search with its quick words and results, and My Clips. Everything
+   stays inside the panel's width; the results scroll in a short box. */
+.viz-clip-segfield .viz-segments { flex: 0 1 auto; min-width: 0; }
+/* "Search in": a wrapping row of toggle pills; the ones on are light with dark text. */
+.viz-clip-sourcefield {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  white-space: normal;
+  cursor: default;
+}
+.viz-clip-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.viz-btn.viz-clip-source {
+  min-height: 22px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.viz-btn.viz-clip-source[aria-pressed="true"] {
+  background: #f1f4f7;
+  color: #15161a;
+  border-color: #f1f4f7;
+  font-weight: 600;
+}
+/* Four source buttons (Scenes | Clips | Mix | Blend) fit the 300px panel. */
+.viz-clip-segfield .viz-seg { min-width: 0; padding: 2px 5px; font-size: 11px; }
+.viz-clip-more .viz-field[hidden] { display: none; }
+.viz-clip-hint,
+.viz-clip-status,
+.viz-clip-search-note { white-space: normal; }
+.viz-clip-hint[hidden],
+.viz-clip-status[hidden],
+.viz-clip-search-note[hidden],
+.viz-clip-now[hidden],
+.viz-clip-results[hidden],
+.viz-clip-saved-box[hidden],
+.viz-clip-more[hidden] { display: none; }
+.viz-clip-now {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.05);
+  min-width: 0;
+}
+.viz-clip-now-head,
+.viz-clip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.viz-clip-now-title,
+.viz-clip-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viz-clip-now-title { font-weight: 600; }
+.viz-clip-tag {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.1);
+  color: #c9d1db;
+  font-size: 10.5px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viz-clip-now-row,
+.viz-clip-chips,
+.viz-clip-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.viz-clip-search-row { flex-wrap: nowrap; }
+.viz-clip-search {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.viz-clip-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 6px;
+  font: inherit;
+  color: #f1f4f7;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: var(--radius-sm);
+}
+.viz-clip-input::placeholder { color: #a7b0bc; }
+.viz-clip-input:focus-visible { outline: 2px solid #f1f4f7; outline-offset: 1px; }
+.viz-clip-chip,
+.viz-clip-play,
+.viz-clip-add,
+.viz-clip-remove,
+.viz-clip-next,
+.viz-clip-hide,
+.viz-clip-go {
+  min-height: 22px;
+  padding: 1px 6px;
+  font-size: 12px;
+}
+.viz-clip-chip { border-radius: 999px; }
+.viz-btn.viz-clip-added,
+.viz-btn.viz-clip-save[aria-pressed="true"] {
+  color: #f4ca76;
+  border-color: #a78649;
+  background: #352b1d;
+}
+.viz-clip-results,
+.viz-clip-saved {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.viz-clip-results {
+  max-height: 180px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.viz-clip-row { padding: 2px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.viz-clip-row > .viz-btn { flex: none; }
+.viz-clip-saved-play {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.viz-clip-saved-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.viz-clip-saved-head { margin: 0; font-weight: 600; }
+/* 3D Overlays: as Clip Scenes (the viz-clip-* rules), plus these. */
+.viz-3d-more[hidden],
+.viz-3d-hint[hidden],
+.viz-3d-file[hidden],
+.viz-3d-pool-note[hidden],
+.viz-3d-now .viz-clip-now-head[hidden],
+.viz-3d-now button[hidden] { display: none; }
+.viz-3d-more {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.viz-3d-open-row { justify-content: flex-start; }
+
 /* Developer strip (Ctrl+Shift+D): what the Beat Reactor gives the scene. */
 .viz-debug {
   position: absolute;
@@ -781,6 +967,7 @@ select.viz-select {
 @media (max-height: 480px) {
   .viz-panel { gap: 8px; padding-top: 6px; padding-bottom: calc(10px + var(--video-clearance)); }
   .viz-scene-options { max-height: none; overflow-y: visible; }
+  .viz-clip-results { max-height: none; overflow-y: visible; }
   .viz-notice { padding: 8px; }
   .viz-notice-box { padding: 12px 14px; }
   .viz-start { bottom: 8px; padding: 6px 10px; }

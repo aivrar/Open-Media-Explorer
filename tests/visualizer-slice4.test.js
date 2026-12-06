@@ -322,8 +322,28 @@ test('the slice 4 settings: defaults, checked values, kept by normalizeSettings'
     visualizerFx, visualizerFxShuffle, visualizerFxIntensity, visualizerFxTiming, visualizerFxFlash, visualizerFxSet,
     visualizerOverlays, visualizerOverlayShuffle, visualizerOverlaySet, visualizerOverlayGlow, visualizerDrift,
     visualizerColorTravel, visualizerOverlayStyles, visualizerFolded, visualizerFavouritesAll, visualizerOverlaySetAll,
-    visualizerOverlayDensity, visualizerOverlayFavourites, visualizerOverlayPool, visualizerFxFavourites, visualizerFxPool, visualizerFxDensity, ...slice4
+    visualizerOverlayDensity, visualizerOverlayFavourites, visualizerOverlayPool, visualizerFxFavourites, visualizerFxPool, visualizerFxDensity,
+    visualizerClipMode, visualizerClipStyle, visualizerClipSource, visualizerClipSources, visualizerClipQuery, visualizerClipPool, visualizerClipSaved,
+    visualizerClipHidden, visualizerClipBars, visualizerClipBlend, visualizerClipBlendAmount, visualizerClipFit,
+    visualizer3dOn, visualizer3dSources, visualizer3dStyle, visualizer3dDance, visualizer3dMorph, visualizer3dPool, visualizer3dBars,
+    visualizer3dOpacity, visualizer3dQuery, visualizer3dSaved, visualizer3dHidden, visualizerOverlayMotion, ...slice4
   } = normalizeVisualizerExtras({});
+  assert.equal(visualizerOverlayMotion, 'gentle', 'the overlays move gently until another Motion is chosen');
+  assert.deepEqual(
+    [visualizer3dOn, visualizer3dSources, visualizer3dStyle, visualizer3dDance, visualizer3dMorph, visualizer3dPool, visualizer3dBars,
+      visualizer3dOpacity, visualizer3dQuery, visualizer3dSaved, visualizer3dHidden],
+    [false, ['builtin', 'internet-archive', 'wikimedia'], 'chrome', 'shuffle', 'pulse', 'search', 16, 90, '', [], []],
+    '3D Overlays: off until chosen (Dance: Shuffle)',
+  );
+  assert.equal('visualizer3dSize' in normalizeVisualizerExtras({}), false, '3D Overlays has no Size setting');
+  assert.deepEqual(
+    [visualizerClipMode, visualizerClipStyle, visualizerClipSource, visualizerClipQuery, visualizerClipPool, visualizerClipSaved, visualizerClipHidden, visualizerClipBars],
+    ['scenes', 'neon_edge', 'all', '', 'search', [], [], 16],
+    'Clip Scenes: off (Scenes only) until chosen',
+  );
+  assert.deepEqual(visualizerClipSources, ['internet-archive', 'nasa', 'wikimedia'], 'Clip Scenes searches Internet Archive, NASA and Wikimedia');
+  assert.deepEqual([visualizerClipBlend, visualizerClipBlendAmount], ['screen', 70], 'Clip Scenes Blend: Screen at 70 percent');
+  assert.equal(visualizerClipFit, 'fill', 'Clip Scenes framing: Fill window');
   assert.equal(visualizerOverlayDensity, 'normal', 'the overlay shuffle: Normal (overhaul phase 1)');
   assert.equal(visualizerFxDensity, 'normal', 'the effect shuffle: Normal (effects phase 3)');
   assert.deepEqual([visualizerFxFavourites, visualizerFxPool], [[], 'all'], 'no saved effect sets, shuffled from all (effects phase 1)');

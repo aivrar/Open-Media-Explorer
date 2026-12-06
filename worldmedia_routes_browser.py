@@ -175,10 +175,13 @@ def handle_browser_preview_artwork(handler, server, body: dict) -> dict:
             return {"relay_url": "", "artwork_url": ""}
 
     candidates = server._fetch_web_page_artwork_candidates(clean_url, cancel=server.CATALOG_SERVICE._cancel)[:5]
+    slots_exhausted = False
     for cand in candidates:
         acquired = server.ASSET_SLOTS.acquire(timeout=2.0)
         if not acquired:
+            slots_exhausted = True
             break
+        registration = None
         try:
             registration = server.ASSET_REGISTRY.register({
                 "url": cand,
@@ -190,9 +193,15 @@ def handle_browser_preview_artwork(handler, server, body: dict) -> dict:
             server.WEB_PREVIEW_CACHE.set(clean_url, cand, save_caches=save_caches)
             return {"relay_url": relay_url, "artwork_url": cand}
         except Exception:
+            if registration is not None:
+                try:
+                    server.ASSET_REGISTRY.expire(registration.token)
+                except Exception:
+                    pass
             continue
         finally:
             server.ASSET_SLOTS.release()
 
-    server.WEB_PREVIEW_CACHE.set(clean_url, "", save_caches=save_caches)
+    if not slots_exhausted:
+        server.WEB_PREVIEW_CACHE.set(clean_url, "", save_caches=save_caches)
     return {"relay_url": "", "artwork_url": ""}

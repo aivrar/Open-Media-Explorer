@@ -192,11 +192,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.15"
+APP_VERSION = "0.2.16"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.15 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.16 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -212,6 +212,9 @@ ALLOWED_HOSTS = frozenset(
         "en.wikipedia.org",
         "librivox.org",
         "www.librivox.org",
+        "api.polyhaven.com",
+        "dl.polyhaven.org",
+        "dl.polyhaven.com",
     }
     | (FIXED_METADATA_HOSTS - {"directory.owncast.online", "owncast.directory"})
 )
@@ -324,10 +327,6 @@ def _fetch_web_page_artwork_candidates(url: str, *, cancel: threading.Event | No
                 pass
 
 
-def _fetch_web_page_artwork(url: str) -> str:
-    """Return the top candidate feature image or icon URL for a public web page."""
-    candidates = _fetch_web_page_artwork_candidates(url)
-    return candidates[0] if candidates else ""
 BROWSER_HOST = NativeBrowserHost(RUNTIME_PATHS.state_root / "webview2_browser_data")
 
 CATALOG_BODY_LIMITS = {
@@ -917,7 +916,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 validate_control_host(self.headers, self.server.server_port)
             except ApiError as error:
                 return self._send_api_error(error)
-            return self._send_json({"ok": True, "app": APP_NAME, "port": PORT})
+            return self._send_json({"ok": True, "app": APP_NAME, "port": getattr(self.server, "server_port", PORT)})
         if parsed.path == "/api/shutdown":
             if parsed.query:
                 return self._send_api_error(ApiError(

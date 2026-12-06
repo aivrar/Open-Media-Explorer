@@ -88,6 +88,25 @@ function countLifts(veil) {
   return lifts;
 }
 
+test('local Computer videos open the dark loading veil like TV and reset the picture shape', async () => {
+  const source = await read('src/lib/player.js');
+  assert.match(source, /const openVideo = pictureExpected && !keepVideo && !\(local && \(computerRowError \|\| keepComputerTracks\)\);/);
+  assert.doesNotMatch(source, /const openVideo = pictureExpected && !local/);
+  assert.match(source, /immediate: openVideo/);
+  assert.match(source, /removeProperty\?\.\('--picture-ratio'\)/);
+});
+
+test('a loading floating dock holds 16:9 instead of a short box', async () => {
+  const css = await read('src/styles/base.css');
+  const head = "#app.video-switching :where(#view-host:not([data-mode='tuner'])) ~ .video-dock:where(:not(:fullscreen)) video {";
+  const start = css.indexOf(head);
+  assert.ok(start >= 0, 'switching dock rule exists');
+  const body = css.slice(start, css.indexOf('}', start));
+  assert.match(body, /aspect-ratio: var\(--picture-ratio, 1\.777778\)/);
+  assert.match(body, /height: auto/);
+  assert.ok(start < css.indexOf('#app.video-switching[data-video-clearance] :where('), 'kept height still wins once reserved');
+});
+
 test('a channel switch shows black at once, fades the last frame and shows the mark only after 250 ms', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { dock, veil, canvas, video, drawn } = makeDock();

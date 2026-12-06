@@ -22,7 +22,7 @@ DIST_DIR = ROOT / "dist"
 BUILD_DIR = ROOT / "build"
 LOCAL_CACHE_DIR = BUILD_DIR / "local-cache"
 OUTPUT_DIR = DIST_DIR / "WorldMediaWindows"
-ARCHIVE_PATH = DIST_DIR / "WorldMediaWindows-0.2.15-portable.zip"
+ARCHIVE_PATH = DIST_DIR / "WorldMediaWindows-0.2.16-portable.zip"
 PYTHON_VERSION = "3.13.14"
 PYTHON_ARCHIVE = f"python-{PYTHON_VERSION}-embed-amd64.zip"
 PYTHON_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/{PYTHON_ARCHIVE}"
@@ -146,56 +146,123 @@ def prune_unused_payloads(site_packages: Path) -> None:
             path.unlink(missing_ok=True)
 
 
-def write_runtime_configuration() -> None:
-    (OUTPUT_DIR / "python313._pth").write_text(
+def write_runtime_configuration(target: Path | None = None) -> None:
+    target = OUTPUT_DIR if target is None else target
+    (target / "python313._pth").write_text(
         "python313.zip\n.\nLib\\site-packages\nimport site\n",
         encoding="utf-8",
     )
-    site_packages = OUTPUT_DIR / "Lib" / "site-packages"
+    site_packages = target / "Lib" / "site-packages"
     shutil.copy2(ASSET_DIR / "embedded" / "sitecustomize.py", site_packages / "sitecustomize.py")
     manifest = {
         "application": "World Media",
-        "version": "0.2.15",
+        "version": "0.2.16",
         "python": PYTHON_VERSION,
         "python_archive": PYTHON_ARCHIVE,
         "python_archive_sha256": PYTHON_SHA256,
         "runtime_requirements": [*RUNTIME_WHEELS, *RUNTIME_SOURCE_PACKAGES],
     }
-    (OUTPUT_DIR / "BUILD_MANIFEST.json").write_text(
+    (target / "BUILD_MANIFEST.json").write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
     )
 
 
-def assemble_portable_folder() -> None:
-    if OUTPUT_DIR.exists():
-        shutil.rmtree(OUTPUT_DIR)
-    archive = acquire_embedded_python()
-    OUTPUT_DIR.mkdir(parents=True)
-    with zipfile.ZipFile(archive) as source:
-        source.extractall(OUTPUT_DIR)
+# Runtime data a user may have created inside a previously assembled folder.
+# It is carried over to the new folder and never goes into the release archive.
+PRESERVED_RUNTIME_NAMES = ("WorldMediaWindows-data", "profile", "downloads", "tools")
 
-    launcher = OUTPUT_DIR / "pythonw.exe"
+
+def _staging_dir() -> Path:
+    return OUTPUT_DIR.parent / f".{OUTPUT_DIR.name}.staging"
+
+
+def _previous_dir() -> Path:
+    return OUTPUT_DIR.parent / f".{OUTPUT_DIR.name}.previous"
+
+
+def populate_portable_folder(stage: Path) -> None:
+    archive = acquire_embedded_python()
+    stage.mkdir(parents=True)
+    with zipfile.ZipFile(archive) as source:
+        source.extractall(stage)
+
+    launcher = stage / "pythonw.exe"
     if not launcher.is_file():
         raise RuntimeError("embedded Python archive did not contain pythonw.exe")
-    launcher.replace(OUTPUT_DIR / "WorldMediaWindows.exe")
-    (OUTPUT_DIR / "python.exe").unlink(missing_ok=True)
+    launcher.replace(stage / "WorldMediaWindows.exe")
+    (stage / "python.exe").unlink(missing_ok=True)
 
-    site_packages = OUTPUT_DIR / "Lib" / "site-packages"
+    site_packages = stage / "Lib" / "site-packages"
     site_packages.mkdir(parents=True)
     install_runtime_dependencies(site_packages)
     prune_unused_payloads(site_packages)
 
     for module in sorted(ROOT.glob("worldmedia_*.py")):
-        shutil.copy2(module, OUTPUT_DIR / module.name)
-    shutil.copytree(FRONTEND_DIR, OUTPUT_DIR / "frontend")
-    shutil.copytree(BROWSER_SCRIPTS_DIR, OUTPUT_DIR / "worldmedia_browser_scripts")
-    shutil.copytree(ASSET_DIR, OUTPUT_DIR / "assets", ignore=shutil.ignore_patterns("embedded"))
-    write_runtime_configuration()
+        shutil.copy2(module, stage / module.name)
+    shutil.copytree(FRONTEND_DIR, stage / "frontend")
+    shutil.copytree(BROWSER_SCRIPTS_DIR, stage / "worldmedia_browser_scripts")
+    shutil.copytree(ASSET_DIR, stage / "assets", ignore=shutil.ignore_patterns("embedded"))
+    write_runtime_configuration(stage)
 
-    ARCHIVE_PATH.unlink(missing_ok=True)
-    shutil.make_archive(
-        str(ARCHIVE_PATH.with_suffix("")), "zip", root_dir=DIST_DIR, base_dir=OUTPUT_DIR.name
-    )
+
+def write_release_archive(stage: Path, destination: Path) -> None:
+    """Zip `stage` as a top-level OUTPUT_DIR.name folder, via a .part file."""
+    partial = destination.with_name(destination.name + ".part")
+    partial.unlink(missing_ok=True)
+    try:
+        with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as target:
+            target.write(stage, OUTPUT_DIR.name + "/")
+            for path in sorted(stage.rglob("*")):
+                arcname = f"{OUTPUT_DIR.name}/{path.relative_to(stage).as_posix()}"
+                target.write(path, arcname + ("/" if path.is_dir() else ""))
+        partial.replace(destination)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def swap_into_output(stage: Path) -> None:
+    """Replace OUTPUT_DIR with `stage`, keeping runtime data; undo if the swap fails."""
+    previous = _previous_dir()
+    if previous.exists():
+        shutil.rmtree(previous)
+    had_output = OUTPUT_DIR.exists()
+    if had_output:
+        OUTPUT_DIR.rename(previous)
+    try:
+        if had_output:
+            for name in PRESERVED_RUNTIME_NAMES:
+                kept = previous / name
+                if kept.exists() and not (stage / name).exists():
+                    kept.rename(stage / name)
+        stage.rename(OUTPUT_DIR)
+    except BaseException:
+        if had_output:
+            # Put everything back exactly where it was.
+            for name in PRESERVED_RUNTIME_NAMES:
+                moved = stage / name
+                if moved.exists() and not (previous / name).exists():
+                    moved.rename(previous / name)
+            if OUTPUT_DIR.exists():
+                shutil.rmtree(OUTPUT_DIR)
+            previous.rename(OUTPUT_DIR)
+        raise
+    if had_output:
+        shutil.rmtree(previous, ignore_errors=True)
+
+
+def assemble_portable_folder() -> None:
+    stage = _staging_dir()
+    if stage.exists():
+        shutil.rmtree(stage)
+    try:
+        populate_portable_folder(stage)
+        write_release_archive(stage, ARCHIVE_PATH)
+        swap_into_output(stage)
+    finally:
+        # After a successful swap the staging folder no longer exists; after a
+        # failure it is removed and the previous OUTPUT_DIR is untouched.
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
     print(f"Portable folder: {OUTPUT_DIR}", flush=True)
     print(f"Release archive: {ARCHIVE_PATH}", flush=True)
     print(f"Archive SHA-256: {sha256(ARCHIVE_PATH)}", flush=True)

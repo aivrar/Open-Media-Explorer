@@ -4,6 +4,18 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.16 (2026-12-05)
+
+**Visualizer Clip Scenes (VJ mode):** mix or blend real video clips from Internet Archive, NASA,
+Wikimedia Commons, PeerTube and optionally your Computer library with Visualizer scenes, with 8 layer
+blend modes, 6 stylized looks, 3 framings and a `My Clips` list. **Visualizer 3D overlays:** native
+WebGL, no external dependencies, with 6 built-in forms (including `Live Album Art 3D`), `.glb`/`.stl`
+search and local loading, 11 GPU shader looks, 17 tempo-driven motions and 6 audio-reactive morphs.
+**Regular overlays** gain cinematic `Motion` modes and a sub-bass thump. **Local videos** open behind
+the breathing-globe loading veil at 16:9, **Now Playing** is vertically centered beside the cover, and
+a full audit brought stability fixes.
+[Release notes](../RELEASE_NOTES_0.2.16.md)
+
 ## v0.2.15 (2026-12-05)
 
 **Flash-free IPTV transitions:** remote/live video starts and mid-playback HLS/DASH recoveries confirm

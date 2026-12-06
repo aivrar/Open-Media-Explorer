@@ -15,7 +15,7 @@ function rewriteForProxy(url) {
 }
 
 const DEFAULT_HEADERS = {
-  'User-Agent': 'WorldMediaWindows/0.2.15',
+  'User-Agent': 'WorldMediaWindows/0.2.16',
   Accept: 'application/json, text/plain, */*',
 };
 
@@ -408,6 +408,104 @@ export function getJson(url, options = {}) {
  */
 export function getJsonWithMetadata(url, options = {}) {
   return request(url, { ...options, method: 'GET' }, 'json-metadata');
+}
+
+/** Binary download (3D models): through the proxy and the outside gate as
+ *  getJson, refused when the declared or read size passes `maxBytes`. */
+export async function getArrayBuffer(url, opts = {}) {
+  if (typeof url !== 'string' || !url) throw new TypeError('HTTP request requires a URL');
+  const limit = Number(opts.maxBytes);
+  const maxBytes = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 12 * 1024 * 1024;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const fetchImpl = opts.fetchImpl || globalThis.fetch;
+  if (typeof fetchImpl !== 'function') throw new TypeError('fetch is unavailable');
+  const proxied = /^https?:\/\//i.test(url) && new URL(url).origin !== globalThis.window?.location?.origin
+    ? rewriteForProxy(url) : null;
+  const setTimer = opts.setTimer || setTimeout;
+  const clearTimer = opts.clearTimer || clearTimeout;
+  const releaseOutside = proxied ? await enterOutsideGate({
+    waitMs: timeoutMs, signal: opts.signal, setTimer, clearTimer, url,
+  }) : null;
+  const controller = new AbortController();
+  let timedOut = false;
+  let timeoutHandle = null;
+  const onExternalAbort = () => controller.abort(makeAbortError(opts.signal?.reason));
+  if (opts.signal?.aborted) controller.abort(makeAbortError(opts.signal.reason));
+  else opts.signal?.addEventListener('abort', onExternalAbort, { once: true });
+  if (timeoutMs > 0) {
+    timeoutHandle = setTimer(() => {
+      timedOut = true;
+      controller.abort(makeAbortError('Timed out'));
+    }, timeoutMs);
+  }
+  try {
+    controller.signal.throwIfAborted();
+    const response = await fetchImpl(proxied || url, {
+      method: 'GET',
+      headers: { ...DEFAULT_HEADERS, Accept: '*/*', ...(opts.headers || {}) },
+      signal: controller.signal,
+    });
+    const contentType = contentTypeOf(response);
+    if (!response.ok) {
+      try { await response.body?.cancel?.(); } catch (_) {}
+      throw new HttpError(`HTTP ${response.status} ${response.statusText || ''} for ${url}`.trim(), {
+        status: response.status, url, contentType, code: 'HTTP_STATUS',
+      });
+    }
+    if (proxied || /^https?:\/\//i.test(url)) noteOutsideAnswer();
+    const tooLarge = () => new HttpResponseTooLargeError(`Response exceeds ${maxBytes} bytes for ${url}`, {
+      status: response.status, url, contentType,
+    });
+    const declared = Number(headerOf(response, 'content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      try { await response.body?.cancel?.(); } catch (_) {}
+      throw tooLarge();
+    }
+    if (response.body?.getReader) {
+      const reader = response.body.getReader();
+      const chunks = [];
+      let length = 0;
+      try {
+        while (true) {
+          controller.signal.throwIfAborted();
+          const { done, value } = await reader.read();
+          controller.signal.throwIfAborted();
+          if (done) break;
+          length += value.byteLength;
+          if (length > maxBytes) throw tooLarge();
+          chunks.push(value);
+        }
+      } catch (error) {
+        try { await reader.cancel(); } catch (_) {}
+        throw error;
+      } finally {
+        reader.releaseLock();
+      }
+      const bytes = new Uint8Array(length);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return bytes.buffer;
+    }
+    const buffer = await response.arrayBuffer();
+    controller.signal.throwIfAborted();
+    if (!buffer || buffer.byteLength > maxBytes) throw tooLarge();
+    return buffer;
+  } catch (error) {
+    if (opts.signal?.aborted) throw makeAbortError(opts.signal.reason);
+    if (timedOut) {
+      throw new HttpError(`Timed out after ${timeoutMs} ms for ${url}`, {
+        status: 0, url, code: 'TIMEOUT', cause: error,
+      });
+    }
+    throw error;
+  } finally {
+    if (timeoutHandle != null) clearTimer(timeoutHandle);
+    opts.signal?.removeEventListener('abort', onExternalAbort);
+    releaseOutside?.();
+  }
 }
 
 export function getText(url, options = {}) {

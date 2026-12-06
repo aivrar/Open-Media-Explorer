@@ -109,7 +109,7 @@ def check_latest_release(
             if total > MAX_RELEASE_JSON_BYTES:
                 raise UpdateCheckError("GitHub release response was too large.")
             chunks.append(chunk)
-    except MediaError as error:
+    except (MediaError, OSError) as error:
         raise UpdateCheckError("Could not read the GitHub release response.") from error
     finally:
         upstream.close()
