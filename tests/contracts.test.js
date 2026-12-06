@@ -47,35 +47,60 @@ test('release versions agree across the package, UI, runtime and docs', async ()
 });
 
 test('release screenshots use one existing folder and the Computer and Tuner sections', async () => {
+  const SHOTS = 'v0.2.17';
+  const WIKI_PAGES = [
+    'README.md', '01-installation-and-portable-data.md', '02-using-the-application.md',
+    '03-sources-and-channels.md', '04-playback-eq-downloads-recording.md',
+    '05-data-cache-and-portability.md', '06-troubleshooting.md',
+    '07-developer-and-release-guide.md', '08-architecture-and-runtime-reference.md',
+    '09-visualizer.md', '10-release-history.md',
+  ];
   const readme = await read('README.md');
   const wiki = await read('docs/wiki/02-using-the-application.md');
-  const wikiHome = await read('docs/wiki/README.md');
+  const docs = [['README.md', readme, false]];
+  for (const page of WIKI_PAGES) docs.push(['docs/wiki/' + page, await read('docs/wiki/' + page), true]);
   const names = new Set();
   const folders = new Set();
-  for (const [doc, publishToWiki] of [[readme, false], [wiki, true], [wikiHome, true],
-    [await read('docs/wiki/04-playback-eq-downloads-recording.md'), true],
-    [await read('docs/wiki/09-visualizer.md'), true]]) {
+  for (const [path, doc, publishToWiki] of docs) {
+    let count = 0;
     for (const [link, folder, name] of doc.matchAll(/\(<?(?:\.\.\/\.\.\/)?screenshots\/(v[^/]+)\/([^>)]+)>?\)/g)) {
       folders.add(folder);
-      if (publishToWiki) assert.ok(link.startsWith('(<../../') && link.endsWith('>)'), link);
+      assert.equal(folder, SHOTS, path + ': ' + link);
+      if (publishToWiki) {
+        assert.equal(link, '(<../../screenshots/' + SHOTS + '/' + name + '>)', path + ': ' + link);
+      } else {
+        assert.equal(link, '(screenshots/' + SHOTS + '/' + name + ')', path + ': ' + link);
+      }
       await access(new URL(`../screenshots/${folder}/${name}`, import.meta.url));
       names.add(name);
+      count += 1;
     }
+    assert.ok(count > 0, path + ' should show at least one ' + SHOTS + ' screenshot');
+    assert.ok(!doc.includes('screenshots/v0.1.22/'), path + ' still links to v0.1.22 screenshots');
   }
-  assert.equal(folders.size, 1, 'all screenshot links should share one version folder');
+  assert.deepEqual([...folders], [SHOTS], 'all screenshot links should share one version folder');
   assert.deepEqual(names, new Set([
-    'library.png', 'favorites.png', 'my-playlists.png', 'video.png', 'picture-panel.png',
-    'song-log.png', 'equalizer.png', 'settings.png', 'tuner.png', 'tuner-tv.png',
-    'tuner-music.png', 'tuner-videos.png', 'tuner-web.png', 'browser-home.png',
-    'player-waveform.png', 'computer-albums.png', 'computer-folders.png',
-    'computer-videos.png', 'computer-film.png', 'computer-audiobooks.png',
-    'now-playing.png', 'theme-midnight.png', 'theme-forest.png', 'theme-ember.png',
-    'theme-amethyst.png', 'visualizer-black-hole.jpg', 'visualizer-synthwave.jpg',
-    'visualizer-kleinian.jpg', 'visualizer-hyperbolic.jpg', 'visualizer-stained-glass.jpg',
-    'visualizer-flow-field.jpg', 'visualizer-physarum.jpg', 'visualizer-aurora.jpg',
-    'visualizer-panel.png', 'visualizer-overlays.png', 'demo-tuner.gif',
-    'demo-visualizer.gif', 'demo-now-playing.gif', 'demo-tour.gif',
+    'hero-showcase.png', 'demo-visualizer.gif', 'demo-3d-overlays.gif', 'demo-clip-blend.gif',
+    'demo-tuner.gif', 'demo-now-playing.gif', 'demo-tour.gif',
+    'library.png', 'favorites.png', 'my-playlists.png', 'song-log.png', 'player-waveform.png',
+    'equalizer.png', 'video.png', 'picture-panel.png', 'browser-home.png', 'settings.png',
+    'tuner.png', 'tuner-tv.png', 'tuner-music.png', 'tuner-videos.png', 'tuner-web.png',
+    'tuner-visualizer.png',
+    'computer-albums.png', 'computer-folders.png', 'computer-videos.png', 'computer-film.png',
+    'computer-audiobooks.png',
+    'now-playing.png', 'now-playing-meter.png', 'now-playing-options.png',
+    'visualizer-panel.png', 'visualizer-overlays.png', 'visualizer-clips.png',
+    'visualizer-3d-panel.png', 'visualizer-3d-formations.jpg', 'visualizer-3d-looks.jpg',
+    'visualizer-black-hole.jpg', 'visualizer-synthwave.jpg', 'visualizer-kleinian.jpg',
+    'visualizer-hyperbolic.jpg', 'visualizer-stained-glass.jpg', 'visualizer-flow-field.jpg',
+    'visualizer-physarum.jpg', 'visualizer-aurora.jpg',
+    'theme-midnight.png', 'theme-forest.png', 'theme-ember.png', 'theme-amethyst.png',
+    'theme-light.png',
+    'wiki-install-first-launch.png', 'wiki-sources-directory.png', 'wiki-storage-cache.png',
+    'wiki-diagnostics-status.png', 'wiki-about-credits.png', 'wiki-runtime-architecture.png',
+    'wiki-release-v0217-collage.png',
   ]));
+  assert.equal(names.size, 57);
 
   const tuner = wiki.split('## Tuner')[1].split('## Computer')[0];
   const computer = wiki.split('## Computer')[1].split('## Now Playing')[0];

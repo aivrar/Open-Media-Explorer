@@ -2,15 +2,20 @@
 from __future__ import annotations
 
 import array
+import hashlib
+import json
 import math
 import os
+import re
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import OrderedDict
 from http import HTTPStatus
+from pathlib import Path
 
 from worldmedia_computer_art import _ordinary_path, _stderr_reader
 from worldmedia_computer_probe import _FORMATS
@@ -24,6 +29,9 @@ _CACHE_LIMIT = 128
 _TIMEOUT_SECONDS = 12.0
 _MAX_PCM_BYTES = 8 * 1024 * 1024
 _READ_CHUNK = 65536
+_DISK_VERSION = 1
+_DISK_MAX_BYTES = 64 * 1024
+_DISK_FILE = re.compile(r"[0-9a-f]{64}\.json")
 
 
 def _no_waveform() -> ApiError:
@@ -155,11 +163,31 @@ def _extract_pcm(
                 active_processes(process, False)
 
 
-class ComputerWaveform:
-    """In-memory bounded LRU waveform peak extractor for approved Computer files."""
+def _disk_name(key: tuple[str, int, int, int]) -> str:
+    fields = [*key, _DISK_VERSION]
+    return hashlib.sha256(json.dumps(fields).encode("ascii")).hexdigest() + ".json"
 
-    def __init__(self, *, ffmpeg=lambda: None, max_running: int = 2):
+
+def _valid_peaks(value, buckets: int) -> list[float] | None:
+    if not isinstance(value, list) or len(value) != buckets:
+        return None
+    peaks = []
+    for item in value:
+        if type(item) not in (int, float) or not math.isfinite(item) or not 0 <= item <= 1:
+            return None
+        peaks.append(float(item))
+    return peaks
+
+
+class ComputerWaveform:
+    """Waveform peak extractor for approved Computer files: a bounded RAM LRU, then small JSON files on disk."""
+
+    def __init__(self, *, ffmpeg=lambda: None, max_running: int = 2, cache: Path | None = None,
+                 cache_enabled=lambda: True):
         self._ffmpeg = ffmpeg
+        self._disk = Path(cache) if cache is not None else None
+        self._cache_enabled = cache_enabled
+        self._generation = 0
         self._cancel = threading.Event()
         self._lock = threading.Lock()
         self._cache: OrderedDict[tuple[str, int, int, int], list[float]] = OrderedDict()
@@ -195,8 +223,76 @@ class ComputerWaveform:
         return all_stopped
 
     def purge(self) -> None:
+        """Forget the in-memory waveforms; one being made now is not kept."""
         with self._lock:
+            self._generation += 1
             self._cache.clear()
+
+    def clear(self) -> int:
+        """Forget every waveform, in memory and on disk. Returns the number of files removed."""
+        self.purge()
+        removed = 0
+        if self._disk is None:
+            return removed
+        try:
+            with os.scandir(self._disk) as entries:
+                for item in entries:
+                    if not _DISK_FILE.fullmatch(item.name):
+                        continue
+                    try:
+                        if item.is_file(follow_symlinks=False):
+                            os.unlink(item.path)
+                            removed += 1
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        return removed
+
+    def _remember(self, key, peaks: list[float]) -> None:
+        with self._lock:
+            self._cache[key] = peaks
+            self._cache.move_to_end(key)
+            while len(self._cache) > _CACHE_LIMIT:
+                self._cache.popitem(last=False)
+
+    def _disk_read(self, key) -> list[float] | None:
+        if self._disk is None:
+            return None
+        try:
+            with open(self._disk / _disk_name(key), "rb") as handle:
+                raw = handle.read(_DISK_MAX_BYTES + 1)
+            if len(raw) > _DISK_MAX_BYTES:
+                return None
+            data = json.loads(raw.decode("ascii"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or data.get("version") != _DISK_VERSION:
+            return None
+        return _valid_peaks(data.get("peaks"), key[3])
+
+    def _disk_write(self, key, peaks: list[float], generation: int) -> None:
+        if self._disk is None or not self._cache_enabled():
+            return
+        with self._lock:
+            if generation != self._generation or self._cancel.is_set():
+                return
+        temporary = None
+        try:
+            self._disk.mkdir(parents=True, exist_ok=True)
+            fd, temporary = tempfile.mkstemp(prefix="wave-", suffix=".tmp", dir=self._disk)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(json.dumps({"version": _DISK_VERSION, "peaks": peaks}).encode("ascii"))
+            os.replace(temporary, self._disk / _disk_name(key))
+            temporary = None
+        except OSError:
+            pass
+        finally:
+            if temporary is not None:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
 
     def read(self, folders, identity: str, *, buckets: int = DEFAULT_BUCKETS, client_gone=lambda: False) -> list[float]:
         if self._cancel.is_set():
@@ -222,10 +318,15 @@ class ComputerWaveform:
 
         key = (entry["id"], info.st_size, info.st_mtime_ns, buckets)
         with self._lock:
+            generation = self._generation
             cached = self._cache.get(key)
             if cached is not None:
                 self._cache.move_to_end(key)
                 return cached
+        stored = self._disk_read(key)
+        if stored is not None:
+            self._remember(key, stored)
+            return stored
 
         executable = self._ffmpeg()
         if not executable:
@@ -261,8 +362,8 @@ class ComputerWaveform:
         if not peaks:
             raise _no_waveform()
         with self._lock:
-            self._cache[key] = peaks
-            self._cache.move_to_end(key)
-            while len(self._cache) > _CACHE_LIMIT:
-                self._cache.popitem(last=False)
+            current = generation == self._generation
+        if current:
+            self._remember(key, peaks)
+            self._disk_write(key, peaks, generation)
         return peaks

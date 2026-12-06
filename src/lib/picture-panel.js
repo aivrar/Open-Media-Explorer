@@ -16,9 +16,27 @@ export function choosePicturePanelLeft(panel, picture, viewportWidth) {
 
   // Each candidate has the same vertical overlap, so only compare widths.
   const overlap = left => Math.max(0, Math.min(left + panel.width, picture.right) - Math.max(left, picture.left));
+  // Horizontal gap between the panel and the picture; 0 when they overlap.
+  const distance = left => (left >= picture.right
+    ? left - picture.right : Math.max(0, picture.left - (left + panel.width)));
+  // Already clear of the picture and right beside it: leave the CSS position alone.
+  if (overlap(panel.left) === 0 && distance(panel.left) <= PANEL_EDGE_GAP * 3) return panel.left;
+
+  const maxLeft = Math.max(PANEL_EDGE_GAP, viewportWidth - PANEL_EDGE_GAP - panel.width);
+  const clamp = left => Math.min(maxLeft, Math.max(PANEL_EDGE_GAP, left));
+  // Beside the picture first, so a wide screen does not send the panel to its far edge.
+  // Whole pixels, rounded away from the picture.
+  const candidates = [
+    Math.floor(picture.left - PANEL_EDGE_GAP - panel.width),
+    Math.ceil(picture.right + PANEL_EDGE_GAP),
+    PANEL_EDGE_GAP,
+    viewportWidth - PANEL_EDGE_GAP - panel.width,
+  ].map(clamp);
   let best = panel.left;
-  for (const left of [PANEL_EDGE_GAP, viewportWidth - PANEL_EDGE_GAP - panel.width]) {
-    if (overlap(left) < overlap(best)) best = left;
+  for (const left of candidates) {
+    const covered = overlap(left);
+    const bestCovered = overlap(best);
+    if (covered < bestCovered || (covered === bestCovered && distance(left) < distance(best))) best = left;
   }
   return best;
 }

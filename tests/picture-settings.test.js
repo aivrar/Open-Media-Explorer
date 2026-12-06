@@ -31,10 +31,26 @@ const rect = (left, top, width, height) => ({
   left, top, width, height, right: left + width, bottom: top + height,
 });
 
-test('Picture chooses the edge with the smallest overlap with docked video', () => {
+test('Picture chooses the spot with the smallest overlap with docked video, beside it when clear', () => {
   const panel = rect(612, 300, 320, 418);
-  assert.equal(choosePicturePanelLeft(panel, rect(578, 144, 589, 331), 1280), 12);
+  // Clear room to the left of the video: the panel sits right beside it, not at the far edge.
+  assert.equal(choosePicturePanelLeft(panel, rect(578, 144, 589, 331), 1280), 246);
   assert.equal(choosePicturePanelLeft(panel, rect(0, 270, 1000, 430), 1280), 948);
+});
+
+test('Picture on an ultrawide screen opens right beside the video instead of the far edge', () => {
+  const panel = (left) => rect(left, 300, 320, 418);
+  // Video centred in the Tuner: left of it, 12 px gap.
+  assert.equal(choosePicturePanelLeft(panel(1500), rect(1200, 200, 1040, 585), 3440), 868);
+  // Video docked on the right: just left of it.
+  assert.equal(choosePicturePanelLeft(panel(2100), rect(2400, 150, 1028, 578), 3440), 2068);
+  // No room on the left of the video: just right of it.
+  assert.equal(choosePicturePanelLeft(panel(400), rect(12, 150, 1600, 900), 3440), 1624);
+  // Clear of the video but far away: moves next to it.
+  assert.equal(choosePicturePanelLeft(panel(12), rect(1200, 200, 1040, 585), 3440), 868);
+  // Clear of the video and already beside it: stays.
+  assert.equal(choosePicturePanelLeft(panel(870), rect(1200, 200, 1040, 585), 3440), 870);
+  for (const left of [868, 2068, 1624]) assert.ok(left >= 12 && left <= 3440 - 12 - 320);
 });
 
 test('Picture keeps its CSS position on a tie or when there is no picture in its row', () => {
@@ -175,7 +191,7 @@ test('channel values survive removal from one list, are pruned on the last remov
   assert.equal(afterResize, undefined);
   assert.equal(panelReads, 0);
   toggle('open');
-  assert.equal(panel.style.left, '12px');
+  assert.equal(panel.style.left, '248px');
   assert.equal(panelReads, 1);
   view.innerWidth = 1000;
   view.dispatchEvent(new Event('resize'));

@@ -41,7 +41,14 @@ _DIRECT_IMAGE_MAX_BYTES = 1024 * 1024
 _DIRECT_PNG_MAX_BYTES = 512 * 1024
 _DIRECT_IMAGE_MAX_PIXELS = 16 * 1024 * 1024
 _IMAGE_FORMATS = {"image/jpeg": "jpeg_pipe", "image/png": "png_pipe", "image/webp": "webp_pipe"}
-_CACHE_FILE = re.compile(r"[0-9a-f]{64}\.jpg")
+# Pictures are kept as <key>.jpg/.png/.webp. A sidecar picture also gets a small <key>.json
+# pointer so a drive that is not connected can still show it.
+_CACHE_FILE = re.compile(r"[0-9a-f]{64}\.(?:jpg|png|webp|json)")
+_CACHE_PICTURE = re.compile(r"[0-9a-f]{64}\.(?:jpg|png|webp)")
+_CACHE_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+_CACHE_SUFFIX = {content_type: suffix for suffix, content_type in _CACHE_TYPES.items()}
+_POINTER_VERSION = 1
+_POINTER_MAX_BYTES = 1024
 _POLL_INTERVAL = 0.02
 
 
@@ -562,6 +569,27 @@ def _no_art() -> ApiError:
     return ApiError(HTTPStatus.NOT_FOUND, "COMPUTER_ART_NOT_FOUND", "No picture was found.")
 
 
+def _answer(data: bytes, content_type: str) -> tuple[bytes, str, str]:
+    return data, content_type, '"' + hashlib.sha256(data).hexdigest() + '"'
+
+
+def _stamp(path) -> tuple[int, int] | None:
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return info.st_size, info.st_mtime_ns
+
+
+def _pointer_key(entry, rel, large) -> str:
+    # Stable across changes to the picture file, so it can be found without reading the drive.
+    fields = ("offline", entry["folder"], "sidecar", rel, "large" if large else "small",
+              entry.get("art_ver") or "", _FORMAT_VERSION)
+    return hashlib.sha256(json.dumps(fields).encode("ascii")).hexdigest()
+
+
 def _prefer_embedded_cover(entry, artwork: str) -> bool:
     if entry.get("kind") != "audio" or not entry.get("has_cover") or not artwork:
         return False
@@ -622,8 +650,10 @@ def _folder_sources(entries, parent):
 
 
 class ComputerArt:
-    def __init__(self, cache: Path, *, ffmpeg, runner=_run_ffmpeg, clock=time.monotonic) -> None:
+    def __init__(self, cache: Path, *, ffmpeg, runner=_run_ffmpeg, clock=time.monotonic,
+                 cache_enabled=lambda: True) -> None:
         self.cache = cache
+        self._cache_enabled = cache_enabled
         self._ffmpeg = ffmpeg
         self._runner = runner
         self._clock = clock
@@ -656,21 +686,55 @@ class ComputerArt:
         executable = None
         checked_ffmpeg = False
         sidecars = set()
+        offline = None
+        with self._condition:
+            purge_gen = self._purge_gen
+
+        def disconnected() -> bool:
+            # Asked once, and only when a file is not there: a missing file on a connected
+            # drive must not bring back an old picture.
+            nonlocal offline
+            if offline is None:
+                offline = self._disconnected(folders, folder)
+            return offline
+
         for entry, source, rel, folder_picture in sources:
             self._check_request(client_gone)
             if source == "sidecar":
-                if rel in sidecars or (not folder_picture and folders.allowed_path(folder, entry["rel"]) is None):
+                if rel in sidecars:
+                    continue
+                if not folder_picture and folders.allowed_path(folder, entry["rel"]) is None:
+                    if disconnected():
+                        sidecars.add(rel)
+                        found = self._offline(entry, source, rel, large, folder_scope)
+                        if found is not None:
+                            return _answer(*found)
                     continue
                 sidecars.add(rel)
             path = folders.allowed_path(folder, rel)
             if path is None:
+                if disconnected():
+                    found = self._offline(entry, source, rel, large, folder_scope)
+                    if found is not None:
+                        return _answer(*found)
                 continue
+            stamp = _stamp(path)
+            key = None
+            if stamp is not None:
+                key = self._fingerprint(entry, source, rel, path, large, folder_scope, stamp=stamp)[0]
+                found = self._cached_any(key)
+                if found is not None:
+                    if source == "sidecar":
+                        self._point(entry, rel, large, key + _CACHE_SUFFIX[found[1]], stamp, purge_gen)
+                    return _answer(*found)
             direct_limit = _MAX_IMAGE_BYTES if large else _DIRECT_IMAGE_MAX_BYTES
             if source == "cover":
                 extracted = extract_embedded_cover(path, entry.get("ext") or "", max_bytes=direct_limit)
                 if extracted is not None:
                     data, content_type = extracted
-                    return data, content_type, '"' + hashlib.sha256(data).hexdigest() + '"'
+                    if key is not None and _stamp(path) == stamp:
+                        self._store(key + _CACHE_SUFFIX[content_type], data, purge_gen)
+                    return _answer(data, content_type)
             elif source == "sidecar" and self._runner is _run_ffmpeg:
                 try:
                     data = _image_bytes(path, limit=direct_limit)
@@ -680,7 +744,11 @@ class ComputerArt:
                 png_limit = direct_limit if large else _DIRECT_PNG_MAX_BYTES
                 content_type = _direct_image_type(data, limit=direct_limit, png_limit=png_limit)
                 if content_type:
-                    return data, content_type, '"' + hashlib.sha256(data).hexdigest() + '"'
+                    if key is not None and _stamp(path) == stamp:
+                        name = key + _CACHE_SUFFIX[content_type]
+                        if self._store(name, data, purge_gen):
+                            self._point(entry, rel, large, name, stamp, purge_gen)
+                    return _answer(data, content_type)
             if not checked_ffmpeg:
                 executable = self._ffmpeg()
                 checked_ffmpeg = True
@@ -688,6 +756,12 @@ class ComputerArt:
                 data = self._thumbnail(folders, entry, executable, source, rel, path, large, client_gone,
                                        folder_picture=folder_picture, folder_scope=folder_scope)
                 content_type = "image/jpeg" if data else None
+                if data and source == "sidecar":
+                    # Point the offline alias at the thumbnail the render kept, if it kept one.
+                    stamp = _stamp(path)
+                    if stamp is not None:
+                        key = self._fingerprint(entry, source, rel, path, large, folder_scope, stamp=stamp)[0]
+                        self._point(entry, rel, large, key + ".jpg", stamp, purge_gen)
             elif source == "sidecar":
                 try:
                     data = _image_bytes(path)
@@ -701,7 +775,7 @@ class ComputerArt:
         raise _no_art()
 
     def purge(self, *, remove_files: bool = False) -> int:
-        """Clear cached failures, invalidate in-flight renders, and optionally remove cached JPEGs."""
+        """Clear cached failures, invalidate in-flight renders, and optionally remove cached pictures."""
         with self._condition:
             self._purge_gen += 1
             self._failures.clear()
@@ -769,16 +843,100 @@ class ComputerArt:
         return None
 
     @staticmethod
-    def _fingerprint(entry, source, rel, path, large, folder_scope: bool = False) -> tuple[str, int | None] | None:
+    def _disconnected(folders, folder) -> bool:
+        connected_root = getattr(folders, "connected_root", None)
+        if folder is None or connected_root is None:
+            return False
         try:
-            info = os.stat(path)
+            return connected_root(folder) is None
+        except (OSError, ValueError):
+            return False
+
+    def _offline(self, entry, source, rel, large, folder_scope) -> tuple[bytes, str] | None:
+        """A picture kept from an earlier visit, for a drive that is not connected now. Never reads the drive."""
+        if source == "sidecar":
+            pointer = self._pointer(entry, rel, large)
+            return None if pointer is None else self._cached_name(pointer[2])
+        # The index already holds the size and time the cache key was made from.
+        stamp = (entry.get("size"), entry.get("mtime"))
+        if not all(type(value) is int for value in stamp):
+            return None
+        return self._cached_any(self._fingerprint(entry, source, rel, None, large, folder_scope, stamp=stamp)[0])
+
+    def _cached_name(self, name: str) -> tuple[bytes, str] | None:
+        if not _CACHE_PICTURE.fullmatch(name):
+            return None
+        target = self.cache / name
+        data = self._cached(target)
+        return None if data is None else (data, _CACHE_TYPES[target.suffix])
+
+    def _cached_any(self, key: str) -> tuple[bytes, str] | None:
+        for suffix in _CACHE_TYPES:
+            found = self._cached_name(key + suffix)
+            if found is not None:
+                return found
+        return None
+
+    def _pointer(self, entry, rel, large) -> tuple[int, int, str] | None:
+        try:
+            with open(self.cache / (_pointer_key(entry, rel, large) + ".json"), "rb") as handle:
+                raw = handle.read(_POINTER_MAX_BYTES + 1)
+            if len(raw) > _POINTER_MAX_BYTES:
+                return None
+            data = json.loads(raw.decode("ascii"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or data.get("version") != _POINTER_VERSION:
+            return None
+        size, mtime, name = data.get("size"), data.get("mtime_ns"), data.get("file")
+        if type(size) is not int or type(mtime) is not int or not isinstance(name, str) or not _CACHE_PICTURE.fullmatch(name):
+            return None
+        return size, mtime, name
+
+    def _point(self, entry, rel, large, name: str, stamp: tuple[int, int], purge_gen: int) -> None:
+        """Remember which cached picture a sidecar file gave, under a key that does not need the drive."""
+        if not os.path.isfile(self.cache / name) or self._pointer(entry, rel, large) == (*stamp, name):
+            return
+        body = {"version": _POINTER_VERSION, "size": stamp[0], "mtime_ns": stamp[1], "file": name}
+        self._store(_pointer_key(entry, rel, large) + ".json", json.dumps(body).encode("ascii"), purge_gen)
+
+    def _store(self, name: str, data: bytes, purge_gen: int) -> bool:
+        """Write one cache file atomically; nothing is written while the user has caches turned off."""
+        if not self._cache_enabled():
+            return False
+        with self._condition:
+            if self._purge_gen != purge_gen or self._cancel.is_set():
+                return False
+        temporary = None
+        try:
+            self.cache.mkdir(parents=True, exist_ok=True)
+            fd, temporary = tempfile.mkstemp(prefix="thumb-", suffix=".tmp", dir=self.cache)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+            os.replace(temporary, self.cache / name)
+            temporary = None
         except OSError:
-            return None
-        if not stat.S_ISREG(info.st_mode):
-            return None
+            return False
+        finally:
+            if temporary is not None:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+        self._schedule_trim()
+        return True
+
+    @staticmethod
+    def _fingerprint(entry, source, rel, path, large, folder_scope: bool = False, *,
+                     stamp: tuple[int, int] | None = None) -> tuple[str, int | None] | None:
+        if stamp is None:
+            stamp = _stamp(path)
+            if stamp is None:
+                return None
+        size, mtime_ns = stamp
         cover_stream = None
         # A file can be replaced before the scanner has read its new streams.
-        if source == "cover" and (entry.get("size"), entry.get("mtime")) == (info.st_size, info.st_mtime_ns):
+        if source == "cover" and (entry.get("size"), entry.get("mtime")) == (size, mtime_ns):
             cover_stream = entry.get("cover_stream")
         frame_time = _frame_time(entry) if source == "frame" else None
         identity = entry["folder"] if source == "sidecar" else entry["id"]
@@ -786,7 +944,7 @@ class ComputerArt:
         # File thumbnails keep version 3 so upgrades reuse the disk cache. Folder covers rendered
         # from a track use their own version; sidecar pictures stay shared with the file cache.
         version = _FOLDER_FORMAT_VERSION if folder_scope and source != "sidecar" else _FORMAT_VERSION
-        fields = (identity, source, rel, info.st_size, info.st_mtime_ns, cover_stream, frame_time,
+        fields = (identity, source, rel, size, mtime_ns, cover_stream, frame_time,
                   "large" if large else "small", art_ver, version)
         key = hashlib.sha256(json.dumps(fields).encode("ascii")).hexdigest()
         return key, cover_stream
@@ -800,7 +958,7 @@ class ComputerArt:
                 data = handle.read(info.st_size + 1)
         except OSError:
             return None
-        if len(data) > _MAX_IMAGE_BYTES or _image_type(data) != "image/jpeg":
+        if len(data) > _MAX_IMAGE_BYTES or _image_type(data) != _CACHE_TYPES.get(target.suffix, "image/jpeg"):
             return None
         if time.time() - info.st_mtime >= 3600:
             try:
@@ -860,6 +1018,8 @@ class ComputerArt:
                 if image_format is None:
                     return None
             try:
+                if not self._cache_enabled():
+                    raise PermissionError("Caches are turned off.")
                 self.cache.mkdir(parents=True, exist_ok=True)
                 fd, temporary = tempfile.mkstemp(prefix="thumb-", suffix=".jpg", dir=self.cache)
                 cacheable = True

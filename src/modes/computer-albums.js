@@ -128,7 +128,9 @@ export function mountComputerCards(host, {
       card.classList.toggle('has-error', Boolean(error));
       const { tile, dispose } = computerCover(
         doc,
-        disconnected ? { ...item, error, artError: error } : item,
+        // Not connected still asks for the picture (the app serves its cached copy); only the
+        // item's own error keeps the initials tile.
+        disconnected ? { ...item, error, artError: 'artError' in item ? item.artError : item.error } : item,
         { loadImage, poster, coverSource },
       );
       // A thin strip along the cover's bottom edge shows how far a book has been heard.

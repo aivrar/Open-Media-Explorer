@@ -708,3 +708,94 @@ class ComputerArtTests(unittest.TestCase):
         cmd = calls[0]
         self.assertIn("-noaccurate_seek", cmd)
         self.assertLess(cmd.index("-noaccurate_seek"), cmd.index("-i"))
+
+    def disconnect(self):
+        """The saved folder's drive is not connected: no file is reachable and the root is gone."""
+        return (mock.patch.object(self.folders, "allowed_path", return_value=None),
+                mock.patch.object(self.folders, "connected_root", return_value=None))
+
+    def tagged_mp3(self, name="Tagged.mp3"):
+        sample = b"\xff\xd8\xff\xe0JFIF" + b"\x42" * 64
+        apic = b"\x00image/jpeg\x00\x03\x00" + sample
+        frame = b"APIC" + struct.pack(">IH", len(apic), 0) + apic
+        size = len(frame)
+        sync = bytes([(size >> 21) & 0x7F, (size >> 14) & 0x7F, (size >> 7) & 0x7F, size & 0x7F])
+        path = self.media / name
+        path.write_bytes(b"ID3\x03\x00\x00" + sync + frame + b"\x00" * 64)
+        return path, sample
+
+    def test_direct_pictures_are_cached_and_shown_while_the_drive_is_not_connected(self):
+        self.art = self.service(runner=_run_ffmpeg)
+        poster = self.media / "Poster.jpg"
+        poster.write_bytes(JPEG + b"poster")
+        sidecar_id = self.item(art={"file": poster.name})
+        mp3, sample = self.tagged_mp3()
+        cover_id = self.item(mp3, has_cover=True, ext="mp3")
+        other = self.media / "Other.wav"
+        other.write_bytes(b"other")
+        uncached_id = self.item(other, has_cover=True)
+        with mock.patch("worldmedia_computer_art.subprocess.Popen", side_effect=OSError("no ffmpeg")) as popen:
+            self.assertEqual(self.read(sidecar_id)[:2], (JPEG + b"poster", "image/jpeg"))
+            self.assertEqual(self.read(cover_id)[:2], (sample, "image/jpeg"))
+            self.assertEqual(len(list(self.cache.glob("*.jpg"))), 2)
+            self.assertEqual(len(list(self.cache.glob("*.json"))), 1, "one offline pointer for the sidecar")
+            # The next visit comes from the cache without reading the picture again.
+            with (mock.patch("worldmedia_computer_art._image_bytes", side_effect=AssertionError),
+                  mock.patch("worldmedia_computer_art.extract_embedded_cover", side_effect=AssertionError)):
+                self.assertEqual(self.read(sidecar_id)[0], JPEG + b"poster")
+                self.assertEqual(self.read(cover_id)[0], sample)
+            allowed, connected = self.disconnect()
+            with allowed, connected:
+                self.assertEqual(self.read(sidecar_id)[:2], (JPEG + b"poster", "image/jpeg"))
+                self.assertEqual(self.read(cover_id)[:2], (sample, "image/jpeg"))
+                self.assert_missing(uncached_id)
+                with self.assertRaises(ApiError):
+                    self.read(sidecar_id, large=True)
+            popen.assert_not_called()
+        # A picture removed from a connected drive is not brought back from the cache.
+        poster.unlink()
+        self.assert_missing(sidecar_id)
+        self.assertEqual(self.art.purge(remove_files=True), 3)
+        self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_ffmpeg_thumbnails_are_shown_while_the_drive_is_not_connected(self):
+        movie = self.media / "Film.mkv"
+        movie.write_bytes(b"video")
+        film = self.item(movie, kind="video", duration=90)
+        song = self.item(art={"file": self.cover.name})
+        frame = self.read(film)[0]
+        cover = self.read(song)[0]
+        self.assertEqual(self.runner.call_count, 2)
+        allowed, connected = self.disconnect()
+        with allowed, connected:
+            self.assertEqual(self.read(film), (frame, "image/jpeg", '"' + hashlib.sha256(frame).hexdigest() + '"'))
+            self.assertEqual(self.read(song)[0], cover)
+            # The folder cover was never made from the film, so it falls back to the song's
+            # cached sidecar picture, the same order as when the drive is there.
+            self.assertEqual(self.read(film, folder_depth=0)[0], cover)
+        self.assertEqual(self.runner.call_count, 2)
+        # Upgrades: an old cached thumbnail without the pointer gains one on its next visit.
+        [pointer] = self.cache.glob("*.json")
+        pointer.unlink()
+        self.read(song)
+        self.assertEqual(len(list(self.cache.glob("*.json"))), 1)
+        self.assertEqual(self.runner.call_count, 2)
+        movie.unlink()
+        self.assert_missing(film)
+
+    def test_nothing_is_written_while_caches_are_turned_off(self):
+        saving = [False]
+        art = ComputerArt(self.cache, ffmpeg=lambda: "ffmpeg", runner=self.runner, clock=lambda: self.now,
+                          cache_enabled=lambda: saving[0])
+        self.addCleanup(art.shutdown)
+        identity = self.item(art={"file": self.cover.name})
+        for _ in range(2):
+            self.assertEqual(art.read(self.folders, identity)[0], JPEG + PNG)
+        self.assertEqual(self.runner.call_count, 2)
+        mp3, sample = self.tagged_mp3()
+        self.assertEqual(art.read(self.folders, self.item(mp3, has_cover=True, ext="mp3"))[0], sample)
+        self.assertFalse(self.cache.exists() and any(self.cache.iterdir()))
+        saving[0] = True
+        art.read(self.folders, identity)
+        self.assertEqual(len(list(self.cache.glob("*.jpg"))), 1)
+        self.assertEqual(len(list(self.cache.glob("*.json"))), 1)

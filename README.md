@@ -14,21 +14,20 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.16 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.16/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.16/WorldMediaWindows-0.2.16-portable.zip)
-&middot; [What's new in v0.2.16](docs/RELEASE_NOTES_0.2.16.md)
+[**Download v0.2.17 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.17/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.17/WorldMediaWindows-0.2.17-portable.zip)
+&middot; [What's new in v0.2.17](docs/RELEASE_NOTES_0.2.17.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
-![Open Media Explorer — Library view with uniform filters and waveform player bar](screenshots/v0.1.22/library.png)
+![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.16:** **Visualizer Clip Scenes (VJ mode)** mix or blend real video clips from Internet
-> Archive, NASA, Wikimedia Commons, PeerTube and your Computer library with Visualizer scenes, with
-> layer blend modes, stylized looks and framings. **Native WebGL 3D overlays** add built-in forms,
-> `.glb`/`.stl` models, 11 shader looks, 17 tempo-driven motions and audio-reactive morphs, with no
-> external runtime dependencies. Regular overlays gain cinematic **Motion** modes and a sub-bass
-> thump, local videos open behind the breathing-globe loading veil, and Now Playing is better centered.
-> See the [v0.2.16 Release Notes](docs/RELEASE_NOTES_0.2.16.md)
+> **New in v0.2.17:** **Computer artwork is now cached on disk**, so folder and album covers load
+> instantly on repeat visits and still show when a drive or NAS share is not connected. Online
+> station artwork is cached for longer (4,096 entries, 7 days), local track **waveforms** are cached
+> across restarts, and the **Picture** panel now opens right beside the video instead of at the
+> far-left edge of wide monitors.
+> See the [v0.2.17 Release Notes](docs/RELEASE_NOTES_0.2.17.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -47,7 +46,9 @@ organize Favorites into categories, drag-reorder groups in **My order**, set cus
 and keep a searchable **Song log** with starred songs.
 [Library & Favorites guide →](docs/wiki/02-using-the-application.md#library)
 
-![Library — Favorites in categories with station details](screenshots/v0.1.22/favorites.png)
+| | |
+|---|---|
+| ![Library - All Sources with uniform filters and waveform player bar](screenshots/v0.2.17/library.png) | ![Library - Favorites in categories with station details](screenshots/v0.2.17/favorites.png) |
 
 ### Built-in Browser Tab
 
@@ -60,9 +61,9 @@ and syncs saved **Web Favorites** live with **Library → Favorites**, **Now Pla
 **Tuner → Web** band.
 [Browser tab guide →](docs/wiki/02-using-the-application.md#browser)
 
-![Browser tab — Pinned Shortcuts and Web Favorites Dashboard](screenshots/v0.1.22/browser-home.png)
-
-![Tuner on the Web band with saved web stops](screenshots/v0.1.22/tuner-web.png)
+| | |
+|---|---|
+| ![Browser tab - Pinned Shortcuts and Web Favorites Dashboard](screenshots/v0.2.17/browser-home.png) | ![Tuner on the Web band with saved web stops](screenshots/v0.2.17/tuner-web.png) |
 
 ### Radio-Style Tuner
 
@@ -72,9 +73,9 @@ Tune live **Radio** and **TV**, your own **Music** (Albums or All songs), **Vide
 **Audiobooks**, or saved **Web** stops — or switch to **★ My favorites** and any Favorites category.
 [Tuner guide →](docs/wiki/02-using-the-application.md#tuner)
 
-![World Media Tuner — radio dial, station list, and live broadcast capsule](screenshots/v0.1.22/tuner.png)
-
-![Tuner dial moving between stations with tone knobs](screenshots/v0.1.22/demo-tuner.gif)
+| | |
+|---|---|
+| ![World Media Tuner - radio dial, station list, and live broadcast capsule](screenshots/v0.2.17/tuner.png) | ![Tuner dial moving between stations with tone knobs](screenshots/v0.2.17/demo-tuner.gif) |
 
 ### Computer — Your Own Media Library
 
@@ -87,7 +88,7 @@ FFmpeg conversion for non-native formats, and instant embedded artwork updates o
 
 | | |
 |---|---|
-| ![Computer Albums with songs panel](screenshots/v0.1.22/computer-albums.png) | ![Computer Videos — Movies with posters](screenshots/v0.1.22/computer-videos.png) |
+| ![Computer Albums with songs panel](screenshots/v0.2.17/computer-albums.png) | ![Computer Videos - Movies with posters](screenshots/v0.2.17/computer-videos.png) |
 
 ### Waveform Player Bar, Now Playing & Ten-Band EQ
 
@@ -105,26 +106,45 @@ FFmpeg conversion for non-native formats, and instant embedded artwork updates o
   (MP3) and live TV (H.264/AAC MP4) independently of volume, mute, or pause via optional FFmpeg.
   [Playback, EQ, Downloads & Recording →](docs/wiki/04-playback-eq-downloads-recording.md)
 
-![Bottom player bar with real audio waveform scrubber and LED sound meter](screenshots/v0.1.22/player-waveform.png)
+![Bottom player bar with real audio waveform scrubber and LED sound meter](screenshots/v0.2.17/player-waveform.png)
 
 | | |
 |---|---|
-| ![Now Playing with blurred backdrop and large sound meter](screenshots/v0.1.22/now-playing.png) | ![Ten-band equalizer with presets](screenshots/v0.1.22/equalizer.png) |
+| ![Now Playing centered beside the cover with the large sound meter](screenshots/v0.2.17/now-playing-meter.png) | ![Ten-band equalizer with presets](screenshots/v0.2.17/equalizer.png) |
 
-### Audio-Reactive Visualizer & Themes
+### Audio-Reactive Visualizer
 
-103 audio-reactive scenes (2D/3D shaders, simulations, line drawings), post effects, overlays,
-beat-aware dissolves, a built-in flash limiter, and a photosensitivity notice before first run.
-Choose from seven palettes (**Dark · Teal**, **Light**, **Midnight · Blue**, **Forest · Green**,
-**Ember · Orange**, **Amethyst · Violet**, or **System**) — including native Windows title-bar
-coloring.
-[Visualizer guide →](docs/wiki/09-visualizer.md)
+A four-layer, beat-aware Visualizer with a built-in flash limiter and a photosensitivity notice
+before first run:
 
-![Visualizer moving with the music](screenshots/v0.1.22/demo-visualizer.gif)
+- **139 audio-reactive scenes** (2D/3D shaders, fractal flights, simulations, line drawings) with
+  **59 post-effects** and **55 overlays**. Regular overlays gain **Cinematic Motion** (`Cinematic
+  Zoom`, `Orbit Drift`, `Dutch Roll`, `Bass Push`, `Gentle`) and a dedicated **sub-bass thump**.
+- **Clip Scenes (VJ mode):** `Scenes | Clips | Mix | Blend` mixes real video clips from Internet
+  Archive, NASA, Wikimedia Commons, PeerTube, and optionally your Computer library with the scenes,
+  using **8 blend modes**, 6 stylized looks, 3 framings, and a `My Clips` list.
+- **Native WebGL 3D Overlays:** built-in forms (including `Live Album Art 3D`) or `.glb`/`.stl`
+  models, **11 GPU looks**, **17 tempo-driven motions** including multi-dancer formations and
+  fly-bys, and **6 audio-reactive morphs**, with zero external runtime dependencies.
 
-| Midnight · Blue | Forest · Green | Ember · Orange | Amethyst · Violet |
-|---|---|---|---|
-| ![Midnight theme](screenshots/v0.1.22/theme-midnight.png) | ![Forest theme](screenshots/v0.1.22/theme-forest.png) | ![Ember theme](screenshots/v0.1.22/theme-ember.png) | ![Amethyst theme](screenshots/v0.1.22/theme-amethyst.png) |
+[Visualizer guide ->](docs/wiki/09-visualizer.md)
+
+![Visualizer with 3D Overlays and regular overlays moving with the music](screenshots/v0.2.17/demo-visualizer.gif)
+
+| 3D Overlays | Clip Scenes - Blend |
+|---|---|
+| ![3D Overlays multi-dancer formations and fly-bys](screenshots/v0.2.17/demo-3d-overlays.gif) | ![Clip Scenes VJ mode blending a video clip with a scene](screenshots/v0.2.17/demo-clip-blend.gif) |
+| ![3D Overlays - the 11 GPU looks](screenshots/v0.2.17/visualizer-3d-looks.jpg) | ![Visualizer settings - Clip Scenes section](screenshots/v0.2.17/visualizer-clips.png) |
+
+### Themes
+
+Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - Blue**,
+**Forest - Green**, **Ember - Orange**, **Amethyst - Violet**, **Synthwave**, **Sunset**,
+**Nordic**, and **Studio**), including native Windows title-bar coloring.
+
+| Light | Midnight - Blue | Forest - Green | Ember - Orange | Amethyst - Violet |
+|---|---|---|---|---|
+| ![Light theme](screenshots/v0.2.17/theme-light.png) | ![Midnight theme](screenshots/v0.2.17/theme-midnight.png) | ![Forest theme](screenshots/v0.2.17/theme-forest.png) | ![Ember theme](screenshots/v0.2.17/theme-ember.png) | ![Amethyst theme](screenshots/v0.2.17/theme-amethyst.png) |
 
 ---
 
@@ -133,7 +153,7 @@ coloring.
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.16-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.17-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -185,8 +205,8 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Playback, EQ, Downloads & Recording](docs/wiki/04-playback-eq-downloads-recording.md) | Waveform & live bar, Picture/Fit/Quality, ten-band EQ, FFmpeg recording |
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
-| [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 57 effects, 47 overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.16 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.17 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -203,7 +223,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.16-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.17-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

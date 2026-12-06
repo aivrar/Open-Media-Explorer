@@ -24,6 +24,15 @@ Windows EXE
 The app is not a cloud service. The Python process is local and the browser
 front end calls it through an authenticated same-origin control session.
 
+![Runtime architecture: the 4-layer Visualizer pipeline, the localhost server, and the disk caches](<../../screenshots/v0.2.17/wiki-runtime-architecture.png>)
+
+The Visualizer draws four layers on top of each other: the scene (or a Clip
+Scenes video clip mixed or blended with it), the post-effects, the regular
+overlays, and the WebGL 3D Overlays. On the server side, everything goes
+through `127.0.0.1`, and artwork, Computer covers and waveforms are kept in the
+bounded `cache\` folders described in [Data, cache, and
+portability](05-data-cache-and-portability.md).
+
 ## Catalog orchestration
 
 `src/lib/catalog-scheduler.js` owns catalog task slots. It provides:

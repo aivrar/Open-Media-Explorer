@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { renderComputer } from '../src/modes/computer.js';
 import { computerSearchHits, folderTree, prepareEntrySearch } from '../src/lib/computer-catalog.js';
-import { searchFolders, topFolders } from '../src/modes/computer-browse.js';
+import { folderCoverSource, searchFolders, topFolders } from '../src/modes/computer-browse.js';
 import {
   computerRailGeometry, computerRailMinimum, DEFAULT_GUTTER, MOVIE_TILE_STRIDE, MUSIC_TILE_STRIDE,
   RAIL_GAP, RAIL_MIN_LAYOUT_WIDTH, TILE_GAP,
@@ -13,6 +13,16 @@ import { FakeElement } from './helpers/fake-dom.js';
 const saved = [{ id: 'music', path: 'D:\\Music', available: true }];
 const idle = { scanning: false, phase: 'idle', ffprobe: true, revision: 1 };
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+
+test('a folder on a drive that is not connected still asks for its cached cover', () => {
+  const folder = { key: JSON.stringify(['music', 'Albums']), artEntryId: 'abc123', start: 0, end: 4 };
+  assert.equal(folderCoverSource(folder), '/api/v1/computer/art/abc123?folder=1');
+  assert.equal(folderCoverSource({ ...folder, offline: true }), '/api/v1/computer/art/abc123?folder=1');
+  assert.equal(folderCoverSource({ ...folder, offline: true, end: 0 }), '');
+  // Offline album cards keep the item's own art rule instead of hiding the picture.
+  assert.match(read('src/modes/computer-albums.js'),
+    /disconnected \? \{ \.\.\.item, error, artError: 'artError' in item \? item\.artError : item\.error \}/);
+});
 
 class Node extends FakeElement {
   style = { setProperty(name, value) { this[name] = value; } };

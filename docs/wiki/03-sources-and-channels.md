@@ -10,6 +10,8 @@ The source list is dynamic. A source can add, remove, rename, rate-limit, or
 temporarily lose a station/channel without a World Media release. Use the
 provider's **Source** link for authoritative rights, schedule, and availability.
 
+![All ten public source directories, with NASA and Internet Archive thumbnails](<../../screenshots/v0.2.17/wiki-sources-directory.png>)
+
 ## Source reference
 
 | Source | What appears in World Media | Live/on-demand behavior | Download/record behavior | Important caveat |
@@ -54,6 +56,12 @@ adapter policies:
 These are provider-protection policies, not an item cap. The Library can keep
 collecting while a source has more authoritative pages. A short or empty page is
 not treated as exhaustion unless the adapter returns an explicit end marker.
+
+Station logos and catalog thumbnails from every source share one online
+artwork cache on disk (`cache\assets-v1\`). Since v0.2.17 it keeps up to 4,096
+pictures and treats each as fresh for 7 days, so logos and posters show at once
+on later visits. It still follows the size and age limits and the **Save
+caches** switch in **Settings > Storage**, and relay links stay short-lived.
 
 Since v0.1.12, a page that fails without the provider saying when to try again
 (and is not a rate limit) is asked for again after a wait that grows each time.

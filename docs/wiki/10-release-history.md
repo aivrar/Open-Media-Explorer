@@ -4,6 +4,18 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.17 (2026-12-06)
+
+**Computer artwork** (direct `poster.jpg`/`folder.jpg`/`cover.jpg` sidecars and embedded audio covers)
+is now cached on disk, so repeat visits load instantly and disconnected drives keep showing their
+cached thumbnails while playback stays blocked. The **online artwork cache** grew to 4,096 entries
+with 7-day freshness, local track **waveforms** are cached across restarts, and the **Picture** panel
+now opens right beside the video on wide and ultrawide monitors. Screenshots, animated demos and
+Wiki pages were refreshed. All caches honor **Settings -> Storage -> Save caches**.
+[Release notes](../RELEASE_NOTES_0.2.17.md)
+
+![v0.2.17 and v0.2.16 highlights: 3D Overlays, Clip Scenes, cached Computer covers, and the Picture panel beside the video](<../../screenshots/v0.2.17/wiki-release-v0217-collage.png>)
+
 ## v0.2.16 (2026-12-05)
 
 **Visualizer Clip Scenes (VJ mode):** mix or blend real video clips from Internet Archive, NASA,

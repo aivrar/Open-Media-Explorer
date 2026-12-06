@@ -382,8 +382,10 @@ function playFolderRow(play, entries, index, fallbackFolder = null) {
   return play(direct, direct.indexOf(entry));
 }
 
-function folderCoverSource(folder) {
-  if (folder.offline || folder.start === folder.end) return '';
+// A folder on a drive that is not connected still asks: the app answers from its picture cache,
+// and a 404 leaves the initials tile.
+export function folderCoverSource(folder) {
+  if (folder.start === folder.end) return '';
   return computerArtSource(folder.artEntryId, { folderDepth: JSON.parse(folder.key).length - 1 });
 }
 

@@ -42,7 +42,12 @@ API. Local relay IDs are short-lived and are removed from persisted favorites.
   finds a complete recording behind it; an item listed as on demand (a film, a
   podcast episode) always keeps its waveform scrubber.
 
-![Bottom player bar with real audio waveform scrubber and LED sound meter](<../../screenshots/v0.1.22/player-waveform.png>)
+![Bottom player bar with real audio waveform scrubber and LED sound meter](<../../screenshots/v0.2.17/player-waveform.png>)
+
+Since v0.2.17 the waveform of a local track is kept in a disk cache
+(`cache\computer-waveforms\`), so a track you play again shows its waveform at
+once, even after a restart, without running FFmpeg again. The cache follows
+**Settings > Storage > Save caches**.
 
 - **Mute** and **volume** affect playback only. Volume is persisted locally.
   The speaker button shows a crossed-out speaker when the sound is muted or the
@@ -60,6 +65,8 @@ API. Local relay IDs are short-lived and are removed from persisted favorites.
   and that volume is the one that is saved.
 - The player star changes the same favorite record as a card star.
 - When you switch videos, the video box stays in place with a loading note.
+  A local Computer video opens at once at 16:9 behind the same dark loading
+  veil as live TV, and the veil lifts when the picture is ready.
   The floating video keeps its play and pause, volume, fullscreen and menu
   controls for live TV. It hides the video timeline and time numbers, which
   showed only the station's short live window. On-demand video keeps the
@@ -69,6 +76,11 @@ API. Local relay IDs are short-lived and are removed from persisted favorites.
 - **Picture** next to **EQ** adjusts the displayed video. **Fit** can show the
   whole picture, fill the box or zoom in to crop black bars. Fit applies in
   fullscreen. See [Window layout](02-using-the-application.md#window-layout).
+  Since v0.2.17 the **Picture** panel opens right beside the video, on its
+  left or right edge, instead of at the far left of a wide or ultrawide
+  monitor.
+
+![Video playing in the larger player](<../../screenshots/v0.2.17/video.png>)
 
 ### Picture quality
 
@@ -91,7 +103,7 @@ The note beside the menu shows the resolution playing now, for example
 See [Window layout](02-using-the-application.md#window-layout) for how the
 picture settings are saved.
 
-![Picture panel - Fit and Quality controls for a video](<../../screenshots/v0.1.22/picture-panel.png>)
+![Picture panel beside the video - Fit and Quality controls](<../../screenshots/v0.2.17/picture-panel.png>)
 
 ### Tracks and chapters
 
@@ -280,6 +292,8 @@ This prevents a fast catalog fan-out from competing with a live stream.
 
 Open EQ from the player bar. The overlay states “Changes apply immediately and
 save automatically”; there is no Apply button.
+
+![Ten-band equalizer with rotary knobs and presets](<../../screenshots/v0.2.17/equalizer.png>)
 
 ### Scopes
 

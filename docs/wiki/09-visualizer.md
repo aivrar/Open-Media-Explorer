@@ -9,7 +9,15 @@ Orbits, the **Lighten** and **Color** blends, **Extra glow** and the setting
 that shows the Visualizer behind the Tuner require v0.1.13 or newer. The
 **Visualizer:** control on the Tuner tab, which sets how strongly it shows there,
 requires v0.1.16 or newer. Song structure, scene dissolves, **Color travel**
-and the brighter DIFS Tunnel Flight require v0.1.17 or newer.
+and the brighter DIFS Tunnel Flight require v0.1.17 or newer. **Clip Scenes**,
+**3D Overlays**, the overlays' **Motion** and the sub-bass thump require
+v0.2.16 or newer.
+
+In v0.2.17 the Visualizer has 139 scenes, 59 post-effects and 55 overlays,
+plus Clip Scenes (video clips mixed or blended with the scenes) and 3D
+Overlays with 11 looks, 17 dances and 6 morphs.
+
+![The Visualizer with 3D Overlays and overlays moving with the music](<../../screenshots/v0.2.17/demo-visualizer.gif>)
 
 The Visualizer shows pictures that move with the sound of whatever is playing.
 It is the tab between **Now Playing** and **About**. It is ported from [Psychedelia
@@ -69,11 +77,12 @@ to show fewer animations.
 
 ## The settings panel
 
-The panel opens on the right. It remembers whether it was open. It has five
-sections, from the top: **Scene**, **Shuffle**, **Effects**, **Overlays** and
-**Picture**.
+The panel opens on the right. It remembers whether it was open. It has seven
+sections, from the top: **Scene**, **Clip Scenes**, **Shuffle**, **Effects**,
+**Overlays**, **3D Overlays** and **Picture**. **Clip Scenes** and **3D
+Overlays** have their own parts of this page below.
 
-![The settings panel with the Effects list](<../../screenshots/v0.1.22/visualizer-panel.png>)
+![The settings panel with the Effects list](<../../screenshots/v0.2.17/visualizer-panel.png>)
 
 Each section starts with a title bar: an arrow, the section's name and, at the
 right, what is set, so a folded section still tells you its state:
@@ -96,15 +105,14 @@ while the switch is on.
 
 The scene button shows the scene's name and badge. Press it to open the list.
 
-- There are 103 scenes, grouped by category: Color, Cosmic, Demoscene,
+- There are 139 scenes, grouped by category: Color, Cosmic, Demoscene,
   Distortion, Endless Scenes, Fractals, Geometry, Math, Nature, Noise,
   Patterns, Psychedelic, Retro, Simulation and Sound Shapes. Some are flat
   patterns, such as Plasma, Tunnel and Starfield. Others are 3D scenes you fly
   through, such as Mandelbulb Flight, Menger Citadel and Planet Sunrise.
 - Each scene has a badge that says how hard it works the graphics card.
-  **Light** (32 scenes) needs little. **Medium** (23 scenes) works it
-  moderately. **Heavy** (48 scenes) is hard on it, and its quality may be
-  lowered on a weaker computer.
+  **Light** needs little. **Medium** works it moderately. **Heavy** is hard
+  on it, and its quality may be lowered on a weaker computer.
 - Type in the **Search scenes** box to filter by name, category or badge word.
   Press **Up** or **Down** to move through the list, **Enter** to pick, and
   **Escape** to close it.
@@ -233,8 +241,8 @@ on. They are off by default.
   much the effects change the picture.
 - **Beat flash (limited):** off by default. A short brightening on kick and
   snare hits, kept inside the flash limiter.
-- **The list:** 39 effects in six groups: Distort (9), Feedback (4), Color (5),
-  Stylize (10), Glow & Blur (3) and Lens & Retro (8). With **Shuffle effects**
+- **The list:** 59 effects in groups such as Distort, Feedback, Color,
+  Stylize, Glow & Blur and Lens & Retro. With **Shuffle effects**
   off, tick the ones you want. Point at an effect to see its group and how
   heavy it is.
 - **Palette Map** (in Color) recolors the whole picture with one of the color
@@ -258,7 +266,7 @@ Overlays are drawn over the picture: lasers, stage lights, fireworks,
 particles, matrix rain, spectrum bars, shapes and more. They are off by
 default.
 
-![The Overlays section with Neon Frame and Matrix Rain on](<../../screenshots/v0.1.22/visualizer-overlays.png>)
+![The Overlays section with Neon Frame and Matrix Rain on](<../../screenshots/v0.2.17/visualizer-overlays.png>)
 
 - **Overlays on** (always shown), **Shuffle overlays** (on by default) and
   **New overlays now** work like the effects' switches. The controls below
@@ -266,9 +274,9 @@ default.
 - **Extra glow (Medium and High quality):** off by default, and shown under
   **Shuffle overlays**. It spreads some of the overlays' light into a soft glow
   around them. It works at Medium quality and above and does nothing at Low.
-- **The list:** 29 overlays in five groups: Light show (6), Shapes (6),
-  Atmosphere (6), Audio (1) and Ours (10, written for World Media, among them
-  the calm Ripples, Fireflies and Orbits). Up to three work at once, and two
+- **The list:** 55 overlays in groups such as Light show, Shapes,
+  Atmosphere, Audio and Ours (written for World Media, among them the calm
+  Ripples, Fireflies and Orbits). Up to three work at once, and two
   when **Quality** is Low. Lightning is only used when you tick it by hand.
   Point at an overlay to see its group and how heavy it is.
 - **Strobe** (in Light show) is a soft colored pulse on the beat, kept inside
@@ -297,6 +305,77 @@ default.
 A few scenes cannot take every blend without flickering. The panel then says
 "Grayed blends are not used with this scene: they would flicker."
 
+#### Cinematic Motion and the sub-bass thump
+
+The Overlays section has a **Motion** choice that moves the whole overlay
+layer like a camera: **Cinematic Zoom**, **Orbit Drift**, **Dutch Roll**,
+**Bass Push**, **Gentle**, or **Shuffle**. A separate sub-bass detector
+listens for the deepest kick and gives the overlays a short thump on it, kept
+inside the flash limiter.
+
+### Clip Scenes (VJ mode)
+
+**Clip Scenes** brings real video clips into the Visualizer, like a VJ
+mixing footage with the visuals. The clips are muted and styled by the music.
+
+![The Clip Scenes section of the settings panel](<../../screenshots/v0.2.17/visualizer-clips.png>)
+
+- **Scene source:** **Scenes** shows the scenes only (the default). **Clips**
+  shows video clips only. **Mix** lets clips take turns with the scenes.
+  **Blend** lays a styled clip over the live scene.
+- **Blend:** how the clip is laid over the scene, as in a video editor. There
+  are 8 modes: **Screen** and **Add** brighten, **Overlay** adds contrast,
+  **Multiply** and **Darken** darken, **Difference** inverts, **Lighten**
+  keeps the brighter, and **Normal** fades the clip over the scene.
+  **Shuffle** picks a new one at every clip. **Clip strength** sets how
+  strongly the clip shows.
+- **Look:** 6 stylized looks, or **Shuffle**.
+- **Framing:** **Fill window**, **Mirror fill** (the whole clip in the
+  middle, the rest filled with its mirror) or **Fit whole clip**, or
+  **Shuffle**.
+- **Search in:** Internet Archive, NASA, Wikimedia Commons, PeerTube and, if
+  you want, your own Computer videos. At least one source stays on.
+- **Search clips** with your own words or a quick search. **Play** shows a
+  clip now, and **+ Add** keeps it in **My Clips**.
+- **Play from:** **Free-Flow** (clips from your last search) or **My Clips**
+  (only the clips you added). **Change every** 8, 16 or 32 bars, timed apart
+  from the scene changes. **Hide** never shows a clip again.
+
+![Clip Scenes in Blend mode](<../../screenshots/v0.2.17/demo-clip-blend.gif>)
+
+### 3D Overlays
+
+**3D Overlays** shows a 3D model over the picture that spins, dances and
+morphs with the music. It is drawn by the app itself with WebGL and needs no
+extra program or download.
+
+![The 3D Overlays section of the settings panel](<../../screenshots/v0.2.17/visualizer-3d-panel.png>)
+
+- **3D Overlays on** turns it on. It is off by default.
+- **Models:** 6 built-in forms, including **Live Album Art 3D**, a
+  medallion that carries the cover of what is playing. **Search in** Built-in, Internet Archive
+  (`.glb`), Wikimedia Commons (`.stl`) and Poly Haven (`.glb` / `.gltf`), or
+  use **Open .glb / .stl** to show a model from your computer. **+ Add** keeps
+  a model in **My 3D Models**, and **Play from** chooses **Free-Flow** or **My
+  3D Models**.
+- **Look:** 11 GPU looks: Iridescent Chrome, Neon Wireframe, Hologram,
+  Thermal, Liquid Glass, Synthwave Sunset, Molten Gold, Neon X-Ray, Comic Ink,
+  Cosmic Plasma and Original Color, or **Shuffle**.
+
+  ![3D Overlays: the GPU looks](<../../screenshots/v0.2.17/visualizer-3d-looks.jpg>)
+
+- **Dance:** 17 tempo-driven motions, or **Shuffle** (the default): centered
+  dances, sweeps and bounces across the screen, deep-space zooms, fly-bys that
+  rush toward you and off the sides, and formations of several dancers at
+  once, drawn together in one pass.
+
+  ![3D Overlays: a multi-dancer formation](<../../screenshots/v0.2.17/visualizer-3d-formations.jpg>)
+
+- **Morph:** 6 ways the model's shape reacts to the sound, or **Shuffle**.
+- **Change every** 8, 16 or 32 bars, and **Strength** from 30 to 100.
+
+![3D Overlays with formations and fly-bys](<../../screenshots/v0.2.17/demo-3d-overlays.gif>)
+
 ### Picture
 
 - **Quality:** **Low**, **Medium** (the default) or **High**. It sets how sharp
@@ -321,6 +400,21 @@ A few scenes cannot take every blend without flickering. The panel then says
   costs nothing.
 - **Show measured fps:** shows the frame rate the Visualizer really gets, at the
   top left of the picture. It is off by default.
+
+## Scene gallery
+
+Eight of the 139 scenes, some with effects on:
+
+| | |
+|---|---|
+| ![Black Hole](<../../screenshots/v0.2.17/visualizer-black-hole.jpg>) | ![Synthwave Grid](<../../screenshots/v0.2.17/visualizer-synthwave.jpg>) |
+| Black Hole | Synthwave Grid |
+| ![Kleinian Group](<../../screenshots/v0.2.17/visualizer-kleinian.jpg>) | ![Hyperbolic Tiling](<../../screenshots/v0.2.17/visualizer-hyperbolic.jpg>) |
+| Kleinian Group | Hyperbolic Tiling |
+| ![Mandelbrot Deep with Stained Glass](<../../screenshots/v0.2.17/visualizer-stained-glass.jpg>) | ![Flow Field with Oil Paint](<../../screenshots/v0.2.17/visualizer-flow-field.jpg>) |
+| Mandelbrot Deep with Stained Glass | Flow Field with Oil Paint |
+| ![Physarum](<../../screenshots/v0.2.17/visualizer-physarum.jpg>) | ![Aurora](<../../screenshots/v0.2.17/visualizer-aurora.jpg>) |
+| Physarum | Aurora |
 
 ## Slow drift
 

@@ -192,11 +192,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.16"
+APP_VERSION = "0.2.17"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.16 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.17 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -235,16 +235,26 @@ MEDIA_REGISTRY = MediaRegistry()
 RUNTIME_PATHS = get_runtime_paths()
 PLAYLIST_STORE = PlaylistStore(RUNTIME_PATHS.state_root / "state" / "playlists.json")
 CATALOG_SERVICE = CatalogService(RUNTIME_PATHS.state_root / "cache")
-ASSET_REGISTRY = AssetRegistry(RUNTIME_PATHS.state_root / "cache")
+
+
+def _save_caches() -> bool:
+    # The user's Storage switch; read on each write so turning it off takes effect at once.
+    return bool(load_cache_policy(RUNTIME_PATHS.state_root).get("save_caches", True))
+
+
+ASSET_REGISTRY = AssetRegistry(RUNTIME_PATHS.state_root / "cache", cache_enabled=_save_caches)
 FFMPEG_SERVICE = FfmpegService(RUNTIME_PATHS)
 COMPUTER_FOLDERS = ComputerFolders(
     RUNTIME_PATHS.state_root / "state" / COMPUTER_FOLDERS_FILENAME,
     ffprobe=lambda refresh: FFMPEG_SERVICE.status(refresh=refresh).ffprobe_path,
 )
 COMPUTER_ART = ComputerArt(RUNTIME_PATHS.state_root / "cache" / "computer-art",
-                           ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths))
+                           ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths),
+                           cache_enabled=_save_caches)
 BOOK_EXTRAS = BookExtrasService(RUNTIME_PATHS.state_root)
-COMPUTER_WAVEFORM = ComputerWaveform(ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths))
+COMPUTER_WAVEFORM = ComputerWaveform(ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths),
+                                     cache=RUNTIME_PATHS.state_root / "cache" / "computer-waveforms",
+                                     cache_enabled=_save_caches)
 COMPUTER_MEDIA = ComputerMedia(
     ComputerConvert(RUNTIME_PATHS.state_root / "cache" / "computer-convert",
                     ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths)),

@@ -110,7 +110,7 @@ Outputs are normally:
 ```text
 dist\WorldMediaWindows.exe
 dist\WorldMediaWindows\WorldMediaWindows.exe
-dist\WorldMediaWindows-0.2.16-portable.zip
+dist\WorldMediaWindows-0.2.17-portable.zip
 ```
 
 `--skip-frontend` assumes `frontend/` was already produced by `npm run build`.
@@ -179,9 +179,12 @@ that records each file's source and SHA-256. Do not edit those files by hand.
 upstream, then run the script again (it only takes committed upstream files
 unless told otherwise), repeat the flash checks above, and update `CREDITS.md`
 and `public/THIRD_PARTY_NOTICES.txt` when the borrowed pieces change. The About
-page's **Visualizer credits** are built from the manifest, so they follow it. A
+page's **Visualizer credits** are built from the manifest, so they follow it
+(see the picture below). A
 scene that fails the flash check is listed in `HELD_SCENES` in
 `src/visualizer/scenes.js`, and is not offered until it passes.
+
+![About page with the Visualizer credits and borrowed shader code](<../../screenshots/v0.2.17/wiki-about-credits.png>)
 
 ## Adding or changing a source
 

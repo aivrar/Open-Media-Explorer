@@ -120,7 +120,8 @@ and their details stay on your computer.
 | `state/computer-folders.json` | Folders you added |
 | `state/computer-library.json` | Media index, including file details and measured loudness |
 | `state/computer-stars.json` | Starred Computer files |
-| `cache/computer-art` | Covers, posters and thumbnails |
+| `cache/computer-art` | Covers, posters and thumbnails, including cached sidecar posters and embedded covers |
+| `cache/computer-waveforms` | Waveform peaks for local tracks, kept across restarts |
 | `cache/computer-convert` | Converted audio |
 | `cache/computer-video` | Converted video segments |
 | `cache/computer-video-index` | Timelines for DVD VOB and other MPEG files |
@@ -262,6 +263,20 @@ writes them back from the browser profile when it next starts. Make a backup
 before you go back to an older version.
 
 ## Cache semantics
+
+![Settings - Storage with the cache controls](<../../screenshots/v0.2.17/wiki-storage-cache.png>)
+
+Version 0.2.17 keeps more on disk so repeat visits are faster:
+
+| Cache folder | What it keeps | Limits |
+|---|---|---|
+| `cache/computer-art/` | Sidecar posters and covers (`poster.jpg`, `folder.jpg`, `cover.jpg`) and covers embedded in audio files | Shown at once on repeat visits; a drive or share that is `Not connected` still shows its cached pictures, while playback from it stays blocked |
+| `cache/assets-v1/` | Station logos and catalog thumbnails from the online sources | Up to 4,096 entries, each fresh for 7 days; relay links stay short-lived |
+| `cache/computer-waveforms/` | Waveform peaks for local tracks | A replayed track shows its waveform at once, even after a restart, without running FFmpeg again |
+
+All three follow the size and age limits in **Settings > Storage**. Turn
+**Save caches** off and they are not written to disk at all. The caches only
+ever hold copies: the app never edits, renames, moves or deletes your media.
 
 Provider metadata cache records are bounded (256 total/64 per provider, 2 MiB
 per entry, 64 MiB total). Artwork registrations expire after six hours and use

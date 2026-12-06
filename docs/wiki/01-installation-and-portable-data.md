@@ -12,8 +12,8 @@ Python, Node.js, Rust, Git, Docker, WSL, or a Linux distribution.
 
 ## Choose a package
 
-Download [WorldMediaWindows.exe](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.1.22/WorldMediaWindows.exe)
-or [WorldMediaWindows-0.1.22-portable.zip](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.1.22/WorldMediaWindows-0.1.22-portable.zip).
+Download [WorldMediaWindows.exe](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.17/WorldMediaWindows.exe)
+or [WorldMediaWindows-0.2.17-portable.zip](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.17/WorldMediaWindows-0.2.17-portable.zip).
 
 ### Classic one-file EXE
 
@@ -33,6 +33,14 @@ launcher. If Windows or antivirus software blocks a file, verify
 the file's provenance/checksum before allowing the containing folder.
 
 ## First launch
+
+![First launch and the portable layout beside the launcher](<../../screenshots/v0.2.17/wiki-install-first-launch.png>)
+
+In v0.2.17 the portable setup is the same as before: everything the app keeps
+lives in `WorldMediaWindows-data\` beside the launcher, including the on-disk
+caches for Computer covers (`cache\computer-art\`), online artwork
+(`cache\assets-v1\`) and local track waveforms (`cache\computer-waveforms\`).
+Moving the launcher together with that folder keeps all of it.
 
 1. Place the EXE in a user-owned writable directory.
 2. Double-click it and allow WebView2 to initialize.

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.17 - 2026-12-06
+
+Release focused on **persistent Computer artwork and waveform caches**, a faster online artwork cache, and **Picture** panel placement beside the video.
+
+### Computer Artwork Persistent Disk Cache and Offline Recall (Discussion #8)
+- **Cached on disk:** Direct sidecar posters (`poster.jpg`, `folder.jpg`, `cover.jpg`) and embedded audio covers are now cached in `cache/computer-art/`, so repeat visits load instantly without re-reading slow drives or NAS shares.
+- **Offline recall:** Disconnected (`Not connected`) drives keep showing previously cached thumbnails instead of reverting every folder and album tile to initials, while playback stays safely blocked.
+- Honors **Settings -> Storage -> Save caches**.
+
+### Faster Online Artwork Cache
+- The station/catalog artwork disk cache (`cache/assets-v1/`) grew from 512 to 4,096 entries and disk freshness from 6 hours to 7 days, still bounded by your Storage size/age limits and the `Save caches` toggle. Relay tokens stay short-lived.
+
+### Persistent Audio Waveform Cache
+- Local track waveforms are cached on disk (`cache/computer-waveforms/`), so replaying a track shows its waveform immediately across restarts without re-running FFmpeg.
+
+### Picture Panel Placement Beside Video (Discussion #8)
+- Opening the **Picture** panel now places it right beside the video (preferring the adjacent left or right edge) instead of jumping to the far-left edge on wide and ultrawide monitors.
+
+### Refreshed Screenshots, Animated Demos, and Full Wiki Refresh
+- Updated all GitHub screenshots, animated GIF demos, the hero showcase, and Wiki pages for v0.2.17.
+
 ## 0.2.16 - 2026-12-05
 
 Release focused on **Visualizer Clip Scenes (VJ mode)**, native **3D overlays**, cinematic regular-overlay motion, a local video loading veil, and a full stability audit.

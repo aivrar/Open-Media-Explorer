@@ -104,27 +104,28 @@ test('Issue 6: Picture opens hidden beside docked video, is placed before paint,
   };
   setItem({ id: 'tv:one', type: 'tv', title: 'One' });
 
-  // 1a: hidden until placed; the frame before paint moves it to the edge.
+  // 1a: hidden until placed; the frame before paint moves it right beside the picture.
   open();
   assert.equal(panel.classList.contains('is-placing'), true);
   assert.equal(panel.style.left, '');
   assert.equal(panelReads, 0, 'a closed popover is not measured');
   assert.equal(frames.length, 1);
   frames[0]();
-  assert.equal(panel.style.left, '12px');
+  assert.equal(panel.style.left, '246px');
   assert.equal(panel.classList.contains('is-placing'), false);
   fire('toggle', 'open');
   assert.equal(panelReads, 1, 'the toggle event does not place it a second time');
 
   // A rail resnap can resize the dock without a window resize.
+  // Clear of the smaller picture but 68 px away from it: it moves up next to it.
   video.getBoundingClientRect = () => rect(1000, 360, 260, 146);
   observePicture();
   reposition();
-  assert.equal(panel.style.left, '');
+  assert.equal(panel.style.left, '668px');
   video.getBoundingClientRect = () => rect(578, 144, 589, 331);
   observePicture();
   reposition();
-  assert.equal(panel.style.left, '12px');
+  assert.equal(panel.style.left, '246px');
 
   // 1b: presses inside the panel or on the Picture button leave it open ...
   pressOn(doc, inside);

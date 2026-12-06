@@ -45,7 +45,8 @@ MAX_PROVIDER_CACHE_ENTRIES = 64
 MAX_CACHE_ENTRY_BYTES = 2 * 1024 * 1024
 MAX_CACHE_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_ASSET_REGISTRATIONS = 65_536
-MAX_ASSET_ENTRIES = 512
+# Still bounded by MAX_ASSET_TOTAL_BYTES and the Storage size limit.
+MAX_ASSET_ENTRIES = 4096
 MAX_ASSET_BYTES = 5 * 1024 * 1024
 MAX_ASSET_TOTAL_BYTES = 256 * 1024 * 1024
 MAX_IMAGE_DIMENSION = 8192
@@ -64,7 +65,9 @@ MAX_OWNCAST_ITEMS = 5_000
 MAX_UPSTREAM_SECONDS = 30.0
 SOURCE_CHALLENGE_RETRY_SECONDS = 60 * 60
 _CHALLENGE_STATUSES = frozenset({HTTPStatus.FORBIDDEN, HTTPStatus.TOO_MANY_REQUESTS, HTTPStatus.SERVICE_UNAVAILABLE})
+# Relay tokens stay short-lived; the artwork they fetched stays fresh on disk much longer.
 ASSET_TTL_SECONDS = 6 * 60 * 60
+ASSET_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
 
 FIXED_METADATA_HOSTS = frozenset({
     "api.media.ccc.de",
@@ -2527,12 +2530,19 @@ class AssetRegistry:
         *,
         connector: Any | None = None,
         clock: Any = time,
-        ttl_seconds: float = ASSET_TTL_SECONDS,
+        ttl_seconds: float | None = None,
         cache: AssetCache | None = None,
+        cache_ttl_seconds: float | None = None,
+        cache_enabled: Any = lambda: True,
     ) -> None:
         self.connector = connector or SafeConnector()
         self.clock = clock
-        self.ttl_seconds = max(60.0, min(float(ttl_seconds), 24 * 60 * 60))
+        self.ttl_seconds = max(60.0, min(float(ASSET_TTL_SECONDS if ttl_seconds is None else ttl_seconds), 24 * 60 * 60))
+        # A caller that sets only the token lifetime keeps the cache on the same lifetime.
+        if cache_ttl_seconds is None:
+            cache_ttl_seconds = ASSET_CACHE_TTL_SECONDS if ttl_seconds is None else self.ttl_seconds
+        self.cache_ttl_seconds = max(60.0, min(float(cache_ttl_seconds), ASSET_CACHE_TTL_SECONDS))
+        self.cache_enabled = cache_enabled
         self.cache = cache or AssetCache(cache_root, clock=clock)
         self._cancel = threading.Event()
         self._challenge_holds = ChallengeHolds()
@@ -2647,8 +2657,9 @@ class AssetRegistry:
                 raise
             data, content_type = normalize_artwork(fetched.data, fetched.content_type)
             width, height = validate_image(data, content_type)
+            save = bool(self.cache_enabled())
             with self._lock:
-                if cache_epoch != self._cache_epoch or self._closed:
+                if cache_epoch != self._cache_epoch or self._closed or not save:
                     etag = '"' + hashlib.sha256(data).hexdigest() + '"'
                     return AssetBlob(
                         data,
@@ -2659,7 +2670,7 @@ class AssetRegistry:
                         float(self.clock.time()) + self.ttl_seconds,
                     )
                 try:
-                    return self.cache.put(registration.url, data, content_type, ttl=self.ttl_seconds)
+                    return self.cache.put(registration.url, data, content_type, ttl=self.cache_ttl_seconds)
                 except OSError:
                     etag = '"' + hashlib.sha256(data).hexdigest() + '"'
                     return AssetBlob(

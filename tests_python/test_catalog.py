@@ -15,7 +15,10 @@ from unittest import mock
 
 import worldmedia_catalog
 from worldmedia_catalog import (
+    ASSET_CACHE_TTL_SECONDS,
+    ASSET_TTL_SECONDS,
     MAX_ASSET_BYTES,
+    MAX_ASSET_ENTRIES,
     AssetCache,
     AssetRegistry,
     BoundedFetcher,
@@ -1416,6 +1419,42 @@ class AssetTests(unittest.TestCase):
             self.assertEqual(registry.get(current.token).item_id, "item:current")
             registry.clear_registrations()
             self.assertEqual(registry._expiry_heap, [])
+
+    def test_asset_tokens_stay_short_artwork_stays_a_week_and_save_caches_off_writes_nothing(self) -> None:
+        self.assertEqual(MAX_ASSET_ENTRIES, 4096)
+        self.assertEqual(ASSET_CACHE_TTL_SECONDS, 7 * 24 * 60 * 60)
+        with tempfile.TemporaryDirectory() as directory:
+            url = "https://images.example.test/week.png"
+            clock = FakeClock()
+            saving = [False]
+            connector = FakeConnector({url: response(200, PNG_1X1, "image/png")})
+            registry = AssetRegistry(Path(directory) / "cache", connector=connector, clock=clock,
+                                     cache_enabled=lambda: saving[0])
+            self.assertEqual(registry.ttl_seconds, ASSET_TTL_SECONDS)
+            self.assertEqual(registry.cache_ttl_seconds, ASSET_CACHE_TTL_SECONDS)
+
+            def read():
+                return registry.read(registry.register({"url": url, "source_id": "nasa", "item_id": "week"}).token)
+
+            # Caches off: the picture is served but nothing is kept.
+            self.assertEqual(read().data, PNG_1X1)
+            self.assertIsNone(registry.cache.get(url))
+            self.assertEqual(list((Path(directory) / "cache" / "assets-v1").glob("*.bin")), [])
+            saving[0] = True
+            self.assertEqual(read().data, PNG_1X1)
+            self.assertEqual(len(connector.calls), 2)
+            # Three days later the relay token has expired, but the artwork is still fresh on disk.
+            clock.advance(3 * 24 * 60 * 60)
+            self.assertEqual(read().data, PNG_1X1)
+            self.assertEqual(len(connector.calls), 2)
+            clock.advance(5 * 24 * 60 * 60)
+            self.assertIsNone(registry.cache.get(url))
+            registry.shutdown()
+        # Setting only the token lifetime keeps the cache on the same lifetime, as before.
+        with tempfile.TemporaryDirectory() as directory:
+            registry = AssetRegistry(Path(directory) / "cache", connector=FakeConnector({}), ttl_seconds=60)
+            self.assertEqual((registry.ttl_seconds, registry.cache_ttl_seconds), (60.0, 60.0))
+            registry.shutdown()
 
     def test_asset_cache_corruption_lru_clear_and_sibling_sentinel(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

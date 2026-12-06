@@ -2,6 +2,8 @@
 
 ## First checks
 
+![Settings showing FFmpeg, Storage, and diagnostics status](<../../screenshots/v0.2.17/wiki-diagnostics-status.png>)
+
 1. Confirm the app is running from the intended EXE and data directory.
 2. Open Settings and read the runtime paths, current/next server port, and
    FFmpeg status.

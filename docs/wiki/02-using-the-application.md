@@ -190,7 +190,7 @@ all enabled sources, so rapidly switching tabs cannot wipe the catalog.
 
 ### Import your own channel playlists
 
-![My Playlists and Add link with public sample channels](<../../screenshots/v0.1.22/my-playlists.png>)
+![My Playlists and Add link with public sample channels](<../../screenshots/v0.2.17/my-playlists.png>)
 
 1. Open **Library → My Playlists**.
 2. Leave **Add as** on **Auto**, or set it to **TV** or **Radio**. It decides
@@ -409,6 +409,8 @@ Favorites retain stable item identity and favorite-scoped EQ. Short-lived local
 artwork and media relay URLs are deliberately removed before persistence and
 resolved again on a later launch.
 
+![Favorites with categories and a station's details](<../../screenshots/v0.2.17/favorites.png>)
+
 ### Favorites order
 
 In **Favorites**, the **Sort** buttons choose how the list is shown.
@@ -566,9 +568,9 @@ Double-click or press Backspace or Delete to set the knob to 0 dB.
 Bass and Treble adjust the low and high EQ bands. Loudness adjusts EQ
 preamp. Changes save to the playing favorite's EQ or to the main EQ.
 
-![Tuner - the dial, tone knobs and station list](<../../screenshots/v0.1.22/tuner.png>)
+![Tuner - the dial, tone knobs and station list](<../../screenshots/v0.2.17/tuner.png>)
 
-![Tuner - the dial turning beside the station list, with tone knobs below](<../../screenshots/v0.1.22/demo-tuner.gif>)
+![Tuner - the dial turning beside the station list, with tone knobs below](<../../screenshots/v0.2.17/demo-tuner.gif>)
 
 On any band, playing video sits at the top of the right column with the
 list below. Other playing items show their name and cover. While a video
@@ -576,11 +578,11 @@ loads or after **Stop**, the picture area shows its art or initials, name and
 **Loading…** or **Stopped**. Band buttons keep their width. Hide the list
 for a larger dial or a larger picture beside the dial.
 
-![Tuner on the TV band with a channel playing above the list](<../../screenshots/v0.1.22/tuner-tv.png>)
+![Tuner on the TV band with a channel playing above the list](<../../screenshots/v0.2.17/tuner-tv.png>)
 
-![Tuner on the Music band with the album stops](<../../screenshots/v0.1.22/tuner-music.png>)
+![Tuner on the Music band with the album stops](<../../screenshots/v0.2.17/tuner-music.png>)
 
-![Tuner on the Videos band with the film and episode stops](<../../screenshots/v0.1.22/tuner-videos.png>)
+![Tuner on the Videos band with the film and episode stops](<../../screenshots/v0.2.17/tuner-videos.png>)
 
 The **Visualizer:** control in the Tuner bar sets the background strength
 from 0 to 100 during music, TV and video playback. The default strength is
@@ -588,6 +590,8 @@ from 0 to 100 during music, TV and video playback. The default strength is
 0 to turn the background off. Press up from 0 to turn it on. The Settings
 switch also turns it off and keeps the level for next time. Accept the
 flashing notice in the Visualizer tab first.
+
+![Tuner with the Visualizer drawn behind it](<../../screenshots/v0.2.17/tuner-visualizer.png>)
 
 Stations appear as each live source answers. A source that does not
 answer within 20 seconds is marked unavailable. If no stations load,
@@ -620,15 +624,28 @@ Music and Video **Folders** show picture tiles. They pick the folder's own
 picture, a track's cover or a subfolder's picture, in that order. Rescan
 folders scanned earlier to fill in the pictures.
 
-![Computer Albums with the songs panel open](<../../screenshots/v0.1.22/computer-albums.png>)
+Folder and album covers are cached on disk, so they show at once on repeat
+visits. A drive or share that is not connected keeps showing its cached
+pictures, while its files cannot be played until it is back.
 
-![Computer Folders with picture tiles](<../../screenshots/v0.1.22/computer-folders.png>)
+![Computer Albums with the songs panel open](<../../screenshots/v0.2.17/computer-albums.png>)
 
-![Computer Videos showing Movies with posters](<../../screenshots/v0.1.22/computer-videos.png>)
+**Search** in Music works the same in **Folders**, **Albums**, **Artists** and
+**Genres**: one fast search across all four. Folder results show their parent
+path so folders with the same name can be told apart. When the words you typed
+also match in another view, **Also in:** pills name those views with their
+counts; click one to jump there with your search kept.
 
-![A film playing beside its details in Computer](<../../screenshots/v0.1.22/computer-film.png>)
+![Computer Folders with picture tiles](<../../screenshots/v0.2.17/computer-folders.png>)
 
-![Computer Audiobooks with a book and its chapters](<../../screenshots/v0.1.22/computer-audiobooks.png>)
+![Computer Videos showing Movies with posters](<../../screenshots/v0.2.17/computer-videos.png>)
+
+A local video opens straight away at 16:9 behind the same dark loading veil as
+live TV, and the veil lifts when the picture is ready.
+
+![A film playing beside its details in Computer](<../../screenshots/v0.2.17/computer-film.png>)
+
+![Computer Audiobooks with a book and its chapters](<../../screenshots/v0.2.17/computer-audiobooks.png>)
 
 Search or sort the list and use **Play all** or **Shuffle**. **Previous**,
 **Next** and automatic advance skip unreadable files. The player prepares
@@ -683,10 +700,35 @@ offers the Library and the Tuner. Turn on **Surprise me** to play a random
 pick from your enabled sources, even while a file from Computer plays. The
 button appears when a catalog source is switched on.
 
+![Now Playing with the cover, song title and stream details](<../../screenshots/v0.2.17/now-playing.png>)
+
+The information beside the cover is centered top to bottom, whether one, two
+or all three of its parts are shown. In a short window the Wikipedia box gets
+smaller first.
+
+The large sound meter has 16 styles, such as Classic LED, Analog VU needle,
+Stereo Rails, Arc Gauge, Dot Matrix and Waterfall. The **Customize sound
+visualizer** button by the large meter opens **Customize meter**, where you
+choose its **Style**, **Colors**, **Bands** and **Peak hold** and see each
+change at once. Clicking the small meter in the player bar steps through the
+styles.
+
+![Now Playing with the large sound meter and its style picker](<../../screenshots/v0.2.17/now-playing-meter.png>)
+
+The **Now Playing options** button at the top right opens one popover with **Background**
+(**Off**, **Cover**, **Visualizer** or **Cover + Visualizer**), **Cover
+strength**, **Cover blur**, **Visualizer strength**, and switches to show or
+hide **File / stream details** and **About (Wikipedia)**.
+
+![Now Playing Options popover](<../../screenshots/v0.2.17/now-playing-options.png>)
+
+![Now Playing centered beside the cover, with the live sound meter](<../../screenshots/v0.2.17/demo-now-playing.gif>)
+
 ## Visualizer
 
 The Visualizer shows pictures that move with the sound of whatever is playing:
-103 scenes, post effects, overlays, a shuffle, and favorites of its own. It
+139 scenes, 59 post effects, 55 overlays, Clip Scenes (video clips mixed or
+blended with the scenes), 3D Overlays, a shuffle, and favorites of its own. It
 shows moving, flashing pictures, so a notice about photosensitivity comes first.
 It loads only when you open the tab and costs nothing while the tab is closed,
 unless you turned on the setting that shows it behind the Tuner.
@@ -699,7 +741,7 @@ you can open public web radio, video, and music pages without leaving World
 Media. It runs in its own profile (`webview2_browser_data\`), separate from the
 app's local server and settings, and blocks loopback and private-network URLs.
 
-![Browser tab with Pinned Shortcuts and Web Favorites Dashboard](<../../screenshots/v0.1.22/browser-home.png>)
+![Browser tab with Pinned Shortcuts and Web Favorites Dashboard](<../../screenshots/v0.2.17/browser-home.png>)
 
 - Opening the **Browser** tab (or clicking **Home**) shows the **Web Favorites
   Dashboard** with your **Pinned Shortcuts** strip and a searchable, categorized
@@ -724,7 +766,7 @@ app's local server and settings, and blocks loopback and private-network URLs.
   Browser cookies and site storage after confirmation. You can hide the Browser
   tab under **Settings → Appearance → Tabs shown**.
 
-![Tuner on the Web band with saved web stops](<../../screenshots/v0.1.22/tuner-web.png>)
+![Tuner on the Web band with saved web stops](<../../screenshots/v0.2.17/tuner-web.png>)
 
 ## About
 
@@ -740,10 +782,16 @@ The counts on About are descriptive; live counts belong to Library.
 Open Settings with the gear. Changes that say “immediately” apply without a
 restart; the local server port is explicitly marked **for next launch**.
 
+![Settings](<../../screenshots/v0.2.17/settings.png>)
+
 ### Appearance
 
-- **Theme:** System, Dark · Teal, Light, Midnight · Blue, Forest · Green,
-  Ember · Orange, or Amethyst · Violet.
+- **Theme:** System, Dark - Teal, Light, Midnight - Blue, Forest - Green,
+  Ember - Orange, Amethyst - Violet, Synthwave - Cyan & Magenta, Sunset -
+  Coral & Gold, Nordic - Emerald & Frost, or Studio - Amber & Teal.
+
+  ![The Light theme](<../../screenshots/v0.2.17/theme-light.png>)
+
 - **Default mode on launch** offers **Library**, **Tuner** or **Computer**.
   Library opens if your saved start tab was removed.
 - **Tabs shown** hides individual tabs. Library is always visible. If you hide
@@ -1100,6 +1148,9 @@ started and the station. A song is added once, even if you pause or the
 station reconnects; another station playing the same song gets its own line.
 The list keeps the newest 500 songs. **Copy** puts a song's title on the
 clipboard, for example to look it up, and **Remove** takes it off the list.
+
+![Song log with starred songs](<../../screenshots/v0.2.17/song-log.png>)
+
 **Save to file** writes the list as a spreadsheet file
 (`WorldMedia-song-log-20261115-093005.csv`, with the columns Date, Time, Song
 and Station) into the downloads folder; **Open folder** then shows it.

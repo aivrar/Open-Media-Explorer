@@ -108,6 +108,7 @@ def handle_post(handler, server, path: str, body: dict):
                 server.PROXY_CATALOG_CACHE.clear()
                 server.WEB_PREVIEW_CACHE.clear()
                 server.COMPUTER_ART.purge()
+                server.COMPUTER_WAVEFORM.clear()
                 if browser_live:
                     server.BROWSER_HOST.clear_disk_cache()
             result = server.prune_caches(
@@ -127,6 +128,7 @@ def handle_post(handler, server, path: str, body: dict):
         server.PROXY_CATALOG_CACHE.clear()
         server.WEB_PREVIEW_CACHE.clear()
         server.COMPUTER_ART.purge()
+        server.COMPUTER_WAVEFORM.clear()
         browser_live = server.BROWSER_HOST.is_running()
         if browser_live:
             server.BROWSER_HOST.clear_disk_cache()
