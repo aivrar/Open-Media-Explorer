@@ -14,22 +14,23 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.21 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.21/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.21/WorldMediaWindows-0.2.21-portable.zip)
-&middot; [What's new in v0.2.21](docs/RELEASE_NOTES_0.2.21.md)
+[**Download v0.2.22 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.22/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.22/WorldMediaWindows-0.2.22-portable.zip)
+&middot; [What's new in v0.2.22](docs/RELEASE_NOTES_0.2.22.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.21:** Animated theme-tinted live **codec badge** on Now Playing (`DTS >>> AAC`,
-> `AC-3 >>> AAC`, `HEVC >>> H.264`, `ALAC >>> FLAC`) with pulsing chevrons; **chapter hover cards**
-> portaled cleanly above `#video-dock` with a 100% steady full-width waveform; **5x-10x faster
-> secondary audio track switching** on local MKV/videos (~0.6-0.8 s via LRU `ffprobe` cache +
-> zero-copy hardlinked donor TS remuxing); a one-touch **Prepare library** button in **Settings ->
-> Storage** to install FFmpeg, scan folders, and pre-cache artwork thumbnails and waveforms in the
-> background; and flash-free local video -> Web Radio transitions on Tuner.
-> See the [v0.2.21 Release Notes](docs/RELEASE_NOTES_0.2.21.md)
+> **New in v0.2.22:** Eliminated the bottom-bar and full-width waveform glitch when switching
+> tracks (`<` / `>`) between finite/on-demand items (Computer files, audiobooks, podcasts, and
+> videos): `.np-wide-waveform` and `#app[data-wide-waveform="true"]` stay steady across track
+> switches without collapsing for 50-300 ms or popping the mini seekbar back into the bottom bar,
+> and fixed a CSS specificity collision with `#player-bar[data-measuring]` and `[data-fit="stack"]`
+> (while live Radio/TV streams and stopping playback still hide the wide waveform immediately).
+> Builds on v0.2.21's animated live codec badge, portaled chapter hover cards, 5x-10x faster local
+> video audio track switching, and one-touch **Prepare library**.
+> See the [v0.2.22 Release Notes](docs/RELEASE_NOTES_0.2.22.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -155,7 +156,7 @@ Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - 
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.21-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.22-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -208,7 +209,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.21 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.22 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -225,7 +226,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.21-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.22-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

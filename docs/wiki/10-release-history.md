@@ -4,6 +4,19 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.22 (2026-12-06)
+
+**Glitch-free bottom bar & full-width waveform on track switches (`<` / `>`):** separated
+seekability from metadata-load readiness in `src/modes/now-playing.js` so switching between
+finite/on-demand items (Computer files, audiobooks, podcasts, and videos) keeps `.np-wide-waveform`
+visible and `#app[data-wide-waveform="true"]` steady across the switch instead of collapsing for
+50-300 ms and briefly popping the mini seekbar back into the bottom player bar. Fixed a CSS
+specificity collision in `src/styles/wide-waveform.css` where the wide-waveform player-bar grid
+override interfered with `#player-bar[data-measuring]` and `[data-fit="stack"]`, preventing
+spurious `data-fit` layout jumps during track-switch re-measurement. Switching to live Radio/TV
+streams or stopping playback continues to hide the wide waveform immediately.
+[Release notes](../RELEASE_NOTES_0.2.22.md)
+
 ## v0.2.21 (2026-12-06)
 
 **Animated live codec badge on Now Playing:** replaced the `"Playing a converted copy"` label, `?`

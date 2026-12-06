@@ -232,7 +232,7 @@
 }
 
 /* ---- Deduplicate bottom player bar seekbar while wide waveform is active ---- */
-#app[data-wide-waveform="true"] .player-bar:not(.is-capture-only) {
+#app[data-wide-waveform="true"] .player-bar:not(.is-capture-only):not([data-measuring]):not([data-fit="stack"]) {
   grid-template-columns: minmax(160px, 1fr) auto auto auto auto;
 }
 #app[data-wide-waveform="true"] .player-progress {
@@ -241,9 +241,12 @@
 #app[data-wide-waveform="true"] .player-progress > :is(#player-time, #player-waveform, #player-seek, #player-dur, .waveform-hover-card) {
   display: none;
 }
-#app[data-wide-waveform="true"] .player-bar:not(.is-capture-only):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) {
+#app[data-wide-waveform="true"] .player-bar:not(.is-capture-only):not([data-measuring]):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) {
   grid-template-columns: minmax(160px, 1fr) auto auto auto;
   grid-template-areas: "meta controls actions volume";
+}
+#app[data-wide-waveform="true"] #player-bar[data-measuring]:is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) {
+  grid-template-columns: 160px repeat(3, max-content);
 }
 #app[data-wide-waveform="true"] .player-bar:not(.is-capture-only):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) .player-progress {
   display: none;

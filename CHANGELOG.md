@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.22 - 2026-12-06
+
+Release focused on **eliminating the bottom-bar & full-width waveform glitch when switching tracks (`<` / `>`)**.
+
+### Glitch-Free Bottom Bar & Full-Width Waveform on Track Switches
+- **Steady wide waveform across finite/on-demand switches:** Separated seekability from metadata-load readiness in `src/modes/now-playing.js` so switching between finite/on-demand items (Computer files, audiobooks, podcasts, and videos) keeps `.np-wide-waveform` visible and `#app[data-wide-waveform="true"]` steady across the switch instead of collapsing for 50-300 ms and popping the mini seekbar back into the bottom player bar.
+- **No spurious `data-fit` layout jumps:** Fixed a CSS specificity collision in `src/styles/wide-waveform.css` where the wide-waveform player-bar grid override interfered with `#player-bar[data-measuring]` and `[data-fit="stack"]`, preventing spurious `data-fit` jumps during track-switch re-measurement.
+- **Immediate hide on live streams and stop:** Switching to live Radio/TV streams or stopping playback still hides the wide waveform immediately.
+
 ## 0.2.21 - 2026-12-06
 
 Release focused on an **animated live codec badge on Now Playing**, **fixed chapter hover card layering and a steady full-width waveform**, **5x-10x faster secondary audio track switching on local videos**, a **one-touch `Prepare library` setup button in Settings**, and **eliminating the Tuner video-box flash when switching from local video to Web Radio**.

@@ -549,6 +549,161 @@ test('Now Playing full-width waveform shows only when toggle ON + finite media, 
   assert.ok(h.win.observers.every((observer) => observer.disconnected));
 });
 
+test('switching finite tracks keeps wide waveform and #app[data-wide-waveform] steady without collapsing during metadata load', (t) => {
+  const trackA = makeComputerItem({ id: 'track-a', kind: 'audio', ext: 'mp3', title: 'Track A', duration: 240 });
+  const trackB = makeComputerItem({ id: 'track-b', kind: 'audio', ext: 'mp3', title: 'Track B', duration: 315 });
+  const trackC = makeComputerItem({ id: 'track-c', kind: 'audio', ext: 'flac', title: 'Track C', duration: 0 });
+  const podcast = {
+    id: 'gpodder:ep-1',
+    title: 'Episode 1',
+    source: 'gpodder',
+    type: 'podcast',
+    delivery: 'on-demand',
+  };
+  const radio = { id: 'radio-browser:live-2', title: 'Live FM', source: 'radio-browser', type: 'radio', delivery: 'live' };
+  const tv = { id: 'iptv-org:tv-2', title: 'Live TV', source: 'iptv-org', type: 'tv', delivery: 'live' };
+
+  const h = nowPlayingHarness({
+    item: trackA,
+    playing: true,
+    playbackPosition: { itemId: trackA.id, position: 80, duration: 240 },
+    settings: { nowPlayingWideWaveform: true },
+  });
+  t.after(() => h.view.destroy());
+  const { wideWaveformBar, wfSeek, wfCurrent, wfDuration } = h.view.parts;
+
+  assert.equal(wideWaveformBar.hidden, false);
+  assert.equal(h.appEl.dataset.wideWaveform, 'true');
+  assert.equal(wfCurrent.textContent, '1:20');
+  assert.equal(wfDuration.textContent, '4:00');
+
+  // Track every write to wideWaveformBar.hidden and appEl.dataset.wideWaveform across switches.
+  let hiddenCollapsed = false;
+  let hiddenValue = wideWaveformBar.hidden;
+  Object.defineProperty(wideWaveformBar, 'hidden', {
+    configurable: true,
+    get: () => hiddenValue,
+    set: (v) => {
+      hiddenValue = Boolean(v);
+      if (hiddenValue) hiddenCollapsed = true;
+    },
+  });
+  let wideAttrCleared = false;
+  let wideAttrValue = h.appEl.dataset.wideWaveform;
+  Object.defineProperty(h.appEl.dataset, 'wideWaveform', {
+    configurable: true,
+    enumerable: true,
+    get: () => wideAttrValue,
+    set: (v) => { wideAttrValue = v; },
+  });
+  const origDataset = h.appEl.dataset;
+  h.appEl.dataset = new Proxy(origDataset, {
+    deleteProperty(target, prop) {
+      if (prop === 'wideWaveform') {
+        wideAttrCleared = true;
+        wideAttrValue = undefined;
+        return true;
+      }
+      return Reflect.deleteProperty(target, prop);
+    },
+    has(target, prop) {
+      if (prop === 'wideWaveform') return wideAttrValue !== undefined;
+      return Reflect.has(target, prop);
+    },
+  });
+
+  // Begin an active scrub on Track A, then press Next (>) while playback position is null and #player-seek briefly has is-live.
+  wfSeek.dispatchEvent(Object.assign(new Event('pointerdown'), {
+    button: 0, isPrimary: true, clientX: 320, pointerId: 11, shiftKey: true,
+  }));
+  h.playerSeekEl.classList.add('is-live');
+  h.state.item = trackB;
+  h.state.position = null;
+  h.bus.emit('current-item', trackB);
+  h.bus.emit('playing-change', false);
+
+  assert.equal(hiddenCollapsed, false, 'wide waveform bar must never collapse during Track A -> Track B switch');
+  assert.equal(wideAttrCleared, false, '#app[data-wide-waveform] must never clear during Track A -> Track B switch');
+  assert.equal(wideWaveformBar.hidden, false);
+  assert.equal(h.appEl.dataset.wideWaveform, 'true');
+  assert.equal(wfSeek.disabled, false, 'known Computer duration keeps scrubbing ready immediately');
+  assert.equal(wfCurrent.textContent, '0:00');
+  assert.equal(wfDuration.textContent, '5:15');
+  assert.equal(wfSeek.value, '0', 'scrub position resets cleanly for new track');
+
+  // Switch to an un-probed Computer file (duration: 0) with position null, then duration: 0, then loadedmetadata.
+  h.state.item = trackC;
+  h.state.position = null;
+  h.bus.emit('current-item', trackC);
+  assert.equal(hiddenCollapsed, false);
+  assert.equal(wideAttrCleared, false);
+  assert.equal(wfSeek.disabled, true);
+  assert.equal(wfCurrent.textContent, '0:00');
+  assert.equal(wfDuration.textContent, '--:--');
+
+  h.state.position = { itemId: trackC.id, position: 0, duration: 0 };
+  h.doc.emitCapture('durationchange');
+  assert.equal(hiddenCollapsed, false);
+  assert.equal(wideAttrCleared, false);
+  assert.equal(wfSeek.disabled, true);
+
+  h.state.position = { itemId: trackC.id, position: 3, duration: 180 };
+  h.doc.emitCapture('loadedmetadata');
+  assert.equal(wfSeek.disabled, false);
+  assert.equal(wfCurrent.textContent, '0:03');
+  assert.equal(wfDuration.textContent, '3:00');
+
+  // Switch to a remote on-demand podcast before metadata loads (null position, stale is-live, duration: 0).
+  h.state.item = podcast;
+  h.state.position = null;
+  h.bus.emit('current-item', podcast);
+  assert.equal(hiddenCollapsed, false, 'remote on-demand switch keeps wide waveform steady');
+  assert.equal(wideAttrCleared, false, 'remote on-demand switch keeps #app[data-wide-waveform] steady');
+  assert.equal(wfSeek.disabled, true);
+  assert.equal(wfCurrent.textContent, '0:00');
+  assert.equal(wfDuration.textContent, '--:--');
+
+  h.playerSeekEl.classList.remove('is-live');
+  h.state.position = { itemId: podcast.id, position: 12, duration: 1200 };
+  h.doc.emitCapture('loadedmetadata');
+  assert.equal(wfSeek.disabled, false);
+  assert.equal(wfCurrent.textContent, '0:12');
+  assert.equal(wfDuration.textContent, '20:00');
+
+  // Switching to live Radio immediately hides wide waveform and clears #app[data-wide-waveform].
+  h.state.item = radio;
+  h.state.position = { itemId: radio.id, position: 0, duration: 0 };
+  h.bus.emit('current-item', radio);
+  assert.equal(wideWaveformBar.hidden, true);
+  assert.equal(h.appEl.dataset.wideWaveform, undefined);
+
+  // Back to Track A, then live TV -> immediately hides.
+  h.state.item = trackA;
+  h.state.position = { itemId: trackA.id, position: 10, duration: 240 };
+  h.bus.emit('current-item', trackA);
+  assert.equal(wideWaveformBar.hidden, false);
+  assert.equal(h.appEl.dataset.wideWaveform, 'true');
+
+  h.state.item = tv;
+  h.state.position = { itemId: tv.id, position: 5, duration: 60 };
+  h.bus.emit('current-item', tv);
+  assert.equal(wideWaveformBar.hidden, true);
+  assert.equal(h.appEl.dataset.wideWaveform, undefined);
+
+  // Back to Track B, then Stop (item = null) -> immediately hides.
+  h.state.item = trackB;
+  h.state.position = { itemId: trackB.id, position: 5, duration: 315 };
+  h.bus.emit('current-item', trackB);
+  assert.equal(wideWaveformBar.hidden, false);
+  assert.equal(h.appEl.dataset.wideWaveform, 'true');
+
+  h.state.item = null;
+  h.state.position = null;
+  h.bus.emit('current-item', null);
+  assert.equal(wideWaveformBar.hidden, true);
+  assert.equal(h.appEl.dataset.wideWaveform, undefined);
+});
+
 test('floating hover card portals to document.body in fixed viewport coordinates above #video-dock and cleans up on destroy', (t) => {
   const wireDomNode = (el) => {
     el.appendChild = (node) => {
@@ -643,6 +798,9 @@ test('wide waveform CSS and HTML link preserve hygiene, full-width stability, vi
   assert.doesNotMatch(css, /[^\x00-\x7F]/, 'wide-waveform.css is ASCII-only');
   assert.doesNotMatch(css, /backdrop-filter/);
   assert.match(css, /#app\[data-wide-waveform="true"\][^{]*\.player-progress > :is\(#player-time, #player-waveform, #player-seek, #player-dur, \.waveform-hover-card\)/);
+  // Wide waveform preserves player-bar-fit [data-measuring] and [data-fit="stack"] grid rules.
+  assert.match(css, /#app\[data-wide-waveform="true"\] \.player-bar:not\(\.is-capture-only\):not\(\[data-measuring\]\):not\(\[data-fit="stack"\]\)/);
+  assert.match(css, /#app\[data-wide-waveform="true"\] #player-bar\[data-measuring\]:is\(\[data-fit="time"\], \[data-fit="record"\], \[data-fit="eq"\]\)/);
   // Wide waveform NEVER shrinks horizontally under #app.has-video.
   assert.doesNotMatch(css, /#app\.has-video\s+\.np-wide-waveform/);
   assert.match(css, /\.np-wide-waveform \{[^}]*margin-bottom: 0;/);

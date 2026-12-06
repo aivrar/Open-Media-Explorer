@@ -1315,16 +1315,31 @@ export function mountNowPlaying(host, options = {}) {
   let wideWaveform = null;
   let wideMediaWatching = false;
   let wfDurationSec = 0;
+  let wfItemKey = '';
   let wfPointerId = null;
   let wfLastX = null;
   let wfLastSnappedTime = null;
   let wfScrubbing = false;
 
+  function resetWideScrub() {
+    const id = wfPointerId;
+    wfPointerId = null;
+    wfLastX = null;
+    wfLastSnappedTime = null;
+    wfScrubbing = false;
+    try {
+      if (id !== null && wfSeek.hasPointerCapture?.(id)) wfSeek.releasePointerCapture?.(id);
+    } catch (_) {}
+  }
+
   function setAppWideWaveform(visible) {
     const app = doc?.getElementById?.('app');
     if (!app?.dataset) return;
-    if (visible) app.dataset.wideWaveform = 'true';
-    else delete app.dataset.wideWaveform;
+    if (visible) {
+      if (app.dataset.wideWaveform !== 'true') app.dataset.wideWaveform = 'true';
+    } else if ('wideWaveform' in app.dataset) {
+      delete app.dataset.wideWaveform;
+    }
   }
 
   const WIDE_MEDIA_EVENTS = ['timeupdate', 'seeked', 'durationchange', 'loadedmetadata'];
@@ -1347,23 +1362,32 @@ export function mountNowPlaying(host, options = {}) {
     wideWaveform.setBookmarks(marks);
   }
 
+  const SEEKABLE_WIDE_TYPES = new Set(['audio', 'video', 'podcast', 'audiobook']);
+
   function readSeekableInfo(item) {
-    if (!item || isWebBookmarkItem(item)) return null;
-    if (item.delivery === 'live' || item.type === 'radio' || item.type === 'tv') return null;
-    const barSeek = doc?.getElementById?.('player-seek');
-    if (barSeek?.classList?.contains?.('is-live')) return null;
+    if (!item || isWebBookmarkItem(item) || item.delivery === 'browser') return null;
+    const finiteKnown = isComputerItem(item) || item.delivery === 'on-demand';
+    if (!finiteKnown) {
+      if (item.delivery === 'live' || item.type === 'radio' || item.type === 'tv') return null;
+      const barSeek = doc?.getElementById?.('player-seek');
+      if (barSeek?.classList?.contains?.('is-live')) return null;
+    }
     const live = deps.getPlaybackPosition?.();
     const matched = live && live.itemId === item.id ? live : null;
-    if (!matched) return null;
-    const reported = isComputerItem(item) ? Number(item._extra?.computer?.duration) : 0;
-    const total = Number.isFinite(matched.duration) && matched.duration > 0
-      ? matched.duration
+    const part = !isComputerItem(item) ? deps.getCurrentPart?.(item.id) : null;
+    const partDur = Number(part?.parts?.[part.index]?.duration);
+    const reported = isComputerItem(item)
+      ? Number(item._extra?.computer?.duration)
+      : (Number.isFinite(partDur) && partDur > 0 ? partDur : Number(item.duration));
+    const liveDur = matched ? Number(matched.duration) : 0;
+    const total = Number.isFinite(liveDur) && liveDur > 0
+      ? liveDur
       : (Number.isFinite(reported) && reported > 0 ? reported : 0);
-    if (!(total > 0)) return null;
-    const position = Number.isFinite(matched.position) && matched.position >= 0
-      ? Math.min(total, matched.position)
+    if (!(total > 0) && !finiteKnown && !SEEKABLE_WIDE_TYPES.has(item.type)) return null;
+    const position = matched && Number.isFinite(matched.position) && matched.position >= 0
+      ? (total > 0 ? Math.min(total, matched.position) : 0)
       : 0;
-    return { position, duration: total };
+    return { position, duration: total, partIndex: part?.index ?? '' };
   }
 
   function ensureWideWaveform() {
@@ -1390,6 +1414,8 @@ export function mountNowPlaying(host, options = {}) {
     wideWaveformBar.hidden = !visible;
     setAppWideWaveform(visible);
     if (!visible) {
+      wfItemKey = '';
+      resetWideScrub();
       wfDurationSec = 0;
       wfSeek.disabled = true;
       wfSeek.value = '0';
@@ -1406,16 +1432,23 @@ export function mountNowPlaying(host, options = {}) {
       }
       return;
     }
+    const nextItemKey = `${item.id}|${info.partIndex}`;
+    if (nextItemKey !== wfItemKey) {
+      wfItemKey = nextItemKey;
+      resetWideScrub();
+      wfSeek.value = '0';
+    }
     const wf = ensureWideWaveform();
+    const hasDuration = info.duration > 0;
     wfDurationSec = info.duration;
-    wfSeek.disabled = false;
+    wfSeek.disabled = !hasDuration;
     wfSeek.min = '0';
-    wfSeek.max = String(info.duration);
+    wfSeek.max = hasDuration ? String(info.duration) : '0';
     wfSeek.step = 'any';
-    const pos = wfScrubbing ? Number(wfSeek.value) : info.position;
-    if (!wfScrubbing) wfSeek.value = String(info.position);
+    const pos = hasDuration ? (wfScrubbing ? Number(wfSeek.value) : info.position) : 0;
+    if (!wfScrubbing || !hasDuration) wfSeek.value = String(pos);
     setText(wfCurrent, fmtTime(pos));
-    setText(wfDuration, fmtTime(info.duration));
+    setText(wfDuration, hasDuration ? fmtTime(info.duration) : '--:--');
     wf.setItem(item);
     syncWideBookmarks();
     wf.setState({ enabled: true, position: pos, total: info.duration });
