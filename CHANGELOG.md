@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.21 - 2026-12-06
+
+Release focused on an **animated live codec badge on Now Playing**, **fixed chapter hover card layering and a steady full-width waveform**, **5x-10x faster secondary audio track switching on local videos**, a **one-touch `Prepare library` setup button in Settings**, and **eliminating the Tuner video-box flash when switching from local video to Web Radio**.
+
+### Now Playing Animated Live Codec Badge
+- **Live codec telemetry pill (`DTS >>> AAC`, `AC-3 >>> AAC`, `HEVC >>> H.264`, `ALAC >>> FLAC`):** Replaced the `"Playing a converted copy"` label, `?` help cursor, and verbose tooltip with a sleek theme-tinted codec pill showing the actual live source-to-target conversion codecs and softly pulsing/flowing chevrons.
+- **Playback and motion aware:** Chevron animation pauses automatically when playback is paused and honors `prefers-reduced-motion`.
+
+### Chapter Hover Card Z-Index & Steady Full-Width Waveform
+- **Always-on-top chapter cards:** Portaled `.waveform-hover-card` to `document.body` (`position: fixed; z-index: 260`) so chapter hover cards always render cleanly in front of `#video-dock`.
+- **Rock-steady full-width seekbar:** Lifted `#video-dock` above `.np-wide-waveform` so the full-width Now Playing seekbar stays 100% steady full-width and never resizes or shifts when video opens or changes size.
+
+### 5x-10x Faster Secondary Audio Track Switching on Local Videos
+- **Bounded LRU `ffprobe` metadata cache:** Reuses parsed stream probe metadata across track switches (215 ms -> ~2 ms on switch).
+- **Zero-copy hardlinked donor TS segment remuxing:** Reuses already-encoded video via `-c:v copy` and transcodes audio-only to AAC so switching tracks on watched or buffered segments finishes in ~0.6-0.8 s instead of 4-8 s.
+- **Faster startup and software encoding:** Publishes the first segment immediately for clean MKV/MP4 containers and uses `-preset superfast` for software `libx264`.
+
+### One-Touch `Prepare library` Setup Button in Settings
+- **Background library warm-up:** Added a one-touch **Prepare library** button in **Settings -> Storage** that installs FFmpeg (if needed), scans saved Computer folders, and gently pre-caches uncached embedded artwork thumbnails and audio waveforms in the background.
+- **Safe and responsive controls:** Reports live phase progress, skips already-cached files in O(1), skips disconnected/offline drives safely, respects the **Save caches** guard, and supports instant **Cancel**.
+
+### Tuner Local Video -> Web Radio Transition Fix
+- **No outgoing video-box flash:** Switching from a local Computer video to a Web Radio station or Web bookmark on Tuner now clears the video reservation cleanly without briefly flashing the incoming radio station's artwork inside the outgoing video placeholder box.
+
 ## 0.2.20 - 2026-12-06
 
 Release focused on the **Now Playing full-width waveform & floating chapter hover card**, **targeted Computer rescans with unexpected full-rescan fixes**, and **consistent rounded artwork corners** across non-square covers and posters.

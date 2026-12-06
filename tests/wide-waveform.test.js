@@ -549,7 +549,91 @@ test('Now Playing full-width waveform shows only when toggle ON + finite media, 
   assert.ok(h.win.observers.every((observer) => observer.disconnected));
 });
 
-test('wide waveform CSS and HTML link preserve hygiene, deduplication, and video clearance', async () => {
+test('floating hover card portals to document.body in fixed viewport coordinates above #video-dock and cleans up on destroy', (t) => {
+  const wireDomNode = (el) => {
+    el.appendChild = (node) => {
+      if (node.parentElement && node.parentElement !== el) node.parentElement.removeChild?.(node);
+      if (!el.children.includes(node)) el.children.push(node);
+      node.parentElement = el;
+      return node;
+    };
+    el.removeChild = (node) => {
+      const idx = el.children.indexOf(node);
+      if (idx >= 0) el.children.splice(idx, 1);
+      if (node.parentElement === el) node.parentElement = null;
+      return node;
+    };
+    el.replaceChildren = (...nodes) => {
+      el.children = [];
+      for (const node of nodes) el.appendChild(node);
+    };
+    return el;
+  };
+  const body = wireDomNode(new FakeElement('', 'body'));
+  const doc = {
+    body,
+    createElement: (tag) => {
+      const el = wireDomNode(new FakeElement('', tag));
+      el.className = '';
+      return el;
+    },
+  };
+  const container = doc.createElement('div');
+  const { canvas } = makeRichCanvas(800, 40);
+  const seek = new FakeElement('', 'input');
+  seek.parentElement = container;
+  seek.getBoundingClientRect = () => ({ left: 60, top: 610, width: 800, height: 40 });
+  const hoverCard = doc.createElement('div');
+  hoverCard.className = 'waveform-hover-card';
+  hoverCard.offsetWidth = 200;
+  container.appendChild(hoverCard);
+
+  const wf = createPlayerWaveform({
+    canvas, seek, hoverCard, wide: true, doc,
+    win: { innerWidth: 1000, innerHeight: 720 },
+  });
+  t.after(() => wf.destroy());
+
+  // Portaled out of .np-root / container directly onto doc.body so it sits above #video-dock.
+  assert.equal(hoverCard.parentElement, body);
+  assert.equal(body.children.includes(hoverCard), true);
+  assert.equal(container.children.includes(hoverCard), false);
+  assert.equal(hoverCard.classList.contains('is-fixed'), true);
+
+  wf.setItem({
+    id: 'computer:film-1',
+    source: 'computer',
+    _extra: {
+      computer: {
+        chapters: [{ start: 0, title: 'Opening' }, { start: 300, title: 'Act II' }],
+      },
+    },
+  });
+  wf.setState({ enabled: true, position: 20, total: 600 });
+
+  // Hover midpoint (60 + 400 = 460px); bottom is 720 - 610 + 10 = 120px.
+  seek.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 460, shiftKey: false }));
+  assert.equal(hoverCard.hidden, false);
+  assert.equal(hoverCard.style.position, 'fixed');
+  assert.equal(hoverCard.style.left, '460px');
+  assert.equal(hoverCard.style.bottom, '120px');
+
+  // Viewport edge clamping: 200px card with 8px margin clamps left to 108px and right to 892px.
+  seek.getBoundingClientRect = () => ({ left: 10, top: 610, width: 800, height: 40 });
+  seek.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 12, shiftKey: true }));
+  assert.equal(hoverCard.style.left, '108px');
+  seek.getBoundingClientRect = () => ({ left: 160, top: 610, width: 820, height: 40 });
+  seek.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 970, shiftKey: true }));
+  assert.equal(hoverCard.style.left, '892px');
+
+  // Destroy removes portaled card cleanly from doc.body.
+  wf.destroy();
+  assert.equal(body.children.includes(hoverCard), false);
+  assert.equal(hoverCard.hidden, true);
+  assert.equal(hoverCard.classList.contains('is-fixed'), false);
+});
+
+test('wide waveform CSS and HTML link preserve hygiene, full-width stability, video dock clearance, and hover card z-index', async () => {
   const html = await read('src/index.html');
   assert.equal(html.includes('\r\n'), false, 'src/index.html preserves LF line endings');
   assert.match(html, /<link rel="stylesheet" href="\.\/styles\/wide-waveform\.css" \/>/);
@@ -559,8 +643,17 @@ test('wide waveform CSS and HTML link preserve hygiene, deduplication, and video
   assert.doesNotMatch(css, /[^\x00-\x7F]/, 'wide-waveform.css is ASCII-only');
   assert.doesNotMatch(css, /backdrop-filter/);
   assert.match(css, /#app\[data-wide-waveform="true"\][^{]*\.player-progress > :is\(#player-time, #player-waveform, #player-seek, #player-dur, \.waveform-hover-card\)/);
-  assert.match(css, /#app\.has-video \.np-wide-waveform/);
-  assert.match(css, /\.waveform-hover-card/);
+  // Wide waveform NEVER shrinks horizontally under #app.has-video.
+  assert.doesNotMatch(css, /#app\.has-video\s+\.np-wide-waveform/);
+  assert.match(css, /\.np-wide-waveform \{[^}]*margin-bottom: 0;/);
+  // #video-dock lifts vertically above .np-wide-waveform via --player-h (normal, stacked, and collapsed bar).
+  assert.match(css, /#app\[data-wide-waveform="true"\] #video-dock:not\(:fullscreen\) \{[^}]*bottom: calc\(var\(--player-h\) \+ var\(--wide-waveform-dock-offset\) \+ var\(--video-gap\)\);/);
+  // Hover card renders above #video-dock (z-index: 20) in fixed viewport layer.
+  const baseCss = await read('src/styles/base.css');
+  const dockZ = Number(baseCss.match(/\.video-dock \{[^}]*z-index:\s*(\d+)/)?.[1] || 0);
+  const cardZ = Number(css.match(/\.waveform-hover-card \{[^}]*z-index:\s*(\d+)/)?.[1] || 0);
+  assert.ok(cardZ > dockZ, `hover card z-index (${cardZ}) must exceed #video-dock z-index (${dockZ})`);
+  assert.match(css, /\.waveform-hover-card\.is-fixed \{[^}]*position: fixed;/);
   assert.equal(NOW_PLAYING_OPTIONS_TEXT.wideWaveform, 'Full-width waveform');
   assert.equal(NOW_PLAYING_OPTIONS_TEXT.showSurprise, 'Show Surprise me');
 });

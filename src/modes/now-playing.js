@@ -32,7 +32,9 @@ import { onBookNotesChange, readBookNote } from '../lib/book-notes.js';
 import { listComputerBookExtras } from '../lib/computer-client.js';
 import { durationText, durationTooltip, entryDurationText } from '../lib/computer-catalog.js';
 import { getComputerLibrary as appGetComputerLibrary, subscribeComputerLibrary as appSubscribeComputerLibrary } from '../lib/computer-library.js';
-import { isComputerShuffle, onComputerShuffleChange, readBookResumeByKey } from '../lib/computer-play.js';
+import {
+  describeComputerConversion, isComputerShuffle, onComputerShuffleChange, readBookResumeByKey,
+} from '../lib/computer-play.js';
 import { closeBookNotes, openBookNotes } from './book-notes.js';
 import { openBookReader } from './book-reader.js';
 import { chapterIndexAt, normalizeChapters } from './computer-chapters.js';
@@ -113,8 +115,7 @@ export const NOW_PLAYING_TEXT = Object.freeze({
   untitled: 'Untitled',
   notYet: 'Not playing yet',
   paused: 'paused',
-  convertedCopyTitle: 'This file uses a format or audio track Windows WebView2 cannot decode directly, '
-    + 'so a temporary compatible copy is streamed with FFmpeg. Your original file is never modified.',
+  convertedBadgeTitle: 'Live FFmpeg decoding (original file untouched)',
 });
 
 /** The words on the meter customizer under the large meter. */
@@ -597,11 +598,21 @@ export function mountNowPlaying(host, options = {}) {
 
   const details = make('section', 'np-details', { 'aria-labelledby': 'np-details-heading' });
   const facts = make('dl', 'np-facts');
-  const convertedCopy = make('p', 'np-converted-copy', {
-    title: NOW_PLAYING_TEXT.convertedCopyTitle,
-    'aria-label': `Playing a converted copy. ${NOW_PLAYING_TEXT.convertedCopyTitle}`,
-  }, 'Playing a converted copy');
-  convertedCopy.title = NOW_PLAYING_TEXT.convertedCopyTitle;
+  const convertedCopy = make('div', 'np-convert-badge', {
+    title: NOW_PLAYING_TEXT.convertedBadgeTitle,
+  });
+  convertedCopy.title = NOW_PLAYING_TEXT.convertedBadgeTitle;
+  const convertFrom = make('span', 'np-convert-from');
+  const convertArrows = make('span', 'np-convert-arrows', { 'aria-hidden': 'true' });
+  append(
+    convertArrows,
+    make('span', '', null, '\u203a'),
+    make('span', '', null, '\u203a'),
+    make('span', '', null, '\u203a'),
+  );
+  const convertTo = make('span', 'np-convert-to');
+  append(convertedCopy, convertFrom, convertArrows, convertTo);
+  convertedCopy.hidden = true;
   const bestHost = make('div', 'np-best');
   const detailsHeading = make('h3', 'np-label', { id: 'np-details-heading' }, NOW_PLAYING_TEXT.detailsHeading);
   append(details, detailsHeading, facts, convertedCopy, bestHost);
@@ -900,8 +911,28 @@ export function mountNowPlaying(host, options = {}) {
   }
 
   function renderFacts(rows) {
-    convertedCopy.hidden = !(isComputerItem(current) && deps.getSettings().showTechnicalDetails === true
-      && deps.isComputerPlaybackConverted(current.id));
+    const showConverted = Boolean(
+      isComputerItem(current)
+      && deps.getSettings().showTechnicalDetails === true
+      && deps.isComputerPlaybackConverted(current.id),
+    );
+    convertedCopy.hidden = !showConverted;
+    if (showConverted) {
+      const compId = current._extra?.computer?.id;
+      const libEntry = compId ? deps.getComputerLibrary?.()?.items?.find?.((entry) => entry.id === compId) || null : null;
+      const activeAudioTrack = typeof deps.getActiveAudioTrack === 'function'
+        ? deps.getActiveAudioTrack(current.id)
+        : (libEntry?.audio_tracks?.find?.((track) => track?.selected)
+          || libEntry?.audio_tracks?.find?.((track) => track?.default)
+          || null);
+      const conversion = describeComputerConversion(current, { activeAudioTrack, entry: libEntry });
+      setText(convertFrom, conversion.from);
+      setText(convertTo, conversion.to);
+      convertedCopy.title = conversion.title;
+      convertedCopy.setAttribute('title', conversion.title);
+      convertedCopy.setAttribute('aria-label', conversion.ariaLabel);
+      convertedCopy.classList.toggle('is-paused', !deps.isPlaying());
+    }
     const key = JSON.stringify(rows);
     if (key === factsKey) return;
     factsKey = key;
@@ -1813,7 +1844,7 @@ export function mountNowPlaying(host, options = {}) {
     meter,
     parts: {
       empty, layout, surpriseToggle, surpriseArea, title, kind, shuffleBadge, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
-      announcer, part, detailsHeading, facts, convertedCopy, bestHost, wiki, wikiHeading, wikiBody, wikiCredit, art, artImg, artInitials, backdrop, backdropImg, meterBox, canvas, mutedLabel, libraryBtn, tunerBtn,
+      announcer, part, detailsHeading, facts, convertedCopy, convertFrom, convertArrows, convertTo, bestHost, wiki, wikiHeading, wikiBody, wikiCredit, art, artImg, artInitials, backdrop, backdropImg, meterBox, canvas, mutedLabel, libraryBtn, tunerBtn,
       meterToggle, meterPanel, meterStyleSelect, meterReset,
       tint, scrim, scroller, surpriseBar, details,
       wideWaveformBar, wfCurrent, wfWrap, wfCanvas, wfSeek, wfHoverCard, wfDuration,

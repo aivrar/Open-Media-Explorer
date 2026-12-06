@@ -16,6 +16,11 @@ import { bindBackupControls } from './backup.js';
 import { STATION_IMAGES_HINT, bindStationImageControls } from './station-images.js';
 import { getPlaylistItems, playlistsLoaded } from './playlists.js';
 import { controlRequest } from './capture-client.js';
+import {
+  cancelComputerPrecache,
+  getComputerPrecacheStatus,
+  startComputerPrecache,
+} from './computer-client.js';
 import { notifyArtPurged } from './computer-library.js';
 import { TUNER_CARD_SIZES, TUNER_CARD_SIZE_LABELS, normalizeTunerCardSize } from './tuner-card-size.js';
 import { TOP_TABS, isTabShown } from './top-tabs.js';
@@ -47,7 +52,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.20';
+const VERSION = '0.2.21';
 
 function buildModal() {
   const state = getState();
@@ -386,6 +391,18 @@ function buildModal() {
               <span class="description">Keeps catalog, thumbnail, and browser media caches between launches for faster loading. Turn off to automatically clear disposable caches on exit.</span>
             </div>
             <input id="settings-cache-save" type="checkbox" class="switch" data-cache-save checked />
+          </div>
+          <div class="row backup-row" data-library-precache>
+            <div>
+              <label>Prepare library (one-touch setup)</label>
+              <span id="settings-precache-note" class="description">Installs FFmpeg if needed, scans your saved folders, and pre-caches embedded artwork and audio waveforms so browsing and playback stay instant.</span>
+              <progress data-precache-progress max="1" value="0" style="width:100%; max-width:360px; margin-top:6px;" hidden></progress>
+              <span id="settings-precache-status" class="description backup-status" data-precache-status role="status" aria-live="polite"></span>
+            </div>
+            <div class="backup-actions">
+              <button class="btn btn-primary" type="button" data-act="precache-start" aria-describedby="settings-precache-note settings-precache-status">Prepare library</button>
+              <button class="btn" type="button" data-act="precache-cancel" hidden>Cancel</button>
+            </div>
           </div>
           <div class="row">
             <div>
@@ -847,6 +864,7 @@ function buildModal() {
     if (cacheSize && policy.max_size_mb != null) cacheSize.value = String(policy.max_size_mb);
     const summary = `${formatMb(stats.total_bytes)} cached (App & artwork: ${formatMb(stats.app_cache_bytes)} \u00b7 Browser: ${formatMb(stats.browser_cache_bytes)}).`;
     if (cacheStatus) cacheStatus.textContent = prefix ? `${prefix} ${summary}` : summary;
+    precacheControl.syncSaveCachesState();
   };
   const refreshCacheStatus = async () => {
     const seq = ++cacheReqSeq;
@@ -899,7 +917,19 @@ function buildModal() {
       if (!disposed) cachePurge.disabled = false;
     }
   });
+  const precacheControl = bindLibraryPrecache({
+    startButton: root.querySelector('[data-act="precache-start"]'),
+    cancelButton: root.querySelector('[data-act="precache-cancel"]'),
+    progress: root.querySelector('[data-precache-progress]'),
+    statusEl: root.querySelector('[data-precache-status]'),
+    isSaveCachesEnabled: () => (cacheSave ? Boolean(cacheSave.checked) : true),
+    getDestination: () => selectedDestination(),
+    onFfmpegStatus: (status) => { if (!disposed && status) renderToolStatus(status); },
+    onFinished: () => { if (!disposed) void refreshCacheStatus(); },
+    isDisposed: () => disposed,
+  });
   void refreshCacheStatus();
+  void precacheControl.refresh();
 
   const onKeyDown = (e) => {
     if (root.querySelector('.pack-dialog[open]')) return;
@@ -927,6 +957,7 @@ function buildModal() {
     if (disposed) return;
     disposed = true;
     updateCheck.cancel();
+    precacheControl.destroy();
     window.clearTimeout(ffmpegTimer);
     unsubscribeTunerVisualizer?.();
     unsubscribeTabControls();
@@ -954,6 +985,383 @@ function buildModal() {
 export const CLEAR_CACHE_FAILED = 'Cleared in this window, but the saved copy in your data folder could not be cleared, so your favorites and settings could come back. Try Clear cache again before closing World Media.';
 
 export const UPDATE_CHECK_FAILED = 'Could not check for updates right now. Try again later.';
+
+export const PRECACHE_CACHE_DISABLED_NOTE = 'Enable "Save caches on disk" above before preparing your library.';
+export const PRECACHE_POLL_MS = 1500;
+
+export function formatPrecacheStatus(status) {
+  if (!status || typeof status !== 'object') return '';
+  const phase = status.phase || 'idle';
+  if (phase === 'scanning') return 'Scanning local folders...';
+  if (phase === 'artwork') {
+    const total = Number(status.art_total || 0);
+    const done = Number(status.art_done || 0);
+    return total > 0
+      ? `Caching artwork (${done.toLocaleString('en-US')} / ${total.toLocaleString('en-US')})...`
+      : 'Caching artwork...';
+  }
+  if (phase === 'waveforms') {
+    const total = Number(status.waveforms_total || 0);
+    const done = Number(status.waveforms_done || 0);
+    return total > 0
+      ? `Building waveforms (${done.toLocaleString('en-US')} / ${total.toLocaleString('en-US')})...`
+      : 'Building waveforms...';
+  }
+  if (phase === 'done') {
+    const totalItems = Number(status.art_total || 0) + Number(status.waveforms_total || 0);
+    if (totalItems === 0 && status.message) return status.message;
+    const artCached = Number(status.art_cached || 0);
+    const wfCached = Number(status.waveforms_cached || 0);
+    const already = Number(status.art_skipped || 0) + Number(status.waveforms_skipped || 0);
+    const thumbWord = artCached === 1 ? 'thumbnail' : 'thumbnails';
+    const waveWord = wfCached === 1 ? 'waveform' : 'waveforms';
+    let text = `Ready -- cached ${artCached.toLocaleString('en-US')} ${thumbWord} and ${wfCached.toLocaleString('en-US')} ${waveWord}`;
+    if (already > 0) text += ` (${already.toLocaleString('en-US')} already cached)`;
+    text += '.';
+    if (typeof status.message === 'string' && /ffmpeg/i.test(status.message) && !status.message.startsWith('Ready --')) {
+      text += ` ${status.message}`;
+    } else if (typeof status.message === 'string' && status.message.includes('FFmpeg is not installed')) {
+      return status.message;
+    }
+    return text;
+  }
+  if (phase === 'cancelled') return status.message || 'Library preparation cancelled.';
+  if (phase === 'error') return status.error || status.message || 'Library preparation failed.';
+  return status.message || '';
+}
+
+/** Wire the one-touch Prepare library control (FFmpeg check/install + scan + artwork + waveforms). */
+export function bindLibraryPrecache({
+  startButton,
+  cancelButton,
+  progress,
+  statusEl,
+  isSaveCachesEnabled = () => true,
+  getDestination = () => 'portable',
+  getFfmpegStatus: fetchFfmpegStatus = getFfmpegStatus,
+  startFfmpegInstall: beginFfmpegInstall = startFfmpegInstall,
+  cancelFfmpegInstall: stopFfmpegInstall = cancelFfmpegInstall,
+  getPrecacheStatus: fetchPrecacheStatus = getComputerPrecacheStatus,
+  startPrecache: beginPrecache = startComputerPrecache,
+  cancelPrecache: stopPrecache = cancelComputerPrecache,
+  onFfmpegStatus = null,
+  onFinished = null,
+  pollMs = PRECACHE_POLL_MS,
+  ffmpegPollMs = 750,
+  setTimer = (fn, ms) => (typeof window !== 'undefined' ? window.setTimeout(fn, ms) : setTimeout(fn, ms)),
+  clearTimer = (id) => (typeof window !== 'undefined' ? window.clearTimeout(id) : clearTimeout(id)),
+  isDisposed = () => false,
+} = {}) {
+  if (!startButton || !statusEl) {
+    return {
+      start: async () => {},
+      cancel: async () => {},
+      refresh: async () => {},
+      syncSaveCachesState: () => {},
+      destroy: () => {},
+    };
+  }
+  let destroyed = false;
+  let busy = false;
+  let installingFfmpeg = false;
+  let cancelRequested = false;
+  let pollTimer = null;
+  let waitTimer = null;
+  let waitResolve = null;
+
+  const isClosed = () => destroyed || isDisposed();
+
+  function clearPoll() {
+    if (pollTimer !== null) {
+      clearTimer(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function clearWait() {
+    if (waitTimer !== null) {
+      clearTimer(waitTimer);
+      waitTimer = null;
+    }
+    if (waitResolve) {
+      const done = waitResolve;
+      waitResolve = null;
+      done();
+    }
+  }
+
+  function delay(ms) {
+    return new Promise((resolve) => {
+      waitResolve = resolve;
+      waitTimer = setTimer(() => {
+        waitTimer = null;
+        waitResolve = null;
+        resolve();
+      }, ms);
+    });
+  }
+
+  function setProgressIndeterminate() {
+    if (!progress) return;
+    progress.hidden = false;
+    progress.max = 1;
+    progress.removeAttribute('value');
+  }
+
+  function setProgressValue(done, total) {
+    if (!progress) return;
+    progress.hidden = false;
+    const safeTotal = Math.max(1, Number(total) || 1);
+    const safeDone = Math.max(0, Math.min(Number(done) || 0, safeTotal));
+    progress.max = safeTotal;
+    progress.value = safeDone;
+    progress.setAttribute('value', String(safeDone));
+  }
+
+  function hideProgress() {
+    if (!progress) return;
+    progress.hidden = true;
+  }
+
+  function syncSaveCachesState() {
+    if (isClosed() || busy) return;
+    const enabled = Boolean(isSaveCachesEnabled());
+    startButton.disabled = !enabled;
+    if (!enabled) {
+      statusEl.textContent = PRECACHE_CACHE_DISABLED_NOTE;
+      delete statusEl.dataset.state;
+    } else if (statusEl.textContent === PRECACHE_CACHE_DISABLED_NOTE) {
+      statusEl.textContent = '';
+      delete statusEl.dataset.state;
+    }
+  }
+
+  function setRunningUi(running) {
+    if (isClosed()) return;
+    if (running) {
+      startButton.disabled = true;
+      if (cancelButton) {
+        cancelButton.hidden = false;
+        cancelButton.disabled = false;
+      }
+    } else {
+      startButton.disabled = !isSaveCachesEnabled();
+      if (cancelButton) {
+        cancelButton.hidden = true;
+        cancelButton.disabled = false;
+      }
+      hideProgress();
+    }
+  }
+
+  function applyPrecacheStatus(status) {
+    if (isClosed() || !status) return;
+    const running = Boolean(status.running);
+    busy = running;
+    statusEl.textContent = formatPrecacheStatus(status);
+    if (status.phase === 'error') {
+      statusEl.dataset.state = 'error';
+    } else {
+      delete statusEl.dataset.state;
+    }
+    if (running) {
+      setRunningUi(true);
+      if ((status.phase === 'artwork' || status.phase === 'waveforms') && Number(status.total) > 0) {
+        setProgressValue(status.done, status.total);
+      } else {
+        setProgressIndeterminate();
+      }
+      schedulePoll();
+    } else {
+      clearPoll();
+      setRunningUi(false);
+      if (!isSaveCachesEnabled() && status.phase === 'idle') {
+        syncSaveCachesState();
+      }
+      if (status.phase === 'done' || status.phase === 'cancelled' || status.phase === 'error') {
+        onFinished?.(status);
+      }
+    }
+  }
+
+  function schedulePoll() {
+    clearPoll();
+    if (isClosed()) return;
+    pollTimer = setTimer(() => {
+      pollTimer = null;
+      void pollOnce();
+    }, pollMs);
+  }
+
+  async function pollOnce() {
+    if (isClosed()) return;
+    try {
+      const status = await fetchPrecacheStatus();
+      if (isClosed()) return;
+      applyPrecacheStatus(status);
+    } catch (error) {
+      if (isClosed()) return;
+      busy = false;
+      clearPoll();
+      setRunningUi(false);
+      statusEl.textContent = error?.message || 'Could not read library preparation status.';
+      statusEl.dataset.state = 'error';
+    }
+  }
+
+  async function refresh() {
+    if (isClosed()) return;
+    syncSaveCachesState();
+    try {
+      const status = await fetchPrecacheStatus();
+      if (isClosed() || !status) return;
+      if (status.running) {
+        applyPrecacheStatus(status);
+      } else {
+        syncSaveCachesState();
+      }
+    } catch (_) {
+      // Initial status check is best-effort while opening Settings.
+    }
+  }
+
+  async function start() {
+    if (busy || isClosed()) return;
+    if (!isSaveCachesEnabled()) {
+      startButton.disabled = true;
+      statusEl.textContent = PRECACHE_CACHE_DISABLED_NOTE;
+      statusEl.dataset.state = 'error';
+      return;
+    }
+    busy = true;
+    cancelRequested = false;
+    installingFfmpeg = false;
+    clearPoll();
+    setRunningUi(true);
+    setProgressIndeterminate();
+    delete statusEl.dataset.state;
+    statusEl.textContent = 'Checking FFmpeg...';
+
+    try {
+      let ffStatus = await fetchFfmpegStatus();
+      if (isClosed()) return;
+      if (ffStatus) onFfmpegStatus?.(ffStatus);
+      if (cancelRequested) {
+        busy = false;
+        setRunningUi(false);
+        statusEl.textContent = 'Library preparation cancelled.';
+        return;
+      }
+
+      if (ffStatus?.state !== 'ready') {
+        installingFfmpeg = true;
+        if (ffStatus?.state !== 'installing') {
+          statusEl.textContent = 'Installing FFmpeg...';
+          ffStatus = await beginFfmpegInstall(getDestination());
+          if (isClosed()) return;
+          if (ffStatus) onFfmpegStatus?.(ffStatus);
+        }
+        while (!isClosed() && !cancelRequested && ffStatus?.state === 'installing') {
+          const pct = Math.round((Number(ffStatus.progress) || 0) * 100);
+          if (pct > 0) {
+            setProgressValue(pct, 100);
+            statusEl.textContent = `Installing FFmpeg (${pct}%)...`;
+          } else {
+            setProgressIndeterminate();
+            statusEl.textContent = 'Installing FFmpeg...';
+          }
+          await delay(ffmpegPollMs);
+          if (isClosed() || cancelRequested) break;
+          ffStatus = await fetchFfmpegStatus();
+          if (isClosed()) return;
+          if (ffStatus) onFfmpegStatus?.(ffStatus);
+        }
+        installingFfmpeg = false;
+        if (isClosed()) return;
+        if (cancelRequested || ffStatus?.state === 'cancelled') {
+          busy = false;
+          setRunningUi(false);
+          statusEl.textContent = 'Library preparation cancelled.';
+          return;
+        }
+        if (ffStatus?.state !== 'ready') {
+          busy = false;
+          setRunningUi(false);
+          statusEl.textContent = ffStatus?.error?.message
+            || ffStatus?.actionable_reason
+            || 'FFmpeg installation failed.';
+          statusEl.dataset.state = 'error';
+          return;
+        }
+      }
+
+      if (cancelRequested) {
+        busy = false;
+        setRunningUi(false);
+        statusEl.textContent = 'Library preparation cancelled.';
+        return;
+      }
+
+      setProgressIndeterminate();
+      statusEl.textContent = 'Scanning local folders...';
+      const precacheStatus = await beginPrecache();
+      if (isClosed()) return;
+      applyPrecacheStatus(precacheStatus);
+    } catch (error) {
+      installingFfmpeg = false;
+      if (isClosed()) return;
+      busy = false;
+      clearPoll();
+      setRunningUi(false);
+      statusEl.textContent = error?.message || 'Library preparation could not start.';
+      statusEl.dataset.state = 'error';
+    }
+  }
+
+  async function cancel() {
+    if (!busy || isClosed()) return;
+    cancelRequested = true;
+    clearPoll();
+    clearWait();
+    if (cancelButton) cancelButton.disabled = true;
+    statusEl.textContent = 'Cancelling...';
+    try {
+      if (installingFfmpeg) {
+        const ffStatus = await stopFfmpegInstall();
+        if (!isClosed() && ffStatus) onFfmpegStatus?.(ffStatus);
+        installingFfmpeg = false;
+        if (isClosed()) return;
+        busy = false;
+        setRunningUi(false);
+        statusEl.textContent = 'Library preparation cancelled.';
+        return;
+      }
+      const status = await stopPrecache();
+      if (isClosed()) return;
+      if (status?.running) {
+        schedulePoll();
+      } else {
+        applyPrecacheStatus(status || { running: false, phase: 'cancelled', message: 'Library preparation cancelled.' });
+      }
+    } catch (error) {
+      if (isClosed()) return;
+      busy = false;
+      setRunningUi(false);
+      statusEl.textContent = error?.message || 'Could not cancel library preparation.';
+      statusEl.dataset.state = 'error';
+    }
+  }
+
+  function destroy() {
+    destroyed = true;
+    clearPoll();
+    clearWait();
+  }
+
+  startButton.addEventListener('click', () => { void start(); });
+  cancelButton?.addEventListener('click', () => { void cancel(); });
+  return { start, cancel, refresh, syncSaveCachesState, destroy };
+}
 
 /** Check GitHub for a newer release only when the user presses the button. */
 export function bindUpdateCheck({ button, status, link, check, isDisposed = () => false }) {

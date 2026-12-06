@@ -170,6 +170,7 @@ export function createPlayerWaveform({
   const cardDoc = providedDoc || hoverCard?.ownerDocument || seek?.ownerDocument || win?.document || globalThis.document;
   let card = hoverCard || null;
   let ownsCard = false;
+  let portaled = false;
   if (!card && hoverCard !== false && seek.parentElement) {
     card = seek.parentElement.querySelector?.('.waveform-hover-card') || null;
     if (!card && typeof cardDoc?.createElement === 'function') {
@@ -177,9 +178,21 @@ export function createPlayerWaveform({
       card.className = 'waveform-hover-card';
       card.hidden = true;
       card.setAttribute?.('aria-hidden', 'true');
-      seek.parentElement.appendChild?.(card);
+      if (!cardDoc?.body || typeof cardDoc.body.appendChild !== 'function') {
+        seek.parentElement.appendChild?.(card);
+      }
       ownsCard = true;
     }
+  }
+  if (card && cardDoc?.body && typeof cardDoc.body.appendChild === 'function') {
+    if (card.parentElement && card.parentElement !== cardDoc.body) {
+      card.parentElement.removeChild?.(card);
+    }
+    if (card.parentElement !== cardDoc.body) {
+      cardDoc.body.appendChild(card);
+    }
+    card.classList?.add?.('is-fixed');
+    portaled = true;
   }
   if (card) card.hidden = true;
   let cardParts = null;
@@ -593,22 +606,47 @@ export function createPlayerWaveform({
     card.classList?.add?.('is-visible');
 
     const seekRect = seek.getBoundingClientRect?.();
-    const container = card.offsetParent || seek.parentElement;
-    const containerRect = container?.getBoundingClientRect?.() || seekRect;
     const seekLeft = Number.isFinite(seekRect?.left) ? seekRect.left : 0;
     const seekWidth = Number.isFinite(seekRect?.width) && seekRect.width > 0 ? seekRect.width : width;
+    const visualRatio = barInsetRatio + hoverRatio * (1 - 2 * barInsetRatio);
+    const measuredW = card.offsetWidth || card.getBoundingClientRect?.()?.width || 0;
+    const viewportW = Number(win?.innerWidth) || Number(cardDoc?.documentElement?.clientWidth) || 0;
+    const viewportH = Number(win?.innerHeight) || Number(cardDoc?.documentElement?.clientHeight) || 0;
+
+    if (portaled && Number.isFinite(seekRect?.top) && viewportH > 0) {
+      card.classList?.add?.('is-fixed');
+      let absCenterX = seekLeft + visualRatio * seekWidth;
+      if (measuredW > 0) {
+        const half = measuredW / 2;
+        const pad = 8;
+        if (viewportW > 0) {
+          const minX = Math.min(viewportW / 2, half + pad);
+          const maxX = Math.max(viewportW / 2, viewportW - half - pad);
+          absCenterX = Math.max(minX, Math.min(maxX, absCenterX));
+        }
+      } else if (viewportW > 0) {
+        absCenterX = Math.max(8, Math.min(viewportW - 8, absCenterX));
+      }
+      const bottomPx = Math.max(8, viewportH - seekRect.top + 10);
+      if (card.style) {
+        card.style.position = 'fixed';
+        card.style.left = `${Math.round(absCenterX)}px`;
+        card.style.bottom = `${Math.round(bottomPx)}px`;
+      }
+      return;
+    }
+
+    const container = card.offsetParent || seek.parentElement;
+    const containerRect = container?.getBoundingClientRect?.() || seekRect;
     const contLeft = Number.isFinite(containerRect?.left) ? containerRect.left : seekLeft;
     const contWidth = Number.isFinite(containerRect?.width) && containerRect.width > 0 ? containerRect.width : seekWidth;
-    const visualRatio = barInsetRatio + hoverRatio * (1 - 2 * barInsetRatio);
     let centerX = (seekLeft - contLeft) + visualRatio * seekWidth;
-    const measuredW = card.offsetWidth || card.getBoundingClientRect?.()?.width || 0;
     if (measuredW > 0 && contWidth > 0) {
       const half = measuredW / 2;
       const pad = 4;
       const minX = Math.min(contWidth / 2, half + pad);
       const maxX = Math.max(contWidth / 2, contWidth - half - pad);
       centerX = Math.max(minX, Math.min(maxX, centerX));
-      const viewportW = Number(win?.innerWidth) || 0;
       if (viewportW > 0) {
         const absLeft = contLeft + centerX - half;
         const absRight = contLeft + centerX + half;
@@ -710,7 +748,20 @@ export function createPlayerWaveform({
       seek.removeEventListener?.('pointerleave', onLeave);
       seek.removeEventListener?.('mouseleave', onLeave);
       hideHoverCard();
-      if (ownsCard) card?.remove?.();
+      if (portaled && card) {
+        if (card.parentElement && typeof card.parentElement.removeChild === 'function') {
+          card.parentElement.removeChild(card);
+        } else {
+          card.remove?.();
+        }
+        card.classList?.remove?.('is-fixed');
+        if (card.style) {
+          card.style.position = '';
+          card.style.bottom = '';
+        }
+      } else if (ownsCard) {
+        card?.remove?.();
+      }
       cardParts = null;
     },
   };

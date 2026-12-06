@@ -1,6 +1,7 @@
 """Seekable Computer video playback on a six-second MPEG-TS grid."""
 from __future__ import annotations
 
+import copy
 import ctypes
 import hashlib
 import io
@@ -42,7 +43,7 @@ SEGMENT_WAIT = 30
 CACHE_LIMIT = 1536 * 1024**2
 HARDWARE = ("h264_nvenc", "h264_qsv", "h264_amf")
 QUALITY = {
-    "libx264": ["-preset", "veryfast", "-crf", "21", "-sc_threshold", "0"],
+    "libx264": ["-preset", "superfast", "-crf", "21", "-sc_threshold", "0"],
     "h264_nvenc": ["-rc", "vbr", "-cq", "21", "-b:v", "0", "-forced-idr", "1"],
     "h264_qsv": ["-global_quality", "21", "-forced_idr", "1"],
     "h264_amf": ["-rc", "cqp", "-qp_i", "21", "-qp_p", "21"],
@@ -159,6 +160,7 @@ class Movie:
     video_id: str | None = None
     audio_id: str | None = None
     video_delay: float = 0
+    reliable_seek: bool = False
 
 
 def _stream_end(stream, origin):
@@ -770,10 +772,18 @@ def movie_info(executable, source, data, audio_index, *, cancel=None, store=None
         if (fps * GRID).denominator != 1:
             filters += ["settb=1/90000", "setpts='if(eq(floor(PTS/540000),floor(PREV_INPTS/540000)),"
                                         "PTS,floor(PTS/540000)*540000)'"]
+        containers = set((container.get("format_name") or "").lower().split(","))
+        reliable_seek = (
+            bool(containers.intersection({"matroska", "webm", "mp4", "mov"}))
+            and not estimated
+            and not jump
+            and picture_check is None
+            and duration > GRID
+        )
         return Movie(executable, source, duration, video["index"], audio.get("index"),
                      6 if _number(audio.get("channels")) >= 6 else 2, fps, ",".join(filters), audio_pad,
                      tone_map, video_end, estimated, jump, False, picture_check, timeline, video.get("id"), audio.get("id"),
-                     max(0, _number(video.get("start_time"), origin) - origin))
+                     max(0, _number(video.get("start_time"), origin) - origin), reliable_seek)
     except ConnectionAbortedError:
         raise
     except (OSError, KeyError, ValueError, TypeError, OverflowError):
@@ -961,6 +971,55 @@ def _command(movie, n, encoder, *, stream, retry):
             "-max_interleave_delta", "0", "-muxdelay", "0", "-avoid_negative_ts", "disabled", "-f", "hls", "-hls_time", "6",
             "-hls_segment_type", "mpegts", "-hls_segment_options", ts_options, "-start_number", str(n),
             *output]
+
+
+_TPAD_RE = re.compile(r"tpad=stop_mode=clone:stop_duration=[^,]+")
+
+
+def _video_signature(movie: Movie):
+    return (
+        movie.executable,
+        movie.video,
+        movie.fps,
+        _TPAD_RE.sub("tpad=stop_mode=clone", movie.filters),
+        movie.tone_map_filters,
+        movie.video_end,
+        movie.video_delay,
+        movie.timestamp_jump,
+        movie.picture_from_start,
+        movie.video_id,
+        movie.timeline,
+    )
+
+
+def remux_audio_command(movie: Movie, n: int, donor: Path, output: Path) -> list[str]:
+    """Mux an already-encoded grid segment's H.264 video with a newly chosen audio track."""
+    offset = n * GRID
+    count = segment_count(movie.duration)
+    seg_len = max(.1, movie.duration - offset) if n == count - 1 else float(GRID)
+    audio_seek = max(0, offset - 2)
+    trim = offset - audio_seek
+    source = _ordinary_path(movie.source)
+    if len(source.encode("utf-16-le", errors="surrogatepass")) >= 520:
+        source = movie.source
+    pad = f"apad=pad_dur={max(2, movie.audio_pad):g}"
+    audio_filter = (f"aresample=48000:async=1:first_pts=0,{pad},"
+                    f"atrim=start={trim}:duration={seg_len:.6f},asetpts=PTS-round({trim}/TB)+1024")
+    return [
+        movie.executable, "-nostdin", "-hide_banner", "-v", "error", "-y",
+        "-an", "-sn", "-dn", "-i", os.fspath(donor),
+        "-vn", "-sn", "-dn", "-protocol_whitelist", "file", "-format_whitelist", _FORMATS,
+        *(["-ss", str(audio_seek)] if audio_seek else []), "-i", source,
+        "-map", "0:v:0", "-map", f"1:{movie.audio}",
+        "-sn", "-dn", "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
+        "-c:v", "copy",
+        "-af", audio_filter,
+        "-c:a", "aac", "-ar", "48000", "-ac", str(movie.channels),
+        *(["-channel_layout", "5.1"] if movie.channels == 6 else []),
+        "-b:a", "384k" if movie.channels == 6 else "192k",
+        "-max_interleave_delta", "0", "-muxdelay", "0", "-avoid_negative_ts", "disabled",
+        "-f", "mpegts", "-output_ts_offset", str(offset), os.fspath(output),
+    ]
 
 
 _job_lock = threading.Lock()
@@ -1185,6 +1244,9 @@ class Session:
     sizes: dict = field(default_factory=dict)
     recent: dict = field(default_factory=dict)
     total: int = 0
+    fingerprint: tuple | None = None
+    donor_segments: set = field(default_factory=set)
+    donor_remuxing: set = field(default_factory=set)
 
 
 class _CacheFull(Exception):
@@ -1343,6 +1405,8 @@ class ComputerVideo:
         self.seek_generation = 0
         self.probes = set()
         self.probe_slot = threading.BoundedSemaphore(1)
+        self._probe_lock = threading.Lock()
+        self._probe_cache = OrderedDict()
         self.run = self.worker = self.encoder = None
         self.next_check = 0
         self.validator = None
@@ -1383,11 +1447,27 @@ class ComputerVideo:
         executable = executable or self.ffmpeg()
         if not executable:
             return None
+        if cancel.is_set():
+            return None
+        fingerprint = _index_key(source)
+        cache_key = (fingerprint, executable, self.probe) if fingerprint is not None else None
+        if cache_key is not None:
+            with self._probe_lock:
+                cached = self._probe_cache.get(cache_key)
+                if cached is not None:
+                    self._probe_cache.move_to_end(cache_key)
+                    return copy.deepcopy(cached)
         probe = Path(executable).with_name("ffprobe" + Path(executable).suffix)
         while not cancel.is_set():
             if _PROBE_SLOTS.acquire(timeout=.05):
                 try:
-                    return None if cancel.is_set() else self.probe(str(probe), source, cancel)
+                    data = None if cancel.is_set() else self.probe(str(probe), source, cancel)
+                    if data is not None and cache_key is not None and _index_key(source) == fingerprint:
+                        with self._probe_lock:
+                            self._probe_cache[cache_key] = copy.deepcopy(data)
+                            if len(self._probe_cache) > 16:
+                                self._probe_cache.popitem(last=False)
+                    return data
                 finally:
                     _PROBE_SLOTS.release()
         return None
@@ -1407,6 +1487,12 @@ class ComputerVideo:
         if not current():
             raise ApiError(*_GONE)
         fingerprint = _index_key(source)
+        if probe_data and probe_data.get("streams") and fingerprint is not None:
+            cache_key = (fingerprint, executable, self.probe)
+            with self._probe_lock:
+                self._probe_cache[cache_key] = copy.deepcopy(probe_data)
+                if len(self._probe_cache) > 16:
+                    self._probe_cache.popitem(last=False)
         movie = movie_info(executable, source, data or {}, audio, cancel=cancel, store=self.index_store,
                            log_length=fingerprint not in self.logged_lengths)
         if fingerprint is not None:
@@ -1443,12 +1529,57 @@ class ComputerVideo:
                 self.encoders[executable] = encoder
             return self.encoders[executable]
 
+    def _inherit_donor_segments(self, session):
+        movie = session.movie
+        if session.fingerprint is None or movie.audio is None or movie.timestamp_jump:
+            return
+        signature = _video_signature(movie)
+        count = segment_count(movie.duration)
+        candidates = {}
+        for other in self.sessions.values():
+            if (other is session or other.fingerprint != session.fingerprint
+                    or other.movie.audio == movie.audio or _video_signature(other.movie) != signature):
+                continue
+            shared_end = min(other.movie.duration, movie.duration)
+            same_tail = (segment_count(other.movie.duration) == count
+                         and abs(other.movie.duration - movie.duration) < .01
+                         and other.movie.video_end == movie.video_end)
+            for i in other.sizes:
+                if i not in candidates and (
+                        (0 <= i < count - 1 and (i + 1) * GRID <= shared_end)
+                        or (i == count - 1 and same_tail)):
+                    candidates[i] = other.directory / f"{i}.ts"
+            for i in other.donor_segments:
+                if i not in candidates and (
+                        (0 <= i < count - 1 and (i + 1) * GRID <= shared_end)
+                        or (i == count - 1 and same_tail)):
+                    candidates[i] = other.directory / "donor" / f"{i}.ts"
+        if not candidates:
+            return
+        donor_dir = session.directory / "donor"
+        try:
+            for path in (self.cache, session.directory, donor_dir):
+                path.mkdir(parents=True, exist_ok=True)
+                self._check_directory(path)
+        except OSError:
+            return
+        for i, src in candidates.items():
+            try:
+                _regular_info(src)
+                os.link(src, donor_dir / f"{i}.ts")
+            except OSError:
+                continue
+            session.donor_segments.add(i)
+
     def register(self, token, movie, current, lease):
         self._check_space()
+        fingerprint = _index_key(movie.source)
         with self.condition:
             if self.closed.is_set():
                 raise ApiError(*_EXPIRED)
-            self.sessions[token] = Session(movie, self.cache / token, current, lease, self.clock())
+            session = Session(movie, self.cache / token, current, lease, self.clock(), fingerprint=fingerprint)
+            self._inherit_donor_segments(session)
+            self.sessions[token] = session
             if self.worker is None:
                 self.worker = threading.Thread(target=self._watch, name="computer-video", daemon=True)
                 self.worker.start()
@@ -1554,7 +1685,7 @@ class ComputerVideo:
             return None
         if retry:
             session.retry_at = None
-        confirm_start = not retry and n + 1 < segment_count(movie.duration)
+        confirm_start = not retry and not movie.reliable_seek and n + 1 < segment_count(movie.duration)
         self.run = Run(session, process, encoder, n, self.clock() + 5, n, retry, confirm_start)
         if getattr(process, "stdout", None):
             try:
@@ -1756,6 +1887,81 @@ class ComputerVideo:
                 self.condition.wait(.05 if self.run else .5)
             self.worker = None
 
+    def _remux_donor(self, token, session, n, sequence, deadline, client_gone):
+        if self.run is not None:
+            self._stop()
+        try:
+            self._check_space()
+        except ApiError:
+            session.disk_error = True
+            self.condition.notify_all()
+            raise
+        donor_path = session.directory / "donor" / f"{n}.ts"
+        work = session.directory / "work"
+        temp_path = work / f"remux-{n}.ts"
+        session.donor_segments.discard(n)
+        try:
+            _regular_info(donor_path)
+            for path in (self.cache, session.directory, work):
+                path.mkdir(parents=True, exist_ok=True)
+                self._check_directory(path)
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            donor_path.unlink(missing_ok=True)
+            return False
+        if client_gone():
+            raise ConnectionAbortedError()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        args = remux_audio_command(session.movie, n, donor_path, temp_path)
+        session.highest = max(session.highest, n)
+        session.last_seek = sequence
+        session.donor_remuxing.add(n)
+
+        def cancelled():
+            return self.closed.is_set() or self.sessions.get(token) is not session or client_gone()
+
+        self.condition.release()
+        try:
+            ok = _run_ffmpeg(args, timeout=min(remaining, 15), cancelled=cancelled, cwd=work)
+        except OSError:
+            ok = False
+        finally:
+            self.condition.acquire()
+            session.donor_remuxing.discard(n)
+            donor_path.unlink(missing_ok=True)
+            self.condition.notify_all()
+        if self.sessions.get(token) is not session or self.closed.is_set():
+            temp_path.unlink(missing_ok=True)
+            if self.sessions.get(token) is not session:
+                self._remove_directory(session.directory)
+            raise ApiError(*_EXPIRED)
+        if client_gone():
+            temp_path.unlink(missing_ok=True)
+            raise ConnectionAbortedError()
+        if not ok:
+            temp_path.unlink(missing_ok=True)
+            return False
+        try:
+            size = _regular_info(temp_path).st_size
+            if size <= 188 or not self._trim(session, size):
+                temp_path.unlink(missing_ok=True)
+                return False
+            if n in session.sizes:
+                temp_path.unlink(missing_ok=True)
+                return True
+            temp_path.replace(session.directory / f"{n}.ts")
+            session.sizes[n] = size
+            session.total += size
+            session.failures = 0
+            session.retry_at = None
+            self.condition.notify_all()
+            return True
+        except OSError:
+            temp_path.unlink(missing_ok=True)
+            return False
+
     def _segment(self, token, s, n, sequence, deadline, head, client_gone):
         attempted = None
         while self.sessions.get(token) is s and not self.closed.is_set():
@@ -1784,6 +1990,15 @@ class ComputerVideo:
             if client_gone():
                 raise ConnectionAbortedError()
             remaining = deadline - time.monotonic()
+            if n in s.donor_remuxing:
+                if remaining <= 0:
+                    break
+                s.recent[n] = self.clock()
+                self.condition.wait(min(.1, remaining))
+                continue
+            if n in s.donor_segments and not (run and run.session is s and run.next_segment <= n <= run.next_segment + 3):
+                if self._remux_donor(token, s, n, sequence, deadline, client_gone):
+                    continue
             if attempted and attempted is run and run.needs_start_retry and remaining <= SEGMENT_WAIT / 2:
                 self._stop()
                 self._retry_from_start(attempted, "seek timeout")

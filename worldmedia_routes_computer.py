@@ -30,17 +30,28 @@ def handle_get(handler, server, path: str, query: str):
         return handler._send_api_success(data, compress=True)
     if path == "/api/v1/computer/book-extras":
         return handle_computer_book_extras_list(handler, server, query)
+    if path == "/api/v1/computer/precache/status":
+        return handler._send_api_success(server.COMPUTER_PRECACHE.status())
     if path in {"/api/v1/computer/folders/add", "/api/v1/computer/folders/remove",
                 "/api/v1/computer/folders/relocate", "/api/v1/computer/scan", "/api/v1/computer/play",
-                "/api/v1/computer/loudness", "/api/v1/computer/book-extras/add", "/api/v1/computer/book-extras/remove"}:
+                "/api/v1/computer/loudness", "/api/v1/computer/book-extras/add", "/api/v1/computer/book-extras/remove",
+                "/api/v1/computer/precache/start", "/api/v1/computer/precache/cancel"}:
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
+    if path == "/api/v1/computer/precache/start":
+        if body:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "UNEXPECTED_FIELDS", "Precache start accepts an empty JSON object.")
+        return handler._send_api_success(server.COMPUTER_PRECACHE.start())
+    if path == "/api/v1/computer/precache/cancel":
+        if body:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "UNEXPECTED_FIELDS", "Precache cancel accepts an empty JSON object.")
+        return handler._send_api_success(server.COMPUTER_PRECACHE.cancel())
     return server.ROUTE_NOT_HANDLED
 
 
 def handle_post(handler, server, path: str, body: dict):
     """Answer a validated POST (body already read) for a computer route; ROUTE_NOT_HANDLED otherwise."""
     if path in {"/api/v1/computer/folders", "/api/v1/computer/status", "/api/v1/computer/library",
-                "/api/v1/computer/book-extras"}:
+                "/api/v1/computer/book-extras", "/api/v1/computer/precache/status"}:
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "GET is required.")
     if path in {"/api/v1/computer/folders/add", "/api/v1/computer/folders/remove",
                 "/api/v1/computer/folders/relocate"}:
@@ -111,6 +122,14 @@ def handle_post(handler, server, path: str, body: dict):
             return handler._send_api_success(data)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return handler._abort_relay_response()
+    if path == "/api/v1/computer/precache/start":
+        if body:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "UNEXPECTED_FIELDS", "Precache start accepts an empty JSON object.")
+        return handler._send_api_success(server.COMPUTER_PRECACHE.start())
+    if path == "/api/v1/computer/precache/cancel":
+        if body:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "UNEXPECTED_FIELDS", "Precache cancel accepts an empty JSON object.")
+        return handler._send_api_success(server.COMPUTER_PRECACHE.cancel())
     return server.ROUTE_NOT_HANDLED
 
 

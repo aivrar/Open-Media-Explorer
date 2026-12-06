@@ -78,6 +78,22 @@ export function loadComputerWaveform(id, options = {}) {
   return controlRequest(COMPUTER_ROUTE + '/waveform/' + encodeURIComponent(id), options);
 }
 
+export function getComputerPrecacheStatus(options = {}) {
+  return controlRequest(COMPUTER_ROUTE + '/precache/status', options);
+}
+
+export function startComputerPrecache(options = {}) {
+  return controlRequest(COMPUTER_ROUTE + '/precache/start', {
+    ...options, method: 'POST', body: {},
+  });
+}
+
+export function cancelComputerPrecache(options = {}) {
+  return controlRequest(COMPUTER_ROUTE + '/precache/cancel', {
+    ...options, method: 'POST', body: {},
+  });
+}
+
 export function loadComputerSubtitle(id, key, options = {}) {
   const query = '?entry=' + encodeURIComponent(id) + '&key=' + encodeURIComponent(key);
   return controlRequest(COMPUTER_ROUTE + '/subtitle' + query, { ...options, responseType: 'text' });

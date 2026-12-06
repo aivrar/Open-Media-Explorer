@@ -837,6 +837,36 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(sum("segment failed" in line for line in logged.output), 3)
         self.assertEqual(len(self.starts), 6)
 
+    def test_probe_cache_reuses_metadata_and_invalidates_on_file_change(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        media = root / "movie.mkv"
+        media.write_bytes(bytes(1_000_000))
+        data = {
+            "format": {"format_name": "matroska,webm", "duration": "60"},
+            "streams": [
+                {"index": 0, "codec_type": "video", "width": 1280, "height": 720, "r_frame_rate": "24/1"},
+                {"index": 1, "codec_type": "audio", "channels": 6, "sample_rate": "48000"},
+                {"index": 2, "codec_type": "audio", "channels": 2, "sample_rate": "48000"},
+            ],
+        }
+        calls = []
+
+        def fake_probe(exe, source, cancel):
+            calls.append((exe, source))
+            return {"format": dict(data["format"]), "streams": [dict(s) for s in data["streams"]]}
+
+        self.worker.probe = fake_probe
+        first = self.worker.prepare(str(media), media.is_file, 1, threading.Event())
+        second = self.worker.prepare(str(media), media.is_file, 2, threading.Event())
+        self.assertEqual((first.audio, second.audio), (1, 2))
+        self.assertTrue(first.reliable_seek)
+        self.assertEqual(len(calls), 1, "audio track switch must reuse cached probe metadata")
+
+        # File change invalidates the probe cache.
+        media.write_bytes(bytes(1_000_512))
+        self.worker.prepare(str(media), media.is_file, 2, threading.Event())
+        self.assertEqual(len(calls), 2)
+
 
 def ff(*args, cwd=None, timeout=60):
     return subprocess.check_output([FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *map(str, args)],
@@ -1564,6 +1594,60 @@ class RealVideoTests(unittest.TestCase):
                     self.assertEqual((streams[1]["codec_name"], streams[1]["channels"]), ("aac", 2))
                 else:
                     self.assertEqual(len(streams), 1)
+
+    def test_audio_track_switch_remuxes_cached_video_segments_with_copy(self):
+        path = self.root / "dual-audio.mkv"
+        ff("-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25",
+           "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+           "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000",
+           "-t", "24", "-map", "0:v", "-map", "1:a", "-map", "2:a",
+           "-c:v", "libx264", "-g", "25", "-c:a", "ac3", "-ac", "2", path)
+        self.worker.encoders[FFMPEG] = "libx264"
+
+        def tone_hz(ts_path):
+            pcm = array("h", ff("-i", ts_path, "-map", "0:a:0", "-ac", "1", "-ar", "8000",
+                                "-t", "1", "-f", "s16le", "-"))
+            wave = pcm[800:7200]
+            crossings = sum(a <= 0 < b for a, b in zip(wave, wave[1:]))
+            return crossings / 0.8
+
+        with mock.patch.object(self.worker, "probe", wraps=video.run_ffprobe) as probe_spy:
+            movie1 = self.worker.prepare(str(path), path.is_file, 1, threading.Event())
+            self.assertTrue(movie1.reliable_seek)
+            tok1 = "track-1-session"
+            self.worker.register(tok1, movie1, path.is_file, SimpleNamespace(active=0, expires=math.inf))
+            self.get(tok1, 1)
+            self.assertAlmostEqual(tone_hz(self.cache / tok1 / "1.ts"), 440, delta=15)
+
+            # Switch to track 2 at segment 1: cached probe + donor video copy remux (no full re-encode).
+            with mock.patch.object(self.worker, "launch", wraps=self.worker.launch) as encoder_launch:
+                movie2 = self.worker.prepare(str(path), path.is_file, 2, threading.Event())
+                tok2 = "track-2-session"
+                self.worker.register(tok2, movie2, path.is_file, SimpleNamespace(active=0, expires=math.inf))
+                # Donor hardlinks survive immediate release of the prior session.
+                self.worker.discard(tok1)
+                ts2 = self.get(tok2, 1)
+                encoder_launch.assert_not_called()
+                streams = probe(ts2, "-show_streams")["streams"]
+                self.assertEqual([s["codec_name"] for s in streams], ["h264", "aac"])
+                self.assertAlmostEqual(float(streams[0]["start_time"]), 6.0, delta=1/25)
+                self.assertAlmostEqual(float(streams[1]["start_time"]), 6.0, delta=1024/48000 + 1/90000)
+                self.assertAlmostEqual(tone_hz(ts2), 880, delta=15)
+
+                # Switch back to track 1: still reuses the cached video segment.
+                movie3 = self.worker.prepare(str(path), path.is_file, 1, threading.Event())
+                tok3 = "track-3-session"
+                self.worker.register(tok3, movie3, path.is_file, SimpleNamespace(active=0, expires=math.inf))
+                self.worker.discard(tok2)
+                ts3 = self.get(tok3, 1)
+                encoder_launch.assert_not_called()
+                self.assertAlmostEqual(tone_hz(ts3), 440, delta=15)
+
+                # Uncached segment seamlessly falls back to the normal encoder.
+                ts_uncached = self.get(tok3, 0)
+                self.assertEqual(encoder_launch.call_count, 1)
+                self.assertAlmostEqual(tone_hz(ts_uncached), 440, delta=15)
+            probe_spy.assert_called_once()
 
     @bench
     def test_http_play_playlist_seek_errors_and_removal(self):

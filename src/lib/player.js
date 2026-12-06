@@ -754,14 +754,18 @@ function reserveTunerVideoSpace() {
   if (expectsPicture(currentItem)) $('app')?.classList.add('tuner-video-reserved');
 }
 
-function releaseTunerVideoSpace() {
-  tunerVideoHandled = !elements.video.hidden;
+export function releaseTunerVideoSpace() {
+  tunerVideoHandled = Boolean(elements?.video && !elements.video.hidden);
   $('app')?.classList.remove('tuner-video-reserved');
 }
 
 function bindVideoPicture() {
   subscribe('mode-change', () => {
     lastTunerStatus = '';
+    if (getState().mode === 'tuner' && currentItem && !expectsPicture(currentItem)) {
+      releaseTunerVideoSpace();
+      return;
+    }
     reserveTunerVideoSpace();
   });
   subscribe(MEDIA_ADVANCING_EVENT, (advancing) => {
@@ -814,7 +818,7 @@ function canFadeVideoDock() {
     && globalThis.window?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === false);
 }
 
-function showVideo(show, { onHidden } = {}) {
+function showVideo(show, { onHidden, immediate = false } = {}) {
   const app = $('app');
   const video = elements.video;
   if (show) {
@@ -837,7 +841,7 @@ function showVideo(show, { onHidden } = {}) {
   syncCommercialButton();
   tunerVideoHandled = false;
   const dock = $('video-dock');
-  const canFade = canFadeVideoDock();
+  const canFade = !immediate && canFadeVideoDock();
   function hide() {
     exitDockFullscreen(dock);
     video.hidden = true;
@@ -2589,7 +2593,10 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   }
   applyComputerLevelling(null, { immediate: true });
   if (!keepVideo && !openVideo) {
+    const tunerAudioSwitch = getState().mode === 'tuner' && !pictureExpected;
+    if (tunerAudioSwitch) releaseTunerVideoSpace();
     showVideo(false, {
+      immediate: tunerAudioSwitch && (!hasPicture(elements.video) || elements.video.readyState < 2),
       onHidden: () => {
         if (getActiveEl() !== elements.video) {
           destroyHls();

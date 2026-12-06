@@ -4,6 +4,29 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.21 (2026-12-06)
+
+**Animated live codec badge on Now Playing:** replaced the `"Playing a converted copy"` label, `?`
+cursor, and verbose tooltip with a sleek theme-tinted codec pill (`DTS >>> AAC`, `AC-3 >>> AAC`,
+`HEVC >>> H.264`, `ALAC >>> FLAC`) displaying live source-to-target conversion telemetry with
+softly pulsing/flowing chevrons that pause when playback is paused and honor reduced motion.
+**Chapter hover card layering & steady full-width waveform:** `.waveform-hover-card` is now
+portaled to `document.body` (`position: fixed; z-index: 260`) so chapter cards always render in
+front of `#video-dock`, while `#video-dock` sits above `.np-wide-waveform` so the full-width
+seekbar stays 100% steady full-width and never resizes when video opens or changes size. **5x-10x
+faster secondary audio track switching on local MKV/videos:** added a bounded LRU `ffprobe`
+metadata cache (215 ms -> ~2 ms on switch), zero-copy hardlinked donor TS segment remuxing
+(`-c:v copy` video + audio-only AAC transcode for ~0.6-0.8 s switches on watched/buffered segments
+instead of 4-8 s), immediate first-segment publish for clean MKV/MP4 containers, and
+`-preset superfast` for software `libx264`. **One-touch `Prepare library` setup button:** added in
+**Settings -> Storage** to install FFmpeg (if needed), scan saved Computer folders, and gently
+pre-cache uncached embedded artwork thumbnails and audio waveforms in the background with live
+phase progress, O(1) skip of already-cached files, offline-drive skip, `Save caches` guard, and
+instant Cancel. **Tuner transition fix:** switching from a local video to a Web Radio station or
+Web bookmark on Tuner clears the video reservation cleanly without briefly flashing incoming radio
+artwork inside the outgoing video placeholder box.
+[Release notes](../RELEASE_NOTES_0.2.21.md)
+
 ## v0.2.20 (2026-12-06)
 
 **Now Playing full-width waveform & floating chapter hover card:** a new **Full-width waveform**

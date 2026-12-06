@@ -11,7 +11,7 @@
   bottom: calc(100% + 10px);
   left: 0;
   transform: translateX(-50%);
-  z-index: 30;
+  z-index: 260;
   pointer-events: none;
   display: flex;
   flex-direction: column;
@@ -26,6 +26,12 @@
   line-height: 1.35;
   white-space: nowrap;
   max-width: min(320px, 80vw);
+}
+.waveform-hover-card.is-fixed {
+  position: fixed;
+  top: auto;
+  bottom: auto;
+  z-index: 260;
 }
 .waveform-hover-card[hidden] {
   display: none;
@@ -107,26 +113,32 @@
   grid-template-columns: auto minmax(120px, 1fr) auto;
   align-items: center;
   gap: 10px;
+  height: var(--wide-waveform-h, 57px);
   padding: 8px 18px;
-  margin-bottom: min(var(--video-clearance), max(0px, calc(100cqh - 140px)));
+  margin-bottom: 0;
   background: color-mix(in srgb, var(--bg-elev-1) 88%, transparent);
   border-top: 1px solid var(--border);
 }
-/* When Surprise me is also shown below it, Surprise me reserves the video clearance. */
-.np-wide-waveform:has(+ .np-surprise:not([hidden])) {
-  margin-bottom: 0;
-}
-#app.has-video .np-wide-waveform {
-  padding-right: min(calc(var(--video-w, 0px) + 24px), max(18px, calc(100cqw - 220px)));
-}
-@container np (min-width: 720px) {
-  #app.has-video .np-wide-waveform {
-    margin-bottom: 0;
-    padding-right: calc(var(--video-w, 0px) + 34px);
-  }
-}
 .np-wide-waveform[hidden] {
   display: none;
+}
+/* Keep the wide waveform 100% full-width regardless of video dock size and lift
+   #video-dock cleanly above the waveform (works in normal, stacked, and
+   collapsed player-bar states via --player-h). */
+#app[data-wide-waveform="true"] {
+  --wide-waveform-h: 57px;
+  --wide-waveform-dock-offset: var(--wide-waveform-h);
+}
+#app[data-wide-waveform="true"]:has(.np-surprise:not([hidden])) {
+  --wide-waveform-dock-offset: calc(var(--wide-waveform-h) + 52px);
+}
+#app.has-video[data-wide-waveform="true"] .np-surprise {
+  margin-bottom: 0;
+  padding-right: 18px;
+}
+#app[data-wide-waveform="true"] #video-dock:not(:fullscreen) {
+  bottom: calc(var(--player-h) + var(--wide-waveform-dock-offset) + var(--video-gap));
+  --dock-height-limit: calc(100vh - var(--player-h) - var(--wide-waveform-dock-offset) - 96px);
 }
 .np-wf-time {
   font-family: var(--font-mono);

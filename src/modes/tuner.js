@@ -16,7 +16,7 @@ import { browseLiveOne, browsePageOne } from '../lib/search.js';
 import { view as libraryView, addItems as addLibraryItems, PAGE_SIZE as LIBRARY_PAGE_SIZE } from './library/state.js';
 import {
   BROWSER_BAR_CHANGE, getComputerPlayMessage, getNowPlaying, isBrowserLeadingBar, playItem,
-  showComputerPlayMessage, stop as stopNativePlayer, tunerPlaybackStatus,
+  releaseTunerVideoSpace, showComputerPlayMessage, stop as stopNativePlayer, tunerPlaybackStatus,
 } from '../lib/player.js';
 import {
   browserAction,
@@ -51,7 +51,7 @@ import { contentBadgeText, filterContentItems, isContentAllowed } from '../lib/c
 import { NOW_PLAYING_EVENT } from '../lib/now-playing.js';
 import { TUNER_CARD_SIZES, TUNER_CARD_SIZE_LABELS, normalizeTunerCardSize, tunerCardsShowPictures } from '../lib/tuner-card-size.js';
 import { artworkInitials } from '../lib/initials.js';
-import { hasPicture } from '../lib/video-picture.js';
+import { expectsPicture, hasPicture } from '../lib/video-picture.js';
 import { createTunerCardArt } from '../lib/tuner-card-art.js';
 import { onStationImagesChange } from '../lib/station-images.js';
 import {
@@ -1501,6 +1501,7 @@ async function tuneCurrent({ restart = true, pointer = false, stopId } = {}) {
     const start = pendingStart = { itemId: s.id, stopId: s.id };
     shuffleBag.mark(s.id);
     if (getState().currentItem) stopNativePlayer();
+    releaseTunerVideoSpace();
     renderStationList();
     try {
       await browserAction({ action: 'navigate', url: targetUrl });
@@ -2331,12 +2332,11 @@ function followPlayback({ reload = false } = {}) {
 function syncPlaceholder() {
   if (ui.placeholder.hidden) return;
   const { currentItem } = getState();
+  if (currentItem && !expectsPicture(currentItem)) return;
   const liveWeb = !currentItem ? activeBrowserStop() : null;
-  const bState = liveWeb ? getBrowserState() : null;
-  const status = liveWeb
-    ? (bState.muted ? 'Muted' : (bState.playing_audio ? 'Playing' : 'Paused'))
-    : tunerPlaybackStatus();
-  paintTunerPlaceholder(ui, currentItem || liveWeb || state.stations[state.index], currentItem || liveWeb,
+  if (liveWeb) return;
+  const status = tunerPlaybackStatus();
+  paintTunerPlaceholder(ui, currentItem || state.stations[state.index], currentItem,
     document.getElementById('player-art'), status);
 }
 
@@ -2577,12 +2577,17 @@ export function bindTunerLayout(host, stage, onLayout, band = () => state.band) 
 
   function sync() {
     const { width, height } = stage.getBoundingClientRect();
+    const item = getState().currentItem;
+    const audioOnly = Boolean(item && !expectsPicture(item)) || Boolean(!item && activeBrowserStop());
+    const dockLeaving = Boolean(document.getElementById('video-dock')?.classList.contains('is-leaving'));
+    const hasVideo = app.classList.contains('has-video')
+      && (app.classList.contains('video-switching') || dockLeaving || (hasPicture(video) && video.readyState >= 2));
     const inputs = {
       width, height, count, captionWidth, band: band(), cardSize: settings.tunerCardSize, stations: settings.tunerStations !== false,
       tone: settings.tunerToneKnobs === true, large: app.classList.contains('video-large'),
-      reserved: app.classList.contains('tuner-video-reserved') || app.classList.contains('has-video'),
-      hasVideo: app.classList.contains('has-video')
-        && (app.classList.contains('video-switching') || (hasPicture(video) && video.readyState >= 2)),
+      reserved: (!audioOnly && (app.classList.contains('tuner-video-reserved') || app.classList.contains('has-video')))
+        || hasVideo,
+      hasVideo,
     };
     if (lastInputs && Object.keys(inputs).every(key => inputs[key] === lastInputs[key])) return;
     lastInputs = inputs;
@@ -2760,6 +2765,7 @@ export function renderTuner(host) {
     if (!item) chooseManually();
     else if (pendingStart && pendingStart.itemId !== item.id) pendingStart = null;
     followPlayback();
+    ui.layout?.sync();
   }), subscribe('computer-queue-ended', advanceEndedQueue), subscribe('tuner-playback-status', (status) => {
     if (status !== 'Loading\u2026' && pendingStart?.itemId === getState().currentItem?.id) pendingStart = null;
     renderStationList();

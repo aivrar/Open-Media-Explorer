@@ -654,15 +654,71 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-.np-converted-copy {
-  display: inline-block;
-  margin: 0.45em 0 0;
-  color: var(--np-dim);
-  cursor: help;
-  text-decoration: underline dotted color-mix(in srgb, currentColor 55%, transparent);
-  text-underline-offset: 3px;
+.np-convert-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  margin: 0.55em 0 0;
+  padding: 0.24em 0.68em;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--np-accent) 34%, var(--border));
+  background: color-mix(in srgb, var(--np-accent) 10%, var(--bg-elev-1));
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  line-height: 1.25;
+  white-space: nowrap;
+  user-select: none;
 }
-.np-converted-copy[hidden] { display: none; }
+.np-convert-badge[hidden] { display: none; }
+.np-convert-from {
+  color: var(--np-dim);
+}
+.np-convert-to {
+  color: var(--np-accent);
+}
+.np-convert-arrows {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.04em;
+  color: var(--np-accent);
+  font-size: 1.15em;
+  line-height: 1;
+}
+.np-convert-arrows span {
+  display: inline-block;
+  opacity: 0.28;
+  animation: np-convert-flow 1.35s ease-in-out infinite;
+}
+.np-convert-arrows span:nth-child(1) { animation-delay: 0s; }
+.np-convert-arrows span:nth-child(2) { animation-delay: 0.22s; }
+.np-convert-arrows span:nth-child(3) { animation-delay: 0.44s; }
+.np-convert-badge.is-paused .np-convert-arrows span {
+  animation-play-state: paused;
+  opacity: 0.45;
+}
+@keyframes np-convert-flow {
+  0%, 100% {
+    opacity: 0.26;
+    text-shadow: none;
+  }
+  40% {
+    opacity: 1;
+    text-shadow: 0 0 8px color-mix(in srgb, var(--np-accent) 65%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .np-convert-arrows span {
+    animation: none;
+    opacity: 0.75;
+  }
+}
+@media (forced-colors: active) {
+  .np-convert-badge { border-color: CanvasText; }
+  .np-convert-arrows span { animation: none; opacity: 1; }
+}
 .np-best:empty { display: none; }
 .np-best { margin-top: 0.6em; }
 .np-best .detail-best-stream-line {

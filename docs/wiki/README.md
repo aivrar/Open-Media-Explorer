@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.20. Learn to install the app, browse ten public sources,
+It covers version 0.2.21. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,24 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.20
+## New in 0.2.16 to 0.2.21
+
+- **Live codec badge, 5x-10x faster audio track switching, `Prepare library` & waveform/Tuner fixes (v0.2.21):**
+  Now Playing displays an animated theme-tinted codec pill (`DTS >>> AAC`,
+  `AC-3 >>> AAC`, `HEVC >>> H.264`, `ALAC >>> FLAC`) with pulsing chevrons
+  that pause with playback and honor reduced motion. Chapter hover cards portal
+  to `document.body` cleanly above `#video-dock` while the full-width seekbar
+  stays 100% steady full-width when video opens or resizes. Local MKV/video
+  audio track switching is 5x-10x faster (~0.6-0.8 s on watched/buffered
+  segments) via an LRU `ffprobe` cache, zero-copy hardlinked donor TS remuxing
+  (`-c:v copy` + audio-only AAC), immediate first-segment publish, and
+  `-preset superfast` for software `libx264`. **Settings -> Storage** adds a
+  one-touch **Prepare library** button to install FFmpeg (if needed), scan
+  saved Computer folders, and gently pre-cache artwork thumbnails and waveforms
+  in the background (with live progress, O(1) cache skip, offline-drive skip,
+  `Save caches` guard, and instant Cancel), and Tuner no longer flashes
+  incoming radio artwork inside the outgoing video box when switching from
+  local video to Web Radio.
 
 - **Full-width waveform, chapter hover card, targeted rescans & rounded artwork (v0.2.20):**
   Turn on **Full-width waveform** in **Now Playing -> Options** for a docked
@@ -63,8 +80,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.20.md) |
-[Full release history (v0.2.20 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.21.md) |
+[Full release history (v0.2.21 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -85,7 +102,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.20 back to v0.1.2.
+  v0.2.21 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

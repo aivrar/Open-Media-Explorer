@@ -21,7 +21,7 @@ import { COPIED_LABEL, COPY_FAILED, COPY_LABEL } from '../src/lib/song-log-panel
 import { fakeMotion, fakeResizeObserverWin } from './helpers/visualizer-fakes.js';
 import { createClockHarness, fakeAnalyser } from './helpers/signal-harness.js';
 import { createAudioSignal } from '../src/lib/audio-signal.js';
-import { isComputerShuffle, makeComputerItem, setComputerShuffle } from '../src/lib/computer-play.js';
+import { describeComputerConversion, isComputerShuffle, makeComputerItem, setComputerShuffle } from '../src/lib/computer-play.js';
 import { invalidateControlSession } from '../src/lib/capture-client.js';
 import { renamePlaylist, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
 import { subscribe } from '../src/lib/state.js';
@@ -1341,13 +1341,39 @@ test('Computer files show file details and share one retained large cover with t
 
   h.deps.saveSettings({ showTechnicalDetails: true });
   assert.equal(parts.convertedCopy.hidden, false);
-  assert.equal(parts.convertedCopy.className, 'np-converted-copy');
-  assert.equal(parts.convertedCopy.textContent, 'Playing a converted copy');
-  assert.equal(parts.convertedCopy.title, NOW_PLAYING_TEXT.convertedCopyTitle);
-  assert.equal(parts.convertedCopy.getAttribute('title'), NOW_PLAYING_TEXT.convertedCopyTitle);
-  assert.match(NOW_PLAYING_TEXT.convertedCopyTitle, /WebView2.*FFmpeg.*original file is never modified/i);
-  assert.equal(parts.convertedCopy.getAttribute('aria-label'), `Playing a converted copy. ${NOW_PLAYING_TEXT.convertedCopyTitle}`);
+  assert.equal(parts.convertedCopy.className, 'np-convert-badge');
+  assert.equal(parts.convertedCopy.textContent.includes('Playing a converted copy'), false);
+  assert.equal(parts.convertFrom.textContent, 'FLAC');
+  assert.equal(parts.convertTo.textContent, 'FLAC');
+  assert.equal(parts.convertArrows.getAttribute('aria-hidden'), 'true');
+  assert.deepEqual(parts.convertArrows.children.map((span) => span.textContent), ['\u203a', '\u203a', '\u203a']);
+  assert.equal(parts.convertedCopy.classList.contains('is-paused'), false);
+  assert.equal(parts.convertedCopy.title, 'Live FFmpeg decoding: FLAC to FLAC (original file untouched)');
+  assert.equal(parts.convertedCopy.getAttribute('title'), parts.convertedCopy.title);
+  assert.equal(parts.convertedCopy.getAttribute('aria-label'), 'Live decoding: FLAC to FLAC (original file untouched)');
   assert.deepEqual(facts()[0], ['Format', 'FLAC \u00b7 24-bit \u00b7 96 kHz \u00b7 Stereo']);
+
+  h.state.playing = false;
+  h.bus.emit('playing-change', false);
+  assert.equal(parts.convertedCopy.classList.contains('is-paused'), true);
+  h.state.playing = true;
+  h.bus.emit('playing-change', true);
+  assert.equal(parts.convertedCopy.classList.contains('is-paused'), false);
+
+  const dtsVideo = makeComputerItem({
+    id: 'local-dts', kind: 'video', title: 'DTS Film', duration: 90,
+    ext: 'mkv', width: 1920, height: 1080, vcodec: 'h264', acodec: 'dts', channels: 6, has_cover: false,
+  });
+  converted.add(dtsVideo.id);
+  h.state.item = dtsVideo;
+  h.bus.emit('current-item', dtsVideo);
+  await settle();
+  assert.equal(parts.convertedCopy.hidden, false);
+  assert.equal(parts.convertFrom.textContent, 'DTS');
+  assert.equal(parts.convertTo.textContent, 'AAC');
+  assert.equal(parts.convertedCopy.getAttribute('aria-label'), 'Live decoding: DTS to AAC (original file untouched)');
+  converted.delete(dtsVideo.id);
+
   h.state.item = video;
   h.bus.emit('current-item', video);
   await settle();
@@ -1358,6 +1384,8 @@ test('Computer files show file details and share one retained large cover with t
   converted.add(video.id);
   h.bus.emit('computer-converted-change');
   assert.equal(parts.convertedCopy.hidden, false);
+  assert.equal(parts.convertFrom.textContent, 'MP4');
+  assert.equal(parts.convertTo.textContent, 'H.264/AAC');
   converted.delete(video.id);
   h.bus.emit('computer-converted-change');
   assert.equal(parts.convertedCopy.hidden, true);
@@ -1913,13 +1941,124 @@ test('Settings no longer lists the Now Playing-only rows (they live in the tab\'
   assert.match(settings, /Show technical source details/);
 });
 
-test('only the Wikipedia exit fades, and the backdrop is a still CSS blur', async () => {
+test('describeComputerConversion maps source codecs and containers to exact FFmpeg output labels', () => {
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', acodec: 'dts' } }).from,
+      describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', acodec: 'dts' } }).to],
+    ['DTS', 'AAC'],
+  );
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', acodec: 'dca' } }).from,
+      describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', acodec: 'dca' } }).to],
+    ['DTS', 'AAC'],
+  );
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', acodec: 'ac3' } }).from,
+      describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', acodec: 'ac3' } }).to],
+    ['AC-3', 'AAC'],
+  );
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', acodec: 'eac3' } }).from,
+      describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', acodec: 'eac3' } }).to],
+    ['E-AC-3', 'AAC'],
+  );
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', acodec: 'truehd' } }).from,
+      describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', acodec: 'truehd' } }).to],
+    ['TrueHD', 'AAC'],
+  );
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', acodec: 'pcm_s24le' } }).from,
+      describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', acodec: 'pcm_s24le' } }).to],
+    ['PCM', 'AAC'],
+  );
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'video', _extra: { vcodec: 'hevc', acodec: 'aac' } }).from,
+      describeComputerConversion({ type: 'video', _extra: { vcodec: 'hevc', acodec: 'aac' } }).to],
+    ['HEVC', 'H.264'],
+  );
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'video', _extra: { vcodec: 'hevc', acodec: 'dts' } }).from,
+      describeComputerConversion({ type: 'video', _extra: { vcodec: 'hevc', acodec: 'dts' } }).to],
+    ['HEVC/DTS', 'H.264/AAC'],
+  );
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', pix_fmt: 'yuv420p10le', acodec: 'aac' } }).from,
+      describeComputerConversion({ type: 'video', _extra: { vcodec: 'h264', pix_fmt: 'yuv420p10le', acodec: 'aac' } }).to],
+    ['H.264 10-bit', 'H.264'],
+  );
+  // Active audio track codec takes precedence over default item codec.
+  const overridden = describeComputerConversion(
+    { type: 'video', _extra: { vcodec: 'h264', acodec: 'aac' } },
+    { activeAudioTrack: { codec: 'dts' } },
+  );
+  assert.equal(overridden.from, 'DTS');
+  assert.equal(overridden.to, 'AAC');
+  assert.equal(overridden.label, 'DTS \u203a\u203a\u203a AAC');
+  assert.equal(overridden.ariaLabel, 'Live decoding: DTS to AAC (original file untouched)');
+
+  // Container-only video conversions.
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'video', _extra: { container: 'matroska,webm' } }).from,
+      describeComputerConversion({ type: 'video', _extra: { container: 'matroska,webm' } }).to],
+    ['MKV', 'H.264/AAC'],
+  );
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'video', _extra: { container: 'avi' } }).from,
+      describeComputerConversion({ type: 'video', _extra: { container: 'avi' } }).to],
+    ['AVI', 'H.264/AAC'],
+  );
+
+  // Audio conversions target FLAC (worldmedia_computer_convert.py).
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'audio', _extra: { acodec: 'wmav2' } }).from,
+      describeComputerConversion({ type: 'audio', _extra: { acodec: 'wmav2' } }).to],
+    ['WMA', 'FLAC'],
+  );
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'audio', _extra: { acodec: 'alac' } }).from,
+      describeComputerConversion({ type: 'audio', _extra: { acodec: 'alac' } }).to],
+    ['ALAC', 'FLAC'],
+  );
+  assert.deepEqual(
+    [describeComputerConversion(makeComputerItem({ id: 'a1', kind: 'audio', acodec: 'alac', ext: 'm4a' })).from,
+      describeComputerConversion(makeComputerItem({ id: 'a1', kind: 'audio', acodec: 'alac', ext: 'm4a' })).to],
+    ['ALAC', 'FLAC'],
+  );
+
+  // Clean fallbacks when metadata is missing.
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'video', _extra: {} }).from,
+      describeComputerConversion({ type: 'video', _extra: {} }).to],
+    ['SOURCE', 'WEB'],
+  );
+  assert.deepEqual(
+    [describeComputerConversion({ type: 'audio', _extra: {} }).from,
+      describeComputerConversion({ type: 'audio', _extra: {} }).to],
+    ['SOURCE', 'FLAC'],
+  );
+  assert.deepEqual(
+    [describeComputerConversion(null).from, describeComputerConversion(null).to],
+    ['SOURCE', 'WEB'],
+  );
+});
+
+test('only the Wikipedia exit and conversion badge chevrons animate, and the backdrop is a still CSS blur', async () => {
   const css = await read('src/styles/now-playing.css');
-  assert.doesNotMatch(css, /@keyframes/);
+  assert.doesNotMatch(css, /cursor:\s*help/);
+  assert.doesNotMatch(css, /\.np-converted-copy/);
+  assert.match(css, /@keyframes np-convert-flow/);
   const motion = cssRules(css).flatMap(({ media, selectors, decls }) =>
     [...decls].filter(([name]) => /^(animation|transition)(-|$)/.test(name))
       .map(([name, value]) => ({ media, selectors, name, value })));
   assert.deepEqual(motion, [
+    { media: '', selectors: ['.np-convert-arrows span'], name: 'animation', value: 'np-convert-flow 1.35s ease-in-out infinite' },
+    { media: '', selectors: ['.np-convert-arrows span:nth-child(1)'], name: 'animation-delay', value: '0s' },
+    { media: '', selectors: ['.np-convert-arrows span:nth-child(2)'], name: 'animation-delay', value: '0.22s' },
+    { media: '', selectors: ['.np-convert-arrows span:nth-child(3)'], name: 'animation-delay', value: '0.44s' },
+    { media: '', selectors: ['.np-convert-badge.is-paused .np-convert-arrows span'], name: 'animation-play-state', value: 'paused' },
+    { media: '@media (prefers-reduced-motion: reduce)', selectors: ['.np-convert-arrows span'], name: 'animation', value: 'none' },
+    { media: '@media (forced-colors: active)', selectors: ['.np-convert-arrows span'], name: 'animation', value: 'none' },
     { media: '', selectors: ['.np-wiki.is-leaving'], name: 'transition', value: 'opacity 240ms ease' },
     { media: '@media (prefers-reduced-motion: reduce)', selectors: ['.np-wiki.is-leaving'], name: 'transition', value: 'none' },
   ]);

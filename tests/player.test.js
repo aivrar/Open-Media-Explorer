@@ -745,6 +745,117 @@ test('floating video clearance survives hand-over and ends when no picture arriv
   });
 });
 
+test('switching from a local video to Web Radio on Tuner never flashes the video placeholder', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(console, 'warn', () => {});
+  const { elements, document } = createPlayerDom();
+  const { app } = elements;
+  const video = elements['video-el'];
+  const audio = elements['audio-el'];
+  const { dock } = registerVideoVeil(document);
+  video.hidden = true;
+  video.getBoundingClientRect = () => ({ height: video.hidden ? 0 : 180 });
+  globalThis.document = document;
+  globalThis.window = { matchMedia: () => ({ matches: false }) };
+  const oldObservers = [globalThis.ResizeObserver, globalThis.MutationObserver];
+  let appMutated = () => {};
+  class FakeResizeObserver { observe() {} disconnect() {} }
+  class FakeMutationObserver {
+    constructor(callback) { appMutated = callback; }
+    observe() {}
+    disconnect() {}
+  }
+  globalThis.ResizeObserver = FakeResizeObserver;
+  globalThis.MutationObserver = FakeMutationObserver;
+  t.after(() => {
+    for (const [index, name] of ['ResizeObserver', 'MutationObserver'].entries()) {
+      if (oldObservers[index]) globalThis[name] = oldObservers[index];
+      else delete globalThis[name];
+    }
+  });
+  let nextRelay = 0;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/v1/session') return apiResponse(200, { ok: true, data: { token: 'radio-switch' }, error: null });
+    if (path === '/api/v1/media/register') {
+      const id = `radio_switch_media_1234567890_${++nextRelay}`;
+      return apiResponse(201, { ok: true, data: { media_id: id, relay_url: `/api/v1/media/${id}` }, error: null });
+    }
+    if (options?.headers?.Range) return new Response(null, { status: 206, headers: { 'Content-Type': 'audio/mpeg' } });
+    if (path.endsWith('/expire')) return apiResponse(202, { ok: true, data: { state: 'expired' }, error: null });
+    throw new Error(`Unexpected player request: ${path}`);
+  });
+  const player = await import('../src/lib/player.js?tuner-video-to-radio');
+  player.initPlayer();
+  const { mode } = getState();
+  setMode('tuner');
+  t.after(() => {
+    player.stop();
+    setMode(mode);
+  });
+  app.style.setProperty = app.style.removeProperty = () => {};
+  const stage = { getBoundingClientRect: () => ({ width: 1280, height: 720 }) };
+  let tuner;
+  const layout = bindTunerLayout({ parentElement: app }, stage, (result) => { tuner = result; }, () => 'radio');
+  t.after(() => layout.destroy());
+
+  // 1. Video is playing on Tuner, then user switches to a slow-connecting Web Radio station.
+  await player.playItem(item('local-movie', 'video', 'video'));
+  Object.assign(video, { readyState: 4, videoWidth: 1920, videoHeight: 1080 });
+  video.emit('loadeddata');
+  appMutated();
+  assert.equal(app.classList.contains('has-video'), true);
+  assert.equal(app.classList.contains('tuner-video-reserved'), true);
+  assert.equal(tuner.placeholder, null);
+
+  audio.autoEvents = false;
+  await player.playItem(item('web-radio', 'radio', 'audio'));
+  appMutated();
+  assert.equal(app.classList.contains('tuner-video-reserved'), false, 'reservation clears immediately on Tuner');
+  assert.equal(dock.classList.contains('is-leaving'), true, 'outgoing video fades cleanly');
+  assert.equal(tuner.placeholder, null, 'no radio-art placeholder during dock fade');
+
+  // After the 260ms dock fade completes, while Web Radio is STILL connecting (no playing event yet):
+  t.mock.timers.tick(260);
+  appMutated();
+  assert.equal(video.hidden, true);
+  assert.equal(app.classList.contains('has-video'), false);
+  assert.equal(tuner.placeholder, null, 'no intermediary video placeholder while radio connects');
+  assert.equal(tuner.picture, null, 'Tuner immediately uses standard non-video layout');
+  audio.emit('playing');
+  appMutated();
+  assert.equal(tuner.placeholder, null);
+  assert.equal(tuner.picture, null);
+
+  // 2. Switching from a still-loading video (no decoded frame yet) to Web Radio hides immediately with no placeholder.
+  video.autoEvents = false;
+  await player.playItem(item('loading-movie', 'video', 'video'));
+  Object.assign(video, { readyState: 0, videoWidth: 0, videoHeight: 0 });
+  appMutated();
+  assert.equal(app.classList.contains('has-video'), true);
+  await player.playItem(item('web-radio-2', 'radio', 'audio'));
+  appMutated();
+  assert.equal(video.hidden, true, 'empty loading video hides without fading');
+  assert.equal(app.classList.contains('has-video'), false);
+  assert.equal(app.classList.contains('tuner-video-reserved'), false);
+  assert.equal(tuner.placeholder, null);
+  assert.equal(tuner.picture, null);
+
+  // 3. Starting Web Radio in Library after a Tuner video, then entering Tuner before audio plays, never flashes placeholder.
+  video.autoEvents = true;
+  await player.playItem(item('library-before-radio', 'tv', 'video'));
+  Object.assign(video, { readyState: 4, videoWidth: 1280, videoHeight: 720 });
+  video.emit('loadeddata');
+  assert.equal(app.classList.contains('tuner-video-reserved'), true);
+  setMode('library');
+  await player.playItem(item('radio-from-library', 'radio', 'audio'));
+  t.mock.timers.tick(260);
+  setMode('tuner');
+  appMutated();
+  assert.equal(app.classList.contains('tuner-video-reserved'), false);
+  assert.equal(tuner.placeholder, null);
+  assert.equal(tuner.picture, null);
+});
+
 test.after(() => {
   globalThis.document = originalDocument;
   globalThis.window = originalWindow;

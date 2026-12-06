@@ -130,6 +130,256 @@ export function computerSubtitle(item) {
   return computer?.kind === 'Episode' ? computer.episodeTitle || '' : 'Video';
 }
 
+const CONVERSION_AUDIO_CODECS = Object.freeze({
+  aac: 'AAC',
+  ac3: 'AC-3',
+  'ac-3': 'AC-3',
+  alac: 'ALAC',
+  amr: 'AMR',
+  amrnb: 'AMR',
+  amrwb: 'AMR',
+  ape: 'APE',
+  dca: 'DTS',
+  dsd: 'DSD',
+  dst: 'DSD',
+  dts: 'DTS',
+  eac3: 'E-AC-3',
+  'e-ac-3': 'E-AC-3',
+  flac: 'FLAC',
+  mlp: 'MLP',
+  mp1: 'MP1',
+  mp2: 'MP2',
+  mp3: 'MP3',
+  opus: 'Opus',
+  pcm: 'PCM',
+  shorten: 'SHN',
+  shn: 'SHN',
+  tak: 'TAK',
+  truehd: 'TrueHD',
+  vorbis: 'Vorbis',
+  wavpack: 'WavPack',
+  wv: 'WavPack',
+});
+
+const CONVERSION_VIDEO_CODECS = Object.freeze({
+  av1: 'AV1',
+  av01: 'AV1',
+  avc: 'H.264',
+  avc1: 'H.264',
+  divx: 'MPEG-4',
+  flv1: 'FLV',
+  h264: 'H.264',
+  'h.264': 'H.264',
+  h265: 'HEVC',
+  hevc: 'HEVC',
+  hev1: 'HEVC',
+  hvc1: 'HEVC',
+  mjpeg: 'MJPEG',
+  mpeg1: 'MPEG-1',
+  'mpeg-1': 'MPEG-1',
+  mpeg1video: 'MPEG-1',
+  mpeg2: 'MPEG-2',
+  'mpeg-2': 'MPEG-2',
+  mpeg2video: 'MPEG-2',
+  mpeg4: 'MPEG-4',
+  'mpeg-4': 'MPEG-4',
+  prores: 'ProRes',
+  theora: 'Theora',
+  vc1: 'VC-1',
+  'vc-1': 'VC-1',
+  vp8: 'VP8',
+  vp9: 'VP9',
+  wvc1: 'VC-1',
+  xvid: 'MPEG-4',
+});
+
+const CONVERSION_CONTAINERS = Object.freeze({
+  '3g2': '3GP',
+  '3gp': '3GP',
+  '3gpp': '3GP',
+  aif: 'AIFF',
+  aiff: 'AIFF',
+  asf: 'WMV',
+  avi: 'AVI',
+  dff: 'DSD',
+  dsf: 'DSD',
+  flac: 'FLAC',
+  flv: 'FLV',
+  m2ts: 'TS',
+  m4a: 'M4A',
+  m4b: 'M4B',
+  m4v: 'MP4',
+  matroska: 'MKV',
+  mka: 'MKV',
+  mkv: 'MKV',
+  mov: 'MOV',
+  mp4: 'MP4',
+  mpeg: 'MPEG',
+  mpegts: 'TS',
+  mpg: 'MPEG',
+  mts: 'TS',
+  oga: 'OGG',
+  ogg: 'OGG',
+  ogv: 'OGG',
+  rm: 'RM',
+  rmvb: 'RM',
+  ts: 'TS',
+  vob: 'VOB',
+  wav: 'WAV',
+  webm: 'WebM',
+  wma: 'WMA',
+  wmv: 'WMV',
+});
+
+const NATIVE_VIDEO_CODECS = new Set(['h264', 'h.264', 'avc', 'avc1', 'vp8', 'vp9', 'av1', 'av01']);
+const NATIVE_VIDEO_AUDIO_CODECS = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac']);
+
+function cleanCodecKey(raw) {
+  return String(raw || '').trim().toLowerCase();
+}
+
+function labelAudioCodec(raw) {
+  const key = cleanCodecKey(raw);
+  if (!key) return '';
+  if (Object.hasOwn(CONVERSION_AUDIO_CODECS, key)) return CONVERSION_AUDIO_CODECS[key];
+  if (key.startsWith('pcm_')) return 'PCM';
+  if (key.startsWith('wma')) return 'WMA';
+  if (key.startsWith('dsd_')) return 'DSD';
+  if (/^dsd\d+$/.test(key)) return key.toUpperCase();
+  if (key.startsWith('amr')) return 'AMR';
+  if (key.startsWith('mpc') || key.startsWith('musepack')) return 'MPC';
+  return key.toUpperCase();
+}
+
+function labelVideoCodec(raw) {
+  const key = cleanCodecKey(raw);
+  if (!key) return '';
+  if (Object.hasOwn(CONVERSION_VIDEO_CODECS, key)) return CONVERSION_VIDEO_CODECS[key];
+  if (key.startsWith('wmv')) return 'WMV';
+  if (key.startsWith('msmpeg4')) return 'MPEG-4';
+  return key.toUpperCase();
+}
+
+function labelContainer(container, ext) {
+  const cleanExt = cleanCodecKey(ext).replace(/^\./, '');
+  if (cleanExt) {
+    return Object.hasOwn(CONVERSION_CONTAINERS, cleanExt)
+      ? CONVERSION_CONTAINERS[cleanExt]
+      : cleanExt.toUpperCase();
+  }
+  const first = String(container || '').split(',')[0].trim().toLowerCase().replace(/^\./, '');
+  if (!first) return '';
+  return Object.hasOwn(CONVERSION_CONTAINERS, first)
+    ? CONVERSION_CONTAINERS[first]
+    : first.toUpperCase();
+}
+
+function inferCodecsFromFormat(formatText, type) {
+  const text = String(formatText || '').trim();
+  if (!text) return { acodec: '', vcodec: '' };
+  if (type === 'audio') {
+    const first = text.split(/\s+|\u00b7/)[0].trim().toLowerCase();
+    if (!first) return { acodec: '', vcodec: '' };
+    if (Object.hasOwn(CONVERSION_AUDIO_CODECS, first)
+      || first.startsWith('wma') || first.startsWith('pcm') || /^dsd\d*$/.test(first)) {
+      return { acodec: first, vcodec: '' };
+    }
+    return { acodec: '', vcodec: '' };
+  }
+  let vcodec = '';
+  let acodec = '';
+  for (const part of text.split('\u00b7')) {
+    const head = part.trim().split(/\s+/)[0]?.toLowerCase() || '';
+    if (!head) continue;
+    if (!vcodec && (Object.hasOwn(CONVERSION_VIDEO_CODECS, head) || head.startsWith('wmv'))) {
+      vcodec = head;
+    } else if (!acodec && (Object.hasOwn(CONVERSION_AUDIO_CODECS, head) || head.startsWith('wma') || head.startsWith('pcm'))) {
+      acodec = head;
+    }
+  }
+  return { acodec, vcodec };
+}
+
+/**
+ * Describe an active FFmpeg conversion for a local Computer item as a concise
+ * source -> target badge pair (e.g. DTS -> AAC, HEVC -> H.264, ALAC -> FLAC).
+ */
+export function describeComputerConversion(item, { activeAudioTrack = null, entry = null } = {}) {
+  const extra = item?._extra || {};
+  const computer = extra.computer || {};
+  const type = item?.type || (entry?.kind === 'video' ? 'video' : entry?.kind === 'audio' ? 'audio' : '');
+  const inferred = inferCodecsFromFormat(computer.format || computer.formatDetails, type);
+
+  const trackCodec = activeAudioTrack?.codec || activeAudioTrack?.acodec || '';
+  const entryTrack = entry?.audio_tracks?.find?.((track) => track?.selected)
+    || entry?.audio_tracks?.find?.((track) => track?.default)
+    || null;
+  const rawAudio = trackCodec
+    || extra.acodec || computer.acodec || entry?.acodec
+    || entryTrack?.codec || entryTrack?.acodec
+    || inferred.acodec || '';
+  const rawVideo = extra.vcodec || computer.vcodec || entry?.vcodec || inferred.vcodec || '';
+  const rawContainer = extra.container || computer.container || entry?.container || '';
+  const rawExt = extra.ext || computer.ext || entry?.ext || '';
+  const pixFmt = cleanCodecKey(extra.pix_fmt || computer.pixFmt || computer.pix_fmt || entry?.pix_fmt || '');
+
+  const audioKey = cleanCodecKey(rawAudio);
+  const videoKey = cleanCodecKey(rawVideo);
+  const audioLabel = labelAudioCodec(rawAudio);
+  const videoLabel = labelVideoCodec(rawVideo);
+  const containerLabel = labelContainer(rawContainer, rawExt);
+
+  let from = 'SOURCE';
+  let to = 'WEB';
+
+  if (type === 'audio') {
+    to = 'FLAC';
+    if (audioLabel && audioLabel !== 'FLAC') {
+      from = audioLabel;
+    } else if (containerLabel && containerLabel !== 'FLAC') {
+      from = containerLabel;
+    } else if (audioLabel) {
+      from = audioLabel;
+    }
+  } else if (type === 'video') {
+    const isH264 = videoKey === 'h264' || videoKey === 'h.264' || videoKey === 'avc' || videoKey === 'avc1';
+    const isTenBitH264 = isH264 && Boolean(pixFmt) && pixFmt !== 'yuv420p';
+    const videoNeedsTranscode = Boolean(videoKey) && (!NATIVE_VIDEO_CODECS.has(videoKey) || isTenBitH264);
+    const audioNeedsTranscode = Boolean(audioKey) && !NATIVE_VIDEO_AUDIO_CODECS.has(audioKey);
+
+    if (audioNeedsTranscode && videoNeedsTranscode) {
+      from = `${isTenBitH264 ? 'H.264 10-bit' : videoLabel}/${audioLabel}`;
+      to = 'H.264/AAC';
+    } else if (audioNeedsTranscode) {
+      from = audioLabel;
+      to = 'AAC';
+    } else if (videoNeedsTranscode) {
+      from = isTenBitH264 ? 'H.264 10-bit' : videoLabel;
+      to = 'H.264';
+    } else if (containerLabel) {
+      from = containerLabel;
+      to = 'H.264/AAC';
+    }
+  } else if (audioLabel) {
+    from = audioLabel;
+    to = 'AAC';
+  } else if (videoLabel) {
+    from = videoLabel;
+    to = 'H.264';
+  } else if (containerLabel) {
+    from = containerLabel;
+    to = 'WEB';
+  }
+
+  return {
+    from,
+    to,
+    label: `${from} \u203a\u203a\u203a ${to}`,
+    ariaLabel: `Live decoding: ${from} to ${to} (original file untouched)`,
+    title: `Live FFmpeg decoding: ${from} to ${to} (original file untouched)`,
+  };
+}
+
 const computerPlayMessages = new Set([
   'Install FFmpeg in Settings to play this format.',
   'This file could not be converted.',

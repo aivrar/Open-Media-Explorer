@@ -262,3 +262,67 @@ test('long tracks advancing in sub-threshold 250ms ticks never freeze the wavefo
   assert.ok(midHead && midHead.x > 105 && midHead.x < 135, `playhead not near midpoint after switch: x=${midHead?.x}`);
   wf.destroy();
 });
+
+test('auto-created hover card portals to doc.body in fixed coordinates and detaches cleanly on destroy', (t) => {
+  const { canvas } = makeCanvas();
+  const wireDomNode = (el) => {
+    el.appendChild = (node) => {
+      if (node.parentElement && node.parentElement !== el) node.parentElement.removeChild?.(node);
+      if (!el.children.includes(node)) el.children.push(node);
+      node.parentElement = el;
+      return node;
+    };
+    el.removeChild = (node) => {
+      const idx = el.children.indexOf(node);
+      if (idx >= 0) el.children.splice(idx, 1);
+      if (node.parentElement === el) node.parentElement = null;
+      return node;
+    };
+    el.replaceChildren = (...nodes) => {
+      el.children = [];
+      for (const node of nodes) el.appendChild(node);
+    };
+    return el;
+  };
+  const body = wireDomNode(new FakeElement('', 'body'));
+  const doc = {
+    body,
+    createElement: (tag) => {
+      const el = wireDomNode(new FakeElement('', tag));
+      el.className = '';
+      return el;
+    },
+  };
+  const parent = doc.createElement('div');
+  const seek = new FakeElement('', 'input');
+  seek.parentElement = parent;
+  seek.getBoundingClientRect = () => ({ left: 200, top: 660, width: 240, height: 32 });
+  const wf = createPlayerWaveform({
+    canvas, seek, doc, win: { innerWidth: 1280, innerHeight: 720 },
+    fetchWaveform: () => Promise.resolve(null),
+  });
+  t.after(() => wf.destroy());
+
+  assert.equal(body.children.length, 1);
+  const card = body.children[0];
+  assert.equal(card.className, 'waveform-hover-card');
+  assert.equal(card.classList.contains('is-fixed'), true);
+  assert.equal(parent.children.includes(card), false);
+
+  wf.setItem({
+    id: 'computer:film',
+    source: 'computer',
+    _extra: { computer: { chapters: [{ start: 0, title: 'Start' }, { start: 60, title: 'Middle' }] } },
+  });
+  wf.setState({ enabled: true, position: 10, total: 120 });
+
+  seek.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 320, shiftKey: false }));
+  assert.equal(card.hidden, false);
+  assert.equal(card.style.position, 'fixed');
+  assert.equal(card.style.bottom, '70px');
+  assert.equal(card.style.left, '320px');
+
+  wf.destroy();
+  assert.equal(body.children.length, 0);
+  assert.equal(card.hidden, true);
+});

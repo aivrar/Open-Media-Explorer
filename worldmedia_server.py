@@ -57,6 +57,7 @@ from worldmedia_book_extras import (
     MAX_UPLOAD_BODY_BYTES as BOOK_EXTRA_UPLOAD_BODY_LIMIT,
 )
 from worldmedia_computer_waveform import WAVEFORM_ROUTE as COMPUTER_WAVEFORM_ROUTE, ComputerWaveform
+from worldmedia_computer_precache import ComputerPrecache
 from worldmedia_computer_convert import ComputerConvert
 from worldmedia_computer_video import HLS_ROUTE, ComputerVideo
 from worldmedia_computer_media import (
@@ -192,11 +193,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.20"
+APP_VERSION = "0.2.21"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.20 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.21 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -255,6 +256,13 @@ BOOK_EXTRAS = BookExtrasService(RUNTIME_PATHS.state_root)
 COMPUTER_WAVEFORM = ComputerWaveform(ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths),
                                      cache=RUNTIME_PATHS.state_root / "cache" / "computer-waveforms",
                                      cache_enabled=_save_caches)
+COMPUTER_PRECACHE = ComputerPrecache(
+    COMPUTER_FOLDERS,
+    COMPUTER_ART,
+    COMPUTER_WAVEFORM,
+    cache_enabled=_save_caches,
+    ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths),
+)
 COMPUTER_MEDIA = ComputerMedia(
     ComputerConvert(RUNTIME_PATHS.state_root / "cache" / "computer-convert",
                     ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths)),
@@ -369,6 +377,8 @@ CATALOG_BODY_LIMITS = {
     "/api/v1/computer/loudness": 1024,
     "/api/v1/computer/book-extras/add": BOOK_EXTRA_UPLOAD_BODY_LIMIT,
     "/api/v1/computer/book-extras/remove": 8 * 1024,
+    "/api/v1/computer/precache/start": 1024,
+    "/api/v1/computer/precache/cancel": 1024,
     "/api/v1/song-log": SONG_LOG_BODY_LIMIT,
     "/api/v1/song-log/export": SONG_LOG_BODY_LIMIT,
     "/api/v1/starred-songs": STARRED_SONGS_BODY_LIMIT,
@@ -662,6 +672,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
     def remaining() -> float:
         return max(0.0, deadline - time.monotonic())
 
+    computer_precache_stopped = COMPUTER_PRECACHE.close(timeout=remaining())
     computer_media_stopped = COMPUTER_MEDIA.shutdown(timeout=remaining())
     computer_art_stopped = COMPUTER_ART.shutdown(timeout=remaining())
     computer_waveform_stopped = COMPUTER_WAVEFORM.shutdown(timeout=remaining())
@@ -685,7 +696,8 @@ def _shutdown_services_locked(deadline: float) -> bool:
     except Exception:
         pass
     return (
-        computer_media_stopped
+        computer_precache_stopped
+        and computer_media_stopped
         and computer_art_stopped
         and computer_waveform_stopped
         and computer_stopped
