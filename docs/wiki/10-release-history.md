@@ -4,6 +4,23 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.27 (2026-12-07)
+
+**In-app update persistence & graceful WebView2 shutdown:** `Restart & install` now awaits
+`flushProfileHandoff()` before triggering `/api/v1/updates/apply` so recent EQ/settings changes
+(including Brickwall `48 dB/oct` filter slope) are flushed to `profile-preferences.json`, and
+`finish_process_shutdown()` gracefully closes the main `pywebview` window (`window.destroy()`,
+with a `3.5s` failsafe fallback) so Chromium/WebView2 cleanly commits `localStorage` to
+`webview2_data` before exiting and swapping binaries. **Now Playing LED Loudness indicator:**
+added matching top and bottom illuminated accent rails and a **`LOUDNESS`** pill on the Now
+Playing LED meter whenever Loudness is engaged (manual toggle or Night schedule), with Mute
+always taking priority whenever **`MUTED`** is active. **Offline folder relink discoverability:**
+the Computer tab `Folders` button highlights missing or moved folders (`Folders (N offline)` /
+`Folders (total, N offline)`) with a warning dot and tooltip, and **`Locate...`** inside
+`Folders` uses primary styling and a tooltip explaining that pointing a moved folder to its new
+path preserves cached artwork, waveforms, bookmarks, notes, and resume positions.
+[Release notes](../RELEASE_NOTES_0.2.27.md)
+
 ## v0.2.26 (2026-12-07)
 
 **No red `"EQ Suspended"` flash on transitions & pausing:** added a `1200ms` grace-period

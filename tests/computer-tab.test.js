@@ -110,6 +110,11 @@ test('saved folders show the full path and the unavailable folder has a status',
   const locate = byText(second, 'Locate...');
   assert.equal(locate.tagName, 'BUTTON');
   assert.equal(locate.type, 'button');
+  assert.equal(locate.className, 'btn btn-primary computer-folder-locate');
+  assert.equal(
+    locate.title,
+    'Point this folder to its new location while keeping cached artwork, waveforms, bookmarks, and notes',
+  );
   assert.deepEqual(first.children.slice(-2), [byText(first, 'Rename'), removeOf(first, longPath)]);
   assert.deepEqual(second.children.slice(-3), [byText(second, 'Rename'), locate, removeOf(second, videos)]);
   assert.equal(removeOf(second, videos).textContent, 'Remove');

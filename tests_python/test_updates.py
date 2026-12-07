@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import worldmedia_runtime
 import worldmedia_server
 from worldmedia_media import MediaError, ResolvedTarget
 from worldmedia_updates import (
@@ -1038,6 +1039,110 @@ class UpdateControlRoutesTests(unittest.TestCase):
             fake_updater.apply.side_effect = SelfUpdateError("Not ready", code="UPDATE_NOT_READY", status=409)
             res, payload = self._request("POST", "/api/v1/updates/apply", headers=self._mutation_headers(), body=b"{}")
             self.assertEqual((res.status, payload["error"]["code"]), (409, "UPDATE_NOT_READY"))
+
+    def test_finish_process_shutdown_calls_registered_closer_then_falls_back(self):
+        events: list[tuple] = []
+        try:
+            worldmedia_server.register_main_window_closer(lambda: events.append(("close",)))
+            with (
+                mock.patch.object(worldmedia_server.time, "sleep", side_effect=lambda s: events.append(("sleep", s))),
+                mock.patch.object(
+                    worldmedia_server,
+                    "shutdown_services",
+                    side_effect=lambda timeout=3.0: (events.append(("cleanup", timeout)), True)[1],
+                ),
+                mock.patch.object(
+                    worldmedia_server.BROWSER_HOST,
+                    "destroy_host_window",
+                    side_effect=lambda: events.append(("destroy_browser",)),
+                ),
+                mock.patch.object(worldmedia_server.os, "_exit", side_effect=lambda code: events.append(("exit", code))),
+            ):
+                worldmedia_server.finish_process_shutdown(0.25, graceful_close_timeout=3.5)
+        finally:
+            worldmedia_server.register_main_window_closer(None)
+
+        self.assertEqual(
+            events,
+            [
+                ("sleep", 0.25),
+                ("close",),
+                ("sleep", 3.5),
+                ("cleanup", 3.0),
+                ("destroy_browser",),
+                ("exit", 0),
+            ],
+        )
+
+    def test_finish_process_shutdown_falls_back_immediately_when_closer_raises(self):
+        events: list[tuple] = []
+
+        def broken_closer() -> None:
+            events.append(("close_raise",))
+            raise RuntimeError("window already disposed")
+
+        try:
+            worldmedia_server.register_main_window_closer(broken_closer)
+            with (
+                mock.patch.object(worldmedia_server.time, "sleep", side_effect=lambda s: events.append(("sleep", s))),
+                mock.patch.object(
+                    worldmedia_server,
+                    "shutdown_services",
+                    side_effect=lambda timeout=3.0: (events.append(("cleanup", timeout)), True)[1],
+                ),
+                mock.patch.object(
+                    worldmedia_server.BROWSER_HOST,
+                    "destroy_host_window",
+                    side_effect=lambda: events.append(("destroy_browser",)),
+                ),
+                mock.patch.object(worldmedia_server.os, "_exit", side_effect=lambda code: events.append(("exit", code))),
+            ):
+                worldmedia_server.finish_process_shutdown(0.25, graceful_close_timeout=3.5)
+        finally:
+            worldmedia_server.register_main_window_closer(None)
+
+        self.assertEqual(
+            events,
+            [
+                ("sleep", 0.25),
+                ("close_raise",),
+                ("cleanup", 3.0),
+                ("destroy_browser",),
+                ("exit", 0),
+            ],
+        )
+
+    def test_profile_transfer_preserves_eq_brickwall_pass_slope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = worldmedia_runtime.get_runtime_paths(portable=root, state=root / "WorldMediaWindows-data")
+            eq_payload = json.dumps({
+                "version": 1,
+                "global": {
+                    "preamp": 0,
+                    "bands": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    "passSlope": 48,
+                    "presetId": "manual",
+                    "bypassed": False,
+                },
+                "favorites": {},
+                "customPresets": {
+                    "brickwall-flat": {
+                        "preamp": 0,
+                        "bands": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                        "passSlope": 48,
+                        "presetId": "custom:brickwall-flat",
+                        "bypassed": False,
+                        "name": "Brickwall Flat",
+                    },
+                },
+            }, separators=(",", ":"))
+            worldmedia_runtime.save_profile_transfer({"worldmedia.eq.v1": eq_payload}, paths=paths)
+            loaded = worldmedia_runtime.load_profile_transfer(paths=paths)
+            self.assertEqual(loaded.get("worldmedia.eq.v1"), eq_payload)
+            parsed = json.loads(loaded["worldmedia.eq.v1"])
+            self.assertEqual(parsed["global"]["passSlope"], 48)
+            self.assertEqual(parsed["customPresets"]["brickwall-flat"]["passSlope"], 48)
 
 
 if __name__ == "__main__":

@@ -1863,6 +1863,77 @@ test('playing while silent holds one red LED per bar and shows Muted until pause
   assert.deepEqual(announcements, ['Muted', '', 'Muted', ''], 'only actual status changes update the live region');
 });
 
+test('Now Playing meter shows Loudness indicator when engaged and unmuted, and Mute always overrides it', (t) => {
+  const h = harness({ item: radio(), playing: true, settings: { loudnessEnabled: false } });
+  t.after(() => h.view.destroy());
+  const { meterBox, loudnessTopBar, loudnessBottomBar, mutedLabel, loudnessLabel } = h.view.parts;
+  h.win.observers[0].fire(800, 200);
+
+  // Live region attributes match mutedLabel; decorative rails are aria-hidden.
+  assert.equal(loudnessLabel.getAttribute('role'), 'status');
+  assert.equal(loudnessLabel.getAttribute('aria-live'), 'polite');
+  assert.equal(loudnessLabel.getAttribute('aria-atomic'), 'true');
+  assert.equal(loudnessLabel.hidden, false, 'the live region is present before its text changes');
+  assert.equal(loudnessTopBar.getAttribute('aria-hidden'), 'true');
+  assert.equal(loudnessBottomBar.getAttribute('aria-hidden'), 'true');
+
+  // 1. Loudness OFF and unmuted: neither Mute nor Loudness indicator is shown.
+  assert.equal(mutedLabel.textContent, '');
+  assert.equal(loudnessLabel.textContent, '');
+  assert.equal(meterBox.classList.contains('is-loudness'), false);
+
+  // 2. Loudness ON and unmuted (via settings save): Loudness shown, Mute hidden.
+  h.deps.saveSettings({ loudnessEnabled: true });
+  assert.equal(mutedLabel.textContent, '');
+  assert.equal(loudnessLabel.textContent, 'Loudness');
+  assert.equal(meterBox.classList.contains('is-loudness'), true);
+
+  // 3. Loudness ON and Mute toggled ON: Mute overrides Loudness (no hybrid state).
+  h.state.silent = true;
+  h.bus.emit(PLAYER_SILENT_CHANGE, true);
+  assert.equal(mutedLabel.textContent, 'Muted');
+  assert.equal(loudnessLabel.textContent, '');
+  assert.equal(meterBox.classList.contains('is-loudness'), false);
+
+  // 4. Mute toggled OFF while Loudness is still ON: Loudness indicator returns cleanly.
+  h.state.silent = false;
+  h.bus.emit(PLAYER_SILENT_CHANGE, false);
+  assert.equal(mutedLabel.textContent, '');
+  assert.equal(loudnessLabel.textContent, 'Loudness');
+  assert.equal(meterBox.classList.contains('is-loudness'), true);
+
+  // Scheduled or direct loudness-change events toggle cleanly too.
+  h.bus.emit('loudness-change', false);
+  assert.equal(loudnessLabel.textContent, '');
+  assert.equal(meterBox.classList.contains('is-loudness'), false);
+  h.bus.emit('loudness-change', true);
+  assert.equal(loudnessLabel.textContent, 'Loudness');
+  assert.equal(meterBox.classList.contains('is-loudness'), true);
+
+  // Turning Loudness OFF via settings clears cleanly.
+  h.deps.saveSettings({ loudnessEnabled: false });
+  assert.equal(loudnessLabel.textContent, '');
+  assert.equal(meterBox.classList.contains('is-loudness'), false);
+
+  // Mounting with Loudness already enabled shows the indicator immediately.
+  const preEnabled = harness({ item: radio(), playing: true, settings: { loudnessEnabled: true } });
+  t.after(() => preEnabled.view.destroy());
+  assert.equal(preEnabled.view.parts.mutedLabel.textContent, '');
+  assert.equal(preEnabled.view.parts.loudnessLabel.textContent, 'Loudness');
+  assert.equal(preEnabled.view.parts.meterBox.classList.contains('is-loudness'), true);
+});
+
+test('Now Playing Loudness meter indicator styles reserve rail height and support forced-colors', async () => {
+  const npCss = await read('src/styles/now-playing.css');
+  const meterCss = await read('src/styles/meter-stylizer.css');
+  assert.match(npCss, /\.np-meter-loudness-bar \{[^}]*height: 2px;[^}]*background: transparent;/);
+  assert.match(npCss, /\.np-meter\.is-loudness \.np-meter-loudness-bar \{/);
+  assert.match(npCss, /\.np-meter-loudness \{[^}]*border: 1px solid color-mix/);
+  assert.match(npCss, /\.np-meter-muted:empty,\s*\.np-meter-loudness:empty \{ display: none; \}/);
+  assert.match(npCss, /@media \(forced-colors: active\) \{[\s\S]*\.np-meter\.is-loudness \.np-meter-loudness-bar \{/);
+  assert.match(meterCss, /\.np-meter-bar \.np-meter-muted,\s*\.np-meter-bar \.np-meter-loudness \{ grid-area: 1 \/ 1; justify-self: start; \}/);
+});
+
 test('the background blur changes on the mounted tab without reloading the picture or drawing the meter', async (t) => {
   const h = harness({ item: radio(), custom: 'station-image:abc:1', playing: true });
   t.after(() => h.view.destroy());

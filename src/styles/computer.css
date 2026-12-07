@@ -49,6 +49,52 @@
   font: inherit;
 }
 
+.computer-folders-btn.has-offline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-color: color-mix(in srgb, var(--warm) 55%, var(--border-strong));
+  background: color-mix(in srgb, var(--warm) 14%, var(--bg-elev-3));
+  color: var(--text);
+  font-weight: 600;
+}
+.computer-folders-btn.has-offline::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--warm);
+}
+.computer-folders-btn.has-offline:hover:where(:not(:disabled)) {
+  border-color: var(--warm);
+  background: color-mix(in srgb, var(--warm) 20%, var(--bg-elev-3));
+}
+:root[data-theme='light'] .computer-folders-btn.has-offline {
+  border-color: rgba(154, 86, 0, 0.48);
+  background: rgba(154, 86, 0, 0.10);
+}
+:root[data-theme='light'] .computer-folders-btn.has-offline::before {
+  background: #9a5600;
+}
+:root[data-theme='light'] .computer-folders-btn.has-offline:hover:where(:not(:disabled)) {
+  border-color: #9a5600;
+  background: rgba(154, 86, 0, 0.16);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .computer-folders-btn.has-offline {
+    border-color: rgba(154, 86, 0, 0.48);
+    background: rgba(154, 86, 0, 0.10);
+  }
+  :root:not([data-theme]) .computer-folders-btn.has-offline::before {
+    background: #9a5600;
+  }
+  :root:not([data-theme]) .computer-folders-btn.has-offline:hover:where(:not(:disabled)) {
+    border-color: #9a5600;
+    background: rgba(154, 86, 0, 0.16);
+  }
+}
+
 .computer-search { flex: 1 1 180px; }
 .computer-search input { flex: 1; width: 100%; }
 .computer-search input::-webkit-search-cancel-button { display: none; }
@@ -546,6 +592,15 @@
 .computer-folder-status[aria-hidden="true"] { visibility: hidden; }
 
 @media (forced-colors: active) {
+  .computer-folders-btn.has-offline {
+    border-color: Highlight;
+    color: ButtonText;
+    background: ButtonFace;
+  }
+  .computer-folders-btn.has-offline::before {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
   .computer-folders .btn.btn-primary { border-color: ButtonText; }
   .computer-folders .btn:disabled { opacity: 1; }
 }

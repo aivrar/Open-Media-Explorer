@@ -85,6 +85,7 @@ import {
   backgroundHasVisualizer, nowPlayingDisplay, nowPlayingLevelOpacity, nowPlayingVisualizerWanted, prefersReducedMotion,
 } from '../lib/now-playing-background.js';
 import { TUNER_BACKGROUND_RELEASED, tunerBackgroundAllowsPlayback, tunerBackgroundWanted } from '../lib/tuner-background.js';
+import { loudnessStatus } from '../lib/loudness-schedule.js';
 
 // The meter customizer's styles (src/styles/meter-stylizer.css) load with this
 // module. A dynamic import, so the bundler makes a stylesheet of it while a
@@ -547,8 +548,13 @@ export function mountNowPlaying(host, options = {}) {
   bookmarkResume.hidden = true;
 
   const meterBox = make('div', 'np-meter');
+  const loudnessTopBar = make('div', 'np-meter-loudness-bar np-meter-loudness-bar-top', { 'aria-hidden': 'true' });
   const canvas = make('canvas', 'player-meter-canvas np-meter-canvas', { 'aria-hidden': 'true' });
+  const loudnessBottomBar = make('div', 'np-meter-loudness-bar np-meter-loudness-bar-bottom', { 'aria-hidden': 'true' });
   const mutedLabel = make('span', 'np-meter-muted', {
+    role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true',
+  });
+  const loudnessLabel = make('span', 'np-meter-loudness', {
     role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true',
   });
   // Customize meter: one small button under the meter opens a panel (closed
@@ -595,7 +601,8 @@ export function mountNowPlaying(host, options = {}) {
     meterRow(make('span', 'np-ms-label', { id: 'np-ms-bands-label' }, NOW_PLAYING_METER_TEXT.bands), meterBands.group),
     meterRow(make('span', 'np-ms-label', { id: 'np-ms-peak-label' }, NOW_PLAYING_METER_TEXT.peakHold), meterHolds.group),
     append(make('div', 'np-ms-actions'), meterReset));
-  append(meterBox, canvas, append(make('div', 'np-meter-bar'), mutedLabel, meterToggle), meterPanel);
+  append(meterBox, loudnessTopBar, canvas, loudnessBottomBar,
+    append(make('div', 'np-meter-bar'), mutedLabel, loudnessLabel, meterToggle), meterPanel);
 
   const details = make('section', 'np-details', { 'aria-labelledby': 'np-details-heading' });
   const facts = make('dl', 'np-facts');
@@ -1048,13 +1055,25 @@ export function mountNowPlaying(host, options = {}) {
     return doc?.visibilityState === 'hidden';
   }
 
+  let loudnessEventState = null;
+
+  function isLoudnessEngaged() {
+    if (typeof deps.isLoudness === 'function') return Boolean(deps.isLoudness());
+    if (typeof loudnessEventState === 'boolean') return loudnessEventState;
+    return loudnessStatus(deps.getSettings?.() || {}).enabled;
+  }
+
   function syncMeter() {
     if (hidden()) return;
     const bState = deps.getBrowserState?.();
     const muted = isWebBookmarkItem(current)
       ? Boolean(bState?.playing_audio && bState?.muted)
       : Boolean(current && deps.isPlaying() && deps.isAdvancing() && deps.isSilent());
+    // Mute always overrides Loudness: never show a hybrid Mute + Loudness state.
+    const loudness = Boolean(current && !muted && isLoudnessEngaged());
     setText(mutedLabel, muted ? 'Muted' : '');
+    setText(loudnessLabel, loudness ? 'Loudness' : '');
+    meterBox.classList.toggle('is-loudness', loudness);
     meter?.setMuted?.(muted);
   }
 
@@ -1722,6 +1741,10 @@ export function mountNowPlaying(host, options = {}) {
   on('current-item', refreshStation);
   on('playing-change', render);
   on(PLAYER_SILENT_CHANGE, syncMeter);
+  on('loudness-change', (enabled) => {
+    loudnessEventState = typeof enabled === 'boolean' ? enabled : null;
+    syncMeter();
+  });
   on(COMPUTER_CONVERTED_CHANGE, render);
   on(COMPUTER_LEVELLING_CHANGE, () => renderFacts(view().rows || []));
   // The clock starts and stops with this (play-clock.js), and the timer too.
@@ -1742,10 +1765,12 @@ export function mountNowPlaying(host, options = {}) {
   }
   on(BROWSER_BAR_CHANGE, () => render());
   on('settings-change', () => {
+    loudnessEventState = null;
     syncSurprise();
     syncTabLinks();
     syncBackdrop();
     syncMeterLook();
+    syncMeter();
     syncBest(current);
     syncWiki(current);
     wideWaveform?.refreshTheme?.();
@@ -1884,7 +1909,7 @@ export function mountNowPlaying(host, options = {}) {
     meter,
     parts: {
       empty, layout, surpriseToggle, surpriseArea, title, kind, shuffleBadge, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
-      announcer, part, detailsHeading, facts, convertedCopy, convertFrom, convertArrows, convertTo, bestHost, wiki, wikiHeading, wikiBody, wikiCredit, art, artImg, artInitials, backdrop, backdropImg, meterBox, canvas, mutedLabel, libraryBtn, tunerBtn,
+      announcer, part, detailsHeading, facts, convertedCopy, convertFrom, convertArrows, convertTo, bestHost, wiki, wikiHeading, wikiBody, wikiCredit, art, artImg, artInitials, backdrop, backdropImg, meterBox, loudnessTopBar, canvas, loudnessBottomBar, mutedLabel, loudnessLabel, libraryBtn, tunerBtn,
       meterToggle, meterPanel, meterStyleSelect, meterReset,
       tint, scrim, scroller, surpriseBar, details,
       wideWaveformBar, wfCurrent, wfWrap, wfCanvas, wfSeek, wfHoverCard, wfDuration,

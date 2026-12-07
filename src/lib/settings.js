@@ -10,7 +10,7 @@ import { loudnessStatus, manualLoudness } from './loudness-schedule.js';
 import { SOURCES } from './sources.js';
 import { openDownloadsFolder } from './download-client.js';
 import { THEME_OPTIONS } from './themes.js';
-import { saveProfileHandoff, suspendProfileRetries } from './profile-transfer.js';
+import { flushProfileHandoff, saveProfileHandoff, suspendProfileRetries } from './profile-transfer.js';
 import { bindPackControls } from './packs.js';
 import { bindBackupControls } from './backup.js';
 import { STATION_IMAGES_HINT, bindStationImageControls } from './station-images.js';
@@ -52,7 +52,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.26';
+const VERSION = '0.2.27';
 
 function buildModal() {
   const state = getState();
@@ -845,6 +845,7 @@ function buildModal() {
     getStatus: () => controlRequest('/api/v1/updates/status', { method: 'GET' }),
     startDownload: () => controlRequest('/api/v1/updates/download', { method: 'POST', body: {} }),
     cancelDownload: () => controlRequest('/api/v1/updates/cancel', { method: 'POST', body: {} }),
+    flushProfile: flushProfileHandoff,
     applyUpdate: () => controlRequest('/api/v1/updates/apply', { method: 'POST', body: {} }),
     isDisposed: () => disposed,
   });
@@ -1582,6 +1583,7 @@ export function bindUpdateCheck({
   getStatus = null,
   startDownload = null,
   cancelDownload = null,
+  flushProfile = null,
   applyUpdate = null,
   pollMs = 400,
   setTimer = (fn, ms) => (typeof window !== 'undefined' ? window.setTimeout(fn, ms) : setTimeout(fn, ms)),
@@ -1846,6 +1848,9 @@ export function bindUpdateCheck({
     const ver = latestVersion;
     status.textContent = ver ? `Restarting to install v${ver}...` : 'Restarting to install update...';
     try {
+      if (typeof flushProfile === 'function') {
+        await Promise.resolve().then(() => flushProfile()).catch(() => {});
+      }
       const state = await applyUpdate();
       if (isClosed()) return;
       if (state) applyStatus({ ...state, phase: 'applying' });

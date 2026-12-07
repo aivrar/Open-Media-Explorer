@@ -277,12 +277,17 @@ test('locating an offline folder refreshes its row and shows the usual scan prog
     relocateComputerFolder: relocate,
   });
   await settle();
-  event(text(host, 'Folders (1)'));
+  const folderBtn = text(host, 'Folders (1 offline)');
+  assert.ok(folderBtn.classList.contains('has-offline'));
+  event(folderBtn);
   event(text(host, 'Locate...'));
   await settle();
   assert.deepEqual(relocate.mock.calls[0].arguments.slice(0, 2), [offline.id, relocated.path]);
   assert.ok(isVisible(text(host, relocated.path)));
   assert.equal(text(host, 'Locate...'), undefined);
+  assert.equal(folderBtn.textContent, 'Folders (1)');
+  assert.equal(folderBtn.classList.contains('has-offline'), false);
+  assert.equal(folderBtn.title, '');
   assert.ok(isVisible(text(host, 'Looking for files... 40 found')));
 });
 
@@ -3255,7 +3260,7 @@ test('Folders pop-out panel exposes per-folder Rescan and Rescan all folders act
     folders: roots,
     items: [audio('Song 1', { folder: 'music', rel: 'Song 1.mp3' })],
   });
-  const toggle = klass(host, 'computer-toolbar').children.find((node) => node.textContent === 'Folders (3)');
+  const toggle = klass(host, 'computer-toolbar').children.find((node) => node.textContent === 'Folders (3, 1 offline)');
   event(toggle);
   const panel = klass(host, 'computer-folders');
   assert.equal(panel.hidden, false);
@@ -3379,4 +3384,46 @@ test('Shuffle scope highlights active Computer button and moves highlight betwee
   assert.equal(pfShuffleAgain.classList.contains('is-active'), true);
   assert.equal(pfShuffleAgain.getAttribute('aria-pressed'), 'true');
   assert.equal(shuffleAllBtn.classList.contains('is-active'), false);
+});
+
+test('Folders button surfaces offline folders with a class and tooltip and Locate explains preserved caches', (t) => {
+  const music = { id: 'music', path: 'D:\\Music', available: true };
+  const movies = { id: 'movies', path: 'E:\\Movies', available: false };
+  const books = { id: 'books', path: 'F:\\Books', available: false };
+  const { host, library } = setup(t, { folders: [movies], items: [] });
+  const folderBtn = klass(host, 'computer-toolbar').children.find((node) => node.className.includes('computer-folders-btn'));
+  assert.ok(folderBtn);
+  assert.equal(folderBtn.textContent, 'Folders (1 offline)');
+  assert.equal(folderBtn.classList.contains('has-offline'), true);
+  assert.equal(
+    folderBtn.title,
+    '1 saved folder is not found. Open Folders and click Locate... to relink without losing cached waveforms, artwork, or bookmarks.',
+  );
+
+  // Open Folders and verify Locate... button styling and cache-preserving tooltip.
+  event(folderBtn);
+  const locate = text(host, 'Locate...');
+  assert.ok(locate);
+  assert.equal(locate.className, 'btn btn-primary computer-folder-locate');
+  assert.equal(
+    locate.title,
+    'Point this folder to its new location while keeping cached artwork, waveforms, bookmarks, and notes',
+  );
+
+  // Multiple folders with 2 offline uses plural tooltip and mixed total/offline count.
+  library.change({ folders: [music, movies, books] });
+  assert.equal(folderBtn.textContent, 'Folders (3, 2 offline)');
+  assert.equal(folderBtn.classList.contains('has-offline'), true);
+  assert.equal(
+    folderBtn.title,
+    '2 saved folders are not found. Open Folders and click Locate... to relink without losing cached waveforms, artwork, or bookmarks.',
+  );
+
+  // When all folders are back online, indicator, class, and tooltip clear.
+  library.change({
+    folders: [music, { ...movies, available: true }, { ...books, available: true }],
+  });
+  assert.equal(folderBtn.textContent, 'Folders (3)');
+  assert.equal(folderBtn.classList.contains('has-offline'), false);
+  assert.equal(folderBtn.title, '');
 });

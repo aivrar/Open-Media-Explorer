@@ -627,6 +627,24 @@
   width: 100%;
   height: clamp(56px, 13cqmin, 300px);
 }
+/* Reserved 2 px top/bottom rails frame the canvas without shifting height or
+   covering the LEDs; illuminated only while Loudness is engaged (and unmuted). */
+.np-meter-loudness-bar {
+  height: 2px;
+  border-radius: 999px;
+  background: transparent;
+  pointer-events: none;
+}
+.np-meter-loudness-bar-top { margin-bottom: 4px; }
+.np-meter-loudness-bar-bottom { margin-top: 4px; }
+.np-meter.is-loudness .np-meter-loudness-bar {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--np-accent) 28%, transparent) 0%,
+    var(--np-accent) 16%,
+    var(--np-accent) 84%,
+    color-mix(in srgb, var(--np-accent) 28%, transparent) 100%);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--np-accent) 42%, transparent);
+}
 #app.has-video.video-large .np-info {
   gap: clamp(8px, 1.4cqmin, 24px);
 }
@@ -634,14 +652,13 @@
   height: clamp(56px, 8cqmin, 160px);
 }
 /* Sits inside the fixed-height .np-meter-bar row opposite the meter toggle so
-   showing or clearing "Muted" never changes the meter block's height. */
-.np-meter-muted {
+   showing or clearing "Muted" or "Loudness" never changes the meter block's height. */
+.np-meter-muted,
+.np-meter-loudness {
   display: inline-flex;
   align-items: center;
   padding: 0.16em 0.6em;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--danger) 16%, var(--bg-elev-1));
-  border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--border));
   color: var(--text);
   font-size: 11px;
   font-weight: 600;
@@ -650,7 +667,26 @@
   text-transform: uppercase;
   white-space: nowrap;
 }
-.np-meter-muted:empty { display: none; }
+.np-meter-muted {
+  background: color-mix(in srgb, var(--danger) 16%, var(--bg-elev-1));
+  border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--border));
+}
+.np-meter-loudness {
+  background: color-mix(in srgb, var(--np-accent) 16%, var(--bg-elev-1));
+  border: 1px solid color-mix(in srgb, var(--np-accent) 55%, var(--border));
+}
+.np-meter-muted:empty,
+.np-meter-loudness:empty { display: none; }
+@media (forced-colors: active) {
+  .np-meter.is-loudness .np-meter-loudness-bar {
+    box-sizing: border-box;
+    border-top: 2px solid Highlight;
+    background: none;
+    box-shadow: none;
+  }
+  .np-meter-muted,
+  .np-meter-loudness { border-color: Highlight; }
+}
 
 .np-facts {
   margin: 0;

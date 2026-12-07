@@ -14,27 +14,26 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.26 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.26/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.26/WorldMediaWindows-0.2.26-portable.zip)
-&middot; [What's new in v0.2.26](docs/RELEASE_NOTES_0.2.26.md)
+[**Download v0.2.27 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.27/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.27/WorldMediaWindows-0.2.27-portable.zip)
+&middot; [What's new in v0.2.27](docs/RELEASE_NOTES_0.2.27.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.26:** **No red `"EQ Suspended"` flash on transitions and pausing** (`1200ms`
-> grace-period debounce on transient `AudioContext` `suspended` states across native and Browser
-> playback while hard `'unavailable'`/`'error'` states still surface immediately); **streamlined
-> bottom-bar Quick EQ Preset Menu** (moved **`Flat`** into the top-right header pill, removed the
-> redundant bottom footer and duplicate `Flat` row, keeping `Flat` one click away even in
-> custom-only mode); **single-bar Tuner controls** (moved `Shuffle`, `Prev`, `Next`, and Browser
-> beside `[...]` in the primary top bar to remove the empty second bar); **streamlined Audiobook
-> header & `Media` label** (hides `Resume <time>` while playing, places it beside `+ Bookmark`
-> when stopped, replaces `Play from start` with a compact Play icon button, and renames
-> `Maps & Art` to **`Media`** across Audiobook, Now Playing, and Book Reader); and **verbose
-> `Prepare library` scan progress** with live folder/item/tag counts, step pills (`Step 1/3` to
-> `3/3`), and an **`FFmpeg installed`** checkmark badge in Settings -> Prepare library.
-> See the [v0.2.26 Release Notes](docs/RELEASE_NOTES_0.2.26.md)
+> **New in v0.2.27:** **In-app update persistence & graceful WebView2 shutdown** (`Restart & install`
+> now awaits `flushProfileHandoff()` before `/api/v1/updates/apply` so recent EQ/settings changes
+> including Brickwall `48 dB/oct` filter slope flush to `profile-preferences.json`, and
+> `finish_process_shutdown()` gracefully closes the `pywebview` window with a `3.5s` failsafe so
+> WebView2 commits `localStorage` cleanly to `webview2_data` before swapping binaries); **Now Playing
+> LED Loudness indicator** (matching top/bottom illuminated accent rails and a **`LOUDNESS`** pill
+> on the Now Playing LED meter whenever manual or Night-schedule Loudness is active, with **`MUTED`**
+> always taking priority); and **offline folder relink discoverability** (the Computer tab `Folders`
+> button highlights missing or moved folders with `Folders (N offline)` / `Folders (total, N offline)`,
+> a warning dot, and tooltip, while **`Locate...`** uses primary styling and a tooltip explaining
+> that relinking preserves cached artwork, waveforms, bookmarks, notes, and resume positions).
+> See the [v0.2.27 Release Notes](docs/RELEASE_NOTES_0.2.27.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -160,7 +159,7 @@ Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - 
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.26-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.27-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -213,7 +212,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.26 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.27 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -230,7 +229,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.26-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.27-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

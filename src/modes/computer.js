@@ -200,7 +200,7 @@ export function renderComputer(host, {
     foldersOpen = !foldersOpen;
     syncFrame();
     if (foldersOpen) void library.refreshAvailability?.();
-  });
+  }, 'btn computer-folders-btn');
   folderButton.setAttribute('aria-controls', folders.id);
 
   // With folders saved, the panel floats over the results instead of pushing them down.
@@ -834,7 +834,17 @@ export function renderComputer(host, {
     syncFoldersObserver(shown);
     if (shown && !foldersShown) placeFolders();
     foldersShown = shown;
-    folderButton.textContent = `Folders (${count(saved.length)})`;
+    const offlineCount = offlineFolders.size;
+    folderButton.textContent = offlineCount > 0
+      ? (offlineCount === saved.length
+        ? `Folders (${count(offlineCount)} offline)`
+        : `Folders (${count(saved.length)}, ${count(offlineCount)} offline)`)
+      : `Folders (${count(saved.length)})`;
+    if (offlineCount > 0) folderButton.classList?.add?.('has-offline');
+    else folderButton.classList?.remove?.('has-offline');
+    folderButton.title = offlineCount > 0
+      ? `${count(offlineCount)} saved ${offlineCount === 1 ? 'folder is' : 'folders are'} not found. Open Folders and click Locate... to relink without losing cached waveforms, artwork, or bookmarks.`
+      : '';
     const kind = preferences.kind;
     for (const [chip, type, label, total] of [
       [musicChip, 'music', 'Music', music.length],

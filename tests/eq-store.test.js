@@ -10,6 +10,7 @@ import {
   addFavoriteEq,
   deleteFavoriteEq,
   eqCurveHasGain,
+  eqStorageEntries,
   freshEqState,
   getEffectiveEq,
   isEqCurveActive,
@@ -25,6 +26,7 @@ import {
   setScopedEq,
   setStationEqPreset,
 } from '../src/lib/eq-store.js';
+import { portableProfileValue } from '../src/lib/profile-storage.js';
 import { getRecordingProfile, normalizeRecordingQuality } from '../src/lib/recording-profiles.js';
 import {
   STORAGE_KEYS,
@@ -505,6 +507,59 @@ test('passSlope normalizes 12, 24, and 48 dB Brickwall slopes and round-trips ac
   assert.equal(reloaded.global.passSlope, 48);
   assert.equal(reloaded.favorites['radio:one'].passSlope, 24);
   assert.equal(reloaded.customPresets['brickwall-cut'].passSlope, 48);
+});
+
+test('passSlope 48 (Brickwall) survives eqStorageEntries, portableProfileValue, and loadEqState even on flat handles', () => {
+  let state = setScopedEq(freshEqState(), '', false, {
+    highPassHz: 0,
+    lowPassHz: 0,
+    passSlope: 48,
+    presetId: 'manual',
+  });
+  state = setScopedEq(state, 'radio:brickwall', true, {
+    highPassHz: 0,
+    lowPassHz: 0,
+    passSlope: 48,
+    presetId: 'manual',
+  });
+  state = setCustomEqPreset(state, 'brickwall-flat', 'Brickwall Flat', {
+    highPassHz: 0,
+    lowPassHz: 0,
+    passSlope: 48,
+  });
+
+  const entries = eqStorageEntries(state);
+  const eqRaw = entries.find(([key]) => key === EQ_STORAGE_KEY)?.[1];
+  const eqExtraRaw = entries.find(([key]) => key === EQ_EXTRA_STORAGE_KEY)?.[1];
+  assert.equal(typeof eqRaw, 'string');
+
+  const portableEq = portableProfileValue(EQ_STORAGE_KEY, eqRaw);
+  const parsed = JSON.parse(portableEq);
+  assert.equal(parsed.global.passSlope, 48);
+  assert.equal(parsed.favorites['radio:brickwall'].passSlope, 48);
+  assert.equal(parsed.customPresets['brickwall-flat'].passSlope, 48);
+
+  // Also verify passSlope survives portableProfileValue when legacy computer:* entries are stripped.
+  const withLegacyComputer = JSON.stringify({
+    ...parsed,
+    favorites: {
+      ...parsed.favorites,
+      'computer:legacy-track': { preamp: 0, bands: Array(10).fill(0), passSlope: 24, presetId: 'manual' },
+    },
+  });
+  const strippedPortableEq = portableProfileValue(EQ_STORAGE_KEY, withLegacyComputer);
+
+  const restoredStorage = new MemoryStorage({
+    [EQ_STORAGE_KEY]: strippedPortableEq,
+    ...(typeof eqExtraRaw === 'string' ? { [EQ_EXTRA_STORAGE_KEY]: portableProfileValue(EQ_EXTRA_STORAGE_KEY, eqExtraRaw) } : {}),
+  });
+  const reloaded = loadEqState(restoredStorage);
+  assert.equal(reloaded.global.passSlope, 48);
+  assert.equal(reloaded.global.highPassHz, 0);
+  assert.equal(reloaded.global.lowPassHz, 0);
+  assert.equal(reloaded.favorites['radio:brickwall'].passSlope, 48);
+  assert.equal(reloaded.favorites['computer:legacy-track'], undefined);
+  assert.equal(reloaded.customPresets['brickwall-flat'].passSlope, 48);
 });
 
 test('hideBuiltInPresets defaults to false, stays compact when off, and round-trips cleanly', () => {

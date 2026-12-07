@@ -214,8 +214,9 @@ export function mountComputerFolders(host, {
       row.append(rename);
       let locate;
       if (available === false) {
-        locate = button('Locate...');
+        locate = button('Locate...', 'btn btn-primary computer-folder-locate');
         locate.setAttribute('aria-label', `Locate ${path}`);
+        locate.title = 'Point this folder to its new location while keeping cached artwork, waveforms, bookmarks, and notes';
         locate.addEventListener('click', () => run(
           async () => {
             locatingId = id;

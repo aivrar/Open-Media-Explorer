@@ -448,6 +448,7 @@ def _run(paths, instance, *, headless: bool) -> int:
             )
             if window is None:
                 raise RuntimeError("pywebview did not create the native window")
+            worldmedia_server.register_main_window_closer(window.destroy)
             bridge._bind_window(window)
             worldmedia_server.BROWSER_HOST.bind_window(window)
             window.events.before_show += lambda: _enable_edit_context_menu(window)
@@ -487,6 +488,7 @@ def _run(paths, instance, *, headless: bool) -> int:
     finally:
         # The window is closed: stop services while /api/health still answers for
         # port-handoff, then close the HTTP server before releasing the folder lock.
+        worldmedia_server.register_main_window_closer(None)
         instance.stop_listening()
         worldmedia_server.shutdown_services(timeout=5.0)
         httpd.shutdown()

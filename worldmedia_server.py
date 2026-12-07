@@ -200,11 +200,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.26"
+APP_VERSION = "0.2.27"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.26 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.27 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -636,9 +636,39 @@ def rate_limit(client_ip: str) -> bool:
 
 _exit_schedule_lock = threading.Lock()
 _exit_scheduled = False
+_main_window_closer: Callable[[], None] | None = None
 
 
-def finish_process_shutdown(delay: float = 0.25) -> None:
+def register_main_window_closer(closer: Callable[[], None] | None) -> None:
+    global _main_window_closer
+    with _exit_schedule_lock:
+        _main_window_closer = closer
+
+
+def finish_process_shutdown(
+    delay: float = 0.25,
+    *,
+    graceful_close_timeout: float = 3.5,
+) -> None:
+    with _exit_schedule_lock:
+        closer = _main_window_closer
+    if closer is not None:
+        time.sleep(delay)
+        close_requested = False
+        try:
+            closer()
+            close_requested = True
+        except Exception as exc:
+            print(f"Graceful window close failed: {exc}", file=sys.stderr, flush=True)
+        if close_requested and graceful_close_timeout > 0:
+            time.sleep(graceful_close_timeout)
+        try:
+            graceful = shutdown_services(timeout=3.0)
+            print(f"Shutdown cleanup finished: graceful={graceful}", file=sys.stderr, flush=True)
+            BROWSER_HOST.destroy_host_window()
+        finally:
+            os._exit(0)
+        return
     try:
         graceful = shutdown_services(timeout=3.0)
         print(f"Shutdown cleanup finished: graceful={graceful}", file=sys.stderr, flush=True)

@@ -256,11 +256,68 @@ test('bindUpdateCheck supports cancel flow, refresh on reopen, and destroy with 
   assert.equal(timers.active.size, 0);
 });
 
+test('bindUpdateCheck.apply awaits flushProfile before applyUpdate and continues if flushProfile fails', async () => {
+  const dom = makeUpdateDom();
+  const order = [];
+  let releaseFlush;
+  const flushDone = new Promise((resolve) => {
+    releaseFlush = resolve;
+  });
+
+  const ctl = bindUpdateCheck({
+    ...dom,
+    check: async () => ({
+      current_version: '0.2.25',
+      latest_version: '0.2.26',
+      update_available: true,
+      can_self_update: true,
+    }),
+    flushProfile: () => {
+      order.push('flush-start');
+      return flushDone.then(() => {
+        order.push('flush-end');
+      });
+    },
+    applyUpdate: async () => {
+      order.push('apply');
+      return { running: false, phase: 'applying', version: '0.2.26' };
+    },
+  });
+
+  const applyPromise = ctl.apply();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(order, ['flush-start'], 'applyUpdate must wait until flushProfile settles');
+
+  releaseFlush();
+  await applyPromise;
+  assert.deepEqual(order, ['flush-start', 'flush-end', 'apply']);
+
+  // Non-fatal: a rejected flushProfile must never block applying the update.
+  const domReject = makeUpdateDom();
+  const rejectOrder = [];
+  const ctlReject = bindUpdateCheck({
+    ...domReject,
+    flushProfile: async () => {
+      rejectOrder.push('flush-reject');
+      throw new Error('offline');
+    },
+    applyUpdate: async () => {
+      rejectOrder.push('apply-after-reject');
+      return { running: false, phase: 'applying', version: '0.2.26' };
+    },
+  });
+
+  await ctlReject.apply();
+  assert.deepEqual(rejectOrder, ['flush-reject', 'apply-after-reject']);
+});
+
 test('Settings modal markup includes self-update controls and destroy cleanup', async () => {
   const settings = await readFile(new URL('../src/lib/settings.js', import.meta.url), 'utf8');
   assert.match(settings, /id="setting-update-install"[^>]*hidden/);
   assert.match(settings, /id="setting-update-cancel"[^>]*hidden>Cancel<\/button>/);
   assert.match(settings, /<progress id="setting-update-progress"[^>]*hidden><\/progress>/);
+  assert.match(settings, /flushProfile:\s*flushProfileHandoff/);
   assert.match(settings, /updateCheck\.refresh\(\)/);
   assert.match(settings, /updateCheck\.destroy\(\)/);
 });

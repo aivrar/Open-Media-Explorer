@@ -27,7 +27,8 @@
   font-size: 12px;
   cursor: pointer;
 }
-.np-meter-bar .np-meter-muted { grid-area: 1 / 1; justify-self: start; }
+.np-meter-bar .np-meter-muted,
+.np-meter-bar .np-meter-loudness { grid-area: 1 / 1; justify-self: start; }
 .np-meter-toggle:hover,
 .np-meter-toggle.is-open {
   color: var(--text);
