@@ -144,7 +144,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 4px 6px 4px 12px;
+  padding: 4px 12px;
   border: 1px solid #343f47;
   border-radius: var(--radius-sm);
   background: linear-gradient(#11171b, #1b2328);
@@ -173,20 +173,34 @@
 .tuner-receiver-text[hidden], .tuner-receiver-status[hidden] { display: none; }
 .tuner-receiver-text > :empty { display: none; }
 .tuner-receiver-program { color: #c9d3d9; }
-.tuner-transport { display: flex; gap: 4px; align-items: center; margin-left: auto; }
-.tuner-transport:not(:has(> :not([hidden]))),
-.tuner-playback:not(:has(> .tuner-receiver-text:not([hidden]), > .tuner-receiver-status:not([hidden]), .tuner-transport > :not([hidden]))) {
+.tuner-playback[hidden],
+.tuner-playback:not(:has(> .tuner-receiver-text:not([hidden]), > .tuner-receiver-status:not([hidden]))) {
+  display: none;
+}
+.tuner-transport {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex: none;
+}
+.tuner-transport:not(:has(> :not([hidden]))) {
   display: none;
 }
 .tuner-transport .tuner-toggle {
   width: var(--tuner-control-height);
   height: var(--tuner-control-height);
-  color: #d3dce2;
+  padding: 0;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--tuner-control-radius);
 }
-.tuner-transport .tuner-toggle:hover,
-.tuner-transport .tuner-toggle[aria-pressed='true'] {
-  background: #34434b;
-  color: #a7f3d0;
+.tuner-transport .tuner-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.tuner-transport .tuner-toggle:disabled:hover {
+  background: transparent;
+  color: var(--text-dim);
 }
 
 .tuner-filter { min-width: 0; }
@@ -656,6 +670,15 @@
   stroke-width: 2;
 }
 
+@media (max-width: 960px) {
+  .tuner-controls {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .tuner-band-switch { grid-column: 1 / -1; justify-self: start; max-width: 100%; flex-wrap: wrap; }
+  .tuner-filter { flex-wrap: wrap; }
+}
+
 @media (max-width: 760px) {
   .tuner-controls {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -664,6 +687,7 @@
 
   .tuner-band-switch { grid-column: 1 / -1; justify-self: start; max-width: 100%; flex-wrap: wrap; }
   .tuner-filter { flex-wrap: wrap; }
+  .tuner-tools { flex-wrap: wrap; justify-content: flex-end; }
   .tuner-receiver-text { flex-direction: column; gap: 0; }
   .tuner-receiver-text > * { max-width: 100%; }
 }
@@ -700,7 +724,8 @@
 .tuner-root.has-viz-bg > .tuner-controls { background: var(--bg-elev-1); }
 
 .tuner-open-browser-btn {
-  padding: 4px 10px;
+  height: var(--tuner-control-height);
+  padding: 0 10px;
   font-size: 12px;
   white-space: nowrap;
 }

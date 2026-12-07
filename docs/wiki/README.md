@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.25. Learn to install the app, browse ten public sources,
+It covers version 0.2.26. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,26 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.25
+## New in 0.2.16 to 0.2.26
+
+- **EQ Suspended debounce, streamlined Quick EQ Menu, single-bar Tuner, Audiobook header & Prepare library progress (v0.2.26):**
+  Added a `1200ms` grace-period debounce on transient `AudioContext` `suspended`
+  states (both native and Browser tab) so track transitions, pausing, and
+  `resume()` handoffs never flash the EQ button red while genuine hard
+  `'unavailable'`/`'error'` states still surface immediately. Streamlined the
+  bottom-bar Quick EQ Preset Menu by removing the redundant bottom footer and
+  duplicate `Flat` row and moving **`Flat`** into the top-right header pill
+  (disabled and marked active when already flat, one click away even in
+  custom-only mode). Consolidated Tuner transport controls (`Shuffle`, `Prev`,
+  `Next`, and Browser) into the primary top bar beside `[...]` so no empty
+  second bar appears without a receiver status message. Streamlined the
+  Audiobook header by hiding `Resume <time>` while playing, placing it beside
+  `+ Bookmark` when stopped with saved progress, replacing `Play from start`
+  text with a compact Play icon button, and renaming `Maps & Art` to **`Media`**
+  (`Media (N)`) across Audiobook, Now Playing, and Book Reader. Upgraded
+  Settings -> Prepare library with live folder counts, safe folder display
+  names, scanned item totals, tag-reading counts, step pills (`Step 1/3` to
+  `3/3`), and a live **`FFmpeg installed`** checkmark badge.
 
 - **Windows self-updater fix, Quick EQ Preset Menu, Audiobook Notes Clear & Live TV dock polish (v0.2.25):**
   Fixed the 1-click **Restart & Install** self-updater on Windows by replacing
@@ -147,8 +166,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.25.md) |
-[Full release history (v0.2.25 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.26.md) |
+[Full release history (v0.2.26 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -169,7 +188,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.25 back to v0.1.2.
+  v0.2.26 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

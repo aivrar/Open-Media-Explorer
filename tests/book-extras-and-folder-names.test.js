@@ -11,7 +11,11 @@ import {
   setComputerFolderName,
 } from '../src/lib/computer-folder-names.js';
 import { PROFILE_STORAGE_KEYS } from '../src/lib/profile-storage.js';
+import { resetControlSession } from '../src/lib/capture-client.js';
 import { closeBookReader, isBookReaderOpen, openBookReader } from '../src/modes/book-reader.js';
+import { mountBookPage } from '../src/modes/computer-browse.js';
+import { mountNowPlaying } from '../src/modes/now-playing.js';
+import { partResumeGeneration, rememberPartResume } from '../src/lib/part-resume.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
 function withLocalStorage(t) {
@@ -89,10 +93,14 @@ class ReaderNode extends FakeElement {
     for (const child of [...this.children]) child.remove();
     this.append(...nodes);
   }
+  contains(node) {
+    for (let cur = node; cur; cur = cur.parentElement) if (cur === this) return true;
+    return false;
+  }
   focus() { this.ownerDocument.activeElement = this; }
 }
 
-test('Discussion #8: Companion Maps & Art reader steps through CBZ pages, cycles zoom, and closes cleanly', async (t) => {
+test('Discussion #8: Companion Media reader steps through CBZ pages, cycles zoom, and closes cleanly', async (t) => {
   const doc = new EventTarget();
   doc.createElement = (tag) => Object.assign(new ReaderNode('', tag), { ownerDocument: doc });
   doc.body = doc.createElement('body');
@@ -145,6 +153,9 @@ test('Discussion #8: Companion Maps & Art reader steps through CBZ pages, cycles
 
   const findAll = (n) => [n, ...n.children.flatMap(findAll)];
   const nodes = () => findAll(reader.dialog);
+  const titleEl = nodes().find((n) => n.className === 'book-reader-title');
+  assert.equal(titleEl.textContent, 'Perdido Street Station - Media');
+  assert.equal(reader.dialog.getAttribute('aria-label'), 'Perdido Street Station - Media');
   const pageInfo = nodes().find((n) => n.className === 'book-reader-page-info');
   assert.equal(pageInfo.textContent, '1 / 3');
 
@@ -203,4 +214,206 @@ test('Discussion #8: Companion Maps & Art reader steps through CBZ pages, cycles
   closeBookReader();
   assert.equal(isBookReaderOpen(), false);
   assert.equal(revoked.length, 3);
+});
+
+test('Discussion #8: Audiobook header uses compact Play icon, Media label, and hides Resume while playing', async (t) => {
+  withLocalStorage(t);
+  const doc = new EventTarget();
+  doc.createElement = (tag) => Object.assign(new ReaderNode('', tag), { ownerDocument: doc });
+  doc.body = doc.createElement('body');
+  const host = doc.createElement('div');
+  doc.body.append(host);
+
+  const bookKey = '["perdido street station","china mieville"]';
+  const entry = {
+    id: 'b1',
+    kind: 'audio',
+    folder: 'books',
+    title: 'Perdido Street Station',
+    album: 'Perdido Street Station',
+    artist: 'China Mieville',
+    rel: 'Books/Perdido.m4b',
+    ext: 'm4b',
+    duration: 36000,
+    probed: true,
+    chapters: [{ start: 0, title: 'Part 1' }, { start: 1800, title: 'Part 2' }],
+  };
+  const book = {
+    key: bookKey,
+    title: 'Perdido Street Station',
+    author: 'China Mieville',
+    entries: [entry],
+    duration: 36000,
+  };
+
+  let activeId = null;
+  let playing = false;
+  const playCalls = [];
+  const screen = mountBookPage(host, book, {
+    onBack: () => {},
+    playBook: (target, index, opts) => playCalls.push({ target, index, opts }),
+    currentId: () => activeId,
+    isPlaying: () => playing,
+    technical: () => false,
+    loadImage: () => {},
+    windowOptions: { doc, win: new EventTarget() },
+    query: '',
+    empty: () => '',
+    offline: () => false,
+    onOffline: () => {},
+    playbackPosition: () => null,
+    seekTo: () => false,
+  });
+  t.after(() => {
+    closeBookReader();
+    screen.destroy();
+  });
+
+  const findAll = (n) => [n, ...n.children.flatMap(findAll)];
+  const hasClass = (n, name) => String(n.className || '').split(/\s+/).includes(name);
+  const all = findAll(host);
+  const header = all.find((n) => n.className === 'computer-detail-header');
+  const marksRow = all.find((n) => n.className === 'computer-book-marks-row');
+  const fromStart = all.find((n) => hasClass(n, 'computer-book-from-start'));
+  const resumeBtn = all.find((n) => hasClass(n, 'computer-book-play'));
+  const mediaBtn = all.find((n) => hasClass(n, 'computer-book-extras-btn'));
+
+  assert.equal(fromStart.parentElement, header);
+  assert.equal(fromStart.getAttribute('aria-label'), 'Play from start');
+  assert.equal(fromStart.title, 'Play from start');
+  assert.equal(fromStart.hidden, false);
+  assert.equal(mediaBtn.textContent, 'Media');
+  assert.equal(resumeBtn.parentElement, marksRow);
+  assert.equal(resumeBtn.hidden, true);
+
+  // Clicking compact Play icon always plays from start (0).
+  fromStart.dispatchEvent(new Event('click'));
+  assert.equal(playCalls.length, 1);
+  assert.deepEqual(playCalls[0], { target: book, index: 0, opts: { startAt: 0 } });
+
+  // Saved progress shows Resume beside + Bookmark when stopped.
+  rememberPartResume(`computer:book:${bookKey}`, 'computer:b1', 2400, partResumeGeneration());
+  assert.equal(resumeBtn.hidden, false);
+  assert.equal(resumeBtn.textContent, 'Resume 40:00');
+
+  // Actively playing THIS book hides Resume immediately.
+  activeId = 'computer:b1';
+  playing = true;
+  screen.markPlaying();
+  assert.equal(resumeBtn.hidden, true);
+
+  // Stopping playback brings Resume back immediately.
+  activeId = null;
+  playing = false;
+  screen.markPlaying();
+  assert.equal(resumeBtn.hidden, false);
+  assert.equal(resumeBtn.textContent, 'Resume 40:00');
+
+  // Now Playing tab also labels the companion button "Media" and updates to "Media (N)".
+  const npHost = doc.createElement('div');
+  doc.body.append(npHost);
+  const npItem = {
+    id: 'computer:b1',
+    source: 'computer',
+    type: 'audio',
+    title: 'Perdido Street Station',
+    _extra: { computer: { id: 'b1', entryId: 'b1', kind: 'Audiobook', bookKey } },
+  };
+  resetControlSession();
+  const prevOrigin = globalThis.location;
+  const prevFetch = globalThis.fetch;
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: { origin: 'http://127.0.0.1:4199' },
+  });
+  globalThis.fetch = async (url) => {
+    const href = String(url);
+    if (href.includes('/api/v1/session')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, data: { token: 'test-token', header: 'X-WorldMedia-Token' } }),
+      };
+    }
+    if (href.includes('/computer/book-extras')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: {
+            items: [
+              { token: 'c'.repeat(32), kind: 'image', name: 'Map', source: 'folder', page_count: 1 },
+              { token: 'd'.repeat(32), kind: 'archive', name: 'Art', source: 'folder', page_count: 2 },
+            ],
+          },
+        }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({ ok: false }) };
+  };
+  const np = mountNowPlaying(npHost, {
+    doc,
+    win: new EventTarget(),
+    subscribe: () => () => {},
+    getCurrentItem: () => npItem,
+    getPlaybackPosition: () => null,
+    seekToPosition: () => true,
+    listBookBookmarks: () => [],
+    addBookBookmark: () => null,
+    removeBookBookmark: () => null,
+    onBookBookmarksChange: () => () => {},
+    readBookResumeByKey: () => null,
+    getBrowserState: () => null,
+    isBrowserLeadingBar: () => false,
+    fetchBrowserState: async () => null,
+    subscribeBrowserState: () => () => {},
+    getCurrentPart: () => null,
+    getComputerLevellingDetails: () => null,
+    isComputerPlaybackConverted: () => false,
+    getNowPlaying: () => null,
+    isPlaying: () => false,
+    isAdvancing: () => false,
+    isSilent: () => false,
+    getSettings: () => ({}),
+    getMode: () => 'now-playing',
+    saveSettings: () => {},
+    isFavorite: () => false,
+    getFavorites: () => [],
+    addFavorite: () => {},
+    removeFavorite: () => {},
+    favoriteNames: () => new Map(),
+    favoriteGroups: () => ({ namesOf: () => [] }),
+    signal: { subscribe: () => () => {} },
+    starred: { has: () => false, subscribe: () => () => {} },
+    bindSongStar: () => ({ sync() {}, destroy() {} }),
+    createMeter: () => ({ destroy() {}, setAppearance() {}, resize() {}, start() {}, stop() {}, setMuted() {} }),
+    createWaveform: () => ({ destroy() {}, setAppearance() {}, resize() {}, start() {}, stop() {}, setMuted() {} }),
+    playClock: { played: () => null, subscribe: () => () => {} },
+    loadImage: () => () => {},
+    resolveArtwork: async () => null,
+    customSourceFor: () => null,
+    onStationImagesChange: () => () => {},
+    getComputerLibrary: () => ({ items: [] }),
+    subscribeComputerLibrary: () => () => {},
+    playedStream: () => null,
+    bestStream: () => ({ node: doc.createElement('div'), update() {}, destroy() {} }),
+    fetchWikipedia: async () => null,
+    attachBackdrop: () => ({ destroy() {}, setMode() {} }),
+    isBrowserPlaying: () => false,
+  });
+  t.after(() => {
+    np.destroy();
+    resetControlSession();
+    if (prevOrigin === undefined) delete globalThis.location;
+    else Object.defineProperty(globalThis, 'location', { configurable: true, value: prevOrigin });
+    globalThis.fetch = prevFetch;
+  });
+
+  const npExtras = findAll(npHost).find((n) => hasClass(n, 'np-book-extras-btn'));
+  assert.equal(npExtras.textContent, 'Media');
+  for (let i = 0; i < 6 && npExtras.textContent !== 'Media (2)'; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(npExtras.textContent, 'Media (2)');
 });

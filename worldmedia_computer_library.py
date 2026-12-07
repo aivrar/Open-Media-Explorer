@@ -96,6 +96,24 @@ def _ordinary_path(path: str) -> str:
     return path
 
 
+def _folder_display_name(path: str | None) -> str:
+    """Return only a safe folder basename for UI progress, never a full path."""
+    if not isinstance(path, str) or not path:
+        return ""
+    cleaned = _ordinary_path(path).rstrip("\\/")
+    if not cleaned:
+        return ""
+    if os.name == "nt":
+        name = os.path.basename(cleaned)
+    else:
+        name = cleaned.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+        if len(name) == 2 and name[1] == ":":
+            return ""
+    if not name or "\\" in name or "/" in name or ":" in name:
+        return ""
+    return name
+
+
 def _file_id(real: str) -> str:
     return hashlib.sha256(_ordinary_path(real).casefold().encode("utf-8", "surrogatepass")).hexdigest()[:24]
 
@@ -629,6 +647,7 @@ class ComputerLibrary:
         return {
             "scanning": scanning, "phase": "walking" if scanning else "idle", "folders_done": 0, "folders_total": 0,
             "files_found": 0, "files_to_read": 0, "files_read": 0, "skipped": 0,
+            "current_folder": None,
             "started": _now() if scanning else None, "finished": None, "last_error": None,
         }
 
@@ -1169,7 +1188,9 @@ class ComputerLibrary:
                 raise
             finally:
                 with self._lock:
-                    self._progress.update(scanning=False, phase="idle", finished=_now(), last_error=error)
+                    self._progress.update(
+                        scanning=False, phase="idle", current_folder=None, finished=_now(), last_error=error
+                    )
                     rescan = can_rescan and bool(self._queued_scans) and not self._closing
                     if rescan:
                         scope = next(iter(self._queued_scans))
@@ -1273,6 +1294,9 @@ class ComputerLibrary:
         seen_paths = set() if reserved else None
         for folder in folders:
             identity = folder["id"]
+            folder_name = _folder_display_name(folder.get("path") or folder.get("real"))
+            with self._lock:
+                self._progress["current_folder"] = folder_name or None
             old = old_by_folder.get(identity, {})
             root = None
             skipped, unreadable = 0, set()
@@ -1309,6 +1333,8 @@ class ComputerLibrary:
                 self._progress["skipped"] += skipped
                 if not self._cancel.is_set():
                     self._progress["folders_done"] += 1
+        with self._lock:
+            self._progress["current_folder"] = None
         with self._configuration_lock:
             with self._lock:
                 if self._removed:

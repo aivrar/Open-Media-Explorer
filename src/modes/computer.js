@@ -1349,6 +1349,7 @@ export function renderComputer(host, {
       case 'book':
         screen = mountBookPage(results, item, {
           ...options, playbackPosition, seekTo,
+          isPlaying: () => appState().isPlaying === true,
           playBook: (book, index, opts) => {
             index ??= bookResumeIndex(book);
             if (index < 0) {
@@ -1416,6 +1417,9 @@ export function renderComputer(host, {
     musicPanel.markPlaying();
     syncShuffleHighlights();
   });
+  const unsubscribePlayingState = onState('playing-change', () => {
+    screen?.markPlaying?.();
+  });
   const unsubscribeShuffle = onComputerShuffleChange(syncShuffleHighlights);
   function refreshFavorites() {
     favoriteIds = null;
@@ -1475,6 +1479,7 @@ export function renderComputer(host, {
     unsubscribeFolderNames();
     unsubscribeSettings();
     unsubscribeShuffle();
+    unsubscribePlayingState();
     unsubscribePlaying();
     unsubscribeFavorites();
     unsubscribeStarOrder();

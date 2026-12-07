@@ -24,6 +24,83 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _safe_folder_label(value: object) -> str:
+    """Return only a safe single-segment display name, never a full filesystem path."""
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if not text:
+        return ""
+    if text[:8].lower() == "\\\\?\\unc\\":
+        text = "\\\\" + text[8:]
+    elif text.startswith("\\\\?\\"):
+        text = text[4:]
+    cleaned = text.rstrip("\\/")
+    if not cleaned:
+        return ""
+    parts = [part for part in cleaned.replace("\\", "/").split("/") if part]
+    if not parts:
+        return ""
+    if len(parts) == 1 and len(parts[0]) == 2 and parts[0][1] == ":":
+        return ""
+    if text.startswith("\\\\") and len(parts) <= 2:
+        return ""
+    label = parts[-1].strip()
+    if not label or "\\" in label or "/" in label or ":" in label:
+        return ""
+    return label
+
+
+def _format_scan_message(
+    *,
+    folders_done: int,
+    folders_total: int,
+    items_found: int,
+    current_folder: str = "",
+    scan_phase: str = "",
+    files_read: int = 0,
+    files_to_read: int = 0,
+) -> str:
+    if scan_phase == "reading" and files_to_read > 0:
+        if folders_total > 1:
+            return (
+                f"Reading tags ({files_read:,} / {files_to_read:,} files across "
+                f"{folders_total:,} folders)..."
+            )
+        return f"Reading tags ({files_read:,} / {files_to_read:,} files)..."
+
+    item_word = "item" if items_found == 1 else "items"
+    if folders_total > 1:
+        if current_folder and folders_done < folders_total:
+            active_index = folders_done + 1
+            if items_found > 0:
+                return (
+                    f"Scanning folder {active_index:,} of {folders_total:,} "
+                    f"({current_folder}) - {items_found:,} {item_word} found..."
+                )
+            return f"Scanning folder {active_index:,} of {folders_total:,} ({current_folder})..."
+        done_clamped = min(folders_done, folders_total)
+        if items_found > 0:
+            return (
+                f"Scanning local folders ({done_clamped:,} / {folders_total:,} folders, "
+                f"{items_found:,} {item_word})..."
+            )
+        return f"Scanning local folders ({done_clamped:,} / {folders_total:,} folders)..."
+
+    if folders_total == 1:
+        if current_folder:
+            if items_found > 0:
+                return f"Scanning local folders ({current_folder}, {items_found:,} {item_word} found)..."
+            return f"Scanning local folders ({current_folder})..."
+        if items_found > 0:
+            return f"Scanning local folders ({items_found:,} {item_word} found)..."
+        return "Scanning local folders..."
+
+    if items_found > 0:
+        return f"Scanning local folders ({items_found:,} {item_word} found)..."
+    return "Scanning local folders..."
+
+
 def _done_summary(state: dict, *, extra_note: str = "") -> str:
     art_cached = int(state.get("art_cached", 0))
     wf_cached = int(state.get("waveforms_cached", 0))
@@ -77,6 +154,14 @@ class ComputerPrecache:
             "phase": "idle",
             "done": 0,
             "total": 0,
+            "ffmpeg_ready": False,
+            "scan_folders_done": 0,
+            "scan_folders_total": 0,
+            "scan_items_found": 0,
+            "scan_current_folder": "",
+            "scan_phase": "",
+            "scan_files_read": 0,
+            "scan_files_to_read": 0,
             "art_done": 0,
             "art_total": 0,
             "art_cached": 0,
@@ -92,11 +177,26 @@ class ComputerPrecache:
             "finished_at": None,
         }
 
+    def _check_ffmpeg(self) -> bool:
+        try:
+            return bool(self._ffmpeg())
+        except Exception:
+            return False
+
     def status(self) -> dict:
         with self._lock:
-            return dict(self._state)
+            snap = dict(self._state)
+            check_idle = not snap["running"] and snap["phase"] == "idle"
+        if check_idle:
+            ready = self._check_ffmpeg()
+            with self._lock:
+                if not self._state["running"] and self._state["phase"] == "idle":
+                    self._state["ffmpeg_ready"] = ready
+                snap = dict(self._state)
+        return snap
 
     def start(self) -> dict:
+        ffmpeg_ready = self._check_ffmpeg()
         with self._lock:
             if self._closing:
                 raise ApiError(
@@ -115,6 +215,7 @@ class ComputerPrecache:
                 **self._initial_state(),
                 "running": True,
                 "phase": "scanning",
+                "ffmpeg_ready": ffmpeg_ready,
                 "message": "Scanning local folders...",
             }
             thread = threading.Thread(
@@ -242,6 +343,58 @@ class ComputerPrecache:
             return False
         return stat.S_ISREG(cached_info.st_mode) and cached_info.st_size > 0
 
+    def _sync_scan_status(self, scan_status: dict | None, *, fallback_folders_total: int) -> None:
+        info = scan_status if isinstance(scan_status, dict) else {}
+        raw_total = info.get("folders_total")
+        folders_total = max(0, int(raw_total)) if isinstance(raw_total, int) and raw_total > 0 else max(0, int(fallback_folders_total))
+        raw_done = info.get("folders_done")
+        folders_done = max(0, int(raw_done)) if isinstance(raw_done, int) else 0
+        raw_items = info.get("files_found")
+        if not isinstance(raw_items, int):
+            raw_items = info.get("items_found")
+        if not isinstance(raw_items, int):
+            raw_items = info.get("scanned_items")
+        items_found = max(0, int(raw_items)) if isinstance(raw_items, int) else 0
+        raw_folder = info.get("current_folder") or info.get("current_folder_name") or info.get("folder_title") or ""
+        current_folder = _safe_folder_label(raw_folder)
+        scan_phase = str(info.get("phase") or "")
+        raw_read = info.get("files_read")
+        files_read = max(0, int(raw_read)) if isinstance(raw_read, int) else 0
+        raw_to_read = info.get("files_to_read")
+        files_to_read = max(0, int(raw_to_read)) if isinstance(raw_to_read, int) else 0
+
+        if scan_phase == "reading" and files_to_read > 0:
+            done = min(files_read, files_to_read)
+            total = files_to_read
+        elif folders_total > 0:
+            done = min(folders_done, folders_total)
+            total = folders_total
+        else:
+            done = 0
+            total = 0
+
+        message = _format_scan_message(
+            folders_done=folders_done,
+            folders_total=folders_total,
+            items_found=items_found,
+            current_folder=current_folder,
+            scan_phase=scan_phase,
+            files_read=files_read,
+            files_to_read=files_to_read,
+        )
+        self._update(
+            scan_folders_done=folders_done,
+            scan_folders_total=folders_total,
+            scan_items_found=items_found,
+            scan_current_folder=current_folder,
+            scan_phase=scan_phase,
+            scan_files_read=files_read,
+            scan_files_to_read=files_to_read,
+            done=done,
+            total=total,
+            message=message,
+        )
+
     def _run(self, cancel: threading.Event) -> None:
         started_scan = False
         try:
@@ -260,9 +413,30 @@ class ComputerPrecache:
                 self._finish("error", error=CACHE_DISABLED_MESSAGE, message=CACHE_DISABLED_MESSAGE)
                 return
 
-            self._update(phase="scanning", message="Scanning local folders...")
+            scan_folders_total = len(saved_folders)
+            self._update(
+                phase="scanning",
+                ffmpeg_ready=self._check_ffmpeg(),
+                scan_folders_done=0,
+                scan_folders_total=scan_folders_total,
+                scan_items_found=0,
+                scan_current_folder="",
+                scan_phase="walking",
+                scan_files_read=0,
+                scan_files_to_read=0,
+                done=0,
+                total=scan_folders_total,
+                message=_format_scan_message(
+                    folders_done=0,
+                    folders_total=scan_folders_total,
+                    items_found=0,
+                    current_folder="",
+                    scan_phase="walking",
+                ),
+            )
             scan_status = library.start(manual=False)
             started_scan = True
+            self._sync_scan_status(scan_status, fallback_folders_total=scan_folders_total)
             while scan_status.get("scanning"):
                 if cancel.is_set():
                     if hasattr(library, "cancel"):
@@ -273,7 +447,16 @@ class ComputerPrecache:
                     self._finish("cancelled", message="Library preparation cancelled.")
                     return
                 cancel.wait(self._scan_poll_interval)
+                if cancel.is_set():
+                    if hasattr(library, "cancel"):
+                        try:
+                            library.cancel()
+                        except Exception:
+                            pass
+                    self._finish("cancelled", message="Library preparation cancelled.")
+                    return
                 scan_status = library.status()
+                self._sync_scan_status(scan_status, fallback_folders_total=scan_folders_total)
             started_scan = False
 
             if cancel.is_set():
@@ -284,7 +467,13 @@ class ComputerPrecache:
             art_total = len(art_items)
             wf_total = len(waveform_items)
             total = art_total + wf_total
-            self._update(art_total=art_total, waveforms_total=wf_total, total=total)
+            self._update(
+                art_total=art_total,
+                waveforms_total=wf_total,
+                done=0,
+                total=total,
+                scan_current_folder="",
+            )
 
             if art_total:
                 self._update(phase="artwork", message=f"Caching artwork (0 / {art_total:,})...")
@@ -402,6 +591,7 @@ class ComputerPrecache:
     ) -> tuple[bool, str]:
         total = len(items)
         ffmpeg_exe = self._ffmpeg()
+        self._update(ffmpeg_ready=bool(ffmpeg_exe))
         if not ffmpeg_exe:
             uncached_skipped = 0
             for entry, folder in items:

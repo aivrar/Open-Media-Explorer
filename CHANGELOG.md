@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.26 - 2026-12-07
+
+Release focused on **eliminating the red `"EQ Suspended"` flash on transitions and pausing**, a **streamlined bottom-bar Quick EQ Preset Menu**, **single-bar Tuner controls**, a **streamlined Audiobook header with the `Media` label**, and **verbose `Prepare library` scan progress with an `FFmpeg installed` checkmark badge**.
+
+### No Red `"EQ Suspended"` Flash on Transitions & Pausing
+- **Transient `suspended` debounce (`src/lib/capture-ui.js`):** Added a `1200ms` grace-period debounce on transient `AudioContext` `suspended` states (both native and Browser tab) so track transitions, pausing, and `resume()` handoffs never flash the main EQ button red, while genuine hard `'unavailable'` and `'error'` states still surface immediately.
+
+### Streamlined Bottom-Bar EQ Quick-Select Menu
+- **Header `Flat` pill & cleaner popover (`src/lib/eq-quick-menu.js`, `src/styles/eq.css`):** Removed the redundant bottom footer (`Reset to flat` + `Open Equalizer...`), moved **`Flat`** into the top-right header pill (disabled and marked active when already flat), and omitted the duplicate `Flat` row from the built-in list so `Flat` stays one click away even in custom-only mode.
+
+### Single-Bar Tuner Controls
+- **Consolidated top transport bar (`src/modes/tuner.js`, `src/styles/tuner.css`):** Moved the Tuner transport controls (`Shuffle`, `Prev`, `Next`, and the Browser button) into the primary top bar beside `[...]`, eliminating the mostly-empty full-width second bar whenever no receiver status message is shown.
+
+### Streamlined Audiobook Header & `Media` Label
+- **Cleaner Audiobook playback controls (`src/modes/computer-browse.js`, `src/modes/computer.js`, `src/styles/computer.css`):** Hides `Resume <time>` while the book is actively playing, places it neatly beside `+ Bookmark` when stopped with saved progress, and replaces the `Play from start` text button with a compact Play icon button (`title="Play from start"`).
+- **Consistent `Media` label (`src/modes/computer-browse.js`, `src/modes/computer.js`, `src/modes/now-playing.js`, `src/modes/book-reader.js`):** Renamed `Maps & Art` to **`Media`** (`Media (N)`) across the Audiobook view, Now Playing, and Book Reader modal.
+
+### Verbose `Prepare library` Scan Progress & FFmpeg Checkmark
+- **Live step-by-step scan visibility (`worldmedia_computer_library.py`, `worldmedia_computer_precache.py`, `src/lib/settings.js`, `src/styles/base.css`):** Surfaces live folder counts, safe folder display names, scanned item totals, tag-reading counts, and step pills (`Step 1/3` to `3/3`) during library preparation.
+- **At-a-glance FFmpeg readiness:** Added a live **`FFmpeg installed`** checkmark badge in Settings -> Prepare library so users can confirm immediately that FFmpeg is ready and scanning is actively progressing.
+
 ## 0.2.25 - 2026-12-06
 
 Release focused on **fixing the Windows 1-click self-updater (`Restart & Install`) swap & relaunch**, a **bottom-bar Quick EQ Preset Menu with a persisted Hide built-in presets filter**, an **Audiobook Notes `Clear` button fix**, and **Live TV video dock hover polish with duplicate native fullscreen removal**.

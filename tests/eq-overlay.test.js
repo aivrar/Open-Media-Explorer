@@ -17,7 +17,7 @@ import {
 
 import {
   EQ_STORAGE_KEY, freshEqState, getEffectiveEq, loadEqState, saveEqState, setCustomEqPreset,
-  setHideBuiltInPresets, setScopedEq, setStationEqPreset,
+  setEqBypassed, setHideBuiltInPresets, setScopedEq, setStationEqPreset,
 } from '../src/lib/eq-store.js';
 import { cancelScheduledProfileHandoff } from '../src/lib/profile-transfer.js';
 import { getAudioFrequencyResponse } from '../src/lib/player.js';
@@ -1000,7 +1000,7 @@ test('Hide built-in presets removes Built-in optgroup, shows empty custom hint, 
   });
 });
 
-test('Quick EQ preset menu portals popover, respects hideBuiltInPresets, selects presets in 1 click, toggles bypass, and handles keyboard/dismissal', () => {
+test('Quick EQ preset menu portals streamlined popover with header Flat reset, respects hideBuiltInPresets, selects presets in 1 click, and handles keyboard/dismissal', () => {
   const quickSource = readFileSync(new URL('../src/lib/eq-quick-menu.js', import.meta.url), 'utf8');
   assert.ok(/^[\x00-\x7f]*$/.test(quickSource), 'eq-quick-menu.js must be ASCII only');
 
@@ -1069,8 +1069,6 @@ test('Quick EQ preset menu portals popover, respects hideBuiltInPresets, selects
   };
 
   const applyCalls = [];
-  const openEvents = [];
-  const unsubOpen = subscribe('eq-open', (payload) => openEvents.push(payload));
   const captureUi = initCaptureUi({
     fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, data: [] }) }),
     confirmImpl: () => false,
@@ -1102,16 +1100,22 @@ test('Quick EQ preset menu portals popover, respects hideBuiltInPresets, selects
     assert.equal(menu.style.left, '260px');
     assert.equal(menu.style.top, '372px');
 
-    // When flat: toggle-bypass and Reset to flat are disabled; Built-in presets are shown and Flat is active.
-    const toggleBtn = findAll((n) => n.dataset?.eqQuickAct === 'toggle-bypass')[0];
-    const resetBtn = findAll((n) => n.dataset?.eqQuickAct === 'reset')[0];
-    assert.equal(toggleBtn.disabled, true);
-    assert.equal(resetBtn.disabled, true);
+    // Streamlined popover: no footer, no open-eq or toggle-bypass controls; header Flat pill is disabled when flat.
+    assert.equal(findAll((n) => n.classList.contains('eq-quick-footer')).length, 0, 'bottom footer is removed');
+    assert.equal(findAll((n) => n.dataset?.eqQuickAct === 'open-eq').length, 0, 'redundant Open Equalizer button is removed');
+    assert.equal(findAll((n) => n.dataset?.eqQuickAct === 'toggle-bypass').length, 0, 'EQ On/Bypass pill is replaced by Flat');
+    const flatPill = findAll((n) => n.classList.contains('eq-quick-flat'))[0];
+    assert.ok(flatPill, 'header has Flat reset button');
+    assert.equal(flatPill.textContent, 'Flat');
+    assert.equal(flatPill.getAttribute('role'), 'menuitem');
+    assert.equal(flatPill.disabled, true);
+    assert.equal(flatPill.getAttribute('aria-current'), 'true');
+    assert.equal(flatPill.classList.contains('is-flat'), true);
+
+    // Built-in presets list omits duplicate 'flat'.
     const builtInBtns = findAll((n) => n.getAttribute('role') === 'menuitemradio');
-    assert.equal(builtInBtns.length, BUILT_IN_EQ_PRESETS.length);
-    const flatBtn = builtInBtns.find((n) => n.dataset.eqQuickPreset === 'flat');
-    assert.equal(flatBtn.getAttribute('aria-checked'), 'true');
-    assert.equal(flatBtn.classList.contains('is-active'), true);
+    assert.equal(builtInBtns.length, BUILT_IN_EQ_PRESETS.length - 1);
+    assert.equal(builtInBtns.some((n) => n.dataset.eqQuickPreset === 'flat'), false, 'Flat is not duplicated in Built-in list');
 
     // 2. Selecting a preset in 1 click updates state, calls applyEq({ immediate: true }), updates #player-eq-state, and closes menu.
     const rockBtn = builtInBtns.find((n) => n.dataset.eqQuickPreset === 'rock');
@@ -1124,32 +1128,33 @@ test('Quick EQ preset menu portals popover, respects hideBuiltInPresets, selects
     assert.equal(elements['player-eq-state'].textContent, 'Active');
     assert.equal(quickBtn.classList.contains('is-active'), true);
 
-    // 3. Reopening with active Rock curve enables Bypass toggle and Reset to flat; toggling bypass updates state in place.
+    // 3. Reopening with active Rock curve enables header Flat pill; clicking a preset while bypassed re-enables EQ.
     quickBtn.dispatchEvent(new Event('click'));
-    const activeToggle = findAll((n) => n.dataset?.eqQuickAct === 'toggle-bypass')[0];
-    const activeReset = findAll((n) => n.dataset?.eqQuickAct === 'reset')[0];
-    assert.equal(activeToggle.disabled, false);
-    assert.equal(activeToggle.textContent, 'EQ On');
-    assert.equal(activeReset.disabled, false);
-    activeToggle.dispatchEvent(new Event('click'));
-    assert.ok(activePopover(), 'toggling bypass keeps the menu open for quick A/B comparison');
-    assert.equal(loadEqState().global.bypassed, true);
-    assert.equal(elements['player-eq-state'].textContent, 'Bypassed');
-    const bypassedToggle = findAll((n) => n.dataset?.eqQuickAct === 'toggle-bypass')[0];
-    assert.equal(bypassedToggle.textContent, 'EQ Bypassed');
+    const activeFlatPill = findAll((n) => n.classList.contains('eq-quick-flat'))[0];
+    assert.equal(activeFlatPill.disabled, false);
+    assert.equal(activeFlatPill.getAttribute('aria-current'), null);
+    assert.equal(activeFlatPill.classList.contains('is-flat'), false);
+    const activeRock = findAll((n) => n.dataset?.eqQuickPreset === 'rock')[0];
+    assert.equal(activeRock.getAttribute('aria-checked'), 'true');
+    assert.equal(activeRock.classList.contains('is-active'), true);
+    closeEqQuickMenu({ restoreFocus: false });
 
-    // Selecting a preset while bypassed re-enables EQ immediately.
+    saveEqState(setEqBypassed(loadEqState(), '', false, true));
+    quickBtn.dispatchEvent(new Event('click'));
     const bassBtn = findAll((n) => n.dataset?.eqQuickPreset === 'bass-boost')[0];
     bassBtn.dispatchEvent(new Event('click'));
     assert.equal(loadEqState().global.presetId, 'bass-boost');
     assert.equal(loadEqState().global.bypassed, false);
     assert.equal(elements['player-eq-state'].textContent, 'Active');
 
-    // 4. hideBuiltInPresets hides Built-in presets and shows "No custom presets yet" when 0 custom presets exist.
+    // 4. hideBuiltInPresets hides Built-in presets and shows "No custom presets yet", while header Flat stays available.
     saveEqState(setHideBuiltInPresets(loadEqState(), true));
     quickBtn.dispatchEvent(new Event('click'));
     assert.equal(findAll((n) => n.getAttribute('role') === 'menuitemradio').length, 0);
     assert.ok(findAll((n) => n.textContent === 'No custom presets yet').length === 1);
+    const customModeFlat = findAll((n) => n.classList.contains('eq-quick-flat'))[0];
+    assert.ok(customModeFlat, 'header Flat button remains available in custom-only mode');
+    assert.equal(customModeFlat.disabled, false);
 
     // Escape closes and returns focus to #player-eq-quick.
     const esc = new Event('keydown', { cancelable: true });
@@ -1159,8 +1164,8 @@ test('Quick EQ preset menu portals popover, respects hideBuiltInPresets, selects
     assert.equal(quickBtn.getAttribute('aria-expanded'), 'false');
     assert.equal(document.activeElement, quickBtn, 'Escape returns focus to #player-eq-quick');
 
-    // 5. Custom presets appear first when present and respect hideBuiltInPresets; keyboard ArrowDown + Enter selects.
-    let withCustom = setCustomEqPreset(loadEqState(), 'late-night', 'Late Night', { preamp: -2, bands: [2, 1] });
+    // 5. Custom presets appear first when present and respect hideBuiltInPresets; keyboard Home -> ArrowDown -> Enter selects.
+    const withCustom = setCustomEqPreset(loadEqState(), 'late-night', 'Late Night', { preamp: -2, bands: [2, 1] });
     saveEqState(withCustom);
     quickBtn.dispatchEvent(new Event('click'));
     const customItems = findAll((n) => n.getAttribute('role') === 'menuitemradio');
@@ -1179,20 +1184,16 @@ test('Quick EQ preset menu portals popover, respects hideBuiltInPresets, selects
     assert.equal(activePopover(), null);
     assert.equal(loadEqState().global.presetId, 'custom:late-night');
 
-    // 6. Reset to flat resets active target and closes menu.
+    // 6. Clicking header Flat resets active target to flat (clearing bypass too) and closes menu.
+    saveEqState(setEqBypassed(loadEqState(), '', false, true));
     quickBtn.dispatchEvent(new Event('click'));
-    findAll((n) => n.dataset?.eqQuickAct === 'reset')[0].dispatchEvent(new Event('click'));
+    findAll((n) => n.classList.contains('eq-quick-flat'))[0].dispatchEvent(new Event('click'));
     assert.equal(activePopover(), null);
     assert.equal(loadEqState().global.presetId, 'flat');
+    assert.equal(loadEqState().global.bypassed, false);
     assert.equal(elements['player-eq-state'].textContent, 'Flat');
 
-    // 7. Open Equalizer... closes quick menu and emits eq-open.
-    quickBtn.dispatchEvent(new Event('click'));
-    findAll((n) => n.dataset?.eqQuickAct === 'open-eq')[0].dispatchEvent(new Event('click'));
-    assert.equal(activePopover(), null);
-    assert.equal(openEvents.length, 1);
-
-    // 8. Outside pointerdown and window blur/resize close the menu cleanly.
+    // 7. Outside pointerdown and window resize close the menu cleanly.
     quickBtn.dispatchEvent(new Event('click'));
     assert.ok(activePopover());
     const outside = new Event('pointerdown', { cancelable: true });
@@ -1205,7 +1206,7 @@ test('Quick EQ preset menu portals popover, respects hideBuiltInPresets, selects
     globalThis.window.dispatchEvent(new Event('resize'));
     assert.equal(activePopover(), null, 'window resize closes menu');
 
-    // 9. Per-station favorite override is targeted instead of global when playing a favorite with a saved curve.
+    // 8. Per-station favorite override is targeted instead of global when playing a favorite with a saved curve.
     const favStation = { id: 'radio:fav-quick', type: 'radio', title: 'Jazz FM' };
     getState().favorites = [favStation];
     setCurrentItem(favStation);
@@ -1216,11 +1217,16 @@ test('Quick EQ preset menu portals popover, respects hideBuiltInPresets, selects
     findAll((n) => n.dataset?.eqQuickPreset === 'jazz')[0].dispatchEvent(new Event('click'));
     assert.equal(loadEqState().favorites[favStation.id].presetId, 'jazz');
     assert.equal(loadEqState().global.presetId, 'flat', 'global curve untouched when station override is active');
+
+    // Header Flat resets only the station favorite override back to flat.
+    quickBtn.dispatchEvent(new Event('click'));
+    findAll((n) => n.classList.contains('eq-quick-flat'))[0].dispatchEvent(new Event('click'));
+    assert.equal(loadEqState().favorites[favStation.id].presetId, 'flat');
+    assert.equal(loadEqState().global.presetId, 'flat');
   } finally {
     closeEqQuickMenu({ restoreFocus: false });
     quickMenu.destroy();
     captureUi?.destroy?.();
-    unsubOpen();
     cancelScheduledProfileHandoff();
     getState().favorites = previousFavorites;
     setCurrentItem(previousItem);

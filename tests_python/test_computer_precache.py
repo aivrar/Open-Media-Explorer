@@ -279,6 +279,158 @@ class ComputerPrecacheTests(unittest.TestCase):
             precache.start()
         self.assertEqual(ctx.exception.status, 503)
 
+    def test_status_reports_ffmpeg_ready_and_updates_live_scan_progress_without_leaking_paths(self):
+        # Idle status reflects live ffmpeg availability.
+        precache_ready = self.make_precache(ffmpeg=lambda: "ffmpeg", workers=1)
+        self.assertTrue(precache_ready.status()["ffmpeg_ready"])
+        precache_missing = self.make_precache(ffmpeg=lambda: None, workers=1)
+        self.assertFalse(precache_missing.status()["ffmpeg_ready"])
+
+        # Simulate a multi-folder scan where library.status() emits live counters
+        # including raw Windows/UNC paths that must be stripped to display names only.
+        snapshots = []
+        poll_steps = [
+            {
+                "scanning": True,
+                "phase": "walking",
+                "folders_done": 1,
+                "folders_total": 5,
+                "files_found": 1240,
+                "current_folder": r"C:\Users\PrivateUser\Media\Audiobooks",
+            },
+            {
+                "scanning": True,
+                "phase": "walking",
+                "folders_done": 2,
+                "folders_total": 5,
+                "files_found": 1500,
+                "current_folder": r"D:\\",
+            },
+            {
+                "scanning": True,
+                "phase": "reading",
+                "folders_done": 5,
+                "folders_total": 5,
+                "files_found": 1800,
+                "files_read": 120,
+                "files_to_read": 450,
+                "current_folder": None,
+            },
+            {
+                "scanning": False,
+                "phase": "idle",
+                "folders_done": 5,
+                "folders_total": 5,
+                "files_found": 1800,
+                "files_read": 450,
+                "files_to_read": 450,
+                "current_folder": None,
+            },
+        ]
+        step_index = {"i": 0}
+        step_gate = threading.Event()
+        step_seen = threading.Event()
+
+        def fake_start(manual=False):
+            return {
+                "scanning": True,
+                "phase": "walking",
+                "folders_done": 0,
+                "folders_total": 5,
+                "files_found": 0,
+                "current_folder": r"\\nas-host\private-share\Music",
+            }
+
+        def fake_status():
+            idx = step_index["i"]
+            step_index["i"] = min(idx + 1, len(poll_steps) - 1)
+            if idx < len(poll_steps) - 1:
+                step_seen.set()
+                step_gate.wait(timeout=2.0)
+                step_gate.clear()
+            return poll_steps[idx]
+
+        precache = self.make_precache(ffmpeg=lambda: "ffmpeg", workers=1)
+        with mock.patch.object(self.folders.library, "start", side_effect=fake_start), \
+             mock.patch.object(self.folders.library, "status", side_effect=fake_status), \
+             mock.patch.object(precache, "_collect_items", return_value=([], [])):
+            started = precache.start()
+            self.assertTrue(started["ffmpeg_ready"])
+
+            # Capture each intermediate state cleanly while scanning is paused on the gate.
+            for _ in range(3):
+                self.assertTrue(step_seen.wait(timeout=2.0))
+                step_seen.clear()
+                # Wait briefly for _sync_scan_status to publish the previous poll tick.
+                time.sleep(0.01)
+                snapshots.append(precache.status())
+                step_gate.set()
+
+            done_state = _wait_done(precache)
+            self.assertEqual(done_state["phase"], "done")
+            self.assertTrue(done_state["ffmpeg_ready"])
+
+        # Snapshot 0 is after fake_start (or poll_steps[0] depending on timing); collect all seen messages.
+        all_states = [*snapshots, done_state]
+        for st in all_states:
+            self.assertNotIn("PrivateUser", st["message"])
+            self.assertNotIn("PrivateUser", st["scan_current_folder"])
+            self.assertNotIn("nas-host", st["message"])
+            self.assertNotIn("nas-host", st["scan_current_folder"])
+            self.assertNotIn(":\\", st["message"])
+            self.assertNotIn(":\\", st["scan_current_folder"])
+
+        # Also directly validate _sync_scan_status formatting and path sanitization on every step.
+        inspector = self.make_precache(ffmpeg=lambda: "ffmpeg", workers=1)
+        inspector._sync_scan_status(poll_steps[0], fallback_folders_total=5)
+        st0 = inspector.status()
+        self.assertEqual(st0["scan_folders_done"], 1)
+        self.assertEqual(st0["scan_folders_total"], 5)
+        self.assertEqual(st0["scan_items_found"], 1240)
+        self.assertEqual(st0["scan_current_folder"], "Audiobooks")
+        self.assertEqual(st0["done"], 1)
+        self.assertEqual(st0["total"], 5)
+        self.assertEqual(st0["message"], "Scanning folder 2 of 5 (Audiobooks) - 1,240 items found...")
+
+        inspector._sync_scan_status(poll_steps[1], fallback_folders_total=5)
+        st1 = inspector.status()
+        self.assertEqual(st1["scan_current_folder"], "")
+        self.assertEqual(st1["done"], 2)
+        self.assertEqual(st1["total"], 5)
+        self.assertEqual(st1["message"], "Scanning local folders (2 / 5 folders, 1,500 items)...")
+
+        inspector._sync_scan_status(poll_steps[2], fallback_folders_total=5)
+        st2 = inspector.status()
+        self.assertEqual(st2["scan_phase"], "reading")
+        self.assertEqual(st2["done"], 120)
+        self.assertEqual(st2["total"], 450)
+        self.assertEqual(st2["message"], "Reading tags (120 / 450 files across 5 folders)...")
+
+        # Single folder case with item count.
+        inspector._sync_scan_status(
+            {"scanning": True, "phase": "walking", "folders_done": 0, "folders_total": 1, "files_found": 420},
+            fallback_folders_total=1,
+        )
+        st_single = inspector.status()
+        self.assertEqual(st_single["message"], "Scanning local folders (420 items found)...")
+
+    def test_real_library_scan_populates_safe_current_folder_and_counts(self):
+        extra_dir = self.root / "audiobooks"
+        extra_dir.mkdir()
+        (extra_dir / "Chapter1.mp3").write_bytes(b"mp3-chapter-one" * 16)
+        self.folders.add(str(extra_dir))
+
+        precache = self.make_precache(ffmpeg=lambda: "ffmpeg", workers=1)
+        precache.start()
+        st = _wait_done(precache)
+        self.assertEqual(st["phase"], "done")
+        self.assertEqual(st["scan_folders_total"], 2)
+        self.assertEqual(st["scan_folders_done"], 2)
+        self.assertEqual(st["scan_items_found"], 4)
+        self.assertEqual(st["scan_current_folder"], "")
+        self.assertTrue(st["ffmpeg_ready"])
+        self.assertNotIn(str(self.root), st["message"])
+
 
 class ComputerPrecacheRouteTests(unittest.TestCase):
     def setUp(self):

@@ -103,13 +103,13 @@ export function openBookReader({
   const dialog = el(doc, 'div', 'book-reader');
   dialog.setAttribute('role', 'dialog');
   dialog.setAttribute('aria-modal', 'true');
-  dialog.setAttribute('aria-label', `${bookTitle} - Maps and artwork`);
+  dialog.setAttribute('aria-label', `${bookTitle} - Media`);
   backdrop.append(dialog);
 
   // Header
   const header = el(doc, 'div', 'book-reader-header');
   const titleWrap = el(doc, 'div', 'book-reader-title-wrap');
-  const titleEl = el(doc, 'h2', 'book-reader-title', `${bookTitle} - Maps & Art`);
+  const titleEl = el(doc, 'h2', 'book-reader-title', `${bookTitle} - Media`);
   const itemSelect = el(doc, 'select', 'book-reader-select');
   itemSelect.setAttribute('aria-label', 'Choose companion artwork or archive');
   itemSelect.hidden = true;

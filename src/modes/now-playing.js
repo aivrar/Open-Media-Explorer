@@ -533,7 +533,7 @@ export function mountNowPlaying(host, options = {}) {
   const bookExtrasBtn = make('button', 'btn np-book-extras-btn', {
     type: 'button',
     title: 'View or drop maps, artwork, and .cbz/.cbr files for this book',
-  }, 'Maps & Art');
+  }, 'Media');
   const bookNotesBtn = make('button', 'btn np-book-notes-btn', {
     type: 'button',
     title: 'Add notes for this audiobook',
@@ -1203,7 +1203,7 @@ export function mountNowPlaying(host, options = {}) {
       bookmarkFile = nextFile;
       bookmarkSection.hidden = !bookKey;
       syncBookNotesBtn();
-      setText(bookExtrasBtn, 'Maps & Art');
+      setText(bookExtrasBtn, 'Media');
       bookExtrasAbort?.abort();
       bookExtrasAbort = null;
       if (bookKey && bookEntryId && globalThis.location?.origin?.startsWith?.('http')) {
@@ -1213,7 +1213,7 @@ export function mountNowPlaying(host, options = {}) {
           .then((data) => {
             if (destroyed || controller.signal.aborted) return;
             const count = Array.isArray(data?.items) ? data.items.length : 0;
-            if (count > 0) setText(bookExtrasBtn, `Maps & Art (${count})`);
+            if (count > 0) setText(bookExtrasBtn, `Media (${count})`);
           })
           .catch(() => {});
       }
@@ -1259,7 +1259,7 @@ export function mountNowPlaying(host, options = {}) {
       entryId: bookEntryId,
       bookTitle: item?.title || 'Audiobook',
       opener: bookExtrasBtn,
-      onCountChange: (count) => setText(bookExtrasBtn, count > 0 ? `Maps & Art (${count})` : 'Maps & Art'),
+      onCountChange: (count) => setText(bookExtrasBtn, count > 0 ? `Media (${count})` : 'Media'),
     });
   });
   listen(bookExtrasBtn, 'dragover', (event) => event.preventDefault());
@@ -1274,7 +1274,7 @@ export function mountNowPlaying(host, options = {}) {
       entryId: bookEntryId,
       bookTitle: item?.title || 'Audiobook',
       opener: bookExtrasBtn,
-      onCountChange: (count) => setText(bookExtrasBtn, count > 0 ? `Maps & Art (${count})` : 'Maps & Art'),
+      onCountChange: (count) => setText(bookExtrasBtn, count > 0 ? `Media (${count})` : 'Media'),
     });
     void reader?.addFiles?.(dropped);
   });

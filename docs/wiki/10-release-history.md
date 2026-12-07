@@ -4,6 +4,28 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.26 (2026-12-07)
+
+**No red `"EQ Suspended"` flash on transitions & pausing:** added a `1200ms` grace-period
+debounce on transient `AudioContext` `suspended` states (both native and Browser tab) so track
+transitions, pausing, and `resume()` handoffs never flash the main EQ button red, while genuine
+hard `'unavailable'` and `'error'` states still surface immediately. **Streamlined bottom-bar EQ
+Quick-Select Menu:** removed the redundant bottom footer (`Reset to flat` + `Open Equalizer...`),
+moved **`Flat`** into the top-right header pill (disabled and marked active when already flat),
+and omitted the duplicate `Flat` row from the built-in list so `Flat` stays one click away even
+in custom-only mode. **Single-bar Tuner controls:** consolidated `Shuffle`, `Prev`, `Next`, and
+the Browser button into the primary top bar beside `[...]`, eliminating the mostly-empty
+full-width second bar whenever no receiver status message is shown. **Streamlined Audiobook
+header & `Media` label:** hides `Resume <time>` while actively playing, places it neatly beside
+`+ Bookmark` when stopped with saved progress, replaces `Play from start` text with a compact
+Play icon button (`title="Play from start"`), and renames `Maps & Art` to **`Media`**
+(`Media (N)`) across the Audiobook view, Now Playing, and Book Reader modal. **Verbose
+`Prepare library` scan progress & FFmpeg checkmark:** surfaces live folder counts, safe folder
+display names, scanned item totals, tag-reading counts, and step pills (`Step 1/3` to `3/3`)
+during library preparation, and adds a live **`FFmpeg installed`** checkmark badge in
+Settings -> Prepare library.
+[Release notes](../RELEASE_NOTES_0.2.26.md)
+
 ## v0.2.25 (2026-12-06)
 
 **Self-Updater (`Restart & Install`) Windows swap & relaunch fix:** replaced mutually exclusive

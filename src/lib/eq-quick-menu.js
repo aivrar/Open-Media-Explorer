@@ -1,7 +1,7 @@
 /** Bottom-bar Quick EQ preset popover menu, portaled onto document.body. */
 
 import {
-  eqCurveHasGain, getEffectiveEq, getEqPreset, hasFavoriteEq, isEqCurveFlat,
+  getEffectiveEq, getEqPreset, hasFavoriteEq, isEqCurveFlat,
   loadEqState, saveEqState, setEqBypassed, setScopedEq, setStationEqPreset,
 } from './eq-store.js';
 import { BUILT_IN_EQ_PRESETS, customEqPresetId } from './eq-presets.js';
@@ -153,28 +153,11 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
     }
   }
 
-  function toggleBypass() {
-    const eq = loadEqState();
-    const ctx = currentContext(eq);
-    if (!eqCurveHasGain(ctx.effective)) return;
-    const nextEq = setEqBypassed(eq, ctx.itemId, ctx.favorited, !ctx.effective.bypassed);
-    if (commitEq(nextEq, ctx.item, ctx.itemId) && activeMenu === state) {
-      render({ preserveFocusAct: 'toggle-bypass' });
-    }
-  }
-
   function resetToFlat() {
     const eq = loadEqState();
     const ctx = currentContext(eq);
     if (isEqCurveFlat(ctx.effective)) return;
     applyPreset('flat');
-  }
-
-  function openFullEqualizer() {
-    const item = getState().currentItem || null;
-    closeEqQuickMenu({ restoreFocus: false });
-    emit('eq-user-gesture', { item });
-    emit('eq-open', { item });
   }
 
   function enabledItems() {
@@ -213,16 +196,14 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
     return btn;
   }
 
-  function render({ preserveFocusAct = '' } = {}) {
+  function render() {
     clearChildren(menu);
     state.items = [];
     const eq = loadEqState();
     const ctx = currentContext(eq);
-    const hasGain = eqCurveHasGain(ctx.effective);
-    const isOn = hasGain && !ctx.effective.bypassed;
-    const isBypassed = hasGain && Boolean(ctx.effective.bypassed);
+    const flat = isEqCurveFlat(ctx.effective);
 
-    // Header row: scope + quick EQ On / Bypassed toggle.
+    // Header row: scope + quick Flat reset pill.
     const header = makeEl('div', ['eq-quick-header'], { role: 'none' });
     const titleWrap = makeEl('div', ['eq-quick-title-wrap'], { role: 'none' });
     const title = makeEl('span', ['eq-quick-title']);
@@ -233,32 +214,30 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
     titleWrap.appendChild(scope);
     header.appendChild(titleWrap);
 
-    const toggleBtn = makeEl('button', [
-      'eq-quick-toggle',
-      isOn ? 'is-on' : '',
-      isBypassed ? 'is-bypassed' : '',
+    const flatBtn = makeEl('button', [
+      'eq-quick-flat',
+      flat ? 'is-flat' : '',
     ], {
       type: 'button',
-      role: 'menuitemcheckbox',
-      'aria-checked': isOn ? 'true' : 'false',
-      'aria-label': !hasGain
-        ? 'Equalizer is flat'
-        : (isBypassed ? 'Equalizer bypassed. Activate to turn EQ on' : 'Equalizer on. Activate to bypass EQ'),
+      role: 'menuitem',
+      'aria-label': flat ? 'Equalizer is flat' : 'Reset equalizer to flat',
     });
-    toggleBtn.dataset.eqQuickAct = 'toggle-bypass';
-    toggleBtn.textContent = !hasGain ? 'EQ Flat' : (isBypassed ? 'EQ Bypassed' : 'EQ On');
-    if (!hasGain) {
-      toggleBtn.disabled = true;
-      toggleBtn.setAttribute('aria-disabled', 'true');
+    flatBtn.dataset.eqQuickAct = 'reset';
+    flatBtn.textContent = 'Flat';
+    if (flat) {
+      flatBtn.disabled = true;
+      flatBtn.setAttribute('aria-disabled', 'true');
+      flatBtn.setAttribute('aria-current', 'true');
     }
-    toggleBtn.addEventListener('click', toggleBypass);
-    state.items.push(toggleBtn);
-    header.appendChild(toggleBtn);
+    flatBtn.addEventListener('click', resetToFlat);
+    state.items.push(flatBtn);
+    header.appendChild(flatBtn);
     menu.appendChild(header);
 
     menu.appendChild(makeEl('div', ['eq-quick-sep'], { role: 'separator' }));
 
     // Preset list: custom presets first, then built-in presets unless hidden.
+    // Built-in 'flat' is omitted because Flat is always in the header pill.
     const list = makeEl('div', ['eq-quick-list'], { role: 'none' });
     const customEntries = Object.entries(eq.customPresets);
     if (customEntries.length || eq.hideBuiltInPresets) {
@@ -285,45 +264,13 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
       builtInHeading.textContent = 'Built-in presets';
       list.appendChild(builtInHeading);
       for (const entry of BUILT_IN_EQ_PRESETS) {
+        if (entry.id === 'flat') continue;
         list.appendChild(makePresetButton(entry.id, entry.name, ctx.activePresetId === entry.id));
       }
     }
     menu.appendChild(list);
 
-    menu.appendChild(makeEl('div', ['eq-quick-sep'], { role: 'separator' }));
-
-    // Footer row: Reset to flat + Open Equalizer...
-    const footer = makeEl('div', ['eq-quick-footer'], { role: 'none' });
-    const flat = isEqCurveFlat(ctx.effective);
-    const resetBtn = makeEl('button', ['eq-quick-action'], {
-      type: 'button',
-      role: 'menuitem',
-    });
-    resetBtn.dataset.eqQuickAct = 'reset';
-    resetBtn.textContent = 'Reset to flat';
-    if (flat) {
-      resetBtn.disabled = true;
-      resetBtn.setAttribute('aria-disabled', 'true');
-    }
-    resetBtn.addEventListener('click', resetToFlat);
-    state.items.push(resetBtn);
-    footer.appendChild(resetBtn);
-
-    const openBtn = makeEl('button', ['eq-quick-action', 'is-primary'], {
-      type: 'button',
-      role: 'menuitem',
-    });
-    openBtn.dataset.eqQuickAct = 'open-eq';
-    openBtn.textContent = 'Open Equalizer...';
-    openBtn.addEventListener('click', openFullEqualizer);
-    state.items.push(openBtn);
-    footer.appendChild(openBtn);
-    menu.appendChild(footer);
-
     placeMenu(menu, trigger);
-    if (preserveFocusAct === 'toggle-bypass' && !toggleBtn.disabled) {
-      toggleBtn.focus?.();
-    }
   }
 
   const onOutsidePointerDown = (event) => {

@@ -52,7 +52,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.25';
+const VERSION = '0.2.26';
 
 function buildModal() {
   const state = getState();
@@ -397,6 +397,13 @@ function buildModal() {
               <label>Prepare library (one-touch setup)</label>
               <span id="settings-precache-note" class="description">Installs FFmpeg if needed, scans your saved folders, and pre-caches embedded artwork and audio waveforms so browsing and playback stay instant.</span>
               <progress data-precache-progress max="1" value="0" style="width:100%; max-width:360px; margin-top:6px;" hidden></progress>
+              <div class="precache-meta" data-precache-meta hidden>
+                <span class="precache-badge" data-precache-ffmpeg-badge hidden>
+                  <svg class="precache-check-icon" data-precache-ffmpeg-check viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><polyline points="3.2 8.5 6.6 11.8 12.8 4.4"/></svg>
+                  <span data-precache-ffmpeg-label></span>
+                </span>
+                <span class="precache-step" data-precache-step hidden></span>
+              </div>
               <span id="settings-precache-status" class="description backup-status" data-precache-status role="status" aria-live="polite"></span>
             </div>
             <div class="backup-actions">
@@ -629,6 +636,7 @@ function buildModal() {
   const serverPortStatus = root.querySelector('[data-server-port-status]');
   let ffmpegTimer = 0;
   let lastToolStatus = null;
+  let precacheControl = null;
   let disposed = false;
 
   function selectedDestination() { return destination.value; }
@@ -660,6 +668,7 @@ function buildModal() {
     repairButton.hidden = installing || !['error', 'cancelled'].includes(status.state);
     cancelButton.hidden = !installing;
     removeButton.hidden = !(status.managed && ['portable', 'LocalAppData'].includes(status.source)) || installing;
+    precacheControl?.setFfmpegStatus(status);
     if (installing) scheduleToolRefresh();
   }
 
@@ -928,17 +937,23 @@ function buildModal() {
       if (!disposed) cachePurge.disabled = false;
     }
   });
-  const precacheControl = bindLibraryPrecache({
+  precacheControl = bindLibraryPrecache({
     startButton: root.querySelector('[data-act="precache-start"]'),
     cancelButton: root.querySelector('[data-act="precache-cancel"]'),
     progress: root.querySelector('[data-precache-progress]'),
     statusEl: root.querySelector('[data-precache-status]'),
+    metaEl: root.querySelector('[data-precache-meta]'),
+    ffmpegBadge: root.querySelector('[data-precache-ffmpeg-badge]'),
+    ffmpegCheckEl: root.querySelector('[data-precache-ffmpeg-check]'),
+    ffmpegLabelEl: root.querySelector('[data-precache-ffmpeg-label]'),
+    stepEl: root.querySelector('[data-precache-step]'),
     isSaveCachesEnabled: () => (cacheSave ? Boolean(cacheSave.checked) : true),
     getDestination: () => selectedDestination(),
     onFfmpegStatus: (status) => { if (!disposed && status) renderToolStatus(status); },
     onFinished: () => { if (!disposed) void refreshCacheStatus(); },
     isDisposed: () => disposed,
   });
+  if (lastToolStatus) precacheControl.setFfmpegStatus(lastToolStatus);
   void refreshCacheStatus();
   void precacheControl.refresh();
 
@@ -1005,12 +1020,56 @@ export const CLEAR_CACHE_FAILED = 'Cleared in this window, but the saved copy in
 export const UPDATE_CHECK_FAILED = 'Could not check for updates right now. Try again later.';
 
 export const PRECACHE_CACHE_DISABLED_NOTE = 'Enable "Save caches on disk" above before preparing your library.';
-export const PRECACHE_POLL_MS = 1500;
+export const PRECACHE_POLL_MS = 750;
 
 export function formatPrecacheStatus(status) {
   if (!status || typeof status !== 'object') return '';
   const phase = status.phase || 'idle';
-  if (phase === 'scanning') return 'Scanning local folders...';
+  if (phase === 'scanning') {
+    const foldersDone = Math.max(0, Number(status.scan_folders_done || 0));
+    const foldersTotal = Math.max(0, Number(status.scan_folders_total || 0));
+    const itemsFound = Math.max(0, Number(status.scan_items_found || 0));
+    const currentFolder = typeof status.scan_current_folder === 'string' ? status.scan_current_folder.trim() : '';
+    const scanPhase = typeof status.scan_phase === 'string' ? status.scan_phase : '';
+    const filesRead = Math.max(0, Number(status.scan_files_read || 0));
+    const filesToRead = Math.max(0, Number(status.scan_files_to_read || 0));
+
+    if (scanPhase === 'reading' && filesToRead > 0) {
+      return foldersTotal > 1
+        ? `Reading tags (${filesRead.toLocaleString('en-US')} / ${filesToRead.toLocaleString('en-US')} files across ${foldersTotal.toLocaleString('en-US')} folders)...`
+        : `Reading tags (${filesRead.toLocaleString('en-US')} / ${filesToRead.toLocaleString('en-US')} files)...`;
+    }
+
+    const itemWord = itemsFound === 1 ? 'item' : 'items';
+    if (foldersTotal > 1) {
+      if (currentFolder && foldersDone < foldersTotal) {
+        const activeIndex = foldersDone + 1;
+        return itemsFound > 0
+          ? `Scanning folder ${activeIndex.toLocaleString('en-US')} of ${foldersTotal.toLocaleString('en-US')} (${currentFolder}) - ${itemsFound.toLocaleString('en-US')} ${itemWord} found...`
+          : `Scanning folder ${activeIndex.toLocaleString('en-US')} of ${foldersTotal.toLocaleString('en-US')} (${currentFolder})...`;
+      }
+      const doneClamped = Math.min(foldersDone, foldersTotal);
+      return itemsFound > 0
+        ? `Scanning local folders (${doneClamped.toLocaleString('en-US')} / ${foldersTotal.toLocaleString('en-US')} folders, ${itemsFound.toLocaleString('en-US')} ${itemWord})...`
+        : `Scanning local folders (${doneClamped.toLocaleString('en-US')} / ${foldersTotal.toLocaleString('en-US')} folders)...`;
+    }
+
+    if (foldersTotal === 1) {
+      if (currentFolder) {
+        return itemsFound > 0
+          ? `Scanning local folders (${currentFolder}, ${itemsFound.toLocaleString('en-US')} ${itemWord} found)...`
+          : `Scanning local folders (${currentFolder})...`;
+      }
+      if (itemsFound > 0) {
+        return `Scanning local folders (${itemsFound.toLocaleString('en-US')} ${itemWord} found)...`;
+      }
+    } else if (itemsFound > 0) {
+      return `Scanning local folders (${itemsFound.toLocaleString('en-US')} ${itemWord} found)...`;
+    }
+
+    if (typeof status.message === 'string' && status.message.trim()) return status.message.trim();
+    return 'Scanning local folders...';
+  }
   if (phase === 'artwork') {
     const total = Number(status.art_total || 0);
     const done = Number(status.art_done || 0);
@@ -1054,6 +1113,11 @@ export function bindLibraryPrecache({
   cancelButton,
   progress,
   statusEl,
+  metaEl = null,
+  ffmpegBadge = null,
+  ffmpegCheckEl = null,
+  ffmpegLabelEl = null,
+  stepEl = null,
   isSaveCachesEnabled = () => true,
   getDestination = () => 'portable',
   getFfmpegStatus: fetchFfmpegStatus = getFfmpegStatus,
@@ -1076,6 +1140,7 @@ export function bindLibraryPrecache({
       cancel: async () => {},
       refresh: async () => {},
       syncSaveCachesState: () => {},
+      setFfmpegStatus: () => {},
       destroy: () => {},
     };
   }
@@ -1083,11 +1148,71 @@ export function bindLibraryPrecache({
   let busy = false;
   let installingFfmpeg = false;
   let cancelRequested = false;
+  let ffmpegBadgeKnown = false;
   let pollTimer = null;
   let waitTimer = null;
   let waitResolve = null;
 
+  const checkEl = ffmpegCheckEl || ffmpegBadge?.querySelector?.('[data-precache-ffmpeg-check]') || null;
+  const labelEl = ffmpegLabelEl || ffmpegBadge?.querySelector?.('[data-precache-ffmpeg-label]') || null;
+
   const isClosed = () => destroyed || isDisposed();
+
+  function syncMetaVisibility() {
+    if (!metaEl) return;
+    const badgeVisible = Boolean(ffmpegBadge && !ffmpegBadge.hidden);
+    const stepVisible = Boolean(stepEl && !stepEl.hidden);
+    metaEl.hidden = !(badgeVisible || stepVisible);
+  }
+
+  function renderFfmpegBadge(state, progressRatio = 0) {
+    if (isClosed() || !ffmpegBadge) return;
+    let badgeState = 'missing';
+    let text = 'FFmpeg not installed';
+    let showCheck = false;
+    if (state === 'ready') {
+      badgeState = 'ready';
+      text = 'FFmpeg installed';
+      showCheck = true;
+    } else if (state === 'installing') {
+      const pct = Math.round((Number(progressRatio) || 0) * 100);
+      badgeState = 'installing';
+      text = pct > 0 ? `Installing FFmpeg (${pct}%)...` : 'Installing FFmpeg...';
+    } else if (state === 'checking') {
+      badgeState = 'checking';
+      text = 'Checking FFmpeg...';
+    } else if (state === 'error') {
+      badgeState = 'error';
+      text = 'FFmpeg install failed';
+    }
+    ffmpegBadgeKnown = true;
+    ffmpegBadge.dataset.state = badgeState;
+    ffmpegBadge.hidden = false;
+    if (checkEl) checkEl.hidden = !showCheck;
+    if (labelEl) {
+      labelEl.textContent = text;
+    } else {
+      ffmpegBadge.textContent = text;
+    }
+    syncMetaVisibility();
+  }
+
+  function setFfmpegStatus(ffStatus) {
+    if (isClosed() || !ffStatus || typeof ffStatus !== 'object') return;
+    renderFfmpegBadge(ffStatus.state || 'missing', ffStatus.progress);
+  }
+
+  function renderStep(text) {
+    if (isClosed() || !stepEl) return;
+    if (text) {
+      stepEl.textContent = text;
+      stepEl.hidden = false;
+    } else {
+      stepEl.textContent = '';
+      stepEl.hidden = true;
+    }
+    syncMetaVisibility();
+  }
 
   function clearPoll() {
     if (pollTimer !== null) {
@@ -1176,6 +1301,9 @@ export function bindLibraryPrecache({
     if (isClosed() || !status) return;
     const running = Boolean(status.running);
     busy = running;
+    if (typeof status.ffmpeg_ready === 'boolean' && !installingFfmpeg) {
+      renderFfmpegBadge(status.ffmpeg_ready ? 'ready' : 'missing');
+    }
     statusEl.textContent = formatPrecacheStatus(status);
     if (status.phase === 'error') {
       statusEl.dataset.state = 'error';
@@ -1184,14 +1312,39 @@ export function bindLibraryPrecache({
     }
     if (running) {
       setRunningUi(true);
-      if ((status.phase === 'artwork' || status.phase === 'waveforms') && Number(status.total) > 0) {
-        setProgressValue(status.done, status.total);
+      if (status.phase === 'scanning') {
+        renderStep(status.scan_phase === 'reading' ? 'Step 1/3: Reading tags' : 'Step 1/3: Scanning');
+        if (status.scan_phase === 'reading' && Number(status.scan_files_to_read) > 0) {
+          setProgressValue(status.scan_files_read, status.scan_files_to_read);
+        } else if (Number(status.scan_folders_total) > 0 && Number(status.scan_folders_done) > 0) {
+          setProgressValue(status.scan_folders_done, status.scan_folders_total);
+        } else if (Number(status.total) > 0 && Number(status.done) > 0) {
+          setProgressValue(status.done, status.total);
+        } else {
+          setProgressIndeterminate();
+        }
+      } else if (status.phase === 'artwork') {
+        renderStep('Step 2/3: Artwork');
+        if (Number(status.total) > 0) {
+          setProgressValue(status.done, status.total);
+        } else {
+          setProgressIndeterminate();
+        }
+      } else if (status.phase === 'waveforms') {
+        renderStep('Step 3/3: Waveforms');
+        if (Number(status.total) > 0) {
+          setProgressValue(status.done, status.total);
+        } else {
+          setProgressIndeterminate();
+        }
       } else {
+        renderStep('');
         setProgressIndeterminate();
       }
       schedulePoll();
     } else {
       clearPoll();
+      renderStep('');
       setRunningUi(false);
       if (!isSaveCachesEnabled() && status.phase === 'idle') {
         syncSaveCachesState();
@@ -1221,6 +1374,7 @@ export function bindLibraryPrecache({
       if (isClosed()) return;
       busy = false;
       clearPoll();
+      renderStep('');
       setRunningUi(false);
       statusEl.textContent = error?.message || 'Could not read library preparation status.';
       statusEl.dataset.state = 'error';
@@ -1236,6 +1390,9 @@ export function bindLibraryPrecache({
       if (status.running) {
         applyPrecacheStatus(status);
       } else {
+        if (typeof status.ffmpeg_ready === 'boolean' && !ffmpegBadgeKnown) {
+          renderFfmpegBadge(status.ffmpeg_ready ? 'ready' : 'missing');
+        }
         syncSaveCachesState();
       }
     } catch (_) {
@@ -1258,14 +1415,20 @@ export function bindLibraryPrecache({
     setRunningUi(true);
     setProgressIndeterminate();
     delete statusEl.dataset.state;
+    renderFfmpegBadge('checking');
+    renderStep('Checking FFmpeg');
     statusEl.textContent = 'Checking FFmpeg...';
 
     try {
       let ffStatus = await fetchFfmpegStatus();
       if (isClosed()) return;
-      if (ffStatus) onFfmpegStatus?.(ffStatus);
+      if (ffStatus) {
+        setFfmpegStatus(ffStatus);
+        onFfmpegStatus?.(ffStatus);
+      }
       if (cancelRequested) {
         busy = false;
+        renderStep('');
         setRunningUi(false);
         statusEl.textContent = 'Library preparation cancelled.';
         return;
@@ -1273,14 +1436,20 @@ export function bindLibraryPrecache({
 
       if (ffStatus?.state !== 'ready') {
         installingFfmpeg = true;
+        renderStep('Installing FFmpeg');
         if (ffStatus?.state !== 'installing') {
           statusEl.textContent = 'Installing FFmpeg...';
+          renderFfmpegBadge('installing', 0);
           ffStatus = await beginFfmpegInstall(getDestination());
           if (isClosed()) return;
-          if (ffStatus) onFfmpegStatus?.(ffStatus);
+          if (ffStatus) {
+            setFfmpegStatus(ffStatus);
+            onFfmpegStatus?.(ffStatus);
+          }
         }
         while (!isClosed() && !cancelRequested && ffStatus?.state === 'installing') {
           const pct = Math.round((Number(ffStatus.progress) || 0) * 100);
+          setFfmpegStatus(ffStatus);
           if (pct > 0) {
             setProgressValue(pct, 100);
             statusEl.textContent = `Installing FFmpeg (${pct}%)...`;
@@ -1292,18 +1461,23 @@ export function bindLibraryPrecache({
           if (isClosed() || cancelRequested) break;
           ffStatus = await fetchFfmpegStatus();
           if (isClosed()) return;
-          if (ffStatus) onFfmpegStatus?.(ffStatus);
+          if (ffStatus) {
+            setFfmpegStatus(ffStatus);
+            onFfmpegStatus?.(ffStatus);
+          }
         }
         installingFfmpeg = false;
         if (isClosed()) return;
         if (cancelRequested || ffStatus?.state === 'cancelled') {
           busy = false;
+          renderStep('');
           setRunningUi(false);
           statusEl.textContent = 'Library preparation cancelled.';
           return;
         }
         if (ffStatus?.state !== 'ready') {
           busy = false;
+          renderStep('');
           setRunningUi(false);
           statusEl.textContent = ffStatus?.error?.message
             || ffStatus?.actionable_reason
@@ -1315,12 +1489,14 @@ export function bindLibraryPrecache({
 
       if (cancelRequested) {
         busy = false;
+        renderStep('');
         setRunningUi(false);
         statusEl.textContent = 'Library preparation cancelled.';
         return;
       }
 
       setProgressIndeterminate();
+      renderStep('Step 1/3: Scanning');
       statusEl.textContent = 'Scanning local folders...';
       const precacheStatus = await beginPrecache();
       if (isClosed()) return;
@@ -1330,6 +1506,7 @@ export function bindLibraryPrecache({
       if (isClosed()) return;
       busy = false;
       clearPoll();
+      renderStep('');
       setRunningUi(false);
       statusEl.textContent = error?.message || 'Library preparation could not start.';
       statusEl.dataset.state = 'error';
@@ -1346,10 +1523,14 @@ export function bindLibraryPrecache({
     try {
       if (installingFfmpeg) {
         const ffStatus = await stopFfmpegInstall();
-        if (!isClosed() && ffStatus) onFfmpegStatus?.(ffStatus);
+        if (!isClosed() && ffStatus) {
+          setFfmpegStatus(ffStatus);
+          onFfmpegStatus?.(ffStatus);
+        }
         installingFfmpeg = false;
         if (isClosed()) return;
         busy = false;
+        renderStep('');
         setRunningUi(false);
         statusEl.textContent = 'Library preparation cancelled.';
         return;
@@ -1364,6 +1545,7 @@ export function bindLibraryPrecache({
     } catch (error) {
       if (isClosed()) return;
       busy = false;
+      renderStep('');
       setRunningUi(false);
       statusEl.textContent = error?.message || 'Could not cancel library preparation.';
       statusEl.dataset.state = 'error';
@@ -1378,7 +1560,7 @@ export function bindLibraryPrecache({
 
   startButton.addEventListener('click', () => { void start(); });
   cancelButton?.addEventListener('click', () => { void cancel(); });
-  return { start, cancel, refresh, syncSaveCachesState, destroy };
+  return { start, cancel, refresh, syncSaveCachesState, setFfmpegStatus, destroy };
 }
 
 function formatUpdateMegabytes(downloadedBytes, totalBytes) {

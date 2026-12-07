@@ -85,7 +85,9 @@ function installConfirmation(destination) {
     + 'The GPL build, SHA-256 digest, license, and recording capabilities are verified before activation.';
 }
 
-export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
+export function initCaptureUi({
+  fetchImpl = fetch, confirmImpl = null, suspendedDelayMs = 1200,
+} = {}) {
   const elements = {
     primary: byId('player-capture'), label: byId('player-capture-label'),
     secondary: byId('player-capture-secondary'), status: byId('player-capture-status'),
@@ -121,6 +123,9 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
   let lastAnnouncementKey = '';
   let eqEngineStatus = { state: 'idle', reason: '' };
   let eqPreview = null;
+  let eqSuspendedTimer = 0;
+  let eqSuspendedConfirmed = false;
+  let eqSuspendedKind = '';
   let recorderEnabled = getState().settings.recordingEnabled !== false;
   let recorderShutdown = null;
   const recorderAutoStopAttempted = new Set();
@@ -162,21 +167,66 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
     return getEffectiveEq(loadEqState(), key, item ? isFavorite(item.id) : false);
   }
 
+  function clearEqSuspendedTimer() {
+    if (eqSuspendedTimer) {
+      window.clearTimeout(eqSuspendedTimer);
+      eqSuspendedTimer = 0;
+    }
+  }
+
+  function resetEqSuspendedState() {
+    clearEqSuspendedTimer();
+    eqSuspendedConfirmed = false;
+    eqSuspendedKind = '';
+  }
+
+  function syncEqSuspended(kind) {
+    if (!kind) {
+      resetEqSuspendedState();
+      return false;
+    }
+    if (kind !== eqSuspendedKind) {
+      clearEqSuspendedTimer();
+      eqSuspendedConfirmed = false;
+      eqSuspendedKind = kind;
+    }
+    if (eqSuspendedConfirmed) return true;
+    const delay = Number.isFinite(suspendedDelayMs) ? Math.max(0, suspendedDelayMs) : 1200;
+    if (delay === 0) {
+      eqSuspendedConfirmed = true;
+      return true;
+    }
+    if (!eqSuspendedTimer && !stopped) {
+      eqSuspendedTimer = window.setTimeout(() => {
+        eqSuspendedTimer = 0;
+        if (stopped) return;
+        eqSuspendedConfirmed = true;
+        renderEq();
+      }, delay);
+    }
+    return false;
+  }
+
   function renderEq() {
     const item = currentItem();
     const nativePlaying = getState().isPlaying === true;
     const browserPlaying = !item && isBrowserPlayingAudio();
     const browserState = browserPlaying ? getBrowserState() : null;
-    const engineBlocked = Boolean(item) && !browserPlaying && (
-      ['unavailable', 'error'].includes(eqEngineStatus.state)
-      || (eqEngineStatus.state === 'suspended' && nativePlaying)
-    );
     const curve = effectiveUiCurve();
     // A flat curve reads Flat even if its stored Bypass flag is still on.
     const bypassed = isEqCurveBypassed(curve);
-    const browserSuspended = Boolean(
+    const engineHardBlocked = Boolean(item) && !browserPlaying
+      && ['unavailable', 'error'].includes(eqEngineStatus.state);
+    const rawNativeSuspended = Boolean(item) && !browserPlaying
+      && eqEngineStatus.state === 'suspended' && nativePlaying;
+    const rawBrowserSuspended = Boolean(
       browserPlaying && !bypassed && isEqCurveActive(curve) && browserState?.eq_status === 'suspended',
     );
+    const suspendedKind = rawNativeSuspended ? 'native' : (rawBrowserSuspended ? 'browser' : '');
+    const suspendedConfirmed = syncEqSuspended(suspendedKind);
+    const nativeSuspended = rawNativeSuspended && suspendedConfirmed;
+    const browserSuspended = rawBrowserSuspended && suspendedConfirmed;
+    const engineBlocked = engineHardBlocked || nativeSuspended;
     const browserDirect = Boolean(
       browserPlaying && !bypassed && isEqCurveActive(curve) && browserState?.eq_status === 'direct',
     );
@@ -725,6 +775,7 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
       transient = null;
       observedItemId = nextItemId;
       eqPreview = null;
+      resetEqSuspendedState();
     }
     render();
     refresh();
@@ -795,6 +846,7 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
       recordingWait?.controller.abort();
       installWait?.abort();
       window.clearTimeout(timer);
+      clearEqSuspendedTimer();
       for (const unsubscribe of unsubscribers) unsubscribe();
       host.removeEventListener?.('focus', onFocus);
       host.removeEventListener?.('resize', onResize);

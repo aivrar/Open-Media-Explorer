@@ -845,8 +845,28 @@ function bookmarkIcon(doc, filled) {
   return icon;
 }
 
+function playIcon(doc) {
+  if (typeof doc.createElementNS !== 'function') {
+    const icon = element(doc, 'span', 'computer-book-play-triangle');
+    icon.setAttribute('aria-hidden', 'true');
+    return icon;
+  }
+  const icon = doc.createElementNS(SVG, 'svg');
+  icon.setAttribute('class', 'computer-book-play-triangle');
+  icon.setAttribute('viewBox', '0 0 14 14');
+  icon.setAttribute('width', '12');
+  icon.setAttribute('height', '12');
+  icon.setAttribute('aria-hidden', 'true');
+  icon.setAttribute('focusable', 'false');
+  const path = doc.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M3.5 2 12 7 3.5 12Z');
+  path.setAttribute('fill', 'currentColor');
+  icon.append(path);
+  return icon;
+}
+
 export function mountBookPage(host, book, {
-  onBack, playBook, currentId, technical, loadImage, windowOptions, saved, query, empty, offline, onOffline,
+  onBack, playBook, currentId, isPlaying, technical, loadImage, windowOptions, saved, query, empty, offline, onOffline,
   playbackPosition, seekTo,
 }) {
   const doc = host.ownerDocument;
@@ -883,6 +903,12 @@ export function mountBookPage(host, book, {
   progressRow.append(progressBar, progressText);
 
   const marksRow = element(doc, 'div', 'computer-book-marks-row');
+  const playButton = button(doc, 'Resume', () => {
+    tracker?.clearPin();
+    playBook(book);
+  }, true);
+  playButton.className += ' computer-book-play';
+  playButton.hidden = true;
   const addMark = element(doc, 'button', 'btn computer-book-add-bookmark');
   addMark.type = 'button';
   addMark.append(bookmarkIcon(doc, false), element(doc, 'span', '', '+ Bookmark'));
@@ -891,7 +917,7 @@ export function mountBookPage(host, book, {
   marks.setAttribute('aria-label', 'Bookmarks');
   const status = element(doc, 'div', 'computer-book-bookmark-status');
   status.setAttribute('role', 'status');
-  marksRow.append(addMark, marks, status);
+  marksRow.append(playButton, addMark, marks, status);
 
   details.append(
     titled(element(doc, 'h2', 'computer-detail-title', book.title), book.title, book.error),
@@ -901,17 +927,17 @@ export function mountBookPage(host, book, {
     progressRow,
     marksRow,
   );
-  const playButton = button(doc, 'Play', () => {
-    tracker?.clearPin();
-    playBook(book);
-  }, true);
-  playButton.className += ' computer-book-play';
-  const fromStart = button(doc, 'Play from start', () => {
+  const fromStart = element(doc, 'button', 'btn computer-book-from-start computer-book-play-icon');
+  fromStart.type = 'button';
+  fromStart.title = 'Play from start';
+  fromStart.setAttribute('aria-label', 'Play from start');
+  fromStart.append(playIcon(doc));
+  fromStart.addEventListener('click', () => {
     tracker?.clearPin();
     playBook(book, 0, { startAt: 0 });
   });
-  fromStart.className += ' computer-book-from-start';
-  const extrasBtn = button(doc, 'Maps & Art', () => {
+  const extrasLabel = (count) => (count > 0 ? `Media (${count})` : 'Media');
+  const extrasBtn = button(doc, 'Media', () => {
     openBookReader({
       doc,
       bookKey: book.key,
@@ -919,7 +945,7 @@ export function mountBookPage(host, book, {
       bookTitle: book.title,
       opener: extrasBtn,
       onCountChange: (count) => {
-        extrasBtn.textContent = count > 0 ? `Maps & Art (${count})` : 'Maps & Art';
+        extrasBtn.textContent = extrasLabel(count);
       },
     });
   });
@@ -937,7 +963,7 @@ export function mountBookPage(host, book, {
       bookTitle: book.title,
       opener: extrasBtn,
       onCountChange: (count) => {
-        extrasBtn.textContent = count > 0 ? `Maps & Art (${count})` : 'Maps & Art';
+        extrasBtn.textContent = extrasLabel(count);
       },
     });
     void reader?.addFiles?.(dropped);
@@ -948,7 +974,7 @@ export function mountBookPage(host, book, {
     listComputerBookExtras({ entryId: first.id, bookKey: book.key }, { signal: extrasAbort.signal })
       .then((data) => {
         const count = Array.isArray(data?.items) ? data.items.length : 0;
-        if (!extrasAbort.signal.aborted && count > 0) extrasBtn.textContent = `Maps & Art (${count})`;
+        if (!extrasAbort.signal.aborted && count > 0) extrasBtn.textContent = extrasLabel(count);
       })
       .catch(() => {});
   }
@@ -970,19 +996,31 @@ export function mountBookPage(host, book, {
   const unsubscribeNotes = onBookNotesChange((key) => {
     if (!key || key === book.key) syncNotesBtn();
   });
-  header.append(playButton, fromStart, extrasBtn, notesBtn);
+  header.append(fromStart, extrasBtn, notesBtn);
   hero.append(tile, details);
   page.append(hero);
   const star = single && chapterList ? computerFileStar(header, first, book.title) : null;
   if (star) header.append(star.button);
 
+  function isPlayingThisBook() {
+    const activeId = currentId?.();
+    if (!activeId || !files.has(activeId)) return false;
+    return typeof isPlaying === 'function' ? isPlaying() === true : false;
+  }
+
   let resume = null;
   function syncResume() {
     resume = bookResumeInfo(book);
-    const label = resume ? `Resume ${durationText(resume.elapsed)}` : 'Play';
-    if (playButton.textContent !== label) playButton.textContent = label;
-    playButton.title = resume ? `Resume from ${placeName(resume.fileId, resume.position) || 'where you stopped'}` : '';
-    fromStart.hidden = !resume;
+    const showResume = Boolean(resume && !isPlayingThisBook());
+    const wasFocused = !showResume && doc.activeElement === playButton;
+    playButton.hidden = !showResume;
+    if (showResume) {
+      const label = `Resume ${durationText(resume.elapsed)}`;
+      if (playButton.textContent !== label) playButton.textContent = label;
+      playButton.title = `Resume from ${placeName(resume.fileId, resume.position) || 'where you stopped'}`;
+    } else {
+      playButton.title = '';
+    }
     const shown = Boolean(resume && resume.total > 0 && resume.progress > 0);
     progressRow.hidden = !shown;
     if (shown) {
@@ -994,6 +1032,10 @@ export function mountBookPage(host, book, {
       progressBar.setAttribute('aria-valuetext', progressText.textContent);
     }
     syncAddMark();
+    if (wasFocused) {
+      if (!addMark.disabled) addMark.focus();
+      else fromStart.focus();
+    }
   }
 
   // The live position wins while this book plays; otherwise the saved spot.
@@ -1139,7 +1181,7 @@ export function mountBookPage(host, book, {
     markPlaying() {
       if (tracker) tracker.refresh();
       else table.markPlaying();
-      syncAddMark();
+      syncResume();
     },
     markFavorites() { star?.sync(); table.markFavorites(); },
     destroy() {

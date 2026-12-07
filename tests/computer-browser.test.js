@@ -1638,12 +1638,12 @@ test('Audiobooks search by title and author, show chapter and part lists, and hi
   assert.deepEqual(tableRows(host).map((row) => row.children.slice(0, 3).map((cell) => cell.textContent)), [
     ['1', 'First', '0:00'], ['2', 'Second', '3:00'],
   ]);
-  event(text(host, 'Play'));
+  event(labelled(host, 'Play from start'));
   searchFor(host, 'Search audiobooks', 'second');
   assert.equal(tableRows(host).length, 1);
   event(tableRows(host)[0], 'keydown', { key: 'Enter' });
   const bookKey = '["a book","the author"]';
-  assert.deepEqual(play.mock.calls[0].arguments, [[book], 0, { bookKey }]);
+  assert.deepEqual(play.mock.calls[0].arguments, [[book], 0, { bookKey, startAt: 0 }]);
   assert.deepEqual(play.mock.calls[1].arguments, [[book], 0, { bookKey, startAt: 180 }]);
   event(text(host, 'Back'));
   assert.equal(doc.activeElement.title, 'A Book · The Author');
@@ -2616,12 +2616,18 @@ test('Book page resumes, plays from the start, shows progress and keeps live man
   select(host, 'Audiobook view', 'books');
   event(cardsOf(host)[0]);
 
-  // Nothing heard yet: one Play button, no progress, no bookmarks.
+  // Nothing heard yet: compact Play icon in header, Resume hidden until progress exists.
   const playButton = klass(host, 'computer-book-play');
-  const fromStart = text(host, 'Play from start');
+  const fromStart = labelled(host, 'Play from start');
+  const extrasBtn = klass(host, 'computer-book-extras-btn');
+  const marksRow = klass(host, 'computer-book-marks-row');
   const add = klass(host, 'computer-book-add-bookmark');
-  assert.equal(playButton.textContent, 'Play');
-  assert.equal(isVisible(fromStart), false);
+  assert.equal(isVisible(playButton), false);
+  assert.equal(playButton.parentElement, marksRow);
+  assert.equal(isVisible(fromStart), true);
+  assert.equal(fromStart.title, 'Play from start');
+  assert.equal(fromStart.getAttribute('aria-label'), 'Play from start');
+  assert.equal(extrasBtn.textContent, 'Media');
   assert.equal(isVisible(klass(host, 'computer-book-progress-row')), false);
   assert.equal(isVisible(klass(host, 'computer-book-bookmarks')), false);
   assert.equal(add.disabled, true);
@@ -2629,6 +2635,7 @@ test('Book page resumes, plays from the start, shows progress and keeps live man
 
   // A saved spot one hour in updates the page without a reload.
   rememberPartResume(`computer:book:${bookKey}`, 'computer:book', 3_600, partResumeGeneration());
+  assert.equal(isVisible(playButton), true);
   assert.equal(playButton.textContent, 'Resume 1:00:00');
   assert.equal(playButton.title, 'Resume from Second');
   assert.ok(isVisible(fromStart));
@@ -2643,6 +2650,29 @@ test('Book page resumes, plays from the start, shows progress and keeps live man
   event(fromStart);
   assert.deepEqual(play.mock.calls[0].arguments, [[book], 0, { bookKey }]);
   assert.deepEqual(play.mock.calls[1].arguments, [[book], 0, { bookKey, startAt: 0 }]);
+
+  // While THIS book is actively playing, Resume hides so it does not tick in place.
+  app.currentItem = { id: 'computer:book' };
+  app.isPlaying = true;
+  emit('current-item');
+  emit('playing-change', true);
+  assert.equal(isVisible(playButton), false);
+  assert.equal(isVisible(fromStart), true);
+  // Pausing or stopping brings Resume back beside + Bookmark.
+  app.isPlaying = false;
+  emit('playing-change', false);
+  assert.equal(isVisible(playButton), true);
+  assert.equal(playButton.textContent, 'Resume 1:00:00');
+  // Another playing item does not hide this book's Resume button.
+  app.currentItem = { id: 'computer:other' };
+  app.isPlaying = true;
+  emit('current-item');
+  emit('playing-change', true);
+  assert.equal(isVisible(playButton), true);
+  app.currentItem = null;
+  app.isPlaying = false;
+  emit('current-item');
+  emit('playing-change', false);
 
   // Not playing: + Bookmark uses the saved spot and its chapter.
   event(add);
@@ -2739,8 +2769,10 @@ test('a Book page stops listening for bookmark and resume changes when it closes
   // A closed page ignores later changes instead of redrawing detached nodes.
   rememberPartResume(`computer:book:${bookKey}`, 'computer:solo', 600, partResumeGeneration());
   addBookBookmark(bookKey, { fileId: 'computer:solo', position: 600 });
-  assert.equal(playButton.textContent, 'Play');
+  assert.equal(playButton.hidden, true);
+  assert.equal(playButton.textContent, 'Resume');
   event(cardsOf(host)[0]);
+  assert.equal(isVisible(klass(host, 'computer-book-play')), true);
   assert.equal(klass(host, 'computer-book-play').textContent, 'Resume 10:00');
   assert.deepEqual(bookmarkChips(host).map(chipTime), ['10:00']);
 });
@@ -2794,7 +2826,7 @@ test('Audiobooks switch between Books, Authors, Genres and Folders and sort book
   searchFor(host, 'Search audiobooks', '');
   event(cardsOf(host).find((card) => text(card, 'Zulu')));
   assert.ok(regions(host, 'Book files'));
-  event(text(host, 'Play'));
+  event(labelled(host, 'Play from start'));
   assert.deepEqual(play.mock.calls[0].arguments.slice(0, 2), [[zulu], 0]);
   event(text(host, 'Back'));
   assert.ok(regions(host, 'Author audiobooks'));

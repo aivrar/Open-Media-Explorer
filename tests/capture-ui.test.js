@@ -5,7 +5,7 @@ import { RECORDER_OFF_HINT, initCaptureUi } from '../src/lib/capture-ui.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { loadEqState, saveEqState, setEqBypassed } from '../src/lib/eq-store.js';
 import {
-  emit, saveSettings, setCurrentItem, setMode, setShowExplicitContent,
+  emit, saveSettings, setCurrentItem, setMode, setPlaying, setShowExplicitContent,
 } from '../src/lib/state.js';
 import { TUNER_TONES, turnTunerTone } from '../src/lib/tuner-tone.js';
 import { createPlayerDom } from './helpers/fake-dom.js';
@@ -806,6 +806,97 @@ test('Issue 6: truncated capture/error status sets full title tooltips and toggl
     assert.equal(status.style['--overflow-px'], undefined);
   } finally {
     controller.destroy();
+    setCurrentItem(null);
+    Object.assign(globalThis, previous);
+    resetControlSession();
+  }
+});
+
+test('Issue 6: transient suspended EQ state does not flash red during transitions, while persistent suspended and hard errors surface cleanly', async () => {
+  const previous = {
+    document: globalThis.document,
+    window: globalThis.window,
+    localStorage: globalThis.localStorage,
+  };
+  const { elements, document } = createPlayerDom();
+  document.visibilityState = 'visible';
+  globalThis.document = document;
+  globalThis.window = { setTimeout, clearTimeout };
+  globalThis.localStorage = memoryStorage();
+  const fetchImpl = async (path) => {
+    if (path === '/api/v1/session') return response({ token: 'eq-suspended-token' });
+    if (path === '/api/v1/jobs') return response({ jobs: [] });
+    if (path === '/api/v1/ffmpeg/status') return response({ state: 'ready' });
+    throw new Error(`unexpected route ${path}`);
+  };
+  resetControlSession();
+  setCurrentItem({
+    id: 'radio:transition-1', title: 'Transition FM', source: 'radio-browser',
+    delivery: 'live', stream_url: 'https://radio.example/transition.mp3',
+    stream_kind: 'audio', type: 'radio', content_rating: 'not-explicit',
+  });
+  setPlaying(true);
+
+  const controller = initCaptureUi({
+    fetchImpl, confirmImpl: () => false, suspendedDelayMs: 60,
+  });
+  try {
+    await controller.refresh();
+    emit('eq-preview', {
+      itemId: 'radio:transition-1',
+      curve: { preamp: -2, bands: [4, 2, 0, 0, 0, 0, 0, 0, 0, 0], bypassed: false },
+    });
+    emit('eq-engine-change', { state: 'ready', reason: '' });
+    assert.equal(elements['player-eq-state'].textContent, 'Active');
+    assert.equal(elements['player-eq'].classList.contains('is-unavailable'), false);
+
+    // 1. Brief suspended state during transition does NOT flash red or 'Suspended'.
+    emit('eq-engine-change', { state: 'suspended', reason: 'Resuming audio context.' });
+    assert.equal(elements['player-eq-state'].textContent, 'Active');
+    assert.equal(elements['player-eq'].classList.contains('is-unavailable'), false);
+    assert.equal(elements['player-eq'].classList.contains('is-active'), true);
+
+    // Recovering to ready before the grace period expires cancels the timer cleanly.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    emit('eq-engine-change', { state: 'ready', reason: '' });
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    assert.equal(elements['player-eq-state'].textContent, 'Active');
+    assert.equal(elements['player-eq'].classList.contains('is-unavailable'), false);
+
+    // Pausing before the grace period expires also cancels the timer cleanly.
+    emit('eq-engine-change', { state: 'suspended', reason: 'Context suspended on pause.' });
+    assert.equal(elements['player-eq-state'].textContent, 'Active');
+    assert.equal(elements['player-eq'].classList.contains('is-unavailable'), false);
+    setPlaying(false);
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    assert.equal(elements['player-eq-state'].textContent, 'Active');
+    assert.equal(elements['player-eq'].classList.contains('is-unavailable'), false);
+
+    // 2. Persistent suspended state while playing DOES surface 'Suspended' after grace period.
+    setPlaying(true);
+    assert.equal(elements['player-eq-state'].textContent, 'Active');
+    assert.equal(elements['player-eq'].classList.contains('is-unavailable'), false);
+    await waitFor(() => elements['player-eq-state'].textContent === 'Suspended', 500);
+    assert.equal(elements['player-eq'].classList.contains('is-unavailable'), true);
+    assert.equal(elements['player-eq'].classList.contains('is-active'), false);
+
+    // Recovering immediately clears the confirmed suspended indicator.
+    emit('eq-engine-change', { state: 'ready', reason: '' });
+    assert.equal(elements['player-eq-state'].textContent, 'Active');
+    assert.equal(elements['player-eq'].classList.contains('is-unavailable'), false);
+
+    // 3. Hard 'unavailable' and 'error' states still surface immediately without delay.
+    emit('eq-engine-change', { state: 'unavailable', reason: 'Web Audio unavailable.' });
+    assert.equal(elements['player-eq-state'].textContent, 'Unavailable');
+    assert.equal(elements['player-eq'].classList.contains('is-unavailable'), true);
+    emit('eq-engine-change', { state: 'ready', reason: '' });
+    assert.equal(elements['player-eq-state'].textContent, 'Active');
+    emit('eq-engine-change', { state: 'error', reason: 'Audio graph failed.' });
+    assert.equal(elements['player-eq-state'].textContent, 'Unavailable');
+    assert.equal(elements['player-eq'].classList.contains('is-unavailable'), true);
+  } finally {
+    controller.destroy();
+    setPlaying(false);
     setCurrentItem(null);
     Object.assign(globalThis, previous);
     resetControlSession();

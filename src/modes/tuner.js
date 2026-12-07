@@ -460,9 +460,6 @@ function buildShell() {
     className: 'tuner-view-panel',
     attrs: { id: 'tuner-view-panel', popover: 'auto', role: 'dialog', 'aria-label': 'View' },
   });
-  tools.appendChild(ui.viewButton);
-  tools.appendChild(panel);
-  controls.appendChild(tools);
   ui.stationsToggle = el('button', {
     className: 'icon-btn tuner-toggle',
     attrs: {
@@ -574,14 +571,20 @@ function buildShell() {
     },
   });
   ui.openBrowserBtn.hidden = true;
+  ui.transport = el('div', { className: 'tuner-transport', attrs: { role: 'group', 'aria-label': 'Playback' } },
+    ui.shuffleToggle, ui.prevBtn, ui.nextBtn, ui.openBrowserBtn);
+  tools.appendChild(ui.transport);
+  tools.appendChild(ui.viewButton);
+  tools.appendChild(panel);
+  controls.appendChild(tools);
   ui.receiverStation = el('strong', { className: 'tuner-receiver-station' });
   ui.playbackText = el('span', { className: 'tuner-receiver-program' });
   ui.receiverStatus = el('span', { className: 'tuner-receiver-status' });
   ui.receiverText = el('div', { className: 'tuner-receiver-text' }, ui.receiverStation, ui.playbackText);
-  ui.playback = el('div', { className: 'tuner-playback' },
-    ui.receiverStatus, ui.receiverText,
-    el('div', { className: 'tuner-transport', attrs: { role: 'group', 'aria-label': 'Playback' } },
-      ui.shuffleToggle, ui.prevBtn, ui.nextBtn, ui.openBrowserBtn));
+  ui.receiverText.hidden = true;
+  ui.receiverStatus.hidden = true;
+  ui.playback = el('div', { className: 'tuner-playback' }, ui.receiverStatus, ui.receiverText);
+  ui.playback.hidden = true;
   controls.appendChild(ui.playback);
   root.appendChild(controls);
 
@@ -2159,8 +2162,9 @@ function paintArtwork(canvas, station, img) {
 
 function showSelectionMessage(text) {
   if (showComputerPlayMessage(text, { transient: true })) return;
-  ui.receiverText.hidden = false;
+  ui.receiverText.hidden = !text;
   ui.playbackText.textContent = ui.playbackText.title = text;
+  if (ui.playback) ui.playback.hidden = ui.receiverText.hidden && ui.receiverStatus.hidden;
 }
 
 function syncPlaybackLine() {
@@ -2175,6 +2179,7 @@ function syncPlaybackLine() {
   });
   ui.receiverText.hidden = !(line.stationText || line.detailText);
   ui.receiverStatus.hidden = !line.statusText;
+  if (ui.playback) ui.playback.hidden = ui.receiverText.hidden && ui.receiverStatus.hidden;
   ui.receiverStation.textContent = ui.receiverStation.title = line.stationText;
   ui.playbackText.textContent = ui.playbackText.title = line.detailText;
   ui.receiverStatus.textContent = ui.receiverStatus.title = line.statusText;

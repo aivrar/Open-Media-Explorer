@@ -552,8 +552,8 @@
   .player-eq-quick[aria-expanded="true"] { border-color: Highlight; color: Highlight; }
   .eq-quick-menu { border: 1px solid CanvasText; background: Canvas; color: CanvasText; box-shadow: none; }
   .eq-quick-item.is-active { border: 1px solid Highlight; color: Highlight; background: Canvas; }
-  .eq-quick-toggle,
-  .eq-quick-action { border: 1px solid ButtonText; background: ButtonFace; color: ButtonText; }
+  .eq-quick-flat { border: 1px solid ButtonText; background: ButtonFace; color: ButtonText; }
+  .eq-quick-flat:disabled { border-color: GrayText; color: GrayText; }
 }
 
 .eq-station-filters {
@@ -676,42 +676,36 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.eq-quick-toggle {
+.eq-quick-flat {
   appearance: none;
   flex: none;
-  padding: 4px 9px;
-  border: 1px solid var(--border);
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
   border-radius: 999px;
   background: var(--bg-elev-2);
-  color: var(--text-dim);
+  color: var(--text);
   font: inherit;
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
 }
-.eq-quick-toggle:hover:not(:disabled),
-.eq-quick-toggle:focus-visible:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--bg-elev-3);
-  color: var(--text);
+.eq-quick-flat:hover:not(:disabled),
+.eq-quick-flat:focus-visible:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border-strong));
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
-.eq-quick-toggle:focus-visible {
+.eq-quick-flat:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.eq-quick-toggle.is-on {
-  color: var(--accent-strong);
-  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
-  background: var(--accent-soft);
-}
-.eq-quick-toggle.is-bypassed {
-  color: var(--warm);
-  border-color: color-mix(in srgb, var(--warm) 55%, var(--border));
-  background: color-mix(in srgb, var(--warm) 12%, var(--bg-elev-2));
-}
-.eq-quick-toggle:disabled {
-  opacity: 0.5;
+.eq-quick-flat.is-flat,
+.eq-quick-flat:disabled {
+  border-color: var(--border);
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+  opacity: 0.55;
   cursor: default;
 }
 .eq-quick-sep {
@@ -792,49 +786,4 @@
   font-size: 12px;
   color: var(--text-mute);
   font-style: italic;
-}
-.eq-quick-footer {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 2px 1px;
-}
-.eq-quick-action {
-  appearance: none;
-  flex: 1 1 auto;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-elev-2);
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  text-align: center;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.eq-quick-action:hover:not(:disabled),
-.eq-quick-action:focus-visible:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--bg-elev-3);
-}
-.eq-quick-action:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.eq-quick-action.is-primary {
-  color: var(--accent-strong);
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev-2));
-}
-.eq-quick-action.is-primary:hover,
-.eq-quick-action.is-primary:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
-  background: color-mix(in srgb, var(--accent) 20%, var(--bg-elev-3));
-}
-.eq-quick-action:disabled {
-  opacity: 0.45;
-  cursor: default;
 }

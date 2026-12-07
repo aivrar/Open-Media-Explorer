@@ -39,7 +39,7 @@ function createTimerHarness() {
   };
 }
 
-function makePrecacheDom() {
+function makePrecacheDom({ withMeta = false } = {}) {
   const startButton = new FakeElement('precache-start', 'button');
   startButton.textContent = 'Prepare library';
   const cancelButton = new FakeElement('precache-cancel', 'button');
@@ -48,7 +48,29 @@ function makePrecacheDom() {
   const progress = new FakeElement('precache-progress', 'progress');
   progress.hidden = true;
   const statusEl = new FakeElement('precache-status', 'span');
-  return { startButton, cancelButton, progress, statusEl };
+  if (!withMeta) {
+    return { startButton, cancelButton, progress, statusEl };
+  }
+  const metaEl = new FakeElement('precache-meta', 'div');
+  metaEl.hidden = true;
+  const ffmpegBadge = new FakeElement('precache-ffmpeg-badge', 'span');
+  ffmpegBadge.hidden = true;
+  const ffmpegCheckEl = new FakeElement('precache-ffmpeg-check', 'svg');
+  ffmpegCheckEl.hidden = true;
+  const ffmpegLabelEl = new FakeElement('precache-ffmpeg-label', 'span');
+  const stepEl = new FakeElement('precache-step', 'span');
+  stepEl.hidden = true;
+  return {
+    startButton,
+    cancelButton,
+    progress,
+    statusEl,
+    metaEl,
+    ffmpegBadge,
+    ffmpegCheckEl,
+    ffmpegLabelEl,
+    stepEl,
+  };
 }
 
 test('computer-client precache wrappers call authenticated GET/POST routes', async () => {
@@ -85,18 +107,62 @@ test('computer-client precache wrappers call authenticated GET/POST routes', asy
   assert.deepEqual(JSON.parse(calls[3][1].body), {});
 });
 
-test('Settings modal markup includes Prepare library row, progress bar, Cancel button, and destroy cleanup', async () => {
+test('Settings modal markup includes Prepare library row, FFmpeg badge, progress bar, Cancel button, and destroy cleanup', async () => {
   const settings = await readFile(new URL('../src/lib/settings.js', import.meta.url), 'utf8');
   assert.match(settings, /Prepare library \(one-touch setup\)/);
   assert.match(settings, /data-act="precache-start"[^>]*>Prepare library<\/button>/);
   assert.match(settings, /data-act="precache-cancel"[^>]*hidden>Cancel<\/button>/);
   assert.match(settings, /<progress data-precache-progress/);
+  assert.match(settings, /data-precache-meta/);
+  assert.match(settings, /data-precache-ffmpeg-badge/);
+  assert.match(settings, /<svg[^>]*data-precache-ffmpeg-check[^>]*>/);
+  assert.match(settings, /data-precache-ffmpeg-label/);
+  assert.match(settings, /data-precache-step/);
   assert.match(settings, /data-precache-status[^>]*role="status"[^>]*aria-live="polite"/);
   assert.match(settings, /precacheControl\.destroy\(\);/);
 });
 
-test('formatPrecacheStatus renders clear text for every phase', () => {
+test('formatPrecacheStatus renders clear text for every phase including verbose scanning counts', () => {
   assert.equal(formatPrecacheStatus({ phase: 'scanning' }), 'Scanning local folders...');
+  assert.equal(
+    formatPrecacheStatus({
+      phase: 'scanning',
+      scan_folders_done: 1,
+      scan_folders_total: 5,
+      scan_items_found: 1240,
+      scan_current_folder: 'Audiobooks',
+    }),
+    'Scanning folder 2 of 5 (Audiobooks) - 1,240 items found...',
+  );
+  assert.equal(
+    formatPrecacheStatus({
+      phase: 'scanning',
+      scan_folders_done: 2,
+      scan_folders_total: 5,
+      scan_items_found: 1240,
+    }),
+    'Scanning local folders (2 / 5 folders, 1,240 items)...',
+  );
+  assert.equal(
+    formatPrecacheStatus({
+      phase: 'scanning',
+      scan_folders_done: 0,
+      scan_folders_total: 1,
+      scan_items_found: 420,
+    }),
+    'Scanning local folders (420 items found)...',
+  );
+  assert.equal(
+    formatPrecacheStatus({
+      phase: 'scanning',
+      scan_phase: 'reading',
+      scan_folders_done: 5,
+      scan_folders_total: 5,
+      scan_files_read: 180,
+      scan_files_to_read: 450,
+    }),
+    'Reading tags (180 / 450 files across 5 folders)...',
+  );
   assert.equal(
     formatPrecacheStatus({ phase: 'artwork', art_done: 142, art_total: 1200 }),
     'Caching artwork (142 / 1,200)...',
@@ -345,4 +411,158 @@ test('bindLibraryPrecache.refresh attaches to an already-running precache job', 
   assert.equal(timers.active.size, 1);
   ctl.destroy();
   assert.equal(timers.active.size, 0);
+});
+
+test('bindLibraryPrecache renders FFmpeg checkmark badge and verbose live scan folder progress', async () => {
+  const dom = makePrecacheDom({ withMeta: true });
+  const timers = createTimerHarness();
+  const precachePolls = [
+    {
+      running: true,
+      phase: 'scanning',
+      ffmpeg_ready: true,
+      scan_phase: 'walking',
+      scan_folders_done: 1,
+      scan_folders_total: 5,
+      scan_items_found: 1240,
+      scan_current_folder: 'Audiobooks',
+      done: 1,
+      total: 5,
+    },
+    {
+      running: true,
+      phase: 'scanning',
+      ffmpeg_ready: true,
+      scan_phase: 'reading',
+      scan_folders_done: 5,
+      scan_folders_total: 5,
+      scan_items_found: 1500,
+      scan_files_read: 120,
+      scan_files_to_read: 300,
+      done: 120,
+      total: 300,
+    },
+    {
+      running: true,
+      phase: 'artwork',
+      ffmpeg_ready: true,
+      done: 40,
+      total: 100,
+      art_done: 40,
+      art_total: 60,
+      waveforms_done: 0,
+      waveforms_total: 40,
+    },
+    {
+      running: false,
+      phase: 'done',
+      ffmpeg_ready: true,
+      done: 100,
+      total: 100,
+      art_done: 60,
+      art_total: 60,
+      art_cached: 60,
+      art_skipped: 0,
+      waveforms_done: 40,
+      waveforms_total: 40,
+      waveforms_cached: 40,
+      waveforms_skipped: 0,
+    },
+  ];
+
+  const ctl = bindLibraryPrecache({
+    ...dom,
+    getFfmpegStatus: async () => ({ state: 'ready', source: 'portable' }),
+    startPrecache: async () => ({
+      running: true,
+      phase: 'scanning',
+      ffmpeg_ready: true,
+      scan_phase: 'walking',
+      scan_folders_done: 0,
+      scan_folders_total: 5,
+      scan_items_found: 0,
+      scan_current_folder: 'Music',
+      done: 0,
+      total: 5,
+    }),
+    getPrecacheStatus: async () => precachePolls.shift(),
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
+  });
+
+  // Initial refresh when idle shows the FFmpeg badge from ffmpeg_ready or setFfmpegStatus.
+  ctl.setFfmpegStatus({ state: 'missing' });
+  assert.equal(dom.metaEl.hidden, false);
+  assert.equal(dom.ffmpegBadge.hidden, false);
+  assert.equal(dom.ffmpegBadge.dataset.state, 'missing');
+  assert.equal(dom.ffmpegCheckEl.hidden, true);
+  assert.equal(dom.ffmpegLabelEl.textContent, 'FFmpeg not installed');
+  assert.equal(dom.stepEl.hidden, true);
+
+  ctl.setFfmpegStatus({ state: 'installing', progress: 0.45 });
+  assert.equal(dom.ffmpegBadge.dataset.state, 'installing');
+  assert.equal(dom.ffmpegCheckEl.hidden, true);
+  assert.equal(dom.ffmpegLabelEl.textContent, 'Installing FFmpeg (45%)...');
+
+  // Start precache with FFmpeg ready -> green checkmark badge + scanning folder 1 of 5.
+  await ctl.start();
+  assert.equal(dom.ffmpegBadge.dataset.state, 'ready');
+  assert.equal(dom.ffmpegCheckEl.hidden, false);
+  assert.equal(dom.ffmpegLabelEl.textContent, 'FFmpeg installed');
+  assert.equal(dom.stepEl.hidden, false);
+  assert.equal(dom.stepEl.textContent, 'Step 1/3: Scanning');
+  assert.equal(dom.statusEl.textContent, 'Scanning folder 1 of 5 (Music)...');
+  // While folders_done is 0, progress stays indeterminate so it never looks stuck at 0%.
+  assert.equal(dom.progress.hasAttribute('value'), false);
+
+  // Poll 1 -> folder 2 of 5 (Audiobooks) with 1,240 items found -> determinate folder progress.
+  assert.equal(timers.flushNext(), true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(dom.statusEl.textContent, 'Scanning folder 2 of 5 (Audiobooks) - 1,240 items found...');
+  assert.equal(dom.stepEl.textContent, 'Step 1/3: Scanning');
+  assert.equal(dom.progress.max, 5);
+  assert.equal(dom.progress.value, 1);
+
+  // Poll 2 -> reading tags progress.
+  assert.equal(timers.flushNext(), true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(dom.statusEl.textContent, 'Reading tags (120 / 300 files across 5 folders)...');
+  assert.equal(dom.stepEl.textContent, 'Step 1/3: Reading tags');
+  assert.equal(dom.progress.max, 300);
+  assert.equal(dom.progress.value, 120);
+
+  // Poll 3 -> artwork phase.
+  assert.equal(timers.flushNext(), true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(dom.statusEl.textContent, 'Caching artwork (40 / 60)...');
+  assert.equal(dom.stepEl.textContent, 'Step 2/3: Artwork');
+  assert.equal(dom.progress.max, 100);
+  assert.equal(dom.progress.value, 40);
+
+  // Poll 4 -> done: checkmark badge stays visible, step pill hides.
+  assert.equal(timers.flushNext(), true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(dom.ffmpegBadge.dataset.state, 'ready');
+  assert.equal(dom.ffmpegCheckEl.hidden, false);
+  assert.equal(dom.ffmpegLabelEl.textContent, 'FFmpeg installed');
+  assert.equal(dom.stepEl.hidden, true);
+  assert.equal(dom.metaEl.hidden, false);
+  assert.equal(timers.active.size, 0);
+});
+
+test('bindLibraryPrecache.refresh populates FFmpeg checkmark badge from idle ffmpeg_ready status', async () => {
+  const dom = makePrecacheDom({ withMeta: true });
+  const ctl = bindLibraryPrecache({
+    ...dom,
+    getPrecacheStatus: async () => ({ running: false, phase: 'idle', ffmpeg_ready: true }),
+  });
+
+  await ctl.refresh();
+  assert.equal(dom.metaEl.hidden, false);
+  assert.equal(dom.ffmpegBadge.hidden, false);
+  assert.equal(dom.ffmpegBadge.dataset.state, 'ready');
+  assert.equal(dom.ffmpegCheckEl.hidden, false);
+  assert.equal(dom.ffmpegLabelEl.textContent, 'FFmpeg installed');
+  assert.equal(dom.stepEl.hidden, true);
+  ctl.destroy();
 });

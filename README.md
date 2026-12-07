@@ -14,26 +14,27 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.25 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.25/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.25/WorldMediaWindows-0.2.25-portable.zip)
-&middot; [What's new in v0.2.25](docs/RELEASE_NOTES_0.2.25.md)
+[**Download v0.2.26 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.26/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.26/WorldMediaWindows-0.2.26-portable.zip)
+&middot; [What's new in v0.2.26](docs/RELEASE_NOTES_0.2.26.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.25:** **Fixed Windows 1-click self-updater (`Restart & Install`)** with
-> reliable PowerShell swap flags (`CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`), scrubbed
-> PyInstaller `--onefile` environment variables (`_MEI*`, `_PYI_*`, `PYINSTALLER_*`), full
-> parent/child/lock waits, UTF-8 BOM `.ps1` path safety, `.update-error.log` diagnostics, and
-> stale `.new` cleanup *(download v0.2.25 once manually when upgrading from v0.2.23/v0.2.24;
-> 1-click Restart & Install works end-to-end from v0.2.25 onward)*; **bottom-bar Quick EQ Preset
-> Menu & custom-only filter** (compact chevron popover beside the EQ button with active checkmark,
-> quick bypass/flat controls, and a persisted **Hide built-in presets** toggle); **Audiobook Notes
-> `Clear` fix** (clears, saves, shows `Cleared.`, refocuses the textarea, and stays open); and
-> **Live TV video dock polish** (hover-only Commercial button that stays visible while ducking,
-> plus hiding the duplicate greyed-out native `<video>` fullscreen button).
-> See the [v0.2.25 Release Notes](docs/RELEASE_NOTES_0.2.25.md)
+> **New in v0.2.26:** **No red `"EQ Suspended"` flash on transitions and pausing** (`1200ms`
+> grace-period debounce on transient `AudioContext` `suspended` states across native and Browser
+> playback while hard `'unavailable'`/`'error'` states still surface immediately); **streamlined
+> bottom-bar Quick EQ Preset Menu** (moved **`Flat`** into the top-right header pill, removed the
+> redundant bottom footer and duplicate `Flat` row, keeping `Flat` one click away even in
+> custom-only mode); **single-bar Tuner controls** (moved `Shuffle`, `Prev`, `Next`, and Browser
+> beside `[...]` in the primary top bar to remove the empty second bar); **streamlined Audiobook
+> header & `Media` label** (hides `Resume <time>` while playing, places it beside `+ Bookmark`
+> when stopped, replaces `Play from start` with a compact Play icon button, and renames
+> `Maps & Art` to **`Media`** across Audiobook, Now Playing, and Book Reader); and **verbose
+> `Prepare library` scan progress** with live folder/item/tag counts, step pills (`Step 1/3` to
+> `3/3`), and an **`FFmpeg installed`** checkmark badge in Settings -> Prepare library.
+> See the [v0.2.26 Release Notes](docs/RELEASE_NOTES_0.2.26.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -159,7 +160,7 @@ Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - 
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.25-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.26-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -212,7 +213,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.25 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.26 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -229,7 +230,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.25-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.26-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 
