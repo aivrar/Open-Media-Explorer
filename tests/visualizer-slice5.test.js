@@ -5,8 +5,9 @@ import { createFlashLedger } from '../src/visualizer/flash-limiter.js';
 import { createAudioSignal } from '../src/lib/audio-signal.js';
 import { normalizeSettings } from '../src/lib/state.js';
 import {
-  normalizeVisualizerExtras, normalizeVisualizerFavourites, parseVisualizerFavourite,
+  VISUALIZER_FX_TIMINGS, normalizeVisualizerExtras, normalizeVisualizerFavourites, parseVisualizerFavourite,
 } from '../src/lib/visualizer-settings.js';
+import { FX_TIMING_CHOICES } from '../src/visualizer/fx-panel.js';
 import loadPostFx from '../src/visualizer/vendor/psychedelia/engine/post-fx-library.js';
 import loadPalettes from '../src/visualizer/vendor/psychedelia/engine/palettes.js';
 import { OWN_FX_DEFS } from '../src/visualizer/own-fx.js';
@@ -589,6 +590,9 @@ test('in the tab, colour dance draws for audible music and releases its capture 
 test('in the tab: effects on load once, change under a transition, follow the bar timer only while sound plays, and are freed when switched off and on leaving', async () => {
   const m = await mount({ settings: { visualizerFxTiming: 4 } });
   const { session, controls, gl } = m;
+  assert.deepEqual(controls.fxTiming.children.map((opt) => [opt.value, opt.textContent]), [
+    ['scene', 'With the scene'], ['2', 'Every 2 bars'], ['4', 'Every 4 bars'], ['8', 'Every 8 bars'], ['16', 'Every 16 bars'],
+  ]);
   m.start();
   await m.play(500);
   change(controls.fxToggle, true);
@@ -688,6 +692,13 @@ test('the settings for effects: defaults, checked values, kept by normalizeSetti
   });
   assert.deepEqual([kept.visualizerFx, kept.visualizerFxShuffle, kept.visualizerFxIntensity, kept.visualizerFxTiming, kept.visualizerFxFlash, kept.visualizerFxSet],
     [true, false, 'strong', 16, true, ['trails']]);
+  assert.deepEqual(VISUALIZER_FX_TIMINGS, ['scene', 2, 4, 8, 16]);
+  assert.deepEqual(FX_TIMING_CHOICES, [
+    ['scene', 'With the scene'], [2, 'Every 2 bars'], [4, 'Every 4 bars'], [8, 'Every 8 bars'], [16, 'Every 16 bars'],
+  ]);
+  for (const [input, expected] of [[2, 2], ['2', 2], [4, 4], ['4', 4], ['scene', 'scene']]) {
+    assert.equal(normalizeVisualizerExtras({ visualizerFxTiming: input }).visualizerFxTiming, expected);
+  }
   assert.ok(NOTES.fewerFx);
   assert.ok(SCENES.length > 0);
 });

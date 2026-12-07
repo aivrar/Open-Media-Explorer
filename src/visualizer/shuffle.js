@@ -34,7 +34,7 @@
  * Looks follow the same idea per scene: not the look it had last time, and
  * in favourites mode one of the looks starred for it.
  *
- * Timing (createShuffleTimer): every N bars (8, 16 or 32) of the reactor's
+ * Timing (createShuffleTimer): every N bars (2, 4, 8, 16 or 32) of the reactor's
  * beat clock while it is sure of the tempo, on a bar line; else after the
  * time N bars take at 120 BPM. Never sooner than SHUFFLE_MIN_DWELL_S, never
  * later than SHUFFLE_MAX_DWELL_S. The timer only counts while it is stepped,
@@ -307,7 +307,7 @@ export function createShuffle({ scenes, random = seededRandom(Date.now()) } = {}
 /**
  * When the next change is due.
  * @param {object} options
- *   bars        8 | 16 | 32
+ *   bars        2 | 4 | 8 | 16 | 32
  *   minDwell, maxDwell  seconds
  */
 export function createShuffleTimer({
@@ -334,8 +334,14 @@ export function createShuffleTimer({
     return dwell + dt;
   }
 
+  function effectiveMinDwell() {
+    if (barsWanted <= 2) return Math.min(minDwellDefault, 3);
+    if (barsWanted <= 4) return Math.min(minDwellDefault, 7);
+    return minDwellDefault;
+  }
+
   function fallbackSeconds() {
-    return Math.min(maxDwell, Math.max(minDwellDefault, (barsWanted * 4 * 60) / SHUFFLE_FALLBACK_BPM));
+    return Math.min(maxDwell, Math.max(effectiveMinDwell(), (barsWanted * 4 * 60) / SHUFFLE_FALLBACK_BPM));
   }
 
   // Keep the manual hold when the scene installs and restarts the clock.
@@ -376,7 +382,7 @@ export function createShuffleTimer({
     /** A drop (structure.js): the change is due now, when the scene has
      *  shown for minDwell. Manual picks wait for the full timer interval.
      *  Returns true when the drop replaced the scheduled change. */
-    bringForward({ minDwell = minDwellDefault } = {}) {
+    bringForward({ minDwell = effectiveMinDwell() } = {}) {
       if (holdForInterval || isDue() || dwell < minDwell) return false;
       broughtForward = true;
       return true;
@@ -397,11 +403,11 @@ export function createShuffleTimer({
       }
       const bar = Math.floor((beats - startBeats) / 4);
       if (aligned) {
-        if (deferred || dwell < minDwellDefault) return false;
+        if (deferred || dwell < effectiveMinDwell()) return false;
         const confidence8 = music.phraseConfidence8 ?? music.phraseConfidence;
         const confidence16 = music.phraseConfidence16 ?? music.phraseConfidence;
         const snap = barsWanted >= 16 && confidence16 >= 0.5 ? 16
-          : (barsWanted >= 8 && confidence8 >= 0.5 ? 8 : 4);
+          : (barsWanted >= 8 && confidence8 >= 0.5 ? 8 : (barsWanted < 4 ? 2 : 4));
         const downbeat = music.beatInBar === 1 || music.barCrossed;
         const absoluteBar = Number.isInteger(music.bar) ? music.bar : music.barInPhrase;
         const boundary = downbeat && absoluteBar !== lastDownbeat && (music.barInPhrase - 1) % snap === 0;
@@ -415,7 +421,7 @@ export function createShuffleTimer({
           && elapsed + next * (music.bpm ?? 0) / 240 >= threshold;
       }
       lastDownbeat = null;
-      if (deferred || dwell < minDwellDefault) return false;
+      if (deferred || dwell < effectiveMinDwell()) return false;
       const crossed = bar > lastBar;
       lastBar = bar;
       return bar >= barsWanted && crossed;

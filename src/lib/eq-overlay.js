@@ -18,6 +18,7 @@ import { ProfileStorageBudgetError } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import {
   EQ_DEFAULT_Q, EQ_HPF_MAX_HZ, EQ_HPF_MIN_HZ, EQ_LPF_MAX_HZ, EQ_LPF_MIN_HZ,
+  EQ_PASS_SLOPES, normalizeEqPassSlope,
 } from './eq-curve.js';
 
 // The studio styles live in ../styles/eq.css. Vite turns this eager glob into
@@ -226,6 +227,17 @@ function curveSelection(curve, eqState) {
   return 'manual';
 }
 
+function isEqCurveFlat(value) {
+  if (!value || typeof value !== 'object') return true;
+  if (Math.abs(Number(value.preamp) || 0) > 0.01) return false;
+  if ((Number(value.highPassHz) || 0) > 0 || (Number(value.lowPassHz) || 0) > 0) return false;
+  if (Array.isArray(value.bands) && value.bands.some((v) => Math.abs(Number(v) || 0) > 0.01)) return false;
+  if (Array.isArray(value.q) && value.q.some((v, index) => (
+    Math.abs((Number(v) || EQ_DEFAULT_Q[index]) - EQ_DEFAULT_Q[index]) > 0.004
+  ))) return false;
+  return true;
+}
+
 export function curveAfterEqInput(value, { kind, index = -1, gain }) {
   const curve = normalizeEqCurve(value);
   // Preamp is a master headroom/level control, not a frequency-shape edit.
@@ -237,6 +249,9 @@ export function curveAfterEqInput(value, { kind, index = -1, gain }) {
   const presetId = key ? curve.presetId : 'manual';
   if (kind === 'highPass' || kind === 'lowPass') {
     return normalizeEqCurve({ ...curve, [`${kind}Hz`]: gain, presetId });
+  }
+  if (kind === 'passSlope') {
+    return normalizeEqCurve({ ...curve, passSlope: normalizeEqPassSlope(gain), presetId });
   }
   const values = kind === 'q' ? curve.q : curve.bands;
   if (Number.isInteger(index) && index >= 0 && index < values.length) values[index] = gain;
@@ -284,12 +299,22 @@ function buildOverlay() {
         <label for="eq-preset-select">Preset</label>
         <select id="eq-preset-select" data-eq-preset aria-label="Equalizer preset"></select>
         <button class="btn" type="button" data-eq-act="edit-preset" aria-pressed="false" hidden>Edit preset</button>
-        <button class="btn" type="button" data-eq-act="reset">Reset to flat</button>
+        <button class="btn" type="button" data-eq-act="reset" disabled>Reset to flat</button>
+        <div class="eq-slope-group" role="group" aria-label="High-pass and low-pass filter slope" data-eq-slope-group>
+          <span class="eq-slope-label">Filter slope</span>
+          <button class="btn eq-slope-btn" type="button" data-eq-slope="12" aria-pressed="true"
+            title="12 dB/oct gentle rolloff (2nd-order Butterworth)">12 dB</button>
+          <button class="btn eq-slope-btn" type="button" data-eq-slope="24" aria-pressed="false"
+            title="24 dB/oct steep rolloff (4th-order Butterworth)">24 dB</button>
+          <button class="btn eq-slope-btn" type="button" data-eq-slope="48" aria-pressed="false"
+            title="48 dB/oct Brickwall (8th-order Butterworth) - harsh cut for hiss and rumble">Brickwall</button>
+        </div>
       </div>
       <div class="eq-preset-row">
         <label for="eq-preset-name">Preset name</label>
-        <input id="eq-preset-name" type="text" data-eq-preset-name maxlength="${MAX_EQ_PRESET_NAME}" />
-        <button class="btn" type="button" data-eq-act="new-preset">Save new preset</button>
+        <input id="eq-preset-name" type="text" data-eq-preset-name maxlength="${MAX_EQ_PRESET_NAME}"
+          autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+        <button class="btn" type="button" data-eq-act="new-preset" disabled>Save new preset</button>
         <button class="btn" type="button" data-eq-act="rename-preset" disabled>Rename preset</button>
         <button class="btn btn-danger-subtle" type="button" data-eq-act="delete-preset" disabled>Delete preset</button>
       </div>
@@ -308,7 +333,7 @@ function buildOverlay() {
         </div>
         <div class="eq-station-controls">
           <label for="eq-station-filter">Filter stations</label>
-          <input id="eq-station-filter" type="search" />
+          <input id="eq-station-filter" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
           <label for="eq-station-preset">Use preset</label>
           <select id="eq-station-preset"></select>
           <button type="button" class="btn" data-eq-act="apply-stations" disabled>Apply to selected</button>
@@ -370,9 +395,15 @@ function buildOverlay() {
   const action = (name) => root.querySelector(`[data-eq-act="${name}"]`);
   const select = root.querySelector('[data-eq-preset]');
   const nameInput = root.querySelector('[data-eq-preset-name]');
+  const newPresetButton = action('new-preset');
+  const resetButton = action('reset');
   const deleteButton = action('delete-preset');
   const renameButton = action('rename-preset');
   const editButton = action('edit-preset');
+  const slopeButtons = EQ_PASS_SLOPES.map((slope) => ({
+    slope,
+    el: root.querySelector(`[data-eq-slope="${slope}"]`),
+  })).filter((entry) => entry.el);
   const assignedRow = root.querySelector('[data-eq-assigned]');
   const assignedName = root.querySelector('[data-eq-assigned-name]');
   const bypass = root.querySelector('[data-eq-bypass]');
@@ -481,7 +512,7 @@ function buildOverlay() {
       curve.highPassHz > 0 ? `high-pass ${formatCutoffHz(curve.highPassHz)}` : '',
       curve.lowPassHz > 0 ? `low-pass ${formatCutoffHz(curve.lowPassHz)}` : '',
     ].filter(Boolean);
-    const suffix = filters.length ? `, ${filters.join(', ')}` : '';
+    const suffix = filters.length ? `, ${filters.join(', ')} at ${curve.passSlope} dB/oct` : '';
     responseWrap.setAttribute('aria-label', `Equalizer response: low ${low} dB, mid ${mid} dB, high ${high} dB${suffix}`);
   }
 
@@ -543,6 +574,15 @@ function buildOverlay() {
     return options;
   }
 
+  function syncPresetNameButtons(eq = loadEqState()) {
+    const key = customEqPresetKey(curve.presetId);
+    const custom = key && eq.customPresets[key];
+    const trimmed = nameInput.value.trim();
+    newPresetButton.disabled = !trimmed || Boolean(custom && trimmed === custom.name);
+    renameButton.disabled = !custom || !trimmed || trimmed === custom.name;
+    deleteButton.disabled = !custom;
+  }
+
   function renderPresetControls(eq) {
     select.replaceChildren(...presetGroups(eq));
     select.value = curveSelection(curve, eq);
@@ -554,8 +594,7 @@ function buildOverlay() {
     editButton.textContent = editKey ? 'Done editing' : 'Edit preset';
     editButton.setAttribute('aria-pressed', String(Boolean(editKey)));
     nameInput.value = custom?.name || '';
-    renameButton.disabled = !custom;
-    deleteButton.disabled = !custom;
+    syncPresetNameButtons(eq);
     assignedRow.hidden = !assigned;
     assignedName.textContent = assigned ? `Using preset ${assigned.name} for this station` : '';
   }
@@ -578,7 +617,11 @@ function buildOverlay() {
     const hasGain = eqCurveHasGain(curve);
     bypass.disabled = !hasGain;
     bypass.checked = hasGain && Boolean(curve.bypassed);
-    action('reset').disabled = locked;
+    resetButton.disabled = locked || isEqCurveFlat(curve);
+    for (const { slope, el } of slopeButtons) {
+      el.disabled = locked;
+      el.setAttribute('aria-pressed', String(curve.passSlope === slope));
+    }
     for (const slider of root.querySelectorAll('input[data-kind]')) {
       const { kind, index } = slider.dataset;
       const value = kind === 'preamp' ? curve.preamp : (kind === 'q' ? curve.q[index] : curve.bands[index]);
@@ -790,6 +833,24 @@ function buildOverlay() {
     preview(next);
     return true;
   }
+
+  function applySlope(nextSlope) {
+    if (isLocked()) return false;
+    const normalized = normalizeEqPassSlope(nextSlope);
+    if (normalized === curve.passSlope) return false;
+    const next = curveAfterEqInput(curve, { kind: 'passSlope', gain: normalized });
+    if (!editKey && customEqPresetKey(next.presetId)) next.presetId = 'manual';
+    preview(next);
+    persistNow();
+    const label = normalized === 48 ? 'Brickwall 48 dB per octave' : `${normalized} dB per octave`;
+    announce(`Filter slope ${label}.`);
+    return true;
+  }
+
+  for (const { slope, el } of slopeButtons) {
+    el.addEventListener('click', () => applySlope(slope));
+  }
+  nameInput.addEventListener('input', () => syncPresetNameButtons());
 
   root.addEventListener('dblclick', (event) => {
     const cutoffEl = event.target?.closest?.('[data-eq-cutoff]');
@@ -1071,7 +1132,7 @@ function buildOverlay() {
     if (!save(eq)) return;
     editKey = '';
     refreshFromStorage();
-    action('new-preset').focus();
+    (newPresetButton.disabled ? nameInput : newPresetButton).focus();
     announce('Custom preset deleted.');
   });
 
@@ -1181,7 +1242,14 @@ function buildOverlay() {
   }
 
   root.querySelector('[data-eq-act="close"]').addEventListener('click', () => close());
-  root.addEventListener('click', (event) => { if (event.target === root) close(); });
+  let pressedInside = false;
+  root.addEventListener('pointerdown', (event) => { pressedInside = event.target !== root; });
+  root.addEventListener('mousedown', (event) => { pressedInside = event.target !== root; });
+  root.addEventListener('click', (event) => {
+    const fromInside = pressedInside;
+    pressedInside = false;
+    if (event.target === root && !fromInside) close();
+  });
   document.addEventListener('keydown', onKeyDown);
   unsubscribers.push(subscribe('current-item', loadCurrent));
   unsubscribers.push(subscribe('favorites-change', loadCurrent));

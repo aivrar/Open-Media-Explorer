@@ -1,6 +1,6 @@
 import { computerArtSource, computerArtworkTile, loadArtworkImage, peekComputerArtUrl } from '../lib/artwork.js';
 import { discNumber, durationTooltip, entrySearch, pluralCount, totalLengthText } from '../lib/computer-catalog.js';
-import { COMPUTER_OFFLINE_TOOLTIP } from '../lib/computer-play.js';
+import { COMPUTER_OFFLINE_TOOLTIP, isComputerShuffleScopeActive } from '../lib/computer-play.js';
 import { mountComputerWindow } from './computer-window.js';
 import { mountComputerTable, trackColumns } from './computer-table.js';
 import { computerFileStar, computerGroupStar } from './computer-star.js';
@@ -259,11 +259,20 @@ export function mountAlbumPage(host, album, {
   const { tile, dispose } = computerCover(doc, album, { priority: 30, loadImage });
   const details = element(doc, 'div', 'computer-album-details');
   const actions = element(doc, 'div', 'computer-album-actions');
+  const scope = { kind: 'album', key: `album:${album.key}`, label: `Album: ${album.title}` };
   const play = element(doc, 'button', 'btn btn-primary', 'Play');
-  const shuffle = element(doc, 'button', 'btn', 'Shuffle');
+  const shuffle = element(doc, 'button', 'btn computer-shuffle-btn', 'Shuffle');
   play.type = shuffle.type = 'button';
   play.addEventListener('click', () => onPlay(0));
   shuffle.addEventListener('click', () => onPlay(Math.floor(Math.random() * album.tracks.length), { shuffle: true }));
+  function syncShuffle() {
+    const active = isComputerShuffleScopeActive(scope);
+    if (active) shuffle.classList?.add?.('is-active');
+    else shuffle.classList?.remove?.('is-active');
+    shuffle.setAttribute('aria-pressed', String(active));
+    shuffle.title = active ? `Shuffling ${album.title}` : `Shuffle ${album.title}`;
+  }
+  syncShuffle();
   const star = computerGroupStar(doc, album.tracks, 'album');
   actions.append(play, shuffle, star.button);
   const albumTitle = element(doc, 'h2', 'computer-detail-title', album.title);
@@ -289,7 +298,7 @@ export function mountAlbumPage(host, album, {
 
   const table = mountComputerTable(page, {
     columns: trackColumns(album), label: 'Album tracks', layout: 'tracks',
-    onPlay, currentId, technical, windowOptions, offline, onOffline,
+    onPlay: (index) => onPlay(index), currentId, technical, windowOptions, offline, onOffline,
   });
   const tracks = album.tracks.map((entry, index) => ({ entry, index, disc: discNumber(entry) }));
   const showDiscs = tracks[0]?.disc !== tracks.at(-1)?.disc;
@@ -313,6 +322,7 @@ export function mountAlbumPage(host, album, {
     viewport: table.viewport,
     focusedRow: table.focusedRow,
     markPlaying: table.markPlaying,
+    syncShuffle,
     markFavorites() { star.sync(); table.markFavorites(); },
     destroy() { dispose?.(); table.destroy(); page.remove(); },
   };

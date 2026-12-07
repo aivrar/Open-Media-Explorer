@@ -90,6 +90,8 @@ def handle_browser_action(handler, server, body: dict) -> dict:
             return server.BROWSER_HOST.set_muted(bool(body.get("muted")))
         if action == "volume":
             return server.BROWSER_HOST.set_volume(body.get("volume"), cmd_seq=body.get("seq"))
+        if action == "seek":
+            return server.BROWSER_HOST.seek_media(body.get("position"), cmd_seq=body.get("seq"))
         if action == "adblock":
             return server.BROWSER_HOST.set_adblock(bool(body.get("enabled", True)))
         if action == "bounds":

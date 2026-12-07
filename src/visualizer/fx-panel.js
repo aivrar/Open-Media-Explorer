@@ -148,7 +148,8 @@ export function showFxSwitches(panel, {
   panel.timingField.select.value = String(timing);
   panel.intensityField.select.value = intensity;
   panel.flashField.box.checked = flash;
-  for (const node of [panel.shuffleField.box, panel.timingField.select, panel.intensityField.select, panel.flashField.box]) node.disabled = !on;
+  for (const node of [panel.shuffleField.box, panel.intensityField.select, panel.flashField.box]) node.disabled = !on;
+  panel.timingField.select.disabled = !on || !shuffle;
   for (const button of panel.densityButtons) {
     button.setAttribute('aria-pressed', button.getAttribute('data-density') === density ? 'true' : 'false');
     button.disabled = !on || !shuffle;
@@ -165,14 +166,14 @@ export function showFxSwitches(panel, {
  * capped (chosen ones the step-down's cap leaves out).
  */
 export function renderFx(panel, {
-  on, chosen, drawn: drawnNow, failed: failedNow, items, byId, loadFailed, entry, most, capped,
+  on, chosen, drawn: drawnNow, failed: failedNow, items, byId, loadFailed, loading = false, entry, most, capped,
 }) {
   const ids = chosen;
   const drawn = on ? drawnNow : [];
   let text = '';
   if (on) {
     if (loadFailed) text = FX_TEXT.failed;
-    else if (!items) text = FX_TEXT.loading;
+    else if (!items) text = loading ? FX_TEXT.loading : '';
     else text = drawn.length ? `Effects: ${drawn.map((id) => byId.get(id)?.label || id).join(', ')}` : FX_TEXT.none;
   }
   if (panel.line.textContent !== text) panel.line.textContent = text;
@@ -297,8 +298,10 @@ export function wireFxPanel(panel, listen, on) {
   listen(panel.master.box, 'change', () => on.master(panel.master.box.checked));
   listen(panel.shuffleField.box, 'change', () => {
     on.shuffle(panel.shuffleField.box.checked);
-    // The pool and the density are the shuffle's: greyed with it.
-    for (const button of [...panel.densityButtons, ...panel.poolButtons]) button.disabled = !panel.master.box.checked || !panel.shuffleField.box.checked;
+    // The pool, timing and density are the shuffle's: grayed with it.
+    const shuffleOff = !panel.master.box.checked || !panel.shuffleField.box.checked;
+    panel.timingField.select.disabled = shuffleOff;
+    for (const button of [...panel.densityButtons, ...panel.poolButtons]) button.disabled = shuffleOff;
   });
   for (const button of panel.densityButtons) {
     listen(button, 'click', () => on.density?.(button.getAttribute('data-density')));

@@ -823,3 +823,125 @@ test('draggable HPF and LPF handles update audio, curve, readouts, presets, keyb
     assert.equal(hpReadout.textContent, 'Off');
   });
 });
+
+test('filter slope buttons update response curve, persist across presets, and respect lock state', () => {
+  withOverlay(({ action, op, current }) => {
+    const root = openEqOverlay();
+    const slope12 = op('[data-eq-slope="12"]');
+    const slope24 = op('[data-eq-slope="24"]');
+    const slope48 = op('[data-eq-slope="48"]');
+    const hp = op('[data-eq-cutoff="highPass"]');
+    const curvePath = op('[data-eq-response]');
+
+    hp.dataset.eqCutoff = 'highPass';
+    hp.closest = (selector) => selector === '[data-eq-cutoff]' ? hp : null;
+
+    assert.equal(slope12.getAttribute('aria-pressed'), 'true');
+    assert.equal(slope24.getAttribute('aria-pressed'), 'false');
+    assert.equal(slope48.getAttribute('aria-pressed'), 'false');
+
+    // Enable HPF at 250 Hz, then switch slope from 12 dB to 48 dB Brickwall.
+    fire(root, 'keydown', hp, { key: 'End' }); // 600 Hz
+    flushEqPersistence();
+    const path12 = curvePath.getAttribute('d');
+
+    slope48.dispatchEvent(new Event('click'));
+    assert.equal(loadEqState().global.passSlope, 48);
+    assert.equal(slope48.getAttribute('aria-pressed'), 'true');
+    assert.equal(slope12.getAttribute('aria-pressed'), 'false');
+    assert.notEqual(curvePath.getAttribute('d'), path12, 'Brickwall 48 dB changes the drawn response curve');
+    assert.match(op('[data-eq-announcement]').textContent, /brickwall 48 db/i);
+
+    // Custom preset saves and restores passSlope.
+    const nameInput = op('[data-eq-preset-name]');
+    nameInput.value = 'Brickwall Hiss Cut';
+    nameInput.dispatchEvent(new Event('input'));
+    action('new-preset').dispatchEvent(new Event('click'));
+    const entry = Object.entries(loadEqState().customPresets).find(([, p]) => p.name === 'Brickwall Hiss Cut');
+    assert.ok(entry);
+    assert.equal(entry[1].passSlope, 48);
+
+    // Assigning a preset locks the slope buttons until Edit preset is active.
+    saveEqState(setStationEqPreset(loadEqState(), [current.id], customEqPresetId(entry[0])));
+    emit('eq-scope-change');
+    assert.equal(slope12.disabled, true);
+    assert.equal(slope24.disabled, true);
+    assert.equal(slope48.disabled, true);
+    slope24.dispatchEvent(new Event('click'));
+    assert.equal(loadEqState().customPresets[entry[0]].passSlope, 48);
+  });
+});
+
+test('dragging from inside the EQ modal onto the backdrop does not close it, while direct backdrop click closes it', () => {
+  withOverlay(({ op }) => {
+    const root = openEqOverlay();
+    const inner = op('[data-eq-preset-name]');
+
+    // Press inside modal, drag out, release on backdrop -> stays open!
+    fire(root, 'pointerdown', inner);
+    fire(root, 'mousedown', inner);
+    fire(root, 'click', root);
+    assert.notEqual(root.removed, true, 'drag from inside to backdrop must not close the modal');
+
+    // Direct press and click on backdrop -> closes!
+    fire(root, 'pointerdown', root);
+    fire(root, 'mousedown', root);
+    fire(root, 'click', root);
+    assert.equal(root.removed, true, 'direct backdrop click closes the modal');
+  });
+});
+
+test('Reset to flat and Save/Rename preset buttons disable when no-op and update live, and text inputs disable autofill', () => {
+  const overlaySource = readFileSync(new URL('../src/lib/eq-overlay.js', import.meta.url), 'utf8');
+  const eqCss = readFileSync(new URL('../src/styles/eq.css', import.meta.url), 'utf8');
+  const baseCss = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  assert.match(
+    overlaySource,
+    /id="eq-preset-name"[^>]*autocomplete="off"[^>]*autocorrect="off"[^>]*autocapitalize="off"[^>]*spellcheck="false"/,
+    'preset name input disables browser autofill and spellcheck',
+  );
+  assert.match(eqCss, /\.eq-modal select option:disabled\s*\{[^}]*background-color:\s*var\(--bg-elev-2\);[^}]*color:\s*var\(--text-mute\);/);
+  assert.match(baseCss, /\[data-theme='studio'\][\s\S]*?color-scheme:\s*dark;/);
+  assert.match(baseCss, /\.modal select option:disabled[\s\S]*?color:\s*var\(--text-mute\);/);
+
+  withOverlay(({ action, op, change }) => {
+    openEqOverlay();
+    const resetBtn = action('reset');
+    const newPresetBtn = action('new-preset');
+    const renameBtn = action('rename-preset');
+    const nameInput = op('[data-eq-preset-name]');
+
+    // Fresh flat curve: Reset to flat is disabled; empty name disables Save new preset & Rename.
+    assert.equal(resetBtn.disabled, true, 'Reset to flat disabled when curve is flat');
+    assert.equal(newPresetBtn.disabled, true, 'Save new preset disabled when name is empty');
+    assert.equal(renameBtn.disabled, true, 'Rename preset disabled when no custom preset selected');
+
+    // Non-flat curve enables Reset to flat; Reset disables it again.
+    change(3);
+    assert.equal(resetBtn.disabled, false, 'Reset to flat enabled when band has gain');
+    resetBtn.dispatchEvent(new Event('click'));
+    assert.equal(resetBtn.disabled, true, 'Reset to flat disabled again after reset');
+
+    // Typing whitespace keeps Save new preset disabled; typing a name enables it live.
+    nameInput.value = '   ';
+    nameInput.dispatchEvent(new Event('input'));
+    assert.equal(newPresetBtn.disabled, true);
+    nameInput.value = 'Warm Radio';
+    nameInput.dispatchEvent(new Event('input'));
+    assert.equal(newPresetBtn.disabled, false);
+
+    // After saving, both Save new preset and Rename stay disabled until the user changes the name.
+    newPresetBtn.dispatchEvent(new Event('click'));
+    assert.equal(nameInput.value, 'Warm Radio');
+    assert.equal(newPresetBtn.disabled, true, 'Save new preset disabled when custom preset name is unchanged');
+    assert.equal(renameBtn.disabled, true, 'Rename disabled when name is unchanged');
+    nameInput.value = 'Warm Radio 2';
+    nameInput.dispatchEvent(new Event('input'));
+    assert.equal(newPresetBtn.disabled, false, 'Save new preset enabled when name is changed');
+    assert.equal(renameBtn.disabled, false, 'Rename enabled when name is changed');
+    nameInput.value = '';
+    nameInput.dispatchEvent(new Event('input'));
+    assert.equal(newPresetBtn.disabled, true);
+    assert.equal(renameBtn.disabled, true);
+  });
+});

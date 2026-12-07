@@ -4,7 +4,7 @@ import { createFlashLedger } from '../src/visualizer/flash-limiter.js';
 
 import { createAudioSignal } from '../src/lib/audio-signal.js';
 import {
-  VISUALIZER_FAVOURITES_MAX, normalizeVisualizerExtras, normalizeVisualizerFavourites, parseVisualizerFavourite,
+  VISUALIZER_FAVOURITES_MAX, VISUALIZER_SHUFFLE_BARS, normalizeVisualizerExtras, normalizeVisualizerFavourites, parseVisualizerFavourite,
 } from '../src/lib/visualizer-settings.js';
 import { normalizeSettings } from '../src/lib/state.js';
 import { LOOP_MODES } from '../src/visualizer/loop.js';
@@ -186,6 +186,35 @@ test('timing: every N bars on the beat clock when the tempo is sure, on a bar li
   assert.ok(Math.abs(due - 32) < 0.05, `16 bars at 120 BPM: ${due}`);
   assert.equal(timer.byClock, true);
   assert.equal(timer.step(due + 5, at120(due + 5), 0.9), true, 'stays due until restarted');
+  // 2 and 4 bars use scaled dwell floors (3 s and 7 s) so they switch on beat.
+  for (const [bars, expected] of [[2, 4], [4, 8]]) {
+    const fastTimer = createShuffleTimer({ bars });
+    const fastDue = runTimer(fastTimer, 0, 60, at120, 0.9);
+    assert.ok(Math.abs(fastDue - expected) < 0.05, `${bars} bars at 120 BPM: ${fastDue}`);
+    assert.equal(fastTimer.byClock, true);
+  }
+  // FX timer (minDwell 6 s) keeps its 6 s floor for 4 bars and scales to 3 s for 2 bars.
+  const at180 = (t) => t * 3; // 180 BPM: a bar every 1.333 s (4 bars = 5.33 s, 2 bars = 2.67 s)
+  const fx4 = createShuffleTimer({ bars: 4, minDwell: 6, maxDwell: 90 });
+  const fx4Due = runTimer(fx4, 0, 30, at180, 0.9);
+  assert.ok(fx4Due >= 6 && fx4Due <= 7.4, `FX 4 bars keeps 6 s dwell floor: ${fx4Due}`);
+  const fx2 = createShuffleTimer({ bars: 2, minDwell: 6, maxDwell: 90 });
+  const fx2Due = runTimer(fx2, 0, 30, at180, 0.9);
+  assert.ok(fx2Due >= 3 && fx2Due <= 4.1, `FX 2 bars uses 3 s dwell floor: ${fx2Due}`);
+  // bringForward uses the scaled dwell floor by default while keeping 20 s for 8/16/32.
+  const bf2 = createShuffleTimer({ bars: 2 });
+  runTimer(bf2, 0, 2.5, at120, 0);
+  assert.equal(bf2.bringForward(), false, '2 bars bringForward waits for 3 s');
+  runTimer(bf2, 2.51, 3.1, at120, 0);
+  assert.equal(bf2.bringForward(), true, '2 bars bringForward fires at 3 s');
+  const bf4 = createShuffleTimer({ bars: 4 });
+  runTimer(bf4, 0, 6.5, at120, 0);
+  assert.equal(bf4.bringForward(), false, '4 bars bringForward waits for 7 s');
+  runTimer(bf4, 6.51, 7.1, at120, 0);
+  assert.equal(bf4.bringForward(), true, '4 bars bringForward fires at 7 s');
+  const bf8 = createShuffleTimer({ bars: 8 });
+  runTimer(bf8, 0, 10, at120, 0);
+  assert.equal(bf8.bringForward(), false, '8 bars bringForward still waits for 20 s');
   // 8 bars (16 s) is under the shortest stay: the first bar line after 20 s.
   const short = createShuffleTimer({ bars: 8 });
   const shortDue = runTimer(short, 0, 200, at120, 0.9);
@@ -203,7 +232,7 @@ test('timing: every N bars on the beat clock when the tempo is sure, on a bar li
 });
 
 test('timing: without a sure tempo, the time N bars take at 120 BPM; nothing counted while no sound plays', () => {
-  for (const [bars, seconds] of [[8, 20], [16, 32], [32, 64]]) {
+  for (const [bars, seconds] of [[2, 4], [4, 8], [8, 20], [16, 32], [32, 64]]) {
     const timer = createShuffleTimer({ bars });
     assert.equal(timer.fallbackSeconds(), seconds);
     const due = runTimer(timer, 0, 300, () => Number.NaN, 0.2);
@@ -326,8 +355,9 @@ test('the slice 4 settings: defaults, checked values, kept by normalizeSettings'
     visualizerClipMode, visualizerClipStyle, visualizerClipSource, visualizerClipSources, visualizerClipQuery, visualizerClipPool, visualizerClipSaved,
     visualizerClipHidden, visualizerClipBars, visualizerClipBlend, visualizerClipBlendAmount, visualizerClipFit,
     visualizer3dOn, visualizer3dSources, visualizer3dStyle, visualizer3dDance, visualizer3dMorph, visualizer3dPool, visualizer3dBars,
-    visualizer3dOpacity, visualizer3dQuery, visualizer3dSaved, visualizer3dHidden, visualizerOverlayMotion, ...slice4
+    visualizer3dOpacity, visualizer3dQuery, visualizer3dSaved, visualizer3dHidden, visualizerOverlayMotion, visualizerOverlayTiming, ...slice4
   } = normalizeVisualizerExtras({});
+  assert.equal(visualizerOverlayTiming, 'scene', 'the overlay shuffle changes with the scene until a bar count is chosen');
   assert.equal(visualizerOverlayMotion, 'gentle', 'the overlays move gently until another Motion is chosen');
   assert.deepEqual(
     [visualizer3dOn, visualizer3dSources, visualizer3dStyle, visualizer3dDance, visualizer3dMorph, visualizer3dPool, visualizer3dBars,
@@ -375,6 +405,10 @@ test('the slice 4 settings: defaults, checked values, kept by normalizeSettings'
     visualizerPanelOpen: true, visualizerShuffle: true, visualizerShufflePool: 'favourites', visualizerShuffleCost: 'light', visualizerShuffleBars: '32', visualizerFavourites: ['plasma:1'], visualizerNoticeSeen: true,
   });
   assert.deepEqual([kept.visualizerPanelOpen, kept.visualizerShuffle, kept.visualizerShufflePool, kept.visualizerShuffleCost, kept.visualizerShuffleBars, kept.visualizerFavourites, kept.visualizerNoticeSeen], [true, true, 'favourites', 'light', 32, ['plasma:1'], true]);
+  assert.deepEqual(VISUALIZER_SHUFFLE_BARS, [2, 4, 8, 16, 32]);
+  for (const [input, expected] of [[2, 2], ['2', 2], [4, 4], ['4', 4]]) {
+    assert.equal(normalizeVisualizerExtras({ visualizerShuffleBars: input }).visualizerShuffleBars, expected);
+  }
 });
 
 /* ---------------- In the tab ---------------- */
@@ -883,6 +917,17 @@ test('shuffle settings: favourites only, the cost filter, change every N bars, a
   controls.shuffleCost.value = 'light';
   controls.shuffleCost.dispatchEvent(new Event('change'));
   assert.deepEqual(m.saved.at(-1), { visualizerShuffleCost: 'light', visualizerShuffleCostPicked: true });
+  assert.deepEqual(controls.shuffleBars.children.map((opt) => [opt.value, opt.textContent]), [
+    ['2', '2 bars'], ['4', '4 bars'], ['8', '8 bars'], ['16', '16 bars'], ['32', '32 bars'],
+  ]);
+  controls.shuffleBars.value = '2';
+  controls.shuffleBars.dispatchEvent(new Event('change'));
+  assert.deepEqual(m.saved.at(-1), { visualizerShuffleBars: 2 });
+  assert.equal(session.shuffleTimer.bars, 2);
+  controls.shuffleBars.value = '4';
+  controls.shuffleBars.dispatchEvent(new Event('change'));
+  assert.deepEqual(m.saved.at(-1), { visualizerShuffleBars: 4 });
+  assert.equal(session.shuffleTimer.bars, 4);
   controls.shuffleBars.value = '32';
   controls.shuffleBars.dispatchEvent(new Event('change'));
   assert.deepEqual(m.saved.at(-1), { visualizerShuffleBars: 32 });
@@ -1222,4 +1267,98 @@ test('favourites-only shuffle with no favourites says so and does not show the s
   await m.play(40000);
   assert.ok(session.shuffleStats.changes >= 1);
   session.destroy();
+});
+
+test('panel audit fixes: Picture quality summary, notice panel hiding, askScene while stopped, fpsToggle immediate readout, live 3D brightness, and external applySettings', async () => {
+  const headText = (head) => head.children.map((node) => node.textContent).join(' ');
+  // 1. Declining notice keeps #viz-panel hidden while !started and askScene updates sceneList while !started.
+  const stopped = await mount({ seen: false, settings: { visualizerPanelOpen: true } });
+  assert.equal(stopped.controls.panel.hidden, true, 'panel hidden before notice is accepted');
+  assert.equal(stopped.root.classList.contains('viz-panel-open'), false);
+  stopped.apply({ visualizerScene: 'tunnel' });
+  assert.equal(stopped.controls.sceneButton.children[0].textContent, byId.get('tunnel').name, 'askScene updates sceneList while stopped');
+  stopped.session.notice.buttons.decline.dispatchEvent(new Event('click'));
+  assert.equal(stopped.controls.panel.hidden, true, 'panel stays hidden after declining notice');
+  stopped.session.notice.buttons.start.dispatchEvent(new Event('click'));
+  assert.equal(stopped.controls.panel.hidden, false, 'panel opens once started');
+  assert.equal(stopped.root.classList.contains('viz-panel-open'), true);
+  // Opening notice again from panel and declining hides #viz-panel until started again.
+  stopped.controls.noticeLine.dispatchEvent(new Event('click'));
+  stopped.session.notice.buttons.decline.dispatchEvent(new Event('click'));
+  assert.equal(stopped.controls.panel.hidden, true, 'panel hidden after declining re-opened notice');
+  stopped.session.destroy();
+
+  // 2. Picture quality dropdown updates Picture section summary immediately, and fpsToggle updates readout immediately.
+  const m = await mount({ settings: { visualizerPanelOpen: true, visualizerQuality: 'medium', visualizerFps: 30 } });
+  const { session, controls } = m;
+  const pictureHead = controls.sectionHeads.find((head) => head.children[0].textContent === 'Picture');
+  assert.equal(pictureHead.children[1].textContent, 'Medium, 30 fps');
+  controls.qualitySelect.value = 'high';
+  controls.qualitySelect.dispatchEvent(new Event('change'));
+  assert.equal(pictureHead.children[1].textContent, 'High, 30 fps', `Picture summary updated immediately: ${headText(pictureHead)}`);
+
+  // Live brightness drag dims 3D overlay canvas immediately while still/at rest and stays dimmed across frames while dragging.
+  session.model3d.setOn(true);
+  assert.ok(session.model3d.canvas, '3D overlay canvas created');
+  session.model3d.canvas.getContext = () => new FakeGL();
+  controls.brightSlider.value = '50';
+  controls.brightSlider.dispatchEvent(new Event('input'));
+  assert.equal(session.model3d.canvas.style.opacity, '0.5', '3D overlay dimmed live while dragging brightness');
+  m.start();
+  await m.play(100);
+  assert.equal(session.model3d.canvas.style.opacity, '0.5', 'frames during drag do not overwrite live 3D brightness');
+
+  // External applySettings syncs visualizerFolded and active overlay set, styles, glow, and motion.
+  const fxIndex = controls.sectionHeads.findIndex((head) => head.children[0].textContent === 'Effects');
+  assert.equal(controls.sectionBodies[fxIndex].hidden, false);
+  m.apply({
+    visualizerFolded: ['fx'],
+    visualizerOverlays: true,
+    visualizerOverlayShuffle: false,
+    visualizerOverlaySet: ['color_strobe'],
+    visualizerOverlaySetAll: ['color_strobe'],
+  });
+  assert.equal(controls.sectionBodies[fxIndex].hidden, true, 'external visualizerFolded folded the section');
+  assert.equal(controls.sectionHeads[fxIndex].getAttribute('aria-expanded'), 'false');
+  await m.until(() => session.overlays.chosen.some((item) => item.id === 'color_strobe'), 'initial external overlay set applied');
+  // Now update overlay set, styles, glow, and motion externally while overlays are already on.
+  m.apply({
+    visualizerOverlaySet: ['color_strobe', 'petals'],
+    visualizerOverlaySetAll: ['color_strobe', 'petals'],
+    visualizerOverlayStyles: { color_strobe: 1 },
+    visualizerOverlayGlow: true,
+    visualizerOverlayMotion: 'roll',
+  });
+  await m.until(() => session.overlays.chosen.some((item) => item.id === 'petals'), 'external overlay set update applied while on');
+  const strobeRow = session.overlays.rows.find((row) => row.id === 'color_strobe');
+  assert.equal(strobeRow.style.value, '1', 'external visualizerOverlayStyles synced');
+  assert.equal(controls.overlaysGlow.checked, true);
+  assert.equal(controls.overlaysMotion.value, 'roll');
+  session.destroy();
+
+  // fpsToggle updates readout.hidden directly even when saveSettings does not echo synchronously.
+  const vis = fakeDocWithElements(LAYOUT);
+  const noEchoHarness = createClockHarness();
+  const signal = createAudioSignal({
+    source: { isPlaying: () => false, isAudible: () => true, getAnalyser: () => null, getVolume: () => 1, release() {} },
+    doc: vis.doc,
+    ...noEchoHarness.io,
+  });
+  const gl = new FakeGL();
+  const root = new FakeNodeEl('div');
+  const noEcho = mountVisualizer(root, {
+    signal,
+    getSettings: () => normalizeSettings({ visualizerNoticeSeen: true, visualizerShowFps: false }),
+    saveSettings: () => {},
+    win: fakeResizeObserverWin(fakeMotion(false)),
+    doc: vis.doc,
+    createContext: () => ({ gl, mode: 'webgl2' }),
+    loopOptions: noEchoHarness.io,
+    flashLedger: createFlashLedger(),
+  });
+  assert.equal(noEcho.controls.readout.hidden, true);
+  noEcho.controls.fpsToggle.checked = true;
+  noEcho.controls.fpsToggle.dispatchEvent(new Event('change'));
+  assert.equal(noEcho.controls.readout.hidden, false, 'readout unhidden immediately without subscribe echo');
+  noEcho.destroy();
 });

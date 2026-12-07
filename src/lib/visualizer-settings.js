@@ -191,7 +191,7 @@ export function normalizeVisualizerFavourites(value) {
 export const VISUALIZER_SHUFFLE_POOLS = Object.freeze(['all', 'favourites']);
 export const VISUALIZER_SHUFFLE_COSTS = Object.freeze(['light', 'medium', 'all']);
 export const DEFAULT_VISUALIZER_SHUFFLE_COST = 'medium'; // light and medium scenes
-export const VISUALIZER_SHUFFLE_BARS = Object.freeze([8, 16, 32]);
+export const VISUALIZER_SHUFFLE_BARS = Object.freeze([2, 4, 8, 16, 32]);
 export const DEFAULT_VISUALIZER_SHUFFLE_BARS = 16;
 
 /** Post effects (visualizer/fx-chain.js). Off unless switched on; when on,
@@ -200,6 +200,16 @@ export const VISUALIZER_FX_INTENSITIES = Object.freeze(['subtle', 'normal', 'str
 /** The overlay shuffle's densities (visualizer/overlay-density.js
  *  OVERLAY_DENSITY_MODES; kept here too: this file imports nothing). */
 export const VISUALIZER_OVERLAY_DENSITIES = Object.freeze(['normal', 'wild']);
+/** When the overlay shuffle changes them: with the scene (or every 8 bars in
+ *  Wild), or every N bars. */
+export const VISUALIZER_OVERLAY_TIMINGS = Object.freeze(['scene', 2, 4, 8, 16, 32]);
+export const DEFAULT_VISUALIZER_OVERLAY_TIMING = 'scene';
+/** 'scene' or 2 | 4 | 8 | 16 | 32 (number or numeric string; else 'scene'). */
+export function normalizeVisualizerOverlayTiming(value) {
+  if (value === 'scene') return 'scene';
+  const bars = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return typeof bars === 'number' && VISUALIZER_OVERLAY_TIMINGS.includes(bars) ? bars : DEFAULT_VISUALIZER_OVERLAY_TIMING;
+}
 /** How the overlay sheets move (visualizer/overlay-motion.js
  *  OVERLAY_MOTION_MODES; kept here too: this file imports nothing). Shuffle
  *  rolls a cinematic one at every new overlay set. */
@@ -211,7 +221,7 @@ export function normalizeVisualizerOverlayMotion(value) {
 }
 export const DEFAULT_VISUALIZER_FX_INTENSITY = 'normal';
 /** When the FX shuffle changes them: with each scene, or every N bars. */
-export const VISUALIZER_FX_TIMINGS = Object.freeze(['scene', 4, 8, 16]);
+export const VISUALIZER_FX_TIMINGS = Object.freeze(['scene', 2, 4, 8, 16]);
 export const DEFAULT_VISUALIZER_FX_TIMING = 'scene';
 
 /** The post effects chosen by hand (ids, at most VISUALIZER_FX_MAX). */
@@ -506,7 +516,7 @@ export function normalizeVisualizerClipStyle(value) {
   return VISUALIZER_CLIP_STYLE_CHOICES.includes(value) ? value : DEFAULT_VISUALIZER_CLIP_STYLE;
 }
 export const VISUALIZER_CLIP_POOLS = Object.freeze(['search', 'saved']);
-export const VISUALIZER_CLIP_BARS = Object.freeze([8, 16, 32]);
+export const VISUALIZER_CLIP_BARS = Object.freeze([2, 4, 8, 16, 32]);
 export const VISUALIZER_CLIP_SAVED_MAX = 64;
 export const VISUALIZER_CLIP_HIDDEN_MAX = 256;
 export const DEFAULT_VISUALIZER_CLIP_MODE = 'scenes';
@@ -590,7 +600,8 @@ export const VISUALIZER_3D_DANCES = Object.freeze([
 ]);
 export const VISUALIZER_3D_MORPHS = Object.freeze(['pulse', 'wave', 'twist', 'crystal', 'morph', 'clean']);
 export const VISUALIZER_3D_POOLS = Object.freeze(['search', 'saved']);
-export const VISUALIZER_3D_BARS = Object.freeze([8, 16, 32]);
+export const VISUALIZER_3D_BARS = Object.freeze([2, 4, 8, 16, 32]);
+export const DEFAULT_VISUALIZER_3D_BARS = 16;
 export const VISUALIZER_3D_OPACITY_MIN = 30;
 export const VISUALIZER_3D_OPACITY_MAX = 100;
 export const VISUALIZER_3D_OPACITY_STEP = 5;
@@ -669,7 +680,7 @@ function visualizer3dFields(value) {
     visualizer3dDance: choiceOrShuffle(value.visualizer3dDance, VISUALIZER_3D_DANCES, 'shuffle'),
     visualizer3dMorph: choiceOrShuffle(value.visualizer3dMorph, VISUALIZER_3D_MORPHS, 'pulse'),
     visualizer3dPool: VISUALIZER_3D_POOLS.includes(value.visualizer3dPool) ? value.visualizer3dPool : 'search',
-    visualizer3dBars: VISUALIZER_3D_BARS.includes(bars) ? bars : 16,
+    visualizer3dBars: VISUALIZER_3D_BARS.includes(bars) ? bars : DEFAULT_VISUALIZER_3D_BARS,
     visualizer3dOpacity: normalizeVisualizer3dOpacity(value.visualizer3dOpacity),
     visualizer3dQuery: typeof value.visualizer3dQuery === 'string' ? value.visualizer3dQuery.trim().slice(0, MODEL3D_QUERY_MAX) : '',
     visualizer3dSaved: normalizeVisualizer3dSaved(value.visualizer3dSaved),
@@ -690,7 +701,7 @@ function normalizeFxTiming(value) {
  *    visualizerShuffle        scene shuffle on (default off)
  *    visualizerShufflePool    'all' | 'favourites'
  *    visualizerShuffleCost    'light' | 'medium' (light and medium) | 'all'
- *    visualizerShuffleBars    8 | 16 | 32 bars between changes
+ *    visualizerShuffleBars    2 | 4 | 8 | 16 | 32 bars between changes
  *    visualizerFavourites     see normalizeVisualizerFavourites; only the
  *                             ones release 0.1.12 reads as they are
  *    visualizerFavouritesAll  every favourite, in order, as this build
@@ -700,7 +711,7 @@ function normalizeFxTiming(value) {
  *    visualizerFx             post effects on (default off)
  *    visualizerFxShuffle      the FX shuffle picks them (default on)
  *    visualizerFxIntensity    'subtle' | 'normal' | 'strong'
- *    visualizerFxTiming       'scene' | 4 | 8 | 16 bars
+ *    visualizerFxTiming       'scene' | 2 | 4 | 8 | 16 bars
  *    visualizerFxFlash        the global beat flash, limited (default off)
  *    visualizerFxSet          the effects chosen by hand (ids)
  *    visualizerFxFavourites   saved effect sets (see
@@ -713,6 +724,7 @@ function normalizeFxTiming(value) {
  *    visualizerOverlayShuffle the overlay shuffle picks them (default on)
  *    visualizerOverlayDensity how full its sets are: 'normal' | 'wild'
  *                             (visualizer/overlay-density.js; default normal)
+ *    visualizerOverlayTiming  'scene' | 2 | 4 | 8 | 16 | 32 bars between sets
  *    visualizerOverlaySet     the overlays chosen by hand (saved tokens) that
  *                             release 0.1.12 reads as they are
  *    visualizerOverlaySetAll  the whole set chosen by hand
@@ -745,7 +757,7 @@ function normalizeFxTiming(value) {
  *    visualizerClipPool       'search' (Free-Flow) | 'saved' (My Clips)
  *    visualizerClipSaved      My Clips (normalizeVisualizerClipSaved)
  *    visualizerClipHidden     clip ids hidden by hand
- *    visualizerClipBars       8 | 16 | 32 bars between clips
+ *    visualizerClipBars       2 | 4 | 8 | 16 | 32 bars between clips
  *    visualizer3d*            3D Overlays (visualizer3dFields): on, sources,
  *                             look, dance, morph, pool, bars, strength,
  *                             query, My 3D Models, hidden ids */
@@ -777,6 +789,7 @@ export function normalizeVisualizerExtras(source = {}) {
     visualizerOverlays: value.visualizerOverlays === true,
     visualizerOverlayShuffle: value.visualizerOverlayShuffle !== false,
     visualizerOverlayDensity: VISUALIZER_OVERLAY_DENSITIES.includes(value.visualizerOverlayDensity) ? value.visualizerOverlayDensity : 'normal',
+    visualizerOverlayTiming: normalizeVisualizerOverlayTiming(value.visualizerOverlayTiming),
     ...overlaySet,
     visualizerOverlayGlow: value.visualizerOverlayGlow === true,
     visualizerOverlayStyles: normalizeVisualizerOverlayStyles(value.visualizerOverlayStyles),

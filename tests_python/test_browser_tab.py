@@ -16,6 +16,7 @@ import worldmedia_server
 from worldmedia_browser import (
     NativeBrowserHost,
     normalize_eq_curve_payload,
+    normalize_seek_seconds,
     normalize_volume_pct,
     youtube_thumbnail_for_url,
 )
@@ -317,6 +318,40 @@ class BrowserAudioHttpTests(unittest.TestCase):
             r6 = conn.getresponse()
             r6.read()
             self.assertEqual(r6.status, 400)
+
+            # Seek action validates non-negative seconds over authenticated POST.
+            seek_body = json.dumps({"action": "seek", "position": 125.5, "seq": 2}).encode("utf-8")
+            conn.request(
+                "POST",
+                "/api/v1/browser/action",
+                body=seek_body,
+                headers={
+                    "X-WorldMedia-Token": token,
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "Content-Type": "application/json",
+                },
+            )
+            r7 = conn.getresponse()
+            payload7 = json.loads(r7.read())
+            self.assertEqual(r7.status, 200)
+            self.assertTrue(payload7["ok"])
+            self.assertAlmostEqual(payload7["data"]["media_position"], 125.5, places=2)
+
+            for bad_pos in (-5, True, "bad", None):
+                bad_seek = json.dumps({"action": "seek", "position": bad_pos}).encode("utf-8")
+                conn.request(
+                    "POST",
+                    "/api/v1/browser/action",
+                    body=bad_seek,
+                    headers={
+                        "X-WorldMedia-Token": token,
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Content-Type": "application/json",
+                    },
+                )
+                r_bad = conn.getresponse()
+                r_bad.read()
+                self.assertEqual(r_bad.status, 400, f"expected 400 for seek position {bad_pos!r}")
             conn.close()
         finally:
             server.shutdown()
@@ -331,6 +366,7 @@ class BrowserEqAndHandoffTests(unittest.TestCase):
             "q": [0.01, 50, "x"],
             "highPassHz": 9999,
             "lowPassHz": 200,
+            "passSlope": 48,
             "bypassed": False,
         })
         self.assertEqual(curve["preamp"], 6.0)
@@ -340,10 +376,15 @@ class BrowserEqAndHandoffTests(unittest.TestCase):
         self.assertEqual(curve["q"][1], 8.0)
         self.assertEqual(curve["highPassHz"], 600)
         self.assertEqual(curve["lowPassHz"], 1000)
+        self.assertEqual(curve["passSlope"], 48)
         self.assertFalse(curve["bypassed"])
         legacy = normalize_eq_curve_payload({"bypassed": False})
         self.assertEqual(legacy["highPassHz"], 0)
         self.assertEqual(legacy["lowPassHz"], 0)
+        self.assertEqual(legacy["passSlope"], 12)
+        self.assertEqual(normalize_eq_curve_payload({"passSlope": 24})["passSlope"], 24)
+        self.assertEqual(normalize_eq_curve_payload({"passSlope": True})["passSlope"], 12)
+        self.assertEqual(normalize_eq_curve_payload({"passSlope": 96})["passSlope"], 12)
 
     def test_pause_media_auto_mutes_when_browser_still_reports_audio(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -507,6 +548,158 @@ class BrowserEqAndHandoffTests(unittest.TestCase):
             self.assertTrue(any("setVolume(35)" in s for s in fake_core.scripts))
             host.shutdown(timeout=0.2)
 
+    def test_browser_timeline_sync_seek_projection_and_navigation_reset(self) -> None:
+        self.assertEqual(normalize_seek_seconds(0), 0.0)
+        self.assertEqual(normalize_seek_seconds(123.5), 123.5)
+        self.assertEqual(normalize_seek_seconds("42.25"), 42.25)
+        for bad in (True, False, -0.1, -5, "soon", float("nan"), float("inf"), float("-inf"), None):
+            with self.assertRaises(ValueError, msg=f"must reject {bad!r}"):
+                normalize_seek_seconds(bad)
+
+        class FakeCore:
+            def __init__(self) -> None:
+                self.Source = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+                self.DocumentTitle = "Movie - YouTube"
+                self.CanGoBack = False
+                self.CanGoForward = False
+                self.scripts: list[str] = []
+
+            def ExecuteScriptAsync(self, script: str) -> None:
+                self.scripts.append(script)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            host = NativeBrowserHost(Path(tmp))
+            fake_core = FakeCore()
+            host._core = fake_core
+            poll_calls = []
+
+            def fake_run_on_ui(fn, wait=False, timeout=2.0):
+                if fn == host._poll_media_volume_on_ui:
+                    poll_calls.append(True)
+                    with host._lock:
+                        host._vol_poll_inflight = False
+                    return True
+                fn()
+                return True
+
+            host._run_on_ui = fake_run_on_ui
+
+            # Mark Browser ready and playing in the background (visible=False, playing_audio=True).
+            with host._lock:
+                host._state["ready"] = True
+                host._state["visible"] = False
+                host._state["playing_audio"] = True
+                host._state["url"] = fake_core.Source
+                host._last_vol_poll_at = 0.0
+
+            gen0 = host._seek_cmd_gen
+            rev0 = host.state()["rev"]
+            self.assertEqual(len(poll_calls), 1, "state() should poll while playing audio in background")
+
+            # Report finite seekable video at 1200s / 7200s at 1.5x rate.
+            host._apply_page_playback_report(
+                {
+                    "position": 1200.0,
+                    "duration": 7200.0,
+                    "paused": False,
+                    "live": False,
+                    "seekable": True,
+                    "rate": 1.5,
+                },
+                gen0,
+            )
+            st1 = host.state()
+            self.assertGreater(st1["rev"], rev0)
+            self.assertEqual(st1["media_duration"], 7200.0)
+            self.assertTrue(st1["media_seekable"])
+            self.assertFalse(st1["media_live"])
+            self.assertFalse(st1["media_paused"])
+            self.assertEqual(st1["media_rate"], 1.5)
+
+            # Simulate 2 seconds elapsed since sample: state() projects forward by 2 * 1.5 = 3s.
+            with host._lock:
+                host._media_sample_mono = time.monotonic() - 2.0
+            projected = host.state()["media_position"]
+            self.assertGreaterEqual(projected, 1202.8)
+            self.assertLessEqual(projected, 1203.5)
+
+            # Projection delta clamps at 3.0s so a stalled poll cannot overshoot wildly.
+            with host._lock:
+                host._media_sample_mono = time.monotonic() - 60.0
+            clamped_proj = host.state()["media_position"]
+            self.assertAlmostEqual(clamped_proj, 1204.5, places=1)
+
+            # Projection clamps to duration.
+            with host._lock:
+                host._state["media_position"] = 7199.0
+                host._media_sample_mono = time.monotonic() - 10.0
+            self.assertEqual(host.state()["media_position"], 7200.0)
+
+            # Paused playback does not project forward.
+            host._apply_page_playback_report(
+                {
+                    "position": 500.0,
+                    "duration": 7200.0,
+                    "paused": True,
+                    "live": False,
+                    "seekable": True,
+                    "rate": 1.0,
+                },
+                gen0,
+            )
+            with host._lock:
+                host._media_sample_mono = time.monotonic() - 5.0
+            self.assertEqual(host.state()["media_position"], 500.0)
+
+            # Seek updates optimistic position, bumps rev, dispatches seekTo, and clamps to duration.
+            rev_before_seek = host.state()["rev"]
+            st_seek = host.seek_media(300.0, cmd_seq=5)
+            self.assertGreater(st_seek["rev"], rev_before_seek)
+            self.assertAlmostEqual(st_seek["media_position"], 300.0, places=2)
+            self.assertTrue(any("seekTo(300.000)" in s for s in fake_core.scripts))
+            gen_after_seek = host._seek_cmd_gen
+
+            # Out-of-order cmd_seq is dropped.
+            fake_core.scripts.clear()
+            st_stale_seq = host.seek_media(100.0, cmd_seq=2)
+            self.assertAlmostEqual(st_stale_seq["media_position"], 300.0, places=2)
+            self.assertEqual(fake_core.scripts, [])
+
+            # Stale report from older seek_gen OR within settle window is ignored.
+            host._apply_page_playback_report(
+                {"position": 500.0, "duration": 7200.0, "paused": False, "live": False, "seekable": True, "rate": 1.0},
+                gen_after_seek - 1,
+            )
+            self.assertAlmostEqual(host.state()["media_position"], 300.0, places=2)
+            host._apply_page_playback_report(
+                {"position": 505.0, "duration": 7200.0, "paused": False, "live": False, "seekable": True, "rate": 1.0},
+                gen_after_seek,
+            )
+            self.assertAlmostEqual(host.state()["media_position"], 300.0, places=2)
+
+            # Once settle window expires, live stream report applies cleanly.
+            with host._lock:
+                host._seek_settle_until = 0.0
+            host._apply_page_playback_report(
+                {"position": 42.0, "duration": 0.0, "paused": False, "live": True, "seekable": False, "rate": 1.0},
+                gen_after_seek,
+            )
+            st_live = host.state()
+            self.assertTrue(st_live["media_live"])
+            self.assertFalse(st_live["media_seekable"])
+            self.assertEqual(st_live["media_duration"], 0.0)
+            self.assertEqual(st_live["media_position"], 42.0)
+
+            # Navigation to a different URL resets timeline state.
+            fake_core.Source = "https://www.youtube.com/watch?v=oHg5SJYRHA0"
+            host._on_source_changed(fake_core, None)
+            st_nav = host.state()
+            self.assertIsNone(st_nav["media_position"])
+            self.assertIsNone(st_nav["media_duration"])
+            self.assertFalse(st_nav["media_seekable"])
+            self.assertFalse(st_nav["media_live"])
+            host.shutdown(timeout=0.2)
+
 
 class CachePolicyTests(unittest.TestCase):
     def test_prune_removes_old_disposable_files_but_never_touches_state_or_cookies(self) -> None:
@@ -645,6 +838,9 @@ class BrowserScriptLoaderTests(unittest.TestCase):
                 self.assertEqual(getattr(worldmedia_browser, constant), loaded)
         self.assertIn("resumeLast", worldmedia_browser._RESUME_MEDIA_SCRIPT)
         self.assertIn("__wmBrowserMedia", worldmedia_browser._BROWSER_EQ_SCRIPT)
+        self.assertIn("getPlaybackState", worldmedia_browser._BROWSER_EQ_SCRIPT)
+        self.assertIn("seekTo", worldmedia_browser._BROWSER_EQ_SCRIPT)
+        self.assertIn("playback", worldmedia_browser._MEDIA_META_SCRIPT)
 
 
 if __name__ == "__main__":

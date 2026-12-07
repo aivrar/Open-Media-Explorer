@@ -291,6 +291,7 @@ export function createFxFlow(extras, panel, deps) {
       items: s.items,
       byId: s.byId,
       loadFailed: s.failed,
+      loading: Boolean(s.loading),
       entry: deps.entryOf(deps.current()),
       most: fxMaxNow(),
       capped: s.capped,
@@ -628,6 +629,48 @@ export function createFxFlow(extras, panel, deps) {
     if (s.on && s.shuffleOn && fxReady() && !deps.favouritesOnly()) newFx(true);
   }
 
+  /** Follow settings loaded elsewhere without writing them back. */
+  function applySettings(more) {
+    if (more.visualizerFxShuffle !== s.shuffleOn) {
+      s.shuffleOn = more.visualizerFxShuffle;
+      if (!s.shuffleOn) cancelAutomaticFx();
+      timer.restart();
+      reroll.reset();
+    }
+    if (more.visualizerFxTiming !== s.timing) {
+      s.timing = more.visualizerFxTiming;
+      if (s.timing !== 'scene') timer.setBars(s.timing);
+      timer.restart();
+    }
+    const intensityChanged = more.visualizerFxIntensity !== s.intensity;
+    if (intensityChanged) s.intensity = more.visualizerFxIntensity;
+    s.flash = more.visualizerFxFlash;
+    s.favourites = more.visualizerFxFavourites;
+    s.pool = more.visualizerFxPool;
+    const nextDensity = normalizeFxDensity(more.visualizerFxDensity);
+    const densityChanged = nextDensity !== s.density;
+    if (densityChanged) {
+      s.density = nextDensity;
+      reroll.reset();
+    }
+    const setChanged = JSON.stringify(more.visualizerFxSet) !== JSON.stringify(s.set);
+    if (setChanged) s.set = more.visualizerFxSet;
+    const onChanged = more.visualizerFx !== s.on;
+    if (onChanged) setFxOn(more.visualizerFx, { save: false });
+    showFxChoice();
+    if (!onChanged && s.on && fxReady()) {
+      if (setChanged) {
+        changeFx(comboFor(s.set, { fresh: intensityChanged }));
+      } else if (intensityChanged) {
+        if (s.shuffleOn && !deps.entryOf(deps.current())?.fxNone) newFx(true);
+        else changeFx(comboFor(s.chosen, { fresh: true }));
+      } else if (densityChanged && s.shuffleOn && !deps.favouritesOnly()) {
+        newFx(true);
+      }
+      if (setChanged || intensityChanged || densityChanged) deps.redrawIfHeld();
+    }
+  }
+
   /** The panel's switches (fx-panel.js wireFxPanel). */
   const handlers = {
     master: (on) => setFxOn(on),
@@ -706,6 +749,7 @@ export function createFxFlow(extras, panel, deps) {
     setFxOn,
     rerollFxSettings,
     setFxDensity,
+    applySettings,
     queueFx,
     cancelAutomaticFx,
   };

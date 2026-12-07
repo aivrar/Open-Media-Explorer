@@ -17,9 +17,9 @@ import {
 import { artworkInitials, initialsHue } from './initials.js';
 import { createBrowserAudioBridge } from './browser-audio.js';
 import {
-  cancelPendingBrowserVolumeSync, fetchBrowserAudioPcm, getBrowserState, inferredWebArtworkUrl,
-  isBrowserAudible, makeLiveBrowserItem, pauseBrowserMedia, safeBrowserArtworkUrl, shortStableHash,
-  subscribeBrowserState, syncBrowserEq, syncBrowserVolume,
+  cancelPendingBrowserSeek, cancelPendingBrowserVolumeSync, fetchBrowserAudioPcm, getBrowserState,
+  getBrowserTimeline, inferredWebArtworkUrl, isBrowserAudible, makeLiveBrowserItem, pauseBrowserMedia,
+  safeBrowserArtworkUrl, shortStableHash, subscribeBrowserState, syncBrowserEq, syncBrowserVolume,
 } from './browser-client.js';
 import { clampVolume } from './volume-stepper.js';
 import { getEffectiveEq, loadEqState } from './eq-store.js';
@@ -50,7 +50,7 @@ function browserSiteLabel(rawUrl) {
 export function createPlayerBrowserSync(ctx) {
   const {
     shared, setStationImageShown, isSilent, setMeta, syncFavButton, setTitleLine, syncVolumeUi,
-    audioSignal, stop,
+    syncBrowserTimeline, audioSignal, stop,
   } = ctx;
   // The player bar and its elements (player-ui.js bindElements).
   let bar = null;
@@ -67,6 +67,41 @@ export function createPlayerBrowserSync(ctx) {
   let browserBarOwned = false;
   let browserBarUrl = '';
   let lastEmittedBrowserLeading = false;
+  let browserTimelineTimer = 0;
+
+  function stopBrowserTimelineTimer() {
+    if (browserTimelineTimer) {
+      clearInterval(browserTimelineTimer);
+      browserTimelineTimer = 0;
+    }
+  }
+
+  function syncBrowserTimelineLoop() {
+    if (!isBrowserLeadingBar()) {
+      stopBrowserTimelineTimer();
+      return;
+    }
+    const bt = getBrowserTimeline();
+    const shouldTick = !bt.paused && (bt.seekable || bt.live);
+    if (!shouldTick) {
+      stopBrowserTimelineTimer();
+      return;
+    }
+    if (!browserTimelineTimer) {
+      browserTimelineTimer = setInterval(() => {
+        if (!isBrowserLeadingBar()) {
+          stopBrowserTimelineTimer();
+          return;
+        }
+        const cur = getBrowserTimeline();
+        if (cur.paused || (!cur.seekable && !cur.live)) {
+          stopBrowserTimelineTimer();
+        }
+        syncBrowserTimeline?.('browser-tick');
+      }, 250);
+      browserTimelineTimer?.unref?.();
+    }
+  }
 
   function notifyBrowserBarChange() {
     const leading = isBrowserLeadingBar();
@@ -78,6 +113,8 @@ export function createPlayerBrowserSync(ctx) {
   function claimAudioFocusForNative() {
     browserBarOwned = false;
     browserBarUrl = '';
+    stopBrowserTimelineTimer();
+    cancelPendingBrowserSeek();
     notifyBrowserBarChange();
     emit(BROWSER_YIELD_HOME);
     const bState = getBrowserState();
@@ -211,6 +248,7 @@ export function createPlayerBrowserSync(ctx) {
     const bState = getBrowserState();
     const browserLeading = isBrowserLeadingBar();
     if (!browserLeading && shared.currentItem) {
+      stopBrowserTimelineTimer();
       lastBrowserArtUrl = '';
       if (bar.classList.contains('is-browser-playing')) setMeta(shared.currentItem);
       return;
@@ -284,6 +322,8 @@ export function createPlayerBrowserSync(ctx) {
         elements.artInitials.hidden = false;
       }
     }
+    syncBrowserTimeline?.('browser-bar');
+    syncBrowserTimelineLoop();
   }
 
   /** The item the player bar's star is for: the current item, or the page the
@@ -314,6 +354,8 @@ export function createPlayerBrowserSync(ctx) {
     browserStoppedNeedsEdge = true;
     browserBarOwned = false;
     browserBarUrl = '';
+    stopBrowserTimelineTimer();
+    cancelPendingBrowserSeek();
     notifyBrowserBarChange();
     void pauseBrowserMedia();
     syncIdleOrBrowserBar();
@@ -325,6 +367,8 @@ export function createPlayerBrowserSync(ctx) {
     browserBarOwned = false;
     browserBarUrl = '';
     lastBrowserArtUrl = '';
+    stopBrowserTimelineTimer();
+    cancelPendingBrowserSeek();
   }
 
   function ownsBrowserBar() {
@@ -369,7 +413,7 @@ export function createPlayerBrowserSync(ctx) {
         }
       }
       notifyBrowserBarChange();
-      if (
+      const metaChanged = (
         next.playing_audio !== previous?.playing_audio
         || next.muted !== previous?.muted
         || next.volume !== previous?.volume
@@ -381,9 +425,22 @@ export function createPlayerBrowserSync(ctx) {
         || next.artist !== previous?.artist
         || next.eq_status !== previous?.eq_status
         || next.eq_reason !== previous?.eq_reason
-      ) {
+      );
+      const timelineChanged = (
+        next.media_position !== previous?.media_position
+        || next.media_duration !== previous?.media_duration
+        || next.media_paused !== previous?.media_paused
+        || next.media_live !== previous?.media_live
+        || next.media_seekable !== previous?.media_seekable
+        || next.media_rate !== previous?.media_rate
+        || next.media_sample_seq !== previous?.media_sample_seq
+      );
+      if (metaChanged) {
         syncIdleOrBrowserBar();
         audioSignal.refresh();
+      } else if (timelineChanged) {
+        if (isBrowserLeadingBar()) syncBrowserTimeline?.('browser-timeline');
+        syncBrowserTimelineLoop();
       }
     });
   }

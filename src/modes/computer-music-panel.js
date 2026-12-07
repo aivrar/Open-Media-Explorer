@@ -344,7 +344,10 @@ export function mountComputerMusicPanel(layout, {
     syncHeader();
     if (type === 'album') {
       details = mountAlbumPage(panel, item, {
-        ...options, onPlay: (index, opts) => play(item.tracks, index, opts),
+        ...options,
+        onPlay: (index, opts) => play(item.tracks, index, opts, {
+          kind: 'album', key: `album:${item.key}`, label: `Album: ${item.title}`,
+        }),
         scrollTop: saved?.top, restoreFocus: saved?.key == null ? undefined : saved,
       });
     } else if (type === 'folder') {
@@ -637,7 +640,13 @@ export function mountComputerMusicPanel(layout, {
 
   function playTile(type, next) {
     const entries = type === 'album' ? next.tracks : type === 'artist' ? next.songs : folderPlaybackEntries(next);
-    if (entries.length) play(entries, 0);
+    if (!entries.length) return;
+    const scope = type === 'album'
+      ? { kind: 'album', key: `album:${next.key}`, label: `Album: ${next.title}` }
+      : type === 'artist'
+        ? { kind: 'artist', key: `artist:${next.key}`, label: `Artist: ${next.title}` }
+        : { kind: 'folder', key: `folder:${next.key}`, label: `Folder: ${next.title}` };
+    play(entries, 0, undefined, scope);
   }
 
   // view: the tile view that owns the rail ('albums', 'artists', 'genres',
@@ -700,6 +709,7 @@ export function mountComputerMusicPanel(layout, {
       if (!selection && musicRail()) showIdle();
       else details?.markPlaying();
     },
+    syncShuffle: () => details?.syncShuffle?.(),
     markFavorites: () => details?.markFavorites(),
     tileActions(view) {
       const type = tileTypes[view];

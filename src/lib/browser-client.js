@@ -22,6 +22,13 @@ const DEFAULT_STATE = Object.freeze({
   muted: false,
   volume: null,
   page_volume_seq: 0,
+  media_position: null,
+  media_duration: null,
+  media_paused: false,
+  media_live: false,
+  media_seekable: false,
+  media_rate: 1,
+  media_sample_seq: 0,
   eq_status: 'idle',
   eq_reason: '',
   adblock: true,
@@ -40,6 +47,7 @@ const BACKGROUND_POLL_MS = 1500;
 const IDLE_POLL_MS = 3000;
 const EQ_SYNC_DELAY_MS = 30;
 const VOL_SYNC_DELAY_MS = 40;
+const SEEK_SYNC_DELAY_MS = 80;
 
 let state = { ...DEFAULT_STATE };
 let tabOpen = false;
@@ -58,6 +66,13 @@ let volSyncInflight = false;
 let volSyncDirty = false;
 let volCmdSeq = 0;
 let volRequestImpl = controlRequest;
+let mediaSampleAtMs = 0;
+let pendingSeekSeconds = null;
+let seekSyncTimer = 0;
+let seekSyncInflight = false;
+let seekSyncDirty = false;
+let seekCmdSeq = 0;
+let seekRequestImpl = controlRequest;
 let visibilityBound = false;
 const listeners = new Set();
 
@@ -203,6 +218,17 @@ function updateState(next) {
   }
   const previous = state;
   state = { ...DEFAULT_STATE, ...state, ...next };
+  if (
+    state.media_sample_seq !== previous.media_sample_seq
+    || state.media_position !== previous.media_position
+    || state.media_duration !== previous.media_duration
+    || state.media_paused !== previous.media_paused
+    || state.media_live !== previous.media_live
+    || state.media_seekable !== previous.media_seekable
+    || state.media_rate !== previous.media_rate
+  ) {
+    mediaSampleAtMs = state.media_position != null ? Date.now() : 0;
+  }
   if (state.ready === true || state.error) pendingNavUntil = 0;
   notify(previous);
   syncPolling();
@@ -289,6 +315,28 @@ export function isBrowserAudible() {
   return state.playing_audio === true && state.muted !== true;
 }
 
+export function getBrowserTimeline(nowMs = Date.now()) {
+  const rawDur = Number(state.media_duration);
+  const hasFiniteDur = Number.isFinite(rawDur) && rawDur > 0;
+  const live = state.media_live === true;
+  const seekable = !live && state.media_seekable === true && hasFiniteDur;
+  const duration = seekable ? rawDur : 0;
+  const rawRate = Number(state.media_rate);
+  const rate = Number.isFinite(rawRate) && rawRate > 0 ? Math.max(0.25, Math.min(4, rawRate)) : 1;
+  const rawPos = state.media_position == null ? Number.NaN : Number(state.media_position);
+  let position = Number.isFinite(rawPos) && rawPos >= 0 ? rawPos : 0;
+  const paused = state.media_paused === true || state.playing_audio !== true;
+  const advancing = !paused && state.media_position != null && (seekable || live) && mediaSampleAtMs > 0;
+  if (advancing) {
+    const dtSec = Math.max(0, Math.min(3.0, (nowMs - mediaSampleAtMs) / 1000));
+    position += dtSec * rate;
+  }
+  if (seekable && duration > 0) {
+    position = Math.max(0, Math.min(duration, position));
+  }
+  return { position, duration, paused, live, seekable, rate };
+}
+
 export function getBrowserSourceKey() {
   return `browser:${state.url || ''}`;
 }
@@ -347,12 +395,15 @@ export async function toggleBrowserPlay(play = null, requestImpl = controlReques
 
 export function syncBrowserEq(curve, requestImpl = controlRequest) {
   if (!curve || typeof curve !== 'object') return;
+  const rawSlope = typeof curve.passSlope === 'boolean' ? 12 : Number(curve.passSlope);
+  const passSlope = (rawSlope === 12 || rawSlope === 24 || rawSlope === 48) ? rawSlope : 12;
   pendingEqCurve = {
     preamp: Number(curve.preamp) || 0,
     bands: Array.from({ length: 10 }, (_, idx) => Number(curve.bands?.[idx]) || 0),
     q: Array.from({ length: 10 }, (_, idx) => Number(curve.q?.[idx]) || (idx === 0 || idx === 9 ? 1 : Math.SQRT2)),
     highPassHz: Number(curve.highPassHz) || 0,
     lowPassHz: Number(curve.lowPassHz) || 0,
+    passSlope,
     bypassed: curve.bypassed === true,
   };
   eqRequestImpl = requestImpl;
@@ -429,6 +480,70 @@ export function syncBrowserVolume(pct, requestImpl = controlRequest) {
     volSyncTimer = 0;
     flushBrowserVolume();
   }, VOL_SYNC_DELAY_MS);
+}
+
+export function cancelPendingBrowserSeek() {
+  if (seekSyncTimer) {
+    clearTimeout(seekSyncTimer);
+    seekSyncTimer = 0;
+  }
+  pendingSeekSeconds = null;
+  seekSyncDirty = false;
+}
+
+function flushBrowserSeek() {
+  if (seekSyncInflight) {
+    seekSyncDirty = true;
+    return;
+  }
+  const nextPos = pendingSeekSeconds;
+  if (nextPos === null || !state.ready) return;
+  pendingSeekSeconds = null;
+  seekSyncDirty = false;
+  seekSyncInflight = true;
+  seekCmdSeq += 1;
+  const seq = seekCmdSeq;
+  const req = seekRequestImpl;
+  void browserAction({ action: 'seek', position: nextPos, seq }, req)
+    .catch(() => {})
+    .finally(() => {
+      seekSyncInflight = false;
+      if ((seekSyncDirty || pendingSeekSeconds !== null) && !seekSyncTimer && state.ready) {
+        flushBrowserSeek();
+      }
+    });
+}
+
+export function seekBrowserMedia(seconds, { immediate = false } = {}, requestImpl = controlRequest) {
+  const raw = Number(seconds);
+  if (!Number.isFinite(raw) || raw < 0) return;
+  const dur = Number(state.media_duration);
+  const target = Number.isFinite(dur) && dur > 0 ? Math.max(0, Math.min(dur, raw)) : Math.max(0, raw);
+  pendingSeekSeconds = target;
+  seekRequestImpl = requestImpl;
+  stateSeq += 1;
+  const previous = state;
+  state = { ...state, media_position: target };
+  mediaSampleAtMs = Date.now();
+  notify(previous);
+  if (!state.ready) return;
+  if (immediate) {
+    if (seekSyncTimer) {
+      clearTimeout(seekSyncTimer);
+      seekSyncTimer = 0;
+    }
+    flushBrowserSeek();
+    return;
+  }
+  if (seekSyncInflight) {
+    seekSyncDirty = true;
+    return;
+  }
+  if (seekSyncTimer) return;
+  seekSyncTimer = setTimeout(() => {
+    seekSyncTimer = 0;
+    flushBrowserSeek();
+  }, SEEK_SYNC_DELAY_MS);
 }
 
 export async function fetchBrowserBookmarks(requestImpl = controlRequest) {

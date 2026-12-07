@@ -110,11 +110,11 @@ import {
   isBlendIn, isGpuOverlay, normalizeBlend, overlaysDrawnFor, overlaysKey,
 } from './overlay-catalog.js';
 import {
-  blendedOverlays, chosenOf, createOverlayReroll, dropBlendNotAllowed, lightestOverlays, makeOverlayLayer, manualOverlayTokens, overlayComboFrom, overlayMaxFor, overlayStateOf,
-  pickedStyleOf, pickedStylesFrom, planOverlays, toggledOverlays, withPickedStyles, withoutCapped,
-  createOverlayFavouritesState, overlayFavouriteComboFrom, overlaySourceFor,
+  applyOverlaySettings, blendedOverlays, chosenOf, createOverlayReroll, dropBlendNotAllowed, lightestOverlays, makeOverlayLayer, manualOverlayTokens, overlayComboFrom, overlayMaxFor, overlayStateOf,
+  pickedStyleOf, pickedStylesFrom, planOverlays, syncFoldedSet, toggledOverlays, withPickedStyles, withoutCapped,
+  createOverlayFavouritesState, overlayFavouriteComboFrom, overlayRerollBars, overlaySourceFor,
 } from './overlay-controller.js';
-import { normalizeOverlayDensity, overlayDensityProfile } from './overlay-density.js';
+import { normalizeOverlayDensity } from './overlay-density.js';
 import { createOverlayDrive } from './overlay-drive.js';
 import { createOverlayTrip } from './overlay-trip.js';
 import {
@@ -135,7 +135,7 @@ import {
   DEFAULT_VISUALIZER_QUALITY, DEFAULT_VISUALIZER_SHUFFLE_COST, VISUALIZER_BRIGHTNESS_MAX, VISUALIZER_BRIGHTNESS_MIN, VISUALIZER_BRIGHTNESS_STEP, VISUALIZER_FRAME_RATES,
   VISUALIZER_SHUFFLE_BARS,
   normalizeVisualizerBrightness, normalizeVisualizerExtras, normalizeVisualizerFps, normalizeVisualizerLooks,
-  normalizeVisualizerQuality, normalizeVisualizerScene, tableQuality, visualizerFavouritesToSave, visualizerOverlaySetToSave, visualizerPreset,
+  normalizeVisualizerOverlayTiming, normalizeVisualizerQuality, normalizeVisualizerScene, tableQuality, visualizerFavouritesToSave, visualizerOverlaySetToSave, visualizerPreset,
   VISUALIZER_ALL_QUALITIES, VISUALIZER_QUALITY_HIGH, VISUALIZER_QUALITY_VERY_HIGH, VISUALIZER_VERY_HIGH_PRESET,
 } from '../lib/visualizer-settings.js';
 import {
@@ -214,7 +214,7 @@ export const SHUFFLE_COST_CHOICES = Object.freeze([
 // before.
 export { FX_INTENSITY_CHOICES, FX_TEXT, FX_TIMING_CHOICES } from './fx-panel.js';
 export { FX_MAX_DWELL_S, FX_MIN_DWELL_S } from './fx-controller.js';
-export { OVERLAY_TEXT } from './overlay-panel.js';
+export { OVERLAY_TEXT, OVERLAY_TIMING_CHOICES } from './overlay-panel.js';
 /** How many scenes back previous can go with shuffle on. */
 const TRAIL_MAX = 50;
 
@@ -406,6 +406,7 @@ function buildVisualizer(root, {
   let overlaysOn = extras.visualizerOverlays;
   let overlayShuffleOn = extras.visualizerOverlayShuffle;
   let overlayDensity = extras.visualizerOverlayDensity; // overlay-density.js
+  let overlayTiming = extras.visualizerOverlayTiming;
   const overlayReroll = createOverlayReroll(); // Wild: a new set every few bars
   const overlayDrive = createOverlayDrive(); // stepped once per drawn overlay frame
   const overlayTrip = createOverlayTrip(); // the overlays' creep and hue (overhaul phase 2), the same frames
@@ -924,6 +925,7 @@ function buildVisualizer(root, {
     // (During a dip the transition owns the opacity; it ends on brightness.)
     if (!transition?.ownsOpacity) canvas.style.opacity = value >= VISUALIZER_BRIGHTNESS_MAX ? '' : String(value / 100);
     overlayLayer?.setBrightness(value >= VISUALIZER_BRIGHTNESS_MAX ? 1 : value / 100);
+    model3dFlow.setBrightness(value);
     brightSlider.value = String(value);
     brightSlider.setAttribute('aria-valuetext', `${value} percent`);
     brightValue.textContent = `${value}%`;
@@ -966,10 +968,11 @@ function buildVisualizer(root, {
     hud.setShuffle(shuffleOn && !idle);
   }
   function showPanel() {
-    panel.hidden = !panelOpen;
-    root.classList[panelOpen ? 'add' : 'remove']('viz-panel-open');
+    const shown = panelOpen && started;
+    panel.hidden = !shown;
+    root.classList[shown ? 'add' : 'remove']('viz-panel-open');
     hud.setPanel(panelOpen);
-    if (!panelOpen) sceneList.close();
+    if (!shown) sceneList.close();
   }
   showQuality();
   showFpsChoice();
@@ -1183,7 +1186,7 @@ function buildVisualizer(root, {
   function drawFrame(state, advanceWarp = false) {
     if (!renderer) return false;
     clipFlow.tick(state, { bars: driftState.bars, reducedMotion: !started || Boolean(loop?.reducedMotion) }); // Clip Scenes: once a frame
-    model3dFlow.tick(state, { bars: driftState.bars, music: () => (bridge?.music ? bridge.music() : null), brightness, reducedMotion: !started || Boolean(loop?.reducedMotion) });
+    model3dFlow.tick(state, { bars: driftState.bars, music: () => (bridge?.music ? bridge.music() : null), reducedMotion: !started || Boolean(loop?.reducedMotion) });
     // The overlays move once a frame (not again for the old scene under a
     // cross-fade), in real time, and only while the picture moves.
     if (overlayLayer?.on && !state.still && state.time !== overlayAt) {
@@ -1575,7 +1578,7 @@ function buildVisualizer(root, {
     showMood();
     // Wild overlays: a fresh set every reRollBars bars (overlay-density.js).
     const rerollOn = overlaysOn && overlayShuffleOn && started && !lost && !favouritesOnly();
-    if (overlayReroll.step(driftState.bars, rerollOn, overlayDensityProfile(overlayDensity).reRollBars) && !pendingChanges.has('overlay')) newOverlays();
+    if (overlayReroll.step(driftState.bars, rerollOn, overlayRerollBars(overlayTiming, overlayDensity)) && !pendingChanges.has('overlay')) newOverlays();
     const active = shuffleOn && started && !lost && !loop.reducedMotion && switcher?.current && !heldPreview;
     if (active && nextPick && !fxOnlyPick && switcher.stagedId !== nextPick) {
       shuffleStats.notPrepared += 1;
@@ -2257,7 +2260,7 @@ function buildVisualizer(root, {
   /** The overlays' settings as the panel shows them. */
   function showOverlayChoice() {
     showOverlaySwitches(ovPanel, {
-      on: overlaysOn, shuffle: overlayShuffleOn, density: overlayDensity, glow: overlayGlowOn, motion: overlayFavs.motion.choice,
+      on: overlaysOn, shuffle: overlayShuffleOn, density: overlayDensity, timing: overlayTiming, glow: overlayGlowOn, motion: overlayFavs.motion.choice,
     });
     summarize('ov', overlaysOn ? 'On' : 'Off');
   }
@@ -2514,7 +2517,7 @@ function buildVisualizer(root, {
     if (manual) forgetNext({ keepStageFor: sceneAsked });
     else if (nextPick === sceneAsked || switcher?.stagedId === sceneAsked) forgetNext();
     if (started || manual) shuffleTimer.restart({ hold: manual });
-    if (!started) return;
+    if (!started) { sceneList.setCurrent(sceneAsked); return; }
     // The shuffle may pick heavier scenes again. The step-down is the
     // scene's own, set when it is installed (stepDown.newScene).
     setCostCap(null);
@@ -2638,6 +2641,7 @@ function buildVisualizer(root, {
     if (save) saveSettings?.({ visualizerPanelOpen: panelOpen });
   }
   function focusPanel(open) {
+    if (!started) return;
     try { (open ? panelClose : hud.buttons.panel).focus?.(); } catch (_) {}
   }
 
@@ -2647,6 +2651,7 @@ function buildVisualizer(root, {
     if (started || !loop) return;
     started = true;
     everStarted = true;
+    showPanel();
     notice.hide();
     hud.setActive(!background);
     loop.start();
@@ -2669,6 +2674,7 @@ function buildVisualizer(root, {
     cancelTripChange();
     loop.stop();
     hud.setActive(false);
+    showPanel();
     cancelAutomaticScene();
     forgetNext();
     // A scene still loading or compiling is dropped (asked again on Continue).
@@ -2680,12 +2686,12 @@ function buildVisualizer(root, {
     showMood();
   }
   function acceptNotice() {
-    notice.hide();
     if (!noticeSeen) {
       noticeSeen = true;
       saveSettings?.({ visualizerNoticeSeen: true });
     }
     startMotion();
+    notice.hide();
   }
   /** "Not now": the picture stays still (or, the first time, the empty
    *  placeholder), with a button to start. */
@@ -2695,8 +2701,8 @@ function buildVisualizer(root, {
   }
   /** The panel's line: the notice again, everything behind it paused. */
   function showNoticeAgain() {
-    pauseMotion();
     notice.show();
+    pauseMotion();
   }
   /** The window hidden: nothing scheduled for it, whatever is running ends. */
   function onVisibility() {
@@ -2894,35 +2900,16 @@ function buildVisualizer(root, {
       showFavourites();
       poolChanged();
     }
-    if (more.visualizerFxShuffle !== fxs.shuffleOn) {
-      fxs.shuffleOn = more.visualizerFxShuffle;
-      if (!fxs.shuffleOn) fxFlow.cancelAutomaticFx();
-      fxTimer.restart();
-    }
-    if (more.visualizerFxTiming !== fxs.timing) {
-      fxs.timing = more.visualizerFxTiming;
-      if (fxs.timing !== 'scene') fxTimer.setBars(fxs.timing);
-      fxTimer.restart();
-    }
-    if (more.visualizerFxIntensity !== fxs.intensity) fxs.intensity = more.visualizerFxIntensity;
-    fxs.flash = more.visualizerFxFlash;
-    fxs.favourites = more.visualizerFxFavourites;
-    fxs.pool = more.visualizerFxPool;
-    fxs.density = more.visualizerFxDensity;
     if (more.visualizerDrift !== driftOn) setDrift(more.visualizerDrift);
     setColourTravel(more.visualizerColorTravel);
-    fxs.set = more.visualizerFxSet;
-    if (more.visualizerFx !== fxs.on) setFxOn(more.visualizerFx, { save: false });
-    showFxChoice();
-    overlayShuffleOn = more.visualizerOverlayShuffle;
-    overlayDensity = more.visualizerOverlayDensity;
-    overlayGlowOn = more.visualizerOverlayGlow;
-    overlayLayer?.setExtraGlow(extraGlowNow());
-    overlaySet = more.visualizerOverlaySetAll;
-    const overlayFavouritesChanged = overlayFavs.follow(more);
-    if (more.visualizerOverlays !== overlaysOn) setOverlaysOn(more.visualizerOverlays, { save: false });
-    showOverlayChoice();
-    if (overlayFavouritesChanged) showOverlays();
+    fxFlow.applySettings(more);
+    if (syncFoldedSet(folded, more.visualizerFolded)) showSections();
+    applyOverlaySettings(more, { on: overlaysOn, glowOn: overlayGlowOn, density: overlayDensity, timing: overlayTiming, set: overlaySet, stylePicked: overlayStylePicked, favs: overlayFavs, chosen: overlayChosen }, {
+      update: () => { overlayShuffleOn = more.visualizerOverlayShuffle; overlayDensity = more.visualizerOverlayDensity; overlayTiming = more.visualizerOverlayTiming; overlayGlowOn = more.visualizerOverlayGlow; overlaySet = more.visualizerOverlaySetAll; overlayLayer?.setExtraGlow(extraGlowNow()); },
+      setOn: (on) => setOverlaysOn(on, { save: false }), showChoice: showOverlayChoice, showOverlays, newOverlays, redrawIfHeld, resetReroll: overlayReroll.reset,
+      applySet: (set) => changeOverlays(overlayComboFor(set)),
+      reapplyStyles: () => { const combo = overlayComboFor(overlayChosen, { fresh: true }); changeOverlays(overlayChosenShuffled ? { ...combo, shuffled: true } : combo); },
+    });
     if (more.visualizerPanelOpen !== panelOpen) setPanelOpen(more.visualizerPanelOpen, { save: false });
     if (more.visualizerNoticeSeen && !noticeSeen) {
       noticeSeen = true;
@@ -3039,6 +3026,11 @@ function buildVisualizer(root, {
         if (overlaysOn && overlayShuffleOn) newOverlays();
         saveSettings?.({ visualizerOverlayDensity: overlayDensity });
       },
+      timing: (value) => {
+        const next = normalizeVisualizerOverlayTiming(value);
+        if (next === overlayTiming) return;
+        overlayTiming = next; overlayReroll.reset(); showOverlayChoice(); saveSettings?.({ visualizerOverlayTiming: overlayTiming });
+      },
       glow: (on) => {
         overlayGlowOn = on;
         overlayLayer?.setExtraGlow(extraGlowNow());
@@ -3051,7 +3043,7 @@ function buildVisualizer(root, {
       style: (id, value) => setOverlayStyle(id, value),
       star: () => { overlayFavs.toggle(overlayShuffle, overlayCombo); showOverlays(); },
       pool: (id) => { if (overlayFavs.setPool(id) && overlaysOn && overlayShuffleOn) newOverlays(); showOverlays(); },
-      applyFavourite: (entry) => { if (overlaysOn) changeOverlays(overlayFavouriteComboFrom(overlayShuffle, entry)); },
+      applyFavourite: (entry) => { if (overlaysOn) { const combo = overlayFavouriteComboFrom(overlayShuffle, entry); if (combo) changeOverlays(combo); } },
       removeFavourite: (entry) => { overlayFavs.remove(entry); showOverlays(); }, motion: (id) => { if (overlayFavs.motion.set(id)) redrawIfHeld(); },
     });
     listen(driftField.box, 'change', () => {
@@ -3072,6 +3064,7 @@ function buildVisualizer(root, {
     listen(qualitySelect, 'change', () => {
       quality = normalizeVisualizerQuality(qualitySelect.value);
       qualityPicked = true;
+      showQuality();
       stepDown.choose(drawQuality(), fps);
       budgetSteer.reset();
       setCostCap(null);
@@ -3096,7 +3089,7 @@ function buildVisualizer(root, {
       showBrightness();
       saveSettings?.({ visualizerBrightness: brightness });
     });
-    listen(fpsToggle, 'change', () => saveSettings?.({ visualizerShowFps: fpsToggle.checked }));
+    listen(fpsToggle, 'change', () => { showFps = fpsToggle.checked; showReadoutChoice(); saveSettings?.({ visualizerShowFps: showFps }); });
     listen(noticeLine, 'click', () => showNoticeAgain());
     if (doc?.addEventListener) {
       listen(doc, 'visibilitychange', onVisibility);

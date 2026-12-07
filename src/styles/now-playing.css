@@ -425,6 +425,10 @@
   padding: 0.05em 0.5em;
   color: var(--np-accent);
   font-size: 0.75em;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .np-kind,
 .np-label {

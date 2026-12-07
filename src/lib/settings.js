@@ -52,7 +52,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.23';
+const VERSION = '0.2.24';
 
 function buildModal() {
   const state = getState();
@@ -220,7 +220,7 @@ function buildModal() {
               <span class="processor-limit-hints" data-processor-limit-hints><span class="description" id="settings-processor-limit-hint" data-processor-limit-hint></span><span class="description processor-limit-note" role="status" data-processor-limit-note></span></span>
             </div>
             <input id="settings-processor-limit" type="number" data-field="processorLimit" aria-describedby="settings-processor-limit-hint"
-              min="${PROCESSOR_LIMIT_MIN}" max="${PROCESSOR_LIMIT_MAX}" step="${PROCESSOR_LIMIT_STEP}" inputmode="numeric" />
+              min="${PROCESSOR_LIMIT_MIN}" max="${PROCESSOR_LIMIT_MAX}" step="${PROCESSOR_LIMIT_STEP}" inputmode="numeric" autocomplete="off" />
           </div>
         </section>
         <section data-server-settings>
@@ -231,7 +231,7 @@ function buildModal() {
               <span class="description">Used only by World Media's localhost server. Your profile follows a saved port change; common development ports are avoided by default.</span>
             </div>
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
-              <input id="settings-server-port" type="number" min="1024" max="65535" step="1" inputmode="numeric" aria-describedby="settings-server-port-status" />
+              <input id="settings-server-port" type="number" min="1024" max="65535" step="1" inputmode="numeric" autocomplete="off" aria-describedby="settings-server-port-status" />
               <button class="btn" type="button" data-act="save-server-port">Save for next launch</button>
             </div>
           </div>
@@ -348,8 +348,8 @@ function buildModal() {
             <dialog class="pack-dialog" aria-labelledby="pack-dialog-title">
               <form novalidate>
                 <h2 id="pack-dialog-title">Export media pack</h2>
-                <label>Pack name<input name="packName" required maxlength="80" /></label>
-                <label>Description (optional)<input name="description" maxlength="240" /></label>
+                <label>Pack name<input name="packName" required maxlength="80" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" /></label>
+                <label>Description (optional)<input name="description" maxlength="240" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" /></label>
                 <p class="description">Public radio and IPTV stream parameters are kept. Addresses with credentials, opaque tokens, private hosts, or fragments are omitted.</p>
                 <fieldset><legend>Media types</legend>
                   ${[['radio','Radio'], ['tv','TV'], ['audio','Audio'], ['video','Video']].map(([value, label]) =>
@@ -981,7 +981,14 @@ function buildModal() {
     if (previousFocus?.focus) previousFocus.focus();
   }
   root.querySelector('[data-act="close"]').addEventListener('click', close);
-  root.addEventListener('click', (e) => { if (e.target === root) close(); });
+  let pressedInside = false;
+  root.addEventListener('pointerdown', (e) => { pressedInside = e.target !== root; });
+  root.addEventListener('mousedown', (e) => { pressedInside = e.target !== root; });
+  root.addEventListener('click', (e) => {
+    const fromInside = pressedInside;
+    pressedInside = false;
+    if (e.target === root && !fromInside) close();
+  });
   document.addEventListener('keydown', onKeyDown);
   root._activate = () => {
     const app = document.getElementById('app');

@@ -14,13 +14,19 @@
     'peaking', 'peaking', 'peaking', 'peaking', 'highshelf',
   ];
   const DEFAULT_Q = [1, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2, 1];
-  const PASS_Q_DB = 20 * Math.log10(Math.SQRT1_2);
+  const PASS_STAGE_COUNT = 4;
+  const PASS_SLOPES = [12, 24, 48];
+  const PASS_Q_DB = {
+    12: [Math.SQRT1_2].map((q) => 20 * Math.log10(q)),
+    24: [0.54119610, 1.30656296].map((q) => 20 * Math.log10(q)),
+    48: [0.50979558, 0.60134489, 0.89997622, 2.56291545].map((q) => 20 * Math.log10(q)),
+  };
 
-  let curve = { preamp: 0, bands: Array(10).fill(0), q: [...DEFAULT_Q], highPassHz: 0, lowPassHz: 0, bypassed: true };
+  let curve = { preamp: 0, bands: Array(10).fill(0), q: [...DEFAULT_Q], highPassHz: 0, lowPassHz: 0, passSlope: 12, bypassed: true };
   let ctx = null;
   let preamp = null;
-  let highPass = null;
-  let lowPass = null;
+  let highPassStages = [];
+  let lowPassStages = [];
   let filters = [];
   const hooked = new WeakMap();
   const sourceEntries = new Set(); // { elRef, node, bypassed }
@@ -339,8 +345,187 @@
     return getVolumeState();
   }
 
+  function pickPrimaryMedia() {
+    const all = collectLightMedia();
+    const isUsable = (el) => Boolean(
+      el
+      && (el.tagName === 'VIDEO' || el.tagName === 'AUDIO')
+      && !isPrimerSrc(el)
+      && !(el.readyState === 0 && !(Number(el.currentTime) > 0))
+    );
+    const derefUsable = (ref) => {
+      const el = ref && typeof ref.deref === 'function' ? ref.deref() : null;
+      return isUsable(el) ? el : null;
+    };
+    const videoArea = (el) => {
+      if (!el || el.tagName !== 'VIDEO' || typeof el.getBoundingClientRect !== 'function') return 0;
+      try {
+        const rect = el.getBoundingClientRect();
+        if (rect && rect.width > 0 && rect.height > 0) return rect.width * rect.height;
+      } catch (_) {}
+      return 0;
+    };
+    const candidates = all.filter(isUsable);
+    const playing = candidates.filter((el) => !el.paused && !el.ended);
+    if (playing.length > 0) {
+      const active = derefUsable(lastActiveRef);
+      if (active && !active.paused && !active.ended) return active;
+      let bestVideo = null;
+      let bestArea = -1;
+      for (const el of playing) {
+        if (el.tagName !== 'VIDEO') continue;
+        const area = videoArea(el);
+        if (bestVideo === null || area > bestArea) {
+          bestVideo = el;
+          bestArea = area;
+        }
+      }
+      if (bestVideo) return bestVideo;
+      return playing[0];
+    }
+    const hasProgressOrMeta = (el) => Boolean(
+      el && (el.readyState >= 1 || Number(el.duration) > 0 || Number(el.currentTime) > 0)
+    );
+    const pausedRef = derefUsable(lastPausedRef);
+    if (hasProgressOrMeta(pausedRef)) return pausedRef;
+    const activeRef = derefUsable(lastActiveRef);
+    if (hasProgressOrMeta(activeRef)) return activeRef;
+    let bestReady = null;
+    let bestReadyArea = -1;
+    for (const el of candidates) {
+      if (!(el.readyState >= 1 || Number(el.duration) > 0)) continue;
+      const area = el.tagName === 'VIDEO' ? videoArea(el) : -1;
+      if (bestReady === null || (el.tagName === 'VIDEO' && (bestReady.tagName !== 'VIDEO' || area > bestReadyArea))) {
+        bestReady = el;
+        bestReadyArea = area;
+      }
+    }
+    return bestReady;
+  }
+
+  function getPlaybackState() {
+    const ytPlayer = getYouTubePlayer();
+    if (
+      ytPlayer
+      && typeof ytPlayer.getCurrentTime === 'function'
+      && typeof ytPlayer.getDuration === 'function'
+    ) {
+      try {
+        const pos = Number(ytPlayer.getCurrentTime());
+        const dur = Number(ytPlayer.getDuration());
+        const videoData = typeof ytPlayer.getVideoData === 'function' ? ytPlayer.getVideoData() : null;
+        const rawState = typeof ytPlayer.getPlayerState === 'function' ? Number(ytPlayer.getPlayerState()) : NaN;
+        const playerState = Number.isFinite(rawState) ? rawState : null;
+        let video = null;
+        try {
+          video = typeof ytPlayer.querySelector === 'function' ? ytPlayer.querySelector('video') : null;
+        } catch (_) {}
+        if (!video) video = pickPrimaryMedia();
+        const unstarted = (playerState === -1 || playerState === 5)
+          && !(Number.isFinite(dur) && dur > 0)
+          && (!video || video.paused || video.ended);
+        if (!unstarted) {
+          const isLive = Boolean(videoData && videoData.isLive)
+            || !Number.isFinite(dur)
+            || (dur <= 0 && (playerState === 1 || Boolean(video && !video.paused && !video.ended)));
+          const hasFiniteDur = !isLive && Number.isFinite(dur) && dur > 0;
+          const paused = playerState !== null
+            ? (playerState !== 1)
+            : Boolean(!video || video.paused || video.ended);
+          const rawRate = typeof ytPlayer.getPlaybackRate === 'function'
+            ? Number(ytPlayer.getPlaybackRate())
+            : Number(video?.playbackRate);
+          const rate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1;
+          const safePos = Number.isFinite(pos) && pos >= 0
+            ? (hasFiniteDur ? Math.min(pos, dur) : pos)
+            : 0;
+          if (hasFiniteDur) {
+            return bare({
+              position: safePos,
+              duration: dur,
+              paused,
+              live: false,
+              seekable: true,
+              rate,
+            });
+          }
+          if (isLive) {
+            return bare({
+              position: safePos,
+              duration: 0,
+              paused,
+              live: true,
+              seekable: false,
+              rate,
+            });
+          }
+        }
+      } catch (_) {}
+    }
+
+    const el = pickPrimaryMedia();
+    if (!el) return null;
+    const rawDur = Number(el.duration);
+    const rawPos = Number(el.currentTime);
+    const hasFiniteDur = Number.isFinite(rawDur) && rawDur > 0;
+    const seekableRanges = Boolean(el.seekable && el.seekable.length > 0);
+    const isLive = rawDur === Infinity || (!hasFiniteDur && !el.paused && !el.ended);
+    const seekable = !isLive && hasFiniteDur && (!el.seekable || seekableRanges);
+    const position = Number.isFinite(rawPos) && rawPos >= 0
+      ? (hasFiniteDur ? Math.min(rawPos, rawDur) : rawPos)
+      : 0;
+    const duration = hasFiniteDur && !isLive ? rawDur : 0;
+    const paused = Boolean(el.paused || el.ended);
+    const rawRate = Number(el.playbackRate);
+    const rate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1;
+    return bare({ position, duration, paused, live: isLive, seekable, rate });
+  }
+
+  function getPlaybackStateJson() {
+    return jsonStringify(getPlaybackState());
+  }
+
+  function seekTo(seconds) {
+    const raw = Number(seconds);
+    if (!Number.isFinite(raw) || raw < 0) return getPlaybackState();
+    const ytPlayer = getYouTubePlayer();
+    if (ytPlayer && typeof ytPlayer.seekTo === 'function') {
+      try {
+        const dur = Number(typeof ytPlayer.getDuration === 'function' ? ytPlayer.getDuration() : 0);
+        const videoData = typeof ytPlayer.getVideoData === 'function' ? ytPlayer.getVideoData() : null;
+        const isLive = Boolean(videoData && videoData.isLive);
+        if (isLive) return getPlaybackState();
+        if (Number.isFinite(dur) && dur > 0) {
+          const target = Math.max(0, Math.min(dur, raw));
+          ytPlayer.seekTo(target, true);
+          return getPlaybackState();
+        }
+      } catch (_) {}
+    }
+    const el = pickPrimaryMedia();
+    if (!el) return null;
+    let minT = 0;
+    let maxT = null;
+    try {
+      if (el.seekable && el.seekable.length > 0) {
+        const s0 = Number(el.seekable.start(0));
+        const eLast = Number(el.seekable.end(el.seekable.length - 1));
+        if (Number.isFinite(s0) && s0 >= 0) minT = s0;
+        if (Number.isFinite(eLast) && eLast > minT) maxT = eLast;
+      }
+    } catch (_) {}
+    if (maxT === null) {
+      const dur = Number(el.duration);
+      if (Number.isFinite(dur) && dur > 0) maxT = dur;
+    }
+    if (maxT === null) return getPlaybackState();
+    const target = Math.max(minT, Math.min(maxT, raw));
+    try { el.currentTime = target; } catch (_) {}
+    return getPlaybackState();
+  }
+
   function getVolumeState() {
-    return bare({ seq: pageVolSeq, volume: pageVolPct, muted: pageMuted });
+    return bare({ seq: pageVolSeq, volume: pageVolPct, muted: pageMuted, playback: getPlaybackState() });
   }
 
   function getVolumeStateJson() {
@@ -436,6 +621,12 @@
     return 0;
   }
 
+  function normalizePassSlope(raw) {
+    if (typeof raw === 'boolean') return 12;
+    const num = Number(raw);
+    return PASS_SLOPES.includes(num) ? num : 12;
+  }
+
   function clampCutoff(raw, lo, hi) {
     if (typeof raw === 'boolean') return 0;
     const num = Number(raw);
@@ -458,16 +649,16 @@
     if (!AudioCtx) return null;
     ctx = new AudioCtx();
     preamp = ctx.createGain();
-    highPass = ctx.createBiquadFilter();
-    highPass.type = 'peaking';
-    highPass.frequency.value = 20;
-    highPass.Q.value = 1;
-    highPass.gain.value = 0;
-    lowPass = ctx.createBiquadFilter();
-    lowPass.type = 'peaking';
-    lowPass.frequency.value = 20000;
-    lowPass.Q.value = 1;
-    lowPass.gain.value = 0;
+    const makePassStage = (defaultHz) => {
+      const node = ctx.createBiquadFilter();
+      node.type = 'peaking';
+      node.frequency.value = defaultHz;
+      node.Q.value = 1;
+      node.gain.value = 0;
+      return node;
+    };
+    highPassStages = Array.from({ length: PASS_STAGE_COUNT }, () => makePassStage(20));
+    lowPassStages = Array.from({ length: PASS_STAGE_COUNT }, () => makePassStage(20000));
     filters = FREQS.map((freq, idx) => {
       const node = ctx.createBiquadFilter();
       node.type = TYPES[idx];
@@ -477,7 +668,7 @@
       return node;
     });
     let prev = preamp;
-    for (const node of [highPass, lowPass, ...filters]) {
+    for (const node of [...highPassStages, ...lowPassStages, ...filters]) {
       prev.connect(node);
       prev = node;
     }
@@ -553,24 +744,30 @@
     }
   }
 
-  function applyPassNode(node, activeType, hz, defaultHz, now) {
-    if (!node) return;
-    if (hz > 0) {
-      if (node.type !== activeType) {
-        node.frequency.setValueAtTime(hz, now);
-        node.Q.setValueAtTime(PASS_Q_DB, now);
-        node.gain.setValueAtTime(0, now);
-        node.type = activeType;
+  function applyPassStages(stages, activeType, hz, slope, defaultHz, now) {
+    if (!Array.isArray(stages)) return;
+    const qList = hz > 0 ? (PASS_Q_DB[slope] || PASS_Q_DB[12]) : [];
+    for (let i = 0; i < stages.length; i += 1) {
+      const node = stages[i];
+      if (!node) continue;
+      if (i < qList.length) {
+        const qDb = qList[i];
+        if (node.type !== activeType) {
+          node.frequency.setValueAtTime(hz, now);
+          node.Q.setValueAtTime(qDb, now);
+          node.gain.setValueAtTime(0, now);
+          node.type = activeType;
+        } else {
+          node.frequency.setTargetAtTime(hz, now, 0.015);
+          node.Q.setTargetAtTime(qDb, now, 0.015);
+        }
       } else {
-        node.frequency.setTargetAtTime(hz, now, 0.015);
-        node.Q.setTargetAtTime(PASS_Q_DB, now, 0.015);
+        if (node.type !== 'peaking') node.type = 'peaking';
+        node.gain.setValueAtTime(0, now);
+        node.Q.setValueAtTime(1, now);
+        node.frequency.setValueAtTime(defaultHz, now);
       }
-      return;
     }
-    if (node.type !== 'peaking') node.type = 'peaking';
-    node.gain.setValueAtTime(0, now);
-    node.Q.setValueAtTime(1, now);
-    node.frequency.setValueAtTime(defaultHz, now);
   }
 
   function applyParams() {
@@ -579,8 +776,8 @@
     const now = ctx.currentTime;
     const gain = Math.pow(10, Number(curve.preamp || 0) / 20);
     preamp.gain.setTargetAtTime(gain, now, 0.015);
-    applyPassNode(highPass, 'highpass', Number(curve.highPassHz) || 0, 20, now);
-    applyPassNode(lowPass, 'lowpass', Number(curve.lowPassHz) || 0, 20000, now);
+    applyPassStages(highPassStages, 'highpass', Number(curve.highPassHz) || 0, curve.passSlope, 20, now);
+    applyPassStages(lowPassStages, 'lowpass', Number(curve.lowPassHz) || 0, curve.passSlope, 20000, now);
     for (let i = 0; i < 10; i += 1) {
       const g = Number(curve.bands?.[i] || 0);
       const q = Number(curve.q?.[i] || DEFAULT_Q[i]);
@@ -628,6 +825,7 @@
       q: Array.from({ length: 10 }, (_, i) => Number(nextCurve.q?.[i]) || DEFAULT_Q[i]),
       highPassHz: clampCutoff(nextCurve.highPassHz, 20, 600),
       lowPassHz: clampCutoff(nextCurve.lowPassHz, 1000, 20000),
+      passSlope: normalizePassSlope(nextCurve.passSlope),
       bypassed: nextCurve.bypassed === true,
     };
     if (!isFlatBypassed(curve)) {
@@ -693,6 +891,9 @@
       setMuted,
       getVolumeState,
       getVolumeStateJson,
+      getPlaybackState,
+      getPlaybackStateJson,
+      seekTo,
       stringify: jsonStringify,
       bare,
       bareList,

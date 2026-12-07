@@ -8,13 +8,20 @@
 
 import {
   OVERLAY_BEND_OFFERED, OVERLAY_BLEND_LABELS, OVERLAY_IDS, OVERLAY_LIVELY_BLENDS, OVERLAY_MASKS, OVERLAY_MASK_LABELS,
-  OVERLAY_COMBINED_MAX, isBlendIn, isGpuOverlay, overlayCapsFor, overlayRow, overlayToken,
+  OVERLAY_COMBINED_MAX, isBlendIn, isGpuOverlay, overlayCapsFor, overlayRow, overlayToken, readOverlayToken,
 } from './overlay-catalog.js';
 import { overlaysMotionApplies } from './overlay-controller.js';
 import { OVERLAY_DENSITY_LABELS, OVERLAY_DENSITY_MODES } from './overlay-density.js';
-import { isOverlayFavourite, overlayFavouriteLabel } from './overlay-favourites.js';
+import { isOverlayFavourite, overlayFavouriteLabel, parseOverlayFavourite } from './overlay-favourites.js';
 import { OVERLAY_MOTION_MODES, OVERLAY_MOTION_ORDER } from './overlay-motion.js';
-import { VISUALIZER_OVERLAY_MOTION_SHUFFLE } from '../lib/visualizer-settings.js';
+import {
+  DEFAULT_VISUALIZER_OVERLAY_TIMING, VISUALIZER_OVERLAY_MOTION_SHUFFLE, VISUALIZER_OVERLAY_TIMINGS,
+} from '../lib/visualizer-settings.js';
+
+/** The overlay shuffle's Change overlays choices: With the scene, or every N bars. */
+export const OVERLAY_TIMING_CHOICES = Object.freeze(
+  VISUALIZER_OVERLAY_TIMINGS.map((value) => [value, value === 'scene' ? 'With the scene' : `Every ${value} bars`]),
+);
 
 /** The Motion list: Shuffle, then each mode (overlay-motion.js). */
 export const OVERLAY_MOTION_CHOICES = Object.freeze([
@@ -54,6 +61,8 @@ export const OVERLAY_TEXT = Object.freeze({
   styleAny: 'Any',
   density: 'Overlay shuffle',
   densityTitle: 'Normal: one to three overlays. Wild: fuller sets with GPU shaders, always blended in, a new set every 8 bars.',
+  timing: 'Change overlays',
+  timingTitle: 'How often overlay shuffle picks a fresh set (With the scene changes at each scene, or every 8 bars in Wild).',
   save: 'Save this overlay set',
   saved: 'Saved: click to remove this overlay set',
   saveNone: 'No overlays showing to save',
@@ -95,6 +104,8 @@ export function buildOverlayPanel({
   const densitySegments = el('div', 'viz-segments');
   densitySegments.append(...densityButtons);
   densityField.append(el('span', 'viz-label', { 'aria-hidden': 'true' }, OVERLAY_TEXT.density), densitySegments);
+  const timingField = selectField(OVERLAY_TEXT.timing, 'viz-ov-timing', OVERLAY_TIMING_CHOICES);
+  timingField.field.setAttribute('title', OVERLAY_TEXT.timingTitle);
   // Saved overlay sets (overlay-favourites.js): the shuffle's pool, the star
   // beside "New overlays now" and the saved sets as chips.
   const poolField = el('div', 'viz-field viz-ov-pool', {
@@ -172,7 +183,7 @@ export function buildOverlayPanel({
   motionField.field.setAttribute('title', OVERLAY_TEXT.motionTitle);
   motionField.select.value = 'gentle';
   const more = el('div', 'viz-section-more viz-ov-more');
-  more.append(shuffleField.field, densityField, poolField, poolNote, glowField.field, motionField.field, nowRow, favsEl, line, note, blendEl, listEl);
+  more.append(shuffleField.field, densityField, timingField.field, poolField, poolNote, glowField.field, motionField.field, nowRow, favsEl, line, note, blendEl, listEl);
   section.body.append(master.field, more);
   return {
     el,
@@ -183,6 +194,8 @@ export function buildOverlayPanel({
     shuffleField,
     densityField,
     densityButtons,
+    timingField,
+    timing: timingField.select,
     glowField,
     motionField: motionField.field,
     motionSelect: motionField.select,
@@ -218,9 +231,10 @@ export function noteBlendTaken(panel, id) {
 }
 
 /** The overlays' switches as set: on, shuffle, density ('normal' | 'wild'),
- *  extra glow, motion (the Motion chosen; none: as it is). */
+ *  timing ('scene' | 2 | 4 | 8 | 16 | 32), extra glow, motion (the Motion
+ *  chosen; none: as it is). */
 export function showOverlaySwitches(panel, {
-  on, shuffle, density = 'normal', glow, motion = null,
+  on, shuffle, density = 'normal', timing = DEFAULT_VISUALIZER_OVERLAY_TIMING, glow, motion = null,
 }) {
   if (panel.motionSelect) {
     if (motion && panel.motionSelect.value !== motion) panel.motionSelect.value = motion;
@@ -233,10 +247,15 @@ export function showOverlaySwitches(panel, {
     button.setAttribute('aria-pressed', button.getAttribute('data-density') === density ? 'true' : 'false');
     button.disabled = !on || !shuffle;
   }
+  if (panel.timing) {
+    panel.timing.value = String(timing ?? DEFAULT_VISUALIZER_OVERLAY_TIMING);
+    panel.timing.disabled = !on || !shuffle;
+  }
   for (const button of panel.poolButtons) button.disabled = !on || !shuffle;
   panel.glowField.box.checked = glow;
   panel.glowField.box.disabled = !on;
   panel.now.disabled = !on;
+  if (!on && panel.more.contains(panel.more.ownerDocument?.activeElement ?? null)) panel.master.box.focus();
   panel.more.hidden = !on;
 }
 
@@ -403,6 +422,10 @@ export function renderOverlayFavourites(panel, {
     const apply = el('button', 'viz-ov-chip-apply', {
       type: 'button', 'data-favourite': entry, 'data-action': 'apply', title: OVERLAY_TEXT.apply(label),
     }, label);
+    apply.disabled = !parseOverlayFavourite(entry)?.tokens.some((token) => {
+      const item = readOverlayToken(token);
+      return Boolean(item && overlayRow(item.id));
+    });
     const remove = el('button', 'viz-ov-chip-remove', {
       type: 'button', 'data-favourite': entry, 'data-action': 'remove', 'aria-label': OVERLAY_TEXT.remove(label), title: OVERLAY_TEXT.remove(label),
     }, CROSS);
@@ -415,7 +438,7 @@ export function renderOverlayFavourites(panel, {
     const same = list.indexOf(focused.getAttribute('data-favourite'));
     const target = on && chips[same >= 0 ? same : Math.min(focusIndex, chips.length - 1)]?.children[action === 'remove' ? 1 : 0];
     const fallback = on ? (panel.star.disabled ? panel.now : panel.star) : panel.master.box;
-    (target || fallback).focus();
+    (target && !target.disabled ? target : fallback).focus();
   }
 }
 
@@ -431,12 +454,15 @@ export function wireOverlayPanel(panel, listen, on) {
   if (panel.motionSelect) listen(panel.motionSelect, 'change', () => on.motion?.(panel.motionSelect.value));
   listen(panel.shuffleField.box, 'change', () => {
     on.shuffle(panel.shuffleField.box.checked);
-    // The density is the shuffle's: greyed with it.
-    for (const button of [...panel.densityButtons, ...panel.poolButtons]) button.disabled = !panel.master.box.checked || !panel.shuffleField.box.checked;
+    // The density and timing are the shuffle's: grayed with it.
+    const locked = !panel.master.box.checked || !panel.shuffleField.box.checked;
+    for (const button of [...panel.densityButtons, ...panel.poolButtons]) button.disabled = locked;
+    if (panel.timing) panel.timing.disabled = locked;
   });
   for (const button of panel.densityButtons) {
     listen(button, 'click', () => on.density?.(button.getAttribute('data-density')));
   }
+  if (panel.timing) listen(panel.timing, 'change', () => on.timing?.(panel.timing.value));
   for (const button of panel.poolButtons) {
     listen(button, 'click', () => on.pool?.(button.getAttribute('data-pool')));
   }
@@ -444,7 +470,7 @@ export function wireOverlayPanel(panel, listen, on) {
   listen(panel.favsEl, 'click', (event) => {
     const target = event.target.closest?.('button[data-favourite]') || event.target;
     const entry = target.getAttribute?.('data-favourite');
-    if (!entry || !panel.favsEl.contains(target)) return;
+    if (!entry || target.disabled || !panel.favsEl.contains(target)) return;
     if (target.getAttribute('data-action') === 'remove') on.removeFavourite?.(entry);
     else on.applyFavourite?.(entry);
   });
@@ -474,6 +500,7 @@ export function overlayControls(panel) {
     overlaysShuffle: panel.shuffleField.box,
     overlaysDensity: panel.densityField,
     overlaysDensityButtons: panel.densityButtons,
+    overlaysTiming: panel.timing,
     overlaysGlow: panel.glowField.box,
     overlaysMotion: panel.motionSelect,
     overlaysNow: panel.now,

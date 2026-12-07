@@ -449,3 +449,34 @@ test('the panel: Shuffle from All / Favorites, saved, with a note while none is 
   assert.ok(again.session.overlays.shuffle.stats.favourites > 0);
   again.session.destroy();
 });
+
+test('unknown saved overlay favourite chip is disabled and cannot clear active overlays; turning overlays off rescues focus', async () => {
+  const m = await mount({
+    visualizerOverlays: true,
+    visualizerOverlayShuffle: false,
+    visualizerOverlaySetAll: [A],
+    visualizerOverlayFavourites: ['future_unknown_overlay@abc123', `${B}@def456`],
+  });
+  const { session, controls, vis } = m;
+  await m.until(() => session.overlays.chosen.some((item) => item.id === A), 'initial overlay active');
+  const chips = chipsOf(controls);
+  assert.equal(chips.length, 2);
+  const unknownApply = chips[0].children[0];
+  const knownApply = chips[1].children[0];
+  assert.equal(unknownApply.disabled, true, 'unknown-only overlay favourite chip is disabled');
+  assert.equal(knownApply.disabled, false, 'known overlay favourite chip stays enabled');
+
+  // Even if clicked, an unknown-only chip never wipes active overlays.
+  click(unknownApply, controls.overlaysFavourites);
+  await settle(() => false, 10);
+  assert.deepEqual(session.overlays.chosen.map((item) => item.id), [A], 'active overlays remain intact');
+
+  // Turning Overlays off while focus is inside overlaysMore moves focus to overlaysToggle.
+  const doc = controls.overlaysMore.ownerDocument;
+  controls.overlaysToggle.focus = () => { doc.activeElement = controls.overlaysToggle; };
+  doc.activeElement = controls.overlaysNow;
+  controls.overlaysToggle.checked = false;
+  controls.overlaysToggle.dispatchEvent(new Event('change'));
+  assert.equal(doc.activeElement, controls.overlaysToggle, 'focus rescued to Overlays master checkbox');
+  session.destroy();
+});

@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  DEFAULT_EQ_PASS_SLOPE,
   EQ_DEFAULT_Q,
   EQ_EXTRA_STORAGE_KEY,
+  EQ_PASS_SLOPES,
   EQ_STORAGE_KEY,
   addFavoriteEq,
   deleteFavoriteEq,
@@ -14,6 +16,7 @@ import {
   isEqCurveBypassed,
   loadEqState,
   normalizeEqCurve,
+  normalizeEqPassSlope,
   normalizeEqState,
   removeCustomEqPreset,
   saveEqState,
@@ -472,4 +475,33 @@ test('high-pass and low-pass cutoffs normalize, stay non-crossing, activate flat
   assert.equal(reloaded.favorites['radio:one'].lowPassHz, 0);
   assert.equal(reloaded.customPresets['voice-cut'].highPassHz, 100);
   assert.equal(reloaded.customPresets['voice-cut'].lowPassHz, 7500);
+});
+
+test('passSlope normalizes 12, 24, and 48 dB Brickwall slopes and round-trips across scopes', () => {
+  assert.deepEqual([...EQ_PASS_SLOPES], [12, 24, 48]);
+  assert.equal(DEFAULT_EQ_PASS_SLOPE, 12);
+  assert.equal(normalizeEqPassSlope(undefined), 12);
+  assert.equal(normalizeEqPassSlope(12), 12);
+  assert.equal(normalizeEqPassSlope(24), 24);
+  assert.equal(normalizeEqPassSlope(48), 48);
+  assert.equal(normalizeEqPassSlope('48'), 48);
+  assert.equal(normalizeEqPassSlope(36), 12);
+  assert.equal(normalizeEqPassSlope(true), 12);
+  assert.equal(normalizeEqPassSlope('brickwall'), 12);
+
+  // Legacy curves omitting passSlope default to 12 and stay compact on disk.
+  const storage = new MemoryStorage();
+  saveEqState(freshEqState(), storage);
+  const flatDisk = JSON.parse(storage.getItem(EQ_STORAGE_KEY));
+  assert.equal(flatDisk.global.passSlope, undefined);
+
+  let state = setScopedEq(freshEqState(), '', false, { highPassHz: 80, passSlope: 48, presetId: 'manual' });
+  state = setScopedEq(state, 'radio:one', true, { lowPassHz: 8000, passSlope: 24, presetId: 'manual' });
+  state = setCustomEqPreset(state, 'brickwall-cut', 'Brickwall Cut', { highPassHz: 90, lowPassHz: 9500, passSlope: 48 });
+  saveEqState(state, storage);
+
+  const reloaded = loadEqState(storage);
+  assert.equal(reloaded.global.passSlope, 48);
+  assert.equal(reloaded.favorites['radio:one'].passSlope, 24);
+  assert.equal(reloaded.customPresets['brickwall-cut'].passSlope, 48);
 });

@@ -613,7 +613,14 @@ export function openSongLog({
   }
 
   closeButton.addEventListener('click', close);
-  root.addEventListener('click', (event) => { if (event.target === root) close(); });
+  let pressedInside = false;
+  root.addEventListener('pointerdown', (event) => { pressedInside = event.target !== root; });
+  root.addEventListener('mousedown', (event) => { pressedInside = event.target !== root; });
+  root.addEventListener('click', (event) => {
+    const fromInside = pressedInside;
+    pressedInside = false;
+    if (event.target === root && !fromInside) close();
+  });
   saveButton.addEventListener('click', () => { void saveToDisk(); });
   openFolderButton.addEventListener('click', () => { void openTheFolder(); });
   clearButton.addEventListener('click', () => { void clearAll(); });

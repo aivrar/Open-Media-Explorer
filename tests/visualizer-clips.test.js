@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import {
-  DEFAULT_VISUALIZER_CLIP_BLEND_AMOUNT, DEFAULT_VISUALIZER_CLIP_SOURCES, VISUALIZER_CLIP_BLENDS, VISUALIZER_CLIP_BLEND_MAX,
+  DEFAULT_VISUALIZER_CLIP_BLEND_AMOUNT, DEFAULT_VISUALIZER_CLIP_SOURCES, VISUALIZER_CLIP_BARS, VISUALIZER_CLIP_BLENDS, VISUALIZER_CLIP_BLEND_MAX,
   VISUALIZER_CLIP_BLEND_MIN, VISUALIZER_CLIP_BLEND_STEP, VISUALIZER_CLIP_FITS, VISUALIZER_CLIP_HIDDEN_MAX, VISUALIZER_CLIP_MODES,
   VISUALIZER_CLIP_SAVED_MAX, VISUALIZER_CLIP_SHUFFLE, VISUALIZER_CLIP_SOURCE_IDS, VISUALIZER_CLIP_STYLES, VISUALIZER_PANEL_SECTIONS,
   normalizeVisualizerClipHidden, normalizeVisualizerClipBlendAmount, normalizeVisualizerClipSaved, normalizeVisualizerClipSources,
@@ -16,13 +16,13 @@ import {
   CLIP_ALL_SOURCES, CLIP_QUICK_CHIPS, CLIP_SOURCE_CHOICES, compactClip, isPlayableClipUrl, resolveClipStream, searchClips,
 } from '../src/visualizer/clip-search.js';
 import {
-  CLIP_LOAD_TIMEOUT_MS, createClipDecks, measureFrames, nextProbeTime, pickSafeStart, probePasses, safeZone,
+  CLIP_LOAD_TIMEOUT_MS, CLIP_SEEK_TIMEOUT_MS, createClipDecks, measureFrames, nextProbeTime, pickSafeStart, probePasses, safeZone,
 } from '../src/visualizer/clip-decks.js';
 import {
   CLIP_BLENDS, CLIP_BLEND_ORDER, CLIP_FITS, CLIP_FRAGMENT, CLIP_STYLES, createClipRenderer, createLumaCeiling,
 } from '../src/visualizer/clip-renderer.js';
 import {
-  CLIP_BLEND_CHOICES, CLIP_FIT_CHOICES, CLIP_MODE_CHOICES, CLIP_SOURCE_TOGGLES, CLIP_TEXT, CLIP_STYLE_CHOICES, clipSummary,
+  CLIP_BAR_CHOICES, CLIP_BLEND_CHOICES, CLIP_FIT_CHOICES, CLIP_MODE_CHOICES, CLIP_SOURCE_TOGGLES, CLIP_TEXT, CLIP_STYLE_CHOICES, clipSummary,
 } from '../src/visualizer/clip-panel.js';
 import { createClipController } from '../src/visualizer/clip-controller.js';
 import { createFxChain } from '../src/visualizer/fx-chain.js';
@@ -148,6 +148,11 @@ test('settings: Clip Scenes defaults to Scenes only; bad values fall back; the p
     [good.visualizerClipMode, good.visualizerClipStyle, good.visualizerClipSource, good.visualizerClipPool, good.visualizerClipBars, good.visualizerClipQuery],
     ['mix', 'kaleido', 'nasa', 'saved', 32, 'space'],
   );
+  assert.deepEqual(VISUALIZER_CLIP_BARS, [2, 4, 8, 16, 32]);
+  assert.deepEqual(CLIP_BAR_CHOICES, [[2, '2 bars'], [4, '4 bars'], [8, '8 bars'], [16, '16 bars'], [32, '32 bars']]);
+  for (const [input, expected] of [[2, 2], ['2', 2], [4, 4], ['4', 4]]) {
+    assert.equal(normalizeVisualizerExtras({ visualizerClipBars: input }).visualizerClipBars, expected);
+  }
   assert.equal(normalizeVisualizerExtras({ visualizerClipQuery: 'x'.repeat(300) }).visualizerClipQuery.length, 120);
   assert.equal(VISUALIZER_PANEL_SECTIONS[1], 'clips');
   assert.ok(VISUALIZER_PANEL_SECTIONS.includes('clips'));
@@ -743,7 +748,9 @@ function panelKit(doc) {
   };
 }
 
-function makeController({ settings = {}, library = null, failLoads = false, canPlay, changePicture, resolveStream } = {}) {
+function makeController({
+  settings = {}, library = null, failLoads = false, canPlay, changePicture, resolveStream, probeFrame = passProbe, onSave = null,
+} = {}) {
   const doc = fakeDoc();
   const timers = fakeTimers();
   const kit = panelKit(doc);
@@ -764,7 +771,10 @@ function makeController({ settings = {}, library = null, failLoads = false, canP
     listen: kit.listen,
     summarize: (id, text) => summaries.push([id, text]),
     extras: normalizeVisualizerExtras(settings),
-    saveSettings: (partial) => Object.assign(saved, partial),
+    saveSettings: (partial) => {
+      Object.assign(saved, partial);
+      onSave?.(partial, controller);
+    },
     setTimer: timers.setTimeout,
     clearTimer: timers.clearTimeout,
     clock: timers.now,
@@ -781,7 +791,7 @@ function makeController({ settings = {}, library = null, failLoads = false, canP
           && (!library || options.sources.includes(clip.source)));
       },
       resolveClipStream: resolveStream || (failLoads ? async () => { throw new Error('No MP4 or WebM file was found for this clip.'); } : relayFor),
-      createClipDecks: (options) => createClipDecks({ ...options, probeFrame: passProbe }),
+      createClipDecks: (options) => createClipDecks({ ...options, probeFrame }),
       expireMedia: async (id) => { expired.push(id); },
       releaseComputerMedia: async () => {},
     },
@@ -890,6 +900,13 @@ test('controller: My Clips save and remove, Hide never shows a clip again, the L
   assert.equal(controller.style, 'thermal');
   assert.equal(rig.saved.visualizerClipStyle, 'thermal');
   assert.equal(lastSummary(rig), 'Clips: Thermal');
+  assert.deepEqual(panel.barsSelect.children.map((opt) => [opt.value, opt.textContent]), [
+    ['2', '2 bars'], ['4', '4 bars'], ['8', '8 bars'], ['16', '16 bars'], ['32', '32 bars'],
+  ]);
+  change(panel.barsSelect, '2');
+  assert.equal(rig.saved.visualizerClipBars, 2);
+  change(panel.barsSelect, '4');
+  assert.equal(rig.saved.visualizerClipBars, 4);
   change(panel.barsSelect, '8');
   assert.equal(rig.saved.visualizerClipBars, 8);
   controller.destroy();
@@ -1804,6 +1821,251 @@ test('index.js: an undrawn Blend falls back to the scene, clips follow reduced m
   assert.match(index, /clipFlow\.applySettings\(more\)/);
   assert.doesNotMatch(index, /refreshTiming|shuffleBars: \(\) =>|overlayToken/);
   assert.doesNotMatch(read('src/visualizer/clip-controller.js'), /refreshTiming|shuffleBars/);
+});
+
+test('controller: Play while a clip is active shows loading and failure status and cuts past pending transitions', async () => {
+  const pendingChanges = [];
+  let holdTarget = null;
+  let releaseTarget = null;
+  let failId = null;
+  const rig = makeController({
+    settings: { visualizerClipMode: 'clips' },
+    changePicture: (apply) => pendingChanges.push(apply),
+    resolveStream: (clip, options) => {
+      if (clip.id === failId) return Promise.reject(new Error('No MP4 or WebM file was found for this clip.'));
+      if (clip.id === holdTarget) {
+        return new Promise((resolve, reject) => {
+          options.signal?.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true });
+          releaseTarget = () => resolve(relayFor(clip));
+        });
+      }
+      return relayFor(clip);
+    },
+  });
+  const { controller } = rig;
+  const { panel } = controller;
+  await controller.search('space');
+  for (let n = 0; n < 8 && !controller.decks?.activeReady; n += 1) await rig.frame();
+  while (pendingChanges.length) pendingChanges.shift()();
+  assert.equal(controller.shouldDrawClip(), true);
+  const firstId = controller.decks.activeClip.id;
+  const second = controller.results.find((clip) => clip.id !== firstId);
+  const third = controller.results.find((clip) => clip.id !== firstId && clip.id !== second.id);
+  // Click Play on a second clip while Deck A plays: loading status shows with its title.
+  holdTarget = second.id;
+  const playingSecond = controller.playClip(second);
+  await flush(4);
+  assert.equal(controller.status, 'loading', 'loading status visible even while Deck A is active');
+  assert.equal(panel.status.hidden, false);
+  assert.equal(panel.status.textContent, CLIP_TEXT.loadingTitle(second.title));
+  // Even if an earlier transition was queued, Play cancels it and switches to the clicked clip.
+  releaseTarget();
+  assert.equal(await playingSecond, true);
+  assert.equal(pendingChanges.length, 1);
+  pendingChanges.shift()();
+  assert.equal(controller.decks.activeClip.id, second.id);
+  assert.equal(controller.shouldDrawClip(), true);
+  assert.equal(controller.status, '');
+  // Clicking Play on a broken clip keeps Deck A playing and shows a plain failed message.
+  failId = third.id;
+  assert.equal(await controller.playClip(third), false);
+  assert.equal(controller.decks.activeClip.id, second.id, 'previous clip stays playing');
+  assert.equal(controller.status, 'playFailed');
+  assert.equal(panel.status.hidden, false);
+  assert.equal(panel.status.textContent, CLIP_TEXT.status.playFailed);
+  // A new search or Play clears the failure message.
+  await controller.search('dance');
+  assert.equal(controller.status, '');
+  controller.destroy();
+});
+
+test('controller: Next aborts a stuck Deck B load, clears backoff, and advances in Mix mode from a scene', async () => {
+  let stuckId = null;
+  let stuckAborted = false;
+  let allFail = false;
+  const rig = makeController({
+    settings: { visualizerClipMode: 'clips' },
+    resolveStream: (clip, { signal }) => {
+      if (allFail) return Promise.reject(new Error('No MP4 or WebM file was found for this clip.'));
+      if (clip.id === stuckId) {
+        return new Promise((_, reject) => {
+          signal.addEventListener('abort', () => {
+            stuckAborted = true;
+            reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+          }, { once: true });
+        });
+      }
+      return relayFor(clip);
+    },
+  });
+  const { controller } = rig;
+  const { panel } = controller;
+  for (let n = 0; n < 8 && !controller.shouldDrawClip(); n += 1) await rig.frame();
+  const firstId = controller.decks.activeClip.id;
+  // Drop staged and force Deck B to stall on the next queued candidate.
+  controller.decks.dropStaged();
+  stuckId = controller.queue[0].id;
+  await rig.frame();
+  assert.equal(controller.decks.loading, true);
+  assert.equal(controller.decks.loadingClip.id, stuckId);
+  // Clicking Next aborts the stuck load and advances to the following clip immediately.
+  click(panel.nextButton);
+  await flush(12);
+  assert.equal(stuckAborted, true, 'stuck Deck B load aborted on Next');
+  assert.notEqual(controller.decks.activeClip.id, firstId);
+  assert.notEqual(controller.decks.activeClip.id, stuckId);
+  // Put controller into failure backoff, then click Next: backoff clears immediately.
+  stuckId = null;
+  allFail = true;
+  controller.decks.dropStaged();
+  for (let n = 0; n < 60 && controller.stats.failed < 6; n += 1) await rig.frame();
+  assert.ok(controller.stats.failed >= 6, 'entered failure rest');
+  const beforeBackoffNext = controller.decks.activeClip.id;
+  allFail = false;
+  click(panel.nextButton);
+  await flush(12);
+  assert.notEqual(controller.decks.activeClip.id, beforeBackoffNext, 'Next cleared failure backoff');
+  // Mix mode while on a scene (!visible): clicking panel Next advances to a new clip instead of re-showing the old one.
+  controller.setMode('mix');
+  controller.next(); // HUD Next returns to the scene
+  assert.equal(controller.visible, false);
+  const oldMixClip = controller.decks.activeClip.id;
+  controller.decks.dropStaged();
+  click(panel.nextButton);
+  await flush(12);
+  assert.equal(controller.visible, true);
+  assert.notEqual(controller.decks.activeClip.id, oldMixClip, 'Next in Mix advances to a new clip');
+  controller.destroy();
+});
+
+test('decks and controller: manual Play accepts a dark opening frame while Free-Flow skips it; slow seek falls back to 0s', async () => {
+  // Blank probe: Free-Flow (manual: false) rejects, manual Play (manual: true) accepts when video has frame data.
+  const blankProbe = async () => ({ meanLuma: 0, contrast: 0, motion: 0 });
+  const doc = fakeDoc();
+  const timers = fakeTimers();
+  const decks = createClipDecks({ doc, resolveStream: relayFor, timers, probeFrame: blankProbe, random: () => 0.5 });
+  assert.equal(await decks.loadClip(card('auto-black')), false, 'Free-Flow rejects blank clip');
+  assert.equal(await decks.loadClip(card('manual-dark'), { manual: true }), true, 'manual Play accepts decoded frame');
+  assert.equal(decks.activeClip.id, 'manual-dark');
+  decks.destroy();
+  // Slow seek falls back to 0s after CLIP_SEEK_TIMEOUT_MS instead of burning CLIP_LOAD_TIMEOUT_MS.
+  class SlowSeekVideo extends FakeVideo {
+    get currentTime() { return this.time; }
+    set currentTime(value) {
+      this.time = value;
+      this.seeks.push(value);
+      if (value === 0) queueMicrotask(() => this.dispatchEvent(new Event('seeked')));
+    }
+  }
+  const slowVideos = [];
+  const slowTimers = fakeTimers();
+  const slowDecks = createClipDecks({
+    doc: { createElement: () => { const video = new SlowSeekVideo(); slowVideos.push(video); return video; } },
+    resolveStream: relayFor,
+    timers: slowTimers,
+    probeFrame: passProbe,
+    random: () => 0.5,
+  });
+  const pendingSeek = slowDecks.loadClip(card('slow-seek'), { manual: true });
+  await flush(6);
+  assert.ok(slowVideos[0].seeks[0] > 0, 'attempted safe-zone seek');
+  slowTimers.fire(CLIP_SEEK_TIMEOUT_MS);
+  assert.equal(await pendingSeek, true, 'fell back to 0s and loaded before overall load timeout');
+  assert.equal(slowVideos[0].currentTime, 0);
+  slowDecks.destroy();
+  assert.equal(slowTimers.pending.size, 0, 'no leaked timers after seek fallback');
+  // Play from live Scenes mode resumes playback immediately and accepts dark opening frame.
+  const rig = makeController({ probeFrame: blankProbe });
+  await rig.frame(); // Visualizer is live in Scenes mode
+  await rig.controller.search('dark');
+  assert.equal(await rig.controller.play(0), true);
+  assert.equal(rig.controller.mode, 'clips');
+  assert.equal(rig.controller.shouldDrawClip(), true);
+  assert.equal(rig.controller.decks.activeVideo.paused, false, 'resumes live playback from Scenes');
+  rig.controller.destroy();
+});
+
+test('controller: synchronous saveSettings echo does not re-entrantly clobber search results or queue during Play', async () => {
+  let state = normalizeVisualizerExtras({});
+  const rig = makeController({
+    onSave: (partial, ctrl) => {
+      state = normalizeVisualizerExtras({ ...state, ...partial });
+      // Mirrors state.js firing settings-change synchronously during saveSettings.
+      ctrl.applySettings(state);
+    },
+  });
+  const { controller } = rig;
+  await controller.search('space');
+  assert.equal(controller.results.length, 5, 'search results kept across synchronous save echo');
+  assert.equal(controller.queue.length, 5, 'queue kept across synchronous save echo');
+  const picked = controller.results[2];
+  assert.equal(await controller.play(2), true);
+  assert.equal(controller.mode, 'clips');
+  assert.equal(controller.decks.activeClip.id, picked.id);
+  assert.equal(controller.results.length, 5, 'Play from Scenes kept search results intact');
+  controller.destroy();
+});
+
+test('PeerTube clips with download_enabled: false play via file_choices and _extra.fileUrls fallback', async () => {
+  const uuid = '00000000-0000-4000-8000-000000000002';
+  const origin = 'https://video.example.org';
+  const watchUrl = `${origin}/w/NoDownloadClip`;
+  const mp4 = `${origin}/static/web-videos/${uuid}-720.mp4`;
+  const actual = createPeerTubeAdapter({
+    getJson: async () => ({ total: 1, data: [{
+      uuid, url: watchUrl, name: 'No-download PeerTube clip', duration: 45, privacy: { id: 1 },
+      publishedAt: '2026-07-10T12:00:00.000Z', isLive: false, nsfw: false, nsfwFlags: 0,
+    }] }),
+    resolvePeerTubeVideo: async () => ({
+      provider: 'peertube', origin, uuid, watch_url: watchUrl, title: 'No-download PeerTube clip', nsfw_flags: 0,
+      content_rating: 'not-explicit', is_live: false, delivery: 'on-demand', recording_kind: 'video',
+      media_type: 'hls', playback_url: `${origin}/master.m3u8`, download_url: '',
+      download_enabled: false, download_permission: false, hls_choices: [{ url: `${origin}/master.m3u8`, relation: 'hls' }],
+      file_choices: [{ url: mp4, relation: 'play', height: 720, size: 120 }],
+      download_choices: [], license_id: null,
+    }),
+  });
+  const deps = {
+    loadAdapter: async () => actual,
+    registerMedia: async () => ({ media_id: 'pt-nodl', relay_url: '/api/v1/media/pt-nodl' }),
+  };
+  try {
+    const [clip] = await searchClips({ source: 'peertube', query: 'clip', deps });
+    assert.equal((await resolveClipStream(compactClip(clip), { deps })).streamUrl, mp4);
+    // Even if an adapter only exposes progressive URLs in _extra.fileUrls, resolveClipStream uses them.
+    const fallbackDeps = {
+      loadAdapter: async () => ({
+        resolveStream: async (item) => ({
+          ...item, type: 'video', delivery: 'on-demand', stream_url: `${origin}/master.m3u8`, download_url: '',
+          _extra: { fileUrls: [mp4] },
+        }),
+      }),
+      registerMedia: async () => ({ media_id: 'pt-extra', relay_url: '/api/v1/media/pt-extra' }),
+    };
+    assert.equal((await resolveClipStream(compactClip(clip), { deps: fallbackDeps })).streamUrl, mp4);
+  } finally {
+    actual.dispose();
+  }
+});
+
+test('controller: switching Play from to My Clips clears Free-Flow noClips/backoff and pumps immediately', async () => {
+  const savedClip = card('nasa:c99');
+  const rig = makeController({
+    settings: { visualizerClipMode: 'clips', visualizerClipPool: 'search', visualizerClipSaved: [savedClip] },
+    library: [],
+  });
+  const { controller } = rig;
+  await rig.frame();
+  await flush();
+  assert.equal(controller.status, 'none');
+  controller.setPool('saved');
+  assert.notEqual(controller.status, 'none', 'noClips cleared on pool switch');
+  await flush();
+  assert.ok(
+    controller.decks?.activeClip?.id === savedClip.id || controller.decks?.stagedClip?.id === savedClip.id,
+    'immediately pumped saved clip without waiting for backoff',
+  );
+  controller.destroy();
 });
 
 test('Clip Scenes files: ASCII only, one kind of line ending, no CSS filter', () => {

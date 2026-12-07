@@ -338,6 +338,7 @@ body.has-favorite-selection .favorite-undo-toast {
    Windows reports a light preference; the default :root palette is dark. */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
+    color-scheme: light;
     --bg: #f6f8fb;
     --bg-elev-1: #ffffff;
     --bg-elev-2: #eef3f7;
@@ -604,6 +605,27 @@ html, body {
 
 .modal select,
 .picture-panel select { min-height: 34px; }
+
+.tuner-filter select option,
+.modal select option,
+.picture-panel select option {
+  background-color: var(--bg-elev-2);
+  color: var(--text);
+}
+
+.tuner-filter select optgroup,
+.modal select optgroup,
+.picture-panel select optgroup {
+  background-color: var(--bg-elev-1);
+  color: var(--text-dim);
+}
+
+.tuner-filter select option:disabled,
+.modal select option:disabled,
+.picture-panel select option:disabled {
+  background-color: var(--bg-elev-2);
+  color: var(--text-mute);
+}
 
 @media (forced-colors: active) {
   .picture-panel select { appearance: auto; }
@@ -1049,10 +1071,23 @@ html, body {
     animation: none;
   }
 }
-.player-shuffle { width: 32px; }
+.player-shuffle { width: 32px; gap: 5px; }
 .player-shuffle[aria-pressed="true"] {
   color: var(--accent);
   background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.player-shuffle[aria-pressed="true"][data-shuffle-scope-label] {
+  width: auto;
+  padding: 0 8px 0 7px;
+}
+.player-shuffle[aria-pressed="true"][data-shuffle-scope-label]::after {
+  content: attr(data-shuffle-scope-label);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  white-space: nowrap;
 }
 #player-mute .icon-silent,
 #player-mute[data-silent="true"] .icon-sound { display: none; }
@@ -2496,6 +2531,14 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 .btn:hover:where(:not(:disabled)) { border-color: var(--border-strong); }
 .btn.btn-primary { background: var(--accent); color: var(--accent-contrast); border-color: transparent; }
 .btn.btn-danger { background: var(--danger); color: white; border-color: transparent; }
+.computer-shuffle-toggle.is-active,
+.computer-shuffle-btn.is-active {
+  color: var(--accent-strong);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
 /* Settings: a button keeps its size and stays on one line; the text beside
    it wraps instead (a long description used to squeeze "Clear cache"). */
 .modal[aria-labelledby="settings-title"] .btn { white-space: nowrap; flex-shrink: 0; }

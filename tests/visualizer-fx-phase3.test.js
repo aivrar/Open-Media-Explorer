@@ -16,7 +16,7 @@ import {
 import {
   FX_BUDGETS, FX_MAX_ACTIVE, createFxShuffle, fxLinkViolation,
 } from '../src/visualizer/fx-shuffle.js';
-import { FX_TEXT, buildFxPanel, wireFxPanel } from '../src/visualizer/fx-panel.js';
+import { FX_TEXT, buildFxPanel, renderFx, wireFxPanel } from '../src/visualizer/fx-panel.js';
 import { createFxFlow } from '../src/visualizer/fx-controller.js';
 import { overlayBeatPhase, overlayGridBeat } from '../src/visualizer/overlay-sync.js';
 import { seededRandom } from '../src/visualizer/shuffle.js';
@@ -481,6 +481,38 @@ test('panel: what the new controls say is in American spelling', async () => {
   ];
   for (const text of texts) assert.doesNotMatch(text, /favourite|colour|behaviour|centre|grey/i, text);
   assert.equal(m.panel.densityField.getAttribute('title'), FX_TEXT.densityTitle);
+});
+
+test('panel: timing dropdown disables when Shuffle effects is off, and Loading text only shows while loading is true', async () => {
+  const m = await makeFlow();
+  assert.equal(m.panel.timingField.select.disabled, false, 'enabled while effects and shuffle are on');
+  m.panel.shuffleField.box.checked = false;
+  m.panel.shuffleField.box.dispatchEvent(new Event('change'));
+  assert.equal(m.panel.timingField.select.disabled, true, 'disabled when Shuffle effects is off');
+  m.panel.shuffleField.box.checked = true;
+  m.panel.shuffleField.box.dispatchEvent(new Event('change'));
+  assert.equal(m.panel.timingField.select.disabled, false, 're-enabled when Shuffle effects is back on');
+
+  // Stopped with items === null and loading === false must not show Loading effects...
+  renderFx(m.panel, {
+    on: true, chosen: [], drawn: [], failed: [], items: null, byId, loadFailed: false, loading: false, entry: null, most: 3, capped: [],
+  });
+  assert.equal(m.panel.line.textContent, '');
+  assert.equal(m.panel.line.hidden, true);
+  renderFx(m.panel, {
+    on: true, chosen: [], drawn: [], failed: [], items: null, byId, loadFailed: false, loading: true, entry: null, most: 3, capped: [],
+  });
+  assert.equal(m.panel.line.textContent, FX_TEXT.loading);
+  assert.equal(m.panel.line.hidden, false);
+
+  // External applySettings updates active FX parameters (set, intensity, density) without writing back.
+  const beforeSaves = m.saved.length;
+  m.flow.applySettings(normalizeVisualizerExtras({
+    visualizerFx: true, visualizerFxShuffle: false, visualizerFxSet: ['grain', 'hue_wave'], visualizerFxIntensity: 'strong', visualizerFxDensity: 'normal',
+  }));
+  assert.deepEqual(m.s.chosen, ['hue_wave', 'grain'], 'external visualizerFxSet applied');
+  assert.equal(m.s.intensity, 'strong', 'external visualizerFxIntensity applied');
+  assert.equal(m.saved.length, beforeSaves, 'applySettings did not write back');
 });
 
 /* ---------------- Files ---------------- */

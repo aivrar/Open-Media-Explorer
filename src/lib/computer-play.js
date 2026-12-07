@@ -29,7 +29,77 @@ const FAILURE_LIMIT = 3;
 let queue = null;
 let skipTimer = null;
 let shuffleMode = false;
+let pendingScope = null;
 const shuffleListeners = new Set();
+
+const SHUFFLE_SCOPE_SHORT_LABELS = Object.freeze({
+  all: 'All',
+  folder: 'Folder',
+  album: 'Album',
+  artist: 'Artist',
+  favorites: 'Favorites',
+  playlist: 'Playlist',
+  videos: 'Videos',
+  genre: 'Genre',
+  show: 'Show',
+});
+
+const SHUFFLE_SCOPE_DEFAULT_LABELS = Object.freeze({
+  all: 'All songs',
+  folder: 'Folder',
+  album: 'Album',
+  artist: 'Artist',
+  favorites: 'Favorites',
+  playlist: 'Playlist',
+  videos: 'All videos',
+  genre: 'Genre',
+  show: 'Show',
+});
+
+function normalizeShuffleScope(scope) {
+  if (!scope || typeof scope !== 'object') return null;
+  const kind = String(scope.kind || '').trim().toLowerCase();
+  const label = String(scope.label || '').trim() || SHUFFLE_SCOPE_DEFAULT_LABELS[kind] || '';
+  const key = String(scope.key || '').trim() || kind;
+  if (!kind && !label) return null;
+  return { kind, key, label };
+}
+
+function sameShuffleScope(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.kind === b.kind && a.key === b.key && a.label === b.label;
+}
+
+function notifyShuffleListeners() {
+  for (const fn of [...shuffleListeners]) {
+    try { fn(shuffleMode); } catch (_) {}
+  }
+}
+
+export function describeComputerShuffleScope(selection = queue) {
+  const scope = normalizeShuffleScope(selection?.scope);
+  if (!scope) return { kind: '', key: '', label: '', shortLabel: '' };
+  return { ...scope, shortLabel: SHUFFLE_SCOPE_SHORT_LABELS[scope.kind] || '' };
+}
+
+export function isComputerShuffleScopeActive(scope) {
+  if (!shuffleMode) return false;
+  const target = normalizeShuffleScope(scope);
+  const current = normalizeShuffleScope(queue?.scope);
+  if (!target || !current) return false;
+  return current.key === target.key;
+}
+
+export function runWithComputerScope(scope, fn) {
+  const previous = pendingScope;
+  pendingScope = normalizeShuffleScope(scope);
+  try {
+    return fn();
+  } finally {
+    pendingScope = previous;
+  }
+}
 
 export function isComputerShuffle() {
   return shuffleMode;
@@ -72,11 +142,7 @@ export function setComputerShuffle(enabled, { random = Math.random } = {}) {
       queueUpdated = true;
     }
   }
-  if (changed) {
-    for (const fn of [...shuffleListeners]) {
-      try { fn(shuffleMode); } catch (_) {}
-    }
-  }
+  if (changed) notifyShuffleListeners();
   if (queueUpdated) emit('computer-queue-change', queue);
   return shuffleMode;
 }
@@ -477,7 +543,14 @@ export function cancelComputerAdvance() {
 
 export function setComputerQueue(next) {
   cancelComputerAdvance();
+  const prevScope = queue?.scope ?? null;
+  const prevShuffled = Boolean(queue?.shuffled);
+  if (next) next.scope = normalizeShuffleScope(next.scope);
   queue = next;
+  const nextScope = queue?.scope ?? null;
+  if (!sameShuffleScope(prevScope, nextScope) && (shuffleMode || prevShuffled || Boolean(queue?.shuffled))) {
+    notifyShuffleListeners();
+  }
 }
 
 export function clearComputerQueue() {
@@ -538,7 +611,7 @@ function playQueuedEntry(selection, { startAt, prepared, automatic = false, navi
 }
 
 export async function playComputerEntries(entries, startIndex, {
-  shuffle, play = playItem, random = Math.random, startAt, bookKey, tunerOrigin,
+  shuffle, play = playItem, random = Math.random, startAt, bookKey, tunerOrigin, scope,
 } = {}) {
   const chosen = entries[startIndex];
   if (!chosen) return;
@@ -550,6 +623,7 @@ export async function playComputerEntries(entries, startIndex, {
   }
   const useShuffle = bookKey == null && (shuffle != null ? Boolean(shuffle) : shuffleMode)
     && !entries.some(isAudiobook);
+  const resolvedScope = normalizeShuffleScope(scope ?? pendingScope);
   const originalEntries = [...entries];
   let order = [...entries];
   let index = startIndex;
@@ -559,7 +633,7 @@ export async function playComputerEntries(entries, startIndex, {
   }
   return playQueuedEntry({
     entries: order, originalEntries, index, play, failures: 0, bookKey,
-    shuffled: useShuffle, ...(tunerOrigin ? { tunerOrigin } : {}),
+    shuffled: useShuffle, scope: resolvedScope, ...(tunerOrigin ? { tunerOrigin } : {}),
   }, { startAt });
 }
 

@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 
 import { createPlayerDom, FakeElement } from './helpers/fake-dom.js';
 import { emit, getState, setMode, subscribe } from '../src/lib/state.js';
-import { isComputerShuffle, makeComputerItem, setComputerShuffle } from '../src/lib/computer-play.js';
+import {
+  clearComputerQueue, computerQueueState, isComputerShuffle, makeComputerItem,
+  playComputerEntries, setComputerShuffle,
+} from '../src/lib/computer-play.js';
 import { START_FAILOVER_MS } from '../src/lib/start-failover.js';
 import { bindTunerLayout } from '../src/modes/tuner.js';
 
@@ -95,11 +98,67 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
       assert.equal(shuffle.title, 'Shuffle: On');
       setComputerShuffle(false);
       assert.equal(shuffle.title, 'Shuffle: Off');
+      assert.equal(shuffle.getAttribute('data-shuffle-scope'), '');
+      assert.equal(shuffle.hasAttribute('data-shuffle-scope-label'), false);
+
+      // Shuffle scope shows compact pill label and full tooltip for All songs, Folder, and Favorites.
+      const entries = [
+        { id: 'song-1', title: 'Song 1', kind: 'audio' },
+        { id: 'song-2', title: 'Song 2', kind: 'audio' },
+      ];
+      setComputerShuffle(true);
+      await playComputerEntries(entries, 0, {
+        shuffle: true,
+        scope: { kind: 'all', key: 'all', label: 'All songs' },
+        play: player.playItem,
+      });
+      assert.equal(shuffle.getAttribute('aria-pressed'), 'true');
+      assert.equal(shuffle.getAttribute('data-shuffle-scope'), 'all');
+      assert.equal(shuffle.getAttribute('data-shuffle-scope-label'), 'All');
+      assert.equal(shuffle.title, 'Shuffle on: All songs');
+      assert.equal(shuffle.getAttribute('aria-label'), 'Shuffle on: All songs');
+
+      await playComputerEntries(entries, 0, {
+        shuffle: true,
+        scope: { kind: 'folder', key: 'folder:["music","Pink Floyd"]', label: 'Folder: Pink Floyd' },
+        play: player.playItem,
+      });
+      assert.equal(shuffle.getAttribute('data-shuffle-scope'), 'folder');
+      assert.equal(shuffle.getAttribute('data-shuffle-scope-label'), 'Folder');
+      assert.equal(shuffle.title, 'Shuffle on: Folder: Pink Floyd');
+      assert.equal(shuffle.getAttribute('aria-label'), 'Shuffle on: Folder: Pink Floyd');
+
+      await playComputerEntries(entries, 0, {
+        shuffle: true,
+        scope: { kind: 'favorites', key: 'favorites', label: 'Favorites' },
+        play: player.playItem,
+      });
+      assert.equal(shuffle.getAttribute('data-shuffle-scope'), 'favorites');
+      assert.equal(shuffle.getAttribute('data-shuffle-scope-label'), 'Favs');
+      assert.equal(shuffle.title, 'Shuffle on: Favorites');
+
+      // Clicking #player-shuffle off clears the scope pill while preserving queue scope for re-enabling.
+      shuffle.dispatchEvent(new Event('click'));
+      assert.equal(isComputerShuffle(), false);
+      assert.equal(shuffle.getAttribute('aria-pressed'), 'false');
+      assert.equal(shuffle.getAttribute('data-shuffle-scope'), '');
+      assert.equal(shuffle.hasAttribute('data-shuffle-scope-label'), false);
+      assert.equal(shuffle.title, 'Shuffle: Off');
+      assert.equal(computerQueueState()?.scope?.kind, 'favorites');
+
+      shuffle.dispatchEvent(new Event('click'));
+      assert.equal(isComputerShuffle(), true);
+      assert.equal(shuffle.getAttribute('data-shuffle-scope'), 'favorites');
+      assert.equal(shuffle.getAttribute('data-shuffle-scope-label'), 'Favs');
+      assert.equal(shuffle.title, 'Shuffle on: Favorites');
+      setComputerShuffle(false);
+
       await player.playItem(makeComputerItem({ id: 'book', title: 'Book', kind: 'audio', ext: 'm4b' }));
       assert.equal(shuffle.hidden, true);
       player.stop();
       assert.equal(shuffle.hidden, true);
     } finally {
+      clearComputerQueue();
       setComputerShuffle(previous);
     }
   });

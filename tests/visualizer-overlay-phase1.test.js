@@ -4,7 +4,10 @@ import { readFileSync } from 'node:fs';
 
 import { createAudioSignal } from '../src/lib/audio-signal.js';
 import { normalizeSettings } from '../src/lib/state.js';
-import { VISUALIZER_OVERLAY_DENSITIES, normalizeVisualizerExtras } from '../src/lib/visualizer-settings.js';
+import {
+  DEFAULT_VISUALIZER_OVERLAY_TIMING, VISUALIZER_OVERLAY_DENSITIES, VISUALIZER_OVERLAY_TIMINGS,
+  normalizeVisualizerExtras, normalizeVisualizerOverlayTiming,
+} from '../src/lib/visualizer-settings.js';
 import loadOverlays from '../src/visualizer/vendor/psychedelia/engine/overlays.js';
 import { createFlashLedger } from '../src/visualizer/flash-limiter.js';
 import {
@@ -23,7 +26,8 @@ import {
   DRIVE_HUE_MAX, DRIVE_TWIST_RATE, DRIVE_TWIST_STEP, createOverlayDrive,
 } from '../src/visualizer/overlay-drive.js';
 import { createFlashGate } from '../src/visualizer/overlay-layer.js';
-import { createOverlayReroll } from '../src/visualizer/overlay-controller.js';
+import { createOverlayReroll, overlayRerollBars } from '../src/visualizer/overlay-controller.js';
+import { OVERLAY_TEXT, OVERLAY_TIMING_CHOICES } from '../src/visualizer/overlay-panel.js';
 import { seededRandom } from '../src/visualizer/shuffle.js';
 import { COMPILE_POLL_MS } from '../src/visualizer/scene-renderer.js';
 import { mountVisualizer } from '../src/visualizer/index.js';
@@ -442,11 +446,54 @@ test('the Wild re-roll: a new set as the bar clock crosses each 8 bars; off or N
   assert.equal(paused.step(9, true, 8), false, 'the count starts again when it comes back');
   assert.equal(paused.step(16, true, 8), true);
   assert.equal(paused.step(Number.NaN, true, 8), false);
-  // The tab steps it every live frame with the bar clock and the density's bars.
+  // The tab steps it every live frame with the bar clock and the resolved reroll bars.
   const tab = readFileSync(new URL('../src/visualizer/index.js', import.meta.url), 'utf8');
-  assert.match(tab, /overlayReroll\.step\(driftState\.bars, rerollOn, overlayDensityProfile\(overlayDensity\)\.reRollBars\)/);
+  assert.match(tab, /overlayReroll\.step\(driftState\.bars, rerollOn, overlayRerollBars\(overlayTiming, overlayDensity\)\)/);
   assert.match(tab, /density: overlayDensity,/);
   assert.match(tab, /overlayLayer\.render\(now, dt, state\.sources, overlayDrive\.step\(state\.sources, dt, state\.live\)\)/);
+});
+
+/* ---------------- Change overlays timing ---------------- */
+
+test('visualizerOverlayTiming: scene or 2/4/8/16/32 (numbers or strings), invalid falls back to scene', () => {
+  assert.deepEqual([...VISUALIZER_OVERLAY_TIMINGS], ['scene', 2, 4, 8, 16, 32]);
+  assert.equal(DEFAULT_VISUALIZER_OVERLAY_TIMING, 'scene');
+  assert.equal(normalizeVisualizerOverlayTiming('scene'), 'scene');
+  for (const bars of [2, 4, 8, 16, 32]) {
+    assert.equal(normalizeVisualizerOverlayTiming(bars), bars);
+    assert.equal(normalizeVisualizerOverlayTiming(String(bars)), bars);
+  }
+  for (const bad of [undefined, null, '', '   ', 'Scene', 'wild', 0, 1, 3, 6, 64, -4, true, false, Number.NaN, {}]) {
+    assert.equal(normalizeVisualizerOverlayTiming(bad), 'scene', `reject ${String(bad)}`);
+  }
+  assert.equal(normalizeVisualizerExtras({}).visualizerOverlayTiming, 'scene');
+  assert.equal(normalizeVisualizerExtras({ visualizerOverlayTiming: '4' }).visualizerOverlayTiming, 4);
+  const saved = normalizeSettings({ visualizerOverlayTiming: 2 });
+  assert.equal(saved.visualizerOverlayTiming, 2);
+  assert.equal(normalizeSettings(JSON.parse(JSON.stringify(saved))).visualizerOverlayTiming, 2, 'round trip');
+});
+
+test('overlayRerollBars: explicit bars override both Normal and Wild; scene falls back to density profile', () => {
+  for (const bars of [2, 4, 8, 16, 32]) {
+    assert.equal(overlayRerollBars(bars, 'normal'), bars);
+    assert.equal(overlayRerollBars(bars, 'wild'), bars);
+  }
+  assert.equal(overlayRerollBars('scene', 'normal'), 0);
+  assert.equal(overlayRerollBars('scene', 'wild'), 8);
+  // Explicit 2 and 4 bars reroll in Normal mode too.
+  for (const every of [2, 4]) {
+    const reroll = createOverlayReroll();
+    const crossed = [];
+    for (let bars = 0.25; bars <= 10; bars += 0.25) {
+      if (reroll.step(bars, true, overlayRerollBars(every, 'normal'))) crossed.push(bars);
+    }
+    assert.deepEqual(crossed, every === 2 ? [2, 4, 6, 8, 10] : [4, 8]);
+  }
+  // Switching bars mid-stream re-anchors cleanly without an immediate spurious reroll.
+  const mid = createOverlayReroll();
+  assert.equal(mid.step(9.5, true, 8), false);
+  assert.equal(mid.step(9.75, true, 2), false, 're-anchored on new cadence');
+  assert.equal(mid.step(10, true, 2), true, 'fires on the next 2-bar boundary');
 });
 
 /* ---------------- In the tab ---------------- */
@@ -466,12 +513,13 @@ async function mount(settings = {}) {
   };
   const signal = createAudioSignal({ source, doc: vis.doc, ...h.io });
   const saved = [];
+  const listeners = new Set();
   let current = normalizeSettings({ visualizerNoticeSeen: true, ...settings });
   const session = mountVisualizer(new FakeNodeEl('div'), {
     signal,
     getSettings: () => current,
     saveSettings: (partial) => { saved.push(partial); current = normalizeSettings({ ...current, ...partial }); },
-    subscribeSettings: () => () => {},
+    subscribeSettings: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     win,
     doc: vis.doc,
     createContext: () => ({ gl: new FakeGL(), mode: 'webgl2' }),
@@ -486,7 +534,13 @@ async function mount(settings = {}) {
     h.run(COMPILE_POLL_MS);
   }
   assert.ok(session.switcher.current, 'first scene');
-  return { session, saved, controls: session.controls };
+  const pushSettings = (partial) => {
+    current = normalizeSettings({ ...current, ...partial });
+    for (const fn of listeners) fn(current);
+  };
+  return {
+    session, saved, controls: session.controls, h, source, node, signal, pushSettings,
+  };
 }
 
 const pressed = (buttons) => buttons.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.getAttribute('data-density'));
@@ -516,4 +570,79 @@ test('the panel: an Overlay shuffle Normal / Wild choice, saved, rolling a fresh
   const again = await mount({ visualizerOverlayDensity: 'wild', visualizerOverlays: true });
   assert.deepEqual(pressed(again.controls.overlaysDensityButtons), ['wild'], 'the saved choice shown');
   again.session.destroy();
+});
+
+const selectVal = (node, value) => { node.value = String(value); node.dispatchEvent(new Event('change')); };
+
+test('the panel: Change overlays timing dropdown renders, disables without Overlays/Shuffle, persists, and rerolls in Normal mode', async () => {
+  assert.deepEqual(OVERLAY_TIMING_CHOICES, [
+    ['scene', 'With the scene'],
+    [2, 'Every 2 bars'],
+    [4, 'Every 4 bars'],
+    [8, 'Every 8 bars'],
+    [16, 'Every 16 bars'],
+    [32, 'Every 32 bars'],
+  ]);
+  const {
+    session, saved, controls, h, source, node, signal, pushSettings,
+  } = await mount();
+  const timing = controls.overlaysTiming;
+  assert.ok(timing, 'overlaysTiming control exposed');
+  assert.equal(timing.getAttribute('aria-label'), OVERLAY_TEXT.timing);
+  assert.ok(timing.className.split(/\s+/).includes('viz-ov-timing'));
+  assert.deepEqual(
+    timing.children.map((opt) => [opt.value, opt.textContent]),
+    OVERLAY_TIMING_CHOICES.map(([v, label]) => [String(v), label]),
+  );
+  // Placed right after densityField and before poolField inside overlaysMore.
+  const kids = controls.overlaysMore.children;
+  const densityIdx = kids.indexOf(controls.overlaysDensity);
+  const poolIdx = kids.indexOf(controls.overlaysPool);
+  const timingFieldIdx = kids.findIndex((child) => child.contains(timing));
+  assert.ok(densityIdx >= 0 && timingFieldIdx === densityIdx + 1 && poolIdx === timingFieldIdx + 1, 'after densityField, before poolField');
+  assert.equal(kids[timingFieldIdx].getAttribute('title'), OVERLAY_TEXT.timingTitle);
+  assert.equal(timing.value, 'scene');
+  assert.equal(timing.disabled, true, 'overlays off: disabled');
+
+  change(controls.overlaysToggle, true);
+  assert.equal(timing.disabled, false, 'overlays and shuffle on: enabled');
+
+  selectVal(timing, '2');
+  assert.equal(timing.value, '2');
+  assert.deepEqual(saved.at(-1), { visualizerOverlayTiming: 2 });
+  const savedBefore = saved.length;
+  selectVal(timing, '2');
+  assert.equal(saved.length, savedBefore, 'same choice again: no extra save');
+
+  change(controls.overlaysShuffle, false);
+  assert.equal(timing.disabled, true, 'shuffle off: disabled');
+  change(controls.overlaysShuffle, true);
+  assert.equal(timing.disabled, false, 'shuffle back on: enabled');
+
+  // External settings sync updates the dropdown.
+  pushSettings({ visualizerOverlayTiming: 4 });
+  assert.equal(timing.value, '4');
+
+  // Live audio in Normal mode rerolls overlays on the 4-bar cadence (and 2-bar cadence).
+  source.playing = true;
+  node.level = 200;
+  node.db = -25;
+  signal.refresh();
+  h.run(200);
+  const rollsBefore4 = session.overlays.shuffle.stats.rolls;
+  for (let step = 0; step < 30; step += 1) h.run(500); // 15s (~7.5 bars at 120 BPM)
+  assert.ok(session.overlays.shuffle.stats.rolls > rollsBefore4, 'Normal mode with Every 4 bars rerolls overlays');
+
+  selectVal(timing, '2');
+  const rollsBefore2 = session.overlays.shuffle.stats.rolls;
+  for (let step = 0; step < 20; step += 1) h.run(500); // 10s (~5 bars at 120 BPM)
+  assert.ok(session.overlays.shuffle.stats.rolls >= rollsBefore2 + 2, 'Normal mode with Every 2 bars rerolls multiple times');
+
+  session.destroy();
+
+  // Saved value restored on mount.
+  const restored = await mount({ visualizerOverlays: true, visualizerOverlayTiming: 4 });
+  assert.equal(restored.controls.overlaysTiming.value, '4');
+  assert.equal(restored.controls.overlaysTiming.disabled, false);
+  restored.session.destroy();
 });

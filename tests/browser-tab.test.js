@@ -12,12 +12,17 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import {
   browserAction,
+  cancelPendingBrowserSeek,
   canonicalWebUrl,
+  getBrowserState,
+  getBrowserTimeline,
   isWebBookmarkItem,
   makeBrowserFavoriteItem,
+  seekBrowserMedia,
   syncBrowserEq,
   syncBrowserVolume,
 } from '../src/lib/browser-client.js';
+import { createPlayerDom } from './helpers/fake-dom.js';
 import { getSourceLabel } from '../src/lib/sources.js';
 
 function makePcmPacket(seq, sampleRate, samples) {
@@ -246,11 +251,19 @@ test('syncBrowserEq keeps one POST in flight, coalesces drags, and numbers each 
     return new Promise((resolve) => { releases.push(() => resolve({ available: true, ready: true })); });
   };
   await browserAction({ action: 'bounds' }, fakeReq);
-  const curve = (gain) => ({ preamp: 0, bands: Array(10).fill(gain), highPassHz: gain === 3 ? 90 : 0, lowPassHz: gain === 3 ? 9000 : 0, bypassed: false });
+  const curve = (gain) => ({
+    preamp: 0,
+    bands: Array(10).fill(gain),
+    highPassHz: gain === 3 ? 90 : 0,
+    lowPassHz: gain === 3 ? 9000 : 0,
+    passSlope: gain === 3 ? 48 : 12,
+    bypassed: false,
+  });
   try {
     syncBrowserEq(curve(1), fakeReq);
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(posted.length, 1);
+    assert.equal(posted[0].curve.passSlope, 12);
     syncBrowserEq(curve(2), fakeReq);
     syncBrowserEq(curve(3), fakeReq);
     await new Promise((r) => setTimeout(r, 80));
@@ -261,12 +274,87 @@ test('syncBrowserEq keeps one POST in flight, coalesces drags, and numbers each 
     assert.equal(posted[1].curve.bands[0], 3);
     assert.equal(posted[1].curve.highPassHz, 90);
     assert.equal(posted[1].curve.lowPassHz, 9000);
+    assert.equal(posted[1].curve.passSlope, 48);
     assert.ok(posted[1].curve.seq > posted[0].curve.seq);
     releases[1]();
     await new Promise((r) => setTimeout(r, 20));
   } finally {
     await browserAction({ action: 'bounds' }, async () => ({ available: false, ready: false, visible: false, playing_audio: false }));
   }
+});
+
+test('injected Browser EQ script cascades 4 HPF and 4 LPF Butterworth stages for 12/24/48 dB slopes', async () => {
+  const scriptSource = await readFile(
+    new URL('../worldmedia_browser_scripts/browser_eq_media.js', import.meta.url),
+    'utf8',
+  );
+  const createdFilters = [];
+  const makeParam = (initial = 0) => ({
+    value: initial,
+    setValueAtTime(v) { this.value = v; },
+    setTargetAtTime(v) { this.value = v; },
+  });
+  class FakeAudioContext {
+    constructor() {
+      this.state = 'running';
+      this.currentTime = 0;
+      this.destination = { connect() {} };
+    }
+    createGain() { return { gain: makeParam(1), connect() {}, disconnect() {} }; }
+    createBiquadFilter() {
+      const node = { type: 'peaking', frequency: makeParam(0), Q: makeParam(1), gain: makeParam(0), connect() {} };
+      createdFilters.push(node);
+      return node;
+    }
+    createMediaElementSource() { return { connect() {}, disconnect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+  const fakeVideo = {
+    tagName: 'VIDEO',
+    currentSrc: 'blob:https://example.org/stream',
+    readyState: 4,
+    paused: false,
+    ended: false,
+    duration: 120,
+    getAttribute: () => null,
+    addEventListener() {},
+  };
+  const sandbox = {
+    window: null,
+    document: {
+      readyState: 'complete',
+      documentElement: null,
+      querySelector: () => null,
+      querySelectorAll: (sel) => (sel === 'video, audio' ? [fakeVideo] : []),
+      addEventListener() {},
+    },
+    location: { hostname: 'example.org', href: 'https://example.org/' },
+    navigator: {},
+    HTMLMediaElement: function () {},
+    AudioContext: FakeAudioContext,
+    Event, WeakRef, WeakMap, WeakSet, Set, Map, Math, Number, Boolean, String, Array, Object, Date, JSON,
+    addEventListener() {},
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(scriptSource, sandbox);
+
+  // 48 dB Brickwall activates all 4 HPF and all 4 LPF stages.
+  sandbox.__wmBrowserEq.apply({ preamp: 0, bands: Array(10).fill(0), highPassHz: 150, lowPassHz: 8000, passSlope: 48, bypassed: false });
+  assert.equal(createdFilters.length, 18, '4 HPF + 4 LPF + 10 bands = 18 biquads');
+  const hp = createdFilters.slice(0, 4);
+  const lp = createdFilters.slice(4, 8);
+  assert.deepEqual(hp.map((n) => n.type), ['highpass', 'highpass', 'highpass', 'highpass']);
+  assert.deepEqual(lp.map((n) => n.type), ['lowpass', 'lowpass', 'lowpass', 'lowpass']);
+
+  // Switching to 24 dB leaves stages 2..3 transparent peaking at 0 dB.
+  sandbox.__wmBrowserEq.apply({ preamp: 0, bands: Array(10).fill(0), highPassHz: 150, lowPassHz: 8000, passSlope: 24, bypassed: false });
+  assert.deepEqual(hp.map((n) => n.type), ['highpass', 'highpass', 'peaking', 'peaking']);
+  assert.deepEqual(lp.map((n) => n.type), ['lowpass', 'lowpass', 'peaking', 'peaking']);
+
+  // Switching to 12 dB leaves stages 1..3 transparent peaking at 0 dB.
+  sandbox.__wmBrowserEq.apply({ preamp: 0, bands: Array(10).fill(0), highPassHz: 150, lowPassHz: 0, passSlope: 12, bypassed: false });
+  assert.deepEqual(hp.map((n) => n.type), ['highpass', 'peaking', 'peaking', 'peaking']);
+  assert.deepEqual(lp.map((n) => n.type), ['peaking', 'peaking', 'peaking', 'peaking']);
 });
 
 const BROWSER_SCRIPT_FILES = [
@@ -312,7 +400,9 @@ test('injected Browser media script syncs HTML5 video and YouTube volume two-way
         this.muted = false;
         this.paused = false;
         this.ended = false;
+        this.currentTime = 0;
         this.duration = 120;
+        this.playbackRate = 1;
         this.readyState = 4;
         this._listeners = new Map();
       }
@@ -396,25 +486,64 @@ test('injected Browser media script syncs HTML5 video and YouTube volume two-way
   sandbox.fire('pointerdown', { buttons: 1, isTrusted: true });
   video.volume = 0.62;
   sandbox.fire('volumechange', { target: video });
-  assert.deepEqual({ ...media.getVolumeState() }, { seq: 1, volume: 62, muted: false });
+  const volSnap1 = media.getVolumeState();
+  assert.equal(volSnap1.seq, 1);
+  assert.equal(volSnap1.volume, 62);
+  assert.equal(volSnap1.muted, false);
+  assert.deepEqual({ ...volSnap1.playback }, {
+    position: 0,
+    duration: 120,
+    paused: false,
+    live: false,
+    seekable: true,
+    rate: 1,
+  });
 
   // User clicks mute inside web player -> seq bumps to 2 with muted: true.
   fakeNow += 50;
   sandbox.fire('click', { isTrusted: true });
   video.muted = true;
   sandbox.fire('volumechange', { target: video });
-  assert.deepEqual({ ...media.getVolumeState() }, { seq: 2, volume: 62, muted: true });
+  const volSnap2 = media.getVolumeState();
+  assert.equal(volSnap2.seq, 2);
+  assert.equal(volSnap2.volume, 62);
+  assert.equal(volSnap2.muted, true);
 
-  // 2) YouTube #movie_player: uses setVolume/getVolume and preserves mute state on volume adjustment.
+  // HTML5 <video> seekTo clamps to duration and reports updated position; Infinity reports live.
+  video.currentTime = 15;
+  const sought = media.seekTo(45);
+  assert.equal(video.currentTime, 45);
+  assert.equal(sought.position, 45);
+  assert.equal(sought.seekable, true);
+  media.seekTo(999);
+  assert.equal(video.currentTime, 120);
+  video.duration = Number.POSITIVE_INFINITY;
+  const liveSnap = media.getPlaybackState();
+  assert.equal(liveSnap.live, true);
+  assert.equal(liveSnap.seekable, false);
+  assert.equal(liveSnap.duration, 0);
+
+  // 2) YouTube #movie_player: uses setVolume/getVolume, preserves mute, and supports getPlaybackState/seekTo.
   const ytVideos = [];
   let ytVol = 100;
   let ytMuted = true;
+  let ytPos = 30;
+  let ytDur = 600;
+  let ytState = 1;
+  let ytLive = false;
+  let ytSeekCalls = [];
   const ytPlayer = {
     getVolume: () => ytVol,
     setVolume: (v) => { ytVol = v; ytMuted = false; }, // YouTube's real setVolume auto-unmutes!
     isMuted: () => ytMuted,
     mute: () => { ytMuted = true; },
     unMute: () => { ytMuted = false; },
+    getCurrentTime: () => ytPos,
+    getDuration: () => ytDur,
+    getPlayerState: () => ytState,
+    getVideoData: () => ({ isLive: ytLive }),
+    getPlaybackRate: () => 1.25,
+    seekTo: (t, allowSeekAhead) => { ytSeekCalls.push([t, allowSeekAhead]); ytPos = t; },
     contains: (el) => ytVideos.includes(el),
   };
   const yt = createSandbox({ hostname: 'www.youtube.com', ytPlayer, videos: ytVideos, clock: () => fakeNow });
@@ -429,4 +558,316 @@ test('injected Browser media script syncs HTML5 video and YouTube volume two-way
 
   yt.sandbox.__wmBrowserMedia.setMuted(false);
   assert.equal(ytMuted, false);
+
+  const ytPlayback = yt.sandbox.__wmBrowserMedia.getPlaybackState();
+  assert.deepEqual({ ...ytPlayback }, {
+    position: 30,
+    duration: 600,
+    paused: false,
+    live: false,
+    seekable: true,
+    rate: 1.25,
+  });
+  const ytSought = yt.sandbox.__wmBrowserMedia.seekTo(210);
+  assert.deepEqual(ytSeekCalls, [[210, true]]);
+  assert.equal(ytSought.position, 210);
+
+  // YouTube live stream reports live=true, seekable=false and ignores seekTo (including inner <video>).
+  ytLive = true;
+  ytSeekCalls = [];
+  ytVid.currentTime = 12;
+  const ytLiveSnap = yt.sandbox.__wmBrowserMedia.getPlaybackState();
+  assert.equal(ytLiveSnap.live, true);
+  assert.equal(ytLiveSnap.seekable, false);
+  assert.equal(ytLiveSnap.duration, 0);
+  yt.sandbox.__wmBrowserMedia.seekTo(50);
+  assert.deepEqual(ytSeekCalls, []);
+  assert.equal(ytVid.currentTime, 12);
+});
+
+test('getBrowserTimeline interpolates while playing, freezes when paused, and seekBrowserMedia coalesces drags', async () => {
+  const posted = [];
+  const fakeReq = async (path, opts) => {
+    posted.push({ path, body: opts?.body });
+    const body = opts?.body || {};
+    if (body.action === 'seek') {
+      return {
+        available: true,
+        ready: true,
+        visible: true,
+        playing_audio: true,
+        media_position: body.position,
+        media_duration: 1000,
+        media_paused: false,
+        media_live: false,
+        media_seekable: true,
+        media_rate: 1,
+        media_sample_seq: 10 + (body.seq || 0),
+      };
+    }
+    return {
+      available: true,
+      ready: true,
+      visible: true,
+      playing_audio: true,
+      media_position: 100,
+      media_duration: 1000,
+      media_paused: false,
+      media_live: false,
+      media_seekable: true,
+      media_rate: 2,
+      media_sample_seq: 1,
+    };
+  };
+
+  try {
+    const t0 = Date.now();
+    await browserAction({ action: 'bounds' }, fakeReq);
+    posted.length = 0;
+
+    // Interpolates smoothly by dt * rate while playing, clamped to max 3s step and duration.
+    const tl = getBrowserTimeline(t0 + 1500);
+    assert.equal(tl.seekable, true);
+    assert.equal(tl.live, false);
+    assert.equal(tl.paused, false);
+    assert.equal(tl.duration, 1000);
+    assert.ok(tl.position >= 102.5 && tl.position <= 103.5, `expected ~103s, got ${tl.position}`);
+
+    // Paused state freezes position.
+    await browserAction({ action: 'bounds' }, async () => ({
+      available: true,
+      ready: true,
+      visible: true,
+      playing_audio: true,
+      media_position: 998,
+      media_duration: 1000,
+      media_paused: true,
+      media_live: false,
+      media_seekable: true,
+      media_rate: 1,
+      media_sample_seq: 2,
+    }));
+    const pausedTl = getBrowserTimeline(Date.now() + 2000);
+    assert.equal(pausedTl.paused, true);
+    assert.equal(pausedTl.position, 998);
+
+    // Clamp to duration when playing near end.
+    await browserAction({ action: 'bounds' }, async () => ({
+      available: true,
+      ready: true,
+      visible: true,
+      playing_audio: true,
+      media_position: 999,
+      media_duration: 1000,
+      media_paused: false,
+      media_live: false,
+      media_seekable: true,
+      media_rate: 1,
+      media_sample_seq: 3,
+    }));
+    assert.equal(getBrowserTimeline(Date.now() + 2000).position, 1000);
+
+    // Coalesced drags send 1 trailing POST after delay; immediate flushes right away.
+    seekBrowserMedia(250, {}, fakeReq);
+    assert.equal(getBrowserState().media_position, 250, 'optimistic media_position updates immediately');
+    seekBrowserMedia(320, {}, fakeReq);
+    seekBrowserMedia(410, {}, fakeReq);
+    assert.equal(posted.length, 0);
+    await new Promise((r) => setTimeout(r, 110));
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].body.action, 'seek');
+    assert.equal(posted[0].body.position, 410);
+    const seq1 = posted[0].body.seq;
+
+    seekBrowserMedia(600, { immediate: true }, fakeReq);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(posted.length, 2);
+    assert.equal(posted[1].body.position, 600);
+    assert.ok(posted[1].body.seq > seq1);
+
+    // Live stream reports live=true, seekable=false.
+    await browserAction({ action: 'bounds' }, async () => ({
+      available: true,
+      ready: true,
+      visible: true,
+      playing_audio: true,
+      media_position: 75,
+      media_duration: 0,
+      media_paused: false,
+      media_live: true,
+      media_seekable: false,
+      media_rate: 1,
+      media_sample_seq: 4,
+    }));
+    const liveTl = getBrowserTimeline(Date.now());
+    assert.equal(liveTl.live, true);
+    assert.equal(liveTl.seekable, false);
+    assert.equal(liveTl.duration, 0);
+  } finally {
+    cancelPendingBrowserSeek();
+    await browserAction({ action: 'bounds' }, async () => ({
+      available: false,
+      ready: false,
+      visible: false,
+      playing_audio: false,
+      media_position: null,
+      media_duration: null,
+      media_paused: false,
+      media_live: false,
+      media_seekable: false,
+      media_rate: 1,
+      media_sample_seq: 0,
+    }));
+  }
+});
+
+test('player bar seekbar and timestamps follow Browser VOD playback, live streams, and stop reset', async () => {
+  const originalDocument = globalThis.document;
+  const originalWindow = globalThis.window;
+  const originalFetch = globalThis.fetch;
+  const { elements, document } = createPlayerDom();
+  elements['player-seek'].min = '0';
+  globalThis.document = document;
+  globalThis.window = {};
+
+  const postedActions = [];
+  const apiOk = (data) => ({
+    ok: true,
+    status: 200,
+    headers: new Headers({ 'content-type': 'application/json' }),
+    json: async () => ({ ok: true, data, error: null }),
+  });
+  let currentBrowserState = {
+    available: true,
+    ready: true,
+    visible: true,
+    url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    title: 'Feature Film - YouTube',
+    media_title: 'Feature Film',
+    artist: 'Studio Channel',
+    artwork: '',
+    favicon: '',
+    playing_audio: true,
+    muted: false,
+    volume: 80,
+    page_volume_seq: 0,
+    media_position: 1234,
+    media_duration: 7200,
+    media_paused: false,
+    media_live: false,
+    media_seekable: true,
+    media_rate: 1,
+    media_sample_seq: 1,
+    eq_status: 'idle',
+    eq_reason: '',
+    loopback_available: false,
+  };
+  globalThis.fetch = async (path, options = {}) => {
+    if (path === '/api/v1/session') return apiOk({ token: 'browser-seek-test-token' });
+    if (path === '/api/v1/browser/state') return apiOk(currentBrowserState);
+    if (path === '/api/v1/browser/action') {
+      const body = JSON.parse(options.body || '{}');
+      postedActions.push(body);
+      if (body.action === 'seek') {
+        currentBrowserState = {
+          ...currentBrowserState,
+          media_position: body.position,
+          media_sample_seq: currentBrowserState.media_sample_seq + 1,
+        };
+      } else if (body.action === 'pause_media') {
+        currentBrowserState = { ...currentBrowserState, playing_audio: false, media_paused: true };
+      }
+      return apiOk(currentBrowserState);
+    }
+    return apiOk({});
+  };
+
+  try {
+    const player = await import(`../src/lib/player.js?browser-seek=${Date.now()}`);
+    player.initPlayer();
+
+    // Push Browser VOD playback state into browser-client.
+    await browserAction({ action: 'bounds' }, async () => currentBrowserState);
+    assert.equal(player.isBrowserLeadingBar(), true);
+    assert.equal(elements['player-seek'].disabled, false);
+    assert.equal(elements['player-seek'].max, '7200');
+    const initialVal = Number(elements['player-seek'].value);
+    assert.ok(initialVal >= 1234 && initialVal < 1235, `expected ~1234, got ${initialVal}`);
+    assert.equal(elements['player-seek'].classList.contains('is-live'), false);
+    assert.equal(elements['player-seek'].classList.contains('is-no-length'), false);
+    assert.equal(elements['player-time'].textContent, '20:34');
+    assert.equal(elements['player-dur'].textContent, '2:00:00');
+
+    // Drag seekbar input + change release updates clock immediately and sends seek action.
+    postedActions.length = 0;
+    elements['player-seek'].value = '1500';
+    elements['player-seek'].dispatchEvent(new Event('input', { bubbles: true }));
+    assert.equal(elements['player-time'].textContent, '25:00');
+    elements['player-seek'].dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(postedActions.some((a) => a.action === 'seek' && a.position === 1500));
+
+    // Keyboard ArrowRight on seekbar steps forward 5 seconds.
+    postedActions.length = 0;
+    const keyEvt = new Event('keydown', { bubbles: true, cancelable: true });
+    keyEvt.key = 'ArrowRight';
+    elements['player-seek'].dispatchEvent(keyEvt);
+    await new Promise((r) => setTimeout(r, 30));
+    const arrowSeek = postedActions.find((a) => a.action === 'seek');
+    assert.ok(arrowSeek && arrowSeek.position >= 1505 && arrowSeek.position <= 1506, `expected ~1505, got ${arrowSeek?.position}`);
+
+    // Programmatic seekToPosition works for Browser VOD playback.
+    postedActions.length = 0;
+    assert.equal(player.seekToPosition(3600), true);
+    assert.equal(elements['player-time'].textContent, '1:00:00');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(postedActions.some((a) => a.action === 'seek' && a.position === 3600));
+
+    // Live stream hides seekbar with .is-live + .is-no-length and rejects seekToPosition.
+    currentBrowserState = {
+      ...currentBrowserState,
+      media_position: 95,
+      media_duration: 0,
+      media_live: true,
+      media_seekable: false,
+      media_sample_seq: currentBrowserState.media_sample_seq + 1,
+    };
+    await browserAction({ action: 'bounds' }, async () => currentBrowserState);
+    assert.equal(elements['player-seek'].classList.contains('is-live'), true);
+    assert.equal(elements['player-seek'].classList.contains('is-no-length'), true);
+    assert.equal(elements['player-dur'].classList.contains('is-no-length'), true);
+    assert.equal(elements['player-seek'].disabled, true);
+    assert.equal(elements['player-time'].textContent, '1:35');
+    assert.equal(elements['player-dur'].textContent, '--:--');
+    assert.equal(player.seekToPosition(20), false);
+
+    // Clicking Stop clears Browser bar leadership and resets seekbar to idle.
+    elements['player-stop'].dispatchEvent(new Event('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(player.isBrowserLeadingBar(), false);
+    assert.equal(elements['player-seek'].disabled, true);
+    assert.equal(elements['player-seek'].value, '0');
+    assert.equal(elements['player-seek'].classList.contains('is-live'), false);
+    assert.equal(elements['player-seek'].classList.contains('is-no-length'), false);
+    assert.equal(elements['player-time'].textContent, '--:--');
+    assert.equal(elements['player-dur'].textContent, '--:--');
+  } finally {
+    cancelPendingBrowserSeek();
+    await browserAction({ action: 'bounds' }, async () => ({
+      available: false,
+      ready: false,
+      visible: false,
+      playing_audio: false,
+      media_position: null,
+      media_duration: null,
+      media_paused: false,
+      media_live: false,
+      media_seekable: false,
+      media_rate: 1,
+      media_sample_seq: 0,
+    }));
+    globalThis.document = originalDocument;
+    globalThis.window = originalWindow;
+    globalThis.fetch = originalFetch;
+  }
 });

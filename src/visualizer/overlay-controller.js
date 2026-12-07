@@ -17,6 +17,7 @@ import {
   VISUALIZER_OVERLAY_MOTION_SHUFFLE, VISUALIZER_OVERLAY_POOLS, normalizeVisualizerOverlayFavourites, normalizeVisualizerOverlayMotion,
 } from '../lib/visualizer-settings.js';
 import { OVERLAY_CINEMA_MODES } from './overlay-motion.js';
+import { overlayDensityProfile } from './overlay-density.js';
 import {
   formatOverlayFavourite, parseOverlayFavourite, removeOverlayFavourite, toggleOverlayFavourite,
 } from './overlay-favourites.js';
@@ -192,20 +193,72 @@ export function pickedStylesFrom(saved) {
     .filter(([id, style]) => style < (overlayRow(id)?.styles?.length || 0)));
 }
 
-/** A fresh overlay set every `every` bars (overlay-density.js reRollBars;
- *  Wild: 8) while on: step(bars, on, every) is true on the frame the bar
- *  clock (drift.js, counting bars) crosses into the next stretch. Off, no
- *  clock or 0 bars: nothing, and the count starts again when it comes on. */
+/** Replaces `picked` with the styles in `saved`; true when any entry changed. */
+export function syncPickedStyles(picked, saved) {
+  const next = pickedStylesFrom(saved);
+  const changed = next.size !== picked.size || [...next].some(([id, style]) => picked.get(id) !== style);
+  if (!changed) return false;
+  picked.clear();
+  for (const [id, style] of next) picked.set(id, style);
+  return true;
+}
+
+/** Replaces `set` with the ids in `next`; true when the membership changed. */
+export function syncFoldedSet(set, next) {
+  const list = Array.isArray(next) ? next : [];
+  if (list.length === set.size && list.every((id) => set.has(id))) return false;
+  set.clear();
+  for (const id of list) set.add(id);
+  return true;
+}
+
+/** Applies external overlay settings to the tab's state and refreshes active
+ *  overlays or a held picture when parameters change while overlays are on. */
+export function applyOverlaySettings(more, state, hooks) {
+  const glowChanged = more.visualizerOverlayGlow !== state.glowOn;
+  const densityChanged = more.visualizerOverlayDensity !== state.density;
+  const timingChanged = more.visualizerOverlayTiming !== state.timing;
+  const setChanged = JSON.stringify(more.visualizerOverlaySetAll) !== JSON.stringify(state.set);
+  const styleChanged = syncPickedStyles(state.stylePicked, more.visualizerOverlayStyles);
+  const motionBefore = state.favs.motion.choice;
+  hooks.update();
+  const favouritesChanged = state.favs.follow(more);
+  const motionChanged = state.favs.motion.choice !== motionBefore;
+  const onChanged = more.visualizerOverlays !== state.on;
+  if (onChanged) hooks.setOn(more.visualizerOverlays);
+  hooks.showChoice();
+  if (!onChanged && more.visualizerOverlays) {
+    if (setChanged) hooks.applySet(more.visualizerOverlaySetAll);
+    else if (styleChanged && state.chosen.length) hooks.reapplyStyles();
+    else if (densityChanged && more.visualizerOverlayShuffle) hooks.newOverlays();
+    if (glowChanged || motionChanged) hooks.redrawIfHeld();
+  }
+  if (timingChanged) hooks.resetReroll?.();
+  if (favouritesChanged || styleChanged) hooks.showOverlays();
+}
+
+/** How many bars between overlay shuffle rolls: explicit N bars when chosen,
+ *  else the density's default (0 in Normal, 8 in Wild). */
+export function overlayRerollBars(timing, density) {
+  return typeof timing === 'number' && timing > 0 ? timing : overlayDensityProfile(density).reRollBars;
+}
+
+/** A fresh overlay set every `every` bars (overlayRerollBars) while on:
+ *  step(bars, on, every) is true on the frame the bar clock (drift.js,
+ *  counting bars) crosses into the next stretch. Off, no clock or 0 bars:
+ *  nothing, and the count starts again when it comes on. */
 export function createOverlayReroll() {
   let mark = null;
+  let lastEvery = 0;
   return {
     step(bars, on, every) {
-      if (!on || !(every > 0) || !Number.isFinite(bars)) { mark = null; return false; }
+      if (!on || !(every > 0) || !Number.isFinite(bars)) { mark = null; lastEvery = 0; return false; }
       const stretch = Math.floor(bars / every);
-      if (mark === null || stretch === mark) { mark = stretch; return false; }
+      if (mark === null || every !== lastEvery || stretch === mark) { mark = stretch; lastEvery = every; return false; }
       mark = stretch;
       return true;
     },
+    reset() { mark = null; lastEvery = 0; },
     get mark() { return mark; },
   };
 }

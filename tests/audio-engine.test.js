@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  DEFAULT_EQ_PASS_SLOPE,
   EQ_FILTER_Q,
   EQ_FILTER_TYPES,
   EQ_FREQUENCIES,
+  EQ_PASS_BUTTERWORTH_Q_DB,
   EQ_PASS_FILTER_Q_DB,
+  EQ_PASS_STAGE_COUNT,
   AudioEngine,
   computeEqResponseDb,
   dbToGain,
@@ -31,20 +34,33 @@ test('one context builds the approved EQ topology and one source per media eleme
   assert.equal(second.sourceCreated, true);
   assert.equal(context.sources.length, 2);
   assert.equal(engine.getStatus().sourceCount, 2);
-  const { input, dry, preamp, highPass, lowPass, bands, shelfResonances, compressor, wet, analyser } = engine.graph;
-  assert.deepEqual(context.filters, [highPass, lowPass, ...bands, ...shelfResonances]);
-  assert.equal(highPass.type, 'peaking');
-  assert.equal(highPass.gain.value, 0);
-  assert.equal(lowPass.type, 'peaking');
-  assert.equal(lowPass.gain.value, 0);
+  const {
+    input, dry, preamp, highPass, lowPass, highPassStages, lowPassStages,
+    bands, shelfResonances, compressor, wet, analyser,
+  } = engine.graph;
+  assert.equal(highPassStages.length, EQ_PASS_STAGE_COUNT);
+  assert.equal(lowPassStages.length, EQ_PASS_STAGE_COUNT);
+  assert.equal(highPass, highPassStages[0]);
+  assert.equal(lowPass, lowPassStages[0]);
+  assert.deepEqual(context.filters, [...highPassStages, ...lowPassStages, ...bands, ...shelfResonances]);
+  for (const stage of [...highPassStages, ...lowPassStages]) {
+    assert.equal(stage.type, 'peaking');
+    assert.equal(stage.gain.value, 0);
+  }
   assert.deepEqual(bands.map((filter) => filter.type), EQ_FILTER_TYPES);
   assert.deepEqual(bands.map((filter) => filter.frequency.value), EQ_FREQUENCIES);
   assert.deepEqual(bands.map((filter) => filter.Q.value), [1, ...Array(8).fill(EQ_FILTER_Q), 1]);
   assert.deepEqual(shelfResonances.map((filter) => filter.gain.value), [0, 0]);
   assert.deepEqual(input.outputs, [dry, preamp]);
-  assert.equal(preamp.outputs[0], highPass);
-  assert.equal(highPass.outputs[0], lowPass);
-  assert.equal(lowPass.outputs[0], bands[0]);
+  assert.equal(preamp.outputs[0], highPassStages[0]);
+  for (let index = 0; index < highPassStages.length - 1; index++) {
+    assert.equal(highPassStages[index].outputs[0], highPassStages[index + 1]);
+  }
+  assert.equal(highPassStages.at(-1).outputs[0], lowPassStages[0]);
+  for (let index = 0; index < lowPassStages.length - 1; index++) {
+    assert.equal(lowPassStages[index].outputs[0], lowPassStages[index + 1]);
+  }
+  assert.equal(lowPassStages.at(-1).outputs[0], bands[0]);
   for (let index = 0; index < bands.length - 1; index++) {
     assert.equal(bands[index].outputs[0], bands[index + 1]);
   }
@@ -361,4 +377,70 @@ test('high-pass and low-pass filters attenuate cleanly, ramp smoothly, and stay 
   assert.equal(lowPass.gain.value, 0);
   const flat = [...computeEqResponseDb({ highPassHz: 0, lowPassHz: 0 }, probes)];
   assert.ok(flat.every((db) => Math.abs(db) < 1e-6));
+});
+
+test('12, 24, and 48 dB Brickwall Butterworth slopes cascade stages cleanly with flat passband', async () => {
+  const context = new FakeContext();
+  const engine = new AudioEngine({ contextFactory: () => context });
+  await engine.attachElement(media('audio'));
+  const { highPassStages, lowPassStages } = engine.graph;
+  const probes = [125, 250, 1000, 4000, 8000];
+
+  // 12 dB/oct (1 active stage, 3 transparent).
+  engine.applyCurve({ highPassHz: 250, lowPassHz: 4000, passSlope: 12 });
+  assert.equal(highPassStages[0].type, 'highpass');
+  assert.ok(Math.abs(highPassStages[0].Q.value - EQ_PASS_BUTTERWORTH_Q_DB[12][0]) < 1e-9);
+  for (let i = 1; i < 4; i++) assert.equal(highPassStages[i].type, 'peaking');
+  const r12 = [...engine.getFrequencyResponse(probes)];
+
+  // 24 dB/oct (2 active stages, 2 transparent).
+  engine.applyCurve({ highPassHz: 250, lowPassHz: 4000, passSlope: 24 });
+  for (let i = 0; i < 2; i++) {
+    assert.equal(highPassStages[i].type, 'highpass');
+    assert.ok(Math.abs(highPassStages[i].Q.value - EQ_PASS_BUTTERWORTH_Q_DB[24][i]) < 1e-9);
+    assert.equal(lowPassStages[i].type, 'lowpass');
+    assert.ok(Math.abs(lowPassStages[i].Q.value - EQ_PASS_BUTTERWORTH_Q_DB[24][i]) < 1e-9);
+  }
+  for (let i = 2; i < 4; i++) {
+    assert.equal(highPassStages[i].type, 'peaking');
+    assert.equal(lowPassStages[i].type, 'peaking');
+  }
+  const r24 = [...engine.getFrequencyResponse(probes)];
+
+  // 48 dB/oct Brickwall (all 4 stages active).
+  engine.applyCurve({ highPassHz: 250, lowPassHz: 4000, passSlope: 48 });
+  for (let i = 0; i < 4; i++) {
+    assert.equal(highPassStages[i].type, 'highpass');
+    assert.ok(Math.abs(highPassStages[i].Q.value - EQ_PASS_BUTTERWORTH_Q_DB[48][i]) < 1e-9);
+    assert.equal(lowPassStages[i].type, 'lowpass');
+    assert.ok(Math.abs(lowPassStages[i].Q.value - EQ_PASS_BUTTERWORTH_Q_DB[48][i]) < 1e-9);
+  }
+  const r48 = [...engine.getFrequencyResponse(probes)];
+
+  // Passband at 1 kHz stays maximally flat (~0 dB) with zero ringing across all slopes.
+  assert.ok(Math.abs(r12[2]) < 0.2, `12 dB passband=${r12[2]}`);
+  assert.ok(Math.abs(r24[2]) < 0.05, `24 dB passband=${r24[2]}`);
+  assert.ok(Math.abs(r48[2]) < 0.02, `48 dB passband=${r48[2]}`);
+
+  // Cutoff frequencies stay at -3.01 dB for every Butterworth order.
+  for (const [label, r] of [['12', r12], ['24', r24], ['48', r48]]) {
+    assert.ok(Math.abs(r[1] - (-3.01)) < 0.25, `${label} dB HP cutoff=${r[1]}`);
+    assert.ok(Math.abs(r[3] - (-3.01)) < 0.25, `${label} dB LP cutoff=${r[3]}`);
+  }
+
+  // Stopband steepness: 48 dB Brickwall is dramatically steeper than 24 dB and 12 dB!
+  assert.ok(r24[0] < r12[0] - 10, `24 dB HP (${r24[0]}) should be steeper than 12 dB (${r12[0]})`);
+  assert.ok(r48[0] < r24[0] - 20, `48 dB HP (${r48[0]}) should be dramatically steeper than 24 dB (${r24[0]})`);
+  assert.ok(r48[0] < -45, `48 dB HP one octave below cutoff should be < -45 dB, got ${r48[0]}`);
+  assert.ok(r24[4] < r12[4] - 10, `24 dB LP (${r24[4]}) should be steeper than 12 dB (${r12[4]})`);
+  assert.ok(r48[4] < r24[4] - 20, `48 dB LP (${r48[4]}) should be dramatically steeper than 24 dB (${r24[4]})`);
+  assert.ok(r48[4] < -45, `48 dB LP one octave above cutoff should be < -45 dB, got ${r48[4]}`);
+
+  // Returning to default slope disables unused stages cleanly.
+  assert.equal(DEFAULT_EQ_PASS_SLOPE, 12);
+  engine.applyCurve({ highPassHz: 0, lowPassHz: 0 });
+  for (const stage of [...highPassStages, ...lowPassStages]) {
+    assert.equal(stage.type, 'peaking');
+    assert.equal(stage.gain.value, 0);
+  }
 });

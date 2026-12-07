@@ -465,8 +465,13 @@ export function openBookReader({
     }
   });
   closeBtn.addEventListener('click', () => closeBookReader({ restoreFocus: true }));
+  let pressedInside = false;
+  backdrop.addEventListener('pointerdown', (event) => { pressedInside = event.target !== backdrop; });
+  backdrop.addEventListener('mousedown', (event) => { pressedInside = event.target !== backdrop; });
   backdrop.addEventListener('click', (event) => {
-    if (event.target === backdrop) closeBookReader({ restoreFocus: true });
+    const fromInside = pressedInside;
+    pressedInside = false;
+    if (event.target === backdrop && !fromInside) closeBookReader({ restoreFocus: true });
   });
 
   // Drag-and-drop onto the reader

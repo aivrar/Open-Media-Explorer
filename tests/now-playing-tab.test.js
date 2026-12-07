@@ -21,7 +21,10 @@ import { COPIED_LABEL, COPY_FAILED, COPY_LABEL } from '../src/lib/song-log-panel
 import { fakeMotion, fakeResizeObserverWin } from './helpers/visualizer-fakes.js';
 import { createClockHarness, fakeAnalyser } from './helpers/signal-harness.js';
 import { createAudioSignal } from '../src/lib/audio-signal.js';
-import { describeComputerConversion, isComputerShuffle, makeComputerItem, setComputerShuffle } from '../src/lib/computer-play.js';
+import {
+  clearComputerQueue, describeComputerConversion, isComputerShuffle, makeComputerItem,
+  setComputerQueue, setComputerShuffle,
+} from '../src/lib/computer-play.js';
 import { invalidateControlSession } from '../src/lib/capture-client.js';
 import { renamePlaylist, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
 import { subscribe } from '../src/lib/state.js';
@@ -672,7 +675,11 @@ function surpriseControls(surpriseArea) {
 
 test('Now Playing updates its Computer shuffle badge and releases the listener on destroy', (t) => {
   const previous = isComputerShuffle();
-  t.after(() => setComputerShuffle(previous));
+  t.after(() => {
+    clearComputerQueue();
+    setComputerShuffle(previous);
+  });
+  clearComputerQueue();
   setComputerShuffle(false);
   const item = makeComputerItem({ id: 'local', kind: 'audio', title: 'Track' });
   const { view, state, bus } = harness({ item, playing: true });
@@ -681,6 +688,17 @@ test('Now Playing updates its Computer shuffle badge and releases the listener o
   assert.equal(badge.hidden, true);
   setComputerShuffle(true);
   assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, 'Shuffling');
+  assert.equal(badge.title, 'Shuffle on');
+
+  setComputerQueue({ entries: [{ id: 'local' }], index: 0, shuffled: true, scope: { kind: 'all', key: 'all', label: 'All songs' } });
+  assert.equal(badge.textContent, 'Shuffling \u00b7 All songs');
+  assert.equal(badge.title, 'Shuffle on: All songs');
+
+  setComputerQueue({ entries: [{ id: 'local' }], index: 0, shuffled: true, scope: { kind: 'folder', key: 'folder:pf', label: 'Folder: Pink Floyd' } });
+  assert.equal(badge.textContent, 'Shuffling \u00b7 Folder: Pink Floyd');
+  assert.equal(badge.title, 'Shuffle on: Folder: Pink Floyd');
+
   state.item = radio();
   bus.emit('current-item');
   assert.equal(badge.hidden, true);
@@ -690,6 +708,7 @@ test('Now Playing updates its Computer shuffle badge and releases the listener o
   state.item = item;
   bus.emit('current-item');
   assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, 'Shuffling \u00b7 Folder: Pink Floyd');
   view.destroy();
   setComputerShuffle(false);
   assert.equal(badge.hidden, false);

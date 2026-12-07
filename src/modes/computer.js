@@ -9,7 +9,9 @@ import {
 } from '../lib/computer-folder-names.js';
 import {
   bookPlaybackOptions, bookResumeIndex, computerOpenMessage,
-  playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder, setComputerShuffle,
+  isComputerShuffleScopeActive, onComputerShuffleChange,
+  playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder,
+  runWithComputerScope, setComputerShuffle,
 } from '../lib/computer-play.js';
 import { getCurrentPlaybackPosition, seekToPosition } from '../lib/player.js';
 import { getComputerStarsStatus, getState, isLocalFileFavorite, loadComputerStars, saveSettings, subscribe } from '../lib/state.js';
@@ -265,16 +267,47 @@ export function renderComputer(host, {
   // Audiobooks always play in order, so Shuffle all leaves starred books out.
   const shufflable = (entry) => playable(entry) && !isAudiobook(entry);
 
+  function shuffleAllScope() {
+    switch (preferences.kind) {
+      case 'music': return { kind: 'all', key: 'all', label: 'All songs' };
+      case 'videos': return { kind: 'videos', key: 'videos', label: 'All videos' };
+      case 'favorites': return { kind: 'favorites', key: 'favorites', label: 'Favorites' };
+      default: return null;
+    }
+  }
+
   function shuffleEverything() {
     const entries = shuffleSource().filter(shufflable);
     if (!entries.length) return;
     // The queue keeps the selected first entry when it shuffles the rest.
     const first = Math.floor(Math.random() * entries.length);
     [entries[0], entries[first]] = [entries[first], entries[0]];
-    void playFrom(entries, 0, { shuffle: true });
+    void playFrom(entries, 0, { shuffle: true }, shuffleAllScope());
   }
   const shuffleAll = button('Shuffle all', shuffleEverything, 'btn computer-shuffle-toggle');
-  shuffleAll.title = 'Shuffle and play your entire collection';
+  shuffleAll.setAttribute('aria-pressed', 'false');
+  shuffleAll.title = 'Shuffle all songs';
+
+  function syncShuffleAll() {
+    const scope = shuffleAllScope();
+    const active = Boolean(scope) && isComputerShuffleScopeActive(scope);
+    if (active) shuffleAll.classList?.add?.('is-active');
+    else shuffleAll.classList?.remove?.('is-active');
+    shuffleAll.setAttribute('aria-pressed', String(active));
+    if (preferences.kind === 'videos') {
+      shuffleAll.title = active ? 'Shuffling all videos' : 'Shuffle all videos';
+    } else if (preferences.kind === 'favorites') {
+      shuffleAll.title = active ? 'Shuffling favorites' : 'Shuffle all favorites';
+    } else {
+      shuffleAll.title = active ? 'Shuffling all songs' : 'Shuffle all songs';
+    }
+  }
+
+  function syncShuffleHighlights() {
+    syncShuffleAll();
+    screen?.syncShuffle?.();
+    musicPanel.syncShuffle?.();
+  }
 
   const scan = element('div', 'computer-scan');
   const phase = element('span', 'computer-scan-text');
@@ -721,7 +754,7 @@ export function renderComputer(host, {
     return base ? { ...base, ...anchor } : { top: screen?.position?.() ?? 0, ...anchor };
   }
 
-  async function playFrom(entries, index, opts) {
+  async function playFrom(entries, index, opts, scope) {
     if (offline(entries[index])) {
       onOffline();
       return;
@@ -729,11 +762,19 @@ export function renderComputer(host, {
     const attempt = ++playAttempt;
     clearOfflineMessage();
     playError.textContent = '';
+    const resolvedScope = scope ?? opts?.scope ?? null;
     try {
       if (opts?.shuffle === true && play === playComputerEntries && !entries.some(isAudiobook)) {
         setComputerShuffle(true);
       }
-      await play(entries, index, opts);
+      if (play === playComputerEntries) {
+        const nextOpts = resolvedScope && !opts?.scope ? { ...opts, scope: resolvedScope } : opts;
+        await play(entries, index, nextOpts);
+      } else if (resolvedScope) {
+        await runWithComputerScope(resolvedScope, () => play(entries, index, opts));
+      } else {
+        await play(entries, index, opts);
+      }
     } catch {
       if (!options.signal.aborted && attempt === playAttempt) {
         playError.textContent = 'This file could not be played.';
@@ -745,7 +786,7 @@ export function renderComputer(host, {
   // book plays as that book, so resume and bookmarks follow the book; other
   // folders skip files that are gone or unreadable, keeping the chosen one so
   // an offline pick still reports the missing drive.
-  function playBookFolder(entries, index, opts) {
+  function playBookFolder(entries, index, opts, scope) {
     const chosen = entries[index];
     if (!chosen) return undefined;
     const key = computerBookKey(chosen);
@@ -763,7 +804,7 @@ export function renderComputer(host, {
     }
     const list = entries.filter((entry) => entry === chosen
       || (!entry.error && !offline(entry) && !snapshot.missingFiles?.has(entry.id)));
-    return playFrom(list, list.indexOf(chosen), opts);
+    return playFrom(list, list.indexOf(chosen), opts, scope);
   }
 
   function showBrowser() {
@@ -819,6 +860,7 @@ export function renderComputer(host, {
     movieSort.hidden = kind !== 'videos' || preferences.video !== 'movies';
     bookSort.hidden = kind !== 'audiobooks' || preferences.audiobook !== 'books' || trail.length > 0;
     shuffleAll.hidden = !shuffleSource().some(shufflable);
+    syncShuffleAll();
     search.placeholder = `Search ${kind}`;
     search.setAttribute('aria-label', search.placeholder);
     clear.hidden = !preferences.search;
@@ -1220,7 +1262,14 @@ export function renderComputer(host, {
             preferences[type] = { column: index, descending: index === previousSort.column && !previousSort.descending };
             render(true);
           },
-          onPlay: (index) => playFrom(screen.entries, index),
+          onPlay: (index) => playFrom(
+            screen.entries,
+            index,
+            undefined,
+            type === 'songs'
+              ? { kind: 'all', key: 'all', label: 'All songs' }
+              : { kind: 'videos', key: 'videos', label: 'All videos' },
+          ),
         });
       }
       if (force || screen.entries !== entries || screen.technical !== technicalDetails) {
@@ -1285,7 +1334,9 @@ export function renderComputer(host, {
       case 'album':
         screen = mountAlbumPage(results, item, {
           ...options, restoreFocus: location?.key != null ? location : undefined, scrollTop: location?.top,
-          onPlay: (index, opts) => playFrom(item.tracks, index, opts),
+          onPlay: (index, opts) => playFrom(item.tracks, index, opts, {
+            kind: 'album', key: `album:${item.key}`, label: `Album: ${item.title}`,
+          }),
         });
         break;
       case 'artist':
@@ -1363,7 +1414,9 @@ export function renderComputer(host, {
   const unsubscribePlaying = onState('current-item', () => {
     screen?.markPlaying?.();
     musicPanel.markPlaying();
+    syncShuffleHighlights();
   });
+  const unsubscribeShuffle = onComputerShuffleChange(syncShuffleHighlights);
   function refreshFavorites() {
     favoriteIds = null;
     favorites = (appState().favorites || []).filter(isLocalFileFavorite);
@@ -1372,6 +1425,7 @@ export function renderComputer(host, {
       syncFavoriteChip();
       if (screenType === 'favorites') {
         shuffleAll.hidden = !shuffleSource().some(shufflable);
+    syncShuffleAll();
         updateFavoriteScreen();
       }
     }
@@ -1420,6 +1474,7 @@ export function renderComputer(host, {
     unsubscribeMode();
     unsubscribeFolderNames();
     unsubscribeSettings();
+    unsubscribeShuffle();
     unsubscribePlaying();
     unsubscribeFavorites();
     unsubscribeStarOrder();

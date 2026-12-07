@@ -148,7 +148,9 @@ export function createModel3dController({
   let artCheckAt = -Infinity;
   let artAsked = ''; // the cover last handed to the resolver
   let artToken = 0;
+  let brightnessPct = 100;
   let shownOpacity = '';
+  let canvasCleanups = [];
   let width = 0;
   let height = 0;
   let shownSig = '';
@@ -173,6 +175,16 @@ export function createModel3dController({
   }
 
   /* ---- The canvas and renderer, made when first wanted ---- */
+  function setBrightness(value) {
+    const pct = Number(value);
+    brightnessPct = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 100;
+    const light = brightnessPct / 100;
+    const opacity = light >= 1 ? '' : String(light);
+    if (canvas?.style && opacity !== shownOpacity) {
+      shownOpacity = opacity;
+      canvas.style.opacity = opacity;
+    }
+  }
   function ensureCanvas() {
     if (canvas || destroyed) return canvas;
     canvas = el('canvas', 'viz-model3d', { 'aria-hidden': 'true' });
@@ -182,16 +194,25 @@ export function createModel3dController({
       if (anchor && anchor.parentNode === stage && typeof stage.insertBefore === 'function') stage.insertBefore(canvas, anchor.nextSibling || null);
       else stage.append(canvas);
     }
-    listen(canvas, 'webglcontextlost', (event) => {
+    const target = canvas;
+    const onLost = (event) => {
       event?.preventDefault?.();
       renderer?.contextLost();
-    });
-    listen(canvas, 'webglcontextrestored', () => {
+    };
+    const onRestored = () => {
       renderer?.restore();
       artCheckAt = -Infinity;
       artAsked = '';
       redraw();
-    });
+    };
+    target.addEventListener('webglcontextlost', onLost);
+    target.addEventListener('webglcontextrestored', onRestored);
+    canvasCleanups = [
+      () => target.removeEventListener('webglcontextlost', onLost),
+      () => target.removeEventListener('webglcontextrestored', onRestored),
+    ];
+    shownOpacity = '';
+    setBrightness(brightnessPct);
     return canvas;
   }
   function ensureRenderer() {
@@ -216,6 +237,8 @@ export function createModel3dController({
     artToken += 1;
     artAsked = '';
     shownOpacity = '';
+    for (const off of canvasCleanups) off();
+    canvasCleanups = [];
     if (canvas) {
       canvas.hidden = true;
       canvas.width = 0;
@@ -327,6 +350,7 @@ export function createModel3dController({
   function nextModel() {
     if (destroyed || !on) return Promise.resolve(false);
     units = 0;
+    refillRetryAt = -Infinity;
     const list = pool === 'saved' ? savedPlayable() : [];
     if (list.length) {
       for (let tries = 0; tries < list.length; tries += 1) {
@@ -409,7 +433,7 @@ export function createModel3dController({
   /** One frame of the tab (index.js drawFrame): the bar count, the model
    *  changes, the cover, and the 3D picture itself. */
   function tick(state, {
-    bars: barCount = Number.NaN, music = null, brightness = 100, reducedMotion = false,
+    bars: barCount = Number.NaN, music = null, brightness: frameBrightness, reducedMotion = false,
   } = {}) {
     // Before the notice is accepted: no canvas, no context, no request.
     if (destroyed || !on || !state || rendererFailed || !canPlay()) return;
@@ -445,12 +469,7 @@ export function createModel3dController({
         showArtwork(drawer, url);
       }
       drawer.resize(width, height);
-      const light = Math.max(0, Math.min(1, Number(brightness ?? 100) / 100));
-      const opacity = light >= 1 ? '' : String(light);
-      if (opacity !== shownOpacity && canvas.style) {
-        shownOpacity = opacity;
-        canvas.style.opacity = opacity;
-      }
+      setBrightness(frameBrightness !== undefined ? frameBrightness : brightnessPct);
       const drawn = drawer.draw(state, {
         style: activeStyle,
         dance: activeDance,
@@ -632,8 +651,10 @@ export function createModel3dController({
   /** Shows `card` now (the overlays come on first). */
   function playCard(card) {
     if (!card || destroyed || isHidden(card.id)) return Promise.resolve(false);
+    refillRetryAt = -Infinity;
     if (!on) setOn(true, { start: false });
     units = 0;
+    wake();
     return loadCard(card);
   }
   function play(index) { return playCard(results[index]); }
@@ -668,10 +689,13 @@ export function createModel3dController({
   /** The model shown never comes back; the next one follows. */
   function hide() {
     const id = active?.id;
+    const isLocal = active?.source === 'local';
     if (!id || destroyed || !on) return Promise.resolve(false);
     clearActive();
-    hidden = normalizeVisualizer3dHidden([...hidden, id]);
-    saveHidden();
+    if (!isLocal) {
+      hidden = normalizeVisualizer3dHidden([...hidden, id]);
+      saveHidden();
+    }
     if (saved.some((item) => item.id === id)) {
       saved = saved.filter((item) => item.id !== id);
       saveSaved();
@@ -702,8 +726,8 @@ export function createModel3dController({
         loadAbort = null;
         loading = null;
         if (isHidden(card.id)) {
-          render();
-          return false;
+          hidden = hidden.filter((id) => id !== card.id);
+          saveHidden();
         }
         const others = results.filter((item) => item.source !== 'local');
         const recent = results.filter((item) => item.source === 'local' && item.id !== card.id).slice(0, MODEL3D_CACHE_MAX - 1);
@@ -826,6 +850,7 @@ export function createModel3dController({
     setPool,
     setBars,
     setOpacity,
+    setBrightness,
     setSources,
     toggleSource,
     search,
@@ -873,13 +898,7 @@ export function createModel3dController({
       loadToken += 1;
       loadAbort?.abort();
       cancelSearches();
-      renderer?.destroy();
-      renderer = null;
-      if (canvas) {
-        canvas.width = 0;
-        canvas.height = 0;
-        canvas.remove?.();
-      }
+      dropRenderer();
       destroyed = true;
       mesh = null;
     },

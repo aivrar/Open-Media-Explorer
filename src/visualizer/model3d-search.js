@@ -99,7 +99,8 @@ async function searchWikimedia(query, limit, signal, deps) {
     const info = Array.isArray(page?.imageinfo) ? page.imageinfo[0] : null;
     const url = typeof info?.url === 'string' ? info.url : '';
     const size = Number(info?.size);
-    if (!/^https:\/\/upload\.wikimedia\.org\/.+\.stl$/i.test(url)) continue;
+    const cleanUrl = url.split(/[?#]/)[0];
+    if (!/^https:\/\/upload\.wikimedia\.org\/.+\.stl$/i.test(cleanUrl)) continue;
     if (!(size > 0 && size <= MODEL3D_WIKIMEDIA_MAX_BYTES)) continue;
     const title = clean(String(page.title || '').replace(/^File:/i, '').replace(/\.stl$/i, '').replace(/_/g, ' '));
     out.push({

@@ -1,4 +1,4 @@
-import { cloneEqCurve, EQ_DEFAULT_Q, normalizeEqCurve } from './eq-curve.js';
+import { cloneEqCurve, DEFAULT_EQ_PASS_SLOPE, EQ_DEFAULT_Q, normalizeEqCurve } from './eq-curve.js';
 import { BUILT_IN_EQ_PRESETS, customEqPresetKey } from './eq-presets.js';
 import { checkProfileStorageBudget, EQ_EXTRA_STORAGE_KEY, EQ_STORAGE_KEY, isComputerFavoriteId } from './profile-storage.js';
 
@@ -285,6 +285,7 @@ function compactCurve(curve) {
   const out = { ...curve };
   if (!out.highPassHz) delete out.highPassHz;
   if (!out.lowPassHz) delete out.lowPassHz;
+  if (out.passSlope === DEFAULT_EQ_PASS_SLOPE) delete out.passSlope;
   return out;
 }
 

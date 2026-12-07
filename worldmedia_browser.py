@@ -99,6 +99,19 @@ def normalize_volume_pct(raw: object) -> int:
         raise ValueError("Volume must be a finite number between 0 and 100.")
     return max(0, min(100, int(round(num))))
 
+
+def normalize_seek_seconds(raw: object) -> float:
+    """Validate a Browser seek position in seconds (non-negative finite float)."""
+    if type(raw) is bool:
+        raise ValueError("Seek position must be a non-negative number.")
+    try:
+        num = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Seek position must be a non-negative number.") from exc
+    if num != num or num in (float("inf"), float("-inf")) or num < 0.0:
+        raise ValueError("Seek position must be a non-negative number.")
+    return num
+
 _DEFAULT_EQ_Q = (1.0, 1.4142135623730951, 1.4142135623730951, 1.4142135623730951, 1.4142135623730951,
                  1.4142135623730951, 1.4142135623730951, 1.4142135623730951, 1.4142135623730951, 1.0)
 
@@ -127,6 +140,17 @@ def normalize_eq_curve_payload(curve: object) -> dict:
             return 0
         return int(round(max(lo, min(hi, num))))
 
+    def normalize_pass_slope(val: object) -> int:
+        if isinstance(val, bool):
+            return 12
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            return 12
+        if num in (12.0, 24.0, 48.0):
+            return int(num)
+        return 12
+
     raw_bands = src.get("bands") if isinstance(src.get("bands"), list) else []
     raw_q = src.get("q") if isinstance(src.get("q"), list) else []
     bands = [clamp(raw_bands[i] if i < len(raw_bands) else 0.0, -12.0, 12.0, 0.0) for i in range(10)]
@@ -137,6 +161,7 @@ def normalize_eq_curve_payload(curve: object) -> dict:
         "q": q,
         "highPassHz": clamp_cutoff(src.get("highPassHz", 0), 20.0, 600.0),
         "lowPassHz": clamp_cutoff(src.get("lowPassHz", 0), 1000.0, 20000.0),
+        "passSlope": normalize_pass_slope(src.get("passSlope", 12)),
         "bypassed": bool(src.get("bypassed", True)),
     }
 
@@ -165,6 +190,10 @@ class NativeBrowserHost:
         self._last_page_vol_seq = 0
         self._last_vol_poll_at = 0.0
         self._vol_poll_inflight = False
+        self._seek_cmd_gen = 0
+        self._last_seek_cmd_seq = 0
+        self._seek_settle_until = 0.0
+        self._media_sample_mono = 0.0
         self._auto_muted = False
         self._user_muted = False
         self._mute_fallback_timer: threading.Timer | None = None
@@ -191,6 +220,13 @@ class NativeBrowserHost:
             "muted": False,
             "volume": None,
             "page_volume_seq": 0,
+            "media_position": None,
+            "media_duration": None,
+            "media_paused": False,
+            "media_live": False,
+            "media_seekable": False,
+            "media_rate": 1.0,
+            "media_sample_seq": 0,
             "eq_status": "idle",
             "eq_reason": "",
             "adblock": True,
@@ -214,14 +250,49 @@ class NativeBrowserHost:
         self._state["rev"] = self._rev
         return self._rev
 
+    def _reset_media_timeline_locked(self) -> None:
+        had_values = (
+            self._state["media_position"] is not None
+            or self._state["media_duration"] is not None
+            or self._state["media_paused"] is not False
+            or self._state["media_live"] is not False
+            or self._state["media_seekable"] is not False
+            or self._state["media_rate"] != 1.0
+        )
+        self._state["media_position"] = None
+        self._state["media_duration"] = None
+        self._state["media_paused"] = False
+        self._state["media_live"] = False
+        self._state["media_seekable"] = False
+        self._state["media_rate"] = 1.0
+        self._media_sample_mono = 0.0
+        self._seek_settle_until = 0.0
+        self._seek_cmd_gen += 1
+        if had_values:
+            self._state["media_sample_seq"] = int(self._state.get("media_sample_seq") or 0) + 1
+
     def state(self) -> dict:
         should_poll_vol = False
         now = time.monotonic()
         with self._lock:
             snap = dict(self._state)
             if (
+                snap.get("media_seekable")
+                and not snap.get("media_paused")
+                and snap.get("playing_audio")
+                and snap.get("media_position") is not None
+                and self._media_sample_mono > 0.0
+            ):
+                dt = min(3.0, max(0.0, now - self._media_sample_mono))
+                rate = float(snap.get("media_rate") or 1.0)
+                projected = float(snap["media_position"]) + dt * rate
+                dur = snap.get("media_duration")
+                if dur is not None and float(dur) > 0.0:
+                    projected = min(projected, float(dur))
+                snap["media_position"] = projected
+            if (
                 self._core is not None
-                and snap.get("visible")
+                and (snap.get("visible") or snap.get("playing_audio"))
                 and snap.get("ready")
                 and not self._disposed
                 and not self._closing
@@ -583,6 +654,7 @@ class NativeBrowserHost:
                 self._state["artwork"] = yt_art
                 self._state["artist"] = ""
                 self._state["media_title"] = ""
+                self._reset_media_timeline_locked()
                 changed = True
             elif yt_art and self._state.get("artwork") != yt_art:
                 self._state["artwork"] = yt_art
@@ -646,6 +718,83 @@ class NativeBrowserHost:
             except Exception:
                 pass
 
+    def _apply_page_playback_report(self, playback_info: object, seek_gen: int) -> None:
+        now = time.monotonic()
+        if not isinstance(playback_info, dict):
+            with self._lock:
+                if seek_gen != self._seek_cmd_gen or now < self._seek_settle_until:
+                    return
+                if not self._state.get("playing_audio"):
+                    had_data = (
+                        self._state["media_position"] is not None
+                        or self._state["media_duration"] is not None
+                        or self._state["media_live"]
+                        or self._state["media_seekable"]
+                    )
+                    if had_data:
+                        self._reset_media_timeline_locked()
+                        self._bump_rev_locked()
+            return
+
+        def _nonneg_float(raw: object) -> float | None:
+            if raw is None or type(raw) is bool:
+                return None
+            try:
+                num = float(raw)
+            except (TypeError, ValueError):
+                return None
+            if num != num or num in (float("inf"), float("-inf")) or num < 0.0:
+                return None
+            return num
+
+        pos = _nonneg_float(playback_info.get("position"))
+        dur = _nonneg_float(playback_info.get("duration"))
+        paused = bool(playback_info.get("paused", False))
+        live = bool(playback_info.get("live", False))
+        seekable = bool(playback_info.get("seekable", False)) and not live and (dur is not None and dur > 0.0)
+        raw_rate = _nonneg_float(playback_info.get("rate"))
+        rate = max(0.25, min(4.0, raw_rate)) if (raw_rate is not None and raw_rate > 0.0) else 1.0
+        if live:
+            dur = 0.0
+            seekable = False
+        elif seekable and pos is not None and dur is not None and dur > 0.0:
+            pos = min(pos, dur)
+        if pos is None:
+            pos = 0.0
+        if dur is None:
+            dur = 0.0
+
+        with self._lock:
+            if seek_gen != self._seek_cmd_gen or now < self._seek_settle_until:
+                return
+            prev_pos = self._state.get("media_position")
+            prev_dur = self._state.get("media_duration")
+            prev_paused = bool(self._state.get("media_paused"))
+            prev_live = bool(self._state.get("media_live"))
+            prev_seekable = bool(self._state.get("media_seekable"))
+            prev_rate = float(self._state.get("media_rate") or 1.0)
+
+            self._state["media_position"] = pos
+            self._state["media_duration"] = dur
+            self._state["media_paused"] = paused
+            self._state["media_live"] = live
+            self._state["media_seekable"] = seekable
+            self._state["media_rate"] = rate
+            self._state["media_sample_seq"] = int(self._state.get("media_sample_seq") or 0) + 1
+            self._media_sample_mono = now
+
+            pos_changed = prev_pos is None or abs(pos - float(prev_pos)) >= 0.25
+            dur_changed = prev_dur is None or abs(dur - float(prev_dur)) >= 0.25
+            if (
+                pos_changed
+                or dur_changed
+                or paused != prev_paused
+                or live != prev_live
+                or seekable != prev_seekable
+                or abs(rate - prev_rate) >= 0.01
+            ):
+                self._bump_rev_locked()
+
     def _poll_media_volume_on_ui(self) -> None:
         if self._core is None or self._sync_scheduler is None or self._disposed or self._closing:
             with self._lock:
@@ -653,6 +802,7 @@ class NativeBrowserHost:
             return
         with self._lock:
             cmd_gen = self._vol_cmd_gen
+            seek_gen = self._seek_cmd_gen
         try:
             from System import Action, String
             from System.Threading.Tasks import Task
@@ -667,6 +817,8 @@ class NativeBrowserHost:
                     inner = json.loads(raw)
                     info = json.loads(inner) if isinstance(inner, str) else inner
                     self._apply_page_volume_report(info, cmd_gen)
+                    if isinstance(info, dict):
+                        self._apply_page_playback_report(info.get("playback"), seek_gen)
                 except Exception:
                     pass
                 finally:
@@ -687,6 +839,7 @@ class NativeBrowserHost:
         with self._lock:
             expected_url = str(self._state.get("url") or "")
             cmd_gen = self._vol_cmd_gen
+            seek_gen = self._seek_cmd_gen
         try:
             from System import Action, String
             from System.Threading.Tasks import Task
@@ -747,6 +900,7 @@ class NativeBrowserHost:
                             self._state["title"] = media_title
                         self._bump_rev_locked()
                     self._apply_page_volume_report(info.get("volume"), cmd_gen)
+                    self._apply_page_playback_report(info.get("playback"), seek_gen)
                 except Exception:
                     pass
 
@@ -771,6 +925,7 @@ class NativeBrowserHost:
                 self._state["can_go_forward"] = bool(sender.CanGoForward)
                 self._last_page_vol_seq = 0
                 self._vol_cmd_gen += 1
+                self._reset_media_timeline_locked()
                 curve = dict(self._eq_curve)
                 app_vol = self._app_volume
                 user_muted = bool(self._state.get("muted")) and not self._auto_muted
@@ -789,6 +944,7 @@ class NativeBrowserHost:
             src = str(sender.Source or "")
             yt_art = youtube_thumbnail_for_url(src)
             with self._lock:
+                prev_url = str(self._state.get("url") or "")
                 self._state["url"] = src
                 self._state["artwork"] = yt_art
                 self._state["artist"] = ""
@@ -797,6 +953,8 @@ class NativeBrowserHost:
                 self._state["eq_reason"] = ""
                 self._state["can_go_back"] = bool(sender.CanGoBack)
                 self._state["can_go_forward"] = bool(sender.CanGoForward)
+                if src != prev_url:
+                    self._reset_media_timeline_locked()
                 self._bump_rev_locked()
             self._refresh_media_meta_on_ui()
         except Exception:
@@ -910,11 +1068,13 @@ class NativeBrowserHost:
                 self._state["playing_audio"] = False
                 self._state["loading"] = False
                 self._state["page_volume_seq"] = 0
+                self._reset_media_timeline_locked()
                 self._state["error"] = "The browser engine restarted after an unexpected exit. Open a page to continue."
             return
         with self._lock:
             self._state["playing_audio"] = False
             self._state["loading"] = False
+            self._reset_media_timeline_locked()
             self._state["error"] = "The browser tab reloaded after a page crash."
         try:
             if sender is not None:
@@ -1051,8 +1211,11 @@ class NativeBrowserHost:
         self._cancel_mute_fallback()
         unmute = False
         with self._lock:
+            prev_url = str(self._state.get("url") or "")
             self._state["url"] = url
             self._state["error"] = ""
+            if url != prev_url:
+                self._reset_media_timeline_locked()
             if self._auto_muted:
                 self._auto_muted = False
                 self._state["muted"] = False
@@ -1109,6 +1272,47 @@ class NativeBrowserHost:
             self._core.ExecuteScriptAsync(script)
         except Exception:
             pass
+
+    def _push_seek_on_ui(self, position: float) -> None:
+        if self._core is None:
+            return
+        target = normalize_seek_seconds(position)
+        script = f"{_BROWSER_EQ_SCRIPT}\nwindow.__wmBrowserMedia ? window.__wmBrowserMedia.seekTo({target:.3f}) : '';"
+        try:
+            self._core.ExecuteScriptAsync(script)
+        except Exception:
+            pass
+
+    def seek_media(self, position: object, *, cmd_seq: object = None) -> dict:
+        target = normalize_seek_seconds(position)
+        parsed_seq: int | None = None
+        if cmd_seq is not None and type(cmd_seq) is not bool:
+            try:
+                parsed_seq = int(cmd_seq)
+            except (TypeError, ValueError):
+                parsed_seq = None
+        now = time.monotonic()
+        with self._lock:
+            if parsed_seq is not None and parsed_seq > 0:
+                if parsed_seq < self._last_seek_cmd_seq:
+                    return dict(self._state)
+                self._last_seek_cmd_seq = parsed_seq
+            dur = self._state.get("media_duration")
+            if dur is not None and type(dur) is not bool:
+                try:
+                    dur_f = float(dur)
+                    if dur_f == dur_f and dur_f > 0.0 and dur_f != float("inf"):
+                        target = min(target, dur_f)
+                except (TypeError, ValueError):
+                    pass
+            self._seek_cmd_gen += 1
+            self._seek_settle_until = now + 0.45
+            self._media_sample_mono = now
+            self._state["media_position"] = target
+            self._state["media_sample_seq"] = int(self._state.get("media_sample_seq") or 0) + 1
+            self._bump_rev_locked()
+        self._run_on_ui(lambda: self._push_seek_on_ui(target), wait=False)
+        return self.state()
 
     def set_volume(self, volume: object, *, cmd_seq: object = None) -> dict:
         level = normalize_volume_pct(volume)
@@ -1549,6 +1753,7 @@ class NativeBrowserHost:
             self._state["browser_pid"] = 0
             self._state["ready"] = False
             self._state["visible"] = False
+            self._reset_media_timeline_locked()
         self._dispose_control_on_ui()
 
     def destroy_host_window(self) -> None:
@@ -1570,6 +1775,7 @@ class NativeBrowserHost:
             self._state["browser_pid"] = 0
             self._state["ready"] = False
             self._state["visible"] = False
+            self._reset_media_timeline_locked()
         stopped = self._loopback.stop(timeout=timeout, permanent=True)
         if not self._disposed:
             try:

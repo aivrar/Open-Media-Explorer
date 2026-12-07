@@ -1,5 +1,5 @@
 import { computerFileFormat, computerFileKind, computerItemId, fileName, isAudioSnippet, isAudiobook, searchEntries, videoTitle } from '../lib/computer-catalog.js';
-import { reportOfflineComputerFolder } from '../lib/computer-play.js';
+import { isComputerShuffleScopeActive, reportOfflineComputerFolder } from '../lib/computer-play.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupsSnapshot, UNCATEGORIZED } from '../lib/favorite-groups.js';
 import { mountComputerTable, SONG_COLUMNS } from './computer-table.js';
 import { compareLocalFileStars, subscribe } from '../lib/state.js';
@@ -74,12 +74,32 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
     return node;
   }
 
-  const playAll = button('Play all', () => play(playable, 0), true);
+  function currentScope() {
+    if (!selectedGroup) return { kind: 'favorites', key: 'favorites', label: 'Favorites' };
+    if (selectedGroup === UNCATEGORIZED) {
+      return { kind: 'favorites', key: 'favorites:uncategorized', label: 'Favorites: Uncategorized' };
+    }
+    const group = favoriteGroupsSnapshot().groups.find((entry) => entry.id === selectedGroup);
+    const name = group?.name || 'List';
+    return { kind: 'favorites', key: `favorites:${selectedGroup}`, label: `Favorites: ${name}` };
+  }
+
+  const playAll = button('Play all', () => play(playable, 0, undefined, currentScope()), true);
   // Audiobooks always play in order, so Shuffle leaves them out.
   const shuffle = button('Shuffle', () => {
     const list = playable.filter((entry) => !isAudiobook(entry));
-    if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true });
+    if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true }, currentScope());
   });
+  shuffle.classList.add('computer-shuffle-btn');
+  function syncShuffle() {
+    const scope = currentScope();
+    const active = isComputerShuffleScopeActive(scope);
+    if (active) shuffle.classList?.add?.('is-active');
+    else shuffle.classList?.remove?.('is-active');
+    shuffle.setAttribute('aria-pressed', String(active));
+    shuffle.title = active ? `Shuffling ${scope.label.toLowerCase()}` : `Shuffle ${scope.label.toLowerCase()}`;
+  }
+  syncShuffle();
   const listFilter = doc.createElement('select');
   listFilter.className = 'computer-sort';
   listFilter.setAttribute('aria-label', 'Filter favorites by list');
@@ -95,7 +115,7 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
     onPlay(_index, entry) {
       if (entry.missing) return onMissing();
       if (isAudioSnippet(entry)) return play([entry], 0);
-      return play(playable, playable.indexOf(entry));
+      return play(playable, playable.indexOf(entry), undefined, currentScope());
     },
   });
 
@@ -173,6 +193,7 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
     actions.hidden = !ordered.length;
     playAll.disabled = !playable.length;
     shuffle.disabled = !playable.some((entry) => !isAudiobook(entry));
+    syncShuffle();
     table.viewport.hidden = !visible.length;
     api.empty = visible.length ? '' : (selectedGroup ? 'No starred files in this list.' : empty('favorites'));
   }
@@ -184,6 +205,7 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
 
   const api = {
     ...table,
+    syncShuffle,
     update(favorites, snapshot, query, resetScroll, saved) {
       const changed = stars !== favorites || revision !== snapshot.revision || items !== snapshot.items
         || folders !== snapshot.folders || missingFiles !== snapshot.missingFiles;

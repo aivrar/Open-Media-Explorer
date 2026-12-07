@@ -14,24 +14,25 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.23 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.23/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.23/WorldMediaWindows-0.2.23-portable.zip)
-&middot; [What's new in v0.2.23](docs/RELEASE_NOTES_0.2.23.md)
+[**Download v0.2.24 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.24/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.24/WorldMediaWindows-0.2.24-portable.zip)
+&middot; [What's new in v0.2.24](docs/RELEASE_NOTES_0.2.24.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.23:** **1-click in-app self-updater** in **Settings -> About -> Check for
-> updates** (supports both single-file EXE and portable ZIP installs with live HTTPS download
-> progress, Cancel, `SHA256SUMS.txt` + PE/ZIP verification, atomic `.bak`-protected swap +
-> auto-relaunch, leaving `WorldMediaWindows-data/` untouched); **draggable High-Pass (`20-600 Hz`)
-> & Low-Pass (`1-20 kHz`) filters** on the EQ graph with gold thumbs, shaded cut regions, exact
-> 2nd-order Butterworth Web Audio DSP (synced to Browser-tab EQ), keyboard/wheel/double-click reset,
-> and preset/station saving; **zero-flicker local music artwork** via a 2,000-entry persistent
-> object-URL cache and preserved DOM cards; **bounded Now Playing `Stream Details`** on Large video;
-> and stabilized NTFS mtime CI tests.
-> See the [v0.2.23 Release Notes](docs/RELEASE_NOTES_0.2.23.md)
+> **New in v0.2.24:** **Live Browser seekbar & timestamps** connecting the bottom player bar
+> directly to Browser-tab playback (YouTube, Vimeo, SoundCloud, Tubi, HTML5 `<video>`/`<audio>`)
+> with smooth scrubbing, arrow-key seeking, cross-tab polling, and automatic `LIVE` badges;
+> **Brickwall (`12 / 24 / 48 dB/oct`) EQ High-Pass & Low-Pass filters** powered by 4 cascaded
+> 8th-order Butterworth stages with live graph plotting, preset/station saving, and Browser sync;
+> **EQ & modal polish** (safe drag-outside handling, disabled no-op EQ buttons, suppressed Edge
+> autofill popups, and readable `<option disabled>` text across themes); **at-a-glance Shuffle
+> scope visibility** across Computer, the player bar, and Now Playing; and a **Visualizer Settings
+> overhaul** with fixed Clip/3D `Play` & `Next`, faster **`2 bars`** and **`4 bars`** cadences,
+> and a dedicated **`Change overlays`** dropdown.
+> See the [v0.2.24 Release Notes](docs/RELEASE_NOTES_0.2.24.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -157,7 +158,7 @@ Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - 
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.23-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.24-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -210,7 +211,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.23 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.24 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -227,7 +228,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.23-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.24-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

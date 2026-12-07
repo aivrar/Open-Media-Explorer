@@ -574,6 +574,17 @@ export function normalizeResolvedPeerTube(value, expectedIdentity) {
       && (!Number.isInteger(value.license_id) || value.license_id < 1 || value.license_id > 9)) {
     throw fail('PEERTUBE_RESOLVER_INVALID', 'PeerTube resolver license metadata is malformed.');
   }
+  const fileUrls = [];
+  if (!value.is_live) {
+    const seenFiles = new Set();
+    for (const choice of value.file_choices) {
+      const url = safeMediaUrl(isPlainObject(choice) ? choice.url : choice);
+      if (url && /\.(?:mp4|m4v|webm)(?:$|[?#])/i.test(url) && !seenFiles.has(url)) {
+        seenFiles.add(url);
+        fileUrls.push(url);
+      }
+    }
+  }
   return {
     identity,
     title: cleanString(value.title, 300),
@@ -584,6 +595,7 @@ export function normalizeResolvedPeerTube(value, expectedIdentity) {
     streamKind: value.media_type === 'hls' ? 'hls' : 'video',
     playbackUrl,
     downloadUrl: value.download_enabled ? downloadUrl : '',
+    fileUrls,
     downloadEnabled: value.download_enabled,
     license: value.license_id === 9
       ? 'All Rights Reserved'
@@ -1104,6 +1116,7 @@ export function createPeerTubeAdapter(dependencies = {}) {
       item.download_url = '';
       item._extra = {
         ...(isPlainObject(item._extra) ? item._extra : {}),
+        fileUrls: [],
         needsResolve: true,
         downloadResolved: true,
         resolutionStatus: 'hidden',
@@ -1111,12 +1124,29 @@ export function createPeerTubeAdapter(dependencies = {}) {
       throw fail('PEERTUBE_EXPLICIT_HIDDEN', 'This PeerTube item is hidden by the content setting.');
     }
 
+    const requestedExts = Array.isArray(opts.videoExtensions)
+      ? opts.videoExtensions.map((ext) => String(ext || '').trim().toLowerCase().replace(/^\./, '')).filter(Boolean)
+      : [];
+    const matchesExt = (url) => {
+      if (!url || !requestedExts.length) return false;
+      try {
+        const path = new URL(url).pathname.toLowerCase();
+        return requestedExts.some((ext) => path.endsWith(`.${ext}`));
+      } catch (_) {
+        return false;
+      }
+    };
+    const fileUrls = Array.isArray(detail.fileUrls) ? detail.fileUrls : [];
+    const preferredFileUrl = !detail.isLive && requestedExts.length
+      ? [detail.playbackUrl, ...fileUrls, detail.downloadEnabled ? detail.downloadUrl : ''].find(matchesExt) || ''
+      : '';
+
     item.title = detail.title || item.title;
     item.description = detail.description || item.description;
     item.type = detail.isLive ? 'tv' : 'video';
-    item.stream_kind = detail.streamKind;
+    item.stream_kind = preferredFileUrl ? 'video' : detail.streamKind;
     item.delivery = detail.delivery;
-    item.stream_url = detail.playbackUrl;
+    item.stream_url = preferredFileUrl || detail.playbackUrl;
     item.download_url = detail.downloadEnabled ? detail.downloadUrl : '';
     item.download_name = item.download_url ? safeDownloadName(item.title, item.download_url) : '';
     item.capture_headers = {};
@@ -1128,12 +1158,13 @@ export function createPeerTubeAdapter(dependencies = {}) {
       watchUrl: detail.identity.watchUrl,
       origin: detail.identity.origin,
       originHost: detail.identity.originHost,
+      fileUrls: fileUrls.slice(),
       // The origin answered authoritatively. A detail with no compatible media
       // is unavailable for this card rather than an endless "Checking" state;
       // a later catalog refresh creates a fresh unresolved summary.
       needsResolve: false,
       downloadResolved: true,
-      resolutionStatus: detail.playbackUrl ? 'playable' : 'unavailable',
+      resolutionStatus: item.stream_url ? 'playable' : 'unavailable',
       cacheState: detail.cacheState,
       cacheStale: detail.cacheStale,
       cacheError: detail.cacheError || '',

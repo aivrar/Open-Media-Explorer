@@ -299,7 +299,8 @@ export async function resolveClipStream(clip, { signal, deps } = {}) {
       resolved = (await adapter.resolveStream(resolved, { signal, videoExtensions: PLAYABLE_EXTS })) || resolved;
     }
     if (resolved.type === 'video' && resolved.delivery !== 'live') {
-      streamUrl = [resolved.stream_url, resolved.download_url].find((url) =>
+      const extraFiles = Array.isArray(resolved._extra?.fileUrls) ? resolved._extra.fileUrls : [];
+      streamUrl = [resolved.stream_url, resolved.download_url, ...extraFiles].find((url) =>
         /^https?:\/\//i.test(url) && isPlayableClipUrl(url)) || '';
     }
   }

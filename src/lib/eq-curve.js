@@ -25,6 +25,25 @@ export const EQ_LPF_MIN_HZ = 1000;
 export const EQ_LPF_MAX_HZ = 20000;
 export const EQ_PASS_FILTER_Q = Math.SQRT1_2;
 export const EQ_PASS_FILTER_Q_DB = 20 * Math.log10(EQ_PASS_FILTER_Q);
+export const EQ_PASS_SLOPES = Object.freeze([12, 24, 48]);
+export const DEFAULT_EQ_PASS_SLOPE = 12;
+export const EQ_PASS_STAGE_COUNT = 4;
+export const EQ_PASS_BUTTERWORTH_Q = Object.freeze({
+  12: Object.freeze([Math.SQRT1_2]),
+  24: Object.freeze([0.54119610, 1.30656296]),
+  48: Object.freeze([0.50979558, 0.60134489, 0.89997622, 2.56291545]),
+});
+export const EQ_PASS_BUTTERWORTH_Q_DB = Object.freeze({
+  12: Object.freeze(EQ_PASS_BUTTERWORTH_Q[12].map((q) => 20 * Math.log10(q))),
+  24: Object.freeze(EQ_PASS_BUTTERWORTH_Q[24].map((q) => 20 * Math.log10(q))),
+  48: Object.freeze(EQ_PASS_BUTTERWORTH_Q[48].map((q) => 20 * Math.log10(q))),
+});
+
+export function normalizeEqPassSlope(value) {
+  if (typeof value === 'boolean') return DEFAULT_EQ_PASS_SLOPE;
+  const number = Number(value);
+  return EQ_PASS_SLOPES.includes(number) ? number : DEFAULT_EQ_PASS_SLOPE;
+}
 
 function clampCutoffHz(value, minimum, maximum) {
   if (typeof value === 'boolean') return 0;
@@ -49,6 +68,7 @@ export function normalizeEqCurve(value) {
     }),
     highPassHz: clampCutoffHz(source.highPassHz, EQ_HPF_MIN_HZ, EQ_HPF_MAX_HZ),
     lowPassHz: clampCutoffHz(source.lowPassHz, EQ_LPF_MIN_HZ, EQ_LPF_MAX_HZ),
+    passSlope: normalizeEqPassSlope(source.passSlope),
     presetId,
     bypassed: source.bypassed === true,
   };

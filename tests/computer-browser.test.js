@@ -6,7 +6,10 @@ import { loadArtworkImage } from '../src/lib/artwork.js';
 import { addBookBookmark } from '../src/lib/book-bookmarks.js';
 import { partResumeGeneration, rememberPartResume } from '../src/lib/part-resume.js';
 import { createComputerLibrary } from '../src/lib/computer-library.js';
-import { clearComputerQueue, computerQueueState, makeComputerItem, moveComputerQueue, playComputerEntries, setComputerQueue } from '../src/lib/computer-play.js';
+import {
+  clearComputerQueue, computerQueueState, describeComputerShuffleScope, isComputerShuffle,
+  makeComputerItem, moveComputerQueue, playComputerEntries, setComputerQueue, setComputerShuffle,
+} from '../src/lib/computer-play.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { clearPersistenceFailure } from '../src/lib/persistence-notice.js';
 import { fakeComputerStars } from './helpers/fake-computer-stars.js';
@@ -3249,4 +3252,99 @@ test('Folders pop-out panel exposes per-folder Rescan and Rescan all folders act
   library.change({ status: idle });
   assert.equal(rescanBooks.disabled, false);
   assert.equal(rescanAll.disabled, false);
+});
+
+test('Shuffle scope highlights active Computer button and moves highlight between Shuffle all, Folder, and Album', async (t) => {
+  const prevShuffle = isComputerShuffle();
+  t.after(() => {
+    setComputerShuffle(prevShuffle);
+    clearComputerQueue();
+  });
+  setComputerShuffle(false);
+  clearComputerQueue();
+
+  const pf1 = audio('Time', { album: 'Dark Side', artist: 'Pink Floyd', rel: 'Pink Floyd/Time.flac' });
+  const pf2 = audio('Money', { album: 'Dark Side', artist: 'Pink Floyd', rel: 'Pink Floyd/Money.flac' });
+  const other = audio('Solo', { album: 'Other Album', artist: 'Other Band', rel: 'Other Band/Solo.flac' });
+
+  const { host, app, emit } = setup(t, { items: [pf1, pf2, other] }, {
+    play: (entries, index, opts) => {
+      if (opts?.shuffle === true) setComputerShuffle(true);
+      return playComputerEntries(entries, index, {
+        ...opts,
+        random: () => 0,
+        play: async (item, { computerQueue }) => {
+          setComputerQueue(computerQueue);
+          app.currentItem = item;
+          emit('current-item', item);
+        },
+      });
+    },
+  });
+
+  event(text(host, 'Music 3'));
+  select(host, 'Music view', 'folders');
+  const shuffleAllBtn = text(host, 'Shuffle all');
+  assert.equal(shuffleAllBtn.classList.contains('is-active'), false);
+  assert.equal(shuffleAllBtn.getAttribute('aria-pressed'), 'false');
+
+  // Clicking Shuffle all highlights Shuffle all with 'all' scope.
+  event(shuffleAllBtn);
+  await settle();
+  assert.equal(isComputerShuffle(), true);
+  assert.equal(shuffleAllBtn.classList.contains('is-active'), true);
+  assert.equal(shuffleAllBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(shuffleAllBtn.title, 'Shuffling all songs');
+  assert.deepEqual(describeComputerShuffleScope(), {
+    kind: 'all',
+    key: 'all',
+    label: 'All songs',
+    shortLabel: 'All',
+  });
+
+  // Open Pink Floyd folder in the panel: its Shuffle button starts inactive while Shuffle all is active.
+  const pfCard = cardsOf(host).find((card) => klass(card, 'computer-card-title').textContent === 'Pink Floyd');
+  event(pfCard);
+  const panel = klass(host, 'computer-music-panel');
+  const folderShuffleBtn = text(panel, 'Shuffle');
+  assert.equal(folderShuffleBtn.classList.contains('is-active'), false);
+  assert.equal(folderShuffleBtn.getAttribute('aria-pressed'), 'false');
+
+  // Clicking Folder Shuffle moves highlight off Shuffle all and onto Pink Floyd's Shuffle button.
+  event(folderShuffleBtn);
+  await settle();
+  assert.equal(shuffleAllBtn.classList.contains('is-active'), false);
+  assert.equal(shuffleAllBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(shuffleAllBtn.title, 'Shuffle all songs');
+  assert.equal(folderShuffleBtn.classList.contains('is-active'), true);
+  assert.equal(folderShuffleBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(describeComputerShuffleScope().kind, 'folder');
+  assert.equal(describeComputerShuffleScope().label, 'Folder: Pink Floyd');
+  assert.equal(describeComputerShuffleScope().shortLabel, 'Folder');
+
+  // Opening a different folder shows its Shuffle button NOT active.
+  const otherCard = cardsOf(host).find((card) => klass(card, 'computer-card-title').textContent === 'Other Band');
+  event(otherCard);
+  const otherFolderShuffleBtn = text(panel, 'Shuffle');
+  assert.equal(otherFolderShuffleBtn.classList.contains('is-active'), false);
+  assert.equal(otherFolderShuffleBtn.getAttribute('aria-pressed'), 'false');
+
+  // Returning to Pink Floyd shows its Shuffle button still highlighted.
+  event(pfCard);
+  const pfShuffleAgain = text(panel, 'Shuffle');
+  assert.equal(pfShuffleAgain.classList.contains('is-active'), true);
+  assert.equal(pfShuffleAgain.getAttribute('aria-pressed'), 'true');
+
+  // Toggling shuffle off from the bottom player bar clears highlights on both Computer buttons immediately.
+  setComputerShuffle(false);
+  assert.equal(shuffleAllBtn.classList.contains('is-active'), false);
+  assert.equal(shuffleAllBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(pfShuffleAgain.classList.contains('is-active'), false);
+  assert.equal(pfShuffleAgain.getAttribute('aria-pressed'), 'false');
+
+  // Toggling shuffle back on restores the Pink Floyd folder highlight (scope preserved on queue).
+  setComputerShuffle(true);
+  assert.equal(pfShuffleAgain.classList.contains('is-active'), true);
+  assert.equal(pfShuffleAgain.getAttribute('aria-pressed'), 'true');
+  assert.equal(shuffleAllBtn.classList.contains('is-active'), false);
 });

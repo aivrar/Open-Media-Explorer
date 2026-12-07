@@ -1012,8 +1012,13 @@ export function renderBrowser(host, options = {}) {
   });
   el.moreOpen.addEventListener('click', () => { void openPanel('more'); });
   el.panelClose.addEventListener('click', closePanel);
+  let panelPressedInside = false;
+  el.panelOverlay.addEventListener('pointerdown', (event) => { panelPressedInside = event.target !== el.panelOverlay; });
+  el.panelOverlay.addEventListener('mousedown', (event) => { panelPressedInside = event.target !== el.panelOverlay; });
   el.panelOverlay.addEventListener('click', (event) => {
-    if (event.target === el.panelOverlay) closePanel();
+    const fromInside = panelPressedInside;
+    panelPressedInside = false;
+    if (event.target === el.panelOverlay && !fromInside) closePanel();
   });
 
   const onBookmarksBarClick = async (event) => {

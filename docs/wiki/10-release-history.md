@@ -4,6 +4,35 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.24 (2026-12-06)
+
+**Live Browser seekbar & timestamps:** connected the bottom player bar seekbar, elapsed time, and
+duration directly to Browser-tab playback (YouTube, Vimeo, SoundCloud, Tubi, and HTML5
+`<video>`/`<audio>`) with smooth live scrubbing, arrow-key seeking, background polling across tabs,
+and automatic `LIVE` badge handling for live streams. **Brickwall EQ High-Pass & Low-Pass filters
+(`12 / 24 / 48 dB/oct`):** added a Filter slope selector (`12 dB`, `24 dB`, `Brickwall` 48 dB/oct)
+backed by 4 cascaded 8th-order Butterworth Web Audio stages for razor-sharp static hiss and
+low-rumble removal with a flat passband, plotted live on the EQ graph, saved with custom presets
+and station EQ, and synced to the Browser tab. **EQ & modal polish:** prevented accidental modal
+closure when dragging text or sliders from inside a dialog out onto the backdrop (EQ, Settings,
+Song Log, Book Reader, Browser panel), greyed out no-op EQ buttons (`Reset to flat`, `Save new
+preset`, built-in `Rename`/`Delete`) with crisp disabled styling, suppressed Edge autofill popups
+on the main app WebView2 (`IsGeneralAutofillEnabled = False`) with `autocomplete="off"` on app
+inputs, and fixed low-contrast `<option disabled>` text (such as `Manual curve`) on Studio (Amber
+& Teal) and all themes. **At-a-glance Shuffle scope visibility:** added active highlights on
+`Shuffle all` and Folder / Album / Artist / Favorites `Shuffle` buttons, a compact scope badge and
+rich tooltips on the bottom player bar's Shuffle button, and live scope labels on Now Playing's
+shuffle badge. **Visualizer Settings overhaul & faster bar cadences:** fixed `Play` and `Next` in
+Clip Scenes and 3D Overlays (skipping stuck loads, clearing retry backoffs, live loading/error
+status while a clip is active, PeerTube progressive MP4 fallback for `downloadEnabled: false`,
+Wikimedia 3D `?utm_source` URLs, local `.glb`/`.stl` re-open after Hide, live Brightness dimming
+on 3D Overlays, hiding the settings panel while the photosensitivity notice is declined, and
+Picture Quality summary / external settings sync), added **`2 bars`** and **`4 bars`** to every
+Visualizer bar selector (`Scene Shuffle`, `Clip Scenes`, `3D Overlays`, `Effects`) with scaled
+dwell floors and 2-bar phrase snapping, and added a dedicated **`Change overlays`** bar dropdown
+(`With the scene`, `Every 2, 4, 8, 16, 32 bars`).
+[Release notes](../RELEASE_NOTES_0.2.24.md)
+
 ## v0.2.23 (2026-12-06)
 
 **1-click in-app self-updater (`Settings -> About -> Check for updates`):** detects both

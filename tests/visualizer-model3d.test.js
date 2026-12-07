@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import {
-  DEFAULT_VISUALIZER_3D_SOURCES, VISUALIZER_3D_DANCES, VISUALIZER_3D_HIDDEN_MAX, VISUALIZER_3D_MORPHS, VISUALIZER_3D_SAVED_MAX,
+  DEFAULT_VISUALIZER_3D_SOURCES, VISUALIZER_3D_BARS, VISUALIZER_3D_DANCES, VISUALIZER_3D_HIDDEN_MAX, VISUALIZER_3D_MORPHS, VISUALIZER_3D_SAVED_MAX,
   VISUALIZER_3D_SOURCES, VISUALIZER_3D_STYLES, VISUALIZER_PANEL_SECTIONS, normalizeVisualizer3dHidden, normalizeVisualizer3dOpacity,
   normalizeVisualizer3dSaved, normalizeVisualizer3dSources, normalizeVisualizerExtras,
 } from '../src/lib/visualizer-settings.js';
@@ -20,7 +20,7 @@ import {
   MODEL3D_TZ_RANGE, MODEL3D_BASE_SCALE, createModel3dRenderer, danceTransform, danceTransforms, frustumHalf, nearestTz,
 } from '../src/visualizer/model3d-renderer.js';
 import { createModel3dController } from '../src/visualizer/model3d-controller.js';
-import { MODEL3D_DANCE_CHOICES, MODEL3D_STYLE_CHOICES, MODEL3D_TEXT } from '../src/visualizer/model3d-panel.js';
+import { MODEL3D_BAR_CHOICES, MODEL3D_DANCE_CHOICES, MODEL3D_STYLE_CHOICES, MODEL3D_TEXT } from '../src/visualizer/model3d-panel.js';
 import {
   VISUALIZER_OVERLAY_MOTIONS, VISUALIZER_OVERLAY_MOTION_SHUFFLE, normalizeVisualizerOverlayMotion,
 } from '../src/lib/visualizer-settings.js';
@@ -179,6 +179,11 @@ test('3D Overlays settings: off by default, every value checked, Shuffle allowed
   }
   assert.equal(normalizeVisualizerExtras({ visualizer3dPool: 'saved' }).visualizer3dPool, 'saved');
   assert.equal(normalizeVisualizerExtras({ visualizer3dPool: 'mine' }).visualizer3dPool, 'search');
+  assert.deepEqual(VISUALIZER_3D_BARS, [2, 4, 8, 16, 32]);
+  assert.deepEqual(MODEL3D_BAR_CHOICES, [[2, '2 bars'], [4, '4 bars'], [8, '8 bars'], [16, '16 bars'], [32, '32 bars']]);
+  for (const [input, expected] of [[2, 2], ['2', 2], [4, 4], ['4', 4]]) {
+    assert.equal(normalizeVisualizerExtras({ visualizer3dBars: input }).visualizer3dBars, expected);
+  }
   assert.equal(normalizeVisualizerExtras({ visualizer3dBars: '32' }).visualizer3dBars, 32);
   assert.equal(normalizeVisualizerExtras({ visualizer3dBars: 12 }).visualizer3dBars, 16);
   // Strength 30..100, steps of 5.
@@ -880,6 +885,7 @@ function rig({
   const summaries = [];
   const renderers = fakeRenderer();
   const searches = [];
+  let wakes = 0;
   let clockMs = 0;
   const flow = createModel3dController({
     el,
@@ -894,6 +900,7 @@ function rig({
     size,
     getArtworkUrl,
     resolveArtworkUrl,
+    wake: () => { wakes += 1; },
     canPlay,
     random: seededRandom(seed),
     clock: () => clockMs,
@@ -910,6 +917,7 @@ function rig({
     flow, body, stage, saved, summaries, renderers, searches,
     advance(ms) { clockMs += ms; },
     get clock() { return clockMs; },
+    get wakes() { return wakes; },
   };
 }
 
@@ -933,6 +941,15 @@ test('the controller: off by default, nothing made, searched or drawn', async ()
   assert.equal(r.searches.length, 0, 'no search');
   assert.equal(r.stage.children.length, 0);
   assert.equal(flow.panel.more.hidden, true, 'only the switch while off');
+  assert.deepEqual(flow.panel.barsSelect.children.map((opt) => [opt.value, opt.textContent]), [
+    ['2', '2 bars'], ['4', '4 bars'], ['8', '8 bars'], ['16', '16 bars'], ['32', '32 bars'],
+  ]);
+  change(flow.panel.barsSelect, '2');
+  assert.equal(flow.bars, 2);
+  assert.equal(r.saved.visualizer3dBars, 2);
+  change(flow.panel.barsSelect, '4');
+  assert.equal(flow.bars, 4);
+  assert.equal(r.saved.visualizer3dBars, 4);
   assert.equal(flow.panel.toggle.checked, false);
   assert.deepEqual(r.summaries.at(-1), ['model3d', 'Off']);
   flow.destroy();
@@ -1982,6 +1999,112 @@ test('local 3D files: a fingerprint without crypto.subtle (an insecure origin) i
     if (descriptor) Object.defineProperty(globalThis, 'crypto', descriptor);
     else delete globalThis.crypto;
   }
+});
+
+test('Wikimedia 3D search accepts .stl URLs with utm query parameters and loads them', async () => {
+  resetModel3dCaches();
+  const stlUrl = 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Skull.stl?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original';
+  const calls = [];
+  const deps = {
+    async getJson(url) {
+      calls.push(url);
+      return {
+        query: {
+          pages: {
+            10: { pageid: 10, index: 1, title: 'File:Skull.stl', imageinfo: [{ url: stlUrl, size: 1024 }] },
+            11: { pageid: 11, index: 2, title: 'File:Other.obj', imageinfo: [{ url: 'https://upload.wikimedia.org/a/Other.obj?utm_source=commons', size: 1024 }] },
+          },
+        },
+      };
+    },
+    async getArrayBuffer(url) {
+      calls.push(url);
+      assert.equal(url, stlUrl);
+      return binaryStl([TRIANGLE]);
+    },
+  };
+  const found = await searchModels3d({ sources: ['wikimedia'], query: 'skull', deps });
+  assert.deepEqual(found.map((card) => [card.id, card.url]), [['wm:10', stlUrl]]);
+  const mesh = await loadModel3dMesh(found[0], { deps });
+  assert.equal(mesh.vertexCount, 3);
+  assert.ok(calls.includes(stlUrl));
+});
+
+test('the 3D controller: Next clears refill backoff to retry immediately, and playCard wakes the loop', async () => {
+  let failSearch = true;
+  const r = rig({
+    settings: { visualizer3dSources: ['wikimedia'] },
+    search: async () => {
+      if (failSearch) throw new Error('offline');
+      return [{ id: 'wm:42', source: 'wikimedia', title: 'Bust', url: 'https://upload.wikimedia.org/a/Bust.stl', format: 'stl', identifier: '42' }];
+    },
+    load: async (card) => (card.source === 'builtin' ? buildBuiltinMesh(card.id) : parseStl(binaryStl([TRIANGLE]))),
+  });
+  const { flow } = r;
+  flow.setOn(true);
+  await settle(() => r.searches.length === 1);
+  // First refill failed and set a 30s backoff; clock has NOT advanced.
+  failSearch = false;
+  click(flow.panel.nextButton);
+  await settle(() => r.searches.length === 2);
+  assert.equal(r.searches.length, 2, 'Next cleared refillRetryAt and retried immediately');
+  // playCard wakes the loop promptly even when already on.
+  const wakesBefore = r.wakes;
+  assert.equal(await flow.playCard(BUILTIN_3D_MODELS[0]), true);
+  assert.ok(r.wakes > wakesBefore, 'playCard woke the visualizer loop');
+  flow.destroy();
+});
+
+test('the 3D controller: setBrightness dims canvas immediately, local hide never blocks reopen, and off/on cleans up canvas listeners', async () => {
+  const r = rig();
+  const { flow } = r;
+  // Brightness set before canvas exists applies as soon as canvas is created, and updates live without tick().
+  flow.setBrightness(45);
+  flow.setOn(true);
+  await settle(() => Boolean(flow.active));
+  assert.equal(flow.canvas.style.opacity, '0.45', 'stored brightness applied to new canvas');
+  flow.setBrightness(60);
+  assert.equal(flow.canvas.style.opacity, '0.6', 'live brightness update without tick');
+  flow.setBrightness(100);
+  assert.equal(flow.canvas.style.opacity, '', 'full brightness clears inline opacity');
+
+  // Hiding a local file does not persist its local: id to hidden, so reopening succeeds.
+  const stl = binaryStl([TRIANGLE]);
+  const file = { name: 'reopen.stl', size: stl.byteLength, arrayBuffer: async () => stl };
+  assert.equal(await flow.loadFile(file), true);
+  const localId = flow.active.id;
+  assert.ok(localId.startsWith('local:'));
+  await flow.hide();
+  assert.ok(!flow.hidden.includes(localId), 'local model id is never persisted to hidden');
+  assert.equal(await flow.loadFile(file), true, 'reopening hidden local file succeeds');
+
+  // A local id previously persisted in visualizer3dHidden (from an older build) is cleared on explicit open.
+  flow.applySettings(normalizeVisualizerExtras({ visualizer3dOn: true, visualizer3dHidden: [localId] }));
+  assert.ok(flow.hidden.includes(localId));
+  assert.equal(await flow.loadFile(file), true, 'explicit open clears stale hidden local id');
+  assert.ok(!flow.hidden.includes(localId));
+
+  // Toggling off -> on removes webglcontextlost/restored listeners on the dropped canvas instead of leaking via listen().
+  const firstCanvas = flow.canvas;
+  let lostCount = 0;
+  flow.tick(frame(1), { bars: 0 });
+  const prevRenderer = flow.renderer;
+  let rendererLost = 0;
+  const origLost = prevRenderer.contextLost.bind(prevRenderer);
+  prevRenderer.contextLost = () => { rendererLost += 1; origLost(); };
+  firstCanvas.dispatchEvent(new Event('webglcontextlost'));
+  assert.equal(rendererLost, 1);
+  flow.setOn(false);
+  // Dispatching on the dropped canvas should not invoke any active renderer listener.
+  flow.setOn(true);
+  await settle(() => Boolean(flow.active));
+  flow.tick(frame(2), { bars: 0 });
+  const secondRenderer = flow.renderer;
+  const origSecondLost = secondRenderer.contextLost.bind(secondRenderer);
+  secondRenderer.contextLost = () => { lostCount += 1; origSecondLost(); };
+  firstCanvas.dispatchEvent(new Event('webglcontextlost'));
+  assert.equal(lostCount, 0, 'dropped canvas listeners were removed');
+  flow.destroy();
 });
 
 /* ---------------- Words and files ---------------- */

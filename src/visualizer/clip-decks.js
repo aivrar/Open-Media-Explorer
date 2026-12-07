@@ -11,6 +11,7 @@
  */
 
 export const CLIP_LOAD_TIMEOUT_MS = 22000;
+export const CLIP_SEEK_TIMEOUT_MS = 8000;
 export const PROBE_WAIT_MS = 280;
 export const PROBE_WIDTH = 32;
 export const PROBE_HEIGHT = 18;
@@ -326,7 +327,7 @@ export function createClipDecks({
 
   async function seek(video, at, signal) {
     if (!(at >= 0) || Math.abs((Number(video.currentTime) || 0) - at) < 0.05) return;
-    await waitFor(video, 'seeked', CLIP_LOAD_TIMEOUT_MS, signal, clock, null, () => { video.currentTime = at; });
+    await waitFor(video, 'seeked', Math.min(CLIP_SEEK_TIMEOUT_MS, CLIP_LOAD_TIMEOUT_MS), signal, clock, null, () => { video.currentTime = at; });
   }
 
   async function play(video) {
@@ -336,7 +337,7 @@ export function createClipDecks({
   /** Loads `clip` into `deck`: the stream, its first data, a start in the
    *  safe zone and a frame that passes the probe (or the best of three).
    *  Paused at that frame when done. */
-  async function fill(deck, clip, signal) {
+  async function fill(deck, clip, signal, { manual = false } = {}) {
     const handle = await resolveStream(clip, { signal });
     if (signal.aborted) { release(handle); throw abortError(); }
     deck.handle = handle;
@@ -346,11 +347,14 @@ export function createClipDecks({
     await waitFor(video, 'loadedmetadata', CLIP_LOAD_TIMEOUT_MS, signal, clock, () => video.readyState >= 1);
     const duration = Number(video.duration);
     let at = pickSafeStart(duration, random);
-    // A slow or non-seekable stream plays from where it is instead of failing.
+    // A slow or non-seekable stream plays from the start instead of failing.
     try {
       await seek(video, at, signal);
     } catch (error) {
       if (signal.aborted) throw error;
+      if (at > 0) {
+        try { video.currentTime = 0; } catch (_) {}
+      }
       at = Number(video.currentTime) || 0;
     }
     await waitFor(video, 'loadeddata', CLIP_LOAD_TIMEOUT_MS, signal, clock, () => video.readyState >= 2);
@@ -372,7 +376,8 @@ export function createClipDecks({
         break;
       }
     }
-    if (!best || probeBlank(best)) throw new Error('The clip shows only a blank picture.');
+    const hasFrame = video.readyState >= 2 && video.videoWidth !== 0;
+    if (!best || (probeBlank(best) && !(manual && hasFrame))) throw new Error('The clip shows only a blank picture.');
     if (!probePasses(best) && Math.abs((Number(video.currentTime) || 0) - bestAt) > 1) {
       // A stream that will not seek back plays from where it is: it already passed.
       try {
@@ -390,7 +395,7 @@ export function createClipDecks({
    *  CLIP_LOAD_TIMEOUT_MS. True when it is ready; false when it failed or
    *  another load took its place. With `immediate` (or nothing in deck A)
    *  it then becomes deck A at once. */
-  async function loadClip(clip, { immediate = false } = {}) {
+  async function loadClip(clip, { immediate = false, manual = false } = {}) {
     if (destroyed || !clip) return false;
     clear(staged);
     const seq = ++loadSeq;
@@ -402,7 +407,7 @@ export function createClipDecks({
     try {
       onStatus('loading');
       controller.signal.throwIfAborted();
-      await waitForFill(fill(deck, clip, controller.signal), controller.signal);
+      await waitForFill(fill(deck, clip, controller.signal, { manual }), controller.signal);
     } catch (error) {
       if (deck.abort === controller) {
         // Failed or timed out (not replaced): the deck is emptied for the next one.

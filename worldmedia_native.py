@@ -111,6 +111,14 @@ def _enable_edit_context_menu(window) -> None:
             settings = core.Settings
             core.ContextMenuRequested += requested
             settings.AreDefaultContextMenusEnabled = True
+            try:
+                settings.IsGeneralAutofillEnabled = False
+            except Exception:
+                pass
+            try:
+                settings.IsPasswordAutosaveEnabled = False
+            except Exception:
+                pass
         except Exception as error:
             unavailable(error)
 

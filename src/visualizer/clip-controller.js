@@ -150,6 +150,7 @@ export function createClipController({
   let pendingSince = -Infinity;
   let pictureVersion = 0;
   let manualLoad = null;
+  let manualFailed = false;
   let wantCut = false; // a cut is due as soon as deck B is ready
   let searching = false;
   let searchNote = '';
@@ -178,6 +179,7 @@ export function createClipController({
     failures = 0;
     activeErrors = 0;
     lastFailed = false;
+    manualFailed = false;
     restUntil = -Infinity;
     queueRetryAt = -Infinity;
     noClips = false;
@@ -185,10 +187,12 @@ export function createClipController({
 
   /* ---- Saving ---- */
   // While a profile's settings are applied (applySettings), nothing is
-  // written back.
+  // written back; while we save, the echo back from state.js is ignored.
   let syncingSettings = false;
   const saveSettings = (partial) => {
-    if (!syncingSettings) storeSettings(partial);
+    if (syncingSettings) return;
+    syncingSettings = true;
+    try { storeSettings(partial); } finally { syncingSettings = false; }
   };
   const saveSaved = () => saveSettings({ visualizerClipSaved: saved.map(compactClip) });
   const saveHidden = () => saveSettings({ visualizerClipHidden: hidden.slice() });
@@ -204,7 +208,10 @@ export function createClipController({
       onStatus: deckStatus,
       onClipActive: (clip) => {
         shownActive = false;
-        if (clip) rollShuffles();
+        if (clip) {
+          manualFailed = false;
+          rollShuffles();
+        }
         render();
       },
       timers: { setTimeout: setTimer, clearTimeout: clearTimer, now: clock },
@@ -221,11 +228,14 @@ export function createClipController({
         failures = 0;
         restUntil = clock() + CLIP_FAIL_REST_MS;
       }
+      if (wantCut && !manualLoad && mode !== 'scenes' && canPlay() && !rendererFailed) pump();
     } else if (kind === 'ready') {
       failures = 0;
       lastFailed = false;
       stats.loads += 1;
-      if (wantCut) cut();
+      if (manualLoad) {
+        // playClip handles showing or cutting the clip it asked for.
+      } else if (wantCut) cut();
       else if (!visible && (mode === 'clips' || mode === 'blend') && decks?.activeReady && canPlay()) show();
       else if (!visible && (mode === 'clips' || mode === 'blend') && !decks?.activeReady && decks?.stagedReady && canPlay()) cut();
     } else if (kind === 'active-error') {
@@ -312,14 +322,14 @@ export function createClipController({
         queue = shuffled(fresh, random);
         noClips = fresh.length === 0;
         if (noClips) {
-          if (visible) wantCut = false;
+          wantCut = false;
           queueRetryAt = clock() + CLIP_SEARCH_RETRY_MS;
         } else pump(); // start loading now, not on the next frame
       })
       .catch(() => {
         if (queueAbort !== controller || destroyed) return;
         noClips = true;
-        if (visible) wantCut = false;
+        wantCut = false;
         queueRetryAt = clock() + CLIP_SEARCH_RETRY_MS;
       })
       .finally(() => {
@@ -354,12 +364,20 @@ export function createClipController({
       if (destroyed || !canPlay()) return;
       apply();
       redraw();
+      if (wantCut && !picturePending && !manualLoad && decks?.stagedReady && mode !== 'scenes' && !destroyed && canPlay()) {
+        cut({ forceNext: true });
+      }
     });
   }
-  function cut() {
-    if (!canPlay() || picturePending) return;
+  function cut({ forceNext = false } = {}) {
+    if (!canPlay() || rendererFailed) return;
+    if (picturePending) {
+      wantCut = true;
+      if (!decks?.stagedReady) pump();
+      return;
+    }
     if (!decks?.stagedReady) {
-      if (!visible && decks?.activeReady) {
+      if (!forceNext && !visible && decks?.activeReady) {
         wantCut = false;
         show();
         return;
@@ -379,7 +397,10 @@ export function createClipController({
         stats.cuts += 1;
         renderer?.noteCut();
       }
-      if (mode !== 'scenes' && decks.activeReady) visible = shownActive = true;
+      if (mode !== 'scenes' && decks.activeReady) {
+        visible = shownActive = true;
+        if (clock() - lastTickAt <= CLIP_IDLE_PAUSE_MS) decks.resume();
+      }
       units = 0;
       render();
     });
@@ -455,6 +476,8 @@ export function createClipController({
   function resetPlayback() {
     suspend();
     searchAbort?.abort();
+    manualLoad = null;
+    manualFailed = false;
     visible = false;
     decks?.reset();
     render();
@@ -463,12 +486,19 @@ export function createClipController({
   /** One frame of the tab (index.js drawFrame): the bar count, loading
    *  ahead, the cuts and turns. Once per frame (a redraw is skipped). */
   function tick(state, { bars: barCount = Number.NaN, reducedMotion = false } = {}) {
-    if (destroyed || mode === 'scenes' || !state || !canPlay() || rendererFailed) return;
+    if (destroyed || !state || !canPlay()) return;
+    const held = Boolean(state.still || reducedMotion);
+    if (mode === 'scenes') {
+      lastTickAt = held ? -Infinity : clock();
+      return;
+    }
+    if (rendererFailed) return;
     if (state.time === tickTime) return;
     tickTime = state.time;
     // A still picture (before the notice is accepted, paused, reduced
     // motion): the clip holds still too, and nothing new is fetched.
-    if (state.still || reducedMotion) {
+    if (held) {
+      lastTickAt = -Infinity;
       decks?.pause();
       lastBars = lastClock = Number.NaN;
       return;
@@ -493,31 +523,33 @@ export function createClipController({
     lastBars = count;
     lastClock = now;
     units += step;
-    pump();
-    if (mode === 'clips' || mode === 'blend') {
-      if (!visible && decks.activeReady) show();
-      else if (!visible && decks.stagedReady && !picturePending) {
-        // Nothing in deck A (emptied or broken) but deck B is ready: it
-        // takes over now, never a scene waiting forever.
-        cut();
-      } else if (visible && !decks.activeReady) {
-        // The drawn clip went (a source change, an error): the scene holds
-        // until the next one is ready.
-        visible = false;
-        if (decks.stagedReady && !picturePending) cut();
-        else pump();
+    if (!manualLoad) {
+      pump();
+      if (mode === 'clips' || mode === 'blend') {
+        if (!visible && decks.activeReady) show();
+        else if (!visible && decks.stagedReady && !picturePending) {
+          // Nothing in deck A (emptied or broken) but deck B is ready: it
+          // takes over now, never a scene waiting forever.
+          cut();
+        } else if (visible && !decks.activeReady) {
+          // The drawn clip went (a source change, an error): the scene holds
+          // until the next one is ready.
+          visible = false;
+          if (decks.stagedReady && !picturePending) cut();
+          else pump();
+        }
+        if (wantCut && decks.stagedReady) cut();
+        else if (!wantCut && units >= bars && visible) {
+          units = 0;
+          activeErrors = 0;
+          cut();
+        }
+      } else if (mode === 'mix') {
+        if (wantCut && decks.stagedReady) cut();
+        if (!wantCut && units >= bars) turn();
       }
-      if (wantCut && decks.stagedReady) cut();
-      else if (!wantCut && units >= bars && visible) {
-        units = 0;
-        activeErrors = 0;
-        cut();
-      }
-    } else if (mode === 'mix') {
-      if (wantCut && decks.stagedReady) cut();
-      if (!wantCut && units >= bars) turn();
     }
-    const sig = `${decks.activeClip?.id || ''}|${decks.loading}|${statusNow()}`;
+    const sig = `${decks.activeClip?.id || ''}|${decks.loading}|${decks.loadingClip?.id || ''}|${statusNow()}`;
     if (sig !== shownSig) render();
   }
 
@@ -608,9 +640,23 @@ export function createClipController({
   }
   function nextClip() {
     if (destroyed || mode === 'scenes' || !canPlay()) return;
+    if (rendererFailed && glOf()) rendererFailed = false;
+    if (rendererFailed) return;
+    clearBackoff();
+    manualLoad = null;
     ensureDecks();
     units = 0;
-    cut();
+    if (decks.stagedReady) {
+      cancelPicture();
+      cut({ forceNext: true });
+    } else {
+      if (decks.loading) decks.dropStaged();
+      const list = pool === 'saved' ? savedPlayable() : [];
+      if (!(list.length === 1 && list[0].id === decks.activeClip?.id)) {
+        wantCut = true;
+        pump();
+      }
+    }
     wake();
     render();
   }
@@ -636,6 +682,7 @@ export function createClipController({
       decks?.reset();
       stopWatch();
       lastFailed = false;
+      manualFailed = false;
     } else {
       clearBackoff();
       ensureDecks();
@@ -691,8 +738,13 @@ export function createClipController({
     if (!VISUALIZER_CLIP_POOLS.includes(id) || id === pool) return;
     pool = id;
     savedAt = -1;
+    clearBackoff();
     saveSettings({ visualizerClipPool: pool });
     if (!manualLoad && !picturePending) decks?.dropStaged();
+    if (mode !== 'scenes' && canPlay()) {
+      ensureDecks();
+      pump();
+    }
     wake();
     render();
   }
@@ -762,6 +814,7 @@ export function createClipController({
   function search(words) {
     if (destroyed) return Promise.resolve([]);
     query = String(words || '').trim().slice(0, 120);
+    manualFailed = false;
     saveSettings({ visualizerClipQuery: query, visualizerClipSources: sources.slice(), visualizerClipSource: legacySource() });
     cancelRefill();
     resetSearchQueue();
@@ -800,13 +853,15 @@ export function createClipController({
   /** Plays `clip` now (Scenes switches to Clips first). Resolves true when
    *  it is shown. */
   function playClip(clip) {
-    if (!clip || destroyed || isHidden(clip.id) || !canPlay() || rendererFailed) return Promise.resolve(false);
+    if (!clip || destroyed || isHidden(clip.id) || !canPlay()) return Promise.resolve(false);
+    if (rendererFailed && glOf()) rendererFailed = false;
+    if (rendererFailed) return Promise.resolve(false);
+    clearBackoff();
     if (mode === 'scenes') {
       // Clips, without setMode's background load (this clip loads instead).
       mode = 'clips';
       saveSettings({ visualizerClipMode: mode });
       lastBars = lastClock = tickTime = Number.NaN;
-      clearBackoff();
     }
     ensureDecks();
     wake();
@@ -816,21 +871,49 @@ export function createClipController({
     if (!visible) decks.pause();
     decks.dropStaged();
     if (decks.activeClip?.id === clip.id) {
-      show();
+      if (visible) {
+        if (clock() - lastTickAt <= CLIP_IDLE_PAUSE_MS) decks.resume();
+        redraw();
+        render();
+      } else {
+        show();
+      }
       return Promise.resolve(true);
     }
     const request = {};
     manualLoad = request;
+    const loading = decks.loadClip(clip, { manual: true });
     render();
-    return decks.loadClip(clip).then((ok) => {
-      if (!ok || manualLoad !== request || destroyed || mode === 'scenes' || !canPlay()) return false;
+    return loading.then((ok) => {
+      if (manualLoad !== request || destroyed || mode === 'scenes' || !canPlay()) return false;
+      manualLoad = null;
+      if (!ok) {
+        manualFailed = true;
+        render();
+        return false;
+      }
+      manualFailed = false;
       units = 0;
+      cancelPicture();
       // Nothing was playing: it went straight to deck A.
       if (decks.activeClip?.id === clip.id) show();
-      else cut();
+      else cut({ forceNext: true });
+      wake();
+      redraw();
+      render();
       return true;
-    }, () => false).finally(() => {
-      if (manualLoad === request) manualLoad = null;
+    }, () => {
+      if (manualLoad === request) {
+        manualLoad = null;
+        if (!destroyed && mode !== 'scenes') manualFailed = true;
+        render();
+      }
+      return false;
+    }).finally(() => {
+      if (manualLoad === request) {
+        manualLoad = null;
+        render();
+      }
     });
   }
   function play(index) {
@@ -871,6 +954,7 @@ export function createClipController({
     queue = queue.filter((clip) => clip.id !== id);
     results = results.filter((clip) => clip.id !== id);
     cancelPicture();
+    manualFailed = false;
     units = 0;
     visible = false;
     decks.dropActive();
@@ -945,6 +1029,9 @@ export function createClipController({
   function statusNow() {
     if (mode === 'scenes' && !decks?.loading) return '';
     if (rendererFailed) return 'noGraphics';
+    if ((manualLoad || wantCut) && decks?.loading) return 'loading';
+    if (wantCut && queueAbort) return 'waiting';
+    if (manualFailed) return 'playFailed';
     if (decks?.activeClip) return '';
     if (lastFailed) return 'failed';
     if (decks?.loading) return 'loading';
@@ -956,7 +1043,7 @@ export function createClipController({
     if (destroyed) return;
     const active = decks?.activeClip || null;
     const status = statusNow();
-    shownSig = `${active?.id || ''}|${Boolean(decks?.loading)}|${status}`;
+    shownSig = `${active?.id || ''}|${Boolean(decks?.loading)}|${decks?.loadingClip?.id || ''}|${status}`;
     showClipPanel(panel, {
       mode,
       style,
@@ -973,7 +1060,7 @@ export function createClipController({
       active,
       visible,
       status,
-      loadingTitle: status === 'loading' && !active ? (decks?.loadingClip?.title || '') : '',
+      loadingTitle: status === 'loading' ? (decks?.loadingClip?.title || '') : '',
       fit,
       isActiveSaved: Boolean(active && saved.some((item) => item.id === active.id)),
     });

@@ -859,3 +859,65 @@ test('abort and disposal cancel queued/in-flight index work and clear later use'
   assert.equal(artworkItem.thumbnail, '');
   await assert.rejects(assetSource.random(), { name: 'AbortError' });
 });
+
+test('progressive file_choices are kept for videoExtensions callers when downloadEnabled is false without breaking HLS playback', async () => {
+  const vodRaw = summary(1);
+  const liveRaw = summary(2, { isLive: true, duration: 0 });
+  const identity = peerTubeIdentity(vodRaw.url, vodRaw.uuid);
+  const hlsUrl = `${identity.origin}/static/streaming-playlists/hls/${vodRaw.uuid}/master.m3u8`;
+  const mp4Url = `${identity.origin}/static/web-videos/${vodRaw.uuid}-720.mp4`;
+  const webmUrl = `${identity.origin}/static/web-videos/${vodRaw.uuid}-480.webm`;
+
+  const normalized = normalizeResolvedPeerTube(resolved(vodRaw, {
+    media_type: 'hls',
+    playback_url: hlsUrl,
+    download_enabled: false,
+    download_permission: false,
+    download_url: '',
+    file_choices: [
+      { url: 'javascript:alert(1)', relation: 'play' },
+      { url: `${identity.origin}/static/torrents/${vodRaw.uuid}.torrent`, relation: 'play' },
+      { url: mp4Url, relation: 'play', height: 720, size: 100 },
+      { url: mp4Url, relation: 'play', height: 720, size: 100 },
+      { url: webmUrl, relation: 'play', height: 480, size: 60 },
+    ],
+  }), identity);
+  assert.deepEqual(normalized.fileUrls, [mp4Url, webmUrl]);
+
+  const liveNormalized = normalizeResolvedPeerTube(resolved(liveRaw, {
+    is_live: true,
+    delivery: 'live',
+    media_type: 'hls',
+    download_enabled: false,
+    download_permission: false,
+    download_url: '',
+    file_choices: [{ url: mp4Url, relation: 'play' }],
+  }), peerTubeIdentity(liveRaw.url, liveRaw.uuid));
+  assert.deepEqual(liveNormalized.fileUrls, [], 'live broadcasts never expose progressive file_choices');
+
+  const source = adapter({
+    getJson: async () => page([vodRaw]),
+    resolvePeerTubeVideo: async () => resolved(vodRaw, {
+      media_type: 'hls',
+      playback_url: hlsUrl,
+      download_enabled: false,
+      download_permission: false,
+      download_url: '',
+      file_choices: [{ url: mp4Url, relation: 'play', height: 720, size: 100 }],
+    }),
+  });
+  const [libraryItem] = (await source.browsePage()).items;
+  await source.resolveStream(libraryItem);
+  assert.equal(libraryItem.stream_kind, 'hls', 'normal playback keeps HLS');
+  assert.equal(libraryItem.stream_url, hlsUrl);
+  assert.equal(libraryItem.download_url, '');
+  assert.deepEqual(libraryItem._extra.fileUrls, [mp4Url]);
+
+  const [clipItem] = (await source.browsePage()).items;
+  await source.resolveStream(clipItem, { videoExtensions: ['mp4', 'm4v', 'webm'] });
+  assert.equal(clipItem.stream_kind, 'video', 'videoExtensions prefers progressive file');
+  assert.equal(clipItem.stream_url, mp4Url);
+  assert.equal(clipItem.download_url, '');
+  assert.deepEqual(clipItem._extra.fileUrls, [mp4Url]);
+  source.dispose();
+});

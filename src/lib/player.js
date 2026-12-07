@@ -16,8 +16,9 @@ import { isTabShown } from './top-tabs.js';
 import { chapterSteps, normalizeChapters } from '../modes/computer-chapters.js';
 import {
   cancelComputerAdvance, clearComputerQueue, setComputerQueue, computerOpenMessage, computerQueueState,
-  resetComputerTrackFailures, isComputerFormatError, moveComputerQueue, isComputerFolderRefusal,
-  isComputerShuffle, onComputerShuffleChange, playNextComputerQueueEntry, setComputerShuffle,
+  describeComputerShuffleScope, resetComputerTrackFailures, isComputerFormatError, moveComputerQueue,
+  isComputerFolderRefusal, isComputerShuffle, onComputerShuffleChange, playNextComputerQueueEntry,
+  setComputerShuffle,
 } from './computer-play.js';
 import { onStationImagesChange } from './station-images.js';
 import { createPlaybackState } from './player-state.js';
@@ -39,8 +40,9 @@ import { createAudioSignal } from './audio-signal.js';
 import { createPlayerWaveform } from './player-waveform.js';
 import { listBookBookmarks, onBookBookmarksChange } from './book-bookmarks.js';
 import {
-  browserAction, getBrowserSourceKey, getBrowserState, isBrowserAudible, isBrowserPlayingAudio,
-  isWebBookmarkItem, openInBrowser, pauseBrowserMedia, syncBrowserEq, syncBrowserVolume, toggleBrowserPlay,
+  browserAction, getBrowserSourceKey, getBrowserState, getBrowserTimeline, isBrowserAudible,
+  isBrowserPlayingAudio, isWebBookmarkItem, openInBrowser, pauseBrowserMedia, seekBrowserMedia,
+  syncBrowserEq, syncBrowserVolume, toggleBrowserPlay,
 } from './browser-client.js';
 import { FAVORITE_GROUPS_EVENT } from './favorite-groups.js';
 import { toggleCategoryMenu } from '../modes/library/card-category.js';
@@ -103,6 +105,7 @@ let computerRetryConvert = false;
 let pendingPartResume = null;
 let bar = null;
 let elements = null;
+let browserSeeking = false;
 let playerSilent = false;
 let playbackProblem = null;
 let pendingPlay = null;
@@ -1091,6 +1094,7 @@ function syncPlaybackUi(reason = 'sync') {
 
   let liveVideo = false;
   if (el) {
+    browserSeeking = false;
     const duration = computerDuration(el);
     const position = computerPlayback?.finished && hasSeekableLength(duration)
       ? duration : computerPosition(el);
@@ -1150,7 +1154,40 @@ function syncPlaybackUi(reason = 'sync') {
       position: el.__seeking ? Number(elements.seek.value) : position,
       total: withLength ? duration : 0,
     });
+  } else if (isBrowserLeadingBar()) {
+    const bt = getBrowserTimeline();
+    if (bt.seekable && bt.duration > 0) {
+      elements.seek.classList.remove('is-no-length', 'is-live');
+      elements.dur.classList.remove('is-no-length');
+      elements.seek.disabled = false;
+      elements.seek.step = 'any';
+      elements.seek.max = String(bt.duration);
+      const shownPos = browserSeeking ? Number(elements.seek.value) : bt.position;
+      if (!browserSeeking) elements.seek.value = String(bt.position);
+      setClockText(elements.time, fmtTime(shownPos));
+      setClockText(elements.dur, fmtTime(bt.duration));
+    } else if (bt.live) {
+      browserSeeking = false;
+      elements.seek.classList.add('is-no-length', 'is-live');
+      elements.dur.classList.add('is-no-length');
+      elements.seek.disabled = true;
+      elements.seek.value = '0';
+      setClockText(elements.time, bt.position > 0 ? fmtTime(bt.position) : '--:--');
+      setClockText(elements.dur, '--:--');
+    } else {
+      browserSeeking = false;
+      elements.seek.classList.remove('is-no-length', 'is-live');
+      elements.dur.classList.remove('is-no-length');
+      setClockText(elements.time, '--:--');
+      setClockText(elements.dur, '--:--');
+      elements.seek.disabled = true;
+      elements.seek.value = '0';
+    }
+    playerWaveform?.setItem(null);
+    syncWaveformBookmarks(null);
+    playerWaveform?.setState({ enabled: false });
   } else if (currentItem && listedLive(currentItem.delivery, currentItem.type)) {
+    browserSeeking = false;
     // No media yet (connecting, switching, reconnecting, or a start that
     // failed) for an item listed as live: the bar looks as it will once the
     // stream plays, so no seek bar shows and then goes.
@@ -1165,6 +1202,7 @@ function syncPlaybackUi(reason = 'sync') {
     syncWaveformBookmarks(null);
     playerWaveform?.setState({ enabled: false });
   } else {
+    browserSeeking = false;
     elements.seek.classList.remove('is-no-length');
     elements.dur.classList.remove('is-no-length');
     elements.seek.classList.remove('is-live');
@@ -1604,10 +1642,29 @@ function syncShuffleControl() {
   button.hidden = !isComputerItem(currentItem) || Boolean(partPlayback)
     || currentItem._extra?.computer?.kind === 'Audiobook' || computerQueueState()?.bookKey != null;
   const on = isComputerShuffle();
+  const scope = on ? describeComputerShuffleScope() : { kind: '', label: '', shortLabel: '' };
+  const scopeKind = scope.kind || '';
+  const pillLabel = on
+    ? (scope.kind === 'favorites' ? 'Favs' : scope.shortLabel)
+    : '';
+  const title = on
+    ? (scope.label ? `Shuffle on: ${scope.label}` : 'Shuffle: On')
+    : 'Shuffle: Off';
   if (button.getAttribute('aria-pressed') !== String(on)) {
     button.setAttribute('aria-pressed', String(on));
-    button.title = on ? 'Shuffle: On' : 'Shuffle: Off';
   }
+  if (button.getAttribute('data-shuffle-scope') !== scopeKind) {
+    button.setAttribute('data-shuffle-scope', scopeKind);
+  }
+  if (pillLabel) {
+    if (button.getAttribute('data-shuffle-scope-label') !== pillLabel) {
+      button.setAttribute('data-shuffle-scope-label', pillLabel);
+    }
+  } else if (button.hasAttribute('data-shuffle-scope-label')) {
+    button.removeAttribute('data-shuffle-scope-label');
+  }
+  if (button.title !== title) button.title = title;
+  if (button.getAttribute('aria-label') !== title) button.setAttribute('aria-label', title);
 }
 
 function syncPartControls() {
@@ -3052,6 +3109,7 @@ export function stop() {
   if (elements.capture && !elements.capture.dataset?.captureUiMounted) elements.capture.hidden = false;
   setCurrentItem(null);
   syncBrowserEq(getEffectiveEq(loadEqState(), '', false));
+  browserSeeking = false;
   syncIdleOrBrowserBar();
   syncPlaybackUi('stop');
 }
@@ -3178,7 +3236,16 @@ export function getCurrentPlaybackPosition() {
 
 export function seekToPosition(seconds) {
   const target = Number(seconds);
-  if (!currentItem || !Number.isFinite(target) || target < 0) return false;
+  if (!Number.isFinite(target) || target < 0) return false;
+  if (!currentItem && isBrowserLeadingBar()) {
+    const bt = getBrowserTimeline();
+    if (!bt.seekable || !(bt.duration > 0)) return false;
+    const clamped = Math.max(0, Math.min(bt.duration, target));
+    seekBrowserMedia(clamped, { immediate: true });
+    syncPlaybackUi('browser-seek');
+    return true;
+  }
+  if (!currentItem) return false;
   const el = getActiveEl();
   if (!el || el.error) return false;
   seekFromControls(el, target);
@@ -3357,6 +3424,10 @@ function bindControls() {
   playerWaveform = createPlayerWaveform({ canvas: elements.waveform, seek: elements.seek });
   elements.seek.addEventListener('keydown', event => {
     const el = getActiveEl();
+    if (!el && isBrowserLeadingBar()) {
+      seekArrowKey(event, getBrowserTimeline().position);
+      return;
+    }
     seekArrowKey(event, el && !computerPlayback?.finished ? computerPosition(el) : undefined);
   });
   let waveformPointerId = null;
@@ -3407,7 +3478,14 @@ function bindControls() {
   elements.seek.addEventListener('input', (e) => {
     if (waveformPointerId !== null) return;
     const el = getActiveEl();
-    if (!el) return;
+    if (!el) {
+      if (!isBrowserLeadingBar()) return;
+      browserSeeking = true;
+      const target = +e.target.value;
+      setClockText(elements.time, fmtTime(target));
+      seekBrowserMedia(target);
+      return;
+    }
     el.__seeking = true;
     const target = +e.target.value;
     const total = Number(elements.seek.max) || (Number.isFinite(el.duration) ? el.duration : 0);
@@ -3425,6 +3503,15 @@ function bindControls() {
       try {
         if (id !== null && elements.seek.hasPointerCapture?.(id)) elements.seek.releasePointerCapture?.(id);
       } catch {}
+    }
+    if (browserSeeking) {
+      browserSeeking = false;
+      if (!getActiveEl() && isBrowserLeadingBar()) {
+        const target = Number(elements.seek.value);
+        if (Number.isFinite(target) && target >= 0) {
+          seekBrowserMedia(target, { immediate: true });
+        }
+      }
     }
     const el = getActiveEl();
     if (el) el.__seeking = false;
@@ -3739,6 +3826,7 @@ const browserSync = createPlayerBrowserSync({
   syncFavButton: ui.syncFavButton,
   setTitleLine: ui.setTitleLine,
   syncVolumeUi,
+  syncBrowserTimeline: (reason) => syncPlaybackUi(reason),
   audioSignal,
   stop,
 });

@@ -33,7 +33,8 @@ import { listComputerBookExtras } from '../lib/computer-client.js';
 import { durationText, durationTooltip, entryDurationText } from '../lib/computer-catalog.js';
 import { getComputerLibrary as appGetComputerLibrary, subscribeComputerLibrary as appSubscribeComputerLibrary } from '../lib/computer-library.js';
 import {
-  describeComputerConversion, isComputerShuffle, onComputerShuffleChange, readBookResumeByKey,
+  describeComputerConversion, describeComputerShuffleScope, isComputerShuffle,
+  onComputerShuffleChange, readBookResumeByKey,
 } from '../lib/computer-play.js';
 import { closeBookNotes, openBookNotes } from './book-notes.js';
 import { openBookReader } from './book-reader.js';
@@ -1709,7 +1710,13 @@ export function mountNowPlaying(host, options = {}) {
     render();
   }
   function syncShuffleBadge() {
-    shuffleBadge.hidden = !isComputerItem(current) || current._extra?.computer?.kind === 'Audiobook' || !isComputerShuffle();
+    const show = isComputerItem(current) && current._extra?.computer?.kind !== 'Audiobook' && isComputerShuffle();
+    shuffleBadge.hidden = !show;
+    if (!show) return;
+    const scope = describeComputerShuffleScope();
+    const label = scope.label ? `Shuffling \u00b7 ${scope.label}` : 'Shuffling';
+    setText(shuffleBadge, label);
+    shuffleBadge.title = scope.label ? `Shuffle on: ${scope.label}` : 'Shuffle on';
   }
   stops.push(onComputerShuffleChange(syncShuffleBadge));
   on('current-item', refreshStation);

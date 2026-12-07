@@ -11,7 +11,7 @@ import {
   episodeTitle, fileName, folderSearch, groupSearch, movieBadges, isAudioSnippet, movieCodec, movieCodecs,
   movieResolution, pluralCount, searchGroups, sizeText, totalDurationText, totalLengthText,
 } from '../lib/computer-catalog.js';
-import { bookResumeInfo } from '../lib/computer-play.js';
+import { bookResumeInfo, isComputerShuffleScopeActive } from '../lib/computer-play.js';
 import { onPartResumeChange } from '../lib/part-resume.js';
 import { mountAlbumGrid, mountComputerCards, computerCover } from './computer-albums.js';
 import { chapterIndexAt, createChapterTracker, normalizeChapters } from './computer-chapters.js';
@@ -21,6 +21,19 @@ import { computerFileStar, computerGroupStar } from './computer-star.js';
 const facts = (...parts) => parts.filter(Boolean).join(' · ');
 const songs = (count) => pluralCount(count, 'song');
 const actionColumn = { name: 'Play', action: true };
+const albumScope = (album) => (album ? { kind: 'album', key: `album:${album.key}`, label: `Album: ${album.title}` } : null);
+const artistScope = (artist) => (artist ? { kind: 'artist', key: `artist:${artist.key}`, label: `Artist: ${artist.title}` } : null);
+const folderScope = (folder) => (folder ? { kind: 'folder', key: `folder:${folder.key}`, label: `Folder: ${folder.title}` } : null);
+const showScope = (show) => (show ? { kind: 'show', key: `show:${show.key}`, label: `Show: ${show.title}` } : null);
+
+function syncShuffleButton(node, scope, activeTitle, inactiveTitle) {
+  if (!node) return;
+  const active = Boolean(scope) && isComputerShuffleScopeActive(scope);
+  if (active) node.classList?.add?.('is-active');
+  else node.classList?.remove?.('is-active');
+  node.setAttribute('aria-pressed', String(active));
+  node.title = active ? activeTitle : inactiveTitle;
+}
 const RENAME_ICON = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" '
   + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
   + '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
@@ -297,13 +310,19 @@ export function mountMusicCollection(host, item, albums, {
   const title = titled(element(doc, 'h2', 'computer-detail-title', item.title), item.title, item.error);
   header.append(title);
   const allSongs = item.songs;
+  const scope = type === 'artist' ? artistScope(item) : null;
   let star;
+  let shuffleBtn;
+  const syncShuffle = () => syncShuffleButton(shuffleBtn, scope, `Shuffling ${item.title}`, `Shuffle ${item.title}`);
   if (type === 'artist') {
     star = computerGroupStar(doc, allSongs, 'artist');
     page.classList.add('computer-artist-page');
+    shuffleBtn = button(doc, 'Shuffle', () => play(allSongs, Math.floor(Math.random() * allSongs.length), { shuffle: true }, scope));
+    shuffleBtn.classList.add('computer-shuffle-btn');
+    syncShuffle();
     header.append(
-      button(doc, 'Play all', () => play(allSongs, 0), true),
-      button(doc, 'Shuffle', () => play(allSongs, Math.floor(Math.random() * allSongs.length), { shuffle: true })),
+      button(doc, 'Play all', () => play(allSongs, 0, undefined, scope), true),
+      shuffleBtn,
       star.button,
     );
   }
@@ -328,7 +347,7 @@ export function mountMusicCollection(host, item, albums, {
   if (type === 'artist') {
     table = mountComputerTable(page, {
       columns: SONG_COLUMNS, layout: 'songs', label: 'Artist songs', currentId, technical, windowOptions, offline, onOffline,
-      onPlay: (index) => play(entries, index),
+      onPlay: (index) => play(entries, index, undefined, scope),
     });
   }
   const screen = {
@@ -368,6 +387,7 @@ export function mountMusicCollection(host, item, albums, {
       return song ? { ...positions, ...song, part: 'songs' } : positions;
     },
     markPlaying: table?.markPlaying,
+    syncShuffle,
     markFavorites() { star?.sync(); table?.markFavorites(); },
     destroy() { grid.destroy(); table?.destroy(); page.remove(); },
   };
@@ -393,14 +413,15 @@ function singleBookInFolder(folder) {
 
 function playFolderRow(play, entries, index, fallbackFolder = null) {
   const entry = entries[index];
-  if (isAudioSnippet(entry)) return play([entry], 0);
+  const scope = fallbackFolder ? folderScope(fallbackFolder) : undefined;
+  if (isAudioSnippet(entry)) return play([entry], 0, undefined, scope);
   const direct = entries.filter((file) => !isAudioSnippet(file));
   if (direct.length <= 1 && fallbackFolder) {
     const broader = folderPlaybackEntries(fallbackFolder);
     const broaderIndex = broader.indexOf(entry);
-    if (broader.length > 1 && broaderIndex >= 0) return play(broader, broaderIndex);
+    if (broader.length > 1 && broaderIndex >= 0) return play(broader, broaderIndex, undefined, scope);
   }
-  return play(direct, direct.indexOf(entry));
+  return play(direct, direct.indexOf(entry), undefined, scope);
 }
 
 // A folder on a drive that is not connected still asks: the app answers from its picture cache,
@@ -466,6 +487,12 @@ export function mountFolderBrowser(host, tree, folder, {
   let searchingFolders = false;
   let lastSearchingFolders = false;
   let back;
+  const scope = folder ? folderScope(folder) : null;
+  let shuffleFolder;
+  const syncShuffle = () => {
+    if (!shuffleFolder || isBooks) return;
+    syncShuffleButton(shuffleFolder, scope, `Shuffling folder ${folder.title}`, `Shuffle folder ${folder.title}`);
+  };
   if (folder) {
     const header = element(doc, 'div', 'computer-detail-header');
     back = button(doc, 'Back', onBack);
@@ -486,16 +513,18 @@ export function mountFolderBrowser(host, tree, folder, {
       crumbs.append(crumb);
     }
     const playFolder = button(doc, 'Play folder', () => play(
-      folderPlaybackEntries(folder), 0, kind === 'audiobooks' ? { resume: true } : undefined,
+      folderPlaybackEntries(folder), 0, kind === 'audiobooks' ? { resume: true } : undefined, isBooks ? undefined : scope,
     ), true);
-    const shuffleFolder = button(doc, 'Shuffle', () => {
+    shuffleFolder = button(doc, 'Shuffle', () => {
       if (isBooks) return;
       const list = folderPlaybackEntries(folder);
-      if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true });
+      if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true }, scope);
     });
+    shuffleFolder.classList.add('computer-shuffle-btn');
     playFolder.disabled = shuffleFolder.disabled = !folder.trackCount;
     // Audiobooks always play in order, so their folders have no Shuffle.
     shuffleFolder.hidden = isBooks;
+    syncShuffle();
     header.append(back, crumbs, playFolder, shuffleFolder);
     if (onRenameFolder) {
       const renameBtn = button(doc, 'Rename', (event) => {
@@ -587,6 +616,7 @@ export function mountFolderBrowser(host, tree, folder, {
     focus: () => back ? back.focus() : (grid.viewport.hidden ? table : grid).focus(0),
     captureAnchor: (preferredKey) => grid.captureAnchor?.(preferredKey),
     markPlaying: table.markPlaying,
+    syncShuffle,
     markFavorites: table.markFavorites,
     location() {
       const positions = { foldersTop: grid.position(), filesTop: table.viewport.scrollTop };
@@ -664,13 +694,20 @@ export function mountGroupedSongs(host, type, item, albums, {
 }) {
   const artist = type === 'artist';
   const entries = artist ? item.songs : item.entries;
+  const scope = artist ? artistScope(item) : null;
   const doc = host.ownerDocument;
   const star = artist ? computerGroupStar(doc, entries, 'artist') : null;
+  const shuffleBtn = star
+    ? button(doc, 'Shuffle', () => play(entries, Math.floor(Math.random() * entries.length), { shuffle: true }, scope))
+    : null;
+  shuffleBtn?.classList.add('computer-shuffle-btn');
+  const syncShuffle = () => syncShuffleButton(shuffleBtn, scope, `Shuffling ${item.title}`, `Shuffle ${item.title}`);
+  syncShuffle();
   const { page, dispose } = musicSongsPage(host, { ...item, artEntryId: item.artEntryId || albums?.[0]?.artEntryId }, {
     loadImage, count: songs(entries.length),
     actions: star ? [
-      button(doc, 'Play all', () => play(entries, 0), true),
-      button(doc, 'Shuffle', () => play(entries, Math.floor(Math.random() * entries.length), { shuffle: true })),
+      button(doc, 'Play all', () => play(entries, 0, undefined, scope), true),
+      shuffleBtn,
       star.button,
     ] : [],
   });
@@ -683,14 +720,15 @@ export function mountGroupedSongs(host, type, item, albums, {
   const table = mountComputerTable(page, {
     columns, label: artist ? 'Artist songs' : 'Genre songs', layout: 'panel-songs',
     currentId, technical, windowOptions, offline, onOffline, structured: !artist,
-    onPlay: (index) => play(entries, index),
+    onPlay: (index) => play(entries, index, undefined, scope),
     rowFor: artist ? undefined : (row) => row.album
-      ? { ...row, action: () => play(row.album.tracks, row.index) }
+      ? { ...row, action: () => play(row.album.tracks, row.index, undefined, albumScope(row.album)) }
       : row,
   });
   update(table, rows, saved, { table: true });
   return {
     ...table,
+    syncShuffle,
     markFavorites() { star?.sync(); table.markFavorites(); },
     destroy() { dispose?.(); table.destroy(); page.remove(); },
   };
@@ -699,12 +737,16 @@ export function mountGroupedSongs(host, type, item, albums, {
 export function mountFolderSongs(host, folder, {
   loadImage, play, currentId, technical, windowOptions, offline, onOffline, saved, openFolder,
 }) {
-  const playFolder = button(host.ownerDocument, 'Play folder', () => play(folderPlaybackEntries(folder), 0), true);
+  const scope = folderScope(folder);
+  const playFolder = button(host.ownerDocument, 'Play folder', () => play(folderPlaybackEntries(folder), 0, undefined, scope), true);
   const shuffleFolder = button(host.ownerDocument, 'Shuffle', () => {
     const list = folderPlaybackEntries(folder);
-    if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true });
+    if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true }, scope);
   });
+  shuffleFolder.classList.add('computer-shuffle-btn');
   playFolder.disabled = shuffleFolder.disabled = !folder.trackCount;
+  const syncShuffle = () => syncShuffleButton(shuffleFolder, scope, `Shuffling folder ${folder.title}`, `Shuffle folder ${folder.title}`);
+  syncShuffle();
   const { page, dispose } = musicSongsPage(host, folder, {
     loadImage, coverSource: folderCoverSource, actions: [playFolder, shuffleFolder],
     count: folder.offline ? 'Not connected' : songs(folderCount(folder)),
@@ -720,7 +762,7 @@ export function mountFolderSongs(host, folder, {
     action: () => openFolder(child, { key: child.key, index, top: list.viewport.scrollTop }),
   }));
   update(list, folder.files, saved, { table: true, leading: directories });
-  return { ...list, destroy() { dispose?.(); list.destroy(); page.remove(); } };
+  return { ...list, syncShuffle, destroy() { dispose?.(); list.destroy(); page.remove(); } };
 }
 
 export function mountShowPage(host, show, {
@@ -728,11 +770,16 @@ export function mountShowPage(host, show, {
 }) {
   const doc = host.ownerDocument;
   const { page, header, focus } = detailPage(host, show, onBack);
+  const scope = showScope(show);
   const star = computerGroupStar(doc, show.entries, 'show');
+  const shuffleBtn = button(doc, 'Shuffle', () => play(show.entries, Math.floor(Math.random() * show.entries.length), { shuffle: true }, scope));
+  shuffleBtn.classList.add('computer-shuffle-btn');
+  const syncShuffle = () => syncShuffleButton(shuffleBtn, scope, `Shuffling ${show.title}`, `Shuffle ${show.title}`);
+  syncShuffle();
   header.append(
     titled(element(doc, 'h2', 'computer-detail-title', show.title), show.title, show.error),
-    button(doc, 'Play all', () => play(show.entries, 0), true),
-    button(doc, 'Shuffle', () => play(show.entries, Math.floor(Math.random() * show.entries.length), { shuffle: true })),
+    button(doc, 'Play all', () => play(show.entries, 0, undefined, scope), true),
+    shuffleBtn,
     star.button,
   );
 
@@ -744,10 +791,10 @@ export function mountShowPage(host, show, {
       actionColumn,
     ],
     label: 'Show episodes', layout: 'episodes', currentId, technical, windowOptions, structured: true, offline, onOffline,
-    rowFor: (row) => row.heading ? row : { ...row, action: () => play(show.entries, row.index) },
+    rowFor: (row) => row.heading ? row : { ...row, action: () => play(show.entries, row.index, undefined, scope) },
   });
   const screen = {
-    ...table, focus,
+    ...table, focus, syncShuffle,
     updateQuery(text, location) {
       const matches = entrySearch(text);
       const rows = [];

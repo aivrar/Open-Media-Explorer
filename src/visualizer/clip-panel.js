@@ -89,6 +89,7 @@ export const CLIP_TEXT = Object.freeze({
   status: Object.freeze({
     loading: 'Loading a clip...',
     failed: 'A clip would not play, trying another...',
+    playFailed: 'That clip would not play. Try another clip.',
     waiting: 'Finding clips...',
     none: 'No clips to play. Search for some below.',
     noGraphics: 'Clips cannot be drawn on this computer.',

@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.23. Learn to install the app, browse ten public sources,
+It covers version 0.2.24. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,29 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.23
+## New in 0.2.16 to 0.2.24
+
+- **Live Browser seekbar, Brickwall EQ slopes, Shuffle scope & Visualizer overhaul (v0.2.24):**
+  The bottom player bar seekbar, elapsed time, and duration now connect directly
+  to Browser-tab playback (YouTube, Vimeo, SoundCloud, Tubi, and HTML5
+  `<video>`/`<audio>`) with smooth live scrubbing, arrow-key seeking, cross-tab
+  polling, and automatic `LIVE` badges. The Equalizer adds a Filter slope
+  selector (`12 dB`, `24 dB`, `Brickwall` 48 dB/oct) backed by 4 cascaded
+  8th-order Butterworth stages (plotted live on the graph, saved with custom
+  presets and station EQ, and synced to the Browser tab), plus drag-outside
+  modal safety, disabled styling for no-op EQ buttons, suppressed Edge autofill
+  popups on the main WebView2, and readable `<option disabled>` text across
+  themes. Shuffle scope is now visible at a glance via active Computer/Favorites
+  button highlights, a compact player-bar scope badge and rich tooltips, and
+  live Now Playing shuffle labels. Visualizer Settings fixes Clip Scenes and 3D
+  Overlays `Play`/`Next` (skipping stuck loads, clearing retry backoffs, live
+  status, PeerTube progressive MP4 fallback, Wikimedia 3D `?utm_source` URLs,
+  local `.glb`/`.stl` re-open after Hide, live 3D Brightness dimming, hidden
+  panel when photosensitivity is declined, and Picture Quality / external sync),
+  adds **`2 bars`** and **`4 bars`** cadences across every bar selector with
+  scaled dwell floors and 2-bar phrase snapping, and adds a dedicated
+  **`Change overlays`** bar dropdown (`With the scene`, `Every 2, 4, 8, 16, 32
+  bars`).
 
 - **1-click in-app self-updater, draggable EQ HPF/LPF filters & Computer/Now Playing polish (v0.2.23):**
   **Settings -> About -> Check for updates** now detects both single-file EXE
@@ -107,8 +129,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.23.md) |
-[Full release history (v0.2.23 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.24.md) |
+[Full release history (v0.2.24 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -129,7 +151,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.23 back to v0.1.2.
+  v0.2.24 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

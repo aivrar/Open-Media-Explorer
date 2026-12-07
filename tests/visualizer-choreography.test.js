@@ -163,6 +163,19 @@ test('phrase clocks snap on Beat 1, optionally pre-roll, and legacy clocks keep 
   const midBar = fakeMusic('groove', { barInPhrase: 9, beatInBar: 3 });
   timer.step(0, 0, 1, midBar);
   assert.equal(timer.step(0.5, 32, 1, midBar), false);
+  // 2-bar timer snaps on 2-bar phrase boundaries (barInPhrase 1, 3, 5, ...) with 3 s dwell floor.
+  const twoBar = createShuffleTimer({ bars: 2 });
+  const music2 = fakeMusic('groove', { phaseConfidence: 0.9, phraseConfidence: 0.9, bpm: 120 });
+  let due2 = null;
+  for (let t = 0; t <= 12; t += 0.125) {
+    const beats = 2 * t;
+    music2.bar = Math.floor(beats / 4);
+    music2.beatInBar = Math.floor(beats) % 4 + 1;
+    music2.barInPhrase = music2.bar % 16 + 1;
+    music2.nextBarIn = (4 - beats % 4) / 2;
+    if (twoBar.step(t, beats, 1, music2)) { due2 = t; break; }
+  }
+  assert.equal(due2, 4, '2-bar aligned timer fires on the 2-bar boundary at 4 s');
 });
 
 test('a deferred phrase boundary stays available, and a due timer keeps counting dwell', () => {
