@@ -24,8 +24,8 @@
  */
 
 import { controlRequest, getControlSession, invalidateControlSession } from './capture-client.js';
-import { getState } from './state.js';
-import { getPlaylistItems, loadPlaylists } from './playlists.js';
+import { getState, subscribe } from './state.js';
+import { getPlaylistItems, getPlaylists, loadPlaylists } from './playlists.js';
 import { favoriteNamesSnapshot, withFavoriteName } from './favorite-names.js';
 import { checkProfileStorageBudget, STATION_IMAGE_OWNERS_KEY } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
@@ -508,6 +508,49 @@ export function stationImageSourceFor(item) {
   return legacyPictureFor(item);
 }
 
+const PLAYLIST_COVER_PREFIX = 'playlist-cover:';
+let playlistItemIdsSource = null;
+let playlistItemIds = new Map();
+
+/** Scoped station ID for a playlist's default cover image, or ''. */
+export function playlistCoverStationId(playlistId) {
+  const id = typeof playlistId === 'string' ? playlistId.trim() : '';
+  return id ? `${PLAYLIST_COVER_PREFIX}${id}` : '';
+}
+
+/** The default cover picture for a playlist ID ('station-image:<id>:<stamp>'), or ''. */
+export function playlistCoverSourceForId(playlistId) {
+  if (index.byKey.size === 0 || !index.hasScoped) return '';
+  const scopedId = playlistCoverStationId(playlistId);
+  if (!scopedId) return '';
+  const key = stationKeys.get(scopedId);
+  if (!key) void prepareStationPictureKey(scopedId);
+  return usablePicture(key);
+}
+
+function playlistIdForItem(item) {
+  const direct = typeof item?._extra?.playlistId === 'string' ? item._extra.playlistId.trim() : '';
+  if (direct) return direct;
+  if (typeof item?.id !== 'string' || !item.id) return '';
+  const items = getPlaylistItems();
+  if (playlistItemIdsSource !== items) {
+    playlistItemIdsSource = items;
+    playlistItemIds = new Map();
+    for (const entry of Array.isArray(items) ? items : []) {
+      const pid = typeof entry?._extra?.playlistId === 'string' ? entry._extra.playlistId.trim() : '';
+      if (entry?.id && pid) playlistItemIds.set(entry.id, pid);
+    }
+  }
+  return playlistItemIds.get(item.id) || '';
+}
+
+/** The playlist default cover for an item ('station-image:<id>:<stamp>'), or ''. */
+export function playlistCoverSourceFor(item) {
+  if (index.byKey.size === 0 || !index.hasScoped || !item || typeof item !== 'object' || item.__contentHidden === true) return '';
+  const playlistId = playlistIdForItem(item);
+  return playlistId ? playlistCoverSourceForId(playlistId) : '';
+}
+
 function legacyPictureFor(item) {
   return usablePicture(legacyPictureKey(item));
 }
@@ -761,7 +804,25 @@ export function stationImageUrl(source, options = {}) {
   return waitForEntry(source, entry, signal);
 }
 
+let playlistsCoverSub = false;
+
+/** Warm scoped keys for playlist default covers so covers appear without flash. */
+export async function warmPlaylistCoverKeys(lists = getPlaylists()) {
+  if (!index.hasScoped) return;
+  const ids = [];
+  for (const entry of Array.isArray(lists) ? lists : []) {
+    const coverId = playlistCoverStationId(entry?.id);
+    if (coverId && !stationKeys.has(coverId)) ids.push(coverId);
+  }
+  if (ids.length === 0) return;
+  await Promise.all(ids.map((id) => prepareStationPictureKey(id, { notify: true })));
+}
+
 export function initializeStationImages(options) {
+  if (!playlistsCoverSub) {
+    playlistsCoverSub = true;
+    subscribe('playlists-change', (lists) => { void warmPlaylistCoverKeys(lists); });
+  }
   const { names } = favoriteNamesSnapshot();
   startupFavorites = legacyOwners().raw ? null
     : getState().favorites.map((item) => withFavoriteName(item, names));
@@ -774,11 +835,19 @@ async function warmScopedStationKeys(data, extraStations = null) {
   const collect = (list) => {
     for (const item of Array.isArray(list) ? list : []) {
       if (typeof item?.id === 'string' && item.id) ids.add(item.id);
+      const coverId = playlistCoverStationId(item?._extra?.playlistId);
+      if (coverId) ids.add(coverId);
     }
   };
   collect(extraStations);
   try { collect(getState().favorites); } catch (_) { /* ignore */ }
   try { collect(getPlaylistItems()); } catch (_) { /* ignore */ }
+  try {
+    for (const entry of getPlaylists()) {
+      const coverId = playlistCoverStationId(entry?.id);
+      if (coverId) ids.add(coverId);
+    }
+  } catch (_) { /* ignore */ }
   if (ids.size === 0) return;
   await Promise.all([...ids].map((id) => prepareStationPictureKey(id, { notify: false })));
 }

@@ -28,7 +28,7 @@ import {
   resolveArtworkRelay,
 } from './artwork.js';
 import { isComputerItem } from './item-model.js';
-import { stationImageSourceFor } from './station-images.js';
+import { playlistCoverSourceFor, stationImageSourceFor } from './station-images.js';
 import { artworkInitials, initialsHue } from './initials.js';
 
 export const TUNER_ART_SETTLE_MS = 350;
@@ -50,6 +50,7 @@ export function createTunerCardArt({
   resolve = resolveArtworkRelay,
   sourceFor = artworkSourceFor,
   customSourceFor = stationImageSourceFor,
+  coverSourceFor = playlistCoverSourceFor,
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (id) => clearTimeout(id),
   settleMs = TUNER_ART_SETTLE_MS,
@@ -134,7 +135,7 @@ export function createTunerCardArt({
       }
     } else {
       entry = {
-        key, item, artSig: sig, box: makeBox(item), img: null, state: 'idle', abort: null, custom: '', recheck: false,
+        key, item, artSig: sig, box: makeBox(item), img: null, state: 'idle', abort: null, custom: '', cover: '', recheck: false,
       };
     }
     entries.set(key, entry);
@@ -197,16 +198,25 @@ export function createTunerCardArt({
     });
   }
 
-  /** The station's own artwork (a relay URL), resolved first when needed. */
-  async function ownArtwork(entry, signal, allowRefresh = true) {
+  /** The station's own artwork (a relay URL), or playlist cover fallback. */
+  async function ownArtwork(entry, signal, allowRefresh = true, failedSource = '') {
     let source = sourceFor(entry.item);
     if (!source) {
-      await resolve(entry.item, { priority: TUNER_ART_PRIORITY, signal });
+      try {
+        await resolve(entry.item, { priority: TUNER_ART_PRIORITY, signal });
+      } catch (error) {
+        if (signal.aborted || error?.name === 'AbortError') throw error;
+      }
       if (signal.aborted) return false;
-      source = sourceFor(entry.item);
+      source = sourceFor(entry.item) || coverSourceFor(entry.item);
       entry.artSig = artworkSignature(entry.item);
     }
-    if (!source || isStationImageSource(source)) return false;
+    if (!source) return false;
+    if (isStationImageSource(source)) {
+      if (source === failedSource) return false;
+      await show(entry, source, signal);
+      return true;
+    }
     try {
       await show(entry, source, signal);
       return true;
@@ -215,14 +225,23 @@ export function createTunerCardArt({
       // Expired relay token: invalidate once and re-register from canonical URL.
       // Only re-fetch the image if re-registration actually issued a fresh URL.
       if (allowRefresh && invalidateExpiredArtwork(entry.item)) {
-        await resolve(entry.item, { priority: TUNER_ART_PRIORITY, signal });
-        if (signal.aborted) return false;
-        const freshSource = sourceFor(entry.item);
-        entry.artSig = artworkSignature(entry.item);
-        if (freshSource && freshSource !== source && !isStationImageSource(freshSource)) {
-          await show(entry, freshSource, signal);
-          return true;
+        try {
+          await resolve(entry.item, { priority: TUNER_ART_PRIORITY, signal });
+          if (signal.aborted) return false;
+          const freshSource = sourceFor(entry.item);
+          entry.artSig = artworkSignature(entry.item);
+          if (freshSource && freshSource !== source && !isStationImageSource(freshSource)) {
+            await show(entry, freshSource, signal);
+            return true;
+          }
+        } catch (retryError) {
+          if (signal.aborted || retryError?.name === 'AbortError') throw retryError;
         }
+      }
+      const cover = coverSourceFor(entry.item);
+      if (cover && cover !== failedSource) {
+        await show(entry, cover, signal);
+        return true;
       }
       throw error;
     }
@@ -235,6 +254,7 @@ export function createTunerCardArt({
     entry.state = 'loading';
     entry.recheck = false;
     entry.custom = customSourceFor(entry.item) || '';
+    entry.cover = coverSourceFor(entry.item) || '';
     stats.started += 1;
     let done = false;
     let aborted = false;
@@ -250,7 +270,7 @@ export function createTunerCardArt({
           if (signal.aborted || error?.name === 'AbortError') throw error;
           // artwork.js marked the picture failed: show the station's own artwork.
           entry.custom = '';
-          done = await ownArtwork(entry, signal);
+          done = await ownArtwork(entry, signal, true, source);
         }
       } else {
         done = await ownArtwork(entry, signal);
@@ -274,7 +294,8 @@ export function createTunerCardArt({
     // if its picture is a different one (only this card, after the usual wait).
     if (entry.recheck) {
       entry.recheck = false;
-      if ((customSourceFor(entry.item) || '') !== entry.custom) {
+      if ((customSourceFor(entry.item) || '') !== entry.custom
+          || (coverSourceFor(entry.item) || '') !== entry.cover) {
         removeImage(entry);
         entry.state = 'idle';
         stats.rechecked += 1;
@@ -301,7 +322,8 @@ export function createTunerCardArt({
     for (const entry of [...entries.values()]) {
       if (entry.state === 'loading') entry.recheck = true;
       if (entry.state !== 'loaded' && entry.state !== 'none') continue;
-      if ((customSourceFor(entry.item) || '') === entry.custom) continue;
+      if ((customSourceFor(entry.item) || '') === entry.custom
+          && (coverSourceFor(entry.item) || '') === entry.cover) continue;
       entries.delete(entry.key);
       changed = true;
     }

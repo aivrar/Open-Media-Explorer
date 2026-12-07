@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { computerHlsConfig } from '../src/lib/computer-play.js';
 import { bindComputerTracks } from '../src/lib/computer-tracks.js';
 import { createFakeDocument, FakeElement } from './helpers/fake-dom.js';
 
@@ -173,4 +174,132 @@ test('Issue 6: Audio track menu numbers every row cleanly and avoids redundant T
   audMenu.children[1].click();
   assert.deepEqual(chosenAudio, [1]);
   assert.equal(audMenu.open, false);
+});
+
+test('Issue 6: computerHlsConfig disables hls.js text-track controllers for external Computer subtitles', () => {
+  class StubLoader {}
+  const cfg = computerHlsConfig({ DefaultConfig: { loader: StubLoader } }, 15);
+  assert.equal(cfg.startPosition, 15);
+  assert.equal(cfg.renderTextTracksNatively, false);
+  assert.equal(cfg.enableWebVTT, false);
+  assert.equal(cfg.enableCEA708Captions, false);
+  assert.equal(cfg.enableIMSC1, false);
+});
+
+test('Issue 6: attachTrack ignores spurious textTracks change events during attach and disables stale tracks', async (t) => {
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const prevFetch = globalThis.fetch;
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: memoryStorage() });
+  globalThis.fetch = async (url) => {
+    const href = String(url);
+    if (href.includes('/api/v1/session')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, data: { token: 'test-token' } }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => 'WEBVTT\n\n00:01.000 --> 00:02.000\nHey, Saber!\n',
+    };
+  };
+  t.after(() => {
+    globalThis.fetch = prevFetch;
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage);
+    else delete globalThis.localStorage;
+  });
+
+  const harness = createTrackHarness();
+  const { doc, video, subMenu, tracks, messages } = harness;
+
+  // Build an array-like TextTrackList EventTarget with a stale showing caption track
+  // from a prior online stream whose mode setter dispatches a change event.
+  const trackList = [];
+  const textTracks = new EventTarget();
+  Object.defineProperty(textTracks, 'length', { configurable: true, get: () => trackList.length });
+  function registerTextTrack(tt) {
+    const idx = trackList.length;
+    trackList.push(tt);
+    Object.defineProperty(textTracks, idx, { configurable: true, enumerable: true, get: () => trackList[idx] });
+  }
+  function makeTextTrack(kind, initialMode) {
+    let mode = initialMode;
+    return {
+      kind,
+      get mode() { return mode; },
+      set mode(next) {
+        if (mode === next) return;
+        mode = next;
+        textTracks.dispatchEvent(new Event('change'));
+      },
+    };
+  }
+  const staleCaptions = makeTextTrack('captions', 'showing');
+  const staleMetadata = makeTextTrack('metadata', 'hidden');
+  registerTextTrack(staleCaptions);
+  registerTextTrack(staleMetadata);
+
+  // Rebind tracks with our rich TextTrackList.
+  video.textTracks = textTracks;
+  const bound = bindComputerTracks(video, (id) => doc.getElementById(id), {
+    chooseAudio: () => {},
+    showMessage: (msg) => messages.push(msg),
+  });
+
+  const baseCreate = doc.createElement;
+  doc.createElement = (tag) => {
+    const el = baseCreate(tag);
+    if (tag === 'track') {
+      el.track = makeTextTrack('subtitles', 'disabled');
+      el.remove = () => {
+        const i = video.children.indexOf(el);
+        if (i >= 0) video.children.splice(i, 1);
+      };
+    }
+    return el;
+  };
+  video.appendChild = (child) => {
+    video.children.push(child);
+    if (child.tagName === 'TRACK' && child.track) {
+      registerTextTrack(child.track);
+      // Simulate Chromium firing textTracks change during appendChild before mode='showing' is applied.
+      textTracks.dispatchEvent(new Event('change'));
+    }
+    return child;
+  };
+
+  bound.update('film-sub', 'fp-sub', {
+    subtitles: [{ key: 'e3', label: 'English', language: 'en' }],
+    audio_tracks: [],
+  });
+  bound.attach();
+
+  // Select English in the Subtitles menu.
+  subMenu.showPopover();
+  subMenu.children[1].click();
+  assert.equal(subMenu.open, false);
+
+  // Let async fetchSubtitle settle.
+  for (let i = 0; i < 10 && video.children.length === 0; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  assert.equal(video.children.length, 1);
+  const attached = video.children[0];
+  assert.equal(attached.default, true);
+  assert.equal(attached.track.mode, 'showing');
+  assert.equal(staleCaptions.mode, 'disabled');
+  assert.equal(staleMetadata.mode, 'hidden');
+  assert.equal(subMenu.children[1].getAttribute('aria-checked'), 'true');
+  assert.equal(subMenu.children[0].getAttribute('aria-checked'), 'false');
+  assert.deepEqual(messages, []);
+
+  // A genuine later external disable (e.g. native fullscreen controls) still deselects back to Off.
+  attached.track.mode = 'disabled';
+  assert.equal(subMenu.children[0].getAttribute('aria-checked'), 'true');
+  assert.equal(subMenu.children[1].getAttribute('aria-checked'), 'false');
+  assert.equal(video.children.length, 0);
+  void tracks;
 });

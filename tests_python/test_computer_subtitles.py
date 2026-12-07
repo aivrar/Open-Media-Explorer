@@ -56,6 +56,30 @@ class SubtitleMetadataTests(unittest.TestCase):
         self.assertEqual(track.public(), {"key": "e5", "label": "Track 2: Forced dialogue", "language": "",
                                           "source": "embedded", "default": False, "forced": True})
 
+    def test_normalize_vtt_collapses_ass_blank_lines_and_decodes_legacy_lines(self):
+        raw = (
+            b"WEBVTT\n\n"
+            b"00:01.000 --> 00:02.000\n\n"
+            b"Hey, Saber!\n\n"
+            b"00:03.000 --> 00:05.000\n"
+            b"First line\n\n"
+            b"It\x92s a caf\xe9\n\n"
+            b"NOTE keep this comment\n\n"
+            b"STYLE\n::cue { color: white; }\n\n"
+            b"REGION\nid:top\n\n"
+            b"cue-2\n"
+            b"00:06.000 --> 00:08.000\n"
+            + "UTF-8 stays intact: \u266a\n".encode("utf-8")
+        )
+        normalized = subtitles._normalize_vtt(raw, "en").decode("utf-8")
+        self.assertIn("00:01.000 --> 00:02.000\nHey, Saber!\n", normalized)
+        self.assertIn("00:03.000 --> 00:05.000\nFirst line\nIt\u2019s a caf\u00e9\n\nNOTE keep this comment\n",
+                      normalized)
+        self.assertIn("\n\nSTYLE\n::cue { color: white; }\n\nREGION\nid:top\n\ncue-2\n00:06.000 --> 00:08.000\n",
+                      normalized)
+        self.assertIn("UTF-8 stays intact: \u266a\n", normalized)
+        self.assertIsNotNone(subtitles._CUE.search(normalized.encode("utf-8")))
+
 
 class SubtitleConversionTests(unittest.TestCase):
     vtt = b"WEBVTT\n\n00:02.000 --> 00:03.000\nA cue\n"
@@ -149,6 +173,46 @@ class SubtitleConversionTests(unittest.TestCase):
                     with self.assertRaises(subtitles.ApiError if shutting_down else ConnectionAbortedError):
                         read.result(3)
                 self.assertEqual(list(cache.iterdir()), [])
+
+    def test_embedded_nonzero_exit_with_usable_cues_accepted(self):
+        def partial_error(args, *, timeout, cancelled):
+            self.assertFalse(cancelled())
+            Path(args[-1]).write_bytes(self.vtt)
+            return False
+
+        runner = mock.Mock(side_effect=partial_error)
+        service = subtitles.ComputerSubtitles(self.root / "cache", ffmpeg=lambda: "ffmpeg", runner=runner)
+        self.assertEqual(self.read(service, stream=3), self.vtt)
+        self.assertEqual(runner.call_count, 2)
+        # Cached on disk after accepting usable cues despite non-zero exit.
+        self.assertEqual(self.read(service, stream=3), self.vtt)
+        self.assertEqual(runner.call_count, 2)
+
+    def test_embedded_retries_permissively_on_empty_strict_pass_and_normalizes(self):
+        calls = []
+
+        def run(args, *, timeout, cancelled):
+            self.assertFalse(cancelled())
+            calls.append(list(args))
+            if len(calls) == 1:
+                Path(args[-1]).write_bytes(b"WEBVTT\n")
+                return False
+            Path(args[-1]).write_bytes(
+                b"WEBVTT\n\n00:01.000 --> 00:03.000\n\nIt\x92s working\n\nLine two\n"
+            )
+            return True
+
+        runner = mock.Mock(side_effect=run)
+        service = subtitles.ComputerSubtitles(self.root / "cache", ffmpeg=lambda: "ffmpeg", runner=runner)
+        track = subtitles.Subtitle("e2", "English", "en", stream=2)
+        result = self.read(service, track=track).decode("utf-8")
+        self.assertEqual(runner.call_count, 2)
+        second = calls[1]
+        self.assertLess(second.index("-err_detect"), second.index("-i"))
+        self.assertEqual(second[second.index("-err_detect") + 1], "ignore_err")
+        self.assertLess(second.index("-sub_charenc_mode"), second.index("-i"))
+        self.assertEqual(second[second.index("-sub_charenc_mode") + 1], "ignore")
+        self.assertEqual(result, "WEBVTT\n\n00:01.000 --> 00:03.000\nIt\u2019s working\nLine two\n")
 
 
 @unittest.skipUnless(FFMPEG and FFPROBE, "FFmpeg and ffprobe are required.")
@@ -459,3 +523,32 @@ class ComputerSubtitleTests(unittest.TestCase):
         status, _, body = self.request("GET", self.subtitle_url(replacement["key"]), self.auth)
         self.assertEqual(status, 404)
         self.assertNotIn(str(self.folder), body.decode())
+
+    def test_embedded_mkv_ass_with_cp1252_byte_and_ass_newlines(self):
+        ass_path = self.root / "fansub.ass"
+        ass_bytes = (
+            b"[Script Info]\r\n"
+            b"ScriptType: v4.00+\r\n"
+            b"[V4+ Styles]\r\n"
+            b"Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+            b"Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+            b"Alignment, MarginL, MarginR, MarginV, Encoding\r\n"
+            b"Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\r\n"
+            b"[Events]\r\n"
+            b"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n"
+            b"Dialogue: 0,0:00:00.50,0:00:01.50,Default,,0,0,0,,\\NHey, Saber!\r\n"
+            b"Dialogue: 0,0:00:01.80,0:00:03.00,Default,,0,0,0,,It\x92s a caf\xe9\\N\\NSecond line\r\n"
+        )
+        ass_path.write_bytes(ass_bytes)
+        path = self.folder / "Fansub.mkv"
+        ff("-f", "lavfi", "-i", "color=size=96x64:rate=10", "-sub_charenc_mode", "ignore", "-i", ass_path,
+           "-map", "0:v", "-map", "1:s", "-c:v", "libx264", "-c:s", "copy",
+           "-metadata:s:s:0", "language=eng", "-t", "4", path)
+        self.source(path)
+        answer = self.answer(convert=True)
+        self.assertTrue(answer["hls"])
+        [track] = answer["subtitles"]
+        vtt = self.read_track(track)
+        self.assertIn("00:00.500 --> 00:01.500\nHey, Saber!\n", vtt)
+        self.assertIn("It\u2019s a caf\u00e9\nSecond line\n", vtt)
+        self.assertNotIn("00:00.500 --> 00:01.500\n\n", vtt)

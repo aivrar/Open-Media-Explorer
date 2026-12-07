@@ -11,13 +11,13 @@ import { getState, emit, isFavorite, subscribe } from './state.js';
 import { playlistBadgeName } from './playlists.js';
 import { getSourceLabel } from './sources.js';
 import {
-  computerItemArtKey, computerItemArtSource, createComputerArtworkSwap, STATION_IMAGE_CLASS,
-  invalidateExpiredArtwork, isArtworkRelayUrl, resolveArtworkRelay,
+  artworkSourceFor, computerItemArtKey, computerItemArtSource, createComputerArtworkSwap, STATION_IMAGE_CLASS,
+  invalidateExpiredArtwork, isArtworkRelayUrl, isStationImageSource, resolveArtworkRelay,
 } from './artwork.js';
 import { isComputerItem } from './item-model.js';
 import { computerSubtitle } from './computer-play.js';
 import {
-  markStationImageFailed, peekStationImageUrl, stationImageSourceFor, stationImageUrl,
+  markStationImageFailed, peekStationImageUrl, playlistCoverSourceFor, stationImageSourceFor, stationImageUrl,
 } from './station-images.js';
 import { artworkInitials, initialsHue } from './initials.js';
 import { playedStream } from './media-failover.js';
@@ -424,8 +424,9 @@ export function createPlayerUi(ctx) {
     syncFavButton();
   }
 
-  // The station picture the player bar was last drawn with ('' for none).
+  // The station picture and playlist cover the player bar was last drawn with ('' for none).
   let playerStationImage = '';
+  let playerPlaylistCover = '';
 
   let computerArtwork;
 
@@ -444,18 +445,20 @@ export function createPlayerUi(ctx) {
       return true;
     }
     if (isComputerItem(shared.currentItem)) return false;
-    if (stationImageSourceFor(shared.currentItem) === playerStationImage) return false;
+    if (stationImageSourceFor(shared.currentItem) === playerStationImage
+        && playlistCoverSourceFor(shared.currentItem) === playerPlaylistCover) return false;
     setPlayerArtwork(shared.currentItem);
     return true;
   }
 
   /** The player bar's picture (also what the Tuner shows): the user's own
-   *  station picture first, then the item's relay artwork. A station picture
-   *  that will not load falls back to the item's own artwork. */
+   *  station picture first, then the item's relay artwork, then the playlist
+   *  default cover. A station picture that will not load falls back in order. */
   function setPlayerArtwork(item) {
     elements.art.dataset.stationId = item.id;
     const artworkToken = ++metadataArtworkToken;
     playerStationImage = isComputerItem(item) ? '' : stationImageSourceFor(item);
+    playerPlaylistCover = isComputerItem(item) ? '' : playlistCoverSourceFor(item);
     const current = () => artworkToken === metadataArtworkToken && shared.currentItem === item;
     const latest = () => artworkToken === metadataArtworkToken;
     // The class follows what the bar shows: on only while a station picture is
@@ -491,19 +494,59 @@ export function createPlayerUi(ctx) {
         elements.art.onload();
       }
     };
+    const showStationPicture = (source, onFail) => {
+      const failed = () => {
+        markStationImageFailed(source);
+        if (current()) onFail?.();
+      };
+      const ready = peekStationImageUrl(source);
+      if (ready) {
+        showSource(ready, failed, true);
+        return;
+      }
+      // Initials while the picture is fetched; a fetch that stalls or fails
+      // leaves the box empty and unmarked.
+      clearArt();
+      stationImageUrl(source).then((url) => { if (current()) showSource(url, failed, true); }, failed);
+    };
+    const showPlaylistCover = () => {
+      const cover = playlistCoverSourceFor(item);
+      if (!cover || !current()) {
+        clearArt();
+        return;
+      }
+      showStationPicture(cover, () => clearArt());
+    };
     const attachArtwork = (retried = false) => {
-      if (!current() || !isArtworkRelayUrl(item.thumbnail)) return;
-      showSource(item.thumbnail.trim(), retried ? null : () => {
-        if (!current() || !invalidateExpiredArtwork(item)) return;
-        resolveArtworkRelay(item, { priority: 20 }).then(() => attachArtwork(true)).catch(() => {});
+      if (!current()) return;
+      if (!isArtworkRelayUrl(item.thumbnail)) {
+        showPlaylistCover();
+        return;
+      }
+      showSource(item.thumbnail.trim(), retried ? showPlaylistCover : () => {
+        if (!current()) return;
+        if (!invalidateExpiredArtwork(item)) {
+          showPlaylistCover();
+          return;
+        }
+        resolveArtworkRelay(item, { priority: 20 })
+          .then(() => attachArtwork(true))
+          .catch(() => { if (current()) showPlaylistCover(); });
       });
     };
     const showOwnArtwork = () => {
       if (isArtworkRelayUrl(item.thumbnail)) {
         attachArtwork(false);
       } else {
+        const immediateCover = artworkSourceFor(item);
+        if (isStationImageSource(immediateCover)) {
+          showPlaylistCover();
+          return;
+        }
         clearArt();
-        resolveArtworkRelay(item, { priority: 20 }).then(() => attachArtwork(false)).catch(() => {});
+        resolveArtworkRelay(item, { priority: 20 })
+          .then(() => attachArtwork(false))
+          .catch(() => { if (current()) showPlaylistCover(); });
       }
     };
     if (isComputerItem(item)) {
@@ -529,19 +572,7 @@ export function createPlayerUi(ctx) {
       return;
     }
     // Marking it failed redraws every view, this one included (initPlayer).
-    const failed = () => {
-      markStationImageFailed(custom);
-      if (current()) showOwnArtwork();
-    };
-    const ready = peekStationImageUrl(custom);
-    if (ready) {
-      showSource(ready, failed, true);
-      return;
-    }
-    // Initials while the picture is fetched; a fetch that stalls or fails
-    // leaves the box empty and unmarked.
-    clearArt();
-    stationImageUrl(custom).then((url) => { if (current()) showSource(url, failed, true); }, failed);
+    showStationPicture(custom, showOwnArtwork);
   }
 
   /** Reflect the favorited state of the currently-playing item on the player

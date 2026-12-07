@@ -147,6 +147,7 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
   let load = null;
   let vttUrl = '';
   let trackElement = null;
+  let attaching = false;
   const subtitleButton = getElement('player-subtitles');
   const subtitleTitle = subtitleButton?.title;
   const subtitleMenu = bindTrackMenu(subtitleButton, getElement('player-subtitles-menu'),
@@ -209,6 +210,18 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
     showMessage(message || fallback);
   }
 
+  function disableStaleTracks(keep) {
+    const list = video.textTracks;
+    if (!list || typeof list.length !== 'number') return;
+    for (let i = 0; i < list.length; i += 1) {
+      const candidate = list[i];
+      if (!candidate || candidate === keep) continue;
+      if ((candidate.kind === 'subtitles' || candidate.kind === 'captions') && candidate.mode !== 'disabled') {
+        candidate.mode = 'disabled';
+      }
+    }
+  }
+
   function attachTrack() {
     if (!sourceAttached || trackElement || !vttUrl) return;
     const subtitle = subtitles.find((item) => item.key === key);
@@ -217,11 +230,18 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
     track.kind = 'subtitles';
     track.label = subtitle.label;
     track.srclang = subtitle.language || '';
+    track.default = true;
     track.src = vttUrl;
     track.addEventListener('error', () => { if (trackElement === track) subtitleFailed(); });
-    trackElement = track;
-    video.appendChild(track);
-    track.track.mode = 'showing';
+    attaching = true;
+    try {
+      trackElement = track;
+      video.appendChild(track);
+      disableStaleTracks(track.track);
+      if (track.track) track.track.mode = 'showing';
+    } finally {
+      attaching = false;
+    }
   }
 
   async function fetchSubtitle(controller, requested) {
@@ -265,7 +285,8 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
   }
 
   video.textTracks?.addEventListener('change', () => {
-    if (trackElement && trackElement.track.mode !== 'showing') selectSubtitle('', true);
+    if (attaching) return;
+    if (trackElement && trackElement.track && trackElement.track.mode !== 'showing') selectSubtitle('', true);
   });
 
   (video.ownerDocument ?? document).addEventListener('keydown', (event) => {

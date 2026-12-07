@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import stat
+import subprocess
 import tempfile
 import threading
 import time
@@ -15,9 +16,11 @@ from http import HTTPStatus
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs
 
+from worldmedia_computer_art import _stderr_reader
 from worldmedia_computer_convert import _regular_info, _touch
 from worldmedia_computer_library import VIDEO_EXTENSIONS, _IDENTITY, _is_reparse, _ordinary_path
 from worldmedia_computer_probe import _FORMATS, _disposition, _tags, tag_text
+from worldmedia_computer_video import _launch, _run_ffmpeg
 from worldmedia_security import ApiError, validate_authenticated_get
 
 
@@ -32,6 +35,9 @@ _TEXT_CODECS = {"subrip", "ass", "ssa", "mov_text", "webvtt", "text"}
 _MARKERS = {"forced": "Forced", "sdh": "SDH", "cc": "CC"}
 _CACHE_NAME = re.compile(r"[0-9a-f]{64}\.vtt")
 _CUE = re.compile(rb"(?m)^\d[\d:.]+ --> \d[\d:.]+[^\r\n]*\r?\n[ \t]*\S")
+_TIMING = re.compile(r"^\d[\d:.]+ --> \d[\d:.]+")
+_BLOCK_HEADER = re.compile(r"^(?:NOTE(?:[ \t].*)?|STYLE[ \t]*|REGION[ \t]*)$")
+_LOG_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|(?<![A-Za-z0-9_])/(?:[^\s:'\"/]+/)+)[^\r\n:'\"]*")
 SIDECAR_LIMIT = 40
 SIDECAR_BYTES = 20 * 1024 * 1024
 CACHE_LIMIT = 64 * 1024 * 1024
@@ -209,6 +215,113 @@ def _decode_sidecar(data, language=""):
         return data.decode(page, errors="replace")
 
 
+def _is_vtt_block_boundary(lines, index):
+    line = lines[index]
+    if _TIMING.match(line) or _BLOCK_HEADER.match(line):
+        return True
+    return index + 1 < len(lines) and "-->" not in line and bool(_TIMING.match(lines[index + 1]))
+
+
+def _decode_vtt_lines(data, language=""):
+    if data.startswith(b"\xef\xbb\xbf"):
+        data = data[3:]
+    try:
+        return data.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        pass
+    raw_lines = data.splitlines()
+    decoded = [None] * len(raw_lines)
+    bad = []
+    for index, raw_line in enumerate(raw_lines):
+        try:
+            decoded[index] = raw_line.decode("utf-8")
+        except UnicodeDecodeError:
+            bad.append(index)
+    if bad:
+        lang = (language or "").partition("-")[0].lower()
+        sample = b"\n".join(raw_lines[index] for index in bad)
+        page = _LEGACY_PAGES.get(lang, _legacy_page(sample))
+        for index in bad:
+            decoded[index] = raw_lines[index].decode(page, errors="replace")
+    return decoded
+
+
+def _normalize_vtt(data, language=""):
+    if not data:
+        return b""
+    lines = _decode_vtt_lines(data, language)
+    if not lines or not lines[0].startswith("WEBVTT"):
+        return data
+    out = []
+    in_cue = False
+    index = 0
+    total = len(lines)
+    while index < total:
+        line = lines[index]
+        if not in_cue:
+            out.append(line)
+            if _TIMING.match(line):
+                in_cue = True
+            index += 1
+            continue
+        if line.strip():
+            out.append(line)
+            index += 1
+            continue
+        nxt = index
+        while nxt < total and not lines[nxt].strip():
+            nxt += 1
+        if nxt >= total or _is_vtt_block_boundary(lines, nxt):
+            in_cue = False
+            out.extend(lines[index:nxt])
+            index = nxt
+        else:
+            index = nxt
+    trailing = "\n" if data.endswith((b"\n", b"\r")) else ""
+    return ("\n".join(out) + trailing).encode("utf-8")
+
+
+def _run_ffmpeg_capture(args, *, timeout, cancelled):
+    with _launch(args, stderr=subprocess.PIPE) as process:
+        tail, reader = _stderr_reader(process)
+        reader.start()
+        deadline = time.monotonic() + timeout
+        returncode = None
+        try:
+            while not cancelled() and time.monotonic() < deadline:
+                try:
+                    returncode = process.wait(timeout=0.05)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.communicate()
+            reader.join(timeout=1.0)
+        return returncode == 0, returncode, bytes(tail)
+
+
+def _redact_ffmpeg_error(returncode, tail, paths):
+    text = tail.decode("utf-8", errors="replace") if tail else ""
+    candidates = []
+    for raw in paths:
+        if not raw:
+            continue
+        candidates.append(raw)
+        slash = raw.replace("\\", "/")
+        if slash != raw:
+            candidates.append(slash)
+    flags = re.IGNORECASE if os.name == "nt" else 0
+    for item in sorted(set(candidates), key=len, reverse=True):
+        text = re.sub(re.escape(item), "<path>", text, flags=flags)
+    text = _LOG_PATH.sub("<path>", text)
+    summary = " ".join(text.split())[:240]
+    if returncode is not None and returncode != 0:
+        return f"rc={returncode} {summary}".strip()
+    return summary
+
+
 def _sub_demuxer(path):
     with open(path, "rb") as handle:
         sample = _decode_sidecar(handle.read(4096)).lstrip()
@@ -337,9 +450,7 @@ class ComputerSubtitles:
                 acquired = self._active = True
             if not current():
                 raise ApiError(*_NOT_FOUND)
-            cache_key = (identity, fingerprint, track.key)
-            if track.rel:
-                cache_key += ("legacy-pages-v2",)
+            cache_key = (identity, fingerprint, track.key, "vtt-v3")
             digest = hashlib.sha256(repr(cache_key).encode("ascii")).hexdigest()
             target = self.cache / (digest + ".vtt")
             self.cache.mkdir(parents=True, exist_ok=True)
@@ -379,35 +490,112 @@ class ComputerSubtitles:
             return data
         return None
 
+    @staticmethod
+    def _output_too_large(path):
+        try:
+            return _regular_info(path).st_size >= CACHE_LIMIT
+        except OSError:
+            return False
+
+    @staticmethod
+    def _read_output(path, language=""):
+        try:
+            size = _regular_info(path).st_size
+        except OSError:
+            return None
+        if not 0 < size < CACHE_LIMIT:
+            return None
+        with path.open("rb") as handle:
+            raw = handle.read(CACHE_LIMIT)
+        if not 0 < len(raw) < CACHE_LIMIT:
+            return None
+        data = _normalize_vtt(raw, language)
+        if 0 < len(data) < CACHE_LIMIT and data.startswith(b"WEBVTT") and _CUE.search(data):
+            return data, raw
+        return None
+
+    def _run_pass(self, args, *, timeout, cancelled, redact_paths):
+        if self.runner is _run_ffmpeg:
+            complete, returncode, tail = _run_ffmpeg_capture(args, timeout=timeout, cancelled=cancelled)
+            invalid_utf8 = b"Invalid UTF-8" in tail
+            detail = "" if complete and not invalid_utf8 else _redact_ffmpeg_error(returncode, tail, redact_paths)
+            return complete, invalid_utf8, detail
+        return bool(self.runner(args, timeout=timeout, cancelled=cancelled)), False, ""
+
     def _convert(self, source, track, target, current, cancel, fps):
         executable = self.ffmpeg()
         if not executable:
             raise ApiError(*_BUSY, retryable=True)
         success = False
+        detail = ""
         kind = "file" if track.rel else "embedded"
         timeout = 60 if track.rel else 300
+        cancelled = lambda: self.closed.is_set() or cancel.is_set()
         try:
             with tempfile.TemporaryDirectory() as directory:
                 fd, output = tempfile.mkstemp(prefix="subtitle-", suffix=".part", dir=self.cache)
                 os.close(fd)
                 output = Path(output)
+                redact_paths = (str(source), str(output), str(directory), str(track.path) if track.path else "")
                 try:
                     inputs, mapping = self._input(source, track, Path(directory), fps)
-                    args = [executable, "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file",
-                            "-vn", "-an", "-dn", *inputs, "-map", mapping, "-map_metadata", "-1",
-                            "-c:s", "webvtt", "-f", "webvtt", "-fs", str(CACHE_LIMIT), str(output)]
+                    base_prefix = [executable, "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file",
+                                   "-vn", "-an", "-dn"]
+                    base_suffix = ["-map", mapping, "-map_metadata", "-1",
+                                   "-c:s", "webvtt", "-f", "webvtt", "-fs", str(CACHE_LIMIT), str(output)]
+                    args = [*base_prefix, *inputs, *base_suffix]
                     self._check_cancelled(cancel)
                     # A reader can report late errors after writing usable cues.
                     started = time.monotonic()
-                    complete = self.runner(args, timeout=timeout, cancelled=lambda: self.closed.is_set() or cancel.is_set())
+                    complete, invalid_utf8, detail = self._run_pass(
+                        args, timeout=timeout, cancelled=cancelled, redact_paths=redact_paths,
+                    )
                     self._check_cancelled(cancel)
                     if not current():
                         raise ApiError(*_NOT_FOUND)
-                    if not complete and (not track.rel or time.monotonic() - started >= timeout):
+                    if not complete and time.monotonic() - started >= timeout:
                         raise ApiError(*_UNREADABLE)
-                    data = self._read_vtt(output)
-                    if data is None or len(data) >= CACHE_LIMIT:
+                    if self._output_too_large(output):
                         raise ApiError(*_UNREADABLE)
+                    loaded = self._read_output(output, track.language)
+                    used_fallback = False
+                    if not track.rel and (not complete or invalid_utf8 or loaded is None):
+                        # Embedded streams with legacy encodings fail strict UTF-8 decoding (exit 69),
+                        # or drop non-UTF-8 packets while still exiting 0 after writing earlier ASCII cues.
+                        # Retry once ignoring invalid UTF-8 and container errors, keeping Pass 1 as fallback.
+                        fallback = loaded
+                        output.write_bytes(b"")
+                        retry_args = [*base_prefix, "-err_detect", "ignore_err", "-sub_charenc_mode", "ignore",
+                                      *inputs, *base_suffix]
+                        started = time.monotonic()
+                        retry_complete, _, retry_detail = self._run_pass(
+                            retry_args, timeout=timeout, cancelled=cancelled, redact_paths=redact_paths,
+                        )
+                        if retry_detail:
+                            detail = retry_detail
+                        self._check_cancelled(cancel)
+                        if not current():
+                            raise ApiError(*_NOT_FOUND)
+                        retry_timed_out = not retry_complete and time.monotonic() - started >= timeout
+                        retry_loaded = (None if retry_timed_out or self._output_too_large(output)
+                                        else self._read_output(output, track.language))
+                        if retry_loaded is not None and (
+                            retry_complete or invalid_utf8 or fallback is None
+                            or len(retry_loaded[0]) >= len(fallback[0])
+                        ):
+                            loaded = retry_loaded
+                        elif fallback is not None:
+                            loaded = fallback
+                            used_fallback = True
+                        elif retry_timed_out:
+                            raise ApiError(*_UNREADABLE)
+                        else:
+                            loaded = None
+                    if loaded is None:
+                        raise ApiError(*_UNREADABLE)
+                    data, raw = loaded
+                    if used_fallback or data != raw:
+                        output.write_bytes(data)
                     self._trim(target, len(data))
                     output.replace(target)
                     success = True
@@ -415,8 +603,12 @@ class ComputerSubtitles:
                 finally:
                     output.unlink(missing_ok=True)
         finally:
-            log = _LOG.info if success else _LOG.warning
-            log("Computer subtitle conversion source=%s result=%s", kind, "ready" if success else "failed")
+            if success:
+                _LOG.info("Computer subtitle conversion source=%s result=ready", kind)
+            elif detail:
+                _LOG.warning("Computer subtitle conversion source=%s result=failed detail=%s", kind, detail)
+            else:
+                _LOG.warning("Computer subtitle conversion source=%s result=failed", kind)
 
     @staticmethod
     def _input(source, track, directory, fps):

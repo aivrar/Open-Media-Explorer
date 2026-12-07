@@ -16,7 +16,8 @@
 import { controlRequest } from './capture-client.js';
 import {
   hideLegacyStationPicture, isScopedStationPicture, isStationImageSource, loadStationImages,
-  prepareStationPictureKey, STATION_IMAGE_MAX_BYTES, stationImageSourceFor,
+  playlistCoverSourceForId, playlistCoverStationId, prepareStationPictureKey, STATION_IMAGE_MAX_BYTES,
+  stationImageSourceFor,
 } from './station-images.js';
 
 export const STATION_IMAGE_SAVE_ROUTE = '/api/v1/station-images/save';
@@ -253,4 +254,65 @@ export async function removeStationPicture(item, {
     return { ok: false, text: 'The picture\'s files had changed, so nothing was removed. Try again.' };
   }
   return { ok: true, text: `Picture removed for ${shown}.` };
+}
+
+/** Save or replace a playlist's default cover image using the scoped
+ *  station-images store (`playlist-cover:<playlistId>`). */
+export async function savePlaylistCover(playlist, file, {
+  confirmImpl = () => true,
+  request = controlRequest,
+  reload = () => loadStationImages({ afterCurrent: true }),
+  retryChanged = true,
+} = {}) {
+  const scopedId = playlistCoverStationId(playlist?.id);
+  const name = typeof playlist?.name === 'string' ? playlist.name.trim() : '';
+  if (!scopedId || !name) return { ok: false, text: 'Choose a playlist before setting a default cover.' };
+  const result = await saveStationPicture(
+    { id: scopedId, title: name },
+    file,
+    { confirmImpl, request, reload, retryChanged },
+  );
+  if (!result.ok) return result;
+  return { ok: true, text: `Default cover saved for ${shownName(name)}.` };
+}
+
+/** Delete a playlist's default cover image from the station-images folder. */
+export async function removePlaylistCover(playlist, {
+  confirmImpl = () => true,
+  request = controlRequest,
+  reload = () => loadStationImages({ afterCurrent: true }),
+  currentSource = playlistCoverSourceForId,
+} = {}) {
+  const playlistId = typeof playlist?.id === 'string' ? playlist.id.trim() : '';
+  const scopedId = playlistCoverStationId(playlistId);
+  const name = typeof playlist?.name === 'string' ? playlist.name.trim() : '';
+  const shown = shownName(name);
+  if (!scopedId) return { ok: false, text: 'Choose a playlist first.' };
+  await prepareStationPictureKey(scopedId, { notify: false });
+  const source = currentSource(playlistId);
+  const id = pictureIdOf(source);
+  if (!id) return { ok: false, text: `${shown || 'This playlist'} has no default cover.` };
+  let files;
+  try {
+    const preview = await request(STATION_IMAGE_REMOVE_ROUTE, { method: 'POST', body: { id, preview: true } });
+    files = fileList(preview);
+  } catch (error) {
+    return { ok: false, text: failureText(error, 'The default cover could not be removed: the app did not answer.') };
+  }
+  if (!files.length) return { ok: false, text: `${shown || 'This playlist'} has no default cover.` };
+  if (files.length > MAX_FILES_SHOWN) return { ok: false, text: TOO_MANY_FILES_TEXT };
+  if (!confirmImpl(`Remove the default cover of ${shown || 'this playlist'}?`)) {
+    return { ok: false, cancelled: true, text: '' };
+  }
+  let result;
+  try {
+    result = await request(STATION_IMAGE_REMOVE_ROUTE, { method: 'POST', body: { id, files } });
+  } catch (error) {
+    return { ok: false, text: failureText(error, 'The default cover could not be removed: the app did not answer.') };
+  }
+  try { await reload(); } catch (_) { /* shown after the next Refresh */ }
+  if (!(Number(result?.removed) > 0)) {
+    return { ok: false, text: 'The cover file had changed, so nothing was removed. Try again.' };
+  }
+  return { ok: true, text: `Default cover cleared for ${shown || 'this playlist'}.` };
 }

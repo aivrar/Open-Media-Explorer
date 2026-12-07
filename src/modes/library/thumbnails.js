@@ -21,6 +21,7 @@ import {
   invalidateExpiredArtwork,
   isArtworkRelayUrl,
   loadArtworkImage,
+  playlistCoverSourceFor,
   resolveArtworkRelay,
 } from '../../lib/artwork.js';
 
@@ -103,14 +104,23 @@ function startThumbImage(img, opts = {}, item = null) {
         }
       } catch (_) {}
     }
+    if (img.isConnected && item && isArtworkRelayUrl(src) && !signal.aborted) {
+      const cover = playlistCoverSourceFor(item);
+      if (cover && cover !== src) {
+        img.dataset.artworkSrc = cover;
+        delete img.dataset.artworkStarted;
+        startThumbImage(img, opts, item);
+        return;
+      }
+    }
     if (img.isConnected) img.classList.add('errored');
   });
 }
 
 export function createThumbImage(item, opts = {}) {
   if (!isContentAllowed(item, getState().settings) || item?.__contentHidden === true) return null;
-  // The user's own station picture first, then the item's relay artwork.
-  const src = artworkSourceFor(item);
+  // The user's own station picture first, then relay artwork, then the playlist default cover.
+  const src = opts.sourceOverride || artworkSourceFor(item);
   if (!src) return null;
   const eager = opts.eager === true;
   const img = el('img', { attrs: {
@@ -133,7 +143,7 @@ export function createThumbImage(item, opts = {}) {
 }
 
 export function insertThumbImage(thumb, item, beforeNode = null, opts = {}) {
-  if (!artworkSourceFor(item) || thumb.querySelector('img')) return;
+  if (!(opts.sourceOverride || artworkSourceFor(item)) || thumb.querySelector('img')) return;
   const img = createThumbImage(item, opts);
   if (!img) return;
   if (beforeNode?.parentNode === thumb) thumb.insertBefore(img, beforeNode);
@@ -153,15 +163,18 @@ export async function resolveItemArtwork(item, opts = {}) {
 
 async function hydrateCardThumbnail(item, thumb, beforeNode, opts = {}) {
   if (!item) return;
+  let fallback = '';
   try {
     if (!artworkSourceFor(item)) await resolveItemArtwork(item, opts);
-    if (!opts.signal?.aborted && thumb?.isConnected) {
-      insertThumbImage(thumb, item, beforeNode, opts);
-      startThumbImage(thumb.querySelector('img'), opts, item);
-    }
   } catch (_) {
     // resolveItemArtwork logs the terminal error after its bounded retries.
-    // Leave the source-branded placeholder visible.
+    // Fall back to a playlist default cover if one exists, else the placeholder.
+    fallback = playlistCoverSourceFor(item);
+  }
+  if (!opts.signal?.aborted && thumb?.isConnected) {
+    const nextOpts = !artworkSourceFor(item) && fallback ? { ...opts, sourceOverride: fallback } : opts;
+    insertThumbImage(thumb, item, beforeNode, nextOpts);
+    startThumbImage(thumb.querySelector('img'), opts, item);
   }
 }
 

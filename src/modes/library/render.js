@@ -23,7 +23,7 @@ import { startReorderScroll } from './reorder-scroll.js';
 import { buildCategoryButton, closeDetachedCategoryMenu, updateCategoryButton } from './card-category.js';
 import {
   canonicalArtworkUrl, computerItemArtSource, getComputerArtEpoch, isArtworkRelayUrl, isStationImageSource,
-  stationImageSourceFor,
+  playlistCoverSourceFor, stationImageSourceFor,
 } from '../../lib/artwork.js';
 import { SOURCES, getSourceLabel } from '../../lib/sources.js';
 import { el, setDescriptionReference } from './utils.js';
@@ -795,9 +795,15 @@ function artworkIdentity(item) {
     const source = computerItemArtSource(item);
     return source ? `${source}|${item._extra?.computer?.artVer || ''}|${getComputerArtEpoch()}` : '';
   }
-  // The user's own station picture stands in for the provider artwork.
-  return stationImageSourceFor(item)
-    || canonicalArtworkUrl(item?._extra?.artworkUrl) || canonicalArtworkUrl(item?.thumbnail) || '';
+  // The user's own station picture stands in for the provider artwork;
+  // a playlist default cover applies when the item has no own artwork (or its
+  // remote logo fails), so a cover change redraws affected cards.
+  const station = stationImageSourceFor(item);
+  if (station) return station;
+  const provider = canonicalArtworkUrl(item?._extra?.artworkUrl) || canonicalArtworkUrl(item?.thumbnail);
+  const cover = playlistCoverSourceFor(item);
+  if (provider) return cover ? `${provider}|${cover}` : provider;
+  return cover || '';
 }
 
 function rememberShown(card, item) {

@@ -14,10 +14,10 @@ import { artworkInitials, initialsHue } from './initials.js';
 import { isComputerItem, safeExternalUrl } from './item-model.js';
 import { isRetiredSource, loadAdapter } from './sources.js';
 import {
-  isStationImageSource, markStationImageFailed, stationImageSourceFor, stationImageUrl,
+  isStationImageSource, markStationImageFailed, playlistCoverSourceFor, stationImageSourceFor, stationImageUrl,
 } from './station-images.js';
 
-export { isStationImageSource, stationImageSourceFor } from './station-images.js';
+export { isStationImageSource, playlistCoverSourceFor, stationImageSourceFor } from './station-images.js';
 
 export const ARTWORK_MAX_CONCURRENT = 12;
 export const ARTWORK_MAX_ATTEMPTS = 3;
@@ -226,11 +226,21 @@ export function createComputerArtworkSwap(doc, display, { loadImage = loadArtwor
   };
 }
 
-/** The Computer cover, a custom station picture, relay artwork, or initials. */
+/** True when an item still has an unresolved provider artwork URL (such as a
+ *  playlist tvg-logo) that has not been registered or refused yet. */
+function hasPendingProviderArtwork(item, now = Date.now()) {
+  if (!item || typeof item !== 'object' || isArtworkRelayUrl(item.thumbnail)) return false;
+  const key = lookupKey(item);
+  return Boolean(key && !alreadyChecked(item, key, now));
+}
+
+/** The Computer cover, a custom station picture, relay artwork, a playlist's
+ *  default cover (when the item has no own artwork), or initials. */
 export function artworkSourceFor(item, options) {
   if (isComputerItem(item)) return computerItemArtSource(item, options);
   return stationImageSourceFor(item)
-    || (isArtworkRelayUrl(item?.thumbnail) ? item.thumbnail.trim() : '');
+    || (isArtworkRelayUrl(item?.thumbnail) ? item.thumbnail.trim() : '')
+    || (hasPendingProviderArtwork(item) ? '' : playlistCoverSourceFor(item));
 }
 
 /** Class on an <img> while it shows the user's own station picture. The

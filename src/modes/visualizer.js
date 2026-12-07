@@ -1,7 +1,7 @@
 /** The Visualizer tab, the Tuner and Now Playing share a lazy-loaded Visualizer mount. */
 import { getState, saveSettings, subscribe } from '../lib/state.js';
 import {
-  artworkSourceFor, isArtworkRelayUrl, isStationImageSource, resolveArtworkRelay,
+  artworkSourceFor, isArtworkRelayUrl, isStationImageSource, playlistCoverSourceFor, resolveArtworkRelay,
 } from '../lib/artwork.js';
 import { stationImageUrl } from '../lib/station-images.js';
 import { getAudioSignal } from '../lib/player.js';
@@ -44,7 +44,9 @@ export async function resolveCurrentArtworkUrl(state = getState, url = currentAr
   if (!item) return '';
   // A copy: the relay answer never changes the item the player holds.
   const copy = await resolveArtworkRelay({ ...item, thumbnail: wanted });
-  return isArtworkRelayUrl(copy?.thumbnail) ? copy.thumbnail.trim() : '';
+  if (isArtworkRelayUrl(copy?.thumbnail)) return copy.thumbnail.trim();
+  const cover = playlistCoverSourceFor(item);
+  return cover ? stationImageUrl(cover) : '';
 }
 
 export function setVisualizerLoaderForTests(loader) {

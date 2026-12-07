@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.28. Learn to install the app, browse ten public sources,
+It covers version 0.2.29. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,26 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.28
+## New in 0.2.16 to 0.2.29
+
+- **Computer subtitle reliability & My Playlists default cover artwork (v0.2.29):**
+  Fixed embedded MKV/MP4 subtitle conversion failing and auto-deselecting back
+  to `Off` when subtitle streams contain legacy non-UTF-8 bytes (such as
+  Windows-1252, CP1251, or CP1250), ASS leading `\N` or double `\N\N` blank
+  lines, or late non-fatal container errors by adding strict-first conversion
+  with permissive charset/error fallback, line-level legacy decoding, WebVTT
+  cue blank-line normalization, and path-redacted failure logging; disabled
+  `hls.js` native text-track/caption controllers for converted Computer HLS
+  video (`HEVC >>> H.264`) so external `<track>` subtitles stay active; and
+  guarded `<track>` attachment against spurious `video.textTracks` `change`
+  events and stale caption tracks from prior online streams. Added a **`Cover`**
+  button (click to pick an image or drag-and-drop an image file) and contextual
+  **`Clear cover`** action right beside `Rename` in **My Playlists** so an
+  entire playlist can share one default cover image -- stored in scoped
+  `station-images/` storage (`playlist-cover:<playlistId>`) with automatic
+  priority (`individual custom image > M3U tvg-logo > playlist default cover >
+  initials`), live refresh across Library, Favorites, Player Bar, Now Playing,
+  Tuner, and Visualizer, and automatic cleanup on playlist removal.
 
 - **`Prepare library` step pills, EQ `Filter slope` state, offline thumbnails & live drive detection, and UI polish (v0.2.28):**
   Fixed the WebView2/Chromium `SVGElement` `hidden` attribute bug via
@@ -207,8 +226,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.28.md) |
-[Full release history (v0.2.28 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.29.md) |
+[Full release history (v0.2.29 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -229,7 +248,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.28 back to v0.1.2.
+  v0.2.29 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

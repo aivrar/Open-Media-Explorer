@@ -511,6 +511,11 @@ export function computerHlsConfig(HlsLib, startPosition) {
     backBufferLength: 30,
     lowLatencyMode: false,
     maxFragLookUpTolerance: 0, // The server playlist has an exact six-second grid.
+    // Computer subtitles are delivered externally via <track> in computer-tracks.js.
+    renderTextTracksNatively: false,
+    enableWebVTT: false,
+    enableCEA708Captions: false,
+    enableIMSC1: false,
     manifestLoadPolicy: loadPolicy(20_000, errorRetry),
     playlistLoadPolicy: loadPolicy(20_000, errorRetry),
     // The server can spend 15 seconds on its first encoder, then 30 on its fallback.

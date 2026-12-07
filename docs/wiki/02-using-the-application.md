@@ -667,8 +667,10 @@ FFmpeg pair or confirm the install in Settings.
 [FFmpeg management](04-playback-eq-downloads-recording.md#ffmpeg-management)
 
 Open **Subtitles** in the player bar to choose text subtitles. The app reads
-.srt, .vtt and .ass files beside the film or in a **Subs** folder, and text
-subtitles inside the film. **C** turns subtitles on or off. Picture-based
+.srt, .vtt and .ass files beside the film or in a **Subs** folder, and embedded
+text subtitles inside MKV and MP4 containers (including legacy non-UTF-8
+encodings such as Windows-1252, CP1251, and CP1250, ASS line-break quirks, and
+converted HLS video playback). **C** turns subtitles on or off. Picture-based
 DVD and Blu-ray subtitles are unavailable. Use **Audio** to switch sound
 tracks, such as stereo, 5.1, another language or commentary. The app remembers
 your choices per film and by language.
@@ -1101,6 +1103,17 @@ picture** asks before deleting the station's picture. If you drop a picture
 outside an eligible card, a message says where to drop it. Refusal messages
 clear after 6 seconds, or 8 for longer text. Escape, a click or a new drag
 clears them right away. Playlist files dropped on the window are imported.
+
+You can also set one **default cover image for an entire playlist** in
+**Library -> My Playlists** -- useful for dynamic VOD playlists (such as Pluto
+VOD) whose titles rotate regularly. Select a playlist and click **Cover**
+beside **Rename** (or drag and drop an image file directly onto the **Cover**
+button) to save a playlist-wide cover in `station-images/`
+(`playlist-cover:<playlistId>`). A contextual **Clear cover** button appears
+when a cover is set, and removing the playlist cleans up its cover
+automatically. Artwork priority is `individual custom image > M3U tvg-logo >
+playlist default cover > initials`, updating live across Library, Favorites,
+Player Bar, Now Playing, Tuner, and Visualizer.
 
 Under the status line, **Pictures to check** lists the files in the folder that
 need a look, each as the file name and the reason. It shows up to ten lines and

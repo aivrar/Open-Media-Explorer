@@ -4,6 +4,29 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.29 (2026-12-07)
+
+**Computer subtitle activation & embedded MKV ASS/SRT reliability (Issue #6):** fixed embedded
+MKV/MP4 subtitle conversion failing and auto-deselecting back to `Off` when subtitle streams
+contain legacy non-UTF-8 bytes (such as Windows-1252, CP1251, or CP1250), ASS leading `\N` or
+double `\N\N` blank lines, or late non-fatal container errors by adding strict-first conversion
+with permissive charset/error fallback, line-level legacy decoding, WebVTT cue blank-line
+normalization, and path-redacted failure logging (`worldmedia_computer_subtitles.py`); disabled
+`hls.js` native text-track/caption controllers (`renderTextTracksNatively: false`,
+`enableWebVTT: false`, `enableCEA708Captions: false`, `enableIMSC1: false`) for converted Computer
+HLS video (`HEVC >>> H.264`) so `hls.js` cannot wipe cues or disable external `<track>` subtitles
+(`src/lib/computer-play.js`); and guarded `<track>` attachment against spurious `video.textTracks`
+`change` events while disabling stale caption tracks from prior online streams
+(`src/lib/computer-tracks.js`). **My Playlists default playlist cover artwork (Discussion #8):**
+added a **`Cover`** button (click to pick an image or drag-and-drop an image file) and contextual
+**`Clear cover`** action right beside `Rename` in **My Playlists** so users can assign one default
+cover image to an entire playlist (ideal for dynamic VOD playlists like Pluto VOD whose movie
+titles rotate regularly), stored using existing scoped `station-images/` storage
+(`playlist-cover:<playlistId>`) with automatic priority (`individual custom image > M3U tvg-logo >
+playlist default cover > initials`), live refresh across Library, Favorites, Player Bar, Now
+Playing, Tuner, and Visualizer, and automatic cleanup when removing a playlist.
+[Release notes](../RELEASE_NOTES_0.2.29.md)
+
 ## v0.2.28 (2026-12-07)
 
 **`Prepare library` completed step pills & checkmark fix:** fixed the WebView2/Chromium

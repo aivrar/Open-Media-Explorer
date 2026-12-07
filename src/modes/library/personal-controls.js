@@ -14,6 +14,13 @@ import { favoriteGroupsSnapshot, UNCATEGORIZED } from '../../lib/favorite-groups
 import { favoriteNamesSnapshot, withFavoriteName } from '../../lib/favorite-names.js';
 import { detectStreamKind, safeExternalUrl } from '../../lib/item-model.js';
 import { isWebBookmarkItem } from '../../lib/browser-client.js';
+import { carriesFiles, isPictureFile, pickPictureFile, pickPlaylistFile } from '../../lib/playlist-drop.js';
+import {
+  PICTURE_ACCEPT, removePlaylistCover, savePlaylistCover,
+} from '../../lib/station-image-files.js';
+import {
+  onStationImagesChange, playlistCoverSourceForId, playlistCoverStationId, prepareStationPictureKey,
+} from '../../lib/station-images.js';
 import { stationStreamAddresses } from '../../lib/station-stream-addresses.js';
 import { el, setEmptyChip } from './utils.js';
 import { ui } from './shell-refs.js';
@@ -224,11 +231,35 @@ export function removeAllFavoritesAsked({ confirmImpl = (text) => globalThis.con
 // Set while the Library is mounted; lets a dropped file use the same import
 // path, busy state and messages as the Import playlist button.
 let importLocal = null;
+let offStationImages = null;
+let playlistActionBusy = false;
 
 /** Import a local .m3u/.m3u8/.pls/.xspf/.json/.csv file into My Playlists. `type` ('tv' or 'radio')
  *  overrides the "Add as" choice. Resolves false if the Library is not open. */
 export function clearPersonalControls() {
   importLocal = null;
+  playlistActionBusy = false;
+  offStationImages?.();
+  offStationImages = null;
+}
+
+function syncPlaylistCoverControls(selected, isBusy = playlistActionBusy) {
+  if (!ui.playlistCover) return;
+  const hasCover = Boolean(selected && playlistCoverSourceForId(selected.id));
+  ui.playlistCover.disabled = isBusy || !selected;
+  ui.playlistCover.classList.toggle('has-cover', hasCover);
+  ui.playlistCover.setAttribute('title', !selected
+    ? 'Choose a playlist to set a default cover image'
+    : hasCover
+      ? `Change default cover for ${selected.name} (or drop an image)`
+      : `Set default cover for ${selected.name} (or drop an image)`);
+  if (ui.playlistClearCover) {
+    ui.playlistClearCover.hidden = !hasCover;
+    ui.playlistClearCover.disabled = isBusy || !hasCover;
+    ui.playlistClearCover.setAttribute('title', hasCover
+      ? `Remove default cover for ${selected.name}`
+      : 'Remove the default cover image for this playlist');
+  }
 }
 
 export function importLocalPlaylist(file, type = '') {
@@ -455,7 +486,32 @@ export function buildPersonalControls() {
     type: 'button', title: 'Remove the playlist chosen in the list from My Playlists. Favorites and your own file are kept.',
   } });
   const renameButton = el('button', { className: 'btn', text: 'Rename', attrs: { type: 'button' } });
+  const coverFile = el('input', {
+    attrs: {
+      type: 'file',
+      accept: PICTURE_ACCEPT,
+      'aria-label': 'Choose default cover image for playlist',
+      tabindex: '-1',
+      'aria-hidden': 'true',
+    },
+    style: { display: 'none' },
+  });
+  coverFile.hidden = true;
+  const coverButton = el('button', {
+    className: 'btn playlist-cover-btn',
+    text: 'Cover',
+    attrs: { type: 'button', title: 'Set a default cover image for this playlist (or drop an image)' },
+  });
+  const clearCoverButton = el('button', {
+    className: 'btn playlist-cover-clear',
+    text: 'Clear cover',
+    attrs: { type: 'button', title: 'Remove the default cover image for this playlist' },
+  });
+  clearCoverButton.hidden = true;
   ui.playlistRename = renameButton;
+  ui.playlistCover = coverButton;
+  ui.playlistClearCover = clearCoverButton;
+  ui.playlistCoverInput = coverFile;
   ui.playlistRemove = removeButton;
   const starAll = el('button', { className: 'btn', text: 'Star all', attrs: { type: 'button', title: 'Add every channel shown to Favorites' },
     on: { click: () => { if (!busy) message.textContent = starAllListed().message; } } });
@@ -467,6 +523,7 @@ export function buildPersonalControls() {
   };
   const setBusy = (value) => {
     busy = value;
+    playlistActionBusy = value;
     importButton.disabled = value;
     for (const control of [addLink, linkUrl, linkName, linkKind, linkRefresh, saveLink, cancelLink]) control.disabled = value;
     defaultType.disabled = value;
@@ -475,6 +532,7 @@ export function buildPersonalControls() {
     refreshButton.disabled = value || !dynamic || isPlaylistRefreshing(selected?.id);
     refreshModeSelect.disabled = value || !dynamic;
     renameButton.disabled = value || !(view.playlistId || getPlaylists().length === 1);
+    syncPlaylistCoverControls(selected, value);
     removeButton.disabled = value || getPlaylists().length === 0;
     starAll.disabled = value;
     ui.playlistSelect.disabled = value;
@@ -590,6 +648,79 @@ export function buildPersonalControls() {
     } catch (error) { message.textContent = error.message || 'Could not rename playlist.'; }
     finally { setBusy(false); renameButton.focus(); }
   });
+  const applyPlaylistCover = async (selectedFile) => {
+    const selected = selectedPlaylist();
+    if (busy || !selected || !selectedFile) return;
+    setBusy(true);
+    message.textContent = `Saving cover for ${selected.name}...`;
+    try {
+      const result = await savePlaylistCover(selected, selectedFile);
+      if (result?.text) message.textContent = result.text;
+      syncPersonalControls();
+      refresh();
+    } catch (error) {
+      message.textContent = error?.message || 'Could not save the playlist cover.';
+    } finally {
+      setBusy(false);
+      coverButton.focus?.();
+    }
+  };
+  coverButton.addEventListener('click', () => {
+    if (busy || !selectedPlaylist()) return;
+    coverFile.click();
+  });
+  coverFile.addEventListener('change', () => {
+    const selectedFile = coverFile.files?.[0];
+    coverFile.value = '';
+    if (selectedFile) void applyPlaylistCover(selectedFile);
+  });
+  const isCoverDropAllowed = (dataTransfer) => {
+    if (busy || !selectedPlaylist() || !carriesFiles(dataTransfer)) return false;
+    const items = Array.from(dataTransfer?.items || []);
+    return !items.some((item) => /mpegurl|scpls|xspf|json|csv/i.test(String(item?.type || '')));
+  };
+  coverButton.addEventListener('dragover', (event) => {
+    if (!isCoverDropAllowed(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation?.();
+    try { event.dataTransfer.dropEffect = 'copy'; } catch (_) {}
+    coverButton.classList.add('is-drop-target');
+  });
+  coverButton.addEventListener('dragleave', () => {
+    coverButton.classList.remove('is-drop-target');
+  });
+  coverButton.addEventListener('drop', (event) => {
+    coverButton.classList.remove('is-drop-target');
+    if (!carriesFiles(event.dataTransfer)) return;
+    if (pickPlaylistFile(event.dataTransfer.files)) return;
+    event.preventDefault();
+    event.stopPropagation?.();
+    if (busy || !selectedPlaylist()) return;
+    const dropped = pickPictureFile(event.dataTransfer.files) || event.dataTransfer.files?.[0];
+    if (!dropped) return;
+    if (!isPictureFile(dropped)) {
+      message.textContent = 'Drop a PNG, JPG, WebP or GIF image to set the playlist cover.';
+      return;
+    }
+    void applyPlaylistCover(dropped);
+  });
+  clearCoverButton.addEventListener('click', async () => {
+    const selected = selectedPlaylist();
+    if (busy || !selected || !playlistCoverSourceForId(selected.id)) return;
+    setBusy(true);
+    message.textContent = `Removing cover for ${selected.name}...`;
+    try {
+      const result = await removePlaylistCover(selected);
+      if (result?.text) message.textContent = result.text;
+      syncPersonalControls();
+      refresh();
+    } catch (error) {
+      message.textContent = error?.message || 'Could not remove the playlist cover.';
+    } finally {
+      setBusy(false);
+      coverButton.focus?.();
+    }
+  });
   removeButton.addEventListener('click', async () => {
     if (busy) return;
     const lists = getPlaylists();
@@ -608,6 +739,10 @@ export function buildPersonalControls() {
     setBusy(true);
     try {
       await removePlaylist(selected.id);
+      await prepareStationPictureKey(playlistCoverStationId(selected.id), { notify: false }).catch(() => {});
+      if (playlistCoverSourceForId(selected.id)) {
+        await removePlaylistCover(selected).catch(() => {});
+      }
       view.playlistId = '';
       message.textContent = 'Playlist removed. Favorites were kept.';
       syncPersonalControls(); refresh();
@@ -621,9 +756,9 @@ export function buildPersonalControls() {
       el('label', { className: 'playlist-media-type', text: 'Add as ' }, defaultType)),
     el('div', { className: 'playlist-action-group' }, addLink, importButton),
     el('div', { className: 'playlist-action-end' },
-      el('div', { className: 'playlist-action-group' }, renameButton, removeButton, starAll),
+      el('div', { className: 'playlist-action-group' }, renameButton, coverButton, clearCoverButton, removeButton, starAll),
       el('div', { className: 'playlist-action-group' }, playlistExport.format, ui.playlistExport)),
-    file, linkForm);
+    file, coverFile, linkForm);
   ui.favoritesSort = buildFavoritesSort();
   // Remove all favorites: asks first, with the count (removeAllFavoritesAsked).
   const favoritesMessage = el('span', { className: 'playlist-message', attrs: { role: 'status', 'aria-live': 'polite' } });
@@ -646,6 +781,8 @@ export function buildPersonalControls() {
   (ui.root || ui.personalControls).appendChild(ui.favoriteSelection);
   ui.personalControls.append(ui.personalType, ui.favoritesSort, ui.favoritesActions, ui.favoriteCategories,
     ui.playlistActions, ui.playlistDynamicBar, message);
+  offStationImages?.();
+  offStationImages = onStationImagesChange(() => syncPersonalControls());
   syncPersonalControls();
   return ui.personalControls;
 }
@@ -738,10 +875,12 @@ export function syncPersonalControls() {
   ui.playlistSelect.value = view.playlistId;
   // Enabled whenever there is a playlist; with several and none chosen, a
   // press says which list to choose it in.
-  ui.playlistRename.disabled = !(view.playlistId || lists.length === 1);
+  const selected = lists.find((entry) => entry.id === view.playlistId) || (lists.length === 1 ? lists[0] : null);
+  ui.playlistRename.disabled = playlistActionBusy || !(view.playlistId || lists.length === 1);
+  syncPlaylistCoverControls(selected);
   ui.playlistRemove.disabled = lists.length === 0;
+  if (playlistActionBusy) ui.playlistRemove.disabled = true;
   if (ui.playlistDynamicBar) {
-    const selected = lists.find((entry) => entry.id === view.playlistId) || (lists.length === 1 ? lists[0] : null);
     const dynamic = playlist && isDynamicPlaylist(selected);
     ui.playlistDynamicBar.hidden = !dynamic;
     ui.playlistDynamicBar.style.display = dynamic ? 'flex' : 'none';

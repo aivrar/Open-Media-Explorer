@@ -49,7 +49,7 @@ import { selectSource, syncSidebarSources } from './sidebar.js';
 import { syncFavoriteCategories } from './favorite-categories.js';
 import { closeCategoryMenu } from './card-category.js';
 import { FAVORITE_GROUPS_EVENT } from '../../lib/favorite-groups.js';
-import { onStationImagesChange } from '../../lib/station-images.js';
+import { onStationImagesChange, warmPlaylistCoverKeys } from '../../lib/station-images.js';
 import { onDidNotPlayChange } from '../../lib/did-not-play.js';
 import { onPlayedStreamChange } from '../../lib/played-streams.js';
 import { mountFavoriteTitles } from './favorite-titles.js';
@@ -247,6 +247,7 @@ export function renderLibrary(host, { showInComputer } = {}) {
   // that text on the cards and in the open panel changes.
   subs.push(onPlayedStreamChange(() => { syncStreamLabels(); refreshDetailQuality(); }));
   subs.push(subscribe('playlists-change', () => {
+    void warmPlaylistCoverKeys();
     refreshDetailPlaylistName();
     syncPersonalControls(); updateSidebarCounts();
     if (view.activeSource === 'playlists' || view.activeSource === 'favorites') { renderResults(); renderStatus(); updateSentinelStatus(); }

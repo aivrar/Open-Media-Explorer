@@ -12,7 +12,8 @@ import { isComputerItem, safeExternalUrl, shownLicense } from '../../lib/item-mo
 import { isTabShown } from '../../lib/top-tabs.js';
 import { computerCardSubtitle, computerItemForView, computerFileState, playLibraryItem } from './computer.js';
 import {
-  artworkSourceFor, isArtworkRelayUrl, isStationImageSource, loadArtworkImage, stationImageSourceFor,
+  artworkSourceFor, isArtworkRelayUrl, isStationImageSource, loadArtworkImage, playlistCoverSourceFor,
+  stationImageSourceFor,
 } from '../../lib/artwork.js';
 import { getCurrentPart, playItem } from '../../lib/player.js';
 import { hasPartsSource, loadParts, partKind, partTime } from '../../lib/media-parts.js';
@@ -93,17 +94,17 @@ function detailArtwork(item) {
   if (detailArtworkAbort && !detailArtworkAbort.signal.aborted) detailArtworkAbort.abort();
   detailArtworkAbort = new AbortController();
   const detailArtworkSignal = detailArtworkAbort.signal;
-  // Which station picture is shown (refreshDetailArtwork compares).
-  detailArtworkShown = { item, source: stationImageSourceFor(item) };
+  // Which station picture and playlist cover are shown (refreshDetailArtwork compares).
+  detailArtworkShown = { item, source: stationImageSourceFor(item), cover: playlistCoverSourceFor(item) };
   const detailThumb = el('img', {
     className: 'detail-thumb',
     attrs: { alt: '', referrerpolicy: 'no-referrer' },
   });
   // A station's artwork is its logo, often a wide wordmark: shown whole.
   if (item.type === 'tv' || item.type === 'radio') detailThumb.classList?.add?.('logo-art');
-  const loadDetailArtwork = () => {
-    // The user's own station picture first, then the item's relay artwork.
-    const source = artworkSourceFor(item);
+  const loadDetailArtwork = (fallbackSource = '') => {
+    // The user's own station picture first, then relay artwork, then the playlist cover.
+    const source = artworkSourceFor(item) || fallbackSource;
     if (!source || !detailThumb.isConnected) return;
     detailThumb.style.display = '';
     void loadArtworkImage(detailThumb, source, {
@@ -115,7 +116,10 @@ function detailArtwork(item) {
       // A station picture that would not load: show the item's own artwork.
       if (isStationImageSource(source) && item.__contentHidden !== true) {
         resolveItemArtwork(item, { priority: 30, signal: detailArtworkSignal })
-          .then(loadDetailArtwork).catch(() => {});
+          .then(() => loadDetailArtwork()).catch(() => {});
+      } else if (isArtworkRelayUrl(source) && item.__contentHidden !== true) {
+        const cover = playlistCoverSourceFor(item);
+        if (cover) loadDetailArtwork(cover);
       }
     });
   };
@@ -128,10 +132,13 @@ function detailArtwork(item) {
     detailThumb.style.display = 'none';
     if (item.__contentHidden !== true) {
       resolveItemArtwork(item, { priority: 30, signal: detailArtworkSignal }).then(() => {
-        if (isArtworkRelayUrl(item.thumbnail) && detailThumb.isConnected) {
+        if (artworkSourceFor(item) && detailThumb.isConnected) {
           loadDetailArtwork();
         }
-      }).catch(() => {});
+      }).catch(() => {
+        const cover = playlistCoverSourceFor(item);
+        if (cover && detailThumb.isConnected) loadDetailArtwork(cover);
+      });
     }
   };
   let picture = detailThumb;
@@ -151,7 +158,8 @@ function detailArtwork(item) {
 export function refreshDetailArtwork() {
   const shown = detailArtworkShown;
   const panel = ui.detailPanel;
-  if (!panel || !shown || stationImageSourceFor(shown.item) === shown.source) return false;
+  if (!panel || !shown || (stationImageSourceFor(shown.item) === shown.source
+      && playlistCoverSourceFor(shown.item) === shown.cover)) return false;
   const old = [...panel.children].find((node) => /(?:^|\s)(?:detail-picture-drop|detail-thumb)(?:\s|$)/.test(node.className));
   if (!old) return false;
   const artwork = detailArtwork(shown.item);

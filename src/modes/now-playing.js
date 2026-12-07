@@ -53,7 +53,7 @@ import { cleanBitrate, cleanCodec, formatStreamQuality } from '../lib/stream-qua
 import { onPlayedStreamChange, playedStreamOf, stationStreamLabel } from '../lib/played-streams.js';
 import {
   computerItemArtKey, computerItemArtSource, createComputerArtworkSwap, invalidateExpiredArtwork, isArtworkRelayUrl, loadArtworkImage,
-  resolveArtworkRelay, stationImageSourceFor, STATION_IMAGE_CLASS,
+  playlistCoverSourceFor, resolveArtworkRelay, stationImageSourceFor, STATION_IMAGE_CLASS,
 } from '../lib/artwork.js';
 import { onStationImagesChange as appOnStationImagesChange } from '../lib/station-images.js';
 import { artworkInitials, initialsHue } from '../lib/initials.js';
@@ -412,6 +412,7 @@ function defaultDeps() {
     loadImage: loadArtworkImage,
     resolveArtwork: resolveArtworkRelay,
     customSourceFor: stationImageSourceFor,
+    playlistCoverSourceFor,
     onStationImagesChange: appOnStationImagesChange,
     getComputerLibrary: appGetComputerLibrary,
     subscribeComputerLibrary: appSubscribeComputerLibrary,
@@ -787,46 +788,63 @@ export function mountNowPlaying(host, options = {}) {
         if (signal.aborted || error?.name === 'AbortError') throw error;
       }
     }
+    const loadPlaylistCover = async () => {
+      const cover = deps.playlistCoverSourceFor?.(shown) || '';
+      if (!cover || signal.aborted) return '';
+      await deps.loadImage(artImg, cover, options);
+      return artImg.getAttribute('src') || '';
+    };
     // Without this tab's signal: the player bar may wait on the same shared
     // lookup, and leaving the tab must not cancel it for the bar.
     if (!isArtworkRelayUrl(item.thumbnail)) {
-      await deps.resolveArtwork(item, { priority: NOW_PLAYING_ART_PRIORITY });
+      try {
+        await deps.resolveArtwork(item, { priority: NOW_PLAYING_ART_PRIORITY });
+      } catch (error) {
+        if (signal.aborted || error?.name === 'AbortError') throw error;
+        return loadPlaylistCover();
+      }
     }
     if (signal.aborted) return '';
     const own = isArtworkRelayUrl(item.thumbnail) ? item.thumbnail.trim() : '';
-    if (!own) return '';
+    if (!own) return loadPlaylistCover();
     try {
       await deps.loadImage(artImg, own, options);
       return own;
     } catch (error) {
       if (signal.aborted || error?.name === 'AbortError') throw error;
       if (invalidateExpiredArtwork(item)) {
-        await deps.resolveArtwork(item, { priority: NOW_PLAYING_ART_PRIORITY });
-        if (signal.aborted) return '';
-        const retryOwn = isArtworkRelayUrl(item.thumbnail) ? item.thumbnail.trim() : '';
-        if (retryOwn) {
-          await deps.loadImage(artImg, retryOwn, options);
-          return retryOwn;
+        try {
+          await deps.resolveArtwork(item, { priority: NOW_PLAYING_ART_PRIORITY });
+          if (signal.aborted) return '';
+          const retryOwn = isArtworkRelayUrl(item.thumbnail) ? item.thumbnail.trim() : '';
+          if (retryOwn) {
+            await deps.loadImage(artImg, retryOwn, options);
+            return retryOwn;
+          }
+        } catch (retryError) {
+          if (signal.aborted || retryError?.name === 'AbortError') throw retryError;
         }
       }
+      const coverUrl = await loadPlaylistCover().catch(() => '');
+      if (coverUrl) return coverUrl;
       throw error;
     }
   }
 
-  // What the picture depends on: the item, the user's own picture and the
-  // item's relay artwork, which can arrive after the first look (LibriVox
-  // fills it in when its stream resolves, and the player sends the item again).
+  // What the picture depends on: the item, the user's own picture, the
+  // item's relay artwork, and any playlist default cover.
   function pictureKey(item, shown) {
     if (!item) return '';
     // The user's picture wins; one that fails is dropped by artwork.js, which
     // changes this key, so the relay artwork matters only without it.
     const custom = deps.customSourceFor(shown) || '';
+    const cover = !custom ? (deps.playlistCoverSourceFor?.(shown) || '') : '';
     const own = !custom
       ? (isWebBookmarkItem(item)
         ? String(item._extra?.rawArtwork || item._extra?.artworkUrl || item.thumbnail || webItemUrl(item) || '').trim()
         : (isArtworkRelayUrl(item.thumbnail) ? String(item.thumbnail || '').trim() : ''))
       : '';
-    return `${item.id}\u0000${custom}\u0000${own}`;
+    return `${item.id}\u0000${custom}\u0000${own}\u0000${cover}`;
   }
 
   function showPicture(url) {
