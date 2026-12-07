@@ -2476,6 +2476,7 @@ html, body {
   font-size: 11px;
   font-weight: 500;
   line-height: 1.4;
+  white-space: nowrap;
 }
 .precache-badge[hidden],
 .precache-step[hidden] { display: none; }
@@ -2496,6 +2497,8 @@ html, body {
   border-color: color-mix(in srgb, var(--warm) 35%, var(--border));
 }
 .precache-check-icon {
+  width: 12px;
+  height: 12px;
   flex: none;
   display: block;
 }
@@ -2530,6 +2533,7 @@ html, body {
 }
 @media (forced-colors: active) {
   .precache-badge,
+  .precache-badge[data-state],
   .precache-step {
     border-color: CanvasText;
     color: CanvasText;

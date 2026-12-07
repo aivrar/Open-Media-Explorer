@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.27. Learn to install the app, browse ten public sources,
+It covers version 0.2.28. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,31 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.27
+## New in 0.2.16 to 0.2.28
+
+- **`Prepare library` step pills, EQ `Filter slope` state, offline thumbnails & live drive detection, and UI polish (v0.2.28):**
+  Fixed the WebView2/Chromium `SVGElement` `hidden` attribute bug via
+  `setHiddenAttr` and added green completion pills with checkmarks in Settings ->
+  Prepare library as each phase finishes (**`FFmpeg installed`**, **`Folders
+  scanned`**, **`Artwork cached`**, and **`Waveforms built`**) alongside the
+  active step indicator pill. Gated the bright accent highlight on
+  `[data-eq-slope-group][data-pass-active="true"]` so EQ `Filter slope` buttons
+  (`12 dB` / `24 dB` / `Brickwall`) stay muted and neutral when neither
+  High-Pass nor Low-Pass is engaged, lighting up gold as soon as either cutoff
+  handle is dragged in while remaining clickable to pre-select beforehand.
+  Expanded offline cached thumbnail lookup in `ComputerArt._offline()` across
+  `(large, folder_scope)` -> `(large, False)` -> `(False, True)` ->
+  `(False, False)` plus sidecar `large -> small` fallback, dropped volatile
+  per-rescan `art_ver` from default offline sidecar pointer keys (with legacy
+  fallback), persisted no-FFmpeg sidecar caches/pointers, updated
+  `ComputerPrecache._art_is_cached()` to repair missing offline sidecar pointers
+  on re-run, and added lightweight periodic (`8s` when visible & idle) plus
+  window `focus`/`visibilitychange` availability refreshes on the Computer tab
+  so unplugging or replugging an external drive updates live. Restored rounded
+  corners (`var(--radius-sm)`) on Library personal-view station image cards,
+  updated `.detail-thumb.is-station-image` to hug its natural aspect ratio for
+  clean `var(--radius)` rounding, and updated `.computer-folder-path` in the
+  Folders pop-up from monospace to `inherit` (UI sans-serif).
 
 - **In-app update persistence, Now Playing LED Loudness indicator & offline folder relink discoverability (v0.2.27):**
   `Restart & install` now awaits `flushProfileHandoff()` before calling
@@ -183,8 +207,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.27.md) |
-[Full release history (v0.2.27 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.28.md) |
+[Full release history (v0.2.28 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -205,7 +229,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.27 back to v0.1.2.
+  v0.2.28 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

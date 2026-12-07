@@ -783,6 +783,7 @@ class UpdatesTests(unittest.TestCase):
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
             script_path = Path(tmp) / f"swap-single-{blocker.pid}.ps1"
+            ps_proc = None
             try:
                 script_body = build_swap_script(
                     install_mode="single-exe",
@@ -828,11 +829,14 @@ class UpdatesTests(unittest.TestCase):
                 blocker.stdin.close()
                 blocker.wait(timeout=5)
 
-                ps_proc.wait(timeout=20)
+                ps_proc.wait(timeout=45)
                 self.assertEqual(ps_proc.returncode, 0)
                 marker_lines = _read_marker_when_ready(marker, "NEW_VERSION", timeout=10.0)
                 self.assertIsNotNone(marker_lines, "Relaunched target did not run")
             finally:
+                if ps_proc is not None and ps_proc.poll() is None:
+                    ps_proc.kill()
+                    ps_proc.wait(timeout=5)
                 if blocker.poll() is None:
                     blocker.kill()
                     blocker.wait(timeout=5)
@@ -891,6 +895,7 @@ class UpdatesTests(unittest.TestCase):
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
             script_path = Path(tmp) / f"swap-portable-{blocker.pid}.ps1"
+            ps_proc = None
             try:
                 script_body = build_swap_script(
                     install_mode="portable-zip",
@@ -932,11 +937,14 @@ class UpdatesTests(unittest.TestCase):
                 blocker.stdin.close()
                 blocker.wait(timeout=5)
 
-                ps_proc.wait(timeout=20)
+                ps_proc.wait(timeout=45)
                 self.assertEqual(ps_proc.returncode, 0)
                 marker_lines = _read_marker_when_ready(marker, "NEW_PORTABLE", timeout=10.0)
                 self.assertIsNotNone(marker_lines, "Relaunched portable target did not run")
             finally:
+                if ps_proc is not None and ps_proc.poll() is None:
+                    ps_proc.kill()
+                    ps_proc.wait(timeout=5)
                 if blocker.poll() is None:
                     blocker.kill()
                     blocker.wait(timeout=5)

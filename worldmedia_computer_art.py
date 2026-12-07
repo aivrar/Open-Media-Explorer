@@ -583,10 +583,12 @@ def _stamp(path) -> tuple[int, int] | None:
     return info.st_size, info.st_mtime_ns
 
 
-def _pointer_key(entry, rel, large) -> str:
-    # Stable across changes to the picture file, so it can be found without reading the drive.
+def _pointer_key(entry, rel, large, *, include_art_ver: bool = False) -> str:
+    # Stable across changes to the picture file, sibling tracks, and manual rescans,
+    # so it can be found offline without reading the drive.
+    art_ver = (entry.get("art_ver") or "") if include_art_ver else ""
     fields = ("offline", entry["folder"], "sidecar", rel, "large" if large else "small",
-              entry.get("art_ver") or "", _FORMAT_VERSION)
+              art_ver, _FORMAT_VERSION)
     return hashlib.sha256(json.dumps(fields).encode("ascii")).hexdigest()
 
 
@@ -686,6 +688,7 @@ class ComputerArt:
         executable = None
         checked_ffmpeg = False
         sidecars = set()
+        offline_sidecars = set()
         offline = None
         with self._condition:
             purge_gen = self._purge_gen
@@ -705,19 +708,29 @@ class ComputerArt:
                     continue
                 if not folder_picture and folders.allowed_path(folder, entry["rel"]) is None:
                     if disconnected():
-                        sidecars.add(rel)
-                        found = self._offline(entry, source, rel, large, folder_scope)
-                        if found is not None:
-                            return _answer(*found)
+                        offline_key = (rel, entry.get("art_ver") or "")
+                        if offline_key not in offline_sidecars:
+                            offline_sidecars.add(offline_key)
+                            found = self._offline(entry, source, rel, large, folder_scope)
+                            if found is not None:
+                                return _answer(*found)
                     continue
-                sidecars.add(rel)
             path = folders.allowed_path(folder, rel)
             if path is None:
                 if disconnected():
+                    if source == "sidecar":
+                        offline_key = (rel, entry.get("art_ver") or "")
+                        if offline_key in offline_sidecars:
+                            continue
+                        offline_sidecars.add(offline_key)
                     found = self._offline(entry, source, rel, large, folder_scope)
                     if found is not None:
                         return _answer(*found)
+                elif source == "sidecar":
+                    sidecars.add(rel)
                 continue
+            if source == "sidecar":
+                sidecars.add(rel)
             stamp = _stamp(path)
             key = None
             if stamp is not None:
@@ -768,6 +781,10 @@ class ComputerArt:
                 except OSError:
                     continue
                 content_type = _direct_image_type(data, limit=_MAX_IMAGE_BYTES, png_limit=_MAX_IMAGE_BYTES)
+                if content_type and key is not None and _stamp(path) == stamp:
+                    name = key + _CACHE_SUFFIX[content_type]
+                    if self._store(name, data, purge_gen):
+                        self._point(entry, rel, large, name, stamp, purge_gen)
             else:
                 continue
             if content_type:
@@ -855,13 +872,40 @@ class ComputerArt:
     def _offline(self, entry, source, rel, large, folder_scope) -> tuple[bytes, str] | None:
         """A picture kept from an earlier visit, for a drive that is not connected now. Never reads the drive."""
         if source == "sidecar":
-            pointer = self._pointer(entry, rel, large)
-            return None if pointer is None else self._cached_name(pointer[2])
+            sizes = (True, False) if large else (False,)
+            art_ver_modes = (False, True) if entry.get("art_ver") else (False,)
+            for cand_large in sizes:
+                for include_art_ver in art_ver_modes:
+                    pointer = self._pointer(entry, rel, cand_large, include_art_ver=include_art_ver)
+                    if pointer is not None:
+                        found = self._cached_name(pointer[2])
+                        if found is not None:
+                            return found
+            return None
         # The index already holds the size and time the cache key was made from.
         stamp = (entry.get("size"), entry.get("mtime"))
         if not all(type(value) is int for value in stamp):
             return None
-        return self._cached_any(self._fingerprint(entry, source, rel, None, large, folder_scope, stamp=stamp)[0])
+        candidates = [(large, folder_scope)]
+        if folder_scope:
+            candidates.append((large, False))
+        if large:
+            if folder_scope:
+                candidates.append((False, True))
+            candidates.append((False, False))
+        for cand_large, cand_folder_scope in candidates:
+            key = self._fingerprint(entry, source, rel, None, cand_large, cand_folder_scope, stamp=stamp)[0]
+            found = self._cached_any(key)
+            if found is not None:
+                return found
+        if entry.get("art_ver"):
+            bare = {**entry, "art_ver": ""}
+            for cand_large, cand_folder_scope in candidates:
+                key = self._fingerprint(bare, source, rel, None, cand_large, cand_folder_scope, stamp=stamp)[0]
+                found = self._cached_any(key)
+                if found is not None:
+                    return found
+        return None
 
     def _cached_name(self, name: str) -> tuple[bytes, str] | None:
         if not _CACHE_PICTURE.fullmatch(name):
@@ -877,9 +921,9 @@ class ComputerArt:
                 return found
         return None
 
-    def _pointer(self, entry, rel, large) -> tuple[int, int, str] | None:
+    def _pointer(self, entry, rel, large, *, include_art_ver: bool = False) -> tuple[int, int, str] | None:
         try:
-            with open(self.cache / (_pointer_key(entry, rel, large) + ".json"), "rb") as handle:
+            with open(self.cache / (_pointer_key(entry, rel, large, include_art_ver=include_art_ver) + ".json"), "rb") as handle:
                 raw = handle.read(_POINTER_MAX_BYTES + 1)
             if len(raw) > _POINTER_MAX_BYTES:
                 return None

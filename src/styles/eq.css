@@ -80,7 +80,21 @@
   border-radius: 999px;
   white-space: nowrap;
 }
-.eq-modal .eq-slope-btn[aria-pressed="true"] {
+.eq-modal .eq-slope-group[data-pass-active="false"] .eq-slope-label {
+  color: var(--text-mute);
+}
+.eq-modal .eq-slope-group[data-pass-active="false"] .eq-slope-btn {
+  color: var(--text-mute);
+}
+.eq-modal .eq-slope-group[data-pass-active="false"] .eq-slope-btn:hover:not(:disabled) {
+  color: var(--text-dim);
+}
+.eq-modal .eq-slope-group[data-pass-active="false"] .eq-slope-btn[aria-pressed="true"] {
+  color: var(--text-dim);
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--bg-elev-2) 70%, var(--bg-elev-1));
+}
+.eq-modal .eq-slope-group[data-pass-active="true"] .eq-slope-btn[aria-pressed="true"] {
   color: var(--accent-strong);
   border-color: color-mix(in srgb, var(--accent) 70%, transparent);
   background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev-1));
@@ -510,7 +524,7 @@
   .eq-modal .eq-bands,
   .eq-modal .eq-width { border: 1px solid CanvasText; box-shadow: none; }
   .eq-modal .eq-bypass { border: 1px solid ButtonText; box-shadow: none; }
-  .eq-modal .eq-slope-btn[aria-pressed="true"] { border-color: Highlight; color: Highlight; background: Canvas; }
+  .eq-modal .eq-slope-group[data-pass-active="true"] .eq-slope-btn[aria-pressed="true"] { border-color: Highlight; color: Highlight; background: Canvas; }
   .eq-modal select option,
   .eq-modal select optgroup { background-color: Canvas; color: CanvasText; }
   .eq-modal select option:disabled { background-color: Canvas; color: GrayText; }

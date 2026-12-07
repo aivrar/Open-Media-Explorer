@@ -291,7 +291,7 @@ function buildOverlay() {
         <select id="eq-preset-select" data-eq-preset aria-label="Equalizer preset"></select>
         <button class="btn" type="button" data-eq-act="edit-preset" aria-pressed="false" hidden>Edit preset</button>
         <button class="btn" type="button" data-eq-act="reset" disabled>Reset to flat</button>
-        <div class="eq-slope-group" role="group" aria-label="High-pass and low-pass filter slope" data-eq-slope-group>
+        <div class="eq-slope-group" role="group" aria-label="High-pass and low-pass filter slope" data-eq-slope-group data-pass-active="false">
           <span class="eq-slope-label">Filter slope</span>
           <button class="btn eq-slope-btn" type="button" data-eq-slope="12" aria-pressed="true"
             title="12 dB/oct gentle rolloff (2nd-order Butterworth)">12 dB</button>
@@ -396,6 +396,7 @@ function buildOverlay() {
   const deleteButton = action('delete-preset');
   const renameButton = action('rename-preset');
   const editButton = action('edit-preset');
+  const slopeGroup = root.querySelector('[data-eq-slope-group]');
   const slopeButtons = EQ_PASS_SLOPES.map((slope) => ({
     slope,
     el: root.querySelector(`[data-eq-slope="${slope}"]`),
@@ -623,6 +624,8 @@ function buildOverlay() {
     bypass.disabled = !hasGain;
     bypass.checked = hasGain && Boolean(curve.bypassed);
     resetButton.disabled = locked || isEqCurveFlat(curve);
+    const passEngaged = curve.highPassHz > 0 || curve.lowPassHz > 0;
+    slopeGroup?.setAttribute('data-pass-active', String(passEngaged));
     for (const { slope, el } of slopeButtons) {
       el.disabled = locked;
       el.setAttribute('aria-pressed', String(curve.passSlope === slope));

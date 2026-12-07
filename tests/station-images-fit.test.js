@@ -549,7 +549,7 @@ test('player bar: a late picture for a station no longer playing changes nothing
   assert.equal(bar.whole(), false);
 });
 
-test('custom station images match square corners and drop extra padding in Now Playing and Library', async () => {
+test('custom station images drop extra padding in Library while keeping rounded corners', async () => {
   const library = await read('src/styles/library.css');
   const nowPlaying = await read('src/styles/now-playing.css');
   const npCustom = rule(nowPlaying, '.np-art:has(> .np-art-img.is-station-image.loaded)');
@@ -558,7 +558,15 @@ test('custom station images match square corners and drop extra padding in Now P
   const npLayoutCustom = rule(nowPlaying, '.np-layout:has(.np-art-img.is-station-image.loaded)');
   assert.match(npLayoutCustom, /padding: clamp\(12px, 3cqmin, 64px\);/);
   assert.match(rule(library, '.card-thumb img.is-station-image'), /padding: 0;/);
-  assert.match(library, /\.library-root\.is-personal-view \.card-thumb:has\(> img\.is-station-image\.loaded\) \{ border-radius: 0; \}/);
+  assert.match(rule(library, '.library-root.is-personal-view .card-thumb'), /border-radius: var\(--radius-sm\);/);
+  assert.doesNotMatch(library, /\.library-root\.is-personal-view \.card-thumb:has\(> img\.is-station-image\.loaded\)\s*\{[^}]*border-radius:\s*0/);
   assert.match(library, /\.library-root\.is-personal-view \.card-thumb img\.logo-art\.is-station-image \{ padding: 0; \}/);
+  const detailCustom = rule(library, '.detail-thumb.is-station-image');
+  assert.match(detailCustom, /width: auto;/);
+  assert.match(detailCustom, /max-width: 100%;/);
+  assert.match(detailCustom, /height: auto;/);
+  assert.match(detailCustom, /max-height: 220px;/);
+  assert.match(detailCustom, /aspect-ratio: auto;/);
+  assert.match(detailCustom, /border-radius: var\(--radius\);/);
 });
 

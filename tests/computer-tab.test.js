@@ -8,6 +8,17 @@ import { renderComputer } from '../src/modes/computer.js';
 import { FakeNodeEl } from './helpers/visualizer-fakes.js';
 
 class FolderElement extends FakeNodeEl {
+  constructor(tag) {
+    super(tag);
+    this.classList.toggle = (name, force) => {
+      const has = this.classList.contains(name);
+      const next = force === undefined ? !has : Boolean(force);
+      if (next) this.classList.add(name);
+      else this.classList.remove(name);
+      return next;
+    };
+  }
+
   append(...nodes) {
     for (const node of nodes) {
       node.remove();
@@ -484,4 +495,125 @@ test('per-folder Rescan and Rescan all folders honor offline and scanning states
   assert.equal(host.descendants().find((node) => node.getAttribute('aria-label') === 'Rescan Audiobooks').disabled, true);
   session.setScanning(false);
   assert.equal(rescanAll.disabled, false);
+});
+
+test('renderComputer refreshes folder availability on focus, visibility, and idle interval, and cleans up on destroy', (t) => {
+  const doc = new EventTarget();
+  doc.activeElement = null;
+  doc.visibilityState = 'visible';
+  doc.createElement = (tag) => Object.assign(new FolderElement(tag), { ownerDocument: doc });
+  const win = new EventTarget();
+  const intervals = new Map();
+  let nextIntervalId = 1;
+  const clearedIntervals = [];
+  win.setInterval = t.mock.fn((fn, ms) => {
+    const id = nextIntervalId++;
+    intervals.set(id, { fn, ms });
+    return id;
+  });
+  win.clearInterval = t.mock.fn((id) => {
+    clearedIntervals.push(id);
+    intervals.delete(id);
+  });
+  doc.defaultView = win;
+
+  let nowMs = 10_000;
+  const realDateNow = Date.now;
+  Date.now = () => nowMs;
+  t.after(() => { Date.now = realDateNow; });
+
+  const host = doc.createElement('main');
+  let driveOnline = true;
+  let state = {
+    loaded: true,
+    revision: 1,
+    artGeneration: 0,
+    items: [],
+    folders: [folder('music', 'D:\\Music', true)],
+    moved: [],
+    missingFiles: new Set(),
+    status: { scanning: false },
+    error: '',
+  };
+  const libListeners = new Set();
+  const publish = (patch) => {
+    state = { ...state, ...patch };
+    for (const fn of libListeners) fn(state);
+  };
+  const library = {
+    getComputerLibrary: () => state,
+    subscribeComputerLibrary: (fn) => {
+      libListeners.add(fn);
+      return () => libListeners.delete(fn);
+    },
+    openComputerLibrary: t.mock.fn(),
+    closeComputerLibrary: t.mock.fn(),
+    refreshAvailability: t.mock.fn(() => {
+      const current = state.folders[0].available;
+      if (current !== driveOnline) {
+        publish({ folders: [folder('music', 'D:\\Music', driveOnline)] });
+      }
+    }),
+  };
+
+  t.after(() => setMode('library'));
+  setMode('computer');
+  const destroy = renderComputer(host, {
+    doc,
+    win,
+    library,
+    appState: () => ({ favorites: [], settings: {} }),
+    onState: () => () => {},
+  });
+  t.after(destroy);
+
+  assert.equal(win.setInterval.mock.callCount(), 1);
+  const [intervalId, intervalEntry] = [...intervals.entries()][0];
+  assert.ok(intervalEntry.ms >= 1_000);
+  assert.ok(byText(host, 'Folders (1)'));
+
+  // Reset count after initial mount availability check.
+  library.refreshAvailability.mock.resetCalls();
+
+  // Window focus triggers an immediate availability check; a rapid duplicate within 1s is debounced.
+  win.dispatchEvent(new Event('focus'));
+  assert.equal(library.refreshAvailability.mock.callCount(), 1);
+  nowMs += 200;
+  win.dispatchEvent(new Event('focus'));
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(library.refreshAvailability.mock.callCount(), 1);
+
+  // Becoming hidden does not poll; becoming visible after >= 1s triggers a check.
+  nowMs += 1_500;
+  doc.visibilityState = 'hidden';
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(library.refreshAvailability.mock.callCount(), 1);
+  intervalEntry.fn();
+  assert.equal(library.refreshAvailability.mock.callCount(), 1, 'interval skips while hidden');
+
+  doc.visibilityState = 'visible';
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(library.refreshAvailability.mock.callCount(), 2);
+
+  // Scanning pauses periodic polling until idle again.
+  publish({ status: { scanning: true } });
+  intervalEntry.fn();
+  assert.equal(library.refreshAvailability.mock.callCount(), 2, 'interval skips while scanning');
+  publish({ status: { scanning: false } });
+
+  // Unplugging the external drive is detected on the next idle interval tick.
+  driveOnline = false;
+  intervalEntry.fn();
+  assert.equal(library.refreshAvailability.mock.callCount(), 3);
+  assert.ok(byText(host, 'Folders (1 offline)'));
+
+  // Destroying clears the interval and removes both focus and visibilitychange listeners.
+  destroy();
+  assert.deepEqual(clearedIntervals, [intervalId]);
+  assert.equal(intervals.size, 0);
+  nowMs += 5_000;
+  win.dispatchEvent(new Event('focus'));
+  doc.dispatchEvent(new Event('visibilitychange'));
+  intervalEntry.fn();
+  assert.equal(library.refreshAvailability.mock.callCount(), 3);
 });

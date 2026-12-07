@@ -598,10 +598,37 @@ test('Issue 6: Tuner, Player bar, Library and Computer artwork thumbnails round 
 
   const library = read('styles/library.css');
   assert.match(library, /\.library-root\.is-personal-view \.card-thumb \{[^}]*border-radius: var\(--radius-sm\);/);
+  assert.doesNotMatch(library, /\.library-root\.is-personal-view \.card-thumb:has\(> img\.is-station-image\.loaded\)\s*\{[^}]*border-radius:\s*0/);
+  const detailDropCustom = library.split('\n.detail-picture-drop:has(> .is-station-image) {')[1]?.split('}')[0];
+  const detailCustom = library.split('\n.detail-thumb.is-station-image {')[1]?.split('}')[0];
+  assert.ok(detailDropCustom && detailCustom);
+  assert.match(detailDropCustom, /aspect-ratio: auto;/);
+  assert.match(detailDropCustom, /background: transparent;/);
+  assert.match(detailCustom, /display: block;/);
+  assert.match(detailCustom, /width: auto;/);
+  assert.match(detailCustom, /max-width: 100%;/);
+  assert.match(detailCustom, /height: auto;/);
+  assert.match(detailCustom, /max-height: 220px;/);
+  assert.match(detailCustom, /aspect-ratio: auto;/);
+  assert.match(detailCustom, /margin: 0 auto;/);
+  assert.match(detailCustom, /border-radius: var\(--radius\);/);
 
   const computer = read('styles/computer.css');
   assert.match(computer, /\.computer-artist-albums \.computer-cover \{\s*border-radius: var\(--radius-sm\);\s*\}/);
   assert.match(computer, /:is\(\.computer-album-hero, \.computer-movie-side, \.computer-rail-card\) \.computer-poster:has\(> img\.loaded\) \{[^}]*display: flex;/);
   assert.match(computer, /:is\(\.computer-album-hero, \.computer-movie-side, \.computer-rail-card\) \.computer-poster > img\.loaded \{[^}]*width: auto;[^}]*height: auto;[^}]*border-radius: var\(--radius-sm\);/);
   assert.match(computer, /\.computer-album-hero \.computer-poster > img\.loaded \{\s*border-radius: var\(--radius\);\s*\}/);
+});
+
+test('Issue 6: Computer Folders popup paths inherit the UI sans-serif font instead of monospace', () => {
+  const computer = read('styles/computer.css');
+  const folderPath = computer.split('\n.computer-folder-path {')[1]?.split('}')[0];
+  assert.ok(folderPath);
+  assert.match(folderPath, /font-family: inherit;/);
+  assert.doesNotMatch(folderPath, /var\(--font-mono\)/);
+  assert.match(folderPath, /font-size: 13px;/);
+  assert.match(folderPath, /line-height: 1\.4;/);
+  assert.match(folderPath, /color: var\(--text\);/);
+  assert.match(folderPath, /overflow-wrap: anywhere;/);
+  assert.match(folderPath, /user-select: text;/);
 });

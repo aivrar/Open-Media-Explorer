@@ -771,7 +771,10 @@
   background: var(--bg-elev-3);
 }
 .detail-picture-drop > .detail-thumb { vertical-align: top; }
-.detail-picture-drop:has(> .is-station-image) { background: transparent; }
+.detail-picture-drop:has(> .is-station-image) {
+  aspect-ratio: auto;
+  background: transparent;
+}
 
 .is-picture-drop-target {
   outline: 2px solid var(--accent);
@@ -830,8 +833,18 @@
 .detail-thumb.logo-art {
   object-fit: contain;
 }
-/* The user's own station picture: whole and centred on the panel itself. */
+/* The user's own station picture: whole and centred on the panel itself,
+   hugging its natural aspect ratio so border-radius rounds the visible corners. */
 .detail-thumb.is-station-image {
+  display: block;
+  flex: none;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 220px;
+  aspect-ratio: auto;
+  margin: 0 auto;
+  border-radius: var(--radius);
   object-fit: contain;
   background: transparent;
 }
@@ -1328,7 +1341,6 @@
   font-size: 18px;
 }
 .library-root.is-personal-view .card-thumb img.logo-art { padding: 6px; }
-.library-root.is-personal-view .card-thumb:has(> img.is-station-image.loaded) { border-radius: 0; }
 .library-root.is-personal-view .card-thumb img.logo-art.is-station-image { padding: 0; }
 .library-root.is-personal-view .card-thumb > .content-rating-badge {
   left: 2px;

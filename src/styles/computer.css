@@ -579,8 +579,10 @@
 .computer-folder-path {
   overflow-wrap: anywhere;
   user-select: text;
-  font-family: var(--font-mono);
+  font-family: inherit;
   font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
 }
 
 .computer-folder-status {

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.28 - 2026-12-07
+
+Release focused on **`Prepare library` completed step pills & SVG checkmark fix**, an **EQ `Filter slope` inactive visual state**, **offline cached thumbnails & live external drive unplug detection**, and **Library rounded artwork corners & Folders pop-up font polish**.
+
+### `Prepare library` Completed Step Pills & Checkmark Fix
+- **SVG checkmark rendering fix (`src/lib/settings.js`, `src/styles/base.css`):** Fixed the WebView2/Chromium `SVGElement` `hidden` attribute bug via `setHiddenAttr` so checkmark icons render crisply inside green status pills.
+- **Per-phase green completion pills (`src/lib/settings.js`, `src/styles/base.css`):** Added green completion pills with checkmarks as each phase finishes (**`FFmpeg installed`**, **`Folders scanned`**, **`Artwork cached`**, and **`Waveforms built`**) alongside the active step indicator pill while running.
+
+### EQ `Filter slope` Inactive Visual State
+- **Pass-gated accent highlight (`src/lib/eq-overlay.js`, `src/styles/eq.css`):** Gated the bright accent highlight on `[data-eq-slope-group][data-pass-active="true"]` so `12 dB` / `24 dB` / `Brickwall` stay visually muted/neutral when neither High-Pass nor Low-Pass is engaged, lighting up gold as soon as either cutoff handle is dragged in while remaining clickable to pre-select a slope beforehand.
+
+### Offline Cached Thumbnails & External Drive Unplug Detection
+- **Broader offline artwork fallback (`worldmedia_computer_art.py`):** Added offline fallback lookup in `ComputerArt._offline()` across `(large, folder_scope)` -> `(large, False)` -> `(False, True)` -> `(False, False)` plus sidecar `large -> small` fallback so thumbnails pre-cached by `Prepare library` also serve offline for Folders tiles and detail pages.
+- **Stable offline sidecar pointers (`worldmedia_computer_art.py`, `worldmedia_computer_precache.py`):** Dropped volatile per-rescan `art_ver` from default offline sidecar pointer keys (retaining legacy fallback), persisted no-FFmpeg sidecar caches/pointers, and updated `ComputerPrecache._art_is_cached()` to repair missing offline sidecar pointers on re-run.
+- **Dynamic external drive availability detection (`src/modes/computer.js`):** Added lightweight periodic (`8s` when visible & idle) plus window `focus`/`visibilitychange` availability refreshes on the Computer tab so unplugging or replugging an external drive updates live.
+
+### Library Rounded Corners & Folders Pop-Up Font
+- **Rounded station artwork corners (`src/styles/library.css`):** Restored rounded corners (`var(--radius-sm)`) on Library personal-view station image cards (removing the `border-radius: 0` override) and updated `.detail-thumb.is-station-image` to hug its natural aspect ratio so `border-radius: var(--radius)` rounds the visible artwork corners cleanly.
+- **Consistent Folders pop-up typography (`src/styles/computer.css`):** Updated `.computer-folder-path` in the Folders pop-up from monospace (`var(--font-mono)`) to `inherit` to match the UI sans-serif font.
+
 ## 0.2.27 - 2026-12-07
 
 Release focused on **reliable in-app update persistence with graceful WebView2 shutdown**, a **Now Playing LED Loudness indicator**, and **improved offline folder relink discoverability in the Computer tab**.

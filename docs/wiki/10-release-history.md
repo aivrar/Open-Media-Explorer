@@ -4,6 +4,32 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.28 (2026-12-07)
+
+**`Prepare library` completed step pills & checkmark fix:** fixed the WebView2/Chromium
+`SVGElement` `hidden` attribute bug via `setHiddenAttr` so checkmark icons render crisply inside
+green pills, and added green completion pills with checkmarks as each phase finishes (**`FFmpeg
+installed`**, **`Folders scanned`**, **`Artwork cached`**, and **`Waveforms built`**) alongside
+the active step indicator pill while running. **EQ `Filter slope` inactive visual state:** gated
+the bright accent highlight on `[data-eq-slope-group][data-pass-active="true"]` so `12 dB` /
+`24 dB` / `Brickwall` stay visually muted/neutral when neither High-Pass nor Low-Pass is engaged,
+lighting up gold as soon as either cutoff handle is dragged in while remaining clickable to
+pre-select a slope beforehand. **Offline cached thumbnails & external drive unplug detection:**
+added offline fallback lookup in `ComputerArt._offline()` across `(large, folder_scope)` ->
+`(large, False)` -> `(False, True)` -> `(False, False)` plus sidecar `large -> small` fallback so
+thumbnails pre-cached by `Prepare library` serve offline for Folders tiles and detail pages too,
+dropped volatile per-rescan `art_ver` from default offline sidecar pointer keys (with legacy
+fallback), persisted no-FFmpeg sidecar caches/pointers, updated `ComputerPrecache._art_is_cached()`
+to repair missing offline sidecar pointers on re-run, and added lightweight periodic (`8s` when
+visible & idle) plus window `focus`/`visibilitychange` availability refreshes on the Computer tab
+so unplugging or replugging an external drive updates dynamically in real time. **Library rounded
+corners & Folders pop-up font:** restored rounded corners (`var(--radius-sm)`) on Library
+personal-view station image cards, updated `.detail-thumb.is-station-image` to hug its natural
+aspect ratio so `border-radius: var(--radius)` rounds the visible artwork corners cleanly, and
+updated `.computer-folder-path` in the Folders pop-up from monospace (`var(--font-mono)`) to
+`inherit` (matching the crisp UI sans-serif font).
+[Release notes](../RELEASE_NOTES_0.2.28.md)
+
 ## v0.2.27 (2026-12-07)
 
 **In-app update persistence & graceful WebView2 shutdown:** `Restart & install` now awaits

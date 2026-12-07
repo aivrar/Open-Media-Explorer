@@ -431,6 +431,46 @@ class ComputerPrecacheTests(unittest.TestCase):
         self.assertTrue(st["ffmpeg_ready"])
         self.assertNotIn(str(self.root), st["message"])
 
+    def test_art_is_cached_repairs_missing_sidecar_offline_pointer(self):
+        precache = self.make_precache(workers=1)
+        precache.start()
+        st1 = _wait_done(precache)
+        self.assertEqual(st1["phase"], "done")
+        pointers = list(self.art_cache.glob("*.json"))
+        self.assertGreaterEqual(len(pointers), 1)
+        calls_before = self.art_runner.call_count
+
+        # Delete offline sidecar pointers while leaving the cached image files intact.
+        for pointer in pointers:
+            pointer.unlink()
+        self.assertEqual(list(self.art_cache.glob("*.json")), [])
+
+        art_items, _ = precache._collect_items()
+        sidecar_items = [
+            (entry, folder) for entry, folder in art_items
+            if entry.get("art", {}).get("file")
+        ]
+        self.assertTrue(sidecar_items)
+        for entry, folder in sidecar_items:
+            self.assertFalse(precache._art_is_cached(entry, folder))
+
+        # Re-running Prepare library must NOT skip the sidecar; it must recreate the offline pointer
+        # from the existing image cache without re-running FFmpeg.
+        precache.start()
+        st2 = _wait_done(precache)
+        self.assertEqual(st2["phase"], "done")
+        self.assertGreaterEqual(st2["art_cached"], 1)
+        self.assertEqual(self.art_runner.call_count, calls_before)
+        self.assertGreaterEqual(len(list(self.art_cache.glob("*.json"))), 1)
+
+        # Verify the repaired pointer serves the sidecar offline when the drive disconnects.
+        track_id = sidecar_items[0][0]["id"]
+        with mock.patch.object(self.folders, "allowed_path", return_value=None), \
+             mock.patch.object(self.folders, "connected_root", return_value=None):
+            data, mime, _ = self.art.read(self.folders, track_id, large=True)
+            self.assertEqual(mime, "image/jpeg")
+            self.assertTrue(data.startswith(JPEG))
+
 
 class ComputerPrecacheRouteTests(unittest.TestCase):
     def setUp(self):

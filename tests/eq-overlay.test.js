@@ -874,6 +874,73 @@ test('filter slope buttons update response curve, persist across presets, and re
   });
 });
 
+test('Issue 6: filter slope group stays visually inactive until HPF or LPF is engaged', () => {
+  const overlay = readFileSync(new URL('../src/lib/eq-overlay.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/styles/eq.css', import.meta.url), 'utf8');
+  assert.match(overlay, /data-eq-slope-group data-pass-active="false"/, 'slope group defaults to inactive');
+  assert.match(
+    css,
+    /\.eq-modal \.eq-slope-group\[data-pass-active="true"\] \.eq-slope-btn\[aria-pressed="true"\]\s*\{[^}]*color:\s*var\(--accent-strong\);/,
+    'accent highlight is gated on data-pass-active="true"',
+  );
+  assert.match(
+    css,
+    /@media \(forced-colors: active\)[\s\S]*\.eq-modal \.eq-slope-group\[data-pass-active="true"\] \.eq-slope-btn\[aria-pressed="true"\]\s*\{[^}]*Highlight/,
+    'forced-colors Highlight is gated on data-pass-active="true"',
+  );
+  assert.doesNotMatch(
+    css,
+    /\.eq-modal \.eq-slope-btn\[aria-pressed="true"\]/,
+    'bare pressed slope selector must not apply active accent highlight without data-pass-active',
+  );
+
+  withOverlay(({ action, op }) => {
+    const root = openEqOverlay();
+    const slopeGroup = op('[data-eq-slope-group]');
+    const slope12 = op('[data-eq-slope="12"]');
+    const slope48 = op('[data-eq-slope="48"]');
+    const hp = op('[data-eq-cutoff="highPass"]');
+    const lp = op('[data-eq-cutoff="lowPass"]');
+
+    hp.dataset.eqCutoff = 'highPass';
+    hp.closest = (selector) => selector === '[data-eq-cutoff]' ? hp : null;
+    lp.dataset.eqCutoff = 'lowPass';
+    lp.closest = (selector) => selector === '[data-eq-cutoff]' ? lp : null;
+
+    // Neither HPF nor LPF engaged: group is inactive, even after pre-selecting Brickwall.
+    assert.equal(slopeGroup.getAttribute('data-pass-active'), 'false');
+    assert.equal(slope12.getAttribute('aria-pressed'), 'true');
+    assert.equal(slope48.disabled, false);
+
+    slope48.dispatchEvent(new Event('click'));
+    assert.equal(loadEqState().global.passSlope, 48);
+    assert.equal(slope48.getAttribute('aria-pressed'), 'true');
+    assert.equal(slopeGroup.getAttribute('data-pass-active'), 'false', 'Brickwall alone does not mark slope active when cutoffs are 0');
+
+    // Engaging HPF flips data-pass-active to true; resetting HPF returns it to false.
+    fire(root, 'keydown', hp, { key: 'ArrowRight' });
+    flushEqPersistence();
+    assert.ok(loadEqState().global.highPassHz > 0);
+    assert.equal(slopeGroup.getAttribute('data-pass-active'), 'true');
+
+    fire(root, 'dblclick', hp);
+    assert.equal(loadEqState().global.highPassHz, 0);
+    assert.equal(slopeGroup.getAttribute('data-pass-active'), 'false');
+
+    // Engaging LPF flips data-pass-active to true; Reset to flat flips it back to false.
+    fire(root, 'keydown', lp, { key: 'ArrowLeft' });
+    flushEqPersistence();
+    assert.ok(loadEqState().global.lowPassHz > 0);
+    assert.equal(slopeGroup.getAttribute('data-pass-active'), 'true');
+
+    action('reset').dispatchEvent(new Event('click'));
+    flushEqPersistence();
+    assert.equal(loadEqState().global.highPassHz, 0);
+    assert.equal(loadEqState().global.lowPassHz, 0);
+    assert.equal(slopeGroup.getAttribute('data-pass-active'), 'false');
+  });
+});
+
 test('dragging from inside the EQ modal onto the backdrop does not close it, while direct backdrop click closes it', () => {
   withOverlay(({ op }) => {
     const root = openEqOverlay();

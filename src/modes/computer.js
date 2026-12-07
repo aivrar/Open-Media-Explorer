@@ -38,6 +38,8 @@ const musicViews = [['albums', 'Albums'], ['artists', 'Artists'], ['songs', 'Son
 // The order of the "Also in" search pills.
 const searchJumpViews = [['artists', 'Artists'], ['albums', 'Albums'], ['folders', 'Folders'], ['songs', 'Songs'], ['genres', 'Genres']];
 const SEARCH_JUMP_DELAY_MS = 180;
+const AVAILABILITY_POLL_MS = 8_000;
+const AVAILABILITY_MIN_GAP_MS = 1_000;
 const isSong = (entry) => entry.kind === 'audio' && !isAudiobook(entry) && !isAudioSnippet(entry);
 const videoViews = [['movies', 'Movies'], ['shows', 'Shows'], ['videos', 'All videos'], ['folders', 'Folders']];
 const videoTitleViews = [['metadata', 'Titles: Metadata'], ['filename', 'Titles: File name']];
@@ -703,10 +705,48 @@ export function renderComputer(host, {
     event.preventDefault();
     back();
   }
+  let lastAvailabilityRefresh = -Infinity;
+  function canRefreshAvailability() {
+    if (controller.signal.aborted || doc.visibilityState === 'hidden' || snapshot.status?.scanning) return false;
+    return (savedFolders?.length || snapshot.folders?.length || 0) > 0;
+  }
+  function refreshAvailabilityNow({ debounce = false } = {}) {
+    if (!canRefreshAvailability()) return;
+    const now = Date.now();
+    if (debounce && now - lastAvailabilityRefresh < AVAILABILITY_MIN_GAP_MS) return;
+    lastAvailabilityRefresh = now;
+    void library.refreshAvailability?.();
+  }
+  function onWinFocus() {
+    refreshAvailabilityNow({ debounce: true });
+  }
+  function onDocVisibilityChange() {
+    if (doc.visibilityState === 'hidden') return;
+    refreshAvailabilityNow({ debounce: true });
+  }
+  const startAvailabilityInterval = typeof win?.setInterval === 'function'
+    ? (fn, ms) => win.setInterval(fn, ms)
+    : typeof globalThis.setInterval === 'function'
+      ? (fn, ms) => {
+        const handle = globalThis.setInterval(fn, ms);
+        handle?.unref?.();
+        return handle;
+      }
+      : null;
+  const stopAvailabilityInterval = typeof win?.clearInterval === 'function'
+    ? (handle) => win.clearInterval(handle)
+    : typeof globalThis.clearInterval === 'function'
+      ? (handle) => globalThis.clearInterval(handle)
+      : () => {};
+  let availabilityTimer = startAvailabilityInterval
+    ? startAvailabilityInterval(() => refreshAvailabilityNow(), AVAILABILITY_POLL_MS)
+    : null;
   doc.addEventListener?.('keydown', onDocKeydown);
   doc.addEventListener?.('pointerdown', onDocPointerDown, { capture: true });
+  doc.addEventListener?.('visibilitychange', onDocVisibilityChange);
   win?.addEventListener?.('resize', placeFolders);
   win?.addEventListener?.('mouseup', onWinMouseUp);
+  win?.addEventListener?.('focus', onWinFocus);
   // A wrapping toolbar or a resized page moves the Folders button while the panel is open.
   let toolbarObserver = null;
   function syncFoldersObserver(active) {
@@ -1480,10 +1520,14 @@ export function renderComputer(host, {
     controller.abort();
     if (jumpTimer !== null) clearTimeout(jumpTimer);
     jumpTimer = null;
+    if (availabilityTimer !== null) stopAvailabilityInterval(availabilityTimer);
+    availabilityTimer = null;
     doc.removeEventListener?.('keydown', onDocKeydown);
     doc.removeEventListener?.('pointerdown', onDocPointerDown, { capture: true });
+    doc.removeEventListener?.('visibilitychange', onDocVisibilityChange);
     win?.removeEventListener?.('resize', placeFolders);
     win?.removeEventListener?.('mouseup', onWinMouseUp);
+    win?.removeEventListener?.('focus', onWinFocus);
     syncFoldersObserver(false);
     unsubscribeMode();
     unsubscribeFolderNames();

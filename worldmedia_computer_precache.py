@@ -304,6 +304,7 @@ class ComputerPrecache:
         fingerprint_fn = getattr(self._art, "_fingerprint", None)
         if cache_dir is None or fingerprint_fn is None:
             return False
+        pointer_fn = getattr(self._art, "_pointer", None)
         for source, rel in _file_sources(entry):
             path = self._folders.allowed_path(folder, rel)
             if path is None:
@@ -319,6 +320,10 @@ class ComputerPrecache:
                 except OSError:
                     continue
                 if stat.S_ISREG(info.st_mode) and info.st_size > 0:
+                    if source == "sidecar" and callable(pointer_fn):
+                        pointer = pointer_fn(entry, rel, False)
+                        if pointer is None or not os.path.isfile(cache_dir / pointer[2]):
+                            return False
                     return True
         return False
 

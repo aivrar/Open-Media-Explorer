@@ -52,7 +52,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.27';
+const VERSION = '0.2.28';
 
 function buildModal() {
   const state = getState();
@@ -401,6 +401,18 @@ function buildModal() {
                 <span class="precache-badge" data-precache-ffmpeg-badge hidden>
                   <svg class="precache-check-icon" data-precache-ffmpeg-check viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><polyline points="3.2 8.5 6.6 11.8 12.8 4.4"/></svg>
                   <span data-precache-ffmpeg-label></span>
+                </span>
+                <span class="precache-badge" data-precache-done-scan data-state="ready" hidden>
+                  <svg class="precache-check-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3.2 8.5 6.6 11.8 12.8 4.4"/></svg>
+                  <span>Folders scanned</span>
+                </span>
+                <span class="precache-badge" data-precache-done-artwork data-state="ready" hidden>
+                  <svg class="precache-check-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3.2 8.5 6.6 11.8 12.8 4.4"/></svg>
+                  <span>Artwork cached</span>
+                </span>
+                <span class="precache-badge" data-precache-done-waveforms data-state="ready" hidden>
+                  <svg class="precache-check-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3.2 8.5 6.6 11.8 12.8 4.4"/></svg>
+                  <span>Waveforms built</span>
                 </span>
                 <span class="precache-step" data-precache-step hidden></span>
               </div>
@@ -947,6 +959,9 @@ function buildModal() {
     ffmpegBadge: root.querySelector('[data-precache-ffmpeg-badge]'),
     ffmpegCheckEl: root.querySelector('[data-precache-ffmpeg-check]'),
     ffmpegLabelEl: root.querySelector('[data-precache-ffmpeg-label]'),
+    doneScanBadge: root.querySelector('[data-precache-done-scan]'),
+    doneArtworkBadge: root.querySelector('[data-precache-done-artwork]'),
+    doneWaveformsBadge: root.querySelector('[data-precache-done-waveforms]'),
     stepEl: root.querySelector('[data-precache-step]'),
     isSaveCachesEnabled: () => (cacheSave ? Boolean(cacheSave.checked) : true),
     getDestination: () => selectedDestination(),
@@ -1108,6 +1123,17 @@ export function formatPrecacheStatus(status) {
   return status.message || '';
 }
 
+function setHiddenAttr(el, hide) {
+  if (!el) return;
+  const isHidden = Boolean(hide);
+  if (isHidden) {
+    el.setAttribute?.('hidden', '');
+  } else {
+    el.removeAttribute?.('hidden');
+  }
+  el.hidden = isHidden;
+}
+
 /** Wire the one-touch Prepare library control (FFmpeg check/install + scan + artwork + waveforms). */
 export function bindLibraryPrecache({
   startButton,
@@ -1118,6 +1144,9 @@ export function bindLibraryPrecache({
   ffmpegBadge = null,
   ffmpegCheckEl = null,
   ffmpegLabelEl = null,
+  doneScanBadge = null,
+  doneArtworkBadge = null,
+  doneWaveformsBadge = null,
   stepEl = null,
   isSaveCachesEnabled = () => true,
   getDestination = () => 'portable',
@@ -1156,14 +1185,70 @@ export function bindLibraryPrecache({
 
   const checkEl = ffmpegCheckEl || ffmpegBadge?.querySelector?.('[data-precache-ffmpeg-check]') || null;
   const labelEl = ffmpegLabelEl || ffmpegBadge?.querySelector?.('[data-precache-ffmpeg-label]') || null;
+  const scanDoneEl = doneScanBadge || metaEl?.querySelector?.('[data-precache-done-scan]') || null;
+  const artworkDoneEl = doneArtworkBadge || metaEl?.querySelector?.('[data-precache-done-artwork]') || null;
+  const waveformsDoneEl = doneWaveformsBadge || metaEl?.querySelector?.('[data-precache-done-waveforms]') || null;
 
   const isClosed = () => destroyed || isDisposed();
 
   function syncMetaVisibility() {
     if (!metaEl) return;
-    const badgeVisible = Boolean(ffmpegBadge && !ffmpegBadge.hidden);
-    const stepVisible = Boolean(stepEl && !stepEl.hidden);
-    metaEl.hidden = !(badgeVisible || stepVisible);
+    const anyVisible = [ffmpegBadge, scanDoneEl, artworkDoneEl, waveformsDoneEl, stepEl]
+      .some((el) => Boolean(el && !el.hidden));
+    setHiddenAttr(metaEl, !anyVisible);
+  }
+
+  function computeCompletedSteps(status) {
+    if (!status || typeof status !== 'object') {
+      return { scan: false, artwork: false, waveforms: false };
+    }
+    const phase = status.phase || 'idle';
+    if (phase === 'artwork') {
+      return { scan: true, artwork: false, waveforms: false };
+    }
+    if (phase === 'waveforms') {
+      return { scan: true, artwork: true, waveforms: false };
+    }
+    if (phase === 'done') {
+      const artTotal = Number(status.art_total || 0);
+      const wfTotal = Number(status.waveforms_total || 0);
+      const scanFoldersTotal = Number(status.scan_folders_total || 0);
+      const message = typeof status.message === 'string' ? status.message : '';
+      const noSavedFolders = artTotal === 0 && wfTotal === 0 && scanFoldersTotal === 0
+        && /no saved local folders/i.test(message);
+      if (noSavedFolders) {
+        return { scan: false, artwork: false, waveforms: false };
+      }
+      const waveformsSkippedNoFfmpeg = /skipped uncached audio waveforms/i.test(message)
+        || (wfTotal > 0 && status.ffmpeg_ready === false);
+      return {
+        scan: true,
+        artwork: true,
+        waveforms: !waveformsSkippedNoFfmpeg,
+      };
+    }
+    return { scan: false, artwork: false, waveforms: false };
+  }
+
+  function renderCompletedSteps(status) {
+    if (isClosed()) return;
+    const completed = computeCompletedSteps(status);
+    const entries = [
+      [scanDoneEl, completed.scan],
+      [artworkDoneEl, completed.artwork],
+      [waveformsDoneEl, completed.waveforms],
+    ];
+    for (const [el, show] of entries) {
+      if (!el) continue;
+      if (show) {
+        el.dataset.state = 'ready';
+        setHiddenAttr(el, false);
+      } else {
+        delete el.dataset.state;
+        setHiddenAttr(el, true);
+      }
+    }
+    syncMetaVisibility();
   }
 
   function renderFfmpegBadge(state, progressRatio = 0) {
@@ -1188,8 +1273,8 @@ export function bindLibraryPrecache({
     }
     ffmpegBadgeKnown = true;
     ffmpegBadge.dataset.state = badgeState;
-    ffmpegBadge.hidden = false;
-    if (checkEl) checkEl.hidden = !showCheck;
+    setHiddenAttr(ffmpegBadge, false);
+    setHiddenAttr(checkEl, !showCheck);
     if (labelEl) {
       labelEl.textContent = text;
     } else {
@@ -1207,10 +1292,10 @@ export function bindLibraryPrecache({
     if (isClosed() || !stepEl) return;
     if (text) {
       stepEl.textContent = text;
-      stepEl.hidden = false;
+      setHiddenAttr(stepEl, false);
     } else {
       stepEl.textContent = '';
-      stepEl.hidden = true;
+      setHiddenAttr(stepEl, true);
     }
     syncMetaVisibility();
   }
@@ -1305,6 +1390,7 @@ export function bindLibraryPrecache({
     if (typeof status.ffmpeg_ready === 'boolean' && !installingFfmpeg) {
       renderFfmpegBadge(status.ffmpeg_ready ? 'ready' : 'missing');
     }
+    renderCompletedSteps(status);
     statusEl.textContent = formatPrecacheStatus(status);
     if (status.phase === 'error') {
       statusEl.dataset.state = 'error';
@@ -1375,6 +1461,7 @@ export function bindLibraryPrecache({
       if (isClosed()) return;
       busy = false;
       clearPoll();
+      renderCompletedSteps(null);
       renderStep('');
       setRunningUi(false);
       statusEl.textContent = error?.message || 'Could not read library preparation status.';
@@ -1394,6 +1481,7 @@ export function bindLibraryPrecache({
         if (typeof status.ffmpeg_ready === 'boolean' && !ffmpegBadgeKnown) {
           renderFfmpegBadge(status.ffmpeg_ready ? 'ready' : 'missing');
         }
+        renderCompletedSteps(status.phase === 'done' ? status : null);
         syncSaveCachesState();
       }
     } catch (_) {
@@ -1416,6 +1504,7 @@ export function bindLibraryPrecache({
     setRunningUi(true);
     setProgressIndeterminate();
     delete statusEl.dataset.state;
+    renderCompletedSteps(null);
     renderFfmpegBadge('checking');
     renderStep('Checking FFmpeg');
     statusEl.textContent = 'Checking FFmpeg...';
@@ -1507,6 +1596,7 @@ export function bindLibraryPrecache({
       if (isClosed()) return;
       busy = false;
       clearPoll();
+      renderCompletedSteps(null);
       renderStep('');
       setRunningUi(false);
       statusEl.textContent = error?.message || 'Library preparation could not start.';
@@ -1531,6 +1621,7 @@ export function bindLibraryPrecache({
         installingFfmpeg = false;
         if (isClosed()) return;
         busy = false;
+        renderCompletedSteps(null);
         renderStep('');
         setRunningUi(false);
         statusEl.textContent = 'Library preparation cancelled.';
@@ -1546,6 +1637,7 @@ export function bindLibraryPrecache({
     } catch (error) {
       if (isClosed()) return;
       busy = false;
+      renderCompletedSteps(null);
       renderStep('');
       setRunningUi(false);
       statusEl.textContent = error?.message || 'Could not cancel library preparation.';

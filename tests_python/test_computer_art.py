@@ -749,8 +749,7 @@ class ComputerArtTests(unittest.TestCase):
                 self.assertEqual(self.read(sidecar_id)[:2], (JPEG + b"poster", "image/jpeg"))
                 self.assertEqual(self.read(cover_id)[:2], (sample, "image/jpeg"))
                 self.assert_missing(uncached_id)
-                with self.assertRaises(ApiError):
-                    self.read(sidecar_id, large=True)
+                self.assertEqual(self.read(sidecar_id, large=True)[:2], (JPEG + b"poster", "image/jpeg"))
             popen.assert_not_called()
         # A picture removed from a connected drive is not brought back from the cache.
         poster.unlink()
@@ -770,9 +769,8 @@ class ComputerArtTests(unittest.TestCase):
         with allowed, connected:
             self.assertEqual(self.read(film), (frame, "image/jpeg", '"' + hashlib.sha256(frame).hexdigest() + '"'))
             self.assertEqual(self.read(song)[0], cover)
-            # The folder cover was never made from the film, so it falls back to the song's
-            # cached sidecar picture, the same order as when the drive is there.
-            self.assertEqual(self.read(film, folder_depth=0)[0], cover)
+            # The folder cover falls back to the film's cached file thumbnail, the same order as when connected.
+            self.assertEqual(self.read(film, folder_depth=0)[0], frame)
         self.assertEqual(self.runner.call_count, 2)
         # Upgrades: an old cached thumbnail without the pointer gains one on its next visit.
         [pointer] = self.cache.glob("*.json")
@@ -798,4 +796,65 @@ class ComputerArtTests(unittest.TestCase):
         saving[0] = True
         art.read(self.folders, identity)
         self.assertEqual(len(list(self.cache.glob("*.jpg"))), 1)
+
+    def test_offline_fallbacks_serve_prepared_small_thumbnails_for_folders_and_large_views(self):
+        album_dir = self.media / "Album"
+        video_dir = self.media / "Videos"
+        album_dir.mkdir()
+        video_dir.mkdir()
+        mp3, sample = self.tagged_mp3("Album/01.mp3")
+        cover_id = self.item(mp3, has_cover=True, ext="mp3", art_ver="ver-cover-1")
+        movie = video_dir / "Movie.mkv"
+        movie.write_bytes(b"video-bytes")
+        film_id = self.item(movie, kind="video", duration=120, art_ver="ver-film-1")
+
+        # Prepare library caches only large=False, folder_depth=None.
+        self.assertEqual(self.read(cover_id)[:2], (sample, "image/jpeg"))
+        frame = self.read(film_id)[0]
+        self.assertEqual(frame, JPEG + b"video-bytes")
+        calls_online = self.runner.call_count
+
+        allowed, connected = self.disconnect()
+        with allowed, connected:
+            # Folder tiles (folder_depth=0 and 1) fall back from format 4 to cached format 3.
+            self.assertEqual(self.read(cover_id, folder_depth=0)[:2], (sample, "image/jpeg"))
+            self.assertEqual(self.read(cover_id, folder_depth=1)[:2], (sample, "image/jpeg"))
+            self.assertEqual(self.read(film_id, folder_depth=1)[0], frame)
+            # Large detail views fall back from large to cached small.
+            self.assertEqual(self.read(cover_id, large=True)[:2], (sample, "image/jpeg"))
+            self.assertEqual(self.read(film_id, large=True)[0], frame)
+        self.assertEqual(self.runner.call_count, calls_online)
+
+    def test_sidecar_cached_without_ffmpeg_serves_offline_for_large_and_folder_views(self):
+        self.art = self.service(ffmpeg=None)
+        sub = self.media / "BoxSet"
+        sub.mkdir()
+        poster = sub / "Cover.jpg"
+        poster.write_bytes(JPEG + b"boxset-art")
+        track1 = sub / "01.wav"
+        track2 = sub / "02.wav"
+        track1.write_bytes(b"track-one")
+        track2.write_bytes(b"track-two")
+        first_id = self.item(
+            track1, art={"file": "BoxSet/Cover.jpg"}, folder_art=["BoxSet/Cover.jpg"], art_ver="track-1-ver",
+        )
+        second_id = self.item(
+            track2, art={"file": "BoxSet/Cover.jpg"}, folder_art=["BoxSet/Cover.jpg"], art_ver="track-2-ver",
+        )
+
+        # Online small fetch with no FFmpeg must cache the image and write the offline pointer.
+        self.assertEqual(self.read(first_id)[:2], (JPEG + b"boxset-art", "image/jpeg"))
+        self.assertEqual(len(list(self.cache.glob("*.jpg"))), 1)
+        self.assertEqual(len(list(self.cache.glob("*.json"))), 1)
+
+        allowed, connected = self.disconnect()
+        with allowed, connected:
+            self.assertEqual(self.read(first_id)[:2], (JPEG + b"boxset-art", "image/jpeg"))
+            self.assertEqual(self.read(first_id, large=True)[:2], (JPEG + b"boxset-art", "image/jpeg"))
+            self.assertEqual(self.read(first_id, folder_depth=0)[:2], (JPEG + b"boxset-art", "image/jpeg"))
+            self.assertEqual(self.read(first_id, folder_depth=1)[:2], (JPEG + b"boxset-art", "image/jpeg"))
+            # Another track sharing the same sidecar (different art_ver) also resolves offline.
+            self.assertEqual(self.read(second_id, large=True)[:2], (JPEG + b"boxset-art", "image/jpeg"))
+            self.assertEqual(self.read(second_id, folder_depth=1)[:2], (JPEG + b"boxset-art", "image/jpeg"))
+        self.runner.assert_not_called()
         self.assertEqual(len(list(self.cache.glob("*.json"))), 1)
