@@ -20,6 +20,7 @@
  */
 
 import { subscribe, getState } from '../../lib/state.js';
+import { registerBrokenNextProvider } from '../../lib/player.js';
 import { subscribeComputerLibrary, getComputerLibrary } from '../../lib/computer-library.js';
 import { isComputerItem } from '../../lib/item-model.js';
 import { view, renderedIds, thumbHydration } from './state.js';
@@ -89,10 +90,18 @@ function tearDown() {
   closeDetail({ preserveSelection: true });
 }
 
+export function nextBrokenItem(item = getState().currentItem) {
+  if (getState().mode !== 'library') return null;
+  const activeId = item?.id || view.currentId || null;
+  const next = nextPlayableLibraryItem(filteredItemsForCurrentView(libraryPool()), activeId);
+  if (!next || (activeId && next.id === activeId)) return null;
+  return next;
+}
+
 /** Skip to the next item from the current pool. Used by the player's
  *  "Try next" button when a stream fails. */
 function tryNext() {
-  const next = nextPlayableLibraryItem(filteredItemsForCurrentView(libraryPool()), view.currentId);
+  const next = nextBrokenItem();
   if (!next) return;
   view.currentId = next.id;
   markPlayingCard(view.currentId);
@@ -282,6 +291,7 @@ export function renderLibrary(host, { showInComputer } = {}) {
       else closeDetail();
     }
   }));
+  subs.push(registerBrokenNextProvider((item) => Boolean(nextBrokenItem(item))));
   subs.push(subscribe('player-broken-next', () => {
     if (getState().mode === 'library') tryNext();
   }));

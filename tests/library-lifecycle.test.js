@@ -6,6 +6,8 @@ import {
 } from '../src/modes/library/detail.js';
 import { ui } from '../src/modes/library/shell-refs.js';
 import { view } from '../src/modes/library/state.js';
+import { nextBrokenItem } from '../src/modes/library/index.js';
+import { getState, setMode } from '../src/lib/state.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
 function mountFakeDetail(itemId) {
@@ -65,4 +67,41 @@ test('turning policy off closes a nonfavorite explicit detail instead of retaini
   });
   assert.equal(ui.detailPanel, null);
   assert.equal(view.detailItemId, null);
+});
+
+test('Library Try next requires a distinct playable item in the current view', () => {
+  const prevMode = getState().mode;
+  const prevItems = view.items;
+  const prevSource = view.activeSource;
+  const prevCurrentId = view.currentId;
+  const movieA = { id: 'vod:a', title: 'Movie A', source: 'internet-archive', type: 'video', stream_kind: 'video' };
+  const movieB = { id: 'vod:b', title: 'Movie B', source: 'internet-archive', type: 'video', stream_kind: 'video' };
+  const hiddenB = { ...movieB, __contentHidden: true };
+  try {
+    view.activeSource = 'all';
+    setMode('library');
+
+    // Single item in view: never loops back onto the broken movie.
+    view.items = [movieA];
+    view.currentId = movieA.id;
+    assert.equal(nextBrokenItem(movieA), null);
+
+    // Second item hidden by content policy: still no distinct playable next item.
+    view.items = [movieA, hiddenB];
+    assert.equal(nextBrokenItem(movieA), null);
+
+    // Two playable items: advances to movieB even if view.currentId is stale.
+    view.items = [movieA, movieB];
+    view.currentId = 'stale:id';
+    assert.equal(nextBrokenItem(movieA)?.id, movieB.id);
+
+    // Leaving Library mode disables Library's Try next candidate.
+    setMode('now-playing');
+    assert.equal(nextBrokenItem(movieA), null);
+  } finally {
+    view.items = prevItems;
+    view.activeSource = prevSource;
+    view.currentId = prevCurrentId;
+    setMode(prevMode);
+  }
 });

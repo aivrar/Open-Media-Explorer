@@ -14,28 +14,30 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.29 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.29/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.29/WorldMediaWindows-0.2.29-portable.zip)
-&middot; [What's new in v0.2.29](docs/RELEASE_NOTES_0.2.29.md)
+[**Download v0.2.30 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.30/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.30/WorldMediaWindows-0.2.30-portable.zip)
+&middot; [What's new in v0.2.30](docs/RELEASE_NOTES_0.2.30.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.29:** **Computer subtitle activation & embedded MKV ASS/SRT reliability (Issue #6)**
-> (fixed embedded MKV/MP4 subtitle conversion failing and auto-deselecting back to `Off` on legacy
-> non-UTF-8 bytes, ASS leading `\N` or double `\N\N` blank lines, or late non-fatal container
-> errors with strict-first permissive fallback, line-level legacy decoding, WebVTT cue blank-line
-> normalization, and path-redacted failure logging; disabled `hls.js` native text-track/caption
-> controllers for converted Computer HLS video so cues stay intact; and guarded `<track>`
-> attachment against spurious `textTracks` change events and stale prior-stream tracks); and
-> **My Playlists default playlist cover artwork (Discussion #8)** (added a **`Cover`** button with
-> click-to-pick or drag-and-drop and a contextual **`Clear cover`** action beside `Rename` in
-> **My Playlists**, stored in `station-images/` under `playlist-cover:<playlistId>` with priority
-> `individual custom image > M3U tvg-logo > playlist default cover > initials`, live refresh across
-> Library, Favorites, Player Bar, Now Playing, Tuner, and Visualizer, and automatic cleanup on
-> playlist removal).
-> See the [v0.2.29 Release Notes](docs/RELEASE_NOTES_0.2.29.md)
+> **New in v0.2.30:** **Stream URL sidebar quick-play & one-click primary delete (Discussion #8)**
+> (added a **`Play`** button on every backup address row in the Library detail **Stream address...**
+> editor to test or play any backup stream URL directly, including unsaved valid edits, without
+> reordering saved streams or falling back to Main, with live **`Playing now`** badge support; plus
+> a one-click **`Remove`** button beside **`Main address`** that deletes the primary URL and
+> automatically promotes the first non-empty backup into Main or clears Main cleanly when no backups
+> remain, while keeping **`Restore original`** available before saving); **Computer tab folder
+> breadcrumbs long-name overflow fix (Issue #6)** (single-line truncated pills -- `24ch` parent
+> crumbs, `36ch` current folder -- with hover tooltips and defensive `minmax(0, 1fr)` grid sizing);
+> **broken/reconnecting `"Try next"` button accuracy (Issue #6)** (hides **"Try next"** when no
+> distinct next playable item exists and fixes Library `tryNext()` so it never loops onto the same
+> broken item); and **online HLS VOD subtitles & stale caption cleanup (Issue #6)** (fixes WebVTT
+> subtitle rendering on long HLS VOD movies with re-entrancy guards, `hls.subtitleDisplay = true`,
+> broader ISO/SDH track matching, stale prior-stream `TextTrack` suppression, `SUBTITLE_TRACK_LOADED`,
+> and higher `MAX_CHILDREN_PER_ROOT` / `MAX_REGISTRATIONS` relay limits).
+> See the [v0.2.30 Release Notes](docs/RELEASE_NOTES_0.2.30.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -161,7 +163,7 @@ Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - 
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.29-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.30-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -214,7 +216,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.29 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.30 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -231,7 +233,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.29-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.30-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

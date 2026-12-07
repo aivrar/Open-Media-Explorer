@@ -16,7 +16,8 @@ import { browseLiveOne, browsePageOne } from '../lib/search.js';
 import { view as libraryView, addItems as addLibraryItems, PAGE_SIZE as LIBRARY_PAGE_SIZE } from './library/state.js';
 import {
   BROWSER_BAR_CHANGE, getComputerPlayMessage, getNowPlaying, isBrowserLeadingBar, playItem,
-  releaseTunerVideoSpace, showComputerPlayMessage, stop as stopNativePlayer, tunerPlaybackStatus,
+  registerBrokenNextProvider, releaseTunerVideoSpace, showComputerPlayMessage, stop as stopNativePlayer,
+  syncBrokenNextVisibility, tunerPlaybackStatus,
 } from '../lib/player.js';
 import {
   browserAction,
@@ -1261,6 +1262,7 @@ function appendLiveStations(sourceId, incoming) {
     }
   }
   setStations([...state.stations, ...added]);
+  syncBrokenNextVisibility();
   const prevStatus = state.sourceStates.get(sourceId);
   if (prevStatus) {
     const sourceTotal = state.stations.filter((item) => item.source === sourceId).length;
@@ -2387,6 +2389,7 @@ function activeStationIndex() {
 function renderStationList(force = false) {
   if (ui.nextBtn) ui.nextBtn.disabled = state.stations.length === 0;
   if (ui.prevBtn) ui.prevBtn.disabled = state.stations.length === 0;
+  syncBrokenNextVisibility();
   syncOpenBrowserButton();
   if (!ui.stationList) return;
   const empty = state.stations.length === 0;
@@ -2956,6 +2959,9 @@ export function renderTuner(host) {
   subs.push(onPlayedStreamChange(() => {
     if (getState().mode === 'tuner') syncTunerMarks();
   }));
+  subs.push(registerBrokenNextProvider(() => (
+    getState().mode === 'tuner' && !isAlbumOnlyScope() && dialCanTurn(state.stations.length)
+  )));
   subs.push(subscribe('player-broken-next', () => {
     if (getState().mode === 'tuner') advanceNext({ automatic: true });
   }));

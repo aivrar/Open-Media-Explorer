@@ -5,7 +5,7 @@ import { subscribe } from '../../lib/state.js';
 import { safeExternalUrl } from '../../lib/item-model.js';
 import { MEDIA_ADVANCING_EVENT } from '../../lib/play-clock.js';
 import { lastPlayedStationAddress, onPlayedStreamChange } from '../../lib/played-streams.js';
-import { playingStationAddress, streamFailoverStatus } from '../../lib/player.js';
+import { playingStationAddress, playItem, streamFailoverStatus } from '../../lib/player.js';
 import { el } from './utils.js';
 
 const FORM_ID = 'library-detail-stream-addresses';
@@ -24,7 +24,7 @@ function addressInput(attrs) {
   });
 }
 
-export function createStreamAddressEditor(item, { save = saveStationStreams, onSaved = () => {} } = {}) {
+export function createStreamAddressEditor(item, { save = saveStationStreams, play = playItem, onSaved = () => {} } = {}) {
   const summary = el('span', { className: 'detail-stream-progress', attrs: { role: 'status' } });
   let progress = streamFailoverStatus();
   const main = addressInput({ id: MAIN_ID });
@@ -49,12 +49,29 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
   const form = el('form', { className: 'detail-rename', attrs: { id: FORM_ID, 'aria-label': 'Stream addresses' } });
   let busy = null;
   let inputs = [];
+  let playButtons = [];
   let backupStatuses = [];
   let notes = [];
   let badges = [];
   let mainNote = '';
   const mainStatus = el('span', { className: 'detail-address-status' });
   mainStatus.hidden = true;
+  const removeMain = button('Remove', () => {
+    const next = readBackups();
+    const promoteIndex = next.findIndex((row) => row.url.trim());
+    if (promoteIndex >= 0) {
+      const [promoted] = next.splice(promoteIndex, 1);
+      main.value = promoted.url;
+      mainNote = promoted.note || '';
+      renderBackups(next);
+    } else {
+      main.value = '';
+      mainNote = '';
+      syncAddressStatus();
+    }
+    if (item.stream_url) restore.hidden = false;
+    main.focus();
+  }, { 'aria-label': 'Remove main address', title: 'Remove primary stream address' });
 
   function canonicalAddress(value) {
     const cleaned = cleanStreamAddress(value);
@@ -97,6 +114,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
         const source = playlistForStream(input.value);
         badge.textContent = source;
         badge.hidden = !source;
+        playButtons[row - 1].disabled = Boolean(busy) || !canonicalAddress(input.value);
       }
       const address = safeExternalUrl(input.value);
       const match = !marked && Boolean(url) && address === url;
@@ -108,6 +126,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
       status.classList.toggle('is-failed', state === 'failed');
       if (match) marked = true;
     }
+    removeMain.disabled = Boolean(busy) || (!main.value.trim() && !inputs.some((input) => input.value.trim()));
     const duplicate = hasDuplicateAddresses();
     if (duplicate) {
       message.textContent = DUPLICATE_MESSAGE;
@@ -135,6 +154,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
 
   function renderBackups(values) {
     list.replaceChildren();
+    playButtons = [];
     backupStatuses = [];
     notes = [];
     badges = [];
@@ -145,6 +165,15 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
       notes.push(note || '');
       const badge = el('span', { className: 'detail-stream-source' });
       badges.push(badge);
+      const playBackup = button('Play', () => {
+        const directStreamUrl = canonicalAddress(input.value);
+        if (!directStreamUrl || busy) return;
+        Promise.resolve(play(item, { directStreamUrl })).catch((error) => {
+          console.warn('play failed:', error);
+        });
+      }, { 'aria-label': `Play backup ${number}`, title: 'Play this backup stream directly' });
+      playBackup.disabled = Boolean(busy) || !canonicalAddress(url);
+      playButtons.push(playBackup);
       const move = (offset) => {
         const next = readBackups();
         const target = index + offset;
@@ -172,7 +201,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
         (inputs[index] || inputs[index - 1] || add).focus();
       }, { 'aria-label': `Remove backup ${number}`, title: 'Remove backup' });
       down.disabled = number === values.length;
-      const controls = el('div', { className: 'detail-backup-controls' }, up, down, remove);
+      const controls = el('div', { className: 'detail-backup-controls' }, playBackup, up, down, remove);
       const status = el('span', { className: 'detail-address-status' });
       status.hidden = true;
       backupStatuses.push(status);
@@ -203,9 +232,11 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
     main.focus();
   }, { 'aria-expanded': 'false', 'aria-controls': FORM_ID });
   form.hidden = true;
+  const mainControls = el('div', { className: 'detail-backup-controls' }, removeMain);
   const fields = el('fieldset', { className: 'detail-stream-fields' },
     el('label', { className: 'detail-rename-label', text: 'Main address', attrs: { for: MAIN_ID } }),
-    main, mainStatus, el('span', { className: 'detail-rename-label', text: 'Backup addresses' }), list,
+    el('div', { className: 'detail-rename-row' }, main, mainControls, mainStatus),
+    el('span', { className: 'detail-rename-label', text: 'Backup addresses' }), list,
     el('div', { className: 'detail-rename-row' }, add));
   form.appendChild(fields);
   form.appendChild(message);
@@ -228,7 +259,8 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
     }
     const controller = new AbortController();
     busy = controller;
-    fields.disabled = saveButton.disabled = restore.disabled = true;
+    fields.disabled = saveButton.disabled = restore.disabled = removeMain.disabled = true;
+    for (const playBackup of playButtons) playBackup.disabled = true;
     message.hidden = true;
     try {
       const rows = readBackups().filter(row => row.url.trim());
@@ -248,6 +280,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, onS
       busy = null;
       fields.disabled = restore.disabled = false;
       saveButton.disabled = hasDuplicateAddresses();
+      syncAddressStatus();
       if (!form.hidden) main.focus();
     }
   });

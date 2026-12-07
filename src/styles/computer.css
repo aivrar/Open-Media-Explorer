@@ -251,6 +251,7 @@
 
 .computer-card-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 32px 14px 26px;
   min-width: 0;
   padding-inline: 9px;
@@ -624,8 +625,7 @@
 }
 
 .computer-detail-title,
-.computer-cell-wrap,
-.computer-breadcrumbs button {
+.computer-cell-wrap {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -676,8 +676,21 @@
 }
 
 .computer-breadcrumbs { flex: 1 1 16rem; }
-.computer-breadcrumbs > :is(button, [aria-current]) { max-width: min(100%, 15ch); }
-.computer-breadcrumbs [aria-current] { font-size: 13px; font-weight: 600; }
+.computer-breadcrumbs > :is(button, [aria-current]) {
+  display: inline-block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.computer-breadcrumbs > button { max-width: min(100%, 24ch); }
+.computer-breadcrumbs > [aria-current] {
+  max-width: min(100%, 36ch);
+  -webkit-line-clamp: unset;
+  font-size: 13px;
+  font-weight: 600;
+}
 .computer-crumb-divider { color: var(--text-dim); }
 .computer-directory-name { display: flex; align-items: center; gap: 9px; }
 .computer-directory-name .computer-quiet { margin-inline-start: auto; }

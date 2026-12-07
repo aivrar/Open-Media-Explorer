@@ -21,8 +21,15 @@ function makeVideo(initial = []) {
     textTracks,
     addTrack(track) {
       list.push(track);
-      target.dispatchEvent(new Event('addtrack'));
+      const evt = new Event('addtrack');
+      evt.track = track;
+      target.dispatchEvent(evt);
       return track;
+    },
+    fireAddTrack(track) {
+      const evt = new Event('addtrack');
+      evt.track = track;
+      target.dispatchEvent(evt);
     },
     fireChange() {
       target.dispatchEvent(new Event('change'));
@@ -163,4 +170,110 @@ test('dedupeTrackCues removes duplicate CEA-608 + WebVTT cues merged into one Te
   assert.equal(dedupeTrackCues(track), 0);
   assert.equal(cues.filter((c) => c.text === 'later line').length, 2);
   captions.reset();
+});
+
+test('selecting an HLS VOD subtitle sets subtitleDisplay before subtitleTrack and guards re-entrant sync', () => {
+  const vtt = makeTrack({ kind: 'subtitles', label: 'English', language: 'en', mode: 'disabled' });
+  const video = makeVideo([vtt]);
+  let choices = [];
+  let selected = '';
+  const captions = createStreamCaptions(video, {
+    onChoices: (next) => { choices = next; },
+    onSelect: (next) => { selected = next; },
+  });
+
+  const ops = [];
+  let displayValue = false;
+  let trackValue = -1;
+  const hls = {
+    subtitleTracks: [{ name: 'English', lang: 'eng' }],
+    get subtitleDisplay() { return displayValue; },
+    set subtitleDisplay(next) {
+      displayValue = next;
+      ops.push(`display:${next}`);
+    },
+    get subtitleTrack() { return trackValue; },
+    set subtitleTrack(next) {
+      trackValue = next;
+      ops.push(`track:${next}:display=${displayValue}`);
+      // Simulate hls.js synchronously setting mode and emitting SUBTITLE_TRACK_SWITCH -> sync().
+      vtt.mode = displayValue ? 'showing' : 'hidden';
+      captions.sync();
+      video.fireChange();
+    },
+  };
+
+  captions.attach({ hls });
+  assert.deepEqual(choices.map((c) => c.label), ['Off', 'English']);
+  assert.equal(selected, '');
+
+  captions.select(choices[1].value);
+  assert.equal(selected, choices[1].value);
+  assert.equal(vtt.mode, 'showing');
+  assert.equal(hls.subtitleDisplay, true);
+  assert.equal(hls.subtitleTrack, 0);
+  assert.deepEqual(ops, ['display:true', 'track:0:display=true']);
+});
+
+test('describeCaptionTracks matches HLS subtitle tracks across ISO language codes, labels, SDH characteristics, and single-track fallback', () => {
+  // 1. ISO 639-2 / regional tag mismatches (en vs eng, en-US vs en).
+  const byIso = describeCaptionTracks(
+    [
+      makeTrack({ kind: 'subtitles', label: 'English', language: 'en-US' }),
+      makeTrack({ kind: 'subtitles', label: 'Spanish', language: 'es' }),
+    ],
+    [
+      { name: 'English', lang: 'eng' },
+      { name: 'es', lang: 'spa' },
+    ],
+  );
+  assert.equal(byIso[0].hlsIndex, 0);
+  assert.equal(byIso[1].hlsIndex, 1);
+
+  // 2. SDH WebVTT track created with kind="captions" due to HLS CHARACTERISTICS.
+  const sdhChars = 'public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound';
+  const sdhTrack = makeTrack({ kind: 'captions', label: 'English', language: 'en' });
+  const cea608Track = Object.assign(makeTrack({ kind: 'captions', label: 'English', language: 'en' }), { textTrack1: true });
+  const bySdh = describeCaptionTracks(
+    [cea608Track, sdhTrack],
+    [{ name: 'English', lang: 'en', characteristics: sdhChars }],
+  );
+  assert.equal(bySdh[0].hlsIndex, -1, 'CEA-608 track is never bound to WebVTT index');
+  assert.equal(bySdh[1].hlsIndex, 0, 'SDH WebVTT captions track binds to its HLS subtitle track');
+
+  // 3. Single subtitle TextTrack paired with single HLS subtitle track even with generic labels.
+  const single = describeCaptionTracks(
+    [makeTrack({ kind: 'subtitles', label: 'Closed Captions', language: '' })],
+    [{ name: 'sub0', lang: 'und' }],
+  );
+  assert.equal(single[0].hlsIndex, 0);
+});
+
+test('stale TextTracks from a prior stream stay hidden on a subtitle-free VOD stream and revive when reused', () => {
+  const prevTrack = makeTrack({ kind: 'subtitles', label: 'English', language: 'en', mode: 'showing' });
+  const video = makeVideo([prevTrack]);
+  let choices = [];
+  const captions = createStreamCaptions(video, {
+    onChoices: (next) => { choices = next; },
+  });
+
+  // Stream 1 has English WebVTT subtitles.
+  captions.attach({ hls: { subtitleTracks: [{ name: 'English', lang: 'en' }], subtitleTrack: 0, subtitleDisplay: true } });
+  assert.deepEqual(choices.map((c) => c.label), ['Off', 'English']);
+
+  // Stream 1 ends; prevTrack stays on the reused <video> element.
+  captions.reset();
+  assert.equal(prevTrack.mode, 'disabled');
+  assert.deepEqual(choices, []);
+
+  // Stream 2 is a VOD movie with NO subtitles: ghost English track must NOT appear.
+  captions.attach({ hls: { subtitleTracks: [], subtitleTrack: -1, subtitleDisplay: false } });
+  assert.deepEqual(choices, []);
+  assert.equal(captions.hasTracks(), false);
+
+  // Stream 3 actually carries English WebVTT subtitles and reuses prevTrack: it revives cleanly.
+  captions.reset();
+  captions.attach({ hls: { subtitleTracks: [{ name: 'English', lang: 'eng' }], subtitleTrack: -1, subtitleDisplay: false } });
+  assert.deepEqual(choices.map((c) => c.label), ['Off', 'English']);
+  assert.equal(captions.hasTracks(), true);
 });

@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.29. Learn to install the app, browse ten public sources,
+It covers version 0.2.30. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,27 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.29
+## New in 0.2.16 to 0.2.30
+
+- **Stream URL quick-play & primary delete, folder breadcrumbs, `"Try next"` accuracy & HLS VOD subtitles (v0.2.30):**
+  Added a **`Play`** button on every backup address row in the Library detail
+  **Stream address...** editor so you can test or play any backup stream URL
+  directly (including unsaved valid edits) without reordering saved streams or
+  falling back to Main, with live **`Playing now`** badge support; added a
+  one-click **`Remove`** button beside **`Main address`** that deletes the
+  primary stream URL and automatically promotes the first non-empty backup into
+  Main (or clears Main cleanly when no backups remain) while keeping
+  **`Restore original`** available before saving; fixed Computer tab folder
+  breadcrumb pills wrapping onto 2-3 lines and clipping into bottom button
+  padding on long folder names by rendering single-line truncated pills (`24ch`
+  parent crumbs, `36ch` current folder) with full path/name hover tooltips and
+  defensive `grid-template-columns: minmax(0, 1fr)` on `.computer-card-body`;
+  hid **"Try next"** whenever no active mode or list has a distinct next
+  playable item and fixed Library `tryNext()` so it never loops onto the same
+  broken item; and fixed online HLS VOD WebVTT subtitles (re-entrancy guard,
+  `hls.subtitleDisplay = true`, ISO/language/SDH track matching, stale
+  prior-stream `TextTrack` suppression, `SUBTITLE_TRACK_LOADED`, and raised
+  `MAX_CHILDREN_PER_ROOT` / `MAX_REGISTRATIONS` limits for long movies).
 
 - **Computer subtitle reliability & My Playlists default cover artwork (v0.2.29):**
   Fixed embedded MKV/MP4 subtitle conversion failing and auto-deselecting back
@@ -226,8 +246,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.29.md) |
-[Full release history (v0.2.29 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.30.md) |
+[Full release history (v0.2.30 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -248,7 +268,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.29 back to v0.1.2.
+  v0.2.30 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

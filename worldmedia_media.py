@@ -29,17 +29,17 @@ HEADER_TIMEOUT = 12.0
 IDLE_TIMEOUT = 15.0
 MAX_REDIRECTS = 5
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024
-MAX_REGISTRATIONS = 8192
+MAX_REGISTRATIONS = 24576
 DEFAULT_TTL_SECONDS = 6 * 60 * 60
 # A live root lives this many default TTLs (capped at 24 h) after it was last
 # used; see MediaRegistry._renew_live_locked().
 LIVE_TTL_MULTIPLIER = 4
 # A capture job's own relay root stays usable this long after the job ends.
 CAPTURE_RELEASE_GRACE_SECONDS = 5.0
-RELAY_USER_AGENT = "WorldMediaWindows/0.2.29"
-# One root may hold at most half the registry, so a long VOD playlist (more
-# than 2,048 segments) or several live renditions with long windows still fit.
-MAX_CHILDREN_PER_ROOT = 4096
+RELAY_USER_AGENT = "WorldMediaWindows/0.2.30"
+# One root may hold at most half the registry, so a full-length VOD movie with
+# multiple video renditions, separate audio, and WebVTT subtitles still fits.
+MAX_CHILDREN_PER_ROOT = 12288
 # A live HLS media playlist slides, so its segments, keys and maps would fill
 # MAX_CHILDREN_PER_ROOT within hours (about 600 new entries an hour at 6 s).
 # They keep the root's lifetime exactly like every other child, and are removed

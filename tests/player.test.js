@@ -78,6 +78,8 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
 
   const player = await import(`../src/lib/player.js?phase1=${Date.now()}`);
   player.initPlayer();
+  const unregisterBrokenNext = player.registerBrokenNextProvider(() => true);
+  t.after(unregisterBrokenNext);
 
   // Only media with a finite length gets a seek bar.
   for (const length of [125, 0.5, 36000]) assert.equal(player.hasSeekableLength(length), true, String(length));
@@ -921,6 +923,75 @@ test.after(() => {
   globalThis.fetch = originalFetch;
   if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
   else delete globalThis.navigator;
+});
+
+test('Try next button appears only when a registered provider can advance', async (t) => {
+  const { elements, document } = createPlayerDom();
+  const originalDocument = globalThis.document;
+  const originalWindow = globalThis.window;
+  const originalFetch = globalThis.fetch;
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  globalThis.document = document;
+  globalThis.window = new EventTarget();
+  globalThis.fetch = async (path) => {
+    if (path === '/api/v1/session') {
+      return apiResponse(200, { ok: true, data: { token: 'broken-next-token' }, error: null });
+    }
+    if (path === '/api/v1/media/register') {
+      return apiResponse(200, {
+        ok: true, data: { id: 'media_1', token: 'tok_1', proxy_url: '/api/v1/media/tok_1.mp4' }, error: null,
+      });
+    }
+    if (String(path).endsWith('/expire')) {
+      return apiResponse(202, { ok: true, data: { state: 'expired' }, error: null });
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { mediaSession: { setActionHandler() {} } },
+  });
+  let player = null;
+  t.after(() => {
+    try { player?.stop(); } catch (_) {}
+    globalThis.document = originalDocument;
+    globalThis.window = originalWindow;
+    globalThis.fetch = originalFetch;
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    else delete globalThis.navigator;
+  });
+
+  const { subscribe } = await import('../src/lib/state.js');
+  player = await import(`../src/lib/player.js?brokenNext=${Date.now()}`);
+  player.initPlayer();
+
+  let brokenNextEvents = 0;
+  const unsubEvent = subscribe('player-broken-next', () => { brokenNextEvents += 1; });
+  t.after(unsubEvent);
+
+  // Without any provider registered, a broken VOD movie keeps Try next hidden.
+  await player.playItem({ ...item('vod-only', 'video', 'video'), delivery: 'on-demand', stream_url: '' });
+  assert.equal(elements['player-next-broken'].hidden, true);
+  elements['player-next-broken'].dispatchEvent(new Event('click'));
+  assert.equal(brokenNextEvents, 0);
+
+  // A provider that cannot advance keeps Try next hidden; toggling it on reveals it live.
+  let canAdvance = false;
+  const unregister = player.registerBrokenNextProvider(() => canAdvance);
+  t.after(unregister);
+  assert.equal(elements['player-next-broken'].hidden, true);
+
+  canAdvance = true;
+  player.syncBrokenNextVisibility();
+  assert.equal(elements['player-next-broken'].hidden, false);
+  elements['player-next-broken'].dispatchEvent(new Event('click'));
+  assert.equal(brokenNextEvents, 1);
+
+  // Switching away or unregistering hides Try next immediately.
+  unregister();
+  assert.equal(elements['player-next-broken'].hidden, true);
+  elements['player-next-broken'].dispatchEvent(new Event('click'));
+  assert.equal(brokenNextEvents, 1);
 });
 
 function registerVideoVeil(document) {

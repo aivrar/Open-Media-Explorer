@@ -936,10 +936,16 @@
   padding: 0;
   border: 0;
 }
+.detail-stream-fields .detail-rename-row {
+  align-items: center;
+}
 .detail-backup-streams:empty { display: none; }
 .detail-backup-controls {
   display: flex;
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
   gap: 4px;
 }
 .detail-backup-controls > .btn {

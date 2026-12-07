@@ -48,7 +48,7 @@ import {
   resetThumbnailHydrationScope,
   THUMBNAIL_EAGER_CARD_COUNT,
 } from './thumbnails.js';
-import { streamFailoverStatus } from '../../lib/player.js';
+import { streamFailoverStatus, syncBrokenNextVisibility } from '../../lib/player.js';
 import { openDetail } from './detail.js';
 import { COMPUTER_OFFLINE_TOOLTIP } from '../../lib/computer-play.js';
 import { computerCardSubtitle, playLibraryItem, updateComputerHits } from './computer.js';
@@ -489,6 +489,7 @@ export function renderResults() {
     exportButton.title = exportButton.disabled ? 'No items match this view.' : 'Export the items shown';
   }
   updateFilterCount(filtered);
+  syncBrokenNextVisibility();
   const collection = JSON.stringify([view.activeSource, view.playlistId]);
   const sameHost = ui.resultsHost === lastRenderHost;
   const sameCollection = sameHost && collection === lastCollection;

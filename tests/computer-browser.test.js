@@ -3427,3 +3427,50 @@ test('Folders button surfaces offline folders with a class and tooltip and Locat
   assert.equal(folderBtn.classList.contains('has-offline'), false);
   assert.equal(folderBtn.title, '');
 });
+
+test('folder breadcrumbs truncate long names on a single line without line-clamp padding bleed', (t) => {
+  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(
+    css,
+    /\.computer-breadcrumbs\s+button[^{]*\{[^}]*-webkit-line-clamp:\s*2/,
+    'breadcrumb buttons must not apply -webkit-line-clamp over .btn padding',
+  );
+  assert.match(
+    css,
+    /\.computer-detail-title,\r?\n\.computer-cell-wrap\s*\{[^}]*-webkit-line-clamp:\s*2;/,
+    'non-breadcrumb detail titles and wrapped table cells keep 2-line clamping',
+  );
+  assert.match(
+    css,
+    /\.computer-breadcrumbs > :is\(button, \[aria-current\]\)\s*\{[^}]*display:\s*inline-block;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;[^}]*vertical-align:\s*middle;/,
+  );
+  assert.match(css, /\.computer-breadcrumbs > button\s*\{\s*max-width:\s*min\(100%, 24ch\);\s*\}/);
+  assert.match(
+    css,
+    /\.computer-breadcrumbs > \[aria-current\]\s*\{[^}]*max-width:\s*min\(100%, 36ch\);[^}]*-webkit-line-clamp:\s*unset;/,
+  );
+  assert.match(css, /\.computer-card-body\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\);/);
+
+  const longParent = 'Fate-Stay Night - Unlimited Blade Works';
+  const longChild = 'Season 02 - Complete Blu-Ray Remastered Edition';
+  const { host } = setup(t, {
+    folders: [{ id: 'anime', path: 'D:\\Anime', available: true }],
+    items: [video('Episode 01', {
+      folder: 'anime',
+      rel: `${longParent}/${longChild}/Episode 01.mkv`,
+    })],
+  });
+  event(text(host, 'Videos 1'));
+  select(host, 'Video view', 'folders');
+  event(cardsOf(host)[0]);
+  event(cardsOf(host)[0]);
+  const nav = klass(host, 'computer-breadcrumbs');
+  assert.ok(nav);
+  const parentBtn = nav.children.find((node) => node.tagName === 'BUTTON' && node.textContent === longParent);
+  const currentCrumb = nav.children.find((node) => node.getAttribute('aria-current') === 'location');
+  assert.ok(parentBtn, 'long ancestor folder renders as a breadcrumb button');
+  assert.equal(parentBtn.title, `D:\\Anime\\${longParent}`);
+  assert.ok(currentCrumb, 'current folder renders with aria-current="location"');
+  assert.equal(currentCrumb.textContent, longChild);
+  assert.equal(currentCrumb.title, `D:\\Anime\\${longParent}\\${longChild}`);
+});

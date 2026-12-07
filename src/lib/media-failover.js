@@ -608,9 +608,11 @@ function isTransientSingleRetry(error) {
  *  block backups. Directory candidates can race in pairs, with a head start for
  *  the better stream when `preferBest` is enabled. */
 export async function connectMediaRelay(item, options = {}) {
-  const addresses = options.addresses ?? stationStreamAddresses(item);
+  const directUrl = safeExternalUrl(options.directStreamUrl);
+  const savedAddresses = options.addresses ?? stationStreamAddresses(item);
+  const addresses = directUrl ? { main: directUrl, backups: [], ordered: true } : savedAddresses;
   const preferBest = !addresses.ordered && options.preferBest === true;
-  const mainUrl = safeExternalUrl(addresses.main || item?.stream_url);
+  const mainUrl = safeExternalUrl(savedAddresses.main || item?.stream_url);
   const headStartMs = addresses.ordered
     ? Math.max(0, Number(options.headStartMs ?? BACKUP_STREAM_HEAD_START_MS) || 0)
     : (preferBest
@@ -620,7 +622,9 @@ export async function connectMediaRelay(item, options = {}) {
   // play (start-failover.js); the rest keep their order.
   const skip = new Set(Array.isArray(options.skipUrls) ? options.skipUrls : []);
   const allCandidates = streamCandidatesForItem(item, {
-    preferBest: options.preferBest, extraStreams: options.extraStreams, addresses,
+    preferBest: directUrl ? false : options.preferBest,
+    extraStreams: directUrl ? [] : options.extraStreams,
+    addresses,
   });
   const candidates = allCandidates.filter(candidate => !skip.has(candidate.url));
   const failed = new Set(allCandidates.map(candidate => candidate.url).filter(url => skip.has(url)));
@@ -683,7 +687,7 @@ export async function connectMediaRelay(item, options = {}) {
       });
       const winnerSource = candidates[winner.index];
       if (winnerSource && lastReportedUrl !== winnerSource.url) report(winnerSource, 'trying');
-      applyStreamCandidate(item, winner.candidate, addresses);
+      applyStreamCandidate(item, winner.candidate, savedAddresses);
       return winner.relay;
     } catch (raceError) {
       if (settings.signal?.aborted) throw abortError(settings.signal.reason);
@@ -757,7 +761,7 @@ export async function connectMediaRelay(item, options = {}) {
     const retryController = new AbortController();
     try {
       const winner = await attempt(candidates[0], 0, retryController, false, true);
-      applyStreamCandidate(item, winner.candidate, addresses);
+      applyStreamCandidate(item, winner.candidate, savedAddresses);
       return winner.relay;
     } catch (retryError) {
       if (retryError?.name === 'AbortError' && settings.signal?.aborted) throw retryError;

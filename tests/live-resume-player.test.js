@@ -46,7 +46,7 @@ function liveItem(id, overrides = {}) {
   };
 }
 
-async function setup(t, { storage = new MemoryStorage(), prepareDom } = {}) {
+async function setup(t, { storage = new MemoryStorage(), prepareDom, allowBrokenNext = true } = {}) {
   t.mock.method(console, 'warn', () => {});
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const previous = {
@@ -122,6 +122,10 @@ async function setup(t, { storage = new MemoryStorage(), prepareDom } = {}) {
   });
   player = await import(`../src/lib/player.js?liveResume=${Date.now()}-${Math.random()}`);
   player.initPlayer();
+  if (allowBrokenNext) {
+    const unregisterBrokenNext = player.registerBrokenNextProvider(() => true);
+    t.after(unregisterBrokenNext);
+  }
   await settle();
   const audio = elements['audio-el'];
   const tick = async (ms) => { t.mock.timers.tick(ms); await settle(); };
@@ -1231,5 +1235,21 @@ test('a reconnect that plays without progress gives the backup a turn after prob
   assert.equal(net.urls.length, 2, 'a brief hiccup does not abandon the main address');
   await walk(tick, 10_000);
   assert.deepEqual(net.urls, [item.stream_url, item.stream_url, backup]);
+  player.stop();
+});
+
+test('Try next stays hidden during reconnect and failure when no provider can advance', { timeout: TEST_TIMEOUT_MS }, async (t) => {
+  const { player, elements, tick, playThenDrop } = await setup(t, { allowBrokenNext: false });
+  await playThenDrop(liveItem('alone'));
+  assert.equal(sourceText(elements), RECONNECTING_TEXT);
+  assert.equal(elements['player-next-broken'].hidden, true, 'hidden while reconnecting without a provider');
+
+  const unregister = player.registerBrokenNextProvider(() => true);
+  assert.equal(elements['player-next-broken'].hidden, false, 'appears once a provider can advance');
+  unregister();
+  assert.equal(elements['player-next-broken'].hidden, true, 'hides again when the provider leaves');
+
+  await tick(2000);
+  assert.equal(elements['player-next-broken'].hidden, true);
   player.stop();
 });

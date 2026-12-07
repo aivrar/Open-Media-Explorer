@@ -1,7 +1,9 @@
 import { randomOne } from '../lib/search.js';
 import { playlistBadgeName } from '../lib/playlists.js';
 import { SOURCES, getSourceLabel } from '../lib/sources.js';
-import { getPlaybackActionCount, playItem } from '../lib/player.js';
+import {
+  getPlaybackActionCount, playItem, registerBrokenNextProvider, syncBrokenNextVisibility,
+} from '../lib/player.js';
 import { catalogScheduler, CATALOG_PRIORITY } from '../lib/catalog-scheduler.js';
 import { isContentAllowed } from '../lib/content-rating.js';
 import { didNotPlayNote } from '../lib/did-not-play-view.js';
@@ -275,6 +277,7 @@ export function mountSurprise(host, {
     }
     syncTimingUi();
     syncAutoTimer();
+    syncBrokenNextVisibility();
   }
 
   function selectionText(item) {
@@ -288,6 +291,7 @@ export function mountSurprise(host, {
     const picked = isSwitchOn() && lastPick && current?.id === lastPick.id && current.source === lastPick.source;
     if (!picked) lastPick = null;
     status.textContent = picked ? selectionText(lastPick) : '';
+    syncBrokenNextVisibility();
   }
 
   function activeFilterTypes() {
@@ -410,6 +414,7 @@ export function mountSurprise(host, {
         lastPick = { ...chosen };
         lastSource = chosen.source;
         status.textContent = selectionText(chosen);
+        syncBrokenNextVisibility();
         armConnectWatchdog(lastPick);
         play(lastPick).catch(() => {});
       } else {
@@ -430,6 +435,9 @@ export function mountSurprise(host, {
   }
 
   nextBtn.addEventListener('click', () => { surprise(); });
+  const unregisterBrokenNext = registerBrokenNextProvider((item) => (
+    isActive() && Boolean(lastPick) && (item?.id || getCurrentItem()?.id) === lastPick.id
+  ));
   const unsubscribe = subscribe('player-broken-next', () => {
     if (isActive() && lastPick && getCurrentItem()?.id === lastPick.id) surprise({ autoSkip: true });
   });
@@ -480,6 +488,7 @@ export function mountSurprise(host, {
       autoTimer.destroy();
       cancelRequest?.();
       cancelRequest = null;
+      unregisterBrokenNext();
       unsubscribe();
       unsubscribeFailed();
       unsubscribeItem();

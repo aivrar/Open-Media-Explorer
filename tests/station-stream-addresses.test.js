@@ -10,14 +10,15 @@ import { markDidNotPlay, didNotPlayAt, forgetLoadedDidNotPlay } from '../src/lib
 import {
   forgetLoadedPlayedStreams, lastPlayedStationAddress, rememberPlayedStationAddress, rememberPlayedStream, stationStreamLabel,
 } from '../src/lib/played-streams.js';
-import { addFavorite, clearCache, emit, getState, removeFavorite } from '../src/lib/state.js';
+import { addFavorite, clearCache, emit, getState, removeFavorite, setCurrentItem } from '../src/lib/state.js';
+import { resetControlSession } from '../src/lib/capture-client.js';
 import { importPlaylistFile, playlistForStream, removePlaylist } from '../src/lib/playlists.js';
 import { MAX_STATION_STREAM_BYTES, stationStreamAddresses, stationStreamNotes, streamSourceNote, STATION_STREAMS_KEY } from '../src/lib/station-stream-addresses.js';
 import { saveStationStreams } from '../src/lib/station-stream-edit.js';
 import { refreshFailoverBadge } from '../src/modes/library/render.js';
 import { ui } from '../src/modes/library/shell-refs.js';
 import { view } from '../src/modes/library/state.js';
-import { FakeElement } from './helpers/fake-dom.js';
+import { createPlayerDom, FakeElement } from './helpers/fake-dom.js';
 
 const original = 'https://station.example/live.mp3';
 const replacement = 'http://station.example/new.aac';
@@ -302,6 +303,7 @@ test('the editor supports ownership, cancel, adding, reordering, removing, and r
   assert.deepEqual(controls.children.map((node) => [
     node.tagName, node.getAttribute('aria-label'), node.getAttribute('title'),
   ]), [
+    ['BUTTON', 'Play backup 2', 'Play this backup stream directly'],
     ['BUTTON', 'Move backup 2 up', 'Move up'],
     ['BUTTON', 'Move backup 2 down', 'Move down'],
     ['BUTTON', 'Remove backup 2', 'Remove backup'],
@@ -559,4 +561,211 @@ test('only the active Library card gets the temporary backup badge and it clears
   refreshFailoverBadge(null);
   assert.equal(card.__thumb.children[1].removed, true);
   assert.equal(neighbor.__thumb.children.length, 0);
+});
+
+test('backup Play button plays that exact backup URL without changing saved addresses and tracks URL validity', async (t) => {
+  setup(t);
+  const previous = globalThis.document;
+  globalThis.document = { createElement: (tag) => Object.assign(new FakeElement('', tag), {
+    replaceChildren() { this.children = []; },
+    focus() {},
+  }) };
+  t.after(() => { globalThis.document = previous; });
+
+  addFavorite(station);
+  await saveStationStreams(station, { main: replacement, backups: [backup1, backup2] }, { request: async () => {} });
+  const played = [];
+  const editor = createStreamAddressEditor(station, {
+    save: (item, values) => saveStationStreams(item, values, { request: async () => {} }),
+    play: async (item, options) => { played.push([item.id, options]); },
+  });
+  t.after(() => editor.destroy());
+  const find = (node, match) => match(node) ? node : node.children.map((child) => find(child, match)).find(Boolean);
+  const button = (name) => find(editor.form, (node) => node.tagName === 'BUTTON' && node.textContent === name);
+  const byAria = (name) => find(editor.form, (node) => node.getAttribute('aria-label') === name);
+  const click = (node) => node.dispatchEvent(new Event('click'));
+
+  click(editor.button);
+  const play1 = byAria('Play backup 1');
+  const play2 = byAria('Play backup 2');
+  assert.equal(play1.disabled, false);
+  assert.equal(play2.disabled, false);
+
+  // Clicking Play on backup 2 plays that exact URL without reordering saved addresses.
+  click(play2);
+  assert.deepEqual(played, [[station.id, { directStreamUrl: backup2 }]]);
+  assert.deepEqual(stationStreamAddresses(station), { main: replacement, backups: [backup1, backup2], ordered: true });
+
+  // Add a blank backup row: Play starts disabled, stays disabled for invalid URLs, enables for valid unsaved URLs.
+  click(button('Add backup'));
+  const backup3Input = byAria('Backup address 3');
+  const play3 = byAria('Play backup 3');
+  assert.equal(play3.disabled, true);
+
+  backup3Input.value = 'not-a-url';
+  editor.form.dispatchEvent(new Event('input'));
+  assert.equal(play3.disabled, true);
+  click(play3);
+  assert.equal(played.length, 1);
+
+  backup3Input.value = 'ftp://backup.example/three';
+  editor.form.dispatchEvent(new Event('input'));
+  assert.equal(play3.disabled, true);
+
+  const unsavedBackup = 'https://backup.example/unsaved-three';
+  backup3Input.value = `  ${unsavedBackup}  `;
+  editor.form.dispatchEvent(new Event('input'));
+  assert.equal(play3.disabled, false);
+  click(play3);
+  assert.deepEqual(played.at(-1), [station.id, { directStreamUrl: unsavedBackup }]);
+  assert.deepEqual(stationStreamAddresses(station), { main: replacement, backups: [backup1, backup2], ordered: true });
+});
+
+test('Main Remove button promotes the first non-empty backup in one click and clears cleanly when no backups exist', async (t) => {
+  setup(t);
+  const previous = globalThis.document;
+  globalThis.document = { createElement: (tag) => Object.assign(new FakeElement('', tag), {
+    replaceChildren() { this.children = []; },
+    focus() {},
+  }) };
+  t.after(() => { globalThis.document = previous; });
+
+  addFavorite(station);
+  await saveStationStreams(station, {
+    main: original,
+    backups: [backup1, backup2],
+    notes: { [backup1]: 'First feed', [backup2]: 'Second feed' },
+  }, { request: async () => {} });
+
+  const editor = createStreamAddressEditor(station, {
+    save: (item, values) => saveStationStreams(item, values, { request: async () => {} }),
+  });
+  t.after(() => editor.destroy());
+  const find = (node, match) => match(node) ? node : node.children.map((child) => find(child, match)).find(Boolean);
+  const button = (name) => find(editor.form, (node) => node.tagName === 'BUTTON' && node.textContent === name);
+  const byAria = (name) => find(editor.form, (node) => node.getAttribute('aria-label') === name);
+  const main = find(editor.form, (node) => node.getAttribute('id') === 'library-detail-main-stream-address');
+  const click = (node) => node.dispatchEvent(new Event('click'));
+  const submit = async () => {
+    editor.form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  click(editor.button);
+  const removeMain = byAria('Remove main address');
+  assert.equal(removeMain.getAttribute('title'), 'Remove primary stream address');
+  assert.equal(removeMain.disabled, false);
+  assert.equal(button('Restore original').hidden, true);
+
+  // Removing Main with backups promotes Backup 1 into Main and leaves Backup 2 as Backup 1.
+  click(removeMain);
+  assert.equal(main.value, backup1);
+  assert.equal(byAria('Backup address 1').value, backup2);
+  assert.equal(byAria('Backup address 2'), undefined);
+  assert.equal(button('Restore original').hidden, false);
+  assert.equal(removeMain.disabled, false);
+
+  await submit();
+  assert.deepEqual(stationStreamAddresses(station), { main: backup1, backups: [backup2], ordered: true });
+  assert.equal(streamSourceNote(station, backup2), 'Second feed');
+
+  // If Backup 1 is blank and Backup 2 has a URL, Remove promotes Backup 2 into Main.
+  click(editor.button);
+  byAria('Backup address 1').value = '';
+  click(button('Add backup'));
+  byAria('Backup address 2').value = replacement;
+  editor.form.dispatchEvent(new Event('input'));
+  click(removeMain);
+  assert.equal(main.value, replacement);
+  assert.equal(byAria('Backup address 1').value, '');
+  assert.equal(byAria('Backup address 2'), undefined);
+
+  // Removing Main when only blank backups (or no backups) remain clears Main and disables Remove.
+  click(removeMain);
+  assert.equal(main.value, '');
+  assert.equal(removeMain.disabled, true);
+  assert.equal(button('Restore original').hidden, false);
+
+  // Typing into Main re-enables Remove; clearing it disables Remove again.
+  main.value = replacement;
+  editor.form.dispatchEvent(new Event('input'));
+  assert.equal(removeMain.disabled, false);
+  main.value = '   ';
+  editor.form.dispatchEvent(new Event('input'));
+  assert.equal(removeMain.disabled, true);
+
+  // Restoring original brings back the original URL and re-enables Remove.
+  click(button('Restore original'));
+  assert.equal(main.value, original);
+  assert.equal(removeMain.disabled, false);
+});
+
+test('playItem with directStreamUrl plays the requested backup URL directly and lights up playingStationAddress', async (t) => {
+  setup(t);
+  t.mock.method(console, 'warn', () => {});
+  const previous = {
+    document: globalThis.document,
+    window: globalThis.window,
+    fetch: globalThis.fetch,
+    sessionStorage: Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage'),
+    navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator'),
+  };
+  const { elements, document } = createPlayerDom();
+  document.visibilityState = 'visible';
+  const win = new EventTarget();
+  win.setTimeout = () => 0;
+  win.clearTimeout = () => {};
+  globalThis.document = document;
+  globalThis.window = win;
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: memoryStorage() });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+
+  const registeredUrls = [];
+  const apiResponse = (status, payload) => new Response(JSON.stringify(payload), {
+    status, headers: { 'content-type': 'application/json' },
+  });
+  globalThis.fetch = async (path, options = {}) => {
+    if (path === '/api/v1/session') return apiResponse(200, { ok: true, data: { token: 'direct-backup-token' }, error: null });
+    if (path === '/api/v1/media/register' && options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      registeredUrls.push(body.url);
+      const id = `direct_media_${String(registeredUrls.length).padStart(12, '0')}`;
+      return apiResponse(201, { ok: true, data: { media_id: id, relay_url: `/api/v1/media/${id}` }, error: null });
+    }
+    if (String(path).endsWith('/expire')) return apiResponse(202, { ok: true, data: { state: 'expired' }, error: null });
+    if (String(path).startsWith('/api/v1/media/direct_media_')) {
+      return new Response('', { status: 206, headers: { 'content-type': 'audio/mpeg' } });
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  };
+  resetControlSession();
+  const player = await import(`../src/lib/player.js?directbackup=${Date.now()}-${Math.random()}`);
+  player.initPlayer();
+  t.after(() => {
+    try { player.stop(); } catch (_) {}
+    setCurrentItem(null);
+    resetControlSession();
+    globalThis.document = previous.document;
+    globalThis.window = previous.window;
+    globalThis.fetch = previous.fetch;
+    if (previous.sessionStorage) Object.defineProperty(globalThis, 'sessionStorage', previous.sessionStorage);
+    else delete globalThis.sessionStorage;
+    if (previous.navigator) Object.defineProperty(globalThis, 'navigator', previous.navigator);
+    else delete globalThis.navigator;
+  });
+
+  addFavorite(station);
+  await saveStationStreams(station, { main: replacement, backups: [backup1, backup2] }, { request: async () => {} });
+
+  await player.playItem(station, { directStreamUrl: backup2 });
+  assert.deepEqual(registeredUrls, [backup2]);
+  assert.deepEqual(stationStreamAddresses(station), { main: replacement, backups: [backup1, backup2], ordered: true });
+  elements['audio-el'].paused = false;
+  elements['audio-el'].dispatchEvent(new Event('playing'));
+  assert.equal(player.playingStationAddress(station), 2);
+
+  // A subsequent normal play still starts from the saved Main address.
+  registeredUrls.length = 0;
+  await player.playItem(station);
+  assert.equal(registeredUrls[0], replacement);
 });

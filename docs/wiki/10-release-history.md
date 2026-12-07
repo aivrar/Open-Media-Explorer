@@ -4,6 +4,38 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.30 (2026-12-07)
+
+**Stream URL sidebar quick-play & one-click primary delete (Discussion #8):** added a **`Play`**
+button on every backup address row in the Library detail **Stream address...** editor so users can
+test or play any backup stream URL directly (including unsaved valid edits) without reordering
+saved streams or falling back to Main, with live **`Playing now`** badge support
+(`src/modes/library/stream-addresses.js`, `src/lib/player.js`, `src/lib/media-failover.js`,
+`src/styles/library.css`); and added a one-click **`Remove`** button beside the **`Main address`**
+field that deletes the primary stream URL and automatically promotes the first non-empty backup
+into Main (or clears Main cleanly when no backups remain), while keeping **`Restore original`**
+available before saving. **Computer tab folder breadcrumbs long-name overflow fix (Issue #6):**
+fixed Computer folder breadcrumb pills wrapping to 2-3 lines and bleeding clipped text into the
+bottom button padding when folder names are long; breadcrumbs now render as crisp single-line
+truncated pills (`24ch` parent crumbs, `36ch` current folder) with full path/name tooltips on
+hover, plus defensive `grid-template-columns: minmax(0, 1fr)` on `.computer-card-body`
+(`src/styles/computer.css`). **Broken/reconnecting `"Try next"` button accuracy (Issue #6):** hid
+`#player-next-broken` (**"Try next"**) whenever no active mode or list has a distinct next playable
+item (such as Now Playing without Surprise Me active, Visualizer, Browser, single-item filtered
+lists, or Tuner with fewer than 2 stations), and fixed Library `tryNext()` so it resolves the
+active item reliably and never loops onto the same broken item (`src/lib/player.js`,
+`src/modes/library/index.js`, `src/modes/library/render.js`, `src/modes/tuner.js`,
+`src/modes/now-playing-surprise.js`). **Online HLS VOD subtitles & stale caption cleanup
+(Issue #6):** fixed online HLS VOD subtitle selection where `English` could remain clickable yet
+show no captions by guarding `stream-captions.js` `sync()` against re-entrancy, setting
+`hls.subtitleDisplay = true` before assigning `hls.subtitleTrack`, broadening `hlsIndex` matching
+(ISO 639-2/639-1 codes, language-name labels, single-track fallback, and SDH WebVTT `captions`
+tracks), suppressing stale leftover `TextTrack`s from prior streams on subtitle-free VOD content,
+wiring `SUBTITLE_TRACK_LOADED`, and raising `MAX_CHILDREN_PER_ROOT` (`4096` -> `12288`) and
+`MAX_REGISTRATIONS` (`8192` -> `24576`) in `worldmedia_media.py` so long VOD HLS movies with video,
+audio, and WebVTT subtitles do not hit `HLS_CHILD_LIMIT`.
+[Release notes](../RELEASE_NOTES_0.2.30.md)
+
 ## v0.2.29 (2026-12-07)
 
 **Computer subtitle activation & embedded MKV ASS/SRT reliability (Issue #6):** fixed embedded

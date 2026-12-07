@@ -1452,6 +1452,40 @@ class DashAllOrNothingTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, "HLS_CHILD_LIMIT")
             self.assertEqual(self.snapshot(), before)  # Listing times included.
 
+    def test_full_length_vod_hls_with_video_audio_and_vtt_subtitles_fits_under_child_limit(self) -> None:
+        self.assertGreaterEqual(MAX_CHILDREN_PER_ROOT, 12288)
+        master = (
+            "#EXTM3U\n"
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",URI="audio/en.m3u8?jwt=1"\n'
+            '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",URI="subs/en.m3u8?jwt=1"\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=2500000,AUDIO="aud",SUBTITLES="subs"\n'
+            "video/high.m3u8?jwt=1\n"
+        )
+        rewritten_master = rewrite_hls_manifest(master, self.root.url, self.root, self.registry)
+        self.assertEqual(rewritten_master.count("/api/v1/media/"), 3)
+        subs_entry = next(e for e in self.registry._entries.values() if "subs/en.m3u8" in e.url)
+        self.assertEqual(subs_entry.media_type, "hls")
+
+        def vod_playlist(prefix: str, ext: str, count: int) -> str:
+            return (
+                "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n"
+                "#EXT-X-PLAYLIST-TYPE:VOD\n"
+                + "".join(f"#EXTINF:4.0,\n{prefix}{i}.{ext}\n" for i in range(count))
+                + "#EXT-X-ENDLIST\n"
+            )
+
+        # 2,500 video + 2,500 audio + 2,500 WebVTT subtitle segments = 7,503 permanent children (> old 4,096 cap).
+        rewrite_hls_manifest(vod_playlist("v", "ts", 2500), "http://fixture.test/hls/video/high.m3u8?jwt=1", self.root, self.registry)
+        rewrite_hls_manifest(vod_playlist("a", "aac", 2500), "http://fixture.test/hls/audio/en.m3u8?jwt=1", self.root, self.registry)
+        rewritten_subs = rewrite_hls_manifest(
+            vod_playlist("sub", "vtt", 2500),
+            "http://fixture.test/hls/subs/en.m3u8?jwt=1",
+            subs_entry,
+            self.registry,
+        )
+        self.assertEqual(rewritten_subs.count(".vtt\n"), 2500)
+        self.assertEqual(self.registry._root_child_counts[self.root.token], 7503)
+
 
 if __name__ == "__main__":
     unittest.main()

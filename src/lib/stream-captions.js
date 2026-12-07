@@ -8,6 +8,102 @@
 
 let languageNames = null;
 
+const ISO_639_2_TO_1 = {
+  ara: 'ar', ces: 'cs', chi: 'zh', cze: 'cs', dan: 'da', deu: 'de', dut: 'nl',
+  ell: 'el', eng: 'en', fin: 'fi', fra: 'fr', fre: 'fr', ger: 'de', gre: 'el',
+  heb: 'he', hin: 'hi', hun: 'hu', ind: 'id', ita: 'it', jpn: 'ja', kor: 'ko',
+  nld: 'nl', nor: 'no', pol: 'pl', por: 'pt', ron: 'ro', rum: 'ro', rus: 'ru',
+  spa: 'es', swe: 'sv', tha: 'th', tur: 'tr', ukr: 'uk', vie: 'vi', zho: 'zh',
+};
+
+function normalizeLang(code) {
+  const raw = typeof code === 'string' ? code.trim().toLowerCase().replace(/_/g, '-') : '';
+  if (!raw) return '';
+  const primary = raw.split('-')[0];
+  return ISO_639_2_TO_1[primary] || primary;
+}
+
+function langsCompatible(a, b) {
+  if (!a || !b) return true;
+  return normalizeLang(a) === normalizeLang(b);
+}
+
+function isCea608Track(track) {
+  return Boolean(track && (track.textTrack1 || track.textTrack2 || track.textTrack3 || track.textTrack4));
+}
+
+function isCaptionsCharacteristics(item) {
+  const value = String(item?.characteristics || item?.attrs?.CHARACTERISTICS || '');
+  return /transcribes-spoken-dialog/i.test(value) && /describes-music-and-sound/i.test(value);
+}
+
+function matchHlsSubtitleIndex(track, hlsList, usedIndices, candidateTrackCount) {
+  if (!hlsList.length) return -1;
+  const eligible = (item, idx) => {
+    if (usedIndices.has(idx)) return false;
+    if (track.kind === 'subtitles') return true;
+    return track.kind === 'captions' && !isCea608Track(track) && isCaptionsCharacteristics(item);
+  };
+  const tLabel = String(track.label || '').trim().toLowerCase();
+  const tLang = String(track.language || '').trim().toLowerCase();
+  const tNorm = normalizeLang(tLang);
+  const tDisplay = tLang ? languageLabel(tLang).trim().toLowerCase() : '';
+  const find = (predicate) => hlsList.findIndex((item, idx) => eligible(item, idx) && predicate(item));
+
+  // 1. Exact name with exact language, then compatible language (e.g. en / eng / en-US).
+  let idx = find((item) => {
+    const name = String(item?.name || '').trim().toLowerCase();
+    const lang = String(item?.lang || '').trim().toLowerCase();
+    return Boolean(tLabel && name && tLabel === name && tLang && lang && tLang === lang);
+  });
+  if (idx >= 0) return idx;
+
+  idx = find((item) => {
+    const name = String(item?.name || '').trim().toLowerCase();
+    const lang = String(item?.lang || '').trim().toLowerCase();
+    return Boolean(tLabel && name && tLabel === name && langsCompatible(tLang, lang));
+  });
+  if (idx >= 0) return idx;
+
+  // 2. Exact name when one side omits language.
+  idx = find((item) => {
+    const name = String(item?.name || '').trim().toLowerCase();
+    const lang = String(item?.lang || '').trim().toLowerCase();
+    return Boolean(tLabel && name && tLabel === name && (!tLang || !lang));
+  });
+  if (idx >= 0) return idx;
+
+  // 3. Matching primary language with empty label or display-name / code label (e.g. "English" vs "en").
+  idx = find((item) => {
+    const name = String(item?.name || '').trim().toLowerCase();
+    const lang = String(item?.lang || '').trim().toLowerCase();
+    const iNorm = normalizeLang(lang);
+    const iDisplay = lang ? languageLabel(lang).trim().toLowerCase() : '';
+    const nameDisplay = name ? languageLabel(name).trim().toLowerCase() : '';
+    if (tNorm && iNorm && tNorm === iNorm) {
+      return !tLabel || !name
+        || tLabel === iDisplay || tLabel === nameDisplay
+        || name === tDisplay || normalizeLang(tLabel) === iNorm || normalizeLang(name) === tNorm;
+    }
+    return Boolean(!tLang && tLabel && ((iDisplay && tLabel === iDisplay) || (nameDisplay && tLabel === nameDisplay)));
+  });
+  if (idx >= 0) return idx;
+
+  // 4. Same normalized primary language fallback.
+  idx = find((item) => {
+    const lang = String(item?.lang || '').trim().toLowerCase();
+    const iNorm = normalizeLang(lang);
+    return Boolean(tNorm && iNorm && tNorm === iNorm);
+  });
+  if (idx >= 0) return idx;
+
+  // 5. Single eligible track paired with a single HLS subtitle track.
+  if (candidateTrackCount === 1 && hlsList.length === 1 && eligible(hlsList[0], 0)) {
+    return 0;
+  }
+  return -1;
+}
+
 function languageLabel(code) {
   const trimmed = typeof code === 'string' ? code.trim() : '';
   if (!trimmed) return '';
@@ -65,6 +161,11 @@ export function describeCaptionTracks(tracks, hlsSubtitleTracks = null) {
   for (const label of labels) finalCounts.set(label, (finalCounts.get(label) || 0) + 1);
   const seen = new Map();
   const hlsList = Array.isArray(hlsSubtitleTracks) ? hlsSubtitleTracks : [];
+  const hasCaptionsHls = hlsList.some((item) => isCaptionsCharacteristics(item));
+  const candidateTrackCount = tracks.filter((track) => (
+    track.kind === 'subtitles' || (hasCaptionsHls && track.kind === 'captions' && !isCea608Track(track))
+  )).length;
+  const usedHlsIndices = new Set();
 
   return tracks.map((track, index) => {
     let label = labels[index];
@@ -73,17 +174,8 @@ export function describeCaptionTracks(tracks, hlsSubtitleTracks = null) {
       seen.set(label, num);
       label = `${label} (${num})`;
     }
-    let hlsIndex = -1;
-    if (track.kind === 'subtitles' && hlsList.length) {
-      const tLabel = String(track.label || '').trim().toLowerCase();
-      const tLang = String(track.language || '').trim().toLowerCase();
-      hlsIndex = hlsList.findIndex((item) => {
-        const name = String(item?.name || '').trim().toLowerCase();
-        const lang = String(item?.lang || '').trim().toLowerCase();
-        if (tLabel && name && tLabel === name && (!tLang || !lang || tLang === lang)) return true;
-        return Boolean(tLang && lang && tLang === lang && !tLabel);
-      });
-    }
+    const hlsIndex = matchHlsSubtitleIndex(track, hlsList, usedHlsIndices, candidateTrackCount);
+    if (hlsIndex >= 0) usedHlsIndices.add(hlsIndex);
     return {
       id: `stream:${index}:${track.kind}:${track.id || track.label || track.language || index}`,
       track,
@@ -101,7 +193,7 @@ export function pickSingleCaption(showing, preferredId = '') {
     const keep = showing.find((entry) => entry.id === preferredId);
     if (keep) return keep;
   }
-  return showing.find((entry) => entry.track.kind === 'subtitles') || showing[0];
+  return showing.find((entry) => entry.track.kind === 'subtitles' || entry.hlsIndex >= 0) || showing[0];
 }
 
 function normalizedCueText(cue) {
@@ -159,6 +251,27 @@ export function createStreamCaptions(video, { onChoices = () => {}, onSelect = (
   let applying = false;
   let lastChoicesKey = '';
   const watchedTracks = new Set();
+  const staleTracks = new WeakSet();
+
+  function activeCaptionTracks() {
+    const all = listCaptionTracks(video);
+    const hlsList = Array.isArray(hls?.subtitleTracks) ? hls.subtitleTracks : [];
+    const result = [];
+    for (const track of all) {
+      if (staleTracks.has(track)) {
+        const hasCues = Boolean(track.cues && track.cues.length > 0);
+        const revivedByHls = hlsList.length > 0
+          && matchHlsSubtitleIndex(track, hlsList, new Set(), 0) >= 0;
+        if (hasCues || track.mode === 'showing' || revivedByHls) {
+          staleTracks.delete(track);
+        } else {
+          continue;
+        }
+      }
+      result.push(track);
+    }
+    return result;
+  }
 
   function onCueChange(event) {
     if (!active) return;
@@ -212,11 +325,18 @@ export function createStreamCaptions(video, { onChoices = () => {}, onSelect = (
       }
       if (hls) {
         if (chosen && chosen.hlsIndex >= 0) {
-          if (hls.subtitleTrack !== chosen.hlsIndex) hls.subtitleTrack = chosen.hlsIndex;
           hls.subtitleDisplay = true;
-        } else {
+          if (hls.subtitleTrack !== chosen.hlsIndex) hls.subtitleTrack = chosen.hlsIndex;
+          for (const entry of entries) {
+            const want = chosen === entry ? 'showing' : 'disabled';
+            if (entry.track.mode !== want) entry.track.mode = want;
+          }
+        } else if (!chosen) {
           hls.subtitleDisplay = false;
           if (hls.subtitleTrack !== -1) hls.subtitleTrack = -1;
+        } else if (hls.subtitleTrack !== -1) {
+          hls.subtitleDisplay = false;
+          hls.subtitleTrack = -1;
         }
       }
       if (dash?.player && !chosen && typeof dash.player.setTextTrack === 'function') {
@@ -228,8 +348,8 @@ export function createStreamCaptions(video, { onChoices = () => {}, onSelect = (
   }
 
   function sync() {
-    if (!active) return;
-    entries = describeCaptionTracks(listCaptionTracks(video), hls?.subtitleTracks);
+    if (!active || applying) return;
+    entries = describeCaptionTracks(activeCaptionTracks(), hls?.subtitleTracks);
     watchTracks();
     if (!entries.length) {
       selectedId = '';
@@ -260,7 +380,7 @@ export function createStreamCaptions(video, { onChoices = () => {}, onSelect = (
 
   function onNativeChange() {
     if (!active || applying) return;
-    entries = describeCaptionTracks(listCaptionTracks(video), hls?.subtitleTracks);
+    entries = describeCaptionTracks(activeCaptionTracks(), hls?.subtitleTracks);
     watchTracks();
     const showing = entries.filter((entry) => entry.track.mode === 'showing');
     userPicked = true;
@@ -275,13 +395,19 @@ export function createStreamCaptions(video, { onChoices = () => {}, onSelect = (
     publish();
   }
 
-  function onTrackListChange() {
+  function onTrackAdd(event) {
+    if (event?.track) staleTracks.delete(event.track);
     if (!active || applying) return;
     sync();
   }
 
-  video?.textTracks?.addEventListener?.('addtrack', onTrackListChange);
-  video?.textTracks?.addEventListener?.('removetrack', onTrackListChange);
+  function onTrackRemove() {
+    if (!active || applying) return;
+    sync();
+  }
+
+  video?.textTracks?.addEventListener?.('addtrack', onTrackAdd);
+  video?.textTracks?.addEventListener?.('removetrack', onTrackRemove);
   video?.textTracks?.addEventListener?.('change', onNativeChange);
 
   function select(value) {
@@ -318,6 +444,14 @@ export function createStreamCaptions(video, { onChoices = () => {}, onSelect = (
     const wasActive = active;
     active = false;
     unwatchTracks();
+    if (wasActive) {
+      for (const track of listCaptionTracks(video)) {
+        staleTracks.add(track);
+        if (track.mode !== 'disabled') {
+          try { track.mode = 'disabled'; } catch (_) {}
+        }
+      }
+    }
     hls = null;
     dash = null;
     entries = [];

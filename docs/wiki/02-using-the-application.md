@@ -324,7 +324,13 @@ with their custom names, edited addresses and backups.
 
 Open a station in **Favorites** or **My Playlists** and press **Stream
 address...** in its details. Edit the main address or add up to five
-**Backup addresses**. Press **Up** on the first backup to make it the main
+**Backup addresses**. Press **Play** on any backup row to test or play that
+backup URL directly (including unsaved valid edits) without reordering saved
+streams or falling back to Main; the row updates with a live **Playing now**
+badge. Press **Remove** beside **Main address** to delete the primary stream
+URL and automatically promote the first non-empty backup into Main (or clear
+Main cleanly when no backups remain), while keeping **Restore original**
+available before saving. Press **Up** on the first backup to make it the main
 address. The app remembers stream format and quality until the main address
 changes. World Media validates public HTTP and HTTPS addresses before saving.
 If the main address fails to start, the app tries the backups in order.
@@ -377,7 +383,9 @@ show:
 
 - title and description;
 - source, country, language, tags, year, and license;
-- **Play** or **Try next** behavior for live candidates;
+- **Play** or **Try next** behavior for live candidates (the player bar hides
+  **Try next** automatically when no distinct next playable item exists in the
+  current mode or filtered list);
 - **Download** when a finite original is available;
 - **Record audio/video** when the item is live and FFmpeg is ready;
 - a link to the provider's **Source** page.
@@ -622,7 +630,9 @@ or drive letter change.
 
 Music and Video **Folders** show picture tiles. They pick the folder's own
 picture, a track's cover or a subfolder's picture, in that order. Rescan
-folders scanned earlier to fill in the pictures.
+folders scanned earlier to fill in the pictures. Folder breadcrumbs keep long
+names on a single truncated line (`24ch` for parent folders, `36ch` for the
+current folder) with full path/name tooltips on hover.
 
 Folder and album covers are cached on disk, so they show at once on repeat
 visits. A drive or share that is not connected keeps showing its cached
@@ -667,10 +677,12 @@ FFmpeg pair or confirm the install in Settings.
 [FFmpeg management](04-playback-eq-downloads-recording.md#ffmpeg-management)
 
 Open **Subtitles** in the player bar to choose text subtitles. The app reads
-.srt, .vtt and .ass files beside the film or in a **Subs** folder, and embedded
+.srt, .vtt and .ass files beside the film or in a **Subs** folder, embedded
 text subtitles inside MKV and MP4 containers (including legacy non-UTF-8
 encodings such as Windows-1252, CP1251, and CP1250, ASS line-break quirks, and
-converted HLS video playback). **C** turns subtitles on or off. Picture-based
+converted HLS video playback), and WebVTT/SDH caption tracks on online HLS VOD
+movies (clearing stale tracks when switching to subtitle-free streams). **C**
+turns subtitles on or off. Picture-based
 DVD and Blu-ray subtitles are unavailable. Use **Audio** to switch sound
 tracks, such as stereo, 5.1, another language or commentary. The app remembers
 your choices per film and by language.

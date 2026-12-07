@@ -9,7 +9,7 @@ import {
 } from './state.js';
 import { loadAdapter } from './sources.js';
 import { postSilent } from './http.js';
-import { isComputerItem } from './item-model.js';
+import { isComputerItem, safeExternalUrl } from './item-model.js';
 import { isComputerMusic, levellingMode, levellingPreamp } from './computer-levelling.js';
 import { bindComputerTracks } from './computer-tracks.js';
 import { isTabShown } from './top-tabs.js';
@@ -108,6 +108,8 @@ let elements = null;
 let browserSeeking = false;
 let playerSilent = false;
 let playbackProblem = null;
+const brokenNextProviders = new Set();
+let unsubBrokenNext = [];
 let pendingPlay = null;
 let mediaPriorityActive = false;
 let playAttemptToken = 0;
@@ -268,6 +270,7 @@ function newPlaySession(token) {
     token,
     addressSignature: '',
     orderedAddresses: false,
+    directStreamUrl: '',
     candidate: null,
     played: false, // the playhead really moved forward 1 s after a `playing` event
     lastTime: null, // playhead at the last sample; null until `playing`
@@ -334,6 +337,7 @@ const liveResume = createLiveResume({
   onRecovered: () => {
     reconnectItem = null;
     reconnectStatus = '';
+    syncBrokenNextVisibility();
     // The ordinary stall watchdog resumes after reconnect probation.
     watchForStall();
   },
@@ -1240,6 +1244,31 @@ function reportUnplayable(item) {
   emit('media-unplayable', { itemId: item?.id || '' });
 }
 
+function canOfferBrokenNext() {
+  if (!currentItem || isComputerItem(currentItem)) return false;
+  for (const canHandle of brokenNextProviders) {
+    try {
+      if (canHandle(currentItem)) return true;
+    } catch (_) {}
+  }
+  return false;
+}
+
+export function syncBrokenNextVisibility() {
+  if (!elements?.nextBroken) return;
+  const wantsNext = Boolean((playbackProblem && playbackProblem.showNext) || reconnectStatus);
+  elements.nextBroken.hidden = !wantsNext || !canOfferBrokenNext();
+}
+
+export function registerBrokenNextProvider(canHandle) {
+  if (typeof canHandle !== 'function') return () => {};
+  brokenNextProviders.add(canHandle);
+  syncBrokenNextVisibility();
+  return () => {
+    if (brokenNextProviders.delete(canHandle)) syncBrokenNextVisibility();
+  };
+}
+
 function showBrokenState(msg, { showNext = true, retry = false } = {}) {
   finishStreamAttempt('failed');
   const app = $('app');
@@ -1257,7 +1286,7 @@ function showBrokenState(msg, { showNext = true, retry = false } = {}) {
   setSourceLine(reconnectStatus || msg || 'This stream could not be played', { status: true });
   playbackProblem = { message: msg, showNext, retry: retry === true };
   setMediaPriority(false);
-  elements.nextBroken.hidden = isComputerItem(currentItem) || !showNext;
+  syncBrokenNextVisibility();
   const active = getActiveEl();
   if (active && !active.paused) {
     try { active.pause(); } catch (_) {}
@@ -1269,7 +1298,7 @@ function showBrokenState(msg, { showNext = true, retry = false } = {}) {
 function hideBrokenState() {
   playbackProblem = null;
   // Try next stays offered while a reconnect attempt is still connecting.
-  elements.nextBroken.hidden = !reconnectStatus;
+  syncBrokenNextVisibility();
 }
 
 function reconnectingCurrentItem() {
@@ -1354,6 +1383,7 @@ function cancelReconnect({ keepAttempt = false } = {}) {
   reconnectItem = null;
   reconnectStatus = '';
   liveResume.cancel({ keepAttempt });
+  syncBrokenNextVisibility();
 }
 
 /** A user pause (the Play/Pause button, Media Session pause). */
@@ -1420,8 +1450,9 @@ function stopReconnecting() {
 async function runReconnectAttempt() {
   const item = reconnectItem;
   if (!item || currentItem?.id !== item.id) return 'stop';
+  const directStreamUrl = playSession.directStreamUrl;
   try {
-    await startPlayback(item);
+    await startPlayback(item, directStreamUrl ? { directStreamUrl } : {});
   } catch (error) {
     if (error?.code === 'CONTENT_RATING_BLOCKED') {
       stop();
@@ -1433,6 +1464,7 @@ async function runReconnectAttempt() {
     // A full relay or a blocked play() will not clear by retrying.
     reconnectItem = null;
     reconnectStatus = '';
+    syncBrokenNextVisibility();
     return 'stop';
   }
   const el = getActiveEl();
@@ -1538,6 +1570,7 @@ function noteStartFailure(error, token) {
   // Autoplay policy: never loop on play(); end any episode with the normal message.
   playSession.stopReason = 'NotAllowedError';
   reconnectStatus = '';
+  syncBrokenNextVisibility();
 }
 
 async function attemptMediaPlay(el, { allowAutoplayRetry = true } = {}) {
@@ -1839,7 +1872,7 @@ function bindMediaEvents(el, generation, onHlsReady) {
     // Auto (verified): the check waits VERIFY_AFTER_MS of play from the first
     // `playing` of a start, and again after a pause; nothing new when one is
     // already planned for this station.
-    if (currentItem && streamAddressesCurrent()) {
+    if (currentItem && !playSession.directStreamUrl && streamAddressesCurrent()) {
       resumeCheck(currentItem, { settings: getState().settings, current: () => currentItem, nowPlaying: getNowPlaying });
     }
   });
@@ -2294,6 +2327,11 @@ async function loadStream(item, token, { relayAvailable = false, dashStart } = {
               if (playback.owns(target, generation)) computerTracks?.syncStream();
             });
           }
+          if (HlsLib.Events.SUBTITLE_TRACK_LOADED) {
+            instance.on(HlsLib.Events.SUBTITLE_TRACK_LOADED, () => {
+              if (playback.owns(target, generation)) computerTracks?.syncStream();
+            });
+          }
           instance.loadSource(item.stream_url);
           instance.attachMedia(elements.video);
           instance.on(HlsLib.Events.ERROR, (_evt, data) => {
@@ -2497,7 +2535,7 @@ export async function playItem(item, options = {}) {
     }
     options = { ...options, computerOpen };
   }
-  if (!options.parts && reconnectPending(item) && streamAddressesCurrent()) {
+  if (!options.parts && !safeExternalUrl(options.directStreamUrl) && reconnectPending(item) && streamAddressesCurrent()) {
     await liveResume.attemptNow();
     return;
   }
@@ -2564,7 +2602,7 @@ async function startPlayback(item, options = {}) {
 async function startPlaybackSession(item, myToken, sourceKey, {
   skipStreams = [], parts = null, index = 0, position = 0, epoch = partResumeGeneration(),
   computerQueue = null, startAt, convertComputer = false, computerRowError = null, keepComputerTracks = false,
-  prepared, computerOpen, navigation,
+  prepared, computerOpen, navigation, directStreamUrl = '',
 }) {
   const local = isComputerItem(item);
   setComputerQueue(local ? computerQueue : null);
@@ -2616,6 +2654,8 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     playSession.addressSignature = JSON.stringify(addresses);
     playSession.orderedAddresses = addresses.ordered;
   }
+  const directUrl = !local && !parts ? safeExternalUrl(directStreamUrl) : '';
+  if (directUrl) playSession.directStreamUrl = directUrl;
   stallWatchdog.stop();
   setMediaPriority(true);
   cancelPendingResolution();
@@ -2718,7 +2758,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
 
   let resolveMessage = '';
   let resolveError = null;
-  const needsStream = !addresses.main && item._extra?.needsResolve && !item.stream_url;
+  const needsStream = !directUrl && !addresses.main && item._extra?.needsResolve && !item.stream_url;
   const needsParts = !parts && hasPartsSource(item);
   if (needsStream || needsParts) {
     setTitleLine(shownTitle(item) || 'Loading\u2026');
@@ -2770,7 +2810,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
 
   if (myToken !== playToken || pendingPartResume) return;
   const relayItem = itemForPart(item, partPlayback);
-  if (!relayItem.stream_url && !addresses.ordered) {
+  if (!relayItem.stream_url && !addresses.ordered && !directUrl) {
     showBrokenState(resolveMessage || 'No stream URL');
     reportUnplayable(item);
     startOutcome.failed(item.id, startFailureKind(resolveError));
@@ -2783,7 +2823,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   try {
     // Current IPTV catalog entries carry alternates. Older saved favorites do
     // not, so let an adapter refresh its bounded candidates before connecting.
-    if (!partPlayback && !addresses.ordered && !Array.isArray(item._extra?.streamCandidates)) {
+    if (!partPlayback && !directUrl && !addresses.ordered && !Array.isArray(item._extra?.streamCandidates)) {
       try {
         const mod = await loadAdapter(item.source);
         if (myToken !== playToken) return;
@@ -2804,7 +2844,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     const verified = partPlayback || addresses.ordered ? null : verifiedStreamFor(item, getState().settings);
     const preferBest = !partPlayback && bestStreamOn(getState().settings);
     const extraStreams = verified ? [verified] : [];
-    const rotating = addresses.ordered && reconnectingCurrentItem();
+    const rotating = !directUrl && addresses.ordered && reconnectingCurrentItem();
     const attempted = rotating ? reconnectTried : new Set(skipStreams);
     if (rotating) {
       // After a full pass, the reconnect backoff still governs the next try.
@@ -2816,7 +2856,8 @@ async function startPlaybackSession(item, myToken, sourceKey, {
       relay = await connectMediaRelay(relayItem, {
         signal: connectionController.signal, preferBest, extraStreams, skipUrls: skipStreams, addresses,
         onAttempt: addresses.ordered ? (url) => attempted.add(url) : undefined,
-        onStatus: status => {
+        directStreamUrl: directUrl,
+        onStatus: directUrl ? undefined : status => {
           if (myToken === playToken) publishStreamStatus({ ...status, sourceNote: streamSourceNote(item, status.url) });
         },
       });
@@ -2826,6 +2867,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
         || firstErr?.code === MEDIA_REGISTRY_FULL
         || partPlayback
         || addresses.ordered
+        || directUrl
         || item._extra?.streamCandidatesRefreshed
       ) {
         throw firstErr;
@@ -2863,7 +2905,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     playSession.candidate = playedStream(relayItem);
     playbackItem = { ...relayItem, stream_url: relay.relay_url, stream_kind: activeStreamKind() };
     relayAvailable = true;
-    verifiedPlaying = afterBestStreamStart(item, verified) ? verified : null;
+    verifiedPlaying = !directUrl && afterBestStreamStart(item, verified) ? verified : null;
     persistFavoriteMetadata(item);
     setMeta(item);
     setCurrentItem(item, playSession.candidate);
@@ -2875,9 +2917,11 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     // Listed and Auto: should this stream connect but not play, the streams
     // not tried yet get their turn (start-failover.js). Not inside a
     // reconnect, which has its own rules.
-    if (!partPlayback && (addresses.ordered || preferBest) && !reconnectingCurrentItem() && streamAddressesCurrent()) {
-      const tried = addresses.ordered ? attempted : [...skipStreams, playSession.candidate?.url].filter(Boolean);
-      if (untriedStreams(item, { addresses, extraStreams, tried }).length) startWatch.arm(myToken, item, tried, addresses.ordered ? BACKUP_START_FAILOVER_MS : undefined);
+    if (!directUrl) {
+      if (!partPlayback && (addresses.ordered || preferBest) && !reconnectingCurrentItem() && streamAddressesCurrent()) {
+        const tried = addresses.ordered ? attempted : [...skipStreams, playSession.candidate?.url].filter(Boolean);
+        if (untriedStreams(item, { addresses, extraStreams, tried }).length) startWatch.arm(myToken, item, tried, addresses.ordered ? BACKUP_START_FAILOVER_MS : undefined);
+      }
     }
   } catch (error) {
     // Remote media is never attached directly. Besides enforcing the network
@@ -2986,13 +3030,14 @@ async function playFromUser() {
   if (playbackProblem && currentItem) {
     const retryItem = currentItem;
     const part = partPlayback;
+    const direct = playSession.directStreamUrl;
     if (local && !computerOpenRetryable) resetComputerTrackFailures();
     await playItem(retryItem, part ? {
       parts: part.parts, index: part.index, position: part.position, epoch: part.epoch,
     } : local ? {
       computerQueue: computerQueueState(), startAt: computerStartAt,
       convertComputer: computerRetryConvert, keepComputerTracks: true,
-    } : {});
+    } : direct ? { directStreamUrl: direct } : {});
     const retryTarget = getActiveEl();
     return Boolean(retryTarget && !playbackProblem && !retryTarget.paused);
   }
@@ -3010,10 +3055,11 @@ async function playFromUser() {
       || (computerPlayback?.hls && computerPlayback.finished)
       || (!active.src && !hlsInstance && !dashSession))) {
     const freshItem = currentItem;
+    const direct = playSession.directStreamUrl;
     await playItem(freshItem, local ? {
       computerQueue: computerQueueState(), startAt: computerPlayback?.finished ? 0 : computerStartAt,
       convertComputer: computerPlayback?.hls && computerRetryConvert, keepComputerTracks: true,
-    } : {});
+    } : direct ? { directStreamUrl: direct } : {});
     const freshTarget = getActiveEl();
     return Boolean(freshTarget && !playbackProblem && !freshTarget.paused);
   }
@@ -3525,6 +3571,10 @@ function bindControls() {
   elements.seek.addEventListener('lostpointercapture', finishSeek);
   elements.seek.addEventListener('blur', finishSeek);
   elements.nextBroken.addEventListener('click', () => {
+    if (!canOfferBrokenNext()) {
+      syncBrokenNextVisibility();
+      return;
+    }
     emit('player-broken-next');
   });
   elements.fav.addEventListener('click', () => {
@@ -3615,6 +3665,17 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   restoreBarVisibility();
   syncIdleOrBrowserBar();
   syncPlaybackUi('init');
+  while (unsubBrokenNext.length) {
+    try { unsubBrokenNext.pop()(); } catch (_) {}
+  }
+  unsubBrokenNext.push(
+    subscribe('mode-change', syncBrokenNextVisibility),
+    subscribe('current-item', syncBrokenNextVisibility),
+    subscribe('favorites-change', syncBrokenNextVisibility),
+    subscribe('playlists-change', syncBrokenNextVisibility),
+    subscribe('settings-change', syncBrokenNextVisibility),
+  );
+  syncBrokenNextVisibility();
   // Keep the player-bar star in sync if a Library card toggles favorites
   // for the currently-playing item.
   subscribe('favorites-change', () => {
