@@ -1508,6 +1508,7 @@ html, body {
 #video-dock:fullscreen #video-el::-webkit-media-controls-panel {
   background: linear-gradient(to top, rgb(0 0 0 / 55%), transparent 64px) !important;
 }
+#video-el::-webkit-media-controls-fullscreen-button { display: none !important; }
 #video-el::-webkit-media-controls-mute-button,
 #video-el::-webkit-media-controls-current-time-display,
 #video-el::-webkit-media-controls-time-remaining-display,
@@ -1571,9 +1572,7 @@ html, body {
 #video-dock:fullscreen .video-size-btn { display: none; }
 #video-dock:fullscreen .video-fullscreen-btn { right: 8px; }
 #video-dock:fullscreen .video-commercial-btn { right: 44px; }
-/* On live TV the Commercial button stays gently in view, so it is found
-   without hovering; hover, focus, touch and the pressed state show it fully. */
-:where(.video-dock.is-live-video) > .video-commercial-btn { opacity: .72; }
+/* Reveal on hover, focus, touch, or while Commercial dim is active. */
 .video-dock:hover :is(.video-fullscreen-btn, .video-commercial-btn),
 :is(.video-fullscreen-btn, .video-commercial-btn):focus-visible,
 .video-commercial-btn[aria-pressed="true"] { opacity: 1; }

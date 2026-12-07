@@ -4,6 +4,32 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.25 (2026-12-06)
+
+**Self-Updater (`Restart & Install`) Windows swap & relaunch fix:** replaced mutually exclusive
+`CREATE_NO_WINDOW | DETACHED_PROCESS` with `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` so Windows
+PowerShell executes the swap script reliably instead of exiting early, scrubbed PyInstaller
+`--onefile` environment variables (`_MEI*`, `_PYI_*`, `PYINSTALLER_*`) in both `Popen(env=...)` and
+the PowerShell script before `Start-Process` so the relaunched EXE boots cleanly, added full waits
+for the child PID, frozen bootloader parent PID, and any process locking `WorldMediaWindows.exe`,
+wrote the helper `.ps1` with UTF-8 BOM (`utf-8-sig`) for PowerShell 5.1 non-ASCII path safety,
+added `.update-error.log` error reporting (silently removed on success), cleaned up stale `.new`
+files on startup, and verified end-to-end swap and relaunch with real Windows `powershell.exe` for
+both `single-exe` and `portable-zip` installs (users upgrading from v0.2.23/v0.2.24 should download
+v0.2.25 once manually; starting from v0.2.25 onward, 1-click Restart & Install works end-to-end).
+**Bottom-bar Quick EQ Preset Menu & custom-only preset filter:** added a compact quick-select
+chevron button right beside the bottom-bar EQ button that opens a portaled preset popover (active
+checkmark, quick bypass/flat controls, and instant preset switching without opening the full EQ
+dialog) plus a persisted **Hide built-in presets** toggle in both the EQ dialog and the quick menu.
+**Audiobook Notes `Clear` button fix:** clicking **Clear** now clears and persists the empty note,
+updates the status to `Cleared.`, refocuses the textarea, and keeps the Notes dialog open instead
+of closing it. **Live TV Commercial button hover-only & duplicate fullscreen removal:** kept the
+video-dock Commercial button hidden until hovering/focusing the video (or tapping on touch) while
+remaining visible whenever Commercial ducking is active, and hid the redundant greyed-out native
+`<video>` fullscreen button (`::-webkit-media-controls-fullscreen-button`) so only the working dock
+fullscreen button is shown.
+[Release notes](../RELEASE_NOTES_0.2.25.md)
+
 ## v0.2.24 (2026-12-06)
 
 **Live Browser seekbar & timestamps:** connected the bottom player bar seekbar, elapsed time, and

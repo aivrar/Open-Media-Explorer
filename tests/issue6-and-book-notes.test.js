@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 
 import { BOOK_NOTES_KEY, clearBookNotes, moveComputerBookNotes, onBookNotesChange, readBookNote, saveBookNote } from '../src/lib/book-notes.js';
 import { applyComputerMoves } from '../src/lib/part-resume.js';
+import { closeBookNotes, openBookNotes } from '../src/modes/book-notes.js';
 import { computerStops, mixedComputerFavoriteStop } from '../src/modes/tuner-media.js';
 import { nowPlayingView } from '../src/modes/now-playing.js';
 import { createNowPlayingOptions } from '../src/modes/now-playing-options.js';
+import { FakeElement } from './helpers/fake-dom.js';
 
 function makeStorage() {
   const map = new Map();
@@ -133,4 +135,134 @@ test('Open the Visualizer in Now Playing options re-enables a hidden Visualizer 
   assert.deepEqual(savedPatch, { tabsShown: { visualizer: true, tuner: true } });
   assert.equal(opened, 'visualizer');
   opts.destroy();
+});
+
+class NotesModalNode extends FakeElement {
+  constructor(tag) {
+    super('', tag);
+    this.parentElement = null;
+    this.focusCalls = 0;
+    this.closeCalls = 0;
+    this.open = false;
+  }
+  append(...nodes) {
+    for (const node of nodes) {
+      node.parentElement = this;
+      this.children.push(node);
+    }
+  }
+  remove() {
+    if (!this.parentElement) return;
+    const idx = this.parentElement.children.indexOf(this);
+    if (idx >= 0) this.parentElement.children.splice(idx, 1);
+    this.parentElement = null;
+  }
+  focus() { this.focusCalls += 1; }
+  showModal() { this.open = true; }
+  close() { this.open = false; this.closeCalls += 1; }
+  getBoundingClientRect() { return { left: 10, top: 10, right: 200, bottom: 200 }; }
+}
+
+function makeNotesDoc() {
+  const doc = new EventTarget();
+  doc.createElement = (tag) => Object.assign(new NotesModalNode(tag), { ownerDocument: doc });
+  doc.body = doc.createElement('body');
+  return doc;
+}
+
+test('Audiobook Notes Clear empties text, persists, stays open, focuses textarea, and Save still closes', (t) => {
+  const prev = globalThis.localStorage;
+  const storage = makeStorage();
+  globalThis.localStorage = storage;
+  t.after(() => { closeBookNotes(); globalThis.localStorage = prev; });
+
+  const bookKey = JSON.stringify(['book-clear-test']);
+  saveBookNote(bookKey, 'Remember chapter 7 quote');
+
+  const doc = makeNotesDoc();
+  const opener = doc.createElement('button');
+  const savedCallbacks = [];
+  const modal = openBookNotes({
+    doc,
+    bookKey,
+    bookTitle: 'Test Book',
+    opener,
+    onSaved: (text) => savedCallbacks.push(text),
+  });
+
+  const { dialog } = modal;
+  const form = dialog.children[1];
+  const textarea = form.children[0];
+  const footer = form.children[1];
+  const status = footer.children[0];
+  const actions = footer.children[1];
+  const clearBtn = actions.children[0];
+
+  assert.equal(dialog.parentElement, doc.body);
+  assert.equal(dialog.open, true);
+  assert.equal(textarea.value, 'Remember chapter 7 quote');
+  assert.equal(clearBtn.hidden, false);
+  assert.equal(textarea.focusCalls, 1);
+
+  clearBtn.dispatchEvent(new Event('click'));
+
+  assert.equal(textarea.value, '');
+  assert.equal(readBookNote(bookKey), '');
+  assert.deepEqual(savedCallbacks, ['']);
+  assert.equal(status.textContent, 'Cleared.');
+  assert.equal(clearBtn.hidden, true);
+  assert.equal(dialog.parentElement, doc.body, 'Clear must keep modal attached');
+  assert.equal(dialog.open, true, 'Clear must keep modal open');
+  assert.equal(dialog.closeCalls, 0, 'Clear must not close dialog');
+  assert.equal(opener.focusCalls, 0, 'Clear must not return focus to opener');
+  assert.equal(textarea.focusCalls, 2, 'Clear must refocus textarea');
+
+  textarea.value = 'Fresh note after clear';
+  textarea.dispatchEvent(new Event('input'));
+  assert.equal(clearBtn.hidden, false);
+  assert.equal(status.textContent, '22 / 8000');
+
+  const submitEvent = new Event('submit', { cancelable: true });
+  form.dispatchEvent(submitEvent);
+  assert.equal(submitEvent.defaultPrevented, true);
+  assert.equal(readBookNote(bookKey), 'Fresh note after clear');
+  assert.deepEqual(savedCallbacks, ['', 'Fresh note after clear']);
+  assert.equal(dialog.parentElement, null, 'Save must close and detach modal');
+  assert.equal(dialog.closeCalls, 1);
+  assert.equal(opener.focusCalls, 1);
+});
+
+test('Audiobook Notes Clear shows error and stays open when storage fails', (t) => {
+  const prev = globalThis.localStorage;
+  const storage = makeStorage();
+  globalThis.localStorage = storage;
+  t.after(() => { closeBookNotes(); globalThis.localStorage = prev; });
+
+  const bookKey = JSON.stringify(['book-clear-fail']);
+  saveBookNote(bookKey, 'Existing note');
+  storage.removeItem = () => { throw new Error('disk locked'); };
+
+  const doc = makeNotesDoc();
+  const savedCallbacks = [];
+  const modal = openBookNotes({
+    doc,
+    bookKey,
+    bookTitle: 'Test Book',
+    onSaved: (text) => savedCallbacks.push(text),
+  });
+
+  const { dialog } = modal;
+  const form = dialog.children[1];
+  const textarea = form.children[0];
+  const footer = form.children[1];
+  const status = footer.children[0];
+  const clearBtn = footer.children[1].children[0];
+
+  clearBtn.dispatchEvent(new Event('click'));
+
+  assert.equal(status.textContent, 'Could not clear notes.');
+  assert.equal(textarea.value, 'Existing note');
+  assert.deepEqual(savedCallbacks, []);
+  assert.equal(dialog.parentElement, doc.body);
+  assert.equal(dialog.closeCalls, 0);
 });

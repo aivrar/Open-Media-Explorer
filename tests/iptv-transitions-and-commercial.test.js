@@ -619,7 +619,7 @@ test('markup and CSS: native full screen off, dock full screen, veil states and 
   assert.match(css, /#app\.video-switching\[data-video-clearance\] [^{]*\.video-dock:where\(:not\(:fullscreen\)\) video \{/);
 });
 
-test('the Commercial button: a retro TV with a zigzag, gently shown on live TV, a filled badge when on', async () => {
+test('the Commercial button: a retro TV with a zigzag, hidden until hover, a filled badge when on', async () => {
   const [html, css] = await Promise.all([read('src/index.html'), read('src/styles/base.css')]);
   const button = html.match(/<button id="video-commercial-btn" class="video-commercial-btn" type="button" hidden aria-pressed="false"[^>]*>([\s\S]*?)<\/button>/)?.[1];
   assert.ok(button, 'the button keeps its opening tag');
@@ -647,11 +647,15 @@ test('the Commercial button: a retro TV with a zigzag, gently shown on live TV, 
   assert.doesNotMatch(button, /[^\x00-\x7f]/, 'ASCII markup');
   assert.ok(!html.includes('\r\n'), 'index.html keeps LF line ends');
 
-  // Idle on live TV: gently visible (not hidden until hover); full on hover,
-  // focus, touch and while on. The rule is weak (:where) so those all win.
-  assert.match(css, /:where\(\.video-dock\.is-live-video\) > \.video-commercial-btn \{ opacity: \.72; \}\r?\n\.video-dock:hover :is\(\.video-fullscreen-btn, \.video-commercial-btn\),/);
-  assert.match(css, /\.video-fullscreen-btn,\s*\.video-commercial-btn \{[^}]*opacity: 0;/, 'still hidden away from live TV');
+  // Idle: stays hidden (opacity: 0) even on live TV until hover, focus, touch,
+  // or while Commercial dim is actively on.
+  assert.doesNotMatch(css, /:where\(\.video-dock\.is-live-video\) > \.video-commercial-btn/);
+  assert.doesNotMatch(css, /\.video-dock\.is-live-video[^{]*\.video-commercial-btn[^{]*\{[^}]*opacity:\s*(?!0(?:\D|$))/);
+  assert.match(css, /\.video-fullscreen-btn,\s*\.video-commercial-btn \{[^}]*opacity: 0;/, 'hidden at rest');
+  assert.match(css, /\.video-dock:hover :is\(\.video-fullscreen-btn, \.video-commercial-btn\),\s*:is\(\.video-fullscreen-btn, \.video-commercial-btn\):focus-visible,\s*\.video-commercial-btn\[aria-pressed="true"\] \{ opacity: 1; \}/);
   assert.match(css, /@media \(hover: none\) \{\s*\.video-size-btn,\s*\.video-fullscreen-btn,\s*\.video-commercial-btn \{ opacity: 1; \}/);
+  // Hide the greyed-out native fullscreen button so only our top-right button shows.
+  assert.match(css, /#video-el::-webkit-media-controls-fullscreen-button \{\s*display: none !important;\s*\}/);
   // On: a filled accent badge with the theme's own contrast colour.
   assert.match(css, /\.video-commercial-btn\[aria-pressed="true"\] \{\s*color: var\(--accent-contrast\);\s*background: var\(--accent\);/);
   assert.match(css, /\.video-commercial-btn\[aria-pressed="true"\]:hover \{ background: color-mix\(in srgb, var\(--accent\) 84%, #000\); \}/);

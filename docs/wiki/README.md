@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.24. Learn to install the app, browse ten public sources,
+It covers version 0.2.25. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,25 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.24
+## New in 0.2.16 to 0.2.25
+
+- **Windows self-updater fix, Quick EQ Preset Menu, Audiobook Notes Clear & Live TV dock polish (v0.2.25):**
+  Fixed the 1-click **Restart & Install** self-updater on Windows by replacing
+  mutually exclusive `CREATE_NO_WINDOW | DETACHED_PROCESS` with
+  `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`, scrubbing PyInstaller
+  `--onefile` environment variables (`_MEI*`, `_PYI_*`, `PYINSTALLER_*`) before
+  relaunch, waiting for child/parent/file-lock exit before swapping, writing
+  UTF-8 BOM `.ps1` scripts for non-ASCII path safety, logging swap failures to
+  `.update-error.log`, and cleaning up stale `.new` files on startup (download
+  v0.2.25 once manually from v0.2.23/v0.2.24; 1-click Restart & Install works
+  end-to-end from v0.2.25 onward). Added a compact bottom-bar Quick EQ Preset
+  chevron menu beside the EQ button (active checkmark, quick bypass/flat
+  controls, instant switching) plus a persisted **Hide built-in presets** toggle
+  in both the EQ dialog and quick menu. Fixed Audiobook Notes **Clear** to clear
+  and save the note, show `Cleared.`, refocus the textarea, and keep the dialog
+  open. Made the Live TV video-dock Commercial button hover/focus-only (staying
+  visible while ducking is active) and hid the duplicate greyed-out native
+  `<video>` fullscreen button.
 
 - **Live Browser seekbar, Brickwall EQ slopes, Shuffle scope & Visualizer overhaul (v0.2.24):**
   The bottom player bar seekbar, elapsed time, and duration now connect directly
@@ -129,8 +147,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.24.md) |
-[Full release history (v0.2.24 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.25.md) |
+[Full release history (v0.2.25 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -151,7 +169,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.24 back to v0.1.2.
+  v0.2.25 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

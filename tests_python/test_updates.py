@@ -3,6 +3,8 @@ import http.client
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -21,6 +23,7 @@ from worldmedia_updates import (
     SelfUpdateError,
     SelfUpdater,
     UpdateCheckError,
+    _clean_updater_env,
     _download_target_allowed,
     _updates_target_allowed,
     build_swap_script,
@@ -77,6 +80,21 @@ def _wait_until(predicate, timeout: float = 5.0) -> bool:
             return True
         time.sleep(0.01)
     return predicate()
+
+
+def _read_marker_when_ready(path: Path, expected_prefix: str, timeout: float = 10.0) -> list[str] | None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            text = path.read_text(encoding="ascii")
+        except OSError:
+            time.sleep(0.02)
+            continue
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if lines and lines[0].startswith(expected_prefix):
+            return lines
+        time.sleep(0.02)
+    return None
 
 
 def _release_payload(version: str = "0.2.23", *, exe_size: int = 1024, zip_size: int = 2048,
@@ -334,19 +352,90 @@ class UpdatesTests(unittest.TestCase):
             self.assertTrue(staged_new.is_file())
             self.assertEqual(staged_new.read_bytes(), new_binary)
 
-            applied = updater.apply(shutdown_called.set)
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "_MEIPASS2": r"C:\Temp\_MEI12345",
+                    "_PYI_ARCHIVE_FILE": r"C:\App\WorldMediaWindows.exe",
+                    "_PYI_APPLICATION_HOME_DIR": r"C:\Temp\_MEI12345",
+                    "_PYI_PARENT_PROCESS_LEVEL": "1",
+                    "PYINSTALLER_CONFIG_DIR": r"C:\Temp\pyi",
+                },
+                clear=False,
+            ):
+                applied = updater.apply(shutdown_called.set)
             self.assertEqual(applied["phase"], "applying")
             self.assertTrue(shutdown_called.is_set())
             self.assertEqual(len(spawned), 1)
             cmd, kw = spawned[0]
             self.assertEqual(cmd[0], "powershell.exe")
             self.assertIn("-File", cmd)
+            flags = kw["creationflags"]
+            if os.name == "nt":
+                self.assertEqual(
+                    flags,
+                    subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
+                )
+                self.assertEqual(flags & subprocess.DETACHED_PROCESS, 0)
+            child_env = kw["env"]
+            self.assertIsInstance(child_env, dict)
+            for forbidden in (
+                "_MEIPASS2",
+                "_PYI_ARCHIVE_FILE",
+                "_PYI_APPLICATION_HOME_DIR",
+                "_PYI_PARENT_PROCESS_LEVEL",
+                "PYINSTALLER_CONFIG_DIR",
+            ):
+                self.assertNotIn(forbidden, child_env)
             script_path = Path(cmd[-1])
             self.assertTrue(script_path.is_file())
-            self.assertIn("WorldMediaWindows.exe.new", script_path.read_text(encoding="utf-8"))
+            self.assertTrue(script_path.read_bytes().startswith(b"\xef\xbb\xbf"))
+            self.assertIn("WorldMediaWindows.exe.new", script_path.read_text(encoding="utf-8-sig"))
             # Closing while applying must NOT delete the staged .new binary needed by PowerShell.
             updater.close()
             self.assertTrue(staged_new.is_file())
+
+    def test_self_updater_apply_forwards_parent_pid_when_frozen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            install_dir = Path(tmp) / "install"
+            install_dir.mkdir()
+            target_exe = install_dir / "WorldMediaWindows.exe"
+            target_exe.write_bytes(b"MZoldbinary")
+            new_binary = b"MZnewbinary" + (b"\x00" * 128)
+            digest = hashlib.sha256(new_binary).hexdigest()
+            payload = _release_payload("0.2.23", exe_size=len(new_binary))
+            checksums = f"{digest}  WorldMediaWindows.exe\n".encode("utf-8")
+
+            api_conn = _FakeConnector(responses={
+                LATEST_RELEASE_API: lambda: _FakeUpstream(200, json.dumps(payload).encode("utf-8")),
+            })
+            dl_conn = _FakeConnector(responses={
+                f"{RELEASE_DOWNLOAD_PREFIX}v0.2.23/SHA256SUMS.txt": lambda: _FakeUpstream(200, checksums),
+                f"{RELEASE_DOWNLOAD_PREFIX}v0.2.23/WorldMediaWindows.exe": lambda: _FakeUpstream(200, new_binary),
+            })
+            spawned = []
+            updater = SelfUpdater(
+                current_version="0.2.22",
+                api_connector=api_conn,
+                download_connector=dl_conn,
+                install_detector=lambda: {
+                    "install_mode": "single-exe",
+                    "install_dir": install_dir,
+                    "executable": target_exe,
+                    "can_self_update": True,
+                    "update_disabled_reason": None,
+                },
+                process_spawner=lambda cmd, **kw: spawned.append((cmd, kw)),
+                temp_dir=Path(tmp) / "scripts",
+                shutdown_delay=0.0,
+            )
+            updater.start_download()
+            self.assertTrue(_wait_until(lambda: not updater.status()["running"]))
+            fake_ppid = os.getpid() + 1000
+            with mock.patch.object(sys, "frozen", True, create=True), mock.patch("os.getppid", return_value=fake_ppid):
+                updater.apply(lambda: None)
+            script_text = Path(spawned[0][0][-1]).read_text(encoding="utf-8-sig")
+            self.assertIn(f"$parentPid = {fake_ppid}", script_text)
 
     def test_self_updater_rejects_checksum_mismatch_and_deletes_part(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -551,6 +640,31 @@ class UpdatesTests(unittest.TestCase):
             self.assertFalse(cancelled["running"])
             self.assertFalse((install_dir / "WorldMediaWindows.exe.part").exists())
 
+    def test_clean_updater_env_strips_pyinstaller_vars_only(self):
+        poisoned = {
+            "PATH": r"C:\Windows\System32",
+            "TEMP": r"C:\Temp",
+            "USERPROFILE": r"C:\Users\Tester",
+            "_MEIPASS2": r"C:\Temp\_MEI9999",
+            "_mei_custom": "1",
+            "_PYI_APPLICATION_HOME_DIR": r"C:\Temp\_MEI9999",
+            "_PYI_ARCHIVE_FILE": r"C:\App\WorldMediaWindows.exe",
+            "_PYI_PARENT_PROCESS_LEVEL": "1",
+            "PYINSTALLER_CONFIG_DIR": r"C:\Temp\pyi",
+            "pyinstaller_debug": "1",
+        }
+        cleaned = _clean_updater_env(poisoned)
+        self.assertEqual(
+            cleaned,
+            {
+                "PATH": r"C:\Windows\System32",
+                "TEMP": r"C:\Temp",
+                "USERPROFILE": r"C:\Users\Tester",
+            },
+        )
+        # Input mapping is not mutated.
+        self.assertIn("_MEIPASS2", poisoned)
+
     def test_build_swap_script_escaping_rollback_and_data_preservation(self):
         install_dir = Path(r"C:\Users\O'Connor & Sons\WorldMedia$(calc)")
         target_exe = install_dir / "WorldMediaWindows.exe"
@@ -561,12 +675,20 @@ class UpdatesTests(unittest.TestCase):
             target_exe=target_exe,
             staged_path=staged_new,
             old_pid=4242,
+            parent_pid=3131,
         )
         # Single quotes are doubled and wrapped in single quotes so $(calc) cannot expand.
         self.assertIn("'C:\\Users\\O''Connor & Sons\\WorldMedia$(calc)'", single_script)
+        self.assertIn("$oldPid = 4242", single_script)
+        self.assertIn("$parentPid = 3131", single_script)
+        self.assertIn("$procPath -ieq $targetExe", single_script)
+        self.assertIn("Start-Sleep -Milliseconds 150", single_script)
         self.assertIn("$bakExe = $targetExe + '.bak'", single_script)
         self.assertIn("Move-Item -LiteralPath $bakExe -Destination $targetExe", single_script)
         self.assertIn("Unblock-File -LiteralPath $targetExe", single_script)
+        self.assertIn("$_.Name -like '_PYI*' -or $_.Name -like '_MEI*' -or $_.Name -like 'PYINSTALLER_*'", single_script)
+        self.assertIn("$errorLog = Join-Path $installDir '.update-error.log'", single_script)
+        self.assertIn("WorldMediaWindows-update-error.log", single_script)
         self.assertIn("Remove-Item -LiteralPath $PSCommandPath", single_script)
 
         portable_script = build_swap_script(
@@ -576,9 +698,11 @@ class UpdatesTests(unittest.TestCase):
             staged_path=install_dir / ".update-staging-0.2.23",
             old_pid=4242,
         )
+        self.assertIn("$parentPid = 0", portable_script)
         self.assertIn("worldmediawindows-data", portable_script)
         self.assertIn("if ($preserved -contains $name.ToLowerInvariant()) { continue }", portable_script)
         self.assertIn("$backupDir", portable_script)
+        self.assertIn("$_.Name -like '_PYI*'", portable_script)
         self.assertIn("Remove-Item -LiteralPath $PSCommandPath", portable_script)
 
         with self.assertRaises(SelfUpdateError):
@@ -589,13 +713,24 @@ class UpdatesTests(unittest.TestCase):
                 staged_path=staged_new,
                 old_pid=4242,
             )
+        with self.assertRaises(SelfUpdateError):
+            build_swap_script(
+                install_mode="single-exe",
+                install_dir=install_dir,
+                target_exe=target_exe,
+                staged_path=staged_new,
+                old_pid=4242,
+                parent_pid=-5,
+            )
 
     def test_cleanup_old_update_artifacts_preserves_user_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "WorldMediaWindows.exe").write_bytes(b"MZlive")
             (root / "WorldMediaWindows.exe.bak").write_bytes(b"MZold")
+            (root / "WorldMediaWindows.exe.new").write_bytes(b"MZstale")
             (root / "WorldMediaWindows.exe.part").write_bytes(b"partial")
+            (root / ".update-error.log").write_text("prior error\n", encoding="utf-8")
             (root / ".update-staging-0.2.22").mkdir()
             (root / ".update-staging-0.2.22" / "file.txt").write_text("x", encoding="utf-8")
             (root / ".update-backup-123").mkdir()
@@ -603,13 +738,219 @@ class UpdatesTests(unittest.TestCase):
             (root / "WorldMediaWindows-data" / "keep.json").write_text("{}", encoding="utf-8")
 
             removed = cleanup_old_update_artifacts(root)
-            self.assertEqual(removed, 4)
+            self.assertEqual(removed, 5)
             self.assertTrue((root / "WorldMediaWindows.exe").is_file())
             self.assertTrue((root / "WorldMediaWindows-data" / "keep.json").is_file())
+            self.assertTrue((root / ".update-error.log").is_file())
             self.assertFalse((root / "WorldMediaWindows.exe.bak").exists())
+            self.assertFalse((root / "WorldMediaWindows.exe.new").exists())
             self.assertFalse((root / "WorldMediaWindows.exe.part").exists())
             self.assertFalse((root / ".update-staging-0.2.22").exists())
             self.assertFalse((root / ".update-backup-123").exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell test")
+    def test_windows_e2e_single_exe_swap_and_relaunch(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            install_dir = Path(tmp) / "World Media App"
+            install_dir.mkdir()
+            target_exe = install_dir / "fake_app.cmd"
+            staged_new = install_dir / "fake_app.cmd.new"
+            marker = install_dir / "relaunch_marker.txt"
+            error_log = install_dir / ".update-error.log"
+
+            target_exe.write_text(
+                "@echo off\r\necho OLD_VERSION> \"%~dp0relaunch_marker.txt\"\r\n",
+                encoding="ascii",
+            )
+            staged_new.write_text(
+                "@echo off\r\n"
+                "echo NEW_VERSION> \"%~dp0relaunch_marker.tmp\"\r\n"
+                "echo MEI=%_MEIPASS2%>> \"%~dp0relaunch_marker.tmp\"\r\n"
+                "echo PYI=%_PYI_ARCHIVE_FILE%>> \"%~dp0relaunch_marker.tmp\"\r\n"
+                "echo PYI_HOME=%_PYI_APPLICATION_HOME_DIR%>> \"%~dp0relaunch_marker.tmp\"\r\n"
+                "echo PYINST=%PYINSTALLER_CONFIG_DIR%>> \"%~dp0relaunch_marker.tmp\"\r\n"
+                "move /y \"%~dp0relaunch_marker.tmp\" \"%~dp0relaunch_marker.txt\" >nul\r\n",
+                encoding="ascii",
+            )
+            error_log.write_text("stale failure\n", encoding="utf-8")
+
+            blocker = subprocess.Popen(
+                [sys.executable, "-c", "import sys; sys.stdin.readline()"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            script_path = Path(tmp) / f"swap-single-{blocker.pid}.ps1"
+            try:
+                script_body = build_swap_script(
+                    install_mode="single-exe",
+                    install_dir=install_dir,
+                    target_exe=target_exe,
+                    staged_path=staged_new,
+                    old_pid=blocker.pid,
+                )
+                script_path.write_text(script_body, encoding="utf-8-sig", newline="")
+
+                # Deliberately leave PyInstaller vars in PowerShell's env to verify in-script scrubbing too.
+                poisoned_env = dict(os.environ)
+                poisoned_env.update({
+                    "_MEIPASS2": r"C:\Temp\_MEI_STALE",
+                    "_PYI_ARCHIVE_FILE": str(target_exe),
+                    "_PYI_APPLICATION_HOME_DIR": r"C:\Temp\_MEI_STALE",
+                    "PYINSTALLER_CONFIG_DIR": r"C:\Temp\pyi_stale",
+                })
+                cmd = [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-File",
+                    str(script_path),
+                ]
+                flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+                ps_proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    close_fds=True,
+                    creationflags=flags,
+                    env=poisoned_env,
+                )
+                assert blocker.stdin is not None
+                blocker.stdin.write(b"go\n")
+                blocker.stdin.flush()
+                blocker.stdin.close()
+                blocker.wait(timeout=5)
+
+                ps_proc.wait(timeout=20)
+                self.assertEqual(ps_proc.returncode, 0)
+                marker_lines = _read_marker_when_ready(marker, "NEW_VERSION", timeout=10.0)
+                self.assertIsNotNone(marker_lines, "Relaunched target did not run")
+            finally:
+                if blocker.poll() is None:
+                    blocker.kill()
+                    blocker.wait(timeout=5)
+
+            self.assertIn("NEW_VERSION", target_exe.read_text(encoding="ascii"))
+            bak_exe = install_dir / "fake_app.cmd.bak"
+            self.assertTrue(bak_exe.is_file())
+            self.assertIn("OLD_VERSION", bak_exe.read_text(encoding="ascii"))
+            self.assertFalse(staged_new.exists())
+            self.assertFalse(error_log.exists())
+            self.assertFalse(script_path.exists())
+
+            assert marker_lines is not None
+            self.assertEqual(marker_lines[0], "NEW_VERSION")
+            self.assertIn("MEI=", marker_lines)
+            self.assertIn("PYI=", marker_lines)
+            self.assertIn("PYI_HOME=", marker_lines)
+            self.assertIn("PYINST=", marker_lines)
+            time.sleep(0.05)
+
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell test")
+    def test_windows_e2e_portable_zip_swap_preserves_data_and_relaunches(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            install_dir = Path(tmp) / "World Media Portable"
+            install_dir.mkdir()
+            data_dir = install_dir / "WorldMediaWindows-data"
+            data_dir.mkdir()
+            user_favs = data_dir / "favorites.json"
+            user_favs.write_text('{"keep": true}', encoding="utf-8")
+
+            target_exe = install_dir / "fake_app.cmd"
+            target_exe.write_text("@echo off\r\necho OLD_PORTABLE\r\n", encoding="ascii")
+            app_file = install_dir / "version.txt"
+            app_file.write_text("0.2.22", encoding="utf-8")
+
+            staged_dir = install_dir / ".update-staging-0.2.23"
+            staged_dir.mkdir()
+            (staged_dir / "fake_app.cmd").write_text(
+                "@echo off\r\n"
+                "echo NEW_PORTABLE> \"%~dp0portable_marker.tmp\"\r\n"
+                "echo MEI=%_MEIPASS2%>> \"%~dp0portable_marker.tmp\"\r\n"
+                "echo PYI=%_PYI_ARCHIVE_FILE%>> \"%~dp0portable_marker.tmp\"\r\n"
+                "move /y \"%~dp0portable_marker.tmp\" \"%~dp0portable_marker.txt\" >nul\r\n",
+                encoding="ascii",
+            )
+            (staged_dir / "version.txt").write_text("0.2.23", encoding="utf-8")
+            (staged_dir / "WorldMediaWindows-data").mkdir()
+            (staged_dir / "WorldMediaWindows-data" / "favorites.json").write_text('{"wiped": true}', encoding="utf-8")
+
+            marker = install_dir / "portable_marker.txt"
+            blocker = subprocess.Popen(
+                [sys.executable, "-c", "import sys; sys.stdin.readline()"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            script_path = Path(tmp) / f"swap-portable-{blocker.pid}.ps1"
+            try:
+                script_body = build_swap_script(
+                    install_mode="portable-zip",
+                    install_dir=install_dir,
+                    target_exe=target_exe,
+                    staged_path=staged_dir,
+                    old_pid=blocker.pid,
+                )
+                script_path.write_text(script_body, encoding="utf-8-sig", newline="")
+
+                poisoned_env = dict(os.environ)
+                poisoned_env["_MEIPASS2"] = r"C:\Temp\_MEI_STALE"
+                poisoned_env["_PYI_ARCHIVE_FILE"] = str(target_exe)
+                child_env = _clean_updater_env(poisoned_env)
+                cmd = [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-File",
+                    str(script_path),
+                ]
+                flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+                ps_proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    close_fds=True,
+                    creationflags=flags,
+                    env=child_env,
+                )
+                assert blocker.stdin is not None
+                blocker.stdin.write(b"go\n")
+                blocker.stdin.flush()
+                blocker.stdin.close()
+                blocker.wait(timeout=5)
+
+                ps_proc.wait(timeout=20)
+                self.assertEqual(ps_proc.returncode, 0)
+                marker_lines = _read_marker_when_ready(marker, "NEW_PORTABLE", timeout=10.0)
+                self.assertIsNotNone(marker_lines, "Relaunched portable target did not run")
+            finally:
+                if blocker.poll() is None:
+                    blocker.kill()
+                    blocker.wait(timeout=5)
+
+            self.assertEqual(user_favs.read_text(encoding="utf-8"), '{"keep": true}')
+            self.assertEqual(app_file.read_text(encoding="utf-8"), "0.2.23")
+            self.assertFalse(staged_dir.exists())
+            self.assertFalse((install_dir / f".update-backup-{blocker.pid}").exists())
+            self.assertFalse(script_path.exists())
+
+            assert marker_lines is not None
+            self.assertEqual(marker_lines[0], "NEW_PORTABLE")
+            self.assertIn("MEI=", marker_lines)
+            self.assertIn("PYI=", marker_lines)
+            time.sleep(0.05)
 
 
 class UpdateControlRoutesTests(unittest.TestCase):

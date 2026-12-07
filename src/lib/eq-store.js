@@ -29,6 +29,18 @@ export function isEqCurveBypassed(curve) {
   return eqCurveHasGain(curve) && curve.bypassed === true;
 }
 
+/** True when preamp, bands, pass filters, and Q widths are all at their flat defaults. */
+export function isEqCurveFlat(value) {
+  if (!value || typeof value !== 'object') return true;
+  if (Math.abs(Number(value.preamp) || 0) > 0.01) return false;
+  if ((Number(value.highPassHz) || 0) > 0 || (Number(value.lowPassHz) || 0) > 0) return false;
+  if (Array.isArray(value.bands) && value.bands.some((v) => Math.abs(Number(v) || 0) > 0.01)) return false;
+  if (Array.isArray(value.q) && value.q.some((v, index) => (
+    Math.abs((Number(v) || EQ_DEFAULT_Q[index]) - EQ_DEFAULT_Q[index]) > 0.004
+  ))) return false;
+  return true;
+}
+
 function defineOwn(target, key, value) {
   Object.defineProperty(target, key, {
     value, enumerable: true, configurable: true, writable: true,
@@ -47,6 +59,7 @@ export function freshEqState() {
     favorites: {},
     customPresets: {},
     assignments: {},
+    hideBuiltInPresets: false,
   };
 }
 
@@ -84,6 +97,7 @@ export function normalizeEqState(value) {
       }
     }
   }
+  const hideBuiltInPresets = source.hideBuiltInPresets === true;
   return {
     ...source,
     version,
@@ -91,6 +105,7 @@ export function normalizeEqState(value) {
     favorites,
     customPresets,
     assignments,
+    hideBuiltInPresets,
   };
 }
 
@@ -230,6 +245,11 @@ export function removeCustomEqPreset(eqState, presetId) {
   return normalizeEqState({ ...state, customPresets });
 }
 
+export function setHideBuiltInPresets(eqState, hidden) {
+  const state = normalizeEqState(eqState);
+  return { ...state, hideBuiltInPresets: Boolean(hidden) };
+}
+
 function resolveStorage(storage) {
   return storage || globalThis.localStorage;
 }
@@ -292,6 +312,7 @@ function compactCurve(curve) {
 /** Keep advanced settings and station assignments in the extra profile. */
 export function eqStorageEntries(eqState) {
   const { assignments, ...legacy } = normalizeEqState(eqState);
+  if (!legacy.hideBuiltInPresets) delete legacy.hideBuiltInPresets;
   const q = {};
   const { q: globalQ, ...global } = legacy.global;
   legacy.global = compactCurve(global);

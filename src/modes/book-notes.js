@@ -84,21 +84,30 @@ export function openBookNotes({ doc = globalThis.document, bookKey, bookTitle = 
     opener?.focus?.();
   }
 
-  function persist(text) {
+  function persist(text, { closeAfter = true, statusText = '', errorText = 'Could not save note (storage full).' } = {}) {
     const res = saveBookNote(bookKey, text);
     if (!res.ok) {
-      updateCount('Could not save note (storage full).');
+      updateCount(res.error || errorText);
       return false;
     }
     textarea.value = res.text;
     onSaved?.(res.text);
-    close();
+    if (closeAfter) {
+      close();
+    } else {
+      updateCount(statusText);
+      textarea.focus?.();
+    }
     return true;
   }
 
   closeBtn.addEventListener('click', close, listen);
   clearBtn.addEventListener('click', () => {
-    persist('');
+    persist('', {
+      closeAfter: false,
+      statusText: 'Cleared.',
+      errorText: 'Could not clear notes.',
+    });
   }, listen);
   textarea.addEventListener('input', () => updateCount(), listen);
   textarea.addEventListener('keydown', (event) => {

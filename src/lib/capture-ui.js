@@ -95,6 +95,7 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
     announcement: byId('player-capture-announcement'), hint: byId('player-capture-hint'),
   };
   if (Object.values(elements).some((element) => !element)) return null;
+  const eqQuick = byId('player-eq-quick');
 
   let jobs = [];
   let toolState = null;
@@ -206,6 +207,11 @@ export function initCaptureUi({ fetchImpl = fetch, confirmImpl = null } = {}) {
           : `Equalizer ${bypassed ? 'bypassed' : (active ? 'active' : 'flat')}`;
     setProp(elements.eq, 'title', title);
     setAttr(elements.eq, 'aria-label', title);
+    if (eqQuick) {
+      setProp(eqQuick, 'disabled', Boolean(elements.eq.disabled));
+      eqQuick.classList.toggle('is-active', active);
+      eqQuick.classList.toggle('is-unavailable', engineBlocked || browserSuspended);
+    }
   }
 
   function viewForCurrent() {

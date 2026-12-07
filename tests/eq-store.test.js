@@ -21,6 +21,7 @@ import {
   removeCustomEqPreset,
   saveEqState,
   setCustomEqPreset,
+  setHideBuiltInPresets,
   setScopedEq,
   setStationEqPreset,
 } from '../src/lib/eq-store.js';
@@ -504,4 +505,28 @@ test('passSlope normalizes 12, 24, and 48 dB Brickwall slopes and round-trips ac
   assert.equal(reloaded.global.passSlope, 48);
   assert.equal(reloaded.favorites['radio:one'].passSlope, 24);
   assert.equal(reloaded.customPresets['brickwall-cut'].passSlope, 48);
+});
+
+test('hideBuiltInPresets defaults to false, stays compact when off, and round-trips cleanly', () => {
+  assert.equal(freshEqState().hideBuiltInPresets, false);
+  assert.equal(normalizeEqState({}).hideBuiltInPresets, false);
+  assert.equal(normalizeEqState({ hideBuiltInPresets: 'yes' }).hideBuiltInPresets, false);
+  assert.equal(normalizeEqState({ hideBuiltInPresets: true }).hideBuiltInPresets, true);
+
+  const storage = new MemoryStorage();
+  saveEqState(freshEqState(), storage);
+  const compactDisk = JSON.parse(storage.getItem(EQ_STORAGE_KEY));
+  assert.equal(compactDisk.hideBuiltInPresets, undefined, 'default false is omitted from storage');
+  assert.equal(loadEqState(storage).hideBuiltInPresets, false);
+
+  const hiddenState = setHideBuiltInPresets(loadEqState(storage), true);
+  assert.equal(hiddenState.hideBuiltInPresets, true);
+  saveEqState(hiddenState, storage);
+  assert.equal(JSON.parse(storage.getItem(EQ_STORAGE_KEY)).hideBuiltInPresets, true);
+  assert.equal(loadEqState(storage).hideBuiltInPresets, true);
+
+  const restored = setHideBuiltInPresets(loadEqState(storage), false);
+  saveEqState(restored, storage);
+  assert.equal(JSON.parse(storage.getItem(EQ_STORAGE_KEY)).hideBuiltInPresets, undefined);
+  assert.equal(loadEqState(storage).hideBuiltInPresets, false);
 });

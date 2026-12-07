@@ -642,6 +642,19 @@ def _inspect_and_extract_portable_zip(
     return staging_dir
 
 
+_UPDATER_STRIPPED_ENV_PREFIXES = ("_mei", "_pyi_", "pyinstaller_")
+
+
+def _clean_updater_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return a copy of the environment without PyInstaller onefile bootstrap variables."""
+    source = os.environ if environ is None else environ
+    return {
+        str(key): str(value)
+        for key, value in source.items()
+        if not str(key).lower().startswith(_UPDATER_STRIPPED_ENV_PREFIXES)
+    }
+
+
 def _ps_single_quote(value: str) -> str:
     if "\r" in value or "\n" in value or "\0" in value:
         raise SelfUpdateError("Update path contains invalid control characters.", code="UNSAFE_PATH")
@@ -655,12 +668,19 @@ def build_swap_script(
     target_exe: Path,
     staged_path: Path,
     old_pid: int,
+    parent_pid: int | None = None,
 ) -> str:
     """Build a self-deleting PowerShell swap script with strict single-quoted literal paths."""
     if install_mode not in {"single-exe", "portable-zip"}:
         raise SelfUpdateError("Unsupported installation mode for self-update.", code="UNSUPPORTED_MODE")
     if isinstance(old_pid, bool) or not isinstance(old_pid, int) or old_pid <= 0:
         raise SelfUpdateError("Invalid process identifier for self-update.", code="INVALID_PID")
+    if parent_pid is not None:
+        if isinstance(parent_pid, bool) or not isinstance(parent_pid, int) or parent_pid < 0:
+            raise SelfUpdateError("Invalid parent process identifier for self-update.", code="INVALID_PID")
+        resolved_parent_pid = 0 if parent_pid == old_pid else parent_pid
+    else:
+        resolved_parent_pid = 0
 
     q_install = _ps_single_quote(str(install_dir))
     q_target = _ps_single_quote(str(target_exe))
@@ -669,19 +689,41 @@ def build_swap_script(
     header = [
         "$ErrorActionPreference = 'Stop'",
         f"$oldPid = {old_pid}",
+        f"$parentPid = {resolved_parent_pid}",
         f"$installDir = {q_install}",
         f"$targetExe = {q_target}",
         f"$stagedPath = {q_staged}",
+        "$errorLog = Join-Path $installDir '.update-error.log'",
         "try {",
-        "    $deadline = (Get-Date).AddSeconds(20)",
+        "    $deadline = (Get-Date).AddSeconds(25)",
         "    while ((Get-Date) -lt $deadline) {",
-        "        if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }",
+        "        $alive = $false",
+        "        if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) {",
+        "            $alive = $true",
+        "        }",
+        "        if (-not $alive -and $parentPid -gt 0 -and (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) {",
+        "            $alive = $true",
+        "        }",
+        "        if (-not $alive) {",
+        "            foreach ($proc in (Get-Process -ErrorAction SilentlyContinue)) {",
+        "                if ($proc.Id -eq $PID) { continue }",
+        "                try {",
+        "                    $procPath = $proc.Path",
+        "                    if ($procPath -and ($procPath -ieq $targetExe)) {",
+        "                        $alive = $true",
+        "                        break",
+        "                    }",
+        "                } catch {}",
+        "            }",
+        "        }",
+        "        if (-not $alive) { break }",
         "        Start-Sleep -Milliseconds 250",
         "    }",
     ]
 
     if install_mode == "single-exe":
         body = [
+            "    Start-Sleep -Milliseconds 150",
             "    $bakExe = $targetExe + '.bak'",
             "    $swapped = $false",
             "    for ($attempt = 0; $attempt -lt 15; $attempt++) {",
@@ -709,7 +751,6 @@ def build_swap_script(
             "    }",
             "    if (-not $swapped) { throw 'Executable swap did not complete.' }",
             "    Unblock-File -LiteralPath $targetExe -ErrorAction SilentlyContinue",
-            "    Start-Process -FilePath $targetExe -WorkingDirectory $installDir",
         ]
     else:
         body = [
@@ -771,10 +812,22 @@ def build_swap_script(
             "    }",
             "    Remove-Item -LiteralPath $stagedPath -Recurse -Force -ErrorAction SilentlyContinue",
             "    Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue",
-            "    Start-Process -FilePath $targetExe -WorkingDirectory $installDir",
         ]
 
     footer = [
+        "    Get-ChildItem Env: -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '_PYI*' -or $_.Name -like '_MEI*' -or $_.Name -like 'PYINSTALLER_*' } | ForEach-Object { Remove-Item -LiteralPath ('Env:' + $_.Name) -ErrorAction SilentlyContinue }",
+        "    Start-Process -FilePath $targetExe -WorkingDirectory $installDir",
+        "    Remove-Item -LiteralPath $errorLog -Force -ErrorAction SilentlyContinue",
+        "} catch {",
+        "    $errMsg = '[' + (Get-Date -Format 'o') + '] ' + $_.Exception.Message",
+        "    try {",
+        "        [System.IO.File]::WriteAllText($errorLog, $errMsg + [Environment]::NewLine, [System.Text.Encoding]::UTF8)",
+        "    } catch {",
+        "        try {",
+        "            $fallbackLog = Join-Path $env:TEMP 'WorldMediaWindows-update-error.log'",
+        "            [System.IO.File]::WriteAllText($fallbackLog, $errMsg + [Environment]::NewLine, [System.Text.Encoding]::UTF8)",
+        "        } catch {}",
+        "    }",
         "} finally {",
         "    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue",
         "}",
@@ -805,7 +858,10 @@ def cleanup_old_update_artifacts(install_dir: Path | None = None) -> int:
         name = entry.name
         lower = name.lower()
         try:
-            if lower == f"{SINGLE_EXE_ASSET_NAME.lower()}.bak" and entry.is_file():
+            if lower in {
+                f"{SINGLE_EXE_ASSET_NAME.lower()}.bak",
+                f"{SINGLE_EXE_ASSET_NAME.lower()}.new",
+            } and entry.is_file():
                 entry.unlink(missing_ok=True)
                 removed += 1
             elif lower.endswith(".part") and (
@@ -959,18 +1015,24 @@ class SelfUpdater:
                     self._invalidate_staged_locked()
                     raise SelfUpdateError("Staged update folder is missing or incomplete.", code="STAGED_UPDATE_INVALID", status=409)
 
+            parent_pid: int | None = None
+            if getattr(sys, "frozen", False):
+                ppid = os.getppid()
+                if ppid > 0 and ppid != os.getpid():
+                    parent_pid = ppid
             script_body = build_swap_script(
                 install_mode=install_mode,
                 install_dir=install_dir,
                 target_exe=target_exe,
                 staged_path=staged_path,
                 old_pid=os.getpid(),
+                parent_pid=parent_pid,
             )
             script_dir = self._temp_dir or Path(tempfile.gettempdir())
             script_dir.mkdir(parents=True, exist_ok=True)
             script_path = script_dir / f"WorldMediaWindows-update-{os.getpid()}.ps1"
             try:
-                script_path.write_text(script_body, encoding="utf-8", newline="")
+                script_path.write_text(script_body, encoding="utf-8-sig", newline="")
             except OSError as error:
                 raise SelfUpdateError("Could not write the update helper script.", code="APPLY_PREP_FAILED", status=500) from error
 
@@ -985,10 +1047,11 @@ class SelfUpdater:
                 "-File",
                 str(script_path),
             ]
-            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            child_env = _clean_updater_env()
             try:
                 if self._process_spawner is not None:
-                    self._process_spawner(cmd, creationflags=flags)
+                    self._process_spawner(cmd, creationflags=flags, env=child_env)
                 else:
                     subprocess.Popen(
                         cmd,
@@ -997,6 +1060,7 @@ class SelfUpdater:
                         stderr=subprocess.DEVNULL,
                         close_fds=True,
                         creationflags=flags,
+                        env=child_env,
                     )
             except OSError as error:
                 try:

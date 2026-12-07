@@ -2,10 +2,12 @@
 
 import {
   cloneEqCurve, eqCurveHasGain, EQ_GAIN_STEP_DB, EQ_MAX_DB, EQ_MAX_Q, EQ_MIN_DB, EQ_MIN_Q,
-  EQ_PREAMP_MAX_DB, EQ_PREAMP_MIN_DB, getEffectiveEq, getEqPreset, hasFavoriteEq,
+  EQ_PREAMP_MAX_DB, EQ_PREAMP_MIN_DB, getEffectiveEq, getEqPreset, hasFavoriteEq, isEqCurveFlat,
   loadEqState, normalizeEqCurve, removeCustomEqPreset, saveEqState, setCustomEqPreset,
-  MAX_EQ_PRESET_NAME, roundEqDb, setEqBypassed, setScopedEq, setStationEqPreset, uniqueEqPresetName,
+  MAX_EQ_PRESET_NAME, roundEqDb, setEqBypassed, setHideBuiltInPresets, setScopedEq,
+  setStationEqPreset, uniqueEqPresetName,
 } from './eq-store.js';
+import { closeEqQuickMenu, initEqQuickMenu } from './eq-quick-menu.js';
 import {
   BUILT_IN_EQ_PRESETS, createCustomEqPresetKey, customEqPresetId,
   customEqPresetKey, getBuiltInEqPreset, isBuiltInEqPreset,
@@ -221,21 +223,10 @@ function displayDb(value) {
 }
 
 function curveSelection(curve, eqState) {
-  if (isBuiltInEqPreset(curve.presetId)) return `builtin:${curve.presetId}`;
+  if (!eqState.hideBuiltInPresets && isBuiltInEqPreset(curve.presetId)) return `builtin:${curve.presetId}`;
   const key = customEqPresetKey(curve.presetId);
   if (key && Object.hasOwn(eqState.customPresets, key)) return `custom:${key}`;
   return 'manual';
-}
-
-function isEqCurveFlat(value) {
-  if (!value || typeof value !== 'object') return true;
-  if (Math.abs(Number(value.preamp) || 0) > 0.01) return false;
-  if ((Number(value.highPassHz) || 0) > 0 || (Number(value.lowPassHz) || 0) > 0) return false;
-  if (Array.isArray(value.bands) && value.bands.some((v) => Math.abs(Number(v) || 0) > 0.01)) return false;
-  if (Array.isArray(value.q) && value.q.some((v, index) => (
-    Math.abs((Number(v) || EQ_DEFAULT_Q[index]) - EQ_DEFAULT_Q[index]) > 0.004
-  ))) return false;
-  return true;
 }
 
 export function curveAfterEqInput(value, { kind, index = -1, gain }) {
@@ -317,6 +308,10 @@ function buildOverlay() {
         <button class="btn" type="button" data-eq-act="new-preset" disabled>Save new preset</button>
         <button class="btn" type="button" data-eq-act="rename-preset" disabled>Rename preset</button>
         <button class="btn btn-danger-subtle" type="button" data-eq-act="delete-preset" disabled>Delete preset</button>
+        <label class="eq-hide-builtins" title="Show only your custom presets in the Preset list and Quick EQ menu">
+          <input type="checkbox" data-eq-hide-builtins />
+          <span>Hide built-in presets</span>
+        </label>
       </div>
       </div>
       <div class="eq-assigned" data-eq-assigned hidden>
@@ -394,6 +389,7 @@ function buildOverlay() {
   const unsubscribers = [];
   const action = (name) => root.querySelector(`[data-eq-act="${name}"]`);
   const select = root.querySelector('[data-eq-preset]');
+  const hideBuiltIns = root.querySelector('[data-eq-hide-builtins]');
   const nameInput = root.querySelector('[data-eq-preset-name]');
   const newPresetButton = action('new-preset');
   const resetButton = action('reset');
@@ -559,8 +555,10 @@ function buildOverlay() {
       node.textContent = label;
       return node;
     };
-    for (const entry of BUILT_IN_EQ_PRESETS) {
-      builtIns.appendChild(option(forStations ? entry.id : `builtin:${entry.id}`, entry.name));
+    if (!eq.hideBuiltInPresets) {
+      for (const entry of BUILT_IN_EQ_PRESETS) {
+        builtIns.appendChild(option(forStations ? entry.id : `builtin:${entry.id}`, entry.name));
+      }
     }
     for (const [key, preset] of Object.entries(eq.customPresets)) {
       custom.appendChild(option(customEqPresetId(key), preset.name));
@@ -569,8 +567,14 @@ function buildOverlay() {
     first.disabled = true;
     const options = [first];
     if (forStations) options.push(option('none', 'Clear preset assignment'));
-    options.push(builtIns);
-    if (custom.childElementCount) options.push(custom);
+    if (!eq.hideBuiltInPresets) options.push(builtIns);
+    if (custom.childElementCount) {
+      options.push(custom);
+    } else if (eq.hideBuiltInPresets) {
+      const empty = option('__empty__', 'No custom presets yet');
+      empty.disabled = true;
+      options.push(empty);
+    }
     return options;
   }
 
@@ -586,6 +590,7 @@ function buildOverlay() {
   function renderPresetControls(eq) {
     select.replaceChildren(...presetGroups(eq));
     select.value = curveSelection(curve, eq);
+    if (hideBuiltIns) hideBuiltIns.checked = Boolean(eq.hideBuiltInPresets);
     const key = customEqPresetKey(curve.presetId);
     const custom = key && eq.customPresets[key];
     const assigned = assignedPreset(eq);
@@ -1072,6 +1077,19 @@ function buildOverlay() {
     announce(`${preset.name} selected.`);
   });
 
+  hideBuiltIns?.addEventListener('change', () => {
+    persistNow();
+    const hidden = Boolean(hideBuiltIns.checked);
+    const next = setHideBuiltInPresets(loadEqState(), hidden);
+    if (!save(next)) {
+      hideBuiltIns.checked = Boolean(loadEqState().hideBuiltInPresets);
+      return;
+    }
+    renderPresetControls(next);
+    renderStations(next);
+    announce(hidden ? 'Built-in presets hidden.' : 'Built-in presets shown.');
+  });
+
   editButton.addEventListener('click', () => {
     persistNow();
     editKey = editKey ? '' : customEqPresetKey(curve.presetId);
@@ -1261,7 +1279,7 @@ function buildOverlay() {
   }));
   unsubscribers.push(subscribe('eq-scope-change', loadCurrent));
   unsubscribers.push(subscribe('eq-change', (change) => {
-    if (change?.source !== 'tuner-tone') return;
+    if (change?.source !== 'tuner-tone' && change?.source !== 'eq-quick-menu') return;
     editKey = '';
     loadCurrent();
   }));
@@ -1285,6 +1303,7 @@ export function flushEqPersistence() {
 }
 
 export function openEqOverlay() {
+  closeEqQuickMenu({ restoreFocus: false });
   if (activeOverlay) {
     activeOverlay.querySelector('[data-eq-act="close"]')?.focus();
     return activeOverlay;
@@ -1299,12 +1318,14 @@ export function openEqOverlay() {
 export function initEqOverlay() {
   const unsubscribe = subscribe('eq-open', openEqOverlay);
   const untrackStations = trackEqStations();
+  const quickMenu = initEqQuickMenu();
   const onPageHide = () => flushEqPersistence();
   globalThis.window?.addEventListener?.('pagehide', onPageHide);
   return {
     destroy() {
       unsubscribe();
       untrackStations();
+      quickMenu?.destroy?.();
       globalThis.window?.removeEventListener?.('pagehide', onPageHide);
       activeOverlay?._close?.();
     },

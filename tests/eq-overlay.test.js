@@ -6,6 +6,8 @@ import {
   curveAfterEqInput, cutoffHzFromRatio, cutoffRatioFromHz, eqKnobAngle, eqKnobValue,
   flushEqPersistence, formatCutoffHz, initEqOverlay, openEqOverlay, stepCutoffHz,
 } from '../src/lib/eq-overlay.js';
+import { closeEqQuickMenu, initEqQuickMenu } from '../src/lib/eq-quick-menu.js';
+import { initCaptureUi } from '../src/lib/capture-ui.js';
 import { loadPlaylists, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
 import { EQ_DEFAULT_Q } from '../src/lib/eq-curve.js';
 import {
@@ -15,13 +17,13 @@ import {
 
 import {
   EQ_STORAGE_KEY, freshEqState, getEffectiveEq, loadEqState, saveEqState, setCustomEqPreset,
-  setScopedEq, setStationEqPreset,
+  setHideBuiltInPresets, setScopedEq, setStationEqPreset,
 } from '../src/lib/eq-store.js';
 import { cancelScheduledProfileHandoff } from '../src/lib/profile-transfer.js';
 import { getAudioFrequencyResponse } from '../src/lib/player.js';
 import { emit, getState, setCurrentItem, setPlaying, subscribe } from '../src/lib/state.js';
 import { TUNER_TONES, turnTunerTone } from '../src/lib/tuner-tone.js';
-import { FakeElement, createFakeDocument } from './helpers/fake-dom.js';
+import { FakeElement, createFakeDocument, createPlayerDom } from './helpers/fake-dom.js';
 
 test('built-in EQ presets are immutable, complete, and headroom-safe', () => {
   assert.deepEqual(BUILT_IN_EQ_PRESETS.map((preset) => preset.name), [
@@ -944,4 +946,286 @@ test('Reset to flat and Save/Rename preset buttons disable when no-op and update
     assert.equal(newPresetBtn.disabled, true);
     assert.equal(renameBtn.disabled, true);
   });
+});
+
+test('Hide built-in presets removes Built-in optgroup, shows empty custom hint, preserves active curve, and restores cleanly', () => {
+  withOverlay(({ action, op }) => {
+    const rock = getBuiltInEqPreset('rock');
+    saveEqState(setScopedEq(freshEqState(), '', false, rock));
+    openEqOverlay();
+    const select = op('[data-eq-preset]');
+    const hideBox = op('[data-eq-hide-builtins]');
+    const groupLabels = () => select.children
+      .filter((child) => child.tagName === 'OPTGROUP')
+      .map((child) => child.label);
+
+    assert.equal(hideBox.checked, false);
+    assert.deepEqual(groupLabels(), ['Built-in presets']);
+    assert.equal(select.value, 'builtin:rock');
+
+    // Checking Hide built-in presets hides Built-in optgroup and shows disabled empty notice without altering the curve.
+    hideBox.checked = true;
+    hideBox.dispatchEvent(new Event('change'));
+    assert.equal(loadEqState().hideBuiltInPresets, true);
+    assert.deepEqual(groupLabels(), []);
+    assert.equal(select.value, 'manual');
+    const emptyOption = select.children.find((child) => child.textContent === 'No custom presets yet');
+    assert.ok(emptyOption, 'shows "No custom presets yet" when zero custom presets exist');
+    assert.equal(emptyOption.disabled, true);
+    assert.deepEqual(loadEqState().global.bands, rock.bands, 'active built-in curve stays intact');
+    assert.equal(loadEqState().global.presetId, 'rock', 'built-in identity is preserved');
+
+    // Unchecking Hide built-in presets brings Built-in presets and builtin:rock right back.
+    hideBox.checked = false;
+    hideBox.dispatchEvent(new Event('change'));
+    assert.equal(loadEqState().hideBuiltInPresets, false);
+    assert.deepEqual(groupLabels(), ['Built-in presets']);
+    assert.equal(select.value, 'builtin:rock');
+
+    // Re-checking Hide built-in presets and saving a custom preset replaces the empty hint with Custom presets.
+    hideBox.checked = true;
+    hideBox.dispatchEvent(new Event('change'));
+    const nameInput = op('[data-eq-preset-name]');
+    nameInput.value = 'My Studio Curve';
+    nameInput.dispatchEvent(new Event('input'));
+    action('new-preset').dispatchEvent(new Event('click'));
+    assert.deepEqual(groupLabels(), ['Custom presets']);
+    assert.equal(select.children.some((child) => child.textContent === 'No custom presets yet'), false);
+
+    // Unchecking again shows both Built-in presets and Custom presets while keeping the selected custom preset.
+    hideBox.checked = false;
+    hideBox.dispatchEvent(new Event('change'));
+    assert.deepEqual(groupLabels(), ['Built-in presets', 'Custom presets']);
+    assert.match(select.value, /^custom:/);
+  });
+});
+
+test('Quick EQ preset menu portals popover, respects hideBuiltInPresets, selects presets in 1 click, toggles bypass, and handles keyboard/dismissal', () => {
+  const quickSource = readFileSync(new URL('../src/lib/eq-quick-menu.js', import.meta.url), 'utf8');
+  assert.ok(/^[\x00-\x7f]*$/.test(quickSource), 'eq-quick-menu.js must be ASCII only');
+
+  const previousDocument = globalThis.document;
+  const previousStorage = globalThis.localStorage;
+  const previousWindow = globalThis.window;
+  const { currentItem: previousItem, favorites: previousFavorites } = getState();
+
+  const stored = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => stored.get(key) ?? null,
+    setItem: (key, value) => stored.set(key, String(value)),
+    removeItem: (key) => stored.delete(key),
+  };
+
+  class MenuElement extends FakeElement {
+    constructor(...args) {
+      super(...args);
+      this.parentNode = null;
+    }
+    appendChild(child) {
+      child.parentNode = this;
+      return super.appendChild(child);
+    }
+    remove() {
+      this.removed = true;
+      if (this.parentNode && Array.isArray(this.parentNode.children)) {
+        const idx = this.parentNode.children.indexOf(this);
+        if (idx >= 0) this.parentNode.children.splice(idx, 1);
+      }
+      this.parentNode = null;
+    }
+    focus() { document.activeElement = this; }
+    getBoundingClientRect() {
+      if (this.id === 'player-eq') return { left: 260, right: 328, top: 700, bottom: 736, width: 68, height: 36 };
+      if (this.id === 'player-eq-quick') return { left: 332, right: 354, top: 700, bottom: 736, width: 22, height: 36 };
+      return { left: 0, right: 248, top: 0, bottom: 320, width: 248, height: 320 };
+    }
+  }
+
+  const { elements, document } = createPlayerDom();
+  const quickBtn = new MenuElement('player-eq-quick', 'button');
+  quickBtn.setAttribute('aria-haspopup', 'menu');
+  quickBtn.setAttribute('aria-expanded', 'false');
+  document.register(quickBtn);
+  elements['player-eq'].getBoundingClientRect = () => ({ left: 260, right: 328, top: 700, bottom: 736, width: 68, height: 36 });
+  document.body = new MenuElement('body', 'body');
+  document.createElement = (tag) => new MenuElement('', tag);
+  document.visibilityState = 'visible';
+
+  const docListeners = new EventTarget();
+  document.addEventListener = (type, fn, opts) => docListeners.addEventListener(type, fn, opts);
+  document.removeEventListener = (type, fn, opts) => docListeners.removeEventListener(type, fn, opts);
+  document.dispatchDocEvent = (event) => docListeners.dispatchEvent(event);
+
+  const winListeners = new EventTarget();
+  globalThis.document = document;
+  globalThis.window = {
+    innerWidth: 1024,
+    innerHeight: 768,
+    setTimeout,
+    clearTimeout,
+    addEventListener: (type, fn, opts) => winListeners.addEventListener(type, fn, opts),
+    removeEventListener: (type, fn, opts) => winListeners.removeEventListener(type, fn, opts),
+    dispatchEvent: (event) => winListeners.dispatchEvent(event),
+  };
+
+  const applyCalls = [];
+  const openEvents = [];
+  const unsubOpen = subscribe('eq-open', (payload) => openEvents.push(payload));
+  const captureUi = initCaptureUi({
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, data: [] }) }),
+    confirmImpl: () => false,
+  });
+  const quickMenu = initEqQuickMenu({
+    button: quickBtn,
+    applyEq: (opts) => applyCalls.push(opts),
+  });
+
+  const walk = (node, acc = []) => {
+    if (!node) return acc;
+    acc.push(node);
+    for (const child of node.children || []) walk(child, acc);
+    return acc;
+  };
+  const activePopover = () => document.body.children.find((n) => n.dataset?.eqQuickMenu === 'true') || null;
+  const findAll = (pred) => walk(activePopover()).filter(pred);
+
+  try {
+    setCurrentItem(null);
+    getState().favorites = [];
+    saveEqState(freshEqState());
+
+    // 1. Clicking #player-eq-quick opens the portaled popover on document.body above the button.
+    quickBtn.dispatchEvent(new Event('click'));
+    const menu = activePopover();
+    assert.ok(menu, 'popover is portaled onto document.body');
+    assert.equal(quickBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(menu.style.left, '260px');
+    assert.equal(menu.style.top, '372px');
+
+    // When flat: toggle-bypass and Reset to flat are disabled; Built-in presets are shown and Flat is active.
+    const toggleBtn = findAll((n) => n.dataset?.eqQuickAct === 'toggle-bypass')[0];
+    const resetBtn = findAll((n) => n.dataset?.eqQuickAct === 'reset')[0];
+    assert.equal(toggleBtn.disabled, true);
+    assert.equal(resetBtn.disabled, true);
+    const builtInBtns = findAll((n) => n.getAttribute('role') === 'menuitemradio');
+    assert.equal(builtInBtns.length, BUILT_IN_EQ_PRESETS.length);
+    const flatBtn = builtInBtns.find((n) => n.dataset.eqQuickPreset === 'flat');
+    assert.equal(flatBtn.getAttribute('aria-checked'), 'true');
+    assert.equal(flatBtn.classList.contains('is-active'), true);
+
+    // 2. Selecting a preset in 1 click updates state, calls applyEq({ immediate: true }), updates #player-eq-state, and closes menu.
+    const rockBtn = builtInBtns.find((n) => n.dataset.eqQuickPreset === 'rock');
+    rockBtn.dispatchEvent(new Event('click'));
+    assert.equal(activePopover(), null, 'selecting a preset closes the quick menu');
+    assert.equal(quickBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(loadEqState().global.presetId, 'rock');
+    assert.equal(loadEqState().global.bypassed, false);
+    assert.deepEqual(applyCalls.at(-1), { immediate: true });
+    assert.equal(elements['player-eq-state'].textContent, 'Active');
+    assert.equal(quickBtn.classList.contains('is-active'), true);
+
+    // 3. Reopening with active Rock curve enables Bypass toggle and Reset to flat; toggling bypass updates state in place.
+    quickBtn.dispatchEvent(new Event('click'));
+    const activeToggle = findAll((n) => n.dataset?.eqQuickAct === 'toggle-bypass')[0];
+    const activeReset = findAll((n) => n.dataset?.eqQuickAct === 'reset')[0];
+    assert.equal(activeToggle.disabled, false);
+    assert.equal(activeToggle.textContent, 'EQ On');
+    assert.equal(activeReset.disabled, false);
+    activeToggle.dispatchEvent(new Event('click'));
+    assert.ok(activePopover(), 'toggling bypass keeps the menu open for quick A/B comparison');
+    assert.equal(loadEqState().global.bypassed, true);
+    assert.equal(elements['player-eq-state'].textContent, 'Bypassed');
+    const bypassedToggle = findAll((n) => n.dataset?.eqQuickAct === 'toggle-bypass')[0];
+    assert.equal(bypassedToggle.textContent, 'EQ Bypassed');
+
+    // Selecting a preset while bypassed re-enables EQ immediately.
+    const bassBtn = findAll((n) => n.dataset?.eqQuickPreset === 'bass-boost')[0];
+    bassBtn.dispatchEvent(new Event('click'));
+    assert.equal(loadEqState().global.presetId, 'bass-boost');
+    assert.equal(loadEqState().global.bypassed, false);
+    assert.equal(elements['player-eq-state'].textContent, 'Active');
+
+    // 4. hideBuiltInPresets hides Built-in presets and shows "No custom presets yet" when 0 custom presets exist.
+    saveEqState(setHideBuiltInPresets(loadEqState(), true));
+    quickBtn.dispatchEvent(new Event('click'));
+    assert.equal(findAll((n) => n.getAttribute('role') === 'menuitemradio').length, 0);
+    assert.ok(findAll((n) => n.textContent === 'No custom presets yet').length === 1);
+
+    // Escape closes and returns focus to #player-eq-quick.
+    const esc = new Event('keydown', { cancelable: true });
+    Object.defineProperty(esc, 'key', { value: 'Escape' });
+    document.dispatchDocEvent(esc);
+    assert.equal(activePopover(), null);
+    assert.equal(quickBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(document.activeElement, quickBtn, 'Escape returns focus to #player-eq-quick');
+
+    // 5. Custom presets appear first when present and respect hideBuiltInPresets; keyboard ArrowDown + Enter selects.
+    let withCustom = setCustomEqPreset(loadEqState(), 'late-night', 'Late Night', { preamp: -2, bands: [2, 1] });
+    saveEqState(withCustom);
+    quickBtn.dispatchEvent(new Event('click'));
+    const customItems = findAll((n) => n.getAttribute('role') === 'menuitemradio');
+    assert.equal(customItems.length, 1);
+    assert.equal(customItems[0].dataset.eqQuickPreset, 'custom:late-night');
+    const homeEvt = new Event('keydown', { cancelable: true });
+    Object.defineProperty(homeEvt, 'key', { value: 'Home' });
+    document.dispatchDocEvent(homeEvt);
+    const downEvt = new Event('keydown', { cancelable: true });
+    Object.defineProperty(downEvt, 'key', { value: 'ArrowDown' });
+    document.dispatchDocEvent(downEvt);
+    assert.equal(document.activeElement, customItems[0], 'ArrowDown moves focus to the custom preset');
+    const enterEvt = new Event('keydown', { cancelable: true });
+    Object.defineProperty(enterEvt, 'key', { value: 'Enter' });
+    document.dispatchDocEvent(enterEvt);
+    assert.equal(activePopover(), null);
+    assert.equal(loadEqState().global.presetId, 'custom:late-night');
+
+    // 6. Reset to flat resets active target and closes menu.
+    quickBtn.dispatchEvent(new Event('click'));
+    findAll((n) => n.dataset?.eqQuickAct === 'reset')[0].dispatchEvent(new Event('click'));
+    assert.equal(activePopover(), null);
+    assert.equal(loadEqState().global.presetId, 'flat');
+    assert.equal(elements['player-eq-state'].textContent, 'Flat');
+
+    // 7. Open Equalizer... closes quick menu and emits eq-open.
+    quickBtn.dispatchEvent(new Event('click'));
+    findAll((n) => n.dataset?.eqQuickAct === 'open-eq')[0].dispatchEvent(new Event('click'));
+    assert.equal(activePopover(), null);
+    assert.equal(openEvents.length, 1);
+
+    // 8. Outside pointerdown and window blur/resize close the menu cleanly.
+    quickBtn.dispatchEvent(new Event('click'));
+    assert.ok(activePopover());
+    const outside = new Event('pointerdown', { cancelable: true });
+    Object.defineProperty(outside, 'target', { value: document.body });
+    document.dispatchDocEvent(outside);
+    assert.equal(activePopover(), null, 'outside click closes menu');
+
+    quickBtn.dispatchEvent(new Event('click'));
+    assert.ok(activePopover());
+    globalThis.window.dispatchEvent(new Event('resize'));
+    assert.equal(activePopover(), null, 'window resize closes menu');
+
+    // 9. Per-station favorite override is targeted instead of global when playing a favorite with a saved curve.
+    const favStation = { id: 'radio:fav-quick', type: 'radio', title: 'Jazz FM' };
+    getState().favorites = [favStation];
+    setCurrentItem(favStation);
+    let favState = setHideBuiltInPresets(loadEqState(), false);
+    favState = setScopedEq(favState, favStation.id, true, getBuiltInEqPreset('flat'));
+    saveEqState(favState);
+    quickBtn.dispatchEvent(new Event('click'));
+    findAll((n) => n.dataset?.eqQuickPreset === 'jazz')[0].dispatchEvent(new Event('click'));
+    assert.equal(loadEqState().favorites[favStation.id].presetId, 'jazz');
+    assert.equal(loadEqState().global.presetId, 'flat', 'global curve untouched when station override is active');
+  } finally {
+    closeEqQuickMenu({ restoreFocus: false });
+    quickMenu.destroy();
+    captureUi?.destroy?.();
+    unsubOpen();
+    cancelScheduledProfileHandoff();
+    getState().favorites = previousFavorites;
+    setCurrentItem(previousItem);
+    globalThis.document = previousDocument;
+    globalThis.localStorage = previousStorage;
+    globalThis.window = previousWindow;
+  }
 });
