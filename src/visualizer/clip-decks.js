@@ -240,6 +240,7 @@ export function createClipDecks({
   }
   const deckOf = (name) => ({
     name, video: null, clip: null, handle: null, ready: false, version: 0, lastTime: Number.NaN, callbackAt: -Infinity, watching: false, watchId: null, abort: null,
+    anchor: Number.NaN, // where the clip began on deck A (s): Bar-Locked Loops go back here
   });
   let active = deckOf('A');
   let staged = deckOf('B');
@@ -312,6 +313,7 @@ export function createClipDecks({
     deck.ready = false;
     deck.lastTime = Number.NaN;
     deck.callbackAt = -Infinity;
+    deck.anchor = Number.NaN;
   }
 
   async function probeVideo(video, signal) {
@@ -436,6 +438,7 @@ export function createClipDecks({
     serial += 1;
     active.version = serial;
     active.lastTime = Number.NaN;
+    active.anchor = Math.max(0, Number(active.video?.currentTime) || 0);
     lumaAt = -Infinity;
     luma = Number.NaN;
     if (!paused) {
@@ -480,6 +483,21 @@ export function createClipDecks({
     onClipActive(null);
   }
 
+  /** Deck A's loop starts from where it is now (a loop turned on mid-clip). */
+  function markAnchor() {
+    if (!active.ready || !active.video) return Number.NaN;
+    active.anchor = Math.max(0, Number(active.video.currentTime) || 0);
+    return active.anchor;
+  }
+  /** Deck A jumps to `at` seconds (a Bar-Locked Loop going round). False
+   *  when there is no clip, or it is still seeking. */
+  function seekActive(at) {
+    const video = active.ready ? active.video : null;
+    if (!video || video.seeking === true || !(at >= 0)) return false;
+    try { video.currentTime = at; } catch (_) { return false; }
+    return true;
+  }
+
   return {
     loadClip,
     preloadClip: (clip) => loadClip(clip, { immediate: false }),
@@ -489,6 +507,16 @@ export function createClipDecks({
     reset,
     dropStaged,
     dropActive,
+    markAnchor,
+    seekActive,
+    /** Where deck A's clip began (s), NaN when none. */
+    get anchorTime() { return active.ready ? active.anchor : Number.NaN; },
+    /** Deck A's length (s), NaN when not known. */
+    get activeDuration() { return active.ready && active.video ? Number(active.video.duration) : Number.NaN; },
+    /** Deck A's place now (s), NaN when none. */
+    get activeTime() { return active.ready && active.video ? Number(active.video.currentTime) : Number.NaN; },
+    /** Deck A is still finishing a seek. */
+    get activeSeeking() { return Boolean(active.ready && active.video?.seeking === true); },
     get activeVideo() { return active.ready ? active.video : null; },
     get activeClip() { return active.ready ? active.clip : null; },
     get stagedClip() { return staged.clip; },

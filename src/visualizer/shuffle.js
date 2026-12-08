@@ -18,7 +18,10 @@
  *               next begins.
  *   Category    not the same category three times running.
  *   Weights     the music's mood: calm prefers scenes tagged calm, energetic
- *               prefers lively ones (x3); a scene of the same colour family
+ *               prefers lively ones (x3), and while steady the measured
+ *               energy leans smoothly between them (moodEnergyWeight); a
+ *               section pick leans with the section's lift (liftWeight); a
+ *               scene of the same colour family
  *               as the one before counts half; and a scene counts as many
  *               times as its category has scenes left in the bag, so big
  *               categories are spread out and a bag rarely ends on scenes of
@@ -64,6 +67,64 @@ export function moodTag(mood) {
   if (mood === 'calm') return 'calm';
   if (mood === 'energetic') return 'lively';
   return null;
+}
+
+/** The steady band of the mood's energy (mood.js MOOD_CALM_BELOW and
+ *  MOOD_ENERGETIC_ABOVE): inside it the energy leans the odds smoothly. */
+export const STEADY_ENERGY_LOW = 0.2;
+export const STEADY_ENERGY_HIGH = 0.65;
+
+/**
+ * The mood's weight for a scene tagged `sceneMood` ('calm' | 'lively'):
+ * MOOD_WEIGHT for the mood's own tag when calm or energetic. While steady
+ * with a measured `energy`, a smooth ramp across the steady band: lively
+ * scenes from 1 at its middle to MOOD_WEIGHT at its top, calm ones from 1
+ * at its middle to MOOD_WEIGHT at its floor (so the odds meet the calm and
+ * energetic ones at the band's edges instead of jumping from flat). 1
+ * otherwise (no energy: as before).
+ */
+export function moodEnergyWeight(sceneMood, mood, energy) {
+  const tag = moodTag(mood);
+  if (tag) return sceneMood && sceneMood === tag ? MOOD_WEIGHT : 1;
+  if (mood !== 'steady' || !Number.isFinite(energy) || (sceneMood !== 'calm' && sceneMood !== 'lively')) return 1;
+  const t = Math.max(0, Math.min(1, (energy - STEADY_ENERGY_LOW) / (STEADY_ENERGY_HIGH - STEADY_ENERGY_LOW)));
+  const lean = sceneMood === 'lively' ? 2 * t - 1 : 1 - 2 * t;
+  return 1 + (MOOD_WEIGHT - 1) * Math.max(0, lean);
+}
+
+/** A section's lift (structure.js: +1 when the new section rose in level
+ *  or brightness, -1 when it fell) counts from LIFT_LEAN either way. */
+export const LIFT_LEAN = 0.12;
+/** How much a rising or falling section leans a section pick. */
+export const LIFT_WEIGHT = 1.8;
+export function liftLean(lift) {
+  const value = Number(lift);
+  if (!Number.isFinite(value)) return 0;
+  if (value > LIFT_LEAN) return 1;
+  if (value < -LIFT_LEAN) return -1;
+  return 0;
+}
+
+/** The mood a section pick is made for: a steady mood leans to energetic
+ *  on a rising section and to calm on a falling one; a measured calm or
+ *  energetic, or another intent, stays. */
+export function liftMood(mood, lift, intent) {
+  if (intent !== 'section' || mood !== 'steady') return mood;
+  const lean = liftLean(lift);
+  return lean > 0 ? 'energetic' : (lean < 0 ? 'calm' : mood);
+}
+
+/** A section pick's weight for `scene` (its mood and hue tags) on `lift`:
+ *  rising livelier and brighter (lively x LIFT_WEIGHT, warm or rainbow a
+ *  little), falling calmer and deeper (calm x LIFT_WEIGHT, cool a little);
+ *  1 for a flat lift. */
+export function liftWeight(scene, lift) {
+  const lean = liftLean(lift);
+  if (!lean || !scene) return 1;
+  let weight = 1;
+  if (scene.mood === (lean > 0 ? 'lively' : 'calm')) weight *= LIFT_WEIGHT;
+  if (lean > 0 ? scene.hue === 'warm' || scene.hue === 'rainbow' : scene.hue === 'cool') weight *= 1.2;
+  return weight;
 }
 
 /**
@@ -178,8 +239,9 @@ export function createShuffle({ scenes, random = seededRandom(Date.now()) } = {}
       if (previous && scene.hue !== previous.hue) weight *= 1.5;
       if (previous && scene.category !== previous.category) weight *= 1.5;
     } else {
-      if (scene.mood && scene.mood === moodTag(context.mood)) weight *= MOOD_WEIGHT;
+      weight *= moodEnergyWeight(scene.mood, context.mood, context.energy);
       if (previous && scene.hue === previous.hue) weight *= SAME_HUE_WEIGHT;
+      if (context.intent === 'section') weight *= liftWeight(scene, context.lift);
     }
     if (context.tone) weight *= toneWeight(scene, context.tone);
     return weight * characterWeight(scene.character, context.rhythm);
@@ -212,6 +274,9 @@ export function createShuffle({ scenes, random = seededRandom(Date.now()) } = {}
    *   pool       'all' | 'favourites'; favourites: [{ scene, look }]
    *   costMax    heaviest cost class allowed
    *   mood       'calm' | 'steady' | 'energetic'
+   *   energy     (optional) the mood's energy, 0..1 (mood.js)
+   *   intent     (optional) 'drop' | 'section' | null
+   *   lift       (optional) the section's lift (structure.js: +1 or -1)
    *   tone       (optional) tone.js { brightness, weight, swell, ready }
    */
   function next(context = {}) {

@@ -95,7 +95,11 @@ import {
   MOOD_CALM_BELOW, MOOD_ENERGETIC_ABOVE, MOOD_QUIET_DB, createMoodTracker,
 } from './mood.js';
 import { SONG_STRUCTURE_RELEASED, createStructureDetector, structureDriftScale } from './structure.js';
-import { DROP_MIN_DWELL_S, SECTION_MIN_DWELL_S, choreoDriftScale, choreoStrength, createChoreography } from './choreography.js';
+import {
+  AUTOMATIC_ROLL, CONDUCTOR_DROP_PLAN, DROP_MIN_DWELL_S, SECTION_MIN_DWELL_S, choreoDriftScale, choreoStrength, createChoreography,
+} from './choreography.js';
+import { SOFT_MUSIC_RESET, createSoundWatch } from './track-boundary.js';
+import { debugText } from './debug-text.js'; // the developer strip's line (re-exported below)
 import { COLOUR_TRAVEL_RELEASED, colourTravelAllowed, createColourTravel } from './colour-travel.js';
 import { WARP_DISSOLVE_RELEASED } from './warp-dissolve.js';
 import { readVisualizerDevFlags } from './dev-flags.js';
@@ -128,6 +132,7 @@ import { buildFxPanel, wireFxPanel } from './fx-panel.js';
 import { createFxFlow } from './fx-controller.js';
 import { createClipController } from './clip-controller.js';
 import { createModel3dController } from './model3d-controller.js';
+import { createVjControls } from './vj-controls.js';
 import { createGlobalReactions } from './fx-reactions.js';
 import { createFxMotion } from './fx-drive.js';
 import { createFlashArbiter } from './overlay-sync.js';
@@ -244,24 +249,7 @@ export function fpsText(status) {
 }
 
 const two = (value) => (Number(value) || 0).toFixed(2);
-
-/** The developer strip's line, from the reactor bridge's snapshot. */
-export function debugText(snap) {
-  // The tempo heard, then the beat clock the scene is given (after the
-  // limiter's pace cap), in beats a second.
-  const tempo = snap.bpm > 0 ? `${Math.round(snap.bpm)} bpm (${Math.round(snap.confidence * 100)}%)` : 'no tempo';
-  const clock = Number.isFinite(snap.clock) ? `  |  clock ${two(snap.clock)}/s` : '';
-  const mood = snap.mood ? `  |  ${snap.mood}` : '';
-  const bar = Number.isFinite(snap.beatInBar) && Number.isFinite(snap.barInPhrase) && Number.isFinite(snap.phaseConfidence)
-    ? `  |  ${snap.beatInBar}/4 - bar ${snap.barInPhrase}/16 (${Math.round(100 * snap.phaseConfidence)}%)` : '';
-  const section = snap.sectionState && Number.isFinite(snap.tension) ? `  |  ${snap.sectionState} t${two(snap.tension)}` : '';
-  const counts = Number.isFinite(snap.dropCount) && Number.isFinite(snap.sectionCount)
-    ? `  |  drops ${snap.dropCount} sect ${snap.sectionCount}` : '';
-  return `bass ${two(snap.bass)}  mid ${two(snap.mid)}  treble ${two(snap.treble)}`
-    + `  |  kick ${two(snap.kick)}  snare ${two(snap.snare)}  hat ${two(snap.hat)}`
-    + `  |  ${tempo}${clock}  |  held ${snap.held}${mood}${snap.active ? '' : '  |  no sound'}`
-    + bar + section + counts;
-}
+export { debugText };
 
 /** The flash budget's rolling second for the life of the page: closing and
  *  opening the tab again does not start a fresh one (flash-limiter.js). */
@@ -323,7 +311,7 @@ function buildVisualizer(root, {
   keepIdling = null,
   getArtworkUrl = () => '',
   resolveArtworkUrl = null, // (url) => Promise<string>: a cover the 3D overlay can read (same origin)
-  subscribeArtwork = null,
+  subscribeArtwork = null, getTrackInfo = null, subscribeTrackInfo = null, // the Track Toast's (track-toast.js)
 } = {}, unfinished = {}) {
   const cleanups = [];
   const listen = (target, name, fn, options) => {
@@ -380,7 +368,7 @@ function buildVisualizer(root, {
   let automaticScene = null;
   // A staged install can wait for several frames. Copy its one-shot cues
   // before planStep reuses its output for the next frame.
-  const installCues = { style: 'normal', intent: null, forceSlow: false, rerollFx: false, rerollOverlay: false, nudgeColour: false };
+  const installCues = { style: 'normal', intent: null, forceSlow: false, rerollFx: false, rerollOverlay: false, nudgeColour: false, noSave: false };
   let looks = normalizeVisualizerLooks(initial.visualizerLooks);
   let showFps = initial.visualizerShowFps === true;
   let debug = initial.visualizerDebug === true;
@@ -647,9 +635,9 @@ function buildVisualizer(root, {
     overlaysOn: () => overlaysOn,
     overlayShuffleOn: () => overlayShuffleOn,
     changeTimer: () => changeTimer,
-    structure: () => structure,
+    structure: () => structure, deferRolls: () => choreography.deferRolls, // a build-up: Wild and the bar timer wait
     transition: () => transition,
-    bars: () => driftState.bars,
+    bars: () => driftState.musicBars, // musical bars (reactor.js createBarTransport)
     summarize,
     entryOf,
     loadFxLibrary,
@@ -723,15 +711,16 @@ function buildVisualizer(root, {
   const clipFlow = createClipController({
     doc, el, selectField, section: clipsSection, listen, summarize, extras, saveSettings: (partial) => saveSettings?.(partial), setTimer, clearTimer, clock,
     random: random || Math.random, gl: () => (made && !lost ? made.gl : null), glMode: made?.mode, size: () => renderer,
-    change: (apply) => (transition ? guardedChange(apply, 'clip') : apply()), redraw: () => redrawIfHeld(),
-    canPlay: () => started && !lost && !isHidden(), wake: () => loop?.wake(),
+    change: (apply) => (transition ? guardedChange(apply, 'clip') : apply()), instantChange: (apply) => (transition && (transition.busy || (bridge && !bridge.limiter.transition(clock() / 1000))) ? guardedChange(apply, 'clip') : apply()), redraw: () => redrawIfHeld(),
+    canPlay: () => started && !lost && !isHidden(), wake: () => loop?.wake(), music: () => (bridge?.music ? bridge.music() : null), flashRoom: (nowSec) => (bridge ? bridge.limiter.room(nowSec) : true),
   });
   cleanups.push(() => clipFlow.destroy());
   const model3dSection = section('3D Overlays', 'model3d');
-  const model3dFlow = createModel3dController({ el, selectField, checkField, section: model3dSection, stage, anchor: overlayCanvas, listen, summarize, extras, saveSettings: (partial) => saveSettings?.(partial), size: () => ({ width: deviceWidth || renderer?.width, height: deviceHeight || renderer?.height }), getArtworkUrl, resolveArtworkUrl, random: random || Math.random, clock, canPlay: () => started && !lost && !isHidden(), wake: () => { redrawIfHeld(); loop?.wake(); } });
+  const model3dFlow = createModel3dController({ el, selectField, checkField, section: model3dSection, stage, anchor: overlayCanvas, listen, summarize, extras, saveSettings: (partial) => saveSettings?.(partial), size: () => ({ width: deviceWidth || renderer?.width, height: deviceHeight || renderer?.height }), getArtworkUrl, resolveArtworkUrl, random: random || Math.random, clock, canPlay: () => started && !lost && !isHidden(), wake: () => { redrawIfHeld(); loop?.wake(); }, flashRoom: (nowSec) => (bridge ? bridge.limiter.room(nowSec) : true) });
   cleanups.push(() => model3dFlow.destroy());
   if (subscribeArtwork) cleanups.push(subscribeArtwork(model3dFlow.refreshArtwork));
-  panel.append(panelHead, sceneSection.node, clipsSection.node, shuffleSection.node, fxSection.node, ovSection.node, model3dSection.node, pictureSection.node, noticeLine);
+  const vj = createVjControls({ doc, win, stage, hud, panel, el, section, selectField, checkField, listen, summarize, extras, saveSettings: (partial) => saveSettings?.(partial), setTimer, clearTimer, clock, cleanups, canvas, fade, overlayCanvas, clips: clipFlow, model3d: model3dFlow, chrome: () => [notice.element, notice.startBox], background: () => background, started: () => started, live: () => loop?.mode === LOOP_MODES.live, audible: () => loop?.audible !== false, music: () => (bridge?.drawMusic ? bridge.drawMusic() : null), step: (by) => stepButton(by), dropScene: (drop) => conductorDropScene(drop), overlaysOn: () => overlaysOn, newOverlays: (drop) => newOverlays(drop), fxOn: () => fxs.on, newFx: (drop) => fxFlow.newFx(drop?.automatic === true, drop?.intent), fxShuffleOn: () => fxs.shuffleOn && !entryOf(switcher?.current)?.fxNone, overlayShuffleOn: () => overlayShuffleOn, favouritesOnly: () => favouritesOnly(), wake: () => { redrawIfHeld(); loop?.wake(); }, closePanel: () => (panelOpen ? (setPanelOpen(false, { focus: true }), true) : false), onHoldChange: (on) => { if (!on) { shuffleTimer.restart(); fxTimer.restart(); } else dropAutomatic(); }, getTrackInfo, subscribeTrackInfo, resolveArtworkUrl, getSettings, random, reducedMotion: () => Boolean(loop?.reducedMotion), flashRoom: (nowSec) => (bridge ? bridge.limiter.room(nowSec) : true), scenesOn: () => shuffleOn, sceneDwell: () => shuffleTimer.dwellAt(clock() / 1000), reactor: () => bridge });
+  panel.append(panelHead, sceneSection.node, clipsSection.node, shuffleSection.node, fxSection.node, ovSection.node, model3dSection.node, pictureSection.node, vj.section.node, noticeLine);
   showSections();
   panel.hidden = true;
 
@@ -746,12 +735,12 @@ function buildVisualizer(root, {
     onContinue: () => acceptNotice(),
     onNotNow: () => declineNotice(),
     // While it is open, nothing else of the visualizer can be reached.
-    setInert: (on) => { for (const node of [canvas, readout, note, hud.element, panel]) node.inert = on; },
+    setInert: (on) => { for (const node of [canvas, readout, note, hud.element, panel, ...vj.elements]) node.inert = on; },
   });
 
   // Keep the tab controls with this session while the Tuner hosts the picture.
   const controlsHolder = doc.createElement('div');
-  const tabControls = [message, readout, note, hud.element, panel, notice.element, notice.startBox];
+  const tabControls = [message, readout, note, hud.element, panel, notice.element, notice.startBox, ...vj.elements];
   cleanups.push(() => controlsHolder.replaceChildren());
   stage.append(canvas, fade, overlayCanvas);
   (background ? controlsHolder : stage).append(...tabControls);
@@ -1035,9 +1024,9 @@ function buildVisualizer(root, {
   // The deepest drift the flash check measured: a loud swell at the
   // maximum tested strength, independent of the reactor's mood contrast.
   const driftMost = driftScale(1, DRIFT_MAX_STRENGTH);
-  // What the renderer and the FX chain read each frame (state.drift): one
-  // object, filled in again.
-  const driftState = { bars: 0, scale: 0 };
+  // What the renderer and the FX chain read each frame (state.drift): one object, filled in again; musicBars:
+  // the musical bar transport (reactor.js stepBars: monotonic, no tempo cap or wrap) for cuts, changes, re-rolls and the 3D dance.
+  const driftState = { bars: 0, scale: 0, musicBars: 0 };
   // 0..1: drift faded in (on) or out (off) over DRIFT_FADE_S, so switching
   // it never jumps; at 0 the picture is exactly as without it.
   let driftFade = driftOn ? 1 : 0;
@@ -1072,7 +1061,8 @@ function buildVisualizer(root, {
       driftAt = state.time;
       driftClock.sync(state.live ? music : null);
       driftClock.step(dt, music.live ? music.bpm : 0);
-      colourClock?.step(driftClock.bars, colourPlaying);
+      colourClock?.step(driftClock.bars, colourPlaying, tone?.tone); // the tone leans the sweep a little (colour-travel.js)
+      driftState.musicBars = bridge.stepBars(driftClock.bars);
     }
     const target = driftOn ? 1 : 0;
     if (state.still) driftFade = target;
@@ -1127,7 +1117,7 @@ function buildVisualizer(root, {
   }
 
   function tripChangeAllowed() {
-    return started && driftOn && !destroyed && !lost && !isHidden() && !switcher?.busy && !loop?.throttled
+    return started && driftOn && !destroyed && !lost && !isHidden() && !switcher?.busy && !loop?.throttled && !vj.held // Hold: no trip dissolve
       && !loop?.reducedMotion && (loop?.mode === LOOP_MODES.live || loop?.mode === LOOP_MODES.idle);
   }
 
@@ -1185,8 +1175,8 @@ function buildVisualizer(root, {
   let hasPresented = false;
   function drawFrame(state, advanceWarp = false) {
     if (!renderer) return false;
-    clipFlow.tick(state, { bars: driftState.bars, reducedMotion: !started || Boolean(loop?.reducedMotion) }); // Clip Scenes: once a frame
-    model3dFlow.tick(state, { bars: driftState.bars, music: () => (bridge?.music ? bridge.music() : null), reducedMotion: !started || Boolean(loop?.reducedMotion) });
+    clipFlow.tick(state, { bars: driftState.musicBars, reducedMotion: !started || Boolean(loop?.reducedMotion), hold: vj.held }); // Clip Scenes: once a frame
+    model3dFlow.tick(state, { bars: driftState.musicBars, music: () => (bridge?.music ? bridge.music() : null), reducedMotion: !started || Boolean(loop?.reducedMotion), hold: vj.held });
     // The overlays move once a frame (not again for the old scene under a
     // cross-fade), in real time, and only while the picture moves.
     if (overlayLayer?.on && !state.still && state.time !== overlayAt) {
@@ -1265,7 +1255,7 @@ function buildVisualizer(root, {
     EffectRegistry: renderer.engine?.EffectRegistry || null, ledger: flashLedger, structureEnabled,
   }) : null;
   const structure = structureEnabled ? (bridge?.structure || createStructureDetector()) : null;
-  const choreography = createChoreography();
+  const choreography = createChoreography({ dropLedger: vj.drops, building: () => vj.conductor.deferring });
   const dropDwell = { minDwell: DROP_MIN_DWELL_S };
   const sectionDwell = { minDwell: SECTION_MIN_DWELL_S };
   const planInput = {
@@ -1276,7 +1266,7 @@ function buildVisualizer(root, {
   bridge?.setSwellShare(driftFade);
   // Scene hooks that follow the music (Cymatics) read this same reactor.
   if (bridge) renderer.setAudioReactor?.(bridge.reactor);
-  const mood = createMoodTracker();
+  const mood = bridge ? bridge.attachMood(createMoodTracker()) : createMoodTracker(); vj.musicControls.sync?.(); // music() reads it; the Energy lock reaches it at once
   // The tone (tone.js): only while released; read from the spectrum the
   // reactor's adapter already holds for the frame.
   const tone = MOOD_TONE_RELEASED ? createToneTracker() : null;
@@ -1431,8 +1421,7 @@ function buildVisualizer(root, {
     setMoodData('data-pulse', mood.reading.pulse.toFixed(2));
     setMoodData('data-bright', mood.reading.bright.toFixed(1));
     setMoodData('data-sway', mood.reading.sway.toFixed(1));
-    // The mood's own tempo reading: 0 while it is not sure.
-    setMoodData('data-bpm', String(mood.tempo.sure ? Math.round(mood.tempo.bpm) : 0));
+    setMoodData('data-bpm', String(bridge ? Math.round(bridge.reportedBpm()) : 0)); // reactor.js: music().bpm while live, as the debug strip
     setMoodData('data-tempo-confidence', mood.tempo.confidence.toFixed(2));
     const music = structure ? bridge?.music() : null;
     setMoodData('data-bar', Number.isFinite(music?.barInPhrase) ? String(music.barInPhrase) : null);
@@ -1480,7 +1469,7 @@ function buildVisualizer(root, {
       react: (state, source, nowSec, dt) => {
         const sourceReset = source && noteSoundSource(source, nowSec);
         stepDown.tick(nowSec * 1000);
-        bridge.react(state, source, nowSec, dt, mood.tempo.sure && !mood.quiet ? mood.tempo.bpm : 0);
+        bridge.react(state, source, nowSec, dt); // the pace follows music().bpm (no second tempo)
         if (state.speed <= bridge.limiter.speedCap) parts.switcher?.retryFrameHold();
         if (source && loop?.mode === LOOP_MODES.live) liveStep(nowSec, sourceReset);
       },
@@ -1491,7 +1480,7 @@ function buildVisualizer(root, {
         lastState = state;
         stepDrift(state);
         // Redraws reuse the last blend. Only a new animation frame advances it.
-        const drawn = drawFrame(state, !state.still && state.dt > 0);
+        const drawn = vj.afterDraw(drawFrame(state, !state.still && state.dt > 0));
         if (drawn && !state.still && state.dt > 0) {
           const at = clock();
           const interval = at - drawCadence.at;
@@ -1511,33 +1500,20 @@ function buildVisualizer(root, {
   parts.loop = loop;
 
   /* ---- The music's readings: one stretch of listening ---- */
-  // The signal's version changes with another station or item; its
-  // tapVersion after a gap in the sound (a pause, a hidden window, mute).
-  // A return to readable sound after none, or sound again after more than
-  // MUSIC_GAP_S without a frame (a pause, the window hidden), is a gap too.
-  // Any of these starts the mood, the tone and the song structure afresh:
-  // hits, levels and bars from before must not count. A scene change does
-  // not.
-  let heardVersion = null;
-  let heardTap = null;
-  let heardActive = false;
-  let heardAt = Number.NaN;
+  // Another item (hard), a gap in the sound (soft) or a new song in the same
+  // sound (a gapless handoff, a new ICY or Browser title: soft, the song
+  // structure afresh) starts the mood, the tone and the song structure
+  // afresh, once a frame (track-boundary.js). A scene change does not.
+  const soundWatch = createSoundWatch({ gapS: MUSIC_GAP_S, getTrackInfo, subscribeTrackInfo });
+  cleanups.push(() => soundWatch.destroy());
   function noteSoundSource(source, nowSec) {
-    const version = source.version;
-    const tap = source.tapVersion;
-    const active = source.active === true;
-    const gap = Number.isFinite(heardAt) && nowSec - heardAt > MUSIC_GAP_S;
-    const reset = heardVersion !== null
-      && (version !== heardVersion || tap !== heardTap || (active && (!heardActive || gap)));
-    if (reset) resetMusicReadings(version !== heardVersion ? hardMusicReset : softMusicReset);
-    heardVersion = version;
-    heardTap = tap;
-    heardActive = active;
-    if (active) heardAt = nowSec;
-    return reset;
+    const reset = soundWatch.note(source, nowSec);
+    if (reset) resetMusicReadings(reset);
+    // Nothing of the song before (a drop it queued or staged a pick for, a change waiting) carries over.
+    if (reset && reset !== softMusicReset) { vj.onSourceChange(); dropAutomatic(); if (stagedLook?.intent === 'drop') forgetNext(); }
+    return Boolean(reset);
   }
-  const hardMusicReset = { hard: true };
-  const softMusicReset = { hard: false };
+  const softMusicReset = SOFT_MUSIC_RESET;
   function resetMusicReadings(options = softMusicReset) {
     mood.reset();
     tone?.reset();
@@ -1576,10 +1552,7 @@ function buildVisualizer(root, {
       bridge.setStrength(mood.strength);
     }
     showMood();
-    // Wild overlays: a fresh set every reRollBars bars (overlay-density.js).
-    const rerollOn = overlaysOn && overlayShuffleOn && started && !lost && !favouritesOnly();
-    if (overlayReroll.step(driftState.bars, rerollOn, overlayRerollBars(overlayTiming, overlayDensity)) && !pendingChanges.has('overlay')) newOverlays();
-    const active = shuffleOn && started && !lost && !loop.reducedMotion && switcher?.current && !heldPreview;
+    const active = shuffleOn && started && !lost && !loop.reducedMotion && switcher?.current && !heldPreview && !vj.held;
     if (active && nextPick && !fxOnlyPick && switcher.stagedId !== nextPick) {
       shuffleStats.notPrepared += 1;
       forgetNext();
@@ -1599,7 +1572,10 @@ function buildVisualizer(root, {
     const plan = choreography.planStep(planInput);
     shuffleTimer.defer(plan.deferRegular);
     if (plan.flipColour) colourClock?.flipDirection();
-    if (!active) { fxStep(nowSec, music); return; }
+    // Wild overlays: a fresh set every reRollBars bars (overlay-density.js).
+    const rerollOn = overlaysOn && overlayShuffleOn && started && !lost && !favouritesOnly() && !vj.held && !plan.deferRolls; // Hold, a build-up: no change by the bar
+    if (overlayReroll.step(driftState.musicBars, rerollOn, overlayRerollBars(overlayTiming, overlayDensity)) && !pendingChanges.has('overlay')) newOverlays(AUTOMATIC_ROLL);
+    if (!active) { if (!vj.held) fxStep(nowSec, music); return; }
     if (planInput.canPrestage && (plan.prestageIntent || !nextPick)) {
       chooseNext(plan.prestageIntent || (plan.waitingDrop ? 'drop' : null));
     }
@@ -1620,7 +1596,7 @@ function buildVisualizer(root, {
       const id = nextPick;
       nextPick = null;
       fxOnlyPick = false;
-      if (id === switcher.current && eligible(id)) showFavouriteFx(id);
+      if (id === switcher.current && eligible(id)) showFavouriteFx(id, true);
       else if (sectionFx) changeSectionEffects(overlayCue);
       return;
     }
@@ -1662,7 +1638,7 @@ function buildVisualizer(root, {
     poolContext.pool = shufflePool;
     poolContext.favourites = favouriteEntries(favourites);
     poolContext.costMax = shuffleCostMax();
-    poolContext.mood = mood.mood;
+    poolContext.mood = mood.mood; poolContext.energy = mood.energy; poolContext.lift = bridge?.structure?.state.lift || 0; // structure.js: +1 rising, -1 falling
     poolContext.rhythm = mood.reading.rhythm;
     poolContext.tone = tone ? tone.tone : null;
     return poolContext;
@@ -1715,7 +1691,7 @@ function buildVisualizer(root, {
       return;
     }
     fxOnlyPick = false;
-    stagedLook = { id, resolved: false, look: undefined, favourite: null, dropTone: null };
+    stagedLook = { id, resolved: false, look: undefined, favourite: null, dropTone: null, intent };
     nextPick = id;
     switcher.preload(id);
   }
@@ -1747,7 +1723,7 @@ function buildVisualizer(root, {
   /** The timer's change when only the effects change: one of the
    *  favourite's sets, under the usual change of picture (transition.js: a
    *  fast one is charged; with the budget full it is slow and not charged). */
-  function showFavouriteFx(id) {
+  function showFavouriteFx(id, automatic = false) {
     const sets = favouriteFxToShow(id);
     if (!sets.length) return;
     const pick = sets[Math.floor((random || Math.random)() * sets.length)];
@@ -1758,11 +1734,11 @@ function buildVisualizer(root, {
     shownShuffleFavourite = { scene: id, ...pick };
     if (fxs.on && fxReady()) {
       const combo = comboFor(pick.fx, { fresh: true });
-      pendingChanges.set('fx', fxFlow.queueFx(combo));
+      pendingChanges.set('fx', fxFlow.queueFx(combo, automatic));
     }
     if (overlaysOn && (pick.overlays.length || !overlayShuffleOn || overlayFavs.pool !== 'favourites' || !overlayFavs.list.length)) {
       const combo = overlayComboFor(pick.overlays, { fresh: true });
-      pendingChanges.set('overlay', () => applyOverlays(combo));
+      pendingChanges.set('overlay', Object.assign(() => applyOverlays(combo), { automatic }));
     }
     if (pendingChanges.size && !changeTimer) tryChange();
   }
@@ -1898,7 +1874,7 @@ function buildVisualizer(root, {
           if (automaticScene === id) {
             automaticScene = null;
             shuffleStats.changes += 1;
-            saveScene();
+            if (!installCues.noSave) saveScene(); // the Conductor's drop scene is not saved
           }
         } else if (state === SWITCH_STATES.failed) {
           if (installingLook?.id === id) installingLook = null;
@@ -2303,7 +2279,7 @@ function buildVisualizer(root, {
       entry,
       blendIns: Boolean(fxChain),
       bend: OVERLAY_BEND_OFFERED,
-      mood: mood.mood,
+      mood: mood.mood, lift: bridge?.structure?.state.lift || 0, // a section's lift leans the picks (overlay-shuffle.js)
       rhythm: mood.reading.rhythm,
       density: overlayDensity,
       quality: tq(), gpu: Boolean(fxChain), // the GPU overlays' caps (overlay-shuffle.js)
@@ -2331,11 +2307,11 @@ function buildVisualizer(root, {
   /** A change of overlays to `combo` (null: none), through the transition
    *  (charged to the flash budget; the latest asked for wins). It is the
    *  choice from now on (overlayChosen), made or not yet. */
-  function changeOverlays(combo) {
+  function changeOverlays(combo, automatic = false) {
     overlayChosen = overlaysOn && combo ? chosenOf(combo.items) : [];
     overlayChosenShuffled = Boolean(overlaysOn && combo?.shuffled);
     showOverlays();
-    guardedChange(() => applyOverlays(overlaysOn ? combo : null), 'overlay');
+    guardedChange(Object.assign(() => applyOverlays(overlaysOn ? combo : null), { automatic }), 'overlay'); // automatic: Hold drops it
   }
   /** Overlays for the start: the shuffle's, or the ones chosen by hand. */
   function startOverlays() {
@@ -2346,10 +2322,11 @@ function buildVisualizer(root, {
       changeOverlays(overlayComboFor(star?.overlays ?? overlaySet, { fresh: true }));
     } else changeOverlays(overlayShuffleOn ? rollOverlays() : overlayComboFor(overlaySet, { fresh: true }));
   }
-  /** "New overlays now". */
-  function newOverlays() {
-    if (!overlaysOn) return;
-    changeOverlays(rollOverlays());
+  /** "New overlays now"; `roll` { automatic, intent }: Wild's, the Conductor's drop. */
+  function newOverlays(roll = null) {
+    if (!overlaysOn) return false;
+    changeOverlays(rollOverlays(roll?.intent ?? null), roll?.automatic === true);
+    return true;
   }
   /** Apply scene-timed overlays under the scene's own transition. */
   function overlaysForScene(id, intent) {
@@ -2476,7 +2453,7 @@ function buildVisualizer(root, {
     installCues.forceSlow = plan?.allowUncharged === true;
     installCues.rerollFx = Boolean(plan?.rerollFx);
     installCues.rerollOverlay = Boolean(plan?.rerollOverlay);
-    installCues.nudgeColour = Boolean(plan?.nudgeColour);
+    installCues.nudgeColour = Boolean(plan?.nudgeColour); installCues.noSave = plan?.noSave === true;
     shuffleTimer.restart({ hold: !automatic });
     choreography.clearDrop();
     installingLook = stagedLook?.id === sceneAsked ? stagedLook : null;
@@ -2499,6 +2476,30 @@ function buildVisualizer(root, {
     sceneAsked = switcher.current;
     transition?.finishNow({ keepFade: true });
     switcher.request(sceneAsked);
+  }
+  /** The Conductor's drop (vj-controls.js): the shuffle's lively drop pick as an automatic change after
+   *  DROP_MIN_DWELL_S, with the drop's transition - never Hold, a save, a trail step or a clip step. */
+  function conductorDropScene(drop = null) {
+    if (!started || !shuffleOn || !switcher || heldPreview || switcher.busy || transition?.busy || shuffleTimer.dwellAt(clock() / 1000) < DROP_MIN_DWELL_S) return false;
+    if (nextPick && (fxOnlyPick || !eligible(nextPick))) forgetNext();
+    if (!nextPick) chooseNext('drop');
+    if (!nextPick || fxOnlyPick || !switcher.staged(nextPick)) return false;
+    const count = drop?.dropCount;
+    const plan = vj.drops.noted(count, 'fx') || vj.drops.noted(count, 'overlays')
+      ? { ...CONDUCTOR_DROP_PLAN, rerollFx: !vj.drops.noted(count, 'fx'), rerollOverlay: !vj.drops.noted(count, 'overlays') } : CONDUCTOR_DROP_PLAN;
+    showScene(nextPick, { automatic: true, plan });
+    return true;
+  }
+  /** Hold, another item or song: the automatic changes still waiting go (one asked for by hand stays). */
+  function dropAutomatic() {
+    cancelAutomaticScene();
+    cancelTripChange();
+    fxFlow.cancelAutomaticFx();
+    clipFlow.cancelAutomatic();
+    model3dFlow.cancelAutomatic();
+    if (pendingChanges.get('overlay')?.automatic) { pendingChanges.delete('overlay'); overlayChosen = overlayCombo ? chosenOf(overlayCombo.items) : []; overlayChosenShuffled = Boolean(overlayCombo?.shuffled); showOverlays(); }
+    for (const [kind, apply] of pendingChanges) if (apply?.automatic === true) pendingChanges.delete(kind);
+    if (!pendingChanges.size && changeTimer) { clearTimer(changeTimer); changeTimer = 0; transition?.finishNow({ keepFade: true }); }
   }
 
   /** Show scene `id` (remembered by the caller in the settings). Before the
@@ -2670,7 +2671,7 @@ function buildVisualizer(root, {
     if (!started) return;
     started = false;
     clipFlow.suspend();
-    model3dFlow.suspend();
+    model3dFlow.suspend(); vj.suspend();
     cancelTripChange();
     loop.stop();
     hud.setActive(false);
@@ -2715,7 +2716,7 @@ function buildVisualizer(root, {
     }
     hud.sleep();
     clipFlow.suspend();
-    model3dFlow.suspend();
+    model3dFlow.suspend(); vj.suspend();
     cancelTripChange();
     suspendDensityWorker();
     transition?.finishNow();
@@ -2903,6 +2904,7 @@ function buildVisualizer(root, {
     if (more.visualizerDrift !== driftOn) setDrift(more.visualizerDrift);
     setColourTravel(more.visualizerColorTravel);
     fxFlow.applySettings(more);
+    vj.applySettings(more);
     if (syncFoldedSet(folded, more.visualizerFolded)) showSections();
     applyOverlaySettings(more, { on: overlaysOn, glowOn: overlayGlowOn, density: overlayDensity, timing: overlayTiming, set: overlaySet, stylePicked: overlayStylePicked, favs: overlayFavs, chosen: overlayChosen }, {
       update: () => { overlayShuffleOn = more.visualizerOverlayShuffle; overlayDensity = more.visualizerOverlayDensity; overlayTiming = more.visualizerOverlayTiming; overlayGlowOn = more.visualizerOverlayGlow; overlaySet = more.visualizerOverlaySetAll; overlayLayer?.setExtraGlow(extraGlowNow()); },
@@ -2992,7 +2994,7 @@ function buildVisualizer(root, {
     listen(panelClose, 'click', () => setPanelOpen(false, { focus: true }));
     // Escape in the panel (not taken by the scene list first) closes it.
     listen(panel, 'keydown', (event) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || vj.sheetOpen) return;
       event.preventDefault?.();
       setPanelOpen(false, { focus: true });
     });
@@ -3184,6 +3186,7 @@ function buildVisualizer(root, {
     fade,
     clips: clipFlow,
     model3d: model3dFlow,
+    vj,
     message,
     note,
     panel,
@@ -3248,6 +3251,7 @@ function buildVisualizer(root, {
       if (background && noticeSeen && !started && !noticeOpen) startMotion();
       else if (background && started) loop?.wake?.();
       hud.setActive(started && !background);
+      vj.setBackground(background);
       if (!background) {
         showDebug();
         showMood();

@@ -283,6 +283,8 @@ test('the visual tap is a separate analyser beside the EQ one and never starts W
   let created = 0;
   const context = new FakeContext();
   const engine = new AudioEngine({ contextFactory: () => { created += 1; return context; } });
+  // Post-EQ here (the default is pre-EQ: visualizer-audit-stage1.test.js).
+  engine.setVisualTapMode('post');
   const element = { paused: false, ended: false };
   assert.equal(engine.visualTapFor(element), null);
   assert.equal(created, 0, 'asking for the tap must not create a context');
@@ -941,7 +943,8 @@ test('the player feeds the signal only from relayed, attached, running playback'
     assert.equal(elements['audio-el'].paused, true);
     assert.equal(rafQueue.length, 0);
     assert.equal(seen.at(-1), false);
-    assert.equal(contexts[0].gains.filter((gain) => gain.disconnected.includes(tap)).length, 2, 'dry and wet let go of the tap');
+    // Pre-EQ (the default): the graph's input feeds the tap, and lets go of it.
+    assert.equal(contexts[0].gains.filter((gain) => gain.disconnected.includes(tap)).length, 1, 'the input lets go of the tap');
     off();
     player.stop();
   } finally {

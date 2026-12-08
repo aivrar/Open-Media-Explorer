@@ -9,8 +9,8 @@
  */
 
 import {
-  VISUALIZER_3D_BARS, VISUALIZER_3D_OPACITY_MAX, VISUALIZER_3D_OPACITY_MIN, VISUALIZER_3D_OPACITY_STEP, VISUALIZER_3D_SHUFFLE,
-  VISUALIZER_3D_SOURCES,
+  VISUALIZER_3D_BARS, VISUALIZER_3D_OPACITY_MAX, VISUALIZER_3D_OPACITY_MIN, VISUALIZER_3D_OPACITY_STEP, VISUALIZER_3D_SCALE_MAX,
+  VISUALIZER_3D_SCALE_MIN, VISUALIZER_3D_SCALE_STEP, VISUALIZER_3D_SHUFFLE, VISUALIZER_3D_SOURCES,
 } from '../lib/visualizer-settings.js';
 import {
   MODEL3D_DANCES, MODEL3D_DANCE_ORDER, MODEL3D_MORPHS, MODEL3D_MORPH_ORDER, MODEL3D_STYLES, MODEL3D_STYLE_ORDER,
@@ -30,6 +30,16 @@ export const MODEL3D_STYLE_CHOICES = Object.freeze([SHUFFLE_CHOICE, ...MODEL3D_S
 export const MODEL3D_DANCE_CHOICES = Object.freeze([SHUFFLE_CHOICE, ...MODEL3D_DANCE_ORDER.map((id) => [id, MODEL3D_DANCES[id].label])]);
 export const MODEL3D_MORPH_CHOICES = Object.freeze([SHUFFLE_CHOICE, ...MODEL3D_MORPH_ORDER.map((id) => [id, MODEL3D_MORPHS[id].label])]);
 export const MODEL3D_BAR_CHOICES = Object.freeze(VISUALIZER_3D_BARS.map((bars) => [bars, `${bars} bars`]));
+export const MODEL3D_PLACEMENT_CHOICES = Object.freeze([
+  ['stage', 'Lower stage'], ['center', 'Center'], ['corners', 'Corners'], ['perimeter', 'Perimeter'], SHUFFLE_CHOICE,
+]);
+export const MODEL3D_BLEND_CHOICES = Object.freeze([
+  ['screen', 'Screen (Holographic)'], ['normal', 'Normal (Solid)'], ['lighten', 'Additive Glow'], SHUFFLE_CHOICE,
+]);
+export const MODEL3D_RIG_MODE_CHOICES = Object.freeze([
+  ['live', 'Live music'], ['clip', 'Baked clip'], ['blend', 'Blended'], ['static', 'Static'], SHUFFLE_CHOICE,
+]);
+export const MODEL3D_RIG_ENERGY_CHOICES = Object.freeze([['calm', 'Calm'], ['normal', 'Normal'], ['wild', 'Wild'], SHUFFLE_CHOICE]);
 
 export const MODEL3D_TEXT = Object.freeze({
   master: '3D Overlays on',
@@ -49,9 +59,29 @@ export const MODEL3D_TEXT = Object.freeze({
   poolEmpty: 'No models added yet: Free-Flow is used until you add one.',
   bars: 'Change every',
   strength: 'Strength',
+  scale: 'Scale',
+  scaleTitle: 'How big the model is drawn. Smaller models also keep further back from the screen.',
+  placement: 'Placement',
+  placementTitle: 'Where the model dances: the lower stage, the center, gliding between the corners or around the edge. The stage, corners and edge keep the middle of the show clear. Shuffle picks a different one at every model change.',
+  blend: 'Layer blend',
+  blendTitle: 'How the model mixes with the show. Screen: its dark parts vanish and the show shines through, like a hologram. Normal: solid. Additive Glow: it adds light. Shuffle picks a different one at every model change.',
+  rigMode: 'Rig motion',
+  rigModeTitle: 'How animated models move: live with the music, their own baked dance clip in time with the tempo, both blended, or standing still. Shuffle picks a different one at every model change.',
+  rigEnergy: 'Rig energy',
+  rigEnergyTitle: 'How big the animated models\' moves are. Shuffle picks a different one at every model change.',
+  animated: 'Animated',
+  animatedTitle: 'This model has a skeleton and dances to the music',
   source: 'Search in',
   sourceTitle: (label) => `Search ${label} for 3D models`,
   sourceLast: 'At least one source stays on.',
+  userPackHint: 'Put your own .glb models in the models3d folder inside WorldMediaWindows-data',
+  userPackNote: 'My 3D Folder: drop .glb files into WorldMediaWindows-data/models3d',
+  userPackEmpty: 'No .glb files found in WorldMediaWindows-data/models3d yet.',
+  rigNote: 'Applies to Animated models (Built-in, My 3D Folder or any rigged .glb).',
+  groupLook: 'Appearance',
+  groupStage: 'Stage & Blend',
+  groupRig: 'Rig Animation',
+  groupSources: 'Rotation & Sources',
   open: 'Open .glb / .stl',
   openTitle: 'Show a .glb or .stl 3D model from this computer',
   search: 'Search',
@@ -87,6 +117,12 @@ export const MODEL3D_TEXT = Object.freeze({
   }),
 });
 
+/** A source button's title (My 3D Folder also says where the folder is). */
+function sourceTitleOf(id) {
+  const title = MODEL3D_TEXT.sourceTitle(MODEL3D_SOURCE_LABELS[id] || id);
+  return id === 'user-pack' ? `${title}. ${MODEL3D_TEXT.userPackHint}` : title;
+}
+
 function segments(el, label, title, choices, attribute) {
   const field = el('div', 'viz-field viz-clip-segfield viz-3d-segfield', { role: 'group', 'aria-label': label, title });
   const buttons = choices.map(([id, text]) => el('button', 'viz-seg', {
@@ -117,8 +153,10 @@ export function buildModel3dPanel({ el, selectField, checkField, section }) {
   const now = el('div', 'viz-clip-now viz-3d-now', { role: 'group', 'aria-label': MODEL3D_TEXT.now });
   const nowTitle = el('span', 'viz-clip-now-title viz-3d-now-title');
   const nowSource = el('span', 'viz-clip-tag viz-3d-tag');
+  const nowAnimated = el('span', 'viz-clip-tag viz-3d-tag viz-3d-animated', { title: MODEL3D_TEXT.animatedTitle }, MODEL3D_TEXT.animated);
+  nowAnimated.hidden = true;
   const nowHead = el('div', 'viz-clip-now-head');
-  nowHead.append(nowTitle, nowSource);
+  nowHead.append(nowTitle, nowSource, nowAnimated);
   const nextButton = el('button', 'viz-btn viz-clip-next viz-3d-next', { type: 'button', title: MODEL3D_TEXT.nextTitle }, MODEL3D_TEXT.next);
   const saveButton = el('button', 'viz-btn viz-clip-save viz-3d-save', {
     type: 'button', 'aria-pressed': 'false', 'aria-label': MODEL3D_TEXT.save, title: MODEL3D_TEXT.save,
@@ -139,16 +177,31 @@ export function buildModel3dPanel({ el, selectField, checkField, section }) {
   const pool = segments(el, MODEL3D_TEXT.pool, MODEL3D_TEXT.poolTitle, [['search', MODEL3D_TEXT.poolSearch], ['saved', MODEL3D_TEXT.poolSaved(0)]], 'data-3d-pool');
   const poolNote = el('p', 'viz-fx-note viz-3d-pool-note', { 'aria-live': 'polite' }, MODEL3D_TEXT.poolEmpty);
   poolNote.hidden = true;
+  const placementField = selectField(MODEL3D_TEXT.placement, 'viz-3d-placement', MODEL3D_PLACEMENT_CHOICES);
+  placementField.field.setAttribute('title', MODEL3D_TEXT.placementTitle);
+  const blendField = selectField(MODEL3D_TEXT.blend, 'viz-3d-blend', MODEL3D_BLEND_CHOICES);
+  blendField.field.setAttribute('title', MODEL3D_TEXT.blendTitle);
+  const rigModeField = selectField(MODEL3D_TEXT.rigMode, 'viz-3d-rig-mode', MODEL3D_RIG_MODE_CHOICES);
+  rigModeField.field.setAttribute('title', MODEL3D_TEXT.rigModeTitle);
+  const rigEnergyField = selectField(MODEL3D_TEXT.rigEnergy, 'viz-3d-rig-energy', MODEL3D_RIG_ENERGY_CHOICES);
+  rigEnergyField.field.setAttribute('title', MODEL3D_TEXT.rigEnergyTitle);
+  // Rig motion / energy move only rigged models: said while a static one shows.
+  const rigNote = el('p', 'viz-fx-note viz-3d-rig-note', {}, MODEL3D_TEXT.rigNote);
+  rigNote.hidden = true;
   const barsField = selectField(MODEL3D_TEXT.bars, 'viz-3d-bars', MODEL3D_BAR_CHOICES);
   const strength = slider(el, MODEL3D_TEXT.strength, 'viz-3d-strength', VISUALIZER_3D_OPACITY_MIN, VISUALIZER_3D_OPACITY_MAX, VISUALIZER_3D_OPACITY_STEP);
+  const scale = slider(el, MODEL3D_TEXT.scale, 'viz-3d-scale', VISUALIZER_3D_SCALE_MIN, VISUALIZER_3D_SCALE_MAX, VISUALIZER_3D_SCALE_STEP);
+  scale.field.setAttribute('title', MODEL3D_TEXT.scaleTitle);
   // Search in: any mix of sources (toggle pills), and a local file.
   const sourceField = el('div', 'viz-field viz-clip-sourcefield viz-3d-sourcefield');
   const sourceGroup = el('div', 'viz-clip-sources viz-3d-sources', { role: 'group', 'aria-label': MODEL3D_TEXT.source });
   const sourceButtons = VISUALIZER_3D_SOURCES.map((id) => el('button', 'viz-btn viz-clip-source viz-3d-source', {
-    type: 'button', 'data-3d-source': id, 'aria-pressed': 'false', title: MODEL3D_TEXT.sourceTitle(MODEL3D_SOURCE_LABELS[id]),
+    type: 'button', 'data-3d-source': id, 'aria-pressed': 'false', title: sourceTitleOf(id),
   }, MODEL3D_SOURCE_LABELS[id]));
   sourceGroup.append(...sourceButtons);
   sourceField.append(el('span', 'viz-label', { 'aria-hidden': 'true' }, MODEL3D_TEXT.source), sourceGroup);
+  const userPackNote = el('p', 'viz-fx-note viz-3d-userpack-note', {}, MODEL3D_TEXT.userPackNote);
+  userPackNote.hidden = true;
   const openButton = el('button', 'viz-btn viz-clip-go viz-3d-open', { type: 'button', title: MODEL3D_TEXT.openTitle }, MODEL3D_TEXT.open);
   const fileInput = el('input', 'viz-3d-file', { type: 'file', accept: '.glb,.stl', 'aria-hidden': 'true' });
   fileInput.hidden = true;
@@ -172,9 +225,20 @@ export function buildModel3dPanel({ el, selectField, checkField, section }) {
   savedBox.append(el('p', 'viz-label viz-clip-saved-head', {}, MODEL3D_TEXT.saved), savedList);
   savedBox.hidden = true;
   const searchBox = el('div', 'viz-clip-search viz-3d-search');
-  searchBox.append(sourceField, openRow, searchRow, chips, searchNote, results, savedBox);
+  searchBox.append(sourceField, userPackNote, openRow, searchRow, chips, searchNote, results, savedBox);
+  // The settings in four groups, each under a small heading.
+  const subhead = (text) => el('p', 'viz-subhead viz-3d-subhead', { role: 'heading', 'aria-level': '4' }, text);
+  const subheads = [
+    subhead(MODEL3D_TEXT.groupLook), subhead(MODEL3D_TEXT.groupStage), subhead(MODEL3D_TEXT.groupRig), subhead(MODEL3D_TEXT.groupSources),
+  ];
   const more = el('div', 'viz-section-more viz-clip-more viz-3d-more');
-  more.append(now, status, styleField.field, danceField.field, morphField.field, pool.field, poolNote, barsField.field, strength.field, searchBox);
+  more.append(
+    now, status,
+    subheads[0], styleField.field, danceField.field, morphField.field,
+    subheads[1], placementField.field, blendField.field, scale.field, strength.field,
+    subheads[2], rigModeField.field, rigEnergyField.field, rigNote,
+    subheads[3], pool.field, poolNote, barsField.field, searchBox,
+  );
   section.body.append(master.field, hint, more);
   return {
     el,
@@ -187,6 +251,7 @@ export function buildModel3dPanel({ el, selectField, checkField, section }) {
     nowHead,
     nowTitle,
     nowSource,
+    nowAnimated,
     nextButton,
     saveButton,
     hideButton,
@@ -194,12 +259,21 @@ export function buildModel3dPanel({ el, selectField, checkField, section }) {
     styleSelect: styleField.select,
     danceSelect: danceField.select,
     morphSelect: morphField.select,
+    placementSelect: placementField.select,
+    blendSelect: blendField.select,
+    rigModeSelect: rigModeField.select,
+    rigEnergySelect: rigEnergyField.select,
+    rigNote,
+    subheads,
     poolButtons: pool.buttons,
     poolNote,
     barsSelect: barsField.select,
     strengthSlider: strength.input,
     strengthValue: strength.value,
+    scaleSlider: scale.input,
+    scaleValue: scale.value,
     sourceButtons,
+    userPackNote,
     openButton,
     fileInput,
     input,
@@ -214,15 +288,20 @@ export function buildModel3dPanel({ el, selectField, checkField, section }) {
   };
 }
 
+/** Label for a model card's source (legacy 'pack' cards display as Built-in). */
+const sourceLabelOf = (source) => MODEL3D_SOURCE_LABELS[source === 'pack' ? 'builtin' : source] || source;
+
 function row(el, model, index, savedIds, kind) {
   const item = el('div', 'viz-clip-row viz-3d-row', { role: 'listitem' });
-  const tag = el('span', 'viz-clip-tag viz-3d-tag', {}, MODEL3D_SOURCE_LABELS[model.source] || model.source);
+  const tag = el('span', 'viz-clip-tag viz-3d-tag', {}, sourceLabelOf(model.source));
+  const badge = model.animated === true
+    ? el('span', 'viz-clip-tag viz-3d-tag viz-3d-animated', { title: MODEL3D_TEXT.animatedTitle }, MODEL3D_TEXT.animated) : null;
   if (kind === 'result') {
     const title = el('span', 'viz-clip-title', { title: model.title }, model.title);
     const play = el('button', 'viz-btn viz-clip-play viz-3d-play', {
       type: 'button', 'data-act': 'play', 'data-index': String(index), title: MODEL3D_TEXT.playTitle(model.title),
     }, MODEL3D_TEXT.play);
-    item.append(title, tag, play);
+    item.append(title, tag, ...(badge ? [badge] : []), play);
     if (model.source !== 'local') {
       const isSaved = savedIds.has(model.id);
       item.append(el('button', `viz-btn viz-clip-add viz-3d-add${isSaved ? ' viz-clip-added' : ''}`, {
@@ -237,14 +316,15 @@ function row(el, model, index, savedIds, kind) {
     const remove = el('button', 'viz-btn viz-clip-remove viz-3d-remove', {
       type: 'button', 'data-act': 'remove', 'data-index': String(index), 'aria-label': MODEL3D_TEXT.remove(model.title), title: MODEL3D_TEXT.remove(model.title),
     }, CROSS);
-    item.append(title, tag, remove);
+    item.append(title, tag, ...(badge ? [badge] : []), remove);
   }
   return item;
 }
 
-/** Shows `view`: { on, style, dance, morph, pool, bars, opacity,
- *  sources, saved, results, searching, searchNote, active, status,
- *  loadingTitle, isActiveSaved }. */
+/** Shows `view`: { on, style, dance, morph, pool, bars, opacity, scale,
+ *  placement, blend, rigMode, rigEnergy, sources, saved, results,
+ *  searching, searchNote, active, activeAnimated, status, loadingTitle,
+ *  isActiveSaved }. */
 export function showModel3dPanel(panel, view) {
   const { el } = panel;
   panel.toggle.checked = view.on;
@@ -256,13 +336,22 @@ export function showModel3dPanel(panel, view) {
   panel.barsSelect.value = String(view.bars);
   panel.strengthSlider.value = String(view.opacity);
   panel.strengthValue.textContent = `${view.opacity}%`;
+  if (view.scale !== undefined) {
+    panel.scaleSlider.value = String(view.scale);
+    panel.scaleValue.textContent = `${view.scale}%`;
+  }
+  if (view.placement) panel.placementSelect.value = view.placement;
+  if (view.blend) panel.blendSelect.value = view.blend;
+  if (view.rigMode) panel.rigModeSelect.value = view.rigMode;
+  if (view.rigEnergy) panel.rigEnergySelect.value = view.rigEnergy;
+  panel.rigNote.hidden = !(view.on && view.active && !view.activeAnimated);
   const sources = Array.isArray(view.sources) ? view.sources : [];
+  panel.userPackNote.hidden = !sources.includes('user-pack');
   for (const button of panel.sourceButtons) {
     const id = button.getAttribute('data-3d-source');
     const picked = sources.includes(id);
-    const label = MODEL3D_SOURCE_LABELS[id] || id;
     button.setAttribute('aria-pressed', picked ? 'true' : 'false');
-    button.setAttribute('title', picked && sources.length === 1 ? `${MODEL3D_TEXT.sourceTitle(label)}. ${MODEL3D_TEXT.sourceLast}` : MODEL3D_TEXT.sourceTitle(label));
+    button.setAttribute('title', picked && sources.length === 1 ? `${sourceTitleOf(id)}. ${MODEL3D_TEXT.sourceLast}` : sourceTitleOf(id));
   }
   const savedCount = view.saved.length;
   for (const button of panel.poolButtons) {
@@ -284,7 +373,8 @@ export function showModel3dPanel(panel, view) {
       panel.nowTitle.textContent = active.title;
       panel.nowTitle.setAttribute('title', active.title);
     }
-    panel.nowSource.textContent = MODEL3D_SOURCE_LABELS[active.source] || active.source;
+    panel.nowSource.textContent = sourceLabelOf(active.source);
+    panel.nowAnimated.hidden = !view.activeAnimated;
     const local = active.source === 'local';
     panel.saveButton.disabled = local;
     panel.saveButton.textContent = view.isActiveSaved ? STAR_FULL : STAR_EMPTY;
@@ -302,13 +392,13 @@ export function showModel3dPanel(panel, view) {
   if (panel.searchNote.textContent !== note) panel.searchNote.textContent = note;
   const savedIds = new Set(view.saved.map((model) => model.id));
   const shown = view.results.slice(0, MODEL3D_RESULTS_SHOWN);
-  const resultsKey = JSON.stringify(shown.map((model) => [model.id, model.title, savedIds.has(model.id)]));
+  const resultsKey = JSON.stringify(shown.map((model) => [model.id, model.title, savedIds.has(model.id), model.animated === true]));
   if (resultsKey !== panel.shownResults) {
     panel.shownResults = resultsKey;
     panel.results.replaceChildren(...shown.map((model, index) => row(el, model, index, savedIds, 'result')));
   }
   panel.results.hidden = shown.length === 0;
-  const savedKey = JSON.stringify(view.saved.map((model) => [model.id, model.title]));
+  const savedKey = JSON.stringify(view.saved.map((model) => [model.id, model.title, model.animated === true]));
   if (savedKey !== panel.shownSaved) {
     panel.shownSaved = savedKey;
     panel.savedList.replaceChildren(...view.saved.map((model, index) => row(el, model, index, savedIds, 'saved')));
@@ -337,7 +427,8 @@ function actOf(event) {
 
 /** Listeners (through `listen`, removed on destroy) calling `handlers`:
  *  on(bool), style(id), dance(id), morph(id), pool(id), bars(n),
- *  opacity(n), toggleSource(id), open(), file(File), search(query),
+ *  opacity(n), scale(n), placement(id), blend(id), rigMode(id),
+ *  rigEnergy(id), toggleSource(id), open(), file(File), search(query),
  *  next(), save(), hide(), play(index), add(index), playSaved(index),
  *  remove(index). */
 export function wireModel3dPanel(panel, listen, handlers) {
@@ -350,6 +441,13 @@ export function wireModel3dPanel(panel, listen, handlers) {
   // Live while dragging, saved once on release.
   listen(panel.strengthSlider, 'input', () => handlers.opacity(Number(panel.strengthSlider.value), { save: false }));
   listen(panel.strengthSlider, 'change', () => handlers.opacity(Number(panel.strengthSlider.value)));
+  if (handlers.scale) {
+    listen(panel.scaleSlider, 'input', () => handlers.scale(Number(panel.scaleSlider.value), { save: false }));
+    listen(panel.scaleSlider, 'change', () => handlers.scale(Number(panel.scaleSlider.value)));
+  }
+  for (const [select, name] of [[panel.placementSelect, 'placement'], [panel.blendSelect, 'blend'], [panel.rigModeSelect, 'rigMode'], [panel.rigEnergySelect, 'rigEnergy']]) {
+    if (handlers[name]) listen(select, 'change', () => handlers[name](select.value));
+  }
   for (const button of panel.sourceButtons) listen(button, 'click', () => handlers.toggleSource(button.getAttribute('data-3d-source')));
   listen(panel.openButton, 'click', () => handlers.open());
   listen(panel.fileInput, 'change', () => {

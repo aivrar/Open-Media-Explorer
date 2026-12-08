@@ -742,10 +742,19 @@ hide **File / stream details** and **About (Wikipedia)**.
 
 The Visualizer shows pictures that move with the sound of whatever is playing:
 139 scenes, 59 post effects, 55 overlays, Clip Scenes (video clips mixed or
-blended with the scenes), 3D Overlays, a shuffle, and favorites of its own. It
-shows moving, flashing pictures, so a notice about photosensitivity comes first.
-It loads only when you open the tab and costs nothing while the tab is closed,
-unless you turned on the setting that shows it behind the Tuner.
+blended with the scenes, including Frame-Diff Neon, Silhouette Mask, Channel
+Surf TV Static, and Bar-Locked Clip Loops), 3D Overlays (with 32-bone GPU
+rigged dance routines, non-obtrusive Scale/Placement/Blend stage controls,
+bundled rigged Built-in models, and local `My 3D Folder` support), One-Click
+Shows & `OME-SHOW-1:` share codes, **The Conductor** build-up/drop choreography,
+beat-aware In-Scene Track Toast, clean Fullscreen (`F` / double-click) with
+quantized VJ Stage shortcuts (`N`/`P`/`C`/`O`/`X`/`M`/`H`/`S`/`?`, `T` Tap
+Tempo, `B` Beat 1) and PNG Snapshots, direct **Beat & Music Controls**
+(Pre/Post-EQ tap, Reactivity, Energy Lock, Bluetooth Audio Offset), a shuffle,
+and favorites of its own. It shows moving, flashing pictures, so a notice about
+photosensitivity comes first. It loads only when you open the tab and costs
+nothing while the tab is closed, unless you turned on the setting that shows it
+behind the Tuner.
 It has its own page: [Visualizer](09-visualizer.md).
 
 ## Browser

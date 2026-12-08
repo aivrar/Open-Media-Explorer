@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "generator": "forma-visualizer-pack",
+  "models": [
+    {
+      "id": "pack:cyber_dancer",
+      "title": "Cyber Beat-Bot",
+      "file": "cyber_dancer.glb",
+      "tags": [
+        "robot",
+        "dancer",
+        "humanoid",
+        "cyber",
+        "neon",
+        "animated"
+      ],
+      "rig": "humanoid",
+      "animated": true
+    },
+    {
+      "id": "pack:synth_skull",
+      "title": "Synth Beat-Skull",
+      "file": "synth_skull.glb",
+      "tags": [
+        "skull",
+        "wings",
+        "jaw",
+        "halo",
+        "cyber",
+        "animated"
+      ],
+      "rig": "winged_skull",
+      "animated": true
+    }
+  ]
+}

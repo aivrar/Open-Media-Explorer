@@ -159,7 +159,8 @@ function ornamentRow(label, role, mood, character, cost, styles) {
  *  under the effects or over them. Its seeded settings (u_ov_p0): symmetry
  *  (or variant), detail, crisp, hue; speed scales its turning. `role`: a
  *  motif, or a field over the whole picture; `more`: the row's own (refract:
- *  it bends the scene behind it, never on a calm scene; ranges of its own). */
+ *  it bends the scene behind it, never on a calm scene; ranges of its own).
+ *  Its mood tags and character are its own (GPU_OVERLAY_FEEL). */
 const gpuShader = (label, cost, first, role = 'motif', more = {}) => ({
   role, label, source: 'gpu', gpu: true, category: 'GPU Shaders', tags: ['calm', 'lively'], character: 'geometric',
   cost, flash: 'steady', blends: SOFT, under: true, shuffle: true, pins: {}, auto: {},
@@ -172,6 +173,30 @@ const cosmicPattern = (label, role, tags, character, cost, flash = 'steady') => 
   blends: flash === 'trigger' ? SOFT : ALL, under: true, shuffle: true,
   pins: {}, auto: {}, ranges: { size: [0.5, 1], speed: [0.4, 1.4] },
 });
+
+/** How each GPU shader overlay looks in motion (its mood tags for the
+ *  shuffle's odds and its character for the rhythm's): slow symmetric
+ *  tracery reads calm, bright fast-moving lines lively, and the few that
+ *  suit both are tagged both. */
+export const GPU_OVERLAY_FEEL = Object.freeze({
+  // A stained-glass rosette turning slowly.
+  rose_window: Object.freeze({ tags: Object.freeze(['calm']), character: 'geometric' }),
+  // Fine engraved weave lines, barely moving.
+  guilloche: Object.freeze({ tags: Object.freeze(['calm']), character: 'geometric' }),
+  // Glowing wireframe lines that snap and travel.
+  neon_wire: Object.freeze({ tags: Object.freeze(['lively']), character: 'geometric' }),
+  // A sunflower spiral of seeds opening: a natural, soft growth.
+  phyllotaxis: Object.freeze({ tags: Object.freeze(['calm']), character: 'organic' }),
+  // A hyperbolic lace tiling: still at slow speed, busy at high speed.
+  poincare_lace: Object.freeze({ tags: Object.freeze(['calm', 'lively']), character: 'geometric' }),
+  // A refracting veil of light over the whole picture, drifting.
+  prism_veil: Object.freeze({ tags: Object.freeze(['calm']), character: 'organic' }),
+  // Flowing glass ribbons: gentle or swift with their speed.
+  liquid_ribbons: Object.freeze({ tags: Object.freeze(['calm', 'lively']), character: 'organic' }),
+  // Interfering line fields that shimmer and beat against each other.
+  moire_lens: Object.freeze({ tags: Object.freeze(['lively']), character: 'geometric' }),
+});
+const gpuFeel = (id) => ({ tags: [...GPU_OVERLAY_FEEL[id].tags], character: GPU_OVERLAY_FEEL[id].character });
 
 export const OVERLAY_TABLE = Object.freeze({
   /* ---- Light Show (Psychedelia) ---- */
@@ -477,18 +502,18 @@ export const OVERLAY_TABLE = Object.freeze({
   chrome_caustics: ornamentRow('Chrome Caustics', 'field', 'calm', 'organic', 'medium',
     ['Broad ripples', 'Fine ripples', 'Silk lace']),
   /* ---- GPU shaders (shader-overlays.js) ---- */
-  rose_window: gpuShader('Rose Window', 'light', { symmetry: { pick: [8, 12, 16] } }),
-  guilloche: gpuShader('Guilloche Weave', 'light', { symmetry: [24, 32, 'int'] }),
-  neon_wire: gpuShader('Neon Wire', 'medium', { variant: { pick: [0, 1, 2] } }),
-  phyllotaxis: gpuShader('Phyllotaxis Bloom', 'light', { symmetry: { pick: [13, 21, 34] } }),
+  rose_window: gpuShader('Rose Window', 'light', { symmetry: { pick: [8, 12, 16] } }, 'motif', gpuFeel('rose_window')),
+  guilloche: gpuShader('Guilloche Weave', 'light', { symmetry: [24, 32, 'int'] }, 'motif', gpuFeel('guilloche')),
+  neon_wire: gpuShader('Neon Wire', 'medium', { variant: { pick: [0, 1, 2] } }, 'motif', gpuFeel('neon_wire')),
+  phyllotaxis: gpuShader('Phyllotaxis Bloom', 'light', { symmetry: { pick: [13, 21, 34] } }, 'motif', gpuFeel('phyllotaxis')),
   poincare_lace: gpuShader('Poincare Lace', 'medium', { symmetry: { pick: [7, 8] } }, 'motif',
-    { ranges: { detail: [0.7, 1], speed: [0.5, 1.1] } }),
+    { ...gpuFeel('poincare_lace'), ranges: { detail: [0.7, 1], speed: [0.5, 1.1] } }),
   prism_veil: gpuShader('Prism Veil', 'light', { variant: { pick: [0, 1, 2] } }, 'field',
-    { refract: true, ranges: { crisp: [0.6, 1], speed: [0.4, 1] } }),
+    { ...gpuFeel('prism_veil'), refract: true, ranges: { crisp: [0.6, 1], speed: [0.4, 1] } }),
   liquid_ribbons: gpuShader('Liquid Glass Ribbons', 'light', { variant: { pick: [0, 1] } }, 'field',
-    { refract: true, ranges: { speed: [0.5, 1.2] } }),
+    { ...gpuFeel('liquid_ribbons'), refract: true, ranges: { speed: [0.5, 1.2] } }),
   moire_lens: gpuShader('Moire Lens', 'light', { variant: { pick: [0, 1, 2] } }, 'field',
-    { ranges: { detail: [0.8, 1], speed: [0.4, 1] } }),
+    { ...gpuFeel('moire_lens'), ranges: { detail: [0.8, 1], speed: [0.4, 1] } }),
 });
 
 /** Psychedelia overlays not offered, and why. */

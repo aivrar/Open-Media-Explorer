@@ -354,18 +354,47 @@ test('the slice 4 settings: defaults, checked values, kept by normalizeSettings'
     visualizerOverlayDensity, visualizerOverlayFavourites, visualizerOverlayPool, visualizerFxFavourites, visualizerFxPool, visualizerFxDensity,
     visualizerClipMode, visualizerClipStyle, visualizerClipSource, visualizerClipSources, visualizerClipQuery, visualizerClipPool, visualizerClipSaved,
     visualizerClipHidden, visualizerClipBars, visualizerClipBlend, visualizerClipBlendAmount, visualizerClipFit,
+    visualizerClipMask, visualizerClipTransition, visualizerClipLoop, visualizerConductorMode, visualizerConductorLayers,
     visualizer3dOn, visualizer3dSources, visualizer3dStyle, visualizer3dDance, visualizer3dMorph, visualizer3dPool, visualizer3dBars,
-    visualizer3dOpacity, visualizer3dQuery, visualizer3dSaved, visualizer3dHidden, visualizerOverlayMotion, visualizerOverlayTiming, ...slice4
+    visualizer3dOpacity, visualizer3dQuery, visualizer3dSaved, visualizer3dHidden, visualizerOverlayMotion, visualizerOverlayTiming,
+    visualizer3dScale, visualizer3dPlacement, visualizer3dBlend, visualizer3dRigMode, visualizer3dRigEnergy,
+    visualizerHudAutoHide, visualizerDblClickFullscreen, visualizerVjKeys, visualizerVjQuantize,
+    visualizerToastMode, visualizerToastPosition, visualizerToastTiming, visualizerToastDuration, visualizerToastStyle, visualizerToastArt,
+    visualizerShow, visualizerShowsCustom, visualizerShowShuffle, visualizerShowShufflePool, visualizerShowShuffleCadence,
+    visualizerShowAutoSource, visualizerShowSourceMap, visualizerShowSignatureOn, visualizerShowSignatures,
+    visualizerAudioTap, visualizerReactivity, visualizerMoodLock, visualizerAudioOffsetMs, ...slice4
   } = normalizeVisualizerExtras({});
+  assert.equal(visualizerAudioTap, 'pre', 'the visuals hear the sound before the EQ (audit stage 1)');
+  assert.deepEqual([visualizerReactivity, visualizerMoodLock, visualizerAudioOffsetMs], [100, 'auto', 0],
+    'Beat & Music Controls (audit stage 4): full reactivity, no Energy lock, no audio offset');
+  assert.deepEqual(
+    [visualizerShow, visualizerShowsCustom, visualizerShowShuffle, visualizerShowShuffleCadence, visualizerShowAutoSource,
+      visualizerShowSignatureOn, visualizerShowSignatures],
+    ['custom', [], false, 'track', false, false, {}],
+    'Shows (show upgrade phase 3): Manual / Custom, every automation off',
+  );
+  assert.equal(visualizerShowShufflePool.length, 5, 'the Show Shuffle pool: the five built-in Shows until chosen');
+  assert.equal(Object.keys(visualizerShowSourceMap).length, 5);
+  assert.deepEqual(
+    [visualizerToastMode, visualizerToastPosition, visualizerToastTiming, visualizerToastDuration, visualizerToastStyle, visualizerToastArt],
+    ['off', 'bottom-left', 'musical', 6, 'cover', true],
+    'Track Toast (show upgrade phase 2): off until chosen',
+  );
+  assert.deepEqual([visualizerHudAutoHide, visualizerDblClickFullscreen, visualizerVjKeys, visualizerVjQuantize], [3, true, true, 'downbeat'], 'Stage & VJ Controls (show upgrade phase 1): 3 s, as before');
   assert.equal(visualizerOverlayTiming, 'scene', 'the overlay shuffle changes with the scene until a bar count is chosen');
   assert.equal(visualizerOverlayMotion, 'gentle', 'the overlays move gently until another Motion is chosen');
   assert.deepEqual(
     [visualizer3dOn, visualizer3dSources, visualizer3dStyle, visualizer3dDance, visualizer3dMorph, visualizer3dPool, visualizer3dBars,
       visualizer3dOpacity, visualizer3dQuery, visualizer3dSaved, visualizer3dHidden],
-    [false, ['builtin', 'internet-archive', 'wikimedia'], 'chrome', 'shuffle', 'pulse', 'search', 16, 90, '', [], []],
+    [false, ['builtin', 'user-pack', 'internet-archive', 'wikimedia'], 'chrome', 'shuffle', 'pulse', 'search', 16, 90, '', [], []],
     '3D Overlays: off until chosen (Dance: Shuffle)',
   );
   assert.equal('visualizer3dSize' in normalizeVisualizerExtras({}), false, '3D Overlays has no Size setting');
+  assert.deepEqual(
+    [visualizer3dScale, visualizer3dPlacement, visualizer3dBlend, visualizer3dRigMode, visualizer3dRigEnergy],
+    [75, 'stage', 'screen', 'live', 'normal'],
+    '3D Overlays (show upgrade phase 5): 75% scale on the lower stage, Screen blend, live rig motion',
+  );
   assert.deepEqual(
     [visualizerClipMode, visualizerClipStyle, visualizerClipSource, visualizerClipQuery, visualizerClipPool, visualizerClipSaved, visualizerClipHidden, visualizerClipBars],
     ['scenes', 'neon_edge', 'all', '', 'search', [], [], 16],
@@ -374,6 +403,10 @@ test('the slice 4 settings: defaults, checked values, kept by normalizeSettings'
   assert.deepEqual(visualizerClipSources, ['internet-archive', 'nasa', 'wikimedia'], 'Clip Scenes searches Internet Archive, NASA and Wikimedia');
   assert.deepEqual([visualizerClipBlend, visualizerClipBlendAmount], ['screen', 70], 'Clip Scenes Blend: Screen at 70 percent');
   assert.equal(visualizerClipFit, 'fill', 'Clip Scenes framing: Fill window');
+  assert.deepEqual([visualizerClipMask, visualizerClipTransition, visualizerClipLoop], ['off', 'smooth', 'off'],
+    'Clip Scenes upgrades (show upgrade phase 4): no mask, the smooth fade, no loop - as before');
+  assert.deepEqual([visualizerConductorMode, visualizerConductorLayers], ['off', ['scenes', 'clips', 'overlays', 'fx', 'model3d']],
+    'The Conductor (show upgrade phase 4): off until chosen, every layer ticked');
   assert.equal(visualizerOverlayDensity, 'normal', 'the overlay shuffle: Normal (overhaul phase 1)');
   assert.equal(visualizerFxDensity, 'normal', 'the effect shuffle: Normal (effects phase 3)');
   assert.deepEqual([visualizerFxFavourites, visualizerFxPool], [[], 'all'], 'no saved effect sets, shuffled from all (effects phase 1)');

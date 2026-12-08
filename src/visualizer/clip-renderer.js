@@ -12,6 +12,12 @@
  * The soft luma ceiling (createLumaCeiling) keeps small flicker (an old
  * projector's shimmer) as it is and damps only large sudden jumps in
  * brightness, so a strobing clip is softened without dulling the rest.
+ *
+ * Show upgrade phase 4: the Frame-Diff Neon look (only what moves lights
+ * up), Blend's silhouette mask (u_mask_mode: the clip's light, movement or
+ * shadows cut the scene out, with a soft glowing rim) and the Channel Surf
+ * tuning static (u_static: TV snow and sync tears over a cut, never brighter
+ * than STATIC_LUMA_MAX, fading out over STATIC_S).
  */
 
 export const CLIP_STYLES = Object.freeze({
@@ -21,7 +27,18 @@ export const CLIP_STYLES = Object.freeze({
   diff_glow: Object.freeze({ index: 3, label: 'Motion Glow' }),
   poster_crt: Object.freeze({ index: 4, label: 'Poster CRT' }),
   kaleido: Object.freeze({ index: 5, label: 'Kaleido Mirror' }),
+  frame_diff: Object.freeze({ index: 6, label: 'Frame-Diff Neon' }),
 });
+/** Blend's silhouette mask (u_mask_mode 0..3). */
+export const CLIP_MASKS = Object.freeze({
+  off: Object.freeze({ index: 0, label: 'Off' }),
+  luma: Object.freeze({ index: 1, label: 'Luma silhouette' }),
+  motion: Object.freeze({ index: 2, label: 'Motion silhouette' }),
+  invert: Object.freeze({ index: 3, label: 'Inverted silhouette' }),
+});
+/** How long a burst of tuning static lasts (s), and the brightest its snow gets. */
+export const STATIC_S = 0.22;
+export const STATIC_LUMA_MAX = 0.52;
 /** Blend mode's layer blend modes (u_blend_mode 1..8), as a video editor
  *  composites a layer over the one below: the scene (drawn into a backing
  *  texture first) is the base, the styled clip the layer. */
@@ -47,7 +64,7 @@ export const CLIP_FITS = Object.freeze({
   fit: Object.freeze({ index: 2, label: 'Fit whole clip' }),
 });
 /** The order the panel lists them in. */
-export const CLIP_STYLE_ORDER = Object.freeze(['neon_edge', 'vivid', 'thermal', 'diff_glow', 'poster_crt', 'kaleido']);
+export const CLIP_STYLE_ORDER = Object.freeze(['neon_edge', 'vivid', 'thermal', 'diff_glow', 'poster_crt', 'kaleido', 'frame_diff']);
 
 /** Brightness changes up to this pass untouched. */
 export const LUMA_SHIMMER = 0.08;
@@ -120,13 +137,15 @@ uniform float u_cut_suppress;
 uniform float u_blend_mode;
 uniform float u_blend_alpha;
 uniform float u_fit_mode;
+uniform float u_mask_mode;
+uniform float u_static;
 
 const float TAU = 6.28318530718;
 
 // Where the screen point uv lands on the clip when the whole clip is kept
 // undistorted and centered (the "contain" scale), before any wrapping.
 vec2 containP(vec2 uv) {
-  float screen = u_resolution.x / max(u_resolution.y, 1.0);
+  float screen = max(u_resolution.x, 1.0) / max(u_resolution.y, 1.0);
   float video = max(u_video_res.x, 1.0) / max(u_video_res.y, 1.0);
   vec2 scale = vec2(1.0);
   if (screen > video) scale.x = screen / video; else scale.y = video / screen;
@@ -143,7 +162,7 @@ float fitEdge(vec2 uv) {
 }
 
 vec2 coverUV(vec2 uv) {
-  float screen = u_resolution.x / max(u_resolution.y, 1.0);
+  float screen = max(u_resolution.x, 1.0) / max(u_resolution.y, 1.0);
   float video = max(u_video_res.x, 1.0) / max(u_video_res.y, 1.0);
   vec2 scale = vec2(1.0);
   if (screen > video) scale.y = video / screen; else scale.x = screen / video;
@@ -164,6 +183,21 @@ vec3 palette(float t) {
 vec3 saturate3(vec3 c, float amount) {
   return mix(vec3(luma(c)), c, amount);
 }
+float hash12(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+// Analog tuning snow with a few horizontal sync tears: never brighter than
+// the cap (0.52), whatever the amount.
+vec3 tuningStatic(vec2 px, float t) {
+  float row = floor(px.y / 3.0);
+  float tear = step(0.93, hash12(vec2(floor(t * 24.0), floor(px.y / 18.0))));
+  float shift = tear * (hash12(vec2(row, floor(t * 30.0))) - 0.5) * 60.0;
+  float snow = hash12(vec2(floor((px.x + shift) / 2.0), row) + fract(t * 7.13) * 91.7);
+  float band = 0.75 + 0.25 * sin(px.y * 0.05 + t * 40.0);
+  return vec3(min(0.52, snow * band * (0.46 + 0.06 * tear)));
+}
 
 void main() {
   vec2 uv = gl_FragCoord.xy / max(u_resolution, vec2(1.0));
@@ -171,8 +205,9 @@ void main() {
   // gl_FragCoord): read unflipped, at the screen point before any mirror.
   vec2 suv = uv;
   float style = floor(u_style + 0.5);
-  if (style > 4.5) {
-    float aspect = u_resolution.x / max(u_resolution.y, 1.0);
+  // Kaleido Mirror (5) only: Frame-Diff Neon (6) is not mirrored.
+  if (style > 4.5 && style < 5.5) {
+    float aspect = max(u_resolution.x, 1.0) / max(u_resolution.y, 1.0);
     vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
     float r = length(p);
     float seg = TAU / 6.0;
@@ -233,11 +268,20 @@ void main() {
     rgb *= mix(vec3(1.0), palette(u_trip + 0.2), 0.2);
     float scan = 0.82 + 0.18 * sin(gl_FragCoord.y * 3.14159);
     col = rgb * scan;
-  } else {
+  } else if (style < 5.5) {
     col = saturate3((cur - 0.5) * 1.15 + 0.5, 1.4);
     col *= mix(vec3(1.0), palette(u_trip + length(uv - 0.5)), 0.22 + 0.1 * u_audio.x);
+  } else {
+    // Frame-Diff Neon: only what moves glows; still backgrounds, letterbox
+    // bars and title cards go to black.
+    vec3 prev = frame(u_prev, c);
+    float diff = luma(abs(cur - prev)) * 3.0 * (1.0 - u_cut_suppress);
+    float gate = smoothstep(0.05, 0.28, diff);
+    vec3 neon = palette(u_trip + l * 0.4 + u_time * 0.025);
+    col = neon * gate * (0.85 + 0.45 * u_audio.y + 0.35 * u_audio.z + 0.3 * u_beat.x);
   }
   col = clamp(col * u_luma_gain, 0.0, 1.0);
+  if (u_static > 0.001) col = mix(col, tuningStatic(gl_FragCoord.xy, u_time), clamp(u_static, 0.0, 1.0));
   if (u_blend_mode < 0.5) {
     gl_FragColor = vec4(col * edge, 1.0);
   } else {
@@ -254,6 +298,20 @@ void main() {
     else if (m < 5.5) blended = abs(base - layer);
     else if (m < 6.5) blended = max(base, layer);
     else if (m < 7.5) blended = min(base, layer);
+    if (u_mask_mode > 0.5) {
+      // Video as Silhouette Mask: the scene shows only inside the clip's
+      // lit (1), moving (2) or dark (3) shapes, with a soft glowing rim.
+      vec3 prevM = frame(u_prev, c);
+      float lumaMask = smoothstep(0.18, 0.72, luma(cur));
+      float mask = lumaMask;
+      if (u_mask_mode > 1.5 && u_mask_mode < 2.5) {
+        mask = smoothstep(0.05, 0.30, luma(abs(cur - prevM)) * 4.5 * (1.0 - u_cut_suppress));
+      } else if (u_mask_mode > 2.5) {
+        mask = 1.0 - lumaMask;
+      }
+      vec3 rim = mask * (1.0 - mask) * 4.0 * palette(u_trip + 0.15 + u_time * 0.02) * 0.6;
+      blended = base * mask + rim;
+    }
     gl_FragColor = vec4(clamp(mix(base, blended, a), 0.0, 1.0), 1.0);
   }
 }
@@ -261,7 +319,7 @@ void main() {
 
 const UNIFORMS = Object.freeze([
   'u_tex', 'u_prev', 'u_scene', 'u_resolution', 'u_video_res', 'u_time', 'u_style', 'u_zoom', 'u_pan', 'u_audio', 'u_beat', 'u_trip',
-  'u_luma_gain', 'u_cut_suppress', 'u_blend_mode', 'u_blend_alpha', 'u_fit_mode',
+  'u_luma_gain', 'u_cut_suppress', 'u_blend_mode', 'u_blend_alpha', 'u_fit_mode', 'u_mask_mode', 'u_static',
 ]);
 
 /**
@@ -282,6 +340,8 @@ export function createClipRenderer({ gl, mode = 'webgl' } = {}) {
   let videoWidth = 1;
   let videoHeight = 1;
   let cutLeft = 0;
+  let staticLeft = 0; // the tuning static still to show (s)
+  let staticScale = 1;
   let gone = false;
   // Blend's scene backing: made the first time Blend draws, given back when
   // Blend is left (no memory held in the other modes).
@@ -291,7 +351,7 @@ export function createClipRenderer({ gl, mode = 'webgl' } = {}) {
   let sceneH = 0;
   let sceneFresh = false; // a scene was drawn into it for this frame
   const ceiling = createLumaCeiling();
-  const stats = { uploads: 0, draws: 0, failedUploads: 0, sceneCopies: 0 };
+  const stats = { uploads: 0, draws: 0, failedUploads: 0, sceneCopies: 0, staticBursts: 0 };
   const unit2 = () => gl.TEXTURE2 ?? (gl.TEXTURE0 + 2);
 
   function compile(type, source) {
@@ -348,6 +408,10 @@ export function createClipRenderer({ gl, mode = 'webgl' } = {}) {
   }
   build();
 
+  const finite = (value, fallback = 0) => {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : fallback;
+  };
   const at = (name) => locations.get(name) ?? null;
   const set1f = (name, value) => { const where = at(name); if (where !== null) gl.uniform1f(where, value); };
   const set2f = (name, a, b) => { const where = at(name); if (where !== null) gl.uniform2f(where, a, b); };
@@ -505,6 +569,8 @@ export function createClipRenderer({ gl, mode = 'webgl' } = {}) {
       set2f('u_video_res', 1, 1);
       set1f('u_fit_mode', 0);
       set1f('u_style', 0);
+      set1f('u_mask_mode', 0);
+      set1f('u_static', 0);
       drawQuad(target, w, h, SCENE_COPY_MODE, 0);
     } catch (_) {
       return false;
@@ -517,8 +583,9 @@ export function createClipRenderer({ gl, mode = 'webgl' } = {}) {
 
   /**
    * One frame into `target` (a framebuffer, or null for the screen).
-   * `look`: { width, height, time, dt, style (0..5), zoom, pan: [x, y],
-   * audio, beat, trip, luma (the clip's brightness, NaN for none), blend }.
+   * `look`: { width, height, time, dt, style (0..6), zoom, pan: [x, y],
+   * audio, beat, trip, luma (the clip's brightness, NaN for none), blend,
+   * mask (0..3, Blend only) }.
    * `blend` ({ mode, amount 0..1 }, or none for the opaque clip) composites
    * the clip over the scene drawn into the backing this frame
    * (beginBlendScene); without one, nothing is drawn (false).
@@ -528,8 +595,10 @@ export function createClipRenderer({ gl, mode = 'webgl' } = {}) {
     const blend = look.blend && CLIP_BLENDS[look.blend.mode] ? look.blend : null;
     if (blend && !(sceneTex && sceneFresh)) return false;
     if (!hasFrame) return blend ? copyScene(target, look.width, look.height) : false;
-    const dt = Math.max(0, Number(look.dt) || 0);
+    const dt = Math.max(0, finite(look.dt, 0));
     cutLeft = Math.max(0, cutLeft - dt);
+    const staticNow = staticAmount();
+    staticLeft = Math.max(0, staticLeft - dt);
     const gain = ceiling.step(look.luma, dt);
     const width = Math.max(1, look.width | 0);
     const height = Math.max(1, look.height | 0);
@@ -545,24 +614,26 @@ export function createClipRenderer({ gl, mode = 'webgl' } = {}) {
       if (prev !== null) gl.uniform1i(prev, 1);
       set2f('u_resolution', width, height);
       set2f('u_video_res', videoWidth, videoHeight);
-      set1f('u_time', Number(look.time) || 0);
-      set1f('u_style', Number(look.style) || 0);
-      set1f('u_fit_mode', Number(look.fit ?? 0) || 0);
-      set1f('u_zoom', Math.max(1, Number(look.zoom) || 1));
+      set1f('u_time', finite(look.time, 0));
+      set1f('u_style', finite(look.style, 0));
+      set1f('u_fit_mode', finite(look.fit ?? 0, 0));
+      set1f('u_zoom', Math.max(1, finite(look.zoom, 1)));
       const pan = look.pan || [0, 0];
-      set2f('u_pan', pan[0] || 0, pan[1] || 0);
+      set2f('u_pan', finite(pan[0], 0), finite(pan[1], 0));
       const audio = look.audio || {};
-      set4f('u_audio', audio.bass || 0, audio.mid || 0, audio.high || 0, audio.level || 0);
+      set4f('u_audio', finite(audio.bass, 0), finite(audio.mid, 0), finite(audio.high, 0), finite(audio.level, 0));
       const beat = look.beat || {};
-      set4f('u_beat', beat.kick || 0, beat.snare || 0, beat.hat || 0, beat.clock || 0);
-      set1f('u_trip', Number(look.trip) || 0);
+      set4f('u_beat', finite(beat.kick, 0), finite(beat.snare, 0), finite(beat.hat, 0), finite(beat.clock, 0));
+      set1f('u_trip', finite(look.trip, 0));
       set1f('u_luma_gain', gain);
       set1f('u_cut_suppress', CUT_SUPPRESS_S > 0 ? cutLeft / CUT_SUPPRESS_S : 0);
+      set1f('u_mask_mode', blend ? Math.min(3, Math.max(0, Math.round(finite(look.mask, 0)))) : 0);
+      set1f('u_static', staticNow);
       // Blend: the shader composites the clip (layer) over the scene backing
       // (base) itself, opaque, so no fixed-function blending is used.
       if (blend) sceneFresh = false;
       drawQuad(target, width, height, blend ? CLIP_BLENDS[blend.mode].index : 0,
-        blend ? Math.min(1, Math.max(0, Number(blend.amount) || 0)) : 1);
+        blend ? Math.min(1, Math.max(0, finite(blend.amount, 0))) : 1);
     } catch (error) {
       // Blend that could not be drawn: the scene as it is, never an empty frame.
       if (!blend) throw error;
@@ -577,6 +648,13 @@ export function createClipRenderer({ gl, mode = 'webgl' } = {}) {
     return true;
   }
 
+  /** The static to draw now (0..1): eased out over STATIC_S, scaled. */
+  function staticAmount() {
+    if (!(staticLeft > 0)) return 0;
+    const left = Math.min(1, staticLeft / STATIC_S);
+    return Math.min(1, Math.max(0, left * left * staticScale));
+  }
+
   function forget() {
     program = null;
     buffer = null;
@@ -586,6 +664,10 @@ export function createClipRenderer({ gl, mode = 'webgl' } = {}) {
     hasFrame = false;
     uploadedVideo = null;
     uploadedVersion = -1;
+    cutLeft = 0;
+    staticLeft = 0;
+    staticScale = 1;
+    ceiling.reset();
   }
 
   return {
@@ -599,8 +681,22 @@ export function createClipRenderer({ gl, mode = 'webgl' } = {}) {
     get hasFrame() { return hasFrame; },
     get hasBlendScene() { return Boolean(sceneFb); },
     get lumaGain() { return ceiling.gain; },
-    /** The next frame is a new clip's (the Motion Glow waits). */
-    noteCut() { cutLeft = CUT_SUPPRESS_S; uploadedVideo = null; },
+    /** The next frame is a new clip's (the Motion Glow waits; any earlier static clears). */
+    noteCut() { cutLeft = CUT_SUPPRESS_S; staticLeft = 0; staticScale = 1; uploadedVideo = null; },
+    /** Drops any tuning static burst in flight (suspend, reduced motion, Scenes). */
+    clearStatic() { staticLeft = 0; staticScale = 1; },
+    /** A burst of tuning static over the next STATIC_S of drawn time,
+     *  `scale` 0..1 (the Conductor damps it when the flash budget is tight). */
+    staticBurst(scale = 1) {
+      const amount = Math.min(1, Math.max(0, Number(scale)));
+      if (!(amount > 0)) return false;
+      staticLeft = STATIC_S;
+      staticScale = amount;
+      stats.staticBursts += 1;
+      return true;
+    },
+    /** The static the next frame draws (0..1). */
+    get staticLevel() { return staticAmount(); },
     /** The context went: its objects with it (nothing to delete). */
     contextLost() { gone = true; releaseBlendScene(); forget(); },
     destroy() {

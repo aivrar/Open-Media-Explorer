@@ -1,7 +1,8 @@
 /**
  * The overlays' drive: a gentle, continuous push from the music between the
  * grid's hits (overlay-sync.js), stepped once per drawn frame from the flash
- * limiter's output (`sources`: kick, bass, mid, high, energy) and handed to
+ * limiter's output (`sources`: kick, bass, mid, high, and energy or, as the
+ * limiter gives it, level: driveEnergyOf) and handed to
  * the overlays as env.drive (overlay-layer.js render). Pure maths, one
  * reused result object, nothing made per frame.
  *
@@ -54,6 +55,13 @@ const SMOOTH_S = 0.4;
 
 const unit = (value) => (value > 1 ? 1 : (value > 0 ? value : 0)); // NaN -> 0
 const num = (sources, name) => unit(Number(sources?.[name]));
+/** The loudness the drive follows: `energy` when the caller gives one (a
+ *  finite number), else `level`, which is what the flash limiter's output
+ *  (reactor.js state.sources) carries: it has no `energy` of its own. */
+export function driveEnergyOf(sources) {
+  const energy = sources?.energy;
+  return typeof energy === 'number' && Number.isFinite(energy) ? unit(energy) : num(sources, 'level');
+}
 
 /** A fresh drive at rest. */
 export function createOverlayDrive() {
@@ -93,7 +101,7 @@ export function createOverlayDrive() {
       }
       const kick = num(sources, 'kick');
       const bass = num(sources, 'bass');
-      const energy = num(sources, 'energy');
+      const energy = driveEnergyOf(sources);
       const plateau = plateauOf(energy, num(sources, 'high'), bass);
       const ease = 1 - Math.exp(-step / SMOOTH_S);
       out.energy += (energy - out.energy) * ease;

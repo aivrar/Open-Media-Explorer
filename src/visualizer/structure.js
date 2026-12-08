@@ -458,6 +458,9 @@ export function createSongStructure() {
     state.buildAmount = 0;
     state.tension = 0;
     skipBar = !hard;
+    // The last phrase level is from before the gap: none until the clock
+    // crosses a phrase again (a stale 16 must not flip the colour travel).
+    state.lastPhraseLevel = 0;
     if (!hard) {
       state.armed = breakdown;
       if (state.sectionState === 'build') state.sectionState = 'groove';

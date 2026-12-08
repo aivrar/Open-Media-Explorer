@@ -12,11 +12,23 @@
  * { bass, mid, high, level }, beat { kick, snare, hat, clock }, zoom,
  * sources { thump } (the sub-bass thump, 0..1; else read from zoom));
  * params { style, dance, morph, opacity (0..1), bars, music, moving }
- * (size: an optional scale for tests, else MODEL3D_BASE_SCALE). A dance
- * may draw up to five copies of the model in the same pass.
+ * (size: an optional scale for tests, else MODEL3D_BASE_SCALE), scale (the
+ * user's Model Scale, 0.35..1.2, default 1), placement ('center' default,
+ * 'stage', 'corners', 'perimeter'), rigMode and rigEnergy (a rigged model,
+ * model3d-rig.js). A dance may draw up to five copies of the model in the
+ * same pass.
+ *
+ * Rigged models are skinned on the GPU: 32 bones as three vec4 rows each
+ * (u_bones[96], within WebGL1's 128 vertex vectors), position and normal
+ * skinned before the morph and the model matrix, so every look and dance
+ * works on them. Multi-part models carry a color per vertex (a_color).
  */
 
 import { fxTempoFactor } from './fx-clock.js';
+import { MAX_MODEL3D_BONES, evaluateRig, resetRigState } from './model3d-rig.js';
+import { musicVigor } from './mood.js';
+
+export { MAX_MODEL3D_BONES };
 
 export const MODEL3D_STYLES = Object.freeze({
   chrome: Object.freeze({ index: 0, label: 'Iridescent Chrome' }),
@@ -77,6 +89,16 @@ export const MODEL3D_NEAR_MARGIN = 0.25;
 export const MODEL3D_TZ_RANGE = Object.freeze([-22, 1.55]);
 /** The model's scale on a landscape window (the motions sweep its size). */
 export const MODEL3D_BASE_SCALE = 0.85;
+/** The user's Model Scale (fraction of MODEL3D_BASE_SCALE): its range; below
+ *  MODEL3D_SCALE_PULLBACK_BELOW the nearest depth is pulled back with it. */
+export const MODEL3D_SCALE_RANGE = Object.freeze([0.35, 1.2]);
+export const MODEL3D_SCALE_PULLBACK_BELOW = 0.9;
+/** Extra model radii kept from the lens for a rigged model (limbs and wings
+ *  swing out past its rest radius). */
+export const MODEL3D_SKIN_NEAR_EXTRA = 0.25;
+/** Where the model dances: the whole picture, the lower stage, the corners
+ *  or around the edge (the middle kept clear). */
+export const MODEL3D_PLACEMENT_ORDER = Object.freeze(['center', 'stage', 'corners', 'perimeter']);
 /** Seconds for the spin rate to follow a new tempo (about 63%). */
 const TEMPO_EASE_S = 0.6;
 const MAX_DT = 0.1;
@@ -93,6 +115,9 @@ attribute vec3 a_pos;
 attribute vec3 a_nrm;
 attribute vec2 a_uv;
 attribute vec3 a_bary;
+attribute vec3 a_color;
+attribute vec4 a_joints;
+attribute vec4 a_weights;
 uniform mat4 u_proj;
 uniform mat4 u_view;
 uniform mat4 u_model;
@@ -103,11 +128,22 @@ uniform float u_thump;
 uniform float u_phase;
 uniform float u_trip;
 uniform float u_time;
+uniform float u_skinned;
+uniform vec4 u_bones[96];
 varying vec3 v_nrm;
 varying vec3 v_wpos;
 varying vec2 v_uv;
 varying vec3 v_bary;
 varying vec3 v_opos;
+varying vec3 v_color;
+
+// Bone b's skin matrix (three rows) applied to v (w 1: a point, 0: a direction).
+vec3 skinVec4(vec4 v, int b) {
+  return vec3(dot(u_bones[b * 3], v), dot(u_bones[b * 3 + 1], v), dot(u_bones[b * 3 + 2], v));
+}
+int boneIndex(float j) {
+  return int(clamp(floor(j + 0.5), 0.0, 31.0));
+}
 
 vec3 displaced(vec3 p) {
   // Vertices at the same position move together across hard normal seams.
@@ -147,18 +183,35 @@ vec3 displaced(vec3 p) {
 }
 
 void main() {
+  vec3 rest = a_pos;
   vec3 n = a_nrm;
+  if (u_skinned > 0.5) {
+    // Linear blend skinning, before the morph and the model matrix.
+    vec4 w = max(a_weights, vec4(0.0));
+    float total = w.x + w.y + w.z + w.w;
+    if (total > 0.0001) {
+      w /= total;
+      vec4 p4 = vec4(a_pos, 1.0);
+      vec4 n4 = vec4(a_nrm, 0.0);
+      int b0 = boneIndex(a_joints.x);
+      int b1 = boneIndex(a_joints.y);
+      int b2 = boneIndex(a_joints.z);
+      int b3 = boneIndex(a_joints.w);
+      rest = w.x * skinVec4(p4, b0) + w.y * skinVec4(p4, b1) + w.z * skinVec4(p4, b2) + w.w * skinVec4(p4, b3);
+      n = w.x * skinVec4(n4, b0) + w.y * skinVec4(n4, b1) + w.z * skinVec4(n4, b2) + w.w * skinVec4(n4, b3);
+    }
+  }
   float nl = length(n);
   n = nl > 0.0001 ? n / nl : vec3(0.0, 0.0, 1.0);
-  vec3 p = displaced(a_pos);
+  vec3 p = displaced(rest);
   vec3 nrm = n;
   if (u_morph < 4.5) {
     vec3 helper = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     vec3 t1 = normalize(cross(n, helper));
     vec3 t2 = cross(n, t1);
     float e = 0.02;
-    vec3 p1 = displaced(a_pos + t1 * e);
-    vec3 p2 = displaced(a_pos + t2 * e);
+    vec3 p1 = displaced(rest + t1 * e);
+    vec3 p2 = displaced(rest + t2 * e);
     vec3 c = cross(p1 - p, p2 - p);
     float cl = length(c);
     if (cl > 0.0000001) {
@@ -175,6 +228,7 @@ void main() {
   v_uv = a_uv;
   v_bary = a_bary;
   v_opos = a_pos;
+  v_color = a_color;
   gl_Position = u_proj * u_view * world;
 }
 `;
@@ -202,6 +256,7 @@ varying vec3 v_wpos;
 varying vec2 v_uv;
 varying vec3 v_bary;
 varying vec3 v_opos;
+varying vec3 v_color;
 
 vec3 palette(float t) {
   return 0.5 + 0.5 * cos(6.28318 * (t + vec3(0.0, 0.33, 0.67)));
@@ -322,7 +377,8 @@ void main() {
     vec3 plasma = palette(u_hue + field * 0.6 + fract(u_time * 0.03));
     col = plasma * (0.35 + 0.45 * diff) * energy + vec3(0.9, 0.85, 1.0) * ridge * 0.55 * energy + palette(u_hue + 0.35) * fres * 1.1 + vec3(spec * 0.5);
   } else {
-    vec3 albedo = u_base_color;
+    // A multi-part model's own colors per vertex (else white: the base color).
+    vec3 albedo = u_base_color * v_color;
     if (u_has_tex > 0.5) albedo *= texture2D(u_tex, v_uv).rgb;
     float rim = pow(1.0 - ndv, 3.0);
     if (u_plain > 0.5 && u_has_tex < 0.5) {
@@ -344,9 +400,16 @@ void main() {
 
 const UNIFORMS = Object.freeze([
   'u_proj', 'u_view', 'u_model', 'u_morph', 'u_audio', 'u_beat', 'u_thump', 'u_phase', 'u_trip', 'u_time',
-  'u_style', 'u_hue', 'u_alpha', 'u_base_color', 'u_has_tex', 'u_art', 'u_plain', 'u_tex', 'u_cam',
+  'u_style', 'u_hue', 'u_alpha', 'u_base_color', 'u_has_tex', 'u_art', 'u_plain', 'u_tex', 'u_cam', 'u_skinned', 'u_bones',
 ]);
 const ATTRIBUTES = Object.freeze([['a_pos', 3, 'positions'], ['a_nrm', 3, 'normals'], ['a_uv', 2, 'uvs'], ['a_bary', 3, 'barycentric']]);
+/** Attributes only some meshes have (a buffer made when one does), else this
+ *  constant value: [name, size, mesh field, constant]. */
+const OPTIONAL_ATTRIBUTES = Object.freeze([
+  ['a_color', 3, 'colors', Object.freeze([1, 1, 1, 1])],
+  ['a_joints', 4, 'joints', Object.freeze([0, 0, 0, 0])],
+  ['a_weights', 4, 'weights', Object.freeze([1, 0, 0, 0])],
+]);
 
 /* ---- Small column-major matrix helpers (one scratch array each) ---- */
 export function perspective(out, fovDeg, aspect, near, far) {
@@ -745,10 +808,64 @@ function centeredDance(dance, s, b, kick, bass, th) {
 }
 
 /** The furthest toward the camera (tz) a model of scale `scale` (its largest
- *  axis) may come: its displaced radius times MODEL3D_NEAR_RADII plus
- *  MODEL3D_NEAR_MARGIN from the camera. */
-export function nearestTz(scale) {
-  return MODEL3D_CAMERA_Z - (MODEL3D_NEAR_RADII * Math.max(0, finite(scale)) + MODEL3D_NEAR_MARGIN);
+ *  axis) may come: its displaced radius times MODEL3D_NEAR_RADII (plus
+ *  MODEL3D_SKIN_NEAR_EXTRA when `skinned`) plus MODEL3D_NEAR_MARGIN. */
+export function nearestTz(scale, skinned = false) {
+  const radii = MODEL3D_NEAR_RADII + (skinned ? MODEL3D_SKIN_NEAR_EXTRA : 0);
+  return MODEL3D_CAMERA_Z - (radii * Math.max(0, finite(scale)) + MODEL3D_NEAR_MARGIN);
+}
+
+/** Largest pitch (rx) and roll (rz) of a skinned model: a dancing character
+ *  stays right side up and readable while it orbits, zooms and sweeps. */
+export const MODEL3D_SKIN_MAX_PITCH = 0.45;
+export const MODEL3D_SKIN_MAX_ROLL = 0.35;
+/** A dance's turn `angle` held within +-`most`: smooth and periodic (a full
+ *  tumble rocks gently, upside down comes back upright), near `angle` itself
+ *  for small turns. */
+export function uprightTilt(angle, most) {
+  const cap = finite(most);
+  return cap > 0 ? cap * Math.tanh(Math.sin(finite(angle)) / cap) : 0;
+}
+/** Instance `inst` (danceTransforms) kept upright for a skinned model, in place. */
+export function keepUpright(inst) {
+  inst.rx = uprightTilt(inst.rx, MODEL3D_SKIN_MAX_PITCH);
+  inst.rz = uprightTilt(inst.rz, MODEL3D_SKIN_MAX_ROLL);
+  return inst;
+}
+
+/** The nearest depth a model at Model Scale `scale` (fraction) may come:
+ *  MODEL3D_TZ_RANGE's, pulled back in proportion below
+ *  MODEL3D_SCALE_PULLBACK_BELOW so a small model never fills the lens. */
+export function scaledNearestTz(scale) {
+  const k = Number.isFinite(scale) ? scale : 1;
+  const near = MODEL3D_TZ_RANGE[1];
+  return k < MODEL3D_SCALE_PULLBACK_BELOW ? near * Math.max(0, k) / MODEL3D_SCALE_PULLBACK_BELOW : near;
+}
+
+/**
+ * Where `placement` puts the dance now (`spin` the tempo clock): { x, y } the
+ * spot as fractions of the half width and height of the view (at the model's
+ * depth), and `keep` how much of the dance's own travel stays. Center: the
+ * dance as it is. Stage: the lower third, a gentle sway. Corners: a glide
+ * from corner to corner along the edges. Perimeter: around the edge.
+ */
+export function placementOffset(placement, spin = 0) {
+  const s = finite(Number(spin));
+  if (placement === 'stage') return { x: 0.28 * Math.sin(s * 0.21), y: -0.4, keep: 0.45 };
+  if (placement === 'corners') {
+    const corners = [[-0.6, 0.52], [0.6, 0.52], [0.6, -0.52], [-0.6, -0.52]];
+    const cycle = s * 0.045;
+    const at = Math.floor(cycle);
+    const glide = smoothstep(0.7, 1, cycle - at);
+    const from = corners[((at % 4) + 4) % 4];
+    const to = corners[(((at + 1) % 4) + 4) % 4];
+    return { x: from[0] + (to[0] - from[0]) * glide, y: from[1] + (to[1] - from[1]) * glide, keep: 0.3 };
+  }
+  if (placement === 'perimeter') {
+    const angle = s * 0.12;
+    return { x: 0.64 * Math.cos(angle), y: 0.56 * Math.sin(angle), keep: 0.3 };
+  }
+  return { x: 0, y: 0, keep: 1 };
 }
 
 /** A picture by its address as given: covers arrive already readable (a
@@ -795,6 +912,7 @@ export function createModel3dRenderer({
   let program = null;
   let locations = null;
   let attribs = null;
+  let optional = null; // OPTIONAL_ATTRIBUTES: { name, size, field, constant, at, buffer, active }
   let failed = false;
   let lost = false;
   let destroyed = false;
@@ -816,11 +934,15 @@ export function createModel3dRenderer({
   let tempo = 1;
   let hue = 0;
   let frames = 0;
+  // A rigged model's own clock: it stands still while the picture does.
+  let rigTime = 0;
+  let rigBeats = 0;
   const proj = new Float32Array(16);
   const view = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -MODEL3D_CAMERA_Z, 1]);
   const model = new Float32Array(16);
   const last = {
     style: 0, dance: 'swoop', morph: 0, spin: 0, beats: 0, tempo: 1, transform: null, transforms: [], aspect: 1,
+    placement: 'center', scale: 1, skinned: false, rigMode: '', bones: null,
   };
 
   const loadPicture = loadImage || ((url, { signal }) => defaultLoadImage(url, { signal }));
@@ -885,14 +1007,21 @@ export function createModel3dRenderer({
     program = gl.createProgram();
     gl.attachShader(program, vs);
     gl.attachShader(program, fs);
+    // The position on attribute 0, always an array.
+    gl.bindAttribLocation?.(program, 0, 'a_pos');
     gl.linkProgram(program);
     gl.deleteShader(vs);
     gl.deleteShader(fs);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`3D program did not link: ${gl.getProgramInfoLog(program)}`);
     locations = {};
     for (const name of UNIFORMS) locations[name] = gl.getUniformLocation(program, name);
+    // Some drivers name a uniform array by its first element only.
+    locations.u_bones = locations.u_bones || gl.getUniformLocation(program, 'u_bones[0]');
     attribs = ATTRIBUTES.map(([name, size, field]) => ({
       name, size, field, at: gl.getAttribLocation(program, name), buffer: gl.createBuffer(),
+    }));
+    optional = OPTIONAL_ATTRIBUTES.map(([name, size, field, constant]) => ({
+      name, size, field, constant, at: gl.getAttribLocation(program, name), buffer: null, active: false,
     }));
     meshUploaded = false;
   }
@@ -904,6 +1033,10 @@ export function createModel3dRenderer({
         if (entry.at >= 0) gl.disableVertexAttribArray?.(entry.at);
         gl.deleteBuffer(entry.buffer);
       }
+      for (const entry of optional || []) {
+        if (entry.at >= 0) gl.disableVertexAttribArray?.(entry.at);
+        if (entry.buffer) gl.deleteBuffer(entry.buffer);
+      }
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       gl.bindTexture(gl.TEXTURE_2D, null);
       if (program) {
@@ -914,6 +1047,7 @@ export function createModel3dRenderer({
       if (artTexture) gl.deleteTexture(artTexture);
     } catch (_) { /* a lost context */ }
     attribs = null;
+    optional = null;
     program = null;
     locations = null;
     meshTexture = null;
@@ -923,11 +1057,32 @@ export function createModel3dRenderer({
     meshUploaded = false;
   }
 
+  const isSkinnedMesh = (m) => Boolean(
+    m && Array.isArray(m.rig?.bones) && m.rig.bones.length > 0 && m.rig.bones.length <= MAX_MODEL3D_BONES
+    && m.joints && m.weights && m.joints.length >= m.vertexCount * 4 && m.weights.length >= m.vertexCount * 4,
+  );
+
   function upload() {
     if (!mesh || !attribs) return false;
     for (const entry of attribs) {
       gl.bindBuffer(gl.ARRAY_BUFFER, entry.buffer);
       gl.bufferData(gl.ARRAY_BUFFER, mesh[entry.field], gl.STATIC_DRAW);
+    }
+    // Colors and a skin: a buffer only for a mesh that has them.
+    const skin = isSkinnedMesh(mesh);
+    for (const entry of optional || []) {
+      const data = mesh[entry.field];
+      const wanted = Boolean(data && data.length >= mesh.vertexCount * entry.size) && (entry.field === 'colors' || skin);
+      if (!wanted) {
+        if (entry.buffer) gl.deleteBuffer(entry.buffer);
+        entry.buffer = null;
+        entry.active = false;
+        continue;
+      }
+      entry.buffer = entry.buffer || gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, entry.buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      entry.active = true;
     }
     vertexCount = mesh.vertexCount;
     meshUploaded = true;
@@ -1024,7 +1179,9 @@ export function createModel3dRenderer({
 
   function setMesh(next) {
     if (destroyed) return;
-    mesh = next && next.positions && next.vertexCount > 0 ? next : null;
+    const chosen = next && next.positions && next.vertexCount > 0 ? next : null;
+    if (chosen && chosen !== mesh && chosen.rig) resetRigState(chosen.rig);
+    mesh = chosen;
     if (!mesh?.usesArtwork) setArtworkUrl('');
     meshUploaded = false;
     if (meshTexture && gl) {
@@ -1067,26 +1224,52 @@ export function createModel3dRenderer({
       spin = (spin + dt * SPIN_RATE * tempo) % (Math.PI * 4096);
       hue = (hue + dt * 0.02 * tempo) % 1;
     }
-    const bars = Number(params.bars);
-    const beats = Number.isFinite(bars) ? (bars * 4) % 4096 : (spin / SPIN_RATE) * 2;
+    // The musical bar transport (index.js: monotonic, never wrapped), as
+    // beats: no modulo, so a twist or bob never snaps when a count wraps.
+    const bars = params.bars === null || params.bars === undefined ? Number.NaN : Number(params.bars);
+    const beats = Number.isFinite(bars) ? bars * 4 : (spin / SPIN_RATE) * 2;
     const audio = state.audio || {};
     const beat = state.beat || {};
     const thump = Number.isFinite(state.sources?.thump) ? unit(state.sources.thump) : (state.zoom > 1 ? Math.min(1, (state.zoom - 1) / 0.082) : 0);
     const aspect = width / height;
     const scaleParam = Number(params.size);
-    const base = Math.min(1, aspect) * (scaleParam > 0 && Number.isFinite(scaleParam) ? Math.max(0.2, Math.min(1.6, scaleParam)) : MODEL3D_BASE_SCALE);
+    const userScale = Number(params.scale);
+    const fit = Number.isFinite(userScale) && userScale > 0 ? Math.max(MODEL3D_SCALE_RANGE[0], Math.min(MODEL3D_SCALE_RANGE[1], userScale)) : 1;
+    const base = Math.min(1, aspect) * (scaleParam > 0 && Number.isFinite(scaleParam) ? Math.max(0.2, Math.min(1.6, scaleParam)) : MODEL3D_BASE_SCALE) * fit;
+    const skinned = isSkinnedMesh(mesh);
+    const placement = MODEL3D_PLACEMENT_ORDER.includes(params.placement) ? params.placement : 'center';
+    const spot = placementOffset(placement, spin);
+    const nearCap = scaledNearestTz(fit);
     const instances = danceTransforms(params.dance, spin, beats, audio, beat, thump, aspect);
     for (const inst of instances) {
+      if (skinned) keepUpright(inst);
       inst.sx *= base; inst.sy *= base; inst.sz *= base;
-      // A close-up never reaches the lens, for any copy.
-      inst.tz = Math.min(inst.tz, nearestTz(Math.max(inst.sx, inst.sy, inst.sz)));
+      // A close-up never reaches the lens, for any copy (a small model stays further back).
+      inst.tz = Math.min(inst.tz, nearCap, nearestTz(Math.max(inst.sx, inst.sy, inst.sz), skinned));
+      if (placement !== 'center') {
+        const { halfW, halfH } = frustumHalf(inst.tz, aspect);
+        inst.tx = spot.x * halfW + inst.tx * spot.keep;
+        inst.ty = spot.y * halfH + inst.ty * spot.keep;
+      }
     }
     const fovBoost = Math.min(MODEL3D_FOV_BOOST_MAX, Math.max(0, ...instances.map((inst) => inst.fovBoost || 0)));
     perspective(proj, MODEL3D_FOV_DEG + fovBoost, aspect, 0.1, 60);
     const styleIndex = MODEL3D_STYLES[params.style]?.index ?? 0;
     const morphIndex = MODEL3D_MORPHS[params.morph]?.index ?? 0;
+    let bones = null;
+    if (skinned) {
+      rigTime = (rigTime + dt) % 3600;
+      if (dt > 0) rigBeats = beats;
+      bones = evaluateRig(mesh.rig, {
+        mode: params.rigMode, energy: params.rigEnergy, time: rigTime, dt, audio, beat, thump, tempoFactor: tempo, beats: rigBeats,
+        vigor: musicVigor(params.music), // the music's mood and rhythm, on top of Rig energy
+        // The song's sections: arms climb in a build, burst on the drop, relax in a breakdown.
+        section: params.music?.sectionState, buildAmount: params.music?.buildAmount, dropGlow: params.music?.dropGlow,
+      });
+    }
     Object.assign(last, {
       style: styleIndex, dance: params.dance, morph: morphIndex, spin, beats, tempo, transform: instances[0], transforms: instances, aspect,
+      placement, scale: fit, skinned, rigMode: skinned ? String(params.rigMode || 'live') : '', bones,
     });
     frames += 1;
 
@@ -1105,6 +1288,18 @@ export function createModel3dRenderer({
       gl.enableVertexAttribArray(entry.at);
       gl.vertexAttribPointer(entry.at, entry.size, gl.FLOAT, false, 0, 0);
     }
+    for (const entry of optional || []) {
+      if (entry.at < 0) continue;
+      if (entry.active && entry.buffer) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, entry.buffer);
+        gl.enableVertexAttribArray(entry.at);
+        gl.vertexAttribPointer(entry.at, entry.size, gl.FLOAT, false, 0, 0);
+      } else {
+        // No data: one constant value for every vertex (white, joint 0).
+        gl.disableVertexAttribArray?.(entry.at);
+        gl.vertexAttrib4f?.(entry.at, entry.constant[0], entry.constant[1], entry.constant[2], entry.constant[3]);
+      }
+    }
     const u = locations;
     const m4 = (name, value) => { if (u[name]) gl.uniformMatrix4fv(u[name], false, value); };
     const f1 = (name, value) => { if (u[name]) gl.uniform1f(u[name], value); };
@@ -1115,13 +1310,18 @@ export function createModel3dRenderer({
     f1('u_morph', morphIndex);
     f1('u_style', styleIndex);
     f4('u_audio', unit(audio.bass), unit(audio.mid), unit(audio.high), unit(audio.level));
-    f4('u_beat', unit(beat.kick), unit(beat.snare), unit(beat.hat), unit(beat.clock));
+    // w: the beat clock's phase in the beat (the clock itself counts up
+    // without end; clamping it read as 1 after the first beat).
+    const beatClock = Number(beat.clock);
+    f4('u_beat', unit(beat.kick), unit(beat.snare), unit(beat.hat), Number.isFinite(beatClock) ? beatClock - Math.floor(beatClock) : 0);
     f1('u_thump', thump);
     f1('u_trip', (finite(Number(params.trip)) + hue) % 1);
     f1('u_time', finite(Number(state.time)) % 1000);
     const opacity = unit(Number(params.opacity ?? 1));
-    const color = Array.isArray(mesh.color) ? mesh.color : [0.86, 0.86, 0.9];
+    const color = mesh.colors ? [1, 1, 1] : (Array.isArray(mesh.color) ? mesh.color : [0.86, 0.86, 0.9]);
     f3('u_base_color', color[0], color[1], color[2]);
+    f1('u_skinned', bones ? 1 : 0);
+    if (bones && u.u_bones) gl.uniform4fv(u.u_bones, bones);
     f3('u_cam', 0, 0, MODEL3D_CAMERA_Z);
     // The texture: the playing cover on the Live Album Art model, else the model's own.
     const art = Boolean(mesh.usesArtwork && artReady && artTexture);
@@ -1140,7 +1340,8 @@ export function createModel3dRenderer({
       m4('u_model', model);
       f1('u_alpha', opacity * inst.alpha);
       f1('u_hue', (hue + (inst.hueShift || 0) + 1) % 1);
-      f1('u_phase', beats + (inst.phaseShift || 0));
+      const phase = beats + (inst.phaseShift || 0);
+      f1('u_phase', ((phase % 4096) + 4096) % 4096);
       gl.drawArrays(gl.TRIANGLES ?? 4, 0, vertexCount);
     }
     return true;
@@ -1156,6 +1357,7 @@ export function createModel3dRenderer({
     contextLost() {
       lost = true;
       attribs = null;
+      optional = null;
       program = null;
       locations = null;
       meshTexture = null;

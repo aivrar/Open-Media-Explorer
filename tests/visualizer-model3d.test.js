@@ -159,7 +159,7 @@ test('3D Overlays settings: off by default, every value checked, Shuffle allowed
   assert.deepEqual(VISUALIZER_PANEL_SECTIONS, ['scene', 'clips', 'shuffle', 'fx', 'ov', 'model3d', 'picture']);
   const d = normalizeVisualizerExtras({});
   assert.equal(d.visualizer3dOn, false);
-  assert.deepEqual(d.visualizer3dSources, ['builtin', 'internet-archive', 'wikimedia']);
+  assert.deepEqual(d.visualizer3dSources, ['builtin', 'user-pack', 'internet-archive', 'wikimedia']);
   assert.deepEqual(DEFAULT_VISUALIZER_3D_SOURCES, d.visualizer3dSources);
   assert.deepEqual([d.visualizer3dStyle, d.visualizer3dDance, d.visualizer3dMorph, d.visualizer3dPool, d.visualizer3dBars], ['chrome', 'shuffle', 'pulse', 'search', 16]);
   assert.deepEqual([d.visualizer3dOpacity, d.visualizer3dQuery, d.visualizer3dSaved, d.visualizer3dHidden], [90, '', [], []]);
@@ -169,8 +169,11 @@ test('3D Overlays settings: off by default, every value checked, Shuffle allowed
   assert.equal(normalizeVisualizerExtras({ visualizer3dOn: true }).visualizer3dOn, true);
   // Sources: several, known ones, canonical order, never none.
   assert.deepEqual(normalizeVisualizer3dSources(['polyhaven', 'builtin', 'nope', 'builtin']), ['builtin', 'polyhaven']);
-  assert.deepEqual(normalizeVisualizer3dSources([]), ['builtin', 'internet-archive', 'wikimedia']);
-  assert.deepEqual(normalizeVisualizer3dSources('builtin'), ['builtin', 'internet-archive', 'wikimedia']);
+  assert.deepEqual(normalizeVisualizer3dSources([]), ['builtin', 'user-pack', 'internet-archive', 'wikimedia']);
+  assert.deepEqual(normalizeVisualizer3dSources('builtin'), ['builtin', 'user-pack', 'internet-archive', 'wikimedia']);
+  // An old saved Starter Pack choice ('pack') is Built-in now, once.
+  assert.deepEqual(normalizeVisualizer3dSources(['pack', 'wikimedia']), ['builtin', 'wikimedia']);
+  assert.deepEqual(normalizeVisualizer3dSources(['pack', 'builtin']), ['builtin']);
   assert.deepEqual(normalizeVisualizer3dSources([...VISUALIZER_3D_SOURCES]), [...VISUALIZER_3D_SOURCES]);
   // Look, Dance, Morph: each id or Shuffle.
   for (const [key, list, fallback] of [['visualizer3dStyle', VISUALIZER_3D_STYLES, 'chrome'], ['visualizer3dDance', VISUALIZER_3D_DANCES, 'shuffle'], ['visualizer3dMorph', VISUALIZER_3D_MORPHS, 'pulse']]) {
@@ -968,7 +971,7 @@ test('the controller: switching on shows a built-in form at once, then draws it 
   assert.equal(flow.panel.more.hidden, false);
   assert.equal(flow.panel.nowTitle.textContent, flow.active.title);
   assert.equal(r.searches.length, 1, 'Free-Flow fills in the background');
-  assert.deepEqual(r.searches[0].sources, ['builtin', 'internet-archive', 'wikimedia']);
+  assert.deepEqual(r.searches[0].sources, ['builtin', 'user-pack', 'internet-archive', 'wikimedia']);
   flow.tick(frame(1), { bars: 0.1, music: () => ({ bpm: 140 }), brightness: 80 });
   const drawer = r.renderers.made[0];
   assert.ok(drawer, 'the renderer, made on the first frame');
@@ -1064,8 +1067,9 @@ test('the controller: "Search in" is a multi-select that never ends up empty; se
   assert.equal(button('builtin').getAttribute('aria-pressed'), 'true');
   assert.equal(button('polyhaven').getAttribute('aria-pressed'), 'false');
   click(button('polyhaven'));
-  assert.deepEqual(flow.sources, ['builtin', 'internet-archive', 'wikimedia', 'polyhaven']);
-  for (const id of ['builtin', 'internet-archive', 'wikimedia', 'polyhaven']) click(button(id));
+  assert.deepEqual(flow.sources, ['builtin', 'user-pack', 'internet-archive', 'wikimedia', 'polyhaven']);
+  assert.equal(button('pack'), undefined, 'no separate Starter Pack pill');
+  for (const id of ['builtin', 'user-pack', 'internet-archive', 'wikimedia', 'polyhaven']) click(button(id));
   assert.deepEqual(flow.sources, ['polyhaven'], 'the last one stays on');
   assert.deepEqual(r.saved.visualizer3dSources, ['polyhaven']);
   click(button('wikimedia'));
@@ -2150,4 +2154,46 @@ test('3D Overlays files: ASCII only; index.js stays under its line budget', () =
   assert.doesNotMatch(css, /filter:/);
   const noTabStops = new RegExp(['tab', 'index'].join(''), 'i');
   for (const file of files.slice(0, 6)) assert.doesNotMatch(readFileSync(new URL(`../${file}`, import.meta.url), 'latin1'), noTabStops, file);
+});
+
+test('Hold (vj-controls.js): the model goes on moving and drawn with the music, no change by the bar; Next still changes it; released, the bars count again', async () => {
+  const r = rig({ settings: { visualizer3dBars: 2 } });
+  const { flow } = r;
+  change(flow.panel.toggle, true);
+  await settle(() => Boolean(flow.active));
+  flow.tick(frame(1), { bars: 0.1 });
+  const drawer = r.renderers.made[0];
+  assert.ok(drawer, 'drawn');
+  const changes = flow.stats.changes;
+  // Accumulate 1.5 bars (just shy of 2) before Hold so we verify release does not jump immediately.
+  flow.tick(frame(1.5), { bars: 1.6 });
+  assert.equal(flow.stats.changes, changes, 'still before 2-bar threshold');
+  const draws = drawer.draws.length;
+  for (let n = 0; n < 40; n += 1) flow.tick(frame(2 + n), { bars: 1.7 + n * 0.5, hold: true });
+  await settle(() => false, 10);
+  assert.equal(flow.stats.changes, changes, 'no change by the bar while held');
+  assert.equal(drawer.draws.length - draws, 40, 'drawn every frame while held');
+  assert.equal(drawer.draws.at(-1).moving, true, 'and moving');
+  // Release Hold: 0.6 bars later must NOT jump immediately (units reset cleanly on Hold).
+  flow.tick(frame(43), { bars: 22.3 });
+  await settle(() => false, 5);
+  assert.equal(flow.stats.changes, changes, 'no immediate model jump right after Hold release');
+  // redraw() clears tickTime so a still/paused snapshot redraws on the same state.time.
+  const beforeRedraw = drawer.draws.length;
+  flow.tick(frame(43), { bars: 22.3 });
+  assert.equal(drawer.draws.length, beforeRedraw, 'duplicate timestamp skipped normally');
+  flow.redraw();
+  flow.tick(frame(43), { bars: 22.3 });
+  assert.equal(drawer.draws.length, beforeRedraw + 1, 'redraw() forces a fresh 3D draw on same timestamp');
+  // By hand: still changes while held.
+  flow.tick(frame(44), { bars: 22.5, hold: true });
+  await flow.next();
+  await settle(() => flow.stats.changes > changes);
+  assert.equal(flow.stats.changes, changes + 1, 'Next changes it while held');
+  // Released: 2 bars later, a new model.
+  const after = flow.stats.changes;
+  for (let n = 0; n < 12; n += 1) flow.tick(frame(50 + n), { bars: 30 + n * 0.5 });
+  await settle(() => flow.stats.changes > after);
+  assert.ok(flow.stats.changes > after, 'changes by the bar again once released');
+  flow.destroy();
 });

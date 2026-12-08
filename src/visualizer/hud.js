@@ -10,7 +10,8 @@
  * work, no script per frame). At most one timer is pending, and only while
  * the buttons are shown and not hovered or focused; mouse movement only
  * notes the time. Once faded, nothing is scheduled at all. destroy() (the
- * tab's cleanups) clears the timer. Inactive (before the photosensitivity
+ * tab's cleanups) clears the timer. setFadeMs() changes the delay (the
+ * panel's HUD auto-hide; 0: never faded). Inactive (before the photosensitivity
  * notice is accepted, while it is shown again, while the window is hidden)
  * the buttons are hidden and nothing is armed whatever happens.
  */
@@ -61,6 +62,7 @@ export function createHud({
   let lastActivity = clock();
   let hovered = false;
   let focused = false;
+  let fadeMs = HUD_FADE_MS; // setFadeMs: 0 keeps them shown
   const stats = { timers: 0, fades: 0 };
 
   function arm(ms) {
@@ -82,8 +84,8 @@ export function createHud({
   function check() {
     timer = 0;
     if (!active) return;
-    if (hovered || focused) return; // shown while in use; armed again on leaving
-    const left = lastActivity + HUD_FADE_MS - clock();
+    if (hovered || focused || !fadeMs) return; // shown while in use; armed again on leaving
+    const left = lastActivity + fadeMs - clock();
     if (left > 0) { arm(left); return; }
     setFaded(true);
   }
@@ -92,7 +94,7 @@ export function createHud({
     if (!active) return;
     lastActivity = clock();
     setFaded(false);
-    if (!hovered && !focused) arm(HUD_FADE_MS);
+    if (!hovered && !focused && fadeMs > 0) arm(fadeMs);
   }
 
   if (stage) {
@@ -127,6 +129,19 @@ export function createHud({
       setFaded(false);
       stage?.classList?.remove('viz-hud-away');
     },
+    /** The delay before they fade (ms): 0 never fades them; anything not a
+     *  number of 0 or more is HUD_FADE_MS. */
+    setFadeMs(ms) {
+      const value = Number(ms);
+      const nextMs = ms !== null && ms !== '' && typeof ms !== 'boolean' && Number.isFinite(value) && value >= 0 ? value : HUD_FADE_MS;
+      if (nextMs === fadeMs) return;
+      fadeMs = nextMs;
+      disarm();
+      if (!active) return;
+      if (!fadeMs) setFaded(false);
+      else wake();
+    },
+    get fadeMs() { return fadeMs; },
     /** The window was hidden: no timer while nobody can see it. */
     sleep() { disarm(); },
     get active() { return active; },

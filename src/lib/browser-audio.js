@@ -1,15 +1,29 @@
 /**
  * Virtual Web Audio AnalyserNode backed by Windows WASAPI Process Loopback PCM.
  *
- * Computes a Blackman-windowed 2048-point radix-2 FFT with exponential smoothing
- * matching the Web Audio API AnalyserNode specification so the Visualizer and
- * player-bar LED meter react identically to Browser tab audio.
+ * Computes a Blackman-windowed 2048-point radix-2 FFT normalized like the Web
+ * Audio API AnalyserNode (magnitude / fftSize, 20 log10), over the same dB span
+ * as the engine's visual tap (audio-engine.js VISUAL_ANALYSER_SETTINGS:
+ * -85..-15), so the Visualizer and the player-bar LED meter read Browser tab
+ * audio on the same scale as the app's own playback.
+ *
+ *   - The byte spectrum (getByteFrequencyData: the meters) is smoothed with
+ *     LOOPBACK_SMOOTHING, as before, so the meters stay calm.
+ *   - The float spectrum (getFloatFrequencyData: the Beat Reactor) is NOT
+ *     smoothed, like the native tap (smoothing 0): no transient smear.
+ *   - Stale data never stays on show: after STALE_MISS_LIMIT polls in a row
+ *     without a good packet (no packet, a fetch error or a short / malformed
+ *     buffer), or STALE_MS without one, the waveform goes to 0 and the float
+ *     spectrum to -Infinity at once, and the byte spectrum decays to 0.
+ *   - analyser.tapEpoch moves on when packets come back after such a stall,
+ *     so audio-signal.js counts it as a new tap (frame.tapVersion): a gap in
+ *     the data.
  */
 
 export const LOOPBACK_FFT_SIZE = 2048;
 export const LOOPBACK_BIN_COUNT = LOOPBACK_FFT_SIZE / 2;
-export const LOOPBACK_MIN_DB = -100;
-export const LOOPBACK_MAX_DB = -30;
+export const LOOPBACK_MIN_DB = -85;
+export const LOOPBACK_MAX_DB = -15;
 export const LOOPBACK_SMOOTHING = 0.8;
 // PCM packets are fetched over HTTP and run through a 2048-point FFT on the
 // main thread. The player-bar meter samples at 15 FPS, so pacing defaults to
@@ -17,7 +31,12 @@ export const LOOPBACK_SMOOTHING = 0.8;
 const POLL_INTERVAL_MS = 66;
 const FAST_POLL_INTERVAL_MS = 33;
 const READ_IDLE_MS = 500;
-const STALE_NULL_LIMIT = 4;
+/** Polls in a row without a good packet (none, an error, a malformed one)
+ *  before the data counts as stale. */
+export const STALE_MISS_LIMIT = 4;
+/** Time without a good packet before the data counts as stale (ms). */
+export const STALE_MS = 600;
+const SILENT_MAG = 1e-11;
 
 function buildBitReverse(size) {
   const table = new Uint16Array(size);
@@ -65,7 +84,9 @@ const TWIDDLES = buildTwiddles(LOOPBACK_FFT_SIZE);
 
 /**
  * Pure FFT spectrum calculator matching Web Audio AnalyserNode conventions.
- * Writes float dB values into `spectrumDb` and 0..255 bytes into `spectrumByte`.
+ * Writes the unsmoothed float dB values into `spectrumDb` and 0..255 bytes of
+ * the smoothed magnitudes (`smoothing`, kept in `smoothedMag`) over
+ * minDb..maxDb into `spectrumByte` (floor, as getByteFrequencyData).
  */
 export function computeSpectrumFrame(
   samples,
@@ -112,23 +133,23 @@ export function computeSpectrumFrame(
 
   const invN = 1 / n;
   const span = maxDb - minDb;
-  const keep = Math.max(0, Math.min(0.99, smoothing));
+  const keep = Number.isFinite(smoothing) ? Math.max(0, Math.min(0.99, smoothing)) : LOOPBACK_SMOOTHING;
   const take = 1 - keep;
 
   for (let i = 0; i < bins; i += 1) {
     const mag = Math.hypot(re[i], im[i]) * invN;
+    spectrumDb[i] = mag <= 1e-12 ? Number.NEGATIVE_INFINITY : 20 * Math.log10(mag);
     const smooth = keep * smoothedMag[i] + take * mag;
     smoothedMag[i] = smooth;
-    if (smooth <= 1e-12) {
-      spectrumDb[i] = Number.NEGATIVE_INFINITY;
-      spectrumByte[i] = 0;
-    } else {
-      const db = 20 * Math.log10(smooth);
-      spectrumDb[i] = db;
-      const norm = (db - minDb) / span;
-      spectrumByte[i] = norm <= 0 ? 0 : (norm >= 1 ? 255 : Math.round(norm * 255));
-    }
+    spectrumByte[i] = magnitudeByte(smooth, minDb, span);
   }
+}
+
+/** One byte of the spectrum: `mag` (linear) over minDb..minDb + span. */
+function magnitudeByte(mag, minDb, span) {
+  if (mag <= 1e-12 || !(span > 0) || !Number.isFinite(span)) return 0;
+  const value = Math.floor((255 * (20 * Math.log10(mag) - minDb)) / span);
+  return value <= 0 ? 0 : (value >= 255 ? 255 : value);
 }
 
 /**
@@ -159,17 +180,23 @@ export function createBrowserAudioBridge({ fetchPcm, pollIntervalMs = POLL_INTER
   let decayedSilent = true;
   let consecutiveNulls = 0;
   let consecutiveErrors = 0;
-  let lastReadAt = 0;
+  let consecutiveMisses = 0; // polls without a good packet: none, error, malformed
+  let lastPacketAt = 0;
+  let stale = false;
+  let tapEpoch = 0;
+  let lastDecayAt = Number.NEGATIVE_INFINITY;
+  let lastReadAt = Number.NEGATIVE_INFINITY;
   let readInterval = 0;
 
   // Follow the fastest reader: poll about as often as frames are read, never
   // faster than fastInterval nor slower than slowInterval while active.
   function noteRead() {
+    if (!active) return;
     const at = now();
     const gap = at - lastReadAt;
     // Several getters in one frame count as one read.
-    if (lastReadAt && gap < 4) return;
-    if (lastReadAt && gap < READ_IDLE_MS) {
+    if (gap >= 0 && gap < 4) return;
+    if (gap > 0 && gap < READ_IDLE_MS) {
       readInterval = readInterval ? readInterval * 0.75 + gap * 0.25 : gap;
     } else {
       readInterval = 0;
@@ -178,8 +205,55 @@ export function createBrowserAudioBridge({ fetchPcm, pollIntervalMs = POLL_INTER
   }
 
   function pacedInterval() {
-    if (!readInterval || now() - lastReadAt > READ_IDLE_MS) return slowInterval;
+    const idle = now() - lastReadAt;
+    if (!readInterval || idle < 0 || idle > READ_IDLE_MS) return slowInterval;
     return Math.max(fastInterval, Math.min(slowInterval, readInterval));
+  }
+
+  /** Stale data goes: the waveform to 0 and the float spectrum to -Infinity
+   *  at once, the (smoothed) byte spectrum one smoothing step toward 0 per
+   *  call (several calls in one frame count as one), all of it 0 once nothing
+   *  is left. No FFT, nothing allocated. */
+  function decayStale() {
+    if (!hasPacket || decayedSilent) return;
+    const at = now();
+    const elapsed = at - lastDecayAt;
+    if (stale && elapsed >= 0 && elapsed < 4) return;
+    lastDecayAt = at;
+    stale = true;
+    waveform.fill(0);
+    spectrumDb.fill(Number.NEGATIVE_INFINITY);
+    const keep = Math.max(0, Math.min(0.99, LOOPBACK_SMOOTHING));
+    const span = LOOPBACK_MAX_DB - LOOPBACK_MIN_DB;
+    let peak = 0;
+    for (let i = 0; i < LOOPBACK_BIN_COUNT; i += 1) {
+      const mag = smoothedMag[i] * keep;
+      smoothedMag[i] = mag;
+      if (mag > peak) peak = mag;
+      spectrumByte[i] = magnitudeByte(mag, LOOPBACK_MIN_DB, span);
+    }
+    if (peak <= SILENT_MAG) {
+      decayedSilent = true;
+      smoothedMag.fill(0);
+      spectrumByte.fill(0);
+    }
+  }
+
+  /** On each read: stale data decays on (also while a fetch hangs), and
+   *  data too long without a good packet becomes stale. */
+  function checkStale() {
+    if (!hasPacket || decayedSilent) return;
+    const at = now();
+    if (at < lastPacketAt) lastPacketAt = at;
+    if (stale || at - lastPacketAt > STALE_MS) decayStale();
+  }
+
+  /** A poll without a good packet. */
+  function miss() {
+    consecutiveMisses += 1;
+    if (stale) { decayStale(); return; }
+    if (consecutiveMisses >= STALE_MISS_LIMIT) decayStale();
+    else checkStale();
   }
 
   const analyserNode = {
@@ -189,21 +263,26 @@ export function createBrowserAudioBridge({ fetchPcm, pollIntervalMs = POLL_INTER
     maxDecibels: LOOPBACK_MAX_DB,
     smoothingTimeConstant: LOOPBACK_SMOOTHING,
     context,
+    /** Moves on when packets come back after a stall (a gap in the data). */
+    get tapEpoch() { return tapEpoch; },
     getByteFrequencyData(target) {
       if (!target) return;
       noteRead();
+      checkStale();
       const count = Math.min(target.length, spectrumByte.length);
       for (let i = 0; i < count; i += 1) target[i] = spectrumByte[i];
     },
     getFloatFrequencyData(target) {
       if (!target) return;
       noteRead();
+      checkStale();
       const count = Math.min(target.length, spectrumDb.length);
       for (let i = 0; i < count; i += 1) target[i] = spectrumDb[i];
     },
     getFloatTimeDomainData(target) {
       if (!target) return;
       noteRead();
+      checkStale();
       const count = Math.min(target.length, waveform.length);
       for (let i = 0; i < count; i += 1) target[i] = waveform[i];
     },
@@ -216,6 +295,9 @@ export function createBrowserAudioBridge({ fetchPcm, pollIntervalMs = POLL_INTER
     const rate = view.getUint32(4, true);
     if (rate >= 8000 && rate <= 192000) context.sampleRate = rate;
     lastSeq = seq;
+    const at = now();
+    const stalled = stale || (hasPacket && at - lastPacketAt > STALE_MS);
+    if (stalled && !stale) smoothedMag.fill(0);
     const incoming = new Float32Array(buffer, 8, LOOPBACK_FFT_SIZE);
     for (let i = 0; i < LOOPBACK_FFT_SIZE; i += 1) {
       const sample = incoming[i];
@@ -230,6 +312,14 @@ export function createBrowserAudioBridge({ fetchPcm, pollIntervalMs = POLL_INTER
     });
     hasPacket = true;
     decayedSilent = false;
+    lastPacketAt = at;
+    lastDecayAt = Number.NEGATIVE_INFINITY;
+    consecutiveMisses = 0;
+    if (stalled) {
+      // Back after a stall: a gap in the data (audio-signal.js tapVersion).
+      stale = false;
+      tapEpoch += 1;
+    }
     return true;
   }
 
@@ -237,8 +327,8 @@ export function createBrowserAudioBridge({ fetchPcm, pollIntervalMs = POLL_INTER
     if (consecutiveErrors > 0) {
       return Math.min(1000, slowInterval * (2 ** Math.min(consecutiveErrors + 1, 6)));
     }
-    if (consecutiveNulls >= STALE_NULL_LIMIT) {
-      const steps = Math.min(4, Math.floor((consecutiveNulls - STALE_NULL_LIMIT) / 4));
+    if (consecutiveNulls >= STALE_MISS_LIMIT) {
+      const steps = Math.min(4, Math.floor((consecutiveNulls - STALE_MISS_LIMIT) / 4));
       return Math.max(slowInterval, [50, 100, 200, 350, 500][steps]);
     }
     return pacedInterval();
@@ -262,32 +352,16 @@ export function createBrowserAudioBridge({ fetchPcm, pollIntervalMs = POLL_INTER
       consecutiveErrors = 0;
       if (buffer) {
         consecutiveNulls = 0;
-        applyPacket(buffer);
+        if (!applyPacket(buffer)) miss(); // short or malformed: no data
       } else {
         consecutiveNulls += 1;
-        if (consecutiveNulls >= STALE_NULL_LIMIT && hasPacket && !decayedSilent) {
-          waveform.fill(0);
-          computeSpectrumFrame(waveform, {
-            re,
-            im,
-            smoothedMag,
-            spectrumDb,
-            spectrumByte,
-          });
-          let peak = 0;
-          for (let i = 0; i < smoothedMag.length; i += 1) {
-            if (smoothedMag[i] > peak) peak = smoothedMag[i];
-          }
-          if (peak <= 1e-11) {
-            decayedSilent = true;
-            smoothedMag.fill(0);
-            spectrumDb.fill(Number.NEGATIVE_INFINITY);
-            spectrumByte.fill(0);
-          }
-        }
+        miss();
       }
     } catch (_) {
-      if (active && myGen === generation) consecutiveErrors += 1;
+      if (active && myGen === generation) {
+        consecutiveErrors += 1;
+        miss();
+      }
     } finally {
       if (activeAbort === controller) activeAbort = null;
       inFlight = false;
@@ -301,6 +375,7 @@ export function createBrowserAudioBridge({ fetchPcm, pollIntervalMs = POLL_INTER
       generation += 1;
       consecutiveNulls = 0;
       consecutiveErrors = 0;
+      consecutiveMisses = 0;
       if (inFlight) scheduleNext();
       else pollOnce();
     }
@@ -310,6 +385,8 @@ export function createBrowserAudioBridge({ fetchPcm, pollIntervalMs = POLL_INTER
   }
 
   function release() {
+    // A later getAnalyser() starts a new run of data: a gap (tapVersion).
+    if (active || hasPacket) tapEpoch += 1;
     active = false;
     generation += 1;
     hasPacket = false;
@@ -317,7 +394,11 @@ export function createBrowserAudioBridge({ fetchPcm, pollIntervalMs = POLL_INTER
     lastSeq = -1;
     consecutiveNulls = 0;
     consecutiveErrors = 0;
-    lastReadAt = 0;
+    consecutiveMisses = 0;
+    lastPacketAt = 0;
+    stale = false;
+    lastDecayAt = Number.NEGATIVE_INFINITY;
+    lastReadAt = Number.NEGATIVE_INFINITY;
     readInterval = 0;
     activeAbort?.abort();
     activeAbort = null;

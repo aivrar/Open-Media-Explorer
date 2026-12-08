@@ -43,6 +43,18 @@
  * does, as before. The two are spliced so the count never goes back: a
  * switch carries on from where it was, moved forward to the new clock's
  * phase (less than a beat).
+ *
+ * The hands-on controls (Beat & Music Controls, music-controls.js) act
+ * here, on the one shared transport every layer reads: tapTempo (the mean
+ * of up to TAP_MAX taps TAP_MIN_GAP_S..TAP_MAX_GAP_S apart, clamped to the
+ * manual bounds), scaleTempo (/2, x2), tapDownbeat (Beat 1), and
+ * clearTempoOverride (Auto: back to the detected tempo). A manual tempo
+ * leads music(), drawMusic(), the bar transport and the scene's beat clock
+ * until Auto, through new items and songs too. setReactivity scales the
+ * raw hits, bands and time surge before the flash limiter (so its caps hold
+ * at any setting); setMoodLock holds the reported mood (mood.js setLock);
+ * setAudioOffsetMs and the audio output's own latency (the signal frame's
+ * outputLatency) move the beat grid later (musical-clock.js setOutputDelay).
  */
 
 import loadAudioSignal from './vendor/psychedelia/engine/audio-signal.js';
@@ -50,14 +62,84 @@ import loadAudioReactor from './vendor/psychedelia/engine/audio-reactor.js';
 import { createFlashLimiter } from './flash-limiter.js';
 import { createSwell } from './swell.js';
 import { createMusicFeatures } from './music-features.js';
-import { createMusicalClock } from './musical-clock.js';
+import { clampManualBpm, createMusicalClock } from './musical-clock.js';
 import { createSongStructure } from './structure.js';
+import { lockedEnergy, normalizeMoodLock } from './mood.js';
+
+/** Tap tempo: the taps kept, and the gaps (s) one may follow the last by
+ *  (closer: a bounce, ignored; further: a new count). */
+export const TAP_MAX = 6;
+export const TAP_MIN_GAP_S = 0.25;
+export const TAP_MAX_GAP_S = 2.5;
+/** Reactivity (percent): the bounds, the default. */
+export const REACTIVITY_MIN = 50;
+export const REACTIVITY_MAX = 150;
+export const DEFAULT_REACTIVITY = 100;
+/** The user's audio offset (ms) and the most output latency (s) counted. */
+export const AUDIO_OFFSET_MAX_MS = 300;
+export const OUTPUT_LATENCY_MAX_S = 0.5;
+
+/** Reactivity percent: a whole number REACTIVITY_MIN..REACTIVITY_MAX. */
+export function normalizeReactivity(value) {
+  if (value === null || value === undefined || typeof value === 'boolean' || (typeof value === 'string' && value.trim() === '')) return DEFAULT_REACTIVITY;
+  const number = Math.round(Number(value));
+  return Number.isFinite(number) ? Math.max(REACTIVITY_MIN, Math.min(REACTIVITY_MAX, number)) : DEFAULT_REACTIVITY;
+}
+
+/** The user's audio offset: whole ms, 0..AUDIO_OFFSET_MAX_MS. */
+export function normalizeAudioOffsetMs(value) {
+  if (value === null || value === undefined || typeof value === 'boolean' || (typeof value === 'string' && value.trim() === '')) return 0;
+  const number = Math.round(Number(value));
+  return Number.isFinite(number) ? Math.max(0, Math.min(AUDIO_OFFSET_MAX_MS, number)) : 0;
+}
+
+/** How much later (s) the speakers play what the analyser hears: the
+ *  user's offset (ms) and the audio output's latency (s; counted when it is
+ *  a finite number above 0, at most OUTPUT_LATENCY_MAX_S). */
+export function outputDelaySeconds(offsetMs, outputLatency) {
+  const latency = Number(outputLatency);
+  const counted = Number.isFinite(latency) && latency > 0 ? Math.min(OUTPUT_LATENCY_MAX_S, latency) : 0;
+  return normalizeAudioOffsetMs(offsetMs) / 1000 + counted;
+}
+
+/** The tempo of `taps` (ms, oldest first): the mean gap's, clamped to the
+ *  manual bounds; NaN with fewer than two. */
+export function tapTempoBpm(taps) {
+  if (!Array.isArray(taps) || taps.length < 2) return Number.NaN;
+  const span = taps[taps.length - 1] - taps[0];
+  return span > 0 ? clampManualBpm((60000 * (taps.length - 1)) / span) : Number.NaN;
+}
+
+/** Scales one frame's raw readings in place, before the flash limiter:
+ *  `hits` (the mood's strength times the reactivity) the hits, the
+ *  sub-bass and the time surge; `bands` (the reactivity) the band levels.
+ *  Each stays 0..1 (the limiter caps depth and rate whatever comes). */
+export function scaleReaction(raw, hits, bands = 1) {
+  const h = Number.isFinite(hits) && hits >= 0 ? hits : 1;
+  const b = Number.isFinite(bands) && bands >= 0 ? bands : 1;
+  if (h !== 1) {
+    raw.subBass = Math.min(1, raw.subBass * h);
+    raw.kick = Math.min(1, raw.kick * h);
+    raw.snare = Math.min(1, raw.snare * h);
+    raw.hat = Math.min(1, raw.hat * h);
+    raw.beat = Math.min(1, raw.beat * h);
+    raw.speed = 1 + (raw.speed - 1) * h;
+  }
+  if (b !== 1) {
+    raw.bass = Math.min(1, raw.bass * b);
+    raw.mid = Math.min(1, raw.mid * b);
+    raw.high = Math.min(1, raw.high * b);
+    raw.level = Math.min(1, raw.level * b);
+  }
+  return raw;
+}
 
 /** What Psychedelia's own analyser reports (audio-analysis.js). */
 export const PSYCHEDELIA_DB = Object.freeze({ min: -100, max: -30 });
 /** The reactor's clock pace with no tempo (its fallback without Studio Music). */
 export const IDLE_BPM = 120;
 const CLOCK_HANDOFF_SHARE = 0.035;
+const MANUAL_HANDOFF_SHARE = 0.5;
 /** Link sources the limiter gives values for, and the swell made from its
  *  output (swell.js: level and bass, low-passed). */
 export const LINK_SOURCES = Object.freeze(new Set(['kick', 'snare', 'hat', 'beat', 'bass', 'mid', 'high', 'level', 'swell', 'bassSwell', 'thump']));
@@ -174,6 +256,19 @@ export function bytesToDb(bytes, minDb, maxDb, out) {
   return out;
 }
 
+/** A byte spectrum from a float dB spectrum over minDb..maxDb, as an
+ *  AnalyserNode's getByteFrequencyData makes it: floor(255 x (dB - min) /
+ *  (max - min)), clamped to 0..255 (-Infinity and NaN: 0). Into `out`. */
+export function dbToBytes(db, minDb, maxDb, out) {
+  const span = maxDb - minDb;
+  const scale = Number.isFinite(span) && span > 0 ? 255 / span : 0;
+  for (let index = 0; index < out.length; index += 1) {
+    const value = Math.floor((db[index] - minDb) * scale);
+    out[index] = value > 0 ? (value < 255 ? value : 255) : 0;
+  }
+  return out;
+}
+
 /** The most the adapter makes up for a turned-down volume, in dB: 40 dB is
  *  volume 0.01. Lower volumes get the same 40 dB, so near-silence (mostly
  *  noise and rounding) is not blown up into beats. */
@@ -196,13 +291,17 @@ export function volumeGainDb(volume) {
  *  and misses beats. Each frame is therefore brought back to full volume
  *  here: the float spectrum gets volumeGainDb(frame.volume) added and the
  *  waveform is scaled by the same factor (from the float samples, so no
- *  resolution is lost). Into the adapter's own arrays: the frame itself is
- *  shared (the player-bar meter reads it) and never changed. */
+ *  resolution is lost). The byte spectrum (fft / spectrum: what the Spectrum
+ *  overlay and Psychedelia's Cymatics read) is made again from the made-up
+ *  float spectrum over the tap's own minDecibels..maxDecibels, so they do
+ *  not flatline at a low volume either. Into the adapter's own arrays: the
+ *  frame itself is shared (the player-bar meter reads it) and never changed. */
 export function createAudioAdapter() {
   let frame = null;
   let converted = null;
   let boostedDb = null;
   let boostedWave = null;
+  let boostedBytes = null;
   const analysis = {
     available: true,
     active: false,
@@ -236,6 +335,15 @@ export function createAudioAdapter() {
     if (!boostedDb || boostedDb.length !== db.length) boostedDb = new Float32Array(db.length);
     for (let index = 0; index < db.length; index += 1) boostedDb[index] = db[index] + gainDb;
     return boostedDb;
+  }
+
+  /** The made-up dB spectrum as bytes over the frame's own span (the same
+   *  scale as the frame's byte spectrum), into the adapter's own array. */
+  function boostBytes(db, source) {
+    if (!boostedBytes || boostedBytes.length !== db.length) boostedBytes = new Uint8Array(db.length);
+    const minDb = Number.isFinite(source.minDecibels) ? source.minDecibels : -85;
+    const maxDb = Number.isFinite(source.maxDecibels) && source.maxDecibels > minDb ? source.maxDecibels : minDb + 70;
+    return dbToBytes(db, minDb, maxDb, boostedBytes);
   }
 
   /** The byte waveform scaled by `factor` (as getByteTimeDomainData would
@@ -285,6 +393,7 @@ export function createAudioAdapter() {
       if (gainDb > 0) {
         stats.boosted += 1;
         analysis.spectrumDb = boostSpectrum(db, gainDb);
+        analysis.fft = analysis.spectrum = boostBytes(analysis.spectrumDb, frame);
         analysis.waveform = boostWaveform(frame, 10 ** (gainDb / 20));
       } else {
         analysis.spectrumDb = db;
@@ -413,6 +522,53 @@ export function sceneLinks(def, entry) {
   return usableLinks(def, allowed, { allowInt: true });
 }
 
+/* ---------------- Musical bar transport ---------------- */
+
+/** The drift clock's wrap (drift.js DRIFT_WRAP_BARS; not imported: drift.js
+ *  imports this module). */
+const FALLBACK_WRAP_BARS = 32;
+/** A step of the beat count larger than this (beats) is a jump, not play. */
+const TRANSPORT_MAX_BEAT_STEP = 16;
+
+/**
+ * Bars for what counts musical bars (Clip Scenes' cuts, 3D model changes
+ * and dance, the effect and overlay re-rolls): one count that only goes
+ * forward, without drift.js's 150 BPM ceiling or its 32-bar wrap. While the
+ * music is live it moves by the spliced beat count (music().beats / 4: 180
+ * BPM is 45 bars a minute); otherwise (silence, idle) by the drift clock's
+ * own bars (`fallbackBars`, wrap-aware), so it carries on smoothly instead
+ * of stopping. step(music, fallbackBars) once a drawn frame; reset() starts
+ * at 0 again.
+ */
+export function createBarTransport() {
+  const v = { bars: 0, beats: Number.NaN, fallback: Number.NaN, live: false };
+  return {
+    step(music, fallbackBars = Number.NaN) {
+      const beats = music?.beats === null || music?.beats === undefined ? Number.NaN : Number(music.beats);
+      const live = Boolean(music && music.live !== false && Number.isFinite(beats));
+      const fallback = fallbackBars === null ? Number.NaN : Number(fallbackBars);
+      let delta = 0;
+      if (live && v.live && Number.isFinite(v.beats)) {
+        const moved = beats - v.beats;
+        if (moved > 0 && moved <= TRANSPORT_MAX_BEAT_STEP) delta = moved / 4;
+      } else if (!live && Number.isFinite(fallback) && Number.isFinite(v.fallback)) {
+        let moved = fallback - v.fallback;
+        if (moved < -FALLBACK_WRAP_BARS / 2) moved += FALLBACK_WRAP_BARS;
+        if (moved > 0 && moved <= TRANSPORT_MAX_BEAT_STEP / 4) delta = moved;
+      }
+      v.bars += delta;
+      v.beats = Number.isFinite(beats) ? beats : Number.NaN;
+      v.fallback = Number.isFinite(fallback) ? fallback : Number.NaN;
+      v.live = live;
+      return v.bars;
+    },
+    reset() { v.bars = 0; v.beats = Number.NaN; v.fallback = Number.NaN; v.live = false; },
+    get bars() { return v.bars; },
+    /** The same count in beats (continuous, never wrapped). */
+    get beats() { return v.bars * 4; },
+  };
+}
+
 /**
  * @param {object} options
  * @param {object} [options.EffectRegistry]  the scene engine's registry (for
@@ -458,10 +614,69 @@ export function createReactorBridge({
   };
   const transport = { version: null, tap: null, at: Number.NaN, interrupted: false };
   const TRANSPORT_GAP_S = 1.5;
+  // The hands-on controls: taps (ms), how the tempo is set ('auto' | 'tap'
+  // | 'locked': /2 or x2), reactivity (a factor), the mood lock, the user's
+  // audio offset (ms) and the output latency last read (s).
+  const control = {
+    taps: [], mode: 'auto', reactivity: 1, moodLock: 'auto', offsetMs: 0, outputLatency: 0,
+  };
+  let moodTracker = null;
+  /** The output delay handed to the musical clock now (s). */
+  function applyOutputDelay() {
+    musicalClock.setOutputDelay(outputDelaySeconds(control.offsetMs, control.outputLatency));
+  }
   let resetOnFrame = false;
+  // Monotonic crossing counters (never reset, not even by a hard reset, so
+  // a consumer comparing against a count it saw is never left waiting for
+  // an old number): whole beats of the spliced count, musical bars and
+  // musical phrase boundaries (4, 8 or 16 bars).
+  const counts = { beat: 0, bar: 0, phrase: 0, lastBeat: Number.NaN, beatCrossed: false };
+  // Crossings since the last drawn frame: at 15 frames a second the loop
+  // runs react() on ticks that are not drawn (state.reactOnly), and a
+  // crossing on one of those must still reach the next draw. Cleared on the
+  // first tick after a drawn one (or by consumeDrawLatches()).
+  const latch = { beat: false, bar: false, phrase: false, livePhrase: false, drawn: false };
 
-  /** Our clock leads: locked or coasting, with a tempo, on sound. */
+  /** Counts this tick's crossings and folds them into the draw latches. */
+  function countCrossings(state) {
+    if (latch.drawn) clearLatches();
+    const floor = Math.floor(clock.beats);
+    counts.beatCrossed = false;
+    if (Number.isFinite(floor)) {
+      if (Number.isFinite(counts.lastBeat) && floor > counts.lastBeat) {
+        counts.beat += floor - counts.lastBeat;
+        counts.beatCrossed = true;
+      }
+      counts.lastBeat = floor;
+    }
+    if (clockState.barCrossed) counts.bar += 1;
+    if (clockState.phraseCrossed) counts.phrase += 1;
+    latch.beat ||= counts.beatCrossed;
+    latch.bar ||= clockState.barCrossed === true;
+    latch.phrase ||= clockState.phraseCrossed === true;
+    if (clockState.phraseCrossed && clockState.clockState !== 'searching') latch.livePhrase = true;
+    state.beatCrossed = latch.beat;
+    state.barCrossed = latch.bar;
+    // The render state's phrase: only a musical one (not a searching clock's free run).
+    state.phraseCrossed = latch.livePhrase;
+    if (state.reactOnly !== true) latch.drawn = true;
+  }
+  function clearLatches() {
+    latch.beat = latch.bar = latch.phrase = latch.livePhrase = latch.drawn = false;
+  }
+
+  /** The tempo every reading reports (music(), the debug strip, data-bpm and
+   *  the pace): the musical clock's while it leads, else the reactor's
+   *  while it is live, else 0. */
+  function liveBpm(st = AudioReactor.getState()) {
+    if (oursLead()) return clockState.bpm;
+    return AudioReactor.isLive() && st.bpm > 0 ? st.bpm : 0;
+  }
+
+  /** Our clock leads: locked or coasting, with a tempo, on sound; or a
+   *  manual tempo holds it (sound or not). */
   function oursLead() {
+    if (clockState.manual) return clockState.bpm > 0;
     return heard && clockState.bpm > 0 && clockState.clockState !== 'searching';
   }
 
@@ -482,8 +697,10 @@ export function createReactorBridge({
         clock.phaseCorrection = error > 0.5 ? error - 1 : (error < -0.5 ? error + 1 : error);
       }
       // The scene sees a gently paced handoff, even while the musical PLL
-      // is finishing a larger phase correction for the meter.
-      const limit = nominal * CLOCK_HANDOFF_SHARE;
+      // is finishing a larger phase correction for the meter. A tapped
+      // beat is followed faster (the flash limiter's beat clock still caps
+      // the pace the scene is given).
+      const limit = nominal * (ours && clockState.manual ? MANUAL_HANDOFF_SHARE : CLOCK_HANDOFF_SHARE);
       const correction = Math.max(-limit, Math.min(limit, clock.phaseCorrection));
       const advance = ours ? nominal + Math.max(-limit, Math.min(limit, move + correction - nominal))
         : Math.max(0, move + correction);
@@ -506,12 +723,15 @@ export function createReactorBridge({
 
   /** Starts the music readings afresh. `hard`: a new item (tempo forgotten);
    *  soft: a pause or gap (the tempo kept as a prior; the song structure
-   *  kept, so a drop after the gap is still heard). */
-  function resetMusic({ hard = true } = {}) {
+   *  kept, so a drop after the gap is still heard). `boundary` (soft): a new
+   *  song in the same stream (an ICY title, a gapless handoff): the tempo
+   *  kept as a prior, the song structure (its build-ups and drops) afresh. */
+  function resetMusic({ hard = true, boundary = false } = {}) {
     resetThump();
+    clearLatches();
     musicFeatures.reset();
     musicalClock.reset(hard ? hardReset : softReset);
-    songStructure?.reset(hard ? hardReset : softReset);
+    songStructure?.reset(hard || boundary ? hardReset : softReset);
     resetOnFrame = true;
   }
 
@@ -545,6 +765,15 @@ export function createReactorBridge({
    *  silence. */
   function react(state, frame, nowSec, dt, bpm = 0) {
     if (frame?.active !== true || frame.running === false) frame = null;
+    // The audio output's latency, as the signal read it (0: not known).
+    if (frame && frame.outputLatency !== undefined) {
+      const lat = Number(frame.outputLatency);
+      const safe = Number.isFinite(lat) && lat > 0 ? Math.min(OUTPUT_LATENCY_MAX_S, lat) : 0;
+      if (safe !== control.outputLatency) {
+        control.outputLatency = safe;
+        applyOutputDelay();
+      }
+    }
     adapter.setFrame(frame);
     if (!frame) stats.silent += 1;
     stats.steps += 1;
@@ -566,19 +795,16 @@ export function createReactorBridge({
     // The adapter already corrects the float FFT for the element's volume.
     raw.subBass = subBass.step(frame ? adapter.analysis : null, dt);
     raw.thumpActive = Number.isFinite(subBass.levelDb);
-    if (strength !== 1) {
-      raw.subBass = Math.min(1, raw.subBass * strength);
-      raw.kick *= strength;
-      raw.snare *= strength;
-      raw.hat *= strength;
-      raw.beat *= strength;
-      raw.speed = 1 + (raw.speed - 1) * strength;
-    }
-    // 70 / 118 / 160 BPM anchor the base pace, following the locked or coasting
-    // musical clock first (with caller BPM as fallback) plus subtle build / drop /
-    // breakdown phrasing. Reaches 95% of a new target in two seconds,
+    // The mood's strength and the user's reactivity, before the limiter.
+    scaleReaction(raw, strength * control.reactivity, control.reactivity);
+    // 70 / 118 / 160 BPM anchor the base pace, following the one tempo the
+    // readings report (liveBpm: the musical clock's, else the live
+    // reactor's; caller BPM only when neither has one) plus subtle build /
+    // drop / breakdown phrasing. Reaches 95% of a new target in two seconds,
     // including the return to 1 on silent frames (no jump when sound stops).
-    const activeBpm = oursLead() ? clockState.bpm : (bpm > 0 && Number.isFinite(bpm) ? bpm : 0);
+    const st = AudioReactor.getState();
+    const unified = liveBpm(st);
+    const activeBpm = unified > 0 ? unified : (bpm > 0 && Number.isFinite(bpm) ? bpm : 0);
     let target = 1;
     if (frame?.active && activeBpm > 0) {
       target += activeBpm < 118 ? 0.22 * Math.max(-1, (activeBpm - 118) / 48) : 0.25 * Math.min(1, (activeBpm - 118) / 42);
@@ -600,11 +826,11 @@ export function createReactorBridge({
     state.beat.kick = out.kick;
     state.beat.snare = out.snare;
     state.beat.hat = out.hat;
-    const st = AudioReactor.getState();
     const ours = oursLead();
-    const clockBpm = ours ? clockState.bpm : (AudioReactor.isLive() && st.bpm > 0 ? st.bpm : IDLE_BPM);
+    const clockBpm = unified > 0 ? unified : IDLE_BPM;
     const elapsed = Number.isFinite(dt) && dt > 0 ? dt : 0;
     const shown = limiter.beatClock(splice(ours, elapsed, clockBpm), clockBpm, elapsed);
+    countCrossings(state);
     clock.rate = elapsed > 0 && Number.isFinite(clock.shown) ? Math.max(0, shown - clock.shown) / elapsed : 0;
     clock.shown = state.beat.clock = shown;
     state.speed = out.speed;
@@ -635,8 +861,19 @@ export function createReactorBridge({
     phraseConfidence: 0,
     phraseConfidence8: 0,
     phraseConfidence16: 0,
+    beatCrossed: false,
     barCrossed: false,
     phraseCrossed: false,
+    // Monotonic counters (countCrossings): they never go back, so a
+    // consumer drawn at 15 frames a second compares counts and never misses
+    // a crossing. (phraseCount below stays the song structure's.)
+    beatCount: 0,
+    barCount: 0,
+    phraseTotal: 0,
+    // The musical clock leads the beat count (locked or coasting, on sound).
+    clockLeads: false,
+    // Beat 1 is credible: the clock is locked and sure of its downbeat.
+    downbeatLocked: false,
     nextBeatIn: 0,
     nextBarIn: 0,
     nextPhraseIn: 0,
@@ -651,9 +888,19 @@ export function createReactorBridge({
     sectionCount: 0,
     phraseCount: 0,
     lastPhraseLevel: 0,
+    // A manual tempo leads (Tap, /2, x2) and how it was set.
+    manual: false,
+    tempoMode: 'auto',
+    // The mood (mood.js, with its lock), its energy, and the rhythm's
+    // character ('locked' | 'organic' | 'neutral'), once a tracker is attached.
+    mood: 'steady',
+    energy: 0,
+    rhythm: 'neutral',
   };
+  const drawView = {};
+  const bars = createBarTransport();
 
-  return {
+  const api = {
     react,
     resetThump,
     adapter,
@@ -720,12 +967,27 @@ export function createReactorBridge({
       music.phraseConfidence = clockState.phraseConfidence;
       music.phraseConfidence8 = clockState.phraseConfidence8;
       music.phraseConfidence16 = clockState.phraseConfidence16;
+      music.beatCrossed = counts.beatCrossed;
       music.barCrossed = clockState.barCrossed;
       music.phraseCrossed = clockState.phraseCrossed;
+      music.beatCount = counts.beat;
+      music.barCount = counts.bar;
+      music.phraseTotal = counts.phrase;
+      music.clockLeads = ours;
+      music.downbeatLocked = clockState.clockState === 'locked' && clockState.phaseConfidence > 0;
       music.nextBeatIn = clockState.nextBeatIn;
       music.nextBarIn = clockState.nextBarIn;
       music.nextPhraseIn = clockState.nextPhraseIn;
       music.nextPhraseLevel = clockState.nextPhraseLevel;
+      music.manual = clockState.manual === true;
+      music.tempoMode = music.manual ? control.mode : 'auto';
+      if (moodTracker) {
+        music.mood = moodTracker.mood;
+        music.energy = Number.isFinite(moodTracker.liveEnergy)
+          ? lockedEnergy(moodTracker.liveEnergy, moodTracker.lock)
+          : moodTracker.energy;
+        music.rhythm = moodTracker.reading?.rhythm || 'neutral';
+      }
       if (!songStructure) return music;
       const song = songStructure.state;
       music.sectionState = song.sectionState;
@@ -740,6 +1002,33 @@ export function createReactorBridge({
       music.lastPhraseLevel = song.lastPhraseLevel;
       return music;
     },
+    /** music() for what runs once a drawn frame (the VJ quantizer, Track
+     *  Toast, Shows, the Conductor): the same readings in an object of its
+     *  own, with beatCrossed / barCrossed / phraseCrossed latched since the
+     *  last drawn frame, so a crossing on a tick that was only heard (15
+     *  frames a second) is not lost. react() callers keep music()'s
+     *  per-tick crossings, so nothing fires twice. */
+    drawMusic() {
+      const now = api.music();
+      for (const key in now) drawView[key] = now[key];
+      drawView.beatCrossed = latch.beat;
+      drawView.barCrossed = latch.bar;
+      drawView.phraseCrossed = latch.phrase;
+      return drawView;
+    },
+    /** Clears the draw latches now (they also clear on the first tick after
+     *  a drawn one). */
+    consumeDrawLatches: clearLatches,
+    /** The musical bar transport (createBarTransport) stepped once a drawn
+     *  frame with this bridge's music() and the drift clock's bars as the
+     *  fallback: what counts musical bars reads it. */
+    stepBars(fallbackBars) { return bars.step(api.music(), fallbackBars); },
+    get musicBars() { return bars.bars; },
+    /** The tempo the telemetry shows (data-bpm and the debug strip alike):
+     *  music().bpm while there is sound and the music is live, else 0. */
+    reportedBpm() { return heard || clockState.manual ? liveBpm() : 0; },
+    /** The latches (for checking). */
+    latch,
     /** The song structure (structure.js createSongStructure): step() hands
      *  out 'drop' | 'section' | 'phrase' | null, once each. */
     structure: songStructure,
@@ -749,6 +1038,100 @@ export function createReactorBridge({
     /** Starts the music readings afresh: `hard` for a new item, soft for a
      *  pause or a gap (the tempo is kept as a prior). */
     resetMusic,
+    /** A tap of Tap tempo at `nowMs`: from the second tap on, the mean of
+     *  the last TAP_MAX taps is the manual tempo and the tap a beat. A tap
+     *  closer than TAP_MIN_GAP_S is a bounce (ignored); one further than
+     *  TAP_MAX_GAP_S starts the count again. Returns getTempoControlState(). */
+    tapTempo(nowMs = Date.now()) {
+      const at = Number(nowMs);
+      if (!Number.isFinite(at)) return api.getTempoControlState();
+      const { taps } = control;
+      const gap = taps.length ? (at - taps[taps.length - 1]) / 1000 : Number.NaN;
+      if (gap >= 0 && gap < TAP_MIN_GAP_S) return api.getTempoControlState();
+      if (!(gap >= 0 && gap <= TAP_MAX_GAP_S)) taps.length = 0;
+      taps.push(at);
+      if (taps.length > TAP_MAX) taps.shift();
+      const bpm = tapTempoBpm(taps);
+      if (bpm > 0 && musicalClock.setManualTempo(bpm)) {
+        musicalClock.alignBeat();
+        control.mode = 'tap';
+      }
+      return api.getTempoControlState();
+    },
+    /** /2 (0.5) or x2 (2): the tempo now (manual, else the detected one)
+     *  times `factor`, held as a manual tempo until Auto. False with no
+     *  tempo to scale. */
+    scaleTempo(factor) {
+      const by = Number(factor);
+      const now = clockState.manual ? clockState.bpm : api.reportedBpm();
+      if (!(by > 0) || !Number.isFinite(by) || !(now > 0)) return false;
+      if (!musicalClock.setManualTempo(now * by)) return false;
+      control.mode = 'locked';
+      control.taps.length = 0;
+      return true;
+    },
+    /** Auto: the detected tempo leads again. */
+    clearTempoOverride() {
+      control.taps.length = 0;
+      control.mode = 'auto';
+      return musicalClock.clearManualTempo();
+    },
+    /** Beat 1 is now: on a manual tempo the phase snaps to the beat and a
+     *  new bar starts there (held); else the detected clock's beats are
+     *  relabeled (musical-clock.js anchorDownbeat). */
+    tapDownbeat() {
+      return musicalClock.snapDownbeat();
+    },
+    /** Reactivity, percent (REACTIVITY_MIN..REACTIVITY_MAX; 100: as heard). */
+    setReactivity(pct) {
+      control.reactivity = normalizeReactivity(pct) / 100;
+      return control.reactivity;
+    },
+    get reactivity() { return Math.round(control.reactivity * 100); },
+    /** The mood lock ('auto' | 'calm' | 'steady' | 'energetic'). */
+    setMoodLock(lock) {
+      control.moodLock = normalizeMoodLock(lock);
+      moodTracker?.setLock?.(control.moodLock);
+      return control.moodLock;
+    },
+    get moodLock() { return control.moodLock; },
+    /** The user's audio offset (ms, 0..AUDIO_OFFSET_MAX_MS). */
+    setAudioOffsetMs(ms) {
+      control.offsetMs = normalizeAudioOffsetMs(ms);
+      applyOutputDelay();
+      return control.offsetMs;
+    },
+    /** The mood tracker music() reads its mood from (and the lock goes to). */
+    attachMood(tracker) {
+      moodTracker = tracker || null;
+      moodTracker?.setLock?.(control.moodLock);
+      return tracker;
+    },
+    /** What Beat & Music Controls shows (one new object a call). */
+    getTempoControlState() {
+      const manual = clockState.manual === true;
+      const structure = songStructure?.state;
+      return {
+        mode: manual ? control.mode : 'auto',
+        manual,
+        bpm: manual ? clockState.bpm : api.reportedBpm(),
+        taps: control.taps.length,
+        clockState: clockState.clockState,
+        live: manual || oursLead() || AudioReactor.isLive(),
+        bar: clockState.bar,
+        beatInBar: clockState.beatInBar,
+        barInPhrase: clockState.barInPhrase,
+        reactivity: Math.round(control.reactivity * 100),
+        moodLock: control.moodLock,
+        mood: moodTracker ? moodTracker.mood : 'steady',
+        energy: moodTracker ? moodTracker.energy : 0,
+        section: structure ? structure.sectionState : 'idle',
+        lift: structure ? structure.lift : 0,
+        audioOffsetMs: control.offsetMs,
+        outputLatencyMs: Math.round(Math.min(OUTPUT_LATENCY_MAX_S, Math.max(0, Number(control.outputLatency) || 0)) * 1000),
+        delayMs: Math.round(musicalClock.outputDelay * 1000),
+      };
+    },
     /** What the developer strip shows. */
     snapshot() {
       const st = AudioReactor.getState();
@@ -760,7 +1143,7 @@ export function createReactorBridge({
         kick: limiter.out.kick,
         snare: limiter.out.snare,
         hat: limiter.out.hat,
-        bpm: heard ? (oursLead() ? clockState.bpm : st.bpm || 0) : 0,
+        bpm: heard || clockState.manual ? liveBpm(st) : 0, // as reportedBpm()
         confidence: oursLead() ? clockState.confidence : st.tempoConfidence || 0,
         // the beat clock the scene gets (after the limiter), cycles a second.
         clock: clockRate(),
@@ -781,4 +1164,5 @@ export function createReactorBridge({
       };
     },
   };
+  return api;
 }

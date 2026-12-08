@@ -19,8 +19,15 @@
  *               marked fxNone none at all (overlaysDrawnFor applies the same).
  *   By hand     Lightning is never picked (overlay-catalog.js shuffle: false).
  *   Mood        an overlay with `moods` is picked only while the mood
- *               (mood.js) is one of them (Strobe: energetic); one picked
+ *               (mood.js) is one of them (Strobe: energetic), or on a drop
+ *               when it is an energetic one (a drop out of a calm
+ *               breakdown is the music at its liveliest); one picked
  *               stays until the next roll when the mood changes.
+ *   Tags        the mood's tag (calm: calm, energetic or a drop: lively)
+ *               weighs the canvas and the GPU overlays alike
+ *               (OVERLAY_MOOD_WEIGHT); a section pick leans with the
+ *               section's lift (shuffle.js liftMood: rising livelier,
+ *               falling calmer).
  *   Density     context.density ('normal' | 'wild', overlay-density.js) sets
  *               how many overlays, how often none, and the blend-in odds.
  *   Roles       after the first, an overlay whose role (overlay-catalog.js
@@ -58,13 +65,28 @@ import { OVERLAY_DENSITY_PROFILES, overlayCountFor, overlayDensityProfile } from
 import {
   OVERLAY_FAVOURITE_RECENT, generateOverlaySeed, parseOverlayFavourite, pickOverlayFavourite, seedToNumber,
 } from './overlay-favourites.js';
-import { characterWeight, moodTag, seededRandom } from './shuffle.js';
+import { characterWeight, liftMood, moodTag, seededRandom } from './shuffle.js';
 
 export const OVERLAY_MOOD_WEIGHT = 2.5;
 export const OVERLAY_RECENT_SETS = 6;
 export const OVERLAY_RECENT_FACTOR = 0.3;
 /** An overlay whose role the set already has counts this much. */
 export const OVERLAY_ROLE_REPEAT_FACTOR = 0.1;
+
+/** Overlay row `row` may be picked for `context` by its `moods` (none: any
+ *  mood): the mood now is one of them, or a drop asks and it is energetic. */
+export function overlayMoodAllowed(row, context = {}) {
+  if (!row?.moods) return true;
+  if (row.moods.includes(context.mood)) return true;
+  return context.intent === 'drop' && row.moods.includes('energetic');
+}
+
+/** The tag the odds favor for `context`: lively on a drop, else the mood's
+ *  (a section pick's leaned by its lift); null for none. */
+export function overlayMoodTag(context = {}) {
+  if (context.intent === 'drop') return 'lively';
+  return moodTag(liftMood(context.mood, context.lift, context.intent));
+}
 const NORMAL = OVERLAY_DENSITY_PROFILES.normal;
 /** Normal's chances (overlay-density.js): a set with nothing in it (never
  *  twice running), one overlay of a set blended in, and each part of it. */
@@ -189,7 +211,7 @@ export function createOverlayShuffle({
 
   /** Up to `count` GPU overlays for a set (none of the last set's), within
    *  their cost budget. */
-  function pickGpu(context, count, maxRank) {
+  function pickGpu(context, count, maxRank, tag = null) {
     const chosen = [];
     const budget = OVERLAY_GPU_COST_BUDGET[context.quality] ?? OVERLAY_GPU_COST_BUDGET.high;
     let cost = 0;
@@ -199,10 +221,12 @@ export function createOverlayShuffle({
         const row = overlayRow(id);
         if (!row.gpu || !row.shuffle || chosen.includes(id)) continue;
         if (context.allowed && !context.allowed.has(id)) continue;
+        if (!overlayMoodAllowed(row, context)) continue;
         if (OVERLAY_COSTS.indexOf(row.cost) > maxRank) continue;
         if (last && last.includes(id)) continue;
         if (cost + OVERLAY_COST_UNITS[row.cost] > budget) continue;
         let odds = characterWeight(row.character, context.rhythm);
+        if (tag && row.tags?.includes(tag)) odds *= OVERLAY_MOOD_WEIGHT;
         if (recentIds.some((set) => set.includes(id))) odds *= OVERLAY_RECENT_FACTOR;
         pool.push([id, odds]);
       }
@@ -234,7 +258,7 @@ export function createOverlayShuffle({
     gpuCount = Math.min(gpuCount, total - count);
     const budget = context.costBudget ?? Infinity;
     const maxRank = OVERLAY_COSTS.includes(context.costMax) ? OVERLAY_COSTS.indexOf(context.costMax) : OVERLAY_COSTS.length - 1;
-    const tag = context.intent === 'drop' ? 'lively' : moodTag(context.mood);
+    const tag = overlayMoodTag(context);
     const chosen = [];
     const roles = new Set();
     let cost = 0;
@@ -244,7 +268,7 @@ export function createOverlayShuffle({
         const row = overlayRow(id);
         if (row.gpu || !row.shuffle || chosen.includes(id)) continue;
         if (context.allowed && !context.allowed.has(id)) continue;
-        if (row.moods && !row.moods.includes(context.mood)) continue;
+        if (!overlayMoodAllowed(row, context)) continue;
         if (OVERLAY_COSTS.indexOf(row.cost) > maxRank) continue;
         if (last && last.includes(id)) continue;
         if (cost + OVERLAY_COST_UNITS[row.cost] > budget) continue;
@@ -265,7 +289,7 @@ export function createOverlayShuffle({
     if (blended) stats.blended += 1;
     const canvasItems = chosen.map((id) => ({ id, blend: blended?.id === id ? blended.blend : { ...PLAIN_BLEND } }));
     if (!gpuCount) return overlayOrder(canvasItems);
-    const gpuItems = pickGpu(context, gpuCount, maxRank).map((id) => ({ id, blend: gpuBlend(id, context, profile) }));
+    const gpuItems = pickGpu(context, gpuCount, maxRank, tag).map((id) => ({ id, blend: gpuBlend(id, context, profile) }));
     stats.gpu += gpuItems.length;
     return overlayOrder([...canvasItems, ...gpuItems]);
   }
@@ -352,6 +376,8 @@ export function createOverlayShuffle({
    *   bend        bending may be picked
    *   allowed     Set of ids, or null
    *   mood        the mood now (mood.js; overlays with `moods`)
+   *   intent      'drop' | 'section' | null (a roll's reason)
+   *   lift        the section's lift (structure.js; section picks)
    *   density     'normal' (default) | 'wild' (overlay-density.js)
    *   pool        'all' (default) | 'favourites': whole saved sets
    *   favourites  the saved sets (strings; none: every overlay)

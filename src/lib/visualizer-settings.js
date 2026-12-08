@@ -72,6 +72,43 @@ export const VISUALIZER_IDLE_FPS = 5;
  *  last picture is held and nothing is scheduled until sound comes back. */
 export const VISUALIZER_IDLE_SECONDS = 20;
 
+/** Where the visuals hear the sound (audio-engine.js setVisualTapMode):
+ *  'pre' before the user's EQ (the default: the EQ never colors the
+ *  picture) or 'post' after it, as heard. */
+export const VISUALIZER_AUDIO_TAPS = Object.freeze(['pre', 'post']);
+export const DEFAULT_VISUALIZER_AUDIO_TAP = 'pre';
+export function normalizeVisualizerAudioTap(value) {
+  return VISUALIZER_AUDIO_TAPS.includes(value) ? value : DEFAULT_VISUALIZER_AUDIO_TAP;
+}
+
+/** Beat & Music Controls (Stage & VJ Controls): how strongly the picture
+ *  reacts (percent of the sound's hits and levels, before the flash
+ *  limiter, which caps it at any setting), the Energy lock, and the delay
+ *  (ms) the beat grid is moved later by for Bluetooth or far speakers (the
+ *  audio output's own latency is added on its own). */
+export const VISUALIZER_REACTIVITY_MIN = 50;
+export const VISUALIZER_REACTIVITY_MAX = 150;
+export const VISUALIZER_REACTIVITY_STEP = 5;
+export const DEFAULT_VISUALIZER_REACTIVITY = 100;
+export function normalizeVisualizerReactivity(value) {
+  if (value === null || value === undefined || typeof value === 'boolean' || (typeof value === 'string' && value.trim() === '')) return DEFAULT_VISUALIZER_REACTIVITY;
+  const number = Math.round(Number(value));
+  if (!Number.isFinite(number)) return DEFAULT_VISUALIZER_REACTIVITY;
+  return Math.max(VISUALIZER_REACTIVITY_MIN, Math.min(VISUALIZER_REACTIVITY_MAX, number));
+}
+export const VISUALIZER_MOOD_LOCKS = Object.freeze(['auto', 'calm', 'steady', 'energetic']);
+export function normalizeVisualizerMoodLock(value) {
+  return VISUALIZER_MOOD_LOCKS.includes(value) ? value : 'auto';
+}
+export const VISUALIZER_AUDIO_OFFSET_MAX_MS = 300;
+export const VISUALIZER_AUDIO_OFFSET_STEP_MS = 10;
+export function normalizeVisualizerAudioOffsetMs(value) {
+  if (value === null || value === undefined || typeof value === 'boolean' || (typeof value === 'string' && value.trim() === '')) return 0;
+  const number = Math.round(Number(value));
+  if (!Number.isFinite(number)) return 0;
+  return Math.max(0, Math.min(VISUALIZER_AUDIO_OFFSET_MAX_MS, number));
+}
+
 export function normalizeVisualizerQuality(value) {
   return VISUALIZER_ALL_QUALITIES.includes(value) ? value : DEFAULT_VISUALIZER_QUALITY;
 }
@@ -454,6 +491,58 @@ export function normalizeVisualizerOverlayStyles(value) {
 
 /** The sections of the Visualizer's side panel, in its order. */
 export const VISUALIZER_PANEL_SECTIONS = Object.freeze(['scene', 'clips', 'shuffle', 'fx', 'ov', 'model3d', 'picture']);
+/** Stage & VJ Controls (visualizer/vj-controls.js): its own section at the
+ *  end of the panel, folded like the others (visualizerFolded). */
+export const VISUALIZER_VJ_SECTION = 'vj';
+/** The buttons over the picture (and the mouse pointer) hide after this
+ *  many seconds without movement; 0: never. 3 s is the earlier releases' delay. */
+export const VISUALIZER_HUD_AUTO_HIDE_OPTIONS = Object.freeze([0, 2, 3, 5]);
+export const DEFAULT_VISUALIZER_HUD_AUTO_HIDE = 3;
+/** When a VJ shortcut lands: at once, on the next beat, or on the next
+ *  downbeat (the first beat of a bar). */
+export const VISUALIZER_VJ_QUANTIZE_OPTIONS = Object.freeze(['immediate', 'beat', 'downbeat']);
+export const DEFAULT_VISUALIZER_VJ_QUANTIZE = 'downbeat';
+export function normalizeVisualizerHudAutoHide(value) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return DEFAULT_VISUALIZER_HUD_AUTO_HIDE;
+  const seconds = Number(value);
+  return VISUALIZER_HUD_AUTO_HIDE_OPTIONS.includes(seconds) ? seconds : DEFAULT_VISUALIZER_HUD_AUTO_HIDE;
+}
+export function normalizeVisualizerVjQuantize(value) {
+  return VISUALIZER_VJ_QUANTIZE_OPTIONS.includes(value) ? value : DEFAULT_VISUALIZER_VJ_QUANTIZE;
+}
+/** In-scene Track Toast (show upgrade phase 2, visualizer/track-toast.js):
+ *  a corner card with the title of what plays. Off by default, so nothing
+ *  changes until it is chosen. */
+export const VISUALIZER_TOAST_MODES = Object.freeze(['off', 'change', 'always']);
+export const DEFAULT_VISUALIZER_TOAST_MODE = 'off';
+export const VISUALIZER_TOAST_POSITIONS = Object.freeze(['bottom-left', 'bottom-right', 'top-left', 'top-right']);
+export const DEFAULT_VISUALIZER_TOAST_POSITION = 'bottom-left';
+/** Musical: in on the next downbeat, out on a phrase boundary; Immediate: at once. */
+export const VISUALIZER_TOAST_TIMINGS = Object.freeze(['musical', 'immediate']);
+export const DEFAULT_VISUALIZER_TOAST_TIMING = 'musical';
+/** Seconds the card stays at least (On track change). */
+export const VISUALIZER_TOAST_DURATIONS = Object.freeze([4, 6, 8, 12]);
+export const DEFAULT_VISUALIZER_TOAST_DURATION = 6;
+/** Cover: tinted from the cover art; Glass: neutral dark glass. */
+export const VISUALIZER_TOAST_STYLES = Object.freeze(['cover', 'glass']);
+export const DEFAULT_VISUALIZER_TOAST_STYLE = 'cover';
+export function normalizeVisualizerToastMode(value) {
+  return VISUALIZER_TOAST_MODES.includes(value) ? value : DEFAULT_VISUALIZER_TOAST_MODE;
+}
+export function normalizeVisualizerToastPosition(value) {
+  return VISUALIZER_TOAST_POSITIONS.includes(value) ? value : DEFAULT_VISUALIZER_TOAST_POSITION;
+}
+export function normalizeVisualizerToastTiming(value) {
+  return VISUALIZER_TOAST_TIMINGS.includes(value) ? value : DEFAULT_VISUALIZER_TOAST_TIMING;
+}
+export function normalizeVisualizerToastDuration(value) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return DEFAULT_VISUALIZER_TOAST_DURATION;
+  const seconds = Number(value);
+  return VISUALIZER_TOAST_DURATIONS.includes(seconds) ? seconds : DEFAULT_VISUALIZER_TOAST_DURATION;
+}
+export function normalizeVisualizerToastStyle(value) {
+  return VISUALIZER_TOAST_STYLES.includes(value) ? value : DEFAULT_VISUALIZER_TOAST_STYLE;
+}
 
 /** Clip Scenes (visualizer/clip-controller.js): short muted video clips drawn
  *  through a stylized shader in place of, or between, the scenes. Off
@@ -493,7 +582,7 @@ export function normalizeVisualizerClipBlendAmount(value) {
   const whole = Math.round(number);
   return Math.min(VISUALIZER_CLIP_BLEND_MAX, Math.max(VISUALIZER_CLIP_BLEND_MIN, whole));
 }
-export const VISUALIZER_CLIP_STYLES = Object.freeze(['vivid', 'neon_edge', 'thermal', 'diff_glow', 'poster_crt', 'kaleido']);
+export const VISUALIZER_CLIP_STYLES = Object.freeze(['vivid', 'neon_edge', 'thermal', 'diff_glow', 'poster_crt', 'kaleido', 'frame_diff']);
 export const VISUALIZER_CLIP_STYLE_CHOICES = Object.freeze([...VISUALIZER_CLIP_STYLES, VISUALIZER_CLIP_SHUFFLE]);
 export const VISUALIZER_CLIP_SOURCES = Object.freeze(['all', 'internet-archive', 'nasa', 'wikimedia', 'peertube', 'computer']);
 /** The sources "Search in" can toggle, and those on by default (PeerTube and
@@ -521,6 +610,54 @@ export const VISUALIZER_CLIP_SAVED_MAX = 64;
 export const VISUALIZER_CLIP_HIDDEN_MAX = 256;
 export const DEFAULT_VISUALIZER_CLIP_MODE = 'scenes';
 export const DEFAULT_VISUALIZER_CLIP_STYLE = 'neon_edge';
+
+/* Clip Scenes upgrades (show upgrade phase 4). Each is off (or as before)
+   until chosen, and each may be Shuffle: a fresh roll on every clip. */
+/** Video as Silhouette Mask (Blend mode): the clip's light ('luma'), its
+ *  movement ('motion') or its shadows ('invert') cut the scene out. */
+export const VISUALIZER_CLIP_MASKS = Object.freeze(['off', 'luma', 'motion', 'invert']);
+export const VISUALIZER_CLIP_MASK_CHOICES = Object.freeze([VISUALIZER_CLIP_SHUFFLE, ...VISUALIZER_CLIP_MASKS]);
+export const DEFAULT_VISUALIZER_CLIP_MASK = 'off';
+/** How one clip gives way to the next: the guarded fade ('smooth', as
+ *  before), a short burst of TV tuning static ('static') or a clean cut. */
+export const VISUALIZER_CLIP_TRANSITIONS = Object.freeze(['smooth', 'static', 'cut']);
+export const VISUALIZER_CLIP_TRANSITION_CHOICES = Object.freeze([VISUALIZER_CLIP_SHUFFLE, ...VISUALIZER_CLIP_TRANSITIONS]);
+export const DEFAULT_VISUALIZER_CLIP_TRANSITION = 'smooth';
+/** Bar-Locked Loops: the clip jumps back to where it started every 1, 2
+ *  or 4 bars ('off': it plays on, as before). */
+export const VISUALIZER_CLIP_LOOPS = Object.freeze(['off', 1, 2, 4]);
+export const VISUALIZER_CLIP_LOOP_CHOICES = Object.freeze([VISUALIZER_CLIP_SHUFFLE, ...VISUALIZER_CLIP_LOOPS]);
+export const DEFAULT_VISUALIZER_CLIP_LOOP = 'off';
+/** A mask (or Shuffle); else Off. */
+export function normalizeVisualizerClipMask(value) {
+  return VISUALIZER_CLIP_MASK_CHOICES.includes(value) ? value : DEFAULT_VISUALIZER_CLIP_MASK;
+}
+/** A transition (or Shuffle); else Smooth. */
+export function normalizeVisualizerClipTransition(value) {
+  return VISUALIZER_CLIP_TRANSITION_CHOICES.includes(value) ? value : DEFAULT_VISUALIZER_CLIP_TRANSITION;
+}
+/** 'off', 'shuffle', or 1, 2 or 4 bars (a number or its digits); else Off. */
+export function normalizeVisualizerClipLoop(value) {
+  if (value === 'off' || value === VISUALIZER_CLIP_SHUFFLE) return value;
+  const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return number === 1 || number === 2 || number === 4 ? number : DEFAULT_VISUALIZER_CLIP_LOOP;
+}
+
+/** The Conductor (show upgrade phase 4, visualizer/conductor.js): build-ups
+ *  and drops played by every chosen layer together. Off until chosen. */
+export const VISUALIZER_CONDUCTOR_MODES = Object.freeze(['off', 'subtle', 'full']);
+export const DEFAULT_VISUALIZER_CONDUCTOR_MODE = 'off';
+/** The layers that can follow the Conductor, in the panel's order. */
+export const VISUALIZER_CONDUCTOR_LAYERS = Object.freeze(['scenes', 'clips', 'overlays', 'fx', 'model3d']);
+export function normalizeVisualizerConductorMode(value) {
+  return VISUALIZER_CONDUCTOR_MODES.includes(value) ? value : DEFAULT_VISUALIZER_CONDUCTOR_MODE;
+}
+/** Known layers, each once, in the panel's order. Not a list: all of them;
+ *  an empty list stays empty (every box unchecked by hand). */
+export function normalizeVisualizerConductorLayers(value) {
+  if (!Array.isArray(value)) return VISUALIZER_CONDUCTOR_LAYERS.slice();
+  return VISUALIZER_CONDUCTOR_LAYERS.filter((id) => value.includes(id));
+}
 export const DEFAULT_VISUALIZER_CLIP_BARS = 16;
 const CLIP_QUERY_MAX = 120;
 
@@ -583,14 +720,20 @@ export function normalizeVisualizerClipHidden(value) {
  *  order. Anything else is dropped (none: every section open). */
 export function normalizeVisualizerFolded(value) {
   if (!Array.isArray(value)) return [];
-  return VISUALIZER_PANEL_SECTIONS.filter((id) => value.includes(id));
+  return [...VISUALIZER_PANEL_SECTIONS, VISUALIZER_VJ_SECTION].filter((id) => value.includes(id));
 }
 
 /** 3D Overlays (visualizer/model3d-controller.js): real 3D models drawn over
  *  the picture, spinning and morphing with the music. Off by default. */
 export const VISUALIZER_3D_SHUFFLE = 'shuffle';
-export const VISUALIZER_3D_SOURCES = Object.freeze(['builtin', 'internet-archive', 'wikimedia', 'polyhaven']);
-export const DEFAULT_VISUALIZER_3D_SOURCES = Object.freeze(['builtin', 'internet-archive', 'wikimedia']);
+/** 'builtin': the bundled animated models (public/models3d) and the forms
+ *  made from maths; 'user-pack': the user's own folder
+ *  (WorldMediaWindows-data/models3d, read only). The old 'pack' source (the
+ *  bundled models on their own) is part of 'builtin' now. */
+export const VISUALIZER_3D_SOURCES = Object.freeze(['builtin', 'user-pack', 'internet-archive', 'wikimedia', 'polyhaven']);
+export const DEFAULT_VISUALIZER_3D_SOURCES = Object.freeze(['builtin', 'user-pack', 'internet-archive', 'wikimedia']);
+/** A source id as saved by an older version, as it is now. */
+const LEGACY_3D_SOURCES = Object.freeze({ pack: 'builtin' });
 export const VISUALIZER_3D_STYLES = Object.freeze([
   'chrome', 'wireframe', 'hologram', 'thermal', 'glass', 'synthwave', 'gold', 'xray', 'comic', 'plasma', 'original',
 ]);
@@ -606,6 +749,25 @@ export const VISUALIZER_3D_OPACITY_MIN = 30;
 export const VISUALIZER_3D_OPACITY_MAX = 100;
 export const VISUALIZER_3D_OPACITY_STEP = 5;
 export const DEFAULT_VISUALIZER_3D_OPACITY = 90;
+/** Model Scale: percent of the full size, 35..120 in steps of 5 (75). */
+export const VISUALIZER_3D_SCALE_MIN = 35;
+export const VISUALIZER_3D_SCALE_MAX = 120;
+export const VISUALIZER_3D_SCALE_STEP = 5;
+export const DEFAULT_VISUALIZER_3D_SCALE = 75;
+/** Placement: where the model dances ('stage' keeps the middle open). */
+export const VISUALIZER_3D_PLACEMENTS = Object.freeze(['center', 'stage', 'corners', 'perimeter']);
+export const VISUALIZER_3D_PLACEMENT_CHOICES = Object.freeze([VISUALIZER_3D_SHUFFLE, ...VISUALIZER_3D_PLACEMENTS]);
+export const DEFAULT_VISUALIZER_3D_PLACEMENT = 'stage';
+/** Layer blend: how the model's layer mixes with the picture ('screen':
+ *  its dark parts vanish, the show shines through). */
+export const VISUALIZER_3D_BLENDS = Object.freeze(['normal', 'screen', 'lighten']);
+export const VISUALIZER_3D_BLEND_CHOICES = Object.freeze([VISUALIZER_3D_SHUFFLE, ...VISUALIZER_3D_BLENDS]);
+export const DEFAULT_VISUALIZER_3D_BLEND = 'screen';
+/** Rig motion and energy (rigged models, visualizer/model3d-rig.js). */
+export const VISUALIZER_3D_RIG_MODES = Object.freeze(['live', 'clip', 'blend', 'static']);
+export const DEFAULT_VISUALIZER_3D_RIG_MODE = 'live';
+export const VISUALIZER_3D_RIG_ENERGIES = Object.freeze(['calm', 'normal', 'wild']);
+export const DEFAULT_VISUALIZER_3D_RIG_ENERGY = 'normal';
 export const VISUALIZER_3D_SAVED_MAX = 64;
 export const VISUALIZER_3D_HIDDEN_MAX = 256;
 const MODEL3D_QUERY_MAX = 120;
@@ -619,7 +781,9 @@ function choiceOrShuffle(value, list, fallback) {
 /** The 3D sources searched: known ids, each once, in the canonical order, never none. */
 export function normalizeVisualizer3dSources(value) {
   if (!Array.isArray(value)) return DEFAULT_VISUALIZER_3D_SOURCES.slice();
-  const out = VISUALIZER_3D_SOURCES.filter((id) => value.includes(id));
+  // An old 'pack' choice keeps its models: they are Built-in now.
+  const ids = value.map((id) => (typeof id === 'string' && Object.hasOwn(LEGACY_3D_SOURCES, id) ? LEGACY_3D_SOURCES[id] : id));
+  const out = VISUALIZER_3D_SOURCES.filter((id) => ids.includes(id));
   return out.length ? out : DEFAULT_VISUALIZER_3D_SOURCES.slice();
 }
 function boundedPercent(value, min, max, step, fallback) {
@@ -632,19 +796,28 @@ function boundedPercent(value, min, max, step, fallback) {
 export function normalizeVisualizer3dOpacity(value) {
   return boundedPercent(value, VISUALIZER_3D_OPACITY_MIN, VISUALIZER_3D_OPACITY_MAX, VISUALIZER_3D_OPACITY_STEP, DEFAULT_VISUALIZER_3D_OPACITY);
 }
-/** One saved 3D model ({ id, source, title, url, format, identifier }), or null. */
+/** The Model Scale: 35..120 percent in steps of 5 (else 75). */
+export function normalizeVisualizer3dScale(value) {
+  return boundedPercent(value, VISUALIZER_3D_SCALE_MIN, VISUALIZER_3D_SCALE_MAX, VISUALIZER_3D_SCALE_STEP, DEFAULT_VISUALIZER_3D_SCALE);
+}
+/** One saved 3D model ({ id, source, title, url, format, identifier }, and
+ *  animated: true for a rigged one), or null. */
 function normalizeModel3d(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const id = boundedText(value.id, 200);
-  const source = typeof value.source === 'string' ? value.source : '';
+  const given = typeof value.source === 'string' ? value.source : '';
+  const source = Object.hasOwn(LEGACY_3D_SOURCES, given) ? LEGACY_3D_SOURCES[given] : given;
   if (!id || !MODEL3D_SAVED_SOURCES.includes(source)) return null;
   const url = boundedText(value.url, 1024);
   if (url && !/^https:\/\//.test(url)) return null;
   const title = typeof value.title === 'string' ? value.title.trim().slice(0, 160) : '';
-  const format = MODEL3D_FORMATS.includes(value.format) ? value.format : (source === 'builtin' ? 'builtin' : 'glb');
-  return {
+  // A bundled model (id pack:...) is a .glb file even under Built-in.
+  const format = MODEL3D_FORMATS.includes(value.format) ? value.format : (source === 'builtin' && !id.startsWith('pack:') ? 'builtin' : 'glb');
+  const model = {
     id, source, title: title || id, url, format, identifier: boundedText(value.identifier, 200),
   };
+  if (value.animated === true) model.animated = true;
+  return model;
 }
 /** My 3D Models: well-formed, each id once, oldest first, at most 64. */
 export function normalizeVisualizer3dSaved(value) {
@@ -682,6 +855,11 @@ function visualizer3dFields(value) {
     visualizer3dPool: VISUALIZER_3D_POOLS.includes(value.visualizer3dPool) ? value.visualizer3dPool : 'search',
     visualizer3dBars: VISUALIZER_3D_BARS.includes(bars) ? bars : DEFAULT_VISUALIZER_3D_BARS,
     visualizer3dOpacity: normalizeVisualizer3dOpacity(value.visualizer3dOpacity),
+    visualizer3dScale: normalizeVisualizer3dScale(value.visualizer3dScale),
+    visualizer3dPlacement: choiceOrShuffle(value.visualizer3dPlacement, VISUALIZER_3D_PLACEMENTS, DEFAULT_VISUALIZER_3D_PLACEMENT),
+    visualizer3dBlend: choiceOrShuffle(value.visualizer3dBlend, VISUALIZER_3D_BLENDS, DEFAULT_VISUALIZER_3D_BLEND),
+    visualizer3dRigMode: choiceOrShuffle(value.visualizer3dRigMode, VISUALIZER_3D_RIG_MODES, DEFAULT_VISUALIZER_3D_RIG_MODE),
+    visualizer3dRigEnergy: choiceOrShuffle(value.visualizer3dRigEnergy, VISUALIZER_3D_RIG_ENERGIES, DEFAULT_VISUALIZER_3D_RIG_ENERGY),
     visualizer3dQuery: typeof value.visualizer3dQuery === 'string' ? value.visualizer3dQuery.trim().slice(0, MODEL3D_QUERY_MAX) : '',
     visualizer3dSaved: normalizeVisualizer3dSaved(value.visualizer3dSaved),
     visualizer3dHidden: normalizeVisualizer3dHidden(value.visualizer3dHidden),
@@ -692,6 +870,175 @@ function normalizeFxTiming(value) {
   if (value === 'scene') return 'scene';
   const bars = Number(value);
   return VISUALIZER_FX_TIMINGS.includes(bars) ? bars : DEFAULT_VISUALIZER_FX_TIMING;
+}
+
+/* ---- Shows (show upgrade phase 3, visualizer/shows.js) ----
+   A Show bundles the creative pipeline only: scene shuffle, drift, color
+   travel, effects, overlays, Clip Scenes and 3D Overlays with their bar
+   cadences. Never the user's own lists (favorites, saved clips and models,
+   hidden ids, saved sets), quality, frame rate, brightness, the buttons,
+   the shortcuts, the Track Toast or the beat flash. Everything is off or
+   'custom' by default, so nothing changes until a Show is chosen. */
+export const VISUALIZER_SHOW_CUSTOM_ID = 'custom';
+export const VISUALIZER_SHOW_BUILTIN_IDS = Object.freeze(['chill_ambient', 'club_wild', 'retro_vj', 'showcase_3d', 'pure_psychedelic']);
+export const VISUALIZER_SHOW_CUSTOM_MAX = 24;
+export const VISUALIZER_SHOW_SIGNATURES_MAX = 128;
+export const VISUALIZER_SHOW_NAME_MAX = 48;
+export const VISUALIZER_SHOW_SIGNATURE_KEY_MAX = 180;
+export const VISUALIZER_SHOW_SHUFFLE_CADENCES = Object.freeze(['track', 'bars16', 'bars32', 'bars64', 'min2', 'min5']);
+export const DEFAULT_VISUALIZER_SHOW_SHUFFLE_CADENCE = 'track';
+export const VISUALIZER_SHOW_SOURCE_KINDS = Object.freeze(['radio', 'browser', 'local', 'audiobook', 'other']);
+export const VISUALIZER_SHOW_SOURCE_NONE = 'none';
+export const DEFAULT_VISUALIZER_SHOW_SOURCE_MAP = Object.freeze({
+  radio: 'chill_ambient', browser: 'club_wild', local: 'pure_psychedelic', audiobook: 'chill_ambient', other: 'none',
+});
+const CUSTOM_SHOW_ID = /^custom[_:][a-z0-9][a-z0-9_-]{0,39}$/;
+
+/** The settings a Show holds, each with its normalizer (the same ones
+ *  normalizeVisualizerExtras uses, so a Show never stores anything else). */
+const SHOW_FIELD_NORMALIZERS = Object.freeze({
+  visualizerShuffle: (v) => v === true,
+  visualizerShufflePool: (v) => (VISUALIZER_SHUFFLE_POOLS.includes(v) ? v : 'all'),
+  visualizerShuffleCost: (v) => (VISUALIZER_SHUFFLE_COSTS.includes(v) ? v : DEFAULT_VISUALIZER_SHUFFLE_COST),
+  visualizerShuffleBars: (v) => (VISUALIZER_SHUFFLE_BARS.includes(Number(v)) ? Number(v) : DEFAULT_VISUALIZER_SHUFFLE_BARS),
+  visualizerDrift: (v) => v !== false,
+  visualizerColorTravel: (v) => v !== false,
+  visualizerFx: (v) => v === true,
+  visualizerFxShuffle: (v) => v !== false,
+  visualizerFxIntensity: (v) => (VISUALIZER_FX_INTENSITIES.includes(v) ? v : DEFAULT_VISUALIZER_FX_INTENSITY),
+  visualizerFxTiming: normalizeFxTiming,
+  visualizerFxSet: normalizeVisualizerFxSet,
+  visualizerFxPool: (v) => (VISUALIZER_FX_POOLS.includes(v) ? v : 'all'),
+  visualizerFxDensity: (v) => (VISUALIZER_FX_DENSITIES.includes(v) ? v : 'normal'),
+  visualizerOverlays: (v) => v === true,
+  visualizerOverlayShuffle: (v) => v !== false,
+  visualizerOverlayDensity: (v) => (VISUALIZER_OVERLAY_DENSITIES.includes(v) ? v : 'normal'),
+  visualizerOverlayTiming: normalizeVisualizerOverlayTiming,
+  visualizerOverlaySetAll: normalizeVisualizerOverlaySet,
+  visualizerOverlayGlow: (v) => v === true,
+  visualizerOverlayPool: (v) => (VISUALIZER_OVERLAY_POOLS.includes(v) ? v : 'all'),
+  visualizerOverlayMotion: normalizeVisualizerOverlayMotion,
+  visualizerClipMode: (v) => (VISUALIZER_CLIP_MODES.includes(v) ? v : DEFAULT_VISUALIZER_CLIP_MODE),
+  visualizerClipStyle: normalizeVisualizerClipStyle,
+  visualizerClipBars: (v) => (VISUALIZER_CLIP_BARS.includes(Number(v)) ? Number(v) : DEFAULT_VISUALIZER_CLIP_BARS),
+  visualizerClipBlend: normalizeVisualizerClipBlend,
+  visualizerClipBlendAmount: normalizeVisualizerClipBlendAmount,
+  visualizerClipFit: normalizeVisualizerClipFit,
+  visualizerClipMask: normalizeVisualizerClipMask,
+  visualizerClipTransition: normalizeVisualizerClipTransition,
+  visualizerClipLoop: normalizeVisualizerClipLoop,
+  visualizerConductorMode: normalizeVisualizerConductorMode,
+  visualizerConductorLayers: normalizeVisualizerConductorLayers,
+  visualizer3dOn: (v) => v === true,
+  visualizer3dStyle: (v) => choiceOrShuffle(v, VISUALIZER_3D_STYLES, 'chrome'),
+  visualizer3dDance: (v) => choiceOrShuffle(v, VISUALIZER_3D_DANCES, 'shuffle'),
+  visualizer3dMorph: (v) => choiceOrShuffle(v, VISUALIZER_3D_MORPHS, 'pulse'),
+  visualizer3dBars: (v) => (VISUALIZER_3D_BARS.includes(Number(v)) ? Number(v) : DEFAULT_VISUALIZER_3D_BARS),
+  visualizer3dOpacity: normalizeVisualizer3dOpacity,
+  visualizer3dScale: normalizeVisualizer3dScale,
+  visualizer3dPlacement: (v) => choiceOrShuffle(v, VISUALIZER_3D_PLACEMENTS, DEFAULT_VISUALIZER_3D_PLACEMENT),
+  visualizer3dBlend: (v) => choiceOrShuffle(v, VISUALIZER_3D_BLENDS, DEFAULT_VISUALIZER_3D_BLEND),
+  visualizer3dRigMode: (v) => choiceOrShuffle(v, VISUALIZER_3D_RIG_MODES, DEFAULT_VISUALIZER_3D_RIG_MODE),
+  visualizer3dRigEnergy: (v) => choiceOrShuffle(v, VISUALIZER_3D_RIG_ENERGIES, DEFAULT_VISUALIZER_3D_RIG_ENERGY),
+});
+/** The setting keys a Show holds, in a fixed order. */
+export const VISUALIZER_SHOW_SETTING_KEYS = Object.freeze(Object.keys(SHOW_FIELD_NORMALIZERS));
+
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** A Show's settings: every key of VISUALIZER_SHOW_SETTING_KEYS, normalized
+ *  (a missing one: its default); anything else dropped. */
+export function normalizeVisualizerShowSettings(value) {
+  const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const out = {};
+  for (const key of VISUALIZER_SHOW_SETTING_KEYS) {
+    out[key] = SHOW_FIELD_NORMALIZERS[key](Object.hasOwn(source, key) ? source[key] : undefined);
+  }
+  return out;
+}
+
+/** A Show's name: printable, single spaces, trimmed, at most 48 characters ('' for none). */
+export function normalizeVisualizerShowName(value) {
+  if (typeof value !== 'string') return '';
+  let text = '';
+  for (const char of value) {
+    const code = char.codePointAt(0);
+    text += code < 32 || (code >= 127 && code < 160) ? ' ' : char;
+  }
+  return [...text.replace(/\s+/g, ' ').trim()].slice(0, VISUALIZER_SHOW_NAME_MAX).join('').trim();
+}
+
+export const isVisualizerCustomShowId = (value) => typeof value === 'string' && CUSTOM_SHOW_ID.test(value);
+
+/** The saved custom Shows: { id, name, settings }, each id once, at most 24. */
+export function normalizeVisualizerShowsCustom(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of value) {
+    if (out.length >= VISUALIZER_SHOW_CUSTOM_MAX) break;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const name = normalizeVisualizerShowName(item.name);
+    if (!isVisualizerCustomShowId(item.id) || seen.has(item.id) || !name) continue;
+    seen.add(item.id);
+    out.push({ id: item.id, name, settings: normalizeVisualizerShowSettings(item.settings) });
+  }
+  return out;
+}
+
+/** A Show id that exists: a built-in one, or one of `customs` (ids). */
+function knownShow(value, customIds) {
+  return typeof value === 'string' && (VISUALIZER_SHOW_BUILTIN_IDS.includes(value) || customIds.has(value));
+}
+
+/** A key of a pinned track: printable, at most 180 characters ('' for none). */
+export function normalizeVisualizerShowSignatureKey(value) {
+  if (typeof value !== 'string' || value.length > 4 * VISUALIZER_SHOW_SIGNATURE_KEY_MAX) return '';
+  let out = '';
+  for (const char of value) {
+    const code = char.codePointAt(0);
+    out += code < 32 || (code >= 127 && code < 160) ? ' ' : char;
+  }
+  out = out.trim();
+  if (!out || out.length > VISUALIZER_SHOW_SIGNATURE_KEY_MAX || UNSAFE_OBJECT_KEYS.has(out)) return '';
+  return out;
+}
+
+/** Every visualizerShow* setting, normalized (normalizeVisualizerExtras). */
+function visualizerShowFields(value) {
+  const customs = normalizeVisualizerShowsCustom(value.visualizerShowsCustom);
+  const ids = new Set(customs.map((show) => show.id));
+  const pool = Array.isArray(value.visualizerShowShufflePool)
+    ? [...new Set(value.visualizerShowShufflePool.filter((id) => knownShow(id, ids)))]
+    : VISUALIZER_SHOW_BUILTIN_IDS.slice();
+  const mapIn = value.visualizerShowSourceMap && typeof value.visualizerShowSourceMap === 'object' && !Array.isArray(value.visualizerShowSourceMap)
+    ? value.visualizerShowSourceMap : {};
+  const sourceMap = {};
+  for (const kind of VISUALIZER_SHOW_SOURCE_KINDS) {
+    const wanted = Object.hasOwn(mapIn, kind) ? mapIn[kind] : undefined;
+    sourceMap[kind] = wanted === VISUALIZER_SHOW_SOURCE_NONE || knownShow(wanted, ids) ? wanted : DEFAULT_VISUALIZER_SHOW_SOURCE_MAP[kind];
+  }
+  const pins = [];
+  const sigIn = value.visualizerShowSignatures;
+  if (sigIn && typeof sigIn === 'object' && !Array.isArray(sigIn)) {
+    for (const [key, show] of Object.entries(sigIn)) {
+      const clean = normalizeVisualizerShowSignatureKey(key);
+      if (clean && clean === key && !UNSAFE_OBJECT_KEYS.has(key) && knownShow(show, ids)) pins.push([key, show]);
+    }
+  }
+  return {
+    visualizerShow: knownShow(value.visualizerShow, ids) ? value.visualizerShow : VISUALIZER_SHOW_CUSTOM_ID,
+    visualizerShowsCustom: customs,
+    visualizerShowShuffle: value.visualizerShowShuffle === true,
+    visualizerShowShufflePool: pool,
+    visualizerShowShuffleCadence: VISUALIZER_SHOW_SHUFFLE_CADENCES.includes(value.visualizerShowShuffleCadence)
+      ? value.visualizerShowShuffleCadence : DEFAULT_VISUALIZER_SHOW_SHUFFLE_CADENCE,
+    visualizerShowAutoSource: value.visualizerShowAutoSource === true,
+    visualizerShowSourceMap: sourceMap,
+    visualizerShowSignatureOn: value.visualizerShowSignatureOn === true,
+    // The newest pins kept (the object's order: oldest first).
+    visualizerShowSignatures: Object.fromEntries(pins.slice(-VISUALIZER_SHOW_SIGNATURES_MAX)),
+  };
 }
 
 /** The Visualizer settings added with the side panel, shuffle, favourites
@@ -750,6 +1097,14 @@ function normalizeFxTiming(value) {
  *    visualizerClipStyle      the clips' look (VISUALIZER_CLIP_STYLES or 'shuffle')
  *    visualizerClipFit        the clips' framing (VISUALIZER_CLIP_FITS or
  *                             'shuffle', default 'fill')
+ *    visualizerClipMask       Blend's silhouette mask: 'off' (default) |
+ *                             'luma' | 'motion' | 'invert' | 'shuffle'
+ *    visualizerClipTransition how clips change: 'smooth' (default) |
+ *                             'static' | 'cut' | 'shuffle'
+ *    visualizerClipLoop       Bar-Locked Loops: 'off' (default) | 1 | 2 | 4
+ *                             bars | 'shuffle'
+ *    visualizerConductorMode  the Conductor: 'off' (default) | 'subtle' | 'full'
+ *    visualizerConductorLayers  the layers it plays (default all five)
  *    visualizerClipSources    the sources searched (normalizeVisualizerClipSources)
  *    visualizerClipSource     the same for earlier releases: the one source,
  *                             or 'all' (default)
@@ -758,9 +1113,29 @@ function normalizeFxTiming(value) {
  *    visualizerClipSaved      My Clips (normalizeVisualizerClipSaved)
  *    visualizerClipHidden     clip ids hidden by hand
  *    visualizerClipBars       2 | 4 | 8 | 16 | 32 bars between clips
+ *    visualizerHudAutoHide    seconds before the buttons over the picture and
+ *                             the pointer hide: 0 (never) | 2 | 3 (default) | 5
+ *    visualizerDblClickFullscreen  a double click on the picture: full
+ *                             screen (default on)
+ *    visualizerVjKeys         the VJ keyboard shortcuts (default on)
+ *    visualizerVjQuantize     when they land: 'immediate' | 'beat' |
+ *                             'downbeat' (default)
  *    visualizer3d*            3D Overlays (visualizer3dFields): on, sources,
  *                             look, dance, morph, pool, bars, strength,
- *                             query, My 3D Models, hidden ids */
+ *                             query, My 3D Models, hidden ids
+ *    visualizerAudioTap       where the visuals hear the sound: 'pre' (before
+ *                             the EQ, default) | 'post' (after it)
+ *    visualizerReactivity     how strongly the picture reacts, 50..150 percent
+ *                             (default 100)
+ *    visualizerMoodLock       the Energy lock: 'auto' (default) | 'calm' |
+ *                             'steady' | 'energetic'
+ *    visualizerAudioOffsetMs  the beat grid moved later by 0..300 ms
+ *                             (default 0)
+ *    visualizerShow*          Shows (visualizerShowFields): the chosen Show
+ *                             ('custom' by default), saved Shows, Show
+ *                             Shuffle (off) with its pool and cadence,
+ *                             Source Auto-Pick (off) and its map, pinned
+ *                             Shows per track (off) */
 export function normalizeVisualizerExtras(source = {}) {
   const value = source || {};
   const bars = Number(value.visualizerShuffleBars);
@@ -812,6 +1187,26 @@ export function normalizeVisualizerExtras(source = {}) {
     visualizerClipBlend: normalizeVisualizerClipBlend(value.visualizerClipBlend),
     visualizerClipBlendAmount: normalizeVisualizerClipBlendAmount(value.visualizerClipBlendAmount),
     visualizerClipFit: normalizeVisualizerClipFit(value.visualizerClipFit),
+    visualizerClipMask: normalizeVisualizerClipMask(value.visualizerClipMask),
+    visualizerClipTransition: normalizeVisualizerClipTransition(value.visualizerClipTransition),
+    visualizerClipLoop: normalizeVisualizerClipLoop(value.visualizerClipLoop),
+    visualizerConductorMode: normalizeVisualizerConductorMode(value.visualizerConductorMode),
+    visualizerConductorLayers: normalizeVisualizerConductorLayers(value.visualizerConductorLayers),
+    visualizerHudAutoHide: normalizeVisualizerHudAutoHide(value.visualizerHudAutoHide),
+    visualizerDblClickFullscreen: value.visualizerDblClickFullscreen !== false,
+    visualizerVjKeys: value.visualizerVjKeys !== false,
+    visualizerVjQuantize: normalizeVisualizerVjQuantize(value.visualizerVjQuantize),
+    visualizerToastMode: normalizeVisualizerToastMode(value.visualizerToastMode),
+    visualizerToastPosition: normalizeVisualizerToastPosition(value.visualizerToastPosition),
+    visualizerToastTiming: normalizeVisualizerToastTiming(value.visualizerToastTiming),
+    visualizerToastDuration: normalizeVisualizerToastDuration(value.visualizerToastDuration),
+    visualizerToastStyle: normalizeVisualizerToastStyle(value.visualizerToastStyle),
+    visualizerToastArt: value.visualizerToastArt !== false,
+    visualizerAudioTap: normalizeVisualizerAudioTap(value.visualizerAudioTap),
+    visualizerReactivity: normalizeVisualizerReactivity(value.visualizerReactivity),
+    visualizerMoodLock: normalizeVisualizerMoodLock(value.visualizerMoodLock),
+    visualizerAudioOffsetMs: normalizeVisualizerAudioOffsetMs(value.visualizerAudioOffsetMs),
     ...visualizer3dFields(value),
+    ...visualizerShowFields(value),
   };
 }

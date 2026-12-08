@@ -46,7 +46,7 @@ import {
 } from './overlay-catalog.js';
 import { OVERLAY_PATTERNS, STROBE_SYNCS, patternValues } from './overlay-patterns.js';
 import { applyDrift } from './drift.js';
-import { createOverlaySyncGrid } from './overlay-sync.js';
+import { createOverlaySyncGrid, overlayTriggerRaw } from './overlay-sync.js';
 import { overlayDriftPlan, overlayDriftScale } from './overlay-drift.js';
 import {
   OVERLAY_MOTION_MODES, motionUv, overlayMotion, quantiseMotion,
@@ -253,13 +253,14 @@ export function createFlashGate({
       if (!slot) return { live: false, count: 0, age: 99 };
       const r = reactor();
       const at = now();
-      const raw = r?.getTrigger ? r.getTrigger(type) : null;
+      const reading = music && (type === 'beat' || type === 'bar') ? music() : null;
+      const raw = overlayTriggerRaw(slot, type, reading, r); // beat and bar: the musical clock's while it leads (overlay-sync.js)
       if (raw) {
         if (slot.raw === null || !raw.live || raw.count < slot.raw) slot.raw = raw.count;
         else if (raw.count !== slot.raw) {
           slot.raw = raw.count;
           stats.hits += 1;
-          if (grid && !grid.admits(type, music(), at)) stats.offGrid += 1;
+          if (grid && !grid.admits(type, reading || music(), at, slot.source === 'clock')) stats.offGrid += 1;
           else if (admit(at)) { slot.count += 1; slot.at = at; }
         }
       }
@@ -273,9 +274,9 @@ export function createFlashGate({
       return Number.isFinite(value) ? value : 0;
     },
     getClock: now,
-    getBeatClock() {
-      const r = reactor();
-      return r?.getBeatClock ? r.getBeatClock() : now() * 2;
+    getBeatClock() { // the spliced beat count (music().beats) the scenes get; the Beat Reactor's own without one
+      const r = reactor(), beats = music ? Number(music()?.beats) : Number.NaN;
+      return Number.isFinite(beats) ? beats : (r?.getBeatClock ? r.getBeatClock() : now() * 2);
     },
     /** The analysis, its bins slew-limited (slewAnalysis): Spectrum reads it. */
     getAnalysis() {

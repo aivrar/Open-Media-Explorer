@@ -42,6 +42,19 @@ export const VISUAL_ANALYSER_SETTINGS = Object.freeze({
   smoothingTimeConstant: 0,
 });
 
+/* Where the visual tap listens (setVisualTapMode):
+     'pre'   the graph's input, before the preamp, the pass filters and the EQ
+             bands, so the user's EQ never colors the visuals (the default)
+     'post'  the dry + wet sum, exactly what the EQ analyser hears
+   The EQ analyser itself (graph.analyser: verifySignal, getAnalyserData) is
+   always post-EQ, whichever is chosen. */
+export const VISUAL_TAP_MODES = Object.freeze(['pre', 'post']);
+export const DEFAULT_VISUAL_TAP_MODE = 'pre';
+
+export function normalizeVisualTapMode(value) {
+  return VISUAL_TAP_MODES.includes(value) ? value : DEFAULT_VISUAL_TAP_MODE;
+}
+
 function clamp(value, minimum, maximum) {
   const number = Number(value);
   if (!Number.isFinite(number)) return 0;
@@ -120,6 +133,7 @@ export class AudioEngine {
     this.loudnessEnabled = false;
     this.sourceNodes = new Map();
     this.levellingNodes = new Map();
+    this.visualTapMode = DEFAULT_VISUAL_TAP_MODE;
     this.curve = normalizeEqCurve(null);
     this.bypassed = this.curve.bypassed;
     this.state = 'idle';
@@ -596,19 +610,31 @@ export class AudioEngine {
     if (!element || !this.graph || !this.context || this.fatal || this.externalReason) return null;
     if (this.state !== 'ready' || !this.isRunning() || !this.isAttached(element)) return null;
     if (this.graph.visual) return this.graph.visual;
+    let tap = null;
+    const connected = [];
     try {
-      const tap = this.context.createAnalyser();
+      tap = this.context.createAnalyser();
       tap.fftSize = VISUAL_ANALYSER_SETTINGS.fftSize;
       // min first: each assignment must keep min < max (defaults -100 / -30).
       tap.minDecibels = VISUAL_ANALYSER_SETTINGS.minDecibels;
       tap.maxDecibels = VISUAL_ANALYSER_SETTINGS.maxDecibels;
       tap.smoothingTimeConstant = VISUAL_ANALYSER_SETTINGS.smoothingTimeConstant;
-      // Fed exactly like the EQ analyser (dry + wet sum); no output connection.
-      this.graph.dry.connect(tap);
-      this.graph.wet.connect(tap);
+      // Pre-EQ: the input; post-EQ: fed exactly like the EQ analyser (dry +
+      // wet sum). No output connection either way.
+      const from = this.visualTapMode === 'post' ? [this.graph.dry, this.graph.wet] : [this.graph.input];
+      for (const node of from) {
+        node.connect(tap);
+        connected.push(node);
+      }
       this.graph.visual = tap;
+      this.graph.visualFrom = from;
       return tap;
     } catch (_) {
+      if (tap) {
+        for (const node of connected) {
+          try { node.disconnect(tap); } catch (__) {}
+        }
+      }
       return null;
     }
   }
@@ -618,13 +644,31 @@ export class AudioEngine {
   releaseVisualTap() {
     const tap = this.graph?.visual;
     if (!tap) return;
+    const from = this.graph.visualFrom || [this.graph.dry, this.graph.wet];
     this.graph.visual = null;
-    try { this.graph.dry.disconnect(tap); } catch (_) {}
-    try { this.graph.wet.disconnect(tap); } catch (_) {}
+    this.graph.visualFrom = null;
+    for (const node of from) {
+      try { node.disconnect(tap); } catch (_) {}
+    }
   }
+
+  /** Where the visual tap listens: 'pre' (before the preamp and EQ, the
+   *  default) or 'post' (after them, like the EQ analyser). A change lets go
+   *  of the current tap; the next visualTapFor() makes one at the new point
+   *  (a new node, so audio-signal.js counts a gap: tapVersion). */
+  setVisualTapMode(mode) {
+    const next = normalizeVisualTapMode(mode);
+    if (next === this.visualTapMode) return next;
+    this.visualTapMode = next;
+    this.releaseVisualTap();
+    return next;
+  }
+
+  getVisualTapMode() { return this.visualTapMode; }
 
   async destroy() {
     this._cancelIdleSuspend();
+    this.releaseVisualTap();
     for (const [element, { source, onActive }] of this.sourceNodes) {
       for (const name of ACTIVE_MEDIA_EVENTS) element.removeEventListener?.(name, onActive);
       for (const name of IDLE_MEDIA_EVENTS) element.removeEventListener?.(name, this.onMediaIdle);

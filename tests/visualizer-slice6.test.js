@@ -1075,8 +1075,10 @@ test('the side panel: each section has a title button that folds it and says wha
   const heads = controls.sectionHeads;
   const bodies = controls.sectionBodies;
   for (const [index, name] of ['Scene', 'Shuffle', 'Effects', 'Overlays', 'Picture'].entries()) assert.ok(titleOf(heads[index]).startsWith(name), name);
-  // Clip Scenes is made after Picture (shown after Scene in the panel): it comes sixth here; 3D Overlays seventh.
-  assert.equal(heads.length, 7);
+  // Clip Scenes is made after Picture (shown after Scene in the panel): it comes sixth here; 3D Overlays seventh;
+  // Stage & VJ Controls (vj-controls.js) eighth, last in the panel too.
+  assert.equal(heads.length, 8);
+  assert.ok(titleOf(heads[7]).startsWith('Stage & VJ Controls'));
   assert.equal(titleOf(heads[5]), 'Clip Scenes Off');
   assert.equal(titleOf(heads[6]), '3D Overlays Off');
   for (const [index, head] of heads.entries()) {

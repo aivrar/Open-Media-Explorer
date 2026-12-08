@@ -10,14 +10,18 @@
  * bounds: every view is checked first and a clean Error is thrown.
  */
 
+import { MAX_MODEL3D_BONES, rigBoneKey } from './model3d-rig.js';
+
 /** Most triangles drawn: bigger meshes keep every n-th triangle. */
 export const MAX_MODEL3D_TRIANGLES = 80000;
+/** Most key frames read per track of a baked clip. */
+const MAX_ANIMATION_KEYS = 4096;
 
 const DRACO_MESSAGE = 'Compressed Draco GLB is not supported.';
 const GLB_MAGIC = 0x46546c67;
 const CHUNK_JSON = 0x4e4f534a;
 const CHUNK_BIN = 0x004e4942;
-const COMPONENTS = Object.freeze({ SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 });
+const COMPONENTS = Object.freeze({ SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 });
 const COMPONENT_BYTES = Object.freeze({ 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 });
 const MAX_NODE_DEPTH = 64;
 
@@ -72,10 +76,17 @@ function fillMissingUvs(positions, uvs, missing, triangles) {
 /**
  * The common shape of every model: `positions` (Float32Array, 3 per vertex,
  * 3 vertices per triangle), optional `normals` (same length), optional `uvs`
- * (2 per vertex), `color` [r, g, b] (0..1) and `textureBlob`.
+ * (2 per vertex), `color` [r, g, b] (0..1) and `textureBlob`. Optional per
+ * vertex: `colors` (3 each, 0..1), `joints` and `weights` (4 each, a skin):
+ * kept with their triangles, and on the mesh only when given.
  */
-export function normalizeMesh({
-  positions, normals = null, uvs = null, color = null, textureBlob = null,
+export function normalizeMesh(input = {}) {
+  return normalizeMeshWithTransform(input).mesh;
+}
+
+/** normalizeMesh, and the transform it applied: v' = scale * (v - center). */
+function normalizeMeshWithTransform({
+  positions, normals = null, uvs = null, color = null, textureBlob = null, colors = null, joints = null, weights = null,
 } = {}) {
   if (!positions || typeof positions.length !== 'number') throw new Error('The model has no vertices.');
   const triangles = Math.floor(positions.length / 9);
@@ -88,6 +99,10 @@ export function normalizeMesh({
   const hasUvs = Boolean(uvs && uvs.length >= triangles * 6);
   const nrm = new Float32Array(keep * 9);
   const uv = hasUvs ? new Float32Array(keep * 6) : null;
+  const rgb3 = colors && colors.length >= triangles * 9 ? new Float32Array(keep * 9) : null;
+  const skinned = Boolean(joints && weights && joints.length >= triangles * 12 && weights.length >= triangles * 12);
+  const jnt = skinned ? new Float32Array(keep * 12) : null;
+  const wgt = skinned ? new Float32Array(keep * 12) : null;
   let kept = 0;
   for (let out = 0; out < keep; out += 1) {
     const from = Math.min(triangles - 1, Math.floor(out * stride));
@@ -101,6 +116,13 @@ export function normalizeMesh({
       if (uv) {
         uv[dst * 2] = finite(Number(uvs[src * 2]));
         uv[dst * 2 + 1] = finite(Number(uvs[src * 2 + 1]));
+      }
+      if (rgb3) for (let axis = 0; axis < 3; axis += 1) rgb3[dst * 3 + axis] = Math.max(0, Math.min(1, finite(Number(colors[src * 3 + axis]))));
+      if (skinned) {
+        for (let k = 0; k < 4; k += 1) {
+          jnt[dst * 4 + k] = finite(Number(joints[src * 4 + k]));
+          wgt[dst * 4 + k] = finite(Number(weights[src * 4 + k]));
+        }
       }
     }
     const at = kept * 9;
@@ -157,7 +179,7 @@ export function normalizeMesh({
   const rgb = Array.isArray(color) || ArrayBuffer.isView(color)
     ? [0, 1, 2].map((at) => Math.max(0, Math.min(1, finite(Number(color[at])))))
     : null;
-  return {
+  const mesh = {
     positions: pos,
     normals: nrm.subarray(0, count * 3),
     uvs: uv ? uv.subarray(0, count * 2) : sphericalUvs(pos, count),
@@ -167,6 +189,15 @@ export function normalizeMesh({
     hasColor: Boolean(rgb),
     textureBlob: textureBlob || null,
   };
+  if (rgb3) {
+    mesh.colors = rgb3.subarray(0, count * 3);
+    mesh.hasColor = true;
+  }
+  if (skinned) {
+    mesh.joints = jnt.subarray(0, count * 4);
+    mesh.weights = wgt.subarray(0, count * 4);
+  }
+  return { mesh, center: [cx, cy, cz], scale };
 }
 
 /* ---------------- STL ---------------- */
@@ -467,16 +498,23 @@ export function parseGltfParts({ json, buffers = [], images = {} } = {}) {
     if (!node || depth > MAX_NODE_DEPTH || seen.has(index)) throw new Error('The model scene tree is damaged.');
     seen.add(index);
     const world = multiply(parent, nodeMatrix(node));
-    if (Number.isInteger(node.mesh)) drawn.push({ mesh: node.mesh, matrix: world });
+    if (Number.isInteger(node.mesh)) drawn.push({ mesh: node.mesh, matrix: world, skin: node.skin });
     for (const child of Array.isArray(node.children) ? node.children : []) visit(child, world, depth + 1);
   };
   for (const root of roots) visit(root, identity(), 0);
   if (!nodes.length && !scenes.length && Array.isArray(json.meshes)) json.meshes.forEach((_, index) => drawn.push({ mesh: index, matrix: identity() }));
 
+  // The first skin (none when it is missing, damaged or too large: the
+  // model then shows unmoving, as before).
+  const skin = readSkin(json, nodes, readAccessor);
+
   // Count triangles without expanding indices or reading unused vertices.
   const parts = [];
   let total = 0;
-  for (const { mesh: meshIndex, matrix } of drawn) {
+  for (const { mesh: meshIndex, matrix: nodeWorld, skin: skinIndex } of drawn) {
+    // A skinned mesh sits in the skin's space: its node's own place is not used.
+    const skinned = Boolean(skin) && skinIndex === 0;
+    const matrix = skinned ? identity() : nodeWorld;
     const mesh = json.meshes?.[meshIndex];
     for (const primitive of Array.isArray(mesh?.primitives) ? mesh.primitives : []) {
       const mode = primitive?.mode ?? 4;
@@ -488,7 +526,7 @@ export function parseGltfParts({ json, buffers = [], images = {} } = {}) {
       const corners = order?.count ?? pos.count;
       const count = mode === 4 ? Math.floor(corners / 3) : corners - 2;
       if (count <= 0) continue;
-      parts.push({ primitive, mode, pos, order, matrix, count, end: total + count });
+      parts.push({ primitive, mode, pos, order, matrix, count, end: total + count, skinned });
       total += count;
     }
   }
@@ -500,9 +538,14 @@ export function parseGltfParts({ json, buffers = [], images = {} } = {}) {
   const uvs = parts.some(({ primitive }) => Number.isInteger(primitive.attributes.TEXCOORD_0)) ? new Float32Array(keep * 6) : null;
   // Triangles of a part without texture coordinates when another part has them.
   const noUvs = uvs ? new Uint8Array(keep) : null;
+  // Each part's own material color (several colors: kept per vertex).
+  const colors = new Float32Array(keep * 9);
+  const partColors = [];
+  const joints = skin ? new Float32Array(keep * 12) : null;
+  const weights = skin ? new Float32Array(keep * 12) : null;
   let written = 0;
   let material = null;
-  for (const { primitive, mode, pos, order, matrix, count, end } of parts) {
+  for (const { primitive, mode, pos, order, matrix, count, end, skinned } of parts) {
     if (Math.floor(written * stride) >= end) continue;
     const { NORMAL, TEXCOORD_0 } = primitive.attributes;
     const nrm = Number.isInteger(NORMAL) ? readAccessor(NORMAL, 3) : null;
@@ -510,6 +553,9 @@ export function parseGltfParts({ json, buffers = [], images = {} } = {}) {
     if ((nrm && nrm.count !== pos.count) || (tex && tex.count !== pos.count)) throw new Error('The model attribute count does not match its vertices.');
     const { values: nm, reflected } = normalMatrix(matrix);
     if (material === null && Number.isInteger(primitive.material)) material = json.materials?.[primitive.material] ?? null;
+    const tint = primitiveColor(json, primitive);
+    partColors.push(tint);
+    const influence = skin && skinned ? skinReaders(primitive, pos.count, readAccessor) : null;
     for (; written < keep; written += 1) {
       const pick = Math.floor(written * stride);
       if (pick >= end) break;
@@ -537,6 +583,8 @@ export function parseGltfParts({ json, buffers = [], images = {} } = {}) {
           uvs[written * 6 + corner * 2] = tex.get(vertex, 0);
           uvs[written * 6 + corner * 2 + 1] = tex.get(vertex, 1);
         }
+        colors[o] = tint.rgb[0]; colors[o + 1] = tint.rgb[1]; colors[o + 2] = tint.rgb[2];
+        if (joints) writeInfluence(joints, weights, written * 12 + corner * 4, influence, vertex, skin.joints.length, !skinned);
       }
     }
   }
@@ -562,9 +610,307 @@ export function parseGltfParts({ json, buffers = [], images = {} } = {}) {
       textureBlob = null; // the shape still shows, untextured
     }
   }
-  const mesh = normalizeMesh({ positions, normals, uvs, color, textureBlob });
+  const first = partColors[0];
+  const several = partColors.some((tint) => tint.glow || tint.rgb.some((value, at) => Math.abs(value - first.rgb[at]) > 1e-3));
+  const { mesh, center, scale } = normalizeMeshWithTransform({
+    positions, normals, uvs, color, textureBlob, colors: several ? colors : null, joints, weights,
+  });
   if (!textureBlob && typeof image?.uri === 'string' && !image.uri.startsWith('data:')) mesh.textureUri = image.uri;
+  if (skin && mesh.joints) {
+    try {
+      mesh.rig = buildRig(json, nodes, skin, center, scale, readAccessor);
+    } catch (_) {
+      mesh.rig = null; // the model still shows, unmoving
+    }
+    if (!mesh.rig) {
+      delete mesh.rig;
+      delete mesh.joints;
+      delete mesh.weights;
+    }
+  }
   return mesh;
+}
+
+/* ---------------- Colors and skins ---------------- */
+
+const unitValue = (value) => Math.max(0, Math.min(1, finite(Number(value))));
+
+/** A primitive's color: its base color (white under a texture, else a soft
+ *  grey when none) lifted by its glow (emissive), and whether it glows. */
+function primitiveColor(json, primitive) {
+  const material = Number.isInteger(primitive?.material) ? json.materials?.[primitive.material] : null;
+  const pbr = material?.pbrMetallicRoughness;
+  const textured = Number.isInteger(pbr?.baseColorTexture?.index);
+  const factor = Array.isArray(pbr?.baseColorFactor) && pbr.baseColorFactor.length >= 3 ? pbr.baseColorFactor : null;
+  const base = factor ? [0, 1, 2].map((at) => unitValue(factor[at])) : (textured ? [1, 1, 1] : [0.86, 0.86, 0.9]);
+  const given = Array.isArray(material?.emissiveFactor) ? material.emissiveFactor : null;
+  const emissive = given ? [0, 1, 2].map((at) => unitValue(given[at])) : [0, 0, 0];
+  return { rgb: base.map((value, at) => Math.min(1, value + emissive[at] * 0.85)), glow: emissive.some((value) => value > 0) };
+}
+
+/** skins[0]: { joints (node indices), ibm (Float64Array, 16 per joint) },
+ *  or null when it is missing, has more than MAX_MODEL3D_BONES joints or is
+ *  damaged. Missing inverse bind matrices are the identity (glTF). */
+function readSkin(json, nodes, readAccessor) {
+  const skin = Array.isArray(json.skins) ? json.skins[0] : null;
+  const joints = Array.isArray(skin?.joints) ? skin.joints : null;
+  if (!joints || !joints.length || joints.length > MAX_MODEL3D_BONES) return null;
+  if (!joints.every((node) => Number.isInteger(node) && node >= 0 && node < nodes.length) || new Set(joints).size !== joints.length) return null;
+  const ibm = new Float64Array(joints.length * 16);
+  for (let joint = 0; joint < joints.length; joint += 1) {
+    for (const at of [0, 5, 10, 15]) ibm[joint * 16 + at] = 1;
+  }
+  if (Number.isInteger(skin.inverseBindMatrices)) {
+    try {
+      const reader = readAccessor(skin.inverseBindMatrices, 16);
+      if (reader.count < joints.length) return null;
+      for (let joint = 0; joint < joints.length; joint += 1) {
+        for (let at = 0; at < 16; at += 1) {
+          const value = reader.get(joint, at);
+          if (!Number.isFinite(value)) return null;
+          ibm[joint * 16 + at] = value;
+        }
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+  return { joints: joints.slice(), ibm };
+}
+
+/** A skinned primitive's JOINTS_0 / WEIGHTS_0 readers, or null (missing or
+ *  not one per vertex: the whole part follows the first joint). */
+function skinReaders(primitive, vertices, readAccessor) {
+  const { JOINTS_0, WEIGHTS_0 } = primitive.attributes;
+  if (!Number.isInteger(JOINTS_0) || !Number.isInteger(WEIGHTS_0)) return null;
+  try {
+    const jointsAt = readAccessor(JOINTS_0, 4);
+    const weightsAt = readAccessor(WEIGHTS_0, 4);
+    if (jointsAt.count !== vertices || weightsAt.count !== vertices) return null;
+    return { jointsAt, weightsAt };
+  } catch (_) {
+    return null;
+  }
+}
+
+/** One vertex's four joints (0..jointCount - 1) and weights (summing to 1)
+ *  at `at`; a skinned vertex with none given or no weight: all on joint 0.
+ *  `rigid`: a part outside the skin (its node's place is already baked in)
+ *  gets no weight at all, so the shader's zero-weight path keeps it still. */
+function writeInfluence(joints, weights, at, influence, vertex, jointCount, rigid = false) {
+  if (rigid) {
+    for (let k = 0; k < 4; k += 1) { joints[at + k] = 0; weights[at + k] = 0; }
+    return;
+  }
+  let sum = 0;
+  for (let k = 0; k < 4; k += 1) {
+    let joint = 0;
+    let weight = 0;
+    if (influence) {
+      joint = Math.round(Number(influence.jointsAt.get(vertex, k)));
+      weight = Number(influence.weightsAt.get(vertex, k));
+      if (!Number.isFinite(weight) || weight < 0 || !Number.isFinite(joint)) weight = 0;
+      joint = Number.isFinite(joint) ? Math.max(0, Math.min(jointCount - 1, joint)) : 0;
+    }
+    joints[at + k] = joint;
+    weights[at + k] = weight;
+    sum += weight;
+  }
+  if (sum > 1e-6) {
+    for (let k = 0; k < 4; k += 1) weights[at + k] /= sum;
+  } else {
+    for (let k = 0; k < 4; k += 1) { joints[at + k] = 0; weights[at + k] = k === 0 ? 1 : 0; }
+  }
+}
+
+function scaling(value) {
+  return [value, 0, 0, 0, 0, value, 0, 0, 0, 0, value, 0, 0, 0, 0, 1];
+}
+function translating(x, y, z) {
+  return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+}
+function isIdentity(m) {
+  const id = identity();
+  return m.every((value, at) => Math.abs(value - id[at]) < 1e-9);
+}
+
+/** A node's rest translation, rotation (unit quaternion) and scale; a
+ *  matrix is taken apart (no shear). */
+function restTrs(node) {
+  if (Array.isArray(node?.matrix) && node.matrix.length === 16 && node.matrix.every(Number.isFinite)) {
+    const m = node.matrix;
+    let sx = Math.hypot(m[0], m[1], m[2]) || 1;
+    const sy = Math.hypot(m[4], m[5], m[6]) || 1;
+    const sz = Math.hypot(m[8], m[9], m[10]) || 1;
+    let r00 = m[0] / sx; let r10 = m[1] / sx; let r20 = m[2] / sx;
+    const r01 = m[4] / sy; const r11 = m[5] / sy; const r21 = m[6] / sy;
+    const r02 = m[8] / sz; const r12 = m[9] / sz; const r22 = m[10] / sz;
+    // A reflected joint matrix (det < 0): put the sign into sx so R stays a proper rotation.
+    const det = r00 * (r11 * r22 - r12 * r21) - r01 * (r10 * r22 - r12 * r20) + r02 * (r10 * r21 - r11 * r20);
+    if (det < 0) { sx = -sx; r00 = -r00; r10 = -r10; r20 = -r20; }
+    const trace = r00 + r11 + r22;
+    let q;
+    if (trace > 0) {
+      const k = 0.5 / Math.sqrt(Math.max(1e-12, trace + 1));
+      q = [(r21 - r12) * k, (r02 - r20) * k, (r10 - r01) * k, 0.25 / k];
+    } else if (r00 > r11 && r00 > r22) {
+      const k = 2 * Math.sqrt(Math.max(1e-12, 1 + r00 - r11 - r22));
+      q = [0.25 * k, (r01 + r10) / k, (r02 + r20) / k, (r21 - r12) / k];
+    } else if (r11 > r22) {
+      const k = 2 * Math.sqrt(Math.max(1e-12, 1 + r11 - r00 - r22));
+      q = [(r01 + r10) / k, 0.25 * k, (r12 + r21) / k, (r02 - r20) / k];
+    } else {
+      const k = 2 * Math.sqrt(Math.max(1e-12, 1 + r22 - r00 - r11));
+      q = [(r02 + r20) / k, (r12 + r21) / k, 0.25 * k, (r10 - r01) / k];
+    }
+    const length = Math.hypot(...q) || 1;
+    return { t: [m[12], m[13], m[14]], r: q.map((value) => value / length), s: [sx, sy, sz] };
+  }
+  const t = Array.isArray(node?.translation) ? node.translation.map(Number) : [0, 0, 0];
+  const r = Array.isArray(node?.rotation) ? node.rotation.map(Number) : [0, 0, 0, 1];
+  const s = Array.isArray(node?.scale) ? node.scale.map(Number) : [1, 1, 1];
+  const q = [finite(r[0]), finite(r[1]), finite(r[2]), Number.isFinite(r[3]) ? r[3] : 1];
+  const length = Math.hypot(...q) || 1;
+  return {
+    t: [finite(t[0]), finite(t[1]), finite(t[2])],
+    r: q.map((value) => value / length),
+    s: [0, 1, 2].map((at) => (Number.isFinite(s[at]) ? s[at] : 1)),
+  };
+}
+
+/**
+ * The skeleton in the mesh's normalized space. normalizeMesh moved every
+ * vertex by S = Scale(scale) * Translate(-center); the bones follow:
+ *   world'(bone) = S * world(bone) * Scale(1 / scale)
+ * so a local rest translation is scale * t (rotations and scales stay), a
+ * root's fixed parent transform A becomes S * A * Scale(1 / scale), and
+ *   ibm' = Scale(scale) * ibm * S^-1
+ * so world' * ibm' = S * (world * ibm) * S^-1: the same skinned vertex,
+ * normalized, and the identity in the rest pose.
+ */
+function buildRig(json, nodes, skin, center, scale, readAccessor) {
+  const { joints, ibm } = skin;
+  if (!(scale > 0) || !Number.isFinite(scale)) return null;
+  const parentOf = new Array(nodes.length).fill(-1);
+  nodes.forEach((node, index) => {
+    for (const child of Array.isArray(node?.children) ? node.children : []) {
+      if (Number.isInteger(child) && child >= 0 && child < nodes.length && parentOf[child] === -1) parentOf[child] = index;
+    }
+  });
+  const jointOfNode = new Map(joints.map((node, joint) => [node, joint]));
+  const grow = scaling(scale);
+  const shrink = scaling(1 / scale);
+  const toNormal = multiply(grow, translating(-center[0], -center[1], -center[2]));
+  const fromNormal = multiply(translating(center[0], center[1], center[2]), shrink);
+  const raw = joints.map((nodeIndex, joint) => {
+    // Up to the nearest joint above (or the scene): the fixed nodes between.
+    let fixed = identity();
+    let parent = -1;
+    let above = parentOf[nodeIndex];
+    for (let depth = 0; above >= 0; depth += 1) {
+      if (depth > MAX_NODE_DEPTH) throw new Error('The model skeleton is damaged.');
+      if (jointOfNode.has(above)) {
+        parent = jointOfNode.get(above);
+        break;
+      }
+      fixed = multiply(nodeMatrix(nodes[above]), fixed);
+      above = parentOf[above];
+    }
+    const pre = multiply(multiply(parent < 0 ? toNormal : grow, fixed), shrink);
+    const rest = restTrs(nodes[nodeIndex]);
+    const name = typeof nodes[nodeIndex]?.name === 'string' ? nodes[nodeIndex].name.slice(0, 64) : `joint_${joint}`;
+    return {
+      name, key: rigBoneKey(name), joint, parentJoint: parent, pre: isIdentity(pre) ? null : Float64Array.from(pre),
+      t: rest.t.map((value) => value * scale), r: rest.r, s: rest.s,
+    };
+  });
+  // Parents first.
+  const depthOf = new Array(raw.length).fill(-1);
+  const depth = (joint) => {
+    let steps = 0;
+    for (let at = joint; at >= 0; at = raw[at].parentJoint) {
+      steps += 1;
+      if (steps > raw.length) throw new Error('The model skeleton is damaged.');
+    }
+    return steps;
+  };
+  raw.forEach((_, joint) => { depthOf[joint] = depth(joint); });
+  const order = raw.map((_, joint) => joint).sort((a, b) => depthOf[a] - depthOf[b] || a - b);
+  const boneOfJoint = new Map(order.map((joint, at) => [joint, at]));
+  const bones = order.map((joint) => {
+    const { parentJoint, ...bone } = raw[joint];
+    return { ...bone, parent: parentJoint < 0 ? -1 : boneOfJoint.get(parentJoint) };
+  });
+  const inverse = new Float64Array(joints.length * 16);
+  for (let joint = 0; joint < joints.length; joint += 1) {
+    const given = Array.from(ibm.subarray(joint * 16, joint * 16 + 16));
+    inverse.set(multiply(multiply(grow, given), fromNormal), joint * 16);
+  }
+  const boneOfNode = new Map(joints.map((node, joint) => [node, boneOfJoint.get(joint)]));
+  return {
+    bones, ibm: inverse, animation: readAnimation(json, boneOfNode, scale, readAccessor), center: center.slice(), scale,
+  };
+}
+
+/** The first baked clip (animations[0]) on the skeleton's bones: tracks of
+ *  LINEAR or STEP key frames (CUBICSPLINE read at its key values),
+ *  translations normalized. Anything unreadable is left out; null when
+ *  nothing is left. */
+function readAnimation(json, boneOfNode, scale, readAccessor) {
+  const clip = Array.isArray(json.animations) ? json.animations[0] : null;
+  if (!clip || !Array.isArray(clip.channels) || !Array.isArray(clip.samplers)) return null;
+  const tracks = [];
+  let duration = 0;
+  const maxTracks = MAX_MODEL3D_BONES * 3;
+  for (const channel of clip.channels.slice(0, 512)) {
+    if (tracks.length >= maxTracks) break;
+    const bone = boneOfNode.get(channel?.target?.node);
+    const path = channel?.target?.path;
+    if (bone === undefined || !['translation', 'rotation', 'scale'].includes(path)) continue;
+    const sampler = Number.isInteger(channel.sampler) ? clip.samplers[channel.sampler] : null;
+    if (!sampler || !Number.isInteger(sampler.input) || !Number.isInteger(sampler.output)) continue;
+    const interpolation = ['LINEAR', 'STEP', 'CUBICSPLINE'].includes(sampler.interpolation) ? sampler.interpolation : 'LINEAR';
+    const size = path === 'rotation' ? 4 : 3;
+    const cubic = interpolation === 'CUBICSPLINE';
+    try {
+      const input = readAccessor(sampler.input, 1);
+      const output = readAccessor(sampler.output, size);
+      const keys = input.count;
+      if (keys < 1 || keys > MAX_ANIMATION_KEYS || output.count !== keys * (cubic ? 3 : 1)) continue;
+      const times = new Float32Array(keys);
+      const values = new Float32Array(keys * size);
+      let good = true;
+      for (let key = 0; key < keys && good; key += 1) {
+        const time = input.get(key, 0);
+        if (!Number.isFinite(time) || time < 0 || (key && time < times[key - 1])) good = false;
+        times[key] = time;
+        for (let c = 0; c < size && good; c += 1) {
+          const value = output.get(cubic ? key * 3 + 1 : key, c);
+          if (!Number.isFinite(value)) good = false;
+          values[key * size + c] = path === 'translation' ? value * scale : value;
+        }
+        if (good && path === 'rotation') {
+          const base = key * 4;
+          const ql = Math.hypot(values[base], values[base + 1], values[base + 2], values[base + 3]);
+          if (ql > 1e-9) {
+            values[base] /= ql; values[base + 1] /= ql; values[base + 2] /= ql; values[base + 3] /= ql;
+          } else {
+            values[base] = 0; values[base + 1] = 0; values[base + 2] = 0; values[base + 3] = 1;
+          }
+        }
+      }
+      if (!good) continue;
+      tracks.push({
+        bone, path, interpolation: interpolation === 'STEP' ? 'STEP' : 'LINEAR', times, values,
+      });
+      duration = Math.max(duration, times[keys - 1]);
+    } catch (_) {
+      // an unreadable track is left out
+    }
+  }
+  if (!tracks.length || !(duration > 0)) return null;
+  const name = typeof clip.name === 'string' ? clip.name.slice(0, 64) : 'Clip';
+  return { name, duration, tracks };
 }
 
 /** A glTF 2.0 binary (.glb, ArrayBuffer) as a normalized mesh. */

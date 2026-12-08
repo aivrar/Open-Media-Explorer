@@ -84,6 +84,35 @@ export function createFlashArbiter({ charge = null, now = null } = {}) {
   };
 }
 
+/**
+ * The raw trigger the overlays' flash gate counts hits from (overlay-layer.js
+ * createFlashGate, one `slot` per type): a beat or a bar from the musical
+ * clock (music(): beatCount, the spliced beats, while the clock leads;
+ * barCount only while beat 1 is credible, downbeatLocked), else the Beat
+ * Reactor's own getTrigger. Kick, snare, hat and drop: always the Beat
+ * Reactor's. A change of source starts the slot's count afresh (slot.raw =
+ * null), so a switch is never a hit of its own. slot.source says which.
+ */
+export function overlayTriggerRaw(slot, type, reading, reactor) {
+  let count = Number.NaN;
+  if (reading && reading.clockLeads === true) {
+    const rawCount = type === 'beat' ? reading.beatCount
+      : (type === 'bar' && reading.downbeatLocked === true ? reading.barCount : undefined);
+    if (rawCount !== null && rawCount !== undefined) count = Number(rawCount);
+  }
+  const fromClock = Number.isFinite(count);
+  const source = fromClock ? 'clock' : 'reactor';
+  if (slot.source !== source) {
+    slot.source = source;
+    slot.raw = null;
+  }
+  if (!fromClock) return reactor?.getTrigger ? reactor.getTrigger(type) : null;
+  slot.clock ??= { live: true, count: 0 };
+  slot.clock.live = reading.live !== false;
+  slot.clock.count = count;
+  return slot.clock;
+}
+
 const resetStream = (stream) => {
   stream.hit = -Infinity;
   stream.fired = -Infinity;
@@ -108,7 +137,16 @@ export function createOverlaySyncGrid() {
   return {
     stats,
     get divider() { return divider; },
-    admits(type, music, time) {
+    /** `fromClock`: the hit comes from the musical clock itself (overlay-layer.js
+     *  beat / bar), already on its grid. */
+    admits(type, music, time, fromClock = false) {
+      // A bar from the Beat Reactor's own count while the musical clock is
+      // locked or coasting: only when it lands on one of the clock's beats.
+      const metered = music && (music.clockState === 'locked' || music.clockState === 'coasting');
+      if (type === 'bar' && !fromClock && metered && overlayGridBeat(music, at) && at.off > OVERLAY_SYNC_WINDOW) {
+        stats.offGrid += 1;
+        return false;
+      }
       const stream = Object.hasOwn(streams, type) ? streams[type] : null;
       if (!stream) { stats.passed += 1; return true; } // Bar and drop already follow the music.
       const next = music && music.live !== false ? overlaySyncDivider(music.bpm, divider) : 0;

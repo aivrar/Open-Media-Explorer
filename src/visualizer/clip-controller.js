@@ -23,22 +23,34 @@
  * is drawn where the scene would be, so effects, Color travel and overlays
  * apply to it too.
  *
+ * Show upgrade phase 4: a clip cut may instead be a clean cut or a short
+ * burst of TV tuning static (Clip change; both through the flash budget,
+ * both a smooth fade under reduced motion), Blend may cut the scene out with
+ * the clip's silhouette (Silhouette mask), and Bar-Locked Loops replay the
+ * same 1, 2 or 4 bars of a clip in time with the music. The Conductor
+ * (conductor.js, through setConductor) may hold the bar-timed cuts back
+ * during a build-up so they land on the drop.
+ *
  * Nothing is made until a clip is wanted. The notice and visibility state
  * pause playback. A held picture can show a still frame from a manual Play.
  */
 
 import {
   DEFAULT_VISUALIZER_CLIP_SOURCES, VISUALIZER_CLIP_BARS, VISUALIZER_CLIP_BLENDS, VISUALIZER_CLIP_BLEND_CHOICES, VISUALIZER_CLIP_FITS,
-  VISUALIZER_CLIP_FIT_CHOICES, VISUALIZER_CLIP_MODES, VISUALIZER_CLIP_POOLS, VISUALIZER_CLIP_SAVED_MAX, VISUALIZER_CLIP_SHUFFLE,
-  VISUALIZER_CLIP_SOURCE_IDS, VISUALIZER_CLIP_STYLES, VISUALIZER_CLIP_STYLE_CHOICES, normalizeVisualizerClipBlend,
-  normalizeVisualizerClipBlendAmount, normalizeVisualizerClipFit, normalizeVisualizerClipHidden, normalizeVisualizerClipSaved,
-  normalizeVisualizerClipSources, normalizeVisualizerClipStyle,
+  VISUALIZER_CLIP_FIT_CHOICES, VISUALIZER_CLIP_LOOPS, VISUALIZER_CLIP_LOOP_CHOICES, VISUALIZER_CLIP_MASKS, VISUALIZER_CLIP_MASK_CHOICES,
+  VISUALIZER_CLIP_MODES, VISUALIZER_CLIP_POOLS, VISUALIZER_CLIP_SAVED_MAX, VISUALIZER_CLIP_SHUFFLE,
+  VISUALIZER_CLIP_SOURCE_IDS, VISUALIZER_CLIP_STYLES, VISUALIZER_CLIP_STYLE_CHOICES, VISUALIZER_CLIP_TRANSITIONS,
+  VISUALIZER_CLIP_TRANSITION_CHOICES, normalizeVisualizerClipBlend,
+  normalizeVisualizerClipBlendAmount, normalizeVisualizerClipFit, normalizeVisualizerClipHidden, normalizeVisualizerClipLoop,
+  normalizeVisualizerClipMask, normalizeVisualizerClipSaved, normalizeVisualizerClipSources, normalizeVisualizerClipStyle,
+  normalizeVisualizerClipTransition,
 } from '../lib/visualizer-settings.js';
 import { expireMedia } from '../lib/capture-client.js';
 import { releaseComputerMedia } from '../lib/computer-client.js';
 import { compactClip } from './clip-cards.js';
+import { musicVigor } from './mood.js';
 import { createClipDecks } from './clip-decks.js';
-import { CLIP_FITS, CLIP_STYLES, createClipRenderer } from './clip-renderer.js';
+import { CLIP_FITS, CLIP_MASKS, CLIP_STYLES, createClipRenderer } from './clip-renderer.js';
 import {
   CLIP_TEXT, buildClipPanel, clipSummary, showClipPanel, wireClipPanel,
 } from './clip-panel.js';
@@ -54,7 +66,37 @@ export const CLIP_IDLE_PAUSE_MS = 1500;
 export const CLIP_PICTURE_STUCK_MS = 4000;
 const WATCH_MS = 1000;
 /** Seconds a bar is taken to last when the music gives no bar clock. */
-const FALLBACK_BAR_S = 2;
+export const FALLBACK_BAR_S = 2;
+/** The clip's slow Ken Burns zoom at `time` (s): 1.08, breathing by 0.05 x
+ *  `vigor` (mood.js musicVigor) while it moves. */
+export function clipKenBurns(time, moving = true, vigor = 1) {
+  const raw = Number(time);
+  const t = Number.isFinite(raw) ? raw : 0;
+  const v = Number.isFinite(vigor) ? Math.max(0, vigor) : 1;
+  return moving ? 1.08 + 0.05 * v * Math.sin(t * 0.045) : 1.08;
+}
+/** The sub-bass punch the clip takes from the scene's zoom (the flash
+ *  limiter's, its most): calmed by a vigor under 1, never raised above it. */
+export function clipPunch(zoom, vigor = 1) {
+  const zoomed = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const v = Number.isFinite(vigor) ? Math.max(0, Math.min(1, vigor)) : 1;
+  return 1 + (zoomed - 1) * v;
+}
+/** Bar-Locked Loops: clips shorter than this play on unlooped (s); a loop
+ *  shorter than CLIP_LOOP_MIN_S is not made; it ends this far before the
+ *  clip's own end; and two jumps back are at least this far apart (ms). */
+export const CLIP_LOOP_MIN_CLIP_S = 3;
+export const CLIP_LOOP_MIN_S = 0.75;
+export const CLIP_LOOP_END_MARGIN_S = 0.25;
+export const CLIP_LOOP_SEEK_COOLDOWN_MS = 300;
+
+/** One bar's length for a Bar-Locked Loop (s): from a sure tempo, 1..4 s;
+ *  else FALLBACK_BAR_S. */
+export function clipLoopBarSeconds(music) {
+  const bpm = Number(music?.bpm);
+  const sure = Boolean(music) && music.live !== false && Number(music.confidence) > 0 && bpm > 0;
+  return sure ? Math.min(4, Math.max(1, (60 / bpm) * 4)) : FALLBACK_BAR_S;
+}
 
 function shuffled(list, random) {
   const out = list.slice();
@@ -76,7 +118,14 @@ function shuffled(list, random) {
  * @param {() => WebGLRenderingContext | null} [options.gl]  null while lost
  * @param {() => { width, height } | null} [options.size]  the drawing size
  * @param {(apply) => void} [options.change]  a change of picture (guardedChange)
+ * @param {(apply) => void} [options.instantChange]  a clean cut or a static
+ *        burst: at once when the flash budget has room, else as `change`
  * @param {() => void} [options.redraw]  draws a held picture again
+ * @param {() => object | null} [options.music]  the music's readings (the
+ *        tempo of a Bar-Locked Loop; tick's own `music` comes first)
+ * @param {(nowSec) => boolean} [options.flashRoom]  the page's flash budget
+ *        has room (asked again when a clip that took a while to load is
+ *        about to burst in with static: none, and it fades in instead)
  * @param {object} [options.deps]  searchClips, resolveClipStream, createClipDecks,
  *        createClipRenderer, expireMedia, releaseComputerMedia (tests)
  */
@@ -96,9 +145,12 @@ export function createClipController({
   glMode = 'webgl',
   size = () => null,
   change = (apply) => apply(),
+  instantChange = (apply) => apply(),
   redraw = () => {},
   wake = () => {},
   canPlay = () => true,
+  music: musicOf = () => null,
+  flashRoom = null,
   random = Math.random,
   deps = {},
 } = {}) {
@@ -117,6 +169,9 @@ export function createClipController({
   let pool = VISUALIZER_CLIP_POOLS.includes(extras.visualizerClipPool) ? extras.visualizerClipPool : 'search';
   let bars = VISUALIZER_CLIP_BARS.includes(extras.visualizerClipBars) ? extras.visualizerClipBars : 16;
   let sources = normalizeVisualizerClipSources(extras.visualizerClipSources, extras.visualizerClipSource);
+  let mask = normalizeVisualizerClipMask(extras.visualizerClipMask);
+  let transition = normalizeVisualizerClipTransition(extras.visualizerClipTransition);
+  let loop = normalizeVisualizerClipLoop(extras.visualizerClipLoop);
   /** One of `list` other than `previous` (Shuffle never repeats at once). */
   const roll = (list, previous) => {
     const options = list.filter((id) => id !== previous);
@@ -126,11 +181,19 @@ export function createClipController({
   let activeStyle = style === VISUALIZER_CLIP_SHUFFLE ? roll(VISUALIZER_CLIP_STYLES, '') : style;
   let activeFit = fit === VISUALIZER_CLIP_SHUFFLE ? roll(VISUALIZER_CLIP_FITS, '') : fit;
   let activeBlend = blend === VISUALIZER_CLIP_SHUFFLE ? roll(VISUALIZER_CLIP_BLENDS, '') : blend;
+  // Shuffle's masks are the real ones (never Off), its loops 1, 2 or 4 bars.
+  const MASKS_ON = VISUALIZER_CLIP_MASKS.filter((id) => id !== 'off');
+  const LOOPS_ON = VISUALIZER_CLIP_LOOPS.filter((bars) => bars !== 'off');
+  let activeMask = mask === VISUALIZER_CLIP_SHUFFLE ? roll(MASKS_ON, '') : mask;
+  let activeTransition = transition === VISUALIZER_CLIP_SHUFFLE ? roll(VISUALIZER_CLIP_TRANSITIONS, '') : transition;
+  let activeLoop = loop === VISUALIZER_CLIP_SHUFFLE ? roll(LOOPS_ON, '') : loop;
   /** A new clip: every Shuffle choice rolls again. */
   function rollShuffles() {
     if (style === VISUALIZER_CLIP_SHUFFLE) activeStyle = roll(VISUALIZER_CLIP_STYLES, activeStyle);
     if (fit === VISUALIZER_CLIP_SHUFFLE) activeFit = roll(VISUALIZER_CLIP_FITS, activeFit);
     if (blend === VISUALIZER_CLIP_SHUFFLE) activeBlend = roll(VISUALIZER_CLIP_BLENDS, activeBlend);
+    if (mask === VISUALIZER_CLIP_SHUFFLE) activeMask = roll(MASKS_ON, activeMask);
+    if (loop === VISUALIZER_CLIP_SHUFFLE) activeLoop = roll(LOOPS_ON, activeLoop);
   }
   /** The single source earlier releases read ('all' for several). */
   const legacySource = () => (sources.length === 1 ? sources[0] : 'all');
@@ -147,11 +210,17 @@ export function createClipController({
   let visible = false; // a clip is drawn in place of the scene
   let shownActive = false;
   let picturePending = false;
+  let pictureManual = false; // the change of picture waiting was asked for by hand
   let pendingSince = -Infinity;
   let pictureVersion = 0;
   let manualLoad = null;
   let manualFailed = false;
   let wantCut = false; // a cut is due as soon as deck B is ready
+  // Who asked for that cut: { automatic, scale, token } (the bar timer's and
+  // the Conductor's are automatic; Next pressed by hand is not). Its static
+  // scale is the one allowed when it was asked, kept while the clip loads.
+  let cutRequest = null;
+  let cutToken = 0;
   let searching = false;
   let searchNote = '';
   let searchAbort = null;
@@ -170,7 +239,55 @@ export function createClipController({
   let watchTimer = null;
   let shownSig = '';
   let destroyed = false;
-  const stats = { cuts: 0, turns: 0, loads: 0, failed: 0 };
+  let conductor = null; // conductor.js (setConductor): build-ups hold cuts back
+  let reducedNow = false; // the last tick's reduced motion
+  // How lively the drift and the punch are for the music's mood and rhythm
+  // (mood.js musicVigor; 1: as before).
+  let vigorNow = 1;
+  let loopSeekAt = -Infinity;
+  let loopPendingSettle = false; // a loop seek is still settling near anchor
+  let loopBarMark = Number.NaN; // the musical bar count the loop's pass began at (bar-locked)
+  const stats = {
+    cuts: 0, turns: 0, loads: 0, failed: 0, staticCuts: 0, cleanCuts: 0, loopSeeks: 0, barLockedSeeks: 0, deferredTicks: 0,
+    fadedForBudget: 0, automaticCancelled: 0,
+  };
+  /** The Conductor holds the bar-timed changes back now (a build-up). */
+  const deferred = () => {
+    try { return Boolean(conductor?.deferLayer?.('clips')); } catch (_) { return false; }
+  };
+  /** The static burst's strength the Conductor allows now (0..1). */
+  const staticScaleNow = () => {
+    const value = Number(conductor?.staticScale ?? 1);
+    return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 1;
+  };
+  /** The page's flash budget has room now (none given: it has). */
+  const roomNow = () => {
+    if (typeof flashRoom !== 'function') return true;
+    try { return flashRoom(clock() / 1000) !== false; } catch (_) { return false; }
+  };
+  /** The cut waiting now was asked for by hand. */
+  const manualCut = () => Boolean(cutRequest && !cutRequest.automatic);
+  /** A request for the next cut (the latest one wins). */
+  function askCut({ automatic = true, staticScale = null } = {}) {
+    const scale = Number(staticScale);
+    cutToken += 1;
+    cutRequest = {
+      automatic: automatic !== false,
+      scale: staticScale !== null && staticScale !== undefined && Number.isFinite(scale) ? Math.min(1, Math.max(0, scale)) : null,
+      token: cutToken,
+    };
+    return cutRequest;
+  }
+  /** Hold: an automatic cut still waiting goes (a change of picture it began
+   *  too); one asked for by hand stays. */
+  function cancelAutomatic() {
+    if (wantCut && !manualCut()) {
+      wantCut = false;
+      cutRequest = null;
+      stats.automaticCancelled += 1;
+    }
+    if (picturePending && !pictureManual) cancelPicture();
+  }
 
   const panel = buildClipPanel({ el, selectField, section });
 
@@ -208,6 +325,9 @@ export function createClipController({
       onStatus: deckStatus,
       onClipActive: (clip) => {
         shownActive = false;
+        loopSeekAt = -Infinity;
+        loopPendingSettle = false;
+        loopBarMark = Number.NaN;
         if (clip) {
           manualFailed = false;
           rollShuffles();
@@ -323,6 +443,7 @@ export function createClipController({
         noClips = fresh.length === 0;
         if (noClips) {
           wantCut = false;
+          cutRequest = null;
           queueRetryAt = clock() + CLIP_SEARCH_RETRY_MS;
         } else pump(); // start loading now, not on the next frame
       })
@@ -330,6 +451,7 @@ export function createClipController({
         if (queueAbort !== controller || destroyed) return;
         noClips = true;
         wantCut = false;
+        cutRequest = null;
         queueRetryAt = clock() + CLIP_SEARCH_RETRY_MS;
       })
       .finally(() => {
@@ -351,12 +473,17 @@ export function createClipController({
   function cancelPicture() {
     pictureVersion += 1;
     picturePending = false;
+    pictureManual = false;
   }
-  function changePicture(apply) {
+  /** `how`: 'smooth' (the guarded fade) or 'instant' (a clean cut or a
+   *  static burst: instantChange). `manual`: asked for by hand (Hold keeps
+   *  it; the change handed on is marked `automatic` otherwise). */
+  function changePicture(apply, how = 'smooth', manual = false) {
     const version = ++pictureVersion;
     picturePending = true;
+    pictureManual = Boolean(manual);
     pendingSince = clock();
-    change(() => {
+    const run = () => {
       if (version !== pictureVersion) return;
       // Settled either way: a change that cannot be made now never blocks
       // the next show or cut.
@@ -367,7 +494,9 @@ export function createClipController({
       if (wantCut && !picturePending && !manualLoad && decks?.stagedReady && mode !== 'scenes' && !destroyed && canPlay()) {
         cut({ forceNext: true });
       }
-    });
+    };
+    run.automatic = !manual;
+    (how === 'instant' ? instantChange : change)(run);
   }
   function cut({ forceNext = false } = {}) {
     if (!canPlay() || rendererFailed) return;
@@ -379,6 +508,7 @@ export function createClipController({
     if (!decks?.stagedReady) {
       if (!forceNext && !visible && decks?.activeReady) {
         wantCut = false;
+        cutRequest = null;
         show();
         return;
       }
@@ -389,13 +519,29 @@ export function createClipController({
       return;
     }
     const readyClip = decks.stagedClip;
+    const request = cutRequest;
     wantCut = false;
+    cutRequest = null;
     units = 0;
+    // Reduced motion: never a static burst or a hard cut, always the fade.
+    let how = reducedNow ? 'smooth' : activeTransition;
+    // The static allowed when the cut was asked for (a drop's damping holds
+    // through a slow load); and the page's flash budget asked again now the
+    // clip is ready: full, and it fades in instead of bursting.
+    const scale = request?.scale ?? staticScaleNow();
+    if (how === 'static' && (scale <= 0 || !roomNow())) {
+      how = 'smooth';
+      stats.fadedForBudget += 1;
+    }
+    // Shuffle: the next change is rolled now (the Conductor can see it coming).
+    if (transition === VISUALIZER_CLIP_SHUFFLE) activeTransition = roll(VISUALIZER_CLIP_TRANSITIONS, activeTransition);
     changePicture(() => {
       if (decks?.stagedClip !== readyClip) return;
       if (decks.promoteStaged()) {
         stats.cuts += 1;
         renderer?.noteCut();
+        if (how === 'static' && renderer?.staticBurst?.(scale)) stats.staticCuts += 1;
+        else if (how === 'cut') stats.cleanCuts += 1;
       }
       if (mode !== 'scenes' && decks.activeReady) {
         visible = shownActive = true;
@@ -403,10 +549,10 @@ export function createClipController({
       }
       units = 0;
       render();
-    });
+    }, how === 'smooth' ? 'smooth' : 'instant', Boolean(request && !request.automatic));
   }
   /** The clip in deck A is shown (through a change of picture), once. */
-  function show() {
+  function show(manual = false) {
     if (visible || picturePending) return;
     changePicture(() => {
       if (mode !== 'scenes' && decks?.activeReady) {
@@ -417,10 +563,10 @@ export function createClipController({
         if (clock() - lastTickAt <= CLIP_IDLE_PAUSE_MS) decks.resume();
         render();
       }
-    });
+    }, 'smooth', manual);
   }
   /** Mix: a scene gives way to a clip that is ready, or a clip to the scene. */
-  function turn() {
+  function turn(manual = false) {
     if (picturePending) return;
     if (visible) {
       stats.turns += 1;
@@ -429,19 +575,19 @@ export function createClipController({
         visible = false;
         decks?.pause();
         render();
-      });
+      }, 'smooth', manual);
       return;
     }
     if (!shownActive && decks?.activeReady) {
       stats.turns += 1;
-      show();
+      show(manual);
     } else if (decks?.stagedReady) {
       stats.turns += 1;
       cut();
     } else if (decks?.activeReady) {
       stats.turns += 1;
       units = 0;
-      show();
+      show(manual);
     }
   }
 
@@ -469,6 +615,11 @@ export function createClipController({
     cancelRefill();
     stopWatch();
     wantCut = false;
+    cutRequest = null;
+    loopSeekAt = -Infinity;
+    loopPendingSettle = false;
+    loopBarMark = Number.NaN;
+    renderer?.clearStatic?.();
     if (decks?.loading) decks.dropStaged();
     decks?.pause();
     lastBars = lastClock = tickTime = Number.NaN;
@@ -484,9 +635,16 @@ export function createClipController({
   }
 
   /** One frame of the tab (index.js drawFrame): the bar count, loading
-   *  ahead, the cuts and turns. Once per frame (a redraw is skipped). */
-  function tick(state, { bars: barCount = Number.NaN, reducedMotion = false } = {}) {
+   *  ahead, the cuts and turns. Once per frame (a redraw is skipped).
+   *  `hold` (vj-controls.js Hold): the clip plays on, no cut or turn by the bar.
+   *  `music` (its readings, or a function giving them): the tempo of a
+   *  Bar-Locked Loop. */
+  function tick(state, {
+    bars: barCount = Number.NaN, reducedMotion = false, hold = false, music = null,
+  } = {}) {
     if (destroyed || !state || !canPlay()) return;
+    reducedNow = Boolean(reducedMotion);
+    if (reducedNow) renderer?.clearStatic?.();
     const held = Boolean(state.still || reducedMotion);
     if (mode === 'scenes') {
       lastTickAt = held ? -Infinity : clock();
@@ -501,6 +659,8 @@ export function createClipController({
       lastTickAt = -Infinity;
       decks?.pause();
       lastBars = lastClock = Number.NaN;
+      loopBarMark = Number.NaN;
+      loopPendingSettle = false;
       return;
     }
     const now = clock();
@@ -522,7 +682,13 @@ export function createClipController({
     }
     lastBars = count;
     lastClock = now;
-    units += step;
+    if (hold) units = 0;
+    else units += step;
+    // Hold: a cut the bar or a drop asked for is let go (by hand stays).
+    if (hold && wantCut && !manualCut()) cancelAutomatic();
+    // A build-up (the Conductor): the bar count goes on, the cut waits for the drop.
+    const waiting = !hold && deferred();
+    if (waiting) stats.deferredTicks += 1;
     if (!manualLoad) {
       pump();
       if (mode === 'clips' || mode === 'blend') {
@@ -539,18 +705,83 @@ export function createClipController({
           else pump();
         }
         if (wantCut && decks.stagedReady) cut();
-        else if (!wantCut && units >= bars && visible) {
+        else if (!wantCut && !hold && !waiting && units >= bars && visible) {
           units = 0;
           activeErrors = 0;
+          askCut();
           cut();
         }
       } else if (mode === 'mix') {
         if (wantCut && decks.stagedReady) cut();
-        if (!wantCut && units >= bars) turn();
+        if (!wantCut && !hold && !waiting && units >= bars) { askCut(); turn(); }
       }
     }
+    const reading = readMusic(music);
+    vigorNow = musicVigor(reading);
+    if (activeLoop !== 'off') stepLoop(now, reading);
     const sig = `${decks.activeClip?.id || ''}|${decks.loading}|${decks.loadingClip?.id || ''}|${statusNow()}`;
     if (sig !== shownSig) render();
+  }
+
+  function readMusic(given) {
+    try {
+      if (given) return typeof given === 'function' ? given() : given;
+      return musicOf();
+    } catch (_) {
+      return null;
+    }
+  }
+  /** The musical bar count a Bar-Locked Loop locks to: music().barCount
+   *  while beat 1 is credible (downbeatLocked), else NaN (no live grid). */
+  function loopGridBars(music) {
+    if (!music || music.live === false || music.downbeatLocked !== true) return Number.NaN;
+    if (music.barCount === null || music.barCount === undefined) return Number.NaN;
+    const count = Number(music.barCount);
+    return Number.isFinite(count) ? count : Number.NaN;
+  }
+  /** Bar-Locked Loops: deck A jumps back to where its clip began once it
+   *  has played `activeLoop` bars (never past its safe end, never on a
+   *  short clip, never again while a jump is still settling). With a live
+   *  musical bar grid the jump lands on the music's N-th bar boundary since
+   *  the pass began (phase-locked to the downbeats); without one, after N
+   *  bars' worth of time at the tempo. */
+  function stepLoop(now, music) {
+    if (activeLoop === 'off' || !visible || reducedNow || !decks?.activeReady || decks.paused) {
+      loopBarMark = Number.NaN; // a pass counted again from where play resumes
+      return;
+    }
+    if (decks.activeSeeking) return;
+    const duration = Number(decks.activeDuration);
+    if (!(Number.isFinite(duration) && duration >= CLIP_LOOP_MIN_CLIP_S)) return;
+    const anchor = Number(decks.anchorTime);
+    if (!(Number.isFinite(anchor) && anchor >= 0)) return;
+    const safeEnd = duration - CLIP_LOOP_END_MARGIN_S;
+    const loopEnd = Math.min(anchor + activeLoop * clipLoopBarSeconds(music), safeEnd);
+    if (loopEnd - anchor < CLIP_LOOP_MIN_S) return;
+    const current = Number(decks.activeTime);
+    if (!Number.isFinite(current)) return;
+    const barNow = loopGridBars(music);
+    const locked = Number.isFinite(barNow);
+    if (!locked) loopBarMark = Number.NaN;
+    else if (!Number.isFinite(loopBarMark) || barNow < loopBarMark) loopBarMark = barNow;
+    if (loopPendingSettle) {
+      if (current < loopEnd) loopPendingSettle = false;
+      else return;
+    }
+    if (now < loopSeekAt) loopSeekAt = -Infinity;
+    const due = locked ? (barNow - loopBarMark >= activeLoop || current >= safeEnd) : current >= loopEnd;
+    if (!due || now - loopSeekAt < CLIP_LOOP_SEEK_COOLDOWN_MS) return;
+    if (decks.seekActive(anchor)) {
+      loopSeekAt = now;
+      stats.loopSeeks += 1;
+      if (locked) {
+        loopBarMark = barNow; // the next pass counts from this downbeat
+        stats.barLockedSeeks += 1;
+      }
+      // Wait for an async (or unseekable) stream's currentTime to actually
+      // drop below loopEnd before asking for another jump.
+      if (decks.activeSeeking || !(Number(decks.activeTime) < loopEnd)) loopPendingSettle = true;
+    }
   }
 
   /** The clip is drawn this frame instead of the scene. */
@@ -605,9 +836,13 @@ export function createClipController({
     const time = Number(state?.time) || 0;
     const moving = !state?.still;
     // A slow Ken Burns zoom and drift across the frame, punched by the
-    // sub-bass zoom the scenes get.
-    const ken = moving ? 1.08 + 0.05 * Math.sin(time * 0.045) : 1.08;
-    const punch = state?.zoom > 0 ? state.zoom : 1;
+    // sub-bass zoom the scenes get. The mood and rhythm (vigorNow) widen the
+    // drift a little or calm it; the punch is only ever calmed by them (the
+    // limiter's zoom is its most).
+    const ken = clipKenBurns(time, moving, vigorNow);
+    const punch = clipPunch(state?.zoom, vigorNow);
+    // A build-up (the Conductor) leans in a little and firms the blend up.
+    const tension = moving && !reducedNow ? Math.min(1, Math.max(0, Number(conductor?.clipTension) || 0)) : 0;
     const pan = moving ? [Math.sin(time * 0.031), Math.cos(time * 0.023)] : [0, 0];
     const bar = Number.isFinite(lastBars) ? lastBars : time / FALLBACK_BAR_S;
     return drawer.draw(target, {
@@ -617,13 +852,14 @@ export function createClipController({
       dt: moving ? Number(state?.dt) || 0 : 0,
       style: CLIP_STYLES[activeStyle]?.index ?? 1,
       fit: CLIP_FITS[activeFit]?.index ?? 0,
-      zoom: ken * punch,
+      zoom: ken * punch * (1 + 0.06 * tension),
       pan,
       audio: state?.audio,
       beat: state?.beat,
       trip: (bar * 0.0625 + time * 0.01) % 1,
       luma: decks.activeLuma,
-      blend: over,
+      blend: over && tension > 0 ? { ...over, amount: Math.min(1, over.amount * (1 + 0.15 * tension)) } : over,
+      mask: over ? CLIP_MASKS[activeMask]?.index ?? 0 : 0,
     });
   }
 
@@ -632,20 +868,26 @@ export function createClipController({
     if (destroyed || mode === 'scenes' || mode === 'blend' || (mode === 'mix' && !visible)) return false;
     if (mode === 'mix') {
       wantCut = false;
-      turn();
+      askCut({ automatic: false });
+      turn(true);
       return true;
     }
-    nextClip();
-    return true;
+    return nextClip() !== false;
   }
-  function nextClip() {
-    if (destroyed || mode === 'scenes' || !canPlay()) return;
+  /** A new clip in any mode but Scenes. `request`: { automatic, staticScale }
+   *  (the Conductor's drop: automatic, with the static it allows); none: by
+   *  hand. True when a clip change is on its way, false when there is none
+   *  to change to. */
+  function nextClip(request = null) {
+    if (destroyed || mode === 'scenes' || !canPlay()) return false;
     if (rendererFailed && glOf()) rendererFailed = false;
-    if (rendererFailed) return;
+    if (rendererFailed) return false;
     clearBackoff();
     manualLoad = null;
     ensureDecks();
     units = 0;
+    let asked = true;
+    askCut({ automatic: request?.automatic === true, staticScale: request?.staticScale ?? null });
     if (decks.stagedReady) {
       cancelPicture();
       cut({ forceNext: true });
@@ -655,10 +897,14 @@ export function createClipController({
       if (!(list.length === 1 && list[0].id === decks.activeClip?.id)) {
         wantCut = true;
         pump();
+      } else {
+        asked = false;
+        cutRequest = null;
       }
     }
     wake();
     render();
+    return asked;
   }
 
   /* ---- Settings from the panel ---- */
@@ -672,6 +918,7 @@ export function createClipController({
     units = 0;
     lastBars = lastClock = tickTime = Number.NaN;
     wantCut = false;
+    cutRequest = null;
     manualLoad = null;
     // A renderer that failed is tried again on a fresh choice (while the
     // graphics context is there).
@@ -679,6 +926,7 @@ export function createClipController({
     if (mode === 'scenes') {
       visible = false;
       cancelRefill();
+      renderer?.clearStatic?.();
       decks?.reset();
       stopWatch();
       lastFailed = false;
@@ -723,6 +971,37 @@ export function createClipController({
     saveSettings({ visualizerClipBlend: blend });
     render();
     redraw();
+  }
+  function setMask(id) {
+    if (!VISUALIZER_CLIP_MASK_CHOICES.includes(id) || id === mask) return;
+    mask = id;
+    activeMask = id === VISUALIZER_CLIP_SHUFFLE ? roll(MASKS_ON, activeMask) : id;
+    saveSettings({ visualizerClipMask: mask });
+    render();
+    redraw();
+  }
+  function setTransition(id) {
+    if (!VISUALIZER_CLIP_TRANSITION_CHOICES.includes(id) || id === transition) return;
+    transition = id;
+    activeTransition = id === VISUALIZER_CLIP_SHUFFLE ? roll(VISUALIZER_CLIP_TRANSITIONS, activeTransition) : id;
+    saveSettings({ visualizerClipTransition: transition });
+    render();
+  }
+  /** Bar loop: 'off', 1, 2, 4 (or their digits) or 'shuffle'. A loop
+   *  turned on mid-clip starts from where the clip is now. */
+  function setLoop(value) {
+    const id = normalizeVisualizerClipLoop(value);
+    if (!VISUALIZER_CLIP_LOOP_CHOICES.includes(id) || id === loop) return;
+    if (id === 'off' && value !== 'off') return;
+    const wasOff = activeLoop === 'off';
+    loop = id;
+    activeLoop = id === VISUALIZER_CLIP_SHUFFLE ? roll(LOOPS_ON, activeLoop) : id;
+    if (wasOff && activeLoop !== 'off') decks?.markAnchor?.();
+    loopSeekAt = -Infinity;
+    loopPendingSettle = false;
+    loopBarMark = Number.NaN;
+    saveSettings({ visualizerClipLoop: loop });
+    render();
   }
   /** `save: false`: the slider is being dragged (drawn live, saved on release). */
   function setBlendAmount(value, { save = true } = {}) {
@@ -868,15 +1147,20 @@ export function createClipController({
     cancelPicture();
     units = 0;
     wantCut = false;
+    cutRequest = null;
     if (!visible) decks.pause();
     decks.dropStaged();
     if (decks.activeClip?.id === clip.id) {
+      decks.markAnchor?.();
+      loopSeekAt = -Infinity;
+      loopPendingSettle = false;
+      loopBarMark = Number.NaN;
       if (visible) {
         if (clock() - lastTickAt <= CLIP_IDLE_PAUSE_MS) decks.resume();
         redraw();
         render();
       } else {
-        show();
+        show(true);
       }
       return Promise.resolve(true);
     }
@@ -896,8 +1180,11 @@ export function createClipController({
       units = 0;
       cancelPicture();
       // Nothing was playing: it went straight to deck A.
-      if (decks.activeClip?.id === clip.id) show();
-      else cut({ forceNext: true });
+      if (decks.activeClip?.id === clip.id) show(true);
+      else {
+        askCut({ automatic: false });
+        cut({ forceNext: true });
+      }
       wake();
       redraw();
       render();
@@ -958,6 +1245,7 @@ export function createClipController({
     units = 0;
     visible = false;
     decks.dropActive();
+    askCut({ automatic: false });
     if (decks.stagedReady) cut();
     else {
       wantCut = mode !== 'mix';
@@ -977,6 +1265,9 @@ export function createClipController({
       setFit(normalizeVisualizerClipFit(settings.visualizerClipFit));
       setBlend(normalizeVisualizerClipBlend(settings.visualizerClipBlend));
       setBlendAmount(settings.visualizerClipBlendAmount);
+      setMask(normalizeVisualizerClipMask(settings.visualizerClipMask));
+      setTransition(normalizeVisualizerClipTransition(settings.visualizerClipTransition));
+      setLoop(normalizeVisualizerClipLoop(settings.visualizerClipLoop));
       setPool(VISUALIZER_CLIP_POOLS.includes(settings.visualizerClipPool) ? settings.visualizerClipPool : 'search');
       setBars(VISUALIZER_CLIP_BARS.includes(Number(settings.visualizerClipBars)) ? Number(settings.visualizerClipBars) : 16);
       const nextSaved = normalizeVisualizerClipSaved(settings.visualizerClipSaved);
@@ -1062,6 +1353,9 @@ export function createClipController({
       status,
       loadingTitle: status === 'loading' ? (decks?.loadingClip?.title || '') : '',
       fit,
+      mask,
+      transition,
+      loop,
       isActiveSaved: Boolean(active && saved.some((item) => item.id === active.id)),
     });
     summarize('clips', clipSummary(mode, style, { blend, rolled: { style: activeStyle, blend: activeBlend } }));
@@ -1075,6 +1369,9 @@ export function createClipController({
     blendAmount: setBlendAmount,
     pool: setPool,
     bars: setBars,
+    mask: setMask,
+    transition: setTransition,
+    loop: setLoop,
     toggleSource,
     search,
     next: nextClip,
@@ -1097,6 +1394,10 @@ export function createClipController({
     blendSceneTarget,
     drawBlend,
     next,
+    /** A new clip in any mode but Scenes (the panel's Next; the Conductor's drop). */
+    nextClip,
+    /** Hold (vj-controls.js): an automatic cut still waiting goes. */
+    cancelAutomatic,
     setMode,
     setStyle,
     setFit,
@@ -1104,6 +1405,11 @@ export function createClipController({
     setBlendAmount,
     setPool,
     setBars,
+    setMask,
+    setTransition,
+    setLoop,
+    /** The Conductor (conductor.js) this controller follows, or null. */
+    setConductor(next) { conductor = next && typeof next === 'object' ? next : null; },
     setSource,
     setSources,
     toggleSource,
@@ -1124,6 +1430,15 @@ export function createClipController({
     get activeStyle() { return activeStyle; },
     get activeFit() { return activeFit; },
     get activeBlend() { return activeBlend; },
+    get mask() { return mask; },
+    get transition() { return transition; },
+    get loop() { return loop; },
+    get activeMask() { return activeMask; },
+    get activeTransition() { return activeTransition; },
+    get activeLoop() { return activeLoop; },
+    /** The next clip change is a burst of tuning static (the Conductor
+     *  weighs it into a drop). */
+    get transitionIsStatic() { return !reducedNow && activeTransition === 'static'; },
     get blendAmount() { return blendAmount; },
     get pool() { return pool; },
     get bars() { return bars; },

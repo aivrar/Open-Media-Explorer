@@ -19,7 +19,7 @@ import {
 import { parseFxFavourite, removeFxFavourite, toggleFxFavourite } from './fx-favourites.js';
 import { createFxReroll, fxDensityProfile, normalizeFxDensity } from './fx-density.js';
 import { overlayRow } from './overlay-catalog.js';
-import { createShuffleTimer, seededRandom } from './shuffle.js';
+import { createShuffleTimer, liftMood, seededRandom } from './shuffle.js';
 import { CROSSFADE_MS } from './transition.js';
 import { VISUALIZER_FX_POOLS, normalizeVisualizerExtras } from '../lib/visualizer-settings.js';
 
@@ -79,6 +79,13 @@ export function fxComboFrom(shuffle, items, ids, {
   }
   combo.links = combo.fx.flatMap((item) => item.links);
   return combo;
+}
+
+/** The mood an effect roll is made for: calm for a breakdown; on a section
+ *  change a steady mood leans with the section's lift (structure.js; shuffle.js
+ *  liftMood: rising energetic, falling calm); else the mood as measured. */
+export function fxRollMood(mood, intent, lift = 0) {
+  return intent === 'breakdown' ? 'calm' : liftMood(mood, lift, intent);
 }
 
 /** What the shuffle is asked for scene `entry`: a calm scene (scenes.js
@@ -255,7 +262,7 @@ export function createFxFlow(extras, panel, deps) {
   let pendingCombo = null;
   let pendingAutomatic = false;
   const stats = {
-    changes: 0, waitedBudget: 0, byHand: 0, trimmed: 0, favourites: 0, rerolls: 0, newSettings: 0,
+    changes: 0, waitedBudget: 0, byHand: 0, trimmed: 0, favourites: 0, rerolls: 0, newSettings: 0, deferredBuild: 0,
     /** Effect programs held now: the chain's, up to FX_PROGRAM_CACHE others, and any linking. */
     get programs() { const chain = deps.chain(); return chain ? chain.stats.programs : 0; },
     get linking() { const chain = deps.chain(); return chain ? chain.linking : 0; },
@@ -346,7 +353,7 @@ export function createFxFlow(extras, panel, deps) {
     const combo = s.shuffle.next({ ...fxRollAsk({
       entry,
       intensity: s.intensity,
-      mood: intent === 'breakdown' ? 'calm' : mood.mood,
+      mood: fxRollMood(mood.mood, intent, intent === 'section' ? deps.bridge()?.structure?.state?.lift : 0),
       intent,
       rhythm: mood.reading.rhythm,
       most,
@@ -467,7 +474,8 @@ export function createFxFlow(extras, panel, deps) {
     s.chosen = knownFx(combo).map((item) => item.id);
     s.chosenShuffled = Boolean(combo?.shuffled);
     showFx();
-    return () => { if (fxReady()) applyFx(s.on ? combo : null); };
+    // Marked for Hold (index.js): an automatic change still waiting goes.
+    return Object.assign(() => { if (fxReady()) applyFx(s.on ? combo : null); }, { automatic: Boolean(automatic) });
   }
   function changeFx(combo, automatic = false) {
     deps.guardedChange(queueFx(combo, automatic), 'fx');
@@ -492,11 +500,13 @@ export function createFxFlow(extras, panel, deps) {
     } else if (s.shuffleOn && !deps.entryOf(s.scene)?.fxNone) newFx(true);
     else changeFx(comboFor(s.set, { fresh: true }));
   }
-  /** "New effects now", and the bar timer's change. */
-  function newFx(automatic = false) {
-    if (!fxReady() || !s.on || deps.entryOf(deps.current())?.fxNone) return;
+  /** "New effects now", and the bar timer's change. `intent`: the roll's
+   *  ('drop': the Conductor's drop picks lively ones). */
+  function newFx(automatic = false, intent = null) {
+    if (!fxReady() || !s.on || deps.entryOf(deps.current())?.fxNone) return false;
     timer.restart();
-    changeFx(rollFx(), automatic);
+    changeFx(rollFx(intent || null), automatic);
+    return true;
   }
   /** Queue both layers before asking the transition for a single charge. */
   function changeSectionEffects(withOverlays) {
@@ -509,9 +519,10 @@ export function createFxFlow(extras, panel, deps) {
       timer.restart();
       changed = true;
     }
-    if (withOverlays && deps.overlaysOn() && deps.overlayShuffleOn()) {
+    if (withOverlays && deps.overlaysOn() && deps.overlayShuffleOn()
+      && (!deps.pendingChanges().has('overlay') || deps.pendingChanges().get('overlay')?.automatic)) {
       const combo = deps.rollOverlays('section');
-      deps.pendingChanges().set('overlay', () => deps.applyOverlays(combo));
+      deps.pendingChanges().set('overlay', Object.assign(() => deps.applyOverlays(combo), { automatic: true }));
       changed = true;
     }
     if (changed && !deps.changeTimer()) deps.tryChange();
@@ -526,12 +537,18 @@ export function createFxFlow(extras, panel, deps) {
     }
   }
   /** One frame of sound: Wild's re-roll every reRollBars bars (whatever the
-   *  timing), then the bar timer (it rests with no sound: not stepped). */
+   *  timing), then the bar timer (it rests with no sound: not stepped).
+   *  During a build-up (deps.deferRolls(): armed, for a while at most) both
+   *  wait for the drop: Wild counts afresh after it, the bar timer is due
+   *  once the build is over. */
   function fxStep(nowSec, music) {
     const rolling = s.on && s.shuffleOn && fxReady() && deps.started() && !deps.lost()
       && !deps.favouritesOnly() && !deps.entryOf(deps.current())?.fxNone;
+    const building = Boolean(deps.deferRolls?.());
+    timer.defer(building);
+    if (building) stats.deferredBuild += 1;
     const bars = deps.bars ? deps.bars() : Number(music?.beats) / 4;
-    if (reroll.step(bars, rolling, fxDensityProfile(s.density).reRollBars) && !deps.pendingChanges().has('fx')) {
+    if (reroll.step(bars, rolling && !building, fxDensityProfile(s.density).reRollBars) && !deps.pendingChanges().has('fx')) {
       stats.rerolls += 1;
       newFx(true);
       return;

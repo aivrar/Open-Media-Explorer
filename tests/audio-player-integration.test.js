@@ -638,7 +638,9 @@ test('Computer playback levels the next sound on the shared audio graph and meas
     assert.equal(playStarts.at(-1)[1], 1);
     const stage = context().elements.get(audio).outputs[0];
     const graphInput = stage.outputs[0];
-    assert.equal(graphInput.outputs.length, 2, 'one levelling stage feeds both dry and EQ paths');
+    // (The pre-EQ visual tap, the default, may hang off the input too.)
+    const audioPaths = graphInput.outputs.filter((node) => typeof node.getByteFrequencyData !== 'function');
+    assert.equal(audioPaths.length, 2, 'one levelling stage feeds both dry and EQ paths');
     await choose({ ...tagged, rg_track_gain: 15 });
     assert.equal(playStarts.at(-1)[1], value(-6.4), 'fresh play tags are in effect before play()');
     assert.equal(elements['player-source'].textContent, 'Artist \u00b7 -6.4 dB');

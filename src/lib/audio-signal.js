@@ -47,12 +47,15 @@
  *   tapVersion  a number that changes whenever the analyser tap is a new node
  *               (the engine makes it again after a pause, mute, hidden window
  *               or suspended context), so there is a gap in the data before
- *               it; 0 before the first read.
+ *               it; also when the node's own `tapEpoch` moves (the Browser
+ *               tab's virtual tap after a stall); 0 before the first read.
  *   handoffTime animation-clock seconds at the last gapless promotion of
  *               this source, or undefined
  *   active      true when the arrays hold real data from the playing media
  *   running     false only on the last frame sent when the loop stops
  *   sampleRate  Hz of the audio context (0 until known)
+ *   outputLatency  s the audio output plays the sound after the analyser
+ *               hears it (AudioContext.outputLatency; 0 when not known)
  *   fftSize     analyser FFT size (bins = fftSize / 2)
  *   binHz       sampleRate / fftSize
  *   minDecibels, maxDecibels   the dB span the byte spectrum covers
@@ -341,6 +344,7 @@ export function createAudioSignal({
   const barCache = []; // { count, minHz, maxHz, rate, fft, ranges }
   let idleAnnounced = false; // the inactive state was already sent once
   let lastNode = null; // the tap node of the last read (tapVersion)
+  let lastEpoch; // that node's tapEpoch (a virtual tap's gaps), if it has one
   let lastKey = NOT_READ; // the source key of the last read (version)
   let floatWanted = 0; // subscribers that asked for spectrumDb
   const barOptions = {
@@ -372,6 +376,7 @@ export function createAudioSignal({
     active: false,
     running: false,
     sampleRate: 0,
+    outputLatency: 0,
     fftSize: DEFAULT_FFT,
     binHz: 0,
     minDecibels: -100,
@@ -567,6 +572,8 @@ export function createAudioSignal({
     }
     const rate = Number(node.context?.sampleRate) || frame.sampleRate || 48000;
     frame.sampleRate = rate;
+    const latency = Number(node.context?.outputLatency);
+    frame.outputLatency = Number.isFinite(latency) && latency > 0 ? latency : 0;
     frame.binHz = binWidthHz(rate, fftSize);
     if (rate !== rangesRate || fftSize !== rangesFft) {
       for (const [name, [low, high]] of Object.entries(SIGNAL_BANDS)) {
@@ -672,11 +679,14 @@ export function createAudioSignal({
       frame.version += 1;
       lastKey = key;
     }
-    if (node !== lastNode) {
-      // The tap was made again (after a pause, mute, hidden window...): a gap
-      // in the data, but the same sound, so version stays.
+    const epoch = node.tapEpoch;
+    if (node !== lastNode || !Object.is(epoch, lastEpoch)) {
+      // The tap was made again (after a pause, mute, hidden window...), or a
+      // virtual tap (browser-audio.js) came back after a stall: a gap in the
+      // data, but the same sound, so version stays.
       frame.tapVersion += 1;
       lastNode = node;
+      lastEpoch = epoch;
     }
     frame.dt = frameDt(lastFrameMs, now);
     frame.time = now / 1000;

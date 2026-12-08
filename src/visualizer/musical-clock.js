@@ -47,6 +47,18 @@
  * gone, as in a drumless breakdown: tempo and phase run on, the downbeat and
  * phrase accumulators are frozen, for up to COAST_BARS bars).
  *
+ * Manual tempo (Tap, /2, x2: setManualTempo): the tempo is the one given
+ * (MANUAL_MIN_BPM..MANUAL_MAX_BPM), the clock is locked on it and no tempo
+ * evaluation runs until clearManualTempo() (Auto); a soft or hard reset
+ * keeps it. alignBeat() pulls the phase to a beat now (a tap), forward at
+ * once or back gently (MANUAL_PLL_SHARE: `beats` still never goes back);
+ * snapDownbeat() also makes that beat Beat 1 and holds it there.
+ *
+ * Output delay (setOutputDelay): the speakers play the sound this long after
+ * the analyser hears it (the audio output's own latency and the user's
+ * offset for Bluetooth or a far speaker), so the beat grid is placed that
+ * much later. 0 (the default) keeps ANALYSER_LATENCY_S alone.
+ *
  * Nothing is allocated per frame.
  */
 
@@ -90,6 +102,15 @@ export const FOLD_S = 8;
 export const FOLD_BINS = 48;
 export const FOLD_WEIGHTS = Object.freeze({ sub: 0.6, body: 0.25, air: 0.15 });
 export const ANALYSER_LATENCY_S = 0.035;
+/** The most output delay (s) the beat grid is moved later by: the user's
+ *  300 ms offset and an output latency of at most 500 ms. */
+export const MAX_OUTPUT_DELAY_S = 0.8;
+/** A manual tempo's bounds (BPM). */
+export const MANUAL_MIN_BPM = 50;
+export const MANUAL_MAX_BPM = 210;
+/** In manual tempo a tapped beat pulls the phase back by at most this share
+ *  of each frame's move (faster than the PLL's, still never backwards). */
+export const MANUAL_PLL_SHARE = 0.5;
 const GRID_PEAK_DELAY_S = 0.001;
 export const PLL_MAX_SHARE = 0.12;
 export const TRIM_MAX = 0.01;
@@ -136,6 +157,13 @@ const EPS = 1e-6;
 
 const mod = (value, n) => ((value % n) + n) % n;
 const clamp01 = (value) => (value > 0 ? (value < 1 ? value : 1) : 0);
+
+/** A tempo held to the manual bounds (NaN for no number). */
+export function clampManualBpm(bpm) {
+  const value = Number(bpm);
+  if (!Number.isFinite(value)) return Number.NaN;
+  return Math.max(MANUAL_MIN_BPM, Math.min(MANUAL_MAX_BPM, value));
+}
 
 /** The log-Gaussian tempo prior (1 at PRIOR_BPM). */
 export function tempoPrior(bpm) {
@@ -204,6 +232,8 @@ export function createMusicalClock() {
     crossedPhraseLevel: 0,
     /** The beat that just closed was a kick (sub flux >= KICK_HIT_DB). */
     kickHit: false,
+    /** A manual tempo holds the clock (setManualTempo). */
+    manual: false,
     /** Readings for checking (not part of the contract). */
     estimate: 0,
     strength: 0,
@@ -267,6 +297,14 @@ export function createMusicalClock() {
     estimate: 0,
     estimateScore: 0,
     pulse: 0,
+    // Manual tempo (0: none), the automatic one it replaced (the prior when
+    // it ends), Beat 1 held where it was tapped, a tapped bar for the next
+    // step's crossings, and the output delay (s).
+    manualBpm: 0,
+    autoBpm: 0,
+    downbeatHeld: false,
+    snapCrossed: false,
+    outputDelay: 0,
   };
   // Labels.
   // Cue beat accumulation.
@@ -533,7 +571,7 @@ export function createMusicalClock() {
     // At slow tempos a fold bin spans more time. Bound the extra lead
     // used to place the beat at the attack rather than the envelope peak.
     const wideBinDelay = Math.min(1 / (4 * GRID_HZ), Math.max(0, periodS - 0.5) / FOLD_BINS);
-    const onsetAt = (offset / FOLD_BINS) * periodS - ANALYSER_LATENCY_S - GRID_PEAK_DELAY_S - wideBinDelay;
+    const onsetAt = (offset / FOLD_BINS) * periodS - ANALYSER_LATENCY_S + v.outputDelay - GRID_PEAK_DELAY_S - wideBinDelay;
     let target = ((now - onsetAt) / periodS) % 1;
     if (target < 0) target += 1;
     let error = target - (v.beats - Math.floor(v.beats));
@@ -735,8 +773,9 @@ export function createMusicalClock() {
         + CUE_TABLE.novelty[0] * CUE_TABLE.novelty[p] * zn
         + CUE_TABLE.bass[0] * CUE_TABLE.bass[p] * zb;
     }
-    // At the close of the current bar (its Beat 4), a challenger may take over.
-    if (mod(k - v.cur, 4) === 3) {
+    // At the close of the current bar (its Beat 4), a challenger may take
+    // over (never a Beat 1 tapped on a manual tempo).
+    if (!v.downbeatHeld && mod(k - v.cur, 4) === 3) {
       let best = -1;
       for (let h = 0; h < 4; h += 1) if (h !== v.cur && (best < 0 || A[h] > A[best])) best = h;
       if (v.beatsSeen <= 4 * ACQUIRE_BARS) {
@@ -844,6 +883,7 @@ export function createMusicalClock() {
   }
 
   function phaseConfidenceNow() {
+    if (v.downbeatHeld) return 1;
     let first = -Infinity;
     let second = -Infinity;
     for (let h = 0; h < 4; h += 1) {
@@ -872,10 +912,17 @@ export function createMusicalClock() {
     const pace = v.bpm > 0 ? v.bpm : (v.priorBpm > 0 ? v.priorBpm : 120);
     const move = (delta * pace) / 60;
     clearCrossings();
+    if (v.snapCrossed) {
+      // A Beat 1 tapped since the last step (snapDownbeat): its bar counts here.
+      v.snapCrossed = false;
+      out.beatCrossed = true;
+      out.barCrossed = true;
+      v.barsCrossed = 1;
+    }
     if (!Number.isFinite(v.lastK)) v.lastK = Math.floor(v.beats);
     let corr = 0;
     if (state === 'locked' && v.pendingCorr !== 0) {
-      const most = PLL_MAX_SHARE * move;
+      const most = (v.manualBpm > 0 ? MANUAL_PLL_SHARE : PLL_MAX_SHARE) * move;
       corr = Math.max(-most, Math.min(most, v.pendingCorr));
       v.pendingCorr -= corr;
     }
@@ -884,7 +931,7 @@ export function createMusicalClock() {
     if (features && Number.isFinite(time)) {
       if (!Number.isFinite(v.nextEvalAt)) v.nextEvalAt = (Math.floor((time - EVAL_OFFSET_S) / EVAL_S) + 1) * EVAL_S + EVAL_OFFSET_S;
       if (time >= v.nextEvalAt) {
-        tempoStep(features, time);
+        if (!(v.manualBpm > 0)) tempoStep(features, time);
         v.nextEvalAt += EVAL_S;
         if (v.nextEvalAt <= time) v.nextEvalAt = (Math.floor((time - EVAL_OFFSET_S) / EVAL_S) + 1) * EVAL_S + EVAL_OFFSET_S;
       }
@@ -918,9 +965,11 @@ export function createMusicalClock() {
     out.beats = v.beats;
     out.bpm = shown;
     out.clockState = state;
-    out.confidence = state === 'locked'
+    out.manual = v.manualBpm > 0;
+    // A manual tempo is the user's own: as sure as it gets.
+    out.confidence = out.manual ? 1 : (state === 'locked'
       ? 0.5 + 0.5 * clamp01(v.strength / 0.5)
-      : (state === 'coasting' ? 0.5 : Math.min(0.45, 0.15 * v.agree));
+      : (state === 'coasting' ? 0.5 : Math.min(0.45, 0.15 * v.agree)));
     out.beatPhase = frac;
     out.beatInBar = beatInBar;
     out.bar = v.bar;
@@ -999,6 +1048,9 @@ export function createMusicalClock() {
    *  pause or a gap (the tempo is kept as a prior, the phase found again).
    *  `beats` never goes back either way. */
   function reset({ hard = true } = {}) {
+    // A manual tempo stays (until Auto); on a soft reset so does its Beat 1.
+    const manual = v.manualBpm > 0;
+    const keepCur = manual && !hard ? v.cur : -1;
     if (!hard && v.bpm > 0) v.priorBpm = v.bpm;
     if (hard) v.priorBpm = 0;
     v.bpm = 0;
@@ -1027,8 +1079,112 @@ export function createMusicalClock() {
     if (hard) v.bar = 0;
     v.prevBarLevel = Number.NaN;
     v.prevBarKick = 0;
+    v.snapCrossed = false;
     clearMeter();
+    if (manual) {
+      v.bpm = v.manualBpm;
+      state = 'locked';
+      if (hard) v.autoBpm = 0;
+      if (keepCur >= 0) v.cur = keepCur;
+      else v.downbeatHeld = false;
+    }
     fill();
+  }
+
+  /** The tempo is `bpm` (clampManualBpm) until clearManualTempo(): the clock
+   *  is locked on it, its phase runs on. False for no number. */
+  function setManualTempo(bpm) {
+    const tempo = clampManualBpm(bpm);
+    if (!(tempo > 0)) return false;
+    if (!(v.manualBpm > 0)) v.autoBpm = state !== 'searching' && v.bpm > 0 ? v.bpm : v.priorBpm;
+    v.manualBpm = tempo;
+    v.bpm = tempo;
+    state = 'locked';
+    v.weakCount = 0;
+    v.recoveryCount = 0;
+    v.octaveCount = 0;
+    v.newCount = 0;
+    v.agree = 0;
+    v.pendingCorr = 0;
+    fill();
+    return true;
+  }
+
+  /** Back to the automatic tempo (Auto): searching afresh, the automatic
+   *  tempo from before (else the manual one) as the prior. */
+  function clearManualTempo() {
+    if (!(v.manualBpm > 0)) return false;
+    const prior = v.autoBpm > 0 ? v.autoBpm : v.manualBpm;
+    v.manualBpm = 0;
+    v.autoBpm = 0;
+    v.downbeatHeld = false;
+    reset({ hard: false });
+    v.priorBpm = prior;
+    return true;
+  }
+
+  /** A manual tempo's beat is now (a tap): the phase is pulled to the
+   *  nearest whole beat, forward at once, back over the next frames
+   *  (MANUAL_PLL_SHARE). Returns that beat's number. */
+  function alignBeat() {
+    const k = Math.round(v.beats);
+    const error = k - v.beats;
+    if (error > 0) {
+      v.beats = k;
+      v.pendingCorr = 0;
+    } else {
+      v.pendingCorr = error;
+    }
+    fill();
+    return k;
+  }
+
+  /** Beat 1 is now (a tap). On a manual tempo the beat is snapped to (as
+   *  alignBeat), is Beat 1 of a new bar (counted on the next step) and is
+   *  held there; else anchorDownbeat() relabels the automatic clock's beats. */
+  function snapDownbeat() {
+    if (!(v.manualBpm > 0)) {
+      const before = v.bar;
+      const moved = anchorDownbeat();
+      if (moved && v.bar > before) v.snapCrossed = true;
+      return moved;
+    }
+    const k = alignBeat();
+    v.cur = mod(k, 4);
+    v.downbeatHeld = true;
+    let other = -Infinity;
+    for (let h = 0; h < 4; h += 1) if (h !== v.cur && A[h] > other) other = A[h];
+    A[v.cur] = Math.max(A[v.cur], SWITCH_FACTOR * Math.max(0, other) + SWITCH_MARGIN + 0.5);
+    v.challenger = -1;
+    v.challengeBars = 0;
+    if (k > v.lastBarStart) {
+      closeBar(v.bar, false);
+      v.bar += 1;
+      v.lastBarStart = k;
+      v.snapCrossed = true;
+      out.barCrossed = true;
+    }
+    if (!(v.lastK >= k)) v.lastK = k;
+    fill();
+    return true;
+  }
+
+  /** The speakers play the sound `seconds` after the analyser hears it
+   *  (0..MAX_OUTPUT_DELAY_S): the beat grid moves that much later. A locked
+   *  clock's phase follows at once (through the phase loop's correction). */
+  function setOutputDelay(seconds) {
+    const value = Number(seconds);
+    const next = Number.isFinite(value) ? Math.max(0, Math.min(MAX_OUTPUT_DELAY_S, value)) : 0;
+    const change = next - v.outputDelay;
+    if (!change) return false;
+    v.outputDelay = next;
+    if (state === 'locked' && v.bpm > 0 && !(v.manualBpm > 0)) {
+      let error = (v.pendingCorr - (change * v.bpm) / 60) % 1;
+      if (error > 0.5) error -= 1;
+      if (error < -0.5) error += 1;
+      v.pendingCorr = error;
+    }
+    return true;
   }
 
   fill();
@@ -1037,8 +1193,20 @@ export function createMusicalClock() {
     reset,
     anchorDownbeat,
     anchorPhrase,
+    setManualTempo,
+    clearManualTempo,
+    alignBeat,
+    snapDownbeat,
+    setOutputDelay,
     state: out,
     get clockState() { return state; },
+    /** The manual tempo (0: automatic). */
+    get manualBpm() { return v.manualBpm; },
+    /** The output delay (s) the beat grid is placed later by. */
+    get outputDelay() { return v.outputDelay; },
+    /** The net lead the phase is placed with (s): ANALYSER_LATENCY_S less
+     *  the output delay (ANALYSER_LATENCY_S with none). */
+    get phaseLatency() { return ANALYSER_LATENCY_S - v.outputDelay; },
     /** The accumulators (for checking). */
     downbeat: A,
     phrase: { H4, H8, H16 },

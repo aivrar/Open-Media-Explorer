@@ -111,6 +111,38 @@
  */
 
 export const MOODS = Object.freeze(['calm', 'steady', 'energetic']);
+/** The Energy lock (Beat & Music Controls): 'auto' reports the measured
+ *  word; the others hold the reported word there and pull the reported
+ *  energy MOOD_LOCK_PULL of the way to that word's band middle
+ *  (MOOD_LOCK_CENTER), so it still moves with the sound. */
+export const MOOD_LOCKS = Object.freeze(['auto', ...MOODS]);
+export const MOOD_LOCK_CENTER = Object.freeze({ calm: 0.1, steady: 0.42, energetic: 0.82 });
+export const MOOD_LOCK_PULL = 0.4;
+export function normalizeMoodLock(value) {
+  return MOOD_LOCKS.includes(value) ? value : 'auto';
+}
+/** The energy reported under lock `lock` (as measured with 'auto'). */
+export function lockedEnergy(energy, lock) {
+  const value = Number.isFinite(energy) ? energy : 0;
+  const center = MOOD_LOCK_CENTER[lock];
+  if (center === undefined) return value;
+  const pulled = value + (center - value) * MOOD_LOCK_PULL;
+  return pulled > 0 ? (pulled < 1 ? pulled : 1) : 0;
+}
+/** How lively clips and the 3D rig move for the music's mood and rhythm
+ *  (music().mood and music().rhythm): calm a little gentler, energetic a
+ *  little livelier, a locked (machine-even) groove a little crisper and an
+ *  organic one a little looser; MUSIC_VIGOR_MIN..MUSIC_VIGOR_MAX, 1 for
+ *  steady or unknown. A factor on motion only, never on light. */
+export const MOOD_VIGOR = Object.freeze({ calm: 0.85, steady: 1, energetic: 1.15 });
+export const RHYTHM_VIGOR = Object.freeze({ locked: 1.05, organic: 0.95, neutral: 1 });
+export const MUSIC_VIGOR_MIN = 0.8;
+export const MUSIC_VIGOR_MAX = 1.2;
+export function musicVigor(music) {
+  const mood = MOOD_VIGOR[music?.mood] ?? 1;
+  const rhythm = RHYTHM_VIGOR[music?.rhythm] ?? 1;
+  return Math.max(MUSIC_VIGOR_MIN, Math.min(MUSIC_VIGOR_MAX, mood * rhythm));
+}
 export const MOOD_WINDOW_S = 8;
 export const MOOD_HOLD_S = 3;
 export const MOOD_MIN_CHANGE_S = 10;
@@ -474,6 +506,7 @@ export function peaksPerSecond(values, count, rate, floor, scratch) {
 }
 
 export function createMoodTracker() {
+  let lock = 'auto';
   let mood = 'steady';
   let candidate = 'steady';
   let candidateSince = 0;
@@ -801,8 +834,8 @@ export function createMoodTracker() {
   }
 
   return {
-    get mood() { return mood; },
-    get energy() { return energy; },
+    get mood() { return lock !== 'auto' ? lock : mood; },
+    get energy() { return lockedEnergy(energy, lock); },
     get strength() { return strength; },
     /** The last window's onset, busy and pulse (one object, filled in again). */
     reading,
@@ -881,11 +914,18 @@ export function createMoodTracker() {
           change(candidate, now);
         }
       }
-      const target = MOOD_STRENGTH[mood];
+      const target = MOOD_STRENGTH[lock !== 'auto' ? lock : mood];
       const most = STRENGTH_SLEW * dt;
       strength += Math.max(-most, Math.min(most, target - strength));
-      return mood;
+      return lock !== 'auto' ? lock : mood;
     },
+    /** The Energy lock (MOOD_LOCKS): the reported word and energy follow it
+     *  from now on; the measuring goes on as before. */
+    setLock(value) { lock = normalizeMoodLock(value); },
+    get lock() { return lock; },
+    /** The measured word and energy, whatever the lock. */
+    get liveMood() { return mood; },
+    get liveEnergy() { return energy; },
     /** Another station or a resume: start afresh (the word stays until the
      *  first new reading). */
     reset() {

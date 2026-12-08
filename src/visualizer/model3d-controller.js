@@ -6,26 +6,35 @@
  * (model3d-panel.js).
  *
  *   Off (the default)  nothing is made, searched or drawn.
- *   On                 a built-in form shows at once; Free-Flow then takes
- *                      models from the last search (all chosen sources), a
- *                      new one every N bars or on Next; My 3D Models plays
- *                      only the models added. A download that fails falls
- *                      back to a built-in form.
+ *   On                 with Built-in among the "Search in" sources a
+ *                      built-in form shows at once, else the first model the
+ *                      chosen sources give; Free-Flow then takes models from
+ *                      the last search (all chosen sources), a new one every
+ *                      N bars or on Next; My 3D Models plays only the models
+ *                      added. A download that fails falls back to a built-in
+ *                      form (Built-in chosen) or the next model found.
  *
- * Look, Dance and Morph may each be Shuffle: a new one (never the same twice
- * in a row) is rolled whenever a model becomes the one shown.
+ * Look, Dance, Morph, Placement, Layer blend, Rig motion and Rig energy may
+ * each be Shuffle: a new one (never the same twice in a row) is rolled
+ * whenever a model becomes the one shown. Scale, Placement and Layer blend
+ * keep the model out of the show's way (Lower stage and Screen by default);
+ * the blend is the canvas's CSS mix-blend-mode, and `blendMode` tells the
+ * PNG snapshot (vj-controls.js) to composite it the same way.
  */
 
 import {
-  VISUALIZER_3D_BARS, VISUALIZER_3D_DANCES, VISUALIZER_3D_MORPHS, VISUALIZER_3D_POOLS, VISUALIZER_3D_SAVED_MAX,
+  VISUALIZER_3D_BARS, VISUALIZER_3D_BLENDS, VISUALIZER_3D_DANCES, VISUALIZER_3D_MORPHS, VISUALIZER_3D_PLACEMENTS, VISUALIZER_3D_POOLS,
+  VISUALIZER_3D_RIG_ENERGIES, VISUALIZER_3D_RIG_MODES, VISUALIZER_3D_SAVED_MAX,
   VISUALIZER_3D_SHUFFLE, VISUALIZER_3D_SOURCES, VISUALIZER_3D_STYLES, normalizeVisualizer3dHidden, normalizeVisualizer3dOpacity,
-  normalizeVisualizer3dSaved, normalizeVisualizer3dSources, normalizeVisualizerExtras,
+  normalizeVisualizer3dSaved, normalizeVisualizer3dScale, normalizeVisualizer3dSources, normalizeVisualizerExtras,
 } from '../lib/visualizer-settings.js';
 import { BUILTIN_3D_MODELS } from './model3d-builtin.js';
-import { createModel3dRenderer } from './model3d-renderer.js';
-import { loadLocalModel3dFile, loadModel3dMesh, MODEL3D_CACHE_MAX, searchModels3d } from './model3d-search.js';
+import { MODEL3D_BASE_SCALE, createModel3dRenderer } from './model3d-renderer.js';
 import {
-  buildModel3dPanel, model3dSummary, showModel3dPanel, wireModel3dPanel,
+  isBundledModel3d, loadLocalModel3dFile, loadModel3dMesh, MODEL3D_CACHE_MAX, searchModels3d,
+} from './model3d-search.js';
+import {
+  MODEL3D_TEXT, buildModel3dPanel, model3dSummary, showModel3dPanel, wireModel3dPanel,
 } from './model3d-panel.js';
 
 /** How long a failed search waits before Free-Flow asks again (ms). */
@@ -34,6 +43,11 @@ export const MODEL3D_SEARCH_RETRY_MS = 30000;
 export const MODEL3D_ART_CHECK_MS = 1000;
 /** The overlay canvas's longest side (pixels): a big window draws it smaller. */
 export const MODEL3D_MAX_SIDE = 1920;
+/** Most fallback downloads tried after a model fails to load (stops a loop
+ *  when every queued model of the chosen sources fails). */
+export const MODEL3D_FALLBACK_MAX = 3;
+/** A loaded model waiting on a full flash budget gives up after this long (ms). */
+export const MODEL3D_SWAP_WAIT_MS = 4000;
 /** Seconds a bar is taken to last when the music gives no bar clock. */
 const FALLBACK_BAR_S = 2;
 
@@ -46,11 +60,28 @@ function shuffled(list, random) {
   return out;
 }
 
+/** The CSS mix-blend-mode of each Layer blend (Additive Glow: plus-lighter
+ *  where the page has it, else lighten). */
+export function model3dCssBlend(id) {
+  if (id === 'screen') return 'screen';
+  if (id === 'lighten') {
+    try {
+      return globalThis.CSS?.supports?.('mix-blend-mode', 'plus-lighter') ? 'plus-lighter' : 'lighten';
+    } catch (_) {
+      return 'lighten';
+    }
+  }
+  return 'normal';
+}
+
 /** The fields My 3D Models keeps of a card. */
 function compactModel(card) {
-  return {
-    id: card.id, source: card.source, title: card.title, url: card.url || '', format: card.format || 'glb', identifier: card.identifier || '',
+  const source = card.source === 'pack' ? 'builtin' : card.source;
+  const model = {
+    id: card.id, source, title: card.title, url: card.url || '', format: card.format || 'glb', identifier: card.identifier || card.file || '',
   };
+  if (card.animated === true) model.animated = true;
+  return model;
 }
 
 /**
@@ -66,6 +97,9 @@ function compactModel(card) {
  *        address the canvas may read (same origin); none: used as it is
  * @param {() => boolean} [options.canPlay]  false until the notice is accepted
  *        (and while the tab is hidden or lost): no canvas, context or request
+ * @param {(nowSec) => boolean} [options.flashRoom]  the page's flash budget has
+ *        room: asked again when a model that took a while to load is about to
+ *        take the place of the one shown (none: it waits, swapped on a frame with room)
  * @param {object} [options.deps]  searchModels3d, loadModel3dMesh,
  *        loadLocalModel3dFile, createModel3dRenderer (tests)
  */
@@ -87,6 +121,7 @@ export function createModel3dController({
   clock = () => globalThis.performance?.now?.() ?? Date.now(),
   wake = () => {},
   canPlay = () => true,
+  flashRoom = null,
   deps = {},
 } = {}) {
   const searchFn = deps.searchModels3d || searchModels3d;
@@ -107,6 +142,7 @@ export function createModel3dController({
   let query = start.visualizer3dQuery;
   let saved = start.visualizer3dSaved;
   let hidden = start.visualizer3dHidden;
+  let scalePct = start.visualizer3dScale;
 
   /** One of `list` other than `previous` (Shuffle never repeats at once). */
   const roll = (list, previous) => {
@@ -116,10 +152,25 @@ export function createModel3dController({
   let activeStyle = style === VISUALIZER_3D_SHUFFLE ? roll(VISUALIZER_3D_STYLES, '') : style;
   let activeDance = dance === VISUALIZER_3D_SHUFFLE ? roll(VISUALIZER_3D_DANCES, '') : dance;
   let activeMorph = morph === VISUALIZER_3D_SHUFFLE ? roll(VISUALIZER_3D_MORPHS, '') : morph;
+  // Placement, Layer blend, Rig motion and Rig energy: { list, key, value, active }.
+  const extra = {
+    placement: { list: VISUALIZER_3D_PLACEMENTS, key: 'visualizer3dPlacement' },
+    blend: { list: VISUALIZER_3D_BLENDS, key: 'visualizer3dBlend' },
+    rigMode: { list: VISUALIZER_3D_RIG_MODES, key: 'visualizer3dRigMode' },
+    rigEnergy: { list: VISUALIZER_3D_RIG_ENERGIES, key: 'visualizer3dRigEnergy' },
+  };
+  for (const entry of Object.values(extra)) {
+    entry.value = start[entry.key];
+    entry.active = entry.value === VISUALIZER_3D_SHUFFLE ? roll(entry.list, '') : entry.value;
+  }
   function rollShuffles() {
     if (style === VISUALIZER_3D_SHUFFLE) activeStyle = roll(VISUALIZER_3D_STYLES, activeStyle);
     if (dance === VISUALIZER_3D_SHUFFLE) activeDance = roll(VISUALIZER_3D_DANCES, activeDance);
     if (morph === VISUALIZER_3D_SHUFFLE) activeMorph = roll(VISUALIZER_3D_MORPHS, activeMorph);
+    for (const entry of Object.values(extra)) {
+      if (entry.value === VISUALIZER_3D_SHUFFLE) entry.active = roll(entry.list, entry.active);
+    }
+    applyBlend();
   }
 
   let results = [];
@@ -129,12 +180,14 @@ export function createModel3dController({
   let active = null; // the card shown
   let mesh = null; // its mesh
   let loading = null; // the card being loaded
+  let loadingAutomatic = false;
   let loadToken = 0;
   let loadAbort = null;
   let note = ''; // 'failed' | 'local': until the next change
   let searching = false;
   let searchNote = '';
   let searchAbort = null;
+  let searchToken = 0;
   let refillAbort = null;
   let refillPending = null;
   let refillRetryAt = -Infinity;
@@ -155,7 +208,19 @@ export function createModel3dController({
   let height = 0;
   let shownSig = '';
   let destroyed = false;
-  const stats = { loads: 0, failed: 0, changes: 0, draws: 0, searches: 0 };
+  // The Conductor (conductor.js, setConductor): a build-up holds the
+  // bar-timed model changes for the drop and draws the model a little back.
+  let conductor = null;
+  const stats = { loads: 0, failed: 0, changes: 0, draws: 0, searches: 0, swapsHeld: 0, swapsTimedOut: 0 };
+  // A model loaded while the page's flash budget was full: { token, card, next, failNote, resolve, since, automatic }.
+  let heldSwap = null;
+  const roomNow = () => {
+    if (typeof flashRoom !== 'function') return true;
+    try { return flashRoom(clock() / 1000) !== false; } catch (_) { return false; }
+  };
+  const conductorDefers = () => {
+    try { return Boolean(conductor?.deferLayer?.('model3d')); } catch (_) { return false; }
+  };
 
   const panel = buildModel3dPanel({ el, selectField, checkField, section });
 
@@ -175,6 +240,13 @@ export function createModel3dController({
   }
 
   /* ---- The canvas and renderer, made when first wanted ---- */
+  let shownBlend = '';
+  function applyBlend() {
+    const css = model3dCssBlend(extra.blend.active);
+    if (!canvas?.style || css === shownBlend) return;
+    shownBlend = css;
+    canvas.style.mixBlendMode = css === 'normal' ? '' : css;
+  }
   function setBrightness(value) {
     const pct = Number(value);
     brightnessPct = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 100;
@@ -213,6 +285,8 @@ export function createModel3dController({
     ];
     shownOpacity = '';
     setBrightness(brightnessPct);
+    shownBlend = '';
+    applyBlend();
     return canvas;
   }
   function ensureRenderer() {
@@ -270,66 +344,113 @@ export function createModel3dController({
   const isHidden = (id) => hidden.includes(id);
   const savedPlayable = () => saved.filter((card) => !isHidden(card.id));
   const builtins = () => BUILTIN_3D_MODELS.filter((card) => !isHidden(card.id));
+  /** Built-in forms may stand in (first paint, a failed download) only
+   *  while Built-in is one of the "Search in" sources. */
+  const builtinsChosen = () => sources.includes('builtin') && builtins().length > 0;
+  /** A form made from maths (made at once, never downloaded; not a bundled .glb). */
+  const isForm = (card) => card?.source === 'builtin' && !isBundledModel3d(card);
+  /** True while Free-Flow supplies models (either chosen, or My 3D Models is empty). */
+  const useSearchPool = () => pool !== 'saved' || !savedPlayable().length;
+  /** The next card of Free-Flow's queue other than `skip` (taken off it). */
+  function nextQueued(skip) {
+    while (queue.length) {
+      const card = queue.shift();
+      if (!isHidden(card.id) && card.id !== active?.id && card.id !== skip) return card;
+    }
+    return null;
+  }
 
   function cancelLoad() {
     loadToken += 1;
+    if (heldSwap) {
+      const held = heldSwap;
+      heldSwap = null;
+      held.resolve(false);
+    }
     loadAbort?.abort();
     loadAbort = null;
     loading = null;
+    loadingAutomatic = false;
+  }
+  /** Hold or a new song: an automatic load or held swap goes; Next pressed by hand stays. */
+  function cancelAutomatic() {
+    if (!loadingAutomatic) return;
+    cancelLoad();
+    render();
   }
 
   /** Shows `card` once its mesh is ready (the one shown stays until then).
    *  Resolves true when it is shown. */
-  function loadCard(card) {
+  function loadCard(card, { retries = MODEL3D_FALLBACK_MAX, failNote = '', automatic = false } = {}) {
     if (!card || destroyed) return Promise.resolve(false);
     cancelLoad();
     const token = loadToken;
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     loadAbort = controller;
     loading = card;
+    loadingAutomatic = Boolean(automatic);
     note = '';
     render();
     return Promise.resolve()
       .then(() => loadFn(card, { signal: controller?.signal }))
       .then((next) => {
         if (token !== loadToken || destroyed) return false;
-        loading = null;
-        loadAbort = null;
-        active = card;
-        mesh = next;
-        renderer?.setMesh(next);
-        artCheckAt = -Infinity;
-        units = 0;
-        stats.loads += 1;
-        stats.changes += 1;
-        rollShuffles();
-        redraw();
-        render();
-        return true;
+        // Asked again now it is ready (a download can take seconds): with
+        // the page's flash budget full, the model shown stays until a frame
+        // with room (tick), never an unbudgeted swap.
+        if (active && !roomNow()) {
+          stats.swapsHeld += 1;
+          return new Promise((resolve) => {
+            heldSwap = {
+              token, card, next, failNote, resolve, since: clock(), automatic: Boolean(automatic),
+            };
+            wake();
+          });
+        }
+        return present(card, next, failNote);
       }, (error) => {
         if (token !== loadToken || destroyed) return false;
         loading = null;
+        loadingAutomatic = false;
         loadAbort = null;
         if (error?.name === 'AbortError') {
           render();
           return false;
         }
         stats.failed += 1;
-        // A download that fails: a built-in form shows instead.
-        if (card.source !== 'builtin') {
-          const fallback = nextBuiltin();
+        const reason = failNote || (card.source === 'local' ? 'local' : 'failed');
+        // A download that fails: a built-in form shows instead (Built-in
+        // chosen), else up to MODEL3D_FALLBACK_MAX queued models of the chosen sources.
+        if (!isForm(card) && retries > 0 && on) {
+          let fallback = null;
+          if (builtinsChosen()) fallback = nextBuiltin();
+          else if (useSearchPool()) fallback = nextQueued(card.id);
           if (fallback) {
-            return loadCard(fallback).then(() => {
-              if (token + 1 === loadToken) note = card.source === 'local' ? 'local' : 'failed';
-              render();
-              return false;
-            });
+            return loadCard(fallback, { retries: retries - 1, failNote: reason, automatic }).then(() => false);
           }
         }
-        note = card.source === 'local' ? 'local' : 'failed';
+        note = reason;
         render();
         return false;
       });
+  }
+  /** `card` (its mesh `next`) takes the place of the model shown. */
+  function present(card, next, failNote) {
+    loading = null;
+    loadingAutomatic = false;
+    loadAbort = null;
+    active = card;
+    mesh = next;
+    note = failNote;
+    renderer?.setMesh(next);
+    artCheckAt = -Infinity;
+    units = 0;
+    stats.loads += 1;
+    stats.changes += 1;
+    rollShuffles();
+    redraw();
+    render();
+    return true;
   }
   function nextBuiltin() {
     const list = builtins();
@@ -340,32 +461,32 @@ export function createModel3dController({
     }
     return list[0];
   }
-  function showBuiltin() {
+  function showBuiltin(options) {
     const card = nextBuiltin();
-    return card ? loadCard(card) : Promise.resolve(false);
+    return card ? loadCard(card, options) : Promise.resolve(false);
   }
 
   /** The next model: My 3D Models in turn, else Free-Flow's queue (asking
    *  the search for more when it is empty). */
-  function nextModel() {
+  function nextModel(options = {}) {
     if (destroyed || !on) return Promise.resolve(false);
+    const automatic = options?.automatic === true;
     units = 0;
     refillRetryAt = -Infinity;
     const list = pool === 'saved' ? savedPlayable() : [];
     if (list.length) {
       for (let tries = 0; tries < list.length; tries += 1) {
         savedAt = (savedAt + 1) % list.length;
-        if (list[savedAt].id !== active?.id || list.length === 1) return loadCard(list[savedAt]);
+        if (list[savedAt].id !== active?.id || list.length === 1) return loadCard(list[savedAt], { automatic });
       }
     }
-    while (queue.length) {
-      const card = queue.shift();
-      if (!isHidden(card.id) && card.id !== active?.id) return loadCard(card);
-    }
+    const queued = nextQueued('');
+    if (queued) return loadCard(queued, { automatic });
     const pending = refill();
-    if (builtins().length) return showBuiltin();
+    if (builtinsChosen()) return showBuiltin({ automatic });
+    // Built-in not chosen: wait for the search and show what it found.
     const token = loadToken;
-    return pending?.then(() => (token === loadToken && queue.length ? nextModel() : false)) ?? Promise.resolve(false);
+    return pending?.then(() => (token === loadToken && on && !destroyed && canPlay() && queue.length ? nextModel({ automatic }) : false)) ?? Promise.resolve(false);
   }
 
   function searchOptions(signal) {
@@ -375,14 +496,14 @@ export function createModel3dController({
   }
   /** Free-Flow asks the search for more while the current model remains usable. */
   function refill() {
-    if (destroyed || !on || !canPlay() || (pool === 'saved' && savedPlayable().length)) return;
+    if (destroyed || !on || !canPlay() || !useSearchPool()) return;
     if (refillPending) return refillPending;
     if (searchAbort || clock() < refillRetryAt) return;
     const controller = typeof AbortController === 'function' ? new AbortController() : { signal: undefined, abort() {} };
     refillAbort = controller;
     stats.searches += 1;
     refillPending = Promise.resolve()
-      .then(() => searchFn({ ...searchOptions(controller.signal), deps: deps.searchDeps }))
+      .then(() => (refillAbort === controller && !destroyed ? searchFn({ ...searchOptions(controller.signal), deps: deps.searchDeps }) : []))
       .then((list) => {
         if (refillAbort !== controller || destroyed) return false;
         const fresh = (Array.isArray(list) ? list : []).filter((card) => !isHidden(card.id) && card.id !== active?.id);
@@ -401,6 +522,7 @@ export function createModel3dController({
     return refillPending;
   }
   function cancelSearches() {
+    searchToken += 1;
     refillAbort?.abort();
     refillAbort = null;
     refillPending = null;
@@ -431,12 +553,34 @@ export function createModel3dController({
 
   /* ---- The tab's frames ---- */
   /** One frame of the tab (index.js drawFrame): the bar count, the model
-   *  changes, the cover, and the 3D picture itself. */
+   *  changes, the cover, and the 3D picture itself. `hold` (vj-controls.js
+   *  Hold): the model moves on with the music, no change by the bar. */
   function tick(state, {
-    bars: barCount = Number.NaN, music = null, brightness: frameBrightness, reducedMotion = false,
+    bars: barCount = Number.NaN, music = null, brightness: frameBrightness, reducedMotion = false, hold = false,
   } = {}) {
     // Before the notice is accepted: no canvas, no context, no request.
     if (destroyed || !on || !state || rendererFailed || !canPlay()) return;
+    if (heldSwap) {
+      const held = heldSwap;
+      const nowSwap = clock();
+      if (nowSwap < held.since) held.since = nowSwap;
+      if (held.token !== loadToken || (hold && held.automatic)) {
+        heldSwap = null;
+        if (held.token === loadToken) { loading = null; loadingAutomatic = false; loadAbort = null; render(); }
+        held.resolve(false);
+      } else if (roomNow()) {
+        heldSwap = null;
+        held.resolve(present(held.card, held.next, held.failNote));
+      } else if (nowSwap - held.since >= MODEL3D_SWAP_WAIT_MS) {
+        heldSwap = null;
+        loading = null;
+        loadingAutomatic = false;
+        loadAbort = null;
+        stats.swapsTimedOut += 1;
+        render();
+        held.resolve(false);
+      }
+    }
     resize();
     if (state.time === tickTime) return;
     tickTime = state.time;
@@ -455,8 +599,9 @@ export function createModel3dController({
       }
       lastBars = count;
       lastClock = now;
-      units += step;
-      if (units >= bars && !loading) nextModel();
+      if (hold) units = 0;
+      else units += step;
+      if (!hold && units >= bars && !loading && !conductorDefers()) nextModel({ automatic: true });
     } else {
       lastBars = lastClock = Number.NaN;
     }
@@ -470,10 +615,16 @@ export function createModel3dController({
       }
       drawer.resize(width, height);
       setBrightness(frameBrightness !== undefined ? frameBrightness : brightnessPct);
+      const pullback = moving ? Math.min(0.35, Math.max(0, Number(conductor?.model3dPullback) || 0)) : 0;
       const drawn = drawer.draw(state, {
+        ...(pullback > 0 ? { size: MODEL3D_BASE_SCALE * (1 - pullback) } : {}),
         style: activeStyle,
         dance: activeDance,
         morph: activeMorph,
+        scale: scalePct / 100,
+        placement: extra.placement.active,
+        rigMode: extra.rigMode.active,
+        rigEnergy: extra.rigEnergy.active,
         opacity: opacityPct / 100,
         bars: barCount,
         music: typeof music === 'function' ? music() : music,
@@ -499,8 +650,8 @@ export function createModel3dController({
     }
     starting = false;
     if (!active && !loading) {
-      const first = builtins().length ? showBuiltin() : nextModel();
-      if (loading?.source === 'builtin' && pool === 'saved' && savedPlayable().length) {
+      const first = builtinsChosen() ? showBuiltin() : nextModel();
+      if (isForm(loading) && pool === 'saved' && savedPlayable().length) {
         const token = loadToken;
         first.then(() => {
           if (on && !destroyed && token === loadToken && pool === 'saved') nextModel();
@@ -549,6 +700,13 @@ export function createModel3dController({
       dance = id;
       activeDance = id === VISUALIZER_3D_SHUFFLE ? roll(VISUALIZER_3D_DANCES, activeDance) : id;
       persist({ visualizer3dDance: dance });
+    } else if (extra[kind]) {
+      const entry = extra[kind];
+      if ((id !== VISUALIZER_3D_SHUFFLE && !entry.list.includes(id)) || id === entry.value) return;
+      entry.value = id;
+      entry.active = id === VISUALIZER_3D_SHUFFLE ? roll(entry.list, entry.active) : id;
+      if (kind === 'blend') applyBlend();
+      persist({ [entry.key]: id });
     } else {
       if ((id !== VISUALIZER_3D_SHUFFLE && !VISUALIZER_3D_MORPHS.includes(id)) || id === morph) return;
       morph = id;
@@ -582,7 +740,19 @@ export function createModel3dController({
     redraw();
     render();
   }
-  function setSources(list) {
+  /** Model Scale (percent); `save: false` while the slider is dragged. */
+  function setScale(value, { save = true } = {}) {
+    const next = normalizeVisualizer3dScale(value);
+    if (next === scalePct && !save) return;
+    if (save) persist({ visualizer3dScale: next });
+    if (next === scalePct) return;
+    scalePct = next;
+    redraw();
+    render();
+  }
+  /** `refresh` (a source pill clicked): the results are searched again at
+   *  once (while on and playable) so the list shows the chosen sources. */
+  function setSources(list, { refresh = false } = {}) {
     if (destroyed) return;
     const next = normalizeVisualizer3dSources(list);
     if (next.length === sources.length && next.every((id, index) => id === sources[index])) {
@@ -590,13 +760,25 @@ export function createModel3dController({
       return;
     }
     sources = next;
-    if (loading && loading.source !== 'local' && !sources.includes(loading.source) && loading.source !== 'builtin') cancelLoad();
+    const loadingSource = loading?.source === 'pack' ? 'builtin' : loading?.source;
+    if (loading && loadingSource !== 'local' && !sources.includes(loadingSource)
+      && !(pool === 'saved' && savedPlayable().some((card) => card.id === loading.id))) cancelLoad();
     cancelSearches();
     results = [];
     queue = [];
     searchNote = '';
     refillRetryAt = -Infinity;
     persist({ visualizer3dSources: sources.slice() });
+    if (refresh && on && canPlay()) {
+      const pending = search(query);
+      const token = searchToken;
+      pending.then(() => {
+        if (token === searchToken && on && !destroyed && canPlay() && !active && !loading && useSearchPool() && (results.length || builtinsChosen())) {
+          startPlayback();
+        }
+      });
+      return;
+    }
     if (on && !active && !loading) startPlayback();
     else refill();
     render();
@@ -609,8 +791,8 @@ export function createModel3dController({
         render();
         return;
       }
-      setSources(sources.filter((other) => other !== id));
-    } else setSources([...sources, id]);
+      setSources(sources.filter((other) => other !== id), { refresh: true });
+    } else setSources([...sources, id], { refresh: true });
   }
   /** Searches `words` in the chosen sources; the answers are listed and
    *  become Free-Flow's models. */
@@ -626,13 +808,15 @@ export function createModel3dController({
     stats.searches += 1;
     render();
     return Promise.resolve()
-      .then(() => searchFn({ ...searchOptions(controller.signal), deps: deps.searchDeps }))
+      .then(() => (searchAbort === controller && !destroyed ? searchFn({ ...searchOptions(controller.signal), deps: deps.searchDeps }) : results))
       .then((list) => {
         if (searchAbort !== controller || destroyed) return results;
         results = (Array.isArray(list) ? list : []).filter((card) => !isHidden(card.id));
         searchNote = results.length ? '' : 'noResults';
         queue = shuffled(results, random);
         refillRetryAt = results.length ? -Infinity : clock() + MODEL3D_SEARCH_RETRY_MS;
+        // Nothing showing yet (Built-in not chosen, Free-Flow active): the first one found.
+        if (on && !active && !loading && queue.length && canPlay() && useSearchPool()) nextModel();
         return results;
       }, (error) => {
         if (searchAbort !== controller || destroyed || error?.name === 'AbortError') return results;
@@ -774,6 +958,8 @@ export function createModel3dController({
       setPool(settings.visualizer3dPool);
       setBars(settings.visualizer3dBars);
       setOpacity(settings.visualizer3dOpacity);
+      setScale(settings.visualizer3dScale);
+      for (const kind of Object.keys(extra)) setChoice(kind, settings[extra[kind].key]);
       if (settings.visualizer3dOn && !on) setOn(true);
       if (on && !active && !loading) startPlayback();
       else if (!queue.length) refill();
@@ -790,6 +976,14 @@ export function createModel3dController({
     if (loading) return 'loading';
     return note;
   }
+  /** The search's note: My 3D Folder searched alone and empty says where
+   *  the files go. */
+  function searchNoteText() {
+    if (searchNote === 'noResults') {
+      return sources.length === 1 && sources[0] === 'user-pack' ? MODEL3D_TEXT.userPackEmpty : MODEL3D_TEXT.noResults;
+    }
+    return searchNote === 'searchFailed' ? MODEL3D_TEXT.searchFailed : '';
+  }
   function render() {
     if (destroyed) return;
     const status = statusNow();
@@ -802,12 +996,17 @@ export function createModel3dController({
       pool,
       bars,
       opacity: opacityPct,
+      scale: scalePct,
+      placement: extra.placement.value,
+      blend: extra.blend.value,
+      rigMode: extra.rigMode.value,
+      rigEnergy: extra.rigEnergy.value,
+      activeAnimated: Boolean(on && active && (active.animated === true || mesh?.rig)),
       sources,
       saved,
       results,
       searching,
-      searchNote: searchNote === 'noResults' ? 'No 3D models found. Try another search or source.'
-        : (searchNote === 'searchFailed' ? 'The search did not work. Check the connection and try again.' : ''),
+      searchNote: searchNoteText(),
       active: on ? active : null,
       status,
       loadingTitle: status === 'loading' ? (loading?.title || '') : '',
@@ -824,6 +1023,11 @@ export function createModel3dController({
     pool: setPool,
     bars: setBars,
     opacity: setOpacity,
+    scale: setScale,
+    placement: (id) => setChoice('placement', id),
+    blend: (id) => setChoice('blend', id),
+    rigMode: (id) => setChoice('rigMode', id),
+    rigEnergy: (id) => setChoice('rigEnergy', id),
     toggleSource,
     open: openFile,
     file: loadFile,
@@ -850,11 +1054,17 @@ export function createModel3dController({
     setPool,
     setBars,
     setOpacity,
+    setScale,
+    setPlacement: (id) => setChoice('placement', id),
+    setBlend: (id) => setChoice('blend', id),
+    setRigMode: (id) => setChoice('rigMode', id),
+    setRigEnergy: (id) => setChoice('rigEnergy', id),
     setBrightness,
     setSources,
     toggleSource,
     search,
-    next: () => nextModel(),
+    next: (options) => nextModel(options),
+    cancelAutomatic,
     play,
     playSaved,
     playCard,
@@ -865,7 +1075,10 @@ export function createModel3dController({
     openFile,
     loadFile,
     resize,
+    redraw,
     refreshArtwork,
+    /** The Conductor (conductor.js) this controller follows, or null. */
+    setConductor(next) { conductor = next && typeof next === 'object' ? next : null; },
     /** Bar counting starts afresh (a pause, the notice, a hidden window). */
     suspend() { lastBars = lastClock = tickTime = Number.NaN; },
     /** The scene's context went (ours is its own): nothing to do but count afresh. */
@@ -880,6 +1093,16 @@ export function createModel3dController({
     get pool() { return pool; },
     get bars() { return bars; },
     get opacity() { return opacityPct; },
+    get scale() { return scalePct; },
+    get placement() { return extra.placement.value; },
+    get blend() { return extra.blend.value; },
+    get rigMode() { return extra.rigMode.value; },
+    get rigEnergy() { return extra.rigEnergy.value; },
+    get activePlacement() { return extra.placement.active; },
+    get activeRigMode() { return extra.rigMode.active; },
+    get activeRigEnergy() { return extra.rigEnergy.active; },
+    /** The Layer blend in use ('normal' | 'screen' | 'lighten'), for the snapshot. */
+    get blendMode() { return extra.blend.active; },
     get sources() { return sources.slice(); },
     get query() { return query; },
     get saved() { return saved; },
@@ -895,8 +1118,7 @@ export function createModel3dController({
     get needsFrames() { return !destroyed && on && !rendererFailed; },
     destroy() {
       if (destroyed) return;
-      loadToken += 1;
-      loadAbort?.abort();
+      cancelLoad();
       cancelSearches();
       dropRenderer();
       destroyed = true;

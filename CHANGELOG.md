@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.2.31 - 2026-12-07
+
+Release focused on a major **Visualizer Show & VJ Stage upgrade**: **Fullscreen & quantized VJ Stage Controls**, **In-Scene Track Toast**, **One-Click Shows, Custom Presets & Share Codes**, **The Conductor & Clip Upgrades**, **3D Overlays Expressive Rigging, Stage Controls & Local 3D Folder**, and **Beat Reactor & Visualizer 3-Way Audit Hardening + Beat & Music Controls**.
+
+### Visualizer TV / Fullscreen & VJ Stage Controls
+- **Fullscreen & beat/downbeat-quantized VJ shortcuts (`src/visualizer/vj-controls.js`, `src/visualizer/index.js`, `src/visualizer/visualizer.css`):** Added clean Fullscreen (`F` or double-click), beat/downbeat-quantized live shortcuts (`N`/`P`/`C`/`O`/`X`/`M`/`H`/`S`/`?` plus `T` Tap Tempo and `B` Beat 1), **Hold** (`H`), an on-screen **Cheat Sheet** (`?`), and high-resolution PNG **Snapshot** (`S`) export that composites 3D overlay blend modes cleanly.
+
+### In-Scene Track Toast
+- **Beat-aware floating track card (`src/visualizer/track-toast.js`, `src/visualizer/track-boundary.js`, `src/visualizer/index.js`):** Added a beat-aware, contrast-verified floating track card inside the Visualizer that announces track, station, radio ICY, and Browser audio changes without cluttering the stage.
+
+### One-Click Shows, Custom Presets & Share Codes
+- **Built-in & custom Shows (`src/visualizer/shows.js`, `src/visualizer/index.js`):** Added 5 built-in Shows (`Chill Ambient`, `Club Wild`, `Retro VJ`, `3D Showcase`, `Pure Psychedelic`), up to 24 saved custom Shows, compact `OME-SHOW-1:` import/export share codes, multi-select **Show Shuffle** pools, **Source Auto-Pick**, and **Per-Song Signature Look**.
+
+### The Conductor & Clip Upgrades
+- **Coordinated choreography & flash guard (`src/visualizer/conductor.js`, `src/visualizer/structure.js`, `src/visualizer/loop.js`):** Added **The Conductor** (`Off` / `Subtle` / `Full`) to coordinate build-ups, drops, and breakdowns across Visualizer layers under a combined photosensitivity flash guard.
+- **Clip FX & Bar-Locked Clip Loops (`src/visualizer/clips.js`, `src/visualizer/clip-layer.js`, `src/visualizer/overlay-layer.js`):** Added **Frame-Diff Neon**, **Silhouette Mask**, **Channel Surf TV Static**, and downbeat-locked **Bar-Locked Clip Loops**.
+
+### 3D Overlays -- Expressive Rigging, Non-Obtrusive Stage Controls & Local 3D Folder
+- **32-bone GPU skinning & beat-synced dance routines (`src/visualizer/model3d-rig.js`, `src/visualizer/model3d-renderer.js`, `src/visualizer/model3d-parser.js`, `src/visualizer/model3d-controller.js`, `public/models3d/`):** Added WebGL1-safe 32-bone GPU skinning with multi-move beat-synced dance routines (4 rotating humanoid routines + build/drop/breakdown choreography + expressive winged-skull sweeps, roaring jaw, and gyroscope rings + upright stage framing) and bundled rigged **`Built-in`** models (`Cyber Beat-Bot` and `Synth Beat-Skull` merged cleanly into `Built-in`).
+- **Non-obtrusive stage controls (`src/visualizer/model3d-panel.js`, `src/visualizer/model3d-controller.js`, `src/visualizer/model3d-renderer.js`):** Added **Scale** (`35-120%`, default `75%`), **Placement** (`Lower Stage` default, Corners, Perimeter, Center), and **Blend** (`Screen` default, Lighten, Normal).
+- **Local `My 3D Folder` (`worldmedia_models3d.py`, `worldmedia_server.py`, `src/visualizer/model3d-search.js`, `src/visualizer/model3d-panel.js`):** Added read-only, token-authenticated `/api/v1/models3d/*` browsing and loading for local `.glb`/`.stl` model folders.
+
+### Beat Reactor & Visualizer 3-Way Audit Hardening + Beat & Music Controls
+- **Audio analysis & unified musical transport (`src/visualizer/reactor.js`, `src/visualizer/musical-clock.js`, `src/visualizer/overlay-drive.js`, `src/visualizer/overlay-sync.js`, `src/visualizer/loop.js`, `src/visualizer/track-boundary.js`):** Switched to a **Pre-EQ** default visual tap (with a live Pre/Post-EQ toggle), upgraded Browser-tab loopback to unsmoothed float FFT with stale-packet recovery, added low-volume byte spectrum compensation (Spectrum overlay & Cymatics), fixed GPU/canvas overlay energy drive, unified musical transport across Overlays/Clips/3D/FX/VJ/Toast/Shows (15 FPS crossing latches, credible downbeat lock), enforced single drop ownership and strict flash-budget enforcement, and hardened ICY/Browser/gapless track boundaries.
+- **Direct Beat & Music Controls (`src/visualizer/music-controls.js`, `src/visualizer/index.js`, `src/visualizer/visualizer.css`):** Added **Tap Tempo**, `/2`, `x2`, **Beat 1**, **Auto**, pre-limiter **Reactivity** (`50%-150%`), **Energy Lock**, **Bluetooth Audio Offset** + `outputLatency`, and live telemetry.
+
 ## 0.2.30 - 2026-12-07
 
 Release focused on **Stream URL sidebar quick-play & one-click primary delete (Discussion #8)**, **Computer tab folder breadcrumbs long-name overflow fix (Issue #6)**, **broken/reconnecting `"Try next"` button accuracy (Issue #6)**, and **online HLS VOD subtitles & stale caption cleanup (Issue #6)**.

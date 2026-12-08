@@ -14,30 +14,35 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.30 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.30/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.30/WorldMediaWindows-0.2.30-portable.zip)
-&middot; [What's new in v0.2.30](docs/RELEASE_NOTES_0.2.30.md)
+[**Download v0.2.31 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.31/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.31/WorldMediaWindows-0.2.31-portable.zip)
+&middot; [What's new in v0.2.31](docs/RELEASE_NOTES_0.2.31.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.30:** **Stream URL sidebar quick-play & one-click primary delete (Discussion #8)**
-> (added a **`Play`** button on every backup address row in the Library detail **Stream address...**
-> editor to test or play any backup stream URL directly, including unsaved valid edits, without
-> reordering saved streams or falling back to Main, with live **`Playing now`** badge support; plus
-> a one-click **`Remove`** button beside **`Main address`** that deletes the primary URL and
-> automatically promotes the first non-empty backup into Main or clears Main cleanly when no backups
-> remain, while keeping **`Restore original`** available before saving); **Computer tab folder
-> breadcrumbs long-name overflow fix (Issue #6)** (single-line truncated pills -- `24ch` parent
-> crumbs, `36ch` current folder -- with hover tooltips and defensive `minmax(0, 1fr)` grid sizing);
-> **broken/reconnecting `"Try next"` button accuracy (Issue #6)** (hides **"Try next"** when no
-> distinct next playable item exists and fixes Library `tryNext()` so it never loops onto the same
-> broken item); and **online HLS VOD subtitles & stale caption cleanup (Issue #6)** (fixes WebVTT
-> subtitle rendering on long HLS VOD movies with re-entrancy guards, `hls.subtitleDisplay = true`,
-> broader ISO/SDH track matching, stale prior-stream `TextTrack` suppression, `SUBTITLE_TRACK_LOADED`,
-> and higher `MAX_CHILDREN_PER_ROOT` / `MAX_REGISTRATIONS` relay limits).
-> See the [v0.2.30 Release Notes](docs/RELEASE_NOTES_0.2.30.md)
+> **New in v0.2.31:** **Visualizer TV / Fullscreen & VJ Stage Controls** (clean Fullscreen via
+> **`F`** or double-click, beat/downbeat-quantized VJ shortcuts `N`/`P`/`C`/`O`/`X`/`M`/`H`/`S`/`?`
+> plus `T` Tap Tempo and `B` Beat 1, **Hold**, **Cheat Sheet**, and high-res PNG **Snapshot**
+> compositing 3D blend modes cleanly); **In-Scene Track Toast** (beat-aware, contrast-verified
+> floating track card on track, station, radio ICY, and Browser audio changes); **One-Click Shows,
+> Custom Presets & Share Codes** (5 built-in Shows -- `Chill Ambient`, `Club Wild`, `Retro VJ`,
+> `3D Showcase`, `Pure Psychedelic` -- up to 24 custom Shows, `OME-SHOW-1:` share codes,
+> multi-select **Show Shuffle**, **Source Auto-Pick**, and **Per-Song Signature Look**); **The
+> Conductor & Clip Upgrades** (`Off` / `Subtle` / `Full` build-up/drop choreography with combined
+> photosensitivity flash guard, **Frame-Diff Neon**, **Silhouette Mask**, **Channel Surf TV
+> Static**, and downbeat-locked **Bar-Locked Clip Loops**); **3D Overlays Expressive Rigging, Stage
+> Controls & Local 3D Folder** (WebGL1-safe 32-bone GPU skinning with beat-synced dance routines,
+> bundled rigged `Built-in` models `Cyber Beat-Bot` and `Synth Beat-Skull`, non-obtrusive Scale
+> `35-120%` / Placement / Blend controls, and token-authenticated local **`My 3D Folder`** loading);
+> and **Beat Reactor & Visualizer 3-Way Audit Hardening + Beat & Music Controls** (Pre-EQ default
+> visual tap with live Pre/Post-EQ toggle, Browser loopback unsmoothed float FFT & stale-packet
+> recovery, low-volume byte spectrum compensation, unified musical transport, single drop ownership
+> & strict flash-budget enforcement, clean track boundaries, plus Tap Tempo, `/2`, `x2`, Beat 1,
+> Auto, Reactivity `50%-150%`, Energy Lock, Bluetooth Audio Offset + `outputLatency`, and live
+> telemetry).
+> See the [v0.2.31 Release Notes](docs/RELEASE_NOTES_0.2.31.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -163,7 +168,7 @@ Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - 
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.30-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.31-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -216,7 +221,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.30 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.31 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -233,7 +238,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.30-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.31-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

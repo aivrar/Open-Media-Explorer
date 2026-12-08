@@ -36,6 +36,12 @@
  * number from one state is never shown with another.
  * - Reduced motion (prefers-reduced-motion, as the player-bar meter): no
  *   subscription and no loop; one still picture, drawn again only on resize.
+ * - Audible (loop.audible): live AND a frame above AUDIBLE_FLOOR_DB (the
+ *   frame's RMS, the volume made up as the reactor does, at most
+ *   AUDIBLE_MAX_GAIN_DB) within the last AUDIBLE_GRACE_MS. A rest inside a
+ *   song stays audible; digital silence or buffering on a "playing" item does
+ *   not (the Show shuffle's cadence waits then: shows.js). A frame without an
+ *   rms (an older caller) counts as audible.
  */
 
 import { MAX_DT } from '../lib/audio-signal.js';
@@ -76,6 +82,22 @@ export const MIN_REACT_FPS = 30;
  *  step over 0.10 in the real window where late frames made each step
  *  larger, while the check at an even 30 passed them. */
 export const MAX_SCENE_STEP_S = 1 / 30;
+/** Below this level (dBFS, after the volume make-up) a frame is silence. */
+export const AUDIBLE_FLOOR_DB = -72;
+/** The most the volume make-up adds (as reactor.js MAX_VOLUME_GAIN_DB). */
+export const AUDIBLE_MAX_GAIN_DB = 40;
+/** How long a quiet spell stays audible (a musical rest), ms. */
+export const AUDIBLE_GRACE_MS = 3500;
+
+/** A signal frame has sound above the floor (no rms given: true). */
+export function frameAudible(frame) {
+  if (frame == null || frame.rms === undefined) return true;
+  const rms = Number(frame.rms);
+  if (!(rms > 0) || !Number.isFinite(rms)) return false;
+  const volume = Number(frame.volume);
+  const gain = volume > 0 && volume < 1 ? Math.min(AUDIBLE_MAX_GAIN_DB, -20 * Math.log10(volume)) : 0;
+  return 20 * Math.log10(rms) + gain > AUDIBLE_FLOOR_DB;
+}
 
 export const LOOP_MODES = Object.freeze({
   off: 'off', // not started, or stopped
@@ -110,6 +132,7 @@ export function createVisualizerLoop({
   let reducedMotion = false;
   let unsubscribe = null;
   let live = false;
+  let heardAtMs = Number.NaN; // clock ms of the last audible live frame
   let mode = LOOP_MODES.off;
   // Idle loop: one timer or one animation frame pending at a time.
   let idleTimer = 0;
@@ -135,8 +158,13 @@ export function createVisualizerLoop({
   // speed: limited tempo pace and time surge (1 = normal); zoom: the zoom punch (1 = none);
   // sources: the limited values the scene's parameter links read (null:
   // links at rest).
+  // reactOnly: this react() tick is not drawn (the reactor latches its
+  // crossings for the next draw); beatCrossed / barCrossed / phraseCrossed:
+  // the reactor's crossings since the last drawn frame (phraseCrossed only
+  // a musical one); reducedMotion: the live prefers-reduced-motion state.
   const state = {
     time: 0, dt: 0, audio, beat, speed: 1, zoom: 1, sources: null, live: false, still: false,
+    reactOnly: false, beatCrossed: false, barCrossed: false, phraseCrossed: false, reducedMotion: false,
   };
   const stats = {
     draws: 0, liveDraws: 0, idleDraws: 0, skipped: 0, stills: 0, rests: 0, reactOnly: 0,
@@ -223,7 +251,9 @@ export function createVisualizerLoop({
     lastCallbackMs = now;
     const source = live && frame?.active ? frame : null;
     if (live && react && !throttled && !longGap && !drawDue(now)) {
+      state.reactOnly = true;
       reactStep(now, source);
+      state.reactOnly = false;
       stats.reactOnly += 1;
       return;
     }
@@ -254,6 +284,7 @@ export function createVisualizerLoop({
     state.dt = dt;
     state.live = live;
     state.still = false;
+    state.reducedMotion = reducedMotion;
     callDraw();
     if (live) stats.liveDraws += 1; else stats.idleDraws += 1;
     countFrame(now, longGap);
@@ -311,14 +342,18 @@ export function createVisualizerLoop({
     if (!wantMotion()) return;
     const hasSound = frame.active === true && frame.running !== false;
     if (hasSound) {
+      const now = clock();
       if (!live) {
         live = true;
+        heardAtMs = now; // a fresh grace as the sound starts
         cancelIdle();
         setMode(LOOP_MODES.live);
       }
-      render(clock(), frame);
+      if (frameAudible(frame) || now < heardAtMs) heardAtMs = now;
+      render(now, frame);
     } else if (live) {
       live = false;
+      heardAtMs = Number.NaN;
       setMode(LOOP_MODES.idle);
       startIdle();
     }
@@ -341,6 +376,8 @@ export function createVisualizerLoop({
     state.sources = null;
     audio.bass = 0; audio.mid = 0; audio.high = 0; audio.level = 0;
     beat.kick = 0; beat.snare = 0; beat.hat = 0; beat.clock = 0;
+    state.beatCrossed = false; state.barCrossed = false; state.phraseCrossed = false;
+    state.reducedMotion = reducedMotion;
     callDraw();
     stats.stills += 1;
   }
@@ -356,6 +393,7 @@ export function createVisualizerLoop({
         longGaps = 0;
         throttled = false;
         live = false;
+        heardAtMs = Number.NaN;
         setMode(LOOP_MODES.idle);
       }
       if (!unsubscribe) subscribe();
@@ -364,6 +402,7 @@ export function createVisualizerLoop({
     }
     cancelIdle();
     live = false;
+    heardAtMs = Number.NaN;
     if (unsubscribe) {
       const off = unsubscribe;
       unsubscribe = null;
@@ -422,6 +461,7 @@ export function createVisualizerLoop({
       if (mode === LOOP_MODES.still) drawStill();
       else if (moving() || mode === LOOP_MODES.rest) {
         state.dt = 0;
+        state.beatCrossed = false; state.barCrossed = false; state.phraseCrossed = false;
         callDraw();
       }
     },
@@ -433,6 +473,10 @@ export function createVisualizerLoop({
       for (const cleanup of cleanups.splice(0)) cleanup();
     },
     get mode() { return mode; },
+    /** Live, and sound above the floor within AUDIBLE_GRACE_MS (frameAudible). */
+    get audible() {
+      return live && mode === LOOP_MODES.live && clock() - heardAtMs < AUDIBLE_GRACE_MS;
+    },
     /** Frames a second over the last whole second of this state; null before. */
     get fps() { return fps; },
     get throttled() { return throttled; },

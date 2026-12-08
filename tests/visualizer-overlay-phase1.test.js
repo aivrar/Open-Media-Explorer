@@ -448,7 +448,7 @@ test('the Wild re-roll: a new set as the bar clock crosses each 8 bars; off or N
   assert.equal(paused.step(Number.NaN, true, 8), false);
   // The tab steps it every live frame with the bar clock and the resolved reroll bars.
   const tab = readFileSync(new URL('../src/visualizer/index.js', import.meta.url), 'utf8');
-  assert.match(tab, /overlayReroll\.step\(driftState\.bars, rerollOn, overlayRerollBars\(overlayTiming, overlayDensity\)\)/);
+  assert.match(tab, /overlayReroll\.step\(driftState\.musicBars, rerollOn, overlayRerollBars\(overlayTiming, overlayDensity\)\)/);
   assert.match(tab, /density: overlayDensity,/);
   assert.match(tab, /overlayLayer\.render\(now, dt, state\.sources, overlayDrive\.step\(state\.sources, dt, state\.live\)\)/);
 });

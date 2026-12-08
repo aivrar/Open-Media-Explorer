@@ -100,6 +100,7 @@ from worldmedia_media import (
     rewrite_dash_manifest as rewrite_dash_manifest,
     rewrite_hls_manifest as rewrite_hls_manifest,
 )
+from worldmedia_models3d import MODELS3D_FILE_PREFIX, handle_models3d_route, models3d_dir
 from worldmedia_recording import RecordingError, RecordingService, normalize_recording_eq as normalize_recording_eq
 from worldmedia_stream_probe import client_went_away, probe_pair as probe_pair
 from worldmedia_stream_title import peek_stream_title as peek_stream_title
@@ -200,11 +201,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.30"
+APP_VERSION = "0.2.31"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.30 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.31 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -284,6 +285,8 @@ ASSET_SLOTS = threading.BoundedSemaphore(16)
 # The user's own station pictures (worldmedia_station_images.py).
 STATION_IMAGES = StationImages(RUNTIME_PATHS.state_root)
 STATION_IMAGE_SLOTS = threading.BoundedSemaphore(8)
+# The user's own 3D models for the Visualizer (worldmedia_models3d.py, read only).
+MODELS3D_DIR = models3d_dir(RUNTIME_PATHS.state_root)
 # Hosts whose servers broke when asked for icy metadata; asked again after a while.
 ICY_REFUSED_HOSTS = RefusedIcyHosts()
 # Isolated Browser tab bookmarks and native WebView2 / WASAPI loopback host.
@@ -941,6 +944,11 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
         station_image_match = re.fullmatch(r"/api/v1/station-images/([0-9a-f]{32})", parsed.path)
         if station_image_match:
             return self._handle_station_image(method, station_image_match.group(1), parsed.query)
+        if parsed.path.startswith(MODELS3D_FILE_PREFIX):
+            return handle_models3d_route(
+                self, method, parsed.path, parsed.query, models_dir=MODELS3D_DIR,
+                authorize=lambda: validate_authenticated_get(self.headers, self.server.server_port, SESSION_TOKEN),
+            )
         if parsed.path.startswith(COMPUTER_ART_ROUTE):
             return self._handle_computer_art(method, parsed.path[len(COMPUTER_ART_ROUTE):], parsed.query)
         if parsed.path.startswith(COMPUTER_BOOK_EXTRA_ROUTE):

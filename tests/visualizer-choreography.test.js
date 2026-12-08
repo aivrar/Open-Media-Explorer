@@ -226,10 +226,11 @@ test('drop FX use energetic count, tags and strength even over a calm reading', 
   assert.notDeepEqual(drop, roll('calm', null));
 });
 
-test('drop overlays prefer lively tags and keep the real mood for Strobe eligibility', () => {
+test('drop overlays prefer lively tags, and a drop admits the energetic Color Strobe over any mood', () => {
   const pick = (allowed, mood, intent) => createOverlayShuffle({ random: () => 0.5 })
     .next({ maxCount: 1, allowed: new Set(allowed), mood, intent }).ids;
-  for (const mood of ['calm', 'steady']) assert.deepEqual(pick(['color_strobe'], mood, 'drop'), []);
+  for (const mood of ['calm', 'steady']) assert.deepEqual(pick(['color_strobe'], mood, 'drop'), ['color_strobe']);
+  for (const mood of ['calm', 'steady']) assert.deepEqual(pick(['color_strobe'], mood, null), []);
   assert.deepEqual(pick(['color_strobe'], 'energetic', 'drop'), ['color_strobe']);
   const options = ['lasers', 'plexus'];
   assert.deepEqual(pick(options, 'calm', 'drop'), ['lasers']);

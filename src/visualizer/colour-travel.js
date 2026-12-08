@@ -5,18 +5,40 @@
  * While music plays the colour dance (color-dance.js) turns the hues on
  * further, one way, with a small counter-turn between bright and dark
  * pixels; at the same luminance, so it changes no pixel's brightness.
+ *
+ * The tone (tone.js) leans the sweep's middle by at most COLOUR_TONE_NUDGE
+ * (about 3 degrees), following it by COLOUR_TONE_RATE a bar: a bright,
+ * light sound (toneHueLean, the shuffle's own reading of the tone) turns it
+ * the warm way, where blues lean violet and magentas lean red (their red
+ * rises), a dark, bass-heavy one the cool way (blues lean teal). A turn
+ * moves every hue together, so this is a lean of the whole palette, never
+ * a recolor; no tone, no lean.
  */
 
 import { LOOK_ADJUSTED, LOOKS_LEFT_OUT, PRESETS_LEFT_OUT } from './looks.js';
 import { LINEAR_COLOUR_GLSL } from './shader-math.js';
 import { DRIFT_WRAP_BARS } from './drift.js';
 import { HELD_SCENES } from './scenes.js';
+import { toneDarkness } from './shuffle.js';
 
 export const COLOUR_TRAVEL_RELEASED = true;
 /** Bars for one full sweep of the hues. */
 export const COLOUR_TRAVEL_BARS_PER_TURN = 64;
 /** Maximum hue displacement in radians (about 20 degrees). */
 export const COLOUR_TRAVEL_SPAN = 0.35;
+/** The most the tone leans the sweep's middle (radians, about 3 degrees),
+ *  and how fast the lean follows the tone (radians a bar). */
+export const COLOUR_TONE_NUDGE = 0.05;
+export const COLOUR_TONE_RATE = 0.01;
+
+/** The tone's lean, -1 (dark, bass-heavy: cool) to 1 (bright: warm), as
+ *  the shuffle reads it (shuffle.js toneWeight); 0 without a ready tone. */
+export function toneHueLean(tone) {
+  if (!tone || !tone.ready) return 0;
+  const swell = Number.isFinite(tone.swell) ? tone.swell : 0.5;
+  const lean = 1 - 2 * toneDarkness(tone) + (swell - 0.5) * 0.3;
+  return Number.isFinite(lean) ? Math.max(-1, Math.min(1, lean)) : 0;
+}
 export const LUMA = Object.freeze([0.2126, 0.7152, 0.0722]);
 
 /** The colour dance's counter-turn (radians): bright and dark pixels turn
@@ -143,11 +165,14 @@ export function createColourTravel({ barsPerTurn = COLOUR_TRAVEL_BARS_PER_TURN, 
   let turns = 0;
   let direction = 1;
   let nudgeBars = 0;
+  let toneTurn = 0; // the tone's lean of the sweep's middle (radians)
   return {
-    get angle() { return COLOUR_TRAVEL_SPAN * Math.sin(2 * Math.PI * turns); },
+    get angle() { return COLOUR_TRAVEL_SPAN * Math.sin(2 * Math.PI * turns) + toneTurn; },
+    /** The tone's lean now (radians, within +-COLOUR_TONE_NUDGE). */
+    get toneTurn() { return toneTurn; },
     nudge() { nudgeBars = 2; },
     flipDirection() { direction = -direction; },
-    step(bars, playing = true) {
+    step(bars, playing = true, tone = null) {
       if (!Number.isFinite(bars)) return this.angle;
       if (playing && Number.isFinite(lastBars)) {
         let delta = bars - lastBars;
@@ -156,12 +181,15 @@ export function createColourTravel({ barsPerTurn = COLOUR_TRAVEL_BARS_PER_TURN, 
           const boosted = Math.min(delta, nudgeBars);
           nudgeBars -= boosted;
           turns = (turns + direction * (delta + 3 * boosted) / barsPerTurn) % 1;
+          const toward = COLOUR_TONE_NUDGE * toneHueLean(tone) - toneTurn;
+          const most = COLOUR_TONE_RATE * delta;
+          toneTurn += Math.max(-most, Math.min(most, toward));
         }
       }
       lastBars = bars;
       return this.angle;
     },
     resetCues() { direction = 1; nudgeBars = 0; },
-    reset() { lastBars = Number.NaN; turns = 0; this.resetCues(); },
+    reset() { lastBars = Number.NaN; turns = 0; toneTurn = 0; this.resetCues(); },
   };
 }

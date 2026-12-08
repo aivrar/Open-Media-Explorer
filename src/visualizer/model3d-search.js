@@ -1,9 +1,12 @@
 /**
- * 3D Overlays: finding models (the built-in forms, Internet Archive .glb
- * items, Wikimedia Commons .stl files, Poly Haven models) and loading one as
- * a mesh. Every network call goes through `deps` (getJson, getArrayBuffer;
- * lib/http.js by default), so the tests run without a network. Parsed meshes
- * are kept in a small most-recently-used cache.
+ * 3D Overlays: finding models (Built-in: the bundled animated models and the
+ * forms made from maths; the user's own 3D folder, Internet Archive .glb items, Wikimedia Commons
+ * .stl files, Poly Haven models) and loading one as a mesh. Every network
+ * call goes through `deps` (getJson, getArrayBuffer; lib/http.js by default;
+ * the app's own files: getLocalJson, getLocalArrayBuffer and the folder's
+ * token-checked routes: getUserPackJson, getUserPackArrayBuffer), so the
+ * tests run without a network. Parsed meshes are kept in a small
+ * most-recently-used cache.
  */
 
 import { BUILTIN_3D_MODELS, buildBuiltinMesh } from './model3d-builtin.js';
@@ -11,10 +14,42 @@ import { parseGlb, parseGltfParts, parseStl } from './model3d-parser.js';
 
 export const MODEL3D_QUICK_CHIPS = Object.freeze(['Skull', 'Cat', 'Robot', 'Ghost', 'Alien', 'Crystal', 'Statue', 'Spaceship']);
 export const MODEL3D_SOURCE_LABELS = Object.freeze({
-  builtin: 'Built-in', 'internet-archive': 'Internet Archive', wikimedia: 'Wikimedia', polyhaven: 'Poly Haven', local: 'Local file',
+  builtin: 'Built-in',
+  'user-pack': 'My 3D Folder',
+  'internet-archive': 'Internet Archive',
+  wikimedia: 'Wikimedia',
+  polyhaven: 'Poly Haven',
+  local: 'Local file',
 });
+/** The bundled models, part of Built-in (Vite serves public/models3d at
+ *  /models3d), and the user's folder (worldmedia_models3d.py, read only). */
+export const MODEL3D_PACK_BASE = '/models3d/';
+export const MODEL3D_PACK_MANIFEST = '/models3d/manifest.json';
+export const MODEL3D_USER_PACK_BASE = '/api/v1/models3d/';
+export const MODEL3D_USER_PACK_MANIFEST = '/api/v1/models3d/manifest';
+export const MODEL3D_PACK_MAX_BYTES = 25 * 1024 * 1024;
+/** Most models read from one manifest. */
+export const MODEL3D_PACK_MAX_MODELS = 200;
+const PACK_FILE = /^[A-Za-z0-9._-]{1,120}\.glb$/;
+const isSafePackFile = (file) => typeof file === 'string' && PACK_FILE.test(file) && !file.startsWith('.') && !file.includes('..');
+const NETWORK_SOURCES = Object.freeze(['internet-archive', 'wikimedia', 'polyhaven']);
+const KNOWN_SOURCES = Object.freeze(['builtin', 'user-pack', ...NETWORK_SOURCES]);
+/** A source id as saved by an older version, as it is now ('pack': the
+ *  bundled models on their own, part of Built-in now). */
+const LEGACY_SOURCES = Object.freeze({ pack: 'builtin' });
+const currentSource = (id) => (typeof id === 'string' && Object.hasOwn(LEGACY_SOURCES, id) ? LEGACY_SOURCES[id] : id);
+/** Whether `card` is one of the bundled .glb models (Built-in, or a card
+ *  saved by an older version under 'pack'). */
+export function isBundledModel3d(card) {
+  if (!card || typeof card.id !== 'string') return false;
+  if (card.source === 'pack') return true;
+  return card.source === 'builtin' && (card.bundled === true || card.id.startsWith('pack:'));
+}
 /** Largest download per source (bytes). */
 export const MODEL3D_IA_MAX_BYTES = 10 * 1024 * 1024;
+/** Internet Archive items larger than this in all (big game dumps) are not
+ *  listed: their .glb files are rarely small enough to show. */
+export const MODEL3D_IA_MAX_ITEM_BYTES = 25 * 1024 * 1024;
 export const MODEL3D_WIKIMEDIA_MAX_BYTES = 8 * 1024 * 1024;
 export const MODEL3D_POLYHAVEN_MAX_BYTES = 10 * 1024 * 1024;
 /** Parsed meshes kept (by card id). */
@@ -22,6 +57,7 @@ export const MODEL3D_CACHE_MAX = 8;
 
 const IA_FORMAT = 'GL Transmission Format Binary';
 let polyhavenCatalog = new WeakMap(); // getJson -> completed asset map
+let packCatalog = new WeakMap(); // getLocalJson -> the bundled models' cards
 const meshCache = new Map(); // card id -> mesh (most recent last)
 const localMeshes = new Map(); // local card id -> mesh
 const LOCAL_MAX_BYTES = 64 * 1024 * 1024;
@@ -37,6 +73,38 @@ async function resolveDeps(deps) {
   return { ...base, ...(deps || {}) };
 }
 
+/** The app's own files (never through the outside proxy). */
+async function localResponse(url, signal) {
+  const response = await fetch(url, { method: 'GET', cache: 'no-cache', credentials: 'same-origin', ...(signal ? { signal } : {}) });
+  if (!response.ok) throw new Error(`The 3D pack file could not be read (${response.status}).`);
+  return response;
+}
+async function defaultLocalJson(url, { signal } = {}) {
+  return (await localResponse(url, signal)).json();
+}
+async function defaultLocalArrayBuffer(url, { signal, maxBytes = MODEL3D_PACK_MAX_BYTES } = {}) {
+  const buffer = await (await localResponse(url, signal)).arrayBuffer();
+  if (buffer.byteLength > maxBytes) throw new Error('The 3D model file is too large.');
+  return buffer;
+}
+/** The user's folder: token-checked routes of the app's own server. */
+async function defaultUserPackJson(path, { signal } = {}) {
+  const { controlRequest } = await import('../lib/capture-client.js');
+  return controlRequest(path, { signal, ownConnection: true });
+}
+async function defaultUserPackArrayBuffer(path, { signal, maxBytes = MODEL3D_PACK_MAX_BYTES } = {}) {
+  const { controlRequest } = await import('../lib/capture-client.js');
+  const blob = await controlRequest(path, { signal, ownConnection: true, responseType: 'blob' });
+  if (!blob || blob.size > maxBytes) throw new Error('The 3D model file is too large.');
+  return blob.arrayBuffer();
+}
+const packDeps = (deps) => ({
+  getLocalJson: deps?.getLocalJson || defaultLocalJson,
+  getLocalArrayBuffer: deps?.getLocalArrayBuffer || defaultLocalArrayBuffer,
+  getUserPackJson: deps?.getUserPackJson || defaultUserPackJson,
+  getUserPackArrayBuffer: deps?.getUserPackArrayBuffer || defaultUserPackArrayBuffer,
+});
+
 const clean = (text, most = 160) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, most);
 const words = (query) => clean(query, 120).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
@@ -49,6 +117,107 @@ export function builtinMatches(query) {
     const haystack = `${model.title} ${model.tags.join(' ')}`.toLowerCase();
     return terms.some((term) => haystack.includes(term));
   });
+}
+
+/** The cards of a 3D pack manifest ({ version: 1, models: [{ id, title,
+ *  file, tags, rig, animated }] }) for `source`: well-formed ones only,
+ *  each file once. The bundled models ('builtin', the default; the old
+ *  'pack' too) keep their pack:<name> ids, so saved and hidden ones still
+ *  match, and are marked bundled; 'user-pack' cards are user3d:<file>. */
+export function packCards(manifest, source = 'builtin') {
+  const models = Array.isArray(manifest?.models) ? manifest.models.slice(0, MODEL3D_PACK_MAX_MODELS) : [];
+  const bundled = currentSource(source) !== 'user-pack';
+  const cardSource = bundled ? 'builtin' : 'user-pack';
+  const prefix = bundled ? 'pack:' : 'user3d:';
+  const out = [];
+  const seen = new Set();
+  for (const model of models) {
+    const file = typeof model?.file === 'string' ? model.file : '';
+    if (!isSafePackFile(file) || seen.has(file.toLowerCase())) continue;
+    seen.add(file.toLowerCase());
+    const givenId = typeof model.id === 'string' && /^[A-Za-z0-9:._-]{1,160}$/.test(model.id) ? model.id : '';
+    const id = givenId.startsWith(prefix) ? givenId : `${prefix}${bundled ? file.replace(/\.glb$/i, '') : file}`;
+    const tags = (Array.isArray(model.tags) ? model.tags : []).map((tag) => clean(tag, 40).toLowerCase()).filter(Boolean).slice(0, 16);
+    const card = {
+      id, source: cardSource, title: clean(model.title) || file.replace(/\.glb$/i, ''), url: '', format: 'glb', identifier: file, tags,
+    };
+    if (bundled) {
+      card.bundled = true;
+      card.file = file;
+    }
+    if (model.animated === true) card.animated = true;
+    if (typeof model.rig === 'string' && /^[a-z0-9_-]{1,40}$/i.test(model.rig)) card.rig = model.rig;
+    out.push(card);
+  }
+  return out;
+}
+
+/** Pack cards matching `query` (all of them for no words; none matching
+ *  while other sources are searched too, else all). */
+function packMatches(cards, query, alone) {
+  const terms = words(query);
+  if (!terms.length) return cards;
+  const matched = cards.filter((card) => {
+    const haystack = `${card.title} ${card.tags.join(' ')} ${card.rig || ''}`.toLowerCase();
+    return terms.some((term) => haystack.includes(term));
+  });
+  return matched.length || !alone ? matched : cards;
+}
+
+/** Reads and caches the bundled models' manifest once it yields models
+ *  (a failed, damaged or empty read is never cached, so later calls retry). */
+async function loadPackCards(signal, deps) {
+  signal?.throwIfAborted();
+  const { getLocalJson } = packDeps(deps);
+  let cards = packCatalog.get(getLocalJson);
+  if (!cards) {
+    cards = packCards(await getLocalJson(MODEL3D_PACK_MANIFEST, { signal }), 'builtin');
+    signal?.throwIfAborted();
+    if (cards.length) packCatalog.set(getLocalJson, cards);
+  }
+  return cards;
+}
+
+/** The bundled animated models (their manifest read once). */
+export async function searchPack(query, limit, signal, deps, alone = true) {
+  const cards = await loadPackCards(signal, deps);
+  return packMatches(cards, query, alone).slice(0, limit);
+}
+
+/** Built-in: the bundled animated models first, then the forms made from
+ *  maths. Searched alone and nothing matching: all of them. The bundled
+ *  manifest not readable (offline, no file): the forms alone, never an error. */
+export async function searchBuiltin(query, limit, signal, deps, alone = true) {
+  signal?.throwIfAborted();
+  let allBundled = [];
+  try {
+    allBundled = await loadPackCards(signal, deps);
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+  }
+  signal?.throwIfAborted();
+  const bundled = packMatches(allBundled, query, false);
+  const forms = builtinMatches(query);
+  if (!bundled.length && !forms.length && alone) {
+    return [...allBundled, ...builtinMatches('')].slice(0, limit);
+  }
+  return [...bundled, ...forms].slice(0, limit);
+}
+
+/** The user's own 3D folder: asked each time (new files show up); nothing
+ *  there, or the app's server not reachable, is simply no models. */
+export async function searchUserPack(query, limit, signal, deps, alone = true) {
+  signal?.throwIfAborted();
+  const { getUserPackJson } = packDeps(deps);
+  let manifest = null;
+  try {
+    manifest = await getUserPackJson(MODEL3D_USER_PACK_MANIFEST, { signal });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    return [];
+  }
+  signal?.throwIfAborted();
+  return packMatches(packCards(manifest, 'user-pack'), query, alone).slice(0, limit);
 }
 
 async function searchInternetArchive(query, limit, signal, deps) {
@@ -68,6 +237,11 @@ async function searchInternetArchive(query, limit, signal, deps) {
   const docs = data.response.docs;
   return docs
     .filter((doc) => typeof doc?.identifier === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(doc.identifier))
+    .filter((doc) => {
+      // A size the search does not give (or not a number) keeps the item.
+      const size = Number(doc.item_size);
+      return !(Number.isFinite(size) && size > MODEL3D_IA_MAX_ITEM_BYTES);
+    })
     .map((doc) => ({
       id: `ia:${doc.identifier}`,
       source: 'internet-archive',
@@ -149,17 +323,15 @@ async function searchPolyhaven(query, limit, signal, deps) {
 export async function searchModels3d({
   sources = ['builtin'], query = '', hidden = [], limit = 24, signal, deps,
 } = {}) {
-  const chosen = (Array.isArray(sources) ? sources : []).filter((id) => ['builtin', 'internet-archive', 'wikimedia', 'polyhaven'].includes(id));
-  const list = chosen.length ? chosen : ['builtin'];
-  const needsNetwork = list.some((id) => id !== 'builtin');
+  const chosen = (Array.isArray(sources) ? sources : []).map(currentSource).filter((id) => KNOWN_SOURCES.includes(id));
+  const list = chosen.length ? [...new Set(chosen)] : ['builtin'];
+  const needsNetwork = list.some((id) => NETWORK_SOURCES.includes(id));
   const tools = needsNetwork ? await resolveDeps(deps) : deps;
   const most = Math.max(1, Math.min(60, Number(limit) || 24));
   const runs = list.map((id) => {
-    if (id === 'builtin') {
-      const matched = builtinMatches(query);
-      // Only the built-ins chosen and nothing matched: all of them.
-      return Promise.resolve(matched.length || list.length > 1 ? matched : builtinMatches(''));
-    }
+    // Only Built-in chosen and nothing matched: all of it.
+    if (id === 'builtin') return searchBuiltin(query, most, signal, deps, list.length === 1);
+    if (id === 'user-pack') return searchUserPack(query, most, signal, deps, list.length === 1);
     if (id === 'internet-archive') return searchInternetArchive(query, most, signal, tools);
     if (id === 'wikimedia') return searchWikimedia(query, most, signal, tools);
     return searchPolyhaven(query, most, signal, tools);
@@ -295,7 +467,19 @@ async function polyhavenMesh(card, signal, deps) {
 export async function loadModel3dMesh(card, { signal, deps } = {}) {
   signal?.throwIfAborted();
   if (!card || typeof card.id !== 'string') throw new Error('No model chosen.');
-  if (card.source === 'builtin') return buildBuiltinMesh(card.id);
+  const bundled = isBundledModel3d(card);
+  if (card.source === 'builtin' && !bundled) return buildBuiltinMesh(card.id);
+  if (bundled || card.source === 'user-pack') {
+    if (meshCache.has(card.id)) return remember(card.id, meshCache.get(card.id));
+    const file = String(card.identifier || card.file || '');
+    if (!isSafePackFile(file)) throw new Error('This model cannot be loaded.');
+    const tools = packDeps(deps);
+    const buffer = bundled
+      ? await tools.getLocalArrayBuffer(`${MODEL3D_PACK_BASE}${encodeURIComponent(file)}`, { signal, maxBytes: MODEL3D_PACK_MAX_BYTES })
+      : await tools.getUserPackArrayBuffer(`${MODEL3D_USER_PACK_BASE}${encodeURIComponent(file)}`, { signal, maxBytes: MODEL3D_PACK_MAX_BYTES });
+    signal?.throwIfAborted();
+    return remember(card.id, parseGlb(buffer));
+  }
   if (card.source === 'local') {
     const mesh = localMeshes.get(card.id);
     if (!mesh) throw new Error('Open the file again to show it.');
@@ -365,6 +549,7 @@ export async function loadLocalModel3dFile(file, { signal } = {}) {
   const card = {
     id: `local:${name}:${fingerprint}`, source: 'local', title: name.replace(/\.(glb|stl)$/i, '') || name, url: '', format: isGlb ? 'glb' : 'stl', identifier: '',
   };
+  if (mesh?.rig) card.animated = true;
   localMeshes.delete(card.id);
   localMeshes.set(card.id, mesh);
   while (localMeshes.size > MODEL3D_CACHE_MAX) localMeshes.delete(localMeshes.keys().next().value);
@@ -376,6 +561,7 @@ export function resetModel3dCaches() {
   meshCache.clear();
   localMeshes.clear();
   polyhavenCatalog = new WeakMap();
+  packCatalog = new WeakMap();
 }
 export function model3dCacheIds() {
   return [...meshCache.keys()];

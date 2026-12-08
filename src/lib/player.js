@@ -37,6 +37,7 @@ import { resolveFailureMessage } from './resolve-message.js';
 import { loudnessStatus, manualLoudness, watchLoudness } from './loudness-schedule.js';
 import { createAudioEngine } from './audio-engine.js';
 import { createAudioSignal } from './audio-signal.js';
+import { normalizeVisualizerAudioTap } from './visualizer-settings.js';
 import { createPlayerWaveform } from './player-waveform.js';
 import { listBookBookmarks, onBookBookmarksChange } from './book-bookmarks.js';
 import {
@@ -218,9 +219,13 @@ const audioSignal = createAudioSignal({
       const el = playback.activeElement;
       if (el && activePlaybackRelayed && !playbackProblem && ((!el.paused && !el.ended) || readyComputerStandby(el))) {
         browserAudioBridge.release();
+        // Pre-EQ (default) or post-EQ, as the Visualizer setting says; a
+        // change lets go of the old tap (a gap: tapVersion).
+        audioEngine.setVisualTapMode(normalizeVisualizerAudioTap(getState().settings?.visualizerAudioTap));
         return audioEngine.visualTapFor(el);
       }
       if (getState().isPlaying !== true && isBrowserAudible() && getBrowserState().loopback_available === true) {
+        audioEngine.releaseVisualTap();
         return browserAudioBridge.getAnalyser();
       }
       return null;
@@ -229,7 +234,7 @@ const audioSignal = createAudioSignal({
       audioEngine.releaseVisualTap();
       browserAudioBridge.release();
     },
-    // A gapless handoff keeps reading the same post-EQ tap.
+    // A gapless handoff keeps reading the same visual tap.
     getSourceKey: signalSourceKey,
     getHandoffTime: () => gaplessSignalSource?.generation === playback.generation
       ? gaplessSignalSource.time : undefined,
@@ -3757,7 +3762,9 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   // "Pick the best stream" changed away from Auto: its check's session ends
   // (timer cleared, check aborted, nothing remembered from a late answer).
   let previousSettings = getState().settings;
+  audioEngine.setVisualTapMode(normalizeVisualizerAudioTap(previousSettings?.visualizerAudioTap));
   subscribe('settings-change', (settings) => {
+    audioEngine.setVisualTapMode(normalizeVisualizerAudioTap(settings?.visualizerAudioTap));
     followBestStreamSetting(settings);
     const levellingChanged = levellingMode(previousSettings) !== levellingMode(settings)
       || levellingPreamp(previousSettings) !== levellingPreamp(settings);

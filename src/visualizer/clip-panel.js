@@ -11,10 +11,10 @@
 
 import {
   VISUALIZER_CLIP_BARS, VISUALIZER_CLIP_BLEND_MAX, VISUALIZER_CLIP_BLEND_MIN, VISUALIZER_CLIP_BLEND_STEP,
-  VISUALIZER_CLIP_FITS, VISUALIZER_CLIP_MODES, VISUALIZER_CLIP_SHUFFLE,
+  VISUALIZER_CLIP_FITS, VISUALIZER_CLIP_MASKS, VISUALIZER_CLIP_MODES, VISUALIZER_CLIP_SHUFFLE,
 } from '../lib/visualizer-settings.js';
 import {
-  CLIP_BLENDS, CLIP_BLEND_ORDER, CLIP_FITS, CLIP_STYLES, CLIP_STYLE_ORDER,
+  CLIP_BLENDS, CLIP_BLEND_ORDER, CLIP_FITS, CLIP_MASKS, CLIP_STYLES, CLIP_STYLE_ORDER,
 } from './clip-renderer.js';
 import { CLIP_QUICK_CHIPS, CLIP_SOURCE_CHOICES, CLIP_SOURCE_LABELS } from './clip-cards.js';
 
@@ -32,6 +32,13 @@ export const CLIP_BLEND_CHOICES = Object.freeze([SHUFFLE_CHOICE, ...CLIP_BLEND_O
 export const CLIP_STYLE_CHOICES = Object.freeze([SHUFFLE_CHOICE, ...CLIP_STYLE_ORDER.map((id) => [id, CLIP_STYLES[id].label])]);
 export const CLIP_FIT_CHOICES = Object.freeze([SHUFFLE_CHOICE, ...VISUALIZER_CLIP_FITS.map((id) => [id, CLIP_FITS[id].label])]);
 export const CLIP_BAR_CHOICES = Object.freeze(VISUALIZER_CLIP_BARS.map((bars) => [bars, `${bars} bars`]));
+/** Show upgrade phase 4: the silhouette mask (Blend), the change between
+ *  clips and Bar-Locked Loops, each with Shuffle last. */
+export const CLIP_MASK_CHOICES = Object.freeze([...VISUALIZER_CLIP_MASKS.map((id) => [id, CLIP_MASKS[id].label]), SHUFFLE_CHOICE]);
+export const CLIP_TRANSITION_CHOICES = Object.freeze([
+  ['smooth', 'Smooth fade'], ['static', 'TV static (channel surf)'], ['cut', 'Clean cut'], SHUFFLE_CHOICE,
+]);
+export const CLIP_LOOP_CHOICES = Object.freeze([['off', 'Off'], [1, '1 bar'], [2, '2 bars'], [4, '4 bars'], SHUFFLE_CHOICE]);
 /** The "Search in" toggles: every source but 'all', in the panel's order. */
 export const CLIP_SOURCE_TOGGLES = Object.freeze(CLIP_SOURCE_CHOICES.filter(([id]) => id !== 'all'));
 
@@ -59,6 +66,12 @@ export const CLIP_TEXT = Object.freeze({
   poolSaved: (count) => `My Clips (${count})`,
   poolEmpty: 'No clips added yet: Free-Flow is used until you add one.',
   bars: 'Change every',
+  mask: 'Silhouette mask',
+  maskTitle: 'Blend only: the scene shows only through the bright shapes of the clip (Luma), its moving shapes (Motion) or its dark shapes (Inverted), with a soft glowing edge. Shuffle picks a new one at every clip.',
+  transition: 'Clip change',
+  transitionTitle: 'How one clip gives way to the next: a smooth fade, a short burst of dim TV static, or a clean cut. With reduced motion the change is always a smooth fade.',
+  loop: 'Bar loop',
+  loopTitle: 'Replay the same stretch of the clip every 1, 2 or 4 bars, in time with the music. Shuffle picks a new length at every clip.',
   source: 'Search in',
   sourceTitle: (label) => `Search ${label} for clips`,
   sourceLast: 'At least one source stays on.',
@@ -151,8 +164,15 @@ export function buildClipPanel({ el, selectField, section }) {
   });
   const strengthValue = el('span', 'viz-bright-value', { 'aria-hidden': 'true' });
   strengthField.append(el('span', 'viz-label', {}, CLIP_TEXT.strength), strengthSlider, strengthValue);
+  const maskField = selectField(CLIP_TEXT.mask, 'viz-clip-mask', CLIP_MASK_CHOICES);
+  maskField.field.setAttribute('title', CLIP_TEXT.maskTitle);
+  const transitionField = selectField(CLIP_TEXT.transition, 'viz-clip-transition', CLIP_TRANSITION_CHOICES);
+  transitionField.field.setAttribute('title', CLIP_TEXT.transitionTitle);
+  const loopField = selectField(CLIP_TEXT.loop, 'viz-clip-loop', CLIP_LOOP_CHOICES);
+  loopField.field.setAttribute('title', CLIP_TEXT.loopTitle);
   const more = el('div', 'viz-section-more viz-clip-more');
-  more.append(styleField.field, fitField.field, blendField.field, strengthField, pool.field, poolNote, barsField.field);
+  more.append(styleField.field, fitField.field, blendField.field, strengthField, maskField.field, pool.field, poolNote, barsField.field,
+    transitionField.field, loopField.field);
   // Search & Add: "Search in" any mix of sources (toggle chips).
   const sourceField = el('div', 'viz-field viz-clip-sourcefield');
   const sourceGroup = el('div', 'viz-clip-sources', { role: 'group', 'aria-label': CLIP_TEXT.source });
@@ -202,6 +222,12 @@ export function buildClipPanel({ el, selectField, section }) {
     strengthField,
     strengthSlider,
     strengthValue,
+    maskField: maskField.field,
+    maskSelect: maskField.select,
+    transitionField: transitionField.field,
+    transitionSelect: transitionField.select,
+    loopField: loopField.field,
+    loopSelect: loopField.select,
     poolButtons: pool.buttons,
     poolNote,
     barsField: barsField.field,
@@ -249,7 +275,8 @@ function row(el, clip, index, savedIds, kind) {
 
 /**
  * Shows `view`: { mode, style, pool, bars, source, query, saved, results,
- * searching, searchNote, active, status, isActiveSaved }.
+ * searching, searchNote, active, status, isActiveSaved, mask, transition,
+ * loop }.
  */
 export function showClipPanel(panel, view) {
   const { el } = panel;
@@ -265,6 +292,12 @@ export function showClipPanel(panel, view) {
   panel.blendField.hidden = !blending;
   panel.strengthField.hidden = !blending;
   if (view.blend) panel.blendSelect.value = view.blend;
+  // The silhouette mask cuts the scene out: Blend only.
+  panel.maskField.hidden = !blending;
+  panel.maskSelect.disabled = !blending;
+  if (view.mask !== undefined) panel.maskSelect.value = String(view.mask);
+  if (view.transition !== undefined) panel.transitionSelect.value = String(view.transition);
+  if (view.loop !== undefined) panel.loopSelect.value = String(view.loop);
   if (view.blendAmount !== undefined) {
     panel.strengthSlider.value = String(view.blendAmount);
     panel.strengthValue.textContent = `${view.blendAmount}%`;
@@ -359,7 +392,8 @@ function actOf(event) {
 
 /**
  * Listeners (through `listen`, removed on destroy) calling `handlers`:
- * mode(id), style(id), blend(id), blendAmount(n), pool(id), bars(n), toggleSource(id), search(query),
+ * mode(id), style(id), blend(id), blendAmount(n), pool(id), bars(n), mask(id), transition(id), loop(value),
+ * toggleSource(id), search(query),
  * chip(word), next(), save(), hide(), play(index), add(index),
  * playSaved(index), remove(index).
  */
@@ -373,6 +407,9 @@ export function wireClipPanel(panel, listen, handlers) {
   listen(panel.strengthSlider, 'input', () => handlers.blendAmount(Number(panel.strengthSlider.value), { save: false }));
   listen(panel.strengthSlider, 'change', () => handlers.blendAmount(Number(panel.strengthSlider.value)));
   listen(panel.barsSelect, 'change', () => handlers.bars(Number(panel.barsSelect.value)));
+  if (handlers.mask) listen(panel.maskSelect, 'change', () => handlers.mask(panel.maskSelect.value));
+  if (handlers.transition) listen(panel.transitionSelect, 'change', () => handlers.transition(panel.transitionSelect.value));
+  if (handlers.loop) listen(panel.loopSelect, 'change', () => handlers.loop(panel.loopSelect.value));
   for (const button of panel.sourceButtons) {
     listen(button, 'click', () => handlers.toggleSource(button.getAttribute('data-clip-source')));
   }

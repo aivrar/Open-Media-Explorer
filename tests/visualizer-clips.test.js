@@ -1455,7 +1455,7 @@ test('Clip Scenes text: American spelling, and the look names as listed', async 
   collect(CLIP_QUICK_CHIPS);
   for (const text of strings) assert.doesNotMatch(text, BRITISH_RE, text);
   assert.deepEqual(CLIP_MODE_CHOICES.map(([id]) => id), ['scenes', 'clips', 'mix', 'blend']);
-  assert.deepEqual(CLIP_STYLE_CHOICES.map(([, label]) => label), ['Shuffle', 'Neon Edge', 'Vivid Color', 'Thermal', 'Motion Glow', 'Poster CRT', 'Kaleido Mirror']);
+  assert.deepEqual(CLIP_STYLE_CHOICES.map(([, label]) => label), ['Shuffle', 'Neon Edge', 'Vivid Color', 'Thermal', 'Motion Glow', 'Poster CRT', 'Kaleido Mirror', 'Frame-Diff Neon']);
   assert.deepEqual(CLIP_FIT_CHOICES.map(([id]) => id), ['shuffle', 'fill', 'mirror', 'fit']);
   assert.deepEqual(CLIP_BLEND_CHOICES.map(([id]) => id), ['shuffle', 'screen', 'add', 'overlay', 'multiply', 'difference', 'lighten', 'darken', 'normal']);
   assert.equal(clipSummary('scenes', 'vivid'), 'Off');
@@ -1817,7 +1817,7 @@ test('renderer: the Blend scene copy draws from a plain known state, so a clip w
 test('index.js: an undrawn Blend falls back to the scene, clips follow reduced motion and profile changes, the old timing hooks are gone', () => {
   const index = read('src/visualizer/index.js');
   assert.match(index, /if \(into && !clipFlow\.drawBlend\(state, to\)\) return renderer\.draw\(state, to\);/);
-  assert.match(index, /clipFlow\.tick\(state, \{ bars: driftState\.bars, reducedMotion: !started \|\| Boolean\(loop\?\.reducedMotion\) \}\)/);
+  assert.match(index, /clipFlow\.tick\(state, \{ bars: driftState\.musicBars, reducedMotion: !started \|\| Boolean\(loop\?\.reducedMotion\)(, hold: vj\.held)? \}\)/);
   assert.match(index, /clipFlow\.applySettings\(more\)/);
   assert.doesNotMatch(index, /refreshTiming|shuffleBars: \(\) =>|overlayToken/);
   assert.doesNotMatch(read('src/visualizer/clip-controller.js'), /refreshTiming|shuffleBars/);
@@ -2086,4 +2086,48 @@ test('Clip Scenes files: ASCII only, one kind of line ending, no CSS filter', ()
   assert.doesNotMatch(clipRules, /(^|[\s;{])filter\s*:/, 'no CSS filter in the Clip Scenes rules');
   assert.match(clipRules, /\.viz-btn\.viz-clip-source\[aria-pressed="true"\] \{\s*background: #f1f4f7;\s*color: #15161a;/);
   assert.doesNotMatch(read('src/visualizer/clip-panel.js'), /tabindex/i);
+});
+
+test('controller: Hold (vj-controls.js) keeps the clip playing and drawn, no cut by the bar; Next still cuts; released, the bars count again', async () => {
+  const rig = makeController({ settings: { visualizerClipMode: 'clips' } });
+  const { controller } = rig;
+  for (let n = 0; n < 10 && !(controller.shouldDrawClip() && controller.decks?.stagedReady); n += 1) await rig.frame();
+  assert.equal(controller.shouldDrawClip(), true, 'a clip shows');
+  assert.equal(controller.decks.stagedReady, true, 'the next one ready');
+  let time = 100;
+  let bars = 0;
+  const tick = async (barStep, hold) => {
+    time += 1 / 30;
+    bars += barStep;
+    rig.timers.advance(33);
+    controller.tick({
+      time, dt: 1 / 30, still: false, live: true, zoom: 1, audio: {}, beat: {},
+    }, { bars, hold });
+    await flush(8);
+  };
+  const first = controller.decks.activeClip.id;
+  const cuts = controller.stats.cuts;
+  // Accumulate 14 bars (just shy of the 16-bar default) before engaging Hold.
+  for (let n = 0; n < 4; n += 1) await tick(3.5, false);
+  assert.equal(controller.decks.activeClip.id, first, 'still before 16-bar threshold');
+  for (let n = 0; n < 12; n += 1) await tick(3.9, true);
+  assert.equal(controller.decks.activeClip.id, first, 'no cut by the bar while held');
+  assert.equal(controller.stats.cuts, cuts);
+  assert.equal(controller.shouldDrawClip(), true, 'the clip goes on showing');
+  // Releasing Hold resets accumulated bars so the clip does not jump immediately.
+  await tick(3.5, false);
+  assert.equal(controller.decks.activeClip.id, first, 'no immediate cut right after Hold release');
+  // Re-engage Hold and verify Next still cuts while held.
+  await tick(0.5, true);
+  assert.equal(controller.next(), true);
+  await flush();
+  const second = controller.decks.activeClip.id;
+  assert.notEqual(second, first, 'Next cuts while held');
+  // Released: 16 bars later, the next clip.
+  for (let n = 0; n < 6; n += 1) await tick(0.05, false);
+  for (let n = 0; n < 5; n += 1) await tick(3.9, false);
+  assert.notEqual(controller.decks.activeClip.id, second, 'cut by the bar again once released');
+  controller.destroy();
+  await flush();
+  for (const remove of rig.kit.removers) remove();
 });
