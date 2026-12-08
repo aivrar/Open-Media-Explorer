@@ -163,3 +163,41 @@ test('name dialog validates on input and on submit, supports cancellation and ke
   nodes.find((n) => n.textContent === 'Cancel').dispatchEvent(new Event('click'));
   assert.equal(await cancel.result, null);
 });
+
+test('playlist name field and other chip-styled text fields keep the text cursor, not the hand', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = (await readFile(new URL('../src/styles/library.css', import.meta.url), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
+  const chipBase = css.search(/^\.chip \{/m);
+  assert.match(css.slice(chipBase, css.indexOf('}', chipBase)), /cursor:\s*pointer/);
+  const rule = css.match(/\.chip:is\(([^{]*)\):not\(:disabled\)\s*\{([^}]*)\}/);
+  assert.ok(rule, 'library.css needs a .chip:is(...):not(:disabled) text-field rule');
+  assert.ok(rule.index > chipBase, 'the text-field rule must come after the base .chip rule');
+  assert.match(rule[2], /cursor:\s*text/);
+  const disabledRule = css.match(/\.chip:disabled\s*\{([^}]*)\}/);
+  assert.ok(disabledRule, 'library.css needs a .chip:disabled rule so disabled chip fields do not show pointer');
+  assert.ok(disabledRule.index > chipBase);
+  assert.match(disabledRule[1], /cursor:\s*(default|not-allowed)/);
+  const covered = (type) => rule[1].includes(`input[type="${type}"]`);
+  for (const type of ['text', 'url', 'search', 'email', 'tel', 'password', 'number']) {
+    assert.ok(covered(type), `type=${type} chip inputs must get cursor: text`);
+  }
+  for (const type of ['checkbox', 'radio', 'button', 'submit', 'range']) assert.equal(covered(type), false);
+  assert.ok(!/(^|[\s,(])(button|select)\b/.test(rule[1]), 'chip buttons and selects keep the hand cursor');
+
+  const nodes = [];
+  const body = new FakeElement('', 'body');
+  globalThis.document = { body, createElement: (tag) => {
+    const node = new FakeElement('', tag);
+    nodes.push(node);
+    node.showModal = () => { node.open = true; };
+    node.close = () => node.dispatchEvent(new Event('close'));
+    node.select = () => {};
+    return node;
+  } };
+  const result = askPlaylistName('Old name', 'x', 'Rename playlist');
+  const input = nodes.find((n) => n.tagName === 'INPUT');
+  assert.ok(input.className.split(/\s+/).includes('chip'));
+  assert.ok(covered(input.getAttribute('type')), 'the Rename playlist field type must be covered');
+  nodes.find((n) => n.tagName === 'DIALOG').close();
+  assert.equal(await result, null);
+});

@@ -417,3 +417,238 @@ test('Discussion #8: Audiobook header uses compact Play icon, Media label, and h
   }
   assert.equal(npExtras.textContent, 'Media (2)');
 });
+
+test('Issue #6: Resume sits after + Bookmark and does not flash while a Play click starts the book', async (t) => {
+  withLocalStorage(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const doc = new EventTarget();
+  doc.createElement = (tag) => Object.assign(new ReaderNode('', tag), { ownerDocument: doc });
+  doc.body = doc.createElement('body');
+  const host = doc.createElement('div');
+  doc.body.append(host);
+
+  const bookKey = '["the long walk home","test author"]';
+  const entry = {
+    id: 'b1', kind: 'audio', folder: 'books', title: 'The Long Walk Home', album: 'The Long Walk Home',
+    artist: 'Test Author', rel: 'Books/Walk.m4b', ext: 'm4b', duration: 36000, probed: true,
+    chapters: [{ start: 0, title: 'Part 1' }, { start: 1800, title: 'Part 2' }],
+  };
+  const book = { key: bookKey, title: 'The Long Walk Home', author: 'Test Author', entries: [entry], duration: 36000 };
+  rememberPartResume(`computer:book:${bookKey}`, 'computer:b1', 2400, partResumeGeneration());
+
+  let activeId = null;
+  let playing = false;
+  const pending = [];
+  const screen = mountBookPage(host, book, {
+    onBack: () => {},
+    // Like the real player: a promise that settles some time after the click.
+    playBook: () => new Promise((resolve) => pending.push(resolve)),
+    currentId: () => activeId,
+    isPlaying: () => playing,
+    technical: () => false,
+    loadImage: () => {},
+    windowOptions: { doc, win: new EventTarget() },
+    query: '',
+    empty: () => '',
+    offline: () => false,
+    onOffline: () => {},
+    playbackPosition: () => null,
+    seekTo: () => false,
+  });
+  t.after(() => screen.destroy());
+
+  const findAll = (n) => [n, ...n.children.flatMap(findAll)];
+  const hasClass = (n, name) => String(n.className || '').split(/\s+/).includes(name);
+  const all = findAll(host);
+  const marksRow = all.find((n) => n.className === 'computer-book-marks-row');
+  const fromStart = all.find((n) => hasClass(n, 'computer-book-from-start'));
+  const resumeBtn = all.find((n) => hasClass(n, 'computer-book-play'));
+  const addMark = all.find((n) => hasClass(n, 'computer-book-add-bookmark'));
+  const marks = all.find((n) => n.className === 'computer-book-bookmarks');
+
+  // (a) Persistent controls come first, so Resume coming and going never moves them.
+  const order = marksRow.children;
+  assert.ok(order.indexOf(addMark) < order.indexOf(resumeBtn), '+ Bookmark must precede Resume');
+  assert.ok(order.indexOf(marks) < order.indexOf(resumeBtn), 'bookmark chips must precede Resume');
+  assert.equal(order[0], addMark);
+
+  // Record every value Resume's hidden flag takes, to catch a one-frame flash.
+  const proto = Object.getPrototypeOf(resumeBtn);
+  const hiddenDesc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(proto), 'hidden')
+    || Object.getOwnPropertyDescriptor(proto, 'hidden');
+  const seen = [];
+  Object.defineProperty(resumeBtn, 'hidden', {
+    configurable: true,
+    get() { return hiddenDesc.get.call(this); },
+    set(value) { seen.push(Boolean(value)); hiddenDesc.set.call(this, value); },
+  });
+  const resumeChange = () => rememberPartResume(`computer:book:${bookKey}`, 'computer:b1', 2460, partResumeGeneration());
+
+  // The book is playing: Resume is hidden.
+  activeId = 'computer:b1';
+  playing = true;
+  screen.markPlaying();
+  assert.equal(resumeBtn.hidden, true);
+
+  // (b) Play from start while it plays: the player saves the spot, stops the old
+  // stream and reloads, all with isPlaying() false, before "playing" fires.
+  seen.length = 0;
+  fromStart.dispatchEvent(new Event('click'));
+  assert.equal(pending.length, 1);
+  resumeChange();
+  playing = false;
+  screen.markPlaying();
+  screen.markPlaying();
+  pending.shift()();
+  await Promise.resolve();
+  await Promise.resolve();
+  screen.markPlaying();
+  playing = true;
+  screen.markPlaying();
+  assert.deepEqual([...new Set(seen)], [true], 'Resume must not unhide while playback starts');
+  assert.equal(resumeBtn.hidden, true);
+
+  // Pausing after playback started shows Resume right away.
+  playing = false;
+  screen.markPlaying();
+  assert.equal(resumeBtn.hidden, false);
+  assert.match(resumeBtn.textContent, /^Resume /);
+
+  // Clicking Resume hides it at once, moves focus to + Bookmark, and it stays
+  // hidden through startup even when the book was not current before.
+  activeId = 'computer:other';
+  screen.markPlaying();
+  assert.equal(resumeBtn.hidden, false);
+  resumeBtn.focus();
+  seen.length = 0;
+  resumeBtn.dispatchEvent(new Event('click'));
+  assert.equal(resumeBtn.hidden, true);
+  assert.equal(doc.activeElement, addMark);
+  activeId = 'computer:b1';
+  screen.markPlaying();
+  resumeChange();
+  playing = true;
+  screen.markPlaying();
+  assert.deepEqual([...new Set(seen)], [true]);
+  pending.shift()();
+  await Promise.resolve();
+  await Promise.resolve();
+  playing = false;
+  screen.markPlaying();
+  assert.equal(resumeBtn.hidden, false, 'a pause after startup still shows Resume');
+
+  // A play request that ends without this book becoming current brings Resume back.
+  fromStart.dispatchEvent(new Event('click'));
+  assert.equal(resumeBtn.hidden, true);
+  activeId = null;
+  screen.markPlaying();
+  assert.equal(resumeBtn.hidden, true, 'still waiting on the play request');
+  pending.shift()();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(resumeBtn.hidden, false, 'a failed start shows Resume again');
+
+  // Playback that never begins stops hiding Resume after the grace period.
+  fromStart.dispatchEvent(new Event('click'));
+  activeId = 'computer:b1';
+  pending.shift()();
+  await Promise.resolve();
+  await Promise.resolve();
+  screen.markPlaying();
+  assert.equal(resumeBtn.hidden, true);
+  t.mock.timers.tick(8_000);
+  assert.equal(resumeBtn.hidden, false, 'a stalled start shows Resume again');
+});
+
+test('Issue #6 hardening: startBook restores Resume on rejection or sync throw, replaces rapid clicks, and clears timer on destroy', async (t) => {
+  withLocalStorage(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const doc = new EventTarget();
+  doc.createElement = (tag) => Object.assign(new ReaderNode('', tag), { ownerDocument: doc });
+  doc.body = doc.createElement('body');
+  const host = doc.createElement('div');
+  doc.body.append(host);
+
+  const bookKey = '["hardening book","test author"]';
+  const entry = {
+    id: 'b2', kind: 'audio', folder: 'books', title: 'Hardening Book', album: 'Hardening Book',
+    artist: 'Test Author', rel: 'Books/Hardening.m4b', ext: 'm4b', duration: 36000, probed: true,
+    chapters: [{ start: 0, title: 'Ch 1' }, { start: 1800, title: 'Ch 2' }],
+  };
+  const book = { key: bookKey, title: 'Hardening Book', author: 'Test Author', entries: [entry], duration: 36000 };
+  rememberPartResume(`computer:book:${bookKey}`, 'computer:b2', 1200, partResumeGeneration());
+
+  let activeId = 'computer:b2';
+  let playing = false;
+  let nextPlay = () => Promise.resolve();
+  const screen = mountBookPage(host, book, {
+    onBack: () => {},
+    playBook: (...args) => nextPlay(...args),
+    currentId: () => activeId,
+    isPlaying: () => playing,
+    technical: () => false,
+    loadImage: () => {},
+    windowOptions: { doc, win: new EventTarget() },
+    query: '',
+    empty: () => '',
+    offline: () => false,
+    onOffline: () => {},
+    playbackPosition: () => null,
+    seekTo: () => false,
+  });
+
+  const findAll = (n) => [n, ...n.children.flatMap(findAll)];
+  const hasClass = (n, name) => String(n.className || '').split(/\s+/).includes(name);
+  const all = findAll(host);
+  const fromStart = all.find((n) => hasClass(n, 'computer-book-from-start'));
+  const resumeBtn = all.find((n) => hasClass(n, 'computer-book-play'));
+
+  // 1) Rejected playBook while this book is already the current (paused) item
+  //    must restore Resume immediately, not stay hidden for 8 seconds.
+  assert.equal(resumeBtn.hidden, false);
+  const rejected = Promise.withResolvers();
+  nextPlay = () => rejected.promise;
+  fromStart.dispatchEvent(new Event('click'));
+  assert.equal(resumeBtn.hidden, true);
+  rejected.reject(new Error('decoder failed'));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(resumeBtn.hidden, false, 'rejected playBook restores Resume immediately');
+
+  // 2) Immediate synchronous refusal (non-Promise return, e.g. missing file)
+  //    clears guard and restores Resume right away.
+  nextPlay = () => undefined;
+  fromStart.dispatchEvent(new Event('click'));
+  assert.equal(resumeBtn.hidden, false, 'synchronous refusal restores Resume immediately');
+
+  // 3) Rapid second click cancels the first attempt; settling the first is ignored.
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const calls = [first.promise, second.promise];
+  nextPlay = () => calls.shift();
+  fromStart.dispatchEvent(new Event('click'));
+  assert.equal(resumeBtn.hidden, true);
+  t.mock.timers.tick(5_000);
+  resumeBtn.dispatchEvent(new Event('click'));
+  first.reject(new Error('superseded'));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(resumeBtn.hidden, true, 'rejection of superseded first click does not cancel second');
+  t.mock.timers.tick(4_000);
+  assert.equal(resumeBtn.hidden, true, 'first click timer was cleared; 4s into second click still guarded');
+  t.mock.timers.tick(4_000);
+  assert.equal(resumeBtn.hidden, false, 'second click grace period expires at 8s');
+
+  // 4) destroy() clears the pending 8s timer so nothing fires after unmount.
+  const hanging = Promise.withResolvers();
+  nextPlay = () => hanging.promise;
+  fromStart.dispatchEvent(new Event('click'));
+  assert.equal(resumeBtn.hidden, true);
+  screen.destroy();
+  t.mock.timers.tick(10_000);
+  assert.equal(resumeBtn.hidden, true, 'destroyed page timer never runs after unmount');
+  hanging.reject(new Error('late after unmount'));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(resumeBtn.hidden, true, 'late promise settlement after unmount is ignored');
+});

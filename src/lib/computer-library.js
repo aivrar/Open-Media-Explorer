@@ -1,4 +1,6 @@
-import { purgeComputerArtworkCaches } from './artwork.js';
+import {
+  forgetMissingComputerArt, getComputerArtEpoch, purgeComputerArtworkCaches, purgeComputerArtworkFor,
+} from './artwork.js';
 import { audiobooksOf, booksOf, prepareEntrySearch } from './computer-catalog.js';
 import { moveComputerTrackPrefs } from './computer-track-prefs.js';
 import { hasBookBookmarks, moveComputerBookBookmarks, reconcileBookBookmarks } from './book-bookmarks.js';
@@ -49,6 +51,60 @@ function applyDelta(previous, { items, removed }) {
   return changed ? [...byId.values()] : previous;
 }
 
+const splitPath = (value) => String(value || '').replaceAll('\\', '/').split('/').filter(Boolean);
+const dirOf = (entry) => [entry.folder, ...splitPath(entry.rel).slice(0, -1)];
+
+function inScope(entry, { folderId, subdir }) {
+  if (entry.folder !== folderId) return false;
+  const prefix = splitPath(subdir);
+  if (!prefix.length) return true;
+  const dir = splitPath(entry.rel).slice(0, -1);
+  return prefix.length <= dir.length && prefix.every((part, index) => part.toLowerCase() === dir[index].toLowerCase());
+}
+
+/**
+ * What a library refresh did to Computer pictures: the files whose picture
+ * may have changed and the folders whose picture may have changed. A scoped
+ * manual rescan also refreshes every picture inside the rescanned folders.
+ */
+function artworkChanges(previous, items, scopes = []) {
+  const ids = new Set();
+  const dirs = [];
+  const seenDirs = new Set();
+  const changed = (entry) => {
+    ids.add(entry.id);
+    const dir = dirOf(entry);
+    const key = JSON.stringify(dir);
+    if (!seenDirs.has(key)) {
+      seenDirs.add(key);
+      dirs.push(dir);
+    }
+  };
+  if (items !== previous) {
+    const before = new Map(previous.map((entry) => [entry.id, entry]));
+    for (const entry of items) {
+      const old = before.get(entry.id);
+      before.delete(entry.id);
+      if (old === entry) continue;
+      if (!old || ARTWORK_FIELDS.some((key) => !equalFields(old[key], entry[key]))
+          || old.folder !== entry.folder || old.rel !== entry.rel) {
+        changed(entry);
+        if (old) changed(old);
+      }
+    }
+    for (const old of before.values()) changed(old);
+  }
+  if (scopes.length) {
+    for (const list of [previous, items]) {
+      for (const entry of list) {
+        if (scopes.some((scope) => inScope(entry, scope))) ids.add(entry.id);
+      }
+    }
+  }
+  const subtrees = scopes.map(({ folderId, subdir }) => [folderId, ...splitPath(subdir)]);
+  return { ids, subtrees, dirs };
+}
+
 function newFullMoves(previous, incoming) {
   // A full answer repeats the server's recent move history. Its prefix can
   // overlap the tail we've seen, including when the server trims its window.
@@ -71,7 +127,7 @@ export function createComputerLibrary({
   clearTimeout: clearTimer = globalThis.clearTimeout,
   now = () => performance.now(),
 } = {}) {
-  let state = { generation: null, revision: null, artGeneration: 0, items: [], folders: [], moved: [], missingFiles: new Set(), status: null, loaded: false, error: '' };
+  let state = { generation: null, revision: null, artGeneration: 0, artChange: null, items: [], folders: [], moved: [], missingFiles: new Set(), status: null, loaded: false, error: '' };
   const listeners = new Set();
   const errors = new Map();
   const pendingLoudness = new Map();
@@ -80,6 +136,9 @@ export function createComputerLibrary({
   let preload = null;
   let viewOpen = false;
   let manualRescanPending = false;
+  // The folders a pending manual rescan covers; null means every folder.
+  let manualRescanScopes = null;
+  let manualScanSeq = 0;
   let staleOnClose = false;
   let firstScan = true;
   let scanRunning = false;
@@ -94,6 +153,7 @@ export function createComputerLibrary({
     session = null;
     viewOpen = false;
     manualRescanPending = false;
+    manualRescanScopes = null;
     if (scope.timer != null) clearTimer(scope.timer);
     scope.controller.abort();
   }
@@ -177,7 +237,8 @@ export function createComputerLibrary({
     const active = scope.library;
     if (active) {
       // A download started before the scan ended cannot be the final refresh.
-      active.followUp ||= final !== null && final !== active.final;
+      active.followUp ||= (final !== null && final !== active.final)
+        || (manualRescanPending && !scanRunning && !scope.statusPending && manualScanSeq !== active.manualVersion);
       active.fullFollowUp ||= full && (!active.full || folderVersion !== active.folderVersion || active.followUp);
       return active.promise;
     }
@@ -185,7 +246,7 @@ export function createComputerLibrary({
     const baseRevision = full ? null : state.revision;
     const generation = state.generation;
     const statusGeneration = state.status?.generation;
-    const job = { final, full: baseRevision == null, folderVersion };
+    const job = { final, full: baseRevision == null, folderVersion, manualVersion: manualScanSeq };
     scope.library = job;
     job.promise = request(scope, 'library', (options) => readLibrary(baseRevision, { ...options, generation }), (data) => {
       if (scope.folderVersion !== folderVersion) return;
@@ -203,14 +264,22 @@ export function createComputerLibrary({
           return;
         }
       }
-      const isManualFinish = manualRescanPending && !scanRunning && !scope.statusPending && job.full;
+      const isManualFinish = manualRescanPending && !scanRunning && !scope.statusPending
+        && job.full && job.manualVersion === manualScanSeq;
+      const manualScopes = isManualFinish ? manualRescanScopes : [];
       if (finishRefresh === final) finishRefresh = null;
-      if (isManualFinish) manualRescanPending = false;
-      staleOnClose = false;
-      const revisionChanged = !sameGeneration || data.revision !== state.revision;
-      if (revisionChanged || isManualFinish) {
-        purgeComputerArtworkCaches();
+      if (isManualFinish) {
+        manualRescanPending = false;
+        manualRescanScopes = null;
       }
+      staleOnClose = false;
+      // Only a new library, Rescan all or a purge forgets every picture. A
+      // folder rescan or a live change forgets the pictures it touched, so
+      // the cards of every other folder keep their thumbnails.
+      const purgeAll = !sameGeneration || !state.loaded || (isManualFinish && manualScopes == null);
+      if (purgeAll) purgeComputerArtworkCaches();
+      // A picture that was missing may be there now (a drive came back).
+      else if (data.revision !== state.revision || isManualFinish) forgetMissingComputerArt();
       const started = now();
       let items = state.items;
       if (!data.unchanged) {
@@ -227,14 +296,28 @@ export function createComputerLibrary({
       }
       const folders = data.folders == null || equalFields(state.folders, data.folders) ? state.folders : data.folders;
       const rebuilt = items !== state.items || folders !== state.folders;
-      const artGeneration = (isManualFinish || items !== state.items || !sameGeneration)
-        ? state.artGeneration + 1 : state.artGeneration;
+      // artGeneration still moves for every picture change, so Now Playing and
+      // the player look again; their keys only change for forgotten pictures.
+      // artChange names the pictures when the change is scoped, so the
+      // Computer grids refresh just those cards.
+      let artGeneration = purgeAll ? state.artGeneration + 1 : state.artGeneration;
+      let artChange = state.artChange;
+      if (!purgeAll && (manualScopes.length || items !== state.items)) {
+        const changes = artworkChanges(state.items, items, manualScopes);
+        const epochBefore = getComputerArtEpoch();
+        if (purgeComputerArtworkFor(changes)) {
+          // If the scoped purge fell back to a full cache wipe, leave artChange
+          // unchanged so views see a full refresh rather than a partial one.
+          if (getComputerArtEpoch() === epochBefore) artChange = changes;
+          artGeneration += 1;
+        }
+      }
       const history = sameGeneration ? state.moved : [];
       const incomingMoves = data.moved ?? [];
       const moves = data.delta ? incomingMoves : newFullMoves(history, incomingMoves);
       const moved = moves.length ? [...history, ...moves].slice(-MOVE_LIMIT) : history;
       publish({
-        generation: data.generation ?? null, revision: data.revision, artGeneration, items, folders, moved,
+        generation: data.generation ?? null, revision: data.revision, artGeneration, artChange, items, folders, moved,
         missingFiles: missingAfterRefresh(items), loaded: true,
       }, moves);
       if (rebuilt) lastRebuildMs = now() - started;
@@ -293,7 +376,10 @@ export function createComputerLibrary({
         if (receivedStatus) applyStatus(status);
       });
       if (ok && !receivedStatus && session === scope) ok = await request(scope, 'status', readStatus, applyStatus);
-      if (!ok && !viewOpen && !scope.actions.size && !scanRunning) manualRescanPending = false;
+      if (!ok && !viewOpen && !scope.actions.size && !scanRunning) {
+        manualRescanPending = false;
+        manualRescanScopes = null;
+      }
     } else ok = await request(scope, 'status', readStatus, applyStatus);
     return { ok, initialFetch };
   }
@@ -356,7 +442,15 @@ export function createComputerLibrary({
       session = preload || newScope();
       preload = null;
     }
-    if (manual) manualRescanPending = true;
+    if (manual) {
+      const scopes = target.folderId ? [{ folderId: target.folderId, subdir: target.subdir || '' }]
+        : target.folderIds?.length ? target.folderIds.map((folderId) => ({ folderId, subdir: '' })) : null;
+      // Rescans that land before the first one finishes are refreshed together.
+      if (!manualRescanPending) manualRescanScopes = scopes;
+      else if (manualRescanScopes) manualRescanScopes = scopes ? [...manualRescanScopes, ...scopes] : null;
+      manualRescanPending = true;
+      manualScanSeq += 1;
+    }
     return run(session, 'start', target);
   }
 

@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.34. Learn to install the app, browse ten public sources,
+It covers version 0.2.35. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,20 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.34
+## New in 0.2.16 to 0.2.35
+
+- **Audiobook Resume/Bookmark button stability, Rename Playlist cursor fix & single-folder Local Media rescan thumbnail stability (v0.2.35):**
+  Moved the conditional **Resume** button to the right of **+ Bookmark** and
+  bookmark chips on the Computer audiobook detail page with a `startBook` guard
+  so clicking **Play** never transiently flashes **Resume** while loading; fixed
+  `.chip`-styled text inputs (including the Rename Playlist dialog input and 4
+  sibling text fields) inheriting `cursor: pointer`, setting `cursor: text` on
+  enabled chip text fields and `cursor: default` on disabled chips while
+  preserving `cursor: pointer` on chip buttons, selects, checkboxes, and radios;
+  and scoped artwork cache invalidation and in-place card/panel updates across
+  Folders, Albums, Movies, open folder pages, and the docked Music panel so
+  rescanning one folder refreshes only that folder's (and its ancestors')
+  thumbnails without reloading or flashing untouched audio folder cards.
 
 - **Library IPTV & playlist detail panel cleanup (Issue #6) (v0.2.34):**
   Replaced fake-clickable `.chip` tags in the right-hand detail panel with
@@ -311,8 +324,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.34.md) |
-[Full release history (v0.2.34 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.35.md) |
+[Full release history (v0.2.35 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -333,7 +346,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.34 back to v0.1.2.
+  v0.2.35 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

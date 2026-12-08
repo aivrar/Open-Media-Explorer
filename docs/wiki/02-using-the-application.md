@@ -628,7 +628,10 @@ or drive letter change.
   regardless of docked video size (Off, Small, or Large) while preserving
   bottom scroll clearance inside the files list.
 - **Audiobooks** shows chapters when available. Open the book to continue
-  where you stopped.
+  where you stopped. On the book detail page, the conditional **Resume**
+  button sits to the right of **+ Bookmark** and saved bookmark chips so
+  actions stay in place, and clicking **Play** never flashes **Resume** while
+  loading.
 - **Favorites** shows your starred files. Use the star button or press **F**
   on a song, album, artist, film or show. Starred files also appear in
   **Library > Favorites** and under **My favorites** on their Tuner band.
@@ -636,7 +639,9 @@ or drive letter change.
 
 Music and Video **Folders** show picture tiles. They pick the folder's own
 picture, a track's cover or a subfolder's picture, in that order. Rescan
-folders scanned earlier to fill in the pictures. Folder breadcrumbs keep long
+folders scanned earlier to fill in the pictures; rescanning a single folder
+refreshes only that folder's (and its ancestors') thumbnails without reloading
+or flashing untouched folder cards. Folder breadcrumbs keep long
 names on a single truncated line (`24ch` for parent folders, `36ch` for the
 current folder) with full path/name tooltips on hover.
 

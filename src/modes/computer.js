@@ -1162,11 +1162,13 @@ export function renderComputer(host, {
     return Boolean(preferences.search.trim()) && isTileView(preferences.kind, preferences.music);
   }
 
-  function render(resetScroll = false, saved, force = false) {
+  // artChange: a folder rescan forgot some pictures; the screen refreshes
+  // only the cards showing them (force rebuilds every card).
+  function render(resetScroll = false, saved, force = false, artChange = null) {
     panelView = null;
     railView = null;
     const location = saved ?? restore;
-    renderScreen(resetScroll, saved, force);
+    renderScreen(resetScroll, saved, force, artChange);
     // Measure and dock the rail before a saved pin comes back, so it returns
     // straight into the docked column.
     const wasDocked = musicPanel.isDocked();
@@ -1174,7 +1176,7 @@ export function renderComputer(host, {
     if (musicPanel.isDocked() !== wasDocked && searchingTiles()) {
       panelView = null;
       railView = null;
-      renderScreen(resetScroll, location ?? screenLocation(), force);
+      renderScreen(resetScroll, location ?? screenLocation(), force, artChange);
       musicPanel.setRail(railView, screen?.viewport);
     }
     settlePanel();
@@ -1192,7 +1194,26 @@ export function renderComputer(host, {
     }
   }
 
-  function renderScreen(resetScroll, saved, force) {
+  // Whether a page that cannot refresh single cards shows a forgotten picture.
+  function pageArtTouched(type, item, artChange) {
+    if (!artChange || !item) return false;
+    const entries = (type === 'folder' || type === 'folders') && Array.isArray(item.entries) && item.end != null
+      ? item.entries.slice(item.start, item.end) : entriesOfTrailItem(type, item);
+    return entries.some((entry) => artChange.ids.has(entry?.id));
+  }
+
+  function sameFolderBreadcrumbs(a, b) {
+    let x = a;
+    let y = b;
+    while (x && y) {
+      if (x.key !== y.key || x.title !== y.title) return false;
+      x = x.parent;
+      y = y.parent;
+    }
+    return !x && !y;
+  }
+
+  function renderScreen(resetScroll, saved, force, artChange = null) {
     retryStars.hidden = true;
     results.hidden = false;
     summary.removeAttribute('title');
@@ -1286,7 +1307,7 @@ export function renderComputer(host, {
           ...options.tileActions,
         });
       }
-      if (force || screen.entries !== entries || saved) {
+      if (force || screen.entries !== entries || saved || artChange) {
         // A live scan keeps the row the user is looking at in place, and
         // unchanged cards stay mounted unless every picture must reload.
         const reuse = !force;
@@ -1342,7 +1363,7 @@ export function renderComputer(host, {
       const entries = filteredList(collection(type), choice, (movie) => movie[choice[1]] ?? movie.entry[choice[1]],
         choice[2], false, (movie) => movie.entry).entries;
       screen ||= mountMovies(results, { ...options, overview: movieOverview });
-      if (force || screen.entries !== entries || screen.technical !== technicalDetails) {
+      if (force || screen.entries !== entries || screen.technical !== technicalDetails || artChange) {
         // Unchanged movie cards stay mounted unless every picture must reload.
         const reuse = !force && !resetScroll && !saved && screen.technical === technicalDetails;
         screen.entries = entries;
@@ -1356,10 +1377,23 @@ export function renderComputer(host, {
     const data = type === 'folders' || type === 'folder' ? foldersFor(kind)
       : type === 'audiobooks' && !item ? sortedBooks() : item || collection(type);
     const detailTechnical = kind === 'videos' && technicalDetails;
-    if (!force && mounted?.item === item && mounted?.technical === detailTechnical && !saved) {
-      if (mounted.data === data) {
-        if (mounted.query === query) return;
-        if (screen.updateQuery) {
+    const sameMountedItem = mounted?.item === item
+      || (type === 'folder' && mounted?.item && item && sameFolderBreadcrumbs(mounted.item, item));
+    if (!force && sameMountedItem && mounted?.technical === detailTechnical && !saved) {
+      if (mounted.data === data && mounted.item === item) {
+        if (mounted.query === query) {
+          if (!artChange) return;
+          // Same cards, some pictures forgotten: the grid rebuilds only those
+          // cards and every other <img> stays as it is.
+          if (screen?.updateData) {
+            screen.updateData(data, query, resetScroll ? { top: 0 } : screen.captureAnchor?.(), {
+              reuse: true, ...(type === 'folder' ? { folder: item } : null),
+            });
+            return;
+          }
+          if (!pageArtTouched(type, item, artChange)) return;
+          // This page shows a forgotten picture: build it again below.
+        } else if (screen.updateQuery) {
           mounted.query = query;
           screen.updateQuery(query, resetScroll ? { top: 0 } : undefined);
           summary.textContent = screen.empty || '';
@@ -1368,8 +1402,11 @@ export function renderComputer(host, {
       } else if (screen?.updateData) {
         const anchor = !resetScroll ? screen.captureAnchor?.() : null;
         mounted.data = data;
+        mounted.item = item;
         mounted.query = query;
-        screen.updateData(data, query, resetScroll ? { top: 0 } : anchor, { reuse: true });
+        screen.updateData(data, query, resetScroll ? { top: 0 } : anchor, {
+          reuse: true, ...(type === 'folder' ? { folder: item } : null),
+        });
         summary.textContent = screen.empty || '';
         return;
       }
@@ -1454,11 +1491,15 @@ export function renderComputer(host, {
       panelFolders = next.folders;
       folderPanel.setFolders(next.folders);
     }
-    const artChanged = next.artGeneration !== previous.artGeneration;
-    if (artChanged || next.items !== previous.items || next.folders !== previous.folders || next.loaded !== previous.loaded
+    // A folder rescan names the pictures it forgot (artChange); only a full
+    // purge (Rescan all, a new library) reloads every card on screen.
+    const artChange = next.artChange !== previous.artChange ? next.artChange : null;
+    const artChanged = !artChange && next.artGeneration !== previous.artGeneration;
+    if (artChanged || artChange || next.items !== previous.items || next.folders !== previous.folders
+        || next.loaded !== previous.loaded
         || (screenType === 'favorites' && (next.revision !== previous.revision
           || next.moved !== previous.moved || next.missingFiles !== previous.missingFiles))) {
-      render(false, undefined, artChanged);
+      render(false, undefined, artChanged, artChange);
       musicPanel.refresh(artChanged || next.folders !== previous.folders);
     } else syncFrame();
   });

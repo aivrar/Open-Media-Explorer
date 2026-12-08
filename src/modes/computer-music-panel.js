@@ -1,6 +1,6 @@
 import { albumsOf, newestAlbums } from '../lib/computer-catalog.js';
-import { computerCover, mountAlbumPage } from './computer-albums.js';
-import { folderPlaybackEntries, mountFolderSongs, mountGroupedSongs } from './computer-browse.js';
+import { computerCover, computerCoverToken, mountAlbumPage } from './computer-albums.js';
+import { folderCoverSource, folderPlaybackEntries, mountFolderSongs, mountGroupedSongs } from './computer-browse.js';
 
 // Below this results-area width the rail is dropped: tiles go full width and a
 // picked tile opens the full-area sheet with Close.
@@ -107,6 +107,19 @@ function sameOverview(a, b) {
   });
 }
 
+function panelArtToken(type, next, albums) {
+  if (!next) return '';
+  if (type === 'folder') return computerCoverToken(next, { coverSource: folderCoverSource });
+  if (type === 'album') return computerCoverToken(next);
+  const resolved = next.artEntryId || type !== 'genre' ? albums : (albums ?? newestAlbums(albumsOf(next.entries)));
+  const cover = next.artEntryId ? next : { ...next, artEntryId: resolved?.[0]?.artEntryId };
+  return computerCoverToken(cover);
+}
+
+function overviewArtToken(data) {
+  return (data?.recent || []).slice(0, RECENT_LIMIT).map((album) => computerCoverToken(album)).join('|');
+}
+
 export function mountComputerMusicPanel(layout, {
   find, getScreen, play, loadImage, currentId, technical, offline, onOffline, onRescanFolder, windowOptions,
   nowPlaying, overview, onDockChange,
@@ -148,6 +161,7 @@ export function mountComputerMusicPanel(layout, {
   let idleKey = null;
   let idleData;
   let recentCards = new Map();
+  let shownArtToken = '';
   let item;
   let details;
   let observer;
@@ -343,6 +357,7 @@ export function mountComputerMusicPanel(layout, {
     rescanButton.hidden = type !== 'folder' || !onRescanFolder;
     syncHeader();
     if (type === 'album') {
+      shownArtToken = panelArtToken(type, item);
       details = mountAlbumPage(panel, item, {
         ...options,
         onPlay: (index, opts) => play(item.tracks, index, opts, {
@@ -351,6 +366,7 @@ export function mountComputerMusicPanel(layout, {
         scrollTop: saved?.top, restoreFocus: saved?.key == null ? undefined : saved,
       });
     } else if (type === 'folder') {
+      shownArtToken = panelArtToken(type, item);
       details = mountFolderSongs(panel, item, {
         ...options, openFolder(child, location) {
           // Browsing into a followed folder pins it, so playback stops moving it.
@@ -367,6 +383,7 @@ export function mountComputerMusicPanel(layout, {
       });
     } else {
       const albums = type === 'genre' ? newestAlbums(albumsOf(item.entries)) : undefined;
+      shownArtToken = panelArtToken(type, item, albums);
       details = mountGroupedSongs(panel, type, item, albums, options);
     }
     const hero = findHero(panel);
@@ -383,6 +400,7 @@ export function mountComputerMusicPanel(layout, {
     panel.append(header);
     details?.destroy();
     recentCards.clear();
+    shownArtToken = overviewArtToken(data);
     item = null;
     following = null;
     parents.length = 0;
@@ -452,7 +470,8 @@ export function mountComputerMusicPanel(layout, {
     const target = nowPlaying?.(railView) || null;
     const key = target ? `${target.type}:${target.item.key}` : 'overview';
     const data = target?.item ?? overview?.();
-    const same = key === idleKey && (data === idleData
+    const nextArtToken = target ? panelArtToken(target.type, target.item) : overviewArtToken(data);
+    const same = key === idleKey && nextArtToken === shownArtToken && (data === idleData
       || (target ? samePanelItem(target.type, idleData, data) : sameOverview(idleData, data)));
     reveal(true);
     if (same && !force) {
@@ -482,6 +501,7 @@ export function mountComputerMusicPanel(layout, {
     idleKey = null;
     idleData = null;
     recentCards.clear();
+    shownArtToken = '';
     following = null;
     item = null;
     parents.length = 0;
@@ -736,7 +756,7 @@ export function mountComputerMusicPanel(layout, {
         return;
       }
       const next = item.key === key ? selected : find(type, item.key);
-      if (!force && next && samePanelItem(type, item, next)) {
+      if (!force && next && samePanelItem(type, item, next) && panelArtToken(type, next) === shownArtToken) {
         item = next;
         return;
       }

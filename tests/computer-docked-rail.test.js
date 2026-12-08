@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { renderComputer } from '../src/modes/computer.js';
+import { purgeComputerArtworkCaches, purgeComputerArtworkFor } from '../src/lib/artwork.js';
 import { computerSearchHits, folderTree, prepareEntrySearch } from '../src/lib/computer-catalog.js';
 import { folderCoverSource, searchFolders, topFolders } from '../src/modes/computer-browse.js';
 import {
@@ -851,6 +852,199 @@ test('Issue #6: selecting artists or subfolders and non-artwork updates keep mai
   assert.notEqual(cardTitled(results, 'Alpha'), alphaFolderCard, 'artGeneration bump rebuilds cards for fresh artwork');
   assert.ok(loadCalls.some(({ img }) => results.contains(img)), 'artGeneration bump reloads main-screen artwork');
   assert.ok(loadCalls.some(({ img }) => panel.contains(img)), 'artGeneration bump reloads right-side rail artwork');
+});
+
+test('Issue #6: rescanning one folder refreshes only its own cards; other folder thumbnails stay mounted', async (t) => {
+  purgeComputerArtworkCaches();
+  t.after(purgeComputerArtworkCaches);
+  const settle = () => new Promise(setImmediate);
+  const items = [
+    audio('song-a1', { title: 'Song A1', artist: 'Alpha', album: 'Alpha One', rel: 'Alpha/01.flac', has_cover: true, folder_art: ['Alpha/folder.jpg'] }),
+    audio('song-b1', { title: 'Song B1', artist: 'Beta', album: 'Beta One', rel: 'Beta/01.flac', has_cover: true, folder_art: ['Beta/folder.jpg'] }),
+    audio('song-c1', { title: 'Song C1', artist: 'Gamma', album: 'Gamma One', rel: 'Gamma/01.flac', has_cover: true, folder_art: ['Gamma/folder.jpg'] }),
+  ];
+  const loadCalls = [];
+  const loadImage = async (img, source) => { loadCalls.push({ img, source }); };
+  const { host, size, library } = setup(t, items, saved, { loadImage });
+  size(1920);
+  const results = klass(host, 'computer-results');
+  let generation = 0;
+  // What computer-library publishes when a rescan of music/Beta finishes.
+  function rescanBeta(next = {}) {
+    const change = { ids: new Set(['song-b1']), subtrees: [['music', 'Beta']], dirs: [] };
+    assert.equal(purgeComputerArtworkFor(change), true);
+    library.change({ artGeneration: ++generation, artChange: change, ...next });
+  }
+  const snapshotCards = (titles) => Object.fromEntries(titles.map((title) => {
+    const card = cardTitled(results, title);
+    return [title, { card, img: tag(card, 'img') }];
+  }));
+
+  for (const [view, titles] of [['folders', ['Alpha', 'Beta', 'Gamma']], ['albums', ['Alpha One', 'Beta One', 'Gamma One']]]) {
+    select(host, 'Music view', view);
+    await settle();
+    const [alpha, beta, gamma] = titles;
+    let before = snapshotCards(titles);
+    for (const title of titles) assert.ok(before[title].img, `${view}: ${title} shows a cover`);
+    loadCalls.length = 0;
+
+    // Nothing changed on disk: only the rescanned folder's card reloads.
+    rescanBeta();
+    await settle();
+    let now = snapshotCards(titles);
+    for (const title of [alpha, gamma]) {
+      assert.equal(now[title].card, before[title].card, `${view}: ${title} card stays mounted`);
+      assert.equal(now[title].img, before[title].img, `${view}: ${title} thumbnail stays mounted`);
+    }
+    assert.ok(results.contains(now[alpha].img) && results.contains(now[gamma].img));
+    assert.notEqual(now[beta].card, before[beta].card, `${view}: the rescanned folder card refreshes`);
+    assert.notEqual(now[beta].img, before[beta].img);
+    const mainLoads = loadCalls.filter(({ img }) => results.contains(img));
+    assert.deepEqual(mainLoads.map(({ img }) => img), [now[beta].img], `${view}: only the rescanned folder picture loads again`);
+
+    // A changed cover inside the folder (new items) also refreshes only that card.
+    before = now;
+    loadCalls.length = 0;
+    const changed = library.getComputerLibrary().items.map((entry) => (entry.id === 'song-b1' ? { ...entry, art_ver: `v${generation}` } : entry));
+    rescanBeta({ items: changed });
+    await settle();
+    now = snapshotCards(titles);
+    for (const title of [alpha, gamma]) {
+      assert.equal(now[title].card, before[title].card, `${view}: ${title} card survives a changed cover elsewhere`);
+      assert.equal(now[title].img, before[title].img);
+    }
+    assert.notEqual(now[beta].img, before[beta].img);
+    assert.deepEqual(loadCalls.filter(({ img }) => results.contains(img)).map(({ img }) => img), [now[beta].img]);
+
+    // Rescan all (artGeneration with no scoped change) still reloads every card.
+    before = now;
+    loadCalls.length = 0;
+    purgeComputerArtworkCaches();
+    library.change({ artGeneration: ++generation });
+    await settle();
+    now = snapshotCards(titles);
+    for (const title of titles) assert.notEqual(now[title].img, before[title].img, `${view}: Rescan all reloads ${title}`);
+    assert.equal(loadCalls.filter(({ img }) => results.contains(img)).length, titles.length);
+  }
+
+  // Docked rail: pinned sibling folder Alpha stays intact when Beta (same saved folder) is rescanned,
+  // pinned Beta refreshes when Beta is rescanned, and unpinned overview refreshes when a recent album's folder is rescanned.
+  select(host, 'Music view', 'folders');
+  await settle();
+  const panel = klass(host, 'computer-music-panel');
+  event(cardTitled(results, 'Alpha'));
+  await settle();
+  let railImg = tag(panel, 'img');
+  assert.ok(railImg, 'pinned Alpha shows cover in rail');
+  loadCalls.length = 0;
+  rescanBeta();
+  await settle();
+  assert.equal(tag(panel, 'img'), railImg, 'pinned sibling folder Alpha in rail stays mounted when Beta rescans');
+  assert.equal(loadCalls.filter(({ img }) => panel.contains(img)).length, 0);
+
+  event(cardTitled(results, 'Beta'));
+  await settle();
+  railImg = tag(panel, 'img');
+  loadCalls.length = 0;
+  rescanBeta();
+  await settle();
+  assert.notEqual(tag(panel, 'img'), railImg, 'pinned Beta in rail refreshes when Beta rescans');
+  assert.equal(loadCalls.filter(({ img }) => panel.contains(img)).length, 1);
+
+  // Unpin to Music overview ("Recently added"): rescanning Beta refreshes the overview rail.
+  event(text(panel, 'Close'));
+  await settle();
+  const overviewImgsBefore = children(panel).filter((node) => node.tagName === 'IMG');
+  assert.ok(overviewImgsBefore.length >= 3, 'unpinned rail shows Recently added album covers');
+  loadCalls.length = 0;
+  rescanBeta();
+  await settle();
+  const overviewImgsAfter = children(panel).filter((node) => node.tagName === 'IMG');
+  assert.notEqual(overviewImgsAfter[0], overviewImgsBefore[0], 'overview rail refreshes when a recent album folder is rescanned');
+});
+
+test('Issue #6 hardening: Videos folder pages and Movies view keep untouched thumbnails mounted on single-folder rescan', async (t) => {
+  purgeComputerArtworkCaches();
+  t.after(purgeComputerArtworkCaches);
+  const settle = () => new Promise(setImmediate);
+  const video = (id, fields = {}) => ({
+    id, folder: 'vid1', kind: 'video', title: id, rel: `Alpha/${id}.mp4`, duration: 3600, mtime: 100, has_cover: true, ...fields,
+  });
+  const videoSaved = [
+    { id: 'vid1', path: 'D:\\Videos', available: true },
+    { id: 'vid2', path: 'E:\\OtherVideos', available: true },
+  ];
+  const items = [
+    video('v-a1', { title: 'Movie Alpha', rel: 'Alpha/alpha.mp4', folder_art: ['Alpha/folder.jpg'] }),
+    video('v-b1', { title: 'Movie Beta', rel: 'Beta/beta.mp4', folder_art: ['Beta/folder.jpg'] }),
+    video('v-c1', { title: 'Movie Gamma', rel: 'Gamma/gamma.mp4', folder_art: ['Gamma/folder.jpg'] }),
+    video('v-o1', { folder: 'vid2', title: 'Movie Other', rel: 'Other/other.mp4', folder_art: ['Other/folder.jpg'] }),
+  ];
+  const loadCalls = [];
+  const loadImage = async (img, source) => { loadCalls.push({ img, source }); };
+  const { host, size, library } = setup(t, items, videoSaved, { loadImage });
+  size(1920);
+  const results = klass(host, 'computer-results');
+  let generation = 0;
+
+  // Switch to Videos -> Movies.
+  event(children(host).find((node) => node.tagName === 'BUTTON' && node.textContent.startsWith('Videos')));
+  await settle();
+  select(host, 'Video view', 'movies');
+  await settle();
+  const movieAlphaCard = cardTitled(results, 'Movie Alpha');
+  const movieBetaCard = cardTitled(results, 'Movie Beta');
+  const movieAlphaImg = tag(movieAlphaCard, 'img');
+  const movieBetaImg = tag(movieBetaCard, 'img');
+  // Select Movie Beta so its large poster is open in the movie side panel.
+  event(movieBetaCard);
+  await settle();
+  const side = klass(results, 'computer-movie-side');
+  const sideImgBefore = tag(side, 'img');
+  assert.ok(sideImgBefore, 'selected movie shows poster in side panel');
+
+  loadCalls.length = 0;
+  const changeBeta = { ids: new Set(['v-b1']), subtrees: [['vid1', 'Beta']], dirs: [] };
+  assert.equal(purgeComputerArtworkFor(changeBeta), true);
+  library.change({ artGeneration: ++generation, artChange: changeBeta });
+  await settle();
+  assert.equal(tag(cardTitled(results, 'Movie Alpha'), 'img'), movieAlphaImg, 'untouched movie card keeps its img');
+  assert.notEqual(tag(cardTitled(results, 'Movie Beta'), 'img'), movieBetaImg, 'rescanned movie card refreshes');
+  assert.notEqual(tag(side, 'img'), sideImgBefore, 'selected rescanned movie side poster refreshes');
+
+  // Switch to Videos -> Folders -> open vid1 (showing subfolders Alpha, Beta, Gamma).
+  select(host, 'Video view', 'folders');
+  await settle();
+  event(cardTitled(results, 'Videos'));
+  await settle();
+  const subAlphaImg = tag(cardTitled(results, 'Alpha'), 'img');
+  const subBetaImg = tag(cardTitled(results, 'Beta'), 'img');
+  const subGammaImg = tag(cardTitled(results, 'Gamma'), 'img');
+  assert.ok(subAlphaImg && subBetaImg && subGammaImg, 'subfolder cards inside Videos folder show thumbnails');
+
+  // Rescan an UNRELATED saved folder vid2 with an added file (items changes!): vid1's subfolder cards stay mounted!
+  loadCalls.length = 0;
+  const changeOther = { ids: new Set(['v-o1', 'v-o2']), subtrees: [['vid2']], dirs: [['vid2', 'Other']] };
+  assert.equal(purgeComputerArtworkFor(changeOther), true);
+  library.change({
+    artGeneration: ++generation,
+    artChange: changeOther,
+    items: [...items, video('v-o2', { folder: 'vid2', title: 'Movie Other 2', rel: 'Other/other2.mp4' })],
+  });
+  await settle();
+  assert.equal(tag(cardTitled(results, 'Alpha'), 'img'), subAlphaImg, 'inside folder X: Alpha stays mounted when unrelated folder Y changes');
+  assert.equal(tag(cardTitled(results, 'Beta'), 'img'), subBetaImg, 'inside folder X: Beta stays mounted when unrelated folder Y changes');
+  assert.equal(tag(cardTitled(results, 'Gamma'), 'img'), subGammaImg, 'inside folder X: Gamma stays mounted when unrelated folder Y changes');
+  assert.equal(loadCalls.length, 0, 'unrelated folder change causes zero image loads inside folder X');
+
+  // Rescan subfolder Beta inside vid1: only Beta reloads; Alpha and Gamma stay mounted.
+  const changeBeta2 = { ids: new Set(['v-b1']), subtrees: [['vid1', 'Beta']], dirs: [] };
+  assert.equal(purgeComputerArtworkFor(changeBeta2), true);
+  library.change({ artGeneration: ++generation, artChange: changeBeta2 });
+  await settle();
+  assert.equal(tag(cardTitled(results, 'Alpha'), 'img'), subAlphaImg, 'inside folder X: Alpha stays mounted when Beta rescans');
+  assert.equal(tag(cardTitled(results, 'Gamma'), 'img'), subGammaImg, 'inside folder X: Gamma stays mounted when Beta rescans');
+  assert.notEqual(tag(cardTitled(results, 'Beta'), 'img'), subBetaImg, 'inside folder X: Beta refreshes when Beta rescans');
 });
 
 test('the docked video and rail share one right edge and width in Computer CSS', () => {

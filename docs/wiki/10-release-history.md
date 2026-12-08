@@ -4,6 +4,24 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.35 (2026-12-08)
+
+**Audiobook Resume / Bookmark button stability:** moved the conditional **Resume** button to the
+right of **+ Bookmark** and bookmark chips on the Computer audiobook detail page, and added a
+`startBook` startup guard so clicking **Play** never transiently flashes **Resume** while loading
+(`src/modes/computer-browse.js`). **Rename Playlist text field hover cursor:** fixed
+`.chip`-styled text inputs (including the Rename Playlist dialog input and 4 sibling text inputs)
+inheriting `cursor: pointer`, setting `cursor: text` on enabled chip text fields and
+`cursor: default` on disabled chips while keeping `cursor: pointer` on chip buttons, selects,
+checkboxes, and radios (`src/styles/library.css`). **Single-folder Local Media rescan thumbnail
+stability:** scoped artwork cache invalidation and in-place card/panel updates to the
+rescanned/changed folder(s) across Folders, Albums, Movies, open folder pages, and the docked
+Music panel so rescanning one folder refreshes only that folder's (and its ancestors') thumbnails
+without reloading or flashing untouched audio folder cards (`src/lib/artwork.js`,
+`src/lib/computer-library.js`, `src/modes/computer-albums.js`, `src/modes/computer-music-panel.js`,
+`src/modes/computer.js`, `src/modes/computer-browse.js`).
+[Release notes](../RELEASE_NOTES_0.2.35.md)
+
 ## v0.2.34 (2026-12-08)
 
 **Library IPTV & playlist detail panel cleanup (Issue #6):** replaced fake-clickable `.chip`

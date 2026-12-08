@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.35 - 2026-12-08
+
+Maintenance release focused on **UI polish and Local Media stability**, fixing audiobook Resume/Bookmark button jumping, Rename Playlist text field hover cursors, and single-folder rescan thumbnail flashing.
+
+### Audiobook Resume / Bookmark Button Stability
+- **Stable button order & startup guard (`src/modes/computer-browse.js`):** Moved the conditional **Resume** button to the right of **+ Bookmark** and bookmark chips on the Computer audiobook detail page, and added a `startBook` startup guard so clicking **Play** never transiently flashes **Resume** while loading.
+
+### Rename Playlist Text Field Hover Cursor
+- **Text cursor on `.chip` text inputs (`src/styles/library.css`):** Fixed `.chip`-styled text inputs (including the Rename Playlist dialog input and 4 sibling text inputs) inheriting `cursor: pointer`, setting `cursor: text` on enabled chip text fields and `cursor: default` on disabled chips while keeping `cursor: pointer` on chip buttons, selects, checkboxes, and radios.
+
+### Single-Folder Local Media Rescan Thumbnail Stability
+- **Scoped artwork invalidation & in-place updates (`src/lib/artwork.js`, `src/lib/computer-library.js`, `src/modes/computer-albums.js`, `src/modes/computer-music-panel.js`, `src/modes/computer.js`, `src/modes/computer-browse.js`):** Scoped artwork cache invalidation and in-place card/panel updates to the rescanned/changed folder(s) across Folders, Albums, Movies, open folder pages, and the docked Music panel so rescanning one folder refreshes only that folder's (and its ancestors') thumbnails without reloading or flashing untouched audio folder cards.
+
 ## 0.2.34 - 2026-12-08
 
 Maintenance release focused on **Library IPTV & playlist detail panel cleanup (Issue #6)**, replacing fake-clickable tag chips with compact non-interactive labels and eliminating duplicate tags and redundant descriptions.

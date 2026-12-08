@@ -14,24 +14,24 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.34 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.34/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.34/WorldMediaWindows-0.2.34-portable.zip)
-&middot; [What's new in v0.2.34](docs/RELEASE_NOTES_0.2.34.md)
+[**Download v0.2.35 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.35/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.35/WorldMediaWindows-0.2.35-portable.zip)
+&middot; [What's new in v0.2.35](docs/RELEASE_NOTES_0.2.35.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.34:** **Library IPTV & playlist detail panel cleanup (Issue #6)**
-> (replaced fake-clickable `.chip` tags in the right-hand detail panel with compact,
-> non-interactive `.detail-tag` labels with `cursor: default`, no hover button glow, clean
-> multi-line wrapping, verified contrast, and `forced-colors` support; deduplicated tags
-> case-insensitively against the detail header metadata; and omitted empty or redundant
-> descriptions that only repeat the source/playlist badge, verbatim title, or tag list --
-> eliminating duplicate `"Entertainment"` lines on IPTV/playlist channels while preserving real
-> descriptions and Computer file info, with tightened `.detail-description` margin/wrapping and
-> `__contentHidden` defense-in-depth).
-> See the [v0.2.34 Release Notes](docs/RELEASE_NOTES_0.2.34.md)
+> **New in v0.2.35:** **Audiobook Resume/Bookmark button stability, Rename Playlist cursor fix &
+> single-folder Local Media rescan thumbnail stability**
+> (moved the conditional **Resume** button to the right of **+ Bookmark** and bookmark chips on
+> the Computer audiobook detail page with a `startBook` guard so clicking **Play** never flashes
+> **Resume** while loading; fixed `.chip`-styled text inputs including the Rename Playlist dialog
+> inheriting `cursor: pointer` instead of `cursor: text`; and scoped artwork cache invalidation
+> and in-place card/panel updates across Folders, Albums, Movies, open folder pages, and the
+> docked Music panel so rescanning one folder refreshes only that folder's and its ancestors'
+> thumbnails without reloading or flashing untouched audio folder cards).
+> See the [v0.2.35 Release Notes](docs/RELEASE_NOTES_0.2.35.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -157,7 +157,7 @@ Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - 
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.34-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.35-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -210,7 +210,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.34 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.35 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -227,7 +227,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.34-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.35-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

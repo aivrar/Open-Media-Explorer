@@ -1,4 +1,6 @@
-import { computerArtSource, computerArtworkTile, loadArtworkImage, peekComputerArtUrl } from '../lib/artwork.js';
+import {
+  computerArtSource, computerArtToken, computerArtworkTile, loadArtworkImage, peekComputerArtUrl,
+} from '../lib/artwork.js';
 import { discNumber, durationTooltip, entrySearch, pluralCount, totalLengthText } from '../lib/computer-catalog.js';
 import { COMPUTER_OFFLINE_TOOLTIP, isComputerShuffleScopeActive } from '../lib/computer-play.js';
 import { mountComputerWindow } from './computer-window.js';
@@ -21,16 +23,26 @@ function element(doc, tag, className, text) {
   return node;
 }
 
+function coverOf(item, { large = false, coverSource } = {}) {
+  const blockArt = 'artError' in item ? Boolean(item.artError) : Boolean(item.error);
+  const source = !blockArt && (coverSource ? coverSource(item) : computerArtSource(item.artEntryId, { large }));
+  return { source: source || '', folderArtKey: coverSource ? item.key : undefined };
+}
+
+/** Changes when the picture a card shows for `item` has been forgotten. */
+export function computerCoverToken(item, options) {
+  const { source, folderArtKey } = coverOf(item, options);
+  return computerArtToken(source, { folderArtKey });
+}
+
 export function computerCover(doc, item, {
   priority = 10, loadImage = loadArtworkImage, poster = false, large = false, coverSource,
 } = {}) {
   const tile = computerArtworkTile(doc, item.title);
   if (poster) tile.classList.add('computer-poster');
-  const blockArt = 'artError' in item ? Boolean(item.artError) : Boolean(item.error);
-  const source = !blockArt && (coverSource ? coverSource(item) : computerArtSource(item.artEntryId, { large }));
+  const { source, folderArtKey } = coverOf(item, { large, coverSource });
   if (!source) return { tile };
 
-  const folderArtKey = coverSource ? item.key : undefined;
   const img = doc.createElement('img');
   img.alt = '';
   const cachedUrl = loadImage === loadArtworkImage ? peekComputerArtUrl(source, { folderArtKey }) : '';
@@ -144,18 +156,16 @@ export function mountComputerCards(host, {
       const { subtitle, subtitleTooltip, facts, factsTooltip, badges, progress } = describe(item);
       const disconnected = offline?.(item.entry);
       const error = disconnected ? COMPUTER_OFFLINE_TOOLTIP : item.error;
+      const cover = disconnected ? { ...item, error, artError: 'artError' in item ? item.artError : item.error } : item;
       const card = element(doc, 'button', 'card computer-album-card');
       card.type = 'button';
       card.style.height = artist ? 'var(--computer-artist-card-height)' : `${height}px`;
       card.title = error || item.path || [item.title, subtitle].filter(Boolean).join(' · ');
       card.classList.toggle('has-error', Boolean(error));
-      const { tile, dispose } = computerCover(
-        doc,
-        // Not connected still asks for the picture (the app serves its cached copy); only the
-        // item's own error keeps the initials tile.
-        disconnected ? { ...item, error, artError: 'artError' in item ? item.artError : item.error } : item,
-        { loadImage, poster, coverSource },
-      );
+      // Not connected still asks for the picture (the app serves its cached copy); only the
+      // item's own error keeps the initials tile.
+      const { tile, dispose } = computerCover(doc, cover, { loadImage, poster, coverSource });
+      const artToken = computerCoverToken(item, { coverSource });
       // A thin strip along the cover's bottom edge shows how far a book has been heard.
       if (progress > 0) {
         const bar = element(doc, 'span', 'computer-card-progress');
@@ -206,14 +216,14 @@ export function mountComputerCards(host, {
         const star = computerFileStar(card, entry, item.title);
         wrapper.append(card, star.button);
         return {
-          node: wrapper, focusNode: card, key: item.key, item, dispose, reindex, star: star.button, syncStar: star.sync,
+          node: wrapper, focusNode: card, key: item.key, item, artToken, dispose, reindex, star: star.button, syncStar: star.sync,
         };
       }
       const action = cardAction?.(at, doc);
-      if (!action) return { node: card, key: item.key, item, dispose, reindex };
+      if (!action) return { node: card, key: item.key, item, artToken, dispose, reindex };
       const wrapper = element(doc, 'div', 'computer-file-card computer-folder-card');
       wrapper.append(card, action);
-      return { node: wrapper, focusNode: card, key: item.key, item, dispose, reindex };
+      return { node: wrapper, focusNode: card, key: item.key, item, artToken, dispose, reindex };
     },
   });
 
@@ -225,8 +235,9 @@ export function mountComputerCards(host, {
     focusTile: windowed.focusKey,
     anchorTile: windowed.anchorRow,
     focusedRow: windowed.focusedRow,
-    // With reuse, cards whose item looks the same (sameItem) stay mounted, so
-    // a live refresh does not reload every picture on screen.
+    // With reuse, cards whose item looks the same (sameItem) and whose picture
+    // was not forgotten (a folder rescan) stay mounted, so a live refresh does
+    // not reload every picture on screen.
     update(next, top, restoreFocus, { reuse = false } = {}) {
       const previous = items;
       items = next;
@@ -235,7 +246,8 @@ export function mountComputerCards(host, {
         const indices = new Map(next.map((item, index) => [item.key, index]));
         indexOfRow = (row) => {
           const index = indices.get(row.key);
-          return index != null && sameItem(row.item, next[index]) ? index : -1;
+          return index != null && sameItem(row.item, next[index])
+            && row.artToken === computerCoverToken(next[index], { coverSource }) ? index : -1;
         };
       }
       windowed.update(items.length, top, restoreFocus, indexOfRow);

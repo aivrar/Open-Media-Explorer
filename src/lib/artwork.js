@@ -44,6 +44,8 @@ const computerArtBlobCache = new Map();
 const computerArtInflight = new Map();
 let computerBlobEpoch = 0;
 let computerArtEpoch = 0;
+// Moves when missing pictures are forgotten, so a late 404 is not kept.
+let missingArtEpoch = 0;
 const computerImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 function revokeCachedObjectUrl(url) {
@@ -91,9 +93,124 @@ export function clearMissingFolderArt() {
   folderArtRequests.clear();
 }
 
+/** Forget which pictures were missing; pictures already loaded stay cached. */
+export function forgetMissingComputerArt() {
+  missingArtEpoch += 1;
+  missingComputerArt = new Set();
+  missingFolderArt = new Set();
+}
+
 export function purgeComputerArtworkCaches() {
   clearMissingComputerArt();
   clearMissingFolderArt();
+  scopedArtPurges.length = 0;
+}
+
+// A rescan of one folder forgets only the pictures inside it. Each scoped
+// purge is remembered so a mounted card can tell that its own picture is
+// stale (computerArtToken) while every other card keeps its <img>.
+const SCOPED_ART_PURGE_LIMIT = 64;
+const scopedArtPurges = [];
+let scopedArtPurgeSeq = 0;
+const COMPUTER_ART_ENTRY = /^\/api\/v1\/computer\/art\/([A-Za-z0-9_-]+)/;
+
+// Folder ids (path[0]) are exact; subdirectory segments below are matched
+// case-insensitively to mirror Windows paths.
+const normalizeFolderPath = (path) => (Array.isArray(path) && path.length
+  ? [String(path[0]), ...path.slice(1).map((part) => String(part).toLowerCase())]
+  : null);
+
+function startsWithPath(path, prefix) {
+  return prefix.length > 0 && prefix.length <= path.length && prefix.every((part, index) => part === path[index]);
+}
+
+function folderPathOfKey(key) {
+  if (typeof key !== 'string' || !key.startsWith('[')) return null;
+  try {
+    const parts = JSON.parse(key);
+    return Array.isArray(parts) && parts.length && parts.every((part) => typeof part === 'string')
+      ? normalizeFolderPath(parts) : null;
+  } catch {
+    return null;
+  }
+}
+
+function scopedPurgeMatches(purge, entryId, folderPath) {
+  if (entryId && purge.ids.has(entryId)) return true;
+  if (!folderPath) return false;
+  // A rescanned folder: its own picture, the folders inside it, and the
+  // folders above it (their picture can come from a file inside).
+  if (purge.subtrees.some((path) => startsWithPath(path, folderPath) || startsWithPath(folderPath, path))) return true;
+  // A changed file: the folder holding it and the folders above it.
+  return purge.dirs.some((path) => startsWithPath(path, folderPath));
+}
+
+function scopedArtTarget(source, folderKey) {
+  const entryId = COMPUTER_ART_ENTRY.exec(source || '')?.[1] || '';
+  return { entryId, folderPath: folderKey ? folderPathOfKey(folderKey) : null };
+}
+
+function forgetScopedArt(cache, matches, { revoke = false, keyOf = (key) => key } = {}) {
+  for (const [key, value] of [...cache.entries()]) {
+    if (!matches(keyOf(key, value))) continue;
+    cache.delete(key);
+    if (revoke) revokeCachedObjectUrl(value?.url);
+  }
+}
+
+/**
+ * Forget the Computer pictures of some files and folders only.
+ * `ids`: entry ids whose own picture may have changed.
+ * `subtrees`: folder paths ([folderId, ...dirs]) that were rescanned.
+ * `dirs`: folder paths holding a changed, added or removed file.
+ */
+export function purgeComputerArtworkFor({ ids = [], subtrees = [], dirs = [] } = {}) {
+  const purge = {
+    seq: ++scopedArtPurgeSeq,
+    ids: new Set(ids),
+    subtrees: subtrees.map(normalizeFolderPath).filter(Boolean),
+    dirs: dirs.map(normalizeFolderPath).filter(Boolean),
+  };
+  if (!purge.ids.size && !purge.subtrees.length && !purge.dirs.length) return false;
+  if (scopedArtPurges.length >= SCOPED_ART_PURGE_LIMIT) {
+    purgeComputerArtworkCaches();
+    return true;
+  }
+  scopedArtPurges.push(purge);
+  missingArtEpoch += 1;
+  const entryMatches = (source) => purge.ids.has(COMPUTER_ART_ENTRY.exec(source)?.[1] || '');
+  forgetScopedArt(computerArtBlobCache, entryMatches, { revoke: true });
+  forgetScopedArt(computerArtInflight, entryMatches);
+  for (const key of [...missingComputerArt]) {
+    if (entryMatches(key)) missingComputerArt.delete(key);
+  }
+  const folderMatches = (key) => {
+    const { entryId, folderPath } = scopedArtTarget(key, key);
+    return scopedPurgeMatches(purge, entryId, folderPath);
+  };
+  forgetScopedArt(folderArtCache, folderMatches, { revoke: true });
+  forgetScopedArt(folderArtRequests, folderMatches);
+  for (const key of [...missingFolderArt]) {
+    if (folderMatches(key)) missingFolderArt.delete(key);
+  }
+  return true;
+}
+
+/**
+ * Changes when the cached picture behind `source` (and `folderArtKey`) is
+ * forgotten: by a full purge, or by a scoped purge that covers it.
+ */
+export function computerArtToken(source, { folderArtKey } = {}) {
+  if (typeof source !== 'string' || !source) return '';
+  const { entryId, folderPath } = scopedArtTarget(source, source.includes('?folder=') ? folderArtKey || source : '');
+  let seq = 0;
+  for (let index = scopedArtPurges.length - 1; index >= 0; index--) {
+    if (scopedPurgeMatches(scopedArtPurges[index], entryId, folderPath)) {
+      seq = scopedArtPurges[index].seq;
+      break;
+    }
+  }
+  return seq ? `${getComputerArtEpoch()}#${seq}` : getComputerArtEpoch();
 }
 
 function rememberComputerArtBlob(source, entry) {
@@ -159,7 +276,8 @@ export function computerItemArtSource(item, options) {
 export function computerItemArtKey(item, source) {
   if (!source) return '';
   const computer = item?._extra?.computer;
-  const epoch = getComputerArtEpoch();
+  // The token is the epoch, plus a mark when a folder rescan forgot this picture.
+  const epoch = computerArtToken(source);
   if (computer?.coverKey) return `${computer.coverKey}|${epoch}`;
   return `${source}|${computer?.artVer || ''}|${epoch}`;
 }
@@ -508,6 +626,7 @@ export async function loadArtworkImage(image, relayUrl, opts = {}) {
 
 async function fetchComputerArtwork(source, fetchImpl, signal, folderKey) {
   const epoch = folderKey ? computerArtEpoch : computerBlobEpoch;
+  const missEpoch = missingArtEpoch;
   const misses = folderKey ? missingFolderArt : missingComputerArt;
   const key = folderKey || source.split('?')[0];
   if (misses.has(key)) throw imageLoadError();
@@ -517,7 +636,8 @@ async function fetchComputerArtwork(source, fetchImpl, signal, folderKey) {
     signal, credentials: 'same-origin', cache: 'no-cache',
     headers: { 'X-WorldMedia-Token': token },
   });
-  if (response.status === 404 && epoch === (folderKey ? computerArtEpoch : computerBlobEpoch) && !misses.has(key)) {
+  if (response.status === 404 && epoch === (folderKey ? computerArtEpoch : computerBlobEpoch)
+      && missEpoch === missingArtEpoch && !misses.has(key)) {
     if (!folderKey && misses.size === MISSING_COMPUTER_ART_LIMIT) misses.delete(misses.values().next().value);
     misses.add(key);
   }
@@ -549,7 +669,8 @@ function fetchFolderArtwork(source, fetchImpl, key) {
         const blob = await response.blob();
         if (!computerImageTypes.has(blob.type.split(';', 1)[0]) || !blob.size) throw imageLoadError();
         const cached = { etag, blob, url: '' };
-        if (epoch === computerArtEpoch) rememberFolderArt(key, cached);
+        // A scoped purge drops this request; its late answer must not come back.
+        if (epoch === computerArtEpoch && folderArtRequests.get(key) === request) rememberFolderArt(key, cached);
         return cached;
       })
       .finally(() => {
@@ -653,7 +774,9 @@ async function loadComputerArtwork(image, source, {
               const data = await response.blob();
               if (!computerImageTypes.has(data.type.split(';', 1)[0]) || !data.size) throw imageLoadError();
               const item = { blob: data, etag: tag, url: '' };
-              if (blobEpoch === computerBlobEpoch) rememberComputerArtBlob(source, item);
+              if (blobEpoch === computerBlobEpoch && computerArtInflight.get(source) === entry) {
+                rememberComputerArtBlob(source, item);
+              }
               return item;
             })
             .finally(() => {

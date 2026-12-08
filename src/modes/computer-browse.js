@@ -13,7 +13,7 @@ import {
 } from '../lib/computer-catalog.js';
 import { bookResumeInfo, isComputerShuffleScopeActive } from '../lib/computer-play.js';
 import { onPartResumeChange } from '../lib/part-resume.js';
-import { mountAlbumGrid, mountComputerCards, computerCover } from './computer-albums.js';
+import { mountAlbumGrid, mountComputerCards, computerCover, computerCoverToken } from './computer-albums.js';
 import { chapterIndexAt, createChapterTracker, normalizeChapters } from './computer-chapters.js';
 import { mountComputerTable, SONG_COLUMNS, trackColumns, videoColumns } from './computer-table.js';
 import { computerFileStar, computerGroupStar } from './computer-star.js';
@@ -480,29 +480,30 @@ export function mountFolderBrowser(host, tree, folder, {
   const countOf = isBooks ? folderBookCount : folderCount;
   let entries;
   let currentTree = tree;
-  let directories = topFolders(currentTree, folder, { isVideo, docked: Boolean(tileActions) });
-  let searchRoots = folder ? directories : currentTree.roots;
+  let currentFolder = folder;
+  let directories = topFolders(currentTree, currentFolder, { isVideo, docked: Boolean(tileActions) });
+  let searchRoots = currentFolder ? directories : currentTree.roots;
   const hitsFor = searchHits || ((text) => computerSearchHits(currentTree.entries, text));
   const foldersMatching = (text) => searchFolders(searchRoots, text, hitsFor(text));
   let searchingFolders = false;
   let lastSearchingFolders = false;
   let back;
-  const scope = folder ? folderScope(folder) : null;
+  let playFolder;
   let shuffleFolder;
   const syncShuffle = () => {
-    if (!shuffleFolder || isBooks) return;
-    syncShuffleButton(shuffleFolder, scope, `Shuffling folder ${folder.title}`, `Shuffle folder ${folder.title}`);
+    if (!shuffleFolder || isBooks || !currentFolder) return;
+    syncShuffleButton(shuffleFolder, folderScope(currentFolder), `Shuffling folder ${currentFolder.title}`, `Shuffle folder ${currentFolder.title}`);
   };
-  if (folder) {
+  if (currentFolder) {
     const header = element(doc, 'div', 'computer-detail-header');
     back = button(doc, 'Back', onBack);
     const crumbs = element(doc, 'nav', 'computer-breadcrumbs');
     crumbs.setAttribute('aria-label', 'Folder path');
     const ancestors = [];
-    for (let parent = folder.parent; parent; parent = parent.parent) ancestors.unshift(parent);
-    for (const part of [null, ...ancestors, folder]) {
+    for (let parent = currentFolder.parent; parent; parent = parent.parent) ancestors.unshift(parent);
+    for (const part of [null, ...ancestors, currentFolder]) {
       if (part) crumbs.append(element(doc, 'span', 'computer-crumb-divider', '/'));
-      const current = part === folder;
+      const current = part === currentFolder;
       const name = part?.title || 'Folders';
       const crumb = current ? element(doc, 'span', 'computer-detail-title', name)
         : button(doc, name, () => goToFolder(part?.key));
@@ -512,16 +513,17 @@ export function mountFolderBrowser(host, tree, folder, {
       }
       crumbs.append(crumb);
     }
-    const playFolder = button(doc, 'Play folder', () => play(
-      folderPlaybackEntries(folder), 0, kind === 'audiobooks' ? { resume: true } : undefined, isBooks ? undefined : scope,
+    playFolder = button(doc, 'Play folder', () => play(
+      folderPlaybackEntries(currentFolder), 0, kind === 'audiobooks' ? { resume: true } : undefined,
+      isBooks ? undefined : folderScope(currentFolder),
     ), true);
     shuffleFolder = button(doc, 'Shuffle', () => {
       if (isBooks) return;
-      const list = folderPlaybackEntries(folder);
-      if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true }, scope);
+      const list = folderPlaybackEntries(currentFolder);
+      if (list.length) play(list, Math.floor(Math.random() * list.length), { shuffle: true }, folderScope(currentFolder));
     });
     shuffleFolder.classList.add('computer-shuffle-btn');
-    playFolder.disabled = shuffleFolder.disabled = !folder.trackCount;
+    playFolder.disabled = shuffleFolder.disabled = !currentFolder.trackCount;
     // Audiobooks always play in order, so their folders have no Shuffle.
     shuffleFolder.hidden = isBooks;
     syncShuffle();
@@ -529,7 +531,7 @@ export function mountFolderBrowser(host, tree, folder, {
     if (onRenameFolder) {
       const renameBtn = button(doc, 'Rename', (event) => {
         event.stopPropagation();
-        openFolderRenamePopover(doc, renameBtn, folder, onRenameFolder);
+        openFolderRenamePopover(doc, renameBtn, currentFolder, onRenameFolder);
       });
       renameBtn.title = 'Set a custom display name for this folder';
       header.append(renameBtn);
@@ -610,7 +612,7 @@ export function mountFolderBrowser(host, tree, folder, {
     // An audiobook file opens its book page, with Resume and chapters.
     onPlay: (index) => openBook && !isAudioSnippet(entries[index])
       ? openBook(entries[index], { ...screen.location(), key: entries[index].id, index, part: 'files' })
-      : playFolderRow(play, entries, index, folder),
+      : playFolderRow(play, entries, index, currentFolder),
   });
   const screen = {
     focus: () => back ? back.focus() : (grid.viewport.hidden ? table : grid).focus(0),
@@ -627,13 +629,13 @@ export function mountFolderBrowser(host, tree, folder, {
     },
     updateQuery(text, location, opts) {
       const matches = entrySearch(text, { paths: true });
-      entries = folder?.files || [];
+      entries = currentFolder?.files || [];
       if (matches) {
         entries = [];
         const snippets = [];
-        const all = folder?.entries || currentTree.entries;
-        const end = folder?.end ?? all.length;
-        for (let index = folder?.start ?? 0; index < end; index++) {
+        const all = currentFolder?.entries || currentTree.entries;
+        const end = currentFolder?.end ?? all.length;
+        for (let index = currentFolder?.start ?? 0; index < end; index++) {
           const entry = all[index];
           if (matches(entry)) (isAudioSnippet(entry) ? snippets : entries).push(entry);
         }
@@ -654,16 +656,18 @@ export function mountFolderBrowser(host, tree, folder, {
         top: location?.filesTop ?? location?.top, part: 'files',
         ...(location?.part === 'files' && location),
       }, { part: 'files', table: true });
-      screen.empty = grid.viewport.hidden && table.viewport.hidden ? empty(folder || matches ? `${noun}s` : 'folders') : '';
+      screen.empty = grid.viewport.hidden && table.viewport.hidden ? empty(currentFolder || matches ? `${noun}s` : 'folders') : '';
     },
-    ...(folder ? {} : {
-      updateData(nextTree, text, location, opts) {
-        currentTree = nextTree;
-        directories = topFolders(currentTree, folder, { isVideo, docked: false });
-        searchRoots = currentTree.roots;
-        screen.updateQuery(text, location, opts);
-      },
-    }),
+    updateData(nextTree, text, location, opts) {
+      currentTree = nextTree;
+      if (opts && 'folder' in opts) currentFolder = opts.folder;
+      directories = topFolders(currentTree, currentFolder, { isVideo, docked: false });
+      searchRoots = currentFolder ? directories : currentTree.roots;
+      if (playFolder && shuffleFolder && currentFolder) {
+        playFolder.disabled = shuffleFolder.disabled = !currentFolder.trackCount;
+      }
+      screen.updateQuery(text, location, opts);
+    },
     destroy() { closeFolderRename(); grid.destroy(); table.destroy(); page.remove(); },
   };
   screen.updateQuery(query, saved, { reuse: false });
@@ -820,6 +824,8 @@ export function mountShowPage(host, show, {
 
 const SVG = 'http://www.w3.org/2000/svg';
 const UNDO_MS = 6_000;
+// Longest wait for a Play click to turn into playback before Resume may show.
+const START_GRACE_MS = 8_000;
 
 // A small bookmark ribbon. Pages without SVG support get a CSS-drawn span.
 function bookmarkIcon(doc, filled) {
@@ -905,7 +911,7 @@ export function mountBookPage(host, book, {
   const marksRow = element(doc, 'div', 'computer-book-marks-row');
   const playButton = button(doc, 'Resume', () => {
     tracker?.clearPin();
-    playBook(book);
+    startBook();
   }, true);
   playButton.className += ' computer-book-play';
   playButton.hidden = true;
@@ -917,7 +923,9 @@ export function mountBookPage(host, book, {
   marks.setAttribute('aria-label', 'Bookmarks');
   const status = element(doc, 'div', 'computer-book-bookmark-status');
   status.setAttribute('role', 'status');
-  marksRow.append(playButton, addMark, marks, status);
+  // Resume comes and goes with playback, so it sits after + Bookmark and the
+  // bookmark chips; showing or hiding it never moves them.
+  marksRow.append(addMark, marks, playButton, status);
 
   details.append(
     titled(element(doc, 'h2', 'computer-detail-title', book.title), book.title, book.error),
@@ -934,7 +942,7 @@ export function mountBookPage(host, book, {
   fromStart.append(playIcon(doc));
   fromStart.addEventListener('click', () => {
     tracker?.clearPin();
-    playBook(book, 0, { startAt: 0 });
+    startBook(0, { startAt: 0 });
   });
   const extrasLabel = (count) => (count > 0 ? `Media (${count})` : 'Media');
   const extrasBtn = button(doc, 'Media', () => {
@@ -1008,10 +1016,79 @@ export function mountBookPage(host, book, {
     return typeof isPlaying === 'function' ? isPlaying() === true : false;
   }
 
+  // Between a Play click on this page and the player's "playing" event, the
+  // old track stops, the position is saved and the new file loads, all while
+  // isPlaying() is false. Without this guard Resume would flash for that gap.
+  let starting = null;
+  function endStarting() {
+    if (!starting) return;
+    clearTimeout(starting.timer);
+    starting = null;
+  }
+  function startingThisBook() {
+    if (!starting) return false;
+    if (isPlayingThisBook()) {
+      // Still the stream from before the click; the new one has not begun.
+      if (!starting.stopped && !starting.settled) return true;
+      // Playback is up; from here a pause shows Resume the usual way.
+      endStarting();
+      return false;
+    }
+    starting.stopped = true;
+    if (starting.settled) {
+      const activeId = currentId?.();
+      // The play request finished without this book being the current item:
+      // it failed or something else took over.
+      if (!activeId || !files.has(activeId)) {
+        endStarting();
+        return false;
+      }
+    }
+    return true;
+  }
+  function startBook(index, opts) {
+    endStarting();
+    const attempt = { settled: false, stopped: false, timer: undefined };
+    starting = attempt;
+    // Loading never takes this long; stop hiding Resume if playback stalls.
+    attempt.timer = setTimeout(() => {
+      if (starting !== attempt) return;
+      starting = null;
+      syncResume();
+    }, START_GRACE_MS);
+    syncResume();
+    let result;
+    try {
+      result = playBook(book, index, opts);
+    } catch (error) {
+      if (starting === attempt) endStarting();
+      syncResume();
+      throw error;
+    }
+    if (typeof result?.then !== 'function') {
+      // Nothing left to wait for: an immediate refusal or a synchronous player.
+      if (starting === attempt) endStarting();
+      syncResume();
+      return result;
+    }
+    result.then(() => {
+      if (starting !== attempt) return;
+      attempt.settled = true;
+      syncResume();
+    }, () => {
+      if (starting !== attempt) return;
+      endStarting();
+      syncResume();
+    });
+    return result;
+  }
+
   let resume = null;
   function syncResume() {
     resume = bookResumeInfo(book);
-    const showResume = Boolean(resume && !isPlayingThisBook());
+    // Always ask, so the startup guard ends as soon as playback is up.
+    const startingNow = startingThisBook();
+    const showResume = Boolean(resume && !startingNow && !isPlayingThisBook());
     const wasFocused = !showResume && doc.activeElement === playButton;
     playButton.hidden = !showResume;
     if (showResume) {
@@ -1092,7 +1169,7 @@ export function mountBookPage(host, book, {
       showStatus('That part of the book is no longer in your folders.');
       return;
     }
-    playBook(book, file.index, { startAt: mark.position });
+    startBook(file.index, { startAt: mark.position });
   }
 
   function remove(mark) {
@@ -1155,10 +1232,10 @@ export function mountBookPage(host, book, {
       isCurrent: () => tracker.index === index,
       action: () => {
         if (!first.error && !first.missing) tracker.pin(index);
-        playBook(book, 0, { startAt: start });
+        startBook(0, { startAt: start });
       },
     }))
-    : book.entries.map((entry, index) => ({ entry, action: () => playBook(book, index) }));
+    : book.entries.map((entry, index) => ({ entry, action: () => startBook(index) }));
   const table = mountComputerTable(page, {
     columns: chapterList ? [
       { name: 'Chapter', key: (entry) => entry.number },
@@ -1185,6 +1262,7 @@ export function mountBookPage(host, book, {
     },
     markFavorites() { star?.sync(); table.markFavorites(); },
     destroy() {
+      endStarting();
       tracker?.destroy();
       extrasAbort?.abort();
       closeBookNotes();
@@ -1211,7 +1289,11 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
   let origin;
   let details;
   let overviewData;
+  let detailsArtToken = '';
   let movies = [];
+  const detailsCoverToken = (movie, data) => (movie
+    ? computerCoverToken(movie, { large: true })
+    : (data?.recent || []).map((entry) => computerCoverToken(entry)).join('|'));
   const cards = mountComputerCards(split, {
     label: 'Movies', poster: true, width: 144, height: 310, loadImage, windowOptions, offline,
     describe: (movie) => ({
@@ -1239,6 +1321,7 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
     side.scrollTop = 0;
     split.classList.toggle('has-details', Boolean(selected));
     cards.markSelection();
+    detailsArtToken = detailsCoverToken(selected, overviewData);
     details = selected ? movieDetails(side, selected, { loadImage, close: onBack, play })
       : movieOverview(side, overviewData, { loadImage, pick });
   }
@@ -1285,10 +1368,11 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
       // A live refresh (a scan, or a played file's new length) keeps the row
       // the user is looking at in place, even when movies arrive above it.
       const liveAnchor = !saved && top == null && movies.length ? cards.captureAnchor?.(selected?.key) : null;
-      const same = !force && movie && selected && movie.key === selected.key && movie.entry === selected.entry
+      const artStale = detailsCoverToken(movie, overviewData) !== detailsArtToken;
+      const same = !force && !artStale && movie && selected && movie.key === selected.key && movie.entry === selected.entry
         && movie.title === selected.title && side.children.length;
       if (same) selected = movie;
-      else if (force || movie !== selected || (!movie && overviewChanged) || !side.children.length) {
+      else if (force || artStale || movie !== selected || (!movie && overviewChanged) || !side.children.length) {
         const focusedRecent = details?.recentCards && [...details.recentCards].find(([, card]) => card === doc.activeElement)?.[0];
         const focus = side.contains(doc.activeElement);
         const sameMovie = movie != null && movie.key === selected?.key;

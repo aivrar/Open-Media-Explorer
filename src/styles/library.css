@@ -337,6 +337,9 @@
   align-items: center;
   gap: 6px;
 }
+/* Text fields borrow the chip look but must keep the text I-beam, not the button hand. */
+.chip:is(input:not([type]), input[type="text"], input[type="search"], input[type="url"], input[type="email"], input[type="tel"], input[type="password"], input[type="number"], textarea):not(:disabled) { cursor: text; }
+.chip:disabled { cursor: default; }
 .chip:hover:where(:not(:disabled)) { color: var(--text); border-color: var(--border-strong); }
 .personal-controls select {
   background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
