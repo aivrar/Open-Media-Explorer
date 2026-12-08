@@ -764,7 +764,13 @@ export const VISUALIZER_3D_BLENDS = Object.freeze(['normal', 'screen', 'lighten'
 export const VISUALIZER_3D_BLEND_CHOICES = Object.freeze([VISUALIZER_3D_SHUFFLE, ...VISUALIZER_3D_BLENDS]);
 export const DEFAULT_VISUALIZER_3D_BLEND = 'screen';
 /** Rig motion and energy (rigged models, visualizer/model3d-rig.js). */
-export const VISUALIZER_3D_RIG_MODES = Object.freeze(['live', 'clip', 'blend', 'static']);
+export const VISUALIZER_3D_RIG_MODES = Object.freeze([
+  'live', 'hardstyle',
+  'fist_pump', 'robot_pop', 'side_groove', 'party_raise',
+  'melbourne_shuffle', 'jumpstyle', 'hakken', 'muzz', 'disco_point', 'floss', 'running_man', 'headbang_thrash',
+  'can_can_kick', 'side_kick_flare', 'charleston_twist', 'cossack_kick',
+  'clip', 'blend', 'static',
+]);
 export const DEFAULT_VISUALIZER_3D_RIG_MODE = 'live';
 export const VISUALIZER_3D_RIG_ENERGIES = Object.freeze(['calm', 'normal', 'wild']);
 export const DEFAULT_VISUALIZER_3D_RIG_ENERGY = 'normal';

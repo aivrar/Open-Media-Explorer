@@ -620,7 +620,10 @@ or drive letter change.
   **Folders** and are left out of Albums, Artists, Genres, Songs, search and
   queues.
 - **Videos** has **Movies** with posters and a details panel, **Shows** by
-  season, **All videos** and **Folders**.
+  season, **All videos** and **Folders**. When a folder contains both
+  subfolders and loose video files, both panes keep a steady split height
+  regardless of docked video size (Off, Small, or Large) while preserving
+  bottom scroll clearance inside the files list.
 - **Audiobooks** shows chapters when available. Open the book to continue
   where you stopped.
 - **Favorites** shows your starred files. Use the star button or press **F**
@@ -744,7 +747,9 @@ The Visualizer shows pictures that move with the sound of whatever is playing:
 139 scenes, 59 post effects, 55 overlays, Clip Scenes (video clips mixed or
 blended with the scenes, including Frame-Diff Neon, Silhouette Mask, Channel
 Surf TV Static, and Bar-Locked Clip Loops), 3D Overlays (with 32-bone GPU
-rigged dance routines, non-obtrusive Scale/Placement/Blend stage controls,
+rigged dance routines, 16 selectable dances plus Live Mix and Hardstyle Mix,
+independent multi-dancer choreography across multi-copy formations and
+2-person `.glb` rigs, non-obtrusive Scale/Placement/Blend stage controls,
 bundled rigged Built-in models, and local `My 3D Folder` support), One-Click
 Shows & `OME-SHOW-1:` share codes, **The Conductor** build-up/drop choreography,
 beat-aware In-Scene Track Toast, clean Fullscreen (`F` / double-click) with

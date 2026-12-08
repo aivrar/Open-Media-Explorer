@@ -190,6 +190,24 @@
   scroll-padding-bottom: 0;
 }
 
+/* Keep dock clearance off split-view flex items so enlarging the video dock
+   never inflates one pane and shrinks the other; reserve bottom scroll room
+   inside the lower table instead. */
+.computer-album-page > .computer-album-scroll:has(~ .computer-folder-table-scroll:not([hidden])) {
+  padding-bottom: 0;
+  scroll-padding-bottom: 0;
+}
+.computer-album-page > .computer-folder-table-scroll,
+.computer-artist-page > .computer-table-scroll {
+  padding-bottom: 0;
+}
+.computer-album-page > .computer-folder-table-scroll::after,
+.computer-artist-page > .computer-table-scroll::after {
+  content: '';
+  display: block;
+  height: var(--computer-clearance);
+}
+
 /* Keep one card row visible only on very short windows when the docked video
    player is open. On normal desktop heights, keep grids and the Movies side
    pane independently scrollable so starting/stopping playback never switches
@@ -944,6 +962,9 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 #app.has-video .has-docked-rail > .computer-results .computer-viewport:not(.computer-artist-albums) {
   padding-bottom: 0;
   scroll-padding-bottom: 0;
+}
+#app.has-video .has-docked-rail > .computer-results .computer-viewport:not(.computer-artist-albums)::after {
+  height: 0;
 }
 
 /* Same right edge and width for the docked video as for the rail (the

@@ -51,6 +51,9 @@ export const MODEL3D_SWAP_WAIT_MS = 4000;
 /** Seconds a bar is taken to last when the music gives no bar clock. */
 const FALLBACK_BAR_S = 2;
 
+/** Active rig modes rolled by Rig motion Shuffle (keeps dancers moving, never Static). */
+const RIG_MODE_SHUFFLE_POOL = Object.freeze(VISUALIZER_3D_RIG_MODES.filter((id) => id !== 'static'));
+
 function shuffled(list, random) {
   const out = list.slice();
   for (let index = out.length - 1; index > 0; index -= 1) {
@@ -152,23 +155,23 @@ export function createModel3dController({
   let activeStyle = style === VISUALIZER_3D_SHUFFLE ? roll(VISUALIZER_3D_STYLES, '') : style;
   let activeDance = dance === VISUALIZER_3D_SHUFFLE ? roll(VISUALIZER_3D_DANCES, '') : dance;
   let activeMorph = morph === VISUALIZER_3D_SHUFFLE ? roll(VISUALIZER_3D_MORPHS, '') : morph;
-  // Placement, Layer blend, Rig motion and Rig energy: { list, key, value, active }.
+  // Placement, Layer blend, Rig motion and Rig energy: { list, shuffle, key, value, active }.
   const extra = {
     placement: { list: VISUALIZER_3D_PLACEMENTS, key: 'visualizer3dPlacement' },
     blend: { list: VISUALIZER_3D_BLENDS, key: 'visualizer3dBlend' },
-    rigMode: { list: VISUALIZER_3D_RIG_MODES, key: 'visualizer3dRigMode' },
+    rigMode: { list: VISUALIZER_3D_RIG_MODES, shuffle: RIG_MODE_SHUFFLE_POOL, key: 'visualizer3dRigMode' },
     rigEnergy: { list: VISUALIZER_3D_RIG_ENERGIES, key: 'visualizer3dRigEnergy' },
   };
   for (const entry of Object.values(extra)) {
     entry.value = start[entry.key];
-    entry.active = entry.value === VISUALIZER_3D_SHUFFLE ? roll(entry.list, '') : entry.value;
+    entry.active = entry.value === VISUALIZER_3D_SHUFFLE ? roll(entry.shuffle || entry.list, '') : entry.value;
   }
   function rollShuffles() {
     if (style === VISUALIZER_3D_SHUFFLE) activeStyle = roll(VISUALIZER_3D_STYLES, activeStyle);
     if (dance === VISUALIZER_3D_SHUFFLE) activeDance = roll(VISUALIZER_3D_DANCES, activeDance);
     if (morph === VISUALIZER_3D_SHUFFLE) activeMorph = roll(VISUALIZER_3D_MORPHS, activeMorph);
     for (const entry of Object.values(extra)) {
-      if (entry.value === VISUALIZER_3D_SHUFFLE) entry.active = roll(entry.list, entry.active);
+      if (entry.value === VISUALIZER_3D_SHUFFLE) entry.active = roll(entry.shuffle || entry.list, entry.active);
     }
     applyBlend();
   }
@@ -704,7 +707,7 @@ export function createModel3dController({
       const entry = extra[kind];
       if ((id !== VISUALIZER_3D_SHUFFLE && !entry.list.includes(id)) || id === entry.value) return;
       entry.value = id;
-      entry.active = id === VISUALIZER_3D_SHUFFLE ? roll(entry.list, entry.active) : id;
+      entry.active = id === VISUALIZER_3D_SHUFFLE ? roll(entry.shuffle || entry.list, entry.active) : id;
       if (kind === 'blend') applyBlend();
       persist({ [entry.key]: id });
     } else {

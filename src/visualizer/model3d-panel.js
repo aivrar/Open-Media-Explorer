@@ -15,6 +15,7 @@ import {
 import {
   MODEL3D_DANCES, MODEL3D_DANCE_ORDER, MODEL3D_MORPHS, MODEL3D_MORPH_ORDER, MODEL3D_STYLES, MODEL3D_STYLE_ORDER,
 } from './model3d-renderer.js';
+import { MODEL3D_RIG_MODES, MODEL3D_RIG_MODE_ORDER } from './model3d-rig.js';
 import { MODEL3D_QUICK_CHIPS, MODEL3D_SOURCE_LABELS } from './model3d-search.js';
 
 // Kept ASCII in the source: a star (empty, filled) and the remove cross.
@@ -37,7 +38,7 @@ export const MODEL3D_BLEND_CHOICES = Object.freeze([
   ['screen', 'Screen (Holographic)'], ['normal', 'Normal (Solid)'], ['lighten', 'Additive Glow'], SHUFFLE_CHOICE,
 ]);
 export const MODEL3D_RIG_MODE_CHOICES = Object.freeze([
-  ['live', 'Live music'], ['clip', 'Baked clip'], ['blend', 'Blended'], ['static', 'Static'], SHUFFLE_CHOICE,
+  ...MODEL3D_RIG_MODE_ORDER.map((id) => [id, MODEL3D_RIG_MODES[id].label]), SHUFFLE_CHOICE,
 ]);
 export const MODEL3D_RIG_ENERGY_CHOICES = Object.freeze([['calm', 'Calm'], ['normal', 'Normal'], ['wild', 'Wild'], SHUFFLE_CHOICE]);
 
@@ -66,7 +67,7 @@ export const MODEL3D_TEXT = Object.freeze({
   blend: 'Layer blend',
   blendTitle: 'How the model mixes with the show. Screen: its dark parts vanish and the show shines through, like a hologram. Normal: solid. Additive Glow: it adds light. Shuffle picks a different one at every model change.',
   rigMode: 'Rig motion',
-  rigModeTitle: 'How animated models move: live with the music, their own baked dance clip in time with the tempo, both blended, or standing still. Shuffle picks a different one at every model change.',
+  rigModeTitle: 'Live Mix cycles through all 16 routines. Hardstyle Mix cycles through eight rave and high-kick routines. Pick any single dance to lock onto that routine. Baked clip follows the model\'s animation at the song tempo. Blended layers the live routines over the clip. Static holds the rest pose. Shuffle picks an active dance mode at each model change.',
   rigEnergy: 'Rig energy',
   rigEnergyTitle: 'How big the animated models\' moves are. Shuffle picks a different one at every model change.',
   animated: 'Animated',

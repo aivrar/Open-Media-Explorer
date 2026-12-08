@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.33 - 2026-12-08
+
+Release focused on fixing the **Computer -> Videos split-folder single-files panel height** when resizing the floating video dock (Issue #6) and expanding **Visualizer 3D Overlays** with **16 selectable rig dances**, **Hardstyle Mix (8)**, and **independent multi-dancer choreography**.
+
+### Computer -> Videos Split-Folder Single-Files Panel Height Fix (Issue #6)
+- **Steady split-pane heights regardless of video size (`src/styles/computer.css`):** Removed flex-item `padding-bottom: var(--computer-clearance)` from the top folder grid when a visible `.computer-folder-table-scroll` sits below it, and moved bottom scroll clearance on `.computer-album-page > .computer-folder-table-scroll` and `.computer-artist-page > .computer-table-scroll` to an inner `::after` block while keeping `scroll-padding-bottom: var(--computer-clearance)`. Resizing the floating video dock (Off / Small / Large) no longer inflates the subfolder grid or shrinks/clips the single-files panel below it.
+
+### Visualizer 3D Overlays -- 16 Selectable Rig Dances, Hardstyle Mix & Independent Multi-Dancer Support
+- **16 selectable rig dances & mix modes (`src/visualizer/model3d-rig.js`, `src/visualizer/model3d-panel.js`, `src/visualizer/model3d-controller.js`, `src/lib/visualizer-settings.js`):** Expanded **Rig motion** with **16 directly selectable dances** (`Club Fist-Pump`, `Robot Pop & Lock`, `Side-to-Side Groove`, `Hands-Up Party`, `Melbourne Shuffle`, `Jumpstyle`, `Hakken`, `Muzz / Rave`, `Disco Point`, `The Floss`, `Running Man`, `Headbang Thrash`, `Can-Can High-Kick`, `Side-Kick Flare`, `Charleston Swivel-Kick`, and `Low Squat Kick`), plus **Live Mix (all 16)** and **Hardstyle Mix (8)**; **Shuffle** selects active dances without freezing into `Static`.
+- **Independent multi-dancer choreography (`src/visualizer/model3d-rig.js`, `src/visualizer/model3d-renderer.js`):** Multi-copy dances (`Twin Orbit`, `Dancing Trio`, `Squadron Fly-By`, `Kaleido Ring`, `Meteor Rain`) and 2-person custom `.glb` models using performer bone prefixes (`p1_*` / `p2_*`, `dancer1_*` / `dancer2_*`, `char1_*` / `char2_*` within a single `<= 32`-bone skin) automatically perform distinct simultaneous dances on the beat, with anatomical knee caps and verified zero-GC per-frame rig evaluation.
+
 ## 0.2.32 - 2026-12-07
 
 Maintenance release focused on **Now Playing custom station artwork & station logos rounded corners (Issue #6)** and **Tuner Web bookmarks & Library Favorites/History custom station pictures**.

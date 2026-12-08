@@ -1880,6 +1880,26 @@ test('docked video keeps a card-height viewport and room after the grid', (t) =>
   assert.match(css, /#app\.has-video \.computer-album-scroll[^\n]+\{\s*min-height: var\(--computer-card-height\);/);
 });
 
+test('split folder and artist views keep pane heights independent of video dock clearance', () => {
+  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  assert.match(
+    css,
+    /\.computer-album-page > \.computer-album-scroll:has\(~ \.computer-folder-table-scroll:not\(\[hidden\]\)\)\s*\{\s*padding-bottom: 0;\s*scroll-padding-bottom: 0;\s*\}/,
+  );
+  assert.match(
+    css,
+    /\.computer-album-page > \.computer-folder-table-scroll,\s*\.computer-artist-page > \.computer-table-scroll\s*\{\s*padding-bottom: 0;\s*\}/,
+  );
+  assert.match(
+    css,
+    /\.computer-album-page > \.computer-folder-table-scroll::after,\s*\.computer-artist-page > \.computer-table-scroll::after\s*\{\s*content: '';\s*display: block;\s*height: var\(--computer-clearance\);\s*\}/,
+  );
+  assert.match(
+    css,
+    /#app\.has-video \.has-docked-rail > \.computer-results \.computer-viewport:not\(\.computer-artist-albums\)::after\s*\{\s*height: 0;\s*\}/,
+  );
+});
+
 test('album cards reserve two title lines and Library uses one high-contrast starred style', () => {
   const computer = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
   const library = readFileSync(new URL('../src/styles/library.css', import.meta.url), 'utf8');

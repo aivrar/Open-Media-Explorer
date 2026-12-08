@@ -24,7 +24,24 @@ export const MAX_MODEL3D_BONES = 32;
 export const MODEL3D_BONE_FLOATS = MAX_MODEL3D_BONES * 12;
 
 export const MODEL3D_RIG_MODES = Object.freeze({
-  live: Object.freeze({ label: 'Live music' }),
+  live: Object.freeze({ label: 'Live Mix (all 16)' }),
+  hardstyle: Object.freeze({ label: 'Hardstyle Mix (8)' }),
+  fist_pump: Object.freeze({ label: 'Club Fist-Pump' }),
+  robot_pop: Object.freeze({ label: 'Robot Pop & Lock' }),
+  side_groove: Object.freeze({ label: 'Side-to-Side Groove' }),
+  party_raise: Object.freeze({ label: 'Hands-Up Party' }),
+  melbourne_shuffle: Object.freeze({ label: 'Melbourne Shuffle' }),
+  jumpstyle: Object.freeze({ label: 'Jumpstyle' }),
+  hakken: Object.freeze({ label: 'Hakken' }),
+  muzz: Object.freeze({ label: 'Muzz / Rave' }),
+  disco_point: Object.freeze({ label: 'Disco Point' }),
+  floss: Object.freeze({ label: 'The Floss' }),
+  running_man: Object.freeze({ label: 'Running Man' }),
+  headbang_thrash: Object.freeze({ label: 'Headbang Thrash' }),
+  can_can_kick: Object.freeze({ label: 'Can-Can High-Kick' }),
+  side_kick_flare: Object.freeze({ label: 'Side-Kick Flare' }),
+  charleston_twist: Object.freeze({ label: 'Charleston Swivel-Kick' }),
+  cossack_kick: Object.freeze({ label: 'Low Squat Kick' }),
   clip: Object.freeze({ label: 'Baked clip' }),
   blend: Object.freeze({ label: 'Blended' }),
   static: Object.freeze({ label: 'Static' }),
@@ -49,17 +66,23 @@ export const MODEL3D_RIG_MAX_TURN = 2.6;
 export const MODEL3D_RIG_MAX_SHIFT = 0.28;
 /** How much of the live motion rides on the baked clip in Blended. */
 const BLEND_LIVE = 0.6;
+const FOREARM_MIN_X = -1.9;
+const FOREARM_MAX_X = 0.35;
+const FOREARM_MAX_Z = 1.75;
+const SHIN_MIN_X = -0.15;
+const SHIN_MAX_X = 2.35;
+const WING_MAX_Y = 1.15;
 
 /* Zero garbage per frame: V8 boxes a fractional number passed to (or
    returned from) a function it does not inline, so the per-frame code hands
    such numbers to its helpers through this one reused array (or works them
    out inline), never as arguments or results. */
-const ARG = new Float64Array(12);
+const ARG = new Float64Array(15);
 const ARG_K = 0; // quatNlerpAt: the blend
 const ARG_AMOUNT = 1; // quatScaledFromRest: the scale
 const ARG_TIME = 2; // sampleTrack: the clip time
 const ARG_BEAT = 3; // routineWeightsInto: the beat
-const ARG_W = 4; // addScaled, lerpOffset: the weight
+const ARG_W = 4; // lerpOffset: the weight
 const ARG_RX = 5; // quatFromArgs: the Euler turns
 const ARG_RY = 6;
 const ARG_RZ = 7;
@@ -67,14 +90,22 @@ const ARG_CLIP = 8; // applyClip: how far the clip turns from the rest
 const ARG_LIVE = 9; // applyLive: how much of the live motion
 const ARG_STEP = 10; // turnRing: seconds since the last frame (negative: none, the time alone)
 const ARG_SURGE = 11; // turnRing: the rings' speed
+const ARG_FADE = 12; // routineWeightsInto: the crossfade into the next routine
+const ARG_SECTION = 13; // baseMove: how much a section can replace the routine
+const ARG_ROUTINE_OFFSET = 14; // baseMove: the copy's routine offset
 
 
-/** The semantic key of a bone name: lower case, a "rig:" prefix dropped,
- *  spaces and dots as underscores. */
+const PERFORMER_PREFIX = /^(?:p|dancer|char_?|person)(\d)_/;
+
+/** The semantic key of a bone name: lower case, namespace dropped,
+ *  separators as underscores, and any performer prefix retained. */
 export function rigBoneKey(name) {
-  const text = String(name || '').trim().toLowerCase();
-  const bare = text.includes(':') ? text.slice(text.lastIndexOf(':') + 1) : text;
-  return bare.replace(/[\s.-]+/g, '_');
+  const text = String(name || '').trim().toLowerCase().replace(/[\s.-]+/g, '_');
+  const colon = text.lastIndexOf(':');
+  const bare = text.slice(colon + 1);
+  if (colon < 0 || PERFORMER_PREFIX.test(bare)) return bare;
+  const prefix = PERFORMER_PREFIX.exec(text);
+  return prefix ? prefix[0] + bare : bare;
 }
 
 /* ---- Small math (column-major 4x4, quaternions x, y, z, w) ---- */
@@ -218,9 +249,11 @@ function sampleTrack(track, out) {
 const side = (key) => (/(^|_)(l|left)$/.test(key) || /^left_?/.test(key) ? 1 : (/(^|_)(r|right)$/.test(key) || /^right_?/.test(key) ? -1 : 0));
 const numbers = (key) => (key.match(/\d+/g) || []).map(Number);
 
-/** Whether `key` is one of the names the live driver moves. */
-export function isLiveBone(key) {
-  return /^(hips|pelvis|spine\d*|chest|upper_?chest|neck|head|jaw|shoulder|upper_?arm|arm|forearm|lower_?arm|hand|thigh|upper_?leg|shin|lower_?leg|calf|foot|wing_inner|wing_outer|wing|tail|fin|antenna|ring|petal|tentacle|piston)/.test(key);
+const LIVE_BONE = /^(hips|pelvis|spine\d*|chest|upper_?chest|neck|head|jaw|shoulder|upper_?arm|arm|forearm|lower_?arm|hand|thigh|upper_?leg|shin|lower_?leg|calf|foot|wing_inner|wing_outer|wing|tail|fin|antenna|ring|petal|tentacle|piston)/;
+
+/** Whether a bone name or key is one the live driver moves. */
+export function isLiveBone(name) {
+  return LIVE_BONE.test(rigBoneKey(name).replace(PERFORMER_PREFIX, ''));
 }
 
 /* Bone families (worked out once per rig, so a frame never parses a name). */
@@ -236,19 +269,37 @@ const FAMILIES = [
   [F_FIN, /^fin/], [F_ANTENNA, /^antenna/], [F_RING, /^ring/], [F_PETAL, /^petal/], [F_PISTON, /^piston/],
 ];
 /** The routines a humanoid dances, crossfaded every phrase. */
-export const MODEL3D_RIG_ROUTINES = Object.freeze(['fist_pump', 'robot_pop', 'side_groove', 'party_raise']);
+export const MODEL3D_RIG_ROUTINES = Object.freeze([
+  'fist_pump', 'robot_pop', 'side_groove', 'party_raise',
+  'melbourne_shuffle', 'jumpstyle', 'hakken', 'muzz', 'disco_point', 'floss', 'running_man', 'headbang_thrash',
+  'can_can_kick', 'side_kick_flare', 'charleston_twist', 'cossack_kick',
+]);
+export const MODEL3D_HARDSTYLE_ROUTINES = Object.freeze([
+  'melbourne_shuffle', 'jumpstyle', 'hakken', 'muzz', 'fist_pump', 'headbang_thrash', 'can_can_kick', 'side_kick_flare',
+]);
+const LIVE_ROUTINES = Object.freeze(MODEL3D_RIG_ROUTINES.map((_, index) => index));
+const HARDSTYLE_ROUTINES = Object.freeze(MODEL3D_HARDSTYLE_ROUTINES.map((name) => MODEL3D_RIG_ROUTINES.indexOf(name)));
+const ROUTINE_INDEX = Object.create(null);
+for (let i = 0; i < MODEL3D_RIG_ROUTINES.length; i += 1) ROUTINE_INDEX[MODEL3D_RIG_ROUTINES[i]] = i;
+Object.freeze(ROUTINE_INDEX);
 /** Beats per routine (4 bars) and the crossfade into the next one (beats). */
 export const MODEL3D_RIG_PHRASE_BEATS = 16;
 export const MODEL3D_RIG_CROSSFADE_BEATS = 1.5;
-const ROUTINE_CYCLE = MODEL3D_RIG_PHRASE_BEATS * MODEL3D_RIG_ROUTINES.length; // 64: 4096 is a whole number of cycles
+const HARDSTYLE_CROSSFADE_BEATS = 1;
+const BEAT_WRAP = 4608; // a whole number of live (256-beat) and Hardstyle (128-beat) cycles
 /** Seconds a section's pose takes to ease in or out (a renderer passing dt). */
 const SECTION_EASE_S = 0.3;
 const TAU = Math.PI * 2;
 
-/** What the live driver knows of a bone: its family, side and numbers. */
-function boneDescriptor(key, limbs) {
+/** What the live driver knows of a bone: its performer, family, side and numbers. */
+function boneDescriptor(name) {
+  let key = rigBoneKey(name);
+  const prefix = PERFORMER_PREFIX.exec(key);
+  const performer = prefix ? Number(prefix[1]) - 1 : 0;
+  if (prefix) key = key.slice(prefix[0].length);
+  const semantic = LIVE_BONE.test(key);
   let fam = F_NONE;
-  if (isLiveBone(key)) {
+  if (semantic) {
     for (const [id, pattern] of FAMILIES) {
       if (pattern.test(key)) {
         fam = id;
@@ -266,7 +317,9 @@ function boneDescriptor(key, limbs) {
     n: first,
     link: tentacle ? second : first,
     linkOffset: tentacle ? first * 1.3 : 0,
-    limbs,
+    performer,
+    semantic,
+    limbs: false,
   };
 }
 
@@ -277,11 +330,6 @@ function zeroOffset(o) {
 function copyScaled(p, o, k) {
   p.rx = o.rx * k; p.ry = o.ry * k; p.rz = o.rz * k; p.tx = o.tx * k; p.ty = o.ty * k; p.tz = o.tz * k;
   return p;
-}
-/** o += p * ARG[ARG_W]. */
-function addScaled(o, p) {
-  const k = ARG[ARG_W];
-  o.rx += p.rx * k; o.ry += p.ry * k; o.rz += p.rz * k; o.tx += p.tx * k; o.ty += p.ty * k; o.tz += p.tz * k;
 }
 /** o moves toward p by ARG[ARG_W]. */
 function lerpOffset(o, p) {
@@ -299,6 +347,10 @@ function lerpOffset(o, p) {
 
 /** Routine `r` (MODEL3D_RIG_ROUTINES) of humanoid bone `d` into `p` (zeroed). */
 function humanoidRoutine(r, d, m, p) {
+  if (r >= 4) {
+    danceRoutine(r, d, m, p);
+    return p;
+  }
   const { sin, cos, max, tanh } = Math;
   const { phase: ph, kick, snare, hat, bass, bounce, pop, snapA, snapB, sway } = m;
   const s = d.sgn;
@@ -382,6 +434,257 @@ function humanoidRoutine(r, d, m, p) {
   return p;
 }
 
+/** The newer dances, on the same phrase clock and the same joint axes. */
+function danceRoutine(r, d, m, p) {
+  const { sin, cos, max, abs } = Math;
+  const { phase: ph, kick, onBeat, bounce, snapA } = m;
+  const s = d.sgn;
+  if (d.fam === F_ANTENNA && r < 11) {
+    p.rx = 0.18 * bounce;
+    p.rz = s * 0.12 * sin(ph * 2 - 0.3);
+    return;
+  }
+  switch (r) {
+    case 4: { // Melbourne Shuffle: double-time pistons and a heel-out T-step.
+      const stride = s * sin(2 * ph);
+      const lift = max(0, stride);
+      const back = max(0, -stride);
+      const heelOut = 0.5 + 0.5 * cos(ph);
+      switch (d.fam) {
+        case F_HIPS: p.ty = -0.045 * onBeat; p.ry = 0.12 * sin(2 * ph); p.tx = 0.065 * sin(ph); break;
+        case F_SPINE: p.rx = 0.14; p.ry = -0.11 * sin(2 * ph); break;
+        case F_CHEST: p.rx = 0.12 + 0.06 * bounce; p.ry = -0.15 * sin(2 * ph); break;
+        case F_HEAD: p.rx = 0.1 * bounce - 0.12; break;
+        case F_UPPER_ARM: p.rx = -0.12 + 0.53 * stride; p.rz = s * 0.19; break;
+        case F_FOREARM: p.rx = -(0.9 + 0.18 * stride); break;
+        case F_THIGH: p.rx = -0.76 * lift + 0.34 * back; p.ry = s * 0.22 * heelOut * back; break;
+        case F_SHIN: p.rx = 0.12 + 0.64 * lift + 0.46 * back; break;
+        case F_FOOT: p.rx = 0.31 * back - 0.18 * lift; p.ry = s * 0.28 * heelOut * back; break;
+        default: break;
+      }
+      break;
+    }
+    case 5: { // Jumpstyle: land together, kick one leg forward and one back in flight.
+      const stride = s * sin(ph);
+      const front = max(0, stride);
+      const back = max(0, -stride);
+      switch (d.fam) {
+        case F_HIPS: p.ty = (0.15 + 0.05 * kick) * (1 - onBeat) - 0.075 * bounce; break;
+        case F_SPINE: p.rx = 0.08 + 0.16 * bounce; break;
+        case F_CHEST: p.rx = -0.1 * (1 - onBeat); p.ry = 0.12 * sin(ph); break;
+        case F_HEAD: p.rx = 0.18 * bounce - 0.08; break;
+        case F_UPPER_ARM: p.rz = s * (0.85 + 0.42 * (1 - onBeat)); p.rx = 0.35 * stride; break;
+        case F_FOREARM: p.rx = -(0.24 + 0.27 * bounce); p.rz = s * 0.16; break;
+        case F_THIGH: p.rx = -0.95 * front + 0.49 * back - 0.29 * bounce; p.rz = s * 0.1; break;
+        case F_SHIN: p.rx = 0.1 + 1.04 * back + 0.56 * bounce; break;
+        case F_FOOT: p.rx = 0.21 * back - 0.25 * front; break;
+        default: break;
+      }
+      break;
+    }
+    case 6: { // Hakken: tiny heel-toe steps and tight alternating forearm chops.
+      const heel = s * sin(2 * ph);
+      const toe = s * cos(2 * ph);
+      switch (d.fam) {
+        case F_HIPS: p.tx = 0.027 * sin(2 * ph); p.ty = -0.036 * bounce; p.rz = 0.09 * sin(2 * ph); break;
+        case F_CHEST: p.rx = 0.12 + 0.08 * bounce; p.ry = 0.16 * cos(2 * ph); break;
+        case F_NECK: p.rx = 0.12 * bounce; break;
+        case F_HEAD: p.rx = (0.27 + 0.31 * kick) * bounce - 0.08; break;
+        case F_UPPER_ARM: p.rx = -(0.38 + 0.18 * toe); p.rz = s * 0.12; break;
+        case F_FOREARM: p.rx = -(0.65 + 0.42 * heel + 0.14 * m.hat); p.ry = -s * 0.18; break;
+        case F_THIGH: p.rx = -0.12 - 0.24 * heel; p.ry = 0.14 * toe; break;
+        case F_SHIN: p.rx = 0.28 + 0.22 * toe; break;
+        case F_FOOT: p.rx = 0.28 * toe; p.ry = 0.3 * heel; break;
+        default: break;
+      }
+      break;
+    }
+    case 7: { // Muzz: one arm rows across the chest while the other sweeps out.
+      const row = 0.5 + 0.5 * s * sin(ph);
+      const sweep = 0.5 + 0.5 * s * cos(ph);
+      switch (d.fam) {
+        case F_HIPS: p.ty = -0.035 * bounce; p.ry = 0.22 * sin(ph); break;
+        case F_SPINE: p.rx = -0.13; p.ry = 0.18 * sin(ph); break;
+        case F_CHEST: p.rx = -0.12 + 0.08 * bounce; p.ry = 0.29 * sin(ph); p.rz = 0.14 * cos(ph); break;
+        case F_HEAD: p.ry = -0.22 * sin(ph); p.rx = 0.13 * bounce; break;
+        case F_UPPER_ARM: p.rx = -1.23 * row; p.ry = -s * 0.62 * row; p.rz = s * (1.56 - 1.8 * row + 0.24 * sweep); break;
+        case F_FOREARM: p.rx = -(0.12 + 0.92 * row * sweep); p.ry = -s * 0.35 * row; p.rz = s * (0.38 * (1 - row) - 0.62 * row * sweep); break;
+        case F_THIGH: p.rx = -0.12 - 0.18 * row; break;
+        case F_SHIN: p.rx = 0.24 + 0.25 * row; break;
+        default: break;
+      }
+      break;
+    }
+    case 8: { // Disco Point: switch the high and low diagonals every two beats.
+      const point = 0.5 + 0.5 * s * snapA;
+      switch (d.fam) {
+        case F_HIPS: p.rz = 0.23 * snapA; p.tx = 0.052 * snapA; p.ty = -0.033 * bounce; break;
+        case F_SPINE: p.rz = -0.14 * snapA; break;
+        case F_CHEST: p.ry = 0.19 * snapA; p.rz = -0.12 * snapA; break;
+        case F_NECK: p.ry = 0.11 * snapA; break;
+        case F_HEAD: p.ry = 0.42 * snapA; p.rx = -0.18 + 0.12 * bounce; break;
+        case F_UPPER_ARM: p.rz = s * (0.13 + 2.13 * point); p.rx = -0.21 + 0.12 * point; break;
+        case F_FOREARM: p.rx = -0.65 * (1 - point); break;
+        case F_THIGH: p.rx = -0.18 * (1 - point); p.rz = s * 0.11; break;
+        case F_SHIN: p.rx = 0.08 + 0.22 * (1 - point); break;
+        default: break;
+      }
+      break;
+    }
+    case 9: { // Floss: both straight arms swing together, with the hips opposing.
+      const swing = sin(2 * ph);
+      const pass = cos(ph);
+      switch (d.fam) {
+        case F_HIPS: p.tx = -0.11 * swing; p.rz = -0.24 * swing; p.ry = -0.16 * pass; break;
+        case F_SPINE: p.rz = 0.19 * swing; p.ry = 0.14 * pass; break;
+        case F_CHEST: p.rz = 0.16 * swing; p.ry = 0.18 * pass; break;
+        case F_HEAD: p.rz = -0.12 * swing; p.rx = 0.08 * bounce; break;
+        case F_UPPER_ARM: p.rx = -0.03 - 0.49 * s * pass; p.rz = s * 0.18 + 0.62 * swing; break;
+        case F_FOREARM: p.rx = -0.06; break;
+        case F_THIGH: p.rx = -0.12; p.rz = s * 0.14 + 0.18 * swing; break;
+        case F_SHIN: p.rx = 0.28 + 0.12 * s * swing; break;
+        default: break;
+      }
+      break;
+    }
+    case 10: { // Running Man: high knee and long rear slide, with a runner's arms.
+      const stride = s * sin(ph);
+      const lift = max(0, stride);
+      const slide = max(0, -stride);
+      switch (d.fam) {
+        case F_HIPS: p.ty = -0.075 * bounce; p.tz = 0.07 * (1 - onBeat); p.ry = 0.14 * sin(ph); break;
+        case F_SPINE: p.rx = 0.16 + 0.15 * bounce; p.ry = -0.12 * sin(ph); break;
+        case F_CHEST: p.rx = 0.12 + 0.08 * bounce; p.ry = -0.16 * sin(ph); break;
+        case F_HEAD: p.rx = 0.13 * bounce - 0.18; break;
+        case F_UPPER_ARM: p.rx = -0.21 + 0.69 * stride; p.rz = s * 0.12; break;
+        case F_FOREARM: p.rx = -(1.43 + 0.14 * slide); break;
+        case F_THIGH: p.rx = -1.08 * lift + 0.44 * slide - 0.08 * bounce; break;
+        case F_SHIN: p.rx = 0.16 + 0.87 * lift + 0.35 * slide; break;
+        case F_FOOT: p.rx = 0.3 * slide - 0.24 * lift; break;
+        default: break;
+      }
+      break;
+    }
+    case 11: { // Headbang Thrash: wide squat, chained head whip and double chops.
+      const hit = (0.65 + 0.35 * kick) * bounce;
+      const follow = 0.5 + 0.5 * cos(2 * ph - 0.34);
+      switch (d.fam) {
+        case F_HIPS: p.ty = -(0.13 + 0.05 * hit); p.rx = -0.15; break;
+        case F_SPINE: p.rx = 0.12 + 0.27 * hit; break;
+        case F_CHEST: p.rx = 0.28 * hit - 0.04; break;
+        case F_NECK: p.rx = 0.19 * follow - 0.09; break;
+        case F_HEAD: p.rx = (0.39 + 0.22 * kick) * follow * follow - 0.22; break;
+        case F_UPPER_ARM: p.rx = -1.31 + 1.05 * hit; p.rz = s * (0.74 - 0.39 * hit); break;
+        case F_FOREARM: p.rx = -(1.22 - 0.98 * hit); break;
+        case F_THIGH: p.rx = -(0.49 + 0.12 * hit); p.rz = s * 0.28; break;
+        case F_SHIN: p.rx = 0.73 + 0.22 * hit; break;
+        case F_FOOT: p.rx = -0.24; p.ry = s * 0.17; break;
+        case F_ANTENNA: p.rx = 0.32 * follow; break;
+        default: break;
+      }
+      break;
+    }
+    case 12: { // Can-Can High Kick: explosive sky-high alternating front kicks, proud chest and wide arms.
+      const swing = sin(ph);
+      const air = abs(swing);
+      const stride = s * swing;
+      const highKick = max(0, stride);
+      const stand = max(0, -stride);
+      switch (d.fam) {
+        case F_HIPS: p.ty = (0.09 + 0.04 * kick) * air - 0.065 * bounce; p.rx = -0.14 * air; p.ry = -0.18 * swing; p.rz = -0.09 * swing; break;
+        case F_SPINE: p.rx = -0.16 * air + 0.05 * bounce; p.ry = 0.14 * swing; break;
+        case F_CHEST: p.rx = -0.18 * air + 0.06 * bounce; p.ry = 0.16 * swing; p.rz = 0.08 * swing; break;
+        case F_NECK: p.rx = 0.1 * air + 0.06 * bounce; break;
+        case F_HEAD: p.rx = 0.14 * bounce - 0.06 * air; p.ry = -0.16 * swing; p.rz = 0.1 * swing; break;
+        case F_SHOULDER: p.rz = s * (0.12 + 0.08 * air); break;
+        case F_UPPER_ARM: p.rz = s * (1.55 + 0.35 * air + 0.18 * highKick); p.rx = 0.24 - 0.32 * highKick; break;
+        case F_FOREARM: p.rx = -(0.22 + 0.32 * (1 - highKick)); p.rz = s * (0.28 + 0.18 * air); break;
+        case F_HAND: p.rz = s * (0.25 * air + 0.2 * m.hat * sin(ph * 2)); break;
+        case F_THIGH: p.rx = -1.32 * highKick + 0.14 * stand - 0.12 * bounce; p.rz = s * (0.14 + 0.16 * highKick); break;
+        case F_SHIN: p.rx = 0.04 + 0.42 * stand + 0.32 * bounce * (1 - highKick); break;
+        case F_FOOT: p.rx = 0.45 * highKick - 0.15 * stand; break;
+        case F_ANTENNA: p.rx = 0.28 * bounce - 0.18 * air; p.rz = s * (0.16 + 0.22 * swing); break;
+        default: break;
+      }
+      break;
+    }
+    case 13: { // Side-Kick Flare: high outward side-kicks, sharp counterbalance lean and martial counter-arms.
+      const swing = sin(ph);
+      const flare = abs(swing);
+      const stride = s * swing;
+      const sideKick = max(0, stride);
+      const stand = max(0, -stride);
+      switch (d.fam) {
+        case F_HIPS: p.tx = -0.075 * swing; p.ty = -0.055 * bounce + 0.04 * flare; p.rz = 0.22 * swing; p.ry = -0.32 * swing; break;
+        case F_SPINE: p.rz = 0.26 * swing; p.ry = 0.22 * swing; p.rx = 0.06 * bounce; break;
+        case F_CHEST: p.rz = 0.24 * swing; p.ry = 0.28 * swing; p.rx = 0.08 * bounce - 0.05 * flare; break;
+        case F_NECK: p.rz = -0.14 * swing; p.ry = -0.16 * swing; break;
+        case F_HEAD: p.rz = -0.18 * swing; p.ry = -0.35 * swing; p.rx = 0.12 * bounce; break;
+        case F_SHOULDER: p.rz = s * (0.1 + 0.1 * stand); break;
+        case F_UPPER_ARM: p.rz = s * (0.45 + 1.45 * stand + 0.3 * sideKick); p.rx = -0.95 * sideKick + 0.18 * stand; p.ry = -s * 0.35 * sideKick; break;
+        case F_FOREARM: p.rx = -(0.2 + 0.95 * sideKick); p.rz = s * (0.22 * stand); break;
+        case F_HAND: p.rz = s * (0.3 * flare); break;
+        case F_THIGH: p.rz = s * (0.14 + 1.12 * sideKick + 0.08 * stand); p.rx = -0.26 * sideKick - 0.18 * stand - 0.1 * bounce; p.ry = s * 0.24 * sideKick; break;
+        case F_SHIN: p.rx = 0.03 + 0.48 * stand + 0.24 * bounce * (1 - sideKick); break;
+        case F_FOOT: p.rx = 0.32 * sideKick - 0.12 * stand; p.rz = -s * 0.25 * sideKick; break;
+        case F_ANTENNA: p.rx = 0.16 * bounce; p.rz = s * 0.14 + 0.38 * swing; break;
+        default: break;
+      }
+      break;
+    }
+    case 14: { // Charleston Twist: alternating front and rear kicks with rhythmic swivel twists and cross-body arms.
+      const swing = sin(ph);
+      const stride = s * swing;
+      const front = max(0, stride);
+      const rear = max(0, -stride);
+      const swivel = sin(2 * ph);
+      const cross = cos(ph);
+      switch (d.fam) {
+        case F_HIPS: p.ty = -0.07 * bounce; p.ry = 0.42 * swivel; p.rz = 0.14 * swing; p.tx = 0.06 * sin(ph * 0.5); break;
+        case F_SPINE: p.ry = -0.28 * swivel; p.rx = 0.12 + 0.08 * bounce; p.rz = -0.1 * swing; break;
+        case F_CHEST: p.ry = -0.34 * swivel; p.rx = 0.08 * bounce; p.rz = -0.1 * swing; break;
+        case F_NECK: p.ry = 0.18 * swivel; p.rx = 0.06 * bounce; break;
+        case F_HEAD: p.ry = 0.28 * swivel; p.rx = 0.16 * bounce - 0.08; p.rz = 0.14 * swing; break;
+        case F_SHOULDER: p.rz = s * (0.08 + 0.08 * abs(cross)); break;
+        case F_UPPER_ARM: p.rx = -0.35 - 0.82 * stride; p.ry = -s * 0.45 * (0.5 + 0.5 * s * swivel); p.rz = s * (0.42 + 0.48 * abs(cross)); break;
+        case F_FOREARM: p.rx = -(0.72 + 0.45 * rear + 0.2 * bounce); p.rz = s * (0.35 * swivel); break;
+        case F_HAND: p.rz = s * (0.32 * swivel); break;
+        case F_THIGH: p.rx = -0.92 * front + 0.62 * rear - 0.18 * bounce; p.ry = -s * 0.48 * swivel; p.rz = s * (0.1 + 0.18 * abs(swivel)); break;
+        case F_SHIN: p.rx = 0.08 + 0.92 * rear + 0.42 * bounce * (1 - front); break;
+        case F_FOOT: p.rx = 0.35 * rear - 0.28 * front; p.ry = s * 0.45 * swivel; break;
+        case F_ANTENNA: p.rx = 0.24 * bounce; p.rz = s * 0.18 + 0.28 * swivel; break;
+        default: break;
+      }
+      break;
+    }
+    case 15: { // Cossack Kick: deep low squat drop with alternating straight heel-kicks and folded-to-open arms.
+      const swing = sin(ph);
+      const stride = s * swing;
+      const kickLeg = max(0, stride);
+      const squat = 1 - kickLeg;
+      const punch = 0.5 + 0.5 * cos(ph);
+      switch (d.fam) {
+        case F_HIPS: p.ty = -(0.19 + 0.045 * bounce); p.rx = 0.14; p.ry = 0.22 * swing; p.rz = -0.1 * swing; break;
+        case F_SPINE: p.rx = 0.16 + 0.06 * bounce; p.ry = -0.16 * swing; break;
+        case F_CHEST: p.rx = -0.14 + 0.08 * bounce; p.ry = -0.18 * swing; p.rz = 0.08 * swing; break;
+        case F_NECK: p.rx = -0.06 + 0.06 * bounce; break;
+        case F_HEAD: p.rx = 0.12 * bounce - 0.1; p.ry = 0.2 * swing; p.rz = -0.1 * swing; break;
+        case F_SHOULDER: p.rz = s * (0.08 + 0.1 * punch); break;
+        case F_UPPER_ARM: p.rx = -(0.88 * (1 - punch) + 0.32 * punch); p.ry = -s * 0.55 * (1 - punch); p.rz = s * (0.24 + 1.22 * punch); break;
+        case F_FOREARM: p.rx = -(1.25 * (1 - punch) + 0.22 * punch); p.ry = -s * 0.42 * (1 - punch); p.rz = s * (0.18 * punch); break;
+        case F_HAND: p.rz = s * (0.25 * punch); break;
+        case F_THIGH: p.rx = -(1.05 + 0.28 * kickLeg); p.rz = s * (0.28 * squat + 0.12 * kickLeg); p.ry = s * 0.16 * squat; break;
+        case F_SHIN: p.rx = 0.04 + 1.24 * squat; break;
+        case F_FOOT: p.rx = -0.38 * kickLeg + 0.25 * squat; break;
+        case F_ANTENNA: p.rx = 0.26 * bounce + 0.14 * punch; p.rz = s * (0.15 + 0.2 * swing); break;
+        default: break;
+      }
+      break;
+    }
+    default: break;
+  }
+}
+
 /** Families the humanoid routines move (a head only on a rig with limbs). */
 const isHumanoid = (d) => (d.fam === F_HEAD ? d.limbs : (d.fam >= F_HIPS && d.fam <= F_FOOT && d.fam !== F_JAW) || d.fam === F_ANTENNA);
 
@@ -391,12 +694,23 @@ function baseMove(d, m, o, p, sc, index) {
   const { phase: ph, bass, mid, level, kick, snare, bounce } = m;
   const s = d.sgn;
   if (isHumanoid(d)) {
-    for (let r = 0; r < 4; r += 1) {
-      if (!(m.weights[r] > 0)) continue;
-      humanoidRoutine(r, d, m, zeroOffset(p));
-      ARG[ARG_W] = m.weights[r];
-      addScaled(o, p);
+    const pool = m.pool;
+    const length = pool.length;
+    // Stride of 3 is coprime to both pool sizes (16 and 8), so up to 8 dancers never collide.
+    const spread = ARG[ARG_ROUTINE_OFFSET] + d.performer * 3;
+    const active = ((m.routine + spread) % length + length) % length;
+    const routine = pool[active];
+    const next = pool[(active + 1) % length];
+    const fade = ARG[ARG_FADE];
+    humanoidRoutine(routine, d, m, o);
+    if (fade > 0) {
+      humanoidRoutine(next, d, m, zeroOffset(p));
+      ARG[ARG_W] = fade;
+      lerpOffset(o, p);
     }
+    // Keep the newer steps and the offset performers visible under section poses.
+    const newer = (routine >= 4 ? 1 - fade : 0) + (next >= 4 ? fade : 0);
+    ARG[ARG_SECTION] = Math.min(active === m.routine ? 1 : 0.7, 1 - 0.4 * newer);
     return;
   }
   const lively = 1 + 0.35 * m.drop + 0.15 * m.build - 0.5 * m.calm;
@@ -539,10 +853,10 @@ function breakdownPose(d, m, o, p) {
  * Euler turns (radians, in the bone's own frame) and a shift (model radii,
  * in the parent's frame), `p` a scratch offset. `m` holds the music: bass,
  * mid, high, level, kick, snare, hat, thump, phase (beats * PI), the
- * routines' weights, the sections' weights (build, drop, calm) and amp.
+ * routine pool and phrase, the sections' weights (build, drop, calm) and amp.
  *
  * Every sway is on the beat phase (sin(k * phase): a period of 2 / k
- * beats, k a multiple of 1/16 so the phase's 4096-beat wrap never jumps),
+ * beats, k a multiple of 1/16 so the phase's 4608-beat wrap never jumps),
  * so a 174 BPM track moves at 174 BPM; with no beat count the phase runs
  * on time and the tempo factor (evaluateRig), so idle motion goes on. Only
  * the rings' turn runs on time.
@@ -550,20 +864,21 @@ function breakdownPose(d, m, o, p) {
 function liveOffset(d, m, o, p, sc, index) {
   zeroOffset(o);
   if (d.fam === F_NONE) return o;
+  ARG[ARG_SECTION] = 1;
   baseMove(d, m, o, p, sc, index);
   if (m.build > 0) {
     buildPose(d, m, o, p);
-    ARG[ARG_W] = m.build;
+    ARG[ARG_W] = m.build * ARG[ARG_SECTION];
     lerpOffset(o, p);
   }
   if (m.drop > 0) {
     dropPose(d, m, o, p);
-    ARG[ARG_W] = m.drop;
+    ARG[ARG_W] = m.drop * ARG[ARG_SECTION];
     lerpOffset(o, p);
   }
   if (m.calm > 0) {
     breakdownPose(d, m, o, p);
-    ARG[ARG_W] = m.calm;
+    ARG[ARG_W] = m.calm * ARG[ARG_SECTION];
     lerpOffset(o, p);
   }
   // Scaled by the energy and held within the limits (NaN: 0), inline.
@@ -578,14 +893,18 @@ function liveOffset(d, m, o, p, sc, index) {
     if (d.fam === F_JAW && o.rx > 1.1) o.rx = 1.1; // wide, never unhinged
     else if (d.fam === F_FOREARM) {
       // Elbows bend crisply without over-folding backward into the head at Wild.
-      if (o.rx < -1.9) o.rx = -1.9;
-      else if (o.rx > 0.35) o.rx = 0.35;
-      if (o.rz > 1.75) o.rz = 1.75;
-      else if (o.rz < -1.75) o.rz = -1.75;
+      if (o.rx < FOREARM_MIN_X) o.rx = FOREARM_MIN_X;
+      else if (o.rx > FOREARM_MAX_X) o.rx = FOREARM_MAX_X;
+      if (o.rz > FOREARM_MAX_Z) o.rz = FOREARM_MAX_Z;
+      else if (o.rz < -FOREARM_MAX_Z) o.rz = -FOREARM_MAX_Z;
+    } else if (d.fam === F_SHIN) {
+      // Knees straighten cleanly on high kicks without hyperextending backward.
+      if (o.rx < SHIN_MIN_X) o.rx = SHIN_MIN_X;
+      else if (o.rx > SHIN_MAX_X) o.rx = SHIN_MAX_X;
     } else if (d.fam === F_WING_INNER || d.fam === F_WING_OUTER) {
       // Wings tuck forward cleanly without colliding inside the skull at Wild.
-      if (o.ry > 1.15) o.ry = 1.15;
-      else if (o.ry < -1.15) o.ry = -1.15;
+      if (o.ry > WING_MAX_Y) o.ry = WING_MAX_Y;
+      else if (o.ry < -WING_MAX_Y) o.ry = -WING_MAX_Y;
     }
   } else {
     v = o.rx % TAU;
@@ -609,8 +928,12 @@ function scratchFor(rig) {
   let entry = scratchByRig.get(rig);
   if (!entry || entry.count !== rig.bones.length) {
     const count = rig.bones.length;
-    const keys = rig.bones.map((bone) => String(bone?.key || ''));
-    const limbs = keys.some((key) => /^(upper_?arm|arm|forearm|lower_?arm|thigh|upper_?leg|shin|lower_?leg|calf)/.test(key));
+    const descriptors = rig.bones.map((bone) => boneDescriptor(bone?.key || bone?.name));
+    const limbs = new Set();
+    for (const d of descriptors) {
+      if (d.fam === F_UPPER_ARM || d.fam === F_FOREARM || d.fam === F_THIGH || d.fam === F_SHIN) limbs.add(d.performer);
+    }
+    for (const d of descriptors) d.limbs = limbs.has(d.performer);
     entry = {
       count,
       out: new Float32Array(MODEL3D_BONE_FLOATS),
@@ -629,17 +952,17 @@ function scratchFor(rig) {
       part: { rx: 0, ry: 0, rz: 0, tx: 0, ty: 0, tz: 0, spin: false },
       music: {
         bass: 0, mid: 0, high: 0, level: 0, kick: 0, snare: 0, hat: 0, thump: 0, time: 0, phase: 0, amp: 1,
-        onBeat: 0, bounce: 0, pop: 0, snapA: 0, snapB: 0, sway: 0, weights: new Float64Array(4),
+        onBeat: 0, bounce: 0, pop: 0, snapA: 0, snapB: 0, sway: 0, pool: LIVE_ROUTINES, routine: 0,
         buildAmount: 0, build: 0, drop: 0, calm: 0,
       },
-      descriptors: keys.map((key) => boneDescriptor(key, limbs)),
+      descriptors,
       spin: new Float64Array(count), // each ring's turn (radians)
       eased: false, // the section weights below have been set once
       buildAmount: 0,
       build: 0,
       drop: 0,
       calm: 0,
-      semantic: keys.filter((key) => isLiveBone(key)).length,
+      semantic: descriptors.some((d) => d.semantic),
       anim: null,
       tracks: null,
     };
@@ -664,7 +987,7 @@ const NOTHING = Object.freeze({});
 /** The mode actually used for `rig`: Baked clip and Blended need a clip;
  *  without one they move live. */
 export function effectiveRigMode(rig, mode) {
-  const wanted = MODEL3D_RIG_MODES[mode] ? mode : 'live';
+  const wanted = typeof mode === 'string' && Object.hasOwn(MODEL3D_RIG_MODES, mode) ? mode : 'live';
   if ((wanted === 'clip' || wanted === 'blend') && !rig?.animation) return 'live';
   return wanted;
 }
@@ -681,25 +1004,34 @@ export function resetRigState(rig) {
   sc.calm = 0;
 }
 
-/** The weights (0..1, summing to 1) of the four humanoid routines at beat
- *  `beat` (0..4096) into `out`: each holds a phrase of 16 beats and hands over
- *  to the next with a cosine crossfade over its last 1.5 beats. */
-export function rigRoutineWeights(beat, out = new Float64Array(4)) {
+/** The weights of all 16 routines in table order (0..1, summing to 1).
+ *  Each holds a phrase of 16 beats with a cosine crossfade at its end. */
+export function rigRoutineWeights(beat, out = new Float64Array(MODEL3D_RIG_ROUTINES.length), mode = 'live') {
   ARG[ARG_BEAT] = Number.isFinite(beat) ? beat : 0;
-  return routineWeightsInto(out);
-}
-/** rigRoutineWeights at beat ARG[ARG_BEAT] (finite). */
-function routineWeightsInto(out) {
-  const beat = ARG[ARG_BEAT];
-  const b = ((beat % ROUTINE_CYCLE) + ROUTINE_CYCLE) % ROUTINE_CYCLE;
-  const routine = Math.min(3, Math.floor(b / MODEL3D_RIG_PHRASE_BEATS));
-  const within = b - routine * MODEL3D_RIG_PHRASE_BEATS;
-  const start = MODEL3D_RIG_PHRASE_BEATS - MODEL3D_RIG_CROSSFADE_BEATS;
-  const k = within > start ? 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, (within - start) / MODEL3D_RIG_CROSSFADE_BEATS)) : 0;
-  out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 0;
-  out[routine] = 1 - k;
-  out[(routine + 1) % 4] += k;
+  const chosen = ROUTINE_INDEX[mode];
+  if (chosen >= 0) {
+    for (let i = 0; i < MODEL3D_RIG_ROUTINES.length; i += 1) out[i] = i === chosen ? 1 : 0;
+    return out;
+  }
+  const pool = mode === 'hardstyle' ? HARDSTYLE_ROUTINES : LIVE_ROUTINES;
+  const routine = routineWeightsInto(pool);
+  const fade = ARG[ARG_FADE];
+  for (let i = 0; i < MODEL3D_RIG_ROUTINES.length; i += 1) out[i] = 0;
+  out[pool[routine]] = 1 - fade;
+  out[pool[(routine + 1) % pool.length]] = fade;
   return out;
+}
+
+/** The pool index at ARG[ARG_BEAT] (finite) and its crossfade in ARG[ARG_FADE]. */
+function routineWeightsInto(pool) {
+  const cycle = pool.length * MODEL3D_RIG_PHRASE_BEATS;
+  const b = ((ARG[ARG_BEAT] % cycle) + cycle) % cycle;
+  const routine = Math.floor(b / MODEL3D_RIG_PHRASE_BEATS) | 0;
+  const within = b - routine * MODEL3D_RIG_PHRASE_BEATS;
+  const fadeBeats = Math.max(0, pool === HARDSTYLE_ROUTINES ? HARDSTYLE_CROSSFADE_BEATS : MODEL3D_RIG_CROSSFADE_BEATS);
+  const start = MODEL3D_RIG_PHRASE_BEATS - fadeBeats;
+  ARG[ARG_FADE] = within > start ? 0.5 - 0.5 * Math.cos(Math.PI * (within - start) / fadeBeats) : 0;
+  return routine;
 }
 
 /**
@@ -708,7 +1040,8 @@ function routineWeightsInto(out) {
  * reused between calls for the same rig. Unused bones are the identity.
  * Allocates nothing per call.
  *
- * options: mode ('live' | 'clip' | 'blend' | 'static'), energy ('calm' |
+ * options: mode ('live' | 'hardstyle' | any MODEL3D_RIG_ROUTINES id | 'clip' |
+ * 'blend' | 'static'), energy ('calm' |
  * 'normal' | 'wild'), time (s), dt (s, optional: given, the sections ease in
  * and out and the rings turn by it; left out, every call is the pose of its
  * own inputs alone), audio { bass, mid, high, level }, beat { kick, snare,
@@ -718,11 +1051,12 @@ function routineWeightsInto(out) {
  * MODEL3D_RIG_VIGOR_MIN..MAX; 1 by default; Static stays still whatever it
  * is), section ('build' | 'drop' | 'breakdown' | anything else: none),
  * buildAmount (0..1: past 0.15 the arms climb, wings tuck), dropGlow (0..1:
- * past 0.15 the drop's burst).
+ * past 0.15 the drop's burst), routineOffset (integer: shifts the routine
+ * choice within the mode's pool, on the same phrase clock).
  */
 export function evaluateRig(rig, {
   mode = 'live', energy = 'normal', time = 0, dt, audio = NOTHING, beat = NOTHING, thump = 0, tempoFactor = 1, beats, vigor = 1,
-  section = '', buildAmount = 0, dropGlow = 0,
+  section = '', buildAmount = 0, dropGlow = 0, routineOffset = 0,
 } = NOTHING) {
   if (!rig || !Array.isArray(rig.bones) || !rig.bones.length || rig.bones.length > MAX_MODEL3D_BONES) {
     return packIdentity(NO_RIG_POSE);
@@ -730,8 +1064,13 @@ export function evaluateRig(rig, {
   const sc = scratchFor(rig);
   const { out } = sc;
   let used = effectiveRigMode(rig, mode);
+  const chosen = ROUTINE_INDEX[used];
+  let single = chosen >= 0;
   // A rig with none of the shared names still dances: its own clip.
-  if (used === 'live' && !sc.semantic && rig.animation) used = 'clip';
+  if ((used === 'live' || used === 'hardstyle' || single) && !sc.semantic && rig.animation) {
+    used = 'clip';
+    single = false;
+  }
   if (used === 'static') return packIdentity(out);
   const baseAmp = typeof energy === 'number' && Number.isFinite(energy)
     ? Math.max(0, energy)
@@ -743,7 +1082,7 @@ export function evaluateRig(rig, {
   const timeIn = Number(time);
   const seconds = Number.isFinite(timeIn) ? timeIn : 0;
   const beatCount = Number.isFinite(beats) ? beats : seconds * 2 * tempo;
-  const beatNow = ((beatCount % 4096) + 4096) % 4096;
+  const beatNow = ((beatCount % BEAT_WRAP) + BEAT_WRAP) % BEAT_WRAP;
   const aIn = audio || NOTHING;
   const bIn = beat || NOTHING;
   const { music } = sc;
@@ -767,7 +1106,16 @@ export function evaluateRig(rig, {
   music.snapB = Math.tanh(3 * Math.cos(music.phase * 0.5));
   music.sway = Math.sin(music.phase * 0.5);
   ARG[ARG_BEAT] = beatNow;
-  routineWeightsInto(music.weights);
+  const pool = used === 'hardstyle' ? HARDSTYLE_ROUTINES : LIVE_ROUTINES;
+  music.pool = pool;
+  if (single) {
+    music.routine = chosen;
+    ARG[ARG_FADE] = 0;
+  } else {
+    music.routine = routineWeightsInto(pool);
+  }
+  const offsetIn = Number.isInteger(routineOffset) ? routineOffset : 0;
+  ARG[ARG_ROUTINE_OFFSET] = single ? offsetIn * 3 : offsetIn;
   // The song's sections: the drop outranks the build and the breakdown.
   const stepS = typeof dt === 'number' && Number.isFinite(dt) && dt >= 0 ? Math.min(dt, 1) : -1;
   const kind = typeof section === 'string' ? section : '';
@@ -794,12 +1142,12 @@ export function evaluateRig(rig, {
   music.build = sc.build; music.buildAmount = sc.buildAmount; music.drop = sc.drop; music.calm = sc.calm;
   const anim = used === 'clip' || used === 'blend' ? rig.animation : null;
   const clipTime = anim && Number.isFinite(anim.duration) && anim.duration > 0 ? ((beatCount * 0.5) % anim.duration + anim.duration) % anim.duration : 0;
-  const liveWeight = Math.max(0, used === 'live' ? 1 : (used === 'blend' ? BLEND_LIVE : 0)); // a float, never boxed
+  const liveWeight = Math.max(0, used === 'live' || used === 'hardstyle' || single ? 1 : (used === 'blend' ? BLEND_LIVE : 0)); // a float, never boxed
   const clipAmount = used === 'blend' ? 1 : amp;
   const { world, local, temp, skin, t, r, s, descriptors } = sc;
-  if (anim !== sc.anim) {
+  if (anim && anim !== sc.anim) {
     sc.anim = anim;
-    sc.tracks = anim ? groupTracks(rig) : null;
+    sc.tracks = groupTracks(rig);
   }
   const tracksByBone = anim ? sc.tracks : null;
   // The per-bone steps read their numbers from ARG (see there).
@@ -822,6 +1170,9 @@ export function evaluateRig(rig, {
     const boneTracks = tracksByBone ? tracksByBone[index] : null;
     if (boneTracks) applyClip(bone, boneTracks, sc);
     if (live) applyLive(d, sc, index);
+    if (live && boneTracks?.length && (d.fam === F_FOREARM || d.fam === F_SHIN || d.fam === F_WING_INNER || d.fam === F_WING_OUTER)) {
+      clampBlendedJoint(d.fam, bone.r, sc);
+    }
     mat4FromTrs(local, t, r, s);
     if (bone.pre) {
       mat4MulAt(temp, 0, bone.pre, 0, local, 0);
@@ -892,6 +1243,43 @@ function applyLive(d, sc, index) {
     r[0] = q2[0]; r[1] = q2[1]; r[2] = q2[2]; r[3] = q2[3];
   }
   t[0] += offset.tx * weight; t[1] += offset.ty * weight; t[2] += offset.tz * weight;
+}
+
+/** Cap the composed turn relative to the joint's bind rotation. */
+function clampBlendedJoint(fam, rest, sc) {
+  const { r, q, q2 } = sc;
+  q[0] = -rest[0]; q[1] = -rest[1]; q[2] = -rest[2]; q[3] = rest[3];
+  quatMultiply(q2, q, r);
+  const x = q2[0]; const y = q2[1]; const z = q2[2]; const w = q2[3];
+  const sinY = 2 * (x * z + y * w);
+  const ry = Math.asin(Math.max(-1, Math.min(1, sinY)));
+  if ((fam === F_WING_INNER || fam === F_WING_OUTER) && Math.abs(ry) <= WING_MAX_Y) return;
+
+  // Recover the same XYZ angles used by quatFromArgs. At gimbal lock fold Z into X.
+  const locked = Math.abs(sinY) >= 1 - 1e-12;
+  const rx = locked ? Math.atan2(2 * (x * w + y * z), 1 - 2 * (x * x + z * z))
+    : Math.atan2(2 * (x * w - y * z), 1 - 2 * (x * x + y * y));
+  const rz = locked ? 0 : Math.atan2(2 * (z * w - x * y), 1 - 2 * (y * y + z * z));
+  if (fam === F_FOREARM) {
+    const bend = Math.max(FOREARM_MIN_X, Math.min(FOREARM_MAX_X, rx));
+    const roll = Math.max(-FOREARM_MAX_Z, Math.min(FOREARM_MAX_Z, rz));
+    if (bend === rx && roll === rz) return;
+    ARG[ARG_RX] = bend;
+    ARG[ARG_RY] = ry;
+    ARG[ARG_RZ] = roll;
+  } else if (fam === F_SHIN) {
+    const bend = Math.max(SHIN_MIN_X, Math.min(SHIN_MAX_X, rx));
+    if (bend === rx) return;
+    ARG[ARG_RX] = bend;
+    ARG[ARG_RY] = ry;
+    ARG[ARG_RZ] = rz;
+  } else {
+    ARG[ARG_RX] = rx;
+    ARG[ARG_RY] = Math.max(-WING_MAX_Y, Math.min(WING_MAX_Y, ry));
+    ARG[ARG_RZ] = rz;
+  }
+  quatFromArgs(q);
+  quatMultiply(r, rest, q);
 }
 
 function groupTracks(rig) {

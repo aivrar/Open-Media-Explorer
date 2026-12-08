@@ -94,7 +94,14 @@ test('settings: Scale, Placement, Layer blend, Rig motion and Rig energy, with t
   assert.deepEqual(VISUALIZER_3D_PLACEMENT_CHOICES, ['shuffle', 'center', 'stage', 'corners', 'perimeter']);
   assert.deepEqual(VISUALIZER_3D_BLENDS, ['normal', 'screen', 'lighten']);
   assert.deepEqual(VISUALIZER_3D_BLEND_CHOICES, ['shuffle', 'normal', 'screen', 'lighten']);
-  assert.deepEqual(VISUALIZER_3D_RIG_MODES, ['live', 'clip', 'blend', 'static']);
+  assert.deepEqual(VISUALIZER_3D_RIG_MODES, [
+    'live', 'hardstyle',
+    'fist_pump', 'robot_pop', 'side_groove', 'party_raise',
+    'melbourne_shuffle', 'jumpstyle', 'hakken', 'muzz', 'disco_point', 'floss', 'running_man', 'headbang_thrash',
+    'can_can_kick', 'side_kick_flare', 'charleston_twist', 'cossack_kick',
+    'clip', 'blend', 'static',
+  ]);
+  assert.equal(normalizeVisualizerExtras({ visualizer3dRigMode: 'jumpstyle' }).visualizer3dRigMode, 'jumpstyle');
   assert.deepEqual(VISUALIZER_3D_RIG_ENERGIES, ['calm', 'normal', 'wild']);
   for (const [key, list, fallback] of [
     ['visualizer3dPlacement', VISUALIZER_3D_PLACEMENTS, 'stage'], ['visualizer3dBlend', VISUALIZER_3D_BLENDS, 'screen'],
@@ -343,7 +350,12 @@ test('a skin with more than 32 joints, or a damaged one, shows the model unmovin
 
 test('evaluateRig: static is the bind pose; live moves the dancer with the music; energy scales it; clip without a clip moves live', () => {
   const { rig } = parseGlb(DANCER);
-  assert.deepEqual(Object.keys(MODEL3D_RIG_MODES), ['live', 'clip', 'blend', 'static']);
+  assert.deepEqual(Object.keys(MODEL3D_RIG_MODES), VISUALIZER_3D_RIG_MODES);
+  assert.equal(MODEL3D_RIG_MODES.live.label, 'Live Mix (all 16)');
+  assert.equal(MODEL3D_RIG_MODES.hardstyle.label, 'Hardstyle Mix (8)');
+  assert.equal(MODEL3D_RIG_MODES.jumpstyle.label, 'Jumpstyle');
+  assert.equal(effectiveRigMode({ animation: null }, 'hardstyle'), 'hardstyle');
+  assert.equal(effectiveRigMode({ animation: null }, 'jumpstyle'), 'jumpstyle');
   assert.deepEqual(Object.keys(MODEL3D_RIG_ENERGIES).map((id) => MODEL3D_RIG_ENERGIES[id].amplitude), [0.5, 1, 1.45]);
   const still = evaluateRig(rig, { mode: 'static', time: 3, ...MUSIC });
   for (let joint = 0; joint < MAX_MODEL3D_BONES; joint += 1) assert.equal(offIdentity(still, joint), 0);
@@ -747,6 +759,7 @@ test('controller: Shuffle placement, blend and rig roll a new one at each model 
   }
   assert.ok(seen.placement.every((id) => VISUALIZER_3D_PLACEMENTS.includes(id)));
   assert.ok(seen.blend.every((id) => VISUALIZER_3D_BLENDS.includes(id)));
+  assert.ok(seen.mode.every((id) => VISUALIZER_3D_RIG_MODES.includes(id) && id !== 'static'));
   flow.destroy();
 });
 
@@ -754,7 +767,14 @@ test('panel: the new choices in American English, and an Animated badge on rigge
   assert.deepEqual(MODEL3D_PLACEMENT_CHOICES.map(([, label]) => label), ['Lower stage', 'Center', 'Corners', 'Perimeter', 'Shuffle']);
   assert.deepEqual(MODEL3D_BLEND_CHOICES.map(([, label]) => label), ['Screen (Holographic)', 'Normal (Solid)', 'Additive Glow', 'Shuffle']);
   assert.deepEqual(MODEL3D_BLEND_CHOICES.map(([id]) => id), ['screen', 'normal', 'lighten', 'shuffle']);
-  assert.deepEqual(MODEL3D_RIG_MODE_CHOICES.map(([, label]) => label), ['Live music', 'Baked clip', 'Blended', 'Static', 'Shuffle']);
+  assert.deepEqual(MODEL3D_RIG_MODE_CHOICES.map(([id]) => id), [...VISUALIZER_3D_RIG_MODES, 'shuffle']);
+  assert.deepEqual(MODEL3D_RIG_MODE_CHOICES.map(([, label]) => label), [
+    'Live Mix (all 16)', 'Hardstyle Mix (8)',
+    'Club Fist-Pump', 'Robot Pop & Lock', 'Side-to-Side Groove', 'Hands-Up Party',
+    'Melbourne Shuffle', 'Jumpstyle', 'Hakken', 'Muzz / Rave', 'Disco Point', 'The Floss', 'Running Man', 'Headbang Thrash',
+    'Can-Can High-Kick', 'Side-Kick Flare', 'Charleston Swivel-Kick', 'Low Squat Kick',
+    'Baked clip', 'Blended', 'Static', 'Shuffle',
+  ]);
   assert.deepEqual(MODEL3D_RIG_ENERGY_CHOICES.map(([, label]) => label), ['Calm', 'Normal', 'Wild', 'Shuffle']);
   const words = Object.values(MODEL3D_TEXT).filter((value) => typeof value === 'string').join(' ');
   assert.doesNotMatch(words, /colour|centre|behaviour|favourite/i);

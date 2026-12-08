@@ -770,3 +770,19 @@ test('Issue 6: Computer Folders popup paths inherit the UI sans-serif font inste
   assert.match(folderPath, /overflow-wrap: anywhere;/);
   assert.match(folderPath, /user-select: text;/);
 });
+
+test('Issue 6: Videos split-folder single-files panel height stays independent of docked video size', () => {
+  const computer = read('styles/computer.css');
+  assert.match(
+    computer,
+    /\.computer-album-page > \.computer-album-scroll:has\(~ \.computer-folder-table-scroll:not\(\[hidden\]\)\)\s*\{\s*padding-bottom: 0;\s*scroll-padding-bottom: 0;\s*\}/,
+  );
+  assert.match(
+    computer,
+    /\.computer-album-page > \.computer-folder-table-scroll,\s*\.computer-artist-page > \.computer-table-scroll\s*\{\s*padding-bottom: 0;\s*\}/,
+  );
+  assert.match(
+    computer,
+    /\.computer-album-page > \.computer-folder-table-scroll::after,\s*\.computer-artist-page > \.computer-table-scroll::after\s*\{\s*content: '';\s*display: block;\s*height: var\(--computer-clearance\);\s*\}/,
+  );
+});

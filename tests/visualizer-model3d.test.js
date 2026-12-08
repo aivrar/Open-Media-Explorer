@@ -702,6 +702,7 @@ test('the dances: groove squashes on the kick, turntable spins plainly, every tr
     for (const beats of [0, 0.3, 7.9, 1000]) {
       const t = danceTransform(dance, beats * 0.7, beats, { bass: Number.NaN }, { kick: 2 }, -1);
       assert.ok(Object.values(t).every(Number.isFinite), `${dance} at ${beats}`);
+      assert.equal(t.slot, 0, `${dance} slot is initialized by the builder`);
     }
   }
 });

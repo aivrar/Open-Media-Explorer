@@ -25,7 +25,7 @@
  */
 
 import { fxTempoFactor } from './fx-clock.js';
-import { MAX_MODEL3D_BONES, evaluateRig, resetRigState } from './model3d-rig.js';
+import { MAX_MODEL3D_BONES, MODEL3D_BONE_FLOATS, evaluateRig, resetRigState } from './model3d-rig.js';
 import { musicVigor } from './mood.js';
 
 export { MAX_MODEL3D_BONES };
@@ -466,7 +466,7 @@ export function frustumHalf(tz, aspect, fovDeg = MODEL3D_FOV_DEG) {
 }
 
 const instance = () => ({
-  tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, fovBoost: 0, alpha: 1, hueShift: 0, phaseShift: 0,
+  tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, fovBoost: 0, alpha: 1, hueShift: 0, phaseShift: 0, slot: 0,
 });
 
 /**
@@ -937,6 +937,12 @@ export function createModel3dRenderer({
   // A rigged model's own clock: it stands still while the picture does.
   let rigTime = 0;
   let rigBeats = 0;
+  let rigFallbackBeats = 0; // the rig still needs an unwrapped clock without bars
+  const leadBones = new Float32Array(MODEL3D_BONE_FLOATS);
+  const rigOptions = {
+    mode: 'live', energy: 'normal', time: 0, dt: 0, audio: null, beat: null, thump: 0, tempoFactor: 1, beats: 0,
+    vigor: 1, section: '', buildAmount: 0, dropGlow: 0, routineOffset: 0,
+  };
   const proj = new Float32Array(16);
   const view = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -MODEL3D_CAMERA_Z, 1]);
   const model = new Float32Array(16);
@@ -1222,6 +1228,7 @@ export function createModel3dRenderer({
       const ease = 1 - Math.exp(-dt / TEMPO_EASE_S);
       tempo += (fxTempoFactor(params.music) - tempo) * ease;
       spin = (spin + dt * SPIN_RATE * tempo) % (Math.PI * 4096);
+      rigFallbackBeats += dt * tempo * 2;
       hue = (hue + dt * 0.02 * tempo) % 1;
     }
     // The musical bar transport (index.js: monotonic, never wrapped), as
@@ -1241,7 +1248,9 @@ export function createModel3dRenderer({
     const spot = placementOffset(placement, spin);
     const nearCap = scaledNearestTz(fit);
     const instances = danceTransforms(params.dance, spin, beats, audio, beat, thump, aspect);
-    for (const inst of instances) {
+    for (let slot = 0; slot < instances.length; slot += 1) {
+      const inst = instances[slot];
+      inst.slot = slot;
       if (skinned) keepUpright(inst);
       inst.sx *= base; inst.sy *= base; inst.sz *= base;
       // A close-up never reaches the lens, for any copy (a small model stays further back).
@@ -1256,16 +1265,26 @@ export function createModel3dRenderer({
     perspective(proj, MODEL3D_FOV_DEG + fovBoost, aspect, 0.1, 60);
     const styleIndex = MODEL3D_STYLES[params.style]?.index ?? 0;
     const morphIndex = MODEL3D_MORPHS[params.morph]?.index ?? 0;
+    const multiSkin = skinned && instances.length > 1;
     let bones = null;
     if (skinned) {
       rigTime = (rigTime + dt) % 3600;
-      if (dt > 0) rigBeats = beats;
-      bones = evaluateRig(mesh.rig, {
-        mode: params.rigMode, energy: params.rigEnergy, time: rigTime, dt, audio, beat, thump, tempoFactor: tempo, beats: rigBeats,
-        vigor: musicVigor(params.music), // the music's mood and rhythm, on top of Rig energy
-        // The song's sections: arms climb in a build, burst on the drop, relax in a breakdown.
-        section: params.music?.sectionState, buildAmount: params.music?.buildAmount, dropGlow: params.music?.dropGlow,
-      });
+      if (dt > 0) rigBeats = Number.isFinite(bars) ? beats : rigFallbackBeats;
+      rigOptions.mode = params.rigMode;
+      rigOptions.energy = params.rigEnergy;
+      rigOptions.time = rigTime;
+      rigOptions.dt = dt;
+      rigOptions.audio = audio;
+      rigOptions.beat = beat;
+      rigOptions.thump = thump;
+      rigOptions.tempoFactor = tempo;
+      rigOptions.beats = rigBeats;
+      rigOptions.vigor = musicVigor(params.music);
+      rigOptions.section = params.music?.sectionState;
+      rigOptions.buildAmount = params.music?.buildAmount;
+      rigOptions.dropGlow = params.music?.dropGlow;
+      rigOptions.routineOffset = 0;
+      bones = multiSkin ? leadBones : evaluateRig(mesh.rig, rigOptions);
     }
     Object.assign(last, {
       style: styleIndex, dance: params.dance, morph: morphIndex, spin, beats, tempo, transform: instances[0], transforms: instances, aspect,
@@ -1321,7 +1340,7 @@ export function createModel3dRenderer({
     const color = mesh.colors ? [1, 1, 1] : (Array.isArray(mesh.color) ? mesh.color : [0.86, 0.86, 0.9]);
     f3('u_base_color', color[0], color[1], color[2]);
     f1('u_skinned', bones ? 1 : 0);
-    if (bones && u.u_bones) gl.uniform4fv(u.u_bones, bones);
+    if (bones && !multiSkin && u.u_bones) gl.uniform4fv(u.u_bones, bones);
     f3('u_cam', 0, 0, MODEL3D_CAMERA_Z);
     // The texture: the playing cover on the Live Album Art model, else the model's own.
     const art = Boolean(mesh.usesArtwork && artReady && artTexture);
@@ -1333,7 +1352,8 @@ export function createModel3dRenderer({
     f1('u_art', art ? 1 : 0);
     f1('u_plain', !texture && !mesh.hasColor && !mesh.usesArtwork ? 1 : 0);
     // Every copy in the same pass, the farthest first.
-    const order = instances.slice().sort((a, b) => a.tz - b.tz);
+    const order = instances.length > 1 ? instances.slice().sort((a, b) => a.tz - b.tz) : instances;
+    let leadDrawn = false;
     for (const inst of order) {
       if (!(inst.alpha > 0.004)) continue;
       modelMatrix(model, inst);
@@ -1342,7 +1362,22 @@ export function createModel3dRenderer({
       f1('u_hue', (hue + (inst.hueShift || 0) + 1) % 1);
       const phase = beats + (inst.phaseShift || 0);
       f1('u_phase', ((phase % 4096) + 4096) % 4096);
+      if (multiSkin) {
+        rigOptions.routineOffset = inst.slot * 3;
+        const pose = evaluateRig(mesh.rig, rigOptions);
+        rigOptions.dt = 0; // The section easing and ring spin advance once per frame.
+        if (inst.slot === 0) {
+          leadBones.set(pose);
+          leadDrawn = true;
+        }
+        if (u.u_bones) gl.uniform4fv(u.u_bones, pose);
+      }
       gl.drawArrays(gl.TRIANGLES ?? 4, 0, vertexCount);
+    }
+    if (multiSkin && !leadDrawn) {
+      // Keep the lead pose available even while its copy is faded out.
+      rigOptions.routineOffset = 0;
+      leadBones.set(evaluateRig(mesh.rig, rigOptions));
     }
     return true;
   }

@@ -4,6 +4,28 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.33 (2026-12-08)
+
+**Computer -> Videos split-folder single-files panel height fix (Issue #6):** fixed enlarging
+the floating video dock inflating the top subfolder grid's `padding-bottom` and pushing or
+shrinking the single-files panel below it; both panes now keep a steady split height regardless
+of video size (Off / Small / Large) while preserving bottom scroll clearance inside the files
+table and Artist songs table (`src/styles/computer.css`). **Visualizer 3D Overlays -- 16
+selectable rig dances, Hardstyle Mix & independent multi-dancer support:** expanded **Rig
+motion** with 16 directly selectable dances (Club Fist-Pump, Robot Pop & Lock, Side-to-Side
+Groove, Hands-Up Party, Melbourne Shuffle, Jumpstyle, Hakken, Muzz / Rave, Disco Point, The
+Floss, Running Man, Headbang Thrash, Can-Can High-Kick, Side-Kick Flare, Charleston
+Swivel-Kick, Low Squat Kick), plus **Live Mix (all 16)** and **Hardstyle Mix (8)** (with
+`Shuffle` picking active dances without freezing into `Static`), and added independent
+multi-dancer choreography across multi-copy dances (`Twin Orbit`, `Dancing Trio`, `Squadron
+Fly-By`, `Kaleido Ring`, `Meteor Rain`) and 2-person custom `.glb` models using performer bone
+prefixes (`p1_*` / `p2_*`, `dancer1_*` / `dancer2_*`, `char1_*` / `char2_*` within a single
+`<= 32`-bone skin) with anatomical knee caps and verified zero-GC per-frame rig evaluation
+(`src/visualizer/model3d-rig.js`, `src/visualizer/model3d-renderer.js`,
+`src/visualizer/model3d-panel.js`, `src/visualizer/model3d-controller.js`,
+`src/lib/visualizer-settings.js`).
+[Release notes](../RELEASE_NOTES_0.2.33.md)
+
 ## v0.2.32 (2026-12-07)
 
 **Now Playing custom station artwork & logos rounded corners (Issue #6):** flex-centered `.np-art`
