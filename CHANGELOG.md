@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.32 - 2026-12-07
+
+Maintenance release focused on **Now Playing custom station artwork & station logos rounded corners (Issue #6)** and **Tuner Web bookmarks & Library Favorites/History custom station pictures**.
+
+### Now Playing Custom Station Artwork & Logos Rounded Corners (Issue #6)
+- **Flex-centered hero art with direct rounded corners (`src/styles/now-playing.css`):** Flex-centered `.np-art` and applied crisp rounded corners (`border-radius: clamp(10px, 1.6cqmin, 22px)`) and a soft `drop-shadow` directly to custom station pictures (`.np-art-img.is-station-image`) and station logos (`.np-art.is-logo`), removing the 9% inset padding halo around station logos while keeping forced-colors accessible (`filter: none`).
+- **Automatic natural aspect scaling (`src/modes/now-playing.js`, `src/styles/now-playing.css`):** Added `syncArtAspect()` (`data-aspect="wide" | "tall"`) so small or non-square station pictures and logos still fill the hero slot cleanly with rounded corners on all four corners and zero cropping.
+
+### Tuner Web Bookmarks & Library Favorites/History Custom Station Pictures
+- **Tuner Web bookmarks (`src/styles/tuner.css`):** Updated `.pill-art-img.is-station-image` to use `width: auto; height: auto` so non-square custom station pictures on Web bookmarks hug their natural aspect ratio with rounded corners and no letterbox bars.
+- **Library Favorites/History (`src/styles/library.css`):** Flex-centered `.library-root.is-personal-view .card-thumb` and updated `.library-root.is-personal-view .card-thumb img.is-station-image` so non-square custom station pictures hug their natural aspect ratio with rounded corners (`var(--radius-sm)`) and transparent letterbox-free framing.
+
 ## 0.2.31 - 2026-12-07
 
 Release focused on a major **Visualizer Show & VJ Stage upgrade**: **Fullscreen & quantized VJ Stage Controls**, **In-Scene Track Toast**, **One-Click Shows, Custom Presets & Share Codes**, **The Conductor & Clip Upgrades**, **3D Overlays Expressive Rigging, Stage Controls & Local 3D Folder**, and **Beat Reactor & Visualizer 3-Way Audit Hardening + Beat & Music Controls**.

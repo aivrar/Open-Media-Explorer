@@ -642,9 +642,11 @@
   padding: 0;
   object-fit: cover;
 }
-/* The user's own station picture: whole and centred (never cropped) on the
-   card itself, with no box colour or initials around it. */
+/* The user's own station picture: whole and centered (never cropped) on the
+   card itself, hugging its natural aspect ratio even for Web bookmarks. */
 .pill-art-img.is-station-image {
+  width: auto;
+  height: auto;
   padding: 0;
   object-fit: contain;
   background: transparent;

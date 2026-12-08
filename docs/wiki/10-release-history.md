@@ -4,6 +4,21 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.32 (2026-12-07)
+
+**Now Playing custom station artwork & logos rounded corners (Issue #6):** flex-centered `.np-art`
+and applied crisp rounded corners (`border-radius: clamp(10px, 1.6cqmin, 22px)`) and a soft
+`drop-shadow` directly to custom station pictures (`.np-art-img.is-station-image`) and station
+logos (`.np-art.is-logo`, removing the 9% inset padding halo), plus automatic natural aspect
+scaling (`data-aspect="wide" | "tall"`) in `src/modes/now-playing.js` so small or non-square
+images fill the hero slot cleanly with rounded corners on all four corners and zero cropping
+(`src/modes/now-playing.js`, `src/styles/now-playing.css`). **Tuner Web bookmarks & Library
+Favorites/History custom station pictures:** updated `.pill-art-img.is-station-image` on Tuner Web
+bookmarks (`src/styles/tuner.css`) and `.library-root.is-personal-view .card-thumb img.is-station-image`
+in Library Favorites/History (`src/styles/library.css`) so non-square custom station pictures hug
+their natural aspect ratio with rounded corners and no letterbox bars.
+[Release notes](../RELEASE_NOTES_0.2.32.md)
+
 ## v0.2.31 (2026-12-07)
 
 **Visualizer TV / Fullscreen & VJ Stage Controls:** added clean Fullscreen (`F` or double-click),

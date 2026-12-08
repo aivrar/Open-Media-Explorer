@@ -318,21 +318,73 @@
   background: var(--bg-elev-3);
 }
 .np-art-img.loaded { opacity: 1; }
-/* A station logo is shown whole on a quiet surface, as on the Library cards. */
+/* A station logo is shown whole on a quiet surface, hugging its natural aspect
+   ratio with rounded corners and no inset gap. */
 .np-art.is-logo .np-art-img.loaded:not(.is-station-image) {
+  position: static;
+  flex: 0 0 auto;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  padding: 0;
   object-fit: contain;
-  padding: 9%;
+  border-radius: clamp(10px, 1.6cqmin, 22px);
   background:
     radial-gradient(circle at center, rgba(255, 255, 255, 0.04), transparent 62%),
     linear-gradient(135deg, var(--bg-elev-2), var(--bg-elev-3));
+  filter: drop-shadow(0 12px 28px color-mix(in srgb, black 42%, transparent));
 }
-/* The user's own station picture: whole and centred, never cropped, with no
-   initials colour at its sides or corners (as everywhere else). */
+.np-art.is-logo .np-art-img.loaded:not(.is-station-image)[data-aspect='wide'] {
+  width: 100%;
+  height: auto;
+}
+.np-art.is-logo .np-art-img.loaded:not(.is-station-image)[data-aspect='tall'] {
+  width: auto;
+  height: 100%;
+}
+.np-art.is-logo:has(> .np-art-img.loaded:not(.is-station-image)) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.np-art.is-logo:has(> .np-art-img.loaded:not(.is-station-image)) > .np-art-initials {
+  visibility: hidden;
+}
+/* The user's own station picture: whole and centered, never cropped, hugging
+   its natural aspect ratio with rounded corners and no initials color at its
+   sides or corners (as everywhere else). */
 .np-art-img.is-station-image {
+  position: static;
+  flex: 0 0 auto;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
+  border-radius: clamp(10px, 1.6cqmin, 22px);
   background: transparent;
 }
+.np-art-img.is-station-image.loaded {
+  filter: drop-shadow(0 12px 28px color-mix(in srgb, black 42%, transparent));
+}
+.np-art-img.is-station-image.loaded[data-aspect='wide'] {
+  width: 100%;
+  height: auto;
+}
+.np-art-img.is-station-image.loaded[data-aspect='tall'] {
+  width: auto;
+  height: 100%;
+}
 .np-art:has(> .np-art-img.is-station-image.loaded) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
   width: clamp(180px, min(48cqw, 82cqh), 1400px);
   border-radius: 0;
   background: transparent;
@@ -388,6 +440,8 @@
 @media (forced-colors: active) {
   .np-art.is-book-cover .np-art-img.loaded:not(.is-station-image) { filter: none; }
   .np-art.is-video-poster .np-art-img.loaded:not(.is-station-image) { filter: none; }
+  .np-art.is-logo .np-art-img.loaded:not(.is-station-image) { filter: none; }
+  .np-art-img.is-station-image.loaded { filter: none; }
 }
 .np-layout:has(.np-art-img.is-station-image.loaded) {
   gap: clamp(16px, 3.5cqmin, 84px);

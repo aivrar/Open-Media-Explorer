@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.31. Learn to install the app, browse ten public sources,
+It covers version 0.2.32. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,18 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.31
+## New in 0.2.16 to 0.2.32
+
+- **Now Playing custom station artwork & logos rounded corners, plus Tuner Web bookmarks & Library Favorites/History custom station pictures (v0.2.32):**
+  Flex-centered `.np-art` and applied crisp rounded corners
+  (`border-radius: clamp(10px, 1.6cqmin, 22px)`) and a soft `drop-shadow`
+  directly to custom station pictures and station logos (removing the 9% inset
+  padding halo), with automatic natural aspect scaling
+  (`data-aspect="wide" | "tall"`) so small or non-square images still fill the
+  hero slot cleanly with rounded corners on all four corners and zero cropping;
+  and updated Tuner Web bookmarks and Library Favorites/History so non-square
+  custom station pictures hug their natural aspect ratio with rounded corners
+  and no letterbox bars.
 
 - **Visualizer Fullscreen & VJ Stage Controls, Track Toast, Shows, The Conductor, 3D Rigging & Local Folder, and Beat Reactor Audit + Music Controls (v0.2.31):**
   Added clean Fullscreen (`F`, double-click), beat/downbeat-quantized VJ
@@ -274,8 +285,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.31.md) |
-[Full release history (v0.2.31 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.32.md) |
+[Full release history (v0.2.32 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -296,7 +307,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.31 back to v0.1.2.
+  v0.2.32 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

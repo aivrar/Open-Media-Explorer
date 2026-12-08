@@ -538,9 +538,9 @@ test('Issue 6: overflowing capture error text scrolls smoothly, pauses on hover,
 
 // ---- Consistent rounded corners on artwork ----
 
-test('Issue 6: Now Playing book covers and video posters hug their aspect ratio with rounded corners', () => {
+test('Issue 6: Now Playing book covers, video posters, station logos and station images hug their aspect ratio with rounded corners', () => {
   const css = read('styles/now-playing.css');
-  for (const kind of ['is-book-cover', 'is-video-poster']) {
+  for (const kind of ['is-book-cover', 'is-video-poster', 'is-logo']) {
     const imgRule = css.split(`.np-art.${kind} .np-art-img.loaded:not(.is-station-image) {`)[1]?.split('}')[0];
     const boxRule = css.split(`.np-art.${kind}:has(> .np-art-img.loaded:not(.is-station-image)) {`)[1]?.split('}')[0];
     assert.ok(imgRule, kind + ' image rule');
@@ -557,6 +557,125 @@ test('Issue 6: Now Playing book covers and video posters hug their aspect ratio 
     assert.match(imgRule, /object-fit: contain;/);
     assert.match(imgRule, /border-radius: clamp\(10px, 1\.6cqmin, 22px\);/);
   }
+  const logoImg = css.split('.np-art.is-logo .np-art-img.loaded:not(.is-station-image) {')[1]?.split('}')[0];
+  assert.match(logoImg, /padding: 0;/);
+  assert.match(css, /\.np-art\.is-logo \.np-art-img\.loaded:not\(\.is-station-image\)\[data-aspect='wide'\] \{[^}]*width: 100%;[^}]*height: auto;/);
+  assert.match(css, /\.np-art\.is-logo \.np-art-img\.loaded:not\(\.is-station-image\)\[data-aspect='tall'\] \{[^}]*width: auto;[^}]*height: 100%;/);
+
+  const customImg = css.split('\n.np-art-img.is-station-image {')[1]?.split('}')[0];
+  const customLoaded = css.split('\n.np-art-img.is-station-image.loaded {')[1]?.split('}')[0];
+  const customBox = css.split('\n.np-art:has(> .np-art-img.is-station-image.loaded) {')[1]?.split('}')[0];
+  assert.ok(customImg && customLoaded && customBox);
+  assert.match(customBox, /display: flex;/);
+  assert.match(customBox, /align-items: center;/);
+  assert.match(customBox, /justify-content: center;/);
+  assert.match(customBox, /overflow: visible;/);
+  assert.match(customBox, /width: clamp\(180px, min\(48cqw, 82cqh\), 1400px\);/);
+  assert.match(customBox, /border-radius: 0;/);
+  assert.match(customBox, /background: transparent;/);
+  assert.match(customBox, /box-shadow: none;/);
+  assert.match(customImg, /position: static;/);
+  assert.match(customImg, /width: auto;/);
+  assert.match(customImg, /height: auto;/);
+  assert.match(customImg, /max-width: 100%;/);
+  assert.match(customImg, /max-height: 100%;/);
+  assert.match(customImg, /object-fit: contain;/);
+  assert.match(customImg, /border-radius: clamp\(10px, 1\.6cqmin, 22px\);/);
+  assert.match(customImg, /background: transparent;/);
+  assert.match(customLoaded, /filter: drop-shadow\(/);
+  assert.match(css, /\.np-art-img\.is-station-image\.loaded\[data-aspect='wide'\] \{[^}]*width: 100%;[^}]*height: auto;/);
+  assert.match(css, /\.np-art-img\.is-station-image\.loaded\[data-aspect='tall'\] \{[^}]*width: auto;[^}]*height: 100%;/);
+  assert.match(css, /@media \(forced-colors: active\) \{[\s\S]*?\.np-art\.is-logo \.np-art-img\.loaded:not\(\.is-station-image\) \{ filter: none; \}/);
+  assert.match(css, /@media \(forced-colors: active\) \{[\s\S]*?\.np-art-img\.is-station-image\.loaded \{ filter: none; \}/);
+});
+
+test('Issue 6: Now Playing tags loaded artwork aspect ratio for wide, square, and tall images and clears it on reset', async (t) => {
+  const doc = {
+    visibilityState: 'visible',
+    createElement: (tag) => {
+      const el = new FakeElement('', tag);
+      el.replaceChildren = (...nodes) => {
+        el.children = [];
+        for (const n of nodes) el.appendChild(n);
+      };
+      return el;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const listeners = new Map();
+  const subscribe = (event, fn) => {
+    if (!listeners.has(event)) listeners.set(event, new Set());
+    listeners.get(event).add(fn);
+    return () => listeners.get(event)?.delete(fn);
+  };
+  const emit = (event) => { for (const fn of listeners.get(event) || []) fn(); };
+  let dims = { w: 1600, h: 900 };
+  let item = { id: 'radio:wide', source: 'radio-browser', type: 'radio', delivery: 'live', title: 'Wide FM' };
+  const view = mountNowPlaying(doc.createElement('div'), {
+    doc,
+    win: {},
+    subscribe,
+    getCurrentItem: () => item,
+    getCurrentPart: () => null,
+    getComputerLevellingDetails: () => null,
+    isComputerPlaybackConverted: () => false,
+    getNowPlaying: () => null,
+    isPlaying: () => true,
+    isAdvancing: () => true,
+    isSilent: () => false,
+    getSettings: () => ({ nowPlayingWikipedia: false, nowPlayingSurprise: false, enabledSources: {} }),
+    getMode: () => 'now-playing',
+    saveSettings() {},
+    getFavorites: () => [],
+    isFavorite: () => false,
+    addFavorite() {},
+    removeFavorite() {},
+    favoriteNames: () => new Map(),
+    favoriteGroups: () => ({ groupOf: () => '', nameOf: () => '' }),
+    signal: { subscribe: () => () => {} },
+    starred: { has: () => false, subscribe: () => () => {} },
+    bindSongStar: () => ({ sync() {}, destroy() {} }),
+    createMeter: () => ({ setMuted() {}, destroy() {} }),
+    playClock: { played: () => 0, running: false, itemId: '' },
+    customSourceFor: (shown) => (shown ? `station-image:${shown.id}` : ''),
+    resolveArtwork: async () => {},
+    loadImage: async (img, source) => {
+      img.setAttribute('src', source);
+      img.naturalWidth = dims.w;
+      img.naturalHeight = dims.h;
+      img.classList.add('is-station-image');
+    },
+    fetchWiki: async () => ({ status: 'none' }),
+    now: () => 1000,
+    setTimer: () => 1,
+    clearTimer() {},
+    bestStreamOf: () => null,
+    playedStream: () => null,
+    openMode() {},
+    showBest() {},
+  });
+  t.after(() => view.destroy());
+
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  await settle();
+  assert.equal(view.parts.artImg.getAttribute('data-aspect'), 'wide', 'landscape station image gets wide');
+
+  dims = { w: 200, h: 200 };
+  item = { id: 'radio:square', source: 'radio-browser', type: 'radio', delivery: 'live', title: 'Square FM' };
+  emit('current-item');
+  await settle();
+  assert.equal(view.parts.artImg.getAttribute('data-aspect'), 'wide', 'small square station image gets wide');
+
+  dims = { w: 400, h: 600 };
+  item = { id: 'radio:tall', source: 'radio-browser', type: 'radio', delivery: 'live', title: 'Tall FM' };
+  emit('current-item');
+  await settle();
+  assert.equal(view.parts.artImg.getAttribute('data-aspect'), 'tall', 'portrait station image gets tall');
+
+  item = null;
+  emit('current-item');
+  assert.equal(view.parts.artImg.getAttribute('data-aspect'), null, 'clearing artwork resets data-aspect');
 });
 
 test('Issue 6: Tuner, Player bar, Library and Computer artwork thumbnails round corners consistently without inset gaps', () => {
@@ -564,7 +683,8 @@ test('Issue 6: Tuner, Player bar, Library and Computer artwork thumbnails round 
   const pillArt = tuner.split('\n.pill-art {')[1]?.split('}')[0];
   const pillImg = tuner.split('\n.pill-art-img {')[1]?.split('}')[0];
   const pillWeb = tuner.split('\n.pill-art-img.is-web-art {')[1]?.split('}')[0];
-  assert.ok(pillArt && pillImg && pillWeb);
+  const pillCustom = tuner.split('\n.pill-art-img.is-station-image {')[1]?.split('}')[0];
+  assert.ok(pillArt && pillImg && pillWeb && pillCustom);
   assert.match(pillArt, /display: flex;/);
   assert.match(pillArt, /align-items: center;/);
   assert.match(pillArt, /justify-content: center;/);
@@ -582,6 +702,10 @@ test('Issue 6: Tuner, Player bar, Library and Computer artwork thumbnails round 
   assert.match(pillWeb, /width: 100%;/);
   assert.match(pillWeb, /height: 100%;/);
   assert.match(pillWeb, /object-fit: cover;/);
+  assert.match(pillCustom, /width: auto;/);
+  assert.match(pillCustom, /height: auto;/);
+  assert.match(pillCustom, /object-fit: contain;/);
+  assert.match(pillCustom, /background: transparent;/);
 
   const base = read('styles/base.css');
   const playerBox = base.split('\n.player-art-box {')[1]?.split('}')[0];
@@ -597,8 +721,22 @@ test('Issue 6: Tuner, Player bar, Library and Computer artwork thumbnails round 
   assert.match(playerCustom, /border-radius: var\(--radius-sm\);/);
 
   const library = read('styles/library.css');
-  assert.match(library, /\.library-root\.is-personal-view \.card-thumb \{[^}]*border-radius: var\(--radius-sm\);/);
+  const personalThumb = library.split('\n.library-root.is-personal-view .card-thumb {')[1]?.split('}')[0];
+  const personalCustom = library.split('\n.library-root.is-personal-view .card-thumb img.is-station-image {')[1]?.split('}')[0];
+  assert.ok(personalThumb && personalCustom);
+  assert.match(personalThumb, /display: flex;/);
+  assert.match(personalThumb, /align-items: center;/);
+  assert.match(personalThumb, /justify-content: center;/);
+  assert.match(personalThumb, /border-radius: var\(--radius-sm\);/);
+  assert.match(library, /\.library-root\.is-personal-view \.card-thumb:has\(> img\.is-station-image\.loaded\) \{ background: transparent; \}/);
   assert.doesNotMatch(library, /\.library-root\.is-personal-view \.card-thumb:has\(> img\.is-station-image\.loaded\)\s*\{[^}]*border-radius:\s*0/);
+  assert.match(personalCustom, /position: static;/);
+  assert.match(personalCustom, /width: auto;/);
+  assert.match(personalCustom, /height: auto;/);
+  assert.match(personalCustom, /max-width: 100%;/);
+  assert.match(personalCustom, /max-height: 100%;/);
+  assert.match(personalCustom, /border-radius: var\(--radius-sm\);/);
+  assert.match(personalCustom, /background: transparent;/);
   const detailDropCustom = library.split('\n.detail-picture-drop:has(> .is-station-image) {')[1]?.split('}')[0];
   const detailCustom = library.split('\n.detail-thumb.is-station-image {')[1]?.split('}')[0];
   assert.ok(detailDropCustom && detailCustom);

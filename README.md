@@ -14,35 +14,22 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.31 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.31/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.31/WorldMediaWindows-0.2.31-portable.zip)
-&middot; [What's new in v0.2.31](docs/RELEASE_NOTES_0.2.31.md)
+[**Download v0.2.32 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.32/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.32/WorldMediaWindows-0.2.32-portable.zip)
+&middot; [What's new in v0.2.32](docs/RELEASE_NOTES_0.2.32.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.31:** **Visualizer TV / Fullscreen & VJ Stage Controls** (clean Fullscreen via
-> **`F`** or double-click, beat/downbeat-quantized VJ shortcuts `N`/`P`/`C`/`O`/`X`/`M`/`H`/`S`/`?`
-> plus `T` Tap Tempo and `B` Beat 1, **Hold**, **Cheat Sheet**, and high-res PNG **Snapshot**
-> compositing 3D blend modes cleanly); **In-Scene Track Toast** (beat-aware, contrast-verified
-> floating track card on track, station, radio ICY, and Browser audio changes); **One-Click Shows,
-> Custom Presets & Share Codes** (5 built-in Shows -- `Chill Ambient`, `Club Wild`, `Retro VJ`,
-> `3D Showcase`, `Pure Psychedelic` -- up to 24 custom Shows, `OME-SHOW-1:` share codes,
-> multi-select **Show Shuffle**, **Source Auto-Pick**, and **Per-Song Signature Look**); **The
-> Conductor & Clip Upgrades** (`Off` / `Subtle` / `Full` build-up/drop choreography with combined
-> photosensitivity flash guard, **Frame-Diff Neon**, **Silhouette Mask**, **Channel Surf TV
-> Static**, and downbeat-locked **Bar-Locked Clip Loops**); **3D Overlays Expressive Rigging, Stage
-> Controls & Local 3D Folder** (WebGL1-safe 32-bone GPU skinning with beat-synced dance routines,
-> bundled rigged `Built-in` models `Cyber Beat-Bot` and `Synth Beat-Skull`, non-obtrusive Scale
-> `35-120%` / Placement / Blend controls, and token-authenticated local **`My 3D Folder`** loading);
-> and **Beat Reactor & Visualizer 3-Way Audit Hardening + Beat & Music Controls** (Pre-EQ default
-> visual tap with live Pre/Post-EQ toggle, Browser loopback unsmoothed float FFT & stale-packet
-> recovery, low-volume byte spectrum compensation, unified musical transport, single drop ownership
-> & strict flash-budget enforcement, clean track boundaries, plus Tap Tempo, `/2`, `x2`, Beat 1,
-> Auto, Reactivity `50%-150%`, Energy Lock, Bluetooth Audio Offset + `outputLatency`, and live
-> telemetry).
-> See the [v0.2.31 Release Notes](docs/RELEASE_NOTES_0.2.31.md)
+> **New in v0.2.32:** **Now Playing custom station artwork & logos rounded corners (Issue #6)**
+> (flex-centered `.np-art` with crisp rounded corners and soft `drop-shadow` directly on custom
+> station pictures and station logos without the 9% inset padding halo, plus automatic natural
+> aspect scaling via `data-aspect="wide" | "tall"` so small or non-square images fill the hero slot
+> cleanly with rounded corners on all four corners and zero cropping); and **Tuner Web bookmarks &
+> Library Favorites/History custom station pictures** (non-square custom station pictures now hug
+> their natural aspect ratio with rounded corners and no letterbox bars).
+> See the [v0.2.32 Release Notes](docs/RELEASE_NOTES_0.2.32.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -168,7 +155,7 @@ Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - 
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.31-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.32-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -221,7 +208,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.31 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.32 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -238,7 +225,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.31-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.32-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

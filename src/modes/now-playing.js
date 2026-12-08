@@ -762,10 +762,21 @@ export function mountNowPlaying(host, options = {}) {
   }
 
   /* -- The picture -- */
+  function syncArtAspect() {
+    const w = Number(artImg.naturalWidth) || 0;
+    const h = Number(artImg.naturalHeight) || 0;
+    if (w > 0 && h > 0) {
+      artImg.setAttribute('data-aspect', w >= h ? 'wide' : 'tall');
+    } else {
+      artImg.removeAttribute('data-aspect');
+    }
+  }
+
   function clearPicture() {
     artImg.onload = null;
     artImg.onerror = null;
     artImg.removeAttribute('src');
+    artImg.removeAttribute('data-aspect');
     artImg.classList.remove('loaded', STATION_IMAGE_CLASS);
     backdropImg.removeAttribute('src');
     backdrop.hidden = true;
@@ -848,6 +859,12 @@ export function mountNowPlaying(host, options = {}) {
   }
 
   function showPicture(url) {
+    syncArtAspect();
+    if (!artImg.getAttribute('data-aspect')) {
+      artImg.onload = () => {
+        if (artImg.classList.contains('loaded')) syncArtAspect();
+      };
+    }
     artImg.classList.add('loaded');
     backdropImg.setAttribute('src', url);
     backdrop.hidden = false;

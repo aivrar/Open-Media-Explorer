@@ -1104,9 +1104,10 @@ line says how many pictures were found and why any were ignored, for example
   imported playlists, the detail panel, the player bar, Now Playing and the
   Tuner (on Medium and Large cards). If a picture cannot be shown, the
   station's own logo (or its initials) is shown instead.
-- Your picture is always shown whole and centered, never cut off, so a picture
-  that is not square (a wide logo, for example) keeps its sides. The space
-  beside it stays plain.
+- Your picture is always shown whole and centered, never cut off, hugging its
+  natural aspect ratio with rounded corners and no letterbox bars across Now
+  Playing (alongside station logos), Tuner Web bookmarks, and Library Favorites
+  and History. The space beside it stays plain.
 - Only plain files directly in the folder are used. Subfolders, shortcuts and
   links are ignored.
 

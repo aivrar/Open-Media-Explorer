@@ -1347,6 +1347,9 @@
   overflow-wrap: anywhere;
 }
 .library-root.is-personal-view .card-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 var(--card-thumb-size);
   width: var(--card-thumb-size);
   height: var(--card-thumb-size);
@@ -1367,6 +1370,16 @@
 }
 .library-root.is-personal-view .card-thumb img.logo-art { padding: 6px; }
 .library-root.is-personal-view .card-thumb img.logo-art.is-station-image { padding: 0; }
+.library-root.is-personal-view .card-thumb:has(> img.is-station-image.loaded) { background: transparent; }
+.library-root.is-personal-view .card-thumb img.is-station-image {
+  position: static;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius-sm);
+  background: transparent;
+}
 .library-root.is-personal-view .card-thumb > .content-rating-badge {
   left: 2px;
   bottom: 2px;
