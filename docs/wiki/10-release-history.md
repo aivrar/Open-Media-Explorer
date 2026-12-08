@@ -4,6 +4,21 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.34 (2026-12-08)
+
+**Library IPTV & playlist detail panel cleanup (Issue #6):** replaced fake-clickable `.chip`
+tags in the right-hand detail panel with compact, non-interactive `.detail-tag` labels
+(`cursor: default`, no hover button glow, clean multi-line wrapping, verified contrast, and
+`forced-colors` support); deduplicated tags case-insensitively and omitted any tag that
+already appears in the detail header (playlist/source badge, country, language, year, license,
+or content rating); and omitted empty descriptions and redundant descriptions that only repeat
+the source/playlist badge, verbatim title, or separated tag list (eliminating duplicate
+`"Entertainment"` lines on IPTV/playlist channels while preserving real descriptions and
+Computer file info), tightening `.detail-description` margin and wrapping (`margin: 0;
+overflow-wrap: anywhere;`) plus `__contentHidden` defense-in-depth
+(`src/modes/library/detail.js`, `src/styles/library.css`).
+[Release notes](../RELEASE_NOTES_0.2.34.md)
+
 ## v0.2.33 (2026-12-08)
 
 **Computer -> Videos split-folder single-files panel height fix (Issue #6):** fixed enlarging

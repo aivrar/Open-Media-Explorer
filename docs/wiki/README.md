@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.33. Learn to install the app, browse ten public sources,
+It covers version 0.2.34. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,19 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.33
+## New in 0.2.16 to 0.2.34
+
+- **Library IPTV & playlist detail panel cleanup (Issue #6) (v0.2.34):**
+  Replaced fake-clickable `.chip` tags in the right-hand detail panel with
+  compact, non-interactive `.detail-tag` labels (`cursor: default`, no hover
+  button glow, clean multi-line wrapping, verified contrast, and `forced-colors`
+  support); deduplicated tags case-insensitively and omitted any tag already
+  shown in the detail header (playlist/source badge, country, language, year,
+  license, or content rating); and omitted empty or redundant descriptions that
+  only repeat the source/playlist badge, verbatim title, or separated tag list
+  (eliminating duplicate `"Entertainment"` lines on IPTV/playlist channels while
+  preserving real descriptions and Computer file info), with tightened
+  `.detail-description` margin/wrapping and `__contentHidden` defense-in-depth.
 
 - **Computer -> Videos split-folder single-files panel height fix (Issue #6) & 3D Overlays 16 selectable rig dances, Hardstyle Mix & multi-dancer choreography (v0.2.33):**
   Fixed enlarging the floating video dock inflating the top subfolder grid's
@@ -299,8 +311,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.33.md) |
-[Full release history (v0.2.33 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.34.md) |
+[Full release history (v0.2.34 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -321,7 +333,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.33 back to v0.1.2.
+  v0.2.34 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.34 - 2026-12-08
+
+Maintenance release focused on **Library IPTV & playlist detail panel cleanup (Issue #6)**, replacing fake-clickable tag chips with compact non-interactive labels and eliminating duplicate tags and redundant descriptions.
+
+### Library IPTV & Playlist Detail Panel Cleanup (Issue #6)
+- **Non-interactive `.detail-tag` labels (`src/modes/library/detail.js`, `src/styles/library.css`):** Replaced fake-clickable `.chip` tags in the right-hand detail panel with compact, non-interactive `.detail-tag` labels (`cursor: default`, no hover button glow, clean multi-line wrapping, verified contrast, and `forced-colors` support).
+- **Header-aware tag deduplication (`src/modes/library/detail.js`):** Deduplicated tags case-insensitively and omitted any tag that already appears in the detail header (playlist/source badge, country, language, year, license, or content rating).
+- **Redundant & empty description suppression (`src/modes/library/detail.js`, `src/styles/library.css`):** Omitted empty descriptions and redundant descriptions that only repeat the source/playlist badge, verbatim title, or separated tag list (eliminating duplicate `"Entertainment"` lines on IPTV/playlist channels while preserving real descriptions and Computer file info), tightened `.detail-description` margin and wrapping (`margin: 0; overflow-wrap: anywhere;`), and added `__contentHidden` defense-in-depth.
+
 ## 0.2.33 - 2026-12-08
 
 Release focused on fixing the **Computer -> Videos split-folder single-files panel height** when resizing the floating video dock (Issue #6) and expanding **Visualizer 3D Overlays** with **16 selectable rig dances**, **Hardstyle Mix (8)**, and **independent multi-dancer choreography**.

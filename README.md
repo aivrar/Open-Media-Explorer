@@ -14,23 +14,24 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.33 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.33/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.33/WorldMediaWindows-0.2.33-portable.zip)
-&middot; [What's new in v0.2.33](docs/RELEASE_NOTES_0.2.33.md)
+[**Download v0.2.34 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.34/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.34/WorldMediaWindows-0.2.34-portable.zip)
+&middot; [What's new in v0.2.34](docs/RELEASE_NOTES_0.2.34.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.33:** **Computer -> Videos split-folder single-files panel height fix (Issue #6)**
-> (both subfolder and single-files panes now keep a steady split height regardless of video size
-> Off / Small / Large while preserving bottom scroll clearance inside the files list); and
-> **Visualizer 3D Overlays -- 16 selectable rig dances, Hardstyle Mix (8) & independent
-> multi-dancer support** (16 directly selectable dances plus **Live Mix (all 16)** and
-> **Hardstyle Mix (8)**, active-only Shuffle, and distinct simultaneous beat-synced dances across
-> multi-copy formations and 2-person `.glb` models using `p1_*`/`p2_*`, `dancer1_*`/`dancer2_*`,
-> or `char1_*`/`char2_*` bone prefixes with anatomical knee caps and zero-GC per-frame evaluation).
-> See the [v0.2.33 Release Notes](docs/RELEASE_NOTES_0.2.33.md)
+> **New in v0.2.34:** **Library IPTV & playlist detail panel cleanup (Issue #6)**
+> (replaced fake-clickable `.chip` tags in the right-hand detail panel with compact,
+> non-interactive `.detail-tag` labels with `cursor: default`, no hover button glow, clean
+> multi-line wrapping, verified contrast, and `forced-colors` support; deduplicated tags
+> case-insensitively against the detail header metadata; and omitted empty or redundant
+> descriptions that only repeat the source/playlist badge, verbatim title, or tag list --
+> eliminating duplicate `"Entertainment"` lines on IPTV/playlist channels while preserving real
+> descriptions and Computer file info, with tightened `.detail-description` margin/wrapping and
+> `__contentHidden` defense-in-depth).
+> See the [v0.2.34 Release Notes](docs/RELEASE_NOTES_0.2.34.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -156,7 +157,7 @@ Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - 
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.33-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.34-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -209,7 +210,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.33 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.34 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -226,7 +227,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.33-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.34-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

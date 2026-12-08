@@ -879,11 +879,35 @@
   font-size: 12px;
   color: var(--text-dim);
 }
+/* Tags are plain labels: no pointer, no hover, no button look. */
+.detail-tags {
+  gap: 6px;
+  min-width: 0;
+}
+.detail-tag {
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: default;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  .detail-tag { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
+}
 .detail-description {
+  margin: 0;
   font-size: 13px;
   color: var(--text-dim);
   line-height: 1.55;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .detail-actions {
   display: flex;

@@ -381,8 +381,11 @@ told you nothing about a stream you added yourself.
 Click the card body to open its detail panel and start playback. The panel can
 show:
 
-- title and description;
-- source, country, language, tags, year, and license;
+- title and description (omitting empty descriptions and ones that only repeat
+  the source/playlist badge, title, or tag list, while keeping real
+  descriptions and Computer file info);
+- source, country, language, compact non-interactive tag labels (deduplicated
+  case-insensitively and against the header metadata), year, and license;
 - **Play** or **Try next** behavior for live candidates (the player bar hides
   **Try next** automatically when no distinct next playable item exists in the
   current mode or filtered list);

@@ -169,6 +169,69 @@ export function refreshDetailArtwork() {
   return true;
 }
 
+const MAX_DETAIL_TAGS = 12;
+// Lists of categories in a description: "News, Entertainment", "Movies;Kids".
+const DESCRIPTION_LIST_SPLIT = /\s*[,;|\u2022\u00b7]\s*/;
+const cleanTagText = (value) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '');
+const detailKey = (value) => {
+  if (typeof value === 'string') return cleanTagText(value).toLowerCase();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return '';
+};
+const addSplitKeys = (set, key) => {
+  set.add(key);
+  for (const part of key.split(DESCRIPTION_LIST_SPLIT)) if (part) set.add(part);
+};
+
+/**
+ * What the panel shows below its header: the tags and the description, each
+ * left out where it only repeats what is already on screen. Playlist channels
+ * carry their group title as both tag and description, iptv-org channels
+ * their categories, and a group named after its playlist repeats the badge.
+ * `shown` lists the header texts (source badge, year, country, language,
+ * license, rating).
+ * The item's own data is not changed: search and filters still use it.
+ */
+export function detailTagsAndDescription(item, { shown = [], description = '', local = false } = {}) {
+  if (item?.__contentHidden === true) return { tags: [], description: '' };
+  const shownKeys = new Set((Array.isArray(shown) ? shown : []).map(detailKey).filter(Boolean));
+  const tags = [];
+  const tagKeys = new Set();
+  const visibleKeys = new Set(shownKeys);
+  const allTagKeys = new Set(shownKeys);
+  for (const raw of Array.isArray(item?.tags) ? item.tags : []) {
+    const text = cleanTagText(raw);
+    const key = text.toLowerCase();
+    if (!key) continue;
+    addSplitKeys(allTagKeys, key);
+    if (tagKeys.has(key) || shownKeys.has(key) || tags.length >= MAX_DETAIL_TAGS) continue;
+    tagKeys.add(key);
+    addSplitKeys(visibleKeys, key);
+    tags.push(text);
+  }
+  let text = typeof description === 'string' ? description.trim() : '';
+  if (text && !local) {
+    const key = detailKey(text);
+    const titleKey = detailKey(item?.title);
+    const candidates = [key];
+    const trimmedKey = key.replace(/\.+$/, '').trim();
+    if (trimmedKey && trimmedKey !== key) candidates.push(trimmedKey);
+    const isRedundant = (candidate) => {
+      if (visibleKeys.has(candidate)) return true;
+      const parts = candidate.split(DESCRIPTION_LIST_SPLIT).filter(Boolean);
+      if (!parts.length) return false;
+      if (parts.every((part) => visibleKeys.has(part))) return true;
+      return parts.length > 1
+        && parts.some((part) => visibleKeys.has(part))
+        && parts.every((part) => allTagKeys.has(part));
+    };
+    if ((titleKey && (key === titleKey || trimmedKey === titleKey)) || candidates.some(isRedundant)) {
+      text = '';
+    }
+  }
+  return { tags, description: text };
+}
+
 export function openDetail(item, options = {}) {
   if (!item?.id) return;
   if (!isContentAllowed(item, getState().settings) && !isFavorite(item.id)) {
@@ -222,11 +285,14 @@ export function openDetail(item, options = {}) {
     attrs: { id: 'library-detail-title' },
   }));
   const meta = el('div', { className: 'detail-meta' });
-  meta.appendChild(el('span', { className: 'source-badge', text: item.source === 'playlist' ? playlistBadgeName(item) : getSourceLabel(item.source) }));
+  const badgeText = item.source === 'playlist' ? playlistBadgeName(item) : getSourceLabel(item.source);
+  const shownMeta = [badgeText];
+  meta.appendChild(el('span', { className: 'source-badge', text: badgeText }));
   if (item.year) meta.appendChild(el('span', { text: String(item.year) }));
   if (item.country) meta.appendChild(el('span', { text: item.country }));
   if (item.language) meta.appendChild(el('span', { text: item.language }));
   if (shownLicense(item)) meta.appendChild(el('span', { text: shownLicense(item) }));
+  shownMeta.push(item.year, item.country, item.language, shownLicense(item));
   // The stream's format and bitrate (played-streams.js), kept current: a
   // station played while the panel is open fills it in.
   detailQuality = meta.appendChild(el('span', {
@@ -235,6 +301,7 @@ export function openDetail(item, options = {}) {
   const ratingLabel = contentBadgeText(item);
   if (ratingLabel && item.__contentHidden !== true) {
     meta.appendChild(el('span', { className: 'content-rating-badge', text: ratingLabel }));
+    shownMeta.push(ratingLabel);
   }
   ui.detailPanel.appendChild(meta);
   // "Did not play last time" for the user's own stations (did-not-play.js).
@@ -248,13 +315,26 @@ export function openDetail(item, options = {}) {
     detailBestStream = createBestStreamStatus(item);
     if (detailBestStream) ui.detailPanel.appendChild(detailBestStream.node);
   }
-  if (item.tags && item.tags.length) {
-    const tagsHost = el('div', { className: 'detail-meta' });
-    for (const t of item.tags.slice(0, 12)) tagsHost.appendChild(el('span', { className: 'chip', text: t }));
-    ui.detailPanel.appendChild(tagsHost);
+  // Tags are labels, not buttons; nothing shown twice, nothing empty mounted.
+  if (item.__contentHidden === true) {
+    const notice = !isContentAllowed(item, getState().settings) && typeof item.description === 'string'
+      ? item.description.trim() : '';
+    if (notice) ui.detailPanel.appendChild(el('p', { className: 'detail-description', text: notice }));
+  } else {
+    const extra = detailTagsAndDescription(item, {
+      shown: shownMeta,
+      description: local ? computerCardSubtitle(item) : item.description,
+      local,
+    });
+    if (extra.tags.length) {
+      const tagsHost = el('div', { className: 'detail-meta detail-tags' });
+      for (const tag of extra.tags) tagsHost.appendChild(el('span', { className: 'detail-tag', text: tag }));
+      ui.detailPanel.appendChild(tagsHost);
+    }
+    if (extra.description) {
+      ui.detailPanel.appendChild(el('p', { className: 'detail-description', text: extra.description }));
+    }
   }
-  const description = local ? computerCardSubtitle(item) : item.description;
-  ui.detailPanel.appendChild(el('p', { className: 'detail-description', text: description || '' }));
 
   const actions = el('div', { className: 'detail-actions' });
   if (item.__contentHidden !== true) {
