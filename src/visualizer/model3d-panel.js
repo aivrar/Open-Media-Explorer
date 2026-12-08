@@ -16,14 +16,16 @@ import {
   MODEL3D_DANCES, MODEL3D_DANCE_ORDER, MODEL3D_MORPHS, MODEL3D_MORPH_ORDER, MODEL3D_STYLES, MODEL3D_STYLE_ORDER,
 } from './model3d-renderer.js';
 import { MODEL3D_RIG_MODES, MODEL3D_RIG_MODE_ORDER } from './model3d-rig.js';
-import { MODEL3D_QUICK_CHIPS, MODEL3D_SOURCE_LABELS } from './model3d-search.js';
+import { MODEL3D_PACK_MAX_MODELS, MODEL3D_QUICK_CHIPS, MODEL3D_SOURCE_LABELS } from './model3d-search.js';
 
 // Kept ASCII in the source: a star (empty, filled) and the remove cross.
 const STAR_EMPTY = String.fromCharCode(0x2606);
 const STAR_FULL = String.fromCharCode(0x2605);
 const CROSS = String.fromCharCode(0xd7);
 
-/** Most search results listed at once. */
+/** Most search results listed at once; My 3D Folder models past these are
+ *  all listed too (up to MODEL3D_PACK_MAX_MODELS), so the whole folder can
+ *  be browsed in the scrolling list. */
 export const MODEL3D_RESULTS_SHOWN = 12;
 
 const SHUFFLE_CHOICE = Object.freeze([VISUALIZER_3D_SHUFFLE, 'Shuffle']);
@@ -57,6 +59,7 @@ export const MODEL3D_TEXT = Object.freeze({
   poolTitle: 'Free-Flow: models from your last search. My 3D Models: only the models you added.',
   poolSearch: 'Free-Flow',
   poolSaved: (count) => `My 3D Models (${count})`,
+  poolSavedTitle: 'Only the models you saved with + Add or the star. The .glb files in My 3D Folder play in Free-Flow.',
   poolEmpty: 'No models added yet: Free-Flow is used until you add one.',
   bars: 'Change every',
   strength: 'Strength',
@@ -78,6 +81,13 @@ export const MODEL3D_TEXT = Object.freeze({
   userPackHint: 'Put your own .glb models in the models3d folder inside WorldMediaWindows-data',
   userPackNote: 'My 3D Folder: drop .glb files into WorldMediaWindows-data/models3d',
   userPackEmpty: 'No .glb files found in WorldMediaWindows-data/models3d yet.',
+  /** The note once the folder was read: `ready` of its `total` models are in Free-Flow. */
+  userPackCount: (total, ready) => {
+    if (!(total > 0)) return 'My 3D Folder: 0 .glb files found in WorldMediaWindows-data/models3d';
+    const models = `${total} model${total === 1 ? '' : 's'}`;
+    if (ready >= total) return `My 3D Folder: ${models} ready to shuffle (WorldMediaWindows-data/models3d)`;
+    return `My 3D Folder: ${ready} of ${models} in this search (WorldMediaWindows-data/models3d)`;
+  },
   rigNote: 'Applies to Animated models (Built-in, My 3D Folder or any rigged .glb).',
   groupLook: 'Appearance',
   groupStage: 'Stage & Blend',
@@ -176,6 +186,7 @@ export function buildModel3dPanel({ el, selectField, checkField, section }) {
   const morphField = selectField(MODEL3D_TEXT.morph, 'viz-3d-morph', MODEL3D_MORPH_CHOICES);
   morphField.field.setAttribute('title', MODEL3D_TEXT.morphTitle);
   const pool = segments(el, MODEL3D_TEXT.pool, MODEL3D_TEXT.poolTitle, [['search', MODEL3D_TEXT.poolSearch], ['saved', MODEL3D_TEXT.poolSaved(0)]], 'data-3d-pool');
+  pool.buttons[1].setAttribute('title', MODEL3D_TEXT.poolSavedTitle);
   const poolNote = el('p', 'viz-fx-note viz-3d-pool-note', { 'aria-live': 'polite' }, MODEL3D_TEXT.poolEmpty);
   poolNote.hidden = true;
   const placementField = selectField(MODEL3D_TEXT.placement, 'viz-3d-placement', MODEL3D_PLACEMENT_CHOICES);
@@ -348,6 +359,10 @@ export function showModel3dPanel(panel, view) {
   panel.rigNote.hidden = !(view.on && view.active && !view.activeAnimated);
   const sources = Array.isArray(view.sources) ? view.sources : [];
   panel.userPackNote.hidden = !sources.includes('user-pack');
+  const total = view.userPackTotal;
+  const packNote = Number.isInteger(total) && total >= 0
+    ? MODEL3D_TEXT.userPackCount(total, Math.max(0, Number(view.userPackReady) || 0)) : MODEL3D_TEXT.userPackNote;
+  if (panel.userPackNote.textContent !== packNote) panel.userPackNote.textContent = packNote;
   for (const button of panel.sourceButtons) {
     const id = button.getAttribute('data-3d-source');
     const picked = sources.includes(id);
@@ -392,11 +407,20 @@ export function showModel3dPanel(panel, view) {
   panel.searchNote.hidden = !note;
   if (panel.searchNote.textContent !== note) panel.searchNote.textContent = note;
   const savedIds = new Set(view.saved.map((model) => model.id));
-  const shown = view.results.slice(0, MODEL3D_RESULTS_SHOWN);
-  const resultsKey = JSON.stringify(shown.map((model) => [model.id, model.title, savedIds.has(model.id), model.animated === true]));
+  // The first MODEL3D_RESULTS_SHOWN results, then every further My 3D Folder
+  // one; each row keeps its index in view.results (Play, + Add).
+  const shown = [];
+  const most = MODEL3D_RESULTS_SHOWN + MODEL3D_PACK_MAX_MODELS;
+  view.results.forEach((model, index) => {
+    if (index < MODEL3D_RESULTS_SHOWN || (model?.source === 'user-pack' && shown.length < most)) shown.push(index);
+  });
+  const resultsKey = JSON.stringify(shown.map((index) => {
+    const model = view.results[index];
+    return [index, model.id, model.title, savedIds.has(model.id), model.animated === true];
+  }));
   if (resultsKey !== panel.shownResults) {
     panel.shownResults = resultsKey;
-    panel.results.replaceChildren(...shown.map((model, index) => row(el, model, index, savedIds, 'result')));
+    panel.results.replaceChildren(...shown.map((index) => row(el, view.results[index], index, savedIds, 'result')));
   }
   panel.results.hidden = shown.length === 0;
   const savedKey = JSON.stringify(view.saved.map((model) => [model.id, model.title, model.animated === true]));

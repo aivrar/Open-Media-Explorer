@@ -1382,6 +1382,8 @@ select.viz-select {
   .viz-panel { gap: 8px; padding-top: 6px; padding-bottom: calc(10px + var(--video-clearance)); }
   .viz-scene-options { max-height: none; overflow-y: visible; }
   .viz-clip-results { max-height: none; overflow-y: visible; }
+  /* A whole My 3D Folder lists hundreds of rows: that list keeps a scroll box. */
+  .viz-clip-results.viz-3d-results { max-height: 50vh; overflow-y: auto; }
   .viz-notice { padding: 8px; }
   .viz-notice-box { padding: 12px 14px; }
   .viz-start { bottom: 8px; padding: 6px 10px; }

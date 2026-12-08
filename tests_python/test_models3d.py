@@ -171,6 +171,44 @@ class FolderTests(unittest.TestCase):
         with mock.patch.object(Path, "resolve", escaping_resolve):
             self.assertIsNone(models3d.safe_model3d_file(root, "ok.glb"))
 
+    def test_a_big_folder_lists_every_model_up_to_500(self) -> None:
+        self.assertEqual(models3d.MAX_MODELS, 500)
+        root = self.make()
+        model = glb()
+        for index in range(260):
+            (root / f"model_{index:03d}.glb").write_bytes(model)
+        models = models3d.build_user_models3d_manifest(root)["models"]
+        self.assertEqual(len(models), 260, "more than the old 200")
+        self.assertEqual([m["file"] for m in models], [f"model_{index:03d}.glb" for index in range(260)])
+        for index in range(260, 520):
+            (root / f"model_{index:03d}.glb").write_bytes(model)
+        models = models3d.build_user_models3d_manifest(root)["models"]
+        self.assertEqual(len(models), 500, "at most MAX_MODELS")
+        self.assertEqual(models[-1]["file"], "model_499.glb")
+        self.assertEqual(len({m["id"] for m in models}), 500)
+
+    def test_a_manifest_of_hundreds_of_models_over_256_kb_is_read(self) -> None:
+        self.assertEqual(models3d.MAX_MANIFEST_BYTES, 1024 * 1024)
+        root = self.make()
+        model = glb()
+        entries = []
+        for index in range(450):
+            name = f"model_{index:03d}.glb"
+            (root / name).write_bytes(model)
+            entries.append({"file": name, "title": f"Named {index} " + "x" * 100, "tags": [f"tag{tag}" for tag in range(16)]})
+        text = json.dumps({"version": 1, "models": entries, "notes": "n" * 200_000})
+        self.assertGreater(len(text), 256 * 1024)
+        self.assertLess(len(text), models3d.MAX_MANIFEST_BYTES)
+        (root / "manifest.json").write_text(text, encoding="utf-8")
+        models = models3d.build_user_models3d_manifest(root)["models"]
+        self.assertEqual(len(models), 450)
+        self.assertTrue(all(m["title"].startswith("Named ") for m in models), "the manifest's titles, not the file names")
+        self.assertEqual(models[449]["tags"], [f"tag{tag}" for tag in range(16)])
+        (root / "manifest.json").write_text(json.dumps({"models": entries, "notes": "n" * (1024 * 1024)}), encoding="utf-8")
+        models = models3d.build_user_models3d_manifest(root)["models"]
+        self.assertEqual(len(models), 450, "a manifest over 1 MB is ignored; the loose files still show")
+        self.assertEqual(models[0]["title"], "Model 000")
+
 
 class RouteTests(unittest.TestCase):
     @classmethod
@@ -281,6 +319,20 @@ class RouteTests(unittest.TestCase):
             response, data = self.request("GET", path, self.headers())
             self.assertIn(response.status, {400, 403, 404}, path)
             self.assertNotEqual(response.getheader("Content-Type"), "model/gltf-binary", path)
+
+    def test_a_big_folder_is_listed_whole_over_the_route(self) -> None:
+        self.root.mkdir(parents=True)
+        model = glb()
+        for index in range(230):
+            (self.root / f"model_{index:03d}.glb").write_bytes(model)
+        response, data = self.request("GET", models3d.MODELS3D_MANIFEST_ROUTE, self.headers())
+        self.assertEqual(response.status, 200)
+        models = json.loads(data)["data"]["models"]
+        self.assertEqual(len(models), 230)
+        self.assertEqual(models[229]["id"], "user3d:model_229.glb")
+        response, data = self.request("GET", f"{models3d.MODELS3D_FILE_PREFIX}model_229.glb", self.headers())
+        self.assertEqual(response.status, 200)
+        self.assertEqual(data, model)
 
 
 if __name__ == "__main__":

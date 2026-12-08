@@ -31,7 +31,7 @@ import {
 import { BUILTIN_3D_MODELS } from './model3d-builtin.js';
 import { MODEL3D_BASE_SCALE, createModel3dRenderer } from './model3d-renderer.js';
 import {
-  isBundledModel3d, loadLocalModel3dFile, loadModel3dMesh, MODEL3D_CACHE_MAX, searchModels3d,
+  isBundledModel3d, loadLocalModel3dFile, loadModel3dMesh, MODEL3D_CACHE_MAX, MODEL3D_PACK_MAX_MODELS, searchModels3d,
 } from './model3d-search.js';
 import {
   MODEL3D_TEXT, buildModel3dPanel, model3dSummary, showModel3dPanel, wireModel3dPanel,
@@ -178,6 +178,10 @@ export function createModel3dController({
 
   let results = [];
   let queue = [];
+  // My 3D Folder: how many models it has (null until read) and how many of
+  // them the last search or refill gave Free-Flow (the query and Hide narrow it).
+  let userPackTotal = null;
+  let userPackReady = 0;
   let savedAt = -1;
   let builtinAt = -1;
   let active = null; // the card shown
@@ -492,10 +496,37 @@ export function createModel3dController({
     return pending?.then(() => (token === loadToken && on && !destroyed && canPlay() && queue.length ? nextModel({ automatic }) : false)) ?? Promise.resolve(false);
   }
 
-  function searchOptions(signal) {
+  /** With My 3D Folder chosen every one of its models is asked for (each
+   *  outside site is still asked for few: model3d-search.js). `counted`
+   *  receives the folder's model count. */
+  function searchOptions(signal, counted) {
     return {
-      sources: sources.slice(), query, hidden: hidden.slice(), limit: 24, signal,
+      sources: sources.slice(),
+      query,
+      hidden: hidden.slice(),
+      limit: sources.includes('user-pack') ? MODEL3D_PACK_MAX_MODELS : 24,
+      signal,
+      onUserPackTotal: counted,
     };
+  }
+  /** Whether `controller` is still the search or refill running. */
+  const isCurrent = (controller) => controller === searchAbort || controller === refillAbort;
+  /** The search options for `controller`, its folder count kept while it is current. */
+  function countedOptions(controller) {
+    let reported = false;
+    return {
+      options: searchOptions(controller.signal, (count) => {
+        if (isCurrent(controller) && !destroyed && Number.isInteger(count) && count >= 0) {
+          reported = true;
+          userPackTotal = count;
+        }
+      }),
+      reported: () => reported,
+    };
+  }
+  /** Notes how many My 3D Folder models `list` (a search's answer) gives Free-Flow. */
+  function countUserPack(list) {
+    userPackReady = list.reduce((count, card) => count + (card?.source === 'user-pack' ? 1 : 0), 0);
   }
   /** Free-Flow asks the search for more while the current model remains usable. */
   function refill() {
@@ -505,11 +536,17 @@ export function createModel3dController({
     const controller = typeof AbortController === 'function' ? new AbortController() : { signal: undefined, abort() {} };
     refillAbort = controller;
     stats.searches += 1;
+    const counted = countedOptions(controller);
     refillPending = Promise.resolve()
-      .then(() => (refillAbort === controller && !destroyed ? searchFn({ ...searchOptions(controller.signal), deps: deps.searchDeps }) : []))
+      .then(() => (refillAbort === controller && !destroyed ? searchFn({ ...counted.options, deps: deps.searchDeps }) : []))
       .then((list) => {
         if (refillAbort !== controller || destroyed) return false;
-        const fresh = (Array.isArray(list) ? list : []).filter((card) => !isHidden(card.id) && card.id !== active?.id);
+        if (sources.includes('user-pack') && !counted.reported()) userPackTotal = null;
+        const found = (Array.isArray(list) ? list : []).filter((card) => !isHidden(card.id));
+        countUserPack(found);
+        // Nothing listed yet (on with the saved sources): the list shows them too.
+        if (!results.length) results = found;
+        const fresh = found.filter((card) => card.id !== active?.id);
         queue = shuffled(fresh, random);
         if (!fresh.length) refillRetryAt = clock() + MODEL3D_SEARCH_RETRY_MS;
       }, () => {
@@ -769,6 +806,8 @@ export function createModel3dController({
     cancelSearches();
     results = [];
     queue = [];
+    userPackTotal = null;
+    userPackReady = 0;
     searchNote = '';
     refillRetryAt = -Infinity;
     persist({ visualizer3dSources: sources.slice() });
@@ -810,11 +849,14 @@ export function createModel3dController({
     searchNote = '';
     stats.searches += 1;
     render();
+    const counted = countedOptions(controller);
     return Promise.resolve()
-      .then(() => (searchAbort === controller && !destroyed ? searchFn({ ...searchOptions(controller.signal), deps: deps.searchDeps }) : results))
+      .then(() => (searchAbort === controller && !destroyed ? searchFn({ ...counted.options, deps: deps.searchDeps }) : results))
       .then((list) => {
         if (searchAbort !== controller || destroyed) return results;
+        if (sources.includes('user-pack') && !counted.reported()) userPackTotal = null;
         results = (Array.isArray(list) ? list : []).filter((card) => !isHidden(card.id));
+        countUserPack(results);
         searchNote = results.length ? '' : 'noResults';
         queue = shuffled(results, random);
         refillRetryAt = results.length ? -Infinity : clock() + MODEL3D_SEARCH_RETRY_MS;
@@ -889,6 +931,7 @@ export function createModel3dController({
     }
     queue = queue.filter((card) => card.id !== id);
     results = results.filter((card) => card.id !== id);
+    countUserPack(results);
     render();
     return nextModel();
   }
@@ -942,6 +985,8 @@ export function createModel3dController({
         cancelSearches();
         results = [];
         queue = [];
+        userPackTotal = null;
+        userPackReady = 0;
         searchNote = '';
         refillRetryAt = -Infinity;
       }
@@ -954,6 +999,7 @@ export function createModel3dController({
       if (active && isHidden(active.id)) clearActive();
       results = results.filter((card) => !isHidden(card.id));
       queue = queue.filter((card) => !isHidden(card.id));
+      countUserPack(results);
       setSources(settings.visualizer3dSources);
       setChoice('style', settings.visualizer3dStyle);
       setChoice('dance', settings.visualizer3dDance);
@@ -1008,6 +1054,8 @@ export function createModel3dController({
       sources,
       saved,
       results,
+      userPackTotal,
+      userPackReady,
       searching,
       searchNote: searchNoteText(),
       active: on ? active : null,
@@ -1112,6 +1160,8 @@ export function createModel3dController({
     get hidden() { return hidden; },
     get results() { return results; },
     get queue() { return queue; },
+    /** My 3D Folder's model count (null until read). */
+    get userPackTotal() { return userPackTotal; },
     get active() { return active; },
     get mesh() { return mesh; },
     get loading() { return loading; },

@@ -73,6 +73,18 @@ export function resamplePeaks(peaks, barCount) {
   return out;
 }
 
+/**
+ * The furthest point a click or drag on a seek bar may land. Dropping the
+ * playhead on the very end makes the file finish at once and the queue jump
+ * to the next one, so a pointer at the right edge stops a little short: one
+ * second on a normal track, a tenth of the length on a very short clip.
+ */
+export function interactiveSeekLimit(total) {
+  const length = Number(total);
+  if (!Number.isFinite(length) || !(length > 0)) return 0;
+  return Math.max(0, length - Math.min(1, length * 0.1));
+}
+
 export function snapChapterRatio(ratio, duration, chapters, widthPx, { snap = true } = {}) {
   const clamped = Math.max(0, Math.min(1, ratio));
   const free = { ratio: clamped, time: clamped * duration, snappedChapter: null };

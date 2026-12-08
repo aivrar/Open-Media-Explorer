@@ -1,4 +1,4 @@
-import{c as he,f as me,l as ye,s as _e}from"./connection-evidence-DBOtNJO9.js";import{i as K,n as we,o as ee,t as ve}from"./item-model-CIm2N40l.js";import{a as be}from"./catalog-client-BnW6wlyV.js";var P="media-ccc",ir="media.ccc.de",cr=["video","audio","tv","radio"],F=Object.freeze({maxConcurrent:2,minIntervalMs:500}),Ee="https://api.media.ccc.de/public/events/recent",re="https://api.media.ccc.de/public/events",Ae="https://media.ccc.de/graphql",xe="https://streaming.media.ccc.de/streams/v2.json",Ce=`
+import{c as he,f as me,l as ye,s as _e}from"./connection-evidence-CAJ2zz46.js";import{i as K,n as we,o as ee,t as ve}from"./item-model-CIm2N40l.js";import{a as be}from"./catalog-client-BnW6wlyV.js";var P="media-ccc",ir="media.ccc.de",cr=["video","audio","tv","radio"],F=Object.freeze({maxConcurrent:2,minIntervalMs:500}),Ee="https://api.media.ccc.de/public/events/recent",re="https://api.media.ccc.de/public/events",Ae="https://media.ccc.de/graphql",xe="https://streaming.media.ccc.de/streams/v2.json",Ce=`
 query WorldMediaLectureSearch($query: String!, $page: Int!) {
   lectureSearch(query: $query, page: $page) {
     guid

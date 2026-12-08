@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.35. Learn to install the app, browse ten public sources,
+It covers version 0.2.36. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,20 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.35
+## New in 0.2.16 to 0.2.36
+
+- **Waveform seekbar drag-to-end stability & stutter fix (Issue #6) & Visualizer 3D Overlays My 3D Folder full shuffle, count, and scrollable list (v0.2.36):**
+  Clamped interactive waveform/seekbar clicks and drags 1 second short of the
+  end (10% on clips under 10s) across the bottom player bar waveform, Now
+  Playing wide waveform, and plain range slider; previewed smoothly during drag
+  with one clean seek on release (eliminating the ~0.5s record-skip stutter);
+  and held natural `ended` events firing mid-drag so scrubbing near the end
+  never falls off the cliff into the next file. Raised local `My 3D Folder`
+  capacity to 500 models / 1 MB manifest, included every folder model in
+  Free-Flow shuffle instead of slicing off the first 24 while keeping online
+  sources polite at 24 each, displayed all folder models in the scrollable
+  results list (even in short windows), showed the live folder model count
+  under the source pills, and clarified the `My 3D Models (0)` tooltip.
 
 - **Audiobook Resume/Bookmark button stability, Rename Playlist cursor fix & single-folder Local Media rescan thumbnail stability (v0.2.35):**
   Moved the conditional **Resume** button to the right of **+ Bookmark** and
@@ -324,8 +337,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.35.md) |
-[Full release history (v0.2.35 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.36.md) |
+[Full release history (v0.2.36 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -346,7 +359,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.35 back to v0.1.2.
+  v0.2.36 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

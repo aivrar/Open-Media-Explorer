@@ -240,7 +240,8 @@ test('in the player bar: live radio never shows a seek bar, a playlist MP3 liste
   clickSeek(182);
   assert.equal(audio.currentTime, 82, 'clicking 3 s behind jumps cleanly');
 
-  // Dragging across the waveform tracks pointermove and releases __seeking even if only lostpointercapture fires.
+  // Dragging across the waveform previews on pointermove, seeks once on release,
+  // and releases __seeking even if only lostpointercapture fires.
   const dragDown = new Event('pointerdown', { cancelable: true });
   dragDown.button = 0;
   dragDown.pointerId = 9;
@@ -251,16 +252,19 @@ test('in the player bar: live radio never shows a seek bar, a playlist MP3 liste
   dragMove.pointerId = 9;
   dragMove.clientX = 196;
   elements['player-seek'].dispatchEvent(dragMove);
-  assert.equal(audio.currentTime, 96);
+  assert.equal(audio.currentTime, 90, 'a drag move previews without seeking the playing file');
+  assert.equal(elements['player-seek'].value, '96', 'the slider follows the drag');
+  assert.equal(elements['player-time'].textContent, '1:36', 'the clock follows the drag');
   const touchStart = new Event('touchstart', { cancelable: true });
   elements['player-seek'].dispatchEvent(touchStart);
   assert.equal(touchStart.defaultPrevented, true, 'waveform touchstart suppresses native range touch double-seek');
   elements['player-seek'].value = '140';
   elements['player-seek'].dispatchEvent(new Event('input'));
-  assert.equal(audio.currentTime, 96, 'active waveform pointer gesture ignores competing native input');
+  assert.equal(audio.currentTime, 90, 'active waveform pointer gesture ignores competing native input');
   const lost = new Event('lostpointercapture');
   lost.pointerId = 9;
   elements['player-seek'].dispatchEvent(lost);
+  assert.equal(audio.currentTime, 96, 'the release makes the one real seek to the last drag position');
   assert.equal(audio.__seeking, false, 'lostpointercapture clears seeking state');
   audio.currentTime = 98;
   audio.emit('timeupdate');

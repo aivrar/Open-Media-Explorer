@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlayerWaveform, resamplePeaks, snapChapterRatio, syntheticWaveformPeaks } from '../src/lib/player-waveform.js';
+import { createPlayerWaveform, interactiveSeekLimit, resamplePeaks, snapChapterRatio, syntheticWaveformPeaks } from '../src/lib/player-waveform.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
 const settle = () => new Promise(setImmediate);
@@ -325,4 +325,13 @@ test('auto-created hover card portals to doc.body in fixed coordinates and detac
   wf.destroy();
   assert.equal(body.children.length, 0);
   assert.equal(card.hidden, true);
+});
+
+test('interactive seeks stop short of the end without going negative on short clips', () => {
+  assert.equal(interactiveSeekLimit(180), 179);
+  assert.equal(interactiveSeekLimit(10), 9);
+  assert.ok(Math.abs(interactiveSeekLimit(3) - 2.7) < 1e-9);
+  assert.ok(Math.abs(interactiveSeekLimit(1) - 0.9) < 1e-9);
+  assert.ok(Math.abs(interactiveSeekLimit(0.2) - 0.18) < 1e-9);
+  for (const bad of [0, -5, Number.NaN, Infinity, undefined, null]) assert.equal(interactiveSeekLimit(bad), 0);
 });

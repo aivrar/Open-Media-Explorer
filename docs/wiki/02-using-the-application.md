@@ -82,6 +82,11 @@ runs out, the title narrows first, followed by the meter, the time, the
 **Record** label and the second **EQ** line. The bar uses two rows if it still
 needs room. Use the collapse button on the bar to tuck it down to a slim strip
 when you want extra vertical space, and click it again to restore the full bar.
+Dragging the bottom player bar waveform, the Now Playing wide waveform, or the
+plain range slider previews smoothly during the drag, commits one clean seek on
+release, clamps clicks and drags 1 second short of the end (10% on clips under
+10s), and holds natural track-end transitions while dragging so scrubbing near
+the end never stutters or skips into the next file.
 Point at **Record** to see why it is unavailable. If **Recorder**
 is off, the hint points to **Settings > Capture & storage**. **Record audio**,
 **Record video** and **Stop recording** share the same button. The recording
@@ -758,7 +763,9 @@ Surf TV Static, and Bar-Locked Clip Loops), 3D Overlays (with 32-bone GPU
 rigged dance routines, 16 selectable dances plus Live Mix and Hardstyle Mix,
 independent multi-dancer choreography across multi-copy formations and
 2-person `.glb` rigs, non-obtrusive Scale/Placement/Blend stage controls,
-bundled rigged Built-in models, and local `My 3D Folder` support), One-Click
+bundled rigged Built-in models, and local `My 3D Folder` support for up to 500
+models with full-folder Free-Flow shuffle, live folder count, and a scrollable
+model list), One-Click
 Shows & `OME-SHOW-1:` share codes, **The Conductor** build-up/drop choreography,
 beat-aware In-Scene Track Toast, clean Fullscreen (`F` / double-click) with
 quantized VJ Stage shortcuts (`N`/`P`/`C`/`O`/`X`/`M`/`H`/`S`/`?`, `T` Tap

@@ -26,6 +26,7 @@ import {
   getAudioSignal, getComputerLevellingDetails, getCurrentItem as appCurrentItem,
   getNowPlaying as appNowPlaying, getCurrentPart, getPlaybackActionCount, isBrowserLeadingBar as appIsBrowserLeadingBar,
   getCurrentPlaybackPosition, isComputerPlaybackConverted, isMediaAdvancing, isPlayerSilent, seekToPosition,
+  beginSeekScrub, endSeekScrub,
 } from '../lib/player.js';
 import { addBookBookmark, listBookBookmarks, onBookBookmarksChange, removeBookBookmark } from '../lib/book-bookmarks.js';
 import { onBookNotesChange, readBookNote } from '../lib/book-notes.js';
@@ -61,7 +62,7 @@ import {
   DEFAULT_METER_APPEARANCE, METER_BAND_OPTIONS, METER_PALETTE_OPTIONS, METER_STYLE_OPTIONS, createPlayerMeter,
   meterAppearanceFromSettings, meterPaletteSwatch, meterStyleId,
 } from '../lib/player-meter.js';
-import { createPlayerWaveform } from '../lib/player-waveform.js';
+import { createPlayerWaveform, interactiveSeekLimit } from '../lib/player-waveform.js';
 import { fmtTime, seekArrowKey } from '../lib/player-ui.js';
 import { MEDIA_ADVANCING_EVENT, playClock as appPlayClock } from '../lib/play-clock.js';
 import { COPIED_LABEL, COPIED_MS, COPY_FAILED, COPY_LABEL } from '../lib/copy-labels.js';
@@ -377,6 +378,8 @@ function defaultDeps() {
     getPlaybackPosition: getCurrentPlaybackPosition,
     getPlaybackSession: null,
     seekToPosition,
+    beginSeekScrub,
+    endSeekScrub,
     listBookBookmarks,
     addBookBookmark,
     removeBookBookmark,
@@ -1376,7 +1379,41 @@ export function mountNowPlaying(host, options = {}) {
   let wfLastSnappedTime = null;
   let wfScrubbing = false;
 
+  // One click-drag on the wide waveform. A press seeks at once; moving only
+  // previews, and the release makes the one real seek, so dragging makes no
+  // stuttering burst of seeks and the player holds a file that reaches its
+  // end mid-drag instead of jumping to the next one.
+  let wfDrag = null;
+
+  function startWideDrag(target) {
+    if (wfDrag) endWideDrag(false);
+    const release = (event) => finishWideSeek(event);
+    doc?.addEventListener?.('pointerup', release, true);
+    doc?.addEventListener?.('pointercancel', release, true);
+    wfDrag = {
+      itemKey: wfItemKey, target, committed: target,
+      unlisten: () => {
+        doc?.removeEventListener?.('pointerup', release, true);
+        doc?.removeEventListener?.('pointercancel', release, true);
+      },
+    };
+    deps.beginSeekScrub?.();
+  }
+
+  function endWideDrag(commit) {
+    const drag = wfDrag;
+    if (!drag) return;
+    wfDrag = null;
+    drag.unlisten();
+    const canCommit = Boolean(commit && drag.itemKey === wfItemKey && wideVisible && !wfSeek.disabled);
+    if (canCommit && drag.target !== drag.committed) {
+      deps.seekToPosition(drag.target);
+    }
+    deps.endSeekScrub?.(canCommit ? { commit: true, target: drag.target } : { commit: false });
+  }
+
   function resetWideScrub() {
+    endWideDrag(false);
     const id = wfPointerId;
     wfPointerId = null;
     wfLastX = null;
@@ -1495,6 +1532,7 @@ export function mountNowPlaying(host, options = {}) {
     }
     const wf = ensureWideWaveform();
     const hasDuration = info.duration > 0;
+    if (!hasDuration) resetWideScrub();
     wfDurationSec = info.duration;
     wfSeek.disabled = !hasDuration;
     wfSeek.min = '0';
@@ -1518,17 +1556,24 @@ export function mountNowPlaying(host, options = {}) {
     const rawRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const resolved = wideWaveform?.resolveSeekRatio?.(rawRatio, { shiftKey: Boolean(e.shiftKey) });
     const ratio = resolved ? resolved.ratio : rawRatio;
-    const target = Math.max(0, Math.min(total, resolved ? resolved.time : ratio * total));
+    // The right edge stops just short of the end (see interactiveSeekLimit).
+    const target = Math.max(0, Math.min(interactiveSeekLimit(total), resolved ? resolved.time : ratio * total));
     if (!force && resolved?.snappedChapter && wfLastSnappedTime === target) return true;
     if (!force && !resolved?.snappedChapter && wfLastSnappedTime === null
       && wfLastX !== null && Math.abs(e.clientX - wfLastX) < 0.5) return true;
+    if (!force && !wfDrag) return false;
     wfLastX = e.clientX;
     wfLastSnappedTime = resolved?.snappedChapter ? target : null;
     wfScrubbing = true;
     wfSeek.value = String(target);
     setText(wfCurrent, fmtTime(target));
     wideWaveform?.setState({ enabled: true, position: target, total });
-    deps.seekToPosition(target);
+    if (force) {
+      startWideDrag(target);
+      deps.seekToPosition(target);
+      if (!wfDrag) return false;
+    }
+    if (wfDrag) wfDrag.target = target;
     return true;
   }
 
@@ -1568,6 +1613,8 @@ export function mountNowPlaying(host, options = {}) {
     deps.seekToPosition(target);
   });
   const finishWideSeek = (e) => {
+    if (wfPointerId !== null && e?.pointerId != null && e.pointerId !== wfPointerId) return;
+    endWideDrag(e?.type !== 'pointercancel');
     if (wfPointerId === null || e?.pointerId == null || e.pointerId === wfPointerId) {
       const id = wfPointerId;
       wfPointerId = null;
@@ -1588,6 +1635,7 @@ export function mountNowPlaying(host, options = {}) {
   listen(wfSeek, 'lostpointercapture', finishWideSeek);
   listen(wfSeek, 'blur', finishWideSeek);
   stops.push(() => {
+    endWideDrag(false);
     setWideMediaWatch(false);
     setAppWideWaveform(false);
     wideWaveform?.destroy?.();

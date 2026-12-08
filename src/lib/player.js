@@ -38,7 +38,7 @@ import { loudnessStatus, manualLoudness, watchLoudness } from './loudness-schedu
 import { createAudioEngine } from './audio-engine.js';
 import { createAudioSignal } from './audio-signal.js';
 import { normalizeVisualizerAudioTap } from './visualizer-settings.js';
-import { createPlayerWaveform } from './player-waveform.js';
+import { createPlayerWaveform, interactiveSeekLimit } from './player-waveform.js';
 import { listBookBookmarks, onBookBookmarksChange } from './book-bookmarks.js';
 import {
   browserAction, getBrowserSourceKey, getBrowserState, getBrowserTimeline, isBrowserAudible,
@@ -441,6 +441,47 @@ function cancelPendingResolution(reason = 'Playback selection changed') {
   if (controller && !controller.signal.aborted) {
     controller.abort(new DOMException(reason, 'AbortError'));
   }
+}
+
+// A click-drag on a seek bar (bottom bar or Now Playing) is under way. The
+// playhead only moves when the button is let go, so a file that reaches its
+// own end meanwhile waits for the release instead of jumping to the next one.
+let seekScrubs = 0;
+let heldScrubEnd = null;
+let cancelBarScrub = null;
+
+export function beginSeekScrub() {
+  seekScrubs += 1;
+}
+
+export function endSeekScrub(options = null) {
+  if (seekScrubs > 0) seekScrubs -= 1;
+  if (seekScrubs > 0 || !heldScrubEnd) return;
+  const { el, finish, generation } = heldScrubEnd;
+  heldScrubEnd = null;
+  if (playback.generation !== generation || el !== getActiveEl()) return;
+  const rawDuration = computerPlayback ? computerDuration(el) : Number(el.duration);
+  const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 0;
+  const endMargin = Math.min(0.05, duration * 0.05);
+  let position = computerPlayback ? computerPosition(el) : Number(el.currentTime);
+  const commitTarget = options?.commit === true && Number.isFinite(options.target) ? options.target : null;
+  if (commitTarget != null && duration > 0 && commitTarget < duration - endMargin
+      && !(position < duration - endMargin) && !el.error) {
+    seekFromControls(el, commitTarget);
+    position = computerPlayback ? computerPosition(el) : Number(el.currentTime);
+  }
+  if (duration > 0 && position < duration - endMargin) {
+    // The release moved the playhead back from the end: carry on playing.
+    if (!playSession.userPaused && !el.error) attemptMediaPlay(el).catch(() => {});
+    return;
+  }
+  finish();
+}
+
+function holdEndDuringScrub(el, finish) {
+  if (seekScrubs <= 0) return false;
+  heldScrubEnd = { el, finish, generation: playback.generation };
+  return true;
 }
 
 let playerWaveform = null;
@@ -1129,7 +1170,10 @@ function syncPlaybackUi(reason = 'sync') {
       noteTimeline('on-demand');
     } else noteTimeline();
     // Live: the time played, never the stream's own position.
-    setClockText(elements.time, fmtTime(timeline.live ? playedSeconds() : position));
+    // While the seek bar is dragged the clock follows the pointer.
+    const shownPosition = el.__seeking && Number.isFinite(Number(elements.seek.value))
+      ? Number(elements.seek.value) : position;
+    setClockText(elements.time, fmtTime(timeline.live ? playedSeconds() : shownPosition));
     const withLength = timeline.seekable;
     // A live stream (internet radio, live TV) cannot be moved along: its
     // seek bar and the empty length beside it are not shown. They keep their
@@ -1915,6 +1959,7 @@ function bindMediaEvents(el, generation, onHlsReady) {
     pausedNow();
   });
   const onEnded = owned(() => {
+    if (holdEndDuringScrub(el, onEnded)) return;
     if (el === elements.video) maybeRevealVideoVeil();
     const prepared = readyComputerStandby(el);
     if (prepared) {
@@ -2035,6 +2080,8 @@ function bindMediaEvents(el, generation, onHlsReady) {
 let hlsStartupBuffer = null;
 
 function invalidatePlaybackOwnership() {
+  heldScrubEnd = null;
+  cancelBarScrub?.();
   hlsStartupBuffer?.abort();
   hlsStartupBuffer = null;
   discardComputerStandby();
@@ -3481,9 +3528,44 @@ function bindControls() {
     }
     seekArrowKey(event, el && !computerPlayback?.finished ? computerPosition(el) : undefined);
   });
+  cancelBarScrub?.();
   let waveformPointerId = null;
   let waveformLastX = null;
   let waveformLastSnappedTime = null;
+  // One click-drag on the bar: where it started, and where the playhead
+  // should land when the button is let go. A press seeks at once; moving
+  // only previews (waveform, slider and clock), so a drag makes no
+  // stuttering burst of seeks and never lands on the very end of the file.
+  let barScrub = null;
+  const startBarScrub = (el, { committed = null, target = null } = {}) => {
+    if (barScrub) finishBarScrub(false);
+    // A release outside the bar still ends the drag.
+    const doc = elements.seek.ownerDocument;
+    const release = (event) => finishSeek(event);
+    doc?.addEventListener?.('pointerup', release, true);
+    doc?.addEventListener?.('pointercancel', release, true);
+    barScrub = {
+      el, item: currentItem, generation: playback.generation, target, committed,
+      unlisten: () => {
+        doc?.removeEventListener?.('pointerup', release, true);
+        doc?.removeEventListener?.('pointercancel', release, true);
+      },
+    };
+    beginSeekScrub();
+  };
+  const finishBarScrub = (commit) => {
+    const scrub = barScrub;
+    if (!scrub) return;
+    barScrub = null;
+    scrub.unlisten();
+    const el = getActiveEl();
+    const canCommit = Boolean(commit && scrub.target != null && el === scrub.el
+      && currentItem === scrub.item && playback.generation === scrub.generation && !el.error);
+    if (canCommit && scrub.target !== scrub.committed) {
+      seekFromControls(el, scrub.target);
+    }
+    endSeekScrub(canCommit ? { commit: true, target: scrub.target } : { commit: false });
+  };
   const seekWaveformPointer = (e, force = false) => {
     const el = getActiveEl();
     if (!el) return false;
@@ -3494,20 +3576,33 @@ function bindControls() {
     const rawRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const resolved = playerWaveform?.resolveSeekRatio?.(rawRatio, { shiftKey: Boolean(e.shiftKey) });
     const ratio = resolved ? resolved.ratio : rawRatio;
-    const target = Math.max(0, Math.min(total, resolved ? resolved.time : ratio * total));
+    const target = Math.max(0, Math.min(interactiveSeekLimit(total), resolved ? resolved.time : ratio * total));
     if (!force && resolved?.snappedChapter && waveformLastSnappedTime === target) return true;
     if (!force && !resolved?.snappedChapter && waveformLastSnappedTime === null &&
         waveformLastX !== null && Math.abs(e.clientX - waveformLastX) < 0.5) return true;
+    if (!force && (!barScrub || barScrub.el !== el)) return false;
     waveformLastX = e.clientX;
     waveformLastSnappedTime = resolved?.snappedChapter ? target : null;
     el.__seeking = true;
     elements.seek.value = String(target);
+    setClockText(elements.time, fmtTime(target));
     playerWaveform?.setState({ enabled: true, position: target, total });
-    seekFromControls(el, target);
+    if (force) {
+      startBarScrub(el, { committed: target, target });
+      seekFromControls(el, target);
+      if (!barScrub) return false;
+    }
+    if (barScrub) barScrub.target = target;
     return true;
   };
   elements.seek.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.isPrimary === false || elements.seek.disabled || !elements.seek.classList.contains('is-waveform')) return;
+    if (e.button !== 0 || e.isPrimary === false || elements.seek.disabled) return;
+    if (!elements.seek.classList.contains('is-waveform')) {
+      // The plain slider drags natively; its moves arrive as 'input'.
+      const el = getActiveEl();
+      if (el) startBarScrub(el);
+      return;
+    }
     if (!seekWaveformPointer(e, true)) return;
     e.preventDefault();
     elements.seek.focus?.({ preventScroll: true });
@@ -3538,22 +3633,38 @@ function bindControls() {
       return;
     }
     el.__seeking = true;
-    const target = +e.target.value;
+    let target = +e.target.value;
     const total = Number(elements.seek.max) || (Number.isFinite(el.duration) ? el.duration : 0);
+    const dragging = barScrub?.el === el;
+    if (dragging && total > 0 && target > interactiveSeekLimit(total)) {
+      target = interactiveSeekLimit(total);
+      elements.seek.value = String(target);
+    }
     if (elements.seek.classList.contains('is-waveform')) {
       playerWaveform?.setState({ enabled: true, position: target, total });
     }
+    if (dragging) {
+      // A slider drag previews; the release makes the one real seek.
+      barScrub.target = target;
+      setClockText(elements.time, fmtTime(target));
+      return;
+    }
     seekFromControls(el, target);
   });
+  const releaseWaveformPointer = () => {
+    const id = waveformPointerId;
+    waveformPointerId = null;
+    waveformLastX = null;
+    waveformLastSnappedTime = null;
+    try {
+      if (id !== null && elements.seek.hasPointerCapture?.(id)) elements.seek.releasePointerCapture?.(id);
+    } catch {}
+  };
   const finishSeek = (e) => {
+    if (waveformPointerId !== null && e?.pointerId != null && e.pointerId !== waveformPointerId) return;
+    finishBarScrub(e?.type !== 'pointercancel');
     if (waveformPointerId === null || e?.pointerId == null || e.pointerId === waveformPointerId) {
-      const id = waveformPointerId;
-      waveformPointerId = null;
-      waveformLastX = null;
-      waveformLastSnappedTime = null;
-      try {
-        if (id !== null && elements.seek.hasPointerCapture?.(id)) elements.seek.releasePointerCapture?.(id);
-      } catch {}
+      releaseWaveformPointer();
     }
     if (browserSeeking) {
       browserSeeking = false;
@@ -3566,6 +3677,13 @@ function bindControls() {
     }
     const el = getActiveEl();
     if (el) el.__seeking = false;
+    if (elements.audio) elements.audio.__seeking = false;
+    if (elements.standby) elements.standby.__seeking = false;
+    if (elements.video) elements.video.__seeking = false;
+  };
+  cancelBarScrub = () => {
+    finishBarScrub(false);
+    releaseWaveformPointer();
     if (elements.audio) elements.audio.__seeking = false;
     if (elements.standby) elements.standby.__seeking = false;
     if (elements.video) elements.video.__seeking = false;

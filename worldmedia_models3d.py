@@ -34,8 +34,9 @@ MODELS3D_DIRNAME = "models3d"
 MODELS3D_MANIFEST_ROUTE = "/api/v1/models3d/manifest"
 MODELS3D_FILE_PREFIX = "/api/v1/models3d/"
 MAX_MODEL3D_FILE_BYTES = 25 * 1024 * 1024
-MAX_MANIFEST_BYTES = 256 * 1024
-MAX_MODELS = 200
+# Room for a big folder: 500 models (a 123-model manifest is about 45 KB).
+MAX_MANIFEST_BYTES = 1024 * 1024
+MAX_MODELS = 500
 MANIFEST_FILENAME = "manifest.json"
 FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}\.glb$")
 _RESERVED_WINDOWS_NAMES = frozenset(

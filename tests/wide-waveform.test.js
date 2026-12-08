@@ -158,7 +158,7 @@ class TabFakeEl extends EventTarget {
 }
 
 function nowPlayingHarness({
-  item = null, playing = true, settings = {}, playbackPosition = null,
+  item = null, playing = true, settings = {}, playbackPosition = null, deps: extraDeps = {},
 } = {}) {
   const busMap = new Map();
   const bus = {
@@ -248,6 +248,7 @@ function nowPlayingHarness({
     listBookBookmarks: () => [],
     onBookBookmarksChange: () => () => {},
     readBookResumeByKey: () => null,
+    ...extraDeps,
   });
   return {
     view, appEl, playerSeekEl, doc, docListeners, win, bus, state, seeks,
@@ -814,4 +815,74 @@ test('wide waveform CSS and HTML link preserve hygiene, full-width stability, vi
   assert.match(css, /\.waveform-hover-card\.is-fixed \{[^}]*position: fixed;/);
   assert.equal(NOW_PLAYING_OPTIONS_TEXT.wideWaveform, 'Full-width waveform');
   assert.equal(NOW_PLAYING_OPTIONS_TEXT.showSurprise, 'Show Surprise me');
+});
+
+test('dragging the Now Playing wide waveform to the right edge previews, seeks once on release, and stops short of the end', (t) => {
+  const track = makeComputerItem({ id: 'edge-track', kind: 'audio', ext: 'mp3', title: 'Edge', duration: 180 });
+  const scrubs = [];
+  const h = nowPlayingHarness({
+    item: track,
+    playing: true,
+    playbackPosition: { itemId: track.id, position: 30, duration: 180 },
+    settings: { nowPlayingWideWaveform: true },
+    deps: {
+      beginSeekScrub: () => scrubs.push('begin'),
+      endSeekScrub: () => scrubs.push('end'),
+    },
+  });
+  t.after(() => h.view.destroy());
+  const { wfSeek, wfCurrent } = h.view.parts;
+  const pointer = (type, clientX, pointerId = 5) => wfSeek.dispatchEvent(Object.assign(new Event(type), {
+    button: 0, isPrimary: true, clientX, pointerId, shiftKey: true,
+  }));
+  const listeners = h.docListenerCount();
+
+  // A click on the right edge lands one second short of the end.
+  pointer('pointerdown', 640);
+  assert.deepEqual(h.seeks, [179]);
+  assert.deepEqual(scrubs, ['begin']);
+  pointer('pointerup', 640);
+  assert.deepEqual(h.seeks, [179], 'a click is one seek');
+  assert.deepEqual(scrubs, ['begin', 'end']);
+
+  // A drag past the edge previews without seeking, then seeks once on release.
+  pointer('pointerdown', 320, 6);
+  assert.deepEqual(h.seeks, [179, 90]);
+  for (const x of [400, 600, 639, 700, 900]) pointer('pointermove', x, 6);
+  assert.deepEqual(h.seeks, [179, 90], 'moves do not seek the playing file');
+  assert.equal(Number(wfSeek.value), 179);
+  assert.equal(wfCurrent.textContent, '2:59');
+  assert.equal(h.docListenerCount(), listeners + 2, 'a release outside the bar is watched');
+  pointer('pointerup', 900, 6);
+  assert.deepEqual(h.seeks, [179, 90, 179], 'one real seek on release, short of the end');
+  assert.equal(h.docListenerCount(), listeners);
+  assert.deepEqual(scrubs, ['begin', 'end', 'begin', 'end']);
+
+  // A cancelled drag keeps the press position and still ends the scrub.
+  pointer('pointerdown', 160, 7);
+  pointer('pointermove', 900, 7);
+  pointer('pointercancel', 900, 7);
+  assert.deepEqual(h.seeks, [179, 90, 179, 45]);
+  assert.equal(scrubs.at(-1), 'end');
+
+  // A track change mid-drag drops the drag without seeking the new track.
+  pointer('pointerdown', 320, 8);
+  pointer('pointermove', 900, 8);
+  const next = makeComputerItem({ id: 'edge-next', kind: 'audio', ext: 'mp3', title: 'Next', duration: 200 });
+  h.state.item = next;
+  h.state.position = { itemId: next.id, position: 0, duration: 200 };
+  h.bus.emit('current-item', next);
+  pointer('pointerup', 900, 8);
+  assert.deepEqual(h.seeks, [179, 90, 179, 45, 90]);
+  assert.equal(scrubs.filter((s) => s === 'begin').length, scrubs.filter((s) => s === 'end').length);
+
+  // An unrelated second pointer lifting mid-drag does not abort the active drag,
+  // and destroying the view mid-drag cleans up document listeners and ends the scrub.
+  pointer('pointerdown', 320, 9);
+  pointer('pointermove', 640, 9);
+  pointer('pointerup', 100, 99);
+  assert.equal(h.docListenerCount(), listeners + 2, 'unrelated pointerup leaves active drag intact');
+  h.view.destroy();
+  assert.equal(h.docListenerCount(), 0, 'destroy cleans up active drag and view listeners');
+  assert.equal(scrubs.filter((s) => s === 'begin').length, scrubs.filter((s) => s === 'end').length, 'destroy balances begin/end scrub');
 });

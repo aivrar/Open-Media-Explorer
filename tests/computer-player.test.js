@@ -511,6 +511,202 @@ test('Computer files use the global player and in-memory queue', async (t) => {
     player.stop();
   });
 
+  await t.test('dragging the waveform to the right edge stops short of the end and never jumps to the next file', async () => {
+    player.stop();
+    const first = entry('drag-edge-first', { folder: 'music' });
+    const second = entry('drag-edge-second', { folder: 'music' });
+    for (const row of [first, second]) answers.set(row.id, () => response({ ...media(row.id), entry: row }));
+    await playComputerEntries([first, second], 0);
+    await settle();
+    const seek = elements['player-seek'];
+    metadata(audio, 180);
+    audio.currentTime = 165;
+    audio.emit('timeupdate');
+    await settle();
+    assert.equal(standby.src, media(second.id).url, 'the next track is prepared for a gapless start');
+    standby.readyState = 4;
+    standby.emit('canplaythrough');
+    seek.classList.add('is-waveform');
+    const originalRect = seek.getBoundingClientRect;
+    seek.getBoundingClientRect = () => ({ left: 0, right: 300, width: 300 });
+    const pointer = (type, clientX, extra = {}) => {
+      const event = new Event(type, { cancelable: true });
+      Object.assign(event, { button: 0, pointerId: 21, clientX, ...extra });
+      seek.dispatchEvent(event);
+      return event;
+    };
+    const seeks = [];
+    let time = audio.currentTime;
+    Object.defineProperty(audio, 'currentTime', {
+      configurable: true,
+      get: () => time,
+      set: (value) => { time = value; seeks.push(value); },
+    });
+    const restore = () => {
+      delete audio.currentTime;
+      audio.currentTime = time;
+      seek.getBoundingClientRect = originalRect;
+      seek.classList.remove('is-waveform');
+    };
+    try {
+    // A click right on the edge lands one second short of the end.
+    pointer('pointerdown', 300);
+    assert.deepEqual(seeks, [179]);
+    pointer('pointerup', 300);
+    assert.deepEqual(seeks, [179], 'a click is one seek');
+    assert.equal(currentId(), 'computer:' + first.id);
+
+    // A drag previews on every move and seeks once, on release, short of the end.
+    audio.currentTime = 100;
+    seeks.length = 0;
+    pointer('pointerdown', 150);
+    assert.deepEqual(seeks, [90]);
+    for (const x of [200, 260, 299, 340, 420]) pointer('pointermove', x);
+    assert.deepEqual(seeks, [90], 'moves do not seek the playing file');
+    assert.equal(Number(seek.value), 179, 'the slider stops short of the end');
+    assert.equal(elements['player-time'].textContent, '2:59');
+    // The file reaching its own end while the button is still held waits for the release.
+    ended(audio);
+    await settle();
+    assert.equal(currentId(), 'computer:' + first.id, 'no jump to the next file mid-drag');
+    assert.equal(standby.paused, true, 'the prepared next file stays silent');
+    pointer('pointerup', 420);
+    await settle();
+    assert.deepEqual(seeks, [90, 179], 'one real seek on release');
+    assert.equal(currentId(), 'computer:' + first.id, 'no jump to the next file on release');
+    assert.equal(audio.paused, false, 'playback carries on from just before the end');
+    assert.equal(audio.__seeking, false);
+
+    // A cancelled drag over a file that ended meanwhile finishes it normally.
+    pointer('pointerdown', 150);
+    pointer('pointermove', 400);
+    audio.currentTime = 180;
+    ended(audio);
+    await settle();
+    assert.equal(currentId(), 'computer:' + first.id);
+    pointer('pointercancel', 400);
+    await settle();
+    assert.equal(currentId(), 'computer:' + second.id, 'the held end advances once the drag is over');
+    } finally {
+      restore();
+    }
+    player.stop();
+  });
+
+  await t.test('a natural end with no drag still advances, and short clips clamp without going negative', async () => {
+    player.stop();
+    const clip = entry('short-clip', { folder: 'music' });
+    const after = entry('after-short-clip', { folder: 'music' });
+    for (const row of [clip, after]) answers.set(row.id, () => response({ ...media(row.id), entry: row }));
+    await playComputerEntries([clip, after], 0);
+    await settle();
+    const seek = elements['player-seek'];
+    metadata(audio, 2);
+    audio.currentTime = 0.5;
+    audio.emit('timeupdate');
+    seek.classList.add('is-waveform');
+    const originalRect = seek.getBoundingClientRect;
+    seek.getBoundingClientRect = () => ({ left: 0, right: 100, width: 100 });
+    const pointer = (type, clientX) => {
+      const event = new Event(type, { cancelable: true });
+      Object.assign(event, { button: 0, pointerId: 22, clientX });
+      seek.dispatchEvent(event);
+    };
+    pointer('pointerdown', 100);
+    pointer('pointerup', 100);
+    assert.ok(Math.abs(audio.currentTime - 1.8) < 1e-9, 'a 2 s clip stops 0.2 s short of its end');
+    pointer('pointerdown', -50);
+    pointer('pointerup', -50);
+    assert.equal(audio.currentTime, 0, 'the left edge is the start');
+    seek.classList.remove('is-waveform');
+    seek.getBoundingClientRect = originalRect;
+    audio.currentTime = 2;
+    ended(audio);
+    await settle();
+    assert.equal(currentId(), 'computer:' + after.id, 'a natural end moves to the next file');
+    player.stop();
+  });
+
+  await t.test('scrub edge hardening: held end at same target, paused drag, stop mid-drag, short clip, and second pointer', async () => {
+    player.stop();
+    const first = entry('hard-first', { folder: 'music' });
+    const second = entry('hard-second', { folder: 'music' });
+    for (const row of [first, second]) answers.set(row.id, () => response({ ...media(row.id), entry: row }));
+    await playComputerEntries([first, second], 0);
+    await settle();
+    const seek = elements['player-seek'];
+    metadata(audio, 180);
+    audio.currentTime = 178;
+    audio.emit('timeupdate');
+    seek.classList.add('is-waveform');
+    const originalRect = seek.getBoundingClientRect;
+    seek.getBoundingClientRect = () => ({ left: 0, right: 300, width: 300 });
+    const pointer = (type, clientX, pointerId = 31) => {
+      const event = new Event(type, { cancelable: true });
+      Object.assign(event, { button: 0, pointerId, clientX });
+      seek.dispatchEvent(event);
+    };
+    try {
+      // Clicking the right edge and holding/dragging past it while the track ends still returns to 179 and keeps playing.
+      pointer('pointerdown', 300, 31);
+      assert.equal(audio.currentTime, 179);
+      pointer('pointermove', 380, 31);
+      // An unrelated second pointer lifting does not end the active drag.
+      pointer('pointerup', 120, 99);
+      assert.equal(audio.__seeking, true);
+      audio.currentTime = 180;
+      ended(audio);
+      await settle();
+      assert.equal(currentId(), 'computer:' + first.id, 'held end waits while primary pointer is still down');
+      pointer('pointerup', 380, 31);
+      await settle();
+      assert.equal(currentId(), 'computer:' + first.id, 'releasing at the right edge does not skip to the next file');
+      assert.equal(audio.currentTime, 179, 'playhead returns to the clamped edge');
+      assert.equal(audio.paused, false, 'playback resumes cleanly');
+
+      // Dragging an already-paused track must not auto-play it on release.
+      await player.togglePlay();
+      assert.equal(audio.paused, true);
+      pointer('pointerdown', 150, 32);
+      pointer('pointermove', 250, 32);
+      pointer('pointerup', 250, 32);
+      await settle();
+      assert.equal(audio.currentTime, 150);
+      assert.equal(audio.paused, true, 'paused track remains paused after drag');
+
+      // Stopping mid-drag without a pointerup does not leak the scrub counter into future tracks.
+      await player.togglePlay();
+      assert.equal(audio.paused, false);
+      pointer('pointerdown', 100, 33);
+      pointer('pointermove', 200, 33);
+      player.stop();
+      await playComputerEntries([first, second], 0);
+      await settle();
+      metadata(audio, 0.4);
+      // An ultra-short clip (0.4 s) ending mid-drag at the clamped right edge (0.36 s) stays on the clip.
+      pointer('pointerdown', 300, 34);
+      assert.ok(Math.abs(audio.currentTime - 0.36) < 1e-9);
+      audio.currentTime = 0.4;
+      ended(audio);
+      await settle();
+      pointer('pointerup', 300, 34);
+      await settle();
+      assert.equal(currentId(), 'computer:' + first.id, 'short clip resumes instead of advancing');
+      assert.ok(Math.abs(audio.currentTime - 0.36) < 1e-9);
+      assert.equal(audio.paused, false);
+
+      // With no drag active, a natural end advances cleanly (proving zero leaked scrubs).
+      audio.currentTime = 0.4;
+      ended(audio);
+      await settle();
+      assert.equal(currentId(), 'computer:' + second.id, 'natural end advances normally after stop-mid-drag');
+    } finally {
+      seek.classList.remove('is-waveform');
+      seek.getBoundingClientRect = originalRect;
+      player.stop();
+    }
+  });
+
   await t.test('episode metadata survives opening the file and a missing favorite leaves playback alone', async () => {
     const episodes = [
       movie('pilot', { rel: 'Test.Show.S01E02.Pilot.720p.mkv', season: 1, episode: 2,

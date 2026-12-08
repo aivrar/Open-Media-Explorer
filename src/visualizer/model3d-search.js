@@ -28,8 +28,15 @@ export const MODEL3D_PACK_MANIFEST = '/models3d/manifest.json';
 export const MODEL3D_USER_PACK_BASE = '/api/v1/models3d/';
 export const MODEL3D_USER_PACK_MANIFEST = '/api/v1/models3d/manifest';
 export const MODEL3D_PACK_MAX_BYTES = 25 * 1024 * 1024;
-/** Most models read from one manifest. */
-export const MODEL3D_PACK_MAX_MODELS = 200;
+/** Most models read from one manifest (also the most a search gives, so a
+ *  whole My 3D Folder can be listed and shuffled). */
+export const MODEL3D_PACK_MAX_MODELS = 500;
+/** Most cards asked of each outside site (Internet Archive, Wikimedia, Poly
+ *  Haven) per search: a limit up to MODEL3D_NETWORK_MAX is passed on as it
+ *  is; a larger one (only asked for to take in a whole My 3D Folder) asks
+ *  each site for the usual MODEL3D_NETWORK_DEFAULT, never hundreds. */
+export const MODEL3D_NETWORK_MAX = 60;
+export const MODEL3D_NETWORK_DEFAULT = 24;
 const PACK_FILE = /^[A-Za-z0-9._-]{1,120}\.glb$/;
 const isSafePackFile = (file) => typeof file === 'string' && PACK_FILE.test(file) && !file.startsWith('.') && !file.includes('..');
 const NETWORK_SOURCES = Object.freeze(['internet-archive', 'wikimedia', 'polyhaven']);
@@ -205,8 +212,9 @@ export async function searchBuiltin(query, limit, signal, deps, alone = true) {
 }
 
 /** The user's own 3D folder: asked each time (new files show up); nothing
- *  there, or the app's server not reachable, is simply no models. */
-export async function searchUserPack(query, limit, signal, deps, alone = true) {
+ *  there, or the app's server not reachable, is simply no models.
+ *  `onTotal(count)`: how many models the folder has (before the query). */
+export async function searchUserPack(query, limit, signal, deps, alone = true, onTotal = null) {
   signal?.throwIfAborted();
   const { getUserPackJson } = packDeps(deps);
   let manifest = null;
@@ -217,7 +225,9 @@ export async function searchUserPack(query, limit, signal, deps, alone = true) {
     return [];
   }
   signal?.throwIfAborted();
-  return packMatches(packCards(manifest, 'user-pack'), query, alone).slice(0, limit);
+  const cards = packCards(manifest, 'user-pack');
+  if (typeof onTotal === 'function') onTotal(cards.length);
+  return packMatches(cards, query, alone).slice(0, limit);
 }
 
 async function searchInternetArchive(query, limit, signal, deps) {
@@ -281,7 +291,8 @@ async function searchWikimedia(query, limit, signal, deps) {
       id: `wm:${page.pageid ?? title}`, source: 'wikimedia', title: title || 'Wikimedia model', url, format: 'stl', identifier: String(page.pageid ?? ''),
     });
   }
-  return out;
+  // Twice as many are asked for (many are not small .stl files): at most `limit` kept.
+  return out.slice(0, limit);
 }
 
 async function polyhavenAssets(signal, deps) {
@@ -316,25 +327,29 @@ async function searchPolyhaven(query, limit, signal, deps) {
 
 /**
  * Model cards from every chosen source, taken in turn (one from each, then
- * the next of each), each id once, hidden ids left out, at most `limit`.
+ * the next of each), each id once, hidden ids left out, at most `limit`
+ * (up to MODEL3D_PACK_MAX_MODELS, so a whole My 3D Folder fits; each
+ * outside site is still asked for few: MODEL3D_NETWORK_MAX).
  * A source that fails is skipped; when every source fails the first error
- * is thrown.
+ * is thrown. `onUserPackTotal(count)`: the My 3D Folder model count, when
+ * the folder was read.
  */
 export async function searchModels3d({
-  sources = ['builtin'], query = '', hidden = [], limit = 24, signal, deps,
+  sources = ['builtin'], query = '', hidden = [], limit = 24, signal, deps, onUserPackTotal = null,
 } = {}) {
   const chosen = (Array.isArray(sources) ? sources : []).map(currentSource).filter((id) => KNOWN_SOURCES.includes(id));
   const list = chosen.length ? [...new Set(chosen)] : ['builtin'];
   const needsNetwork = list.some((id) => NETWORK_SOURCES.includes(id));
   const tools = needsNetwork ? await resolveDeps(deps) : deps;
-  const most = Math.max(1, Math.min(60, Number(limit) || 24));
+  const most = Math.max(1, Math.min(MODEL3D_PACK_MAX_MODELS, Math.floor(Number(limit)) || 24));
+  const networkMost = most > MODEL3D_NETWORK_MAX ? MODEL3D_NETWORK_DEFAULT : most;
   const runs = list.map((id) => {
     // Only Built-in chosen and nothing matched: all of it.
     if (id === 'builtin') return searchBuiltin(query, most, signal, deps, list.length === 1);
-    if (id === 'user-pack') return searchUserPack(query, most, signal, deps, list.length === 1);
-    if (id === 'internet-archive') return searchInternetArchive(query, most, signal, tools);
-    if (id === 'wikimedia') return searchWikimedia(query, most, signal, tools);
-    return searchPolyhaven(query, most, signal, tools);
+    if (id === 'user-pack') return searchUserPack(query, most, signal, deps, list.length === 1, onUserPackTotal);
+    if (id === 'internet-archive') return searchInternetArchive(query, networkMost, signal, tools);
+    if (id === 'wikimedia') return searchWikimedia(query, networkMost, signal, tools);
+    return searchPolyhaven(query, networkMost, signal, tools);
   });
   const settled = await Promise.allSettled(runs);
   signal?.throwIfAborted();

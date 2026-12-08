@@ -4,6 +4,24 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.36 (2026-12-08)
+
+**Waveform seekbar drag-to-end stability & stutter fix (Issue #6):** clamped interactive
+waveform/seekbar clicks and drags 1 second short of the end (10% on clips under 10s) across
+the bottom player bar waveform, Now Playing wide waveform, and plain range slider; previewed
+smoothly during drag with one clean seek on release (eliminating the ~0.5s record-skip
+stutter); and held natural `ended` events firing mid-drag so scrubbing near the end never
+falls off the cliff into the next file (`src/lib/player-waveform.js`, `src/lib/player.js`,
+`src/modes/now-playing.js`). **Visualizer 3D Overlays -- My 3D Folder full shuffle, count,
+and scrollable list:** raised local folder capacity to 500 models / 1 MB manifest
+(`worldmedia_models3d.py`, `src/visualizer/model3d-search.js`), included every model in
+`My 3D Folder` in Free-Flow shuffle instead of slicing off the first 24 before shuffling while
+keeping online sources polite at 24 each, displayed all folder models in the scrollable
+results list (even in short windows), showed the live folder model count under the source
+pills, and clarified the `My 3D Models (0)` tooltip (`src/visualizer/model3d-controller.js`,
+`src/visualizer/model3d-panel.js`, `src/visualizer/visualizer.css`).
+[Release notes](../RELEASE_NOTES_0.2.36.md)
+
 ## v0.2.35 (2026-12-08)
 
 **Audiobook Resume / Bookmark button stability:** moved the conditional **Resume** button to the
