@@ -2,7 +2,7 @@
  * The 3D Overlays section of the Visualizer panel (as clip-panel.js): the
  * switch, the model showing now, Look / Dance / Morph, where models come
  * from, how often they change, the strength, the sources, a local file,
- * the search and My 3D Models. It holds no state: model3d-controller.js
+ * the search and the Saved models. It holds no state: model3d-controller.js
  * passes what to show (showModel3dPanel) and gets the choices back through
  * the handlers given to wireModel3dPanel. Result and saved rows answer
  * through one listener on their list (data-act, data-index).
@@ -56,11 +56,11 @@ export const MODEL3D_TEXT = Object.freeze({
   morph: 'Morph',
   morphTitle: 'How the model\'s shape reacts to the sound. Shuffle picks a different one at every model change.',
   pool: 'Play from',
-  poolTitle: 'Free-Flow: models from your last search. My 3D Models: only the models you added.',
+  poolTitle: 'Free-Flow: models from your last search and My 3D Folder. Saved: only the models you saved.',
   poolSearch: 'Free-Flow',
-  poolSaved: (count) => `My 3D Models (${count})`,
+  poolSaved: (count) => `Saved (${count})`,
   poolSavedTitle: 'Only the models you saved with + Add or the star. The .glb files in My 3D Folder play in Free-Flow.',
-  poolEmpty: 'No models added yet: Free-Flow is used until you add one.',
+  poolEmpty: 'No saved models yet: Free-Flow is used until you save one with + Add or the star.',
   bars: 'Change every',
   strength: 'Strength',
   scale: 'Scale',
@@ -80,6 +80,8 @@ export const MODEL3D_TEXT = Object.freeze({
   sourceLast: 'At least one source stays on.',
   userPackHint: 'Put your own .glb models in the models3d folder inside WorldMediaWindows-data',
   userPackNote: 'My 3D Folder: drop .glb files into WorldMediaWindows-data/models3d',
+  /** The My 3D Folder pill: its model count once the folder was read. */
+  userPackPill: (total) => (Number.isInteger(total) && total >= 0 ? `${MODEL3D_SOURCE_LABELS['user-pack']} (${total})` : MODEL3D_SOURCE_LABELS['user-pack']),
   userPackEmpty: 'No .glb files found in WorldMediaWindows-data/models3d yet.',
   /** The note once the folder was read: `ready` of its `total` models are in Free-Flow. */
   userPackCount: (total, ready) => {
@@ -106,16 +108,16 @@ export const MODEL3D_TEXT = Object.freeze({
   play: 'Play',
   playTitle: (title) => `Show ${title} now`,
   add: '+ Add',
-  addTitle: (title) => `Add ${title} to My 3D Models`,
+  addTitle: (title) => `Add ${title} to Saved`,
   added: 'Saved',
-  addedTitle: (title) => `${title} is in My 3D Models: click to remove it`,
-  saved: 'My 3D Models',
-  remove: (title) => `Remove ${title} from My 3D Models`,
+  addedTitle: (title) => `${title} is in Saved: click to remove it`,
+  saved: 'Saved 3D Models',
+  remove: (title) => `Remove ${title} from Saved`,
   now: 'Now showing',
   next: 'Next',
   nextTitle: 'Next model',
-  save: 'Add this model to My 3D Models',
-  unsave: 'In My 3D Models: click to remove it',
+  save: 'Add this model to Saved',
+  unsave: 'In Saved: click to remove it',
   saveLocal: 'Models opened from this computer cannot be added',
   hide: 'Hide',
   hideTitle: 'Never show this model again',
@@ -336,7 +338,7 @@ function row(el, model, index, savedIds, kind) {
 /** Shows `view`: { on, style, dance, morph, pool, bars, opacity, scale,
  *  placement, blend, rigMode, rigEnergy, sources, saved, results,
  *  searching, searchNote, active, activeAnimated, status, loadingTitle,
- *  isActiveSaved }. */
+ *  isActiveSaved, userPackTotal, userPackReady }. */
 export function showModel3dPanel(panel, view) {
   const { el } = panel;
   panel.toggle.checked = view.on;
@@ -368,6 +370,10 @@ export function showModel3dPanel(panel, view) {
     const picked = sources.includes(id);
     button.setAttribute('aria-pressed', picked ? 'true' : 'false');
     button.setAttribute('title', picked && sources.length === 1 ? `${sourceTitleOf(id)}. ${MODEL3D_TEXT.sourceLast}` : sourceTitleOf(id));
+    if (id === 'user-pack') {
+      const pill = MODEL3D_TEXT.userPackPill(total);
+      if (button.textContent !== pill) button.textContent = pill;
+    }
   }
   const savedCount = view.saved.length;
   for (const button of panel.poolButtons) {

@@ -77,7 +77,7 @@ const WING_MAX_Y = 1.15;
    returned from) a function it does not inline, so the per-frame code hands
    such numbers to its helpers through this one reused array (or works them
    out inline), never as arguments or results. */
-const ARG = new Float64Array(15);
+const ARG = new Float64Array(18);
 const ARG_K = 0; // quatNlerpAt: the blend
 const ARG_AMOUNT = 1; // quatScaledFromRest: the scale
 const ARG_TIME = 2; // sampleTrack: the clip time
@@ -93,19 +93,27 @@ const ARG_SURGE = 11; // turnRing: the rings' speed
 const ARG_FADE = 12; // routineWeightsInto: the crossfade into the next routine
 const ARG_SECTION = 13; // baseMove: how much a section can replace the routine
 const ARG_ROUTINE_OFFSET = 14; // baseMove: the copy's routine offset
+const ARG_ACCENT = 15; // buildPose / dropPose: how much of the generic section pose (the rest: the routine, accented)
+const ARG_TORSO_RY = 16; // torsoTurn: the torso's summed yaw
+const ARG_TORSO_RZ = 17; // torsoTurn: the torso's summed roll
 
 
-const PERFORMER_PREFIX = /^(?:p|dancer|char_?|person)(\d)_/;
+/* A performer's prefix on a key ('p1_', 'g2_', 'dancer2_', 'char_2_',
+   'person3_'). In a bone name it may also be a namespace of its own, as
+   duo and trio models name theirs ('g1:hips', 'dancer2:spine'), or lead a
+   namespace ('P4_mixamorig:spine'). */
+const PERFORMER_PREFIX = /^(?:p|g|dancer|char_?|person)(\d{1,2})_/;
+const PERFORMER_NAMESPACE = /(?:^|:)((?:p|g|dancer|char_?|person)\d{1,2})(?=[_:]|$)/;
 
 /** The semantic key of a bone name: lower case, namespace dropped,
- *  separators as underscores, and any performer prefix retained. */
+ *  separators as underscores, and any performer prefix retained (as 'g1_'). */
 export function rigBoneKey(name) {
   const text = String(name || '').trim().toLowerCase().replace(/[\s.-]+/g, '_');
   const colon = text.lastIndexOf(':');
   const bare = text.slice(colon + 1);
   if (colon < 0 || PERFORMER_PREFIX.test(bare)) return bare;
-  const prefix = PERFORMER_PREFIX.exec(text);
-  return prefix ? prefix[0] + bare : bare;
+  const prefix = PERFORMER_NAMESPACE.exec(text.slice(0, colon));
+  return prefix ? prefix[1] + '_' + bare : bare;
 }
 
 /* ---- Small math (column-major 4x4, quaternions x, y, z, w) ---- */
@@ -289,6 +297,16 @@ const HARDSTYLE_CROSSFADE_BEATS = 1;
 const BEAT_WRAP = 4608; // a whole number of live (256-beat) and Hardstyle (128-beat) cycles
 /** Seconds a section's pose takes to ease in or out (a renderer passing dt). */
 const SECTION_EASE_S = 0.3;
+/** The music's envelopes on the rig (a renderer passing dt): a quick rise,
+ *  so a kick still lands on time, and a softer fall, so no joint twitches
+ *  with each frame's jitter. Left out (no dt), each call reads them raw. */
+const ENV_ATTACK_S = 0.035;
+const ENV_RELEASE_S = 0.14;
+/** The groove shape: a sine x as x * (A - B * x * x), still +-1 at the ends
+ *  but held there a little longer and crossing quicker between, so a limb
+ *  drives into each beat, holds the shape and moves on. */
+const GROOVE_A = 1.4;
+const GROOVE_B = 0.4;
 const TAU = Math.PI * 2;
 
 /** What the live driver knows of a bone: its performer, family, side and numbers. */
@@ -320,6 +338,7 @@ function boneDescriptor(name) {
     performer,
     semantic,
     limbs: false,
+    neck: false, // the performer has a neck bone (else the head steadies itself alone)
   };
 }
 
@@ -342,70 +361,87 @@ function lerpOffset(o, p) {
    hanging down turns out and up about Z (sgn * rz > 0, about 2.2 overhead)
    and forward toward the viewer about -X; a forearm bends forward about -X;
    a thigh lifts the knee about -X and a shin bends the knee back about +X;
-   the head nods its chin down about +X. A wing reaching out along X lifts
-   its tip about Z (sgn * rz > 0) and sweeps back about Y (sgn * ry > 0). */
+   a foot points its toes down about +X; the head nods its chin down about
+   +X. A wing reaching out along X lifts its tip about Z (sgn * rz > 0) and
+   sweeps back about Y (sgn * ry > 0).
+
+   Grace: the strides ride the groove shapes (m.g1, m.c1, m.g2, m.c2, m.gh:
+   a sine held a little longer at each end and crossing quicker between), so
+   a limb drives into the beat, holds the shape and moves on, rather than
+   swinging like a pendulum; the hips settle over the standing leg, the
+   standing knee softens, the feet point or stay flat on purpose, and the
+   shoulders, neck and head follow the arms and the torso (chainAssist). */
 
 /** Routine `r` (MODEL3D_RIG_ROUTINES) of humanoid bone `d` into `p` (zeroed). */
 function humanoidRoutine(r, d, m, p) {
-  if (r >= 4) {
-    danceRoutine(r, d, m, p);
-    return p;
-  }
+  if (r >= 4) danceRoutine(r, d, m, p);
+  else classicRoutine(r, d, m, p);
+  const fam = d.fam;
+  if (fam === F_SHOULDER || fam === F_NECK || fam === F_HEAD) chainAssist(r, d, m, p);
+  return p;
+}
+
+/** The first four routines: fist pump, robot, side groove, hands up. */
+function classicRoutine(r, d, m, p) {
   const { sin, cos, max, tanh } = Math;
-  const { phase: ph, kick, snare, hat, bass, bounce, pop, snapA, snapB, sway } = m;
+  const { phase: ph, kick, snare, hat, bass, bounce, pop, snapA, snapB, sway, g1, gh } = m;
   const s = d.sgn;
   const alt = d.alt;
-  const step = max(0, sin(ph + alt));
-  const pump = 0.5 + 0.5 * sin(ph + alt); // one arm up on each beat, the other on the next
+  const stride = s * g1; // this side's half of the two-beat cycle, held at each end
+  const step = max(0, stride);
+  const pump = 0.5 + 0.5 * stride; // one arm up on each beat, the other on the next
   const k = 0.5 + 0.5 * snapA * s; // the robot's arm poses, left and right in turn
   switch (d.fam) {
-    case F_HIPS:
-      if (r === 0) { p.ty = -(0.1 * bounce + 0.06 * kick + 0.03 * m.thump); p.ry = 0.25 * sin(ph * 0.5); p.rz = 0.08 * sin(ph * 0.5); }
+    case F_HIPS: // the weight settles over the standing leg
+      if (r === 0) { p.ty = -(0.1 * bounce + 0.06 * kick + 0.03 * m.thump); p.tx = -0.025 * g1; p.ry = 0.25 * gh; p.rz = 0.08 * sin(ph * 0.5); }
       else if (r === 1) { p.ty = -(0.04 * pop + 0.03 * kick); p.ry = 0.35 * snapB; }
-      else if (r === 2) { p.tx = 0.08 * sway; p.ty = -0.05 * bounce; p.rz = 0.14 * sway; p.ry = 0.12 * sin(ph * 0.5 + 0.5); }
-      else { p.ty = -(0.07 * bounce + 0.04 * kick); p.rz = 0.05 * sway; }
+      else if (r === 2) { p.tx = 0.08 * gh; p.ty = -0.05 * bounce; p.rz = 0.14 * gh; p.ry = 0.12 * sin(ph * 0.5 + 0.5); }
+      else { p.ty = -(0.07 * bounce + 0.04 * kick); p.tx = 0.02 * gh; p.rz = 0.05 * gh; }
       break;
     case F_SPINE:
       if (r === 0) { p.rx = 0.1 * bounce + 0.08 * kick; p.ry = 0.18 * sin(ph * 0.5 + 0.4); }
       else if (r === 1) { p.rx = 0.06 * pop; p.ry = -0.15 * snapB; }
-      else if (r === 2) { p.rz = -0.12 * sway; p.ry = 0.1 * sin(ph * 0.5 + 0.4); p.rx = 0.04 * sin(ph); }
+      else if (r === 2) { p.rz = -0.12 * gh; p.ry = 0.1 * sin(ph * 0.5 + 0.4); p.rx = 0.04 * sin(ph); }
       else { p.rx = 0.15 * bounce + 0.1 * kick; }
       break;
     case F_CHEST:
       if (r === 0) { p.rx = 0.06 * sin(ph + 0.3); p.ry = 0.15 * sin(ph * 0.5 + 0.8); p.rz = -0.08 * sin(ph * 0.5); }
       else if (r === 1) { p.ry = 0.3 * snapA; p.rz = 0.1 * snapB; p.rx = -0.06 * pop; }
-      else if (r === 2) { p.rz = -0.1 * sway; p.ry = 0.12 * sin(ph * 0.5 + 1); p.rx = 0.05 * sin(ph); }
+      else if (r === 2) { p.rz = -0.1 * gh; p.ry = 0.12 * sin(ph * 0.5 + 1); p.rx = 0.05 * sin(ph); }
       else { p.rx = 0.1 * bounce; p.ry = 0.08 * sin(ph * 0.5); }
       break;
     case F_NECK:
       if (r === 0) p.rx = 0.1 * bounce;
-      else if (r === 1) p.ry = -0.12 * snapA;
-      else if (r === 2) { p.rz = 0.06 * sway; p.rx = 0.06 * bounce; }
+      else if (r === 1) { p.ry = -0.12 * snapA; p.rx = 0.04 * pop; }
+      else if (r === 2) { p.rz = 0.06 * gh; p.rx = 0.06 * bounce; }
       else p.rx = 0.2 * bounce;
       break;
     case F_HEAD:
       if (r === 0) { p.rx = 0.22 * bounce + 0.15 * kick - 0.05; p.ry = 0.12 * sin(ph * 0.25); p.rz = 0.06 * cos(ph * 0.5); }
       else if (r === 1) { p.ry = -0.35 * snapA + 0.1 * hat * sin(ph * 2); p.rx = 0.15 * snare + 0.12 * tanh(3 * sin(ph)); p.rz = 0.12 * hat * snapB; }
-      else if (r === 2) { p.rx = 0.18 * bounce; p.ry = 0.2 * sin(ph * 0.5 - 0.6); p.rz = 0.12 * sway; }
+      else if (r === 2) { p.rx = 0.18 * bounce; p.ry = 0.2 * sin(ph * 0.5 - 0.6); p.rz = 0.08 * gh; }
       else { p.rx = 0.45 * bounce + 0.25 * kick - 0.1; p.ry = 0.06 * sin(ph * 0.5); }
       break;
-    case F_SHOULDER:
-      p.rz = s * (0.06 * sin(ph) + 0.05 * bass + (r === 0 ? 0.1 * pump : 0));
+    case F_SHOULDER: // a touch of the bass; the shrug follows the arm (chainAssist)
+      p.rz = s * 0.04 * bass;
       break;
     case F_UPPER_ARM:
       if (r === 0) { p.rz = s * (1.75 + 0.55 * pump + 0.15 * kick); p.rx = 0.22; }
       else if (r === 1) { p.rz = s * (0.15 + 1.42 * k); p.rx = -1.45 * (1 - k); }
-      else if (r === 2) { p.rz = s * (0.85 + 0.75 * (0.5 + 0.5 * sin(ph * 0.5 + alt)) + 0.1 * bass); p.rx = -0.4 * sin(ph * 0.5 + alt + 0.6); }
-      else { p.rz = s * 2.15 + 0.3 * sway; p.rx = 0.2 + 0.1 * bounce; }
+      else if (r === 2) { p.rz = s * (0.85 + 0.75 * (0.5 + 0.5 * s * gh) + 0.1 * bass); p.rx = -0.4 * sin(ph * 0.5 + alt + 0.6); }
+      else { p.rz = s * 2.15 + 0.3 * gh; p.rx = 0.2 + 0.1 * bounce; }
       break;
     case F_FOREARM:
       if (r === 0) { p.rx = -(0.85 * (1 - pump) + 0.15); p.rz = s * 0.35 * (1 - pump); }
       else if (r === 1) { p.rx = -1.4 * (1 - k); p.rz = s * (1.45 * k + 0.1 * pop); }
       else if (r === 2) { p.rz = s * (0.3 + 0.6 * sin(ph * 0.5 + alt - 0.8)); p.rx = -0.3; }
-      else { p.rz = 0.35 * sway + s * 0.15; p.rx = -(0.2 + 0.25 * hat); }
+      else { p.rz = 0.35 * gh + s * 0.15; p.rx = -(0.2 + 0.25 * hat); }
       break;
     case F_HAND:
-      p.rz = s * ((0.15 + 0.3 * hat) * sin(ph * 0.75 + alt) + (r === 1 ? 0.25 * pop : 0));
+      if (r === 0) { p.rx = -0.3 * (1 - pump); p.rz = s * (0.1 + 0.12 * pump); } // the fist cocks on the way down, straight at the top
+      else if (r === 1) { p.rx = 0.45 * (1 - k) - 0.1 * pop * k; p.rz = s * (0.3 * k + 0.15 * pop); } // a flat "stop" hand, ticking on the pop
+      else if (r === 2) { p.rx = -0.15; p.rz = s * 0.25 * sin(ph * 0.5 + alt - 1.4); } // the wrist trails the sweep
+      else { p.rx = -0.1 - 0.12 * bounce; p.rz = 0.3 * sin(ph * 0.5 - 0.7) + s * 0.1; } // waving hands follow the arms
       break;
     case F_THIGH:
       if (r === 0) p.rx = -(0.25 * step + 0.15 * bounce + 0.05 * bass);
@@ -419,8 +455,11 @@ function humanoidRoutine(r, d, m, p) {
       else if (r === 2) p.rx = 0.7 * step;
       else p.rx = 0.3 * bounce;
       break;
-    case F_FOOT:
-      p.rx = -(0.1 * step + 0.04 * bass);
+    case F_FOOT: // flat under a bent knee, a small point on the lifted foot
+      if (r === 0) p.rx = -(0.1 * step + 0.1 * bounce + 0.03 * bass);
+      else if (r === 1) p.rx = -0.1 * pop;
+      else if (r === 2) { p.rx = -0.12 * step; p.ry = s * 0.08 * step; }
+      else p.rx = -(0.12 * bounce + 0.03 * bass);
       break;
     case F_ANTENNA:
       if (r === 0) { p.rx = 0.3 * bounce + 0.2 * snare; p.rz = s * 0.2 * sin(ph); }
@@ -431,13 +470,12 @@ function humanoidRoutine(r, d, m, p) {
     default:
       break;
   }
-  return p;
 }
 
 /** The newer dances, on the same phrase clock and the same joint axes. */
 function danceRoutine(r, d, m, p) {
   const { sin, cos, max, abs } = Math;
-  const { phase: ph, kick, onBeat, bounce, snapA } = m;
+  const { phase: ph, kick, onBeat, bounce, snapA, g1, c1, g2, c2 } = m;
   const s = d.sgn;
   if (d.fam === F_ANTENNA && r < 11) {
     p.rx = 0.18 * bounce;
@@ -446,17 +484,19 @@ function danceRoutine(r, d, m, p) {
   }
   switch (r) {
     case 4: { // Melbourne Shuffle: double-time pistons and a heel-out T-step.
-      const stride = s * sin(2 * ph);
+      const stride = s * g2;
       const lift = max(0, stride);
       const back = max(0, -stride);
       const heelOut = 0.5 + 0.5 * cos(ph);
       switch (d.fam) {
-        case F_HIPS: p.ty = -0.045 * onBeat; p.ry = 0.12 * sin(2 * ph); p.tx = 0.065 * sin(ph); break;
-        case F_SPINE: p.rx = 0.14; p.ry = -0.11 * sin(2 * ph); break;
-        case F_CHEST: p.rx = 0.12 + 0.06 * bounce; p.ry = -0.15 * sin(2 * ph); break;
+        case F_HIPS: p.ty = -0.045 * onBeat; p.ry = 0.12 * g2; p.tx = 0.065 * sin(ph); break;
+        case F_SPINE: p.rx = 0.14; p.ry = -0.11 * g2; break;
+        case F_CHEST: p.rx = 0.12 + 0.06 * bounce; p.ry = -0.15 * g2; break;
+        case F_NECK: p.rx = -0.06 + 0.04 * bounce; break; // the eyes up over the lean
         case F_HEAD: p.rx = 0.1 * bounce - 0.12; break;
         case F_UPPER_ARM: p.rx = -0.12 + 0.53 * stride; p.rz = s * 0.19; break;
         case F_FOREARM: p.rx = -(0.9 + 0.18 * stride); break;
+        case F_HAND: p.rx = -0.2 - 0.15 * stride; p.rz = s * 0.1; break;
         case F_THIGH: p.rx = -0.76 * lift + 0.34 * back; p.ry = s * 0.22 * heelOut * back; break;
         case F_SHIN: p.rx = 0.12 + 0.64 * lift + 0.46 * back; break;
         case F_FOOT: p.rx = 0.31 * back - 0.18 * lift; p.ry = s * 0.28 * heelOut * back; break;
@@ -465,33 +505,37 @@ function danceRoutine(r, d, m, p) {
       break;
     }
     case 5: { // Jumpstyle: land together, kick one leg forward and one back in flight.
-      const stride = s * sin(ph);
+      const stride = s * g1;
       const front = max(0, stride);
       const back = max(0, -stride);
       switch (d.fam) {
-        case F_HIPS: p.ty = (0.15 + 0.05 * kick) * (1 - onBeat) - 0.075 * bounce; break;
+        case F_HIPS: p.ty = (0.15 + 0.05 * kick) * (1 - onBeat) - 0.075 * bounce; p.tx = -0.02 * g1; break;
         case F_SPINE: p.rx = 0.08 + 0.16 * bounce; break;
-        case F_CHEST: p.rx = -0.1 * (1 - onBeat); p.ry = 0.12 * sin(ph); break;
+        case F_CHEST: p.rx = -0.1 * (1 - onBeat); p.ry = 0.12 * g1; break;
+        case F_NECK: p.rx = 0.05 * bounce - 0.04 * (1 - onBeat); break;
         case F_HEAD: p.rx = 0.18 * bounce - 0.08; break;
         case F_UPPER_ARM: p.rz = s * (0.85 + 0.42 * (1 - onBeat)); p.rx = 0.35 * stride; break;
         case F_FOREARM: p.rx = -(0.24 + 0.27 * bounce); p.rz = s * 0.16; break;
+        case F_HAND: p.rx = -0.25 * bounce; p.rz = s * 0.15 * (1 - onBeat); break; // the wrists snap down on landing
         case F_THIGH: p.rx = -0.95 * front + 0.49 * back - 0.29 * bounce; p.rz = s * 0.1; break;
         case F_SHIN: p.rx = 0.1 + 1.04 * back + 0.56 * bounce; break;
-        case F_FOOT: p.rx = 0.21 * back - 0.25 * front; break;
+        case F_FOOT: p.rx = 0.21 * back - 0.25 * front - 0.1 * bounce; break; // heel-first kick, flat landing
         default: break;
       }
       break;
     }
     case 6: { // Hakken: tiny heel-toe steps and tight alternating forearm chops.
-      const heel = s * sin(2 * ph);
-      const toe = s * cos(2 * ph);
+      const heel = s * g2;
+      const toe = s * c2;
       switch (d.fam) {
-        case F_HIPS: p.tx = 0.027 * sin(2 * ph); p.ty = -0.036 * bounce; p.rz = 0.09 * sin(2 * ph); break;
-        case F_CHEST: p.rx = 0.12 + 0.08 * bounce; p.ry = 0.16 * cos(2 * ph); break;
-        case F_NECK: p.rx = 0.12 * bounce; break;
+        case F_HIPS: p.tx = 0.027 * g2; p.ty = -0.036 * bounce; p.rz = 0.09 * g2; break;
+        case F_SPINE: p.rx = 0.06; p.ry = -0.06 * c2; break;
+        case F_CHEST: p.rx = 0.12 + 0.08 * bounce; p.ry = 0.16 * c2; break;
+        case F_NECK: p.rx = 0.12 * bounce - 0.05; break;
         case F_HEAD: p.rx = (0.27 + 0.31 * kick) * bounce - 0.08; break;
         case F_UPPER_ARM: p.rx = -(0.38 + 0.18 * toe); p.rz = s * 0.12; break;
         case F_FOREARM: p.rx = -(0.65 + 0.42 * heel + 0.14 * m.hat); p.ry = -s * 0.18; break;
+        case F_HAND: p.rx = 0.25 * heel - 0.1; p.rz = s * 0.1; break; // the chop's wrist snap
         case F_THIGH: p.rx = -0.12 - 0.24 * heel; p.ry = 0.14 * toe; break;
         case F_SHIN: p.rx = 0.28 + 0.22 * toe; break;
         case F_FOOT: p.rx = 0.28 * toe; p.ry = 0.3 * heel; break;
@@ -500,17 +544,20 @@ function danceRoutine(r, d, m, p) {
       break;
     }
     case 7: { // Muzz: one arm rows across the chest while the other sweeps out.
-      const row = 0.5 + 0.5 * s * sin(ph);
-      const sweep = 0.5 + 0.5 * s * cos(ph);
+      const row = 0.5 + 0.5 * s * g1;
+      const sweep = 0.5 + 0.5 * s * c1;
       switch (d.fam) {
-        case F_HIPS: p.ty = -0.035 * bounce; p.ry = 0.22 * sin(ph); break;
-        case F_SPINE: p.rx = -0.13; p.ry = 0.18 * sin(ph); break;
-        case F_CHEST: p.rx = -0.12 + 0.08 * bounce; p.ry = 0.29 * sin(ph); p.rz = 0.14 * cos(ph); break;
-        case F_HEAD: p.ry = -0.22 * sin(ph); p.rx = 0.13 * bounce; break;
+        case F_HIPS: p.ty = -0.035 * bounce; p.ry = 0.22 * g1; p.rz = 0.05 * g1; break;
+        case F_SPINE: p.rx = -0.13; p.ry = 0.18 * g1; break;
+        case F_CHEST: p.rx = -0.12 + 0.08 * bounce; p.ry = 0.29 * g1; p.rz = 0.14 * c1; break;
+        case F_NECK: p.rx = 0.06 + 0.05 * bounce; break; // level eyes over the leaning-back chest
+        case F_HEAD: p.ry = -0.22 * g1; p.rx = 0.13 * bounce; break;
         case F_UPPER_ARM: p.rx = -1.23 * row; p.ry = -s * 0.62 * row; p.rz = s * (1.56 - 1.8 * row + 0.24 * sweep); break;
         case F_FOREARM: p.rx = -(0.12 + 0.92 * row * sweep); p.ry = -s * 0.35 * row; p.rz = s * (0.38 * (1 - row) - 0.62 * row * sweep); break;
+        case F_HAND: p.rx = 0.1 - 0.35 * row * sweep; p.rz = s * (0.25 * (1 - row) - 0.1); break; // a fist on the row, an open palm on the sweep
         case F_THIGH: p.rx = -0.12 - 0.18 * row; break;
         case F_SHIN: p.rx = 0.24 + 0.25 * row; break;
+        case F_FOOT: p.rx = -(0.06 + 0.07 * row); break;
         default: break;
       }
       break;
@@ -521,43 +568,50 @@ function danceRoutine(r, d, m, p) {
         case F_HIPS: p.rz = 0.23 * snapA; p.tx = 0.052 * snapA; p.ty = -0.033 * bounce; break;
         case F_SPINE: p.rz = -0.14 * snapA; break;
         case F_CHEST: p.ry = 0.19 * snapA; p.rz = -0.12 * snapA; break;
-        case F_NECK: p.ry = 0.11 * snapA; break;
+        case F_NECK: p.ry = 0.11 * snapA; p.rx = -0.05; break;
         case F_HEAD: p.ry = 0.42 * snapA; p.rx = -0.18 + 0.12 * bounce; break;
         case F_UPPER_ARM: p.rz = s * (0.13 + 2.13 * point); p.rx = -0.21 + 0.12 * point; break;
         case F_FOREARM: p.rx = -0.65 * (1 - point); break;
+        case F_HAND: p.rx = 0.2 * point - 0.15 * (1 - point); p.rz = s * (0.1 + 0.2 * point); break; // the pointing hand extends
         case F_THIGH: p.rx = -0.18 * (1 - point); p.rz = s * 0.11; break;
         case F_SHIN: p.rx = 0.08 + 0.22 * (1 - point); break;
+        case F_FOOT: p.rx = 0.1 * point - 0.08 * (1 - point); p.ry = s * 0.15 * point; break; // the long leg's toe pointed, turned out
         default: break;
       }
       break;
     }
     case 9: { // Floss: both straight arms swing together, with the hips opposing.
-      const swing = sin(2 * ph);
-      const pass = cos(ph);
+      const swing = g2;
+      const pass = c1;
       switch (d.fam) {
         case F_HIPS: p.tx = -0.11 * swing; p.rz = -0.24 * swing; p.ry = -0.16 * pass; break;
         case F_SPINE: p.rz = 0.19 * swing; p.ry = 0.14 * pass; break;
         case F_CHEST: p.rz = 0.16 * swing; p.ry = 0.18 * pass; break;
-        case F_HEAD: p.rz = -0.12 * swing; p.rx = 0.08 * bounce; break;
+        case F_NECK: p.rx = 0.04 * bounce; break;
+        case F_HEAD: p.rz = -0.05 * swing; p.rx = 0.08 * bounce; break;
         case F_UPPER_ARM: p.rx = -0.03 - 0.49 * s * pass; p.rz = s * 0.18 + 0.62 * swing; break;
         case F_FOREARM: p.rx = -0.06; break;
+        case F_HAND: p.rx = -0.1; p.rz = 0.25 * sin(ph * 2 - 0.6); break; // relaxed hands trail the swing
         case F_THIGH: p.rx = -0.12; p.rz = s * 0.14 + 0.18 * swing; break;
         case F_SHIN: p.rx = 0.28 + 0.12 * s * swing; break;
+        case F_FOOT: p.rx = -0.08 - 0.05 * bounce; p.rz = -0.6 * (s * 0.14 + 0.18 * swing); break; // soles stay flat under the tilting legs
         default: break;
       }
       break;
     }
     case 10: { // Running Man: high knee and long rear slide, with a runner's arms.
-      const stride = s * sin(ph);
+      const stride = s * g1;
       const lift = max(0, stride);
       const slide = max(0, -stride);
       switch (d.fam) {
-        case F_HIPS: p.ty = -0.075 * bounce; p.tz = 0.07 * (1 - onBeat); p.ry = 0.14 * sin(ph); break;
-        case F_SPINE: p.rx = 0.16 + 0.15 * bounce; p.ry = -0.12 * sin(ph); break;
-        case F_CHEST: p.rx = 0.12 + 0.08 * bounce; p.ry = -0.16 * sin(ph); break;
+        case F_HIPS: p.ty = -0.075 * bounce; p.tz = 0.07 * (1 - onBeat); p.ry = 0.14 * g1; break;
+        case F_SPINE: p.rx = 0.16 + 0.15 * bounce; p.ry = -0.12 * g1; break;
+        case F_CHEST: p.rx = 0.12 + 0.08 * bounce; p.ry = -0.16 * g1; break;
+        case F_NECK: p.rx = -0.08; break; // the gaze up over the forward lean
         case F_HEAD: p.rx = 0.13 * bounce - 0.18; break;
         case F_UPPER_ARM: p.rx = -0.21 + 0.69 * stride; p.rz = s * 0.12; break;
         case F_FOREARM: p.rx = -(1.43 + 0.14 * slide); break;
+        case F_HAND: p.rx = -0.15 - 0.1 * stride; p.rz = s * 0.08; break;
         case F_THIGH: p.rx = -1.08 * lift + 0.44 * slide - 0.08 * bounce; break;
         case F_SHIN: p.rx = 0.16 + 0.87 * lift + 0.35 * slide; break;
         case F_FOOT: p.rx = 0.3 * slide - 0.24 * lift; break;
@@ -576,6 +630,7 @@ function danceRoutine(r, d, m, p) {
         case F_HEAD: p.rx = (0.39 + 0.22 * kick) * follow * follow - 0.22; break;
         case F_UPPER_ARM: p.rx = -1.31 + 1.05 * hit; p.rz = s * (0.74 - 0.39 * hit); break;
         case F_FOREARM: p.rx = -(1.22 - 0.98 * hit); break;
+        case F_HAND: p.rx = 0.3 * hit - 0.15; break; // the fists snap down with the chop
         case F_THIGH: p.rx = -(0.49 + 0.12 * hit); p.rz = s * 0.28; break;
         case F_SHIN: p.rx = 0.73 + 0.22 * hit; break;
         case F_FOOT: p.rx = -0.24; p.ry = s * 0.17; break;
@@ -585,21 +640,20 @@ function danceRoutine(r, d, m, p) {
       break;
     }
     case 12: { // Can-Can High Kick: explosive sky-high alternating front kicks, proud chest and wide arms.
-      const swing = sin(ph);
+      const swing = g1;
       const air = abs(swing);
       const stride = s * swing;
       const highKick = max(0, stride);
       const stand = max(0, -stride);
       switch (d.fam) {
-        case F_HIPS: p.ty = (0.09 + 0.04 * kick) * air - 0.065 * bounce; p.rx = -0.14 * air; p.ry = -0.18 * swing; p.rz = -0.09 * swing; break;
+        case F_HIPS: p.ty = (0.09 + 0.04 * kick) * air - 0.065 * bounce; p.tx = -0.04 * swing; p.rx = -0.14 * air; p.ry = -0.18 * swing; p.rz = -0.09 * swing; break;
         case F_SPINE: p.rx = -0.16 * air + 0.05 * bounce; p.ry = 0.14 * swing; break;
         case F_CHEST: p.rx = -0.18 * air + 0.06 * bounce; p.ry = 0.16 * swing; p.rz = 0.08 * swing; break;
         case F_NECK: p.rx = 0.1 * air + 0.06 * bounce; break;
-        case F_HEAD: p.rx = 0.14 * bounce - 0.06 * air; p.ry = -0.16 * swing; p.rz = 0.1 * swing; break;
-        case F_SHOULDER: p.rz = s * (0.12 + 0.08 * air); break;
+        case F_HEAD: p.rx = 0.14 * bounce - 0.06 * air; p.ry = -0.16 * swing; p.rz = 0.06 * swing; break;
         case F_UPPER_ARM: p.rz = s * (1.55 + 0.35 * air + 0.18 * highKick); p.rx = 0.24 - 0.32 * highKick; break;
         case F_FOREARM: p.rx = -(0.22 + 0.32 * (1 - highKick)); p.rz = s * (0.28 + 0.18 * air); break;
-        case F_HAND: p.rz = s * (0.25 * air + 0.2 * m.hat * sin(ph * 2)); break;
+        case F_HAND: p.rx = 0.15 * air; p.rz = s * (0.15 + 0.2 * air); break; // a flourish at the top of each kick
         case F_THIGH: p.rx = -1.32 * highKick + 0.14 * stand - 0.12 * bounce; p.rz = s * (0.14 + 0.16 * highKick); break;
         case F_SHIN: p.rx = 0.04 + 0.42 * stand + 0.32 * bounce * (1 - highKick); break;
         case F_FOOT: p.rx = 0.45 * highKick - 0.15 * stand; break;
@@ -609,7 +663,7 @@ function danceRoutine(r, d, m, p) {
       break;
     }
     case 13: { // Side-Kick Flare: high outward side-kicks, sharp counterbalance lean and martial counter-arms.
-      const swing = sin(ph);
+      const swing = g1;
       const flare = abs(swing);
       const stride = s * swing;
       const sideKick = max(0, stride);
@@ -618,12 +672,11 @@ function danceRoutine(r, d, m, p) {
         case F_HIPS: p.tx = -0.075 * swing; p.ty = -0.055 * bounce + 0.04 * flare; p.rz = 0.22 * swing; p.ry = -0.32 * swing; break;
         case F_SPINE: p.rz = 0.26 * swing; p.ry = 0.22 * swing; p.rx = 0.06 * bounce; break;
         case F_CHEST: p.rz = 0.24 * swing; p.ry = 0.28 * swing; p.rx = 0.08 * bounce - 0.05 * flare; break;
-        case F_NECK: p.rz = -0.14 * swing; p.ry = -0.16 * swing; break;
-        case F_HEAD: p.rz = -0.18 * swing; p.ry = -0.35 * swing; p.rx = 0.12 * bounce; break;
-        case F_SHOULDER: p.rz = s * (0.1 + 0.1 * stand); break;
+        case F_NECK: p.rz = -0.14 * swing; break;
+        case F_HEAD: p.rz = -0.18 * swing; p.ry = -0.1 * swing; p.rx = 0.12 * bounce; break;
         case F_UPPER_ARM: p.rz = s * (0.45 + 1.45 * stand + 0.3 * sideKick); p.rx = -0.95 * sideKick + 0.18 * stand; p.ry = -s * 0.35 * sideKick; break;
         case F_FOREARM: p.rx = -(0.2 + 0.95 * sideKick); p.rz = s * (0.22 * stand); break;
-        case F_HAND: p.rz = s * (0.3 * flare); break;
+        case F_HAND: p.rx = -0.2 * sideKick; p.rz = s * (0.3 * flare); break; // a blade hand on the guard arm
         case F_THIGH: p.rz = s * (0.14 + 1.12 * sideKick + 0.08 * stand); p.rx = -0.26 * sideKick - 0.18 * stand - 0.1 * bounce; p.ry = s * 0.24 * sideKick; break;
         case F_SHIN: p.rx = 0.03 + 0.48 * stand + 0.24 * bounce * (1 - sideKick); break;
         case F_FOOT: p.rx = 0.32 * sideKick - 0.12 * stand; p.rz = -s * 0.25 * sideKick; break;
@@ -633,22 +686,21 @@ function danceRoutine(r, d, m, p) {
       break;
     }
     case 14: { // Charleston Twist: alternating front and rear kicks with rhythmic swivel twists and cross-body arms.
-      const swing = sin(ph);
+      const swing = g1;
       const stride = s * swing;
       const front = max(0, stride);
       const rear = max(0, -stride);
-      const swivel = sin(2 * ph);
-      const cross = cos(ph);
+      const swivel = g2;
+      const cross = c1;
       switch (d.fam) {
-        case F_HIPS: p.ty = -0.07 * bounce; p.ry = 0.42 * swivel; p.rz = 0.14 * swing; p.tx = 0.06 * sin(ph * 0.5); break;
+        case F_HIPS: p.ty = -0.07 * bounce; p.ry = 0.42 * swivel; p.rz = 0.14 * swing; p.tx = -0.045 * swing; break;
         case F_SPINE: p.ry = -0.28 * swivel; p.rx = 0.12 + 0.08 * bounce; p.rz = -0.1 * swing; break;
         case F_CHEST: p.ry = -0.34 * swivel; p.rx = 0.08 * bounce; p.rz = -0.1 * swing; break;
-        case F_NECK: p.ry = 0.18 * swivel; p.rx = 0.06 * bounce; break;
-        case F_HEAD: p.ry = 0.28 * swivel; p.rx = 0.16 * bounce - 0.08; p.rz = 0.14 * swing; break;
-        case F_SHOULDER: p.rz = s * (0.08 + 0.08 * abs(cross)); break;
+        case F_NECK: p.ry = 0.08 * swivel; p.rx = 0.06 * bounce; break;
+        case F_HEAD: p.ry = 0.12 * swivel; p.rx = 0.16 * bounce - 0.08; p.rz = 0.06 * swing; break;
         case F_UPPER_ARM: p.rx = -0.35 - 0.82 * stride; p.ry = -s * 0.45 * (0.5 + 0.5 * s * swivel); p.rz = s * (0.42 + 0.48 * abs(cross)); break;
         case F_FOREARM: p.rx = -(0.72 + 0.45 * rear + 0.2 * bounce); p.rz = s * (0.35 * swivel); break;
-        case F_HAND: p.rz = s * (0.32 * swivel); break;
+        case F_HAND: p.rx = 0.2 * abs(cross) - 0.1; p.rz = s * (0.32 * swivel); break; // jazz hands open on the cross
         case F_THIGH: p.rx = -0.92 * front + 0.62 * rear - 0.18 * bounce; p.ry = -s * 0.48 * swivel; p.rz = s * (0.1 + 0.18 * abs(swivel)); break;
         case F_SHIN: p.rx = 0.08 + 0.92 * rear + 0.42 * bounce * (1 - front); break;
         case F_FOOT: p.rx = 0.35 * rear - 0.28 * front; p.ry = s * 0.45 * swivel; break;
@@ -658,21 +710,20 @@ function danceRoutine(r, d, m, p) {
       break;
     }
     case 15: { // Cossack Kick: deep low squat drop with alternating straight heel-kicks and folded-to-open arms.
-      const swing = sin(ph);
+      const swing = g1;
       const stride = s * swing;
       const kickLeg = max(0, stride);
       const squat = 1 - kickLeg;
-      const punch = 0.5 + 0.5 * cos(ph);
+      const punch = 0.5 + 0.5 * c1;
       switch (d.fam) {
-        case F_HIPS: p.ty = -(0.19 + 0.045 * bounce); p.rx = 0.14; p.ry = 0.22 * swing; p.rz = -0.1 * swing; break;
+        case F_HIPS: p.ty = -(0.19 + 0.045 * bounce); p.tx = -0.03 * swing; p.rx = 0.14; p.ry = 0.22 * swing; p.rz = -0.1 * swing; break;
         case F_SPINE: p.rx = 0.16 + 0.06 * bounce; p.ry = -0.16 * swing; break;
         case F_CHEST: p.rx = -0.14 + 0.08 * bounce; p.ry = -0.18 * swing; p.rz = 0.08 * swing; break;
         case F_NECK: p.rx = -0.06 + 0.06 * bounce; break;
-        case F_HEAD: p.rx = 0.12 * bounce - 0.1; p.ry = 0.2 * swing; p.rz = -0.1 * swing; break;
-        case F_SHOULDER: p.rz = s * (0.08 + 0.1 * punch); break;
+        case F_HEAD: p.rx = 0.12 * bounce - 0.1; p.ry = 0.06 * swing; p.rz = -0.04 * swing; break;
         case F_UPPER_ARM: p.rx = -(0.88 * (1 - punch) + 0.32 * punch); p.ry = -s * 0.55 * (1 - punch); p.rz = s * (0.24 + 1.22 * punch); break;
         case F_FOREARM: p.rx = -(1.25 * (1 - punch) + 0.22 * punch); p.ry = -s * 0.42 * (1 - punch); p.rz = s * (0.18 * punch); break;
-        case F_HAND: p.rz = s * (0.25 * punch); break;
+        case F_HAND: p.rx = -0.2 * (1 - punch); p.rz = s * (0.25 * punch); break;
         case F_THIGH: p.rx = -(1.05 + 0.28 * kickLeg); p.rz = s * (0.28 * squat + 0.12 * kickLeg); p.ry = s * 0.16 * squat; break;
         case F_SHIN: p.rx = 0.04 + 1.24 * squat; break;
         case F_FOOT: p.rx = -0.38 * kickLeg + 0.25 * squat; break;
@@ -683,6 +734,61 @@ function danceRoutine(r, d, m, p) {
     }
     default: break;
   }
+}
+
+/* Scratch for chainAssist (one bone of the same routine, evaluated on the side). */
+const PROBE = boneDescriptor('hips');
+const PROBE_OUT = { rx: 0, ry: 0, rz: 0, tx: 0, ty: 0, tz: 0, spin: false };
+
+/** Routine `r` of family `fam` on side `sgn` (PROBE) into PROBE_OUT. */
+function probeRoutine(r, fam, d, m) {
+  PROBE.fam = fam;
+  PROBE.sgn = d.sgn;
+  PROBE.alt = d.alt;
+  PROBE.performer = d.performer;
+  PROBE.limbs = true;
+  zeroOffset(PROBE_OUT);
+  if (r >= 4) danceRoutine(r, PROBE, m, PROBE_OUT);
+  else classicRoutine(r, PROBE, m, PROBE_OUT);
+}
+
+/** The yaw and roll the hips, spine and chest add up to in routine `r`,
+ *  into ARG[ARG_TORSO_RY] and ARG[ARG_TORSO_RZ]. */
+function torsoTurn(r, d, m) {
+  let yaw = 0;
+  let roll = 0;
+  for (let fam = F_HIPS; fam <= F_CHEST; fam += 1) {
+    probeRoutine(r, fam, d, m);
+    yaw += PROBE_OUT.ry;
+    roll += PROBE_OUT.rz;
+  }
+  ARG[ARG_TORSO_RY] = yaw;
+  ARG[ARG_TORSO_RZ] = roll;
+}
+
+/**
+ * The joints that follow the others, on top of routine `r`'s own pose `p`:
+ * a shoulder lifts (and comes forward) as its arm rises, so the arm never
+ * looks detached; the neck and head take back part of the torso's yaw and
+ * most of its roll, so the eyes stay level and toward the audience while
+ * the body twists (the neck 40 % of it, the head the rest, or all of it
+ * on a rig with no neck).
+ */
+function chainAssist(r, d, m, p) {
+  const s = d.sgn;
+  if (d.fam === F_SHOULDER) {
+    probeRoutine(r, F_UPPER_ARM, d, m);
+    const raise = Math.max(0, Math.min(1, (s * PROBE_OUT.rz - 0.3) / 2.1)); // out and up, overhead at about 2.4
+    const reach = Math.max(0, Math.min(1, (-PROBE_OUT.rx - 0.3) / 1.3)); // forward
+    const lift = Math.max(raise, 0.6 * reach);
+    p.rz += s * (0.03 + 0.25 * lift);
+    p.ry -= s * 0.12 * reach;
+    return;
+  }
+  torsoTurn(r, d, m);
+  const share = d.fam === F_NECK ? 0.4 : (d.neck ? 0.6 : 1);
+  p.ry -= share * 0.45 * ARG[ARG_TORSO_RY];
+  p.rz -= share * 0.6 * ARG[ARG_TORSO_RZ];
 }
 
 /** Families the humanoid routines move (a head only on a rig with limbs). */
@@ -708,9 +814,13 @@ function baseMove(d, m, o, p, sc, index) {
       ARG[ARG_W] = fade;
       lerpOffset(o, p);
     }
-    // Keep the newer steps and the offset performers visible under section poses.
+    // Keep the newer steps and the offset performers visible under section
+    // poses: a breakdown calms them less, and a build or drop mostly
+    // accents their own steps rather than trading them for the generic pose.
     const newer = (routine >= 4 ? 1 - fade : 0) + (next >= 4 ? fade : 0);
-    ARG[ARG_SECTION] = Math.min(active === m.routine ? 1 : 0.7, 1 - 0.4 * newer);
+    const own = active === m.routine ? 1 : 0.7;
+    ARG[ARG_SECTION] = Math.min(own, 1 - 0.4 * newer);
+    ARG[ARG_ACCENT] = Math.min(own, 1 - 0.6 * newer);
     return;
   }
   const lively = 1 + 0.35 * m.drop + 0.15 * m.build - 0.5 * m.calm;
@@ -758,7 +868,9 @@ function baseMove(d, m, o, p, sc, index) {
 }
 
 /** Build-up: arms climb overhead with rising tension, the chest leans back,
- *  forearms and antennae tremble; wings tuck in. `o` the everyday motion. */
+ *  forearms and antennae tremble; wings tuck in. `o` the everyday motion.
+ *  Only ARG[ARG_ACCENT] of it is that generic pose: the rest is the routine
+ *  itself, tightening, its arms rising and its chest lifting with the build. */
 function buildPose(d, m, o, p) {
   const { sin } = Math;
   const { phase: ph, bounce } = m;
@@ -769,6 +881,7 @@ function buildPose(d, m, o, p) {
   switch (d.fam) {
     case F_UPPER_ARM: p.rz = s * (1.2 + 1.1 * u); p.rx = 0.15 + 0.06 * tremble; break;
     case F_FOREARM: p.rx = -0.25 + 0.1 * tremble; p.rz = s * 0.1; break;
+    case F_SHOULDER: p.rz = s * (0.04 + 0.14 * u); break;
     case F_CHEST: copyScaled(p, o, 0.5); p.rx -= 0.18 * u; break;
     case F_SPINE: copyScaled(p, o, 0.5); p.rx -= 0.06 * u; break;
     case F_NECK: copyScaled(p, o, 0.5); break;
@@ -784,11 +897,29 @@ function buildPose(d, m, o, p) {
     case F_WING_OUTER: p.ry = -s * (0.6 + 0.4 * u); p.rz = s * (-0.2 + 0.06 * tremble); break;
     default: break;
   }
+  const g = ARG[ARG_ACCENT];
+  if (g < 1) {
+    const keep = 1 - g;
+    const tight = keep * (1 - 0.15 * u);
+    p.rx = g * p.rx + tight * o.rx; p.ry = g * p.ry + tight * o.ry; p.rz = g * p.rz + tight * o.rz;
+    p.tx = g * p.tx + tight * o.tx; p.ty = g * p.ty + tight * o.ty; p.tz = g * p.tz + tight * o.tz;
+    switch (d.fam) {
+      case F_CHEST: p.rx -= keep * 0.1 * u; break;
+      case F_HEAD: p.rx -= keep * 0.08 * u; break;
+      case F_SHOULDER: p.rz += keep * s * 0.08 * u; break;
+      case F_UPPER_ARM: p.rz += keep * s * 0.45 * u; break;
+      case F_FOREARM: p.rx -= keep * 0.05 * (1 + tremble); break;
+      default: break;
+    }
+  }
   return p;
 }
 
 /** Drop: explosive full-body bounce, wide overhead double fist pumps and a
- *  headbang on every kick; wings blast open and the jaw roars. */
+ *  headbang on every kick; wings blast open and the jaw roars. Only
+ *  ARG[ARG_ACCENT] of it is that generic pose: the rest is the routine
+ *  itself, bigger, punctuated by a sink on the beat, a lift between and a
+ *  punch of the chest, head and arms on the kick. */
 function dropPose(d, m, o, p) {
   const { sin, max } = Math;
   const { phase: ph, kick, bounce, onBeat } = m;
@@ -805,6 +936,7 @@ function dropPose(d, m, o, p) {
       if (d.limbs) { p.rx = 0.55 * bounce + 0.35 * kick - 0.15; p.ry = 0; p.rz = 0; }
       else { p.rx = -0.35 + 0.15 * bounce; p.ry = 0.1 * sin(ph * 0.5); p.rz = 0; }
       break;
+    case F_SHOULDER: p.rz = s * (0.12 + 0.1 * onBeat); p.ry = 0; p.rx = 0; break;
     case F_UPPER_ARM: p.rz = s * (1.95 + 0.5 * onBeat + 0.15 * kick); p.rx = 0.25; p.ry = 0; break;
     case F_FOREARM: p.rx = -(0.8 * (1 - onBeat) + 0.1); p.rz = s * 0.4 * (1 - onBeat); p.ry = 0; break;
     case F_THIGH: p.rx = -(0.25 * bounce + 0.2 * step); break;
@@ -816,6 +948,24 @@ function dropPose(d, m, o, p) {
     case F_RING: copyScaled(p, o, 1); break;
     default: break;
   }
+  const g = ARG[ARG_ACCENT];
+  if (g < 1) {
+    const keep = 1 - g;
+    const big = keep * 1.2;
+    p.rx = g * p.rx + big * o.rx; p.ry = g * p.ry + big * o.ry; p.rz = g * p.rz + big * o.rz;
+    p.tx = g * p.tx + big * o.tx; p.ty = g * p.ty + big * o.ty; p.tz = g * p.tz + big * o.tz;
+    switch (d.fam) {
+      case F_HIPS: p.ty += keep * (0.07 * air - 0.06 * bounce - 0.03 * kick); break;
+      case F_SPINE: p.rx += keep * 0.06 * bounce; break;
+      case F_CHEST: p.rx += keep * (0.06 * bounce + 0.04 * kick); break;
+      case F_NECK: p.rx += keep * 0.05 * bounce; break;
+      case F_HEAD: p.rx += keep * (0.14 * bounce + 0.1 * kick); break;
+      case F_SHOULDER: p.rz += keep * s * 0.1 * onBeat; break;
+      case F_UPPER_ARM: p.rz += keep * s * 0.2 * onBeat; break;
+      case F_SHIN: p.rx += keep * 0.12 * bounce; break;
+      default: break;
+    }
+  }
   return p;
 }
 
@@ -825,17 +975,21 @@ function breakdownPose(d, m, o, p) {
   const { phase: ph, bounce, mid } = m;
   const s = d.sgn;
   const step = max(0, sin(ph + d.alt));
+  // The slow torso sway below, which the neck and head take back (as chainAssist does).
+  const yaw = 0.1 * sin(ph * 0.25) + 0.06 * sin(ph * 0.25 + 0.4) + 0.04 * sin(ph * 0.25 + 0.8);
   copyScaled(p, o, 0.4);
   switch (d.fam) {
     case F_HIPS: p.tx = 0; p.ty = -0.02 * bounce; p.ry = 0.1 * sin(ph * 0.25); p.rz = 0.04 * sin(ph * 0.25); p.rx = 0; break;
-    case F_SPINE: p.rx = 0.03 * sin(ph * 0.25); p.ry = 0.06 * sin(ph * 0.25 + 0.4); p.rz = 0; break;
-    case F_CHEST: p.rx = 0.05 * sin(ph * 0.25); p.ry = 0.04 * sin(ph * 0.25 + 0.8); p.rz = 0; break; // slow breathing
-    case F_NECK: p.rx = 0.04 * bounce; p.ry = 0; p.rz = 0; break;
-    case F_HEAD:
-      if (d.limbs) { p.rx = 0.07 * bounce + 0.03 * sin(ph * 0.25); p.ry = 0.08 * sin(ph * 0.125); p.rz = 0; } // a gentle nod
+    case F_SPINE: p.rx = 0.025 * sin(ph * 0.25); p.ry = 0.06 * sin(ph * 0.25 + 0.4); p.rz = 0; break;
+    case F_CHEST: p.rx = 0.04 * sin(ph * 0.25); p.ry = 0.04 * sin(ph * 0.25 + 0.8); p.rz = 0; break; // slow breathing
+    case F_NECK: p.rx = 0.04 * bounce; p.ry = -0.18 * yaw; p.rz = 0; break;
+    case F_HEAD: // a gentle nod
+      if (d.limbs) { p.rx = 0.07 * bounce - 0.02 * sin(ph * 0.25); p.ry = 0.08 * sin(ph * 0.125) - (d.neck ? 0.27 : 0.45) * yaw; p.rz = 0; }
       break;
+    case F_SHOULDER: p.rz = s * 0.03; p.ry = 0; p.rx = 0; break;
     case F_UPPER_ARM: p.rz = s * (0.25 + 0.08 * sin(ph * 0.25)); p.rx = -0.12 - 0.1 * sin(ph * 0.5 + d.alt); p.ry = 0; break;
     case F_FOREARM: p.rx = -0.35 - 0.1 * sin(ph * 0.5 + d.alt); p.rz = 0; p.ry = 0; break;
+    case F_HAND: p.rx = -0.1 - 0.05 * sin(ph * 0.5 + d.alt - 0.6); p.rz = s * 0.06; p.ry = 0; break;
     case F_THIGH: p.rx = -0.06 * step; break;
     case F_SHIN: p.rx = 0.1 * step; break;
     case F_ANTENNA: p.rx = 0.08 * sin(ph * 0.5); p.rz = s * 0.05; break;
@@ -847,6 +1001,36 @@ function breakdownPose(d, m, o, p) {
   }
   return p;
 }
+
+/* Each bone family's range of live turn (radians, the bone's own frame):
+   x least and most, then the most either way about y and about z. Wide
+   enough for overhead pumps, high kicks and a headbang at Wild, narrow
+   enough that the spine, chest, neck and head never fold like a rag doll. */
+const T = MODEL3D_RIG_MAX_TURN;
+const JOINT_LIMITS = new Float64Array([
+  -T, T, T, T, // none
+  -0.45, 0.45, 0.8, 0.45, // hips
+  -0.4, 0.45, 0.55, 0.45, // spine
+  -0.4, 0.4, 0.6, 0.4, // chest
+  -0.4, 0.4, 0.5, 0.35, // neck
+  -0.55, 0.65, 0.75, 0.4, // head
+  -T, 1.1, T, T, // jaw: wide, never unhinged
+  -0.35, 0.35, 0.35, 0.45, // shoulder
+  -2.2, 1.1, 1.2, T, // upper arm
+  FOREARM_MIN_X, FOREARM_MAX_X, 1, FOREARM_MAX_Z, // forearm: crisp, never folding back into the head
+  -0.8, 0.8, 0.5, 0.7, // hand
+  -2, 0.9, 0.8, 1.6, // thigh
+  SHIN_MIN_X, SHIN_MAX_X, 0.5, 0.5, // shin: straight on a kick, never bent backward
+  -0.75, 0.9, 0.55, 0.45, // foot
+  -T, T, WING_MAX_Y, T, // inner wing: tucks without reaching into the skull
+  -T, T, WING_MAX_Y, T, // outer wing
+  -T, T, T, T, // tail
+  -T, T, T, T, // fin
+  -T, T, T, T, // antenna
+  -T, T, T, T, // ring
+  -T, T, T, T, // petal
+  -T, T, T, T, // piston
+]);
 
 /**
  * The live offset of bone `d` into `o` ({ rx, ry, rz, tx, ty, tz, spin }):
@@ -865,15 +1049,16 @@ function liveOffset(d, m, o, p, sc, index) {
   zeroOffset(o);
   if (d.fam === F_NONE) return o;
   ARG[ARG_SECTION] = 1;
+  ARG[ARG_ACCENT] = 1;
   baseMove(d, m, o, p, sc, index);
   if (m.build > 0) {
     buildPose(d, m, o, p);
-    ARG[ARG_W] = m.build * ARG[ARG_SECTION];
+    ARG[ARG_W] = m.build;
     lerpOffset(o, p);
   }
   if (m.drop > 0) {
     dropPose(d, m, o, p);
-    ARG[ARG_W] = m.drop * ARG[ARG_SECTION];
+    ARG[ARG_W] = m.drop;
     lerpOffset(o, p);
   }
   if (m.calm > 0) {
@@ -881,31 +1066,16 @@ function liveOffset(d, m, o, p, sc, index) {
     ARG[ARG_W] = m.calm * ARG[ARG_SECTION];
     lerpOffset(o, p);
   }
-  // Scaled by the energy and held within the limits (NaN: 0), inline.
+  // Scaled by the energy and held within the family's limits (NaN: 0), inline.
   const a = m.amp;
+  const at = d.fam * 4;
   let v = o.rz * a;
-  o.rz = v === v ? Math.max(-MODEL3D_RIG_MAX_TURN, Math.min(MODEL3D_RIG_MAX_TURN, v)) : 0;
+  o.rz = v === v ? Math.max(-JOINT_LIMITS[at + 3], Math.min(JOINT_LIMITS[at + 3], v)) : 0;
   if (!o.spin) {
     v = o.rx * a;
-    o.rx = v === v ? Math.max(-MODEL3D_RIG_MAX_TURN, Math.min(MODEL3D_RIG_MAX_TURN, v)) : 0;
+    o.rx = v === v ? Math.max(JOINT_LIMITS[at], Math.min(JOINT_LIMITS[at + 1], v)) : 0;
     v = o.ry * a;
-    o.ry = v === v ? Math.max(-MODEL3D_RIG_MAX_TURN, Math.min(MODEL3D_RIG_MAX_TURN, v)) : 0;
-    if (d.fam === F_JAW && o.rx > 1.1) o.rx = 1.1; // wide, never unhinged
-    else if (d.fam === F_FOREARM) {
-      // Elbows bend crisply without over-folding backward into the head at Wild.
-      if (o.rx < FOREARM_MIN_X) o.rx = FOREARM_MIN_X;
-      else if (o.rx > FOREARM_MAX_X) o.rx = FOREARM_MAX_X;
-      if (o.rz > FOREARM_MAX_Z) o.rz = FOREARM_MAX_Z;
-      else if (o.rz < -FOREARM_MAX_Z) o.rz = -FOREARM_MAX_Z;
-    } else if (d.fam === F_SHIN) {
-      // Knees straighten cleanly on high kicks without hyperextending backward.
-      if (o.rx < SHIN_MIN_X) o.rx = SHIN_MIN_X;
-      else if (o.rx > SHIN_MAX_X) o.rx = SHIN_MAX_X;
-    } else if (d.fam === F_WING_INNER || d.fam === F_WING_OUTER) {
-      // Wings tuck forward cleanly without colliding inside the skull at Wild.
-      if (o.ry > WING_MAX_Y) o.ry = WING_MAX_Y;
-      else if (o.ry < -WING_MAX_Y) o.ry = -WING_MAX_Y;
-    }
+    o.ry = v === v ? Math.max(-JOINT_LIMITS[at + 2], Math.min(JOINT_LIMITS[at + 2], v)) : 0;
   } else {
     v = o.rx % TAU;
     o.rx = v === v ? v : 0;
@@ -930,10 +1100,15 @@ function scratchFor(rig) {
     const count = rig.bones.length;
     const descriptors = rig.bones.map((bone) => boneDescriptor(bone?.key || bone?.name));
     const limbs = new Set();
+    const necks = new Set();
     for (const d of descriptors) {
       if (d.fam === F_UPPER_ARM || d.fam === F_FOREARM || d.fam === F_THIGH || d.fam === F_SHIN) limbs.add(d.performer);
+      if (d.fam === F_NECK) necks.add(d.performer);
     }
-    for (const d of descriptors) d.limbs = limbs.has(d.performer);
+    for (const d of descriptors) {
+      d.limbs = limbs.has(d.performer);
+      d.neck = necks.has(d.performer);
+    }
     entry = {
       count,
       out: new Float32Array(MODEL3D_BONE_FLOATS),
@@ -952,9 +1127,12 @@ function scratchFor(rig) {
       part: { rx: 0, ry: 0, rz: 0, tx: 0, ty: 0, tz: 0, spin: false },
       music: {
         bass: 0, mid: 0, high: 0, level: 0, kick: 0, snare: 0, hat: 0, thump: 0, time: 0, phase: 0, amp: 1,
-        onBeat: 0, bounce: 0, pop: 0, snapA: 0, snapB: 0, sway: 0, pool: LIVE_ROUTINES, routine: 0,
-        buildAmount: 0, build: 0, drop: 0, calm: 0,
+        onBeat: 0, bounce: 0, pop: 0, snapA: 0, snapB: 0, sway: 0, g1: 0, c1: 0, g2: 0, c2: 0, gh: 0,
+        pool: LIVE_ROUTINES, routine: 0, buildAmount: 0, build: 0, drop: 0, calm: 0,
       },
+      raw: new Float64Array(8), // this frame's bass, mid, high, level, kick, snare, hat, thump
+      env: new Float64Array(8), // and the same, smoothed (a renderer passing dt)
+      envPrimed: false,
       descriptors,
       spin: new Float64Array(count), // each ring's turn (radians)
       eased: false, // the section weights below have been set once
@@ -998,6 +1176,9 @@ export function resetRigState(rig) {
   const sc = rig ? scratchByRig.get(rig) : null;
   if (!sc) return;
   sc.eased = false;
+  sc.envPrimed = false;
+  sc.env.fill(0);
+  sc.raw.fill(0);
   sc.buildAmount = 0;
   sc.build = 0;
   sc.drop = 0;
@@ -1105,6 +1286,15 @@ export function evaluateRig(rig, {
   music.snapA = Math.tanh(3 * Math.sin(music.phase * 0.5));
   music.snapB = Math.tanh(3 * Math.cos(music.phase * 0.5));
   music.sway = Math.sin(music.phase * 0.5);
+  const sin1 = Math.sin(music.phase);
+  const cos1 = Math.cos(music.phase);
+  const sin2 = 2 * sin1 * cos1;
+  const cos2 = 1 - 2 * sin1 * sin1;
+  music.g1 = sin1 * (GROOVE_A - GROOVE_B * sin1 * sin1);
+  music.c1 = cos1 * (GROOVE_A - GROOVE_B * cos1 * cos1);
+  music.g2 = sin2 * (GROOVE_A - GROOVE_B * sin2 * sin2);
+  music.c2 = cos2 * (GROOVE_A - GROOVE_B * cos2 * cos2);
+  music.gh = music.sway * (GROOVE_A - GROOVE_B * music.sway * music.sway);
   ARG[ARG_BEAT] = beatNow;
   const pool = used === 'hardstyle' ? HARDSTYLE_ROUTINES : LIVE_ROUTINES;
   music.pool = pool;
@@ -1118,6 +1308,21 @@ export function evaluateRig(rig, {
   ARG[ARG_ROUTINE_OFFSET] = single ? offsetIn * 3 : offsetIn;
   // The song's sections: the drop outranks the build and the breakdown.
   const stepS = typeof dt === 'number' && Number.isFinite(dt) && dt >= 0 ? Math.min(dt, 1) : -1;
+  // The envelopes, smoothed from frame to frame (see ENV_ATTACK_S), inline.
+  const { raw, env } = sc;
+  raw[0] = music.bass; raw[1] = music.mid; raw[2] = music.high; raw[3] = music.level;
+  raw[4] = music.kick; raw[5] = music.snare; raw[6] = music.hat; raw[7] = music.thump;
+  const primed = stepS >= 0 && sc.envPrimed;
+  const rise = primed ? 1 - Math.exp(-stepS / ENV_ATTACK_S) : 1;
+  const fall = primed ? 1 - Math.exp(-stepS / ENV_RELEASE_S) : 1;
+  for (let i = 0; i < 8; i += 1) {
+    const now = env[i];
+    const target = raw[i];
+    env[i] = primed ? now + (target - now) * (target > now ? rise : fall) : target;
+  }
+  sc.envPrimed = stepS >= 0;
+  music.bass = env[0]; music.mid = env[1]; music.high = env[2]; music.level = env[3];
+  music.kick = env[4]; music.snare = env[5]; music.hat = env[6]; music.thump = env[7];
   const kind = typeof section === 'string' ? section : '';
   x = Number(buildAmount);
   const rawBuild = x === x ? Math.max(0, Math.min(1, x)) : 0;

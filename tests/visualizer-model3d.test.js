@@ -1101,7 +1101,7 @@ test('the controller: Save and Remove keep My 3D Models; Hide never shows a mode
     id: first.id, source: 'builtin', title: first.title, url: '', format: 'builtin', identifier: first.identifier,
   }]);
   assert.equal(flow.panel.saveButton.getAttribute('aria-pressed'), 'true');
-  assert.equal(flow.panel.poolButtons[1].textContent, 'My 3D Models (1)');
+  assert.equal(flow.panel.poolButtons[1].textContent, 'Saved (1)');
   click(flow.panel.saveButton);
   assert.equal(flow.saved.length, 0, 'pressed again: removed');
   flow.save();

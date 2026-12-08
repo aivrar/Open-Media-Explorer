@@ -68,7 +68,10 @@ import { MEDIA_ADVANCING_EVENT, playClock as appPlayClock } from '../lib/play-cl
 import { COPIED_LABEL, COPIED_MS, COPY_FAILED, COPY_LABEL } from '../lib/copy-labels.js';
 import { bestStreamAutoOn } from '../lib/best-stream.js';
 import { isTabShown } from '../lib/top-tabs.js';
-import { fetchWikipediaSummary, wikipediaQueryFor } from '../lib/wikipedia.js';
+import { checkWikipediaTarget, fetchWikipediaSummary, wikipediaQueryFor } from '../lib/wikipedia.js';
+import {
+  getWikipediaOverride, onWikipediaOverridesChange, removeWikipediaOverride, setWikipediaOverride,
+} from '../lib/wikipedia-overrides.js';
 import {
   fetchBrowserState as appFetchBrowserState,
   getBrowserState as appGetBrowserState,
@@ -119,6 +122,25 @@ export const NOW_PLAYING_TEXT = Object.freeze({
   notYet: 'Not playing yet',
   paused: 'paused',
   convertedBadgeTitle: 'Live FFmpeg decoding (original file untouched)',
+});
+
+/** The words on the Wikipedia card's article menu and editor. */
+export const NOW_PLAYING_WIKI_TEXT = Object.freeze({
+  menu: 'Wikipedia article options',
+  change: 'Change Wikipedia article\u2026',
+  reset: 'Reset to automatic',
+  chooseHeading: 'Choose a Wikipedia article',
+  inputLabel: (subject) => (subject ? `Wikipedia article for ${subject}` : 'Wikipedia article'),
+  placeholder: 'https://en.wikipedia.org/wiki/Crumb_(band) or Crumb (band)',
+  hint: 'Paste an English Wikipedia link, or type the exact article title.',
+  save: 'Save',
+  cancel: 'Cancel',
+  checking: 'Checking Wikipedia\u2026',
+  notFound: (title) => `Wikipedia has no article named \u201c${title}\u201d. Check the link or the title.`,
+  unreachable: 'Wikipedia could not be reached. Try again in a moment.',
+  saveFailed: 'The article could not be saved. Try again.',
+  credit: 'From Wikipedia (CC BY-SA)',
+  creditChosen: 'From Wikipedia (CC BY-SA), article chosen by you',
 });
 
 /** The words on the meter customizer under the large meter. */
@@ -362,6 +384,9 @@ export function nowPlayingView({
 
 /* ---------------- The tab ---------------- */
 
+const DOTS_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true" focusable="false">'
+  + '<circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
+
 const STAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
   + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
   + '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>'
@@ -424,6 +449,10 @@ function defaultDeps() {
     fetchWikipedia: (spec, opts) => (globalThis.window?.WORLDMEDIA_PROXY
       ? fetchWikipediaSummary(spec, opts)
       : Promise.resolve(null)),
+    getWikipediaOverride,
+    setWikipediaOverride,
+    removeWikipediaOverride,
+    onWikipediaOverridesChange,
     // The same as pressing the tab's button in the top bar. If the tab was
     // hidden in Settings (for example Visualizer), re-enable it so the jump works.
     openMode: (mode) => {
@@ -632,9 +661,48 @@ export function mountNowPlaying(host, options = {}) {
   const wiki = make('section', 'np-wiki', { 'aria-labelledby': 'np-wiki-heading' });
   wiki.hidden = true;
   const wikiHeading = make('h3', 'np-label', { id: 'np-wiki-heading' });
+  // The three-dot menu: choose another article for this topic, or go back to
+  // the automatic one. Closed, it is one small button beside the heading.
+  const wikiMenuBtn = make('button', 'np-wiki-menu-btn', {
+    type: 'button',
+    'aria-label': NOW_PLAYING_WIKI_TEXT.menu,
+    title: NOW_PLAYING_WIKI_TEXT.menu,
+    'aria-haspopup': 'menu',
+    'aria-expanded': 'false',
+    'aria-controls': 'np-wiki-menu',
+  });
+  wikiMenuBtn.innerHTML = DOTS_SVG;
+  const wikiMenu = make('div', 'np-wiki-menu', { id: 'np-wiki-menu', role: 'menu', 'aria-label': NOW_PLAYING_WIKI_TEXT.menu });
+  wikiMenu.hidden = true;
+  const wikiChangeItem = make('button', 'np-wiki-menu-item', { type: 'button', role: 'menuitem', tabindex: '-1' },
+    NOW_PLAYING_WIKI_TEXT.change);
+  const wikiResetItem = make('button', 'np-wiki-menu-item', { type: 'button', role: 'menuitem', tabindex: '-1' },
+    NOW_PLAYING_WIKI_TEXT.reset);
+  wikiResetItem.hidden = true;
+  append(wikiMenu, wikiChangeItem, wikiResetItem);
+  const wikiHeader = append(make('div', 'np-wiki-header'), wikiHeading, wikiMenuBtn, wikiMenu);
+  // The editor: a link or an exact title, checked against Wikipedia before it is saved.
+  const wikiEditor = make('form', 'np-wiki-editor', { novalidate: '' });
+  wikiEditor.hidden = true;
+  const wikiEditorLabel = make('label', 'np-wiki-editor-label', { for: 'np-wiki-input' });
+  const wikiInput = make('input', 'np-wiki-input', {
+    id: 'np-wiki-input',
+    type: 'text',
+    inputmode: 'url',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    maxlength: '2048',
+    placeholder: NOW_PLAYING_WIKI_TEXT.placeholder,
+    'aria-describedby': 'np-wiki-editor-status',
+  });
+  const wikiEditorStatus = make('p', 'np-wiki-editor-status', { id: 'np-wiki-editor-status', role: 'status', 'aria-live': 'polite' });
+  const wikiSave = make('button', 'btn np-wiki-save', { type: 'submit' }, NOW_PLAYING_WIKI_TEXT.save);
+  const wikiCancel = make('button', 'btn np-wiki-cancel', { type: 'button' }, NOW_PLAYING_WIKI_TEXT.cancel);
+  append(wikiEditor, wikiEditorLabel, wikiInput, wikiEditorStatus,
+    append(make('div', 'np-wiki-editor-actions'), wikiCancel, wikiSave));
   const wikiBody = make('div', 'np-wiki-body', { tabindex: '0', role: 'region', 'aria-labelledby': 'np-wiki-heading' });
-  const wikiCredit = make('p', 'np-wiki-credit', null, 'From Wikipedia (CC BY-SA)');
-  append(wiki, wikiHeading, wikiBody, wikiCredit);
+  const wikiCredit = make('p', 'np-wiki-credit', null, NOW_PLAYING_WIKI_TEXT.credit);
+  append(wiki, wikiHeader, wikiEditor, wikiBody, wikiCredit);
 
   append(info,
     append(make('div', 'np-kind-row'), kind, shuffleBadge),
@@ -704,6 +772,9 @@ export function mountNowPlaying(host, options = {}) {
   const reducedMotion = () => (typeof deps.reducedMotion === 'function'
     ? deps.reducedMotion() === true
     : prefersReducedMotion(deps.win));
+  // The Wikipedia helpers below are declared further down; the options panel
+  // may ask about them only once they exist.
+  let wikiReady = false;
   const npOptions = createNowPlayingOptions({
     doc,
     win: deps.win,
@@ -712,6 +783,10 @@ export function mountNowPlaying(host, options = {}) {
     openMode: deps.openMode,
     reducedMotion,
     timers: deps.stepperTimers,
+    // "Change Wikipedia article..." in the panel, for when no article was
+    // found automatically (so the card itself is not there to use).
+    canChangeWikipedia: () => wikiReady && canChangeWiki(),
+    changeWikipedia: ({ returnTo } = {}) => { if (wikiReady) openWikiEditor({ returnTo }); },
   });
   stops.push(() => npOptions.destroy());
 
@@ -989,22 +1064,86 @@ export function mountNowPlaying(host, options = {}) {
     }
   }
 
+  /* -- Wikipedia card -- */
+  // wikiTopic: what the card is about now ({ key, subject, auto, override, spec, fetchKey });
+  // wikiShowing: a summary is in the card; wikiChosen: that summary is the user's choice;
+  // wikiEdit: the open editor ({ key, subject, abort, returnTo }) or null.
+  let wikiTopic = null;
+  let wikiShowing = false;
+  let wikiChosen = false;
+  let wikiEdit = null;
+  let wikiPrefill = null; // a summary already checked by Save, shown without a second request
+  let wikiMenuOutsideStop = null;
+  const wikiEnabled = () => deps.getSettings?.()?.nowPlayingWikipedia !== false;
+  const containsNode = (node, target) => Boolean(target && (node === target
+    || (typeof node?.contains === 'function' && node.contains(target))));
+  const focusedNode = () => doc?.activeElement || null;
+
+  /** The topic for `item`: its automatic lookup, or media:<id> when it has none. */
+  function wikiTopicFor(item) {
+    if (!item || isWebBookmarkItem(item)) return null;
+    const shown = shownItem(item, favorite(item), deps.favoriteNames());
+    const auto = wikipediaQueryFor(item, deps.getNowPlaying?.(), shown);
+    const key = auto?.cacheKey || (typeof item.id === 'string' && item.id ? `media:${item.id}` : '');
+    if (!key) return null;
+    const subject = auto?.subject || shown?.title || item.title || '';
+    let override = null;
+    try { override = deps.getWikipediaOverride?.(key) || null; } catch (_) { override = null; }
+    if (override?.title) {
+      return {
+        key, subject, auto, override,
+        spec: { ...(auto || { query: override.title, subject: override.title }), cacheKey: key, overrideTitle: override.title },
+        fetchKey: `${key}\n${override.title}`,
+      };
+    }
+    return { key, subject, auto, override: null, spec: auto, fetchKey: auto ? key : '' };
+  }
+
+  function canChangeWiki() {
+    const item = activeItem();
+    return !destroyed && wikiEnabled() && typeof deps.fetchWikipedia === 'function'
+      && typeof deps.setWikipediaOverride === 'function' && Boolean(wikiTopicFor(item));
+  }
+
+  /** Menu button, menu items, body and credit for the card's current state. */
+  function syncWikiChrome() {
+    const editing = Boolean(wikiEdit);
+    wikiMenuBtn.hidden = !wikiShowing || editing;
+    if (wikiMenuBtn.hidden) closeWikiMenu();
+    wikiResetItem.hidden = !wikiTopic?.override;
+    wikiBody.hidden = !wikiShowing;
+    wikiCredit.hidden = !wikiShowing;
+    setText(wikiCredit, wikiChosen ? NOW_PLAYING_WIKI_TEXT.creditChosen : NOW_PLAYING_WIKI_TEXT.credit);
+    wiki.classList.toggle('is-editing', editing);
+    wiki.classList.toggle('is-chosen', wikiShowing && wikiChosen);
+  }
+
   function emptyWiki() {
-    wiki.hidden = true;
-    setText(wikiHeading, '');
+    wikiShowing = false;
+    wikiChosen = false;
     wikiBody.replaceChildren();
+    if (wikiEdit) {
+      // The editor stays open (it was opened for a topic with no entry).
+      setText(wikiHeading, NOW_PLAYING_WIKI_TEXT.chooseHeading);
+      wiki.hidden = false;
+    } else {
+      wiki.hidden = true;
+      setText(wikiHeading, '');
+    }
+    syncWikiChrome();
   }
 
   let stopWikiLeaving = null;
   // Fades out like the video dock (240 ms, 260 ms fallback timer) instead of
   // jolting the layout; at once with reduced motion or when asked.
   function hideWiki(smooth = true) {
-    if (!smooth || wiki.hidden || reducedMotion()) {
+    if (!smooth || wiki.hidden || reducedMotion() || wikiEdit) {
       stopWikiLeaving?.();
       emptyWiki();
       return;
     }
     if (stopWikiLeaving) return;
+    closeWikiMenu();
     const finish = () => {
       if (stopWikiLeaving !== cancel) return;
       cancel();
@@ -1026,12 +1165,13 @@ export function mountNowPlaying(host, options = {}) {
   }
 
   function clearWiki(smooth = true) {
+    wikiPrefill = null;
     wikiState.abort?.abort();
     wikiState = { key: '', abort: null };
     hideWiki(smooth);
   }
 
-  function renderWikiSummary(summary) {
+  function renderWikiSummary(summary, chosen = false) {
     if (!summary?.paragraphs?.length) {
       hideWiki();
       return;
@@ -1040,32 +1180,55 @@ export function mountNowPlaying(host, options = {}) {
     setText(wikiHeading, `About ${summary.title}`);
     wikiBody.replaceChildren(...summary.paragraphs.map((text) => make('p', 'np-wiki-paragraph', null, text)));
     wikiBody.scrollTop = 0;
+    wikiShowing = true;
+    wikiChosen = Boolean(chosen);
     wiki.hidden = false;
+    syncWikiChrome();
   }
 
   function syncWiki(item) {
-    const enabled = deps.getSettings?.()?.nowPlayingWikipedia !== false;
+    const enabled = wikiEnabled();
     if (!enabled || !item || isWebBookmarkItem(item) || hidden() || typeof deps.fetchWikipedia !== 'function') {
-      if (!enabled || !item || isWebBookmarkItem(item)) clearWiki(enabled);
+      if (!enabled || !item || isWebBookmarkItem(item)) {
+        wikiTopic = null;
+        closeWikiEditor();
+        clearWiki(enabled);
+      } else if (wikiEdit && wikiTopicFor(item)?.key !== wikiEdit.key) {
+        closeWikiEditor();
+      }
       return;
     }
-    const shown = shownItem(item, favorite(item), deps.favoriteNames());
-    const spec = wikipediaQueryFor(item, deps.getNowPlaying?.(), shown);
-    if (!spec) {
+    const topic = wikiTopicFor(item);
+    if (topic?.key !== wikiTopic?.key) {
+      closeWikiMenu();
+      closeWikiEditor();
+    }
+    wikiTopic = topic;
+    syncWikiChrome();
+    if (!topic?.spec) {
       clearWiki();
       return;
     }
-    if (spec.cacheKey === wikiState.key) return;
+    if (topic.fetchKey === wikiState.key) return;
     wikiState.abort?.abort();
     stopWikiLeaving?.();
+    const chosen = Boolean(topic.override);
+    if (wikiPrefill?.fetchKey === topic.fetchKey) {
+      const { summary } = wikiPrefill;
+      wikiPrefill = null;
+      wikiState = { key: topic.fetchKey, abort: null };
+      renderWikiSummary(summary, chosen);
+      return;
+    }
+    wikiPrefill = null;
     const controller = new AbortController();
-    const mine = { key: spec.cacheKey, abort: controller };
+    const mine = { key: topic.fetchKey, abort: controller };
     wikiState = mine;
     // The last entry stays in place while the next one loads (Issue 6).
-    deps.fetchWikipedia(spec, { signal: controller.signal }).then((summary) => {
+    deps.fetchWikipedia(topic.spec, { signal: controller.signal }).then((summary) => {
       if (destroyed || wikiState !== mine || controller.signal.aborted) return;
       mine.abort = null;
-      renderWikiSummary(summary);
+      renderWikiSummary(summary, chosen);
     }, () => {
       if (wikiState !== mine) return;
       mine.abort = null;
@@ -1073,6 +1236,227 @@ export function mountNowPlaying(host, options = {}) {
       if (!destroyed && !controller.signal.aborted) hideWiki();
     });
   }
+
+  /* -- The article menu (three dots) -- */
+  const wikiMenuItems = () => [wikiChangeItem, wikiResetItem].filter((node) => !node.hidden);
+  const wikiMenuOpen = () => !wikiMenu.hidden;
+
+  function openWikiMenu() {
+    if (destroyed || wikiMenuOpen() || wikiMenuBtn.hidden) return;
+    syncWikiChrome();
+    wikiMenu.hidden = false;
+    wikiMenuBtn.setAttribute('aria-expanded', 'true');
+    wikiMenuBtn.classList.add('is-open');
+    wikiMenuItems()[0]?.focus?.();
+    if (typeof doc?.addEventListener === 'function') {
+      const onPointer = (event) => {
+        if (containsNode(wikiMenu, event.target) || containsNode(wikiMenuBtn, event.target)) return;
+        closeWikiMenu();
+      };
+      doc.addEventListener('pointerdown', onPointer, true);
+      wikiMenuOutsideStop = () => doc.removeEventListener('pointerdown', onPointer, true);
+    }
+  }
+
+  function closeWikiMenu({ restoreFocus = false } = {}) {
+    if (!wikiMenuOpen()) return;
+    wikiMenu.hidden = true;
+    wikiMenuBtn.setAttribute('aria-expanded', 'false');
+    wikiMenuBtn.classList.remove('is-open');
+    wikiMenuOutsideStop?.();
+    wikiMenuOutsideStop = null;
+    if (restoreFocus && !wikiMenuBtn.hidden) wikiMenuBtn.focus?.();
+  }
+
+  listen(wikiMenuBtn, 'click', () => {
+    if (wikiMenuOpen()) closeWikiMenu();
+    else openWikiMenu();
+  });
+  listen(wikiMenuBtn, 'keydown', (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault?.();
+      openWikiMenu();
+      const items = wikiMenuItems();
+      (event.key === 'ArrowUp' ? items.at(-1) : items[0])?.focus?.();
+    } else if (event.key === 'Escape' && wikiMenuOpen()) {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      closeWikiMenu({ restoreFocus: true });
+    }
+  });
+  listen(wikiMenu, 'keydown', (event) => {
+    const items = wikiMenuItems();
+    const index = items.indexOf(focusedNode());
+    if (event.key === 'Escape') {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      closeWikiMenu({ restoreFocus: true });
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault?.();
+      if (!items.length) return;
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      items[(index + step + items.length) % items.length]?.focus?.();
+    } else if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault?.();
+      if (!items.length) return;
+      (event.key === 'Home' ? items[0] : items.at(-1))?.focus?.();
+    } else if (event.key === 'Tab') {
+      closeWikiMenu();
+    }
+  });
+  listen(wikiMenu, 'focusout', (event) => {
+    const next = event.relatedTarget;
+    if (!next || containsNode(wikiMenu, next) || next === wikiMenuBtn) return;
+    closeWikiMenu();
+  });
+  listen(wikiChangeItem, 'click', () => {
+    closeWikiMenu();
+    openWikiEditor({ returnTo: wikiMenuBtn });
+  });
+  listen(wikiResetItem, 'click', () => {
+    closeWikiMenu({ restoreFocus: true });
+    resetWikiArticle();
+  });
+
+  /** Back to the automatic article for the topic shown now. */
+  function resetWikiArticle() {
+    const key = wikiTopic?.key;
+    if (!key || !wikiTopic.override) return;
+    try { deps.removeWikipediaOverride?.(key); } catch (_) { /* the card still resyncs */ }
+    syncWiki(current);
+  }
+
+  /* -- The article editor -- */
+  function showWikiEditorStatus(text, error = false) {
+    setText(wikiEditorStatus, text);
+    wikiEditor.classList.toggle('is-error', error);
+    if (error) wikiInput.setAttribute('aria-invalid', 'true');
+    else wikiInput.removeAttribute('aria-invalid');
+  }
+
+  function setWikiEditorBusy(busy) {
+    wikiSave.disabled = busy;
+    wikiEditor.classList.toggle('is-busy', busy);
+    if (busy) wikiEditor.setAttribute('aria-busy', 'true');
+    else wikiEditor.removeAttribute('aria-busy');
+  }
+
+  function openWikiEditor({ returnTo = null } = {}) {
+    if (destroyed || !wikiEnabled()) return;
+    const item = activeItem();
+    const topic = wikiTopic && wikiTopic.key === wikiTopicFor(item)?.key ? wikiTopic : wikiTopicFor(item);
+    if (!topic) return;
+    if (!wikiTopic) wikiTopic = topic;
+    closeWikiMenu();
+    stopWikiLeaving?.();
+    wikiEdit?.abort?.abort();
+    wikiEdit = { key: topic.key, subject: topic.subject, abort: null, returnTo };
+    wikiInput.value = topic.override?.url || '';
+    setText(wikiEditorLabel, NOW_PLAYING_WIKI_TEXT.inputLabel(topic.subject));
+    showWikiEditorStatus(NOW_PLAYING_WIKI_TEXT.hint);
+    setWikiEditorBusy(false);
+    wikiEditor.hidden = false;
+    if (!wikiShowing) setText(wikiHeading, NOW_PLAYING_WIKI_TEXT.chooseHeading);
+    wiki.hidden = false;
+    syncWikiChrome();
+    wikiInput.focus?.();
+    wikiInput.select?.();
+    wiki.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  function closeWikiEditor({ restoreFocus = false } = {}) {
+    if (!wikiEdit) return;
+    const edit = wikiEdit;
+    const hadFocus = containsNode(wikiEditor, focusedNode());
+    wikiEdit = null;
+    edit.abort?.abort();
+    wikiEditor.hidden = true;
+    setWikiEditorBusy(false);
+    showWikiEditorStatus('');
+    if (!wikiShowing) emptyWiki();
+    else syncWikiChrome();
+    if (destroyed || (!restoreFocus && !hadFocus)) return;
+    const target = !wiki.hidden && !wikiMenuBtn.hidden ? wikiMenuBtn : edit.returnTo;
+    if (target && !target.hidden) target.focus?.();
+  }
+
+  async function saveWikiEditor() {
+    const edit = wikiEdit;
+    if (!edit || edit.abort) return;
+    if (!wikiEnabled() || wikiTopicFor(activeItem())?.key !== edit.key) {
+      closeWikiEditor();
+      return;
+    }
+    const { target, error } = checkWikipediaTarget(wikiInput.value);
+    if (!target) {
+      showWikiEditorStatus(error, true);
+      wikiInput.focus?.();
+      return;
+    }
+    const controller = new AbortController();
+    edit.abort = controller;
+    setWikiEditorBusy(true);
+    showWikiEditorStatus(NOW_PLAYING_WIKI_TEXT.checking);
+    let summary = null;
+    let failed = false;
+    try {
+      summary = await deps.fetchWikipedia(
+        { query: target.title, subject: target.title, cacheKey: edit.key, overrideTitle: target.title },
+        { signal: controller.signal },
+      );
+    } catch (_) {
+      failed = true;
+    }
+    if (destroyed || wikiEdit !== edit || controller.signal.aborted) return;
+    edit.abort = null;
+    setWikiEditorBusy(false);
+    if (!wikiEnabled() || wikiTopicFor(activeItem())?.key !== edit.key) {
+      closeWikiEditor();
+      return;
+    }
+    if (failed) {
+      showWikiEditorStatus(NOW_PLAYING_WIKI_TEXT.unreachable, true);
+      return;
+    }
+    if (!summary?.paragraphs?.length) {
+      showWikiEditorStatus(NOW_PLAYING_WIKI_TEXT.notFound(target.title), true);
+      wikiInput.focus?.();
+      return;
+    }
+    // Shown at once: the card does not ask Wikipedia a second time.
+    wikiPrefill = { fetchKey: `${edit.key}\n${target.title}`, summary };
+    let saved = null;
+    try { saved = deps.setWikipediaOverride?.(edit.key, target); } catch (_) { saved = null; }
+    if (!saved?.ok) {
+      wikiPrefill = null;
+      showWikiEditorStatus(NOW_PLAYING_WIKI_TEXT.saveFailed, true);
+      return;
+    }
+    if (wikiEdit !== edit) return;
+    syncWiki(current);
+    wikiPrefill = null;
+    closeWikiEditor({ restoreFocus: true });
+  }
+
+  listen(wikiEditor, 'submit', (event) => {
+    event.preventDefault?.();
+    void saveWikiEditor();
+  });
+  listen(wikiCancel, 'click', () => closeWikiEditor({ restoreFocus: true }));
+  listen(wikiEditor, 'keydown', (event) => {
+    if (event.key !== 'Escape' || !wikiEdit) return;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    closeWikiEditor({ restoreFocus: true });
+  });
+  if (typeof deps.onWikipediaOverridesChange === 'function') {
+    const stop = deps.onWikipediaOverridesChange(() => {
+      if (!destroyed) syncWiki(current);
+    });
+    if (typeof stop === 'function') stops.push(stop);
+  }
+  syncWikiChrome();
+  wikiReady = true;
 
   function syncBest(item) {
     const id = item?.id || '';
@@ -1661,6 +2045,7 @@ export function mountNowPlaying(host, options = {}) {
       clearTick();
       syncBackdropLayers();
       syncWideWaveform();
+      if (npOptions.isOpen) npOptions.sync();
       return;
     }
     setText(kind, v.kind);
@@ -1687,6 +2072,7 @@ export function mountNowPlaying(host, options = {}) {
     syncWiki(item);
     syncTick();
     syncWideWaveform();
+    if (npOptions.isOpen) npOptions.sync();
   }
 
   /* -- Controls -- */
@@ -1976,6 +2362,8 @@ export function mountNowPlaying(host, options = {}) {
     picture.abort?.abort();
     computerPicture.show('', '');
     picture = { key: '', abort: null };
+    closeWikiMenu();
+    closeWikiEditor();
     clearWiki(false);
     best?.destroy?.();
     best = null;
@@ -1992,7 +2380,8 @@ export function mountNowPlaying(host, options = {}) {
     meter,
     parts: {
       empty, layout, surpriseToggle, surpriseArea, title, kind, shuffleBadge, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
-      announcer, part, detailsHeading, facts, convertedCopy, convertFrom, convertArrows, convertTo, bestHost, wiki, wikiHeading, wikiBody, wikiCredit, art, artImg, artInitials, backdrop, backdropImg, meterBox, loudnessTopBar, canvas, loudnessBottomBar, mutedLabel, loudnessLabel, libraryBtn, tunerBtn,
+      announcer, part, detailsHeading, facts, convertedCopy, convertFrom, convertArrows, convertTo, bestHost, wiki, wikiHeading, wikiBody, wikiCredit,
+      wikiMenuBtn, wikiMenu, wikiChangeItem, wikiResetItem, wikiEditor, wikiEditorLabel, wikiInput, wikiEditorStatus, wikiSave, wikiCancel, art, artImg, artInitials, backdrop, backdropImg, meterBox, loudnessTopBar, canvas, loudnessBottomBar, mutedLabel, loudnessLabel, libraryBtn, tunerBtn,
       meterToggle, meterPanel, meterStyleSelect, meterReset,
       tint, scrim, scroller, surpriseBar, details,
       wideWaveformBar, wfCurrent, wfWrap, wfCanvas, wfSeek, wfHoverCard, wfDuration,

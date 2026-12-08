@@ -22,6 +22,7 @@ export const PROFILE_STORAGE_KEYS = Object.freeze([
   'worldmedia.bookbookmarks.v1', // Saved audiobook bookmarks (lib/book-bookmarks.js)
   'worldmedia.booknotes.v1', // Saved audiobook notes (lib/book-notes.js)
   'worldmedia.computerfoldernames.v1', // Custom display names for Computer folders
+  'worldmedia.wikipediaoverrides.v1', // Wikipedia articles chosen in Now Playing (lib/wikipedia-overrides.js)
 ]);
 
 export const MAX_PROFILE_BYTES = 2 * 1024 * 1024;

@@ -14,7 +14,8 @@ import {
 } from '../src/lib/visualizer-settings.js';
 import { parseGlb, parseGltfParts } from '../src/visualizer/model3d-parser.js';
 import {
-  MAX_MODEL3D_BONES, MODEL3D_BONE_FLOATS, MODEL3D_RIG_ENERGIES, MODEL3D_RIG_MODES, effectiveRigMode, evaluateRig, mat4FromTrs, mat4Multiply,
+  MAX_MODEL3D_BONES, MODEL3D_BONE_FLOATS, MODEL3D_RIG_ENERGIES, MODEL3D_RIG_MODES, effectiveRigMode, evaluateRig, isLiveBone, mat4FromTrs,
+  mat4Multiply, resetRigState, rigBoneKey,
 } from '../src/visualizer/model3d-rig.js';
 import {
   MODEL3D_BASE_SCALE, MODEL3D_PLACEMENT_ORDER, MODEL3D_TZ_RANGE, createModel3dRenderer, danceTransforms, frustumHalf, nearestTz,
@@ -344,6 +345,69 @@ test('a skin with more than 32 joints, or a damaged one, shows the model unmovin
   delete plain.json.skins;
   const mesh = parseGltfParts({ json: plain.json, buffers: [plain.bin] });
   assert.deepEqual(Object.keys(mesh).sort(), ['barycentric', 'color', 'hasColor', 'normals', 'positions', 'textureBlob', 'uvs', 'vertexCount']);
+});
+
+test('parser: duo and trio bone names (g1:hips, g2:hips) keep their performer in the key, so each dances its own routine', () => {
+  const named = (second) => {
+    const built = skinnedGltf({ jointCount: 4 });
+    const { nodes } = built.json;
+    const extra = nodes.filter((node) => /^petal_/.test(node.name));
+    nodes.find((node) => node.name === 'hips').name = 'g1:hips';
+    nodes.find((node) => node.name === 'spine').name = 'g1:spine';
+    extra[0].name = second + 'hips';
+    extra[1].name = second + 'spine';
+    return parseGltfParts({ json: built.json, buffers: [built.bin] }).rig;
+  };
+  const duo = named('g2:');
+  const keyOf = Object.fromEntries(duo.bones.map((bone) => [bone.name, bone.key]));
+  assert.deepEqual(keyOf, { 'g1:hips': 'g1_hips', 'g1:spine': 'g1_spine', 'g2:hips': 'g2_hips', 'g2:spine': 'g2_spine' });
+  // Were g2 the same performer as g1, its hips would dance g1's routine; as its own, a different one.
+  const same = named('g1:');
+  const options = { mode: 'live', energy: 'normal', time: 0, beats: 8.25, ...MUSIC };
+  const apart = Float32Array.from(evaluateRig(duo, options));
+  const together = Float32Array.from(evaluateRig(same, options));
+  const hips = duo.bones.find((bone) => bone.name === 'g2:hips').joint;
+  const lead = duo.bones.find((bone) => bone.name === 'g1:hips').joint;
+  let most = 0;
+  for (let at = hips * 12; at < hips * 12 + 12; at += 1) most = Math.max(most, Math.abs(apart[at] - together[at]));
+  assert.ok(most > 0.01, `g2 dances its own routine (${most})`);
+  assert.deepEqual(apart.subarray(lead * 12, lead * 12 + 12), together.subarray(lead * 12, lead * 12 + 12), 'g1 as before');
+});
+
+test('rigBoneKey and resetRigState: performer prefix edge cases and clean envelope reset', () => {
+  assert.equal(rigBoneKey('g1:hips'), 'g1_hips');
+  assert.equal(rigBoneKey('g2:upper_arm_l'), 'g2_upper_arm_l');
+  assert.equal(rigBoneKey('g3:head'), 'g3_head');
+  assert.equal(rigBoneKey('mixamorig:g2:hips'), 'g2_hips');
+  assert.equal(rigBoneKey('p1_hips'), 'p1_hips');
+  assert.equal(rigBoneKey('dancer2_hips'), 'dancer2_hips');
+  assert.equal(rigBoneKey('CHAR_2_hips'), 'char_2_hips');
+  assert.equal(rigBoneKey('person9_head'), 'person9_head');
+  assert.equal(rigBoneKey('g10:hips'), 'g10_hips');
+  assert.equal(rigBoneKey('p10_hips'), 'p10_hips');
+  assert.equal(rigBoneKey('g0:hips'), 'g0_hips');
+  assert.equal(isLiveBone('g10:hips'), true);
+  assert.equal(isLiveBone('p10_hips'), true);
+  assert.equal(isLiveBone('g0:hips'), true);
+  // Non-performer namespaces and near-miss prefixes never falsely match.
+  assert.equal(rigBoneKey('mixamorig:LeftArm'), 'leftarm');
+  assert.equal(rigBoneKey('mixamorig1:hips'), 'hips');
+  assert.equal(rigBoneKey('gl_hips'), 'gl_hips');
+  assert.equal(isLiveBone('gl_hips'), false);
+
+  // resetRigState clears smoothed audio envelopes so a switched model snaps to fresh audio.
+  const { rig } = parseGlb(DANCER);
+  const loud = { mode: 'live', energy: 'normal', time: 1, dt: 1 / 60, beats: 1.25, audio: { bass: 1, mid: 1, high: 1, level: 1 }, beat: { kick: 1, snare: 1, hat: 1 }, thump: 1 };
+  const quiet = { mode: 'live', energy: 'normal', time: 1, dt: 1 / 60, beats: 1.25, audio: { bass: 0, mid: 0, high: 0, level: 0 }, beat: { kick: 0, snare: 0, hat: 0 }, thump: 0 };
+  evaluateRig(rig, loud);
+  const carried = Float32Array.from(evaluateRig(rig, quiet));
+  resetRigState(rig);
+  const fresh = Float32Array.from(evaluateRig(rig, quiet));
+  const rawQuiet = Float32Array.from(evaluateRig(rig, { ...quiet, dt: undefined }));
+  assert.deepEqual(fresh, rawQuiet, 'after resetRigState, first quiet frame snaps with no stale loud tail');
+  let diff = 0;
+  for (let i = 0; i < fresh.length; i += 1) diff = Math.max(diff, Math.abs(carried[i] - fresh[i]));
+  assert.ok(diff > 0.005, `without reset, smoothed envelope carries over (${diff})`);
 });
 
 /* ---------------- The rig engine ---------------- */

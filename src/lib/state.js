@@ -106,6 +106,7 @@ import {
 } from './profile-transfer.js';
 import { clearBookBookmarks } from './book-bookmarks.js';
 import { clearPartResume, removeComputerResumePaths } from './part-resume.js';
+import { clearWikipediaOverrides } from './wikipedia-overrides.js';
 
 export const STORAGE_KEYS = {
   favorites: 'worldmedia.favorites.v1',
@@ -1649,6 +1650,7 @@ export function clearCache() {
   } catch (_) {}
   clearPartResume();
   clearBookBookmarks();
+  clearWikipediaOverrides({ sync: false });
   emit('part-resume-cleared');
   emit('picture-settings-cleared');
   emit('favorites-cleared');

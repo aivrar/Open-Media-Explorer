@@ -245,7 +245,7 @@ test('the results list: 12 rows for the outside sites, then every further My 3D 
   remote.flow.destroy();
 });
 
-test('My 3D Folder note: the folder size once read (0 says none found), and My 3D Models says it is the saved models only', async () => {
+test('My 3D Folder note: the folder size once read (0 says none found), and Saved says it is the saved models only', async () => {
   resetModel3dCaches();
   const empty = { ...busyNetwork().deps, getUserPackJson: async () => ({ version: 1, models: [] }) };
   const { flow } = folderFlow({ searchDeps: empty });
@@ -254,13 +254,54 @@ test('My 3D Folder note: the folder size once read (0 says none found), and My 3
   assert.equal(flow.panel.userPackNote.textContent, 'My 3D Folder: 0 .glb files found in WorldMediaWindows-data/models3d');
   assert.equal(flow.panel.searchNote.textContent, MODEL3D_TEXT.userPackEmpty);
   const pool = flow.panel.poolButtons[1];
-  assert.equal(pool.textContent, 'My 3D Models (0)');
+  assert.equal(pool.textContent, 'Saved (0)');
   assert.match(pool.getAttribute('title'), /saved with \+ Add or the star/);
   assert.match(pool.getAttribute('title'), /My 3D Folder play in Free-Flow/);
   flow.destroy();
   assert.equal(MODEL3D_TEXT.userPackCount(1, 1), 'My 3D Folder: 1 model ready to shuffle (WorldMediaWindows-data/models3d)');
   assert.equal(MODEL3D_TEXT.userPackCount(123, 123), 'My 3D Folder: 123 models ready to shuffle (WorldMediaWindows-data/models3d)');
   assert.equal(MODEL3D_TEXT.userPackCount(123, 3), 'My 3D Folder: 3 of 123 models in this search (WorldMediaWindows-data/models3d)');
+});
+
+test('labels: the saved pool says Saved (count), the My 3D Folder pill shows its model count once read', async () => {
+  resetModel3dCaches();
+  // Nothing on the panel says My 3D Models any more, so Saved and My 3D Folder never mix up.
+  for (const [key, value] of Object.entries(MODEL3D_TEXT)) {
+    const text = typeof value === 'function' ? value('X') : value;
+    if (typeof text === 'string') assert.doesNotMatch(text, /My 3D Models/, key);
+  }
+  assert.equal(MODEL3D_TEXT.poolSaved(0), 'Saved (0)');
+  assert.equal(MODEL3D_TEXT.saved, 'Saved 3D Models');
+  const pill = (flow) => flow.panel.sourceButtons.find((node) => node.getAttribute('data-3d-source') === 'user-pack');
+  const { deps } = busyNetwork();
+  const { flow } = folderFlow({ searchDeps: deps });
+  assert.equal(flow.userPackTotal, null);
+  assert.equal(pill(flow).textContent, 'My 3D Folder', 'before the folder is read');
+  assert.equal(flow.panel.poolButtons[1].textContent, 'Saved (0)');
+  flow.tick(FRAME, { bars: 0 });
+  await settle(() => flow.active !== null);
+  await idle();
+  assert.equal(pill(flow).textContent, 'My 3D Folder (130)', 'the refill on opening counts the folder');
+  assert.match(pill(flow).getAttribute('title'), /models3d folder/);
+  flow.save();
+  assert.equal(flow.panel.poolButtons[1].textContent, 'Saved (1)');
+  assert.equal(flow.panel.poolButtons[0].textContent, 'Free-Flow');
+  // The other pills keep their plain names.
+  assert.deepEqual(flow.panel.sourceButtons.filter((node) => node !== pill(flow)).map((node) => node.textContent), ['Built-in', 'Internet Archive', 'Wikimedia', 'Poly Haven']);
+  // The folder cannot be read any more: back to the plain name.
+  flow.setOn(false);
+  flow.setSources(['builtin', 'user-pack']);
+  assert.equal(flow.userPackTotal, null);
+  assert.equal(pill(flow).textContent, 'My 3D Folder');
+  flow.destroy();
+  // An empty folder says (0).
+  resetModel3dCaches();
+  const empty = { ...busyNetwork().deps, getUserPackJson: async () => ({ version: 1, models: [] }) };
+  const none = folderFlow({ searchDeps: empty });
+  await none.flow.search('');
+  assert.equal(none.flow.userPackTotal, 0);
+  assert.equal(pill(none.flow).textContent, 'My 3D Folder (0)');
+  none.flow.destroy();
 });
 
 test('My 3D Folder count stays accurate on Hide, clearing search, source toggles, and offline reads', async () => {

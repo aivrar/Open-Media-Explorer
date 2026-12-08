@@ -131,6 +131,22 @@ export function isRelevantWikipediaTitle(subject, pageTitle) {
   return matched >= Math.ceil(subjectTokens.length * 0.6);
 }
 
+/** The plain-text summary of one API page, or null when it has no usable intro. */
+function summaryOfPage(page, minChars) {
+  const title = typeof page.title === 'string' ? page.title.trim() : '';
+  const rawExtract = typeof page.extract === 'string' ? page.extract.trim() : '';
+  if (!title || rawExtract.length < minChars) return null;
+  const paragraphs = rawExtract
+    .split(/\n+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .slice(0, 6);
+  if (!paragraphs.length) return null;
+  const url = typeof page.fullurl === 'string' && page.fullurl.startsWith(WIKIPEDIA_ARTICLE_BASE)
+    ? page.fullurl : '';
+  return { title, paragraphs, extract: paragraphs.join('\n\n'), url };
+}
+
 export function pickWikipediaPage(pages, subject) {
   if (!pages || typeof pages !== 'object') return null;
   const ordered = Object.values(pages)
@@ -140,20 +156,131 @@ export function pickWikipediaPage(pages, subject) {
   for (const page of ordered) {
     if (page.pageprops && Object.hasOwn(page.pageprops, 'disambiguation')) continue;
     const title = typeof page.title === 'string' ? page.title.trim() : '';
-    const rawExtract = typeof page.extract === 'string' ? page.extract.trim() : '';
-    if (!title || rawExtract.length < MIN_EXTRACT_CHARS) continue;
-    if (!isRelevantWikipediaTitle(subject, title)) continue;
-    const paragraphs = rawExtract
-      .split(/\n+/)
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .slice(0, 6);
-    if (!paragraphs.length) continue;
-    const url = typeof page.fullurl === 'string' && page.fullurl.startsWith('https://en.wikipedia.org/')
-      ? page.fullurl : '';
-    return { title, paragraphs, extract: paragraphs.join('\n\n'), url };
+    if (!title || !isRelevantWikipediaTitle(subject, title)) continue;
+    const summary = summaryOfPage(page, MIN_EXTRACT_CHARS);
+    if (summary) return summary;
   }
   return null;
+}
+
+/**
+ * The page for an exact title the user chose. No relevance check (they picked
+ * it), but a missing or invalid page, or one with no intro text, gives null.
+ */
+export function pickExactWikipediaPage(pages) {
+  if (!pages || typeof pages !== 'object') return null;
+  for (const page of Object.values(pages)) {
+    if (!page || typeof page !== 'object') continue;
+    if (page.missing !== undefined || page.invalid !== undefined) continue;
+    if (Number(page.pageid) < 0 || page.pageid === undefined) continue;
+    const summary = summaryOfPage(page, 1);
+    if (summary) return summary;
+  }
+  return null;
+}
+
+/* ---------------- A chosen article: links and titles ---------------- */
+
+// Only the host the backend proxy allows (worldmedia_server.py ALLOWED_HOSTS);
+// the mobile site is the same wiki, so its links are accepted too.
+const WIKIPEDIA_ARTICLE_BASE = 'https://en.wikipedia.org/wiki/';
+const WIKIPEDIA_HOSTS = new Set(['en.wikipedia.org', 'en.m.wikipedia.org']);
+const MAX_TARGET_INPUT_CHARS = 2048;
+const MAX_TITLE_BYTES = 255; // MediaWiki's own limit
+const CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f]/;
+// Characters MediaWiki never allows in a title (a URL's own #section was
+// already split off into url.hash before canonicalTitle sees the title).
+const FORBIDDEN_TITLE_CHARS = /[<>[\]{}|#]/;
+// Namespaces that are not encyclopedia articles (and their talk pages).
+const NON_ARTICLE_NAMESPACES = new Set([
+  'talk', 'user', 'user talk', 'wikipedia', 'wikipedia talk', 'wp', 'wt', 'project', 'project talk',
+  'file', 'file talk', 'image', 'image talk', 'media', 'mediawiki', 'mediawiki talk', 'template', 'template talk',
+  'help', 'help talk', 'category', 'category talk', 'portal', 'portal talk', 'draft', 'draft talk',
+  'timedtext', 'timedtext talk', 'module', 'module talk', 'special', 'book', 'book talk',
+  'education program', 'education program talk', 'gadget', 'gadget talk', 'gadget definition',
+  'gadget definition talk', 'topic', 'mos', 'h', 't', 'cat', 'u', 'ut',
+]);
+
+export const WIKIPEDIA_TARGET_ERRORS = Object.freeze({
+  empty: 'Paste a Wikipedia article link or type the exact article title.',
+  tooLong: 'That is too long for a Wikipedia article title.',
+  host: 'Only English Wikipedia article links (en.wikipedia.org) can be used.',
+  notArticle: 'That link is not a Wikipedia article.',
+  badTitle: 'That is not a valid Wikipedia article title.',
+});
+
+function canonicalTitle(raw) {
+  if (typeof raw !== 'string') return { error: 'badTitle' };
+  if (CONTROL_CHARS.test(raw) || raw.includes('\uFFFD')) return { error: 'badTitle' };
+  let title = raw.replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!title) return { error: 'notArticle' };
+  if (FORBIDDEN_TITLE_CHARS.test(title) || /%[0-9a-f]{2}/i.test(title) || /~{3}/.test(title)) {
+    return { error: 'badTitle' };
+  }
+  if (new TextEncoder().encode(title).byteLength > MAX_TITLE_BYTES) return { error: 'tooLong' };
+  if (title === '.' || title === '..' || title.startsWith('./') || title.startsWith('../')
+    || title.includes('/./') || title.includes('/../') || title.endsWith('/.') || title.endsWith('/..')
+    || title.startsWith('/') || title.endsWith('/') || title.startsWith(':')) {
+    return { error: 'badTitle' };
+  }
+  const colon = title.indexOf(':');
+  if (colon > 0 && NON_ARTICLE_NAMESPACES.has(title.slice(0, colon).trim().toLowerCase())) {
+    return { error: 'notArticle' };
+  }
+  // English Wikipedia ignores the case of a title's first letter.
+  title = title.charAt(0).toUpperCase() + title.slice(1);
+  return { title };
+}
+
+/** The canonical https://en.wikipedia.org/wiki/... link for a title. */
+export function wikipediaArticleUrl(title) {
+  return WIKIPEDIA_ARTICLE_BASE + encodeURIComponent(String(title).replace(/ /g, '_'))
+    .replace(/%2F/g, '/').replace(/%3A/g, ':').replace(/%2C/g, ',');
+}
+
+function titleFromUrl(text) {
+  let url;
+  try {
+    url = new URL(/^\/\//.test(text) ? `https:${text}` : /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`);
+  } catch (_) {
+    return { error: 'notArticle' };
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return { error: 'host' };
+  if (!WIKIPEDIA_HOSTS.has(url.hostname.toLowerCase()) || url.username || url.password || url.port) {
+    return { error: 'host' };
+  }
+  let raw = null;
+  if (url.pathname.startsWith('/wiki/')) {
+    raw = url.pathname.slice('/wiki/'.length);
+    try { raw = decodeURIComponent(raw); } catch (_) { return { error: 'badTitle' }; }
+  } else if (url.pathname === '/w/index.php' || url.pathname === '/') {
+    raw = url.searchParams.get('title');
+  }
+  if (raw === null || !raw.trim()) return { error: 'notArticle' };
+  return canonicalTitle(raw);
+}
+
+/**
+ * Check what the user pasted: an English Wikipedia article link (desktop or
+ * mobile, http or https, /wiki/Title or ?title=Title, any #section) or an
+ * exact article title. Returns { target: { title, url } } or { error } with a
+ * plain message; nothing else (other hosts, javascript:, data:) is accepted.
+ */
+export function checkWikipediaTarget(input) {
+  const text = typeof input === 'string' ? input.trim() : '';
+  if (!text) return { target: null, error: WIKIPEDIA_TARGET_ERRORS.empty };
+  if (text.length > MAX_TARGET_INPUT_CHARS) return { target: null, error: WIKIPEDIA_TARGET_ERRORS.tooLong };
+  if (CONTROL_CHARS.test(text)) return { target: null, error: WIKIPEDIA_TARGET_ERRORS.badTitle };
+  const looksLikeUrl = /^(?:[a-z][a-z0-9+.-]*:\/\/|\/\/|www\.|(?:[a-z0-9-]+\.)*wikipedia\.org(?:[/?#]|$))/i.test(text)
+    || /^(?:javascript|data|vbscript|file|blob|about|mailto):/i.test(text);
+  const result = looksLikeUrl ? titleFromUrl(text) : canonicalTitle(text);
+  if (result.error) return { target: null, error: WIKIPEDIA_TARGET_ERRORS[result.error] };
+  return { target: { title: result.title, url: wikipediaArticleUrl(result.title) }, error: '' };
+}
+
+/** { title, url } for a valid link or title, otherwise null. */
+export function parseWikipediaTarget(input) {
+  return checkWikipediaTarget(input).target;
 }
 
 function rememberCache(key, value) {
@@ -168,7 +295,16 @@ export function clearWikipediaCache() {
   cache.clear();
 }
 
+/**
+ * The summary for `spec` ({ query, subject, cacheKey } from wikipediaQueryFor).
+ * With `spec.overrideTitle` (an article the user chose) that exact page is
+ * fetched with titles= instead of a search, under its own cache key, so
+ * switching between the automatic and the chosen article never shows a stale
+ * entry. A chosen title that does not exist gives null and is not cached.
+ */
 export async function fetchWikipediaSummary(spec, { signal, getJsonImpl = getJson } = {}) {
+  const overrideTitle = typeof spec?.overrideTitle === 'string' ? spec.overrideTitle.trim() : '';
+  if (overrideTitle) return fetchExactWikipediaSummary(overrideTitle, { signal, getJsonImpl });
   if (!spec?.query || !spec?.subject) return null;
   const key = spec.cacheKey || normalizeText(spec.query);
   if (cache.has(key)) {
@@ -195,5 +331,36 @@ export async function fetchWikipediaSummary(spec, { signal, getJsonImpl = getJso
   if (signal?.aborted) return null;
   const picked = pickWikipediaPage(data?.query?.pages, spec.subject);
   rememberCache(key, picked);
+  return picked;
+}
+
+async function fetchExactWikipediaSummary(rawTitle, { signal, getJsonImpl }) {
+  const title = parseWikipediaTarget(rawTitle)?.title;
+  if (!title) return null;
+  const key = `exact:${title}`;
+  if (cache.has(key)) {
+    const cached = cache.get(key);
+    cache.delete(key);
+    cache.set(key, cached);
+    return cached;
+  }
+  const params = new URLSearchParams({
+    action: 'query',
+    titles: title,
+    prop: 'extracts|pageprops|info',
+    exintro: '1',
+    explaintext: '1',
+    exchars: String(MAX_EXTRACT_CHARS),
+    inprop: 'url',
+    redirects: '1',
+    format: 'json',
+  });
+  const url = `${WIKIPEDIA_API}?${params.toString()}`;
+  const data = await getJsonImpl(url, { signal, timeoutMs: 8_000, retries: 0 });
+  if (signal?.aborted) return null;
+  const picked = pickExactWikipediaPage(data?.query?.pages);
+  // A missing article is asked again next time (it may be created or the
+  // title fixed); a found one is cached like any other entry.
+  if (picked) rememberCache(key, picked);
   return picked;
 }

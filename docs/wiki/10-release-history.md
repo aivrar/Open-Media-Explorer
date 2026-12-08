@@ -4,6 +4,30 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.37 (2026-12-08)
+
+**Visualizer 3D Overlays -- graceful rig choreography, duo/trio prefixes, morph damping &
+clearer labels:** added `g1:`/`g2:`/`g3:` (up to 2-digit) colon and underscore performer
+prefix support so multi-person custom `.glb` models dance distinct routines simultaneously
+(`src/visualizer/model3d-rig.js`); damped vertex morph distortion (`u_morph_scale = 0.15`) on
+actively dancing skinned models so limbs stay crisp and anatomical while static rig mode and
+unskinned forms keep full morph strength (`src/visualizer/model3d-renderer.js`); upgraded all
+16 humanoid dance routines with deliberate beat-synced groove holds, grounded weight shift,
+full shoulder/neck/hand/foot articulation, gaze stabilization, anatomical per-joint limits,
+35ms/140ms audio impulse smoothing, and choreography-preserving drop/build accents with zero
+per-frame heap allocation (`src/visualizer/model3d-rig.js`); and renamed the starred/favorites
+pool button from `My 3D Models (0)` to `Saved (0)` while showing the live folder model count
+directly on the `My 3D Folder (N)` source pill (`src/visualizer/model3d-panel.js`). **Now
+Playing -- custom Wikipedia article override (Discussion #8):** added a subtle `...` menu on
+the Now Playing Wikipedia card plus a `Change Wikipedia article...` option in Now Playing
+Options (when Wikipedia summary is enabled and media is playing) to paste an English Wikipedia
+URL or exact page title to pin the right article for that artist/media topic or reset back to
+automatic, persisted in profile settings and backups (`src/lib/wikipedia.js`,
+`src/lib/wikipedia-overrides.js`, `src/lib/profile-storage.js`, `src/lib/state.js`,
+`worldmedia_runtime.py`, `src/modes/now-playing.js`, `src/modes/now-playing-options.js`,
+`src/styles/now-playing.css`).
+[Release notes](../RELEASE_NOTES_0.2.37.md)
+
 ## v0.2.36 (2026-12-08)
 
 **Waveform seekbar drag-to-end stability & stutter fix (Issue #6):** clamped interactive

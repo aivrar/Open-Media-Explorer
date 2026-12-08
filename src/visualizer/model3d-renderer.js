@@ -25,7 +25,7 @@
  */
 
 import { fxTempoFactor } from './fx-clock.js';
-import { MAX_MODEL3D_BONES, MODEL3D_BONE_FLOATS, evaluateRig, resetRigState } from './model3d-rig.js';
+import { MAX_MODEL3D_BONES, MODEL3D_BONE_FLOATS, effectiveRigMode, evaluateRig, resetRigState } from './model3d-rig.js';
 import { musicVigor } from './mood.js';
 
 export { MAX_MODEL3D_BONES };
@@ -122,6 +122,7 @@ uniform mat4 u_proj;
 uniform mat4 u_view;
 uniform mat4 u_model;
 uniform float u_morph;
+uniform float u_morph_scale;
 uniform vec4 u_audio;
 uniform vec4 u_beat;
 uniform float u_thump;
@@ -176,7 +177,8 @@ vec3 displaced(vec3 p) {
     float t = (0.2 + 0.35 * level) * (0.5 + 0.5 * sin(u_trip * 6.2832 + u_phase * 0.3927));
     q = mix(p, orb, clamp(t, 0.0, 0.65)) + direction * 0.05 * kick;
   }
-  vec3 d = q - p;
+  // A dancing skinned model keeps its limbs solid: the morph is held to an accent.
+  vec3 d = (q - p) * u_morph_scale;
   float dl = length(d);
   if (dl > 0.3) d *= 0.3 / dl;
   return p + d;
@@ -399,7 +401,7 @@ void main() {
 `;
 
 const UNIFORMS = Object.freeze([
-  'u_proj', 'u_view', 'u_model', 'u_morph', 'u_audio', 'u_beat', 'u_thump', 'u_phase', 'u_trip', 'u_time',
+  'u_proj', 'u_view', 'u_model', 'u_morph', 'u_morph_scale', 'u_audio', 'u_beat', 'u_thump', 'u_phase', 'u_trip', 'u_time',
   'u_style', 'u_hue', 'u_alpha', 'u_base_color', 'u_has_tex', 'u_art', 'u_plain', 'u_tex', 'u_cam', 'u_skinned', 'u_bones',
 ]);
 const ATTRIBUTES = Object.freeze([['a_pos', 3, 'positions'], ['a_nrm', 3, 'normals'], ['a_uv', 2, 'uvs'], ['a_bary', 3, 'barycentric']]);
@@ -819,6 +821,8 @@ export function nearestTz(scale, skinned = false) {
  *  stays right side up and readable while it orbits, zooms and sweeps. */
 export const MODEL3D_SKIN_MAX_PITCH = 0.45;
 export const MODEL3D_SKIN_MAX_ROLL = 0.35;
+/** How much of the vertex morph a dancing skinned model keeps (1: a static form). */
+export const MODEL3D_SKIN_MORPH_SCALE = 0.15;
 /** A dance's turn `angle` held within +-`most`: smooth and periodic (a full
  *  tumble rocks gently, upside down comes back upright), near `angle` itself
  *  for small turns. */
@@ -948,7 +952,7 @@ export function createModel3dRenderer({
   const model = new Float32Array(16);
   const last = {
     style: 0, dance: 'swoop', morph: 0, spin: 0, beats: 0, tempo: 1, transform: null, transforms: [], aspect: 1,
-    placement: 'center', scale: 1, skinned: false, rigMode: '', bones: null,
+    placement: 'center', scale: 1, skinned: false, rigMode: '', bones: null, morphScale: 1,
   };
 
   const loadPicture = loadImage || ((url, { signal }) => defaultLoadImage(url, { signal }));
@@ -1286,9 +1290,12 @@ export function createModel3dRenderer({
       rigOptions.routineOffset = 0;
       bones = multiSkin ? leadBones : evaluateRig(mesh.rig, rigOptions);
     }
+    // Rigged and moving (live, a dance, the clip): the morph only accents the
+    // dancer, so the limbs stay solid; a static or unskinned form morphs in full.
+    const morphScale = bones && effectiveRigMode(mesh.rig, params.rigMode) !== 'static' ? MODEL3D_SKIN_MORPH_SCALE : 1;
     Object.assign(last, {
       style: styleIndex, dance: params.dance, morph: morphIndex, spin, beats, tempo, transform: instances[0], transforms: instances, aspect,
-      placement, scale: fit, skinned, rigMode: skinned ? String(params.rigMode || 'live') : '', bones,
+      placement, scale: fit, skinned, rigMode: skinned ? String(params.rigMode || 'live') : '', bones, morphScale,
     });
     frames += 1;
 
@@ -1327,6 +1334,7 @@ export function createModel3dRenderer({
     m4('u_proj', proj);
     m4('u_view', view);
     f1('u_morph', morphIndex);
+    f1('u_morph_scale', morphScale);
     f1('u_style', styleIndex);
     f4('u_audio', unit(audio.bass), unit(audio.mid), unit(audio.high), unit(audio.level));
     // w: the beat clock's phase in the beat (the clock itself counts up

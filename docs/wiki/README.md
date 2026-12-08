@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.36. Learn to install the app, browse ten public sources,
+It covers version 0.2.37. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,25 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.36
+## New in 0.2.16 to 0.2.37
+
+- **Visualizer 3D Overlays graceful rig choreography, duo/trio prefixes, morph damping & clearer labels + Now Playing custom Wikipedia article overrides (Discussion #8) (v0.2.37):**
+  Added `g1:`/`g2:`/`g3:` (up to 2-digit) colon and underscore performer prefix
+  support so multi-person custom `.glb` models dance distinct routines
+  simultaneously; damped vertex morph distortion (`u_morph_scale = 0.15`) on
+  actively dancing skinned models so limbs stay crisp and anatomical while
+  static rig mode and unskinned forms keep full morph strength; upgraded all 16
+  humanoid dance routines with deliberate beat-synced groove holds, grounded
+  weight shift, full shoulder/neck/hand/foot articulation, gaze stabilization,
+  anatomical per-joint limits, 35ms/140ms audio impulse smoothing, and
+  choreography-preserving drop/build accents (0 bytes per-frame heap
+  allocation); renamed `My 3D Models (0)` to `Saved (0)` and displayed the live
+  folder model count directly on `My 3D Folder (N)`. Added a subtle `...` menu
+  on the Now Playing Wikipedia card plus `Change Wikipedia article...` in Now
+  Playing Options (when Wikipedia summary is enabled and media is playing) to
+  paste an English Wikipedia URL or exact page title to pin the right article
+  for that artist/media topic or reset to automatic, saved persistently in
+  profile settings and included in backups.
 
 - **Waveform seekbar drag-to-end stability & stutter fix (Issue #6) & Visualizer 3D Overlays My 3D Folder full shuffle, count, and scrollable list (v0.2.36):**
   Clamped interactive waveform/seekbar clicks and drags 1 second short of the
@@ -337,8 +355,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.36.md) |
-[Full release history (v0.2.36 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.37.md) |
+[Full release history (v0.2.37 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -359,7 +377,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.36 back to v0.1.2.
+  v0.2.37 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

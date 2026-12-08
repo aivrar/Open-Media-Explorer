@@ -30,6 +30,8 @@ export const NOW_PLAYING_OPTIONS_TEXT = Object.freeze({
   sectionsHeading: 'Sections',
   details: 'File / stream details',
   wikipedia: 'About (Wikipedia)',
+  wikipediaChange: 'Change Wikipedia article\u2026',
+  wikipediaChangeTitle: 'Paste the right Wikipedia link for what is playing, for example when no article or the wrong one is shown',
   showSurprise: 'Show Surprise me',
   wideWaveform: 'Full-width waveform',
   wideWaveformDesc: 'Show a wide seekbar with chapter markers on Now Playing for seekable media',
@@ -169,6 +171,13 @@ export function createNowPlayingOptions(deps) {
   }
   const detailsSwitch = switchRow('np-opt-details', NOW_PLAYING_OPTIONS_TEXT.details);
   const wikiSwitch = switchRow('np-opt-wiki', NOW_PLAYING_OPTIONS_TEXT.wikipedia);
+  // Shown while the summary is on and something is playing, even when no
+  // article was found automatically (so there is no card to use).
+  const wikiChange = make('button', 'btn np-opt-wiki-change', {
+    type: 'button', title: NOW_PLAYING_OPTIONS_TEXT.wikipediaChangeTitle,
+  }, NOW_PLAYING_OPTIONS_TEXT.wikipediaChange);
+  const wikiChangeRow = append(make('div', 'np-opt-row np-opt-wiki-change-row'), wikiChange);
+  wikiChangeRow.hidden = true;
   const showSurpriseSwitch = switchRow('np-opt-surprise', NOW_PLAYING_OPTIONS_TEXT.showSurprise);
   const wideWaveformSwitch = switchRow(
     'np-opt-wide-waveform',
@@ -176,7 +185,7 @@ export function createNowPlayingOptions(deps) {
     NOW_PLAYING_OPTIONS_TEXT.wideWaveformDesc,
   );
   const sections = append(make('div', 'np-opt-section', { role: 'group', 'aria-labelledby': 'np-opt-sections-heading' }),
-    sectionsHeading, detailsSwitch.wrap, wikiSwitch.wrap, showSurpriseSwitch.wrap, wideWaveformSwitch.wrap);
+    sectionsHeading, detailsSwitch.wrap, wikiSwitch.wrap, wikiChangeRow, showSurpriseSwitch.wrap, wideWaveformSwitch.wrap);
 
   const reset = make('button', 'btn np-opt-reset', { type: 'button', title: NOW_PLAYING_OPTIONS_TEXT.resetTitle },
     NOW_PLAYING_OPTIONS_TEXT.reset);
@@ -215,6 +224,9 @@ export function createNowPlayingOptions(deps) {
     openVisualizer.hidden = noticeSeen;
     if (detailsSwitch.input.checked !== display.details) detailsSwitch.input.checked = display.details;
     if (wikiSwitch.input.checked !== display.wikipedia) wikiSwitch.input.checked = display.wikipedia;
+    let canChange = false;
+    try { canChange = display.wikipedia && deps.canChangeWikipedia?.() === true; } catch (_) { canChange = false; }
+    wikiChangeRow.hidden = !canChange;
     const showSurpriseOn = s.nowPlayingShowSurprise === true;
     if (showSurpriseSwitch.input.checked !== showSurpriseOn) showSurpriseSwitch.input.checked = showSurpriseOn;
     const wideOn = s.nowPlayingWideWaveform === true;
@@ -308,6 +320,10 @@ export function createNowPlayingOptions(deps) {
   }
   listen(detailsSwitch.input, 'change', () => save({ nowPlayingDetails: detailsSwitch.input.checked }));
   listen(wikiSwitch.input, 'change', () => save({ nowPlayingWikipedia: wikiSwitch.input.checked }));
+  listen(wikiChange, 'click', () => {
+    close();
+    deps.changeWikipedia?.({ returnTo: button });
+  });
   listen(showSurpriseSwitch.input, 'change', () => {
     const on = showSurpriseSwitch.input.checked;
     save(on ? { nowPlayingShowSurprise: true } : { nowPlayingShowSurprise: false, nowPlayingSurprise: false });
@@ -353,7 +369,7 @@ export function createNowPlayingOptions(deps) {
       blurRow,
       vizRow, vizGroup: viz.group, vizDown: viz.down, vizUp: viz.up, vizReadout: viz.readout,
       vizNote, vizNoteText, openVisualizer,
-      detailsSwitch: detailsSwitch.input, wikiSwitch: wikiSwitch.input,
+      detailsSwitch: detailsSwitch.input, wikiSwitch: wikiSwitch.input, wikiChange, wikiChangeRow,
       showSurpriseSwitch: showSurpriseSwitch.input,
       wideWaveformSwitch: wideWaveformSwitch.input, reset,
     },

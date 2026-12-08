@@ -748,7 +748,12 @@ styles.
 The **Now Playing options** button at the top right opens one popover with **Background**
 (**Off**, **Cover**, **Visualizer** or **Cover + Visualizer**), **Cover
 strength**, **Cover blur**, **Visualizer strength**, and switches to show or
-hide **File / stream details** and **About (Wikipedia)**.
+hide **File / stream details** and **About (Wikipedia)**. When **About
+(Wikipedia)** is enabled and media is playing, you can also use the subtle
+`...` menu on the Wikipedia card or **Change Wikipedia article...** in Now
+Playing Options to paste an English Wikipedia URL or exact page title to pin
+the right article for that artist or media topic (or reset back to automatic);
+overrides are saved in profile settings and included in backups.
 
 ![Now Playing Options popover](<../../screenshots/v0.2.17/now-playing-options.png>)
 
@@ -762,10 +767,11 @@ blended with the scenes, including Frame-Diff Neon, Silhouette Mask, Channel
 Surf TV Static, and Bar-Locked Clip Loops), 3D Overlays (with 32-bone GPU
 rigged dance routines, 16 selectable dances plus Live Mix and Hardstyle Mix,
 independent multi-dancer choreography across multi-copy formations and
-2-person `.glb` rigs, non-obtrusive Scale/Placement/Blend stage controls,
-bundled rigged Built-in models, and local `My 3D Folder` support for up to 500
-models with full-folder Free-Flow shuffle, live folder count, and a scrollable
-model list), One-Click
+multi-person `.glb` rigs (including `g1:`/`g2:`/`g3:` performer prefixes),
+morph-damped anatomical dancing, non-obtrusive Scale/Placement/Blend stage controls,
+bundled rigged Built-in models, a `Saved (N)` favorites pool, and local
+`My 3D Folder (N)` support for up to 500 models with full-folder Free-Flow
+shuffle, live folder count on the source pill, and a scrollable model list), One-Click
 Shows & `OME-SHOW-1:` share codes, **The Conductor** build-up/drop choreography,
 beat-aware In-Scene Track Toast, clean Fullscreen (`F` / double-click) with
 quantized VJ Stage shortcuts (`N`/`P`/`C`/`O`/`X`/`M`/`H`/`S`/`?`, `T` Tap
