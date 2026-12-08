@@ -14,26 +14,27 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.37 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.37/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.37/WorldMediaWindows-0.2.37-portable.zip)
-&middot; [What's new in v0.2.37](docs/RELEASE_NOTES_0.2.37.md)
+[**Download v0.2.38 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.38/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.38/WorldMediaWindows-0.2.38-portable.zip)
+&middot; [What's new in v0.2.38](docs/RELEASE_NOTES_0.2.38.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.37:** **Visualizer 3D Overlays graceful rig choreography, duo/trio prefixes,
-> morph damping & clearer labels + Now Playing custom Wikipedia article overrides (Discussion #8)**
-> (upgraded all 16 humanoid dance routines with deliberate beat-synced groove holds, grounded
-> weight shift, full shoulder/neck/hand/foot articulation, gaze stabilization, anatomical
-> per-joint limits, 35ms/140ms audio impulse smoothing, and zero per-frame heap allocation;
-> added `g1:`/`g2:`/`g3:` multi-person performer prefix support and damped skinned vertex morph
-> distortion `u_morph_scale = 0.15` so actively dancing limbs stay crisp; renamed `My 3D Models (0)`
-> to `Saved (0)` and put the live folder model count directly on `My 3D Folder (N)`; and added
-> a subtle `...` menu on the Now Playing Wikipedia card plus `Change Wikipedia article...` in
-> Now Playing Options to pin any English Wikipedia URL or exact page title per artist/media
-> topic or reset to automatic, persisted in profile settings and backups).
-> See the [v0.2.37 Release Notes](docs/RELEASE_NOTES_0.2.37.md)
+> **New in v0.2.38:** **Visualizer 3D Overlays grounded foot physics, calibrated dance tempo,
+> clean silhouettes & solid skinned limbs**
+> (added per-performer post-FK floor grounding `groundRig` across single and multi-performer
+> `g1:`/`g2:`/`g3:` rigs with unprefixed child-bone inheritance and 0-byte per-frame allocation
+> so every dancer's standing foot stays locked to the floor with controlled hops only during
+> Jumpstyle/drop jumps; recalibrated all 16 routines to natural human tempo with 4-beat kick
+> cycles, 2-beat rhythmic steps, and silky ease-in-out curves bringing peak limb velocity from
+> `5.68` down to `<= 2.21` radii/beat; eliminated torso clipping in Floss, leg crossing in
+> Charleston, behind-the-back arms in Can-Can / Robot / Disco Point, and excessive lateral lean
+> in Side-Kick Flare; and set `MODEL3D_SKIN_MORPH_SCALE = 0` with uniform scale on actively
+> dancing skinned dancers so limbs stay 100% crisp and anatomical while static rig mode and
+> unskinned forms keep full morph and squash).
+> See the [v0.2.38 Release Notes](docs/RELEASE_NOTES_0.2.38.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -159,7 +160,7 @@ Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - 
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.37-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.38-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -212,7 +213,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.37 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.38 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -229,7 +230,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.37-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.38-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

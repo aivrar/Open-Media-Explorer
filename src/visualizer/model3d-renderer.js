@@ -177,7 +177,7 @@ vec3 displaced(vec3 p) {
     float t = (0.2 + 0.35 * level) * (0.5 + 0.5 * sin(u_trip * 6.2832 + u_phase * 0.3927));
     q = mix(p, orb, clamp(t, 0.0, 0.65)) + direction * 0.05 * kick;
   }
-  // A dancing skinned model keeps its limbs solid: the morph is held to an accent.
+  // A dancing skinned model keeps its limbs solid: no morph (u_morph_scale 0).
   vec3 d = (q - p) * u_morph_scale;
   float dl = length(d);
   if (dl > 0.3) d *= 0.3 / dl;
@@ -821,8 +821,9 @@ export function nearestTz(scale, skinned = false) {
  *  stays right side up and readable while it orbits, zooms and sweeps. */
 export const MODEL3D_SKIN_MAX_PITCH = 0.45;
 export const MODEL3D_SKIN_MAX_ROLL = 0.35;
-/** How much of the vertex morph a dancing skinned model keeps (1: a static form). */
-export const MODEL3D_SKIN_MORPH_SCALE = 0.15;
+/** How much of the vertex morph a dancing skinned model keeps (1: a static form):
+ *  none, so Twist, Wave, Shatter or Liquid Morph never bends a dancer's limbs. */
+export const MODEL3D_SKIN_MORPH_SCALE = 0;
 /** A dance's turn `angle` held within +-`most`: smooth and periodic (a full
  *  tumble rocks gently, upside down comes back upright), near `angle` itself
  *  for small turns. */
@@ -1252,10 +1253,17 @@ export function createModel3dRenderer({
     const spot = placementOffset(placement, spin);
     const nearCap = scaledNearestTz(fit);
     const instances = danceTransforms(params.dance, spin, beats, audio, beat, thump, aspect);
+    // A dancing skinned model keeps its proportions: the dances' squash and
+    // stretch (made for bouncing forms) becomes one uniform scale.
+    const rigMoving = skinned && effectiveRigMode(mesh.rig, params.rigMode) !== 'static';
     for (let slot = 0; slot < instances.length; slot += 1) {
       const inst = instances[slot];
       inst.slot = slot;
       if (skinned) keepUpright(inst);
+      if (rigMoving) {
+        const even = (inst.sx + inst.sy + inst.sz) / 3;
+        inst.sx = even; inst.sy = even; inst.sz = even;
+      }
       inst.sx *= base; inst.sy *= base; inst.sz *= base;
       // A close-up never reaches the lens, for any copy (a small model stays further back).
       inst.tz = Math.min(inst.tz, nearCap, nearestTz(Math.max(inst.sx, inst.sy, inst.sz), skinned));
@@ -1290,9 +1298,9 @@ export function createModel3dRenderer({
       rigOptions.routineOffset = 0;
       bones = multiSkin ? leadBones : evaluateRig(mesh.rig, rigOptions);
     }
-    // Rigged and moving (live, a dance, the clip): the morph only accents the
-    // dancer, so the limbs stay solid; a static or unskinned form morphs in full.
-    const morphScale = bones && effectiveRigMode(mesh.rig, params.rigMode) !== 'static' ? MODEL3D_SKIN_MORPH_SCALE : 1;
+    // Rigged and moving (live, a dance, the clip): no morph, so the limbs stay
+    // solid; a static or unskinned form morphs in full.
+    const morphScale = bones && rigMoving ? MODEL3D_SKIN_MORPH_SCALE : 1;
     Object.assign(last, {
       style: styleIndex, dance: params.dance, morph: morphIndex, spin, beats, tempo, transform: instances[0], transforms: instances, aspect,
       placement, scale: fit, skinned, rigMode: skinned ? String(params.rigMode || 'live') : '', bones, morphScale,

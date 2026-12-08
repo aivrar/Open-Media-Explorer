@@ -4,6 +4,23 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.38 (2026-12-08)
+
+**Visualizer 3D Overlays -- grounded foot physics, calibrated dance tempo, clean silhouettes
+& solid skinned limbs:** added per-performer post-FK floor grounding (`groundRig`) across
+single and multi-performer (`g1:`/`g2:`/`g3:`) rigs with unprefixed child-bone inheritance
+and zero per-frame allocations (`0` bytes over 400,000 poses) so every dancer's standing foot
+stays locked to the floor plane (0 sinking, 0 hovering -- with controlled hops only during
+Jumpstyle/drop jumps); recalibrated all 16 routines to natural human tempo with 4-beat kick
+cycles, 2-beat rhythmic steps, and silky ease-in-out kick/snap curves bringing peak limb
+velocity from `5.68` down to `<= 2.21` radii/beat; eliminated torso clipping in Floss, leg
+crossing in Charleston, behind-the-back arms in Can-Can / Robot / Disco Point, and excessive
+lateral lean in Side-Kick Flare (`src/visualizer/model3d-rig.js`); and set
+`MODEL3D_SKIN_MORPH_SCALE = 0` with uniform scale on actively dancing skinned dancers so
+limbs stay 100% crisp and anatomical while static rig mode and unskinned forms still morph
+and squash at full strength (`src/visualizer/model3d-renderer.js`).
+[Release notes](../RELEASE_NOTES_0.2.38.md)
+
 ## v0.2.37 (2026-12-08)
 
 **Visualizer 3D Overlays -- graceful rig choreography, duo/trio prefixes, morph damping &

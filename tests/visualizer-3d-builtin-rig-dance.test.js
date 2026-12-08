@@ -384,7 +384,8 @@ test('humanoid: all 16 routines pose the real dancer differently at the same bea
           if (bone.key.startsWith('shin')) assert.ok(rx >= -1e-6 && rx <= 2.350001, label + ' knee');
         }
         const shift = sub(movePoint(packed, joint('hips'), rest.hips), rest.hips);
-        assert.ok(shift.every((v) => Math.abs(v) <= MODEL3D_RIG_MAX_SHIFT + 1e-6), name);
+        assert.ok(Math.abs(shift[0]) <= MODEL3D_RIG_MAX_SHIFT + 1e-6 && Math.abs(shift[2]) <= MODEL3D_RIG_MAX_SHIFT + 1e-6, name);
+        assert.ok(shift[1] <= 0.2 && shift[1] >= -0.5, name + ' hips height');
       }
     }
   }
@@ -596,7 +597,7 @@ test('performer prefixes and instance offsets compose without changing the beat 
 
 test('humanoid kicking routines: Can-Can high kick, Side-Kick flare, Charleston swivel-kick, and Cossack squat kick', () => {
   const { rig } = parseGlb(DANCER);
-  const { probe, rest } = dancerProbe(rig);
+  const { probe, rest, joint } = dancerProbe(rig);
   const localEuler = (packed, key) => {
     const bone = rig.bones.find((entry) => entry.key === key);
     const a = rig.bones[bone.parent].joint * 12;
@@ -610,9 +611,9 @@ test('humanoid kicking routines: Can-Can high kick, Side-Kick flare, Charleston 
     };
   };
 
-  // 12: Can-Can High Kick: alternating sky-high front kicks, straight kicking shin, wide open arms, leaning-back chest.
-  const canCanLeft = pose(rig, 12 * 16 + 4.5);
-  const canCanRight = pose(rig, 12 * 16 + 5.5);
+  // 12: Can-Can High Kick: sky-high front kicks in turn (one every two beats), straight kicking shin, wide open arms, leaning-back chest.
+  const canCanLeft = pose(rig, 12 * 16 + 5);
+  const canCanRight = pose(rig, 12 * 16 + 7);
   assert.ok(localEuler(canCanLeft, 'thigh_l').rx < -1.1, 'can_can_kick: left thigh kicks high forward');
   assert.ok(localEuler(canCanLeft, 'shin_l').rx >= 0 && localEuler(canCanLeft, 'shin_l').rx < 0.12, 'can_can_kick: kicking leg extends straight');
   assert.ok(localEuler(canCanRight, 'thigh_r').rx < -1.1, 'can_can_kick: right thigh alternates high forward');
@@ -620,24 +621,28 @@ test('humanoid kicking routines: Can-Can high kick, Side-Kick flare, Charleston 
   assert.ok(canCanProbe.arms.l.angle > 1.5 && canCanProbe.arms.r.angle > 1.3, 'can_can_kick: wide open arms');
   assert.ok(canCanProbe.neck[2] < rest.neck[2] - 0.03, 'can_can_kick: proud leaning-back chest');
 
-  // 13: Side-Kick Flare: dramatic outward side-kicks with sharp opposite torso counterbalance.
-  const sideLeft = pose(rig, 13 * 16 + 4.5);
-  const sideRight = pose(rig, 13 * 16 + 5.5);
+  // 13: Side-Kick Flare: high outward side-kicks with a poised opposite torso counterbalance.
+  const sideLeft = pose(rig, 13 * 16 + 5);
+  const sideRight = pose(rig, 13 * 16 + 7);
   assert.ok(localEuler(sideLeft, 'thigh_l').rz > 1.0, 'side_kick_flare: left thigh swings boldly outward');
   assert.ok(localEuler(sideRight, 'thigh_r').rz < -1.0, 'side_kick_flare: right thigh swings boldly outward');
   assert.ok(localEuler(sideLeft, 'shin_l').rx >= 0 && localEuler(sideLeft, 'shin_l').rx < 0.1, 'side_kick_flare: straight kicking shin');
-  assert.ok(localEuler(sideLeft, 'spine').rz > 0.2 && localEuler(sideRight, 'spine').rz < -0.2, 'side_kick_flare: torso counterbalances opposite');
+  const chestRoll = (packed) => Math.atan2(packed[joint('chest') * 12 + 4], packed[joint('chest') * 12 + 5]);
+  assert.ok(chestRoll(sideLeft) > 0.12 && chestRoll(sideRight) < -0.12, 'side_kick_flare: torso counterbalances opposite');
+  assert.ok(Math.abs(chestRoll(sideLeft)) < 0.3, 'side_kick_flare: poised, never falling over');
 
-  // 14: Charleston Twist: alternating front + rear kicks with strong swivel twist (ry).
+  // 14: Charleston Swivel-Kick: chambered front kicks in turn on a swiveling standing foot and hips.
   const charlestonFrames = span(14 * 16 + 2, 14 * 16 + 10, 0.125).map((beat) => pose(rig, beat));
   const thighRx = charlestonFrames.map((packed) => localEuler(packed, 'thigh_l').rx);
-  const thighRy = charlestonFrames.map((packed) => localEuler(packed, 'thigh_l').ry);
-  assert.ok(Math.min(...thighRx) < -0.8 && Math.max(...thighRx) > 0.45, 'charleston_twist: alternating front and rear kicks');
-  assert.ok(range(thighRy) > 0.75, 'charleston_twist: rhythmic thigh swivel twist');
+  const hipsYaw = charlestonFrames.map((packed) => Math.atan2(packed[joint('hips') * 12 + 2], packed[joint('hips') * 12 + 10]));
+  assert.ok(Math.min(...thighRx) < -0.75 && Math.max(...thighRx) < 0.2, 'charleston_twist: front kicks in turn');
+  assert.ok(range(hipsYaw) > 0.4, 'charleston_twist: rhythmic hip swivel');
+  const chambered = localEuler(pose(rig, 14 * 16 + 4.5), 'shin_l').rx;
+  assert.ok(chambered > 0.3 && localEuler(pose(rig, 14 * 16 + 5), 'shin_l').rx < chambered - 0.2, 'charleston_twist: chambered on the way up, straight at the top');
 
-  // 15: Cossack Kick: deep low squat drop with alternating straight forward heel-kicks.
-  const cossackLeft = pose(rig, 15 * 16 + 4.5);
-  const cossackRight = pose(rig, 15 * 16 + 5.5);
+  // 15: Cossack Kick: deep low squat drop with straight forward heel-kicks in turn.
+  const cossackLeft = pose(rig, 15 * 16 + 5);
+  const cossackRight = pose(rig, 15 * 16 + 7);
   assert.ok(probe(cossackLeft).hips[1] < rest.hips[1] - 0.16, 'cossack_kick: deep low squat drop');
   assert.ok(localEuler(cossackLeft, 'thigh_l').rx < -1.15 && localEuler(cossackLeft, 'shin_l').rx < 0.1, 'cossack_kick: left straight low kick');
   assert.ok(localEuler(cossackLeft, 'shin_r').rx > 1.0, 'cossack_kick: right knee folded deep in squat');
@@ -660,14 +665,15 @@ test('humanoid Fist-Pump & Bounce: arms high overhead pumping in turn, a deep hi
   const odd = probe(pose(rig, 4.5));
   const even = probe(pose(rig, 5.5));
   assert.ok(odd.arms.l.angle - even.arms.l.angle > 0.3 && even.arms.r.angle - odd.arms.r.angle > 0.3);
+  // The feet stay on the floor, so the bounce is the knees bending.
   const hipsY = frames.map((f) => f.hips[1]);
-  assert.ok(range(hipsY) > 0.08, `a deep bounce (${range(hipsY)})`);
-  assert.ok(Math.min(...hipsY) < rest.hips[1] - 0.1, 'squats down on the beat');
+  assert.ok(range(hipsY) > 0.04, `a knee bounce (${range(hipsY)})`);
+  assert.ok(Math.min(...hipsY) < rest.hips[1] - 0.035, 'squats down on the beat');
   assert.ok(Math.max(...frames.map((f) => f.knee.l[2] - rest.knee.l[2])) > 0.04, 'the knee comes forward');
   assert.ok(range(frames.map((f) => f.top[2])) > 0.12, 'the head nods on the beat');
   const onBeat = probe(pose(rig, 6));
   const between = probe(pose(rig, 6.5));
-  assert.ok(onBeat.hips[1] < between.hips[1] - 0.05, 'down on the beat, up between');
+  assert.ok(onBeat.hips[1] < between.hips[1] - 0.025, 'down on the beat, up between');
   assert.ok(onBeat.top[2] > between.top[2] + 0.05, 'chin down on the beat');
 });
 
@@ -756,7 +762,7 @@ test('humanoid drop: a double overhead fist pump, a deep headbang and a jump on 
   }
   assert.ok(hit.top[2] - rest.top[2] > 0.25, 'a deep headbang on the kick');
   assert.ok(hit.top[2] > probe(pose(rig, 3)).top[2] + 0.05, 'deeper than the everyday nod');
-  assert.ok(hit.hips[1] < rest.hips[1] - 0.1, 'lands in a squat');
+  assert.ok(hit.hips[1] < rest.hips[1] - 0.05, 'lands in a squat');
   assert.ok(air.hips[1] > rest.hips[1] + 0.05, 'jumps between the beats');
   assert.deepEqual(pose(rig, 3, { section: 'drop' }), pose(rig, 3, drop), 'the section alone');
   assert.deepEqual(pose(rig, 3, { dropGlow: 1 }), pose(rig, 3, drop), 'the glow alone');
@@ -1150,9 +1156,9 @@ test('grace: shoulders, neck, hands and feet are posed in every routine, and a s
     }
   }
   // A kick's foot is pointed (Can-Can) or heel first (Jumpstyle), the standing foot flat or turned up.
-  const canCan = pose(rig, 12 * 16 + 4.5, { mode: 'can_can_kick' });
+  const canCan = pose(rig, 12 * 16 + 5, { mode: 'can_can_kick' });
   assert.ok(ownEuler(canCan, joint('foot_l')).rx > 0.3 && ownEuler(canCan, joint('foot_r')).rx < 0, 'can-can: pointed kick, standing foot');
-  const jump = pose(rig, 5 * 16 + 4.5, { mode: 'jumpstyle' });
+  const jump = pose(rig, 5 * 16 + 5, { mode: 'jumpstyle' });
   assert.ok(ownEuler(jump, joint('foot_l')).rx < -0.15, 'jumpstyle: heel-first kick');
 });
 
@@ -1171,7 +1177,7 @@ test('grace: the head keeps its eyes level and toward the audience while the tor
   const flare = span(0, 4, 0.0625).map((beat) => pose(rig, beat, { mode: 'side_kick_flare' }));
   const chestRoll = range(flare.map((packed) => roll(packed, joint('chest'))));
   const headRoll = range(flare.map((packed) => roll(packed, joint('head'))));
-  assert.ok(chestRoll > 0.8 && headRoll < 0.3 * chestRoll, `side-kick: a level horizon (${headRoll} vs ${chestRoll})`);
+  assert.ok(chestRoll > 0.25 && chestRoll < 0.55 && headRoll < 0.3 * chestRoll, `side-kick: a level horizon over a poised lean (${headRoll} vs ${chestRoll})`);
 });
 
 test('grace: joint limits keep the torso, neck, head, shoulders, hands and feet in a dancer\'s range, even Wild on a drop', () => {
@@ -1253,30 +1259,339 @@ test('grace: a kick holds its top, the hips settle over the standing leg, and a 
   const held = thigh.filter((value) => value < 0.9 * top).length / thigh.length;
   assert.ok(top < -1.2 && held > 0.18, `the kick holds its top (${held} of the cycle)`);
   // Weight over the standing leg, its knee soft.
-  const leftKick = pose(rig, start + 4.5, { mode });
-  const rightKick = pose(rig, start + 5.5, { mode });
+  const leftKick = pose(rig, start + 5, { mode });
+  const rightKick = pose(rig, start + 7, { mode });
   assert.ok(probe(leftKick).hips[0] < rest.hips[0] - 0.02 && probe(rightKick).hips[0] > rest.hips[0] + 0.02, 'hips over the standing leg');
   assert.ok(localEuler(leftKick, 'shin_r').rx > 0.3 && localEuler(rightKick, 'shin_l').rx > 0.3, 'the standing knee softens');
   // The drop: the high kick is still the dance, with the drop's lift and punch on top.
-  const dropped = pose(rig, start + 4.5, { mode, section: 'drop', dropGlow: 1 });
+  const dropped = pose(rig, start + 5, { mode, section: 'drop', dropGlow: 1 });
   assert.ok(localEuler(dropped, 'thigh_l').rx < -0.95, 'the kick survives the drop');
   assert.ok(maxDiff(dropped, leftKick) > 0.1, 'the drop shows');
-  const built = pose(rig, start + 4.5, { mode, buildAmount: 1 });
+  const built = pose(rig, start + 5, { mode, buildAmount: 1 });
   assert.ok(localEuler(built, 'thigh_l').rx < -0.8, 'the kick survives the build');
 });
 
-test('renderer: a dancing skinned model keeps its limbs solid under the morph; static and unskinned forms morph in full', () => {
-  const run = (mesh, rigMode) => {
+/* ---------------- On the floor, clean silhouettes, unhurried limbs ---------------- */
+
+/** A stick dancer with real proportions (about 1.9 radii tall, feet at y 0),
+ *  one per namespace in `prefixes` ('' alone: no root), all hanging from a
+ *  shared root when there are several (then without shoulders, neck and
+ *  hands, to fit 32 bones). Rest rotations are the identity, so each
+ *  bone's bind world position is the sum of its translations. */
+function stickRig(prefixes = ['']) {
+  const parts = [
+    ['hips', null, [0, 0.95, 0]], ['spine', 'hips', [0, 0.15, 0]], ['chest', 'spine', [0, 0.2, 0]], ['neck', 'chest', [0, 0.22, 0]],
+    ['head', 'neck', [0, 0.1, 0]], ['shoulder_l', 'chest', [0.06, 0.18, 0]], ['upper_arm_l', 'shoulder_l', [0.12, 0, 0]],
+    ['forearm_l', 'upper_arm_l', [0, -0.3, 0]], ['hand_l', 'forearm_l', [0, -0.26, 0]], ['shoulder_r', 'chest', [-0.06, 0.18, 0]],
+    ['upper_arm_r', 'shoulder_r', [-0.12, 0, 0]], ['forearm_r', 'upper_arm_r', [0, -0.3, 0]], ['hand_r', 'forearm_r', [0, -0.26, 0]],
+    ['thigh_l', 'hips', [0.1, -0.05, 0]], ['shin_l', 'thigh_l', [0, -0.45, 0]], ['foot_l', 'shin_l', [0, -0.45, 0]],
+    ['thigh_r', 'hips', [-0.1, -0.05, 0]], ['shin_r', 'thigh_r', [0, -0.45, 0]], ['foot_r', 'shin_r', [0, -0.45, 0]],
+  ];
+  const shared = prefixes.length > 1;
+  const used = shared
+    ? parts.filter(([part]) => !/^(shoulder|hand|neck)/.test(part)).map(([part, parent, t]) => (/^upper_arm/.test(part) ? [part, 'chest', [t[0] * 1.5, 0.18, 0]] : (part === 'head' ? [part, 'chest', [0, 0.32, 0]] : [part, parent, t])))
+    : parts;
+  const bones = [];
+  const at = [];
+  if (shared) { bones.push({ name: 'root', key: 'root', joint: 0, parent: -1, t: [0, 0, 0], r: [0, 0, 0, 1], s: [1, 1, 1] }); at.push([0, 0, 0]); }
+  prefixes.forEach((prefix, performer) => {
+    const index = {};
+    for (const [part, parent, t] of used) {
+      const from = parent ? index[parent] : (shared ? 0 : -1);
+      const offset = parent ? t : [t[0] + (performer - (prefixes.length - 1) / 2) * 0.7, t[1], t[2]];
+      const base = from >= 0 ? at[from] : [0, 0, 0];
+      index[part] = bones.length;
+      at.push([base[0] + offset[0], base[1] + offset[1], base[2] + offset[2]]);
+      bones.push({ name: prefix + part, key: rigBoneKey(prefix + part), joint: bones.length, parent: from, t: offset, r: [0, 0, 0, 1], s: [1, 1, 1] });
+    }
+  });
+  const ibm = new Float64Array(bones.length * 16);
+  bones.forEach((_, i) => {
+    for (let axis = 0; axis < 4; axis += 1) ibm[i * 16 + axis * 5] = 1;
+    ibm[i * 16 + 12] = -at[i][0]; ibm[i * 16 + 13] = -at[i][1]; ibm[i * 16 + 14] = -at[i][2];
+  });
+  return { bones, ibm, at };
+}
+
+/** Where named joints of `rig` are in a packed pose (bind position moved by
+ *  the joint's skin matrix). `ends` adds the end of a bone with no child: a
+ *  point as far on as the bone is long (the dancer's wrists and ankles). */
+function jointsOf(rig) {
+  const worlds = restWorlds(rig);
+  const named = (name) => rig.bones.findIndex((bone) => bone.name === name);
+  const bind = (i) => [worlds[i][12], worlds[i][13], worlds[i][14]];
+  const points = {};
+  const add = (label, name, endOf) => {
+    const i = named(name);
+    if (i < 0) return;
+    let p = bind(i);
+    if (endOf) {
+      const from = bind(named(endOf));
+      p = [2 * p[0] - from[0], 2 * p[1] - from[1], 2 * p[2] - from[2]];
+    }
+    points[label] = { joint: rig.bones[i].joint, p };
+  };
+  return (prefix = '') => {
+    for (const s of ['l', 'r']) {
+      add(`shoulder_${s}`, `${prefix}upper_arm_${s}`); add(`elbow_${s}`, `${prefix}forearm_${s}`); add(`hip_${s}`, `${prefix}thigh_${s}`); add(`knee_${s}`, `${prefix}shin_${s}`);
+      if (named(`${prefix}hand_${s}`) >= 0) add(`wrist_${s}`, `${prefix}hand_${s}`); else add(`wrist_${s}`, `${prefix}forearm_${s}`, `${prefix}upper_arm_${s}`);
+      if (named(`${prefix}foot_${s}`) >= 0) add(`ankle_${s}`, `${prefix}foot_${s}`); else add(`ankle_${s}`, `${prefix}shin_${s}`, `${prefix}thigh_${s}`);
+    }
+    add('hips', `${prefix}hips`); add('head', `${prefix}head`); add('neck', named(`${prefix}neck`) >= 0 ? `${prefix}neck` : `${prefix}chest`);
+    const bindOf = Object.fromEntries(Object.entries(points).map(([label, { p }]) => [label, p]));
+    const at = (packed) => Object.fromEntries(Object.entries(points).map(([label, { joint, p }]) => [label, movePoint(packed, joint, p)]));
+    return { bindOf, at, floor: Math.min(bindOf.ankle_l[1], bindOf.ankle_r[1]) };
+  };
+}
+
+/** A song's frames (dt given, as the renderer does): a kick on each beat, a snare on two and four. */
+function danceFrames(rig, mode, beats = 16, step = 1 / 32) {
+  for (let beat = 0; beat < 4; beat += step) evaluateRig(rig, { mode, beats: beat, dt: step / 2, ...MUSIC }); // settle the envelopes
+  const frames = [];
+  for (let beat = 0; beat <= beats + 1e-9; beat += step) {
+    const kick = Math.exp(-(beat % 1) * 6);
+    frames.push({ beat, packed: Float32Array.from(evaluateRig(rig, {
+      mode, energy: 'normal', beats: beat, time: beat / 2, dt: step / 2, audio: MUSIC.audio,
+      beat: { kick, snare: 0.4 * Math.exp(-((beat + 1) % 2) * 6), hat: 0.4 }, thump: 0.3 * kick,
+    })) });
+  }
+  return frames;
+}
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** The horizontal side axis (toward the left at +X) and forward axis from two joints. */
+function sideAxes(left, right) {
+  const x = left[0] - right[0]; const z = left[2] - right[2];
+  const n = Math.sqrt(x * x + z * z) || 1;
+  return { side: [x / n, 0, z / n], forward: [-z / n, 0, x / n] };
+}
+
+test('floor: in every routine the standing foot stays on the floor; only Jumpstyle hops (at most 0.18), and no bone stretches', () => {
+  const crew = stickRig(['g1:', 'g2:']);
+  const rigs = [['stick', stickRig(), ['']], ['dancer', parseGlb(DANCER).rig, ['']], ['duo', crew, ['g1:', 'g2:']]];
+  for (const [label, rig, prefixes] of rigs) {
+    const joints = jointsOf(rig);
+    for (const mode of MODEL3D_RIG_ROUTINES) {
+      const frames = danceFrames(rig, mode, 8, 1 / 16);
+      for (const prefix of prefixes) {
+        const { bindOf, at, floor } = joints(prefix);
+        const thigh = len(sub(bindOf.hip_l, bindOf.knee_l));
+        const upper = len(sub(bindOf.shoulder_l, bindOf.elbow_l));
+        let low = Infinity; let high = -Infinity; let stretch = 0;
+        for (const { packed } of frames) {
+          const p = at(packed);
+          const y = Math.min(p.ankle_l[1], p.ankle_r[1]) - floor;
+          low = Math.min(low, y); high = Math.max(high, y);
+          stretch = Math.max(stretch, Math.abs(len(sub(p.hip_l, p.knee_l)) - thigh), Math.abs(len(sub(p.shoulder_l, p.elbow_l)) - upper));
+        }
+        // A companion dances another routine (the pool offset), which may be Jumpstyle.
+        const hops = MODEL3D_RIG_ROUTINES[(MODEL3D_RIG_ROUTINES.indexOf(mode) + (prefix === 'g2:' ? 3 : 0)) % 16] === 'jumpstyle';
+        const where = `${label} ${prefix}${mode} [${low.toFixed(3)}..${high.toFixed(3)}]`;
+        assert.ok(low >= -0.02 && high <= (hops ? 0.18 : 0.02), where);
+        if (hops) assert.ok(high > 0.06, `${where}: a real hop`);
+        assert.ok(stretch < 1e-4, `${where}: bones keep their lengths (${stretch})`);
+      }
+    }
+  }
+  // The shared root of a duo stays where it is; static and the baked clip are left alone.
+  const still = Float32Array.from(evaluateRig(crew, { mode: 'fist_pump', beats: 3, ...MUSIC }));
+  assert.ok(Math.abs(still[3]) + Math.abs(still[7]) + Math.abs(still[11]) < 1e-9, 'the root does not move');
+  const { rig } = parseGlb(DANCER);
+  assert.deepEqual(Float32Array.from(evaluateRig(rig, { mode: 'static', beats: 3 })), Float32Array.from(evaluateRig(null)));
+});
+
+test('floor regressions: unprefixed children follow their performer, ungrounded companions and skulls stay put, high performer IDs and transitions are clean', () => {
+  const withAttachment = (base, specs) => {
+    const bones = base.bones.map((b) => ({ ...b, t: [...b.t], r: [...b.r], s: [...b.s] }));
+    const at = base.at.map((p) => [...p]);
+    for (const [name, parentName, t] of specs) {
+      const parent = bones.findIndex((b) => b.name === parentName);
+      const from = parent >= 0 ? at[parent] : [0, 0, 0];
+      const pos = [from[0] + t[0], from[1] + t[1], from[2] + t[2]];
+      bones.push({ name, key: rigBoneKey(name), joint: bones.length, parent, t, r: [0, 0, 0, 1], s: [1, 1, 1] });
+      at.push(pos);
+    }
+    const ibm = new Float64Array(bones.length * 16);
+    bones.forEach((_, i) => {
+      for (let axis = 0; axis < 4; axis += 1) ibm[i * 16 + axis * 5] = 1;
+      ibm[i * 16 + 12] = -at[i][0]; ibm[i * 16 + 13] = -at[i][1]; ibm[i * 16 + 14] = -at[i][2];
+    });
+    return { bones, ibm, at };
+  };
+
+  // Duo where g2 owns unprefixed semantic children (tail_1 on g2:hips, tentacle_1_1 and antenna_l on g2:head):
+  // when g1 hops in Jumpstyle and g2 does not, every child stays rigidly attached to its parent on g2.
+  const duoExtra = withAttachment(stickRig(['g1:', 'g2:']), [
+    ['tail_1', 'g2:hips', [0, -0.05, -0.15]],
+    ['tentacle_1_1', 'g2:head', [0, 0.05, -0.12]],
+    ['antenna_l', 'g2:head', [0.06, 0.12, 0]],
+  ]);
+  for (const beat of [0.5, 1.5, 2.5, 5.5]) {
+    const packed = evaluateRig(duoExtra, { mode: 'jumpstyle', energy: 'wild', beats: beat, ...MUSIC });
+    for (const childName of ['tail_1', 'tentacle_1_1', 'antenna_l']) {
+      const ci = duoExtra.bones.findIndex((b) => b.name === childName);
+      const pi = duoExtra.bones[ci].parent;
+      const restLen = len(sub(duoExtra.at[ci], duoExtra.at[pi]));
+      const posedLen = len(sub(movePoint(packed, ci, duoExtra.at[ci]), movePoint(packed, pi, duoExtra.at[pi])));
+      assert.ok(Math.abs(posedLen - restLen) < 1e-4, `${childName} stays attached to ${duoExtra.bones[pi].name} at beat ${beat}`);
+    }
+  }
+
+  // Mixed duo: g1 is a grounded humanoid, g2 is an ungrounded floating skull with an unprefixed jaw child.
+  const g1Only = stickRig(['g1:', 'g2:']);
+  const mixedBase = {
+    bones: g1Only.bones.filter((b) => b.name === 'root' || b.name.startsWith('g1:')),
+    at: g1Only.at.filter((_, i) => g1Only.bones[i].name === 'root' || g1Only.bones[i].name.startsWith('g1:')),
+  };
+  const mixed = withAttachment(mixedBase, [
+    ['g2:head', 'root', [0.7, 1.2, 0]],
+    ['g2:wing_inner_l', 'g2:head', [0.15, 0, 0]],
+    ['jaw', 'g2:head', [0, -0.1, 0.08]],
+  ]);
+  for (const beat of [0.5, 1.5, 2.5]) {
+    const packed = evaluateRig(mixed, { mode: 'jumpstyle', energy: 'wild', beats: beat, ...MUSIC });
+    const headIdx = mixed.bones.findIndex((b) => b.name === 'g2:head');
+    const jawIdx = mixed.bones.findIndex((b) => b.name === 'jaw');
+    const headY = movePoint(packed, headIdx, mixed.at[headIdx])[1];
+    assert.ok(Math.abs(headY - mixed.at[headIdx][1]) < 1e-5, 'ungrounded g2:head is not shifted by floor grounding');
+    const jawDist = len(sub(movePoint(packed, jawIdx, mixed.at[jawIdx]), movePoint(packed, headIdx, mixed.at[headIdx])));
+    const restJaw = len(sub(mixed.at[jawIdx], mixed.at[headIdx]));
+    assert.ok(Math.abs(jawDist - restJaw) < 1e-4, 'unprefixed jaw stays attached to ungrounded g2:head');
+  }
+
+  // Winged skull (no limbs) is never shifted vertically by the floor pass.
+  const skull = parseGlb(SKULL).rig;
+  const skullWorlds = restWorlds(skull);
+  const skullHead = skull.bones.findIndex((b) => b.key === 'head');
+  const skullBind = [skullWorlds[skullHead][12], skullWorlds[skullHead][13], skullWorlds[skullHead][14]];
+  for (const mode of ['live', 'jumpstyle', 'cossack_kick']) {
+    const packed = evaluateRig(skull, { mode, energy: 'wild', beats: 2.5, section: 'drop', dropGlow: 1, ...MUSIC });
+    assert.ok(packed.every(Number.isFinite), `skull ${mode}: finite`);
+    assert.ok(Math.abs(movePoint(packed, skull.bones[skullHead].joint, skullBind)[1] - skullBind[1]) < 1e-5, `skull ${mode}: no floor shift`);
+  }
+
+  // High performer prefix (g10:) grounds cleanly under a shared root with zero OOB or NaN.
+  const soloTen = stickRig(['g10:', 'g11:']);
+  const tenPacked = evaluateRig(soloTen, { mode: 'cossack_kick', energy: 'wild', beats: 1, ...MUSIC });
+  assert.ok(tenPacked.every(Number.isFinite), 'g10:/g11: finite');
+  assert.ok(Math.abs(tenPacked[3]) + Math.abs(tenPacked[7]) + Math.abs(tenPacked[11]) < 1e-9, 'g10:/g11: shared root fixed');
+
+  // Smooth vertical transitions across Jumpstyle phrase crossfades and drop section toggles (no vertical pop).
+  const dancer = parseGlb(DANCER).rig;
+  const { at: dancerAt } = jointsOf(dancer)('');
+  let prevY = null;
+  let maxStep = 0;
+  for (let frame = 0; frame <= 60 * 10; frame += 1) {
+    const dt = 1 / 60;
+    const beat = 77.5 + frame * dt * 2; // crosses into (78.5..80) and out of (94.5..96) Jumpstyle
+    const inDrop = frame >= 240 && frame < 360;
+    const packed = evaluateRig(dancer, {
+      mode: 'live', energy: 'wild', beats: beat, time: beat / 2, dt, ...MUSIC,
+      section: inDrop ? 'drop' : '', dropGlow: inDrop ? 1 : 0,
+    });
+    const y = dancerAt(packed).hips[1];
+    if (prevY !== null) maxStep = Math.max(maxStep, Math.abs(y - prevY));
+    prevY = y;
+  }
+  assert.ok(maxStep < 0.04, `smooth Jumpstyle/drop vertical transitions (max step ${maxStep.toFixed(4)})`);
+});
+
+test('silhouettes: the floss arms pass in front of or behind the body, the Charleston legs never cross, raised hands stay in front', () => {
+  for (const [label, rig] of [['stick', stickRig()], ['dancer', parseGlb(DANCER).rig]]) {
+    const { bindOf, at } = jointsOf(rig)('');
+    const halfShoulder = len(sub(bindOf.shoulder_l, bindOf.shoulder_r)) / 2;
+    const arm = len(sub(bindOf.shoulder_l, bindOf.wrist_l));
+    for (const mode of MODEL3D_RIG_ROUTINES) {
+      let clips = 0; let crossed = 0; let behind = 0;
+      for (const { packed } of danceFrames(rig, mode, 16, 1 / 4)) {
+        const p = at(packed);
+        const torso = sub(p.neck, p.hips);
+        const { side, forward } = sideAxes(p.shoulder_l, p.shoulder_r);
+        const mid = [(p.shoulder_l[0] + p.shoulder_r[0]) / 2, (p.shoulder_l[1] + p.shoulder_r[1]) / 2, (p.shoulder_l[2] + p.shoulder_r[2]) / 2];
+        for (const s of ['l', 'r']) {
+          // The forearm against the torso: an elliptic cylinder about as wide as the shoulders.
+          for (const k of [0.5, 0.75, 1]) {
+            const q = sub(p[`elbow_${s}`], sub(p[`elbow_${s}`], p[`wrist_${s}`]).map((v) => v * k));
+            const rel = sub(q, p.hips);
+            const t = dot(rel, torso) / dot(torso, torso);
+            if (t < -0.1 || t > 0.95) continue;
+            const c = sub(rel, torso.map((v) => v * t));
+            const x = dot(c, side) / (0.95 * halfShoulder); const z = dot(c, forward) / (0.8 * halfShoulder);
+            if (x * x + z * z < 1) clips += 1;
+          }
+          const handZ = dot(sub(p[`wrist_${s}`], mid), forward);
+          if (p[`wrist_${s}`][1] - mid[1] > -0.5 * arm && handZ < -0.25 * arm) behind += 1;
+        }
+        const hipSide = sideAxes(p.hip_l, p.hip_r).side;
+        if (dot(sub(p.knee_l, p.knee_r), hipSide) < 0 || dot(sub(p.ankle_l, p.ankle_r), hipSide) < 0) crossed += 1;
+      }
+      assert.deepEqual([clips, crossed, behind], [0, 0, 0], `${label} ${mode}: torso clips, crossed legs, raised hands way back`);
+    }
+    // The Can-Can's high V and the robot's goalpost: the raised hands a little in front of the shoulders.
+    for (const mode of ['can_can_kick', 'robot_pop']) {
+      let most = Infinity;
+      for (const { packed } of danceFrames(rig, mode, 8, 1 / 8)) {
+        const p = at(packed);
+        const { forward } = sideAxes(p.shoulder_l, p.shoulder_r);
+        for (const s of ['l', 'r']) {
+          if (p[`wrist_${s}`][1] > p[`shoulder_${s}`][1]) most = Math.min(most, dot(sub(p[`wrist_${s}`], p[`shoulder_${s}`]), forward) / arm);
+        }
+      }
+      assert.ok(most >= -0.05, `${label} ${mode}: raised hands in front (${most})`);
+    }
+    // The side-kick leans with poise: the head within about a quarter of a radius of the hips.
+    let lean = 0;
+    for (const { packed } of danceFrames(rig, 'side_kick_flare', 8, 1 / 8)) {
+      const p = at(packed);
+      lean = Math.max(lean, Math.abs(dot(sub(p.head, p.hips), sideAxes(p.hip_l, p.hip_r).side)));
+    }
+    assert.ok(lean <= 0.24, `${label} side-kick: poised (${lean})`);
+  }
+});
+
+test('tempo: no routine moves a hand, foot, elbow, knee or the head faster than 2.5 radii a beat (the baked clip: about 1.1)', () => {
+  for (const [label, rig] of [['stick', stickRig()], ['dancer', parseGlb(DANCER).rig]]) {
+    const { at } = jointsOf(rig)('');
+    for (const mode of MODEL3D_RIG_ROUTINES) {
+      let most = 0;
+      let previous = null;
+      for (const { packed } of danceFrames(rig, mode, 16, 1 / 32)) {
+        const p = at(packed);
+        if (previous) for (const key of Object.keys(p)) most = Math.max(most, len(sub(p[key], previous[key])) * 32);
+        previous = p;
+      }
+      assert.ok(most <= 2.5, `${label} ${mode}: ${most.toFixed(2)} radii a beat`);
+      if (['can_can_kick', 'charleston_twist', 'side_kick_flare', 'melbourne_shuffle', 'floss', 'headbang_thrash'].includes(mode)) {
+        assert.ok(most > 0.6, `${label} ${mode}: still a dance (${most.toFixed(2)})`);
+      }
+    }
+  }
+  // The big kicks take four beats for left and right: the left leg kicks once in beats 0 to 2, never in 2 to 4.
+  const { rig } = parseGlb(DANCER);
+  const thighLeft = (beat) => {
+    const packed = pose(rig, beat, { mode: 'can_can_kick' });
+    const joint = rig.bones.find((bone) => bone.key === 'thigh_l').joint;
+    return Math.atan2(-packed[joint * 12 + 6], packed[joint * 12 + 10]);
+  };
+  assert.ok(thighLeft(1) < -1 && thighLeft(3) > -0.3 && thighLeft(5) < -1, 'one kick a side every two beats');
+});
+
+
+test('renderer: a dancing skinned model keeps its limbs solid (no morph, no squash); static and unskinned forms morph in full', () => {
+  const run = (mesh, rigMode, dance = 'turntable') => {
     const gl = new GL3D();
     const renderer = createModel3dRenderer({ gl });
     renderer.resize(800, 450);
     renderer.setMesh(mesh);
-    renderer.draw(frame(1), { dance: 'turntable', morph: 'twist', rigMode });
-    const out = { scale: renderer.last.morphScale, uniform: gl.uniforms.get('u_morph_scale'), vertex: gl.sources.find((entry) => entry.type === gl.VERTEX_SHADER).source };
+    let squash = 0; // the most any copy's sx, sy, sz differ over a second
+    for (let i = 0; i < 30; i += 1) {
+      renderer.draw(frame(1 + i / 30), { dance, morph: 'twist', rigMode });
+      for (const inst of renderer.last.transforms) squash = Math.max(squash, Math.abs(inst.sy - inst.sx), Math.abs(inst.sz - inst.sx));
+    }
+    const out = { scale: renderer.last.morphScale, uniform: gl.uniforms.get('u_morph_scale'), vertex: gl.sources.find((entry) => entry.type === gl.VERTEX_SHADER).source, squash };
     renderer.destroy();
     return out;
   };
-  assert.ok(MODEL3D_SKIN_MORPH_SCALE > 0 && MODEL3D_SKIN_MORPH_SCALE <= 0.2);
+  assert.equal(MODEL3D_SKIN_MORPH_SCALE, 0);
   for (const rigMode of ['live', 'hardstyle', 'floss', 'clip', 'blend']) {
     const dancing = run(parseGlb(DANCER), rigMode);
     assert.equal(dancing.scale, MODEL3D_SKIN_MORPH_SCALE, rigMode);
@@ -1284,6 +1599,10 @@ test('renderer: a dancing skinned model keeps its limbs solid under the morph; s
   }
   const still = run(parseGlb(DANCER), 'static');
   assert.deepEqual([still.scale, ...still.uniform], [1, 1], 'a static rig morphs in full');
+  // Bounce Stage squashes on the kick: never a dancer, still a static model or a form.
+  for (const rigMode of ['live', 'can_can_kick', 'clip']) assert.equal(run(parseGlb(DANCER), rigMode, 'bounce_stage').squash, 0, rigMode + ': uniform scale');
+  assert.ok(run(parseGlb(DANCER), 'static', 'bounce_stage').squash > 0.01, 'a static rig still squashes');
+  assert.ok(run(buildBuiltinMesh('builtin:torus_knot'), 'live', 'bounce_stage').squash > 0.01, 'a form still squashes');
   const form = run(buildBuiltinMesh('builtin:torus_knot'), 'live');
   assert.deepEqual([form.scale, ...form.uniform], [1, 1], 'an unskinned form morphs in full');
   assert.match(form.vertex, /uniform float u_morph_scale;/);
@@ -1315,7 +1634,7 @@ test('zero garbage: the per-frame rig code makes no objects, arrays, closures or
     'evaluateRig', 'liveOffset', 'baseMove', 'humanoidRoutine', 'classicRoutine', 'danceRoutine', 'chainAssist', 'probeRoutine', 'torsoTurn',
     'buildPose', 'dropPose', 'breakdownPose', 'routineWeightsInto', 'sampleTrack',
     'quatScaledFromRest', 'quatNlerpAt', 'mat4FromTrs', 'mat4MulAt', 'quatFromEuler', 'quatMultiply', 'zeroOffset', 'copyScaled',
-    'lerpOffset', 'packIdentity', 'clampBlendedJoint',
+    'lerpOffset', 'packIdentity', 'clampBlendedJoint', 'groundRig', 'applyLive', 'applyClip', 'turnRing',
   ]) {
     // The code only: comments may name what is avoided.
     const body = functionBody(source, name).replace(/\/\/[^\r\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');

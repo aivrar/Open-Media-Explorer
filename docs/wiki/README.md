@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.37. Learn to install the app, browse ten public sources,
+It covers version 0.2.38. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,22 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.37
+## New in 0.2.16 to 0.2.38
+
+- **Visualizer 3D Overlays grounded foot physics, calibrated dance tempo, clean silhouettes & solid skinned limbs (v0.2.38):**
+  Added per-performer post-FK floor grounding (`groundRig`) across single and
+  multi-performer (`g1:`/`g2:`/`g3:`) rigs with unprefixed child-bone
+  inheritance and zero per-frame allocations (`0` bytes over 400,000 poses) so
+  every dancer's standing foot stays locked to the floor plane (0 sinking, 0
+  hovering -- with controlled hops only during Jumpstyle/drop jumps);
+  recalibrated all 16 routines to natural human tempo with 4-beat kick cycles,
+  2-beat rhythmic steps, and silky ease-in-out kick/snap curves bringing peak
+  limb velocity from `5.68` down to `<= 2.21` radii/beat; eliminated torso
+  clipping in Floss, leg crossing in Charleston, behind-the-back arms in
+  Can-Can / Robot / Disco Point, and excessive lateral lean in Side-Kick Flare;
+  and set `MODEL3D_SKIN_MORPH_SCALE = 0` with uniform scale on actively dancing
+  skinned dancers so limbs stay 100% crisp and anatomical while static rig mode
+  and unskinned forms still morph and squash at full strength.
 
 - **Visualizer 3D Overlays graceful rig choreography, duo/trio prefixes, morph damping & clearer labels + Now Playing custom Wikipedia article overrides (Discussion #8) (v0.2.37):**
   Added `g1:`/`g2:`/`g3:` (up to 2-digit) colon and underscore performer prefix
@@ -355,8 +370,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.37.md) |
-[Full release history (v0.2.37 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.38.md) |
+[Full release history (v0.2.38 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -377,7 +392,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.37 back to v0.1.2.
+  v0.2.38 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —
