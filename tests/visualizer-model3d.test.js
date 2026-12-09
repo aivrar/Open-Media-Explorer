@@ -1602,6 +1602,31 @@ test('3D close-ups never reach the lens: every copy of every dance, at the large
   }
 });
 
+test('3D close-up passes (Scale above 100%) stay clear of the lens: every dance, every window shape; only the lead copy passes', () => {
+  for (const [w, h] of [[1600, 900], [900, 1600], [1000, 1000]]) {
+    for (const dance of MODEL3D_DANCE_ORDER) {
+      const renderer = createModel3dRenderer({ gl: new GL3D() });
+      renderer.resize(w, h);
+      renderer.setMesh(buildBuiltinMesh('builtin:torus_knot'));
+      let closest = -Infinity;
+      for (let n = 0; n < 400; n += 1) {
+        renderer.draw(frame(n / 10, { zoom: 1.3, dt: 0.1 }), { dance, scale: 1.5, music: { bpm: 180, live: true, clockState: 'locked' } });
+        renderer.last.transforms.forEach((t, slot) => {
+          const scale = Math.max(t.sx, t.sy, t.sz);
+          assert.ok(MODEL3D_CAMERA_Z - t.tz > 0.68 - 1e-9, `${dance} frame ${n}: ${t.tz}`);
+          assert.ok(t.tz + scale < MODEL3D_CAMERA_Z - 0.1 + 1e-9, `${dance} frame ${n}: front surface clear of near plane (${t.tz} + ${scale})`);
+          if (slot > 0) assert.ok(MODEL3D_CAMERA_Z - t.tz >= 1.35 * scale + 0.25 - 1e-9, `${dance} copy ${slot}: no pass`);
+          if (slot > 0) assert.ok(t.tz <= MODEL3D_TZ_RANGE[1] + 1e-9, `${dance} copy ${slot}: ${t.tz}`);
+          if (slot === 0) closest = Math.max(closest, t.tz);
+          assert.ok(t.alpha >= 0 && t.alpha <= 1);
+        });
+      }
+      assert.ok(closest > MODEL3D_TZ_RANGE[1] + 0.5, `${dance} ${w}x${h}: a close-up pass (${closest})`);
+      renderer.destroy();
+    }
+  }
+});
+
 /* ---------------- Overlay Motion ---------------- */
 
 test('overlay Motion setting: Gentle by default, the cinematic modes and Shuffle kept, anything else Gentle', () => {

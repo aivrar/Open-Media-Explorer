@@ -4,6 +4,25 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.39 (2026-12-08)
+
+**Visualizer 3D Overlays -- occasional foreground close-up passes (Scale > 100%) & livelier
+leg and hip choreography across all 16 dances:** expanded the 3D Overlay Scale slider from
+`35%-120%` to `35%-150%` (step `5%`, with clean share-code round-tripping), keeping
+`35%-100%` unchanged for a polite background show while settings above `100%` grow resting
+size gently (`1 + 0.18 * closeup`) and glide the lead copy from normal depth (~80% of the
+time) into occasional brief (~4.6s every ~23s) foreground close-up passes rotating across
+face/upper body, mid-section, and kicking feet before sweeping cleanly off-screen with smooth
+alpha fade, using near-plane safe depth bounds (`closeupNearestTz`) and portrait/high-FOV
+safe exits (`src/lib/visualizer-settings.js`, `src/visualizer/model3d-panel.js`,
+`src/visualizer/model3d-renderer.js`); and upgraded lower-body weight shifts, hip
+sway/tilt/twist, and alternating knee/ankle articulation across Robot Pop & Lock, Hands-Up
+Party, Disco Point, Muzz / Rave, The Floss, Headbang Thrash, Hakken, Club Fist-Pump,
+Side-to-Side Groove, plus subtle hip flow on Melbourne Shuffle, Jumpstyle, Running Man, and
+Low Squat Kick so all 16 dances stay lively, floor-grounded, free of leg crossing at Wild
+energy, and zero-allocation per frame (`src/visualizer/model3d-rig.js`).
+[Release notes](../RELEASE_NOTES_0.2.39.md)
+
 ## v0.2.38 (2026-12-08)
 
 **Visualizer 3D Overlays -- grounded foot physics, calibrated dance tempo, clean silhouettes

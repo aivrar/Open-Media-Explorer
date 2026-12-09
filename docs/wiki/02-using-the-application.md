@@ -768,8 +768,10 @@ Surf TV Static, and Bar-Locked Clip Loops), 3D Overlays (with 32-bone GPU
 rigged dance routines, 16 selectable dances plus Live Mix and Hardstyle Mix,
 independent multi-dancer choreography across multi-copy formations and
 multi-person `.glb` rigs (including `g1:`/`g2:`/`g3:` performer prefixes),
-grounded foot physics, calibrated natural-tempo dance routines, clean silhouettes,
-solid skinned limbs, non-obtrusive Scale/Placement/Blend stage controls,
+grounded foot physics, calibrated natural-tempo dance routines with lively
+lower-body and hip articulation, clean silhouettes, solid skinned limbs,
+non-obtrusive Scale (`35%-150%`, with occasional foreground close-up passes
+above `100%`)/Placement/Blend stage controls,
 bundled rigged Built-in models, a `Saved (N)` favorites pool, and local
 `My 3D Folder (N)` support for up to 500 models with full-folder Free-Flow
 shuffle, live folder count on the source pill, and a scrollable model list), One-Click

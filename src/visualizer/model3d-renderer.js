@@ -90,9 +90,37 @@ export const MODEL3D_TZ_RANGE = Object.freeze([-22, 1.55]);
 /** The model's scale on a landscape window (the motions sweep its size). */
 export const MODEL3D_BASE_SCALE = 0.85;
 /** The user's Model Scale (fraction of MODEL3D_BASE_SCALE): its range; below
- *  MODEL3D_SCALE_PULLBACK_BELOW the nearest depth is pulled back with it. */
-export const MODEL3D_SCALE_RANGE = Object.freeze([0.35, 1.2]);
+ *  MODEL3D_SCALE_PULLBACK_BELOW the nearest depth is pulled back with it.
+ *  Above 1 the model rests only a little bigger (MODEL3D_CLOSEUP_REST_GROWTH
+ *  at the top) and the lead copy takes brief close-up passes (closeupPass). */
+export const MODEL3D_SCALE_RANGE = Object.freeze([0.35, 1.5]);
 export const MODEL3D_SCALE_PULLBACK_BELOW = 0.9;
+/** Close-up passes (Model Scale above 100%): one pass every
+ *  MODEL3D_CLOSEUP_CYCLE radians of the tempo clock (about 23 s at 120 BPM),
+ *  taking the last MODEL3D_CLOSEUP_WINDOW of it (about 4.6 s); the rest of
+ *  the time the model dances at its usual depth. */
+export const MODEL3D_CLOSEUP_CYCLE = 16;
+export const MODEL3D_CLOSEUP_WINDOW = 0.2;
+/** How much bigger the model rests at the top of the Scale range. */
+export const MODEL3D_CLOSEUP_REST_GROWTH = 0.18;
+/** The depth a full close-up glides to, and the hard limit no copy passes:
+ *  always this far from the camera (well past the 0.1 near plane), and also
+ *  bounded by the model's own scaled front extent (closeupNearestTz). */
+export const MODEL3D_CLOSEUP_TZ = MODEL3D_CAMERA_Z - 0.78;
+export const MODEL3D_CLOSEUP_TZ_MAX = MODEL3D_CAMERA_Z - 0.68;
+/** Front extent kept clear of the near plane during a close-up pass: a solid
+ *  model extends a full radius toward the lens, while a rigged humanoid's
+ *  bounding radius is mostly vertical height (torso and forward limbs ~0.62). */
+export const MODEL3D_CLOSEUP_SOLID_RADII = 1.02;
+export const MODEL3D_CLOSEUP_SKIN_RADII = 0.62;
+export const MODEL3D_CLOSEUP_NEAR_MARGIN = 0.14;
+/** Pass framing, in model sizes the model is lowered (+: the face) or raised
+ *  (-: the feet) at the peak, by focus: 0 face, 1 mid-section, 2 feet. */
+export const MODEL3D_CLOSEUP_FRAMING = Object.freeze([0.72, 0.08, -0.78]);
+/** Half-widths off center the pass sweeps the model out to (off-screen). */
+export const MODEL3D_CLOSEUP_SWEEP = 1.5;
+/** Most of the alpha a pass gives up when closer than the usual safe depth. */
+export const MODEL3D_CLOSEUP_NEAR_FADE = 0.35;
 /** Extra model radii kept from the lens for a rigged model (limbs and wings
  *  swing out past its rest radius). */
 export const MODEL3D_SKIN_NEAR_EXTRA = 0.25;
@@ -847,6 +875,58 @@ export function scaledNearestTz(scale) {
   return k < MODEL3D_SCALE_PULLBACK_BELOW ? near * Math.max(0, k) / MODEL3D_SCALE_PULLBACK_BELOW : near;
 }
 
+/** How far into the close-up range Model Scale `scale` (fraction) is:
+ *  0 at 100% and below, 1 at the top of MODEL3D_SCALE_RANGE. */
+export function closeupAmount(scale) {
+  const k = finite(scale);
+  return k > 1 ? Math.min(1, (k - 1) / (MODEL3D_SCALE_RANGE[1] - 1)) : 0;
+}
+
+/** The model's resting size factor at Model Scale `scale`: the scale itself
+ *  up to 100%, then only a little more (the close-up passes do the rest). */
+export function restingScale(scale) {
+  const k = finite(scale);
+  return k <= 1 ? k : 1 + MODEL3D_CLOSEUP_REST_GROWTH * closeupAmount(k);
+}
+
+/** The nearest depth a close-up pass may reach for a model of scaled radius
+ *  `size`: capped at MODEL3D_CLOSEUP_TZ and kept clear of the 0.1 near plane
+ *  so neither solid models nor forward-reaching limbs slice open. */
+export function closeupNearestTz(size, skinned = false) {
+  const radii = skinned ? MODEL3D_CLOSEUP_SKIN_RADII : MODEL3D_CLOSEUP_SOLID_RADII;
+  return Math.min(MODEL3D_CLOSEUP_TZ, MODEL3D_CAMERA_Z - (radii * Math.max(0, finite(size)) + MODEL3D_CLOSEUP_NEAR_MARGIN));
+}
+
+/**
+ * The close-up pass now, into `out` (reused, no garbage): `spin` the tempo
+ * clock, `closeup` closeupAmount (0..1), `slot` the copy (only the lead copy,
+ * 0, takes passes). Returns out: { envelope, sweep, fade, focus, dir, index }.
+ * envelope (0..1): how far the model has glided in (0 the rest of the time),
+ * smooth in and out. sweep (0..1): how far it has slid out past the side `dir`
+ * (+1 right, -1 left). fade (0..1): its alpha (out past the edge, then back
+ * in at its usual spot). focus: 0 the face, 1 the mid-section, 2 the feet.
+ * Each pass (`index`) frames the next region and leaves by the other side.
+ */
+export function closeupPass(spin, closeup, slot = 0, out = {}) {
+  out.envelope = 0; out.sweep = 0; out.fade = 1; out.focus = 0; out.dir = 1; out.index = 0;
+  const amount = finite(closeup);
+  if (slot !== 0 || !(amount > 0)) return out;
+  const cycles = Math.max(0, finite(spin)) / MODEL3D_CLOSEUP_CYCLE;
+  const index = Math.floor(cycles);
+  const p = (cycles - index - (1 - MODEL3D_CLOSEUP_WINDOW)) / MODEL3D_CLOSEUP_WINDOW;
+  out.index = index;
+  out.focus = index % 3;
+  out.dir = index % 2 === 0 ? 1 : -1;
+  if (!(p > 0)) return out;
+  // Glide in (0..0.42), hold close, slide out past the side (0.5..0.82)
+  // fading as it leaves, settle back unseen (0.82..0.88), fade back in.
+  const settle = 1 - smoothstep(0.82, 0.88, p);
+  out.envelope = smoothstep(0, 0.42, p) * settle;
+  out.sweep = smoothstep(0.5, 0.82, p) * settle;
+  out.fade = unit(1 - smoothstep(0.66, 0.82, p) + smoothstep(0.88, 1, p));
+  return out;
+}
+
 /**
  * Where `placement` puts the dance now (`spin` the tempo clock): { x, y } the
  * spot as fractions of the half width and height of the view (at the model's
@@ -871,6 +951,41 @@ export function placementOffset(placement, spin = 0) {
     return { x: 0.64 * Math.cos(angle), y: 0.56 * Math.sin(angle), keep: 0.3 };
   }
   return { x: 0, y: 0, keep: 1 };
+}
+
+/**
+ * Lead copy `inst` (in place) during close-up pass `pass` (closeupPass) at
+ * closeupAmount `closeup`: it glides from its depth toward closeupNearestTz
+ * (never past MODEL3D_CLOSEUP_TZ_MAX or the 0.1 near plane), keeping its spot
+ * on screen while drifting toward the middle (so Lower stage or Corners comes
+ * forward too), framed on the face, mid-section or feet, then slides out past
+ * the side and fades. `safeTz` is its usual nearest depth, `size` its scale.
+ * Closer than `safeTz` it softens a little, so the close-up blends smoothly.
+ */
+export function closeupInstance(inst, pass, closeup, safeTz, size, aspect = 16 / 9, skinned = true) {
+  inst.alpha = unit(inst.alpha * unit(pass.fade));
+  const env = unit(pass.envelope);
+  if (!(env > 0)) return inst;
+  const amount = unit(closeup);
+  const safeNear = finite(safeTz);
+  const safeSize = Math.max(0, finite(size));
+  const peak = Math.min(MODEL3D_CLOSEUP_TZ_MAX, closeupNearestTz(safeSize, skinned));
+  const goal = Math.min(MODEL3D_CLOSEUP_TZ_MAX, Math.max(safeNear, safeNear + (peak - safeNear) * amount));
+  const tz0 = finite(inst.tz);
+  const fromDist = Math.max(0.5, MODEL3D_CAMERA_Z - tz0);
+  inst.tz = Math.min(MODEL3D_CLOSEUP_TZ_MAX, tz0 + (goal - tz0) * env);
+  const toDist = Math.max(0.5, MODEL3D_CAMERA_Z - inst.tz);
+  // The same spot on screen at the new depth, drawn in toward the middle.
+  const keep = (1 - 0.75 * env) * (toDist / fromDist);
+  const fov = MODEL3D_FOV_DEG + Math.min(MODEL3D_FOV_BOOST_MAX, Math.max(0, finite(inst.fovBoost)));
+  const halfW = toDist * Math.tan((fov * Math.PI) / 360) * Math.max(0.4, goodAspect(aspect));
+  const sweepDist = Math.max(MODEL3D_CLOSEUP_SWEEP * halfW, halfW + safeSize * 0.65);
+  const dir = pass.dir < 0 ? -1 : 1;
+  const framing = MODEL3D_CLOSEUP_FRAMING[pass.focus] || 0;
+  inst.tx = finite(inst.tx) * keep + dir * sweepDist * unit(pass.sweep);
+  inst.ty = finite(inst.ty) * keep - framing * safeSize * env * (0.5 + 0.5 * amount);
+  inst.alpha *= 1 - MODEL3D_CLOSEUP_NEAR_FADE * smoothstep(safeNear, Math.max(safeNear + 0.1, peak), inst.tz);
+  return inst;
 }
 
 /** A picture by its address as given: covers arrive already readable (a
@@ -944,6 +1059,7 @@ export function createModel3dRenderer({
   let rigBeats = 0;
   let rigFallbackBeats = 0; // the rig still needs an unwrapped clock without bars
   const leadBones = new Float32Array(MODEL3D_BONE_FLOATS);
+  const pass = { envelope: 0, sweep: 0, fade: 1, focus: 0, dir: 1, index: 0 }; // closeupPass, reused
   const rigOptions = {
     mode: 'live', energy: 'normal', time: 0, dt: 0, audio: null, beat: null, thump: 0, tempoFactor: 1, beats: 0,
     vigor: 1, section: '', buildAmount: 0, dropGlow: 0, routineOffset: 0,
@@ -953,7 +1069,7 @@ export function createModel3dRenderer({
   const model = new Float32Array(16);
   const last = {
     style: 0, dance: 'swoop', morph: 0, spin: 0, beats: 0, tempo: 1, transform: null, transforms: [], aspect: 1,
-    placement: 'center', scale: 1, skinned: false, rigMode: '', bones: null, morphScale: 1,
+    placement: 'center', scale: 1, skinned: false, rigMode: '', bones: null, morphScale: 1, closeup: 0, closeupEnvelope: 0,
   };
 
   const loadPicture = loadImage || ((url, { signal }) => defaultLoadImage(url, { signal }));
@@ -1247,12 +1363,16 @@ export function createModel3dRenderer({
     const scaleParam = Number(params.size);
     const userScale = Number(params.scale);
     const fit = Number.isFinite(userScale) && userScale > 0 ? Math.max(MODEL3D_SCALE_RANGE[0], Math.min(MODEL3D_SCALE_RANGE[1], userScale)) : 1;
-    const base = Math.min(1, aspect) * (scaleParam > 0 && Number.isFinite(scaleParam) ? Math.max(0.2, Math.min(1.6, scaleParam)) : MODEL3D_BASE_SCALE) * fit;
+    // Above 100% the model rests only a little bigger; the lead copy's brief
+    // close-up passes bring it near the viewer and out past the side.
+    const closeup = closeupAmount(fit);
+    const base = Math.min(1, aspect) * (scaleParam > 0 && Number.isFinite(scaleParam) ? Math.max(0.2, Math.min(1.6, scaleParam)) : MODEL3D_BASE_SCALE) * restingScale(fit);
     const skinned = isSkinnedMesh(mesh);
     const placement = MODEL3D_PLACEMENT_ORDER.includes(params.placement) ? params.placement : 'center';
     const spot = placementOffset(placement, spin);
     const nearCap = scaledNearestTz(fit);
     const instances = danceTransforms(params.dance, spin, beats, audio, beat, thump, aspect);
+    const passNow = closeup > 0 ? closeupPass(spin, closeup, 0, pass) : null;
     // A dancing skinned model keeps its proportions: the dances' squash and
     // stretch (made for bouncing forms) becomes one uniform scale.
     const rigMoving = skinned && effectiveRigMode(mesh.rig, params.rigMode) !== 'static';
@@ -1266,12 +1386,15 @@ export function createModel3dRenderer({
       }
       inst.sx *= base; inst.sy *= base; inst.sz *= base;
       // A close-up never reaches the lens, for any copy (a small model stays further back).
-      inst.tz = Math.min(inst.tz, nearCap, nearestTz(Math.max(inst.sx, inst.sy, inst.sz), skinned));
+      const size = Math.max(inst.sx, inst.sy, inst.sz);
+      const safeTz = Math.min(nearCap, nearestTz(size, skinned));
+      inst.tz = Math.min(inst.tz, safeTz);
       if (placement !== 'center') {
         const { halfW, halfH } = frustumHalf(inst.tz, aspect);
         inst.tx = spot.x * halfW + inst.tx * spot.keep;
         inst.ty = spot.y * halfH + inst.ty * spot.keep;
       }
+      if (passNow && slot === 0) closeupInstance(inst, passNow, closeup, safeTz, size, aspect, skinned);
     }
     const fovBoost = Math.min(MODEL3D_FOV_BOOST_MAX, Math.max(0, ...instances.map((inst) => inst.fovBoost || 0)));
     perspective(proj, MODEL3D_FOV_DEG + fovBoost, aspect, 0.1, 60);
@@ -1303,7 +1426,7 @@ export function createModel3dRenderer({
     const morphScale = bones && rigMoving ? MODEL3D_SKIN_MORPH_SCALE : 1;
     Object.assign(last, {
       style: styleIndex, dance: params.dance, morph: morphIndex, spin, beats, tempo, transform: instances[0], transforms: instances, aspect,
-      placement, scale: fit, skinned, rigMode: skinned ? String(params.rigMode || 'live') : '', bones, morphScale,
+      placement, scale: fit, closeup, closeupEnvelope: passNow ? passNow.envelope : 0, skinned, rigMode: skinned ? String(params.rigMode || 'live') : '', bones, morphScale,
     });
     frames += 1;
 

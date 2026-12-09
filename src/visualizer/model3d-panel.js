@@ -64,7 +64,7 @@ export const MODEL3D_TEXT = Object.freeze({
   bars: 'Change every',
   strength: 'Strength',
   scale: 'Scale',
-  scaleTitle: 'How big the model is drawn. Smaller models also keep further back from the screen.',
+  scaleTitle: 'How big the model is drawn. Smaller models stay further back; above 100% unlocks brief foreground close-up passes that glide past the camera.',
   placement: 'Placement',
   placementTitle: 'Where the model dances: the lower stage, the center, gliding between the corners or around the edge. The stage, corners and edge keep the middle of the show clear. Shuffle picks a different one at every model change.',
   blend: 'Layer blend',

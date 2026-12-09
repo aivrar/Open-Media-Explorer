@@ -749,9 +749,10 @@ export const VISUALIZER_3D_OPACITY_MIN = 30;
 export const VISUALIZER_3D_OPACITY_MAX = 100;
 export const VISUALIZER_3D_OPACITY_STEP = 5;
 export const DEFAULT_VISUALIZER_3D_OPACITY = 90;
-/** Model Scale: percent of the full size, 35..120 in steps of 5 (75). */
+/** Model Scale: percent of the full size, 35..150 in steps of 5 (75); above
+ *  100 the model rests only a little bigger and takes brief close-up passes. */
 export const VISUALIZER_3D_SCALE_MIN = 35;
-export const VISUALIZER_3D_SCALE_MAX = 120;
+export const VISUALIZER_3D_SCALE_MAX = 150;
 export const VISUALIZER_3D_SCALE_STEP = 5;
 export const DEFAULT_VISUALIZER_3D_SCALE = 75;
 /** Placement: where the model dances ('stage' keeps the middle open). */
@@ -802,7 +803,7 @@ function boundedPercent(value, min, max, step, fallback) {
 export function normalizeVisualizer3dOpacity(value) {
   return boundedPercent(value, VISUALIZER_3D_OPACITY_MIN, VISUALIZER_3D_OPACITY_MAX, VISUALIZER_3D_OPACITY_STEP, DEFAULT_VISUALIZER_3D_OPACITY);
 }
-/** The Model Scale: 35..120 percent in steps of 5 (else 75). */
+/** The Model Scale: 35..150 percent in steps of 5 (else 75). */
 export function normalizeVisualizer3dScale(value) {
   return boundedPercent(value, VISUALIZER_3D_SCALE_MIN, VISUALIZER_3D_SCALE_MAX, VISUALIZER_3D_SCALE_STEP, DEFAULT_VISUALIZER_3D_SCALE);
 }

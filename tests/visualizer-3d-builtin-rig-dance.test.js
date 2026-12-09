@@ -1271,6 +1271,47 @@ test('grace: a kick holds its top, the hips settle over the standing leg, and a 
   assert.ok(localEuler(built, 'thigh_l').rx < -0.8, 'the kick survives the build');
 });
 
+test('legs and hips: every routine bends its knees, shifts its weight from leg to leg and moves its hips (no legs glued to the floor)', () => {
+  const rig = isolatedRig(...FULL_BODY);
+  const joint = (key) => FULL_BODY.indexOf(key);
+  // The angle between a bone's turns in two frames (the 3x3 parts of the packed skin matrices).
+  const between = (a, b, at) => {
+    let trace = 0;
+    for (let i = 0; i < 3; i += 1) for (let k = 0; k < 3; k += 1) trace += a[at * 12 + k * 4 + i] * b[at * 12 + k * 4 + i];
+    return Math.acos(Math.max(-1, Math.min(1, (trace - 1) / 2)));
+  };
+  const hips = joint('hips');
+  for (const id of MODEL3D_RIG_ROUTINES) {
+    // Four beats of steady music at Normal.
+    const frames = span(8, 12, 1 / 16).map((beat) => pose(rig, beat, { mode: id }));
+    for (const s of ['l', 'r']) {
+      const thigh = joint(`thigh_${s}`);
+      let travel = 0;
+      for (let a = 0; a < frames.length; a += 1) {
+        for (let b = a + 1; b < frames.length; b += 1) travel = Math.max(travel, between(frames[a], frames[b], thigh));
+      }
+      const shin = range(frames.map((packed) => ownEuler(packed, joint(`shin_${s}`)).rx));
+      const foot = range(frames.map((packed) => ownEuler(packed, joint(`foot_${s}`)).rx));
+      assert.ok(travel >= 0.3, `${id}: the ${s} thigh swings (${travel.toFixed(2)} rad)`);
+      assert.ok(shin >= 0.35, `${id}: the ${s} knee bends and straightens (${shin.toFixed(2)} rad)`);
+      assert.ok(foot >= 0.1, `${id}: the ${s} ankle flexes (${foot.toFixed(2)} rad)`);
+    }
+    // The legs take turns (or mirror a side-kick), never moving as one stiff pair.
+    const turns = Math.max(...frames.map((packed) => {
+      const l = ownEuler(packed, joint('thigh_l'));
+      const r = ownEuler(packed, joint('thigh_r'));
+      return Math.max(Math.abs(l.rx - r.rx), Math.abs(l.rz + r.rz));
+    }));
+    assert.ok(turns >= 0.25, `${id}: left and right legs take turns (${turns.toFixed(2)} rad)`);
+    // The hips shift across and turn or tilt with the weight.
+    const lateral = range(frames.map((packed) => packed[hips * 12 + 3]));
+    const hipTurns = frames.map((packed) => ownEuler(packed, hips));
+    const sway = range(hipTurns.map((turn) => turn.ry)) + range(hipTurns.map((turn) => turn.rz));
+    assert.ok(lateral >= 0.05, `${id}: the hips shift side to side (${lateral.toFixed(3)} radii)`);
+    assert.ok(sway >= 0.3, `${id}: the hips twist and tilt (${sway.toFixed(2)} rad)`);
+  }
+});
+
 /* ---------------- On the floor, clean silhouettes, unhurried limbs ---------------- */
 
 /** A stick dancer with real proportions (about 1.9 radii tall, feet at y 0),

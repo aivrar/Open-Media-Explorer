@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.38. Learn to install the app, browse ten public sources,
+It covers version 0.2.39. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,21 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.38
+## New in 0.2.16 to 0.2.39
+
+- **Visualizer 3D Overlays occasional foreground close-up passes (Scale > 100%) & livelier leg and hip choreography across all 16 dances (v0.2.39):**
+  Expanded the 3D Overlay Scale slider from `35%-120%` to `35%-150%` (step `5%`,
+  clean share-code round-tripping), keeping `35%-100%` unchanged for a clear,
+  polite background show while settings above `100%` grow resting size gently
+  (`1 + 0.18 * closeup`) and glide the lead copy from normal depth (~80% of the
+  time) into occasional brief (~4.6s every ~23s) foreground close-up passes
+  rotating across face/upper body, mid-section, and kicking feet before sweeping
+  cleanly off-screen with smooth alpha fade, protected by near-plane safe depth
+  bounds (`closeupNearestTz`) and portrait/high-FOV safe exits; and upgraded
+  lower-body weight shifts, hip sway/tilt/twist, and alternating knee/ankle
+  articulation across all 16 dances so no routine looks glued to the floor while
+  remaining cleanly floor-grounded with zero leg crossing at Wild energy and
+  zero per-frame allocations.
 
 - **Visualizer 3D Overlays grounded foot physics, calibrated dance tempo, clean silhouettes & solid skinned limbs (v0.2.38):**
   Added per-performer post-FK floor grounding (`groundRig`) across single and
@@ -370,8 +384,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.38.md) |
-[Full release history (v0.2.38 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.39.md) |
+[Full release history (v0.2.39 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -392,7 +406,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.38 back to v0.1.2.
+  v0.2.39 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

@@ -399,18 +399,20 @@ function classicRoutine(r, d, m, p) {
   const step = max(0, stride);
   const pump = 0.5 + 0.5 * stride; // one arm up on each beat, the other on the next
   const k = 0.5 + 0.5 * snapA * s; // the robot's arm poses, left and right in turn
+  const knee = max(0, -s * snapA); // the robot's free knee pops while the other leg locks
+  const lift = alt ? m.drop1 : m.lift1; // the party's heel lift, one foot a beat
   switch (d.fam) {
-    case F_HIPS: // the weight settles over the standing leg
-      if (r === 0) { p.ty = -(0.1 * bounce + 0.06 * kick + 0.03 * m.thump); p.tx = -0.025 * g1; p.ry = 0.25 * gh; p.rz = 0.08 * sin(ph * 0.5); }
-      else if (r === 1) { p.ty = -(0.04 * pop + 0.03 * kick); p.ry = 0.35 * snapB; }
-      else if (r === 2) { p.tx = 0.08 * gh; p.ty = -0.05 * bounce; p.rz = 0.14 * gh; p.ry = 0.12 * sin(ph * 0.5 + 0.5); }
-      else { p.ty = -(0.07 * bounce + 0.04 * kick); p.tx = 0.02 * gh; p.rz = 0.05 * gh; }
+    case F_HIPS: // the weight settles over the standing leg, the lifting side's hip rides up
+      if (r === 0) { p.ty = -(0.1 * bounce + 0.06 * kick + 0.03 * m.thump); p.tx = -0.055 * g1; p.ry = 0.25 * gh; p.rz = 0.12 * g1; }
+      else if (r === 1) { p.ty = -(0.045 * pop + 0.03 * kick); p.tx = 0.05 * snapA; p.ry = 0.4 * snapB; p.rz = 0.11 * snapA; }
+      else if (r === 2) { p.tx = 0.08 * gh; p.ty = -0.05 * bounce; p.rz = 0.14 * gh; p.ry = 0.12 * sin(ph * 0.5 + 0.5) + 0.06 * g1; }
+      else { p.ty = -(0.07 * bounce + 0.04 * kick); p.tx = -0.05 * g1 + 0.03 * gh; p.rz = 0.13 * gh; p.ry = 0.18 * g1; }
       break;
     case F_SPINE:
-      if (r === 0) { p.rx = 0.1 * bounce + 0.08 * kick; p.ry = 0.18 * sin(ph * 0.5 + 0.4); }
-      else if (r === 1) { p.rx = 0.06 * pop; p.ry = -0.15 * snapB; }
+      if (r === 0) { p.rx = 0.1 * bounce + 0.08 * kick; p.ry = 0.18 * sin(ph * 0.5 + 0.4); p.rz = -0.06 * g1; }
+      else if (r === 1) { p.rx = 0.06 * pop; p.ry = -0.15 * snapB; p.rz = -0.09 * snapA; } // the chest stays locked over the popping hips
       else if (r === 2) { p.rz = -0.12 * gh; p.ry = 0.1 * sin(ph * 0.5 + 0.4); p.rx = 0.04 * sin(ph); }
-      else { p.rx = 0.15 * bounce + 0.1 * kick; }
+      else { p.rx = 0.15 * bounce + 0.1 * kick; p.rz = -0.07 * gh; p.ry = -0.08 * g1; }
       break;
     case F_CHEST:
       if (r === 0) { p.rx = 0.06 * sin(ph + 0.3); p.ry = 0.15 * sin(ph * 0.5 + 0.8); p.rz = -0.08 * sin(ph * 0.5); }
@@ -452,22 +454,22 @@ function classicRoutine(r, d, m, p) {
       else { p.rx = -0.1 - 0.12 * bounce; p.rz = 0.3 * sin(ph * 0.5 - 0.7) + s * 0.1; } // waving hands follow the arms
       break;
     case F_THIGH:
-      if (r === 0) p.rx = -(0.25 * step + 0.38 * bounce + 0.05 * bass);
-      else if (r === 1) p.rx = -0.12 * pop;
-      else if (r === 2) p.rx = -(0.45 * step + 0.04 * bass);
-      else p.rx = -(0.26 * bounce + 0.05 * bass);
+      if (r === 0) { p.rx = -(0.32 * step + 0.38 * bounce + 0.05 * bass); p.rz = s * 0.05 * step; }
+      else if (r === 1) { p.rx = -(0.05 + 0.36 * knee + 0.1 * pop); p.ry = -s * 0.1 * knee; p.rz = s * (0.09 - 0.04 * knee); } // a knee pop in, the other leg locked out
+      else if (r === 2) { p.rx = -(0.45 * step + 0.04 * bass); p.rz = s * (0.04 + 0.08 * step); }
+      else { p.rx = -(0.16 * bounce + 0.36 * lift + 0.05 * bass); p.rz = s * (0.05 + 0.06 * lift); }
       break;
     case F_SHIN:
-      if (r === 0) p.rx = 0.45 * step + 0.7 * bounce;
-      else if (r === 1) p.rx = 0.22 * pop;
+      if (r === 0) p.rx = 0.55 * step + 0.7 * bounce;
+      else if (r === 1) p.rx = 0.06 + 0.62 * knee + 0.2 * pop;
       else if (r === 2) p.rx = 0.7 * step;
-      else p.rx = 0.5 * bounce;
+      else p.rx = 0.04 + 0.32 * bounce + 0.56 * lift;
       break;
     case F_FOOT: // flat under a bent knee, a small point on the lifted foot
-      if (r === 0) p.rx = -(0.1 * step + 0.3 * bounce + 0.03 * bass);
-      else if (r === 1) p.rx = -0.1 * pop;
+      if (r === 0) p.rx = -(0.14 * step + 0.3 * bounce + 0.03 * bass);
+      else if (r === 1) { p.rx = 0.16 * knee - 0.1 * pop; p.ry = s * 0.08 * knee; } // the heel pops up off the floor
       else if (r === 2) { p.rx = -0.12 * step; p.ry = s * 0.08 * step; }
-      else p.rx = -(0.22 * bounce + 0.03 * bass);
+      else p.rx = 0.2 * lift - (0.16 * bounce + 0.03 * bass); // up on the toes of the lifted foot
       break;
     case F_ANTENNA:
       if (r === 0) { p.rx = 0.3 * bounce + 0.2 * snare; p.rz = s * 0.2 * sin(ph); }
@@ -502,7 +504,7 @@ function danceRoutine(r, d, m, p) {
       const lift = left ? m.lift1 : m.drop1;
       const back = left ? m.drop1 : m.lift1;
       switch (d.fam) {
-        case F_HIPS: p.ty = -0.045 * onBeat; p.ry = 0.1 * g1; p.tx = 0.05 * sin(ph); break;
+        case F_HIPS: p.ty = -0.045 * onBeat; p.ry = 0.1 * g1; p.tx = 0.05 * sin(ph); p.rz = 0.07 * g1; break;
         case F_SPINE: p.rx = 0.14; p.ry = -0.09 * g1; break;
         case F_CHEST: p.rx = 0.12 + 0.05 * bounce; p.ry = -0.12 * g1; break;
         case F_NECK: p.rx = -0.06 + 0.04 * bounce; break; // the eyes up over the lean
@@ -522,7 +524,7 @@ function danceRoutine(r, d, m, p) {
       const front = left ? m.liftH : m.dropH;
       const back = left ? m.dropH : m.liftH;
       switch (d.fam) {
-        case F_HIPS: p.ty = (0.15 + 0.05 * kick) * (1 - onBeat) - 0.075 * bounce; p.tx = -0.02 * gh; break;
+        case F_HIPS: p.ty = (0.15 + 0.05 * kick) * (1 - onBeat) - 0.075 * bounce; p.tx = -0.03 * gh; p.ry = 0.1 * gh; p.rz = 0.07 * gh; break;
         case F_SPINE: p.rx = 0.08 + 0.12 * bounce; break;
         case F_CHEST: p.rx = -0.08 * (1 - onBeat); p.ry = 0.1 * gh; break;
         case F_NECK: p.rx = 0.05 * bounce - 0.04 * (1 - onBeat); break;
@@ -541,17 +543,17 @@ function danceRoutine(r, d, m, p) {
       const heel = s * g1;
       const toe = s * c1;
       switch (d.fam) {
-        case F_HIPS: p.tx = 0.027 * g1; p.ty = -0.036 * bounce; p.rz = 0.08 * g1; break;
-        case F_SPINE: p.rx = 0.06; p.ry = -0.06 * c1; break;
+        case F_HIPS: p.tx = -0.05 * g1; p.ty = -0.04 * bounce; p.rz = 0.13 * g1; p.ry = 0.16 * g1; break; // a snap over the standing leg
+        case F_SPINE: p.rx = 0.06; p.ry = -0.06 * c1 - 0.08 * g1; p.rz = -0.06 * g1; break;
         case F_CHEST: p.rx = 0.12 + 0.06 * bounce; p.ry = 0.14 * c1; break;
         case F_NECK: p.rx = 0.12 * bounce - 0.05; break;
         case F_HEAD: p.rx = (0.24 + 0.22 * kick) * bounce - 0.08; break;
         case F_UPPER_ARM: p.rx = -(0.38 + 0.16 * toe); p.rz = s * 0.14; break;
         case F_FOREARM: p.rx = -(0.65 + 0.38 * heel + 0.1 * m.hat); p.ry = -s * 0.18; break;
         case F_HAND: p.rx = 0.22 * heel - 0.1; p.rz = s * 0.1; break; // the chop's wrist snap
-        case F_THIGH: p.rx = -0.12 - 0.22 * heel; p.ry = 0.12 * toe; p.rz = s * 0.05; break;
-        case F_SHIN: p.rx = 0.28 + 0.2 * toe; break;
-        case F_FOOT: p.rx = 0.24 * toe; p.ry = 0.26 * heel; break;
+        case F_THIGH: p.rx = -0.16 - 0.25 * heel - 0.06 * bounce; p.ry = 0.12 * toe; p.rz = s * (0.05 + 0.04 * heel); break;
+        case F_SHIN: p.rx = 0.31 + 0.3 * toe + 0.08 * bounce; break; // tucked on the way up, the heel kicked out at the top
+        case F_FOOT: p.rx = 0.3 * toe - 0.12 * heel; p.ry = 0.26 * heel; break; // heel down, toes up on the kick
         default: break;
       }
       break;
@@ -559,18 +561,19 @@ function danceRoutine(r, d, m, p) {
     case 7: { // Muzz: one arm rows across the chest while the other sweeps out.
       const row = 0.5 + 0.5 * s * g1;
       const sweep = 0.5 + 0.5 * s * c1;
+      const drive = left ? m.drop1 : m.lift1;
       switch (d.fam) {
-        case F_HIPS: p.ty = -0.035 * bounce; p.ry = 0.22 * g1; p.rz = 0.05 * g1; break;
-        case F_SPINE: p.rx = -0.13; p.ry = 0.18 * g1; break;
+        case F_HIPS: p.ty = -0.05 * bounce; p.tx = 0.06 * g1; p.ry = 0.26 * g1; p.rz = -0.13 * g1; break; // over the standing leg, the driving knee's hip up
+        case F_SPINE: p.rx = -0.13; p.ry = 0.16 * g1; p.rz = 0.08 * g1; break;
         case F_CHEST: p.rx = -0.12 + 0.08 * bounce; p.ry = 0.29 * g1; p.rz = 0.14 * c1; break;
         case F_NECK: p.rx = 0.06 + 0.05 * bounce; break; // level eyes over the leaning-back chest
         case F_HEAD: p.ry = -0.22 * g1; p.rx = 0.13 * bounce; break;
         case F_UPPER_ARM: p.rx = -1.23 * row; p.ry = -s * 0.62 * row; p.rz = s * (1.56 - 1.8 * row + 0.24 * sweep); break;
         case F_FOREARM: p.rx = -(0.12 + 0.92 * row * sweep); p.ry = -s * 0.35 * row; p.rz = s * (0.38 * (1 - row) - 0.62 * row * sweep); break;
         case F_HAND: p.rx = 0.1 - 0.35 * row * sweep; p.rz = s * (0.25 * (1 - row) - 0.1); break; // a fist on the row, an open palm on the sweep
-        case F_THIGH: p.rx = -0.12 - 0.18 * row; break;
-        case F_SHIN: p.rx = 0.24 + 0.25 * row; break;
-        case F_FOOT: p.rx = -(0.06 + 0.07 * row); break;
+        case F_THIGH: p.rx = -(0.1 + 0.46 * drive + 0.1 * bounce); p.rz = s * (0.07 + 0.04 * drive); break; // the knee drives up against the rowing arm
+        case F_SHIN: p.rx = 0.18 + 0.62 * drive + 0.2 * bounce; break;
+        case F_FOOT: p.rx = 0.16 * drive - (0.08 + 0.1 * bounce); break;
         default: break;
       }
       break;
@@ -578,17 +581,17 @@ function danceRoutine(r, d, m, p) {
     case 8: { // Disco Point: switch the high and low diagonals every two beats.
       const point = 0.5 + 0.5 * s * snapA;
       switch (d.fam) {
-        case F_HIPS: p.rz = 0.2 * snapA; p.tx = 0.045 * snapA; p.ty = -0.033 * bounce; break;
-        case F_SPINE: p.rz = -0.12 * snapA; break;
+        case F_HIPS: p.rz = 0.24 * snapA; p.tx = -0.085 * snapA; p.ry = 0.22 * snapA; p.ty = -0.045 * bounce; break; // popped out over the lunging knee
+        case F_SPINE: p.rz = -0.16 * snapA; p.ry = -0.12 * snapA; break;
         case F_CHEST: p.ry = 0.17 * snapA; p.rz = -0.1 * snapA; break;
         case F_NECK: p.ry = 0.1 * snapA; p.rx = -0.05; break;
         case F_HEAD: p.ry = 0.38 * snapA; p.rx = -0.18 + 0.1 * bounce; break;
         case F_UPPER_ARM: p.rz = s * (0.2 + 1.95 * point); p.rx = -0.24 * (1 - point) + 0.12 * point; break; // the high arm points up in front
         case F_FOREARM: p.rx = -0.6 * (1 - point); break;
         case F_HAND: p.rx = 0.2 * point - 0.15 * (1 - point); p.rz = s * (0.1 + 0.2 * point); break; // the pointing hand extends
-        case F_THIGH: p.rx = -0.16 * (1 - point); p.rz = s * 0.11; break;
-        case F_SHIN: p.rx = 0.08 + 0.2 * (1 - point); break;
-        case F_FOOT: p.rx = 0.1 * point - 0.08 * (1 - point); p.ry = s * 0.15 * point; break; // the long leg's toe pointed, turned out
+        case F_THIGH: p.rx = -0.47 * (1 - point) - 0.04 * point - 0.06 * bounce; p.rz = s * (0.34 - 0.22 * point); p.ry = s * 0.16 * point; break; // a lunge, the long leg out to the side
+        case F_SHIN: p.rx = 0.06 + 0.7 * (1 - point) + 0.1 * bounce; break;
+        case F_FOOT: p.rx = 0.28 * point - 0.22 * (1 - point) - 0.04 * bounce; p.ry = s * 0.2 * point; p.rz = -s * 0.12 * point; break; // the long leg's toe pointed, turned out
         default: break;
       }
       break;
@@ -598,17 +601,17 @@ function danceRoutine(r, d, m, p) {
       const swing = g1;
       const pass = c1;
       switch (d.fam) {
-        case F_HIPS: p.tx = -0.1 * swing; p.rz = -0.2 * swing; p.ry = -0.12 * pass; break;
-        case F_SPINE: p.rz = 0.16 * swing; p.ry = 0.1 * pass; break;
+        case F_HIPS: p.tx = -0.12 * swing; p.ty = -0.045 * bounce; p.rz = -0.24 * swing; p.ry = -0.16 * pass; break;
+        case F_SPINE: p.rz = 0.2 * swing; p.ry = 0.14 * pass; break; // the chest swings as before over the bigger hip pump
         case F_CHEST: p.rz = 0.14 * swing; p.ry = 0.12 * pass; break;
         case F_NECK: p.rx = 0.04 * bounce; break;
         case F_HEAD: p.rz = -0.05 * swing; p.rx = 0.08 * bounce; break;
         case F_UPPER_ARM: p.rx = -0.07 + 0.5 * s * swing; p.rz = s * 0.26 + 0.56 * swing; break;
         case F_FOREARM: p.rx = -0.08; break;
         case F_HAND: p.rx = -0.1; p.rz = 0.18 * sin(ph * 2 - 0.6); break; // relaxed hands trail the swing
-        case F_THIGH: p.rx = -0.1; p.rz = s * 0.14 + 0.14 * swing; break;
-        case F_SHIN: p.rx = 0.24 + 0.1 * s * swing; break;
-        case F_FOOT: p.rx = -0.08 - 0.05 * bounce; p.rz = -0.6 * (s * 0.14 + 0.14 * swing); break; // soles stay flat under the tilting legs
+        case F_THIGH: p.rx = -(0.12 + 0.2 * s * swing + 0.1 * bounce); p.rz = s * 0.14 + 0.17 * swing; break; // the knee away from the hips flexes
+        case F_SHIN: p.rx = 0.3 + 0.28 * s * swing + 0.15 * bounce; break;
+        case F_FOOT: p.rx = -(0.18 + 0.08 * s * swing + 0.05 * bounce); p.rz = -0.6 * (s * 0.14 + 0.1 * swing); break; // soles stay flat under the tilting legs
         default: break;
       }
       break;
@@ -618,7 +621,7 @@ function danceRoutine(r, d, m, p) {
       const lift = left ? m.lift1 : m.drop1;
       const slide = left ? m.drop1 : m.lift1;
       switch (d.fam) {
-        case F_HIPS: p.ty = -0.075 * bounce; p.tz = 0.07 * (1 - onBeat); p.ry = 0.12 * g1; break;
+        case F_HIPS: p.ty = -0.075 * bounce; p.tz = 0.07 * (1 - onBeat); p.tx = -0.03 * g1; p.ry = 0.12 * g1; p.rz = 0.07 * g1; break;
         case F_SPINE: p.rx = 0.16 + 0.12 * bounce; p.ry = -0.1 * g1; break;
         case F_CHEST: p.rx = 0.12 + 0.06 * bounce; p.ry = -0.14 * g1; break;
         case F_NECK: p.rx = -0.08; break; // the gaze up over the forward lean
@@ -637,18 +640,19 @@ function danceRoutine(r, d, m, p) {
       const hit = (0.65 + 0.35 * kick) * bounce;
       const chop = 0.5 + 0.5 * s * c1; // left on one beat, right on the next
       const follow = 0.5 + 0.5 * cos(2 * ph - 0.34);
+      const stomp = left ? m.drop1 : m.lift1; // up before the chop, down on it
       switch (d.fam) {
-        case F_HIPS: p.ty = -(0.13 + 0.05 * hit); p.rx = -0.15; break;
-        case F_SPINE: p.rx = 0.12 + 0.14 * hit; break;
+        case F_HIPS: p.ty = -(0.13 + 0.07 * hit); p.rx = -0.15; p.tx = 0.065 * c1; p.ry = 0.18 * c1; p.rz = 0.12 * c1; break; // rocking into each chop
+        case F_SPINE: p.rx = 0.12 + 0.14 * hit; p.rz = -0.07 * c1; p.ry = -0.06 * c1; break;
         case F_CHEST: p.rx = 0.14 * hit - 0.04; p.ry = 0.08 * c1; break;
         case F_NECK: p.rx = 0.16 * follow - 0.08; break;
         case F_HEAD: p.rx = (0.32 + 0.16 * kick) * follow * follow - 0.2; break;
         case F_UPPER_ARM: p.rx = -1.25 + 0.95 * chop; p.rz = s * (0.72 - 0.34 * chop); break;
         case F_FOREARM: p.rx = -(1.2 - 0.9 * chop); break;
         case F_HAND: p.rx = 0.28 * chop - 0.15; break; // the fist snaps down with the chop
-        case F_THIGH: p.rx = -(0.49 + 0.1 * hit); p.rz = s * 0.28; break;
-        case F_SHIN: p.rx = 0.73 + 0.2 * hit; break;
-        case F_FOOT: p.rx = -0.24; p.ry = s * 0.17; break;
+        case F_THIGH: p.rx = -(0.44 + 0.38 * stomp + 0.1 * hit); p.rz = s * 0.28 - 0.06 * c1; break; // a power stance, each knee driving up to stomp the chop
+        case F_SHIN: p.rx = 0.64 + 0.4 * stomp + 0.2 * hit; break;
+        case F_FOOT: p.rx = 0.12 * stomp - (0.22 + 0.06 * hit); p.ry = s * 0.17; break;
         case F_ANTENNA: p.rx = 0.3 * follow; break;
         default: break;
       }
@@ -736,7 +740,7 @@ function danceRoutine(r, d, m, p) {
         case F_UPPER_ARM: p.rx = -(0.88 * (1 - punch) + 0.32 * punch); p.ry = -s * 0.55 * (1 - punch); p.rz = s * (0.24 + 1.22 * punch); break;
         case F_FOREARM: p.rx = -(1.25 * (1 - punch) + 0.22 * punch); p.ry = -s * 0.42 * (1 - punch); p.rz = s * (0.18 * punch); break;
         case F_HAND: p.rx = -0.2 * (1 - punch); p.rz = s * (0.25 * punch); break;
-        case F_THIGH: p.rx = -(1.05 + 0.25 * kickLeg); p.rz = s * (0.28 * squat + 0.12 * kickLeg); p.ry = s * 0.16 * squat; break;
+        case F_THIGH: p.rx = -(1.05 + 0.3 * kickLeg); p.rz = s * (0.28 * squat + 0.12 * kickLeg); p.ry = s * 0.16 * squat; break;
         case F_SHIN: p.rx = 0.04 + 1.2 * squat; break;
         case F_FOOT: p.rx = -0.36 * kickLeg + 0.24 * squat; break;
         case F_ANTENNA: p.rx = 0.26 * bounce + 0.14 * punch; p.rz = s * (0.15 + 0.2 * swing); break;

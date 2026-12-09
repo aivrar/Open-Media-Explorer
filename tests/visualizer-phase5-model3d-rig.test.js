@@ -18,8 +18,10 @@ import {
   mat4Multiply, resetRigState, rigBoneKey,
 } from '../src/visualizer/model3d-rig.js';
 import {
-  MODEL3D_BASE_SCALE, MODEL3D_PLACEMENT_ORDER, MODEL3D_TZ_RANGE, createModel3dRenderer, danceTransforms, frustumHalf, nearestTz,
-  placementOffset, scaledNearestTz,
+  MODEL3D_BASE_SCALE, MODEL3D_CAMERA_Z, MODEL3D_CLOSEUP_CYCLE, MODEL3D_CLOSEUP_REST_GROWTH, MODEL3D_CLOSEUP_SKIN_RADII,
+  MODEL3D_CLOSEUP_SOLID_RADII, MODEL3D_CLOSEUP_TZ, MODEL3D_CLOSEUP_TZ_MAX, MODEL3D_CLOSEUP_WINDOW, MODEL3D_PLACEMENT_ORDER,
+  MODEL3D_SCALE_RANGE, MODEL3D_TZ_RANGE, closeupAmount, closeupInstance, closeupNearestTz, closeupPass, createModel3dRenderer,
+  danceTransforms, frustumHalf, nearestTz, placementOffset, restingScale, scaledNearestTz,
 } from '../src/visualizer/model3d-renderer.js';
 import { BUILTIN_3D_MODELS, buildBuiltinMesh } from '../src/visualizer/model3d-builtin.js';
 import {
@@ -89,8 +91,12 @@ test('settings: Scale, Placement, Layer blend, Rig motion and Rig energy, with t
   );
   assert.equal('visualizer3dSize' in d, false);
   assert.equal('visualizer3dSize' in normalizeVisualizerExtras({ visualizer3dSize: 120, visualizer3dScale: 50 }), false);
-  assert.deepEqual([VISUALIZER_3D_SCALE_MIN, VISUALIZER_3D_SCALE_MAX], [35, 120]);
-  assert.deepEqual([0, 34, 36, 62, 120, 500, '90', 'x', null, undefined].map(normalizeVisualizer3dScale), [35, 35, 35, 60, 120, 120, 90, 75, 75, 75]);
+  assert.deepEqual([VISUALIZER_3D_SCALE_MIN, VISUALIZER_3D_SCALE_MAX], [35, 150]);
+  assert.deepEqual(
+    [0, 34, 36, 62, 120, 125, 147, 150, 151, 500, '90', '135', 'x', null, undefined].map(normalizeVisualizer3dScale),
+    [35, 35, 35, 60, 120, 125, 145, 150, 150, 150, 90, 135, 75, 75, 75],
+  );
+  for (let pct = 35; pct <= 150; pct += 5) assert.equal(normalizeVisualizer3dScale(pct), pct, 'every step kept');
   assert.deepEqual(VISUALIZER_3D_PLACEMENTS, ['center', 'stage', 'corners', 'perimeter']);
   assert.deepEqual(VISUALIZER_3D_PLACEMENT_CHOICES, ['shuffle', 'center', 'stage', 'corners', 'perimeter']);
   assert.deepEqual(VISUALIZER_3D_BLENDS, ['normal', 'screen', 'lighten']);
@@ -141,6 +147,11 @@ test('Shows: 3D Showcase and Club / Wild keep the model out of the way; share co
     [70, 'screen', 'shuffle', 'shuffle'],
   );
   for (const show of BUILTIN_SHOWS) assert.deepEqual(normalizeVisualizerShowSettings(show.settings), { ...show.settings }, show.id);
+  for (const pct of [35, 100, 105, 120, 145, 150]) {
+    const round = decodeShowCode(encodeShowCode({ name: 'Mine', settings: { ...club, visualizer3dScale: pct } }));
+    assert.equal(round.ok, true);
+    assert.equal(round.settings.visualizer3dScale, pct, `share code keeps ${pct}%`);
+  }
   const decoded = decodeShowCode(encodeShowCode({ name: 'Mine', settings: { ...club, visualizer3dRigEnergy: 'wild', visualizer3dScale: 40 } }));
   assert.equal(decoded.ok, true);
   assert.deepEqual(
@@ -592,6 +603,148 @@ test('renderer: Scale shrinks the model and keeps small ones further back; a rig
   }
 });
 
+test('renderer: Scale 35..100% never takes a close-up pass and keeps the usual depths', () => {
+  assert.deepEqual([...MODEL3D_SCALE_RANGE], [0.35, 1.5]);
+  for (const scale of [0.35, 0.5, 0.75, 0.9, 1]) {
+    assert.equal(closeupAmount(scale), 0, `${scale}`);
+    assert.equal(restingScale(scale), scale, `${scale}: the size as before`);
+  }
+  for (const dance of ['groove', 'flyby', 'deep_zoom', 'trio_dance']) {
+    for (const scale of [0.35, 0.75, 1]) {
+      const renderer = createModel3dRenderer({ gl: new GL3D() });
+      renderer.resize(1600, 900);
+      renderer.setMesh(parseGlb(DANCER));
+      for (let n = 0; n < 1200; n += 1) {
+        renderer.draw({ ...frame(n / 10), dt: 0.1 }, { dance, scale, placement: 'center' });
+        assert.equal(renderer.last.closeupEnvelope, 0, `${dance} ${scale}`);
+        for (const t of renderer.last.transforms) {
+          const size = Math.max(t.sx, t.sy, t.sz);
+          assert.ok(t.tz <= MODEL3D_TZ_RANGE[1] + 1e-9 && t.tz <= scaledNearestTz(scale) + 1e-9, `${dance} ${scale}: ${t.tz}`);
+          assert.ok(t.tz <= nearestTz(size, true) + 1e-9, `${dance} ${scale}: clear of the lens`);
+        }
+      }
+      renderer.destroy();
+    }
+  }
+});
+
+test('closeupPass: brief, rare and smooth; only the lead copy; face, mid-section and feet in turn, leaving by alternate sides', () => {
+  const out = {};
+  assert.equal(closeupPass(5, 1, 0, out), out, 'into the given object');
+  for (const closeup of [0, -1, Number.NaN]) {
+    for (let spin = 0; spin < 200; spin += 0.37) assert.equal(closeupPass(spin, closeup).envelope, 0);
+  }
+  for (const badSpin of [-50, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const pass = closeupPass(badSpin, 1);
+    assert.deepEqual([pass.envelope, pass.sweep, pass.fade], [0, 0, 1], `bad spin ${badSpin}`);
+  }
+  for (const slot of [1, 2, 4]) {
+    for (let spin = 0; spin < 200; spin += 0.37) {
+      const pass = closeupPass(spin, 1, slot);
+      assert.deepEqual([pass.envelope, pass.sweep, pass.fade], [0, 0, 1], `slot ${slot}`);
+    }
+  }
+  const steps = 40000;
+  const span = MODEL3D_CLOSEUP_CYCLE * 6;
+  let rest = 0;
+  let prev = closeupPass(0, 1);
+  const peaks = new Map();
+  for (let n = 1; n <= steps; n += 1) {
+    const spin = (n / steps) * span;
+    const pass = closeupPass(spin, 1);
+    if (pass.envelope === 0) rest += 1;
+    for (const key of ['envelope', 'sweep', 'fade']) {
+      assert.ok(pass[key] >= 0 && pass[key] <= 1, key);
+      // Smooth while seen (it settles back to its depth faded out).
+      if (pass.fade > 0 || prev.fade > 0) assert.ok(Math.abs(pass[key] - prev[key]) < 0.02, `${key} smooth at ${spin}`);
+    }
+    if (pass.envelope > 0.999) peaks.set(pass.index, [pass.focus, pass.dir]);
+    prev = { ...pass };
+  }
+  assert.ok(rest / steps >= 0.75, `at the usual depth most of the time (${rest / steps})`);
+  assert.ok(MODEL3D_CLOSEUP_CYCLE / 0.7 > 20 && MODEL3D_CLOSEUP_CYCLE / 0.7 < 26, 'one pass every 20..26 s at 120 BPM');
+  assert.deepEqual([...peaks.entries()], [[0, [0, 1]], [1, [1, -1]], [2, [2, 1]], [3, [0, -1]], [4, [1, 1]], [5, [2, -1]]]);
+  // Out past the side while fading; settles back unseen; fades back in at its spot.
+  const at = (p) => closeupPass(MODEL3D_CLOSEUP_CYCLE * (1 - MODEL3D_CLOSEUP_WINDOW + MODEL3D_CLOSEUP_WINDOW * p), 1);
+  assert.deepEqual([at(0.5).envelope, at(0.5).sweep, at(0.5).fade], [1, 0, 1], 'held close, in view');
+  assert.ok(at(0.82).sweep > 0.99 && at(0.82).fade === 0, 'out past the edge, faded');
+  assert.ok(at(0.885).envelope === 0 && at(0.885).fade < 0.01, 'back at its depth, unseen');
+  assert.equal(at(1).fade, 1, 'faded back in at its spot');
+});
+
+test('renderer: Scale above 100% rests only a little bigger; the lead copy glides close, framed and out past the side, never at the lens', () => {
+  assert.ok(near(closeupAmount(1.05), 0.1, 1e-12));
+  assert.ok(near(closeupAmount(1.2), 0.4) && closeupAmount(1.5) === 1 && closeupAmount(3) === 1);
+  assert.ok(near(restingScale(1.5), 1 + MODEL3D_CLOSEUP_REST_GROWTH) && restingScale(1.5) <= 1.2);
+  assert.ok(near(MODEL3D_CLOSEUP_TZ, MODEL3D_CAMERA_Z - 0.78) && near(MODEL3D_CLOSEUP_TZ_MAX, MODEL3D_CAMERA_Z - 0.68));
+  // Size-aware close-up ceiling always stays forward of nearestTz and clear of the 0.1 near plane.
+  for (const s of [0.5, 0.85, 1.15, 1.5, 2.2]) {
+    assert.ok(closeupNearestTz(s, false) > nearestTz(s, false), `solid ${s}: forward of safeTz`);
+    assert.ok(closeupNearestTz(s, true) > nearestTz(s, true), `skinned ${s}: forward of safeTz`);
+    assert.ok(closeupNearestTz(s, false) + MODEL3D_CLOSEUP_SOLID_RADII * s < MODEL3D_CAMERA_Z - 0.1, `solid ${s}: clear of near plane`);
+    assert.ok(closeupNearestTz(s, true) + MODEL3D_CLOSEUP_SKIN_RADII * s < MODEL3D_CAMERA_Z - 0.1, `skinned ${s}: clear of near plane`);
+  }
+  const safeInst = closeupInstance({ tx: 0, ty: 0, tz: 0, alpha: 1 }, { envelope: 1, sweep: 0.5, fade: 1, focus: 99, dir: 1 }, 1, 1.5, 1, 16 / 9, true);
+  assert.ok(Number.isFinite(safeInst.tx) && Number.isFinite(safeInst.ty) && Number.isFinite(safeInst.tz) && Number.isFinite(safeInst.alpha));
+  const run = (scale, dance, placement, seconds = 100) => {
+    const renderer = createModel3dRenderer({ gl: new GL3D() });
+    renderer.resize(1600, 900);
+    renderer.setMesh(parseGlb(DANCER));
+    const lead = [];
+    let others = -Infinity;
+    for (let n = 0; n < seconds * 10; n += 1) {
+      renderer.draw({ ...frame(n / 10), dt: 0.1 }, { dance, scale, placement });
+      const { transforms, closeupEnvelope } = renderer.last;
+      const t = transforms[0];
+      const size = Math.max(t.sx, t.sy, t.sz);
+      lead.push({ tz: t.tz, ty: t.ty, tx: t.tx, alpha: t.alpha, size, env: closeupEnvelope, spin: renderer.last.spin });
+      for (const copy of transforms.slice(1)) others = Math.max(others, copy.tz);
+      for (const copy of transforms) {
+        const copySize = Math.max(copy.sx, copy.sy, copy.sz);
+        assert.ok(copy.tz < MODEL3D_CLOSEUP_TZ_MAX + 1e-9, `${dance} ${scale}: ${copy.tz}`);
+        assert.ok(MODEL3D_CAMERA_Z - copy.tz >= 0.68 - 1e-9, 'clear of the 0.1 near plane');
+        assert.ok(copy.tz + MODEL3D_CLOSEUP_SKIN_RADII * copySize < MODEL3D_CAMERA_Z - 0.1 + 1e-9, 'limbs stay clear of the near plane');
+      }
+    }
+    renderer.destroy();
+    return { lead, others };
+  };
+  const plain = run(1, 'groove', 'center', 10).lead[0];
+  for (const scale of [1.05, 1.2, 1.5]) {
+    const { lead } = run(scale, 'groove', 'center');
+    assert.ok(lead[0].size / plain.size <= 1.2 + 1e-9, `${scale}: rests at most 120% (${lead[0].size / plain.size})`);
+    assert.ok(near(lead[0].size / plain.size, restingScale(scale), 1e-9));
+    const resting = lead.filter((f) => f.env === 0);
+    assert.ok(resting.length / lead.length >= 0.75, `${scale}: usual depth most of the time`);
+    for (const f of resting) assert.ok(f.tz <= MODEL3D_TZ_RANGE[1] + 1e-9, `${scale}: ${f.tz}`);
+    const closest = Math.max(...lead.map((f) => f.tz));
+    const peak = lead.find((f) => f.tz === closest);
+    assert.ok(closest > MODEL3D_TZ_RANGE[1] + 0.05, `${scale}: comes closer than before (${closest})`);
+    assert.ok(closest < MODEL3D_CLOSEUP_TZ_MAX, `${scale}: ${closest}`);
+    if (scale === 1.5) assert.ok(near(closest, closeupNearestTz(peak.size, true), 0.02), `full close-up at 150% (${closest})`);
+    // Close in, the copy softens a little; out past the side, it is gone.
+    assert.ok(peak.alpha > 0.5 && (scale < 1.5 || peak.alpha < 1), `${scale}: alpha ${peak.alpha}`);
+    const { halfW } = frustumHalf(closest, 16 / 9);
+    if (scale === 1.5) assert.ok(lead.some((f) => Math.abs(f.tx) > halfW && f.env > 0.9), 'slides out past the side');
+  }
+  // Each pass frames a different region: face (lowered), mid-section, feet (raised).
+  const { lead } = run(1.5, 'groove', 'center', 80);
+  const framing = new Map();
+  for (const f of lead) {
+    if (f.env < 0.999) continue;
+    const pass = closeupPass(f.spin, 1);
+    if (pass.sweep > 0) continue;
+    framing.set(pass.focus, f.ty / f.size);
+  }
+  assert.deepEqual([...framing.keys()].sort(), [0, 1, 2]);
+  assert.ok(framing.get(0) < -0.5 && framing.get(2) > 0.5 && Math.abs(framing.get(1)) < 0.25, JSON.stringify([...framing]));
+  // Lower stage comes forward too; only the lead copy of a multi-copy dance passes.
+  const stage = run(1.5, 'groove', 'stage', 30).lead;
+  assert.ok(Math.max(...stage.map((f) => f.tz)) > 2.5);
+  const trio = run(1.5, 'trio_dance', 'center', 30);
+  assert.ok(Math.max(...trio.lead.map((f) => f.tz)) > 2.5 && trio.others <= MODEL3D_TZ_RANGE[1] + 1e-9, `${trio.others}`);
+});
+
 test('renderer: every placement keeps its spot (Lower stage low, Corners and Perimeter away from the middle); Center is the dance as before', () => {
   assert.deepEqual(MODEL3D_PLACEMENT_ORDER, ['center', 'stage', 'corners', 'perimeter']);
   assert.deepEqual(placementOffset('center', 3), { x: 0, y: 0, keep: 1 });
@@ -774,7 +927,7 @@ test('controller: draws with Scale, Placement and the rig settings; the Layer bl
   assert.equal(flow.blendMode, 'screen');
   const { panel } = flow;
   assert.equal(panel.scaleSlider.getAttribute('min'), '35');
-  assert.equal(panel.scaleSlider.getAttribute('max'), '120');
+  assert.equal(panel.scaleSlider.getAttribute('max'), '150');
   assert.equal(panel.scaleValue.textContent, '75%');
   assert.equal(panel.placementSelect.value, 'stage');
   assert.equal(panel.blendSelect.value, 'screen');
