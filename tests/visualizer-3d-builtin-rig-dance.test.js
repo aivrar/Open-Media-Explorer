@@ -15,7 +15,7 @@ import {
 import { parseGlb } from '../src/visualizer/model3d-parser.js';
 import {
   MODEL3D_HARDSTYLE_ROUTINES, MODEL3D_RIG_CROSSFADE_BEATS, MODEL3D_RIG_MAX_SHIFT, MODEL3D_RIG_MAX_TURN, MODEL3D_RIG_PHRASE_BEATS, MODEL3D_RIG_ROUTINES, evaluateRig,
-  isLiveBone, mat4FromTrs, mat4Multiply, rigBoneKey, rigRoutineWeights,
+  isLiveBone, mat4FromTrs, mat4Multiply, resetRigState, rigBoneKey, rigBonePart, rigRoutineWeights,
 } from '../src/visualizer/model3d-rig.js';
 import {
   MODEL3D_SKIN_MAX_PITCH, MODEL3D_SKIN_MAX_ROLL, MODEL3D_SKIN_MORPH_SCALE, createModel3dRenderer, danceTransforms, keepUpright, uprightTilt,
@@ -1651,6 +1651,360 @@ test('renderer: a dancing skinned model keeps its limbs solid (no morph, no squa
   assert.match(form.vertex, /vec3 p = displaced\(rest\);/, 'skinned before the morph');
 });
 
+/* ---------------- Any model: faces, machines, props and creatures ---------------- */
+
+const SKULL_PARTS = Object.freeze([
+  'head', 'jaw', 'eye_l', 'eye_r', 'eyelid_top_l', 'eyelid_bot_l', 'eyelid_top_r', 'eyelid_bot_r',
+  'brow_l', 'brow_r', 'tongue_1', 'tongue_2', 'horn_l', 'horn_r',
+]);
+const MACHINE_PARTS = Object.freeze([
+  'gear_1', 'gear_2', 'wheel_l', 'rotor_1', 'speaker_1', 'orb_1', 'piston_1', 'flame_1_1', 'flame_1_2', 'claw_l', 'claw_r', 'leg_1_l', 'leg_2_r',
+]);
+const T_MAX = MODEL3D_RIG_MAX_TURN;
+/** Each part's live range (x least and most, then the most either way about y and about z). */
+const PART_LIMITS = Object.freeze({
+  head: [-0.55, 0.65, 0.75, 0.4], jaw: [-T_MAX, 1.1, T_MAX, T_MAX], eye: [-0.45, 0.45, 0.55, 0.25], eyelid: [-0.65, 0.85, 0.15, 0.25],
+  brow: [-0.35, 0.35, 0.25, 0.45], ear: [-0.6, 0.6, 0.5, 0.7], tongue: [-0.9, 0.9, 0.7, 0.5], floater: [-0.6, 0.6, T_MAX, 0.6],
+  speaker: [-0.3, 0.3, 0.3, 0.3], piston: [-T_MAX, T_MAX, T_MAX, T_MAX], flow: [-1.2, 1.2, 0.8, 1], claw: [-0.7, 0.7, 0.9, 0.9],
+  crawler: [-0.8, 0.8, 0.7, 0.9],
+});
+const SECTIONS = Object.freeze([['normal', {}], ['build', { buildAmount: 1 }], ['drop', { section: 'drop' }], ['breakdown', { section: 'breakdown' }]]);
+/** A song's music at `beat`: a kick on each beat, a snare on two and four. */
+function songAt(beat) {
+  const kick = Math.exp(-(beat % 1) * 6);
+  return { audio: MUSIC.audio, beat: { kick, snare: 0.4 * Math.exp(-((beat + 1) % 2) * 6), hat: 0.4 }, thump: 0.3 * kick };
+}
+/** 60 frames a second at 120 BPM with dt (as the renderer calls it), from the rig's first frame. */
+function songFrames(rig, extra = {}, seconds = 8) {
+  const frames = [];
+  for (let frame = 0; frame <= seconds * 60; frame += 1) {
+    const beat = frame / 30;
+    frames.push(Float32Array.from(evaluateRig(rig, {
+      mode: 'live', energy: 'normal', beats: beat, time: frame / 60, dt: 1 / 60, ...songAt(beat), ...extra,
+    })));
+  }
+  return frames;
+}
+/** Every bone of `keys` held within its part's range in `packed` (a rig of isolated bones). */
+function assertPartLimits(packed, keys, label) {
+  const near = 1e-5;
+  keys.forEach((key, joint) => {
+    const limits = PART_LIMITS[rigBonePart(key).part];
+    if (!limits) return;
+    const [low, high, yMost, zMost] = limits;
+    const { rx, ry, rz } = ownEuler(packed, joint);
+    const where = `${label} ${key} (${rx.toFixed(3)}, ${ry.toFixed(3)}, ${rz.toFixed(3)})`;
+    assert.ok(rx >= low - near && rx <= high + near && Math.abs(ry) <= yMost + near && Math.abs(rz) <= zMost + near, where);
+    const shift = Math.max(Math.abs(packed[joint * 12 + 3]), Math.abs(packed[joint * 12 + 7]), Math.abs(packed[joint * 12 + 11]));
+    assert.ok(shift <= MODEL3D_RIG_MAX_SHIFT + near, `${where}: shift ${shift}`);
+  });
+}
+
+test('any model: bone names for faces, machines, props and creatures, with the side in front or behind and performer prefixes', () => {
+  const expected = {
+    eye_l: ['eye', 1], left_eye: ['eye', 1], 'Right.Eye': ['eye', -1], LeftEye: ['eye', 1], 'mixamorig:RightEye': ['eye', -1],
+    eyeball_r: ['eye', -1], pupil_l: ['eye', 1], iris_r: ['eye', -1], 'g1:eye_l': ['eye', 1],
+    eyelid: ['eyelid', 1], eyelid_l: ['eyelid', 1], right_eyelid: ['eyelid', -1], 'mixamorig:eyelid_r': ['eyelid', -1],
+    eyelid_top_l: ['eyelid', 1], eyelid_bot_r: ['eyelid', -1], eye_lid_l: ['eyelid', 1], lower_lid_r: ['eyelid', -1],
+    LeftLowerLid: ['eyelid', 1], brow_l: ['brow', 1], eyebrow_r: ['brow', -1], eye_brow_l: ['brow', 1],
+    ear: ['ear', 1], ears: ['ear', 1], ear_l: ['ear', 1], horn_r: ['ear', -1], right_horn: ['ear', -1],
+    tongue_1: ['tongue', 1], gear_1: ['spinner', 1], cog_2: ['spinner', 1], disc_1: ['spinner', 1], blade_1: ['spinner', 1],
+    spinner_1: ['spinner', 1], vinyl: ['spinner', 1], turntable: ['spinner', 1], propeller_r: ['spinner', -1],
+    wheel_l: ['wheel', 1], rotor_1: ['rotor', 1],
+    orb: ['floater', 1], orb_1: ['floater', 1], crystal_2: ['floater', 1], gem_1: ['floater', 1], rune_1: ['floater', 1],
+    shard_1: ['floater', 1], floater_1: ['floater', 1], hover_1: ['floater', 1],
+    speaker_l: ['speaker', 1], woofer: ['speaker', 1], subwoofer: ['speaker', 1], sub_woofer: ['speaker', 1],
+    sub: ['speaker', 1], sub_1: ['speaker', 1], sub_l: ['speaker', 1], cone_l: ['speaker', 1],
+    flame_1_2: ['flow', 1], fire_1: ['flow', 1], hair_1_2: ['flow', 1], ribbon_2_3: ['flow', 1], cape_1: ['flow', 1],
+    cloth_1: ['flow', 1], strand_1: ['flow', 1], chain_1: ['flow', 1], banner_1: ['flow', 1],
+    claw_l: ['claw', 1], left_claw: ['claw', 1], pincer_r: ['claw', -1], mandible_l: ['claw', 1],
+    spider_leg_1_l: ['crawler', 1], bug_leg_2_r: ['crawler', -1], insect_leg_1_l: ['crawler', 1], crawler_1: ['crawler', 1],
+    leg_1_l: ['crawler', 1], leg_2_r: ['crawler', -1], mech_leg_3_r: ['crawler', -1],
+    'g2:jaw': ['jaw', 1], 'skull_1:jaw': ['jaw', 1], left_wing: ['wing_inner', 1], RightWing: ['wing_inner', -1], right_jaw: ['jaw', -1],
+    left_upper_arm: ['upper_arm', 1], right_forearm: ['forearm', -1], upper_leg_l: ['thigh', 1], lower_leg_r: ['shin', -1],
+    tentacle_1_2: ['tail', 1], ring_1: ['ring', 1],
+  };
+  for (const [name, [part, side]] of Object.entries(expected)) {
+    assert.ok(isLiveBone(name), name);
+    const found = rigBonePart(name);
+    assert.deepEqual([found.part, found.side], [part, side], name);
+  }
+  assert.equal(rigBonePart('g2:jaw').performer, 1);
+  assert.equal(rigBonePart('g1:eye_l').performer, 0);
+  for (const name of ['eyelid_bot_r', 'eyelid_bottom_l', 'eyelid_lower_l', 'lower_eyelid_l', 'lower_lid_r', 'LeftLowerLid']) assert.equal(rigBonePart(name).lower, true, name);
+  for (const name of ['eyelid_top_l', 'eyelid_l', 'upper_eyelid_r', 'eye_l']) assert.equal(rigBonePart(name).lower, false, name);
+  // Real-world false-positive collision guards & Mixamo glued limbs must stay untouched.
+  for (const name of [
+    'root', 'p2_root', 'left_root', 'leg', 'leg_l', 'legacy',
+    'LeftArm', 'RightLeg', 'mixamorig:LeftArm', 'mixamorig:RightLeg', 'mixamorig:LeftForeArm', 'mixamorig:LeftHand', 'mixamorig:RightFoot',
+    'earring', 'earrings', 'earth', 'left_earring', 'LeftEarring',
+    'subroot', 'sub_root', 'submesh', 'sub_mesh', 'subdivision', 'sub_emitter', 'sub_part',
+    'orbit', 'orbital', 'orbiter', 'LeftOrbit', 'lidar', 'upper_lidar',
+    'firearm', 'fireplace', 'firework', 'flamethrower', 'conehead', 'brown', 'brown_coat',
+    'disco', 'disco_ball', 'gearbox', 'wheelbase', 'wheelhouse', 'wheelchair',
+    'chainsaw', 'chainmail', 'clothing', 'hairpin', 'eyelash', 'eyepatch', 'eyeglasses', 'LeftEyelash', 'hovercraft', 'gemini',
+  ]) {
+    assert.equal(isLiveBone(name), false, name);
+    assert.equal(rigBonePart(name).part, '', name);
+  }
+});
+
+test('any model: a talking skull moves its eyes, lids, brows, jaw, tongue and horns in every section, smoothly and within range', () => {
+  const at = Object.fromEntries(SKULL_PARTS.map((key, joint) => [key, joint]));
+  const existing = new Set(['head', 'jaw']);
+  for (const [label, extra] of SECTIONS) {
+    const frames = songFrames(isolatedRig(...SKULL_PARTS), extra);
+    assert.ok(frames.every((packed) => packed.every(Number.isFinite)), label);
+    for (const [joint, key] of SKULL_PARTS.entries()) {
+      let most = 0;
+      let step = 0;
+      for (let f = 1; f < frames.length; f += 1) {
+        most = Math.max(most, jointDiff(frames[0], frames[f], joint));
+        step = Math.max(step, jointDiff(frames[f - 1], frames[f], joint));
+      }
+      assert.ok(most > 0.02, `${label} ${key} moves (${most})`);
+      if (!existing.has(key)) assert.ok(step < 0.13, `${label} ${key}: smooth from frame to frame (${step})`);
+    }
+    frames.forEach((packed, f) => {
+      if (f % 4) return;
+      assertPartLimits(packed, SKULL_PARTS, `${label} frame ${f}`);
+      const turns = SKULL_PARTS.map((_, joint) => ownEuler(packed, joint));
+      // Both eyes look the same way together.
+      assert.ok(Math.abs(turns[at.eye_l].rx - turns[at.eye_r].rx) < 1e-5 && Math.abs(turns[at.eye_l].ry - turns[at.eye_r].ry) < 1e-5);
+      // An upper lid closes down (+x) as the lower one closes up (-x), and they open apart.
+      for (const s of ['l', 'r']) {
+        const upper = turns[at[`eyelid_top_${s}`]].rx;
+        const lower = turns[at[`eyelid_bot_${s}`]].rx;
+        assert.ok(upper * lower <= 1e-9, `${label} frame ${f}: lids ${s} oppose (${upper}, ${lower})`);
+      }
+    });
+  }
+  // Calm, normal and wild on loud music, every section: finite and in range (eyes never roll back into the skull).
+  const rig = isolatedRig(...SKULL_PARTS);
+  for (const energy of ['calm', 'normal', 'wild']) {
+    for (const [label, extra] of SECTIONS) {
+      for (const beat of span(0, 16, 0.25)) {
+        const packed = pose(rig, beat, { energy, vigor: 1.2, ...LOUD, ...extra });
+        assert.ok(packed.every(Number.isFinite), `${energy} ${label} at ${beat}`);
+        assertPartLimits(packed, SKULL_PARTS, `${energy} ${label} at ${beat}`);
+      }
+    }
+  }
+  // The blink: a quick close on every eighth beat, the lids open about nine frames in ten.
+  const frames = songFrames(isolatedRig(...SKULL_PARTS), {}, 16);
+  const upper = frames.map((packed) => ownEuler(packed, at.eyelid_top_l).rx);
+  const lower = frames.map((packed) => ownEuler(packed, at.eyelid_bot_l).rx);
+  const open = Math.min(...upper);
+  const shut = upper.filter((rx) => rx > open + 0.4).length / upper.length;
+  assert.ok(shut > 0.03 && shut < 0.15, `blinking ${shut}`);
+  for (const beat of [8, 16, 24]) {
+    assert.ok(upper[beat * 30] > open + 0.6, `a blink on beat ${beat}`);
+    assert.ok(lower[beat * 30] < Math.max(...lower) - 0.25, `the lower lid rises on beat ${beat}`);
+  }
+  for (const beat of [4, 12, 20]) assert.ok(upper[beat * 30] < open + 0.15, `open on beat ${beat}`);
+  // The gaze darts left and right on the beat (a held glance every two beats), never jittering.
+  const gaze = frames.map((packed) => ownEuler(packed, at.eye_l).ry);
+  assert.ok(range(gaze) > 0.5, 'the eyes look round');
+  assert.ok(gaze[1 * 30] * gaze[3 * 30] < 0, 'a glance one way, then the other');
+  // A build widens the eyes, a drop knits the brows; the breakdown slows the look round.
+  const quietAt = (extra) => pose(isolatedRig(...SKULL_PARTS), 4, { ...QUIET, ...extra });
+  const calmLids = ownEuler(quietAt({}), at.eyelid_top_l).rx;
+  assert.ok(ownEuler(quietAt({ buildAmount: 1 }), at.eyelid_top_l).rx < calmLids - 0.15, 'wide open in a build');
+  assert.ok(ownEuler(quietAt({ buildAmount: 1 }), at.brow_l).rz > 0.25, 'brows arched in a build');
+  assert.ok(ownEuler(quietAt({ section: 'drop' }), at.brow_l).rz < -0.15, 'brows knitted on the drop');
+  assert.ok(ownEuler(quietAt({ section: 'drop' }), at.brow_r).rz > 0.15, 'the right brow mirrors the left');
+  const dreamy = songFrames(isolatedRig(...SKULL_PARTS), { section: 'breakdown' }, 4);
+  let fastest = 0;
+  for (let f = 1; f < dreamy.length; f += 1) fastest = Math.max(fastest, Math.abs(ownEuler(dreamy[f], at.eye_l).ry - ownEuler(dreamy[f - 1], at.eye_l).ry));
+  assert.ok(fastest < 0.02, `a slow dreamy look round (${fastest})`);
+});
+
+test('any model: gears, wheels and rotors spin on without a jump, a speaker pumps toward the viewer, claws snap, legs scurry, flames flow', () => {
+  const at = Object.fromEntries(MACHINE_PARTS.map((key, joint) => [key, joint]));
+  const angle = {
+    z: (packed, j) => Math.atan2(packed[j * 12 + 4], packed[j * 12]),
+    x: (packed, j) => Math.atan2(packed[j * 12 + 9], packed[j * 12 + 10]),
+    y: (packed, j) => Math.atan2(packed[j * 12 + 2], packed[j * 12]),
+  };
+  const fixed = { z: 10, x: 0, y: 5 }; // the axis each turns about stays put
+  const spinners = [['gear_1', 'z'], ['gear_2', 'z'], ['wheel_l', 'x'], ['rotor_1', 'y']];
+  const turned = (frames, key, axis) => {
+    let total = 0;
+    let most = 0;
+    for (let f = 1; f < frames.length; f += 1) {
+      let d = angle[axis](frames[f], at[key]) - angle[axis](frames[f - 1], at[key]);
+      d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
+      total += d;
+      most = Math.max(most, Math.abs(d));
+      assert.ok(Math.abs(frames[f][at[key] * 12 + fixed[axis]] - 1) < 1e-5, `${key} turns about ${axis} alone`);
+    }
+    return { total, most };
+  };
+  const quiet = songFrames(isolatedRig(...MACHINE_PARTS), QUIET, 6);
+  const song = songFrames(isolatedRig(...MACHINE_PARTS), {}, 6);
+  const sections = Object.fromEntries(SECTIONS.map(([label, extra]) => [label, songFrames(isolatedRig(...MACHINE_PARTS), { ...QUIET, ...extra }, 6)]));
+  for (const [key, axis] of spinners) {
+    const calm = turned(quiet, key, axis);
+    assert.ok(Math.abs(calm.total) > 4 * Math.PI, `${key} turns on past a full turn (${calm.total})`);
+    assert.ok(calm.most < 0.1, `${key}: steady (${calm.most})`);
+    const loud = turned(song, key, axis);
+    assert.ok(loud.most < 0.3 && Math.abs(loud.total) > Math.abs(calm.total), `${key}: a surge on the kicks, never a jump (${loud.most})`);
+    assert.ok(Math.abs(turned(sections.build, key, axis).total) > 2 * Math.abs(calm.total), `${key}: faster in a build`);
+    assert.ok(Math.abs(turned(sections.drop, key, axis).total) > 2 * Math.abs(calm.total), `${key}: faster on the drop`);
+    assert.ok(Math.abs(turned(sections.breakdown, key, axis).total) < 0.8 * Math.abs(calm.total), `${key}: slower in a breakdown`);
+  }
+  assert.ok(turned(quiet, 'gear_1', 'z').total > 0 && turned(quiet, 'gear_2', 'z').total < 0, 'meshing gears counter-turn');
+  // Paused (dt 0): the spinning parts hold still; with no dt the time alone sets the turn.
+  const live = isolatedRig(...MACHINE_PARTS);
+  songFrames(live, QUIET, 1);
+  const before = pose(live, 2, { ...QUIET, time: 1, dt: 0 });
+  const after = pose(live, 2, { ...QUIET, time: 1.5, dt: 0 });
+  for (const [key] of spinners) assert.ok(jointDiff(before, after, at[key]) < 1e-6, `${key} paused`);
+  // Section transitions (normal -> build -> drop -> breakdown -> normal) never jump any spinner, even mid-turn or across 2*PI wrap.
+  const transRig = isolatedRig('ring_1', 'ring_2', 'gear_1', 'gear_2', 'wheel_l', 'rotor_1');
+  const transSpinners = [['ring_1', 'x'], ['ring_2', 'y'], ['gear_1', 'z'], ['gear_2', 'z'], ['wheel_l', 'x'], ['rotor_1', 'y']];
+  const transFrames = [];
+  for (let frame = 0; frame < 480; frame += 1) {
+    const phase = frame < 96 ? {} : (frame < 192 ? { buildAmount: 1 } : (frame < 288 ? { section: 'drop' } : (frame < 384 ? { section: 'breakdown' } : {})));
+    transFrames.push(Float32Array.from(evaluateRig(transRig, {
+      mode: 'live', energy: 'normal', beats: frame / 30, time: frame / 60, dt: 1 / 60, ...QUIET, ...phase,
+    })));
+  }
+  for (const [idx, [key, axis]] of transSpinners.entries()) {
+    let maxStep = 0;
+    for (let f = 1; f < transFrames.length; f += 1) {
+      let d = angle[axis](transFrames[f], idx) - angle[axis](transFrames[f - 1], idx);
+      d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
+      maxStep = Math.max(maxStep, Math.abs(d));
+    }
+    assert.ok(maxStep < 0.25, `${key} transitions sections without jumping (${maxStep})`);
+  }
+  // Instantaneous build/drop/breakdown at full weight (resetRigState + dt === 0) must keep exact angle on every spinner.
+  const snapRig = isolatedRig('gear_1', 'wheel_l', 'rotor_1');
+  for (let f = 0; f < 80; f += 1) evaluateRig(snapRig, { mode: 'live', energy: 'normal', beats: f / 30, time: f / 60, dt: 1 / 60, ...QUIET });
+  resetRigState(snapRig);
+  const baseSnap = Float32Array.from(evaluateRig(snapRig, { mode: 'live', energy: 'normal', beats: 3, time: 1.5, dt: 0, ...QUIET }));
+  for (const extra of [{ buildAmount: 1 }, { section: 'drop' }, { section: 'breakdown' }]) {
+    resetRigState(snapRig);
+    const nextSnap = Float32Array.from(evaluateRig(snapRig, { mode: 'live', energy: 'normal', beats: 3, time: 1.5, dt: 0, ...QUIET, ...extra }));
+    for (let j = 0; j < 3; j += 1) assert.ok(jointDiff(baseSnap, nextSnap, j) < 1e-6, `spinner ${j} holds angle across instant section switch`);
+  }
+  // The speaker pumps out along +Z on the bass, the kick and the thump, never back into the box.
+  const cone = (music, beat = 0.5) => pose(isolatedRig(...MACHINE_PARTS), beat, { audio: {}, beat: {}, thump: 0, ...music })[at.speaker_1 * 12 + 11];
+  assert.ok(cone({}) < 0.01, 'at rest when the music is quiet');
+  assert.ok(cone({ audio: { bass: 1 } }) > 0.025 && cone({ beat: { kick: 1 } }) > 0.04 && cone({ thump: 1 }) > 0.025);
+  assert.ok(cone({ audio: { bass: 1 }, beat: { kick: 1 }, thump: 1, section: 'drop' }, 0) > 0.15, 'slamming on the drop (on the beat)');
+  for (const packed of song) {
+    assert.ok(packed[at.speaker_1 * 12 + 11] >= 0, 'never back into the box');
+    assert.ok(Math.abs(packed[at.speaker_1 * 12 + 3]) + Math.abs(packed[at.speaker_1 * 12 + 7]) < 1e-9, 'straight out');
+  }
+  // The claws mirror each other, snap shut on the kick and open wide in a build.
+  const claw = (extra) => ownEuler(pose(isolatedRig(...MACHINE_PARTS), 0.5, { ...QUIET, ...extra }), at.claw_l).ry;
+  assert.ok(claw({ beat: { kick: 1, snare: 1 } }) < claw({}) - 0.3, 'snapping shut');
+  assert.ok(claw({ buildAmount: 1 }) > 0.6, 'wide open in a build');
+  for (const packed of song) assert.ok(Math.abs(ownEuler(packed, at.claw_l).ry + ownEuler(packed, at.claw_r).ry) < 1e-5);
+  // Many legs: leg 1 left and leg 2 right step together (a tripod), leg 1 left and right in turn.
+  for (const packed of song) assert.ok(Math.abs(ownEuler(packed, at.leg_1_l).rz + ownEuler(packed, at.leg_2_r).rz) < 1e-5);
+  const pair = isolatedRig('leg_1_l', 'leg_1_r');
+  const lifted = (beat) => { const packed = pose(pair, beat, QUIET); return [ownEuler(packed, 0).rz, -ownEuler(packed, 1).rz]; };
+  assert.ok(lifted(0.5)[1] > lifted(0.5)[0] + 0.2 && lifted(1.5)[0] > lifted(1.5)[1] + 0.2, 'left and right legs alternate');
+  // Two links of one flame wave out of step; every part moves in every section and stays in range.
+  const linkGap = (packed) => {
+    let most = 0;
+    for (let i = 0; i < 12; i += 1) most = Math.max(most, Math.abs(packed[at.flame_1_1 * 12 + i] - packed[at.flame_1_2 * 12 + i]));
+    return most;
+  };
+  assert.ok(song.some((packed) => linkGap(packed) > 0.05), 'two links of a flame wave out of step');
+  const withMusic = Object.fromEntries(SECTIONS.map(([label, extra]) => [label, songFrames(isolatedRig(...MACHINE_PARTS), extra, 4)]));
+  for (const [label, frames] of Object.entries(withMusic)) {
+    for (const key of MACHINE_PARTS) {
+      let most = 0;
+      for (const packed of frames) most = Math.max(most, jointDiff(frames[0], packed, at[key]));
+      assert.ok(most > 0.01, `${label} ${key} moves (${most})`);
+    }
+  }
+  const rig = isolatedRig(...MACHINE_PARTS);
+  for (const energy of ['calm', 'normal', 'wild']) {
+    for (const [label, extra] of SECTIONS) {
+      for (const beat of span(0, 8, 0.25)) {
+        const packed = pose(rig, beat, { time: beat / 2, energy, vigor: 1.2, ...LOUD, ...extra });
+        assert.ok(packed.every(Number.isFinite));
+        assertPartLimits(packed, MACHINE_PARTS, `${energy} ${label} at ${beat}`);
+        assert.ok(packed[at.speaker_1 * 12 + 11] >= 0 && packed[at.speaker_1 * 12 + 11] <= MODEL3D_RIG_MAX_SHIFT + 1e-5, `${energy} ${label} speaker bounds`);
+      }
+    }
+  }
+});
+
+/** `base` (a stickRig) with parts attached: [name, parent name, offset]. */
+function attachParts(base, specs) {
+  const bones = base.bones.map((bone) => ({ ...bone, t: [...bone.t], r: [...bone.r], s: [...bone.s] }));
+  const at = base.at.map((p) => [...p]);
+  for (const [name, parentName, t] of specs) {
+    const parent = bones.findIndex((bone) => bone.name === parentName);
+    const from = at[parent];
+    bones.push({ name, key: rigBoneKey(name), joint: bones.length, parent, t, r: [0, 0, 0, 1], s: [1, 1, 1] });
+    at.push([from[0] + t[0], from[1] + t[1], from[2] + t[2]]);
+  }
+  const ibm = new Float64Array(bones.length * 16);
+  bones.forEach((_, i) => {
+    for (let axis = 0; axis < 4; axis += 1) ibm[i * 16 + axis * 5] = 1;
+    ibm[i * 16 + 12] = -at[i][0]; ibm[i * 16 + 13] = -at[i][1]; ibm[i * 16 + 14] = -at[i][2];
+  });
+  return { bones, ibm, at };
+}
+
+test('any model: a dancer with a jaw, eyes, wings and a cape dances its routines while its face, wings and cape move live, feet on the floor', () => {
+  const body = stickRig();
+  const parts = [
+    ['jaw', 'head'], ['eye_l', 'head'], ['eye_r', 'head'], ['wing_l', 'chest'], ['wing_r', 'chest'], ['cape_1', 'chest'], ['cape_2', 'cape_1'],
+  ];
+  const offsets = {
+    jaw: [0, -0.04, 0.05], eye_l: [0.03, 0.04, 0.08], eye_r: [-0.03, 0.04, 0.08], wing_l: [0.08, 0.1, -0.08], wing_r: [-0.08, 0.1, -0.08],
+    cape_1: [0, 0.12, -0.1], cape_2: [0, -0.3, 0],
+  };
+  const hybrid = attachParts(body, parts.map(([name, parent]) => [name, parent, offsets[name]]));
+  const bodyFloats = body.bones.length * 12;
+  // The body dances exactly as it does without the parts, in every section.
+  for (const mode of ['live', 'fist_pump', 'jumpstyle', 'floss']) {
+    for (const [label, extra] of SECTIONS) {
+      for (const beat of [0.5, 3.25, 8.75]) {
+        const alone = pose(body, beat, { mode, ...extra });
+        const mixed = pose(hybrid, beat, { mode, ...extra });
+        assert.ok(maxDiff(alone.subarray(0, bodyFloats), mixed.subarray(0, bodyFloats)) < 1e-6, `${mode} ${label} at ${beat}`);
+        assert.ok(mixed.every(Number.isFinite));
+      }
+    }
+  }
+  // The feet stay on the floor.
+  const joints = jointsOf(hybrid);
+  for (const mode of ['fist_pump', 'floss']) {
+    const { at, floor } = joints('');
+    for (const { packed } of danceFrames(hybrid, mode, 8, 1 / 16)) {
+      const p = at(packed);
+      const y = Math.min(p.ankle_l[1], p.ankle_r[1]) - floor;
+      assert.ok(y >= -0.02 && y <= 0.02, `${mode}: a foot on the floor (${y})`);
+    }
+  }
+  // Each part moves against its parent while it stays attached.
+  const index = (name) => hybrid.bones.findIndex((bone) => bone.name === name);
+  const frames = danceFrames(hybrid, 'live', 8, 1 / 16).map(({ packed }) => packed);
+  for (const [name, parent] of parts) {
+    const child = index(name);
+    const from = index(parent);
+    const turns = frames.map((packed) => relativeTurn(packed, from, child));
+    assert.ok(range(turns) > 0.05, `${name} moves on its ${parent} (${range(turns)})`);
+    const restLength = len(sub(hybrid.at[child], hybrid.at[from]));
+    for (const packed of frames) {
+      const length = len(sub(movePoint(packed, child, hybrid.at[child]), movePoint(packed, from, hybrid.at[from])));
+      assert.ok(Math.abs(length - restLength) < 1e-4, `${name} stays on its ${parent}`);
+    }
+  }
+  for (const packed of frames) {
+    assert.ok(Math.abs(relativeTurn(packed, index('head'), index('eye_l')) - relativeTurn(packed, index('head'), index('eye_r'))) < 1e-4, 'the eyes look together');
+  }
+});
+
 /* ---------------- No garbage per frame ---------------- */
 
 function functionBody(source, name) {
@@ -1702,11 +2056,14 @@ const load = (path) => { const data = readFileSync(path); return parseGlb(data.b
 const audio = { bass: 0.6, mid: 0.5, high: 0.4, level: 0.6 };
 const beat = { kick: 0.5, snare: 0.4, hat: 0.5 };
 ${dualRig.toString()}
+${isolatedRig.toString()}
 const runs = [
   [load(dancerPath), 'live', 1], [load(dancerPath), 'hardstyle', 1], [load(dancerPath), 'blend', 1],
   [load(dancerPath), 'jumpstyle', 1], [load(dancerPath), 'can_can_kick', 3], [dualRig('dancer2'), 'floss', 1],
   [load(skullPath), 'live', 1], [load(skullPath), 'blend', 1],
   [load(dancerPath), 'live', 3], [dualRig('dancer2'), 'hardstyle', 3],
+  [isolatedRig(${SKULL_PARTS.map((key) => `'${key}'`).join(', ')}, 'ear_l', 'left_eye'), 'live', 1],
+  [isolatedRig(${MACHINE_PARTS.map((key) => `'${key}'`).join(', ')}, 'orb_2', 'hair_1_2'), 'hardstyle', 2],
 ].map(([rig, mode, copies]) => ({ rig, copies, options: {
   mode, energy: 'wild', time: 0, dt: 1 / 60, audio, beat, thump: 0.3, tempoFactor: 1.1, beats: 0, vigor: 1.1,
   section: 'build', buildAmount: 0.6, dropGlow: 0.3, routineOffset: 0,
@@ -1728,13 +2085,13 @@ const dance = (count) => {
     }
   }
 };
-dance(40000);
-dance(25000); // Settle optimization with all modes and both skeleton shapes in play.
+dance(25000);
+dance(15000); // Settle optimization with all modes and all skeleton shapes in play.
 const session = new Session();
 session.connect();
 await session.post('HeapProfiler.enable');
 await session.post('HeapProfiler.startSampling', { samplingInterval: 64, includeObjectsCollectedByMinorGC: true, includeObjectsCollectedByMajorGC: true });
-dance(25000);
+dance(22000);
 const { profile } = await session.post('HeapProfiler.stopSampling');
 let bytes = 0;
 const byFn = {};
@@ -1756,9 +2113,9 @@ test('zero garbage at run time: the sampling heap profiler sees no allocation in
     '--max-old-space-size=1024', '--input-type=module', '--eval', STEADY_RIG_SCRIPT, '--',
     new URL('src/visualizer/model3d-parser.js', root).href, new URL('src/visualizer/model3d-rig.js', root).href,
     fileURLToPath(new URL('public/models3d/cyber_dancer.glb', root)), fileURLToPath(new URL('public/models3d/synth_skull.glb', root)),
-  ], { encoding: 'utf8', timeout: 55000 });
+  ], { encoding: 'utf8', timeout: 90000 });
   const { bytes, byFn } = JSON.parse(output);
-  // 400,000 poses across all scenarios after warm-up: even 16 bytes each would be 6.4 MB.
+  // 418,000 poses across all scenarios after warm-up: even 16 bytes each would be 6.68 MB.
   assert.ok(bytes < 65536, `allocated in model3d-rig.js: ${bytes} bytes (${JSON.stringify(byFn)})`);
 });
 
@@ -1885,14 +2242,14 @@ test('files: ASCII and CRLF, American spelling, line budgets', () => {
   const files = [
     'src/visualizer/model3d-rig.js', 'src/visualizer/model3d-renderer.js', 'src/visualizer/model3d-search.js', 'src/visualizer/model3d-panel.js',
     'src/visualizer/model3d-controller.js', 'src/lib/visualizer-settings.js', 'tests/visualizer-3d-builtin-rig-dance.test.js',
-    'tests/visualizer-phase5-model3d-rig.test.js', 'tests/visualizer-model3d.test.js', 'tests/visualizer-slice4.test.js',
+    'tests/visualizer-phase5-model3d-rig.test.js', 'tests/visualizer-model3d.test.js', 'tests/visualizer-slice4.test.js', 'docs/3D_RIG_BONE_NAMES.md',
   ];
   for (const file of files) {
     const text = readFileSync(new URL(file, root), 'latin1');
     assert.doesNotMatch(text, /[^\x00-\x7f]/, file);
     assert.doesNotMatch(text.replaceAll('\r\n', ''), /[\r\n]/, `${file}: CRLF`);
   }
-  for (const file of ['src/visualizer/model3d-rig.js', 'src/visualizer/model3d-search.js', 'src/visualizer/model3d-panel.js', 'src/visualizer/model3d-renderer.js']) {
+  for (const file of ['src/visualizer/model3d-rig.js', 'src/visualizer/model3d-search.js', 'src/visualizer/model3d-panel.js', 'src/visualizer/model3d-renderer.js', 'docs/3D_RIG_BONE_NAMES.md']) {
     assert.doesNotMatch(readFileSync(new URL(file, root), 'latin1'), /colour|favourite|centre|\bgrey/i, file);
   }
   const settings = readFileSync(new URL('src/lib/visualizer-settings.js', root), 'latin1');

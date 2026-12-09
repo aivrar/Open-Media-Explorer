@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.40 - 2026-12-08
+
+Release focused on **Visualizer 3D Overlays Downloadable 3D Model Packs**, **Recursive `My 3D Folder` Subfolders & In-App Folders Filter Bar**, and **Universal 3D Rig Expansion (35 live bone families)** with the new **[docs/3D_RIG_BONE_NAMES.md](docs/3D_RIG_BONE_NAMES.md)** authoring guide.
+
+### Visualizer 3D Overlays -- Downloadable 3D Model Packs (Built-in Expansion via GitHub Releases)
+- **Get 3D Packs drawer & GitHub release catalog (`worldmedia_models3d_packs.py`, `src/visualizer/model3d-packs-panel.js`, `src/visualizer/model3d-panel.js`, `src/visualizer/model3d-controller.js`):** Added a **Get 3D Packs** drawer inside the Visualizer's 3D Overlays section that connects on demand to the dedicated `models3d-packs` GitHub release (8 themed bundles totaling 233 animated models: AAA Sculpted Showcase & Talking Heads, Anime & Club Dancers, Classic Heroes/Glam/Stage, Fantasy & Dragons, Aliens/Robots/Elementals, Dancing Animals, Monsters/Cryptids/Skeletons, and Face-to-Face Duos & Trios).
+- **Verified streaming installs & persistent storage (`worldmedia_models3d_packs.py`, `worldmedia_models3d.py`):** Streams downloads with live progress bar, cancel, SHA-256 verification, strict zip/GLB validation, and one-click update/remove into persistent `WorldMediaWindows-data/models3d-packs/` (survives EXE updates and never touches the user's own `My 3D Folder`).
+- **Live Built-in count, pack filter pills & pack builder (`src/visualizer/model3d-panel.js`, `src/visualizer/model3d-controller.js`, `scripts/build_model3d_packs.py`):** Added live **`Built-in (N)`** model count on the Built-in pill, clickable **Folders** filter pills for downloaded Built-in packs + `Starter Built-ins`, and reusable `scripts/build_model3d_packs.py` for generating and publishing future packs.
+
+### Visualizer 3D Overlays -- Recursive `My 3D Folder` Subfolders & In-App Folders Filter Bar
+- **Recursive local folder scanning (`worldmedia_models3d.py`, `src/visualizer/model3d-search.js`):** Scans `WorldMediaWindows-data/models3d/` recursively up to 4 levels deep and up to 2,000 `.glb` models with per-subfolder `manifest.json` support, space-friendly folder names, and strict symlink/junction/path-traversal protection.
+- **Folders filter pill bar & path persistence (`src/visualizer/model3d-panel.js`, `src/visualizer/model3d-controller.js`):** Automatically displays a **Folders** filter pill bar (`All (N)`, per-folder pills with counts, `Top folder (K)`) that filters both the scrollable model list and Free-Flow shuffle immediately, with folder badges on rows and Saved/Hidden persistence up to 240-character paths.
+
+### Visualizer 3D Overlays -- Universal 3D Rig Expansion (35 Live Bone Families) + Authoring Guide
+- **Facial & skull bones (`src/visualizer/model3d-rig.js`):** Added live choreography for `eye`/`eyeball`/`pupil`/`iris`, `eyelid`/`lid` (including upper/lower `_top`/`_bot`/`lower_`), `brow`/`eyebrow`, `ear`/`horn`, and `tongue` chains alongside existing `head` and `jaw`.
+- **Mechanical & prop bones (`src/visualizer/model3d-rig.js`):** Added continuous face-on Z-spinners (`gear`, `cog`, `disc`, `vinyl`, `turntable`, `propeller`, `blade`, `spinner`), rolling `wheel` (X), flat-spinning `rotor` (Y), bass-pumping `speaker`/`woofer`/`cone`/`sub`/`subwoofer` (+Z excursion), and levitating `orb`/`crystal`/`gem`/`rune`/`shard`/`floater`/`hover` alongside existing `ring` and `piston`.
+- **Organic & creature bones (`src/visualizer/model3d-rig.js`):** Added flowing multi-strand waves (`hair`, `cape`, `ribbon`, `flame`, `fire`, `cloth`, `strand`, `chain`, `banner`), snapping `claw`/`pincer`/`mandible`, and multi-legged tripod gaits (`spider_leg`, `bug_leg`, `insect_leg`, `mech_leg`, `crawler`, `leg_1_l`...) without colliding with humanoid `upper_leg`/`lower_leg`.
+- **Safe matching, smooth motion & authoring guide (`src/visualizer/model3d-rig.js`, `docs/3D_RIG_BONE_NAMES.md`):** Added `left_`/`right_` prefix side support (`left_eye`, `right_wing`, `left_upper_arm`), strict word-boundary matching so unrelated bones (`earring`, `submesh`, `orbit`, `firearm`, Mixamo `LeftArm`) stay untouched, smooth continuous spinner transitions across builds/drops/breakdowns/wraps, full compatibility when mixed onto humanoid dancers (keeping floor grounding intact), zero per-frame allocations, and the new [docs/3D_RIG_BONE_NAMES.md](docs/3D_RIG_BONE_NAMES.md) authoring guide.
+
 ## 0.2.39 - 2026-12-08
 
 Release focused on **Visualizer 3D Overlays occasional foreground close-up passes (Scale > 100%)** and **livelier leg and hip choreography across all 16 dances**.

@@ -13,13 +13,14 @@ import {
 } from '../src/visualizer/model3d-parser.js';
 import { BUILTIN_3D_MODELS, buildBuiltinMesh } from '../src/visualizer/model3d-builtin.js';
 import {
-  MODEL3D_CACHE_MAX, MODEL3D_QUICK_CHIPS, MODEL3D_SOURCE_LABELS, loadLocalModel3dFile, loadModel3dMesh, model3dCacheIds, resetModel3dCaches, searchModels3d,
+  MODEL3D_CACHE_MAX, MODEL3D_PACK_MAX_MODELS, MODEL3D_QUICK_CHIPS, MODEL3D_SOURCE_LABELS, formatModel3dFolder, isSafeUserPackFile, loadLocalModel3dFile,
+  loadModel3dMesh, model3dCacheIds, model3dFolderOf, packCards, resetModel3dCaches, searchModels3d,
 } from '../src/visualizer/model3d-search.js';
 import {
   MODEL3D_CAMERA_Z, MODEL3D_DANCES, MODEL3D_DANCE_ORDER, MODEL3D_FOV_BOOST_MAX, MODEL3D_FOV_DEG, MODEL3D_MORPH_ORDER, MODEL3D_STYLES, MODEL3D_STYLE_ORDER,
   MODEL3D_TZ_RANGE, MODEL3D_BASE_SCALE, createModel3dRenderer, danceTransform, danceTransforms, frustumHalf, nearestTz,
 } from '../src/visualizer/model3d-renderer.js';
-import { createModel3dController } from '../src/visualizer/model3d-controller.js';
+import { MODEL3D_ROOT_FOLDER, createModel3dController, model3dFolders } from '../src/visualizer/model3d-controller.js';
 import { MODEL3D_BAR_CHOICES, MODEL3D_DANCE_CHOICES, MODEL3D_STYLE_CHOICES, MODEL3D_TEXT } from '../src/visualizer/model3d-panel.js';
 import {
   VISUALIZER_OVERLAY_MOTIONS, VISUALIZER_OVERLAY_MOTION_SHUFFLE, normalizeVisualizerOverlayMotion,
@@ -880,7 +881,7 @@ function fakeRenderer() {
 
 function rig({
   settings = {}, search = null, load = null, seed = 7, size = () => ({ width: 640, height: 360 }), canPlay = () => true,
-  getArtworkUrl = () => 'https://example.test/cover.png', resolveArtworkUrl = null,
+  getArtworkUrl = () => 'https://example.test/cover.png', resolveArtworkUrl = null, packsDeps = null,
 } = {}) {
   const { el, selectField, checkField } = panelMakers();
   const body = new FakeNodeEl('div');
@@ -915,6 +916,7 @@ function rig({
       },
       ...(load ? { loadModel3dMesh: load } : {}),
       createModel3dRenderer: renderers.create,
+      ...(packsDeps ? { packsDeps } : {}),
     },
   });
   return {
@@ -2222,4 +2224,341 @@ test('Hold (vj-controls.js): the model goes on moving and drawn with the music, 
   await settle(() => flow.stats.changes > after);
   assert.ok(flow.stats.changes > after, 'changes by the bar again once released');
   flow.destroy();
+});
+
+/* ---------------- My 3D Folder subfolders ---------------- */
+
+const FOLDER_MANIFEST = Object.freeze({
+  version: 1,
+  models: [
+    { id: 'user3d:robot.glb', title: 'Robot', file: 'robot.glb', tags: [] },
+    { id: 'user3d:aliens/alien_gray.glb', title: 'Alien Gray', file: 'aliens/alien_gray.glb', folder: 'aliens', tags: [], animated: true },
+    { id: 'user3d:aliens/alien_blue.glb', file: 'aliens/alien_blue.glb', folder: 'aliens', tags: [] },
+    { id: 'user3d:dancers/duos/club.glb', title: 'Club', file: 'dancers/duos/club.glb', folder: 'dancers/duos', tags: [] },
+    { id: 'user3d:My Dancers/duo_punk.glb', title: 'Duo Punk', file: 'My Dancers/duo_punk.glb', folder: 'My Dancers', tags: [] },
+    { title: 'Escape', file: '../x.glb' },
+    { title: 'Escape', file: 'a/../x.glb' },
+    { title: 'Escape', file: 'a\\x.glb' },
+    { title: 'Escape', file: '%2e%2e/x.glb' },
+    { title: 'Again', file: 'ALIENS/alien_gray.glb' },
+  ],
+});
+
+test('My 3D Folder subfolders: packCards keeps safe folder paths with their folder; traversal and odd paths are refused', () => {
+  assert.equal(MODEL3D_PACK_MAX_MODELS, 2000);
+  const cards = packCards(FOLDER_MANIFEST, 'user-pack');
+  assert.deepEqual(cards.map((card) => [card.id, card.title, card.identifier, card.folder]), [
+    ['user3d:robot.glb', 'Robot', 'robot.glb', undefined],
+    ['user3d:aliens/alien_gray.glb', 'Alien Gray', 'aliens/alien_gray.glb', 'aliens'],
+    ['user3d:aliens/alien_blue.glb', 'alien_blue', 'aliens/alien_blue.glb', 'aliens'],
+    ['user3d:dancers/duos/club.glb', 'Club', 'dancers/duos/club.glb', 'dancers/duos'],
+    ['user3d:My Dancers/duo_punk.glb', 'Duo Punk', 'My Dancers/duo_punk.glb', 'My Dancers'],
+  ]);
+  assert.ok(!Object.hasOwn(cards[0], 'folder'), 'a top-folder model has no folder');
+  assert.equal(cards[1].animated, true);
+  // The bundled models stay plain file names.
+  assert.deepEqual(packCards({ models: [{ file: 'sub/x.glb' }, { file: 'x.glb' }] }, 'builtin').map((card) => card.file), ['x.glb']);
+  for (const file of ['robot.glb', 'aliens/alien_gray.glb', 'My Dancers/duo_punk.glb', 'a/b/c/d/x.glb', 'x.y/z.glb', `${'f'.repeat(60)}/x.glb`]) {
+    assert.equal(isSafeUserPackFile(file), true, file);
+  }
+  for (const file of [
+    '../x.glb', 'a/../x.glb', 'a/..', 'a\\x.glb', '%2e%2e/x.glb', 'a/%2e%2e/x.glb', 'a%2fx.glb', 'My%20Dancers/x.glb', '/x.glb', 'a/',
+    'a//x.glb', '.hidden/x.glb', '_a/x.glb', ' a/x.glb', 'a /x.glb', 'a./x.glb', 'CON/x.glb', 'con.d/x.glb', 'a/NUL.glb', 'a/.x.glb',
+    'a/x .glb', 'a/b/c/d/e/x.glb', `${'f'.repeat(61)}/x.glb`, 'a\u0000/x.glb', 'a\n/x.glb', 'C:/x.glb', 'a:b/x.glb', 'a/x.glb/',
+    `${Array(4).fill('d'.repeat(58)).join('/')}/x.glb`, 'x.GLB', '', null, 7,
+  ]) {
+    assert.equal(isSafeUserPackFile(file), false, String(file));
+  }
+  assert.equal(formatModel3dFolder('duos_and_trios'), 'Duos And Trios');
+  assert.equal(formatModel3dFolder('dancers/duos'), 'Dancers / Duos');
+  assert.equal(formatModel3dFolder('My Dancers'), 'My Dancers');
+  assert.equal(formatModel3dFolder('sci-fi.bots/UFOs'), 'Sci Fi Bots / UFOs');
+  assert.equal(formatModel3dFolder(''), '');
+  // Saved cards keep only the file: the folder comes from it.
+  assert.equal(model3dFolderOf({ id: 'user3d:aliens/a.glb', source: 'user-pack', identifier: 'aliens/a.glb' }), 'aliens');
+  assert.equal(model3dFolderOf({ id: 'user3d:a.glb', source: 'user-pack', identifier: 'a.glb' }), '');
+  assert.equal(model3dFolderOf({ id: 'user3d:x', source: 'user-pack', identifier: '../a/x.glb' }), '');
+  assert.equal(model3dFolderOf({ id: 'user3d:x', source: 'user-pack', folder: '../evil', identifier: 'aliens/a.glb' }), 'aliens');
+  assert.equal(model3dFolderOf({ id: 'user3d:x', source: 'user-pack', folder: '../evil', identifier: '../a/x.glb' }), '');
+  assert.equal(model3dFolderOf({ id: 'ia:x', source: 'internet-archive', identifier: 'a/b.glb' }), '');
+  const kept = normalizeVisualizer3dSaved([{ ...cards[3] }]);
+  assert.equal(model3dFolderOf(kept[0]), 'dancers/duos');
+});
+
+test('My 3D Folder subfolders: a search finds models by their folder name too', async () => {
+  resetModel3dCaches();
+  const deps = { getUserPackJson: async () => FOLDER_MANIFEST };
+  const ids = async (query) => (await searchModels3d({ sources: ['user-pack'], query, limit: 50, deps })).map((card) => card.id);
+  assert.deepEqual(await ids('aliens'), ['user3d:aliens/alien_gray.glb', 'user3d:aliens/alien_blue.glb']);
+  assert.deepEqual(await ids('duos'), ['user3d:dancers/duos/club.glb']);
+  assert.deepEqual(await ids('dancers'), ['user3d:dancers/duos/club.glb', 'user3d:My Dancers/duo_punk.glb']);
+  assert.equal((await ids('')).length, 5);
+});
+
+test('My 3D Folder subfolders: a model is loaded by its path, each part encoded (a space is %20); unsafe paths are never asked for', async () => {
+  resetModel3dCaches();
+  const asked = [];
+  const deps = {
+    getUserPackArrayBuffer: async (path) => {
+      asked.push(path);
+      return sampleGlb();
+    },
+  };
+  const cards = packCards(FOLDER_MANIFEST, 'user-pack');
+  for (const card of cards.slice(1)) checkMesh(await loadModel3dMesh(card, { deps }), card.id);
+  assert.deepEqual(asked, [
+    '/api/v1/models3d/aliens/alien_gray.glb', '/api/v1/models3d/aliens/alien_blue.glb', '/api/v1/models3d/dancers/duos/club.glb',
+    '/api/v1/models3d/My%20Dancers/duo_punk.glb',
+  ]);
+  for (const identifier of ['../x.glb', 'a/../x.glb', 'a\\x.glb', '%2e%2e/x.glb', '/x.glb', 'a//x.glb', 'a/b/c/d/e/x.glb']) {
+    await assert.rejects(loadModel3dMesh({ id: `user3d:${identifier}`, source: 'user-pack', identifier }, { deps }), /cannot be loaded/, identifier);
+  }
+  assert.equal(asked.length, 4);
+});
+
+/** A controller searching `cards` (the rig's), with the Folders pills' helpers. */
+function folderRig(cards, settings = {}) {
+  const r = rig({
+    settings: { visualizer3dSources: ['builtin', 'user-pack'], ...settings },
+    search: () => cards(),
+    load: async () => buildBuiltinMesh('builtin:torus_knot'),
+  });
+  const { panel } = r.flow;
+  const pills = () => panel.foldersGroup.children;
+  const pill = (id) => pills().find((node) => node.getAttribute('data-3d-folder') === id);
+  const pick = (id) => {
+    const event = new Event('click');
+    Object.defineProperty(event, 'target', { value: pill(id) });
+    panel.foldersGroup.dispatchEvent(event);
+  };
+  return {
+    ...r, panel, pills, pill, pick, texts: () => pills().map((node) => node.textContent),
+  };
+}
+
+test('My 3D Folder subfolders: the Folders pills stay hidden for a flat folder and show All, each folder and the top folder', async () => {
+  const flat = folderRig(() => packCards({ models: [{ file: 'robot.glb' }, { file: 'zebra.glb' }] }, 'user-pack'));
+  await flat.flow.search('');
+  assert.equal(flat.flow.results.length, 2);
+  assert.deepEqual(flat.flow.userPackFolders, []);
+  assert.equal(flat.panel.foldersField.hidden, true, 'no subfolder: no Folders row');
+  flat.flow.destroy();
+
+  const r = folderRig(() => [BUILTIN_3D_MODELS[0], ...packCards(FOLDER_MANIFEST, 'user-pack')]);
+  assert.equal(r.panel.foldersField.hidden, true, 'hidden until a search');
+  await r.flow.search('');
+  assert.equal(r.panel.foldersField.hidden, false);
+  assert.deepEqual(r.texts(), ['All (5)', 'Aliens (2)', 'Dancers / Duos (1)', 'My Dancers (1)', 'Top folder (1)']);
+  assert.deepEqual(r.pills().map((node) => node.getAttribute('data-3d-folder')), ['', 'aliens', 'dancers/duos', 'My Dancers', MODEL3D_ROOT_FOLDER]);
+  assert.deepEqual(r.pills().map((node) => node.getAttribute('aria-pressed')), ['true', 'false', 'false', 'false', 'false']);
+  // The rows name the subfolder beside the source.
+  const rows = r.panel.results.children;
+  assert.equal(rows.length, 6);
+  const folderTags = rows.map((row) => row.children.find((node) => node.className.includes('viz-3d-folder-tag'))?.textContent || '');
+  assert.deepEqual(folderTags, ['', '', 'Aliens', 'Aliens', 'Dancers / Duos', 'My Dancers']);
+  assert.ok(rows[2].children.some((node) => node.className === 'viz-clip-tag viz-3d-tag' && node.textContent === 'My 3D Folder'), 'the source tag stays');
+  // Only Built-in or only the top folder: no Folders row.
+  r.flow.setSources(['builtin']);
+  assert.equal(r.panel.foldersField.hidden, true);
+  assert.deepEqual(r.flow.userPackFolders, []);
+  r.flow.destroy();
+});
+
+test('My 3D Folder subfolders: a Folders pill narrows the list and Free-Flow at once (no new search); All brings every model back', async () => {
+  const r = folderRig(() => [BUILTIN_3D_MODELS[0], ...packCards(FOLDER_MANIFEST, 'user-pack')]);
+  const { flow } = r;
+  const { panel } = flow;
+  await flow.search('');
+  const searches = r.searches.length;
+  r.pick('aliens');
+  assert.equal(flow.userPackFolder, 'aliens');
+  assert.deepEqual(flow.results.map((card) => card.id), [BUILTIN_3D_MODELS[0].id, 'user3d:aliens/alien_gray.glb', 'user3d:aliens/alien_blue.glb'],
+    'the other sources stay; My 3D Folder gives only that folder');
+  assert.deepEqual(flow.queue.map((card) => card.id).sort(), flow.results.map((card) => card.id).sort(), 'Free-Flow plays the same models');
+  assert.equal(panel.results.children.length, 3);
+  assert.deepEqual(r.texts(), ['All (5)', 'Aliens (2)', 'Dancers / Duos (1)', 'My Dancers (1)', 'Top folder (1)'], 'every folder stays to choose from');
+  assert.equal(r.pill('aliens').getAttribute('aria-pressed'), 'true');
+  assert.equal(r.pill('').getAttribute('aria-pressed'), 'false');
+  assert.equal(r.searches.length, searches, 'no new search');
+  // Play and + Add answer for the rows shown.
+  await flow.play(2);
+  assert.equal(flow.active.id, 'user3d:aliens/alien_blue.glb');
+  r.pick(MODEL3D_ROOT_FOLDER);
+  assert.deepEqual(flow.results.map((card) => card.id), [BUILTIN_3D_MODELS[0].id, 'user3d:robot.glb']);
+  assert.deepEqual(flow.queue.map((card) => card.id).sort(), flow.results.map((card) => card.id).sort());
+  r.pick('dancers/duos');
+  assert.deepEqual(flow.results.map((card) => card.id), [BUILTIN_3D_MODELS[0].id, 'user3d:dancers/duos/club.glb']);
+  r.pick('');
+  assert.equal(flow.userPackFolder, '');
+  assert.equal(flow.results.length, 6);
+  assert.equal(flow.queue.length, 6);
+  assert.equal(panel.results.children.length, 6);
+  assert.equal(r.searches.length, searches);
+  // An unknown folder is All.
+  flow.setUserPackFolder('nope');
+  assert.equal(flow.userPackFolder, '');
+  flow.destroy();
+});
+
+test('My 3D Folder subfolders: Free-Flow shuffles only the chosen folder, refills included', async () => {
+  const r = folderRig(() => packCards(FOLDER_MANIFEST, 'user-pack'), { visualizer3dSources: ['user-pack'] });
+  const { flow } = r;
+  await flow.search('');
+  r.pick('aliens');
+  flow.setOn(true);
+  await settle(() => Boolean(flow.active));
+  const shown = new Set();
+  for (let step = 0; step < 8; step += 1) {
+    await flow.next();
+    await settle(() => !flow.loading);
+    shown.add(flow.active.id);
+  }
+  assert.deepEqual([...shown].sort(), ['user3d:aliens/alien_blue.glb', 'user3d:aliens/alien_gray.glb']);
+  assert.ok(r.searches.length > 1, 'refilled from the search');
+  flow.destroy();
+});
+
+test('My 3D Folder subfolders: a chosen folder gone from a new search goes back to All', async () => {
+  let cards = packCards(FOLDER_MANIFEST, 'user-pack');
+  const r = folderRig(() => cards);
+  const { flow } = r;
+  await flow.search('');
+  r.pick('My Dancers');
+  assert.equal(flow.results.length, 1);
+  cards = cards.filter((card) => card.folder !== 'My Dancers');
+  await flow.search('');
+  assert.equal(flow.userPackFolder, '');
+  assert.equal(flow.results.length, 4);
+  assert.deepEqual(r.texts(), ['All (4)', 'Aliens (2)', 'Dancers / Duos (1)', 'Top folder (1)']);
+  assert.equal(r.pill('').getAttribute('aria-pressed'), 'true');
+  // Every model in subfolders: no Top folder pill.
+  cards = cards.filter((card) => card.folder);
+  await flow.search('');
+  assert.deepEqual(r.texts(), ['All (3)', 'Aliens (2)', 'Dancers / Duos (1)']);
+  // Hiding the last model of the chosen folder goes back to All too.
+  r.pick('dancers/duos');
+  await flow.play(0);
+  assert.equal(flow.active.id, 'user3d:dancers/duos/club.glb');
+  await flow.hide();
+  assert.equal(flow.userPackFolder, '');
+  assert.deepEqual(r.texts(), ['All (2)', 'Aliens (2)']);
+  assert.deepEqual(model3dFolders(flow.allResults), [{ id: 'aliens', label: 'Aliens', count: 2 }]);
+  flow.destroy();
+});
+
+test('My 3D Folder subfolders: Saved & Hidden survive deep paths (up to 240 chars) and spaces; search, note count and vanished-folder refills stay accurate', async () => {
+  const deepFolder = `${'a'.repeat(55)}/${'b'.repeat(55)}/${'c'.repeat(55)}/${'d'.repeat(55)}`;
+  const deepFile = `${deepFolder}/model_deep_1.glb`;
+  assert.equal(deepFile.length, 240);
+  assert.equal(isSafeUserPackFile(deepFile), true);
+  const deepId = `user3d:${deepFile}`;
+  assert.equal(deepId.length, 247);
+
+  const cards = packCards({
+    version: 1,
+    models: [
+      { id: 'user3d:aliens/alien_gray.glb', title: 'Alien Gray', file: 'aliens/alien_gray.glb', animated: true },
+      { id: 'user3d:My Dancers/duo_punk.glb', title: 'Duo Punk', file: 'My Dancers/duo_punk.glb' },
+      { id: deepId, title: 'Deep Model', file: deepFile },
+    ],
+  }, 'user-pack');
+  assert.equal(cards.length, 3);
+  assert.equal(cards[1].id, 'user3d:My Dancers/duo_punk.glb');
+  assert.equal(cards[2].id, deepId);
+
+  const savedRoundTrip = normalizeVisualizer3dSaved(cards);
+  assert.deepEqual(savedRoundTrip.map((card) => [card.id, card.identifier, model3dFolderOf(card)]), [
+    ['user3d:aliens/alien_gray.glb', 'aliens/alien_gray.glb', 'aliens'],
+    ['user3d:My Dancers/duo_punk.glb', 'My Dancers/duo_punk.glb', 'My Dancers'],
+    [deepId, deepFile, deepFolder],
+  ]);
+  const hiddenRoundTrip = normalizeVisualizer3dHidden(cards.map((card) => card.id));
+  assert.deepEqual(hiddenRoundTrip, [
+    'user3d:aliens/alien_gray.glb', 'user3d:My Dancers/duo_punk.glb', deepId,
+  ]);
+
+  // Controller save/hide round-trip, folder-filtered userPackNote, search reset, and vanished-folder refill.
+  let disk = packCards(FOLDER_MANIFEST, 'user-pack');
+  const r = rig({
+    settings: { visualizer3dSources: ['user-pack'] },
+    search: (options) => {
+      options.onUserPackTotal?.(disk.length);
+      const q = String(options.query || '').toLowerCase();
+      return q ? disk.filter((card) => `${card.title} ${card.folder || ''}`.toLowerCase().includes(q)) : disk;
+    },
+    load: async () => buildBuiltinMesh('builtin:torus_knot'),
+  });
+  const { flow } = r;
+  const { panel } = flow;
+  await flow.search('');
+  assert.equal(panel.userPackNote.textContent, 'My 3D Folder: 5 models ready to shuffle (WorldMediaWindows-data/models3d)');
+  flow.setUserPackFolder('aliens');
+  assert.equal(panel.userPackNote.textContent, 'My 3D Folder: 2 of 5 models in this search (WorldMediaWindows-data/models3d)');
+  // Saving and hiding a space-named subfolder model persists cleanly through compactModel + normalizers.
+  flow.setUserPackFolder('My Dancers');
+  assert.equal(flow.results.length, 1);
+  flow.add(0);
+  assert.deepEqual(r.saved.visualizer3dSaved.map((card) => [card.id, card.identifier]), [
+    ['user3d:My Dancers/duo_punk.glb', 'My Dancers/duo_punk.glb'],
+  ]);
+  assert.equal(normalizeVisualizer3dSaved(r.saved.visualizer3dSaved)[0].identifier, 'My Dancers/duo_punk.glb');
+  // Search while folder-filtered: matching query keeps folder; non-matching folder resets to All.
+  await flow.search('punk');
+  assert.equal(flow.userPackFolder, 'My Dancers');
+  assert.equal(flow.results.length, 1);
+  await flow.search('gray');
+  assert.equal(flow.userPackFolder, '');
+  assert.deepEqual(flow.results.map((card) => card.id), ['user3d:aliens/alien_gray.glb']);
+  // Refill when the chosen folder vanishes on disk recovers to All instead of stalling Free-Flow.
+  await flow.search('');
+  flow.setUserPackFolder('My Dancers');
+  flow.setOn(true);
+  await settle(() => Boolean(flow.active));
+  disk = disk.filter((card) => card.folder !== 'My Dancers');
+  flow.queue.length = 0;
+  await flow.next();
+  await settle(() => !flow.loading);
+  assert.equal(flow.userPackFolder, '', 'vanished folder resets to All during refill');
+  assert.ok(flow.results.length === 4 && flow.active.source === 'user-pack');
+  flow.destroy();
+});
+
+test('Get 3D Packs: beside Open with its drawer closed under that row; nothing asked until opened, and destroy ends it', async () => {
+  const asked = [];
+  const timers = [];
+  const r = rig({
+    settings: { visualizer3dOn: true, visualizer3dSources: ['builtin'] },
+    packsDeps: {
+      request: async (path, options = {}) => {
+        asked.push([options.method || 'GET', path]);
+        if (path.endsWith('/install')) return { job: { state: 'running', packId: 'robots', title: 'Robots', phase: 'downloading' } };
+        return { packs: [], installed: {}, job: { state: 'idle' }, offline: false, catalogError: '' };
+      },
+      setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+      clearTimeout: (id) => { timers[id - 1] = null; },
+    },
+  });
+  const { flow } = r;
+  const { panel } = flow;
+  assert.equal(panel.sourceButtons.length, 5, 'the five Search in pills stay');
+  assert.equal(panel.packsButton.textContent, 'Get 3D Packs');
+  assert.equal(panel.packsButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(panel.openRow.children[panel.openRow.children.indexOf(panel.openButton) + 1], panel.packsButton);
+  const inside = panel.searchBox.children;
+  assert.equal(inside[inside.indexOf(panel.openRow) + 1], panel.packsDrawer);
+  assert.equal(panel.packsDrawer.hidden, true);
+  // The Folder note still sits right under the Search in pills.
+  assert.equal(inside.indexOf(panel.userPackNote), 1);
+  flow.tick({ time: 1 });
+  await flow.search('robot');
+  assert.deepEqual(asked, [], 'no request at start, while playing or searching');
+  click(panel.packsButton);
+  await settle(() => asked.length > 0);
+  assert.deepEqual(asked, [['GET', '/api/v1/models3d-packs/catalog']]);
+  assert.equal(panel.packsDrawer.hidden, false);
+  await flow.packsDrawer.install('robots');
+  assert.equal(timers.filter(Boolean).length, 1, 'polls while it runs');
+  assert.equal(timers[0].ms, 400);
+  flow.destroy();
+  assert.equal(timers.filter(Boolean).length, 0, 'destroy clears the poll timer');
 });

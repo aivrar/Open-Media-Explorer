@@ -778,6 +778,8 @@ export const DEFAULT_VISUALIZER_3D_RIG_ENERGY = 'normal';
 export const VISUALIZER_3D_SAVED_MAX = 64;
 export const VISUALIZER_3D_HIDDEN_MAX = 256;
 const MODEL3D_QUERY_MAX = 120;
+const MODEL3D_ID_MAX = 260;
+const MODEL3D_IDENTIFIER_MAX = 240;
 const MODEL3D_SAVED_SOURCES = Object.freeze([...VISUALIZER_3D_SOURCES]);
 const MODEL3D_FORMATS = Object.freeze(['builtin', 'glb', 'stl']);
 
@@ -811,17 +813,19 @@ export function normalizeVisualizer3dScale(value) {
  *  animated: true for a rigged one), or null. */
 function normalizeModel3d(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const id = boundedText(value.id, 200);
+  const id = boundedText(value.id, MODEL3D_ID_MAX);
   const given = typeof value.source === 'string' ? value.source : '';
   const source = Object.hasOwn(LEGACY_3D_SOURCES, given) ? LEGACY_3D_SOURCES[given] : given;
   if (!id || !MODEL3D_SAVED_SOURCES.includes(source)) return null;
   const url = boundedText(value.url, 1024);
   if (url && !/^https:\/\//.test(url)) return null;
   const title = typeof value.title === 'string' ? value.title.trim().slice(0, 160) : '';
-  // A bundled model (id pack:...) is a .glb file even under Built-in.
-  const format = MODEL3D_FORMATS.includes(value.format) ? value.format : (source === 'builtin' && !id.startsWith('pack:') ? 'builtin' : 'glb');
+  // A bundled model (id pack:...) or downloaded pack model (id bpack:...) is a .glb file even under Built-in.
+  const format = MODEL3D_FORMATS.includes(value.format)
+    ? value.format
+    : (source === 'builtin' && !id.startsWith('pack:') && !id.startsWith('bpack:') ? 'builtin' : 'glb');
   const model = {
-    id, source, title: title || id, url, format, identifier: boundedText(value.identifier, 200),
+    id, source, title: title || id, url, format, identifier: boundedText(value.identifier, MODEL3D_IDENTIFIER_MAX),
   };
   if (value.animated === true) model.animated = true;
   return model;
@@ -845,7 +849,7 @@ export function normalizeVisualizer3dHidden(value) {
   if (!Array.isArray(value)) return [];
   const newest = new Set();
   for (let at = value.length - 1; at >= 0 && newest.size < VISUALIZER_3D_HIDDEN_MAX; at -= 1) {
-    const id = boundedText(value[at], 200);
+    const id = boundedText(value[at], MODEL3D_ID_MAX);
     if (id) newest.add(id);
   }
   return [...newest].reverse();

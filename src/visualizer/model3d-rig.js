@@ -257,25 +257,73 @@ function sampleTrack(track, out) {
 const side = (key) => (/(^|_)(l|left)$/.test(key) || /^left_?/.test(key) ? 1 : (/(^|_)(r|right)$/.test(key) || /^right_?/.test(key) ? -1 : 0));
 const numbers = (key) => (key.match(/\d+/g) || []).map(Number);
 
-const LIVE_BONE = /^(hips|pelvis|spine\d*|chest|upper_?chest|neck|head|jaw|shoulder|upper_?arm|arm|forearm|lower_?arm|hand|thigh|upper_?leg|shin|lower_?leg|calf|foot|wing_inner|wing_outer|wing|tail|fin|antenna|ring|petal|tentacle|piston)/;
-
-/** Whether a bone name or key is one the live driver moves. */
-export function isLiveBone(name) {
-  return LIVE_BONE.test(rigBoneKey(name).replace(PERFORMER_PREFIX, ''));
-}
-
-/* Bone families (worked out once per rig, so a frame never parses a name). */
+/* Bone families (worked out once per rig, so a frame never parses a name).
+   Beyond a body: a face (eyes, lids, brows, ears and horns, a tongue),
+   spinning machinery (gears and discs about Z, wheels about X, rotors
+   about Y), floating charms, speaker cones, flowing strands (hair, capes,
+   flames), claws and many-legged crawlers. */
 const F_NONE = 0; const F_HIPS = 1; const F_SPINE = 2; const F_CHEST = 3; const F_NECK = 4; const F_HEAD = 5; const F_JAW = 6;
 const F_SHOULDER = 7; const F_UPPER_ARM = 8; const F_FOREARM = 9; const F_HAND = 10; const F_THIGH = 11; const F_SHIN = 12;
 const F_FOOT = 13; const F_WING_INNER = 14; const F_WING_OUTER = 15; const F_TAIL = 16; const F_FIN = 17; const F_ANTENNA = 18;
-const F_RING = 19; const F_PETAL = 20; const F_PISTON = 21;
+const F_RING = 19; const F_PETAL = 20; const F_PISTON = 21; const F_EYE = 22; const F_EYELID = 23; const F_BROW = 24;
+const F_EAR = 25; const F_TONGUE = 26; const F_SPINNER = 27; const F_WHEEL = 28; const F_ROTOR = 29; const F_FLOATER = 30;
+const F_SPEAKER = 31; const F_FLOW = 32; const F_CLAW = 33; const F_CRAWLER = 34;
+const FAMILY_NAMES = Object.freeze([
+  '', 'hips', 'spine', 'chest', 'neck', 'head', 'jaw', 'shoulder', 'upper_arm', 'forearm', 'hand', 'thigh', 'shin', 'foot',
+  'wing_inner', 'wing_outer', 'tail', 'fin', 'antenna', 'ring', 'petal', 'piston', 'eye', 'eyelid', 'brow', 'ear', 'tongue',
+  'spinner', 'wheel', 'rotor', 'floater', 'speaker', 'flow', 'claw', 'crawler',
+]);
+const FAMILY_COUNT = FAMILY_NAMES.length;
 const FAMILIES = [
   [F_HIPS, /^(hips|pelvis)/], [F_SPINE, /^spine/], [F_CHEST, /^(chest|upper_?chest)/], [F_NECK, /^neck/], [F_HEAD, /^head/],
   [F_JAW, /^jaw/], [F_SHOULDER, /^shoulder/], [F_UPPER_ARM, /^(upper_?arm|arm)/], [F_FOREARM, /^(forearm|lower_?arm)/],
   [F_HAND, /^hand/], [F_THIGH, /^(thigh|upper_?leg)/], [F_SHIN, /^(shin|lower_?leg|calf)/], [F_FOOT, /^foot/],
   [F_WING_INNER, /^wing_inner|^wing($|_(l|r|left|right)$)/], [F_WING_OUTER, /^wing_outer/], [F_TAIL, /^(tail|tentacle)/],
   [F_FIN, /^fin/], [F_ANTENNA, /^antenna/], [F_RING, /^ring/], [F_PETAL, /^petal/], [F_PISTON, /^piston/],
+  // The lids and brows before the eyes ('eyelid' and 'eyebrow' are never an eyeball);
+  // word boundaries keep unrelated words (earring, orbit, lidar, submesh, firearm) still.
+  [F_EYELID, /^(?:(?:upper|lower|top|bot|bottom)_?)?(?:eye_?lids?(?=$|_|\d|top|bot|upper|lower)|lids?(?=$|_|\d))/],
+  [F_BROW, /^(?:eye_?brows?|brows?)(?=$|_|\d)/],
+  [F_EYE, /^(?:eye(?:ball)?s?|pupils?|iris(?:es)?)(?=$|_|\d)(?!_?(?:lid|brow))/],
+  [F_EAR, /^(?:ears?|horns?)(?=$|_|\d)/],
+  [F_TONGUE, /^tongues?(?=$|_|\d)/],
+  [F_SPINNER, /^(?:gears?|cog(?:wheel)?s?|propellers?|blades?|discs?|vinyls?|turntables?|spinners?)(?=$|_|\d)/],
+  [F_WHEEL, /^wheels?(?=$|_|\d)/],
+  [F_ROTOR, /^rotors?(?=$|_|\d)/],
+  [F_FLOATER, /^(?:orbs?|crystals?|gems?|floaters?|runes?|shards?|hover)(?=$|_|\d)/],
+  [F_SPEAKER, /^(?:(?:speakers?|woofers?|cones?|sub_?woofers?)(?=$|_|\d)|subs?(?=$|\d|_(?:\d|(?:l|r|left|right|cone|speaker)(?=$|_|\d))))/],
+  [F_FLOW, /^(?:flames?|fires?|ribbons?|capes?|hairs?|cloth|strands?|chains?|banners?)(?=$|_|\d)/],
+  [F_CLAW, /^(?:claws?|pincers?|mandibles?)(?=$|_|\d)/],
+  // Never 'upper_leg' or 'lower_leg' (a body's, matched above): a numbered or named many-legged leg.
+  [F_CRAWLER, /^(?:crawlers?|(?:spider|bug|insect|mech)_?legs?|leg_?\d+)(?=$|_|\d)/],
 ];
+/** Strands that may carry two numbers, like 'tentacle_1_2': strand 1, link 2. */
+const STRANDS = /^(?:tentacles?|flames?|fires?|ribbons?|capes?|hairs?|cloth|strands?|chains?|banners?)(?=$|_|\d)/;
+const LOWER_LID = /(^|_)(bot|bottom|lower|low)(?=$|_|\d|eye|lid)/;
+
+/** The family of a bare key (no performer prefix, no side word in front). */
+function familyOf(key) {
+  for (const [id, pattern] of FAMILIES) if (pattern.test(key)) return id;
+  return F_NONE;
+}
+const isLiveKey = (key) => familyOf(key) !== F_NONE;
+
+/** Whether a bone name or key is one the live driver moves. */
+export function isLiveBone(name) {
+  return isLiveKey(partKey(rigBoneKey(name).replace(PERFORMER_PREFIX, '')));
+}
+
+/** The key the families read: a side word in front dropped ('left_eye',
+ *  'right_upper_arm' as 'eye', 'upper_arm'), and a glued one too before a
+ *  part that is not a body's limb ('LeftEye', 'RightWing'; 'LeftArm' stays). */
+function partKey(key) {
+  const lead = /^(?:left|right)(_?)/.exec(key);
+  if (!lead || lead[0].length >= key.length) return key;
+  const rest = key.slice(lead[0].length);
+  if (lead[1]) return rest;
+  const fam = familyOf(rest);
+  return fam === F_JAW || fam > F_FOOT ? rest : key;
+}
 /** The routines a humanoid dances, crossfaded every phrase. */
 export const MODEL3D_RIG_ROUTINES = Object.freeze([
   'fist_pump', 'robot_pop', 'side_groove', 'party_raise',
@@ -320,31 +368,46 @@ function boneDescriptor(name) {
   const prefix = PERFORMER_PREFIX.exec(key);
   const performer = prefix ? Number(prefix[1]) - 1 : 0;
   if (prefix) key = key.slice(prefix[0].length);
-  const semantic = LIVE_BONE.test(key);
-  let fam = F_NONE;
-  if (semantic) {
-    for (const [id, pattern] of FAMILIES) {
-      if (pattern.test(key)) {
-        fam = id;
-        break;
-      }
-    }
-  }
-  const sideOf = side(key);
+  const sideOf = side(key); // before a side word in front is dropped
+  key = partKey(key);
+  const semantic = isLiveKey(key);
+  const fam = familyOf(key);
   const [first = 1, second = first] = numbers(key);
-  const tentacle = /^tentacle/.test(key);
+  const strand = STRANDS.test(key);
+  const sgn = sideOf || 1;
+  // The axis a spinning part turns about (0 x, 1 y, 2 z; -1 none) and how fast (radians a second).
+  let spinAxis = -1;
+  let rate = 0;
+  if (fam === F_RING) { spinAxis = first % 2 ? 0 : 1; rate = 0.7 + 0.35 * first; }
+  else if (fam === F_SPINNER) { spinAxis = 2; rate = 2.4; }
+  else if (fam === F_WHEEL) { spinAxis = 0; rate = 2.6; }
+  else if (fam === F_ROTOR) { spinAxis = 1; rate = 3.2; }
   return {
     fam,
-    sgn: sideOf || 1,
+    sgn,
     alt: sideOf < 0 ? Math.PI : 0, // left and right on opposite beats
     n: first,
-    link: tentacle ? second : first,
-    linkOffset: tentacle ? first * 1.3 : 0,
+    link: strand ? second : first,
+    linkOffset: strand ? first * 1.3 : 0,
+    lower: fam === F_EYELID && LOWER_LID.test(key), // a lower eyelid closes upward
+    spinAxis,
+    rate,
+    // Gears, discs and rotors: odd and even numbers (and left and right) counter-turn; wheels all roll forward.
+    dir: fam === F_WHEEL ? 1 : (first % 2 ? 1 : -1) * sgn,
     performer,
     semantic,
     limbs: false,
     neck: false, // the performer has a neck bone (else the head steadies itself alone)
   };
+}
+
+/** What the live driver makes of a bone name (for model authors and tests):
+ *  its part ('' none, else a family such as 'thigh', 'eye', 'eyelid',
+ *  'spinner'), side (1 left or unsided, -1 right), performer (0 first),
+ *  and whether an eyelid is a lower one. */
+export function rigBonePart(name) {
+  const d = boneDescriptor(name);
+  return { part: FAMILY_NAMES[d.fam], side: d.sgn, performer: d.performer, lower: d.lower };
 }
 
 function zeroOffset(o) {
@@ -878,6 +941,82 @@ function baseMove(d, m, o, p, sc, index) {
     case F_PISTON:
       o.ty = lively * (0.05 * kick + 0.025 * abs(sin(ph + d.n)));
       break;
+    case F_EYE: // both eyes look together: a held glance every two beats, round a slow scan, flicking on the snare and hats
+      o.ry = 0.3 * m.snapA + 0.1 * sin(ph * 0.125) + 0.05 * m.hat * m.g1;
+      o.rx = 0.12 * m.snapB - 0.06 * snare + 0.03 * m.gh;
+      break;
+    case F_EYELID: { // open, a quick blink every 8 beats, narrowing on the kick and the bass (a lower lid closes upward)
+      const close = 0.8 * m.blink + 0.16 * kick + 0.07 * bass;
+      o.rx = (d.lower ? -0.5 : 1) * close;
+      o.rz = s * 0.04 * m.gh;
+      break;
+    }
+    case F_BROW: { // raised on the snare, the highs and the backbeat, knitted on the kick
+      const raise = 0.45 * snare + 0.25 * m.high + 0.35 * m.drop1 + 0.1 * (0.5 + 0.5 * sin(ph * 0.25));
+      const knit = kick * (0.4 + 0.6 * bounce);
+      o.ty = 0.03 * raise - 0.02 * knit;
+      o.rz = s * (0.22 * raise - 0.28 * knit);
+      o.rx = 0.1 * knit - 0.06 * raise;
+      break;
+    }
+    case F_EAR: // a perk on the beat, a flick on the hats, flared by the bass, left and right in turn
+      o.rx = 0.16 * bounce + 0.06 * m.hat * sin(ph * 2) - 0.05;
+      o.rz = s * (0.08 + 0.16 * bass + 0.08 * kick) * (0.65 + 0.35 * sin(ph + d.alt));
+      o.ry = s * 0.06 * m.c1;
+      break;
+    case F_TONGUE: { // a wave down the tongue, curling and licking further on kicks and the mids
+      const wave = ph - d.link * 0.8;
+      o.rx = (0.18 + 0.2 * kick + 0.18 * mid) * sin(wave) + 0.12 * kick;
+      o.ry = lively * (0.16 + 0.12 * mid) * sin(ph * 0.5 - d.link * 0.9);
+      o.rz = lively * 0.1 * sin(ph * 0.5 - d.link * 0.9 + 1);
+      if (d.link <= 1) o.tz = 0.02 * kick + 0.01 * mid;
+      break;
+    }
+    case F_SPINNER: // gears, discs, propellers: about Z, counter-turning, lurching on the kick
+      o.rz = d.dir * (sc.spin[index] + 0.2 * kick);
+      o.spin = true;
+      break;
+    case F_WHEEL: // rolling forward about X
+      o.rx = sc.spin[index] + 0.2 * kick;
+      o.spin = true;
+      break;
+    case F_ROTOR: // blades, halos, carousels: about Y
+      o.ry = d.dir * (sc.spin[index] + 0.2 * kick);
+      o.spin = true;
+      break;
+    case F_FLOATER: { // levitating: a bob on the bass, staggered part to part, a slow tilt and a mystic turn
+      const at = d.n * 1.1;
+      o.ty = lively * (0.03 + 0.03 * bass) * sin(ph * 0.5 + at) + 0.02 * kick;
+      o.rx = 0.1 * sin(ph * 0.25 + at);
+      o.rz = 0.1 * cos(ph * 0.25 + at * 0.7);
+      o.ry = 0.45 * sin(ph * 0.0625 + at);
+      break;
+    }
+    case F_SPEAKER: // the cone pumps out toward the viewer on the bass, the kick and the thump
+      o.tz = 0.03 * bass + 0.05 * kick + 0.03 * m.thump + 0.012 * bounce;
+      break;
+    case F_FLOW: { // a wave rolling out along each strand, fluttering with the highs
+      const along = d.linkOffset - d.link * 0.7;
+      o.rx = lively * (0.16 + 0.1 * level + 0.08 * kick) * sin(ph * 0.5 + along) + (0.04 + 0.1 * m.high) * sin(ph * 2 + along * 1.6);
+      o.rz = lively * (0.12 + 0.08 * mid) * sin(ph * 0.25 + along * 0.85 + 1) + 0.05 * m.high * cos(ph * 2 + along * 1.4);
+      break;
+    }
+    case F_CLAW: { // snapping shut on kicks and snares, opening between
+      const pinch = min(1, 0.7 * kick + 0.5 * snare + 0.3 * bounce);
+      o.ry = s * (0.3 - 0.55 * pinch);
+      o.rz = s * 0.12 * sin(ph * 0.5 + d.alt);
+      o.rx = 0.1 * m.g1;
+      break;
+    }
+    case F_CRAWLER: { // alternate legs step together (a tripod gait), each set once every two beats
+      const odd = (d.n + (s < 0 ? 1 : 0)) % 2;
+      const lift = odd ? m.drop1 : m.lift1;
+      const sweep = odd ? m.c1 : -m.c1; // back to front while lifted
+      o.rz = s * (0.1 + 0.32 * lift - 0.05 * bounce);
+      o.rx = -0.22 * lift;
+      o.ry = -s * 0.28 * sweep;
+      break;
+    }
     default:
       break;
   }
@@ -888,7 +1027,7 @@ function baseMove(d, m, o, p, sc, index) {
  *  Only ARG[ARG_ACCENT] of it is that generic pose: the rest is the routine
  *  itself, tightening, its arms rising and its chest lifting with the build. */
 function buildPose(d, m, o, p) {
-  const { sin } = Math;
+  const { sin, cos } = Math;
   const { phase: ph, bounce } = m;
   const u = m.buildAmount;
   const s = d.sgn;
@@ -911,6 +1050,20 @@ function buildPose(d, m, o, p) {
     case F_JAW: p.rx = o.rx * 0.6 + 0.1 * u; break;
     case F_WING_INNER: p.ry = -s * (0.5 + 0.5 * u); p.rz = s * (-0.25 + 0.08 * tremble); break;
     case F_WING_OUTER: p.ry = -s * (0.6 + 0.4 * u); p.rz = s * (-0.2 + 0.06 * tremble); break;
+    case F_EYE: { // drawn to the center, a held tension trembling in them
+      const shiver = sin(ph * 8) * u;
+      p.ry = o.ry * (1 - 0.8 * u) + 0.025 * shiver; p.rx = o.rx * (1 - 0.8 * u) - 0.04 * u + 0.015 * shiver;
+      break;
+    }
+    case F_EYELID: p.rx = (d.lower ? -0.5 : 1) * (0.8 * m.blink - 0.22 * u); p.rz = 0; break; // wide open in surprise
+    case F_BROW: p.ty = 0.03 + 0.02 * u; p.rz = s * (0.2 + 0.12 * u + 0.03 * tremble); p.rx = -0.08 * u; break; // arched high
+    case F_EAR: p.rx = -0.25 * u + 0.04 * tremble; p.rz = s * (0.22 + 0.18 * u); p.ry = 0; break; // pricked up
+    case F_TONGUE: p.rx = 0.3 * u + 0.08 * tremble; p.ry = o.ry * 0.5; p.rz = o.rz * 0.5; p.tz = 0; break; // curled back, quivering
+    case F_FLOATER: p.ty = 0.06 + 0.08 * u + 0.01 * tremble; p.rx = o.rx * 0.5; p.rz = o.rz * 0.5; break; // rising
+    case F_SPEAKER: p.tz = (0.02 + 0.03 * u) * (0.5 + 0.5 * cos(ph * 4)); break; // quicker, tighter pumps
+    case F_FLOW: p.rx = o.rx * 0.7 + 0.08 * u * sin(ph * 4 + d.linkOffset - d.link); break; // a rising flutter
+    case F_CLAW: p.ry = s * (0.6 + 0.2 * u + 0.04 * tremble); break; // opening wide
+    case F_CRAWLER: p.rz = s * (-0.15 * u + 0.04 * tremble); p.rx = 0.1 * u; p.ry = o.ry * 0.5; break; // crouching
     default: break;
   }
   const g = ARG[ARG_ACCENT];
@@ -962,7 +1115,22 @@ function dropPose(d, m, o, p) {
     case F_JAW: p.rx = 0.8 + 0.15 * kick; break;
     case F_WING_INNER: p.rz = s * (0.55 + 0.25 * onBeat + 0.1 * kick); p.ry = s * 0.3; break; // spread up and wide
     case F_WING_OUTER: p.rz = s * (0.05 + 0.15 * bounce); p.ry = s * 0.15; break;
-    case F_RING: copyScaled(p, o, 1); break;
+    case F_RING: case F_SPINNER: case F_WHEEL: case F_ROTOR: copyScaled(p, o, 1); break; // faster (ARG_SURGE), never a jump
+    case F_EYE: p.ry = 0.08 * m.snapA; p.rx = 0.06 * kick - 0.04; break; // an intense stare ahead, pulsing on the kick
+    case F_EYELID: p.rx = (d.lower ? -0.5 : 1) * (0.8 * m.blink - 0.2 + 0.12 * kick); p.rz = 0; break; // wide open
+    case F_BROW: p.ty = -0.015 - 0.01 * kick * bounce; p.rz = -s * (0.18 + 0.14 * kick * bounce); p.rx = 0.1 + 0.08 * bounce; break; // knitted hard, on the beat
+    case F_EAR: p.rx = 0.3 * bounce + 0.15 * kick - 0.1; p.rz = s * (0.3 + 0.2 * onBeat); break; // pumping
+    case F_TONGUE: p.rx = (0.4 + 0.3 * kick) * sin(ph - d.link * 0.8) + 0.15; if (d.link <= 1) p.tz = 0.04 + 0.03 * kick; break; // licking out
+    case F_FLOATER: p.ty = 0.05 * bounce + 0.04 * kick + 0.03; break; // a pulse on every beat
+    case F_SPEAKER: p.tz = 0.08 * bounce + 0.08 * kick + 0.04 * m.bass; break; // slamming
+    case F_FLOW: { // whipping, fluttering fast
+      const along = d.linkOffset - d.link * 0.8;
+      p.rx = (0.3 + 0.15 * kick) * sin(ph + along) + 0.12 * m.high * sin(ph * 2 + along * 1.6);
+      p.rz = 0.18 * sin(ph * 0.5 + along + 1);
+      break;
+    }
+    case F_CLAW: p.ry = s * (0.4 - 0.9 * bounce - 0.2 * kick); break; // a snap on every beat
+    case F_CRAWLER: p.rz = o.rz * 1.4 - s * 0.15 * kick; break; // stomping
     default: break;
   }
   const g = ARG[ARG_ACCENT];
@@ -1013,7 +1181,19 @@ function breakdownPose(d, m, o, p) {
     case F_JAW: p.rx = 0.15 * mid + 0.1 * bounce; break;
     case F_WING_INNER: p.rz = s * (0.1 + 0.3 * sin(ph * 0.5)); p.ry = s * 0.1 * sin(ph * 0.5 - 0.4); break;
     case F_WING_OUTER: p.rz = s * 0.2 * sin(ph * 0.5 - 0.9); p.ry = 0; break;
-    case F_RING: copyScaled(p, o, 1); break;
+    case F_RING: case F_SPINNER: case F_WHEEL: case F_ROTOR: copyScaled(p, o, 1); break; // slower (ARG_SURGE), never a jump
+    case F_EYE: p.ry = 0.3 * sin(ph * 0.125); p.rx = 0.08 * sin(ph * 0.0625 + 1); break; // a slow, dreamy look round
+    case F_EYELID: p.rx = (d.lower ? -0.5 : 1) * (0.25 + 0.6 * m.blink); p.rz = 0; break; // heavy-lidded
+    case F_BROW: p.ty = 0.008 * sin(ph * 0.25); p.rz = s * 0.05 * sin(ph * 0.25); p.rx = 0; break;
+    case F_EAR: p.rx = 0.06 * sin(ph * 0.25); p.rz = s * (0.05 + 0.04 * sin(ph * 0.5)); p.ry = 0; break;
+    case F_TONGUE: p.rx = 0.1 * sin(ph * 0.25 - d.link) + 0.05 * mid; p.ry = 0.08 * sin(ph * 0.125 - d.link); p.rz = 0; p.tz = 0; break;
+    case F_FLOATER: p.ty = 0.03 * sin(ph * 0.25 + d.n * 1.1); p.rx = o.rx; p.rz = o.rz; p.ry = o.ry; break; // drifting
+    case F_SPEAKER: p.tz = 0.025 * m.bass + 0.015 * bounce; break; // a soft pulse
+    case F_FLOW: { // drifting softly
+      const along = d.linkOffset - d.link * 0.6;
+      p.rx = 0.1 * sin(ph * 0.25 + along); p.rz = 0.08 * sin(ph * 0.125 + along);
+      break;
+    }
     default: break;
   }
   return p;
@@ -1047,7 +1227,21 @@ const JOINT_LIMITS = new Float64Array([
   -T, T, T, T, // ring
   -T, T, T, T, // petal
   -T, T, T, T, // piston
+  -0.45, 0.45, 0.55, 0.25, // eye: never rolling back into the skull
+  -0.65, 0.85, 0.15, 0.25, // eyelid: an upper lid closes at +x, a lower one at -x
+  -0.35, 0.35, 0.25, 0.45, // brow
+  -0.6, 0.6, 0.5, 0.7, // ear or horn
+  -0.9, 0.9, 0.7, 0.5, // tongue
+  -0.5, 0.5, 0.5, T, // spinner (about z, in full turns)
+  -T, T, 0.3, 0.3, // wheel (about x, in full turns)
+  -0.3, 0.3, T, 0.3, // rotor (about y, in full turns)
+  -0.6, 0.6, T, 0.6, // floater
+  -0.3, 0.3, 0.3, 0.3, // speaker
+  -1.2, 1.2, 0.8, 1, // flow: hair, capes, flames
+  -0.7, 0.7, 0.9, 0.9, // claw
+  -0.8, 0.8, 0.7, 0.9, // crawler leg
 ]);
+if (JOINT_LIMITS.length !== FAMILY_COUNT * 4 || FAMILIES.length !== FAMILY_COUNT - 1 || F_CRAWLER !== FAMILY_COUNT - 1) throw new Error('model3d-rig: a bone family without joint limits');
 
 /**
  * The live offset of bone `d` into `o` ({ rx, ry, rz, tx, ty, tz, spin }):
@@ -1060,7 +1254,7 @@ const JOINT_LIMITS = new Float64Array([
  * beats, k a multiple of 1/16 so the phase's 4608-beat wrap never jumps),
  * so a 174 BPM track moves at 174 BPM; with no beat count the phase runs
  * on time and the tempo factor (evaluateRig), so idle motion goes on. Only
- * the rings' turn runs on time.
+ * the spinning parts' turn (rings, gears, wheels, rotors) runs on time.
  */
 function liveOffset(d, m, o, p, sc, index) {
   zeroOffset(o);
@@ -1083,11 +1277,19 @@ function liveOffset(d, m, o, p, sc, index) {
     ARG[ARG_W] = m.calm * ARG[ARG_SECTION];
     lerpOffset(o, p);
   }
-  // Scaled by the energy and held within the family's limits (NaN: 0), inline.
+  // Scaled by the energy and held within the family's limits (NaN: 0), inline;
+  // a spinning part's turn axis wraps instead (a full turn, never scaled).
   const a = m.amp;
   const at = d.fam * 4;
-  let v = o.rz * a;
-  o.rz = v === v ? Math.max(-JOINT_LIMITS[at + 3], Math.min(JOINT_LIMITS[at + 3], v)) : 0;
+  const axis = o.spin ? d.spinAxis : -1;
+  let v = 0;
+  if (axis === 2) {
+    v = o.rz % TAU;
+    o.rz = v === v ? v : 0;
+  } else {
+    v = o.rz * a;
+    o.rz = v === v ? Math.max(-JOINT_LIMITS[at + 3], Math.min(JOINT_LIMITS[at + 3], v)) : 0;
+  }
   if (!o.spin) {
     v = o.rx * a;
     o.rx = v === v ? Math.max(JOINT_LIMITS[at], Math.min(JOINT_LIMITS[at + 1], v)) : 0;
@@ -1293,7 +1495,7 @@ function scratchFor(rig) {
       music: {
         bass: 0, mid: 0, high: 0, level: 0, kick: 0, snare: 0, hat: 0, thump: 0, time: 0, phase: 0, amp: 1,
         onBeat: 0, bounce: 0, pop: 0, snapA: 0, snapB: 0, sway: 0, g1: 0, c1: 0, gh: 0, ch: 0,
-        liftH: 0, dropH: 0, lift1: 0, drop1: 0,
+        liftH: 0, dropH: 0, lift1: 0, drop1: 0, blink: 0,
         pool: LIVE_ROUTINES, routine: 0, buildAmount: 0, build: 0, drop: 0, calm: 0,
       },
       raw: new Float64Array(8), // this frame's bass, mid, high, level, kick, snare, hat, thump
@@ -1466,6 +1668,9 @@ export function evaluateRig(rig, {
   x = Math.max(0, -music.sway); music.dropH = x * x * (1.5 - 0.5 * x * x);
   x = Math.max(0, sin1); music.lift1 = x * x * (1.5 - 0.5 * x * x);
   x = Math.max(0, -sin1); music.drop1 = x * x * (1.5 - 0.5 * x * x);
+  // The eyelids' blink: the 32nd power of the top of an 8-beat cosine, a
+  // quick smooth close and open on every eighth beat, open the rest.
+  x = Math.max(0, Math.cos(music.phase * 0.25)); x *= x; x *= x; x *= x; x *= x; music.blink = x * x;
   ARG[ARG_BEAT] = beatNow;
   const pool = used === 'hardstyle' ? HARDSTYLE_ROUTINES : LIVE_ROUTINES;
   music.pool = pool;
@@ -1538,7 +1743,7 @@ export function evaluateRig(rig, {
   for (let index = 0; index < rig.bones.length; index += 1) {
     const bone = rig.bones[index];
     const d = descriptors[index];
-    if (d.fam === F_RING) turnRing(d, sc, index);
+    if (d.spinAxis >= 0) turnRing(d, sc, index);
     t[0] = bone.t[0]; t[1] = bone.t[1]; t[2] = bone.t[2];
     r[0] = bone.r[0]; r[1] = bone.r[1]; r[2] = bone.r[2]; r[3] = bone.r[3];
     s[0] = bone.s[0]; s[1] = bone.s[1]; s[2] = bone.s[2];
@@ -1575,10 +1780,11 @@ export function evaluateRig(rig, {
   return out;
 }
 
-/** Ring bone `index` turned on by ARG[ARG_STEP] seconds at ARG[ARG_SURGE]
- *  (no step, negative: the time alone sets the turn). */
+/** Spinning bone `index` (a ring, gear, disc, wheel or rotor) turned on by
+ *  ARG[ARG_STEP] seconds at its rate times ARG[ARG_SURGE] (no step,
+ *  negative: the time alone sets the turn). */
 function turnRing(d, sc, index) {
-  const speed = (0.7 + 0.35 * d.n) * ARG[ARG_SURGE];
+  const speed = d.rate * ARG[ARG_SURGE];
   const step = ARG[ARG_STEP];
   sc.spin[index] = step >= 0 ? (sc.spin[index] + step * speed) % TAU : (sc.music.time * speed) % TAU;
 }
@@ -1614,7 +1820,7 @@ function applyLive(d, sc, index) {
   if (offset.rx || offset.ry || offset.rz) {
     ARG[ARG_RX] = offset.spin ? offset.rx : offset.rx * weight;
     ARG[ARG_RY] = offset.spin ? offset.ry : offset.ry * weight;
-    ARG[ARG_RZ] = offset.rz * weight;
+    ARG[ARG_RZ] = offset.spin && d.spinAxis === 2 ? offset.rz : offset.rz * weight;
     quatFromArgs(q);
     quatMultiply(q2, r, q);
     r[0] = q2[0]; r[1] = q2[1]; r[2] = q2[2]; r[3] = q2[3];

@@ -31,11 +31,13 @@ import {
 import { BUILTIN_3D_MODELS } from './model3d-builtin.js';
 import { MODEL3D_BASE_SCALE, createModel3dRenderer } from './model3d-renderer.js';
 import {
-  isBundledModel3d, loadLocalModel3dFile, loadModel3dMesh, MODEL3D_CACHE_MAX, MODEL3D_PACK_MAX_MODELS, searchModels3d,
+  formatModel3dFolder, isBundledModel3d, isDownloadedPackModel3d, loadLocalModel3dFile, loadModel3dMesh, MODEL3D_CACHE_MAX, MODEL3D_PACK_MAX_MODELS,
+  model3dFolderOf, searchModels3d,
 } from './model3d-search.js';
 import {
   MODEL3D_TEXT, buildModel3dPanel, model3dSummary, showModel3dPanel, wireModel3dPanel,
 } from './model3d-panel.js';
+import { createModel3dPacksDrawer } from './model3d-packs-panel.js';
 
 /** How long a failed search waits before Free-Flow asks again (ms). */
 export const MODEL3D_SEARCH_RETRY_MS = 30000;
@@ -50,6 +52,65 @@ export const MODEL3D_FALLBACK_MAX = 3;
 export const MODEL3D_SWAP_WAIT_MS = 4000;
 /** Seconds a bar is taken to last when the music gives no bar clock. */
 const FALLBACK_BAR_S = 2;
+
+/** The Folders pill for My 3D Folder's own top-level files (shown beside
+ *  its subfolders). */
+export const MODEL3D_ROOT_FOLDER = '__root__';
+
+/** Which sources in `list` currently have folder-grouped models (My 3D Folder
+ *  subfolders and/or downloaded Built-in packs). */
+function folderGroupedSources(list) {
+  let userPack = false;
+  let builtin = false;
+  for (const card of Array.isArray(list) ? list : []) {
+    const folder = model3dFolderOf(card);
+    if (!folder) continue;
+    if (card.source === 'user-pack') userPack = true;
+    else if (isDownloadedPackModel3d(card)) builtin = true;
+  }
+  return { userPack, builtin };
+}
+
+/** Whether `card` belongs to `chosen` folder ('' for All) among the
+ *  folder-grouped sources in `grouped`. Sources without folders stay as is. */
+function cardInFolder(card, chosen, grouped) {
+  if (!chosen) return true;
+  const participates = (grouped.userPack && card?.source === 'user-pack')
+    || (grouped.builtin && card?.source === 'builtin');
+  if (!participates) return true;
+  const folder = model3dFolderOf(card);
+  return chosen === MODEL3D_ROOT_FOLDER ? folder === '' : folder === chosen;
+}
+
+/** Folder pills for `list` (My 3D Folder subfolders and/or downloaded Built-in
+ *  packs): [{ id, label, count }] by label, then non-folder models of those
+ *  grouped sources when there are both; none while no folders exist. */
+export function model3dFolders(list) {
+  const grouped = folderGroupedSources(list);
+  if (!grouped.userPack && !grouped.builtin) return [];
+  const counts = new Map();
+  let topUser = 0;
+  let topBuiltin = 0;
+  for (const card of Array.isArray(list) ? list : []) {
+    const isUser = grouped.userPack && card?.source === 'user-pack';
+    const isBuiltin = grouped.builtin && card?.source === 'builtin';
+    if (!isUser && !isBuiltin) continue;
+    const folder = model3dFolderOf(card);
+    if (folder) counts.set(folder, (counts.get(folder) || 0) + 1);
+    else if (isUser) topUser += 1;
+    else topBuiltin += 1;
+  }
+  if (!counts.size) return [];
+  const folders = [...counts].map(([id, count]) => ({ id, label: formatModel3dFolder(id) || id, count }));
+  const order = (folder) => folder.label.toLowerCase();
+  folders.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+  const top = topUser + topBuiltin;
+  if (top) {
+    const label = topUser === 0 ? MODEL3D_TEXT.folderBuiltinRoot : MODEL3D_TEXT.folderRoot;
+    folders.push({ id: MODEL3D_ROOT_FOLDER, label, count: top });
+  }
+  return folders;
+}
 
 /** Active rig modes rolled by Rig motion Shuffle (keeps dancers moving, never Static). */
 const RIG_MODE_SHUFFLE_POOL = Object.freeze(VISUALIZER_3D_RIG_MODES.filter((id) => id !== 'static'));
@@ -104,7 +165,8 @@ function compactModel(card) {
  *        room: asked again when a model that took a while to load is about to
  *        take the place of the one shown (none: it waits, swapped on a frame with room)
  * @param {object} [options.deps]  searchModels3d, loadModel3dMesh,
- *        loadLocalModel3dFile, createModel3dRenderer (tests)
+ *        loadLocalModel3dFile, createModel3dRenderer, packsDeps (the 3D
+ *        Model Packs drawer's request and timers: model3d-packs-panel.js) (tests)
  */
 export function createModel3dController({
   el,
@@ -176,10 +238,18 @@ export function createModel3dController({
     applyBlend();
   }
 
+  // Every model the last search gave (allResults) and those shown and
+  // played: all of them, or only My 3D Folder's userPackFolder ('' for all,
+  // MODEL3D_ROOT_FOLDER for its top-level files, else a folder path) with
+  // the other sources' models.
+  let allResults = [];
   let results = [];
   let queue = [];
-  // My 3D Folder: how many models it has (null until read) and how many of
-  // them the last search or refill gave Free-Flow (the query and Hide narrow it).
+  let userPackFolder = '';
+  let userPackFolders = [];
+  // Built-in and My 3D Folder totals (null until read) and how many My 3D
+  // Folder models the last search or refill gave Free-Flow.
+  let builtinTotal = null;
   let userPackTotal = null;
   let userPackReady = 0;
   let savedAt = -1;
@@ -229,7 +299,14 @@ export function createModel3dController({
     try { return Boolean(conductor?.deferLayer?.('model3d')); } catch (_) { return false; }
   };
 
-  const panel = buildModel3dPanel({ el, selectField, checkField, section });
+  // Get 3D Packs: asks nothing until opened; a pack installed or removed
+  // shows in Built-in at once (packsChanged).
+  const packsDrawer = createModel3dPacksDrawer({
+    el, listen, deps: deps.packsDeps, onPacksChanged: (change) => packsChanged(change),
+  });
+  const panel = buildModel3dPanel({
+    el, selectField, checkField, section, packsDrawer,
+  });
 
   /* ---- Saving ---- */
   let syncingSettings = false;
@@ -354,10 +431,20 @@ export function createModel3dController({
   /** Built-in forms may stand in (first paint, a failed download) only
    *  while Built-in is one of the "Search in" sources. */
   const builtinsChosen = () => sources.includes('builtin') && builtins().length > 0;
-  /** A form made from maths (made at once, never downloaded; not a bundled .glb). */
-  const isForm = (card) => card?.source === 'builtin' && !isBundledModel3d(card);
+  /** A form made from maths (made at once, never downloaded; not a bundled or downloaded pack .glb). */
+  const isForm = (card) => card?.source === 'builtin' && !isBundledModel3d(card) && !isDownloadedPackModel3d(card);
   /** True while Free-Flow supplies models (either chosen, or My 3D Models is empty). */
   const useSearchPool = () => pool !== 'saved' || !savedPlayable().length;
+  /** `list` (a search's answer) becomes the results: the folders counted
+   *  from all of it, the chosen one kept while it is still there. */
+  function setResults(list) {
+    allResults = list;
+    userPackFolders = (sources.includes('user-pack') || sources.includes('builtin')) ? model3dFolders(allResults) : [];
+    if (userPackFolder && !userPackFolders.some((folder) => folder.id === userPackFolder)) userPackFolder = '';
+    const grouped = folderGroupedSources(allResults);
+    results = userPackFolder ? allResults.filter((card) => cardInFolder(card, userPackFolder, grouped)) : allResults;
+    countUserPack(results);
+  }
   /** The next card of Free-Flow's queue other than `skip` (taken off it). */
   function nextQueued(skip) {
     while (queue.length) {
@@ -496,32 +583,43 @@ export function createModel3dController({
     return pending?.then(() => (token === loadToken && on && !destroyed && canPlay() && queue.length ? nextModel({ automatic }) : false)) ?? Promise.resolve(false);
   }
 
-  /** With My 3D Folder chosen every one of its models is asked for (each
-   *  outside site is still asked for few: model3d-search.js). `counted`
-   *  receives the folder's model count. */
-  function searchOptions(signal, counted) {
+  /** With Built-in or My 3D Folder chosen every one of its models is asked
+   *  for (each outside site is still asked for few: model3d-search.js). */
+  function searchOptions(signal, onUserPackTotal, onBuiltinTotal) {
     return {
       sources: sources.slice(),
       query,
       hidden: hidden.slice(),
-      limit: sources.includes('user-pack') ? MODEL3D_PACK_MAX_MODELS : 24,
+      limit: sources.includes('user-pack') || sources.includes('builtin') ? MODEL3D_PACK_MAX_MODELS : 24,
       signal,
-      onUserPackTotal: counted,
+      onUserPackTotal,
+      onBuiltinTotal,
     };
   }
   /** Whether `controller` is still the search or refill running. */
   const isCurrent = (controller) => controller === searchAbort || controller === refillAbort;
-  /** The search options for `controller`, its folder count kept while it is current. */
+  /** The search options for `controller`, keeping live counts while current. */
   function countedOptions(controller) {
-    let reported = false;
+    let userReported = false;
+    let builtinReported = false;
     return {
-      options: searchOptions(controller.signal, (count) => {
-        if (isCurrent(controller) && !destroyed && Number.isInteger(count) && count >= 0) {
-          reported = true;
-          userPackTotal = count;
-        }
-      }),
-      reported: () => reported,
+      options: searchOptions(
+        controller.signal,
+        (count) => {
+          if (isCurrent(controller) && !destroyed && Number.isInteger(count) && count >= 0) {
+            userReported = true;
+            userPackTotal = count;
+          }
+        },
+        (count) => {
+          if (isCurrent(controller) && !destroyed && Number.isInteger(count) && count >= 0) {
+            builtinReported = true;
+            builtinTotal = count;
+          }
+        },
+      ),
+      userReported: () => userReported,
+      builtinReported: () => builtinReported,
     };
   }
   /** Notes how many My 3D Folder models `list` (a search's answer) gives Free-Flow. */
@@ -541,11 +639,19 @@ export function createModel3dController({
       .then(() => (refillAbort === controller && !destroyed ? searchFn({ ...counted.options, deps: deps.searchDeps }) : []))
       .then((list) => {
         if (refillAbort !== controller || destroyed) return false;
-        if (sources.includes('user-pack') && !counted.reported()) userPackTotal = null;
-        const found = (Array.isArray(list) ? list : []).filter((card) => !isHidden(card.id));
+        if (sources.includes('user-pack') && !counted.userReported()) userPackTotal = null;
+        if (sources.includes('builtin') && !counted.builtinReported()) builtinTotal = null;
+        let found = (Array.isArray(list) ? list : []).filter((card) => !isHidden(card.id));
+        // Nothing listed yet (on with the saved sources, or only local files),
+        // or the chosen folder vanished on disk: refresh the list and folders.
+        const localCards = allResults.filter((card) => card.source === 'local');
+        const groupedFound = folderGroupedSources(found);
+        const folderGone = Boolean(userPackFolder && (sources.includes('user-pack') || sources.includes('builtin'))
+          && (groupedFound.userPack || groupedFound.builtin)
+          && !model3dFolders(found).some((folder) => folder.id === userPackFolder));
+        if (!allResults.some((card) => card.source !== 'local') || folderGone) setResults([...localCards, ...found]);
+        found = userPackFolder ? found.filter((card) => cardInFolder(card, userPackFolder, groupedFound)) : found;
         countUserPack(found);
-        // Nothing listed yet (on with the saved sources): the list shows them too.
-        if (!results.length) results = found;
         const fresh = found.filter((card) => card.id !== active?.id);
         queue = shuffled(fresh, random);
         if (!fresh.length) refillRetryAt = clock() + MODEL3D_SEARCH_RETRY_MS;
@@ -804,10 +910,14 @@ export function createModel3dController({
     if (loading && loadingSource !== 'local' && !sources.includes(loadingSource)
       && !(pool === 'saved' && savedPlayable().some((card) => card.id === loading.id))) cancelLoad();
     cancelSearches();
+    allResults = [];
     results = [];
     queue = [];
+    builtinTotal = null;
     userPackTotal = null;
     userPackReady = 0;
+    userPackFolders = [];
+    if (!sources.includes('user-pack') && !sources.includes('builtin')) userPackFolder = '';
     searchNote = '';
     refillRetryAt = -Infinity;
     persist({ visualizer3dSources: sources.slice() });
@@ -836,6 +946,29 @@ export function createModel3dController({
       setSources(sources.filter((other) => other !== id), { refresh: true });
     } else setSources([...sources, id], { refresh: true });
   }
+  /** The Folders pill `id` ('' for All): the list and Free-Flow keep only
+   *  that folder's models (no new search). */
+  function setUserPackFolder(id) {
+    if (destroyed) return;
+    if (!sources.includes('user-pack') && !sources.includes('builtin')) {
+      userPackFolder = '';
+      userPackFolders = [];
+      render();
+      return;
+    }
+    const next = typeof id === 'string' && userPackFolders.some((folder) => folder.id === id) ? id : '';
+    if (next === userPackFolder) {
+      render();
+      return;
+    }
+    userPackFolder = next;
+    const grouped = folderGroupedSources(allResults);
+    results = next ? allResults.filter((card) => cardInFolder(card, next, grouped)) : allResults;
+    countUserPack(results);
+    queue = shuffled(results, random);
+    refillRetryAt = -Infinity;
+    render();
+  }
   /** Searches `words` in the chosen sources; the answers are listed and
    *  become Free-Flow's models. */
   function search(words) {
@@ -854,9 +987,9 @@ export function createModel3dController({
       .then(() => (searchAbort === controller && !destroyed ? searchFn({ ...counted.options, deps: deps.searchDeps }) : results))
       .then((list) => {
         if (searchAbort !== controller || destroyed) return results;
-        if (sources.includes('user-pack') && !counted.reported()) userPackTotal = null;
-        results = (Array.isArray(list) ? list : []).filter((card) => !isHidden(card.id));
-        countUserPack(results);
+        if (sources.includes('user-pack') && !counted.userReported()) userPackTotal = null;
+        if (sources.includes('builtin') && !counted.builtinReported()) builtinTotal = null;
+        setResults((Array.isArray(list) ? list : []).filter((card) => !isHidden(card.id)));
         searchNote = results.length ? '' : 'noResults';
         queue = shuffled(results, random);
         refillRetryAt = results.length ? -Infinity : clock() + MODEL3D_SEARCH_RETRY_MS;
@@ -876,6 +1009,38 @@ export function createModel3dController({
         }
         render();
       });
+  }
+  /** Downloaded Built-in packs changed on disk: searched again while playing,
+   *  else the listing is dropped so the next search or refill reads afresh. */
+  function rereadBuiltinPacks() {
+    if (destroyed || !sources.includes('builtin')) return;
+    if (on && canPlay()) {
+      search(query);
+      return;
+    }
+    cancelSearches();
+    allResults = [];
+    results = [];
+    queue = [];
+    builtinTotal = null;
+    userPackTotal = null;
+    userPackReady = 0;
+    userPackFolders = [];
+    searchNote = '';
+    refillRetryAt = -Infinity;
+    refill();
+    render();
+  }
+  /** A 3D pack was installed or removed (the Get 3D Packs drawer). An
+   *  installed one turns Built-in on when it was off, so the new pack's
+   *  models, Built-in (N) count and Folders pill show at once. */
+  function packsChanged({ action } = {}) {
+    if (destroyed) return;
+    if (action === 'installed' && !sources.includes('builtin')) {
+      setSources([...sources, 'builtin'], { refresh: true });
+      return;
+    }
+    if (action === 'installed' || action === 'removed') rereadBuiltinPacks();
   }
   /** Shows `card` now (the overlays come on first). */
   function playCard(card) {
@@ -930,8 +1095,7 @@ export function createModel3dController({
       saveSaved();
     }
     queue = queue.filter((card) => card.id !== id);
-    results = results.filter((card) => card.id !== id);
-    countUserPack(results);
+    setResults(allResults.filter((card) => card.id !== id));
     render();
     return nextModel();
   }
@@ -959,9 +1123,9 @@ export function createModel3dController({
           hidden = hidden.filter((id) => id !== card.id);
           saveHidden();
         }
-        const others = results.filter((item) => item.source !== 'local');
-        const recent = results.filter((item) => item.source === 'local' && item.id !== card.id).slice(0, MODEL3D_CACHE_MAX - 1);
-        results = [card, ...recent, ...others];
+        const others = allResults.filter((item) => item.source !== 'local');
+        const recent = allResults.filter((item) => item.source === 'local' && item.id !== card.id).slice(0, MODEL3D_CACHE_MAX - 1);
+        setResults([card, ...recent, ...others]);
         return playCard(card);
       }, () => {
         if (destroyed || token !== loadToken) return false;
@@ -983,10 +1147,13 @@ export function createModel3dController({
         query = settings.visualizer3dQuery;
         panel.input.value = query;
         cancelSearches();
+        allResults = [];
         results = [];
         queue = [];
+        builtinTotal = null;
         userPackTotal = null;
         userPackReady = 0;
+        userPackFolders = [];
         searchNote = '';
         refillRetryAt = -Infinity;
       }
@@ -997,9 +1164,8 @@ export function createModel3dController({
       hidden = settings.visualizer3dHidden;
       if (loading && isHidden(loading.id)) cancelLoad();
       if (active && isHidden(active.id)) clearActive();
-      results = results.filter((card) => !isHidden(card.id));
+      setResults(allResults.filter((card) => !isHidden(card.id)));
       queue = queue.filter((card) => !isHidden(card.id));
-      countUserPack(results);
       setSources(settings.visualizer3dSources);
       setChoice('style', settings.visualizer3dStyle);
       setChoice('dance', settings.visualizer3dDance);
@@ -1054,8 +1220,11 @@ export function createModel3dController({
       sources,
       saved,
       results,
+      builtinTotal,
       userPackTotal,
       userPackReady,
+      userPackFolder,
+      userPackFolders,
       searching,
       searchNote: searchNoteText(),
       active: on ? active : null,
@@ -1080,6 +1249,7 @@ export function createModel3dController({
     rigMode: (id) => setChoice('rigMode', id),
     rigEnergy: (id) => setChoice('rigEnergy', id),
     toggleSource,
+    onUserPackFolder: setUserPackFolder,
     open: openFile,
     file: loadFile,
     search,
@@ -1095,6 +1265,7 @@ export function createModel3dController({
 
   return {
     panel,
+    packsDrawer,
     applySettings,
     stats,
     tick,
@@ -1113,6 +1284,7 @@ export function createModel3dController({
     setBrightness,
     setSources,
     toggleSource,
+    setUserPackFolder,
     search,
     next: (options) => nextModel(options),
     cancelAutomatic,
@@ -1159,7 +1331,14 @@ export function createModel3dController({
     get saved() { return saved; },
     get hidden() { return hidden; },
     get results() { return results; },
+    /** Every model of the last search (results: those of the chosen folder). */
+    get allResults() { return allResults; },
+    /** The Folders pill pressed ('' for All) and the folders to choose from. */
+    get userPackFolder() { return userPackFolder; },
+    get userPackFolders() { return userPackFolders; },
     get queue() { return queue; },
+    /** Built-in's total model count (null until read). */
+    get builtinTotal() { return builtinTotal; },
     /** My 3D Folder's model count (null until read). */
     get userPackTotal() { return userPackTotal; },
     get active() { return active; },
@@ -1174,6 +1353,7 @@ export function createModel3dController({
       cancelLoad();
       cancelSearches();
       dropRenderer();
+      packsDrawer.destroy();
       destroyed = true;
       mesh = null;
     },

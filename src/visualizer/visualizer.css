@@ -936,6 +936,7 @@ select.viz-select {
 .viz-3d-pool-note[hidden],
 .viz-3d-rig-note[hidden],
 .viz-3d-userpack-note[hidden],
+.viz-3d-folders-field[hidden],
 .viz-3d-now .viz-clip-now-head[hidden],
 .viz-3d-now button[hidden] { display: none; }
 .viz-3d-more {
@@ -957,6 +958,154 @@ select.viz-select {
 }
 .viz-3d-rig-note,
 .viz-3d-userpack-note { margin-top: -4px; color: #a7b0bc; }
+/* My 3D Folder's subfolders: a wrapping row of pills like "Search in"; a
+   long list of folders scrolls in a few rows of its own. */
+.viz-3d-folders {
+  max-height: 104px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-right: 2px;
+}
+.viz-btn.viz-3d-folder { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* The subfolder a model came from, beside its source. */
+.viz-3d-folder-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 34%;
+  background: rgba(150, 170, 255, 0.14);
+  color: #c7d2ff;
+}
+/* Get 3D Packs: the toggle beside Open, and the drawer under that row. */
+.viz-btn.viz-3d-packs-toggle[aria-expanded="true"] {
+  background: #f1f4f7;
+  color: #15161a;
+  border-color: #f1f4f7;
+  font-weight: 600;
+}
+.viz-3d-packs-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.05);
+}
+.viz-3d-packs-drawer[hidden],
+.viz-3d-packs-drawer [hidden] { display: none; }
+.viz-3d-packs-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.viz-3d-packs-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viz-3d-packs-head > .viz-btn { flex: none; }
+.viz-3d-packs-status { white-space: normal; font-size: 12px; }
+.viz-3d-packs-status.viz-3d-packs-error { color: #f0b37a; }
+.viz-3d-packs-job {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.viz-3d-packs-job-text { white-space: normal; font-size: 12px; color: #d7dde5; }
+.viz-3d-packs-job-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.viz-3d-packs-progress {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+.viz-3d-packs-progress-fill {
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #5fd4c4, #9ff3e8);
+  transition: width 0.3s ease-out;
+}
+.viz-3d-packs-job-row > .viz-btn { flex: none; }
+.viz-3d-packs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-height: 280px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-right: 2px;
+}
+.viz-3d-pack-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.22);
+}
+.viz-3d-pack-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.viz-3d-pack-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viz-3d-pack-badge {
+  background: rgba(64, 224, 208, 0.18);
+  color: #9ff3e8;
+}
+.viz-3d-pack-badge.viz-3d-pack-badge-update {
+  background: rgba(244, 202, 118, 0.18);
+  color: #f4ca76;
+}
+.viz-3d-pack-meta { margin: 0; color: #a7b0bc; font-size: 11px; }
+.viz-3d-pack-desc {
+  margin: 0;
+  color: #c9d1db;
+  font-size: 11.5px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.viz-3d-pack-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+}
+.viz-3d-pack-actions > .viz-btn:disabled,
+.viz-3d-packs-drawer .viz-btn:disabled { opacity: 0.5; cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  .viz-3d-packs-progress-fill { transition: none; }
+}
 
 /* Developer strip (Ctrl+Shift+D): what the Beat Reactor gives the scene. */
 .viz-debug {

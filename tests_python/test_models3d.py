@@ -17,6 +17,8 @@ from unittest import mock
 import worldmedia_models3d as models3d
 import worldmedia_server
 
+MAX_DEPTH = models3d.MAX_SUBDIR_DEPTH
+
 
 def glb(description: dict | None = None, padding: int = 0) -> bytes:
     """A small binary glTF: the header, a JSON chunk and `padding` bytes."""
@@ -86,7 +88,8 @@ class FolderTests(unittest.TestCase):
                  "rig": "humanoid", "animated": True, "script": "alert(1)"},
                 {"title": "Missing", "file": "missing.glb"},
                 {"title": "Escape", "file": "../secret.glb"},
-                {"title": "Folder", "file": "sub/file.glb"},
+                {"title": "Missing in a folder", "file": "sub/file.glb"},
+                {"title": "Up and out", "file": "sub/../zebra.glb"},
                 "nonsense",
             ],
         }), encoding="utf-8")
@@ -110,7 +113,7 @@ class FolderTests(unittest.TestCase):
         root = self.make()
         (root / "ok.glb").write_bytes(glb())
         self.assertEqual(models3d.safe_model3d_file(root, "ok.glb"), (root / "ok.glb").resolve())
-        for name in ("../ok.glb", "..", "sub/ok.glb", "sub\\ok.glb", "%2e%2e%2fok.glb", "ok.glb.txt", "ok.stl", ".glb", "",
+        for name in ("../ok.glb", "..", "sub\\ok.glb", "%2e%2e%2fok.glb", "ok.glb.txt", "ok.stl", ".glb", "",
                      "a" * 121 + ".glb", "ok.glb\0", "ok .glb", "C:ok.glb", "a..b.glb", "foo..glb",
                      "CON.glb", "con.glb", "NUL.glb", "nul.extra.glb", "PRN.glb", "AUX.glb", "COM1.glb", "LPT9.glb"):
             self.assertIsNone(models3d.safe_model3d_file(root, name), name)
@@ -171,24 +174,28 @@ class FolderTests(unittest.TestCase):
         with mock.patch.object(Path, "resolve", escaping_resolve):
             self.assertIsNone(models3d.safe_model3d_file(root, "ok.glb"))
 
-    def test_a_big_folder_lists_every_model_up_to_500(self) -> None:
-        self.assertEqual(models3d.MAX_MODELS, 500)
+    def test_a_big_folder_lists_every_model_up_to_max_models(self) -> None:
+        self.assertEqual(models3d.MAX_MODELS, 2000)
         root = self.make()
         model = glb()
-        for index in range(260):
+        for index in range(520):
             (root / f"model_{index:03d}.glb").write_bytes(model)
         models = models3d.build_user_models3d_manifest(root)["models"]
-        self.assertEqual(len(models), 260, "more than the old 200")
-        self.assertEqual([m["file"] for m in models], [f"model_{index:03d}.glb" for index in range(260)])
-        for index in range(260, 520):
-            (root / f"model_{index:03d}.glb").write_bytes(model)
-        models = models3d.build_user_models3d_manifest(root)["models"]
-        self.assertEqual(len(models), 500, "at most MAX_MODELS")
-        self.assertEqual(models[-1]["file"], "model_499.glb")
-        self.assertEqual(len({m["id"] for m in models}), 500)
+        self.assertEqual(len(models), 520, "more than the old 500")
+        self.assertEqual([m["file"] for m in models], [f"model_{index:03d}.glb" for index in range(520)])
+        # The cap (made small here to keep the test quick) counts subfolder models too.
+        (root / "zoo").mkdir()
+        for index in range(20):
+            (root / "zoo" / f"animal_{index:02d}.glb").write_bytes(model)
+        with mock.patch.object(models3d, "MAX_MODELS", 530):
+            models = models3d.build_user_models3d_manifest(root)["models"]
+        self.assertEqual(len(models), 530, "at most MAX_MODELS")
+        self.assertEqual(models[519]["file"], "model_519.glb", "the top folder's files come first")
+        self.assertEqual(models[-1]["file"], "zoo/animal_09.glb")
+        self.assertEqual(len({m["id"] for m in models}), 530)
 
     def test_a_manifest_of_hundreds_of_models_over_256_kb_is_read(self) -> None:
-        self.assertEqual(models3d.MAX_MANIFEST_BYTES, 1024 * 1024)
+        self.assertEqual(models3d.MAX_MANIFEST_BYTES, 2 * 1024 * 1024)
         root = self.make()
         model = glb()
         entries = []
@@ -204,10 +211,291 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(len(models), 450)
         self.assertTrue(all(m["title"].startswith("Named ") for m in models), "the manifest's titles, not the file names")
         self.assertEqual(models[449]["tags"], [f"tag{tag}" for tag in range(16)])
-        (root / "manifest.json").write_text(json.dumps({"models": entries, "notes": "n" * (1024 * 1024)}), encoding="utf-8")
+        (root / "manifest.json").write_text(json.dumps({"models": entries, "notes": "n" * (2 * 1024 * 1024)}), encoding="utf-8")
         models = models3d.build_user_models3d_manifest(root)["models"]
-        self.assertEqual(len(models), 450, "a manifest over 1 MB is ignored; the loose files still show")
+        self.assertEqual(len(models), 450, "a manifest over 2 MB is ignored; the loose files still show")
         self.assertEqual(models[0]["title"], "Model 000")
+
+
+class SubfolderTests(unittest.TestCase):
+    """Models sorted into subfolders: found, named and served; nothing outside."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name).resolve()
+        self.root = self.base / "WorldMediaWindows-data" / "models3d"
+        self.root.mkdir(parents=True)
+
+    def put(self, relative: str, body: bytes | None = None) -> Path:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(glb() if body is None else body)
+        return path
+
+    def test_subfolders_are_found_in_order_with_their_folder(self) -> None:
+        self.put("zebra.glb")
+        self.put("robot.glb")
+        self.put("aliens/alien_gray.glb", glb({"asset": {"version": "2.0"}, "skins": [{"joints": [0]}]}))
+        self.put("aliens/Alien-Blue.glb")
+        self.put("dancers/duos/club_pair.glb")
+        self.put("dancers/solo.glb")
+        self.put("My Dancers/duo_punk.glb")
+        self.put("a/b/c/d/deepest.glb")
+        self.put("a/b/c/d/e/too_deep.glb")
+        self.put(".hidden/secret.glb")
+        self.put("aliens/.hidden.glb")
+        self.put("aliens/notes.txt", b"hello")
+        self.put("aliens/fake.glb", b"not a model at all")
+        self.put("bad..dots/x.glb")
+        self.put("_under/x.glb")
+        models = models3d.build_user_models3d_manifest(self.root)["models"]
+        self.assertEqual([m["file"] for m in models], [
+            "robot.glb", "zebra.glb",
+            "a/b/c/d/deepest.glb",
+            "aliens/Alien-Blue.glb", "aliens/alien_gray.glb",
+            "dancers/solo.glb", "dancers/duos/club_pair.glb",
+            "My Dancers/duo_punk.glb",
+        ])
+        by_file = {m["file"]: m for m in models}
+        self.assertEqual(by_file["robot.glb"], {
+            "id": "user3d:robot.glb", "title": "Robot", "file": "robot.glb", "tags": [], "animated": False,
+        }, "a top-folder model has no folder field")
+        self.assertEqual(by_file["aliens/alien_gray.glb"], {
+            "id": "user3d:aliens/alien_gray.glb", "title": "Alien Gray", "file": "aliens/alien_gray.glb", "tags": [],
+            "animated": True, "folder": "aliens",
+        })
+        self.assertEqual(by_file["dancers/duos/club_pair.glb"]["folder"], "dancers/duos")
+        self.assertEqual(by_file["dancers/duos/club_pair.glb"]["title"], "Club Pair", "the title is the file name alone")
+        self.assertEqual(by_file["My Dancers/duo_punk.glb"]["folder"], "My Dancers")
+        self.assertEqual(by_file["a/b/c/d/deepest.glb"]["folder"], "a/b/c/d")
+        for relative in ("aliens/alien_gray.glb", "My Dancers/duo_punk.glb", "a/b/c/d/deepest.glb"):
+            self.assertEqual(models3d.safe_model3d_file(self.root, relative), (self.root / relative).resolve(), relative)
+        self.assertIsNone(models3d.safe_model3d_file(self.root, "a/b/c/d/e/too_deep.glb"), "deeper than MAX_SUBDIR_DEPTH")
+        self.assertIsNone(models3d.safe_model3d_file(self.root, ".hidden/secret.glb"))
+        self.assertIsNone(models3d.safe_model3d_file(self.root, "aliens/fake.glb"))
+        self.assertIsNone(models3d.safe_model3d_file(self.root, "aliens"), "a folder is not a model")
+        self.assertIsNone(models3d.safe_model3d_file(self.root, "robot.glb/x.glb"), "a file is not a folder")
+
+    def test_paths_are_strict(self) -> None:
+        self.put("sub/ok.glb")
+        self.put("ok.glb")
+        self.assertEqual(MAX_DEPTH, 4)
+        for name in ("sub/ok.glb", "My Dancers/ok.glb", "a/b/c/d/ok.glb", "x.y/ok.glb", "A1 b_c-d.e/ok.glb", "f" * 60 + "/ok.glb"):
+            self.assertTrue(models3d.valid_model3d_name(name), name)
+        for name in (
+            "../ok.glb", "sub/../ok.glb", "sub/..", "sub\\ok.glb", "%2e%2e%2fok.glb", "sub/%2e%2e/ok.glb", "sub%2fok.glb",
+            "My%20Dancers/ok.glb", "/ok.glb", "sub/", "sub//ok.glb", ".hidden/ok.glb", "_sub/ok.glb", " sub/ok.glb", "sub /ok.glb",
+            "sub./ok.glb", "a..b/ok.glb", "CON/ok.glb", "con.d/ok.glb", "nul /ok.glb", "LPT1/ok.glb", "sub/CON.glb", "sub/ok .glb",
+            "sub/.ok.glb", "a/b/c/d/e/ok.glb", "f" * 61 + "/ok.glb", "sub\x00/ok.glb", "sub\n/ok.glb", "sub\t/ok.glb", "C:/ok.glb",
+            "sub:x/ok.glb", "sub/ok.glb/", "/".join(["d" * 58] * 4) + "/ok.glb", None, 7,
+        ):
+            self.assertFalse(models3d.valid_model3d_name(name), repr(name))
+            if isinstance(name, str):
+                self.assertIsNone(models3d.safe_model3d_file(self.root, name), repr(name))
+
+    def test_a_manifest_may_name_subfolder_models(self) -> None:
+        self.put("aliens/alien_gray.glb")
+        self.put("robot.glb")
+        (self.root / "manifest.json").write_text(json.dumps({"models": [
+            {"file": "aliens/alien_gray.glb", "title": "The Gray One", "tags": ["alien"]},
+            {"file": "aliens/missing.glb", "title": "Missing"},
+            {"file": "aliens/../robot.glb", "title": "Escape"},
+            {"file": "ALIENS/ALIEN_GRAY.GLB", "title": "Again"},
+        ]}), encoding="utf-8")
+        models = models3d.build_user_models3d_manifest(self.root)["models"]
+        self.assertEqual(models[0], {
+            "id": "user3d:aliens/alien_gray.glb", "title": "The Gray One", "file": "aliens/alien_gray.glb", "tags": ["alien"],
+            "animated": False, "folder": "aliens",
+        })
+        self.assertEqual([m["file"] for m in models], ["aliens/alien_gray.glb", "robot.glb"], "each model once")
+
+    def test_linked_subfolders_and_files_are_refused(self) -> None:
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "secret.glb").write_bytes(glb())
+        inside = self.put("real/inside.glb")
+        try:
+            os.symlink(outside, self.root / "linked", target_is_directory=True)
+            os.symlink(self.root / "real", self.root / "alias", target_is_directory=True)
+            os.symlink(inside, self.root / "real" / "alias.glb")
+        except (OSError, NotImplementedError):
+            self.skipTest("symbolic links are not available here")
+        self.assertIsNone(models3d.safe_model3d_file(self.root, "linked/secret.glb"))
+        self.assertIsNone(models3d.safe_model3d_file(self.root, "alias/inside.glb"), "a link inside is refused too")
+        self.assertIsNone(models3d.safe_model3d_file(self.root, "real/alias.glb"))
+        self.assertEqual([m["file"] for m in models3d.build_user_models3d_manifest(self.root)["models"]], ["real/inside.glb"])
+
+    def test_a_linked_or_junction_subfolder_is_refused_without_real_links(self) -> None:
+        # The same checks where this computer cannot make links or junctions.
+        self.put("aliens/alien_gray.glb")
+        self.assertIsNotNone(models3d.safe_model3d_file(self.root, "aliens/alien_gray.glb"))
+        real_lstat = os.lstat
+
+        def faked(extra: dict | None, mode: int | None):
+            def fake_lstat(path, *args, **kwargs):
+                info = real_lstat(path, *args, **kwargs)
+                if Path(path).name == "aliens":
+                    values = list(info)
+                    if mode is not None:
+                        values[0] = mode
+                    return os.stat_result(values, extra or {})
+                return info
+            return fake_lstat
+
+        cases = (
+            ("a symbolic link", None, stat.S_IFLNK | 0o777),
+            ("a junction", {"st_reparse_tag": 0xA0000003}, None),
+            ("not a folder", None, stat.S_IFREG | 0o644),
+        )
+        for label, extra, mode in cases:
+            with mock.patch.object(models3d.os, "lstat", faked(extra, mode)):
+                self.assertIsNone(models3d.safe_model3d_file(self.root, "aliens/alien_gray.glb"), label)
+                self.assertEqual(models3d.build_user_models3d_manifest(self.root)["models"], [], label)
+        outside = self.base / "elsewhere"
+        outside.mkdir()
+        real_resolve = Path.resolve
+
+        def escaping_resolve(path, *args, **kwargs):
+            return outside if path.name == "aliens" else real_resolve(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "resolve", escaping_resolve):
+            self.assertIsNone(models3d.safe_model3d_file(self.root, "aliens/alien_gray.glb"), "a folder resolving outside")
+        # A junction / name-surrogate reparse point on a .glb file or manifest.json is refused too.
+        (self.root / "manifest.json").write_text(json.dumps({"models": [{"file": "aliens/alien_gray.glb", "title": "From Manifest"}]}), encoding="utf-8")
+
+        def surrogate_on(target_name: str):
+            def fake_lstat(path, *args, **kwargs):
+                info = real_lstat(path, *args, **kwargs)
+                if Path(path).name == target_name:
+                    return os.stat_result(list(info), {"st_reparse_tag": 0xA000000C})
+                return info
+            return fake_lstat
+
+        with mock.patch.object(models3d.os, "lstat", surrogate_on("alien_gray.glb")):
+            self.assertIsNone(models3d.safe_model3d_file(self.root, "aliens/alien_gray.glb"), "file junction")
+            self.assertEqual(models3d.build_user_models3d_manifest(self.root)["models"], [], "file junction unlisted")
+        with mock.patch.object(models3d.os, "lstat", surrogate_on("manifest.json")):
+            models = models3d.build_user_models3d_manifest(self.root)["models"]
+            self.assertEqual(len(models), 1)
+            self.assertEqual(models[0]["title"], "Alien Gray", "junction manifest.json is ignored")
+        # A models_dir that is a regular file is refused cleanly.
+        not_a_dir = self.base / "plain.txt"
+        not_a_dir.write_text("hi", encoding="utf-8")
+        self.assertIsNone(models3d.safe_model3d_file(not_a_dir, "aliens/alien_gray.glb"))
+
+    def test_a_subfolder_manifest_names_only_its_own_models_with_titles_and_tags(self) -> None:
+        self.put("root.glb")
+        self.put("other/x.glb")
+        self.put("aaa_showcase/aaa_head_demon_skull.glb")
+        self.put("aaa_showcase/loose_one.glb")
+        self.put("aaa_showcase/sub/deep.glb")
+        (self.root / "aaa_showcase" / "manifest.json").write_text(json.dumps({"models": [
+            {"file": "../root.glb", "title": "Escaped"},
+            {"file": "..\\root.glb", "title": "Escaped Backslash"},
+            {"file": "other/x.glb", "title": "Cross Folder"},
+            {"file": "aaa_showcase/aaa_head_demon_skull.glb", "title": "Prefixed"},
+            {"file": "sub/deep.glb", "title": "Nested"},
+            {"file": "missing.glb", "title": "Missing"},
+            {"file": "/root.glb", "title": "Absolute"},
+            {"file": "C:root.glb", "title": "Drive"},
+            {"file": "aaa_head_demon_skull.glb", "title": "  Demon   Skull ", "tags": ["Horror", "head", "bad/tag", 7],
+             "animated": True, "rig": "mixamo", "extra": "dropped"},
+        ]}), encoding="utf-8")
+        models = models3d.build_user_models3d_manifest(self.root)["models"]
+        self.assertEqual([m["file"] for m in models], [
+            "root.glb", "aaa_showcase/aaa_head_demon_skull.glb", "aaa_showcase/loose_one.glb",
+            "aaa_showcase/sub/deep.glb", "other/x.glb",
+        ])
+        self.assertEqual(models[1], {
+            "id": "user3d:aaa_showcase/aaa_head_demon_skull.glb", "title": "Demon Skull",
+            "file": "aaa_showcase/aaa_head_demon_skull.glb", "tags": ["horror", "head"], "animated": True,
+            "folder": "aaa_showcase", "rig": "mixamo",
+        })
+        by_file = {m["file"]: m for m in models}
+        self.assertEqual(by_file["root.glb"]["title"], "Root", "../ cannot name a file above the folder")
+        self.assertEqual(by_file["other/x.glb"]["title"], "X", "another folder's file cannot be named")
+        self.assertEqual(by_file["aaa_showcase/sub/deep.glb"]["title"], "Deep", "only plain names in the folder")
+        self.assertEqual(by_file["aaa_showcase/loose_one.glb"]["title"], "Loose One")
+        self.assertEqual(by_file["aaa_showcase/loose_one.glb"]["folder"], "aaa_showcase")
+
+    def test_the_top_manifest_wins_over_a_subfolder_manifest(self) -> None:
+        self.put("packs/robot.glb")
+        self.put("packs/alien.glb")
+        (self.root / "manifest.json").write_text(json.dumps({"models": [
+            {"file": "packs/robot.glb", "title": "From Top", "tags": ["top"]},
+        ]}), encoding="utf-8")
+        (self.root / "packs" / "manifest.json").write_text(json.dumps({"models": [
+            {"file": "robot.glb", "title": "From Pack", "tags": ["pack"]},
+            {"file": "alien.glb", "title": "Pack Alien", "tags": ["pack"]},
+            {"file": "alien.glb", "title": "Second Alien"},
+        ]}), encoding="utf-8")
+        models = models3d.build_user_models3d_manifest(self.root)["models"]
+        self.assertEqual([(m["file"], m["title"], m["tags"]) for m in models], [
+            ("packs/robot.glb", "From Top", ["top"]),
+            ("packs/alien.glb", "Pack Alien", ["pack"]),
+        ])
+
+    def test_a_broken_hidden_or_linked_subfolder_manifest_is_ignored(self) -> None:
+        self.put("packs/robot.glb")
+        self.put(".hidden/secret.glb")
+        manifest = self.root / "packs" / "manifest.json"
+        (self.root / ".hidden" / "manifest.json").write_text(
+            json.dumps({"models": [{"file": "secret.glb", "title": "Secret"}]}), encoding="utf-8")
+        def listed() -> list:
+            return [(m["file"], m["title"]) for m in models3d.build_user_models3d_manifest(self.root)["models"]]
+
+        manifest.write_text("{not json", encoding="utf-8")
+        self.assertEqual(listed(), [("packs/robot.glb", "Robot")])
+        manifest.write_text(json.dumps({"models": [{"file": "robot.glb", "title": "Named"}]}), encoding="utf-8")
+        self.assertEqual(listed(), [("packs/robot.glb", "Named")])
+        with mock.patch.object(models3d, "MAX_MANIFEST_BYTES", 8):
+            self.assertEqual(listed(), [("packs/robot.glb", "Robot")], "an oversized manifest is ignored")
+        real_lstat = os.lstat
+
+        def surrogate_manifest(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            if Path(path).name == "manifest.json" and Path(path).parent.name == "packs":
+                return os.stat_result(list(info), {"st_reparse_tag": 0xA000000C})
+            return info
+
+        with mock.patch.object(models3d.os, "lstat", surrogate_manifest):
+            self.assertEqual(listed(), [("packs/robot.glb", "Robot")], "a junction manifest.json is ignored")
+        outside = self.base / "outside.json"
+        outside.write_text(json.dumps({"models": [{"file": "robot.glb", "title": "Linked"}]}), encoding="utf-8")
+        manifest.unlink()
+        try:
+            os.symlink(outside, manifest)
+        except (OSError, NotImplementedError):
+            self.skipTest("symbolic links are not available here")
+        self.assertEqual(listed(), [("packs/robot.glb", "Robot")], "a symbolic-link manifest.json is ignored")
+
+    def test_a_linked_subfolder_with_its_own_manifest_is_refused(self) -> None:
+        self.put("packs/robot.glb")
+        (self.root / "packs" / "manifest.json").write_text(
+            json.dumps({"models": [{"file": "robot.glb", "title": "Named"}]}), encoding="utf-8")
+        real_lstat = os.lstat
+
+        def junction_folder(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            if Path(path).name == "packs":
+                return os.stat_result(list(info), {"st_reparse_tag": 0xA0000003})
+            return info
+
+        with mock.patch.object(models3d.os, "lstat", junction_folder):
+            self.assertEqual(models3d.build_user_models3d_manifest(self.root)["models"], [], "a junction folder")
+        self.assertEqual(models3d.build_user_models3d_manifest(self.root)["models"][0]["title"], "Named")
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "secret.glb").write_bytes(glb())
+        (outside / "manifest.json").write_text(
+            json.dumps({"models": [{"file": "secret.glb", "title": "Secret"}]}), encoding="utf-8")
+        try:
+            os.symlink(outside, self.root / "linked", target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symbolic links are not available here")
+        self.assertEqual([m["file"] for m in models3d.build_user_models3d_manifest(self.root)["models"]],
+                         ["packs/robot.glb"])
 
 
 class RouteTests(unittest.TestCase):
@@ -312,13 +600,46 @@ class RouteTests(unittest.TestCase):
         (sub / "file.glb").write_bytes(glb())
         for path in (
             "/api/v1/models3d/../secret.glb", "/api/v1/models3d/%2e%2e/secret.glb", "/api/v1/models3d/%2e%2e%2fsecret.glb",
-            "/api/v1/models3d/sub/file.glb", "/api/v1/models3d/sub%2ffile.glb", "/api/v1/models3d/notes.txt",
+            "/api/v1/models3d/sub%2ffile.glb", "/api/v1/models3d/sub%2Ffile.glb", "/api/v1/models3d/sub%5cfile.glb",
+            "/api/v1/models3d/sub/%2e%2e/robot.glb", "/api/v1/models3d/sub/../robot.glb", "/api/v1/models3d/sub/..%2fsecret.glb",
+            "/api/v1/models3d//sub/file.glb", "/api/v1/models3d/sub//file.glb", "/api/v1/models3d/sub/", "/api/v1/models3d/sub",
+            "/api/v1/models3d/notes.txt", "/api/v1/models3d/%2520sub/file.glb", "/api/v1/models3d/sub%2520/file.glb",
             "/api/v1/models3d/fake.glb", "/api/v1/models3d/missing.glb", "/api/v1/models3d/", "/api/v1/models3d/..%5csecret.glb",
-            "/api/v1/models3d/CON.glb", "/api/v1/models3d/NUL.glb", "/api/v1/models3d/a..b.glb",
+            "/api/v1/models3d/CON.glb", "/api/v1/models3d/NUL.glb", "/api/v1/models3d/a..b.glb", "/api/v1/models3d/CON/file.glb",
         ):
             response, data = self.request("GET", path, self.headers())
             self.assertIn(response.status, {400, 403, 404}, path)
             self.assertNotEqual(response.getheader("Content-Type"), "model/gltf-binary", path)
+
+    def test_subfolder_models_are_served_with_spaces_as_percent_20(self) -> None:
+        body = glb(padding=24)
+        for relative in ("aliens/alien_gray.glb", "My Dancers/robot.glb", "dancers/duos/club.glb"):
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
+        for url in (
+            "/api/v1/models3d/aliens/alien_gray.glb", "/api/v1/models3d/My%20Dancers/robot.glb",
+            "/api/v1/models3d/dancers/duos/club.glb",
+        ):
+            response, data = self.request("GET", url, self.headers())
+            self.assertEqual(response.status, 200, url)
+            self.assertEqual(data, body, url)
+            self.assertEqual(response.getheader("Content-Type"), "model/gltf-binary", url)
+        response, data = self.request("HEAD", "/api/v1/models3d/My%20Dancers/robot.glb", self.headers())
+        self.assertEqual((response.status, data), (200, b""))
+        response, data = self.request("GET", models3d.MODELS3D_MANIFEST_ROUTE, self.headers())
+        models = json.loads(data)["data"]["models"]
+        self.assertEqual([(m["file"], m.get("folder")) for m in models], [
+            ("aliens/alien_gray.glb", "aliens"), ("dancers/duos/club.glb", "dancers/duos"), ("My Dancers/robot.glb", "My Dancers"),
+        ])
+        for url in (
+            "/api/v1/models3d/My%2520Dancers/robot.glb", "/api/v1/models3d/My%2fDancers/robot.glb", "/api/v1/models3d/My+Dancers/robot.glb",
+            "/api/v1/models3d/My%20%2e%2e/robot.glb", "/api/v1/models3d/My%20/robot.glb", "/api/v1/models3d/%20My/robot.glb",
+            "/api/v1/models3d/My%20Dancers/ro%20bot.glb", "/api/v1/models3d/My%20Dancers./robot.glb",
+        ):
+            response, _ = self.request("GET", url, self.headers())
+            self.assertIn(response.status, {400, 403, 404}, url)
+        self.assertEqual((self.root / "My Dancers" / "robot.glb").read_bytes(), body, "never changed")
 
     def test_a_big_folder_is_listed_whole_over_the_route(self) -> None:
         self.root.mkdir(parents=True)

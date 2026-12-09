@@ -791,6 +791,7 @@ function packDeps() {
       getLocalJson: async (url) => { asked.push(url); return MANIFEST; },
       getLocalArrayBuffer: async (url) => { asked.push(url); return /synth_skull/.test(url) ? SKULL.slice(0) : DANCER.slice(0); },
       getUserPackJson: async (url) => {
+        if (url === '/api/v1/models3d-packs/manifest') return { version: 1, models: [] };
         asked.push(url);
         return {
           version: 1,

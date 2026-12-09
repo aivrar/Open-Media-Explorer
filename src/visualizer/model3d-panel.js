@@ -16,7 +16,9 @@ import {
   MODEL3D_DANCES, MODEL3D_DANCE_ORDER, MODEL3D_MORPHS, MODEL3D_MORPH_ORDER, MODEL3D_STYLES, MODEL3D_STYLE_ORDER,
 } from './model3d-renderer.js';
 import { MODEL3D_RIG_MODES, MODEL3D_RIG_MODE_ORDER } from './model3d-rig.js';
-import { MODEL3D_PACK_MAX_MODELS, MODEL3D_QUICK_CHIPS, MODEL3D_SOURCE_LABELS } from './model3d-search.js';
+import {
+  MODEL3D_PACK_MAX_MODELS, MODEL3D_QUICK_CHIPS, MODEL3D_SOURCE_LABELS, formatModel3dFolder, isDownloadedPackModel3d, model3dFolderOf,
+} from './model3d-search.js';
 
 // Kept ASCII in the source: a star (empty, filled) and the remove cross.
 const STAR_EMPTY = String.fromCharCode(0x2606);
@@ -78,8 +80,10 @@ export const MODEL3D_TEXT = Object.freeze({
   source: 'Search in',
   sourceTitle: (label) => `Search ${label} for 3D models`,
   sourceLast: 'At least one source stays on.',
-  userPackHint: 'Put your own .glb models in the models3d folder inside WorldMediaWindows-data',
+  userPackHint: 'Put your own .glb models in the models3d folder inside WorldMediaWindows-data (subfolders work too: each one gets its own Folders button)',
   userPackNote: 'My 3D Folder: drop .glb files into WorldMediaWindows-data/models3d',
+  /** The Built-in pill: its total model count once read. */
+  builtinPill: (total) => (Number.isInteger(total) && total >= 0 ? `${MODEL3D_SOURCE_LABELS.builtin} (${total})` : MODEL3D_SOURCE_LABELS.builtin),
   /** The My 3D Folder pill: its model count once the folder was read. */
   userPackPill: (total) => (Number.isInteger(total) && total >= 0 ? `${MODEL3D_SOURCE_LABELS['user-pack']} (${total})` : MODEL3D_SOURCE_LABELS['user-pack']),
   userPackEmpty: 'No .glb files found in WorldMediaWindows-data/models3d yet.',
@@ -90,6 +94,17 @@ export const MODEL3D_TEXT = Object.freeze({
     if (ready >= total) return `My 3D Folder: ${models} ready to shuffle (WorldMediaWindows-data/models3d)`;
     return `My 3D Folder: ${ready} of ${models} in this search (WorldMediaWindows-data/models3d)`;
   },
+  /** The Built-in pack and My 3D Folder subfolder buttons. */
+  folders: 'Folders',
+  foldersTitle: 'Show and shuffle only the models in one folder or downloaded pack',
+  folderAll: (count) => `All (${count})`,
+  folderAllTitle: 'Every model from the folders in this search',
+  folderRoot: 'Top folder',
+  folderBuiltinRoot: 'Starter Built-ins',
+  folderPill: (label, count) => `${label} (${count})`,
+  folderPillTitle: (label) => `Only the models in ${label}`,
+  folderTagTitle: (folder) => `In My 3D Folder: ${folder}`,
+  folderBuiltinTagTitle: (folder) => `In Built-in pack: ${folder}`,
   rigNote: 'Applies to Animated models (Built-in, My 3D Folder or any rigged .glb).',
   groupLook: 'Appearance',
   groupStage: 'Stage & Blend',
@@ -158,8 +173,12 @@ function slider(el, label, className, min, max, step) {
 }
 
 /** The body of section `section` ('3D Overlays'). `el`, `selectField` and
- *  `checkField` are the panel's own makers (index.js). */
-export function buildModel3dPanel({ el, selectField, checkField, section }) {
+ *  `checkField` are the panel's own makers (index.js). `packsDrawer`
+ *  (model3d-packs-panel.js): its Get 3D Packs button goes beside Open, its
+ *  drawer (closed) right under that row. */
+export function buildModel3dPanel({
+  el, selectField, checkField, section, packsDrawer = null,
+}) {
   const master = checkField(MODEL3D_TEXT.master, 'viz-3d-on');
   master.box.title = MODEL3D_TEXT.masterTitle;
   const hint = el('p', 'viz-mood viz-clip-hint viz-3d-hint', {}, MODEL3D_TEXT.hint);
@@ -216,11 +235,18 @@ export function buildModel3dPanel({ el, selectField, checkField, section }) {
   sourceField.append(el('span', 'viz-label', { 'aria-hidden': 'true' }, MODEL3D_TEXT.source), sourceGroup);
   const userPackNote = el('p', 'viz-fx-note viz-3d-userpack-note', {}, MODEL3D_TEXT.userPackNote);
   userPackNote.hidden = true;
+  // My 3D Folder's subfolders: one pill each (shown once there is a subfolder).
+  const foldersField = el('div', 'viz-field viz-clip-sourcefield viz-3d-folders-field', { title: MODEL3D_TEXT.foldersTitle });
+  const foldersGroup = el('div', 'viz-clip-sources viz-3d-folders', { role: 'group', 'aria-label': MODEL3D_TEXT.folders });
+  foldersField.append(el('span', 'viz-label', { 'aria-hidden': 'true' }, MODEL3D_TEXT.folders), foldersGroup);
+  foldersField.hidden = true;
   const openButton = el('button', 'viz-btn viz-clip-go viz-3d-open', { type: 'button', title: MODEL3D_TEXT.openTitle }, MODEL3D_TEXT.open);
   const fileInput = el('input', 'viz-3d-file', { type: 'file', accept: '.glb,.stl', 'aria-hidden': 'true' });
   fileInput.hidden = true;
   const openRow = el('div', 'viz-clip-now-row viz-3d-open-row');
-  openRow.append(openButton, fileInput);
+  openRow.append(openButton, ...(packsDrawer?.button ? [packsDrawer.button] : []), fileInput);
+  const packsBox = packsDrawer?.drawer || null;
+  if (packsBox) packsBox.hidden = true;
   const input = el('input', 'viz-clip-input viz-3d-input', {
     type: 'search', placeholder: MODEL3D_TEXT.placeholder, 'aria-label': MODEL3D_TEXT.searchLabel, maxlength: '120',
   });
@@ -239,7 +265,7 @@ export function buildModel3dPanel({ el, selectField, checkField, section }) {
   savedBox.append(el('p', 'viz-label viz-clip-saved-head', {}, MODEL3D_TEXT.saved), savedList);
   savedBox.hidden = true;
   const searchBox = el('div', 'viz-clip-search viz-3d-search');
-  searchBox.append(sourceField, userPackNote, openRow, searchRow, chips, searchNote, results, savedBox);
+  searchBox.append(sourceField, userPackNote, foldersField, openRow, ...(packsBox ? [packsBox] : []), searchRow, chips, searchNote, results, savedBox);
   // The settings in four groups, each under a small heading.
   const subhead = (text) => el('p', 'viz-subhead viz-3d-subhead', { role: 'heading', 'aria-level': '4' }, text);
   const subheads = [
@@ -288,8 +314,14 @@ export function buildModel3dPanel({ el, selectField, checkField, section }) {
     scaleValue: scale.value,
     sourceButtons,
     userPackNote,
+    foldersField,
+    foldersGroup,
     openButton,
     fileInput,
+    openRow,
+    searchBox,
+    packsButton: packsDrawer?.button || null,
+    packsDrawer: packsBox,
     input,
     searchButton,
     chipButtons,
@@ -299,6 +331,7 @@ export function buildModel3dPanel({ el, selectField, checkField, section }) {
     savedList,
     shownResults: '',
     shownSaved: '',
+    shownFolders: '',
   };
 }
 
@@ -310,12 +343,18 @@ function row(el, model, index, savedIds, kind) {
   const tag = el('span', 'viz-clip-tag viz-3d-tag', {}, sourceLabelOf(model.source));
   const badge = model.animated === true
     ? el('span', 'viz-clip-tag viz-3d-tag viz-3d-animated', { title: MODEL3D_TEXT.animatedTitle }, MODEL3D_TEXT.animated) : null;
+  const folder = model3dFolderOf(model);
+  const folderTag = folder
+    ? el('span', 'viz-clip-tag viz-3d-tag viz-3d-folder-tag', {
+      title: model.source === 'builtin' ? MODEL3D_TEXT.folderBuiltinTagTitle(folder) : MODEL3D_TEXT.folderTagTitle(folder),
+    }, formatModel3dFolder(folder)) : null;
+  const tags = [tag, ...(folderTag ? [folderTag] : []), ...(badge ? [badge] : [])];
   if (kind === 'result') {
     const title = el('span', 'viz-clip-title', { title: model.title }, model.title);
     const play = el('button', 'viz-btn viz-clip-play viz-3d-play', {
       type: 'button', 'data-act': 'play', 'data-index': String(index), title: MODEL3D_TEXT.playTitle(model.title),
     }, MODEL3D_TEXT.play);
-    item.append(title, tag, ...(badge ? [badge] : []), play);
+    item.append(title, ...tags, play);
     if (model.source !== 'local') {
       const isSaved = savedIds.has(model.id);
       item.append(el('button', `viz-btn viz-clip-add viz-3d-add${isSaved ? ' viz-clip-added' : ''}`, {
@@ -330,15 +369,33 @@ function row(el, model, index, savedIds, kind) {
     const remove = el('button', 'viz-btn viz-clip-remove viz-3d-remove', {
       type: 'button', 'data-act': 'remove', 'data-index': String(index), 'aria-label': MODEL3D_TEXT.remove(model.title), title: MODEL3D_TEXT.remove(model.title),
     }, CROSS);
-    item.append(title, tag, ...(badge ? [badge] : []), remove);
+    item.append(title, ...tags, remove);
   }
   return item;
+}
+
+/** The Folders pills: All, then each subfolder (`folders`: [{ id, label,
+ *  count }]); `current` is pressed. Rebuilt only when they change. */
+function showFolders(panel, folders, current) {
+  const key = JSON.stringify([current, folders.map((folder) => [folder.id, folder.label, folder.count])]);
+  if (key === panel.shownFolders) return;
+  panel.shownFolders = key;
+  const { el } = panel;
+  const pill = (id, text, title) => el('button', 'viz-btn viz-clip-source viz-3d-folder', {
+    type: 'button', 'data-3d-folder': id, 'aria-pressed': id === current ? 'true' : 'false', title,
+  }, text);
+  const total = folders.reduce((sum, folder) => sum + folder.count, 0);
+  panel.foldersGroup.replaceChildren(
+    pill('', MODEL3D_TEXT.folderAll(total), MODEL3D_TEXT.folderAllTitle),
+    ...folders.map((folder) => pill(folder.id, MODEL3D_TEXT.folderPill(folder.label, folder.count), MODEL3D_TEXT.folderPillTitle(folder.label))),
+  );
 }
 
 /** Shows `view`: { on, style, dance, morph, pool, bars, opacity, scale,
  *  placement, blend, rigMode, rigEnergy, sources, saved, results,
  *  searching, searchNote, active, activeAnimated, status, loadingTitle,
- *  isActiveSaved, userPackTotal, userPackReady }. */
+ *  isActiveSaved, userPackTotal, userPackReady, userPackFolder,
+ *  userPackFolders }. */
 export function showModel3dPanel(panel, view) {
   const { el } = panel;
   panel.toggle.checked = view.on;
@@ -365,6 +422,13 @@ export function showModel3dPanel(panel, view) {
   const packNote = Number.isInteger(total) && total >= 0
     ? MODEL3D_TEXT.userPackCount(total, Math.max(0, Number(view.userPackReady) || 0)) : MODEL3D_TEXT.userPackNote;
   if (panel.userPackNote.textContent !== packNote) panel.userPackNote.textContent = packNote;
+  const folders = (sources.includes('user-pack') || sources.includes('builtin')) && Array.isArray(view.userPackFolders)
+    ? view.userPackFolders : [];
+  panel.foldersField.hidden = folders.length === 0;
+  if (folders.length) {
+    const current = folders.some((folder) => folder.id === view.userPackFolder) ? view.userPackFolder : '';
+    showFolders(panel, folders, current);
+  }
   for (const button of panel.sourceButtons) {
     const id = button.getAttribute('data-3d-source');
     const picked = sources.includes(id);
@@ -372,6 +436,9 @@ export function showModel3dPanel(panel, view) {
     button.setAttribute('title', picked && sources.length === 1 ? `${sourceTitleOf(id)}. ${MODEL3D_TEXT.sourceLast}` : sourceTitleOf(id));
     if (id === 'user-pack') {
       const pill = MODEL3D_TEXT.userPackPill(total);
+      if (button.textContent !== pill) button.textContent = pill;
+    } else if (id === 'builtin') {
+      const pill = MODEL3D_TEXT.builtinPill(view.builtinTotal);
       if (button.textContent !== pill) button.textContent = pill;
     }
   }
@@ -418,18 +485,20 @@ export function showModel3dPanel(panel, view) {
   const shown = [];
   const most = MODEL3D_RESULTS_SHOWN + MODEL3D_PACK_MAX_MODELS;
   view.results.forEach((model, index) => {
-    if (index < MODEL3D_RESULTS_SHOWN || (model?.source === 'user-pack' && shown.length < most)) shown.push(index);
+    if (index < MODEL3D_RESULTS_SHOWN || ((model?.source === 'user-pack' || isDownloadedPackModel3d(model)) && shown.length < most)) {
+      shown.push(index);
+    }
   });
   const resultsKey = JSON.stringify(shown.map((index) => {
     const model = view.results[index];
-    return [index, model.id, model.title, savedIds.has(model.id), model.animated === true];
+    return [index, model.id, model.title, savedIds.has(model.id), model.animated === true, model3dFolderOf(model)];
   }));
   if (resultsKey !== panel.shownResults) {
     panel.shownResults = resultsKey;
     panel.results.replaceChildren(...shown.map((index) => row(el, view.results[index], index, savedIds, 'result')));
   }
   panel.results.hidden = shown.length === 0;
-  const savedKey = JSON.stringify(view.saved.map((model) => [model.id, model.title, model.animated === true]));
+  const savedKey = JSON.stringify(view.saved.map((model) => [model.id, model.title, model.animated === true, model3dFolderOf(model)]));
   if (savedKey !== panel.shownSaved) {
     panel.shownSaved = savedKey;
     panel.savedList.replaceChildren(...view.saved.map((model, index) => row(el, model, index, savedIds, 'saved')));
@@ -447,10 +516,10 @@ export function model3dSummary(on, style, rolledStyle) {
 
 const indexOf = (node) => Number(node?.getAttribute?.('data-index'));
 
-function actOf(event) {
+function actOf(event, attribute = 'data-act') {
   let node = event?.target || null;
   for (let depth = 0; node && depth < 4; depth += 1) {
-    if (node.getAttribute?.('data-act')) return node;
+    if (typeof node.getAttribute?.(attribute) === 'string') return node;
     node = node.parentNode || node.parentElement || null;
   }
   return null;
@@ -459,9 +528,9 @@ function actOf(event) {
 /** Listeners (through `listen`, removed on destroy) calling `handlers`:
  *  on(bool), style(id), dance(id), morph(id), pool(id), bars(n),
  *  opacity(n), scale(n), placement(id), blend(id), rigMode(id),
- *  rigEnergy(id), toggleSource(id), open(), file(File), search(query),
- *  next(), save(), hide(), play(index), add(index), playSaved(index),
- *  remove(index). */
+ *  rigEnergy(id), toggleSource(id), onUserPackFolder(id), open(),
+ *  file(File), search(query), next(), save(), hide(), play(index),
+ *  add(index), playSaved(index), remove(index). */
 export function wireModel3dPanel(panel, listen, handlers) {
   listen(panel.toggle, 'change', () => handlers.on(panel.toggle.checked === true));
   listen(panel.styleSelect, 'change', () => handlers.style(panel.styleSelect.value));
@@ -480,6 +549,11 @@ export function wireModel3dPanel(panel, listen, handlers) {
     if (handlers[name]) listen(select, 'change', () => handlers[name](select.value));
   }
   for (const button of panel.sourceButtons) listen(button, 'click', () => handlers.toggleSource(button.getAttribute('data-3d-source')));
+  // The Folders pills are rebuilt as folders come and go: one listener on their group.
+  listen(panel.foldersGroup, 'click', (event) => {
+    const node = actOf(event, 'data-3d-folder');
+    if (node && handlers.onUserPackFolder) handlers.onUserPackFolder(node.getAttribute('data-3d-folder'));
+  });
   listen(panel.openButton, 'click', () => handlers.open());
   listen(panel.fileInput, 'change', () => {
     const file = panel.fileInput.files?.[0] || null;

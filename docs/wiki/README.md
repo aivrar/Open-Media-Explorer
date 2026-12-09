@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.39. Learn to install the app, browse ten public sources,
+It covers version 0.2.40. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,46 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.39
+## New in 0.2.16 to 0.2.40
+
+- **Visualizer 3D Overlays Downloadable 3D Model Packs, Recursive `My 3D Folder` Subfolders & Folders Filter Bar, and Universal 3D Rig Expansion (35 live bone families) (v0.2.40):**
+  Added a **Get 3D Packs** drawer inside 3D Overlays that connects on demand to
+  the dedicated `models3d-packs` GitHub release (8 themed bundles totaling 233
+  animated models: AAA Sculpted Showcase & Talking Heads, Anime & Club Dancers,
+  Classic Heroes/Glam/Stage, Fantasy & Dragons, Aliens/Robots/Elementals,
+  Dancing Animals, Monsters/Cryptids/Skeletons, and Face-to-Face Duos & Trios),
+  streaming downloads with live progress bar, cancel, SHA-256 verification,
+  strict zip/GLB validation, and one-click update/remove into persistent
+  `WorldMediaWindows-data/models3d-packs/` (survives EXE updates and never
+  touches `My 3D Folder`), with live **`Built-in (N)`** counts, clickable
+  **Folders** filter pills for downloaded Built-in packs + `Starter Built-ins`,
+  and reusable `scripts/build_model3d_packs.py`. Expanded `My 3D Folder` to scan
+  `WorldMediaWindows-data/models3d/` recursively up to 4 levels deep and up to
+  2,000 `.glb` models (with per-subfolder `manifest.json` support,
+  space-friendly folder names, and strict symlink/junction/path-traversal
+  protection), automatically displaying a **Folders** filter pill bar
+  (`All (N)`, per-folder pills with counts, `Top folder (K)`) that filters both
+  the scrollable model list and Free-Flow shuffle immediately, with folder
+  badges on rows and Saved/Hidden persistence up to 240-character paths. Added
+  13 new audio-reactive bone families to the live 3D rig driver across facial &
+  skull rigs (`eye`/`eyeball`/`pupil`/`iris`, `eyelid`/`lid` including
+  upper/lower `_top`/`_bot`/`lower_`, `brow`/`eyebrow`, `ear`/`horn`, `tongue`
+  chains alongside `head` and `jaw`), mechanical & prop rigs (continuous face-on
+  Z-spinners `gear`/`cog`/`disc`/`vinyl`/`turntable`/`propeller`/`blade`/`spinner`,
+  rolling `wheel` on X, flat-spinning `rotor` on Y, bass-pumping `speaker`/
+  `woofer`/`cone`/`sub`/`subwoofer` with +Z excursion, and levitating `orb`/
+  `crystal`/`gem`/`rune`/`shard`/`floater`/`hover` alongside `ring` and `piston`),
+  and organic & creature rigs (flowing multi-strand waves `hair`/`cape`/`ribbon`/
+  `flame`/`fire`/`cloth`/`strand`/`chain`/`banner`, snapping `claw`/`pincer`/
+  `mandible`, and multi-legged tripod gaits `spider_leg`/`bug_leg`/`insect_leg`/
+  `mech_leg`/`crawler`/`leg_1_l`... without colliding with humanoid `upper_leg`/
+  `lower_leg`); with `left_`/`right_` prefix side support (`left_eye`,
+  `right_wing`, `left_upper_arm`), strict word-boundary matching so unrelated
+  bones (`earring`, `submesh`, `orbit`, `firearm`, Mixamo `LeftArm`) stay
+  untouched, smooth continuous spinner transitions across
+  builds/drops/breakdowns/wraps, full compatibility when mixed onto
+  floor-grounded humanoid dancers, zero per-frame allocations, and the new
+  [3D_RIG_BONE_NAMES.md](../3D_RIG_BONE_NAMES.md) authoring guide.
 
 - **Visualizer 3D Overlays occasional foreground close-up passes (Scale > 100%) & livelier leg and hip choreography across all 16 dances (v0.2.39):**
   Expanded the 3D Overlay Scale slider from `35%-120%` to `35%-150%` (step `5%`,
@@ -384,8 +423,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.39.md) |
-[Full release history (v0.2.39 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.40.md) |
+[Full release history (v0.2.40 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -406,7 +445,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.39 back to v0.1.2.
+  v0.2.40 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

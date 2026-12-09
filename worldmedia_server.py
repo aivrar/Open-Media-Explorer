@@ -101,6 +101,14 @@ from worldmedia_media import (
     rewrite_hls_manifest as rewrite_hls_manifest,
 )
 from worldmedia_models3d import MODELS3D_FILE_PREFIX, handle_models3d_route, models3d_dir
+from worldmedia_models3d_packs import (
+    MODELS3D_PACKS_FILES_PREFIX,
+    MODELS3D_PACKS_MANIFEST_ROUTE,
+    MODELS3D_PACKS_PREFIX,
+    Model3dPackManager,
+    handle_models3d_packs_route,
+    models3d_packs_dir,
+)
 from worldmedia_recording import RecordingError, RecordingService, normalize_recording_eq as normalize_recording_eq
 from worldmedia_stream_probe import client_went_away, probe_pair as probe_pair
 from worldmedia_stream_title import peek_stream_title as peek_stream_title
@@ -201,11 +209,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.39"
+APP_VERSION = "0.2.40"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.39 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.40 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -294,6 +302,11 @@ BROWSER_BOOKMARKS = BrowserBookmarkStore(RUNTIME_PATHS.state_root / "state" / "b
 PROXY_CATALOG_CACHE = ProxyCatalogCache(RUNTIME_PATHS.state_root / "cache")
 WEB_PREVIEW_CACHE = WebPreviewCache(RUNTIME_PATHS.state_root / "cache")
 SELF_UPDATER = SelfUpdater(current_version=APP_VERSION, user_agent=USER_AGENT)
+# Downloadable 3D model packs (worldmedia_models3d_packs.py). Stored separately
+# from the user's own models3d/ folder so downloaded packs appear in Built-in.
+# The folder is read on every use, so a patched MODELS3D_PACKS_DIR is followed.
+MODELS3D_PACKS_DIR = models3d_packs_dir(RUNTIME_PATHS.state_root)
+MODELS3D_PACKS = Model3dPackManager(lambda: MODELS3D_PACKS_DIR, user_agent=USER_AGENT)
 _WEB_PREVIEW_MAX_BYTES = 128 * 1024
 
 
@@ -383,6 +396,9 @@ CATALOG_BODY_LIMITS = {
     "/api/v1/updates/download": 1024,
     "/api/v1/updates/cancel": 1024,
     "/api/v1/updates/apply": 1024,
+    "/api/v1/models3d-packs/install": 1024,
+    "/api/v1/models3d-packs/cancel": 1024,
+    "/api/v1/models3d-packs/remove": 1024,
     "/api/v1/computer/folders/add": 16 * 1024,
     "/api/v1/computer/folders/remove": 1024,
     "/api/v1/computer/scan": 32 * 1024,
@@ -734,6 +750,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
     downloads_stopped = DOWNLOAD_SERVICE.shutdown(timeout=remaining())
     ffmpeg_stopped = FFMPEG_SERVICE.shutdown(timeout=remaining())
     updates_stopped = SELF_UPDATER.close(timeout=remaining())
+    models3d_packs_stopped = MODELS3D_PACKS.close(timeout=remaining())
     MEDIA_REGISTRY.clear()
     try:
         if load_cache_policy(RUNTIME_PATHS.state_root).get("save_caches") is False:
@@ -755,6 +772,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
         and downloads_stopped
         and ffmpeg_stopped
         and updates_stopped
+        and models3d_packs_stopped
     )
 
 
@@ -949,6 +967,15 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 self, method, parsed.path, parsed.query, models_dir=MODELS3D_DIR,
                 authorize=lambda: validate_authenticated_get(self.headers, self.server.server_port, SESSION_TOKEN),
             )
+        if parsed.path == MODELS3D_PACKS_MANIFEST_ROUTE or parsed.path.startswith(MODELS3D_PACKS_FILES_PREFIX):
+            return handle_models3d_packs_route(
+                self, method, parsed.path, parsed.query, manager=MODELS3D_PACKS,
+                authorize_get=lambda: validate_authenticated_get(self.headers, self.server.server_port, SESSION_TOKEN),
+                authorize_post=lambda: validate_mutation(
+                    self.headers, self.rfile, self.server.server_port, SESSION_TOKEN,
+                    max_bytes=CATALOG_BODY_LIMITS.get(parsed.path, 1024),
+                ),
+            )
         if parsed.path.startswith(COMPUTER_ART_ROUTE):
             return self._handle_computer_art(method, parsed.path[len(COMPUTER_ART_ROUTE):], parsed.query)
         if parsed.path.startswith(COMPUTER_BOOK_EXTRA_ROUTE):
@@ -974,6 +1001,17 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 ))
             return self.send_error(HTTPStatus.TOO_MANY_REQUESTS, "rate limit")
 
+        if parsed.path.startswith(MODELS3D_PACKS_PREFIX):
+            # Control routes (token and Origin like the others); the pack list
+            # alone takes one query parameter (refresh=1).
+            return handle_models3d_packs_route(
+                self, method, parsed.path, parsed.query, manager=MODELS3D_PACKS,
+                authorize_get=lambda: validate_authenticated_get(self.headers, self.server.server_port, SESSION_TOKEN),
+                authorize_post=lambda: validate_mutation(
+                    self.headers, self.rfile, self.server.server_port, SESSION_TOKEN,
+                    max_bytes=CATALOG_BODY_LIMITS.get(parsed.path, 1024),
+                ),
+            )
         if parsed.path == "/api/v1" or parsed.path.startswith("/api/v1/"):
             if method == "GET" and parsed.path in {"/api/v1/computer/library", "/api/v1/computer/book-extras"}:
                 return self._handle_control_api(method, parsed.path, parsed.query)

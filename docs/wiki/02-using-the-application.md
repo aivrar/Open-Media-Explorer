@@ -765,16 +765,28 @@ The Visualizer shows pictures that move with the sound of whatever is playing:
 139 scenes, 59 post effects, 55 overlays, Clip Scenes (video clips mixed or
 blended with the scenes, including Frame-Diff Neon, Silhouette Mask, Channel
 Surf TV Static, and Bar-Locked Clip Loops), 3D Overlays (with 32-bone GPU
-rigged dance routines, 16 selectable dances plus Live Mix and Hardstyle Mix,
+rigged dance routines across 35 live bone families -- humanoid dancers, facial
+and skull rigs, mechanical/prop rigs, and organic/creature rigs documented in
+[3D_RIG_BONE_NAMES.md](../3D_RIG_BONE_NAMES.md) -- 16 selectable dances plus
+Live Mix and Hardstyle Mix,
 independent multi-dancer choreography across multi-copy formations and
 multi-person `.glb` rigs (including `g1:`/`g2:`/`g3:` performer prefixes),
 grounded foot physics, calibrated natural-tempo dance routines with lively
 lower-body and hip articulation, clean silhouettes, solid skinned limbs,
 non-obtrusive Scale (`35%-150%`, with occasional foreground close-up passes
 above `100%`)/Placement/Blend stage controls,
-bundled rigged Built-in models, a `Saved (N)` favorites pool, and local
-`My 3D Folder (N)` support for up to 500 models with full-folder Free-Flow
-shuffle, live folder count on the source pill, and a scrollable model list), One-Click
+bundled rigged **`Built-in (N)`** models expandable on demand via the **Get 3D
+Packs** drawer (8 themed GitHub release bundles totaling 233 animated models
+with streaming progress, cancel, SHA-256 and strict zip/GLB validation, and
+one-click update/remove into persistent `WorldMediaWindows-data/models3d-packs/`,
+plus clickable **Folders** filter pills for downloaded packs and `Starter
+Built-ins`), a `Saved (N)` favorites pool, and recursive local
+`My 3D Folder (N)` support up to 4 levels deep and 2,000 `.glb` models (with
+per-subfolder `manifest.json` support, space-friendly folder names, strict
+symlink/junction/path-traversal protection, an automatic **Folders** filter pill
+bar (`All (N)`, per-folder pills with counts, `Top folder (K)`) filtering both
+the scrollable model list and Free-Flow shuffle immediately, folder badges on
+rows, and Saved/Hidden persistence up to 240-character paths)), One-Click
 Shows & `OME-SHOW-1:` share codes, **The Conductor** build-up/drop choreography,
 beat-aware In-Scene Track Toast, clean Fullscreen (`F` / double-click) with
 quantized VJ Stage shortcuts (`N`/`P`/`C`/`O`/`X`/`M`/`H`/`S`/`?`, `T` Tap

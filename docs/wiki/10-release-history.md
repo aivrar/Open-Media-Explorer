@@ -4,6 +4,50 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.40 (2026-12-08)
+
+**Visualizer 3D Overlays -- Downloadable 3D Model Packs (Built-in Expansion via GitHub Releases):**
+added a **Get 3D Packs** drawer inside the Visualizer's 3D Overlays section that connects on
+demand to the dedicated `models3d-packs` GitHub release (8 themed bundles totaling 233 animated
+models: AAA Sculpted Showcase & Talking Heads, Anime & Club Dancers, Classic Heroes/Glam/Stage,
+Fantasy & Dragons, Aliens/Robots/Elementals, Dancing Animals, Monsters/Cryptids/Skeletons, and
+Face-to-Face Duos & Trios); streams downloads with a live progress bar, cancel, SHA-256
+verification, strict zip/GLB validation, and one-click update/remove into persistent
+`WorldMediaWindows-data/models3d-packs/` (survives EXE updates and never touches `My 3D Folder`);
+displays the live **`Built-in (N)`** model count on the Built-in pill and clickable **Folders**
+filter pills for downloaded Built-in packs + `Starter Built-ins`; and includes reusable
+`scripts/build_model3d_packs.py` for generating and publishing future packs
+(`worldmedia_models3d_packs.py`, `src/visualizer/model3d-packs-panel.js`,
+`src/visualizer/model3d-panel.js`, `src/visualizer/model3d-controller.js`,
+`scripts/build_model3d_packs.py`).
+**Recursive `My 3D Folder` Subfolders & In-App Folders Filter Bar:** scans
+`WorldMediaWindows-data/models3d/` recursively up to 4 levels deep and up to 2,000 `.glb` models
+(with per-subfolder `manifest.json` support, space-friendly folder names, and strict
+symlink/junction/path-traversal protection), and automatically displays a **Folders** filter pill
+bar (`All (N)`, per-folder pills with counts, `Top folder (K)`) that filters both the scrollable
+model list and Free-Flow shuffle immediately, with folder badges on rows and Saved/Hidden
+persistence up to 240-character paths (`worldmedia_models3d.py`,
+`src/visualizer/model3d-search.js`, `src/visualizer/model3d-panel.js`,
+`src/visualizer/model3d-controller.js`).
+**Universal 3D Rig Expansion (35 live bone families) + Authoring Guide:** expanded the live 3D
+rig driver with 13 new audio-reactive bone families covering facial & skull bones
+(`eye`/`eyeball`/`pupil`/`iris`, `eyelid`/`lid` including upper/lower `_top`/`_bot`/`lower_`,
+`brow`/`eyebrow`, `ear`/`horn`, and `tongue` chains alongside `head` and `jaw`), mechanical &
+prop bones (continuous face-on Z-spinners `gear`/`cog`/`disc`/`vinyl`/`turntable`/`propeller`/
+`blade`/`spinner`, rolling `wheel` on X, flat-spinning `rotor` on Y, bass-pumping `speaker`/
+`woofer`/`cone`/`sub`/`subwoofer` with +Z excursion, and levitating `orb`/`crystal`/`gem`/`rune`/
+`shard`/`floater`/`hover` alongside `ring` and `piston`), and organic & creature bones (flowing
+multi-strand waves `hair`/`cape`/`ribbon`/`flame`/`fire`/`cloth`/`strand`/`chain`/`banner`,
+snapping `claw`/`pincer`/`mandible`, and multi-legged tripod gaits `spider_leg`/`bug_leg`/
+`insect_leg`/`mech_leg`/`crawler`/`leg_1_l`... without colliding with humanoid `upper_leg`/
+`lower_leg`); added `left_`/`right_` prefix side support (`left_eye`, `right_wing`,
+`left_upper_arm`), strict word-boundary matching so unrelated bones (`earring`, `submesh`,
+`orbit`, `firearm`, Mixamo `LeftArm`) stay untouched, smooth continuous spinner transitions
+across builds/drops/breakdowns/wraps, full compatibility when mixed onto floor-grounded humanoid
+dancers, zero per-frame allocations, and the new [3D_RIG_BONE_NAMES.md](../3D_RIG_BONE_NAMES.md)
+authoring guide (`src/visualizer/model3d-rig.js`, `docs/3D_RIG_BONE_NAMES.md`).
+[Release notes](../RELEASE_NOTES_0.2.40.md)
+
 ## v0.2.39 (2026-12-08)
 
 **Visualizer 3D Overlays -- occasional foreground close-up passes (Scale > 100%) & livelier

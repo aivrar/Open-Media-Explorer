@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { normalizeVisualizerExtras } from '../src/lib/visualizer-settings.js';
 import { buildBuiltinMesh } from '../src/visualizer/model3d-builtin.js';
 import {
-  MODEL3D_NETWORK_DEFAULT, MODEL3D_NETWORK_MAX, MODEL3D_PACK_MAX_MODELS, resetModel3dCaches, searchModels3d,
+  MODEL3D_BUILTIN_PACKS_MANIFEST, MODEL3D_NETWORK_DEFAULT, MODEL3D_NETWORK_MAX, MODEL3D_PACK_MAX_MODELS, resetModel3dCaches, searchModels3d,
 } from '../src/visualizer/model3d-search.js';
 import { createModel3dController } from '../src/visualizer/model3d-controller.js';
 import { MODEL3D_RESULTS_SHOWN, MODEL3D_TEXT } from '../src/visualizer/model3d-panel.js';
@@ -33,7 +33,7 @@ function busyNetwork(folder = FOLDER_SIZE) {
     calls,
     deps: {
       getLocalJson: async () => ({ version: 1, models: [] }),
-      getUserPackJson: async () => folderManifest(folder),
+      getUserPackJson: async (url) => (url === MODEL3D_BUILTIN_PACKS_MANIFEST ? { version: 1, models: [] } : folderManifest(folder)),
       async getJson(url) {
         calls.push(url);
         const params = new URL(url).searchParams;
@@ -125,7 +125,7 @@ const rowButton = (row, act) => row.children.find((node) => node.getAttribute?.(
 
 test('searchModels3d: a whole My 3D Folder of 130 models comes back (not 24 or 60) and its size is reported', async () => {
   resetModel3dCaches();
-  assert.equal(MODEL3D_PACK_MAX_MODELS, 500);
+  assert.equal(MODEL3D_PACK_MAX_MODELS, 2000);
   const { deps } = busyNetwork();
   const totals = [];
   const onUserPackTotal = (count) => totals.push(count);
@@ -138,8 +138,8 @@ test('searchModels3d: a whole My 3D Folder of 130 models comes back (not 24 or 6
   const robots = await searchModels3d({ sources: ['user-pack'], query: 'robot', limit: MODEL3D_PACK_MAX_MODELS, deps, onUserPackTotal });
   assert.deepEqual(robots.map((card) => card.identifier), [0, 26, 52, 78, 104].map(fileOf));
   assert.deepEqual(totals, [FOLDER_SIZE, FOLDER_SIZE]);
-  // More than 500 in the folder: 500; a limit past 500 is 500.
-  const huge = busyNetwork(700);
+  // More than 2000 in the folder: 2000; a limit past 2000 is 2000.
+  const huge = busyNetwork(2100);
   assert.equal((await searchModels3d({ sources: ['user-pack'], limit: 5000, deps: huge.deps })).length, MODEL3D_PACK_MAX_MODELS);
   // A folder that cannot be read reports no size.
   const offline = { ...deps, getUserPackJson: async () => { throw new Error('offline'); } };
@@ -352,13 +352,13 @@ test('My 3D Folder count stays accurate on Hide, clearing search, source toggles
   flow.destroy();
 });
 
-test('My 3D Folder files: ASCII and CRLF; the server allows 500 models and a 1 MB manifest', () => {
+test('My 3D Folder files: ASCII and CRLF; the server allows 2000 models and a 2 MB manifest', () => {
   for (const file of ['tests/visualizer-3d-user-folder.test.js', 'worldmedia_models3d.py']) {
     const text = readFileSync(new URL(`../${file}`, import.meta.url), 'latin1');
     assert.doesNotMatch(text, /[^\x00-\x7f]/, file);
     assert.doesNotMatch(text.replaceAll('\r\n', ''), /[\r\n]/, `${file}: CRLF`);
   }
   const server = readFileSync(new URL('../worldmedia_models3d.py', import.meta.url), 'latin1');
-  assert.match(server, /^MAX_MODELS = 500\r$/m);
-  assert.match(server, /^MAX_MANIFEST_BYTES = 1024 \* 1024\r$/m);
+  assert.match(server, /^MAX_MODELS = 2000\r$/m);
+  assert.match(server, /^MAX_MANIFEST_BYTES = 2 \* 1024 \* 1024\r$/m);
 });
