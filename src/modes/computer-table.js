@@ -347,6 +347,8 @@ export function mountComputerTable(host, {
 
   return {
     viewport,
+    position: windowed.position,
+    captureAnchor: windowed.captureAnchor,
     focusedRow: windowed.focusedRow,
     focus: windowed.focus,
     update(next, sort, scrollTop, restoreFocus, before = [], reuse = false) {

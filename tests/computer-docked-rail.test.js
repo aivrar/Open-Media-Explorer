@@ -164,9 +164,10 @@ function setup(t, items, folders = saved, { loadImage = async () => {} } = {}) {
     refreshAvailability() {},
   };
   const play = t.mock.fn(async () => {});
-  renderComputer(host, {
+  const mount = () => renderComputer(host, {
     doc, win, library, appState: () => appState, onState, play, loadImage,
   });
+  mount();
   t.after(() => emit('mode-change', 'library'));
   const music = items.filter((item) => item.kind === 'audio' && item.ext !== 'm4b').length;
   event(text(host, `Music ${music}`));
@@ -182,7 +183,32 @@ function setup(t, items, folders = saved, { loadImage = async () => {} } = {}) {
     app.getBoundingClientRect = () => ({ left: 0, right: width + 20, top: 0, bottom: 700, width: width + 20, height: 700 });
     observerFor(layout)?.resize();
   }
-  return { doc, host, app, appState, emit, play, layout, observers, observerFor, size, library };
+  return { doc, host, app, appState, emit, play, layout, observers, observerFor, size, library, mount };
+}
+
+// As in a browser: every results area (also the one built on a return to the
+// tab) has a box of the given width, and a grid viewport is only as wide as
+// the column the docked rail leaves it.
+function trackDockedWidth(doc, host, width) {
+  const gridWidth = () => {
+    const layout = klass(host, 'computer-results-layout');
+    return layout?.classList.contains('has-docked-rail') ? Number.parseFloat(layout.style['--computer-grid-w']) : width;
+  };
+  const fit = (node) => {
+    Object.defineProperty(node, 'clientWidth', {
+      configurable: true,
+      get() { return this.className?.split(' ').includes('computer-viewport') ? gridWidth() : width; },
+      set(value) { Object.defineProperty(this, 'clientWidth', { value, writable: true, configurable: true }); },
+    });
+    node.getBoundingClientRect = () => ({ left: 0, right: width, top: 0, bottom: 600, width, height: 600 });
+  };
+  for (const node of children(host)) fit(node);
+  const create = doc.createElement;
+  doc.createElement = (tagName) => {
+    const node = create(tagName);
+    fit(node);
+    return node;
+  };
 }
 
 test('rail geometry snaps the grid to whole tile columns with no dead strip at common widths', () => {
@@ -1070,15 +1096,117 @@ test('Computer and Tuner windowed dock rules cannot constrain fullscreen geometr
   }
 });
 
+// Issue #6: "Switching between tabs always moves you to a new location when
+// you return to the Computer tab." The grid used to take its saved spot back
+// while it still had the full width, then the rail docked and took columns
+// away, so each return landed rows higher up (5000 -> 3548 -> 2338 px).
+test('Issue #6: returning to Computer puts the docked Albums, Artists, Genres and Folders grids back on the exact spot every time', (t) => {
+  const items = Array.from({ length: 400 }, (_, index) => audio(`Song ${index}`, {
+    album: `Album ${String(index).padStart(3, '0')}`, artist: `Artist ${String(Math.floor(index / 2)).padStart(3, '0')}`,
+    genre: `Genre ${String(Math.floor(index / 3)).padStart(3, '0')}`,
+    rel: `Folder ${String(index).padStart(3, '0')}/01.flac`, mtime: index + 1,
+  }));
+  const { doc, host, appState, emit, size, observerFor, mount } = setup(t, items);
+  size(1920);
+  trackDockedWidth(doc, host, 1920);
+  const tabs = ['now-playing', 'library', 'tuner', 'visualizer', 'about'];
+  for (const [view, label, top] of [
+    ['albums', 'Albums', 23 * 242 + 101],
+    ['artists', 'Artists', 11 * 242 + 37],
+    ['genres', 'Genres', 11 * 242 + 37],
+    ['folders', 'Folders', 17 * 242 + 200],
+  ]) {
+    select(host, 'Music view', view);
+    const grid = () => regions(host, label);
+    const columns = () => klass(grid(), 'computer-album-grid').style.gridTemplateColumns;
+    // The first card drawn (the overscan row above the edge included).
+    const firstCard = () => klass(cardsOf(grid())[0], 'computer-card-title').textContent;
+    observerFor(grid()).resize();
+    const docked = columns();
+    assert.ok(klass(host, 'computer-results-layout').classList.contains('has-docked-rail'));
+    grid().scrollTop = top;
+    observerFor(grid()).resize();
+    const first = firstCard();
+    assert.equal(grid().scrollTop, top);
+    assert.notEqual(first, klass(cardsOf(grid()).at(-1), 'computer-card-title').textContent);
+    for (let visit = 0; visit < tabs.length; visit++) {
+      emit('mode-change', tabs[visit]);
+      assert.equal(host.children.length, 0);
+      // A track starts or changes while the user is on another tab.
+      appState.currentItem = { id: `computer:Song ${visit * 70 + 3}` };
+      appState.isPlaying = true;
+      mount();
+      assert.equal(grid().scrollTop, top, `${label} keeps its spot after visit ${visit + 1}`);
+      assert.equal(columns(), docked, `${label} is laid out for the docked column after visit ${visit + 1}`);
+      assert.equal(firstCard(), first);
+      // The browser measures the grid again after the return: nothing moves.
+      observerFor(grid()).resize();
+      assert.equal(grid().scrollTop, top);
+      assert.equal(firstCard(), first);
+      emit('current-item', appState.currentItem);
+      assert.equal(grid().scrollTop, top, 'the playing song never pulls the grid to it');
+    }
+  }
+});
+
+test('Issue #6: a pinned tile and the Movies grid come back on the exact spot after a tab switch', (t) => {
+  const items = [
+    ...Array.from({ length: 200 }, (_, index) => audio(`Song ${index}`, {
+      album: `Album ${String(index).padStart(3, '0')}`, rel: `Album ${index}/01.flac`, mtime: index + 1,
+    })),
+    ...Array.from({ length: 120 }, (_, index) => video(`Film ${index}`, {
+      title: `Film ${String(index).padStart(3, '0')}`, rel: `Films/Film ${index}/film.mkv`, mtime: index + 1,
+    })),
+  ];
+  const { doc, host, emit, size, observerFor, mount } = setup(t, items);
+  size(1920);
+  trackDockedWidth(doc, host, 1920);
+  const albums = () => regions(host, 'Albums');
+  observerFor(albums()).resize();
+  albums().scrollTop = 10 * 242 + 60;
+  observerFor(albums()).resize();
+  // Pin a tile in the row that is half above the top edge.
+  const perRow = Number(/repeat\((\d+)/.exec(klass(albums(), 'computer-album-grid').style.gridTemplateColumns)[1]);
+  const pinned = cardsOf(albums()).find((card) => Number(card.dataset.index) === 10 * perRow);
+  assert.ok(pinned, 'the half-hidden row is drawn');
+  const pinnedTitle = klass(pinned, 'computer-card-title').textContent;
+  event(pinned);
+  assert.equal(regions(host, `Songs in ${pinnedTitle}`), klass(host, 'computer-music-panel'));
+  for (const tab of ['now-playing', 'library', 'now-playing']) {
+    emit('mode-change', tab);
+    mount();
+    assert.equal(albums().scrollTop, 10 * 242 + 60, 'the pinned tile is not pulled into full view');
+    assert.equal(regions(host, `Songs in ${pinnedTitle}`), klass(host, 'computer-music-panel'));
+  }
+
+  event(text(host, 'Videos 120'));
+  select(host, 'Video view', 'movies');
+  const movies = () => regions(host, 'Movies');
+  observerFor(movies()).resize();
+  const top = 7 * 322 + 45;
+  movies().scrollTop = top;
+  observerFor(movies()).resize();
+  const firstMovie = () => Math.min(...cardsOf(movies()).map((card) => Number(card.dataset.index)));
+  const first = firstMovie();
+  for (const tab of ['library', 'now-playing', 'tuner']) {
+    emit('mode-change', tab);
+    mount();
+    assert.ok(klass(host, 'computer-results-layout').classList.contains('has-docked-rail'));
+    assert.equal(movies().scrollTop, top, `Movies keep their spot after a visit to ${tab}`);
+    assert.equal(firstMovie(), first);
+  }
+});
+
 test('rail files are ASCII with consistent line endings and no trailing spaces', () => {
-  for (const path of ['src/modes/computer-music-panel.js', 'tests/computer-docked-rail.test.js']) {
+  for (const path of ['src/modes/computer-music-panel.js', 'src/modes/computer-window.js', 'tests/computer-docked-rail.test.js']) {
     const source = read(path);
     assert.doesNotMatch(source, /[^\x00-\x7f]/, `${path} is ASCII`);
     assert.doesNotMatch(source, /[ \t]+\r?$/m, `${path} has no trailing whitespace`);
   }
   for (const path of [
     'src/modes/computer-music-panel.js', 'src/modes/computer.js', 'src/modes/computer-browse.js',
-    'src/styles/computer.css', 'tests/computer-docked-rail.test.js', 'tests/computer-browser.test.js',
+    'src/modes/computer-window.js', 'src/styles/computer.css', 'tests/computer-docked-rail.test.js',
+    'tests/computer-browser.test.js',
   ]) {
     const source = read(path);
     const crlf = (source.match(/\r\n/g) || []).length;

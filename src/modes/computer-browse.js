@@ -648,7 +648,7 @@ export function mountFolderBrowser(host, tree, folder, {
       update(grid, visible, {
         top: location?.foldersTop ?? location?.top, part: 'folders',
         ...(location?.part === 'folders' ? location : location?.anchorKey != null ? {
-          anchorKey: location.anchorKey, anchorOffset: location.anchorOffset,
+          anchorKey: location.anchorKey, anchorOffset: location.anchorOffset, anchorExact: location.anchorExact,
         } : null),
       }, { part: 'folders', reuse: opts?.reuse ?? true });
       lastSearchingFolders = searchingFolders;
@@ -1387,7 +1387,9 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
       cards.update(
         next,
         top,
-        saved?.anchorKey != null ? { anchorKey: saved.anchorKey, anchorOffset: saved.anchorOffset } : liveAnchor,
+        saved?.anchorKey != null
+          ? { anchorKey: saved.anchorKey, anchorOffset: saved.anchorOffset, anchorExact: saved.anchorExact }
+          : liveAnchor,
         { reuse },
       );
       this.empty = movies.length ? '' : empty('movies');

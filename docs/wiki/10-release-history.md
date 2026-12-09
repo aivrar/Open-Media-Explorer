@@ -4,6 +4,19 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.43 (2026-12-09)
+
+**Computer Tab Exact Scroll & Location Preservation Across Tab Switches (Issue #6):** fixed the
+jump up the list when switching away from the Computer tab and returning (docked-panel grids such
+as Albums, Artists, Genres, Folders and Movies restored your scroll at full width before the side
+panel narrowed the column count, so you landed rows above where you left; the saved spot is now
+placed again once the panel has docked, in `src/modes/computer.js`). The exact row or tile offset
+(`anchorExact`) is now preserved across every Computer grid and table view (Songs, Albums,
+Artists, Genres, Folders, Movies, All videos, Shows, Favorites, Audiobooks, Authors and book
+chapters) even when no row is focused or the playing track changes while you are away, with safe
+clamping if the list shrinks; Back, Escape and keyboard navigation are unchanged.
+[Release notes](../RELEASE_NOTES_0.2.43.md)
+
 ## v0.2.42 (2026-12-09)
 
 **Higher 3D Model Collection Limits (5,000 Models & 5 MB Manifest):** raised `MAX_MODELS` and

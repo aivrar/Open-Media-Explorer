@@ -213,6 +213,9 @@ export function mountComputerWindow(viewport, list, {
     captureAnchor(preferredKey) {
       let index = preferredKey != null ? indexOfKey(preferredKey) : -1;
       if (index >= 0 && !nodes.has(index)) index = -1;
+      // The top row was picked for its place, not for itself: it comes back
+      // at exactly the same offset, even when half of it is above the edge.
+      const exact = index < 0;
       if (index < 0) {
         const cur = position();
         let best = -1;
@@ -227,7 +230,7 @@ export function mountComputerWindow(viewport, list, {
       const key = nodes.get(index)?.key ?? preferredKey;
       if (key == null) return null;
       const offset = Math.floor(index / columns) * step - position();
-      return { anchorKey: key, anchorOffset: offset };
+      return exact ? { anchorKey: key, anchorOffset: offset, anchorExact: true } : { anchorKey: key, anchorOffset: offset };
     },
     anchorRow(index) {
       const offset = Math.floor(index / columns) * step - position();
@@ -275,7 +278,9 @@ export function mountComputerWindow(viewport, list, {
         if (anchorIndex >= 0) {
           const rowTop = Math.floor(anchorIndex / columns) * step;
           const scrollSize = Math.ceil(count / columns) * step - columnGap;
-          targetTop = computerAnchorTop(rowTop, restoreFocus.anchorOffset, step - columnGap, extent, scrollSize);
+          targetTop = restoreFocus.anchorExact === true
+            ? Math.max(0, Math.min(rowTop - restoreFocus.anchorOffset, Math.max(0, scrollSize - extent)))
+            : computerAnchorTop(rowTop, restoreFocus.anchorOffset, step - columnGap, extent, scrollSize);
         }
       }
       scrollTo(targetTop);

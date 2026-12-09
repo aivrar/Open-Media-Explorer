@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.43 - 2026-12-09
+
+Release focused on **Computer Tab Exact Scroll & Location Preservation Across Tab Switches** (Issue #6).
+
+### Computer Tab -- Exact Scroll & Location Preservation Across Tab Switches (Issue #6)
+- **No more drift when you return to the Computer tab (`src/modes/computer.js`):** Fixed the jump up the list after switching away from the Computer tab and coming back. Docked-panel grids (Albums, Artists, Genres, Folders and Movies) restored your scroll at full width, then the side panel docked and narrowed the column count, so you landed rows above where you left. The saved spot is now placed again once the panel has docked.
+- **Exact row and tile offsets (`anchorExact`):** The saved position now keeps the exact row or tile offset (`src/modes/computer-window.js`, `computer-table.js`, `computer-albums.js`, `computer-browse.js`, `computer-favorites.js`) across every Computer grid and table view: Songs, Albums, Artists, Genres, Folders, Movies, All videos, Shows, Favorites, Audiobooks, Authors and book chapters. It holds even when no row is focused or the playing track changes while you are away, and it is clamped safely if the list shrinks. Back, Escape and keyboard navigation behave as before.
+
 ## 0.2.42 - 2026-12-09
 
 Release focused on **Higher 3D Model Collection Limits (5,000 Models & 5 MB Manifest)** and an **Expanded 21-Pack 3D Model Catalog (2,000 Animated Models on GitHub Releases)**.

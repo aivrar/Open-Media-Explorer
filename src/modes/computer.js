@@ -1173,7 +1173,10 @@ export function renderComputer(host, {
     // straight into the docked column.
     const wasDocked = musicPanel.isDocked();
     musicPanel.setRail(railView, screen?.viewport);
-    if (musicPanel.isDocked() !== wasDocked && searchingTiles()) {
+    // A saved spot (a return to the tab) was placed while the grid still had
+    // the full width; docking the rail changes the column count, so place it
+    // again in the narrower grid or the user lands rows above where they were.
+    if (musicPanel.isDocked() !== wasDocked && (searchingTiles() || (location && !resetScroll))) {
       panelView = null;
       railView = null;
       renderScreen(resetScroll, location ?? screenLocation(), force, artChange);
@@ -1346,7 +1349,8 @@ export function renderComputer(host, {
       if (force || screen.entries !== entries || screen.technical !== technicalDetails) {
         screen.entries = entries;
         screen.technical = technicalDetails;
-        screen.update(entries, choice, resetScroll ? 0 : saved?.top, saved?.key == null ? null : saved);
+        screen.update(entries, choice, resetScroll ? 0 : saved?.top,
+          saved && (saved.key != null || saved.anchorKey != null) ? saved : null);
       }
       const noun = entries.length === 1 ? (type === 'songs' ? 'song' : 'video') : type;
       const total = `${count(entries.length)} ${noun}`;
@@ -1363,7 +1367,7 @@ export function renderComputer(host, {
       const entries = filteredList(collection(type), choice, (movie) => movie[choice[1]] ?? movie.entry[choice[1]],
         choice[2], false, (movie) => movie.entry).entries;
       screen ||= mountMovies(results, { ...options, overview: movieOverview });
-      if (force || screen.entries !== entries || screen.technical !== technicalDetails || artChange) {
+      if (force || screen.entries !== entries || screen.technical !== technicalDetails || artChange || saved) {
         // Unchanged movie cards stay mounted unless every picture must reload.
         const reuse = !force && !resetScroll && !saved && screen.technical === technicalDetails;
         screen.entries = entries;
@@ -1420,7 +1424,8 @@ export function renderComputer(host, {
     switch (type) {
       case 'album':
         screen = mountAlbumPage(results, item, {
-          ...options, restoreFocus: location?.key != null ? location : undefined, scrollTop: location?.top,
+          ...options, restoreFocus: location && (location.key != null || location.anchorKey != null) ? location : undefined,
+          scrollTop: location?.top,
           onPlay: (index, opts) => playFrom(item.tracks, index, opts, {
             kind: 'album', key: `album:${item.key}`, label: `Album: ${item.title}`,
           }),
@@ -1553,9 +1558,12 @@ export function renderComputer(host, {
   });
   const destroy = () => {
     if (controller.signal.aborted) return;
+    // A return to the tab puts every row back exactly where it was, the
+    // pinned tile included, rather than nudging that tile into full view.
+    const location = screenLocation(musicPanel.selectedKey());
     lastView.set(host, {
       trail,
-      location: screenLocation(musicPanel.selectedKey()) || restore,
+      location: (location?.anchorKey != null ? { ...location, anchorExact: true } : location) || restore,
       panel: musicPanel.snapshot() || pendingPanel,
     });
     controller.abort();

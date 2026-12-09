@@ -18,7 +18,7 @@ import {
   removeFavorite, STORAGE_KEYS, subscribe,
 } from '../src/lib/state.js';
 import { renderComputer } from '../src/modes/computer.js';
-import { computerAnchorTop, computerWindow } from '../src/modes/computer-window.js';
+import { computerAnchorTop, computerWindow, mountComputerWindow } from '../src/modes/computer-window.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
 const saved = [{ id: 'music', path: 'D:\\Music', available: true }];
@@ -1843,6 +1843,239 @@ test('opening from Library goes directly to an album, video folder or audiobook'
   const bookPage = setup(t, { items }, { entry: book });
   assert.ok(text(bookPage.host, 'Deep book'));
   assert.ok(text(bookPage.host, 'Deep part'));
+});
+
+// Issue #6: "Switching between tabs always moves you to a new location when
+// you return to the Computer tab to view your songs."
+test('Issue #6: Songs and an artist song list keep the exact spot over repeated tab switches while tracks change', (t) => {
+  const tracks = Array.from({ length: 3000 }, (_, index) => audio(`Song ${String(index).padStart(4, '0')}`, {
+    artist: index < 900 ? 'Big artist' : `Artist ${index}`, album: `Album ${Math.floor(index / 12)}`,
+    rel: `Album ${Math.floor(index / 12)}/${index}.flac`,
+  }));
+  const { host, mount, emit, app, flushFrame } = setup(t, { items: tracks });
+  const firstTitle = (label) => dataCells(tableRows(regions(host, label))[0])[0].textContent;
+  const tabs = ['now-playing', 'library', 'tuner', 'visualizer', 'about'];
+  function visits(label, top) {
+    const first = firstTitle(label);
+    for (let visit = 0; visit < tabs.length; visit++) {
+      emit('mode-change', tabs[visit]);
+      assert.equal(host.children.length, 0);
+      // The next track starts while the user is on another tab.
+      app.currentItem = { id: `computer:Song ${String(visit * 400 + 7).padStart(4, '0')}` };
+      app.isPlaying = true;
+      mount();
+      assert.equal(regions(host, label).scrollTop, top, `${label} keeps its spot after visit ${visit + 1}`);
+      assert.equal(firstTitle(label), first, `${label} shows the same rows after visit ${visit + 1}`);
+      emit('current-item', app.currentItem);
+      emit('playing-change', true);
+      flushFrame();
+      assert.equal(regions(host, label).scrollTop, top, 'the playing song never pulls the list to it');
+      assert.equal(firstTitle(label), first);
+    }
+  }
+
+  event(text(host, `Music ${(3000).toLocaleString()}`));
+  searchFor(host, 'Search music', '');
+  select(host, 'Music view', 'songs');
+  const songsTop = 1234 * 36 + 13;
+  regions(host, 'Songs').scrollTop = songsTop;
+  event(regions(host, 'Songs'), 'scroll');
+  flushFrame();
+  assert.notEqual(firstTitle('Songs'), 'Song 0000');
+  visits('Songs', songsTop);
+
+  select(host, 'Music view', 'artists');
+  searchFor(host, 'Search music', 'Big artist');
+  event(cardsOf(host)[0]);
+  searchFor(host, 'Search music', '');
+  const artistTop = 500 * 36 + 20;
+  regions(host, 'Artist songs').scrollTop = artistTop;
+  event(regions(host, 'Artist songs'), 'scroll');
+  flushFrame();
+  visits('Artist songs', artistTop);
+  // Back still returns to the Artists grid after all those visits.
+  event(text(host, 'Back'));
+  assert.ok(regions(host, 'Artists'));
+});
+
+test('Issue #6: Audiobooks, book chapters, Shows, video Folders and All videos keep the exact spot', (t) => {
+  const books = Array.from({ length: 180 }, (_, index) => audio(`Book ${String(index).padStart(3, '0')}`, {
+    album: `Book ${String(index).padStart(3, '0')}`, artist: `Author ${String(Math.floor(index / 5)).padStart(3, '0')}`,
+    genre: 'Audiobook', ext: 'm4b', rel: `Book ${index}/book.m4b`, duration: 3600,
+    chapters: index === 90 ? Array.from({ length: 80 }, (_, chapter) => ({
+      start: chapter * 60, title: `Chapter ${String(chapter).padStart(2, '0')}`,
+    })) : undefined,
+  }));
+  const shows = Array.from({ length: 80 }, (_, index) => video(`Show ${String(index).padStart(3, '0')}`, {
+    title: `Show ${String(index).padStart(3, '0')}`, season: 1, episode: 1,
+    rel: `Shows/Show ${index}/S01E01.mkv`,
+  }));
+  const clips = Array.from({ length: 80 }, (_, index) => video(`Clip ${String(index).padStart(3, '0')}`, {
+    title: `Clip ${String(index).padStart(3, '0')}`, rel: `Folder ${String(index).padStart(3, '0')}/clip.mkv`,
+  }));
+  const { host, doc, mount, emit, library, flushFrame } = setup(t, { items: [...books, ...shows, ...clips] });
+  const tabs = ['now-playing', 'library', 'tuner'];
+  const firstTitle = (label) => {
+    const area = regions(host, label);
+    assert.ok(area, `${label} is on screen`);
+    const cards = cardsOf(area);
+    if (cards.length) return klass(cards[0], 'computer-card-title').textContent;
+    const rows = tableRows(area);
+    assert.ok(rows.length, `${label} has rows`);
+    return dataCells(rows[0])[0].textContent;
+  };
+  function keep(label, top) {
+    const first = firstTitle(label);
+    for (const tab of tabs) {
+      emit('mode-change', tab);
+      assert.equal(host.children.length, 0);
+      mount();
+      assert.equal(regions(host, label).scrollTop, top, `${label} keeps its spot after ${tab}`);
+      assert.equal(firstTitle(label), first);
+    }
+  }
+
+  event(text(host, 'Audiobooks 180'));
+  searchFor(host, 'Search audiobooks', '');
+  select(host, 'Audiobook view', 'books');
+  assert.ok(cardsOf(regions(host, 'Audiobooks')).length, 'Audiobooks cards are drawn');
+  const booksTop = 11 * 242 + 37;
+  regions(host, 'Audiobooks').scrollTop = booksTop;
+  event(regions(host, 'Audiobooks'), 'scroll');
+  flushFrame();
+  keep('Audiobooks', booksTop);
+
+  const grid = regions(host, 'Audiobooks');
+  const card = cardsOf(grid)[2];
+  card.focus();
+  const before = klass(card, 'computer-card-title').textContent;
+  event(grid, 'keydown', { key: 'ArrowDown', target: card });
+  assert.notEqual(klass(doc.activeElement, 'computer-card-title')?.textContent, before);
+  event(doc.activeElement);
+  assert.ok(text(host, 'Back'));
+  event(text(host, 'Back'));
+  assert.ok(regions(host, 'Audiobooks'));
+
+  searchFor(host, 'Search audiobooks', 'Book 090');
+  event(cardsOf(host)[0]);
+  const chapterTop = 20 * 36 + 13;
+  regions(host, 'Chapters').scrollTop = chapterTop;
+  event(regions(host, 'Chapters'), 'scroll');
+  flushFrame();
+  keep('Chapters', chapterTop);
+  event(text(host, 'Back'));
+
+  select(host, 'Audiobook view', 'authors');
+  searchFor(host, 'Search audiobooks', '');
+  const authorsTop = 3 * 242 + 40;
+  regions(host, 'Authors').scrollTop = authorsTop;
+  event(regions(host, 'Authors'), 'scroll');
+  flushFrame();
+  keep('Authors', authorsTop);
+
+  select(host, 'Audiobook view', 'folders');
+  const bookFoldersTop = 5 * 242 + 80;
+  regions(host, 'Folders').scrollTop = bookFoldersTop;
+  event(regions(host, 'Folders'), 'scroll');
+  flushFrame();
+  keep('Folders', bookFoldersTop);
+
+  event(text(host, 'Videos 160'));
+  select(host, 'Video view', 'shows');
+  const showsTop = 4 * 302 + 40;
+  regions(host, 'Shows').scrollTop = showsTop;
+  event(regions(host, 'Shows'), 'scroll');
+  flushFrame();
+  keep('Shows', showsTop);
+
+  select(host, 'Video view', 'folders');
+  const videoFoldersTop = 6 * 242 + 55;
+  regions(host, 'Folders').scrollTop = videoFoldersTop;
+  event(regions(host, 'Folders'), 'scroll');
+  flushFrame();
+  keep('Folders', videoFoldersTop);
+
+  select(host, 'Video view', 'videos');
+  const videosTop = 40 * 36 + 18;
+  regions(host, 'Videos').scrollTop = videosTop;
+  event(regions(host, 'Videos'), 'scroll');
+  flushFrame();
+  keep('Videos', videosTop);
+
+  event(text(host, 'Audiobooks 180'));
+  select(host, 'Audiobook view', 'books');
+  searchFor(host, 'Search audiobooks', '');
+  regions(host, 'Audiobooks').scrollTop = booksTop;
+  event(regions(host, 'Audiobooks'), 'scroll');
+  flushFrame();
+  emit('mode-change', 'library');
+  library.change({ items: [...books.slice(0, 8), ...shows, ...clips] });
+  mount();
+  assert.ok(regions(host, 'Audiobooks'));
+  assert.equal(regions(host, 'Audiobooks').scrollTop >= 0, true);
+});
+
+test('a top row half above the edge comes back at the same offset; a chosen row is pulled into view', () => {
+  const doc = new EventTarget();
+  doc.createElement = (tag) => Object.assign(new Node('', tag), { ownerDocument: doc });
+  const viewport = doc.createElement('div');
+  const list = doc.createElement('div');
+  viewport.append(list);
+  const keys = Array.from({ length: 100 }, (_, index) => `row ${index}`);
+  const windowed = mountComputerWindow(viewport, list, {
+    stride: 50, doc, win: null, makeRow: (index) => ({ node: doc.createElement('div'), key: keys[index] }),
+    indexOfKey: (key) => keys.indexOf(key), placeWindow() {},
+  });
+  windowed.update(100, 1020);
+  const anchor = windowed.captureAnchor();
+  assert.deepEqual(anchor, { anchorKey: 'row 20', anchorOffset: -20, anchorExact: true });
+  windowed.update(100, 0, anchor);
+  assert.equal(viewport.scrollTop, 1020, 'the same offset, not the row pulled into full view');
+  const chosen = windowed.captureAnchor('row 20');
+  assert.deepEqual(chosen, { anchorKey: 'row 20', anchorOffset: -20 });
+  windowed.update(100, 0, chosen);
+  assert.equal(viewport.scrollTop, 1000, 'a chosen row is shown whole');
+  windowed.destroy();
+});
+
+test('an exact spot clamps when the list shrinks, follows a column change, and destroy drops listeners', () => {
+  const doc = new EventTarget();
+  doc.createElement = (tag) => Object.assign(new Node('', tag), { ownerDocument: doc });
+  const viewport = doc.createElement('div');
+  const list = doc.createElement('div');
+  viewport.append(list);
+  viewport.clientHeight = 100;
+  const keys = Array.from({ length: 40 }, (_, index) => `row ${index}`);
+  let size = 40;
+  const windowed = mountComputerWindow(viewport, list, {
+    stride: 50, columnWidth: 200, columnGap: 10, doc, win: null,
+    makeRow: (index) => ({ node: doc.createElement('div'), key: keys[index] }),
+    indexOfKey: (key) => {
+      const index = keys.indexOf(key);
+      return index >= 0 && index < size ? index : -1;
+    },
+    placeWindow() {},
+  });
+  viewport.clientWidth = 430;
+  windowed.update(size, 80);
+  const exact = windowed.captureAnchor();
+  assert.equal(exact.anchorExact, true);
+  viewport.clientWidth = 210;
+  windowed.update(size, 0, exact);
+  const rowTop = keys.indexOf(exact.anchorKey) * 50;
+  assert.equal(viewport.scrollTop, rowTop - exact.anchorOffset, 'same offset after the column count changes');
+
+  size = 3;
+  windowed.update(size, 1020, { anchorKey: 'row 20', anchorOffset: -20, anchorExact: true });
+  assert.equal(viewport.scrollTop, 1020, 'a missing row keeps the saved pixel offset');
+  windowed.update(size, 0, { anchorKey: 'row 2', anchorOffset: -500, anchorExact: true });
+  assert.equal(viewport.scrollTop, 40, 'an exact spot past the end is clamped');
+
+  assert.ok(getEventListeners(viewport, 'scroll').length > 0);
+  assert.ok(getEventListeners(viewport, 'keydown').length > 0);
+  windowed.destroy();
+  assert.equal(getEventListeners(viewport, 'scroll').length, 0);
+  assert.equal(getEventListeners(viewport, 'keydown').length, 0);
 });
 
 test('reopening Computer restores the artist detail search and scroll, then falls back when it is gone', (t) => {

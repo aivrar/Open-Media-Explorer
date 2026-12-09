@@ -703,6 +703,14 @@ DVD and Blu-ray subtitles are unavailable. Use **Audio** to switch sound
 tracks, such as stereo, 5.1, another language or commentary. The app remembers
 your choices per film and by language.
 
+Leave the Computer tab and come back and every list and grid returns to the
+exact row or tile you were on, down to the pixel offset. This holds in Songs,
+Albums, Artists, Genres, Folders, Movies, All videos, Shows, Favorites,
+Audiobooks, Authors and book chapters, even when no row is focused or the
+playing track changes while you are away. If the list got shorter in the
+meantime, the view settles on the nearest place that still exists. Back,
+Escape and keyboard navigation work as before.
+
 ## Now Playing
 
 **Now Playing** shows whatever plays now, large: the station or item picture

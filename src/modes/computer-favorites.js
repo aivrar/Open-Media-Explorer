@@ -187,7 +187,8 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
       const lostLastRow = !next.length && table.viewport.contains(doc.activeElement);
       visible = next;
       playable = visible.filter((entry) => !entry.missing && !isAudioSnippet(entry));
-      table.update(visible, undefined, resetScroll ? 0 : saved?.top, saved?.key == null ? null : saved, [], true);
+      table.update(visible, undefined, resetScroll ? 0 : saved?.top,
+        saved && (saved.key != null || saved.anchorKey != null) ? saved : null, [], true);
       if (lostLastRow) onEmptyFocus?.();
     }
     actions.hidden = !ordered.length;

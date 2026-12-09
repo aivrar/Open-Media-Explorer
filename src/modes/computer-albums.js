@@ -327,11 +327,14 @@ export function mountAlbumPage(host, album, {
         rows.push(track);
         visible++;
       }
-      table.update(rows, undefined, location?.top, location?.key == null ? null : location);
+      table.update(rows, undefined, location?.top,
+        location && (location.key != null || location.anchorKey != null) ? location : null);
       screen.empty = visible ? '' : empty?.('songs') || '';
     },
     focus: () => back.focus(),
     viewport: table.viewport,
+    position: table.position,
+    captureAnchor: table.captureAnchor,
     focusedRow: table.focusedRow,
     markPlaying: table.markPlaying,
     syncShuffle,
