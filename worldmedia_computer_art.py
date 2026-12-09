@@ -20,7 +20,7 @@ from enum import Enum
 from http import HTTPStatus
 from pathlib import Path, PurePosixPath
 
-from worldmedia_computer_library import _ordinary_path
+from worldmedia_computer_library import _is_reparse, _ordinary_path
 from worldmedia_computer_probe import _FORMATS
 from worldmedia_ffmpeg import discovery_candidates
 from worldmedia_security import ApiError
@@ -41,8 +41,23 @@ _DIRECT_IMAGE_MAX_BYTES = 1024 * 1024
 _DIRECT_PNG_MAX_BYTES = 512 * 1024
 _DIRECT_IMAGE_MAX_PIXELS = 16 * 1024 * 1024
 _IMAGE_FORMATS = {"image/jpeg": "jpeg_pipe", "image/png": "png_pipe", "image/webp": "webp_pipe"}
+# Embedded pictures: larger ones than a view can take are shrunk by FFmpeg from the extracted bytes.
+_MAX_EMBEDDED_SOURCE_BYTES = 24 * 1024 * 1024
+_MAX_EMBEDDED_IMAGES = 32
+_MAX_EMBEDDED_CANDIDATES = 64
+_ID3_MAX_TAG_BYTES = 128 * 1024 * 1024
+_ID3_MAX_FRAMES = 4096
+# Description and MIME live in front of the pixels. Reading only a few KB dropped a picture
+# whose description was longer than that and made the next picture look like the first.
+_PICTURE_HEADER_BYTES = 64 * 1024
+_ART_COUNT_KIND = "embedded-count"
+# Cover cache keys of the formats read in process carry this mark. Before it, small views
+# skipped a first picture over 1 MB and every view preferred a "front cover" picture, so a
+# cached cover could be the second picture of the file.
+_EMBEDDED_ORDER_VERSION = 2
 # Pictures are kept as <key>.jpg/.png/.webp. A sidecar picture also gets a small <key>.json
-# pointer so a drive that is not connected can still show it.
+# pointer so a drive that is not connected can still show it. An embedded cover keeps its
+# picture count in <key>.json so that same visit can still say how many pictures the file has.
 _CACHE_FILE = re.compile(r"[0-9a-f]{64}\.(?:jpg|png|webp|json)")
 _CACHE_PICTURE = re.compile(r"[0-9a-f]{64}\.(?:jpg|png|webp)")
 _CACHE_TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
@@ -256,35 +271,102 @@ def _parse_flac_picture(payload: bytes, max_bytes: int) -> tuple[int, bytes, str
     return (pic_type, raw, mime) if mime else None
 
 
-def _extract_mp3_cover(handle, file_size: int, max_bytes: int) -> tuple[bytes, str] | None:
+# Embedded pictures. Every view (cards, book and folder covers, the player bar and Now Playing)
+# reads one list: the JPEG, PNG and WebP pictures of the file in file order, exact copies
+# removed. Index 0 is always the first picture in the file. A span is (offset, length, bytes or
+# None); Ogg pictures are base64 text, so their spans carry the decoded bytes.
+
+def _span(handle, offset: int, length: int, data: bytes | None = None):
+    if not 8 <= length <= _MAX_EMBEDDED_SOURCE_BYTES:
+        return None
+    if data is None:
+        handle.seek(offset)
+        head = handle.read(12)
+    else:
+        head = data[:12]
+    return (offset, length, data) if _image_type(head) else None
+
+
+def _span_bytes(handle, span) -> bytes:
+    offset, length, data = span
+    if data is not None:
+        return data
+    handle.seek(offset)
+    return handle.read(length)
+
+
+def _apic_span(handle, version: int, flags: int, start: int, length: int):
+    skip = 0
+    if version == 4:
+        if flags & 0x0E:  # compressed, encrypted or unsynchronised
+            return None
+        skip = (1 if flags & 0x40 else 0) + (4 if flags & 0x01 else 0)
+    elif version == 3:
+        if flags & 0xC0:  # compressed or encrypted
+            return None
+        skip = 1 if flags & 0x20 else 0
+    handle.seek(start)
+    data = handle.read(min(length, _PICTURE_HEADER_BYTES))
+    pos = skip
+    if pos + 4 >= len(data):
+        return None
+    encoding = data[pos]
+    pos += 1
+    if version == 2:
+        pos += 3
+    else:
+        nul = data.find(b"\x00", pos, min(len(data), pos + 128))
+        if nul < 0:
+            return None
+        pos = nul + 1
+    if pos + 2 >= len(data):
+        return None
+    pos += 1  # picture type: kept in file order whatever it says
+    if encoding in (1, 2):
+        while pos + 1 < len(data) and not (data[pos] == 0 and data[pos + 1] == 0):
+            pos += 2
+        pos += 2
+    else:
+        nul = data.find(b"\x00", pos)
+        if nul < 0:
+            return None
+        pos = nul + 1
+    if pos > len(data):
+        return None
+    return _span(handle, start + pos, length - pos)
+
+
+def _mp3_spans(handle, file_size: int) -> list:
+    spans = []
     header = handle.read(10)
     if len(header) < 10 or header[:3] != b"ID3":
-        return None
+        return spans
     version = header[3]
     flags = header[5]
-    if version not in (2, 3, 4) or (flags & 0x80):
-        return None
+    if version not in (2, 3, 4) or (flags & 0x80) or (version == 2 and flags & 0x40):
+        return spans
     tag_size = _synchsafe(header[6:10])
     if tag_size <= 0:
-        return None
+        return spans
     tag_end = min(file_size, 10 + tag_size)
-    if tag_end > _MAX_IMAGE_BYTES + 2 * 1024 * 1024:
-        return None
-    if flags & 0x40:
+    if tag_end > _ID3_MAX_TAG_BYTES:
+        return spans
+    if version != 2 and flags & 0x40:
         # Skip ID3v2.3/v2.4 extended header
         ext_hdr = handle.read(4)
         if len(ext_hdr) < 4:
-            return None
+            return spans
         ext_size = _synchsafe(ext_hdr) if version == 4 else int.from_bytes(ext_hdr, "big")
         if ext_size < 0:
-            return None
+            return spans
         skip = ext_size - 4 if version == 4 else ext_size
         if skip > 0:
             handle.seek(handle.tell() + skip)
     key_size = 3 if version == 2 else 4
     hdr_size = 6 if version == 2 else 10
-    fallback = None
-    while handle.tell() + hdr_size <= tag_end:
+    for _ in range(_ID3_MAX_FRAMES):
+        if handle.tell() + hdr_size > tag_end:
+            break
         fhdr = handle.read(hdr_size)
         if len(fhdr) < hdr_size or not fhdr[0]:
             break
@@ -304,56 +386,58 @@ def _extract_mp3_cover(handle, file_size: int, max_bytes: int) -> tuple[bytes, s
         frame_end = frame_start + frame_len
         if frame_end > tag_end:
             break
-        if key in (b"APIC", b"PIC") and not (frame_flags & 0x0E) and frame_len <= max_bytes + 8192:
-            data = handle.read(frame_len)
-            pos = 4 if (version == 4 and (frame_flags & 0x01)) else 0
-            if pos + 4 < len(data):
-                encoding = data[pos]
-                pos += 1
-                if version == 2:
-                    pos += 3
-                else:
-                    nul = data.find(b"\x00", pos, min(len(data), pos + 128))
-                    if nul < 0:
-                        pos = len(data)
-                    else:
-                        pos = nul + 1
-                if pos + 2 < len(data):
-                    pic_type = data[pos]
-                    pos += 1
-                    if encoding in (1, 2):
-                        while pos + 1 < len(data) and not (data[pos] == 0 and data[pos + 1] == 0):
-                            pos += 2
-                        pos += 2
-                    else:
-                        nul = data.find(b"\x00", pos, min(len(data), pos + 4096))
-                        pos = nul + 1 if nul >= 0 else len(data)
-                    if pos + 8 <= len(data):
-                        raw = data[pos:]
-                        mime = _image_type(raw)
-                        if mime and len(raw) <= max_bytes:
-                            if pic_type == 3:
-                                return raw, mime
-                            if fallback is None:
-                                fallback = (raw, mime)
+        if key in (b"APIC", b"PIC"):
+            span = _apic_span(handle, version, frame_flags, frame_start, frame_len)
+            if span is not None:
+                spans.append(span)
+                if len(spans) >= _MAX_EMBEDDED_CANDIDATES:
+                    break
         handle.seek(frame_end)
-    return fallback
+    return spans
 
 
-def _extract_flac_cover(handle, file_size: int, max_bytes: int) -> tuple[bytes, str] | None:
+def _flac_picture_span(handle, start: int, length: int):
+    handle.seek(start)
+    head = handle.read(8)
+    if len(head) < 8:
+        return None
+    _pic_type, mime_len = struct.unpack(">II", head)
+    pos = 8 + mime_len
+    if mime_len > 128 or pos + 4 > length:
+        return None
+    handle.seek(start + pos)
+    raw = handle.read(4)
+    if len(raw) < 4:
+        return None
+    (desc_len,) = struct.unpack(">I", raw)
+    pos += 4 + desc_len + 16
+    if pos + 4 > length:
+        return None
+    handle.seek(start + pos)
+    raw = handle.read(4)
+    if len(raw) < 4:
+        return None
+    (img_len,) = struct.unpack(">I", raw)
+    pos += 4
+    if pos + img_len > length:
+        return None
+    return _span(handle, start + pos, img_len)
+
+
+def _flac_spans(handle, file_size: int) -> list:
+    spans = []
     head = handle.read(4)
     if head[:3] == b"ID3":
         rest = handle.read(6)
         if len(rest) < 6:
-            return None
+            return spans
         tag_size = _synchsafe(rest[2:6])
         if tag_size < 0:
-            return None
+            return spans
         handle.seek(10 + tag_size)
         head = handle.read(4)
     if head != b"fLaC":
-        return None
-    fallback = None
+        return spans
     for _ in range(128):
         bhdr = handle.read(4)
         if len(bhdr) < 4:
@@ -361,21 +445,20 @@ def _extract_flac_cover(handle, file_size: int, max_bytes: int) -> tuple[bytes, 
         last_block = bool(bhdr[0] & 0x80)
         btype = bhdr[0] & 0x7F
         blen = int.from_bytes(bhdr[1:4], "big")
-        block_end = handle.tell() + blen
+        block_start = handle.tell()
+        block_end = block_start + blen
         if block_end > file_size:
             break
-        if btype == 6 and 32 <= blen <= max_bytes + 8192:
-            parsed = _parse_flac_picture(handle.read(blen), max_bytes)
-            if parsed is not None:
-                pic_type, raw, mime = parsed
-                if pic_type == 3:
-                    return raw, mime
-                if fallback is None:
-                    fallback = (raw, mime)
+        if btype == 6 and blen >= 32:
+            span = _flac_picture_span(handle, block_start, blen)
+            if span is not None:
+                spans.append(span)
+                if len(spans) >= _MAX_EMBEDDED_CANDIDATES:
+                    break
         if last_block:
             break
         handle.seek(block_end)
-    return fallback
+    return spans
 
 
 def _iter_mp4_atoms(handle, start: int, end: int):
@@ -402,10 +485,11 @@ def _iter_mp4_atoms(handle, start: int, end: int):
         pos = tail
 
 
-def _extract_mp4_cover(handle, file_size: int, max_bytes: int) -> tuple[bytes, str] | None:
+def _mp4_spans(handle, file_size: int) -> list:
+    spans = []
     first = handle.read(8)
     if len(first) < 8 or first[4:8] != b"ftyp":
-        return None
+        return spans
     for key, body, tail in _iter_mp4_atoms(handle, 0, file_size):
         if key != b"moov":
             continue
@@ -424,58 +508,58 @@ def _extract_mp4_cover(handle, file_size: int, max_bytes: int) -> tuple[bytes, s
                         for data_key, dbody, dtail in _iter_mp4_atoms(handle, ibody, itail):
                             if data_key != b"data" or dbody + 8 >= dtail:
                                 continue
-                            img_len = dtail - (dbody + 8)
-                            if not (8 <= img_len <= max_bytes):
-                                continue
-                            handle.seek(dbody + 8)
-                            raw = handle.read(img_len)
-                            mime = _image_type(raw)
-                            if mime:
-                                return raw, mime
-    return None
+                            span = _span(handle, dbody + 8, dtail - (dbody + 8))
+                            if span is not None:
+                                spans.append(span)
+                                if len(spans) >= _MAX_EMBEDDED_CANDIDATES:
+                                    return spans
+    return spans
 
 
-def _extract_ogg_cover(handle, file_size: int, max_bytes: int) -> tuple[bytes, str] | None:
+def _ogg_spans(handle, file_size: int) -> list:
+    spans = []
     packet = bytearray()
     headers = []
-    limit = min(file_size, max_bytes * 2 + 256 * 1024)
+    # One picture is base64 text inside the comment packet. Cap the packet so a huge
+    # comment cannot be held unbounded, but keep a picture up to the embedded-source cap
+    # (base64 is 4/3 of the bytes) instead of skipping it and promoting the next picture.
+    limit = min(file_size, (_MAX_EMBEDDED_SOURCE_BYTES * 4 // 3) + 256 * 1024)
     while handle.tell() < limit and len(headers) < 2:
         page = handle.read(27)
         if len(page) < 27 or page[:5] != b"OggS\0":
-            return None
+            return spans
         segs = handle.read(page[26])
         if len(segs) != page[26]:
-            return None
+            return spans
         for seg in segs:
             if len(headers) >= 2:
                 break
             chunk = handle.read(seg)
             if len(chunk) != seg:
-                return None
+                return spans
             packet.extend(chunk)
             if len(packet) > limit:
-                return None
+                return spans
             if seg < 255:
                 headers.append(bytes(packet))
                 packet.clear()
     if len(headers) < 2:
-        return None
+        return spans
     comment = headers[1]
     if comment.startswith(b"OpusTags"):
         pos = 8
     elif comment.startswith(b"\x03vorbis"):
         pos = 7
     else:
-        return None
+        return spans
     if pos + 8 > len(comment):
-        return None
+        return spans
     (vendor_len,) = struct.unpack_from("<I", comment, pos)
     pos += 4 + vendor_len
     if pos + 4 > len(comment):
-        return None
+        return spans
     (count,) = struct.unpack_from("<I", comment, pos)
     pos += 4
-    fallback = None
     for _ in range(min(count, 256)):
         if pos + 4 > len(comment):
             break
@@ -490,35 +574,111 @@ def _extract_ogg_cover(handle, file_size: int, max_bytes: int) -> tuple[bytes, s
                 decoded = base64.b64decode(entry[23:], validate=False)
             except Exception:
                 continue
-            parsed = _parse_flac_picture(decoded, max_bytes)
+            parsed = _parse_flac_picture(decoded, _MAX_EMBEDDED_SOURCE_BYTES)
             if parsed is not None:
-                pic_type, raw, mime = parsed
-                if pic_type == 3:
-                    return raw, mime
-                if fallback is None:
-                    fallback = (raw, mime)
-    return fallback
+                raw = parsed[1]
+                spans.append((0, len(raw), raw))
+                if len(spans) >= _MAX_EMBEDDED_CANDIDATES:
+                    break
+    return spans
+
+
+_SPAN_READERS = {"mp3": _mp3_spans, "flac": _flac_spans, "m4a": _mp4_spans, "m4b": _mp4_spans,
+                 "ogg": _ogg_spans, "opus": _ogg_spans}
+
+
+def _distinct(handle, spans) -> list:
+    """Drop exact copies, keeping the first; only pictures of equal length are hashed."""
+    lengths: dict[int, int] = {}
+    for span in spans:
+        lengths[span[1]] = lengths.get(span[1], 0) + 1
+    seen = set()
+    distinct = []
+    for span in spans:
+        if lengths[span[1]] > 1:
+            digest = hashlib.sha256(_span_bytes(handle, span)).digest()
+            if digest in seen:
+                continue
+            seen.add(digest)
+        distinct.append(span)
+        if len(distinct) >= _MAX_EMBEDDED_IMAGES:
+            break
+    return distinct
+
+
+def _embedded_ext(path: str, ext: str) -> str | None:
+    ext = (ext or os.path.splitext(path)[1]).lower().lstrip(".")
+    return ext if ext in _SPAN_READERS else None
+
+
+def _with_embedded(path: str, ext: str, use):
+    """Call use(handle, spans) with the file's distinct pictures, or return None when it has none we can read."""
+    ext = _embedded_ext(path, ext)
+    if ext is None:
+        return None
+    try:
+        info = os.lstat(path)
+        # Open follows links. Refuse a link or junction, and refuse if the path changes
+        # between the check and the read, so a swap cannot point this at another file.
+        if not stat.S_ISREG(info.st_mode) or _is_reparse(info) or info.st_size < 32:
+            return None
+        with open(path, "rb") as handle:
+            opened = os.fstat(handle.fileno())
+            if (not stat.S_ISREG(opened.st_mode) or _is_reparse(opened)
+                    or opened.st_dev != info.st_dev or opened.st_ino != info.st_ino
+                    or opened.st_size != info.st_size):
+                return None
+            try:
+                spans = _distinct(handle, _SPAN_READERS[ext](handle, opened.st_size))
+            except (ValueError, struct.error):
+                return None
+            return use(handle, spans) if spans else None
+    except OSError:
+        return None
+
+
+def embedded_picture(path: str, ext: str, index: int = 0) -> tuple[int, bytes | None, str | None] | None:
+    """(count, picture, content type) for embedded picture `index` (0 = first in the file).
+
+    The picture is None when the file holds fewer pictures. None when the file holds no picture
+    this reader understands (FFmpeg may still find one).
+    """
+    def pick(handle, spans):
+        if not 0 <= index < len(spans):
+            return len(spans), None, None
+        data = _span_bytes(handle, spans[index])
+        content_type = _image_type(data)
+        if len(data) != spans[index][1] or content_type is None:
+            return None
+        return len(spans), data, content_type
+    return _with_embedded(path, ext, pick)
+
+
+def embedded_picture_count(path: str, ext: str) -> int:
+    """How many distinct embedded pictures the file holds (0 when none can be read)."""
+    return _with_embedded(path, ext, lambda _handle, spans: len(spans)) or 0
+
+
+def extract_embedded_images(path: str, ext: str = "") -> list[tuple[bytes, str]]:
+    """Every distinct embedded picture of the file in file order, as (bytes, content type)."""
+    def read_all(handle, spans):
+        pictures = []
+        for span in spans:
+            data = _span_bytes(handle, span)
+            content_type = _image_type(data)
+            if len(data) != span[1] or content_type is None:
+                break
+            pictures.append((data, content_type))
+        return pictures
+    return _with_embedded(path, ext, read_all) or []
 
 
 def extract_embedded_cover(path: str, ext: str, *, max_bytes: int = _DIRECT_IMAGE_MAX_BYTES) -> tuple[bytes, str] | None:
-    """Fast pure-Python embedded cover extraction for common audio containers."""
-    ext = (ext or os.path.splitext(path)[1]).lower().lstrip(".")
-    if ext not in ("mp3", "flac", "m4a", "m4b", "ogg", "opus"):
+    """The file's first embedded picture when it is no larger than max_bytes."""
+    found = embedded_picture(path, ext, 0)
+    if found is None or found[1] is None or len(found[1]) > max_bytes:
         return None
-    try:
-        with open(path, "rb") as handle:
-            info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size < 32:
-                return None
-            if ext == "mp3":
-                return _extract_mp3_cover(handle, info.st_size, max_bytes)
-            if ext == "flac":
-                return _extract_flac_cover(handle, info.st_size, max_bytes)
-            if ext in ("m4a", "m4b"):
-                return _extract_mp4_cover(handle, info.st_size, max_bytes)
-            return _extract_ogg_cover(handle, info.st_size, max_bytes)
-    except OSError:
-        return None
+    return found[1], found[2]
 
 
 def _frame_time(entry: dict) -> str:
@@ -569,16 +729,27 @@ def _no_art() -> ApiError:
     return ApiError(HTTPStatus.NOT_FOUND, "COMPUTER_ART_NOT_FOUND", "No picture was found.")
 
 
-def _answer(data: bytes, content_type: str) -> tuple[bytes, str, str]:
-    return data, content_type, '"' + hashlib.sha256(data).hexdigest() + '"'
+class ArtAnswer(tuple):
+    """(data, content type, ETag). `count`: how many embedded pictures the file offers, when asked for."""
+    count: int | None = None
+
+
+def _answer(data: bytes, content_type: str, count: int | None = None) -> ArtAnswer:
+    answer = ArtAnswer((data, content_type, '"' + hashlib.sha256(data).hexdigest() + '"'))
+    answer.count = count
+    return answer
+
+
+def _entry_embedded_ext(entry) -> str | None:
+    return _embedded_ext(entry["rel"], entry.get("ext") or "")
 
 
 def _stamp(path) -> tuple[int, int] | None:
     try:
-        info = os.stat(path)
+        info = os.lstat(path)
     except OSError:
         return None
-    if not stat.S_ISREG(info.st_mode):
+    if not stat.S_ISREG(info.st_mode) or _is_reparse(info):
         return None
     return info.st_size, info.st_mtime_ns
 
@@ -669,13 +840,24 @@ class ComputerArt:
         self._trim_pending = False
 
     def read(self, folders, identity: str, *, large: bool = False, folder_depth: int | None = None,
-             client_gone=lambda: False) -> tuple[bytes, str, str]:
+             index: int = 0, client_gone=lambda: False) -> ArtAnswer:
+        """The picture for a file (or, with folder_depth, for a folder above it).
+
+        index picks an embedded picture of the file itself (0 = the first in the file). For
+        large views and indexed pictures the answer's count says how many the file offers.
+        """
         self._check_request(client_gone)
+        if type(index) is not int or not 0 <= index < _MAX_EMBEDDED_IMAGES or (index and folder_depth is not None):
+            raise _no_art()
         result = folders.library.entry_with_folder(identity)
         if result is None:
             raise _no_art()
         entry, folder = result
-        if folder_depth is None:
+        if index:
+            # Only the file's own embedded pictures have a number above 0.
+            has_pictures = entry.get("has_cover") and _entry_embedded_ext(entry)
+            sources = ((entry, "cover", entry["rel"], False),) if has_pictures else ()
+        elif folder_depth is None:
             sources = ((entry, source, rel, False) for source, rel in _file_sources(entry))
         else:
             segments = entry["rel"].split("/")
@@ -685,6 +867,7 @@ class ComputerArt:
             prefix = "/".join(parent) + "/" if parent else ""
             sources = _folder_sources(folders.library.entries_below(entry["folder"], prefix), parent)
         folder_scope = folder_depth is not None
+        want_count = folder_depth is None and (large or index > 0)
         executable = None
         checked_ffmpeg = False
         sidecars = set()
@@ -701,6 +884,9 @@ class ComputerArt:
                 offline = self._disconnected(folders, folder)
             return offline
 
+        def counted(count: int | None = None) -> int | None:
+            return max(1, count or 0) if want_count else None
+
         for entry, source, rel, folder_picture in sources:
             self._check_request(client_gone)
             if source == "sidecar":
@@ -713,7 +899,7 @@ class ComputerArt:
                             offline_sidecars.add(offline_key)
                             found = self._offline(entry, source, rel, large, folder_scope)
                             if found is not None:
-                                return _answer(*found)
+                                return _answer(found[0], found[1], counted(found[2]))
                     continue
             path = folders.allowed_path(folder, rel)
             if path is None:
@@ -723,31 +909,66 @@ class ComputerArt:
                         if offline_key in offline_sidecars:
                             continue
                         offline_sidecars.add(offline_key)
-                    found = self._offline(entry, source, rel, large, folder_scope)
+                    found = self._offline(entry, source, rel, large, folder_scope, index=index)
                     if found is not None:
-                        return _answer(*found)
+                        return _answer(found[0], found[1], counted(found[2]))
                 elif source == "sidecar":
                     sidecars.add(rel)
                 continue
             if source == "sidecar":
                 sidecars.add(rel)
+            embedded = source == "cover" and _entry_embedded_ext(entry) is not None
             stamp = _stamp(path)
             key = None
             if stamp is not None:
-                key = self._fingerprint(entry, source, rel, path, large, folder_scope, stamp=stamp)[0]
+                key = self._fingerprint(entry, source, rel, path, large, folder_scope, stamp=stamp, index=index)[0]
                 found = self._cached_any(key)
                 if found is not None:
                     if source == "sidecar":
                         self._point(entry, rel, large, key + _CACHE_SUFFIX[found[1]], stamp, purge_gen)
-                    return _answer(*found)
+                    count = None
+                    if want_count and embedded:
+                        # Count from the file when it is here, and remember it for a later visit.
+                        count = embedded_picture_count(path, entry.get("ext") or "")
+                        if count and key is not None:
+                            self._remember_count(key, count, purge_gen)
+                        elif key is not None:
+                            count = self._stored_count(key)
+                    return _answer(*found, counted(count))
             direct_limit = _MAX_IMAGE_BYTES if large else _DIRECT_IMAGE_MAX_BYTES
-            if source == "cover":
-                extracted = extract_embedded_cover(path, entry.get("ext") or "", max_bytes=direct_limit)
-                if extracted is not None:
-                    data, content_type = extracted
+            if embedded:
+                picked = embedded_picture(path, entry.get("ext") or "", index)
+                if picked is None and index:
+                    raise _no_art()
+                if picked is not None:
+                    count, data, content_type = picked
+                    if data is None:
+                        raise _no_art()
+                    # Same checks as a sidecar: still image, pixel cap, and this view's size.
+                    # A picture that fails is shrunk from these bytes, never swapped for a later one.
+                    png_limit = direct_limit if large else _DIRECT_PNG_MAX_BYTES
+                    if _direct_image_type(data, limit=direct_limit, png_limit=png_limit) != content_type:
+                        if not checked_ffmpeg:
+                            executable = self._ffmpeg()
+                            checked_ffmpeg = True
+                        shrunk = None
+                        if executable and key is not None and content_type in _CACHE_SUFFIX:
+                            shrunk = self._shrink(executable, entry, data, content_type, key, large,
+                                                  client_gone, purge_gen)
+                        if shrunk is not None:
+                            self._remember_count(key, count, purge_gen)
+                            return _answer(shrunk, "image/jpeg", counted(count))
+                        if _direct_image_type(data, limit=_MAX_IMAGE_BYTES, png_limit=_MAX_IMAGE_BYTES) != content_type:
+                            # Not a still image we can hand out. A numbered request has no other
+                            # picture to offer; picture 0 may still fall through to a sidecar.
+                            if index:
+                                raise _no_art()
+                            continue
                     if key is not None and _stamp(path) == stamp:
                         self._store(key + _CACHE_SUFFIX[content_type], data, purge_gen)
-                    return _answer(data, content_type)
+                    if key is not None:
+                        self._remember_count(key, count, purge_gen)
+                    return _answer(data, content_type, counted(count))
             elif source == "sidecar" and self._runner is _run_ffmpeg:
                 try:
                     data = _image_bytes(path, limit=direct_limit)
@@ -761,7 +982,7 @@ class ComputerArt:
                         name = key + _CACHE_SUFFIX[content_type]
                         if self._store(name, data, purge_gen):
                             self._point(entry, rel, large, name, stamp, purge_gen)
-                    return _answer(data, content_type)
+                    return _answer(data, content_type, counted())
             if not checked_ffmpeg:
                 executable = self._ffmpeg()
                 checked_ffmpeg = True
@@ -788,7 +1009,7 @@ class ComputerArt:
             else:
                 continue
             if content_type:
-                return data, content_type, '"' + hashlib.sha256(data).hexdigest() + '"'
+                return _answer(data, content_type, counted())
         raise _no_art()
 
     def purge(self, *, remove_files: bool = False) -> int:
@@ -869,8 +1090,11 @@ class ComputerArt:
         except (OSError, ValueError):
             return False
 
-    def _offline(self, entry, source, rel, large, folder_scope) -> tuple[bytes, str] | None:
-        """A picture kept from an earlier visit, for a drive that is not connected now. Never reads the drive."""
+    def _offline(self, entry, source, rel, large, folder_scope, *, index: int = 0) -> tuple[bytes, str, int | None] | None:
+        """A picture kept from an earlier visit, for a drive that is not connected now. Never reads the drive.
+
+        The third value is the embedded picture count saved with that cover, or None for a sidecar.
+        """
         if source == "sidecar":
             sizes = (True, False) if large else (False,)
             art_ver_modes = (False, True) if entry.get("art_ver") else (False,)
@@ -880,7 +1104,7 @@ class ComputerArt:
                     if pointer is not None:
                         found = self._cached_name(pointer[2])
                         if found is not None:
-                            return found
+                            return found[0], found[1], None
             return None
         # The index already holds the size and time the cache key was made from.
         stamp = (entry.get("size"), entry.get("mtime"))
@@ -893,19 +1117,57 @@ class ComputerArt:
             if folder_scope:
                 candidates.append((False, True))
             candidates.append((False, False))
-        for cand_large, cand_folder_scope in candidates:
-            key = self._fingerprint(entry, source, rel, None, cand_large, cand_folder_scope, stamp=stamp)[0]
-            found = self._cached_any(key)
-            if found is not None:
-                return found
-        if entry.get("art_ver"):
-            bare = {**entry, "art_ver": ""}
+        # Covers cached before embedded pictures were kept in file order are the last resort
+        # (right for the usual file with one picture).
+        orders = (False, True) if source == "cover" and index == 0 and _entry_embedded_ext(entry) else (False,)
+        for legacy in orders:
             for cand_large, cand_folder_scope in candidates:
-                key = self._fingerprint(bare, source, rel, None, cand_large, cand_folder_scope, stamp=stamp)[0]
+                key = self._fingerprint(entry, source, rel, None, cand_large, cand_folder_scope, stamp=stamp,
+                                        index=index, legacy=legacy)[0]
                 found = self._cached_any(key)
                 if found is not None:
-                    return found
+                    return found[0], found[1], None if legacy else self._stored_count(key)
+            if entry.get("art_ver"):
+                bare = {**entry, "art_ver": ""}
+                for cand_large, cand_folder_scope in candidates:
+                    key = self._fingerprint(bare, source, rel, None, cand_large, cand_folder_scope, stamp=stamp,
+                                            index=index, legacy=legacy)[0]
+                    found = self._cached_any(key)
+                    if found is not None:
+                        return found[0], found[1], None if legacy else self._stored_count(key)
         return None
+
+    def _shrink(self, executable, entry, data: bytes, content_type: str, key: str, large: bool, client_gone,
+                purge_gen: int) -> bytes | None:
+        """Fit an embedded picture that is too big for the view; kept under the cover's cache key."""
+        target = self.cache / (key + ".jpg")
+        cached = self._cached(target)
+        if cached is not None or self._failed(key):
+            return cached
+        with self._slot(key, client_gone):
+            cached = self._cached(target)
+            if cached is not None or self._failed(key):
+                return cached
+            source = None
+            try:
+                fd, source = tempfile.mkstemp(prefix="embedded-", suffix=_CACHE_SUFFIX[content_type])
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                shrunk = self._render(executable, entry, "sidecar", source, large, target, client_gone,
+                                      can_cache=lambda: self._purge_gen == purge_gen)
+            except OSError:
+                shrunk = None
+            finally:
+                if source is not None:
+                    try:
+                        os.unlink(source)
+                    except OSError:
+                        pass
+            if shrunk is None:
+                with self._condition:
+                    if self._purge_gen == purge_gen:
+                        self._failures[key] = self._clock() + FAILURE_TTL
+            return shrunk
 
     def _cached_name(self, name: str) -> tuple[bytes, str] | None:
         if not _CACHE_PICTURE.fullmatch(name):
@@ -920,6 +1182,44 @@ class ComputerArt:
             if found is not None:
                 return found
         return None
+
+    def _stored_count(self, key: str) -> int | None:
+        """The embedded picture count saved beside a cover, or None when this cache has none."""
+        path = self.cache / (key + ".json")
+        try:
+            info = os.lstat(path)
+            if not stat.S_ISREG(info.st_mode) or _is_reparse(info) or info.st_size > 96:
+                return None
+            with open(path, "rb") as handle:
+                opened = os.fstat(handle.fileno())
+                if (not stat.S_ISREG(opened.st_mode) or _is_reparse(opened)
+                        or opened.st_dev != info.st_dev or opened.st_ino != info.st_ino
+                        or opened.st_size != info.st_size or opened.st_size > 96):
+                    return None
+                raw = handle.read(opened.st_size + 1)
+        except OSError:
+            return None
+        if len(raw) > 96:
+            return None
+        try:
+            data = json.loads(raw.decode("ascii"))
+        except (ValueError, UnicodeError):
+            return None
+        if not isinstance(data, dict) or data.get("kind") != _ART_COUNT_KIND:
+            return None
+        count = data.get("count")
+        if type(count) is not int or not 1 <= count <= _MAX_EMBEDDED_IMAGES:
+            return None
+        return count
+
+    def _remember_count(self, key: str, count: int, purge_gen: int) -> None:
+        """Keep how many embedded pictures the file had next to the cached cover."""
+        if type(count) is not int or not 1 <= count <= _MAX_EMBEDDED_IMAGES:
+            return
+        if self._stored_count(key) == count:
+            return
+        body = json.dumps({"kind": _ART_COUNT_KIND, "count": count}, separators=(",", ":")).encode("ascii")
+        self._store(key + ".json", body, purge_gen)
 
     def _pointer(self, entry, rel, large, *, include_art_ver: bool = False) -> tuple[int, int, str] | None:
         try:
@@ -972,7 +1272,8 @@ class ComputerArt:
 
     @staticmethod
     def _fingerprint(entry, source, rel, path, large, folder_scope: bool = False, *,
-                     stamp: tuple[int, int] | None = None) -> tuple[str, int | None] | None:
+                     stamp: tuple[int, int] | None = None, index: int = 0,
+                     legacy: bool = False) -> tuple[str, int | None] | None:
         if stamp is None:
             stamp = _stamp(path)
             if stamp is None:
@@ -990,21 +1291,31 @@ class ComputerArt:
         version = _FOLDER_FORMAT_VERSION if folder_scope and source != "sidecar" else _FORMAT_VERSION
         fields = (identity, source, rel, size, mtime_ns, cover_stream, frame_time,
                   "large" if large else "small", art_ver, version)
+        if source == "cover" and not legacy and _entry_embedded_ext(entry):
+            # Embedded pictures in file order; index 0 is the first picture of the file.
+            fields = (*fields, "embedded", _EMBEDDED_ORDER_VERSION, index)
         key = hashlib.sha256(json.dumps(fields).encode("ascii")).hexdigest()
         return key, cover_stream
 
     def _cached(self, target: Path) -> bytes | None:
         try:
+            info = os.lstat(target)
+            # Open follows a link. A cache entry has to be the file we stat'd, not a swap.
+            if not stat.S_ISREG(info.st_mode) or _is_reparse(info) or info.st_size > _MAX_IMAGE_BYTES:
+                return None
             with open(target, "rb") as handle:
-                info = os.fstat(handle.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_IMAGE_BYTES:
+                opened = os.fstat(handle.fileno())
+                if (not stat.S_ISREG(opened.st_mode) or _is_reparse(opened)
+                        or opened.st_dev != info.st_dev or opened.st_ino != info.st_ino
+                        or opened.st_size != info.st_size or opened.st_size > _MAX_IMAGE_BYTES):
                     return None
-                data = handle.read(info.st_size + 1)
+                data = handle.read(opened.st_size + 1)
+                mtime = opened.st_mtime
         except OSError:
             return None
         if len(data) > _MAX_IMAGE_BYTES or _image_type(data) != _CACHE_TYPES.get(target.suffix, "image/jpeg"):
             return None
-        if time.time() - info.st_mtime >= 3600:
+        if time.time() - mtime >= 3600:
             try:
                 os.utime(target, None)
             except OSError:

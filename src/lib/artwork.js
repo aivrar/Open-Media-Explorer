@@ -33,7 +33,12 @@ export const PLAYBACK_ARTWORK_CONCURRENCY = 1;
 export const PLAYBACK_ARTWORK_IMAGE_CONCURRENCY = 2;
 
 const LOCAL_ASSET_RELAY = /^\/api\/v1\/assets\/[A-Za-z0-9_-]{16,}$/;
-const COMPUTER_ART_ROUTE = /^\/api\/v1\/computer\/art\/[A-Za-z0-9_-]+(?:\?(?:size=large|folder=[0-9]{1,5}))?$/;
+const COMPUTER_ART_ROUTE = /^\/api\/v1\/computer\/art\/[A-Za-z0-9_-]+(?:\?(?:(?:size=large&)?index=[1-9][0-9]?|size=large|folder=[0-9]{1,5}))?$/;
+// A picture number above 0 picks another embedded picture of the same file.
+const COMPUTER_ART_INDEXED = /[?&]index=/;
+/** The server's count of embedded pictures behind a file picture (sent for large and numbered pictures). */
+export const COMPUTER_ART_COUNT_HEADER = 'X-WorldMedia-Art-Count';
+export const COMPUTER_ART_MAX_INDEX = 31;
 const MISSING_COMPUTER_ART_LIMIT = 512;
 const COMPUTER_ART_CACHE_LIMIT = 2000;
 let missingComputerArt = new Set();
@@ -240,10 +245,25 @@ export function peekComputerArtUrl(source, { folderArtKey } = {}) {
   return ensureCachedObjectUrl(cached);
 }
 
-export function computerArtSource(entryId, { large = false, folderDepth } = {}) {
+export function computerArtSource(entryId, { large = false, folderDepth, index = 0 } = {}) {
   if (typeof entryId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(entryId)) return '';
-  const query = folderDepth != null ? `?folder=${folderDepth}` : large ? '?size=large' : '';
-  return `/api/v1/computer/art/${entryId}${query}`;
+  if (folderDepth != null) return `/api/v1/computer/art/${entryId}?folder=${folderDepth}`;
+  const parts = large ? ['size=large'] : [];
+  if (Number.isInteger(index) && index > 0 && index <= COMPUTER_ART_MAX_INDEX) parts.push(`index=${index}`);
+  return `/api/v1/computer/art/${entryId}${parts.length ? `?${parts.join('&')}` : ''}`;
+}
+
+/** The embedded picture count in a picture answer, or 0 when the answer does not say. */
+export function computerArtCountOf(response) {
+  const raw = response?.headers?.get?.(COMPUTER_ART_COUNT_HEADER);
+  if (typeof raw !== 'string' || !/^[0-9]{1,2}$/.test(raw.trim())) return 0;
+  const count = Number(raw.trim());
+  return count >= 1 && count <= COMPUTER_ART_MAX_INDEX + 1 ? count : 0;
+}
+
+function reportArtCount(onArtCount, count) {
+  if (!count || typeof onArtCount !== 'function') return;
+  try { onArtCount(count); } catch (_) { /* a listener never breaks the picture */ }
 }
 
 export function computerArtworkTile(doc, title) {
@@ -284,7 +304,7 @@ export function computerItemArtKey(item, source) {
 
 // Decode replacements off-screen. A cancelled request never changes the
 // displayed image, and the previous blob stays alive until all users swap.
-export function createComputerArtworkSwap(doc, display, { loadImage = loadArtworkImage, priority } = {}) {
+export function createComputerArtworkSwap(doc, display, { loadImage = loadArtworkImage, priority, onArtCount } = {}) {
   let shown = '';
   let url = '';
   let etag = '';
@@ -316,6 +336,9 @@ export function createComputerArtworkSwap(doc, display, { loadImage = loadArtwor
       let sameContent = false;
       loadImage(image, source, {
         priority, signal: controller.signal, requireConnected: false,
+        onArtCount(count) {
+          if (pending === request) onArtCount?.(key, count);
+        },
         isCurrentContent(tag) {
           sameContent = Boolean(tag && url && tag === etag);
           return sameContent;
@@ -637,7 +660,7 @@ async function fetchComputerArtwork(source, fetchImpl, signal, folderKey) {
     headers: { 'X-WorldMedia-Token': token },
   });
   if (response.status === 404 && epoch === (folderKey ? computerArtEpoch : computerBlobEpoch)
-      && missEpoch === missingArtEpoch && !misses.has(key)) {
+      && missEpoch === missingArtEpoch && !misses.has(key) && (folderKey || !COMPUTER_ART_INDEXED.test(source))) {
     if (!folderKey && misses.size === MISSING_COMPUTER_ART_LIMIT) misses.delete(misses.values().next().value);
     misses.add(key);
   }
@@ -707,11 +730,13 @@ async function applyComputerArtBlob(image, cached, {
 async function loadComputerArtwork(image, source, {
   signal, priority, fetchImpl = globalThis.fetch,
   createUrl = URL.createObjectURL, revokeUrl = URL.revokeObjectURL,
-  requireConnected, imageTimeoutMs, keepObjectUrl, isCurrentContent, folderArtKey,
+  requireConnected, imageTimeoutMs, keepObjectUrl, isCurrentContent, folderArtKey, onArtCount,
 }) {
   const folderKey = source.includes('?folder=') ? folderArtKey || source : '';
   if (folderKey ? missingFolderArt.has(folderKey) : missingComputerArt.has(source.split('?')[0])) throw imageLoadError();
-  const useMemoryCache = !folderKey && !isCurrentContent && fetchImpl === globalThis.fetch;
+  // Now Playing passes isCurrentContent. It still shares this cache, so coming
+  // back to a track can show the arrows from the saved count without a new request.
+  const useMemoryCache = !folderKey && fetchImpl === globalThis.fetch;
   const reuseObjectUrl = !keepObjectUrl && !isCurrentContent
     && createUrl === URL.createObjectURL && revokeUrl === URL.revokeObjectURL;
   const applyOpts = {
@@ -725,9 +750,18 @@ async function loadComputerArtwork(image, source, {
   }
   if (useMemoryCache && computerArtBlobCache.has(source)) {
     const cached = computerArtBlobCache.get(source);
-    rememberComputerArtBlob(source, cached);
-    signal?.throwIfAborted();
-    return applyComputerArtBlob(image, cached, { ...applyOpts, cache: computerArtBlobCache, cacheKey: source });
+    const cachedType = cached?.blob?.type?.split(';', 1)[0];
+    if (!computerImageTypes.has(cachedType) || !cached?.blob?.size) {
+      computerArtBlobCache.delete(source);
+      revokeCachedObjectUrl(cached?.url);
+    } else {
+      rememberComputerArtBlob(source, cached);
+      signal?.throwIfAborted();
+      // Before any wait, so a cache hit restores the arrows even if the picture is already showing.
+      reportArtCount(onArtCount, cached.count);
+      if (isCurrentContent?.(cached.etag)) return image;
+      return applyComputerArtBlob(image, cached, { ...applyOpts, cache: computerArtBlobCache, cacheKey: source });
+    }
   }
   return computerArtQueue.enqueue(async () => {
     signal?.throwIfAborted();
@@ -771,9 +805,10 @@ async function loadComputerArtwork(image, source, {
           const promise = fetchWithRetry()
             .then(async (response) => {
               const tag = response.headers.get('ETag');
+              const count = computerArtCountOf(response);
               const data = await response.blob();
               if (!computerImageTypes.has(data.type.split(';', 1)[0]) || !data.size) throw imageLoadError();
-              const item = { blob: data, etag: tag, url: '' };
+              const item = { blob: data, etag: tag, url: '', count };
               if (blobEpoch === computerBlobEpoch && computerArtInflight.get(source) === entry) {
                 rememberComputerArtBlob(source, item);
               }
@@ -791,15 +826,20 @@ async function loadComputerArtwork(image, source, {
     } else {
       const response = await fetchComputerArtwork(source, fetchImpl, signal);
       const etag = response.headers.get('ETag');
+      const count = computerArtCountOf(response);
+      reportArtCount(onArtCount, count);
       if (isCurrentContent?.(etag)) {
         await response.body?.cancel().catch(() => {});
         return image;
       }
       const blob = await response.blob();
-      cached = { blob, etag, url: '' };
+      cached = { blob, etag, url: '', count };
     }
     signal?.throwIfAborted();
     if (!computerImageTypes.has(cached.blob.type.split(';', 1)[0]) || !cached.blob.size) throw imageLoadError();
+    if (!folderKey && cache) reportArtCount(onArtCount, cached.count);
+    // The bytes already on screen are this answer: keep them, and keep the count.
+    if (!folderKey && isCurrentContent?.(cached.etag)) return image;
     return applyComputerArtBlob(image, cached, { ...applyOpts, cache, cacheKey });
   }, priority, { signal });
 }

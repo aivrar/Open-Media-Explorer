@@ -4,6 +4,26 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.41 (2026-12-09)
+
+**Consistent First Embedded Cover Art Across All Views (Audiobooks & Local Audio) (Issue #6):**
+fixed a bug where audiobooks and local audio files with multiple embedded images showed
+picture 2 on grid cards and the player bar while Now Playing showed picture 1 (caused by the
+small-tile 1 MB fast path skipping oversized covers and MP3/FLAC/Ogg preferring picture-type 3
+over file order); unified MP3 (ID3 APIC), M4A/M4B (MP4 covr), FLAC, and Ogg/Opus extraction to
+return deduplicated embedded images strictly in file order (`index 0` always first), shrinking an
+oversized picture 0 through FFmpeg instead of falling through to picture 2, with full
+image/pixel/symlink validation and offline count caching (`worldmedia_computer_art.py`,
+`worldmedia_routes_computer.py`).
+**Now Playing Hover-Cycle Arrows for Multi-Image Embedded Artwork:** added `?index=0..31`
+support and the `X-WorldMedia-Art-Count` response header on `/api/v1/computer/art/<id>`; when a
+playing audiobook or audio track has more than one embedded image, subtle `<` / `>` arrow
+buttons and a `1 / N` counter appear on Now Playing cover hover or keyboard focus, cycling
+cleanly with wrap-around, request cancellation, synced ambient background, in-memory cache
+reuse, and automatic reset to image 1 on track change (`src/lib/artwork.js`,
+`src/modes/now-playing.js`, `src/styles/now-playing.css`).
+[Release notes](../RELEASE_NOTES_0.2.41.md)
+
 ## v0.2.40 (2026-12-08)
 
 **Visualizer 3D Overlays -- Downloadable 3D Model Packs (Built-in Expansion via GitHub Releases):**

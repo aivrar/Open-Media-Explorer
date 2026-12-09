@@ -387,6 +387,17 @@ export function nowPlayingView({
 const DOTS_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true" focusable="false">'
   + '<circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
 
+const chevronSvg = (points) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" '
+  + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
+  + `<polyline points="${points}"/></svg>`;
+
+/** Labels of the arrows that page through a file's embedded pictures. */
+export const NOW_PLAYING_ART_TEXT = Object.freeze({
+  previous: 'Previous embedded image',
+  next: 'Next embedded image',
+  counter: (index, count) => `${index + 1} / ${count}`,
+});
+
 const STAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
   + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
   + '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>'
@@ -526,10 +537,24 @@ export function mountNowPlaying(host, options = {}) {
     append(make('div', 'np-empty-actions'), libraryBtn, tunerBtn));
 
   const layout = make('div', 'np-layout');
-  const art = make('div', 'np-art', { 'aria-hidden': 'true' });
-  const artInitials = make('span', 'np-art-initials');
+  const art = make('div', 'np-art');
+  const artInitials = make('span', 'np-art-initials', { 'aria-hidden': 'true' });
   const artImg = make('img', 'np-art-img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' });
-  append(art, artInitials, artImg);
+  // Shown only for a file with more than one embedded picture: quiet arrows and a counter
+  // that appear on hover or keyboard focus.
+  const artPrev = make('button', 'np-art-nav np-art-prev', {
+    type: 'button', 'aria-label': NOW_PLAYING_ART_TEXT.previous, title: NOW_PLAYING_ART_TEXT.previous,
+  });
+  artPrev.innerHTML = chevronSvg('15 5 8 12 15 19');
+  const artNext = make('button', 'np-art-nav np-art-next', {
+    type: 'button', 'aria-label': NOW_PLAYING_ART_TEXT.next, title: NOW_PLAYING_ART_TEXT.next,
+  });
+  artNext.innerHTML = chevronSvg('9 5 16 12 9 19');
+  const artCounter = make('span', 'np-art-counter', { 'aria-live': 'polite' });
+  artPrev.hidden = true;
+  artNext.hidden = true;
+  artCounter.hidden = true;
+  append(art, artInitials, artImg, artPrev, artNext, artCounter);
 
   const info = make('div', 'np-info');
   const kind = make('p', 'np-kind');
@@ -950,6 +975,35 @@ export function mountNowPlaying(host, options = {}) {
     syncBackdropLayers();
   }
 
+  // Which embedded picture of the playing file is shown. `base` is the file's picture key;
+  // a new file (or none) starts again at the first picture.
+  const artCycle = { base: '', count: 1, index: 0, item: null };
+  function syncArtNav() {
+    const many = Boolean(artCycle.base) && artCycle.count > 1;
+    artPrev.hidden = !many;
+    artNext.hidden = !many;
+    artCounter.hidden = !many;
+    art.classList.toggle('has-art-nav', many);
+    setText(artCounter, many ? NOW_PLAYING_ART_TEXT.counter(artCycle.index, artCycle.count) : '');
+  }
+  function resetArtCycle(base = '', item = null) {
+    artCycle.item = item;
+    if (artCycle.base === base) return;
+    artCycle.base = base;
+    artCycle.count = 1;
+    artCycle.index = 0;
+    syncArtNav();
+  }
+  function artCycleKey(index = artCycle.index) {
+    return index ? `${artCycle.base}#${index}` : artCycle.base;
+  }
+  function stepArt(delta) {
+    if (!artCycle.base || artCycle.count < 2 || !artCycle.item) return;
+    artCycle.index = (artCycle.index + delta + artCycle.count) % artCycle.count;
+    syncArtNav();
+    syncPicture(artCycle.item);
+  }
+
   const computerPicture = createComputerArtworkSwap(doc, (url) => {
     if (!url) {
       clearPicture();
@@ -957,7 +1011,21 @@ export function mountNowPlaying(host, options = {}) {
     }
     artImg.setAttribute('src', url);
     showPicture(url);
-  }, { loadImage: deps.loadImage, priority: NOW_PLAYING_ART_PRIORITY });
+  }, {
+    loadImage: deps.loadImage,
+    priority: NOW_PLAYING_ART_PRIORITY,
+    onArtCount(key, count) {
+      if (destroyed || !artCycle.base || key !== artCycleKey()) return;
+      artCycle.count = Math.max(1, count);
+      const clamped = artCycle.index >= artCycle.count;
+      if (clamped) artCycle.index = 0;
+      syncArtNav();
+      // The picture we asked for is gone. Load the first one so the counter matches the image.
+      if (clamped && artCycle.item) syncPicture(artCycle.item);
+    },
+  });
+  listen(artPrev, 'click', () => stepArt(-1));
+  listen(artNext, 'click', () => stepArt(1));
 
   function syncPicture(item, force = false) {
     if (isComputerItem(item)) {
@@ -967,9 +1035,12 @@ export function mountNowPlaying(host, options = {}) {
         picture = { local: true };
       }
       const source = computerItemArtSource(item, { large: true });
-      computerPicture.show(computerItemArtKey(item, source), source);
+      resetArtCycle(source ? computerItemArtKey(item, source) : '', item);
+      const index = source ? artCycle.index : 0;
+      computerPicture.show(artCycleKey(index), index ? `${source}&index=${index}` : source);
       return;
     }
+    resetArtCycle();
     if (picture.local) {
       computerPicture.show('', '');
       picture = { key: '' };
@@ -2381,7 +2452,7 @@ export function mountNowPlaying(host, options = {}) {
     parts: {
       empty, layout, surpriseToggle, surpriseArea, title, kind, shuffleBadge, category, fav, song, songText, songStarBtn, copyBtn, copyStatus,
       announcer, part, detailsHeading, facts, convertedCopy, convertFrom, convertArrows, convertTo, bestHost, wiki, wikiHeading, wikiBody, wikiCredit,
-      wikiMenuBtn, wikiMenu, wikiChangeItem, wikiResetItem, wikiEditor, wikiEditorLabel, wikiInput, wikiEditorStatus, wikiSave, wikiCancel, art, artImg, artInitials, backdrop, backdropImg, meterBox, loudnessTopBar, canvas, loudnessBottomBar, mutedLabel, loudnessLabel, libraryBtn, tunerBtn,
+      wikiMenuBtn, wikiMenu, wikiChangeItem, wikiResetItem, wikiEditor, wikiEditorLabel, wikiInput, wikiEditorStatus, wikiSave, wikiCancel, art, artImg, artInitials, artPrev, artNext, artCounter, backdrop, backdropImg, meterBox, loudnessTopBar, canvas, loudnessBottomBar, mutedLabel, loudnessLabel, libraryBtn, tunerBtn,
       meterToggle, meterPanel, meterStyleSelect, meterReset,
       tint, scrim, scroller, surpriseBar, details,
       wideWaveformBar, wfCurrent, wfWrap, wfCanvas, wfSeek, wfHoverCard, wfDuration,

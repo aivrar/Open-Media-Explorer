@@ -730,6 +730,13 @@ offers the Library and the Tuner. Turn on **Surprise me** to play a random
 pick from your enabled sources, even while a file from Computer plays. The
 button appears when a catalog source is switched on.
 
+When the audiobook or audio file from **Computer** that plays has more than one
+embedded picture, the cover always starts on the first picture in the file, the
+same one the grid cards and the player bar show. Hover the cover, or tab to it,
+and quiet **<** and **>** arrows appear with a **1 / N** counter. They page
+through the embedded pictures with wrap-around, the blurred background follows
+the picture, and the next track starts again on its first picture.
+
 ![Now Playing with the cover, song title and stream details](<../../screenshots/v0.2.17/now-playing.png>)
 
 The information beside the cover is centered top to bottom, whether one, two

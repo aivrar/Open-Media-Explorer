@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.40. Learn to install the app, browse ten public sources,
+It covers version 0.2.41. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,18 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.40
+## New in 0.2.16 to 0.2.41
+
+- **Consistent First Embedded Cover Art Across All Views (Audiobooks & Local Audio) & Now Playing Hover-Cycle Arrows for Multi-Image Embedded Artwork (Issue #6) (v0.2.41):**
+  Fixed a bug where audiobooks and local audio files with multiple embedded
+  images showed picture 2 on grid cards and the player bar while Now Playing
+  showed picture 1. MP3 (ID3 APIC), M4A/M4B (MP4 covr), FLAC, and Ogg/Opus
+  extraction now returns deduplicated embedded images strictly in file order
+  (picture 1 always first), shrinking an oversized first picture through FFmpeg
+  instead of falling through to picture 2. When a playing audiobook or audio
+  track has more than one embedded image, subtle `<` / `>` arrows and a
+  `1 / N` counter appear on Now Playing cover hover or keyboard focus, cycling
+  with wrap-around and resetting to image 1 on track change.
 
 - **Visualizer 3D Overlays Downloadable 3D Model Packs, Recursive `My 3D Folder` Subfolders & Folders Filter Bar, and Universal 3D Rig Expansion (35 live bone families) (v0.2.40):**
   Added a **Get 3D Packs** drawer inside 3D Overlays that connects on demand to
@@ -423,8 +434,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.40.md) |
-[Full release history (v0.2.40 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.41.md) |
+[Full release history (v0.2.41 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -445,7 +456,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.40 back to v0.1.2.
+  v0.2.41 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

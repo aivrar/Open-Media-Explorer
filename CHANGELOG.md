@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.41 - 2026-12-09
+
+Release focused on **Consistent First Embedded Cover Art Across All Views (Audiobooks & Local Audio)** and **Now Playing Hover-Cycle Arrows for Multi-Image Embedded Artwork** (Issue #6).
+
+### Computer Tab -- Consistent First Embedded Cover Art Across All Views (Audiobooks & Local Audio)
+- **Fixed picture 2 showing on cards and the player bar (`worldmedia_computer_art.py`, `worldmedia_routes_computer.py`):** Fixed an Issue #6 bug where audiobooks and local audio files with multiple embedded images showed picture 2 on grid cards and the player bar while Now Playing showed picture 1. Two causes: the small-tile 1 MB fast path skipped an oversized cover and fell through to the next image, and MP3/FLAC/Ogg extraction preferred picture-type 3 (front cover) over file order.
+- **One file-order rule for every format (`worldmedia_computer_art.py`):** Unified MP3 (ID3 `APIC`), M4A/M4B (MP4 `covr`), FLAC, and Ogg/Opus extraction so each returns deduplicated embedded images strictly in file order (`index 0` is always first), shrinks an oversized picture 0 through FFmpeg instead of falling through to picture 2, and keeps full image/pixel/symlink validation with offline count caching.
+
+### Now Playing -- Hover-Cycle Arrows for Multi-Image Embedded Artwork
+- **Picture index & count header (`worldmedia_routes_computer.py`, `src/lib/artwork.js`):** `/api/v1/computer/art/<id>` now accepts `?index=0..31` and answers with an `X-WorldMedia-Art-Count` header carrying the number of embedded images in the file.
+- **Hover/focus arrows & `1 / N` counter (`src/modes/now-playing.js`, `src/styles/now-playing.css`):** When the playing audiobook or audio track has more than one embedded image, subtle `<` / `>` arrow buttons and a `1 / N` counter appear on Now Playing cover hover or keyboard focus, cycling cleanly with wrap-around, request cancellation, synced ambient background, in-memory cache reuse, and automatic reset to image 1 on track change.
+
 ## 0.2.40 - 2026-12-08
 
 Release focused on **Visualizer 3D Overlays Downloadable 3D Model Packs**, **Recursive `My 3D Folder` Subfolders & In-App Folders Filter Bar**, and **Universal 3D Rig Expansion (35 live bone families)** with the new **[docs/3D_RIG_BONE_NAMES.md](docs/3D_RIG_BONE_NAMES.md)** authoring guide.

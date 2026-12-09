@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  artworkSourceFor, clearMissingComputerArt, clearMissingFolderArt, computerArtSource,
-  loadArtworkImage, peekComputerArtUrl, purgeComputerArtworkCaches,
+  artworkSourceFor, clearMissingComputerArt, clearMissingFolderArt, COMPUTER_ART_COUNT_HEADER, computerArtCountOf,
+  computerArtSource, createComputerArtworkSwap, loadArtworkImage, peekComputerArtUrl, purgeComputerArtworkCaches,
+  purgeComputerArtworkFor,
 } from '../src/lib/artwork.js';
 import { computerCover } from '../src/modes/computer-albums.js';
 import { folderCoverSource } from '../src/modes/computer-browse.js';
@@ -352,4 +353,141 @@ test('Issue #6: cached local music and folder covers reuse persistent object URL
   clearMissingFolderArt();
   assert.equal(peekComputerArtUrl(folderSource, { folderArtKey: folderItem.key }), '');
   assert.deepEqual(revoked, ['blob:persistent-1', 'blob:persistent-2']);
+});
+
+test('Issue #6: numbered embedded pictures read the count header, are kept per picture and release their URLs', async (t) => {
+  resetControlSession();
+  purgeComputerArtworkCaches();
+  const origFetch = globalThis.fetch;
+  const origCreateUrl = URL.createObjectURL;
+  const origRevokeUrl = URL.revokeObjectURL;
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    if (url === '/api/v1/session') return session();
+    requests.push(url);
+    if (url.endsWith('index=5')) return new Response(null, { status: 404 });
+    return new Response(new Uint8Array([255, 216, 255, requests.length]), {
+      headers: { 'Content-Type': 'image/jpeg', ETag: `"${url}"`, [COMPUTER_ART_COUNT_HEADER]: '3' },
+    });
+  };
+  let created = 0;
+  const revoked = [];
+  URL.createObjectURL = () => `blob:picture-${++created}`;
+  URL.revokeObjectURL = (url) => { revoked.push(url); };
+  t.after(() => {
+    purgeComputerArtworkCaches();
+    globalThis.fetch = origFetch;
+    URL.createObjectURL = origCreateUrl;
+    URL.revokeObjectURL = origRevokeUrl;
+    resetControlSession();
+  });
+
+  assert.equal(computerArtSource('book', { large: true }), '/api/v1/computer/art/book?size=large');
+  assert.equal(computerArtSource('book', { large: true, index: 2 }), '/api/v1/computer/art/book?size=large&index=2');
+  assert.equal(computerArtSource('book', { index: 1 }), '/api/v1/computer/art/book?index=1');
+  assert.equal(computerArtSource('book', { large: true, index: 0 }), '/api/v1/computer/art/book?size=large');
+  assert.equal(computerArtSource('book', { large: true, index: 32 }), '/api/v1/computer/art/book?size=large');
+  assert.equal(computerArtSource('book', { folderDepth: 1, index: 2 }), '/api/v1/computer/art/book?folder=1');
+
+  const counts = [];
+  const onArtCount = (count) => counts.push(count);
+  const first = computerArtSource('book', { large: true });
+  const second = computerArtSource('book', { large: true, index: 1 });
+  await loadArtworkImage(imageTarget(), first, { requireConnected: false, onArtCount });
+  await loadArtworkImage(imageTarget(), second, { requireConnected: false, onArtCount });
+  assert.deepEqual(requests, [first, second]);
+  assert.deepEqual(counts, [3, 3], 'the count comes with the picture, no extra request');
+  const firstUrl = peekComputerArtUrl(first);
+  const secondUrl = peekComputerArtUrl(second);
+  assert.ok(firstUrl && secondUrl && firstUrl !== secondUrl, 'each picture is kept under its own source');
+  await loadArtworkImage(imageTarget(), second, { requireConnected: false, onArtCount });
+  assert.deepEqual(requests, [first, second], 'a kept picture is not fetched again');
+  assert.deepEqual(counts, [3, 3, 3], 'and still reports its count');
+  await loadArtworkImage(imageTarget(), first, {
+    requireConnected: false,
+    onArtCount,
+    isCurrentContent: (tag) => tag === `"${first}"`,
+  });
+  assert.deepEqual(requests, [first, second], 'same-picture check uses the cached count and skips the network');
+  assert.deepEqual(counts, [3, 3, 3, 3]);
+
+  // A missing numbered picture never marks the file as having no picture.
+  const item = makeComputerItem({ id: 'book', kind: 'audio', has_cover: true });
+  await assert.rejects(loadArtworkImage(imageTarget(), computerArtSource('book', { large: true, index: 5 }),
+    { requireConnected: false }), { name: 'ArtworkImageError' });
+  assert.equal(artworkSourceFor(item, { large: true }), first);
+  await loadArtworkImage(imageTarget(), computerArtSource('book'), { requireConnected: false });
+
+  assert.deepEqual(revoked, []);
+  clearMissingComputerArt();
+  assert.deepEqual(revoked.sort(), [firstUrl, secondUrl, 'blob:picture-3'].sort());
+  assert.equal(peekComputerArtUrl(second), '');
+});
+
+test('the picture count header is read strictly; the swap reports counts only for its current picture', async () => {
+  const answer = (value) => ({ headers: new Headers(value == null ? {} : { [COMPUTER_ART_COUNT_HEADER]: value }) });
+  for (const [value, expected] of [[null, 0], ['1', 1], ['3', 3], ['32', 32], ['0', 0], ['33', 0], ['-1', 0],
+    ['2.5', 0], ['abc', 0], ['', 0]]) {
+    assert.equal(computerArtCountOf(answer(value)), expected, String(value));
+  }
+  assert.equal(computerArtCountOf(null), 0);
+
+  const loads = [];
+  const reported = [];
+  const swap = createComputerArtworkSwap({ createElement: () => new FakeElement('', 'img') }, () => {}, {
+    loadImage: (_image, source, options) => new Promise((resolve) => loads.push({ source, options, resolve })),
+    onArtCount: (key, count) => reported.push([key, count]),
+  });
+  swap.show('one', '/api/v1/computer/art/one?size=large');
+  swap.show('two', '/api/v1/computer/art/two?size=large');
+  assert.equal(loads[0].options.signal.aborted, true, 'a newer picture aborts the older request');
+  loads[0].options.onArtCount(3);
+  loads[1].options.onArtCount(2);
+  assert.deepEqual(reported, [['two', 2]]);
+});
+
+test('cycling pictures does not revoke a URL another card is showing, and a rescan forgets every index', async (t) => {
+  resetControlSession();
+  purgeComputerArtworkCaches();
+  const origFetch = globalThis.fetch;
+  const origCreateUrl = URL.createObjectURL;
+  const origRevokeUrl = URL.revokeObjectURL;
+  globalThis.fetch = async (url) => {
+    if (url === '/api/v1/session') return session();
+    return new Response(new Uint8Array([255, 216, 255, 1]), {
+      headers: { 'Content-Type': 'image/jpeg', ETag: `"${url}"`, [COMPUTER_ART_COUNT_HEADER]: '3' },
+    });
+  };
+  let created = 0;
+  const revoked = [];
+  URL.createObjectURL = () => `blob:cycle-${++created}`;
+  URL.revokeObjectURL = (url) => { revoked.push(url); };
+  t.after(() => {
+    purgeComputerArtworkCaches();
+    globalThis.fetch = origFetch;
+    URL.createObjectURL = origCreateUrl;
+    URL.revokeObjectURL = origRevokeUrl;
+    resetControlSession();
+  });
+
+  const sources = [0, 1, 2].map((index) => computerArtSource('book', { large: true, index }));
+  for (const source of sources) {
+    await loadArtworkImage(imageTarget(), source, { requireConnected: false });
+  }
+  const urls = sources.map((source) => peekComputerArtUrl(source));
+  assert.equal(new Set(urls).size, 3);
+  const shown = [];
+  const swap = createComputerArtworkSwap({ createElement: () => imageTarget() }, (url) => { shown.push(url); });
+  swap.show('picture-0', sources[0]);
+  swap.show('picture-1', sources[1]);
+  swap.show('picture-2', sources[2]);
+  swap.show('picture-0', sources[0]);
+  for (let step = 0; step < 50 && shown.length < 1; step += 1) await settle();
+  assert.equal(shown.length, 1);
+  assert.equal(urls.includes(shown[0]), false, 'the player keeps its own object URL');
+  assert.deepEqual(revoked.filter((url) => urls.includes(url)), [], 'a card still showing that picture keeps its URL');
+
+  purgeComputerArtworkFor({ ids: ['book'] });
+  for (const source of sources) assert.equal(peekComputerArtUrl(source), '');
+  for (const url of urls) assert.equal(revoked.includes(url), true);
 });

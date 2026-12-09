@@ -2996,3 +2996,122 @@ test('Now Playing .np-info contains overflow cleanly inside its rounded card whe
   assert.match(css, /#app\.has-video\.video-large \.np-info \{[^}]*gap: clamp\(8px, 1\.4cqmin, 24px\);/);
   assert.match(css, /#app\.has-video\.video-large \.np-meter \.np-meter-canvas \{[^}]*height: clamp\(56px, 8cqmin, 160px\);/);
 });
+
+/* ---------------- Embedded pictures (issue #6) ---------------- */
+
+test('Now Playing pages through a file\'s embedded pictures with quiet arrows and a counter', async (t) => {
+  const book = (id) => makeComputerItem({ id, kind: 'audio', ext: 'm4b', title: id, has_cover: true });
+  const counts = new Map([['book-one', 3], ['book-two', 1]]);
+  const pending = [];
+  const h = harness({
+    item: book('book-one'),
+    loadImage(_img, source, { signal, keepObjectUrl, onArtCount }) {
+      return new Promise((resolve) => {
+        pending.push({
+          source,
+          signal,
+          finish(url) {
+            onArtCount?.(counts.get(source.split('/').pop().split('?')[0]) || 0);
+            keepObjectUrl(url);
+            resolve();
+          },
+        });
+      });
+    },
+  });
+  t.after(() => h.view.destroy());
+  t.mock.method(URL, 'revokeObjectURL', () => {});
+  const { art, artImg, artPrev, artNext, artCounter } = h.view.parts;
+  const shown = () => !artPrev.hidden && !artNext.hidden && !artCounter.hidden;
+  const base = '/api/v1/computer/art/book-one?size=large';
+
+  // The buttons are real, named buttons; the picture box is no longer hidden from assistive tech.
+  assert.equal(art.getAttribute('aria-hidden'), null);
+  assert.equal(h.view.parts.artInitials.getAttribute('aria-hidden'), 'true');
+  assert.deepEqual([artPrev.tagName, artPrev.getAttribute('type'), artPrev.getAttribute('aria-label')],
+    ['BUTTON', 'button', 'Previous embedded image']);
+  assert.deepEqual([artNext.tagName, artNext.getAttribute('type'), artNext.getAttribute('aria-label')],
+    ['BUTTON', 'button', 'Next embedded image']);
+  assert.equal(art.children.includes(artPrev) && art.children.includes(artNext) && art.children.includes(artCounter), true);
+  assert.equal(shown(), false, 'nothing shows before the count is known');
+
+  assert.equal(pending[0].source, base);
+  pending[0].finish('blob:one-0');
+  await settle();
+  assert.equal(shown(), true);
+  assert.equal(art.classList.contains('has-art-nav'), true);
+  assert.equal(artCounter.textContent, '1 / 3');
+  assert.equal(artImg.getAttribute('src'), 'blob:one-0');
+
+  artNext.click();
+  assert.equal(artCounter.textContent, '2 / 3');
+  assert.equal(pending[1].source, `${base}&index=1`);
+  pending[1].finish('blob:one-1');
+  await settle();
+  assert.equal(artImg.getAttribute('src'), 'blob:one-1');
+  assert.equal(h.view.parts.backdropImg.getAttribute('src'), 'blob:one-1', 'the backdrop follows the picture');
+
+  // Quick clicks: the request still on its way is aborted and never shown.
+  artNext.click();
+  artNext.click();
+  assert.equal(artCounter.textContent, '1 / 3', 'wraps from the last picture to the first');
+  assert.equal(pending[2].source, `${base}&index=2`);
+  assert.equal(pending[2].signal.aborted, true);
+  assert.equal(pending[3].source, base);
+  pending[2].finish('blob:stale');
+  pending[3].finish('blob:one-0b');
+  await settle();
+  assert.equal(artImg.getAttribute('src'), 'blob:one-0b');
+
+  artPrev.click();
+  assert.equal(artCounter.textContent, '3 / 3', 'wraps backwards to the last picture');
+  assert.equal(pending[4].source, `${base}&index=2`);
+
+  // Another track: back to its first picture at once, the old request aborted, no arrows for one picture.
+  h.state.item = book('book-two');
+  h.bus.emit('current-item', h.state.item);
+  assert.equal(pending[4].signal.aborted, true);
+  assert.equal(shown(), false);
+  assert.equal(pending[5].source, '/api/v1/computer/art/book-two?size=large');
+  pending[5].finish('blob:two');
+  await settle();
+  assert.equal(shown(), false);
+  assert.equal(art.classList.contains('has-art-nav'), false);
+  artNext.click();
+  assert.equal(pending.length, 6, 'the hidden arrows do nothing');
+
+  // Coming back starts again at the first picture.
+  h.state.item = book('book-one');
+  h.bus.emit('current-item', h.state.item);
+  assert.equal(pending[6].source, base);
+  pending[6].finish('blob:one-again');
+  await settle();
+  assert.equal(artCounter.textContent, '1 / 3');
+
+  // Radio has no embedded pictures: no arrows.
+  h.state.item = radio();
+  h.bus.emit('current-item', h.state.item);
+  await settle();
+  assert.equal(shown(), false);
+  assert.equal(artCounter.textContent, '');
+});
+
+test('the embedded picture arrows are quiet until hover or focus and hidden buttons take no room', async () => {
+  const css = await read('src/styles/now-playing.css');
+  const block = (selector) => {
+    const found = cssRules(css).find(({ media, selectors }) => !media && selectors.includes(selector));
+    assert.ok(found, selector);
+    return Object.fromEntries(found.decls);
+  };
+  assert.equal(block('.np-art-nav').opacity, '0');
+  assert.equal(block('.np-art-nav').position, 'absolute');
+  assert.equal(block('.np-art-counter').opacity, '0');
+  assert.equal(block('.np-art-counter')['pointer-events'], 'none');
+  assert.equal(block('.np-art-nav[hidden]').display, 'none');
+  assert.equal(block('.np-art-counter[hidden]').display, 'none');
+  for (const selector of ['.np-art:hover > .np-art-nav', '.np-art:focus-within > .np-art-nav',
+    '.np-art:hover > .np-art-counter', '.np-art:focus-within > .np-art-counter']) {
+    assert.equal(block(selector).opacity, '1', selector);
+  }
+  assert.match(block('.np-art-nav:focus-visible').outline, /2px solid/);
+});

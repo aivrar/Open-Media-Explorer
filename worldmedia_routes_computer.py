@@ -222,30 +222,52 @@ def handle_computer_library(handler, server, query: str) -> None:
     handler._send_json_body(body, HTTPStatus.OK, request_id, compress=True, gzipped=gzipped)
 
 
+# The queries the app makes: a folder cover, or a file picture at small or large size, optionally
+# one of the file's embedded pictures (index 0 is the first in the file and the default).
+_ART_FOLDER_QUERY = re.compile(r"folder=([0-9]{1,5})")
+_ART_FILE_QUERY = re.compile(r"(size=large)?(?:(?(1)&)index=(0|[1-9][0-9]?))?")
+ART_COUNT_HEADER = "X-WorldMedia-Art-Count"
+
+
+def _art_query(query: str) -> tuple[bool, int | None, int]:
+    """(large, folder depth, embedded picture index) for a picture query."""
+    folder_art = _ART_FOLDER_QUERY.fullmatch(query)
+    if folder_art:
+        return False, int(folder_art[1]), 0
+    file_art = _ART_FILE_QUERY.fullmatch(query)
+    if file_art:
+        return file_art[1] is not None, None, int(file_art[2] or 0)
+    if "index=" in query:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_COMPUTER_ART_INDEX", "Choose a valid picture number.")
+    raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_COMPUTER_ART_SIZE", "Choose a valid picture size.")
+
+
 def handle_computer_art(handler, server, method: str, identity: str, query: str) -> None:
     response_started = False
     try:
         server.validate_authenticated_get(handler.headers, handler.server.server_port, server.SESSION_TOKEN)
         if method not in {"GET", "HEAD"}:
             raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "Pictures support GET and HEAD only.")
-        folder_art = re.fullmatch(r"folder=([0-9]{1,5})", query)
-        if query not in {"", "size=large"} and not folder_art:
-            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_COMPUTER_ART_SIZE", "Choose a valid picture size.")
+        large, folder_depth, index = _art_query(query)
         validators = handler.headers.get_all("If-None-Match", [])
         if len(validators) > 1:
             raise ApiError(HTTPStatus.BAD_REQUEST, "DUPLICATE_HEADER", "If-None-Match must appear at most once.")
         validator = validators[0] if validators else ""
         if not validator.isascii() or len(validator) > 1024 or re.search(r"[\r\n\0]", validator):
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_VALIDATOR", "Picture cache validator is invalid.")
-        data, mime, etag = server.COMPUTER_ART.read(server.COMPUTER_FOLDERS, identity, large=query == "size=large",
-                                             folder_depth=int(folder_art[1]) if folder_art else None,
-                                             client_gone=lambda: server.client_went_away(handler.connection))
+        answer = server.COMPUTER_ART.read(server.COMPUTER_FOLDERS, identity, large=large, folder_depth=folder_depth,
+                                          index=index, client_gone=lambda: server.client_went_away(handler.connection))
+        data, mime, etag = answer
+        count = getattr(answer, "count", None)
         not_modified = any(value.strip().removeprefix("W/") in {"*", etag} for value in validator.split(","))
         handler.send_response(HTTPStatus.NOT_MODIFIED if not_modified else HTTPStatus.OK)
         if not not_modified:
             handler.send_header("Content-Type", mime)
             handler.send_header("Content-Length", str(len(data)))
         handler.send_header("ETag", etag)
+        if type(count) is int and count > 0:
+            # How many embedded pictures the file offers, so Now Playing can page through them.
+            handler.send_header(ART_COUNT_HEADER, str(count))
         handler.send_header("Cache-Control", "private, max-age=86400")
         handler._send_upstream_safety_headers()
         handler.send_header("X-Request-ID", getattr(handler, "request_id", server.new_request_id()))

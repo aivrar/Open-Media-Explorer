@@ -14,33 +14,24 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.40 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.40/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.40/WorldMediaWindows-0.2.40-portable.zip)
-&middot; [What's new in v0.2.40](docs/RELEASE_NOTES_0.2.40.md)
+[**Download v0.2.41 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.41/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.41/WorldMediaWindows-0.2.41-portable.zip)
+&middot; [What's new in v0.2.41](docs/RELEASE_NOTES_0.2.41.md)
 · [Release History](docs/wiki/10-release-history.md)
 · [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.40:** **Downloadable 3D Model Packs (8 themed bundles, 233 animated models)**
-> (new **Get 3D Packs** drawer inside Visualizer -> 3D Overlays connects on demand to the
-> `models3d-packs` GitHub release with live streaming progress, cancel, SHA-256 + strict zip/GLB
-> validation, and one-click update/remove into persistent `WorldMediaWindows-data/models3d-packs/`
-> without touching `My 3D Folder`; plus live **`Built-in (N)`** counts, clickable **Folders** filter
-> pills for downloaded packs + `Starter Built-ins`, and reusable `scripts/build_model3d_packs.py`),
-> **Recursive `My 3D Folder` Subfolders & In-App Folders Filter Bar** (scans
-> `WorldMediaWindows-data/models3d/` recursively up to 4 levels deep and up to 2,000 `.glb` models
-> with per-subfolder `manifest.json`, space-friendly folder names, strict
-> symlink/junction/path-traversal protection, an automatic **Folders** filter pill bar (`All (N)`,
-> per-folder pills with counts, `Top folder (K)`) filtering both the scrollable list and Free-Flow
-> shuffle immediately, folder badges on rows, and Saved/Hidden persistence up to 240-character
-> paths), and **Universal 3D Rig Expansion (35 live bone families) + Authoring Guide** (13 new
-> audio-reactive bone families covering eyes, upper/lower blinking eyelids, brows, ears/horns,
-> tongue chains, continuous Z-spinners/gears/vinyls, rolling wheels, Y-rotors, bass-pumping
-> speakers/woofers, levitating orbs/crystals, flowing hair/capes/flames/ribbons, snapping
-> claws/mandibles, and multi-leg tripod crawlers, plus `left_`/`right_` prefix support,
-> word-boundary safety, zero-GC, and [docs/3D_RIG_BONE_NAMES.md](docs/3D_RIG_BONE_NAMES.md)).
-> See the [v0.2.40 Release Notes](docs/RELEASE_NOTES_0.2.40.md)
+> **New in v0.2.41:** **Consistent First Embedded Cover Art Across All Views (Audiobooks & Local
+> Audio)** (fixed an Issue #6 bug where audiobooks and local audio files with several embedded
+> pictures showed picture 2 on grid cards and the player bar while Now Playing showed picture 1;
+> MP3 (ID3 APIC), M4A/M4B (MP4 `covr`), FLAC, and Ogg/Opus now return embedded images strictly in
+> file order with picture 1 first, shrinking an oversized first picture instead of skipping it)
+> and **Now Playing Hover-Cycle Arrows for Multi-Image Embedded Artwork** (when the playing
+> audiobook or track has more than one embedded image, subtle `<` / `>` arrows and a `1 / N`
+> counter appear on cover hover or keyboard focus and cycle with wrap-around, then reset to
+> image 1 on the next track).
+> See the [v0.2.41 Release Notes](docs/RELEASE_NOTES_0.2.41.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -166,7 +157,7 @@ Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - 
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.40-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.41-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -219,7 +210,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.40 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.41 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -236,7 +227,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.40-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.41-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

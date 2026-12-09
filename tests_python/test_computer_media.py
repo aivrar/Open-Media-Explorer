@@ -992,6 +992,34 @@ class ComputerMediaTests(unittest.TestCase):
         self.assertEqual(self.request("HEAD", route + "?size=large", self.auth)[0], 200)
         self.assertEqual(self.ffmpeg.call_count, 2)
 
+    def test_art_picture_numbers_and_count_header(self):
+        from tests_python.test_computer_art import id3_tag, picture
+        pics = [picture(1), picture(2), picture(3)]
+        book = self.folder / "Book.mp3"
+        book.write_bytes(id3_tag(pics) + b"\x00" * 64)
+        route = "/api/v1/computer/art/" + self.index(book, ext="mp3", has_cover=True)
+        count = "X-WorldMedia-Art-Count"
+        for query, data, counted in (("?size=large", pics[0], "3"), ("?size=large&index=2", pics[2], "3"),
+                                     ("?index=1", pics[1], "3"), ("", pics[0], None), ("?index=0", pics[0], None)):
+            with self.subTest(query=query):
+                status, headers, body = self.request("GET", route + query, self.auth)
+                self.assertEqual((status, body, headers[count]), (200, data, counted))
+                status, head, body = self.request("HEAD", route + query, self.auth)
+                self.assertEqual((status, head[count], head["ETag"], body), (200, counted, headers["ETag"], b""))
+                status, cached, _ = self.request("GET", route + query, {**self.auth, "If-None-Match": headers["ETag"]})
+                self.assertEqual((status, cached[count]), (304, counted))
+        for query in ("?index=3", "?size=large&index=31", "?index=40"):
+            with self.subTest(query=query):
+                status, headers, body = self.request("GET", route + query, self.auth)
+                self.assertEqual((status, json.loads(body)["error"]["code"]), (404, "COMPUTER_ART_NOT_FOUND"))
+                self.assertIsNone(headers[count])
+        for query in ("?index=-1", "?index=01", "?index=x", "?index=100", "?index=999999", "?index=1&size=large",
+                      "?folder=0&index=1", "?index=", "?index=0&index=1", "?size=large&index=1&index=2"):
+            with self.subTest(query=query):
+                status, _, body = self.request("GET", route + query, self.auth)
+                self.assertEqual((status, json.loads(body)["error"]["code"]), (400, "INVALID_COMPUTER_ART_INDEX"))
+        self.ffmpeg.assert_not_called()
+
 
 class ComputerMediaFormatTests(unittest.TestCase):
     def test_all_mime_extensions(self):

@@ -1,3 +1,4 @@
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -15,7 +16,10 @@ import wave
 import zlib
 
 from worldmedia_computer import ComputerFolders
-from worldmedia_computer_art import ART_TIMEOUT, FAILURE_TTL, MAX_WAITING, ComputerArt, _file_sources, _run_ffmpeg
+from worldmedia_computer_art import (
+    ART_TIMEOUT, FAILURE_TTL, MAX_WAITING, ComputerArt, _file_sources, _run_ffmpeg, extract_embedded_cover,
+    extract_embedded_images,
+)
 from worldmedia_computer_library import _file_id
 from worldmedia_computer_probe import probe_fields
 from worldmedia_security import ApiError
@@ -57,6 +61,78 @@ def jpeg_dimensions(data):
             return width, height
         offset += 2 + struct.unpack_from(">H", data, offset + 2)[0]
     raise ValueError("Missing JPEG dimensions.")
+
+
+def picture(number, size=64):
+    """A small JPEG-looking picture; each number gives different bytes of the same length."""
+    return b"\xff\xd8\xff\xe0" + bytes([number]) * (size - 4)
+
+
+def synchsafe(size):
+    return bytes([(size >> 21) & 0x7F, (size >> 14) & 0x7F, (size >> 7) & 0x7F, size & 0x7F])
+
+
+def id3_tag(pictures, types=None):
+    """An ID3v2.3 tag holding one APIC frame per picture, in order."""
+    types = types or [0] * len(pictures)
+    frames = b""
+    for number, (data, kind) in enumerate(zip(pictures, types)):
+        body = b"\x00image/jpeg\x00" + bytes([kind]) + f"picture {number}".encode("ascii") + b"\x00" + data
+        frames += b"APIC" + struct.pack(">IH", len(body), 0) + body
+    return b"ID3\x03\x00\x00" + synchsafe(len(frames)) + frames
+
+
+def mp4_file(pictures):
+    """An M4B/M4A file whose covr item holds one data atom per picture, in order."""
+    def atom(tag, payload):
+        return struct.pack(">I4s", 8 + len(payload), tag) + payload
+    covr = atom(b"covr", b"".join(atom(b"data", struct.pack(">II", 13, 0) + data) for data in pictures))
+    moov = atom(b"moov", atom(b"udta", atom(b"meta", b"\x00\x00\x00\x00" + atom(b"ilst", covr))))
+    return atom(b"ftyp", b"M4B \x00\x00\x00\x00") + moov
+
+
+def flac_picture(data, kind=3):
+    mime = b"image/jpeg"
+    return (struct.pack(">II", kind, len(mime)) + mime
+            + struct.pack(">IIIIII", 0, 1, 1, 24, 0, len(data)) + data)
+
+
+def flac_file(pictures, types):
+    blocks = b""
+    for number, (data, kind) in enumerate(zip(pictures, types)):
+        body = flac_picture(data, kind)
+        last = 0x80 if number == len(pictures) - 1 else 0
+        blocks += bytes([last | 6]) + len(body).to_bytes(3, "big") + body
+    return b"fLaC" + blocks + b"\x00" * 32
+
+
+def opus_file(pictures):
+    """An Ogg Opus file whose comment header holds one METADATA_BLOCK_PICTURE per picture."""
+    def page(packet):
+        # One Ogg page holds at most 255 segments. A bigger picture is split across
+        # pages; a short packet stays one page, with the same bytes as before.
+        out = bytearray()
+        pos = 0
+        while True:
+            chunk = packet[pos:pos + 255 * 255]
+            pos += len(chunk)
+            done = pos >= len(packet)
+            parts = [255] * (len(chunk) // 255)
+            remain = len(chunk) % 255
+            if done:
+                parts.append(remain)
+            elif remain:
+                parts.append(remain)
+            if not parts:
+                parts = [0]
+            out += b"OggS\x00" + b"\x00" * 21 + bytes([len(parts)]) + bytes(parts) + chunk
+            if done:
+                break
+        return bytes(out)
+    comments = [b"METADATA_BLOCK_PICTURE=" + base64.b64encode(flac_picture(data)) for data in pictures]
+    tags = (b"OpusTags" + struct.pack("<I", 4) + b"test" + struct.pack("<I", len(comments))
+            + b"".join(struct.pack("<I", len(comment)) + comment for comment in comments))
+    return page(b"OpusHead\x01\x02" + b"\x00" * 9) + page(tags) + b"\x00" * 32
 
 
 class ComputerArtTests(unittest.TestCase):
@@ -738,10 +814,10 @@ class ComputerArtTests(unittest.TestCase):
             self.assertEqual(self.read(sidecar_id)[:2], (JPEG + b"poster", "image/jpeg"))
             self.assertEqual(self.read(cover_id)[:2], (sample, "image/jpeg"))
             self.assertEqual(len(list(self.cache.glob("*.jpg"))), 2)
-            self.assertEqual(len(list(self.cache.glob("*.json"))), 1, "one offline pointer for the sidecar")
+            self.assertEqual(len(list(self.cache.glob("*.json"))), 2, "sidecar pointer plus the embedded picture count")
             # The next visit comes from the cache without reading the picture again.
             with (mock.patch("worldmedia_computer_art._image_bytes", side_effect=AssertionError),
-                  mock.patch("worldmedia_computer_art.extract_embedded_cover", side_effect=AssertionError)):
+                  mock.patch("worldmedia_computer_art.embedded_picture", side_effect=AssertionError)):
                 self.assertEqual(self.read(sidecar_id)[0], JPEG + b"poster")
                 self.assertEqual(self.read(cover_id)[0], sample)
             allowed, connected = self.disconnect()
@@ -749,12 +825,14 @@ class ComputerArtTests(unittest.TestCase):
                 self.assertEqual(self.read(sidecar_id)[:2], (JPEG + b"poster", "image/jpeg"))
                 self.assertEqual(self.read(cover_id)[:2], (sample, "image/jpeg"))
                 self.assert_missing(uncached_id)
-                self.assertEqual(self.read(sidecar_id, large=True)[:2], (JPEG + b"poster", "image/jpeg"))
+                large_side = self.read(sidecar_id, large=True)
+                self.assertEqual(large_side[:2], (JPEG + b"poster", "image/jpeg"))
+                self.assertEqual(large_side.count, 1, "a sidecar is one picture")
             popen.assert_not_called()
         # A picture removed from a connected drive is not brought back from the cache.
         poster.unlink()
         self.assert_missing(sidecar_id)
-        self.assertEqual(self.art.purge(remove_files=True), 3)
+        self.assertEqual(self.art.purge(remove_files=True), 4)
         self.assertEqual(list(self.cache.iterdir()), [])
 
     def test_ffmpeg_thumbnails_are_shown_while_the_drive_is_not_connected(self):
@@ -850,11 +928,244 @@ class ComputerArtTests(unittest.TestCase):
         allowed, connected = self.disconnect()
         with allowed, connected:
             self.assertEqual(self.read(first_id)[:2], (JPEG + b"boxset-art", "image/jpeg"))
-            self.assertEqual(self.read(first_id, large=True)[:2], (JPEG + b"boxset-art", "image/jpeg"))
-            self.assertEqual(self.read(first_id, folder_depth=0)[:2], (JPEG + b"boxset-art", "image/jpeg"))
+            large_side = self.read(first_id, large=True)
+            self.assertEqual(large_side[:2], (JPEG + b"boxset-art", "image/jpeg"))
+            self.assertEqual(large_side.count, 1, "a sidecar is one picture")
+            folder_side = self.read(first_id, folder_depth=0)
+            self.assertEqual(folder_side[:2], (JPEG + b"boxset-art", "image/jpeg"))
+            self.assertIsNone(folder_side.count, "a folder picture does not advertise embedded pictures")
             self.assertEqual(self.read(first_id, folder_depth=1)[:2], (JPEG + b"boxset-art", "image/jpeg"))
             # Another track sharing the same sidecar (different art_ver) also resolves offline.
             self.assertEqual(self.read(second_id, large=True)[:2], (JPEG + b"boxset-art", "image/jpeg"))
             self.assertEqual(self.read(second_id, folder_depth=1)[:2], (JPEG + b"boxset-art", "image/jpeg"))
         self.runner.assert_not_called()
         self.assertEqual(len(list(self.cache.glob("*.json"))), 1)
+
+    # -- Embedded pictures: one list in file order for every view (issue #6) --
+
+    def multi_picture_books(self):
+        """One audiobook per format, each in its own folder, holding several pictures."""
+        pics = [picture(1), picture(2), picture(3)]
+        books = {
+            # The second picture says "front cover"; file order still wins.
+            "mp3": (id3_tag(pics, types=[0, 3, 4]) + b"\x00" * 64, pics),
+            "m4b": (mp4_file(pics), pics),
+            "flac": (flac_file(pics[:2], [0, 3]), pics[:2]),
+            "opus": (opus_file(pics[:2]), pics[:2]),
+        }
+        found = {}
+        for ext, (content, expected) in books.items():
+            folder = self.media / ext
+            folder.mkdir()
+            path = folder / f"Narrated.{ext}"
+            path.write_bytes(content)
+            found[ext] = (path, self.item(path, has_cover=True, ext=ext, genre="Audiobook"), expected)
+        return found
+
+    def test_every_view_shows_the_first_embedded_picture_in_file_order(self):
+        for ext, (path, identity, expected) in self.multi_picture_books().items():
+            with self.subTest(ext=ext):
+                first = expected[0]
+                self.assertEqual(extract_embedded_images(str(path)), [(data, "image/jpeg") for data in expected])
+                self.assertEqual(extract_embedded_cover(str(path), ext), (first, "image/jpeg"))
+                small = self.read(identity)
+                self.assertEqual(small[:2], (first, "image/jpeg"))
+                self.assertIsNone(small.count, "grid tiles do not pay for counting")
+                large = self.read(identity, large=True)
+                self.assertEqual(large[0], first)
+                self.assertEqual(large.count, len(expected))
+                folder = self.read(identity, folder_depth=1)
+                self.assertEqual(folder[0], first, "the book's folder cover")
+                self.assertIsNone(folder.count, "a folder picture does not advertise embedded pictures")
+                for number, data in enumerate(expected):
+                    answer = self.read(identity, large=True, index=number)
+                    self.assertEqual((answer[0], answer.count), (data, len(expected)))
+                    self.assertEqual(self.read(identity, index=number)[0], data)
+                with self.assertRaises(ApiError) as error:
+                    self.read(identity, large=True, index=len(expected))
+                self.assertEqual((error.exception.status, error.exception.code), (404, "COMPUTER_ART_NOT_FOUND"))
+        self.runner.assert_not_called()
+
+    def test_a_first_picture_too_big_for_small_views_is_shrunk_not_skipped(self):
+        big = picture(7, size=1024 * 1024 + 100)
+        mp3 = self.media / "Big.mp3"
+        mp3.write_bytes(id3_tag([big, picture(8)], types=[0, 3]) + b"\x00" * 64)
+        identity = self.item(mp3, has_cover=True, ext="mp3")
+        # Before the fix a small view skipped the 1 MB first picture and showed the second.
+        self.assertEqual(self.read(identity)[0], JPEG + big, "FFmpeg shrank the first picture")
+        self.runner.assert_called_once()
+        command = self.runner.call_args.args[0]
+        self.assertEqual(command[command.index("-f") + 1], "jpeg_pipe")
+        self.assertEqual(self.read(identity)[0], JPEG + big)
+        self.runner.assert_called_once()
+        large = self.read(identity, large=True)
+        self.assertEqual((large[0], large.count), (big, 2))
+        # Without FFmpeg a small view gets the first picture whole, never the second.
+        bare = ComputerArt(self.root / "bare-cache", ffmpeg=lambda: None, runner=self.runner, clock=lambda: self.now)
+        self.addCleanup(bare.shutdown)
+        self.assertEqual(bare.read(self.folders, identity)[0], big)
+        self.runner.assert_called_once()
+
+    def test_exact_copies_are_dropped_and_equal_sized_pictures_kept(self):
+        first, second = picture(1), picture(2)
+        mp3 = self.media / "Copies.mp3"
+        mp3.write_bytes(id3_tag([first, second, first]) + b"\x00" * 64)
+        m4b = self.media / "Copies.m4b"
+        m4b.write_bytes(mp4_file([first, first]))
+        self.assertEqual(extract_embedded_images(str(mp3)), [(first, "image/jpeg"), (second, "image/jpeg")])
+        self.assertEqual(extract_embedded_images(str(m4b)), [(first, "image/jpeg")])
+        mp3_id = self.item(mp3, has_cover=True, ext="mp3")
+        self.assertEqual(self.read(mp3_id, large=True).count, 2)
+        self.assertEqual(self.read(mp3_id, large=True, index=1)[0], second)
+        with self.assertRaises(ApiError):
+            self.read(mp3_id, large=True, index=2)
+        self.assertEqual(self.read(self.item(m4b, has_cover=True, ext="m4b"), large=True).count, 1)
+
+    def test_cache_keys_are_per_picture_and_old_cover_keys_are_retired(self):
+        pics = [picture(1), picture(2), picture(3)]
+        mp3 = self.media / "Cached.mp3"
+        mp3.write_bytes(id3_tag(pics) + b"\x00" * 64)
+        identity = self.item(mp3, has_cover=True, ext="mp3")
+        for number, data in enumerate(pics):
+            self.assertEqual(self.read(identity, large=True, index=number)[0], data)
+        self.assertEqual(len(list(self.cache.glob("*.jpg"))), 3, "one cache file per picture")
+        with mock.patch("worldmedia_computer_art.embedded_picture", side_effect=AssertionError):
+            for number, data in enumerate(pics):
+                answer = self.read(identity, large=True, index=number)
+                self.assertEqual((answer[0], answer.count), (data, 3))
+        # A cover cached under the old key (possibly the second picture) is not used while
+        # the drive is connected, and is the last resort while it is not.
+        stale = self.media / "Stale.mp3"
+        stale.write_bytes(id3_tag(pics) + b"\x00" * 64)
+        stale_id = self.item(stale, has_cover=True, ext="mp3")
+        entry = self.folders.library.entry_with_folder(stale_id)[0]
+        stamp = (entry["size"], entry["mtime"])
+        legacy = ComputerArt._fingerprint(entry, "cover", entry["rel"], None, False, stamp=stamp, legacy=True)[0]
+        current = ComputerArt._fingerprint(entry, "cover", entry["rel"], None, False, stamp=stamp)[0]
+        self.assertNotEqual(legacy, current)
+        (self.cache / (legacy + ".jpg")).write_bytes(pics[1])
+        allowed, connected = self.disconnect()
+        with allowed, connected:
+            self.assertEqual(self.read(stale_id)[0], pics[1], "offline: the old cover beats no cover")
+        self.assertEqual(self.read(stale_id)[0], pics[0])
+        self.assertTrue((self.cache / (current + ".jpg")).is_file())
+        with allowed, connected:
+            self.assertEqual(self.read(stale_id)[0], pics[0])
+        self.runner.assert_not_called()
+
+    def test_bad_picture_numbers_are_refused(self):
+        mp3 = self.media / "Numbers.mp3"
+        mp3.write_bytes(id3_tag([picture(1), picture(2)]) + b"\x00" * 64)
+        identity = self.item(mp3, has_cover=True, ext="mp3")
+        wav = self.item(has_cover=True)
+        for kwargs in ({"index": -1}, {"index": 32}, {"index": "1"}, {"index": True}, {"index": 1.0},
+                       {"index": 1, "folder_depth": 0}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ApiError) as error:
+                self.read(identity, **kwargs)
+            self.assertEqual(error.exception.status, 404)
+        with self.assertRaises(ApiError):
+            self.read(wav, index=1)
+        self.runner.assert_not_called()
+
+    def test_a_long_apic_description_does_not_hide_the_first_picture(self):
+        first, second = picture(1), picture(2)
+
+        def frame(data, description):
+            body = b"\x00image/jpeg\x00\x03" + description + b"\x00" + data
+            return b"APIC" + struct.pack(">IH", len(body), 0) + body
+
+        frames = frame(first, b"d" * 5000) + frame(second, b"short")
+        path = self.media / "Long.mp3"
+        path.write_bytes(b"ID3\x03\x00\x00" + synchsafe(len(frames)) + frames + b"\x00" * 32)
+        self.assertEqual(extract_embedded_images(str(path)), [(first, "image/jpeg"), (second, "image/jpeg")])
+        identity = self.item(path, has_cover=True, ext="mp3")
+        self.assertEqual(self.read(identity, large=True, index=0)[0], first)
+        self.assertEqual(self.read(identity, large=True, index=1)[0], second)
+
+    def test_a_large_first_ogg_picture_stays_first(self):
+        big = picture(4, size=6 * 1024 * 1024 + 64)
+        small = picture(5)
+        path = self.media / "Large.opus"
+        path.write_bytes(opus_file([big, small]))
+        images = extract_embedded_images(str(path))
+        self.assertEqual([len(item) for item, _mime in images], [len(big), len(small)])
+        self.assertEqual(images[0][0], big)
+        self.assertEqual(images[1][0], small)
+
+    def test_an_unusable_first_picture_is_not_replaced_by_the_next(self):
+        fake = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+        second = picture(9)
+        path = self.media / "Unusable.mp3"
+        path.write_bytes(id3_tag([fake, second]) + b"\x00" * 32)
+        identity = self.item(path, has_cover=True, ext="mp3")
+        answer = self.read(identity, large=True)
+        self.assertNotEqual(answer[0], second)
+        self.assertTrue(answer[0].startswith(JPEG))
+        self.assertEqual(answer.count, 2)
+        command = self.runner.call_args.args[0]
+        self.assertEqual(command[command.index("-f") + 1], "png_pipe")
+        self.assertEqual(self.read(identity, large=True, index=1)[0], second)
+        self.runner.assert_called_once()
+        calls = self.runner.call_count
+        bare = ComputerArt(self.root / "bare-cache", ffmpeg=lambda: None, runner=self.runner, clock=lambda: self.now)
+        self.addCleanup(bare.shutdown)
+        with self.assertRaises(ApiError) as error:
+            bare.read(self.folders, identity)
+        self.assertEqual(error.exception.status, 404)
+        self.assertEqual(self.runner.call_count, calls)
+
+    def test_offline_keeps_the_embedded_picture_count(self):
+        pics = [picture(1), picture(2), picture(3)]
+        path = self.media / "Offline.mp3"
+        path.write_bytes(id3_tag(pics) + b"\x00" * 64)
+        identity = self.item(path, has_cover=True, ext="mp3")
+        small = self.read(identity)
+        self.assertEqual(small[0], pics[0])
+        self.assertIsNone(small.count)
+        allowed, connected = self.disconnect()
+        with allowed, connected:
+            large = self.read(identity, large=True)
+            self.assertEqual((large[0], large.count), (pics[0], 3))
+            self.assertIsNone(self.read(identity, folder_depth=0).count)
+        for number, data in enumerate(pics):
+            self.assertEqual(self.read(identity, large=True, index=number)[0], data)
+        allowed, connected = self.disconnect()
+        with allowed, connected:
+            later = self.read(identity, large=True, index=1)
+            self.assertEqual((later[0], later.count), (pics[1], 3))
+            self.assertIsNone(self.read(identity).count)
+
+    def test_picture_indexes_do_not_share_a_cache_key_and_a_rescan_retires_them(self):
+        pics = [picture(1), picture(2)]
+        path = self.media / "Keys.mp3"
+        path.write_bytes(id3_tag(pics) + b"\x00" * 64)
+        identity = self.item(path, has_cover=True, ext="mp3")
+        entry = self.folders.library.entry_with_folder(identity)[0]
+        stamp = (entry["size"], entry["mtime"])
+        keys = []
+        for index in (0, 1):
+            keys.append(ComputerArt._fingerprint(
+                entry, "cover", entry["rel"], None, True, stamp=stamp, index=index)[0])
+        bumped = {**entry, "art_ver": "rescan-1"}
+        for index in (0, 1):
+            keys.append(ComputerArt._fingerprint(
+                bumped, "cover", entry["rel"], None, True, stamp=stamp, index=index)[0])
+        self.assertEqual(len(set(keys)), 4)
+        self.assertEqual(self.read(identity)[0], pics[0])
+        self.assertEqual(len(list(self.cache.glob("*.jpg"))), 1)
+        self.assertEqual(self.read(identity, index=0)[0], pics[0])
+        self.assertEqual(len(list(self.cache.glob("*.jpg"))), 1, "index 0 is the omitted index")
+        self.assertEqual(self.read(identity, index=1)[0], pics[1])
+        self.assertEqual(len(list(self.cache.glob("*.jpg"))), 2)
+        poisoned = []
+        for index in (0, 1):
+            key = ComputerArt._fingerprint(
+                entry, "cover", entry["rel"], None, False, stamp=stamp, index=index)[0]
+            target = self.cache / (key + ".jpg")
+            target.write_bytes(picture(9))
+            poisoned.append(target)
+        entry["art_ver"] = "rescan-1"
+        self.assertEqual(self.read(identity)[0], pics[0])
+        self.assertEqual(self.read(identity, index=1)[0], pics[1])
+        for target in poisoned:
+            self.assertEqual(target.read_bytes(), picture(9))
