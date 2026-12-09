@@ -34,7 +34,7 @@ export const MODEL3D_USER_PACK_MANIFEST = '/api/v1/models3d/manifest';
 export const MODEL3D_PACK_MAX_BYTES = 25 * 1024 * 1024;
 /** Most models read from one manifest (also the most a search gives, so a
  *  whole My 3D Folder, subfolders and all, can be listed and shuffled). */
-export const MODEL3D_PACK_MAX_MODELS = 2000;
+export const MODEL3D_PACK_MAX_MODELS = 5000;
 /** Most folder levels above a My 3D Folder model (a/b/c/d/model.glb). */
 export const MODEL3D_PACK_MAX_DEPTH = 4;
 /** Most cards asked of each outside site (Internet Archive, Wikimedia, Poly

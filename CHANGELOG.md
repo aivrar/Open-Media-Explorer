@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.42 - 2026-12-09
+
+Release focused on **Higher 3D Model Collection Limits (5,000 Models & 5 MB Manifest)** and an **Expanded 21-Pack 3D Model Catalog (2,000 Animated Models on GitHub Releases)**.
+
+### Visualizer 3D Overlays -- Higher 3D Model Collection Limits
+- **5,000 models and 5 MB manifests (`worldmedia_models3d.py`, `src/visualizer/model3d-search.js`):** Raised `MAX_MODELS` and `MODEL3D_PACK_MAX_MODELS` from `2,000` to `5,000`, and `MAX_MANIFEST_BYTES` from `2 MB` to `5 MB`, so all downloadable Built-in 3D Model Packs can be installed alongside the starter models and a large personal `My 3D Folder` collection without running into the old cap. External network sources remain capped at 24 per site.
+
+### Visualizer 3D Overlays -- Expanded 21-Pack 3D Model Catalog
+- **21 themed bundles on the [`models3d-packs`](https://github.com/aivrar/Open-Media-Explorer/releases/tag/models3d-packs) release:** Expanded from 8 packs (233 models) to 21 balanced themed bundles (2,000 verified animated models, ~3.6 GB total, 63-289 MB per pack) covering AAA Sculpted Showcase (Talking Heads, Heroes, Wildlife/Sea Life, Aircraft), Sculta Classics & Duos/Trios, Toon Kit Characters, and Creature Kit Animals & Dragons -- all installable on demand inside **Visualizer -> 3D Overlays -> Get 3D Packs**.
+- **Pack builder (`scripts/build_model3d_packs.py`):** Added `###` subcategory parsing and balanced volume splitting, plus checks that every pack and the pack index stay within the limits the app enforces.
+
 ## 0.2.41 - 2026-12-09
 
 Release focused on **Consistent First Embedded Cover Art Across All Views (Audiobooks & Local Audio)** and **Now Playing Hover-Cycle Arrows for Multi-Image Embedded Artwork** (Issue #6).

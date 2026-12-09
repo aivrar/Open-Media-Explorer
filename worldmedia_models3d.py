@@ -39,10 +39,10 @@ MODELS3D_DIRNAME = "models3d"
 MODELS3D_MANIFEST_ROUTE = "/api/v1/models3d/manifest"
 MODELS3D_FILE_PREFIX = "/api/v1/models3d/"
 MAX_MODEL3D_FILE_BYTES = 25 * 1024 * 1024
-# Room for a big sorted collection: 2000 models (a 123-model manifest is
-# about 45 KB).
-MAX_MANIFEST_BYTES = 2 * 1024 * 1024
-MAX_MODELS = 2000
+# Room for a big sorted collection: 5000 models, and manifests of up to 5 MB
+# (a 123-model manifest is about 45 KB, so 5000 such entries are under 2 MB).
+MAX_MANIFEST_BYTES = 5 * 1024 * 1024
+MAX_MODELS = 5000
 # Most folder levels above a model: ``a/b/c/d/model.glb`` is the deepest.
 MAX_SUBDIR_DEPTH = 4
 MAX_MODEL3D_PATH = 240

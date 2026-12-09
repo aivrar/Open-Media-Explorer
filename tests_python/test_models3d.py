@@ -175,7 +175,7 @@ class FolderTests(unittest.TestCase):
             self.assertIsNone(models3d.safe_model3d_file(root, "ok.glb"))
 
     def test_a_big_folder_lists_every_model_up_to_max_models(self) -> None:
-        self.assertEqual(models3d.MAX_MODELS, 2000)
+        self.assertEqual(models3d.MAX_MODELS, 5000)
         root = self.make()
         model = glb()
         for index in range(520):
@@ -194,8 +194,29 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(models[-1]["file"], "zoo/animal_09.glb")
         self.assertEqual(len({m["id"] for m in models}), 530)
 
+    def test_the_real_cap_takes_more_than_2000_models_and_stops_at_5000(self) -> None:
+        # MAX_MODELS unpatched. The walk and the per-file check are stood in
+        # for, so thousands of files need not be written.
+        root = self.make()
+        names = [f"model_{index:04d}.glb" for index in range(5100)]
+
+        def passes(top, name, _folders, *, skin=False):
+            return top / name, False
+
+        with mock.patch.object(models3d, "_checked_model", passes):
+            with mock.patch.object(models3d, "_walk_folders", lambda _root: iter([((), names)])):
+                walked = models3d.build_user_models3d_manifest(root)["models"]
+            (root / "manifest.json").write_text(
+                json.dumps({"models": [{"file": name, "title": "Named"} for name in names]}), encoding="utf-8")
+            listed = models3d.build_user_models3d_manifest(root)["models"]
+        for models in (walked, listed):
+            self.assertEqual(len(models), 5000)
+            self.assertEqual(models[2000]["file"], "model_2000.glb", "past the old 2000")
+            self.assertEqual(models[-1]["file"], "model_4999.glb")
+        self.assertEqual({m["title"] for m in listed}, {"Named"}, "all from the manifest")
+
     def test_a_manifest_of_hundreds_of_models_over_256_kb_is_read(self) -> None:
-        self.assertEqual(models3d.MAX_MANIFEST_BYTES, 2 * 1024 * 1024)
+        self.assertEqual(models3d.MAX_MANIFEST_BYTES, 5 * 1024 * 1024)
         root = self.make()
         model = glb()
         entries = []
@@ -211,9 +232,12 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(len(models), 450)
         self.assertTrue(all(m["title"].startswith("Named ") for m in models), "the manifest's titles, not the file names")
         self.assertEqual(models[449]["tags"], [f"tag{tag}" for tag in range(16)])
-        (root / "manifest.json").write_text(json.dumps({"models": entries, "notes": "n" * (2 * 1024 * 1024)}), encoding="utf-8")
+        (root / "manifest.json").write_text(json.dumps({"models": entries, "notes": "n" * (3 * 1024 * 1024)}), encoding="utf-8")
         models = models3d.build_user_models3d_manifest(root)["models"]
-        self.assertEqual(len(models), 450, "a manifest over 2 MB is ignored; the loose files still show")
+        self.assertTrue(models[0]["title"].startswith("Named "), "over the old 2 MB: still read")
+        (root / "manifest.json").write_text(json.dumps({"models": entries, "notes": "n" * (5 * 1024 * 1024)}), encoding="utf-8")
+        models = models3d.build_user_models3d_manifest(root)["models"]
+        self.assertEqual(len(models), 450, "a manifest over 5 MB is ignored; the loose files still show")
         self.assertEqual(models[0]["title"], "Model 000")
 
 

@@ -36,7 +36,7 @@ DEFAULT_TTL_SECONDS = 6 * 60 * 60
 LIVE_TTL_MULTIPLIER = 4
 # A capture job's own relay root stays usable this long after the job ends.
 CAPTURE_RELEASE_GRACE_SECONDS = 5.0
-RELAY_USER_AGENT = "WorldMediaWindows/0.2.41"
+RELAY_USER_AGENT = "WorldMediaWindows/0.2.42"
 # One root may hold at most half the registry, so a full-length VOD movie with
 # multiple video renditions, separate audio, and WebVTT subtitles still fits.
 MAX_CHILDREN_PER_ROOT = 12288

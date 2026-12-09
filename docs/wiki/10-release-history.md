@@ -4,6 +4,23 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.42 (2026-12-09)
+
+**Higher 3D Model Collection Limits (5,000 Models & 5 MB Manifest):** raised `MAX_MODELS` and
+`MODEL3D_PACK_MAX_MODELS` from `2,000` to `5,000` and `MAX_MANIFEST_BYTES` from `2 MB` to `5 MB`,
+so all downloadable Built-in 3D Model Packs can be installed alongside the starter models and a
+large personal `My 3D Folder` collection without running into the old cap; external network
+sources remain capped at 24 per site (`worldmedia_models3d.py`,
+`src/visualizer/model3d-search.js`).
+**Expanded 21-Pack 3D Model Catalog (2,000 Animated Models on GitHub Releases):** the
+`models3d-packs` release grew from 8 packs (233 models) to 21 balanced themed bundles (2,000
+verified animated models, ~3.6 GB total, 63-289 MB per pack) covering AAA Sculpted Showcase
+(Talking Heads, Heroes, Wildlife/Sea Life, Aircraft), Sculta Classics & Duos/Trios, Toon Kit
+Characters, and Creature Kit Animals & Dragons, installable on demand inside **Visualizer -> 3D
+Overlays -> Get 3D Packs**; the pack builder gained `###` subcategory parsing and balanced volume
+splitting (`scripts/build_model3d_packs.py`).
+[Release notes](../RELEASE_NOTES_0.2.42.md)
+
 ## v0.2.41 (2026-12-09)
 
 **Consistent First Embedded Cover Art Across All Views (Audiobooks & Local Audio) (Issue #6):**

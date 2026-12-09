@@ -32,17 +32,66 @@ RELEASE_TITLE = "3D Model Packs (Downloadable Bundles)"
 FIXED_ZIP_DATE = (2025, 1, 1, 0, 0, 0)
 CHUNK_SIZE = 1024 * 1024
 
+# Limits the app enforces on the index and on each pack it installs.
+PACK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}$")
+PACK_FOLDER_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,60}$")
+MAX_ZIP_ENTRIES = 1000
+MAX_ZIP_BYTES = 1024 ** 3
+MAX_UNPACKED_BYTES = int(1.2 * 1024 ** 3)
+MAX_INDEX_BYTES = 512 * 1024
+# Leaves room under the 61-character id limit for a "-NN" de-duplication suffix.
+MAX_AUTO_SLUG = 55
+
+# A category under a "###" heading is named "<## heading> > <### heading>".
+CATEGORY_SEPARATOR = " > "
+AAA = "AAA Sculpted Showcase (Nano Banana + Hunyuan3D-2)" + CATEGORY_SEPARATOR
+TOON = "Toon Kit Characters (detailed, fully articulated)" + CATEGORY_SEPARATOR
+CREATURE = (
+    "Creature Kit (sculpted animals & fantasy creatures, fully articulated)"
+    + CATEGORY_SEPARATOR
+)
+TOON_PEOPLE = TOON + "Toon People (dancers, musicians, jobs, sports, kids)"
+BEASTS = CREATURE + "Four-Legged Beasts, Pets & Dragons"
+
+# "part": (index, total) keeps one near-equal run of the sorted category files.
 PACK_SPECS = [
     {
         "id": "aaa-showcase",
         "folder": "aaa_showcase",
-        "title": "AAA Sculpted Showcase & Talking Heads",
+        "title": "AAA Talking Heads & Heroes",
         "description": (
-            "Flagship high-detail sculpted heroes and giant live-rigged talking heads "
-            "(jaw, eyes, blinking lids, brows, tongue, horns)."
+            "20 flagship high-detail sculpted giant talking heads (live jaw, eyes, "
+            "lids, brows, tongue) and AAA anime heroes & heroines."
         ),
         "categories": [
-            "AAA Sculpted Showcase (Nano Banana + Hunyuan3D-2)",
+            AAA + "AAA Giant Talking Heads & Busts",
+            AAA + "AAA Heroes & Heroines",
+        ],
+    },
+    {
+        "id": "aaa-wildlife-sealife",
+        "folder": "aaa_wildlife_sealife",
+        "title": "AAA Wildlife, Sea Life & Birds",
+        "description": (
+            "36 flagship sculpted walking beasts, crawling creatures, sea life, "
+            "and winged birds."
+        ),
+        "categories": [
+            AAA + "AAA Walking Beasts",
+            AAA + "AAA Crawling Creatures",
+            AAA + "AAA Sea Life",
+            AAA + "AAA Birds & Winged Creatures",
+        ],
+    },
+    {
+        "id": "aaa-aircraft",
+        "folder": "aaa_aircraft",
+        "title": "AAA Aircraft",
+        "description": (
+            "36 flagship sculpted jets, prop planes, helicopters, and sci-fi aircraft."
+        ),
+        "categories": [
+            AAA + "AAA Aircraft",
         ],
     },
     {
@@ -136,9 +185,135 @@ PACK_SPECS = [
             "Choreographed Dance Trios (Trio)",
         ],
     },
+    {
+        "id": "toon-people-1",
+        "folder": "toon_people_1",
+        "title": "Toon People Vol. 1",
+        "description": (
+            "Part 1 of articulated cartoon dancers, musicians, jobs, sports, and "
+            "everyday characters."
+        ),
+        "categories": [TOON_PEOPLE],
+        "part": (0, 2),
+    },
+    {
+        "id": "toon-people-2",
+        "folder": "toon_people_2",
+        "title": "Toon People Vol. 2",
+        "description": (
+            "Part 2 of articulated cartoon dancers, musicians, jobs, sports, and "
+            "everyday characters."
+        ),
+        "categories": [TOON_PEOPLE],
+        "part": (1, 2),
+    },
+    {
+        "id": "toon-animals",
+        "folder": "toon_animals",
+        "title": "Toon Animals",
+        "description": "160 articulated cartoon animals ready to dance to the beat.",
+        "categories": [
+            TOON + "Toon Animals",
+        ],
+    },
+    {
+        "id": "toon-fantasy-heroes",
+        "folder": "toon_fantasy_heroes",
+        "title": "Toon Fantasy, Sci-Fi & Heroes",
+        "description": (
+            "104 articulated cartoon fantasy heroes, sci-fi explorers, and mythic "
+            "characters."
+        ),
+        "categories": [
+            TOON + "Toon Fantasy, Sci-Fi & Heroes",
+        ],
+    },
+    {
+        "id": "toon-monsters-robots",
+        "folder": "toon_monsters_robots",
+        "title": "Toon Monsters, Aliens & Robots",
+        "description": (
+            "117 articulated cartoon monsters, aliens, spooky figures, and robots."
+        ),
+        "categories": [
+            TOON + "Toon Monsters, Aliens & Spooky",
+            TOON + "Toon Robots",
+        ],
+    },
+    {
+        "id": "creatures-beasts-1",
+        "folder": "creatures_beasts_1",
+        "title": "Creatures: Beasts & Dragons Vol. 1",
+        "description": (
+            "Part 1 of sculpted four-legged mammals, dinosaurs, dragons, and mythic "
+            "beasts."
+        ),
+        "categories": [BEASTS],
+        "part": (0, 3),
+    },
+    {
+        "id": "creatures-beasts-2",
+        "folder": "creatures_beasts_2",
+        "title": "Creatures: Beasts & Dragons Vol. 2",
+        "description": (
+            "Part 2 of sculpted four-legged mammals, dinosaurs, dragons, and mythic "
+            "beasts."
+        ),
+        "categories": [BEASTS],
+        "part": (1, 3),
+    },
+    {
+        "id": "creatures-beasts-3",
+        "folder": "creatures_beasts_3",
+        "title": "Creatures: Beasts & Dragons Vol. 3",
+        "description": (
+            "Part 3 of sculpted four-legged mammals, dinosaurs, dragons, and mythic "
+            "beasts."
+        ),
+        "categories": [BEASTS],
+        "part": (2, 3),
+    },
+    {
+        "id": "creatures-sealife",
+        "folder": "creatures_sealife",
+        "title": "Creatures: Sea Life & Cephalopods",
+        "description": (
+            "186 sculpted fish, sharks, whales, rays, turtles, octopuses, squid, and "
+            "jellyfish."
+        ),
+        "categories": [
+            CREATURE + "Fish, Whales, Rays & Turtles",
+            CREATURE + "Octopuses, Squid & Jellyfish",
+        ],
+    },
+    {
+        "id": "creatures-birds",
+        "folder": "creatures_birds",
+        "title": "Creatures: Birds",
+        "description": (
+            "155 sculpted flying and tropical birds with live articulated wings."
+        ),
+        "categories": [
+            CREATURE + "Birds",
+        ],
+    },
+    {
+        "id": "creatures-bugs-serpents",
+        "folder": "creatures_bugs_serpents",
+        "title": "Creatures: Bugs & Serpents",
+        "description": (
+            "263 sculpted insects, spiders, crabs, snails, snakes, eels, and sea "
+            "serpents."
+        ),
+        "categories": [
+            CREATURE + "Bugs, Spiders, Crabs & Snails",
+            CREATURE + "Serpents, Eels & Wyrms",
+        ],
+    },
 ]
 
 CATEGORY_HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
+SUBCATEGORY_HEADING_RE = re.compile(r"^###\s+(.+?)\s*$")
 MODEL_ROW_RE = re.compile(r"^\|\s*\d+\s*\|\s*`([^`]+\.glb)`\s*\|")
 SAFE_GLB_RE = re.compile(r"^[A-Za-z0-9._-]+\.glb$")
 
@@ -168,19 +343,27 @@ def validate_glb_filename(name: str) -> str:
 
 
 def parse_model_directory(directory_path: Path) -> list[tuple[str, list[str]]]:
-    """Parse ## Category sections and their .glb filenames from MODEL_DIRECTORY.md."""
+    """Parse ## / ### sections and their .glb filenames from MODEL_DIRECTORY.md."""
     if not directory_path.is_file():
         raise FileNotFoundError(f"Model directory markdown not found: {directory_path}")
     text = directory_path.read_text(encoding="utf-8")
     categories: list[tuple[str, list[str]]] = []
     index_by_name: dict[str, int] = {}
+    current_section: str | None = None
     current_category: str | None = None
     seen_files: set[str] = set()
 
     for line in text.splitlines():
         heading_match = CATEGORY_HEADING_RE.match(line)
         if heading_match:
-            current_category = sanitize_text(heading_match.group(1))
+            current_section = sanitize_text(heading_match.group(1))
+            current_category = current_section
+            continue
+        sub_match = SUBCATEGORY_HEADING_RE.match(line)
+        if sub_match and current_section:
+            current_category = (
+                current_section + CATEGORY_SEPARATOR + sanitize_text(sub_match.group(1))
+            )
             continue
         row_match = MODEL_ROW_RE.match(line)
         if row_match and current_category:
@@ -240,6 +423,13 @@ def load_manifest_entries(manifest_path: Path) -> dict[str, dict]:
     return by_file
 
 
+def split_balanced(files: list[str], part: int, parts: int) -> list[str]:
+    """Return run number `part` (0-based) of files cut into `parts` near-equal runs."""
+    size, extra = divmod(len(files), parts)
+    start = part * size + min(part, extra)
+    return files[start : start + size + (1 if part < extra else 0)]
+
+
 def resolve_pack_plan(
     categories: list[tuple[str, list[str]]],
     manifest_by_file: dict[str, dict],
@@ -262,6 +452,8 @@ def resolve_pack_plan(
                     f"[warn] Configured category not found in directory: {cat_name}",
                     file=sys.stderr,
                 )
+        if "part" in spec:
+            pack_files = split_balanced(pack_files, *spec["part"])
         if not pack_files:
             continue
         used_ids.add(spec["id"])
@@ -279,7 +471,8 @@ def resolve_pack_plan(
     for cat_name, files in categories:
         if cat_name in claimed_categories:
             continue
-        base_id = slugify_kebab(cat_name)
+        leaf_name = cat_name.rsplit(CATEGORY_SEPARATOR, 1)[-1]
+        base_id = slugify_kebab(leaf_name)[:MAX_AUTO_SLUG].rstrip("-")
         pack_id = base_id
         suffix = 2
         while pack_id in used_ids:
@@ -299,8 +492,8 @@ def resolve_pack_plan(
             {
                 "id": pack_id,
                 "folder": folder,
-                "title": cat_name,
-                "description": f"Downloadable animated 3D models from {cat_name}.",
+                "title": leaf_name,
+                "description": f"Downloadable animated 3D models from {leaf_name}.",
                 "files": sorted(files),
             }
         )
@@ -322,6 +515,15 @@ def resolve_pack_plan(
             f"Models in manifest.json missing from MODEL_DIRECTORY.md: "
             f"{missing_from_directory[:10]}"
         )
+
+    for pack in plan:
+        if not PACK_ID_RE.fullmatch(pack["id"]):
+            raise ValueError(f"Invalid pack id: {pack['id']!r}")
+        if not PACK_FOLDER_RE.fullmatch(pack["folder"]):
+            raise ValueError(f"Invalid pack folder: {pack['folder']!r}")
+        # manifest.json is one more entry in the zip.
+        if len(pack["files"]) + 1 > MAX_ZIP_ENTRIES:
+            raise ValueError(f"Too many files for pack {pack['id']!r}")
 
     return plan
 
@@ -427,6 +629,11 @@ def build_pack_zip(
 
     digest = sha256_file(zip_path)
     zip_size = zip_path.stat().st_size
+    if zip_size > MAX_ZIP_BYTES or unpacked_bytes > MAX_UNPACKED_BYTES:
+        raise ValueError(
+            f"Pack {pack_id!r} is over the size limit: {zip_size} bytes zipped, "
+            f"{unpacked_bytes} bytes unpacked"
+        )
     return {
         "id": pack_id,
         "folder": pack["folder"],
@@ -711,6 +918,8 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(index, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
+    if index_path.stat().st_size > MAX_INDEX_BYTES:
+        raise ValueError(f"packs.json is over {MAX_INDEX_BYTES} bytes")
 
     print_summary(index)
     print(f"[ok] Wrote {len(packs_meta)} packs and {index_path}")

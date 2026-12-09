@@ -2245,7 +2245,7 @@ const FOLDER_MANIFEST = Object.freeze({
 });
 
 test('My 3D Folder subfolders: packCards keeps safe folder paths with their folder; traversal and odd paths are refused', () => {
-  assert.equal(MODEL3D_PACK_MAX_MODELS, 2000);
+  assert.equal(MODEL3D_PACK_MAX_MODELS, 5000);
   const cards = packCards(FOLDER_MANIFEST, 'user-pack');
   assert.deepEqual(cards.map((card) => [card.id, card.title, card.identifier, card.folder]), [
     ['user3d:robot.glb', 'Robot', 'robot.glb', undefined],

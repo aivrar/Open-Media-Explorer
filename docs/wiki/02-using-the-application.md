@@ -783,12 +783,12 @@ lower-body and hip articulation, clean silhouettes, solid skinned limbs,
 non-obtrusive Scale (`35%-150%`, with occasional foreground close-up passes
 above `100%`)/Placement/Blend stage controls,
 bundled rigged **`Built-in (N)`** models expandable on demand via the **Get 3D
-Packs** drawer (8 themed GitHub release bundles totaling 233 animated models
+Packs** drawer (21 themed GitHub release bundles totaling 2,000 animated models
 with streaming progress, cancel, SHA-256 and strict zip/GLB validation, and
 one-click update/remove into persistent `WorldMediaWindows-data/models3d-packs/`,
 plus clickable **Folders** filter pills for downloaded packs and `Starter
 Built-ins`), a `Saved (N)` favorites pool, and recursive local
-`My 3D Folder (N)` support up to 4 levels deep and 2,000 `.glb` models (with
+`My 3D Folder (N)` support up to 4 levels deep and 5,000 `.glb` models (with
 per-subfolder `manifest.json` support, space-friendly folder names, strict
 symlink/junction/path-traversal protection, an automatic **Folders** filter pill
 bar (`All (N)`, per-folder pills with counts, `Top folder (K)`) filtering both
@@ -804,6 +804,15 @@ photosensitivity comes first. It loads only when you open the tab and costs
 nothing while the tab is closed, unless you turned on the setting that shows it
 behind the Tuner.
 It has its own page: [Visualizer](09-visualizer.md).
+
+Since v0.2.42 the **Get 3D Packs** drawer offers 21 themed packs with 2,000
+animated models (about 3.6 GB in all, 63-289 MB per pack): the AAA Sculpted
+Showcase (talking heads and heroes, wildlife and sea life, aircraft), the Sculta
+Classics and Duos/Trios, Toon Kit Characters, and Creature Kit Animals and
+Dragons. Install only the ones you want. Up to 5,000 models can be listed at
+once and a `manifest.json` may be up to 5 MB, so all the packs fit alongside
+the starter models and a large `My 3D Folder`. External network sources are
+still capped at 24 models per site.
 
 ## Browser
 
