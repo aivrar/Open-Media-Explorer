@@ -918,6 +918,11 @@ html, body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Issue #6: while a file from the user's folders plays, the picture and the
+   title open it in the Computer tab (player-locate.js). */
+:is(.player-art-box, .player-title).is-locatable { cursor: pointer; }
+.player-title.is-locatable:hover { text-decoration: underline; text-underline-offset: 3px; }
+.player-art-box.is-locatable:hover { box-shadow: 0 0 0 2px var(--border-strong); }
 
 .player-source {
   font-size: 12px;

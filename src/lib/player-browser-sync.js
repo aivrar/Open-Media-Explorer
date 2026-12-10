@@ -300,8 +300,10 @@ export function createPlayerBrowserSync(ctx) {
       if (elements.title) {
         setTitleLine('Nothing playing');
         elements.title.title = '';
-        elements.title.removeAttribute?.('role');
-        elements.title.removeAttribute?.('tabindex');
+        if (!elements.title.classList?.contains?.('is-locatable')) {
+          elements.title.removeAttribute?.('role');
+          elements.title.removeAttribute?.('tabindex');
+        }
       }
       if (elements.source) elements.source.textContent = '';
       if (elements.play) {

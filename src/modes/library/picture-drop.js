@@ -2,6 +2,7 @@
  *  details panel uses the same save path with its existing confirmation. */
 
 import { getState } from '../../lib/state.js';
+import { getBrowserState, makeLiveBrowserItem } from '../../lib/browser-client.js';
 import { isComputerItem } from '../../lib/item-model.js';
 import { isContentAllowed } from '../../lib/content-rating.js';
 import { loadArtworkImage } from '../../lib/artwork.js';
@@ -17,12 +18,20 @@ const writes = new Map();
 
 function dropTarget(target) {
   const state = getState();
-  if (state.mode !== 'library') return null;
-  const node = target?.closest?.('.card[data-id], .detail-picture-drop');
-  if (!node) return null;
-  const surface = node.__thumb || node;
-  if (!ui.resultsHost?.contains?.(node) && !ui.detailPanel?.contains?.(node)) return null;
-  const item = node.__item;
+  const art = target?.ownerDocument?.querySelector?.('#player-bar .player-art-box');
+  let node, item, surface;
+  if (art?.contains(target)) {
+    node = art;
+    item = state.currentItem || (art.closest('.is-browser-playing') && makeLiveBrowserItem(getBrowserState()));
+    // Playback can move on during an upload. The bar uses the saved image
+    // through its existing artwork subscription when the write completes.
+  } else {
+    if (state.mode !== 'library') return null;
+    node = target?.closest?.('.card[data-id], .detail-picture-drop');
+    if (!node || (!ui.resultsHost?.contains?.(node) && !ui.detailPanel?.contains?.(node))) return null;
+    surface = node.__thumb || node;
+    item = node.__item;
+  }
   if (!item?.id || isComputerItem(item) || !isSavedItem(item.id)
       || item.__contentHidden === true || !isContentAllowed(item, state.settings)) return null;
   return { node, surface, item, key: stationPictureFileKey(stationOwnName(item)) ? item.id : null };
@@ -66,7 +75,7 @@ export async function dropStationPicture(file, target, {
   const previous = pending.get(item.id);
   const job = { surfaces: new Set(previous?.surfaces), preview: previous?.preview ?? null };
   if (previous) previous.preview = null;
-  job.surfaces.add(surface);
+  if (surface) job.surfaces.add(surface);
   pending.set(item.id, job);
   const isLatest = () => pending.get(item.id) === job;
 

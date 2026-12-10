@@ -1,4 +1,5 @@
 export function computerWindow(count, stride, height, scrollTop, columns = 1, overscan = 1) {
+  if (!(columns > 0 && stride > 0)) return { start: 0, end: 0, total: 0 };
   const total = Math.ceil(count / columns) * stride;
   if (height <= 0 || count === 0) return { start: 0, end: 0, total };
   const top = Math.max(0, Math.min(scrollTop, total - height));
@@ -37,6 +38,12 @@ export function mountComputerWindow(viewport, list, {
   // trailing gap is columnGap. A saved place is not clamped here: a missing
   // anchor keeps its pixel offset, and a short list may restore a few pixels.
   const scrollLimit = () => Math.max(0, Math.ceil(count / columns) * step - columnGap - extent);
+  // The last place set on purpose (a restored anchor, an A-Z jump): the row
+  // holding `index` sits `offset` px below the top edge. While the list is
+  // still where that left it, a change of columns puts the same row back.
+  let placed = null;
+  let lastTop = 0;
+  let hiddenPlace = null;
   let active = -1;
   let frame = null;
   let focused = false;
@@ -89,6 +96,7 @@ export function mountComputerWindow(viewport, list, {
       && rendered.total === total && rendered.columns === columns
       && rendered.horizontal === horizontal && rendered.step === step) {
       if (top != null && top !== position()) scrollTo(top);
+      lastTop = position();
       return;
     }
     rendered = { start, end, total, columns, horizontal, step };
@@ -124,6 +132,7 @@ export function mountComputerWindow(viewport, list, {
     }
     recycled.clear();
     if (top != null && top !== position()) scrollTo(top);
+    lastTop = position();
     if (!nodes.has(active)) active = nearestRow(preferred);
     setTabStops();
     if (focused) {
@@ -155,20 +164,65 @@ export function mountComputerWindow(viewport, list, {
     columns = cardWidth && !horizontal ? Math.max(1, Math.floor((width + columnGap) / (cardWidth + columnGap))) : 1;
   }
 
+  // What is at the top edge now, by item rather than by pixels: the place set
+  // on purpose while the list has not moved since, else the first item of the
+  // row at the top edge and how far that row starts above the edge.
+  function currentPlace(top) {
+    if (!(step > 0) || !count) return null;
+    if (placed && top === placed.top) return placed;
+    const index = Math.min(count - 1, Math.floor(top / step) * columns);
+    return { index, offset: Math.floor(index / columns) * step - top, exact: true };
+  }
+
+  function topFor({ index, offset, exact }) {
+    const rowTop = Math.floor(index / columns) * step;
+    const scrollSize = Math.ceil(count / columns) * step - columnGap;
+    return exact
+      ? Math.max(0, Math.min(rowTop - offset, Math.max(0, scrollSize - extent)))
+      : computerAnchorTop(rowTop, offset, step - columnGap, extent, scrollSize);
+  }
+
+  function remember(index, offset, exact = true) {
+    placed = position() > 0 && index >= 0 && index < count ? { index, offset, exact, top: position() } : null;
+  }
+
+  // Issue #6: a new width can change the column count (a window resize, the
+  // Large video switch, the docked rail settling a pixel wider). The same
+  // scrollTop then shows rows further down or up the list, so the items that
+  // were at the top go back to the top instead.
   function measure() {
+    if (!viewport.clientWidth || !viewport.clientHeight) {
+      if (!hiddenPlace) {
+        const keep = currentPlace(lastTop);
+        hiddenPlace = { ...keep, key: nodes.get(keep?.index)?.key, top: lastTop };
+      }
+      return;
+    }
+    const before = { columns, step, horizontal };
+    const wasHidden = hiddenPlace !== null;
+    const keep = hiddenPlace || currentPlace(position());
+    hiddenPlace = null;
     measureSize();
+    if (keep && (wasHidden || columns !== before.columns || step !== before.step || horizontal !== before.horizontal)) {
+      // Lay out the new spacer before the browser clamps the scroll position.
+      draw(active, keep.index == null ? Math.min(keep.top, scrollLimit()) : topFor(keep));
+      placed = keep.index == null ? null : { ...keep, top: position() };
+      return;
+    }
     draw();
   }
 
   function scrolled() {
+    if (!viewport.clientHeight || !viewport.clientWidth) return;
+    lastTop = position();
     if (frame != null) return;
     if (!requestFrame) {
-      draw();
+      if (!hiddenPlace) draw();
       return;
     }
     frame = requestFrame(() => {
       frame = null;
-      draw();
+      if (!hiddenPlace) draw();
     });
   }
 
@@ -251,7 +305,13 @@ export function mountComputerWindow(viewport, list, {
       if (row?.node.contains(doc.activeElement)) return { index: active, key: row.key, top: position() };
       return null;
     },
-    update(size, top = position(), restoreFocus = null, indexOfRow) {
+    update(size, top, restoreFocus = null, indexOfRow) {
+      if (top === undefined) {
+        top = hiddenPlace?.top ?? position();
+        if (!restoreFocus && hiddenPlace?.key != null) {
+          restoreFocus = { anchorKey: hiddenPlace.key, anchorOffset: hiddenPlace.offset, anchorExact: hiddenPlace.exact };
+        }
+      }
       const previous = restoreFocus?.index ?? active;
       const row = nodes.get(active);
       const key = restoreFocus?.key ?? (row?.node.contains(doc.activeElement) || indexOfRow ? row?.key : null);
@@ -278,14 +338,12 @@ export function mountComputerWindow(viewport, list, {
       // Set the scroll position after the new scroll extent exists.
       placeWindow({ start: 0, end: 0, total, columns, horizontal, step });
       let targetTop = top;
+      let anchored = null;
       if (restoreFocus?.anchorKey != null && Number.isFinite(restoreFocus.anchorOffset)) {
         const anchorIndex = indexOfKey(restoreFocus.anchorKey);
         if (anchorIndex >= 0) {
-          const rowTop = Math.floor(anchorIndex / columns) * step;
-          const scrollSize = Math.ceil(count / columns) * step - columnGap;
-          targetTop = restoreFocus.anchorExact === true
-            ? Math.max(0, Math.min(rowTop - restoreFocus.anchorOffset, Math.max(0, scrollSize - extent)))
-            : computerAnchorTop(rowTop, restoreFocus.anchorOffset, step - columnGap, extent, scrollSize);
+          anchored = { index: anchorIndex, offset: restoreFocus.anchorOffset, exact: restoreFocus.anchorExact === true };
+          targetTop = topFor(anchored);
         }
         // The anchored row is gone: keep the saved pixels. The next restore
         // that finds a row clamps them, and the browser clamps the rest.
@@ -298,6 +356,10 @@ export function mountComputerWindow(viewport, list, {
         targetTop = numeric <= limit + 16 ? numeric : limit;
       }
       scrollTo(targetTop);
+      hiddenPlace = !viewport.clientWidth || !viewport.clientHeight
+        ? { ...anchored, key: anchored && restoreFocus.anchorKey, top } : null;
+      if (anchored) remember(anchored.index, anchored.offset, anchored.exact);
+      else placed = null;
       draw(matching < 0 ? previous : matching);
     },
     focusKey(key, fallback) {
@@ -316,14 +378,33 @@ export function mountComputerWindow(viewport, list, {
     // the last rows and a list shorter than the viewport cannot scroll past
     // it. Returns the new offset, or null for a sideways strip or a bad index.
     scrollToIndex(index) {
+      if (!viewport.clientWidth || !viewport.clientHeight) return null;
       measureSize();
-      if (horizontal || !(step > 0) || !(index >= 0 && index < count)) return null;
+      if (horizontal || !(step > 0) || !Number.isInteger(index) || index < 0 || index >= count) return null;
       const top = Math.floor(index / columns) * step;
       // Stop on the last row the viewport can actually reach. A later restore
       // then saves that stopped place, not a row past the end of the list.
-      scrollTo(Math.max(0, Math.min(top, scrollLimit())));
-      draw(index);
+      hiddenPlace = null;
+      draw(index, Math.min(top, scrollLimit()));
+      remember(index, top - position());
       return position();
+    },
+    // Brings the row holding `index` into view, centred, unless all of it is
+    // already showing (then nothing moves). Returns whether the index exists.
+    revealIndex(index, focusRow = false) {
+      if (!Number.isInteger(index) || index < 0 || index >= count || !viewport.clientWidth || !viewport.clientHeight) return false;
+      measure();
+      if (!(step > 0)) return false;
+      const size = step - columnGap;
+      const rowTop = Math.floor(index / columns) * step;
+      const top = position();
+      if (rowTop < top || rowTop + size > top + extent) {
+        scrollTo(Math.max(0, Math.min(Math.round(rowTop - (extent - size) / 2), scrollLimit())));
+        remember(index, rowTop - position());
+      }
+      draw(index);
+      if (focusRow) focus(index);
+      return true;
     },
     // The first item of the row at the top edge (a row more than half above
     // the edge counts as gone), or -1.

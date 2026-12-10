@@ -77,7 +77,7 @@ const lastPanelPlaces = new WeakMap();
 export function renderComputer(host, {
   doc = host.ownerDocument, win = doc.defaultView, library = computerLibrary,
   appState = getState, onState = subscribe, play = playComputerEntries, loadImage, windowOptions, entry,
-  playbackPosition = getCurrentPlaybackPosition, seekTo = seekToPosition,
+  playbackPosition = getCurrentPlaybackPosition, seekTo = seekToPosition, locate = false,
   ...folderDeps
 } = {}) {
   unmount?.();
@@ -93,15 +93,19 @@ export function renderComputer(host, {
   let catalog = {};
   let savedFolders;
   let offlineFolders = new Set();
-  const previous = entry ? null : lastView.get(host);
-  const trail = previous?.trail || [];
-  let restore = previous?.location;
+  const previous = lastView.get(host);
+  const trail = (!entry && previous?.trail) || [];
+  let restore = entry ? undefined : previous?.location;
   // The floating Folders panel always starts closed when the tab opens.
   let foldersOpen = false;
   let foldersShown = false;
-  // The songs panel that was open when the user left the tab. It reopens on
-  // the first render that shows the same tile view; Close or Escape clears it.
-  let pendingPanel = previous?.panel;
+  // Issue #6: the tile each Music view had pinned in the songs panel when the
+  // user left it (another view, Videos or Audiobooks, a detail page, another
+  // tab). It reopens the next time that view shows, so moving around never
+  // drops the user back on the playing music; Close or Escape clears it.
+  const panelPins = new Map(previous?.panels || []);
+  // The player bar's Show in Computer, waiting for the library to load.
+  let pendingLocate = locate === true ? currentId() : locate;
   // Where each tile's song list was left (computer-music-panel.js).
   const panelPlaces = lastPanelPlaces.get(host) ?? new Map();
   lastPanelPlaces.set(host, panelPlaces);
@@ -178,7 +182,7 @@ export function renderComputer(host, {
 
   const toolbar = element('div', 'computer-toolbar');
   function chooseView(kind, value) {
-    pendingPanel = undefined;
+    stashPanel();
     musicPanel.close(false);
     preferences[kind] = value;
     if (appState === getState) {
@@ -385,6 +389,7 @@ export function renderComputer(host, {
     nowPlaying: playingInRail,
     overview: musicOverview,
     places: panelPlaces,
+    owned: previous?.railOwned === true,
     onDockChange() {
       if (searchingTiles() && !options.signal.aborted) render(false, screenLocation());
     },
@@ -643,15 +648,22 @@ export function renderComputer(host, {
 
   function chooseKind(kind) {
     if (preferences.kind === kind) return;
-    pendingPanel = undefined;
+    stashPanel();
     musicPanel.close(false);
     preferences.kind = kind;
     clearTrail();
     render();
   }
 
+  // Keeps the pinned tile of the view being left, for its next showing.
+  function stashPanel() {
+    const pinned = panelView && musicPanel.snapshot();
+    if (pinned) panelPins.set(panelView, pinned);
+  }
+
   function open(type, key, origin) {
-    pendingPanel = undefined;
+    musicPanel.stopFollowing();
+    stashPanel();
     trail.push({ type, key, origin, query: preferences.search });
     setSearch('');
     render(true);
@@ -1261,7 +1273,6 @@ export function renderComputer(host, {
   // artChange: a folder rescan forgot some pictures; the screen refreshes
   // only the cards showing them (force rebuilds every card).
   function render(resetScroll = false, saved, force = false, artChange = null) {
-    panelView = null;
     railView = null;
     const location = saved ?? restore;
     renderScreen(resetScroll, saved, force, artChange);
@@ -1276,7 +1287,6 @@ export function renderComputer(host, {
     // the user lands rows above where they were.
     if ((musicPanel.isDocked() !== wasDocked || indexSlotChanged)
       && (searchingTiles() || (location && !resetScroll))) {
-      panelView = null;
       railView = null;
       renderScreen(resetScroll, location ?? screenLocation(), force, artChange);
       syncAlpha();
@@ -1287,13 +1297,10 @@ export function renderComputer(host, {
   }
 
   function settlePanel() {
-    if (!pendingPanel) return;
-    if (panelView && musicPanel.restore(panelView, pendingPanel)) {
-      pendingPanel = undefined;
-      return;
-    }
-    if (musicPanel.hasDetails() || (snapshot.loaded && (snapshot.items.length || content.hidden))) {
-      pendingPanel = undefined;
+    const saved = panelView ? panelPins.get(panelView) : undefined;
+    if (!saved) return;
+    if (musicPanel.restore(panelView, saved) || musicPanel.hasDetails() || snapshot.loaded) {
+      panelPins.delete(panelView);
     }
   }
 
@@ -1347,6 +1354,7 @@ export function renderComputer(host, {
     syncFrame();
     if (content.hidden) {
       musicPanel.close(false);
+      panelView = null;
       resetScreen(null);
       if (snapshot.loaded) {
         clearTrail();
@@ -1371,7 +1379,10 @@ export function renderComputer(host, {
     // (open a tile, Back returns to the results).
     const tileView = isTileView(kind, type);
     const usePanel = tileView && (!query.trim() || musicPanel.isDocked());
-    if (!usePanel) musicPanel.close(false);
+    if (!usePanel) {
+      stashPanel();
+      musicPanel.close(false);
+    }
     panelView = usePanel ? type : null;
     railView = tileView ? type : kind === 'videos' && type === 'movies' && !trail.length ? 'movies' : null;
     if (screenType !== type || tilesUsePanel !== usePanel) resetScreen(type);
@@ -1455,7 +1466,7 @@ export function renderComputer(host, {
       const noun = entries.length === 1 ? (type === 'songs' ? 'song' : 'video') : type;
       const total = `${count(entries.length)} ${noun}`;
       summary.textContent = entries.length
-        ? [total, totalLengthText(list, true)].filter(Boolean).join(' · ')
+        ? [total, totalLengthText(list, true)].filter(Boolean).join(' \u00b7 ')
         : emptyMessage(type);
       const tooltip = durationTooltip(list);
       if (tooltip) summary.title = tooltip;
@@ -1606,6 +1617,11 @@ export function renderComputer(host, {
           || next.moved !== previous.moved || next.missingFiles !== previous.missingFiles))) {
       render(false, undefined, artChanged, artChange);
       musicPanel.refresh(artChanged || next.folders !== previous.folders);
+      if (next.loaded && !next.folders.length) {
+        panelPins.clear();
+        panelPlaces.clear();
+      }
+      finishPendingLocate();
     } else syncFrame();
   });
   const unsubscribePlaying = onState('current-item', () => {
@@ -1653,6 +1669,7 @@ export function renderComputer(host, {
     render();
     musicPanel.refresh(true);
   });
+  const unsubscribeLocate = onState('computer-locate-playing', locatePlaying);
   const unsubscribeMode = onState('mode-change', (mode) => {
     if (mode !== 'computer') unmount?.();
   });
@@ -1661,10 +1678,12 @@ export function renderComputer(host, {
     // A return to the tab puts every row back exactly where it was, the
     // pinned tile included, rather than nudging that tile into full view.
     const location = screenLocation(musicPanel.selectedKey());
+    stashPanel();
     lastView.set(host, {
       trail,
       location: (location?.anchorKey != null ? { ...location, anchorExact: true } : location) || restore,
-      panel: musicPanel.snapshot() || pendingPanel,
+      panels: [...panelPins],
+      railOwned: musicPanel.isOwned(),
     });
     controller.abort();
     if (jumpTimer !== null) clearTimeout(jumpTimer);
@@ -1679,6 +1698,7 @@ export function renderComputer(host, {
     win?.removeEventListener?.('focus', onWinFocus);
     syncFoldersObserver(false);
     unsubscribeMode();
+    unsubscribeLocate();
     unsubscribeFolderNames();
     unsubscribeSettings();
     unsubscribeShuffle();
@@ -1697,24 +1717,87 @@ export function renderComputer(host, {
   };
 
   unmount = destroy;
+  // A file's own page: its folder (videos, clips), its book, or its album.
+  function showEntry(entry, locatingEntry = false) {
+    if (entry.kind === 'video' || isAudioSnippet(entry)) {
+      preferences.kind = entry.kind === 'video' ? 'videos' : 'music';
+      const keys = computerFolderKeys(entry);
+      for (const key of keys.slice(0, -1)) {
+        trail.push({ type: 'folder', key, query: preferences.search });
+        setSearch('');
+      }
+      open('folder', keys.at(-1));
+    } else if (isAudiobook(entry)) {
+      preferences.kind = 'audiobooks';
+      open('book', computerBookKey(entry));
+    } else {
+      preferences.kind = 'music';
+      open('album', computerAlbumKey(entry));
+    }
+    if (locatingEntry) screen?.revealEntry?.(entry.id);
+  }
+
+  // Issue #6, the player bar's Show in Computer: the playing file in the
+  // Music view the user browses with, its tile in view and pinned in the
+  // songs panel with the playing row showing. A video, clip or audiobook opens
+  // its folder or book page. Nothing else ever moves the panel to it.
+  function locatePlaying() {
+    const id = currentId();
+    if (typeof id !== 'string' || !id.startsWith('computer:')) return;
+    if (!snapshot.loaded) {
+      pendingLocate = id;
+      return;
+    }
+    catalog.itemById ||= new Map(snapshot.items.map((item) => [item.id, item]));
+    const playing = catalog.itemById.get(id.slice('computer:'.length));
+    if (!playing) return;
+    musicPanel.stopFollowing();
+    closeFolders(false);
+    clearTrail();
+    setSearch('');
+    if (playing.kind === 'video' || isAudioSnippet(playing) || isAudiobook(playing)) {
+      showEntry(playing, true);
+      return;
+    }
+    preferences.kind = 'music';
+    const view = preferences.music;
+    const type = { albums: 'album', artists: 'artist', genres: 'genre', folders: 'folder' }[view];
+    if (type) panelPins.delete(view);
+    render();
+    if (!type) {
+      screen?.revealEntry?.(playing.id);
+      return;
+    }
+    let tile = null;
+    let path = [];
+    if (type === 'folder') {
+      const keys = computerFolderKeys(playing);
+      const listed = new Set((screen?.listItems?.() || []).map((item) => item.key));
+      const at = keys.findLastIndex((key) => listed.has(key));
+      tile = at < 0 ? null : foldersFor('music').nodes.get(keys[at]);
+      path = keys.slice(at + 1);
+    } else if (type === 'album') tile = groupByKey(collection('albums'), computerAlbumKey(playing));
+    else tile = collection(view).find((group) => group.entries.includes(playing)) || null;
+    if (!tile) {
+      showEntry(playing, true);
+      return;
+    }
+    musicPanel.locate(type, tile, path, playing.id);
+    screen?.revealTile?.(tile.key);
+  }
+
+  function finishPendingLocate() {
+    if (!pendingLocate || !snapshot.loaded) return;
+    const id = pendingLocate;
+    pendingLocate = false;
+    if (id === currentId()) locatePlaying();
+  }
+
   library.openComputerLibrary();
   if (snapshot.loaded && preferences.kind !== 'favorites') void library.refreshAvailability?.();
-  if (entry?.kind === 'video' || (entry && isAudioSnippet(entry))) {
-    const kind = entry.kind === 'video' ? 'videos' : 'music';
-    preferences.kind = kind;
-    const keys = computerFolderKeys(entry);
-    for (const key of keys.slice(0, -1)) {
-      trail.push({ type: 'folder', key, query: preferences.search });
-      setSearch('');
-    }
-    open('folder', keys.at(-1));
-  } else if (entry && isAudiobook(entry)) {
-    preferences.kind = 'audiobooks';
-    open('book', computerBookKey(entry));
-  } else if (entry) {
-    preferences.kind = 'music';
-    open('album', computerAlbumKey(entry));
-  } else render();
+  if (entry) showEntry(entry);
+  else render();
+  finishPendingLocate();
   if (appState === getState) void loadComputerStars();
   return destroy;
 }

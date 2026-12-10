@@ -3,13 +3,14 @@
 Record date, commit, operator, commands, result, artifact SHA-256, and any
 expected upstream outage for every checked release.
 
-## Current release: v0.2.44 (2026-12-09)
+## Current release: v0.2.45 (2026-12-10)
 
-See [the v0.2.44 release notes](RELEASE_NOTES_0.2.44.md) for what changed.
-This release covers per-list scroll memory in the Computer right-hand panel and
-a steady Now Playing layout while the Wikipedia card loads (Issue #6), and the
-vertical A-Z index beside large alphabetical Computer views (Discussion #8).
+See [the v0.2.45 release notes](RELEASE_NOTES_0.2.45.md) for what changed.
+This release covers Show in Computer from the player bar, the Computer
+right-hand panel staying on what you chose, and steady Computer grids at every
+Windows display scaling (Issue #6).
 Previous releases include
+[v0.2.44](RELEASE_NOTES_0.2.44.md),
 [v0.2.43](RELEASE_NOTES_0.2.43.md),
 [v0.2.42](RELEASE_NOTES_0.2.42.md),
 [v0.2.41](RELEASE_NOTES_0.2.41.md),

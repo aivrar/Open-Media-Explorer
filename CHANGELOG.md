@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.45 - 2026-12-10
+
+Release focused on **Show in Computer from the player bar**, a Computer right-hand panel that **stays on what you chose**, and **steady Computer grids at every Windows display scaling** (Issue #6).
+
+### Player Bar -- Show in Computer (Issue #6)
+- **Artwork and song title open the playing file (`src/lib/player-locate.js`, `src/main.js`, `src/modes/computer.js`, `computer-music-panel.js`, `computer-window.js`):** While a local file plays, clicking either one, or pressing Enter or Space on it, jumps to its album, artist, genre, folder or song row, its video or clip folder, or its audiobook chapter, clearing an active search so it can always be reached. Streams and a hidden Computer tab leave both non-interactive.
+- **Station pictures (`src/modes/library/picture-drop.js`):** A picture file dropped on the player bar artwork sets the picture of the saved station that owned the bar at the time of the drop.
+
+### Computer Tab -- Browsing Stays Put (Issue #6)
+- **The panel keeps your choice (`src/modes/computer-music-panel.js`, `computer.js`):** Once you open a folder or tile, the right-hand panel no longer snaps back to the playing track when tracks advance, views or tabs switch, or the panel is closed. **Close** returns to the **Your music** overview, and each Music view remembers its own open tile and scroll spot. Before you open anything, the panel still follows playback.
+
+### Computer Tab -- Steady Grids at Every Display Scaling (Issue #6)
+- **Scrollbar measurement (`src/modes/computer-music-panel.js`):** Fixed a 1 px rounding error at Windows scaling such as 125%, 150%, 175% or 225% that briefly dropped a grid column on the way back from Now Playing, and prevented a phantom 1 px gutter beside overlay scrollbars.
+- **Column changes (`src/modes/computer-window.js`):** A change in column count now keeps the items at the top of the view instead of the raw pixel offset, fixing the jump down the list (for example J to L) after Now Playing, a window resize or **Large video**, including at the bottom of a list and after a refresh while the tab is hidden.
+
 ## 0.2.44 - 2026-12-09
 
 Release focused on **per-list scroll memory in the Computer right-hand panel** and a **steady Now Playing layout** (Issue #6), plus a **vertical A-Z index** for large local libraries (Discussion #8).

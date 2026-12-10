@@ -4,6 +4,21 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.45 (2026-12-10)
+
+**Show in Computer and a Panel That Stays Put (Issue #6):** while a local file plays, the player
+bar's artwork and song title (click, Enter or Space) jump to it in the Computer tab, clearing an
+active search; streams and a hidden Computer tab leave both non-interactive. A picture dropped on
+the bar's artwork sets the playing saved station's picture. Once you open a folder or tile, the right-hand panel no longer snaps back to the
+playing track, **Close** returns to the **Your music** overview, and each Music view remembers its
+own open tile and scroll spot.
+
+**Steady Computer Grids at Every Display Scaling (Issue #6):** fixed a 1 px rounding error at
+Windows scaling such as 125%, 150%, 175% or 225% that briefly dropped a grid column on the way back
+from Now Playing. A change in column count (Now Playing, a window resize, **Large video**) now keeps
+the items at the top instead of sliding down the list.
+[Release notes](../RELEASE_NOTES_0.2.45.md)
+
 ## v0.2.44 (2026-12-09)
 
 **Per-List Scroll Memory and a Steady Now Playing Layout (Issue #6):** every folder, album, artist

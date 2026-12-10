@@ -59,6 +59,14 @@ so you can reach their bottom controls. When you switch videos, the box stays
 in place and shows a loading note. Library, About and Now Playing keep the
 scroll room until Stop, a failed start or a switch to an item without a picture.
 
+While a file from your Computer folders plays, the bar's artwork and song title
+offer **Show in Computer**: click either one, or Tab to it and press **Enter**
+or **Space**. The app opens the Computer tab on that file (its album, artist,
+genre, folder or song row, a video or clip folder, or the audiobook chapter)
+and clears an active search so the file is in view. For streams, or with the
+Computer tab turned off under **Settings > Appearance > Tabs shown**, they are
+a plain picture and title.
+
 With video playing, open **Picture** beside **EQ** to adjust **Brightness**,
 **Contrast**, **Saturation** or **Hue**. Switch between **Full range** (which
 snaps near each slider's default) and **Fine tune** (±5% brightness, contrast
@@ -624,6 +632,10 @@ or drive letter change.
 - **Music** has **Albums**, **Artists**, **Songs**, **Genres** and **Folders**.
   Click an album, artist, genre or folder tile to open its songs on the
   right. The tiles stay in place. Open subfolders inside the panel.
+  Once you open something, the panel stays on it: a new track, another view or
+  another tab does not move it to the playing music, and each of these views
+  keeps its own open tile. **Close** returns to the **Your music** overview.
+  Until you open something, the panel follows what is playing.
   Audio files shorter than two seconds, such as CD pre-gap files, stay in
   **Folders** and are left out of Albums, Artists, Genres, Songs, search and
   queues.
@@ -710,6 +722,10 @@ Audiobooks, Authors and book chapters, even when no row is focused or the
 playing track changes while you are away. If the list got shorter in the
 meantime, the view settles on the nearest place that still exists. Back,
 Escape and keyboard navigation work as before.
+
+When a grid changes its number of columns, for example after you resize the
+window or switch the video size, the items that were at the top stay at the
+top.
 
 Each folder, album, artist and genre song list in the right-hand panel also
 keeps its own place. Open another tile, close the panel, or switch to another
@@ -1201,7 +1217,8 @@ You can also give a favorite or a My Playlists station a picture without
 opening the folder. In the station's detail panel (where **Rename** is), press
 **Choose picture…** and pick a PNG, JPG, WebP or GIF file of up to 2 MB, or
 drop one picture file on the station's card in **Favorites** or **My
-Playlists**. Only the card under the pointer is highlighted during a drag.
+Playlists**, or on the player bar's artwork while that station plays. Only
+the card or artwork under the pointer is highlighted during a drag.
 It reads "Drop to set this station's picture". The new picture appears on
 the card with **Saving…** while it is stored. If saving fails, the card
 returns to its previous picture. The app checks the picture and saves a copy

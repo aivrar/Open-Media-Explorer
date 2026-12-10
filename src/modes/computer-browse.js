@@ -18,7 +18,7 @@ import { chapterIndexAt, createChapterTracker, normalizeChapters } from './compu
 import { mountComputerTable, SONG_COLUMNS, trackColumns, videoColumns } from './computer-table.js';
 import { computerFileStar, computerGroupStar } from './computer-star.js';
 
-const facts = (...parts) => parts.filter(Boolean).join(' · ');
+const facts = (...parts) => parts.filter(Boolean).join(' \u00b7 ');
 const songs = (count) => pluralCount(count, 'song');
 const actionColumn = { name: 'Play', action: true };
 const albumScope = (album) => (album ? { kind: 'album', key: `album:${album.key}`, label: `Album: ${album.title}` } : null);
@@ -619,6 +619,7 @@ export function mountFolderBrowser(host, tree, folder, {
     alphaList: grid,
     focus: () => back ? back.focus() : (grid.viewport.hidden ? table : grid).focus(0),
     captureAnchor: (preferredKey) => grid.captureAnchor?.(preferredKey),
+    revealEntry: table.revealEntry,
     markPlaying: table.markPlaying,
     syncShuffle,
     markFavorites: table.markFavorites,
@@ -1250,6 +1251,10 @@ export function mountBookPage(host, book, {
   });
   const screen = {
     ...table, focus,
+    revealEntry(id) {
+      tracker?.refresh();
+      return table.revealEntry(id, chapters[tracker?.index]?.start);
+    },
     updateQuery(text, location) {
       const matches = entrySearch(text);
       const visible = matches ? rows.filter(({ entry }) => matches(entry)) : rows;
@@ -1464,7 +1469,7 @@ function movieDetails(host, movie, { loadImage, close, play }) {
     codec: entry.acodec, channels: entry.channels,
   }] : [];
   field('Size', [sizeText(entry.size)]);
-  field('Resolution', [facts(entry.width && entry.height && `${entry.width} × ${entry.height}`, movieResolution(entry))]);
+  field('Resolution', [facts(entry.width && entry.height && `${entry.width} \u00d7 ${entry.height}`, movieResolution(entry))]);
   field('Codecs', [movieCodecs(entry)]);
   const defaultIndex = Math.max(0, audioTracks.findIndex((track) => track.default));
   field('Audio', audioTracks.map((track, index) => facts(

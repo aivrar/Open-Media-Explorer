@@ -328,14 +328,14 @@ test('albums use a window, cancel scrolled-off covers, and open tracks with disc
   const card = text(grid, 'Album 48').parentElement.parentElement;
   card.focus();
   event(viewport, 'keydown', { target: card, key: 'ArrowRight' });
-  assert.equal(doc.activeElement.title, 'Album 49 · Artist');
+  assert.equal(doc.activeElement.title, 'Album 49 \u00b7 Artist');
   assert.ok(event(card, 'keydown', { key: 'Enter' }).defaultPrevented);
   assert.equal(doc.activeElement.textContent, 'Close');
   assert.equal(card.getAttribute('aria-expanded'), 'true');
   assert.ok(isVisible(text(host, 'Disc 1')));
   assert.ok(isVisible(text(host, 'Disc 2')));
   assert.ok(isVisible(text(host, 'Mixed formats')));
-  assert.ok(isVisible(text(host, '2019 · Rock · 2 songs · 6 min')));
+  assert.ok(isVisible(text(host, '2019 \u00b7 Rock \u00b7 2 songs \u00b7 6 min')));
   assert.ok(isVisible(text(host, 'FLAC 24/96')));
   assert.ok(isVisible(text(host, 'MP3 320 kbps')));
   assert.ok(isVisible(text(host, 'Guest')));
@@ -583,7 +583,7 @@ test('opening and closing at the bottom preserves the grid spacer, scroll and mo
 
 test('song headers sort and report aria-sort, search survives remounts, and 50,000 songs keep a bounded DOM', async (t) => {
   const items = Array.from({ length: 50_000 }, (_, index) => audio(`Song ${index}`, {
-    artist: index % 2 === 0 ? 'Café' : 'Björk', duration: 80,
+    artist: index % 2 === 0 ? 'Caf\u00e9' : 'Bj\u00f6rk', duration: 80,
   }));
   const play = t.mock.fn(async () => { throw new Error('File route not installed'); });
   const ui = setup(t, { items }, { play });
@@ -627,10 +627,10 @@ test('song headers sort and report aria-sort, search survives remounts, and 50,0
   event(artist);
   assert.equal(artist.parentElement.getAttribute('aria-sort'), 'ascending');
   assert.equal(text(tag(table, 'thead'), 'Title').parentElement.getAttribute('aria-sort'), null);
-  assert.equal(dataCells(tableRows(host)[0])[1].textContent, 'Björk');
+  assert.equal(dataCells(tableRows(host)[0])[1].textContent, 'Bj\u00f6rk');
   event(artist);
   assert.equal(artist.parentElement.getAttribute('aria-sort'), 'descending');
-  assert.equal(dataCells(tableRows(host)[0])[1].textContent, 'Café');
+  assert.equal(dataCells(tableRows(host)[0])[1].textContent, 'Caf\u00e9');
 
   assert.ok(event(doc, 'keydown', { key: 'f', ctrlKey: true }).defaultPrevented);
   const search = labelled(host, 'Search music');
@@ -640,7 +640,7 @@ test('song headers sort and report aria-sort, search survives remounts, and 50,0
   event(search, 'input');
   const rows = tableRows(host);
   assert.equal(rows.length, 5);
-  assert.ok(isVisible(text(host, '5 songs · 6 min')));
+  assert.ok(isVisible(text(host, '5 songs \u00b7 6 min')));
   event(rows[1], 'dblclick');
   await settle();
   assert.equal(play.mock.calls[0].arguments[1], 1);
@@ -659,7 +659,7 @@ test('song headers sort and report aria-sort, search survives remounts, and 50,0
   assert.equal(getEventListeners(doc, 'keydown').length, 0);
   ui.mount();
   assert.equal(labelled(host, 'Search music').value, 'cafe song 4999');
-  assert.ok(isVisible(text(host, '5 songs · 6 min')));
+  assert.ok(isVisible(text(host, '5 songs \u00b7 6 min')));
   event(labelled(host, 'Clear search'));
   assert.equal(labelled(host, 'Search music').value, '');
 });
@@ -676,12 +676,12 @@ test('videos show episodes, lengths, sizes and quality including the optional co
   select(ui.host, 'Video view', 'videos');
   const row = tableRows(ui.host)[0];
   assert.deepEqual(dataCells(row).map(({ textContent }) => textContent), [
-    'Show Name · S02E05', '2025', '1:02:45', `${(1.4).toLocaleString()} GB`, '4K',
+    'Show Name \u00b7 S02E05', '2025', '1:02:45', `${(1.4).toLocaleString()} GB`, '4K',
   ]);
   ui.app.settings.showTechnicalDetails = true;
   ui.emit('settings-change');
   const updated = tableRows(ui.host)[0];
-  assert.equal(updated.children.at(-1).textContent, '4K · HEVC');
+  assert.equal(updated.children.at(-1).textContent, '4K \u00b7 HEVC');
   event(updated, 'keydown', { key: 'Enter' });
   assert.deepEqual(ui.play.mock.calls[0].arguments.slice(0, 2), [[video], 0]);
   searchFor(ui.host, 'Search videos', 'missing');
@@ -999,6 +999,14 @@ test('50 cycles through every Computer view release observers, listeners, frames
   const choice = (label, value) => () => select(host, label, value);
   const clickText = (name) => () => event(text(host, name));
   const openCard = () => event(cardsOf(host)[0]);
+  // A Music view shows the tile it had pinned when it was left (Issue #6),
+  // so a tile already open is closed first and opened again.
+  const openTile = () => {
+    if (cardsOf(host)[0].getAttribute('aria-expanded') === 'true') {
+      event(text(klass(host, 'computer-music-panel'), 'Close'));
+    }
+    openCard();
+  };
   const openFolder = openCard;
   for (let cycle = 0; cycle < 50; cycle++) {
     if (cycle) ui.mount();
@@ -1010,14 +1018,14 @@ test('50 cycles through every Computer view release observers, listeners, frames
     await settle();
     assert.equal(timers.size, 1);
     assert.ok(regions(host, 'Albums'));
-    await visit(openCard, 'Album tracks', 'Albums');
+    await visit(openTile, 'Album tracks', 'Albums');
     await visit(choice('Music view', 'artists'), 'Artists');
-    await visit(openCard, 'Artist songs', 'Artists');
+    await visit(openTile, 'Artist songs', 'Artists');
     await visit(choice('Music view', 'songs'), 'Songs');
     await visit(choice('Music view', 'genres'), 'Genres');
-    await visit(openCard, 'Genre songs', 'Genres');
+    await visit(openTile, 'Genre songs', 'Genres');
     await visit(choice('Music view', 'folders'), 'Folders');
-    await visit(openFolder, 'Songs in Artist', 'Folders');
+    await visit(openTile, 'Songs in Artist', 'Folders');
     await visit(() => event(klass(host, 'computer-directory-row')), 'Songs in Record', 'Folders');
     event(text(host, 'Videos 2'));
     select(host, 'Video view', 'movies');
@@ -1086,7 +1094,7 @@ test('Artists search names, open albums and songs, and restore both levels of na
   assert.ok(text(host, 'No matching artists.'));
   searchFor(host, 'Search music', 'band 48');
   assert.equal(cardsOf(host).length, 1);
-  assert.ok(text(cardsOf(host)[0], '3 albums · 3 songs'));
+  assert.ok(text(cardsOf(host)[0], '3 albums \u00b7 3 songs'));
   await settle();
   assert.ok(loadImage.mock.calls.some(({ arguments: [, url] }) => url === '/api/v1/computer/art/new'));
   searchFor(host, 'Search music', 'band');
@@ -1525,11 +1533,11 @@ test('Movies sort and search posters, expose details and both play actions, and 
   }
   searchFor(host, 'Search videos', 'film 18');
   assert.equal(cardsOf(host).length, 1);
-  assert.ok(text(cardsOf(host)[0], '2019 · 1 h 52 min'));
+  assert.ok(text(cardsOf(host)[0], '2019 \u00b7 1 h 52 min'));
   assert.deepEqual(klass(cardsOf(host)[0], 'computer-badges').children.map((node) => node.textContent), ['4K', '10-bit', '5.1']);
   app.settings.showTechnicalDetails = true;
   emit('settings-change');
-  assert.ok(text(cardsOf(host)[0], 'HEVC · E-AC-3'));
+  assert.ok(text(cardsOf(host)[0], 'HEVC \u00b7 E-AC-3'));
   select(host, 'Sort movies', '0');
   searchFor(host, 'Search videos', '');
   const viewport = regions(host, 'Movies');
@@ -1543,8 +1551,8 @@ test('Movies sort and search posters, expose details and both play actions, and 
   event(card);
   assert.equal(card.getAttribute('aria-pressed'), 'true');
   const side = labelled(host, 'Movie details');
-  for (const value of ['1 KB', '3840 × 1600 · 4K', 'HEVC · E-AC-3', 'eng · E-AC-3 · 5.1',
-    'Commentary · AAC · Stereo', 'spa', 'Film 18.en.srt', 'Films/Film 18.mkv']) {
+  for (const value of ['1 KB', '3840 \u00d7 1600 \u00b7 4K', 'HEVC \u00b7 E-AC-3', 'eng \u00b7 E-AC-3 \u00b7 5.1',
+    'Commentary \u00b7 AAC \u00b7 Stereo', 'spa', 'Film 18.en.srt', 'Films/Film 18.mkv']) {
     assert.ok(text(side, value), value);
   }
   await settle();
@@ -1593,7 +1601,7 @@ test('Shows search cleaned names and episode titles, and play through the follow
   assert.ok(text(host, 'No matching shows.'));
   searchFor(host, 'Search videos', 'test show');
   assert.equal(cardsOf(host).length, 1);
-  assert.ok(text(cardsOf(host)[0], '2 seasons · 3 episodes'));
+  assert.ok(text(cardsOf(host)[0], '2 seasons \u00b7 3 episodes'));
   searchFor(host, 'Search videos', 'show');
   const shows = regions(host, 'Shows');
   shows.scrollTop = 4 * 302;
@@ -1608,7 +1616,7 @@ test('Shows search cleaned names and episode titles, and play through the follow
   assert.equal(dataCells(pilot)[2].textContent, '42 min');
   const untitled = tableRows(host).find((row) => dataCells(row)[0].textContent === 'S02E01');
   assert.equal(dataCells(untitled)[1].textContent, '');
-  assert.ok(labelled(untitled, 'Play Test Show · S02E01'));
+  assert.ok(labelled(untitled, 'Play Test Show \u00b7 S02E01'));
   event(labelled(host, 'Play Later'));
   assert.deepEqual(play.mock.calls[0].arguments.slice(0, 2), [[episodes[2], episodes[1], episodes[0]], 1]);
   searchFor(host, 'Search videos', 'pilot');
@@ -1651,7 +1659,7 @@ test('Audiobooks search by title and author, show chapter and part lists, and hi
   assert.deepEqual(play.mock.calls[0].arguments, [[book], 0, { bookKey, startAt: 0 }]);
   assert.deepEqual(play.mock.calls[1].arguments, [[book], 0, { bookKey, startAt: 180 }]);
   event(text(host, 'Back'));
-  assert.equal(doc.activeElement.title, 'A Book · The Author');
+  assert.equal(doc.activeElement.title, 'A Book \u00b7 The Author');
   assert.equal(labelled(host, 'Search audiobooks').value, 'the author');
   searchFor(host, 'Search audiobooks', 'book');
   const books = regions(host, 'Audiobooks');
@@ -2153,10 +2161,10 @@ test('short albums share duration formatting, omit varying bitrate and hide the 
   const [card] = cardsOf(host);
   assert.equal(card.title, 'Tags could not be read.');
   assert.equal(klass(card, 'computer-card-title').title, 'Record');
-  assert.equal(klass(card, 'computer-card-facts').title, '3 songs · 39 s');
+  assert.equal(klass(card, 'computer-card-facts').title, '3 songs \u00b7 39 s');
   event(card);
-  assert.ok(text(host, '3 songs · 39 s'));
-  assert.ok(text(host, 'MP3 · 44.1 kHz · Stereo'));
+  assert.ok(text(host, '3 songs \u00b7 39 s'));
+  assert.ok(text(host, 'MP3 \u00b7 44.1 kHz \u00b7 Stereo'));
   const headers = dataCells(tag(host, 'thead').children[0]);
   assert.deepEqual(headers.map((cell) => cell.textContent), ['#', 'Title', 'Length']);
   assert.equal(headers[0].getAttribute('aria-label'), 'Track number');

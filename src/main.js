@@ -1,5 +1,5 @@
 import {
-  initState, getState, isFavorite, normalizeLibraryCardSize, saveSettings, setMode as setStateMode, subscribe,
+  emit, initState, getState, isFavorite, normalizeLibraryCardSize, saveSettings, setMode as setStateMode, subscribe,
 } from './lib/state.js';
 import { catalogScheduler } from './lib/catalog-scheduler.js';
 import { computerLibrary } from './lib/computer-library.js';
@@ -7,6 +7,7 @@ import { setArtworkPlaybackPriority } from './lib/artwork.js';
 import { SOURCE_IDS } from './lib/sources.js';
 import { initPlayer, getCurrentItem, getAudioSignal, getNowPlaying, isMediaAdvancing } from './lib/player.js';
 import { bindPlayerBarFit } from './lib/player-bar-fit.js';
+import { bindPlayerLocate } from './lib/player-locate.js';
 import { initPlayerMeter } from './lib/player-meter.js';
 import { startSongLog } from './lib/song-log.js';
 import { starredSongs } from './lib/starred-songs.js';
@@ -28,7 +29,7 @@ import { clearPersistenceFailure, initPersistenceNotice, reportPersistenceFailur
 import { initFavoriteUndoToast } from './lib/favorite-undo.js';
 import { initPlaylistDrop } from './lib/playlist-drop.js';
 import { initializeStationImages } from './lib/station-images.js';
-import { selectTopTab, syncTopTabs } from './lib/top-tabs.js';
+import { isTabShown, selectTopTab, syncTopTabs } from './lib/top-tabs.js';
 import { tunerBand } from './lib/tuner-band.js';
 
 // Counts every tab change. A tab whose code loads on first open compares it
@@ -102,6 +103,7 @@ const MODES = {
 
 let unbindCatalogSettings = null;
 let unbindMediaPriority = null;
+let playerLocate;
 
 function syncCatalogSourceSettings(settings) {
   for (const sourceId of SOURCE_IDS) {
@@ -313,6 +315,17 @@ async function boot() {
     syncMediaPriority(false);
     unbindMediaPriority = subscribe('media-priority-change', syncMediaPriority);
   }
+  // Issue #6: the player bar's picture and title show the playing file in
+  // the Computer tab (in place when that tab is already open).
+  playerLocate?.destroy();
+  playerLocate = bindPlayerLocate({
+    getCurrentItem, subscribe, library: computerLibrary,
+    canLocate: () => isTabShown('computer', getState().settings),
+    onLocate(item) {
+      if (getState().mode === 'computer' && document.querySelector('#view-host .computer-root')) emit('computer-locate-playing');
+      else setMode('computer', { locate: item.id });
+    },
+  });
   setMode(startMode);
   prefetchTabs();
 }

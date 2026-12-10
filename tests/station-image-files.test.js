@@ -478,6 +478,32 @@ test('only named, visible saved stations in the Library take a dropped picture',
   assert.equal(pictureDropTarget(saved.card), null);
 });
 
+test('dropping on player artwork saves the station that owned the bar at drop time', async (t) => {
+  const station = fav('fav:jazz', 'Jazz FM');
+  const state = withFavorites(t, [station]);
+  const before = state.currentItem;
+  t.after(() => { state.currentItem = before; });
+  state.mode = 'tuner';
+  state.currentItem = station;
+  const art = { contains: (target) => target === image };
+  const image = { ownerDocument: { querySelector: () => art } };
+  assert.equal(pictureDropTarget(image), art);
+  const file = new File(['picture'], 'cover.png');
+  const result = await dropStationPicture(file, image, {
+    validate: async () => {
+      state.currentItem = { id: 'computer:track', source: 'computer' };
+      return { url: 'blob:cover', release() {} };
+    },
+    save: async (item, picture) => {
+      assert.equal(item, station);
+      assert.equal(picture, file);
+      return { ok: true, text: 'Picture saved' };
+    },
+  });
+  assert.deepEqual(result, { text: 'Picture saved', rejected: false });
+  assert.equal(pictureDropTarget(image), null);
+});
+
 test('drop validation rejects empty, oversized, SVG, bad dimensions and decode failures', async () => {
   const revoked = [];
   const options = {

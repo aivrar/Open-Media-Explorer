@@ -164,8 +164,8 @@ function setup(t, items, folders = saved, { loadImage = async () => {} } = {}) {
     refreshAvailability() {},
   };
   const play = t.mock.fn(async () => {});
-  const mount = () => renderComputer(host, {
-    doc, win, library, appState: () => appState, onState, play, loadImage,
+  const mount = (extra = {}) => renderComputer(host, {
+    doc, win, library, appState: () => appState, onState, play, loadImage, ...extra,
   });
   mount();
   t.after(() => emit('mode-change', 'library'));
@@ -341,39 +341,49 @@ test('the rail shows the pinned tile, then the playing album, then the overview'
   assert.equal(index, 0);
   assert.deepEqual(opts, { shuffle: true });
 
-  // A recently added album pins in the rail; Close goes back to the overview.
-  event(recent[2]);
-  assert.equal(regions(host, 'Songs in Album 9'), panel);
-  event(text(panel, 'Close'));
-  assert.equal(panel.getAttribute('aria-label'), 'Music overview');
-  assert.equal(panel.ownerDocument.activeElement, children(panel).find((node) => node.className === 'computer-rail-card'
-    && klass(node, 'computer-rail-card-title').textContent === 'Album 9'));
-
-  // Local playback: the rail follows the playing album and marks the row.
+  // Local playback before anything was opened: the rail follows the playing
+  // album and marks the row.
   appState.currentItem = { id: 'computer:Song 5' };
   emit('current-item', appState.currentItem);
   assert.equal(panel.getAttribute('aria-label'), 'Now playing from Album 5');
   assert.equal(text(panel, 'Close').hidden, true, 'nothing is pinned, so there is nothing to close');
   assert.equal(tableRows(panel)[0].getAttribute('aria-current'), 'true');
 
-  // A pin wins over playback; Close returns to the playing album.
-  event(cardTitled(host, 'Album 7'));
-  assert.equal(regions(host, 'Songs in Album 7'), panel);
-  emit('current-item', appState.currentItem);
-  assert.equal(regions(host, 'Songs in Album 7'), panel, 'playback does not move a pin');
-  event(text(panel, 'Close'));
-  assert.equal(panel.getAttribute('aria-label'), 'Now playing from Album 5');
-
   // Folders follow the playing folder.
   select(host, 'Music view', 'folders');
   assert.equal(panel.hidden, false);
   assert.equal(panel.getAttribute('aria-label'), 'Now playing from Album 5');
+  select(host, 'Music view', 'albums');
+  assert.equal(panel.getAttribute('aria-label'), 'Now playing from Album 5');
 
-  // Non-local playback falls back to the overview.
+  // A pin wins over playback.
+  event(cardTitled(host, 'Album 7'));
+  assert.equal(regions(host, 'Songs in Album 7'), panel);
+  emit('current-item', appState.currentItem);
+  assert.equal(regions(host, 'Songs in Album 7'), panel, 'playback does not move a pin');
+
+  // Issue #6: once the user has opened something, Close and later tracks
+  // never pull the rail back to the playing music.
+  event(text(panel, 'Close'));
+  assert.equal(panel.getAttribute('aria-label'), 'Music overview');
+  appState.currentItem = { id: 'computer:Song 3' };
+  emit('current-item', appState.currentItem);
+  assert.equal(panel.getAttribute('aria-label'), 'Music overview');
+
+  // A recently added album pins in the rail; Close goes back to the overview
+  // and to its card.
+  const card = (title) => children(panel).find((node) => node.className === 'computer-rail-card'
+    && klass(node, 'computer-rail-card-title').textContent === title);
+  event(card('Album 9'));
+  assert.equal(regions(host, 'Songs in Album 9'), panel);
+  event(text(panel, 'Close'));
+  assert.equal(panel.getAttribute('aria-label'), 'Music overview');
+  assert.ok(panel.ownerDocument.activeElement === card('Album 9'));
+
+  // Non-local playback keeps the overview.
   appState.currentItem = { id: 'radio:station' };
   emit('current-item', appState.currentItem);
   assert.equal(panel.getAttribute('aria-label'), 'Music overview');
-  select(host, 'Music view', 'albums');
 });
 
 test('below 720px the rail drops and a picked tile opens the full-area sheet', (t) => {
@@ -1248,6 +1258,220 @@ test('Issue #6: a tile opened again brings its song list back where it was left,
   open('Album 1');
   assert.equal(tracks().scrollTop, 20 * 36 + 7, 'the spots survive the tab switch');
   assert.equal(albums().scrollTop, gridTop);
+});
+
+test('Issue 6: a fractional results width never makes the docked grid a pixel too narrow for its columns', (t) => {
+  const { host, layout, size } = setup(t, library12());
+  // Windows at 175%: the undocked grid box is 1815.429px wide, offsetWidth
+  // rounds it to 1815 and clientWidth to 1806, a 9px gutter for a 10px bar.
+  const grid = regions(host, 'Albums');
+  grid.offsetWidth = 1815;
+  grid.clientWidth = 1806;
+  grid.getBoundingClientRect = () => ({ left: 0, right: 1815.429, top: 0, bottom: 600, width: 1815.429, height: 600 });
+  const width = 1839.429;
+  size(width);
+  const geometry = computerRailGeometry(width, { gutter: 10, index: 24 });
+  assert.equal(layout.style['--computer-grid-w'], `${geometry.grid}px`);
+  // The docked list inside it holds the full column count.
+  const inner = geometry.grid - 10 - 24;
+  assert.equal(Math.floor((inner + TILE_GAP) / MUSIC_TILE_STRIDE), geometry.columns);
+});
+
+test('Issue 6: each Music view, Videos and back, and a tab switch keep the pinned tile; the rail never jumps to the playing music', (t) => {
+  const items = [...library12(), video('Film')];
+  const { doc, host, appState, emit, size, mount } = setup(t, items);
+  trackDockedWidth(doc, host, 1440);
+  size(1440);
+  const panel = () => klass(host, 'computer-music-panel');
+  const label = () => panel().getAttribute('aria-label');
+  appState.currentItem = { id: 'computer:Song 5' };
+  emit('current-item', appState.currentItem);
+  assert.equal(label(), 'Now playing from Album 5', 'nothing opened yet: the rail follows playback');
+
+  event(cardTitled(host, 'Album 7'));
+  assert.equal(label(), 'Songs in Album 7');
+  select(host, 'Music view', 'folders');
+  assert.equal(label(), 'Music overview', 'another view does not jump to the playing folder');
+  event(cardTitled(host, 'Album 2'));
+  assert.equal(label(), 'Songs in Album 2');
+  select(host, 'Music view', 'albums');
+  assert.equal(label(), 'Songs in Album 7', 'Albums shows its own pin again');
+  assert.equal(cardTitled(host, 'Album 7').getAttribute('aria-expanded'), 'true');
+
+  event(text(host, 'Videos 1'));
+  event(text(host, 'Music 12'));
+  assert.equal(label(), 'Songs in Album 7', 'Music after Videos shows the same pin');
+  appState.currentItem = { id: 'computer:Song 3' };
+  emit('current-item', appState.currentItem);
+  assert.equal(label(), 'Songs in Album 7', 'a new track moves nothing');
+
+  emit('mode-change', 'now-playing');
+  mount();
+  assert.equal(label(), 'Songs in Album 7', 'after Now Playing');
+  select(host, 'Music view', 'folders');
+  assert.equal(label(), 'Songs in Album 2', 'Folders kept its pin through the tab switch');
+
+  // Close shows the overview, also after the next tab switch.
+  event(text(panel(), 'Close'));
+  assert.equal(label(), 'Music overview');
+  emit('mode-change', 'now-playing');
+  mount();
+  assert.equal(label(), 'Music overview');
+  select(host, 'Music view', 'albums');
+  assert.equal(label(), 'Songs in Album 7');
+});
+
+test('Issue 6: Show in Computer pins the playing tile, brings it into view and shows its row, from any view or tab', (t) => {
+  const items = Array.from({ length: 60 }, (_, index) => audio(`Song ${index}`, {
+    album: `Album ${index}`, rel: `Album ${index}/01.flac`, mtime: index + 1,
+  }));
+  const { doc, host, appState, emit, size, mount } = setup(t, items);
+  trackDockedWidth(doc, host, 1440);
+  size(1440);
+  const panel = () => klass(host, 'computer-music-panel');
+  const label = () => panel().getAttribute('aria-label');
+  event(cardTitled(host, 'Album 1'));
+  appState.currentItem = { id: 'computer:Song 50' };
+  emit('current-item', appState.currentItem);
+  assert.equal(label(), 'Songs in Album 1', 'playback alone moves nothing');
+  assert.equal(regions(host, 'Albums').scrollTop, 0);
+
+  emit('computer-locate-playing');
+  assert.equal(label(), 'Songs in Album 50');
+  assert.ok(regions(host, 'Albums').scrollTop > 0, 'the grid scrolled to the playing album');
+  assert.equal(cardTitled(host, 'Album 50')?.getAttribute('aria-expanded'), 'true');
+  assert.equal(tableRows(panel())[0].getAttribute('aria-current'), 'true');
+
+  // Folders: the playing folder's tile; a search is cleared first.
+  select(host, 'Music view', 'folders');
+  searchFor(host, 'Search music', 'Album 3');
+  emit('computer-locate-playing');
+  assert.equal(labelled(host, 'Search music').value, '');
+  assert.equal(label(), 'Songs in Album 50');
+  assert.equal(cardTitled(host, 'Album 50')?.getAttribute('aria-expanded'), 'true');
+
+  // Songs: the playing row comes into view.
+  select(host, 'Music view', 'songs');
+  emit('computer-locate-playing');
+  assert.ok(tableRows(host).some((row) => text(row, 'Song 50')));
+
+  // From another tab: the Computer tab opens on it.
+  select(host, 'Music view', 'albums');
+  event(text(panel(), 'Close'));
+  emit('mode-change', 'now-playing');
+  mount({ locate: true });
+  assert.equal(label(), 'Songs in Album 50');
+  assert.equal(cardTitled(host, 'Album 50')?.getAttribute('aria-expanded'), 'true');
+
+  // Radio playing: nothing to show, nothing moves.
+  event(text(panel(), 'Close'));
+  appState.currentItem = { id: 'radio:station' };
+  emit('computer-locate-playing');
+  assert.equal(label(), 'Music overview');
+});
+
+test('fractional gutters distinguish classic and overlay scrollbars and reject invalid boxes', (t) => {
+  const { host, layout, size } = setup(t, library12());
+  const grid = regions(host, 'Albums');
+  const check = (outer, inner, exact, expected) => {
+    grid.offsetWidth = outer;
+    grid.clientWidth = inner;
+    grid.getBoundingClientRect = () => ({ width: exact });
+    size(1440);
+    const geometry = computerRailGeometry(1440, { gutter: expected, index: 24 });
+    assert.equal(layout.style['--computer-grid-w'], `${geometry.grid}px`);
+  };
+  for (const [scale, physicalWidth] of [[1.25, 1004], [1.5, 1202], [1.75, 1404], [2.25, 1803]]) {
+    const exact = physicalWidth / scale;
+    const outer = Math.round(exact);
+    check(outer, outer, exact, 0);
+    check(outer, outer - 9, exact, 10);
+  }
+  for (const [outer, inner, exact] of [[0, 0, 0], [800, 0, 800], [800, 791, 0],
+    [800, 802, 800], [800, 791, NaN], [800, 791, Infinity], [NaN, 790, 800]]) {
+    check(outer, inner, exact, DEFAULT_GUTTER);
+  }
+});
+
+test('locate drills into the closest listed ancestor, remembers Back and recovers from removed folders', (t) => {
+  const items = [audio('Loose', { rel: 'loose.flac' }), audio('Target', { rel: 'Parent/Child/target.flac' }),
+    audio('Other', { rel: 'Parent/other.flac' }), audio('Sibling', { rel: 'Sibling/file.flac' }), video('Film')];
+  const { host, appState, size, emit, library } = setup(t, items);
+  size(1440);
+  select(host, 'Music view', 'folders');
+  const panel = klass(host, 'computer-music-panel');
+  appState.currentItem = { id: 'computer:Target' };
+  emit('current-item');
+  event(cardTitled(host, 'Sibling'));
+  event(cardTitled(host, 'Sibling'));
+  assert.equal(panel.getAttribute('aria-label'), 'Music overview', 'a playing sibling cannot lock this tile open');
+  event(cardTitled(host, 'Parent'));
+  regions(panel, 'Folder songs').scrollTop = 8;
+  emit('computer-locate-playing');
+  assert.equal(cardTitled(host, 'Parent').getAttribute('aria-expanded'), 'true');
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Child');
+  assert.equal(panel.ownerDocument.activeElement.getAttribute('aria-current'), 'true');
+  event(text(host, 'Videos 1'));
+  event(text(host, 'Music 4'));
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Child');
+  event(labelled(panel, 'Back to Parent'));
+  assert.equal(regions(panel, 'Folder songs').scrollTop, 8);
+  emit('computer-locate-playing');
+  library.change({ items: items.filter((item) => item.id !== 'Target') });
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Parent');
+  assert.equal(regions(panel, 'Folder songs').scrollTop, 8);
+  library.change({ items: items.filter((item) => !item.rel.startsWith('Parent/')) });
+  assert.equal(panel.getAttribute('aria-label'), 'Music overview');
+  library.change({ items: [], folders: [] });
+  library.change({ items, folders: saved });
+  assert.equal(panel.getAttribute('aria-label'), 'Music overview');
+});
+
+test('Artists, Genres, video, clips and both audiobook layouts reveal and focus the playing row', (t) => {
+  const chapters = Array.from({ length: 65 }, (_, i) => ({ start: i * 60, title: 'Chapter ' + i }));
+  const files = Array.from({ length: 40 }, (_, track) => audio('Part ' + track, { ext: 'm4b', album: 'Parts', track }));
+  const items = [audio('Music track', { artist: 'Player', genre: 'Rock' }), video('Film'),
+    audio('Clip', { duration: 1, rel: 'FX/deep/clip.flac' }),
+    audio('Long book', { ext: 'm4b', album: 'Long book', duration: 6500, chapters }),
+    audio('Solo', { ext: 'm4b', album: 'Solo' }), ...files];
+  // The setup's Music chip count omits snippets.
+  const { host, doc, appState, emit, mount, library } = setup(t, items.filter((item) => item.id !== 'Clip'));
+  library.change({ items });
+  const locate = (id, label = id) => {
+    appState.currentItem = { id: 'computer:' + id };
+    emit('current-item');
+    emit('computer-locate-playing');
+    assert.ok(doc.activeElement && text(doc.activeElement, label), 'focused row: ' + label);
+    assert.equal(doc.activeElement.getAttribute('aria-current'), 'true');
+  };
+  mount({ playbackPosition: () => ({ itemId: 'computer:Long book', position: 3601 }) });
+  for (const view of ['artists', 'genres']) {
+    select(host, 'Music view', view);
+    locate('Music track');
+  }
+  locate('Film');
+  locate('Clip');
+  locate('Part 39');
+  locate('Solo');
+  locate('Long book', 'Chapter 60');
+});
+
+test('a locate click while Computer is loading survives until the library arrives', (t) => {
+  const items = library12();
+  const { host, appState, emit, library, size } = setup(t, items);
+  size(1440);
+  library.change({ loaded: false, items: [] });
+  appState.currentItem = { id: 'computer:Song 9' };
+  emit('computer-locate-playing');
+  library.change({ loaded: true, items });
+  assert.equal(klass(host, 'computer-music-panel').getAttribute('aria-label'), 'Songs in Album 9');
+
+  library.change({ loaded: false, items: [] });
+  emit('computer-locate-playing');
+  appState.currentItem = { id: 'computer:Song 10' };
+  emit('current-item');
+  library.change({ loaded: true, items });
+  assert.equal(klass(host, 'computer-music-panel').getAttribute('aria-label'), 'Music overview');
 });
 
 test('rail files are ASCII with consistent line endings and no trailing spaces', () => {

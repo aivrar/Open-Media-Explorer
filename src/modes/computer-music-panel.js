@@ -127,7 +127,7 @@ function overviewArtToken(data) {
 
 export function mountComputerMusicPanel(layout, {
   find, getScreen, play, loadImage, currentId, technical, offline, onOffline, onRescanFolder, windowOptions,
-  nowPlaying, overview, onDockChange, places = new Map(),
+  nowPlaying, overview, onDockChange, places = new Map(), owned: ownedAtStart = false,
 }) {
   const { doc, win, ResizeObserver = win?.ResizeObserver } = windowOptions;
   const panel = doc.createElement('section');
@@ -163,6 +163,11 @@ export function mountComputerMusicPanel(layout, {
   // local playback (following) or shows the library overview.
   let selection;
   let following;
+  // Issue #6: once the user has opened something in the rail, it never moves
+  // back to the playing music on its own (a closed pin, a new track, another
+  // view and back): it shows what the user chose, or the overview. The player
+  // bar's Show in Computer (locate) brings the playing music back on request.
+  let owned = ownedAtStart === true;
   let idleKey = null;
   let idleData;
   let recentCards = new Map();
@@ -215,8 +220,7 @@ export function mountComputerMusicPanel(layout, {
     if (type === 'artist') return Boolean(next.songs?.some(matches));
     if (type === 'genre') return Boolean(next.entries?.some(matches));
     if (type === 'folder') {
-      if (next.entries?.some(matches)) return true;
-      return folderPlaybackEntries(next).some(matches);
+      for (let i = next.start; i < next.end; i++) if (matches(next.entries[i])) return true;
     }
     return false;
   }
@@ -262,11 +266,21 @@ export function mountComputerMusicPanel(layout, {
     }
   }, true);
 
+  // Issue #6: offsetWidth and clientWidth are each rounded to whole pixels, so
+  // on a box with a fractional width (Windows display scaling at 125%, 175%)
+  // their difference can come out a pixel short of the real scrollbar. The
+  // undocked grid measured 9px for a 10px scrollbar at 175%, the docked grid
+  // was then a pixel too narrow for its columns and lost one, and the next
+  // measure (10px, docked) gave it back with the list scrolled rows away. The
+  // exact box width rounded up never comes out short.
   function gutterWidth() {
     const outer = Number(gridViewport?.offsetWidth);
     const inner = Number(gridViewport?.clientWidth);
-    if (outer > 0 && inner > 0 && outer >= inner) return outer - inner;
-    return DEFAULT_GUTTER;
+    if (!Number.isFinite(outer) || !Number.isFinite(inner) || inner <= 0 || outer < inner) return DEFAULT_GUTTER;
+    const exact = Number(gridViewport.getBoundingClientRect?.()?.width);
+    if (!Number.isFinite(exact) || exact <= 0) return DEFAULT_GUTTER;
+    if (outer === inner) return 0; // Overlay scrollbar on a fractional box.
+    return Math.max(outer - inner, Math.ceil(exact - inner));
   }
 
   // A results area with no box (not laid out, or hidden) never docks.
@@ -402,6 +416,7 @@ export function mountComputerMusicPanel(layout, {
           if (!selection && following) {
             selection = { type: 'folder', key: following.item.key, index: -1, origin: 'rail' };
             following = null;
+            owned = true;
             idleKey = null;
             getScreen()?.markSelection?.();
           }
@@ -495,10 +510,9 @@ export function mountComputerMusicPanel(layout, {
     panel.scrollTop = 0;
   }
 
-  // Unpinned rail: follow local playback, else show the overview. Re-renders
-  // only when what it should show has changed.
+  // Follow playback until the user browses. After that, Close shows the overview.
   function showIdle(force = false) {
-    const target = nowPlaying?.(railView) || null;
+    const target = owned ? null : nowPlaying?.(railView) || null;
     const key = target ? `${target.type}:${target.item.key}` : 'overview';
     const data = target?.item ?? overview?.();
     const nextArtToken = target ? panelArtToken(target.type, target.item) : overviewArtToken(data);
@@ -565,8 +579,7 @@ export function mountComputerMusicPanel(layout, {
     show(find('folder', item.parent.key) || item.parent, parents.pop());
   }
 
-  // Close unpins: the docked rail falls back to playback or the overview, and
-  // the narrow sheet closes.
+  // Close returns the docked rail to its overview and dismisses a narrow sheet.
   function close(restoreFocus = true, preservePointer = false) {
     if (!preservePointer) {
       pointerPlayback = null;
@@ -604,6 +617,7 @@ export function mountComputerMusicPanel(layout, {
   function pin(type, next, index = -1, origin = 'rail') {
     selection = { type, key: next.key, index, origin };
     following = null;
+    owned = true;
     idleKey = null;
     parents.length = 0;
     reveal(true);
@@ -638,6 +652,7 @@ export function mountComputerMusicPanel(layout, {
     const first = !selection && panel.hidden;
     selection = { type, key: next.key, index, origin: 'tile' };
     following = null;
+    owned = true;
     idleKey = null;
     parents.length = 0;
     reveal(!first);
@@ -671,7 +686,7 @@ export function mountComputerMusicPanel(layout, {
     const { type, origin = 'tile' } = saved;
     if (tileTypes[view] !== type && !(origin === 'rail' && type === 'album')) return false;
     const root = find(type, saved.key);
-    if (!root) return false;
+    if (!root || (type === 'folder' && root.end === root.start)) return false;
     let chain = [root];
     for (const key of saved.path?.slice(1) || []) {
       const child = find('folder', key);
@@ -684,6 +699,7 @@ export function mountComputerMusicPanel(layout, {
     const drilled = chain.length > 1 && chain.length === (saved.parents?.length ?? 0) + 1;
     selection = { type, key: root.key, index: saved.index, origin };
     following = null;
+    owned = true;
     idleKey = null;
     parents.length = 0;
     if (drilled) parents.push(...saved.parents.map((entry) => ({ ...entry })));
@@ -692,6 +708,29 @@ export function mountComputerMusicPanel(layout, {
     show(drilled ? chain.at(-1) : root, exact ? saved.location : undefined);
     getScreen()?.markSelection?.();
     return true;
+  }
+
+  // Show in Computer: pins `root` (the tile in the grid), opens the folders
+  // below it down to `path` (keys, outermost first) as if the user had
+  // clicked through them, and brings the playing file's row into view.
+  function locate(type, root, path = [], entryId = null) {
+    let node = root;
+    rememberPlace();
+    parents.length = 0;
+    for (const key of path) {
+      const child = find('folder', key);
+      if (!child || child.parent !== node) break;
+      parents.push(places.get(placeKey('folder', node)) || {});
+      node = child;
+    }
+    selection = { type, key: root.key, index: -1, origin: 'tile' };
+    following = null;
+    idleKey = null;
+    owned = true;
+    reveal(true);
+    show(node);
+    if (entryId != null) details?.revealEntry?.(entryId);
+    getScreen()?.markSelection?.();
   }
 
   function playTile(type, next) {
@@ -742,6 +781,9 @@ export function mountComputerMusicPanel(layout, {
     resize,
     isDocked: () => docked,
     hasDetails: () => Boolean(selection),
+    locate,
+    isOwned: () => owned,
+    stopFollowing() { owned = true; },
     setScanning(scanning) {
       const busy = Boolean(scanning);
       if (busy) {
@@ -787,8 +829,10 @@ export function mountComputerMusicPanel(layout, {
       const { type, key } = selection;
       const selected = find(type, key);
       const focus = panel.contains(doc.activeElement);
-      if (!selected) {
+      if (!selected || (type === 'folder' && selected.end === selected.start)) {
+        const removedPlace = placeKey(type, item);
         close(focus);
+        places.delete(removedPlace);
         return;
       }
       const next = item.key === key ? selected : find(type, item.key);
@@ -796,9 +840,16 @@ export function mountComputerMusicPanel(layout, {
         item = next;
         return;
       }
-      if (!next) parents.length = 0;
-      const location = details.focusedRow() || { top: details.viewport.scrollTop };
-      show(next || selected, next && { ...location, panelTop: panel.scrollTop });
+      if (next) {
+        const location = details.focusedRow() || { top: details.viewport.scrollTop };
+        show(next, { ...location, panelTop: panel.scrollTop });
+      } else {
+        const removedPlace = placeKey(type, item);
+        const rootPlace = parents[0];
+        parents.length = 0;
+        show(selected, rootPlace);
+        places.delete(removedPlace);
+      }
       if (focus && !panel.contains(doc.activeElement)) closeButton.focus({ preventScroll: true });
     },
     destroy() {

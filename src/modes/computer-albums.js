@@ -98,8 +98,8 @@ export function mountAlbumGrid(host, options) {
       return {
         subtitle: album.artist,
         facts: options.artist
-          ? facts.map((part) => String(part).replaceAll(' ', '\u00a0')).join(' ·\u00a0')
-          : facts.join(' · '),
+          ? facts.map((part) => String(part).replaceAll(' ', '\u00a0')).join(' \u00b7\u00a0')
+          : facts.join(' \u00b7 '),
         factsTooltip: durationTooltip(album),
       };
     },
@@ -160,7 +160,7 @@ export function mountComputerCards(host, {
       const card = element(doc, 'button', 'card computer-album-card');
       card.type = 'button';
       card.style.height = artist ? 'var(--computer-artist-card-height)' : `${height}px`;
-      card.title = error || item.path || [item.title, subtitle].filter(Boolean).join(' · ');
+      card.title = error || item.path || [item.title, subtitle].filter(Boolean).join(' \u00b7 ');
       card.classList.toggle('has-error', Boolean(error));
       // Not connected still asks for the picture (the app serves its cached copy); only the
       // item's own error keeps the initials tile.
@@ -239,6 +239,8 @@ export function mountComputerCards(host, {
     listItems: () => items,
     scrollToIndex: windowed.scrollToIndex,
     topIndex: windowed.topIndex,
+    // Brings the card with this key into view (centred) if it is not showing.
+    revealTile: (key) => windowed.revealIndex(items.findIndex((item) => item.key === key)),
     // With reuse, cards whose item looks the same (sameItem) and whose picture
     // was not forgotten (a folder rescan) stay mounted, so a live refresh does
     // not reload every picture on screen.
@@ -297,7 +299,7 @@ export function mountAlbumPage(host, album, {
   if (album.error) albumTitle.classList.add('has-error');
   const facts = element(doc, 'div', 'computer-quiet', [
     album.year, album.genre, songCount(album.tracks.length), totalLengthText(album),
-  ].filter(Boolean).join(' · '));
+  ].filter(Boolean).join(' \u00b7 '));
   const tooltip = durationTooltip(album);
   if (tooltip) facts.title = tooltip;
   details.append(
@@ -340,6 +342,7 @@ export function mountAlbumPage(host, album, {
     position: table.position,
     captureAnchor: table.captureAnchor,
     focusedRow: table.focusedRow,
+    revealEntry: table.revealEntry,
     markPlaying: table.markPlaying,
     syncShuffle,
     markFavorites() { star.sync(); table.markFavorites(); },

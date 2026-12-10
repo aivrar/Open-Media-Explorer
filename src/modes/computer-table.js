@@ -355,6 +355,13 @@ export function mountComputerTable(host, {
     // inline header and folder rows above them are skipped.
     listItems: () => data,
     scrollToIndex: (index) => windowed.scrollToIndex(index + leading.length),
+    // Shows the row of the file with this id (the playing one, for the
+    // player bar's Show in Computer), centred if it was out of view.
+    revealEntry(id, rowKey) {
+      const index = data.findIndex((item) => (item?.entry ?? item)?.id === id
+        && (rowKey == null || item.key === rowKey));
+      return index >= 0 && windowed.revealIndex(index + leading.length, true);
+    },
     topIndex(top) {
       const index = windowed.topIndex(top);
       return index < 0 ? -1 : Math.max(0, index - leading.length);

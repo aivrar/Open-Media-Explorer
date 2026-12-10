@@ -402,8 +402,8 @@ export function createPlayerUi(ctx) {
   function setMeta(item) {
     releaseBrowserBar();
     // While the Browser led the bar its title was a "click to open Browser"
-    // button. A native item's title is plain text again, not a dead tab stop.
-    if (elements.title) {
+    // button. Plain text again, unless player-locate.js owns it by now.
+    if (elements.title && !elements.title.classList?.contains?.('is-locatable')) {
       elements.title.removeAttribute?.('role');
       elements.title.removeAttribute?.('tabindex');
     }
