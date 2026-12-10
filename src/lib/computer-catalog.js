@@ -33,6 +33,8 @@ export function computerFileFormat(entry) {
 }
 
 const nameKey = (text) => String(text ?? '').replace(/^the\s+/i, '');
+// The string a name sorts by (a leading "The" left out), for the A-Z index.
+export const computerSortName = nameKey;
 export const compareNames = (a, b) => collator.compare(nameKey(a), nameKey(b));
 const compareNumbers = (a, b) => (Number(a) || 0) - (Number(b) || 0);
 

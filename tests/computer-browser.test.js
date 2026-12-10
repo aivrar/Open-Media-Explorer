@@ -420,8 +420,8 @@ test('music tiles swap one songs panel, keep grid scroll and use the full-area s
   assert.equal(layout.classList.contains('is-music-panel-compact'), false);
   assert.equal(layout.classList.contains('has-docked-rail'), true);
   assert.equal(layout.dataset.rail, 'music');
-  assert.equal(layout.style['--computer-grid-w'], '334px');
-  assert.equal(app.style['--computer-rail-w'], '374px');
+  assert.equal(layout.style['--computer-grid-w'], '358px');
+  assert.equal(app.style['--computer-rail-w'], '350px');
   assert.equal(panel.hidden, false, 'the pinned album stays in the docked rail');
   layout.clientWidth = 719;
   resize();

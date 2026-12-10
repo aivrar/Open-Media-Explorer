@@ -170,7 +170,10 @@ test('Now Playing shows Wikipedia summary in its own look, hides when disabled, 
     fetchWikipedia,
   });
 
-  assert.equal(view.parts.wiki.hidden, true);
+  // Issue #6: while the entry loads, the box holds its space unseen, so its
+  // arrival does not push the tab around.
+  assert.equal(view.parts.wiki.hidden, false);
+  assert.equal(view.parts.wiki.classList.contains('is-pending'), true);
   resolveFetch({
     title: 'Red Bull TV',
     paragraphs: ['Red Bull TV is an online television channel owned by Red Bull GmbH.'],
@@ -178,6 +181,7 @@ test('Now Playing shows Wikipedia summary in its own look, hides when disabled, 
   });
   await new Promise((r) => setImmediate(r));
   assert.equal(view.parts.wiki.hidden, false);
+  assert.equal(view.parts.wiki.classList.contains('is-pending'), false);
   assert.equal(view.parts.wikiHeading.textContent, 'About Red Bull TV');
   assert.equal(view.parts.wikiBody.children[0].textContent, 'Red Bull TV is an online television channel owned by Red Bull GmbH.');
 

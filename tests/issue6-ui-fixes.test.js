@@ -414,6 +414,53 @@ test('Issue 6: the Wikipedia box stays while the next entry loads and fades out 
   assert.equal(h.timers.length, timers);
 });
 
+// Issue #6 (after v0.2.43): "moving from the primary tabs like Computer to Now
+// Playing still bumps you around". In Chromium the Wikipedia box of a track
+// played while the tab was closed arrived 300-450 ms after the tab opened and
+// pushed the whole centred column up by 124 px. A fresh view now holds the
+// box's space (unseen) while that entry loads.
+test('Issue #6: a fresh Now Playing view holds the Wikipedia space while the entry loads, so nothing moves', async () => {
+  const first = wikiHarness();
+  await first.answer(summary('Alpha Television'));
+  first.view.destroy();
+
+  // The next visit: the track changed while the tab was closed.
+  const h = wikiHarness();
+  const { wiki, wikiHeading, wikiBody, wikiCredit, wikiMenuBtn } = h.view.parts;
+  assert.equal(h.fetches.length, 1);
+  assert.equal(wiki.hidden, false, 'the space is there before the entry arrives');
+  assert.equal(wiki.classList.contains('is-pending'), true, 'and unseen');
+  assert.equal(wikiBody.hidden, false);
+  assert.equal(wikiCredit.hidden, false);
+  assert.equal(wikiMenuBtn.hidden, false, 'the header keeps the menu button room');
+  await h.answer(summary('Alpha Television'));
+  assert.equal(wiki.hidden, false);
+  assert.equal(wiki.classList.contains('is-pending'), false, 'the entry fills the held space');
+  assert.equal(wikiHeading.textContent, 'About Alpha Television');
+  h.view.destroy();
+
+  // No entry for the held track: the space stays until the track changes.
+  const none = wikiHarness();
+  assert.equal(none.view.parts.wiki.classList.contains('is-pending'), true);
+  await none.answer(null);
+  assert.equal(none.view.parts.wiki.hidden, false, 'opening the tab never shrinks it either');
+  assert.equal(none.view.parts.wiki.classList.contains('is-pending'), true);
+  assert.equal(none.view.parts.wiki.classList.contains('is-leaving'), false);
+  none.play('Beta Television');
+  await none.answer(null);
+  assert.equal(none.view.parts.wiki.hidden, true, 'a new track without an entry lets it go');
+  assert.equal(none.view.parts.wiki.classList.contains('is-pending'), false);
+  none.view.destroy();
+
+  // The last track had no entry, so the next fresh view does not hold space.
+  const after = wikiHarness();
+  assert.equal(after.view.parts.wiki.hidden, true);
+  await after.answer(summary('Alpha Television'));
+  assert.equal(after.view.parts.wiki.hidden, false);
+  assert.equal(after.view.parts.wiki.classList.contains('is-pending'), false);
+  after.view.destroy();
+});
+
 test('Issue 6: the Wikipedia text box keeps a steady height and its fade respects reduced motion', () => {
   const css = read('styles/now-playing.css');
   assert.match(css, /\.np-wiki-body \{[^}]*\bheight: clamp\(120px, 24cqh, 280px\);/);
@@ -431,6 +478,9 @@ test('Issue 6: the Wikipedia text box keeps a steady height and its fade respect
   assert.match(wide, /\.np-info \{\s*align-self: safe center;\s*max-height: 100%;\s*min-height: 0;\s*overflow-y: auto;\s*overscroll-behavior: contain;\s*\}/);
   assert.match(wide, /\.np-info > \* \{ flex: 0 0 auto; \}/);
   assert.match(wide, /\.np-info > \.np-wiki \{\s*flex: 0 1 auto;\s*min-height: 0;\s*display: flex;\s*flex-direction: column;\s*\}/);
+  // display:flex would otherwise beat .np-wiki[hidden] and leave a blank line
+  // when summaries are off or the track has no article.
+  assert.match(wide, /\.np-info > \.np-wiki\[hidden\] \{\s*display: none;\s*\}/);
   assert.match(wide, /\.np-wiki > \* \{ flex: 0 0 auto; \}/);
   assert.match(wide, /\.np-wiki > \.np-wiki-body \{\s*flex: 0 1 auto;\s*min-height: 4\.5em;\s*\}/);
   assert.match(css, /#app\.has-video\.video-large \.np-info \{\s*gap: clamp\(8px, 1\.4cqmin, 24px\);\s*\}/);

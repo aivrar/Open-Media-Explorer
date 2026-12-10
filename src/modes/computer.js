@@ -1,7 +1,7 @@
 import {
   albumsOf, artistsOf, audiobooksOf, bookAuthorsOf, bookGenresOf, booksOf, fileName, folderArtAnchors, folderTree, genresOf, groupSearch, moviesOf,
   computerAlbumKey, computerBookKey, computerFolderKeys, durationTooltip, isAudioSnippet, isAudiobook, musicOf, newestAlbums, pluralCount, prepareEntrySearch, showsOf,
-  computerSearchHits, searchGroups, sortBy, totalLengthText, videoFileNameTitle, videosOf,
+  computerSearchHits, computerSortName, searchGroups, sortBy, totalLengthText, videoFileNameTitle, videosOf,
 } from '../lib/computer-catalog.js';
 import { computerLibrary } from '../lib/computer-library.js';
 import {
@@ -18,8 +18,9 @@ import { getComputerStarsStatus, getState, isLocalFileFavorite, loadComputerStar
 import { mountAlbumGrid, mountAlbumPage } from './computer-albums.js';
 import {
   mountBookGroupPage, mountBookPage, mountFolderBrowser, mountGenres, mountGroupCards, mountMovies, mountMusicCollection,
-  mountShowPage, searchFolders,
+  mountShowPage, searchFolders, topFolders,
 } from './computer-browse.js';
+import { ALPHA_MIN_ITEMS, mountAlphaScrubber } from './computer-alpha-scrubber.js';
 import { mountComputerFavorites } from './computer-favorites.js';
 import { mountComputerFolders } from './computer-folders.js';
 import { mountComputerMusicPanel } from './computer-music-panel.js';
@@ -56,9 +57,22 @@ const preferences = {
   songs: { column: 0, descending: false }, videos: { column: 0, descending: false },
 };
 const count = (value) => (Number(value) || 0).toLocaleString();
+// The exact strings the A-Z index groups by: the ones each view sorts by.
+const sortedTitle = (item) => computerSortName(item.title);
+const sortedArtist = (album) => computerSortName(album.artist);
+const sortedAuthor = (book) => computerSortName(book.author);
+// Saved folders sort by their names, subfolders by their names on disk.
+const folderSortName = (folder) => (folder.parent ? folder.defaultTitle : computerSortName(folder.title));
+const columnSortNames = new WeakMap();
+function columnSortName(column) {
+  if (!columnSortNames.has(column)) columnSortNames.set(column, (entry) => computerSortName(column.key(entry)));
+  return columnSortNames.get(column);
+}
 const videoTitleSource = (settings) => (settings?.computerVideoTitles === 'filename' ? 'filename' : 'metadata');
 let unmount;
 const lastView = new WeakMap();
+// Song-list spots of the docked panel, kept for the next mount of the tab.
+const lastPanelPlaces = new WeakMap();
 
 export function renderComputer(host, {
   doc = host.ownerDocument, win = doc.defaultView, library = computerLibrary,
@@ -88,9 +102,15 @@ export function renderComputer(host, {
   // The songs panel that was open when the user left the tab. It reopens on
   // the first render that shows the same tile view; Close or Escape clears it.
   let pendingPanel = previous?.panel;
+  // Where each tile's song list was left (computer-music-panel.js).
+  const panelPlaces = lastPanelPlaces.get(host) ?? new Map();
+  lastPanelPlaces.set(host, panelPlaces);
   let panelFolders = snapshot.loaded ? snapshot.folders : undefined;
   let screen;
   let screenType;
+  // The A-Z index beside the screen's main list (computer-alpha-scrubber.js).
+  let alpha = null;
+  let alphaSlot = false;
   let tilesUsePanel = false;
   let panelView = null;
   let railView = null;
@@ -364,6 +384,7 @@ export function renderComputer(host, {
     },
     nowPlaying: playingInRail,
     overview: musicOverview,
+    places: panelPlaces,
     onDockChange() {
       if (searchingTiles() && !options.signal.aborted) render(false, screenLocation());
     },
@@ -944,6 +965,8 @@ export function renderComputer(host, {
 
   function resetScreen(type) {
     clearOfflineMessage();
+    alpha?.destroy();
+    alpha = null;
     screen?.destroy();
     screen = null;
     screenType = type;
@@ -1162,6 +1185,79 @@ export function renderComputer(host, {
     return Boolean(preferences.search.trim()) && isTileView(preferences.kind, preferences.music);
   }
 
+  // How the A-Z index reads the shown list: the string each item sorts by,
+  // how many items the whole view holds, and whether the shown order is
+  // still alphabetical. Null for views in another order (Newest year,
+  // Recently added, Longest, number columns, Z-A, detail pages, Favorites).
+  function alphaPlan() {
+    const kind = preferences.kind;
+    const searching = Boolean(preferences.search.trim());
+    switch (screenType) {
+      case 'albums': {
+        const label = [sortedTitle, sortedArtist][preferences.albumSort];
+        return label ? { label, total: collection('albums').length } : null;
+      }
+      case 'songs':
+      case 'videos': {
+        const choice = preferences[screenType];
+        const column = (screenType === 'songs' ? SONG_COLUMNS : videoTableColumns)[choice.column];
+        if (!column || column.numeric || choice.descending) return null;
+        return { label: columnSortName(column), total: (screenType === 'songs' ? music : videos).length };
+      }
+      case 'movies':
+        return preferences.movieSort === 0 ? { label: sortedTitle, total: collection('movies').length } : null;
+      case 'audiobooks': {
+        const label = [sortedTitle, sortedAuthor][preferences.bookSort];
+        return label ? { label, total: collection('audiobooks').length } : null;
+      }
+      // A search lists name matches first, then groups holding a matching song.
+      case 'artists':
+      case 'genres':
+        return { label: sortedTitle, total: collection(screenType).length, ordered: !searching };
+      case 'shows':
+      case 'book-authors':
+      case 'book-genres':
+        return { label: sortedTitle, total: collection(screenType).length };
+      case 'folders':
+      case 'folder': {
+        const folder = screenType === 'folder' ? mounted?.item : null;
+        const total = folder ? folder.children?.size ?? 0
+          : topFolders(foldersFor(kind), null, { isVideo: kind === 'videos', docked: tilesUsePanel }).length;
+        return { label: folderSortName, total, ordered: !searching };
+      }
+      default:
+        return null;
+    }
+  }
+
+  // Shows, updates or removes the A-Z index for the current screen. The slot
+  // beside the list stays while the view is alphabetical and big enough, so
+  // typing a search never changes the list's width. Returns whether the slot
+  // came or went.
+  function syncAlpha() {
+    const list = screen?.alphaList || screen;
+    const plan = list?.viewport && list.scrollToIndex && list.listItems ? alphaPlan() : null;
+    const slot = Boolean(plan && plan.total >= ALPHA_MIN_ITEMS);
+    const changed = alphaSlot !== slot;
+    alphaSlot = slot;
+    if (slot) results.classList?.add?.('has-alpha-index');
+    else results.classList?.remove?.('has-alpha-index');
+    if (alpha && (!slot || alpha.viewport !== list.viewport)) {
+      alpha.destroy();
+      alpha = null;
+    }
+    if (!slot) return changed;
+    const settings = { items: list.listItems(), getLabel: plan.label, enabled: plan.ordered !== false };
+    if (alpha) alpha.update(settings);
+    else {
+      alpha = mountAlphaScrubber({
+        ...geometry, container: results, viewport: list.viewport,
+        scrollToIndex: list.scrollToIndex, topIndex: list.topIndex, ...settings,
+      });
+    }
+    return changed;
+  }
+
   // artChange: a folder rescan forgot some pictures; the screen refreshes
   // only the cards showing them (force rebuilds every card).
   function render(resetScroll = false, saved, force = false, artChange = null) {
@@ -1169,17 +1265,21 @@ export function renderComputer(host, {
     railView = null;
     const location = saved ?? restore;
     renderScreen(resetScroll, saved, force, artChange);
+    const indexSlotChanged = syncAlpha();
     // Measure and dock the rail before a saved pin comes back, so it returns
     // straight into the docked column.
     const wasDocked = musicPanel.isDocked();
     musicPanel.setRail(railView, screen?.viewport);
     // A saved spot (a return to the tab) was placed while the grid still had
-    // the full width; docking the rail changes the column count, so place it
-    // again in the narrower grid or the user lands rows above where they were.
-    if (musicPanel.isDocked() !== wasDocked && (searchingTiles() || (location && !resetScroll))) {
+    // the full width; docking the rail (or the A-Z index taking its slot)
+    // changes the column count, so place it again in the narrower grid or
+    // the user lands rows above where they were.
+    if ((musicPanel.isDocked() !== wasDocked || indexSlotChanged)
+      && (searchingTiles() || (location && !resetScroll))) {
       panelView = null;
       railView = null;
       renderScreen(resetScroll, location ?? screenLocation(), force, artChange);
+      syncAlpha();
       musicPanel.setRail(railView, screen?.viewport);
     }
     settlePanel();

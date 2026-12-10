@@ -1,6 +1,7 @@
 import { albumsOf, newestAlbums } from '../lib/computer-catalog.js';
 import { computerCover, computerCoverToken, mountAlbumPage } from './computer-albums.js';
 import { folderCoverSource, folderPlaybackEntries, mountFolderSongs, mountGroupedSongs } from './computer-browse.js';
+import { ALPHA_INDEX_WIDTH } from './computer-alpha-scrubber.js';
 
 // Below this results-area width the rail is dropped: tiles go full width and a
 // picked tile opens the full-area sheet with Close.
@@ -14,28 +15,32 @@ export const MOVIE_TILE_STRIDE = 156;
 // The tile grid's stable scrollbar gutter (base.css draws 10px scrollbars).
 export const DEFAULT_GUTTER = 10;
 const RECENT_LIMIT = 12;
+// Song-list spots remembered per tile (oldest dropped first).
+const PLACE_LIMIT = 200;
 const tileTypes = { albums: 'album', artists: 'artist', genres: 'genre', folders: 'folder' };
 
 const clamp = (low, value, high) => Math.min(high, Math.max(low, value));
 
-// The rail's minimum width: clamp(360px, 24%, 640px), or about 40% while the
-// large video is on, so the docked video fits the rail.
+// The rail's minimum width: 24% of the area less 48px, kept between 320px and
+// 580px (40px to 60px under the earlier clamp(360px, 24%, 640px), which left
+// the A-Z index no room), or about 40% while the large video is on, so the
+// docked video fits the rail.
 export function computerRailMinimum(width, large = false) {
-  return large ? clamp(480, width * 0.4, 1400) : clamp(360, width * 0.24, 640);
+  return large ? clamp(480, width * 0.4, 1400) : clamp(320, width * 0.24 - 48, 580);
 }
 
 // Splits the results area into a tile grid that holds a whole number of
-// columns (plus its scrollbar gutter, with no dead strip) and a rail that takes
-// all of the rest. Only the area width, the large-video switch, the gutter and
-// the tile stride change the answer, so picking or closing a tile never
-// reflows the grid.
+// columns (plus its scrollbar gutter and the A-Z index slot, `index`, with no
+// dead strip) and a rail that takes all of the rest. Only the area width, the
+// large-video switch, the gutter, the slot and the tile stride change the
+// answer, so picking or closing a tile never reflows the grid.
 export function computerRailGeometry(width, {
-  stride = MUSIC_TILE_STRIDE, gap = TILE_GAP, gutter = DEFAULT_GUTTER, large = false, railGap = RAIL_GAP,
+  stride = MUSIC_TILE_STRIDE, gap = TILE_GAP, gutter = DEFAULT_GUTTER, large = false, railGap = RAIL_GAP, index = 0,
 } = {}) {
   if (!(width >= RAIL_MIN_LAYOUT_WIDTH)) return null;
   const railMin = computerRailMinimum(width, large);
-  const columns = Math.max(1, Math.floor((width - railGap - railMin - gutter + gap) / stride));
-  const grid = columns * stride - gap + gutter;
+  const columns = Math.max(1, Math.floor((width - railGap - railMin - gutter - index + gap) / stride));
+  const grid = columns * stride - gap + gutter + index;
   return { columns, grid, rail: width - grid - railGap, railMin };
 }
 
@@ -122,7 +127,7 @@ function overviewArtToken(data) {
 
 export function mountComputerMusicPanel(layout, {
   find, getScreen, play, loadImage, currentId, technical, offline, onOffline, onRescanFolder, windowOptions,
-  nowPlaying, overview, onDockChange,
+  nowPlaying, overview, onDockChange, places = new Map(),
 }) {
   const { doc, win, ResizeObserver = win?.ResizeObserver } = windowOptions;
   const panel = doc.createElement('section');
@@ -175,6 +180,22 @@ export function mountComputerMusicPanel(layout, {
   let railRight = null;
   let restoreRescanFocus = false;
   const parents = [];
+  // Issue #6: the song list of every folder, album, artist or genre keeps the
+  // spot the user left it at, so going from one tile to another and back (or
+  // to another tab and back) never resets a list to its top. The Computer tab
+  // hands the same map back on its next mount.
+  let shownType = null;
+  function placeKey(type, node) {
+    return type && node?.key != null ? `${type}:${node.key}` : '';
+  }
+  function rememberPlace() {
+    const key = placeKey(shownType, item);
+    const viewport = details?.viewport;
+    if (!key || !viewport) return;
+    places.delete(key);
+    places.set(key, { top: details.position?.() ?? viewport.scrollTop ?? 0, panelTop: panel.scrollTop || 0 });
+    while (places.size > PLACE_LIMIT) places.delete(places.keys().next().value);
+  }
   let pointerPlayback;
   let secondPress = false;
   let suppressNextDblclick = false;
@@ -264,6 +285,9 @@ export function mountComputerMusicPanel(layout, {
     const large = app?.classList.contains('video-large') === true;
     const geometry = nextDocked ? computerRailGeometry(width, {
       stride: railView === 'movies' ? MOVIE_TILE_STRIDE : MUSIC_TILE_STRIDE, gutter: gutterWidth(), large,
+      // The docked grid always keeps the A-Z slot, so the split never moves
+      // when the index comes or goes (a sort or a search).
+      index: ALPHA_INDEX_WIDTH,
     }) : null;
     const key = geometry ? `${railView === 'movies' ? 'movies' : 'music'}:${geometry.grid}:${geometry.rail}` : '';
     if (key !== geometryKey) {
@@ -344,10 +368,15 @@ export function mountComputerMusicPanel(layout, {
 
   function show(next, saved, type = selection?.type ?? following?.type) {
     const focusedHeaderControl = header.contains(doc.activeElement) ? doc.activeElement : null;
+    rememberPlace();
+    // A list shown again (pinned, or followed while it plays) comes back
+    // where it was left.
+    if (saved === undefined) saved = places.get(placeKey(type, next));
     panel.append(header);
     details?.destroy();
     recentCards.clear();
     item = next;
+    shownType = type;
     panel.classList.remove('is-overview');
     panel.classList.toggle('is-following', !selection);
     panel.setAttribute('aria-label', selection ? `Songs in ${item.title}` : `Now playing from ${item.title}`);
@@ -397,11 +426,13 @@ export function mountComputerMusicPanel(layout, {
   // The rail's resting page when nothing is pinned or playing: library counts
   // and the most recently added albums.
   function showOverview(data) {
+    rememberPlace();
     panel.append(header);
     details?.destroy();
     recentCards.clear();
     shownArtToken = overviewArtToken(data);
     item = null;
+    shownType = null;
     following = null;
     parents.length = 0;
     backButton.hidden = true;
@@ -498,12 +529,14 @@ export function mountComputerMusicPanel(layout, {
   }
 
   function hide() {
+    rememberPlace();
     idleKey = null;
     idleData = null;
     recentCards.clear();
     shownArtToken = '';
     following = null;
     item = null;
+    shownType = null;
     parents.length = 0;
     panel.append(header);
     details?.destroy();
@@ -543,8 +576,10 @@ export function mountComputerMusicPanel(layout, {
     }
     if (!selection) return;
     restoreRescanFocus = false;
+    rememberPlace();
     const { key, index, origin } = selection;
     selection = item = null;
+    shownType = null;
     parents.length = 0;
     panel.append(header);
     details?.destroy();
@@ -614,6 +649,7 @@ export function mountComputerMusicPanel(layout, {
   // Plain data describing the pinned tile (drilled-in subfolders and scroll
   // spots), so the Computer tab can pin it again after a tab switch.
   function snapshot() {
+    rememberPlace();
     if (!selection || !item) return null;
     const path = [];
     let node = item;

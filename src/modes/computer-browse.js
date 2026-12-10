@@ -615,6 +615,8 @@ export function mountFolderBrowser(host, tree, folder, {
       : playFolderRow(play, entries, index, currentFolder),
   });
   const screen = {
+    // The folder cards carry the A-Z index; the file table below keeps its own order.
+    alphaList: grid,
     focus: () => back ? back.focus() : (grid.viewport.hidden ? table : grid).focus(0),
     captureAnchor: (preferredKey) => grid.captureAnchor?.(preferredKey),
     markPlaying: table.markPlaying,

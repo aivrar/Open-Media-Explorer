@@ -711,6 +711,22 @@ playing track changes while you are away. If the list got shorter in the
 meantime, the view settles on the nearest place that still exists. Back,
 Escape and keyboard navigation work as before.
 
+Each folder, album, artist and genre song list in the right-hand panel also
+keeps its own place. Open another tile, close the panel, or switch to another
+tab and back, and the list returns to where you left it. The app keeps the 200
+most recently saved lists while it is open.
+
+Large lists show a slim **A-Z index** beside them: **#** for numbers and
+symbols, then **A** to **Z**. It appears for 24 or more items sorted
+alphabetically, in Music (Songs, Albums, Artists, Genres, Folders), Videos (All
+videos, Movies, Shows, Folders) and Audiobooks (Books, Authors, Genres,
+Folders). Click a letter to jump, or drag along the index to scrub; the
+highlighted letter follows as you scroll. With a letter focused, **Up** and
+**Down** move to the next letter that has items, and **Home** and **End** go to
+the first and last. A leading "The " is ignored, as in the sort order. The index
+steps aside in other sort orders and in search results for Artists, Music
+Genres and Folders. In Folders it covers the folder tiles, not the file list.
+
 ## Now Playing
 
 **Now Playing** shows whatever plays now, large: the station or item picture
@@ -750,6 +766,11 @@ the picture, and the next track starts again on its first picture.
 The information beside the cover is centered top to bottom, whether one, two
 or all three of its parts are shown. In a short window the Wikipedia box gets
 smaller first.
+
+When you open the tab, the Wikipedia box keeps its room while the entry loads,
+so the page does not jump, unless the last lookup had nothing to show. If no
+article is found, that room can stay blank until the track changes. With
+**About (Wikipedia)** off, it takes no room.
 
 The large sound meter has 16 styles, such as Classic LED, Analog VU needle,
 Stereo Rails, Arc Gauge, Dot Matrix and Waterfall. The **Customize sound

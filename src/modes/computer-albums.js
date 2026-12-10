@@ -235,6 +235,10 @@ export function mountComputerCards(host, {
     focusTile: windowed.focusKey,
     anchorTile: windowed.anchorRow,
     focusedRow: windowed.focusedRow,
+    // For the A-Z index (computer-alpha-scrubber.js).
+    listItems: () => items,
+    scrollToIndex: windowed.scrollToIndex,
+    topIndex: windowed.topIndex,
     // With reuse, cards whose item looks the same (sameItem) and whose picture
     // was not forgotten (a folder rescan) stay mounted, so a live refresh does
     // not reload every picture on screen.

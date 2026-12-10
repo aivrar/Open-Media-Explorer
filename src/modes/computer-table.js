@@ -351,6 +351,14 @@ export function mountComputerTable(host, {
     captureAnchor: windowed.captureAnchor,
     focusedRow: windowed.focusedRow,
     focus: windowed.focus,
+    // For the A-Z index (computer-alpha-scrubber.js): data rows only, so the
+    // inline header and folder rows above them are skipped.
+    listItems: () => data,
+    scrollToIndex: (index) => windowed.scrollToIndex(index + leading.length),
+    topIndex(top) {
+      const index = windowed.topIndex(top);
+      return index < 0 ? -1 : Math.max(0, index - leading.length);
+    },
     update(next, sort, scrollTop, restoreFocus, before = [], reuse = false) {
       data = next;
       leading = inlineHeader && data.length ? [...before, { header: true }] : before;

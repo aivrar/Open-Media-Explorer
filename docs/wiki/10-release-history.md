@@ -4,6 +4,22 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.44 (2026-12-09)
+
+**Per-List Scroll Memory and a Steady Now Playing Layout (Issue #6):** every folder, album, artist
+and genre song list in the docked right-hand Computer panel now remembers its exact scroll position
+(the 200 most recently saved lists, while the app is open) when you switch tiles, close and reopen,
+or switch primary tabs, with safe clamping if a list shrinks. Now Playing no longer jumps about
+124 px when the Wikipedia card finishes loading some 300-450 ms after the tab opens: its space is
+reserved from the start, and it takes none when summaries are off or do not apply.
+
+**Vertical A-Z Index and a Slimmer Right-Hand Panel (Discussion #8):** a slim `#` / `A`-`Z` index
+beside alphabetical local Computer views of 24 or more items (Music, Videos and Audiobooks), with
+click to jump, drag to scrub with a floating letter badge, a live current letter, grouping that
+matches the sort order and Arrow, Home and End keys. The docked panel's minimum width is 40-60 px
+narrower, and the grid keeps a 24 px index slot so sorting and searching do not reflow it.
+[Release notes](../RELEASE_NOTES_0.2.44.md)
+
 ## v0.2.43 (2026-12-09)
 
 **Computer Tab Exact Scroll & Location Preservation Across Tab Switches (Issue #6):** fixed the

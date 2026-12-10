@@ -215,12 +215,12 @@ test('rail geometry snaps the grid to whole tile columns with no dead strip at c
   assert.equal(MUSIC_TILE_STRIDE, 156 + TILE_GAP);
   assert.equal(MOVIE_TILE_STRIDE, 144 + TILE_GAP);
   const expected = {
-    1024: { columns: 3, grid: 502, rail: 510 },
+    1024: { columns: 4, grid: 670, rail: 342 },
     1280: { columns: 5, grid: 838, rail: 430 },
     1440: { columns: 6, grid: 1006, rail: 422 },
     1920: { columns: 8, grid: 1342, rail: 566 },
     2560: { columns: 11, grid: 1846, rail: 702 },
-    3840: { columns: 18, grid: 3022, rail: 806 },
+    3840: { columns: 19, grid: 3190, rail: 638 },
   };
   for (const [key, want] of Object.entries(expected)) {
     const width = Number(key);
@@ -235,7 +235,7 @@ test('rail geometry snaps the grid to whole tile columns with no dead strip at c
     assert.equal(geometry.grid + RAIL_GAP + geometry.rail, width);
     assert.ok(geometry.rail >= geometry.railMin, `rail minimum at ${width}`);
     assert.ok(geometry.rail < geometry.railMin + MUSIC_TILE_STRIDE, `no spare column at ${width}`);
-    assert.equal(geometry.railMin, Math.min(640, Math.max(360, width * 0.24)));
+    assert.equal(geometry.railMin, Math.min(580, Math.max(320, width * 0.24 - 48)));
     // Same inputs, same answer: only a resize can change the split.
     assert.deepEqual(computerRailGeometry(width), geometry);
   }
@@ -272,9 +272,9 @@ test('the docked rail keeps the grid width through pin, swap, Close and Escape',
   assert.ok(layout.classList.contains('has-docked-rail'));
   assert.equal(layout.classList.contains('is-music-panel-compact'), false);
   assert.equal(layout.dataset.rail, 'music');
-  assert.equal(layout.style['--computer-grid-w'], '1342px');
-  assert.equal(layout.style['--computer-rail-w'], '566px');
-  assert.equal(app.style['--computer-rail-w'], '566px');
+  assert.equal(layout.style['--computer-grid-w'], '1366px');
+  assert.equal(layout.style['--computer-rail-w'], '542px');
+  assert.equal(app.style['--computer-rail-w'], '542px');
   assert.equal(app.style['--computer-rail-right'], '20px');
   assert.equal(panel.hidden, false, 'the rail is never empty');
 
@@ -312,12 +312,12 @@ test('the docked rail keeps the grid width through pin, swap, Close and Escape',
   // Only a resize or the Large video switch moves the split.
   app.classList.add('video-large');
   size(1920);
-  assert.equal(layout.style['--computer-grid-w'], '1006px');
-  assert.equal(app.style['--computer-rail-w'], '902px');
+  assert.equal(layout.style['--computer-grid-w'], '1030px');
+  assert.equal(app.style['--computer-rail-w'], '878px');
   app.classList.remove('video-large');
   size(2560);
-  assert.equal(layout.style['--computer-grid-w'], '1846px');
-  assert.equal(app.style['--computer-rail-w'], '702px');
+  assert.equal(layout.style['--computer-grid-w'], '1870px');
+  assert.equal(app.style['--computer-rail-w'], '678px');
 });
 
 test('the rail shows the pinned tile, then the playing album, then the overview', (t) => {
@@ -408,7 +408,7 @@ test('search keeps the docked rail and its pin; the narrow layout keeps the sear
   event(cardTitled(host, 'Album 3'));
   searchFor(host, 'Search music', 'album 3');
   assert.ok(layout.classList.contains('has-docked-rail'));
-  assert.equal(layout.style['--computer-grid-w'], '1342px');
+  assert.equal(layout.style['--computer-grid-w'], '1366px');
   assert.equal(regions(host, 'Songs in Album 3'), panel, 'the pin survives typing');
   searchFor(host, 'Search music', 'album');
   const card = cardTitled(host, 'Album 6');
@@ -724,8 +724,8 @@ test('Movies share the stride-snapped rail and show an overview when nothing is 
   event(text(host, 'Videos 2'));
   select(host, 'Video view', 'movies');
   assert.equal(layout.dataset.rail, 'movies');
-  assert.equal(layout.style['--computer-grid-w'], '1402px');
-  assert.equal(app.style['--computer-rail-w'], '506px');
+  assert.equal(layout.style['--computer-grid-w'], '1426px');
+  assert.equal(app.style['--computer-rail-w'], '482px');
   assert.ok(klass(host, 'computer-music-panel').hidden);
   const side = labelled(host, 'Movie details');
   assert.ok(text(side, 'Your movies'));
@@ -762,7 +762,7 @@ test('an unpinned music overview updates as the library changes', (t) => {
 test('leaving Computer disconnects the rail observer and clears the rail values', (t) => {
   const { app, observers, size, emit } = setup(t, library12());
   size(1920);
-  assert.equal(app.style['--computer-rail-w'], '566px');
+  assert.equal(app.style['--computer-rail-w'], '542px');
   emit('mode-change', 'library');
   assert.equal(observers.size, 0);
   assert.equal(app.style['--computer-rail-w'], '');
@@ -1197,16 +1197,72 @@ test('Issue #6: a pinned tile and the Movies grid come back on the exact spot af
   }
 });
 
+// Issue #6 (after v0.2.43): "you can go from a folder in Computer to another
+// folder and the media moves (usually resets to the top moving from folder to
+// folder)". In Chromium the grid stayed put, but the docked song list of the
+// tile opened again started at its top instead of where it was left.
+test('Issue #6: a tile opened again brings its song list back where it was left, also after a tab switch', (t) => {
+  const items = Array.from({ length: 6 * 40 }, (_, index) => audio(`Song ${index}`, {
+    album: `Album ${Math.floor(index / 40)}`, track: (index % 40) + 1,
+    rel: `Album ${Math.floor(index / 40)}/${String(index % 40).padStart(2, '0')}.flac`, mtime: index + 1,
+  }));
+  const { doc, host, emit, size, observerFor, mount, appState } = setup(t, items);
+  size(1440);
+  trackDockedWidth(doc, host, 1440);
+  const albums = () => regions(host, 'Albums');
+  observerFor(albums()).resize();
+  const gridTop = albums().scrollTop;
+  const tracks = () => labelled(host, 'Album tracks');
+  const open = (title) => {
+    event(cardTitled(albums(), title));
+    assert.equal(regions(host, `Songs in ${title}`), klass(host, 'computer-music-panel'));
+  };
+  const scrollTracks = (top) => {
+    tracks().scrollTop = top;
+    event(tracks(), 'scroll');
+  };
+
+  open('Album 1');
+  scrollTracks(20 * 36 + 7);
+  // A song plays from it, as the reporter had.
+  appState.currentItem = { id: 'computer:Song 62' };
+  emit('current-item', appState.currentItem);
+  open('Album 2');
+  assert.equal(tracks().scrollTop, 0, 'a tile opened for the first time starts at its top');
+  scrollTracks(5 * 36);
+  open('Album 1');
+  assert.equal(tracks().scrollTop, 20 * 36 + 7, 'back on Album 1, the list is where it was left');
+  open('Album 2');
+  assert.equal(tracks().scrollTop, 5 * 36, 'Album 2 kept its own spot');
+  assert.equal(albums().scrollTop, gridTop, 'the grid never moves');
+
+  // Close and open again, and a tab switch in between.
+  event(text(host, 'Close'));
+  open('Album 2');
+  assert.equal(tracks().scrollTop, 5 * 36);
+  for (const tab of ['now-playing', 'library']) {
+    emit('mode-change', tab);
+    mount();
+    assert.equal(tracks().scrollTop, 5 * 36, `the pinned list comes back after ${tab}`);
+  }
+  open('Album 1');
+  assert.equal(tracks().scrollTop, 20 * 36 + 7, 'the spots survive the tab switch');
+  assert.equal(albums().scrollTop, gridTop);
+});
+
 test('rail files are ASCII with consistent line endings and no trailing spaces', () => {
-  for (const path of ['src/modes/computer-music-panel.js', 'src/modes/computer-window.js', 'tests/computer-docked-rail.test.js']) {
+  for (const path of [
+    'src/modes/computer-music-panel.js', 'src/modes/computer-window.js', 'src/modes/computer-alpha-scrubber.js',
+    'tests/computer-docked-rail.test.js', 'tests/computer-alpha-scrubber.test.js',
+  ]) {
     const source = read(path);
     assert.doesNotMatch(source, /[^\x00-\x7f]/, `${path} is ASCII`);
     assert.doesNotMatch(source, /[ \t]+\r?$/m, `${path} has no trailing whitespace`);
   }
   for (const path of [
     'src/modes/computer-music-panel.js', 'src/modes/computer.js', 'src/modes/computer-browse.js',
-    'src/modes/computer-window.js', 'src/styles/computer.css', 'tests/computer-docked-rail.test.js',
-    'tests/computer-browser.test.js',
+    'src/modes/computer-window.js', 'src/modes/computer-alpha-scrubber.js', 'src/styles/computer.css',
+    'tests/computer-docked-rail.test.js', 'tests/computer-alpha-scrubber.test.js', 'tests/computer-browser.test.js',
   ]) {
     const source = read(path);
     const crlf = (source.match(/\r\n/g) || []).length;

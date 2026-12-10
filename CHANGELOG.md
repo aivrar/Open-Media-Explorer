@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.44 - 2026-12-09
+
+Release focused on **per-list scroll memory in the Computer right-hand panel** and a **steady Now Playing layout** (Issue #6), plus a **vertical A-Z index** for large local libraries (Discussion #8).
+
+### Computer Tab -- Per-List Scroll Memory in the Right-Hand Panel (Issue #6)
+- **Every song list keeps its spot (`src/modes/computer-music-panel.js`, `computer.js`, `computer-window.js`):** Each folder, album, artist and genre song list in the docked right-hand panel now remembers its exact scroll position when you go from one tile to another, close and reopen it, or switch between primary tabs (Computer, Now Playing, Library and the rest). The 200 most recently saved lists are kept while the app is open, and a list that got shorter is clamped safely.
+
+### Now Playing -- Steady Layout While the Wikipedia Card Loads (Issue #6)
+- **No more jump after opening the tab (`src/modes/now-playing.js`, `src/styles/now-playing.css`):** Fixed the vertical jump (about 124 px) when the Wikipedia card finished loading some 300-450 ms after Now Playing opened. The card's space is now reserved, unseen, as soon as the tab is built, unless the last lookup had nothing to show. If no article is found, the space stays blank until the track changes.
+- **Hidden means hidden:** The card takes no space when Wikipedia summaries are off or do not apply, including in wide layouts.
+
+### Computer Tab -- Vertical A-Z Index (Discussion #8)
+- **New `#` / `A`-`Z` index (`src/modes/computer-alpha-scrubber.js`):** A slim vertical index sits beside local Computer views of 24 or more items sorted alphabetically: Music Songs, Albums, Artists, Genres and Folders; Videos All videos, Movies, Shows and Folders; Audiobooks Books, Authors, Genres and Folders. In Folders it covers the folder tiles; the file list keeps its own order.
+- **Click, drag or keyboard:** Click a letter to jump, or drag along the index with a floating letter badge. The current letter stays highlighted as you scroll or resize. Up, Down, Home and End move between letters that have items, and focusing a letter does not scroll the page.
+- **Matches the sort order:** Letters are grouped with the same collator the views sort by, so the AE ligature falls under A, the sharp s under S, and a leading "The " is skipped.
+- **Slimmer right-hand panel:** The docked panel's minimum width is 40-60 px narrower, and the docked grid always keeps a 24 px slot for the index, so it keeps full card columns and does not reflow when you sort or search.
+
 ## 0.2.43 - 2026-12-09
 
 Release focused on **Computer Tab Exact Scroll & Location Preservation Across Tab Switches** (Issue #6).

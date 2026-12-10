@@ -32,6 +32,11 @@ export function mountComputerWindow(viewport, list, {
   let horizontal = false;
   const position = () => viewport[horizontal ? 'scrollLeft' : 'scrollTop'] || 0;
   const scrollTo = (top) => { viewport[horizontal ? 'scrollLeft' : 'scrollTop'] = top; };
+  // The same end computerAnchorTop uses. The sticky header is in the scroll
+  // height and is taken back out of extent, so it cancels; a card grid's
+  // trailing gap is columnGap. A saved place is not clamped here: a missing
+  // anchor keeps its pixel offset, and a short list may restore a few pixels.
+  const scrollLimit = () => Math.max(0, Math.ceil(count / columns) * step - columnGap - extent);
   let active = -1;
   let frame = null;
   let focused = false;
@@ -282,6 +287,15 @@ export function mountComputerWindow(viewport, list, {
             ? Math.max(0, Math.min(rowTop - restoreFocus.anchorOffset, Math.max(0, scrollSize - extent)))
             : computerAnchorTop(rowTop, restoreFocus.anchorOffset, step - columnGap, extent, scrollSize);
         }
+        // The anchored row is gone: keep the saved pixels. The next restore
+        // that finds a row clamps them, and the browser clamps the rest.
+      } else if (restoreFocus == null) {
+        const limit = scrollLimit();
+        const numeric = Math.max(0, Number(top) || 0);
+        // A few pixels past the end are still that list's place (a short
+        // list never scrolls, and the saved number has to come back).
+        // Anything further, a list that lost whole rows, stops on the last one.
+        targetTop = numeric <= limit + 16 ? numeric : limit;
       }
       scrollTo(targetTop);
       draw(matching < 0 ? previous : matching);
@@ -296,6 +310,26 @@ export function mountComputerWindow(viewport, list, {
       const visible = row && start < offset + extent && start + step - columnGap > offset;
       const control = visible ? (row.focusNode || row.node) : viewport;
       control.focus({ preventScroll: true });
+    },
+    // Puts the row holding `index` at the top and draws it at once, rows
+    // not mounted yet included. The offset stops at the end of the list, so
+    // the last rows and a list shorter than the viewport cannot scroll past
+    // it. Returns the new offset, or null for a sideways strip or a bad index.
+    scrollToIndex(index) {
+      measureSize();
+      if (horizontal || !(step > 0) || !(index >= 0 && index < count)) return null;
+      const top = Math.floor(index / columns) * step;
+      // Stop on the last row the viewport can actually reach. A later restore
+      // then saves that stopped place, not a row past the end of the list.
+      scrollTo(Math.max(0, Math.min(top, scrollLimit())));
+      draw(index);
+      return position();
+    },
+    // The first item of the row at the top edge (a row more than half above
+    // the edge counts as gone), or -1.
+    topIndex(top = position()) {
+      if (horizontal || !(step > 0) || !count) return -1;
+      return Math.min(count - 1, Math.floor((Math.max(0, top) + step / 2) / step) * columns);
     },
     forEachRow(fn) { nodes.forEach(fn); },
     focus,

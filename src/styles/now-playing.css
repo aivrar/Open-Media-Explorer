@@ -890,6 +890,8 @@
 }
 
 .np-wiki[hidden] { display: none; }
+/* Issue #6: the space is held, unseen, while a fresh view's entry loads. */
+.np-wiki.is-pending { visibility: hidden; }
 .np-wiki {
   min-width: 0;
   max-width: clamp(320px, 56cqw, 1200px);
@@ -1107,6 +1109,9 @@
     display: flex;
     flex-direction: column;
   }
+  /* The flex rule above is as specific as .np-wiki[hidden] and comes later,
+     so a disabled or inapplicable card would keep an empty line. Hidden wins. */
+  .np-info > .np-wiki[hidden] { display: none; }
   .np-wiki > * { flex: 0 0 auto; }
   .np-wiki > .np-wiki-body {
     flex: 0 1 auto;

@@ -484,6 +484,13 @@ function defaultDeps() {
   };
 }
 
+// Issue #6: whether the last track's Wikipedia box was showing an entry (most
+// tracks have one). The tab is rebuilt on every visit, so a fresh view uses
+// this to keep the box's space while the entry for a new track loads, as it
+// does when the tab stays open, instead of growing when the entry arrives and
+// pushing everything up.
+let wikiWasShown = true;
+
 /**
  * Build the tab into `host`. Every dependency can be replaced (tests).
  * Returns { root, refresh, destroy, ... }; destroy leaves nothing behind.
@@ -1142,6 +1149,10 @@ export function mountNowPlaying(host, options = {}) {
   let wikiTopic = null;
   let wikiShowing = false;
   let wikiChosen = false;
+  // The box holds its space (unseen) while a fresh view's entry loads;
+  // wikiHeldKey: the entry it was held for.
+  let wikiPending = false;
+  let wikiHeldKey = '';
   let wikiEdit = null;
   let wikiPrefill = null; // a summary already checked by Save, shown without a second request
   let wikiMenuOutsideStop = null;
@@ -1179,11 +1190,13 @@ export function mountNowPlaying(host, options = {}) {
   /** Menu button, menu items, body and credit for the card's current state. */
   function syncWikiChrome() {
     const editing = Boolean(wikiEdit);
-    wikiMenuBtn.hidden = !wikiShowing || editing;
+    // Held space keeps the button's room too (it cannot be seen or reached).
+    wikiMenuBtn.hidden = (!wikiShowing && !wikiPending) || editing;
     if (wikiMenuBtn.hidden) closeWikiMenu();
     wikiResetItem.hidden = !wikiTopic?.override;
-    wikiBody.hidden = !wikiShowing;
-    wikiCredit.hidden = !wikiShowing;
+    wikiBody.hidden = !wikiShowing && !wikiPending;
+    wikiCredit.hidden = !wikiShowing && !wikiPending;
+    wiki.classList.toggle('is-pending', wikiPending);
     setText(wikiCredit, wikiChosen ? NOW_PLAYING_WIKI_TEXT.creditChosen : NOW_PLAYING_WIKI_TEXT.credit);
     wiki.classList.toggle('is-editing', editing);
     wiki.classList.toggle('is-chosen', wikiShowing && wikiChosen);
@@ -1192,6 +1205,8 @@ export function mountNowPlaying(host, options = {}) {
   function emptyWiki() {
     wikiShowing = false;
     wikiChosen = false;
+    wikiPending = false;
+    wikiHeldKey = '';
     wikiBody.replaceChildren();
     if (wikiEdit) {
       // The editor stays open (it was opened for a topic with no entry).
@@ -1208,7 +1223,13 @@ export function mountNowPlaying(host, options = {}) {
   // Fades out like the video dock (240 ms, 260 ms fallback timer) instead of
   // jolting the layout; at once with reduced motion or when asked.
   function hideWiki(smooth = true) {
-    if (!smooth || wiki.hidden || reducedMotion() || wikiEdit) {
+    // Leaving the tab is not a track without an entry.
+    if (!destroyed) wikiWasShown = false;
+    // No entry for the track the space was held for: the space stays, unseen,
+    // until the track changes, so opening the tab never moves anything.
+    if (wikiPending && !destroyed && wikiHeldKey && wikiState.key === wikiHeldKey) return;
+    // Nothing was drawn in a held space, so it goes at once.
+    if (!smooth || wiki.hidden || wikiPending || reducedMotion() || wikiEdit) {
       stopWikiLeaving?.();
       emptyWiki();
       return;
@@ -1253,6 +1274,18 @@ export function mountNowPlaying(host, options = {}) {
     wikiBody.scrollTop = 0;
     wikiShowing = true;
     wikiChosen = Boolean(chosen);
+    wikiPending = false;
+    wikiHeldKey = '';
+    wikiWasShown = true;
+    wiki.hidden = false;
+    syncWikiChrome();
+  }
+
+  function holdWikiSpace(topic) {
+    wikiPending = true;
+    wikiHeldKey = topic.fetchKey;
+    setText(wikiHeading, `About ${topic.spec?.subject || ''}`);
+    wikiBody.replaceChildren();
     wiki.hidden = false;
     syncWikiChrome();
   }
@@ -1292,6 +1325,7 @@ export function mountNowPlaying(host, options = {}) {
       return;
     }
     wikiPrefill = null;
+    if (wiki.hidden && wikiWasShown && !wikiEdit) holdWikiSpace(topic);
     const controller = new AbortController();
     const mine = { key: topic.fetchKey, abort: controller };
     wikiState = mine;
@@ -1420,6 +1454,9 @@ export function mountNowPlaying(host, options = {}) {
     if (!wikiTopic) wikiTopic = topic;
     closeWikiMenu();
     stopWikiLeaving?.();
+    // The editor is shown, so a held (unseen) space becomes a visible box.
+    wikiPending = false;
+    wikiHeldKey = '';
     wikiEdit?.abort?.abort();
     wikiEdit = { key: topic.key, subject: topic.subject, abort: null, returnTo };
     wikiInput.value = topic.override?.url || '';

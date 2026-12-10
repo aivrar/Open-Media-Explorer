@@ -922,6 +922,104 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 .computer-results-layout.has-docked-rail { gap: 12px; }
 .has-docked-rail[data-rail="music"] > .computer-results { flex: 0 0 var(--computer-grid-w); }
 
+/* A-Z index (computer-alpha-scrubber.js): a slim column just right of the
+   list's scrollbar, never over cards or the scrollbar. The slot is
+   --computer-alpha-w wide (ALPHA_INDEX_WIDTH); a docked grid always keeps it,
+   so the grid and rail widths never move when the index comes or goes. */
+.computer-results {
+  position: relative;
+  --computer-alpha-w: 24px;
+}
+:is(.computer-results.has-alpha-index, .has-docked-rail > .computer-results) > .computer-viewport,
+:is(.computer-results.has-alpha-index, .has-docked-rail > .computer-results) > .computer-album-page > .computer-album-scroll,
+:is(.computer-results.has-alpha-index, .has-docked-rail > .computer-results) > .computer-movies > .computer-viewport {
+  margin-right: var(--computer-alpha-w);
+}
+.computer-alpha-index {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: var(--computer-alpha-w);
+  padding: 2px 0 2px 3px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.computer-alpha-index[hidden] { display: none; }
+.computer-alpha-index.is-too-short { visibility: hidden; }
+.computer-alpha-letters {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  /* Tall lists: the letters stop growing and sit centred beside the list. */
+  max-height: 560px;
+  margin-block: auto;
+  border-radius: 999px;
+  transition: background-color 120ms ease-out;
+}
+.computer-alpha-index:hover .computer-alpha-letters,
+.computer-alpha-index.is-scrubbing .computer-alpha-letters {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.computer-alpha-letter {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--text-dim);
+  font: 650 10px/1 var(--font-sans);
+  cursor: pointer;
+}
+.computer-alpha-letter:hover { color: var(--text); }
+.computer-alpha-letter.is-empty { color: var(--text-mute); opacity: 0.45; }
+.computer-alpha-letter.is-active { background: var(--accent); color: var(--accent-contrast); }
+.computer-alpha-letter:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Short lists of letters: every other one becomes a dot, spacing unchanged. */
+.computer-alpha-index.is-compact .computer-alpha-letter:nth-child(even) { font-size: 0; }
+.computer-alpha-index.is-compact .computer-alpha-letter:nth-child(even)::before {
+  content: '';
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.computer-alpha-callout {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 10px);
+  display: grid;
+  place-items: center;
+  min-width: 46px;
+  height: 46px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--bg-elev-2);
+  box-shadow: var(--shadow-2);
+  color: var(--text);
+  font: 650 24px/1 var(--font-sans);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.computer-alpha-callout[hidden] { display: none; }
+@media (forced-colors: active) {
+  .computer-alpha-letter { color: ButtonText; }
+  .computer-alpha-letter.is-empty { color: GrayText; opacity: 1; }
+  .computer-alpha-letter.is-active { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .computer-alpha-callout { border-color: CanvasText; }
+}
+
 /* Narrow sheet (the default when the rail is not docked). */
 .computer-music-panel {
   position: absolute;
