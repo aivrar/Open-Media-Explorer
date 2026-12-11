@@ -39,7 +39,7 @@ test('the About page and the wiki name the new formats; the backend fetches noth
   const about = await read('src/modes/about.js');
   assert.match(about, /Import your own M3U, M3U8, PLS, XSPF, JSON or CSV channel lists/);
   const wiki = await read('docs/wiki/02-using-the-application.md');
-  assert.match(wiki, /\(M3U, PLS, XSPF, JSON or CSV\)/);
+  assert.match(wiki, /\(M3U, PLS, XSPF, JSON, CSV or a `\.cue` cue sheet\)/);
   assert.match(wiki, /A JSON or CSV list needs a `url` for each station/);
   const tables = await read('worldmedia_playlist_tables.py');
   assert.doesNotMatch(tables, /urlopen|requests|BoundedFetcher|SafeConnector|http\.client/);
