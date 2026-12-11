@@ -1,4 +1,5 @@
 import { albumsOf, newestAlbums } from '../lib/computer-catalog.js';
+import { attachCollectionDrag } from '../lib/computer-selection.js';
 import { computerCover, computerCoverToken, mountAlbumPage } from './computer-albums.js';
 import { folderCoverSource, folderPlaybackEntries, mountFolderSongs, mountGroupedSongs } from './computer-browse.js';
 import { ALPHA_INDEX_WIDTH } from './computer-alpha-scrubber.js';
@@ -598,6 +599,7 @@ export function mountComputerMusicPanel(layout, {
         artist.className = 'computer-rail-card-artist';
         artist.textContent = album.artist || '';
         card.append(tile, name, artist);
+        attachCollectionDrag(card, () => album);
         entry.append(card);
         list.append(entry);
       }

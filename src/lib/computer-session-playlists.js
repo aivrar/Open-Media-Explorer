@@ -4,6 +4,8 @@
  * This module does not import state.js or the player.
  */
 
+import { reorderKeyedList } from './computer-selection.js';
+
 const MAX_NAME = 80;
 
 let lists = [];
@@ -81,10 +83,13 @@ function normalizeItem(item, key) {
   return stored;
 }
 
-function takeItems(items) {
+function takeItems(items, existing = []) {
+  const occupied = new Set(existing.map((item) => item.key));
   const stored = [];
   for (const item of items || []) {
-    const next = normalizeItem(item, `i-${itemSeq++}`);
+    let key = `i-${itemSeq++}`;
+    while (occupied.has(key)) key = `i-${itemSeq++}`;
+    const next = normalizeItem(item, key);
     if (next) stored.push(next);
   }
   return stored;
@@ -240,7 +245,7 @@ export function addComputerSessionPlaylistItems(id, items) {
   const playlist = computerSessionPlaylist(id);
   if (!playlist) return null;
   const size = playlist.items.length;
-  for (const item of takeItems(items)) playlist.items.push(item);
+  for (const item of takeItems(items, playlist.items)) playlist.items.push(item);
   return commit(playlist.locked, () => { playlist.items.length = size; }) ? playlist : null;
 }
 
@@ -265,6 +270,40 @@ export function moveComputerSessionPlaylistItem(id, from, to) {
     items.splice(to, 1);
     items.splice(from, 0, item);
   }) ? playlist : null;
+}
+
+export function removeComputerSessionPlaylistItems(id, keys) {
+  const playlist = computerSessionPlaylist(id);
+  if (!playlist) return null;
+  const wanted = new Set((keys || []).filter((key) => typeof key === 'string'));
+  if (!wanted.size) return playlist;
+  const previous = playlist.items;
+  const next = previous.filter((item) => !wanted.has(item.key));
+  if (next.length === previous.length) return playlist;
+  playlist.items = next;
+  return commit(playlist.locked, () => { playlist.items = previous; }) ? playlist : null;
+}
+
+/** Move the named rows as one block. `toIndex` is an insert-before index in the original list. */
+export function reorderComputerSessionPlaylistItems(id, keys, toIndex) {
+  const playlist = computerSessionPlaylist(id);
+  if (!playlist) return null;
+  const { items, changed } = reorderKeyedList(playlist.items, (item) => item.key, keys, toIndex);
+  if (!changed) return playlist;
+  const previous = playlist.items;
+  playlist.items = items;
+  return commit(playlist.locked, () => { playlist.items = previous; }) ? playlist : null;
+}
+
+export function nudgeComputerSessionPlaylistItems(id, keys, delta) {
+  const playlist = computerSessionPlaylist(id);
+  if (!playlist || (delta !== -1 && delta !== 1)) return playlist;
+  const wanted = new Set((keys || []).filter((key) => typeof key === 'string'));
+  const indexes = [];
+  playlist.items.forEach((item, index) => { if (wanted.has(item.key)) indexes.push(index); });
+  if (!indexes.length || (delta < 0 ? indexes[0] === 0 : indexes.at(-1) === playlist.items.length - 1)) return playlist;
+  const toIndex = delta < 0 ? indexes[0] - 1 : indexes[indexes.length - 1] + 2;
+  return reorderComputerSessionPlaylistItems(id, [...wanted], toIndex);
 }
 
 /** Playlist rows for the Computer table. Missing library files stay visible and unplayable. */

@@ -4,7 +4,8 @@ import {
 } from '../lib/computer-catalog.js';
 import { COMPUTER_OFFLINE_TOOLTIP, reportOfflineComputerFolder } from '../lib/computer-play.js';
 import {
-  attachCollectionDrag, computerSelection, dragItemFromEntry, watchComputerTable, writeComputerDrag,
+  attachCollectionDrag, computerRowInsertionIndex, computerSelection, dragItemFromEntry,
+  peekComputerDragPayload, watchComputerTable, writeComputerDrag,
 } from '../lib/computer-selection.js';
 import { computerFileStar } from './computer-star.js';
 import { mountComputerWindow } from './computer-window.js';
@@ -104,7 +105,7 @@ export function trackColumns(album) {
 export function mountComputerTable(host, {
   columns, label, layout, onSort, onPlay, currentId, technical, windowOptions, structured = layout === 'tracks',
   favoritable = layout !== 'chapters' && layout !== 'genres', rowFor, inlineHeader = false, offline, onOffline = reportOfflineComputerFolder,
-  selectionListId,
+  selectionListId, dragSource, reorderDrop,
 }) {
   const doc = host.ownerDocument;
   const viewport = doc.createElement('div');
@@ -174,12 +175,62 @@ export function mountComputerTable(host, {
   table.append(body);
   viewport.append(table);
   host.append(viewport);
+  const dropLine = reorderDrop ? doc.createElement('div') : null;
+  if (dropLine) {
+    dropLine.className = 'computer-drop-line';
+    dropLine.setAttribute('aria-hidden', 'true');
+    viewport.className = `${viewport.className} computer-reorder-host`;
+    viewport.append(dropLine);
+  }
+  function hideDropLine() {
+    if (!dropLine) return;
+    dropLine.className = 'computer-drop-line';
+  }
   let data = [];
   let leading = [];
+  const dropListeners = dropLine ? new AbortController() : null;
+  if (dropListeners) {
+    const options = { signal: dropListeners.signal };
+    function handleReorder(event) {
+      const payload = reorderDrop.read?.(event) || peekComputerDragPayload();
+      if (!reorderDrop.accepts(payload)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      let row = event.target;
+      while (row && row !== viewport && row.tagName !== 'TR') row = row.parentElement;
+      const raw = row?.dataset?.index;
+      const onRow = raw != null && row.tagName === 'TR';
+      const toIndex = onRow ? computerRowInsertionIndex(row, event.clientY) : data.length;
+      const target = onRow ? rowAt(Number(raw)) : null;
+      const key = target?.key ?? target?.entry?.id;
+      if (event.type === 'drop') {
+        hideDropLine();
+        if (!onRow || !payload.items.some((item) => item?.key === key)) reorderDrop.onDrop(payload, toIndex);
+        return;
+      }
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      const rect = (onRow ? row : table).getBoundingClientRect?.();
+      const hostRect = viewport.getBoundingClientRect?.();
+      if (rect && hostRect) {
+        const y = onRow && toIndex === Number(raw) ? rect.top : rect.bottom;
+        dropLine.style.top = `${Math.max(0, y - hostRect.top + viewport.scrollTop)}px`;
+      }
+      dropLine.className = 'computer-drop-line is-visible';
+      dropLine.setAttribute('data-drop-index', String(toIndex));
+    }
+    viewport.addEventListener('dragover', handleReorder, options);
+    viewport.addEventListener('drop', handleReorder, options);
+    viewport.addEventListener('dragleave', (event) => {
+      if (!event.relatedTarget || !viewport.contains(event.relatedTarget)) hideDropLine();
+    }, options);
+  }
   const tableToken = Symbol(label);
   function isMediaRow(row) {
     const entry = row?.entry;
-    if (!entry || entry.error || entry.offline || offline?.(entry) || row.folder || row.heading || row.header) return false;
+    if (!entry || row.folder || row.heading || row.header) return false;
+    // A saved list member can be arranged or removed while its file is offline.
+    if (reorderDrop && entry.id != null) return true;
+    if (entry.error || entry.missing || entry.offline || offline?.(entry)) return false;
     return (entry.kind === 'audio' || entry.kind === 'video') && entry.id != null;
   }
   function selectionListToken() {
@@ -281,21 +332,48 @@ export function mountComputerTable(host, {
     let lastClickAt = 0;
     let boundKey = null;
     let boundDrag = null;
-    const isInteractiveChild = (target) => Boolean(target && (target.tagName === 'BUTTON' || target.closest?.('button')));
+    const isInteractiveChild = (target) => {
+      let current = target;
+      while (current) {
+        if (current.tagName === 'BUTTON' || current.tagName === 'INPUT' || current.tagName === 'SELECT'
+          || current.tagName === 'TEXTAREA' || current.tagName === 'A') return true;
+        current = current.parentElement;
+      }
+      return false;
+    };
     node.draggable = true;
+    node.addEventListener('mousedown', (event) => {
+      if (isInteractiveChild(event.target)) return;
+      if (event.shiftKey || event.ctrlKey || event.metaKey) event.preventDefault?.();
+    });
     node.addEventListener('dragstart', (event) => {
+      if (isInteractiveChild(event.target)) {
+        event.preventDefault?.();
+        return;
+      }
       if (boundKey == null || !boundDrag?.ref) return;
       const selection = computerSelection();
       const items = selection?.has(boundKey, selectionListToken()) ? selection.items() : [boundDrag];
       if (!items.length) return;
       event.stopPropagation?.();
-      writeComputerDrag(event, { kind: 'tracks', items, count: items.length });
+      const described = typeof dragSource === 'function' ? dragSource() : null;
+      const payload = { kind: 'tracks', items, count: items.length };
+      if (described && typeof described === 'object') {
+        const keys = typeof described.keys === 'function' ? described.keys(items) : items.map((item) => item.key);
+        payload.source = {
+          list: described.list,
+          ...(described.playlistId ? { playlistId: described.playlistId } : {}),
+          keys: Array.isArray(keys) ? keys : items.map((item) => item.key),
+        };
+      }
+      writeComputerDrag(event, payload);
     });
     node.addEventListener('click', (event) => {
       if (isInteractiveChild(event.target)) return;
       if ((event.detail ?? 1) > 1) return;
       if (event.ctrlKey || event.metaKey || event.shiftKey) {
         if (selectMedia(event, boundKey)) {
+          node.focus?.({ preventScroll: true });
           event.preventDefault?.();
           return;
         }
@@ -326,7 +404,7 @@ export function mountComputerTable(host, {
         openOnClick = item.openOnClick;
         this.key = item.key ?? entry.id;
         boundKey = this.key;
-        boundDrag = !error && isMediaRow(item) ? dragItemFromEntry(entry, this.key) : null;
+        boundDrag = isMediaRow(item) ? dragItemFromEntry(entry, this.key) : null;
         node.draggable = Boolean(boundDrag);
         this.item = item;
         this.entry = item.markPlaying === false ? null : entry;
@@ -336,6 +414,10 @@ export function mountComputerTable(host, {
         mark(this);
         this.reindex = (next) => node.setAttribute('aria-rowindex', next + (inlineHeader ? 1 : 2));
         this.reindex(index);
+        if (Number.isInteger(item.index) && item.index >= 0) {
+          node.dataset.index = String(item.index);
+          node.setAttribute('data-index', String(item.index));
+        }
         star?.update(item.favoriteEntry || entry, entryTitle(entry));
         columns.forEach((column, columnIndex) => {
           const { cell, button, label, custom } = cells[columnIndex];
@@ -536,6 +618,7 @@ export function mountComputerTable(host, {
 
   return {
     viewport,
+    hideDropLine,
     position: windowed.position,
     captureAnchor: windowed.captureAnchor,
     focusedRow: windowed.focusedRow,
@@ -580,6 +663,7 @@ export function mountComputerTable(host, {
       windowed.forEachRow((row) => { if (row.item) mark(row); });
     },
     destroy() {
+      dropListeners?.abort();
       unwatchMulti();
       const selection = computerSelection();
       if (selection?.owns(selectionListToken())) selection.clear();

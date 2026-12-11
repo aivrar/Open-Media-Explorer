@@ -3,15 +3,17 @@
 Record date, commit, operator, commands, result, artifact SHA-256, and any
 expected upstream outage for every checked release.
 
-## Current release: v0.2.47 (2026-12-11)
+## Current release: v0.2.48 (2026-12-11)
 
-See [the v0.2.47 release notes](RELEASE_NOTES_0.2.47.md) for what changed.
-This release fixes the five Issue #10 follow-ups from v0.2.46: the playlist-file
-drop hint no longer sticks on internal Computer drags, Computer playlists fill
-the window height, Computer tabs and Music sub-views keep their scroll place,
-Search and rename fields ignore internal drags, and the active playlist pill
-count stays readable in every theme, including Amber and Teal.
+See [the v0.2.48 release notes](RELEASE_NOTES_0.2.48.md) for what changed.
+This release fixes four Issue #10 items and ships three Discussion #9 upgrades:
+dragging inside a Computer playlist moves rows instead of duplicating them,
+Prepare Library progress survives app updates and restarts, playlist
+multi-select removes in bulk, Recently added cards drop onto playlists and
+Favorites, Computer Favorites can be reordered, playlist rows use a grip,
+duration, and x, and the playlist title has a clear rename cue.
 Previous releases include
+[v0.2.47](RELEASE_NOTES_0.2.47.md),
 [v0.2.46](RELEASE_NOTES_0.2.46.md),
 [v0.2.45](RELEASE_NOTES_0.2.45.md),
 [v0.2.44](RELEASE_NOTES_0.2.44.md),

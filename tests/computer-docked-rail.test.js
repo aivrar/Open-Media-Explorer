@@ -9,6 +9,7 @@ import {
   computerRailGeometry, computerRailMinimum, DEFAULT_GUTTER, MOVIE_TILE_STRIDE, MUSIC_TILE_STRIDE,
   RAIL_GAP, RAIL_MIN_LAYOUT_WIDTH, TILE_GAP,
 } from '../src/modes/computer-music-panel.js';
+import { clearComputerDragPayload, COMPUTER_DRAG_TYPE } from '../src/lib/computer-selection.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
 const saved = [{ id: 'music', path: 'D:\\Music', available: true }];
@@ -100,6 +101,18 @@ function searchFor(host, label, value) {
   const field = labelled(host, label);
   field.value = value;
   event(field, 'input');
+}
+
+function dragTransfer() {
+  const store = new Map();
+  return {
+    effectAllowed: 'copy',
+    dropEffect: 'none',
+    setData(type, value) { store.set(type, value); },
+    getData(type) { return store.get(type) || ''; },
+    get types() { return [...store.keys()]; },
+    setDragImage() {},
+  };
 }
 
 const audio = (id, fields = {}) => ({
@@ -334,6 +347,12 @@ test('the rail shows the pinned tile, then the playing album, then the overview'
   const recent = children(panel).filter((node) => node.className === 'computer-rail-card');
   assert.equal(recent.length, 12);
   assert.equal(klass(recent[0], 'computer-rail-card-title').textContent, 'Album 11', 'the newest file comes first');
+  assert.equal(recent[0].draggable, true, 'Recently Added albums can be dragged');
+  const recentDrag = dragTransfer();
+  event(recent[0], 'dragstart', { dataTransfer: recentDrag });
+  assert.ok(recentDrag.types.includes(COMPUTER_DRAG_TYPE));
+  assert.equal(recentDrag.types.includes('text/plain'), false);
+  clearComputerDragPayload();
   event(text(host, 'Shuffle all'));
   const [entries, index, opts] = play.mock.calls.at(-1).arguments;
   assert.equal(entries.length, 12);
@@ -743,6 +762,12 @@ test('Movies share the stride-snapped rail and show an overview when nothing is 
   assert.ok(text(side, '2 h 30 min in total') || children(side).some((node) => / in total$/.test(node.textContent)));
   const [newest] = children(side).filter((node) => node.className === 'computer-rail-card');
   assert.equal(newest.title, 'New film');
+  assert.equal(newest.draggable, true, 'Recently Added movies can be dragged');
+  const movieDrag = dragTransfer();
+  event(newest, 'dragstart', { dataTransfer: movieDrag });
+  assert.ok(movieDrag.types.includes(COMPUTER_DRAG_TYPE));
+  assert.equal(movieDrag.types.includes('text/plain'), false);
+  clearComputerDragPayload();
   searchFor(host, 'Search videos', 'no matching title');
   assert.ok(layout.classList.contains('has-docked-rail'));
   assert.equal(klass(host, 'computer-movies').hidden, false);

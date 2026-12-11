@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.48 - 2026-12-11
+
+Release focused on four **Issue #10** fixes and three **Discussion #9** upgrades: playlist drag-and-drop that moves instead of duplicating, Prepare Library progress that survives updates and restarts, playlist multi-select removal, Recently added drops, Computer Favorites reorder, cleaner playlist rows, and a clearer playlist rename.
+
+### Computer -- Playlist Drag Reorder (Issue #10)
+- **Move, do not copy (`src/lib/computer-selection.js`, `src/lib/computer-session-playlists.js`, `src/modes/computer.js`):** Dragging a single track or a multi-selected block inside a Computer playlist moves those rows to the drop indicator, including several CUE slices from the same audio file. `reorderKeyedList` treats the drop index as insert-before in the original list, and a drop on the block's own span does nothing. A drag from outside the playlist still appends.
+
+### Prepare Library -- Progress Across Updates (Issue #10)
+- **Restart-stable `content-v2` digest (`worldmedia_computer_precache.py`):** `precache_state.json` no longer keys finished steps to in-memory revision, generation, or art-version values. The checkpoint stores a SHA-256 of the saved folder ids plus each item's id, size, and mtime (`digest_kind: content-v2`). That digest ignores the app version and process restarts. It is cached for the current index snapshot, so later status polls do not hash the library again (a 26,000-item library is hashed once per published revision). An offline drive, an empty snapshot while saved folders still exist, or a PyInstaller `_MEI` temporary path cannot retire or relocate the checkpoint. A checkpoint written before this digest is adopted on the same folders, so an update keeps completed steps.
+
+### Computer -- Playlist Multi-Select and Bulk Removal (Issue #10)
+- **One removal for the whole selection (`src/modes/computer-playlist-view.js`, `src/lib/computer-session-playlists.js`, `src/modes/computer.js`):** Ctrl/Meta+Click and Shift+Click select cleanly. Clicking **x** on a selected row, clicking **Remove selected (N)** in the header (shown when two or more tracks are selected), or pressing Delete or Backspace removes every highlighted track. Delete and Backspace return immediately when the target is an input, textarea, or contenteditable, so Rename and Search keep editing.
+
+### Computer -- Recently Added Drops (Issue #10)
+- **Recent cards and the Favorites pill (`src/lib/computer-selection.js`, `src/modes/computer-music-panel.js`, `src/modes/computer-browse.js`, `src/modes/computer-albums.js`, `src/modes/computer.js`):** Album and movie Recently added cards, and audiobook cards while sorted by Recently added, drag onto a playlist pill, **+**, an open playlist, or the **Favorites** pill. Favorites also accepts tracks, a multi-selection, folders, albums, and artists, and it skips files that are already starred.
+
+### Computer -- Favorites Reorder (Discussion #9)
+- **Saved order (`src/lib/computer-favorites-order.js`, `src/modes/computer-favorites.js`, `src/modes/computer.js`, `src/lib/state.js`):** Drag a single starred file or a multi-selected group inside Computer Favorites, or press Alt+ArrowUp or Alt+ArrowDown. The order is stored as `settings.computerFavoritesOrder` (unique `computer:` ids) and is kept across reloads and profile backups. Ids that are not in the saved list yet append after it.
+
+### Computer -- Cleaner Playlist Rows (Discussion #9)
+- **Grip, length, and x (`src/modes/computer-playlist-view.js`, `src/styles/computer.css`):** The Up, Down, and Remove text buttons are gone. Each row has a drag grip, a length (a CUE slice uses the slice end, or the file duration, minus its start), Alt+ArrowUp and Alt+ArrowDown to nudge the selection, and a compact **x** remove button.
+
+### Computer -- Playlist Rename Affordance (Discussion #9)
+- **Pencil and hover title (`src/modes/computer-playlist-view.js`, `src/styles/computer.css`):** The playlist title shows a dashed underline and a tint when you point at it, and a compact pencil button beside the title starts rename. Focus selects the whole name. Enter commits, Escape cancels, and blur commits. Committing on blur does not rebuild the playlist pill under the pointer, so a click on another pill is not swallowed.
+
 ## 0.2.47 - 2026-12-11
 
 Release focused on five **Issue #10** follow-up fixes from v0.2.46: the playlist-file drop hint, full-height Computer playlist lists, Computer tab and Music sub-view scroll memory, Search and rename fields during internal drags, and active playlist pill contrast.

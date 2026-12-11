@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import tempfile
@@ -12,7 +13,7 @@ from unittest import mock
 import worldmedia_server
 from worldmedia_computer import ComputerFolders
 from worldmedia_computer_art import ComputerArt
-from worldmedia_computer_precache import CACHE_DISABLED_MESSAGE, ComputerPrecache
+from worldmedia_computer_precache import CACHE_DISABLED_MESSAGE, ComputerPrecache, _durable_checkpoint_path
 from worldmedia_computer_waveform import ComputerWaveform
 from worldmedia_security import ApiError
 
@@ -91,6 +92,27 @@ class ComputerPrecacheTests(unittest.TestCase):
             yield_seconds=0.0,
             scan_poll_interval=0.005,
             **kwargs,
+        )
+        self.addCleanup(precache.close)
+        return precache
+
+    def fresh_folders(self, *, generation="shipped-update", revision=10**18):
+        """A new process: new folder list object, new library, same files on disk."""
+        folders = ComputerFolders(self.folders.path, ffprobe=lambda _=False: None)
+        self.addCleanup(folders.library.shutdown)
+        folders.library._generation = generation
+        folders.library._revision = revision
+        return folders
+
+    def open_precache(self, folders) -> ComputerPrecache:
+        precache = ComputerPrecache(
+            folders,
+            self.art,
+            self.waveform,
+            ffmpeg=lambda: "ffmpeg",
+            yield_seconds=0.0,
+            scan_poll_interval=0.005,
+            workers=1,
         )
         self.addCleanup(precache.close)
         return precache
@@ -361,7 +383,7 @@ class ComputerPrecacheTests(unittest.TestCase):
         precache = self.make_precache(ffmpeg=lambda: "ffmpeg", workers=1)
         with mock.patch.object(self.folders.library, "start", side_effect=fake_start), \
              mock.patch.object(self.folders.library, "status", side_effect=fake_status), \
-             mock.patch.object(precache, "_collect_items", return_value=([], [])):
+             mock.patch.object(precache, "_collect_items", return_value=([], [], False)):
             started = precache.start()
             self.assertTrue(started["ffmpeg_ready"])
 
@@ -453,7 +475,7 @@ class ComputerPrecacheTests(unittest.TestCase):
             pointer.unlink()
         self.assertEqual(list(self.art_cache.glob("*.json")), [])
 
-        art_items, _ = precache._collect_items()
+        art_items, _, _ = precache._collect_items()
         sidecar_items = [
             (entry, folder) for entry, folder in art_items
             if entry.get("art", {}).get("file")
@@ -513,7 +535,8 @@ class ComputerPrecacheTests(unittest.TestCase):
             self.assertTrue(later["scan_completed"])
             self.assertTrue(later["artwork_completed"])
             self.assertFalse(later["waveforms_completed"])
-            self.assertTrue((self.root / "cache" / "precache_state.json").is_file())
+            self.assertTrue((self.root / "precache_state.json").is_file())
+            self.assertFalse((self.root / "cache" / "precache_state.json").exists())
 
         restarted = ComputerPrecache(
             self.folders,
@@ -564,17 +587,9 @@ class ComputerPrecacheTests(unittest.TestCase):
 
         art_calls_before = self.art_runner.call_count
         pcm_calls_before = self.extract_pcm.call_count
-        resumed = ComputerPrecache(
-            self.folders,
-            self.art,
-            self.waveform,
-            ffmpeg=lambda: "ffmpeg",
-            yield_seconds=0.0,
-            scan_poll_interval=0.005,
-            workers=1,
-        )
-        self.addCleanup(resumed.close)
-        with mock.patch.object(self.folders.library, "start") as scan_start, \
+        fresh = self.fresh_folders()
+        resumed = self.open_precache(fresh)
+        with mock.patch.object(fresh.library, "start") as scan_start, \
              mock.patch.object(self.art, "read") as art_read:
             started = resumed.start()
             self.assertEqual(started["phase"], "waveforms")
@@ -656,6 +671,8 @@ class ComputerPrecacheTests(unittest.TestCase):
                 job.invalidate_caches(artwork=True)
         self.assertEqual(path.read_bytes(), old)
         self.assertEqual(list(path.parent.glob("*.tmp")), [])
+        job.status()
+        self.assertFalse(json.loads(path.read_text())["artwork_completed"])
         path.write_bytes(b'{"version":1,')
         restarted = self.make_precache(state_path=path)
         self.assertFalse(restarted.status()["scan_completed"])
@@ -663,21 +680,252 @@ class ComputerPrecacheTests(unittest.TestCase):
         self.assertTrue(_wait_done(restarted)["scan_completed"])
         self.assertTrue(json.loads(path.read_text())["waveforms_completed"])
 
-    def test_unchanged_index_resumes_without_hashing_or_checking_artwork(self):
+    def test_restart_stable_digest_ignores_revision_generation_and_art_version(self):
         job = self.make_precache()
         job.start()
         self.assertTrue(_wait_done(job)["waveforms_completed"])
         job.invalidate_caches(waveforms=True)
+        item = next(iter(self.folders.library._items.values()))
+        item["art_ver"] = str(item.get("art_ver") or "") + "ff"
+        self.folders.library._full_snapshot = None
+        self.folders.library._generation = "shipped-update"
+        self.folders.library._revision = 10**15
         restarted = self.make_precache()
-        with mock.patch("worldmedia_computer_precache.hashlib.sha256", side_effect=AssertionError) as digest:
-            self.assertTrue(restarted.status()["artwork_completed"])
-            # Hash functions are shared with cache filename generation. Only
-            # status and resume planning must avoid hashing the index here.
-            digest.assert_not_called()
+        status = restarted.status()
+        self.assertTrue(status["scan_completed"])
+        self.assertTrue(status["artwork_completed"])
+        self.assertFalse(status["waveforms_completed"])
         with mock.patch.object(restarted, "_run_artwork_phase") as artwork:
             restarted.start()
             self.assertTrue(_wait_done(restarted)["waveforms_completed"])
             artwork.assert_not_called()
+
+    def test_completed_steps_survive_a_new_library_and_precache_after_update(self):
+        job = self.make_precache(workers=1)
+        job.start()
+        done = _wait_done(job)
+        self.assertTrue(done["scan_completed"])
+        self.assertTrue(done["artwork_completed"])
+        self.assertTrue(done["waveforms_completed"])
+        path = self.root / "precache_state.json"
+        self.assertTrue(path.is_file())
+        self.assertFalse((self.root / "cache" / "precache_state.json").exists())
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["digest_kind"], "content-v2")
+        self.assertEqual(saved["version"], 1)
+        self.assertNotIn("generation", saved)
+        self.assertNotIn("revision", saved)
+        self.assertEqual(len(saved["digest"]), 64)
+
+        fresh = self.fresh_folders()
+        restarted = self.open_precache(fresh)
+        status = restarted.status()
+        self.assertEqual(fresh.library._generation, "shipped-update")
+        self.assertGreaterEqual(fresh.library._revision, 10**18)
+        self.assertTrue(status["scan_completed"])
+        self.assertTrue(status["artwork_completed"])
+        self.assertTrue(status["waveforms_completed"])
+        rewritten = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(rewritten["digest"], saved["digest"])
+        self.assertEqual(rewritten["scan_completed"], True)
+        self.assertEqual(rewritten["artwork_completed"], True)
+        self.assertEqual(rewritten["waveforms_completed"], True)
+
+    def test_status_waits_for_disk_load_and_keeps_offline_items(self):
+        job = self.make_precache()
+        job.start()
+        self.assertTrue(_wait_done(job)["waveforms_completed"])
+        checkpoint = self.root / "precache_state.json"
+        saved = checkpoint.read_bytes()
+        self.media.rename(self.root / "disconnected")
+        fresh = self.fresh_folders()
+        resumed = self.open_precache(fresh)
+        self.assertFalse(fresh.library._loaded)
+        with fresh.library._load_lock:
+            entered = threading.Event()
+            def poll():
+                entered.set()
+                resumed.status()
+            thread = threading.Thread(target=poll)
+            thread.start()
+            self.assertTrue(entered.wait(2))
+            self.assertTrue(thread.is_alive())
+            self.assertEqual(checkpoint.read_bytes(), saved)
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        snap = fresh.library.snapshot()
+        self.assertFalse(snap["folders"][0]["available"])
+        self.assertEqual(len(snap["items"]), 3)
+        self.assertTrue(resumed.status()["waveforms_completed"])
+        self.assertEqual(checkpoint.read_bytes(), saved)
+
+        resumed.invalidate_caches(waveforms=True)
+        resumed.start()
+        offline = _wait_done(resumed)
+        self.assertTrue(offline["scan_completed"])
+        self.assertTrue(offline["artwork_completed"])
+        self.assertFalse(offline["waveforms_completed"])
+        self.assertIn("Offline folders", offline["message"])
+        (self.root / "disconnected").rename(self.media)
+        # The scanner checks the drive again after reconnection.
+        fresh.library.start()
+        while fresh.library.status()["scanning"]:
+            time.sleep(0.005)
+        resumed.start()
+        self.assertTrue(_wait_done(resumed)["waveforms_completed"])
+
+    def test_idle_poll_hashes_26000_rows_once_per_published_revision(self):
+        job = self.make_precache()
+        snap = {"generation": "session", "revision": 1, "folders": [self.folder],
+                "items": [{"id": str(i), "mtime": 1, "size": i} for i in range(26000)]}
+        def status():
+            return {"generation": snap["generation"], "revision": snap["revision"], "scanning": False}
+        with mock.patch.object(self.folders.library, "status", side_effect=status), \
+             mock.patch.object(self.folders.library, "snapshot", return_value=snap) as read, \
+             mock.patch("worldmedia_computer_precache.hashlib.sha256", wraps=hashlib.sha256) as digest:
+            for _ in range(10):
+                job.status()
+            self.assertEqual(digest.call_count, 1)
+            read.assert_called_once()
+            snap["revision"] += 1
+            snap["items"][0]["size"] += 1
+            job.status()
+            self.assertEqual(digest.call_count, 2)
+
+    def test_legacy_checkpoint_adopts_content_digest_without_clearing_steps(self):
+        job = self.make_precache(workers=1)
+        job.start()
+        self.assertTrue(_wait_done(job)["waveforms_completed"])
+        path = self.root / "precache_state.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        folder_ids = list(data["folder_ids"])
+        data["digest"] = "a" * 64
+        data.pop("digest_kind", None)
+        data["scan_completed"] = True
+        data["artwork_completed"] = True
+        data["waveforms_completed"] = False
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+        fresh = self.fresh_folders(generation="legacy-update", revision=10**17)
+        restarted = self.open_precache(fresh)
+        status = restarted.status()
+        self.assertTrue(status["scan_completed"])
+        self.assertTrue(status["artwork_completed"])
+        self.assertFalse(status["waveforms_completed"])
+        rewritten = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(rewritten["digest_kind"], "content-v2")
+        self.assertNotEqual(rewritten["digest"], "a" * 64)
+        self.assertEqual(sorted(rewritten["folder_ids"]), sorted(folder_ids))
+        self.assertTrue(rewritten["scan_completed"])
+        self.assertTrue(rewritten["artwork_completed"])
+        self.assertFalse(rewritten["waveforms_completed"])
+        with mock.patch.object(fresh.library, "start") as scan_start:
+            started = restarted.start()
+            self.assertEqual(started["phase"], "waveforms")
+            self.assertTrue(_wait_done(restarted)["waveforms_completed"])
+            scan_start.assert_not_called()
+
+    def test_partial_artwork_survives_a_new_library_and_resume_skips_the_scan(self):
+        entered = threading.Event()
+        release = threading.Event()
+        calls = {"n": 0}
+
+        def slow_art(folders, identity, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ComputerArt.read(self.art, folders, identity, **kwargs)
+            entered.set()
+            client_gone = kwargs.get("client_gone") or (lambda: False)
+            while not release.is_set():
+                if client_gone():
+                    raise ConnectionAbortedError()
+                time.sleep(0.005)
+            raise ConnectionAbortedError()
+
+        with mock.patch.object(self.art, "read", side_effect=slow_art):
+            job = self.make_precache(workers=1)
+            job.start()
+            self.assertTrue(entered.wait(timeout=3.0), "artwork did not reach a second file")
+            self.assertTrue(job.status()["scan_completed"])
+            self.assertFalse(job.status()["artwork_completed"])
+            job.cancel()
+            cancelled = _wait_done(job)
+            release.set()
+            self.assertEqual(cancelled["phase"], "cancelled")
+            self.assertTrue(cancelled["scan_completed"])
+            self.assertFalse(cancelled["artwork_completed"])
+
+        fresh = self.fresh_folders(generation="partial-artwork-update")
+        restarted = self.open_precache(fresh)
+        idle = restarted.status()
+        self.assertTrue(idle["scan_completed"])
+        self.assertFalse(idle["artwork_completed"])
+        self.assertFalse(idle["waveforms_completed"])
+        with mock.patch.object(fresh.library, "start") as scan_start:
+            started = restarted.start()
+            self.assertEqual(started["phase"], "artwork")
+            self.assertTrue(started["scan_completed"])
+            self.assertFalse(started["artwork_completed"])
+            done = _wait_done(restarted)
+            scan_start.assert_not_called()
+        self.assertTrue(done["scan_completed"])
+        self.assertTrue(done["artwork_completed"])
+        self.assertGreaterEqual(done["art_skipped"], 1)
+
+    def test_partial_scan_cancel_does_not_award_scan_across_restart(self):
+        started = threading.Event()
+
+        def hang_start(*_args, **_kwargs):
+            started.set()
+            return {"scanning": True, "phase": "walking", "folders_done": 0, "folders_total": 1, "files_found": 12000}
+
+        def hang_status():
+            return {"scanning": True, "phase": "reading", "folders_done": 0, "folders_total": 1, "files_found": 12000}
+
+        with mock.patch.object(self.folders.library, "start", side_effect=hang_start), \
+             mock.patch.object(self.folders.library, "status", side_effect=hang_status), \
+             mock.patch.object(self.folders.library, "cancel"):
+            job = self.make_precache(workers=1)
+            job.start()
+            self.assertTrue(started.wait(timeout=3.0))
+            job.cancel()
+            cancelled = _wait_done(job)
+            self.assertEqual(cancelled["phase"], "cancelled")
+            self.assertFalse(cancelled["scan_completed"])
+            self.assertFalse(cancelled["artwork_completed"])
+
+        fresh = self.fresh_folders()
+        restarted = self.open_precache(fresh)
+        status = restarted.status()
+        self.assertFalse(status["scan_completed"])
+        self.assertFalse(status["artwork_completed"])
+        self.assertFalse(status["waveforms_completed"])
+
+    def test_scanning_status_and_first_status_do_not_wipe_or_create_a_checkpoint(self):
+        job = self.make_precache(workers=1)
+        self.assertFalse(job.status()["scan_completed"])
+        self.assertFalse((self.root / "precache_state.json").exists())
+        job.start()
+        self.assertTrue(_wait_done(job)["waveforms_completed"])
+        with mock.patch.object(self.folders.library, "status", return_value={"scanning": True, "phase": "reading"}):
+            status = job.status()
+        self.assertTrue(status["scan_completed"])
+        self.assertTrue(status["artwork_completed"])
+        self.assertTrue(status["waveforms_completed"])
+        saved = json.loads((self.root / "precache_state.json").read_text(encoding="utf-8"))
+        self.assertTrue(saved["scan_completed"])
+        self.assertTrue(saved["artwork_completed"])
+        self.assertTrue(saved["waveforms_completed"])
+
+    def test_checkpoint_path_leaves_cache_dirs_and_refuses_mei_temp(self):
+        self.assertIsNone(_durable_checkpoint_path(Path("C:/_MEI12345/precache_state.json")))
+        self.assertIsNone(_durable_checkpoint_path(Path("C:/app/_MEIPASS/data/precache_state.json")))
+        nested = self.root / "cache" / "computer-art" / "precache_state.json"
+        inside = self.make_precache(state_path=nested)
+        self.assertEqual(inside._state_path, self.root / "precache_state.json")
+        outside = self.root / "kept" / "precache_state.json"
+        other = self.make_precache(state_path=outside)
+        self.assertEqual(other._state_path, outside)
 
     def test_invalidation_during_artwork_cannot_recommit_a_cleared_step(self):
         entered = threading.Event()

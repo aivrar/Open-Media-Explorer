@@ -95,6 +95,16 @@ class BackupExportTests(unittest.TestCase):
 
 
 class BackupContentsTests(BackupTestCase):
+    def test_computer_favorites_order_round_trips_through_backup(self) -> None:
+        key = "worldmedia.settings.v1"
+        order = ["computer:b", "computer:a"]
+        save_profile_transfer({key: json.dumps({"computerFavoritesOrder": order})}, self.paths)
+        _, archive = self.backup()
+        values = json.loads(self.text(archive, DATA + "profile-preferences.json"))["values"]
+        save_profile_transfer(values, self.paths)
+        restored = json.loads((self.state / "profile-preferences.json").read_text())["values"]
+        self.assertEqual(json.loads(restored[key])["computerFavoritesOrder"], order)
+
     def test_picture_settings_go_only_in_extra_profile_and_are_backed_up(self) -> None:
         key = "worldmedia.picture.v1"
         picture = json.dumps({"main": {"brightness": 115}, "channels": {"tv:one": {"fit": "zoom-125"}}})

@@ -1,7 +1,7 @@
 {
   "name": "worldmediawindows",
   "private": true,
-  "version": "0.2.47",
+  "version": "0.2.48",
   "description": "Portable Windows media player for internet radio, live TV, podcasts, public archives, local music/video libraries, and an isolated built-in browser with visualizer, waveform scrubbing, and 10-band EQ.",
   "homepage": "https://github.com/aivrar/Open-Media-Explorer#readme",
   "repository": {

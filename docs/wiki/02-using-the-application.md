@@ -667,6 +667,12 @@ or drive letter change.
   on a song, album, artist, film or show. Starred files also appear in
   **Library > Favorites** and under **My favorites** on their Tuner band.
   Stars follow files the app can match after a move or rename.
+  Drag a starred file, or several selected files, inside this list to set
+  your own order, or press **Alt+ArrowUp** and **Alt+ArrowDown**. That order
+  is saved with your settings and in a profile backup. Drop a track, a
+  selection, a folder, an album, an artist, or a **Recently added** card on
+  the **Favorites** pill to star those files. A file that is already starred
+  is left as it is.
 
 Beside **Favorites** on the same bar, **+** starts a session playlist. The new
 list lives only in memory and is gone when you close the app, unless you click
@@ -690,6 +696,24 @@ or folder across **Search** or the playlist rename box leaves the text there
 as it was. The track count on the active playlist pill uses the same text
 color as **Music**, **Videos**, **Audiobooks**, and **Favorites**, including
 on Studio - Amber & Teal.
+
+Dragging a track, or several selected tracks, inside the open playlist moves
+those rows to the line under the pointer. Several cue slices from the same
+audio file move together. A drag that starts outside the playlist still adds
+tracks at the end. **Ctrl+Click**, **Meta+Click**, and **Shift+Click** select
+cleanly. Click **x** on a selected row, click **Remove selected (N)** in the
+header when two or more tracks are selected, or press **Delete** or
+**Backspace** to remove every highlighted track. **Delete** and **Backspace**
+leave the letters in **Rename** and **Search** alone. Each row shows its
+length, including the length of a cue slice, a drag grip, and a compact **x**.
+**Alt+ArrowUp** and **Alt+ArrowDown** move the selection up or down. The
+playlist title shows a dashed underline when you point at it, and a pencil
+beside the title opens rename with the whole name selected. **Enter** keeps
+the new name, **Escape** puts the old name back, and clicking away keeps the
+new name without taking a click meant for another playlist pill. **Recently
+added** album cards, **Recently added** movie cards, and audiobook cards
+while Audiobooks is sorted by **Recently added** drag onto a playlist pill,
+**+**, or the open playlist.
 
 Music and Video **Folders** show picture tiles. They pick the folder's own
 picture, a track's cover or a subfolder's picture, in that order. Rescan
@@ -1178,7 +1202,13 @@ state folder, and that file stays when caches are cleared. Cancel during Wavefor
 are skipped and Waveforms continues, checking cached waveform files on disk.
 Clearing caches, or changing what is in the library, clears the steps that no
 longer apply. When every pill is already green, **Prepare library** runs a
-fresh scan.
+fresh scan. The checkpoint follows the files in the library (each saved
+folder, and each item's id, size, and modified time), not the app version and
+not a count that changes when the app starts again. Updating the app, or
+opening it again, keeps finished steps. That check is remembered for the
+current library snapshot, so it stays quick on a large library. A drive that
+is not connected, or a temporary folder created while the packaged app starts,
+does not erase the checkpoint.
 
 #### Back up your data
 

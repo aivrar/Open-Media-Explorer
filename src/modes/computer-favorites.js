@@ -1,5 +1,7 @@
 import { computerFileFormat, computerFileKind, computerItemId, fileName, isAudioSnippet, isAudiobook, searchEntries, videoTitle } from '../lib/computer-catalog.js';
+import { arrangeComputerFavorites } from '../lib/computer-favorites-order.js';
 import { isComputerShuffleScopeActive, reportOfflineComputerFolder } from '../lib/computer-play.js';
+import { reorderKeyedList, computerSelection } from '../lib/computer-selection.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupsSnapshot, UNCATEGORIZED } from '../lib/favorite-groups.js';
 import { mountComputerTable, SONG_COLUMNS } from './computer-table.js';
 import { compareLocalFileStars, subscribe } from '../lib/state.js';
@@ -45,7 +47,21 @@ const columns = [
   { name: 'Play', action: true },
 ];
 
-export function mountComputerFavorites(host, { play, onMissing, currentId, technical, windowOptions, empty, onEmptyFocus, onOffline = reportOfflineComputerFolder }) {
+const FAVORITES_LIST = 'computer-favorites';
+
+function favoriteDragId(key) {
+  const text = String(key || '');
+  return text.startsWith('computer:') ? text : `computer:${text}`;
+}
+
+function typingTarget(target) {
+  return target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable;
+}
+
+export function mountComputerFavorites(host, {
+  play, onMissing, currentId, technical, windowOptions, empty, onEmptyFocus,
+  onOffline = reportOfflineComputerFolder, onReorder, readPayload,
+}) {
   const doc = host.ownerDocument;
   const actions = doc.createElement('div');
   actions.className = 'computer-album-actions';
@@ -61,6 +77,7 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
   let ordered = [];
   let resolved = [];
   let lastQuery;
+  let lastOrder;
   let selectedGroup = '';
   const missingEntries = new WeakMap();
 
@@ -110,14 +127,84 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
   });
   actions.append(listFilter);
   host.append(actions);
+
+  function favoriteIds() {
+    return ordered.map((item) => item.id);
+  }
+
+  function visibleIds() {
+    return visible.map((entry) => computerItemId(entry));
+  }
+
+  function moveFavoriteKeys(keys, toIndex) {
+    const shown = visibleIds();
+    const full = favoriteIds();
+    const moving = Array.isArray(keys) ? keys.map(favoriteDragId) : [];
+    if (!moving.length) return;
+    const clamped = Math.max(0, Math.min(shown.length, Number.isInteger(toIndex) ? toIndex : shown.length));
+    let fullTo;
+    if (clamped >= shown.length) {
+      const last = shown.length ? full.indexOf(shown[shown.length - 1]) : -1;
+      fullTo = last < 0 ? full.length : last + 1;
+    } else {
+      const at = full.indexOf(shown[clamped]);
+      fullTo = at < 0 ? full.length : at;
+    }
+    const { items: next, changed } = reorderKeyedList(full, (id) => id, moving, fullTo);
+    if (changed) onReorder?.(next);
+  }
+
+  function favoritesSource(payload) {
+    return payload?.source?.list === 'favorites';
+  }
+
   const table = mountComputerTable(host, {
     columns, layout: 'songs', label: 'Favorites', currentId, technical, windowOptions, onOffline,
+    selectionListId: FAVORITES_LIST,
+    dragSource: () => ({
+      list: 'favorites',
+      keys: (items) => items.map((item) => favoriteDragId(item.key)),
+    }),
+    reorderDrop: {
+      accepts: favoritesSource,
+      read: (event) => readPayload?.(event),
+      onDrop(payload, toIndex) {
+        moveFavoriteKeys(payload?.source?.keys || [], toIndex);
+      },
+    },
     onPlay(_index, entry) {
       if (entry.missing) return onMissing();
       if (isAudioSnippet(entry)) return play([entry], 0);
       return play(playable, playable.indexOf(entry), undefined, currentScope());
     },
   });
+
+  function onFavoriteKeydown(event) {
+    if (typingTarget(event.target)) return;
+    const inside = event.target === table.viewport || table.viewport.contains?.(event.target);
+    if (!inside || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const delta = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+    if (!delta) return;
+    const picked = computerSelection();
+    let keys = [];
+    if (picked?.owns(FAVORITES_LIST) && picked.size()) keys = picked.keys();
+    else {
+      const focused = table.focusedRow?.();
+      if (focused?.key != null) keys = [focused.key];
+    }
+    if (!keys.length) return;
+    const shown = visibleIds();
+    const moving = new Set(keys.map(favoriteDragId));
+    const indexes = [];
+    shown.forEach((id, index) => { if (moving.has(id)) indexes.push(index); });
+    if (!indexes.length) return;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    if (delta < 0 ? indexes[0] === 0 : indexes.at(-1) === shown.length - 1) return;
+    const toIndex = delta < 0 ? indexes[0] - 1 : indexes[indexes.length - 1] + 2;
+    moveFavoriteKeys([...moving], toIndex);
+  }
+  table.viewport.addEventListener('keydown', onFavoriteKeydown);
 
   function syncListFilter() {
     const groups = favoriteGroupsSnapshot();
@@ -207,8 +294,9 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
   const api = {
     ...table,
     syncShuffle,
-    update(favorites, snapshot, query, resetScroll, saved) {
-      const changed = stars !== favorites || revision !== snapshot.revision || items !== snapshot.items
+    update(favorites, snapshot, query, resetScroll, saved, order) {
+      const orderChanged = order !== lastOrder;
+      const changed = stars !== favorites || orderChanged || revision !== snapshot.revision || items !== snapshot.items
         || folders !== snapshot.folders || missingFiles !== snapshot.missingFiles;
       if (items !== snapshot.items) {
         items = snapshot.items;
@@ -218,9 +306,10 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
         folders = snapshot.folders;
         folderAvailability = new Map(folders.map((folder) => [folder.id, folder.available !== false]));
       }
-      if (stars !== favorites) {
+      if (stars !== favorites || orderChanged) {
         stars = favorites;
-        ordered = [...favorites].sort(compareLocalFileStars);
+        lastOrder = order;
+        ordered = arrangeComputerFavorites(favorites, order, (item) => item.id, compareLocalFileStars);
       }
       if (changed) {
         revision = snapshot.revision;
@@ -232,6 +321,7 @@ export function mountComputerFavorites(host, { play, onMissing, currentId, techn
       applyFilter(resetScroll, saved, changed);
     },
     destroy() {
+      table.viewport.removeEventListener('keydown', onFavoriteKeydown);
       closeCategoryMenu({ restoreFocus: false });
       unsubGroups();
       table.destroy();

@@ -400,7 +400,7 @@ test('importing a cue sheet onto a playlist seeks by cue fields and reports a mi
   assert.equal(entries[1].cueStart, 60);
   assert.equal(entries[0].id, 'Song A');
   assert.equal(entries[0].playlistKey !== entries[1].playlistKey, true);
-  const remove = labelled(ui.host, 'Remove Intro');
+  const remove = labelled(ui.host, 'Remove track');
   event(remove, 'click');
   assert.match(pills(ui.host)[0].getAttribute('aria-label'), /1 track/);
 });
@@ -416,7 +416,7 @@ test('Add to playlist creates a session list without leaving the song table', (t
   assert.equal(fileRows(ui.host).length, 2);
 });
 
-test('only locked playlists and the expand lock survive a real profile handoff', async (t) => {
+test('locked playlists, folder expansion lock and custom Favorites order survive a real profile handoff', async (t) => {
   const storage = () => {
     const values = new Map();
     return {
@@ -439,16 +439,27 @@ test('only locked playlists and the expand lock survive a real profile handoff',
   createComputerSessionPlaylist({ name: 'Temporary' });
   const list = createComputerSessionPlaylist({ name: '<Saved>', items: [{ ref: 'file', cueStart: 2 }] });
   setComputerSessionPlaylistLocked(list.id, true);
-  saveSettings({ computerFoldersExpandLock: true });
+  const customOrder = ['computer:b', 'computer:a'];
+  saveSettings({ computerFoldersExpandLock: true, computerFavoritesOrder: customOrder });
   const values = captureProfileStorage(globalThis.localStorage);
   assert.ok(!values[STORAGE_KEYS.settings].includes('Temporary'));
   globalThis.localStorage = storage();
   assert.equal(restoreProfileStorageValues(values, globalThis.localStorage), true);
   await initState();
+  assert.deepEqual(getState().settings.computerFavoritesOrder, customOrder);
   assert.equal(getState().settings.computerFoldersExpandLock, true);
   assert.deepEqual(getState().settings.computerSessionPlaylists, [list]);
   setComputerSessionPlaylistLocked(list.id, false);
   assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.settings)).computerSessionPlaylists, []);
+});
+
+test('appending to a restored playlist cannot collide with a large imported row key', () => {
+  resetComputerSessionPlaylistsForTests();
+  const items = ['i-999999999999', 'i-1000000000000'].map((key) => ({ key, ref: 'cue-file' }));
+  const [list] = ensureComputerSessionPlaylists([{ id: 'old', name: 'CUE', locked: true, items }]);
+  addComputerSessionPlaylistItems(list.id, [{ ref: 'cue-file', cueStart: 90 }]);
+  assert.equal(new Set(list.items.map((item) => item.key)).size, 3);
+  resetComputerSessionPlaylistsForTests();
 });
 
 test('large collections keep every row and a refused lock keeps the playlist ephemeral', () => {

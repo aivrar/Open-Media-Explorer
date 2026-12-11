@@ -24,6 +24,7 @@ _SCAN_POLL_INTERVAL = 0.05
 _YIELD_SECONDS = 0.005
 _CHECKPOINT_VERSION = 1
 _CHECKPOINT_NAME = "precache_state.json"
+_DIGEST_KIND = "content-v2"
 _CANCEL_MESSAGE = "Library preparation cancelled."
 _CANCEL_SAVED_MESSAGE = (
     "Library preparation cancelled. Completed steps are saved -- click Resume to continue."
@@ -32,6 +33,45 @@ _CANCEL_SAVED_MESSAGE = (
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _is_ephemeral_path(path: Path) -> bool:
+    """PyInstaller unpacks each launch into a fresh _MEI* directory."""
+    try:
+        parts = path.parts
+    except (TypeError, ValueError):
+        return True
+    return any(part.upper().startswith("_MEI") for part in parts)
+
+
+def _durable_checkpoint_path(path: Path) -> Path | None:
+    """Keep the checkpoint beside user data, never inside a wiped cache or _MEI temp dir."""
+    try:
+        resolved = Path(path)
+    except (TypeError, ValueError):
+        return None
+    if _is_ephemeral_path(resolved):
+        return None
+    cursor = resolved.parent
+    seen: set[Path] = set()
+    while cursor not in seen:
+        seen.add(cursor)
+        if cursor.name.lower() == "cache":
+            resolved = cursor.parent / _CHECKPOINT_NAME
+            break
+        parent = cursor.parent
+        if parent == cursor:
+            break
+        cursor = parent
+    if _is_ephemeral_path(resolved):
+        return None
+    return resolved
+
+
+def _content_number(value: object):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
 
 
 def _safe_folder_label(value: object) -> str:
@@ -161,7 +201,9 @@ class ComputerPrecache:
         self._thread: threading.Thread | None = None
         self._closing = False
         self._fingerprint: dict = {}
-        self._index_version = None
+        self._digest_version = None
+        self._cached_fingerprint = None
+        self._checkpoint_dirty = False
         self._art_count = 0
         self._state = self._initial_state()
         self._load_checkpoint()
@@ -170,16 +212,18 @@ class ComputerPrecache:
     def _resolve_state_path(art, state_path) -> Path | None:
         if state_path is not None:
             try:
-                return Path(state_path)
+                candidate = Path(state_path)
             except (TypeError, ValueError):
                 return None
-        cache_dir = getattr(art, "cache", None)
-        if cache_dir is None:
-            return None
-        try:
-            return Path(cache_dir).parent / _CHECKPOINT_NAME
-        except (TypeError, ValueError):
-            return None
+        else:
+            cache_dir = getattr(art, "cache", None)
+            if cache_dir is None:
+                return None
+            try:
+                candidate = Path(cache_dir).parent / _CHECKPOINT_NAME
+            except (TypeError, ValueError):
+                return None
+        return _durable_checkpoint_path(candidate)
 
     @staticmethod
     def _initial_state() -> dict:
@@ -226,26 +270,68 @@ class ComputerPrecache:
         except Exception:
             return False
 
-    def _library_fingerprint(self) -> dict:
-        snap = self._folders.library.snapshot()
-        roots = sorted([str(root["id"]), root.get("available", True), root.get("enabled", True)]
-                       for root in snap.get("folders", ()))
-        version = (snap.get("generation"), snap.get("revision"), roots)
-        if version[1] is not None and version == self._index_version:
-            return self._fingerprint
-        disk_revision = self._folders.library.persisted_revision(snap.get("revision"))
-        if (disk_revision is not None and disk_revision == self._fingerprint.get("disk_revision")
-                and roots == self._fingerprint.get("roots")):
-            return {**self._fingerprint, "index_version": version}
-        # Index enumeration order can change on restart. Include the inputs to
-        # artwork selection as a sidecar can change independently of its audio.
-        digest = hashlib.sha256(json.dumps(roots).encode())
-        for item in sorted(snap.get("items", ()), key=lambda row: row["id"]):
-            fields = [item.get(key) for key in ("id", "size", "mtime", "art_ver", "has_cover",
-                                                "error", "kind", "duration")]
-            digest.update(json.dumps(fields, separators=(",", ":")).encode())
-        return {"folder_ids": [root[0] for root in roots], "digest": digest.hexdigest(),
-                "index_version": version, "disk_revision": disk_revision, "roots": roots}
+    def _library_fingerprint(self) -> dict | None:
+        # Identity is the saved folder ids plus each item's id, size and mtime.
+        # Revision, generation, availability, art version and the app version
+        # change across a restart or an update and must not wipe a checkpoint.
+        try:
+            library = self._folders.library
+            library_status = library.status()
+        except Exception:
+            return None
+        if not isinstance(library_status, dict) or library_status.get("scanning") or library_status.get("loading"):
+            return None
+        try:
+            version = (library_status.get("generation"), library_status.get("revision"))
+            if None not in version and version == self._digest_version:
+                # The folder store can change before the next scan. Checking its
+                # saved IDs does not probe disconnected drives like snapshot().
+                ids = sorted(folder["id"] for folder in self._saved_folders())
+                if ids == self._cached_fingerprint["folder_ids"]:
+                    return self._cached_fingerprint
+            snap = library.snapshot()
+        except Exception:
+            return None
+        if not isinstance(snap, dict) or snap.get("unchanged") or snap.get("delta"):
+            return None
+        # snapshot() waits for load() and publishes immutable rows per revision.
+        # Use the version on the snapshot itself, not the earlier status poll.
+        version = (snap.get("generation"), snap.get("revision"))
+        if None not in version and version == self._digest_version:
+            return self._cached_fingerprint
+        folders = snap.get("folders")
+        items = snap.get("items")
+        if not isinstance(folders, list) or not isinstance(items, list):
+            return None
+        # A scan may have started while snapshot() resolved the saved roots.
+        if library.status().get("scanning"):
+            return None
+        if not folders and self._fingerprint.get("folder_ids"):
+            # The display snapshot tolerates folder-store I/O errors as empty.
+            # Only a confirmed empty store can retire the previous checkpoint.
+            try:
+                if self._saved_folders():
+                    return None
+            except OSError:
+                return None
+        folder_ids = sorted({
+            str(folder.get("id")) for folder in folders
+            if isinstance(folder, dict) and isinstance(folder.get("id"), str) and folder.get("id")
+        })
+        rows = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            identity = item.get("id")
+            if not isinstance(identity, str) or not identity:
+                continue
+            rows.append([identity, _content_number(item.get("size")), _content_number(item.get("mtime"))])
+        rows.sort(key=lambda row: row[0])
+        payload = json.dumps([folder_ids, rows], separators=(",", ":"), ensure_ascii=True)
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        self._cached_fingerprint = {"folder_ids": folder_ids, "digest": digest, "digest_kind": _DIGEST_KIND}
+        self._digest_version = version
+        return self._cached_fingerprint
 
     def _load_checkpoint(self) -> None:
         if self._state_path is None:
@@ -260,9 +346,17 @@ class ComputerPrecache:
         if (not isinstance(ids, list) or not all(isinstance(key, str) for key in ids)
                 or not isinstance(digest, str) or len(digest) != 64):
             return
+        if any(char not in "0123456789abcdefABCDEF" for char in digest):
+            return
+        kind = data.get("digest_kind")
+        if kind not in (None, "legacy", _DIGEST_KIND):
+            return
         with self._lock:
-            self._fingerprint = {"folder_ids": ids, "digest": digest, "roots": data.get("roots"),
-                                 "disk_revision": data.get("disk_revision")}
+            self._fingerprint = {
+                "folder_ids": ids,
+                "digest": digest,
+                "digest_kind": kind if kind == _DIGEST_KIND else "legacy",
+            }
             count = data.get("art_count")
             self._art_count = count if isinstance(count, int) and count >= 0 else 0
             for key in ("scan_completed", "artwork_completed", "waveforms_completed"):
@@ -272,30 +366,58 @@ class ComputerPrecache:
         # Callers hold the lock through replace so older flags cannot win a race.
         if self._state_path is None:
             return
+        digest = self._fingerprint.get("digest") or ""
+        if not isinstance(digest, str) or len(digest) != 64:
+            return
         payload = {key: self._state[key] for key in
                    ("scan_completed", "artwork_completed", "waveforms_completed")}
         payload.update(version=_CHECKPOINT_VERSION, art_count=self._art_count,
-                       roots=self._fingerprint.get("roots"), disk_revision=self._fingerprint.get("disk_revision"),
                        folder_ids=self._fingerprint.get("folder_ids", []),
-                       digest=self._fingerprint.get("digest", ""))
+                       digest=digest, digest_kind=self._fingerprint["digest_kind"])
+        self._checkpoint_dirty = True
         _atomic_write_json(self._state_path, payload)
+        self._checkpoint_dirty = False
 
-    def _sync_fingerprint(self, fingerprint: dict) -> None:
-        previous_roots = self._fingerprint.get("roots") or []
-        roots_changed = (self._fingerprint.get("folder_ids") != fingerprint["folder_ids"]
-                         or previous_roots != fingerprint["roots"])
-        files_changed = self._fingerprint.get("digest") != fingerprint["digest"]
+    @staticmethod
+    def _sorted_folder_ids(ids) -> list[str]:
+        found = []
+        seen = set()
+        for item in ids or []:
+            if isinstance(item, str) and item and item not in seen:
+                seen.add(item)
+                found.append(item)
+        return sorted(found)
+
+    def _sync_fingerprint(self, fingerprint: dict | None) -> None:
+        if not fingerprint:
+            return
+        previous = self._fingerprint
+        stored = previous.get("digest")
+        had = isinstance(stored, str) and len(stored) == 64
+        same_folders = self._sorted_folder_ids(previous.get("folder_ids")) == fingerprint["folder_ids"]
+        # A checkpoint written before the content digest used revision and
+        # artwork fields. Adopting it on the same folders keeps completed steps
+        # across the update that introduces this digest.
+        if had and previous.get("digest_kind") != _DIGEST_KIND and same_folders:
+            self._fingerprint = fingerprint
+            self._save_checkpoint()
+            return
+        folders_changed = had and not same_folders
+        files_changed = had and previous.get("digest_kind") == _DIGEST_KIND and stored != fingerprint["digest"]
         self._fingerprint = fingerprint
-        self._index_version = fingerprint.get("index_version")
-        if roots_changed:
+        if not had or not (folders_changed or files_changed):
+            return
+        if folders_changed:
             self._state["scan_completed"] = False
-        if files_changed or not self._cache_is_enabled():
-            dirty = self._state["artwork_completed"] or self._state["waveforms_completed"]
-            self._state.update(artwork_completed=False, waveforms_completed=False)
-            if (dirty or roots_changed) and self._state["phase"] == "done":
-                self._state.update(phase="idle", message="")
-            if dirty or (roots_changed and self._state_path and self._state_path.exists()):
-                self._save_checkpoint()
+            self._state["artwork_completed"] = False
+            self._state["waveforms_completed"] = False
+        elif files_changed:
+            self._state["artwork_completed"] = False
+            self._state["waveforms_completed"] = False
+        if self._state["phase"] == "done":
+            self._state.update(phase="idle", message="")
+        if self._state_path and self._state_path.exists():
+            self._save_checkpoint()
 
     def _mark_step(self, name: str) -> None:
         with self._lock:
@@ -340,6 +462,8 @@ class ComputerPrecache:
             if not self._state["running"]:
                 self._state["ffmpeg_ready"] = self._check_ffmpeg()
                 self._sync_fingerprint(self._library_fingerprint())
+                if self._checkpoint_dirty:
+                    self._save_checkpoint()
             return dict(self._state)
 
     def start(self) -> dict:
@@ -356,10 +480,11 @@ class ComputerPrecache:
             if not self._cache_enabled():
                 raise ApiError(HTTPStatus.BAD_REQUEST, "CACHE_DISABLED", CACHE_DISABLED_MESSAGE)
             ffmpeg_ready = self._check_ffmpeg()
-            self._sync_fingerprint(self._library_fingerprint())
+            fingerprint = self._library_fingerprint()
+            self._sync_fingerprint(fingerprint)
             force_rescan = all(self._state[key] for key in
                                ("scan_completed", "artwork_completed", "waveforms_completed"))
-            skip_scan = self._state["scan_completed"] and not force_rescan
+            skip_scan = fingerprint is not None and self._state["scan_completed"] and not force_rescan
             skip_artwork = skip_scan and self._state["artwork_completed"]
             if not skip_scan:
                 phase, message = "scanning", "Scanning local folders..."
@@ -429,10 +554,10 @@ class ComputerPrecache:
     def _saved_folders(self) -> list[dict]:
         snapshot = getattr(self._folders, "_snapshot", None)
         if callable(snapshot):
-            return [root for root in snapshot() if root.get("enabled", True)]
+            return [root for root in snapshot(strict=True) if root.get("enabled", True)]
         return [root for root in self._folders.list() if root.get("enabled", True)]
 
-    def _collect_items(self, *, skip_artwork=False) -> tuple[list[tuple[dict, dict]], list[tuple[dict, dict]]]:
+    def _collect_items(self, *, skip_artwork=False) -> tuple[list[tuple[dict, dict]], list[tuple[dict, dict]], bool]:
         library = self._folders.library
         offline = set(library.offline_roots()) if hasattr(library, "offline_roots") else set()
         snap = library.snapshot()
@@ -462,7 +587,9 @@ class ComputerPrecache:
                 duration = entry.get("duration")
                 if not (isinstance(duration, (int, float)) and duration > MAX_WAVEFORM_DURATION):
                     waveform_items.append((entry, folder))
-        return art_items, waveform_items
+        deferred = any(folder.get("enabled", True) and folder["id"] not in available_ids
+                       for folder in snap.get("folders", ()))
+        return art_items, waveform_items, deferred
 
     def _art_is_cached(self, entry: dict, folder: dict) -> bool:
         cache_dir = getattr(self._art, "cache", None)
@@ -683,7 +810,7 @@ class ComputerPrecache:
                 self._finish_cancelled()
                 return
 
-            art_items, waveform_items = self._collect_items(skip_artwork=skip_artwork)
+            art_items, waveform_items, offline = self._collect_items(skip_artwork=skip_artwork)
             art_total = self._art_count if skip_artwork else len(art_items)
             wf_total = len(waveform_items)
             total = art_total + wf_total
@@ -707,7 +834,8 @@ class ComputerPrecache:
                     return
                 with self._lock:
                     if not self._state["art_failed"]:
-                        self._mark_step("artwork_completed")
+                        if not offline:
+                            self._mark_step("artwork_completed")
                     else:
                         self._state["artwork_completed"] = False
                         self._save_checkpoint()
@@ -726,11 +854,12 @@ class ComputerPrecache:
                     return
                 with self._lock:
                     if not ffmpeg_missing_note and not self._state["waveforms_failed"]:
-                        self._mark_step("waveforms_completed")
+                        if not offline:
+                            self._mark_step("waveforms_completed")
                     else:
                         self._state["waveforms_completed"] = False
                         self._save_checkpoint()
-            else:
+            elif not offline:
                 self._mark_step("waveforms_completed")
 
             if cancel.is_set():
@@ -739,7 +868,10 @@ class ComputerPrecache:
 
             with self._lock:
                 snapshot = dict(self._state)
-            self._finish("done", message=_done_summary(snapshot, extra_note=ffmpeg_missing_note))
+            notes = [ffmpeg_missing_note]
+            if offline:
+                notes.append("Offline folders were skipped. Reconnect them to finish preparation.")
+            self._finish("done", message=_done_summary(snapshot, extra_note=" ".join(filter(None, notes))))
         except Exception as error:
             if cancel.is_set():
                 self._finish_cancelled()

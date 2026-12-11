@@ -4,6 +4,39 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.48 (2026-12-11)
+
+**Playlist reorder (Issue #10):** dragging a single track or a multi-selected block inside a
+Computer playlist moves those rows to the drop indicator, including several CUE slices from the
+same audio file. A drag that starts outside the playlist still appends.
+
+**Prepare Library progress (Issue #10):** finished steps in `precache_state.json` follow a
+`content-v2` digest of the library (saved folder ids plus each item's id, size, and modified
+time). An app update or a restart no longer clears them. The digest is cached for the current
+index snapshot, so later polls stay fast on a library of 26,000 items or more. An offline drive
+or a temporary path from the packaged app does not wipe the checkpoint.
+
+**Playlist multi-select removal (Issue #10):** **Ctrl+Click**, **Meta+Click**, and **Shift+Click**
+select cleanly. The **x** on a selected row, **Remove selected (N)** in the header, and
+**Delete** or **Backspace** remove every highlighted track. Those keys leave **Rename** and
+**Search** alone while you are typing.
+
+**Recently added drops (Issue #10):** album and movie **Recently added** cards, and audiobooks
+sorted by **Recently added**, drag onto a playlist pill, **+**, an open playlist, or
+**Favorites**. **Favorites** also accepts tracks, a multi-selection, folders, albums, and
+artists, and it skips files that are already starred.
+
+**Computer Favorites reorder (Discussion #9):** drag one starred file or a multi-selected group
+inside Computer Favorites, or press **Alt+ArrowUp** and **Alt+ArrowDown**. The order is saved in
+`settings.computerFavoritesOrder` and kept across reloads and profile backups.
+
+**Cleaner playlist rows and rename (Discussion #9):** rows show a drag grip, the track length
+(including a CUE slice), and a compact **x**, with **Alt+ArrowUp** and **Alt+ArrowDown** to
+reorder. The playlist title shows a dashed underline when you point at it, and a pencil beside
+it opens rename with the name selected. **Enter** commits, **Escape** cancels, and leaving the
+field commits without swallowing a click on another playlist pill.
+[Release notes](../RELEASE_NOTES_0.2.48.md)
+
 ## v0.2.47 (2026-12-11)
 
 **Playlist drop hint (Issue #10):** dragging Computer tracks, a multi-selection, or a folder

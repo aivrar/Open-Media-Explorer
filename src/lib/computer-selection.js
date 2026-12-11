@@ -55,7 +55,7 @@ export function createComputerSelection() {
             remember(keys[i]);
           }
         }
-        anchor = key;
+        if (from === to) anchor = key;
       } else if (toggle) {
         if (selected.has(key)) {
           selected.delete(key);
@@ -138,8 +138,11 @@ export function writeComputerDrag(event, payload) {
   const transfer = event?.dataTransfer;
   // Custom type plus the in-memory payload only. text/plain would be pasted
   // into the Computer search box (and any other input) on drop.
-  try { transfer?.setData?.(COMPUTER_DRAG_TYPE, json); } catch (_error) {}
-  if (transfer) transfer.effectAllowed = 'copy';
+  try {
+    transfer?.clearData?.();
+    transfer?.setData?.(COMPUTER_DRAG_TYPE, json);
+  } catch (_error) {}
+  if (transfer) transfer.effectAllowed = 'copyMove';
   const doc = event?.target?.ownerDocument;
   if (!doc?.createElement || !(body.count > 1)) return;
   let badge = typeof doc.querySelector === 'function' ? doc.querySelector('.computer-drag-badge') : null;
@@ -272,4 +275,51 @@ export function dragItemFromEntry(entry, key) {
   const cue = cueTimingFields(entry);
   if (cue) Object.assign(item, cue);
   return item;
+}
+
+/**
+ * Move `keys` as one block to `toIndex` (insert-before, in the original list).
+ * A drop on the block's own span is a no-op so a reorder cannot duplicate rows.
+ */
+export function reorderKeyedList(items, keyOf, keys, toIndex) {
+  const list = Array.isArray(items) ? items : [];
+  const wanted = new Set(Array.isArray(keys) ? keys : []);
+  if (!wanted.size) return { items: list, changed: false };
+  const target = Number.isInteger(toIndex) ? Math.max(0, Math.min(list.length, toIndex)) : list.length;
+  const moving = [];
+  const kept = [];
+  let before = 0;
+
+  list.forEach((item, index) => {
+    if (!wanted.has(keyOf(item))) {
+      kept.push(item);
+      return;
+    }
+    moving.push(item);
+    if (index < target) before += 1;
+  });
+  if (!moving.length) return { items: list, changed: false };
+  const at = target - before;
+  const next = kept.slice(0, at).concat(moving, kept.slice(at));
+  const changed = next.some((item, index) => item !== list[index]);
+  return { items: next, changed };
+}
+
+/** Insert before the row, or after it when the pointer is on the lower half. */
+export function computerRowInsertionIndex(row, clientY) {
+  let node = row;
+  while (node && node.tagName !== 'TR') node = node.parentElement;
+  if (!node) return null;
+  const raw = node.dataset?.index ?? node.getAttribute?.('data-index');
+  if (raw == null || raw === '') return null;
+  const index = Number(raw);
+  if (!Number.isInteger(index) || index < 0) return null;
+  const rect = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
+  const top = Number(rect?.top);
+  const height = Number(rect?.height);
+  const y = Number(clientY);
+  if (Number.isFinite(top) && Number.isFinite(height) && height > 0 && Number.isFinite(y)) {
+    return y >= top + (height / 2) ? index + 1 : index;
+  }
+  return index;
 }

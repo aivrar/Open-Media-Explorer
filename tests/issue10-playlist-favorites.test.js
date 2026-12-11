@@ -1,0 +1,769 @@
+import test from 'node:test';
+import { getEventListeners } from 'node:events';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import { resetControlSession } from '../src/lib/capture-client.js';
+import { arrangeComputerFavorites, normalizeComputerFavoritesOrder } from '../src/lib/computer-favorites-order.js';
+import { makeComputerItem } from '../src/lib/computer-play.js';
+import {
+  clearComputerDragPayload, COMPUTER_DRAG_TYPE, peekComputerDragPayload,
+} from '../src/lib/computer-selection.js';
+import {
+  computerSessionPlaylist, computerSessionPlaylists, createComputerSessionPlaylist, ensureComputerSessionPlaylists,
+  nudgeComputerSessionPlaylistItems, removeComputerSessionPlaylistItems,
+  reorderComputerSessionPlaylistItems, resetComputerSessionPlaylistsForTests,
+} from '../src/lib/computer-session-playlists.js';
+import { clearPersistenceFailure } from '../src/lib/persistence-notice.js';
+import {
+  addFavorites, getState, initState, isFavorite, loadComputerStars, normalizeSettings,
+  removeFavorite, subscribe,
+} from '../src/lib/state.js';
+import { renderComputer, resetComputerSessionViewForTests } from '../src/modes/computer.js';
+import { clearComputerQueue } from '../src/lib/computer-play.js';
+import { FakeElement } from './helpers/fake-dom.js';
+import { fakeComputerStars } from './helpers/fake-computer-stars.js';
+
+const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+
+test('reorder moves a playlist block without duplicating keys', () => {
+  resetComputerSessionPlaylistsForTests();
+  ensureComputerSessionPlaylists([], () => {});
+  const playlist = createComputerSessionPlaylist({
+    items: [{ ref: 'a' }, { ref: 'b' }, { ref: 'c' }, { ref: 'd' }],
+  });
+  const keys = playlist.items.map((item) => item.key);
+  reorderComputerSessionPlaylistItems(playlist.id, [keys[0], keys[1]], 4);
+  assert.deepEqual(playlist.items.map((item) => item.ref), ['c', 'd', 'a', 'b']);
+  assert.deepEqual(playlist.items.map((item) => item.key), [keys[2], keys[3], keys[0], keys[1]]);
+  nudgeComputerSessionPlaylistItems(playlist.id, [keys[0], keys[1]], -1);
+  assert.deepEqual(playlist.items.map((item) => item.ref), ['c', 'a', 'b', 'd']);
+  assert.equal(playlist.items.length, 4);
+  removeComputerSessionPlaylistItems(playlist.id, [keys[0], keys[3]]);
+  assert.deepEqual(playlist.items.map((item) => item.ref), ['c', 'b']);
+  resetComputerSessionPlaylistsForTests();
+});
+
+test('saved Computer favorites order keeps known ids and appends new ones', () => {
+  const order = normalizeComputerFavoritesOrder(['computer:b', 'nope', 'computer:b', 'computer:a', 4]);
+  assert.deepEqual(order, ['computer:b', 'computer:a']);
+  const favorites = [
+    { id: 'computer:a' },
+    { id: 'computer:c' },
+    { id: 'computer:b' },
+  ];
+  const shown = arrangeComputerFavorites(favorites, order, (item) => item.id, (left, right) => left.id.localeCompare(right.id));
+  assert.deepEqual(shown.map((item) => item.id), ['computer:b', 'computer:a', 'computer:c']);
+  const large = Array.from({ length: 26000 }, (_, i) => `computer:${i}`);
+  assert.deepEqual(normalizeComputerFavoritesOrder(large), large);
+  const stored = normalizeSettings({ computerFavoritesOrder: ['computer:a', 'computer:a', 'computer:b'] });
+  assert.deepEqual(stored.computerFavoritesOrder, ['computer:a', 'computer:b']);
+  assert.deepEqual(normalizeSettings(JSON.parse(JSON.stringify(stored))).computerFavoritesOrder, stored.computerFavoritesOrder);
+});
+
+class Node extends FakeElement {
+  style = { setProperty(name, value) { this[name] = value; } };
+  dataset = {};
+  scrollTop = 0;
+  scrollLeft = 0;
+  clientWidth = 1024;
+  clientHeight = 396;
+
+  get textContent() {
+    return this.tagName === 'TD' && this.children.length ? this.children.map((child) => child.textContent).join('') : this.text;
+  }
+  set textContent(value) { this.text = value; }
+
+  append(...nodes) { for (const node of nodes) this.insertBefore(node, null); }
+  insertBefore(node, next) {
+    node.remove();
+    node.parentElement = this;
+    this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, node);
+  }
+  remove() {
+    const parent = this.parentElement;
+    if (!parent) return;
+    parent.children.splice(parent.children.indexOf(this), 1);
+    this.parentElement = null;
+  }
+  replaceChildren(...nodes) {
+    for (const child of [...this.children]) child.remove();
+    this.append(...nodes);
+  }
+  contains(node) {
+    return node === this || this.children.some((child) => child.contains?.(node));
+  }
+  focus() { this.ownerDocument.activeElement = this; }
+  select() { this.selected = true; }
+}
+
+function event(node, name = 'click', fields = {}) {
+  const bubbles = name === 'drop' || name === 'dragover' || name === 'dragstart' || name === 'keydown' || name === 'dragenter';
+  const evt = new Event(name, { cancelable: true, bubbles });
+  for (const [key, value] of Object.entries(fields)) Object.defineProperty(evt, key, { value, configurable: true });
+  if (!Object.hasOwn(evt, 'target')) Object.defineProperty(evt, 'target', { value: node, configurable: true });
+  for (let current = node; current && !evt.cancelBubble; current = evt.bubbles ? current.parentElement : null) {
+    current.dispatchEvent(evt);
+  }
+  return evt;
+}
+
+const walk = (node) => [node, ...(node.children || []).flatMap(walk)];
+const labelled = (node, label) => walk(node).find((child) => child.getAttribute?.('aria-label') === label);
+const textOf = (node, value) => walk(node).find((child) => child.textContent === value);
+const klass = (node, name) => walk(node).find((child) => String(child.className || '').split(' ').includes(name));
+const pills = (host) => walk(host).filter((node) => node.getAttribute?.('data-playlist-id'));
+const fileRows = (host) => walk(host).filter((node) => node.tagName === 'TR'
+  && node.getAttribute?.('aria-hidden') !== 'true'
+  && node.className !== 'computer-spacer'
+  && node.className !== 'computer-inline-header'
+  && node.children?.some?.((cell) => cell.tagName === 'TD'));
+const columnText = (row, name) => row.children.find((cell) => cell.dataset?.column === name)?.textContent || '';
+const titles = (host) => fileRows(host).map((row) => columnText(row, 'title'));
+
+function dragTransfer() {
+  const store = new Map();
+  return {
+    effectAllowed: 'copy',
+    dropEffect: 'none',
+    setData(type, value) { store.set(type, value); },
+    getData(type) { return store.get(type) || ''; },
+    get types() { return [...store.keys()]; },
+    setDragImage() {},
+  };
+}
+
+function song(id, extra = {}) {
+  return {
+    id, kind: 'audio', folder: 'music', title: id, album: 'Record', artist: 'Artist',
+    rel: `Record/${id}.flac`, duration: 180, ext: 'flac', probed: true, ...extra,
+  };
+}
+
+function video(id, extra = {}) {
+  return { id, kind: 'video', title: id, folder: 'music', rel: `Films/${id}.mkv`, duration: 2520, ...extra };
+}
+
+function setup(t, items, { realState = false } = {}) {
+  resetComputerSessionViewForTests();
+  resetComputerSessionPlaylistsForTests();
+  clearComputerDragPayload();
+  const doc = new EventTarget();
+  doc.createElement = (tag) => Object.assign(new Node('', tag), { ownerDocument: doc });
+  doc.body = doc.createElement('body');
+  const host = doc.createElement('main');
+  doc.body.append(host);
+  const appNode = doc.createElement('div');
+  doc.getElementById = (id) => (id === 'app' ? appNode : null);
+  const win = new EventTarget();
+  const frames = new Map();
+  let frameId = 0;
+  const observers = new Set();
+  win.requestAnimationFrame = (callback) => { frames.set(++frameId, callback); return frameId; };
+  win.cancelAnimationFrame = (key) => frames.delete(key);
+  win.ResizeObserver = class {
+    constructor(callback) { this.resize = callback; }
+    observe(node) { this.node = node; observers.add(this); }
+    disconnect() { observers.delete(this); }
+  };
+  const listeners = new Map();
+  const onState = realState ? subscribe : (name, fn) => {
+    if (!listeners.has(name)) listeners.set(name, new Set());
+    listeners.get(name).add(fn);
+    return () => listeners.get(name).delete(fn);
+  };
+  const emit = (name, value) => { for (const fn of listeners.get(name) || []) fn(value); };
+  const app = { currentItem: null, settings: {}, favorites: [] };
+  const library = {
+    getComputerLibrary: () => ({
+      revision: 1, loaded: true, folders: [{ id: 'music', path: 'D:\\Music', available: true }],
+      items, error: '', status: { scanning: false, phase: 'idle', ffprobe: true, revision: 1 },
+    }),
+    subscribeComputerLibrary() { return () => {}; },
+    openComputerLibrary() {},
+    closeComputerLibrary() {},
+    refreshAvailability() {},
+  };
+  const play = t.mock.fn(async () => {});
+  let destroy = () => {};
+  const mount = () => {
+    destroy = renderComputer(host, {
+      doc, win, library, appState: realState ? getState : () => app, onState, play, loadImage: async () => {},
+    }) || (() => {});
+  };
+  t.after(() => {
+    destroy();
+    if (!realState) emit('mode-change', 'library');
+    resetComputerSessionViewForTests();
+    resetComputerSessionPlaylistsForTests();
+    clearComputerQueue();
+    clearComputerDragPayload();
+  });
+  return {
+    host, doc, win, app, play, emit, mount, appNode, observers,
+    destroy() { destroy(); },
+    flush() { for (const fn of [...frames.values()]) fn(); frames.clear(); },
+    size(width) {
+      const layout = klass(host, 'computer-results-layout');
+      layout.clientWidth = width;
+      layout.getBoundingClientRect = () => ({ left: 0, right: width, top: 0, bottom: 600, width, height: 600 });
+      appNode.getBoundingClientRect = () => ({ left: 0, right: width + 20, top: 0, bottom: 700, width: width + 20, height: 700 });
+      [...observers].find((observer) => observer.node === layout)?.resize();
+    },
+  };
+}
+
+function showSongs(host) {
+  const field = labelled(host, 'Music view');
+  field.value = 'songs';
+  event(field, 'change');
+}
+
+function openPlaylist(host, id) {
+  event(pills(host).find((pill) => pill.getAttribute('data-playlist-id') === id), 'click');
+}
+
+function refsOf(id) {
+  return computerSessionPlaylist(id).items.map((item) => item.ref);
+}
+
+function keysOf(id) {
+  return computerSessionPlaylist(id).items.map((item) => item.key);
+}
+
+function box(node, top, height) {
+  node.getBoundingClientRect = () => ({ top, height, bottom: top + height, left: 0, right: 240, width: 240 });
+}
+
+test('dragging inside a playlist moves the row and a multi-selected block', (t) => {
+  const ui = setup(t, [song('Song A'), song('Song B'), song('Song C'), song('Song D'), song('Song E')]);
+  ui.mount();
+  const playlist = createComputerSessionPlaylist({
+    name: 'Mix',
+    items: [{ ref: 'Song A' }, { ref: 'Song B' }, { ref: 'Song C' }, { ref: 'Song D' }],
+  });
+  openPlaylist(ui.host, playlist.id);
+  let rows = fileRows(ui.host);
+  assert.deepEqual(titles(ui.host), ['Song A', 'Song B', 'Song C', 'Song D']);
+  const before = keysOf(playlist.id);
+  box(rows[1], 100, 40);
+  const viewport = klass(ui.host, 'computer-reorder-host');
+  box(viewport, 80, 400);
+  const transfer = dragTransfer();
+  event(rows[0], 'dragstart', { dataTransfer: transfer });
+  const payload = peekComputerDragPayload();
+  assert.equal(payload.source.list, 'playlist');
+  assert.equal(payload.source.playlistId, playlist.id);
+  assert.equal(transfer.types.includes(COMPUTER_DRAG_TYPE), true);
+  assert.equal(transfer.types.includes('text/plain'), false);
+  const over = event(rows[1], 'dragover', { dataTransfer: transfer, clientY: 130 });
+  assert.equal(over.defaultPrevented, true);
+  const line = klass(ui.host, 'computer-drop-line');
+  assert.equal(String(line.className).split(' ').includes('is-visible'), true);
+  assert.equal(line.getAttribute('data-drop-index'), '2');
+  event(rows[1], 'drop', { dataTransfer: transfer, clientY: 130 });
+  assert.deepEqual(refsOf(playlist.id), ['Song B', 'Song A', 'Song C', 'Song D']);
+  assert.deepEqual(keysOf(playlist.id), [before[1], before[0], before[2], before[3]]);
+  assert.equal(ui.play.mock.calls.length, 0);
+
+  rows = fileRows(ui.host);
+  event(rows[0], 'click', { ctrlKey: true });
+  event(rows[1], 'click', { ctrlKey: true });
+  const block = dragTransfer();
+  event(rows[0], 'dragstart', { dataTransfer: block });
+  assert.deepEqual(peekComputerDragPayload().source.keys, [before[1], before[0]]);
+  event(rows[3], 'drop', { dataTransfer: block, clientY: 10 });
+  assert.deepEqual(refsOf(playlist.id), ['Song C', 'Song B', 'Song A', 'Song D']);
+  assert.equal(computerSessionPlaylist(playlist.id).items.length, 4);
+
+  rows = fileRows(ui.host);
+  const end = dragTransfer();
+  event(rows[0], 'dragstart', { dataTransfer: end });
+  event(viewport, 'drop', { dataTransfer: end, target: viewport });
+  assert.deepEqual(refsOf(playlist.id), ['Song B', 'Song A', 'Song D', 'Song C']);
+  assert.equal(new Set(keysOf(playlist.id)).size, 4);
+});
+
+test('CUE slices keep their keys on split selection, self, body and pill drops', (t) => {
+  const ui = setup(t, [song('Same'), song('Other')]);
+  ui.mount();
+  const list = createComputerSessionPlaylist({ items: [
+    { ref: 'Same', cueStart: 0, cueEnd: 60 }, { ref: 'Other' },
+    { ref: 'Same', cueStart: 60, cueEnd: 120 }, { ref: 'Other' },
+  ] });
+  openPlaylist(ui.host, list.id);
+  const original = structuredClone(list.items);
+  const rows = fileRows(ui.host);
+  event(rows[2], 'click', { metaKey: true });
+  event(rows[0], 'click', { ctrlKey: true });
+  const transfer = dragTransfer();
+  event(rows[0], 'dragstart', { dataTransfer: transfer });
+  assert.deepEqual(peekComputerDragPayload().source.keys, [original[0].key, original[2].key]);
+  event(rows[2], 'drop', { dataTransfer: transfer });
+  assert.deepEqual(list.items, original);
+  event(pills(ui.host)[0], 'drop', { dataTransfer: transfer });
+  assert.deepEqual(list.items, [original[1], original[3], original[0], original[2]]);
+  event(fileRows(ui.host)[0], 'click');
+  assert.equal(ui.play.mock.calls.length, 1);
+  assert.equal(fileRows(ui.host).some((row) => row.classList.contains('is-multi-selected')), false);
+});
+
+test('playlist insertion line clears on leaving a child, Escape, dragend and drop', (t) => {
+  const ui = setup(t, [song('A'), song('B')]);
+  ui.mount();
+  const list = createComputerSessionPlaylist({ items: [{ ref: 'A' }, { ref: 'B' }] });
+  openPlaylist(ui.host, list.id);
+  const viewport = klass(ui.host, 'computer-reorder-host');
+  const line = klass(viewport, 'computer-drop-line');
+  for (const end of ['dragleave', 'Escape', 'dragend', 'drop']) {
+    const [a, b] = fileRows(ui.host);
+    const transfer = dragTransfer();
+    event(a, 'dragstart', { dataTransfer: transfer });
+    event(b, 'dragover', { dataTransfer: transfer });
+    assert.match(line.className, /is-visible/);
+    if (end === 'Escape') event(ui.win, 'keydown', { key: end });
+    else if (end === 'dragleave') event(viewport, end, { target: b, relatedTarget: null });
+    else if (end === 'dragend') event(ui.doc, end);
+    else event(b, end, { dataTransfer: transfer });
+    assert.doesNotMatch(line.className, /is-visible/);
+  }
+});
+
+test('failed locked reorder and bulk remove keep saved rows and selection available for retry', (t) => {
+  const ui = setup(t, [song('A'), song('B'), song('C')]);
+  ui.mount();
+  const list = createComputerSessionPlaylist({ items: [{ ref: 'A' }, { ref: 'B' }, { ref: 'C' }] });
+  openPlaylist(ui.host, list.id);
+  event(textOf(ui.host, 'Lock'), 'click');
+  const persisted = structuredClone(ui.app.settings.computerSessionPlaylists);
+  let saved = false;
+  ensureComputerSessionPlaylists(persisted, (next) => {
+    if (!saved) return false;
+    ui.app.settings.computerSessionPlaylists = next;
+    return true;
+  });
+  const rows = fileRows(ui.host);
+  event(rows[1], 'click', { ctrlKey: true });
+  event(rows[0], 'click', { shiftKey: true });
+  const transfer = dragTransfer();
+  event(rows[1], 'dragstart', { dataTransfer: transfer });
+  event(pills(ui.host)[0], 'drop', { dataTransfer: transfer });
+  event(labelled(rows[0], 'Remove track'), 'click');
+  assert.deepEqual(list, persisted[0]);
+  const bulk = labelled(ui.host, 'Remove selected (2)');
+  assert.equal(bulk.hidden, false);
+  saved = true;
+  event(pills(ui.host)[0], 'drop', { dataTransfer: transfer });
+  assert.deepEqual(ui.app.settings.computerSessionPlaylists[0].items.map((item) => item.ref), ['C', 'A', 'B']);
+  event(bulk, 'click');
+  assert.deepEqual(ui.app.settings.computerSessionPlaylists[0].items.map((item) => item.ref), ['C']);
+  assert.equal(bulk.hidden, true);
+});
+
+test('a song from outside the playlist still appends, including from another playlist', (t) => {
+  const ui = setup(t, [song('Song A'), song('Song B'), song('Song C'), song('Song D')]);
+  ui.mount();
+  const left = createComputerSessionPlaylist({ name: 'Left', items: [{ ref: 'Song A' }, { ref: 'Song B' }] });
+  const right = createComputerSessionPlaylist({ name: 'Right', items: [{ ref: 'Song C' }] });
+  showSongs(ui.host);
+  const songRow = fileRows(ui.host).find((row) => columnText(row, 'title') === 'Song D');
+  const transfer = dragTransfer();
+  event(songRow, 'dragstart', { dataTransfer: transfer });
+  assert.equal(peekComputerDragPayload().source, undefined);
+  openPlaylist(ui.host, left.id);
+  const before = keysOf(left.id).slice();
+  event(klass(ui.host, 'computer-playlist-view'), 'drop', { dataTransfer: transfer });
+  assert.deepEqual(refsOf(left.id), ['Song A', 'Song B', 'Song D']);
+  assert.deepEqual(keysOf(left.id).slice(0, 2), before);
+  assert.notEqual(keysOf(left.id)[2], before[0]);
+
+  const rows = fileRows(ui.host);
+  const copy = dragTransfer();
+  event(rows[0], 'dragstart', { dataTransfer: copy });
+  const other = pills(ui.host).find((pill) => pill.getAttribute('data-playlist-id') === right.id);
+  event(other, 'drop', { dataTransfer: copy });
+  assert.deepEqual(refsOf(left.id), ['Song A', 'Song B', 'Song D']);
+  assert.deepEqual(refsOf(right.id), ['Song C', 'Song A']);
+  assert.notEqual(keysOf(right.id)[1], keysOf(left.id)[0]);
+  assert.match(textOf(ui.host, 'Added 1 track to Right.').textContent, /Added 1 track to Right/);
+});
+
+test('playlist ctrl and shift select, and remove clears every highlighted row', (t) => {
+  const ui = setup(t, [song('Song A'), song('Song B'), song('Song C'), song('Song D')]);
+  ui.mount();
+  const playlist = createComputerSessionPlaylist({
+    name: 'Mix',
+    items: [{ ref: 'Song A' }, { ref: 'Song B' }, { ref: 'Song C' }, { ref: 'Song D' }],
+  });
+  openPlaylist(ui.host, playlist.id);
+  const rows = fileRows(ui.host);
+  const down = event(rows[2], 'mousedown', { shiftKey: true });
+  assert.equal(down.defaultPrevented, true);
+  event(rows[0], 'click', { ctrlKey: true });
+  event(rows[2], 'click', { shiftKey: true });
+  assert.equal(ui.play.mock.calls.length, 0);
+  assert.equal(rows.filter((row) => row.classList.contains('is-multi-selected')).length, 3);
+  const bulk = textOf(ui.host, 'Remove selected (3)');
+  assert.equal(bulk.hidden, false);
+  event(bulk, 'click');
+  assert.deepEqual(refsOf(playlist.id), ['Song D']);
+  assert.equal(textOf(ui.host, 'Remove selected (3)'), undefined);
+
+  const again = fileRows(ui.host);
+  const remove = labelled(again[0], 'Remove track');
+  event(remove, 'click');
+  assert.deepEqual(refsOf(playlist.id), []);
+});
+
+test('x on a selected row removes the whole selection; x on one row removes only that row', (t) => {
+  const ui = setup(t, [song('Song A'), song('Song B'), song('Song C'), song('Song D')]);
+  ui.mount();
+  const playlist = createComputerSessionPlaylist({
+    items: [{ ref: 'Song A' }, { ref: 'Song B' }, { ref: 'Song C' }, { ref: 'Song D' }],
+  });
+  openPlaylist(ui.host, playlist.id);
+  let rows = fileRows(ui.host);
+  event(rows[0], 'click', { ctrlKey: true });
+  event(rows[1], 'click', { ctrlKey: true });
+  event(labelled(rows[1], 'Remove track'), 'click');
+  assert.deepEqual(refsOf(playlist.id), ['Song C', 'Song D']);
+
+  rows = fileRows(ui.host);
+  event(rows[0], 'click', { ctrlKey: true });
+  event(labelled(rows[1], 'Remove track'), 'click');
+  assert.deepEqual(refsOf(playlist.id), ['Song C']);
+});
+
+test('Delete and Backspace remove the playlist selection and skip the rename field', (t) => {
+  const ui = setup(t, [song('Song A'), song('Song B'), song('Song C')]);
+  ui.mount();
+  const playlist = createComputerSessionPlaylist({
+    name: 'Mix',
+    items: [{ ref: 'Song A' }, { ref: 'Song B' }, { ref: 'Song C' }],
+  });
+  openPlaylist(ui.host, playlist.id);
+  const root = klass(ui.host, 'computer-playlist-view');
+  const viewport = klass(ui.host, 'computer-reorder-host');
+  let rows = fileRows(ui.host);
+  event(rows[0], 'click', { ctrlKey: true });
+  event(rows[2], 'click', { ctrlKey: true });
+  const search = walk(ui.host).find((node) => node.tagName === 'INPUT' && node.type === 'search');
+  event(root, 'keydown', { key: 'Backspace', target: search });
+  assert.equal(refsOf(playlist.id).length, 3);
+  event(root, 'keydown', { key: 'Delete', target: viewport });
+  assert.deepEqual(refsOf(playlist.id), ['Song B']);
+
+  rows = fileRows(ui.host);
+  event(rows[0], 'click', { ctrlKey: true });
+  event(root, 'keydown', { key: 'Backspace', target: viewport });
+  assert.deepEqual(refsOf(playlist.id), []);
+
+  const refilled = createComputerSessionPlaylist({
+    name: 'Keep',
+    items: [{ ref: 'Song A' }, { ref: 'Song B' }],
+  });
+  openPlaylist(ui.host, refilled.id);
+  rows = fileRows(ui.host);
+  event(rows[0], 'click', { ctrlKey: true });
+  event(rows[1], 'click', { ctrlKey: true });
+  event(klass(ui.host, 'computer-playlist-rename-btn'), 'click');
+  const input = labelled(ui.host, 'Playlist name');
+  input.value = 'Renamed';
+  event(root, 'keydown', { key: 'Delete', target: input });
+  event(root, 'keydown', { key: 'Backspace', target: input });
+  assert.deepEqual(refsOf(refilled.id), ['Song A', 'Song B']);
+  event(input, 'keydown', { key: 'Enter' });
+  assert.equal(computerSessionPlaylist(refilled.id).name, 'Renamed');
+});
+
+test('Alt+Arrow reorders playlist rows and the row controls are a grip plus x', (t) => {
+  const ui = setup(t, [song('Song A'), song('Song B'), song('Song C')]);
+  ui.mount();
+  const playlist = createComputerSessionPlaylist({
+    items: [{ ref: 'Song A' }, { ref: 'Song B' }, { ref: 'Song C' }],
+  });
+  openPlaylist(ui.host, playlist.id);
+  const view = klass(ui.host, 'computer-playlist-view');
+  const buttons = walk(view).filter((node) => node.tagName === 'BUTTON');
+  assert.equal(buttons.some((button) => button.textContent === 'Up' || button.textContent === 'Down'), false);
+  const rowButtons = fileRows(view).flatMap((row) => walk(row).filter((node) => node.tagName === 'BUTTON'));
+  assert.ok(rowButtons.length >= 3);
+  assert.ok(rowButtons.every((button) => button.textContent !== 'Remove'));
+  assert.ok(rowButtons.every((button) => button.getAttribute('aria-label') === 'Remove track'));
+  assert.ok(rowButtons.every((button) => button.title === 'Remove from playlist'));
+  assert.equal(fileRows(view).filter((row) => walk(row).some((node) => String(node.className).includes('computer-playlist-grip'))).length, 3);
+  assert.match(css, /\.computer-playlist-grip/);
+  assert.match(css, /\.computer-drop-line\.is-visible/);
+  assert.match(css, /\.computer-table-playlist tr/);
+  assert.match(css, /user-select:\s*none/);
+
+  const root = view;
+  const viewport = klass(ui.host, 'computer-reorder-host');
+  const keys = keysOf(playlist.id);
+  event(fileRows(ui.host)[0], 'click', { ctrlKey: true });
+  event(fileRows(ui.host)[1], 'click', { ctrlKey: true });
+  event(root, 'keydown', { key: 'ArrowDown', altKey: true, target: viewport });
+  assert.deepEqual(keysOf(playlist.id), [keys[2], keys[0], keys[1]]);
+  event(root, 'keydown', { key: 'ArrowUp', altKey: true, target: viewport });
+  assert.deepEqual(keysOf(playlist.id), keys);
+  assert.equal(ui.play.mock.calls.length, 0);
+});
+
+test('missing playlist members can be selected, moved and removed without starting playback', (t) => {
+  const ui = setup(t, [song('Found')]);
+  ui.mount();
+  const list = createComputerSessionPlaylist({ items: [{ ref: 'Gone' }, { ref: 'Found' }] });
+  openPlaylist(ui.host, list.id);
+  const [missing] = fileRows(ui.host);
+  event(missing, 'click', { ctrlKey: true });
+  const transfer = dragTransfer();
+  event(missing, 'dragstart', { dataTransfer: transfer });
+  event(pills(ui.host)[0], 'drop', { dataTransfer: transfer });
+  assert.deepEqual(refsOf(list.id), ['Found', 'Gone']);
+  event(labelled(fileRows(ui.host)[1], 'Remove track'), 'click');
+  assert.deepEqual(refsOf(list.id), ['Found']);
+  assert.equal(ui.play.mock.calls.length, 0);
+});
+
+test('the playlist title has a pencil button and stays plain text', (t) => {
+  const ui = setup(t, [song('Song A')]);
+  ui.mount();
+  const playlist = createComputerSessionPlaylist({ name: 'Mix', items: [{ ref: 'Song A' }] });
+  openPlaylist(ui.host, playlist.id);
+  const pencil = klass(ui.host, 'computer-playlist-rename-btn');
+  assert.equal(pencil.getAttribute('aria-label'), 'Rename playlist');
+  assert.equal(pencil.title, 'Rename playlist');
+  assert.match(css, /\.computer-playlist-title:hover \.computer-playlist-name/);
+  assert.match(css, /border-bottom:\s*1px dashed transparent/);
+  assert.match(css, /\.computer-playlist-rename-btn/);
+  event(pencil, 'click');
+  const input = labelled(ui.host, 'Playlist name');
+  assert.equal(input.hidden, false);
+  assert.equal(ui.doc.activeElement, input);
+  assert.equal(input.selected, true);
+  input.value = '   ';
+  event(input, 'keydown', { key: 'Enter' });
+  assert.equal(computerSessionPlaylist(playlist.id).name, 'Mix');
+
+  event(pencil, 'click');
+  input.value = 'Nope';
+  event(input, 'keydown', { key: 'Escape' });
+  assert.equal(computerSessionPlaylist(playlist.id).name, 'Mix');
+  assert.equal(labelled(ui.host, 'Rename playlist').textContent, 'Mix');
+
+  event(labelled(ui.host, 'Rename playlist'), 'click');
+  input.value = '<img src=x onerror=alert(1)>';
+  const beforeBlur = pills(ui.host)[0];
+  event(input, 'blur');
+  assert.equal(pills(ui.host)[0], beforeBlur);
+  assert.equal(beforeBlur.title, '<img src=x onerror=alert(1)>');
+  const title = labelled(ui.host, 'Rename playlist');
+  assert.equal(computerSessionPlaylist(playlist.id).name, '<img src=x onerror=alert(1)>');
+  assert.equal(title.textContent, '<img src=x onerror=alert(1)>');
+  assert.equal(title.children.some((child) => child.tagName === 'IMG'), false);
+});
+
+function recentCard(host, title) {
+  return walk(host).find((node) => node.className === 'computer-rail-card'
+    && walk(node).some((child) => child.className === 'computer-rail-card-title' && child.textContent === title));
+}
+
+function favoriteChip(host) {
+  return walk(host).find((node) => node.tagName === 'BUTTON' && String(node.textContent || '').startsWith('Favorites'));
+}
+
+const recentItems = [
+  song('Old', { album: 'Old Album', mtime: 1, rel: 'Old Album/01.flac' }),
+  song('New', { album: 'New Album', mtime: 9, rel: 'New Album/01.flac' }),
+  video('Film', { title: 'Film', mtime: 8 }),
+];
+
+test('Recently Added cards drag onto a new playlist, a playlist pill, and Favorites', async (t) => {
+  const ui = setup(t, recentItems);
+  ui.mount();
+  const musicView = labelled(ui.host, 'Music view');
+  musicView.value = 'albums';
+  event(musicView, 'change');
+  ui.size(1440);
+  const card = recentCard(ui.host, 'New Album');
+  assert.equal(card.draggable, true);
+  const transfer = dragTransfer();
+  event(card, 'dragstart', { dataTransfer: transfer });
+  assert.equal(transfer.types.includes(COMPUTER_DRAG_TYPE), true);
+  assert.equal(transfer.types.includes('text/plain'), false);
+  assert.equal(peekComputerDragPayload().items.some((item) => item.ref === 'New'), true);
+  const add = labelled(ui.host, 'New session playlist');
+  event(add, 'dragenter', { dataTransfer: transfer });
+  assert.equal(String(add.className).split(' ').includes('is-drop-target'), true);
+  event(add, 'drop', { dataTransfer: transfer });
+  assert.equal(pills(ui.host).length, 1);
+  assert.equal(computerSessionPlaylists()[0].items.some((item) => item.ref === 'New'), true);
+  assert.match(walk(ui.host).map((node) => node.textContent).join('\n'), /Created /);
+
+  const back = walk(ui.host).find((node) => String(node.textContent || '').startsWith('Music '));
+  event(back, 'click');
+  ui.size(1440);
+  const again = recentCard(ui.host, 'New Album');
+  const second = dragTransfer();
+  event(again, 'dragstart', { dataTransfer: second });
+  event(pills(ui.host)[0], 'drop', { dataTransfer: second });
+  assert.equal(computerSessionPlaylists()[0].items.filter((item) => item.ref === 'New').length, 2);
+
+  const intoView = dragTransfer();
+  event(again, 'dragstart', { dataTransfer: intoView });
+  const playlist = computerSessionPlaylists()[0];
+  openPlaylist(ui.host, playlist.id);
+  const view = klass(ui.host, 'computer-playlist-view');
+  event(view, 'dragenter', { dataTransfer: intoView });
+  assert.match(view.className, /is-drop-target/);
+  event(view, 'drop', { dataTransfer: intoView });
+  assert.deepEqual(refsOf(playlist.id), ['New', 'New', 'New']);
+  assert.equal(new Set(keysOf(playlist.id)).size, 3);
+  assert.doesNotMatch(view.className, /is-drop-target/);
+});
+
+const idle = () => new Promise((resolve) => setImmediate(resolve));
+
+async function starred(t, items) {
+  const data = new Map();
+  const storage = {
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+    removeItem: (key) => data.delete(key),
+  };
+  const server = fakeComputerStars([]);
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const previous = { ...getState() };
+  t.mock.method(globalThis, 'fetch', (...args) => server.fetch(...args));
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  resetControlSession();
+  t.after(async () => {
+    await idle();
+    Object.assign(getState(), previous);
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete globalThis.localStorage;
+    clearPersistenceFailure('computer-stars');
+    resetControlSession();
+  });
+  const ui = setup(t, items, { realState: true });
+  await initState();
+  assert.equal(await loadComputerStars(), true);
+  ui.mount();
+  return ui;
+}
+
+test('Recently Added drops onto the Favorites pill', async (t) => {
+  const ui = await starred(t, recentItems);
+  const musicView = labelled(ui.host, 'Music view');
+  musicView.value = 'albums';
+  event(musicView, 'change');
+  ui.size(1440);
+  const card = recentCard(ui.host, 'New Album');
+  const transfer = dragTransfer();
+  event(card, 'dragstart', { dataTransfer: transfer });
+  const chips = walk(ui.host).find((node) => node.getAttribute?.('aria-label') === 'Media type');
+  event(chips, 'dragenter', { dataTransfer: transfer });
+  const favorites = favoriteChip(ui.host);
+  assert.equal(favorites.hidden, false);
+  event(favorites, 'dragenter', { dataTransfer: transfer });
+  assert.equal(String(favorites.className).split(' ').includes('is-drop-target'), true);
+  event(favorites, 'drop', { dataTransfer: transfer });
+  await idle();
+  assert.equal(isFavorite('computer:New'), true);
+  assert.match(walk(ui.host).map((node) => node.textContent).join('\n'), /Added 1 item to Favorites/);
+
+  event(walk(ui.host).find((node) => String(node.textContent || '').startsWith('Videos ')), 'click');
+  const field = labelled(ui.host, 'Video view');
+  field.value = 'movies';
+  event(field, 'change');
+  ui.size(1440);
+  const film = recentCard(ui.host, 'Film');
+  const movieDrag = dragTransfer();
+  event(film, 'dragstart', { dataTransfer: movieDrag });
+  event(favoriteChip(ui.host), 'drop', { dataTransfer: movieDrag });
+  await idle();
+  assert.equal(isFavorite('computer:Film'), true);
+  assert.match(walk(ui.host).map((node) => node.textContent).join('\n'), /Added 1 item to Favorites/);
+});
+
+test('Computer Favorites rows reorder and the order survives a reload', async (t) => {
+  const items = ['A', 'B', 'C', 'D', 'E', 'F'].map((id) => song(id, { title: `Song ${id}`, album: `Album ${id}`, rel: `${id}.flac` }));
+  const ui = await starred(t, items);
+  addFavorites(items.slice(0, 4).map((entry) => makeComputerItem(entry)));
+  await idle();
+  event(favoriteChip(ui.host), 'click');
+  assert.deepEqual(titles(ui.host), ['Song A', 'Song B', 'Song C', 'Song D']);
+
+  let rows = fileRows(ui.host);
+  const single = dragTransfer();
+  event(rows[3], 'dragstart', { dataTransfer: single });
+  assert.equal(peekComputerDragPayload().source.list, 'favorites');
+  event(rows[0], 'drop', { dataTransfer: single });
+  assert.deepEqual(titles(ui.host), ['Song D', 'Song A', 'Song B', 'Song C']);
+
+  rows = fileRows(ui.host);
+  event(rows[0], 'click', { ctrlKey: true });
+  event(rows[1], 'click', { ctrlKey: true });
+  const block = dragTransfer();
+  event(rows[0], 'dragstart', { dataTransfer: block });
+  assert.deepEqual(peekComputerDragPayload().source.keys, ['computer:D', 'computer:A']);
+  event(rows[3], 'drop', { dataTransfer: block });
+  assert.deepEqual(titles(ui.host), ['Song B', 'Song D', 'Song A', 'Song C']);
+  assert.deepEqual(getState().settings.computerFavoritesOrder, ['computer:B', 'computer:D', 'computer:A', 'computer:C']);
+
+  event(ui.doc, 'keydown', { key: 'Escape' });
+  const viewport = klass(ui.host, 'computer-reorder-host');
+  event(fileRows(ui.host)[0], 'click', { ctrlKey: true });
+  event(viewport, 'keydown', { key: 'ArrowDown', altKey: true, target: viewport });
+  assert.deepEqual(titles(ui.host), ['Song D', 'Song B', 'Song A', 'Song C']);
+
+  ui.destroy();
+  assert.equal(getEventListeners(ui.doc, 'dragstart').length, 0);
+  for (const type of ['keydown', 'drop', 'dragover', 'dragleave']) {
+    assert.equal(getEventListeners(viewport, type).length, 0, type);
+  }
+  ui.mount();
+  event(favoriteChip(ui.host), 'click');
+  assert.deepEqual(titles(ui.host), ['Song D', 'Song B', 'Song A', 'Song C']);
+
+  addFavorites([makeComputerItem(items[4])]);
+  await idle();
+  assert.deepEqual(titles(ui.host), ['Song D', 'Song B', 'Song A', 'Song C', 'Song E']);
+  assert.equal(getState().settings.computerFavoritesOrder.at(-1), 'computer:E');
+  addFavorites([makeComputerItem(items[5])]);
+  await idle();
+  assert.deepEqual(titles(ui.host).slice(-2), ['Song E', 'Song F']);
+  removeFavorite('computer:A');
+  await idle();
+  assert.equal(getState().settings.computerFavoritesOrder.includes('computer:A'), false);
+  assert.deepEqual(titles(ui.host), ['Song D', 'Song B', 'Song C', 'Song E', 'Song F']);
+
+  const playlist = createComputerSessionPlaylist({ name: 'Kept' });
+  const kept = getState().settings.computerFavoritesOrder.slice();
+  const row = fileRows(ui.host)[0];
+  const onto = dragTransfer();
+  event(row, 'dragstart', { dataTransfer: onto });
+  event(pills(ui.host).find((pill) => pill.getAttribute('data-playlist-id') === playlist.id), 'drop', { dataTransfer: onto });
+  assert.deepEqual(refsOf(playlist.id), ['D']);
+  assert.deepEqual(getState().settings.computerFavoritesOrder, kept);
+});
+
+test('a movie in Recently Added uses the Computer drag type', (t) => {
+  const ui = setup(t, recentItems);
+  ui.mount();
+  ui.size(1440);
+  event(walk(ui.host).find((node) => String(node.textContent || '').startsWith('Videos ')), 'click');
+  const field = labelled(ui.host, 'Video view');
+  field.value = 'movies';
+  event(field, 'change');
+  ui.size(1440);
+  const card = recentCard(ui.host, 'Film');
+  assert.ok(card, 'Recently Added movies render a card');
+  assert.equal(card.draggable, true);
+  const transfer = dragTransfer();
+  event(card, 'dragstart', { dataTransfer: transfer });
+  assert.equal(transfer.types.includes(COMPUTER_DRAG_TYPE), true);
+  assert.equal(transfer.types.includes('text/plain'), false);
+  assert.equal(peekComputerDragPayload().items[0].ref, 'Film');
+  clearComputerDragPayload();
+});

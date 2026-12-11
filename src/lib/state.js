@@ -51,6 +51,7 @@ import { validLoudnessOverride, validScheduleTime } from './loudness-schedule.js
  * }
  */
 
+import { normalizeComputerFavoritesOrder } from './computer-favorites-order.js';
 import { normalizeLockedComputerPlaylists } from './computer-session-playlists.js';
 import { isRetiredSource, SOURCE_IDS } from './sources.js';
 import { makeItem, rekeyComputerItem } from './item-model.js';
@@ -331,6 +332,7 @@ export function normalizeSettings(value) {
       ? source.computerAudiobookView
       : DEFAULT_SETTINGS.computerAudiobookView,
     computerSessionPlaylists: normalizeLockedComputerPlaylists(source.computerSessionPlaylists),
+    computerFavoritesOrder: normalizeComputerFavoritesOrder(source.computerFavoritesOrder),
     computerFoldersExpandLock: source.computerFoldersExpandLock === true,
     ...nightModeSettings(source),
     volumeLevelling: levellingMode(source),
@@ -718,6 +720,21 @@ function changeLocalStars(add, remove, { metadataUpdate = false } = {}) {
     const saved = await writeStarBatches(job, settle);
     pendingStars.shift();
     settle('add', job.add);
+    if (!metadataUpdate) {
+      const order = state.settings?.computerFavoritesOrder;
+      if (order?.length) {
+        // Keep failed removals in place and append confirmed additions in their
+        // original batch order, including when the server needed several writes.
+        const gone = new Set(remove.filter((id) => !confirmedStars.has(id)));
+        const next = new Set(order.filter((id) => !gone.has(id)));
+        for (const { id } of add) {
+          if (confirmedStars.has(id)) next.add(id);
+        }
+        if (next.size !== order.length || order.some((id) => gone.has(id))) {
+          saveSettings({ computerFavoritesOrder: [...next] });
+        }
+      }
+    }
     publishLocalStars({ notify: !saved });
     if (saved) clearPersistenceFailure('computer-stars');
     else reportPersistenceFailure('computer-stars', 'The star could not be saved.');
@@ -1441,7 +1458,7 @@ export function saveSettings(partial, authorization = null) {
       volumeLevelling, levellingPreamp, ...legacySettings
     } = state.settings;
     const raw = JSON.stringify(legacySettings);
-    if (Object.hasOwn(requested, 'computerSessionPlaylists')) {
+    if (Object.hasOwn(requested, 'computerSessionPlaylists') || Object.hasOwn(requested, 'computerFavoritesOrder')) {
       checkProfileStorageBudget(localStorage, [[STORAGE_KEYS.settings, raw]]);
     }
     localStorage.setItem(STORAGE_KEYS.settings, raw);
@@ -1466,6 +1483,9 @@ export function saveSettings(partial, authorization = null) {
   } catch (e) {
     if (!saved && Object.hasOwn(requested, 'computerSessionPlaylists')) {
       state.settings.computerSessionPlaylists = currentSettings.computerSessionPlaylists || [];
+    }
+    if (!saved && Object.hasOwn(requested, 'computerFavoritesOrder')) {
+      state.settings.computerFavoritesOrder = currentSettings.computerFavoritesOrder || [];
     }
     console.warn('Could not persist settings:', e);
     reportPersistenceFailure('settings', 'Settings could not be saved and may revert after restart. Check available disk space and retry.');

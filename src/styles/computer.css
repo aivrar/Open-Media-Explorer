@@ -1527,9 +1527,12 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
+.computer-kinds > [data-drag-reveal] { order: 1; }
+
 .computer-playlist-pill.is-drop-target,
 .computer-playlist-add.is-drop-target,
-.computer-playlist-view.is-drop-target {
+.computer-playlist-view.is-drop-target,
+.computer-kinds > .chip.is-drop-target {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -1560,6 +1563,112 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   border: 0;
   padding: 0;
 }
+
+.computer-playlist-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.computer-playlist-title[hidden] { display: none; }
+
+.computer-table-playlist [data-column="grip"] { width: 32px; padding-inline: 6px; text-align: center; }
+.computer-table-playlist [data-column="actions"] { width: 50px; }
+
+.computer-playlist-title .computer-playlist-name {
+  border-bottom: 1px dashed transparent;
+  border-radius: 4px;
+  padding: 2px 4px;
+  min-width: 0;
+  max-width: 100%;
+  text-align: left;
+  cursor: text;
+}
+
+.computer-playlist-title:hover .computer-playlist-name,
+.computer-playlist-title .computer-playlist-name:hover,
+.computer-playlist-title .computer-playlist-name:focus-visible {
+  border-bottom-color: color-mix(in srgb, var(--accent) 70%, var(--text-dim));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.computer-playlist-rename-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.computer-playlist-title:hover .computer-playlist-rename-btn,
+.computer-playlist-rename-btn:hover,
+.computer-playlist-rename-btn:focus-visible {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.computer-reorder-host { position: relative; }
+
+.computer-drop-line {
+  display: none;
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.computer-drop-line.is-visible { display: block; }
+
+.computer-table-playlist tr,
+.computer-table-playlist td {
+  user-select: none;
+}
+
+.computer-playlist-grip {
+  display: inline-flex;
+  align-items: center;
+  width: 14px;
+  margin-right: 2px;
+  color: var(--text-dim);
+  vertical-align: middle;
+  cursor: grab;
+}
+
+.computer-playlist-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.computer-table-playlist tr:hover .computer-playlist-remove,
+.computer-table-playlist tr:focus-within .computer-playlist-remove,
+.computer-playlist-remove:hover,
+.computer-playlist-remove:focus-visible {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.computer-playlist-remove-selected[hidden] { display: none; }
 
 .computer-playlist-rename,
 .computer-playlist-note {

@@ -355,8 +355,12 @@ class ConversionTests(unittest.TestCase):
         with self.assertRaisesRegex(ApiError, "This file takes too long to prepare.") as error:
             self.prepare(convert, path, entry)
         self.assertEqual((error.exception.code, error.exception.retryable), ("COMPUTER_CONVERT_TIMEOUT", True))
-        self.assertTrue(started.is_set())
+        self.assertTrue(started.wait(4))
         finish.set()
+        # The retry exercises a cache hit after publication. The first request's
+        # short deadline should not also be a limit on worker scheduling or I/O.
+        with convert._condition:
+            self.assertTrue(convert._condition.wait_for(lambda: convert._running is None, timeout=4))
         target = self.prepare(convert, path, entry)
         self.assertEqual(target.read_bytes()[:4], b"fLaC")
         self.runner.assert_called_once()

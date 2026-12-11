@@ -17,6 +17,7 @@ import { mountAlbumGrid, mountComputerCards, computerCover, computerCoverToken }
 import { chapterIndexAt, createChapterTracker, normalizeChapters } from './computer-chapters.js';
 import { mountComputerTable, SONG_COLUMNS, trackColumns, videoColumns } from './computer-table.js';
 import { computerFileStar, computerGroupStar } from './computer-star.js';
+import { attachCollectionDrag } from '../lib/computer-selection.js';
 
 const facts = (...parts) => parts.filter(Boolean).join(' \u00b7 ');
 const songs = (count) => pluralCount(count, 'song');
@@ -1541,6 +1542,7 @@ function movieOverview(host, data, { loadImage, pick }) {
       if (dispose) disposers.push(dispose);
       card.append(tile, element(doc, 'span', 'computer-rail-card-title', movie.title),
         element(doc, 'span', 'computer-rail-card-artist', facts(movie.entry.year, totalLengthText(movie.entry))));
+      attachCollectionDrag(card, () => movie);
       entry.append(card);
       list.append(entry);
     }

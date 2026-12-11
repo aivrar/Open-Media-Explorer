@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.47. Learn to install the app, browse ten public sources,
+It covers version 0.2.48. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,41 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.47
+## New in 0.2.16 to 0.2.48
+
+- **Playlist Drag Reorder (Issue #10) (v0.2.48):**
+  Dragging a track or a selected block inside a Computer playlist moves those
+  rows, including several cue slices from the same audio file. A drag from
+  outside the playlist still adds tracks at the end.
+
+- **Prepare Library Survives Updates (Issue #10) (v0.2.48):**
+  Finished Prepare Library steps stay finished after an app update or a
+  restart. The saved progress follows the files in the library, and a drive
+  that is offline does not wipe it.
+
+- **Playlist Multi-Select Removal (Issue #10) (v0.2.48):**
+  Ctrl+Click, Meta+Click, and Shift+Click select tracks. The x on a selected
+  row, Remove selected (N), or Delete or Backspace removes every highlighted
+  track, and those keys leave Rename and Search alone.
+
+- **Recently Added Drops (Issue #10) (v0.2.48):**
+  Recently added album and movie cards, and audiobooks sorted by Recently
+  added, drag onto a playlist pill, +, an open playlist, or Favorites.
+  Favorites also takes tracks, a selection, folders, albums, and artists,
+  without adding a duplicate.
+
+- **Computer Favorites Reorder (Discussion #9) (v0.2.48):**
+  Drag starred files inside Computer Favorites, or press Alt+ArrowUp and
+  Alt+ArrowDown. The order is kept across reloads and profile backups.
+
+- **Cleaner Playlist Rows (Discussion #9) (v0.2.48):**
+  Playlist rows show a drag grip, the track length (including a cue slice),
+  and a compact x. Alt+ArrowUp and Alt+ArrowDown move the selection.
+
+- **Playlist Rename Cue (Discussion #9) (v0.2.48):**
+  The playlist title shows a dashed underline when you point at it, and a
+  pencil beside the title opens rename with the name selected. Enter commits,
+  Escape cancels, and clicking away commits without taking another pill's click.
 
 - **Playlist Drop Hint (Issue #10) (v0.2.47):**
   Dragging tracks, a selection, or a folder inside Computer no longer raises
@@ -506,8 +540,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.47.md) |
-[Full release history (v0.2.47 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.48.md) |
+[Full release history (v0.2.48 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -528,7 +562,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.47 back to v0.1.2.
+  v0.2.48 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —
