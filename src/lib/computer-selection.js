@@ -136,8 +136,9 @@ export function writeComputerDrag(event, payload) {
   activePayload = body;
   const json = JSON.stringify(body);
   const transfer = event?.dataTransfer;
+  // Custom type plus the in-memory payload only. text/plain would be pasted
+  // into the Computer search box (and any other input) on drop.
   try { transfer?.setData?.(COMPUTER_DRAG_TYPE, json); } catch (_error) {}
-  try { transfer?.setData?.('text/plain', json); } catch (_error) {}
   if (transfer) transfer.effectAllowed = 'copy';
   const doc = event?.target?.ownerDocument;
   if (!doc?.createElement || !(body.count > 1)) return;
@@ -173,6 +174,22 @@ export function readComputerDragPayload(dataTransfer) {
 
 export function peekComputerDragPayload() {
   return activePayload?.kind === 'tracks' ? activePayload : null;
+}
+
+/** The custom type is visible even while drag data is protected. */
+export function isInternalComputerDrag(dataTransfer) {
+  return activePayload?.kind === 'tracks' || Array.from(dataTransfer?.types || []).includes(COMPUTER_DRAG_TYPE);
+}
+
+/** Stop an internal Computer drag from inserting its payload into a text field. */
+export function blockComputerDragOnField(event) {
+  const tag = event?.target?.tagName;
+  if (tag !== 'INPUT' && tag !== 'TEXTAREA') return false;
+  if (!isInternalComputerDrag(event.dataTransfer)) return false;
+  event.preventDefault?.();
+  event.stopPropagation?.();
+  try { if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'; } catch (_error) {}
+  return true;
 }
 
 export function clearComputerDragPayload() {

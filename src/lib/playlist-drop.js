@@ -12,6 +12,8 @@
  * never taken for either.
  */
 
+import { blockComputerDragOnField, isInternalComputerDrag } from './computer-selection.js';
+
 const PLAYLIST_NAME = /\.(m3u8?|pls|xspf|json|csv|cue)$/i;
 const PICTURE_NAME = /\.(png|jpe?g|jfif|webp|gif|svgz?|bmp|ico|avif|tiff?|heic)$/i;
 const HINT_TEXT = 'Drop a playlist file (.m3u, .m3u8, .pls, .xspf, .json, .csv or .cue) to import it into My Playlists';
@@ -82,6 +84,10 @@ export function initPlaylistDrop({
   let disposed = false;
   let pictureRejected = false;
   let dropGeneration = 0;
+  const clearDrag = () => {
+    highlight(null);
+    if (!hint.classList.contains('is-rejected')) hide();
+  };
 
   const highlight = (next) => {
     if (next === pictureTarget) return;
@@ -115,8 +121,14 @@ export function initPlaylistDrop({
     hideTimer = setTimeout(hide, ms);
   };
 
+  const onDragStart = () => {
+    // A new in-page drag supersedes any unfinished external hover or upload notice.
+    dropGeneration += 1;
+    clearDrag();
+  };
   const onDragOver = (event) => {
-    if (!carriesFiles(event.dataTransfer)) return;
+    if (blockComputerDragOnField(event)) return;
+    if (isInternalComputerDrag(event.dataTransfer) || !carriesFiles(event.dataTransfer)) return;
     dropGeneration += 1;
     // Required for the drop event to fire at all, and stops the default
     // "open this file" behaviour.
@@ -133,11 +145,7 @@ export function initPlaylistDrop({
     if (hint.hidden || hint.classList.contains('is-rejected') || hint.textContent !== HINT_TEXT) show(HINT_TEXT);
   };
   const onDragLeave = (event) => {
-    // relatedTarget is null only when the pointer leaves the window.
-    if (!event.relatedTarget) {
-      highlight(null);
-      if (!hint.classList.contains('is-rejected')) hide();
-    }
+    if (!event.relatedTarget) clearDrag();
   };
   const onPointerDown = () => {
     if (pictureRejected) hide();
@@ -146,8 +154,22 @@ export function initPlaylistDrop({
     if (event.key !== 'Escape') return;
     dropGeneration += 1;
     if (pictureRejected) hide();
+    else clearDrag();
+  };
+  // Capture runs even when a playlist pill or the playlist view calls
+  // stopPropagation() on drop, which used to leave the hint up forever.
+  const onDropCapture = (event) => {
+    dropGeneration += 1;
+    clearDrag();
+    // Preserve the payload until a Computer drop target has read it.
+    if (isInternalComputerDrag(event.dataTransfer)) event.preventDefault();
   };
   const onDrop = async (event) => {
+    if (isInternalComputerDrag(event.dataTransfer)) {
+      highlight(null);
+      hide();
+      return;
+    }
     if (!carriesFiles(event.dataTransfer)) return;
     if (event.defaultPrevented) {
       highlight(null);
@@ -188,12 +210,24 @@ export function initPlaylistDrop({
       .catch((error) => console.warn('Dropped playlist import failed:', error));
   };
 
-  target.addEventListener('dragover', onDragOver);
-  target.addEventListener('dragleave', onDragLeave);
+  // A drag that ends without dragend/drop (a stuck banner) clears on the
+  // next ordinary pointer move. Pointer events do not fire during the drag.
+  const onPointerMove = (event) => {
+    if (!pictureTarget && (hint.hidden || hint.classList.contains('is-rejected'))) return;
+    if (event.buttons === 0) clearDrag();
+  };
+
+  target.addEventListener('dragstart', onDragStart, true);
+  target.addEventListener('keydown', onKeyDown, true);
+  target.addEventListener('dragover', onDragOver, true);
+  target.addEventListener('dragleave', onDragLeave, true);
+  target.addEventListener('drop', onDropCapture, true);
   target.addEventListener('drop', onDrop);
+  target.addEventListener('dragend', clearDrag, true);
+  target.addEventListener('blur', clearDrag);
+  target.addEventListener('pointermove', onPointerMove);
   if (onPicture) {
     target.addEventListener('pointerdown', onPointerDown);
-    target.addEventListener('keydown', onKeyDown, true);
   }
   return () => {
     disposed = true;
@@ -202,11 +236,16 @@ export function initPlaylistDrop({
     announcement?.remove?.();
     if (onPicture) {
       target.removeEventListener('pointerdown', onPointerDown);
-      target.removeEventListener('keydown', onKeyDown, true);
     }
-    target.removeEventListener('dragover', onDragOver);
-    target.removeEventListener('dragleave', onDragLeave);
+    target.removeEventListener('dragstart', onDragStart, true);
+    target.removeEventListener('keydown', onKeyDown, true);
+    target.removeEventListener('dragover', onDragOver, true);
+    target.removeEventListener('dragleave', onDragLeave, true);
+    target.removeEventListener('drop', onDropCapture, true);
     target.removeEventListener('drop', onDrop);
+    target.removeEventListener('dragend', clearDrag, true);
+    target.removeEventListener('blur', clearDrag);
+    target.removeEventListener('pointermove', onPointerMove);
     hint.remove?.();
   };
 }

@@ -183,35 +183,7 @@ export function mountComputerPlaylist(host, hooks) {
     if (current) hooks.onRemovePlaylist?.(current);
   });
 
-  let dropDepth = 0;
-  const markDrop = (on) => {
-    root.classList?.toggle?.('is-drop-target', on);
-    const names = String(root.className || '').split(' ').filter((name) => name && name !== 'is-drop-target');
-    if (on) names.push('is-drop-target');
-    root.className = names.join(' ');
-  };
-  root.addEventListener('dragenter', (event) => {
-    if (!hooks.acceptDrop?.(event)) return;
-    event.preventDefault?.();
-    event.stopPropagation?.();
-    dropDepth += 1;
-    markDrop(true);
-  });
-  root.addEventListener('dragover', (event) => {
-    if (!hooks.acceptDrop?.(event)) return;
-    event.preventDefault?.();
-    event.stopPropagation?.();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-  });
-  root.addEventListener('dragleave', () => {
-    dropDepth = Math.max(0, dropDepth - 1);
-    if (dropDepth === 0) markDrop(false);
-  });
-  root.addEventListener('drop', (event) => {
-    dropDepth = 0;
-    markDrop(false);
-    hooks.onDrop?.(event, current);
-  });
+  hooks.bindDrop(root, (event) => hooks.onDrop?.(event, current));
 
   return {
     viewport: table.viewport,
@@ -228,6 +200,7 @@ export function mountComputerPlaylist(host, hooks) {
       if (switched) editing = false;
       current = playlist;
       currentEntries = entries;
+      const focus = saved && (saved.key != null || saved.anchorKey != null) ? saved : null;
       const top = saved?.top ?? (switched ? 0 : table.position?.()) ?? 0;
       const rows = entries.map((entry, index) => ({
         entry,
@@ -236,8 +209,8 @@ export function mountComputerPlaylist(host, hooks) {
         isCurrent: () => hooks.isCurrent?.(playlist, entry),
         action: () => hooks.onPlay?.(playlist, entries, index),
       }));
-      table.update(rows, null, top);
       paint(playlist, entries);
+      table.update(rows, null, top, focus);
     },
     destroy() {
       table.destroy?.();

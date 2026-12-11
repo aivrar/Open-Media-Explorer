@@ -21,8 +21,8 @@ import {
   resolveComputerPlaylistEntries, setComputerSessionPlaylistLocked, subscribeComputerSessionPlaylists, syncLockedComputerPlaylists,
 } from '../lib/computer-session-playlists.js';
 import {
-  COMPUTER_DRAG_TYPE, bindComputerSelection, clearComputerDragPayload, createComputerSelection,
-  peekComputerDragPayload, readComputerDragPayload,
+  bindComputerSelection, blockComputerDragOnField, clearComputerDragPayload, createComputerSelection,
+  isInternalComputerDrag, peekComputerDragPayload, readComputerDragPayload,
 } from '../lib/computer-selection.js';
 import { getCurrentPlaybackPosition, seekToPosition } from '../lib/player.js';
 import { getComputerStarsStatus, getState, isLocalFileFavorite, loadComputerStars, saveSettings, subscribe } from '../lib/state.js';
@@ -90,6 +90,10 @@ let unmount;
 const lastView = new WeakMap();
 // Song-list spots of the docked panel, kept for the next mount of the tab.
 const lastPanelPlaces = new WeakMap();
+// Scroll spot of each Computer section (Music view, Videos view, Audiobooks
+// view, Favorites, and each playlist), kept across section changes and across
+// leaving the Computer tab.
+const lastSectionScroll = new WeakMap();
 
 export function renderComputer(host, {
   doc = host.ownerDocument, win = doc.defaultView, library = computerLibrary,
@@ -129,6 +133,8 @@ export function renderComputer(host, {
   // Where each tile's song list was left (computer-music-panel.js).
   const panelPlaces = lastPanelPlaces.get(host) ?? new Map();
   lastPanelPlaces.set(host, panelPlaces);
+  const sectionScroll = lastSectionScroll.get(host) ?? new Map();
+  lastSectionScroll.set(host, sectionScroll);
   let panelFolders = snapshot.loaded ? snapshot.folders : undefined;
   let screen;
   let screenType;
@@ -226,10 +232,15 @@ export function renderComputer(host, {
   playlistStatus.setAttribute('role', 'status');
   playlistStatus.setAttribute('aria-live', 'polite');
   chips.append(musicChip, videoChip, bookChip, favoritesChip, playlistPills, addPlaylist, playlistStatus);
+  // Declared before the first bindDrop call. bindDrop is hoisted, and the
+  // New playlist button is wired while this function is still starting.
+  let resetDropTarget = null;
+  const droppedTracks = new WeakMap();
   bindDrop(addPlaylist, (event) => { void receiveDrop(event, null); });
 
   const toolbar = element('div', 'computer-toolbar');
   function chooseView(kind, value) {
+    captureSectionScroll();
     stashPanel();
     musicPanel.close(false);
     preferences[kind] = value;
@@ -238,7 +249,7 @@ export function renderComputer(host, {
         : kind === 'audiobook' ? { computerAudiobookView: value } : { computerVideoView: value });
     }
     clearTrail();
-    render();
+    render(false, savedSectionScroll());
   }
   const view = select('Music view', musicViews, preferences.music, (value) => chooseView('music', value));
   const videoView = select('Video view', videoViews, preferences.video, (value) => chooseView('video', value));
@@ -249,6 +260,8 @@ export function renderComputer(host, {
   search.value = preferences.search;
   search.setAttribute('aria-keyshortcuts', 'Control+F /');
   search.addEventListener('input', () => searchFor(search.value));
+  search.addEventListener('dragover', blockComputerDragOnField);
+  search.addEventListener('drop', blockComputerDragOnField);
   const clear = button('Clear', () => { searchFor(''); search.focus(); });
   clear.setAttribute('aria-label', 'Clear search');
   searchBox.append(search, clear);
@@ -791,12 +804,8 @@ export function renderComputer(host, {
   }
 
   function computerDropAccepted(event) {
-    if (peekComputerDragPayload()) return true;
-    const types = event.dataTransfer?.types;
-    const list = types ? [...types] : [];
-    if (list.includes(COMPUTER_DRAG_TYPE)) return true;
-    if (list.includes('Files') || event.dataTransfer?.files?.length) return true;
-    return false;
+    return isInternalComputerDrag(event.dataTransfer)
+      || Array.from(event.dataTransfer?.types || []).includes('Files') || event.dataTransfer?.files?.length > 0;
   }
 
   function bindDrop(node, handler) {
@@ -807,10 +816,17 @@ export function renderComputer(host, {
       if (on) names.push('is-drop-target');
       node.className = names.join(' ');
     };
+    const reset = () => {
+      depth = 0;
+      mark(false);
+      if (resetDropTarget === reset) resetDropTarget = null;
+    };
     node.addEventListener('dragenter', (event) => {
       if (!computerDropAccepted(event)) return;
       event.preventDefault?.();
       event.stopPropagation?.();
+      if (resetDropTarget !== reset) resetDropTarget?.();
+      resetDropTarget = reset;
       depth += 1;
       mark(true);
     });
@@ -822,11 +838,10 @@ export function renderComputer(host, {
     });
     node.addEventListener('dragleave', () => {
       depth = Math.max(0, depth - 1);
-      if (depth === 0) mark(false);
+      if (depth === 0) reset();
     });
     node.addEventListener('drop', (event) => {
-      depth = 0;
-      mark(false);
+      reset();
       handler(event);
     });
   }
@@ -909,7 +924,7 @@ export function renderComputer(host, {
 
   async function receiveDrop(event, playlistId) {
     const cue = cueFileFrom(event.dataTransfer);
-    const payload = readComputerDragPayload(event.dataTransfer);
+    const payload = readComputerDragPayload(event.dataTransfer) || droppedTracks.get(event);
     if (!cue && payload?.kind !== 'tracks') return;
     clearComputerDragPayload();
     event.preventDefault?.();
@@ -939,12 +954,14 @@ export function renderComputer(host, {
 
   function showPlaylist(id) {
     if (!computerSessionPlaylist(id)) return;
+    if (preferences.kind === 'playlist' && preferences.playlistId === id) return;
+    captureSectionScroll();
     if (preferences.kind !== 'playlist') {
       playlistReturn = {
         kind: preferences.kind,
         trail: trail.map((page) => ({ ...page })),
         search: preferences.search,
-        location: screenLocation(musicPanel.selectedKey()),
+        location: sectionPlace(screenLocation(musicPanel.selectedKey())),
       };
       stashPanel();
       trail.length = 0;
@@ -953,7 +970,7 @@ export function renderComputer(host, {
     selection.clear();
     preferences.kind = 'playlist';
     preferences.playlistId = id;
-    render();
+    render(false, savedSectionScroll());
   }
 
   function restorePlaylistReturn() {
@@ -976,7 +993,7 @@ export function renderComputer(host, {
         return currentId() === 'computer:' + entry.id && queue?.scope?.key === playlist.id
           && queue.entries[queue.index]?.playlistKey === entry.playlistKey;
       },
-      acceptDrop: computerDropAccepted,
+      bindDrop,
       onPlay(playlist, entries, index) {
         if (!entries?.[index]) return undefined;
         return playFrom(entries, index, undefined, { kind: 'playlist', key: playlist.id, label: playlist.name });
@@ -989,15 +1006,49 @@ export function renderComputer(host, {
       onImport(playlist, file) { void importCue(playlist.id, file); },
       onLock(playlist, locked) { setComputerSessionPlaylistLocked(playlist.id, locked); },
       onRename(playlist, name) { renameComputerSessionPlaylist(playlist.id, name); },
-      onRemovePlaylist(playlist) { deleteComputerSessionPlaylist(playlist.id); },
+      onRemovePlaylist(playlist) {
+        if (deleteComputerSessionPlaylist(playlist.id)) sectionScroll.delete(`playlist:${playlist.id}`);
+      },
       onRemove(playlist, entry) { removeComputerSessionPlaylistItem(playlist.id, entry.playlistKey); },
       onMove(playlist, from, to) { moveComputerSessionPlaylistItem(playlist.id, from, to); },
       onDrop(event, playlist) { void receiveDrop(event, playlist?.id); },
     };
   }
 
+  function sectionScrollKey() {
+    if (preferences.kind === 'playlist') return `playlist:${preferences.playlistId || ''}`;
+    if (preferences.kind === 'music') return `music:${preferences.music}`;
+    if (preferences.kind === 'videos') return `videos:${preferences.video}`;
+    if (preferences.kind === 'audiobooks') return `audiobooks:${preferences.audiobook}`;
+    return preferences.kind || 'music';
+  }
+
+  function sectionPlace(location) {
+    if (!location || typeof location !== 'object') return null;
+    if (location.anchorKey != null) return { ...location, anchorExact: true };
+    if (location.top == null && location.key == null) return null;
+    return { ...location };
+  }
+
+  // The list on screen, or the list under an open page. Saved before the
+  // section changes and put back after the rail has docked (render's second
+  // pass), the same way a return to the Computer tab restores its place.
+  function captureSectionScroll() {
+    const origin = trail[0];
+    const place = sectionPlace(origin ? origin.origin : screenLocation(musicPanel.selectedKey()));
+    if (place) sectionScroll.set(sectionScrollKey(), { query: origin?.query ?? preferences.search, place });
+  }
+
+  function savedSectionScroll() {
+    const saved = sectionScroll.get(sectionScrollKey());
+    // Playlists always display every track, even if the previous tab had a query.
+    if (preferences.kind === 'playlist' || saved?.query === preferences.search) return saved?.place;
+    return undefined;
+  }
+
   function chooseKind(kind) {
     if (preferences.kind === kind) return;
+    captureSectionScroll();
     if (preferences.kind === 'playlist') {
       const parked = playlistReturn;
       if (parked && parked.kind === kind) {
@@ -1017,7 +1068,7 @@ export function renderComputer(host, {
     musicPanel.close(false);
     preferences.kind = kind;
     clearTrail();
-    render();
+    render(false, savedSectionScroll());
   }
 
   // Keeps the pinned tile of the view being left, for its next showing.
@@ -1142,9 +1193,36 @@ export function renderComputer(host, {
   let availabilityTimer = startAvailabilityInterval
     ? startAvailabilityInterval(() => refreshAvailabilityNow(), AVAILABILITY_POLL_MS)
     : null;
-  function onDocDragEnd() { clearComputerDragPayload(); }
+  function finishDrag() {
+    resetDropTarget?.();
+    clearComputerDragPayload();
+  }
+  function captureDrop(event) {
+    // A drop may remove its source or stop bubbling, so dragend is not a
+    // reliable cleanup point. Keep the in-memory fallback for this event only.
+    if (isInternalComputerDrag(event.dataTransfer)) {
+      blockComputerDragOnField(event);
+      const payload = peekComputerDragPayload();
+      if (payload) droppedTracks.set(event, payload);
+    }
+    finishDrag();
+  }
+  function cancelDrag(event) {
+    if (event.key === 'Escape') finishDrag();
+  }
+  function leaveDrag(event) {
+    if (!event.relatedTarget) resetDropTarget?.();
+  }
+  function afterDrag(event) {
+    if (event.buttons === 0 && (resetDropTarget || peekComputerDragPayload())) finishDrag();
+  }
   doc.addEventListener?.('keydown', onDocKeydown);
-  doc.addEventListener?.('dragend', onDocDragEnd);
+  win?.addEventListener?.('keydown', cancelDrag, { capture: true });
+  doc.addEventListener?.('dragend', finishDrag, { capture: true });
+  doc.addEventListener?.('dragleave', leaveDrag, { capture: true });
+  doc.addEventListener?.('drop', captureDrop, { capture: true });
+  doc.addEventListener?.('pointermove', afterDrag);
+  win?.addEventListener?.('blur', finishDrag);
   doc.addEventListener?.('pointerdown', onDocPointerDown, { capture: true });
   doc.addEventListener?.('visibilitychange', onDocVisibilityChange);
   win?.addEventListener?.('resize', placeFolders);
@@ -1755,8 +1833,8 @@ export function renderComputer(host, {
       const playlistEntries = resolveComputerPlaylistEntries(playlist, snapshot.items || []);
       if (screenType !== 'playlist') resetScreen('playlist');
       if (!screen) screen = mountComputerPlaylist(results, playlistHandlers());
-      screen.update(playlist, playlistEntries, !resetScroll ? saved : undefined);
       summary.textContent = playlistEntries.length ? '' : 'This playlist is empty. Drop songs here or use Add to playlist.';
+      screen.update(playlist, playlistEntries, !resetScroll ? saved : undefined);
       return;
     }
     const { item, missing } = resolveTrail();
@@ -1851,12 +1929,6 @@ export function renderComputer(host, {
           ),
         });
       }
-      if (force || screen.entries !== entries || screen.technical !== technicalDetails) {
-        screen.entries = entries;
-        screen.technical = technicalDetails;
-        screen.update(entries, choice, resetScroll ? 0 : saved?.top,
-          saved && (saved.key != null || saved.anchorKey != null) ? saved : null);
-      }
       const noun = entries.length === 1 ? (type === 'songs' ? 'song' : 'video') : type;
       const total = `${count(entries.length)} ${noun}`;
       summary.textContent = entries.length
@@ -1864,6 +1936,12 @@ export function renderComputer(host, {
         : emptyMessage(type);
       const tooltip = durationTooltip(list);
       if (tooltip) summary.title = tooltip;
+      if (force || screen.entries !== entries || screen.technical !== technicalDetails) {
+        screen.entries = entries;
+        screen.technical = technicalDetails;
+        screen.update(entries, choice, resetScroll ? 0 : saved?.top,
+          saved && (saved.key != null || saved.anchorKey != null) ? saved : null);
+      }
       return;
     }
 
@@ -2077,6 +2155,7 @@ export function renderComputer(host, {
     if (controller.signal.aborted) return;
     // A return to the tab puts every row back exactly where it was, the
     // pinned tile included, rather than nudging that tile into full view.
+    captureSectionScroll();
     const location = screenLocation(musicPanel.selectedKey());
     stashPanel();
     lastView.set(host, {
@@ -2093,8 +2172,13 @@ export function renderComputer(host, {
     availabilityTimer = null;
     if (statusTimer != null) clearTimeout(statusTimer);
     doc.removeEventListener?.('keydown', onDocKeydown);
-    doc.removeEventListener?.('dragend', onDocDragEnd);
-    clearComputerDragPayload();
+    win?.removeEventListener?.('keydown', cancelDrag, { capture: true });
+    doc.removeEventListener?.('dragend', finishDrag, { capture: true });
+    doc.removeEventListener?.('dragleave', leaveDrag, { capture: true });
+    doc.removeEventListener?.('drop', captureDrop, { capture: true });
+    doc.removeEventListener?.('pointermove', afterDrag);
+    win?.removeEventListener?.('blur', finishDrag);
+    finishDrag();
     unbindSelection();
     unsubscribePlaylists();
     doc.removeEventListener?.('pointerdown', onDocPointerDown, { capture: true });
@@ -2157,6 +2241,7 @@ export function renderComputer(host, {
     catalog.itemById ||= new Map(snapshot.items.map((item) => [item.id, item]));
     const playing = catalog.itemById.get(id.slice('computer:'.length));
     if (!playing) return;
+    captureSectionScroll();
     musicPanel.stopFollowing();
     closeFolders(false);
     if (preferences.kind === 'playlist') {

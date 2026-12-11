@@ -680,6 +680,17 @@ library, including several tracks in one file (`INDEX 01` at 75 frames per
 second, with `INDEX 00` pregaps). Playing a track seeks to its start and moves
 on when that track ends.
 
+Dragging a song, a selection, or a folder inside Computer does not raise the
+hint **Drop a playlist file (.m3u, .m3u8, .pls, .xspf, .json, .csv or .cue) to
+import it into My Playlists**. That hint is for a file dragged in from outside
+the app. It clears when you drop, when the drag ends, when you press Escape,
+or when the pointer leaves the window. The open playlist fills the height of
+the Computer view, and its track list scrolls in that space. Dragging a song
+or folder across **Search** or the playlist rename box leaves the text there
+as it was. The track count on the active playlist pill uses the same text
+color as **Music**, **Videos**, **Audiobooks**, and **Favorites**, including
+on Studio - Amber & Teal.
+
 Music and Video **Folders** show picture tiles. They pick the folder's own
 picture, a track's cover or a subfolder's picture, in that order. Rescan
 folders scanned earlier to fill in the pictures; rescanning a single folder
@@ -748,6 +759,13 @@ Audiobooks, Authors and book chapters, even when no row is focused or the
 playing track changes while you are away. If the list got shorter in the
 meantime, the view settles on the nearest place that still exists. Back,
 Escape and keyboard navigation work as before.
+
+The **Music**, **Videos**, **Audiobooks**, **Favorites**, and session playlist
+buttons, and Music's **Folders**, **Albums**, **Artists**, **Genres**, and
+**Songs**, each keep their own scroll place when you move between them. The
+spot does not drift at 100% or 175% display scaling. A new search starts at
+the top. After a rescan, a saved place that no longer fits settles on the
+nearest place that still exists.
 
 When a grid changes its number of columns, for example after you resize the
 window or switch the video size, the items that were at the top stay at the

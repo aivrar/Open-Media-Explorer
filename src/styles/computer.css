@@ -1483,8 +1483,18 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 .computer-playlist-pill .computer-playlist-count,
 .computer-playlist-header .computer-playlist-count {
   margin-left: 6px;
-  color: var(--text-dim);
   font-variant-numeric: tabular-nums;
+}
+
+/* Same foreground as the Music / Videos / Audiobooks / Favorites chips.
+   The count used to force --text-dim, which is light on the amber active
+   pill (Studio) while the name stayed dark. */
+.computer-playlist-pill .computer-playlist-count {
+  color: inherit;
+}
+
+.computer-playlist-header .computer-playlist-count {
+  color: var(--text-dim);
 }
 
 .computer-lock-mark {
@@ -1527,7 +1537,18 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 .computer-playlist-view {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.computer-playlist-header {
+  flex: 0 0 auto;
+}
+
+.computer-playlist-view > .computer-viewport {
+  flex: 1 1 auto;
   min-height: 0;
 }
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.47 - 2026-12-11
+
+Release focused on five **Issue #10** follow-up fixes from v0.2.46: the playlist-file drop hint, full-height Computer playlist lists, Computer tab and Music sub-view scroll memory, Search and rename fields during internal drags, and active playlist pill contrast.
+
+### Computer -- Playlist Drop Hint (Issue #10)
+- **Internal drags no longer raise the import banner (`src/lib/playlist-drop.js`, `src/lib/computer-selection.js`):** Dragging Computer tracks, a multi-selection, or a folder inside the app no longer shows **Drop a playlist file (.m3u, .m3u8, .pls, .xspf, .json, .csv or .cue) to import it into My Playlists**. Capture-phase drop, drag end, Escape, and leaving the window clear the banner, including when a playlist pill stops the bubble. A file dragged in from outside the app still shows the hint and still imports.
+
+### Computer -- Full-Height Playlist Track List (Issue #10)
+- **Flex height chain (`src/styles/computer.css`):** `.computer-playlist-view` and its scrollable `.computer-viewport` are a flex column with `min-height: 0`, so an open playlist fills the Computer window instead of collapsing to a single row.
+
+### Computer -- Tab and Music Sub-View Scroll Memory (Issue #10)
+- **Each view keeps its place (`src/modes/computer.js`):** Cycling **Music**, **Videos**, **Audiobooks**, **Favorites**, and session **Playlists**, and cycling Music **Folders**, **Albums**, **Artists**, **Genres**, and **Songs**, saves and restores that view's scroll spot. The restored offset does not drift at 100% or 175% display scaling. A new search starts at the top, and a rescan clamps a saved place that no longer fits.
+
+### Computer -- Search and Rename Fields (Issue #10)
+- **No JSON in text fields (`src/lib/computer-selection.js`):** An internal Computer drag no longer writes its payload to `text/plain`. A drop of that drag on an `<input>` or `<textarea>`, including **Search** and the playlist rename box, is ignored, so the field keeps what you typed.
+
+### Computer -- Active Playlist Pill Count (Issue #10)
+- **Count inherits the active chip color (`src/styles/computer.css`, `src/styles/library.css`, `src/styles/base.css`):** The track count on an active playlist pill uses the pill foreground (`color: inherit`, which is `--accent-contrast`). On Studio - Amber & Teal that is `#1a1102` on `#f7b944` (10.65:1), matching **Music**, **Videos**, **Audiobooks**, and **Favorites**. The count in the playlist header stays `--text-dim`.
+
 ## 0.2.46 - 2026-12-10
 
 Release focused on **resumable Prepare Library** with four always-visible step pills (Issue #10), an **inline expandable folder tree** with expand lock, and **`.cue` cue sheets** plus **ephemeral session playlists** in Computer (Discussion #9).

@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.46. Learn to install the app, browse ten public sources,
+It covers version 0.2.47. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,28 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.46
+## New in 0.2.16 to 0.2.47
+
+- **Playlist Drop Hint (Issue #10) (v0.2.47):**
+  Dragging tracks, a selection, or a folder inside Computer no longer raises
+  the playlist-file drop hint, and a real file drop clears it on drop, drag
+  end, Escape, or leaving the window.
+
+- **Full-Height Playlist Lists (Issue #10) (v0.2.47):**
+  An open Computer playlist fills the window instead of collapsing to one row.
+
+- **Computer Tab and Music Scroll Memory (Issue #10) (v0.2.47):**
+  Music, Videos, Audiobooks, Favorites, session playlists, and Music's
+  Folders, Albums, Artists, Genres, and Songs each return to the scroll spot
+  you left, including at 100% and 175% scaling. A new search starts at the top.
+
+- **Search and Rename Stay Clear (Issue #10) (v0.2.47):**
+  Dragging a track or folder over Search or the playlist rename box no longer
+  writes the drag data into that field.
+
+- **Readable Playlist Counts (Issue #10) (v0.2.47):**
+  The track count on an active playlist pill uses the same text color as
+  Music, Videos, Audiobooks, and Favorites, including on Amber and Teal.
 
 - **Resumable Prepare Library (Issue #10) (v0.2.46):**
   Finished Folders and Artwork steps are kept, and **Resume** continues at
@@ -485,8 +506,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.46.md) |
-[Full release history (v0.2.46 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.47.md) |
+[Full release history (v0.2.47 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -507,7 +528,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.46 back to v0.1.2.
+  v0.2.47 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

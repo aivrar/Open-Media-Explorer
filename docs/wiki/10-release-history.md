@@ -4,6 +4,28 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.47 (2026-12-11)
+
+**Playlist drop hint (Issue #10):** dragging Computer tracks, a multi-selection, or a folder
+inside the app no longer shows **Drop a playlist file (.m3u, .m3u8, .pls, .xspf, .json, .csv or
+.cue) to import it into My Playlists**. Drop, drag end, Escape, and leaving the window clear the
+banner, including when a playlist pill handles the drop. A file dragged in from outside the app
+still shows the hint and still imports.
+
+**Full-height playlist lists (Issue #10):** an open Computer playlist fills the window. The track
+list scrolls inside that height instead of collapsing to a single row.
+
+**Computer tab and Music scroll memory (Issue #10):** **Music**, **Videos**, **Audiobooks**,
+**Favorites**, and session playlists, and Music's **Folders**, **Albums**, **Artists**, **Genres**,
+and **Songs**, each keep their scroll place. The spot does not drift at 100% or 175% display
+scaling. A new search starts at the top, and a rescan clamps a saved place that no longer fits.
+
+**Search, rename, and playlist pill contrast (Issue #10):** dragging a track or folder over
+**Search** or the playlist rename box no longer writes the drag data into that field. The track
+count on an active playlist pill uses the same text color as **Music**, **Videos**, **Audiobooks**,
+and **Favorites**. On Studio - Amber & Teal that is `#1a1102` (10.65:1 against the amber pill).
+[Release notes](../RELEASE_NOTES_0.2.47.md)
+
 ## v0.2.46 (2026-12-10)
 
 **Resumable Prepare Library (Issue #10):** completed steps are saved outside the purgeable cache
