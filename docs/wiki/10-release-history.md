@@ -4,6 +4,14 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.50 (2026-12-11)
+
+**Immediate multi-select highlight (Issue #10):** Ctrl/Shift-selected rows in
+Songs, Favorites, Playlists, Videos, Audiobooks, and Folder trees show their
+full selection highlight at once, while the pointer is still on the row. The
+highlight no longer waits until the pointer leaves.
+[Release notes](../RELEASE_NOTES_0.2.50.md)
+
 ## v0.2.49 (2026-12-11)
 
 **Folder tree indentation (Discussion #9):** expanded subfolder tracks and nested

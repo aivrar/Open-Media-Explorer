@@ -92,6 +92,25 @@ class FolderTreeLayoutTest(unittest.TestCase):
                 self.assertTrue(toggle.evaluate("e => e.matches(':focus-visible')"))
                 self.assertEqual(ring, ink)
                 self.assertNotEqual(ring, fill)
+            # Multi-selected rows in plain (non-tree) Computer tables must keep
+            # their full selection fill immediately while hovered (Issue #10).
+            page.evaluate("""() => {
+                const table = document.querySelector('.computer-table');
+                table.classList.remove('computer-folder-tree');
+                const row = Array.from(table.querySelectorAll('tbody tr[tabindex]')).at(-1);
+                row.classList.add('is-multi-selected');
+            }""")
+            selected = page.locator('.computer-table tbody tr[tabindex].is-multi-selected')
+            for theme in ('studio', 'dark', 'light'):
+                page.evaluate('t => document.documentElement.dataset.theme = t', theme)
+                page.mouse.move(0, 0)
+                rest_bg = selected.evaluate('e => getComputedStyle(e).backgroundColor')
+                selected.hover()
+                hover_bg = selected.evaluate('e => getComputedStyle(e).backgroundColor')
+                self.assertEqual(hover_bg, rest_bg)
+                self.assertNotEqual(hover_bg, 'rgba(0, 0, 0, 0)')
+            page.evaluate("() => document.querySelector('.computer-table').classList.add('computer-folder-tree')")
+
             page.emulate_media(forced_colors='active')
             folder = page.locator('tr.is-expanded')
             page.mouse.move(0, 0)

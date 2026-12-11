@@ -634,6 +634,10 @@ what it read from unchanged files on the next scan. Disconnected folders
 stay in the list. Use **Locate...** to point to the new location after a move
 or drive letter change.
 
+**Ctrl+Click** and **Shift+Click** select rows in **Songs**, **Favorites**,
+**Playlists**, **Videos**, **Audiobooks**, and folder trees. A selected row
+shows its full highlight at once, while the pointer is still on that row.
+
 - **Music** has **Albums**, **Artists**, **Songs**, **Genres** and **Folders**.
   Click an album, artist, genre or folder tile to open its songs on the
   right. The tiles stay in place. Open subfolders inside the panel.

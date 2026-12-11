@@ -1640,6 +1640,8 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 .computer-lock-mark[hidden] { display: none; }
 
 .computer-table tr.is-multi-selected,
+.computer-table tr.is-multi-selected:hover,
+.computer-table tr[tabindex].is-multi-selected:hover,
 .computer-folder-tree tr.is-multi-selected:hover {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }

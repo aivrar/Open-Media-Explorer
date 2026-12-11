@@ -3,15 +3,15 @@
 Record date, commit, operator, commands, result, artifact SHA-256, and any
 expected upstream outage for every checked release.
 
-## Current release: v0.2.49 (2026-12-11)
+## Current release: v0.2.50 (2026-12-11)
 
-See [the v0.2.49 release notes](RELEASE_NOTES_0.2.49.md) for what changed.
-This release ships two Discussion #9 Computer folder tree upgrades:
-expanded subfolder rows shift inward with a blank left gutter and a
-vertical guide, expanded folder headers use the theme accent, and
-Always expand subfolders sits in the Computer toolbar beside Shuffle
-all with an expanded-tree bars icon.
+See [the v0.2.50 release notes](RELEASE_NOTES_0.2.50.md) for what changed.
+This release fixes an Issue #10 hover highlight: Ctrl/Shift-selected
+rows in Computer tables (Songs, Favorites, Playlists, Videos,
+Audiobooks, and Folder trees) show their full selection highlight
+immediately while the pointer is still on the row.
 Previous releases include
+[v0.2.49](RELEASE_NOTES_0.2.49.md),
 [v0.2.48](RELEASE_NOTES_0.2.48.md),
 [v0.2.47](RELEASE_NOTES_0.2.47.md),
 [v0.2.46](RELEASE_NOTES_0.2.46.md),

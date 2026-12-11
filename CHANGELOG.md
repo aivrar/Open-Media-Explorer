@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.50 - 2026-12-11
+
+Release focused on an **Issue #10** fix: Ctrl/Shift-selected rows in every Computer table show their full selection highlight immediately while the pointer is still hovering, instead of waiting until the pointer leaves.
+
+### Computer -- Immediate Multi-Select Highlight While Hovering (Issue #10)
+- **Hover no longer hides the selection (`src/styles/computer.css`):** Ctrl/Shift-selected rows in Songs, Favorites, Playlists, Videos, Audiobooks, and Folder trees show their full selection highlight at once, while the cursor is still over the row. The hover background no longer wins over the selection fill.
+
 ## 0.2.49 - 2026-12-11
 
 Release focused on two **Discussion #9** Computer folder tree upgrades: a true blank left indentation gutter with accent-highlighted expanded folder headers, and a global **Always expand subfolders** toggle moved to the Computer toolbar with an expanded-tree bars icon.
