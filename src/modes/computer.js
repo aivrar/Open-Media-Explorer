@@ -99,6 +99,19 @@ const lastPanelPlaces = new WeakMap();
 // leaving the Computer tab.
 const lastSectionScroll = new WeakMap();
 
+// Session playlists can be saved after Computer closes. Keep the writer
+// outside renderComputer so it cannot retain the detached toolbar and panel.
+function saveSessionPlaylists({ appState, onError }, locked) {
+  if (appState === getState) {
+    const saved = saveSettings({ computerSessionPlaylists: locked });
+    if (!saved) onError?.('Playlist changes could not be saved. Check available profile space.');
+    return saved;
+  }
+  const state = appState();
+  if (!state.settings || typeof state.settings !== 'object') state.settings = {};
+  state.settings.computerSessionPlaylists = locked;
+}
+
 export function renderComputer(host, {
   doc = host.ownerDocument, win = doc.defaultView, library = computerLibrary,
   appState = getState, onState = subscribe, play = playComputerEntries, loadImage, windowOptions, entry,
@@ -170,18 +183,10 @@ export function renderComputer(host, {
     preferences.audiobook = initialSettings.computerAudiobookView;
   }
   preferences.videoTitles = videoTitleSource(initialSettings);
+  const playlistWriter = { appState, onError: toast };
   ensureComputerSessionPlaylists(
     () => appState().settings?.computerSessionPlaylists,
-    (locked) => {
-      if (appState === getState) {
-        const saved = saveSettings({ computerSessionPlaylists: locked });
-        if (!saved) toast('Playlist changes could not be saved. Check available profile space.');
-        return saved;
-      }
-      const state = appState();
-      if (!state.settings || typeof state.settings !== 'object') state.settings = {};
-      state.settings.computerSessionPlaylists = locked;
-    },
+    saveSessionPlaylists.bind(null, playlistWriter),
   );
   const selection = createComputerSelection();
   const unbindSelection = bindComputerSelection(selection);
@@ -388,6 +393,46 @@ export function renderComputer(host, {
   const shuffleAll = button('Shuffle all', shuffleEverything, 'btn computer-shuffle-toggle');
   shuffleAll.setAttribute('aria-pressed', 'false');
   shuffleAll.title = 'Shuffle all songs';
+  // Global folder-tree preference. The same key the side panel used to write,
+  // so saved settings and profile backups stay compatible.
+  const expandLock = {
+    get: () => appState().settings?.computerFoldersExpandLock === true,
+    set(value) {
+      const next = value === true;
+      if (appState === getState) {
+        saveSettings({ computerFoldersExpandLock: next });
+        return;
+      }
+      const settings = appState().settings;
+      if (settings && typeof settings === 'object') settings.computerFoldersExpandLock = next;
+    },
+  };
+  function expandBarsIcon() {
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const make = (name) => (doc.createElementNS ? doc.createElementNS(SVG_NS, name) : doc.createElement(name));
+    const svg = make('svg');
+    svg.setAttribute('viewBox', '0 0 18 16');
+    svg.setAttribute('width', '18');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('shape-rendering', 'crispEdges');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('fill', 'currentColor');
+    for (const [x, y, width] of [[2, 1, 14], [5, 4, 9], [5, 7, 9], [5, 10, 9], [2, 13, 14]]) {
+      const rect = make('rect');
+      rect.setAttribute('x', String(x));
+      rect.setAttribute('y', String(y));
+      rect.setAttribute('width', String(width));
+      rect.setAttribute('height', '2');
+      svg.append(rect);
+    }
+    return svg;
+  }
+  const expandLockButton = element('button', 'btn computer-expand-lock');
+  expandLockButton.type = 'button';
+  expandLockButton.hidden = true;
+  expandLockButton.setAttribute('aria-label', 'Always expand subfolders');
+  expandLockButton.append(expandBarsIcon());
+  expandLockButton.addEventListener('click', toggleFolderExpandLock, options);
   const selectionBar = element('div', 'computer-selection-bar');
   selectionBar.hidden = true;
   const selectionLabel = element('span', 'computer-selection-label', '0 selected');
@@ -429,7 +474,7 @@ export function renderComputer(host, {
   rescan.title = 'Rescan all saved folders';
   const cancel = button('Cancel', () => library.cancel());
   scan.append(scanText, rescan, cancel);
-  toolbar.append(view, videoView, bookView, searchBox, sort, movieSort, videoTitles, bookSort, shuffleAll, selectionBar, folderButton, scan);
+  toolbar.append(view, videoView, bookView, searchBox, sort, movieSort, videoTitles, bookSort, shuffleAll, expandLockButton, selectionBar, folderButton, scan);
 
   const notes = element('div', 'computer-notes');
   const ffmpeg = element('div', 'computer-quiet', 'Install FFmpeg in Settings to read tags, covers and lengths.');
@@ -473,18 +518,7 @@ export function renderComputer(host, {
     overview: musicOverview,
     places: panelPlaces,
     owned: previous?.railOwned === true,
-    expandLock: {
-      get: () => appState().settings?.computerFoldersExpandLock === true,
-      set(value) {
-        const next = value === true;
-        if (appState === getState) {
-          saveSettings({ computerFoldersExpandLock: next });
-          return;
-        }
-        const settings = appState().settings;
-        if (settings && typeof settings === 'object') settings.computerFoldersExpandLock = next;
-      },
-    },
+    expandLock,
     onDockChange() {
       if (searchingTiles() && !options.signal.aborted) render(false, screenLocation());
     },
@@ -1458,6 +1492,21 @@ export function renderComputer(host, {
     favoritesChip.setAttribute('aria-pressed', String(active));
   }
 
+  function syncExpandLockButton() {
+    const on = expandLock.get() === true;
+    const foldersView = preferences.kind === 'music' && preferences.music === 'folders';
+    expandLockButton.hidden = !foldersView;
+    expandLockButton.setAttribute('aria-pressed', on ? 'true' : 'false');
+    expandLockButton.title = on ? 'Always expand subfolders: on' : 'Always expand subfolders';
+  }
+
+  function toggleFolderExpandLock() {
+    const next = expandLock.get() !== true;
+    expandLock.set(next);
+    syncExpandLockButton();
+    if (next) musicPanel.expandOpenTree();
+  }
+
   function syncFrame() {
     const { status, error, items, folders: saved } = snapshot;
     const browsing = showBrowser();
@@ -1509,6 +1558,7 @@ export function renderComputer(host, {
     searchBox.hidden = kind === 'playlist';
     shuffleAll.hidden = kind === 'playlist' || !shuffleSource().some(shufflable);
     syncShuffleAll();
+    syncExpandLockButton();
     syncPlaylistPills();
     search.placeholder = `Search ${kind}`;
     search.setAttribute('aria-label', search.placeholder);
@@ -2247,6 +2297,7 @@ export function renderComputer(host, {
   });
   const unsubscribeStarOrder = onState('computer-stars-order', refreshFavorites);
   const unsubscribeSettings = onState('settings-change', (_settings, keys) => {
+    if (!keys || keys.includes('computerFoldersExpandLock')) syncExpandLockButton();
     if (!keys || keys.includes('computerSessionPlaylists')) syncLockedComputerPlaylists(appState().settings?.computerSessionPlaylists);
     if ((!keys || keys.includes('computerFavoritesOrder')) && screenType === 'favorites') {
       updateFavoriteScreen(false, screenLocation());
@@ -2289,6 +2340,7 @@ export function renderComputer(host, {
       playlistReturn,
     });
     controller.abort();
+    playlistWriter.onError = null;
     if (jumpTimer !== null) clearTimeout(jumpTimer);
     jumpTimer = null;
     if (availabilityTimer !== null) stopAvailabilityInterval(availabilityTimer);

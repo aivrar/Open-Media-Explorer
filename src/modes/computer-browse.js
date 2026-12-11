@@ -763,7 +763,7 @@ export function mountFolderSongs(host, folder, {
     count: folder.offline ? 'Not connected' : songs(folderCount(folder)),
   });
   const list = mountComputerTable(page, {
-    columns: trackColumns({}), label: 'Folder songs', layout: 'panel-songs',
+    columns: trackColumns({}), label: 'Folder songs', layout: 'panel-songs', tree: true,
     currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
     onPlay: (index) => playFolderRow(play, folder.files, index, folder),
   });

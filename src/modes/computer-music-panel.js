@@ -152,8 +152,6 @@ export function mountComputerMusicPanel(layout, {
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const EXPAND_PATHS = ['M2.5 3.5 L8 8 L13.5 3.5', 'M2.5 8 L8 12.5 L13.5 8'];
   const COLLAPSE_PATHS = ['M2.5 7.5 L8 3 L13.5 7.5', 'M2.5 12 L8 7.5 L13.5 12'];
-  const LOCK_PATHS = ['M5 7.5 H11.5 V13.5 H5 Z', 'M6.2 7.5 V5.3 A2 2 0 0 1 10.3 5.3 V7.5'];
-  const UNLOCK_PATHS = ['M5 7.5 H11.5 V13.5 H5 Z', 'M6.2 7.5 V5.3 A2 2 0 0 1 10.3 5.3'];
 
   function svgIcon(paths) {
     const svg = doc.createElementNS ? doc.createElementNS(SVG_NS, 'svg') : doc.createElement('svg');
@@ -207,17 +205,11 @@ export function mountComputerMusicPanel(layout, {
     if (details?.allExpanded?.()) details.collapseAll();
     else details?.expandAll?.();
   });
-  const lockButton = iconButton('btn computer-tree-btn computer-tree-lock', () => {
-    const next = expandLock?.get?.() !== true;
-    expandLock?.set?.(next);
-    if (next) details?.expandAll?.();
-    else syncTreeControls();
-  });
   const rescanButton = button('Rescan', () => onRescanFolder?.(item));
   rescanButton.setAttribute('aria-label', 'Rescan this folder');
   rescanButton.title = 'Rescan this folder for added or removed files';
   rescanButton.hidden = true;
-  header.append(backButton, expandAllButton, lockButton, rescanButton, closeButton);
+  header.append(backButton, expandAllButton, rescanButton, closeButton);
   panel.append(header);
 
   // selection: the tile the user pinned. Without one, the docked rail follows
@@ -443,7 +435,7 @@ export function mountComputerMusicPanel(layout, {
   function syncHeader() {
     closeButton.hidden = !selection;
     header.hidden = closeButton.hidden && backButton.hidden && rescanButton.hidden
-      && expandAllButton.hidden && lockButton.hidden;
+      && expandAllButton.hidden;
   }
 
   // 'all' when the lock is on and this is a new folder view. keepTree keeps a
@@ -458,19 +450,12 @@ export function mountComputerMusicPanel(layout, {
   function syncTreeControls() {
     const active = shownType === 'folder' && details?.hasSubfolders?.() === true;
     expandAllButton.hidden = !active;
-    lockButton.hidden = !active;
     if (active) {
       const all = details.allExpanded() === true;
       const expandLabel = all ? 'Collapse all subfolders' : 'Expand all subfolders';
       expandAllButton.title = expandLabel;
       expandAllButton.setAttribute('aria-label', expandLabel);
       setGlyph(expandAllButton, all ? COLLAPSE_PATHS : EXPAND_PATHS);
-      const locked = expandLock?.get?.() === true;
-      lockButton.setAttribute('aria-pressed', locked ? 'true' : 'false');
-      const lockLabel = locked ? 'Always keep subfolders expanded' : 'Lock subfolders expanded';
-      lockButton.title = lockLabel;
-      lockButton.setAttribute('aria-label', lockLabel);
-      setGlyph(lockButton, locked ? LOCK_PATHS : UNLOCK_PATHS);
     }
     syncHeader();
   }
@@ -921,6 +906,11 @@ export function mountComputerMusicPanel(layout, {
       else details?.markPlaying();
     },
     syncShuffle: () => details?.syncShuffle?.(),
+    // The toolbar's global Always-expand control. Expands the folder that is
+    // open now; folders opened later expand through folderTreeExpanded.
+    expandOpenTree() {
+      if (shownType === 'folder') details?.expandAll?.();
+    },
     markFavorites: () => details?.markFavorites(),
     tileActions(view) {
       const type = tileTypes[view];

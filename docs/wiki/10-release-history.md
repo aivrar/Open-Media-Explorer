@@ -4,6 +4,26 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.49 (2026-12-11)
+
+**Folder tree indentation (Discussion #9):** expanded subfolder tracks and nested
+child subfolders shift their entire row contents (star, track number, title, and
+icons) inward by a blank left gutter (32 px per level up to 96 px, adapting on a
+narrow panel) with a 1 px vertical guide. Length columns stay aligned.
+
+**Accent-highlighted expanded headers (Discussion #9):** expanded subfolder header
+rows inherit the active theme's accent highlight across folder label, icon,
+chevron, song count, hover, and keyboard focus rings. Collapsed subfolder rows
+stay neutral.
+
+**Always expand subfolders toolbar toggle (Discussion #9):** the global **Always
+expand subfolders** toggle sits in the top Computer toolbar beside **Shuffle all**
+(Music -> Folders only). The per-folder panel keeps **Expand all** / **Collapse
+all** beside **Rescan** and **Close**. A five-bar expanded-tree icon replaces the
+padlock and lights up in the theme accent when enabled. The setting remains
+`settings.computerFoldersExpandLock`.
+[Release notes](../RELEASE_NOTES_0.2.49.md)
+
 ## v0.2.48 (2026-12-11)
 
 **Playlist reorder (Issue #10):** dragging a single track or a multi-selected block inside a

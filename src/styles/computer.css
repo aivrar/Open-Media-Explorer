@@ -38,6 +38,26 @@
 .computer-toolbar { flex-wrap: wrap; }
 .computer-toolbar .btn,
 .computer-toolbar :is(select, input) { min-height: 34px; }
+.computer-toolbar .computer-expand-lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  min-width: 34px;
+  padding: 0;
+}
+.computer-toolbar .computer-expand-lock[hidden] { display: none; }
+.computer-toolbar .computer-expand-lock[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-color: transparent;
+}
+.computer-toolbar .computer-expand-lock[aria-pressed="true"]:hover:where(:not(:disabled)) {
+  border-color: currentColor;
+}
+.computer-toolbar .computer-expand-lock[aria-pressed="true"]:focus-visible {
+  outline-color: currentColor;
+}
 
 .computer-toolbar :is(select, input) {
   min-width: 0;
@@ -779,15 +799,99 @@
   outline-offset: 1px;
 }
 .computer-folder-open > .computer-cell-wrap { flex: 1 1 auto; min-width: 0; }
-.computer-music-panel .computer-table .computer-directory-row[data-tree-depth] > td,
-.computer-music-panel .computer-table tr[data-tree-depth] > td[data-column="title"] {
+/* Flex rows so a left gutter shifts the star, track number and title together.
+   A wider star column would also shove unindented files out of line with the header. */
+.computer-folder-tree {
+  display: block;
   --computer-tree-guide: color-mix(in srgb, var(--text-dim) 55%, transparent);
-  --computer-tree-indent: min(calc(var(--computer-tree-depth) * 16px), 40%);
-  padding-inline-start: calc(6px + var(--computer-tree-indent));
-  background-image: linear-gradient(var(--computer-tree-guide), var(--computer-tree-guide));
-  background-repeat: no-repeat;
-  background-size: 1px 100%;
-  background-position: left calc(var(--computer-tree-indent) - 6px) top 0;
+  --computer-tree-step: 32px;
+  --computer-tree-cap: 96px;
+}
+.computer-folder-tree colgroup { display: none; }
+.computer-folder-tree tbody { display: block; }
+.computer-folder-tree tr {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+}
+.computer-folder-tree tr:not(.computer-spacer) > :is(th, td) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.computer-folder-tree tr > .computer-star-column {
+  flex: 0 0 34px;
+  justify-content: center;
+}
+.computer-folder-tree tr > [data-column="track"] { flex: 0 0 42px; }
+.computer-folder-tree tr > [data-column="title"] { flex: 1 1 auto; }
+/* Allow for an estimated, multi-hour length, including the two cell insets. */
+.computer-folder-tree tr > [data-column="length"] { flex: 0 0 80px; }
+/* Keep a readable title and a shared Length edge in the narrow folder sheet. */
+@container (width < 300px) {
+  .computer-folder-tree {
+    --computer-tree-step: clamp(8px, calc((100% - 184px) / 3), 32px);
+    --computer-tree-cap: calc(3 * var(--computer-tree-step));
+  }
+  .computer-folder-tree tr > .computer-star-column { flex-basis: 28px; }
+  .computer-folder-tree tr > [data-column="track"] { flex-basis: 32px; }
+}
+.computer-folder-tree tr > [data-column="artist"] { flex: 0 0 19%; }
+.computer-folder-tree tr > [data-column="format"] { flex: 0 0 84px; }
+.computer-folder-tree tr > [data-column="album"] { flex: 0 0 27%; }
+.computer-folder-tree .computer-cell-wrap,
+.computer-folder-tree tr.computer-directory-row > td > .computer-directory-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+.computer-folder-tree tr.computer-directory-row > td,
+.computer-folder-tree tr.computer-spacer > td,
+.computer-folder-tree tr.computer-disc > th {
+  flex: 1 1 auto;
+  width: auto;
+}
+.computer-folder-tree tr[data-tree-depth] {
+  --computer-tree-indent: min(calc(var(--computer-tree-depth) * var(--computer-tree-step)), var(--computer-tree-cap));
+  position: relative;
+  padding-inline-start: var(--computer-tree-indent);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+.computer-folder-tree tr[data-tree-depth] > :is(th, td) { border-bottom-color: transparent; }
+.computer-folder-tree tr[data-tree-depth]::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  inset-inline-start: max(1px, calc(var(--computer-tree-indent) - 14px));
+  width: 1px;
+  background: var(--computer-tree-guide);
+  pointer-events: none;
+}
+.computer-folder-tree tr[tabindex]:hover { background: var(--bg-elev-2); }
+.computer-folder-tree tr.computer-directory-row.is-expanded {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent-contrast) 28%, transparent);
+}
+.computer-folder-tree tr.computer-directory-row.is-expanded :is(
+  .computer-folder-chevron,
+  .computer-folder-mark,
+  .computer-quiet,
+  .computer-folder-toggle,
+  .computer-folder-open
+) {
+  color: var(--accent-contrast);
+}
+.computer-folder-tree .is-expanded .computer-folder-open:hover { text-decoration: underline; }
+.computer-folder-tree tr.is-expanded:focus-visible,
+.computer-folder-tree tr.is-expanded button:focus-visible {
+  outline-color: currentColor;
+}
+.computer-folder-tree tr.is-expanded button:focus-visible { outline-offset: 1px; }
+.computer-folder-tree tr.is-expanded[data-tree-depth]::before {
+  background: color-mix(in srgb, var(--accent-contrast) 45%, transparent);
 }
 
 .computer-table tbody :is(.computer-directory-row, .computer-table-genres tr[tabindex]) { cursor: pointer; }
@@ -1229,11 +1333,6 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   padding: 0;
 }
 .computer-music-panel-header .btn.computer-tree-btn[hidden] { display: none; }
-.computer-music-panel-header .computer-tree-lock[aria-pressed="true"] {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev-3));
-}
 .computer-music-panel > .computer-album-page {
   flex: 1 1 0;
   min-height: 0;
@@ -1285,6 +1384,7 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 .computer-music-panel .computer-album-actions { flex-wrap: wrap; }
 .computer-music-panel .computer-table-scroll { min-height: 0; }
 .computer-music-panel .computer-table { min-width: 0; }
+.computer-music-panel .computer-folder-tree { min-width: 208px; }
 .computer-music-panel .computer-table :is(th, td):not(.computer-star-column) { padding-inline: 6px; }
 .computer-music-panel .computer-table [data-column="track"] { width: 42px; }
 .computer-music-panel .computer-table [data-column="length"] { width: 54px; }
@@ -1355,12 +1455,28 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   .computer-folder-toggle:focus-visible,
   .computer-folder-open:focus-visible,
   .computer-tree-btn:focus-visible { outline-color: Highlight; }
-  .computer-tree-lock[aria-pressed="true"] {
-    color: Highlight;
+  .computer-toolbar .computer-expand-lock[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
     border-color: Highlight;
-    background: transparent;
+    forced-color-adjust: none;
   }
-  .computer-music-panel .computer-table tr[data-tree-depth] > td { --computer-tree-guide: CanvasText; }
+  .computer-folder-tree { --computer-tree-guide: CanvasText; }
+  .computer-folder-tree tr.computer-directory-row.is-expanded {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+  .computer-folder-tree tr.computer-directory-row.is-expanded :is(
+    .computer-folder-chevron,
+    .computer-folder-mark,
+    .computer-quiet,
+    .computer-folder-toggle,
+    .computer-folder-open
+  ) {
+    color: HighlightText;
+  }
+  .computer-folder-tree tr.is-expanded[data-tree-depth]::before { background: HighlightText; }
   .computer-badge { border-color: GrayText; }
   .computer-album-card[aria-pressed="true"] { border-color: Highlight; }
 }
@@ -1523,7 +1639,8 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 .computer-playlist-pill:not(.is-locked) .computer-lock-mark,
 .computer-lock-mark[hidden] { display: none; }
 
-.computer-table tr.is-multi-selected {
+.computer-table tr.is-multi-selected,
+.computer-folder-tree tr.is-multi-selected:hover {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 

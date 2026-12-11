@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { getState, initState, normalizeSettings, saveSettings, STORAGE_KEYS } from '../src/lib/state.js';
+import {
+  createComputerSessionPlaylist, deleteComputerSessionPlaylist, renameComputerSessionPlaylist,
+  setComputerSessionPlaylistLocked,
+} from '../src/lib/computer-session-playlists.js';
 import { renderComputer } from '../src/modes/computer.js';
 import { FakeElement } from './helpers/fake-dom.js';
 
@@ -9,7 +13,10 @@ const saved = [{ id: 'music', path: 'D:\\Music', available: true }];
 const idle = { scanning: false, phase: 'idle', ffprobe: true, revision: 1 };
 
 class Node extends FakeElement {
-  style = { setProperty(name, value) { this[name] = value; } };
+  style = {
+    setProperty(name, value) { this[name] = value; },
+    removeProperty(name) { delete this[name]; },
+  };
   dataset = {};
   scrollTop = 0;
   scrollLeft = 0;
@@ -76,6 +83,12 @@ const tableRows = (host) => tag(host, 'tbody').children.filter((row) => row.getA
   && row.className !== 'computer-inline-header');
 const rowTitled = (host, title) => tableRows(host).find((row) => text(row, title));
 const toggles = (host) => children(host).filter((node) => node.className?.split(' ').includes('computer-folder-toggle'));
+const rowOf = (node) => {
+  let current = node;
+  while (current && current.tagName !== 'TR') current = current.parentElement;
+  return current;
+};
+const hasClass = (node, name) => Boolean(node?.className?.split(' ').includes(name) || node?.classList?.contains(name));
 
 function track(id, rel) {
   return {
@@ -198,7 +211,9 @@ test('a folder icon expands indented tracks in place and the folder name still d
   assert.equal(klass(panel, 'computer-detail-title').textContent, 'Creed');
   assert.equal(labelled(panel, 'Back to Creed'), undefined);
   assert.equal(isVisible(labelled(panel, 'Expand all subfolders')), true);
-  assert.equal(isVisible(labelled(panel, 'Lock subfolders expanded')), true);
+  assert.equal(labelled(panel, 'Always expand subfolders'), undefined);
+  assert.equal(klass(panel, 'computer-expand-lock'), undefined);
+  assert.equal(klass(panel, 'computer-tree-lock'), undefined);
   assert.equal(text(panel, 'One'), undefined);
   assert.equal(text(panel, 'Alpha'), undefined);
   const actions = klass(panel, 'computer-album-actions');
@@ -206,7 +221,7 @@ test('a folder icon expands indented tracks in place and the folder name still d
   assert.equal(text(actions, 'Shuffle').textContent, 'Shuffle');
   const header = klass(panel, 'computer-music-panel-header');
   assert.deepEqual(header.children.filter((node) => !node.hidden).map((node) => node.getAttribute('aria-label') || node.textContent), [
-    'Expand all subfolders', 'Lock subfolders expanded', 'Rescan this folder', 'Close',
+    'Expand all subfolders', 'Rescan this folder', 'Close',
   ]);
 
   const prison = labelled(panel, 'Expand folder');
@@ -228,8 +243,10 @@ test('a folder icon expands indented tracks in place and the folder name still d
   assert.equal(rowTitled(panel, 'Two').getAttribute('data-tree-depth'), '1');
   assert.equal(rowTitled(panel, 'One').style['--computer-tree-depth'], '1');
   assert.equal(rowTitled(panel, 'One').classList.contains('is-tree-child'), true);
+  assert.equal(hasClass(rowTitled(panel, 'My Own Prison'), 'is-expanded'), true);
   assert.equal(text(panel, 'Alpha'), undefined, 'a collapsed nested folder stays folded');
   const weathered = toggles(panel).find((node) => node.getAttribute('aria-expanded') === 'false');
+  assert.equal(hasClass(rowOf(weathered), 'is-expanded'), false);
   assert.equal(weathered.getAttribute('aria-label'), 'Expand folder');
   assert.equal(play.mock.callCount(), 0);
 
@@ -270,6 +287,52 @@ test('a folder icon expands indented tracks in place and the folder name still d
   assert.equal(rowTitled(panel, 'Beta').getAttribute('data-tree-depth'), '2');
 });
 
+test('expanded child tracks indent the whole row and expanded folders take the accent', (t) => {
+  const { host } = setup(t);
+  showFolders(host);
+  const panel = openFolder(host, 'Creed');
+  event(labelled(panel, 'Expand folder'));
+  const one = rowTitled(panel, 'One');
+  assert.equal(one.getAttribute('data-tree-depth'), '1');
+  assert.equal(one.style['--computer-tree-depth'], '1');
+  assert.equal(hasClass(one.children[0], 'computer-star-column'), true);
+  assert.ok(klass(one.children[0], 'computer-star'));
+  assert.equal(one.children[1].dataset.column, 'track');
+  assert.equal(one.children[2].dataset.column, 'title');
+  assert.equal(text(one.children[2], 'One').textContent, 'One');
+  const prison = rowTitled(panel, 'My Own Prison');
+  assert.equal(prison.getAttribute('data-tree-depth'), null);
+  assert.equal(hasClass(prison, 'is-expanded'), true);
+  assert.equal(klass(prison, 'computer-folder-toggle').getAttribute('aria-expanded'), 'true');
+  const weathered = rowTitled(panel, 'Weathered');
+  assert.equal(hasClass(weathered, 'is-expanded'), false);
+  assert.equal(weathered.getAttribute('data-tree-depth'), null);
+  assert.equal(klass(weathered, 'computer-folder-toggle').getAttribute('aria-expanded'), 'false');
+
+  event(klass(weathered, 'computer-folder-toggle'));
+  const disc = rowTitled(panel, 'Disc');
+  assert.equal(disc.getAttribute('data-tree-depth'), '1');
+  assert.equal(disc.style['--computer-tree-depth'], '1');
+  assert.equal(hasClass(disc, 'is-expanded'), false);
+  event(klass(disc, 'computer-folder-toggle'));
+  const openedDisc = rowTitled(panel, 'Disc');
+  assert.equal(hasClass(openedDisc, 'is-expanded'), true);
+  assert.equal(klass(openedDisc, 'computer-folder-toggle').getAttribute('aria-expanded'), 'true');
+  const deeper = rowTitled(panel, 'Part');
+  assert.equal(deeper.getAttribute('data-tree-depth'), '2');
+  assert.equal(deeper.style['--computer-tree-depth'], '2');
+  assert.equal(hasClass(deeper, 'is-expanded'), false);
+
+  const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
+  assert.match(css, /\.computer-folder-tree tr\[data-tree-depth\] \{[^}]*padding-inline-start: var\(--computer-tree-indent\);/);
+  assert.match(css, /--computer-tree-step: 32px;/);
+  assert.match(css, /--computer-tree-cap: 96px;/);
+  assert.match(css, /\.computer-folder-tree tr\[data-tree-depth\]::before \{[^}]*width: 1px;/);
+  assert.match(css, /\.computer-folder-tree tr\.computer-directory-row\.is-expanded \{[^}]*background: var\(--accent\);[^}]*color: var\(--accent-contrast\);/);
+  assert.match(css, /\.computer-folder-chevron,\s*\.computer-folder-mark,\s*\.computer-quiet/);
+  assert.doesNotMatch(css, /tr\[data-tree-depth\] > td\[data-column="title"\]/);
+});
+
 test('expand all and collapse all fold every nested subfolder without moving the list', (t) => {
   const { host, flushFrame } = setup(t);
   showFolders(host);
@@ -301,18 +364,42 @@ test('expand all and collapse all fold every nested subfolder without moving the
   assert.equal(panel.getAttribute('aria-label'), 'Songs in Creed');
 });
 
-test('the expand lock is saved and opens the next folder with its subfolders expanded', (t) => {
+test('the toolbar always-expand control is saved and opens the next folder with its subfolders expanded', (t) => {
   const { host, app, emit, mount } = setup(t);
   showFolders(host);
+  select(host, 'Music view', 'albums');
+  assert.equal(isVisible(labelled(host, 'Always expand subfolders')), false);
+  select(host, 'Music view', 'folders');
   const panel = openFolder(host, 'Creed');
-  const lock = labelled(panel, 'Lock subfolders expanded');
+  const lock = labelled(host, 'Always expand subfolders');
+  assert.equal(isVisible(lock), true);
+  assert.equal(klass(host, 'computer-shuffle-toggle').nextElementSibling, lock);
+  assert.equal(klass(host, 'computer-toolbar').contains(lock), true);
+  assert.equal(klass(panel, 'computer-music-panel-header').contains(lock), false);
+  assert.equal(klass(panel, 'computer-expand-lock'), undefined);
+  const bars = children(tag(lock, 'svg')).filter((node) => node.tagName === 'RECT');
+  assert.equal(tag(lock, 'svg').getAttribute('viewBox'), '0 0 18 16');
+  assert.equal(tag(lock, 'svg').getAttribute('fill'), 'currentColor');
+  assert.equal(tag(lock, 'svg').getAttribute('shape-rendering'), 'crispEdges');
+  assert.deepEqual(bars.map((bar) => bar.getAttribute('width')), ['14', '9', '9', '9', '14']);
+  assert.equal(children(tag(lock, 'svg')).some((node) => node.tagName === 'PATH'), false);
   assert.equal(lock.getAttribute('aria-pressed'), 'false');
+  const header = klass(panel, 'computer-music-panel-header');
+  assert.deepEqual(header.children.filter((node) => !node.hidden).map((node) => node.getAttribute('aria-label') || node.textContent), [
+    'Expand all subfolders', 'Rescan this folder', 'Close',
+  ]);
   event(lock);
   assert.equal(lock.getAttribute('aria-pressed'), 'true');
-  assert.equal(lock.getAttribute('aria-label'), 'Always keep subfolders expanded');
-  assert.equal(lock.title, 'Always keep subfolders expanded');
+  assert.equal(lock.getAttribute('aria-label'), 'Always expand subfolders');
+  assert.equal(lock.title, 'Always expand subfolders: on');
   assert.equal(app.settings.computerFoldersExpandLock, true);
   assert.equal(rowTitled(panel, 'Alpha').getAttribute('data-tree-depth'), '3');
+
+  event(labelled(panel, 'Open Weathered'));
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Weathered');
+  assert.equal(rowTitled(panel, 'Alpha').getAttribute('data-tree-depth'), '2');
+  event(labelled(panel, 'Back to Creed'));
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Creed');
 
   event(labelled(panel, 'Collapse all subfolders'));
   assert.equal(panel.getAttribute('aria-label'), 'Songs in Creed');
@@ -323,14 +410,20 @@ test('the expand lock is saved and opens the next folder with its subfolders exp
   mount();
   const restored = klass(host, 'computer-music-panel');
   assert.equal(restored.getAttribute('aria-label'), 'Songs in Creed');
-  assert.equal(labelled(restored, 'Always keep subfolders expanded').getAttribute('aria-pressed'), 'true');
+  assert.equal(labelled(host, 'Always expand subfolders').getAttribute('aria-pressed'), 'true');
+  assert.equal(klass(restored, 'computer-expand-lock'), undefined);
   assert.equal(rowTitled(restored, 'Alpha').getAttribute('data-tree-depth'), '3');
   assert.equal(app.settings.computerFoldersExpandLock, true);
 
-  event(labelled(restored, 'Always keep subfolders expanded'));
+  const adele = openFolder(host, 'Adele');
+  assert.equal(rowTitled(adele, 'Hello').getAttribute('data-tree-depth'), '1');
+  event(cardTitled(host, 'Creed'));
+  assert.equal(rowTitled(host, 'Alpha').getAttribute('data-tree-depth'), '3');
+
+  event(labelled(host, 'Always expand subfolders'));
   assert.equal(app.settings.computerFoldersExpandLock, false);
-  assert.equal(labelled(restored, 'Lock subfolders expanded').getAttribute('aria-pressed'), 'false');
-  assert.equal(rowTitled(restored, 'Alpha').getAttribute('data-tree-depth'), '3');
+  assert.equal(labelled(host, 'Always expand subfolders').getAttribute('aria-pressed'), 'false');
+  assert.equal(rowTitled(host, 'Alpha').getAttribute('data-tree-depth'), '3');
 
   const other = openFolder(host, 'Other');
   assert.equal(text(other, 'Inner one'), undefined);
@@ -345,12 +438,18 @@ test('a folder with no subfolders and a video folder leave the tree controls hid
   showFolders(host);
   const panel = openFolder(host, 'Singles');
   assert.equal(isVisible(labelled(panel, 'Expand all subfolders')), false);
-  assert.equal(isVisible(labelled(panel, 'Lock subfolders expanded')), false);
+  assert.equal(labelled(panel, 'Always expand subfolders'), undefined);
+  assert.equal(isVisible(labelled(host, 'Always expand subfolders')), true);
   assert.equal(toggles(panel).length, 0);
   assert.equal(tag(panel, 'table').getAttribute('aria-rowcount'), '3');
   event(rowTitled(panel, 'Only'));
   assert.deepEqual(play.mock.calls[0].arguments[0].map((entry) => entry.id), ['Also', 'Only']);
   assert.equal(panel.getAttribute('aria-label'), 'Songs in Singles');
+
+  select(host, 'Music view', 'songs');
+  assert.equal(isVisible(labelled(host, 'Always expand subfolders')), false);
+  select(host, 'Music view', 'folders');
+  assert.equal(isVisible(labelled(host, 'Always expand subfolders')), true);
 
   event(text(host, 'Videos 2'));
   select(host, 'Video view', 'folders');
@@ -358,7 +457,7 @@ test('a folder with no subfolders and a video folder leave the tree controls hid
   assert.ok(text(host, 'Nested'));
   assert.ok(text(host, 'Top clip'));
   assert.equal(isVisible(labelled(host, 'Expand all subfolders')), false);
-  assert.equal(isVisible(labelled(host, 'Lock subfolders expanded')), false);
+  assert.equal(isVisible(labelled(host, 'Always expand subfolders')), false);
   assert.equal(toggles(host).length, 0);
 });
 
@@ -389,9 +488,10 @@ test('computerFoldersExpandLock defaults off and round-trips in saved settings',
 
   const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
   assert.match(css, /\.computer-folder-toggle\[aria-expanded="true"\] \.computer-folder-chevron \{ transform: rotate\(90deg\); \}/);
-  assert.match(css, /tr\[data-tree-depth\] > td\[data-column="title"\] \{/);
+  assert.match(css, /\.computer-folder-tree tr\[data-tree-depth\] \{[^}]*padding-inline-start: var\(--computer-tree-indent\);/);
   assert.match(css, /\.computer-music-panel-header \.btn\.computer-tree-btn\[hidden\] \{ display: none; \}/);
-  assert.match(css, /\.computer-tree-lock\[aria-pressed="true"\]/);
+  assert.match(css, /\.computer-toolbar \.computer-expand-lock\[aria-pressed="true"\] \{[^}]*background: var\(--accent\);[^}]*color: var\(--accent-contrast\);/);
+  assert.doesNotMatch(css, /computer-tree-lock/);
 
   const oldStorage = globalThis.localStorage;
   const oldSettings = getState().settings;
@@ -435,11 +535,63 @@ test('locked rescan expands new descendants and virtualizes 600 additional songs
   const { host, library } = setup(t);
   showFolders(host);
   const panel = openFolder(host, 'Creed');
-  event(labelled(panel, 'Lock subfolders expanded'));
+  event(labelled(host, 'Always expand subfolders'));
   const extra = Array.from({ length: 600 }, (_, i) => track('New ' + i, 'Creed/New/Sub/' + i + '.flac'));
   library.change({ items: [...libraryItems(), ...extra], revision: 2 });
   assert.equal(isVisible(labelled(panel, 'Collapse all subfolders')), true);
   const table = tag(regions(panel, 'Folder songs'), 'table');
   assert.ok(Number(table.getAttribute('aria-rowcount')) > 600);
   assert.ok(children(panel).filter((node) => node.tagName === 'TR').length < 100);
+});
+
+test('scrolling rebinds expanded child rows to neutral root rows and back', (t) => {
+  const { host, library, flushFrame } = setup(t);
+  showFolders(host);
+  const panel = openFolder(host, 'Creed');
+  const extra = Array.from({ length: 300 }, (_, i) => track('Bulk ' + i, 'Creed/My Own Prison/' + i + '.flac'));
+  library.change({ items: [...libraryItems(), ...extra], revision: 2 });
+  event(labelled(panel, 'Expand folder'));
+  const songs = regions(panel, 'Folder songs');
+  const original = new Set(tableRows(panel));
+  assert.equal(hasClass(rowTitled(panel, 'My Own Prison'), 'is-expanded'), true);
+  function scroll(top) {
+    songs.scrollTop = top;
+    event(songs, 'scroll');
+    flushFrame();
+  }
+  scroll(303 * 36);
+  const collapsed = rowTitled(panel, 'Weathered');
+  const direct = rowTitled(panel, 'Loose 0');
+  for (const node of [collapsed, direct]) {
+    assert.ok(original.has(node), 'must exercise an actual recycled node');
+    assert.equal(node.getAttribute('data-tree-depth'), null);
+    assert.equal(node.style['--computer-tree-depth'], undefined);
+    assert.equal(hasClass(node, 'is-tree-child'), false);
+    assert.equal(hasClass(node, 'is-expanded'), false);
+  }
+  scroll(0);
+  assert.equal(hasClass(rowTitled(panel, 'My Own Prison'), 'is-expanded'), true);
+  assert.equal(rowTitled(panel, 'Bulk 0').getAttribute('data-tree-depth'), '1');
+});
+
+test('the toolbar reflects settings changes and its detached button cannot change the preference', (t) => {
+  const { host, app, emit } = setup(t);
+  showFolders(host);
+  const lock = labelled(host, 'Always expand subfolders');
+  app.settings.computerFoldersExpandLock = true;
+  emit('settings-change', app.settings);
+  assert.equal(lock.getAttribute('aria-pressed'), 'true');
+  emit('mode-change', 'library');
+  event(lock);
+  assert.equal(app.settings.computerFoldersExpandLock, true);
+});
+
+test('locked playlist edits still save after the Computer toolbar is released', (t) => {
+  const { app, emit } = setup(t);
+  const list = createComputerSessionPlaylist({ name: 'Before close' });
+  t.after(() => deleteComputerSessionPlaylist(list.id));
+  setComputerSessionPlaylistLocked(list.id, true);
+  emit('mode-change', 'library');
+  renameComputerSessionPlaylist(list.id, 'After close');
+  assert.equal(app.settings.computerSessionPlaylists.find((item) => item.id === list.id).name, 'After close');
 });

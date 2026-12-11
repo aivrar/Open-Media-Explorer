@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.49 - 2026-12-11
+
+Release focused on two **Discussion #9** Computer folder tree upgrades: a true blank left indentation gutter with accent-highlighted expanded folder headers, and a global **Always expand subfolders** toggle moved to the Computer toolbar with an expanded-tree bars icon.
+
+### Computer -- Folder Tree Indentation and Accent Headers (Discussion #9)
+- **Blank left gutter (`src/styles/computer.css`, `src/modes/computer-table.js`):** Expanded subfolder tracks and nested child subfolders shift their entire row contents (star, track number, title, and icons) inward by a clear blank left gutter (32 px per level up to 96 px, adapting on a narrow panel) with a subtle 1 px vertical guide line. Length columns stay aligned and the 36 px virtualized row height stays crisp.
+- **Accent-highlighted expanded headers (`src/styles/computer.css`):** Expanded subfolder header rows inherit the active theme's accent highlight (for example yellow/amber with dark text in Studio Amber & Teal, teal with dark text in Dark, deep teal with white text in Light) across folder label, icon, chevron, song count, hover, and keyboard focus rings. Collapsed subfolder rows stay neutral.
+
+### Computer -- Always Expand Subfolders Toolbar Toggle (Discussion #9)
+- **Moved beside Shuffle all (`src/modes/computer.js`, `src/modes/computer-music-panel.js`):** The global **Always expand subfolders** toggle left the per-folder right-hand panel header and now sits in the top Computer toolbar beside **Shuffle all** (Music -> Folders view only). The panel keeps only the per-folder **Expand all** / **Collapse all** chevron beside **Rescan** and **Close**.
+- **Expanded-tree bars icon (`src/modes/computer.js`):** The padlock icon is replaced with a five-bar expanded-tree icon (full bar on top and bottom with three shorter indented bars inside). It lights up in the active theme accent when enabled. The setting remains `settings.computerFoldersExpandLock` and stays compatible with profile backups.
+
 ## 0.2.48 - 2026-12-11
 
 Release focused on four **Issue #10** fixes and three **Discussion #9** upgrades: playlist drag-and-drop that moves instead of duplicating, Prepare Library progress that survives updates and restarts, playlist multi-select removal, Recently added drops, Computer Favorites reorder, cleaner playlist rows, and a clearer playlist rename.

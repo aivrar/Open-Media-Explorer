@@ -639,11 +639,16 @@ or drive letter change.
   right. The tiles stay in place. Open subfolders inside the panel.
   A subfolder row also has an **Expand folder** button (it reads **Collapse
   folder** when that row is open). Expanding shows nested subfolders and tracks
-  in place, indented with a vertical guide, so you can click and play a track
-  without leaving the folder or losing your scroll place. Clicking the folder
-  name or the rest of the row still opens that subfolder.
-  When the folder contains subfolders, **Expand all** / **Collapse all** and
-  **Lock expanded** sit beside **Rescan** and **Close**. **Lock expanded** is
+  in place. Nested rows shift their star, track number, title, and icons
+  inward by a blank left gutter (32 px per level, up to 96 px, and smaller
+  on a narrow panel) with a 1 px vertical guide, so Length stays aligned.
+  An expanded subfolder header uses the theme accent (label, icon, chevron,
+  song count, hover, and keyboard focus). A collapsed subfolder row stays
+  neutral. Clicking the folder name or the rest of the row still opens that
+  subfolder.
+  When the folder contains subfolders, **Expand all** / **Collapse all** sit
+  beside **Rescan** and **Close**. **Always expand subfolders** sits in the
+  Computer toolbar beside **Shuffle all**, only in Music **Folders**. It is
   remembered. While it is on, a folder you open, a subfolder you drill into,
   and a rescan all start expanded.
   Once you open something, the panel stays on it: a new track, another view or

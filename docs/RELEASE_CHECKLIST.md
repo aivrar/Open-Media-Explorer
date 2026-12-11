@@ -3,16 +3,16 @@
 Record date, commit, operator, commands, result, artifact SHA-256, and any
 expected upstream outage for every checked release.
 
-## Current release: v0.2.48 (2026-12-11)
+## Current release: v0.2.49 (2026-12-11)
 
-See [the v0.2.48 release notes](RELEASE_NOTES_0.2.48.md) for what changed.
-This release fixes four Issue #10 items and ships three Discussion #9 upgrades:
-dragging inside a Computer playlist moves rows instead of duplicating them,
-Prepare Library progress survives app updates and restarts, playlist
-multi-select removes in bulk, Recently added cards drop onto playlists and
-Favorites, Computer Favorites can be reordered, playlist rows use a grip,
-duration, and x, and the playlist title has a clear rename cue.
+See [the v0.2.49 release notes](RELEASE_NOTES_0.2.49.md) for what changed.
+This release ships two Discussion #9 Computer folder tree upgrades:
+expanded subfolder rows shift inward with a blank left gutter and a
+vertical guide, expanded folder headers use the theme accent, and
+Always expand subfolders sits in the Computer toolbar beside Shuffle
+all with an expanded-tree bars icon.
 Previous releases include
+[v0.2.48](RELEASE_NOTES_0.2.48.md),
 [v0.2.47](RELEASE_NOTES_0.2.47.md),
 [v0.2.46](RELEASE_NOTES_0.2.46.md),
 [v0.2.45](RELEASE_NOTES_0.2.45.md),

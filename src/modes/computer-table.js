@@ -105,7 +105,7 @@ export function trackColumns(album) {
 export function mountComputerTable(host, {
   columns, label, layout, onSort, onPlay, currentId, technical, windowOptions, structured = layout === 'tracks',
   favoritable = layout !== 'chapters' && layout !== 'genres', rowFor, inlineHeader = false, offline, onOffline = reportOfflineComputerFolder,
-  selectionListId, dragSource, reorderDrop,
+  selectionListId, dragSource, reorderDrop, tree = false,
 }) {
   const doc = host.ownerDocument;
   const viewport = doc.createElement('div');
@@ -113,7 +113,7 @@ export function mountComputerTable(host, {
   viewport.setAttribute('role', 'region');
   viewport.setAttribute('aria-label', label);
   const table = doc.createElement('table');
-  table.className = `computer-table computer-table-${layout}`;
+  table.className = `computer-table computer-table-${layout}${tree ? ' computer-folder-tree' : ''}`;
   table.setAttribute('aria-label', label);
   const thead = doc.createElement('thead');
   const header = doc.createElement('tr');
@@ -544,10 +544,14 @@ export function mountComputerTable(host, {
         onToggle = item.onToggle;
         folderRef = item.folder || null;
         this.key = item.key;
-        node.className = depth > 0 ? 'computer-directory-row is-tree-child' : 'computer-directory-row';
-        applyTreeDepth(node, depth);
-        node.title = disconnected ? COMPUTER_OFFLINE_TOOLTIP : folder.path;
         const expanded = item.expanded === true;
+        const classes = ['computer-directory-row'];
+        if (depth > 0) classes.push('is-tree-child');
+        if (expanded) classes.push('is-expanded');
+        node.className = classes.join(' ');
+        applyTreeDepth(node, depth);
+        node.classList?.toggle?.('is-expanded', expanded);
+        node.title = disconnected ? COMPUTER_OFFLINE_TOOLTIP : folder.path;
         const foldLabel = expanded ? 'Collapse folder' : 'Expand folder';
         toggle.dataset.folderKey = folder.key;
         toggle.setAttribute('data-folder-key', folder.key);
