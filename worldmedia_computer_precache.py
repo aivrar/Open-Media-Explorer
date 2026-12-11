@@ -1,6 +1,8 @@
 """One-touch bounded background pre-cache orchestrator for the Computer library."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import stat
 import threading
@@ -8,9 +10,11 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from http import HTTPStatus
+from pathlib import Path
 
 from worldmedia_computer_art import _CACHE_TYPES, _file_sources
-from worldmedia_computer_waveform import DEFAULT_BUCKETS, MAX_WAVEFORM_DURATION, _disk_name
+from worldmedia_computer_waveform import DEFAULT_BUCKETS, MAX_WAVEFORM_DURATION
+from worldmedia_runtime import _atomic_write_json
 from worldmedia_security import ApiError
 
 CACHE_DISABLED_MESSAGE = (
@@ -18,6 +22,12 @@ CACHE_DISABLED_MESSAGE = (
 )
 _SCAN_POLL_INTERVAL = 0.05
 _YIELD_SECONDS = 0.005
+_CHECKPOINT_VERSION = 1
+_CHECKPOINT_NAME = "precache_state.json"
+_CANCEL_MESSAGE = "Library preparation cancelled."
+_CANCEL_SAVED_MESSAGE = (
+    "Library preparation cancelled. Completed steps are saved -- click Resume to continue."
+)
 
 
 def _now() -> str:
@@ -111,6 +121,9 @@ def _done_summary(state: dict, *, extra_note: str = "") -> str:
     if already > 0:
         text += f" ({already:,} already cached)"
     text += "."
+    failed = state.get("art_failed", 0) + state.get("waveforms_failed", 0)
+    if failed:
+        text = f"{failed:,} cache operations failed. Click Resume to retry."
     if extra_note:
         text = f"{text} {extra_note}"
     return text
@@ -131,6 +144,7 @@ class ComputerPrecache:
         clock=time.monotonic,
         yield_seconds: float = _YIELD_SECONDS,
         scan_poll_interval: float = _SCAN_POLL_INTERVAL,
+        state_path=None,
     ) -> None:
         self._folders = folders
         self._art = art
@@ -141,11 +155,31 @@ class ComputerPrecache:
         self._clock = clock
         self._yield_seconds = max(0.0, float(yield_seconds))
         self._scan_poll_interval = max(0.005, float(scan_poll_interval))
-        self._lock = threading.Lock()
+        self._state_path = self._resolve_state_path(art, state_path)
+        self._lock = threading.RLock()
         self._cancel = threading.Event()
         self._thread: threading.Thread | None = None
         self._closing = False
+        self._fingerprint: dict = {}
+        self._index_version = None
+        self._art_count = 0
         self._state = self._initial_state()
+        self._load_checkpoint()
+
+    @staticmethod
+    def _resolve_state_path(art, state_path) -> Path | None:
+        if state_path is not None:
+            try:
+                return Path(state_path)
+            except (TypeError, ValueError):
+                return None
+        cache_dir = getattr(art, "cache", None)
+        if cache_dir is None:
+            return None
+        try:
+            return Path(cache_dir).parent / _CHECKPOINT_NAME
+        except (TypeError, ValueError):
+            return None
 
     @staticmethod
     def _initial_state() -> dict:
@@ -155,6 +189,9 @@ class ComputerPrecache:
             "done": 0,
             "total": 0,
             "ffmpeg_ready": False,
+            "scan_completed": False,
+            "artwork_completed": False,
+            "waveforms_completed": False,
             "scan_folders_done": 0,
             "scan_folders_total": 0,
             "scan_items_found": 0,
@@ -183,20 +220,129 @@ class ComputerPrecache:
         except Exception:
             return False
 
+    def _cache_is_enabled(self) -> bool:
+        try:
+            return bool(self._cache_enabled())
+        except Exception:
+            return False
+
+    def _library_fingerprint(self) -> dict:
+        snap = self._folders.library.snapshot()
+        roots = sorted([str(root["id"]), root.get("available", True), root.get("enabled", True)]
+                       for root in snap.get("folders", ()))
+        version = (snap.get("generation"), snap.get("revision"), roots)
+        if version[1] is not None and version == self._index_version:
+            return self._fingerprint
+        disk_revision = self._folders.library.persisted_revision(snap.get("revision"))
+        if (disk_revision is not None and disk_revision == self._fingerprint.get("disk_revision")
+                and roots == self._fingerprint.get("roots")):
+            return {**self._fingerprint, "index_version": version}
+        # Index enumeration order can change on restart. Include the inputs to
+        # artwork selection as a sidecar can change independently of its audio.
+        digest = hashlib.sha256(json.dumps(roots).encode())
+        for item in sorted(snap.get("items", ()), key=lambda row: row["id"]):
+            fields = [item.get(key) for key in ("id", "size", "mtime", "art_ver", "has_cover",
+                                                "error", "kind", "duration")]
+            digest.update(json.dumps(fields, separators=(",", ":")).encode())
+        return {"folder_ids": [root[0] for root in roots], "digest": digest.hexdigest(),
+                "index_version": version, "disk_revision": disk_revision, "roots": roots}
+
+    def _load_checkpoint(self) -> None:
+        if self._state_path is None:
+            return
+        try:
+            data = json.loads(self._state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return
+        if not isinstance(data, dict) or data.get("version") != _CHECKPOINT_VERSION:
+            return
+        ids, digest = data.get("folder_ids"), data.get("digest")
+        if (not isinstance(ids, list) or not all(isinstance(key, str) for key in ids)
+                or not isinstance(digest, str) or len(digest) != 64):
+            return
+        with self._lock:
+            self._fingerprint = {"folder_ids": ids, "digest": digest, "roots": data.get("roots"),
+                                 "disk_revision": data.get("disk_revision")}
+            count = data.get("art_count")
+            self._art_count = count if isinstance(count, int) and count >= 0 else 0
+            for key in ("scan_completed", "artwork_completed", "waveforms_completed"):
+                self._state[key] = bool(ids) and data.get("scan_completed") is True and data.get(key) is True
+
+    def _save_checkpoint(self) -> None:
+        # Callers hold the lock through replace so older flags cannot win a race.
+        if self._state_path is None:
+            return
+        payload = {key: self._state[key] for key in
+                   ("scan_completed", "artwork_completed", "waveforms_completed")}
+        payload.update(version=_CHECKPOINT_VERSION, art_count=self._art_count,
+                       roots=self._fingerprint.get("roots"), disk_revision=self._fingerprint.get("disk_revision"),
+                       folder_ids=self._fingerprint.get("folder_ids", []),
+                       digest=self._fingerprint.get("digest", ""))
+        _atomic_write_json(self._state_path, payload)
+
+    def _sync_fingerprint(self, fingerprint: dict) -> None:
+        previous_roots = self._fingerprint.get("roots") or []
+        roots_changed = (self._fingerprint.get("folder_ids") != fingerprint["folder_ids"]
+                         or previous_roots != fingerprint["roots"])
+        files_changed = self._fingerprint.get("digest") != fingerprint["digest"]
+        self._fingerprint = fingerprint
+        self._index_version = fingerprint.get("index_version")
+        if roots_changed:
+            self._state["scan_completed"] = False
+        if files_changed or not self._cache_is_enabled():
+            dirty = self._state["artwork_completed"] or self._state["waveforms_completed"]
+            self._state.update(artwork_completed=False, waveforms_completed=False)
+            if (dirty or roots_changed) and self._state["phase"] == "done":
+                self._state.update(phase="idle", message="")
+            if dirty or (roots_changed and self._state_path and self._state_path.exists()):
+                self._save_checkpoint()
+
+    def _mark_step(self, name: str) -> None:
+        with self._lock:
+            if self._cancel.is_set():
+                return
+            self._state[name] = True
+            if name == "artwork_completed":
+                self._art_count = self._state["art_total"]
+            self._save_checkpoint()
+
+    def _cancel_message(self) -> str:
+        with self._lock:
+            saved = bool(
+                self._state.get("scan_completed")
+                or self._state.get("artwork_completed")
+                or self._state.get("waveforms_completed")
+            )
+        return _CANCEL_SAVED_MESSAGE if saved else _CANCEL_MESSAGE
+
+    def _finish_cancelled(self) -> None:
+        self._finish("cancelled", message=self._cancel_message())
+
+    def invalidate_caches(self, *, artwork: bool = False, waveforms: bool = False) -> None:
+        """Drop persisted completion flags when the matching on-disk cache is cleared."""
+        with self._lock:
+            if self._state["running"] and (artwork or waveforms):
+                self._cancel.set()
+            changed = False
+            if artwork and self._state["artwork_completed"]:
+                self._state["artwork_completed"] = False
+                changed = True
+            if waveforms and self._state["waveforms_completed"]:
+                self._state["waveforms_completed"] = False
+                changed = True
+            if changed:
+                if not self._state["running"]:
+                    self._state.update(phase="idle", message="", error=None)
+                self._save_checkpoint()
+
     def status(self) -> dict:
         with self._lock:
-            snap = dict(self._state)
-            check_idle = not snap["running"] and snap["phase"] == "idle"
-        if check_idle:
-            ready = self._check_ffmpeg()
-            with self._lock:
-                if not self._state["running"] and self._state["phase"] == "idle":
-                    self._state["ffmpeg_ready"] = ready
-                snap = dict(self._state)
-        return snap
+            if not self._state["running"]:
+                self._state["ffmpeg_ready"] = self._check_ffmpeg()
+                self._sync_fingerprint(self._library_fingerprint())
+            return dict(self._state)
 
     def start(self) -> dict:
-        ffmpeg_ready = self._check_ffmpeg()
         with self._lock:
             if self._closing:
                 raise ApiError(
@@ -209,23 +355,43 @@ class ComputerPrecache:
                 return dict(self._state)
             if not self._cache_enabled():
                 raise ApiError(HTTPStatus.BAD_REQUEST, "CACHE_DISABLED", CACHE_DISABLED_MESSAGE)
+            ffmpeg_ready = self._check_ffmpeg()
+            self._sync_fingerprint(self._library_fingerprint())
+            force_rescan = all(self._state[key] for key in
+                               ("scan_completed", "artwork_completed", "waveforms_completed"))
+            skip_scan = self._state["scan_completed"] and not force_rescan
+            skip_artwork = skip_scan and self._state["artwork_completed"]
+            if not skip_scan:
+                phase, message = "scanning", "Scanning local folders..."
+            elif not skip_artwork:
+                phase, message = "artwork", "Caching artwork..."
+            else:
+                phase, message = "waveforms", "Building waveforms..."
             cancel = threading.Event()
             self._cancel = cancel
             self._state = {
                 **self._initial_state(),
                 "running": True,
-                "phase": "scanning",
+                "phase": phase,
                 "ffmpeg_ready": ffmpeg_ready,
-                "message": "Scanning local folders...",
+                "scan_completed": bool(self._state.get("scan_completed")),
+                "artwork_completed": bool(self._state.get("artwork_completed")),
+                "waveforms_completed": bool(self._state.get("waveforms_completed")),
+                "message": message,
             }
             thread = threading.Thread(
                 target=self._run,
-                args=(cancel,),
+                args=(cancel, skip_scan, skip_artwork, skip_scan and self._state["waveforms_completed"]),
                 name="computer-precache",
                 daemon=True,
             )
             self._thread = thread
-            thread.start()
+            try:
+                thread.start()
+            except RuntimeError:
+                self._state["running"] = False
+                self._thread = None
+                raise
             return dict(self._state)
 
     def cancel(self) -> dict:
@@ -254,7 +420,6 @@ class ComputerPrecache:
     def _finish(self, phase: str, *, message: str = "", error: str | None = None) -> None:
         with self._lock:
             self._state.update(
-                running=False,
                 phase=phase,
                 message=message,
                 error=error,
@@ -264,17 +429,17 @@ class ComputerPrecache:
     def _saved_folders(self) -> list[dict]:
         snapshot = getattr(self._folders, "_snapshot", None)
         if callable(snapshot):
-            return list(snapshot())
-        return list(self._folders.list())
+            return [root for root in snapshot() if root.get("enabled", True)]
+        return [root for root in self._folders.list() if root.get("enabled", True)]
 
-    def _collect_items(self) -> tuple[list[tuple[dict, dict]], list[tuple[dict, dict]]]:
+    def _collect_items(self, *, skip_artwork=False) -> tuple[list[tuple[dict, dict]], list[tuple[dict, dict]]]:
         library = self._folders.library
         offline = set(library.offline_roots()) if hasattr(library, "offline_roots") else set()
         snap = library.snapshot()
         available_ids = {
             folder["id"]
             for folder in snap.get("folders", ())
-            if folder.get("available", True) and folder["id"] not in offline
+            if folder.get("enabled", True) and folder.get("available", True) and folder["id"] not in offline
         }
         folder_map: dict[str, dict | None] = {}
         art_items: list[tuple[dict, dict]] = []
@@ -291,7 +456,7 @@ class ComputerPrecache:
             folder = folder_map[folder_id]
             if folder is None:
                 continue
-            if any(True for _ in _file_sources(entry)):
+            if not skip_artwork and any(True for _ in _file_sources(entry)):
                 art_items.append((entry, folder))
             if entry.get("kind") == "audio":
                 duration = entry.get("duration")
@@ -341,12 +506,7 @@ class ComputerPrecache:
         if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
             return False
         key = (entry["id"], info.st_size, info.st_mtime_ns, DEFAULT_BUCKETS)
-        target = disk_dir / _disk_name(key)
-        try:
-            cached_info = os.stat(target)
-        except OSError:
-            return False
-        return stat.S_ISREG(cached_info.st_mode) and cached_info.st_size > 0
+        return self._waveform._disk_read(key) is not None
 
     def _sync_scan_status(self, scan_status: dict | None, *, fallback_folders_total: int) -> None:
         info = scan_status if isinstance(scan_status, dict) else {}
@@ -400,76 +560,131 @@ class ComputerPrecache:
             message=message,
         )
 
-    def _run(self, cancel: threading.Event) -> None:
+    def _record_skipped_phase(self, *, art_total: int = 0, wf_total: int = 0, artwork: bool = False, waveforms: bool = False) -> None:
+        fields: dict = {"scan_current_folder": ""}
+        if artwork:
+            fields.update(
+                art_total=art_total,
+                art_done=art_total,
+                art_skipped=art_total,
+                art_cached=0,
+                art_failed=0,
+            )
+        if waveforms:
+            fields.update(
+                waveforms_total=wf_total,
+                waveforms_done=wf_total,
+                waveforms_skipped=wf_total,
+                waveforms_cached=0,
+                waveforms_failed=0,
+            )
+        with self._lock:
+            if artwork:
+                self._state["done"] = max(int(self._state.get("done") or 0), art_total)
+            if waveforms:
+                self._state["done"] = art_total + wf_total
+            if "total" in self._state:
+                self._state["total"] = max(int(self._state.get("total") or 0), art_total + wf_total)
+            self._state.update(fields)
+
+    def _run(self, cancel: threading.Event, skip_scan: bool = False, skip_artwork: bool = False, skip_waveforms: bool = False) -> None:
         started_scan = False
         try:
             library = self._folders.library
             saved_folders = self._saved_folders()
             if not saved_folders:
+                self._update(scan_completed=False, artwork_completed=False, waveforms_completed=False)
+                with self._lock:
+                    self._save_checkpoint()
                 self._finish(
                     "done",
                     message="No saved local folders to prepare. Add folders in the Computer tab first.",
                 )
                 return
             if cancel.is_set():
-                self._finish("cancelled", message="Library preparation cancelled.")
+                self._finish_cancelled()
                 return
             if not self._cache_enabled():
                 self._finish("error", error=CACHE_DISABLED_MESSAGE, message=CACHE_DISABLED_MESSAGE)
                 return
 
             scan_folders_total = len(saved_folders)
-            self._update(
-                phase="scanning",
-                ffmpeg_ready=self._check_ffmpeg(),
-                scan_folders_done=0,
-                scan_folders_total=scan_folders_total,
-                scan_items_found=0,
-                scan_current_folder="",
-                scan_phase="walking",
-                scan_files_read=0,
-                scan_files_to_read=0,
-                done=0,
-                total=scan_folders_total,
-                message=_format_scan_message(
-                    folders_done=0,
-                    folders_total=scan_folders_total,
-                    items_found=0,
-                    current_folder="",
+            if not skip_scan:
+                self._update(
+                    phase="scanning",
+                    ffmpeg_ready=self._check_ffmpeg(),
+                    scan_folders_done=0,
+                    scan_folders_total=scan_folders_total,
+                    scan_items_found=0,
+                    scan_current_folder="",
                     scan_phase="walking",
-                ),
-            )
-            scan_status = library.start(manual=False)
-            started_scan = True
-            self._sync_scan_status(scan_status, fallback_folders_total=scan_folders_total)
-            while scan_status.get("scanning"):
-                if cancel.is_set():
-                    if hasattr(library, "cancel"):
-                        try:
-                            library.cancel()
-                        except Exception:
-                            pass
-                    self._finish("cancelled", message="Library preparation cancelled.")
-                    return
-                cancel.wait(self._scan_poll_interval)
-                if cancel.is_set():
-                    if hasattr(library, "cancel"):
-                        try:
-                            library.cancel()
-                        except Exception:
-                            pass
-                    self._finish("cancelled", message="Library preparation cancelled.")
-                    return
-                scan_status = library.status()
+                    scan_files_read=0,
+                    scan_files_to_read=0,
+                    done=0,
+                    total=scan_folders_total,
+                    message=_format_scan_message(
+                        folders_done=0,
+                        folders_total=scan_folders_total,
+                        items_found=0,
+                        current_folder="",
+                        scan_phase="walking",
+                    ),
+                )
+                scan_status = library.start(manual=False)
+                started_scan = True
                 self._sync_scan_status(scan_status, fallback_folders_total=scan_folders_total)
-            started_scan = False
+                while scan_status.get("scanning"):
+                    if cancel.is_set():
+                        if hasattr(library, "cancel"):
+                            try:
+                                library.cancel()
+                            except Exception:
+                                pass
+                        self._finish_cancelled()
+                        return
+                    cancel.wait(self._scan_poll_interval)
+                    if cancel.is_set():
+                        if hasattr(library, "cancel"):
+                            try:
+                                library.cancel()
+                            except Exception:
+                                pass
+                        self._finish_cancelled()
+                        return
+                    scan_status = library.status()
+                    self._sync_scan_status(scan_status, fallback_folders_total=scan_folders_total)
+                started_scan = False
+
+                if cancel.is_set():
+                    self._finish_cancelled()
+                    return
+
+                if scan_status.get("cancelled"):
+                    self._finish_cancelled()
+                    return
+                error = scan_status.get("last_error")
+                if error and error != "Tags are waiting for FFmpeg.":
+                    self._finish("error", error=error, message=error)
+                    return
+                with self._lock:
+                    self._sync_fingerprint(self._library_fingerprint())
+                    self._mark_step("scan_completed")
+            else:
+                self._update(
+                    ffmpeg_ready=self._check_ffmpeg(),
+                    scan_folders_done=scan_folders_total,
+                    scan_folders_total=scan_folders_total,
+                    scan_current_folder="",
+                    scan_phase="",
+                    scan_completed=True,
+                )
 
             if cancel.is_set():
-                self._finish("cancelled", message="Library preparation cancelled.")
+                self._finish_cancelled()
                 return
 
-            art_items, waveform_items = self._collect_items()
-            art_total = len(art_items)
+            art_items, waveform_items = self._collect_items(skip_artwork=skip_artwork)
+            art_total = self._art_count if skip_artwork else len(art_items)
             wf_total = len(waveform_items)
             total = art_total + wf_total
             self._update(
@@ -480,24 +695,46 @@ class ComputerPrecache:
                 scan_current_folder="",
             )
 
-            if art_total:
-                self._update(phase="artwork", message=f"Caching artwork (0 / {art_total:,})...")
-                if not self._run_artwork_phase(art_items, cancel):
+            if skip_artwork:
+                self._record_skipped_phase(art_total=art_total, wf_total=wf_total, artwork=True)
+            else:
+                if art_total:
+                    self._update(phase="artwork", message=f"Caching artwork (0 / {art_total:,})...")
+                    if not self._run_artwork_phase(art_items, cancel):
+                        return
+                if cancel.is_set():
+                    self._finish_cancelled()
                     return
+                with self._lock:
+                    if not self._state["art_failed"]:
+                        self._mark_step("artwork_completed")
+                    else:
+                        self._state["artwork_completed"] = False
+                        self._save_checkpoint()
 
             if cancel.is_set():
-                self._finish("cancelled", message="Library preparation cancelled.")
+                self._finish_cancelled()
                 return
 
             ffmpeg_missing_note = ""
-            if wf_total:
+            if skip_waveforms:
+                self._record_skipped_phase(art_total=art_total, wf_total=wf_total, waveforms=True)
+            elif wf_total:
                 self._update(phase="waveforms", message=f"Building waveforms (0 / {wf_total:,})...")
                 ok, ffmpeg_missing_note = self._run_waveform_phase(waveform_items, cancel)
                 if not ok:
                     return
+                with self._lock:
+                    if not ffmpeg_missing_note and not self._state["waveforms_failed"]:
+                        self._mark_step("waveforms_completed")
+                    else:
+                        self._state["waveforms_completed"] = False
+                        self._save_checkpoint()
+            else:
+                self._mark_step("waveforms_completed")
 
             if cancel.is_set():
-                self._finish("cancelled", message="Library preparation cancelled.")
+                self._finish_cancelled()
                 return
 
             with self._lock:
@@ -505,7 +742,7 @@ class ComputerPrecache:
             self._finish("done", message=_done_summary(snapshot, extra_note=ffmpeg_missing_note))
         except Exception as error:
             if cancel.is_set():
-                self._finish("cancelled", message="Library preparation cancelled.")
+                self._finish_cancelled()
             else:
                 msg = str(error) or "Library preparation failed."
                 self._finish("error", error=msg, message=msg)
@@ -516,6 +753,8 @@ class ComputerPrecache:
                         self._folders.library.cancel()
                 except Exception:
                     pass
+
+            self._update(running=False)
 
     def _run_artwork_phase(self, items: list[tuple[dict, dict]], cancel: threading.Event) -> bool:
         total = len(items)
@@ -562,7 +801,7 @@ class ComputerPrecache:
             exhausted = False
             while True:
                 if cancel.is_set():
-                    self._finish("cancelled", message="Library preparation cancelled.")
+                    self._finish_cancelled()
                     return False
                 if not self._cache_enabled():
                     self._finish("error", error=CACHE_DISABLED_MESSAGE, message=CACHE_DISABLED_MESSAGE)
@@ -587,7 +826,7 @@ class ComputerPrecache:
                         outcome = "failed"
                     record(outcome)
         if cancel.is_set():
-            self._finish("cancelled", message="Library preparation cancelled.")
+            self._finish_cancelled()
             return False
         return True
 
@@ -601,7 +840,7 @@ class ComputerPrecache:
             uncached_skipped = 0
             for entry, folder in items:
                 if cancel.is_set():
-                    self._finish("cancelled", message="Library preparation cancelled.")
+                    self._finish_cancelled()
                     return False, ""
                 if not self._waveform_is_cached(entry, folder):
                     uncached_skipped += 1
@@ -624,8 +863,11 @@ class ComputerPrecache:
                     self._folders,
                     entry["id"],
                     buckets=DEFAULT_BUCKETS,
+                    require_disk=True,
                     client_gone=cancel.is_set,
                 )
+                if not cancel.is_set() and not self._waveform_is_cached(entry, folder):
+                    return "failed"
             except ConnectionAbortedError:
                 return "cancelled"
             except Exception:
@@ -655,7 +897,7 @@ class ComputerPrecache:
             exhausted = False
             while True:
                 if cancel.is_set():
-                    self._finish("cancelled", message="Library preparation cancelled.")
+                    self._finish_cancelled()
                     return False, ""
                 if not self._cache_enabled():
                     self._finish("error", error=CACHE_DISABLED_MESSAGE, message=CACHE_DISABLED_MESSAGE)
@@ -680,6 +922,6 @@ class ComputerPrecache:
                         outcome = "failed"
                     record(outcome)
         if cancel.is_set():
-            self._finish("cancelled", message="Library preparation cancelled.")
+            self._finish_cancelled()
             return False, ""
         return True, ""

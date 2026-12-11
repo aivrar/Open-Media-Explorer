@@ -4,6 +4,30 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.46 (2026-12-10)
+
+**Resumable Prepare Library (Issue #10):** completed steps are saved outside the purgeable cache
+and keyed to the library index revision. Cancelling during Waveforms keeps finished **Folders** and
+**Artwork** work across retries and restarts, and **Resume** skips that work and continues at
+Waveforms. Clearing caches or changing the library invalidates the affected steps. When every step
+is already green, Prepare Library runs a fresh scan. Four pills -- **FFmpeg**, **Folders**,
+**Artwork**, and **Waveforms** -- stay visible and move from grey to active to green with a
+checkmark (red if FFmpeg install fails).
+
+**Inline Folder Tree and Expand Lock (Discussion #9):** a subfolder row's **Expand folder** button
+opens nested subfolders and tracks in place, indented with tree guides, so a track can be played
+without leaving the folder or losing scroll position. The folder name still drills in. **Expand
+all** / **Collapse all** and a remembered **Lock expanded** toggle sit beside **Rescan** and
+**Close** whenever a folder has subfolders. While locked, newly opened folders, drilled
+subfolders, and rescans start expanded.
+
+**Cue Sheets and Session Playlists (Discussion #9):** `.cue` sheets import in Library (for `http`
+and `https` audio, with guidance when the files are local) and in Computer (matched to indexed
+local audio, including several tracks in one file). A `+` beside **Favorites** creates a session
+playlist that disappears on close unless **Lock** saves it. Tracks, selections, and whole folders,
+albums, or artists can be dragged on, and a `.cue` file can be dropped directly.
+[Release notes](../RELEASE_NOTES_0.2.46.md)
+
 ## v0.2.45 (2026-12-10)
 
 **Show in Computer and a Panel That Stays Put (Issue #6):** while a local file plays, the player

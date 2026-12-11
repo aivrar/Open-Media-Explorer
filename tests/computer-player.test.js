@@ -165,7 +165,7 @@ test('Computer items are ordinary favorites with a local address and no web or d
   assert.equal(item.delivery, 'on-demand');
   assert.equal(item.year, 2025);
   assert.equal(item.title, 'Track music');
-  assert.equal(item.description, 'An Artist · An Album');
+  assert.equal(item.description, 'An Artist \u00b7 An Album');
   assert.deepEqual(item._extra.computer, {
     id: 'music', artist: 'An Artist', album: 'An Album', duration: 120, format: 'MP3', formatDetails: 'MP3', ext: 'mp3',
   });
@@ -181,7 +181,7 @@ test('Computer items are ordinary favorites with a local address and no web or d
   assert.equal(artworkSourceFor(covered, { large: true }), '/api/v1/computer/art/music?size=large');
   assert.equal(artworkSourceFor(makeComputerItem(entry('other', { art: true }))), '/api/v1/computer/art/other');
   const video = makeComputerItem(entry('video', { kind: 'video', season: 2, episode: 4 }));
-  assert.equal(video.title, 'Track video · S02E04');
+  assert.equal(video.title, 'Track video \u00b7 S02E04');
   assert.equal(video.type, 'video');
   assert.equal(video.description, '');
   assert.equal(artworkSourceFor(video), '/api/v1/computer/art/video');
@@ -396,8 +396,8 @@ test('Computer files use the global player and in-memory queue', async (t) => {
     assert.equal(audio.src, media('cover').url);
     assert.equal(audio.crossOrigin, 'anonymous');
     assert.equal(video.src, '');
-    assert.equal(source.textContent, 'An Artist · An Album');
-    assert.equal(source.title, 'An Artist · An Album\nMP3');
+    assert.equal(source.textContent, 'An Artist \u00b7 An Album');
+    assert.equal(source.title, 'An Artist \u00b7 An Album\nMP3');
     saveSettings({ showTechnicalDetails: false });
     assert.equal(source.title, '');
     assert.equal(elements['player-title'].textContent, 'Track cover');
@@ -718,9 +718,9 @@ test('Computer files use the global player and in-memory queue', async (t) => {
     }
     await playComputerEntries(episodes, 0);
     await settle();
-    assert.equal(elements['player-title'].textContent, 'Test Show · S01E02');
+    assert.equal(elements['player-title'].textContent, 'Test Show \u00b7 S01E02');
     assert.equal(source.textContent, 'Pilot');
-    assert.equal(mediaSession.metadata.title, 'Test Show · S01E02');
+    assert.equal(mediaSession.metadata.title, 'Test Show \u00b7 S01E02');
     assert.equal(mediaSession.metadata.artist, 'Pilot');
     assert.deepEqual(mediaSession.metadata.artwork, []);
     assert.equal(art.getAttribute('src'), null);
@@ -742,7 +742,7 @@ test('Computer files use the global player and in-memory queue', async (t) => {
     assert.equal(source.textContent, 'Pilot');
     click(next);
     await settle();
-    assert.equal(elements['player-title'].textContent, 'Test Show · S02E01');
+    assert.equal(elements['player-title'].textContent, 'Test Show \u00b7 S02E01');
     assert.equal(source.textContent, '');
     assert.equal(mediaSession.metadata.artist, '');
   });
@@ -1256,7 +1256,7 @@ test('Computer files use the global player and in-memory queue', async (t) => {
       await pending;
       assert.deepEqual(checked, ['audio/aiff']);
       assert.equal(audio.src, media(input.id, 'audio', '-converted').url);
-      assert.match(source.title, /AIFF · 16-bit · 44\.1 kHz/u);
+      assert.match(source.title, /AIFF \u00b7 16-bit \u00b7 44\.1 kHz/u);
       assert.doesNotMatch(source.title, /FLAC/i);
     } finally {
       audio.canPlayType = before;
@@ -1753,6 +1753,49 @@ test('Computer files use the global player and in-memory queue', async (t) => {
       assert.equal(el.currentTime, resume, id);
       if (!resume) assert.equal(readPartResume(currentId()), null);
     }
+  });
+
+  await t.test('cue boundaries reuse the audio element and commit each slice exactly once', async () => {
+    player.stop();
+    const file = entry('cue-disc');
+    answers.set(file.id, () => response({ ...media(file.id), entry: file }));
+    const tracks = [
+      { ...file, cueTitle: 'First slice', cueStart: 5, cueEnd: 15, playlistKey: 'i-1' },
+      { ...file, cueTitle: 'Last slice', cueStart: 20, playlistKey: 'i-2' },
+    ];
+    await playComputerEntries(tracks, 0);
+    audio.readyState = 4;
+    metadata(audio, 120);
+    assert.equal(audio.currentTime, 5);
+    audio.currentTime = 16;
+    audio.emit('timeupdate');
+    await settle();
+    assert.equal(audio.currentTime, 20);
+    assert.equal(player.getCurrentItem().title, 'Last slice');
+    audio.emit('timeupdate');
+    click(previous);
+    await settle();
+    assert.equal(audio.currentTime, 5);
+    assert.equal(player.getCurrentItem().title, 'First slice');
+    assert.equal(opens.filter((call) => call.id === file.id).length, 1);
+    audio.loop = true;
+    audio.currentTime = 16;
+    audio.emit('timeupdate');
+    assert.equal(audio.currentTime, 5);
+    audio.loop = false;
+    audio.currentTime = 16;
+    audio.emit('timeupdate');
+    await settle();
+    assert.equal(player.getCurrentItem().title, 'Last slice');
+    ended(audio);
+    await settle();
+    await playComputerEntries([file], 0);
+    metadata(audio, 120);
+    audio.currentTime = 18;
+    audio.emit('timeupdate');
+    assert.equal(player.getCurrentItem().title, file.title);
+    assert.equal(audio.currentTime, 18);
+    player.stop();
   });
 
   await t.test('explicit starts override bookmarks, including zero, and apply only to the first queue entry', async () => {
@@ -2657,11 +2700,11 @@ test('Computer files use the global player and in-memory queue', async (t) => {
     assert.equal(previous.getAttribute('aria-label'), 'Previous chapter');
     assert.equal(next.getAttribute('aria-label'), 'Next chapter');
     assert.equal(previous.disabled, true);
-    assert.equal(source.textContent, 'Video · Chapter 1 of 3 · First');
+    assert.equal(source.textContent, 'Video \u00b7 Chapter 1 of 3 \u00b7 First');
     assert.equal(source.title, source.textContent + '\n1080p \u00b7 H.264 \u00b7 AAC');
     click(next);
     assert.equal(video.currentTime, 20);
-    assert.equal(source.textContent, 'Video · Chapter 2 of 3 · Second');
+    assert.equal(source.textContent, 'Video \u00b7 Chapter 2 of 3 \u00b7 Second');
     video.currentTime = 23.01;
     video.emit('timeupdate');
     click(previous);
@@ -2673,7 +2716,7 @@ test('Computer files use the global player and in-memory queue', async (t) => {
     assert.equal(previous.disabled, true);
     video.currentTime = 90;
     video.emit('seeked');
-    assert.equal(source.textContent, 'Video · Chapter 3 of 3 · Last');
+    assert.equal(source.textContent, 'Video \u00b7 Chapter 3 of 3 \u00b7 Last');
     assert.equal(next.disabled, true);
     click(next);
     assert.equal(video.currentTime, 90);

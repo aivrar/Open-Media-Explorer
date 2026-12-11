@@ -618,6 +618,7 @@ class ComputerLibrary:
         self._loaded = False
         self._damaged = False
         self._saved_revision = None
+        self._disk_revision = None
         self._tags_version = TAGS_VERSION
         self._saved_tags_version = TAGS_VERSION
         self._loudness_save: threading.Timer | None = None
@@ -645,7 +646,7 @@ class ComputerLibrary:
     @staticmethod
     def _scan_progress(*, scanning: bool) -> dict:
         return {
-            "scanning": scanning, "phase": "walking" if scanning else "idle", "folders_done": 0, "folders_total": 0,
+            "scanning": scanning, "cancelled": False, "phase": "walking" if scanning else "idle", "folders_done": 0, "folders_total": 0,
             "files_found": 0, "files_to_read": 0, "files_read": 0, "skipped": 0,
             "current_folder": None,
             "started": _now() if scanning else None, "finished": None, "last_error": None,
@@ -668,6 +669,7 @@ class ComputerLibrary:
                 self._revision = max(self._revision, revision + 1)
                 self._journal_floor = self._revision
                 self._saved_revision = self._revision
+                self._disk_revision = revision
                 self._tags_version = self._saved_tags_version = tags_version
                 self._progress["skipped"] = skipped
                 self._counts = Counter((item["folder"], item["kind"]) for item in items.values())
@@ -689,7 +691,14 @@ class ComputerLibrary:
             _atomic_write_json(self.path, {"version": 2, "tags_version": tags_version,
                                            "revision": revision, "items": items, "roots": roots},
                                buffered=True)
-            self._saved_revision, self._saved_tags_version, self._saved_roots = revision, tags_version, roots
+            with self._lock:
+                self._saved_revision, self._saved_tags_version, self._saved_roots = revision, tags_version, roots
+                self._disk_revision = revision
+
+    def persisted_revision(self, snapshot_revision):
+        """Stable across restarts only for a snapshot fully committed to the index."""
+        with self._lock:
+            return self._disk_revision if snapshot_revision == self._saved_revision else None
 
     def _saved_folder_ids(self) -> set[str]:
         return {folder["id"] for folder in self.folders._snapshot()}
@@ -1189,7 +1198,8 @@ class ComputerLibrary:
             finally:
                 with self._lock:
                     self._progress.update(
-                        scanning=False, phase="idle", current_folder=None, finished=_now(), last_error=error
+                        scanning=False, phase="idle", current_folder=None, finished=_now(), last_error=error,
+                        cancelled=self._cancel.is_set(),
                     )
                     rescan = can_rescan and bool(self._queued_scans) and not self._closing
                     if rescan:

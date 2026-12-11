@@ -388,8 +388,8 @@
   cursor: pointer;
 }
 .computer-table th button:hover { color: var(--text); }
-.computer-table [aria-sort="ascending"] button::after { content: ' ↑' / ''; }
-.computer-table [aria-sort="descending"] button::after { content: ' ↓' / ''; }
+.computer-table [aria-sort="ascending"] button::after { content: ' \2191' / ''; }
+.computer-table [aria-sort="descending"] button::after { content: ' \2193' / ''; }
 .computer-table [data-column="year"],
 .computer-table [data-column="length"],
 .computer-table [data-column="track"] { width: 68px; }
@@ -730,6 +730,64 @@
   height: 4px;
   border: 1px solid currentColor;
   border-radius: 2px 2px 0 0;
+}
+.computer-folder-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  margin: 0;
+  padding: 1px 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 0;
+  cursor: pointer;
+}
+.computer-folder-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.computer-folder-chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-dim);
+  transition: transform 120ms ease;
+}
+.computer-folder-toggle[aria-expanded="true"] .computer-folder-chevron { transform: rotate(90deg); }
+.computer-folder-toggle[aria-expanded="true"] .computer-folder-mark {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+.computer-folder-open {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.computer-folder-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.computer-folder-open > .computer-cell-wrap { flex: 1 1 auto; min-width: 0; }
+.computer-music-panel .computer-table .computer-directory-row[data-tree-depth] > td,
+.computer-music-panel .computer-table tr[data-tree-depth] > td[data-column="title"] {
+  --computer-tree-guide: color-mix(in srgb, var(--text-dim) 55%, transparent);
+  --computer-tree-indent: min(calc(var(--computer-tree-depth) * 16px), 40%);
+  padding-inline-start: calc(6px + var(--computer-tree-indent));
+  background-image: linear-gradient(var(--computer-tree-guide), var(--computer-tree-guide));
+  background-repeat: no-repeat;
+  background-size: 1px 100%;
+  background-position: left calc(var(--computer-tree-indent) - 6px) top 0;
 }
 
 .computer-table tbody :is(.computer-directory-row, .computer-table-genres tr[tabindex]) { cursor: pointer; }
@@ -1161,6 +1219,21 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   min-height: 28px;
   padding: 3px 7px;
 }
+.computer-music-panel-header .btn.computer-tree-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.computer-music-panel-header .btn.computer-tree-btn[hidden] { display: none; }
+.computer-music-panel-header .computer-tree-lock[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev-3));
+}
 .computer-music-panel > .computer-album-page {
   flex: 1 1 0;
   min-height: 0;
@@ -1279,6 +1352,15 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 @media (forced-colors: active) {
   .computer-root .has-error { color: GrayText; }
   .computer-folder-mark { color: ButtonText; }
+  .computer-folder-toggle:focus-visible,
+  .computer-folder-open:focus-visible,
+  .computer-tree-btn:focus-visible { outline-color: Highlight; }
+  .computer-tree-lock[aria-pressed="true"] {
+    color: Highlight;
+    border-color: Highlight;
+    background: transparent;
+  }
+  .computer-music-panel .computer-table tr[data-tree-depth] > td { --computer-tree-guide: CanvasText; }
   .computer-badge { border-color: GrayText; }
   .computer-album-card[aria-pressed="true"] { border-color: Highlight; }
 }
@@ -1383,3 +1465,106 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   padding-top: 6px;
 }
 .computer-folder-rename-form .computer-folder-rename-input { flex: 1 1 180px; }
+
+.computer-playlist-pills,
+.computer-selection-bar,
+.computer-playlist-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.computer-playlist-add {
+  min-width: 34px;
+  padding-inline: 10px;
+}
+
+.computer-playlist-pill .computer-playlist-count,
+.computer-playlist-header .computer-playlist-count {
+  margin-left: 6px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.computer-lock-mark {
+  display: inline-block;
+  width: 8px;
+  height: 7px;
+  margin-left: 4px;
+  border: 1.5px solid currentColor;
+  border-radius: 1px;
+  position: relative;
+  vertical-align: 1px;
+}
+
+.computer-lock-mark::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  top: -4px;
+  height: 4px;
+  border: 1.5px solid currentColor;
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+}
+
+.computer-playlist-pill:not(.is-locked) .computer-lock-mark,
+.computer-lock-mark[hidden] { display: none; }
+
+.computer-table tr.is-multi-selected {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.computer-playlist-pill.is-drop-target,
+.computer-playlist-add.is-drop-target,
+.computer-playlist-view.is-drop-target {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.computer-playlist-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.computer-playlist-name {
+  font: inherit;
+  font-weight: 650;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 0;
+}
+
+.computer-playlist-rename,
+.computer-playlist-note {
+  font: inherit;
+  font-size: 13px;
+}
+
+.computer-playlist-note { color: var(--text-dim); }
+
+.computer-playlist-status:empty { display: none; }
+.computer-playlist-status {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.computer-selection-bar[hidden] { display: none; }
+
+.computer-drag-badge {
+  position: fixed;
+  left: -1000px;
+  top: 0;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 12px;
+}
+
+.computer-playlist-header .btn { min-height: 34px; }

@@ -29,8 +29,9 @@ import {
   computerOpenMessage, computerQueueState, computerTrackFailed, resetComputerTrackFailures,
   createComputerResume, isComputerFormatError, moveComputerQueue, computerHlsConfig, computerHlsErrorMessage,
   isComputerFolderRefusal, makeComputerItem, moveComputerQueueEntries, playNextComputerQueueEntry,
-  reconcileComputerQueueEntries,
+  reconcileComputerQueueEntries, advanceComputerCueQueue, playbackEntry,
 } from './computer-play.js';
+import { cueTimingFields } from './cue-sheet.js';
 import { hasPicture } from './video-picture.js';
 import { playClock } from './play-clock.js';
 
@@ -142,7 +143,8 @@ export function createPlayerComputer(ctx) {
     const latest = id ? entriesById?.get(id) : null;
     let updated = false;
     if (latest) {
-      const hydrated = makeComputerItem(latest);
+      const cue = cueTimingFields(shared.currentItem);
+      const hydrated = makeComputerItem(cue ? playbackEntry({ ...latest, ...cue }) : latest);
       if (!sameComputerDisplay(shared.currentItem, hydrated)) {
         const prevComp = shared.currentItem._extra?.computer || {};
         const nextComp = {
@@ -157,7 +159,7 @@ export function createPlayerComputer(ctx) {
           id: shared.currentItem.id,
           _extra: { ...shared.currentItem._extra, computer: nextComp },
         };
-        persistFavoriteMetadata(shared.currentItem);
+        persistFavoriteMetadata(cue ? makeComputerItem(latest) : shared.currentItem);
         if (bar && elements?.title) {
           setMetaText(shared.currentItem);
           setArtInitials(shared.currentItem);
@@ -217,7 +219,8 @@ export function createPlayerComputer(ctx) {
     const entry = queue?.entries[queue.index + 1];
     const el = elements.standby;
     if (!el || !entry || entry.kind !== 'audio' || entry.error || isAudiobook(entry) || queue.bookKey != null
-        || (entry.source && entry.source !== 'computer') || queue.entries[queue.index]?.id !== shared.currentItem._extra.computer.id) return;
+        || (entry.source && entry.source !== 'computer') || queue.entries[queue.index]?.id !== shared.currentItem._extra.computer.id
+        || entry.cueStart != null || queue.entries[queue.index]?.cueEnd != null) return;
     local.standbyAttempted = true;
     const slot = { el, queue, index: queue.index, entry, controller: new AbortController(), opened: Date.now() };
     computerStandby = slot;
@@ -367,6 +370,11 @@ export function createPlayerComputer(ctx) {
 
   function seekFromControls(el, position) {
     const local = shared.computerPlayback;
+    const cue = shared.currentItem?._extra?.computer;
+    if (local && cue?.cueStart != null) {
+      position = Math.max(position, cue.cueStart);
+      if (!local.hls && (cue.cueEnd == null || position < cue.cueEnd)) local.finished = false;
+    }
     if (local?.hls) {
       if (local.finished) {
         playItem(shared.currentItem, {
@@ -730,6 +738,7 @@ export function createPlayerComputer(ctx) {
       ...(media.duration != null && { duration: media.duration }),
       duration_estimated: media.duration_estimated,
     };
+    const playedCue = cueTimingFields(item._extra?.computer) || cueTimingFields(item);
     const freshEntry = media.entry && { ...media.entry, ...length, id };
     if (!media.entry?.id || media.entry.id === id) computerLibrary.acceptPlayedEntry(id, freshEntry);
     const loudnessFile = freshEntry ?? { id };
@@ -738,9 +747,10 @@ export function createPlayerComputer(ctx) {
     const replaceLoudness = !freshEntry && (Boolean(measured) || staleLoudness.length > 0);
     if (freshEntry) {
       if (freshEntry.kind === 'audio') setVideoClearance();
-      const hydrated = makeComputerItem({ ...freshEntry, ...measured });
+      const view = playbackEntry({ ...freshEntry, ...measured, ...(playedCue || {}) });
+      const hydrated = makeComputerItem(view);
       shared.currentItem = item = { ...item, ...hydrated, _extra: { ...item._extra, ...hydrated._extra } };
-      persistFavoriteMetadata(item);
+      persistFavoriteMetadata(playedCue ? makeComputerItem({ ...freshEntry, ...measured }) : item);
     } else if (length || replaceLoudness) {
       const computer = { ...item._extra.computer, ...length };
       for (const key of staleLoudness) delete computer[key];
@@ -1085,6 +1095,27 @@ export function createPlayerComputer(ctx) {
     }
   }
 
+  function noteComputerCueBoundary(el) {
+    const local = shared.computerPlayback;
+    const entry = shared.currentItem?._extra?.computer;
+    if (!local?.started || local.finished || local.seekPending || el.paused || el.seeking
+        || shared.pendingComputerStart || entry?.cueStart == null) return false;
+    if (el.currentTime < entry.cueStart - 0.01) {
+      seekFromControls(el, entry.cueStart);
+      return true;
+    }
+    const queue = computerQueueState();
+    const plan = advanceComputerCueQueue(queue || { entries: [entry], index: 0 }, el.currentTime);
+    if (!plan) return false;
+    if (el.loop) seekFromControls(el, entry.cueStart);
+    else {
+      // Use the same single-completion guard, navigation, and end event as EOF.
+      if (plan.action !== 'seek' || !canAdvanceAfterTrack()) el.pause();
+      finishComputerTrack(el);
+    }
+    return true;
+  }
+
   function showPendingComputerHint(pending) {
     if (shared.pendingComputerStart !== pending || shared.playbackProblem) return;
     clearComputerTrackMessage();
@@ -1112,7 +1143,7 @@ export function createPlayerComputer(ctx) {
     computerPosition, discardComputerStandby, failComputerPlayback, finishComputerBufferedEnd,
     finishComputerTrack, followComputerPlaybackMoves, forgetComputerStandby,
     getComputerLevellingDetails, handleComputerMediaError, hasComputerStandby, loudnessRequests,
-    markMissingComputerFile, noteComputerHlsFrame, noteComputerHlsSeek, prepareComputerStandby,
+    markMissingComputerFile, noteComputerCueBoundary, noteComputerHlsFrame, noteComputerHlsSeek, prepareComputerStandby,
     protectComputerStart, readyComputerStandby, releaseComputerAnswer, releaseComputerSession,
     requestPendingComputerStart, seekComputerPosition, seekFromControls, setComputerSourceAttached,
     showPendingComputerHint, startComputerMedia, stopComputerQueueAfterSkip,

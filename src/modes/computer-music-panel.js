@@ -128,6 +128,7 @@ function overviewArtToken(data) {
 export function mountComputerMusicPanel(layout, {
   find, getScreen, play, loadImage, currentId, technical, offline, onOffline, onRescanFolder, windowOptions,
   nowPlaying, overview, onDockChange, places = new Map(), owned: ownedAtStart = false,
+  expandLock = null,
 }) {
   const { doc, win, ResizeObserver = win?.ResizeObserver } = windowOptions;
   const panel = doc.createElement('section');
@@ -147,16 +148,75 @@ export function mountComputerMusicPanel(layout, {
     return node;
   }
 
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const EXPAND_PATHS = ['M2.5 3.5 L8 8 L13.5 3.5', 'M2.5 8 L8 12.5 L13.5 8'];
+  const COLLAPSE_PATHS = ['M2.5 7.5 L8 3 L13.5 7.5', 'M2.5 12 L8 7.5 L13.5 12'];
+  const LOCK_PATHS = ['M5 7.5 H11.5 V13.5 H5 Z', 'M6.2 7.5 V5.3 A2 2 0 0 1 10.3 5.3 V7.5'];
+  const UNLOCK_PATHS = ['M5 7.5 H11.5 V13.5 H5 Z', 'M6.2 7.5 V5.3 A2 2 0 0 1 10.3 5.3'];
+
+  function svgIcon(paths) {
+    const svg = doc.createElementNS ? doc.createElementNS(SVG_NS, 'svg') : doc.createElement('svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.6');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    for (const d of paths) {
+      const path = doc.createElementNS ? doc.createElementNS(SVG_NS, 'path') : doc.createElement('path');
+      path.setAttribute('d', d);
+      svg.append(path);
+    }
+    return svg;
+  }
+
+  function setGlyph(node, paths) {
+    for (const child of [...(node.children || [])]) {
+      if (String(child.tagName).toLowerCase() === 'svg') child.remove();
+    }
+    node.append(svgIcon(paths));
+  }
+
+  function iconButton(className, action) {
+    const node = doc.createElement('button');
+    node.type = 'button';
+    node.className = className;
+    node.hidden = true;
+    node.addEventListener('click', action);
+    node.addEventListener('keydown', (event) => {
+      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (typeof node.click === 'function') return;
+      event.preventDefault();
+      event.stopPropagation();
+      action();
+    });
+    return node;
+  }
+
   const header = doc.createElement('div');
   header.className = 'computer-music-panel-header';
   const closeButton = button('Close', () => close());
   // Left arrow, written as a code point so this file stays ASCII.
   const backButton = button(String.fromCharCode(0x2190), back);
+  const expandAllButton = iconButton('btn computer-tree-btn computer-tree-expand', () => {
+    if (details?.allExpanded?.()) details.collapseAll();
+    else details?.expandAll?.();
+  });
+  const lockButton = iconButton('btn computer-tree-btn computer-tree-lock', () => {
+    const next = expandLock?.get?.() !== true;
+    expandLock?.set?.(next);
+    if (next) details?.expandAll?.();
+    else syncTreeControls();
+  });
   const rescanButton = button('Rescan', () => onRescanFolder?.(item));
   rescanButton.setAttribute('aria-label', 'Rescan this folder');
   rescanButton.title = 'Rescan this folder for added or removed files';
   rescanButton.hidden = true;
-  header.append(backButton, rescanButton, closeButton);
+  header.append(backButton, expandAllButton, lockButton, rescanButton, closeButton);
   panel.append(header);
 
   // selection: the tile the user pinned. Without one, the docked rail follows
@@ -198,7 +258,11 @@ export function mountComputerMusicPanel(layout, {
     const viewport = details?.viewport;
     if (!key || !viewport) return;
     places.delete(key);
-    places.set(key, { top: details.position?.() ?? viewport.scrollTop ?? 0, panelTop: panel.scrollTop || 0 });
+    places.set(key, {
+      top: details.position?.() ?? viewport.scrollTop ?? 0,
+      panelTop: panel.scrollTop || 0,
+      expanded: typeof details.expandedKeys === 'function' ? details.expandedKeys() : [],
+    });
     while (places.size > PLACE_LIMIT) places.delete(places.keys().next().value);
   }
   let pointerPlayback;
@@ -377,7 +441,37 @@ export function mountComputerMusicPanel(layout, {
 
   function syncHeader() {
     closeButton.hidden = !selection;
-    header.hidden = closeButton.hidden && backButton.hidden && rescanButton.hidden;
+    header.hidden = closeButton.hidden && backButton.hidden && rescanButton.hidden
+      && expandAllButton.hidden && lockButton.hidden;
+  }
+
+  // 'all' when the lock is on and this is a new folder view. keepTree keeps a
+  // temporary fold (a manual collapse, or Back) even while the lock is on.
+  function folderTreeExpanded(saved) {
+    const locked = expandLock?.get?.() === true;
+    if (saved?.keepTree) return Array.isArray(saved.expanded) ? saved.expanded : [];
+    if (locked) return 'all';
+    return Array.isArray(saved?.expanded) ? saved.expanded : [];
+  }
+
+  function syncTreeControls() {
+    const active = shownType === 'folder' && details?.hasSubfolders?.() === true;
+    expandAllButton.hidden = !active;
+    lockButton.hidden = !active;
+    if (active) {
+      const all = details.allExpanded() === true;
+      const expandLabel = all ? 'Collapse all subfolders' : 'Expand all subfolders';
+      expandAllButton.title = expandLabel;
+      expandAllButton.setAttribute('aria-label', expandLabel);
+      setGlyph(expandAllButton, all ? COLLAPSE_PATHS : EXPAND_PATHS);
+      const locked = expandLock?.get?.() === true;
+      lockButton.setAttribute('aria-pressed', locked ? 'true' : 'false');
+      const lockLabel = locked ? 'Always keep subfolders expanded' : 'Lock subfolders expanded';
+      lockButton.title = lockLabel;
+      lockButton.setAttribute('aria-label', lockLabel);
+      setGlyph(lockButton, locked ? LOCK_PATHS : UNLOCK_PATHS);
+    }
+    syncHeader();
   }
 
   function show(next, saved, type = selection?.type ?? following?.type) {
@@ -395,7 +489,10 @@ export function mountComputerMusicPanel(layout, {
     panel.classList.toggle('is-following', !selection);
     panel.setAttribute('aria-label', selection ? `Songs in ${item.title}` : `Now playing from ${item.title}`);
     backButton.hidden = !parents.length;
-    if (item.parent && parents.length) backButton.setAttribute('aria-label', `Back to ${item.parent.title}`);
+    if (item.parent && parents.length) {
+      const parent = find('folder', parents.at(-1).parentKey) || item.parent;
+      backButton.setAttribute('aria-label', 'Back to ' + parent.title);
+    }
     const options = { loadImage, play, currentId, technical, offline, onOffline, windowOptions, saved };
     rescanButton.hidden = type !== 'folder' || !onRescanFolder;
     syncHeader();
@@ -411,7 +508,10 @@ export function mountComputerMusicPanel(layout, {
     } else if (type === 'folder') {
       shownArtToken = panelArtToken(type, item);
       details = mountFolderSongs(panel, item, {
-        ...options, openFolder(child, location) {
+        ...options,
+        treeExpanded: folderTreeExpanded(saved),
+        onTreeChange: syncTreeControls,
+        openFolder(child, location) {
           // Browsing into a followed folder pins it, so playback stops moving it.
           if (!selection && following) {
             selection = { type: 'folder', key: following.item.key, index: -1, origin: 'rail' };
@@ -420,7 +520,13 @@ export function mountComputerMusicPanel(layout, {
             idleKey = null;
             getScreen()?.markSelection?.();
           }
-          parents.push({ ...location, panelTop: panel.scrollTop });
+          parents.push({
+            ...location,
+            parentKey: item.key,
+            panelTop: panel.scrollTop,
+            expanded: typeof details?.expandedKeys === 'function' ? details.expandedKeys() : [],
+            keepTree: true,
+          });
           show(find('folder', child.key) || child);
           backButton.focus({ preventScroll: true });
         },
@@ -430,6 +536,7 @@ export function mountComputerMusicPanel(layout, {
       shownArtToken = panelArtToken(type, item, albums);
       details = mountGroupedSongs(panel, type, item, albums, options);
     }
+    syncTreeControls();
     const hero = findHero(panel);
     if (hero) hero.append(header);
     if (focusedHeaderControl && !focusedHeaderControl.hidden && !panel.contains(doc.activeElement)) {
@@ -452,7 +559,7 @@ export function mountComputerMusicPanel(layout, {
     parents.length = 0;
     backButton.hidden = true;
     rescanButton.hidden = true;
-    syncHeader();
+    syncTreeControls();
     panel.classList.add('is-overview');
     panel.classList.remove('is-following');
     panel.setAttribute('aria-label', 'Music overview');
@@ -555,6 +662,7 @@ export function mountComputerMusicPanel(layout, {
     panel.append(header);
     details?.destroy();
     details = null;
+    syncTreeControls();
     panel.hidden = true;
     panel.classList.remove('is-restored', 'is-overview', 'is-following');
     layout.classList.remove('has-music-panel');
@@ -576,7 +684,8 @@ export function mountComputerMusicPanel(layout, {
 
   function back() {
     if (!parents.length || !item.parent) return;
-    show(find('folder', item.parent.key) || item.parent, parents.pop());
+    const saved = parents.pop();
+    show(find('folder', saved.parentKey || item.parent.key) || item.parent, saved);
   }
 
   // Close returns the docked rail to its overview and dismisses a narrow sheet.
@@ -666,18 +775,18 @@ export function mountComputerMusicPanel(layout, {
   function snapshot() {
     rememberPlace();
     if (!selection || !item) return null;
-    const path = [];
-    let node = item;
-    for (let depth = 0; depth <= parents.length && node; depth++) {
-      path.unshift(node.key);
-      node = node.parent;
-    }
+    const path = [...parents.map((parent) => parent.parentKey), item.key];
     const location = details?.focusedRow?.() || { top: details?.viewport?.scrollTop ?? 0 };
     return {
       ...selection,
       path: path[0] === selection.key ? path : [selection.key],
       parents: path[0] === selection.key ? parents.map((entry) => ({ ...entry })) : [],
-      location: { ...location, panelTop: panel.scrollTop },
+      location: {
+        ...location,
+        top: details?.viewport?.scrollTop ?? location.top ?? 0,
+        panelTop: panel.scrollTop,
+        expanded: typeof details?.expandedKeys === 'function' ? details.expandedKeys() : [],
+      },
     };
   }
 
@@ -690,7 +799,9 @@ export function mountComputerMusicPanel(layout, {
     let chain = [root];
     for (const key of saved.path?.slice(1) || []) {
       const child = find('folder', key);
-      if (!child || child.parent !== chain.at(-1)) {
+      let ancestor = child?.parent;
+      while (ancestor && ancestor !== chain.at(-1)) ancestor = ancestor.parent;
+      if (!ancestor) {
         chain = [root];
         break;
       }
@@ -720,7 +831,7 @@ export function mountComputerMusicPanel(layout, {
     for (const key of path) {
       const child = find('folder', key);
       if (!child || child.parent !== node) break;
-      parents.push(places.get(placeKey('folder', node)) || {});
+      parents.push({ ...places.get(placeKey('folder', node)), parentKey: node.key });
       node = child;
     }
     selection = { type, key: root.key, index: -1, origin: 'tile' };
@@ -841,8 +952,14 @@ export function mountComputerMusicPanel(layout, {
         return;
       }
       if (next) {
-        const location = details.focusedRow() || { top: details.viewport.scrollTop };
-        show(next, { ...location, panelTop: panel.scrollTop });
+        const focused = details.focusedRow?.() || {};
+        show(next, {
+          ...focused,
+          top: details.viewport?.scrollTop ?? focused.top ?? 0,
+          panelTop: panel.scrollTop,
+          expanded: typeof details.expandedKeys === 'function' ? details.expandedKeys() : [],
+          keepTree: expandLock?.get?.() !== true,
+        });
       } else {
         const removedPlace = placeKey(type, item);
         const rootPlace = parents[0];

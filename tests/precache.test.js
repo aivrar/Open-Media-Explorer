@@ -64,19 +64,28 @@ function makePrecacheDom({ withMeta = false } = {}) {
     return { startButton, cancelButton, progress, statusEl };
   }
   const metaEl = new FakeElement('precache-meta', 'div');
-  metaEl.hidden = true;
   const ffmpegBadge = new FakeElement('precache-ffmpeg-badge', 'span');
-  ffmpegBadge.hidden = true;
+  ffmpegBadge.dataset.state = 'pending';
   const ffmpegCheckEl = new FakeSvgElement('precache-ffmpeg-check');
   ffmpegCheckEl.setAttribute('hidden', '');
   ffmpegCheckEl.hidden = true;
   const ffmpegLabelEl = new FakeElement('precache-ffmpeg-label', 'span');
+  ffmpegLabelEl.textContent = 'FFmpeg';
   const doneScanBadge = new FakeElement('precache-done-scan', 'span');
-  doneScanBadge.hidden = true;
+  doneScanBadge.dataset.state = 'pending';
+  const scanCheckEl = new FakeSvgElement('precache-scan-check');
+  scanCheckEl.setAttribute('hidden', '');
+  scanCheckEl.hidden = true;
   const doneArtworkBadge = new FakeElement('precache-done-artwork', 'span');
-  doneArtworkBadge.hidden = true;
+  doneArtworkBadge.dataset.state = 'pending';
+  const artworkCheckEl = new FakeSvgElement('precache-artwork-check');
+  artworkCheckEl.setAttribute('hidden', '');
+  artworkCheckEl.hidden = true;
   const doneWaveformsBadge = new FakeElement('precache-done-waveforms', 'span');
-  doneWaveformsBadge.hidden = true;
+  doneWaveformsBadge.dataset.state = 'pending';
+  const waveformsCheckEl = new FakeSvgElement('precache-waveforms-check');
+  waveformsCheckEl.setAttribute('hidden', '');
+  waveformsCheckEl.hidden = true;
   const stepEl = new FakeElement('precache-step', 'span');
   stepEl.hidden = true;
   return {
@@ -91,6 +100,9 @@ function makePrecacheDom({ withMeta = false } = {}) {
     doneScanBadge,
     doneArtworkBadge,
     doneWaveformsBadge,
+    scanCheckEl,
+    artworkCheckEl,
+    waveformsCheckEl,
     stepEl,
   };
 }
@@ -139,13 +151,15 @@ test('Settings modal markup includes Prepare library row, FFmpeg badge, progress
   assert.match(settings, /data-precache-ffmpeg-badge/);
   assert.match(settings, /<svg[^>]*data-precache-ffmpeg-check[^>]*>/);
   assert.match(settings, /data-precache-ffmpeg-label/);
-  assert.match(settings, /data-precache-done-scan[^>]*data-state="ready"[^>]*hidden/);
-  assert.match(settings, /Folders scanned/);
-  assert.match(settings, /data-precache-done-artwork[^>]*data-state="ready"[^>]*hidden/);
-  assert.match(settings, /Artwork cached/);
-  assert.match(settings, /data-precache-done-waveforms[^>]*data-state="ready"[^>]*hidden/);
-  assert.match(settings, /Waveforms built/);
-  assert.match(settings, /data-precache-step/);
+  assert.match(settings, /data-precache-done-scan[^>]*data-state="pending"/);
+  assert.match(settings, /data-precache-scan-label>Folders</);
+  assert.match(settings, /data-precache-done-artwork[^>]*data-state="pending"/);
+  assert.match(settings, /data-precache-artwork-label>Artwork</);
+  assert.match(settings, /data-precache-done-waveforms[^>]*data-state="pending"/);
+  assert.match(settings, /data-precache-waveforms-label>Waveforms</);
+  assert.match(settings, /data-precache-ffmpeg-label>FFmpeg</);
+  assert.match(settings, /data-precache-step[^>]*hidden/);
+  assert.doesNotMatch(settings, /Step [123]\/3/);
   assert.match(settings, /data-precache-status[^>]*role="status"[^>]*aria-live="polite"/);
   assert.match(settings, /precacheControl\.destroy\(\);/);
 });
@@ -218,6 +232,24 @@ test('formatPrecacheStatus renders clear text for every phase including verbose 
   assert.equal(
     formatPrecacheStatus({ phase: 'cancelled' }),
     'Library preparation cancelled.',
+  );
+  assert.equal(
+    formatPrecacheStatus({
+      phase: 'cancelled',
+      scan_completed: true,
+      artwork_completed: true,
+      waveforms_completed: false,
+    }),
+    'Library preparation cancelled. Completed steps are saved -- click Resume to continue.',
+  );
+  assert.equal(
+    formatPrecacheStatus({
+      phase: 'idle',
+      scan_completed: true,
+      artwork_completed: true,
+      waveforms_completed: false,
+    }),
+    'Completed steps are saved -- click Resume to continue.',
   );
   assert.equal(
     formatPrecacheStatus({ phase: 'error', error: 'Disk full' }),
@@ -533,32 +565,37 @@ test('bindLibraryPrecache renders FFmpeg checkmark badge and verbose live scan f
   ctl.setFfmpegStatus({ state: 'missing' });
   assert.equal(dom.metaEl.hidden, false);
   assert.equal(dom.ffmpegBadge.hidden, false);
-  assert.equal(dom.ffmpegBadge.dataset.state, 'missing');
+  assert.equal(dom.ffmpegBadge.dataset.state, 'pending');
   assert.equal(dom.ffmpegCheckEl.hidden, true);
   assert.equal(dom.ffmpegCheckEl.hasAttribute('hidden'), true);
-  assert.equal(dom.ffmpegLabelEl.textContent, 'FFmpeg not installed');
-  assert.equal(dom.doneScanBadge.hidden, true);
-  assert.equal(dom.doneArtworkBadge.hidden, true);
-  assert.equal(dom.doneWaveformsBadge.hidden, true);
+  assert.equal(dom.ffmpegLabelEl.textContent, 'FFmpeg');
+  assert.equal(dom.doneScanBadge.hidden, false);
+  assert.equal(dom.doneScanBadge.dataset.state, 'pending');
+  assert.equal(dom.doneArtworkBadge.hidden, false);
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'pending');
+  assert.equal(dom.doneWaveformsBadge.hidden, false);
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'pending');
   assert.equal(dom.stepEl.hidden, true);
 
   ctl.setFfmpegStatus({ state: 'installing', progress: 0.45 });
-  assert.equal(dom.ffmpegBadge.dataset.state, 'installing');
+  assert.equal(dom.ffmpegBadge.dataset.state, 'active');
   assert.equal(dom.ffmpegCheckEl.hidden, true);
   assert.equal(dom.ffmpegCheckEl.hasAttribute('hidden'), true);
   assert.equal(dom.ffmpegLabelEl.textContent, 'Installing FFmpeg (45%)...');
 
-  // Start precache with FFmpeg ready -> green checkmark badge + scanning folder 1 of 5.
+  // Start precache with FFmpeg ready -> green FFmpeg pill + Folders active.
   await ctl.start();
   assert.equal(dom.ffmpegBadge.dataset.state, 'ready');
   assert.equal(dom.ffmpegCheckEl.hidden, false);
   assert.equal(dom.ffmpegCheckEl.hasAttribute('hidden'), false, 'SVG hidden attribute must be removed for WebView2');
-  assert.equal(dom.ffmpegLabelEl.textContent, 'FFmpeg installed');
-  assert.equal(dom.doneScanBadge.hidden, true);
-  assert.equal(dom.doneArtworkBadge.hidden, true);
-  assert.equal(dom.doneWaveformsBadge.hidden, true);
-  assert.equal(dom.stepEl.hidden, false);
-  assert.equal(dom.stepEl.textContent, 'Step 1/3: Scanning');
+  assert.equal(dom.ffmpegLabelEl.textContent, 'FFmpeg');
+  assert.equal(dom.doneScanBadge.hidden, false);
+  assert.equal(dom.doneScanBadge.dataset.state, 'active');
+  assert.equal(dom.doneArtworkBadge.hidden, false);
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'pending');
+  assert.equal(dom.doneWaveformsBadge.hidden, false);
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'pending');
+  assert.equal(dom.stepEl.hidden, true);
   assert.equal(dom.statusEl.textContent, 'Scanning folder 1 of 5 (Music)...');
   // While folders_done is 0, progress stays indeterminate so it never looks stuck at 0%.
   assert.equal(dom.progress.hasAttribute('value'), false);
@@ -567,10 +604,10 @@ test('bindLibraryPrecache renders FFmpeg checkmark badge and verbose live scan f
   assert.equal(timers.flushNext(), true);
   await new Promise((r) => setImmediate(r));
   assert.equal(dom.statusEl.textContent, 'Scanning folder 2 of 5 (Audiobooks) - 1,240 items found...');
-  assert.equal(dom.stepEl.textContent, 'Step 1/3: Scanning');
-  assert.equal(dom.doneScanBadge.hidden, true);
-  assert.equal(dom.doneArtworkBadge.hidden, true);
-  assert.equal(dom.doneWaveformsBadge.hidden, true);
+  assert.equal(dom.stepEl.hidden, true);
+  assert.equal(dom.doneScanBadge.dataset.state, 'active');
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'pending');
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'pending');
   assert.equal(dom.progress.max, 5);
   assert.equal(dom.progress.value, 1);
 
@@ -578,47 +615,48 @@ test('bindLibraryPrecache renders FFmpeg checkmark badge and verbose live scan f
   assert.equal(timers.flushNext(), true);
   await new Promise((r) => setImmediate(r));
   assert.equal(dom.statusEl.textContent, 'Reading tags (120 / 300 files across 5 folders)...');
-  assert.equal(dom.stepEl.textContent, 'Step 1/3: Reading tags');
-  assert.equal(dom.doneScanBadge.hidden, true);
-  assert.equal(dom.doneArtworkBadge.hidden, true);
-  assert.equal(dom.doneWaveformsBadge.hidden, true);
+  assert.equal(dom.stepEl.hidden, true);
+  assert.equal(dom.doneScanBadge.dataset.state, 'active');
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'pending');
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'pending');
   assert.equal(dom.progress.max, 300);
   assert.equal(dom.progress.value, 120);
 
-  // Poll 3 -> artwork phase: Folders scanned turns into a green pill.
+  // Poll 3 -> artwork phase: Folders green, Artwork active.
   assert.equal(timers.flushNext(), true);
   await new Promise((r) => setImmediate(r));
   assert.equal(dom.statusEl.textContent, 'Caching artwork (40 / 60)...');
-  assert.equal(dom.stepEl.hidden, false);
-  assert.equal(dom.stepEl.textContent, 'Step 2/3: Artwork');
+  assert.equal(dom.stepEl.hidden, true);
   assert.equal(dom.doneScanBadge.hidden, false);
   assert.equal(dom.doneScanBadge.dataset.state, 'ready');
-  assert.equal(dom.doneArtworkBadge.hidden, true);
-  assert.equal(dom.doneWaveformsBadge.hidden, true);
+  assert.equal(dom.doneArtworkBadge.hidden, false);
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'active');
+  assert.equal(dom.doneWaveformsBadge.hidden, false);
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'pending');
   assert.equal(dom.progress.max, 100);
   assert.equal(dom.progress.value, 40);
 
-  // Poll 4 -> waveforms phase: Folders scanned + Artwork cached are green pills.
+  // Poll 4 -> waveforms phase: Folders + Artwork green, Waveforms active.
   assert.equal(timers.flushNext(), true);
   await new Promise((r) => setImmediate(r));
   assert.equal(dom.statusEl.textContent, 'Building waveforms (15 / 40)...');
-  assert.equal(dom.stepEl.hidden, false);
-  assert.equal(dom.stepEl.textContent, 'Step 3/3: Waveforms');
+  assert.equal(dom.stepEl.hidden, true);
   assert.equal(dom.doneScanBadge.hidden, false);
   assert.equal(dom.doneScanBadge.dataset.state, 'ready');
   assert.equal(dom.doneArtworkBadge.hidden, false);
   assert.equal(dom.doneArtworkBadge.dataset.state, 'ready');
-  assert.equal(dom.doneWaveformsBadge.hidden, true);
+  assert.equal(dom.doneWaveformsBadge.hidden, false);
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'active');
   assert.equal(dom.progress.max, 100);
   assert.equal(dom.progress.value, 75);
 
-  // Poll 5 -> done: all 4 green pills stay visible, active step pill hides.
+  // Poll 5 -> done: all 4 green pills stay visible, Step X/3 stays hidden.
   assert.equal(timers.flushNext(), true);
   await new Promise((r) => setImmediate(r));
   assert.equal(dom.ffmpegBadge.dataset.state, 'ready');
   assert.equal(dom.ffmpegCheckEl.hidden, false);
   assert.equal(dom.ffmpegCheckEl.hasAttribute('hidden'), false);
-  assert.equal(dom.ffmpegLabelEl.textContent, 'FFmpeg installed');
+  assert.equal(dom.ffmpegLabelEl.textContent, 'FFmpeg');
   assert.equal(dom.doneScanBadge.hidden, false);
   assert.equal(dom.doneScanBadge.dataset.state, 'ready');
   assert.equal(dom.doneArtworkBadge.hidden, false);
@@ -643,15 +681,18 @@ test('bindLibraryPrecache.refresh populates FFmpeg checkmark badge from idle ffm
   assert.equal(dom.ffmpegBadge.dataset.state, 'ready');
   assert.equal(dom.ffmpegCheckEl.hidden, false);
   assert.equal(dom.ffmpegCheckEl.hasAttribute('hidden'), false);
-  assert.equal(dom.ffmpegLabelEl.textContent, 'FFmpeg installed');
-  assert.equal(dom.doneScanBadge.hidden, true);
-  assert.equal(dom.doneArtworkBadge.hidden, true);
-  assert.equal(dom.doneWaveformsBadge.hidden, true);
+  assert.equal(dom.ffmpegLabelEl.textContent, 'FFmpeg');
+  assert.equal(dom.doneScanBadge.hidden, false);
+  assert.equal(dom.doneScanBadge.dataset.state, 'pending');
+  assert.equal(dom.doneArtworkBadge.hidden, false);
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'pending');
+  assert.equal(dom.doneWaveformsBadge.hidden, false);
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'pending');
   assert.equal(dom.stepEl.hidden, true);
   ctl.destroy();
 });
 
-test('bindLibraryPrecache resets completed step pills on fresh start, cancel, and empty-folder done', async () => {
+test('bindLibraryPrecache keeps completed step pills on cancel, idle refresh, and empty-folder done', async () => {
   const dom = makePrecacheDom({ withMeta: true });
   const timers = createTimerHarness();
   const startResponses = [
@@ -659,6 +700,9 @@ test('bindLibraryPrecache resets completed step pills on fresh start, cancel, an
       running: false,
       phase: 'done',
       ffmpeg_ready: true,
+      scan_completed: true,
+      artwork_completed: true,
+      waveforms_completed: true,
       art_total: 10,
       art_done: 10,
       art_cached: 10,
@@ -670,6 +714,9 @@ test('bindLibraryPrecache resets completed step pills on fresh start, cancel, an
       running: true,
       phase: 'waveforms',
       ffmpeg_ready: true,
+      scan_completed: true,
+      artwork_completed: true,
+      waveforms_completed: false,
       art_total: 10,
       art_done: 10,
       waveforms_total: 8,
@@ -681,6 +728,9 @@ test('bindLibraryPrecache resets completed step pills on fresh start, cancel, an
       running: false,
       phase: 'done',
       ffmpeg_ready: true,
+      scan_completed: false,
+      artwork_completed: false,
+      waveforms_completed: false,
       art_total: 0,
       waveforms_total: 0,
       message: 'No saved local folders to prepare. Add folders in the Computer tab first.',
@@ -705,12 +755,18 @@ test('bindLibraryPrecache resets completed step pills on fresh start, cancel, an
       running: false,
       phase: 'cancelled',
       ffmpeg_ready: true,
-      message: 'Library preparation cancelled.',
+      scan_completed: true,
+      artwork_completed: true,
+      waveforms_completed: false,
+      message: 'Library preparation cancelled. Completed steps are saved -- click Resume to continue.',
     }),
     getPrecacheStatus: async () => ({
       running: false,
-      phase: 'done',
+      phase: 'idle',
       ffmpeg_ready: true,
+      scan_completed: true,
+      artwork_completed: true,
+      waveforms_completed: true,
       art_total: 10,
       waveforms_total: 8,
     }),
@@ -721,49 +777,143 @@ test('bindLibraryPrecache resets completed step pills on fresh start, cancel, an
   // First run completes cleanly -> all 4 green pills visible.
   await ctl.start();
   assert.equal(dom.doneScanBadge.hidden, false);
+  assert.equal(dom.doneScanBadge.dataset.state, 'ready');
   assert.equal(dom.doneArtworkBadge.hidden, false);
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'ready');
   assert.equal(dom.doneWaveformsBadge.hidden, false);
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'ready');
   assert.equal(dom.stepEl.hidden, true);
 
-  // Starting a fresh run immediately clears prior completion pills before FFmpeg check finishes.
+  // Starting a fresh run keeps completed pills green while FFmpeg is checked.
   blockSecondFfmpegCheck = true;
   const secondRun = ctl.start();
   await new Promise((r) => setImmediate(r));
-  assert.equal(dom.doneScanBadge.hidden, true);
-  assert.equal(dom.doneArtworkBadge.hidden, true);
-  assert.equal(dom.doneWaveformsBadge.hidden, true);
+  assert.equal(dom.doneScanBadge.hidden, false);
+  assert.equal(dom.doneScanBadge.dataset.state, 'ready');
+  assert.equal(dom.doneArtworkBadge.hidden, false);
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'ready');
+  assert.equal(dom.doneWaveformsBadge.hidden, false);
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'ready');
+  assert.equal(dom.ffmpegBadge.dataset.state, 'active');
   assert.equal(dom.ffmpegCheckEl.hasAttribute('hidden'), true);
-  assert.equal(dom.stepEl.textContent, 'Checking FFmpeg');
+  assert.equal(dom.stepEl.hidden, true);
+  assert.equal(dom.statusEl.textContent, 'Checking FFmpeg...');
 
-  // Allow second run to enter waveforms -> Folders scanned + Artwork cached visible.
+  // Allow second run to enter waveforms -> Folders + Artwork stay green, Waveforms is active.
   releaseFfmpegCheck();
   await secondRun;
   assert.equal(dom.doneScanBadge.hidden, false);
+  assert.equal(dom.doneScanBadge.dataset.state, 'ready');
   assert.equal(dom.doneArtworkBadge.hidden, false);
-  assert.equal(dom.doneWaveformsBadge.hidden, true);
-  assert.equal(dom.stepEl.textContent, 'Step 3/3: Waveforms');
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'ready');
+  assert.equal(dom.doneWaveformsBadge.hidden, false);
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'active');
+  assert.equal(dom.stepEl.hidden, true);
 
-  // Cancelling resets step completion pills and hides active step.
+  // Cancelling after Artwork finished keeps FFmpeg/Folders/Artwork green and Waveforms pending.
   await ctl.cancel();
-  assert.equal(dom.doneScanBadge.hidden, true);
-  assert.equal(dom.doneArtworkBadge.hidden, true);
-  assert.equal(dom.doneWaveformsBadge.hidden, true);
+  assert.equal(dom.doneScanBadge.hidden, false);
+  assert.equal(dom.doneScanBadge.dataset.state, 'ready');
+  assert.equal(dom.doneArtworkBadge.hidden, false);
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'ready');
+  assert.equal(dom.doneWaveformsBadge.hidden, false);
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'pending');
   assert.equal(dom.stepEl.hidden, true);
   assert.equal(dom.ffmpegBadge.dataset.state, 'ready');
   assert.equal(dom.ffmpegCheckEl.hasAttribute('hidden'), false);
+  assert.equal(dom.startButton.textContent, 'Resume');
+  assert.equal(
+    dom.statusEl.textContent,
+    'Library preparation cancelled. Completed steps are saved -- click Resume to continue.',
+  );
 
   // Done with no saved local folders does not falsely show completed step pills.
   await ctl.start();
-  assert.equal(dom.doneScanBadge.hidden, true);
-  assert.equal(dom.doneArtworkBadge.hidden, true);
-  assert.equal(dom.doneWaveformsBadge.hidden, true);
+  assert.equal(dom.doneScanBadge.hidden, false);
+  assert.equal(dom.doneScanBadge.dataset.state, 'pending');
+  assert.equal(dom.doneArtworkBadge.hidden, false);
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'pending');
+  assert.equal(dom.doneWaveformsBadge.hidden, false);
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'pending');
   assert.equal(dom.stepEl.hidden, true);
+  assert.equal(dom.startButton.textContent, 'Prepare library');
 
-  // Reopening Settings (refresh) when backend status is already done restores completed pills.
+  // Reopening Settings (refresh) when backend status is already complete restores green pills.
   await ctl.refresh();
   assert.equal(dom.doneScanBadge.hidden, false);
+  assert.equal(dom.doneScanBadge.dataset.state, 'ready');
   assert.equal(dom.doneArtworkBadge.hidden, false);
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'ready');
   assert.equal(dom.doneWaveformsBadge.hidden, false);
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'ready');
   assert.equal(dom.stepEl.hidden, true);
+  ctl.destroy();
+});
+
+test('bindLibraryPrecache.refresh shows persisted green pills and Resume when waveforms remain', async () => {
+  const dom = makePrecacheDom({ withMeta: true });
+  const ctl = bindLibraryPrecache({
+    ...dom,
+    getPrecacheStatus: async () => ({
+      running: false,
+      phase: 'idle',
+      ffmpeg_ready: true,
+      scan_completed: true,
+      artwork_completed: true,
+      waveforms_completed: false,
+    }),
+  });
+
+  await ctl.refresh();
+  assert.equal(dom.metaEl.hidden, false);
+  assert.equal(dom.ffmpegBadge.dataset.state, 'ready');
+  assert.equal(dom.ffmpegLabelEl.textContent, 'FFmpeg');
+  assert.equal(dom.doneScanBadge.hidden, false);
+  assert.equal(dom.doneScanBadge.dataset.state, 'ready');
+  assert.equal(dom.scanCheckEl.hidden, false);
+  assert.equal(dom.doneArtworkBadge.hidden, false);
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'ready');
+  assert.equal(dom.artworkCheckEl.hidden, false);
+  assert.equal(dom.doneWaveformsBadge.hidden, false);
+  assert.equal(dom.doneWaveformsBadge.dataset.state, 'pending');
+  assert.equal(dom.waveformsCheckEl.hidden, true);
+  assert.equal(dom.stepEl.hidden, true);
+  assert.equal(dom.startButton.textContent, 'Resume');
+  assert.equal(
+    dom.statusEl.textContent,
+    'Completed steps are saved -- click Resume to continue.',
+  );
+  ctl.destroy();
+});
+
+test('cancel waits for an in-flight start and a stale idle refresh cannot repaint it', async () => {
+  const dom = makePrecacheDom({ withMeta: true });
+  const timers = createTimerHarness();
+  let launch, idle;
+  let stops = 0;
+  const ctl = bindLibraryPrecache({
+    ...dom, setTimer: timers.setTimer, clearTimer: timers.clearTimer,
+    getFfmpegStatus: async () => ({ state: 'ready' }),
+    startPrecache: () => new Promise((resolve) => { launch = resolve; }),
+    getPrecacheStatus: () => new Promise((resolve) => { idle = resolve; }),
+    cancelPrecache: async () => {
+      stops++;
+      return { phase: 'cancelled', scan_completed: true, artwork_completed: false };
+    },
+  });
+  const refresh = ctl.refresh();
+  const start = ctl.start();
+  await Promise.resolve();
+  const cancel = ctl.cancel();
+  assert.equal(stops, 0);
+  launch({ running: true, phase: 'scanning' });
+  await Promise.all([start, cancel]);
+  idle({ phase: 'idle', scan_completed: false });
+  await refresh;
+  assert.equal(stops, 1);
+  assert.equal(dom.doneScanBadge.dataset.state, 'ready');
+  assert.equal(dom.doneArtworkBadge.dataset.state, 'pending');
+  assert.equal(dom.startButton.textContent, 'Resume');
+  assert.equal(timers.active.size, 0);
   ctl.destroy();
 });

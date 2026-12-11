@@ -51,6 +51,7 @@ import { validLoudnessOverride, validScheduleTime } from './loudness-schedule.js
  * }
  */
 
+import { normalizeLockedComputerPlaylists } from './computer-session-playlists.js';
 import { isRetiredSource, SOURCE_IDS } from './sources.js';
 import { makeItem, rekeyComputerItem } from './item-model.js';
 import { pendingProviderArtwork } from './artwork.js';
@@ -63,7 +64,7 @@ import { clearStreamVerifications } from './stream-verify.js';
 import { clearDidNotPlayCache } from './did-not-play.js';
 import {
   EXTRA_SETTINGS_STORAGE_KEY, PICTURE_STORAGE_KEY, STATION_IMAGE_OWNERS_KEY,
-  isComputerFavoriteId, portableProfileValue,
+  checkProfileStorageBudget, isComputerFavoriteId, portableProfileValue,
 } from './profile-storage.js';
 import { ControlApiError } from './capture-client.js';
 import { listComputerStars, writeComputerStars } from './computer-client.js';
@@ -220,6 +221,8 @@ const DEFAULT_SETTINGS = {
   computerVideoView: 'movies',
   computerVideoTitles: 'metadata',
   computerAudiobookView: 'books',
+  // Computer folder list: keep every subfolder open when a folder is shown.
+  computerFoldersExpandLock: false,
   ...nightModeSettings({}),
   volumeLevelling: 'off',
   levellingPreamp: 0,
@@ -327,6 +330,8 @@ export function normalizeSettings(value) {
     computerAudiobookView: ['books', 'authors', 'genres', 'folders'].includes(source.computerAudiobookView)
       ? source.computerAudiobookView
       : DEFAULT_SETTINGS.computerAudiobookView,
+    computerSessionPlaylists: normalizeLockedComputerPlaylists(source.computerSessionPlaylists),
+    computerFoldersExpandLock: source.computerFoldersExpandLock === true,
     ...nightModeSettings(source),
     volumeLevelling: levellingMode(source),
     levellingPreamp: levellingPreamp(source),
@@ -1425,6 +1430,7 @@ export function saveSettings(partial, authorization = null) {
       savedExtraSettingsRaw = extra;
     }
   } catch (_) { /* Keep the settings in use when storage cannot be read. */ }
+  let saved = false;
   state.settings = normalizeSettings({ ...currentSettings, ...requested });
   try {
     const {
@@ -1435,7 +1441,11 @@ export function saveSettings(partial, authorization = null) {
       volumeLevelling, levellingPreamp, ...legacySettings
     } = state.settings;
     const raw = JSON.stringify(legacySettings);
+    if (Object.hasOwn(requested, 'computerSessionPlaylists')) {
+      checkProfileStorageBudget(localStorage, [[STORAGE_KEYS.settings, raw]]);
+    }
     localStorage.setItem(STORAGE_KEYS.settings, raw);
+    saved = true;
     savedSettingsRaw = raw;
     const updates = Object.fromEntries(
       Object.entries({
@@ -1454,6 +1464,9 @@ export function saveSettings(partial, authorization = null) {
     clearPersistenceFailure('settings');
     scheduleProfileHandoff();
   } catch (e) {
+    if (!saved && Object.hasOwn(requested, 'computerSessionPlaylists')) {
+      state.settings.computerSessionPlaylists = currentSettings.computerSessionPlaylists || [];
+    }
     console.warn('Could not persist settings:', e);
     reportPersistenceFailure('settings', 'Settings could not be saved and may revert after restart. Check available disk space and retry.');
   }
@@ -1467,6 +1480,7 @@ export function saveSettings(partial, authorization = null) {
   }
   emit('settings-change', state.settings, changedSettingKeys(previousSettings, state.settings));
   applyTheme(state.settings.theme);
+  return saved;
 }
 
 /** The sole runtime path that can turn explicit-content visibility on. */

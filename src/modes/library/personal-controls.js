@@ -234,7 +234,7 @@ let importLocal = null;
 let offStationImages = null;
 let playlistActionBusy = false;
 
-/** Import a local .m3u/.m3u8/.pls/.xspf/.json/.csv file into My Playlists. `type` ('tv' or 'radio')
+/** Import a local .m3u/.m3u8/.pls/.xspf/.json/.csv/.cue file into My Playlists. `type` ('tv' or 'radio')
  *  overrides the "Add as" choice. Resolves false if the Library is not open. */
 export function clearPersonalControls() {
   importLocal = null;
@@ -419,11 +419,11 @@ export function buildPersonalControls() {
   });
   const defaultType = selectControl('Radio or TV, for channels the playlist does not mark. '
     + 'Auto uses what most channels in the same file say, else TV.', ADD_AS_CHOICES, () => {});
-  const file = el('input', { attrs: { type: 'file', accept: '.m3u,.m3u8,.pls,.xspf,.json,.csv', 'aria-label': 'Choose channel playlist' }, style: { display: 'none' } });
+  const file = el('input', { attrs: { type: 'file', accept: '.m3u,.m3u8,.pls,.xspf,.json,.csv,.cue', 'aria-label': 'Choose channel playlist' }, style: { display: 'none' } });
   const message = el('span', { className: 'playlist-message', attrs: { role: 'status', 'aria-live': 'polite' } });
   ui.playlistMessage = message;
   const importButton = el('button', { className: 'btn', text: 'Import playlist',
-    attrs: { type: 'button', title: 'Import a local .m3u, .m3u8, .pls, .xspf, .json or .csv channel list. A .json or .csv list needs a url for each station; name, logo, group and type are used when given. A matching filename replaces that playlist; favorites are kept. '
+    attrs: { type: 'button', title: 'Import a local .m3u, .m3u8, .pls, .xspf, .json, .csv or .cue channel list. A .json or .csv list needs a url for each station; name, logo, group and type are used when given. A matching filename replaces that playlist; favorites are kept. '
       + 'To change the stations, edit your own playlist file and import it again under the same file name; the copy the app keeps is not meant to be edited by hand.' },
     on: { click: () => file.click() } });
   const linkForm = el('form', { className: 'playlist-link-form', attrs: { 'aria-label': 'Add a channel or playlist link' } });

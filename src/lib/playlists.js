@@ -1,5 +1,6 @@
 /** Portable native storage; never mixed with disposable catalog snapshots. */
 import { controlRequest } from './capture-client.js';
+import { cueSheetToM3u, parseCueSheet } from './cue-sheet.js';
 import { makeItem } from './item-model.js';
 import { SOURCES, RETIRED_SOURCES } from './sources.js';
 import { emit, syncPlaylistFavorites } from './state.js';
@@ -63,9 +64,21 @@ export function suggestPlaylistName(value) {
     // component looks like a playlist filename. Never suggest query strings.
     label = url.hostname;
     const file = decodeURIComponent(url.pathname.split('/').pop() || '');
-    label = /\.(m3u8?|pls|xspf|json|csv)$/i.test(file) ? file : url.hostname;
+    label = /\.(m3u8?|pls|xspf|json|csv|cue)$/i.test(file) ? file : url.hostname;
   } catch (_) {}
-  return [...playlistName(label.replace(/\.(m3u8?|pls|xspf|json|csv)$/i, ''))].slice(0, 40).join('') || 'Playlist';
+  return [...playlistName(label.replace(/\.(m3u8?|pls|xspf|json|csv|cue)$/i, ''))].slice(0, 40).join('') || 'Playlist';
+}
+
+/** Text posted for a dropped playlist. A .cue sheet becomes M3U when it lists http(s) files. */
+export function playlistImportText(name, text) {
+  if (!/\.cue$/i.test(String(name || ''))) return text;
+  const sheet = parseCueSheet(text);
+  if (!sheet.tracks.length) throw new Error('This cue sheet has no audio tracks.');
+  const web = sheet.tracks.every((track) => /^https?:\/\//i.test(track.file || ''));
+  if (!web) {
+    throw new Error('This cue sheet lists local audio files. Drop it on a Computer playlist to play those tracks.');
+  }
+  return cueSheetToM3u(sheet);
 }
 
 export function playlistNameError(value, exceptId = '') {
@@ -241,8 +254,8 @@ export function loadPlaylistBadgeNames(favorites, currentItem) {
 
 export async function importPlaylistFile(file, defaultType = 'tv', options = {}) {
   const { name, requestImpl = controlRequest } = typeof options === 'function' ? { requestImpl: options } : options;
-  if (!file || !/\.(m3u8?|pls|xspf|json|csv)$/i.test(file.name)) {
-    throw new Error('Choose an .m3u, .m3u8, .pls, .xspf, .json or .csv file.');
+  if (!file || !/\.(m3u8?|pls|xspf|json|csv|cue)$/i.test(file.name)) {
+    throw new Error('Choose an .m3u, .m3u8, .pls, .xspf, .json, .csv or .cue file.');
   }
   if (file.size > 8 * 1024 * 1024) throw new Error('Playlist exceeds 8 MiB; split it into smaller files.');
   await loadPlaylists(requestImpl);
@@ -250,6 +263,7 @@ export async function importPlaylistFile(file, defaultType = 'tv', options = {})
   let text;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch (_) { text = new TextDecoder('windows-1252').decode(bytes); }
+  text = playlistImportText(file.name, text);
   const data = await requestImpl('/api/v1/playlists/import', {
     method: 'POST',
     body: {

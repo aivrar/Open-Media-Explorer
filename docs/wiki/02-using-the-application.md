@@ -212,8 +212,8 @@ all enabled sources, so rapidly switching tabs cannot wipe the catalog.
 3. Click **Add link**, paste the URL, optionally enter a name, and click **Add**.
    Leave **Single channel** selected for a direct stream (including HLS `.m3u8`
    or DASH `.mpd`). Choose **Online playlist** to fetch a list of channels
-   (M3U, PLS, XSPF, JSON or CSV). To use a local file instead, click **Import playlist** and
-   select the file, or drop the `.m3u`, `.m3u8`, `.pls`, `.xspf`, `.json` or `.csv` file anywhere
+   (M3U, PLS, XSPF, JSON, CSV or a `.cue` cue sheet). To use a local file instead, click **Import playlist** and
+   select the file, or drop the `.m3u`, `.m3u8`, `.pls`, `.xspf`, `.json`, `.csv` or `.cue` file anywhere
    on the window. A JSON or CSV list needs a `url` for each station (a CSV file
    starts with a header row such as `name,url`); `name`, `logo`, `group` and
    `type` (radio or tv) are used when given. A Radio Browser JSON export works
@@ -223,6 +223,11 @@ all enabled sources, so rapidly switching tabs cannot wipe the catalog.
 4. Choose that playlist (or **All playlists**), search titles/groups, or press
    one of the type buttons (**All / Radio / TV / Audio / Video**). Click a
    channel to play; star it to save it in Favorites, or press **Star all**.
+
+A `.cue` cue sheet is accepted the same way. When every audio file in the sheet
+is an `http` or `https` link, it imports as a channel playlist. When the sheet
+names files on disk, the import says to drop it on a Computer playlist, where
+those files can be matched and played.
 
 A playlist that points to a channel list on the web can import that list's
 channels. The app follows up to four links per import, one level deep. It
@@ -632,6 +637,15 @@ or drive letter change.
 - **Music** has **Albums**, **Artists**, **Songs**, **Genres** and **Folders**.
   Click an album, artist, genre or folder tile to open its songs on the
   right. The tiles stay in place. Open subfolders inside the panel.
+  A subfolder row also has an **Expand folder** button (it reads **Collapse
+  folder** when that row is open). Expanding shows nested subfolders and tracks
+  in place, indented with a vertical guide, so you can click and play a track
+  without leaving the folder or losing your scroll place. Clicking the folder
+  name or the rest of the row still opens that subfolder.
+  When the folder contains subfolders, **Expand all** / **Collapse all** and
+  **Lock expanded** sit beside **Rescan** and **Close**. **Lock expanded** is
+  remembered. While it is on, a folder you open, a subfolder you drill into,
+  and a rescan all start expanded.
   Once you open something, the panel stays on it: a new track, another view or
   another tab does not move it to the playing music, and each of these views
   keeps its own open tile. **Close** returns to the **Your music** overview.
@@ -653,6 +667,18 @@ or drive letter change.
   on a song, album, artist, film or show. Starred files also appear in
   **Library > Favorites** and under **My favorites** on their Tuner band.
   Stars follow files the app can match after a move or rename.
+
+Beside **Favorites** on the same bar, **+** starts a session playlist. The new
+list lives only in memory and is gone when you close the app, unless you click
+**Lock**, which saves it with your settings (and so in a profile backup).
+**Unlock** makes it session-only again. Open a playlist to rename it, reorder
+tracks, and press **Play** or **Shuffle**. **Ctrl+Click** and **Shift+Click**
+select several songs; drag one song, the selection, or a whole folder, album
+or artist onto a playlist pill or onto **+**. Drop a `.cue` file on a playlist
+or use **Import .cue**. The sheet is matched to audio files already in your
+library, including several tracks in one file (`INDEX 01` at 75 frames per
+second, with `INDEX 00` pregaps). Playing a track seeks to its start and moves
+on when that track ends.
 
 Music and Video **Folders** show picture tiles. They pick the folder's own
 picture, a track's cover or a subfolder's picture, in that order. Rescan
@@ -1123,6 +1149,18 @@ Library sidebar. Turning a source back on reruns the current search for it.
 cache size and age policy (`state/cache-policy.json`), and prune old cache files
 on demand or automatically at shutdown without touching favorites, playlists, or
 downloads.
+
+**Prepare library**, on the same settings page, checks or installs FFmpeg,
+scans your saved folders, and pre-caches artwork and waveforms. Four pills stay
+visible in order: **FFmpeg**, **Folders**, **Artwork**, and **Waveforms**. Each
+moves from grey to active to green with a checkmark. FFmpeg turns red if
+install fails. Finished steps are saved in `precache_state.json` under the
+state folder, and that file stays when caches are cleared. Cancel during Waveforms and
+**Resume** later, even after a restart: the finished folder scan and artwork
+are skipped and Waveforms continues, checking cached waveform files on disk.
+Clearing caches, or changing what is in the library, clears the steps that no
+longer apply. When every pill is already green, **Prepare library** runs a
+fresh scan.
 
 #### Back up your data
 

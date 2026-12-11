@@ -209,11 +209,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.45"
+APP_VERSION = "0.2.46"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.45 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.46 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -278,6 +278,7 @@ COMPUTER_PRECACHE = ComputerPrecache(
     COMPUTER_WAVEFORM,
     cache_enabled=_save_caches,
     ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths),
+    state_path=RUNTIME_PATHS.state_root / "precache_state.json",
 )
 COMPUTER_MEDIA = ComputerMedia(
     ComputerConvert(RUNTIME_PATHS.state_root / "cache" / "computer-convert",
@@ -755,6 +756,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
     try:
         if load_cache_policy(RUNTIME_PATHS.state_root).get("save_caches") is False:
             prune_caches(RUNTIME_PATHS.state_root, force_all=True, include_browser_cache=not BROWSER_HOST.is_running())
+            COMPUTER_PRECACHE.invalidate_caches(artwork=True, waveforms=True)
     except Exception:
         pass
     return (

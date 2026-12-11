@@ -743,7 +743,10 @@ export function mountGroupedSongs(host, type, item, albums, {
 
 export function mountFolderSongs(host, folder, {
   loadImage, play, currentId, technical, windowOptions, offline, onOffline, saved, openFolder,
+  treeExpanded = null, onTreeChange,
 }) {
+  // Inline tree for the docked folder list. Video and audiobook folders stay
+  // on the card browser (mountFolderBrowser) and do not use these rows.
   const scope = folderScope(folder);
   const playFolder = button(host.ownerDocument, 'Play folder', () => play(folderPlaybackEntries(folder), 0, undefined, scope), true);
   const shuffleFolder = button(host.ownerDocument, 'Shuffle', () => {
@@ -763,13 +766,121 @@ export function mountFolderSongs(host, folder, {
     currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
     onPlay: (index) => playFolderRow(play, folder.files, index, folder),
   });
-  const directories = Array.from(folder.children.values(), (child, index) => ({
-    key: child.key, folder: child,
-    facts: child.offline ? 'Not connected' : songs(folderCount(child)),
-    action: () => openFolder(child, { key: child.key, index, top: list.viewport.scrollTop }),
-  }));
-  update(list, folder.files, saved, { table: true, leading: directories });
-  return { ...list, syncShuffle, destroy() { dispose?.(); list.destroy(); page.remove(); } };
+  const expanded = new Set();
+  function eachDescendant(visit) {
+    const pending = [...(folder.children?.values?.() || [])];
+    const seen = new Set([folder.key]);
+    while (pending.length) {
+      const node = pending.pop();
+      if (seen.has(node.key)) continue;
+      seen.add(node.key);
+      visit(node);
+      for (const child of node.children?.values?.() || []) pending.push(child);
+    }
+  }
+  if (treeExpanded === 'all') eachDescendant((node) => expanded.add(node.key));
+  else if (Array.isArray(treeExpanded)) {
+    for (const key of treeExpanded) if (key != null) expanded.add(key);
+  }
+
+  function treeRows() {
+    const rows = [];
+    const seen = new Set([folder.key]);
+    const frame = (node, depth) => ({ node, depth, children: node.children.values() });
+    const stack = [frame(folder, 0)];
+    while (stack.length) {
+      const { node, depth, children } = stack.at(-1);
+      const { value: child, done } = children.next();
+      if (done) {
+        stack.pop();
+        if (node !== folder) {
+          node.files.forEach((entry, index) => rows.push({
+            entry, index, depth, key: entry.id,
+            action: () => playFolderRow(play, node.files, index, node),
+          }));
+        }
+        continue;
+      }
+      if (seen.has(child.key)) continue;
+      seen.add(child.key);
+      const index = rows.length;
+      rows.push({
+        key: child.key, folder: child, depth, expanded: expanded.has(child.key),
+        facts: child.offline ? 'Not connected' : songs(folderCount(child)),
+        action: () => openFolder?.(child, { key: child.key, index, top: list.viewport.scrollTop || 0 }),
+        onToggle: () => toggleFolder(child.key),
+      });
+      if (expanded.has(child.key)) stack.push(frame(child, depth + 1));
+    }
+    return rows;
+  }
+
+  function paint(top, refocusKey) {
+    // No part on purpose: mountFolderSongs matches a saved place that also has
+    // no part, which is how Back restores a short list a few pixels down.
+    update(list, folder.files, { top: Number(top) || 0 }, { table: true, leading: treeRows() });
+    onTreeChange?.();
+    if (refocusKey == null) return;
+    const stack = [...(list.viewport?.children || [])];
+    while (stack.length) {
+      const node = stack.pop();
+      const names = typeof node?.className === 'string' ? node.className.split(' ') : [];
+      if (names.includes('computer-folder-toggle') && (node.dataset?.folderKey === refocusKey
+        || node.getAttribute?.('data-folder-key') === refocusKey)) {
+        node.focus?.({ preventScroll: true });
+        return;
+      }
+      if (node?.children?.length) stack.push(...node.children);
+    }
+  }
+
+  function toggleFolder(key) {
+    if (expanded.has(key)) expanded.delete(key);
+    else expanded.add(key);
+    paint(list.viewport.scrollTop || 0, key);
+  }
+
+  function allExpanded() {
+    let count = 0;
+    let open = true;
+    eachDescendant((node) => {
+      count += 1;
+      if (!expanded.has(node.key)) open = false;
+    });
+    return count > 0 && open;
+  }
+
+  function expandAll() {
+    let changed = false;
+    eachDescendant((node) => {
+      if (expanded.has(node.key)) return;
+      expanded.add(node.key);
+      changed = true;
+    });
+    if (changed) paint(list.viewport.scrollTop || 0);
+    else onTreeChange?.();
+  }
+
+  function collapseAll() {
+    if (!expanded.size) {
+      onTreeChange?.();
+      return;
+    }
+    expanded.clear();
+    paint(list.viewport.scrollTop || 0);
+  }
+
+  update(list, folder.files, saved, { table: true, leading: treeRows() });
+  return {
+    ...list,
+    syncShuffle,
+    hasSubfolders: () => (folder.children?.size || 0) > 0,
+    allExpanded,
+    expandAll,
+    collapseAll,
+    expandedKeys: () => [...expanded],
+    destroy() { dispose?.(); list.destroy(); page.remove(); },
+  };
 }
 
 export function mountShowPage(host, show, {

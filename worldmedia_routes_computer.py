@@ -76,6 +76,9 @@ def handle_post(handler, server, path: str, body: dict):
         if action == "start":
             if manual and "folder_id" not in body and "folder_ids" not in body:
                 server.COMPUTER_ART.purge(remove_files=True)
+                invalidate = getattr(getattr(server, "COMPUTER_PRECACHE", None), "invalidate_caches", None)
+                if callable(invalidate):
+                    invalidate(artwork=True)
             try:
                 status = _computer_library_call(lambda: library.start_scan(
                     manual=manual, folder_id=body.get("folder_id"), folder_ids=folder_ids,

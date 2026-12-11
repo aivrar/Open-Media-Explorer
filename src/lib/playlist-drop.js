@@ -3,7 +3,7 @@
  *
  * Without these handlers the WebView treats a dropped file like a link and
  * hands it to Windows, which opens an .m3u in Notepad. Any file drop is now
- * kept inside the app: a .m3u/.m3u8/.pls/.xspf/.json/.csv file is imported through the same path as
+ * kept inside the app: a .m3u/.m3u8/.pls/.xspf/.json/.csv/.cue file is imported through the same path as
  * Library > My Playlists > Import playlist, wherever it is dropped. A picture
  * goes to `onPicture` with the element it was dropped on (the Library gives
  * it to the saved station at the drop target; see
@@ -12,10 +12,10 @@
  * never taken for either.
  */
 
-const PLAYLIST_NAME = /\.(m3u8?|pls|xspf|json|csv)$/i;
+const PLAYLIST_NAME = /\.(m3u8?|pls|xspf|json|csv|cue)$/i;
 const PICTURE_NAME = /\.(png|jpe?g|jfif|webp|gif|svgz?|bmp|ico|avif|tiff?|heic)$/i;
-const HINT_TEXT = 'Drop a playlist file (.m3u, .m3u8, .pls, .xspf, .json or .csv) to import it into My Playlists';
-const REJECT_TEXT = 'Only .m3u, .m3u8, .pls, .xspf, .json or .csv playlist files can be dropped here.';
+const HINT_TEXT = 'Drop a playlist file (.m3u, .m3u8, .pls, .xspf, .json, .csv or .cue) to import it into My Playlists';
+const REJECT_TEXT = 'Only .m3u, .m3u8, .pls, .xspf, .json, .csv or .cue playlist files can be dropped here.';
 const REJECT_SHOW_MS = 3500;
 const PICTURE_REJECT_SHOW_MS = 6000;
 const PICTURE_REJECT_LONG_SHOW_MS = 8000;
@@ -149,6 +149,11 @@ export function initPlaylistDrop({
   };
   const onDrop = async (event) => {
     if (!carriesFiles(event.dataTransfer)) return;
+    if (event.defaultPrevented) {
+      highlight(null);
+      hide();
+      return;
+    }
     event.preventDefault();
     highlight(null);
     const generation = ++dropGeneration;

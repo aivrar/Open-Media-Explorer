@@ -364,13 +364,6 @@ def _run(paths, instance, *, headless: bool) -> int:
     migrate_legacy_state(paths)
     paths = ensure_state_directories(paths)
     try:
-        from worldmedia_cache_policy import prune_caches
-
-        # Prune before WebView2 opens its disk cache index so startup never races with locks.
-        prune_caches(paths.state_root)
-    except Exception:
-        pass
-    try:
         from worldmedia_updates import cleanup_old_update_artifacts
 
         cleanup_old_update_artifacts()
@@ -394,6 +387,13 @@ def _run(paths, instance, *, headless: bool) -> int:
 
     import worldmedia_server
 
+    try:
+        from worldmedia_cache_policy import prune_caches
+
+        # Prune before WebView2 opens its disk cache index so startup never races with locks.
+        prune_caches(paths.state_root, on_computer_eviction=worldmedia_server.COMPUTER_PRECACHE.invalidate_caches)
+    except Exception:
+        pass
     # worldmedia_server reads environment at import time, so import after
     # configure_environment().
     def next_port(tried):

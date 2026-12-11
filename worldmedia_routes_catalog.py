@@ -129,7 +129,10 @@ def handle_post(handler, server, path: str, body: dict):
                 force_all=not policy["save_caches"],
                 protect_active_computer=True,
                 include_browser_cache=not browser_live,
+                on_computer_eviction=server.COMPUTER_PRECACHE.invalidate_caches,
             )
+            if not policy["save_caches"]:
+                server.COMPUTER_PRECACHE.invalidate_caches(artwork=True, waveforms=True)
             return handler._send_api_success(result)
         except ValueError as error:
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_CACHE_POLICY", str(error)) from error
@@ -145,14 +148,14 @@ def handle_post(handler, server, path: str, body: dict):
         browser_live = server.BROWSER_HOST.is_running()
         if browser_live:
             server.BROWSER_HOST.clear_disk_cache()
-        return handler._send_api_success(
-            server.prune_caches(
-                server.RUNTIME_PATHS.state_root,
-                force_all=True,
-                protect_active_computer=True,
-                include_browser_cache=not browser_live,
-            )
+        result = server.prune_caches(
+            server.RUNTIME_PATHS.state_root,
+            force_all=True,
+            protect_active_computer=True,
+            include_browser_cache=not browser_live,
         )
+        server.COMPUTER_PRECACHE.invalidate_caches(artwork=True, waveforms=True)
+        return handler._send_api_success(result)
     if path in {
         "/api/v1/playlists/import", "/api/v1/playlists/link", "/api/v1/playlists/remove",
         "/api/v1/playlists/rename", "/api/v1/playlists/refresh", "/api/v1/playlists/refresh-settings",

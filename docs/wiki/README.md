@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.45. Learn to install the app, browse ten public sources,
+It covers version 0.2.46. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,21 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.45
+## New in 0.2.16 to 0.2.46
+
+- **Resumable Prepare Library (Issue #10) (v0.2.46):**
+  Finished Folders and Artwork steps are kept, and **Resume** continues at
+  Waveforms. Four pills -- FFmpeg, Folders, Artwork, and Waveforms -- show
+  pending, active, and done.
+
+- **Inline Folder Tree and Expand Lock (Discussion #9) (v0.2.46):**
+  Expand a subfolder in the song list and play its tracks in place. Expand all
+  or Collapse all, and Lock expanded, sit beside Rescan and Close.
+
+- **Cue Sheets and Session Playlists (Discussion #9) (v0.2.46):**
+  Import `.cue` sheets, and start a session playlist beside Favorites. It
+  disappears on close unless you click Lock. Drag tracks, selections, or whole
+  folders onto a playlist.
 
 - **Show in Computer and a Panel That Stays Put (Issue #6) (v0.2.45):**
   While a local file plays, click the player bar's artwork or song title to
@@ -471,8 +485,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.45.md) |
-[Full release history (v0.2.45 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.46.md) |
+[Full release history (v0.2.46 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -493,7 +507,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.45 back to v0.1.2.
+  v0.2.46 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

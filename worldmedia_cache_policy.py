@@ -251,6 +251,7 @@ def prune_caches(
     now: float | None = None,
     protect_active_computer: bool = False,
     include_browser_cache: bool = True,
+    on_computer_eviction=None,
 ) -> dict:
     """Prune disposable cache files by policy or purge all when ``force_all=True``."""
     root = Path(state_root)
@@ -269,9 +270,21 @@ def prune_caches(
     max_age_days = int(policy["max_age_days"])
     max_age_cutoff = current_time - (max_age_days * 86400.0) if max_age_days > 0 else 0.0
 
+    computer_dirs = {root / "cache" / "computer-art": "artwork",
+                     root / "cache" / "computer-waveforms": "waveforms"}
+    evicted = set()
+
+    def remove(path, base):
+        if not _safe_unlink(path, base, root):
+            return False
+        step = computer_dirs.get(path.parent)
+        if step:
+            evicted.add(step)
+        return True
+
     for file_path, base, size, mtime in files:
         if wipe_all or (max_age_cutoff > 0 and mtime < max_age_cutoff):
-            if _safe_unlink(file_path, base, root):
+            if remove(file_path, base):
                 removed_files += 1
                 freed_bytes += size
                 continue
@@ -287,13 +300,15 @@ def prune_caches(
             for file_path, base, size, _mtime in kept:
                 if total <= budget_bytes:
                     break
-                if _safe_unlink(file_path, base, root):
+                if remove(file_path, base):
                     removed_files += 1
                     freed_bytes += size
                     total -= size
 
     _remove_empty_dirs(buckets["app_cache"], root, skip_subdirs=skip)
     _remove_empty_dirs(browser_dirs, root)
+    if evicted and on_computer_eviction:
+        on_computer_eviction(artwork="artwork" in evicted, waveforms="waveforms" in evicted)
     after = cache_stats(root)
     return {
         "removed_files": removed_files,

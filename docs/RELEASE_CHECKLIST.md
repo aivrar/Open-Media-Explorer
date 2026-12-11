@@ -3,13 +3,14 @@
 Record date, commit, operator, commands, result, artifact SHA-256, and any
 expected upstream outage for every checked release.
 
-## Current release: v0.2.45 (2026-12-10)
+## Current release: v0.2.46 (2026-12-10)
 
-See [the v0.2.45 release notes](RELEASE_NOTES_0.2.45.md) for what changed.
-This release covers Show in Computer from the player bar, the Computer
-right-hand panel staying on what you chose, and steady Computer grids at every
-Windows display scaling (Issue #6).
+See [the v0.2.46 release notes](RELEASE_NOTES_0.2.46.md) for what changed.
+This release covers resumable Prepare Library with four step pills (Issue #10),
+an inline expandable folder tree with expand lock, and `.cue` cue sheets plus
+ephemeral session playlists in Computer (Discussion #9).
 Previous releases include
+[v0.2.45](RELEASE_NOTES_0.2.45.md),
 [v0.2.44](RELEASE_NOTES_0.2.44.md),
 [v0.2.43](RELEASE_NOTES_0.2.43.md),
 [v0.2.42](RELEASE_NOTES_0.2.42.md),

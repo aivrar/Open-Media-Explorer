@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.46 - 2026-12-10
+
+Release focused on **resumable Prepare Library** with four always-visible step pills (Issue #10), an **inline expandable folder tree** with expand lock, and **`.cue` cue sheets** plus **ephemeral session playlists** in Computer (Discussion #9).
+
+### Settings -- Resumable Prepare Library (Issue #10)
+- **Checkpoint outside the purgeable cache (`worldmedia_computer_precache.py`):** Prepare Library writes completed steps atomically to `<state_root>/precache_state.json`, keyed to the library index revision. Cancelling during Waveforms keeps completed **Folders** and **Artwork** steps across retries and app restarts. **Resume** skips that finished scan and artwork work in O(1) and continues at Waveforms, checking and repairing cached waveform files on disk. Clearing caches or changing library contents invalidates the affected steps. When every step is already green, Prepare Library runs a fresh scan.
+- **Four step pills (`src/lib/settings.js`):** Replaced the mixed `Step 2/3` indicator with **FFmpeg**, **Folders**, **Artwork**, and **Waveforms**, always visible, moving from grey (pending) to active to green with a checkmark. An FFmpeg install failure turns that pill red. The button reads **Resume** whenever partial progress is saved.
+
+### Computer -- Inline Expandable Folder Tree (Discussion #9)
+- **Expand in place (`src/modes/computer-table.js`, `computer-music-panel.js`):** A subfolder row's folder icon button (**Expand folder** / **Collapse folder**) opens nested subfolders and tracks inline, with depth indentation and vertical tree guides, so a track can be clicked and played without leaving the current folder or losing scroll position. The folder name and the rest of the row still drill into the subfolder.
+- **Expand all and lock (`src/modes/computer-music-panel.js`, `src/modes/computer.js`):** **Expand all** / **Collapse all** and a persisted **Lock expanded** toggle (`computerFoldersExpandLock`) sit beside **Rescan** and **Close** when a folder contains subfolders. While locked, newly opened folders, drilled subfolders, and rescans expand automatically.
+
+### Computer -- Cue Sheets and Session Playlists (Discussion #9)
+- **`.cue` import (`src/lib/cue-sheet.js`, `src/lib/playlists.js`, `src/modes/library/personal-controls.js`, `src/modes/computer.js`, `src/lib/computer-play.js`, `src/lib/player-computer.js`):** Cue sheets parse and import from Library playlist import (for `http` and `https` sheets, with clear guidance when the sheet names local files) and from Computer playlists (matching local indexed audio, including single-file multi-track `INDEX 01` timestamps at 75 fps, `INDEX 00` pregaps, long timestamps, a leading BOM, and Windows paths). Playback seeks to the track start and advances when the track ends.
+- **Session playlists (`src/lib/computer-session-playlists.js`, `src/modes/computer-playlist-view.js`, `src/modes/computer.js`):** A `+` button beside **Favorites** on the Computer tab bar creates a playlist that lives in memory for the session and disappears on close unless **Lock** saves it in settings and profile backups. **Ctrl+Click** and **Shift+Click** multi-select. Drag one track, a multi-selected group, or a whole folder, album, or artist onto a playlist pill or `+`. Playlists can be renamed, reordered, played, and shuffled, and a `.cue` file can be dropped directly on one.
+
 ## 0.2.45 - 2026-12-10
 
 Release focused on **Show in Computer from the player bar**, a Computer right-hand panel that **stays on what you chose**, and **steady Computer grids at every Windows display scaling** (Issue #6).

@@ -3,6 +3,7 @@ import {
 } from '../lib/artwork.js';
 import { discNumber, durationTooltip, entrySearch, pluralCount, totalLengthText } from '../lib/computer-catalog.js';
 import { COMPUTER_OFFLINE_TOOLTIP, isComputerShuffleScopeActive } from '../lib/computer-play.js';
+import { attachCollectionDrag } from '../lib/computer-selection.js';
 import { mountComputerWindow } from './computer-window.js';
 import { mountComputerTable, trackColumns } from './computer-table.js';
 import { computerFileStar, computerGroupStar } from './computer-star.js';
@@ -159,6 +160,7 @@ export function mountComputerCards(host, {
       const cover = disconnected ? { ...item, error, artError: 'artError' in item ? item.artError : item.error } : item;
       const card = element(doc, 'button', 'card computer-album-card');
       card.type = 'button';
+      attachCollectionDrag(card, () => at.item);
       card.style.height = artist ? 'var(--computer-artist-card-height)' : `${height}px`;
       card.title = error || item.path || [item.title, subtitle].filter(Boolean).join(' \u00b7 ');
       card.classList.toggle('has-error', Boolean(error));

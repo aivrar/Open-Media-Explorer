@@ -1770,7 +1770,7 @@ function syncPartControls() {
   if (elements.previousPart) {
     elements.previousPart.hidden = !show;
     const previousDisabled = chapterControls ? active?.error || steps.previous == null
-      : !multi || (selection.index === 0 && !(active && computerPosition(active) > 3 && !active.error));
+      : !multi || (selection.index === 0 && !(active && computerPosition(active) - (currentItem?._extra?.computer?.cueStart ?? 0) > 3 && !active.error));
     if (elements.previousPart.disabled !== Boolean(previousDisabled)) elements.previousPart.disabled = Boolean(previousDisabled);
     elements.nextPart.hidden = !show;
     elements.nextPart.disabled = chapterControls ? Boolean(active?.error || steps.next == null) : !multi || selection.index === count - 1;
@@ -1810,6 +1810,7 @@ function bindMediaEvents(el, generation, onHlsReady) {
       handleComputerMediaError(el, null, { noFrames: true }).catch(() => {});
       return;
     }
+    if (!seekScrubs && noteComputerCueBoundary(el)) return;
     if (wasRecovering && !hlsRecoverySession?.isRecovering && el === elements.video) maybeRevealVideoVeil();
     noteComputerHlsFrame(el);
     if (finishComputerBufferedEnd(el)) return;
@@ -1959,6 +1960,7 @@ function bindMediaEvents(el, generation, onHlsReady) {
     pausedNow();
   });
   const onEnded = owned(() => {
+    if (computerPlayback && currentItem?._extra?.computer?.cueStart != null && !el.ended) return;
     if (holdEndDuringScrub(el, onEnded)) return;
     if (el === elements.video) maybeRevealVideoVeil();
     const prepared = readyComputerStandby(el);
@@ -2560,6 +2562,29 @@ export async function playItem(item, options = {}) {
         || (currentItem?.id === item.id && playSession.videoStarting && !pendingComputerStart))) return;
   clearPendingComputerStart();
   if (options.parts && !options.parts[options.index]) return;
+  const cue = item?._extra?.computer;
+  const active = getActiveEl();
+  if (cue?.cueStart != null && currentItem?.id === item.id && options.computerQueue
+      && computerPlayback?.started && !computerPlayback.hls && !computerPlayback.seekPending
+      && !playbackProblem && !startsInFlight && active?.readyState >= 1 && !active.error
+      && !options.convertComputer && !options.keepComputerTracks && playbackAllowed(item)) {
+    const position = options.startAt ?? cue.cueStart;
+    if (position >= 0 && position < active.duration) {
+      discardComputerStandby();
+      active.currentTime = position;
+      computerPlayback.finished = false;
+      computerPlayback.standbyAttempted = false;
+      computerPlayback.resumeOrigin = position;
+      setComputerQueue(options.computerQueue);
+      currentItem = item;
+      setCurrentItem(item, getState().currentStream);
+      setMeta(item);
+      syncPartControls();
+      emit('computer-queue-change', options.computerQueue);
+      if (active.paused) await attemptMediaPlay(active);
+      return;
+    }
+  }
   if (protectComputerStart(item, options)) {
     discardComputerStandby();
     if (computerPlayback) computerPlayback.standbyAttempted = false;
@@ -3104,12 +3129,12 @@ async function playFromUser() {
     return Boolean(getActiveEl() && !playbackProblem && !getActiveEl().paused);
   }
   if (currentItem && (!active || active.ended || active.error
-      || (computerPlayback?.hls && computerPlayback.finished)
+      || (computerPlayback?.finished && (computerPlayback.hls || currentItem._extra?.computer?.cueStart != null))
       || (!active.src && !hlsInstance && !dashSession))) {
     const freshItem = currentItem;
     const direct = playSession.directStreamUrl;
     await playItem(freshItem, local ? {
-      computerQueue: computerQueueState(), startAt: computerPlayback?.finished ? 0 : computerStartAt,
+      computerQueue: computerQueueState(), startAt: computerPlayback?.finished ? (currentItem._extra?.computer?.cueStart ?? 0) : computerStartAt,
       convertComputer: computerPlayback?.hls && computerRetryConvert, keepComputerTracks: true,
     } : direct ? { directStreamUrl: direct } : {});
     const freshTarget = getActiveEl();
@@ -3467,8 +3492,9 @@ function bindControls() {
         }
         return;
       }
-      if (offset < 0 && el && computerPosition(el) > 3 && !el.error) {
-        seekFromControls(el, 0);
+      const start = currentItem._extra?.computer?.cueStart ?? 0;
+      if (offset < 0 && el && computerPosition(el) - start > 3 && !el.error) {
+        seekFromControls(el, start);
         rememberCurrentPosition(el);
         syncPartControls();
       } else moveComputerQueue(offset)?.catch(() => {});
@@ -4065,7 +4091,7 @@ const {
   clearPendingComputerStart, completeComputerSeek, computerAdvanced, computerDuration,
   computerPosition, discardComputerStandby, failComputerPlayback, finishComputerBufferedEnd,
   finishComputerTrack, forgetComputerStandby, handleComputerMediaError, hasComputerStandby,
-  loudnessRequests, markMissingComputerFile, noteComputerHlsFrame, noteComputerHlsSeek,
+  loudnessRequests, markMissingComputerFile, noteComputerCueBoundary, noteComputerHlsFrame, noteComputerHlsSeek,
   prepareComputerStandby, protectComputerStart, readyComputerStandby, releaseComputerAnswer,
   releaseComputerSession, requestPendingComputerStart, seekComputerPosition, seekFromControls,
   setComputerSourceAttached, showPendingComputerHint, startComputerMedia, syncLoudnessRequests,

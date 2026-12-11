@@ -3,11 +3,64 @@ import {
   durationTooltip, entryDurationText, fileName, formatDetails, formatLabel, sizeText, videoQuality, videoTitle,
 } from '../lib/computer-catalog.js';
 import { COMPUTER_OFFLINE_TOOLTIP, reportOfflineComputerFolder } from '../lib/computer-play.js';
+import {
+  attachCollectionDrag, computerSelection, dragItemFromEntry, watchComputerTable, writeComputerDrag,
+} from '../lib/computer-selection.js';
 import { computerFileStar } from './computer-star.js';
 import { mountComputerWindow } from './computer-window.js';
 
 const ROW_HEIGHT = 36;
 const HEADER_HEIGHT = 36;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgNode(doc, name) {
+  return doc.createElementNS ? doc.createElementNS(SVG_NS, name) : doc.createElement(name);
+}
+
+// A test document has no HTMLElement.click, so Enter and Space run the action
+// here. A real button already turns those keys into a click.
+function pressButton(node, run) {
+  node.addEventListener('keydown', (event) => {
+    if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (typeof node.click === 'function') return;
+    event.preventDefault();
+    event.stopPropagation();
+    run();
+  });
+}
+
+function applyTreeDepth(node, depth) {
+  const level = Number(depth) > 0 ? Number(depth) : 0;
+  if (level > 0) {
+    node.dataset.treeDepth = String(level);
+    node.setAttribute('data-tree-depth', String(level));
+    node.style?.setProperty?.('--computer-tree-depth', String(level));
+    node.classList?.add?.('is-tree-child');
+    return;
+  }
+  if (node.dataset) delete node.dataset.treeDepth;
+  node.removeAttribute?.('data-tree-depth');
+  node.style?.removeProperty?.('--computer-tree-depth');
+  node.classList?.remove?.('is-tree-child');
+}
+
+function folderChevron(doc) {
+  const svg = svgNode(doc, 'svg');
+  svg.setAttribute('viewBox', '0 0 12 12');
+  svg.setAttribute('width', '10');
+  svg.setAttribute('height', '10');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.6');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  const path = svgNode(doc, 'path');
+  path.setAttribute('d', 'M4 2.5 L8.5 6 L4 9.5');
+  svg.append(path);
+  return svg;
+}
 
 const songTitle = (entry) => entry.title || fileName(entry);
 const title = { name: 'Title', key: songTitle, wrap: true };
@@ -51,6 +104,7 @@ export function trackColumns(album) {
 export function mountComputerTable(host, {
   columns, label, layout, onSort, onPlay, currentId, technical, windowOptions, structured = layout === 'tracks',
   favoritable = layout !== 'chapters' && layout !== 'genres', rowFor, inlineHeader = false, offline, onOffline = reportOfflineComputerFolder,
+  selectionListId,
 }) {
   const doc = host.ownerDocument;
   const viewport = doc.createElement('div');
@@ -122,6 +176,57 @@ export function mountComputerTable(host, {
   host.append(viewport);
   let data = [];
   let leading = [];
+  const tableToken = Symbol(label);
+  function isMediaRow(row) {
+    const entry = row?.entry;
+    if (!entry || entry.error || entry.offline || offline?.(entry) || row.folder || row.heading || row.header) return false;
+    return (entry.kind === 'audio' || entry.kind === 'video') && entry.id != null;
+  }
+  function selectionListToken() {
+    const value = typeof selectionListId === 'function' ? selectionListId() : selectionListId;
+    return value || tableToken;
+  }
+  function fileSelection() {
+    const keys = [];
+    const itemsByKey = new Map();
+    for (let index = 0; index < leading.length + data.length; index += 1) {
+      const row = rowAt(index);
+      if (!isMediaRow(row)) continue;
+      const key = row.key ?? row.entry.id;
+      keys.push(key);
+      itemsByKey.set(key, dragItemFromEntry(row.entry, key));
+    }
+    return { keys, itemsByKey };
+  }
+  function selectMedia(event, key) {
+    const selection = computerSelection();
+    if (!selection || key == null) return false;
+    const toggle = Boolean(event.ctrlKey || event.metaKey);
+    const range = Boolean(event.shiftKey) && !toggle;
+    if (!toggle && !range) return false;
+    const { keys, itemsByKey } = fileSelection();
+    if (!keys.includes(key)) return false;
+    selection.click({
+      listId: selectionListToken(),
+      key,
+      orderedKeys: keys,
+      toggle,
+      range,
+      item: itemsByKey.get(key),
+      itemsByKey,
+    });
+    return true;
+  }
+  function markMulti(node, key) {
+    const on = Boolean(key != null && computerSelection()?.has(key, selectionListToken()));
+    node.classList?.toggle?.('is-multi-selected', on);
+    if (on) node.setAttribute('aria-selected', 'true');
+    else node.removeAttribute('aria-selected');
+  }
+  function refreshMulti() {
+    windowed.forEachRow((row) => { if (row.item) markMulti(row.node, row.key); });
+  }
+  const unwatchMulti = watchComputerTable(refreshMulti);
   function rowAt(index) {
     if (index < leading.length) return leading[index];
     const offset = index - leading.length;
@@ -174,14 +279,33 @@ export function mountComputerTable(host, {
 
     let openOnClick;
     let lastClickAt = 0;
+    let boundKey = null;
+    let boundDrag = null;
     const isInteractiveChild = (target) => Boolean(target && (target.tagName === 'BUTTON' || target.closest?.('button')));
+    node.draggable = true;
+    node.addEventListener('dragstart', (event) => {
+      if (boundKey == null || !boundDrag?.ref) return;
+      const selection = computerSelection();
+      const items = selection?.has(boundKey, selectionListToken()) ? selection.items() : [boundDrag];
+      if (!items.length) return;
+      event.stopPropagation?.();
+      writeComputerDrag(event, { kind: 'tracks', items, count: items.length });
+    });
     node.addEventListener('click', (event) => {
       if (isInteractiveChild(event.target)) return;
       if ((event.detail ?? 1) > 1) return;
+      if (event.ctrlKey || event.metaKey || event.shiftKey) {
+        if (selectMedia(event, boundKey)) {
+          event.preventDefault?.();
+          return;
+        }
+      }
+      if (boundDrag) computerSelection()?.anchorAt(selectionListToken(), boundKey);
       lastClickAt = Date.now();
       action();
     });
     node.addEventListener('dblclick', (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (openOnClick || isInteractiveChild(event.target)) return;
       // Avoid double-triggering after a real single-click; still honor standalone synthetic dblclick.
       if (lastClickAt && (Date.now() - lastClickAt) <= 500) return;
@@ -201,8 +325,12 @@ export function mountComputerTable(host, {
         action = disconnected ? onOffline : item.action || (() => onPlay(item.index, entry));
         openOnClick = item.openOnClick;
         this.key = item.key ?? entry.id;
+        boundKey = this.key;
+        boundDrag = !error && isMediaRow(item) ? dragItemFromEntry(entry, this.key) : null;
+        node.draggable = Boolean(boundDrag);
         this.item = item;
         this.entry = item.markPlaying === false ? null : entry;
+        markMulti(node, this.key);
         node.classList.toggle('has-error', Boolean(error));
         node.title = error || '';
         mark(this);
@@ -212,7 +340,7 @@ export function mountComputerTable(host, {
         columns.forEach((column, columnIndex) => {
           const { cell, button, label, custom } = cells[columnIndex];
           if (custom) {
-            column.render(cell, entry);
+            column.render(cell, entry, item.index);
             return;
           }
           if (button) {
@@ -246,8 +374,18 @@ export function mountComputerTable(host, {
             cell.replaceChildren(title);
           } else if (label.parentElement !== cell) cell.replaceChildren(label);
         });
+        applyTreeDepth(node, item.depth || 0);
       },
     };
+  }
+
+  function controlTarget(event, node) {
+    let current = event?.target;
+    while (current && current !== node) {
+      if (current.tagName === 'BUTTON') return true;
+      current = current.parentElement;
+    }
+    return false;
   }
 
   function buildFolderRow() {
@@ -255,38 +393,89 @@ export function mountComputerTable(host, {
     node.className = 'computer-directory-row';
     const cell = doc.createElement('td');
     cell.colSpan = columnCount;
-    const name = doc.createElement('span');
+    const name = doc.createElement('div');
     name.className = 'computer-directory-name';
+    const toggle = doc.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'computer-folder-toggle';
+    toggle.tabIndex = -1;
+    const chevron = doc.createElement('span');
+    chevron.className = 'computer-folder-chevron';
+    chevron.setAttribute('aria-hidden', 'true');
+    chevron.append(folderChevron(doc));
     const icon = doc.createElement('span');
     icon.className = 'computer-folder-mark';
     icon.setAttribute('aria-hidden', 'true');
+    toggle.append(chevron, icon);
+    const open = doc.createElement('button');
+    open.type = 'button';
+    open.className = 'computer-folder-open';
+    open.tabIndex = -1;
     const title = doc.createElement('span');
     title.className = 'computer-cell-wrap';
+    open.append(title);
     const facts = doc.createElement('span');
     facts.className = 'computer-quiet';
-    name.append(icon, title, facts);
+    name.append(toggle, open, facts);
     cell.append(name);
     node.append(cell);
 
     let action;
+    let onToggle;
     let disconnected;
-    node.addEventListener('click', () => action());
-    node.addEventListener('dblclick', () => { if (disconnected) onOffline(); });
+    let folderRef = null;
+    attachCollectionDrag(node, () => folderRef);
+    const drill = () => action?.();
+    const fold = () => onToggle?.();
+    toggle.addEventListener('click', (event) => {
+      event.stopPropagation?.();
+      fold();
+    });
+    pressButton(toggle, fold);
+    open.addEventListener('click', (event) => {
+      event.stopPropagation?.();
+      drill();
+    });
+    pressButton(open, drill);
+    node.addEventListener('click', (event) => {
+      if (controlTarget(event, node)) return;
+      drill();
+    });
+    node.addEventListener('dblclick', (event) => {
+      if (controlTarget(event, node)) return;
+      if (disconnected) onOffline();
+    });
     node.addEventListener('keydown', (event) => {
       if (event.target !== node || event.key !== 'Enter' || event.repeat) return;
       event.preventDefault();
-      action();
+      drill();
     });
     return {
       node,
+      folderToggle: toggle,
+      folderOpen: open,
       bind(item) {
         const { folder } = item;
+        const depth = Number(item.depth) > 0 ? Number(item.depth) : 0;
         disconnected = folder.offline;
         action = item.action;
+        onToggle = item.onToggle;
+        folderRef = item.folder || null;
         this.key = item.key;
+        node.className = depth > 0 ? 'computer-directory-row is-tree-child' : 'computer-directory-row';
+        applyTreeDepth(node, depth);
         node.title = disconnected ? COMPUTER_OFFLINE_TOOLTIP : folder.path;
+        const expanded = item.expanded === true;
+        const foldLabel = expanded ? 'Collapse folder' : 'Expand folder';
+        toggle.dataset.folderKey = folder.key;
+        toggle.setAttribute('data-folder-key', folder.key);
+        toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        toggle.setAttribute('aria-label', foldLabel);
+        toggle.title = foldLabel;
         title.textContent = folder.title;
         title.title = disconnected ? COMPUTER_OFFLINE_TOOLTIP : folder.title;
+        open.setAttribute('aria-label', `Open ${folder.title}`);
+        open.title = disconnected ? COMPUTER_OFFLINE_TOOLTIP : folder.title;
         facts.textContent = item.facts;
       },
     };
@@ -358,6 +547,8 @@ export function mountComputerTable(host, {
     // Shows the row of the file with this id (the playing one, for the
     // player bar's Show in Computer), centred if it was out of view.
     revealEntry(id, rowKey) {
+      const nested = leading.findIndex((row) => row.entry?.id === id && (rowKey == null || row.key === rowKey));
+      if (nested >= 0) return windowed.revealIndex(nested, true);
       const index = data.findIndex((item) => (item?.entry ?? item)?.id === id
         && (rowKey == null || item.key === rowKey));
       return index >= 0 && windowed.revealIndex(index + leading.length, true);
@@ -369,6 +560,11 @@ export function mountComputerTable(host, {
     update(next, sort, scrollTop, restoreFocus, before = [], reuse = false) {
       data = next;
       leading = inlineHeader && data.length ? [...before, { header: true }] : before;
+      const selection = computerSelection();
+      if (selection?.owns(selectionListToken())) {
+        const { keys, itemsByKey } = fileSelection();
+        selection.reconcile(keys, itemsByKey);
+      }
       table.setAttribute('aria-rowcount', data.length + leading.length + Number(!inlineHeader));
       if (sort) {
         headers.forEach((th, index) => {
@@ -383,6 +579,12 @@ export function mountComputerTable(host, {
     markPlaying() {
       windowed.forEachRow((row) => { if (row.item) mark(row); });
     },
-    destroy() { windowed.destroy(); viewport.remove(); },
+    destroy() {
+      unwatchMulti();
+      const selection = computerSelection();
+      if (selection?.owns(selectionListToken())) selection.clear();
+      windowed.destroy();
+      viewport.remove();
+    },
   };
 }

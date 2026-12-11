@@ -45,11 +45,11 @@ test('drag, wheel and arrow keys leave a one-station dial fixed', async () => {
 
 test('playlist wording names both accepted file types', async () => {
   const drop = await read('src/lib/playlist-drop.js');
-  assert.match(drop, /Drop a playlist file \(\.m3u, \.m3u8, \.pls, \.xspf, \.json or \.csv\) to import it into My Playlists/);
+  assert.match(drop, /Drop a playlist file \(\.m3u, \.m3u8, \.pls, \.xspf, \.json, \.csv or \.cue\) to import it into My Playlists/);
   const controls = await read('src/modes/library/personal-controls.js');
   assert.match(controls, /text: 'Import playlist'/);
-  assert.match(controls, /Import a local \.m3u, \.m3u8, \.pls, \.xspf, \.json or \.csv channel list\./);
-  assert.match(controls, /accept: '\.m3u,\.m3u8,\.pls,\.xspf,\.json,\.csv'/);
+  assert.match(controls, /Import a local \.m3u, \.m3u8, \.pls, \.xspf, \.json, \.csv or \.cue channel list\./);
+  assert.match(controls, /accept: '\.m3u,\.m3u8,\.pls,\.xspf,\.json,\.csv,\.cue'/);
 });
 
 test('the dial fits a short window and its station name stays inside the knob', async () => {

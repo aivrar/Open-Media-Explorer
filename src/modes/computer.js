@@ -8,11 +8,22 @@ import {
   getComputerFolderName, onComputerFolderNamesChange, setComputerFolderName,
 } from '../lib/computer-folder-names.js';
 import {
-  bookPlaybackOptions, bookResumeIndex, computerOpenMessage,
+  bookPlaybackOptions, bookResumeIndex, computerOpenMessage, computerQueueState,
   isComputerShuffleScopeActive, onComputerShuffleChange,
   playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder,
   runWithComputerScope, setComputerShuffle,
 } from '../lib/computer-play.js';
+import { isCueFileName, matchCueTracks, parseCueSheet } from '../lib/cue-sheet.js';
+import {
+  addComputerSessionPlaylistItems, computerSessionPlaylist, computerSessionPlaylists,
+  createComputerSessionPlaylist, deleteComputerSessionPlaylist, ensureComputerSessionPlaylists,
+  moveComputerSessionPlaylistItem, removeComputerSessionPlaylistItem, renameComputerSessionPlaylist,
+  resolveComputerPlaylistEntries, setComputerSessionPlaylistLocked, subscribeComputerSessionPlaylists, syncLockedComputerPlaylists,
+} from '../lib/computer-session-playlists.js';
+import {
+  COMPUTER_DRAG_TYPE, bindComputerSelection, clearComputerDragPayload, createComputerSelection,
+  peekComputerDragPayload, readComputerDragPayload,
+} from '../lib/computer-selection.js';
 import { getCurrentPlaybackPosition, seekToPosition } from '../lib/player.js';
 import { getComputerStarsStatus, getState, isLocalFileFavorite, loadComputerStars, saveSettings, subscribe } from '../lib/state.js';
 import { mountAlbumGrid, mountAlbumPage } from './computer-albums.js';
@@ -25,6 +36,7 @@ import { mountComputerFavorites } from './computer-favorites.js';
 import { mountComputerFolders } from './computer-folders.js';
 import { mountComputerMusicPanel } from './computer-music-panel.js';
 import { toggleFocusedComputerFavorite } from './computer-star.js';
+import { mountComputerPlaylist } from './computer-playlist-view.js';
 import { mountComputerTable, SONG_COLUMNS, videoColumns } from './computer-table.js';
 
 const albumSorts = [
@@ -53,9 +65,14 @@ const bookSorts = [
 const bookViewTypes = { books: 'audiobooks', authors: 'book-authors', genres: 'book-genres', folders: 'folders' };
 const preferences = {
   kind: 'music', music: 'albums', video: 'movies', audiobook: 'books', albumSort: 0, movieSort: 0, bookSort: 0, search: '',
-  videoTitles: 'metadata',
+  videoTitles: 'metadata', playlistId: '',
   songs: { column: 0, descending: false }, videos: { column: 0, descending: false },
 };
+
+export function resetComputerSessionViewForTests() {
+  preferences.kind = 'music';
+  preferences.playlistId = '';
+}
 const count = (value) => (Number(value) || 0).toLocaleString();
 // The exact strings the A-Z index groups by: the ones each view sorts by.
 const sortedTitle = (item) => computerSortName(item.title);
@@ -95,6 +112,9 @@ export function renderComputer(host, {
   let offlineFolders = new Set();
   const previous = lastView.get(host);
   const trail = (!entry && previous?.trail) || [];
+  let playlistReturn = previous?.playlistReturn
+    ? { ...previous.playlistReturn, trail: (previous.playlistReturn.trail || []).map((page) => ({ ...page })) }
+    : null;
   let restore = entry ? undefined : previous?.location;
   // The floating Folders panel always starts closed when the tab opens.
   let foldersOpen = false;
@@ -140,6 +160,21 @@ export function renderComputer(host, {
     preferences.audiobook = initialSettings.computerAudiobookView;
   }
   preferences.videoTitles = videoTitleSource(initialSettings);
+  ensureComputerSessionPlaylists(
+    () => appState().settings?.computerSessionPlaylists,
+    (locked) => {
+      if (appState === getState) {
+        const saved = saveSettings({ computerSessionPlaylists: locked });
+        if (!saved) toast('Playlist changes could not be saved. Check available profile space.');
+        return saved;
+      }
+      const state = appState();
+      if (!state.settings || typeof state.settings !== 'object') state.settings = {};
+      state.settings.computerSessionPlaylists = locked;
+    },
+  );
+  const selection = createComputerSelection();
+  const unbindSelection = bindComputerSelection(selection);
   const videoTitleOf = () => preferences.videoTitles;
   const videoTableColumns = videoColumns(videoTitleOf);
 
@@ -178,7 +213,20 @@ export function renderComputer(host, {
   const videoChip = button('Videos', () => chooseKind('videos'), 'chip');
   const bookChip = button('Audiobooks', () => chooseKind('audiobooks'), 'chip');
   const favoritesChip = button('Favorites', () => chooseKind('favorites'), 'chip');
-  chips.append(musicChip, videoChip, bookChip, favoritesChip);
+  const playlistPills = element('div', 'computer-playlist-pills');
+  playlistPills.setAttribute('role', 'group');
+  playlistPills.setAttribute('aria-label', 'Session playlists');
+  const addPlaylist = button('+', () => {
+    const created = createComputerSessionPlaylist();
+    showPlaylist(created.id);
+  }, 'chip computer-playlist-add');
+  addPlaylist.title = 'New session playlist';
+  addPlaylist.setAttribute('aria-label', 'New session playlist');
+  const playlistStatus = element('span', 'computer-playlist-status');
+  playlistStatus.setAttribute('role', 'status');
+  playlistStatus.setAttribute('aria-live', 'polite');
+  chips.append(musicChip, videoChip, bookChip, favoritesChip, playlistPills, addPlaylist, playlistStatus);
+  bindDrop(addPlaylist, (event) => { void receiveDrop(event, null); });
 
   const toolbar = element('div', 'computer-toolbar');
   function chooseView(kind, value) {
@@ -313,6 +361,14 @@ export function renderComputer(host, {
   const shuffleAll = button('Shuffle all', shuffleEverything, 'btn computer-shuffle-toggle');
   shuffleAll.setAttribute('aria-pressed', 'false');
   shuffleAll.title = 'Shuffle all songs';
+  const selectionBar = element('div', 'computer-selection-bar');
+  selectionBar.hidden = true;
+  const selectionLabel = element('span', 'computer-selection-label', '0 selected');
+  const addSelection = button('Add to playlist', () => addSelectionToPlaylist());
+  const clearSelection = button('Clear', () => selection.clear());
+  clearSelection.setAttribute('aria-label', 'Clear selection');
+  selectionBar.append(selectionLabel, addSelection, clearSelection);
+  selection.subscribe(syncSelectionBar);
 
   function syncShuffleAll() {
     const scope = shuffleAllScope();
@@ -346,7 +402,7 @@ export function renderComputer(host, {
   rescan.title = 'Rescan all saved folders';
   const cancel = button('Cancel', () => library.cancel());
   scan.append(scanText, rescan, cancel);
-  toolbar.append(view, videoView, bookView, searchBox, sort, movieSort, videoTitles, bookSort, shuffleAll, folderButton, scan);
+  toolbar.append(view, videoView, bookView, searchBox, sort, movieSort, videoTitles, bookSort, shuffleAll, selectionBar, folderButton, scan);
 
   const notes = element('div', 'computer-notes');
   const ffmpeg = element('div', 'computer-quiet', 'Install FFmpeg in Settings to read tags, covers and lengths.');
@@ -390,6 +446,18 @@ export function renderComputer(host, {
     overview: musicOverview,
     places: panelPlaces,
     owned: previous?.railOwned === true,
+    expandLock: {
+      get: () => appState().settings?.computerFoldersExpandLock === true,
+      set(value) {
+        const next = value === true;
+        if (appState === getState) {
+          saveSettings({ computerFoldersExpandLock: next });
+          return;
+        }
+        const settings = appState().settings;
+        if (settings && typeof settings === 'object') settings.computerFoldersExpandLock = next;
+      },
+    },
     onDockChange() {
       if (searchingTiles() && !options.signal.aborted) render(false, screenLocation());
     },
@@ -646,8 +714,305 @@ export function renderComputer(host, {
     trail.length = 0;
   }
 
+  let statusTimer = null;
+  let pillSignature = '';
+
+  function toast(message) {
+    playlistStatus.textContent = message;
+    if (statusTimer != null) clearTimeout(statusTimer);
+    statusTimer = setTimeout(() => {
+      statusTimer = null;
+      if (playlistStatus.textContent === message) playlistStatus.textContent = '';
+    }, 4000);
+    statusTimer?.unref?.();
+  }
+
+  function missingMessage(missing) {
+    if (!missing?.length) return '';
+    const shown = missing.slice(0, 3).join(', ');
+    const extra = missing.length > 3 ? ` (+${missing.length - 3} more)` : '';
+    return `Could not find: ${shown}${extra}.`;
+  }
+
+  function addedMessage(name, added, missing, created) {
+    const noun = added === 1 ? 'track' : 'tracks';
+    const lead = created ? `Created ${name} with ${added} ${noun}.` : `Added ${added} ${noun} to ${name}.`;
+    const tail = missingMessage(missing);
+    return tail ? `${lead} ${tail}` : lead;
+  }
+
+  function syncSelectionBar() {
+    const n = selection.size();
+    selectionBar.hidden = n === 0;
+    selectionLabel.textContent = n === 1 ? '1 selected' : `${n} selected`;
+  }
+
+  function clearNode(node) {
+    if (typeof node.replaceChildren === 'function') node.replaceChildren();
+    else if (node.children) {
+      for (const child of [...node.children]) child.remove();
+    }
+  }
+
+  function syncPlaylistPills() {
+    const lists = computerSessionPlaylists();
+    const signature = lists.map((playlist) => [
+      playlist.id, playlist.name, playlist.items.length, playlist.locked ? 1 : 0,
+      preferences.kind === 'playlist' && preferences.playlistId === playlist.id ? 1 : 0,
+    ].join('\t')).join('\n');
+    if (signature === pillSignature && playlistPills.children?.length === lists.length) return;
+    pillSignature = signature;
+    clearNode(playlistPills);
+    for (const playlist of lists) {
+      const active = preferences.kind === 'playlist' && preferences.playlistId === playlist.id;
+      const pill = element('button');
+      pill.type = 'button';
+      const names = ['chip', 'computer-playlist-pill'];
+      if (active) names.push('is-active');
+      if (playlist.locked) names.push('is-locked');
+      pill.className = names.join(' ');
+      for (const name of names) pill.classList?.add?.(name);
+      pill.setAttribute('aria-pressed', String(active));
+      if (pill.dataset) pill.dataset.playlistId = playlist.id;
+      pill.setAttribute('data-playlist-id', playlist.id);
+      const noun = playlist.items.length === 1 ? 'track' : 'tracks';
+      pill.setAttribute('aria-label', `${playlist.name}, ${playlist.items.length} ${noun}${playlist.locked ? ', saved' : ''}`);
+      pill.title = playlist.name;
+      const name = element('span', 'computer-playlist-name', playlist.name);
+      const tally = element('span', 'computer-playlist-count', String(playlist.items.length));
+      const mark = element('span', 'computer-lock-mark');
+      mark.setAttribute('aria-hidden', 'true');
+      mark.hidden = !playlist.locked;
+      pill.append(name, tally, mark);
+      pill.addEventListener('click', () => showPlaylist(playlist.id));
+      bindDrop(pill, (event) => { void receiveDrop(event, playlist.id); });
+      playlistPills.append(pill);
+    }
+  }
+
+  function computerDropAccepted(event) {
+    if (peekComputerDragPayload()) return true;
+    const types = event.dataTransfer?.types;
+    const list = types ? [...types] : [];
+    if (list.includes(COMPUTER_DRAG_TYPE)) return true;
+    if (list.includes('Files') || event.dataTransfer?.files?.length) return true;
+    return false;
+  }
+
+  function bindDrop(node, handler) {
+    let depth = 0;
+    const mark = (on) => {
+      node.classList?.toggle?.('is-drop-target', on);
+      const names = String(node.className || '').split(' ').filter((part) => part && part !== 'is-drop-target');
+      if (on) names.push('is-drop-target');
+      node.className = names.join(' ');
+    };
+    node.addEventListener('dragenter', (event) => {
+      if (!computerDropAccepted(event)) return;
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      depth += 1;
+      mark(true);
+    });
+    node.addEventListener('dragover', (event) => {
+      if (!computerDropAccepted(event)) return;
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    });
+    node.addEventListener('dragleave', () => {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) mark(false);
+    });
+    node.addEventListener('drop', (event) => {
+      depth = 0;
+      mark(false);
+      handler(event);
+    });
+  }
+
+  function cueFileFrom(dataTransfer) {
+    const files = [...(dataTransfer?.files || [])];
+    return files.find((file) => isCueFileName(file?.name)) || null;
+  }
+
+  async function readDroppedText(file) {
+    const bytes = await file.arrayBuffer();
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    catch (_error) { return new TextDecoder('windows-1252').decode(bytes); }
+  }
+
+  function addPayload(playlistId, payload) {
+    const items = (payload?.items || []).filter((item) => item?.ref);
+    if (!items.length) {
+      toast('Nothing playable to add.');
+      return;
+    }
+    if (!playlistId) {
+      const created = createComputerSessionPlaylist({ name: payload.name, items });
+      toast(addedMessage(created.name, created.items.length, [], true));
+      selection.clear();
+      showPlaylist(created.id);
+      return;
+    }
+    const previousCount = computerSessionPlaylist(playlistId)?.items.length || 0;
+    const playlist = addComputerSessionPlaylistItems(playlistId, items);
+    if (playlist) {
+      toast(addedMessage(playlist.name, playlist.items.length - previousCount, [], false));
+      selection.clear();
+    }
+  }
+
+  async function importCue(playlistId, file) {
+    if (file.size > 8 * 1024 * 1024) {
+      toast('Cue sheet exceeds 8 MiB.');
+      return;
+    }
+    let text = '';
+    try { text = await readDroppedText(file); }
+    catch (_error) {
+      if (!controller.signal.aborted) toast('Could not read that cue sheet.');
+      return;
+    }
+    if (controller.signal.aborted) return;
+    const sheet = parseCueSheet(text);
+    if (!sheet.tracks.length) {
+      toast('This cue sheet has no audio tracks.');
+      return;
+    }
+    const matched = matchCueTracks(sheet, snapshot.items);
+    if (!matched.items.length) {
+      toast(missingMessage(matched.missing) || 'Could not find the audio files named in that cue sheet.');
+      return;
+    }
+    const preferred = sheet.title || String(file.name || '').replace(/\.cue$/i, '');
+    if (!playlistId) {
+      const created = createComputerSessionPlaylist({ name: preferred, items: matched.items });
+      toast(addedMessage(created.name, created.items.length, matched.missing, true));
+      selection.clear();
+      showPlaylist(created.id);
+      return;
+    }
+    const before = computerSessionPlaylist(playlistId);
+    const previousCount = before?.items.length || 0;
+    const wasEmpty = previousCount === 0;
+    const automatic = /^Playlist [A-Z]+$/.test(before?.name || '');
+    const playlist = addComputerSessionPlaylistItems(playlistId, matched.items);
+    if (!playlist) return;
+    if (wasEmpty && automatic && preferred && preferred !== playlist.name) {
+      renameComputerSessionPlaylist(playlist.id, preferred);
+    }
+    const named = computerSessionPlaylist(playlist.id) || playlist;
+    toast(addedMessage(named.name, named.items.length - previousCount, matched.missing, false));
+    selection.clear();
+  }
+
+  async function receiveDrop(event, playlistId) {
+    const cue = cueFileFrom(event.dataTransfer);
+    const payload = readComputerDragPayload(event.dataTransfer);
+    if (!cue && payload?.kind !== 'tracks') return;
+    clearComputerDragPayload();
+    event.preventDefault?.();
+    if (!cue) event.stopPropagation?.();
+    if (cue) {
+      await importCue(playlistId, cue);
+      return;
+    }
+    addPayload(playlistId, payload);
+  }
+
+  function addSelectionToPlaylist() {
+    const items = selection.items();
+    if (!items.length) return;
+    if (preferences.kind === 'playlist' && computerSessionPlaylist(preferences.playlistId)) {
+      addPayload(preferences.playlistId, { items });
+    } else if (computerSessionPlaylists().length) {
+      const target = computerSessionPlaylists()[computerSessionPlaylists().length - 1];
+      addPayload(target.id, { items });
+    } else {
+      const created = createComputerSessionPlaylist({ items });
+      toast(addedMessage(created.name, created.items.length, [], true));
+      syncPlaylistPills();
+    }
+    selection.clear();
+  }
+
+  function showPlaylist(id) {
+    if (!computerSessionPlaylist(id)) return;
+    if (preferences.kind !== 'playlist') {
+      playlistReturn = {
+        kind: preferences.kind,
+        trail: trail.map((page) => ({ ...page })),
+        search: preferences.search,
+        location: screenLocation(musicPanel.selectedKey()),
+      };
+      stashPanel();
+      trail.length = 0;
+      musicPanel.close(false);
+    }
+    selection.clear();
+    preferences.kind = 'playlist';
+    preferences.playlistId = id;
+    render();
+  }
+
+  function restorePlaylistReturn() {
+    const parked = playlistReturn;
+    playlistReturn = null;
+    preferences.kind = parked?.kind || 'music';
+    preferences.playlistId = '';
+    if (parked?.trail) trail.splice(0, trail.length, ...parked.trail.map((page) => ({ ...page })));
+    if (parked) setSearch(parked.search || '');
+    return parked?.location;
+  }
+
+  function playlistHandlers() {
+    return {
+      windowOptions: geometry,
+      currentId,
+      technical,
+      isCurrent(playlist, entry) {
+        const queue = computerQueueState();
+        return currentId() === 'computer:' + entry.id && queue?.scope?.key === playlist.id
+          && queue.entries[queue.index]?.playlistKey === entry.playlistKey;
+      },
+      acceptDrop: computerDropAccepted,
+      onPlay(playlist, entries, index) {
+        if (!entries?.[index]) return undefined;
+        return playFrom(entries, index, undefined, { kind: 'playlist', key: playlist.id, label: playlist.name });
+      },
+      onShuffle(playlist, entries) {
+        const playable = entries?.filter((entry) => !entry.error && !offline(entry));
+        if (!playable?.length) return undefined;
+        return playFrom(playable, Math.floor(Math.random() * playable.length), { shuffle: true }, { kind: 'playlist', key: playlist.id, label: playlist.name });
+      },
+      onImport(playlist, file) { void importCue(playlist.id, file); },
+      onLock(playlist, locked) { setComputerSessionPlaylistLocked(playlist.id, locked); },
+      onRename(playlist, name) { renameComputerSessionPlaylist(playlist.id, name); },
+      onRemovePlaylist(playlist) { deleteComputerSessionPlaylist(playlist.id); },
+      onRemove(playlist, entry) { removeComputerSessionPlaylistItem(playlist.id, entry.playlistKey); },
+      onMove(playlist, from, to) { moveComputerSessionPlaylistItem(playlist.id, from, to); },
+      onDrop(event, playlist) { void receiveDrop(event, playlist?.id); },
+    };
+  }
+
   function chooseKind(kind) {
     if (preferences.kind === kind) return;
+    if (preferences.kind === 'playlist') {
+      const parked = playlistReturn;
+      if (parked && parked.kind === kind) {
+        playlistReturn = null;
+        preferences.kind = kind;
+        preferences.playlistId = '';
+        trail.splice(0, trail.length, ...parked.trail.map((page) => ({ ...page })));
+        setSearch(parked.search || '');
+        musicPanel.close(false);
+        render(false, parked.location);
+        return;
+      }
+      playlistReturn = null;
+      preferences.playlistId = '';
+    }
     stashPanel();
     musicPanel.close(false);
     preferences.kind = kind;
@@ -709,6 +1074,9 @@ export function renderComputer(host, {
     if (key === 'Escape' && target === search && preferences.search) {
       event.preventDefault();
       searchFor('');
+    } else if (key === 'Escape' && selection.size()) {
+      event.preventDefault();
+      selection.clear();
     } else if (key === 'Escape' && foldersFloating() && (target === doc.body || root.contains(target))) {
       event.preventDefault();
       closeFolders(true);
@@ -774,7 +1142,9 @@ export function renderComputer(host, {
   let availabilityTimer = startAvailabilityInterval
     ? startAvailabilityInterval(() => refreshAvailabilityNow(), AVAILABILITY_POLL_MS)
     : null;
+  function onDocDragEnd() { clearComputerDragPayload(); }
   doc.addEventListener?.('keydown', onDocKeydown);
+  doc.addEventListener?.('dragend', onDocDragEnd);
   doc.addEventListener?.('pointerdown', onDocPointerDown, { capture: true });
   doc.addEventListener?.('visibilitychange', onDocVisibilityChange);
   win?.addEventListener?.('resize', placeFolders);
@@ -881,7 +1251,8 @@ export function renderComputer(host, {
   }
 
   function showBrowser() {
-    return (snapshot.loaded && snapshot.folders.length > 0) || favorites.length > 0 || preferences.kind === 'favorites';
+    return (snapshot.loaded && snapshot.folders.length > 0) || favorites.length > 0
+      || preferences.kind === 'favorites' || preferences.kind === 'playlist' || computerSessionPlaylists().length > 0;
   }
 
   function syncFavoriteChip() {
@@ -942,8 +1313,10 @@ export function renderComputer(host, {
     sort.hidden = kind !== 'music' || preferences.music !== 'albums' || trail.length > 0;
     movieSort.hidden = kind !== 'videos' || preferences.video !== 'movies';
     bookSort.hidden = kind !== 'audiobooks' || preferences.audiobook !== 'books' || trail.length > 0;
-    shuffleAll.hidden = !shuffleSource().some(shufflable);
+    searchBox.hidden = kind === 'playlist';
+    shuffleAll.hidden = kind === 'playlist' || !shuffleSource().some(shufflable);
     syncShuffleAll();
+    syncPlaylistPills();
     search.placeholder = `Search ${kind}`;
     search.setAttribute('aria-label', search.placeholder);
     clear.hidden = !preferences.search;
@@ -1273,6 +1646,10 @@ export function renderComputer(host, {
   // artChange: a folder rescan forgot some pictures; the screen refreshes
   // only the cards showing them (force rebuilds every card).
   function render(resetScroll = false, saved, force = false, artChange = null) {
+    if (preferences.kind === 'playlist' && !computerSessionPlaylist(preferences.playlistId)) {
+      const location = restorePlaylistReturn();
+      if (saved == null) saved = location;
+    }
     railView = null;
     const location = saved ?? restore;
     renderScreen(resetScroll, saved, force, artChange);
@@ -1365,6 +1742,23 @@ export function renderComputer(host, {
     if (trail.length && !snapshot.loaded) return;
     saved ??= restore;
     restore = undefined;
+    if (preferences.kind === 'playlist') {
+      const playlist = computerSessionPlaylist(preferences.playlistId);
+      panelView = null;
+      railView = null;
+      searchJumps.hidden = true;
+      if (!playlist) {
+        summary.textContent = '';
+        resetScreen(null);
+        return;
+      }
+      const playlistEntries = resolveComputerPlaylistEntries(playlist, snapshot.items || []);
+      if (screenType !== 'playlist') resetScreen('playlist');
+      if (!screen) screen = mountComputerPlaylist(results, playlistHandlers());
+      screen.update(playlist, playlistEntries, !resetScroll ? saved : undefined);
+      summary.textContent = playlistEntries.length ? '' : 'This playlist is empty. Drop songs here or use Add to playlist.';
+      return;
+    }
     const { item, missing } = resolveTrail();
     if (missing != null) {
       goBack(missing);
@@ -1654,7 +2048,8 @@ export function renderComputer(host, {
     if (screenType === 'favorites') updateFavoriteScreen();
   });
   const unsubscribeStarOrder = onState('computer-stars-order', refreshFavorites);
-  const unsubscribeSettings = onState('settings-change', () => {
+  const unsubscribeSettings = onState('settings-change', (_settings, keys) => {
+    if (!keys || keys.includes('computerSessionPlaylists')) syncLockedComputerPlaylists(appState().settings?.computerSessionPlaylists);
     const titles = videoTitleSource(appState().settings);
     if (titles !== preferences.videoTitles) setVideoTitles(titles);
     if (technicalDetails === technical()) return;
@@ -1668,6 +2063,11 @@ export function renderComputer(host, {
     folderPanel.refreshNames?.();
     render();
     musicPanel.refresh(true);
+  });
+  const unsubscribePlaylists = subscribeComputerSessionPlaylists(() => {
+    if (controller.signal.aborted) return;
+    if (preferences.kind === 'playlist') render();
+    else syncPlaylistPills();
   });
   const unsubscribeLocate = onState('computer-locate-playing', locatePlaying);
   const unsubscribeMode = onState('mode-change', (mode) => {
@@ -1684,13 +2084,19 @@ export function renderComputer(host, {
       location: (location?.anchorKey != null ? { ...location, anchorExact: true } : location) || restore,
       panels: [...panelPins],
       railOwned: musicPanel.isOwned(),
+      playlistReturn,
     });
     controller.abort();
     if (jumpTimer !== null) clearTimeout(jumpTimer);
     jumpTimer = null;
     if (availabilityTimer !== null) stopAvailabilityInterval(availabilityTimer);
     availabilityTimer = null;
+    if (statusTimer != null) clearTimeout(statusTimer);
     doc.removeEventListener?.('keydown', onDocKeydown);
+    doc.removeEventListener?.('dragend', onDocDragEnd);
+    clearComputerDragPayload();
+    unbindSelection();
+    unsubscribePlaylists();
     doc.removeEventListener?.('pointerdown', onDocPointerDown, { capture: true });
     doc.removeEventListener?.('visibilitychange', onDocVisibilityChange);
     win?.removeEventListener?.('resize', placeFolders);
@@ -1753,6 +2159,10 @@ export function renderComputer(host, {
     if (!playing) return;
     musicPanel.stopFollowing();
     closeFolders(false);
+    if (preferences.kind === 'playlist') {
+      playlistReturn = null;
+      preferences.playlistId = '';
+    }
     clearTrail();
     setSearch('');
     if (playing.kind === 'video' || isAudioSnippet(playing) || isAudiobook(playing)) {

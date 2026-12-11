@@ -173,7 +173,7 @@ def _valid_peaks(value, buckets: int) -> list[float] | None:
         return None
     peaks = []
     for item in value:
-        if type(item) not in (int, float) or not math.isfinite(item) or not 0 <= item <= 1:
+        if type(item) not in (int, float) or not 0 <= item <= 1:
             return None
         peaks.append(float(item))
     return peaks
@@ -265,7 +265,7 @@ class ComputerWaveform:
             if len(raw) > _DISK_MAX_BYTES:
                 return None
             data = json.loads(raw.decode("ascii"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return None
         if not isinstance(data, dict) or data.get("version") != _DISK_VERSION:
             return None
@@ -283,8 +283,10 @@ class ComputerWaveform:
             fd, temporary = tempfile.mkstemp(prefix="wave-", suffix=".tmp", dir=self._disk)
             with os.fdopen(fd, "wb") as handle:
                 handle.write(json.dumps({"version": _DISK_VERSION, "peaks": peaks}).encode("ascii"))
-            os.replace(temporary, self._disk / _disk_name(key))
-            temporary = None
+            with self._lock:
+                if generation == self._generation and not self._cancel.is_set():
+                    os.replace(temporary, self._disk / _disk_name(key))
+                    temporary = None
         except OSError:
             pass
         finally:
@@ -294,7 +296,8 @@ class ComputerWaveform:
                 except OSError:
                     pass
 
-    def read(self, folders, identity: str, *, buckets: int = DEFAULT_BUCKETS, client_gone=lambda: False) -> list[float]:
+    def read(self, folders, identity: str, *, buckets: int = DEFAULT_BUCKETS, client_gone=lambda: False,
+             require_disk: bool = False) -> list[float]:
         if self._cancel.is_set():
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "COMPUTER_WAVEFORM_STOPPED", "The app is closing.", retryable=True)
         result = folders.library.entry_with_folder(identity)
@@ -322,7 +325,10 @@ class ComputerWaveform:
             cached = self._cache.get(key)
             if cached is not None:
                 self._cache.move_to_end(key)
-                return cached
+        if cached is not None:
+            if require_disk and self._disk_read(key) is None:
+                self._disk_write(key, cached, generation)
+            return cached
         stored = self._disk_read(key)
         if stored is not None:
             self._remember(key, stored)

@@ -4,6 +4,7 @@ import {
   episodeTitle, fileName, formatDetails, isAudiobook, movieCodec, movieResolution, videoTitle,
 } from './computer-catalog.js';
 import { loudnessFields } from './computer-levelling.js';
+import { cueTimingFields } from './cue-sheet.js';
 import { makeItem } from './item-model.js';
 import { applyComputerMoves, findBookResumeByFileIds, partResumeGeneration, readPartResume, rememberPartResume } from './part-resume.js';
 import { getCurrentItem, playItem, showComputerSelectionMessage, stopComputerQueueAfterSkip } from './player.js';
@@ -136,7 +137,8 @@ export function setComputerShuffle(enabled, { random = Math.random } = {}) {
     } else if (!next && queue.shuffled && queue.originalEntries?.length) {
       const current = queue.entries[queue.index];
       queue.entries = [...queue.originalEntries];
-      const restored = queue.entries.indexOf(current);
+      const restored = queue.entries.findIndex((entry) => entry === current
+        || (current?.playlistKey && entry.playlistKey === current.playlistKey));
       queue.index = restored >= 0 ? restored : 0;
       queue.shuffled = false;
       queueUpdated = true;
@@ -186,6 +188,7 @@ export function makeComputerItem(entry, { videoTitleSource } = {}) {
       ...(kind === 'Audiobook' && { bookKey: computerBookKey(entry) }),
       ...(kind === 'Episode' && { episodeTitle: episodeTitle(entry, { titleSource }) }),
       ...(chapters.length ? { chapters } : {}),
+      ...(cueTimingFields(entry) || {}),
     } },
   });
 }
@@ -579,7 +582,10 @@ export function reconcileComputerQueueEntries(entriesById) {
           queue.bookKey = computerBookKey(latest);
           if (list.length > 1) queue.regrouped = true;
         }
-        list[index] = latest;
+        const cue = cueTimingFields(entry);
+        list[index] = cue || entry.playlistKey
+          ? { ...latest, ...(cue || {}), ...(entry.playlistKey ? { playlistKey: entry.playlistKey } : {}) }
+          : latest;
         changed = true;
       }
     }
@@ -595,7 +601,11 @@ export function moveComputerQueueEntries(moves, entriesById) {
       if (!list) continue;
       for (const [index, entry] of list.entries()) {
         const id = destinations.get(entry.id);
-        if (id && id !== entry.id) list[index] = entriesById.get(id) ?? { ...entry, id };
+        if (id && id !== entry.id) {
+          const latest = entriesById.get(id);
+          list[index] = latest && !entry.playlistKey && !cueTimingFields(entry)
+            ? latest : { ...entry, ...latest, id };
+        }
       }
     }
     for (const [from, to] of destinations) {
@@ -608,11 +618,61 @@ export function moveComputerQueueEntries(moves, entriesById) {
   return destinations;
 }
 
+function cueStartOf(entry) {
+  if (entry?.cueStart == null) return null;
+  const start = Number(entry.cueStart);
+  return Number.isFinite(start) && start >= 0 ? start : null;
+}
+
+/** Display copy of a queue entry. Cue titles replace the file title while the queue keeps the original. */
+export function playbackEntry(entry) {
+  const cue = cueTimingFields(entry);
+  if (!entry || !cue) return entry;
+  return {
+    ...entry,
+    ...cue,
+    ...(cue.cueTitle ? { title: cue.cueTitle } : {}),
+    ...(cue.cuePerformer ? { artist: cue.cuePerformer } : {}),
+    ...(cue.cueTrack != null && cue.cueTrack !== '' ? { track: cue.cueTrack } : {}),
+  };
+}
+
+/**
+ * 'advance' when playback has reached cueEnd. Ignores a seek that has not
+ * landed yet, and a pregap boundary that is not actually after the start.
+ */
+export function computerCueAction(entry, currentTime, { seeking } = {}) {
+  if (entry?.cueEnd == null || seeking) return null;
+  const end = Number(entry.cueEnd);
+  const start = Number(entry.cueStart);
+  const time = Number(currentTime);
+  if (!Number.isFinite(end) || !Number.isFinite(time)) return null;
+  if (Number.isFinite(start) && end <= start) return null;
+  if (Number.isFinite(start) && time + 0.3 < start) return null;
+  if (time < end) return null;
+  return 'advance';
+}
+
+/** What to do when the playing cue slice ends. Null while the slice should keep playing. */
+export function advanceComputerCueQueue(queue, currentTime, options) {
+  const index = queue?.index ?? 0;
+  const entry = queue?.entries?.[index];
+  if (computerCueAction(entry, currentTime, options) !== 'advance') return null;
+  const next = queue.entries[index + 1];
+  if (!next) return { action: 'stop', index };
+  const startAt = cueStartOf(next);
+  if (next.id === entry.id && startAt != null) return { action: 'seek', index: index + 1, startAt };
+  return { action: 'advance', index: index + 1, ...(startAt != null ? { startAt } : {}) };
+}
+
 function playQueuedEntry(selection, { startAt, prepared, automatic = false, navigation } = {}) {
+  const entry = selection.entries[selection.index];
+  const view = playbackEntry(entry);
+  const at = Number.isFinite(startAt) && startAt >= 0 ? startAt : cueStartOf(entry);
   const options = { computerQueue: selection, automatic, navigation };
   if (prepared) options.prepared = prepared;
-  if (Number.isFinite(startAt) && startAt >= 0) options.startAt = startAt;
-  return selection.play(makeComputerItem(selection.entries[selection.index]), options);
+  if (at != null) options.startAt = at;
+  return selection.play(makeComputerItem(view), options);
 }
 
 export async function playComputerEntries(entries, startIndex, {

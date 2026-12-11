@@ -2485,17 +2485,24 @@ html, body {
 }
 .precache-badge[hidden],
 .precache-step[hidden] { display: none; }
+.precache-badge[data-state="pending"],
+.precache-badge[data-state="missing"] {
+  color: var(--text-dim);
+  background: var(--bg-elev-3);
+  border-color: var(--border);
+}
 .precache-badge[data-state="ready"] {
   color: #4ade80;
   background: rgba(74, 222, 128, 0.12);
   border-color: rgba(74, 222, 128, 0.32);
 }
-.precache-badge[data-state="installing"] {
+.precache-badge[data-state="active"],
+.precache-badge[data-state="installing"],
+.precache-badge[data-state="checking"] {
   color: var(--accent-strong);
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
 }
-.precache-badge[data-state="missing"],
 .precache-badge[data-state="error"] {
   color: var(--warm);
   background: color-mix(in srgb, var(--warm) 12%, var(--bg-elev-3));
@@ -2512,24 +2519,48 @@ html, body {
   color: var(--text);
   background: var(--bg-elev-2);
 }
+:root[data-theme='light'] .precache-badge[data-state="pending"],
+:root[data-theme='light'] .precache-badge[data-state="missing"] {
+  color: var(--text-dim);
+  background: var(--bg-elev-3);
+  border-color: var(--border);
+}
 :root[data-theme='light'] .precache-badge[data-state="ready"] {
   color: #157347;
   background: rgba(21, 115, 71, 0.10);
   border-color: rgba(21, 115, 71, 0.28);
 }
-:root[data-theme='light'] .precache-badge[data-state="missing"],
+:root[data-theme='light'] .precache-badge[data-state="active"],
+:root[data-theme='light'] .precache-badge[data-state="installing"],
+:root[data-theme='light'] .precache-badge[data-state="checking"] {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
 :root[data-theme='light'] .precache-badge[data-state="error"] {
   color: #9a5600;
   background: rgba(154, 86, 0, 0.10);
   border-color: rgba(154, 86, 0, 0.28);
 }
 @media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .precache-badge[data-state="pending"],
+  :root:not([data-theme]) .precache-badge[data-state="missing"] {
+    color: var(--text-dim);
+    background: var(--bg-elev-3);
+    border-color: var(--border);
+  }
   :root:not([data-theme]) .precache-badge[data-state="ready"] {
     color: #157347;
     background: rgba(21, 115, 71, 0.10);
     border-color: rgba(21, 115, 71, 0.28);
   }
-  :root:not([data-theme]) .precache-badge[data-state="missing"],
+  :root:not([data-theme]) .precache-badge[data-state="active"],
+  :root:not([data-theme]) .precache-badge[data-state="installing"],
+  :root:not([data-theme]) .precache-badge[data-state="checking"] {
+    color: var(--accent-strong);
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  }
   :root:not([data-theme]) .precache-badge[data-state="error"] {
     color: #9a5600;
     background: rgba(154, 86, 0, 0.10);

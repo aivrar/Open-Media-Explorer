@@ -25,13 +25,13 @@ test('Import playlist accepts a .pls file and sends its text unchanged to the ba
   const text = '[playlist]\nFile1=https://example.org/live\nTitle1=Live\n';
   await client.importPlaylistFile(new File([text], 'radio.pls'), 'radio', request);
   assert.deepEqual(sent, { name: 'radio.pls', text, default_type: 'radio' });
-  await assert.rejects(client.importPlaylistFile(new File(['x'], 'radio.asx'), 'tv', request), /Choose an \.m3u, \.m3u8, \.pls, \.xspf, \.json or \.csv file\./);
+  await assert.rejects(client.importPlaylistFile(new File(['x'], 'radio.asx'), 'tv', request), /Choose an \.m3u, \.m3u8, \.pls, \.xspf, \.json, \.csv or \.cue file\./);
 });
 
 test('the playlist wording names .pls wherever it names .m3u', async () => {
   const drop = await read('src/lib/playlist-drop.js');
-  assert.match(drop, /const PLAYLIST_NAME = \/\\\.\(m3u8\?\|pls\|xspf\|json\|csv\)\$\/i;/);
-  assert.match(drop, /Only \.m3u, \.m3u8, \.pls, \.xspf, \.json or \.csv playlist files can be dropped here\./);
+  assert.match(drop, /const PLAYLIST_NAME = \/\\\.\(m3u8\?\|pls\|xspf\|json\|csv\|cue\)\$\/i;/);
+  assert.match(drop, /Only \.m3u, \.m3u8, \.pls, \.xspf, \.json, \.csv or \.cue playlist files can be dropped here\./);
   const controls = await read('src/modes/library/personal-controls.js');
   // The short option fits the collapsed dropdown; the help text names the formats.
   assert.match(controls, /\['playlist', 'Online playlist'\]/);
