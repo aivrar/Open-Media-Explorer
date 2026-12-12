@@ -54,6 +54,41 @@ export function fmtTime(s) {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
+/** Player-bar clock, seek bar, and play icon while embedded MPV owns the video. */
+export function applyMpvTransport(elements, bar, snapshot, { scrubbing = false, scrubPosition = null } = {}) {
+  const snap = snapshot || {};
+  const playing = snap.playing === true && snap.paused !== true && snap.eof !== true;
+  const showPause = (snap.playing === true || snap.buffering === true) && snap.paused !== true && snap.eof !== true;
+  elements.iconPlay?.toggleAttribute('hidden', showPause);
+  elements.iconPause?.toggleAttribute('hidden', !showPause);
+  const action = showPause ? 'Pause' : 'Play';
+  if (elements.play) {
+    elements.play.hidden = false;
+    elements.play.disabled = false;
+    elements.play.title = action;
+    elements.play.setAttribute('aria-label', action);
+    elements.play.setAttribute('aria-pressed', playing ? 'true' : 'false');
+    if (snap.buffering === true) elements.play.setAttribute('aria-busy', 'true');
+    else elements.play.removeAttribute?.('aria-busy');
+  }
+  bar?.classList.toggle('is-connecting', snap.buffering === true);
+  const duration = Number(snap.duration);
+  const hasDuration = Number.isFinite(duration) && duration > 0;
+  const shown = scrubbing && Number.isFinite(Number(scrubPosition)) ? Number(scrubPosition) : Number(snap.position);
+  if (elements.time) elements.time.textContent = fmtTime(shown);
+  if (elements.dur) elements.dur.textContent = hasDuration ? fmtTime(duration) : '--:--';
+  if (elements.seek) {
+    elements.seek.classList.remove('is-no-length', 'is-live');
+    elements.dur?.classList.remove('is-no-length');
+    elements.seek.disabled = !hasDuration;
+    elements.seek.min = '0';
+    elements.seek.step = 'any';
+    if (hasDuration) elements.seek.max = String(duration);
+    if (!scrubbing && Number.isFinite(shown) && shown >= 0) elements.seek.value = String(shown);
+  }
+  return { playing };
+}
+
 const PLAYER_BAR_COLLAPSED_KEY = 'worldmedia.playerbar.collapsed';
 
 // The track menu owns its choices. Observe replacements (including late native

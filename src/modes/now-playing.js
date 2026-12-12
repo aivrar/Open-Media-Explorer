@@ -28,6 +28,7 @@ import {
   getCurrentPlaybackPosition, isComputerPlaybackConverted, isMediaAdvancing, isPlayerSilent, seekToPosition,
   beginSeekScrub, endSeekScrub,
 } from '../lib/player.js';
+import { isMpvPlaybackActive, subscribeMpvPlayback } from '../lib/mpv-playback.js';
 import { addBookBookmark, listBookBookmarks, onBookBookmarksChange, removeBookBookmark } from '../lib/book-bookmarks.js';
 import { onBookNotesChange, readBookNote } from '../lib/book-notes.js';
 import { listComputerBookExtras } from '../lib/computer-client.js';
@@ -2146,6 +2147,7 @@ export function mountNowPlaying(host, options = {}) {
     layout.hidden = v.empty;
     syncMeter();
     if (v.empty) {
+      root.classList.remove('is-mpv-video');
       syncPicture(null);
       syncBest(null);
       syncWiki(null);
@@ -2171,6 +2173,7 @@ export function mountNowPlaying(host, options = {}) {
     art.classList.toggle('is-logo', v.logo);
     art.classList.toggle('is-book-cover', Boolean(v.bookCover));
     art.classList.toggle('is-video-poster', Boolean(v.videoPoster));
+    root.classList.toggle('is-mpv-video', Boolean(v.videoPoster) && isMpvPlaybackActive());
     renderSong(v.song);
     setText(detailsHeading, isComputerItem(item) ? 'File details' : isWebBookmarkItem(item) ? 'Web details' : NOW_PLAYING_TEXT.detailsHeading);
     renderFacts(v.rows);
@@ -2316,6 +2319,7 @@ export function mountNowPlaying(host, options = {}) {
   }
   stops.push(onComputerShuffleChange(syncShuffleBadge));
   on('current-item', refreshStation);
+  stops.push(subscribeMpvPlayback(() => { if (!destroyed) render(); }));
   on('playing-change', render);
   on(PLAYER_SILENT_CHANGE, syncMeter);
   on('loudness-change', (enabled) => {

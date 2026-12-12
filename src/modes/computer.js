@@ -1105,6 +1105,7 @@ export function renderComputer(host, {
           && queue.entries[queue.index]?.playlistKey === entry.playlistKey;
       },
       bindDrop,
+      acceptsDrop: computerDropAccepted,
       onPlay(playlist, entries, index) {
         if (!entries?.[index]) return undefined;
         return playFrom(entries, index, undefined, { kind: 'playlist', key: playlist.id, label: playlist.name });

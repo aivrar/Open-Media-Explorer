@@ -6,6 +6,7 @@ import { computerLibrary } from './lib/computer-library.js';
 import { setArtworkPlaybackPriority } from './lib/artwork.js';
 import { SOURCE_IDS } from './lib/sources.js';
 import { initPlayer, getCurrentItem, getAudioSignal, getNowPlaying, isMediaAdvancing } from './lib/player.js';
+import { refreshMpvStatus } from './lib/mpv-client.js';
 import { bindPlayerBarFit } from './lib/player-bar-fit.js';
 import { bindPlayerLocate } from './lib/player-locate.js';
 import { initPlayerMeter } from './lib/player-meter.js';
@@ -255,6 +256,7 @@ async function boot() {
   if (getState().settings.nowPlayingSurprise) saveSettings({ nowPlayingSurprise: false });
   initializeStationImages().catch(() => {});
   initPlayer();
+  refreshMpvStatus().catch(() => {});
   bindPlayerBarFit(document.getElementById('player-bar'));
   // How long the loaded item has played, for the Now Playing tab (two
   // numbers kept on the player's events; nothing runs on its own).

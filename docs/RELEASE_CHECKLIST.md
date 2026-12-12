@@ -3,14 +3,17 @@
 Record date, commit, operator, commands, result, artifact SHA-256, and any
 expected upstream outage for every checked release.
 
-## Current release: v0.2.50 (2026-12-11)
+## Current release: v0.2.51 (2026-12-11)
 
-See [the v0.2.50 release notes](RELEASE_NOTES_0.2.50.md) for what changed.
-This release fixes an Issue #10 hover highlight: Ctrl/Shift-selected
-rows in Computer tables (Songs, Favorites, Playlists, Videos,
-Audiobooks, and Folder trees) show their full selection highlight
-immediately while the pointer is still on the row.
+See [the v0.2.51 release notes](RELEASE_NOTES_0.2.51.md) for what changed.
+This release adds an optional embedded MPV video engine for local videos
+(Discussion #9): **Install MPV** / **Cancel** / **Remove** under FFmpeg,
+SHA-256-verified official Windows builds, in-window hardware-decoded
+playback, and automatic fallback to built-in playback. Playlist
+reordering (Issue #10) shows only the horizontal insertion line, and
+external or `.cue` drops highlight only the inner track list.
 Previous releases include
+[v0.2.50](RELEASE_NOTES_0.2.50.md),
 [v0.2.49](RELEASE_NOTES_0.2.49.md),
 [v0.2.48](RELEASE_NOTES_0.2.48.md),
 [v0.2.47](RELEASE_NOTES_0.2.47.md),

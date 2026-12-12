@@ -707,9 +707,12 @@ color as **Music**, **Videos**, **Audiobooks**, and **Favorites**, including
 on Studio - Amber & Teal.
 
 Dragging a track, or several selected tracks, inside the open playlist moves
-those rows to the line under the pointer. Several cue slices from the same
-audio file move together. A drag that starts outside the playlist still adds
-tracks at the end. **Ctrl+Click**, **Meta+Click**, and **Shift+Click** select
+those rows to the line under the pointer. That reorder shows only the
+horizontal insertion line. The Playlists panel and its header stay
+unoutlined. Several cue slices from the same audio file move together. A drag
+that starts outside the playlist still adds tracks at the end, and highlights
+only the inner track list, with rounded corners, including when the drop is a
+`.cue` file. **Ctrl+Click**, **Meta+Click**, and **Shift+Click** select
 cleanly. Click **x** on a selected row, click **Remove selected (N)** in the
 header when two or more tracks are selected, or press **Delete** or
 **Backspace** to remove every highlighted track. **Delete** and **Backspace**
@@ -773,6 +776,20 @@ available. The app can rebuild the timeline for DVD VOB files with restarting
 timestamps, for the true length and exact seeking. Use an existing capable
 FFmpeg pair or confirm the install in Settings.
 [FFmpeg management](04-playback-eq-downloads-recording.md#ffmpeg-management)
+
+An optional **MPV video engine** sits directly under FFmpeg in **Settings**.
+**Install MPV**, **Cancel**, and **Remove** manage the add-on, into a
+**Portable** folder beside the app or a **User folder**. The download is the
+official Windows x86_64 build, checked with SHA-256 before it is unpacked.
+**Use MPV for local videos** (`settings.useMpvForLocalVideo`) is on by
+default when MPV is installed, and the choice is kept across restarts and
+profile backups. Local video then plays inside the window: hardware decoding
+for MKV, HEVC, 10-bit, AV1, AVI, and DTS, AC3, or FLAC audio, instant
+scrubbing, audio-track and subtitle switching (ASS, SRT, PGS, and VTT,
+embedded or sidecar), resume bookmarks, and double-click fullscreen. Overlays,
+dialogs, and other tabs hide that window and return keyboard focus. When MPV
+is off, not installed, or you are in a plain browser, playback uses the
+built-in player instead.
 
 Open **Subtitles** in the player bar to choose text subtitles. The app reads
 .srt, .vtt and .ass files beside the film or in a **Subs** folder, embedded

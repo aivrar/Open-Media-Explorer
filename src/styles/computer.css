@@ -1650,10 +1650,15 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 
 .computer-playlist-pill.is-drop-target,
 .computer-playlist-add.is-drop-target,
-.computer-playlist-view.is-drop-target,
 .computer-kinds > .chip.is-drop-target {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.computer-playlist-view > .computer-viewport.is-drop-target {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 8px;
 }
 
 .computer-playlist-view {

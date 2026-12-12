@@ -3,7 +3,7 @@
  */
 
 import {
-  getState, saveSettings, setShowExplicitContent, setSourceEnabled, clearCache, subscribe,
+  getState, emit, saveSettings, setShowExplicitContent, setSourceEnabled, clearCache, subscribe,
   LIBRARY_CARD_SIZES, LIBRARY_CARD_SIZE_LABELS, normalizeLibraryCardSize,
 } from './state.js';
 import { loudnessStatus, manualLoudness } from './loudness-schedule.js';
@@ -45,6 +45,9 @@ import {
   saveServerPort,
   startFfmpegInstall,
 } from './ffmpeg-client.js';
+import {
+  cancelMpvInstall, getCachedMpvStatus, refreshMpvStatus, startMpvInstall, uninstallMpv,
+} from './mpv-client.js';
 
 const BEST_STREAM_DESCRIPTIONS = {
   listed: 'starts with the best listed stream and tries the next if it fails or is slow to start.',
@@ -52,7 +55,180 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.50';
+const VERSION = '0.2.51';
+
+export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
+export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
+
+export function mpvSettingsSectionHtml() {
+  return `
+        <section data-mpv-section>
+          <h3>MPV video engine (optional add-on)</h3>
+          <div class="tool-card">
+            <div class="tool-card-head">
+              <div>
+                <label>MPV video engine</label>
+                <span class="description" data-mpv-summary>Checking for MPV...</span>
+              </div>
+              <span class="tool-status" data-mpv-state role="status" aria-live="polite">Checking</span>
+            </div>
+            <div class="tool-detail" data-mpv-detail></div>
+            <div class="tool-progress" data-mpv-progress hidden>
+              <span data-mpv-progress-bar></span>
+            </div>
+            <p class="tool-disclosure">
+              Install downloads the official Windows x86_64 mpv build
+              (shinchiro/mpv-winbuild-cmake) into the selected destination.
+              Remove only deletes a copy this app installed.
+            </p>
+            <div class="tool-actions">
+              <select data-mpv-destination aria-label="MPV installation destination">
+                <option value="portable">Portable - next to this app</option>
+                <option value="user">User folder</option>
+              </select>
+              <button class="btn btn-primary" type="button" data-act="mpv-install">Install MPV</button>
+              <button class="btn" type="button" data-act="mpv-cancel" hidden>Cancel</button>
+              <button class="btn btn-danger" type="button" data-act="mpv-remove">Remove</button>
+            </div>
+            <span class="description" data-mpv-note hidden>${MPV_DESKTOP_NOTE}</span>
+          </div>
+          <div class="row">
+            <div>
+              <label for="settings-use-mpv">Use MPV for local videos</label>
+              <span class="description">${MPV_LOCAL_VIDEO_HINT}</span>
+            </div>
+            <input id="settings-use-mpv" type="checkbox" class="switch" data-field="useMpvForLocalVideo" />
+          </div>
+        </section>`;
+}
+
+export function bindMpvSection(root, { isDisposed: parentDisposed = () => false } = {}) {
+  const listeners = new AbortController();
+  const isDisposed = () => listeners.signal.aborted || parentDisposed();
+  const summary = root.querySelector('[data-mpv-summary]');
+  const stateLabel = root.querySelector('[data-mpv-state]');
+  const detail = root.querySelector('[data-mpv-detail]');
+  const progress = root.querySelector('[data-mpv-progress]');
+  const progressBar = root.querySelector('[data-mpv-progress-bar]');
+  const destination = root.querySelector('[data-mpv-destination]');
+  const installButton = root.querySelector('[data-act="mpv-install"]');
+  const cancelButton = root.querySelector('[data-act="mpv-cancel"]');
+  const removeButton = root.querySelector('[data-act="mpv-remove"]');
+  const note = root.querySelector('[data-mpv-note]');
+  const toggle = root.querySelector('input[data-field="useMpvForLocalVideo"]');
+  if (!stateLabel || !installButton || !toggle) return { destroy() {} };
+  let timer = 0;
+  let last = null;
+
+  function percent(status) {
+    return Math.max(0, Math.min(100, Math.round((Number(status?.progress) || 0) * 100)));
+  }
+
+  function render(status) {
+    if (isDisposed()) return;
+    last = status;
+    const installing = status?.state === 'installing';
+    const failed = status?.state === 'error';
+    let label = 'MPV not installed';
+    let badge = 'missing';
+    if (installing) {
+      label = `Installing MPV (${percent(status)}%)...`;
+      badge = 'installing';
+    } else if (status?.state === 'ready') {
+      label = status.version ? `MPV installed (${status.version})` : 'MPV installed';
+      badge = 'ready';
+    } else if (failed) {
+      label = status.error?.message || status.actionable_reason || 'MPV could not be installed.';
+      badge = 'error';
+    }
+    stateLabel.textContent = label;
+    stateLabel.dataset.state = badge;
+    if (summary) {
+      summary.textContent = status?.state === 'ready'
+        ? 'MPV is ready for local video.'
+        : (installing ? 'Downloading the official Windows x86_64 build.' : label);
+    }
+    if (detail) detail.textContent = [status?.version, status?.mpv_path].filter(Boolean).join(' | ');
+    if (progress) progress.hidden = !installing;
+    if (progressBar) progressBar.style.width = `${percent(status)}%`;
+    installButton.disabled = installing;
+    if (destination) destination.disabled = installing;
+    if (cancelButton) cancelButton.hidden = !installing;
+    if (removeButton) removeButton.disabled = installing || status?.managed !== true || status?.state !== 'ready';
+    if (note) note.hidden = status?.embedded_supported !== false;
+    if (installing) schedule();
+  }
+
+  function renderError(error) {
+    if (isDisposed()) return;
+    stateLabel.textContent = error?.message || 'MPV status could not be checked.';
+    stateLabel.dataset.state = 'error';
+    if (summary) summary.textContent = stateLabel.textContent;
+    if (progress) progress.hidden = true;
+  }
+
+  async function refresh() {
+    clearTimeout(timer);
+    timer = 0;
+    try {
+      const status = await refreshMpvStatus();
+      if (!isDisposed()) render(status);
+    } catch (error) {
+      const cached = getCachedMpvStatus();
+      if (!isDisposed()) {
+        if (cached) render(cached);
+        else renderError(error);
+      }
+    }
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (!isDisposed()) timer = setTimeout(refresh, 750);
+  }
+
+  async function run(action) {
+    installButton.disabled = true;
+    if (cancelButton) cancelButton.disabled = true;
+    if (removeButton) removeButton.disabled = true;
+    try {
+      await action();
+      await refresh();
+    } catch (error) {
+      if (!isDisposed()) renderError(error);
+    } finally {
+      if (isDisposed()) return;
+      const installing = last?.state === 'installing';
+      installButton.disabled = installing;
+      if (destination) destination.disabled = installing;
+      if (cancelButton) cancelButton.disabled = false;
+      if (removeButton) removeButton.disabled = installing || last?.managed !== true || last?.state !== 'ready';
+    }
+  }
+
+  toggle.checked = getState().settings.useMpvForLocalVideo !== false;
+  toggle.addEventListener('change', () => saveSettings({ useMpvForLocalVideo: toggle.checked }), { signal: listeners.signal });
+  installButton.addEventListener('click', () => {
+    const where = destination?.value === 'user' ? 'user' : 'portable';
+    run(() => startMpvInstall(where));
+  }, { signal: listeners.signal });
+  cancelButton?.addEventListener('click', () => run(() => cancelMpvInstall()), { signal: listeners.signal });
+  removeButton?.addEventListener('click', () => {
+    if (last?.managed !== true) return;
+    run(async () => {
+      await uninstallMpv(last.source);
+      emit('mpv-removed');
+    });
+  }, { signal: listeners.signal });
+  refresh();
+  return {
+    destroy() {
+      listeners.abort();
+      clearTimeout(timer);
+      timer = 0;
+    },
+  };
+}
 
 function buildModal() {
   const state = getState();
@@ -308,6 +484,7 @@ function buildModal() {
             <span class="description" data-ffmpeg-destination-note></span>
           </div>
         </section>
+        ${mpvSettingsSectionHtml()}
         <section>
           <h3>Sources</h3>
           ${SOURCES.map((s) => `
@@ -650,6 +827,7 @@ function buildModal() {
   let lastToolStatus = null;
   let precacheControl = null;
   let disposed = false;
+  const mpvSection = bindMpvSection(root, { isDisposed: () => disposed });
 
   function selectedDestination() { return destination.value; }
 
@@ -1006,6 +1184,7 @@ function buildModal() {
     updateCheck.destroy();
     precacheControl.destroy();
     window.clearTimeout(ffmpegTimer);
+    mpvSection.destroy();
     unsubscribeTunerVisualizer?.();
     unsubscribeTabControls();
     unsubscribeLevelling();

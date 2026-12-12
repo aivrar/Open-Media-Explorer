@@ -10,6 +10,7 @@
  */
 
 import { getState, setCurrentItem, emit, persistFavoriteMetadata } from './state.js';
+import { isMpvPlaybackActive } from './mpv-playback.js';
 import { isComputerItem, rekeyComputerItem } from './item-model.js';
 import {
   computerHlsToken, computerMediaToken, keepComputerMedia, measureComputerLoudness, openComputerMedia,
@@ -676,6 +677,7 @@ export function createPlayerComputer(ctx) {
   }
 
   async function openComputerSource(item, token, recovery, convert) {
+    if (isMpvPlaybackActive()) return;
     const controller = new AbortController();
     shared.resolutionController = controller;
     const { session, change } = recovery ?? {};

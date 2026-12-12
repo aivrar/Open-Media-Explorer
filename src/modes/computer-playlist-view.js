@@ -295,7 +295,13 @@ export function mountComputerPlaylist(host, hooks) {
   }
   root.addEventListener('keydown', onPlaylistKeydown);
 
-  hooks.bindDrop(root, (event) => hooks.onDrop?.(event, current));
+  hooks.bindDrop(table.viewport, (event) => {
+    if (samePlaylist(hooks.readPayload?.(event))) return;
+    hooks.onDrop?.(event, current);
+  }, (event) => {
+    if (samePlaylist(hooks.readPayload?.(event))) return false;
+    return hooks.acceptsDrop ? hooks.acceptsDrop(event) : true;
+  });
 
   return {
     viewport: table.viewport,

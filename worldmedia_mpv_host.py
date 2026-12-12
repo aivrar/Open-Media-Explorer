@@ -1,0 +1,1010 @@
+"""Embedded mpv video surface for the native WinForms window.
+
+The host owns a borderless black child Panel. Its HWND is the ``--wid`` mpv
+draws into. The panel stays hidden until playback is actually on screen, so
+HTML modals, menus, Settings, and other tabs are never covered.
+
+Headless and plain-browser sessions have no WinForms form. ``embedded_supported``
+is then false and playback routes fail cleanly instead of opening a window.
+
+Media paths are never taken from an HTTP body. ``load_computer_file`` resolves
+a Computer library id, checks the folder, and only then asks mpv to open that
+file plus sidecar subtitles discovered inside the same folder.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import threading
+from http import HTTPStatus
+from pathlib import Path
+
+from worldmedia_computer import _disk_path
+from worldmedia_computer_library import VIDEO_EXTENSIONS
+from worldmedia_computer_subtitles import sidecar_subtitles
+from worldmedia_mpv_player import (
+    MAX_SUBTITLES,
+    SUBTITLE_SUFFIXES,
+    MpvPlayer,
+    MpvPlayerError,
+    validate_local_file,
+)
+from worldmedia_security import ApiError
+
+
+_ITEM_ID = re.compile(r"[0-9a-fA-F]{24}\Z")
+_MAX_CSS_PIXELS = 100_000.0
+_MIN_DPR = 0.5
+_MAX_DPR = 4.0
+_MIN_VISIBLE_CSS = 2.0
+_PLAYER_CONFLICT = {"MPV_MISSING", "MPV_SPAWN_FAILED", "NOT_RUNNING"}
+_CONTROL_FIELDS = {
+    "play": frozenset(),
+    "pause": frozenset(),
+    "toggle_pause": frozenset(),
+    "stop": frozenset(),
+    "seek": frozenset({"seconds"}),
+    "volume": frozenset({"value"}),
+    "mute": frozenset({"muted"}),
+    "speed": frozenset({"speed"}),
+    "audio_track": frozenset({"id"}),
+    "sub_track": frozenset({"id"}),
+    "bounds": frozenset({"left", "top", "width", "height", "dpr", "visible", "viewport_w", "viewport_h"}),
+}
+
+
+def create_video_panel():
+    """Borderless black WinForms panel. Imported only when a native form exists."""
+
+    import clr
+
+    clr.AddReference("System.Windows.Forms")
+    clr.AddReference("System.Drawing")
+    from System.Drawing import Color
+    from System.Windows.Forms import BorderStyle, Panel
+
+    panel = Panel()
+    panel.BackColor = Color.Black
+    # BorderStyle.None is a Python keyword, so the enum member is looked up by name.
+    panel.BorderStyle = getattr(BorderStyle, "None")
+    panel.Visible = False
+    panel.TabStop = False
+    return panel
+
+
+def scale_css_rect(
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    dpr: float,
+    client_w: int | None,
+    client_h: int | None,
+    viewport_w=None, viewport_h=None,
+) -> tuple[int, int, int, int]:
+    """Convert CSS pixels to WinForms client pixels.
+
+    Under PerMonitorV2 the form client is in physical pixels. ``dpr`` is the
+    same scale the browser host derives from ``ClientSize / viewport``: one
+    CSS pixel becomes ``dpr`` physical pixels, then the rect is clamped inside
+    the client area.
+    """
+
+    sx = client_w / viewport_w if client_w and viewport_w else dpr
+    sy = client_h / viewport_h if client_h and viewport_h else dpr
+    px_x = max(0, int(round(left * sx)))
+    px_y = max(0, int(round(top * sy)))
+    px_w = max(1, int(round(width * sx)))
+    px_h = max(1, int(round(height * sy)))
+    if client_w is not None and client_h is not None:
+        px_w = max(1, min(int(client_w) - px_x, px_w))
+        px_h = max(1, min(int(client_h) - px_y, px_h))
+    return px_x, px_y, px_w, px_h
+
+
+def _client_pixels(form) -> tuple[int, int] | None:
+    client = getattr(form, "ClientSize", None)
+    if client is None:
+        return None
+    try:
+        width = int(client.Width)
+        height = int(client.Height)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    if width < 1 or height < 1:
+        return None
+    return width, height
+
+
+def _assign_bounds(panel, x: int, y: int, width: int, height: int) -> None:
+    try:
+        from System.Drawing import Rectangle
+
+        panel.Bounds = Rectangle(int(x), int(y), int(width), int(height))
+        return
+    except Exception:
+        panel.Bounds = (int(x), int(y), int(width), int(height))
+
+
+def _finite(value: object, message: str, code: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ApiError(HTTPStatus.BAD_REQUEST, code, message)
+    try:
+        number = float(value)
+    except OverflowError as error:
+        raise ApiError(HTTPStatus.BAD_REQUEST, code, message) from error
+    if not math.isfinite(number):
+        raise ApiError(HTTPStatus.BAD_REQUEST, code, message)
+    return number
+
+
+def _bounds_number(value: object, label: str) -> float:
+    number = _finite(value, f"{label} is invalid.", "INVALID_BOUNDS")
+    if abs(number) > _MAX_CSS_PIXELS:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", f"{label} is invalid.")
+    return number
+
+
+def _require_track(value: object, *, allow_off: bool):
+    if allow_off and value is False:
+        return False
+    if isinstance(value, str):
+        text = value.strip()
+        if allow_off and text.lower() == "no":
+            return "no"
+        if re.fullmatch(r"[0-9]{1,10}", text):
+            value = int(text)
+    if type(value) is not int or not 0 < value <= 0x7fffffff:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Track id is invalid.")
+    return value
+
+
+class MpvVideoHost:
+    """Child-panel HWND host plus the authenticated playback commands."""
+
+    def __init__(self, mpv_manager, player: MpvPlayer | None = None, panel_factory=None) -> None:
+        self._manager = mpv_manager
+        self._player = player if player is not None else MpvPlayer(executable_provider=mpv_manager.mpv_executable)
+        self._panel_factory = panel_factory or create_video_panel
+        self.operation_lock = threading.RLock()
+        self._lock = threading.RLock()
+        self._window = None
+        self._form = None
+        self._panel = None
+        self._wid: int | None = None
+        self._visible = False
+        self._want_visible = False
+        self._suspended_for_minimize = False
+        self._last_css = None
+        self._item_id: str | None = None
+        self._click_seq = 0
+        self._dblclick_seq = 0
+        self._click_token = 0
+        self._click_timer: threading.Timer | None = None
+        self._double_click_seconds = 0.5
+        self._native_fullscreen_seq = None
+        self._shown_hooked = False
+        self._closing = False
+        self._disposed = False
+
+    @property
+    def embedded_supported(self) -> bool:
+        with self._lock:
+            panel = self._panel
+            form = self._form
+            wid = self._wid
+            closed = self._disposed or self._closing
+        if closed or panel is None or form is None or not isinstance(wid, int) or wid <= 0:
+            return False
+        try:
+            if getattr(form, "IsDisposed", False) or getattr(form, "Disposing", False):
+                return False
+            if getattr(panel, "IsDisposed", False):
+                return False
+        except Exception:
+            return False
+        return True
+
+    def attach(self, window) -> None:
+        """Remember the pywebview window and create the panel when its form exists.
+
+        ``create_window`` returns before the WinForms form exists, so a failed
+        first attempt is normal. The shown event and the next playback request
+        create the panel on the UI thread once the form is alive.
+        """
+
+        self._window = window
+        if not self._shown_hooked:
+            shown = getattr(getattr(window, "events", None), "shown", None)
+            if shown is not None:
+                try:
+                    shown += self._on_window_shown
+                    self._shown_hooked = True
+                except Exception:
+                    pass
+        try:
+            self.ensure_panel()
+        except Exception:
+            return
+
+    def _on_window_shown(self, *_args) -> None:
+        try:
+            self.ensure_panel()
+        except Exception:
+            return
+
+    def ensure_panel(self) -> bool:
+        if self.embedded_supported:
+            return True
+        with self._lock:
+            if self._disposed or self._closing:
+                return False
+        try:
+            self._run_on_ui(self._create_panel_on_ui, wait=True, timeout=5.0)
+        except Exception:
+            return False
+        return self.embedded_supported
+
+    def set_bounds(
+        self,
+        left: object,
+        top: object,
+        width: object,
+        height: object,
+        *,
+        dpr: object = 1.0,
+        visible: object = True,
+        viewport_w=None, viewport_h=None,
+    ) -> dict:
+        parsed = self._validate_bounds(left, top, width, height, dpr, visible, viewport_w, viewport_h)
+        if parsed[5]:
+            self.ensure_panel()
+            if not self.embedded_supported:
+                raise ApiError(
+                    HTTPStatus.CONFLICT,
+                    "MPV_HOST_UNAVAILABLE",
+                    "Embedded mpv is only available in the desktop window.",
+                )
+        self._ui(lambda: self._apply_bounds_on_ui(*parsed))
+        return self.status()
+
+    def load_computer_file(
+        self,
+        computer_folders,
+        item_id: object,
+        *,
+        start_seconds: object = 0.0,
+        paused: object = False,
+        volume: object = None,
+        muted: object = None,
+        bounds: object = None,
+    ) -> dict:
+        parsed_bounds = None
+        if bounds is not None:
+            parsed_bounds = self._parse_bounds_mapping(bounds)
+        start = _finite(start_seconds, "Start position is invalid.", "INVALID_ARGUMENT")
+        if start < 0:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Start position is invalid.")
+        if not isinstance(paused, bool):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Pause flag is invalid.")
+        volume_value = None if volume is None else self._volume_value(volume)
+        muted_value = None if muted is None else self._mute_value(muted)
+        entry_id, media, subtitles = self._resolve_video(computer_folders, item_id)
+        self._require_executable()
+        self.ensure_panel()
+        if not self.embedded_supported:
+            raise ApiError(
+                HTTPStatus.CONFLICT,
+                "MPV_HOST_UNAVAILABLE",
+                "Embedded mpv is only available in the desktop window.",
+            )
+        wid = self._wid
+        self._cancel_click_timer()
+        if not wid or self._closing:
+            raise ApiError(HTTPStatus.CONFLICT, "MPV_HOST_UNAVAILABLE", "The video window is closing.")
+        self._call_player(lambda: self._player.ensure_started(wid=wid))
+        self._call_player(lambda: self._player.load(
+            media,
+            start_seconds=start,
+            paused=paused,
+            volume=volume_value,
+            muted=muted_value,
+            external_subtitles=subtitles,
+        ))
+        with self._lock:
+            self._item_id = entry_id
+        if parsed_bounds is not None:
+            self._ui(lambda: self._apply_bounds_on_ui(*parsed_bounds))
+        return self.status()
+
+    def control(self, action: object, **params) -> dict:
+        if not isinstance(action, str):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_MPV_ACTION", "Unknown mpv action.")
+        name = action.strip().lower()
+        allowed = _CONTROL_FIELDS.get(name)
+        if allowed is None:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_MPV_ACTION", "Unknown mpv action.")
+        if set(params) - allowed:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "UNEXPECTED_FIELDS", "mpv control contains unsupported fields.")
+        if name == "play":
+            self._call_player(self._player.play)
+        elif name == "pause":
+            self._call_player(self._player.pause)
+        elif name == "toggle_pause":
+            self._toggle_playback()
+        elif name == "stop":
+            try:
+                try:
+                    self._player.stop()
+                except MpvPlayerError as error:
+                    if error.code != "NOT_RUNNING":
+                        raise
+            finally:
+                self._cancel_click_timer()
+                self._hide_playback()
+                with self._lock:
+                    self._item_id = None
+        elif name == "seek":
+            if "seconds" not in params:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Seek position is invalid.")
+            seconds = _finite(params["seconds"], "Seek position is invalid.", "INVALID_ARGUMENT")
+            if seconds < 0:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Seek position is invalid.")
+            self._call_player(lambda: self._player.seek(seconds))
+        elif name == "volume":
+            if "value" not in params:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Volume is invalid.")
+            value = self._volume_value(params["value"])
+            self._call_player(lambda: self._player.set_volume(value))
+        elif name == "mute":
+            if "muted" not in params:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Mute flag is invalid.")
+            muted = self._mute_value(params["muted"])
+            self._call_player(lambda: self._player.set_mute(muted))
+        elif name == "speed":
+            if "speed" not in params:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Speed is invalid.")
+            speed = _finite(params["speed"], "Speed is invalid.", "INVALID_ARGUMENT")
+            if speed < 0.25 or speed > 4.0:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Speed is invalid.")
+            self._call_player(lambda: self._player.set_speed(speed))
+        elif name == "audio_track":
+            if "id" not in params:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Track id is invalid.")
+            track_id = _require_track(params["id"], allow_off=False)
+            self._call_player(lambda: self._player.set_audio_track(track_id))
+        elif name == "sub_track":
+            if "id" not in params:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Track id is invalid.")
+            track_id = _require_track(params["id"], allow_off=True)
+            self._call_player(lambda: self._player.set_subtitle_track(track_id))
+        else:
+            return self._control_bounds(params)
+        return self.status()
+
+    def status(self) -> dict:
+        try:
+            data = dict(self._player.state())
+        except Exception:
+            data = {"running": False, "error": "mpv status is unavailable."}
+        with self._lock:
+            item_id = self._item_id
+            visible = self._visible
+            dblclick_seq = self._dblclick_seq
+            click_seq = self._click_seq
+            native_fullscreen_seq = self._native_fullscreen_seq
+        embedded = bool(self.embedded_supported)
+        data["embedded_supported"] = embedded
+        data["visible"] = bool(visible) and embedded
+        data["item_id"] = item_id
+        data["dblclick_seq"] = dblclick_seq
+        data["click_seq"] = click_seq
+        data["native_fullscreen_seq"] = native_fullscreen_seq
+        return data
+
+    def hide_for_minimize(self) -> None:
+        """Hide the native surface while the desktop window is minimized."""
+
+        with self._lock:
+            self._suspended_for_minimize = True
+        self._ui(self._hide_panel_on_ui)
+
+    def restore_after_minimize(self) -> None:
+        with self._lock:
+            resume = self._suspended_for_minimize and self._want_visible and not self._closing and not self._disposed
+            self._suspended_for_minimize = False
+            saved = self._last_css
+        if not resume or saved is None:
+            return
+        self._ui(lambda: self._apply_bounds_on_ui(*saved))
+
+    def release_player(self) -> None:
+        """Quit mpv.exe before a managed install is deleted, and hide the panel."""
+
+        self._cancel_click_timer()
+        if not self._shutdown_player():
+            raise ApiError(HTTPStatus.CONFLICT, "MPV_EXIT_TIMEOUT", "mpv did not exit.")
+        self._hide_playback()
+        with self._lock:
+            self._item_id = None
+
+    def begin_close_on_ui(self) -> None:
+        """Hide and dispose the panel from the WinForms close event.
+
+        The mpv process is stopped on a background thread so the UI thread
+        does not wait on the pipe. ``shutdown`` joins that work later.
+        """
+
+        with self._lock:
+            self._closing = True
+            self._want_visible = False
+            self._suspended_for_minimize = False
+        self._cancel_click_timer()
+        try:
+            invoke_required = False
+            form = self._form if self._form is not None else self._get_form()
+            if form is not None:
+                invoke_required = bool(getattr(form, "InvokeRequired", False))
+        except Exception:
+            invoke_required = False
+            form = None
+        if invoke_required:
+            try:
+                self._begin_invoke(form, self._dispose_panel_on_ui)
+            except Exception:
+                pass  # Form disposal owns the remaining child controls.
+        else:
+            self._dispose_panel_on_ui()
+        threading.Thread(target=self._shutdown_player, name="worldmedia-mpv-close", daemon=True).start()
+
+    def shutdown(self, timeout: float = 2.0) -> bool:
+        """Stop mpv and dispose the panel. Safe to call more than once."""
+
+        with self._lock:
+            self._closing = True
+            self._want_visible = False
+        self._cancel_click_timer()
+        if self._shown_hooked:
+            try:
+                self._window.events.shown -= self._on_window_shown
+            except Exception:
+                pass  # The window may already have torn down its events.
+            self._shown_hooked = False
+        stopped = self._shutdown_player()
+        ui_timeout = min(1.0, max(0.05, float(timeout)))
+        form = self._get_form()
+        if form is not None:
+            try:
+                self._run_on_ui(self._dispose_panel_on_ui, wait=True, timeout=ui_timeout)
+            except Exception:
+                stopped = False
+        with self._lock:
+            self._disposed = True
+            self._window = None
+            self._form = None
+            self._item_id = None
+            self._visible = False
+        return stopped
+
+    def _control_bounds(self, params: dict) -> dict:
+        required = {"left", "top", "width", "height"}
+        if not required.issubset(params):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", "Bounds are invalid.")
+        return self.set_bounds(
+            params["left"],
+            params["top"],
+            params["width"],
+            params["height"],
+            dpr=params.get("dpr", 1.0),
+            visible=params.get("visible", True),
+            viewport_w=params.get("viewport_w"), viewport_h=params.get("viewport_h"),
+        )
+
+    def _parse_bounds_mapping(self, bounds: object) -> tuple:
+        if not isinstance(bounds, dict):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", "Bounds are invalid.")
+        allowed = _CONTROL_FIELDS["bounds"]
+        if set(bounds) - allowed or not {"left", "top", "width", "height"}.issubset(bounds):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", "Bounds are invalid.")
+        return self._validate_bounds(
+            bounds["left"],
+            bounds["top"],
+            bounds["width"],
+            bounds["height"],
+            bounds.get("dpr", 1.0),
+            bounds.get("visible", True), bounds.get("viewport_w"), bounds.get("viewport_h"),
+        )
+
+    def _validate_bounds(
+        self,
+        left: object,
+        top: object,
+        width: object,
+        height: object,
+        dpr: object,
+        visible: object,
+        viewport_w=None, viewport_h=None,
+    ) -> tuple:
+        if not isinstance(visible, bool):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", "Visibility is invalid.")
+        css_left = _bounds_number(left, "Left")
+        css_top = _bounds_number(top, "Top")
+        css_width = _bounds_number(width, "Width")
+        css_height = _bounds_number(height, "Height")
+        css_dpr = _bounds_number(dpr, "Display scale")
+        if css_width < 0 or css_height < 0 or css_dpr < _MIN_DPR or css_dpr > _MAX_DPR:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", "Bounds are invalid.")
+        want_visible = visible and css_width >= _MIN_VISIBLE_CSS and css_height >= _MIN_VISIBLE_CSS
+        if viewport_w is not None or viewport_h is not None:
+            viewport_w = _bounds_number(viewport_w, "Viewport width")
+            viewport_h = _bounds_number(viewport_h, "Viewport height")
+            if min(viewport_w, viewport_h) <= 0:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", "Viewport is invalid.")
+        return css_left, css_top, css_width, css_height, css_dpr, want_visible, viewport_w, viewport_h
+
+    def _resolve_video(self, computer_folders, item_id: object) -> tuple[str, Path, list[str]]:
+        if not isinstance(item_id, str) or not _ITEM_ID.fullmatch(item_id):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_COMPUTER_ITEM", "Choose a library video.")
+        library = getattr(computer_folders, "library", None)
+        lookup = getattr(library, "entry_with_folder", None)
+        if not callable(lookup):
+            raise ApiError(HTTPStatus.NOT_FOUND, "COMPUTER_ENTRY_NOT_FOUND", "That file is not in the library.")
+        try:
+            found = lookup(item_id)
+        except OSError as error:
+            raise ApiError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "COMPUTER_LIBRARY_UNAVAILABLE",
+                "The library index could not be opened.",
+                retryable=True,
+            ) from error
+        if not found or not isinstance(found, tuple) or len(found) != 2:
+            raise ApiError(HTTPStatus.NOT_FOUND, "COMPUTER_ENTRY_NOT_FOUND", "That file is not in the library.")
+        entry, folder = found
+        if not isinstance(entry, dict) or not isinstance(folder, dict):
+            raise ApiError(HTTPStatus.NOT_FOUND, "COMPUTER_ENTRY_NOT_FOUND", "That file is not in the library.")
+        if not self._is_video_entry(entry):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "MPV_NOT_VIDEO", "That file is not a video.")
+        connected = computer_folders.connected_root(folder)
+        if connected is None:
+            raise ApiError(HTTPStatus.CONFLICT, "COMPUTER_FOLDER_OFFLINE", "That folder is not connected.")
+        rel = entry.get("rel")
+        if not isinstance(rel, str) or not rel:
+            raise ApiError(HTTPStatus.NOT_FOUND, "COMPUTER_FILE_GONE", "That file is no longer there.")
+        raw = computer_folders.allowed_path(folder, rel)
+        if not isinstance(raw, str) or not raw:
+            raise ApiError(HTTPStatus.NOT_FOUND, "COMPUTER_FILE_GONE", "That file is no longer there.")
+        try:
+            media = validate_local_file(_disk_path(raw))
+        except (MpvPlayerError, ValueError) as error:
+            raise ApiError(HTTPStatus.NOT_FOUND, "COMPUTER_FILE_GONE", "That file is no longer there.") from error
+        root = Path(_disk_path(connected)).resolve()
+        if not media.is_relative_to(root):
+            raise ApiError(HTTPStatus.NOT_FOUND, "COMPUTER_FILE_GONE", "That file is outside its folder.")
+        if media.suffix.casefold().lstrip(".") not in VIDEO_EXTENSIONS:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "MPV_NOT_VIDEO", "That file is not a video.")
+        return str(entry.get("id") or item_id).lower(), media, self._sidecar_paths(computer_folders, folder, entry, media, root)
+
+    def _is_video_entry(self, entry: dict) -> bool:
+        if entry.get("kind") != "video":
+            return False
+        ext = entry.get("ext")
+        if not isinstance(ext, str) or not ext:
+            rel = entry.get("rel")
+            ext = Path(rel).suffix.lstrip(".") if isinstance(rel, str) else ""
+        return ext.casefold().lstrip(".") in VIDEO_EXTENSIONS
+
+    def _sidecar_paths(self, computer_folders, folder: dict, entry: dict, media: Path, root: Path) -> list[str]:
+        try:
+            tracks = sidecar_subtitles(computer_folders, folder, entry, str(media))
+        except OSError:
+            return []
+        found: list[str] = []
+        seen: set[str] = set()
+        for track in tracks or ():
+            rel = getattr(track, "rel", None)
+            if not isinstance(rel, str) or not rel:
+                continue
+            checked = computer_folders.allowed_path(folder, rel)
+            if not isinstance(checked, str) or not checked:
+                continue
+            try:
+                resolved = validate_local_file(_disk_path(checked), suffixes=SUBTITLE_SUFFIXES)
+            except (MpvPlayerError, ValueError):
+                continue
+            if not resolved.is_relative_to(root):
+                continue
+            text = str(resolved)
+            key = text.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(text)
+            if len(found) >= MAX_SUBTITLES:
+                break
+        return found
+
+    def _require_executable(self) -> None:
+        executable = None
+        try:
+            executable = self._manager.mpv_executable()
+        except Exception as error:
+            raise ApiError(
+                HTTPStatus.CONFLICT,
+                "MPV_NOT_INSTALLED",
+                "mpv is not installed.",
+                retryable=True,
+            ) from error
+        if executable is None:
+            raise ApiError(
+                HTTPStatus.CONFLICT,
+                "MPV_NOT_INSTALLED",
+                "mpv is not installed.",
+                retryable=True,
+            )
+
+    def _volume_value(self, value: object) -> float:
+        number = _finite(value, "Volume is invalid.", "INVALID_ARGUMENT")
+        if number < 0 or number > 100:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Volume is invalid.")
+        return number
+
+    def _mute_value(self, value: object) -> bool:
+        if not isinstance(value, bool):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Mute flag is invalid.")
+        return value
+
+    def _toggle_playback(self) -> None:
+        try:
+            state = self._player.state()
+        except Exception:
+            state = {}
+        if state.get("playing"):
+            self._call_player(self._player.pause)
+        elif state.get("paused"):
+            self._call_player(self._player.play)
+
+    def _hide_playback(self) -> None:
+        with self._lock:
+            self._want_visible = False
+        if self._get_form() is None:
+            with self._lock:
+                self._visible = False
+            return
+        try:
+            self._ui(self._hide_panel_on_ui)
+        except ApiError:
+            pass  # A closing form disposes its children.
+
+    def _call_player(self, fn) -> None:
+        try:
+            fn()
+        except MpvPlayerError as error:
+            status = HTTPStatus.CONFLICT if error.code in _PLAYER_CONFLICT else HTTPStatus.BAD_REQUEST
+            raise ApiError(status, error.code, str(error)) from error
+
+    def _shutdown_player(self) -> bool:
+        try:
+            with self.operation_lock:
+                self._player.shutdown()
+            return True
+        except Exception:
+            return False
+
+    def _cancel_click_timer(self) -> None:
+        with self._lock:
+            self._click_token += 1
+            timer = self._click_timer
+            self._click_timer = None
+        if timer is not None:
+            timer.cancel()
+
+    def _on_mouse_down(self, _sender, args) -> None:
+        if str(getattr(args, "Button", "Left")) != "Left" or self._closing:
+            return
+        form = self._get_form()
+        webview = getattr(form, "webview", None)
+        try:
+            if webview is not None and not webview.IsDisposed:
+                webview.Focus()
+                core = getattr(webview, "CoreWebView2", None)
+                if core is not None:
+                    core.ExecuteScriptAsync("document.querySelector('#app.is-mpv #video-dock')?.focus({preventScroll:true})")
+        except Exception:
+            return  # WebView2 can detach while the form is closing.
+        clicks = 1
+        try:
+            raw = getattr(args, "Clicks", 1)
+            clicks = int(raw) if raw is not None else 1
+        except (TypeError, ValueError):
+            clicks = 1
+        if clicks >= 2:
+            self._cancel_click_timer()
+            # Chromium requires user activation for DOM fullscreen. Forward the
+            # actual native gesture to the same button used by keyboard users.
+            core = getattr(webview, "CoreWebView2", None)
+            forwarded = False
+            if core is not None:
+                try:
+                    core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", json.dumps({
+                        "expression": "document.querySelector('#app.is-mpv #video-fullscreen-btn')?.click()",
+                        "userGesture": True,
+                    }))
+                    forwarded = True
+                except Exception:
+                    pass  # Navigation or form disposal can detach the controller.
+            with self._lock:
+                self._dblclick_seq += 1
+                if forwarded:
+                    self._native_fullscreen_seq = self._dblclick_seq
+            return
+        self._arm_single_click()
+
+    def _arm_single_click(self) -> None:
+        with self._lock:
+            self._click_token += 1
+            token = self._click_token
+            previous = self._click_timer
+            self._click_timer = None
+            delay = self._double_click_seconds
+        if previous is not None:
+            previous.cancel()
+        timer = threading.Timer(delay, self._confirm_single_click, args=(token,))
+        timer.daemon = True
+        with self._lock:
+            if token != self._click_token or self._closing or self._disposed:
+                return
+            self._click_timer = timer
+        timer.start()
+
+    def _confirm_single_click(self, token: int) -> None:
+        with self.operation_lock:
+            with self._lock:
+                if token != self._click_token or self._closing or self._disposed:
+                    return
+                self._click_timer = None
+                self._click_seq += 1
+            try:
+                state = self._player.state()
+            except Exception:
+                return
+            try:
+                if state.get("playing"):
+                    self._player.pause()
+                elif state.get("paused"):
+                    self._player.play()
+            except Exception:
+                return
+
+    def _get_form(self):
+        if self._disposed or self._window is None:
+            return None
+        form = getattr(self._window, "native", None)
+        if form is None:
+            return None
+        try:
+            if form.IsDisposed or form.Disposing or not form.IsHandleCreated:
+                return None
+        except Exception:
+            return None
+        self._form = form
+        return form
+
+    def _begin_invoke(self, form, fn) -> None:
+        try:
+            from System import Action
+
+            form.BeginInvoke(Action(fn))
+            return
+        except Exception:
+            pass
+        begin = getattr(form, "BeginInvoke", None)
+        if begin is None:
+            raise RuntimeError("The video window cannot accept UI work.")
+        begin(fn)
+
+    def _run_on_ui(self, fn, *, wait: bool = False, timeout: float = 5.0):
+        form = self._get_form()
+        if form is None:
+            return None if wait else False
+        try:
+            invoke_required = bool(form.InvokeRequired)
+        except Exception:
+            invoke_required = False
+        if not wait:
+            try:
+                if invoke_required:
+                    self._begin_invoke(form, fn)
+                else:
+                    fn()
+                return True
+            except Exception:
+                return False
+
+        done = threading.Event()
+        cancelled = threading.Event()
+        box: list = [None, None]
+
+        def wrapped():
+            try:
+                if not cancelled.is_set() and self._get_form() is form:
+                    box[0] = fn()
+            except Exception as exc:
+                box[1] = exc
+            finally:
+                done.set()
+
+        try:
+            if invoke_required:
+                self._begin_invoke(form, wrapped)
+            else:
+                wrapped()
+        except Exception as exc:
+            box[1] = exc
+            done.set()
+        if not done.wait(timeout):
+            cancelled.set()
+            raise TimeoutError("Timed out waiting for the video window.")
+        if box[1] is not None:
+            raise box[1]
+        return box[0]
+
+    def _ui(self, fn):
+        try:
+            return self._run_on_ui(fn, wait=True, timeout=5.0)
+        except TimeoutError as error:
+            raise ApiError(
+                HTTPStatus.GATEWAY_TIMEOUT,
+                "MPV_HOST_TIMEOUT",
+                "The video window did not respond.",
+                retryable=True,
+            ) from error
+
+    def _create_panel_on_ui(self) -> bool:
+        with self._lock:
+            if self._disposed or self._closing:
+                return False
+            if self._panel is not None and self._wid:
+                return True
+        form = self._get_form()
+        if form is None:
+            return False
+        try:
+            panel = self._panel_factory()
+        except Exception as exc:
+            print(f"[mpv] video host could not attach: {type(exc).__name__}", flush=True)
+            return False
+        try:
+            panel.Visible = False
+            panel.TabStop = False
+        except Exception:
+            pass
+        try:
+            form.Controls.Add(panel)
+            raw = panel.Handle
+            handle = raw.ToInt64() if hasattr(raw, "ToInt64") else int(raw)
+        except Exception as exc:
+            self._drop_panel(form, panel)
+            print(f"[mpv] video host could not attach: {type(exc).__name__}", flush=True)
+            return False
+        if handle <= 0:
+            self._drop_panel(form, panel)
+            return False
+        if self._panel_factory is create_video_panel:
+            from System.Windows.Forms import SystemInformation
+            self._double_click_seconds = (SystemInformation.DoubleClickTime + 30) / 1000
+        self._bind_mouse(panel)
+        with self._lock:
+            if self._disposed or self._closing:
+                self._drop_panel(form, panel)
+                return False
+            self._panel = panel
+            self._form = form
+            self._wid = handle
+            self._visible = False
+        return True
+
+    def _bind_mouse(self, panel) -> None:
+        if not hasattr(panel, "MouseDown"):
+            return
+        try:
+            panel.MouseDown += self._on_mouse_down
+        except Exception:
+            return
+
+    def _apply_bounds_on_ui(
+        self,
+        left: float,
+        top: float,
+        width: float,
+        height: float,
+        dpr: float,
+        visible: bool,
+        viewport_w=None, viewport_h=None,
+    ) -> None:
+        with self._lock:
+            panel = self._panel
+            form = self._form
+            if self._closing or self._disposed:
+                visible = False
+            self._last_css = (left, top, width, height, dpr, visible, viewport_w, viewport_h)
+            self._want_visible = bool(visible)
+            visible = visible and not self._suspended_for_minimize
+        if panel is None or not visible:
+            self._hide_panel_on_ui()
+            return
+        client = _client_pixels(form)
+        if client is None:
+            rect = scale_css_rect(left, top, width, height, dpr, None, None)
+        else:
+            rect = scale_css_rect(left, top, width, height, dpr, client[0], client[1], viewport_w, viewport_h)
+        try:
+            _assign_bounds(panel, *rect)
+            panel.Visible = True
+            bring = getattr(panel, "BringToFront", None)
+            if bring is not None:
+                bring()
+        except Exception:
+            self._hide_panel_on_ui()
+            return
+        with self._lock:
+            self._visible = True
+
+    def _hide_panel_on_ui(self) -> None:
+        with self._lock:
+            panel = self._panel
+            self._visible = False
+        if panel is None:
+            return
+        try:
+            panel.Visible = False
+        except Exception:
+            return
+
+    def _dispose_panel_on_ui(self) -> None:
+        with self._lock:
+            panel = self._panel
+            form = self._form
+            self._panel = None
+            self._wid = None
+            self._visible = False
+            self._want_visible = False
+        if panel is None:
+            return
+        try:
+            panel.MouseDown -= self._on_mouse_down
+        except Exception:
+            pass
+        try:
+            panel.Visible = False
+        except Exception:
+            pass
+        if form is not None:
+            try:
+                if not getattr(form, "IsDisposed", False):
+                    form.Controls.Remove(panel)
+            except Exception:
+                pass
+        dispose = getattr(panel, "Dispose", None)
+        if dispose is not None:
+            try:
+                dispose()
+            except Exception:
+                pass
+        try:
+            panel.IsDisposed = True
+        except Exception:
+            pass
+
+    def _drop_panel(self, form, panel) -> None:
+        try:
+            form.Controls.Remove(panel)
+        except Exception:
+            pass
+        dispose = getattr(panel, "Dispose", None)
+        if dispose is not None:
+            try:
+                dispose()
+            except Exception:
+                pass

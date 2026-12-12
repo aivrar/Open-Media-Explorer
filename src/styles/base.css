@@ -1363,6 +1363,28 @@ html, body {
 }
 #video-dock:fullscreen video:where(:not(.video-fit-fill)) { object-fit: contain; }
 
+/* Embedded MPV paints a native panel over this dock. The box stays measurable
+   and dark, while the HTML video and the preparing veil stay out of sight. */
+#app.is-mpv #view-host:not([data-mode="now-playing"]) ~ .video-dock:not(:fullscreen) {
+  display: none;
+}
+#app.has-video.is-mpv .video-dock {
+  background: #000;
+  padding-top: 42px;
+}
+#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn) {
+  opacity: 1;
+}
+#app.has-video.is-mpv .video-dock video,
+#app.has-video.is-mpv #video-dock:fullscreen video {
+  visibility: hidden;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+#app.has-video.is-mpv .video-veil {
+  display: none;
+}
+
 /* The veil: black while one video replaces another (data-veil="switching"),
    see-through dark while a commercial is sat out (data-veil="commercial").
    Written only by lib/video-veil.js. No animation runs while it rests. */

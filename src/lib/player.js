@@ -16,7 +16,7 @@ import { isTabShown } from './top-tabs.js';
 import { chapterSteps, normalizeChapters } from '../modes/computer-chapters.js';
 import {
   cancelComputerAdvance, clearComputerQueue, setComputerQueue, computerOpenMessage, computerQueueState,
-  describeComputerShuffleScope, resetComputerTrackFailures, isComputerFormatError, moveComputerQueue,
+  createComputerResume, describeComputerShuffleScope, resetComputerTrackFailures, isComputerFormatError, moveComputerQueue,
   isComputerFolderRefusal, isComputerShuffle, onComputerShuffleChange, playNextComputerQueueEntry,
   setComputerShuffle,
 } from './computer-play.js';
@@ -45,6 +45,12 @@ import {
   isBrowserPlayingAudio, isWebBookmarkItem, openInBrowser, pauseBrowserMedia, seekBrowserMedia,
   syncBrowserEq, syncBrowserVolume, toggleBrowserPlay,
 } from './browser-client.js';
+import { decideEmbeddedMpv, embeddedMpvDecision } from './mpv-client.js';
+import {
+  beginMpvPlayback, bindMpvPlayback, controlMpvPlayback, endMpvScrub, getMpvScrubPosition,
+  getMpvSnapshot, isMpvPlaybackActive, isMpvScrubbing, mpvLoadIsLive, noteMpvScrub, releaseMpvPlayback,
+  seekMpvPlayback, syncMpvSurface,
+} from './mpv-playback.js';
 import { FAVORITE_GROUPS_EVENT } from './favorite-groups.js';
 import { toggleCategoryMenu } from '../modes/library/card-category.js';
 import { bindVolumeStepper, clampVolume, elementVolumeChange } from './volume-stepper.js';
@@ -74,7 +80,7 @@ import { MEDIA_ADVANCING_EVENT, playClock } from './play-clock.js';
 import { createStartOutcome, startFailureKind } from './did-not-play.js';
 import { hasPartsSource, itemForPart, loadParts, resumablePart } from './media-parts.js';
 import { partResumeGeneration, readPartResume, rememberPartResume } from './part-resume.js';
-import { createPlayerUi, streamSubtitleSlot, $, fmtTime, seekArrowKey } from './player-ui.js';
+import { applyMpvTransport, createPlayerUi, streamSubtitleSlot, $, fmtTime, seekArrowKey } from './player-ui.js';
 import { createPlayerBrowserSync } from './player-browser-sync.js';
 import { createPlayerComputer, COMPUTER_PREPARING_MS } from './player-computer.js';
 import {
@@ -99,6 +105,8 @@ let partPlayback = null;
 let computerPlayback = null;
 let pendingComputerStart = null;
 let computerTracks = null;
+let dockFullscreen = null;
+let selectionSequence = 0;
 let reserveSubtitleSlot;
 let computerOpenRetryable = false;
 let computerStartAt;
@@ -679,9 +687,14 @@ function bindVideoDock() {
   commercialUiKey = '';
   videoVeil = createVideoVeil({ dock, video: elements.video });
   const doc = document;
-  const fullscreen = bindDockFullscreen({
-    dock, doc, button: $('video-fullscreen-btn'), video: elements.video, onChange: syncCommercialButton,
+  dock?.setAttribute?.('tabindex', '-1');
+  dockFullscreen = bindDockFullscreen({
+    dock, doc, button: $('video-fullscreen-btn'), video: elements.video, onChange: () => {
+      syncCommercialButton();
+      if (isMpvPlaybackActive()) void syncMpvSurface({ immediate: true });
+    },
   });
+  const fullscreen = dockFullscreen;
   const button = $('video-commercial-btn');
   const restore = dock?.querySelector?.('.video-veil-restore');
   const onRestore = () => setCommercial(false);
@@ -898,7 +911,7 @@ function showVideo(show, { onHidden, immediate = false } = {}) {
   function hide() {
     exitDockFullscreen(dock);
     video.hidden = true;
-    app?.classList.remove('has-video');
+    app?.classList.remove('has-video', 'is-mpv');
     cancelVideoFade?.();
     onHidden?.();
   }
@@ -1097,6 +1110,10 @@ function canPauseVideoBuffer() {
 
 function syncPlaybackUi(reason = 'sync') {
   if (!elements) return;
+  if (isMpvPlaybackActive()) {
+    syncMpvPlaybackUi();
+    return;
+  }
   const el = playback.activeElement;
   if (el?.ended && getState().isPlaying && readyComputerStandby(el)) return;
   const hasSource = Boolean(el && (el.src || el.currentSrc || hlsInstance || dashSession));
@@ -1439,6 +1456,11 @@ function cancelReconnect({ keepAttempt = false } = {}) {
 function pauseFromUser() {
   playbackActions++;
   startWatch.end();
+  if (isMpvPlaybackActive()) {
+    playSession.userPaused = true;
+    void controlMpvPlayback({ action: 'pause' });
+    return true;
+  }
   if (isBrowserLeadingBar()) {
     void pauseBrowserMedia();
     return;
@@ -1758,7 +1780,12 @@ function syncPartControls() {
   const localQueue = local && multi;
   const chapters = local && currentItem._extra?.computer?.chapters;
   const active = local ? getActiveEl() : null;
-  const steps = chapters?.length && chapterSteps(chapters, active && computerPosition(active));
+  const mpvOn = local && isMpvPlaybackActive();
+  const mpvPosition = mpvOn ? Number(getMpvSnapshot()?.position) : NaN;
+  const steps = chapters?.length && chapterSteps(
+    chapters,
+    mpvOn && Number.isFinite(mpvPosition) ? mpvPosition : (active && computerPosition(active)),
+  );
   const chapterControls = Boolean(steps && !multi);
   const show = multi || chapterControls;
   if (steps && computerPlayback && computerPlayback.chapterIndex !== steps.index) {
@@ -1769,8 +1796,12 @@ function syncPartControls() {
   if (elements.nextPartSlot) elements.nextPartSlot.hidden = !show;
   if (elements.previousPart) {
     elements.previousPart.hidden = !show;
-    const previousDisabled = chapterControls ? active?.error || steps.previous == null
-      : !multi || (selection.index === 0 && !(active && computerPosition(active) - (currentItem?._extra?.computer?.cueStart ?? 0) > 3 && !active.error));
+    const cueRestart = mpvOn
+      ? Number.isFinite(mpvPosition) && mpvPosition - (currentItem?._extra?.computer?.cueStart ?? 0) > 3
+      : (active && computerPosition(active) - (currentItem?._extra?.computer?.cueStart ?? 0) > 3 && !active.error);
+    const previousDisabled = chapterControls
+      ? (mpvOn ? steps.previous == null : active?.error || steps.previous == null)
+      : !multi || (selection.index === 0 && !cueRestart);
     if (elements.previousPart.disabled !== Boolean(previousDisabled)) elements.previousPart.disabled = Boolean(previousDisabled);
     elements.nextPart.hidden = !show;
     elements.nextPart.disabled = chapterControls ? Boolean(active?.error || steps.next == null) : !multi || selection.index === count - 1;
@@ -2539,11 +2570,189 @@ function playbackAllowed(item) {
   return item.__contentHidden !== true && isContentAllowed(item, getState().settings);
 }
 
+function computerMpvId(item) {
+  const raw = item?._extra?.computer?.id || String(item?.id || '').replace(/^computer:/i, '');
+  return /^[0-9a-fA-F]{24}$/.test(raw) ? raw : '';
+}
+
+function clampDpr(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return 1;
+  return Math.max(0.5, Math.min(4, number));
+}
+
+function mpvOverlayOpen() {
+  const doc = globalThis.document;
+  if (typeof doc?.querySelector !== 'function') return false;
+  const selectors = [
+    '.modal-backdrop, .category-menu, .eq-quick-menu, dialog[open], #np-options:not([hidden])',
+    ':popover-open',
+    'select:open',
+    '.drop-hint:not([hidden]), .persistence-notice:not([hidden]), .favorite-undo-toast:not([hidden])',
+  ];
+  for (const selector of selectors) {
+    try {
+      if (doc.querySelector(selector)) return true;
+    } catch (_) { /* a selector the document cannot parse is treated as closed */ }
+  }
+  return false;
+}
+
+function readMpvStageBounds() {
+  const dpr = clampDpr(globalThis.devicePixelRatio);
+  const hidden = { left: 0, top: 0, width: 0, height: 0, dpr, visible: false };
+  if (mpvOverlayOpen()) return hidden;
+  const dock = $('video-dock');
+  const fullscreen = globalThis.document?.fullscreenElement === dock && !!dock;
+  if (getState().mode !== 'now-playing' && !fullscreen) return hidden;
+  const videoRect = elements?.video?.getBoundingClientRect?.();
+  const rect = videoRect?.width > 0 && videoRect?.height > 0 ? videoRect : dock?.getBoundingClientRect?.();
+  const width = Number(rect?.width) || 0;
+  const height = Number(rect?.height) || 0;
+  if (width < 2 || height < 2) return hidden;
+  return {
+    left: Number(rect.left) || 0,
+    top: Number(rect.top) || 0,
+    width,
+    height,
+    dpr,
+    ...(window.innerWidth && window.innerHeight ? { viewport_w: window.innerWidth, viewport_h: window.innerHeight } : {}),
+    visible: true,
+  };
+}
+
+function showMpvStage() {
+  const app = $('app');
+  cancelVideoFade?.();
+  if (elements?.video) elements.video.hidden = false;
+  app?.classList.add('has-video', 'is-mpv');
+  app?.classList.remove('video-switching');
+  videoVeil?.clear?.();
+}
+
+function hideMpvStage() {
+  const app = $('app');
+  app?.classList.remove('is-mpv');
+  if (isMpvPlaybackActive()) return;
+  if (!elements?.video) return;
+  showVideo(false, { immediate: true });
+}
+
+function syncMpvPlaybackUi() {
+  const snap = getMpvSnapshot() || {};
+  const { playing } = applyMpvTransport(elements, bar, snap, {
+    scrubbing: isMpvScrubbing(),
+    scrubPosition: getMpvScrubPosition(),
+  });
+  if (getState().isPlaying !== playing) setPlaying(playing);
+  setMediaAdvancing(playing);
+  syncPartControls();
+  playerWaveform?.setItem(null);
+  playerWaveform?.setState({ enabled: false, position: 0, total: 0 });
+}
+
+function adoptMpvItem(item, options, start, snapshot) {
+  currentItem = item;
+  setComputerQueue(isComputerItem(item) ? (options.computerQueue || null) : null);
+  computerPlayback = null;
+  computerStartAt = start;
+  playbackProblem = null;
+  playSession.userPaused = false;
+  setCurrentItem(item);
+  setMeta(item);
+  showMpvStage();
+  computerTracks?.setMpvTracks(snapshot, {
+    onAudio: (id) => { void controlMpvPlayback({ action: 'audio_track', id }); },
+    onSubtitle: (id) => { void controlMpvPlayback({ action: 'sub_track', id }); },
+  });
+  syncMpvPlaybackUi();
+}
+
+function silenceHtmlForMpv() {
+  claimAudioFocusForNative();
+  rememberCurrentPosition();
+  setCommercial(false, { immediate: true });
+  liveVideoShown = false;
+  syncCommercialButton();
+  playbackActions++;
+  clearPendingComputerStart();
+  discardComputerStandby();
+  cancelPendingResolution();
+  cancelScheduledCheck();
+  nowPlaying.stop();
+  stallWatchdog.stop();
+  cancelReconnect();
+  clearComputerVideoStart();
+  clearComputerTrackMessage();
+  releaseRelay(0);
+  releaseComputerSession();
+  partPlayback = null;
+  pendingPartResume = null;
+  computerPlayback = null;
+  startOutcome.cancel();
+  startWatch.end();
+  clearAudioStarts();
+  invalidatePlaybackOwnership();
+  destroyHls();
+  destroyDash();
+  if (elements?.audio) clearMedia(elements.audio);
+  if (elements?.standby) clearMedia(elements.standby);
+  if (elements?.video) clearMedia(elements.video);
+  computerTracks?.reset();
+}
+
+function mpvWouldHandle(item) {
+  if (!isComputerItem(item) || item?.type !== 'video' || !computerMpvId(item)) return false;
+  return embeddedMpvDecision(getState().settings) !== 'no';
+}
+
+async function routeComputerVideoToMpv(item, options, selection) {
+  const ready = await decideEmbeddedMpv(getState().settings);
+  if (selection !== selectionSequence) return 'handled';
+  const itemId = ready && getState().settings.useMpvForLocalVideo !== false ? computerMpvId(item) : '';
+  if (!itemId || !elements) {
+    releaseMpvPlayback();
+    return 'skip';
+  }
+  silenceHtmlForMpv();
+  const myToken = ++playToken;
+  playSession = newPlaySession(myToken);
+  setComputerQueue(options.computerQueue || null);
+  const reported = Number(item._extra?.computer?.duration);
+  const knownDuration = Number.isFinite(reported) && reported > 0 ? reported : undefined;
+  const mpvResume = createComputerResume(item, 'video', knownDuration);
+  let start = Number(options.startAt);
+  if (!Number.isFinite(start) || start < 0) start = mpvResume.startPosition(knownDuration);
+  if (!Number.isFinite(start) || start < 0) start = 0;
+  const volume = Math.max(0, Math.min(100, Math.round(Number(elements.vol?.value) || 0)));
+  const muted = elements.audio?.muted === true;
+  const result = await beginMpvPlayback({
+    payload: {
+      item_id: itemId,
+      start,
+      paused: false,
+      volume,
+      muted,
+      bounds: { left: 0, top: 0, width: 0, height: 0, visible: false },
+    },
+    resume: mpvResume,
+    still: () => playToken === myToken && selection === selectionSequence,
+    adopt: (snapshot) => adoptMpvItem(item, options, start, snapshot),
+  });
+  if (result === 'fallback') {
+    $('app')?.classList.remove('is-mpv');
+    return 'fallback';
+  }
+  return 'handled';
+}
+
 // Open a selected Computer file while the previous item still owns playback.
 // When a start commits, playToken guards its media work against later switches.
 // Choosing a station that's waiting to reconnect tries it in the same episode.
 export async function playItem(item, options = {}) {
+  const selection = ++selectionSequence;
   if (isWebBookmarkItem(item)) {
+    if (mpvLoadIsLive()) stop();
     const targetUrl = item.stream_url || item.source_url;
     if (targetUrl) {
       if (isTabShown('browser', getState().settings)) {
@@ -2554,6 +2763,13 @@ export async function playItem(item, options = {}) {
       }
     }
     return;
+  }
+  if (mpvWouldHandle(item) && playbackAllowed(item) && !options.convertComputer && !options.skipMpv
+      && item._extra?.computer?.cueStart == null && !options.computerRowError) {
+    const mpvRoute = await routeComputerVideoToMpv(item, options, selection);
+    if (mpvRoute === 'handled' || selection !== selectionSequence) return;
+  } else if (mpvLoadIsLive()) {
+    releaseMpvPlayback();
   }
   claimAudioFocusForNative();
   playbackActions++;
@@ -3076,6 +3292,15 @@ async function playActive() {
 /** Every user "play" (the Play button, Media Session, media keys) goes here,
  *  so a broken, reconnecting or given-up stream is rebuilt the same way. */
 async function playFromUser() {
+  if (isMpvPlaybackActive()) {
+    playSession.sleepExpired = false;
+    claimAudioFocusForNative();
+    playbackActions++;
+    playSession.userPaused = false;
+    await controlMpvPlayback({ action: 'play' });
+    syncMpvPlaybackUi();
+    return true;
+  }
   if (isBrowserLeadingBar()) {
     await toggleBrowserPlay(true);
     return true;
@@ -3148,6 +3373,12 @@ async function playFromUser() {
 }
 
 export async function togglePlay() {
+  if (isMpvPlaybackActive()) {
+    const snap = getMpvSnapshot();
+    const playing = snap?.playing === true && snap?.paused !== true && snap?.eof !== true;
+    if (playing || snap?.buffering === true) return pauseFromUser();
+    return playFromUser();
+  }
   // Media keys, Media Session and shortcuts land here too: while the Browser
   // leads the bar they pause it as well as start it, like the Play button.
   if (isBrowserLeadingBar()) {
@@ -3169,6 +3400,8 @@ export async function togglePlay() {
 
 export function stop() {
   cancelReconnect();
+  selectionSequence++;
+  releaseMpvPlayback();
   if (streamFailoverStatus()) publishStreamStatus(null);
   clearComputerVideoStart();
   clearPendingComputerStart();
@@ -3254,6 +3487,7 @@ export function setVolume(pct) {
   }
   elements.vol.value = String(level);
   saveVolume(v * 100);
+  if (isMpvPlaybackActive()) void controlMpvPlayback({ action: 'volume', value: level });
   syncVolumeUi();
   syncBrowserVolume(level);
 }
@@ -3304,6 +3538,10 @@ export function volumeText(volumePct) {
 }
 
 export function isPlayerSilent() {
+  if (isMpvPlaybackActive()) {
+    const snap = getMpvSnapshot();
+    return Boolean(snap?.muted || Math.round(Number(snap?.volume) || 0) <= 0);
+  }
   const el = getActiveEl();
   return Boolean(el && (el.muted || el.volume === 0));
 }
@@ -3345,6 +3583,19 @@ export function getCurrentItem() { return currentItem; }
 
 export function getCurrentPlaybackPosition() {
   if (!currentItem) return null;
+  if (isMpvPlaybackActive()) {
+    const snap = getMpvSnapshot();
+    const position = Number(snap?.position);
+    if (!Number.isFinite(position) || position < 0) return null;
+    const duration = Number(snap?.duration);
+    const bookKey = computerQueueState()?.bookKey ?? currentItem._extra?.computer?.bookKey ?? null;
+    return {
+      itemId: currentItem.id,
+      position,
+      duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
+      bookKey,
+    };
+  }
   const el = getActiveEl();
   if (!el) return null;
   const position = isComputerItem(currentItem) ? computerPosition(el) : Number(el.currentTime);
@@ -3360,6 +3611,12 @@ export function getCurrentPlaybackPosition() {
 export function seekToPosition(seconds) {
   const target = Number(seconds);
   if (!Number.isFinite(target) || target < 0) return false;
+  if (isMpvPlaybackActive()) {
+    noteMpvScrub(target);
+    void endMpvScrub(target);
+    syncMpvPlaybackUi();
+    return true;
+  }
   if (!currentItem && isBrowserLeadingBar()) {
     const bt = getBrowserTimeline();
     if (!bt.seekable || !(bt.duration > 0)) return false;
@@ -3443,6 +3700,7 @@ export function setMuted(m) {
   elements.video.muted = muted;
   elements.mute.title = muted ? 'Unmute' : 'Mute';
   elements.mute.setAttribute('aria-label', elements.mute.title);
+  if (isMpvPlaybackActive()) void controlMpvPlayback({ action: 'mute', muted });
   elements.mute.setAttribute('aria-pressed', muted ? 'true' : 'false');
   syncVolumeUi();
 }
@@ -3476,6 +3734,30 @@ function bindControls() {
     stop();
   });
   function movePart(offset) {
+    if (isComputerItem(currentItem) && isMpvPlaybackActive()) {
+      const button = offset < 0 ? elements.previousPart : elements.nextPart;
+      if (button?.disabled) return;
+      const position = Number(getMpvSnapshot()?.position) || 0;
+      if ((computerQueueState()?.entries.length ?? 0) < 2) {
+        const chapters = currentItem._extra?.computer?.chapters;
+        if (!chapters?.length) return;
+        const steps = chapterSteps(chapters, position);
+        const target = offset < 0 ? steps.previous : steps.next;
+        if (target != null) {
+          void endMpvScrub(target);
+          syncPartControls();
+        }
+        return;
+      }
+      const start = currentItem._extra?.computer?.cueStart ?? 0;
+      if (offset < 0 && position - start > 3) {
+        void endMpvScrub(start);
+        syncPartControls();
+        return;
+      }
+      moveComputerQueue(offset)?.catch(() => {});
+      return;
+    }
     if (isComputerItem(currentItem)) {
       const button = offset < 0 ? elements.previousPart : elements.nextPart;
       if (button?.disabled) return;
@@ -3547,6 +3829,10 @@ function bindControls() {
   playerWaveform?.destroy();
   playerWaveform = createPlayerWaveform({ canvas: elements.waveform, seek: elements.seek });
   elements.seek.addEventListener('keydown', event => {
+    if (isMpvPlaybackActive()) {
+      seekArrowKey(event, getMpvSnapshot()?.position);
+      return;
+    }
     const el = getActiveEl();
     if (!el && isBrowserLeadingBar()) {
       seekArrowKey(event, getBrowserTimeline().position);
@@ -3649,6 +3935,13 @@ function bindControls() {
   elements.seek.addEventListener('touchmove', suppressWaveformTouch, { passive: false });
   elements.seek.addEventListener('input', (e) => {
     if (waveformPointerId !== null) return;
+    if (isMpvPlaybackActive()) {
+      const target = +e.target.value;
+      noteMpvScrub(target);
+      setClockText(elements.time, fmtTime(target));
+      void seekMpvPlayback(target);
+      return;
+    }
     const el = getActiveEl();
     if (!el) {
       if (!isBrowserLeadingBar()) return;
@@ -3687,6 +3980,11 @@ function bindControls() {
     } catch {}
   };
   const finishSeek = (e) => {
+    if (isMpvPlaybackActive()) {
+      void endMpvScrub(Number(elements.seek.value));
+      syncMpvPlaybackUi();
+      return;
+    }
     if (waveformPointerId !== null && e?.pointerId != null && e.pointerId !== waveformPointerId) return;
     finishBarScrub(e?.type !== 'pointercancel');
     if (waveformPointerId === null || e?.pointerId == null || e.pointerId === waveformPointerId) {
@@ -3805,6 +4103,33 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   bindMediaSession();
   bindVideoSizeButton();
   bindVideoDock();
+  bindMpvPlayback({
+    stageRect: () => (isMpvPlaybackActive() ? readMpvStageBounds() : {
+      left: 0, top: 0, width: 0, height: 0, dpr: clampDpr(globalThis.devicePixelRatio), visible: false,
+    }),
+    overlayOpen: mpvOverlayOpen,
+    toggleFullscreen: () => dockFullscreen?.toggle?.(),
+    togglePlay: () => { togglePlay().catch(() => {}); },
+    hideStage: hideMpvStage,
+    clearTracks: () => computerTracks?.clearMpvTracks?.(),
+    syncTransport: () => { if (elements) syncMpvPlaybackUi(); },
+    syncTracks: (status) => computerTracks?.setMpvTracks?.(status, {
+      onAudio: (id) => { void controlMpvPlayback({ action: 'audio_track', id }); },
+      onSubtitle: (id) => { void controlMpvPlayback({ action: 'sub_track', id }); },
+    }),
+    onDisconnect: (status) => {
+      const item = currentItem;
+      const options = { computerQueue: computerQueueState(), startAt: getMpvSnapshot()?.position, skipMpv: true };
+      const paused = getMpvSnapshot()?.paused === true;
+      stop();
+      if (item && !paused && status.item_id) void playItem(item, options).catch(() => {});
+    },
+    onEof: () => {
+      if (!canAdvanceAfterTrack()) { stop(); return; }
+      const advanced = moveComputerQueue(1, { automatic: true });
+      if (advanced == null) stop();
+    },
+  });
   videoQuality = createVideoQuality(elements.video, () => setPictureItem.renderQuality?.());
   setPictureItem = bindPicturePanel(elements.video, $, videoQuality);
   bindVideoPicture();
@@ -3877,7 +4202,9 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   });
   // The sleep timer pauses the media itself; it must also stop reconnecting.
   subscribe('part-resume-cleared', () => { if (pendingPartResume) stop(); });
+  subscribe('mpv-removed', () => { if (mpvLoadIsLive()) stop(); });
   subscribe('sleep-fired', () => {
+    if (isMpvPlaybackActive()) void controlMpvPlayback({ action: 'pause' });
     clearPendingComputerStart();
     discardComputerStandby();
     if (ownsBrowserBar() || isBrowserPlayingAudio()) {
@@ -3910,9 +4237,12 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   subscribe('settings-change', (settings) => {
     audioEngine.setVisualTapMode(normalizeVisualizerAudioTap(settings?.visualizerAudioTap));
     followBestStreamSetting(settings);
+    const mpvTurnedOff = settings?.useMpvForLocalVideo === false
+      && previousSettings?.useMpvForLocalVideo !== false;
     const levellingChanged = levellingMode(previousSettings) !== levellingMode(settings)
       || levellingPreamp(previousSettings) !== levellingPreamp(settings);
     previousSettings = settings;
+    if (mpvTurnedOff && mpvLoadIsLive()) stop();
     if (levellingChanged) {
       applyComputerLevelling();
       syncLoudnessRequests();
@@ -3939,6 +4269,7 @@ function bindPageLifecycle() {
   // Rate-limited in live-resume.js; an explicit Play still tries at once.
   win.addEventListener('online', () => { liveResume.networkBack(); });
   win.addEventListener('pagehide', (event) => {
+    if (mpvLoadIsLive()) stop();
     clearPendingComputerStart();
     discardComputerStandby();
     rememberCurrentPosition();

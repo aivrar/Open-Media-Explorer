@@ -26,6 +26,11 @@ import { fakeComputerStars } from './helpers/fake-computer-stars.js';
 
 const css = readFileSync(new URL('../src/styles/computer.css', import.meta.url), 'utf8');
 
+test('a playlist reorder outlines the row, not the whole playlist view', () => {
+  assert.match(css, /\.computer-playlist-view > \.computer-viewport\.is-drop-target \{/);
+  assert.equal(css.includes('.computer-playlist-view.is-drop-target'), false);
+});
+
 test('reorder moves a playlist block without duplicating keys', () => {
   resetComputerSessionPlaylistsForTests();
   ensureComputerSessionPlaylists([], () => {});
@@ -261,6 +266,11 @@ test('dragging inside a playlist moves the row and a multi-selected block', (t) 
   const line = klass(ui.host, 'computer-drop-line');
   assert.equal(String(line.className).split(' ').includes('is-visible'), true);
   assert.equal(line.getAttribute('data-drop-index'), '2');
+  const playlistView = klass(ui.host, 'computer-playlist-view');
+  const playlistViewport = walk(playlistView).find((node) => String(node.className || '').split(' ').includes('computer-viewport'));
+  event(playlistViewport, 'dragenter', { dataTransfer: transfer });
+  assert.equal(String(playlistView.className).split(' ').includes('is-drop-target'), false);
+  assert.equal(String(playlistViewport.className).split(' ').includes('is-drop-target'), false);
   event(rows[1], 'drop', { dataTransfer: transfer, clientY: 130 });
   assert.deepEqual(refsOf(playlist.id), ['Song B', 'Song A', 'Song C', 'Song D']);
   assert.deepEqual(keysOf(playlist.id), [before[1], before[0], before[2], before[3]]);
@@ -372,7 +382,12 @@ test('a song from outside the playlist still appends, including from another pla
   assert.equal(peekComputerDragPayload().source, undefined);
   openPlaylist(ui.host, left.id);
   const before = keysOf(left.id).slice();
-  event(klass(ui.host, 'computer-playlist-view'), 'drop', { dataTransfer: transfer });
+  const view = klass(ui.host, 'computer-playlist-view');
+  const viewport = walk(view).find((node) => String(node.className || '').split(' ').includes('computer-viewport'));
+  event(viewport, 'dragenter', { dataTransfer: transfer });
+  assert.equal(String(view.className).split(' ').includes('is-drop-target'), false);
+  assert.match(viewport.className, /is-drop-target/);
+  event(viewport, 'drop', { dataTransfer: transfer });
   assert.deepEqual(refsOf(left.id), ['Song A', 'Song B', 'Song D']);
   assert.deepEqual(keysOf(left.id).slice(0, 2), before);
   assert.notEqual(keysOf(left.id)[2], before[0]);
@@ -614,12 +629,15 @@ test('Recently Added cards drag onto a new playlist, a playlist pill, and Favori
   const playlist = computerSessionPlaylists()[0];
   openPlaylist(ui.host, playlist.id);
   const view = klass(ui.host, 'computer-playlist-view');
-  event(view, 'dragenter', { dataTransfer: intoView });
-  assert.match(view.className, /is-drop-target/);
-  event(view, 'drop', { dataTransfer: intoView });
+  const viewport = walk(view).find((node) => String(node.className || '').split(' ').includes('computer-viewport'));
+  event(viewport, 'dragenter', { dataTransfer: intoView });
+  assert.equal(String(view.className).split(' ').includes('is-drop-target'), false);
+  assert.match(viewport.className, /is-drop-target/);
+  event(viewport, 'drop', { dataTransfer: intoView });
   assert.deepEqual(refsOf(playlist.id), ['New', 'New', 'New']);
   assert.equal(new Set(keysOf(playlist.id)).size, 3);
   assert.doesNotMatch(view.className, /is-drop-target/);
+  assert.doesNotMatch(viewport.className, /is-drop-target/);
 });
 
 const idle = () => new Promise((resolve) => setImmediate(resolve));

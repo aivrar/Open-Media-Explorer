@@ -1,0 +1,1951 @@
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import io
+import json
+import math
+import os
+import queue
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import zipfile
+from ctypes import wintypes
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import unittest
+
+from worldmedia_media import MediaError, ResolvedTarget
+from worldmedia_mpv import (
+    ASSET_MAX_BYTES,
+    ASSET_MIN_BYTES,
+    ASSET_NAME_RE,
+    DOWNLOAD_MAX_BYTES,
+    GITHUB_RELEASE_API,
+    GITHUB_REPOSITORY,
+    MAX_ARCHIVE_EXPANDED_BYTES,
+    MAX_ARCHIVE_FILES,
+    SEVEN_ZIP_MAX_BYTES,
+    SEVEN_ZIP_MIN_BYTES,
+    SEVEN_ZIP_RELEASE_API,
+    USER_AGENT,
+    InstallCancelled,
+    MpvError,
+    MpvManager,
+    ReleaseAsset,
+    _invoke_tar,
+    _extract_with_7zip,
+    _find_local_7zip,
+    _activate_payload,
+    _run_captured,
+    _safe_remove_tree,
+    audit_tar_listing,
+    discover_mpv,
+    discovery_candidates,
+    download_asset,
+    find_tar,
+    github_connector,
+    inspect_archive,
+    install_managed,
+    parse_7zr_asset,
+    parse_release_asset,
+    probe_mpv,
+    query_release_asset,
+    remove_managed,
+    _github_target_allowed,
+)
+from worldmedia_mpv_player import (
+    OBSERVED_PROPERTIES,
+    SUBTITLE_SUFFIXES,
+    MpvPipeClient,
+    MpvPlayer,
+    MpvPlayerError,
+    build_mpv_command,
+    spawn_mpv_process,
+    validate_local_file,
+)
+from worldmedia_runtime import get_runtime_paths
+
+
+ASSET_NAME = "mpv-x86_64-20261210-git-afd386480c.7z"
+RELEASE_TAG = "20261210"
+PIPE_ACCESS_DUPLEX = 0x00000003
+ERROR_PIPE_CONNECTED = 535
+
+
+def capable_runner(command, **_kwargs):
+    if command[-1] != "--version":
+        raise AssertionError(command)
+    return SimpleNamespace(returncode=0, stdout="mpv v0.40.0-test Copyright mpv\n", stderr="")
+
+
+def listing_line(mode: str, size: int, name: str, when: str = "Dec 11 15:03") -> str:
+    return f"{mode}  0 0      0 {size} {when} {name}"
+
+
+def make_package(entries: dict[str, bytes] | None = None) -> bytes:
+    values = entries or {
+        "pkg/mpv.exe": b"mpv-binary",
+        "pkg/doc/readme.txt": b"docs",
+        "extra.txt": b"extra",
+    }
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as package:
+        for name, data in values.items():
+            package.writestr(name, data)
+    return output.getvalue()
+
+
+def release_document(content: bytes | None = None, **asset_overrides) -> dict:
+    size = len(content) if content is not None else 32_000_000
+    digest = "sha256:" + (hashlib.sha256(content).hexdigest() if content is not None else "ab" * 32)
+    name = asset_overrides.get("name", ASSET_NAME)
+    tag = RELEASE_TAG
+    asset = {
+        "id": 99,
+        "name": name,
+        "state": "uploaded",
+        "size": size,
+        "digest": digest,
+        "content_type": "application/x-7z-compressed",
+        "browser_download_url": (
+            f"https://github.com/{GITHUB_REPOSITORY}/releases/download/{tag}/{name}"
+        ),
+    }
+    asset.update(asset_overrides)
+    if "browser_download_url" not in asset_overrides and asset.get("name") != name:
+        asset["browser_download_url"] = (
+            f"https://github.com/{GITHUB_REPOSITORY}/releases/download/{tag}/{asset['name']}"
+        )
+    return {
+        "url": f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/476021562",
+        "id": 476021562,
+        "tag_name": tag,
+        "name": "mpv-winbuild",
+        "published_at": "2026-12-10T00:00:00Z",
+        "draft": False,
+        "prerelease": False,
+        "assets": [asset],
+    }
+
+
+def sibling_assets() -> list[dict]:
+    names = [
+        "mpv-x86_64-v3-20261210-git-afd386480c.7z",
+        "mpv-dev-x86_64-20261210-git-afd386480c.7z",
+        "mpv-aarch64-20261210-git-afd386480c.7z",
+        "mpv-i686-20261210-git-afd386480c.7z",
+        "ffmpeg-x86_64-20261210-git-afd386480c.7z",
+        ASSET_NAME,
+    ]
+    assets = []
+    for index, name in enumerate(names, start=1):
+        assets.append({
+            "id": index,
+            "name": name,
+            "state": "uploaded",
+            "size": 32_000_000,
+            "digest": "sha256:" + "ab" * 32,
+            "content_type": "application/octet-stream",
+            "browser_download_url": (
+                f"https://github.com/{GITHUB_REPOSITORY}/releases/download/{RELEASE_TAG}/{name}"
+            ),
+        })
+    return assets
+
+
+def seven_zip_release(content: bytes = b"") -> dict:
+    tag = "26.06"
+    return {
+        "id": 123,
+        "url": "https://api.github.com/repos/ip7z/7zip/releases/123",
+        "tag_name": tag,
+        "assets": [{
+            "id": 456, "name": "7zr.exe", "state": "uploaded",
+            "content_type": "application/x-msdownload",
+            "size": len(content) if content else 600064,
+            "digest": "sha256:" + hashlib.sha256(content).hexdigest(),
+            "browser_download_url": f"https://github.com/ip7z/7zip/releases/download/{tag}/7zr.exe",
+        }],
+    }
+
+
+class FakeResponse:
+    def __init__(self, body: bytes, status: int = 200, headers: dict[str, str] | None = None) -> None:
+        self.body = io.BytesIO(body)
+        self.status = status
+        self.headers = headers or {}
+        self.closed = False
+
+    def read(self, size: int) -> bytes:
+        return self.body.read(size)
+
+    def getheader(self, name: str):
+        return self.headers.get(name)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeUpstream:
+    def __init__(self, body: bytes, *, status: int = 200, headers: dict[str, str] | None = None) -> None:
+        self.response = FakeResponse(body, status, headers)
+        self.closed = False
+
+    def iter_chunks(self, *, cancel=None, chunk_size=64 * 1024):
+        while True:
+            if cancel and cancel.is_set():
+                raise MediaError(408, "MEDIA_CANCELLED", "cancelled")
+            chunk = self.response.read(min(chunk_size, 64 * 1024))
+            if not chunk:
+                return
+            yield chunk
+
+    def close(self) -> None:
+        self.closed = True
+        self.response.close()
+
+
+class FakeConnector:
+    def __init__(self, replies) -> None:
+        self.replies = list(replies)
+        self.calls: list[str] = []
+        self.headers: list[dict | None] = []
+
+    def open(self, url: str, **kwargs):
+        self.calls.append(url)
+        self.headers.append(kwargs.get("headers"))
+        if not self.replies:
+            raise AssertionError("unexpected connector call")
+        value = self.replies.pop(0)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+
+class FakeProcess:
+    def __init__(self) -> None:
+        self.pid = 4242
+        self.returncode = None
+        self.command: list[str] | None = None
+        self.terminated = False
+        self.killed = False
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        if self.returncode is None:
+            raise subprocess.TimeoutExpired(self.command or "mpv", timeout or 0)
+        return self.returncode
+
+    def terminate(self) -> None:
+        self.terminated = True
+        if self.returncode is None:
+            self.returncode = 1
+
+    def kill(self) -> None:
+        self.killed = True
+        self.returncode = 9
+
+    def exit(self, code: int = 0) -> None:
+        self.returncode = code
+
+
+class ScriptedIpc:
+    def __init__(self, process_getter) -> None:
+        self._process_getter = process_getter
+        self._out: queue.Queue[bytes] = queue.Queue()
+        self._lock = threading.Lock()
+        self.commands: list[dict] = []
+        self.writes: list[bytes] = []
+        self.connected = False
+        self.closed = False
+        self.fail: set[str] = set()
+        self.ignore: set[str] = set()
+        self.pipe_name = ""
+
+    def connect(self, *, timeout, aborted) -> None:
+        if aborted():
+            raise MpvPlayerError("mpv exited before the IPC pipe was ready.", code="MPV_EXITED")
+        self.connected = True
+
+    def write(self, data: bytes, timeout: float = 5) -> None:
+        messages = []
+        with self._lock:
+            self.writes.append(data)
+            for raw in data.splitlines():
+                if not raw:
+                    continue
+                message = json.loads(raw.decode("utf-8"))
+                self.commands.append(message)
+                messages.append(message)
+        lines: list[str] = []
+        for message in messages:
+            command = message.get("command") or []
+            name = command[0] if command else ""
+            if name == "quit":
+                self._process_getter().exit(0)
+                continue
+            if name in self.ignore:
+                continue
+            if name in self.fail:
+                lines.append(json.dumps({
+                    "request_id": message["request_id"],
+                    "error": "invalid parameter",
+                }))
+                continue
+            lines.append(json.dumps({
+                "request_id": message["request_id"],
+                "error": "success",
+                "data": None,
+            }))
+            if name == "set_property" and len(command) >= 3:
+                lines.append(json.dumps({
+                    "event": "property-change",
+                    "name": command[1],
+                    "data": command[2],
+                }))
+            elif name == "loadfile" and len(command) >= 2:
+                lines.append(json.dumps({"event": "start-file"}))
+                options = command[4] if len(command) > 4 and command[3] == -1 else {}
+                lines.append(json.dumps({"event": "file-loaded"}))
+                paused = options.get("pause") == "yes"
+                lines.append(json.dumps({"event": "property-change", "name": "path", "data": command[1]}))
+                lines.append(json.dumps({"event": "property-change", "name": "pause", "data": paused}))
+                lines.append(json.dumps({"event": "property-change", "name": "time-pos", "data": 1.5}))
+                lines.append(json.dumps({"event": "property-change", "name": "duration", "data": 12.5}))
+                lines.append(json.dumps({"event": "property-change", "name": "track-list", "data": sample_tracks()}))
+        if lines:
+            self._out.put(("\n".join(lines) + "\n").encode("ascii"))
+
+    def read(self, timeout: float):
+        if self.closed:
+            return b""
+        try:
+            return self._out.get(timeout=timeout)
+        except queue.Empty:
+            return None
+
+    def interrupt(self) -> None:
+        self._out.put(b"")
+
+    def close(self) -> None:
+        self.closed = True
+        self._out.put(b"")
+
+    def inject(self, blob: bytes) -> None:
+        self._out.put(blob)
+
+
+def sample_tracks() -> list[dict]:
+    return [
+        {"id": 1, "type": "video", "selected": True, "codec": "h264"},
+        {
+            "id": 1, "type": "audio", "title": "Main", "lang": "eng", "codec": "aac",
+            "demux-channel-count": 2, "selected": True,
+        },
+        {
+            "id": 2, "type": "audio", "title": "Commentary", "lang": "jpn", "codec": "ac3",
+            "audio-channels": 6, "selected": False,
+        },
+        {
+            "id": 1, "type": "sub", "title": "English", "lang": "eng", "codec": "subrip",
+            "external": False, "selected": True,
+        },
+        {
+            "id": 2, "type": "subtitle", "title": "Signs", "lang": "eng", "codec": "ass",
+            "external": True, "selected": False,
+        },
+    ]
+
+
+def wait_state(player: MpvPlayer, predicate, timeout: float = 2.0) -> dict:
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        last = player.state()
+        if predicate(last):
+            return last
+        time.sleep(0.01)
+    raise AssertionError(last)
+
+
+def mark_managed(executable):
+    digest = "sha256:" + "a" * 64
+    (executable.parent / "manifest.json").write_text(json.dumps({
+        "schema_version": 1, "repository": GITHUB_REPOSITORY,
+        "asset_digest": digest, "verified_digest": digest,
+    }), encoding="utf-8")
+
+
+class TempRuntimeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        base = Path(self.temporary.name)
+        self.base = base
+        self.paths = get_runtime_paths(portable=base / "portable", state=base / "state")
+        self.user_root = base / "user"
+        self._patches = [
+            mock.patch("worldmedia_mpv.legacy_state_root", return_value=self.user_root),
+            mock.patch.dict(os.environ, {"WORLDMEDIA_MPV_PATH": ""}),
+            mock.patch("worldmedia_mpv.shutil.which", return_value=None),
+        ]
+        for item in self._patches:
+            item.start()
+
+    def tearDown(self) -> None:
+        for item in reversed(self._patches):
+            item.stop()
+        self.temporary.cleanup()
+
+    def connector_for(self, content: bytes, *, digest: str | None = None, headers: dict | None = None):
+        document = release_document(content)
+        if digest is not None:
+            document["assets"][0]["digest"] = digest
+        metadata = json.dumps(document).encode("utf-8")
+        download_headers = {"Content-Length": str(len(content))}
+        if headers:
+            download_headers.update(headers)
+        return FakeConnector([
+            FakeUpstream(metadata),
+            FakeUpstream(content, headers=download_headers),
+        ])
+
+
+class AssetAndReleaseTests(unittest.TestCase):
+    def test_7zr_selects_exact_asset_and_accepts_size_boundaries(self):
+        for size in (SEVEN_ZIP_MIN_BYTES, SEVEN_ZIP_MAX_BYTES):
+            release = seven_zip_release()
+            asset = release["assets"][0]
+            asset["size"] = size
+            release["assets"].extend(dict(asset, name=name) for name in ("7ZR.exe", "7zr.exe.sig", "7z.exe"))
+            parsed = parse_7zr_asset(release)
+            self.assertEqual((parsed.name, parsed.size, parsed.digest), ("7zr.exe", size, asset["digest"]))
+            self.assertEqual(parsed.download_url, asset["browser_download_url"])
+
+    def test_7zr_rejects_untrusted_identity_names_sizes_and_digests(self):
+        for key, value in (
+            ("url", "https://api.github.com/repos/ip7z/7zip-fork/releases/123"),
+            ("name", "7ZR.exe"), ("name", "bin/7zr.exe"), ("name", "7zr.exe.old"),
+            ("size", SEVEN_ZIP_MIN_BYTES - 1), ("size", SEVEN_ZIP_MAX_BYTES + 1),
+            ("digest", None), ("digest", "ab" * 32), ("digest", "sha256:" + "AB" * 32),
+            ("digest", "SHA256:" + "ab" * 32), ("digest", "sha256:" + "ab" * 31),
+            ("browser_download_url", "https://github.com/other/7zip/releases/download/26.06/7zr.exe"),
+            ("browser_download_url", "https://github.com/ip7z/7zip/releases/download/26.05/7zr.exe"),
+        ):
+            with self.subTest(key=key, value=value):
+                release = seven_zip_release()
+                target = release if key == "url" else release["assets"][0]
+                if value is None:
+                    del target[key]
+                else:
+                    target[key] = value
+                with self.assertRaises(MpvError) as error:
+                    parse_7zr_asset(release)
+                self.assertEqual(error.exception.code, "INVALID_RELEASE" if key == "url" else "INVALID_ASSET")
+        release = seven_zip_release()
+        release["assets"] *= 2
+        with self.assertRaises(MpvError) as error:
+            parse_7zr_asset(release)
+        self.assertEqual(error.exception.code, "INVALID_ASSET")
+
+    def test_asset_pattern_accepts_only_the_generic_x86_64_build(self) -> None:
+        self.assertTrue(ASSET_NAME_RE.fullmatch(ASSET_NAME))
+        self.assertEqual(GITHUB_REPOSITORY, "shinchiro/mpv-winbuild-cmake")
+        self.assertEqual(
+            GITHUB_RELEASE_API,
+            "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest",
+        )
+        self.assertEqual(ASSET_MIN_BYTES, 10 * 1024 * 1024)
+        self.assertEqual(ASSET_MAX_BYTES, 150 * 1024 * 1024)
+        self.assertEqual(DOWNLOAD_MAX_BYTES, 160 * 1024 * 1024)
+        rejected = [
+            "mpv-x86_64-v3-20261210-git-afd386480c.7z",
+            "mpv-dev-x86_64-20261210-git-afd386480c.7z",
+            "mpv-aarch64-20261210-git-afd386480c.7z",
+            "mpv-i686-20261210-git-afd386480c.7z",
+            "ffmpeg-x86_64-20261210-git-afd386480c.7z",
+            "mpv-x86_64-20261210-git-AFD386480c.7z",
+            "mpv-x86_64-2026121-git-afd386480c.7z",
+            "mpv-x86_64-20261210-git-.7z",
+            "mpv-x86_64-20261210-git-afd386480c.zip",
+        ]
+        for name in rejected:
+            with self.subTest(name=name):
+                self.assertIsNone(ASSET_NAME_RE.fullmatch(name))
+
+    def test_release_parser_pins_repository_asset_digest_and_url(self) -> None:
+        document = release_document()
+        document["assets"] = sibling_assets()
+        asset = parse_release_asset(document)
+        self.assertEqual(asset.name, ASSET_NAME)
+        self.assertEqual(asset.tag_name, RELEASE_TAG)
+        self.assertEqual(asset.release_id, 476021562)
+        self.assertTrue(asset.digest.startswith("sha256:"))
+        self.assertIn("/shinchiro/mpv-winbuild-cmake/releases/download/20261210/", asset.download_url)
+
+    def test_release_parser_rejects_unapproved_metadata(self) -> None:
+        mutations = {
+            "wrong repo": {"url": "https://api.github.com/repos/other/mpv/releases/1"},
+            "draft": {"draft": True},
+            "prerelease": {"prerelease": True},
+            "bad tag": {"tag_name": "../latest"},
+            "missing assets": {"assets": []},
+            "not an object": None,
+        }
+        for label, change in mutations.items():
+            with self.subTest(label=label):
+                if change is None:
+                    value = []
+                else:
+                    value = release_document()
+                    value.update(change)
+                with self.assertRaises(MpvError) as error:
+                    parse_release_asset(value)
+                self.assertIn(error.exception.code, {"INVALID_RELEASE", "INVALID_ASSET"})
+
+        value = release_document()
+        value["assets"].append(dict(value["assets"][0], id=100))
+        with self.assertRaises(MpvError) as error:
+            parse_release_asset(value)
+        self.assertEqual(error.exception.code, "INVALID_ASSET")
+
+        for label, overrides in {
+            "missing digest": {"digest": None},
+            "short digest": {"digest": "sha256:abcd"},
+            "uppercase digest": {"digest": "sha256:" + "AB" * 32},
+            "bad type": {"content_type": "application/zip"},
+            "bad host": {"browser_download_url": "https://evil.example/mpv.7z"},
+            "not uploaded": {"state": "starter"},
+            "bool size": {"size": True},
+            "too small": {"size": ASSET_MIN_BYTES - 1},
+            "too large": {"size": ASSET_MAX_BYTES + 1},
+        }.items():
+            with self.subTest(label=label):
+                with self.assertRaises(MpvError) as error:
+                    parse_release_asset(release_document(**overrides))
+                self.assertEqual(error.exception.code, "INVALID_ASSET")
+
+        low = parse_release_asset(release_document(size=ASSET_MIN_BYTES))
+        high = parse_release_asset(release_document(size=ASSET_MAX_BYTES))
+        self.assertEqual(low.size, ASSET_MIN_BYTES)
+        self.assertEqual(high.size, ASSET_MAX_BYTES)
+        octet = parse_release_asset(release_document(content_type="application/octet-stream"))
+        self.assertEqual(octet.name, ASSET_NAME)
+
+    def test_release_query_retries_then_honors_cancel(self) -> None:
+        content = b"{}"
+        document = release_document(size=64, digest="sha256:" + "ab" * 32)
+        # Size 64 is below the default floor, so the success path overrides it.
+        document["assets"][0]["size"] = 64
+        good = FakeUpstream(json.dumps(document).encode("utf-8"))
+        connector = FakeConnector([
+            MediaError(503, "RELEASE_HTTP_ERROR", "unavailable", True),
+            good,
+        ])
+        started = time.monotonic()
+        asset = query_release_asset(connector, minimum_size=1, maximum_size=1000, retries=2)
+        self.assertGreaterEqual(time.monotonic() - started, 0.5)
+        self.assertEqual(asset.name, ASSET_NAME)
+        self.assertEqual(connector.calls[0], GITHUB_RELEASE_API)
+        self.assertEqual(connector.headers[0]["User-Agent"], USER_AGENT)
+
+        malformed = FakeConnector([FakeUpstream(b"not-json")])
+        with self.assertRaises(MpvError) as error:
+            query_release_asset(malformed, minimum_size=1, maximum_size=1000, retries=3)
+        self.assertEqual(error.exception.code, "INVALID_RELEASE")
+        self.assertEqual(len(malformed.calls), 1)
+
+        cancel = threading.Event()
+
+        def fire() -> None:
+            time.sleep(0.05)
+            cancel.set()
+
+        threading.Thread(target=fire, daemon=True).start()
+        blocked = FakeConnector([MediaError(503, "RELEASE_HTTP_ERROR", "down", True)])
+        started = time.monotonic()
+        with self.assertRaises(InstallCancelled):
+            query_release_asset(blocked, minimum_size=1, maximum_size=1000, retries=3, cancel=cancel)
+        self.assertLess(time.monotonic() - started, 2.0)
+
+    def test_github_target_policy_matches_the_release_hosts(self) -> None:
+        def target(host: str, scheme: str = "https") -> ResolvedTarget:
+            return ResolvedTarget(
+                url=f"{scheme}://{host}/",
+                scheme=scheme,
+                host=host,
+                port=443,
+                request_target="/",
+                ip="1.1.1.1",
+            )
+
+        for host in (
+            "api.github.com",
+            "github.com",
+            "release-assets.githubusercontent.com",
+            "objects.githubusercontent.com",
+        ):
+            self.assertTrue(_github_target_allowed(target(host)))
+        self.assertFalse(_github_target_allowed(target("evil.example")))
+        self.assertFalse(_github_target_allowed(target("github.com", "http")))
+        self.assertIsNotNone(github_connector())
+
+
+class DownloadTests(unittest.TestCase):
+    def asset(self, body: bytes, *, digest: str | None = None, size: int | None = None) -> ReleaseAsset:
+        return ReleaseAsset(
+            release_id=476021562,
+            release_name="mpv-winbuild",
+            tag_name=RELEASE_TAG,
+            published_at="2026-12-10T00:00:00Z",
+            asset_id=99,
+            name=ASSET_NAME,
+            size=len(body) if size is None else size,
+            digest=digest or "sha256:" + hashlib.sha256(body).hexdigest(),
+            download_url=(
+                f"https://github.com/{GITHUB_REPOSITORY}/releases/download/{RELEASE_TAG}/{ASSET_NAME}"
+            ),
+        )
+
+    def test_download_rejects_bad_digest_truncation_and_cancel(self) -> None:
+        body = b"mpv-archive-bytes"
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "asset.7z"
+            destination.write_bytes(b"stale")
+            bad = self.asset(body, digest="sha256:" + "00" * 32)
+            connector = FakeConnector([
+                FakeUpstream(body, headers={"Content-Length": str(len(body))}),
+            ])
+            with self.assertRaises(MpvError) as error:
+                download_asset(bad, destination, connector=connector, retries=1)
+            self.assertEqual(error.exception.code, "BAD_ASSET_DIGEST")
+            self.assertFalse(destination.exists())
+
+            short = self.asset(body, size=len(body) + 10)
+            truncated = FakeConnector([
+                FakeUpstream(body, headers={"Content-Length": str(len(body) + 10)}),
+            ])
+            with self.assertRaises(MpvError) as error:
+                download_asset(short, destination, connector=truncated, retries=1)
+            self.assertEqual(error.exception.code, "ASSET_LENGTH_MISMATCH")
+            self.assertFalse(destination.exists())
+
+            mismatched = FakeConnector([
+                FakeUpstream(body, headers={"Content-Length": "3"}),
+            ])
+            with self.assertRaises(MpvError) as error:
+                download_asset(self.asset(body), destination, connector=mismatched, retries=3)
+            self.assertEqual(error.exception.code, "ASSET_LENGTH_MISMATCH")
+            self.assertEqual(len(mismatched.calls), 1)
+
+            cancel = threading.Event()
+
+            class CancelUpstream:
+                def __init__(self) -> None:
+                    self.response = FakeResponse(body, headers={"Content-Length": str(len(body))})
+                    self.closed = False
+
+                def iter_chunks(self, *, cancel=None, chunk_size=64 * 1024):
+                    yield body[:4]
+                    if cancel is not None:
+                        cancel.set()
+                    raise MediaError(408, "MEDIA_CANCELLED", "cancelled")
+
+                def close(self) -> None:
+                    self.closed = True
+
+            destination.write_bytes(b"partial")
+            with self.assertRaises(InstallCancelled):
+                download_asset(
+                    self.asset(body),
+                    destination,
+                    connector=FakeConnector([CancelUpstream()]),
+                    cancel=cancel,
+                    retries=1,
+                )
+            self.assertFalse(destination.exists())
+
+
+class ArchiveSafetyTests(unittest.TestCase):
+    def test_listing_accepts_a_regular_tree_and_rejects_unsafe_members(self) -> None:
+        safe = "\n".join([
+            listing_line("-rw-rw-r--", 10, "pkg/mpv.exe", "Jan 01  1980"),
+            listing_line("-rw-rw-r--", 4, "pkg/doc/My File.txt"),
+            listing_line("drw-r--r--", 0, "pkg/doc"),
+        ])
+        members = audit_tar_listing(safe)
+        self.assertEqual(sum(1 for member in members if member.is_regular_file), 2)
+        audit_tar_listing(listing_line("-rw-rw-r--", MAX_ARCHIVE_EXPANDED_BYTES, "mpv.exe"))
+        half = MAX_ARCHIVE_EXPANDED_BYTES // 2
+        audit_tar_listing("\n".join([
+            listing_line("-rw-rw-r--", half, "mpv.exe"),
+            listing_line("-rw-rw-r--", half, "COM10.txt"),
+        ]))
+        counted = [listing_line("-rw-rw-r--", 1, f"f{index}.txt") for index in range(MAX_ARCHIVE_FILES - 1)]
+        counted.append(listing_line("-rw-rw-r--", 1, "mpv.exe"))
+        audit_tar_listing("\n".join(counted))
+
+        rejected = {
+            "traversal": listing_line("-rw-rw-r--", 1, "../escape.txt"),
+            "nested traversal": listing_line("-rw-rw-r--", 1, "foo/../../mpv.exe"),
+            "absolute": listing_line("-rw-rw-r--", 1, "/abs.txt"),
+            "drive": listing_line("-rw-rw-r--", 1, "C:/abs.txt"),
+            "backslash": listing_line("-rw-rw-r--", 1, "sub\\mpv.exe"),
+            "symlink": listing_line("lrwxrwxrwx", 0, "link -> mpv.exe"),
+            "arrow": listing_line("-rw-rw-r--", 1, "weird -> mpv.exe"),
+            "hardlink": listing_line("hrw-r--r--", 0, "hard link to mpv.exe"),
+            "device mode": listing_line("crw-rw-rw-", 0, "dev.txt"),
+            "trailing space": listing_line("-rw-rw-r--", 1, "foo "),
+            "reserved superscript": listing_line("-rw-rw-r--", 1, "COM\u00b9.log"),
+            "trailing dot": listing_line("-rw-rw-r--", 1, "foo."),
+            "ads": listing_line("-rw-rw-r--", 1, "file:stream"),
+            "tilde": listing_line("-rw-rw-r--", 1, "~secret.txt"),
+        }
+        for label, member in rejected.items():
+            with self.subTest(label=label):
+                text = member + "\n" + listing_line("-rw-rw-r--", 1, "mpv.exe")
+                if label in {"nested traversal", "drive"}:
+                    text = member
+                with self.assertRaises(MpvError) as error:
+                    audit_tar_listing(text)
+                self.assertEqual(error.exception.code, "UNSAFE_ARCHIVE")
+
+        for device in ("NUL", "CON", "PRN", "AUX", "COM1", "COM9", "LPT1", "LPT9", "CONIN$", "CONOUT$"):
+            with self.subTest(device=device):
+                text = "\n".join([
+                    listing_line("-rw-rw-r--", 1, "mpv.exe"),
+                    listing_line("-rw-rw-r--", 1, f"sub/{device}.txt"),
+                ])
+                with self.assertRaises(MpvError) as error:
+                    audit_tar_listing(text)
+                self.assertEqual(error.exception.code, "UNSAFE_ARCHIVE")
+
+        overflow = counted + [listing_line("-rw-rw-r--", 1, "overflow.txt")]
+        with self.assertRaises(MpvError) as error:
+            audit_tar_listing("\n".join(overflow))
+        self.assertEqual(error.exception.code, "UNSAFE_ARCHIVE")
+
+        huge = "\n".join([
+            listing_line("-rw-rw-r--", MAX_ARCHIVE_EXPANDED_BYTES, "big.bin"),
+            listing_line("-rw-rw-r--", 1, "mpv.exe"),
+        ])
+        with self.assertRaises(MpvError) as error:
+            audit_tar_listing(huge)
+        self.assertEqual(error.exception.code, "UNSAFE_ARCHIVE")
+
+        with self.assertRaises(MpvError) as error:
+            audit_tar_listing("total 1\n" + listing_line("-rw-rw-r--", 1, "mpv.exe"))
+        self.assertEqual(error.exception.code, "INVALID_ARCHIVE")
+
+        with self.assertRaises(MpvError) as error:
+            audit_tar_listing(listing_line("-rw-rw-r--", 1, "readme.txt"))
+        self.assertEqual(error.exception.code, "MISSING_TOOL")
+
+        with self.assertRaises(MpvError) as error:
+            audit_tar_listing("\n".join([
+                listing_line("-rw-rw-r--", 1, "a/mpv.exe"),
+                listing_line("-rw-rw-r--", 1, "b/mpv.exe"),
+            ]))
+        self.assertEqual(error.exception.code, "MISSING_TOOL")
+
+        with self.assertRaises(MpvError) as error:
+            audit_tar_listing("\n".join([
+                listing_line("-rw-rw-r--", 1, "pkg/mpv.exe"),
+                listing_line("-rw-rw-r--", 1, "pkg/MPV.EXE"),
+            ]))
+        self.assertEqual(error.exception.code, "UNSAFE_ARCHIVE")
+
+    def test_real_tar_listing_is_audited_before_extract(self) -> None:
+        tar = find_tar()
+        self.assertTrue(tar.is_file())
+        self.assertEqual(tar.name.lower(), "tar.exe")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            safe_path = root / "good.zip"
+            safe_path.write_bytes(make_package())
+            members = inspect_archive(safe_path)
+            executable = [member for member in members if member.name.endswith("mpv.exe")]
+            self.assertEqual(len(executable), 1)
+            self.assertTrue(executable[0].is_regular_file)
+            self.assertEqual(executable[0].size, len(b"mpv-binary"))
+
+            unsafe_path = root / "bad.zip"
+            unsafe_path.write_bytes(make_package({
+                "../escape.txt": b"bad",
+                "mpv.exe": b"x",
+                "sub/NUL.txt": b"x",
+            }))
+            with self.assertRaises(MpvError) as error:
+                inspect_archive(unsafe_path)
+            self.assertEqual(error.exception.code, "UNSAFE_ARCHIVE")
+
+            link_path = root / "link.zip"
+            output = io.BytesIO()
+            with zipfile.ZipFile(output, "w") as package:
+                info = zipfile.ZipInfo("link")
+                info.create_system = 3
+                info.external_attr = (0o120777 << 16)
+                package.writestr(info, b"mpv.exe")
+                package.writestr("mpv.exe", b"abc")
+            link_path.write_bytes(output.getvalue())
+            with self.assertRaises(MpvError) as error:
+                inspect_archive(link_path)
+            self.assertEqual(error.exception.code, "UNSAFE_ARCHIVE")
+
+            text_path = root / "notes.txt"
+            text_path.write_bytes(b"nope")
+            with self.assertRaises(MpvError) as error:
+                inspect_archive(text_path)
+            self.assertEqual(error.exception.code, "INVALID_ARCHIVE")
+
+    def test_real_7z_store_and_lzma_with_spaces(self):
+        tool = Path(os.environ.get("ProgramFiles", "")) / "7-Zip" / "7z.exe"
+        if not tool.is_file():
+            self.skipTest("7-Zip is needed to create the two archive variants")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in ("mpv.exe", "My File.txt"):
+                (root / name).write_bytes(b"fixture")
+            for level in (0, 5):
+                archive = root / f"build{level}.7z"
+                subprocess.run([str(tool), "a", f"-mx={level}", "-mhc=off", str(archive),
+                                "My File.txt", "mpv.exe"], cwd=root, check=True, capture_output=True)
+                if level == 0:
+                    self.assertEqual({m.name for m in inspect_archive(archive)}, {"mpv.exe", "My File.txt"})
+                stage = root / f"stage{level}"
+                _extract_with_7zip(tool, archive, stage, threading.Event())
+                self.assertEqual((stage / "My File.txt").read_bytes(), b"fixture")
+                self.assertEqual((stage / "mpv.exe").read_bytes(), b"fixture")
+
+    def test_archive_tool_cancel_and_timeout(self) -> None:
+        if shutil.which("ping") is None:
+            self.skipTest("ping is not available")
+        cancel = threading.Event()
+
+        def fire() -> None:
+            time.sleep(0.2)
+            cancel.set()
+
+        threading.Thread(target=fire, daemon=True).start()
+        started = time.monotonic()
+        with self.assertRaises(InstallCancelled):
+            _run_captured(
+                ["ping", "127.0.0.1", "-n", "30"],
+                timeout=20,
+                cancel=cancel,
+                output_limit=1024 * 1024,
+            )
+        self.assertLess(time.monotonic() - started, 5)
+        started = time.monotonic()
+        with self.assertRaises(MpvError) as error:
+            _run_captured(
+                ["ping", "127.0.0.1", "-n", "30"],
+                timeout=0.4,
+                cancel=threading.Event(),
+                output_limit=1024 * 1024,
+            )
+        self.assertEqual(error.exception.code, "ARCHIVE_TIMEOUT")
+        self.assertLess(time.monotonic() - started, 5)
+
+
+class SevenZipFallbackTests(TempRuntimeTest):
+    def setUp(self):
+        super().setUp()
+        self.programs = self.base / "programs"
+        self.enterContext(mock.patch.dict(os.environ, {
+            key: str(self.programs) for key in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)")
+        }))
+        self.tools = self.paths.state_root / "tools"
+        self.helper = b"z" * SEVEN_ZIP_MIN_BYTES
+        self.release = seven_zip_release(self.helper)
+        self.connector = self.connector_for(b"archive")
+        self.cancel = threading.Event()
+
+    def install(self, tar_runner=None):
+        def unsupported(command, **kwargs):
+            self.assertEqual(command[1], "-tvf")
+            return SimpleNamespace(returncode=1, stderr="tar.exe: LZMA codec is unsupported")
+
+        return install_managed(self.paths, "portable", connector=self.connector, runner=capable_runner,
+                               archive_runner=tar_runner or unsupported, minimum_asset_size=1,
+                               cancel=self.cancel)
+
+    def queue_helper(self):
+        self.connector.replies.extend([FakeUpstream(json.dumps(self.release).encode()), FakeUpstream(self.helper)])
+
+    def test_fallback_verifies_audits_streams_and_cleans_workspace(self):
+        self.queue_helper()
+        entries = {"mpv.exe": b"mpv", "doc/My File.txt": b"docs"}
+        listing = "\r\n\r\n".join(
+            f"Path = {name}\r\nSize = {len(data)}\r\nAttributes = A\r\nEncrypted = -"
+            for name, data in entries.items()
+        )
+        def capture(command, **kwargs):
+            tool = Path(command[0])
+            self.assertEqual(tool.name, "7zr.exe")
+            self.assertEqual(tool.parent, Path(command[command.index("--") + 1]).parent)
+            self.assertEqual(tool.read_bytes(), self.helper)
+            self.assertIs(kwargs["cancel"], self.cancel)
+            if command[1] == "l":
+                self.assertIn("-slt", command)
+                return 0, listing, ""
+            self.assertIn("-so", command)
+            data = entries[command[-1]]
+            self.assertEqual(kwargs["output_limit"], len(data))
+            kwargs["stdout_file"].write(data)
+            return 0, "", ""
+
+        with mock.patch("worldmedia_mpv._run_captured", side_effect=capture) as calls:
+            status, candidate, _ = self.install()
+        self.assertEqual([call.args[0][1] for call in calls.call_args_list], ["l", "x", "x"])
+        self.assertEqual(self.connector.calls, [
+            GITHUB_RELEASE_API, release_document()["assets"][0]["browser_download_url"],
+            "https://api.github.com/repos/ip7z/7zip/releases/latest", self.release["assets"][0]["browser_download_url"],
+        ])
+        self.assertEqual(status.state, "ready")
+        self.assertEqual(candidate.mpv_path.read_bytes(), b"mpv")
+        self.assertEqual((candidate.mpv_path.parent / "doc/My File.txt").read_bytes(), b"docs")
+        self.assertEqual(list(self.tools.iterdir()), [candidate.mpv_path.parent])
+        self.assertFalse(list(self.base.rglob("7zr.exe")))
+
+    def test_bad_helper_hash_prevents_execution_and_removes_downloads(self):
+        self.release["assets"][0]["digest"] = "sha256:" + "00" * 32
+        self.queue_helper()
+        with mock.patch("worldmedia_mpv._run_captured") as run, self.assertRaises(MpvError) as error:
+            self.install()
+        self.assertEqual(error.exception.code, "BAD_ASSET_DIGEST")
+        run.assert_not_called()
+        self.assertEqual(list(self.tools.iterdir()), [])
+
+    def test_cancel_during_helper_metadata_or_binary_removes_downloads(self):
+        class CancelAfterChunk(FakeUpstream):
+            def iter_chunks(self, *, cancel):
+                yield self.response.read(10)
+                cancel.set()
+                yield from super().iter_chunks(cancel=cancel)
+
+        for metadata in (True, False):
+            with self.subTest(metadata=metadata):
+                self.cancel.clear()
+                self.connector = self.connector_for(b"archive")
+                if not metadata:
+                    self.connector.replies.append(FakeUpstream(json.dumps(self.release).encode()))
+                stream = CancelAfterChunk(b"partial download")
+                self.connector.replies.append(stream)
+                with mock.patch("worldmedia_mpv._run_captured") as run, self.assertRaises(InstallCancelled):
+                    self.install()
+                self.assertTrue(stream.closed)
+                self.assertIn(SEVEN_ZIP_RELEASE_API, self.connector.calls)
+                self.assertEqual(len(self.connector.calls), 3 if metadata else 4)
+                run.assert_not_called()
+                self.assertEqual(list(self.tools.iterdir()), [])
+
+    def test_partial_tar_extraction_is_discarded_and_7zr_audit_precedes_writes(self):
+        def tar(command, **kwargs):
+            if command[1] == "-tvf":
+                return SimpleNamespace(returncode=0, stdout=listing_line("-rw-r--r--", 3, "mpv.exe"))
+            (Path(command[-1]) / "partial.txt").write_bytes(b"part")
+            return SimpleNamespace(returncode=1, stderr="tar.exe: LZMA2 codec is unsupported")
+
+        for unsafe in ("Path = ../escape", "Path = NUL.txt", "Path = file\nSymbolic Link = mpv.exe",
+                       f"Path = huge\nSize = {MAX_ARCHIVE_EXPANDED_BYTES + 1}"):
+            with self.subTest(unsafe=unsafe):
+                self.connector = self.connector_for(b"archive")
+                self.queue_helper()
+                listing = "Path = mpv.exe\nSize = 3\nAttributes = A\nEncrypted = -\n\n" + unsafe
+                if "Size = " not in unsafe:
+                    listing += "\nSize = 1"
+                listing += "\nAttributes = A\nEncrypted = -"
+                with mock.patch("worldmedia_mpv._run_captured", return_value=(0, listing, "")) as run:
+                    with self.assertRaises(MpvError) as error:
+                        self.install(tar)
+                self.assertEqual(error.exception.code, "UNSAFE_ARCHIVE")
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0][1], "l")
+                self.assertEqual(list(self.tools.iterdir()), [])
+
+    def test_local_tools_take_precedence_over_downloading(self):
+        for name in ("7z.exe", "7zr.exe"):
+            with self.subTest(name=name):
+                local = self.programs / "7-Zip" / name
+                local.parent.mkdir(parents=True, exist_ok=True)
+                local.touch()
+                self.assertEqual(_find_local_7zip(), local)
+                local.unlink()
+                local = self.base / name
+                local.touch()
+                with mock.patch("worldmedia_mpv.shutil.which", side_effect=lambda n: str(local) if n == name else None):
+                    self.connector = self.connector_for(b"archive")
+                    with mock.patch("worldmedia_mpv._run_captured", return_value=(1, "", "")) as run:
+                        with self.assertRaises(MpvError) as error:
+                            self.install()
+                    self.assertEqual(error.exception.code, "INVALID_ARCHIVE")
+                    self.assertEqual(Path(run.call_args.args[0][0]), local)
+                    self.assertEqual(len(self.connector.calls), 2)
+
+
+class ManagedInstallTests(TempRuntimeTest):
+    def test_install_verifies_digest_extracts_with_tar_and_activates(self) -> None:
+        content = make_package()
+        progress = []
+        status, candidate, manifest = install_managed(
+            self.paths,
+            "portable",
+            connector=self.connector_for(content),
+            runner=capable_runner,
+            progress=progress.append,
+            minimum_asset_size=1,
+            maximum_asset_size=len(content) + 1,
+        )
+        managed = self.paths.state_root / "tools" / "mpv"
+        self.assertEqual(status.state, "ready")
+        self.assertEqual(status.source, "portable")
+        self.assertTrue(status.managed)
+        self.assertEqual(candidate.mpv_path.resolve(), (managed / "mpv.exe").resolve())
+        self.assertEqual((managed / "mpv.exe").read_bytes(), b"mpv-binary")
+        self.assertEqual((managed / "doc" / "readme.txt").read_text(encoding="utf-8"), "docs")
+        self.assertFalse((managed / "extra.txt").exists())
+        self.assertFalse((managed / "pkg").exists())
+        source = (managed / "SOURCE.txt").read_text(encoding="utf-8")
+        self.assertIn("Provider: https://github.com/shinchiro/mpv-winbuild-cmake", source)
+        self.assertIn("License information: https://github.com/mpv-player/mpv/blob/master/Copyright", source)
+        self.assertEqual(manifest["verified_digest"], "sha256:" + hashlib.sha256(content).hexdigest())
+        self.assertEqual(manifest["schema_version"], 1)
+        self.assertEqual(manifest["repository"], GITHUB_REPOSITORY)
+        self.assertEqual(manifest["version"], "v0.40.0-test")
+        stored = json.loads((managed / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(stored["verified_digest"], manifest["verified_digest"])
+        self.assertFalse((self.paths.state_root / "tools" / "current.json").exists())
+        self.assertFalse(list((self.paths.state_root / "tools").glob(".download-mpv-*")))
+        self.assertFalse(list((self.paths.state_root / "tools").glob(".staging-mpv-*")))
+        self.assertFalse(list((self.paths.state_root / "tools").glob(".previous-mpv-*")))
+        self.assertEqual(progress[0], 0.01)
+        self.assertEqual(progress[-1], 1.0)
+        self.assertFalse(str(candidate.mpv_path.resolve()).casefold().startswith(
+            str(self.paths.tools_root.resolve()).casefold()
+        ))
+
+    def test_bad_digest_never_reaches_the_archive_tool(self) -> None:
+        content = make_package()
+        calls = []
+
+        def archive_runner(command, timeout, cancel):
+            calls.append(command)
+            raise AssertionError(command)
+
+        with self.assertRaises(MpvError) as error:
+            install_managed(
+                self.paths,
+                "portable",
+                connector=self.connector_for(content, digest="sha256:" + "11" * 32),
+                runner=capable_runner,
+                archive_runner=archive_runner,
+                minimum_asset_size=1,
+                maximum_asset_size=len(content) + 1,
+            )
+        self.assertEqual(error.exception.code, "BAD_ASSET_DIGEST")
+        self.assertEqual(calls, [])
+        tools = self.paths.state_root / "tools"
+        self.assertFalse((tools / "mpv").exists())
+        self.assertFalse(list(tools.glob(".download-mpv-*")))
+
+    def test_unsafe_archive_is_rejected_before_extract(self) -> None:
+        content = make_package({
+            "../escape.txt": b"bad",
+            "mpv.exe": b"x",
+            "sub/NUL.txt": b"x",
+        })
+        seen = []
+        original = _invoke_tar
+
+        def spy(command, **kwargs):
+            seen.append(list(command))
+            return original(command, **kwargs)
+
+        with mock.patch("worldmedia_mpv._invoke_tar", spy):
+            with self.assertRaises(MpvError) as error:
+                install_managed(
+                    self.paths,
+                    "portable",
+                    connector=self.connector_for(content),
+                    runner=capable_runner,
+                    minimum_asset_size=1,
+                    maximum_asset_size=len(content) + 1,
+                )
+        self.assertEqual(error.exception.code, "UNSAFE_ARCHIVE")
+        self.assertTrue(any(command[1] == "-tvf" for command in seen))
+        self.assertFalse(any(command[1] == "-xf" for command in seen))
+        tools = self.paths.state_root / "tools"
+        self.assertFalse((tools / "escape.txt").exists())
+        self.assertFalse((tools / "mpv" / "mpv.exe").exists())
+        self.assertFalse((tools / "sub" / "NUL.txt").exists())
+        self.assertFalse(list(tools.glob(".staging-mpv-*")))
+
+    def test_failed_probe_preserves_the_existing_install(self) -> None:
+        managed = self.paths.state_root / "tools" / "mpv"
+        managed.mkdir(parents=True)
+        (managed / "mpv.exe").write_bytes(b"old-mpv")
+        (managed / "marker.txt").write_text("keep", encoding="utf-8")
+        content = make_package()
+
+        def incapable(command, **_kwargs):
+            return SimpleNamespace(returncode=1, stdout="", stderr="no")
+
+        with self.assertRaises(MpvError) as error:
+            install_managed(
+                self.paths,
+                "portable",
+                connector=self.connector_for(content),
+                runner=incapable,
+                minimum_asset_size=1,
+                maximum_asset_size=len(content) + 1,
+            )
+        self.assertEqual(error.exception.code, "PROBE_FAILED")
+        self.assertEqual((managed / "mpv.exe").read_bytes(), b"old-mpv")
+        self.assertEqual((managed / "marker.txt").read_text(encoding="utf-8"), "keep")
+        tools = managed.parent
+        self.assertFalse(list(tools.glob(".staging-mpv-*")))
+        self.assertFalse(list(tools.glob(".download-mpv-*")))
+
+    def test_read_only_portable_can_still_install_for_the_user(self) -> None:
+        content = make_package()
+        real_probe = __import__("worldmedia_mpv").probe_writable
+        portable_tools = (self.paths.state_root / "tools").resolve()
+
+        def destination_probe(path):
+            if Path(path).resolve() == portable_tools:
+                return False, "Selected managed mpv destination is not writable."
+            return real_probe(path)
+
+        connector = self.connector_for(content)
+        with mock.patch("worldmedia_mpv.probe_writable", side_effect=destination_probe):
+            with self.assertRaises(MpvError) as blocked:
+                install_managed(
+                    self.paths,
+                    "portable",
+                    connector=connector,
+                    runner=capable_runner,
+                    minimum_asset_size=1,
+                    maximum_asset_size=len(content) + 1,
+                )
+            self.assertEqual(blocked.exception.code, "DESTINATION_NOT_WRITABLE")
+            self.assertEqual(connector.calls, [])
+            status, candidate, _manifest = install_managed(
+                self.paths,
+                "user",
+                connector=self.connector_for(content),
+                runner=capable_runner,
+                minimum_asset_size=1,
+                maximum_asset_size=len(content) + 1,
+            )
+        self.assertEqual(status.source, "user")
+        self.assertEqual(
+            candidate.mpv_path.resolve(),
+            (self.user_root / "tools" / "mpv" / "mpv.exe").resolve(),
+        )
+        self.assertFalse((self.paths.state_root / "tools" / "mpv" / "mpv.exe").exists())
+
+    def test_remove_is_limited_to_the_managed_directory(self) -> None:
+        portable = self.paths.state_root / "tools" / "mpv" / "mpv.exe"
+        user = self.user_root / "tools" / "mpv" / "mpv.exe"
+        outside = self.base / "outside" / "mpv.exe"
+        for path in (portable, user, outside):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"keep")
+        with self.assertRaises(MpvError) as rejected:
+            remove_managed(self.paths, "portable")
+        self.assertEqual(rejected.exception.code, "NOT_MANAGED")
+        self.assertTrue(portable.is_file())
+        mark_managed(portable)
+        remove_managed(self.paths, "portable")
+        self.assertFalse(portable.exists())
+        self.assertTrue(user.is_file())
+        self.assertTrue(outside.is_file())
+        with self.assertRaises(MpvError) as error:
+            remove_managed(self.paths, "..")
+        self.assertEqual(error.exception.code, "INVALID_DESTINATION")
+        tools = self.paths.state_root / "tools"
+        notes = tools / "notes"
+        notes.mkdir(parents=True)
+        (notes / "a.txt").write_text("x", encoding="utf-8")
+        with self.assertRaises(MpvError) as error:
+            _safe_remove_tree(notes, tools)
+        self.assertEqual(error.exception.code, "UNSAFE_PATH")
+        self.assertTrue((notes / "a.txt").is_file())
+        with self.assertRaises(MpvError) as error:
+            _safe_remove_tree(tools, tools)
+        self.assertEqual(error.exception.code, "UNSAFE_PATH")
+
+        real = self.base / "real-mpv"
+        real.mkdir()
+        (real / "secret.txt").write_text("keep", encoding="utf-8")
+        link = self.paths.state_root / "tools" / "mpv"
+        if link.exists():
+            shutil.rmtree(link)
+        completed = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(real)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        with self.assertRaises(MpvError) as error:
+            remove_managed(self.paths, "portable")
+        self.assertEqual(error.exception.code, "UNSAFE_PATH")
+        self.assertTrue((real / "secret.txt").is_file())
+
+    def test_cancel_between_activation_renames_restores_previous_install(self):
+        root = self.paths.state_root / "tools"
+        old = root / "mpv"
+        old.mkdir(parents=True)
+        exe = old / "mpv.exe"
+        exe.write_bytes(b"previous")
+        mark_managed(exe)
+        new = root / ".staging-mpv-test"
+        new.mkdir()
+        cancel = threading.Event()
+        replace = os.replace
+
+        def interrupt(source, destination):
+            replace(source, destination)
+            if source == old:
+                cancel.set()
+
+        with mock.patch("worldmedia_mpv.os.replace", side_effect=interrupt):
+            with self.assertRaises(InstallCancelled):
+                _activate_payload(new, old, root, cancel=cancel)
+        self.assertEqual(exe.read_bytes(), b"previous")
+        self.assertFalse(list(root.glob(".previous-mpv-*")))
+
+    def test_cancel_before_start_leaves_no_managed_copy(self) -> None:
+        content = make_package()
+        cancel = threading.Event()
+        cancel.set()
+        with self.assertRaises(InstallCancelled):
+            install_managed(
+                self.paths,
+                "portable",
+                connector=self.connector_for(content),
+                runner=capable_runner,
+                cancel=cancel,
+                minimum_asset_size=1,
+                maximum_asset_size=len(content) + 1,
+            )
+        self.assertFalse((self.paths.state_root / "tools" / "mpv").exists())
+
+
+class DiscoveryTests(TempRuntimeTest):
+    def write_exe(self, path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"exe")
+        return path
+
+    def test_probe_requires_mpv_banner_and_does_not_use_a_shell(self) -> None:
+        executable = self.write_exe(self.base / "bin" / "mpv.exe")
+        seen = {}
+
+        def runner(command, **kwargs):
+            seen["command"] = command
+            seen["kwargs"] = kwargs
+            return SimpleNamespace(returncode=0, stdout="mpv v0.40.0-365-gafd386480c Copyright\n", stderr="")
+
+        probe = probe_mpv(executable, runner)
+        self.assertTrue(probe.ready)
+        self.assertEqual(probe.version, "v0.40.0-365-gafd386480c")
+        self.assertEqual(seen["command"], [str(executable), "--version"])
+        self.assertEqual(seen["kwargs"]["timeout"], 15)
+        self.assertIs(seen["kwargs"]["stdin"], subprocess.DEVNULL)
+        self.assertFalse(seen["kwargs"]["shell"])
+        self.assertEqual(seen["kwargs"]["creationflags"], subprocess.CREATE_NO_WINDOW)
+        bad = probe_mpv(executable, lambda command, **kwargs: SimpleNamespace(
+            returncode=0, stdout="ffmpeg version\n", stderr="",
+        ))
+        self.assertFalse(bad.ready)
+        failed = probe_mpv(executable, lambda command, **kwargs: SimpleNamespace(
+            returncode=1, stdout="mpv v1\n", stderr="",
+        ))
+        self.assertFalse(failed.ready)
+        with mock.patch("worldmedia_mpv._is_reparse", return_value=True):
+            linked = probe_mpv(executable, capable_runner, managed=True)
+        self.assertFalse(linked.ready)
+
+    def test_discovery_order_and_fallthrough(self) -> None:
+        override = self.write_exe(self.base / "override" / "mpv.exe")
+        portable = self.write_exe(self.paths.state_root / "tools" / "mpv" / "mpv.exe")
+        user = self.write_exe(self.user_root / "tools" / "mpv" / "mpv.exe")
+        system = self.write_exe(self.base / "system" / "mpv.exe")
+
+        def runner_for(rejected: set[Path]):
+            calls = []
+
+            def runner(command, **kwargs):
+                calls.append(Path(command[0]).resolve())
+                if Path(command[0]).resolve() in rejected:
+                    return SimpleNamespace(returncode=1, stdout="", stderr="")
+                return capable_runner(command, **kwargs)
+
+            return runner, calls
+
+        with mock.patch.dict(os.environ, {"WORLDMEDIA_MPV_PATH": str(override)}):
+            with mock.patch("worldmedia_mpv.shutil.which", return_value=str(system)):
+                runner, calls = runner_for(set())
+                status, candidate = discover_mpv(self.paths, runner=runner)
+                self.assertEqual(status.source, "override")
+                self.assertEqual(candidate.mpv_path.resolve(), override.resolve())
+                self.assertEqual(calls, [override.resolve()])
+
+                runner, calls = runner_for({override.resolve(), portable.resolve(), user.resolve()})
+                status, candidate = discover_mpv(self.paths, runner=runner)
+                self.assertEqual(status.source, "PATH")
+                self.assertFalse(status.managed)
+                self.assertEqual(calls, [override.resolve(), portable.resolve(), user.resolve(), system.resolve()])
+
+        with mock.patch.dict(os.environ, {"WORLDMEDIA_MPV_PATH": str(self.base / "missing.exe")}):
+            runner, calls = runner_for(set())
+            status, _candidate = discover_mpv(self.paths, runner=runner)
+            self.assertEqual(status.source, "portable")
+            self.assertEqual(calls, [portable.resolve()])
+
+        with mock.patch.dict(os.environ, {"WORLDMEDIA_MPV_PATH": "C:\\mpv.exe\n"}):
+            status, _candidate = discover_mpv(self.paths, runner=capable_runner)
+        self.assertEqual(status.source, "portable")
+
+        folder = self.base / "folder"
+        self.write_exe(folder / "mpv.exe")
+        with mock.patch.dict(os.environ, {"WORLDMEDIA_MPV_PATH": str(folder)}):
+            status, candidate = discover_mpv(self.paths, runner=capable_runner)
+        self.assertEqual(candidate.mpv_path.resolve(), (folder / "mpv.exe").resolve())
+
+        user.unlink()
+        with mock.patch("worldmedia_mpv.shutil.which", return_value=str(portable)):
+            os.environ["WORLDMEDIA_MPV_PATH"] = ""
+            found = discovery_candidates(self.paths)
+        self.assertEqual([item.source for item in found], ["portable"])
+
+        missing = discover_mpv(self.paths, runner=lambda command, **kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr="",
+        ))
+        self.assertEqual(missing[0].state, "missing")
+        self.assertIn("No usable mpv", missing[0].actionable_reason or "")
+
+
+class ManagerTests(TempRuntimeTest):
+    def test_status_shape_cancel_and_uninstall_never_touch_path_or_user_copies(self) -> None:
+        manager = MpvManager(self.paths, connector=FakeConnector([]), runner=capable_runner)
+        status = manager.status()
+        self.assertEqual(set(status), {
+            "state", "source", "mpv_path", "version", "progress", "error", "managed", "actionable_reason",
+        })
+        json.dumps(status)
+        self.assertEqual(status["state"], "missing")
+        self.assertIsNone(manager.mpv_executable())
+        with self.assertRaises(MpvError) as error:
+            manager.cancel_install()
+        self.assertEqual(error.exception.code, "NO_ACTIVE_INSTALL")
+        with self.assertRaises(MpvError) as error:
+            manager.start_install("elsewhere")
+        self.assertEqual(error.exception.code, "INVALID_DESTINATION")
+
+        invalid = FakeConnector([FakeUpstream(b'{"not":"a release"}')])
+        manager = MpvManager(self.paths, connector=invalid, runner=capable_runner)
+        started = manager.start_install("portable")
+        self.assertEqual(started["state"], "installing")
+        finished = manager.wait(2)
+        self.assertEqual(finished["state"], "error")
+        self.assertEqual(finished["error"]["code"], "INVALID_RELEASE")
+        self.assertEqual(manager.status()["state"], "error")
+        self.assertEqual(manager.status()["error"]["code"], "INVALID_RELEASE")
+        self.assertTrue(manager.shutdown(timeout=1))
+
+        portable = self.paths.state_root / "tools" / "mpv" / "mpv.exe"
+        user = self.user_root / "tools" / "mpv" / "mpv.exe"
+        outside = self.base / "outside" / "mpv.exe"
+        for path in (portable, user, outside):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"keep")
+        manager = MpvManager(self.paths, runner=capable_runner)
+        mark_managed(portable)
+        mark_managed(user)
+        removed = manager.uninstall()
+        self.assertFalse(portable.exists())
+        self.assertTrue(user.is_file())
+        self.assertTrue(outside.is_file())
+        self.assertNotEqual(removed["source"], "portable")
+        manager.uninstall("user")
+        self.assertTrue(outside.is_file())
+        self.assertFalse(user.exists())
+
+        with mock.patch("worldmedia_mpv.shutil.which", return_value=str(outside)):
+            manager = MpvManager(self.paths, runner=capable_runner)
+            found = manager.status(refresh=True)
+            self.assertEqual(found["source"], "PATH")
+            self.assertFalse(found["managed"])
+            self.assertEqual(manager.mpv_executable(), outside.resolve())
+            with self.assertRaises(MpvError) as error:
+                manager.uninstall()
+            self.assertEqual(error.exception.code, "NOT_MANAGED")
+        self.assertTrue(outside.is_file())
+
+    def test_cancel_install_and_shutdown_reap_the_worker(self) -> None:
+        content = make_package()
+        document = release_document(content)
+        metadata = json.dumps(document).encode("utf-8")
+        started = threading.Event()
+
+        class BlockingUpstream:
+            def __init__(self) -> None:
+                self.response = FakeResponse(content, headers={"Content-Length": str(len(content))})
+                self.closed = False
+
+            def iter_chunks(self, *, cancel=None, chunk_size=64 * 1024):
+                started.set()
+                while not (cancel and cancel.is_set()):
+                    time.sleep(0.01)
+                raise MediaError(408, "MEDIA_CANCELLED", "cancelled")
+
+            def close(self) -> None:
+                self.closed = True
+
+        connector = FakeConnector([
+            FakeUpstream(metadata),
+            BlockingUpstream(),
+        ])
+        manager = MpvManager(self.paths, connector=connector, runner=capable_runner)
+        # The worker uses the production size floor. Override the downloaded
+        # asset check by patching the parser bounds through install_managed's
+        # explicit arguments inside a thin wrapper.
+        original = __import__("worldmedia_mpv").install_managed
+
+        def small_install(*args, **kwargs):
+            kwargs["minimum_asset_size"] = 1
+            kwargs["maximum_asset_size"] = len(content) + 1
+            return original(*args, **kwargs)
+
+        with mock.patch("worldmedia_mpv.install_managed", side_effect=small_install):
+            manager.start_install("portable")
+            self.assertTrue(started.wait(2))
+            with self.assertRaises(MpvError) as error:
+                manager.start_install("portable")
+            self.assertEqual(error.exception.code, "INSTALL_ACTIVE")
+            with self.assertRaises(MpvError) as error:
+                manager.uninstall()
+            self.assertEqual(error.exception.code, "INSTALL_ACTIVE")
+            manager.cancel_install()
+            status = manager.wait(3)
+        self.assertEqual(status["state"], "cancelled")
+        self.assertEqual(status["error"]["code"], "INSTALL_CANCELLED")
+        self.assertEqual(manager.status()["state"], "cancelled")
+        self.assertFalse((self.paths.state_root / "tools" / "mpv" / "mpv.exe").exists())
+        with self.assertRaises(MpvError) as error:
+            manager.cancel_install()
+        self.assertEqual(error.exception.code, "NO_ACTIVE_INSTALL")
+
+        release = threading.Event()
+        hung = threading.Thread(target=release.wait, daemon=True)
+        manager._thread = hung
+        hung.start()
+        self.assertFalse(manager.shutdown(timeout=0))
+        release.set()
+        hung.join(1)
+        self.assertTrue(manager.shutdown(timeout=1))
+
+
+class PlayerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.base = Path(self.temporary.name)
+        self.processes: list[FakeProcess] = []
+        self.ipcs: list[ScriptedIpc] = []
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def player(self, **kwargs) -> MpvPlayer:
+        def process_factory(command):
+            proc = FakeProcess()
+            proc.command = list(command)
+            proc.pid = 5000 + len(self.processes)
+            self.processes.append(proc)
+            return proc
+
+        def ipc_factory(name):
+            index = len(self.processes) - 1
+            ipc = ScriptedIpc(lambda index=index: self.processes[index])
+            ipc.pipe_name = name
+            self.ipcs.append(ipc)
+            return ipc
+
+        values = {
+            "process_factory": process_factory,
+            "ipc_factory": ipc_factory,
+            "quit_wait": 0,
+        }
+        values.update(kwargs)
+        return MpvPlayer(self.base / "mpv.exe", **values)
+
+    def test_command_flags_wid_and_spawn_never_use_a_shell(self) -> None:
+        headless = build_mpv_command(self.base / "mpv.exe", r"\\.\pipe\worldmedia-mpv-abc", None)
+        self.assertIn("--idle=yes", headless)
+        self.assertIn("--no-config", headless)
+        self.assertIn("--no-terminal", headless)
+        self.assertIn("--no-osc", headless)
+        self.assertIn("--no-osd-bar", headless)
+        self.assertIn("--osd-level=0", headless)
+        self.assertIn("--keep-open=yes", headless)
+        self.assertIn("--hwdec=auto-safe", headless)
+        self.assertIn("--audio-display=no", headless)
+        self.assertIn("--ytdl=no", headless)
+        self.assertIn("--force-window=no", headless)
+        self.assertFalse(any(item.startswith("--wid=") for item in headless))
+        embedded = build_mpv_command("mpv.exe", r"\\.\pipe\worldmedia-mpv-abc", 12345)
+        self.assertIn("--wid=12345", embedded)
+        self.assertIn("--force-window=yes", embedded)
+        for value in (False, True, 0, -1, "12345"):
+            with self.subTest(value=value):
+                with self.assertRaises(MpvPlayerError) as error:
+                    build_mpv_command("mpv.exe", r"\\.\pipe\x", value) if False else None
+                    from worldmedia_mpv_player import normalize_wid
+                    normalize_wid(value)
+                self.assertEqual(error.exception.code, "INVALID_ARGUMENT")
+
+        with mock.patch("worldmedia_mpv_player.subprocess.Popen") as popen:
+            popen.return_value = FakeProcess()
+            spawn_mpv_process(["mpv.exe", "--idle=yes"])
+            self.assertFalse(popen.call_args.kwargs["shell"])
+            self.assertIs(popen.call_args.kwargs["stdin"], subprocess.DEVNULL)
+            self.assertIs(popen.call_args.kwargs["stdout"], subprocess.DEVNULL)
+            self.assertIs(popen.call_args.kwargs["stderr"], subprocess.DEVNULL)
+            self.assertEqual(popen.call_args.kwargs["creationflags"], subprocess.CREATE_NO_WINDOW)
+
+        player = self.player()
+        with mock.patch("worldmedia_mpv_player.subprocess.Popen") as popen:
+            with self.assertRaises(MpvPlayerError) as error:
+                player.ensure_started(False)
+            self.assertEqual(error.exception.code, "INVALID_ARGUMENT")
+            popen.assert_not_called()
+        self.assertEqual(self.processes, [])
+        player.ensure_started(None)
+        player.ensure_started(None)
+        self.assertEqual(len(self.processes), 1)
+        command = self.processes[0].command or []
+        self.assertIn("--force-window=no", command)
+        self.assertTrue(any(
+            re.fullmatch(r"--input-ipc-server=\\\\\.\\pipe\\worldmedia-mpv-[0-9a-f]{32}", item)
+            for item in command
+        ))
+        player.ensure_started(12345)
+        self.assertEqual(len(self.processes), 2)
+        self.assertIsNotNone(self.processes[0].poll())
+        self.assertIsNone(self.processes[1].poll())
+        self.assertIn("--wid=12345", self.processes[1].command or [])
+        self.assertIn("--force-window=yes", self.processes[1].command or [])
+        self.assertNotEqual(
+            [item for item in (self.processes[0].command or []) if item.startswith("--input-ipc-server=")],
+            [item for item in (self.processes[1].command or []) if item.startswith("--input-ipc-server=")],
+        )
+        player.shutdown()
+
+        def explode(_command):
+            raise OSError("nope")
+
+        broken = self.player(process_factory=explode)
+        with self.assertRaises(MpvPlayerError) as error:
+            broken.ensure_started()
+        self.assertEqual(error.exception.code, "MPV_SPAWN_FAILED")
+
+    def test_load_rejects_unsafe_paths_and_sends_json_not_shell_flags(self) -> None:
+        player = self.player()
+        for value in ("", "   spaced.mp4", "has\nline.mp4", "video\x00.mp4", "https://example.com/a.mp4",
+                      "file:///C:/a.mp4", r"\\.\pipe\video.mp4", r"C:\movie:stream.mp4", None, 12):
+            with self.subTest(value=value):
+                with self.assertRaises(MpvPlayerError) as error:
+                    player.load(value)
+                self.assertEqual(error.exception.code, "INVALID_PATH")
+        self.assertEqual(self.processes, [])
+        folder = self.base / "folder"
+        folder.mkdir()
+        with self.assertRaises(MpvPlayerError) as error:
+            player.load(folder)
+        self.assertEqual(error.exception.code, "INVALID_PATH")
+        missing = self.base / "missing.mp4"
+        with self.assertRaises(MpvPlayerError) as error:
+            player.load(missing)
+        self.assertEqual(error.exception.code, "INVALID_PATH")
+
+        media = self.base / "--seek=0.mp4"
+        media.write_bytes(b"media")
+        subtitle = self.base / "captions.srt"
+        subtitle.write_bytes(b"subs")
+        vtt = self.base / "captions.vtt"
+        vtt.write_bytes(b"vtt")
+        ass = self.base / "captions.ass"
+        ass.write_bytes(b"ass")
+        notes = self.base / "notes.txt"
+        notes.write_bytes(b"no")
+        with self.assertRaises(MpvPlayerError) as error:
+            player.load(media, external_subtitles=[str(subtitle), str(notes)])
+        self.assertEqual(error.exception.code, "INVALID_SUBTITLE")
+        self.assertEqual(self.processes, [])
+        with self.assertRaises(MpvPlayerError) as error:
+            player.load(media, external_subtitles=[str(subtitle)] * 33)
+        self.assertEqual(error.exception.code, "INVALID_SUBTITLE")
+        with self.assertRaises(MpvPlayerError) as error:
+            player.load(media, paused="yes")
+        self.assertEqual(error.exception.code, "INVALID_ARGUMENT")
+        with self.assertRaises(MpvPlayerError) as error:
+            player.load(media, start_seconds=-1)
+        self.assertEqual(error.exception.code, "INVALID_ARGUMENT")
+
+        player.load(
+            media,
+            start_seconds=1.5,
+            paused=True,
+            volume=150,
+            muted=True,
+            external_subtitles=[subtitle, vtt, ass],
+        )
+        command = self.processes[0].command or []
+        self.assertNotIn(str(media.resolve()), command)
+        self.assertFalse(any("--seek=0.mp4" in item for item in command))
+        ipc = self.ipcs[0]
+        load_commands = [item["command"] for item in ipc.commands if item["command"][0] == "loadfile"]
+        self.assertEqual(load_commands[0][1], str(media.resolve()))
+        self.assertEqual(load_commands[0][2], "replace")
+        self.assertEqual(load_commands[0][4]["start"], "+1.5")
+        self.assertEqual(load_commands[0][4]["pause"], "yes")
+        sub_adds = [item["command"] for item in ipc.commands if item["command"][0] == "sub-add"]
+        self.assertEqual([item[2] for item in sub_adds], ["auto", "auto", "auto"])
+        self.assertEqual(
+            {Path(item[1]).suffix.lower() for item in sub_adds},
+            SUBTITLE_SUFFIXES,
+        )
+        volume = [item["command"] for item in ipc.commands if item["command"][:2] == ["set_property", "volume"]]
+        mute = [item["command"] for item in ipc.commands if item["command"][:2] == ["set_property", "mute"]]
+        self.assertEqual(volume[-1][2], 100.0)
+        self.assertIs(mute[-1][2], True)
+        state = wait_state(
+            player,
+            lambda item: item["path"] == str(media.resolve()) and item["paused"] and len(item["audio_tracks"]) == 2,
+        )
+        json.dumps(state)
+        self.assertEqual(len(state["audio_tracks"]), 2)
+        self.assertEqual(state["audio_tracks"][0]["channels"], 2)
+        self.assertEqual(state["audio_tracks"][1]["channels"], 6)
+        self.assertTrue(state["audio_tracks"][0]["selected"])
+        self.assertEqual(len(state["subtitle_tracks"]), 2)
+        self.assertFalse(state["subtitle_tracks"][0]["external"])
+        self.assertTrue(state["subtitle_tracks"][1]["external"])
+        self.assertEqual(state["subtitle_tracks"][1]["codec"], "ass")
+        self.assertTrue(state["running"])
+        self.assertEqual(state["pid"], self.processes[0].pid)
+        self.assertEqual(state["duration"], 12.5)
+        observed = [item["command"][2] for item in ipc.commands if item["command"][0] == "observe_property"]
+        self.assertEqual(observed, list(OBSERVED_PROPERTIES))
+        player.shutdown()
+
+    def test_seek_volume_speed_tracks_stop_and_shutdown(self) -> None:
+        callbacks = []
+
+        def on_change(snapshot) -> None:
+            callbacks.append(snapshot["volume"])
+            if snapshot.get("path") and snapshot.get("volume") is None and not getattr(on_change, "called", False):
+                on_change.called = True
+                player.set_volume(33)
+
+        player = self.player(on_state_change=on_change)
+        media = self.base / "clip.mkv"
+        media.write_bytes(b"clip")
+        idle = player.state()
+        self.assertFalse(idle["running"])
+        json.dumps(idle)
+        player.load(media)
+        state = wait_state(player, lambda item: item["playing"] and item["volume"] == 33.0 and 33 in callbacks)
+        self.assertTrue(any(value == 33 for value in callbacks))
+        ipc = self.ipcs[0]
+        player.seek(-5)
+        seek = [item["command"] for item in ipc.commands if item["command"][0] == "seek"][-1]
+        self.assertEqual(seek, ["seek", 0.0, "absolute", "exact"])
+        with self.assertRaises(MpvPlayerError) as error:
+            player.seek(math.nan)
+        self.assertEqual(error.exception.code, "INVALID_ARGUMENT")
+        player.set_volume(-3)
+        player.set_volume(150)
+        with self.assertRaises(MpvPlayerError):
+            player.set_volume(True)
+        volumes = [item["command"][2] for item in ipc.commands if item["command"][:2] == ["set_property", "volume"]]
+        self.assertIn(0.0, volumes)
+        self.assertIn(100.0, volumes)
+        player.set_speed(0.1)
+        player.set_speed(9)
+        speeds = [item["command"][2] for item in ipc.commands if item["command"][:2] == ["set_property", "speed"]]
+        self.assertEqual(speeds[0], 0.25)
+        self.assertEqual(speeds[-1], 4.0)
+        player.set_audio_track(2)
+        player.set_subtitle_track(False)
+        player.set_subtitle_track("3")
+        with self.assertRaises(MpvPlayerError) as error:
+            player.set_subtitle_track(0)
+        self.assertEqual(error.exception.code, "INVALID_ARGUMENT")
+        with self.assertRaises(MpvPlayerError):
+            player.set_audio_track(True)
+        audio = [item["command"] for item in ipc.commands if item["command"][:2] == ["set_property", "aid"]][-1]
+        subtitles = [item["command"] for item in ipc.commands if item["command"][:2] == ["set_property", "sid"]]
+        self.assertEqual(audio[2], 2)
+        self.assertEqual(subtitles[0][2], "no")
+        self.assertEqual(subtitles[-1][2], 3)
+        wait_state(player, lambda item: item["current_subtitle"] == 3 and item["current_audio"] == 2)
+        player.set_subtitle_track("no")
+        disabled = wait_state(player, lambda item: item["current_subtitle"] is None)
+        self.assertEqual(disabled["current_audio"], 2)
+        player.pause()
+        paused = wait_state(player, lambda item: item["paused"] and not item["playing"])
+        self.assertTrue(paused["active"])
+        player.play()
+        wait_state(player, lambda item: item["playing"])
+        ipc.inject(b'{"event":"property-change","name":"paused-for-cache","data":true}\n')
+        wait_state(player, lambda item: item["buffering"] and not item["playing"])
+        ipc.inject(b'{"event":"property-change","name":"paused-for-cache","data":false}\n')
+        ipc.inject(b'{"event":"end-file","reason":"error"}\n')
+        errored = wait_state(player, lambda item: item["error"] and "ended" in item["error"])
+        self.assertTrue(errored["running"])
+        ipc.inject(b"NOT JSON\n")
+        wait_state(player, lambda item: item["error"] and "malformed" in item["error"])
+        self.assertIsNone(self.processes[0].poll())
+        ipc.fail.add("seek")
+        with self.assertRaises(MpvPlayerError) as error:
+            player.seek(4)
+        self.assertEqual(error.exception.code, "IPC_ERROR")
+        self.assertIn("failed", player.state()["error"] or "")
+        ipc.ignore.add("get_property")
+        started = time.monotonic()
+        with self.assertRaises(MpvPlayerError) as error:
+            player.send_command(["get_property", "time-pos"], timeout=0.2)
+        self.assertEqual(error.exception.code, "IPC_TIMEOUT")
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertIsNone(self.processes[0].poll())
+        player.stop()
+        self.assertIsNone(self.processes[0].poll())
+        self.assertFalse(player.state()["active"])
+        self.assertIsNone(player.state()["path"])
+        self.assertTrue(any(item["command"] == ["stop"] for item in ipc.commands))
+        errors = []
+
+        def set_one(value: int) -> None:
+            try:
+                player.set_volume(value)
+            except Exception as exc:
+                errors.append(exc)
+
+        workers = [threading.Thread(target=set_one, args=(index,)) for index in range(8)]
+        started = time.monotonic()
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(2)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertFalse(any(worker.is_alive() for worker in workers))
+        self.assertEqual(errors, [])
+        player.shutdown()
+        self.assertTrue(any(item["command"] == ["quit"] for item in ipc.commands))
+        self.assertTrue(ipc.closed)
+        self.assertIsNotNone(self.processes[0].poll())
+        player.shutdown()
+        self.assertFalse(player.state()["running"])
+
+        dead_processes = []
+
+        def dead_factory(command):
+            proc = FakeProcess()
+            proc.command = list(command)
+            proc.exit(1)
+            dead_processes.append(proc)
+            return proc
+
+        def dead_ipc(_name):
+            ipc = ScriptedIpc(lambda: dead_processes[-1])
+            return ipc
+
+        dead = MpvPlayer(self.base / "mpv.exe", process_factory=dead_factory, ipc_factory=dead_ipc, quit_wait=0)
+        started = time.monotonic()
+        with self.assertRaises(MpvPlayerError) as error:
+            dead.ensure_started()
+        self.assertEqual(error.exception.code, "MPV_EXITED")
+        self.assertLess(time.monotonic() - started, 1.0)
+
+        restarted = []
+
+        def again(snapshot) -> None:
+            if snapshot.get("path"):
+                restarted.append(snapshot["path"])
+
+        player = self.player(on_state_change=again)
+        player.ensure_started()
+        player.shutdown()
+        player.load(media)
+        wait_state(player, lambda item: item["path"] == str(media.resolve()))
+        wait_state(player, lambda _: bool(restarted))
+        player.shutdown()
+
+    def test_callback_can_shut_down_its_own_worker(self):
+        finished = threading.Event()
+        def close_from_callback(_snapshot):
+            player.shutdown()
+            finished.set()
+
+        player = self.player(on_state_change=close_from_callback)
+        player._ensure_callback_thread()
+        worker = player._callback_thread
+        player._queue_callback({})
+        self.assertTrue(finished.wait(2))
+        worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertIsNone(player._callback_thread)
+
+    def test_eof_replacement_utf8_chunks_and_crash_recovery(self):
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        media = self.base / "movie.mp4"
+        media.write_bytes(b"media")
+        player.load(media)
+        pipe = self.ipcs[-1]
+        title = "caf\u00e9"
+        message = json.dumps({"event": "property-change", "name": "track-list",
+                              "data": [{"id": 1, "type": "audio", "title": title}]},
+                             ensure_ascii=False).encode() + b"\n"
+        split = message.index(b"\xc3") + 1
+        pipe.inject(message[:split])
+        pipe.inject(message[split:])
+        wait_state(player, lambda state: state["audio_tracks"][0]["title"] == title)
+        pipe.inject(b'{"event":"property-change","name":"eof-reached","data":true}\n')
+        wait_state(player, lambda state: state["eof"])
+        player.load(media)
+        self.assertFalse(player.state()["eof"])
+        self.processes[-1].exit(1)
+        pipe.inject(b"")
+        wait_state(player, lambda state: not state["running"] and state["error"] and pipe.closed)
+        player.load(media)
+        self.assertTrue(player.state()["running"])
+        self.assertFalse(player.state()["eof"])
+        self.assertEqual(len(self.processes), 2)
+
+    def test_missing_executable_does_not_spawn(self) -> None:
+        player = MpvPlayer(self.base / "missing.exe", quit_wait=0)
+        with mock.patch("worldmedia_mpv_player.subprocess.Popen") as popen:
+            with self.assertRaises(MpvPlayerError) as error:
+                player.ensure_started()
+            self.assertEqual(error.exception.code, "MPV_MISSING")
+            popen.assert_not_called()
+        media = self.base / "clip.mkv"
+        media.write_bytes(b"clip")
+        checked = validate_local_file(media)
+        self.assertEqual(checked, media.resolve())
+
+
+class PipeTests(unittest.TestCase):
+    def test_overlapped_read_and_write_do_not_deadlock(self) -> None:
+        if os.name != "nt":
+            self.skipTest("named pipes are Windows-only")
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateNamedPipeW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+            wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+        ]
+        kernel32.CreateNamedPipeW.restype = wintypes.HANDLE
+        kernel32.ConnectNamedPipe.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+        kernel32.ConnectNamedPipe.restype = wintypes.BOOL
+        kernel32.ReadFile.argtypes = [
+            wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
+        ]
+        kernel32.ReadFile.restype = wintypes.BOOL
+        kernel32.WriteFile.argtypes = [
+            wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
+        ]
+        kernel32.WriteFile.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        name = rf"\\.\pipe\worldmedia-mpv-test-{hashlib.sha256(os.urandom(16)).hexdigest()[:16]}"
+        handle = kernel32.CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX, 0, 1, 65536, 65536, 0, None)
+        value = int(ctypes.cast(handle, ctypes.c_void_p).value or 0)
+        self.assertNotIn(value, {0, -1, 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF})
+        received: list[bytes] = []
+        errors: list[tuple] = []
+
+        def serve() -> None:
+            ok = kernel32.ConnectNamedPipe(handle, None)
+            if not ok and ctypes.get_last_error() not in {0, ERROR_PIPE_CONNECTED}:
+                errors.append(("connect", ctypes.get_last_error()))
+                return
+            buffer = ctypes.create_string_buffer(4096)
+            count = wintypes.DWORD(0)
+            ok = kernel32.ReadFile(handle, buffer, 4096, ctypes.byref(count), None)
+            if not ok:
+                errors.append(("read", ctypes.get_last_error()))
+                return
+            received.append(buffer.raw[:count.value])
+            reply = b'{"ok":true}\n'
+            written = wintypes.DWORD(0)
+            ok = kernel32.WriteFile(handle, reply, len(reply), ctypes.byref(written), None)
+            if not ok:
+                errors.append(("write", ctypes.get_last_error()))
+
+        server = threading.Thread(target=serve, daemon=True)
+        client = MpvPipeClient(name)
+        result: dict[str, bytes | None] = {}
+        try:
+            server.start()
+            client.connect(timeout=2, aborted=lambda: False)
+            self.assertIsNone(client.read(0.2))
+            def read_reply() -> None:
+                result["data"] = client.read(3)
+            reader = threading.Thread(target=read_reply, daemon=True)
+            started = time.monotonic()
+            reader.start()
+            time.sleep(0.05)
+            client.write(b"ping\n")
+            reader.join(3)
+            self.assertFalse(reader.is_alive())
+            self.assertLess(time.monotonic() - started, 3)
+            self.assertEqual(result.get("data"), b'{"ok":true}\n')
+            self.assertEqual(received, [b"ping\n"])
+            self.assertEqual(errors, [])
+            # Closing the client must wake an outstanding read and retire both events.
+            waiting = threading.Thread(target=read_reply, daemon=True)
+            waiting.start()
+            time.sleep(0.05)
+            closing = time.monotonic()
+            client.close()
+            waiting.join(1)
+            self.assertFalse(waiting.is_alive())
+            self.assertLess(time.monotonic() - closing, 1.5)
+            self.assertIsNone(client._read_event)
+            self.assertIsNone(client._write_event)
+        finally:
+            client.close()
+            kernel32.CloseHandle(handle)
+            server.join(2)
+
+
+class SourceEncodingTests(unittest.TestCase):
+    def test_new_modules_are_ascii_crlf(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        for name in (
+            "worldmedia_mpv.py",
+            "worldmedia_mpv_player.py",
+            "worldmedia_mpv_host.py",
+            "worldmedia_routes_mpv.py",
+            "tests_python/test_mpv.py",
+            "tests_python/test_mpv_routes.py",
+        ):
+            data = (root / name).read_bytes()
+            data.decode("ascii")
+            self.assertTrue(data.endswith(b"\r\n"), name)
+            self.assertNotIn(b"\n", data.replace(b"\r\n", b""), name)

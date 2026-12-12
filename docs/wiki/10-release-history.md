@@ -4,6 +4,25 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.51 (2026-12-11)
+
+**Optional MPV video engine (Discussion #9):** Settings adds an **MPV video
+engine** add-on directly under FFmpeg (**Install MPV**, **Cancel**, **Remove**,
+portable or user destination). **Use MPV for local videos**
+(`settings.useMpvForLocalVideo`) defaults on when MPV is installed and is
+kept across restarts and profile backups. Official Windows x86_64 builds are
+downloaded with a mandatory SHA-256 check. Local video plays inside the
+window with hardware decoding, instant scrubbing, audio and subtitle
+switching, resume bookmarks, and double-click fullscreen. Playback falls
+back to built-in WebView2/FFmpeg when MPV is off, uninstalled, or the app is
+a plain browser.
+
+**Cleaner playlist drag-and-drop (Issue #10):** Reordering tracks inside the
+same Computer playlist shows only the horizontal insertion line. Dragging
+external tracks or a `.cue` file into a playlist highlights only the inner
+track list, with rounded corners.
+[Release notes](../RELEASE_NOTES_0.2.51.md)
+
 ## v0.2.50 (2026-12-11)
 
 **Immediate multi-select highlight (Issue #10):** Ctrl/Shift-selected rows in

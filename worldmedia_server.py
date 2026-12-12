@@ -69,6 +69,9 @@ from worldmedia_computer_media import (
 from worldmedia_computer_subtitles import SUBTITLE_ROUTE, serve_subtitle
 from worldmedia_downloads import DownloadError, DownloadService
 from worldmedia_ffmpeg import FfmpegError, FfmpegService
+from worldmedia_mpv import MpvError, MpvManager
+from worldmedia_mpv_host import MpvVideoHost
+from worldmedia_mpv_player import MpvPlayerError
 from worldmedia_jobs import (
     DuplicateJobError,
     JobError,
@@ -169,6 +172,7 @@ import worldmedia_routes_browser as routes_browser
 import worldmedia_routes_capture as routes_capture
 import worldmedia_routes_catalog as routes_catalog
 import worldmedia_routes_computer as routes_computer
+import worldmedia_routes_mpv as routes_mpv
 
 # Returned by a route module's handle_get/handle_post when the path is not one of its own.
 ROUTE_NOT_HANDLED = object()
@@ -178,6 +182,7 @@ ROUTE_NOT_HANDLED = object()
 # by WorldMediaHandler._handle_control_api itself.
 CONTROL_ROUTE_PREFIXES = (
     ("/api/v1/browser/", routes_browser),
+    ("/api/v1/mpv/", routes_mpv),
     ("/api/v1/computer/", routes_computer),
     ("/api/v1/jobs", routes_capture),
     ("/api/v1/downloads/", routes_capture),
@@ -209,11 +214,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.50"
+APP_VERSION = "0.2.51"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.50 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.51 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -371,6 +376,9 @@ def _fetch_web_page_artwork_candidates(url: str, *, cancel: threading.Event | No
 
 
 BROWSER_HOST = NativeBrowserHost(RUNTIME_PATHS.state_root / "webview2_browser_data")
+# Optional embedded mpv. The panel is attached only in the native desktop window.
+MPV_MANAGER = MpvManager(RUNTIME_PATHS)
+MPV_HOST = MpvVideoHost(MPV_MANAGER)
 
 CATALOG_BODY_LIMITS = {
     "/api/v1/browser/action": 16 * 1024,
@@ -378,6 +386,11 @@ CATALOG_BODY_LIMITS = {
     "/api/v1/browser/bookmarks/remove": 2 * 1024,
     "/api/v1/browser/bookmarks/restore-defaults": 1024,
     "/api/v1/browser/preview-artwork": 4 * 1024,
+    "/api/v1/mpv/install": 2 * 1024,
+    "/api/v1/mpv/install/cancel": 1024,
+    "/api/v1/mpv/uninstall": 2 * 1024,
+    "/api/v1/mpv/player/load": 4 * 1024,
+    "/api/v1/mpv/player/control": 4 * 1024,
     "/api/v1/cache/policy": 2 * 1024,
     "/api/v1/cache/purge": 1024,
     "/api/v1/streams/probe": 8 * 1024,
@@ -738,6 +751,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
     computer_art_stopped = COMPUTER_ART.shutdown(timeout=remaining())
     computer_waveform_stopped = COMPUTER_WAVEFORM.shutdown(timeout=remaining())
     computer_stopped = COMPUTER_FOLDERS.library.shutdown(timeout=remaining())
+    mpv_stopped = MPV_HOST.shutdown(timeout=remaining())
     browser_stopped = BROWSER_HOST.shutdown(timeout=remaining())
     # Cancel metadata/artwork reads first; their registries contain only
     # ephemeral opaque IDs and never browser-profile favorites or EQ state.
@@ -750,6 +764,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
     jobs_stopped = JOB_REGISTRY.shutdown(timeout=remaining())
     downloads_stopped = DOWNLOAD_SERVICE.shutdown(timeout=remaining())
     ffmpeg_stopped = FFMPEG_SERVICE.shutdown(timeout=remaining())
+    mpv_manager_stopped = MPV_MANAGER.shutdown(timeout=remaining())
     updates_stopped = SELF_UPDATER.close(timeout=remaining())
     models3d_packs_stopped = MODELS3D_PACKS.close(timeout=remaining())
     MEDIA_REGISTRY.clear()
@@ -765,6 +780,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
         and computer_art_stopped
         and computer_waveform_stopped
         and computer_stopped
+        and mpv_stopped
         and browser_stopped
         and catalogs_stopped
         and proxy_cache_stopped
@@ -773,6 +789,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
         and jobs_stopped
         and downloads_stopped
         and ffmpeg_stopped
+        and mpv_manager_stopped
         and updates_stopped
         and models3d_packs_stopped
     )
@@ -823,6 +840,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             or path.startswith("/api/v1/media/")
             or path.startswith("/api/v1/dash/")
             or path.startswith("/api/v1/browser/")
+            or path == "/api/v1/mpv/player/status"
             or path.startswith((COMPUTER_MEDIA_ROUTE, HLS_ROUTE))
         )
         if high_volume and 200 <= status < 400:
@@ -1212,6 +1230,16 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 "INSTALL_ACTIVE", "NO_ACTIVE_INSTALL", "DESTINATION_NOT_WRITABLE"
             } else HTTPStatus.BAD_REQUEST
             return self._send_api_error(ApiError(status, error.code, str(error), error.retryable))
+        except MpvError as error:
+            status = HTTPStatus.CONFLICT if error.code in {
+                "INSTALL_ACTIVE", "NO_ACTIVE_INSTALL", "NOT_MANAGED",
+            } else HTTPStatus.BAD_REQUEST
+            return self._send_api_error(ApiError(status, error.code, str(error), error.retryable))
+        except MpvPlayerError as error:
+            status = HTTPStatus.CONFLICT if error.code in {
+                "MPV_MISSING", "MPV_SPAWN_FAILED", "NOT_RUNNING",
+            } else HTTPStatus.BAD_REQUEST
+            return self._send_api_error(ApiError(status, error.code, str(error)))
         except DownloadError as error:
             status = HTTPStatus.CONFLICT if error.code in {
                 "DOWNLOAD_NOT_FINITE", "DOWNLOAD_NAME_COLLISION"

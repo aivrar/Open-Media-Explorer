@@ -14,6 +14,7 @@ function bindTrackMenu(button, menu, choose, video, { numbered = false } = {}) {
   if (!button || !menu) return { setRows() {}, select() {} };
   const doc = button.ownerDocument;
   let rows = [];
+  let lastChoices = null;
   let focusOnOpen = 'checked';
   if (numbered) menu.classList?.add('is-numbered');
   const isOpen = () => menu.matches(':popover-open');
@@ -81,7 +82,10 @@ function bindTrackMenu(button, menu, choose, video, { numbered = false } = {}) {
   });
 
   return {
-    setRows(choices) {
+    setRows(choices, polling = false) {
+      const signature = polling ? JSON.stringify(choices) : null;
+      if (polling && signature === lastChoices) return;
+      lastChoices = signature;
       hide();
       button.hidden = choices.length === 0;
       rows = choices.map(({ value, label }, index) => {
@@ -150,8 +154,26 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
   let attaching = false;
   const subtitleButton = getElement('player-subtitles');
   const subtitleTitle = subtitleButton?.title;
-  const subtitleMenu = bindTrackMenu(subtitleButton, getElement('player-subtitles-menu'),
-    (value) => (streamCaptions.isActive() ? streamCaptions.select(value) : selectSubtitle(value, true)), video);
+  let mpvTracks = null;
+  function chooseSubtitle(value) {
+    if (mpvTracks) {
+      const id = value === '' || value === false ? false : value;
+      subtitleMenu.select(id === false ? '' : id);
+      mpvTracks.onSubtitle?.(id);
+      return;
+    }
+    if (streamCaptions.isActive()) streamCaptions.select(value);
+    else selectSubtitle(value, true);
+  }
+  function chooseAudioTrack(value) {
+    if (mpvTracks) {
+      audioMenu.select(value);
+      mpvTracks.onAudio?.(value);
+      return;
+    }
+    chooseAudio(value);
+  }
+  const subtitleMenu = bindTrackMenu(subtitleButton, getElement('player-subtitles-menu'), chooseSubtitle, video);
   const streamCaptions = createStreamCaptions(video, {
     onChoices(choices) {
       subtitleMenu.setRows(choices);
@@ -165,7 +187,7 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
     },
   });
   const audioMenu = bindTrackMenu(
-    getElement('player-audio'), getElement('player-audio-menu'), chooseAudio, video, { numbered: true },
+    getElement('player-audio'), getElement('player-audio-menu'), chooseAudioTrack, video, { numbered: true },
   );
 
   function removeTrack() {
@@ -296,6 +318,7 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
     if (target?.isContentEditable || target?.closest?.('textarea, select')) return;
     if (target?.tagName === 'INPUT'
         && ['text', 'search', 'url', 'email', 'password', 'number'].includes(target.type ?? 'text')) return;
+    if (mpvTracks) return;
     event.preventDefault();
     if (streamCaptions.hasTracks()) {
       streamCaptions.toggle();
@@ -305,6 +328,7 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
   });
 
   function reset() {
+    mpvTracks = null;
     streamCaptions.reset();
     detach();
     clearSubtitle();
@@ -334,6 +358,29 @@ export function bindComputerTracks(video, getElement, { chooseAudio, showMessage
       if (id === undefined) return;
       id = entry;
       file = fingerprint;
+    },
+    setMpvTracks(status, handlers) {
+      mpvTracks = handlers || {};
+      const audio = Array.isArray(status?.audio_tracks) ? status.audio_tracks : [];
+      const subs = Array.isArray(status?.subtitle_tracks) ? status.subtitle_tracks : [];
+      const labelFor = (track, index) => {
+        const title = String(track?.title || '').trim();
+        const lang = String(track?.lang || '').trim();
+        return title || lang || `Track ${index + 1}`;
+      };
+      audioMenu.setRows(audio.map((track, index) => ({ value: track.id, label: labelFor(track, index) })), true);
+      audioMenu.select(status?.current_audio);
+      subtitleMenu.setRows(subs.length ? [{ value: '', label: 'Off' },
+        ...subs.map((track, index) => ({ value: track.id, label: labelFor(track, index) }))] : [], true);
+      const currentSub = status?.current_subtitle == null || status?.current_subtitle === false
+        ? '' : status.current_subtitle;
+      subtitleMenu.select(currentSub);
+    },
+    clearMpvTracks() {
+      if (!mpvTracks) return;
+      mpvTracks = null;
+      subtitleMenu.setRows([]);
+      audioMenu.setRows([]);
     },
     update(entry, fingerprint, media) {
       streamCaptions.reset();

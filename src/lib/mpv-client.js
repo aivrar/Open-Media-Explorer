@@ -1,0 +1,235 @@
+/** Optional embedded MPV control client. */
+
+import { controlRequest } from './capture-client.js';
+
+export const MPV_SEEK_DELAY_MS = 80;
+export const MPV_BOUNDS_DELAY_MS = 40;
+const DECIDE_WAIT_MS = 1500;
+
+let cachedStatus = null;
+let statusPromise = null;
+let playerWrites = Promise.resolve();
+
+// The HTTP server handles requests concurrently. Keep native mutations in
+// selection order, including an old stop followed by a new load.
+function playerRequest(path, body, options) {
+  const result = playerWrites.then(() => controlRequest(path, { ownConnection: true, ...options, method: 'POST', body }));
+  playerWrites = result.catch(() => {});
+  return result;
+}
+
+function createLane(delayMs) {
+  let pending = null;
+  let timer = 0;
+  let inflight = false;
+  let generation = 0;
+
+  function cancel() {
+    generation += 1;
+    if (timer) {
+      clearTimeout(timer);
+      timer = 0;
+    }
+    const dropped = pending;
+    pending = null;
+    if (dropped) {
+      for (const waiter of dropped.waiters) waiter.resolve();
+    }
+  }
+
+  function flush(gen) {
+    if (gen !== generation) return;
+    if (inflight) return;
+    const next = pending;
+    if (!next) return;
+    pending = null;
+    inflight = true;
+    const send = next.send;
+    send(next.body, next.request).then(
+      (value) => {
+        for (const waiter of next.waiters) waiter.resolve(value);
+      },
+      (error) => {
+        for (const waiter of next.waiters) waiter.reject(error);
+      },
+    ).finally(() => {
+      inflight = false;
+      if (pending && !timer) flush(generation);
+    });
+  }
+
+  function push(body, request, { immediate = false } = {}) {
+    return new Promise((resolve, reject) => {
+      const gen = generation;
+      if (!pending) pending = { body, request, waiters: [], send: controlMpv };
+      pending.body = body;
+      pending.request = request;
+      pending.waiters.push({ resolve, reject });
+      if (immediate) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = 0;
+        }
+        flush(gen);
+        return;
+      }
+      if (inflight) return;
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = 0;
+        flush(gen);
+      }, delayMs);
+    });
+  }
+
+  return { push, cancel };
+}
+
+const seekLane = createLane(MPV_SEEK_DELAY_MS);
+const boundsLane = createLane(MPV_BOUNDS_DELAY_MS);
+
+function clampDpr(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return 1;
+  return Math.max(0.5, Math.min(4, number));
+}
+
+export function normalizeMpvBounds(bounds) {
+  const number = (value) => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+  return {
+    left: number(bounds?.left),
+    top: number(bounds?.top),
+    width: Math.max(0, number(bounds?.width)),
+    height: Math.max(0, number(bounds?.height)),
+    dpr: clampDpr(bounds?.dpr ?? globalThis.devicePixelRatio),
+    visible: bounds?.visible === true,
+    ...(bounds?.viewport_w > 0 && bounds?.viewport_h > 0
+      ? { viewport_w: bounds.viewport_w, viewport_h: bounds.viewport_h } : {}),
+  };
+}
+
+function destinationBody(destination) {
+  if (destination !== 'portable' && destination !== 'user') return {};
+  return { destination };
+}
+
+export function getMpvStatus(options = {}) {
+  return controlRequest('/api/v1/mpv/status', { ownConnection: true, ...options });
+}
+
+export function startMpvInstall(destination, options = {}) {
+  return controlRequest('/api/v1/mpv/install', {
+    ...options, method: 'POST', body: destinationBody(destination),
+  });
+}
+
+export function cancelMpvInstall(options = {}) {
+  return controlRequest('/api/v1/mpv/install/cancel', { ...options, method: 'POST', body: {} });
+}
+
+export function uninstallMpv(destination, options = {}) {
+  return controlRequest('/api/v1/mpv/uninstall', {
+    ...options, method: 'POST', body: destinationBody(destination),
+  });
+}
+
+export function getMpvPlayerStatus(options = {}) {
+  return controlRequest('/api/v1/mpv/player/status', options);
+}
+
+const LOAD_FIELDS = ['item_id', 'start', 'paused', 'volume', 'muted', 'bounds'];
+
+export function loadMpvVideo(payload, options = {}) {
+  const body = {};
+  for (const key of LOAD_FIELDS) {
+    if (payload && payload[key] !== undefined) body[key] = payload[key];
+  }
+  seekLane.cancel();
+  boundsLane.cancel();
+  return playerRequest('/api/v1/mpv/player/load', body, options);
+}
+
+export function controlMpv(payload, options = {}) {
+  return playerRequest('/api/v1/mpv/player/control', payload, options);
+}
+
+export function seekMpv(seconds, options = {}) {
+  const immediate = options.immediate === true;
+  const request = { ...options };
+  delete request.immediate;
+  const value = Number(seconds);
+  if (!Number.isFinite(value) || value < 0) return Promise.resolve();
+  return seekLane.push({ action: 'seek', seconds: value }, request, { immediate });
+}
+
+export function setMpvBounds(bounds, options = {}) {
+  const immediate = options.immediate === true;
+  const request = { ...options };
+  delete request.immediate;
+  return boundsLane.push({ action: 'bounds', ...normalizeMpvBounds(bounds) }, request, { immediate });
+}
+
+export function stopMpv(options = {}) {
+  seekLane.cancel();
+  boundsLane.cancel();
+  return controlMpv({ action: 'stop' }, options);
+}
+
+export function getCachedMpvStatus() {
+  return cachedStatus ? { ...cachedStatus } : null;
+}
+
+export function refreshMpvStatus(options = {}) {
+  let pending;
+  pending = (async () => {
+    try {
+      const status = await getMpvStatus(options);
+      if (pending === statusPromise) cachedStatus = status && typeof status === 'object' ? status : null;
+      return status;
+    } finally {
+      if (statusPromise === pending) statusPromise = null;
+    }
+  })();
+  statusPromise = pending;
+  return pending;
+}
+
+export function canUseEmbeddedMpv(settings) {
+  if (!settings || settings.useMpvForLocalVideo === false) return false;
+  return cachedStatus?.state === 'ready' && cachedStatus?.embedded_supported === true;
+}
+
+/** 'yes' when the cache can play, 'pending' when a refresh is already running, otherwise 'no'. */
+export function embeddedMpvDecision(settings) {
+  if (!settings || settings.useMpvForLocalVideo === false) return 'no';
+  if (cachedStatus?.state === 'installing') return 'pending';
+  if (cachedStatus) return canUseEmbeddedMpv(settings) ? 'yes' : 'no';
+  return statusPromise ? 'pending' : 'no';
+}
+
+export async function decideEmbeddedMpv(settings) {
+  if (!settings || settings.useMpvForLocalVideo === false) return false;
+  if (cachedStatus?.state === 'installing' && !statusPromise) void refreshMpvStatus().catch(() => {});
+  if (cachedStatus && cachedStatus.state !== 'installing') return canUseEmbeddedMpv(settings);
+  if (!statusPromise) return false;
+  let timer;
+  try {
+    await Promise.race([
+      statusPromise.catch(() => {}),
+      new Promise(resolve => { timer = setTimeout(resolve, DECIDE_WAIT_MS); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+  return canUseEmbeddedMpv(settings);
+}
+
+export function resetMpvClientForTests() {
+  cachedStatus = null;
+  statusPromise = null;
+  seekLane.cancel();
+  boundsLane.cancel();
+}

@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.50. Learn to install the app, browse ten public sources,
+It covers version 0.2.51. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,19 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.50
+## New in 0.2.16 to 0.2.51
+
+- **Optional MPV Video Engine (Discussion #9) (v0.2.51):**
+  Settings adds an **MPV video engine** add-on under FFmpeg. **Install MPV**
+  downloads a SHA-256-verified Windows build to a portable or user folder.
+  **Use MPV for local videos** plays local files inside the window with
+  hardware decoding and instant scrubbing, and falls back to built-in
+  playback when MPV is off, uninstalled, or the app is a plain browser.
+
+- **Cleaner Playlist Drag-and-Drop (Issue #10) (v0.2.51):**
+  Reordering tracks inside a Computer playlist shows only the horizontal
+  insertion line. Dragging tracks or a `.cue` file in from outside highlights
+  only the inner track list, with rounded corners.
 
 - **Immediate Multi-Select Highlight (Issue #10) (v0.2.50):**
   Ctrl/Shift-selected rows in Songs, Favorites, Playlists, Videos,
@@ -560,8 +572,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.50.md) |
-[Full release history (v0.2.50 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.51.md) |
+[Full release history (v0.2.51 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -582,7 +594,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.50 back to v0.1.2.
+  v0.2.51 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

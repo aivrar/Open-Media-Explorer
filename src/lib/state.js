@@ -214,6 +214,8 @@ const DEFAULT_SETTINGS = {
   nowPlayingVisualizerLevel: DEFAULT_NOW_PLAYING_VISUALIZER_LEVEL,
   nowPlayingDetails: DEFAULT_NOW_PLAYING_DETAILS,
   soundMeter: true,
+  // Local videos use embedded MPV when the desktop add-on is installed.
+  useMpvForLocalVideo: true,
   meterStyle: 'led',
   meterPalette: 'theme',
   meterBands: 14,
@@ -315,6 +317,7 @@ export function normalizeSettings(value) {
     nowPlayingDetails: source.nowPlayingDetails !== false,
     // Only an explicit false turns it off; older builds keep the field as is.
     soundMeter: source.soundMeter !== false,
+    useMpvForLocalVideo: source.useMpvForLocalVideo !== false,
     meterStyle: normalizeMeterStyle(source.meterStyle),
     meterPalette: normalizeMeterPalette(source.meterPalette),
     meterBands: normalizeMeterBands(source.meterBands),

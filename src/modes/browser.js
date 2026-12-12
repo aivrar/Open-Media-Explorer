@@ -74,7 +74,8 @@ function normalizeUrlKey(raw) {
 function hasOpenAppOverlay(doc) {
   if (!doc) return false;
   if (doc.querySelector('.modal-backdrop, .category-menu')) return true;
-  if (doc.getElementById?.('app')?.classList?.contains('has-video')) return true;
+  const app = doc.getElementById?.('app');
+  if (app?.classList?.contains('has-video') && !app.classList.contains('is-mpv')) return true;
   if (doc.querySelector('.drop-hint:not([hidden]), .persistence-notice:not([hidden]), .favorite-undo-toast:not([hidden])')) return true;
   try {
     if (doc.querySelector('[popover]:popover-open')) return true;

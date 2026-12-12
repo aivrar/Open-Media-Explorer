@@ -451,17 +451,36 @@ def _run(paths, instance, *, headless: bool) -> int:
             worldmedia_server.register_main_window_closer(window.destroy)
             bridge._bind_window(window)
             worldmedia_server.BROWSER_HOST.bind_window(window)
+            worldmedia_server.MPV_HOST.attach(window)
             window.events.before_show += lambda: _enable_edit_context_menu(window)
 
             def _on_window_closing():
-                # Dispose child WebView2 & stop loopback asynchronously without blocking UI or returning False.
+                # Dispose child WebView2, the mpv panel, and loopback without blocking the UI thread.
                 try:
                     worldmedia_server.BROWSER_HOST.begin_close_on_ui()
                 except Exception:
                     pass
+                try:
+                    worldmedia_server.MPV_HOST.begin_close_on_ui()
+                except Exception:
+                    pass
                 return None
 
+            def _on_window_minimized():
+                try:
+                    worldmedia_server.MPV_HOST.hide_for_minimize()
+                except Exception:
+                    pass
+
+            def _on_window_restored():
+                try:
+                    worldmedia_server.MPV_HOST.restore_after_minimize()
+                except Exception:
+                    pass
+
             window.events.closing += _on_window_closing
+            window.events.minimized += _on_window_minimized
+            window.events.restored += _on_window_restored
             # Another start with this data folder asks this window to come
             # forward; the wait begins once the window exists (a request made
             # earlier is kept until then).
