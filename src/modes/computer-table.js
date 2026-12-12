@@ -1,3 +1,4 @@
+import { bindVideoResume } from './computer-video-resume.js';
 import { computerArtworkTile } from '../lib/artwork.js';
 import {
   durationTooltip, entryDurationText, fileName, formatDetails, formatLabel, sizeText, videoQuality, videoTitle,
@@ -400,7 +401,8 @@ export function mountComputerTable(host, {
         const { entry } = item;
         const disconnected = entry.offline || offline?.(entry);
         const error = disconnected ? COMPUTER_OFFLINE_TOOLTIP : entry.missing ? 'Not found' : entry.error;
-        action = disconnected ? onOffline : item.action || (() => onPlay(item.index, entry));
+        const play = item.action || (options => onPlay(item.index, entry, options));
+        action = disconnected ? onOffline : () => play(entry.kind === 'video' ? { startAt: 0 } : undefined);
         openOnClick = item.openOnClick;
         this.key = item.key ?? entry.id;
         boundKey = this.key;
@@ -456,6 +458,8 @@ export function mountComputerTable(host, {
             cell.replaceChildren(title);
           } else if (label.parentElement !== cell) cell.replaceChildren(label);
         });
+        const title = cells[columns.findIndex(column => column.name === 'Title')];
+        this.dispose = !error ? bindVideoResume(title?.cell, entry, play, { row: node }) : undefined;
         applyTreeDepth(node, item.depth || 0);
       },
     };

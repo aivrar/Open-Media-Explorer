@@ -170,7 +170,7 @@ def _done_summary(state: dict, *, extra_note: str = "") -> str:
 
 
 class ComputerPrecache:
-    """Sequential, cancellable pre-cache orchestrator: scan -> artwork -> waveforms."""
+    """Sequential, cancellable pre-cache orchestrator: MPV -> scan -> artwork -> waveforms."""
 
     def __init__(
         self,
@@ -180,6 +180,8 @@ class ComputerPrecache:
         *,
         cache_enabled=lambda: True,
         ffmpeg=None,
+        mpv=None,
+        mpv_destination="portable",
         workers: int = 2,
         clock=time.monotonic,
         yield_seconds: float = _YIELD_SECONDS,
@@ -191,6 +193,8 @@ class ComputerPrecache:
         self._waveform = waveform
         self._cache_enabled = cache_enabled
         self._ffmpeg = ffmpeg if ffmpeg is not None else getattr(waveform, "_ffmpeg", lambda: None)
+        self._mpv = mpv
+        self._mpv_destination = mpv_destination
         self._workers = max(1, min(2, int(workers)))
         self._clock = clock
         self._yield_seconds = max(0.0, float(yield_seconds))
@@ -233,6 +237,9 @@ class ComputerPrecache:
             "done": 0,
             "total": 0,
             "ffmpeg_ready": False,
+            "mpv_ready": False,
+            "mpv_progress": 0.0,
+            "mpv_error": False,
             "scan_completed": False,
             "artwork_completed": False,
             "waveforms_completed": False,
@@ -357,6 +364,7 @@ class ComputerPrecache:
                 "digest": digest,
                 "digest_kind": kind if kind == _DIGEST_KIND else "legacy",
             }
+            self._state["mpv_ready"] = data.get("mpv_ready") is True
             count = data.get("art_count")
             self._art_count = count if isinstance(count, int) and count >= 0 else 0
             for key in ("scan_completed", "artwork_completed", "waveforms_completed"):
@@ -371,7 +379,7 @@ class ComputerPrecache:
             return
         payload = {key: self._state[key] for key in
                    ("scan_completed", "artwork_completed", "waveforms_completed")}
-        payload.update(version=_CHECKPOINT_VERSION, art_count=self._art_count,
+        payload.update(version=_CHECKPOINT_VERSION, mpv_ready=self._state["mpv_ready"], art_count=self._art_count,
                        folder_ids=self._fingerprint.get("folder_ids", []),
                        digest=digest, digest_kind=self._fingerprint["digest_kind"])
         self._checkpoint_dirty = True
@@ -461,6 +469,8 @@ class ComputerPrecache:
         with self._lock:
             if not self._state["running"]:
                 self._state["ffmpeg_ready"] = self._check_ffmpeg()
+                if self._mpv is not None:
+                    self._state["mpv_ready"] = self._mpv.status()["state"] == "ready"
                 self._sync_fingerprint(self._library_fingerprint())
                 if self._checkpoint_dirty:
                     self._save_checkpoint()
@@ -482,11 +492,17 @@ class ComputerPrecache:
             ffmpeg_ready = self._check_ffmpeg()
             fingerprint = self._library_fingerprint()
             self._sync_fingerprint(fingerprint)
-            force_rescan = all(self._state[key] for key in
+            mpv_ready = self._mpv is not None and self._mpv.status()["state"] == "ready"
+            install_mpv = self._mpv is not None and not mpv_ready
+            # An older complete library can add just MPV. An intentional rerun
+            # with all tools installed still verifies the library as before.
+            force_rescan = not install_mpv and all(self._state[key] for key in
                                ("scan_completed", "artwork_completed", "waveforms_completed"))
             skip_scan = fingerprint is not None and self._state["scan_completed"] and not force_rescan
             skip_artwork = skip_scan and self._state["artwork_completed"]
-            if not skip_scan:
+            if install_mpv:
+                phase, message = "mpv", "Installing MPV..."
+            elif not skip_scan:
                 phase, message = "scanning", "Scanning local folders..."
             elif not skip_artwork:
                 phase, message = "artwork", "Caching artwork..."
@@ -499,6 +515,7 @@ class ComputerPrecache:
                 "running": True,
                 "phase": phase,
                 "ffmpeg_ready": ffmpeg_ready,
+                "mpv_ready": mpv_ready,
                 "scan_completed": bool(self._state.get("scan_completed")),
                 "artwork_completed": bool(self._state.get("artwork_completed")),
                 "waveforms_completed": bool(self._state.get("waveforms_completed")),
@@ -714,9 +731,59 @@ class ComputerPrecache:
                 self._state["total"] = max(int(self._state.get("total") or 0), art_total + wf_total)
             self._state.update(fields)
 
+    def _prepare_mpv(self, cancel: threading.Event) -> str | None:
+        """Return an install failure message, or None when preparation was cancelled."""
+        if cancel.is_set():
+            self._finish_cancelled()
+            return None
+        try:
+            status = self._mpv.start_install(self._mpv_destination, if_missing=True)
+            while status["state"] == "installing":
+                if cancel.is_set():
+                    # The installer owns staging cleanup. Wait for it before
+                    # allowing Resume to launch another download.
+                    try:
+                        self._mpv.cancel_install()
+                    finally:
+                        self._mpv.wait()
+                    self._finish_cancelled()
+                    return None
+                progress = status.get("progress") or 0.0
+                self._update(mpv_progress=progress, message=f"Installing MPV ({progress:.0%})...")
+                status = self._mpv.wait(timeout=0.15)
+            if cancel.is_set() or status["state"] == "cancelled":
+                self._finish_cancelled()
+                return None
+            if status["state"] != "ready":
+                raise RuntimeError((status.get("error") or {}).get("message")
+                                   or status.get("actionable_reason") or "Check your connection and retry.")
+        except Exception as error:
+            if cancel.is_set():
+                self._finish_cancelled()
+                return None
+            self._update(mpv_error=True)
+            return f"MPV installation failed. {error}"
+        with self._lock:
+            self._state.update(mpv_ready=True, mpv_progress=1.0)
+            self._save_checkpoint()
+        return ""
+
     def _run(self, cancel: threading.Event, skip_scan: bool = False, skip_artwork: bool = False, skip_waveforms: bool = False) -> None:
         started_scan = False
+        mpv_error = ""
         try:
+            if self._mpv is not None and not self._state["mpv_ready"]:
+                mpv_error = self._prepare_mpv(cancel)
+                if mpv_error is None:
+                    return
+                if skip_scan and skip_artwork and skip_waveforms:
+                    if cancel.is_set():
+                        self._finish_cancelled()
+                    elif mpv_error:
+                        self._finish("error", message=mpv_error, error=mpv_error)
+                    else:
+                        self._finish("done", message="MPV installed. Your library is ready.")
+                    return
             library = self._folders.library
             saved_folders = self._saved_folders()
             if not saved_folders:
@@ -724,8 +791,9 @@ class ComputerPrecache:
                 with self._lock:
                     self._save_checkpoint()
                 self._finish(
-                    "done",
-                    message="No saved local folders to prepare. Add folders in the Computer tab first.",
+                    "error" if mpv_error else "done",
+                    message=mpv_error or "No saved local folders to prepare. Add folders in the Computer tab first.",
+                    error=mpv_error or None,
                 )
                 return
             if cancel.is_set():
@@ -868,10 +936,12 @@ class ComputerPrecache:
 
             with self._lock:
                 snapshot = dict(self._state)
-            notes = [ffmpeg_missing_note]
+            notes = [ffmpeg_missing_note, mpv_error]
             if offline:
                 notes.append("Offline folders were skipped. Reconnect them to finish preparation.")
-            self._finish("done", message=_done_summary(snapshot, extra_note=" ".join(filter(None, notes))))
+            self._finish("error" if mpv_error else "done",
+                         message=_done_summary(snapshot, extra_note=" ".join(filter(None, notes))),
+                         error=mpv_error or None)
         except Exception as error:
             if cancel.is_set():
                 self._finish_cancelled()

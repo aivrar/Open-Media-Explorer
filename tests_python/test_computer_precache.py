@@ -169,6 +169,102 @@ class ComputerPrecacheTests(unittest.TestCase):
         self.assertEqual(self.extract_pcm.call_count, pcm_calls_after_first)
         self.assertIn("(5 already cached)", st2["message"])
 
+    def test_mpv_only_upgrade_keeps_content_v2_and_completed_steps(self):
+        path = self.root / "precache_state.json"
+        old = self.make_precache(state_path=path)
+        old.start()
+        self.assertEqual(_wait_done(old)["phase"], "done")
+        before = json.loads(path.read_text())
+        before.pop("mpv_ready", None)
+        path.write_text(json.dumps(before))
+        manager = mock.Mock()
+        manager.status.return_value = {"state": "missing"}
+        manager.start_install.return_value = {"state": "installing", "progress": 0.44}
+        job = self.make_precache(mpv=manager, mpv_destination="user", state_path=path)
+        self.assertFalse(job.status()["mpv_ready"])
+        self.assertTrue(job.status()["waveforms_completed"])
+
+        def complete(timeout):
+            self.assertEqual(job.status()["mpv_progress"], 0.44)
+            manager.status.return_value = {"state": "ready"}
+            return manager.status()
+
+        manager.wait.side_effect = complete
+        with mock.patch.object(self.folders.library, "start_scan") as scan, mock.patch.object(job, "_collect_items") as collect:
+            self.assertEqual(job.start()["phase"], "mpv")
+            status = _wait_done(job)
+            self.assertEqual(status["phase"], "done")
+            self.assertTrue(status["mpv_ready"])
+            scan.assert_not_called()
+            collect.assert_not_called()
+        manager.start_install.assert_called_once_with("user", if_missing=True)
+        after = json.loads(path.read_text())
+        self.assertTrue(after.pop("mpv_ready"))
+        self.assertEqual(before, after)
+        self.assertEqual(after["digest_kind"], "content-v2")
+        manager.status.return_value = {"state": "missing"}
+        self.assertFalse(job.status()["mpv_ready"])
+
+    def test_mpv_ready_skips_installer_and_missing_runs_before_scan(self):
+        manager = mock.Mock()
+        manager.status.return_value = {"state": "ready"}
+        job = self.make_precache(mpv=manager)
+        self.assertTrue(job.status()["mpv_ready"])
+        job.start()
+        self.assertEqual(_wait_done(job)["phase"], "done")
+        manager.start_install.assert_not_called()
+        manager.status.return_value = {"state": "missing"}
+        manager.start_install.return_value = {"state": "error", "error": {"message": "Offline"}}
+        job.start()
+        failed = _wait_done(job)
+        self.assertEqual(failed["phase"], "error")
+        self.assertIn("Offline", failed["error"])
+        self.assertTrue(failed["artwork_completed"])
+        self.assertTrue(failed["mpv_error"])
+        manager.start_install.assert_called_once_with("portable", if_missing=True)
+        manager.start_install.return_value = {"state": "ready"}
+        job.start()
+        self.assertEqual(_wait_done(job)["phase"], "done")
+        self.assertEqual(manager.start_install.call_count, 2)
+
+    def test_cancel_during_mpv_install_stops_download_before_scanning(self):
+        manager = mock.Mock()
+        manager.status.return_value = {"state": "missing"}
+        manager.start_install.return_value = {"state": "installing", "progress": 0.25}
+        job = self.make_precache(mpv=manager)
+        waiting = threading.Event()
+
+        def wait(timeout=None):
+            if timeout is None:
+                return {"state": "cancelled"}
+            waiting.set()
+            job._cancel.wait(timeout)
+            return manager.start_install.return_value
+
+        manager.wait.side_effect = wait
+        with mock.patch.object(self.folders.library, "start_scan") as scan:
+            job.start()
+            self.assertTrue(waiting.wait(2))
+            self.assertIn("25%", job.status()["message"])
+            job.cancel()
+            self.assertEqual(_wait_done(job)["phase"], "cancelled")
+            manager.cancel_install.assert_called_once()
+            scan.assert_not_called()
+
+    def test_blocked_mpv_download_still_prepares_uncached_folders(self):
+        manager = mock.Mock()
+        manager.status.return_value = {"state": "missing"}
+        manager.start_install.return_value = {"state": "error", "error": {"message": "GitHub is blocked"}}
+        job = self.make_precache(mpv=manager)
+        job.start()
+        status = _wait_done(job)
+        self.assertTrue(status["scan_completed"])
+        self.assertTrue(status["artwork_completed"])
+        self.assertTrue(status["waveforms_completed"])
+        self.assertFalse(status["mpv_ready"])
+        self.assertTrue(status["mpv_error"])
+        self.assertIn("GitHub is blocked", status["error"])
+
     def test_skips_offline_roots_cleanly(self):
         offline_dir = self.root / "offline_drive"
         offline_dir.mkdir()

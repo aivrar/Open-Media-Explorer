@@ -1,6 +1,7 @@
 /** Player-bar download/record controls and backend job synchronization. */
 
 import { listCaptureJobs } from './capture-client.js';
+import { mpvLoadIsLive, subscribeMpvPlayback } from './mpv-playback.js';
 import { getBrowserState, isBrowserPlayingAudio, subscribeBrowserState } from './browser-client.js';
 import { getItemForDownload } from './player.js';
 import { isComputerItem, safeExternalUrl } from './item-model.js';
@@ -210,14 +211,15 @@ export function initCaptureUi({
   function renderEq() {
     const item = currentItem();
     const nativePlaying = getState().isPlaying === true;
-    const browserPlaying = !item && isBrowserPlayingAudio();
+    const mpv = mpvLoadIsLive();
+    const browserPlaying = !mpv && !item && isBrowserPlayingAudio();
     const browserState = browserPlaying ? getBrowserState() : null;
     const curve = effectiveUiCurve();
     // A flat curve reads Flat even if its stored Bypass flag is still on.
     const bypassed = isEqCurveBypassed(curve);
-    const engineHardBlocked = Boolean(item) && !browserPlaying
+    const engineHardBlocked = !mpv && Boolean(item) && !browserPlaying
       && ['unavailable', 'error'].includes(eqEngineStatus.state);
-    const rawNativeSuspended = Boolean(item) && !browserPlaying
+    const rawNativeSuspended = !mpv && Boolean(item) && !browserPlaying
       && eqEngineStatus.state === 'suspended' && nativePlaying;
     const rawBrowserSuspended = Boolean(
       browserPlaying && !bypassed && isEqCurveActive(curve) && browserState?.eq_status === 'suspended',
@@ -230,31 +232,34 @@ export function initCaptureUi({
     const browserDirect = Boolean(
       browserPlaying && !bypassed && isEqCurveActive(curve) && browserState?.eq_status === 'direct',
     );
-    const active = !engineBlocked && !browserDirect && !browserSuspended && isEqCurveActive(curve);
+    const direct = browserDirect || (mpv && isEqCurveActive(curve));
+    const active = !mpv && !engineBlocked && !browserDirect && !browserSuspended && isEqCurveActive(curve);
     setProp(elements.eq, 'disabled', false);
     elements.eq.classList.toggle('is-active', active);
     elements.eq.classList.toggle('is-unavailable', engineBlocked || browserSuspended);
     setData(elements.eq, 'engineState', browserSuspended
       ? 'suspended'
-      : (browserDirect ? 'direct' : (eqEngineStatus.state || 'idle')));
+      : (mpv || browserDirect ? 'direct' : (eqEngineStatus.state || 'idle')));
     setAttr(elements.eq, 'aria-pressed', active ? 'true' : 'false');
     setText(elements.eqState, engineBlocked
       ? (eqEngineStatus.state === 'suspended' ? 'Suspended' : 'Unavailable')
       : browserSuspended
         ? 'Suspended'
-        : browserDirect
+        : direct
           ? 'Direct'
           : (bypassed ? 'Bypassed' : (active ? 'Active' : 'Flat')));
     const directReason = browserState?.eq_reason === 'drm'
       ? 'This site uses protected (DRM) media, so the browser EQ cannot filter it. EQ still works on YouTube, SomaFM, and all Library/Tuner/Computer streams.'
       : 'This site plays a stream that blocks browser EQ filtering (no CORS). EQ still works on YouTube, SomaFM, and all Library/Tuner/Computer streams.';
-    const title = engineBlocked
-      ? `Equalizer unavailable. ${eqEngineStatus.reason || 'Audio processing could not start.'}`
-      : browserSuspended
-        ? 'Browser audio equalizer is paused by browser autoplay policy. Click inside the page to resume.'
-        : browserDirect
-          ? `Equalizer bypassed by site. ${directReason}`
-          : `Equalizer ${bypassed ? 'bypassed' : (active ? 'active' : 'flat')}`;
+    const title = mpv
+      ? 'MPV plays local video audio directly through its native engine. EQ applies to music, streams and built-in HTML5 playback.'
+      : engineBlocked
+        ? `Equalizer unavailable. ${eqEngineStatus.reason || 'Audio processing could not start.'}`
+        : browserSuspended
+          ? 'Browser audio equalizer is paused by browser autoplay policy. Click inside the page to resume.'
+          : browserDirect
+            ? `Equalizer bypassed by site. ${directReason}`
+            : `Equalizer ${bypassed ? 'bypassed' : (active ? 'active' : 'flat')}`;
     setProp(elements.eq, 'title', title);
     setAttr(elements.eq, 'aria-label', title);
     if (eqQuick) {
@@ -397,7 +402,7 @@ export function initCaptureUi({
     // The full sentence is the button's description (aria-describedby); the
     // bar shows only a notice (progress, a result or an error) beside it.
     // Hover on the status element is always that full sentence. The visible
-    // line may be shorter (a finished capture says "Saved • …").
+    // line may be shorter (a finished capture says "Saved - ...").
     setText(elements.hint, view.status);
     const notice = view.notice ?? view.status;
     const full = view.status || notice;
@@ -810,6 +815,12 @@ export function initCaptureUi({
   }));
   unsubscribers.push(subscribe('eq-engine-change', (status) => {
     eqEngineStatus = status || { state: 'error', reason: 'Audio processing state was lost.' };
+    renderEq();
+  }));
+  let lastMpvActive = mpvLoadIsLive();
+  unsubscribers.push(subscribeMpvPlayback(() => {
+    if (lastMpvActive === mpvLoadIsLive()) return;
+    lastMpvActive = mpvLoadIsLive();
     renderEq();
   }));
   unsubscribers.push(subscribe('playing-change', () => renderEq()));

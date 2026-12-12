@@ -376,11 +376,13 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   document.querySelector = (selector) => (
     overlayOn && String(selector).includes('modal-backdrop') ? { id: 'open-modal' } : null
   );
-  document.querySelectorAll = () => [];
+  document.querySelectorAll = (selector) => overlayOn && String(selector).includes('modal-backdrop')
+    ? [{ getClientRects: () => [{}] }] : [];
   const window = new EventTarget();
   window.setTimeout = (...args) => setTimeout(...args);
   window.clearTimeout = (id) => clearTimeout(id);
   window.devicePixelRatio = 2;
+  window.getComputedStyle = () => ({ visibility: 'visible' });
   document.defaultView = window;
   class RecordingObserver {
     static all = [];
@@ -394,6 +396,11 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   const dock = new FakeElement('video-dock');
   dock.rect = { left: 12, top: 40, width: 640, height: 360 };
   dock.getBoundingClientRect = () => dock.rect;
+  window.innerWidth = 1920;
+  window.innerHeight = 1080;
+  elements['video-el'].getBoundingClientRect = () => ({
+    ...dock.rect, top: dock.rect.top + 42, height: dock.rect.height - 42,
+  });
   let fullCount = 0;
   dock.requestFullscreen = async () => {
     fullCount += 1;
@@ -547,7 +554,8 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(loads()[0].body.bounds.visible, false);
   await settle();
   assert.equal(controls().at(-1).body.width, 640);
-  assert.equal(controls().at(-1).body.height, 360);
+  assert.equal(controls().at(-1).body.height, 318);
+  assert.equal(controls().at(-1).body.top, 82);
   assert.equal(controls().at(-1).body.dpr, 2);
   assert.equal(calls.some((call) => call.path === '/api/v1/computer/play'), false);
   assert.equal(app.classList.contains('has-video'), true);
@@ -575,6 +583,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   elements['player-play'].dispatchEvent(new Event('click'));
   await settle();
   assert.equal(controls().at(-1).body.action, 'pause');
+  assert.equal(readPartResume('computer:' + ID_A).position, 45);
   assert.equal(elements['icon-pause'].hidden, true);
   const space = new Event('keydown', { cancelable: true });
   Object.defineProperty(space, 'key', { value: ' ' });
@@ -601,8 +610,14 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
 
   await player.togglePlay();
   await settle();
-  const beforeHide = controls().length;
+  dock.rect = { left: 960, top: 660, width: 320, height: 180 };
   setMode('computer');
+  await settle();
+  assert.equal(controls().at(-1).body.visible, true);
+  assert.equal(controls().at(-1).body.top, 702);
+  assert.equal(controls().at(-1).body.height, 138);
+  const beforeHide = controls().length;
+  setMode('browser');
   await settle();
   assert.equal(controls().at(-1).body.action, 'bounds');
   assert.equal(controls().at(-1).body.visible, false);
@@ -610,6 +625,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(controls().filter((call) => call.body.action === 'stop').length, 0);
   assert.equal(controls().length, beforeHide + 1);
   assert.equal(isMpvPlaybackActive(), true);
+  dock.rect = { left: 12, top: 40, width: 640, height: 360 };
   setMode('now-playing');
   await settle();
   assert.equal(controls().at(-1).body.visible, true);
@@ -640,7 +656,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(document.fullscreenElement, dock);
   assert.equal(controls().at(-1).body.action, 'bounds');
   assert.equal(controls().at(-1).body.width, 1920);
-  assert.equal(controls().at(-1).body.height, 1080);
+  assert.equal(controls().at(-1).body.height, 1038);
   assert.equal(controls().at(-1).body.visible, true);
 
   playerState = { ...playerState, eof: true, position: 1190 };

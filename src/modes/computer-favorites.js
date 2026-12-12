@@ -172,10 +172,10 @@ export function mountComputerFavorites(host, {
         moveFavoriteKeys(payload?.source?.keys || [], toIndex);
       },
     },
-    onPlay(_index, entry) {
+    onPlay(_index, entry, options) {
       if (entry.missing) return onMissing();
       if (isAudioSnippet(entry)) return play([entry], 0);
-      return play(playable, playable.indexOf(entry), undefined, currentScope());
+      return play(playable, playable.indexOf(entry), options, currentScope());
     },
   });
 

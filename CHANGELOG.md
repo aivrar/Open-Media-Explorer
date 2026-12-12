@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.52 - 2026-12-12
+
+Release focused on Issue #10 fixes (MPV video across all tabs, false EQ Suspended alert, and live artwork stability) and Discussion #9 upgrades (MPV inside Prepare Library and explicit Computer video Resume buttons).
+
+### MPV Video & Equalizer Fixes (Issue #10)
+- **MPV video across all tabs (`src/lib/player.js`, `src/lib/mpv-playback.js`, `src/modes/tuner.js`, `src/styles/base.css`, `worldmedia_mpv_host.py`, `worldmedia_browser.py`):** Removed the Now Playing-only restriction so embedded MPV local video renders cleanly in the video dock on Computer, Tuner, Library, Archive, Books, Podcasts, TV, Now Playing, and fullscreen. Native HWND coordination yields to the Browser tab's WebView2 surface, Settings, overlays, and clipped states while keeping the 42 px dock control strip clear across DPI scales.
+- **No false EQ Suspended alert (`src/lib/capture-ui.js`, `src/lib/player.js`):** MPV playback clears any pending WebAudio suspension timer and displays calm `Flat`, `Bypassed`, or `Direct` status (never the red `Suspended` warning), restoring live EQ reporting immediately when switching back to local audio or streams.
+- **No artwork re-render flicker (`src/lib/artwork.js`, `src/lib/computer-library.js`, `src/modes/computer*.js`):** Scoped artwork invalidation so playback metadata updates cannot purge the whole cache, retained mounted blob URLs until replacement art decodes and old images unmount, and guarded against stale library responses overwriting newer rescanned embedded covers.
+
+### Prepare Library & Computer Video Upgrades (Discussion #9)
+- **MPV inside Prepare Library (`worldmedia_computer_precache.py`, `worldmedia_server.py`, `src/lib/settings.js`):** Added an **MPV** pill right beside **FFmpeg** (`FFmpeg`, `MPV`, `Folders`, `Artwork`, `Waveforms`) using the same SHA-256-verified installer, with progress, cancellation, offline fallback resilience, Settings MPV panel refresh, and checkpoint compatibility so already-prepared `v0.2.50`/`v0.2.51` libraries install MPV without re-running completed local cache steps.
+- **Standalone Resume button on Computer videos (`src/modes/computer-video-resume.js`, `src/modes/computer-table.js`, `src/modes/computer-browse.js`, `src/modes/computer-favorites.js`, `src/modes/computer-playlist-view.js`, `src/lib/computer-play.js`, `src/lib/part-resume.js`, `src/styles/computer.css`):** Video rows and cards with saved progress show a live-updating standalone **Resume HH:MM** button (keyboard and screen-reader accessible, styled across all themes and forced colors). Clicking the video row plays from `0:00`, while clicking **Resume** continues from the saved bookmark with the three-second lead-in. Audiobook and podcast auto-resume remain untouched.
+
 ## 0.2.51 - 2026-12-11
 
 Release focused on an optional embedded MPV video engine for local videos (Discussion #9) and cleaner playlist drag-and-drop visuals (Issue #10).

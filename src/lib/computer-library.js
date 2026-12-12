@@ -18,7 +18,7 @@ const POLL_MS = 1_500;
 const STATUS_UNKNOWN = 'Scan status is not available.';
 const LIBRARY_INTERVAL_MS = 5_000;
 const REBUILD_INTERVAL_MULTIPLIER = 20;
-const ARTWORK_FIELDS = ['art', 'art_ver', 'has_cover', 'folder_art', 'cover_stream', 'error'];
+const ARTWORK_FIELDS = ['size', 'mtime', 'art', 'art_ver', 'has_cover', 'folder_art', 'cover_stream', 'error'];
 
 function equalFields(a, b) {
   if (a === b) return true;
@@ -103,6 +103,21 @@ function artworkChanges(previous, items, scopes = []) {
   }
   const subtrees = scopes.map(({ folderId, subdir }) => [folderId, ...splitPath(subdir)]);
   return { ids, subtrees, dirs };
+}
+
+function sameArtwork(a, b) {
+  return a === b || Boolean(a && b && a.folder === b.folder && a.rel === b.rel
+    && ARTWORK_FIELDS.every(key => equalFields(a[key], b[key])));
+}
+
+function invalidateArtwork(state, changes) {
+  const before = getComputerArtEpoch();
+  if (!purgeComputerArtworkFor(changes)) return {};
+  // The purge history is bounded. Overflow is a full refresh.
+  return {
+    artGeneration: state.artGeneration + 1,
+    artChange: getComputerArtEpoch() === before ? changes : state.artChange,
+  };
 }
 
 function newFullMoves(previous, incoming) {
@@ -249,7 +264,10 @@ export function createComputerLibrary({
     const job = { final, full: baseRevision == null, folderVersion, manualVersion: manualScanSeq };
     scope.library = job;
     job.promise = request(scope, 'library', (options) => readLibrary(baseRevision, { ...options, generation }), (data) => {
-      if (scope.folderVersion !== folderVersion) return;
+      // A play-time probe can publish newer artwork while any snapshot is
+      // in flight. Drop that snapshot (including full responses) before it
+      // can roll back the probe and trigger a second round of invalidation.
+      if (scope.folderVersion !== folderVersion || job.playedEntryChanged) return;
       const currentStatusGeneration = state.status?.generation;
       if (currentStatusGeneration != null && currentStatusGeneration !== statusGeneration
           && data.generation !== currentStatusGeneration) {
@@ -300,30 +318,23 @@ export function createComputerLibrary({
       // the player look again; their keys only change for forgotten pictures.
       // artChange names the pictures when the change is scoped, so the
       // Computer grids refresh just those cards.
-      let artGeneration = purgeAll ? state.artGeneration + 1 : state.artGeneration;
-      let artChange = state.artChange;
-      if (!purgeAll && (manualScopes.length || items !== state.items)) {
-        const changes = artworkChanges(state.items, items, manualScopes);
-        const epochBefore = getComputerArtEpoch();
-        if (purgeComputerArtworkFor(changes)) {
-          // If the scoped purge fell back to a full cache wipe, leave artChange
-          // unchanged so views see a full refresh rather than a partial one.
-          if (getComputerArtEpoch() === epochBefore) artChange = changes;
-          artGeneration += 1;
-        }
+      let artwork = {};
+      if (purgeAll) artwork = { artGeneration: state.artGeneration + 1 };
+      else if (manualScopes.length || items !== state.items) {
+        artwork = invalidateArtwork(state, artworkChanges(state.items, items, manualScopes));
       }
       const history = sameGeneration ? state.moved : [];
       const incomingMoves = data.moved ?? [];
       const moves = data.delta ? incomingMoves : newFullMoves(history, incomingMoves);
       const moved = moves.length ? [...history, ...moves].slice(-MOVE_LIMIT) : history;
       publish({
-        generation: data.generation ?? null, revision: data.revision, artGeneration, artChange, items, folders, moved,
+        generation: data.generation ?? null, revision: data.revision, ...artwork, items, folders, moved,
         missingFiles: missingAfterRefresh(items), loaded: true,
       }, moves);
       if (rebuilt) lastRebuildMs = now() - started;
     }).finally(() => {
       scope.library = null;
-      if (session === scope && (job.followUp || job.fullFollowUp)) {
+      if ((session === scope || preload === scope) && (job.followUp || job.fullFollowUp)) {
         return fetchLibrary(scope, job.fullFollowUp);
       }
       closeDetachedIfIdle(scope);
@@ -539,27 +550,33 @@ export function createComputerLibrary({
       pendingLoudness.set(entry.id, { entry: row ?? entry, fields });
       if (row) publish({ items: state.items.with(index, { ...row, ...fields }) });
     },
-    acceptPlayedEntry(id, entry) {
+    acceptPlayedEntry(id, entry, beforeProbe) {
       if (entry) entry = withLoudness(entry);
       const missingFiles = new Set(state.missingFiles);
       missingFiles.delete(id);
       const index = entry ? state.items.findIndex((item) => item.id === id) : -1;
+      // The probe response can arrive after a newer scan response for this
+      // file. Keep the scan's artwork until the next server snapshot settles it.
+      if (index >= 0 && beforeProbe && !sameArtwork(beforeProbe, state.items[index])
+          && !sameArtwork(entry, state.items[index])) {
+        if (session || preload) void fetchLibrary(session || preload, true);
+        return;
+      }
       const items = index < 0 || equalFields(state.items[index], entry)
         ? state.items : state.items.with(index, entry);
       if (items !== state.items || missingFiles.size !== state.missingFiles.size) {
-        let artGeneration = state.artGeneration;
+        let artwork = {};
         if (items !== state.items) {
-          // Only a cover change needs the artwork caches wiped; a fresh duration or
-          // probe result must not reload every thumbnail in a big video grid.
-          const old = state.items[index];
-          const artChanged = ARTWORK_FIELDS.some((key) => !equalFields(old?.[key], entry[key]));
-          if (artChanged) {
-            purgeComputerArtworkCaches();
-            artGeneration += 1;
+          // Opening a file can re-probe it before the next scan. Invalidate
+          // exactly the same file and ancestor covers as a one-file delta.
+          artwork = invalidateArtwork(state, artworkChanges([state.items[index]], [entry]));
+          const job = (session || preload)?.library;
+          if (job) {
+            job.playedEntryChanged = true;
+            job.fullFollowUp = true;
           }
-          if (session?.library) session.library.fullFollowUp = true;
         }
-        publish({ items, missingFiles, artGeneration });
+        publish({ items, missingFiles, ...artwork });
       }
     },
     rescan: () => rescanFolder(),

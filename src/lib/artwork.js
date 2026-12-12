@@ -53,7 +53,31 @@ let computerArtEpoch = 0;
 let missingArtEpoch = 0;
 const computerImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
+// Cache ownership and card ownership are independent. A rescan or LRU
+// eviction retires a URL immediately for lookups, but mounted cards (including
+// lazy images still decoding) release it only when their view is disposed.
+const cardUrls = new Map();
+
+function retainCardUrl(url, signal, image) {
+  if (!url || !signal || signal.aborted) return url;
+  const refs = cardUrls.get(url) || { count: 0, retired: false };
+  refs.count++;
+  cardUrls.set(url, refs);
+  signal.addEventListener('abort', () => {
+    if (image?.getAttribute('src') === url) image.removeAttribute('src');
+    if (--refs.count) return;
+    cardUrls.delete(url);
+    if (refs.retired) revokeCachedObjectUrl(url);
+  }, { once: true });
+  return url;
+}
+
 function revokeCachedObjectUrl(url) {
+  const refs = cardUrls.get(url);
+  if (refs) {
+    refs.retired = true;
+    return;
+  }
   if (!url || typeof URL?.revokeObjectURL !== 'function') return;
   try { URL.revokeObjectURL(url); } catch (_) { /* already gone */ }
 }
@@ -227,7 +251,7 @@ function rememberFolderArt(key, entry) {
 }
 
 /** Return the live cached object URL for local Computer artwork if already in memory. */
-export function peekComputerArtUrl(source, { folderArtKey } = {}) {
+export function peekComputerArtUrl(source, { folderArtKey, signal, image } = {}) {
   const normalized = typeof source === 'string' ? source.trim() : '';
   if (!COMPUTER_ART_ROUTE.test(normalized)) return '';
   const folderKey = normalized.includes('?folder=') ? folderArtKey || normalized : '';
@@ -236,13 +260,13 @@ export function peekComputerArtUrl(source, { folderArtKey } = {}) {
     const cached = folderArtCache.get(folderKey);
     if (!cached) return '';
     rememberFolderArt(folderKey, cached);
-    return ensureCachedObjectUrl(cached);
+    return retainCardUrl(ensureCachedObjectUrl(cached), signal, image);
   }
   if (missingComputerArt.has(normalized.split('?')[0])) return '';
   const cached = computerArtBlobCache.get(normalized);
   if (!cached) return '';
   rememberComputerArtBlob(normalized, cached);
-  return ensureCachedObjectUrl(cached);
+  return retainCardUrl(ensureCachedObjectUrl(cached), signal, image);
 }
 
 export function computerArtSource(entryId, { large = false, folderDepth, index = 0 } = {}) {
@@ -711,7 +735,7 @@ async function applyComputerArtBlob(image, cached, {
   signal, requireConnected, imageTimeoutMs, keepObjectUrl,
 }) {
   if (reuseObjectUrl && cache?.get(cacheKey) === cached) {
-    const url = ensureCachedObjectUrl(cached);
+    const url = retainCardUrl(ensureCachedObjectUrl(cached), signal, image);
     if (url) {
       return waitForArtworkImage(image, url, signal, requireConnected !== false, imageTimeoutMs);
     }
@@ -721,6 +745,12 @@ async function applyComputerArtBlob(image, cached, {
   try {
     const loaded = await waitForArtworkImage(image, url, signal, requireConnected !== false, imageTimeoutMs);
     kept = keepObjectUrl?.(url, cached.etag) === true;
+    // A fetch invalidated or evicted before it completed still has a caller.
+    if (!kept && reuseObjectUrl && signal && !signal.aborted) {
+      retainCardUrl(url, signal, image);
+      revokeCachedObjectUrl(url);
+      kept = true;
+    }
     return loaded;
   } finally {
     if (!kept) revokeUrl(url);

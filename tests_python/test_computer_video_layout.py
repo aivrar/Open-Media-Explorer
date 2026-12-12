@@ -1,0 +1,152 @@
+"""Check the rendered folder table in Edge when Edge and Playwright are installed."""
+import os
+from pathlib import Path
+import unittest
+from urllib.parse import urlsplit
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+
+
+SRC = Path(__file__).resolve().parents[1] / 'src'
+EDGE_LOCATIONS = (Path(os.environ[key]) / 'Microsoft/Edge/Application/msedge.exe'
+                  for key in ('ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA') if key in os.environ)
+EDGE = next((path for path in EDGE_LOCATIONS if path.is_file()), None)
+
+
+@unittest.skipUnless(EDGE and sync_playwright, 'requires Microsoft Edge and Playwright')
+class ComputerVideoLayoutTest(unittest.TestCase):
+    def test_native_dock_and_resume_controls(self):
+        def serve(route):
+            path = urlsplit(route.request.url).path.lstrip('/')
+            if not path:
+                route.fulfill(content_type='text/html', body="""
+                    <!doctype html><link rel="stylesheet" href="/styles/base.css">
+                    <link rel="stylesheet" href="/styles/computer.css">
+                    <link rel="stylesheet" href="/styles/tuner.css">
+                    <link rel="stylesheet" href="/styles/wide-waveform.css">
+                    <div id="app" class="has-video is-mpv has-player"
+                      style="--player-h:80px;--video-gap:10px;--video-w:320px;--computer-rail-w:300px;
+                      --tuner-picture-height:130px;--tuner-picture-width:240px;--tuner-picture-left:80px;
+                      --tuner-picture-bottom:16px">
+                      <main id="view-host"></main>
+                      <div class="video-dock" id="video-dock"><video id="video-el"></video>
+                        <button class="video-size-btn"></button><button class="video-fullscreen-btn"></button>
+                      </div>
+                    </div>
+                """)
+                return
+            asset = (SRC / path).resolve()
+            if SRC in asset.parents and 'vendor' not in asset.parts and asset.suffix in ('.js', '.css') and asset.is_file():
+                mime = 'text/javascript' if asset.suffix == '.js' else 'text/css'
+                route.fulfill(path=asset, content_type=mime)
+            else:
+                route.abort()
+
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(executable_path=str(EDGE), headless=True)
+            page = browser.new_page(viewport={"width": 1200, "height": 800}, device_scale_factor=1.25)
+            page.route('**/*', serve)
+            page.goto('http://computer-video.test/')
+            page.evaluate("""async () => {
+                const { readMpvStageBounds } = await import('/lib/player.js');
+                const dock = document.querySelector('#video-dock');
+                const video = document.querySelector('video');
+                const host = document.querySelector('#view-host');
+                window.measure = mode => {
+                    host.dataset.mode = mode;
+                    const bounds = readMpvStageBounds(dock, video, mode);
+                    const rect = dock.getBoundingClientRect();
+                    return {...bounds, outerHeight: rect.height, outerTop: rect.top,
+                        controlsBottom: dock.querySelector('button').getBoundingClientRect().bottom};
+                };
+            }""")
+            for mode in ['library', 'now-playing', 'computer', 'tuner']:
+                box = page.evaluate('measure', mode)
+                self.assertTrue(box['visible'], box)
+                self.assertEqual(box['dpr'], 1.25)
+                self.assertEqual(box['top'], box['outerTop'] + 42)
+                self.assertGreater(box['top'], box['controlsBottom'])
+                self.assertEqual(box['height'], box['outerHeight'] - 42)
+                self.assertEqual(box['outerHeight'], 130 if mode == 'tuner' else 180)
+            self.assertEqual(box['left'], 80)
+            page.evaluate("""document.querySelector('main').innerHTML =
+                '<div role="menu" style="display:none">Menu</div><dialog>Dialog</dialog>'""")
+            self.assertTrue(page.evaluate('measure', 'library')['visible'])
+            page.locator('dialog').evaluate('el => el.showModal()')
+            self.assertFalse(page.evaluate('measure', 'library')['visible'])
+            page.locator('dialog').evaluate('el => el.close()')
+            self.assertTrue(page.evaluate('measure', 'library')['visible'])
+            page.evaluate("""document.querySelector('main').innerHTML = '<div class="tuner-picture-placeholder"></div>'""")
+            self.assertFalse(page.evaluate('measure', 'tuner')['visible'])
+            page.evaluate("""document.querySelector('main').innerHTML = '<div class="computer-results-layout has-docked-rail"></div>'""")
+            self.assertEqual(page.evaluate('measure', 'computer')['width'], 300)
+            app = page.locator('#app')
+            app.evaluate("el => el.style.setProperty('--computer-rail-w', '260.5px')")
+            self.assertEqual(page.evaluate('measure', 'computer')['width'], 260.5)
+            dock = page.locator('#video-dock')
+            app.evaluate("el => Object.assign(el.style, {position:'relative', overflow:'hidden', height:'700px'})")
+            dock.evaluate("el => el.style.bottom = '-10px'")
+            self.assertFalse(page.evaluate('measure', 'computer')['visible'])
+            app.evaluate("el => Object.assign(el.style, {position:'', overflow:'', height:''})")
+            dock.evaluate("el => el.style.bottom = '-1px'")
+            self.assertFalse(page.evaluate('measure', 'library')['visible'])
+            self.assertEqual(dock.evaluate("el => getComputedStyle(el).opacity"), "0")
+            dock.evaluate("el => el.style.bottom = ''")
+            self.assertTrue(page.evaluate('measure', 'library')['visible'])
+            self.assertEqual(dock.evaluate("el => getComputedStyle(el).opacity"), "1")
+            dock.evaluate("el => el.requestFullscreen()")
+            fullscreen = page.evaluate('measure', 'library')
+            self.assertTrue(fullscreen['visible'], fullscreen)
+            self.assertEqual(fullscreen['top'], 42)
+            self.assertEqual(fullscreen['height'], fullscreen['outerHeight'] - 42)
+            page.evaluate("document.exitFullscreen()")
+            before = page.evaluate('measure', 'now-playing')
+            page.evaluate("document.querySelector('#app').dataset.wideWaveform = 'true'")
+            self.assertEqual(page.evaluate('measure', 'now-playing')['top'], before['top'] - 57)
+            for mode in ['browser', 'settings']:
+                self.assertFalse(page.evaluate('measure', mode)['visible'])
+            page.evaluate("""async () => {
+                const { mountComputerTable, VIDEO_COLUMNS } = await import('/modes/computer-table.js');
+                const { rememberPartResume, partResumeGeneration } = await import('/lib/part-resume.js');
+                const host = document.querySelector('main');
+                host.style.cssText = 'display:block; width:360px; height:350px';
+                window.picks = [];
+                const list = mountComputerTable(host, {columns: VIDEO_COLUMNS, layout: 'videos',
+                    label: 'Videos', technical: () => false, currentId: () => null, favoritable: false,
+                    onPlay: (index, entry, options) => picks.push(options.startAt)});
+                list.update([{id: 'movie', kind: 'video', duration: 9000, title: 'Long title '.repeat(30)}]);
+                rememberPartResume('computer:movie', 'file', 3723, partResumeGeneration());
+            }""")
+            resume = page.get_by_role('button', name='Resume 1:02:03', exact=False)
+            self.assertTrue(resume.is_visible())
+            row = page.locator('tr:has(.computer-video-resume)')
+            self.assertEqual(row.bounding_box()['height'], 36)
+            for theme in ('dark', 'light', 'studio'):
+                page.evaluate('theme => document.documentElement.dataset.theme = theme', theme)
+                self.assertGreaterEqual(resume.evaluate("""el => {
+                    const lum = color => color.match(/[0-9.]+/g).slice(0, 3).reduce((total, v, i) => {
+                        const c = Number(v) / 255;
+                        return total + [0.2126, 0.7152, 0.0722][i]
+                            * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+                    }, 0);
+                    const css = getComputedStyle(el);
+                    const values = [lum(css.color), lum(css.backgroundColor)];
+                    return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05);
+                }"""), 4.5)
+            page.emulate_media(forced_colors='active')
+            row.focus()
+            page.keyboard.press('Tab')
+            self.assertTrue(resume.evaluate("el => document.activeElement === el"))
+            page.keyboard.press('Enter')
+            page.keyboard.press('Space')
+            self.assertTrue(resume.evaluate("""el => {
+                const button = el.getBoundingClientRect();
+                const cell = el.parentElement.getBoundingClientRect();
+                return button.left >= cell.left && button.right <= cell.right && el.scrollWidth <= el.clientWidth;
+            }"""))
+            row.press('Enter')
+            self.assertEqual(page.evaluate('picks'), [3720, 3720, 0])
+            browser.close()

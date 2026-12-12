@@ -1106,9 +1106,9 @@ export function renderComputer(host, {
       },
       bindDrop,
       acceptsDrop: computerDropAccepted,
-      onPlay(playlist, entries, index) {
+      onPlay(playlist, entries, index, options) {
         if (!entries?.[index]) return undefined;
-        return playFrom(entries, index, undefined, { kind: 'playlist', key: playlist.id, label: playlist.name });
+        return playFrom(entries, index, options, { kind: 'playlist', key: playlist.id, label: playlist.name });
       },
       onShuffle(playlist, entries) {
         const playable = entries?.filter((entry) => !entry.error && !offline(entry));
@@ -2090,10 +2090,10 @@ export function renderComputer(host, {
             preferences[type] = { column: index, descending: index === previousSort.column && !previousSort.descending };
             render(true);
           },
-          onPlay: (index) => playFrom(
+          onPlay: (index, entry, options) => playFrom(
             screen.entries,
             index,
-            undefined,
+            options,
             type === 'songs'
               ? { kind: 'all', key: 'all', label: 'All songs' }
               : { kind: 'videos', key: 'videos', label: 'All videos' },

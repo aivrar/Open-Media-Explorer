@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.51. Learn to install the app, browse ten public sources,
+It covers version 0.2.52. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,23 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.51
+## New in 0.2.16 to 0.2.52
+
+- **MPV Across All Tabs & EQ Fix (Issue #10) (v0.2.52):**
+  Embedded MPV local video now displays in the video dock on Computer, Tuner,
+  Library, Archive, Books, Podcasts, TV, Now Playing, and fullscreen, while
+  yielding to Browser, Settings, and overlays. MPV playback no longer shows a
+  false **EQ Suspended** warning.
+
+- **Stable Artwork on Selection & Live File Edits (Issue #10) (v0.2.52):**
+  Selecting songs in Computer keeps folder and album covers steady without
+  re-rendering, even after embedded images are updated on disk while running.
+
+- **Prepare Library MPV & Computer Video Resume Buttons (Discussion #9) (v0.2.52):**
+  **Prepare library** adds an **MPV** pill right beside **FFmpeg** (preserving
+  existing completed checkpoints). Computer video rows and cards with saved
+  progress show a standalone **Resume HH:MM** button while clicking the row
+  starts from `0:00`.
 
 - **Optional MPV Video Engine (Discussion #9) (v0.2.51):**
   Settings adds an **MPV video engine** add-on under FFmpeg. **Install MPV**
@@ -572,8 +588,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.51.md) |
-[Full release history (v0.2.51 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.52.md) |
+[Full release history (v0.2.52 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -594,7 +610,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.51 back to v0.1.2.
+  v0.2.52 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

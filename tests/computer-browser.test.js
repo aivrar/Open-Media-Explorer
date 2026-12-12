@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { getEventListeners } from 'node:events';
 import { loadArtworkImage } from '../src/lib/artwork.js';
 import { addBookBookmark } from '../src/lib/book-bookmarks.js';
-import { partResumeGeneration, rememberPartResume } from '../src/lib/part-resume.js';
+import { PART_RESUME_KEY, partResumeGeneration, rememberPartResume } from '../src/lib/part-resume.js';
 import { createComputerLibrary } from '../src/lib/computer-library.js';
 import {
   clearComputerQueue, computerQueueState, describeComputerShuffleScope, isComputerShuffle,
@@ -1564,11 +1564,10 @@ test('Movies sort and search posters, expose details and both play actions, and 
   assert.equal(tag(side, 'img'), undefined);
   event(card, 'dblclick');
   event(card, 'keydown', { key: 'Enter' });
-  event(text(side, 'Play'));
   event(text(side, 'Play from the beginning'));
   assert.deepEqual(play.mock.calls.map(({ arguments: [entries, index, options] }) =>
     [entries[index].title, options]), [
-    ['Film 18', undefined], ['Film 18', undefined], ['Film 18', undefined], ['Film 18', { startAt: 0 }],
+    ['Film 18', { startAt: 0 }], ['Film 18', { startAt: 0 }], ['Film 18', { startAt: 0 }],
   ]);
   text(side, 'Back').focus();
   doc.querySelector = () => side;
@@ -3734,4 +3733,167 @@ test('folder breadcrumbs truncate long names on a single line without line-clamp
   assert.ok(currentCrumb, 'current folder renders with aria-current="location"');
   assert.equal(currentCrumb.textContent, longChild);
   assert.equal(currentCrumb.title, `D:\\Anime\\${longParent}\\${longChild}`);
+});
+
+test('Computer video row, search, folder and poster use separate live Resume and start actions', (t) => {
+  bookStorage(t);
+  const movie = video('movie', { rel: 'Films/movie.mkv', duration: 3600 });
+  const { host, play } = setup(t, { items: [movie], folders: saved });
+  const save = seconds => rememberPartResume('computer:movie', seconds ? 'file' : null, seconds, partResumeGeneration());
+  event(text(host, 'Videos 1'));
+  select(host, 'Video view', 'videos');
+  const row = tableRows(host)[0];
+  assert.equal(klass(row, 'computer-video-resume'), undefined);
+  save(862);
+  const resume = klass(row, 'computer-video-resume');
+  assert.equal(resume.textContent, 'Resume 14:22');
+  assert.match(row.title, /beginning/);
+  event(row);
+  event(row, 'dblclick');
+  event(row, 'keydown', { key: 'Enter' });
+  event(resume);
+  event(resume, 'dblclick');
+  assert.deepEqual(play.mock.calls.map(c => c.arguments[2]), [{ startAt: 0 }, { startAt: 0 }, { startAt: 859 }]);
+  save(1200);
+  assert.equal(klass(row, 'computer-video-resume'), resume);
+  assert.equal(resume.textContent, 'Resume 20:00');
+  save(3580);
+  assert.equal(klass(row, 'computer-video-resume'), undefined);
+  save(900);
+  searchFor(host, 'Search videos', 'movie');
+  assert.ok(klass(tableRows(host)[0], 'computer-video-resume'));
+  searchFor(host, 'Search videos', '');
+  select(host, 'Video view', 'folders');
+  event(cardsOf(host)[0]);
+  event(klass(tableRows(host)[0], 'computer-video-resume'));
+  assert.equal(play.mock.calls.at(-1).arguments[2].startAt, 897);
+  select(host, 'Video view', 'movies');
+  const poster = cardsOf(host)[0];
+  const wrapper = poster.parentElement;
+  event(klass(wrapper, 'computer-video-resume'));
+  assert.equal(play.mock.calls.at(-1).arguments[2].startAt, 897);
+  event(poster);
+  const side = labelled(host, 'Movie details');
+  assert.equal(klass(side, 'computer-video-resume').textContent, 'Resume 15:00');
+  save(0);
+  assert.equal(klass(host, 'computer-video-resume'), undefined);
+  event(text(side, 'Play from the beginning'));
+  assert.equal(play.mock.calls.at(-1).arguments[2].startAt, 0);
+});
+
+test('an evicted video bookmark clears its mounted Resume button and returns focus to the row', t => {
+  const storage = bookStorage(t);
+  const records = Array.from({ length: 199 }, (_, i) => ({ id: 'computer:other-' + i, partKey: 'file', position: 300 }));
+  records.push({ id: 'computer:movie', partKey: 'file', position: 600 });
+  storage.set(PART_RESUME_KEY, JSON.stringify(records));
+  const { host, doc } = setup(t, {
+    items: [video('movie', { duration: 3600 })], folders: saved,
+  });
+  event(text(host, 'Videos 1'));
+  select(host, 'Video view', 'videos');
+  const row = tableRows(host)[0];
+  klass(row, 'computer-video-resume').focus();
+  rememberPartResume('computer:new', 'file', 900, partResumeGeneration());
+  assert.equal(klass(row, 'computer-video-resume'), undefined);
+  assert.equal(doc.activeElement, row);
+});
+
+test('opening a changed song scopes artwork invalidation and later selections keep every mounted cover', async (t) => {
+  const entries = ['Alpha', 'Beta'].flatMap(name => [1, 2].map(n => audio(name + n, {
+    rel: name + '/' + n + '.flac', album: name, has_cover: true, art_ver: 'before', mtime: 1,
+  })));
+  const library = createComputerLibrary({
+    loadComputerLibrary: async () => ({ generation: 'live', revision: 1, folders: saved, items: [...entries] }),
+    computerStatus: async () => idle,
+    startComputerScan: async () => idle,
+  });
+  await library.openComputerLibrary();
+  t.after(library.closeComputerLibrary);
+  const replacement = Promise.withResolvers();
+  const loadImage = t.mock.fn(async (_img, _source, { requireConnected }) => {
+    if (!requireConnected) await replacement.promise;
+  });
+  const { host, app, emit } = setup(t, {}, { library, loadImage });
+  event(text(host, 'Music 4'));
+  select(host, 'Music view', 'folders');
+  await settle();
+  const cover = name => tag(cardsOf(host).find(card => text(card, name)), 'img');
+  const before = [cover('Alpha'), cover('Beta')];
+  const edited = { ...entries[0], mtime: 2, art_ver: 'after' };
+  // The availability request on mount still holds the pre-edit snapshot.
+  entries[0] = edited;
+  const generation = library.getComputerLibrary().artGeneration;
+  library.acceptPlayedEntry(edited.id, edited);
+  await settle();
+  assert.equal(library.getComputerLibrary().artGeneration, generation + 1, 'no stale rollback');
+  assert.equal(cover('Alpha'), before[0], 'old pixels stay mounted until the replacement is ready');
+  replacement.resolve();
+  await settle();
+  assert.ok(before[0] && before[1] && cover('Alpha') !== before[0], 'edited cover changed');
+  assert.ok(cover('Beta') === before[1], 'sibling cover preserved');
+  assert.deepEqual([...library.getComputerLibrary().artChange.ids], [edited.id]);
+  event(cardsOf(host).find(card => text(card, 'Alpha')));
+  await settle();
+  const after = cover('Alpha');
+  assert.ok(after, 'folder thumbnail alongside the open panel');
+  const loads = loadImage.mock.callCount();
+  const rows = tableRows(host).filter(row => text(row, 'Alpha1') || text(row, 'Alpha2'));
+  assert.equal(rows.length, 2);
+  event(rows[0], 'click', { ctrlKey: true });
+  event(rows[1], 'click', { shiftKey: true });
+  for (const row of rows) {
+    event(row);
+    app.currentItem = { id: text(row, 'Alpha1') ? 'computer:Alpha1' : 'computer:Alpha2' };
+    emit('current-item', app.currentItem);
+    emit('playing-change', true);
+    library.acceptPlayedEntry(edited.id, { ...edited });
+  }
+  await settle();
+  const hero = tag(klass(host, 'computer-album-hero'), 'img');
+  assert.ok(hero);
+  library.acceptPlayedEntry(edited.id, { ...edited, duration: 209, probed: true });
+  await settle();
+  assert.ok(tag(klass(host, 'computer-album-hero'), 'img') === hero, 'probe preserves the panel cover');
+  assert.ok(cover('Alpha') === after, 'updated cover preserved');
+  assert.equal(library.getComputerLibrary().items[0].art_ver, 'after');
+  assert.ok(cover('Beta') === before[1], 'sibling cover preserved');
+  assert.equal(loadImage.mock.callCount(), loads);
+});
+
+test('episode, favorite and duplicate playlist video actions preserve the selected queue index', async (t) => {
+  const { mountComputerPlaylist } = await import('../src/modes/computer-playlist-view.js');
+  await favoriteStorage(t);
+  const episode = video('ep2', { title: 'Series', rel: 'Series.S01E02.mkv', season: 1, episode: 2 });
+  const first = video('ep1', { title: 'Series', rel: 'Series.S01E01.mkv', season: 1, episode: 1 });
+  addFavorite(makeComputerItem(episode));
+  rememberPartResume('computer:ep2', 'file', 745, partResumeGeneration());
+  const { host, play, doc } = setup(t, { items: [first, episode] }, { appState: getState });
+  event(text(host, 'Videos 2'));
+  select(host, 'Video view', 'shows');
+  event(cardsOf(host)[0]);
+  const resume = node => klass(node, 'computer-video-resume');
+  event(resume(host));
+  assert.equal(play.mock.calls.at(-1).arguments[1], 1);
+  assert.equal(play.mock.calls.at(-1).arguments[2].startAt, 742);
+  event(text(host, 'Favorites 1'));
+  const favorite = tableRows(host)[0];
+  event(favorite);
+  assert.equal(play.mock.calls.at(-1).arguments[2].startAt, 0);
+  event(resume(favorite));
+  assert.equal(play.mock.calls.at(-1).arguments[2].startAt, 742);
+  const listHost = doc.createElement('div');
+  const onPlay = t.mock.fn();
+  const view = mountComputerPlaylist(listHost, { bindDrop() {}, onPlay, currentId: () => null });
+  t.after(() => view.destroy());
+  const playlist = { id: 'movies', name: 'Movies' };
+  const entries = ['one', 'two'].map(playlistKey => ({ ...episode, playlistKey }));
+  view.update(playlist, entries);
+  const duplicate = tableRows(listHost)[1];
+  event(duplicate);
+  event(resume(duplicate));
+  assert.deepEqual(onPlay.mock.calls.map(call => call.arguments.slice(2)), [
+    [1, { startAt: 0 }], [1, { startAt: 742 }],
+  ]);
+  rememberPartResume('computer:ep2', null, 0, partResumeGeneration());
+  assert.equal(Boolean(resume(favorite) || resume(listHost)), false);
 });

@@ -4,6 +4,7 @@ import {
 import { discNumber, durationTooltip, entrySearch, pluralCount, totalLengthText } from '../lib/computer-catalog.js';
 import { COMPUTER_OFFLINE_TOOLTIP, isComputerShuffleScopeActive } from '../lib/computer-play.js';
 import { attachCollectionDrag } from '../lib/computer-selection.js';
+import { bindVideoResume } from './computer-video-resume.js';
 import { mountComputerWindow } from './computer-window.js';
 import { mountComputerTable, trackColumns } from './computer-table.js';
 import { computerFileStar, computerGroupStar } from './computer-star.js';
@@ -33,7 +34,7 @@ function coverOf(item, { large = false, coverSource } = {}) {
 /** Changes when the picture a card shows for `item` has been forgotten. */
 export function computerCoverToken(item, options) {
   const { source, folderArtKey } = coverOf(item, options);
-  return computerArtToken(source, { folderArtKey });
+  return source ? source + '|' + computerArtToken(source, { folderArtKey }) : '';
 }
 
 export function computerCover(doc, item, {
@@ -41,46 +42,80 @@ export function computerCover(doc, item, {
 } = {}) {
   const tile = computerArtworkTile(doc, item.title);
   if (poster) tile.classList.add('computer-poster');
-  const { source, folderArtKey } = coverOf(item, { large, coverSource });
-  if (!source) return { tile };
-
-  const img = doc.createElement('img');
-  img.alt = '';
-  const cachedUrl = loadImage === loadArtworkImage ? peekComputerArtUrl(source, { folderArtKey }) : '';
-  if (cachedUrl) {
-    img.decoding = 'sync';
-    img.src = cachedUrl;
-    img.classList.add('loaded');
-    img.addEventListener('error', () => {
-      if ((img.getAttribute('src') ?? img.src) !== cachedUrl) return;
-      img.classList.remove('loaded');
-      if (coverSource) img.remove();
-      else img.classList.add('errored');
-    }, { once: true });
-    tile.append(img);
-    return { tile, dispose() { img.removeAttribute('src'); } };
+  const options = { large, coverSource };
+  let token;
+  let current;
+  let pending;
+  function release(picture) {
+    if (!picture) return;
+    picture.img.removeAttribute('src');
+    picture.img.remove();
+    picture.controller.abort();
   }
-
-  img.loading = 'lazy';
-  img.decoding = 'async';
-  tile.append(img);
-  const controller = new AbortController();
-  const { signal } = controller;
-  // The row is inserted before the shared loader checks that it is connected.
-  Promise.resolve().then(async () => {
-    if (signal.aborted) return;
-    try {
-      await loadImage(img, source, { priority, signal, folderArtKey });
-      if (!signal.aborted) img.classList.add('loaded');
-    } catch (error) {
-      if (signal.aborted || error?.name === 'AbortError') return;
-      if (coverSource) img.remove();
-      else img.classList.add('errored');
+  function update(next) {
+    const nextToken = computerCoverToken(next, options);
+    if (token === nextToken) return;
+    token = nextToken;
+    release(pending);
+    pending = null;
+    const { source, folderArtKey } = coverOf(next, options);
+    if (!source) {
+      release(current);
+      current = null;
+      return;
     }
-  });
-  return { tile, dispose() {
-    controller.abort();
-    img.removeAttribute('src');
+    const img = doc.createElement('img');
+    img.alt = '';
+    const controller = new AbortController();
+    const { signal } = controller;
+    const picture = { img, controller };
+    const replacing = Boolean(current);
+    const cachedUrl = !replacing && loadImage === loadArtworkImage
+      ? peekComputerArtUrl(source, { folderArtKey, signal, image: img }) : '';
+    if (cachedUrl) {
+      img.decoding = 'sync';
+      img.src = cachedUrl;
+      img.classList.add('loaded');
+      img.addEventListener('error', () => {
+        if ((img.getAttribute('src') ?? img.src) !== cachedUrl) return;
+        release(picture);
+        if (current === picture) current = null;
+      }, { once: true });
+      tile.append(img);
+      current = picture;
+      return;
+    }
+    img.loading = replacing ? 'eager' : 'lazy';
+    img.decoding = 'async';
+    pending = picture;
+    if (!replacing) tile.append(img);
+    // Decode replacements offscreen while the old cover remains mounted.
+    Promise.resolve().then(async () => {
+      if (signal.aborted) return;
+      try {
+        await loadImage(img, source, { priority, signal, folderArtKey, requireConnected: !replacing });
+        if (signal.aborted) return;
+        pending = null;
+        img.classList.add('loaded');
+        if (replacing) tile.append(img);
+        release(current);
+        current = picture;
+      } catch (error) {
+        if (signal.aborted) return;
+        pending = null;
+        release(picture);
+        if (error?.status === 404) {
+          release(current);
+          current = null;
+        }
+      }
+    });
+  }
+  update(item);
+  return { tile, update, dispose() {
+    release(pending);
+    release(current);
+    pending = current = null;
   } };
 }
 
@@ -121,6 +156,7 @@ export function mountComputerCards(host, {
   viewport.append(space);
   host.append(viewport);
   let items = [];
+  const retainedCovers = new Map();
   const cardWidth = () => artist ? ARTIST_CARD_WIDTH : width;
   const stride = () => (artist ? ARTIST_CARD_HEIGHT : height) + CARD_GAP;
   if (poster) viewport.classList.add('computer-poster-scroll');
@@ -157,7 +193,10 @@ export function mountComputerCards(host, {
       const { subtitle, subtitleTooltip, facts, factsTooltip, badges, progress } = describe(item);
       const disconnected = offline?.(item.entry);
       const error = disconnected ? COMPUTER_OFFLINE_TOOLTIP : item.error;
-      const cover = disconnected ? { ...item, error, artError: 'artError' in item ? item.artError : item.error } : item;
+      const picture = disconnected ? { ...item, error, artError: 'artError' in item ? item.artError : item.error } : item;
+      const pictureItem = (value) => offline?.(value.entry)
+        ? { ...value, error: COMPUTER_OFFLINE_TOOLTIP, artError: 'artError' in value ? value.artError : value.error }
+        : value;
       const card = element(doc, 'button', 'card computer-album-card');
       card.type = 'button';
       attachCollectionDrag(card, () => at.item);
@@ -166,8 +205,17 @@ export function mountComputerCards(host, {
       card.classList.toggle('has-error', Boolean(error));
       // Not connected still asks for the picture (the app serves its cached copy); only the
       // item's own error keeps the initials tile.
-      const { tile, dispose } = computerCover(doc, cover, { loadImage, poster, coverSource });
-      const artToken = computerCoverToken(item, { coverSource });
+      const artToken = computerCoverToken(picture, { coverSource });
+      const cover = retainedCovers.get(item.key) || computerCover(doc, picture, { loadImage, poster, coverSource });
+      retainedCovers.delete(item.key);
+      cover.update(picture);
+      const { tile } = cover;
+      let ownsCover = true;
+      const dispose = () => { if (ownsCover) cover.dispose(); };
+      const takeCover = () => {
+        ownsCover = false;
+        return cover;
+      };
       // A thin strip along the cover's bottom edge shows how far a book has been heard.
       if (progress > 0) {
         const bar = element(doc, 'span', 'computer-card-progress');
@@ -210,6 +258,9 @@ export function mountComputerCards(host, {
       const reindex = function (next) {
         at.index = next;
         at.item = this.item = items[next];
+        const nextPicture = pictureItem(at.item);
+        this.artToken = computerCoverToken(nextPicture, { coverSource });
+        cover.update(nextPicture);
         mark(card, at.item);
       };
       const entry = fileEntry?.(item);
@@ -217,15 +268,19 @@ export function mountComputerCards(host, {
         const wrapper = element(doc, 'div', 'computer-file-card');
         const star = computerFileStar(card, entry, item.title);
         wrapper.append(card, star.button);
+        const release = !disconnected && onPlay
+          ? bindVideoResume(wrapper, entry, options => onPlay(at.item, options), { focus: card }) : null;
         return {
-          node: wrapper, focusNode: card, key: item.key, item, artToken, dispose, reindex, star: star.button, syncStar: star.sync,
+          node: wrapper, focusNode: card, key: item.key, item, artToken, takeCover, reindex,
+          star: star.button, syncStar: star.sync,
+          dispose() { release?.(); dispose?.(); },
         };
       }
       const action = cardAction?.(at, doc);
-      if (!action) return { node: card, key: item.key, item, artToken, dispose, reindex };
+      if (!action) return { node: card, key: item.key, item, artToken, takeCover, dispose, reindex };
       const wrapper = element(doc, 'div', 'computer-file-card computer-folder-card');
       wrapper.append(card, action);
-      return { node: wrapper, focusNode: card, key: item.key, item, artToken, dispose, reindex };
+      return { node: wrapper, focusNode: card, key: item.key, item, artToken, takeCover, dispose, reindex };
     },
   });
 
@@ -243,9 +298,7 @@ export function mountComputerCards(host, {
     topIndex: windowed.topIndex,
     // Brings the card with this key into view (centred) if it is not showing.
     revealTile: (key) => windowed.revealIndex(items.findIndex((item) => item.key === key)),
-    // With reuse, cards whose item looks the same (sameItem) and whose picture
-    // was not forgotten (a folder rescan) stay mounted, so a live refresh does
-    // not reload every picture on screen.
+    // Reuse mounted cards, and transfer the cover when metadata requires a new card.
     update(next, top, restoreFocus, { reuse = false } = {}) {
       const previous = items;
       items = next;
@@ -254,11 +307,25 @@ export function mountComputerCards(host, {
         const indices = new Map(next.map((item, index) => [item.key, index]));
         indexOfRow = (row) => {
           const index = indices.get(row.key);
-          return index != null && sameItem(row.item, next[index])
-            && row.artToken === computerCoverToken(next[index], { coverSource }) ? index : -1;
+          if (index == null) return -1;
+          const nextItem = next[index];
+          const nextPicture = offline?.(nextItem.entry)
+            ? { ...nextItem, error: COMPUTER_OFFLINE_TOOLTIP, artError: 'artError' in nextItem ? nextItem.artError : nextItem.error }
+            : nextItem;
+          const nextToken = computerCoverToken(nextPicture, { coverSource });
+          if (sameItem(row.item, nextItem) && row.artToken === nextToken) return index;
+          if (row.item.title === nextItem.title) {
+            retainedCovers.set(row.key, row.takeCover());
+          }
+          return -1;
         };
       }
-      windowed.update(items.length, top, restoreFocus, indexOfRow);
+      try {
+        windowed.update(items.length, top, restoreFocus, indexOfRow);
+      } finally {
+        for (const cover of retainedCovers.values()) cover.dispose();
+        retainedCovers.clear();
+      }
     },
     markSelection() { windowed.forEachRow(({ node, focusNode, item }) => mark(focusNode || node, item)); },
     markFavorites() { windowed.forEachRow(({ syncStar }) => syncStar?.()); },
@@ -267,7 +334,7 @@ export function mountComputerCards(host, {
 }
 
 export function mountAlbumPage(host, album, {
-  onBack, onPlay, currentId, technical, loadImage, windowOptions, restoreFocus, scrollTop, query = '', empty, offline, onOffline,
+  onBack, onPlay, currentId, technical, loadImage, windowOptions, restoreFocus, scrollTop, heroCover, query = '', empty, offline, onOffline,
 }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'section', 'computer-album-page');
@@ -276,7 +343,9 @@ export function mountAlbumPage(host, album, {
   back.type = 'button';
   if (onBack) back.addEventListener('click', onBack);
   const hero = element(doc, 'div', 'computer-album-hero');
-  const { tile, dispose } = computerCover(doc, album, { priority: 30, loadImage });
+  const cover = heroCover ?? computerCover(doc, album, { priority: 30, loadImage });
+  cover.update(album);
+  const { tile } = cover;
   const details = element(doc, 'div', 'computer-album-details');
   const actions = element(doc, 'div', 'computer-album-actions');
   const scope = { kind: 'album', key: `album:${album.key}`, label: `Album: ${album.title}` };
@@ -348,7 +417,12 @@ export function mountAlbumPage(host, album, {
     markPlaying: table.markPlaying,
     syncShuffle,
     markFavorites() { star.sync(); table.markFavorites(); },
-    destroy() { dispose?.(); table.destroy(); page.remove(); },
+    cover,
+    destroy({ keepCover } = {}) {
+      if (!keepCover) cover.dispose?.();
+      table.destroy();
+      page.remove();
+    },
   };
   screen.updateQuery(query, { ...restoreFocus, top: scrollTop });
   return screen;

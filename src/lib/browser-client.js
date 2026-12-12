@@ -54,6 +54,7 @@ let tabOpen = false;
 let pollTimer = 0;
 let pollPromise = null;
 let stateSeq = 0;
+let boundsWrite = Promise.resolve();
 let openHandler = null;
 let pendingEqCurve = null;
 let eqSyncTimer = 0;
@@ -369,7 +370,16 @@ export async function fetchBrowserState(requestImpl = controlRequest) {
 
 export async function browserAction(payload, requestImpl = controlRequest) {
   stateSeq += 1;
-  const data = await requestImpl('/api/v1/browser/action', { method: 'POST', body: payload });
+  const send = () => requestImpl('/api/v1/browser/action', { method: 'POST', body: payload });
+  let request;
+  if (payload?.action === 'bounds') {
+    // A late hide from the previous Browser mount must never win over its replacement.
+    request = boundsWrite.then(send);
+    boundsWrite = request.catch(() => {});
+  } else {
+    request = send();
+  }
+  const data = await request;
   stateSeq += 1;
   if (payload?.action === 'navigate') {
     pendingNavUntil = Date.now() + PENDING_NAV_POLL_MS;

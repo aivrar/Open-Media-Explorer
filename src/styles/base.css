@@ -1365,12 +1365,35 @@ html, body {
 
 /* Embedded MPV paints a native panel over this dock. The box stays measurable
    and dark, while the HTML video and the preparing veil stay out of sight. */
-#app.is-mpv #view-host:not([data-mode="now-playing"]) ~ .video-dock:not(:fullscreen) {
+#app.is-mpv #view-host:is([data-mode="browser"], [data-mode="settings"]) ~ .video-dock,
+#app.is-mpv #video-dock[data-mpv-blocked] {
   display: none;
 }
+/* A clipped box must remain measurable so it can recover on resize. */
+#app.is-mpv #video-dock[data-mpv-clipped] {
+  opacity: 0;
+  pointer-events: none;
+}
+#app.is-mpv #video-dock[data-mpv-clipped] button { visibility: hidden; }
 #app.has-video.is-mpv .video-dock {
   background: #000;
-  padding-top: 42px;
+  --mpv-controls: 42px;
+  box-sizing: border-box;
+  padding-top: var(--mpv-controls);
+}
+#app.has-video.is-mpv .video-dock:not(:fullscreen) {
+  aspect-ratio: 16 / 9;
+  max-height: var(--dock-height-limit);
+  transition: none;
+}
+#app.has-video.is-mpv #view-host[data-mode="tuner"] ~ .video-dock:not(:fullscreen) {
+  height: var(--tuner-picture-height);
+}
+#app.has-video.is-mpv .video-dock:not(:fullscreen) video {
+  position: absolute;
+  inset: var(--mpv-controls) 0 0;
+  height: max(0px, calc(100% - var(--mpv-controls)));
+  transition: none;
 }
 #app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn) {
   opacity: 1;

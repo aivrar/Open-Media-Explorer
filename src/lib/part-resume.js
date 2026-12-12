@@ -85,8 +85,15 @@ export function rememberPartResume(id, partKey, seconds, epoch, bookFileId) {
   const bookmark = { id, partKey, position };
   if (partKey && utf8.encode(JSON.stringify(bookmark)).byteLength > MAX_BOOKMARK_BYTES) return;
   if (partKey) rest.unshift(bookmark);
-  write(rest, Boolean(partKey));
+  const saved = write(rest, Boolean(partKey));
+  if (!saved) return;
+  // A write can evict another file through the count limit, storage budget,
+  // or by replacing a legacy audiobook key. Notify its mounted controls too.
+  const kept = new Set(saved);
   notifyResume(id);
+  for (const previous of entries) {
+    if (previous.id !== id && !kept.has(previous.id)) notifyResume(previous.id);
+  }
 }
 
 function write(entries, keepIfEmpty = false) {
@@ -97,6 +104,7 @@ function write(entries, keepIfEmpty = false) {
     delete profile[PART_RESUME_KEY];
     const available = Math.min(MAX_BOOKMARKS_BYTES, MAX_PROFILE_BYTES - profileStorageSize(profile));
     const encoded = [];
+    const ids = [];
     let size = 2;
     for (const entry of entries.slice(0, LIMIT)) {
       const value = JSON.stringify(entry);
@@ -105,6 +113,7 @@ function write(entries, keepIfEmpty = false) {
       const nextSize = size + bytes + (encoded.length ? 1 : 0);
       if (nextSize > available) break;
       encoded.push(value);
+      ids.push(entry.id);
       size = nextSize;
     }
     // Keep the old bookmarks if even the new one alone cannot fit.
@@ -117,6 +126,7 @@ function write(entries, keepIfEmpty = false) {
       storage.setItem(PART_RESUME_KEY, raw);
     }
     scheduleProfileHandoff();
+    return ids;
   } catch (_) {}
 }
 

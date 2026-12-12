@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clearMissingComputerArt, clearMissingFolderArt, computerArtSource, computerItemArtKey,
+  clearMissingComputerArt, clearMissingFolderArt, computerArtSource, computerArtToken, computerItemArtKey,
   createComputerArtworkSwap, getComputerArtEpoch, loadArtworkImage, purgeComputerArtworkCaches,
 } from '../src/lib/artwork.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
@@ -27,7 +27,7 @@ function imageTarget() {
   return image;
 }
 
-test('Issue #6: acceptPlayedEntry clears artwork caches and manual rescan bumps artGeneration even when unchanged', async (t) => {
+test('Issue #6: acceptPlayedEntry expires the changed artwork and manual rescan bumps artGeneration even when unchanged', async (t) => {
   purgeComputerArtworkCaches();
   t.after(purgeComputerArtworkCaches);
 
@@ -64,10 +64,20 @@ test('Issue #6: acceptPlayedEntry clears artwork caches and manual rescan bumps 
   const epochBefore = getComputerArtEpoch();
   const genBefore = library.getComputerLibrary().artGeneration;
 
-  // Step 1: Playing edited file updates entry via acceptPlayedEntry -> bumps epoch & artGeneration immediately.
+  // Only this file and its parent folder change on opening an edited song.
+  const token = () => computerArtToken(computerArtSource('track-1'));
+  const oldToken = token();
   library.acceptPlayedEntry('track-1', entryB);
-  assert.notEqual(getComputerArtEpoch(), epochBefore);
+  assert.equal(getComputerArtEpoch(), epochBefore);
+  assert.notEqual(token(), oldToken);
+  const freshToken = token();
+  library.acceptPlayedEntry('track-1', { ...entryB });
+  assert.equal(token(), freshToken);
   assert.equal(library.getComputerLibrary().artGeneration, genBefore + 1);
+  library.acceptPlayedEntry('track-1', entryA, entryA);
+  await settle();
+  assert.equal(library.getComputerLibrary().items[0].art_ver, 'verB', 'late probe cannot roll back fresh artwork');
+  assert.equal(token(), freshToken);
 
   // Step 2: Subsequent manual Rescan returning unchanged still sends manual:true and bumps artGeneration.
   const epochBeforeRescan = getComputerArtEpoch();
@@ -310,9 +320,11 @@ test('Issue #6: acceptPlayedEntry keeps artwork caches when only the length or p
   library.acceptPlayedEntry('clip-1', { ...probedEntry });
   assert.equal(published.length, 1);
 
-  // A new cover still clears the caches and bumps artGeneration.
+  // New cover data advances this clip's token without flushing other covers.
+  const oldToken = computerArtToken(computerArtSource('clip-1'));
   library.acceptPlayedEntry('clip-1', { ...probedEntry, art_ver: 'verB' });
-  assert.notEqual(getComputerArtEpoch(), epochBefore);
+  assert.equal(getComputerArtEpoch(), epochBefore);
+  assert.notEqual(computerArtToken(computerArtSource('clip-1')), oldToken);
   assert.equal(library.getComputerLibrary().artGeneration, genBefore + 1);
   for (const [field, value] of [['has_cover', false], ['error', 'bad'], ['folder_art', 'cover.jpg'], ['cover_stream', 1], ['art', { file: 'x.jpg' }]]) {
     const gen = library.getComputerLibrary().artGeneration;

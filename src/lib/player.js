@@ -850,6 +850,12 @@ function bindVideoPicture() {
       // Keep the windowed height so the page keeps its scroll position.
       if (document.fullscreenElement || !app) return;
       const height = entry.borderBoxSize[0].blockSize;
+      if (isMpvPlaybackActive()) {
+        // Include the controls, keeping the last height while a menu hides the dock.
+        const dockHeight = $('video-dock')?.getBoundingClientRect?.().height;
+        if (dockHeight > 0) app.style?.setProperty?.('--video-height', `${dockHeight}px`);
+        return;
+      }
       // Keep the old height through the provisional video box.
       if (app.dataset.videoClearance) syncVideoClearance(height);
       else app.style?.setProperty?.('--video-height', `${height}px`);
@@ -2180,6 +2186,7 @@ function verifyEqualizerSignal(target, token, generation) {
 }
 
 async function resumeEqualizerFromGesture() {
+  if (mpvLoadIsLive()) return false;
   const target = getActiveEl();
   if (!target || !currentItem) return audioEngine.resume();
   if (!activePlaybackRelayed) {
@@ -2585,45 +2592,85 @@ function mpvOverlayOpen() {
   const doc = globalThis.document;
   if (typeof doc?.querySelector !== 'function') return false;
   const selectors = [
-    '.modal-backdrop, .category-menu, .eq-quick-menu, dialog[open], #np-options:not([hidden])',
+    '.modal-backdrop, .category-menu, .eq-quick-menu, dialog[open], #np-options, [role="menu"]:not([popover]), [role="dialog"]:not(dialog, [popover]), .computer-folders[data-floating="true"]',
     ':popover-open',
     'select:open',
-    '.drop-hint:not([hidden]), .persistence-notice:not([hidden]), .favorite-undo-toast:not([hidden])',
+    '.drop-hint, .persistence-notice, .favorite-undo-toast',
   ];
   for (const selector of selectors) {
     try {
-      if (doc.querySelector(selector)) return true;
+      const visible = `:is(${selector}):not([hidden], [hidden] *)`;
+      if (!doc.querySelectorAll) {
+        if (doc.querySelector(visible)) return true;
+      } else if (Array.from(doc.querySelectorAll(visible)).some(node => {
+        const style = window.getComputedStyle(node);
+        return style.visibility === 'visible' && node.getClientRects().length > 0;
+      })) return true;
     } catch (_) { /* a selector the document cannot parse is treated as closed */ }
   }
   return false;
 }
 
-function readMpvStageBounds() {
+export function readMpvStageBounds(dock = $('video-dock'), video = elements?.video, mode = getState().mode) {
   const dpr = clampDpr(globalThis.devicePixelRatio);
   const hidden = { left: 0, top: 0, width: 0, height: 0, dpr, visible: false };
-  if (mpvOverlayOpen()) return hidden;
-  const dock = $('video-dock');
-  const fullscreen = globalThis.document?.fullscreenElement === dock && !!dock;
-  if (getState().mode !== 'now-playing' && !fullscreen) return hidden;
-  const videoRect = elements?.video?.getBoundingClientRect?.();
-  const rect = videoRect?.width > 0 && videoRect?.height > 0 ? videoRect : dock?.getBoundingClientRect?.();
-  const width = Number(rect?.width) || 0;
-  const height = Number(rect?.height) || 0;
-  if (width < 2 || height < 2) return hidden;
-  return {
-    left: Number(rect.left) || 0,
-    top: Number(rect.top) || 0,
-    width,
-    height,
-    dpr,
-    ...(window.innerWidth && window.innerHeight ? { viewport_w: window.innerWidth, viewport_h: window.innerHeight } : {}),
-    visible: true,
-  };
+  const narrowDetail = mode === 'library' && window.innerWidth <= 980
+    && globalThis.document?.querySelector?.('.library-root.has-detail .detail-panel:not([hidden])');
+  const blocked = mode === 'browser' || mode === 'settings' || Boolean(narrowDetail) || mpvOverlayOpen();
+  dock?.toggleAttribute?.('data-mpv-blocked', blocked);
+  if (blocked || !dock || !video || dock.hidden || video.hidden) return hidden;
+  const style = window.getComputedStyle?.(dock);
+  const videoStyle = window.getComputedStyle?.(video);
+  if (style?.display === 'none' || style?.visibility === 'hidden' || style?.visibility === 'collapse'
+      || videoStyle?.display === 'none') return hidden;
+  // The HTML video is deliberately transparent to the user. Its box, unlike
+  // the dock's, excludes the native window's 42px control strip.
+  const outer = dock.getBoundingClientRect?.();
+  const stage = video.getBoundingClientRect?.();
+  const { innerWidth: viewport_w, innerHeight: viewport_h } = window;
+  function clipped() {
+    dock.toggleAttribute?.('data-mpv-clipped', true);
+    return hidden;
+  }
+  // CSS layout rounds to fractions of a pixel. Keep native bounds inside
+  // both the dock and the visible viewport when their edges differ by rounding.
+  const epsilon = 1 / 32;
+  const fits = (rect, left, top, right, bottom) => rect.left >= left - epsilon
+    && rect.top >= top - epsilon && rect.left + rect.width <= right + epsilon
+    && rect.top + rect.height <= bottom + epsilon;
+  if (!(outer?.width >= 2 && outer.height >= 2 && stage?.width >= 2 && stage.height >= 2)
+      || !fits(outer, 0, 0, viewport_w, viewport_h)) return clipped();
+  if (globalThis.document?.fullscreenElement !== dock) {
+    for (let parent = dock.parentElement; parent; parent = parent.parentElement) {
+      const css = window.getComputedStyle?.(parent);
+      const clipsX = /^(hidden|clip|auto|scroll)$/.test(css?.overflowX);
+      const clipsY = /^(hidden|clip|auto|scroll)$/.test(css?.overflowY);
+      if (!clipsX && !clipsY) continue;
+      const rect = parent.getBoundingClientRect();
+      const x = rect.left + parent.clientLeft;
+      const y = rect.top + parent.clientTop;
+      if (!fits(outer, clipsX ? x : -Infinity, clipsY ? y : -Infinity,
+        clipsX ? x + parent.clientWidth : Infinity, clipsY ? y + parent.clientHeight : Infinity)) return clipped();
+    }
+  }
+  const strip = parseFloat(style?.getPropertyValue?.('--mpv-controls')) || 42;
+  if (Math.abs(stage.left - outer.left) > epsilon || Math.abs(stage.top - outer.top - strip) > epsilon
+      || !fits(stage, outer.left, outer.top + strip, outer.left + outer.width, outer.top + outer.height)) {
+    return clipped();
+  }
+  const left = Math.max(0, outer.left, stage.left);
+  const top = Math.max(0, outer.top + strip, stage.top);
+  const width = Math.min(viewport_w, outer.left + outer.width, stage.left + stage.width) - left;
+  const height = Math.min(viewport_h, outer.top + outer.height, stage.top + stage.height) - top;
+  if (!(width >= 2 && height >= 2)) return clipped();
+  dock.toggleAttribute?.('data-mpv-clipped', false);
+  return { left, top, width, height, dpr, viewport_w, viewport_h, visible: true };
 }
 
 function showMpvStage() {
   const app = $('app');
   cancelVideoFade?.();
+  setVideoClearance();
   if (elements?.video) elements.video.hidden = false;
   app?.classList.add('has-video', 'is-mpv');
   app?.classList.remove('video-switching');

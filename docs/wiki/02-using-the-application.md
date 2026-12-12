@@ -764,8 +764,11 @@ the next album track so it can start as the current one ends. The cover
 stays visible in Now Playing and the player bar between tracks.
 
 Start a film even while another is opening. A slow conversion shows a
-loading note while it finishes. Films longer than ten minutes can resume.
-The app handles large collections (tested with 50,000 files).
+loading note while it finishes. Videos with a saved resume position show a
+standalone **Resume HH:MM** button directly on their row or card; clicking
+**Resume** continues from where you left off (with a three-second lead-in),
+while clicking the video row starts from the beginning (`0:00`). The app
+handles large collections (tested with 50,000 files).
 
 The player can read MP3, AAC / M4A, FLAC, PCM WAV, Ogg Vorbis and Opus
 directly when it supports the file. FFmpeg prepares other formats for playback
@@ -786,8 +789,10 @@ default when MPV is installed, and the choice is kept across restarts and
 profile backups. Local video then plays inside the window: hardware decoding
 for MKV, HEVC, 10-bit, AV1, AVI, and DTS, AC3, or FLAC audio, instant
 scrubbing, audio-track and subtitle switching (ASS, SRT, PGS, and VTT,
-embedded or sidecar), resume bookmarks, and double-click fullscreen. Overlays,
-dialogs, and other tabs hide that window and return keyboard focus. When MPV
+embedded or sidecar), resume bookmarks, and double-click fullscreen across
+every tab that shows the video dock (Now Playing, Computer, Tuner, Library,
+Archive, Books, Podcasts, and TV). Overlays, dialogs, Settings, and the
+Browser tab hide the MPV surface and return keyboard focus. When MPV
 is off, not installed, or you are in a plain browser, playback uses the
 built-in player instead.
 
@@ -1218,11 +1223,12 @@ cache size and age policy (`state/cache-policy.json`), and prune old cache files
 on demand or automatically at shutdown without touching favorites, playlists, or
 downloads.
 
-**Prepare library**, on the same settings page, checks or installs FFmpeg,
-scans your saved folders, and pre-caches artwork and waveforms. Four pills stay
-visible in order: **FFmpeg**, **Folders**, **Artwork**, and **Waveforms**. Each
-moves from grey to active to green with a checkmark. FFmpeg turns red if
-install fails. Finished steps are saved in `precache_state.json` under the
+**Prepare library**, on the same settings page, checks or installs FFmpeg
+and MPV, scans your saved folders, and pre-caches artwork and waveforms. Five
+pills stay visible in order: **FFmpeg**, **MPV**, **Folders**, **Artwork**,
+and **Waveforms**. Each moves from grey to active to green with a checkmark.
+FFmpeg or MPV turns red if install fails. Finished steps are saved in
+`precache_state.json` under the
 state folder, and that file stays when caches are cleared. Cancel during Waveforms and
 **Resume** later, even after a restart: the finished folder scan and artwork
 are skipped and Waveforms continues, checking cached waveform files on disk.

@@ -1,3 +1,4 @@
+import { bindVideoResume } from './computer-video-resume.js';
 import { computerArtSource } from '../lib/artwork.js';
 import { listComputerBookExtras } from '../lib/computer-client.js';
 import {
@@ -412,7 +413,7 @@ function singleBookInFolder(folder) {
   return books.length === 1 && books[0].entries.length > 0 ? books[0] : null;
 }
 
-function playFolderRow(play, entries, index, fallbackFolder = null) {
+function playFolderRow(play, entries, index, fallbackFolder = null, options) {
   const entry = entries[index];
   const scope = fallbackFolder ? folderScope(fallbackFolder) : undefined;
   if (isAudioSnippet(entry)) return play([entry], 0, undefined, scope);
@@ -420,9 +421,9 @@ function playFolderRow(play, entries, index, fallbackFolder = null) {
   if (direct.length <= 1 && fallbackFolder) {
     const broader = folderPlaybackEntries(fallbackFolder);
     const broaderIndex = broader.indexOf(entry);
-    if (broader.length > 1 && broaderIndex >= 0) return play(broader, broaderIndex, undefined, scope);
+    if (broader.length > 1 && broaderIndex >= 0) return play(broader, broaderIndex, options, scope);
   }
-  return play(direct, direct.indexOf(entry), undefined, scope);
+  return play(direct, direct.indexOf(entry), options, scope);
 }
 
 // A folder on a drive that is not connected still asks: the app answers from its picture cache,
@@ -611,9 +612,9 @@ export function mountFolderBrowser(host, tree, folder, {
     columns: isVideo ? videoColumns(videoTitleSource) : SONG_COLUMNS, layout: isVideo ? 'videos' : 'songs',
     label: folder?.title || 'Folder files', currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
     // An audiobook file opens its book page, with Resume and chapters.
-    onPlay: (index) => openBook && !isAudioSnippet(entries[index])
+    onPlay: (index, entry, options) => openBook && !isAudioSnippet(entries[index])
       ? openBook(entries[index], { ...screen.location(), key: entries[index].id, index, part: 'files' })
-      : playFolderRow(play, entries, index, currentFolder),
+      : playFolderRow(play, entries, index, currentFolder, options),
   });
   const screen = {
     // The folder cards carry the A-Z index; the file table below keeps its own order.
@@ -678,11 +679,13 @@ export function mountFolderBrowser(host, tree, folder, {
   return screen;
 }
 
-function musicSongsPage(host, item, { loadImage, coverSource, actions = [], count }) {
+function musicSongsPage(host, item, { loadImage, heroCover, coverSource, actions = [], count }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'div', 'computer-album-page');
   const hero = element(doc, 'div', 'computer-album-hero');
-  const { tile, dispose } = computerCover(doc, item, { priority: 30, loadImage, coverSource });
+  const cover = heroCover ?? computerCover(doc, item, { priority: 30, loadImage, coverSource });
+  cover.update(item);
+  const { tile } = cover;
   const heading = titled(element(doc, 'h2', 'computer-detail-title', item.title), item.path || item.title, item.error);
   const details = element(doc, 'div', 'computer-album-details');
   details.append(heading, element(doc, 'div', 'computer-quiet', count));
@@ -694,11 +697,11 @@ function musicSongsPage(host, item, { loadImage, coverSource, actions = [], coun
   hero.append(tile, details);
   page.append(hero);
   host.append(page);
-  return { page, dispose };
+  return { page, cover };
 }
 
 export function mountGroupedSongs(host, type, item, albums, {
-  loadImage, play, currentId, technical, windowOptions, offline, onOffline, saved,
+  loadImage, heroCover, play, currentId, technical, windowOptions, offline, onOffline, saved,
 }) {
   const artist = type === 'artist';
   const entries = artist ? item.songs : item.entries;
@@ -711,8 +714,8 @@ export function mountGroupedSongs(host, type, item, albums, {
   shuffleBtn?.classList.add('computer-shuffle-btn');
   const syncShuffle = () => syncShuffleButton(shuffleBtn, scope, `Shuffling ${item.title}`, `Shuffle ${item.title}`);
   syncShuffle();
-  const { page, dispose } = musicSongsPage(host, { ...item, artEntryId: item.artEntryId || albums?.[0]?.artEntryId }, {
-    loadImage, count: songs(entries.length),
+  const { page, cover } = musicSongsPage(host, { ...item, artEntryId: item.artEntryId || albums?.[0]?.artEntryId }, {
+    loadImage, heroCover, count: songs(entries.length),
     actions: star ? [
       button(doc, 'Play all', () => play(entries, 0, undefined, scope), true),
       shuffleBtn,
@@ -738,12 +741,17 @@ export function mountGroupedSongs(host, type, item, albums, {
     ...table,
     syncShuffle,
     markFavorites() { star?.sync(); table.markFavorites(); },
-    destroy() { dispose?.(); table.destroy(); page.remove(); },
+    cover,
+    destroy({ keepCover } = {}) {
+      if (!keepCover) cover.dispose?.();
+      table.destroy();
+      page.remove();
+    },
   };
 }
 
 export function mountFolderSongs(host, folder, {
-  loadImage, play, currentId, technical, windowOptions, offline, onOffline, saved, openFolder,
+  loadImage, heroCover, play, currentId, technical, windowOptions, offline, onOffline, saved, openFolder,
   treeExpanded = null, onTreeChange,
 }) {
   // Inline tree for the docked folder list. Video and audiobook folders stay
@@ -758,14 +766,14 @@ export function mountFolderSongs(host, folder, {
   playFolder.disabled = shuffleFolder.disabled = !folder.trackCount;
   const syncShuffle = () => syncShuffleButton(shuffleFolder, scope, `Shuffling folder ${folder.title}`, `Shuffle folder ${folder.title}`);
   syncShuffle();
-  const { page, dispose } = musicSongsPage(host, folder, {
-    loadImage, coverSource: folderCoverSource, actions: [playFolder, shuffleFolder],
+  const { page, cover } = musicSongsPage(host, folder, {
+    loadImage, heroCover, coverSource: folderCoverSource, actions: [playFolder, shuffleFolder],
     count: folder.offline ? 'Not connected' : songs(folderCount(folder)),
   });
   const list = mountComputerTable(page, {
     columns: trackColumns({}), label: 'Folder songs', layout: 'panel-songs', tree: true,
     currentId, technical, windowOptions, inlineHeader: true, offline, onOffline,
-    onPlay: (index) => playFolderRow(play, folder.files, index, folder),
+    onPlay: (index, entry, options) => playFolderRow(play, folder.files, index, folder, options),
   });
   const expanded = new Set();
   function eachDescendant(visit) {
@@ -797,7 +805,7 @@ export function mountFolderSongs(host, folder, {
         if (node !== folder) {
           node.files.forEach((entry, index) => rows.push({
             entry, index, depth, key: entry.id,
-            action: () => playFolderRow(play, node.files, index, node),
+            action: options => playFolderRow(play, node.files, index, node, options),
           }));
         }
         continue;
@@ -880,7 +888,12 @@ export function mountFolderSongs(host, folder, {
     expandAll,
     collapseAll,
     expandedKeys: () => [...expanded],
-    destroy() { dispose?.(); list.destroy(); page.remove(); },
+    cover,
+    destroy({ keepCover } = {}) {
+      if (!keepCover) cover.dispose?.();
+      list.destroy();
+      page.remove();
+    },
   };
 }
 
@@ -910,7 +923,7 @@ export function mountShowPage(host, show, {
       actionColumn,
     ],
     label: 'Show episodes', layout: 'episodes', currentId, technical, windowOptions, structured: true, offline, onOffline,
-    rowFor: (row) => row.heading ? row : { ...row, action: () => play(show.entries, row.index, undefined, scope) },
+    rowFor: (row) => row.heading ? row : { ...row, action: options => play(show.entries, row.index, options, scope) },
   });
   const screen = {
     ...table, focus, syncShuffle,
@@ -1429,20 +1442,21 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
       selected = movie;
       drawDetails();
     },
-    onPlay: (movie) => play([movie.entry], 0),
+    onPlay: (movie, options = { startAt: 0 }) => play([movie.entry], 0, options),
   });
   split.append(side);
   host.append(split);
 
-  function drawDetails() {
-    details?.dispose();
+  function drawDetails(keepCover = false) {
+    const cover = keepCover ? details?.cover : undefined;
+    details?.dispose({ keepCover: Boolean(cover) });
     side.replaceChildren();
     side.scrollTop = 0;
     split.classList.toggle('has-details', Boolean(selected));
     cards.markSelection();
     detailsArtToken = detailsCoverToken(selected, overviewData);
-    details = selected ? movieDetails(side, selected, { loadImage, close: onBack, play })
-      : movieOverview(side, overviewData, { loadImage, pick });
+    details = selected ? movieDetails(side, selected, { loadImage, cover, close: onBack, play, offline })
+      : movieOverview(side, overviewData, { loadImage, pick, play });
   }
 
   // A movie picked from the overview opens like a picked poster.
@@ -1495,9 +1509,10 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
         const focusedRecent = details?.recentCards && [...details.recentCards].find(([, card]) => card === doc.activeElement)?.[0];
         const focus = side.contains(doc.activeElement);
         const sameMovie = movie != null && movie.key === selected?.key;
+        const keepCover = sameMovie && movie.title === selected.title;
         const sideTop = side.scrollTop;
         selected = movie;
-        drawDetails();
+        drawDetails(keepCover);
         if (sameMovie) side.scrollTop = sideTop;
         if (focus) (details.back || details.recentCards?.get(focusedRecent) || cards.viewport).focus({ preventScroll: true });
       }
@@ -1519,7 +1534,7 @@ export function mountMovies(host, { play, loadImage, windowOptions, technical, e
 
 // The Movies rail with nothing picked: count, total running time and the
 // most recently added movies, each opening its details.
-function movieOverview(host, data, { loadImage, pick }) {
+function movieOverview(host, data, { loadImage, pick, play }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'div', 'computer-rail-overview');
   page.append(element(doc, 'h2', 'computer-rail-title', 'Your movies'));
@@ -1544,6 +1559,8 @@ function movieOverview(host, data, { loadImage, pick }) {
         element(doc, 'span', 'computer-rail-card-artist', facts(movie.entry.year, totalLengthText(movie.entry))));
       attachCollectionDrag(card, () => movie);
       entry.append(card);
+      const release = bindVideoResume(entry, movie.entry, options => play([movie.entry], 0, options), { focus: card });
+      if (release) disposers.push(release);
       list.append(entry);
     }
     page.append(element(doc, 'h3', 'computer-rail-subtitle', 'Recently added'), list);
@@ -1553,7 +1570,7 @@ function movieOverview(host, data, { loadImage, pick }) {
   return { recentCards, dispose() { for (const dispose of disposers) dispose(); } };
 }
 
-function movieDetails(host, movie, { loadImage, close, play }) {
+function movieDetails(host, movie, { loadImage, cover, close, play, offline }) {
   const doc = host.ownerDocument;
   const { entry } = movie;
   const heading = titled(element(doc, 'h2', 'computer-detail-title', movie.title), movie.title, movie.error);
@@ -1561,12 +1578,13 @@ function movieDetails(host, movie, { loadImage, close, play }) {
   const header = element(doc, 'div', 'computer-detail-header');
   header.append(back, heading);
   if (movie.error) header.title = movie.error;
-  const { tile, dispose } = computerCover(doc, movie, { loadImage, poster: true, large: true, priority: 30 });
+  cover ??= computerCover(doc, movie, { loadImage, poster: true, large: true, priority: 30 });
+  cover.update(movie);
+  const { tile } = cover;
   const actions = element(doc, 'div', 'computer-album-actions');
-  actions.append(
-    button(doc, 'Play', () => play([entry], 0), true),
-    button(doc, 'Play from the beginning', () => play([entry], 0, { startAt: 0 })),
-  );
+  const start = button(doc, 'Play from the beginning', () => play([entry], 0, { startAt: 0 }), true);
+  actions.append(start);
+  const release = !offline?.(entry) && bindVideoResume(actions, entry, options => play([entry], 0, options), { focus: start });
   const list = element(doc, 'dl', 'computer-movie-facts');
   function field(name, values) {
     if (!values.some(Boolean)) return;
@@ -1596,5 +1614,8 @@ function movieDetails(host, movie, { loadImage, close, play }) {
   field('Path', [entry.rel]);
   const length = titled(element(doc, 'div', 'computer-quiet', facts(entry.year, totalLengthText(entry))), durationTooltip(entry));
   host.append(header, actions, tile, length, list);
-  return { back, dispose: () => dispose?.() };
+  return { back, cover, dispose({ keepCover } = {}) {
+    if (release) release();
+    if (!keepCover) cover.dispose();
+  } };
 }

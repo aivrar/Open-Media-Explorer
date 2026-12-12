@@ -56,7 +56,7 @@ TAR_OUTPUT_LIMIT = 8 * 1024 * 1024
 PROBE_TIMEOUT = 15
 LISTING_TIMEOUT = 30
 EXTRACT_TIMEOUT = 120
-USER_AGENT = "WorldMediaWindows/0.2.51"
+USER_AGENT = "WorldMediaWindows/0.2.52"
 ALLOWED_CONTENT_TYPES = frozenset({
     "application/x-7z-compressed",
     "application/octet-stream",
@@ -1294,11 +1294,15 @@ class MpvManager:
             return Path(raw)
         return None
 
-    def start_install(self, destination: str = "portable") -> dict:
-        _root, source, _boundary = managed_directory(self.paths, destination)
+    def start_install(self, destination: str = "portable", *, if_missing: bool = False) -> dict:
         with self._lock:
+            if if_missing:
+                current = self.status()
+                if current["state"] in ("ready", "installing"):
+                    return current
             if self._thread and self._thread.is_alive():
                 raise MpvError("mpv installation is already active.", code="INSTALL_ACTIVE")
+            _root, source, _boundary = managed_directory(self.paths, destination)
             self._cancel = threading.Event()
             self._status = MpvStatus(
                 state="installing",

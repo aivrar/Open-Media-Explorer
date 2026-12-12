@@ -14,20 +14,21 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.51 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.51/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.51/WorldMediaWindows-0.2.51-portable.zip)
-&middot; [What's new in v0.2.51](docs/RELEASE_NOTES_0.2.51.md)
+[**Download v0.2.52 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.52/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.52/WorldMediaWindows-0.2.52-portable.zip)
+&middot; [What's new in v0.2.52](docs/RELEASE_NOTES_0.2.52.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.51:** **Optional MPV Video Engine**
-> (one-click MPV add-on under Settings for hardware-decoded local video
-> with instant scrubbing, audio and subtitle switching, and automatic
-> fallback; playlist reordering shows only the insertion line, Discussion #9
-> and Issue #10).
-> See the [v0.2.51 Release Notes](docs/RELEASE_NOTES_0.2.51.md)
+> **New in v0.2.52:** **MPV Across All Tabs, Prepare Library MPV & Video Resume Buttons**
+> (embedded MPV video now shows on Computer, Tuner, Library, and every video-dock tab
+> with zero false EQ Suspended alerts; live artwork stays steady during song selection;
+> Prepare Library now installs MPV alongside FFmpeg; and Computer videos show a
+> standalone **Resume HH:MM** button while clicking the row starts from `0:00`,
+> Issue #10 and Discussion #9).
+> See the [v0.2.52 Release Notes](docs/RELEASE_NOTES_0.2.52.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---
@@ -153,7 +154,7 @@ Choose from eleven themes (**System**, **Dark - Teal**, **Light**, **Midnight - 
 Download and run the single-file app or extract the signed-runtime portable ZIP:
 
 - **Single EXE:** `WorldMediaWindows.exe` (unsigned; heuristic antivirus may require allowing the folder).
-- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.51-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
+- **Portable ZIP (Recommended for fastest launch):** `WorldMediaWindows-0.2.52-portable.zip` (ships the unmodified, Python Software Foundation Authenticode-signed launcher with no `%TEMP%` unpacking &mdash; extract the whole folder and run `WorldMediaWindows.exe` inside it).
 
 Both start a local server on `127.0.0.1`, open a native Edge WebView2 window, and keep all data
 portably beside the launcher in `WorldMediaWindows-data\`. No Python, Node, Git, Docker, or WSL
@@ -206,7 +207,7 @@ your local **Computer** folders and the optional **Browser** tab.
 | [Data, Cache & Portability](docs/wiki/05-data-cache-and-portability.md) | Directory map, Browser profile, cache policy, backups |
 | [Troubleshooting](docs/wiki/06-troubleshooting.md) | Common playback, catalog, Browser, and Visualizer fixes |
 | [Visualizer](docs/wiki/09-visualizer.md) | 139 scenes, 59 effects, 55 overlays, Clip Scenes, 3D Overlays, flash limiter, processor use |
-| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.51 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
+| [Release History](docs/wiki/10-release-history.md) | Version summaries from v0.2.52 back to v0.1.2 ([CHANGELOG.md](CHANGELOG.md)) |
 | [Developer & Release Guide](docs/wiki/07-developer-and-release-guide.md) | Architecture, APIs, testing, and packaging ([BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)) |
 
 ## Requirements & Build From Source
@@ -223,7 +224,7 @@ python .\build_windows.py --skip-frontend
 ```
 
 Outputs: `dist\WorldMediaWindows.exe`, `dist\WorldMediaWindows\WorldMediaWindows.exe`, and
-`dist\WorldMediaWindows-0.2.51-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
+`dist\WorldMediaWindows-0.2.52-portable.zip`. See [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md).
 
 ## License & Third-Party Notices
 

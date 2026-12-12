@@ -5,8 +5,10 @@ import { controlRequest } from './capture-client.js';
 export const MPV_SEEK_DELAY_MS = 80;
 export const MPV_BOUNDS_DELAY_MS = 40;
 const DECIDE_WAIT_MS = 1500;
+const RETRY_STATUS_MS = 5000;
 
 let cachedStatus = null;
+let lastStatusAt = -Infinity;
 let statusPromise = null;
 let playerWrites = Promise.resolve();
 
@@ -187,7 +189,10 @@ export function refreshMpvStatus(options = {}) {
   pending = (async () => {
     try {
       const status = await getMpvStatus(options);
-      if (pending === statusPromise) cachedStatus = status && typeof status === 'object' ? status : null;
+      if (pending === statusPromise) {
+        cachedStatus = status && typeof status === 'object' ? status : null;
+        lastStatusAt = Date.now();
+      }
       return status;
     } finally {
       if (statusPromise === pending) statusPromise = null;
@@ -206,14 +211,17 @@ export function canUseEmbeddedMpv(settings) {
 export function embeddedMpvDecision(settings) {
   if (!settings || settings.useMpvForLocalVideo === false) return 'no';
   if (cachedStatus?.state === 'installing') return 'pending';
+  if (cachedStatus && !canUseEmbeddedMpv(settings) && cachedStatus.embedded_supported !== false
+      && Date.now() - lastStatusAt >= RETRY_STATUS_MS) return 'pending';
   if (cachedStatus) return canUseEmbeddedMpv(settings) ? 'yes' : 'no';
   return statusPromise ? 'pending' : 'no';
 }
 
 export async function decideEmbeddedMpv(settings) {
   if (!settings || settings.useMpvForLocalVideo === false) return false;
-  if (cachedStatus?.state === 'installing' && !statusPromise) void refreshMpvStatus().catch(() => {});
-  if (cachedStatus && cachedStatus.state !== 'installing') return canUseEmbeddedMpv(settings);
+  const decision = embeddedMpvDecision(settings);
+  if (decision !== 'pending') return decision === 'yes';
+  if (!statusPromise) void refreshMpvStatus().catch(() => {});
   if (!statusPromise) return false;
   let timer;
   try {
@@ -229,6 +237,7 @@ export async function decideEmbeddedMpv(settings) {
 
 export function resetMpvClientForTests() {
   cachedStatus = null;
+  lastStatusAt = -Infinity;
   statusPromise = null;
   seekLane.cancel();
   boundsLane.cancel();

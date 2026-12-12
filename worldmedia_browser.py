@@ -169,8 +169,10 @@ def normalize_eq_curve_payload(curve: object) -> dict:
 class NativeBrowserHost:
     """Manages an isolated child WebView2 control inside the main WinForms window."""
 
-    def __init__(self, user_data_folder: Path, loopback: ProcessAudioLoopback | None = None) -> None:
+    def __init__(self, user_data_folder: Path, loopback: ProcessAudioLoopback | None = None,
+                 *, on_visibility=None) -> None:
         self._user_data_folder = Path(user_data_folder)
+        self._on_visibility = on_visibility
         self._loopback = loopback if loopback is not None else ProcessAudioLoopback()
         self._window = None
         self._form = None
@@ -1064,6 +1066,8 @@ class NativeBrowserHost:
                 self._vol_poll_inflight = False
                 self._state["ready"] = False
                 self._state["visible"] = False
+            if self._on_visibility:
+                self._on_visibility(False)
                 self._state["browser_pid"] = 0
                 self._state["playing_audio"] = False
                 self._state["loading"] = False
@@ -1113,10 +1117,14 @@ class NativeBrowserHost:
             px_h = max(1, min(int(client.Height) - px_y, int(round(height * sy))))
             self._webview.Location = Point(px_x, px_y)
             self._webview.Size = Size(px_w, px_h)
+            if self._on_visibility:
+                self._on_visibility(True)
             self._webview.Visible = True
             self._webview.BringToFront()
         else:
             self._webview.Visible = False
+            if self._on_visibility:
+                self._on_visibility(False)
         with self._lock:
             self._state["visible"] = want_visible
 

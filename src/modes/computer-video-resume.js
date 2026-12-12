@@ -1,0 +1,51 @@
+import { computerItemId, durationText, videoTitle } from '../lib/computer-catalog.js';
+import { computerVideoResume } from '../lib/computer-play.js';
+import { onPartResumeChange } from '../lib/part-resume.js';
+
+// A sibling of the poster button, or inside the title cell of a virtual row.
+// Only the button changes on bookmark writes. Never redraw the list or cover.
+export function bindVideoResume(host, entry, play, { row, focus = row } = {}) {
+  if (!host || entry?.kind !== 'video' || entry.error || entry.missing || entry.offline) return;
+  const doc = host.ownerDocument;
+  const id = computerItemId(entry);
+  const hint = 'Play from the beginning';
+  let button;
+  let mark;
+  function remove() {
+    if (!button) return;
+    if (doc.activeElement === button) focus?.focus?.({ preventScroll: true });
+    button.remove();
+    button = null;
+    if (row) {
+      row.title = '';
+      row.removeAttribute('aria-description');
+    }
+  }
+  function sync(changed) {
+    if (changed && changed !== id) return;
+    mark = computerVideoResume(entry);
+    if (!mark) return remove();
+    if (!button) {
+      button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'computer-video-resume';
+      button.addEventListener('click', event => {
+        event.stopPropagation();
+        if (mark && !(event.detail > 1)) play({ startAt: mark.startAt });
+      });
+      button.addEventListener('dblclick', event => event.stopPropagation());
+      host.append(button);
+      if (row) {
+        row.title = hint;
+        row.setAttribute('aria-description', hint);
+      }
+    }
+    const label = `Resume ${durationText(mark.position)}`;
+    button.textContent = label;
+    button.title = `${label} - ${videoTitle(entry)}`;
+    button.setAttribute('aria-label', button.title);
+  }
+  sync();
+  const unsubscribe = onPartResumeChange(sync);
+  return () => { unsubscribe(); remove(); };
+}

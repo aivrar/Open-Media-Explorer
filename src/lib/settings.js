@@ -55,7 +55,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.51';
+const VERSION = '0.2.52';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -102,7 +102,7 @@ export function mpvSettingsSectionHtml() {
         </section>`;
 }
 
-export function bindMpvSection(root, { isDisposed: parentDisposed = () => false } = {}) {
+export function bindMpvSection(root, { isDisposed: parentDisposed = () => false, onStatus } = {}) {
   const listeners = new AbortController();
   const isDisposed = () => listeners.signal.aborted || parentDisposed();
   const summary = root.querySelector('[data-mpv-summary]');
@@ -119,6 +119,7 @@ export function bindMpvSection(root, { isDisposed: parentDisposed = () => false 
   if (!stateLabel || !installButton || !toggle) return { destroy() {} };
   let timer = 0;
   let last = null;
+  let refreshGeneration = 0;
 
   function percent(status) {
     return Math.max(0, Math.min(100, Math.round((Number(status?.progress) || 0) * 100)));
@@ -127,6 +128,7 @@ export function bindMpvSection(root, { isDisposed: parentDisposed = () => false 
   function render(status) {
     if (isDisposed()) return;
     last = status;
+    onStatus?.(status);
     const installing = status?.state === 'installing';
     const failed = status?.state === 'error';
     let label = 'MPV not installed';
@@ -168,14 +170,15 @@ export function bindMpvSection(root, { isDisposed: parentDisposed = () => false 
   }
 
   async function refresh() {
+    const generation = ++refreshGeneration;
     clearTimeout(timer);
     timer = 0;
     try {
       const status = await refreshMpvStatus();
-      if (!isDisposed()) render(status);
+      if (!isDisposed() && generation === refreshGeneration) render(status);
     } catch (error) {
       const cached = getCachedMpvStatus();
-      if (!isDisposed()) {
+      if (!isDisposed() && generation === refreshGeneration) {
         if (cached) render(cached);
         else renderError(error);
       }
@@ -222,6 +225,7 @@ export function bindMpvSection(root, { isDisposed: parentDisposed = () => false 
   }, { signal: listeners.signal });
   refresh();
   return {
+    refresh,
     destroy() {
       listeners.abort();
       clearTimeout(timer);
@@ -572,12 +576,16 @@ function buildModal() {
           <div class="row backup-row" data-library-precache>
             <div>
               <label>Prepare library (one-touch setup)</label>
-              <span id="settings-precache-note" class="description">Installs FFmpeg if needed, scans your saved folders, and pre-caches embedded artwork and audio waveforms so browsing and playback stay instant.</span>
+              <span id="settings-precache-note" class="description">Installs FFmpeg and MPV if needed, scans your saved folders, and pre-caches embedded artwork and audio waveforms so browsing and playback stay instant.</span>
               <progress data-precache-progress max="1" value="0" style="width:100%; max-width:360px; margin-top:6px;" hidden></progress>
               <div class="precache-meta" data-precache-meta>
                 <span class="precache-badge" data-precache-ffmpeg-badge data-state="pending">
                   <svg class="precache-check-icon" data-precache-ffmpeg-check viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><polyline points="3.2 8.5 6.6 11.8 12.8 4.4"/></svg>
                   <span data-precache-ffmpeg-label>FFmpeg</span>
+                </span>
+                <span class="precache-badge" data-precache-mpv-badge data-state="pending">
+                  <svg class="precache-check-icon" data-precache-mpv-check viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><polyline points="3.2 8.5 6.6 11.8 12.8 4.4"/></svg>
+                  <span data-precache-mpv-label>MPV</span>
                 </span>
                 <span class="precache-badge" data-precache-done-scan data-state="pending">
                   <svg class="precache-check-icon" data-precache-scan-check viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><polyline points="3.2 8.5 6.6 11.8 12.8 4.4"/></svg>
@@ -827,7 +835,10 @@ function buildModal() {
   let lastToolStatus = null;
   let precacheControl = null;
   let disposed = false;
-  const mpvSection = bindMpvSection(root, { isDisposed: () => disposed });
+  const mpvSection = bindMpvSection(root, {
+    isDisposed: () => disposed,
+    onStatus: (status) => precacheControl?.setMpvStatus(status),
+  });
 
   function selectedDestination() { return destination.value; }
 
@@ -1139,6 +1150,10 @@ function buildModal() {
     ffmpegBadge: root.querySelector('[data-precache-ffmpeg-badge]'),
     ffmpegCheckEl: root.querySelector('[data-precache-ffmpeg-check]'),
     ffmpegLabelEl: root.querySelector('[data-precache-ffmpeg-label]'),
+    mpvBadge: root.querySelector('[data-precache-mpv-badge]'),
+    mpvCheckEl: root.querySelector('[data-precache-mpv-check]'),
+    mpvLabelEl: root.querySelector('[data-precache-mpv-label]'),
+    onMpvChange: () => void mpvSection.refresh?.(),
     doneScanBadge: root.querySelector('[data-precache-done-scan]'),
     doneArtworkBadge: root.querySelector('[data-precache-done-artwork]'),
     doneWaveformsBadge: root.querySelector('[data-precache-done-waveforms]'),
@@ -1331,7 +1346,7 @@ function setHiddenAttr(el, hide) {
   el.hidden = isHidden;
 }
 
-/** Wire the one-touch Prepare library control (FFmpeg check/install + scan + artwork + waveforms). */
+/** Wire the one-touch Prepare library control (FFmpeg + MPV + scan + artwork + waveforms). */
 export function bindLibraryPrecache({
   startButton,
   cancelButton,
@@ -1341,6 +1356,10 @@ export function bindLibraryPrecache({
   ffmpegBadge = null,
   ffmpegCheckEl = null,
   ffmpegLabelEl = null,
+  mpvBadge = null,
+  mpvCheckEl = null,
+  mpvLabelEl = null,
+  onMpvChange = null,
   doneScanBadge = null,
   doneArtworkBadge = null,
   doneWaveformsBadge = null,
@@ -1371,6 +1390,7 @@ export function bindLibraryPrecache({
       refresh: async () => {},
       syncSaveCachesState: () => {},
       setFfmpegStatus: () => {},
+      setMpvStatus: () => {},
       destroy: () => {},
     };
   }
@@ -1396,6 +1416,7 @@ export function bindLibraryPrecache({
   const waveformsCheck = waveformsCheckEl || waveformsDoneEl?.querySelector?.('[data-precache-waveforms-check]') || null;
   const idleStartLabel = startButton.textContent || 'Prepare library';
   let lastPrecacheStatus = null;
+  let mpvState;
 
   const isClosed = () => destroyed || isDisposed();
 
@@ -1467,7 +1488,17 @@ export function bindLibraryPrecache({
 
   function renderCompletedSteps(status) {
     if (isClosed()) return;
-    if (status && typeof status === 'object') lastPrecacheStatus = status;
+    if (status && typeof status === 'object') {
+      const previous = lastPrecacheStatus;
+      lastPrecacheStatus = status;
+      if (typeof status.mpv_ready === 'boolean') {
+        const installing = status.running && status.phase === 'mpv';
+        const state = status.mpv_ready ? 'ready' : installing ? 'installing' : status.mpv_error ? 'error' : 'missing';
+        setMpvStatus({ state, progress: status.mpv_progress });
+        if ((previous?.phase !== status.phase && (installing || previous?.phase === 'mpv'))
+            || (previous?.mpv_ready === false && status.mpv_ready)) onMpvChange?.();
+      }
+    }
     const src = status && typeof status === 'object' ? status : lastPrecacheStatus;
     const completed = computeCompletedSteps(src);
     const phase = src && typeof src === 'object' ? (src.phase || '') : '';
@@ -1482,40 +1513,51 @@ export function bindLibraryPrecache({
     if (isClosed() || !startButton) return;
     const completed = computeCompletedSteps(status);
     const running = Boolean(status && status.running);
-    if (!running && completed.scan && (!completed.artwork || !completed.waveforms)) {
+    if (!running && completed.scan && (!completed.artwork || !completed.waveforms || (mpvState && mpvState !== 'ready'))) {
       startButton.textContent = 'Resume';
     } else {
       startButton.textContent = idleStartLabel;
     }
   }
 
-  function renderFfmpegBadge(state, progressRatio = 0) {
-    if (isClosed() || !ffmpegBadge) return;
+  function setMpvStatus(status) {
+    if (isClosed() || !status) return;
+    mpvState = status.state;
+    renderToolBadge('MPV', mpvBadge, mpvCheckEl, mpvLabelEl, mpvState, status.progress);
+    syncStartLabel(lastPrecacheStatus);
+  }
+
+  function renderFfmpegBadge(state, progressRatio) {
+    renderToolBadge('FFmpeg', ffmpegBadge, checkEl, labelEl, state, progressRatio);
+  }
+
+  function renderToolBadge(name, badge, check, label, state, progressRatio = 0) {
+    if (isClosed() || !badge) return;
     let badgeState = 'pending';
-    let text = 'FFmpeg';
+    let text = name;
     let showCheck = false;
     if (state === 'ready') {
       badgeState = 'ready';
-      text = 'FFmpeg';
+      text = name;
       showCheck = true;
     } else if (state === 'installing') {
       const pct = Math.round((Number(progressRatio) || 0) * 100);
       badgeState = 'active';
-      text = pct > 0 ? `Installing FFmpeg (${pct}%)...` : 'Installing FFmpeg...';
+      text = pct > 0 ? `Installing ${name} (${pct}%)...` : `Installing ${name}...`;
     } else if (state === 'checking') {
       badgeState = 'active';
-      text = 'Checking FFmpeg...';
+      text = `Checking ${name}...`;
     } else if (state === 'error') {
       badgeState = 'error';
-      text = 'FFmpeg install failed';
+      text = `${name} install failed`;
     }
-    ffmpegBadge.dataset.state = badgeState;
-    setHiddenAttr(ffmpegBadge, false);
-    setHiddenAttr(checkEl, !showCheck);
-    if (labelEl) {
-      labelEl.textContent = text;
+    badge.dataset.state = badgeState;
+    setHiddenAttr(badge, false);
+    setHiddenAttr(check, !showCheck);
+    if (label) {
+      label.textContent = text;
     } else {
-      ffmpegBadge.textContent = text;
+      badge.textContent = text;
     }
     syncMetaVisibility();
   }
@@ -1625,7 +1667,9 @@ export function bindLibraryPrecache({
     }
     if (running) {
       setRunningUi(true);
-      if (status.phase === 'scanning') {
+      if (status.phase === 'mpv' && status.mpv_progress > 0) {
+        setProgressValue(Math.round(status.mpv_progress * 100), 100);
+      } else if (status.phase === 'scanning') {
         if (status.scan_phase === 'reading' && Number(status.scan_files_to_read) > 0) {
           setProgressValue(status.scan_files_read, status.scan_files_to_read);
         } else if (Number(status.scan_folders_total) > 0 && Number(status.scan_folders_done) > 0) {
@@ -1895,7 +1939,7 @@ export function bindLibraryPrecache({
   function cancelClick() { void cancel(); }
   startButton.addEventListener('click', startClick);
   cancelButton?.addEventListener('click', cancelClick);
-  return { start, cancel, refresh, syncSaveCachesState, setFfmpegStatus, destroy };
+  return { start, cancel, refresh, syncSaveCachesState, setFfmpegStatus, setMpvStatus, destroy };
 }
 
 function formatUpdateMegabytes(downloadedBytes, totalBytes) {

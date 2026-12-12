@@ -214,11 +214,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.51"
+APP_VERSION = "0.2.52"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.51 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.52 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -277,12 +277,15 @@ BOOK_EXTRAS = BookExtrasService(RUNTIME_PATHS.state_root)
 COMPUTER_WAVEFORM = ComputerWaveform(ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths),
                                      cache=RUNTIME_PATHS.state_root / "cache" / "computer-waveforms",
                                      cache_enabled=_save_caches)
+MPV_MANAGER = MpvManager(RUNTIME_PATHS)
 COMPUTER_PRECACHE = ComputerPrecache(
     COMPUTER_FOLDERS,
     COMPUTER_ART,
     COMPUTER_WAVEFORM,
     cache_enabled=_save_caches,
     ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths),
+    mpv=MPV_MANAGER,
+    mpv_destination="portable" if RUNTIME_PATHS.state_root.is_relative_to(RUNTIME_PATHS.portable_root) else "user",
     state_path=RUNTIME_PATHS.state_root / "precache_state.json",
 )
 COMPUTER_MEDIA = ComputerMedia(
@@ -375,10 +378,12 @@ def _fetch_web_page_artwork_candidates(url: str, *, cancel: threading.Event | No
                 pass
 
 
-BROWSER_HOST = NativeBrowserHost(RUNTIME_PATHS.state_root / "webview2_browser_data")
 # Optional embedded mpv. The panel is attached only in the native desktop window.
-MPV_MANAGER = MpvManager(RUNTIME_PATHS)
 MPV_HOST = MpvVideoHost(MPV_MANAGER)
+BROWSER_HOST = NativeBrowserHost(
+    RUNTIME_PATHS.state_root / "webview2_browser_data",
+    on_visibility=MPV_HOST.set_browser_visible_on_ui,
+)
 
 CATALOG_BODY_LIMITS = {
     "/api/v1/browser/action": 16 * 1024,

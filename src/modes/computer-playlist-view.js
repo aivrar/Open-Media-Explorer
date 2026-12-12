@@ -326,7 +326,7 @@ export function mountComputerPlaylist(host, hooks) {
         index,
         key: entry.playlistKey || entry.id,
         isCurrent: () => hooks.isCurrent?.(playlist, entry),
-        action: () => hooks.onPlay?.(playlist, entries, index),
+        action: options => hooks.onPlay?.(playlist, entries, index, options),
       }));
       paint(playlist, entries);
       table.update(rows, null, top, focus);

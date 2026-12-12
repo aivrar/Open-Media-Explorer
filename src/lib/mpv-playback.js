@@ -16,6 +16,7 @@ let generation = 0;
 let live = false;
 let sessionActive = false;
 let snapshot = null;
+let nativeSnapshot = null;
 let resume = null;
 let pollTimer = 0;
 let scrubbing = false;
@@ -75,7 +76,10 @@ export function bindMpvPlayback(next) {
   const stops = [];
   const onImmediate = () => { void syncMpvSurface({ immediate: true }); };
   const onCoalesced = () => { void syncMpvSurface({ immediate: false }); };
-  stops.push(subscribe('mode-change', onImmediate));
+  stops.push(subscribe('mode-change', (mode) => {
+    if (mode === 'browser' || mode === 'settings') onImmediate();
+    else queueMicrotask(onImmediate);
+  }));
   const add = (target, type, fn, options) => {
     if (typeof target?.addEventListener !== 'function') return;
     target.addEventListener(type, fn, options);
@@ -83,8 +87,8 @@ export function bindMpvPlayback(next) {
   };
   const win = globalThis.window;
   const doc = globalThis.document;
-  add(win, 'resize', onCoalesced);
-  add(win, 'scroll', onCoalesced, true);
+  add(win, 'resize', onImmediate);
+  add(win, 'scroll', onImmediate, true);
   add(doc, 'fullscreenchange', onImmediate);
   add(doc, 'toggle', onImmediate, true);
   for (const type of ['pointerdown', 'pointerup', 'focusin', 'focusout', 'change', 'keyup']) {
@@ -96,7 +100,17 @@ export function bindMpvPlayback(next) {
   if (typeof Observer === 'function' && host) {
     try {
       const observer = new Observer(() => onImmediate());
-      observer.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open', 'class'] });
+      observer.observe(host, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ['hidden', 'open', 'class', 'data-mode', 'data-wide-waveform', 'data-floating'],
+      });
+      // Position-only rail and Tuner changes update custom properties on #app.
+      const app = doc.getElementById?.('app');
+      if (app) {
+        const layout = new Observer(onImmediate);
+        layout.observe(app, { attributes: true, attributeFilter: ['style'] });
+        stops.push(() => layout.disconnect());
+      }
       stops.push(() => observer.disconnect());
     } catch (_) { /* a fake document can refuse observation */ }
   }
@@ -104,8 +118,10 @@ export function bindMpvPlayback(next) {
   const dock = doc?.getElementById?.('video-dock');
   if (typeof ResizeObs === 'function' && dock) {
     try {
-      const observer = new ResizeObs(() => onCoalesced());
+      const observer = new ResizeObs(onImmediate);
       observer.observe(dock);
+      const stage = doc.getElementById('video-el');
+      if (stage) observer.observe(stage);
       stops.push(() => observer.disconnect());
     } catch (_) { /* measuring is optional when resize observation is missing */ }
   }
@@ -162,8 +178,10 @@ function patchSnapshot(partial) {
 
 export function controlMpvPlayback(payload) {
   if (!sessionActive) return Promise.resolve();
-  if (payload?.action === 'pause') patchSnapshot({ paused: true, playing: false });
-  else if (payload?.action === 'play') patchSnapshot({ paused: false, playing: true, eof: false, buffering: false });
+  if (payload?.action === 'pause') {
+    patchSnapshot({ paused: true, playing: false });
+    flushMpvResume();
+  } else if (payload?.action === 'play') patchSnapshot({ paused: false, playing: true, eof: false, buffering: false });
   else if (payload?.action === 'volume' && payload.value != null) patchSnapshot({ volume: payload.value });
   else if (payload?.action === 'mute') patchSnapshot({ muted: payload.muted === true });
   else if (payload?.action === 'audio_track') patchSnapshot({ current_audio: payload.id });
@@ -228,11 +246,18 @@ function startPoll(token) {
     if (token !== generation || !sessionActive) return;
     try {
       const next = await getMpvPlayerStatus();
-      if (token !== generation || !sessionActive || !next) return;
+      if (token !== generation || !sessionActive) return;
+      if (!next) throw new Error('MPV status is unavailable');
       if (next.running === false || next.error && !next.active) {
         bridge?.onDisconnect?.(next);
         return;
       }
+      // A native seek or pause should publish the new bookmark immediately,
+      // even if a recent pause consumed the normal periodic save interval.
+      const jumped = Math.abs(next.position - nativeSnapshot?.position) > 5;
+      const pauseChanged = next.paused === true
+        && (nativeSnapshot?.paused !== true || nativeSnapshot?.position !== next.position);
+      if (!scrubbing) nativeSnapshot = next;
       const scrubbed = scrubbing ? scrubPosition : null;
       snapshot = scrubbed == null ? next : { ...next, position: scrubbed };
       if (next.eof === true && !eofSeen) {
@@ -246,7 +271,7 @@ function startPoll(token) {
       }
       noteDblclick(next.dblclick_seq, next.native_fullscreen_seq);
       void syncMpvSurface();
-      if (!scrubbing) saveResume(false);
+      if (!scrubbing && (pauseChanged || !next.paused)) saveResume(pauseChanged || jumped);
       bridge?.syncTransport?.();
       bridge?.syncTracks?.(snapshot);
       notify();
@@ -263,12 +288,14 @@ export async function beginMpvPlayback(spec) {
   live = true;
   sessionActive = false;
   snapshot = null;
+  nativeSnapshot = null;
   resume = null;
   stopPoll();
   scrubbing = false;
   scrubPosition = null;
   eofSeen = false;
   dblclickSeen = null;
+  notify();
   try {
     const data = await loadMpvVideo(spec.payload);
     if (token !== generation) return 'superseded';
@@ -277,11 +304,13 @@ export async function beginMpvPlayback(spec) {
       live = false;
       resume = null;
       snapshot = null;
+      notify();
       await stopMpv().catch(() => {});
       return 'superseded';
     }
     sessionActive = true;
     snapshot = data && typeof data === 'object' ? data : {};
+    nativeSnapshot = snapshot;
     resume = spec.resume || null;
     dblclickSeen = snapshot.dblclick_seq == null ? null : snapshot.dblclick_seq;
     spec.adopt?.(snapshot);
@@ -295,11 +324,13 @@ export async function beginMpvPlayback(spec) {
     live = false;
     resume = null;
     snapshot = null;
+    nativeSnapshot = null;
     eofSeen = false;
     await stopMpv().catch(() => {});
     if (token !== generation) return 'superseded';
     bridge?.hideStage?.();
     bridge?.clearTracks?.();
+    notify();
     return 'fallback';
   }
 }
@@ -317,6 +348,7 @@ export function releaseMpvPlayback() {
   eofSeen = false;
   dblclickSeen = null;
   snapshot = null;
+  nativeSnapshot = null;
   resume = null;
   bridge?.hideStage?.();
   bridge?.clearTracks?.();
@@ -332,6 +364,7 @@ export function resetMpvPlaybackForTests() {
   unbindSurface();
   bridge = null;
   snapshot = null;
+  nativeSnapshot = null;
   resume = null;
   scrubbing = false;
   scrubPosition = null;

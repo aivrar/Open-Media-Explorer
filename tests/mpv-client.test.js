@@ -22,7 +22,9 @@ import {
   uninstallMpv,
 } from '../src/lib/mpv-client.js';
 
-import { beginMpvPlayback, bindMpvPlayback, getMpvSnapshot, releaseMpvPlayback, resetMpvPlaybackForTests } from '../src/lib/mpv-playback.js';
+import {
+  beginMpvPlayback, bindMpvPlayback, getMpvSnapshot, releaseMpvPlayback, resetMpvPlaybackForTests, seekMpvPlayback,
+} from '../src/lib/mpv-playback.js';
 
 const HEX = 'a'.repeat(24);
 
@@ -272,6 +274,27 @@ serial('bounds calls collapse to one flat control body', async (t) => {
   assert.equal(Object.hasOwn(calls.at(-1).body, 'bounds'), false);
 });
 
+serial('a paused native seek publishes the confirmed bookmark after the optimistic update', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let position = 50;
+  const { fetchImpl } = installFetch(t, (path, body) => {
+    if (body?.action === 'seek') position = body.seconds;
+    return envelope(200, { running: true, paused: true, position, duration: 1200 });
+  });
+  t.mock.method(globalThis, 'fetch', fetchImpl);
+  t.after(resetMpvPlaybackForTests);
+  const saved = [];
+  await beginMpvPlayback({
+    payload: { item_id: HEX },
+    resume: { save: (media, force) => saved.push([media.currentTime, force]) },
+  });
+  await seekMpvPlayback(200, { immediate: true });
+  assert.equal(getMpvSnapshot().position, 200);
+  t.mock.timers.tick(250);
+  await new Promise(setImmediate);
+  assert.deepEqual(saved, [[200, true]]);
+});
+
 serial('capability cache stays empty until a refresh and survives a failed refresh', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { calls, fetchImpl } = installFetch(t, (path) => {
@@ -323,4 +346,89 @@ serial('capability cache stays empty until a refresh and survives a failed refre
   })).embedded_supported, false);
   assert.equal(canUseEmbeddedMpv({}), false);
   assert.equal(embeddedMpvDecision({}), 'no');
+});
+
+serial('MPV measures the stage below the controls in every dock mode and rejects hidden or clipped boxes', async t => {
+  const { readMpvStageBounds } = await import('../src/lib/player.js');
+  const previous = { document: globalThis.document, window: globalThis.window };
+  t.after(() => Object.assign(globalThis, previous));
+  let overlay = false;
+  const style = { display: 'grid', visibility: 'visible' };
+  globalThis.window = { innerWidth: 900, innerHeight: 600, getComputedStyle: () => style };
+  globalThis.document = { querySelector: () => overlay };
+  const outer = { left: 300, top: 160, width: 320, height: 180 };
+  const inner = { left: 300, top: 202, width: 320, height: 138 };
+  const dock = { getBoundingClientRect: () => outer };
+  const video = { getBoundingClientRect: () => inner };
+  const measure = (mode = 'computer') => readMpvStageBounds(dock, video, mode);
+  for (const mode of ['computer', 'library', 'tuner', 'archive', 'books', 'tv', 'podcasts', 'now-playing']) {
+    assert.deepEqual(measure(mode), { ...inner, visible: true, dpr: 1, viewport_w: 900, viewport_h: 600 });
+  }
+  for (const mode of ['settings', 'browser']) assert.equal(measure(mode).visible, false);
+  for (const [target, key, value] of [
+    [style, 'display', 'none'], [style, 'visibility', 'hidden'], [outer, 'left', -1], [outer, 'width', 1],
+    [inner, 'height', 1], [inner, 'top', 160], [inner, 'left', 301], [outer, 'height', 441],
+  ]) {
+    const original = target[key];
+    target[key] = value;
+    assert.equal(measure().visible, false, key);
+    target[key] = original;
+  }
+  document.fullscreenElement = dock;
+  Object.assign(outer, { left: 0, top: 0, width: 900, height: 600 });
+  Object.assign(inner, { left: 0, top: 42, width: 900, height: 558 });
+  assert.equal(measure('tuner').visible, true);
+  overlay = true;
+  assert.equal(measure().visible, false);
+  overlay = false;
+  assert.equal(measure().visible, true);
+});
+
+serial('MPV direct audio suppresses WebAudio errors and updates EQ immediately on release', async t => {
+  const { initCaptureUi } = await import('../src/lib/capture-ui.js');
+  const { createPlayerDom } = await import('./helpers/fake-dom.js');
+  const { setCurrentItem, setPlaying, emit } = await import('../src/lib/state.js');
+  const previous = { document: globalThis.document, window: globalThis.window };
+  const { elements, document } = createPlayerDom();
+  globalThis.document = document;
+  globalThis.window = { setTimeout, clearTimeout };
+  const { fetchImpl } = installFetch(t, path => envelope(200, path.endsWith('/jobs') ? { jobs: [] } : { running: true }));
+  t.mock.method(globalThis, 'fetch', fetchImpl);
+  const id = 'computer:' + HEX;
+  setCurrentItem({ id, type: 'video', source: 'computer', title: 'Movie' });
+  setPlaying(true);
+  const ui = initCaptureUi({ fetchImpl, suspendedDelayMs: 0 });
+  t.after(() => {
+    ui.destroy();
+    resetMpvPlaybackForTests();
+    setPlaying(false);
+    setCurrentItem(null);
+    Object.assign(globalThis, previous);
+  });
+  const badge = elements['player-eq-state'];
+  const button = elements['player-eq'];
+  const preview = (preamp, bypassed = false) => emit('eq-preview', {
+    itemId: id, curve: { preamp, bands: Array(10).fill(0), bypassed },
+  });
+  preview(-3);
+  emit('eq-engine-change', { state: 'suspended' });
+  assert.equal(badge.textContent, 'Suspended');
+  assert.equal(await beginMpvPlayback({ payload: { item_id: HEX } }), 'started');
+  assert.equal(badge.textContent, 'Direct');
+  assert.match(button.title, /MPV.*native engine/);
+  for (const state of ['error', 'unavailable', 'suspended']) {
+    emit('eq-engine-change', { state });
+    assert.equal(badge.textContent, 'Direct');
+    assert.equal(button.classList.contains('is-unavailable'), false);
+    assert.equal(button.classList.contains('is-active'), false);
+  }
+  preview(0);
+  assert.equal(badge.textContent, 'Flat');
+  preview(-3, true);
+  assert.equal(badge.textContent, 'Bypassed');
+  preview(-3);
+  emit('eq-engine-change', { state: 'ready' });
+  releaseMpvPlayback();
+  assert.equal(badge.textContent, 'Active');
+  await new Promise(setImmediate);
 });

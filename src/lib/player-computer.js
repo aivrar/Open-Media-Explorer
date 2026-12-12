@@ -684,6 +684,7 @@ export function createPlayerComputer(ctx) {
     const stale = () => token !== shared.playToken || controller.signal.aborted || (change && session.audioChange !== change);
     if (!change) shared.computerRetryConvert = convert;
     if (!change && (item.type === 'audio' || convert || session?.hls)) setSourceLine('Connecting...', { status: true });
+    const beforeProbe = computerLibrary.getComputerLibrary().items.find(entry => entry.id === item._extra?.computer?.id);
     let opened;
     try {
       opened = await requestComputerMedia(item, {
@@ -722,7 +723,7 @@ export function createPlayerComputer(ctx) {
       const selected = media.audio_tracks?.find((track) => track.selected);
       if (selected) rememberComputerTracks(computerMediaFileKey(item, media), { audio: selected.index }, { audio: selected.language || '' });
     }
-    return startComputerMedia(item, token, media, { recovery, requestedAudio, convert });
+    return startComputerMedia(item, token, media, { recovery, requestedAudio, convert, beforeProbe });
   }
 
   function needsComputerAudioConversion(media) {
@@ -731,7 +732,7 @@ export function createPlayerComputer(ctx) {
   }
 
   async function startComputerMedia(item, token, media, {
-    recovery, requestedAudio, convert, promote, prepared, sourceKey,
+    recovery, requestedAudio, convert, promote, prepared, sourceKey, beforeProbe,
   } = {}) {
     const { change, session } = recovery ?? {};
     const id = item._extra.computer.id;
@@ -742,7 +743,7 @@ export function createPlayerComputer(ctx) {
     };
     const playedCue = cueTimingFields(item._extra?.computer) || cueTimingFields(item);
     const freshEntry = media.entry && { ...media.entry, ...length, id };
-    if (!media.entry?.id || media.entry.id === id) computerLibrary.acceptPlayedEntry(id, freshEntry);
+    if (!media.entry?.id || media.entry.id === id) computerLibrary.acceptPlayedEntry(id, freshEntry, beforeProbe);
     const loudnessFile = freshEntry ?? { id };
     const measured = !hasTrackGain(loudnessFile) && loudnessRequests.resultFor(loudnessFile);
     const staleLoudness = freshEntry ? [] : Object.keys(loudnessFields(item._extra.computer));

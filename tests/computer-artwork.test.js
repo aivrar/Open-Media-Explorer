@@ -26,6 +26,38 @@ function imageTarget() {
   return image;
 }
 
+test('a retired in-flight cover is released only after its image clears the URL', async t => {
+  purgeComputerArtworkCaches();
+  resetControlSession();
+  const entered = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url === '/api/v1/session') return session();
+    entered.resolve();
+    return response.promise;
+  });
+  t.mock.method(URL, 'createObjectURL', () => 'blob:retired-cover');
+  const img = imageTarget();
+  const revoke = t.mock.method(URL, 'revokeObjectURL', () => {
+    assert.equal(img.getAttribute('src'), null);
+  });
+  t.after(() => { purgeComputerArtworkCaches(); resetControlSession(); });
+  const source = computerArtSource('edited');
+  const view = new AbortController();
+  const loaded = loadArtworkImage(img, source, { signal: view.signal, requireConnected: false });
+  await entered.promise;
+  purgeComputerArtworkFor({ ids: ['edited'] });
+  response.resolve(new Response(new Uint8Array([255, 216, 255, 1]), {
+    headers: { 'Content-Type': 'image/jpeg' },
+  }));
+  await loaded;
+  assert.equal(peekComputerArtUrl(source), '');
+  assert.equal(img.getAttribute('src'), 'blob:retired-cover');
+  assert.equal(revoke.mock.callCount(), 0);
+  view.abort();
+  assert.equal(revoke.mock.callCount(), 1);
+});
+
 test('computer artwork uses an authenticated same-origin request and remembers 404s across image elements', async (t) => {
   resetControlSession();
   t.after(resetControlSession);
@@ -348,10 +380,14 @@ test('Issue #6: cached local music and folder covers reuse persistent object URL
   clearMissingComputerArt();
   assert.equal(peekComputerArtUrl(artistSource), '');
   assert.equal(peekComputerArtUrl(folderSource, { folderArtKey: folderItem.key }), cachedFolderUrl);
+  assert.deepEqual(revoked, [], 'mounted artist cover retains its URL after invalidation');
+  artistCover.dispose();
   assert.deepEqual(revoked, ['blob:persistent-1']);
 
   clearMissingFolderArt();
   assert.equal(peekComputerArtUrl(folderSource, { folderArtKey: folderItem.key }), '');
+  assert.deepEqual(revoked, ['blob:persistent-1'], 'folder tile retains its URL while mounted');
+  folderCover.dispose();
   assert.deepEqual(revoked, ['blob:persistent-1', 'blob:persistent-2']);
 });
 

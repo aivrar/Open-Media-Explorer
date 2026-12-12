@@ -2589,7 +2589,7 @@ export function bindTunerLayout(host, stage, onLayout, band = () => state.band) 
     const audioOnly = Boolean(item && !expectsPicture(item)) || Boolean(!item && activeBrowserStop());
     const dockLeaving = Boolean(document.getElementById('video-dock')?.classList.contains('is-leaving'));
     const hasVideo = app.classList.contains('has-video')
-      && (app.classList.contains('video-switching') || dockLeaving || (hasPicture(video) && video.readyState >= 2));
+      && (app.classList.contains('is-mpv') || app.classList.contains('video-switching') || dockLeaving || (hasPicture(video) && video.readyState >= 2));
     const inputs = {
       width, height, count, captionWidth, band: band(), cardSize: settings.tunerCardSize, stations: settings.tunerStations !== false,
       tone: settings.tunerToneKnobs === true, large: app.classList.contains('video-large'),

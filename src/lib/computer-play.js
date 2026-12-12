@@ -813,6 +813,21 @@ export function bookPlaybackOptions(book) {
   return book?.key ? { bookKey: book.key } : {};
 }
 
+const longEnough = (duration, kind) => Number.isFinite(duration) && duration > (kind === 'video' ? 600 : 1_200);
+const finished = (position, duration) => duration - position <= 30 || position / duration > 0.97;
+const resumeStart = position => Math.max(0, position - 3);
+
+// Read-only for virtual rows. A missing duration can be resolved at playback.
+// Keep the actual bookmark as the label and the usual three seconds of lead-in.
+export function computerVideoResume(entry) {
+  if (entry?.kind !== 'video' || entry.error || entry.missing || entry.offline) return null;
+  const saved = readPartResume(computerItemId(entry));
+  if (saved?.partKey !== FILE_PART || !(saved.position > 0)) return null;
+  const duration = Number(entry.duration);
+  if (duration > 0 && (!longEnough(duration, 'video') || finished(saved.position, duration))) return null;
+  return { position: saved.position, startAt: resumeStart(saved.position) };
+}
+
 export function createComputerResume(item, kind, reportedDuration) {
   const epoch = partResumeGeneration();
   const bookQueue = queue?.bookKey != null && computerItemId(queue.entries[queue.index]) === item.id ? queue : null;
@@ -837,27 +852,25 @@ export function createComputerResume(item, kind, reportedDuration) {
     : bookmark?.partKey === FILE_PART ? bookmark.position : 0;
   let savedAt = -Infinity;
   const fileDuration = (duration) => Number.isFinite(duration) && duration > 0 ? duration : reportedDuration;
-  const longEnough = (duration) => Number.isFinite(duration) && duration > (kind === 'video' ? 600 : 1_200);
-  const finished = (position, duration) => duration - position <= 30 || position / duration > 0.97;
   const remember = (part, position) => rememberPartResume(bookmarkId(), part, position, epoch, book ? item.id : null);
   const clear = () => remember(null, 0);
 
   return {
     startPosition(elementDuration) {
       if (!saved) return 0;
-      if (book) return Math.max(0, saved - 3);
+      if (book) return resumeStart(saved);
       const duration = fileDuration(elementDuration);
       if (!Number.isFinite(duration)) return null;
-      if (!longEnough(duration) || finished(saved, duration)) {
+      if (!longEnough(duration, kind) || finished(saved, duration)) {
         clear();
         return 0;
       }
-      return Math.max(0, saved - 3);
+      return resumeStart(saved);
     },
     save(media, force, advanced) {
       if (replacingPart && !advanced) return;
       const duration = fileDuration(media.duration);
-      if ((!book && !longEnough(duration)) || !Number.isFinite(media.currentTime) || media.currentTime < 0) return;
+      if ((!book && !longEnough(duration, kind)) || !Number.isFinite(media.currentTime) || media.currentTime < 0) return;
       const now = Date.now();
       if (!force && now - savedAt < RESUME_SAVE_MS) return;
       savedAt = now;

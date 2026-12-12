@@ -1,8 +1,8 @@
 """Embedded mpv video surface for the native WinForms window.
 
 The host owns a borderless black child Panel. Its HWND is the ``--wid`` mpv
-draws into. The panel stays hidden until playback is actually on screen, so
-HTML modals, menus, Settings, and other tabs are never covered.
+draws into. The panel follows the video dock and yields to the native Browser
+control, menus, modals, and Settings.
 
 Headless and plain-browser sessions have no WinForms form. ``embedded_supported``
 is then false and playback routes fail cleanly instead of opening a window.
@@ -93,6 +93,13 @@ def scale_css_rect(
 
     sx = client_w / viewport_w if client_w and viewport_w else dpr
     sy = client_h / viewport_h if client_h and viewport_h else dpr
+    if viewport_w and viewport_h and client_w is not None and client_h is not None:
+        # Round inward so the native child cannot overlap the HTML controls.
+        x = max(0, math.ceil(left * sx))
+        y = max(0, math.ceil(top * sy))
+        right = min(client_w, math.floor((left + width) * sx))
+        bottom = min(client_h, math.floor((top + height) * sy))
+        return x, y, max(0, right - x), max(0, bottom - y)
     px_x = max(0, int(round(left * sx)))
     px_y = max(0, int(round(top * sy)))
     px_w = max(1, int(round(width * sx)))
@@ -176,6 +183,7 @@ class MpvVideoHost:
         self._visible = False
         self._want_visible = False
         self._suspended_for_minimize = False
+        self._browser_visible = False
         self._last_css = None
         self._item_id: str | None = None
         self._click_seq = 0
@@ -303,6 +311,7 @@ class MpvVideoHost:
         self._cancel_click_timer()
         if not wid or self._closing:
             raise ApiError(HTTPStatus.CONFLICT, "MPV_HOST_UNAVAILABLE", "The video window is closing.")
+        self._hide_playback()
         self._call_player(lambda: self._player.ensure_started(wid=wid))
         self._call_player(lambda: self._player.load(
             media,
@@ -334,6 +343,8 @@ class MpvVideoHost:
         elif name == "toggle_pause":
             self._toggle_playback()
         elif name == "stop":
+            self._cancel_click_timer()
+            self._hide_playback()
             try:
                 try:
                     self._player.stop()
@@ -341,8 +352,6 @@ class MpvVideoHost:
                     if error.code != "NOT_RUNNING":
                         raise
             finally:
-                self._cancel_click_timer()
-                self._hide_playback()
                 with self._lock:
                     self._item_id = None
         elif name == "seek":
@@ -412,12 +421,27 @@ class MpvVideoHost:
 
     def restore_after_minimize(self) -> None:
         with self._lock:
-            resume = self._suspended_for_minimize and self._want_visible and not self._closing and not self._disposed
+            resume = self._suspended_for_minimize and self._want_visible
             self._suspended_for_minimize = False
-            saved = self._last_css
-        if not resume or saved is None:
-            return
-        self._ui(lambda: self._apply_bounds_on_ui(*saved))
+        if resume:
+            self._ui(self._restore_bounds_on_ui)
+
+    def set_browser_visible_on_ui(self, visible: bool) -> None:
+        """Give the Browser HWND priority on the shared WinForms UI thread."""
+        with self._lock:
+            if visible == self._browser_visible:
+                return
+            self._browser_visible = visible
+        if visible:
+            self._hide_panel_on_ui()
+        else:
+            self._restore_bounds_on_ui()
+
+    def _restore_bounds_on_ui(self) -> None:
+        with self._lock:
+            saved = self._last_css if self._want_visible else None
+        if saved:
+            self._apply_bounds_on_ui(*saved)
 
     def release_player(self) -> None:
         """Quit mpv.exe before a managed install is deleted, and hide the panel."""
@@ -930,7 +954,7 @@ class MpvVideoHost:
                 visible = False
             self._last_css = (left, top, width, height, dpr, visible, viewport_w, viewport_h)
             self._want_visible = bool(visible)
-            visible = visible and not self._suspended_for_minimize
+            visible = visible and not self._suspended_for_minimize and not self._browser_visible
         if panel is None or not visible:
             self._hide_panel_on_ui()
             return
@@ -939,6 +963,9 @@ class MpvVideoHost:
             rect = scale_css_rect(left, top, width, height, dpr, None, None)
         else:
             rect = scale_css_rect(left, top, width, height, dpr, client[0], client[1], viewport_w, viewport_h)
+        if not rect[2] or not rect[3]:
+            self._hide_panel_on_ui()
+            return
         try:
             _assign_bounds(panel, *rect)
             panel.Visible = True

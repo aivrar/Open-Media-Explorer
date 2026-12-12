@@ -4,6 +4,28 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.52 (2026-12-12)
+
+**MPV across all tabs and EQ fix (Issue #10):** Embedded MPV local video now
+renders inside the video dock on every tab that shows video (Now Playing,
+Computer, Tuner, Library, Archive, Books, Podcasts, and TV) as well as
+fullscreen, while yielding cleanly to the Browser tab's WebView2 surface,
+Settings, and overlays. MPV playback no longer raises the **EQ Suspended**
+warning (showing calm `Flat`, `Bypassed`, or `Direct` status instead).
+
+**Stable live artwork (Issue #10):** Selecting songs in Computer no longer
+causes folder or cover artwork to re-render. Scoped invalidation, retained
+mounted blob URLs, and stale-response guards keep artwork steady even when
+embedded cover images are edited on disk while the app is running.
+
+**Prepare Library MPV + Computer video Resume buttons (Discussion #9):**
+**Prepare library** now includes an **MPV** pill right beside **FFmpeg**
+(using the same SHA-256-verified installer and preserving completed
+`v0.2.50`/`v0.2.51` checkpoints). Computer video rows and cards with saved
+playback progress display a standalone **Resume HH:MM** button, while clicking
+the video row starts from `0:00`.
+[Release notes](../RELEASE_NOTES_0.2.52.md)
+
 ## v0.2.51 (2026-12-11)
 
 **Optional MPV video engine (Discussion #9):** Settings adds an **MPV video

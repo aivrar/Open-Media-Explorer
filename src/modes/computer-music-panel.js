@@ -460,15 +460,23 @@ export function mountComputerMusicPanel(layout, {
     syncHeader();
   }
 
-  function show(next, saved, type = selection?.type ?? following?.type) {
+  function show(next, saved, type = selection?.type ?? following?.type, { force = false } = {}) {
     const focusedHeaderControl = header.contains(doc.activeElement) ? doc.activeElement : null;
     rememberPlace();
     // A list shown again (pinned, or followed while it plays) comes back
     // where it was left.
     if (saved === undefined) saved = places.get(placeKey(type, next));
+    // A play-time duration or loudness update can change the songs table.
+    // Keep the decoded hero (and any pending load) when its source is unchanged.
+    const albums = type === 'genre' ? newestAlbums(albumsOf(next.entries)) : undefined;
+    const token = panelArtToken(type, next, albums);
+    const heroCover = !force && type === shownType && next.key === item?.key && next.title === item.title
+      && token === shownArtToken
+      ? details?.cover : undefined;
     panel.append(header);
-    details?.destroy();
+    details?.destroy({ keepCover: Boolean(heroCover) });
     recentCards.clear();
+    shownArtToken = token;
     item = next;
     shownType = type;
     panel.classList.remove('is-overview');
@@ -479,11 +487,10 @@ export function mountComputerMusicPanel(layout, {
       const parent = find('folder', parents.at(-1).parentKey) || item.parent;
       backButton.setAttribute('aria-label', 'Back to ' + parent.title);
     }
-    const options = { loadImage, play, currentId, technical, offline, onOffline, windowOptions, saved };
+    const options = { loadImage, heroCover, play, currentId, technical, offline, onOffline, windowOptions, saved };
     rescanButton.hidden = type !== 'folder' || !onRescanFolder;
     syncHeader();
     if (type === 'album') {
-      shownArtToken = panelArtToken(type, item);
       details = mountAlbumPage(panel, item, {
         ...options,
         onPlay: (index, opts) => play(item.tracks, index, opts, {
@@ -492,7 +499,6 @@ export function mountComputerMusicPanel(layout, {
         scrollTop: saved?.top, restoreFocus: saved?.key == null ? undefined : saved,
       });
     } else if (type === 'folder') {
-      shownArtToken = panelArtToken(type, item);
       details = mountFolderSongs(panel, item, {
         ...options,
         treeExpanded: folderTreeExpanded(saved),
@@ -518,8 +524,6 @@ export function mountComputerMusicPanel(layout, {
         },
       });
     } else {
-      const albums = type === 'genre' ? newestAlbums(albumsOf(item.entries)) : undefined;
-      shownArtToken = panelArtToken(type, item, albums);
       details = mountGroupedSongs(panel, type, item, albums, options);
     }
     syncTreeControls();
@@ -951,7 +955,7 @@ export function mountComputerMusicPanel(layout, {
           panelTop: panel.scrollTop,
           expanded: typeof details.expandedKeys === 'function' ? details.expandedKeys() : [],
           keepTree: expandLock?.get?.() !== true,
-        });
+        }, undefined, { force });
       } else {
         const removedPlace = placeKey(type, item);
         const rootPlace = parents[0];

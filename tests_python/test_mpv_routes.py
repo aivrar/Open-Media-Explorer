@@ -406,6 +406,22 @@ class HostTests(unittest.TestCase):
         self.host.set_bounds(10, 5, 100, 50, dpr=2, visible=True)
         self.assertEqual(rect_tuple(panel), (20, 10, 80, 70))
 
+    def test_browser_hwnd_takes_priority_and_latest_bounds_win_on_return(self) -> None:
+        panel, _form, _window = self.attach(1000, 750)
+        self.host.set_bounds(10.2, 42.2, 100, 40, viewport_w=800, viewport_h=600)
+        self.assertEqual(rect_tuple(panel), (13, 53, 124, 49))
+        self.host.set_browser_visible_on_ui(True)
+        self.assertFalse(panel.Visible)
+        self.host.set_bounds(20, 60, 100, 40, viewport_w=800, viewport_h=600)
+        self.assertFalse(panel.Visible)
+        self.host.set_browser_visible_on_ui(False)
+        self.assertTrue(panel.Visible)
+        self.assertEqual(rect_tuple(panel), (25, 75, 125, 50))
+        self.host.set_browser_visible_on_ui(True)
+        self.host.set_bounds(0, 0, 0, 0, visible=False)
+        self.host.set_browser_visible_on_ui(False)
+        self.assertFalse(panel.Visible)
+
     def test_small_client_still_keeps_a_one_pixel_panel(self) -> None:
         panel, _form, _window = self.attach(30, 20)
         self.host.set_bounds(40, 0, 20, 10, dpr=2, visible=True)

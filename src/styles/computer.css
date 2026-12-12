@@ -1488,6 +1488,58 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 .computer-results-layout:not(.has-docked-rail) .computer-movies.is-empty:not(.has-details),
 .computer-results-layout:not(.has-docked-rail) .computer-movies:not(.has-details) > .computer-movie-side { display: none; }
 
+.computer-video-resume {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 8px;
+  min-height: 26px;
+  border: 1px solid var(--accent);
+  border-radius: 20px;
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font: 600 12px/1.2 var(--font-sans, sans-serif);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.computer-video-resume::before {
+  content: "";
+  border: 5px solid transparent;
+  border-left: 8px solid currentColor;
+  border-right: 0;
+}
+.computer-video-resume:hover,
+.computer-video-resume:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Leave space for a readable filename even in mixed lists with extra columns. */
+.computer-table:has(.computer-video-resume) { min-width: 690px; }
+.computer-table:is(.computer-table-songs, .computer-table-playlist):has(.computer-video-resume) th[data-column="title"] {
+  width: 270px;
+}
+.computer-table-songs:has(.computer-video-resume) { min-width: 920px; }
+.computer-table td:has(> .computer-video-resume) { position: relative; padding-inline-end: 148px; }
+.computer-table td > .computer-video-resume {
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.computer-file-card > .computer-video-resume {
+  position: absolute;
+  inset-inline: 4px;
+  top: 174px;
+  margin: auto;
+  width: fit-content;
+  max-width: calc(100% - 8px);
+}
+.computer-rail-recent:has(.computer-video-resume) { grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); }
+.computer-rail-recent .computer-video-resume { margin-top: 4px; }
+@media (forced-colors: active) {
+  .computer-video-resume { color: ButtonText; background: ButtonFace; border-color: ButtonText; }
+  .computer-video-resume:focus-visible { outline-color: Highlight; }
+}
+
 .computer-file-card { position: relative; min-width: 0; }
 .computer-file-card .computer-album-card { width: 100%; }
 .computer-star svg { fill: none; stroke: currentColor; stroke-width: 1.6; }

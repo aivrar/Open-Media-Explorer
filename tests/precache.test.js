@@ -148,7 +148,10 @@ test('Settings modal markup includes Prepare library row, FFmpeg badge, progress
   assert.match(settings, /data-act="precache-cancel"[^>]*hidden>Cancel<\/button>/);
   assert.match(settings, /<progress data-precache-progress/);
   assert.match(settings, /data-precache-meta/);
-  assert.match(settings, /data-precache-ffmpeg-badge/);
+  assert.match(settings, /Installs FFmpeg and MPV if needed/);
+  assert.match(settings, /data-precache-ffmpeg-badge[\s\S]*data-precache-mpv-badge[\s\S]*data-precache-done-scan/);
+  assert.match(settings, /<svg[^>]*data-precache-mpv-check[^>]*aria-hidden="true" hidden>/);
+  assert.match(settings, /data-precache-mpv-label>MPV</);
   assert.match(settings, /<svg[^>]*data-precache-ffmpeg-check[^>]*>/);
   assert.match(settings, /data-precache-ffmpeg-label/);
   assert.match(settings, /data-precache-done-scan[^>]*data-state="pending"/);
@@ -916,4 +919,65 @@ test('cancel waits for an in-flight start and a stale idle refresh cannot repain
   assert.equal(dom.startButton.textContent, 'Resume');
   assert.equal(timers.active.size, 0);
   ctl.destroy();
+});
+
+test('Prepare library reflects detected MPV, resumes an older checkpoint, tracks progress and cancels', async () => {
+  const timers = createTimerHarness();
+  const dom = makePrecacheDom({ withMeta: true });
+  const mpvBadge = new FakeElement('badge', 'span');
+  const mpvLabelEl = new FakeElement('label', 'span');
+  const mpvCheckEl = new FakeSvgElement('check');
+  const complete = {
+    scan_completed: true, artwork_completed: true, waveforms_completed: true, ffmpeg_ready: true,
+    phase: 'idle', running: false, mpv_ready: false,
+  };
+  let status = complete;
+  let cancelled = 0;
+  let refreshes = 0;
+  const control = bindLibraryPrecache({
+    ...dom, ...timers, mpvBadge, mpvLabelEl, mpvCheckEl,
+    getFfmpegStatus: async () => ({ state: 'ready' }),
+    getPrecacheStatus: async () => status,
+    startPrecache: async () => ({
+      ...complete, running: true, phase: 'mpv', mpv_progress: 0.43, message: 'Installing MPV (43%)...',
+    }),
+    cancelPrecache: async () => { cancelled++; return { ...complete, phase: 'cancelled' }; },
+    onMpvChange: () => refreshes++,
+  });
+  await control.refresh();
+  assert.equal(mpvBadge.dataset.state, 'pending');
+  assert.equal(dom.startButton.textContent, 'Resume');
+  await control.start();
+  assert.equal(mpvBadge.dataset.state, 'active');
+  assert.equal(mpvLabelEl.textContent, 'Installing MPV (43%)...');
+  assert.equal(dom.statusEl.textContent, mpvLabelEl.textContent);
+  assert.equal(dom.progress.value, 43);
+  await control.cancel();
+  assert.equal(cancelled, 1);
+  assert.equal(mpvBadge.dataset.state, 'pending');
+  assert.equal(mpvCheckEl.hidden, true);
+  for (const badge of [dom.doneScanBadge, dom.doneArtworkBadge, dom.doneWaveformsBadge]) {
+    assert.equal(badge.dataset.state, 'ready');
+  }
+  await control.start();
+  status = { ...complete, phase: 'error', mpv_error: true, error: 'MPV installation failed. Offline.' };
+  timers.flushNext();
+  await new Promise(setImmediate);
+  assert.equal(mpvBadge.dataset.state, 'error');
+  assert.match(dom.statusEl.textContent, /Offline/);
+  assert.equal(dom.startButton.disabled, false);
+  await control.start();
+  status = { ...complete, phase: 'done', mpv_ready: true };
+  timers.flushNext();
+  await new Promise(setImmediate);
+  assert.equal(mpvBadge.dataset.state, 'ready');
+  assert.equal(mpvCheckEl.hidden, false);
+  assert.equal(dom.startButton.textContent, 'Prepare library');
+  assert.ok(refreshes >= 2);
+  control.destroy();
+  const reopened = bindLibraryPrecache({ ...dom, mpvBadge, mpvCheckEl, getPrecacheStatus: async () => status });
+  await reopened.refresh();
+  assert.equal(mpvBadge.dataset.state, 'ready');
+  assert.equal(mpvCheckEl.hidden, false);
+  reopened.destroy();
 });

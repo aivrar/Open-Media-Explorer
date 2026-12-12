@@ -25,6 +25,24 @@ import {
 import { createPlayerDom } from './helpers/fake-dom.js';
 import { getSourceLabel } from '../src/lib/sources.js';
 
+test('Browser bounds send in tab-switch order even when a previous request is slow', async () => {
+  const first = Promise.withResolvers();
+  const sent = [];
+  const request = async (_path, { body }) => {
+    sent.push(body.visible);
+    if (sent.length === 1) await first.promise;
+    return {};
+  };
+  const shows = browserAction({ action: 'bounds', visible: true }, request);
+  const hides = browserAction({ action: 'bounds', visible: false }, request);
+  const returns = browserAction({ action: 'bounds', visible: true }, request);
+  await new Promise(setImmediate);
+  assert.deepEqual(sent, [true]);
+  first.resolve();
+  await Promise.all([shows, hides, returns]);
+  assert.deepEqual(sent, [true, false, true]);
+});
+
 function makePcmPacket(seq, sampleRate, samples) {
   const buf = new ArrayBuffer(8 + LOOPBACK_FFT_SIZE * 4);
   const view = new DataView(buf);
