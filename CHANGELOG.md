@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.53 - 2026-12-13
+
+Release focused on Visualizer Clip Scenes upgrades (Built-in Clip Packs, My Clips Folder with clickable music-type genre filters, and real VP9 Alpha transparent `.webm` overlays) alongside three Issue #10 fixes for Favorites/Playlist multi-select safety and local video scrubbing.
+
+### Visualizer Clip Scenes -- Built-in Clip Packs, Local Folder & Transparent Cutouts
+- **Built-in Clip Packs (`worldmedia_clips_packs.py`, `worldmedia_server.py`, `src/visualizer/clip-packs-panel.js`, `src/visualizer/clip-controller.js`, `src/visualizer/clip-panel.js`):** Added downloadable SHA-256-verified `.zip` Clip Packs backed by the `clips-packs` GitHub Release (12 themed genre bundles, 299 clips), stored in `WorldMediaWindows-data/clips-packs/` separately from the user's own `clips/` folder, with a live **Built-in (N)** source toggle, **Get Clip Packs** install/update/cancel/remove manager, and tokenized HTTP 206/416 byte-range playback.
+- **My Clips Folder & Music-Type Folder Pills (`worldmedia_clips.py`, `src/visualizer/clip-search.js`, `src/visualizer/clip-panel.js`, `src/lib/visualizer-settings.js`):** Added read-only recursive scanning of `WorldMediaWindows-data/clips/` (`.mp4`, `.m4v`, `.webm`, optional root and per-folder `manifest.json`), strict symlink/magic-byte validation, clickable music-type folder pills combining Built-in packs and My Clips Folder, and persistent saved-clip replay across restarts.
+- **VP9 Alpha transparent `.webm` rendering (`src/visualizer/clip-renderer.js`, `src/visualizer/clip-decks.js`):** Updated the Clip Scenes WebGL shader and texture upload to preserve per-pixel alpha across all seven clip looks, eight blend modes, silhouette masks, and framing modes, while keeping opaque `.mp4` rendering pixel-identical.
+
+### Computer & MPV Video Fixes (Issue #10)
+- **Safe Favorites & Playlist Ctrl/Shift multi-select and removal (`src/lib/computer-selection.js`, `src/modes/computer-table.js`, `src/modes/computer-favorites.js`, `src/modes/computer-playlist-view.js`, `src/modes/computer.js`):** Both Favorites and Playlists now show exact counts on **Remove selected (N)** (including `(1)`), label whole-playlist deletion **Remove playlist** (disabled while tracks are selected), toggle only the clicked track on Ctrl/Meta+Click, require an explicit anchor for Shift+Click ranges, and keep row remove buttons scoped to that single row.
+- **Press-and-hold keyboard scrubbing (`src/lib/seek-keys.js`, `src/lib/player.js`, `src/lib/mpv-playback.js`, `src/lib/mpv-client.js`):** Enabled continuous ArrowRight/ArrowLeft repeat scrubbing (`5 s` steps, `1 s` with Shift) on both embedded MPV and built-in HTML5 local video with 80 ms MPV IPC coalescing and stale-poll/EOF guards, while keeping discrete transport keys repeat-suppressed.
+- **Single-commit MPV click-seek (`src/lib/player-ui.js`, `src/lib/player.js`, `src/lib/mpv-playback.js`):** Eliminated duplicate seek dispatches across `input`, `change`, `pointerup`, `lostpointercapture`, and `blur` so dragging previews cleanly and clicking/releasing commits exactly once without a 0.5-second jump-back.
+
 ## 0.2.52 - 2026-12-12
 
 Release focused on Issue #10 fixes (MPV video across all tabs, false EQ Suspended alert, and live artwork stability) and Discussion #9 upgrades (MPV inside Prepare Library and explicit Computer video Resume buttons).

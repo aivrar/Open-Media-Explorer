@@ -4,7 +4,7 @@
 
 import { entryDurationText } from '../lib/computer-catalog.js';
 import { computerSelection } from '../lib/computer-selection.js';
-import { mountComputerTable } from './computer-table.js';
+import { mountComputerTable, syncSelectionRemoval } from './computer-table.js';
 
 const LOCK_OFF = 'Session playlist (clears on close) -- click lock to save';
 const LOCK_ON = 'Saved playlist (persists across restarts) -- click to make session-only';
@@ -92,7 +92,7 @@ export function mountComputerPlaylist(host, hooks) {
   const removeSelected = element(doc, 'button', 'btn computer-playlist-remove-selected', 'Remove selected (0)');
   removeSelected.type = 'button';
   removeSelected.hidden = true;
-  const remove = element(doc, 'button', 'btn', 'Remove');
+  const remove = element(doc, 'button', 'btn', 'Remove playlist');
   remove.type = 'button';
   remove.setAttribute('aria-label', 'Remove playlist');
   header.append(titleWrap, nameInput, count, note, play, shuffle, importCue, file, lock, removeSelected, remove);
@@ -176,14 +176,10 @@ export function mountComputerPlaylist(host, hooks) {
   }
 
   function syncRemoveSelected() {
-    const picked = computerSelection();
-    const n = picked?.owns(selectionToken()) ? picked.size() : 0;
-    removeSelected.hidden = n < 2;
-    removeSelected.textContent = `Remove selected (${n})`;
-    removeSelected.setAttribute('aria-label', `Remove selected (${n})`);
+    remove.disabled = syncSelectionRemoval(removeSelected, selectionToken()) > 0;
   }
 
-  const unwatchSelection = computerSelection()?.subscribe(() => syncRemoveSelected()) || (() => {});
+  const unwatchSelection = computerSelection()?.subscribe(syncRemoveSelected) || (() => {});
 
   function paint(playlist, entries) {
     const locked = playlist.locked === true;
@@ -269,7 +265,7 @@ export function mountComputerPlaylist(host, hooks) {
     if (current) hooks.onRemoveSelected?.(current);
   });
   remove.addEventListener('click', () => {
-    if (current) hooks.onRemovePlaylist?.(current);
+    if (current && !remove.disabled) hooks.onRemovePlaylist?.(current);
   });
 
   function onPlaylistKeydown(event) {

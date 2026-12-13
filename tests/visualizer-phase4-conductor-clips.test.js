@@ -414,7 +414,8 @@ test('renderer: Frame-Diff Neon is look 6; Kaleido Mirror (5) alone is mirrored;
   assert.doesNotMatch(CLIP_FRAGMENT, /if \(style > 4\.5\) \{/);
   assert.ok(CLIP_FRAGMENT.includes('} else if (style < 5.5) {'), 'kaleido keeps its look');
   assert.ok(CLIP_FRAGMENT.includes('float gate = smoothstep(0.05, 0.28, diff);'), 'only motion lights up');
-  assert.match(CLIP_FRAGMENT, /float diff = luma\(abs\(cur - prev\)\) \* 3\.0 \* \(1\.0 - u_cut_suppress\);/);
+  assert.match(CLIP_FRAGMENT, /float diff = frameMotion\(c, cur, clipAlpha\) \* 3\.0;/);
+  assert.match(CLIP_FRAGMENT, /return max\(colorMotion, coverage - prev\.a\) \* \(1\.0 - u_cut_suppress\);/);
   // The eight blends are untouched.
   assert.deepEqual([...CLIP_BLEND_ORDER], ['screen', 'add', 'overlay', 'multiply', 'difference', 'lighten', 'darken', 'normal']);
   assert.equal(Object.keys(CLIP_BLENDS).length, 8);
@@ -427,7 +428,7 @@ test('renderer: the silhouette mask (u_mask_mode) and the tuning static (u_stati
   });
   assert.ok(CLIP_FRAGMENT.includes('if (u_mask_mode > 0.5) {'));
   assert.ok(CLIP_FRAGMENT.includes('float lumaMask = smoothstep(0.18, 0.72, luma(cur));'));
-  assert.ok(CLIP_FRAGMENT.includes('mask = smoothstep(0.05, 0.30, luma(abs(cur - prevM)) * 4.5 * (1.0 - u_cut_suppress));'));
+  assert.ok(CLIP_FRAGMENT.includes('mask = smoothstep(0.05, 0.30, frameMotion(c, cur, clipAlpha) * 4.5);'));
   assert.ok(CLIP_FRAGMENT.includes('mask = 1.0 - lumaMask;'));
   assert.ok(CLIP_FRAGMENT.includes('mask * (1.0 - mask) * 4.0 * palette('), 'a soft glowing rim');
   assert.ok(CLIP_FRAGMENT.includes('gl_FragColor = vec4(clamp(mix(base, blended, a), 0.0, 1.0), 1.0);'), 'mixed by the clip strength');

@@ -409,6 +409,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   };
   document.register(dock);
   document.register(new FakeElement('player-waveform', 'canvas'));
+  document.register(new FakeElement('video-fullscreen-btn', 'button'));
   for (const id of ['player-previous-part', 'player-next-part', 'player-previous-part-slot', 'player-next-part-slot']) {
     elements[id] = document.register(new FakeElement(id, 'button'));
   }
@@ -568,16 +569,42 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(document.getElementById('player-audio').hidden, false);
   assert.equal(document.getElementById('player-subtitles').hidden, false);
 
-  elements['player-seek'].value = '30';
-  elements['player-seek'].dispatchEvent(new Event('input'));
-  elements['player-seek'].value = '45';
-  elements['player-seek'].dispatchEvent(new Event('input'));
+  const seek = elements['player-seek'];
+  const seekTargets = () => controls().filter(call => call.body.action === 'seek').map(call => call.body.seconds);
+  for (const id of ['player-play', 'player-mute', 'player-previous-part', 'player-next-part', 'video-fullscreen-btn']) {
+    const target = document.getElementById(id);
+    for (const key of ['Enter', ' ']) {
+      const repeat = Object.assign(new Event('keydown', { cancelable: true }), { key, repeat: true });
+      assert.equal(target.dispatchEvent(repeat), false, `${id} ignores repeated activation`);
+      const initial = Object.assign(new Event('keydown', { cancelable: true }), { key });
+      assert.equal(target.dispatchEvent(initial), true, `${id} keeps normal activation`);
+    }
+  }
+  const keydown = (target, key, options = {}) => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key, ...options });
+    Object.defineProperty(event, 'target', { value: target });
+    (target === seek ? seek : document).dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const pressBar = value => {
+    seek.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 0, isPrimary: true, pointerId: 1 }));
+    seek.value = String(value);
+    seek.dispatchEvent(new Event('input'));
+  };
+  pressBar(30);
+  seek.value = '45';
+  seek.dispatchEvent(new Event('input'));
   assert.equal(elements['player-time'].textContent, '0:45');
   t.mock.timers.tick(80);
   await settle();
-  const seeks = controls().filter((call) => call.body.action === 'seek');
-  assert.deepEqual(seeks.map((call) => call.body.seconds), [45]);
-  elements['player-seek'].dispatchEvent(new Event('change'));
+  assert.deepEqual(seekTargets(), [], 'drag previews never seek');
+  for (const type of ['change', 'pointerup', 'lostpointercapture', 'blur']) {
+    seek.dispatchEvent(new Event(type));
+    await settle();
+  }
+  assert.deepEqual(seekTargets(), [45]);
+  playerState.position = 45;
+  t.mock.timers.tick(170);
   await settle();
 
   elements['player-play'].dispatchEvent(new Event('click'));
@@ -642,7 +669,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(controls().at(-1).body.visible, true);
 
   playerState = { ...playerState, position: 200, playing: true, paused: false };
-  t.mock.timers.tick(170);
+  t.mock.timers.tick(250);
   await settle();
   const saved = readPartResume('computer:' + ID_A);
   assert.equal(saved.partKey, 'file');
@@ -667,6 +694,40 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(loads()[1].body.start, 0);
   assert.equal(calls.filter((call) => call.path === '/api/v1/computer/play').length, 0);
   assert.equal(isMpvPlaybackActive(), true);
+
+  playerState = { ...playerState, eof: false, position: 0 };
+  pressBar(66.5);
+  t.mock.timers.tick(500);
+  await settle();
+  assert.deepEqual(seekTargets(), [45]);
+  assert.equal(seek.value, '66.5');
+  document.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 2 }));
+  await settle();
+  assert.deepEqual(seekTargets(), [45], 'a different pointer cannot finish this scrub');
+  document.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 1 }));
+  await settle();
+  playerState.position = 67;
+  t.mock.timers.tick(500);
+  await settle();
+  for (const type of ['change', 'lostpointercapture', 'blur', 'pointerup']) {
+    seek.dispatchEvent(new Event(type));
+    await settle();
+  }
+  assert.deepEqual(seekTargets(), [45, 66.5], 'one click, one absolute seek even after a delayed release');
+  pressBar(90);
+  seek.dispatchEvent(new Event('pointercancel'));
+  seek.dispatchEvent(new Event('lostpointercapture'));
+  await settle();
+  assert.deepEqual(seekTargets(), [45, 66.5]);
+  const base = Number(seek.value);
+  assert.ok(keydown(seek, 'ArrowRight'));
+  await settle();
+  for (let i = 0; i < 3; i++) assert.ok(keydown(seek, 'ArrowRight', { repeat: true }));
+  assert.ok(keydown(seek, 'ArrowLeft', { shiftKey: true, repeat: true }));
+  assert.equal(Number(seek.value), base + 19);
+  t.mock.timers.tick(80);
+  await settle();
+  assert.deepEqual(seekTargets(), [45, 66.5, base + 5, base + 19]);
 
   const stopsBeforeMusic = controls().filter((call) => call.body.action === 'stop').length;
   await player.playItem(makeComputerItem({ id: 'song', kind: 'audio', title: 'Song', duration: 180, ext: 'flac' }));
@@ -693,6 +754,26 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   await settle(40);
   assert.equal(loads().length, loadsAtOff);
   assert.ok(calls.some((call) => call.path === '/api/v1/computer/play' && call.body.id === ID_A));
+  const video = elements['video-el'];
+  video.duration = 1200;
+  video.emit('durationchange');
+  video.currentTime = 10;
+  assert.ok(keydown(video, 'ArrowRight'));
+  assert.ok(keydown(video, 'ArrowRight', { repeat: true }));
+  assert.ok(keydown(dock, 'ArrowRight', { repeat: true }));
+  assert.equal(video.currentTime, 25);
+  assert.ok(keydown(video, 'ArrowLeft', { repeat: true }));
+  assert.ok(keydown(video, 'ArrowLeft', { repeat: true, shiftKey: true }));
+  assert.equal(video.currentTime, 19);
+  assert.equal(keydown(video, 'ArrowLeft', { ctrlKey: true }), false);
+  assert.equal(keydown(elements['player-volume'], 'ArrowLeft', { repeat: true }), false);
+  assert.equal(video.currentTime, 19);
+  video.currentTime = 2;
+  keydown(video, 'ArrowLeft', { repeat: true });
+  assert.equal(video.currentTime, 0);
+  video.currentTime = 1199;
+  keydown(video, 'ArrowRight', { repeat: true });
+  assert.equal(video.currentTime, 1200);
   player.stop();
   await settle();
 

@@ -27,19 +27,16 @@ import { formatStreamQuality, playedQualityLabel } from './stream-quality.js';
 import { favoriteName } from './favorite-names.js';
 import { verifiedLabel } from './stream-verify.js';
 import { partLabel } from './media-parts.js';
+import { seekKeyTarget } from './seek-keys.js';
 
 export function $(id) { return document.getElementById(id); }
 
 export function seekArrowKey(event, position) {
   const range = event.currentTarget;
-  if (range.disabled || event.altKey || event.ctrlKey || event.metaKey) return;
-  const direction = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
-  if (!direction) return;
-  event.preventDefault();
-  event.stopPropagation();
+  if (range.disabled) return;
   const current = Number.isFinite(position) ? position : Number(range.value);
-  const next = Math.max(Number(range.min), Math.min(Number(range.max), current + direction * (event.shiftKey ? 1 : 5)));
-  if (next === current) return;
+  const next = seekKeyTarget(event, current, Number(range.max), Number(range.min));
+  if (next == null) return;
   range.value = String(next);
   range.dispatchEvent(new Event('input', { bubbles: true }));
   range.dispatchEvent(new Event('change', { bubbles: true }));

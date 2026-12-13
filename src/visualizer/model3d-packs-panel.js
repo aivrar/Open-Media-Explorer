@@ -84,9 +84,9 @@ export function formatPackMb(bytes) {
 }
 
 /** The card's meta line: "4 models - 27.5 MB" (either part when known). */
-export function packMetaText(count, bytes) {
+export function packMetaText(count, bytes, describe = MODEL3D_PACKS_TEXT.models) {
   const parts = [];
-  if (Number.isInteger(count) && count >= 0) parts.push(MODEL3D_PACKS_TEXT.models(count));
+  if (Number.isInteger(count) && count >= 0) parts.push(describe(count));
   if (finite(bytes) > 0) parts.push(`${formatPackMb(bytes)} MB`);
   return parts.join(' - ');
 }
@@ -137,7 +137,7 @@ function normalizePack(pack) {
 /** Normalizes the server's `installed` list ([{ id, ... }]) or map ({ id: { ... } }). */
 function normalizeInstalled(value) {
   if (!value || typeof value !== 'object') return null;
-  const out = {};
+  const out = Object.create(null);
   if (Array.isArray(value)) {
     for (const entry of value) {
       const id = text(entry?.id);
@@ -182,10 +182,14 @@ function actOf(event) {
  * @param {object} [options.deps]  request(path, { method, body, signal }),
  *        setTimeout, clearTimeout, pollMs (tests)
  */
-export function createModel3dPacksDrawer({
+export function createModel3dPacksDrawer(options) {
+  return createPacksDrawer(BASE, MODEL3D_PACKS_TEXT, options);
+}
+
+/** Shared catalog, polling, actions and accessible controls for both Built-in sources. */
+export function createPacksDrawer(base, T, {
   el, listen, onPacksChanged = () => {}, deps = {},
 } = {}) {
-  const T = MODEL3D_PACKS_TEXT;
   const request = deps?.request || defaultRequest;
   const setTimer = deps?.setTimeout || ((fn, ms) => globalThis.setTimeout(fn, ms));
   const clearTimer = deps?.clearTimeout || ((id) => globalThis.clearTimeout(id));
@@ -245,9 +249,14 @@ export function createModel3dPacksDrawer({
   let catalogToken = 0;
   let shownKey = '';
   const pending = new Set();
+  const unlisten = [];
+  const bind = (target, type, listener) => {
+    listen(target, type, listener);
+    unlisten.push(() => target.removeEventListener(type, listener));
+  };
 
   const notify = (change) => {
-    try { onPacksChanged(change); } catch (error) { console.error('3D pack change could not be shown:', error); }
+    try { onPacksChanged(change); } catch (error) { console.error('Pack change could not be shown:', error); }
   };
   const setNote = (value, error = false) => { note = { text: value || '', error: Boolean(value) && error }; };
   const packOf = (id) => (packs || []).find((pack) => pack.id === id) || null;
@@ -267,13 +276,19 @@ export function createModel3dPacksDrawer({
     pollTimer = null;
     if (destroyed || job.state !== 'running') return;
     polling = true;
+    const seq = jobSeq;
     const controller = makeAbort();
     if (controller) pending.add(controller);
     Promise.resolve()
-      .then(() => request(`${BASE}/status`, { signal: controller?.signal }))
+      .then(() => request(`${base}/status`, { signal: controller?.signal }))
       .then((data) => {
         polling = false;
         if (destroyed) return;
+        if (seq !== jobSeq) {
+          // A cancel or a new install answered while this request was in flight.
+          if (job.state === 'running') schedulePoll();
+          return;
+        }
         pollFailures = 0;
         const map = normalizeInstalled(data?.installed);
         if (map) installedMap = map;
@@ -281,11 +296,14 @@ export function createModel3dPacksDrawer({
         applyJob(data?.job);
       }, (error) => {
         polling = false;
-        if (destroyed || error?.name === 'AbortError') return;
+        if (destroyed || job.state !== 'running' || error?.name === 'AbortError') return;
+        if (seq !== jobSeq) {
+          schedulePoll();
+          return;
+        }
         pollFailures += 1;
         if (pollFailures >= MODEL3D_PACKS_POLL_FAILURES_MAX) {
           pollFailures = 0;
-          watching = false;
           canceling = false;
           job = IDLE_JOB;
           setNote(T.lost, true);
@@ -339,15 +357,17 @@ export function createModel3dPacksDrawer({
     loadError = '';
     render();
     return Promise.resolve()
-      .then(() => request(`${BASE}/catalog${refresh ? '?refresh=1' : ''}`, { signal: controller?.signal }))
+      .then(() => request(`${base}/catalog${refresh ? '?refresh=1' : ''}`, { signal: controller?.signal }))
       .then((data) => {
         if (destroyed || token !== catalogToken) return false;
         packs = (Array.isArray(data?.packs) ? data.packs : []).map(normalizePack).filter(Boolean);
-        const map = normalizeInstalled(data?.installed);
-        if (map) installedMap = map;
         offline = data?.offline === true || Boolean(text(data?.catalogError));
         // A status answer that came in meanwhile is newer than this one's job.
-        if (seq === jobSeq) applyJob(data?.job);
+        if (seq === jobSeq) {
+          const map = normalizeInstalled(data?.installed);
+          if (map) installedMap = map;
+          applyJob(data?.job);
+        }
         return true;
       }, (error) => {
         if (destroyed || token !== catalogToken || error?.name === 'AbortError') return false;
@@ -366,7 +386,7 @@ export function createModel3dPacksDrawer({
     const controller = makeAbort();
     if (controller) pending.add(controller);
     return Promise.resolve()
-      .then(() => request(`${BASE}${path}`, { method: 'POST', body, signal: controller?.signal }))
+      .then(() => request(`${base}${path}`, { method: 'POST', body, signal: controller?.signal }))
       .finally(() => { if (controller) pending.delete(controller); });
   }
   const failed = (error, fallback) => {
@@ -488,7 +508,7 @@ export function createModel3dPacksDrawer({
       top.append(el('span', `viz-clip-tag viz-3d-pack-badge${entry.update ? ' viz-3d-pack-badge-update' : ''}`, {}, entry.update ? T.updateBadge : T.installed));
     }
     item.append(top);
-    const meta = packMetaText(entry.count, entry.bytes);
+    const meta = packMetaText(entry.count, entry.bytes, T.countLabel);
     if (meta) item.append(el('p', 'viz-3d-pack-meta', {}, meta));
     if (entry.description) item.append(el('p', 'viz-3d-pack-desc', { title: entry.description }, shortText(entry.description)));
     const actions = el('div', 'viz-3d-pack-actions');
@@ -578,18 +598,18 @@ export function createModel3dPacksDrawer({
     return loadCatalog({ refresh: true });
   }
 
-  listen(button, 'click', () => {
+  bind(button, 'click', () => {
     if (opened) close();
     else open();
   });
-  listen(refreshButton, 'click', () => { refresh(); });
-  listen(closeButton, 'click', () => {
+  bind(refreshButton, 'click', () => { refresh(); });
+  bind(closeButton, 'click', () => {
     close();
     try { button.focus?.(); } catch (_) {}
   });
-  listen(cancelButton, 'click', () => { cancel(); });
+  bind(cancelButton, 'click', () => { cancel(); });
   // The cards are rebuilt as packs change: one listener on their list.
-  listen(list, 'click', (event) => {
+  bind(list, 'click', (event) => {
     const node = actOf(event);
     if (!node || node.disabled) return;
     const id = node.getAttribute('data-pack-id');
@@ -622,6 +642,7 @@ export function createModel3dPacksDrawer({
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      for (const stop of unlisten.splice(0)) stop();
       stopPolling();
       catalogAbort?.abort();
       catalogAbort = null;

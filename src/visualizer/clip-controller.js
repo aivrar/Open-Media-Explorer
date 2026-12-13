@@ -41,12 +41,13 @@ import {
   VISUALIZER_CLIP_MODES, VISUALIZER_CLIP_POOLS, VISUALIZER_CLIP_SAVED_MAX, VISUALIZER_CLIP_SHUFFLE,
   VISUALIZER_CLIP_SOURCE_IDS, VISUALIZER_CLIP_STYLES, VISUALIZER_CLIP_STYLE_CHOICES, VISUALIZER_CLIP_TRANSITIONS,
   VISUALIZER_CLIP_TRANSITION_CHOICES, normalizeVisualizerClipBlend,
-  normalizeVisualizerClipBlendAmount, normalizeVisualizerClipFit, normalizeVisualizerClipHidden, normalizeVisualizerClipLoop,
+  normalizeVisualizerClipBlendAmount, normalizeVisualizerClipFit, normalizeVisualizerClipFolder, normalizeVisualizerClipHidden, normalizeVisualizerClipLoop,
   normalizeVisualizerClipMask, normalizeVisualizerClipSaved, normalizeVisualizerClipSources, normalizeVisualizerClipStyle,
   normalizeVisualizerClipTransition,
 } from '../lib/visualizer-settings.js';
 import { expireMedia } from '../lib/capture-client.js';
 import { releaseComputerMedia } from '../lib/computer-client.js';
+import { createClipPacksDrawer } from './clip-packs-panel.js';
 import { compactClip } from './clip-cards.js';
 import { musicVigor } from './mood.js';
 import { createClipDecks } from './clip-decks.js';
@@ -160,6 +161,10 @@ export function createClipController({
   const makeRenderer = deps.createClipRenderer || createClipRenderer;
   const expire = deps.expireMedia || expireMedia;
   const releaseComputer = deps.releaseComputerMedia || releaseComputerMedia;
+  const loadManifest = deps.loadClipManifest || (async (options) => (await import('./clip-search.js')).loadClipManifest(options));
+  const loadBuiltin = deps.loadBuiltinClipManifest || (async (options) => (await import('./clip-search.js')).loadBuiltinClipManifest(options));
+  const releaseBuiltin = deps.releaseBuiltinMedia || (async (token) => (await import('./clip-search.js')).releaseBuiltinMedia(token));
+  const releaseFolder = deps.releaseFolderMedia || (async (token) => (await import('./clip-search.js')).releaseFolderMedia(token));
 
   let mode = VISUALIZER_CLIP_MODES.includes(extras.visualizerClipMode) ? extras.visualizerClipMode : 'scenes';
   let style = normalizeVisualizerClipStyle(extras.visualizerClipStyle);
@@ -169,6 +174,13 @@ export function createClipController({
   let pool = VISUALIZER_CLIP_POOLS.includes(extras.visualizerClipPool) ? extras.visualizerClipPool : 'search';
   let bars = VISUALIZER_CLIP_BARS.includes(extras.visualizerClipBars) ? extras.visualizerClipBars : 16;
   let sources = normalizeVisualizerClipSources(extras.visualizerClipSources, extras.visualizerClipSource);
+  let folder = normalizeVisualizerClipFolder(extras.visualizerClipFolder).toLowerCase();
+  const libraries = {
+    folder: { load: loadManifest },
+    builtin: { load: loadBuiltin },
+  };
+  const hasFolders = () => sources.includes('folder') || sources.includes('builtin');
+  let folderSummary = null;
   let mask = normalizeVisualizerClipMask(extras.visualizerClipMask);
   let transition = normalizeVisualizerClipTransition(extras.visualizerClipTransition);
   let loop = normalizeVisualizerClipLoop(extras.visualizerClipLoop);
@@ -289,7 +301,10 @@ export function createClipController({
     if (picturePending && !pictureManual) cancelPicture();
   }
 
-  const panel = buildClipPanel({ el, selectField, section });
+  const packsDrawer = createClipPacksDrawer({
+    el, listen, onPacksChanged: packsChanged, deps: deps.packs,
+  });
+  const panel = buildClipPanel({ el, selectField, section, packsDrawer });
 
   /** A fresh start: no failure count, rest or "no clips" note carries over. */
   function clearBackoff() {
@@ -322,6 +337,8 @@ export function createClipController({
       resolveStream: (clip, options) => resolveFn(clip, options),
       expireMedia: (id, grace) => expire(id, grace, { keepalive: true, ownConnection: true }),
       releaseComputer,
+      releaseFolder,
+      releaseBuiltin,
       onStatus: deckStatus,
       onClipActive: (clip) => {
         shownActive = false;
@@ -397,7 +414,9 @@ export function createClipController({
   /* ---- What plays next ---- */
   const isHidden = (id) => hidden.includes(id);
   function savedPlayable() {
-    return saved.filter((clip) => !isHidden(clip.id));
+    const installed = libraries.builtin.summary?.ids;
+    return saved.filter((clip) => !isHidden(clip.id)
+      && (clip.source !== 'builtin' || !installed || installed.has(clip.id)));
   }
   /** The next clip to load into deck B, or null (none yet: Free-Flow asks
    *  for more). */
@@ -419,11 +438,96 @@ export function createClipController({
     refill();
     return null;
   }
+  // Each local source shares one scan between counts, searches and Free-Flow.
+  // A filter can span both roots, but the toggles always show individual totals.
+  function updateFolders() {
+    const counts = new Map();
+    let total = 0;
+    for (const source of sources) {
+      const summary = libraries[source]?.summary;
+      if (!summary) continue;
+      total += summary.total;
+      for (const [id, count] of summary.counts) counts.set(id, (counts.get(id) || 0) + count);
+    }
+    if (folderSummary?.total !== total || folderSummary.counts.size !== counts.size
+        || [...counts].some(([id, count]) => folderSummary.counts.get(id) !== count)) {
+      folderSummary = { total, counts };
+    }
+  }
+  function forgetFolder(source, keepSummary = false) {
+    const library = libraries[source];
+    library.controller?.abort();
+    library.promise = null;
+    if (!keepSummary) library.summary = null;
+  }
+  function readFolder(source, signal) {
+    signal?.throwIfAborted();
+    const library = libraries[source];
+    if (library.promise) return library.promise;
+    const controller = new AbortController();
+    library.controller = controller;
+    library.promise = library.load({ signal: controller.signal }).then((manifest) => {
+      controller.signal.throwIfAborted();
+      const counts = new Map();
+      for (const clip of manifest.clips) {
+        const id = normalizeVisualizerClipFolder(clip.folder).toLowerCase();
+        if (id) counts.set(id, (counts.get(id) || 0) + 1);
+      }
+      library.summary = { total: manifest.clips.length, counts,
+        ids: new Set(manifest.clips.map((clip) => source === 'builtin' ? 'builtin:' + clip.id : clip.id)) };
+      updateFolders();
+      render();
+      return manifest;
+    }).catch((error) => {
+      if (library.controller === controller) library.promise = null;
+      throw error;
+    });
+    return library.promise;
+  }
+  function packsChanged({ action, folder: changedFolder }) {
+    if (destroyed) return;
+    forgetFolder('builtin', true);
+    // Drop stale handles even when a saved clip was playing. Keep its saved id.
+    discardSearchPlayback((clip) => clip.source === 'builtin'
+      && (!changedFolder || clip.id.startsWith('builtin:' + changedFolder + '/')), false);
+    clearBackoff();
+    if (sources.includes('builtin')) {
+      cancelRefill();
+      searchAbort?.abort();
+      searchAbort = null;
+      searching = false;
+      results = [];
+      resetSearchQueue();
+    }
+    const scan = readFolder('builtin');
+    const personal = sources.includes('folder') ? readFolder('folder') : null;
+    void Promise.allSettled([scan, personal]).then(() => {
+      if (destroyed || libraries.builtin.promise !== scan) return;
+      if (sources.includes('builtin')) {
+        if (action === 'removed' && folder === changedFolder) resetUnavailableFolder();
+        if (mode !== 'scenes' && canPlay()) ensureDecks();
+        void search(query, { refresh: false }).then(pump);
+      } else if (pool === 'saved') pump();
+    });
+    render();
+  }
+  function resetUnavailableFolder() {
+    const enabled = sources.filter((source) => libraries[source]);
+    if (!folder || !enabled.length || enabled.some((source) => !libraries[source].summary)
+        || folderSummary.counts.has(folder)) return false;
+    folder = '';
+    saveSettings({ visualizerClipFolder: folder });
+    return true;
+  }
   /** What the search is asked: the chosen sources (and, for older search
    *  code, the single source they amount to), the words, the hidden ids. */
   function searchOptions(signal) {
     return {
-      sources: sources.slice(), source: legacySource(), query, hidden, limit: 24, signal,
+      sources: sources.slice(), source: legacySource(), query, hidden, limit: 24, signal, folder,
+      deps: {
+        loadClipManifest: () => readFolder('folder', signal),
+        loadBuiltinClipManifest: () => readFolder('builtin', signal),
+      },
     };
   }
   /** Free-Flow asks the search for more (the last search's words and sources). */
@@ -1042,7 +1146,12 @@ export function createClipController({
       render();
       return;
     }
+    const canResetFolder = !syncingSettings && folderSummary?.counts.has(folder);
+    const hadLocalSearch = hasFolders() && (results.length || searching);
     sources = next;
+    if (!sources.includes('folder')) forgetFolder('folder');
+    const scans = sources.filter((source) => libraries[source]).map((source) => readFolder(source));
+    updateFolders();
     clearBackoff();
     cancelRefill();
     searchAbort?.abort();
@@ -1052,17 +1161,20 @@ export function createClipController({
     searchNote = '';
     // A clip from a source no longer searched goes, so the new choice shows
     // at once (My Clips plays its own list whatever is searched: it stays).
-    if (pool !== 'saved' && decks?.activeClip && !sources.includes(decks.activeClip.source)) {
-      cancelPicture();
-      visible = false;
-      decks.dropActive();
-    }
+    discardSearchPlayback((clip) => !sources.includes(clip.source));
     resetSearchQueue();
+    const resetFolder = canResetFolder && resetUnavailableFolder();
     saveSettings({ visualizerClipSources: sources.slice(), visualizerClipSource: legacySource() });
     if (mode !== 'scenes' && canPlay()) {
       ensureDecks();
       pump();
     }
+    void Promise.allSettled(scans).then(() => {
+      if (destroyed || sources !== next) return;
+      if (resetFolder || (canResetFolder && resetUnavailableFolder()) || (hadLocalSearch && !searching)) {
+        void search(query, { refresh: false }).then(pump);
+      }
+    });
     wake();
     render();
   }
@@ -1088,10 +1200,47 @@ export function createClipController({
     noClips = false;
     if (!manualLoad && !picturePending && (pool === 'search' || !savedPlayable().length)) decks?.dropStaged();
   }
+  function setFolder(id) {
+    if (destroyed || !hasFolders() || id === folder) return;
+    if (id !== '' && !folderSummary?.counts.has(id)) return;
+    folder = id;
+    saveSettings({ visualizerClipFolder: folder });
+    results = [];
+    clearBackoff();
+    discardOutsideFolder();
+    return search(panel.input.value, { refresh: false }).then(() => {
+      if (folder === id && !searching) pump();
+    });
+  }
+  function discardOutsideFolder() {
+    if (folder) discardSearchPlayback((clip) => libraries[clip.source] && clip.rawItem?.folder?.toLowerCase() !== folder);
+  }
+  function discardSearchPlayback(reject, keepSaved = true) {
+    if (!decks) return;
+    const kept = keepSaved && pool === 'saved' ? savedPlayable() : [];
+    const outside = (clip) => clip && !kept.some((item) => item.id === clip.id) && reject(clip);
+    const dropActive = outside(decks.activeClip);
+    const dropStaged = outside(decks.stagedClip);
+    if (!dropActive && !dropStaged) return;
+    cancelPicture();
+    wantCut = false;
+    cutRequest = null;
+    if (dropStaged) {
+      manualLoad = null;
+      decks.dropStaged();
+    }
+    if (dropActive) {
+      visible = false;
+      decks.dropActive();
+    }
+  }
   /** Searches `words` in the chosen source; the answers are listed and
    *  become Free-Flow's clips. */
-  function search(words) {
+  function search(words, { refresh = true } = {}) {
     if (destroyed) return Promise.resolve([]);
+    if (refresh) {
+      for (const source of sources) if (libraries[source]) forgetFolder(source, true);
+    }
     query = String(words || '').trim().slice(0, 120);
     manualFailed = false;
     saveSettings({ visualizerClipQuery: query, visualizerClipSources: sources.slice(), visualizerClipSource: legacySource() });
@@ -1215,16 +1364,29 @@ export function createClipController({
   /** Adds clip `clip` to My Clips, or takes it off. */
   function toggleSaved(clip) {
     if (!clip) return;
-    if (saved.some((item) => item.id === clip.id)) saved = saved.filter((item) => item.id !== clip.id);
-    else if (saved.length < VISUALIZER_CLIP_SAVED_MAX) saved = normalizeVisualizerClipSaved([...saved, compactClip(clip)]);
+    if (saved.some((item) => item.id === clip.id)) updateSaved(saved.filter((item) => item.id !== clip.id));
+    else if (saved.length < VISUALIZER_CLIP_SAVED_MAX) updateSaved(normalizeVisualizerClipSaved([...saved, compactClip(clip)]));
     saveSaved();
+    if (pool === 'saved') pump();
     render();
+  }
+  function updateSaved(next) {
+    const previouslyPlayable = pool === 'saved' && savedPlayable().length > 0;
+    saved = next;
+    savedAt = -1;
+    const staged = decks?.stagedClip;
+    if (pool !== 'saved' || !staged || manualLoad) return;
+    const playable = savedPlayable();
+    if (playable.some((clip) => clip.id === staged.id) || (!previouslyPlayable && !playable.length)) return;
+    cancelPicture();
+    decks.dropStaged();
   }
   function add(index) { toggleSaved(results[index]); }
   function remove(index) {
     if (!saved[index]) return;
-    saved = saved.filter((_, at) => at !== index);
+    updateSaved(saved.filter((_, at) => at !== index));
     saveSaved();
+    if (pool === 'saved') pump();
     render();
   }
   function saveActive() { toggleSaved(decks?.activeClip || null); }
@@ -1272,14 +1434,20 @@ export function createClipController({
       setBars(VISUALIZER_CLIP_BARS.includes(Number(settings.visualizerClipBars)) ? Number(settings.visualizerClipBars) : 16);
       const nextSaved = normalizeVisualizerClipSaved(settings.visualizerClipSaved);
       if (JSON.stringify(nextSaved.map((clip) => clip.id)) !== JSON.stringify(saved.map((clip) => clip.id))) {
-        saved = nextSaved;
-        savedAt = -1;
+        updateSaved(nextSaved);
       }
       hidden = normalizeVisualizerClipHidden(settings.visualizerClipHidden);
       results = results.filter((clip) => !isHidden(clip.id));
       queue = queue.filter((clip) => !isHidden(clip.id));
       const nextQuery = typeof settings.visualizerClipQuery === 'string' ? settings.visualizerClipQuery.trim().slice(0, 120) : '';
-      if (nextQuery !== query) {
+      const nextFolder = normalizeVisualizerClipFolder(settings.visualizerClipFolder).toLowerCase();
+      const folderChanged = nextFolder !== folder;
+      if (nextQuery !== query || folderChanged) {
+        if (folderChanged) {
+          folder = nextFolder;
+          if (hasFolders()) discardOutsideFolder();
+          clearBackoff();
+        }
         query = nextQuery;
         panel.input.value = query;
         searchAbort?.abort();
@@ -1309,7 +1477,7 @@ export function createClipController({
         visible = false;
         decks.dropActive();
         if (mode !== 'scenes' && canPlay()) pump();
-      }
+      } else if (folderChanged && hasFolders()) pump();
       render();
     } finally {
       syncingSettings = false;
@@ -1343,6 +1511,10 @@ export function createClipController({
       pool,
       bars,
       sources,
+      folder,
+      folderSummary,
+      builtinCount: libraries.builtin.summary?.total,
+      personalCount: libraries.folder.summary?.total,
       query,
       saved,
       results,
@@ -1373,6 +1545,7 @@ export function createClipController({
     transition: setTransition,
     loop: setLoop,
     toggleSource,
+    setFolder,
     search,
     next: nextClip,
     save: saveActive,
@@ -1383,9 +1556,13 @@ export function createClipController({
     remove,
   });
   render();
+  // Count already installed packs without fetching the GitHub catalog.
+  void readFolder('builtin').catch(() => {});
+  if (sources.includes('folder')) void readFolder('folder').catch(() => {});
 
   return {
     panel,
+    packsDrawer,
     stats,
     tick,
     draw,
@@ -1413,6 +1590,7 @@ export function createClipController({
     setSource,
     setSources,
     toggleSource,
+    setFolder,
     applySettings,
     search,
     play,
@@ -1443,6 +1621,7 @@ export function createClipController({
     get pool() { return pool; },
     get bars() { return bars; },
     get sources() { return sources.slice(); },
+    get folder() { return folder; },
     get source() { return legacySource(); },
     get query() { return query; },
     get saved() { return saved; },
@@ -1467,6 +1646,9 @@ export function createClipController({
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      packsDrawer.destroy();
+      forgetFolder('folder');
+      forgetFolder('builtin');
       stopWatch();
       searchAbort?.abort();
       cancelRefill();

@@ -103,6 +103,15 @@ export function trackColumns(album) {
   ];
 }
 
+export function syncSelectionRemoval(button, listId) {
+  const selection = computerSelection();
+  const count = selection?.owns(listId) ? selection.size() : 0;
+  button.hidden = count === 0;
+  button.textContent = `Remove selected (${count})`;
+  button.setAttribute('aria-label', button.textContent);
+  return count;
+}
+
 export function mountComputerTable(host, {
   columns, label, layout, onSort, onPlay, currentId, technical, windowOptions, structured = layout === 'tracks',
   favoritable = layout !== 'chapters' && layout !== 'genres', rowFor, inlineHeader = false, offline, onOffline = reportOfflineComputerFolder,
@@ -379,7 +388,6 @@ export function mountComputerTable(host, {
           return;
         }
       }
-      if (boundDrag) computerSelection()?.anchorAt(selectionListToken(), boundKey);
       lastClickAt = Date.now();
       action();
     });
@@ -402,7 +410,11 @@ export function mountComputerTable(host, {
         const disconnected = entry.offline || offline?.(entry);
         const error = disconnected ? COMPUTER_OFFLINE_TOOLTIP : entry.missing ? 'Not found' : entry.error;
         const play = item.action || (options => onPlay(item.index, entry, options));
-        action = disconnected ? onOffline : () => play(entry.kind === 'video' ? { startAt: 0 } : undefined);
+        action = () => {
+          // Playback (including the row Play button) is never a Shift anchor.
+          if (boundDrag) computerSelection()?.clear();
+          return disconnected ? onOffline() : play(entry.kind === 'video' ? { startAt: 0 } : undefined);
+        };
         openOnClick = item.openOnClick;
         this.key = item.key ?? entry.id;
         boundKey = this.key;

@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.52. Learn to install the app, browse ten public sources,
+It covers version 0.2.53. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,20 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.52
+## New in 0.2.16 to 0.2.53
+
+- **Built-in Clip Packs, My Clips Folder & Transparent `.webm` Overlays (v0.2.53):**
+  Clip Scenes adds downloadable SHA-256-verified **Built-in** Clip Packs
+  (`Get Clip Packs`, 12 genre bundles), a local **My Clips Folder**
+  (`WorldMediaWindows-data/clips/`), clickable music-type folder pills, and real
+  VP9 Alpha transparent `.webm` video compositing over live visualizer scenes.
+
+- **Favorites/Playlist Multi-Select Safety & Local Video Scrubbing (Issue #10) (v0.2.53):**
+  Favorites and Playlists now show **Remove selected (N)** (including `(1)`),
+  label whole-playlist deletion **Remove playlist** (disabled while tracks are
+  selected), and keep Ctrl/Shift selection strictly explicit. Local videos now
+  support press-and-hold Arrow scrubbing (`5 s` / `1 s` with Shift) and clean
+  single-commit MPV click-seeking.
 
 - **MPV Across All Tabs & EQ Fix (Issue #10) (v0.2.52):**
   Embedded MPV local video now displays in the video dock on Computer, Tuner,
@@ -588,8 +601,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.52.md) |
-[Full release history (v0.2.52 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.53.md) |
+[Full release history (v0.2.53 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -610,7 +623,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.52 back to v0.1.2.
+  v0.2.53 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

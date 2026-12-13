@@ -15,6 +15,7 @@ import worldmedia_routes_mpv
 import worldmedia_server
 from worldmedia_mpv import MpvError, MpvManager
 from worldmedia_mpv_host import MpvVideoHost, scale_css_rect
+from worldmedia_mpv_player import MpvPlayer
 from worldmedia_security import ApiError
 
 
@@ -912,6 +913,24 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(kwargs["volume"], 25)
         self.assertEqual(self.player.started[-1], 42)
         self.assertEqual(rect_tuple(panel), (20, 40, 200, 80))
+
+    def test_seek_route_dispatches_one_exact_ipc_command_without_reloading(self) -> None:
+        self.attach()
+        player = MpvPlayer()
+        with mock.patch.object(player, "send_command") as send, mock.patch.object(self.player, "seek", player.seek):
+            response, payload = self.request(
+                "POST", "/api/v1/mpv/player/control", headers=self.mutation_headers(),
+                body=b'{"action":"seek","seconds":72.375}',
+            )
+            self.assertEqual(response.status, 200, payload)
+            for _ in range(2):
+                response, payload = self.request(
+                    "GET", "/api/v1/mpv/player/status", headers={"X-WorldMedia-Token": self.token},
+                )
+                self.assertEqual(response.status, 200, payload)
+            send.assert_called_once_with(["seek", 72.375, "absolute", "exact"])
+            self.assertEqual(self.player.loads, [])
+            self.assertEqual(self.player.commands, [])
 
     def test_control_route_covers_every_action_and_rejects_bad_values(self) -> None:
         self.attach()

@@ -311,10 +311,16 @@ def handle_computer_waveform(handler, server, method: str, identity: str) -> Non
 
 
 def handle_computer_media(handler, server, method: str, token: str, query: str, *, hls=False) -> None:
+    return handle_local_media(handler, server, method, token, query, hls=hls)
+
+
+def handle_local_media(handler, server, method: str, token: str, query: str, *, hls=False, open_clip=None) -> None:
+    """Shared origin checks and byte streaming. Clip tokens have separate control routes."""
     response_started = False
+    handle = None
     try:
         action = re.fullmatch(r"([0-9a-f]{64})/(release|keep)", token)
-        if action and method == "POST" and not query and (not hls or action[2] == "release"):
+        if open_clip is None and action and method == "POST" and not query and (not hls or action[2] == "release"):
             server.validate_control_origin(handler.headers, handler.server.server_port, required=True)
             server.validate_token(handler.headers, server.SESSION_TOKEN)
             # A beacon may include a body. Close after replying to discard it.
@@ -334,14 +340,19 @@ def handle_computer_media(handler, server, method: str, token: str, query: str, 
         if query:
             raise ApiError(HTTPStatus.BAD_REQUEST, "QUERY_NOT_ALLOWED", "Media does not accept query parameters.")
         ranges = handler.headers.get_all("Range", []) if method == "GET" else []
-        if any(not value.isascii() for value in ranges):
+        non_ascii_range = any(not value.isascii() for value in ranges)
+        if open_clip is None and non_ascii_range:
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_RANGE", "Media byte range is invalid.")
         options = {"hls": True, "head": method == "HEAD",
                    "client_gone": lambda: server.client_went_away(handler.connection)} if hls else {}
-        if not hls and ranges and handler.headers.get_all("X-Computer-Start") == ["1"]:
+        if open_clip is None and not hls and ranges and handler.headers.get_all("X-Computer-Start") == ["1"]:
             options["start"] = True
-        with server.COMPUTER_MEDIA.open(server.COMPUTER_FOLDERS, token, **options) as (handle, size, mime):
+        media = (open_clip(token) if open_clip is not None
+                 else server.COMPUTER_MEDIA.open(server.COMPUTER_FOLDERS, token, **options))
+        with media as (handle, size, mime):
             status, start, length = server.media_range([] if hls else ranges, size)
+            if open_clip is not None and ranges and (non_ascii_range or status == HTTPStatus.OK):
+                status, start, length = HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE, 0, 0
             if start:
                 handle.seek(start)
             handler.send_response(status)
@@ -353,6 +364,8 @@ def handle_computer_media(handler, server, method: str, token: str, query: str, 
             if status == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE:
                 handler.send_header("Content-Range", f"bytes */{size}")
             handler.send_header("Cache-Control", "no-store")
+            if open_clip is not None:
+                handler.send_header("Cross-Origin-Resource-Policy", "same-origin")
             handler._send_upstream_safety_headers()
             handler.send_header("X-Request-ID", getattr(handler, "request_id", server.new_request_id()))
             response_started = True
@@ -370,6 +383,13 @@ def handle_computer_media(handler, server, method: str, token: str, query: str, 
                         break
     except ApiError as error:
         handler._send_api_error(error)
+    except ValueError:
+        if open_clip is None or handle is None or not handle.closed:
+            raise
+        if response_started:
+            handler._abort_relay_response()
+        else:
+            handler._send_api_error(ApiError(HTTPStatus.NOT_FOUND, "CLIP_NOT_FOUND", "This clip is unavailable."))
     except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
         handler._abort_relay_response()
     except OSError:

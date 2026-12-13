@@ -5,11 +5,14 @@
  */
 
 import { subscribe } from './state.js';
+import { isVideoSeekKey, seekKeyTarget } from './seek-keys.js';
 import {
   controlMpv, getMpvPlayerStatus, loadMpvVideo, normalizeMpvBounds, seekMpv, setMpvBounds, stopMpv,
 } from './mpv-client.js';
 
 export const MPV_POLL_MS = 250;
+// A seek reply acknowledges the command, before observed time-pos necessarily changes.
+const SEEK_SETTLE_MS = 1500;
 
 let bridge = null;
 let generation = 0;
@@ -17,9 +20,10 @@ let live = false;
 let sessionActive = false;
 let snapshot = null;
 let nativeSnapshot = null;
+let observedPosition = null;
 let resume = null;
 let pollTimer = 0;
-let scrubbing = false;
+let pendingSeek = null;
 let scrubPosition = null;
 let eofSeen = false;
 let dblclickSeen = null;
@@ -57,7 +61,7 @@ export function getMpvSnapshot() {
 }
 
 export function isMpvScrubbing() {
-  return scrubbing;
+  return scrubPosition != null;
 }
 
 export function getMpvScrubPosition() {
@@ -139,22 +143,20 @@ function typingTarget(target) {
 }
 
 function onMpvKeydown(event) {
-  if (!sessionActive || event.repeat || event.defaultPrevented) return;
+  if (!sessionActive || event.defaultPrevented || event.isComposing) return;
+  const arrow = isVideoSeekKey(event);
+  if (event.repeat && !arrow) return;
   if (event.ctrlKey || event.altKey || event.metaKey) return;
   if (bridge?.overlayOpen?.()) return;
+  if (typingTarget(event.target)) return;
   if (event.key === 'Escape' && globalThis.document?.fullscreenElement?.id === 'video-dock') {
     event.preventDefault();
     void bridge?.toggleFullscreen?.();
     return;
   }
-  if (typingTarget(event.target) || event.target?.closest?.('button, a[href], [role="button"]')) return;
-  if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && event.target?.id === 'video-dock') {
-    const step = (event.shiftKey ? 1 : 5) * (event.key === 'ArrowLeft' ? -1 : 1);
-    const duration = Number(snapshot?.duration);
-    if (!(duration > 0)) return;
-    event.preventDefault();
-    void seekMpvPlayback(Math.max(0, Math.min(duration, Number(snapshot.position) + step)), { immediate: true });
-  } else if (event.key === ' ' || event.key === 'Spacebar') {
+  if (event.target?.closest?.('button, a[href], [role="button"]')) return;
+  if (arrow) seekMpvByKey(event);
+  else if (event.key === ' ' || event.key === 'Spacebar') {
     event.preventDefault?.();
     bridge?.togglePlay?.();
   }
@@ -190,25 +192,56 @@ export function controlMpvPlayback(payload) {
   return controlMpv(payload).catch(() => {});
 }
 
+export function seekMpvByKey(event) {
+  const position = pendingSeek?.target ?? snapshot?.position;
+  const target = seekKeyTarget(event, position, Number(snapshot?.duration));
+  if (target != null) void seekMpvPlayback(target, { immediate: !event.repeat });
+}
+
 export function noteMpvScrub(seconds) {
   const value = Number(seconds);
-  if (!Number.isFinite(value) || value < 0) return;
-  scrubbing = true;
-  scrubPosition = value;
-  if (snapshot) patchSnapshot({ position: value });
+  if (sessionActive && Number.isFinite(value) && value >= 0) scrubPosition = value;
 }
 
 export function seekMpvPlayback(seconds, options = {}) {
   const value = Number(seconds);
   if (!sessionActive || !Number.isFinite(value) || value < 0) return Promise.resolve();
-  if (snapshot) snapshot = { ...snapshot, position: value };
-  return seekMpv(value, options).catch(() => {});
+  const duration = snapshot?.duration;
+  const target = Number.isFinite(duration) && duration > 0 ? Math.min(value, duration) : value;
+  scrubPosition = null;
+  const seek = { target, acknowledged: null };
+  pendingSeek = seek;
+  patchSnapshot({ position: target });
+  bridge?.syncTransport?.();
+  return seekMpv(target, options).then(() => {
+    seek.acknowledged = Date.now();
+  }, () => {
+    if (pendingSeek !== seek) return;
+    pendingSeek = null;
+    patchSnapshot({ position: observedPosition });
+    bridge?.syncTransport?.();
+  });
 }
 
-export function endMpvScrub(seconds) {
-  scrubbing = false;
+export function endMpvScrub(cancel = false) {
+  const target = scrubPosition;
   scrubPosition = null;
-  return seekMpvPlayback(seconds, { immediate: true });
+  if (target == null) return;
+  if (cancel) bridge?.syncTransport?.();
+  else void seekMpvPlayback(target, { immediate: true });
+}
+
+// Only a poll started after the latest command completed can confirm it.
+// Allow normal forward playback and frame rounding, with a bounded fallback
+// for files whose timestamps cannot land exactly on the requested frame.
+function confirmSeek(polledSeek, status) {
+  if (!pendingSeek || pendingSeek !== polledSeek) return;
+  const elapsed = Date.now() - polledSeek.acknowledged;
+  const delta = status.position - polledSeek.target;
+  const advance = status.paused ? 0 : elapsed / 1000 * (status.speed || 1);
+  if (elapsed >= SEEK_SETTLE_MS || (status.position != null && delta >= -0.1 && delta <= advance + 0.1)) {
+    pendingSeek = null;
+  }
 }
 
 function noteDblclick(seq, nativeSeq) {
@@ -245,6 +278,7 @@ function startPoll(token) {
   const tick = async () => {
     if (token !== generation || !sessionActive) return;
     try {
+      const polledSeek = pendingSeek?.acknowledged != null ? pendingSeek : null;
       const next = await getMpvPlayerStatus();
       if (token !== generation || !sessionActive) return;
       if (!next) throw new Error('MPV status is unavailable');
@@ -252,15 +286,17 @@ function startPoll(token) {
         bridge?.onDisconnect?.(next);
         return;
       }
+      observedPosition = next.position;
       // A native seek or pause should publish the new bookmark immediately,
       // even if a recent pause consumed the normal periodic save interval.
       const jumped = Math.abs(next.position - nativeSnapshot?.position) > 5;
       const pauseChanged = next.paused === true
         && (nativeSnapshot?.paused !== true || nativeSnapshot?.position !== next.position);
-      if (!scrubbing) nativeSnapshot = next;
-      const scrubbed = scrubbing ? scrubPosition : null;
-      snapshot = scrubbed == null ? next : { ...next, position: scrubbed };
-      if (next.eof === true && !eofSeen) {
+      confirmSeek(polledSeek, next);
+      const settled = !pendingSeek && !isMpvScrubbing();
+      if (settled) nativeSnapshot = next;
+      snapshot = pendingSeek ? { ...next, position: pendingSeek.target, eof: false } : next;
+      if (settled && next.eof === true && !eofSeen) {
         eofSeen = true;
         const saved = resume;
         resume = null;
@@ -271,7 +307,7 @@ function startPoll(token) {
       }
       noteDblclick(next.dblclick_seq, next.native_fullscreen_seq);
       void syncMpvSurface();
-      if (!scrubbing && (pauseChanged || !next.paused)) saveResume(pauseChanged || jumped);
+      if (settled && (pauseChanged || !next.paused)) saveResume(pauseChanged || jumped);
       bridge?.syncTransport?.();
       bridge?.syncTracks?.(snapshot);
       notify();
@@ -289,9 +325,10 @@ export async function beginMpvPlayback(spec) {
   sessionActive = false;
   snapshot = null;
   nativeSnapshot = null;
+  observedPosition = null;
   resume = null;
   stopPoll();
-  scrubbing = false;
+  pendingSeek = null;
   scrubPosition = null;
   eofSeen = false;
   dblclickSeen = null;
@@ -311,6 +348,7 @@ export async function beginMpvPlayback(spec) {
     sessionActive = true;
     snapshot = data && typeof data === 'object' ? data : {};
     nativeSnapshot = snapshot;
+    observedPosition = snapshot.position;
     resume = spec.resume || null;
     dblclickSeen = snapshot.dblclick_seq == null ? null : snapshot.dblclick_seq;
     spec.adopt?.(snapshot);
@@ -343,12 +381,13 @@ export function releaseMpvPlayback() {
   live = false;
   sessionActive = false;
   stopPoll();
-  scrubbing = false;
+  pendingSeek = null;
   scrubPosition = null;
   eofSeen = false;
   dblclickSeen = null;
   snapshot = null;
   nativeSnapshot = null;
+  observedPosition = null;
   resume = null;
   bridge?.hideStage?.();
   bridge?.clearTracks?.();
@@ -365,8 +404,9 @@ export function resetMpvPlaybackForTests() {
   bridge = null;
   snapshot = null;
   nativeSnapshot = null;
+  observedPosition = null;
   resume = null;
-  scrubbing = false;
+  pendingSeek = null;
   scrubPosition = null;
   eofSeen = false;
   dblclickSeen = null;

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { arrangeComputerFavorites, normalizeComputerFavoritesOrder } from '../src/lib/computer-favorites-order.js';
-import { makeComputerItem } from '../src/lib/computer-play.js';
+import { makeComputerItem, setComputerQueue } from '../src/lib/computer-play.js';
 import {
   clearComputerDragPayload, COMPUTER_DRAG_TYPE, peekComputerDragPayload,
 } from '../src/lib/computer-selection.js';
@@ -17,7 +17,7 @@ import {
 import { clearPersistenceFailure } from '../src/lib/persistence-notice.js';
 import {
   addFavorites, getState, initState, isFavorite, loadComputerStars, normalizeSettings,
-  removeFavorite, subscribe,
+  removeFavorite, setCurrentItem, subscribe,
 } from '../src/lib/state.js';
 import { renderComputer, resetComputerSessionViewForTests } from '../src/modes/computer.js';
 import { clearComputerQueue } from '../src/lib/computer-play.js';
@@ -430,7 +430,7 @@ test('playlist ctrl and shift select, and remove clears every highlighted row', 
   assert.deepEqual(refsOf(playlist.id), []);
 });
 
-test('x on a selected row removes the whole selection; x on one row removes only that row', (t) => {
+test('row X removes only its own track and preserves other selected tracks', (t) => {
   const ui = setup(t, [song('Song A'), song('Song B'), song('Song C'), song('Song D')]);
   ui.mount();
   const playlist = createComputerSessionPlaylist({
@@ -441,12 +441,28 @@ test('x on a selected row removes the whole selection; x on one row removes only
   event(rows[0], 'click', { ctrlKey: true });
   event(rows[1], 'click', { ctrlKey: true });
   event(labelled(rows[1], 'Remove track'), 'click');
-  assert.deepEqual(refsOf(playlist.id), ['Song C', 'Song D']);
+  assert.deepEqual(refsOf(playlist.id), ['Song A', 'Song C', 'Song D']);
+  checkSelection(ui.host, [0]);
 
   rows = fileRows(ui.host);
-  event(rows[0], 'click', { ctrlKey: true });
   event(labelled(rows[1], 'Remove track'), 'click');
-  assert.deepEqual(refsOf(playlist.id), ['Song C']);
+  assert.deepEqual(refsOf(playlist.id), ['Song A', 'Song D']);
+  checkSelection(ui.host, [0]);
+});
+
+test('deselecting the last playlist row clears the Shift anchor', (t) => {
+  const ui = setup(t, [song('Song A'), song('Song B'), song('Song C'), song('Song D')]);
+  ui.mount();
+  const playlist = createComputerSessionPlaylist({
+    items: [{ ref: 'Song A' }, { ref: 'Song B' }, { ref: 'Song C' }, { ref: 'Song D' }],
+  });
+  openPlaylist(ui.host, playlist.id);
+  const rows = fileRows(ui.host);
+  event(rows[0], 'click', { ctrlKey: true });
+  event(rows[0], 'click', { ctrlKey: true });
+  checkSelection(ui.host, []);
+  event(rows[3], 'click', { shiftKey: true });
+  checkSelection(ui.host, [3]);
 });
 
 test('Delete and Backspace remove the playlist selection and skip the rename field', (t) => {
@@ -669,6 +685,118 @@ async function starred(t, items) {
   ui.mount();
   return ui;
 }
+
+function checkSelection(host, indexes) {
+  fileRows(host).forEach((row, index) => {
+    const selected = indexes.includes(index);
+    assert.equal(row.classList.contains('is-multi-selected'), selected, 'highlight ' + index);
+    assert.equal(row.getAttribute('aria-selected') === 'true', selected, 'aria-selected ' + index);
+  });
+  const label = `Remove selected (${indexes.length})`;
+  const button = labelled(host, label);
+  assert.equal(button.textContent, label);
+  assert.equal(button.hidden, !indexes.length);
+  return button;
+}
+
+async function openFourTracks(t, view) {
+  const items = ['A', 'B', 'C', 'D'].map((id, index) => song(id, { track: index + 1 }));
+  const ui = await starred(t, items);
+  let playlist;
+  if (view === 'Favorites') {
+    addFavorites(items.map(item => makeComputerItem(item)));
+    await idle();
+    event(favoriteChip(ui.host));
+  } else {
+    playlist = createComputerSessionPlaylist({ items: items.map(item => ({ ref: item.id })) });
+    openPlaylist(ui.host, playlist.id);
+  }
+  assert.deepEqual(titles(ui.host), ['A', 'B', 'C', 'D']);
+  const rows = fileRows(ui.host);
+  event(rows[0]);
+  const [entries, index] = ui.play.mock.calls[0].arguments;
+  assert.equal(index, 0);
+  setComputerQueue({ entries, index, scope: playlist && { kind: 'playlist', key: playlist.id, label: playlist.name } });
+  setCurrentItem(makeComputerItem(entries[index]));
+  assert.equal(rows[0].getAttribute('aria-current'), 'true');
+  checkSelection(ui.host, []);
+  return { ...ui, rows, playlist };
+}
+
+for (const view of ['Favorites', 'Playlist']) {
+  test(`${view}: playing #1 then Ctrl-clicking #4 removes only #4`, async t => {
+    const { host, rows, playlist, play } = await openFourTracks(t, view);
+    event(rows[3], 'click', { ctrlKey: true });
+    assert.equal(play.mock.callCount(), 1);
+    const remove = checkSelection(host, [3]);
+    if (playlist) {
+      const wholeList = labelled(host, 'Remove playlist');
+      assert.equal(wholeList.textContent, 'Remove playlist');
+      assert.equal(wholeList.disabled, true);
+    }
+    event(remove);
+    await idle();
+    assert.deepEqual(titles(host), ['A', 'B', 'C']);
+    if (playlist) assert.deepEqual(refsOf(playlist.id), ['A', 'B', 'C']);
+    else assert.deepEqual(['A', 'B', 'C', 'D'].map(id => isFavorite('computer:' + id)), [true, true, true, false]);
+    checkSelection(host, []);
+  });
+
+  test(`${view}: only explicit picks anchor Shift and every selected row is marked`, async t => {
+    const { host, rows } = await openFourTracks(t, view);
+    event(rows[3], 'click', { shiftKey: true });
+    checkSelection(host, [3]);
+    event(rows[1], 'click', { metaKey: true });
+    checkSelection(host, [1, 3]);
+    event(rows[0], 'click', { shiftKey: true });
+    checkSelection(host, [0, 1]);
+    event(rows[0], 'click', { ctrlKey: true, shiftKey: true });
+    checkSelection(host, [1]);
+    event(rows[3], 'click', { shiftKey: true });
+    checkSelection(host, [0, 1, 2, 3]);
+    event(rows[0]);
+    checkSelection(host, []);
+    event(rows[1], 'click', { shiftKey: true });
+    checkSelection(host, [1]);
+    event(rows[3], 'click', { ctrlKey: true });
+    event(checkSelection(host, [1, 3]));
+    await idle();
+    assert.deepEqual(titles(host), ['A', 'C']);
+  });
+}
+
+test('Favorites: a row star removes only that favorite and filtering drops hidden picks', async t => {
+  const { host, rows } = await openFourTracks(t, 'Favorites');
+  event(rows[0], 'click', { ctrlKey: true });
+  event(rows[3], 'click', { shiftKey: true });
+  checkSelection(host, [0, 1, 2, 3]);
+  event(klass(rows[1], 'computer-star'));
+  await idle();
+  assert.deepEqual(titles(host), ['A', 'C', 'D']);
+  checkSelection(host, [0, 1, 2]);
+  const search = walk(host).find(node => node.type === 'search');
+  search.value = 'C.flac';
+  event(search, 'input');
+  assert.deepEqual(titles(host), ['C']);
+  event(checkSelection(host, [0]));
+  await idle();
+  event(labelled(host, 'Clear search'));
+  assert.deepEqual(titles(host), ['A', 'D']);
+  checkSelection(host, []);
+  assert.deepEqual(['A', 'B', 'C', 'D'].map(id => isFavorite('computer:' + id)), [true, false, false, true]);
+});
+
+test('playlist selection follows the occurrence key when a file appears twice', t => {
+  const ui = setup(t, [song('A'), song('B')]);
+  ui.mount();
+  const list = createComputerSessionPlaylist({ items: [{ ref: 'A' }, { ref: 'B' }, { ref: 'A' }] });
+  openPlaylist(ui.host, list.id);
+  const keys = keysOf(list.id);
+  event(fileRows(ui.host)[2], 'click', { ctrlKey: true });
+  reorderComputerSessionPlaylistItems(list.id, [keys[2]], 0);
+  event(checkSelection(ui.host, [0]));
+  assert.deepEqual(keysOf(list.id), keys.slice(0, 2));
+});
 
 test('Recently Added drops onto the Favorites pill', async (t) => {
   const ui = await starred(t, recentItems);

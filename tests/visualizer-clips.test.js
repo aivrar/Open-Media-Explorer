@@ -13,10 +13,10 @@ import { normalizeSettings } from '../src/lib/state.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { createPeerTubeAdapter, search as searchPeerTube, browse as browsePeerTube, resolveStream as resolvePeerTube } from '../src/adapters/peertube.js';
 import {
-  CLIP_ALL_SOURCES, CLIP_QUICK_CHIPS, CLIP_SOURCE_CHOICES, compactClip, isPlayableClipUrl, resolveClipStream, searchClips,
+  CLIP_ALL_SOURCES, CLIP_QUICK_CHIPS, CLIP_SOURCE_CHOICES, compactClip, isPlayableClipUrl, releaseBuiltinMedia, releaseFolderMedia, resolveClipStream, searchClips,
 } from '../src/visualizer/clip-search.js';
 import {
-  CLIP_LOAD_TIMEOUT_MS, CLIP_SEEK_TIMEOUT_MS, createClipDecks, measureFrames, nextProbeTime, pickSafeStart, probePasses, safeZone,
+  CLIP_LOAD_TIMEOUT_MS, CLIP_SEEK_TIMEOUT_MS, PROBE_HEIGHT, PROBE_WAIT_MS, PROBE_WIDTH, createClipDecks, lumaGrid, measureFrames, nextProbeTime, pickSafeStart, probePasses, safeZone, visibleLuma,
 } from '../src/visualizer/clip-decks.js';
 import {
   CLIP_BLENDS, CLIP_BLEND_ORDER, CLIP_FITS, CLIP_FRAGMENT, CLIP_STYLES, createClipRenderer, createLumaCeiling,
@@ -85,7 +85,10 @@ function fakeDoc() {
     videos,
     createElement(tag) {
       if (tag === 'video') { const video = new FakeVideo(); videos.push(video); return video; }
-      return new FakeNodeEl(tag);
+      const node = new FakeNodeEl(tag);
+      node.ownerDocument = this;
+      node.focus = () => { this.activeElement = node; };
+      return node;
     },
   };
 }
@@ -163,7 +166,7 @@ test('settings: Clip Scenes defaults to Scenes only; bad values fall back; the p
 });
 
 test('settings: Search in holds any mix of sources, never none; the single saved source upgrades', () => {
-  assert.deepEqual([...VISUALIZER_CLIP_SOURCE_IDS], ['internet-archive', 'nasa', 'wikimedia', 'peertube', 'computer']);
+  assert.deepEqual([...VISUALIZER_CLIP_SOURCE_IDS], ['internet-archive', 'nasa', 'wikimedia', 'peertube', 'computer', 'builtin', 'folder']);
   assert.deepEqual([...DEFAULT_VISUALIZER_CLIP_SOURCES], ['internet-archive', 'nasa', 'wikimedia']);
   assert.deepEqual(normalizeVisualizerClipSources(undefined), ['internet-archive', 'nasa', 'wikimedia']);
   assert.deepEqual(normalizeVisualizerClipSources(['computer', 'nasa', 'nasa', 'youtube', 7]), ['nasa', 'computer'], 'known, once, in order');
@@ -219,7 +222,7 @@ test('isPlayableClipUrl: MP4, M4V, WebM and Computer media only', () => {
     'https://x.org/live.m3u8', 'https://x.org/a.mpd', 'ftp://x.org/a.mp4', 'https://x.org/page', '', null, '/api/v1/computer/hls/t/index.m3u8',
   ]) assert.equal(isPlayableClipUrl(url), false, String(url));
   assert.equal(CLIP_QUICK_CHIPS.length, 8);
-  assert.deepEqual(CLIP_SOURCE_CHOICES.map(([id]) => id), ['all', 'internet-archive', 'nasa', 'wikimedia', 'peertube', 'computer']);
+  assert.deepEqual(CLIP_SOURCE_CHOICES.map(([id]) => id), ['all', 'internet-archive', 'nasa', 'wikimedia', 'peertube', 'computer', 'builtin', 'folder']);
 });
 
 function searchDeps({ failNasa = false } = {}) {
@@ -749,7 +752,8 @@ function panelKit(doc) {
 }
 
 function makeController({
-  settings = {}, library = null, failLoads = false, canPlay, changePicture, resolveStream, probeFrame = passProbe, onSave = null,
+  settings = {}, library = null, loadClipManifest, failLoads = false, canPlay, changePicture, resolveStream, probeFrame = passProbe, onSave = null,
+  releaseFolderMedia, loadBuiltinClipManifest, packs,
 } = {}) {
   const doc = fakeDoc();
   const timers = fakeTimers();
@@ -785,7 +789,11 @@ function makeController({
     canPlay,
     random: () => 0.5,
     deps: {
+      loadClipManifest,
+      loadBuiltinClipManifest: loadBuiltinClipManifest || (async () => ({ clips: [] })),
+      packs,
       searchClips: async (options) => {
+        if (loadClipManifest || loadBuiltinClipManifest) return searchClips(options);
         searches.push({ sources: options.sources, query: options.query });
         return clips.filter((clip) => !options.hidden.includes(clip.id)
           && (!library || options.sources.includes(clip.source)));
@@ -794,6 +802,7 @@ function makeController({
       createClipDecks: (options) => createClipDecks({ ...options, probeFrame }),
       expireMedia: async (id) => { expired.push(id); },
       releaseComputerMedia: async () => {},
+      releaseFolderMedia,
     },
   });
   let time = 0;
@@ -1392,9 +1401,9 @@ test('controller: Search in toggles sources on and off, never none, drops a clip
   const { panel } = controller;
   const button = (id) => panel.sourceButtons.find((node) => node.getAttribute('data-clip-source') === id);
   const pressed = () => panel.sourceButtons.filter((node) => node.getAttribute('aria-pressed') === 'true').map((node) => node.getAttribute('data-clip-source'));
-  assert.deepEqual(CLIP_SOURCE_TOGGLES.map(([, label]) => label), ['Internet Archive', 'NASA', 'Wikimedia', 'PeerTube', 'Computer']);
-  assert.deepEqual(panel.sourceButtons.map((node) => node.textContent), ['Internet Archive', 'NASA', 'Wikimedia', 'PeerTube', 'Computer']);
-  assert.deepEqual(panel.sourceButtons.map((node) => node.getAttribute('type')), Array(5).fill('button'));
+  assert.deepEqual(CLIP_SOURCE_TOGGLES.map(([, label]) => label), ['Internet Archive', 'NASA', 'Wikimedia', 'PeerTube', 'Computer', 'Built-in', 'My Clips Folder']);
+  assert.deepEqual(panel.sourceButtons.map((node) => node.textContent), ['Internet Archive', 'NASA', 'Wikimedia', 'PeerTube', 'Computer', 'Built-in', 'My Clips Folder']);
+  assert.deepEqual(panel.sourceButtons.map((node) => node.getAttribute('type')), Array(7).fill('button'));
   assert.equal(panel.sourceField.children[1].getAttribute('role'), 'group');
   assert.equal(panel.sourceField.children[1].getAttribute('aria-label'), 'Search in');
   assert.deepEqual(controller.sources, ['internet-archive', 'nasa', 'wikimedia']);
@@ -2130,4 +2139,548 @@ test('controller: Hold (vj-controls.js) keeps the clip playing and drawn, no cut
   controller.destroy();
   await flush();
   for (const remove of rig.kit.removers) remove();
+});
+
+const localClip = (file, folder, title, tags = []) => ({ id: 'folder:' + file, file, folder, title, tags });
+const localLibrary = {
+  clips: [
+    localClip('dance/rave.mp4', 'dance', 'Neon', ['strobe']),
+    localClip('dance/two.m4v', 'dance', 'Two'),
+    localClip('cutouts/alpha.webm', 'cutouts', 'Dancer'),
+    localClip('loose.mp4', 'retro/old_school', 'Solo'),
+    localClip('plain.mp4', '', 'Plain'),
+  ],
+};
+
+test('folder settings: valid filters and long saved ids survive restart, temporary URLs never do', () => {
+  for (const bad of [null, 1, 'A/B/C/D/E', 'x\\y', '..', '../dance', 'dance.', 'aux', 'x/COM1', 'x//y', 'x%20y']) {
+    assert.equal(normalizeSettings({ visualizerClipFolder: bad }).visualizerClipFolder, '');
+  }
+  const folder = ['a'.repeat(56), 'b'.repeat(56), 'c'.repeat(56), 'Cut Outs'].join('/');
+  const file = folder + '/dancer.webm';
+  const id = 'folder:' + file;
+  const settings = normalizeSettings({
+    visualizerClipSource: 'folder', visualizerClipFolder: folder,
+    visualizerClipSaved: [{ ...card(id, 'folder'), url: '/api/v1/clips/media/old' }, card('folder:../bad.mp4', 'folder')],
+    visualizerClipHidden: [id, 'folder:/bad.mp4'],
+  });
+  assert.equal(settings.visualizerClipFolder, folder);
+  assert.deepEqual(settings.visualizerClipSources, ['folder']);
+  assert.deepEqual(settings.visualizerClipSaved, [{ id, title: ('Clip ' + id).slice(0, 160), source: 'folder', identifier: file, url: '', thumb: '' }]);
+  assert.deepEqual(settings.visualizerClipHidden, [id]);
+});
+
+test('folder search combines tags, genre, title and file, without filtering other sources or including hidden clips', async () => {
+  const deps = {
+    loadClipManifest: async () => localLibrary,
+    loadComputerLibrary: async () => ({ items: [{ id: 'pc', kind: 'video', rel: 'plain.mp4' }] }),
+  };
+  const find = (options) => searchClips({ source: 'folder', deps, ...options });
+  assert.deepEqual((await find({ query: 'STROBE  dance rave Neon' })).map((c) => c.title), ['Neon']);
+  assert.deepEqual((await find({ query: 'old_school' })).map((c) => c.title), ['Solo']);
+  assert.deepEqual(await find({ folder: 'cutouts', query: 'neon' }), []);
+  assert.deepEqual((await find({ folder: 'dance', hidden: ['folder:dance/rave.mp4'] })).map((c) => c.title), ['Two']);
+  const both = await find({ sources: ['folder', 'computer'], folder: 'cutouts' });
+  assert.deepEqual(both.map((c) => c.id), ['computer:pc', 'folder:cutouts/alpha.webm']);
+});
+
+test('folder API: session-authenticated scan and play after saving, canceled allocation and deck teardown release tokens', async () => {
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  const token = 'a'.repeat(64);
+  const url = '/api/v1/clips/media/' + token;
+  assert.equal(isPlayableClipUrl(url), true);
+  assert.equal(isPlayableClipUrl(url + '?x=1'), false);
+  resetControlSession();
+  try {
+    globalThis.fetch = async (path, options) => {
+      const ok = (data) => Response.json({ ok: true, data });
+      if (path === '/api/v1/session') return ok({ token: 'session' });
+      assert.equal(options.headers['X-WorldMedia-Token'], 'session');
+      calls.push([path, options.method, options.body && JSON.parse(options.body)]);
+      if (path === '/api/v1/clips/manifest') return ok(localLibrary);
+      if (path === '/api/v1/clips/play') return ok({ url });
+      if (path === '/api/v1/clips/release') {
+        assert.equal(options.keepalive, true);
+        return ok({ released: true });
+      }
+      throw new Error(path);
+    };
+    const [clip] = await searchClips({ source: 'folder', folder: 'cutouts' });
+    const [saved] = normalizeVisualizerClipSaved([compactClip(clip)]);
+    const decks = createClipDecks({
+      doc: fakeDoc(), timers: fakeTimers(), resolveStream: resolveClipStream, releaseFolder: releaseFolderMedia, probeFrame: passProbe,
+    });
+    assert.equal(await decks.loadClip(saved), true);
+    assert.equal(decks.activeClip.id, 'folder:cutouts/alpha.webm');
+    decks.destroy();
+    await flush();
+    assert.deepEqual(calls, [
+      ['/api/v1/clips/manifest', 'GET', undefined],
+      ['/api/v1/clips/play', 'POST', { id: saved.id }],
+      ['/api/v1/clips/release', 'POST', { token }],
+    ]);
+    const abort = new AbortController();
+    await assert.rejects(resolveClipStream(saved, {
+      signal: abort.signal, deps: { openFolderMedia: async () => { abort.abort(); return { url }; } },
+    }), { name: 'AbortError' });
+    await flush();
+    assert.equal(calls.filter(([path]) => path.endsWith('/release')).length, 2);
+    for (const bad of ['https://example.org' + url, url + '?a=1', '/api/v1/clips/media/short', '/api/v1/computer/media/' + token]) {
+      await assert.rejects(resolveClipStream(saved, { deps: { openFolderMedia: async () => ({ url: bad }) } }), /cannot be played/);
+    }
+  } finally {
+    globalThis.fetch = oldFetch;
+    resetControlSession();
+  }
+});
+
+test('folder pills count the whole scan, replace Free-Flow immediately, and leave My Clips alone', async () => {
+  let scans = 0;
+  const { controller, saved } = makeController({
+    loadClipManifest: async () => { scans += 1; return localLibrary; },
+  });
+  const { panel } = controller;
+  assert.equal(scans, 0);
+  assert.equal(panel.foldersField.hidden, true);
+  controller.setSource('folder');
+  await flush();
+  assert.equal(panel.sourceButtons.at(-1).textContent, 'My Clips Folder (5)');
+  assert.equal(panel.foldersField.hidden, false);
+  const buttons = panel.foldersGroup.children;
+  assert.deepEqual(buttons.map((b) => b.textContent), ['All (5)', 'Cutouts (1)', 'Dance (2)', 'Retro / Old School (1)']);
+  const press = async (id) => {
+    const button = buttons.find((b) => b.getAttribute('data-clip-folder') === id);
+    const event = new Event('click');
+    Object.defineProperty(event, 'target', { value: button });
+    panel.foldersGroup.dispatchEvent(event);
+    await flush();
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.equal(controller.folder, id);
+    assert.equal(saved.visualizerClipFolder, id);
+  };
+  await press('dance');
+  assert.equal(controller.results.length, 2);
+  controller.setMode('clips');
+  await flush();
+  assert.equal(controller.decks.activeClip.rawItem.folder, 'dance');
+  await press('cutouts');
+  assert.equal(controller.decks.activeClip.rawItem.folder, 'cutouts');
+  assert.deepEqual(controller.results.map((c) => c.title), ['Dancer']);
+  assert.ok(controller.queue.every((c) => c.rawItem.folder === 'cutouts'));
+  assert.equal(scans, 1);
+  controller.save();
+  controller.setPool('saved');
+  await press('');
+  await press('dance');
+  assert.equal(controller.decks.activeClip.rawItem.folder, 'cutouts');
+  await controller.search('neon');
+  assert.equal(scans, 2);
+  assert.deepEqual(controller.results.map((c) => c.title), ['Neon']);
+  controller.setSource('nasa');
+  assert.equal(panel.foldersField.hidden, true);
+  controller.destroy();
+});
+
+test('folder controller: a stale scan cannot repopulate disabled pills, profile restores the filter', async () => {
+  let finish;
+  const { controller } = makeController({ settings: { visualizerClipSources: ['folder'], visualizerClipFolder: 'dance' },
+    loadClipManifest: () => new Promise((resolve) => { finish = resolve; }) });
+  assert.equal(controller.folder, 'dance');
+  controller.setSource('nasa');
+  finish(localLibrary);
+  await flush();
+  assert.equal(controller.panel.foldersField.hidden, true);
+  assert.equal(controller.panel.sourceButtons.at(-1).textContent, 'My Clips Folder');
+  controller.applySettings(normalizeVisualizerExtras({ visualizerClipSources: ['folder'], visualizerClipFolder: 'cutouts' }));
+  finish(localLibrary);
+  await flush();
+  assert.equal(controller.folder, 'cutouts');
+  assert.equal(controller.panel.foldersGroup.children[1].getAttribute('aria-pressed'), 'true');
+  controller.destroy();
+});
+
+test('folder controller: rapid selections and disabling the source discard pending folder allocations', async () => {
+  const pending = [];
+  const released = [];
+  let canPlay = true;
+  const { controller } = makeController({
+    settings: { visualizerClipSources: ['folder'], visualizerClipFolder: 'cutouts' },
+    loadClipManifest: async () => localLibrary,
+    canPlay: () => canPlay,
+    resolveStream: (clip) => new Promise((resolve) => pending.push({ clip, resolve })),
+    releaseFolderMedia: async (token) => { released.push(token); },
+  });
+  await controller.search('');
+  const manual = controller.play(0);
+  await flush();
+  assert.equal(pending[0].clip.rawItem.folder, 'cutouts');
+  await Promise.all([controller.setFolder('dance'), controller.setFolder('cutouts'), controller.setFolder('dance')]);
+  await flush();
+  assert.equal(pending[1].clip.rawItem.folder, 'dance');
+  assert.ok(controller.results.every((clip) => clip.rawItem.folder === 'dance'));
+  canPlay = false;
+  controller.setSource('nasa');
+  pending[0].resolve({ url: '/local/old', folderToken: 'old' });
+  pending[1].resolve({ url: '/local/new', folderToken: 'new' });
+  assert.equal(await manual, false);
+  await flush();
+  assert.deepEqual(released.sort(), ['new', 'old']);
+  assert.equal(controller.decks.activeClip, null);
+  assert.equal(controller.decks.stagedClip, null);
+  assert.equal(controller.panel.foldersField.hidden, true);
+  controller.destroy();
+});
+
+test('folder controller: removing a staged saved clip cancels its load and releases its token', async () => {
+  const entries = localLibrary.clips.filter((entry) => entry.folder === 'dance');
+  const playable = entries.map((entry) => ({ ...entry, source: 'folder' }));
+  const released = [];
+  let finish;
+  const { controller, saved } = makeController({
+    settings: { visualizerClipSources: ['folder'], visualizerClipPool: 'saved', visualizerClipSaved: playable },
+    loadClipManifest: async () => localLibrary,
+    resolveStream: (clip) => clip.id === entries[1].id
+      ? new Promise((resolve) => { finish = resolve; })
+      : Promise.resolve({ url: '/local/active', folderToken: 'active' }),
+    releaseFolderMedia: async (token) => { released.push(token); },
+  });
+  assert.equal(await controller.playSaved(0), true);
+  controller.next();
+  await flush();
+  assert.equal(controller.decks.stagedClip.id, entries[1].id);
+  controller.remove(1);
+  finish({ url: '/local/removed', folderToken: 'removed' });
+  await flush();
+  assert.deepEqual(saved.visualizerClipSaved.map((clip) => [clip.id, clip.url]), [[entries[0].id, '']]);
+  assert.equal(controller.decks.stagedClip, null);
+  assert.equal(controller.decks.activeClip.id, entries[0].id);
+  assert.deepEqual(released, ['removed']);
+  controller.destroy();
+  await flush();
+  assert.deepEqual(released, ['removed', 'active']);
+});
+
+test('folder decks: cuts, decoder errors and reset each release their video token once', async () => {
+  const doc = fakeDoc();
+  const released = [];
+  const decks = createClipDecks({
+    doc, timers: fakeTimers(), probeFrame: passProbe,
+    resolveStream: async (clip) => ({ url: '/local/' + clip.id, folderToken: clip.id }),
+    releaseFolder: async (token) => { released.push(token); },
+  });
+  for (const id of ['first', 'second']) assert.equal(await decks.loadClip(card(id)), true);
+  assert.equal(decks.promoteStaged(), true);
+  assert.equal(await decks.loadClip(card('staged-error')), true);
+  doc.videos[0].dispatchEvent(new Event('error'));
+  decks.activeVideo.dispatchEvent(new Event('error'));
+  assert.equal(await decks.loadClip(card('stop')), true);
+  decks.reset();
+  decks.destroy();
+  await flush();
+  assert.deepEqual(released, ['first', 'staged-error', 'second', 'stop']);
+});
+
+test('renderer: filtered premultiplied texels provide straight color and compositing applies coverage once', () => {
+  assert.match(CLIP_FRAGMENT, /vec4 cur4 = texture2D\(u_tex, vec2\(c.x, 1.0 - c.y\)\);/);
+  assert.match(CLIP_FRAGMENT, /float clipAlpha = clamp\(cur4.a, 0.0, 1.0\);/);
+  assert.match(CLIP_FRAGMENT, /cur4\.rgb \/ max\(clipAlpha, 0\.0001\)/);
+  assert.match(CLIP_FRAGMENT, /return sample4\.rgb \+ fallback \* \(1\.0 - sample4\.a\);/);
+  assert.equal((CLIP_FRAGMENT.match(/edge \*= clipAlpha;/g) || []).length, 1);
+  const at = CLIP_FRAGMENT.indexOf('edge *= clipAlpha;');
+  assert.ok(at < CLIP_FRAGMENT.indexOf('if (u_blend_mode < 0.5)'));
+  assert.ok(CLIP_FRAGMENT.includes('gl_FragColor = vec4(col * edge, 1.0);'));
+  assert.ok(CLIP_FRAGMENT.includes('float a = clamp(u_blend_alpha, 0.0, 1.0) * edge;'));
+  assert.match(CLIP_FRAGMENT, /blended = base \* mask \+ rim;/);
+  assert.match(CLIP_FRAGMENT, /max\(colorMotion, coverage - prev\.a\)/);
+  const grid = lumaGrid([255, 255, 255, 0, 255, 255, 255, 255], 2, 1);
+  assert.deepEqual([...grid], [0, 1]);
+});
+
+test('renderer: uploads premultiplied video and restores both unpack settings even on error', () => {
+  const gl = new FakeGL();
+  gl.UNPACK_FLIP_Y_WEBGL = 0x9240;
+  const renderer = createClipRenderer({ gl });
+  const flags = [gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, gl.UNPACK_FLIP_Y_WEBGL];
+  gl.pixelStorei(flags[0], false);
+  gl.pixelStorei(flags[1], true);
+  const get = gl.getParameter.bind(gl);
+  gl.getParameter = (key) => flags.includes(key) ? gl.pixelStore.get(key) : get(key);
+  const states = [];
+  gl.texImage2D = () => {
+    states.push(flags.map((key) => gl.getParameter(key)));
+    if (states.length === 2) throw new Error('decode failed');
+  };
+  for (const version of [1, 2]) {
+    assert.equal(renderer.upload({ readyState: 4, videoWidth: 64, videoHeight: 36 }, version), version === 1);
+    assert.deepEqual(flags.map((key) => gl.getParameter(key)), [false, true]);
+  }
+  assert.deepEqual(states, [[true, false], [true, false]]);
+  renderer.destroy();
+});
+
+test('visible luma is stable as a cutout changes size, and empty frames do not reset its brightness reference', () => {
+  const data = new Uint8ClampedArray(PROBE_WIDTH * PROBE_HEIGHT * 4).fill(255);
+  assert.equal(visibleLuma(data), 1);
+  for (let at = 3; at < data.length; at += 4) data[at] = 0;
+  assert.ok(Number.isNaN(visibleLuma(data)));
+  for (let at = 3; at < data.length / 16; at += 4) data[at] = 255;
+  assert.equal(visibleLuma(data), 1);
+});
+
+test('decks: black silhouettes with alpha survive the real probe, transparent and opaque blank frames do not', async () => {
+  const timers = fakeTimers();
+  const doc = fakeDoc();
+  const create = doc.createElement.bind(doc);
+  const data = new Uint8ClampedArray(PROBE_WIDTH * PROBE_HEIGHT * 4);
+  const context = { drawImage() {}, getImageData: () => ({ data }) };
+  doc.createElement = (tag) => tag === 'canvas' ? { getContext: () => context } : create(tag);
+  const decks = createClipDecks({ doc, timers, resolveStream: relayFor });
+  for (const type of ['transparent', 'opaque', 'cutout']) {
+    for (let i = 3; i < data.length; i += 4) {
+      data[i] = type === 'opaque' || (type === 'cutout' && i < data.length / 2) ? 255 : 0;
+    }
+    const loading = decks.loadClip(card(type));
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await flush(3);
+      timers.fire(140);
+      await flush(3);
+      timers.fire(PROBE_WAIT_MS);
+    }
+    assert.equal(await loading, type === 'cutout', type);
+    assert.equal(context.globalCompositeOperation, 'copy');
+  }
+  decks.destroy();
+});
+
+const builtinLibrary = {
+  clips: [
+    { ...localClip('dance/rave.mp4', 'dance', 'Pack Rave', ['laser']), id: 'dance/rave.mp4' },
+    { ...localClip('metal/band.webm', 'metal', 'Band'), id: 'metal/band.webm', alpha: true },
+  ],
+};
+
+test('Built-in counts offline, combines same-name folders, and keeps personal ids separate', async () => {
+  const { controller } = makeController({
+    loadClipManifest: async () => localLibrary,
+    loadBuiltinClipManifest: async () => builtinLibrary,
+  });
+  const { panel } = controller;
+  const builtin = panel.sourceButtons.find((b) => b.getAttribute('data-clip-source') === 'builtin');
+  const labels = () => panel.foldersGroup.children.map((b) => b.textContent);
+  await flush();
+  assert.equal(builtin.textContent, 'Built-in (2)');
+  assert.equal(panel.foldersField.hidden, true);
+  controller.setSource('folder');
+  click(builtin);
+  await flush();
+  assert.equal(builtin.getAttribute('aria-pressed'), 'true');
+  assert.equal(panel.sourceButtons.at(-1).textContent, 'My Clips Folder (5)');
+  assert.deepEqual(labels(), ['All (7)', 'Cutouts (1)', 'Dance (3)', 'Metal (1)', 'Retro / Old School (1)']);
+  const event = new Event('click');
+  Object.defineProperty(event, 'target', { value: panel.foldersGroup.children[2] });
+  panel.foldersGroup.dispatchEvent(event);
+  await flush();
+  assert.deepEqual(controller.results.map((c) => c.id).sort(),
+    ['builtin:dance/rave.mp4', 'folder:dance/rave.mp4', 'folder:dance/two.m4v']);
+  controller.setSource('builtin');
+  assert.deepEqual(labels(), ['All (2)', 'Dance (1)', 'Metal (1)']);
+  await controller.search('laser');
+  assert.deepEqual(controller.results.map((c) => c.title), ['Pack Rave']);
+  await controller.setFolder('metal');
+  assert.equal(controller.results[0].rawItem.alpha, true);
+  controller.destroy();
+});
+
+test('Built-in saved clip gets a fresh token after restart and releases on deck teardown or cancellation', async () => {
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  const token = 'd'.repeat(64);
+  const url = '/api/v1/clips-packs/media/' + token;
+  assert.equal(isPlayableClipUrl(url), true);
+  assert.equal(isPlayableClipUrl(url + '?x=1'), false);
+  resetControlSession();
+  try {
+    globalThis.fetch = async (path, options) => {
+      const ok = (data) => Response.json({ ok: true, data });
+      if (path === '/api/v1/session') return ok({ token: 'session' });
+      assert.equal(options.headers['X-WorldMedia-Token'], 'session');
+      calls.push([path, options.method, options.body && JSON.parse(options.body)]);
+      if (path === '/api/v1/clips-packs/manifest') return ok(builtinLibrary);
+      if (path === '/api/v1/clips-packs/play') return ok({ url });
+      if (path === '/api/v1/clips-packs/release') {
+        assert.equal(options.keepalive, true);
+        return ok({ released: true });
+      }
+      throw new Error(path);
+    };
+    const [clip] = await searchClips({ source: 'builtin', folder: 'metal' });
+    const settings = normalizeSettings({
+      visualizerClipSource: 'builtin',
+      visualizerClipSaved: [{ ...compactClip(clip), url: 'old', thumb: 'old' }, card('builtin:../bad.webm', 'builtin')],
+    });
+    assert.deepEqual(settings.visualizerClipSources, ['builtin']);
+    assert.deepEqual(settings.visualizerClipSaved, [compactClip(clip)]);
+    const [saved] = settings.visualizerClipSaved;
+    const decks = createClipDecks({
+      doc: fakeDoc(), timers: fakeTimers(), resolveStream: resolveClipStream, releaseBuiltin: releaseBuiltinMedia, probeFrame: passProbe,
+    });
+    assert.equal(await decks.loadClip(saved), true);
+    assert.equal(decks.activeClip.id, 'builtin:metal/band.webm');
+    decks.destroy();
+    await flush();
+    assert.deepEqual(calls, [
+      ['/api/v1/clips-packs/manifest', 'GET', undefined],
+      ['/api/v1/clips-packs/play', 'POST', { id: 'metal/band.webm' }],
+      ['/api/v1/clips-packs/release', 'POST', { token }],
+    ]);
+    const abort = new AbortController();
+    await assert.rejects(resolveClipStream(saved, {
+      signal: abort.signal, deps: { openBuiltinMedia: async () => { abort.abort(); return { url }; } },
+    }), { name: 'AbortError' });
+    await flush();
+    assert.deepEqual(calls.slice(3), [calls[2]]);
+    await assert.rejects(resolveClipStream(saved, {
+      deps: { openBuiltinMedia: async () => ({ url: '/api/v1/clips/media/' + token }) },
+    }), /cannot be played/);
+  } finally {
+    globalThis.fetch = oldFetch;
+    resetControlSession();
+  }
+});
+
+test('disabling the only source of a selected folder restores All for the remaining source', async () => {
+  const { controller, saved } = makeController({
+    settings: { visualizerClipSources: ['builtin', 'folder'] },
+    loadClipManifest: async () => localLibrary,
+    loadBuiltinClipManifest: async () => builtinLibrary,
+  });
+  await flush();
+  await controller.setFolder('metal');
+  assert.deepEqual(controller.results.map((clip) => clip.id), ['builtin:metal/band.webm']);
+  const group = controller.panel.foldersGroup;
+  group.children.find((button) => button.getAttribute('data-clip-folder') === 'metal').focus();
+  controller.toggleSource('builtin');
+  await flush();
+  assert.equal(controller.folder, '');
+  assert.equal(saved.visualizerClipFolder, '');
+  assert.equal(group.ownerDocument.activeElement, group.children[0]);
+  assert.equal(controller.results.length, localLibrary.clips.length);
+  assert.ok(controller.results.every((clip) => clip.source === 'folder'));
+  controller.destroy();
+});
+
+test('Clip Packs drawer polls, cancels, refreshes, installs, updates and removes with live Free-Flow', async () => {
+  const timers = fakeTimers();
+  const calls = [];
+  let installed = false;
+  let offline = false;
+  let update = false;
+  let job = { state: 'idle' };
+  const pack = { id: 'metal', title: 'Metal', description: 'Rock bands', count: 1, bytes: 2097152, folder: 'metal', version: '2' };
+  const request = async (path, { method, body }) => {
+    assert.ok(path.startsWith('/api/v1/clips-packs/'));
+    const action = path.split('/').at(-1);
+    calls.push(action);
+    if (action.startsWith('catalog')) return {
+      packs: offline ? [] : [{ ...pack, updateAvailable: update }],
+      installed: installed ? [{ ...pack, version: update ? '1' : '2' }] : [], job, offline,
+    };
+    if (action === 'status') {
+      installed = true;
+      update = false;
+      job = { ...job, state: 'done' };
+      return { job, installed: [pack] };
+    }
+    assert.equal(method, 'POST');
+    assert.deepEqual(body, action === 'cancel' ? {} : { id: 'metal' });
+    if (action === 'remove') {
+      installed = false;
+      return { installed: [], removed: 'metal' };
+    }
+    job = { state: action === 'cancel' ? 'cancelled' : 'running', phase: 'downloading', packId: 'metal', percent: 35 };
+    return { job };
+  };
+  const { controller } = makeController({
+    loadBuiltinClipManifest: async () => ({ clips: installed ? [builtinLibrary.clips[1]] : [] }),
+    settings: { visualizerClipSources: ['builtin'], visualizerClipMode: 'clips' },
+    packs: { ...timers, request, pollMs: 50 },
+  });
+  const { packsDrawer: drawer, panel } = controller;
+  const button = panel.sourceButtons.find((b) => b.getAttribute('data-clip-source') === 'builtin');
+  const actions = () => drawer.list.children[0].children.at(-1).children.map((node) => node.textContent);
+  assert.deepEqual(calls, []);
+  click(drawer.button);
+  await flush();
+  assert.equal(drawer.drawer.hidden, false);
+  assert.deepEqual(actions(), ['Install']);
+  assert.equal(drawer.list.children[0].children[1].textContent, '1 clip - 2.0 MB');
+  assert.equal(drawer.list.children[0].children[2].textContent, 'Rock bands');
+  await drawer.install('metal');
+  assert.equal(drawer.fill.style.width, '35%');
+  click(drawer.cancelButton);
+  await flush();
+  assert.equal(drawer.polling, false);
+  assert.match(drawer.message.textContent, /canceled/);
+  await drawer.install('metal');
+  drawer.close();
+  timers.fire(50);
+  await flush();
+  assert.equal(drawer.polling, false);
+  assert.equal(button.textContent, 'Built-in (1)');
+  assert.equal(panel.foldersGroup.children[1].textContent, 'Metal (1)');
+  assert.deepEqual(controller.results.map((c) => c.title), ['Band']);
+  assert.equal(controller.decks.activeClip.source, 'builtin');
+  await controller.setFolder('metal');
+  update = true;
+  await drawer.open();
+  assert.deepEqual(actions(), ['Update', 'Remove']);
+  await drawer.install('metal');
+  timers.fire(50);
+  await flush();
+  assert.equal(controller.folder, 'metal');
+  offline = true;
+  click(drawer.refreshButton);
+  await flush();
+  assert.equal(calls.at(-1), 'catalog?refresh=1');
+  assert.match(drawer.status.textContent, /GitHub/);
+  assert.deepEqual(actions(), ['Remove']);
+  await drawer.remove('metal');
+  await flush();
+  assert.equal(button.textContent, 'Built-in');
+  assert.equal(controller.folder, '');
+  assert.equal(panel.foldersField.hidden, true);
+  assert.deepEqual(controller.results, []);
+  assert.equal(controller.decks.activeClip, null);
+  controller.destroy();
+  assert.equal(timers.pending.size, 0);
+});
+
+test('removing a pack preserves the matching personal folder filter and its Free-Flow clips', async () => {
+  let installed = true;
+  const pack = { id: 'dance', folder: 'dance', title: 'Dance', count: 1 };
+  const { controller } = makeController({
+    settings: { visualizerClipSources: ['folder', 'builtin'], visualizerClipFolder: 'dance' },
+    loadClipManifest: async () => localLibrary,
+    loadBuiltinClipManifest: async () => ({ clips: installed ? [builtinLibrary.clips[0]] : [] }),
+    packs: {
+      request: async (path) => {
+        if (path.endsWith('/remove')) {
+          installed = false;
+          return { removed: 'dance', installed: [] };
+        }
+        return { packs: [pack], installed: installed ? [pack] : [] };
+      },
+    },
+  });
+  await controller.packsDrawer.open();
+  await controller.packsDrawer.remove('dance');
+  await flush();
+  assert.equal(controller.folder, 'dance');
+  assert.equal(controller.results.length, 2);
+  assert.ok(controller.results.every((clip) => clip.source === 'folder'));
+  const pill = controller.panel.foldersGroup.children.find((b) => b.getAttribute('data-clip-folder') === 'dance');
+  assert.equal(pill.textContent, 'Dance (2)');
+  assert.equal(pill.getAttribute('aria-pressed'), 'true');
+  controller.destroy();
 });

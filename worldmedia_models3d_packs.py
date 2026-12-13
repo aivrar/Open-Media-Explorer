@@ -51,7 +51,7 @@ import zlib
 from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, BinaryIO, Callable
 
 import worldmedia_models3d as models3d
 from worldmedia_media import MediaError, ResolvedTarget, SafeConnector
@@ -63,7 +63,6 @@ MODELS3D_PACKS_MANIFEST_ROUTE = "/api/v1/models3d-packs/manifest"
 MODELS3D_PACKS_FILES_PREFIX = "/api/v1/models3d-packs/files/"
 MODELS3D_PACKS_CATALOG_URL = "https://github.com/aivrar/Open-Media-Explorer/releases/download/models3d-packs/packs.json"
 PACK_DOWNLOAD_PREFIX = "https://github.com/aivrar/Open-Media-Explorer/releases/download/models3d-packs/"
-_PACK_DOWNLOAD_PATH = "/aivrar/Open-Media-Explorer/releases/download/models3d-packs/"
 PACK_DOWNLOAD_HOSTS = frozenset({
     "github.com",
     "objects.githubusercontent.com",
@@ -153,14 +152,14 @@ def valid_pack_folder(value: object) -> bool:
             and models3d._valid_folder_segment(value) and not models3d._reserved(value))
 
 
-def safe_pack_download_url(url: object, asset: object) -> str | None:
+def safe_pack_download_url(url: object, asset: object, *, prefix: str = PACK_DOWNLOAD_PREFIX) -> str | None:
     """``url`` when it is exactly this release's download address for the zip
     ``asset`` (HTTPS, github.com, no port, no credentials, no query)."""
     if not isinstance(url, str) or not isinstance(asset, str):
         return None
     if not PACK_ASSET_RE.fullmatch(asset) or ".." in asset:
         return None
-    if len(url) > 2048 or url != PACK_DOWNLOAD_PREFIX + asset:
+    if len(url) > 2048 or url != prefix + asset:
         return None
     if any(ch.isspace() or ord(ch) < 32 or ord(ch) > 126 for ch in url) or "%" in url:
         return None
@@ -172,7 +171,7 @@ def safe_pack_download_url(url: object, asset: object) -> str | None:
     if (parsed.scheme != "https" or (parsed.hostname or "") != "github.com" or port is not None
             or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment):
         return None
-    if parsed.path != _PACK_DOWNLOAD_PATH + asset:
+    if parsed.path != urllib.parse.urlsplit(prefix).path + asset:
         return None
     return url
 
@@ -202,7 +201,7 @@ def packs_connector() -> SafeConnector:
     return SafeConnector(target_policy=pack_target_allowed, idle_timeout=30)
 
 
-def parse_pack(item: object) -> dict | None:
+def parse_pack(item: object, *, prefix: str = PACK_DOWNLOAD_PREFIX) -> dict | None:
     """One catalog pack with safe fields only, or None when anything required
     is missing or malformed."""
     if not isinstance(item, dict):
@@ -227,7 +226,7 @@ def parse_pack(item: object) -> dict | None:
     if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha):
         return None
     asset = item.get("asset")
-    url = safe_pack_download_url(item.get("url"), asset)
+    url = safe_pack_download_url(item.get("url"), asset, prefix=prefix)
     if url is None:
         return None
     preview_raw = item.get("preview", [])
@@ -247,7 +246,7 @@ def parse_pack(item: object) -> dict | None:
     }
 
 
-def parse_pack_catalog(data: object) -> list[dict]:
+def parse_pack_catalog(data: object, *, prefix: str = PACK_DOWNLOAD_PREFIX) -> list[dict]:
     """The valid packs of a ``packs.json`` (``{"packs": [...]}``); malformed
     entries and later duplicates of an id or folder are left out."""
     packs = data.get("packs") if isinstance(data, dict) else None
@@ -257,7 +256,7 @@ def parse_pack_catalog(data: object) -> list[dict]:
     ids: set[str] = set()
     folders: set[str] = set()
     for item in packs[:MAX_PACKS * 4]:
-        pack = parse_pack(item)
+        pack = parse_pack(item, prefix=prefix)
         if pack is None or pack["id"] in ids or pack["folder"] in folders:
             continue
         ids.add(pack["id"])
@@ -363,6 +362,8 @@ def _remove_tree(path: Path) -> bool:
     followed); True when it is gone."""
     def retry_writable(function, target, _error):
         try:
+            if _is_link(os.lstat(target)):
+                return
             os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
             function(target)
         except OSError:
@@ -378,24 +379,30 @@ def _remove_tree(path: Path) -> bool:
     return not os.path.lexists(path)
 
 
+def _same_directory(path: Path, original: os.stat_result) -> bool:
+    try:
+        current = os.lstat(path)
+        return not _is_link(current) and stat.S_ISDIR(current.st_mode) and os.path.samestat(current, original)
+    except OSError:
+        return False
+
+
 def _entry_rejected(name: str) -> PackInstallError:
     return PackInstallError("PACK_ARCHIVE_REJECTED", f"The pack contains a file that is not allowed ({name[:60]!r}).")
 
 
-def check_pack_entries(infos: list[zipfile.ZipInfo]) -> int:
-    """Checks every entry of a pack zip before anything is written; returns
-    the number of models. Allowed: flat ``.glb`` files (valid model names,
-    12 bytes to ``MAX_MODEL3D_FILE_BYTES``) and one ``manifest.json``."""
-    if len(infos) > MAX_PACK_FILES:
+def check_flat_entries(infos, *, max_files, max_bytes):
+    """Common ZIP constraints, before format-specific name, size and magic checks."""
+    if len(infos) > max_files:
         raise PackInstallError("PACK_ARCHIVE_REJECTED", "The pack has too many files.")
     seen: set[str] = set()
     total = 0
-    models = 0
     for info in infos:
         name = info.filename
         printable = isinstance(name, str) and name.isascii() and not _CONTROL_CHARS.search(name)
-        if (not printable or not name or len(name) > 160 or "/" in name or "\\" in name or ".." in name
-                or ":" in name or name.startswith(".") or info.is_dir()):
+        if (not printable or info.orig_filename != name or not name or len(name) > 160
+                or "/" in name or "\\" in name or ".." in name or ":" in name or name.startswith(".")
+                or info.is_dir() or info.external_attr & (stat.FILE_ATTRIBUTE_DIRECTORY | stat.FILE_ATTRIBUTE_REPARSE_POINT)):
             raise _entry_rejected(str(name))
         mode = (info.external_attr >> 16) & 0xFFFF
         if stat.S_IFMT(mode) not in (0, stat.S_IFREG):
@@ -406,6 +413,19 @@ def check_pack_entries(infos: list[zipfile.ZipInfo]) -> int:
         if key in seen:
             raise _entry_rejected(name)
         seen.add(key)
+        total += info.file_size
+        if info.file_size < 0 or total > max_bytes:
+            raise PackInstallError("PACK_ARCHIVE_REJECTED", "The pack unpacks to more than the safety limit.")
+
+
+def check_pack_entries(infos: list[zipfile.ZipInfo]) -> int:
+    """Checks every entry of a pack zip before anything is written; returns
+    the number of models. Allowed: flat ``.glb`` files (valid model names,
+    12 bytes to ``MAX_MODEL3D_FILE_BYTES``) and one ``manifest.json``."""
+    check_flat_entries(infos, max_files=MAX_PACK_FILES, max_bytes=MAX_PACK_UNPACKED_BYTES)
+    models = 0
+    for info in infos:
+        name = info.filename
         if name == models3d.MANIFEST_FILENAME:
             if info.file_size > models3d.MAX_MANIFEST_BYTES:
                 raise PackInstallError("PACK_ARCHIVE_REJECTED", "The pack's manifest.json is too large.")
@@ -415,15 +435,12 @@ def check_pack_entries(infos: list[zipfile.ZipInfo]) -> int:
             models += 1
         else:
             raise _entry_rejected(name)
-        total += info.file_size
-        if total > MAX_PACK_UNPACKED_BYTES:
-            raise PackInstallError("PACK_ARCHIVE_REJECTED", "The pack unpacks to more than the safety limit.")
     if models == 0:
         raise PackInstallError("PACK_ARCHIVE_REJECTED", "The pack has no 3D models.")
     return models
 
 
-def extract_pack_zip(archive: Path, stage: Path, *, cancel: threading.Event | None = None) -> int:
+def extract_pack_zip(archive: Path | BinaryIO, stage: Path, *, cancel: threading.Event | None = None) -> int:
     """Checks the pack zip ``archive`` and writes its files into the empty
     folder ``stage``; returns the number of models. Raises PackInstallError
     (the caller deletes ``stage``)."""
@@ -445,14 +462,20 @@ def extract_pack_zip(archive: Path, stage: Path, *, cancel: threading.Event | No
 
 
 def _extract_entry(bundle: zipfile.ZipFile, info: zipfile.ZipInfo, stage: Path, cancel) -> None:
+    extract_flat_entry(bundle, info, stage, cancel, manifest_limit=models3d.MAX_MANIFEST_BYTES,
+                       magic=models3d.GLB_MAGIC)
+
+
+def extract_flat_entry(bundle, info, stage, cancel, *, manifest_limit, magic=None):
+    """Write a prechecked entry exclusively. Video callers validate the finished file."""
     name = info.filename
     destination = stage / name
     if destination.parent != stage:
         raise _entry_rejected(name)
     with bundle.open(info) as source:
-        if name == models3d.MANIFEST_FILENAME:
-            raw = source.read(models3d.MAX_MANIFEST_BYTES + 1)
-            if len(raw) != info.file_size or len(raw) > models3d.MAX_MANIFEST_BYTES:
+        if name == "manifest.json":
+            raw = source.read(manifest_limit + 1)
+            if len(raw) != info.file_size or len(raw) > manifest_limit:
                 raise PackInstallError("PACK_ARCHIVE_REJECTED", "The pack's manifest.json is not what it claims.")
             try:
                 data = json.loads(raw.decode("utf-8-sig"), parse_constant=_reject_constant)
@@ -463,8 +486,8 @@ def _extract_entry(bundle: zipfile.ZipFile, info: zipfile.ZipInfo, stage: Path, 
             with open(destination, "xb") as output:
                 output.write(raw)
             return
-        head = source.read(4)
-        if head != models3d.GLB_MAGIC:
+        head = source.read(len(magic)) if magic else b""
+        if magic and head != magic:
             raise PackInstallError("PACK_ARCHIVE_REJECTED", f"{name[:60]!r} is not a GLB model.")
         written = len(head)
         with open(destination, "xb") as output:
@@ -500,28 +523,41 @@ def _idle_job() -> dict:
     }
 
 
-class Model3dPackManager:
-    """The pack catalog (cached), the installed packs and one install job at
-    a time. ``models_dir`` is the 3D folder or a callable returning it (read
-    on every use, so a changed folder is followed)."""
+class PackManager:
+    """Shared release catalog, downloads and atomic install/remove for Visualizer packs."""
+
+    dirname: str
+    download_prefix: str
+
+    def resolved_root(self) -> Path | None:
+        return _resolved_root(self.packs_dir())
+
+    def parse_catalog(self, data: object) -> list[dict]:
+        return parse_pack_catalog(data, prefix=self.download_prefix)
+
+    def extract_zip(self, archive, stage, *, cancel):
+        raise NotImplementedError
+
+    def close_pack_readers(self, folder: str) -> None:
+        """Let subclasses close file handles before Windows renames a pack."""
 
     def __init__(
         self,
-        models_dir: Callable[[], Path] | Path,
+        packs_dir: Callable[[], Path] | Path,
         *,
         connector: SafeConnector | None = None,
-        catalog_url: str = MODELS3D_PACKS_CATALOG_URL,
+        catalog_url: str | None = None,
         user_agent: str = DEFAULT_USER_AGENT,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._models_dir_source = models_dir
+        self._packs_dir_source = packs_dir
         self._connector = connector
-        self._catalog_url = catalog_url
+        self._catalog_url = catalog_url or self.download_prefix + "packs.json"
         self._user_agent = user_agent
         self._clock = clock
         self._lock = threading.RLock()
         self._fetch_lock = threading.Lock()
-        self._fs_lock = threading.Lock()
+        self._fs_lock = threading.RLock()
         self._closing = threading.Event()
         self._catalog_packs: list[dict] | None = None
         self._catalog_at = 0.0
@@ -531,8 +567,8 @@ class Model3dPackManager:
 
     # -- basics -----------------------------------------------------------
 
-    def models_dir(self) -> Path:
-        source = self._models_dir_source
+    def packs_dir(self) -> Path:
+        source = self._packs_dir_source
         return Path(source() if callable(source) else source)
 
     @property
@@ -550,11 +586,14 @@ class Model3dPackManager:
             self._job.update(fields)
 
     def installed(self) -> list[dict]:
-        return installed_packs(self.models_dir())
+        with self._fs_lock:
+            root = self.resolved_root()
+            return installed_packs(root) if root is not None else []
 
     def status(self) -> dict:
         """The job and the installed packs; never touches the network."""
-        return {"job": self.job_snapshot(), "installed": self.installed()}
+        with self._fs_lock:
+            return {"installed": self.installed(), "job": self.job_snapshot()}
 
     def _running(self) -> bool:
         return self._job["state"] == "running"
@@ -562,6 +601,8 @@ class Model3dPackManager:
     # -- catalog ----------------------------------------------------------
 
     def _fetch_catalog(self) -> list[dict]:
+        if not _url_allowed(self._catalog_url):
+            raise _CatalogUnavailable("The pack list address is not allowed.", offline=False)
         try:
             upstream = self.connector.open(
                 self._catalog_url,
@@ -569,34 +610,34 @@ class Model3dPackManager:
                 cancel=self._closing,
             )
         except MediaError as error:
-            raise _CatalogUnavailable("GitHub could not be reached for the 3D pack list.", offline=True) from error
+            raise _CatalogUnavailable("GitHub could not be reached for the pack list.", offline=True) from error
         chunks: list[bytes] = []
         try:
             if not _url_allowed(upstream.url):
-                raise _CatalogUnavailable("The 3D pack list came from an address that is not allowed.", offline=False)
+                raise _CatalogUnavailable("The pack list came from an address that is not allowed.", offline=False)
             status = int(upstream.response.status)
             if status != 200:
-                raise _CatalogUnavailable(f"GitHub answered HTTP {status} for the 3D pack list.", offline=False)
+                raise _CatalogUnavailable(f"GitHub answered HTTP {status} for the pack list.", offline=False)
             declared = _content_length(upstream.response)
             if declared is not None and declared > MAX_CATALOG_BYTES:
-                raise _CatalogUnavailable("The 3D pack list is too large.", offline=False)
+                raise _CatalogUnavailable("The pack list is too large.", offline=False)
             total = 0
             for chunk in upstream.iter_chunks(cancel=self._closing):
                 total += len(chunk)
                 if total > MAX_CATALOG_BYTES:
-                    raise _CatalogUnavailable("The 3D pack list is too large.", offline=False)
+                    raise _CatalogUnavailable("The pack list is too large.", offline=False)
                 chunks.append(chunk)
         except MediaError as error:
-            raise _CatalogUnavailable("The 3D pack list could not be read from GitHub.", offline=True) from error
+            raise _CatalogUnavailable("The pack list could not be read from GitHub.", offline=True) from error
         except OSError as error:
-            raise _CatalogUnavailable("The 3D pack list could not be read from GitHub.", offline=True) from error
+            raise _CatalogUnavailable("The pack list could not be read from GitHub.", offline=True) from error
         finally:
             upstream.close()
         try:
             data = json.loads(b"".join(chunks).decode("utf-8-sig"), parse_constant=_reject_constant)
-            return parse_pack_catalog(data)
+            return self.parse_catalog(data)
         except (ValueError, UnicodeDecodeError, RecursionError) as error:
-            raise _CatalogUnavailable("The 3D pack list is not valid.", offline=False) from error
+            raise _CatalogUnavailable("The pack list is not valid.", offline=False) from error
 
     def _catalog(self, refresh: bool) -> tuple[list[dict] | None, bool, str]:
         """``(packs or None, offline, error message)``: the cached catalog
@@ -620,9 +661,10 @@ class Model3dPackManager:
 
     def get_catalog(self, refresh: bool = False) -> dict:
         packs, offline, error = self._catalog(refresh)
-        installed = self.installed()
+        state = self.status()
+        installed = state["installed"]
         by_id = {entry["id"]: entry for entry in installed}
-        root = _resolved_root(self.models_dir())
+        root = self.resolved_root()
         listed = []
         for pack in packs or []:
             local = by_id.get(pack["id"])
@@ -635,7 +677,7 @@ class Model3dPackManager:
         return {
             "packs": listed,
             "installed": installed,
-            "job": self.job_snapshot(),
+            "job": state["job"],
             "offline": offline,
             "catalogError": error,
         }
@@ -645,9 +687,12 @@ class Model3dPackManager:
     def _check_target(self, pack: dict) -> None:
         """Refuses (409) when the pack's folder exists and is a link, not a
         folder, or not this pack's own marked folder. Creates nothing."""
-        root = _resolved_root(self.models_dir())
+        root = self.resolved_root()
         if root is None:
             return
+        if any(entry["id"] == pack["id"] and entry["folder"] != pack["folder"] for entry in self.installed()):
+            raise ApiError(HTTPStatus.CONFLICT, "PACK_FOLDER_CHANGED",
+                           "Remove the previous version before installing this pack in a different folder.")
         target = root / pack["folder"]
         try:
             info = os.lstat(target)
@@ -657,42 +702,45 @@ class Model3dPackManager:
             raise ApiError(HTTPStatus.CONFLICT, "PACK_UNSAFE_TARGET", "The pack's folder cannot be checked.") from None
         if _is_link(info) or not stat.S_ISDIR(info.st_mode):
             raise ApiError(HTTPStatus.CONFLICT, "PACK_UNSAFE_TARGET",
-                           f"models3d-packs/{pack['folder']} is a link or a file, so the pack cannot be put there.")
+                           f"{self.dirname}/{pack['folder']} is a link or a file, so the pack cannot be put there.")
         marker = read_pack_marker(target, pack["folder"])
         if marker is None or marker["id"] != pack["id"]:
             raise ApiError(HTTPStatus.CONFLICT, "PACK_FOLDER_IN_USE",
-                           f"models3d-packs/{pack['folder']} already exists and is not managed by this pack.")
+                           f"{self.dirname}/{pack['folder']} already exists and is not managed by this pack.")
 
     def start_install(self, pack_id: object) -> dict:
         if not valid_pack_id(pack_id):
-            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_PACK_ID", "That is not a valid 3D pack id.")
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_PACK_ID", "That is not a valid pack id.")
         with self._lock:
             if self._closing.is_set():
                 raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "PACKS_CLOSING", "The app is closing.")
             if self._running():
-                raise ApiError(HTTPStatus.CONFLICT, "PACK_BUSY", "Another 3D pack is being installed.")
+                raise ApiError(HTTPStatus.CONFLICT, "PACK_BUSY", "Another pack is being installed.")
         packs, _offline, error = self._catalog(False)
         if packs is None:
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "PACK_CATALOG_UNAVAILABLE",
-                           error or "The 3D pack list is not available.", True)
+                           error or "The pack list is not available.", True)
         pack = next((entry for entry in packs if entry["id"] == pack_id), None)
         if pack is None:
-            raise ApiError(HTTPStatus.NOT_FOUND, "PACK_NOT_FOUND", "That 3D pack is not in the pack list.")
-        self._check_target(pack)
-        with self._lock:
-            if self._running():
-                raise ApiError(HTTPStatus.CONFLICT, "PACK_BUSY", "Another 3D pack is being installed.")
-            cancel = threading.Event()
-            self._cancel = cancel
-            self._job = _idle_job()
-            self._job.update(state="running", packId=pack["id"], title=pack["title"], phase="downloading",
-                             total=pack["bytes"])
-            thread = threading.Thread(
-                target=self._run_install, args=(dict(pack), cancel), name=f"models3d-pack-{pack['id']}", daemon=True,
-            )
-            self._thread = thread
-            thread.start()
-            return dict(self._job)
+            raise ApiError(HTTPStatus.NOT_FOUND, "PACK_NOT_FOUND", "That pack is not in the pack list.")
+        with self._fs_lock:
+            self._check_target(pack)
+            with self._lock:
+                if self._closing.is_set():
+                    raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "PACKS_CLOSING", "The app is closing.")
+                if self._running():
+                    raise ApiError(HTTPStatus.CONFLICT, "PACK_BUSY", "Another pack is being installed.")
+                cancel = threading.Event()
+                self._cancel = cancel
+                self._job = _idle_job()
+                self._job.update(state="running", packId=pack["id"], title=pack["title"], phase="downloading",
+                                 total=pack["bytes"])
+                thread = threading.Thread(
+                    target=self._run_install, args=(dict(pack), cancel), name=f"{self.dirname}-{pack['id']}", daemon=True,
+                )
+                self._thread = thread
+                thread.start()
+                return dict(self._job)
 
     def cancel_install(self) -> dict:
         with self._lock:
@@ -714,36 +762,48 @@ class Model3dPackManager:
         return True
 
     def _run_install(self, pack: dict, cancel: threading.Event) -> None:
-        part: Path | None = None
         stage: Path | None = None
+        stage_info = None
         downloads: Path | None = None
-        outcome: dict = {"state": "error", "error": "The 3D pack could not be installed.",
+        downloads_info = None
+        root_info = None
+        outcome: dict = {"state": "error", "error": "The pack could not be installed.",
                          "errorCode": "PACK_INSTALL_FAILED"}
         try:
             root = self._prepare_root()
+            root_info = os.lstat(root)
             with self._fs_lock:
                 self._clean_leftovers(root)
-            downloads = self._private_dir(root / PACK_DOWNLOADS_DIRNAME, root)
-            handle, name = tempfile.mkstemp(prefix=f"{pack['id']}-", suffix=".zip.part", dir=downloads)
-            part = Path(name)
-            with os.fdopen(handle, "wb") as output:
+            downloads = root / PACK_DOWNLOADS_DIRNAME
+            downloads_info = self._prepare_download_dir(downloads, root)
+            with tempfile.NamedTemporaryFile(prefix=f"{pack['id']}-", suffix=".zip.part", dir=downloads) as output:
                 digest = self._download(pack, output, cancel)
-            self._set_job(phase="verifying")
-            if not hmac.compare_digest(digest, pack["sha256"]):
-                raise PackInstallError("PACK_CHECKSUM_MISMATCH",
-                                       "The downloaded pack does not match its SHA-256 checksum.")
-            if cancel.is_set():
-                raise PackInstallCancelled()
-            self._set_job(phase="extracting")
-            stage = root / f"{_STAGE_PREFIX}{pack['folder']}-{secrets.token_hex(6)}"
-            os.mkdir(stage)
-            count = extract_pack_zip(part, stage, cancel=cancel)
-            part.unlink(missing_ok=True)
-            part = None
-            self._write_marker(stage, pack, count)
-            if cancel.is_set():
-                raise PackInstallCancelled()
+                self._set_job(phase="verifying")
+                if not hmac.compare_digest(digest, pack["sha256"]):
+                    raise PackInstallError("PACK_CHECKSUM_MISMATCH",
+                                           "The downloaded pack does not match its SHA-256 checksum.")
+                if cancel.is_set():
+                    raise PackInstallCancelled()
+                if self.resolved_root() != root or not _same_directory(root, root_info):
+                    raise PackInstallError("PACK_UNSAFE_TARGET", "The packs folder changed during the download.")
+                self._set_job(phase="extracting")
+                candidate = root / f"{_STAGE_PREFIX}{pack['folder']}-{secrets.token_hex(6)}"
+                os.mkdir(candidate)
+                stage_info = os.lstat(candidate)
+                stage = candidate
+                output.flush()
+                count = self.extract_zip(output, stage, cancel=cancel)
             with self._fs_lock:
+                if cancel.is_set():
+                    raise PackInstallCancelled()
+                if (self.resolved_root() != root or not _same_directory(root, root_info)
+                        or not _same_directory(stage, stage_info)):
+                    raise PackInstallError("PACK_UNSAFE_TARGET", "The packs folder changed during installation.")
+                try:
+                    self._check_target(pack)
+                except ApiError as error:
+                    raise PackInstallError(error.code, str(error)) from error
+                self._write_marker(stage, pack, count)
                 self._replace_folder(root, stage, pack)
             stage = None
             outcome = {"state": "done", "error": "", "errorCode": ""}
@@ -755,14 +815,10 @@ class Model3dPackManager:
             if cancel.is_set():
                 outcome = {"state": "cancelled", "error": "", "errorCode": ""}
         finally:
-            if part is not None:
-                try:
-                    part.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            if stage is not None:
+            safe_root = root_info is not None and _same_directory(root, root_info)
+            if safe_root and stage is not None and _same_directory(stage, stage_info):
                 _remove_tree(stage)
-            if downloads is not None:
+            if safe_root and downloads_info is not None and _same_directory(downloads, downloads_info):
                 try:
                     downloads.rmdir()
                 except OSError:
@@ -774,60 +830,67 @@ class Model3dPackManager:
                     self._job["percent"] = 100.0
 
     def _prepare_root(self) -> Path:
-        """The 3D folder, made now if needed (only when a pack is installed)."""
-        root = self.models_dir()
+        """The packs folder, made now if needed (only when a pack is installed)."""
+        root = self.packs_dir()
         try:
             root.mkdir(parents=True, exist_ok=True)
-            resolved = root.resolve(strict=True)
+            resolved = self.resolved_root()
         except (OSError, RuntimeError) as error:
-            raise PackInstallError("PACK_FOLDER_UNAVAILABLE", "The 3D folder could not be made.") from error
-        if not resolved.is_dir():
-            raise PackInstallError("PACK_FOLDER_UNAVAILABLE", "The 3D folder is not a folder.")
+            raise PackInstallError("PACK_FOLDER_UNAVAILABLE", "The packs folder could not be made.") from error
+        if resolved is None:
+            raise PackInstallError("PACK_FOLDER_UNAVAILABLE", "The packs folder is not a folder.")
         return resolved
 
     @staticmethod
-    def _private_dir(path: Path, root: Path) -> Path:
-        """A real hidden working folder directly inside ``root``."""
+    def _prepare_download_dir(path: Path, root: Path) -> os.stat_result | None:
+        """Check the working folder and return its identity if we created it."""
         try:
-            path.mkdir(exist_ok=True)
+            created = True
+            try:
+                path.mkdir()
+            except FileExistsError:
+                created = False
             info = os.lstat(path)
             if _is_link(info) or not stat.S_ISDIR(info.st_mode) or path.resolve(strict=True).parent != root:
                 raise PackInstallError("PACK_UNSAFE_TARGET", "The pack download folder is not safe to use.")
         except OSError as error:
             raise PackInstallError("PACK_FOLDER_UNAVAILABLE", "The pack download folder could not be made.") from error
-        return path
+        return info if created else None
 
     def _clean_leftovers(self, root: Path) -> None:
-        """Removes working files a closed or crashed install left behind."""
+        """Recover or clear marked folders an interrupted operation left behind."""
         try:
             names = os.listdir(root)
         except OSError:
             return
         for name in names:
-            if not name.startswith((_STAGE_PREFIX, _BACKUP_PREFIX, _TRASH_PREFIX)):
+            match = re.fullmatch(r"\.pack-(stage|old|trash)-([a-z0-9_-]+)-[0-9a-f]{12}", name)
+            if not match:
                 continue
             path = root / name
             try:
                 info = os.lstat(path)
             except OSError:
                 continue
-            if stat.S_ISDIR(info.st_mode) and not _is_link(info):
+            if not stat.S_ISDIR(info.st_mode) or _is_link(info):
+                continue
+            if read_pack_marker(path, match[2]) is None:
+                continue
+            if not _same_directory(path, info):
+                continue
+            if match[1] == "old" and not _managed_folder(root, match[2]):
+                target = root / match[2]
+                if not os.path.lexists(target):
+                    try:
+                        os.rename(path, target)
+                    except OSError:
+                        pass
+            else:
                 _remove_tree(path)
-        downloads = root / PACK_DOWNLOADS_DIRNAME
-        try:
-            info = os.lstat(downloads)
-            if _is_link(info) or not stat.S_ISDIR(info.st_mode):
-                return
-            for name in os.listdir(downloads):
-                path = downloads / name
-                if name.endswith(".part") and stat.S_ISREG(os.lstat(path).st_mode):
-                    path.unlink(missing_ok=True)
-        except OSError:
-            return
 
     def _download(self, pack: dict, output, cancel: threading.Event) -> str:
         """Streams the pack zip into ``output``; returns its SHA-256 (hex)."""
-        url = safe_pack_download_url(pack.get("url"), pack.get("asset"))
+        url = safe_pack_download_url(pack.get("url"), pack.get("asset"), prefix=self.download_prefix)
         if url is None:
             raise PackInstallError("PACK_URL_REJECTED", "The pack's download address is not allowed.")
         try:
@@ -895,8 +958,7 @@ class Model3dPackManager:
             json.dump(marker, handle, ensure_ascii=True, indent=2)
             handle.write("\n")
 
-    @staticmethod
-    def _replace_folder(root: Path, stage: Path, pack: dict) -> None:
+    def _replace_folder(self, root: Path, stage: Path, pack: dict) -> None:
         """Moves the staged pack to ``root/<folder>``. An existing folder is
         replaced only when it is this pack's own marked folder (moved aside,
         then deleted; moved back if the new one cannot be put in place)."""
@@ -912,17 +974,18 @@ class Model3dPackManager:
             try:
                 os.rename(stage, target)
             except OSError as error:
-                raise PackInstallError("PACK_REPLACE_FAILED", "The pack could not be put in the 3D folder.") from error
+                raise PackInstallError("PACK_REPLACE_FAILED", "The pack could not be put in the packs folder.") from error
             return
         if _is_link(info) or not stat.S_ISDIR(info.st_mode):
             raise PackInstallError("PACK_UNSAFE_TARGET",
-                                   f"models3d-packs/{folder} is a link or a file, so the pack cannot be put there.")
+                                   f"{self.dirname}/{folder} is a link or a file, so the pack cannot be put there.")
         marker = _managed_folder(root, folder)
         if marker is None or marker["id"] != pack["id"]:
             raise PackInstallError("PACK_FOLDER_IN_USE",
-                                   f"models3d-packs/{folder} already exists and is not managed by this pack.")
+                                   f"{self.dirname}/{folder} already exists and is not managed by this pack.")
         backup = root / f"{_BACKUP_PREFIX}{folder}-{secrets.token_hex(6)}"
         try:
+            self.close_pack_readers(folder)
             os.rename(target, backup)
         except OSError as error:
             raise PackInstallError("PACK_REPLACE_FAILED",
@@ -935,21 +998,22 @@ class Model3dPackManager:
             except OSError:
                 pass
             raise PackInstallError("PACK_REPLACE_FAILED", "The new pack could not be put in place.") from error
-        _remove_tree(backup)
+        if _same_directory(backup, info) and read_pack_marker(backup, folder) == marker:
+            _remove_tree(backup)
 
     # -- remove -----------------------------------------------------------
 
     def remove_pack(self, pack_id: object) -> dict:
         if not valid_pack_id(pack_id):
-            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_PACK_ID", "That is not a valid 3D pack id.")
-        with self._lock:
-            if self._running() and self._job["packId"] == pack_id:
-                raise ApiError(HTTPStatus.CONFLICT, "PACK_BUSY", "That 3D pack is being installed.")
-        not_installed = ApiError(HTTPStatus.NOT_FOUND, "PACK_NOT_INSTALLED", "That 3D pack is not installed.")
-        root = _resolved_root(self.models_dir())
-        if root is None:
-            raise not_installed
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_PACK_ID", "That is not a valid pack id.")
+        not_installed = ApiError(HTTPStatus.NOT_FOUND, "PACK_NOT_INSTALLED", "That pack is not installed.")
         with self._fs_lock:
+            with self._lock:
+                if self._running() and self._job["packId"] == pack_id:
+                    raise ApiError(HTTPStatus.CONFLICT, "PACK_BUSY", "That pack is being installed.")
+            root = self.resolved_root()
+            if root is None:
+                raise not_installed
             match = next((entry for entry in installed_packs(root) if entry["id"] == pack_id), None)
             if match is None:
                 raise not_installed
@@ -959,12 +1023,27 @@ class Model3dPackManager:
                 raise not_installed
             trash = root / f"{_TRASH_PREFIX}{match['folder']}-{secrets.token_hex(6)}"
             try:
+                info = os.lstat(target)
+                self.close_pack_readers(match["folder"])
                 os.rename(target, trash)
             except OSError:
                 raise ApiError(HTTPStatus.CONFLICT, "PACK_REMOVE_FAILED",
                                "The pack is in use; close what uses it and try again.", True) from None
-            _remove_tree(trash)
-        return {"removed": pack_id, "installed": installed_packs(root)}
+            if _same_directory(trash, info) and read_pack_marker(trash, match["folder"]) == marker:
+                _remove_tree(trash)
+            return {"removed": pack_id, "installed": installed_packs(root)}
+
+
+class Model3dPackManager(PackManager):
+    dirname = MODELS3D_PACKS_DIRNAME
+    download_prefix = PACK_DOWNLOAD_PREFIX
+    extract_zip = staticmethod(extract_pack_zip)
+
+    def __init__(self, models_dir: Callable[[], Path] | Path, **options):
+        super().__init__(models_dir, **options)
+
+    def models_dir(self) -> Path:
+        return self.packs_dir()
 
 
 # -- route ------------------------------------------------------------------

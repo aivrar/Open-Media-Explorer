@@ -3,8 +3,8 @@ import { arrangeComputerFavorites } from '../lib/computer-favorites-order.js';
 import { isComputerShuffleScopeActive, reportOfflineComputerFolder } from '../lib/computer-play.js';
 import { reorderKeyedList, computerSelection } from '../lib/computer-selection.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupsSnapshot, UNCATEGORIZED } from '../lib/favorite-groups.js';
-import { mountComputerTable, SONG_COLUMNS } from './computer-table.js';
-import { compareLocalFileStars, subscribe } from '../lib/state.js';
+import { mountComputerTable, SONG_COLUMNS, syncSelectionRemoval } from './computer-table.js';
+import { compareLocalFileStars, removeFavorites, subscribe } from '../lib/state.js';
 import { closeCategoryMenu, toggleCategoryMenu } from './library/card-category.js';
 
 function favoriteTitle(entry) {
@@ -126,6 +126,14 @@ export function mountComputerFavorites(host, {
     applyFilter(true, null);
   });
   actions.append(listFilter);
+  const removeSelected = button('', () => {
+    const picked = computerSelection();
+    if (picked?.owns(FAVORITES_LIST)) removeFavorites(picked.keys().map(favoriteDragId));
+  });
+  removeSelected.classList.add('computer-playlist-remove-selected');
+  const syncRemoveSelected = () => syncSelectionRemoval(removeSelected, FAVORITES_LIST);
+  const unwatchSelection = computerSelection()?.subscribe(syncRemoveSelected);
+  syncRemoveSelected();
   host.append(actions);
 
   function favoriteIds() {
@@ -323,6 +331,7 @@ export function mountComputerFavorites(host, {
     destroy() {
       table.viewport.removeEventListener('keydown', onFavoriteKeydown);
       closeCategoryMenu({ restoreFocus: false });
+      unwatchSelection?.();
       unsubGroups();
       table.destroy();
       actions.remove();

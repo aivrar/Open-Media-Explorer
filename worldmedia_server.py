@@ -171,6 +171,9 @@ from worldmedia_updates import (
 import worldmedia_routes_browser as routes_browser
 import worldmedia_routes_capture as routes_capture
 import worldmedia_routes_catalog as routes_catalog
+import worldmedia_clips as clips
+import worldmedia_clips_packs as clips_packs
+from worldmedia_clips_packs import ClipPackManager, clips_packs_dir
 import worldmedia_routes_computer as routes_computer
 import worldmedia_routes_mpv as routes_mpv
 
@@ -184,6 +187,8 @@ CONTROL_ROUTE_PREFIXES = (
     ("/api/v1/browser/", routes_browser),
     ("/api/v1/mpv/", routes_mpv),
     ("/api/v1/computer/", routes_computer),
+    ("/api/v1/clips/", clips),
+    (clips_packs.CLIPS_PACKS_PREFIX, clips_packs),
     ("/api/v1/jobs", routes_capture),
     ("/api/v1/downloads/", routes_capture),
     ("/api/v1/ffmpeg/", routes_capture),
@@ -214,11 +219,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.52"
+APP_VERSION = "0.2.53"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.52 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.53 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -294,7 +299,7 @@ COMPUTER_MEDIA = ComputerMedia(
     video=ComputerVideo(RUNTIME_PATHS.state_root / "cache" / "computer-video",
                         ffmpeg=lambda: find_art_ffmpeg(FFMPEG_SERVICE.paths)),
 )
-_COMPUTER_MEDIA_LOG_PATH = re.compile(r"(/api/v1/computer/(?:media|hls)/)[^\s]*", re.IGNORECASE)
+_COMPUTER_MEDIA_LOG_PATH = re.compile(r"(/api/v1/(?:computer/(?:media|hls)|clips(?:-packs)?/media)/)[^\s]*", re.IGNORECASE)
 DOWNLOAD_SERVICE = DownloadService(MEDIA_REGISTRY, JOB_REGISTRY, RUNTIME_PATHS)
 RECORDING_SERVICE = RecordingService(MEDIA_REGISTRY, JOB_REGISTRY, FFMPEG_SERVICE, RUNTIME_PATHS)
 RELAY_SLOTS = threading.BoundedSemaphore(16)
@@ -304,6 +309,10 @@ STATION_IMAGES = StationImages(RUNTIME_PATHS.state_root)
 STATION_IMAGE_SLOTS = threading.BoundedSemaphore(8)
 # The user's own 3D models for the Visualizer (worldmedia_models3d.py, read only).
 MODELS3D_DIR = models3d_dir(RUNTIME_PATHS.state_root)
+CLIPS_DIR = clips.clips_dir(RUNTIME_PATHS.state_root)
+CLIP_MEDIA = clips.ClipMedia()
+CLIPS_PACKS_DIR = clips_packs_dir(RUNTIME_PATHS.state_root)
+CLIPS_PACKS = ClipPackManager(lambda: CLIPS_PACKS_DIR, user_agent=USER_AGENT)
 # Hosts whose servers broke when asked for icy metadata; asked again after a while.
 ICY_REFUSED_HOSTS = RefusedIcyHosts()
 # Isolated Browser tab bookmarks and native WebView2 / WASAPI loopback host.
@@ -423,6 +432,13 @@ CATALOG_BODY_LIMITS = {
     "/api/v1/computer/scan": 32 * 1024,
     "/api/v1/computer/stars": 4 * 1024 * 1024,
     "/api/v1/computer/play": 1024,
+    "/api/v1/clips-packs/install": 1024,
+    "/api/v1/clips-packs/remove": 1024,
+    "/api/v1/clips-packs/cancel": 1024,
+    "/api/v1/clips-packs/play": 1024,
+    "/api/v1/clips-packs/release": 1024,
+    "/api/v1/clips/play": 1024,
+    "/api/v1/clips/release": 1024,
     "/api/v1/computer/loudness": 1024,
     "/api/v1/computer/book-extras/add": BOOK_EXTRA_UPLOAD_BODY_LIMIT,
     "/api/v1/computer/book-extras/remove": 8 * 1024,
@@ -751,6 +767,8 @@ def _shutdown_services_locked(deadline: float) -> bool:
     def remaining() -> float:
         return max(0.0, deadline - time.monotonic())
 
+    CLIP_MEDIA.shutdown()
+    clips_packs_stopped = CLIPS_PACKS.close(timeout=remaining())
     computer_precache_stopped = COMPUTER_PRECACHE.close(timeout=remaining())
     computer_media_stopped = COMPUTER_MEDIA.shutdown(timeout=remaining())
     computer_art_stopped = COMPUTER_ART.shutdown(timeout=remaining())
@@ -797,6 +815,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
         and mpv_manager_stopped
         and updates_stopped
         and models3d_packs_stopped
+        and clips_packs_stopped
     )
 
 
@@ -846,7 +865,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             or path.startswith("/api/v1/dash/")
             or path.startswith("/api/v1/browser/")
             or path == "/api/v1/mpv/player/status"
-            or path.startswith((COMPUTER_MEDIA_ROUTE, HLS_ROUTE))
+            or path.startswith((COMPUTER_MEDIA_ROUTE, HLS_ROUTE, clips.CLIPS_MEDIA_ROUTE, clips_packs.CLIPS_PACKS_MEDIA_ROUTE))
         )
         if high_volume and 200 <= status < 400:
             return
@@ -961,6 +980,12 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
 
     def _dispatch_api(self, method: str) -> None:
         parsed = urllib.parse.urlsplit(self.path)
+        if method in {"GET", "HEAD"} and parsed.path.startswith(("/api/v1/clips/", clips_packs.CLIPS_PACKS_PREFIX)):
+            if (self.headers.get_all("Transfer-Encoding") is not None
+                    or self.headers.get_all("Content-Length", []) not in ([], ["0"])):
+                self.close_connection = True
+                return self._send_api_error(ApiError(
+                    HTTPStatus.BAD_REQUEST, "BODY_NOT_ALLOWED", "This route does not accept a request body."))
         media_match = re.fullmatch(
             rf"/api/v1/media/([A-Za-z0-9_-]{{22,128}})(?:\.({MEDIA_RELAY_SUFFIX_PATTERN}))?",
             parsed.path,
@@ -1012,6 +1037,16 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == SUBTITLE_ROUTE:
             return serve_subtitle(self, method, parsed.query, media=COMPUTER_MEDIA, folders=COMPUTER_FOLDERS,
                                   session_token=SESSION_TOKEN, client_gone=lambda: client_went_away(self.connection))
+        if parsed.path.startswith(clips_packs.CLIPS_PACKS_MEDIA_ROUTE):
+            return routes_computer.handle_local_media(
+                self, _server_module(), method, parsed.path[len(clips_packs.CLIPS_PACKS_MEDIA_ROUTE):], parsed.query,
+                open_clip=CLIPS_PACKS.open_media,
+            )
+        if parsed.path.startswith(clips.CLIPS_MEDIA_ROUTE):
+            return routes_computer.handle_local_media(
+                self, _server_module(), method, parsed.path[len(clips.CLIPS_MEDIA_ROUTE):], parsed.query,
+                open_clip=lambda token: CLIP_MEDIA.open(CLIPS_DIR, token),
+            )
         if parsed.path.startswith(COMPUTER_MEDIA_ROUTE):
             return self._handle_computer_media(method, parsed.path[len(COMPUTER_MEDIA_ROUTE):], parsed.query)
         if parsed.path == "/api/v1/browser/audio-pcm":
@@ -1038,7 +1073,9 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 ),
             )
         if parsed.path == "/api/v1" or parsed.path.startswith("/api/v1/"):
-            if method == "GET" and parsed.path in {"/api/v1/computer/library", "/api/v1/computer/book-extras"}:
+            if method == "GET" and parsed.path in {
+                "/api/v1/computer/library", "/api/v1/computer/book-extras", "/api/v1/clips-packs/catalog",
+            }:
                 return self._handle_control_api(method, parsed.path, parsed.query)
             if parsed.query:
                 return self._send_api_error(ApiError(
@@ -1109,7 +1146,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                     "poll_interval_ms": 750,
                 })
 
-            if method == "GET":
+            if method == "GET" or (method == "HEAD" and path == clips_packs.CLIPS_PACKS_MANIFEST_ROUTE):
                 validate_authenticated_get(self.headers, self.server.server_port, SESSION_TOKEN)
                 routes = _control_routes_for(path)
                 if routes is not None:
@@ -1140,7 +1177,8 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 raise ApiError(HTTPStatus.NOT_FOUND, "ROUTE_NOT_FOUND", "Control route was not found.")
 
             if method == "POST":
-                body_limit = CATALOG_BODY_LIMITS.get(path, 64 * 1024)
+                max_bytes = 1024 if path.startswith(("/api/v1/clips/", clips_packs.CLIPS_PACKS_PREFIX)) else 64 * 1024
+                body_limit = CATALOG_BODY_LIMITS.get(path, max_bytes)
                 if re.fullmatch(r"/api/v1/assets/[A-Za-z0-9_-]{22,128}/expire", path):
                     body_limit = 4 * 1024
                 body = validate_mutation(
@@ -1222,7 +1260,10 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 raise ApiError(HTTPStatus.NOT_FOUND, "ROUTE_NOT_FOUND", "Control route was not found.")
 
             if method in {"PUT", "PATCH", "DELETE"}:
-                validate_mutation(self.headers, self.rfile, self.server.server_port, SESSION_TOKEN)
+                if path.startswith(("/api/v1/clips/", clips_packs.CLIPS_PACKS_PREFIX)):
+                    validate_mutation(self.headers, self.rfile, self.server.server_port, SESSION_TOKEN, max_bytes=1024)
+                else:
+                    validate_mutation(self.headers, self.rfile, self.server.server_port, SESSION_TOKEN)
             raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "HTTP method is not supported.")
         except JobNotFoundError as error:
             return self._send_api_error(ApiError(HTTPStatus.NOT_FOUND, error.code, str(error)))
@@ -1269,7 +1310,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 HTTPStatus.INTERNAL_SERVER_ERROR,
                 "INTERNAL_ERROR",
                 "The local control service could not complete the request.",
-                retryable=path != "/api/v1/computer/play",
+                retryable=path not in {"/api/v1/computer/play", "/api/v1/clips/play", "/api/v1/clips-packs/play"},
             ))
 
     # Route code lives in worldmedia_routes_*.py; these entry points stay on the

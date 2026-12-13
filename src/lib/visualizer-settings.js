@@ -584,10 +584,10 @@ export function normalizeVisualizerClipBlendAmount(value) {
 }
 export const VISUALIZER_CLIP_STYLES = Object.freeze(['vivid', 'neon_edge', 'thermal', 'diff_glow', 'poster_crt', 'kaleido', 'frame_diff']);
 export const VISUALIZER_CLIP_STYLE_CHOICES = Object.freeze([...VISUALIZER_CLIP_STYLES, VISUALIZER_CLIP_SHUFFLE]);
-export const VISUALIZER_CLIP_SOURCES = Object.freeze(['all', 'internet-archive', 'nasa', 'wikimedia', 'peertube', 'computer']);
+export const VISUALIZER_CLIP_SOURCES = Object.freeze(['all', 'internet-archive', 'nasa', 'wikimedia', 'peertube', 'computer', 'builtin', 'folder']);
 /** The sources "Search in" can toggle, and those on by default (PeerTube and
- *  Computer only when chosen). */
-export const VISUALIZER_CLIP_SOURCE_IDS = Object.freeze(['internet-archive', 'nasa', 'wikimedia', 'peertube', 'computer']);
+ *  local files only when chosen). */
+export const VISUALIZER_CLIP_SOURCE_IDS = Object.freeze(['internet-archive', 'nasa', 'wikimedia', 'peertube', 'computer', 'builtin', 'folder']);
 export const DEFAULT_VISUALIZER_CLIP_SOURCES = Object.freeze(['internet-archive', 'nasa', 'wikimedia']);
 /** The sources searched: known ids, each once, in the canonical order, never
  *  none. Without a list, the single source saved by earlier releases
@@ -669,13 +669,42 @@ function boundedText(value, most) {
   return text.length <= most ? text : '';
 }
 
+function validClipSegment(part) {
+  return !part.includes('..') && !/[. ]$/.test(part) && !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(part.split('.')[0].trimEnd());
+}
+
+/** A path relative to clips/, or All. Match the read-only scanner's four levels. */
+export function normalizeVisualizerClipFolder(value) {
+  if (typeof value !== 'string' || !value || value.length > 240) return '';
+  const parts = value.split('/');
+  return parts.length <= 4 && parts.every((part) => /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/.test(part)
+    && validClipSegment(part)) ? value : '';
+}
+
+function clipId(value) {
+  const id = boundedText(value, 247);
+  const builtin = id.startsWith('builtin:');
+  if (!builtin && !id.startsWith('folder:')) return id.length <= 180 ? id : '';
+  const file = id.slice(builtin ? 8 : 7);
+  if (builtin && !/^[a-z0-9][a-z0-9_-]{0,59}\/[^/]+$/.test(file)) return '';
+  const slash = file.lastIndexOf('/');
+  const leaf = file.slice(slash + 1);
+  if (file.length > 240 || (slash >= 0 && !normalizeVisualizerClipFolder(file.slice(0, slash)))) return '';
+  return /^[A-Za-z0-9_-][A-Za-z0-9 ._-]{0,119}\.(mp4|m4v|webm)$/i.test(leaf) && validClipSegment(leaf) ? id : '';
+}
+
 /** One saved clip ({ id, source, title, url, identifier, thumb }), or null. */
 function normalizeClip(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const id = boundedText(value.id, 180);
+  const id = clipId(value.id);
   const source = typeof value.source === 'string' ? value.source : '';
   if (!id || source === 'all' || !VISUALIZER_CLIP_SOURCES.includes(source)) return null;
   const title = typeof value.title === 'string' ? value.title.trim().slice(0, 160) : '';
+  if (source === 'folder' || source === 'builtin') {
+    if (!id.startsWith(source + ':')) return null;
+    // A saved clip gets a fresh URL on every play, including after a restart.
+    return { id, source, title: title || id, url: '', identifier: id.slice(source.length + 1), thumb: '' };
+  }
   const url = boundedText(value.url, 1024);
   if (url && !/^(https:\/\/|http:\/\/|\/api\/)/.test(url)) return null;
   return {
@@ -710,7 +739,7 @@ export function normalizeVisualizerClipHidden(value) {
   if (!Array.isArray(value)) return [];
   const out = [];
   for (const item of value) {
-    const id = boundedText(item, 180);
+    const id = clipId(item);
     if (id && !out.includes(id)) out.push(id);
   }
   return out.length > VISUALIZER_CLIP_HIDDEN_MAX ? out.slice(out.length - VISUALIZER_CLIP_HIDDEN_MAX) : out;
@@ -1119,6 +1148,7 @@ function visualizerShowFields(value) {
  *    visualizerClipSources    the sources searched (normalizeVisualizerClipSources)
  *    visualizerClipSource     the same for earlier releases: the one source,
  *                             or 'all' (default)
+ *    visualizerClipFolder     folder filter for Built-in and My Clips Folder (empty for All)
  *    visualizerClipQuery      the last clip search (at most 120 characters)
  *    visualizerClipPool       'search' (Free-Flow) | 'saved' (My Clips)
  *    visualizerClipSaved      My Clips (normalizeVisualizerClipSaved)
@@ -1190,6 +1220,7 @@ export function normalizeVisualizerExtras(source = {}) {
     visualizerClipStyle: normalizeVisualizerClipStyle(value.visualizerClipStyle),
     visualizerClipSource: VISUALIZER_CLIP_SOURCES.includes(value.visualizerClipSource) ? value.visualizerClipSource : 'all',
     visualizerClipSources: normalizeVisualizerClipSources(value.visualizerClipSources, value.visualizerClipSource),
+    visualizerClipFolder: normalizeVisualizerClipFolder(value.visualizerClipFolder),
     visualizerClipQuery: typeof value.visualizerClipQuery === 'string' ? value.visualizerClipQuery.trim().slice(0, CLIP_QUERY_MAX) : '',
     visualizerClipPool: VISUALIZER_CLIP_POOLS.includes(value.visualizerClipPool) ? value.visualizerClipPool : 'search',
     visualizerClipSaved: normalizeVisualizerClipSaved(value.visualizerClipSaved),

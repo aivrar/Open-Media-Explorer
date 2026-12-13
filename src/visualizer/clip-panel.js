@@ -73,6 +73,9 @@ export const CLIP_TEXT = Object.freeze({
   loop: 'Bar loop',
   loopTitle: 'Replay the same stretch of the clip every 1, 2 or 4 bars, in time with the music. Shuffle picks a new length at every clip.',
   source: 'Search in',
+  folders: 'Music-Type / Folder',
+  allFolders: 'Search all folders in the selected clip sources',
+  folderTitle: 'MP4, M4V and WebM in WorldMediaWindows-data/clips. Search to refresh.',
   sourceTitle: (label) => `Search ${label} for clips`,
   sourceLast: 'At least one source stays on.',
   search: 'Search',
@@ -124,7 +127,7 @@ function segments(el, label, title, choices, attribute) {
  * The body of section `section` ('Clip Scenes'). `el` and `selectField`
  * are the panel's own makers (index.js).
  */
-export function buildClipPanel({ el, selectField, section }) {
+export function buildClipPanel({ el, selectField, section, packsDrawer }) {
   const mode = segments(el, CLIP_TEXT.mode, CLIP_TEXT.modeTitle, CLIP_MODE_CHOICES, 'data-clip-mode');
   for (const button of mode.buttons) button.setAttribute('title', CLIP_TEXT.modeTitles[button.getAttribute('data-clip-mode')]);
   const hint = el('p', 'viz-mood viz-clip-hint', {}, CLIP_TEXT.hint);
@@ -181,6 +184,10 @@ export function buildClipPanel({ el, selectField, section }) {
   }, label));
   sourceGroup.append(...sourceButtons);
   sourceField.append(el('span', 'viz-label', { 'aria-hidden': 'true' }, CLIP_TEXT.source), sourceGroup);
+  const foldersField = el('div', 'viz-field viz-clip-sourcefield viz-clip-folders-field');
+  const foldersGroup = el('div', 'viz-clip-sources viz-clip-folders', { role: 'group', 'aria-label': CLIP_TEXT.folders });
+  foldersField.append(el('span', 'viz-label', { 'aria-hidden': 'true' }, CLIP_TEXT.folders), foldersGroup);
+  foldersField.hidden = true;
   const input = el('input', 'viz-clip-input', {
     type: 'search', placeholder: CLIP_TEXT.placeholder, 'aria-label': CLIP_TEXT.searchLabel, maxlength: '120',
   });
@@ -200,7 +207,9 @@ export function buildClipPanel({ el, selectField, section }) {
   savedBox.append(savedHead, savedList);
   savedBox.hidden = true;
   const searchBox = el('div', 'viz-clip-search');
-  searchBox.append(sourceField, searchRow, chips, searchNote, results, savedBox);
+  searchBox.append(sourceField, foldersField);
+  if (packsDrawer) searchBox.append(packsDrawer.button, packsDrawer.drawer);
+  searchBox.append(searchRow, chips, searchNote, results, savedBox);
   section.body.append(mode.field, hint, now, status, more, searchBox);
   return {
     el,
@@ -234,6 +243,8 @@ export function buildClipPanel({ el, selectField, section }) {
     barsSelect: barsField.select,
     sourceField,
     sourceButtons,
+    foldersField,
+    foldersGroup,
     input,
     searchButton,
     chipButtons,
@@ -271,6 +282,50 @@ function row(el, clip, index, savedIds, kind) {
     item.append(title, tag, remove);
   }
   return item;
+}
+
+function showFolders(panel, summary, current) {
+  const group = panel.foldersGroup;
+  const active = group.ownerDocument?.activeElement;
+  panel.foldersField.hidden = !summary || (!summary.counts.size && !current);
+  if (panel.foldersField.hidden) {
+    if (panel.shownFolders) {
+      const focused = Array.from(group.children).includes(active);
+      group.replaceChildren();
+      if (focused) {
+        const button = panel.sourceButtons.find((source) => source.getAttribute('aria-pressed') === 'true');
+        button?.focus();
+      }
+    }
+    panel.shownFolders = null;
+    return;
+  }
+  if (panel.shownFolders === summary && panel.shownFolder === current) return;
+  panel.shownFolder = current;
+  // Keep focus on the pressed button when only the selection changed.
+  const missing = current && !summary.counts.has(current) ? current : '';
+  if (panel.shownFolders !== summary || panel.missingFolder !== missing) {
+    const focused = active?.getAttribute('data-clip-folder');
+    panel.shownFolders = summary;
+    panel.missingFolder = missing;
+    const pill = (id, label, count) => panel.el('button', 'viz-btn viz-clip-source viz-clip-folder', {
+      type: 'button', 'data-clip-folder': id, title: id || CLIP_TEXT.allFolders,
+    }, label + ' (' + count + ')');
+    const counts = new Map(summary.counts);
+    if (missing) counts.set(missing, 0);
+    group.replaceChildren(pill('', 'All', summary.total),
+      ...[...counts].sort(([a], [b]) => a.localeCompare(b)).map(([id, count]) => {
+        const label = id.replace(/[_-]+/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase()).replaceAll('/', ' / ');
+        return pill(id, label, count);
+      }));
+    if (typeof focused === 'string') {
+      const next = Array.from(group.children).find((button) => button.getAttribute('data-clip-folder') === focused);
+      (next || group.children[0])?.focus();
+    }
+  }
+  for (const button of panel.foldersGroup.children) {
+    button.setAttribute('aria-pressed', button.getAttribute('data-clip-folder') === current ? 'true' : 'false');
+  }
 }
 
 /**
@@ -311,8 +366,18 @@ export function showClipPanel(panel, view) {
     const picked = sources.includes(id);
     button.setAttribute('aria-pressed', picked ? 'true' : 'false');
     const label = CLIP_SOURCE_LABELS[id] || id;
+    if (id === 'folder' || id === 'builtin') {
+      const count = id === 'folder' ? view.personalCount : view.builtinCount || undefined;
+      const text = count === undefined ? label : label + ' (' + count + ')';
+      if (button.textContent !== text) button.textContent = text;
+    }
+    if (id === 'folder') {
+      button.setAttribute('title', picked && sources.length === 1 ? `${CLIP_TEXT.folderTitle} ${CLIP_TEXT.sourceLast}` : CLIP_TEXT.folderTitle);
+      continue;
+    }
     button.setAttribute('title', picked && sources.length === 1 ? `${CLIP_TEXT.sourceTitle(label)}. ${CLIP_TEXT.sourceLast}` : CLIP_TEXT.sourceTitle(label));
   }
+  showFolders(panel, (sources.includes('folder') || sources.includes('builtin')) && view.folderSummary, view.folder || '');
   const savedCount = view.saved.length;
   for (const button of panel.poolButtons) {
     const id = button.getAttribute('data-clip-pool');
@@ -393,7 +458,7 @@ function actOf(event) {
 /**
  * Listeners (through `listen`, removed on destroy) calling `handlers`:
  * mode(id), style(id), blend(id), blendAmount(n), pool(id), bars(n), mask(id), transition(id), loop(value),
- * toggleSource(id), search(query),
+ * toggleSource(id), setFolder(id), search(query),
  * chip(word), next(), save(), hide(), play(index), add(index),
  * playSaved(index), remove(index).
  */
@@ -413,6 +478,10 @@ export function wireClipPanel(panel, listen, handlers) {
   for (const button of panel.sourceButtons) {
     listen(button, 'click', () => handlers.toggleSource(button.getAttribute('data-clip-source')));
   }
+  listen(panel.foldersGroup, 'click', (event) => {
+    const id = event.target?.getAttribute?.('data-clip-folder');
+    if (typeof id === 'string') handlers.setFolder(id);
+  });
   listen(panel.searchButton, 'click', () => handlers.search(panel.input.value));
   listen(panel.input, 'keydown', (event) => {
     event.stopPropagation?.();

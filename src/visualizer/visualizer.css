@@ -800,6 +800,7 @@ select.viz-select {
 .viz-clip-hint,
 .viz-clip-status,
 .viz-clip-search-note { white-space: normal; }
+.viz-clip-folders-field[hidden],
 .viz-clip-hint[hidden],
 .viz-clip-status[hidden],
 .viz-clip-search-note[hidden],
@@ -960,6 +961,7 @@ select.viz-select {
 .viz-3d-userpack-note { margin-top: -4px; color: #a7b0bc; }
 /* My 3D Folder's subfolders: a wrapping row of pills like "Search in"; a
    long list of folders scrolls in a few rows of its own. */
+.viz-clip-folders,
 .viz-3d-folders {
   max-height: 104px;
   overflow-x: hidden;
@@ -967,7 +969,18 @@ select.viz-select {
   scrollbar-width: thin;
   padding-right: 2px;
 }
+.viz-btn.viz-clip-folder,
 .viz-btn.viz-3d-folder { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.viz-btn.viz-clip-folder:focus-visible { outline-offset: -2px; }
+.viz-btn.viz-clip-folder[aria-pressed="true"]:focus-visible { outline-color: currentColor; }
+@media (forced-colors: active) {
+  .viz-btn.viz-clip-folder[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+}
 /* The subfolder a model came from, beside its source. */
 .viz-3d-folder-tag {
   flex: 0 1 auto;
@@ -976,7 +989,9 @@ select.viz-select {
   background: rgba(150, 170, 255, 0.14);
   color: #c7d2ff;
 }
-/* Get 3D Packs: the toggle beside Open, and the drawer under that row. */
+/* Shared pack controls for Clip Scenes and 3D Overlays. */
+.viz-clip-search > .viz-3d-packs-toggle { align-self: flex-start; }
+.viz-clip-search .viz-3d-packs-head { flex-wrap: wrap; }
 .viz-btn.viz-3d-packs-toggle[aria-expanded="true"] {
   background: #f1f4f7;
   color: #15161a;

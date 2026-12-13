@@ -171,11 +171,19 @@ vec2 coverUV(vec2 uv) {
   vec2 p = 0.5 + (uv - 0.5) * shown + u_pan * room;
   return 1.0 - abs(1.0 - mod(p, 2.0));
 }
-vec3 frame(sampler2D s, vec2 c) {
-  return texture2D(s, vec2(c.x, 1.0 - c.y)).rgb;
+// Video texels are premultiplied so linear filtering cannot pull hidden RGB
+// into visible edges. Fill uncovered neighbors with the center color.
+vec3 frame(sampler2D s, vec2 c, vec3 fallback) {
+  vec4 sample4 = texture2D(s, vec2(c.x, 1.0 - c.y));
+  return sample4.rgb + fallback * (1.0 - sample4.a);
 }
 float luma(vec3 c) {
   return dot(c, vec3(0.299, 0.587, 0.114));
+}
+float frameMotion(vec2 c, vec3 cur, float coverage) {
+  vec4 prev = texture2D(u_prev, vec2(c.x, 1.0 - c.y));
+  float colorMotion = luma(abs(cur * prev.a - prev.rgb));
+  return max(colorMotion, coverage - prev.a) * (1.0 - u_cut_suppress);
 }
 vec3 palette(float t) {
   return 0.5 + 0.5 * cos(TAU * (t + vec3(0.0, 0.33, 0.67)));
@@ -228,7 +236,11 @@ void main() {
     c = clamp(containP(uv), 0.0, 1.0);
   }
   float edge = fitEdge(uv);
-  vec3 cur = frame(u_tex, c);
+  vec4 cur4 = texture2D(u_tex, vec2(c.x, 1.0 - c.y));
+  float clipAlpha = clamp(cur4.a, 0.0, 1.0);
+  vec3 cur = clamp(cur4.rgb / max(clipAlpha, 0.0001), 0.0, 1.0);
+  // Style straight colors, then apply coverage to the compositing weight.
+  edge *= clipAlpha;
   float l = luma(cur);
   vec3 col = cur;
   if (style < 0.5) {
@@ -237,14 +249,14 @@ void main() {
     col *= mix(vec3(1.0), palette(u_trip + l * 0.3), 0.16 + 0.1 * u_audio.x);
   } else if (style < 1.5) {
     vec2 px = 1.5 / max(u_video_res, vec2(1.0));
-    float tl = luma(frame(u_tex, c + vec2(-px.x, px.y)));
-    float tm = luma(frame(u_tex, c + vec2(0.0, px.y)));
-    float tr = luma(frame(u_tex, c + vec2(px.x, px.y)));
-    float ml = luma(frame(u_tex, c + vec2(-px.x, 0.0)));
-    float mr = luma(frame(u_tex, c + vec2(px.x, 0.0)));
-    float bl = luma(frame(u_tex, c + vec2(-px.x, -px.y)));
-    float bm = luma(frame(u_tex, c + vec2(0.0, -px.y)));
-    float br = luma(frame(u_tex, c + vec2(px.x, -px.y)));
+    float tl = luma(frame(u_tex, c + vec2(-px.x, px.y), cur));
+    float tm = luma(frame(u_tex, c + vec2(0.0, px.y), cur));
+    float tr = luma(frame(u_tex, c + vec2(px.x, px.y), cur));
+    float ml = luma(frame(u_tex, c + vec2(-px.x, 0.0), cur));
+    float mr = luma(frame(u_tex, c + vec2(px.x, 0.0), cur));
+    float bl = luma(frame(u_tex, c + vec2(-px.x, -px.y), cur));
+    float bm = luma(frame(u_tex, c + vec2(0.0, -px.y), cur));
+    float br = luma(frame(u_tex, c + vec2(px.x, -px.y), cur));
     float gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
     float gy = -tl - 2.0 * tm - tr + bl + 2.0 * bm + br;
     float e = smoothstep(0.08, 0.6, length(vec2(gx, gy)));
@@ -255,14 +267,13 @@ void main() {
     col = palette(l * 0.9 + u_trip + u_audio.x * 0.15);
     col *= 0.15 + 0.85 * smoothstep(0.02, 0.25, l);
   } else if (style < 3.5) {
-    vec3 prev = frame(u_prev, c);
-    float m = luma(abs(cur - prev)) * 6.0 * (1.0 - u_cut_suppress);
+    float m = frameMotion(c, cur, clipAlpha) * 6.0;
     vec3 glow = palette(u_trip + m * 0.3 + u_time * 0.02) * clamp(m, 0.0, 1.5);
     vec3 shade = vec3(l * 0.2) * palette(u_trip + 0.6);
     col = shade + glow * (1.0 + 0.5 * u_audio.z);
   } else if (style < 4.5) {
     float split = 0.0015 + 0.004 * u_beat.x;
-    vec3 rgb = vec3(frame(u_tex, c + vec2(split, 0.0)).r, cur.g, frame(u_tex, c - vec2(split, 0.0)).b);
+    vec3 rgb = vec3(frame(u_tex, c + vec2(split, 0.0), cur).r, cur.g, frame(u_tex, c - vec2(split, 0.0), cur).b);
     rgb = saturate3(rgb, 1.3);
     rgb = floor(rgb * 5.0 + 0.5) / 5.0;
     rgb *= mix(vec3(1.0), palette(u_trip + 0.2), 0.2);
@@ -274,8 +285,7 @@ void main() {
   } else {
     // Frame-Diff Neon: only what moves glows; still backgrounds, letterbox
     // bars and title cards go to black.
-    vec3 prev = frame(u_prev, c);
-    float diff = luma(abs(cur - prev)) * 3.0 * (1.0 - u_cut_suppress);
+    float diff = frameMotion(c, cur, clipAlpha) * 3.0;
     float gate = smoothstep(0.05, 0.28, diff);
     vec3 neon = palette(u_trip + l * 0.4 + u_time * 0.025);
     col = neon * gate * (0.85 + 0.45 * u_audio.y + 0.35 * u_audio.z + 0.3 * u_beat.x);
@@ -301,11 +311,10 @@ void main() {
     if (u_mask_mode > 0.5) {
       // Video as Silhouette Mask: the scene shows only inside the clip's
       // lit (1), moving (2) or dark (3) shapes, with a soft glowing rim.
-      vec3 prevM = frame(u_prev, c);
       float lumaMask = smoothstep(0.18, 0.72, luma(cur));
       float mask = lumaMask;
       if (u_mask_mode > 1.5 && u_mask_mode < 2.5) {
-        mask = smoothstep(0.05, 0.30, luma(abs(cur - prevM)) * 4.5 * (1.0 - u_cut_suppress));
+        mask = smoothstep(0.05, 0.30, frameMotion(c, cur, clipAlpha) * 4.5);
       } else if (u_mask_mode > 2.5) {
         mask = 1.0 - lumaMask;
       }
@@ -430,9 +439,11 @@ export function createClipRenderer({ gl, mode = 'webgl' } = {}) {
     gl.activeTexture(gl.TEXTURE0);
     // DOM uploads are top-down. The shader owns the single vertical flip.
     const flipped = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+    const premultiplied = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL);
     try {
       gl.bindTexture(gl.TEXTURE_2D, curTex);
       if (flipped) gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      if (!premultiplied) gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
     } catch (_) {
       // Swapped back: the last good frame stays current.
@@ -441,6 +452,7 @@ export function createClipRenderer({ gl, mode = 'webgl' } = {}) {
       stats.failedUploads += 1;
       return hasFrame && video === uploadedVideo;
     } finally {
+      if (!premultiplied) gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       if (flipped) gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     }
     if (video !== uploadedVideo) {

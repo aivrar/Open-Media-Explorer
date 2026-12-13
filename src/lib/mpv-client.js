@@ -75,7 +75,8 @@ function createLane(delayMs) {
         flush(gen);
         return;
       }
-      if (inflight) return;
+      // Start the coalescing window even while the previous write is in
+      // flight. Its completion must not flush a fresh repeat prematurely.
       if (timer) return;
       timer = setTimeout(() => {
         timer = 0;

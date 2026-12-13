@@ -1,7 +1,7 @@
 export const CLIP_QUICK_CHIPS = Object.freeze(['Cartoons', 'Dance', 'Space', 'Retro', 'Sci-Fi', 'Noir', 'Nature', 'Abstract']);
 export const CLIP_SOURCE_CHOICES = Object.freeze([
   ['all', 'All sources'], ['internet-archive', 'Internet Archive'], ['nasa', 'NASA'], ['wikimedia', 'Wikimedia'],
-  ['peertube', 'PeerTube'], ['computer', 'Computer'],
+  ['peertube', 'PeerTube'], ['computer', 'Computer'], ['builtin', 'Built-in'], ['folder', 'My Clips Folder'],
 ]);
 export const CLIP_SOURCE_LABELS = Object.freeze(Object.fromEntries(CLIP_SOURCE_CHOICES));
 

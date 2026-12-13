@@ -1122,13 +1122,7 @@ export function renderComputer(host, {
         if (deleteComputerSessionPlaylist(playlist.id)) sectionScroll.delete(`playlist:${playlist.id}`);
       },
       onRemove(playlist, entry) {
-        const token = `playlist:${playlist.id}`;
-        const key = entry?.playlistKey;
-        if (key && selection.has(key, token)) {
-          removeComputerSessionPlaylistItems(playlist.id, selection.keys());
-          return;
-        }
-        removeComputerSessionPlaylistItem(playlist.id, key);
+        removeComputerSessionPlaylistItem(playlist.id, entry.playlistKey);
       },
       onRemoveSelected(playlist) {
         const token = `playlist:${playlist.id}`;

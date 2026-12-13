@@ -16,7 +16,7 @@
  * network.
  */
 
-import { expireMedia, registerMedia } from '../lib/capture-client.js';
+import { controlRequest, expireMedia, registerMedia } from '../lib/capture-client.js';
 import {
   computerHlsToken, computerMediaToken, loadComputerLibrary, openComputerMedia,
   releaseComputerHls, releaseComputerMedia,
@@ -26,7 +26,7 @@ import { VISUALIZER_CLIP_SOURCE_IDS } from '../lib/visualizer-settings.js';
 
 export { CLIP_QUICK_CHIPS, CLIP_SOURCE_CHOICES, CLIP_SOURCE_LABELS, compactClip } from './clip-cards.js';
 /** The sources 'all' asks at once (PeerTube only when chosen: it is slow
- *  and mostly answers with streams; Computer only when chosen, so personal
+ *  and mostly answers with streams; local sources only when chosen, so personal
  *  files never turn up under All sources). */
 export const CLIP_ALL_SOURCES = Object.freeze(['internet-archive', 'nasa', 'wikimedia']);
 /** What each source is asked for when the search box is empty. */
@@ -37,6 +37,8 @@ export const CLIP_DEFAULT_QUERIES = Object.freeze({
   peertube: 'animation',
 });
 const PLAYABLE_EXTS = Object.freeze(['mp4', 'm4v', 'webm']);
+const FOLDER_MEDIA = /^\/api\/v1\/clips\/media\/([0-9a-f]{64})$/;
+const BUILTIN_MEDIA = /^\/api\/v1\/clips-packs\/media\/([0-9a-f]{64})$/;
 const ID_MAX = 180;
 const TITLE_MAX = 160;
 
@@ -48,11 +50,11 @@ function extensionOf(url) {
 }
 
 /** A URL a muted <video> can play as a clip: an MP4, M4V or WebM file, or a
- *  file served by the Computer route. Ogg, AVI, MKV, MPEG, HLS and DASH are
+ *  file served by a local media route. Ogg, AVI, MKV, MPEG, HLS and DASH are
  *  refused. */
 export function isPlayableClipUrl(url) {
   if (typeof url !== 'string' || !url) return false;
-  if (computerMediaToken(url)) return true;
+  if (computerMediaToken(url) || FOLDER_MEDIA.test(url) || BUILTIN_MEDIA.test(url)) return true;
   if (!/^https?:\/\//i.test(url)) return false;
   return PLAYABLE_EXTS.includes(extensionOf(url));
 }
@@ -109,10 +111,59 @@ export function clipFromComputerEntry(entry, query = '') {
   };
 }
 
+export const loadClipManifest = ({ signal } = {}) => controlRequest('/api/v1/clips/manifest', { signal });
+
+export const loadBuiltinClipManifest = ({ signal } = {}) => controlRequest('/api/v1/clips-packs/manifest', { signal });
+
+function openBuiltinMedia(id, options) {
+  return controlRequest('/api/v1/clips-packs/play', { ...options, method: 'POST', body: { id }, ownConnection: true });
+}
+
+export function releaseBuiltinMedia(token) {
+  return controlRequest('/api/v1/clips-packs/release', {
+    method: 'POST', body: { token }, keepalive: true, ownConnection: true,
+  });
+}
+
+function openFolderMedia(id, options) {
+  return controlRequest('/api/v1/clips/play', { ...options, method: 'POST', body: { id }, ownConnection: true });
+}
+
+export function releaseFolderMedia(token) {
+  return controlRequest('/api/v1/clips/release', {
+    method: 'POST', body: { token }, keepalive: true, ownConnection: true,
+  });
+}
+
+function folderClips(manifest, folder, query, source) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const out = [];
+  for (const entry of manifest.clips) {
+    if (folder && entry.folder?.toLowerCase() !== folder.toLowerCase()) continue;
+    const { file, title } = entry;
+    if (!file || !PLAYABLE_EXTS.includes(extensionOf(file))) continue;
+    const id = source + ':' + file;
+    if (entry.id !== (source === 'builtin' ? file : id)) continue;
+    if (words.length) {
+      const fields = [title, entry.folder, file, ...(entry.tags || [])].join('\n').toLowerCase();
+      if (!words.every((word) => fields.includes(word))) continue;
+    }
+    out.push({ id, source, title: title || file, url: '', identifier: file, thumb: '', rawItem: entry });
+  }
+  if (!query) shuffleInPlace(out);
+  return out;
+}
+
 function withDefaults(deps = {}) {
   return {
     loadAdapter,
     loadComputerLibrary,
+    loadClipManifest,
+    loadBuiltinClipManifest,
+    openBuiltinMedia,
+    releaseBuiltinMedia,
+    openFolderMedia,
+    releaseFolderMedia,
     openComputerMedia,
     registerMedia,
     expireMedia,
@@ -123,7 +174,11 @@ function withDefaults(deps = {}) {
 }
 
 /** One source's clips (an array of cards; throws on failure). */
-async function searchOne(source, query, limit, signal, deps) {
+async function searchOne(source, query, limit, signal, deps, folder) {
+  if (source === 'folder' || source === 'builtin') {
+    const load = source === 'builtin' ? deps.loadBuiltinClipManifest : deps.loadClipManifest;
+    return folderClips(await load({ signal }), folder, query, source);
+  }
   if (source === 'computer') {
     const { items } = await deps.loadComputerLibrary(undefined, { signal });
     const out = [];
@@ -203,14 +258,14 @@ export function clipSearchSources(sources, source = 'all') {
  * every source did).
  */
 export async function searchClips({
-  sources: chosen, source = 'all', query = '', hidden = [], limit = 24, signal, deps,
+  sources: chosen, source = 'all', query = '', folder = '', hidden = [], limit = 24, signal, deps,
 } = {}) {
   const tools = withDefaults(deps);
   const q = String(query || '').trim().slice(0, 120);
   const most = Math.max(1, Math.min(60, Number(limit) || 24));
   const sources = clipSearchSources(chosen, source);
   if (signal?.aborted) throw abortError();
-  const results = await Promise.allSettled(sources.map((id) => searchOne(id, q, most, signal, tools)));
+  const results = await Promise.allSettled(sources.map((id) => searchOne(id, q, most, signal, tools, folder)));
   if (signal?.aborted) throw abortError();
   const lists = results.map((result) => (result.status === 'fulfilled' ? result.value : []));
   if (results.every((result) => result.status === 'rejected')) {
@@ -261,7 +316,7 @@ function copyItem(item) {
 
 /**
  * A same-origin URL for clip `clip`: { url, sameOrigin: true, mediaId,
- * computerToken }. mediaId (relay) or computerToken (Computer route) is
+ * computerToken, folderToken, builtinToken }. The relay id or the local media token is
  * what must be given back when the clip is done with (clip-decks.js).
  * Throws an Error with a plain message when the clip has no MP4 or WebM
  * file, or the relay cannot be reached.
@@ -274,6 +329,20 @@ export async function resolveClipStream(clip, { signal, deps } = {}) {
   // the control session is acquired.
   const allocation = { beforeSend: () => signal?.throwIfAborted() };
   signal?.throwIfAborted();
+  if (clip.source === 'folder' || clip.source === 'builtin') {
+    const builtin = clip.source === 'builtin';
+    const open = builtin ? tools.openBuiltinMedia : tools.openFolderMedia;
+    const release = builtin ? tools.releaseBuiltinMedia : tools.releaseFolderMedia;
+    const id = builtin ? clip.id.replace(/^builtin:/, '') : clip.id;
+    const url = (await open(id, allocation))?.url;
+    const token = typeof url === 'string' && (builtin ? BUILTIN_MEDIA : FOLDER_MEDIA).exec(url)?.[1];
+    if (signal?.aborted || !token) {
+      if (token) void release(token).catch(() => {});
+      signal?.throwIfAborted();
+      throw new Error('This file cannot be played as a clip.');
+    }
+    return { url, sameOrigin: true, mediaId: null, computerToken: null, [builtin ? 'builtinToken' : 'folderToken']: token };
+  }
   if (clip.source === 'computer') {
     const opened = await tools.openComputerMedia(clip.identifier || clip.id.replace(/^computer:/, ''), allocation);
     const url = opened?.url;

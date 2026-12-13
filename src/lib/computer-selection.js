@@ -64,16 +64,8 @@ export function createComputerSelection() {
           selected.add(key);
           remember(key);
         }
-        anchor = key;
+        anchor = selected.size ? key : null;
       }
-      notify();
-    },
-    anchorAt(token, key) {
-      listId = token;
-      anchor = key;
-      if (!selected.size) return;
-      selected.clear();
-      itemMap.clear();
       notify();
     },
     clear() {

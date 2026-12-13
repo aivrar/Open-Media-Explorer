@@ -4,6 +4,26 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.53 (2026-12-13)
+
+**Built-in Clip Packs, My Clips Folder & VP9 Alpha transparency:** Visualizer
+Clip Scenes adds downloadable SHA-256-verified **Built-in** Clip Packs
+(**Get Clip Packs**, 12 themed genre bundles with 299 clips from the
+`clips-packs` release), a local **My Clips Folder**
+(`WorldMediaWindows-data/clips/`), clickable music-type folder pills across
+both sources, and real VP9 Alpha transparent `.webm` video overlays over any
+live visualizer scene. Five new TRELLIS.2 sculpted AAA 3D model packs (74
+models) were also added to `models3d-packs`.
+
+**Safe Favorites/Playlist multi-select & local video scrubbing (Issue #10):**
+Favorites and Playlists now display **Remove selected (N)** (including `(1)`),
+label whole-playlist removal **Remove playlist** (disabled while tracks are
+selected), and keep Ctrl/Shift selection explicit. Local videos support
+press-and-hold keyboard Arrow scrubbing (`5 s` steps, `1 s` with Shift) across
+both MPV and HTML5 playback, and clicking the MPV seek bar now commits cleanly
+once without a 0.5-second jump-back.
+[Release notes](../RELEASE_NOTES_0.2.53.md)
+
 ## v0.2.52 (2026-12-12)
 
 **MPV across all tabs and EQ fix (Issue #10):** Embedded MPV local video now

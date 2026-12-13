@@ -156,6 +156,9 @@ serial('seek calls collapse to the latest position and stop drops a pending seek
   releaseFirst();
   await first;
   await second;
+  await new Promise(setImmediate);
+  assert.equal(sent.length, 1, 'an in-flight completion cannot bypass the repeat window');
+  t.mock.timers.tick(MPV_SEEK_DELAY_MS);
   await during;
   assert.deepEqual(sent.map((body) => body.seconds), [25, 40]);
 
@@ -244,6 +247,118 @@ serial('Escape exits native dock fullscreen and EOF clears the bookmark and adva
     await new Promise(resolve => setImmediate(resolve));
   }
   assert.deepEqual(events, ['exit', 'clear', 'advance']);
+});
+
+serial('held dock arrows accumulate across slow commands and stale polls without replaying toggles', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  resetMpvPlaybackForTests();
+  const doc = new EventTarget();
+  const previous = globalThis.document;
+  globalThis.document = doc;
+  t.after(() => {
+    resetMpvPlaybackForTests();
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  });
+  const dock = { id: 'video-dock' };
+  const key = (key, options = {}, target = dock) => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key, ...options });
+    Object.defineProperty(event, 'target', { value: target });
+    doc.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const tick = async ms => {
+    t.mock.timers.tick(ms);
+    await new Promise(setImmediate);
+  };
+  let position = 30;
+  const first = Promise.withResolvers();
+  const seeks = [];
+  const saved = [];
+  let rejectSeek = false;
+  const togglePlay = t.mock.fn();
+  const { fetchImpl } = installFetch(t, (path, body) => {
+    if (body?.action === 'seek') {
+      seeks.push(body.seconds);
+      if (seeks.length === 1) return first.promise;
+      if (rejectSeek) return envelope(409, null, { code: 'MPV_SEEK_FAILED', message: 'Failed' });
+    }
+    return envelope(200, { running: true, position, duration: 90, paused: false });
+  });
+  t.mock.method(globalThis, 'fetch', fetchImpl);
+  bindMpvPlayback({ togglePlay });
+  await beginMpvPlayback({ payload: { item_id: HEX }, resume: { save: media => saved.push(media.currentTime) } });
+  assert.ok(key(' '));
+  key(' ', { repeat: true });
+  assert.equal(togglePlay.mock.callCount(), 1);
+  assert.equal(key('ArrowRight', { ctrlKey: true }), false);
+  assert.equal(key('ArrowRight', {}, { tagName: 'INPUT' }), false);
+  assert.equal(key('ArrowRight', { repeat: true }, { tagName: 'TEXTAREA' }), false);
+  assert.equal(key('ArrowRight', {}, { ...dock, isContentEditable: true }), false);
+  assert.ok(key('ArrowRight'));
+  await tick(0);
+  for (let i = 0; i < 4; i++) assert.ok(key('ArrowRight', { repeat: true }));
+  await tick(250);
+  assert.deepEqual(seeks, [35]);
+  assert.equal(getMpvSnapshot().position, 55);
+  assert.deepEqual(saved, []);
+  key('ArrowLeft', { repeat: true, shiftKey: true });
+  first.resolve(envelope(200, { position: 30 }));
+  await tick(80);
+  assert.deepEqual(seeks, [35, 54]);
+  await tick(170);
+  assert.equal(getMpvSnapshot().position, 54, 'old native time-pos cannot undo the seek');
+  assert.deepEqual(saved, []);
+  key('ArrowLeft', { repeat: true });
+  key('ArrowLeft', { repeat: true });
+  await tick(79);
+  assert.deepEqual(seeks, [35, 54]);
+  await tick(1);
+  assert.deepEqual(seeks, [35, 54, 44]);
+  position = 44.125;
+  await tick(170);
+  assert.equal(getMpvSnapshot().position, 44.125);
+  assert.deepEqual(saved, [44.125]);
+  position = 48;
+  await tick(250);
+  assert.equal(getMpvSnapshot().position, 48, 'normal polling resumes after confirmation');
+  for (let i = 0; i < 15; i++) key('ArrowLeft', { repeat: true });
+  await tick(80);
+  assert.deepEqual(seeks, [35, 54, 44, 0]);
+  await tick(1600);
+  assert.equal(getMpvSnapshot().position, 48, 'failed convergence cannot lock the clock indefinitely');
+  rejectSeek = true;
+  key('ArrowRight');
+  assert.equal(getMpvSnapshot().position, 53);
+  await tick(0);
+  assert.equal(getMpvSnapshot().position, 48, 'errors restore the last observed position');
+  rejectSeek = false;
+  key('ArrowRight');
+  await tick(0);
+  assert.deepEqual(seeks.slice(-2), [53, 53]);
+});
+
+serial('a poll already in flight cannot settle a newer seek or advance on stale EOF', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  resetMpvPlaybackForTests();
+  t.after(resetMpvPlaybackForTests);
+  const poll = Promise.withResolvers();
+  const onEof = t.mock.fn();
+  const { fetchImpl } = installFetch(t, path => path.endsWith('/status') ? poll.promise
+    : envelope(200, { running: true, position: 90, duration: 100 }));
+  t.mock.method(globalThis, 'fetch', fetchImpl);
+  bindMpvPlayback({ onEof });
+  await beginMpvPlayback({ payload: { item_id: HEX } });
+  t.mock.timers.tick(250);
+  await new Promise(setImmediate);
+  await seekMpvPlayback(10, { immediate: true });
+  poll.resolve(envelope(200, { running: true, position: 100, duration: 100, eof: true }));
+  await new Promise(setImmediate);
+  assert.equal(onEof.mock.callCount(), 0);
+  assert.equal(getMpvSnapshot().position, 10);
+  assert.equal(getMpvSnapshot().eof, false);
+  await beginMpvPlayback({ payload: { item_id: 'b'.repeat(24) } });
+  assert.equal(getMpvSnapshot().position, 90);
 });
 
 serial('bounds calls collapse to one flat control body', async (t) => {

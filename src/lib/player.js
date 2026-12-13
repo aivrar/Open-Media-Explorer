@@ -45,11 +45,12 @@ import {
   isBrowserPlayingAudio, isWebBookmarkItem, openInBrowser, pauseBrowserMedia, seekBrowserMedia,
   syncBrowserEq, syncBrowserVolume, toggleBrowserPlay,
 } from './browser-client.js';
+import { isVideoSeekKey, seekKeyTarget } from './seek-keys.js';
 import { decideEmbeddedMpv, embeddedMpvDecision } from './mpv-client.js';
 import {
   beginMpvPlayback, bindMpvPlayback, controlMpvPlayback, endMpvScrub, getMpvScrubPosition,
   getMpvSnapshot, isMpvPlaybackActive, isMpvScrubbing, mpvLoadIsLive, noteMpvScrub, releaseMpvPlayback,
-  seekMpvPlayback, syncMpvSurface,
+  seekMpvByKey, seekMpvPlayback, syncMpvSurface,
 } from './mpv-playback.js';
 import { FAVORITE_GROUPS_EVENT } from './favorite-groups.js';
 import { toggleCategoryMenu } from '../modes/library/card-category.js';
@@ -678,6 +679,12 @@ function onCommercialEscape(event) {
   setCommercial(false);
 }
 
+function suppressTransportRepeat(event) {
+  if (event.repeat && (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar')) {
+    event.preventDefault();
+  }
+}
+
 function bindVideoDock() {
   unbindVideoDock?.();
   const dock = $('video-dock');
@@ -688,8 +695,10 @@ function bindVideoDock() {
   videoVeil = createVideoVeil({ dock, video: elements.video });
   const doc = document;
   dock?.setAttribute?.('tabindex', '-1');
+  const fullscreenButton = $('video-fullscreen-btn');
+  fullscreenButton?.addEventListener('keydown', suppressTransportRepeat);
   dockFullscreen = bindDockFullscreen({
-    dock, doc, button: $('video-fullscreen-btn'), video: elements.video, onChange: () => {
+    dock, doc, button: fullscreenButton, video: elements.video, onChange: () => {
       syncCommercialButton();
       if (isMpvPlaybackActive()) void syncMpvSurface({ immediate: true });
     },
@@ -700,11 +709,21 @@ function bindVideoDock() {
   const onRestore = () => setCommercial(false);
   button?.addEventListener('click', toggleCommercial);
   restore?.addEventListener('click', onRestore);
+  const onVideoSeek = (event) => {
+    if (computerPlayback?.kind !== 'video' || getActiveEl() !== elements.video) return;
+    if (event.target === elements.video && !event.target.isContentEditable) suppressTransportRepeat(event);
+    if (!isVideoSeekKey(event) || higherLayerOpen()) return;
+    const target = seekKeyTarget(event, computerPosition(elements.video), computerDuration(elements.video));
+    if (target != null) seekFromControls(elements.video, target);
+  };
+  doc.addEventListener?.('keydown', onVideoSeek);
   doc.addEventListener?.('keydown', onCommercialEscape);
   unbindVideoDock = () => {
     fullscreen.destroy();
+    fullscreenButton?.removeEventListener('keydown', suppressTransportRepeat);
     button?.removeEventListener('click', toggleCommercial);
     restore?.removeEventListener('click', onRestore);
+    doc.removeEventListener?.('keydown', onVideoSeek);
     doc.removeEventListener?.('keydown', onCommercialEscape);
   };
   syncCommercialButton();
@@ -3659,9 +3678,7 @@ export function seekToPosition(seconds) {
   const target = Number(seconds);
   if (!Number.isFinite(target) || target < 0) return false;
   if (isMpvPlaybackActive()) {
-    noteMpvScrub(target);
-    void endMpvScrub(target);
-    syncMpvPlaybackUi();
+    void seekMpvPlayback(target, { immediate: true });
     return true;
   }
   if (!currentItem && isBrowserLeadingBar()) {
@@ -3756,6 +3773,9 @@ let unbindShuffleClick = null;
 let unsubscribeShuffle = null;
 
 function bindControls() {
+  for (const button of [elements.play, elements.mute, elements.previousPart, elements.nextPart]) {
+    button?.addEventListener('keydown', suppressTransportRepeat);
+  }
   unbindShuffleClick?.();
   unbindShuffleClick = null;
   if (elements.shuffle) {
@@ -3791,15 +3811,13 @@ function bindControls() {
         const steps = chapterSteps(chapters, position);
         const target = offset < 0 ? steps.previous : steps.next;
         if (target != null) {
-          void endMpvScrub(target);
-          syncPartControls();
+          void seekMpvPlayback(target, { immediate: true });
         }
         return;
       }
       const start = currentItem._extra?.computer?.cueStart ?? 0;
       if (offset < 0 && position - start > 3) {
-        void endMpvScrub(start);
-        syncPartControls();
+        void seekMpvPlayback(start, { immediate: true });
         return;
       }
       moveComputerQueue(offset)?.catch(() => {});
@@ -3877,7 +3895,7 @@ function bindControls() {
   playerWaveform = createPlayerWaveform({ canvas: elements.waveform, seek: elements.seek });
   elements.seek.addEventListener('keydown', event => {
     if (isMpvPlaybackActive()) {
-      seekArrowKey(event, getMpvSnapshot()?.position);
+      if (!elements.seek.disabled) seekMpvByKey(event);
       return;
     }
     const el = getActiveEl();
@@ -3891,6 +3909,11 @@ function bindControls() {
   let waveformPointerId = null;
   let waveformLastX = null;
   let waveformLastSnappedTime = null;
+  let mpvPointer = null;
+  const clearMpvPointer = () => {
+    mpvPointer?.unlisten();
+    mpvPointer = null;
+  };
   // One click-drag on the bar: where it started, and where the playhead
   // should land when the button is let go. A press seeks at once; moving
   // only previews (waveform, slider and clock), so a drag makes no
@@ -3956,6 +3979,21 @@ function bindControls() {
   };
   elements.seek.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || e.isPrimary === false || elements.seek.disabled) return;
+    if (isMpvPlaybackActive()) {
+      clearMpvPointer();
+      const doc = elements.seek.ownerDocument;
+      const release = (event) => finishSeek(event);
+      doc?.addEventListener?.('pointerup', release, true);
+      doc?.addEventListener?.('pointercancel', release, true);
+      mpvPointer = {
+        id: e.pointerId,
+        unlisten: () => {
+          doc?.removeEventListener?.('pointerup', release, true);
+          doc?.removeEventListener?.('pointercancel', release, true);
+        },
+      };
+      return;
+    }
     if (!elements.seek.classList.contains('is-waveform')) {
       // The plain slider drags natively; its moves arrive as 'input'.
       const el = getActiveEl();
@@ -3984,9 +4022,9 @@ function bindControls() {
     if (waveformPointerId !== null) return;
     if (isMpvPlaybackActive()) {
       const target = +e.target.value;
+      // Native range input previews. Only the first finish event consumes it.
       noteMpvScrub(target);
       setClockText(elements.time, fmtTime(target));
-      void seekMpvPlayback(target);
       return;
     }
     const el = getActiveEl();
@@ -4028,8 +4066,9 @@ function bindControls() {
   };
   const finishSeek = (e) => {
     if (isMpvPlaybackActive()) {
-      void endMpvScrub(Number(elements.seek.value));
-      syncMpvPlaybackUi();
+      if (mpvPointer?.id != null && e?.pointerId != null && e.pointerId !== mpvPointer.id) return;
+      clearMpvPointer();
+      endMpvScrub(e?.type === 'pointercancel');
       return;
     }
     if (waveformPointerId !== null && e?.pointerId != null && e.pointerId !== waveformPointerId) return;
@@ -4053,6 +4092,8 @@ function bindControls() {
     if (elements.video) elements.video.__seeking = false;
   };
   cancelBarScrub = () => {
+    clearMpvPointer();
+    endMpvScrub(true);
     finishBarScrub(false);
     releaseWaveformPointer();
     if (elements.audio) elements.audio.__seeking = false;

@@ -60,9 +60,21 @@ export function lumaGrid(data, width = PROBE_WIDTH, height = PROBE_HEIGHT) {
   const count = Math.min(grid.length, Math.floor((data?.length || 0) / 4));
   for (let index = 0; index < count; index += 1) {
     const at = index * 4;
-    grid[index] = (0.299 * data[at] + 0.587 * data[at + 1] + 0.114 * data[at + 2]) / 255;
+    grid[index] = (0.299 * data[at] + 0.587 * data[at + 1] + 0.114 * data[at + 2]) / 255 * (data[at + 3] / 255);
   }
   return grid;
+}
+
+/** Ignore empty frames and measure the brightness of the visible pixels. */
+export function visibleLuma(data) {
+  const grid = lumaGrid(data);
+  let sum = 0;
+  let coverage = 0;
+  for (let index = 0; index < grid.length; index += 1) {
+    sum += grid[index];
+    coverage += data[index * 4 + 3] / 255;
+  }
+  return coverage >= grid.length * 0.01 ? sum / coverage : Number.NaN;
 }
 
 /** Mean brightness, contrast (mean distance from it) and motion (mean
@@ -101,12 +113,12 @@ export function probePasses(metrics) {
 /** How good a failed probe still is (the best one is used after the last try). */
 function probeScore(metrics) {
   const inRange = metrics.meanLuma >= PROBE_PASS.lumaMin && metrics.meanLuma <= PROBE_PASS.lumaMax ? 1 : 0;
-  return inRange + metrics.contrast * 4 + metrics.motion * 20;
+  return inRange + metrics.contrast * 4 + metrics.motion * 20 + (metrics.cutout ? 1 : 0);
 }
 
 /** Completely black (or a flat gray card): never shown. */
 function probeBlank(metrics) {
-  return metrics.meanLuma < 0.008 && metrics.contrast < 0.003;
+  return !metrics.cutout && metrics.meanLuma < 0.008 && metrics.contrast < 0.003;
 }
 
 function sleep(ms, signal, timers) {
@@ -161,7 +173,7 @@ function createScratch(doc) {
   let canvas = null;
   let context = null;
   return {
-    /** The brightness grid of `video`'s frame now. Throws when the canvas
+    /** The RGBA pixels of `video`'s frame now. Throws when the canvas
      *  cannot be read (a tainted canvas) or made. */
     read(video) {
       if (!canvas) {
@@ -173,8 +185,10 @@ function createScratch(doc) {
         }
       }
       if (!context) throw new Error('No canvas to read the clip with.');
+      // Replace every pixel, including transparent areas of the new frame.
+      context.globalCompositeOperation = 'copy';
       context.drawImage(video, 0, 0, PROBE_WIDTH, PROBE_HEIGHT);
-      return lumaGrid(context.getImageData(0, 0, PROBE_WIDTH, PROBE_HEIGHT).data);
+      return context.getImageData(0, 0, PROBE_WIDTH, PROBE_HEIGHT).data;
     },
     release() {
       if (canvas) { canvas.width = 0; canvas.height = 0; }
@@ -187,10 +201,12 @@ function createScratch(doc) {
 /**
  * @param {object} options
  * @param {Document} options.doc
- * @param {(clip, { signal }) => Promise<{ url, mediaId, computerToken }>} options.resolveStream
+ * @param {(clip, { signal }) => Promise<{ url, mediaId, computerToken, folderToken, builtinToken }>} options.resolveStream
  *        clip-search.js resolveClipStream
  * @param {(mediaId, grace) => Promise} [options.expireMedia]  gives a relay registration back
  * @param {(token) => Promise} [options.releaseComputer]  gives a Computer file back
+ * @param {(token) => Promise} [options.releaseBuiltin]  releases a Built-in clip URL
+ * @param {(token) => Promise} [options.releaseFolder]  releases a My Clips Folder URL
  * @param {(text) => void} [options.onStatus]
  * @param {(clip) => void} [options.onClipActive]  a clip became deck A
  * @param {{ setTimeout, clearTimeout, now }} [options.timers]
@@ -203,6 +219,8 @@ export function createClipDecks({
   resolveStream,
   expireMedia = null,
   releaseComputer = null,
+  releaseFolder = null,
+  releaseBuiltin = null,
   onStatus = () => {},
   onClipActive = () => {},
   timers = {},
@@ -269,6 +287,8 @@ export function createClipDecks({
   function release(handle) {
     if (!handle) return;
     if (handle.mediaId && expireMedia) Promise.resolve().then(() => expireMedia(handle.mediaId, 0)).catch(() => {});
+    if (handle.builtinToken && releaseBuiltin) Promise.resolve().then(() => releaseBuiltin(handle.builtinToken)).catch(() => {});
+    if (handle.folderToken && releaseFolder) Promise.resolve().then(() => releaseFolder(handle.folderToken)).catch(() => {});
     if (handle.computerToken && releaseComputer) Promise.resolve().then(() => releaseComputer(handle.computerToken)).catch(() => {});
   }
 
@@ -298,6 +318,7 @@ export function createClipDecks({
   function clear(deck) {
     deck.abort?.abort();
     deck.abort = null;
+    deck.ready = false;
     unwatch(deck);
     const video = deck.video;
     if (video) {
@@ -310,7 +331,6 @@ export function createClipDecks({
     release(deck.handle);
     deck.handle = null;
     deck.clip = null;
-    deck.ready = false;
     deck.lastTime = Number.NaN;
     deck.callbackAt = -Infinity;
     deck.anchor = Number.NaN;
@@ -321,10 +341,22 @@ export function createClipDecks({
     // Let the off-page decoder paint the seeked frame before frame 1 is read
     // (otherwise it can come back as an all-zero black canvas).
     await sleep(140, signal, clock);
-    const before = scratch.read(video);
+    const before = lumaGrid(scratch.read(video));
     await sleep(PROBE_WAIT_MS, signal, clock);
     const after = scratch.read(video);
-    return measureFrames(before, after);
+    const metrics = measureFrames(before, lumaGrid(after));
+    if (probeBlank(metrics)) {
+      // An all-black dancer on transparent video still has a visible shape.
+      // Fully transparent frames and solid black frames remain blank.
+      let low = 255;
+      let high = 0;
+      for (let i = 3; i < after.length; i += 4) {
+        low = Math.min(low, after[i]);
+        high = Math.max(high, after[i]);
+      }
+      metrics.cutout = high - low > 32;
+    }
+    return metrics;
   }
 
   async function seek(video, at, signal) {
@@ -557,10 +589,7 @@ export function createClipDecks({
       if (now - lumaAt < LUMA_SAMPLE_MS) return luma;
       lumaAt = now;
       try {
-        const grid = scratch.read(video);
-        let sum = 0;
-        for (let index = 0; index < grid.length; index += 1) sum += grid[index];
-        luma = sum / grid.length;
+        luma = visibleLuma(scratch.read(video));
       } catch (_) {
         luma = Number.NaN;
       }
