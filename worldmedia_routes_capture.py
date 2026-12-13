@@ -19,7 +19,10 @@ def handle_get(handler, server, path: str, query: str):
     if path in {"/api/v1/jobs/download", "/api/v1/jobs/record"}:
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
     if path == "/api/v1/jobs":
-        return handler._send_api_success({"jobs": server.JOB_REGISTRY.snapshots()})
+        return handler._send_api_success({
+            "jobs": server.JOB_REGISTRY.snapshots(),
+            "recording_limit": server.JOB_REGISTRY.max_recordings,
+        })
     if path.startswith("/api/v1/jobs/"):
         if path.endswith("/stop") or path.endswith("/cancel"):
             raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "POST is required.")
@@ -59,7 +62,7 @@ def handle_post(handler, server, path: str, body: dict):
         profile = body.get("profile")
         if not isinstance(media_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{22,128}", media_id):
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_MEDIA_ID", "Media registration ID is invalid.")
-        if profile not in {"compact", "balanced", "high"}:
+        if not isinstance(profile, str) or profile not in {"compact", "balanced", "high"}:
             raise ApiError(
                 HTTPStatus.BAD_REQUEST, "INVALID_RECORDING_PROFILE", "Recording quality is invalid."
             )
