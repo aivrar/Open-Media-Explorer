@@ -2642,11 +2642,21 @@ function mpvOverlayOpen() {
 export function readMpvStageBounds(dock = $('video-dock'), video = elements?.video, mode = getState().mode) {
   const dpr = clampDpr(globalThis.devicePixelRatio);
   const hidden = { left: 0, top: 0, width: 0, height: 0, dpr, visible: false };
-  const narrowDetail = mode === 'library' && window.innerWidth <= 980
+  const { innerWidth: viewport_w, innerHeight: viewport_h } = window;
+  const narrowDetail = mode === 'library' && viewport_w > 0 && viewport_w <= 980
     && globalThis.document?.querySelector?.('.library-root.has-detail .detail-panel:not([hidden])');
   const blocked = mode === 'browser' || mode === 'settings' || Boolean(narrowDetail) || mpvOverlayOpen();
   dock?.toggleAttribute?.('data-mpv-blocked', blocked);
-  if (blocked || !dock || !video || dock.hidden || video.hidden) return hidden;
+  if (blocked || !dock || !video || dock.hidden || video.hidden) {
+    dock?.toggleAttribute?.('data-mpv-clipped', false);
+    return hidden;
+  }
+  // Skip measurement while the WebView has no viewport. Mode and overlay
+  // changes above can still explicitly hide the native panel while minimized.
+  if (globalThis.document?.hidden || viewport_w === 0 || viewport_h === 0) {
+    dock.toggleAttribute?.('data-mpv-clipped', false);
+    return null;
+  }
   const style = window.getComputedStyle?.(dock);
   const videoStyle = window.getComputedStyle?.(video);
   if (style?.display === 'none' || style?.visibility === 'hidden' || style?.visibility === 'collapse'
@@ -2654,7 +2664,6 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
   // The hidden video tracks the actual picture inside the layout slot.
   const outer = dock.getBoundingClientRect?.();
   const stage = video.getBoundingClientRect?.();
-  const { innerWidth: viewport_w, innerHeight: viewport_h } = window;
   function clipped() {
     dock.toggleAttribute?.('data-mpv-clipped', true);
     return hidden;
@@ -4237,9 +4246,7 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   bindVideoSizeButton();
   bindVideoDock();
   bindMpvPlayback({
-    stageRect: () => (isMpvPlaybackActive() ? readMpvStageBounds() : {
-      left: 0, top: 0, width: 0, height: 0, dpr: clampDpr(globalThis.devicePixelRatio), visible: false,
-    }),
+    stageRect: () => readMpvStageBounds(),
     overlayOpen: mpvOverlayOpen,
     toggleFullscreen: () => dockFullscreen?.toggle?.(),
     togglePlay: () => { togglePlay().catch(() => {}); },

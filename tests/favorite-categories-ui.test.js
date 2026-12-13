@@ -202,7 +202,9 @@ test('Export sends the current Favorites view in M3U8 with one click', async (t)
   ];
   const requests = [];
   const message = withLibrary(favorites, () => {
-    const status = all(ui.favoritesActions).find((node) => node.getAttribute('role') === 'status');
+    const status = ui.favoritesMessage;
+    assert.ok(ui.personalControls.children.includes(status));
+    assert.equal(status.getAttribute('role'), 'status');
     const format = all(ui.favoritesActions).find((node) => node.getAttribute('aria-label') === 'Export format');
     assert.equal(ui.favoritesExport.disabled, false);
     assert.equal(format.value, 'm3u8');

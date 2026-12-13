@@ -7,7 +7,9 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from queue import Queue
 from types import SimpleNamespace
 from unittest import mock
 
@@ -62,6 +64,8 @@ class FakePanel:
         self.IsDisposed = False
         self.Bounds = None
         self.front = 0
+        self.Invalidate = mock.Mock()
+        self.Update = mock.Mock()
         self.MouseDown = EventHook()
 
     def BringToFront(self) -> None:
@@ -79,8 +83,17 @@ class FakeForm:
         self.IsHandleCreated = True
         self.InvokeRequired = invoke_required
         self.Controls = FakeControls()
+        self.Resize = EventHook()
+        self.FormClosing = EventHook()
+        self.Disposed = EventHook()
+        self.WindowState = "Normal"
         self.ClientSize = SimpleNamespace(Width=width, Height=height)
         self.ui_calls = 0
+
+    def resize(self, state):
+        self.WindowState = state
+        for handler in self.Resize.handlers:
+            handler(self, None)
 
     def BeginInvoke(self, action) -> None:
         self.ui_calls += 1
@@ -669,6 +682,63 @@ class HostTests(unittest.TestCase):
         self.assertTrue(panel.Visible)
         self.assertEqual(rect_tuple(panel), (20, 40, 200, 80))
 
+    def test_form_restore_repaints_once_per_minimize_cycle(self):
+        panel, form, _ = self.attach()
+        self.host.set_bounds(10, 20, 320, 180, viewport_w=800, viewport_h=600)
+        for state in ("Maximized", "Normal"):
+            with self.subTest(state=state):
+                form.resize("Minimized")
+                form.resize("Minimized")
+                self.assertFalse(panel.Visible)
+                panel.Invalidate.reset_mock()
+                panel.Update.reset_mock()
+                front = panel.front
+                form.resize(state)
+                form.resize(state)
+                self.assertTrue(panel.Visible)
+                self.assertEqual(rect_tuple(panel), (10, 20, 320, 180))
+                self.assertEqual(panel.front, front + 1)
+                panel.Invalidate.assert_called_once_with(True)
+                panel.Update.assert_called_once_with()
+        self.assertFalse(self.player.commands)
+        self.host.shutdown()
+        self.assertFalse(form.Resize.handlers)
+        self.assertFalse(form.FormClosing.handlers)
+
+    def test_restore_honors_an_explicit_hide_while_minimized(self):
+        panel, form, _ = self.attach()
+        self.host.set_bounds(10, 20, 320, 180)
+        form.resize("Minimized")
+        self.host.set_bounds(0, 0, 0, 0, visible=False)
+        form.resize("Normal")
+        self.assertFalse(panel.Visible)
+        self.host.set_bounds(10, 20, 320, 180)
+        self.assertTrue(panel.Visible)
+
+    def test_restore_respects_browser_and_stop_while_minimized(self):
+        panel, form, _ = self.attach()
+        self.host.set_bounds(10, 20, 320, 180)
+        form.resize("Minimized")
+        self.host.set_browser_visible_on_ui(True)
+        self.host.set_bounds(30, 40, 200, 100)
+        form.resize("Maximized")
+        self.assertFalse(panel.Visible)
+        panel.Update.side_effect = RuntimeError("repaint unavailable")
+        self.host.set_browser_visible_on_ui(False)
+        self.assertTrue(panel.Visible)
+        self.assertEqual(rect_tuple(panel), (30, 40, 200, 100))
+        form.resize("Minimized")
+        self.host.control("stop")
+        self.host.set_bounds(10, 20, 320, 180)
+        form.resize("Normal")
+        self.assertFalse(panel.Visible)
+        self.host.set_bounds(10, 20, 320, 180)
+        self.assertFalse(panel.Visible)
+        self.manager.executable = Path("mpv-test.exe")
+        self.host.load_computer_file(self.folders, VIDEO_ID)
+        self.host.set_bounds(10, 20, 320, 180)
+        self.assertTrue(panel.Visible)
+
     def test_release_quits_mpv_without_destroying_the_panel(self) -> None:
         panel, _form, _window = self.attach()
         self.manager.executable = Path("mpv-test.exe")
@@ -681,6 +751,23 @@ class HostTests(unittest.TestCase):
         self.assertIsNone(self.host.status()["item_id"])
         self.assertTrue(self.host.embedded_supported)
 
+    def test_restore_cannot_overtake_stop_waiting_on_the_ui_thread(self):
+        panel, form, _ = self.attach()
+        self.host.set_bounds(10, 20, 320, 180)
+        form.resize("Minimized")
+        scheduled = Queue()
+        form.InvokeRequired = True
+        with ThreadPoolExecutor(max_workers=1) as worker, mock.patch.object(form, "BeginInvoke", scheduled.put):
+            stopped = worker.submit(self.host.control, "stop")
+            hide = scheduled.get(timeout=2)
+            try:
+                form.InvokeRequired = False
+                form.resize("Normal")
+                self.assertFalse(panel.Visible)
+            finally:
+                getattr(hide, "Invoke", hide)()
+            self.assertFalse(stopped.result(timeout=2)["visible"])
+
     def test_shutdown_disposes_the_panel_and_is_repeatable(self) -> None:
         panel, form, _window = self.attach()
         self.assertTrue(self.host.shutdown(timeout=1))
@@ -688,6 +775,9 @@ class HostTests(unittest.TestCase):
         self.assertTrue(panel.IsDisposed)
         self.assertNotIn(panel, form.Controls.items)
         self.assertFalse(panel.MouseDown.handlers)
+        self.assertFalse(form.Resize.handlers)
+        self.assertFalse(form.FormClosing.handlers)
+        self.assertFalse(form.Disposed.handlers)
         self.assertFalse(_window.events.shown.handlers)
         self.assertFalse(self.host.embedded_supported)
         self.assertTrue(self.host.shutdown(timeout=1))
@@ -704,6 +794,34 @@ class HostTests(unittest.TestCase):
         while self.player.shutdown_calls == 0 and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertGreaterEqual(self.player.shutdown_calls, 1)
+
+    def test_form_closing_unhooks_resize_and_ignores_a_late_callback(self):
+        panel, form, _ = self.attach()
+        self.host.set_bounds(10, 20, 320, 180)
+        form.resize("Minimized")
+        resize, = form.Resize.handlers
+        close, = form.FormClosing.handlers
+        close(form, SimpleNamespace(Cancel=True))
+        self.assertFalse(panel.IsDisposed)
+        close(form, SimpleNamespace(Cancel=False))
+        self.assertFalse(form.Resize.handlers)
+        self.assertFalse(form.FormClosing.handlers)
+        self.assertFalse(form.Disposed.handlers)
+        form.WindowState = "Normal"
+        resize(form, None)
+        self.assertTrue(panel.IsDisposed)
+        self.assertFalse(panel.Visible)
+
+    def test_direct_form_disposal_detaches_hooks(self):
+        panel, form, _ = self.attach()
+        disposed, = form.Disposed.handlers
+        panel.Dispose()
+        form.IsDisposed = True
+        disposed(form, None)
+        self.assertFalse(form.Resize.handlers)
+        self.assertFalse(form.FormClosing.handlers)
+        self.assertFalse(form.Disposed.handlers)
+        self.assertFalse(self.host.embedded_supported)
 
 
 class RouteTests(unittest.TestCase):
@@ -1117,12 +1235,9 @@ class WiringTests(unittest.TestCase):
         self.assertIsInstance(worldmedia_server.MPV_MANAGER, MpvManager)
         self.assertIsInstance(worldmedia_server.MPV_HOST, MpvVideoHost)
 
-    def test_native_window_attaches_and_hides_the_video_host(self) -> None:
+    def test_native_window_attaches_the_video_host(self) -> None:
         text = (ROOT / "worldmedia_native.py").read_text(encoding="utf-8")
         self.assertIn("MPV_HOST.attach(window)", text)
-        self.assertIn("MPV_HOST.begin_close_on_ui()", text)
-        self.assertIn("MPV_HOST.hide_for_minimize()", text)
-        self.assertIn("MPV_HOST.restore_after_minimize()", text)
 
     def test_build_scripts_follow_imports_instead_of_an_mpv_allowlist(self) -> None:
         for name in ("build_windows.py", "build_single_exe.py"):

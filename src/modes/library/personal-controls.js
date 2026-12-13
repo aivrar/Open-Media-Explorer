@@ -762,6 +762,7 @@ export function buildPersonalControls() {
   ui.favoritesSort = buildFavoritesSort();
   // Remove all favorites: asks first, with the count (removeAllFavoritesAsked).
   const favoritesMessage = el('span', { className: 'playlist-message', attrs: { role: 'status', 'aria-live': 'polite' } });
+  ui.favoritesMessage = favoritesMessage;
   ui.favoritesRemoveAll = el('button', { className: 'btn', text: 'Remove all favorites', attrs: {
     type: 'button', title: 'Remove every favorite. You are asked first; a backup can be made in Settings > Storage.',
   }, on: { click: () => { favoritesMessage.textContent = removeAllFavoritesAsked().message; } } });
@@ -769,7 +770,8 @@ export function buildPersonalControls() {
   const favoritesExport = buildExportControls(favoritesMessage);
   ui.favoritesExport = favoritesExport.button;
   ui.favoritesActions = el('div', { className: 'favorites-actions' },
-    ui.favoriteTitles, ui.favoritesRemoveAll, favoritesExport.format, ui.favoritesExport, favoritesMessage);
+    ui.favoriteTitles, ui.favoritesRemoveAll,
+    el('div', { className: 'favorites-export' }, favoritesExport.format, ui.favoritesExport));
   // Favorites categories: a second row of chips (favorite-categories.js).
   buildFavoriteCategories();
   ui.favoriteSelectionCount = el('span', { attrs: { role: 'status' } });
@@ -780,7 +782,7 @@ export function buildPersonalControls() {
   // The selection note floats above the player bar; the search bar's backdrop filter would trap it.
   (ui.root || ui.personalControls).appendChild(ui.favoriteSelection);
   ui.personalControls.append(ui.personalType, ui.favoritesSort, ui.favoritesActions, ui.favoriteCategories,
-    ui.playlistActions, ui.playlistDynamicBar, message);
+    ui.playlistActions, ui.playlistDynamicBar, favoritesMessage, message);
   offStationImages?.();
   offStationImages = onStationImagesChange(() => syncPersonalControls());
   syncPersonalControls();
@@ -854,6 +856,7 @@ export function syncPersonalControls() {
   }
   ui.favoritesSort.style.display = view.activeSource === 'favorites' ? '' : 'none';
   ui.favoritesActions.style.display = view.activeSource === 'favorites' ? '' : 'none';
+  ui.favoritesMessage.style.display = view.activeSource === 'favorites' ? '' : 'none';
   syncFavoritesSort();
   syncFavoriteTitles();
   ui.favoriteCategories.style.display = view.activeSource === 'favorites' ? '' : 'none';

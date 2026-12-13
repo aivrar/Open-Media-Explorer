@@ -208,6 +208,7 @@ class MpvVideoHost:
         self._wid: int | None = None
         self._visible = False
         self._want_visible = False
+        self._accept_bounds = True
         self._suspended_for_minimize = False
         self._browser_visible = False
         self._last_css = None
@@ -352,6 +353,7 @@ class MpvVideoHost:
         ))
         with self._lock:
             self._item_id = entry_id
+            self._accept_bounds = not self._closing
         if parsed_bounds is not None:
             self._ui(lambda: self._apply_bounds_on_ui(*parsed_bounds))
         return self.status()
@@ -441,44 +443,63 @@ class MpvVideoHost:
         data["native_fullscreen_seq"] = native_fullscreen_seq
         return data
 
+    def _on_form_resize(self, form, _event) -> None:
+        # pywebview dispatches window events on separate threads and only
+        # emits restored for Normal. Observe both return paths in UI order.
+        with self._lock:
+            if self._closing or form != self._form or form.Disposing or form.IsDisposed:
+                return
+            self._set_minimized_on_ui(str(form.WindowState) == "Minimized")
+
+    def _on_form_closing(self, form, event) -> None:
+        if not event.Cancel and form == self._form:
+            self.begin_close_on_ui()
+
+    def _on_form_disposed(self, form, _event) -> None:
+        if form == self._form:
+            self.begin_close_on_ui()
+
     def hide_for_minimize(self) -> None:
         """Hide the native surface while the desktop window is minimized."""
 
-        with self._lock:
-            self._suspended_for_minimize = True
-        self._ui(self._hide_panel_on_ui)
+        self._ui(lambda: self._set_minimized_on_ui(True))
 
     def restore_after_minimize(self) -> None:
+        self._ui(lambda: self._set_minimized_on_ui(False))
+
+    def _set_minimized_on_ui(self, minimized: bool) -> None:
         with self._lock:
-            resume = self._suspended_for_minimize and self._want_visible
-            self._suspended_for_minimize = False
-        if resume:
-            self._ui(self._restore_bounds_on_ui)
+            if self._closing or minimized == self._suspended_for_minimize:
+                return
+            self._suspended_for_minimize = minimized
+            if minimized:
+                self._hide_panel_on_ui()
+            else:
+                self._restore_bounds_on_ui()
 
     def set_browser_visible_on_ui(self, visible: bool) -> None:
         """Give the Browser HWND priority on the shared WinForms UI thread."""
         with self._lock:
-            if visible == self._browser_visible:
+            if self._closing or visible == self._browser_visible:
                 return
             self._browser_visible = visible
-        if visible:
-            self._hide_panel_on_ui()
-        else:
-            self._restore_bounds_on_ui()
+            if visible:
+                self._hide_panel_on_ui()
+            else:
+                self._restore_bounds_on_ui()
 
     def _restore_bounds_on_ui(self) -> None:
         with self._lock:
-            saved = self._last_css if self._want_visible else None
-        if saved:
-            self._apply_bounds_on_ui(*saved)
+            if self._want_visible and self._last_css is not None:
+                self._apply_bounds_on_ui(*self._last_css)
 
     def release_player(self) -> None:
         """Quit mpv.exe before a managed install is deleted, and hide the panel."""
 
         self._cancel_click_timer()
+        self._hide_playback()
         if not self._shutdown_player():
             raise ApiError(HTTPStatus.CONFLICT, "MPV_EXIT_TIMEOUT", "mpv did not exit.")
-        self._hide_playback()
         with self._lock:
             self._item_id = None
 
@@ -490,6 +511,7 @@ class MpvVideoHost:
         """
 
         with self._lock:
+            start_shutdown = not self._closing
             self._closing = True
             self._want_visible = False
             self._suspended_for_minimize = False
@@ -509,7 +531,8 @@ class MpvVideoHost:
                 pass  # Form disposal owns the remaining child controls.
         else:
             self._dispose_panel_on_ui()
-        threading.Thread(target=self._shutdown_player, name="worldmedia-mpv-close", daemon=True).start()
+        if start_shutdown:
+            threading.Thread(target=self._shutdown_player, name="worldmedia-mpv-close", daemon=True).start()
 
     def shutdown(self, timeout: float = 2.0) -> bool:
         """Stop mpv and dispose the panel. Safe to call more than once."""
@@ -524,21 +547,25 @@ class MpvVideoHost:
             except Exception:
                 pass  # The window may already have torn down its events.
             self._shown_hooked = False
-        stopped = self._shutdown_player()
+        detached = True
         ui_timeout = min(1.0, max(0.05, float(timeout)))
         form = self._get_form()
         if form is not None:
             try:
                 self._run_on_ui(self._dispose_panel_on_ui, wait=True, timeout=ui_timeout)
             except Exception:
-                stopped = False
+                detached = False
+                try:
+                    self._begin_invoke(form, self._dispose_panel_on_ui)
+                except Exception:
+                    pass  # The form's close/dispose hooks still own cleanup.
+        stopped = self._shutdown_player()
         with self._lock:
             self._disposed = True
             self._window = None
-            self._form = None
             self._item_id = None
             self._visible = False
-        return stopped
+        return stopped and detached
 
     def _control_bounds(self, params: dict) -> dict:
         required = {"left", "top", "width", "height"}
@@ -729,7 +756,9 @@ class MpvVideoHost:
 
     def _hide_playback(self) -> None:
         with self._lock:
+            self._accept_bounds = False
             self._want_visible = False
+            self._last_css = None
         if self._get_form() is None:
             with self._lock:
                 self._visible = False
@@ -850,7 +879,6 @@ class MpvVideoHost:
                 return None
         except Exception:
             return None
-        self._form = form
         return form
 
     def _begin_invoke(self, form, fn) -> None:
@@ -965,6 +993,10 @@ class MpvVideoHost:
             self._form = form
             self._wid = handle
             self._visible = False
+        form.Resize += self._on_form_resize
+        form.FormClosing += self._on_form_closing
+        form.Disposed += self._on_form_disposed
+        self._on_form_resize(form, None)
         return True
 
     def _bind_mouse(self, panel) -> None:
@@ -987,17 +1019,19 @@ class MpvVideoHost:
         controls_w=0, controls_h=0,
     ) -> None:
         with self._lock:
-            panel = self._panel
-            form = self._form
-            if self._closing or self._disposed:
-                visible = False
+            if self._closing or not self._accept_bounds:
+                return
             self._last_css = (left, top, width, height, dpr, visible, viewport_w, viewport_h, controls_w, controls_h)
-            self._want_visible = bool(visible)
-            visible = visible and not self._suspended_for_minimize and not self._browser_visible
-        if panel is None or not visible:
-            self._hide_panel_on_ui()
-            return
-        client = _client_pixels(form)
+            self._want_visible = visible
+            if self._panel is None or not visible or self._suspended_for_minimize or self._browser_visible:
+                self._hide_panel_on_ui()
+                return
+            self._show_panel_on_ui(left, top, width, height, dpr, viewport_w, viewport_h, controls_w, controls_h)
+
+    def _show_panel_on_ui(self, left, top, width, height, dpr, viewport_w, viewport_h, controls_w, controls_h):
+        panel = self._panel
+        was_visible = self._visible
+        client = _client_pixels(self._form)
         if client is None:
             rect = scale_css_rect(left, top, width, height, dpr, None, None)
         else:
@@ -1027,8 +1061,15 @@ class MpvVideoHost:
         except Exception:
             self._hide_panel_on_ui()
             return
-        with self._lock:
-            self._visible = True
+        self._visible = True
+        if not was_visible:
+            # Include mpv's child HWND even when the restored size is
+            # unchanged and no resize would prompt it to repaint.
+            try:
+                panel.Invalidate(True)
+                panel.Update()
+            except Exception:
+                pass  # A failed repaint request must not hide a visible panel.
 
     def _hide_panel_on_ui(self) -> None:
         with self._lock:
@@ -1045,17 +1086,29 @@ class MpvVideoHost:
             return
 
     def _dispose_panel_on_ui(self) -> None:
-        self._hide_panel_on_ui()
         with self._lock:
             panel = self._panel
             form = self._form
+            self._form = None
             self._panel = None
             self._panel_region = None
             self._wid = None
             self._visible = False
             self._want_visible = False
-        if panel is None:
+            self._last_css = None
+        if form is not None:
+            try:
+                form.Resize -= self._on_form_resize
+                form.FormClosing -= self._on_form_closing
+                form.Disposed -= self._on_form_disposed
+            except Exception:
+                pass
+        if panel is None or panel.IsDisposed:
             return
+        try:
+            panel.Visible = False
+        except Exception:
+            pass
         try:
             panel.MouseDown -= self._on_mouse_down
         except Exception:

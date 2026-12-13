@@ -28,7 +28,7 @@ let pendingSeek = null;
 let scrub = null;
 let eofSeen = false;
 let dblclickSeen = null;
-let boundsKey = '';
+let lastBounds = null;
 let unbindSurface = () => {};
 const listeners = new Set();
 
@@ -72,10 +72,12 @@ export function subscribeMpvPlayback(listener) {
 
 export function bindMpvPlayback(next) {
   unbindSurface();
+  lastBounds = null;
   bridge = next || null;
   if (!bridge) return;
+  let bound = true;
   const stops = [];
-  const onImmediate = () => { void syncMpvSurface({ immediate: true }); };
+  const onImmediate = () => { if (bound) void syncMpvSurface({ immediate: true }); };
   const onCoalesced = () => { void syncMpvSurface({ immediate: false }); };
   stops.push(subscribe('mode-change', (mode) => {
     if (mode === 'browser' || mode === 'settings') onImmediate();
@@ -89,6 +91,10 @@ export function bindMpvPlayback(next) {
   const win = globalThis.window;
   const doc = globalThis.document;
   add(win, 'resize', onImmediate);
+  add(win, 'focus', onImmediate);
+  add(win, 'pagehide', () => { lastBounds = null; });
+  add(win, 'pageshow', onImmediate);
+  add(doc, 'visibilitychange', onImmediate);
   add(win, 'scroll', onImmediate, true);
   add(doc, 'fullscreenchange', onImmediate);
   add(doc, 'toggle', onImmediate, true);
@@ -101,6 +107,7 @@ export function bindMpvPlayback(next) {
   if (typeof Observer === 'function' && host) {
     try {
       const observer = new Observer(() => onImmediate());
+      stops.push(() => observer.disconnect());
       observer.observe(host, {
         childList: true, subtree: true, attributes: true,
         attributeFilter: ['hidden', 'open', 'class', 'data-mode', 'data-wide-waveform', 'data-floating'],
@@ -109,10 +116,9 @@ export function bindMpvPlayback(next) {
       const app = doc.getElementById?.('app');
       if (app) {
         const layout = new Observer(onImmediate);
-        layout.observe(app, { attributes: true, attributeFilter: ['style'] });
         stops.push(() => layout.disconnect());
+        layout.observe(app, { attributes: true, attributeFilter: ['style'] });
       }
-      stops.push(() => observer.disconnect());
     } catch (_) { /* a fake document can refuse observation */ }
   }
   const ResizeObs = globalThis.ResizeObserver;
@@ -120,13 +126,14 @@ export function bindMpvPlayback(next) {
   if (typeof ResizeObs === 'function' && dock) {
     try {
       const observer = new ResizeObs(onImmediate);
+      stops.push(() => observer.disconnect());
       observer.observe(dock);
       const stage = doc.getElementById('video-el');
       if (stage) observer.observe(stage);
-      stops.push(() => observer.disconnect());
     } catch (_) { /* measuring is optional when resize observation is missing */ }
   }
   unbindSurface = () => {
+    bound = false;
     for (const stop of stops.splice(0)) {
       try { stop(); } catch (_) { /* already gone */ }
     }
@@ -160,13 +167,21 @@ function onMpvKeydown(event) {
 }
 
 export function syncMpvSurface({ immediate = true } = {}) {
-  if (!sessionActive) return Promise.resolve();
-  const bounds = normalizeMpvBounds(bridge?.stageRect?.());
+  if (!sessionActive || !bridge?.stageRect) return Promise.resolve();
+  const stage = bridge.stageRect();
+  // A minimized viewport says nothing about whether the dock should show.
+  // Forget the cache so even a poll can recover after a missed window event.
+  if (stage == null) {
+    lastBounds = null;
+    return Promise.resolve();
+  }
+  const bounds = normalizeMpvBounds(stage);
   const key = JSON.stringify(bounds);
-  if (boundsKey === key) return Promise.resolve();
-  boundsKey = key;
+  if (lastBounds?.key === key) return Promise.resolve();
+  const write = { key };
+  lastBounds = write;
   return setMpvBounds(bounds, { immediate }).catch(() => {
-    if (boundsKey === key) boundsKey = '';
+    if (lastBounds === write) lastBounds = null;
   });
 }
 
@@ -327,7 +342,7 @@ function startPoll(token) {
 export async function beginMpvPlayback(spec) {
   flushMpvResume();
   const token = ++generation;
-  boundsKey = '';
+  lastBounds = null;
   live = true;
   sessionActive = false;
   snapshot = null;
@@ -384,7 +399,7 @@ export function releaseMpvPlayback() {
   if (!live && !sessionActive) return;
   flushMpvResume();
   generation += 1;
-  boundsKey = '';
+  lastBounds = null;
   live = false;
   sessionActive = false;
   stopPoll();
@@ -408,6 +423,7 @@ export function resetMpvPlaybackForTests() {
   sessionActive = false;
   stopPoll();
   unbindSurface();
+  lastBounds = null;
   bridge = null;
   snapshot = null;
   nativeSnapshot = null;

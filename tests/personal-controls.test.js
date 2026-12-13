@@ -89,10 +89,11 @@ test('Library shell exposes local collection controls without triggering provide
     assert.equal(ui.personalControls.style.display, 'flex');
     assert.equal(ui.playlistActions.style.display, 'none');
     assert.equal(ui.personalControls.classList.contains('is-playlists'), false);
-    assert.deepEqual(ui.favoritesActions.children.slice(0, 4), [
-      ui.favoriteTitles, ui.favoritesRemoveAll, ui.favoritesActions.children[2], ui.favoritesExport,
-    ]);
-    assert.equal(ui.favoritesActions.children[2].getAttribute('aria-label'), 'Export format');
+    const [titles, removeAll, exportGroup] = ui.favoritesActions.children;
+    assert.equal(titles, ui.favoriteTitles);
+    assert.equal(removeAll, ui.favoritesRemoveAll);
+    assert.equal(exportGroup.children[0].getAttribute('aria-label'), 'Export format');
+    assert.equal(exportGroup.children[1], ui.favoritesExport);
     assert.equal(ui.searchInput.value, '');
     ui.searchInput.value = 'saved radio';
     ui.searchInput.dispatchEvent(new Event('input'));

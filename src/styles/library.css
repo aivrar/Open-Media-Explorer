@@ -16,8 +16,17 @@
 .personal-sort { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .personal-sort .chip { padding: 8px 14px; }
 .personal-sort-label { font-size: 12px; color: var(--text-dim); margin-left: 4px; }
-.playlist-message { flex-basis: 100%; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
-.playlist-message:empty { display: none; }
+/* Keep status text out of the auto-sized action groups. Reserve one line
+   below all controls, with room to wrap longer filenames or errors. */
+.playlist-message {
+  flex: 0 0 100%;
+  min-width: 0;
+  min-height: 1lh;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
 .personal-controls.is-playlists,
 .playlist-actions { column-gap: 6px; }
 .is-playlists .personal-type { column-gap: 4px; }
@@ -56,9 +65,9 @@
   border-color: var(--accent);
 }
 .playlist-cover-clear[hidden] { display: none; }
-/* Favorites: "Remove all favorites" at the end of the sort row; its result
-   line wraps underneath. */
+/* Favorites actions align with the end of the sort row. */
 .favorites-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin-left: auto; }
+.favorites-export { display: flex; flex: none; align-items: center; gap: 8px; }
 .playlist-media-type { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
 .playlist-link-form {
   display: flex; flex-wrap: wrap; align-items: end; gap: 10px;
@@ -1213,6 +1222,8 @@
     max-height: 55vh;
     overflow-x: hidden;
     overflow-y: auto;
+    scrollbar-gutter: stable;
+    overflow-anchor: none;
   }
 
   .library-search-bar > .search-input-wrap,

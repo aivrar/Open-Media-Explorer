@@ -14,20 +14,20 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.55 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.55/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.55/WorldMediaWindows-0.2.55-portable.zip)
-&middot; [What's new in v0.2.55](docs/RELEASE_NOTES_0.2.55.md)
+[**Download v0.2.56 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.56/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.56/WorldMediaWindows-0.2.56-portable.zip)
+&middot; [What's new in v0.2.56](docs/RELEASE_NOTES_0.2.56.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.55:** **Flicker-Free Waveform Scrubbing & Edge-to-Edge Embedded MPV Video**
-> (eliminated unwatched-side waveform flicker while click-dragging or hovering across both the bottom bar
-> and Now Playing wide waveform; removed the 42 px black top strip and border around docked MPV videos,
-> syncing true display aspect ratio including anamorphic/rotated clips and using a tight DPI-aware corner
-> cutout for controls, Issue #10).
-> See the [v0.2.55 Release Notes](docs/RELEASE_NOTES_0.2.55.md)
+> **New in v0.2.56:** **Reliable MPV Minimize/Restore & Zero-Shift Favorites Export Toolbar**
+> (fixed embedded MPV video going black while audio kept playing after minimizing and restoring
+> the app to either Normal or Maximized; moved Library Favorites and Playlist export status
+> messages onto a dedicated compact line below the toolbar so clicking **Export...** keeps all
+> buttons completely steady with zero layout jump, Issue #10).
+> See the [v0.2.56 Release Notes](docs/RELEASE_NOTES_0.2.56.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

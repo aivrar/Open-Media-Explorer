@@ -44,6 +44,7 @@ export const ui = {
   playlistCoverInput: null,
   playlistStarAll: null,
   favoritesExport: null,
+  favoritesMessage: null,
   playlistExport: null,
   playlistMessage: null,
   playlistLinkForm: null,

@@ -1,0 +1,145 @@
+"""Check Library action geometry as status text changes in headless Edge."""
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import unittest
+from urllib.parse import urlsplit
+
+try:
+    from playwright.sync_api import Error as PlaywrightError, sync_playwright
+except ImportError:
+    sync_playwright = None
+
+
+SRC = Path(__file__).resolve().parents[1] / 'src'
+EDGE_LOCATIONS = (Path(os.environ[key]) / 'Microsoft/Edge/Application/msedge.exe'
+                  for key in ('ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA') if key in os.environ)
+EDGE = next((path for path in EDGE_LOCATIONS if path.is_file()), None)
+
+
+def serve(route):
+    path = urlsplit(route.request.url).path.lstrip('/')
+    if not path:
+        route.fulfill(content_type='text/html', body="""
+            <!doctype html><link rel="stylesheet" href="/styles/base.css">
+            <link rel="stylesheet" href="/styles/library.css">
+            <body><main id="view-host" class="view-host" data-mode="library"></main></body>""")
+    elif path == 'api/v1/session':
+        route.fulfill(json={'ok': True, 'data': {'token': 'layout-test'}})
+    else:
+        asset = (SRC / path).resolve()
+        if SRC in asset.parents and asset.suffix in ('.js', '.css') and asset.is_file():
+            mime = 'text/javascript' if asset.suffix == '.js' else 'text/css'
+            route.fulfill(path=asset, content_type=mime)
+        else:
+            route.abort()
+
+
+@unittest.skipUnless(EDGE and sync_playwright, 'requires Microsoft Edge and Playwright')
+class ExportLayoutTest(unittest.TestCase):
+    def test_status_changes_leave_every_control_in_place(self):
+        with ExitStack() as stack:
+            try:
+                driver = stack.enter_context(sync_playwright())
+                browser = driver.chromium.launch(executable_path=str(EDGE), headless=True, timeout=10000)
+                stack.callback(browser.close)
+                page = browser.new_page()
+            except (OSError, PlaywrightError) as error:
+                self.skipTest(f"headless Edge could not start: {str(error).splitlines()[0]}")
+            page.set_default_timeout(10000)
+            page.route('**/*', serve)
+            page.goto('http://export.test/')
+            page.evaluate("""async () => {
+                const { buildShell } = await import('/modes/library/shell.js');
+                const { selectSource } = await import('/modes/library/sidebar.js');
+                const { getState } = await import('/lib/state.js');
+                const { loadPlaylists } = await import('/lib/playlists.js');
+                const { importResultMessage } = await import('/modes/library/personal-controls.js');
+                const { makeBrowserFavoriteItem } = await import('/lib/browser-client.js');
+                const item = {id: 'radio:1', source: 'radio', type: 'radio', title: 'Radio',
+                    stream_url: 'https://radio.example.org/live'};
+                const bookmark = makeBrowserFavoriteItem({title: 'Bookmark', url: 'https://example.org/'});
+                window.setBookmarksOnly = enabled => {
+                    getState().favorites = enabled ? [bookmark] : [item];
+                    selectSource('favorites');
+                };
+                window.importResult = importResultMessage({playlist: {
+                    items: [item], skipped: 14, private: 2, duplicates: 11,
+                    linked_playlists: 6, linked_failed: 2, linked_byte_limited: 2, truncated: 531,
+                }});
+                getState().favorites = [item];
+                await loadPlaylists(async () => ({playlists: [{id: '1', name: 'Music', items: [item]}]}));
+                document.querySelector('main').append(buildShell());
+                window.selectSource = selectSource;
+                const send = window.fetch;
+                window.fetch = (path, options) => path === '/api/v1/playlists/export'
+                    ? new Promise(resolve => {
+                        window.finish = (body, status) => resolve(Response.json(body, {status}));
+                    }) : send(path, options);
+            }""")
+            controls = page.locator('.personal-controls:visible')
+            message = controls.locator('.playlist-message:visible')
+            button = controls.get_by_role('button', name='Export...', exact=True)
+            format_select = controls.get_by_role('combobox', name='Export format', exact=True)
+
+            def geometry():
+                return controls.locator('button:visible, select:visible').evaluate_all("""nodes =>
+                    nodes.map(node => {
+                        const {x, y, width, height} = node.getBoundingClientRect();
+                        return [x, y, width, height];
+                    })""")
+
+            def assert_status(expected, before):
+                page.get_by_text(expected, exact=True).wait_for()
+                self.assertEqual(message.inner_text(), expected)
+                page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+                self.assertEqual(geometry(), before, expected)
+                self.assertTrue(message.evaluate('(node) => node.scrollWidth <= node.clientWidth'), expected)
+
+            def export(body, expected, before, status=200):
+                button.click()
+                assert_status('Saving playlist...', before)
+                page.wait_for_function("!!window.finish")
+                page.evaluate('([body, status]) => { finish(body, status); delete window.finish; }', [body, status])
+                assert_status(expected, before)
+
+            long_name = f'{"x" * 180}.m3u8'
+            error = f'Could not save the playlist. The export service reported {"x" * 300}.'
+            for source, name in [('favorites', 'Favorites.m3u8'), ('playlists', 'Music.m3u8')]:
+                page.evaluate('source => selectSource(source)', source)
+                for width, height in [(1920, 1080), (1440, 900), (1280, 860), (980, 660), (640, 480), (420, 640)]:
+                    with self.subTest(source=source, width=width):
+                        page.set_viewport_size({'width': width, 'height': height})
+                        controls.locator('.playlist-message').evaluate_all("nodes => nodes.forEach(n => n.textContent = '')")
+                        button.scroll_into_view_if_needed()
+                        before = geometry()
+                        self.assertTrue(before)
+                        select_box, button_box = format_select.bounding_box(), button.bounding_box()
+                        self.assertAlmostEqual(select_box['y'] + select_box['height'] / 2,
+                                               button_box['y'] + button_box['height'] / 2, delta=1)
+                        self.assertEqual(message.inner_text(), '')
+                        self.assertLessEqual(message.bounding_box()['height'], 18, 'empty status reserves one line')
+                        export({'ok': True, 'data': {'name': name, 'skipped': 0}},
+                               f'Saved {name} in Downloads.', before)
+                        export({'ok': True, 'data': {'name': name, 'skipped': 1}},
+                               f'Saved {name} in Downloads.'
+                               ' 1 item was left out because it had no playable stream address.', before)
+                        export({'ok': True, 'data': {'name': long_name, 'skipped': 27}},
+                               f'Saved {long_name} in Downloads.'
+                               ' 27 items were left out because they had no playable stream address.', before)
+                        export({'ok': False, 'error': {'code': 'EXPORT_FAILED', 'message': error}}, error, before, 500)
+                        if source == 'playlists':
+                            for status in ('Importing playlist...', page.evaluate('window.importResult'),
+                                           'Playlist import failed.'):
+                                message.evaluate('(node, status) => node.textContent = status', status)
+                                assert_status(status, before)
+                        else:
+                            page.evaluate('setBookmarksOnly(true)')
+                            button.scroll_into_view_if_needed()
+                            bookmark_controls = geometry()
+                            button.click()
+                            assert_status('Web bookmarks can only be exported as JSON. Choose JSON to export them.',
+                                          bookmark_controls)
+                            page.evaluate('setBookmarksOnly(false)')
+                        message.evaluate("node => node.textContent = ''")
+                        self.assertEqual(geometry(), before)

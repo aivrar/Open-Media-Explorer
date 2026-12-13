@@ -4,6 +4,20 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.56 (2026-12-13)
+
+**Reliable MPV minimize/restore (Issue #10):** Switched window state tracking
+to WinForms `Form.Resize` on the UI thread so restoring from Minimized to
+either Normal or Maximized reliably restores embedded MPV geometry, region
+cutout, Z-order, and live video repainting without letting collapsed WebView
+measurements overwrite visibility.
+
+**Zero-shift Favorites & Playlist Export toolbar (Issue #10):** Moved export
+status text onto a dedicated compact reserved line below the controls with a
+stable scrollbar gutter so clicking **Export...** never shifts or wraps the
+toolbar buttons.
+[Release notes](../RELEASE_NOTES_0.2.56.md)
+
 ## v0.2.55 (2026-12-13)
 
 **Flicker-free waveform scrubbing (Issue #10):** Fixed the rewind-hover

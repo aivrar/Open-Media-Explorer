@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.56 - 2026-12-13
+
+Focused reliability and polish release resolving two Issue #10 bugs: embedded MPV video turning black after minimizing and restoring the window, and the Favorites/Playlist Export toolbar flashing ~200 px horizontally while saving.
+
+### Embedded MPV Restore & Library Export Toolbar Fixes (Issue #10)
+- **MPV video restore after minimize (`worldmedia_native.py`, `worldmedia_mpv_host.py`, `src/lib/mpv-playback.js`, `src/lib/player.js`):** Tracked window state transitions directly via WinForms `Form.Resize` on the UI thread (detaching cleanly on close/disposal/shutdown) so restoring from Minimized to either Normal or Maximized reliably restores panel geometry, region cutout, Z-order, and live video repainting; prevented collapsed `0x0` WebView bounds from overwriting saved visibility while minimized; cleared saved visibility before UI wait on Stop so a stopped panel cannot resurrect; and forced deduplicated JS bounds resync on visibility/focus recovery.
+- **Zero-shift Favorites & Playlist Export toolbar (`src/modes/library/personal-controls.js`, `src/modes/library/shell-refs.js`, `src/styles/library.css`):** Moved the export/import status message into a dedicated compact reserved line below the controls with stable scrollbar gutter and disabled scroll anchoring, keeping all buttons and format selectors completely stationary (`0 px` shift across 420 px-1920 px viewports) through saving, completion, skipped-item warnings, and errors.
+
 ## 0.2.55 - 2026-12-13
 
 Focused polish release resolving two Issue #10 visual bugs: unwatched-side waveform flicker while click-dragging and the black frame around embedded MPV video playback.

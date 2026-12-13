@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.55. Learn to install the app, browse ten public sources,
+It covers version 0.2.56. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,13 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.55
+## New in 0.2.16 to 0.2.56
+
+- **Reliable MPV Minimize/Restore & Zero-Shift Export Toolbar (Issue #10) (v0.2.56):**
+  Fixed embedded MPV video going black after minimizing and restoring the app
+  (to Normal or Maximized) and moved Favorites/Playlist export status text onto
+  a dedicated compact line below the toolbar so clicking **Export...** keeps all
+  buttons completely steady.
 
 - **Flicker-Free Waveform Scrubbing & Edge-to-Edge MPV Video (Issue #10) (v0.2.55):**
   Fixed unwatched-side waveform flicker while click-dragging or hovering across

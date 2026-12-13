@@ -25,6 +25,7 @@ import {
 
 import {
   beginMpvPlayback, bindMpvPlayback, getMpvSnapshot, releaseMpvPlayback, resetMpvPlaybackForTests, seekMpvPlayback,
+  syncMpvSurface,
 } from '../src/lib/mpv-playback.js';
 
 test('MPV bounds keep only valid paired dimensions for visible control cutouts', () => {
@@ -477,6 +478,88 @@ serial('capability cache stays empty until a refresh and survives a failed refre
   assert.equal(embeddedMpvDecision({}), 'no');
 });
 
+serial('MPV recovers from a collapsed viewport without duplicate writes or retained listeners', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const previous = { document: globalThis.document, window: globalThis.window };
+  const doc = globalThis.document = new EventTarget();
+  const win = globalThis.window = Object.assign(new EventTarget(), { innerWidth: 900, innerHeight: 600 });
+  const hooks = [win, doc].map(target => ({
+    add: t.mock.method(target, 'addEventListener'), remove: t.mock.method(target, 'removeEventListener'),
+  }));
+  t.after(() => {
+    resetMpvPlaybackForTests();
+    Object.assign(globalThis, previous);
+  });
+  const { calls, fetchImpl } = installFetch(t, () => envelope(200, { running: true, active: true }));
+  t.mock.method(globalThis, 'fetch', fetchImpl);
+  const bounds = () => calls.filter(call => call.body?.action === 'bounds').map(call => call.body);
+  const stage = { left: 10, top: 20, width: 320, height: 180, visible: true };
+  const stageRect = () => (stage.visible && (doc.hidden || win.innerWidth === 0) ? null : stage);
+  bindMpvPlayback({ stageRect });
+  await beginMpvPlayback({ payload: { item_id: HEX } });
+  await new Promise(setImmediate);
+  await syncMpvSurface();
+  assert.equal(bounds().length, 1, 'ordinary measurements still deduplicate');
+  doc.hidden = true;
+  doc.dispatchEvent(new Event('visibilitychange'));
+  win.dispatchEvent(new Event('focus'));
+  doc.hidden = false;
+  win.innerWidth = 0;
+  win.dispatchEvent(new Event('resize'));
+  await new Promise(setImmediate);
+  assert.equal(bounds().length, 1);
+  win.innerWidth = 900;
+  await syncMpvSurface();
+  assert.equal(bounds().length, 2, 'a poll can recover without a window event');
+  const wake = () => {
+    doc.dispatchEvent(new Event('visibilitychange'));
+    for (const event of ['focus', 'pageshow', 'resize']) win.dispatchEvent(new Event(event));
+  };
+  wake();
+  await new Promise(setImmediate);
+  assert.equal(bounds().length, 2, 'focus and resize with unchanged bounds make no requests');
+  doc.hidden = true;
+  doc.dispatchEvent(new Event('visibilitychange'));
+  doc.hidden = false;
+  wake();
+  await new Promise(setImmediate);
+  assert.equal(bounds().length, 3, 'restoring through several events sends one update');
+  assert.deepEqual(bounds().at(-1), bounds()[0]);
+  win.dispatchEvent(new Event('pagehide'));
+  wake();
+  await new Promise(setImmediate);
+  assert.equal(bounds().length, 4, 'pageshow can recover a cached page');
+  doc.hidden = true;
+  stage.visible = false;
+  doc.dispatchEvent(new Event('visibilitychange'));
+  await new Promise(setImmediate);
+  assert.equal(bounds().at(-1).visible, false, 'a blocking overlay still wins');
+  doc.hidden = false;
+  stage.visible = true;
+  doc.dispatchEvent(new Event('fullscreenchange'));
+  await new Promise(setImmediate);
+  assert.equal(bounds().at(-1).visible, true);
+  const { emit } = await import('../src/lib/state.js');
+  emit('mode-change', 'computer');
+  globalThis.window = new EventTarget();
+  globalThis.document = new EventTarget();
+  const rebound = t.mock.fn(stageRect);
+  bindMpvPlayback({ stageRect: rebound });
+  wake();
+  await new Promise(setImmediate);
+  assert.equal(rebound.mock.callCount(), 0, 'old listeners and queued callbacks are inert');
+  for (const { add, remove } of hooks) {
+    assert.deepEqual(remove.mock.calls.map(call => call.arguments), add.mock.calls.map(call => call.arguments));
+  }
+  const count = bounds().length;
+  releaseMpvPlayback();
+  globalThis.window.dispatchEvent(new Event('focus'));
+  globalThis.document.dispatchEvent(new Event('visibilitychange'));
+  await new Promise(setImmediate);
+  assert.equal(calls.at(-1).body.action, 'stop');
+  assert.equal(bounds().length, count, 'a released session does not resync on restore');
+});
+
 serial('MPV uses the whole picture, fits fixed slots and rejects hidden or clipped boxes', async t => {
   const { readMpvStageBounds } = await import('../src/lib/player.js');
   const previous = { document: globalThis.document, window: globalThis.window };
@@ -487,9 +570,26 @@ serial('MPV uses the whole picture, fits fixed slots and rejects hidden or clipp
   globalThis.document = { querySelector: () => overlay };
   const outer = { left: 300, top: 160, width: 320, height: 180 };
   const inner = { ...outer };
-  const dock = { getBoundingClientRect: () => outer };
+  const flags = new Map();
+  const dock = { getBoundingClientRect: () => outer, toggleAttribute: (key, value) => flags.set(key, value) };
   const video = { getBoundingClientRect: () => inner };
   const measure = (mode = 'computer') => readMpvStageBounds(dock, video, mode);
+  for (const [target, key, value] of [
+    [document, 'hidden', true], [window, 'innerWidth', 0], [window, 'innerHeight', 0],
+  ]) {
+    const original = target[key];
+    outer.left = -10;
+    assert.equal(measure().visible, false);
+    assert.equal(flags.get('data-mpv-clipped'), true);
+    outer.left = inner.left;
+    target[key] = value;
+    assert.equal(measure(), null);
+    assert.equal(flags.get('data-mpv-clipped'), false);
+    assert.equal(measure('settings').visible, false);
+    assert.equal(flags.get('data-mpv-blocked'), true);
+    target[key] = original;
+    assert.equal(measure().visible, true);
+  }
   for (const mode of ['computer', 'library', 'tuner', 'archive', 'books', 'tv', 'podcasts', 'now-playing']) {
     assert.deepEqual(measure(mode), { ...inner, visible: true, dpr: 1, viewport_w: 900, viewport_h: 600 });
   }
@@ -516,6 +616,7 @@ serial('MPV uses the whole picture, fits fixed slots and rejects hidden or clipp
   assert.deepEqual(measure('tuner'), { ...outer, visible: true, dpr: 1, viewport_w: 900, viewport_h: 600 });
   overlay = true;
   assert.equal(measure().visible, false);
+  assert.equal(flags.get('data-mpv-blocked'), true);
   overlay = false;
   assert.equal(measure().visible, true);
 });
