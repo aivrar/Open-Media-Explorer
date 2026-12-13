@@ -27,6 +27,7 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                     <link rel="stylesheet" href="/styles/computer.css">
                     <link rel="stylesheet" href="/styles/tuner.css">
                     <link rel="stylesheet" href="/styles/wide-waveform.css">
+                    <link rel="stylesheet" href="/styles/eq.css">
                     <div id="app" class="has-video is-mpv has-player"
                       style="--player-h:80px;--video-gap:10px;--video-w:320px;--computer-rail-w:300px;
                       --tuner-picture-height:130px;--tuner-picture-width:240px;--tuner-picture-left:80px;
@@ -35,6 +36,7 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                       <div class="video-dock" id="video-dock"><video id="video-el"></video>
                         <button class="video-size-btn"></button><button class="video-fullscreen-btn"></button>
                         <button class="video-commercial-btn" hidden></button>
+                        <div class="video-veil" data-veil="switching"></div>
                       </div>
                     </div>
                 """)
@@ -171,6 +173,59 @@ class ComputerVideoLayoutTest(unittest.TestCase):
             self.assertEqual(page.evaluate('measure', 'now-playing')['top'], before['top'] - 57)
             for mode in ['browser', 'settings']:
                 self.assertFalse(page.evaluate('measure', mode)['visible'])
+                self.assertEqual(dock.evaluate('el => getComputedStyle(el).display'), 'none')
+
+            before = page.evaluate('measure', 'library')
+            page.evaluate("""() => {
+                const modal = document.createElement('div');
+                modal.className = 'modal-backdrop';
+                modal.style.cssText = 'position:fixed;inset:0;z-index:90';
+                document.body.append(modal);
+            }""")
+            blocked = page.evaluate('measure', 'library')
+            self.assertFalse(blocked['visible'])
+            self.assertEqual(blocked['outerHeight'], before['outerHeight'])
+            self.assertEqual(blocked['outerWidth'], before['outerWidth'])
+            self.assertEqual(dock.evaluate('el => getComputedStyle(el).opacity'), '0')
+            self.assertEqual(dock.evaluate('el => getComputedStyle(el).pointerEvents'), 'none')
+            self.assertEqual(fullscreen_button.evaluate('el => getComputedStyle(el).visibility'), 'hidden')
+            self.assertEqual(dock.locator('.video-veil').evaluate('el => getComputedStyle(el).visibility'), 'hidden')
+            page.locator('.modal-backdrop').evaluate('el => el.remove()')
+            self.assertEqual(page.evaluate('measure', 'library'), before)
+
+            page.evaluate("""async () => {
+                const { initEqQuickMenu } = await import('/lib/eq-quick-menu.js');
+                const anchor = document.createElement('div');
+                anchor.id = 'player-eq';
+                anchor.style.cssText = 'position:fixed; left:clamp(120px,25vw,250px); bottom:40px';
+                const trigger = document.createElement('button');
+                trigger.id = 'player-eq-quick';
+                trigger.textContent = 'EQ';
+                anchor.append(trigger);
+                document.body.append(anchor);
+                window.appliedEq = 0;
+                window.eqMenu = initEqQuickMenu({button: trigger, applyEq: () => window.appliedEq++});
+            }""")
+            trigger = page.locator('#player-eq-quick')
+            menu = page.locator('.eq-quick-menu')
+            trigger.click()
+            wide_left = menu.bounding_box()['x']
+            self.assertTrue(page.evaluate('measure', 'library')['visible'])
+            for width, visible in ((720, False), (1200, True), (720, False)):
+                page.set_viewport_size({'width': width, 'height': 800})
+                page.wait_for_function("""() => {
+                    const anchor = document.querySelector('#player-eq').getBoundingClientRect();
+                    return document.querySelector('.eq-quick-menu').getBoundingClientRect().left === anchor.left;
+                }""")
+                self.assertEqual(page.evaluate('measure', 'library')['visible'], visible)
+                self.assertEqual(menu.bounding_box()['x'] == wide_left, visible)
+            menu.get_by_role('menuitemradio').first.click()
+            self.assertEqual(page.evaluate('window.appliedEq'), 1)
+            self.assertEqual(menu.count(), 0)
+            self.assertTrue(page.evaluate('measure', 'library')['visible'])
+            page.evaluate("window.eqMenu.destroy(); document.querySelector('#player-eq').remove()")
+            page.set_viewport_size({'width': 1200, 'height': 800})
+
             page.evaluate("""async () => {
                 const { mountComputerTable, VIDEO_COLUMNS } = await import('/modes/computer-table.js');
                 const { rememberPartResume, partResumeGeneration } = await import('/lib/part-resume.js');

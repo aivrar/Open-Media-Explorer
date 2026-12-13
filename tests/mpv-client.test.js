@@ -490,7 +490,9 @@ serial('MPV recovers from a collapsed viewport without duplicate writes or retai
     resetMpvPlaybackForTests();
     Object.assign(globalThis, previous);
   });
-  const { calls, fetchImpl } = installFetch(t, () => envelope(200, { running: true, active: true }));
+  const { calls, fetchImpl } = installFetch(t, (_path, body) => envelope(200, {
+    running: true, active: true, visible: body?.visible === true,
+  }));
   t.mock.method(globalThis, 'fetch', fetchImpl);
   const bounds = () => calls.filter(call => call.body?.action === 'bounds').map(call => call.body);
   const stage = { left: 10, top: 20, width: 320, height: 180, visible: true };

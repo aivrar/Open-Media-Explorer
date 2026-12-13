@@ -1808,6 +1808,58 @@ class PlayerTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertIsNone(player._callback_thread)
 
+    def test_video_ready_waits_for_output_and_playback_for_each_file(self):
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        media = self.base / "picture.mkv"
+        media.write_bytes(b"video")
+
+        def update(name, data):
+            player._handle_line(json.dumps({"event": "property-change", "name": name, "data": data}).encode())
+
+        player.load(media)
+        update("video-params", {"w": 720, "h": 576, "aspect": 4 / 3})
+        self.assertFalse(player.state()["video_ready"])
+        update("video-out-params", {"dw": 1024, "dh": 576})
+        self.assertFalse(player.state()["video_ready"])
+        update("time-pos", None)
+        update("core-idle", False)
+        self.assertFalse(player.state()["video_ready"])
+        update("time-pos", 0.0)
+        self.assertTrue(player.state()["video_ready"])
+        self.assertEqual(player.state()["display_aspect"], 16 / 9)
+        update("paused-for-cache", True)
+        self.assertFalse(player.state()["video_ready"])
+
+        player.load(media, paused=True)
+        update("path", str(media))
+        update("video-out-params", {"dw": 1920, "dh": 1080, "rotate": 90})
+        self.assertFalse(player.state()["video_ready"])
+        player._handle_line(b'{"event":"playback-restart"}')
+        self.assertTrue(player.state()["video_ready"])
+        self.assertEqual(player.state()["display_aspect"], 9 / 16)
+        player.load(media, paused=True)
+        update("video-out-params", {"aspect": 2.39})
+        self.assertFalse(player.state()["video_ready"])
+        player._handle_line(b'{"event":"start-file"}')
+        update("path", str(media))
+        player._handle_line(b'{"event":"playback-restart"}')
+        self.assertFalse(player.state()["video_ready"])
+        update("video-out-params", {"aspect": 2.39})
+        self.assertTrue(player.state()["video_ready"])
+
+        player._handle_line(b'{"event":"end-file","reason":"eof"}')
+        update("eof-reached", False)
+        update("path", None)
+        self.assertTrue(player.state()["eof"])
+        self.assertFalse(player.state()["video_ready"])
+        player.stop()
+        self.assertFalse(player.state()["eof"])
+        update("path", str(media))
+        update("pause", True)
+        update("video-out-params", {"aspect": 4 / 3})
+        self.assertFalse(player.state()["video_ready"])
+
     def test_display_aspect_tracks_output_correction_rotation_and_file_changes(self):
         player = self.player()
         self.addCleanup(player.shutdown)

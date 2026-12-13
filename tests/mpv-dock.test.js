@@ -1,0 +1,352 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { makeComputerItem } from '../src/lib/computer-play.js';
+import { initEqQuickMenu } from '../src/lib/eq-quick-menu.js';
+import { refreshMpvStatus } from '../src/lib/mpv-client.js';
+import { getState, setMode } from '../src/lib/state.js';
+import { FIRST_FRAME_SAFETY_MS } from '../src/lib/video-veil.js';
+import * as player from '../src/lib/player.js';
+import { createPlayerDom, FakeElement } from './helpers/fake-dom.js';
+
+const settle = () => new Promise(setImmediate);
+const movie = (key, metadata) => makeComputerItem({
+  id: key.repeat(24), kind: 'video', title: key, duration: 120, ext: 'mkv', ...metadata,
+});
+
+test('catalog picture metadata accepts positive integer dimensions and quarter turns', () => {
+  const metadata = entry => movie('a', entry)._extra.computer;
+  const valid = metadata({ width: 1920, height: 1080, rotation: -90, display_aspect: 9 / 16 });
+  assert.deepEqual([valid.width, valid.height, valid.rotation, valid.display_aspect], [1920, 1080, 270, 9 / 16]);
+  for (const value of [0, -1, 1.5, Infinity, NaN, '1920', true, Number.MAX_VALUE]) {
+    const bad = metadata({ width: value, height: 1080, rotation: value });
+    assert.equal(bad.width, undefined);
+    assert.equal(bad.height, undefined);
+    if (value !== 0) assert.equal(bad.rotation, undefined);
+  }
+  for (const value of [0, -1, Infinity, NaN, '1.5', true]) {
+    assert.equal(metadata({ display_aspect: value }).display_aspect, undefined);
+  }
+});
+
+test('embedded MPV dock and native surface', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { document, elements } = createPlayerDom();
+  const window = Object.assign(new EventTarget(), {
+    innerWidth: 1200, innerHeight: 800, getComputedStyle: () => ({ visibility: 'visible' }),
+    setTimeout, clearTimeout,
+  });
+  const { app, 'video-el': video } = elements;
+  const dock = document.register(new FakeElement('video-dock'));
+  const veil = new FakeElement();
+  dock.querySelector = selector => selector === '.video-veil' ? veil : null;
+  const ratios = [];
+  const ratio = () => Number(app.style['--picture-ratio']);
+  Object.assign(app.style, {
+    getPropertyValue: key => app.style[key],
+    removeProperty: key => { delete app.style[key]; },
+    setProperty(key, value) {
+      app.style[key] = value;
+      if (key === '--picture-ratio') ratios.push(ratio());
+    },
+  });
+  dock.getBoundingClientRect = video.getBoundingClientRect = () => {
+    const height = 320 / (ratio() || (16 / 9));
+    return { left: window.innerWidth - 336, top: Math.min(400, window.innerHeight - height - 10), width: 320, height };
+  };
+  const mutations = [];
+  class Observer {
+    constructor(callback) { this.callback = callback; }
+    observe(target) { if (target === document.body) mutations.push(this.callback); }
+    disconnect() {}
+  }
+  const frames = [];
+  window.requestAnimationFrame = callback => frames.push(callback);
+  const paint = async () => {
+    for (let n = 0; n < 2; n++) frames.splice(0).forEach(callback => callback());
+    await settle();
+  };
+  const bounds = [];
+  const shown = () => bounds.filter(body => body.visible).map(body => [Math.round(body.width), Math.round(body.height)]);
+  let status = { video_ready: false, playing: true, width: 720, height: 576 };
+  const load = Promise.withResolvers();
+  let ack = Promise.withResolvers();
+  let nativeVisible = true;
+  let loadFails = false;
+  let stopGate = null;
+  const fetch = async (path, options = {}) => {
+    const ok = data => Response.json({ ok: true, data });
+    if (path === '/api/v1/session') return ok({ token: 'test' });
+    if (path === '/api/v1/mpv/status') return ok({ state: 'ready', embedded_supported: true });
+    if (path === '/api/v1/mpv/player/load') {
+      await load.promise;
+      if (loadFails) return Response.json({ ok: false }, { status: 409 });
+    }
+    if (path === '/api/v1/computer/play') {
+      const { id } = JSON.parse(options.body);
+      return ok({ url: `/api/v1/computer/media/${id}`, kind: id.startsWith('e') ? 'audio' : 'video', duration: 120 });
+    }
+    if (path === '/api/v1/media/register') return ok({ relay_url: '/api/v1/media/test-relay', media_id: 'test-relay' });
+    if (path === '/api/v1/mpv/player/control') {
+      const body = JSON.parse(options.body);
+      if (body.action === 'bounds') {
+        bounds.push(body);
+        if (body.visible) await ack.promise;
+      }
+      if (body.action === 'stop' && stopGate) await stopGate.promise;
+      return ok({ visible: body.visible && nativeVisible });
+    }
+    return ok({ active: true, running: true, position: 0, duration: 120, ...status });
+  };
+  const globals = { window, document, MutationObserver: Observer, fetch };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else delete globalThis[key];
+    });
+  }
+  getState().settings.useMpvForLocalVideo = true;
+  player.initPlayer();
+  player.stop();
+  setMode('computer');
+  await refreshMpvStatus();
+  const poll = async () => { t.mock.timers.tick(250); await settle(); };
+  const loading = () => {
+    assert.equal(veil.dataset.veil, 'switching');
+    assert.equal(veil.dataset.veilLogo, 'true');
+    assert.ok(app.classList.contains('video-switching'));
+    assert.ok(app.classList.contains('is-mpv'));
+    assert.equal(video.hidden, false);
+  };
+
+  await t.test('catalog shape and logo survive file-loaded, provisional geometry and delayed bounds', async () => {
+    const opening = player.playItem(movie('a', { width: 800, height: 600 }));
+    await settle();
+    loading();
+    assert.equal(ratio(), 4 / 3);
+    assert.equal(player.readMpvStageBounds().visible, false);
+    load.resolve();
+    await opening;
+    await settle();
+    loading();
+    window.dispatchEvent(new Event('resize'));
+    await poll();
+    assert.deepEqual(ratios, [4 / 3], 'coded dimensions never replace the catalog shape');
+    status = { ...status, display_aspect: 4 / 3, video_ready: true };
+    await poll();
+    frames.shift()();
+    assert.deepEqual(shown(), []);
+    frames.shift()();
+    await settle();
+    loading();
+    assert.deepEqual(shown(), [[320, 240]]);
+    ack.resolve();
+    await settle();
+    assert.equal(veil.dataset.veil, undefined);
+    assert.equal(app.classList.contains('video-switching'), false);
+    assert.deepEqual(ratios, [4 / 3]);
+    status = { video_ready: false, width: 720, height: 576 };
+    await poll();
+    assert.deepEqual(ratios, [4 / 3], 'temporary loss of output does not resize the dock');
+    const css = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+    assert.doesNotMatch(css, /is-mpv \.video-veil\s*\{[^}]*display:\s*none/);
+  });
+
+  await t.test('floating blockers need a visible box intersecting on both axes', () => {
+    const floating = rect => ({ getBoundingClientRect: () => rect });
+    const nodes = [
+      floating({ left: 900, top: 50, width: 260, height: 100 }),
+      floating({ left: 900, top: 450, width: 0, height: 0 }),
+      { ...floating({ left: 900, top: 450, width: 30, height: 30 }), getClientRects: () => [] },
+    ];
+    document.querySelectorAll = selector => selector.includes('favorite-undo-toast') ? nodes : [];
+    assert.equal(player.readMpvStageBounds().visible, true);
+    nodes.push(floating({ left: 900, top: 450, width: 30, height: 30 }));
+    assert.equal(player.readMpvStageBounds().visible, false);
+    nodes.length = 0;
+    assert.equal(player.readMpvStageBounds().visible, true);
+    for (const selector of ['.category-menu', '#np-options', ':popover-open', '.computer-folders[data-floating="true"]']) {
+      const matches = query => selector === ':popover-open'
+        ? query.startsWith(':is(:popover-open)') : query.includes('favorite-undo-toast') && query.includes(selector);
+      document.querySelectorAll = query => matches(query) ? [floating({ left: 10, top: 10, width: 50, height: 25 })] : [];
+      assert.equal(player.readMpvStageBounds().visible, true, selector);
+      document.querySelectorAll = query => matches(query) ? [floating({ left: 900, top: 450, width: 60, height: 30 })] : [];
+      assert.equal(player.readMpvStageBounds().visible, false, selector);
+    }
+    for (const selector of ['.modal-backdrop', 'dialog[open]']) {
+      document.querySelectorAll = query => query.includes(selector) ? [floating({ left: 10, top: 10, width: 20, height: 20 })] : [];
+      assert.equal(player.readMpvStageBounds().visible, false, selector);
+    }
+    document.querySelectorAll = selector => selector.includes('select:open')
+      ? [floating({ left: 10, top: 10, width: 50, height: 25 })] : [];
+    assert.equal(player.readMpvStageBounds().visible, false, 'native select popup can extend beyond the control');
+    document.querySelectorAll = () => [];
+  });
+
+  await t.test('EQ chevron only hides intersecting video and recovers on resize or close', async () => {
+    const trigger = new FakeElement('player-eq-quick', 'button');
+    trigger.getBoundingClientRect = elements['player-eq'].getBoundingClientRect = () =>
+      ({ left: 200, right: 240, top: 700, bottom: 736 });
+    const eq = initEqQuickMenu({ button: trigger });
+    const menu = () => document.body.children.find(el => el.dataset.eqQuickMenu && !el.removed);
+    document.querySelectorAll = selector => selector.includes('.eq-quick-menu') && menu() ? [menu()] : [];
+    const click = async () => {
+      trigger.dispatchEvent(new Event('click'));
+      if (menu()) menu().getBoundingClientRect = () => ({
+        left: parseFloat(menu().style.left), top: parseFloat(menu().style.top), width: 248, height: 320,
+      });
+      mutations.forEach(callback => callback());
+      await settle();
+    };
+    const resize = async width => {
+      window.innerWidth = width;
+      window.dispatchEvent(new Event('resize'));
+      await settle();
+      assert.ok(menu(), 'the popover stays anchored during MPV resize');
+    };
+    const count = bounds.length;
+    await click();
+    assert.equal(bounds.length, count, 'the wide layout makes no extra native write');
+    await resize(760);
+    assert.equal(bounds.at(-1).visible, false);
+    assert.equal(dock.hasAttribute('data-mpv-blocked'), true);
+    await resize(1200);
+    assert.equal(bounds.at(-1).visible, true);
+    await resize(784);
+    assert.equal(bounds.at(-1).visible, false, 'touching edges yield to the menu');
+    await click();
+    assert.equal(bounds.at(-1).visible, true);
+    eq.destroy();
+    window.innerWidth = 1200;
+    window.dispatchEvent(new Event('resize'));
+    await settle();
+  });
+
+  await t.test('replacement waits for corrected output, and a stale reveal cannot lift the next veil', async () => {
+    bounds.length = ratios.length = 0;
+    status = { video_ready: false, width: 1920, height: 1080 };
+    await player.playItem(movie('b', {}));
+    loading();
+    await poll();
+    assert.deepEqual(ratios, []);
+    status = { ...status, display_aspect: 2.39, video_ready: true, paused: true };
+    await poll();
+    frames.shift()();
+    frames.shift()();
+    await settle();
+    assert.deepEqual(ratios, [2.39]);
+    assert.deepEqual(shown(), [[320, 134]]);
+    assert.equal(veil.dataset.veil, undefined);
+    status = { ...status, display_aspect: 9 / 16 };
+    await player.playItem(movie('c', { width: 1920, height: 1080, rotation: 90 }));
+    assert.equal(ratio(), 9 / 16);
+    frames.shift()();
+    status = { video_ready: false };
+    await player.playItem(movie('d', { width: 800, height: 600 }));
+    frames.shift()();
+    await settle();
+    loading();
+    assert.deepEqual(shown(), [[320, 134]]);
+    nativeVisible = false;
+    t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
+    await paint();
+    assert.deepEqual(shown().at(-1), [320, 240]);
+    loading();
+    nativeVisible = true;
+    window.dispatchEvent(new Event('focus'));
+    await settle();
+    assert.equal(veil.dataset.veil, undefined, 'a restored panel acknowledges the safety reveal');
+  });
+
+  await t.test('an in-flight acknowledgement from the previous panel cannot lift a new veil', async () => {
+    status = { display_aspect: 16 / 9, video_ready: true, playing: true };
+    ack = Promise.withResolvers();
+    await player.playItem(movie('a', {}));
+    await paint();
+    loading();
+    status = { video_ready: false };
+    const next = player.playItem(movie('b', {}));
+    await settle();
+    ack.resolve();
+    await next;
+    await settle();
+    loading();
+  });
+
+  await t.test('minimize while preparing fullscreen defers reveal, then windowed bounds recover', async () => {
+    status = { display_aspect: 16 / 9, video_ready: true, paused: true };
+    await player.playItem(movie('c', {}));
+    loading();
+    document.fullscreenElement = dock;
+    const windowed = dock.getBoundingClientRect;
+    dock.getBoundingClientRect = video.getBoundingClientRect = () => document.fullscreenElement === dock
+      ? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight } : windowed();
+    document.hidden = true;
+    await paint();
+    status = { ...status, display_aspect: 9 / 16 };
+    await poll();
+    await paint();
+    assert.equal(ratio(), 9 / 16);
+    assert.equal(bounds.at(-1).visible, false);
+    loading();
+    document.hidden = false;
+    window.dispatchEvent(new Event('focus'));
+    await settle();
+    assert.deepEqual(shown().at(-1), [1200, 800]);
+    assert.equal(veil.dataset.veil, undefined);
+    document.fullscreenElement = null;
+    window.dispatchEvent(new Event('resize'));
+    await settle();
+    assert.deepEqual(shown().at(-1), [320, 569]);
+    dock.getBoundingClientRect = video.getBoundingClientRect = windowed;
+  });
+
+  await t.test('EOF, audio, stop and HTML handoffs discard the opening timer', async () => {
+    const expectNoReveal = async count => {
+      t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
+      await paint();
+      assert.equal(shown().length, count);
+      assert.equal(app.classList.contains('is-mpv'), false);
+    };
+    status = { video_ready: false };
+    await player.playItem(movie('a', {}));
+    loading();
+    const count = shown().length;
+    player.stop();
+    assert.equal(veil.dataset.veil, undefined);
+    await expectNoReveal(count);
+
+    await player.playItem(movie('a', {}));
+    status = { video_ready: false, eof: true };
+    await poll();
+    assert.equal(veil.dataset.veil, undefined);
+    await expectNoReveal(count);
+
+    status = { video_ready: false };
+    await player.playItem(movie('a', {}));
+    await player.playItem(makeComputerItem({ id: 'e'.repeat(24), kind: 'audio', title: 'Audio' }));
+    assert.equal(veil.dataset.veil, undefined);
+    await expectNoReveal(count);
+
+    await player.playItem(movie('a', {}));
+    await player.playItem(movie('b', {}), { skipMpv: true });
+    await expectNoReveal(count);
+    await player.playItem(movie('a', {}));
+    loading();
+
+    loadFails = true;
+    stopGate = Promise.withResolvers();
+    const fallback = player.playItem(movie('d', { width: 800, height: 600 }));
+    await settle();
+    assert.equal(app.classList.contains('is-mpv'), false);
+    assert.equal(ratio(), 4 / 3);
+    assert.equal(veil.dataset.veil, 'switching', 'HTML fallback keeps the existing loading veil');
+    stopGate.resolve();
+    await fallback;
+    await expectNoReveal(count);
+    player.stop();
+    assert.equal(veil.dataset.veil, undefined);
+  });
+});

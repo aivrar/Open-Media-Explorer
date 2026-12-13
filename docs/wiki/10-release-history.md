@@ -4,6 +4,20 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.57 (2026-12-13)
+
+**EQ quick-select & overlap-aware floating menus (Issue #10):** Opening the
+bottom-left EQ quick-select chevron (or other non-overlapping floating menus,
+popovers, or toasts) now keeps embedded MPV video visible, yielding only when a
+floating menu actually intersects `#video-dock` and recovering automatically.
+
+**Gentle logo transition & single-size MPV reveal (Issue #10):** Restored the
+gentle logo transition veil when opening or switching local MPV videos,
+preserved catalog video dimensions (including rotation), and gated native panel
+reveal on MPV output readiness and settled layout so videos open cleanly at one
+final size without multi-size jumps.
+[Release notes](../RELEASE_NOTES_0.2.57.md)
+
 ## v0.2.56 (2026-12-13)
 
 **Reliable MPV minimize/restore (Issue #10):** Switched window state tracking

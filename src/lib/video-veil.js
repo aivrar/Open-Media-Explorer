@@ -185,7 +185,8 @@ export function createVideoVeil({ dock = null, video = null, reducedMotion = pre
     switching = true;
     message = '';
     caption = String(text || '');
-    if (fresh || afterError) {
+    // A native start can take over a pending HTML switch and its logo delay.
+    if (fresh || afterError || immediate) {
       cancelLogo();
       logo = false;
       const reduce = reducedMotion();

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.57 - 2026-12-13
+
+Focused polish release resolving two Issue #10 video-dock bugs: keeping embedded MPV visible when opening the EQ quick-select chevron or other non-overlapping floating menus, and restoring the gentle logo transition screen while preventing multi-size dock jumps on local video startup and switches.
+
+### EQ Quick-Select Overlap & Single-Size MPV Video Transitions (Issue #10)
+- **Overlap-aware floating overlay blocking (`src/lib/player.js`, `src/lib/eq-quick-menu.js`, `src/styles/base.css`):** Switched floating overlays (`.eq-quick-menu`, category menus, Now Playing options, popovers, toasts, and floating Computer folders) from global blocking to bounding-rectangle intersection checks against `#video-dock`, kept blocked docks measurable so MPV recovers automatically when overlap clears or the window widens, and kept `.eq-quick-menu` re-anchored on resize with clean listener teardown.
+- **Gentle logo transition veil & single-size MPV reveal (`src/lib/computer-play.js`, `src/lib/player.js`, `src/lib/mpv-playback.js`, `src/lib/video-veil.js`, `src/styles/base.css`, `worldmedia_mpv_player.py`):** Preserved validated catalog video dimensions and rotation when opening local items, unified dock sizing rules through loading, restored `.video-veil` during zero-to-MPV and MPV-to-MPV transitions until Windows confirms the panel is visible, and added a `video_ready` output-readiness gate (reset on load, `start-file`, and stop, with a 2.5 s fallback and stale-token guards) so local videos reveal cleanly once at their final dimensions.
+
 ## 0.2.56 - 2026-12-13
 
 Focused reliability and polish release resolving two Issue #10 bugs: embedded MPV video turning black after minimizing and restoring the window, and the Favorites/Playlist Export toolbar flashing ~200 px horizontally while saving.

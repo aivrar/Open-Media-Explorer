@@ -505,7 +505,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
           dblclick_seq: dblclickSeq, click_seq: 0,
         });
       }
-      if (path === '/api/v1/mpv/player/control') return envelope(200, { active: true });
+      if (path === '/api/v1/mpv/player/control') return envelope(200, { active: true, visible: body.visible === true });
       if (path === '/api/v1/computer/play') {
         const kind = body.id === 'song' ? 'audio' : 'video';
         return envelope(200, { url: '/api/v1/computer/media/' + body.id, kind, duration: kind === 'audio' ? 180 : 1200 });
@@ -568,13 +568,14 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(loads()[0].body.muted, false);
   assert.equal(loads()[0].body.bounds.visible, false);
   await settle();
-  assert.equal(controls().at(-1).body.width, 640);
-  assert.equal(controls().at(-1).body.height, 360);
-  assert.equal(controls().at(-1).body.top, 40);
-  assert.equal(controls().at(-1).body.controls_w, 64);
-  assert.equal(controls().at(-1).body.controls_h, 32);
+  const firstBounds = controls().findLast(({ body }) => body.action === 'bounds').body;
+  assert.equal(firstBounds.width, 640);
+  assert.equal(firstBounds.height, 360);
+  assert.equal(firstBounds.top, 40);
+  assert.equal(firstBounds.controls_w, 64);
+  assert.equal(firstBounds.controls_h, 32);
   assert.equal(appStyle['--picture-ratio'], String(640 / 360));
-  assert.equal(controls().at(-1).body.dpr, 2);
+  assert.equal(firstBounds.dpr, 2);
   assert.equal(calls.some((call) => call.path === '/api/v1/computer/play'), false);
   assert.equal(app.classList.contains('has-video'), true);
   assert.equal(app.classList.contains('is-mpv'), true);

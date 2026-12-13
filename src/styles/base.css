@@ -1365,16 +1365,21 @@ html, body {
 
 /* The hidden video measures the native panel. Keep any unused space in a
    height-limited Computer rail or a fixed Tuner slot transparent. */
-#app.is-mpv #view-host:is([data-mode="browser"], [data-mode="settings"]) ~ .video-dock,
-#app.is-mpv #video-dock[data-mpv-blocked] {
+#app.is-mpv #view-host:is([data-mode="browser"], [data-mode="settings"]) ~ .video-dock {
   display: none;
 }
-/* A clipped box must remain measurable so it can recover on resize. */
-#app.is-mpv #video-dock[data-mpv-clipped] {
+/* Keep the dock measurable while an overlapping menu or clip hides it. */
+#app.is-mpv #video-dock:is([data-mpv-blocked], [data-mpv-clipped]) {
   opacity: 0;
   pointer-events: none;
 }
-#app.is-mpv #video-dock[data-mpv-clipped] button { visibility: hidden; }
+#app.is-mpv #video-dock:is([data-mpv-blocked], [data-mpv-clipped]) :is(button, .video-veil) {
+  visibility: hidden;
+  pointer-events: none;
+}
+#app.is-mpv #video-dock:is([data-mpv-blocked], [data-mpv-clipped]):fullscreen::backdrop {
+  background: transparent;
+}
 #app.has-video.is-mpv .video-dock {
   --mpv-aspect: var(--picture-ratio, 1.777778);
   --mpv-top: 0px;
@@ -1399,22 +1404,26 @@ html, body {
   --mpv-top: max(0px, (var(--tuner-picture-height) - var(--tuner-picture-width) / var(--mpv-aspect)) / 2);
   --mpv-right: max(0px, (var(--tuner-picture-width) - var(--tuner-picture-height) * var(--mpv-aspect)) / 2);
 }
-#app.has-video.is-mpv .video-dock video {
+#app.has-video.is-mpv .video-dock :is(video, .video-veil) {
   position: absolute;
+  inset: auto;
   top: var(--mpv-top);
   right: var(--mpv-right);
   width: calc(100% - 2 * var(--mpv-right));
   height: calc(100% - 2 * var(--mpv-top));
+  max-width: var(--mpv-stage-max-width);
   max-height: none;
-  border: 0;
   border-radius: 0;
+}
+#app.has-video.is-mpv .video-dock video {
+  aspect-ratio: auto;
+  border: 0;
   visibility: hidden;
   transition: none;
 }
 #app.has-video.is-mpv #view-host[data-mode="computer"] ~ .video-dock:not(:fullscreen) {
   --mpv-stage-max-width: calc(var(--dock-height-limit) * var(--mpv-aspect));
 }
-#app.has-video.is-mpv .video-dock video { max-width: var(--mpv-stage-max-width); }
 /* Keep every visible button flush with its neighbor and the picture edges. */
 #app.has-video.is-mpv .video-dock:not(:fullscreen):has(.video-size-btn:not([hidden])) {
   --mpv-size-slot: var(--mpv-button);
@@ -1454,9 +1463,6 @@ html, body {
 #app.has-video.is-mpv .video-dock .video-commercial-btn[aria-pressed="true"] {
   background: var(--accent);
   color: #000;
-}
-#app.has-video.is-mpv .video-veil {
-  display: none;
 }
 
 /* The veil: black while one video replaces another (data-veil="switching"),

@@ -175,6 +175,13 @@ export function makeComputerItem(entry, { videoTitleSource } = {}) {
       ...(entry.folder && { folder: entry.folder, rel: entry.rel }),
       ...loudnessFields(entry),
       ...(entry.duration_estimated === true && { duration_estimated: true }),
+      ...(type === 'video' && Number.isSafeInteger(entry.width) && entry.width > 0
+        && Number.isSafeInteger(entry.height) && entry.height > 0
+        && { width: entry.width, height: entry.height }),
+      ...(type === 'video' && Number.isFinite(entry.display_aspect) && entry.display_aspect > 0
+        && { display_aspect: entry.display_aspect }),
+      ...(type === 'video' && Number.isSafeInteger(entry.rotation) && entry.rotation % 90 === 0
+        && { rotation: ((entry.rotation % 360) + 360) % 360 }),
       ...(type === 'video' && Number.isFinite(entry.size) && Number.isFinite(entry.mtime)
         && { size: entry.size, mtime: entry.mtime }),
       ...(entry.ext && { ext: entry.ext }), ...(entry.error && { unreadable: true }),

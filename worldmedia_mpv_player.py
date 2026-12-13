@@ -821,19 +821,27 @@ class MpvPlayer:
             event_name = message.get("event")
             if event_name == "start-file":
                 for name in ("time-pos", "duration", "chapter-list", "path", "eof-reached", "aid", "sid",
-                             "video-params", "video-out-params", "paused-for-cache"):
+                             "video-params", "video-out-params", "paused-for-cache", "playback-restart",
+                             "end-file-eof"):
                     self._props.pop(name, None)
+                self._props["core-idle"] = True
                 self._audio_tracks = []
                 self._subtitle_tracks = []
             elif event_name == "file-loaded":
                 self._loading = False
                 self._file_ready.set()
+            elif event_name == "playback-restart":
+                self._props["playback-restart"] = True
+                callback_snapshot = self._snapshot_locked()
             elif event_name == "property-change":
                 self._apply_property_locked(message.get("name"), message.get("data"))
                 callback_snapshot = self._snapshot_locked()
             elif event_name == "end-file":
                 reason = message.get("reason")
-                if reason not in {None, "eof", "stop", "quit", "redirect"}:
+                if reason == "eof" and not self._loading:
+                    self._props["end-file-eof"] = True
+                    callback_snapshot = self._snapshot_locked()
+                elif reason not in {None, "eof", "stop", "quit", "redirect"}:
                     self._error = safe_message(f"mpv playback ended ({reason}).")
                     for name in ("path", "time-pos", "duration", "chapter-list", "video-params", "video-out-params"):
                         self._props.pop(name, None)
@@ -892,7 +900,7 @@ class MpvPlayer:
     def _snapshot_locked(self) -> dict:
         path = self._props.get("path")
         pause = self._props.get("pause") is True
-        eof = self._props.get("eof-reached") is True
+        eof = self._props.get("eof-reached") is True or self._props.get("end-file-eof") is True
         caching = self._props.get("paused-for-cache") is True
         position = self._props.get("time-pos")
         active = self._is_running() and isinstance(path, str) and bool(path)
@@ -905,6 +913,10 @@ class MpvPlayer:
         duration = self._props.get("duration")
         speed = self._props.get("speed")
         width, height, source_aspect = self._props.get("video-params", (None, None, None))
+        # file-loaded precedes video output configuration. Wait for output
+        # geometry and playback, including a first frame paused at startup.
+        output_aspect = self._props.get("video-out-params")
+        presenting = self._props.get("playback-restart") or (playing and self._props.get("core-idle") is False)
         return {
             "running": running,
             "active": active,
@@ -919,7 +931,8 @@ class MpvPlayer:
             "speed": speed if isinstance(speed, float) else 1.0,
             "width": width,
             "height": height,
-            "display_aspect": self._props.get("video-out-params") or source_aspect,
+            "display_aspect": output_aspect or source_aspect,
+            "video_ready": bool(active and not self._loading and not eof and not caching and output_aspect and presenting),
             "chapters": [
                 dict(item) for item in self._props.get("chapter-list", ())
                 if active and (duration is None or duration <= 0 or item["start"] < duration)
@@ -1043,8 +1056,9 @@ class MpvPlayer:
                 self._loading = True
                 self._file_ready.clear()
                 self._props.pop("chapter-list", None)
-                for name in ("video-params", "video-out-params"):
+                for name in ("video-params", "video-out-params", "playback-restart", "end-file-eof"):
                     self._props.pop(name, None)
+                self._props["core-idle"] = True
                 self._props["eof-reached"] = False
             command: list = ["loadfile", str(media), "replace"]
             if options:
@@ -1078,6 +1092,8 @@ class MpvPlayer:
             self._props["sid"] = None
             self._props.pop("video-params", None)
             self._props.pop("video-out-params", None)
+            self._props.pop("playback-restart", None)
+            self._props.pop("end-file-eof", None)
             self._audio_tracks = []
             self._subtitle_tracks = []
             snapshot = self._snapshot_locked()

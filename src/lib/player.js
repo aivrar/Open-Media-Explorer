@@ -88,7 +88,7 @@ import { createPlayerBrowserSync } from './player-browser-sync.js';
 import { createPlayerComputer, COMPUTER_PREPARING_MS } from './player-computer.js';
 import {
   bindDockFullscreen, COMMERCIAL_DUCK, COMMERCIAL_PERCENT, COMMERCIAL_RAMP_MS, createVideoVeil,
-  exitDockFullscreen, rampValue,
+  exitDockFullscreen, FIRST_FRAME_SAFETY_MS, rampValue,
 } from './video-veil.js';
 export { BROWSER_BAR_CHANGE, BROWSER_YIELD_HOME } from './player-browser-sync.js';
 export { COMPUTER_CONVERTED_CHANGE, COMPUTER_LEVELLING_CHANGE } from './player-computer.js';
@@ -778,7 +778,7 @@ function reserveVideoClearance(keepVideo) {
  */
 function maybeRevealVideoVeil() {
   const video = elements?.video;
-  if (!video || !videoVeil.isSwitching() || getActiveEl() !== video || !hasPicture(video)
+  if (mpvLoadIsLive() || !video || !videoVeil.isSwitching() || getActiveEl() !== video || !hasPicture(video)
     || !(video.readyState >= 2) || video.seeking || playbackProblem
     || playSession.videoReattaching || playSession.handingOver) return false;
   // A user pause shows its frame even mid-recovery (onPaused asks before
@@ -808,7 +808,7 @@ function veilVideoReattach(item) {
 function syncVideoClearance(height) {
   const app = $('app');
   const video = elements.video;
-  if (!app || getActiveEl() !== video || playSession.videoReattaching || !(video.readyState >= 2)) return;
+  if (mpvLoadIsLive() || !app || getActiveEl() !== video || playSession.videoReattaching || !(video.readyState >= 2)) return;
   if (hlsRecoverySession?.isRecovering && !playSession.videoPlaying && !playSession.userPaused) return;
   const switching = app.classList.contains('video-switching');
   if (switching) app.classList.remove('video-switching');
@@ -839,7 +839,7 @@ function applyPictureAspect(ratio) {
 }
 
 function syncVideoPicture() {
-  if (isMpvPlaybackActive()) return;
+  if (mpvLoadIsLive()) return;
   const { videoWidth, videoHeight } = elements.video;
   const pictureStream = getActiveEl() === elements.video;
   if (pictureStream) applyPictureAspect(videoWidth / videoHeight);
@@ -888,7 +888,7 @@ function bindVideoPicture() {
       // Keep the windowed height so the page keeps its scroll position.
       if (document.fullscreenElement || !app) return;
       const height = entry.borderBoxSize[0].blockSize;
-      if (isMpvPlaybackActive()) {
+      if (mpvLoadIsLive()) {
         // Keep the whole Tuner slot and the last height while a menu hides the dock.
         const dockHeight = $('video-dock')?.getBoundingClientRect?.().height;
         if (dockHeight > 0) app.style?.setProperty?.('--video-height', `${dockHeight}px`);
@@ -2616,27 +2616,41 @@ function clampDpr(value) {
   return Math.max(0.5, Math.min(4, number));
 }
 
-function mpvOverlayOpen() {
+function overlapsDock(rect, dock) {
+  if (!(rect?.width > 0 && rect.height > 0 && dock?.width > 0 && dock.height > 0)) return false;
+  // Allow for rounding at the WebView/native pixel boundary.
+  const margin = 1;
+  return rect.left <= dock.left + dock.width + margin && dock.left <= rect.left + rect.width + margin
+    && rect.top <= dock.top + dock.height + margin && dock.top <= rect.top + rect.height + margin;
+}
+
+// Keyboard shortcuts yield to every open menu. Only a menu over the dock
+// needs the native window to yield as well.
+function mpvOverlayOpen(stage = null) {
   const doc = globalThis.document;
-  if (typeof doc?.querySelector !== 'function') return false;
-  const selectors = [
-    '.modal-backdrop, .category-menu, .eq-quick-menu, dialog[open], #np-options, [role="menu"]:not([popover]), [role="dialog"]:not(dialog, [popover]), .computer-folders[data-floating="true"]',
-    ':popover-open',
-    'select:open',
-    '.drop-hint, .persistence-notice, .favorite-undo-toast',
-  ];
-  for (const selector of selectors) {
+  let outer;
+  function open(selector, floating = false) {
     try {
       const visible = `:is(${selector}):not([hidden], [hidden] *)`;
-      if (!doc.querySelectorAll) {
-        if (doc.querySelector(visible)) return true;
-      } else if (Array.from(doc.querySelectorAll(visible)).some(node => {
-        const style = window.getComputedStyle(node);
-        return style.visibility === 'visible' && node.getClientRects().length > 0;
-      })) return true;
+      const nodes = doc?.querySelectorAll?.(visible) ?? [doc?.querySelector?.(visible)];
+      for (const node of nodes) {
+        if (!node || node.hidden || node.getClientRects?.().length === 0) continue;
+        const style = window.getComputedStyle?.(node);
+        if (style?.display === 'none' || style?.visibility === 'hidden' || style?.visibility === 'collapse') continue;
+        if (!floating || !stage) return true;
+        outer ??= stage.getBoundingClientRect?.();
+        if (overlapsDock(node.getBoundingClientRect?.(), outer)) return true;
+      }
     } catch (_) { /* a selector the document cannot parse is treated as closed */ }
+    return false;
   }
-  return false;
+  // A native select exposes the control's rect, while its popup can extend
+  // across a different part of the screen.
+  return open('.modal-backdrop, dialog[open], [role="dialog"]:not(dialog, [popover], #np-options)')
+    || open(':popover-open[aria-modal="true"]') || open('select:open')
+    || open('.category-menu, .eq-quick-menu, #np-options, [role="menu"]:not([popover]), '
+      + '.computer-folders[data-floating="true"], .drop-hint, .persistence-notice, .favorite-undo-toast', true)
+    || open(':popover-open', true);
 }
 
 export function readMpvStageBounds(dock = $('video-dock'), video = elements?.video, mode = getState().mode) {
@@ -2645,9 +2659,9 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
   const { innerWidth: viewport_w, innerHeight: viewport_h } = window;
   const narrowDetail = mode === 'library' && viewport_w > 0 && viewport_w <= 980
     && globalThis.document?.querySelector?.('.library-root.has-detail .detail-panel:not([hidden])');
-  const blocked = mode === 'browser' || mode === 'settings' || Boolean(narrowDetail) || mpvOverlayOpen();
+  const blocked = mode === 'browser' || mode === 'settings' || Boolean(narrowDetail) || mpvOverlayOpen(video || dock);
   dock?.toggleAttribute?.('data-mpv-blocked', blocked);
-  if (blocked || !dock || !video || dock.hidden || video.hidden) {
+  if (blocked || !dock || !video || dock.hidden || video.hidden || (mpvOpening && !mpvOpening.ready)) {
     dock?.toggleAttribute?.('data-mpv-clipped', false);
     return hidden;
   }
@@ -2725,22 +2739,96 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
   return { left, top, width, height, dpr, viewport_w, viewport_h, ...corner, visible: true };
 }
 
-function showMpvStage() {
-  const app = $('app');
-  cancelVideoFade?.();
-  app?.style?.removeProperty?.('--picture-ratio');
-  setVideoClearance();
-  if (elements?.video) elements.video.hidden = false;
-  app?.classList.add('has-video', 'is-mpv');
-  app?.classList.remove('video-switching');
-  videoVeil?.clear?.();
+function pictureRatio(metadata) {
+  const { display_aspect, width, height, rotation } = metadata || {};
+  if (Number.isFinite(display_aspect) && display_aspect > 0) return display_aspect;
+  if (!Number.isSafeInteger(width) || width <= 0 || !Number.isSafeInteger(height) || height <= 0) return null;
+  return rotation === 90 || rotation === 270 ? height / width : width / height;
 }
 
-function hideMpvStage() {
+function loadingCaption(item) {
+  const title = shownTitle(item);
+  return title ? `Loading ${title}\u2026` : 'Loading\u2026';
+}
+
+let mpvOpening = null;
+
+function cancelMpvOpeningFrame(opening) {
+  if (opening.frame != null) window.cancelAnimationFrame?.(opening.frame);
+  opening.frame = null;
+  opening.present = null;
+}
+
+function cancelMpvOpeningWait(opening) {
+  clearTimeout(opening.timer);
+  cancelMpvOpeningFrame(opening);
+}
+
+function cancelMpvOpening() {
+  if (mpvOpening) cancelMpvOpeningWait(mpvOpening);
+  mpvOpening = null;
+}
+
+function showMpvStage(item) {
+  const app = $('app');
+  cancelMpvOpening();
+  cancelVideoFade?.();
+  // A switch without catalog dimensions can keep the previous shape under
+  // the veil. A fresh dock falls back to the normal 16:9 slot.
+  const ratio = pictureRatio(item._extra?.computer);
+  mpvOpening = { ready: false, catalogRatio: ratio };
+  if (ratio || !app?.classList.contains('has-video')) applyPictureAspect(ratio);
+  setVideoClearance();
+  app?.classList.add('has-video', 'is-mpv', 'video-switching');
+  elements.video.hidden = false;
+  videoVeil.showSwitching({ caption: loadingCaption(item), immediate: true });
+}
+
+function revealMpvStage() {
+  if (!mpvOpening?.ready) return;
+  cancelMpvOpening();
+  $('app')?.classList.remove('video-switching');
+  videoVeil.clear();
+}
+
+function prepareMpvReveal(opening, ratio) {
+  cancelMpvOpeningFrame(opening);
+  if (ratio) applyPictureAspect(ratio);
+  opening.ratio = ratio;
+  const present = () => {
+    if (opening.present !== present) return;
+    opening.ready = true;
+    void syncMpvSurface();
+  };
+  opening.present = present;
+  // Let the Computer rail, Tuner slot and player bar observers run before
+  // the first visible bounds. The native acknowledgement lifts the veil.
+  if (!window.requestAnimationFrame) present();
+  else opening.frame = window.requestAnimationFrame(() => {
+    if (opening.present === present) opening.frame = window.requestAnimationFrame(present);
+  });
+}
+
+function syncMpvPicture(snap) {
+  const ratio = pictureRatio(snap);
+  const opening = mpvOpening;
+  if (!opening) {
+    if (ratio && snap.video_ready !== false && !snap.eof) applyPictureAspect(ratio);
+    return;
+  }
+  // Older hosts report only transport and dimensions.
+  const ready = ratio && !snap.eof && (snap.video_ready === true
+    || (snap.video_ready == null && !snap.buffering && (snap.playing || snap.paused)));
+  if (ready && (!opening.present || opening.ratio !== ratio)) {
+    opening.ready = false;
+    prepareMpvReveal(opening, ratio);
+  } else if (!ready && !opening.ready && !opening.safety) cancelMpvOpeningFrame(opening);
+}
+
+function hideMpvStage({ keepVideo = false } = {}) {
+  cancelMpvOpening();
   const app = $('app');
   app?.classList.remove('is-mpv');
-  if (isMpvPlaybackActive()) return;
-  applyPictureAspect(null);
   $('video-dock')?.toggleAttribute?.('data-mpv-clipped', false);
   $('video-dock')?.toggleAttribute?.('data-mpv-blocked', false);
   if (!elements?.video) return;
@@ -2749,12 +2837,15 @@ function hideMpvStage() {
   elements.seek.disabled = true;
   elements.seek.value = '0';
   updateDuration(elements.dur, 0);
-  showVideo(false, { immediate: true });
+  if (!keepVideo) {
+    applyPictureAspect(null);
+    showVideo(false, { immediate: true });
+  }
 }
 
 function syncMpvPlaybackUi() {
   const snap = getMpvSnapshot() || {};
-  applyPictureAspect('display_aspect' in snap ? snap.display_aspect : snap.width / snap.height);
+  syncMpvPicture(snap);
   const { playing, hasDuration, shown, duration } = applyMpvTransport(elements, bar, snap, {
     scrubbing: isMpvScrubbing(),
     scrubPosition: getMpvScrubPosition(),
@@ -2781,7 +2872,15 @@ function adoptMpvItem(item, options, start, snapshot) {
   playSession.userPaused = false;
   setCurrentItem(item);
   setMeta(item);
-  showMpvStage();
+  reserveTunerVideoSpace();
+  // Allow a bounds write even when MPV has no video output properties. The
+  // veil still waits for the host to show the panel, including on restore.
+  const opening = mpvOpening;
+  opening.timer = setTimeout(() => {
+    if (mpvOpening !== opening) return;
+    opening.safety = true;
+    if (!opening.present) prepareMpvReveal(opening, opening.catalogRatio ?? pictureRatio(getMpvSnapshot()));
+  }, FIRST_FRAME_SAFETY_MS);
   computerTracks?.setMpvTracks(snapshot, {
     onAudio: (id) => { void controlMpvPlayback({ action: 'audio_track', id }); },
     onSubtitle: (id) => { void controlMpvPlayback({ action: 'sub_track', id }); },
@@ -2847,6 +2946,7 @@ async function routeComputerVideoToMpv(item, options, selection) {
   if (!Number.isFinite(start) || start < 0) start = 0;
   const volume = Math.max(0, Math.min(100, Math.round(Number(elements.vol?.value) || 0)));
   const muted = elements.audio?.muted === true;
+  showMpvStage(item);
   const result = await beginMpvPlayback({
     payload: {
       item_id: itemId,
@@ -2860,11 +2960,7 @@ async function routeComputerVideoToMpv(item, options, selection) {
     still: () => playToken === myToken && selection === selectionSequence,
     adopt: (snapshot) => adoptMpvItem(item, options, start, snapshot),
   });
-  if (result === 'fallback') {
-    $('app')?.classList.remove('is-mpv');
-    return 'fallback';
-  }
-  return 'handled';
+  return result === 'fallback' ? 'fallback' : 'handled';
 }
 
 // Open a selected Computer file while the previous item still owns playback.
@@ -3042,9 +3138,8 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     app?.classList.add('video-switching');
     // Before clearMedia: a switch can fade the previous picture. A newly
     // opened dock shows its loading message right away.
-    const loadingTitle = shownTitle(item);
     videoVeil.showSwitching({
-      caption: loadingTitle ? `Loading ${loadingTitle}\u2026` : 'Loading\u2026',
+      caption: loadingCaption(item),
       immediate: openVideo,
     });
     tunerVideoHandled = false;
@@ -3119,8 +3214,10 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   }
   currentItem = item;
   if (openVideo) {
-    // A fresh dock starts 16:9, not at the last picture's shape.
-    app?.style?.removeProperty?.('--picture-ratio');
+    // Use catalog dimensions when available, otherwise start at 16:9.
+    const ratio = pictureRatio(item._extra?.computer);
+    if (ratio) applyPictureAspect(ratio);
+    else app?.style?.removeProperty?.('--picture-ratio');
     showVideo(true);
   }
   computerStartAt = local && Number.isFinite(startAt) && startAt >= 0 ? startAt : undefined;
@@ -4247,6 +4344,7 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
   bindVideoDock();
   bindMpvPlayback({
     stageRect: () => readMpvStageBounds(),
+    onSurfaceShown: revealMpvStage,
     overlayOpen: mpvOverlayOpen,
     toggleFullscreen: () => dockFullscreen?.toggle?.(),
     togglePlay: () => { togglePlay().catch(() => {}); },
@@ -4273,9 +4371,16 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
       if (item && !paused && status.item_id) void playItem(item, options).catch(() => {});
     },
     onEof: () => {
+      if (mpvOpening) {
+        cancelMpvOpeningWait(mpvOpening);
+        mpvOpening.ready = false;
+        void syncMpvSurface();
+      }
       if (!canAdvanceAfterTrack()) { stop(); return; }
       const advanced = moveComputerQueue(1, { automatic: true });
-      if (advanced == null) stop();
+      if (advanced == null) { stop(); return; }
+      const selection = selectionSequence;
+      void advanced.catch(() => { if (selection === selectionSequence) stop(); });
     },
   });
   videoQuality = createVideoQuality(elements.video, () => setPictureItem.renderQuality?.());

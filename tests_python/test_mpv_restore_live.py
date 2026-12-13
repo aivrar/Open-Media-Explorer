@@ -99,12 +99,16 @@ class MpvRestoreTest(unittest.TestCase):
 
         def start_video():
             player.ensure_started(wid=host._wid)
-            player.load(movie, muted=True)
+            player.load(movie, paused=True, muted=True)
 
         with ThreadPoolExecutor(max_workers=1) as worker:
             started = worker.submit(start_video)
             wait_until(started.done)
             started.result()
+            wait_until(lambda: player.state()["video_ready"])
+            self.assertTrue(player.state()["paused"])
+            self.assertAlmostEqual(player.state()["display_aspect"], 16 / 9)
+            self.assertFalse(host.status()["visible"])
             host.set_bounds(10, 10, 320, 180)
             wait_until(red_frame)
             # Exercise both explicit state changes and the system menu

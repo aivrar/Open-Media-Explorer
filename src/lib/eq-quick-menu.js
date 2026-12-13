@@ -321,12 +321,18 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
   };
 
   const onWindowDismiss = () => closeEqQuickMenu({ restoreFocus: false });
+  const onResize = () => {
+    if (activeMenu !== state) return;
+    if (trigger.isConnected !== false && document.getElementById('app')?.classList.contains('is-mpv')) placeMenu(menu, trigger);
+    else onWindowDismiss();
+  };
   const onStateRefresh = () => {
     if (!suppressingRefresh && activeMenu === state) render();
   };
 
   const unsubscribers = [
     subscribe('eq-open', onWindowDismiss),
+    subscribe('mode-change', onWindowDismiss),
     subscribe('eq-change', onStateRefresh),
     subscribe('current-item', onStateRefresh),
     subscribe('favorites-change', onStateRefresh),
@@ -336,7 +342,7 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
   state.cleanup = () => {
     document.removeEventListener?.('pointerdown', onOutsidePointerDown, true);
     document.removeEventListener?.('keydown', onKeyDown, true);
-    globalThis.window?.removeEventListener?.('resize', onWindowDismiss);
+    globalThis.window?.removeEventListener?.('resize', onResize, true);
     globalThis.window?.removeEventListener?.('blur', onWindowDismiss);
     for (const unsub of unsubscribers) unsub();
   };
@@ -347,7 +353,8 @@ export function openEqQuickMenu(trigger, { focus = 'active', applyEq = applyCurr
   render();
   document.addEventListener?.('pointerdown', onOutsidePointerDown, true);
   document.addEventListener?.('keydown', onKeyDown, true);
-  globalThis.window?.addEventListener?.('resize', onWindowDismiss);
+  // Re-anchor before the MPV resize listener checks for overlap.
+  globalThis.window?.addEventListener?.('resize', onResize, true);
   globalThis.window?.addEventListener?.('blur', onWindowDismiss);
   focusItem(focus);
   return menu;

@@ -101,6 +101,11 @@ export function bindMpvPlayback(next) {
   for (const type of ['pointerdown', 'pointerup', 'focusin', 'focusout', 'change', 'keyup']) {
     add(doc, type, onCoalesced, true);
   }
+  const onSelectInteraction = (event) => {
+    // The select's default action may change :open after event dispatch.
+    if (event.target?.closest?.('select')) setTimeout(onImmediate, 0);
+  };
+  for (const type of ['pointerdown', 'click', 'keydown']) add(doc, type, onSelectInteraction, true);
   add(doc, 'keydown', onMpvKeydown);
   const Observer = globalThis.MutationObserver;
   const host = doc?.body || doc?.getElementById?.('modal-host');
@@ -167,8 +172,9 @@ function onMpvKeydown(event) {
 }
 
 export function syncMpvSurface({ immediate = true } = {}) {
-  if (!sessionActive || !bridge?.stageRect) return Promise.resolve();
+  if (!mpvLoadIsLive() || !bridge?.stageRect) return Promise.resolve();
   const stage = bridge.stageRect();
+  if (!sessionActive) return Promise.resolve();
   // A minimized viewport says nothing about whether the dock should show.
   // Forget the cache so even a poll can recover after a missed window event.
   if (stage == null) {
@@ -180,7 +186,11 @@ export function syncMpvSurface({ immediate = true } = {}) {
   if (lastBounds?.key === key) return Promise.resolve();
   const write = { key };
   lastBounds = write;
-  return setMpvBounds(bounds, { immediate }).catch(() => {
+  return setMpvBounds(bounds, { immediate }).then(status => {
+    if (lastBounds !== write || !bounds.visible) return;
+    if (status?.visible !== true) lastBounds = null;
+    else bridge?.onSurfaceShown?.();
+  }).catch(() => {
     if (lastBounds === write) lastBounds = null;
   });
 }
@@ -354,6 +364,7 @@ export async function beginMpvPlayback(spec) {
   scrub = null;
   eofSeen = false;
   dblclickSeen = null;
+  void syncMpvSurface();
   notify();
   try {
     const data = await loadMpvVideo(spec.payload);
@@ -363,6 +374,8 @@ export async function beginMpvPlayback(spec) {
       live = false;
       resume = null;
       snapshot = null;
+      bridge?.hideStage?.();
+      bridge?.clearTracks?.();
       notify();
       await stopMpv().catch(() => {});
       return 'superseded';
@@ -386,12 +399,14 @@ export async function beginMpvPlayback(spec) {
     snapshot = null;
     nativeSnapshot = null;
     eofSeen = false;
-    await stopMpv().catch(() => {});
-    if (token !== generation) return 'superseded';
-    bridge?.hideStage?.();
+    // HTML playback takes over the same loading dock when this selection
+    // still owns it. A superseded load releases the dock outright.
+    const fallback = !spec.still || spec.still();
+    bridge?.hideStage?.({ keepVideo: fallback });
     bridge?.clearTracks?.();
     notify();
-    return 'fallback';
+    await stopMpv().catch(() => {});
+    return fallback && token === generation ? 'fallback' : 'superseded';
   }
 }
 
