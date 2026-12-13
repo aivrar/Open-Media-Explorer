@@ -4,13 +4,14 @@
  * must not import player.js or computer-play.js.
  */
 
-import { subscribe } from './state.js';
+import { emit, subscribe } from './state.js';
 import { isVideoSeekKey, seekKeyTarget } from './seek-keys.js';
 import {
   controlMpv, getMpvPlayerStatus, loadMpvVideo, normalizeMpvBounds, seekMpv, setMpvBounds, stopMpv,
 } from './mpv-client.js';
 
 export const MPV_POLL_MS = 250;
+export const MPV_SCRUB_CHANGE = 'mpv-scrub-change';
 // A seek reply acknowledges the command, before observed time-pos necessarily changes.
 const SEEK_SETTLE_MS = 1500;
 
@@ -24,7 +25,7 @@ let observedPosition = null;
 let resume = null;
 let pollTimer = 0;
 let pendingSeek = null;
-let scrubPosition = null;
+let scrub = null;
 let eofSeen = false;
 let dblclickSeen = null;
 let boundsKey = '';
@@ -61,11 +62,11 @@ export function getMpvSnapshot() {
 }
 
 export function isMpvScrubbing() {
-  return scrubPosition != null;
+  return scrub !== null;
 }
 
 export function getMpvScrubPosition() {
-  return scrubPosition;
+  return scrub?.position ?? null;
 }
 
 export function subscribeMpvPlayback(listener) {
@@ -154,7 +155,7 @@ function onMpvKeydown(event) {
     void bridge?.toggleFullscreen?.();
     return;
   }
-  if (event.target?.closest?.('button, a[href], [role="button"]')) return;
+  if (event.target?.tagName === 'BUTTON' || event.target?.closest?.('button, a[href], [role="button"]')) return;
   if (arrow) seekMpvByKey(event);
   else if (event.key === ' ' || event.key === 'Spacebar') {
     event.preventDefault?.();
@@ -198,17 +199,23 @@ export function seekMpvByKey(event) {
   if (target != null) void seekMpvPlayback(target, { immediate: !event.repeat });
 }
 
-export function noteMpvScrub(seconds) {
+export function noteMpvScrub(seconds, owner) {
   const value = Number(seconds);
-  if (sessionActive && Number.isFinite(value) && value >= 0) scrubPosition = value;
+  const duration = snapshot?.duration;
+  if (!sessionActive || !(duration > 0) || !Number.isFinite(duration)
+      || !Number.isFinite(value) || value < 0 || (scrub && scrub.owner !== owner)) return;
+  const position = Math.min(value, duration);
+  if (scrub?.position === position) return;
+  scrub = { owner, position };
+  bridge?.syncScrub?.(position);
+  emit(MPV_SCRUB_CHANGE);
 }
 
 export function seekMpvPlayback(seconds, options = {}) {
   const value = Number(seconds);
-  if (!sessionActive || !Number.isFinite(value) || value < 0) return Promise.resolve();
+  if (!sessionActive || scrub || !Number.isFinite(value) || value < 0) return Promise.resolve();
   const duration = snapshot?.duration;
   const target = Number.isFinite(duration) && duration > 0 ? Math.min(value, duration) : value;
-  scrubPosition = null;
   const seek = { target, acknowledged: null };
   pendingSeek = seek;
   patchSnapshot({ position: target });
@@ -223,12 +230,16 @@ export function seekMpvPlayback(seconds, options = {}) {
   });
 }
 
-export function endMpvScrub(cancel = false) {
-  const target = scrubPosition;
-  scrubPosition = null;
-  if (target == null) return;
-  if (cancel) bridge?.syncTransport?.();
-  else void seekMpvPlayback(target, { immediate: true });
+export function endMpvScrub(cancel, owner) {
+  if (!scrub || scrub.owner !== owner) return;
+  const target = scrub.position;
+  scrub = null;
+  if (cancel || !(snapshot?.duration > 0)) {
+    bridge?.syncTransport?.();
+    emit(MPV_SCRUB_CHANGE);
+  } else {
+    void seekMpvPlayback(target, { immediate: true });
+  }
 }
 
 // Only a poll started after the latest command completed can confirm it.
@@ -239,7 +250,7 @@ function confirmSeek(polledSeek, status) {
   const elapsed = Date.now() - polledSeek.acknowledged;
   const delta = status.position - polledSeek.target;
   const advance = status.paused ? 0 : elapsed / 1000 * (status.speed || 1);
-  if (elapsed >= SEEK_SETTLE_MS || (status.position != null && delta >= -0.1 && delta <= advance + 0.1)) {
+  if (elapsed >= SEEK_SETTLE_MS || (Number.isFinite(status.position) && delta >= -0.1 && delta <= advance + 0.1)) {
     pendingSeek = null;
   }
 }
@@ -282,7 +293,7 @@ function startPoll(token) {
       const next = await getMpvPlayerStatus();
       if (token !== generation || !sessionActive) return;
       if (!next) throw new Error('MPV status is unavailable');
-      if (next.running === false || next.error && !next.active) {
+      if (next.running === false || (!next.active && next.error) || (next.active === false && next.item_id === null)) {
         bridge?.onDisconnect?.(next);
         return;
       }
@@ -329,7 +340,7 @@ export async function beginMpvPlayback(spec) {
   resume = null;
   stopPoll();
   pendingSeek = null;
-  scrubPosition = null;
+  scrub = null;
   eofSeen = false;
   dblclickSeen = null;
   notify();
@@ -382,7 +393,7 @@ export function releaseMpvPlayback() {
   sessionActive = false;
   stopPoll();
   pendingSeek = null;
-  scrubPosition = null;
+  scrub = null;
   eofSeen = false;
   dblclickSeen = null;
   snapshot = null;
@@ -407,7 +418,7 @@ export function resetMpvPlaybackForTests() {
   observedPosition = null;
   resume = null;
   pendingSeek = null;
-  scrubPosition = null;
+  scrub = null;
   eofSeen = false;
   dblclickSeen = null;
   listeners.clear();

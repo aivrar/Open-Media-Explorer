@@ -52,6 +52,7 @@ OBSERVED_PROPERTIES = (
     "eof-reached",
     "core-idle",
     "track-list",
+    "chapter-list",
     "speed",
     "video-params/w",
     "video-params/h",
@@ -67,6 +68,8 @@ COMMAND_TIMEOUT = 5.0
 QUIT_WAIT_SECONDS = 1.5
 READ_POLL_SECONDS = 0.5
 MAX_IPC_BUFFER = 8 * 1024 * 1024
+MAX_CHAPTERS = 500
+MAX_CHAPTER_TIME = (1 << 53) - 1  # Preserve second-level precision in the browser.
 SUBTITLE_SUFFIXES = frozenset({".srt", ".vtt", ".ass"})
 MAX_SUBTITLES = 32
 _UNSET = object()
@@ -208,7 +211,10 @@ def _as_bool(value: object) -> bool | None:
 def _as_float(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
     if not math.isfinite(number):
         return None
     return number
@@ -228,6 +234,22 @@ def _track_text(value: object) -> str | None:
     if not text:
         return None
     return text[:256]
+
+
+def _parse_chapter_list(data: object) -> list[dict]:
+    by_start = {}
+    for entry in data[:MAX_CHAPTERS] if isinstance(data, list) else ():
+        if not isinstance(entry, dict):
+            continue
+        start = _as_float(entry.get("time"))
+        if start is None or not 0 <= start <= MAX_CHAPTER_TIME or by_start.get(start):
+            continue
+        title = _track_text(entry.get("title")) or ""
+        by_start[start] = "".join(
+            " " if ord(char) < 32 or 127 <= ord(char) <= 159 or 0xD800 <= ord(char) <= 0xDFFF else char
+            for char in title
+        ).strip()
+    return [{"start": start, "title": by_start[start]} for start in sorted(by_start)]
 
 
 def _channel_count(item: dict) -> int | None:
@@ -741,6 +763,9 @@ class MpvPlayer:
             return
         if name == "eof-reached" and self._loading:
             return
+        if name == "chapter-list":
+            self._props[name] = _parse_chapter_list(data)
+            return
         if name == "track-list":
             self._audio_tracks, self._subtitle_tracks = parse_track_list(data)
             return
@@ -764,7 +789,7 @@ class MpvPlayer:
     def _handle_line(self, raw: bytes) -> None:
         try:
             message = json.loads(raw.decode("utf-8"))
-        except (UnicodeError, json.JSONDecodeError):
+        except (ValueError, RecursionError):
             self._set_error("mpv sent malformed IPC data.")
             return
         if not isinstance(message, dict):
@@ -779,7 +804,7 @@ class MpvPlayer:
                 event.set()
             event_name = message.get("event")
             if event_name == "start-file":
-                for name in ("time-pos", "duration", "path", "eof-reached", "aid", "sid",
+                for name in ("time-pos", "duration", "chapter-list", "path", "eof-reached", "aid", "sid",
                              "video-params/w", "video-params/h", "paused-for-cache"):
                     self._props.pop(name, None)
                 self._audio_tracks = []
@@ -794,6 +819,8 @@ class MpvPlayer:
                 reason = message.get("reason")
                 if reason not in {None, "eof", "stop", "quit", "redirect"}:
                     self._error = safe_message(f"mpv playback ended ({reason}).")
+                    for name in ("path", "time-pos", "duration", "chapter-list"):
+                        self._props.pop(name, None)
                     self._file_ready.set()
                     callback_snapshot = self._snapshot_locked()
         if callback_snapshot is not None:
@@ -877,6 +904,10 @@ class MpvPlayer:
             "speed": speed if isinstance(speed, float) else 1.0,
             "width": width if isinstance(width, int) else None,
             "height": height if isinstance(height, int) else None,
+            "chapters": [
+                dict(item) for item in self._props.get("chapter-list", ())
+                if active and (duration is None or duration <= 0 or item["start"] < duration)
+            ],
             "audio_tracks": [dict(item) for item in self._audio_tracks],
             "subtitle_tracks": [dict(item) for item in self._subtitle_tracks],
             "current_audio": _public_track_id(self._props.get("aid")),
@@ -995,6 +1026,7 @@ class MpvPlayer:
                 self._error = None
                 self._loading = True
                 self._file_ready.clear()
+                self._props.pop("chapter-list", None)
                 self._props["eof-reached"] = False
             command: list = ["loadfile", str(media), "replace"]
             if options:
@@ -1019,6 +1051,7 @@ class MpvPlayer:
             self._props["path"] = None
             self._props["time-pos"] = None
             self._props["duration"] = None
+            self._props.pop("chapter-list", None)
             self._props["eof-reached"] = False
             self._props["core-idle"] = True
             self._props["pause"] = False

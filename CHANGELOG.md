@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.54 - 2026-12-13
+
+Release focused on three Issue #10 fixes (MPV local video waveform seekbar, chapter markers & fine-grain mouse scrubbing, Computer folder/album/artist double-click pinning, and unambiguous Favorites selection controls) plus a Discussion #9 clickable total-time to remaining-countdown toggle.
+
+### Local Video Waveform, Chapters & Fine-Grain Mouse Scrubbing (Issue #10)
+- **Waveform & chapters across all tabs (`src/lib/player.js`, `src/lib/player-waveform.js`, `src/lib/mpv-playback.js`, `src/modes/computer-chapters.js`, `src/modes/now-playing.js`, `worldmedia_mpv_player.py`):** Restored the bottom-bar waveform seekbar during embedded MPV playback across all tabs, decoupled chapter tracking from HTML5 playback so chapter tick marks, hover cards, and active chapter subtitles work across MPV and HTML5, and added bounded/sanitized embedded MPV chapter fallback.
+- **Fine-grain mouse scrubbing (`src/lib/player.js`, `src/lib/player-waveform.js`, `src/modes/now-playing.js`):** Wired MPV playback into the waveform pointer handler with chapter snapping, Shift-to-free-scrub, and 5x/20x vertical precision gearing while keeping MPV's single-commit seek on release.
+
+### Computer Folders & Favorites Multi-Select Polish (Issue #10)
+- **Double-clicking stays pinned (`src/modes/computer-music-panel.js`):** Re-clicking an already-selected folder, album, artist, or Recently Added card no longer unpins the right-side detail panel back to Recently Added during a double-click, while double-click starts playback once cleanly.
+- **Unambiguous Favorites & Playlist selection controls (`src/modes/computer.js`, `src/modes/computer-favorites.js`, `src/modes/computer-playlist-view.js`, `src/modes/computer-table.js`):** Renamed the two `Clear` buttons to **Clear selection** and **Clear search**, positioned **Remove selected (N)** next to **Clear selection**, added `Delete`/`Backspace` removal for highlighted Favorites (skipping editable inputs, modifiers, and repeats), and clarified single-row star tooltips.
+
+### Clickable Remaining Countdown Display (Discussion #9)
+- **Total duration <-> remaining countdown (`src/lib/player-ui.js`, `src/lib/player.js`, `src/modes/now-playing.js`, `src/styles/base.css`):** Upgraded the seekbar right-hand duration readouts on both the bottom player bar and Now Playing into synchronized, keyboard-accessible buttons that toggle between total duration and remaining countdown (`-MM:SS`, clamped at `-0:00`), update live while scrubbing, persist in `localStorage`, and disable cleanly on live streams.
+
 ## 0.2.53 - 2026-12-13
 
 Release focused on Visualizer Clip Scenes upgrades (Built-in Clip Packs, My Clips Folder with clickable music-type genre filters, and real VP9 Alpha transparent `.webm` overlays) alongside three Issue #10 fixes for Favorites/Playlist multi-select safety and local video scrubbing.

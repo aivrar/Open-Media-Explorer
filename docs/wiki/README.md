@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.53. Learn to install the app, browse ten public sources,
+It covers version 0.2.54. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,23 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.53
+## New in 0.2.16 to 0.2.54
+
+- **MPV Waveform, Chapters & Fine-Grain Mouse Scrubbing (Issue #10) (v0.2.54):**
+  Restored the bottom-bar waveform seekbar, chapter markers/subtitles (with
+  embedded MPV chapter fallback), and 5x/20x fine-grain mouse scrubbing for
+  local MPV videos across all tabs while preserving single-commit click-seeking.
+
+- **Clickable Remaining Countdown Time (Discussion #9) (v0.2.54):**
+  Click the total-time readout at the right end of the seekbar (bottom bar or
+  Now Playing) to toggle between total duration and remaining countdown
+  (`-MM:SS`), persisted across restarts and updated live while scrubbing.
+
+- **Folder Double-Click Pinning & Favorites Clear Controls (Issue #10) (v0.2.54):**
+  Double-clicking a selected folder, album, or artist keeps its detail panel
+  pinned while starting playback cleanly. Renamed the ambiguous `Clear` buttons
+  to **Clear selection** and **Clear search**, placed **Remove selected (N)**
+  beside **Clear selection**, and added `Delete`/`Backspace` removal in Favorites.
 
 - **Built-in Clip Packs, My Clips Folder & Transparent `.webm` Overlays (v0.2.53):**
   Clip Scenes adds downloadable SHA-256-verified **Built-in** Clip Packs
@@ -601,8 +617,8 @@ episodes and archive records can change between visits.
   videos open behind the dark loading veil at 16:9, and Now Playing is
   vertically centered beside the cover.
 
-[Release notes](../RELEASE_NOTES_0.2.53.md) |
-[Full release history (v0.2.53 to v0.1.2)](10-release-history.md) |
+[Release notes](../RELEASE_NOTES_0.2.54.md) |
+[Full release history (v0.2.54 to v0.1.2)](10-release-history.md) |
 [Using the application](02-using-the-application.md)
 
 ## Pages
@@ -623,7 +639,7 @@ episodes and archive records can change between visits.
 - [Visualizer](09-visualizer.md) - 139 audio-reactive scenes, 59 effects,
   55 overlays, Clip Scenes, 3D Overlays, flash limiter, and processor budget.
 - [Release history](10-release-history.md) - highlights for every release from
-  v0.2.53 back to v0.1.2.
+  v0.2.54 back to v0.1.2.
 - [Developer and release guide](07-developer-and-release-guide.md) — repo
   layout, APIs, testing, packaging, and wiki publishing.
 - [Architecture and runtime reference](08-architecture-and-runtime-reference.md) —

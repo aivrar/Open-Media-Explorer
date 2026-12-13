@@ -14,6 +14,7 @@ import {
   nudgeComputerSessionPlaylistItems, removeComputerSessionPlaylistItems,
   reorderComputerSessionPlaylistItems, resetComputerSessionPlaylistsForTests,
 } from '../src/lib/computer-session-playlists.js';
+import { addFavoriteToGroup, createFavoriteGroup } from '../src/lib/favorite-groups.js';
 import { clearPersistenceFailure } from '../src/lib/persistence-notice.js';
 import {
   addFavorites, getState, initState, isFavorite, loadComputerStars, normalizeSettings,
@@ -481,6 +482,13 @@ test('Delete and Backspace remove the playlist selection and skip the rename fie
   const search = walk(ui.host).find((node) => node.tagName === 'INPUT' && node.type === 'search');
   event(root, 'keydown', { key: 'Backspace', target: search });
   assert.equal(refsOf(playlist.id).length, 3);
+  for (const key of ['Delete', 'Backspace']) {
+    for (const modifier of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey', 'repeat']) {
+      const modified = event(root, 'keydown', { key, target: viewport, [modifier]: true });
+      assert.equal(modified.defaultPrevented, false);
+    }
+  }
+  assert.deepEqual(refsOf(playlist.id), ['Song A', 'Song B', 'Song C']);
   event(root, 'keydown', { key: 'Delete', target: viewport });
   assert.deepEqual(refsOf(playlist.id), ['Song B']);
 
@@ -724,6 +732,30 @@ async function openFourTracks(t, view) {
 }
 
 for (const view of ['Favorites', 'Playlist']) {
+  test(`${view}: Clear selection immediately removes highlights and the Shift anchor without removing tracks`, async t => {
+    const { host, rows, play } = await openFourTracks(t, view);
+    event(rows[0], 'click', { ctrlKey: true });
+    event(rows[2], 'click', { shiftKey: true });
+    const bulk = checkSelection(host, [0, 1, 2]);
+    const bar = klass(host, 'computer-selection-bar');
+    assert.equal(bar.hidden, false);
+    assert.ok(bar.contains(bulk));
+    const clear = labelled(bar, 'Clear selection');
+    const star = klass(rows[3], 'computer-star');
+    if (view === 'Favorites') assert.match(star.title, /only this item from Favorites/i);
+    event(clear);
+    checkSelection(host, []);
+    if (view === 'Favorites') assert.equal(star.title, 'Favorite (F)');
+    assert.equal(bar.hidden, true);
+    assert.equal(rows[0].getAttribute('aria-current'), 'true');
+    assert.deepEqual(titles(host), ['A', 'B', 'C', 'D']);
+    event(rows[3], 'click', { shiftKey: true });
+    checkSelection(host, [3]);
+    assert.equal(play.mock.callCount(), 1);
+    assert.equal(clear.textContent, 'Clear selection');
+    assert.match(clear.title, /deselect/i);
+  });
+
   test(`${view}: playing #1 then Ctrl-clicking #4 removes only #4`, async t => {
     const { host, rows, playlist, play } = await openFourTracks(t, view);
     event(rows[3], 'click', { ctrlKey: true });
@@ -765,12 +797,108 @@ for (const view of ['Favorites', 'Playlist']) {
   });
 }
 
+test('Favorites: Clear search and Clear selection operate independently', async t => {
+  const { host } = await openFourTracks(t, 'Favorites');
+  const search = labelled(host, 'Search favorites');
+  search.value = 'B.flac';
+  event(search, 'input');
+  assert.deepEqual(titles(host), ['B']);
+  event(fileRows(host)[0], 'click', { ctrlKey: true });
+  checkSelection(host, [0]);
+  const clearSearch = labelled(host, 'Clear search');
+  const clearSelection = labelled(host, 'Clear selection');
+  event(clearSelection);
+  checkSelection(host, []);
+  assert.equal(search.value, 'B.flac');
+  assert.deepEqual(titles(host), ['B']);
+  event(fileRows(host)[0], 'click', { ctrlKey: true });
+  event(clearSearch);
+  assert.deepEqual(titles(host), ['A', 'B', 'C', 'D']);
+  checkSelection(host, [1]);
+  assert.equal(clearSearch.textContent, 'Clear search');
+  assert.equal(clearSearch.title, 'Clear the search field');
+});
+
+test('Favorites: custom lists drop hidden picks and share one bulk action with playlists', async t => {
+  const { host } = await openFourTracks(t, 'Favorites');
+  const { group } = createFavoriteGroup('Weekend', { assign: 'computer:B' });
+  addFavoriteToGroup('computer:D', group.id);
+  const rows = fileRows(host);
+  event(rows[0], 'click', { ctrlKey: true });
+  event(rows[3], 'click', { shiftKey: true });
+  checkSelection(host, [0, 1, 2, 3]);
+  const filter = labelled(host, 'Filter favorites by list');
+  filter.value = group.id;
+  event(filter, 'change');
+  assert.deepEqual(titles(host), ['B', 'D']);
+  const bulk = checkSelection(host, [0, 1]);
+  event(bulk);
+  await idle();
+  assert.deepEqual(titles(host), ['A', 'C']);
+  checkSelection(host, []);
+  const bar = klass(host, 'computer-selection-bar');
+  const playlist = createComputerSessionPlaylist({ items: [{ ref: 'A' }, { ref: 'C' }] });
+  openPlaylist(host, playlist.id);
+  event(fileRows(host)[0], 'click', { ctrlKey: true });
+  const removeTrack = checkSelection(host, [0]);
+  assert.equal(bar.contains(bulk), false);
+  assert.ok(bar.contains(removeTrack));
+  event(removeTrack);
+  assert.deepEqual(refsOf(playlist.id), ['C']);
+  assert.ok(isFavorite('computer:A'));
+});
+
+test('Favorites: Delete and Backspace remove only highlighted visible favorites and leave typing alone', async t => {
+  const { host, rows, play, doc } = await openFourTracks(t, 'Favorites');
+  const viewport = klass(host, 'computer-table-scroll');
+  assert.equal(event(rows[0], 'keydown', { key: 'Delete' }).defaultPrevented, false);
+  event(rows[1], 'click', { ctrlKey: true });
+  event(rows[3], 'click', { ctrlKey: true });
+  const bulk = checkSelection(host, [1, 3]);
+  for (const key of ['Delete', 'Backspace']) {
+    assert.equal(event(viewport, 'keydown', { key, target: labelled(host, 'Search favorites') }).defaultPrevented, false);
+    for (const tag of ['input', 'textarea', 'select', 'div']) {
+      const field = doc.createElement(tag);
+      field.isContentEditable = tag === 'div';
+      viewport.append(field);
+      assert.equal(event(field, 'keydown', { key }).defaultPrevented, false);
+      field.remove();
+    }
+    for (const modifier of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey', 'isComposing', 'repeat']) {
+      assert.equal(event(rows[1], 'keydown', { key, [modifier]: true }).defaultPrevented, false);
+    }
+  }
+  checkSelection(host, [1, 3]);
+  const del = event(rows[3], 'keydown', { key: 'Delete' });
+  assert.ok(del.defaultPrevented && del.cancelBubble);
+  await idle();
+  assert.deepEqual(titles(host), ['A', 'C']);
+  checkSelection(host, []);
+  event(fileRows(host)[0], 'click', { ctrlKey: true });
+  event(fileRows(host)[1], 'click', { shiftKey: true });
+  const search = labelled(host, 'Search favorites');
+  search.value = 'C.flac';
+  event(search, 'input');
+  checkSelection(host, [0]);
+  const back = event(fileRows(host)[0], 'keydown', { key: 'Backspace' });
+  assert.ok(back.defaultPrevented && back.cancelBubble);
+  await idle();
+  event(labelled(host, 'Clear search'));
+  assert.deepEqual(titles(host), ['A']);
+  assert.deepEqual(['A', 'B', 'C', 'D'].map(id => isFavorite('computer:' + id)), [true, false, false, false]);
+  checkSelection(host, []);
+  assert.equal(play.mock.callCount(), 1);
+  assert.match(bulk.title, /Favorites/);
+});
+
 test('Favorites: a row star removes only that favorite and filtering drops hidden picks', async t => {
   const { host, rows } = await openFourTracks(t, 'Favorites');
   event(rows[0], 'click', { ctrlKey: true });
   event(rows[3], 'click', { shiftKey: true });
   checkSelection(host, [0, 1, 2, 3]);
-  event(klass(rows[1], 'computer-star'));
+  const star = klass(rows[1], 'computer-star');
+  assert.match(star.title, /only this item from Favorites/i);
+  event(star);
   await idle();
   assert.deepEqual(titles(host), ['A', 'C', 'D']);
   checkSelection(host, [0, 1, 2]);

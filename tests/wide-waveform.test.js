@@ -5,6 +5,12 @@ import { readFile } from 'node:fs/promises';
 import { createPlayerWaveform, formatChapterLength } from '../src/lib/player-waveform.js';
 import { mountNowPlaying, NOW_PLAYING_MODE } from '../src/modes/now-playing.js';
 import { NOW_PLAYING_OPTIONS_TEXT } from '../src/modes/now-playing-options.js';
+import { resetControlSession } from '../src/lib/capture-client.js';
+import { resetMpvClientForTests } from '../src/lib/mpv-client.js';
+import {
+  beginMpvPlayback, endMpvScrub, getMpvSnapshot, noteMpvScrub, resetMpvPlaybackForTests,
+} from '../src/lib/mpv-playback.js';
+import { bindDurationToggle, updateDuration } from '../src/lib/player-ui.js';
 import { makeComputerItem } from '../src/lib/computer-play.js';
 import { initState, getState, saveSettings, clearCache, STORAGE_KEYS } from '../src/lib/state.js';
 import { EXTRA_SETTINGS_STORAGE_KEY } from '../src/lib/profile-storage.js';
@@ -483,7 +489,7 @@ test('Now Playing full-width waveform shows only when toggle ON + finite media, 
     playbackPosition: { itemId: book.id, position: 60, duration: 600 },
     settings: {},
   });
-  const { wideWaveformBar, wfSeek, wfCurrent, wfDuration, options } = h.view.parts;
+  const { wideWaveformBar, wfSeek, wfCurrent, wfDuration, options, part } = h.view.parts;
 
   // Toggle OFF by default -> hidden and app attribute unset.
   assert.equal(options.wideWaveformSwitch.checked, false);
@@ -500,6 +506,14 @@ test('Now Playing full-width waveform shows only when toggle ON + finite media, 
   assert.equal(wfCurrent.textContent, '1:00');
   assert.equal(wfDuration.textContent, '10:00');
   assert.equal(wfSeek.disabled, false);
+  assert.equal(wfDuration.tagName, 'BUTTON');
+  assert.equal(wfDuration.getAttribute('type'), 'button');
+  assert.match(part.textContent, /Chapter 1 of 2.*Caladan/);
+
+  wfDuration.dispatchEvent(new Event('click'));
+  assert.equal(wfDuration.textContent, '-9:00');
+  assert.equal(wfDuration.getAttribute('aria-pressed'), 'true');
+  assert.equal(wfDuration.title, 'Show total duration');
 
   // Scrubbing near chapter 2 (300s / 600s = 50% of 640px = 320px; pointer at 324px snaps to 300s).
   wfSeek.dispatchEvent(Object.assign(new Event('pointerdown'), {
@@ -507,6 +521,10 @@ test('Now Playing full-width waveform shows only when toggle ON + finite media, 
   }));
   assert.equal(h.seeks.at(-1), 300);
   assert.equal(wfCurrent.textContent, '5:00');
+  assert.equal(wfDuration.textContent, '-5:00');
+  assert.match(part.textContent, /Chapter 2 of 2.*Arrakis/);
+  wfDuration.dispatchEvent(new Event('click'));
+  assert.equal(wfDuration.textContent, '10:00');
   wfSeek.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 1 }));
 
   // Shift disables snap for free scrubbing.
@@ -517,14 +535,16 @@ test('Now Playing full-width waveform shows only when toggle ON + finite media, 
   wfSeek.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 2 }));
 
   // Live media capture event updates readout.
-  h.state.position = { itemId: book.id, position: 125, duration: 600 };
+  h.state.position = { itemId: book.id, position: 325, duration: 600 };
   h.doc.emitCapture('timeupdate');
-  assert.equal(wfCurrent.textContent, '2:05');
+  assert.equal(wfCurrent.textContent, '5:25');
+  assert.match(part.textContent, /Chapter 2 of 2.*Arrakis/);
 
   // Switching to live Radio hides wide waveform and clears #app[data-wide-waveform].
   h.state.item = radio;
   h.state.position = { itemId: radio.id, position: 10, duration: 0 };
   h.bus.emit('current-item', radio);
+  assert.equal(wfDuration.disabled, true);
   assert.equal(wideWaveformBar.hidden, true);
   assert.equal(h.appEl.dataset.wideWaveform, undefined);
 
@@ -675,6 +695,7 @@ test('switching finite tracks keeps wide waveform and #app[data-wide-waveform] s
   h.state.item = radio;
   h.state.position = { itemId: radio.id, position: 0, duration: 0 };
   h.bus.emit('current-item', radio);
+  assert.equal(wfDuration.disabled, true);
   assert.equal(wideWaveformBar.hidden, true);
   assert.equal(h.appEl.dataset.wideWaveform, undefined);
 
@@ -885,4 +906,68 @@ test('dragging the Now Playing wide waveform to the right edge previews, seeks o
   h.view.destroy();
   assert.equal(h.docListenerCount(), 0, 'destroy cleans up active drag and view listeners');
   assert.equal(scrubs.filter((s) => s === 'begin').length, scrubs.filter((s) => s === 'end').length, 'destroy balances begin/end scrub');
+});
+
+test('wide MPV scrubbing shares the clock preference and sends one seek only on release', async t => {
+  const item = makeComputerItem({
+    id: 'e'.repeat(24), kind: 'video', ext: 'mkv', title: 'Movie', duration: 600,
+    chapters: [{ start: 0, title: 'Opening' }, { start: 300, title: 'Act II' }],
+  });
+  const seeks = [];
+  const position = () => ({ itemId: item.id, ...getMpvSnapshot() });
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    const body = options.body && JSON.parse(options.body);
+    if (body?.action === 'seek') seeks.push(body.seconds);
+    const data = url === '/api/v1/session' ? { token: 'test' } : { position: 60, duration: 600 };
+    return Response.json({ ok: true, data });
+  });
+  t.after(() => {
+    resetMpvPlaybackForTests();
+    resetMpvClientForTests();
+    resetControlSession();
+  });
+  assert.equal(await beginMpvPlayback({ payload: { item_id: item._extra.computer.id } }), 'started');
+  const h = nowPlayingHarness({
+    item, settings: { nowPlayingWideWaveform: true }, deps: { getPlaybackPosition: position },
+  });
+  t.after(() => h.view.destroy());
+  const bar = new FakeElement('player-dur', 'button');
+  const refresh = () => updateDuration(bar, 600, position().position);
+  t.after(bindDurationToggle(bar, refresh));
+  refresh();
+  const { wfSeek, wfCurrent, wfDuration, part } = h.view.parts;
+  assert.match(part.textContent, /Chapter 1 of 2.*Opening/);
+  bar.dispatchEvent(new Event('click'));
+  assert.equal(wfDuration.textContent, '-9:00');
+  const bottomScrub = {};
+  noteMpvScrub(330, bottomScrub);
+  assert.equal(wfDuration.textContent, '-4:30');
+  assert.match(part.textContent, /Chapter 2 of 2.*Act II/);
+  endMpvScrub(true, bottomScrub);
+  assert.equal(wfDuration.textContent, '-9:00');
+  assert.match(part.textContent, /Chapter 1 of 2.*Opening/);
+  const pointer = (type, clientX) => wfSeek.dispatchEvent(Object.assign(new Event(type), {
+    button: 0, pointerId: 3, clientX, clientY: 100,
+  }));
+  pointer('pointerdown', 160);
+  pointer('pointermove', 325);
+  assert.equal(wfCurrent.textContent, '5:00');
+  assert.equal(wfDuration.textContent, '-5:00');
+  assert.match(part.textContent, /Chapter 2 of 2.*Act II/);
+  await new Promise(setImmediate);
+  assert.deepEqual(seeks, []);
+  h.doc.emitCapture('pointerup');
+  pointer('lostpointercapture', 325);
+  pointer('change', 325);
+  await new Promise(setImmediate);
+  assert.deepEqual(seeks, [300]);
+  assert.deepEqual(h.seeks, []);
+  pointer('pointerdown', 40);
+  pointer('pointercancel', 40);
+  await new Promise(setImmediate);
+  assert.deepEqual(seeks, [300]);
+  assert.equal(wfDuration.textContent, '-5:00');
+  wfDuration.dispatchEvent(new Event('click'));
+  assert.equal(bar.textContent, '10:00');
+  assert.equal(bar.getAttribute('aria-pressed'), 'false');
 });

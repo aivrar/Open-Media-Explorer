@@ -258,6 +258,7 @@ export function createPlayerWaveform({
   let hoverSnapped = null;
   let rawHoverRatio = null;
   let hoverShiftKey = false;
+  let drag = null;
   let barInsetRatio = 0;
   let drawnActive = false;
   let drawnProgress = -1;
@@ -459,6 +460,7 @@ export function createPlayerWaveform({
     controller?.abort();
     controller = null;
     itemKey = nextKey;
+    drag = null;
     rawHoverRatio = hoverRatio = hoverSnapped = null;
     seek.removeAttribute?.('title');
     hideHoverCard();
@@ -529,6 +531,7 @@ export function createPlayerWaveform({
     seek.classList?.toggle?.('is-waveform', active);
     canvas.classList?.toggle?.('is-active', active);
     if (!active || nextDur <= 0) {
+      drag = null;
       rawHoverRatio = hoverRatio = hoverSnapped = null;
       if (seek.hasAttribute?.('title')) seek.removeAttribute('title');
       hideHoverCard();
@@ -550,6 +553,11 @@ export function createPlayerWaveform({
 
   function refreshHover() {
     if (rawHoverRatio == null) return;
+    if (drag) {
+      hoverRatio = duration > 0 ? Math.min(1, drag.target / duration) : 0;
+      hoverSnapped = null;
+      return;
+    }
     const snapped = resolveSeekRatio(rawHoverRatio, { shiftKey: hoverShiftKey });
     hoverRatio = snapped.ratio;
     hoverSnapped = snapped.snappedChapter;
@@ -672,7 +680,7 @@ export function createPlayerWaveform({
   }
 
   function updateTooltip(width) {
-    const hoverTime = hoverSnapped?.start ?? hoverRatio * duration;
+    const hoverTime = drag?.target ?? hoverSnapped?.start ?? hoverRatio * duration;
     const idx = hoverSnapped ? hoverSnapped.index : chapterIndexAt(chapters, hoverTime);
     let closest = null;
     let distance = Infinity;
@@ -701,8 +709,41 @@ export function createPlayerWaveform({
     if (seek.getAttribute?.('title') !== title) seek.setAttribute?.('title', title);
   }
 
+  // Both seekbars use this mapping. Slow horizontal travel as the pointer
+  // moves away vertically. Changing speed alone must never move the playhead.
+  function pointerTarget(event, total, start) {
+    const rect = seek.getBoundingClientRect?.();
+    const x = event.clientX;
+    if (!(rect?.width > 0) || !Number.isFinite(rect.left) || !Number.isFinite(x)
+        || !Number.isFinite(total) || !(total > 0)) return null;
+    if (start) drag = { x, y: event.clientY, fine: false };
+    if (!drag) return null;
+    const distance = Math.abs(event.clientY - drag.y);
+    const gear = distance >= 120 ? 20 : distance >= 60 ? 5 : 1;
+    if (gear > 1) drag.fine = true;
+    const ratio = (x - rect.left) / rect.width;
+    const fineTarget = drag.fine ? drag.target + (x - drag.x) / (rect.width * gear) * total : null;
+    drag.x = x;
+    const resolved = drag.fine ? null : snapChapterRatio(ratio, total, chapters, rect.width, { snap: !event.shiftKey });
+    const target = Math.max(0, Math.min(interactiveSeekLimit(total), fineTarget ?? resolved.time));
+    drag.target = target;
+    hoverSnapped = target === resolved?.time ? resolved.snappedChapter : null;
+    rawHoverRatio = hoverRatio = target / total;
+    if (active && duration > 0) {
+      updateTooltip(rect.width);
+      scheduleHoverDraw();
+    }
+    return target;
+  }
+
+  function endPointer() {
+    if (!drag) return;
+    drag = null;
+    onLeave();
+  }
+
   const onMove = (event) => {
-    if (!active || seek.disabled || duration <= 0) return;
+    if (drag || !active || seek.disabled || duration <= 0) return;
     const rect = seek.getBoundingClientRect?.();
     if (!rect || !(rect.width > 0)) return;
     rawHoverRatio = (event.clientX - rect.left) / rect.width;
@@ -714,6 +755,7 @@ export function createPlayerWaveform({
     scheduleHoverDraw();
   };
   const onLeave = () => {
+    if (drag) return;
     if (hoverRatio == null) {
       hideHoverCard();
       return;
@@ -739,6 +781,8 @@ export function createPlayerWaveform({
 
   return {
     resolveSeekRatio,
+    pointerTarget,
+    endPointer,
     setItem,
     setBookmarks,
     setState,

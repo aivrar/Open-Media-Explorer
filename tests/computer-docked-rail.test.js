@@ -519,6 +519,141 @@ test('the search hit index narrows the last query and counts folder hits in O(1)
   assert.deepEqual(topFolders(tree, null), [root], 'the compact unfiltered view starts at the saved folder');
 });
 
+test('Issue #10: a double-click on the selected folder keeps its expanded tree mounted and plays once', (t) => {
+  const { host, layout, size, play, appState, emit } = setup(t, [
+    audio('One', { rel: 'Alpha/Disc/One.flac' }),
+    audio('Two', { rel: 'Alpha/Disc/Two.flac' }),
+    audio('Three', { rel: 'Beta/Three.flac' }),
+  ]);
+  size(1200);
+  select(host, 'Music view', 'folders');
+  const card = cardTitled(host, 'Alpha');
+  event(card, 'click', { detail: 1, clientX: 20, clientY: 30 });
+  const panel = regions(host, 'Songs in Alpha');
+  event(labelled(panel, 'Expand folder'));
+  const tree = regions(panel, 'Folder songs');
+  assert.ok(text(tree, 'One'));
+  const stillOpen = () => {
+    assert.equal(card.getAttribute('aria-expanded'), 'true');
+    assert.equal(panel.getAttribute('aria-label'), 'Songs in Alpha');
+    assert.ok(regions(panel, 'Folder songs') === tree, 'no flash or tree rebuild');
+    assert.ok(text(tree, 'One'));
+  };
+
+  // The fake DOM has no capture phase. Dispatch to the layout first, then
+  // to the card only if the layout let the press through.
+  function press(detail) {
+    const fields = { target: card, button: 0, detail, clientX: 90, clientY: 30 };
+    event(layout, 'mousedown', fields);
+    const click = event(layout, 'click', fields);
+    if (!click.cancelBubble) event(card, 'click', fields);
+    stillOpen();
+    return click;
+  }
+  press(1);
+  assert.equal(play.mock.callCount(), 0);
+  assert.ok(press(2).defaultPrevented);
+  assert.ok(event(layout, 'dblclick', { target: card, detail: 2 }).cancelBubble);
+  assert.equal(play.mock.callCount(), 1);
+  assert.deepEqual(play.mock.calls[0].arguments[0].map(entry => entry.id), ['One', 'Two']);
+  appState.currentItem = { id: 'computer:Two' };
+  emit('current-item', appState.currentItem);
+  stillOpen();
+  press(1);
+  press(2);
+  event(card, 'dblclick');
+  assert.equal(play.mock.callCount(), 1, 'playing the folder again would restart track one');
+  stillOpen();
+  event(cardTitled(host, 'Beta'));
+  assert.equal(panel.getAttribute('aria-label'), 'Songs in Beta');
+  event(text(panel, 'Close'));
+  assert.equal(panel.getAttribute('aria-label'), 'Music overview');
+});
+
+test('Issue #10: native folder double-click without layout capture also keeps the pin', (t) => {
+  const { host, size, play } = setup(t, searchLibrary());
+  size(1200);
+  select(host, 'Music view', 'folders');
+  const tile = cardTitled(host, 'Dance');
+  event(tile);
+  event(tile, 'click', { detail: 1 });
+  event(tile, 'click', { detail: 2 });
+  event(tile, 'dblclick');
+  assert.equal(tile.getAttribute('aria-expanded'), 'true');
+  assert.ok(regions(host, 'Songs in Dance'));
+  assert.equal(play.mock.callCount(), 1);
+});
+
+test('Issue #10: a second press with a reset click count plays the pinned folder without closing it', (t) => {
+  const { host, layout, size, play, doc } = setup(t, searchLibrary());
+  size(1200);
+  select(host, 'Music view', 'folders');
+  const tile = cardTitled(host, 'Dance');
+  event(tile);
+  const press = { target: tile, button: 0, detail: 1, clientX: 100, clientY: 50 };
+  event(tile, 'click', press);
+  event(layout, 'mousedown', { ...press, clientX: 101 });
+  assert.ok(event(layout, 'click', press).defaultPrevented);
+  assert.equal(play.mock.callCount(), 1);
+  assert.ok(regions(host, 'Songs in Dance'));
+  event(doc, 'keydown', { key: 'Escape' });
+  assert.ok(regions(host, 'Music overview'));
+  assert.equal(tile.getAttribute('aria-expanded'), 'false');
+});
+
+test('Issue #10: a nearby folder chevron is independent of the previous grid click', (t) => {
+  const { host, layout, size, play } = setup(t, [audio('One', { rel: 'Alpha/Disc/One.flac' })]);
+  size(1200);
+  select(host, 'Music view', 'folders');
+  const card = cardTitled(host, 'Alpha');
+  event(card, 'click', { detail: 1, clientX: 100, clientY: 50 });
+  const panel = regions(host, 'Songs in Alpha');
+  const expand = labelled(panel, 'Expand folder');
+  const press = { target: expand, button: 0, detail: 1, clientX: 105, clientY: 50 };
+  event(layout, 'mousedown', press);
+  assert.equal(event(layout, 'click', press).defaultPrevented, false);
+  event(expand, 'click', press);
+  assert.ok(text(panel, 'One'));
+  assert.equal(play.mock.callCount(), 0);
+});
+
+test('Issue #10: double-clicking a pinned album or artist keeps its details and plays once', (t) => {
+  const { host, layout, size, play } = setup(t, [audio('One'), audio('Two')]);
+  size(1200);
+  for (const [view, title] of [['albums', 'Record'], ['artists', 'Artist']]) {
+    select(host, 'Music view', view);
+    const card = cardTitled(host, title);
+    event(card);
+    const panel = regions(host, `Songs in ${title}`);
+    const press = { target: card, button: 0, detail: 1, clientX: 100, clientY: 50 };
+    event(layout, 'mousedown', press);
+    event(card, 'click', press);
+    assert.equal(regions(host, `Songs in ${title}`), panel);
+    const second = { ...press, detail: 2 };
+    event(layout, 'mousedown', second);
+    assert.ok(event(layout, 'click', second).defaultPrevented);
+    assert.ok(event(layout, 'dblclick', second).cancelBubble);
+    assert.equal(regions(host, `Songs in ${title}`), panel);
+  }
+  assert.equal(play.mock.callCount(), 2);
+});
+
+test('Issue #10: a double-click on Recently Added plays the album before an exposed row can handle it', (t) => {
+  const { host, layout, size, play } = setup(t, [audio('One'), audio('Two')]);
+  size(1200);
+  const card = klass(host, 'computer-rail-card');
+  const press = { button: 0, detail: 1, clientX: 800, clientY: 200 };
+  event(card, 'click', { ...press, target: card });
+  const panel = regions(host, 'Songs in Record');
+  const second = { ...press, target: tableRows(panel)[1] };
+  event(layout, 'mousedown', second);
+  assert.ok(event(layout, 'click', second).defaultPrevented, 'also catches a reset click count');
+  assert.ok(event(layout, 'dblclick', { ...second, detail: 2 }).cancelBubble);
+  assert.equal(play.mock.callCount(), 1);
+  assert.equal(play.mock.calls[0].arguments[0][0].id, 'One');
+  assert.equal(regions(host, 'Songs in Record'), panel);
+});
+
 test('docked Music Folders search filters by folder name and the songs inside, in place, and keeps the rail', (t) => {
   const { host, layout, size } = setup(t, searchLibrary());
   size(1920);

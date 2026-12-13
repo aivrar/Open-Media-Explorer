@@ -80,6 +80,19 @@ test('hover and seek agree on a snapped chapter and Shift restores free scrubbin
   assert.deepEqual([fills.at(-1).w, fills.at(-1).alpha], [1.5, 0.7]);
 });
 
+test('vertical travel gears the horizontal drag and keeps the chapter tooltip at the preview', t => {
+  const { wf, seek } = chapterWaveform(t, [{ start: 0 }, { start: 60, title: 'Woods' }]);
+  const move = (clientX, clientY, start = false) => wf.pointerTarget({ clientX, clientY }, 120, start);
+  assert.equal(move(126, 200, true), 60);
+  assert.equal(move(126, 140), 60);
+  assert.ok(Math.abs(move(146, 140) - 62) < 1e-9);
+  assert.ok(Math.abs(move(186, 80) - 63) < 1e-9);
+  assert.equal(seek.getAttribute('title'), '1:03 / 2:00 - Ch 2: Woods');
+  wf.endPointer();
+  assert.equal(seek.getAttribute('title'), null);
+  assert.equal(move(180, 80, true), 90);
+});
+
 test('chapter ticks thin dense boundaries and highlight both edges and unplayed bars of the hovered chapter', (t) => {
   const chapters = [0, 10, 11, 12, 30, 45, 60, 120, 130].map(start => ({ start }));
   const { fills, hover } = chapterWaveform(t, chapters);

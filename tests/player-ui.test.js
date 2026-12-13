@@ -51,3 +51,39 @@ test('online video keeps its subtitles button sized through probe, tracks, switc
   assert.equal(button.disabled, false);
   assert.equal(attributes.has('aria-disabled'), false);
 });
+
+test('the duration button restores the countdown, clamps the end and tolerates blocked storage', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const storage = {
+    getItem: key => key === 'worldmedia.playerbar.remainingTime' ? '1' : null,
+    removeItem() { throw new Error('storage blocked'); },
+  };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else delete globalThis.localStorage;
+  });
+  const { bindDurationToggle, updateDuration } = await import('../src/lib/player-ui.js?restore-countdown');
+  const button = new EventTarget();
+  const attrs = new Map();
+  button.setAttribute = (name, value) => attrs.set(name, value);
+  const refresh = () => updateDuration(button, 6135, 60);
+  t.after(bindDurationToggle(button, refresh));
+  refresh();
+  assert.equal(button.textContent, '-1:41:15');
+  assert.equal(attrs.get('aria-pressed'), 'true');
+  assert.equal(attrs.get('aria-label'), 'Show remaining time');
+  assert.equal(attrs.get('aria-description'), '-1:41:15');
+  updateDuration(button, 6135, 6136);
+  assert.equal(button.textContent, '-0:00');
+  updateDuration(button, Infinity);
+  assert.equal(button.disabled, true);
+  assert.equal(button.textContent, '--:--');
+  button.dispatchEvent(new Event('click'));
+  updateDuration(button, 272, 207);
+  assert.equal(button.textContent, '-1:05');
+  button.dispatchEvent(new Event('click'));
+  assert.equal(button.textContent, '1:42:15');
+  assert.equal(attrs.get('aria-pressed'), 'false');
+  assert.equal(button.title, 'Show remaining time');
+});

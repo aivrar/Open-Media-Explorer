@@ -28,7 +28,10 @@ import {
   getCurrentPlaybackPosition, isComputerPlaybackConverted, isMediaAdvancing, isPlayerSilent, seekToPosition,
   beginSeekScrub, endSeekScrub,
 } from '../lib/player.js';
-import { isMpvPlaybackActive, subscribeMpvPlayback } from '../lib/mpv-playback.js';
+import {
+  endMpvScrub, getMpvScrubPosition, isMpvPlaybackActive, isMpvScrubbing, MPV_SCRUB_CHANGE,
+  noteMpvScrub, subscribeMpvPlayback,
+} from '../lib/mpv-playback.js';
 import { addBookBookmark, listBookBookmarks, onBookBookmarksChange, removeBookBookmark } from '../lib/book-bookmarks.js';
 import { onBookNotesChange, readBookNote } from '../lib/book-notes.js';
 import { listComputerBookExtras } from '../lib/computer-client.js';
@@ -40,7 +43,7 @@ import {
 } from '../lib/computer-play.js';
 import { closeBookNotes, openBookNotes } from './book-notes.js';
 import { openBookReader } from './book-reader.js';
-import { chapterIndexAt, normalizeChapters } from './computer-chapters.js';
+import { chapterIndexAt, chapterSubtitle, normalizeChapters } from './computer-chapters.js';
 import { isComputerItem } from '../lib/item-model.js';
 import { partLabel } from '../lib/media-parts.js';
 import { NOW_PLAYING_EVENT } from '../lib/now-playing.js';
@@ -64,7 +67,7 @@ import {
   meterAppearanceFromSettings, meterPaletteSwatch, meterStyleId,
 } from '../lib/player-meter.js';
 import { createPlayerWaveform, interactiveSeekLimit } from '../lib/player-waveform.js';
-import { fmtTime, seekArrowKey } from '../lib/player-ui.js';
+import { bindDurationToggle, fmtTime, seekArrowKey, updateDuration } from '../lib/player-ui.js';
 import { MEDIA_ADVANCING_EVENT, playClock as appPlayClock } from '../lib/play-clock.js';
 import { COPIED_LABEL, COPIED_MS, COPY_FAILED, COPY_LABEL } from '../lib/copy-labels.js';
 import { bestStreamAutoOn } from '../lib/best-stream.js';
@@ -763,7 +766,8 @@ export function mountNowPlaying(host, options = {}) {
   const wfHoverCard = make('div', 'waveform-hover-card', { 'aria-hidden': 'true' });
   wfHoverCard.hidden = true;
   append(wfWrap, wfCanvas, wfSeek, wfHoverCard);
-  const wfDuration = make('span', 'np-wf-time np-wf-duration', null, '--:--');
+  const wfDuration = make('button', 'np-wf-time np-wf-duration duration-toggle', { type: 'button' }, '--:--');
+  stops.push(bindDurationToggle(wfDuration, syncWideWaveform));
   append(wideWaveformBar, wfCurrent, wfWrap, wfDuration);
 
   const surpriseToggle = make('input', 'switch', { type: 'checkbox', role: 'switch', 'aria-controls': 'np-surprise-area' });
@@ -1868,29 +1872,25 @@ export function mountNowPlaying(host, options = {}) {
   let wfDurationSec = 0;
   let wfItemKey = '';
   let wfPointerId = null;
-  let wfLastX = null;
-  let wfLastSnappedTime = null;
   let wfScrubbing = false;
+  let partText = '';
 
-  // One click-drag on the wide waveform. A press seeks at once; moving only
-  // previews, and the release makes the one real seek, so dragging makes no
-  // stuttering burst of seeks and the player holds a file that reaches its
-  // end mid-drag instead of jumping to the next one.
+  // HTML playback seeks on press and previews moves. MPV previews the whole
+  // gesture and sends its only seek on release.
   let wfDrag = null;
 
-  function startWideDrag(target) {
-    if (wfDrag) endWideDrag(false);
+  function startWideDrag(target, id) {
     const release = (event) => finishWideSeek(event);
     doc?.addEventListener?.('pointerup', release, true);
     doc?.addEventListener?.('pointercancel', release, true);
     wfDrag = {
-      itemKey: wfItemKey, target, committed: target,
+      itemKey: wfItemKey, target, committed: target, mpv: isMpvPlaybackActive(), id,
       unlisten: () => {
         doc?.removeEventListener?.('pointerup', release, true);
         doc?.removeEventListener?.('pointercancel', release, true);
       },
     };
-    deps.beginSeekScrub?.();
+    if (!wfDrag.mpv) deps.beginSeekScrub?.();
   }
 
   function endWideDrag(commit) {
@@ -1898,20 +1898,23 @@ export function mountNowPlaying(host, options = {}) {
     if (!drag) return;
     wfDrag = null;
     drag.unlisten();
-    const canCommit = Boolean(commit && drag.itemKey === wfItemKey && wideVisible && !wfSeek.disabled);
+    const canCommit = Boolean(commit && drag.target != null && drag.itemKey === wfItemKey && wideVisible && !wfSeek.disabled);
+    if (drag.mpv) {
+      endMpvScrub(!canCommit, drag);
+      return;
+    }
     if (canCommit && drag.target !== drag.committed) {
       deps.seekToPosition(drag.target);
     }
     deps.endSeekScrub?.(canCommit ? { commit: true, target: drag.target } : { commit: false });
   }
 
-  function resetWideScrub() {
-    endWideDrag(false);
+  function resetWideScrub(commit = false) {
     const id = wfPointerId;
     wfPointerId = null;
-    wfLastX = null;
-    wfLastSnappedTime = null;
+    wideWaveform?.endPointer?.();
     wfScrubbing = false;
+    endWideDrag(commit);
     try {
       if (id !== null && wfSeek.hasPointerCapture?.(id)) wfSeek.releasePointerCapture?.(id);
     } catch (_) {}
@@ -1949,30 +1952,44 @@ export function mountNowPlaying(host, options = {}) {
 
   const SEEKABLE_WIDE_TYPES = new Set(['audio', 'video', 'podcast', 'audiobook']);
 
+  function syncChapterPart() {
+    const chapters = current?._extra?.computer?.chapters;
+    const live = chapters?.length ? deps.getPlaybackPosition?.() : null;
+    let chapter = '';
+    if (live?.itemId === current?.id && chapters?.length) {
+      const position = wfScrubbing ? Number(wfSeek.value) : getMpvScrubPosition() ?? live.position;
+      chapter = chapterSubtitle(chapters, chapterIndexAt(chapters, position));
+    }
+    const subtitle = [partText, chapter].filter(Boolean).join(' \u00b7 ');
+    setText(part, subtitle);
+    part.hidden = !subtitle;
+  }
+
   function readSeekableInfo(item) {
     if (!item || isWebBookmarkItem(item) || item.delivery === 'browser') return null;
     const finiteKnown = isComputerItem(item) || item.delivery === 'on-demand';
-    if (!finiteKnown) {
-      if (item.delivery === 'live' || item.type === 'radio' || item.type === 'tv') return null;
-      const barSeek = doc?.getElementById?.('player-seek');
-      if (barSeek?.classList?.contains?.('is-live')) return null;
-    }
     const live = deps.getPlaybackPosition?.();
     const matched = live && live.itemId === item.id ? live : null;
+    if (!isComputerItem(item)) {
+      if (item.delivery === 'live' || (!finiteKnown && (item.type === 'radio' || item.type === 'tv'))) return null;
+      const barSeek = doc?.getElementById?.('player-seek');
+      if ((!finiteKnown || matched) && barSeek?.classList?.contains?.('is-live')) return null;
+    }
     const part = !isComputerItem(item) ? deps.getCurrentPart?.(item.id) : null;
     const partDur = Number(part?.parts?.[part.index]?.duration);
     const reported = isComputerItem(item)
       ? Number(item._extra?.computer?.duration)
       : (Number.isFinite(partDur) && partDur > 0 ? partDur : Number(item.duration));
     const liveDur = matched ? Number(matched.duration) : 0;
+    const mpv = isComputerItem(item) && isMpvPlaybackActive();
     const total = Number.isFinite(liveDur) && liveDur > 0
       ? liveDur
-      : (Number.isFinite(reported) && reported > 0 ? reported : 0);
+      : (!mpv && Number.isFinite(reported) && reported > 0 ? reported : 0);
     if (!(total > 0) && !finiteKnown && !SEEKABLE_WIDE_TYPES.has(item.type)) return null;
     const position = matched && Number.isFinite(matched.position) && matched.position >= 0
       ? (total > 0 ? Math.min(total, matched.position) : 0)
       : 0;
-    return { position, duration: total, partIndex: part?.index ?? '' };
+    return { position, duration: total, partIndex: part?.index ?? '', mpv };
   }
 
   function ensureWideWaveform() {
@@ -1991,8 +2008,8 @@ export function mountNowPlaying(host, options = {}) {
   function syncWideWaveform() {
     if (destroyed) return;
     const enabled = deps.getSettings?.()?.nowPlayingWideWaveform === true;
-    setWideMediaWatch(enabled);
     const item = current;
+    setWideMediaWatch(enabled || Boolean(item?._extra?.computer?.chapters?.length));
     const info = enabled ? readSeekableInfo(item) : null;
     const visible = Boolean(enabled && info);
     wideVisible = visible;
@@ -2005,7 +2022,7 @@ export function mountNowPlaying(host, options = {}) {
       wfSeek.disabled = true;
       wfSeek.value = '0';
       setText(wfCurrent, '--:--');
-      setText(wfDuration, '--:--');
+      updateDuration(wfDuration, 0);
       if (wideWaveform) {
         wideWaveform.setItem(null);
         wideWaveform.setBookmarks([]);
@@ -2015,6 +2032,7 @@ export function mountNowPlaying(host, options = {}) {
           wideWaveform = null;
         }
       }
+      syncChapterPart();
       return;
     }
     const nextItemKey = `${item.id}|${info.partIndex}`;
@@ -2025,49 +2043,42 @@ export function mountNowPlaying(host, options = {}) {
     }
     const wf = ensureWideWaveform();
     const hasDuration = info.duration > 0;
-    if (!hasDuration) resetWideScrub();
+    if (!hasDuration || (wfDrag?.mpv && !isMpvPlaybackActive())) resetWideScrub();
     wfDurationSec = info.duration;
     wfSeek.disabled = !hasDuration;
     wfSeek.min = '0';
     wfSeek.max = hasDuration ? String(info.duration) : '0';
     wfSeek.step = 'any';
-    const pos = hasDuration ? (wfScrubbing ? Number(wfSeek.value) : info.position) : 0;
+    const position = info.mpv ? getMpvScrubPosition() ?? info.position : info.position;
+    const pos = hasDuration ? (wfScrubbing ? Number(wfSeek.value) : position) : 0;
     if (!wfScrubbing || !hasDuration) wfSeek.value = String(pos);
     setText(wfCurrent, fmtTime(pos));
-    setText(wfDuration, hasDuration ? fmtTime(info.duration) : '--:--');
+    updateDuration(wfDuration, info.duration, pos);
     wf.setItem(item);
     syncWideBookmarks();
-    wf.setState({ enabled: true, position: pos, total: info.duration });
+    wf.setState({ enabled: hasDuration, position: pos, total: info.duration });
+    syncChapterPart();
   }
 
   function seekWidePointer(e, force = false) {
     if (!wideVisible || wfSeek.disabled) return false;
-    const rect = wfSeek.getBoundingClientRect?.();
-    if (!rect || !(rect.width > 0) || !Number.isFinite(e.clientX)) return false;
-    const total = wfDurationSec > 0 ? wfDurationSec : Number(wfSeek.max);
-    if (!(total > 0)) return false;
-    const rawRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const resolved = wideWaveform?.resolveSeekRatio?.(rawRatio, { shiftKey: Boolean(e.shiftKey) });
-    const ratio = resolved ? resolved.ratio : rawRatio;
-    // The right edge stops just short of the end (see interactiveSeekLimit).
-    const target = Math.max(0, Math.min(interactiveSeekLimit(total), resolved ? resolved.time : ratio * total));
-    if (!force && resolved?.snappedChapter && wfLastSnappedTime === target) return true;
-    if (!force && !resolved?.snappedChapter && wfLastSnappedTime === null
-      && wfLastX !== null && Math.abs(e.clientX - wfLastX) < 0.5) return true;
     if (!force && !wfDrag) return false;
-    wfLastX = e.clientX;
-    wfLastSnappedTime = resolved?.snappedChapter ? target : null;
+    const total = wfDurationSec;
+    const target = wideWaveform?.pointerTarget?.(e, total, force);
+    if (target == null) return false;
     wfScrubbing = true;
     wfSeek.value = String(target);
     setText(wfCurrent, fmtTime(target));
+    updateDuration(wfDuration, total, target);
     wideWaveform?.setState({ enabled: true, position: target, total });
-    if (force) {
-      startWideDrag(target);
-      deps.seekToPosition(target);
-      if (!wfDrag) return false;
+    if (force) startWideDrag(target, e.pointerId);
+    wfDrag.target = target;
+    if (wfDrag.mpv) noteMpvScrub(target, wfDrag);
+    else {
+      if (force) deps.seekToPosition(target);
+      syncChapterPart();
     }
-    if (wfDrag) wfDrag.target = target;
-    return true;
+    return Boolean(wfDrag);
   }
 
   listen(wfSeek, 'keydown', (event) => {
@@ -2076,8 +2087,15 @@ export function mountNowPlaying(host, options = {}) {
     seekArrowKey(event, pos);
   });
   listen(wfSeek, 'pointerdown', (e) => {
-    if (e.button !== 0 || e.isPrimary === false || wfSeek.disabled || !wfSeek.classList.contains('is-waveform')) return;
-    if (!seekWidePointer(e, true)) return;
+    if (e.button !== 0 || e.isPrimary === false || wfSeek.disabled) return;
+    if (wfDrag || isMpvScrubbing()) {
+      e.preventDefault?.();
+      return;
+    }
+    if (!wfSeek.classList.contains('is-waveform') || !seekWidePointer(e, true)) {
+      if (isMpvPlaybackActive()) startWideDrag(null, e.pointerId);
+      return;
+    }
     e.preventDefault?.();
     wfSeek.focus?.({ preventScroll: true });
     if (e.pointerId != null) {
@@ -2099,28 +2117,32 @@ export function mountNowPlaying(host, options = {}) {
     if (wfPointerId !== null || wfSeek.disabled) return;
     const total = wfDurationSec > 0 ? wfDurationSec : Number(wfSeek.max);
     if (!(total > 0)) return;
+    if (!wfDrag && isMpvScrubbing()) return;
     wfScrubbing = true;
-    const target = Math.max(0, Math.min(total, Number(e.target.value) || 0));
+    const limit = wfDrag?.id != null ? interactiveSeekLimit(total) : total;
+    const target = Math.max(0, Math.min(limit, Number(e.target.value) || 0));
+    if (Number(wfSeek.value) !== target) wfSeek.value = String(target);
     setText(wfCurrent, fmtTime(target));
+    updateDuration(wfDuration, total, target);
     wideWaveform?.setState({ enabled: true, position: target, total });
-    deps.seekToPosition(target);
+    if (isMpvPlaybackActive()) {
+      if (!wfDrag) startWideDrag(null);
+      wfDrag.target = target;
+      noteMpvScrub(target, wfDrag);
+    } else {
+      deps.seekToPosition(target);
+      syncChapterPart();
+    }
   });
   const finishWideSeek = (e) => {
-    if (wfPointerId !== null && e?.pointerId != null && e.pointerId !== wfPointerId) return;
-    endWideDrag(e?.type !== 'pointercancel');
-    if (wfPointerId === null || e?.pointerId == null || e.pointerId === wfPointerId) {
-      const id = wfPointerId;
-      wfPointerId = null;
-      wfLastX = null;
-      wfLastSnappedTime = null;
-      try {
-        if (id !== null && wfSeek.hasPointerCapture?.(id)) wfSeek.releasePointerCapture?.(id);
-      } catch (_) {}
-    }
-    if (wfScrubbing) {
-      wfScrubbing = false;
-      syncWideWaveform();
-    }
+    const id = wfPointerId ?? wfDrag?.id;
+    if (id != null && e?.pointerId != null && e.pointerId !== id) return;
+    if (id != null && e?.type === 'change') return;
+    if (!wfScrubbing && !wfDrag) return;
+    if (wfPointerId !== null && e?.type === 'pointerup' && Number.isFinite(e.clientX)) seekWidePointer(e);
+    const cancelled = e?.type === 'pointercancel' || e?.type === 'lostpointercapture' || e?.type === 'blur';
+    resetWideScrub(!cancelled);
+    syncWideWaveform();
   };
   listen(wfSeek, 'change', finishWideSeek);
   listen(wfSeek, 'pointerup', finishWideSeek);
@@ -2128,7 +2150,7 @@ export function mountNowPlaying(host, options = {}) {
   listen(wfSeek, 'lostpointercapture', finishWideSeek);
   listen(wfSeek, 'blur', finishWideSeek);
   stops.push(() => {
-    endWideDrag(false);
+    resetWideScrub();
     setWideMediaWatch(false);
     setAppWideWaveform(false);
     wideWaveform?.destroy?.();
@@ -2140,6 +2162,7 @@ export function mountNowPlaying(host, options = {}) {
     const item = activeItem();
     const v = view();
     current = item || null;
+    partText = v.part || '';
     syncBook(item);
     syncShuffleBadge();
     root.dataset.state = v.empty ? 'empty' : 'playing';
@@ -2163,8 +2186,6 @@ export function mountNowPlaying(host, options = {}) {
     setText(title, v.name);
     setText(category, v.category ? `Category: ${v.category}` : '');
     category.hidden = !v.category;
-    setText(part, v.part);
-    part.hidden = !v.part;
     renderFavorite(v.favorite, v.category);
     setText(artInitials, v.initials);
     artInitials.hidden = !v.initials;
@@ -2320,6 +2341,7 @@ export function mountNowPlaying(host, options = {}) {
   stops.push(onComputerShuffleChange(syncShuffleBadge));
   on('current-item', refreshStation);
   stops.push(subscribeMpvPlayback(() => { if (!destroyed) render(); }));
+  stops.push(appSubscribe(MPV_SCRUB_CHANGE, syncWideWaveform));
   on('playing-change', render);
   on(PLAYER_SILENT_CHANGE, syncMeter);
   on('loudness-change', (enabled) => {

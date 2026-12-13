@@ -4,7 +4,7 @@
 
 import { entryDurationText } from '../lib/computer-catalog.js';
 import { computerSelection } from '../lib/computer-selection.js';
-import { mountComputerTable, syncSelectionRemoval } from './computer-table.js';
+import { handleListKeydown, mountComputerTable, syncSelectionRemoval } from './computer-table.js';
 
 const LOCK_OFF = 'Session playlist (clears on close) -- click lock to save';
 const LOCK_ON = 'Saved playlist (persists across restarts) -- click to make session-only';
@@ -47,10 +47,6 @@ function formatStart(value) {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
-function typingTarget(target) {
-  return target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable;
-}
-
 export function mountComputerPlaylist(host, hooks) {
   const doc = host.ownerDocument;
   const root = element(doc, 'div', 'computer-playlist-view');
@@ -91,11 +87,14 @@ export function mountComputerPlaylist(host, hooks) {
   lock.append(lockMark);
   const removeSelected = element(doc, 'button', 'btn computer-playlist-remove-selected', 'Remove selected (0)');
   removeSelected.type = 'button';
+  removeSelected.title = 'Remove highlighted tracks from this playlist (Delete or Backspace)';
   removeSelected.hidden = true;
   const remove = element(doc, 'button', 'btn', 'Remove playlist');
   remove.type = 'button';
   remove.setAttribute('aria-label', 'Remove playlist');
-  header.append(titleWrap, nameInput, count, note, play, shuffle, importCue, file, lock, removeSelected, remove);
+  header.append(titleWrap, nameInput, count, note, play, shuffle, importCue, file, lock);
+  (hooks.selectionBar || header).append(removeSelected);
+  header.append(remove);
   root.append(header);
   host.append(root);
 
@@ -221,13 +220,6 @@ export function mountComputerPlaylist(host, hooks) {
     nameInput.select?.();
   }
 
-  function selectedKeys() {
-    const picked = computerSelection();
-    if (picked?.owns(selectionToken()) && picked.size()) return picked.keys();
-    const focused = table.focusedRow?.();
-    return focused?.key != null ? [focused.key] : [];
-  }
-
   nameButton.addEventListener('click', () => beginRename());
   pencil.addEventListener('click', (event) => {
     event.stopPropagation?.();
@@ -261,33 +253,18 @@ export function mountComputerPlaylist(host, hooks) {
   lock.addEventListener('click', () => {
     if (current) hooks.onLock?.(current, current.locked !== true);
   });
-  removeSelected.addEventListener('click', () => {
+  function removeSelection() {
     if (current) hooks.onRemoveSelected?.(current);
-  });
+  }
+  removeSelected.addEventListener('click', removeSelection);
   remove.addEventListener('click', () => {
     if (current && !remove.disabled) hooks.onRemovePlaylist?.(current);
   });
 
   function onPlaylistKeydown(event) {
-    if (typingTarget(event.target)) return;
-    const insideList = event.target === table.viewport || table.viewport.contains?.(event.target);
-    if (!insideList || !current) return;
-    if ((event.key === 'Delete' || event.key === 'Backspace') && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      const picked = computerSelection();
-      if (!picked?.owns(selectionToken()) || !picked.size()) return;
-      event.preventDefault?.();
-      event.stopPropagation?.();
-      hooks.onRemoveSelected?.(current);
-      return;
-    }
-    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const delta = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
-    if (!delta) return;
-    const keys = selectedKeys();
-    if (!keys.length) return;
-    event.preventDefault?.();
-    event.stopPropagation?.();
-    hooks.onNudge?.(current, keys, delta);
+    if (!current) return;
+    handleListKeydown(event, table, selectionToken(), removeSelection,
+      (keys, delta) => hooks.onNudge?.(current, keys, delta));
   }
   root.addEventListener('keydown', onPlaylistKeydown);
 
@@ -330,6 +307,7 @@ export function mountComputerPlaylist(host, hooks) {
     destroy() {
       root.removeEventListener('keydown', onPlaylistKeydown);
       unwatchSelection();
+      removeSelected.remove();
       table.destroy?.();
       root.remove();
     },

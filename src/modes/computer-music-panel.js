@@ -258,10 +258,9 @@ export function mountComputerMusicPanel(layout, {
     });
     while (places.size > PLACE_LIMIT) places.delete(places.keys().next().value);
   }
-  let pointerPlayback;
   let secondPress = false;
   let suppressNextDblclick = false;
-  let lastToggle = null; // { at, x, y } from a click that opened/closed the panel
+  let lastTilePress = null;
   const DOUBLE_CLICK_MS = 500;
   const DOUBLE_CLICK_RADIUS_PX = 14;
   const nowMs = () => (win?.performance || performance).now();
@@ -283,41 +282,40 @@ export function mountComputerMusicPanel(layout, {
   }
 
   function isFollowUpPress(event) {
-    if (!lastToggle || event.button !== 0) return false;
+    if (!lastTilePress || event.button !== 0 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false;
+    const { card, replacesCard, at, x, y } = lastTilePress;
+    if (!card.contains(event.target) && (!replacesCard || !panel.contains(event.target))) return false;
     if (event.detail === 2) return true;
-    const elapsed = nowMs() - lastToggle.at;
-    if (elapsed > DOUBLE_CLICK_MS) return false;
-    const dx = Number(event.clientX) - lastToggle.x;
-    const dy = Number(event.clientY) - lastToggle.y;
+    if (nowMs() - at > DOUBLE_CLICK_MS) return false;
+    const dx = Number(event.clientX) - x;
+    const dy = Number(event.clientY) - y;
     return Number.isFinite(dx) && Number.isFinite(dy)
       && (dx * dx + dy * dy) <= DOUBLE_CLICK_RADIUS_PX * DOUBLE_CLICK_RADIUS_PX;
   }
 
   // A double-click on a tile pins it on the first press and plays on the
-  // second. Catch the second press by native click count OR by short time
-  // + same spot (in case event.detail resets to 1) so a double-click never
-  // unpins it again or opens whatever sits under the pointer.
+  // second. Opening a narrow sheet or a Recently Added card can put new
+  // content under the pointer and reset the native click count.
   layout.addEventListener('mousedown', (event) => {
     secondPress = isFollowUpPress(event);
     suppressNextDblclick = false;
-    if (!secondPress) {
-      pointerPlayback = null;
-      lastToggle = null;
-    }
+    if (!secondPress) lastTilePress = null;
   }, true);
   layout.addEventListener('click', (event) => {
-    if (!secondPress || !event.detail) return;
+    if (!secondPress || !lastTilePress || !event.detail) return;
+    const { card, replacesCard, type, key } = lastTilePress;
+    lastTilePress = null;
+    secondPress = false;
+    if (!card.contains(event.target) && (!replacesCard || !panel.contains(event.target))) return;
     event.preventDefault();
     event.stopPropagation();
-    const playFirst = pointerPlayback;
-    pointerPlayback = null;
-    lastToggle = null;
-    secondPress = false;
     suppressNextDblclick = true;
-    playFirst?.();
+    const next = type === 'genre' ? null : find(type, key);
+    if (next && !isTilePlaying(type, next)) playTile(type, next);
   }, true);
   layout.addEventListener('dblclick', (event) => {
-    if (secondPress || suppressNextDblclick) {
+    if (suppressNextDblclick) {
+      event.preventDefault();
       event.stopPropagation();
       suppressNextDblclick = false;
     }
@@ -576,7 +574,9 @@ export function mountComputerMusicPanel(layout, {
       list.className = 'computer-rail-recent';
       for (const album of recent) {
         const entry = doc.createElement('li');
-        const card = button('', () => pin('album', find('album', album.key) || album), 'computer-rail-card');
+        const card = button('', (event) => {
+          if ((event.detail ?? 0) <= 1) open('album', find('album', album.key) || album, -1, event, 'rail');
+        }, 'computer-rail-card');
         recentCards.set(album.key, card);
         card.title = [album.title, album.artist].filter(Boolean).join(' - ');
         const { tile, dispose } = computerCover(doc, album, { loadImage, priority: 20 });
@@ -680,13 +680,10 @@ export function mountComputerMusicPanel(layout, {
   }
 
   // Close returns the docked rail to its overview and dismisses a narrow sheet.
-  function close(restoreFocus = true, preservePointer = false) {
-    if (!preservePointer) {
-      pointerPlayback = null;
-      lastToggle = null;
-      secondPress = false;
-      suppressNextDblclick = false;
-    }
+  function close(restoreFocus = true) {
+    lastTilePress = null;
+    secondPress = false;
+    suppressNextDblclick = false;
     if (!selection) return;
     restoreRescanFocus = false;
     rememberPlace();
@@ -714,43 +711,25 @@ export function mountComputerMusicPanel(layout, {
     layout.classList.add('has-music-panel');
   }
 
-  function pin(type, next, index = -1, origin = 'rail') {
-    selection = { type, key: next.key, index, origin };
-    following = null;
-    owned = true;
-    idleKey = null;
-    parents.length = 0;
-    reveal(true);
-    show(next);
-    getScreen()?.markSelection?.();
-    closeButton.focus({ preventScroll: true });
-  }
-
-  function open(type, next, index, event) {
-    const alreadyOpen = selection?.key === next.key;
-    const playingNow = isTilePlaying(type, next);
-    if (alreadyOpen && playingNow) {
-      pointerPlayback = null;
-      lastToggle = null;
-      secondPress = false;
-      return;
-    }
-    const toggles = !selection || alreadyOpen;
-    const isPointerClick = Boolean(event && event.detail === 1);
-    pointerPlayback = toggles && type !== 'genre' && isPointerClick && !playingNow
-      ? () => playTile(type, next)
+  function open(type, next, index, event, origin = 'tile') {
+    const pointerClick = event?.type === 'click' && event.detail === 1;
+    const first = !selection && panel.hidden;
+    lastTilePress = pointerClick && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+      ? {
+        card: event.currentTarget, type, key: next.key,
+        replacesCard: origin === 'rail' || (!docked && first),
+        at: nowMs(), x: event.clientX, y: event.clientY,
+      }
       : null;
-    lastToggle = toggles && isPointerClick
-      ? { at: nowMs(), x: Number(event.clientX) || 0, y: Number(event.clientY) || 0 }
-      : null;
-    if (alreadyOpen) {
-      close(true, true);
+    if (selection?.type === type && selection.key === next.key) {
+      // A pointer click may be the start of playback. Keep the details
+      // mounted through both presses. Keyboard activation can still unpin.
+      if (!pointerClick || type === 'genre') close();
       return;
     }
     // The grid keeps its width, so its scroll position and tiles stay put:
     // only the selection marks change.
-    const first = !selection && panel.hidden;
-    selection = { type, key: next.key, index, origin: 'tile' };
+    selection = { type, key: next.key, index, origin };
     following = null;
     owned = true;
     idleKey = null;

@@ -281,8 +281,9 @@ export function renderComputer(host, {
   search.addEventListener('input', () => searchFor(search.value));
   search.addEventListener('dragover', blockComputerDragOnField);
   search.addEventListener('drop', blockComputerDragOnField);
-  const clear = button('Clear', () => { searchFor(''); search.focus(); });
+  const clear = button('Clear search', () => { searchFor(''); search.focus(); });
   clear.setAttribute('aria-label', 'Clear search');
+  clear.title = 'Clear the search field';
   searchBox.append(search, clear);
   const sort = select('Sort albums', albumSorts.map(([label], index) => [String(index), label]), String(preferences.albumSort), (value) => {
     preferences.albumSort = Number(value);
@@ -437,8 +438,9 @@ export function renderComputer(host, {
   selectionBar.hidden = true;
   const selectionLabel = element('span', 'computer-selection-label', '0 selected');
   const addSelection = button('Add to playlist', () => addSelectionToPlaylist());
-  const clearSelection = button('Clear', () => selection.clear());
+  const clearSelection = button('Clear selection', () => selection.clear());
   clearSelection.setAttribute('aria-label', 'Clear selection');
+  clearSelection.title = 'Deselect all highlighted rows (Esc)';
   selectionBar.append(selectionLabel, addSelection, clearSelection);
   selection.subscribe(syncSelectionBar);
 
@@ -1096,6 +1098,7 @@ export function renderComputer(host, {
 
   function playlistHandlers() {
     return {
+      selectionBar,
       windowOptions: geometry,
       currentId,
       technical,
@@ -2032,7 +2035,7 @@ export function renderComputer(host, {
     if (type === 'favorites') {
       if (!screen) {
         screen = mountComputerFavorites(results, {
-          ...options, onEmptyFocus: () => (preferences.search.trim() ? search : favoritesChip).focus(),
+          ...options, selectionBar, onEmptyFocus: () => (preferences.search.trim() ? search : favoritesChip).focus(),
           onMissing() {
             const message = computerOpenMessage({ code: 'COMPUTER_FILE_GONE' });
             if (!reportMissingComputerFile()) playError.textContent = message;

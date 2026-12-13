@@ -224,6 +224,9 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
   assert.equal(elements['player-seek'].classList.contains('is-no-length'), false);
   assert.equal(elements['player-dur'].classList.contains('is-no-length'), false);
 
+  const durationButton = elements['player-dur'];
+  durationButton.dispatchEvent(new Event('click'));
+  assert.equal(durationButton.textContent, '-2:00');
   const range = elements['player-seek'];
   range.min = '0';
   for (const [key, shiftKey, target] of [['ArrowRight', false, 10], ['ArrowLeft', true, 9]]) {
@@ -242,13 +245,18 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
   assert.equal(range.value, '9.9');
   range.dispatchEvent(Object.assign(new Event('keydown'), { key: 'ArrowRight', shiftKey: true }));
   assert.equal(elements['video-el'].currentTime, 10.6);
+  assert.equal(durationButton.textContent, '-0:00');
 
   // A live stream reports an endless length.
   elements['video-el'].duration = Infinity;
   elements['video-el'].emit('durationchange');
+  assert.equal(durationButton.disabled, true);
+  assert.equal(durationButton.textContent, '--:--');
   assert.equal(elements['player-seek'].classList.contains('is-no-length'), true);
   elements['video-el'].duration = 125;
   elements['video-el'].emit('durationchange');
+  assert.equal(durationButton.textContent, '-1:54');
+  durationButton.dispatchEvent(new Event('click'));
 
   elements['video-el'].pause();
   assertPlaying(elements, false);

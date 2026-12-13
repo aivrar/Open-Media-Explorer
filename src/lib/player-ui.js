@@ -15,6 +15,7 @@ import {
   invalidateExpiredArtwork, isArtworkRelayUrl, isStationImageSource, resolveArtworkRelay,
 } from './artwork.js';
 import { isComputerItem } from './item-model.js';
+import { chapterSubtitle } from '../modes/computer-chapters.js';
 import { computerSubtitle } from './computer-play.js';
 import {
   markStationImageFailed, peekStationImageUrl, playlistCoverSourceFor, stationImageSourceFor, stationImageUrl,
@@ -51,6 +52,50 @@ export function fmtTime(s) {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
+const REMAINING_TIME_KEY = 'worldmedia.playerbar.remainingTime';
+let remainingTime = false;
+try { remainingTime = globalThis.localStorage?.getItem(REMAINING_TIME_KEY) === '1'; } catch {}
+
+export function bindDurationToggle(button, refresh) {
+  if (!button) return () => {};
+  button.setAttribute('aria-label', 'Show remaining time');
+  const toggle = () => {
+    if (button.disabled) return;
+    remainingTime = !remainingTime;
+    try {
+      if (remainingTime) globalThis.localStorage?.setItem(REMAINING_TIME_KEY, '1');
+      else globalThis.localStorage?.removeItem(REMAINING_TIME_KEY);
+    } catch { /* Keep the session preference when storage is unavailable. */ }
+    emit('player-duration-change');
+  };
+  button.addEventListener('click', toggle);
+  const unsubscribe = subscribe('player-duration-change', refresh);
+  return () => {
+    button.removeEventListener('click', toggle);
+    unsubscribe();
+  };
+}
+
+export function updateDuration(button, duration, position = 0) {
+  if (!button) return;
+  const finite = Number.isFinite(duration) && duration > 0;
+  const remaining = finite && remainingTime;
+  const elapsed = Number.isFinite(position) ? Math.max(0, position) : 0;
+  const text = !finite ? '--:--' : remaining
+    ? '-' + fmtTime(Math.max(0, duration - elapsed))
+    : fmtTime(duration);
+  if (button.textContent !== text) {
+    button.textContent = text;
+    button.setAttribute('aria-description', text);
+  }
+  if (button.disabled !== !finite) button.disabled = !finite;
+  const label = remaining ? 'Show total duration' : 'Show remaining time';
+  if (button.title !== label) {
+    button.title = label;
+    button.setAttribute('aria-pressed', String(remaining));
+  }
+}
+
 /** Player-bar clock, seek bar, and play icon while embedded MPV owns the video. */
 export function applyMpvTransport(elements, bar, snapshot, { scrubbing = false, scrubPosition = null } = {}) {
   const snap = snapshot || {};
@@ -69,11 +114,13 @@ export function applyMpvTransport(elements, bar, snapshot, { scrubbing = false, 
     else elements.play.removeAttribute?.('aria-busy');
   }
   bar?.classList.toggle('is-connecting', snap.buffering === true);
-  const duration = Number(snap.duration);
+  const duration = snap.duration;
   const hasDuration = Number.isFinite(duration) && duration > 0;
-  const shown = scrubbing && Number.isFinite(Number(scrubPosition)) ? Number(scrubPosition) : Number(snap.position);
-  if (elements.time) elements.time.textContent = fmtTime(shown);
-  if (elements.dur) elements.dur.textContent = hasDuration ? fmtTime(duration) : '--:--';
+  const position = scrubbing ? scrubPosition : snap.position;
+  const shown = Number.isFinite(position) ? Math.max(0, hasDuration ? Math.min(position, duration) : position) : NaN;
+  const text = fmtTime(shown);
+  if (elements.time && elements.time.textContent !== text) elements.time.textContent = text;
+  updateDuration(elements.dur, duration, shown);
   if (elements.seek) {
     elements.seek.classList.remove('is-no-length', 'is-live');
     elements.dur?.classList.remove('is-no-length');
@@ -81,9 +128,10 @@ export function applyMpvTransport(elements, bar, snapshot, { scrubbing = false, 
     elements.seek.min = '0';
     elements.seek.step = 'any';
     if (hasDuration) elements.seek.max = String(duration);
-    if (!scrubbing && Number.isFinite(shown) && shown >= 0) elements.seek.value = String(shown);
+    const value = hasDuration && Number.isFinite(shown) ? String(shown) : '0';
+    if ((!scrubbing || !hasDuration) && elements.seek.value !== value) elements.seek.value = value;
   }
-  return { playing };
+  return { playing, hasDuration, duration, shown };
 }
 
 const PLAYER_BAR_COLLAPSED_KEY = 'worldmedia.playerbar.collapsed';
@@ -210,6 +258,16 @@ export function createPlayerUi(ctx) {
     stopPlaylistNames ??= subscribe('playlists-change', refreshPlaylistName);
     bar = $('player-bar');
     const seek = $('player-seek');
+    let dur = $('player-dur');
+    if (dur?.tagName === 'SPAN') {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.id = dur.id;
+      button.className = 'player-time duration-toggle';
+      button.textContent = dur.textContent;
+      dur.replaceWith(button);
+      dur = button;
+    }
     let waveformHoverCard = seek?.parentElement?.querySelector?.('.waveform-hover-card') || null;
     if (!waveformHoverCard && seek?.parentElement && typeof document?.createElement === 'function') {
       waveformHoverCard = document.createElement('div');
@@ -242,7 +300,7 @@ export function createPlayerUi(ctx) {
       waveform: $('player-waveform'),
       waveformHoverCard,
       time:     $('player-time'),
-      dur:      $('player-dur'),
+      dur,
       vol:      $('player-volume'),
       volControl: $('player-volume-control'),
       volDown:  $('player-volume-down'),
@@ -382,10 +440,8 @@ export function createPlayerUi(ctx) {
       }
       const { chapters, format, formatDetails } = item._extra?.computer || {};
       const originalFormat = shared.computerPlayback?.converted ? formatDetails || format : format;
-      const index = shared.computerPlayback?.chapterIndex;
-      const chapter = chapters?.[index];
-      const line = [computerSubtitle(item), chapter && `Chapter ${index + 1} of ${chapters.length}`, chapter?.title]
-        .filter(Boolean).join(' \u00b7 ');
+      const chapter = chapterSubtitle(chapters, shared.chapterIndex);
+      const line = [computerSubtitle(item), chapter].filter(Boolean).join(' \u00b7 ');
       const levelling = getComputerLevellingDetails(item.id);
       const hover = [chapter && line, getState().settings.showTechnicalDetails && originalFormat, levelling?.title].filter(Boolean);
       if (!chapter && hover.length && line) hover.unshift(line);

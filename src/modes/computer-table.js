@@ -112,10 +112,33 @@ export function syncSelectionRemoval(button, listId) {
   return count;
 }
 
+// Favorites and playlists share list shortcuts. Only moving may fall back
+// to the focused row. Removing always requires an explicit selection.
+export function handleListKeydown(event, table, listId, remove, nudge) {
+  const { target, key } = event;
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.shiftKey
+    || target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName)) return;
+  if (target !== table.viewport && !table.viewport.contains?.(target)) return;
+  const picked = computerSelection();
+  if (!event.altKey && (key === 'Delete' || key === 'Backspace')) {
+    if (event.repeat || !picked?.owns(listId)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    remove();
+    return;
+  }
+  if (!event.altKey || (key !== 'ArrowUp' && key !== 'ArrowDown')) return;
+  const keys = picked?.owns(listId) ? picked.keys() : [table.focusedRow()?.key].filter(id => id != null);
+  if (!keys.length) return;
+  event.preventDefault();
+  event.stopPropagation();
+  nudge(keys, key === 'ArrowUp' ? -1 : 1);
+}
+
 export function mountComputerTable(host, {
   columns, label, layout, onSort, onPlay, currentId, technical, windowOptions, structured = layout === 'tracks',
   favoritable = layout !== 'chapters' && layout !== 'genres', rowFor, inlineHeader = false, offline, onOffline = reportOfflineComputerFolder,
-  selectionListId, dragSource, reorderDrop, tree = false,
+  selectionListId, dragSource, reorderDrop, tree = false, selectionStarTitle,
 }) {
   const doc = host.ownerDocument;
   const viewport = doc.createElement('div');
@@ -278,14 +301,17 @@ export function mountComputerTable(host, {
     });
     return true;
   }
-  function markMulti(node, key) {
-    const on = Boolean(key != null && computerSelection()?.has(key, selectionListToken()));
+  function markMulti({ node, key, star, starTitle }) {
+    const selection = computerSelection();
+    const token = selectionListToken();
+    const on = Boolean(key != null && selection?.has(key, token));
+    if (star && selectionStarTitle) star.title = selection?.owns(token) ? selectionStarTitle : starTitle;
     node.classList?.toggle?.('is-multi-selected', on);
     if (on) node.setAttribute('aria-selected', 'true');
     else node.removeAttribute('aria-selected');
   }
   function refreshMulti() {
-    windowed.forEachRow((row) => { if (row.item) markMulti(row.node, row.key); });
+    windowed.forEachRow((row) => { if (row.item) markMulti(row); });
   }
   const unwatchMulti = watchComputerTable(refreshMulti);
   function rowAt(index) {
@@ -404,7 +430,7 @@ export function mountComputerTable(host, {
       action();
     });
     return {
-      node, star: star?.button, syncStar: star?.sync,
+      node, star: star?.button, starTitle: star?.button.title, syncStar: star?.sync,
       bind(item, index) {
         const { entry } = item;
         const disconnected = entry.offline || offline?.(entry);
@@ -422,7 +448,7 @@ export function mountComputerTable(host, {
         node.draggable = Boolean(boundDrag);
         this.item = item;
         this.entry = item.markPlaying === false ? null : entry;
-        markMulti(node, this.key);
+        markMulti(this);
         node.classList.toggle('has-error', Boolean(error));
         node.title = error || '';
         mark(this);

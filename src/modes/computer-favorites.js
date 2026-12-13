@@ -3,7 +3,7 @@ import { arrangeComputerFavorites } from '../lib/computer-favorites-order.js';
 import { isComputerShuffleScopeActive, reportOfflineComputerFolder } from '../lib/computer-play.js';
 import { reorderKeyedList, computerSelection } from '../lib/computer-selection.js';
 import { FAVORITE_GROUPS_EVENT, favoriteGroupCounts, favoriteGroupsSnapshot, UNCATEGORIZED } from '../lib/favorite-groups.js';
-import { mountComputerTable, SONG_COLUMNS, syncSelectionRemoval } from './computer-table.js';
+import { handleListKeydown, mountComputerTable, SONG_COLUMNS, syncSelectionRemoval } from './computer-table.js';
 import { compareLocalFileStars, removeFavorites, subscribe } from '../lib/state.js';
 import { closeCategoryMenu, toggleCategoryMenu } from './library/card-category.js';
 
@@ -54,12 +54,8 @@ function favoriteDragId(key) {
   return text.startsWith('computer:') ? text : `computer:${text}`;
 }
 
-function typingTarget(target) {
-  return target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable;
-}
-
 export function mountComputerFavorites(host, {
-  play, onMissing, currentId, technical, windowOptions, empty, onEmptyFocus,
+  play, onMissing, currentId, technical, windowOptions, empty, onEmptyFocus, selectionBar,
   onOffline = reportOfflineComputerFolder, onReorder, readPayload,
 }) {
   const doc = host.ownerDocument;
@@ -81,13 +77,13 @@ export function mountComputerFavorites(host, {
   let selectedGroup = '';
   const missingEntries = new WeakMap();
 
-  function button(text, action, primary = false) {
+  function button(text, action, primary = false, parent = actions) {
     const node = doc.createElement('button');
     node.type = 'button';
     node.className = primary ? 'btn btn-primary' : 'btn';
     node.textContent = text;
     node.addEventListener('click', action);
-    actions.append(node);
+    parent.append(node);
     return node;
   }
 
@@ -126,10 +122,12 @@ export function mountComputerFavorites(host, {
     applyFilter(true, null);
   });
   actions.append(listFilter);
-  const removeSelected = button('', () => {
+  function removeSelection() {
     const picked = computerSelection();
     if (picked?.owns(FAVORITES_LIST)) removeFavorites(picked.keys().map(favoriteDragId));
-  });
+  }
+  const removeSelected = button('', removeSelection, false, selectionBar);
+  removeSelected.title = 'Remove highlighted items from Favorites (Delete or Backspace)';
   removeSelected.classList.add('computer-playlist-remove-selected');
   const syncRemoveSelected = () => syncSelectionRemoval(removeSelected, FAVORITES_LIST);
   const unwatchSelection = computerSelection()?.subscribe(syncRemoveSelected);
@@ -169,6 +167,7 @@ export function mountComputerFavorites(host, {
   const table = mountComputerTable(host, {
     columns, layout: 'songs', label: 'Favorites', currentId, technical, windowOptions, onOffline,
     selectionListId: FAVORITES_LIST,
+    selectionStarTitle: 'Remove only this item from Favorites (F)',
     dragSource: () => ({
       list: 'favorites',
       keys: (items) => items.map((item) => favoriteDragId(item.key)),
@@ -187,30 +186,18 @@ export function mountComputerFavorites(host, {
     },
   });
 
-  function onFavoriteKeydown(event) {
-    if (typingTarget(event.target)) return;
-    const inside = event.target === table.viewport || table.viewport.contains?.(event.target);
-    if (!inside || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const delta = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
-    if (!delta) return;
-    const picked = computerSelection();
-    let keys = [];
-    if (picked?.owns(FAVORITES_LIST) && picked.size()) keys = picked.keys();
-    else {
-      const focused = table.focusedRow?.();
-      if (focused?.key != null) keys = [focused.key];
-    }
-    if (!keys.length) return;
+  function nudgeFavorites(keys, delta) {
     const shown = visibleIds();
     const moving = new Set(keys.map(favoriteDragId));
     const indexes = [];
     shown.forEach((id, index) => { if (moving.has(id)) indexes.push(index); });
     if (!indexes.length) return;
-    event.preventDefault?.();
-    event.stopPropagation?.();
     if (delta < 0 ? indexes[0] === 0 : indexes.at(-1) === shown.length - 1) return;
     const toIndex = delta < 0 ? indexes[0] - 1 : indexes[indexes.length - 1] + 2;
     moveFavoriteKeys([...moving], toIndex);
+  }
+  function onFavoriteKeydown(event) {
+    handleListKeydown(event, table, FAVORITES_LIST, removeSelection, nudgeFavorites);
   }
   table.viewport.addEventListener('keydown', onFavoriteKeydown);
 
@@ -332,6 +319,7 @@ export function mountComputerFavorites(host, {
       table.viewport.removeEventListener('keydown', onFavoriteKeydown);
       closeCategoryMenu({ restoreFocus: false });
       unwatchSelection?.();
+      removeSelected.remove();
       unsubGroups();
       table.destroy();
       actions.remove();

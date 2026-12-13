@@ -4,6 +4,29 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.54 (2026-12-13)
+
+**MPV waveform, chapters & fine-grain mouse scrubbing (Issue #10):** Embedded
+MPV local videos now display the bottom-bar waveform seekbar and chapter
+markers/subtitles across all tabs (including bounded embedded MPV chapter
+fallback) and share the same chapter snapping, Shift-to-free-scrub, and
+5x/20x vertical precision mouse scrubbing while keeping single-commit seeks.
+
+**Clickable remaining countdown toggle (Discussion #9):** Clicking the
+total-time display at the right end of the seekbar toggles between total
+duration and remaining countdown (`-MM:SS`), synced across both the bottom
+player bar and Now Playing, live-updating while scrubbing, and persisted across
+restarts.
+
+**Folder double-click pinning & Favorites selection polish (Issue #10):**
+Double-clicking a selected folder, album, artist, or Recently Added card keeps
+the right-side panel pinned instead of bouncing back to Recently Added. Renamed
+**Clear selection** and **Clear search**, placed **Remove selected (N)** beside
+**Clear selection**, and added `Delete`/`Backspace` removal in Favorites. All 6
+flagship AAA TRELLIS.2 3D packs (105 models; 27 packs total) are live on
+`models3d-packs`.
+[Release notes](../RELEASE_NOTES_0.2.54.md)
+
 ## v0.2.53 (2026-12-13)
 
 **Built-in Clip Packs, My Clips Folder & VP9 Alpha transparency:** Visualizer

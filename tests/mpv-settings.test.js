@@ -441,6 +441,8 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   elements['player-volume'].value = '80';
   elements['audio-el'].muted = false;
   elements['player-seek'].value = '0';
+  elements['player-dur'].tagName = 'SPAN';
+  elements['player-dur'].replaceWith = button => { elements['player-dur'] = document.register(button); };
   const state = getState();
   const previousState = {
     settings: state.settings, mode: state.mode, favorites: state.favorites, currentItem: state.currentItem,
@@ -451,6 +453,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   let dblclickSeq = 1;
   let playerState = {
     playing: true, paused: false, buffering: false, eof: false, position: 12, duration: 1200,
+    chapters: [{ start: 0, title: 'Embedded title' }, { start: 160, title: 'Embedded boundary' }],
   };
   const mediaSession = { setActionHandler() {} };
   const previousGlobals = new Map();
@@ -472,12 +475,12 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
       }
       if (path === '/api/v1/mpv/player/status') {
         return envelope(200, {
-          running: true, active: true, ...playerState, volume: 80, muted: false, speed: 1,
+          running: true, active: true, volume: 80, muted: false, speed: 1,
           width: 640, height: 360,
           audio_tracks: [{ id: 1, title: 'English', lang: 'en' }, { id: 2, title: 'Commentary', lang: 'en' }],
           subtitle_tracks: [{ id: 3, title: 'English', lang: 'en' }],
           current_audio: 1, current_subtitle: null, path: 'film.mkv', error: null, pid: 44,
-          embedded_supported: true, visible: true, item_id: ID_A, dblclick_seq: dblclickSeq, click_seq: 0,
+          embedded_supported: true, visible: true, item_id: ID_A, dblclick_seq: dblclickSeq, click_seq: 0, ...playerState,
         });
       }
       if (path === '/api/v1/mpv/player/load') {
@@ -541,6 +544,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   rememberPartResume('computer:' + ID_A, 'file', 100, partResumeGeneration());
   const movie = (id, title) => ({ id, kind: 'video', title, duration: 1200, ext: 'mkv' });
   const entries = [movie(ID_A, 'One'), movie(ID_B, 'Two')];
+  entries[0].chapters = [{ start: 0, title: 'Intro' }, { start: 150, title: 'Feature' }];
   const queue = { entries, index: 0, play: player.playItem, failures: 0 };
   await player.playItem(makeComputerItem(entries[0]), { computerQueue: queue });
   const app = document.getElementById('app');
@@ -570,6 +574,22 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(document.getElementById('player-subtitles').hidden, false);
 
   const seek = elements['player-seek'];
+  seek.ownerDocument = document;
+  seek.getBoundingClientRect = () => ({ left: 10, width: 600 });
+  const captures = new Set();
+  seek.setPointerCapture = id => captures.add(id);
+  seek.hasPointerCapture = id => captures.has(id);
+  seek.releasePointerCapture = id => captures.delete(id);
+  const dur = elements['player-dur'];
+  assert.equal(dur.tagName, 'BUTTON');
+  assert.equal(dur.type, 'button');
+  assert.ok(seek.classList.contains('is-waveform'));
+  assert.ok(document.getElementById('player-waveform').classList.contains('is-active'));
+  assert.match(elements['player-source'].textContent, /Chapter 1 of 2.*Intro/);
+  dur.dispatchEvent(new Event('click'));
+  assert.equal(storage.getItem('worldmedia.playerbar.remainingTime'), '1');
+  assert.equal(dur.textContent, '-18:23');
+  assert.equal(dur.getAttribute('aria-pressed'), 'true');
   const seekTargets = () => controls().filter(call => call.body.action === 'seek').map(call => call.body.seconds);
   for (const id of ['player-play', 'player-mute', 'player-previous-part', 'player-next-part', 'video-fullscreen-btn']) {
     const target = document.getElementById(id);
@@ -586,18 +606,28 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
     (target === seek ? seek : document).dispatchEvent(event);
     return event.defaultPrevented;
   };
+  for (const key of ['Enter', ' ']) assert.equal(keydown(dur, key), false, 'allow native button activation');
   const pressBar = value => {
     seek.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 0, isPrimary: true, pointerId: 1 }));
     seek.value = String(value);
     seek.dispatchEvent(new Event('input'));
   };
-  pressBar(30);
-  seek.value = '45';
-  seek.dispatchEvent(new Event('input'));
+  const pointer = (type, clientX, clientY = 200) => seek.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
+    button: 0, isPrimary: true, pointerId: 4, clientX, clientY,
+  }));
+  assert.equal(pointer('pointerdown', 88), false);
+  assert.equal(Number(seek.value), 150, 'snap to the catalog chapter');
+  assert.match(elements['player-source'].textContent, /Chapter 2 of 2.*Feature/);
+  pointer('pointermove', 30);
+  pointer('pointermove', 80, 80);
+  assert.equal(dur.textContent, '-19:15');
+  seek.dispatchEvent(new Event('change'));
   assert.equal(elements['player-time'].textContent, '0:45');
   t.mock.timers.tick(80);
   await settle();
   assert.deepEqual(seekTargets(), [], 'drag previews never seek');
+  document.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 4 }));
+  assert.equal(captures.size, 0);
   for (const type of ['change', 'pointerup', 'lostpointercapture', 'blur']) {
     seek.dispatchEvent(new Event(type));
     await settle();
@@ -643,6 +673,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(controls().at(-1).body.visible, true);
   assert.equal(controls().at(-1).body.top, 702);
   assert.equal(controls().at(-1).body.height, 138);
+  assert.ok(seek.classList.contains('is-waveform'), 'the Computer tab keeps the MPV waveform');
   const beforeHide = controls().length;
   setMode('browser');
   await settle();
@@ -674,6 +705,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   const saved = readPartResume('computer:' + ID_A);
   assert.equal(saved.partKey, 'file');
   assert.equal(saved.position, 200);
+  assert.match(elements['player-source'].textContent, /Chapter 2 of 2.*Feature/);
 
   dblclickSeq = 2;
   dock.rect = { left: 12, top: 40, width: 640, height: 360 };
@@ -695,7 +727,14 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(calls.filter((call) => call.path === '/api/v1/computer/play').length, 0);
   assert.equal(isMpvPlaybackActive(), true);
 
-  playerState = { ...playerState, eof: false, position: 0 };
+  const originalItem = player.getCurrentItem();
+  Object.freeze(originalItem._extra.computer);
+  Object.freeze(originalItem._extra);
+  Object.freeze(originalItem);
+  playerState = { ...playerState, eof: false, position: 0, chapters: [
+    { start: 0, title: 'Opening' }, { start: 600, title: 'Finale' },
+    { start: 700, title: {} }, { start: -1 }, { start: 1201 }, { start: 1e100 }, { start: '3' },
+  ] };
   pressBar(66.5);
   t.mock.timers.tick(500);
   await settle();
@@ -719,6 +758,14 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   seek.dispatchEvent(new Event('lostpointercapture'));
   await settle();
   assert.deepEqual(seekTargets(), [45, 66.5]);
+  assert.match(elements['player-source'].textContent, /Chapter 1 of 3.*Opening/);
+  assert.equal(originalItem._extra.computer.chapters, undefined);
+  assert.deepEqual(player.getCurrentItem()._extra.computer.chapters.at(-1), { start: 700, title: '' });
+  const beforeCancel = [seek.value, dur.textContent];
+  pointer('pointerdown', 311);
+  assert.equal(Number(seek.value), 600, 'snap to embedded chapters delivered by a later MPV poll');
+  document.dispatchEvent(Object.assign(new Event('pointercancel'), { pointerId: 4 }));
+  assert.deepEqual([seek.value, dur.textContent], beforeCancel);
   const base = Number(seek.value);
   assert.ok(keydown(seek, 'ArrowRight'));
   await settle();
@@ -729,6 +776,31 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   await settle();
   assert.deepEqual(seekTargets(), [45, 66.5, base + 5, base + 19]);
 
+  pointer('pointerdown', 120.25);
+  pointer('pointerup', 120.25);
+  for (const type of ['change', 'lostpointercapture', 'blur']) seek.dispatchEvent(new Event(type));
+  await settle();
+  assert.deepEqual(seekTargets(), [45, 66.5, base + 5, base + 19, 220.5], 'one exact seek for a stationary click');
+  playerState.position = 220;
+  t.mock.timers.tick(250);
+  await settle();
+  assert.equal(Number(seek.value), 220.5, 'a stale poll cannot move the playhead back half a second');
+  playerState.position = 220.5;
+  dur.dispatchEvent(new Event('click'));
+  assert.equal(storage.getItem('worldmedia.playerbar.remainingTime'), null);
+  assert.equal(dur.textContent, '20:00');
+
+  pointer('pointerdown', 310);
+  playerState.duration = null;
+  t.mock.timers.tick(250);
+  await settle();
+  pointer('pointerup', 310);
+  assert.equal(seek.classList.contains('is-waveform'), false);
+  assert.equal(dur.disabled, true);
+  assert.equal(dur.textContent, '--:--');
+  assert.equal(seekTargets().length, 5);
+  assert.equal(captures.size, 0, 'losing the duration releases capture');
+  playerState.duration = 1200;
   const stopsBeforeMusic = controls().filter((call) => call.body.action === 'stop').length;
   await player.playItem(makeComputerItem({ id: 'song', kind: 'audio', title: 'Song', duration: 180, ext: 'flac' }));
   await settle(40);
@@ -745,9 +817,28 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   document.fullscreenElement = null;
   await player.playItem(makeComputerItem(entries[0]), { startAt: 0 });
   assert.equal(isMpvPlaybackActive(), true);
+  playerState.paused = true;
+  playerState.playing = false;
+  t.mock.timers.tick(250);
+  await settle();
+  pointer('pointerdown', 310);
+  Object.assign(playerState, { active: false, error: 'Playback ended.' });
+  t.mock.timers.tick(250);
+  await settle();
+  assert.equal(isMpvPlaybackActive(), false);
+  assert.equal(seek.classList.contains('is-waveform'), false);
+  assert.equal(dur.disabled, true);
+  assert.equal(captures.size, 0);
+  pointer('pointerup', 310);
+  assert.equal(seekTargets().length, 5);
+  Object.assign(playerState, { active: true, error: null, paused: false, playing: true });
+  await player.playItem(makeComputerItem(entries[0]), { startAt: 0 });
+  assert.equal(isMpvPlaybackActive(), true);
   saveSettings({ useMpvForLocalVideo: false });
   await settle();
   assert.equal(isMpvPlaybackActive(), false);
+  assert.equal(seek.classList.contains('is-waveform'), false);
+  assert.equal(dur.disabled, true);
   assert.equal(controls().at(-1).body.action, 'stop');
   const loadsAtOff = loads().length;
   await player.playItem(makeComputerItem(entries[0]), { startAt: 0 });

@@ -1,11 +1,19 @@
-export function normalizeChapters(chapters = []) {
+export function normalizeChapters(chapters, duration = Infinity) {
   const byStart = new Map();
-  for (const chapter of chapters || []) {
+  for (const chapter of Array.isArray(chapters) ? chapters : []) {
     const { start, title } = chapter || {};
-    if (!Number.isFinite(start) || start < 0) continue;
-    if (!byStart.get(start)?.title) byStart.set(start, { start, title: title?.trim() || '' });
+    if (!Number.isFinite(start) || start < 0 || start > Number.MAX_SAFE_INTEGER || start >= duration) continue;
+    if (!byStart.get(start)?.title) {
+      byStart.set(start, { start, title: typeof title === 'string' ? title.trim() : '' });
+    }
   }
   return [...byStart.values()].sort((a, b) => a.start - b.start);
+}
+
+export function chapterSubtitle(chapters, index) {
+  const chapter = chapters?.[index];
+  if (!chapter) return '';
+  return ['Chapter ' + (index + 1) + ' of ' + chapters.length, chapter.title].filter(Boolean).join(' \u00b7 ');
 }
 
 export function chapterIndexAt(chapters, time) {

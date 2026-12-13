@@ -1893,8 +1893,34 @@ html, body {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-dim);
-  width: 44px;
+  width: 8ch;
   text-align: center;
+}
+
+/* Reserve both clock widths through hour boundaries and countdown toggles. */
+.player-time, .np-wide-waveform .np-wf-time {
+  font-variant-numeric: tabular-nums;
+  min-inline-size: 8ch;
+}
+button.duration-toggle {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  padding: 0;
+  inline-size: 9ch;
+  min-height: 24px;
+  white-space: nowrap;
+}
+button.duration-toggle:enabled { cursor: pointer; }
+button.duration-toggle:enabled:hover,
+button.duration-toggle:focus-visible {
+  background: var(--bg-elev-2);
+  color: var(--text);
+}
+button.duration-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .player-seek {

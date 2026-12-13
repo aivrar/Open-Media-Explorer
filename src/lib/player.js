@@ -81,7 +81,9 @@ import { MEDIA_ADVANCING_EVENT, playClock } from './play-clock.js';
 import { createStartOutcome, startFailureKind } from './did-not-play.js';
 import { hasPartsSource, itemForPart, loadParts, resumablePart } from './media-parts.js';
 import { partResumeGeneration, readPartResume, rememberPartResume } from './part-resume.js';
-import { applyMpvTransport, createPlayerUi, streamSubtitleSlot, $, fmtTime, seekArrowKey } from './player-ui.js';
+import {
+  applyMpvTransport, bindDurationToggle, createPlayerUi, streamSubtitleSlot, $, fmtTime, seekArrowKey, updateDuration,
+} from './player-ui.js';
 import { createPlayerBrowserSync } from './player-browser-sync.js';
 import { createPlayerComputer, COMPUTER_PREPARING_MS } from './player-computer.js';
 import {
@@ -494,6 +496,10 @@ function holdEndDuringScrub(el, finish) {
 }
 
 let playerWaveform = null;
+let unbindDurationToggle = null;
+let displayedChapters = null;
+let chapterIndex = -1;
+let embeddedChapters = null;
 let waveformBookKey = null;
 let waveformFileId = null;
 let unsubscribeWaveformBookmarks = null;
@@ -506,6 +512,12 @@ function syncWaveformBookmarks(item, force = false) {
   waveformBookKey = bookKey;
   waveformFileId = fileId;
   playerWaveform.setBookmarks(bookKey ? listBookBookmarks(bookKey).filter(mark => mark.fileId === fileId) : []);
+}
+
+function syncBarWaveform(item, position = 0, total = 0) {
+  playerWaveform?.setItem(item);
+  syncWaveformBookmarks(item);
+  playerWaveform?.setState({ enabled: Boolean(item), position, total });
 }
 
 async function loadHlsIfNeeded() {
@@ -1231,24 +1243,18 @@ function syncPlaybackUi(reason = 'sync') {
     elements.seek.classList.toggle('is-live', timeline.live);
     if (withLength) {
       elements.seek.disabled = false;
-      setClockText(elements.dur, fmtTime(duration));
+      updateDuration(elements.dur, duration, shownPosition);
       elements.seek.step = 'any';
       elements.seek.max = String(duration);
       if (!el.__seeking) elements.seek.value = String(position);
     } else {
+      if (el.__seeking) cancelBarScrub?.();
       elements.seek.disabled = true;
-      setClockText(elements.dur, '--:--');
+      updateDuration(elements.dur, 0);
       elements.seek.value = '0';
     }
     const useWaveform = Boolean(currentItem && showSeek && !timeline.live);
-    const waveformItem = useWaveform ? currentItem : null;
-    playerWaveform?.setItem(waveformItem);
-    syncWaveformBookmarks(waveformItem);
-    playerWaveform?.setState({
-      enabled: useWaveform,
-      position: el.__seeking ? Number(elements.seek.value) : position,
-      total: withLength ? duration : 0,
-    });
+    syncBarWaveform(useWaveform ? currentItem : null, shownPosition, withLength ? duration : 0);
   } else if (isBrowserLeadingBar()) {
     const bt = getBrowserTimeline();
     if (bt.seekable && bt.duration > 0) {
@@ -1260,7 +1266,7 @@ function syncPlaybackUi(reason = 'sync') {
       const shownPos = browserSeeking ? Number(elements.seek.value) : bt.position;
       if (!browserSeeking) elements.seek.value = String(bt.position);
       setClockText(elements.time, fmtTime(shownPos));
-      setClockText(elements.dur, fmtTime(bt.duration));
+      updateDuration(elements.dur, bt.duration, shownPos);
     } else if (bt.live) {
       browserSeeking = false;
       elements.seek.classList.add('is-no-length', 'is-live');
@@ -1268,19 +1274,17 @@ function syncPlaybackUi(reason = 'sync') {
       elements.seek.disabled = true;
       elements.seek.value = '0';
       setClockText(elements.time, bt.position > 0 ? fmtTime(bt.position) : '--:--');
-      setClockText(elements.dur, '--:--');
+      updateDuration(elements.dur, 0);
     } else {
       browserSeeking = false;
       elements.seek.classList.remove('is-no-length', 'is-live');
       elements.dur.classList.remove('is-no-length');
       setClockText(elements.time, '--:--');
-      setClockText(elements.dur, '--:--');
+      updateDuration(elements.dur, 0);
       elements.seek.disabled = true;
       elements.seek.value = '0';
     }
-    playerWaveform?.setItem(null);
-    syncWaveformBookmarks(null);
-    playerWaveform?.setState({ enabled: false });
+    syncBarWaveform(null);
   } else if (currentItem && listedLive(currentItem.delivery, currentItem.type)) {
     browserSeeking = false;
     // No media yet (connecting, switching, reconnecting, or a start that
@@ -1290,24 +1294,20 @@ function syncPlaybackUi(reason = 'sync') {
     elements.dur.classList.add('is-no-length');
     elements.seek.classList.add('is-live');
     setClockText(elements.time, fmtTime(playedSeconds()));
-    setClockText(elements.dur, '--:--');
+    updateDuration(elements.dur, 0);
     elements.seek.disabled = true;
     elements.seek.value = '0';
-    playerWaveform?.setItem(null);
-    syncWaveformBookmarks(null);
-    playerWaveform?.setState({ enabled: false });
+    syncBarWaveform(null);
   } else {
     browserSeeking = false;
     elements.seek.classList.remove('is-no-length');
     elements.dur.classList.remove('is-no-length');
     elements.seek.classList.remove('is-live');
     setClockText(elements.time, '--:--');
-    setClockText(elements.dur, '--:--');
+    updateDuration(elements.dur, 0);
     elements.seek.disabled = true;
     elements.seek.value = '0';
-    playerWaveform?.setItem(null);
-    syncWaveformBookmarks(null);
-    playerWaveform?.setState({ enabled: false });
+    syncBarWaveform(null);
   }
   if (!el) noteTimeline();
   elements.video.classList.toggle('is-live-video', liveVideo);
@@ -1803,19 +1803,19 @@ function syncPartControls() {
   const count = selection?.parts?.length ?? selection?.entries?.length ?? 0;
   const multi = count > 1;
   const localQueue = local && multi;
-  const chapters = local && currentItem._extra?.computer?.chapters;
+  const chapters = local ? currentItem._extra?.computer?.chapters : null;
   const active = local ? getActiveEl() : null;
   const mpvOn = local && isMpvPlaybackActive();
-  const mpvPosition = mpvOn ? Number(getMpvSnapshot()?.position) : NaN;
-  const steps = chapters?.length && chapterSteps(
-    chapters,
-    mpvOn && Number.isFinite(mpvPosition) ? mpvPosition : (active && computerPosition(active)),
-  );
+  const mpvPosition = mpvOn ? getMpvScrubPosition() ?? getMpvSnapshot()?.position : null;
+  const position = mpvOn ? mpvPosition : active?.__seeking ? Number(elements.seek.value)
+    : active && !active.error ? computerPosition(active) : null;
+  const steps = chapters?.length && Number.isFinite(position) && chapterSteps(chapters, position);
   const chapterControls = Boolean(steps && !multi);
   const show = multi || chapterControls;
-  if (steps && computerPlayback && computerPlayback.chapterIndex !== steps.index) {
-    computerPlayback.chapterIndex = steps.index;
-    if (showsItemLine()) setMetaText(currentItem);
+  if (displayedChapters !== chapters || chapterIndex !== (steps?.index ?? -1)) {
+    displayedChapters = chapters;
+    chapterIndex = steps?.index ?? -1;
+    if (local && showsItemLine()) setMetaText(currentItem);
   }
   if (elements.previousPartSlot) elements.previousPartSlot.hidden = !show;
   if (elements.nextPartSlot) elements.nextPartSlot.hidden = !show;
@@ -1829,7 +1829,9 @@ function syncPartControls() {
       : !multi || (selection.index === 0 && !cueRestart);
     if (elements.previousPart.disabled !== Boolean(previousDisabled)) elements.previousPart.disabled = Boolean(previousDisabled);
     elements.nextPart.hidden = !show;
-    elements.nextPart.disabled = chapterControls ? Boolean(active?.error || steps.next == null) : !multi || selection.index === count - 1;
+    elements.nextPart.disabled = chapterControls
+      ? Boolean((!mpvOn && active?.error) || steps.next == null)
+      : !multi || selection.index === count - 1;
     const suffix = chapterControls ? ' chapter' : localQueue ? '' : ' part';
     if (elements.previousPart.title !== `Previous${suffix}`) {
       for (const [button, label] of [[elements.previousPart, 'Previous'], [elements.nextPart, 'Next']]) {
@@ -2701,23 +2703,34 @@ function hideMpvStage() {
   app?.classList.remove('is-mpv');
   if (isMpvPlaybackActive()) return;
   if (!elements?.video) return;
+  cancelBarScrub?.();
+  syncBarWaveform(null);
+  elements.seek.disabled = true;
+  elements.seek.value = '0';
+  updateDuration(elements.dur, 0);
   showVideo(false, { immediate: true });
 }
 
 function syncMpvPlaybackUi() {
   const snap = getMpvSnapshot() || {};
-  const { playing } = applyMpvTransport(elements, bar, snap, {
+  const { playing, hasDuration, shown, duration } = applyMpvTransport(elements, bar, snap, {
     scrubbing: isMpvScrubbing(),
     scrubPosition: getMpvScrubPosition(),
   });
+  const metadata = currentItem?._extra?.computer;
+  // The catalog probe may finish after playback starts.
+  if (metadata && (!metadata.chapters?.length || metadata.chapters === embeddedChapters)) {
+    embeddedChapters = updateComputerChapters(normalizeChapters(snap.chapters, hasDuration ? duration : Infinity));
+  }
   if (getState().isPlaying !== playing) setPlaying(playing);
   setMediaAdvancing(playing);
   syncPartControls();
-  playerWaveform?.setItem(null);
-  playerWaveform?.setState({ enabled: false, position: 0, total: 0 });
+  syncBarWaveform(hasDuration ? currentItem : null, shown, duration);
+  if (!hasDuration) cancelBarScrub?.();
 }
 
 function adoptMpvItem(item, options, start, snapshot) {
+  embeddedChapters = null;
   currentItem = item;
   setComputerQueue(isComputerItem(item) ? (options.computerQueue || null) : null);
   computerPlayback = null;
@@ -3891,6 +3904,9 @@ function bindControls() {
       getVolume: () => Number(elements.vol.value), setVolume,
     });
   }
+  unbindDurationToggle?.();
+  unbindDurationToggle = bindDurationToggle(elements.dur, () => syncPlaybackUi('duration-toggle'));
+  cancelBarScrub?.();
   playerWaveform?.destroy();
   playerWaveform = createPlayerWaveform({ canvas: elements.waveform, seek: elements.seek });
   elements.seek.addEventListener('keydown', event => {
@@ -3905,102 +3921,81 @@ function bindControls() {
     }
     seekArrowKey(event, el && !computerPlayback?.finished ? computerPosition(el) : undefined);
   });
-  cancelBarScrub?.();
   let waveformPointerId = null;
-  let waveformLastX = null;
-  let waveformLastSnappedTime = null;
-  let mpvPointer = null;
-  const clearMpvPointer = () => {
-    mpvPointer?.unlisten();
-    mpvPointer = null;
-  };
-  // One click-drag on the bar: where it started, and where the playhead
-  // should land when the button is let go. A press seeks at once; moving
-  // only previews (waveform, slider and clock), so a drag makes no
-  // stuttering burst of seeks and never lands on the very end of the file.
+  // HTML playback may seek on press. MPV only commits on release.
   let barScrub = null;
-  const startBarScrub = (el, { committed = null, target = null } = {}) => {
-    if (barScrub) finishBarScrub(false);
+  const startBarScrub = (el, { committed = null, target = null, mpv = false, id } = {}) => {
     // A release outside the bar still ends the drag.
-    const doc = elements.seek.ownerDocument;
+    const doc = elements.seek.ownerDocument || document;
     const release = (event) => finishSeek(event);
     doc?.addEventListener?.('pointerup', release, true);
     doc?.addEventListener?.('pointercancel', release, true);
     barScrub = {
-      el, item: currentItem, generation: playback.generation, target, committed,
+      el, itemId: currentItem?.id, generation: playback.generation, target, committed, mpv, id,
       unlisten: () => {
         doc?.removeEventListener?.('pointerup', release, true);
         doc?.removeEventListener?.('pointercancel', release, true);
       },
     };
-    beginSeekScrub();
+    if (!mpv) beginSeekScrub();
   };
   const finishBarScrub = (commit) => {
     const scrub = barScrub;
     if (!scrub) return;
     barScrub = null;
     scrub.unlisten();
+    if (scrub.mpv) {
+      endMpvScrub(!commit || elements.seek.disabled, scrub);
+      return;
+    }
     const el = getActiveEl();
     const canCommit = Boolean(commit && scrub.target != null && el === scrub.el
-      && currentItem === scrub.item && playback.generation === scrub.generation && !el.error);
+      && currentItem?.id === scrub.itemId && playback.generation === scrub.generation && !el.error);
     if (canCommit && scrub.target !== scrub.committed) {
       seekFromControls(el, scrub.target);
     }
     endSeekScrub(canCommit ? { commit: true, target: scrub.target } : { commit: false });
   };
   const seekWaveformPointer = (e, force = false) => {
+    const mpv = isMpvPlaybackActive();
     const el = getActiveEl();
-    if (!el) return false;
-    const rect = elements.seek.getBoundingClientRect?.();
-    if (!rect || !(rect.width > 0) || !Number.isFinite(e.clientX)) return false;
-    const total = Number(elements.seek.max) || (Number.isFinite(el.duration) ? el.duration : 0);
-    if (!(total > 0)) return false;
-    const rawRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const resolved = playerWaveform?.resolveSeekRatio?.(rawRatio, { shiftKey: Boolean(e.shiftKey) });
-    const ratio = resolved ? resolved.ratio : rawRatio;
-    const target = Math.max(0, Math.min(interactiveSeekLimit(total), resolved ? resolved.time : ratio * total));
-    if (!force && resolved?.snappedChapter && waveformLastSnappedTime === target) return true;
-    if (!force && !resolved?.snappedChapter && waveformLastSnappedTime === null &&
-        waveformLastX !== null && Math.abs(e.clientX - waveformLastX) < 0.5) return true;
-    if (!force && (!barScrub || barScrub.el !== el)) return false;
-    waveformLastX = e.clientX;
-    waveformLastSnappedTime = resolved?.snappedChapter ? target : null;
+    if (!mpv && !el) return false;
+    if (!force && (!barScrub || barScrub.mpv !== mpv || barScrub.el !== el)) return false;
+    const total = Number(elements.seek.max);
+    const target = playerWaveform?.pointerTarget?.(e, total, force);
+    if (target == null) return false;
+    if (mpv) {
+      if (force) startBarScrub(el, { mpv, id: e.pointerId });
+      noteMpvScrub(target, barScrub);
+      return true;
+    }
     el.__seeking = true;
     elements.seek.value = String(target);
     setClockText(elements.time, fmtTime(target));
+    updateDuration(elements.dur, total, target);
     playerWaveform?.setState({ enabled: true, position: target, total });
     if (force) {
-      startBarScrub(el, { committed: target, target });
+      startBarScrub(el, { committed: target, target, id: e.pointerId });
       seekFromControls(el, target);
       if (!barScrub) return false;
     }
     if (barScrub) barScrub.target = target;
+    if (currentItem?._extra?.computer?.chapters?.length) syncPartControls();
     return true;
   };
   elements.seek.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || e.isPrimary === false || elements.seek.disabled) return;
-    if (isMpvPlaybackActive()) {
-      clearMpvPointer();
-      const doc = elements.seek.ownerDocument;
-      const release = (event) => finishSeek(event);
-      doc?.addEventListener?.('pointerup', release, true);
-      doc?.addEventListener?.('pointercancel', release, true);
-      mpvPointer = {
-        id: e.pointerId,
-        unlisten: () => {
-          doc?.removeEventListener?.('pointerup', release, true);
-          doc?.removeEventListener?.('pointercancel', release, true);
-        },
-      };
+    if (barScrub || isMpvScrubbing()) {
+      e.preventDefault();
       return;
     }
-    if (!elements.seek.classList.contains('is-waveform')) {
+    if (!elements.seek.classList.contains('is-waveform') || !seekWaveformPointer(e, true)) {
       // The plain slider drags natively; its moves arrive as 'input'.
       const el = getActiveEl();
-      if (el) startBarScrub(el);
+      const mpv = isMpvPlaybackActive();
+      if (el || mpv) startBarScrub(el, { mpv, id: e.pointerId });
       return;
     }
-    if (!seekWaveformPointer(e, true)) return;
     e.preventDefault();
     elements.seek.focus?.({ preventScroll: true });
     if (e.pointerId != null) {
@@ -4019,12 +4014,16 @@ function bindControls() {
   elements.seek.addEventListener('touchstart', suppressWaveformTouch, { passive: false });
   elements.seek.addEventListener('touchmove', suppressWaveformTouch, { passive: false });
   elements.seek.addEventListener('input', (e) => {
-    if (waveformPointerId !== null) return;
+    if (waveformPointerId !== null || elements.seek.disabled) return;
     if (isMpvPlaybackActive()) {
       const target = +e.target.value;
       // Native range input previews. Only the first finish event consumes it.
-      noteMpvScrub(target);
-      setClockText(elements.time, fmtTime(target));
+      if (!barScrub && isMpvScrubbing()) return;
+      if (!barScrub) startBarScrub(null, { mpv: true });
+      const limit = barScrub.id != null ? interactiveSeekLimit(Number(elements.seek.max)) : Infinity;
+      const position = Math.min(target, limit);
+      if (position < target) elements.seek.value = String(position);
+      noteMpvScrub(position, barScrub);
       return;
     }
     const el = getActiveEl();
@@ -4033,6 +4032,7 @@ function bindControls() {
       browserSeeking = true;
       const target = +e.target.value;
       setClockText(elements.time, fmtTime(target));
+      updateDuration(elements.dur, Number(elements.seek.max), target);
       seekBrowserMedia(target);
       return;
     }
@@ -4044,13 +4044,15 @@ function bindControls() {
       target = interactiveSeekLimit(total);
       elements.seek.value = String(target);
     }
+    setClockText(elements.time, fmtTime(target));
+    updateDuration(elements.dur, total, target);
     if (elements.seek.classList.contains('is-waveform')) {
       playerWaveform?.setState({ enabled: true, position: target, total });
     }
+    if (currentItem?._extra?.computer?.chapters?.length) syncPartControls();
     if (dragging) {
       // A slider drag previews; the release makes the one real seek.
       barScrub.target = target;
-      setClockText(elements.time, fmtTime(target));
       return;
     }
     seekFromControls(el, target);
@@ -4058,24 +4060,21 @@ function bindControls() {
   const releaseWaveformPointer = () => {
     const id = waveformPointerId;
     waveformPointerId = null;
-    waveformLastX = null;
-    waveformLastSnappedTime = null;
+    playerWaveform?.endPointer?.();
     try {
       if (id !== null && elements.seek.hasPointerCapture?.(id)) elements.seek.releasePointerCapture?.(id);
     } catch {}
   };
   const finishSeek = (e) => {
-    if (isMpvPlaybackActive()) {
-      if (mpvPointer?.id != null && e?.pointerId != null && e.pointerId !== mpvPointer.id) return;
-      clearMpvPointer();
-      endMpvScrub(e?.type === 'pointercancel');
-      return;
-    }
-    if (waveformPointerId !== null && e?.pointerId != null && e.pointerId !== waveformPointerId) return;
-    finishBarScrub(e?.type !== 'pointercancel');
-    if (waveformPointerId === null || e?.pointerId == null || e.pointerId === waveformPointerId) {
-      releaseWaveformPointer();
-    }
+    const el = getActiveEl();
+    if (!barScrub && waveformPointerId === null && !browserSeeking && !el?.__seeking) return;
+    const id = waveformPointerId ?? barScrub?.id;
+    if (id != null && e?.pointerId != null && e.pointerId !== id) return;
+    if (id != null && e?.type === 'change') return;
+    if (waveformPointerId !== null && e?.type === 'pointerup' && Number.isFinite(e.clientX)) seekWaveformPointer(e);
+    const cancelled = e?.type === 'pointercancel' || e?.type === 'lostpointercapture' || e?.type === 'blur';
+    finishBarScrub(!cancelled);
+    releaseWaveformPointer();
     if (browserSeeking) {
       browserSeeking = false;
       if (!getActiveEl() && isBrowserLeadingBar()) {
@@ -4085,15 +4084,13 @@ function bindControls() {
         }
       }
     }
-    const el = getActiveEl();
     if (el) el.__seeking = false;
     if (elements.audio) elements.audio.__seeking = false;
     if (elements.standby) elements.standby.__seeking = false;
     if (elements.video) elements.video.__seeking = false;
+    if (el && !isMpvPlaybackActive()) syncPlaybackUi('scrub-end');
   };
   cancelBarScrub = () => {
-    clearMpvPointer();
-    endMpvScrub(true);
     finishBarScrub(false);
     releaseWaveformPointer();
     if (elements.audio) elements.audio.__seeking = false;
@@ -4201,6 +4198,14 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
     hideStage: hideMpvStage,
     clearTracks: () => computerTracks?.clearMpvTracks?.(),
     syncTransport: () => { if (elements) syncMpvPlaybackUi(); },
+    syncScrub: (target) => {
+      const total = Number(elements.seek.max);
+      elements.seek.value = String(target);
+      setClockText(elements.time, fmtTime(target));
+      updateDuration(elements.dur, total, target);
+      playerWaveform?.setState({ enabled: true, position: target, total });
+      if (currentItem?._extra?.computer?.chapters?.length) syncPartControls();
+    },
     syncTracks: (status) => computerTracks?.setMpvTracks?.(status, {
       onAudio: (id) => { void controlMpvPlayback({ action: 'audio_track', id }); },
       onSubtitle: (id) => { void controlMpvPlayback({ action: 'sub_track', id }); },
@@ -4408,6 +4413,7 @@ const shared = {
   get pendingComputerStart() { return pendingComputerStart; },
   set pendingComputerStart(value) { pendingComputerStart = value; },
   get playSession() { return playSession; },
+  get chapterIndex() { return displayedChapters === currentItem?._extra?.computer?.chapters ? chapterIndex : -1; },
   get computerPlayback() { return computerPlayback; },
   set computerPlayback(value) { computerPlayback = value; },
   get verifiedPlaying() { return verifiedPlaying; },
@@ -4536,19 +4542,32 @@ export function syncComputerPlaybackLibrary(entriesById, artGeneration) {
   const metadata = currentItem?._extra?.computer;
   const latest = metadata && entriesById?.get(metadata.id);
   if (!latest) return;
-  const chapters = normalizeChapters(latest.chapters);
-  const existing = metadata.chapters || [];
+  const catalogChapters = normalizeChapters(latest.chapters);
+  if (catalogChapters.length || !isMpvPlaybackActive()) {
+    embeddedChapters = null;
+    updateComputerChapters(catalogChapters);
+  } else {
+    const snap = getMpvSnapshot();
+    const duration = snap?.duration > 0 ? snap.duration : Infinity;
+    embeddedChapters = updateComputerChapters(normalizeChapters(snap?.chapters, duration));
+  }
+  if (previous?.bookKey !== metadata.bookKey || previous?.chapters !== currentItem._extra.computer.chapters) {
+    syncPlaybackUi('chapters');
+  }
+}
+
+function updateComputerChapters(chapters) {
+  const metadata = currentItem._extra.computer;
+  const existing = Array.isArray(metadata.chapters) ? metadata.chapters : [];
   if (chapters.length !== existing.length || chapters.some((ch, i) =>
-    ch.start !== existing[i].start || ch.title !== existing[i].title)) {
+    ch.start !== existing[i]?.start || ch.title !== existing[i]?.title)) {
     const nextComputer = { ...metadata };
     if (chapters.length) nextComputer.chapters = chapters;
     else delete nextComputer.chapters;
     currentItem = { ...currentItem, _extra: { ...currentItem._extra, computer: nextComputer } };
     setCurrentItem(currentItem, getState().currentStream);
   }
-  if (previous?.bookKey !== metadata.bookKey || previous?.chapters !== currentItem._extra.computer.chapters) {
-    syncPlaybackUi('chapters');
-  }
+  return currentItem._extra.computer.chapters ?? null;
 }
 export function followComputerPlaybackMoves(...args) { return computer.followComputerPlaybackMoves(...args); }
 export function stopComputerQueueAfterSkip(...args) { return computer.stopComputerQueueAfterSkip(...args); }

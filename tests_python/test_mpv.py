@@ -1808,6 +1808,31 @@ class PlayerTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertIsNone(player._callback_thread)
 
+    def test_chapters_are_observed_filtered_and_reset_on_load_and_stop(self):
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        media = self.base / "chapters.mkv"
+        media.write_bytes(b"video")
+        player.load(media)
+        self.assertIn("chapter-list", OBSERVED_PROPERTIES)
+        event = {"event": "property-change", "name": "chapter-list", "data": [
+            {"time": 3.25, "title": []}, {"time": 2, "title": "x" * 300},
+            {"time": 0, "title": " Opening\x00\nScene\ud800 "}, {"time": 0, "title": "Duplicate"},
+            {"time": -1}, {"time": True}, {"time": "4"}, {"time": float("nan")}, {"time": float("inf")},
+            {"time": 10 ** 400}, {"time": 1e100}, {"time": 90},
+        ] + [None] * 500 + [{"time": 1, "title": "Ignored after the input cap"}]}
+        for reset in (lambda: player.load(media), player.stop):
+            self.ipcs[-1].inject(b'{"event":"property-change","name":"duration","data":60}\n')
+            self.ipcs[-1].inject(json.dumps(event).encode() + b"\n")
+            snapshot = wait_state(player, lambda state: state["chapters"])
+            self.assertEqual(snapshot["chapters"], [
+                {"start": 0, "title": "Opening  Scene"},
+                {"start": 2, "title": "x" * 256},
+                {"start": 3.25, "title": ""},
+            ])
+            reset()
+            self.assertEqual(player.state()["chapters"], [])
+
     def test_eof_replacement_utf8_chunks_and_crash_recovery(self):
         player = self.player()
         self.addCleanup(player.shutdown)
