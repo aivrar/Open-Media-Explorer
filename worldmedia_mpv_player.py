@@ -54,8 +54,8 @@ OBSERVED_PROPERTIES = (
     "track-list",
     "chapter-list",
     "speed",
-    "video-params/w",
-    "video-params/h",
+    "video-params",
+    "video-out-params",
     "seekable",
     "sid",
     "aid",
@@ -225,6 +225,20 @@ def _as_int(value: object) -> int | None:
     if number is None or number < 0:
         return None
     return int(number)
+
+
+def _display_aspect(params: object) -> float | None:
+    # Read the output parameters together so dimensions and rotation belong
+    # to the same frame, including anamorphic and phone video.
+    if not isinstance(params, dict):
+        return None
+    width, height = _as_int(params.get("dw")), _as_int(params.get("dh"))
+    aspect = width / height if width and height else _as_float(params.get("aspect"))
+    if aspect is None or aspect <= 0:
+        return None
+    if _as_int(params.get("rotate")) in (90, 270):
+        aspect = 1 / aspect
+    return aspect if math.isfinite(aspect) else None
 
 
 def _track_text(value: object) -> str | None:
@@ -608,8 +622,6 @@ class MpvPlayer:
             "eof-reached": False,
             "core-idle": True,
             "speed": 1.0,
-            "video-params/w": None,
-            "video-params/h": None,
             "seekable": False,
             "sid": None,
             "aid": None,
@@ -777,8 +789,12 @@ class MpvPlayer:
         if name in {"time-pos", "duration", "volume", "speed"}:
             self._props[name] = _as_float(data)
             return
-        if name in {"video-params/w", "video-params/h"}:
-            self._props[name] = _as_int(data)
+        if name == "video-params":
+            params = data if isinstance(data, dict) else {}
+            self._props[name] = (_as_int(params.get("w")), _as_int(params.get("h")), _display_aspect(params))
+            return
+        if name == "video-out-params":
+            self._props[name] = _display_aspect(data)
             return
         if name in {"aid", "sid"}:
             self._props[name] = data
@@ -805,7 +821,7 @@ class MpvPlayer:
             event_name = message.get("event")
             if event_name == "start-file":
                 for name in ("time-pos", "duration", "chapter-list", "path", "eof-reached", "aid", "sid",
-                             "video-params/w", "video-params/h", "paused-for-cache"):
+                             "video-params", "video-out-params", "paused-for-cache"):
                     self._props.pop(name, None)
                 self._audio_tracks = []
                 self._subtitle_tracks = []
@@ -819,7 +835,7 @@ class MpvPlayer:
                 reason = message.get("reason")
                 if reason not in {None, "eof", "stop", "quit", "redirect"}:
                     self._error = safe_message(f"mpv playback ended ({reason}).")
-                    for name in ("path", "time-pos", "duration", "chapter-list"):
+                    for name in ("path", "time-pos", "duration", "chapter-list", "video-params", "video-out-params"):
                         self._props.pop(name, None)
                     self._file_ready.set()
                     callback_snapshot = self._snapshot_locked()
@@ -888,8 +904,7 @@ class MpvPlayer:
         volume = self._props.get("volume")
         duration = self._props.get("duration")
         speed = self._props.get("speed")
-        width = self._props.get("video-params/w")
-        height = self._props.get("video-params/h")
+        width, height, source_aspect = self._props.get("video-params", (None, None, None))
         return {
             "running": running,
             "active": active,
@@ -902,8 +917,9 @@ class MpvPlayer:
             "volume": volume if isinstance(volume, float) else None,
             "muted": self._props.get("mute") is True,
             "speed": speed if isinstance(speed, float) else 1.0,
-            "width": width if isinstance(width, int) else None,
-            "height": height if isinstance(height, int) else None,
+            "width": width,
+            "height": height,
+            "display_aspect": self._props.get("video-out-params") or source_aspect,
             "chapters": [
                 dict(item) for item in self._props.get("chapter-list", ())
                 if active and (duration is None or duration <= 0 or item["start"] < duration)
@@ -1027,6 +1043,8 @@ class MpvPlayer:
                 self._loading = True
                 self._file_ready.clear()
                 self._props.pop("chapter-list", None)
+                for name in ("video-params", "video-out-params"):
+                    self._props.pop(name, None)
                 self._props["eof-reached"] = False
             command: list = ["loadfile", str(media), "replace"]
             if options:
@@ -1058,8 +1076,8 @@ class MpvPlayer:
             self._props["paused-for-cache"] = False
             self._props["aid"] = None
             self._props["sid"] = None
-            self._props["video-params/w"] = None
-            self._props["video-params/h"] = None
+            self._props.pop("video-params", None)
+            self._props.pop("video-out-params", None)
             self._audio_tracks = []
             self._subtitle_tracks = []
             snapshot = self._snapshot_locked()

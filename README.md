@@ -14,21 +14,20 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.54 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.54/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.54/WorldMediaWindows-0.2.54-portable.zip)
-&middot; [What's new in v0.2.54](docs/RELEASE_NOTES_0.2.54.md)
+[**Download v0.2.55 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.55/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.55/WorldMediaWindows-0.2.55-portable.zip)
+&middot; [What's new in v0.2.55](docs/RELEASE_NOTES_0.2.55.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.54:** **MPV Waveform & Chapters, Fine-Grain Scrubbing, Clickable Countdown Time & Folder/Favorites Fixes**
-> (restored bottom-bar waveform seekbar, chapter markers/subtitles, and 5x/20x fine-grain mouse scrubbing
-> on local MPV videos across all tabs; added a clickable total-time to remaining-countdown `-MM:SS` toggle
-> synced between the player bar and Now Playing; kept double-clicked folders/albums/artists pinned; and
-> disambiguated **Clear selection** vs **Clear search** with `Delete`/`Backspace` removal in Favorites,
-> Issue #10 and Discussion #9).
-> See the [v0.2.54 Release Notes](docs/RELEASE_NOTES_0.2.54.md)
+> **New in v0.2.55:** **Flicker-Free Waveform Scrubbing & Edge-to-Edge Embedded MPV Video**
+> (eliminated unwatched-side waveform flicker while click-dragging or hovering across both the bottom bar
+> and Now Playing wide waveform; removed the 42 px black top strip and border around docked MPV videos,
+> syncing true display aspect ratio including anamorphic/rotated clips and using a tight DPI-aware corner
+> cutout for controls, Issue #10).
+> See the [v0.2.55 Release Notes](docs/RELEASE_NOTES_0.2.55.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

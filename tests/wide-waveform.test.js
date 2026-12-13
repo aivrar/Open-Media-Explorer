@@ -838,8 +838,8 @@ test('wide waveform CSS and HTML link preserve hygiene, full-width stability, vi
   assert.equal(NOW_PLAYING_OPTIONS_TEXT.showSurprise, 'Show Surprise me');
 });
 
-test('dragging the Now Playing wide waveform to the right edge previews, seeks once on release, and stops short of the end', (t) => {
-  const track = makeComputerItem({ id: 'edge-track', kind: 'audio', ext: 'mp3', title: 'Edge', duration: 180 });
+for (const kind of ['audio', 'video']) test(`wide HTML5 ${kind} waveform previews drag and stops short of the end`, (t) => {
+  const track = makeComputerItem({ id: 'edge-track', kind, ext: kind === 'video' ? 'mp4' : 'mp3', title: 'Edge', duration: 180 });
   const scrubs = [];
   const h = nowPlayingHarness({
     item: track,
@@ -886,6 +886,16 @@ test('dragging the Now Playing wide waveform to the right edge previews, seeks o
   assert.deepEqual(h.seeks, [179, 90, 179, 45]);
   assert.equal(scrubs.at(-1), 'end');
 
+  pointer('pointerdown', 320, 7);
+  pointer('pointermove', 80, 7);
+  assert.equal(Number(wfSeek.value), 22.5);
+  h.state.position = { itemId: track.id, position: 91, duration: 180 };
+  h.doc.emitCapture('timeupdate');
+  assert.equal(Number(wfSeek.value), 22.5);
+  pointer('blur', 80, 7);
+  assert.deepEqual(h.seeks, [179, 90, 179, 45, 90]);
+  assert.equal(Number(wfSeek.value), 91);
+
   // A track change mid-drag drops the drag without seeking the new track.
   pointer('pointerdown', 320, 8);
   pointer('pointermove', 900, 8);
@@ -894,7 +904,7 @@ test('dragging the Now Playing wide waveform to the right edge previews, seeks o
   h.state.position = { itemId: next.id, position: 0, duration: 200 };
   h.bus.emit('current-item', next);
   pointer('pointerup', 900, 8);
-  assert.deepEqual(h.seeks, [179, 90, 179, 45, 90]);
+  assert.deepEqual(h.seeks, [179, 90, 179, 45, 90, 90]);
   assert.equal(scrubs.filter((s) => s === 'begin').length, scrubs.filter((s) => s === 'end').length);
 
   // An unrelated second pointer lifting mid-drag does not abort the active drag,
@@ -964,6 +974,11 @@ test('wide MPV scrubbing shares the clock preference and sends one seek only on 
   assert.deepEqual(h.seeks, []);
   pointer('pointerdown', 40);
   pointer('pointercancel', 40);
+  pointer('pointerdown', 40);
+  pointer('pointermove', 20);
+  pointer('lostpointercapture', 20);
+  pointer('pointerdown', 40);
+  pointer('blur', 40);
   await new Promise(setImmediate);
   assert.deepEqual(seeks, [300]);
   assert.equal(wfDuration.textContent, '-5:00');

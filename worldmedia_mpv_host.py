@@ -50,7 +50,8 @@ _CONTROL_FIELDS = {
     "speed": frozenset({"speed"}),
     "audio_track": frozenset({"id"}),
     "sub_track": frozenset({"id"}),
-    "bounds": frozenset({"left", "top", "width", "height", "dpr", "visible", "viewport_w", "viewport_h"}),
+    "bounds": frozenset({"left", "top", "width", "height", "dpr", "visible", "viewport_w", "viewport_h",
+                         "controls_w", "controls_h"}),
 }
 
 
@@ -71,6 +72,10 @@ def create_video_panel():
     panel.Visible = False
     panel.TabStop = False
     return panel
+
+
+def _pixel_edge(value: float) -> int:
+    return math.floor(value + 0.5)
 
 
 def scale_css_rect(
@@ -94,20 +99,41 @@ def scale_css_rect(
     sx = client_w / viewport_w if client_w and viewport_w else dpr
     sy = client_h / viewport_h if client_h and viewport_h else dpr
     if viewport_w and viewport_h and client_w is not None and client_h is not None:
-        # Round inward so the native child cannot overlap the HTML controls.
-        x = max(0, math.ceil(left * sx))
-        y = max(0, math.ceil(top * sy))
-        right = min(client_w, math.floor((left + width) * sx))
-        bottom = min(client_h, math.floor((top + height) * sy))
+        # Snap both edges to the nearest device pixel. Always rounding inward
+        # leaves a seam at fractional DPI, even for a full-screen surface.
+        x = max(0, _pixel_edge(left * sx))
+        y = max(0, _pixel_edge(top * sy))
+        right = min(client_w, _pixel_edge((left + width) * sx))
+        bottom = min(client_h, _pixel_edge((top + height) * sy))
         return x, y, max(0, right - x), max(0, bottom - y)
-    px_x = max(0, int(round(left * sx)))
-    px_y = max(0, int(round(top * sy)))
-    px_w = max(1, int(round(width * sx)))
-    px_h = max(1, int(round(height * sy)))
+    px_x = max(0, _pixel_edge(left * sx))
+    px_y = max(0, _pixel_edge(top * sy))
+    px_w = max(1, _pixel_edge((left + width) * sx) - _pixel_edge(left * sx))
+    px_h = max(1, _pixel_edge((top + height) * sy) - _pixel_edge(top * sy))
     if client_w is not None and client_h is not None:
         px_w = max(1, min(int(client_w) - px_x, px_w))
         px_h = max(1, min(int(client_h) - px_y, px_h))
     return px_x, px_y, px_w, px_h
+
+
+def _set_panel_region(panel, width, height, controls_w, controls_h):
+    """Leave the top-right WebView2 buttons visible and clickable."""
+    if not controls_w or not controls_h:
+        panel.Region = None
+        return
+    from System import Object
+    from System.Drawing import Rectangle, Region
+
+    region = Region(Rectangle(0, 0, width, height))
+    try:
+        region.Exclude(Rectangle(width - controls_w, 0, controls_w, controls_h))
+        panel.Region = region  # WinForms disposes the previous region on assignment.
+    except Exception:
+        if Object.ReferenceEquals(panel.Region, region):
+            panel.Region = None
+        else:
+            region.Dispose()
+        raise
 
 
 def _client_pixels(form) -> tuple[int, int] | None:
@@ -185,6 +211,7 @@ class MpvVideoHost:
         self._suspended_for_minimize = False
         self._browser_visible = False
         self._last_css = None
+        self._panel_region = None
         self._item_id: str | None = None
         self._click_seq = 0
         self._dblclick_seq = 0
@@ -264,8 +291,10 @@ class MpvVideoHost:
         dpr: object = 1.0,
         visible: object = True,
         viewport_w=None, viewport_h=None,
+        controls_w=0, controls_h=0,
     ) -> dict:
-        parsed = self._validate_bounds(left, top, width, height, dpr, visible, viewport_w, viewport_h)
+        parsed = self._validate_bounds(left, top, width, height, dpr, visible, viewport_w, viewport_h,
+                                       controls_w, controls_h)
         if parsed[5]:
             self.ensure_panel()
             if not self.embedded_supported:
@@ -523,6 +552,7 @@ class MpvVideoHost:
             dpr=params.get("dpr", 1.0),
             visible=params.get("visible", True),
             viewport_w=params.get("viewport_w"), viewport_h=params.get("viewport_h"),
+            controls_w=params.get("controls_w", 0), controls_h=params.get("controls_h", 0),
         )
 
     def _parse_bounds_mapping(self, bounds: object) -> tuple:
@@ -538,6 +568,7 @@ class MpvVideoHost:
             bounds["height"],
             bounds.get("dpr", 1.0),
             bounds.get("visible", True), bounds.get("viewport_w"), bounds.get("viewport_h"),
+            bounds.get("controls_w", 0), bounds.get("controls_h", 0),
         )
 
     def _validate_bounds(
@@ -549,6 +580,7 @@ class MpvVideoHost:
         dpr: object,
         visible: object,
         viewport_w=None, viewport_h=None,
+        controls_w=0, controls_h=0,
     ) -> tuple:
         if not isinstance(visible, bool):
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", "Visibility is invalid.")
@@ -563,9 +595,15 @@ class MpvVideoHost:
         if viewport_w is not None or viewport_h is not None:
             viewport_w = _bounds_number(viewport_w, "Viewport width")
             viewport_h = _bounds_number(viewport_h, "Viewport height")
-            if min(viewport_w, viewport_h) <= 0:
+            if min(viewport_w, viewport_h) < 1:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", "Viewport is invalid.")
-        return css_left, css_top, css_width, css_height, css_dpr, want_visible, viewport_w, viewport_h
+        cw = _bounds_number(controls_w, "Controls width")
+        ch = _bounds_number(controls_h, "Controls height")
+        if (min(cw, ch) < 0 or bool(cw) != bool(ch) or cw > css_width or ch > css_height
+                or (cw and cw == css_width and ch == css_height)):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", "Controls are invalid.")
+        return (css_left, css_top, css_width, css_height, css_dpr, want_visible, viewport_w, viewport_h,
+                cw, ch)
 
     def _resolve_video(self, computer_folders, item_id: object) -> tuple[str, Path, list[str]]:
         if not isinstance(item_id, str) or not _ITEM_ID.fullmatch(item_id):
@@ -946,13 +984,14 @@ class MpvVideoHost:
         dpr: float,
         visible: bool,
         viewport_w=None, viewport_h=None,
+        controls_w=0, controls_h=0,
     ) -> None:
         with self._lock:
             panel = self._panel
             form = self._form
             if self._closing or self._disposed:
                 visible = False
-            self._last_css = (left, top, width, height, dpr, visible, viewport_w, viewport_h)
+            self._last_css = (left, top, width, height, dpr, visible, viewport_w, viewport_h, controls_w, controls_h)
             self._want_visible = bool(visible)
             visible = visible and not self._suspended_for_minimize and not self._browser_visible
         if panel is None or not visible:
@@ -968,6 +1007,19 @@ class MpvVideoHost:
             return
         try:
             _assign_bounds(panel, *rect)
+            # Snap the button edges in the same coordinate system as the
+            # panel. Moving the dock alone usually needs no new window region.
+            region = None
+            if controls_w and controls_h:
+                sx = client[0] / viewport_w if client and viewport_w else dpr
+                sy = client[1] / viewport_h if client and viewport_h else dpr
+                cw = min(rect[2], rect[0] + rect[2] - _pixel_edge((left + width - controls_w) * sx))
+                ch = min(rect[3], _pixel_edge((top + controls_h) * sy) - rect[1])
+                if cw > 0 and ch > 0 and (cw, ch) != rect[2:]:
+                    region = (*rect[2:], cw, ch)
+            if region != self._panel_region:
+                _set_panel_region(panel, *(region or (*rect[2:], 0, 0)))
+                self._panel_region = region
             panel.Visible = True
             bring = getattr(panel, "BringToFront", None)
             if bring is not None:
@@ -986,14 +1038,19 @@ class MpvVideoHost:
             return
         try:
             panel.Visible = False
+            if self._panel_region is not None:
+                _set_panel_region(panel, 0, 0, 0, 0)
+                self._panel_region = None
         except Exception:
             return
 
     def _dispose_panel_on_ui(self) -> None:
+        self._hide_panel_on_ui()
         with self._lock:
             panel = self._panel
             form = self._form
             self._panel = None
+            self._panel_region = None
             self._wid = None
             self._visible = False
             self._want_visible = False
@@ -1001,10 +1058,6 @@ class MpvVideoHost:
             return
         try:
             panel.MouseDown -= self._on_mouse_down
-        except Exception:
-            pass
-        try:
-            panel.Visible = False
         except Exception:
             pass
         if form is not None:

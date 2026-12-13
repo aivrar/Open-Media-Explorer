@@ -45,10 +45,6 @@ function stopPoll() {
   }
 }
 
-function hiddenBounds() {
-  return normalizeMpvBounds({ left: 0, top: 0, width: 0, height: 0, visible: false });
-}
-
 export function isMpvPlaybackActive() {
   return sessionActive;
 }
@@ -165,7 +161,7 @@ function onMpvKeydown(event) {
 
 export function syncMpvSurface({ immediate = true } = {}) {
   if (!sessionActive) return Promise.resolve();
-  const bounds = bridge?.stageRect?.() || hiddenBounds();
+  const bounds = normalizeMpvBounds(bridge?.stageRect?.());
   const key = JSON.stringify(bounds);
   if (boundsKey === key) return Promise.resolve();
   boundsKey = key;
@@ -264,7 +260,6 @@ function noteDblclick(seq, nativeSeq) {
   if (seq === dblclickSeen) return;
   dblclickSeen = seq;
   if (seq !== nativeSeq) void bridge?.toggleFullscreen?.();
-  void syncMpvSurface({ immediate: true });
 }
 
 function saveResume(force) {
@@ -317,9 +312,10 @@ function startPoll(token) {
         return;
       }
       noteDblclick(next.dblclick_seq, next.native_fullscreen_seq);
-      void syncMpvSurface();
       if (settled && (pauseChanged || !next.paused)) saveResume(pauseChanged || jumped);
       bridge?.syncTransport?.();
+      // Apply newly available picture dimensions before measuring the panel.
+      void syncMpvSurface();
       bridge?.syncTracks?.(snapshot);
       notify();
     } catch (_) { /* the next poll retries a dropped status */ }

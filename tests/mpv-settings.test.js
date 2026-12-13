@@ -1,6 +1,7 @@
 import test from 'node:test';
 import { captureProfileStorage, restoreProfileStorageValues } from '../src/lib/profile-transfer.js';
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { readFileSync } from 'node:fs';
 
 import { resetControlSession } from '../src/lib/capture-client.js';
@@ -394,13 +395,22 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
     disconnect() { this.dead = true; }
   }
   const dock = new FakeElement('video-dock');
+  const appStyle = document.getElementById('app').style;
+  appStyle.setProperty = (key, value) => { appStyle[key] = value; };
+  appStyle.getPropertyValue = key => appStyle[key];
+  appStyle.removeProperty = key => { delete appStyle[key]; };
   dock.rect = { left: 12, top: 40, width: 640, height: 360 };
   dock.getBoundingClientRect = () => dock.rect;
   window.innerWidth = 1920;
   window.innerHeight = 1080;
-  elements['video-el'].getBoundingClientRect = () => ({
-    ...dock.rect, top: dock.rect.top + 42, height: dock.rect.height - 42,
-  });
+  elements['video-el'].getBoundingClientRect = () => dock.rect;
+  dock.querySelectorAll = () => Array.from({ length: document.fullscreenElement ? 1 : 2 }, (_, i) => ({
+    getBoundingClientRect: () => ({
+      left: dock.rect.left + dock.rect.width - 32 * (i + 1),
+      right: dock.rect.left + dock.rect.width - 32 * i,
+      top: dock.rect.top, bottom: dock.rect.top + 32, width: 32, height: 32,
+    }),
+  }));
   let fullCount = 0;
   dock.requestFullscreen = async () => {
     fullCount += 1;
@@ -559,8 +569,11 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(loads()[0].body.bounds.visible, false);
   await settle();
   assert.equal(controls().at(-1).body.width, 640);
-  assert.equal(controls().at(-1).body.height, 318);
-  assert.equal(controls().at(-1).body.top, 82);
+  assert.equal(controls().at(-1).body.height, 360);
+  assert.equal(controls().at(-1).body.top, 40);
+  assert.equal(controls().at(-1).body.controls_w, 64);
+  assert.equal(controls().at(-1).body.controls_h, 32);
+  assert.equal(appStyle['--picture-ratio'], String(640 / 360));
   assert.equal(controls().at(-1).body.dpr, 2);
   assert.equal(calls.some((call) => call.path === '/api/v1/computer/play'), false);
   assert.equal(app.classList.contains('has-video'), true);
@@ -623,8 +636,12 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(dur.textContent, '-19:15');
   seek.dispatchEvent(new Event('change'));
   assert.equal(elements['player-time'].textContent, '0:45');
-  t.mock.timers.tick(80);
+  playerState.display_aspect = 2.39;
+  t.mock.timers.tick(250);
   await settle();
+  assert.equal(appStyle['--picture-ratio'], '2.39');
+  assert.equal(elements['player-time'].textContent, '0:45', 'poll retains drag preview');
+  assert.equal(Number(seek.value), 45);
   assert.deepEqual(seekTargets(), [], 'drag previews never seek');
   document.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 4 }));
   assert.equal(captures.size, 0);
@@ -634,7 +651,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   }
   assert.deepEqual(seekTargets(), [45]);
   playerState.position = 45;
-  t.mock.timers.tick(170);
+  t.mock.timers.tick(250);
   await settle();
 
   elements['player-play'].dispatchEvent(new Event('click'));
@@ -671,8 +688,8 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   setMode('computer');
   await settle();
   assert.equal(controls().at(-1).body.visible, true);
-  assert.equal(controls().at(-1).body.top, 702);
-  assert.equal(controls().at(-1).body.height, 138);
+  assert.equal(controls().at(-1).body.top, 660);
+  assert.equal(controls().at(-1).body.height, 180);
   assert.ok(seek.classList.contains('is-waveform'), 'the Computer tab keeps the MPV waveform');
   const beforeHide = controls().length;
   setMode('browser');
@@ -715,7 +732,9 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(document.fullscreenElement, dock);
   assert.equal(controls().at(-1).body.action, 'bounds');
   assert.equal(controls().at(-1).body.width, 1920);
-  assert.equal(controls().at(-1).body.height, 1038);
+  assert.equal(controls().at(-1).body.top, 0);
+  assert.equal(controls().at(-1).body.height, 1080);
+  assert.equal(controls().at(-1).body.controls_w, 32);
   assert.equal(controls().at(-1).body.visible, true);
 
   playerState = { ...playerState, eof: true, position: 1190 };
@@ -731,7 +750,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   Object.freeze(originalItem._extra.computer);
   Object.freeze(originalItem._extra);
   Object.freeze(originalItem);
-  playerState = { ...playerState, eof: false, position: 0, chapters: [
+  playerState = { ...playerState, eof: false, position: 0, display_aspect: 4 / 3, chapters: [
     { start: 0, title: 'Opening' }, { start: 600, title: 'Finale' },
     { start: 700, title: {} }, { start: -1 }, { start: 1201 }, { start: 1e100 }, { start: '3' },
   ] };
@@ -739,6 +758,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   t.mock.timers.tick(500);
   await settle();
   assert.deepEqual(seekTargets(), [45]);
+  assert.equal(appStyle['--picture-ratio'], String(4 / 3));
   assert.equal(seek.value, '66.5');
   document.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 2 }));
   await settle();
@@ -766,6 +786,22 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(Number(seek.value), 600, 'snap to embedded chapters delivered by a later MPV poll');
   document.dispatchEvent(Object.assign(new Event('pointercancel'), { pointerId: 4 }));
   assert.deepEqual([seek.value, dur.textContent], beforeCancel);
+  const countScrubListeners = () => [getEventListeners(events, 'pointerup').length,
+    getEventListeners(events, 'pointercancel').length, getEventListeners(window, 'blur').length];
+  const listenerCounts = countScrubListeners();
+  for (const [target, type] of [[seek, 'lostpointercapture'], [seek, 'blur'], [window, 'blur']]) {
+    pointer('pointerdown', 311);
+    pointer('pointermove', 221);
+    assert.deepEqual(countScrubListeners(), listenerCounts.map(count => count + 1));
+    target.dispatchEvent(new Event(type));
+    assert.deepEqual([seek.value, dur.textContent], beforeCancel);
+    assert.equal(captures.size, 0);
+    assert.deepEqual(countScrubListeners(), listenerCounts);
+  }
+  playerState.display_aspect = 9 / 16;
+  t.mock.timers.tick(250);
+  await settle();
+  assert.equal(appStyle['--picture-ratio'], String(9 / 16));
   const base = Number(seek.value);
   assert.ok(keydown(seek, 'ArrowRight'));
   await settle();
@@ -807,6 +843,7 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.ok(controls().filter((call) => call.body.action === 'stop').length > stopsBeforeMusic);
   assert.equal(isMpvPlaybackActive(), false);
   assert.equal(app.classList.contains('is-mpv'), false);
+  assert.equal(appStyle['--picture-ratio'], undefined, 'MPV releases the picture ratio on switch to audio');
   assert.ok(calls.some((call) => call.path === '/api/v1/computer/play' && call.body.id === 'song'));
   player.stop();
   await settle();
@@ -846,6 +883,10 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(loads().length, loadsAtOff);
   assert.ok(calls.some((call) => call.path === '/api/v1/computer/play' && call.body.id === ID_A));
   const video = elements['video-el'];
+  video.videoWidth = 800;
+  video.videoHeight = 600;
+  video.emit('loadedmetadata');
+  assert.equal(appStyle['--picture-ratio'], String(4 / 3), 'HTML5 uses its own metadata after MPV');
   video.duration = 1200;
   video.emit('durationchange');
   video.currentTime = 10;
@@ -859,6 +900,12 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(keydown(video, 'ArrowLeft', { ctrlKey: true }), false);
   assert.equal(keydown(elements['player-volume'], 'ArrowLeft', { repeat: true }), false);
   assert.equal(video.currentTime, 19);
+  pointer('pointerdown', 100);
+  assert.equal(video.currentTime, 180, 'HTML5 video seeks on press');
+  pointer('pointermove', 70);
+  assert.equal(Number(seek.value), 120, 'HTML5 video previews a backwards drag');
+  pointer('pointerup', 70);
+  assert.equal(video.currentTime, 120, 'HTML5 video commits on release');
   video.currentTime = 2;
   keydown(video, 'ArrowLeft', { repeat: true });
   assert.equal(video.currentTime, 0);

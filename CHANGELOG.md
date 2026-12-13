@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.55 - 2026-12-13
+
+Focused polish release resolving two Issue #10 visual bugs: unwatched-side waveform flicker while click-dragging and the black frame around embedded MPV video playback.
+
+### Waveform Scrubbing & Embedded MPV Framing Fixes (Issue #10)
+- **Flicker-free waveform scrubbing (`src/lib/player-waveform.js`, `src/lib/player.js`, `src/modes/now-playing.js`):** Fixed the rewind-hover rendering branch that previously lit unplayed right-hand bars whenever the pointer moved behind the playhead, unified single-playhead per-frame rendering during drags across both the bottom bar and Now Playing wide waveform, suppressed conflicting hover highlights and intermediate playback paints while scrubbing, and preserved clean restoration on cancel or release.
+- **Edge-to-edge embedded MPV video dock (`src/styles/base.css`, `src/lib/player.js`, `src/lib/mpv-client.js`, `src/lib/mpv-playback.js`, `worldmedia_mpv_host.py`, `worldmedia_mpv_player.py`):** Removed the 42 px black top control strip and border, synced MPV's actual display aspect ratio (including anamorphic and rotated videos, resetting cleanly on stop/switch), rounded stage and cutout edges in one coordinate system across 100%-200% DPI scaling, and added a tight, leak-free WinForms region cutout covering only the visible corner controls.
+
 ## 0.2.54 - 2026-12-13
 
 Release focused on three Issue #10 fixes (MPV local video waveform seekbar, chapter markers & fine-grain mouse scrubbing, Computer folder/album/artist double-click pinning, and unambiguous Favorites selection controls) plus a Discussion #9 clickable total-time to remaining-countdown toggle.

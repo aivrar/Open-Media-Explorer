@@ -30,13 +30,13 @@ function makeCanvas() {
   return { canvas, fills };
 }
 
-function chapterWaveform(t, chapters = []) {
+function chapterWaveform(t, chapters = [], { wide = false, requestAnimationFrame } = {}) {
   const { canvas, fills } = makeCanvas();
   const seek = new FakeElement('', 'input');
   seek.getBoundingClientRect = canvas.getBoundingClientRect;
   const palette = { '--accent': 'played', '--accent-strong': 'strong', '--slider-track': 'unplayed' };
-  const win = { getComputedStyle: () => ({ getPropertyValue: key => palette[key] }) };
-  const wf = createPlayerWaveform({ canvas, seek, win });
+  const win = { requestAnimationFrame, getComputedStyle: () => ({ getPropertyValue: key => palette[key] }) };
+  const wf = createPlayerWaveform({ canvas, seek, win, wide });
   t.after(() => wf.destroy());
   const item = { id: 'computer:book', source: 'computer', _extra: { computer: { chapters } } };
   wf.setItem(item);
@@ -46,6 +46,56 @@ function chapterWaveform(t, chapters = []) {
     return seek.getAttribute('title');
   };
   return { wf, item, fills, hover, seek };
+}
+
+for (const wide of [false, true]) {
+  test(`${wide ? 'wide' : 'bottom'} waveform keeps unplayed bars steady on rewind, drag and late playback updates`, t => {
+    const frames = [];
+    const { wf, fills, hover } = chapterWaveform(t, [0, 60, 100].map(start => ({ start })), {
+      wide, requestAnimationFrame: fn => frames.push(fn),
+    });
+    const state = position => wf.setState({ enabled: true, position, total: 120 });
+    const bars = () => fills.filter(f => f.w > 2.2 && f.y >= 3);
+    const head = () => fills.find(f => f.w === 2.2).x + 1;
+    function checkBars() {
+      const unplayed = bars().filter(f => f.x + f.w / 2 > head());
+      assert.ok(unplayed.length > 5);
+      assert.ok(unplayed.every(f => f.color === 'unplayed' && f.alpha === 0.52));
+      assert.ok(bars().some(f => f.color === 'played' && f.alpha === 0.96));
+    }
+    state(80);
+    for (const x of [20, 140, 160 - 1e-10]) {
+      hover(x, true);
+      frames.shift()();
+      checkBars();
+    }
+    state(98);
+    assert.match(hover(195), /Shift: free/, 'pointer is behind the playhead but snaps ahead');
+    frames.shift()();
+    checkBars();
+    assert.equal(fills.at(-1).w, 2.2, 'there is no hover needle ahead of the pointer');
+    state(80);
+    hover(190);
+    frames.shift()();
+    assert.ok(bars().some(f => f.color === 'strong'));
+    hover(210);
+    for (const x of [180, 124, 66, 150]) {
+      const target = wf.pointerTarget({ clientX: x }, 120, x === 180);
+      state(10);
+      assert.equal(frames.length, 1, 'a queued hover or playback tick cannot add another paint');
+      frames.shift()();
+      checkBars();
+      const preview = head();
+      assert.ok(Math.abs(preview - target * 2) < 5);
+      state(10);
+      wf.refreshTheme();
+      assert.equal(head(), preview);
+      checkBars();
+    }
+    wf.endPointer();
+    frames.shift()();
+    assert.ok(head() < 30, 'cancel restores the last transport update');
+  });
 }
 
 test('chapter snapping uses an inclusive eight-pixel radius and leaves room between dense markers', () => {

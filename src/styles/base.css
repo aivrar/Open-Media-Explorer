@@ -1363,8 +1363,8 @@ html, body {
 }
 #video-dock:fullscreen video:where(:not(.video-fit-fill)) { object-fit: contain; }
 
-/* Embedded MPV paints a native panel over this dock. The box stays measurable
-   and dark, while the HTML video and the preparing veil stay out of sight. */
+/* The hidden video measures the native panel. Keep any unused space in a
+   height-limited Computer rail or a fixed Tuner slot transparent. */
 #app.is-mpv #view-host:is([data-mode="browser"], [data-mode="settings"]) ~ .video-dock,
 #app.is-mpv #video-dock[data-mpv-blocked] {
   display: none;
@@ -1376,33 +1376,84 @@ html, body {
 }
 #app.is-mpv #video-dock[data-mpv-clipped] button { visibility: hidden; }
 #app.has-video.is-mpv .video-dock {
-  background: #000;
-  --mpv-controls: 42px;
-  box-sizing: border-box;
-  padding-top: var(--mpv-controls);
+  --mpv-aspect: var(--picture-ratio, 1.777778);
+  --mpv-top: 0px;
+  --mpv-right: 0px;
+  --mpv-stage-max-width: 100%;
+  --mpv-columns: 2;
+  --mpv-button: min(32px, (100% - 2 * var(--mpv-right)) / var(--mpv-columns), var(--mpv-stage-max-width) / var(--mpv-columns));
+  --mpv-size-slot: 0px;
+  --mpv-fullscreen-slot: 0px;
+  border-radius: 0;
 }
 #app.has-video.is-mpv .video-dock:not(:fullscreen) {
-  aspect-ratio: 16 / 9;
+  aspect-ratio: var(--mpv-aspect);
+  max-width: calc(var(--dock-height-limit) * var(--mpv-aspect));
   max-height: var(--dock-height-limit);
   transition: none;
 }
 #app.has-video.is-mpv #view-host[data-mode="tuner"] ~ .video-dock:not(:fullscreen) {
   height: var(--tuner-picture-height);
+  max-height: none;
+  max-width: none;
+  --mpv-top: max(0px, (var(--tuner-picture-height) - var(--tuner-picture-width) / var(--mpv-aspect)) / 2);
+  --mpv-right: max(0px, (var(--tuner-picture-width) - var(--tuner-picture-height) * var(--mpv-aspect)) / 2);
 }
-#app.has-video.is-mpv .video-dock:not(:fullscreen) video {
+#app.has-video.is-mpv .video-dock video {
   position: absolute;
-  inset: var(--mpv-controls) 0 0;
-  height: max(0px, calc(100% - var(--mpv-controls)));
+  top: var(--mpv-top);
+  right: var(--mpv-right);
+  width: calc(100% - 2 * var(--mpv-right));
+  height: calc(100% - 2 * var(--mpv-top));
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  visibility: hidden;
   transition: none;
 }
-#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn) {
+#app.has-video.is-mpv #view-host[data-mode="computer"] ~ .video-dock:not(:fullscreen) {
+  --mpv-stage-max-width: calc(var(--dock-height-limit) * var(--mpv-aspect));
+}
+#app.has-video.is-mpv .video-dock video { max-width: var(--mpv-stage-max-width); }
+/* Keep every visible button flush with its neighbor and the picture edges. */
+#app.has-video.is-mpv .video-dock:not(:fullscreen):has(.video-size-btn:not([hidden])) {
+  --mpv-size-slot: var(--mpv-button);
+}
+#app.has-video.is-mpv .video-dock:not(:fullscreen):has(.video-commercial-btn:not([hidden])) {
+  --mpv-columns: 3;
+}
+#app.has-video.is-mpv .video-dock:has(.video-fullscreen-btn:not([hidden])) {
+  --mpv-fullscreen-slot: var(--mpv-button);
+}
+#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn) {
+  top: var(--mpv-top);
+  right: var(--mpv-right);
+  width: var(--mpv-button);
+  height: min(32px, (100% - 2 * var(--mpv-top)) / 2);
+  min-width: 0;
+  border-radius: 0;
+  color: var(--text);
+  background: var(--bg-elev-2);
+  outline-offset: -3px;
   opacity: 1;
 }
-#app.has-video.is-mpv .video-dock video,
-#app.has-video.is-mpv #video-dock:fullscreen video {
-  visibility: hidden;
-  aspect-ratio: 16 / 9;
-  background: #000;
+#app.has-video.is-mpv .video-dock .video-fullscreen-btn {
+  right: calc(var(--mpv-right) + var(--mpv-size-slot));
+}
+#app.has-video.is-mpv .video-dock .video-commercial-btn {
+  right: calc(var(--mpv-right) + var(--mpv-size-slot) + var(--mpv-fullscreen-slot));
+}
+#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn) svg {
+  max-width: 100%;
+  max-height: 100%;
+}
+#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn):is(:hover, :focus-visible) {
+  background: var(--bg-elev-3);
+  color: var(--accent-strong);
+}
+#app.has-video.is-mpv .video-dock .video-commercial-btn[aria-pressed="true"] {
+  background: var(--accent);
+  color: #000;
 }
 #app.has-video.is-mpv .video-veil {
   display: none;

@@ -13,6 +13,7 @@ import {
   getMpvPlayerStatus,
   getMpvStatus,
   loadMpvVideo,
+  normalizeMpvBounds,
   refreshMpvStatus,
   resetMpvClientForTests,
   seekMpv,
@@ -25,6 +26,19 @@ import {
 import {
   beginMpvPlayback, bindMpvPlayback, getMpvSnapshot, releaseMpvPlayback, resetMpvPlaybackForTests, seekMpvPlayback,
 } from '../src/lib/mpv-playback.js';
+
+test('MPV bounds keep only valid paired dimensions for visible control cutouts', () => {
+  const stage = { width: 640, height: 360, dpr: 1.25, visible: true };
+  const plain = normalizeMpvBounds(stage);
+  const corner = { controls_w: 64, controls_h: 32 };
+  assert.deepEqual(normalizeMpvBounds({ ...stage, ...corner }), { ...plain, ...corner });
+  for (const controls of [
+    { cutout: { width: 64, height: 32 } }, { controls_w: 64 }, { controls_h: 32 },
+    { ...corner, controls_w: '64' }, { ...corner, controls_h: NaN }, { ...corner, controls_w: Infinity },
+    { ...corner, controls_w: -3 }, { ...corner, controls_h: 361 }, { controls_w: 640, controls_h: 360 },
+  ]) assert.deepEqual(normalizeMpvBounds({ ...stage, ...controls }), plain);
+  assert.deepEqual(normalizeMpvBounds({ ...stage, ...corner, visible: false }), { ...plain, visible: false });
+});
 
 const HEX = 'a'.repeat(24);
 
@@ -463,7 +477,7 @@ serial('capability cache stays empty until a refresh and survives a failed refre
   assert.equal(embeddedMpvDecision({}), 'no');
 });
 
-serial('MPV measures the stage below the controls in every dock mode and rejects hidden or clipped boxes', async t => {
+serial('MPV uses the whole picture, fits fixed slots and rejects hidden or clipped boxes', async t => {
   const { readMpvStageBounds } = await import('../src/lib/player.js');
   const previous = { document: globalThis.document, window: globalThis.window };
   t.after(() => Object.assign(globalThis, previous));
@@ -472,7 +486,7 @@ serial('MPV measures the stage below the controls in every dock mode and rejects
   globalThis.window = { innerWidth: 900, innerHeight: 600, getComputedStyle: () => style };
   globalThis.document = { querySelector: () => overlay };
   const outer = { left: 300, top: 160, width: 320, height: 180 };
-  const inner = { left: 300, top: 202, width: 320, height: 138 };
+  const inner = { ...outer };
   const dock = { getBoundingClientRect: () => outer };
   const video = { getBoundingClientRect: () => inner };
   const measure = (mode = 'computer') => readMpvStageBounds(dock, video, mode);
@@ -482,17 +496,24 @@ serial('MPV measures the stage below the controls in every dock mode and rejects
   for (const mode of ['settings', 'browser']) assert.equal(measure(mode).visible, false);
   for (const [target, key, value] of [
     [style, 'display', 'none'], [style, 'visibility', 'hidden'], [outer, 'left', -1], [outer, 'width', 1],
-    [inner, 'height', 1], [inner, 'top', 160], [inner, 'left', 301], [outer, 'height', 441],
+    [inner, 'height', 1], [inner, 'top', 202], [inner, 'left', 301], [outer, 'height', 441],
   ]) {
     const original = target[key];
     target[key] = value;
     assert.equal(measure().visible, false, key);
     target[key] = original;
   }
+  Object.assign(inner, { top: 202, height: 138 });
+  assert.equal(measure().visible, false, 'a stale control strip is not a valid stage');
+  Object.assign(inner, { ...outer, left: 380, width: 240 });
+  assert.equal(measure().visible, true, 'height-limited rail aligns right');
+  inner.left = 340;
+  assert.equal(measure('tuner').visible, true, 'Tuner centers the picture');
+  assert.equal(measure().visible, false);
   document.fullscreenElement = dock;
   Object.assign(outer, { left: 0, top: 0, width: 900, height: 600 });
-  Object.assign(inner, { left: 0, top: 42, width: 900, height: 558 });
-  assert.equal(measure('tuner').visible, true);
+  Object.assign(inner, outer);
+  assert.deepEqual(measure('tuner'), { ...outer, visible: true, dpr: 1, viewport_w: 900, viewport_h: 600 });
   overlay = true;
   assert.equal(measure().visible, false);
   overlay = false;

@@ -34,6 +34,7 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                       <main id="view-host"></main>
                       <div class="video-dock" id="video-dock"><video id="video-el"></video>
                         <button class="video-size-btn"></button><button class="video-fullscreen-btn"></button>
+                        <button class="video-commercial-btn" hidden></button>
                       </div>
                     </div>
                 """)
@@ -59,19 +60,67 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                     host.dataset.mode = mode;
                     const bounds = readMpvStageBounds(dock, video, mode);
                     const rect = dock.getBoundingClientRect();
+                    const buttons = [...dock.querySelectorAll('button')].filter(b => b.offsetWidth);
                     return {...bounds, outerHeight: rect.height, outerTop: rect.top,
-                        controlsBottom: dock.querySelector('button').getBoundingClientRect().bottom};
+                        outerWidth: rect.width, outerRight: rect.right, border: getComputedStyle(video).borderTopWidth,
+                        background: getComputedStyle(dock).backgroundColor,
+                        buttons: buttons.map(b => {
+                            const r = b.getBoundingClientRect();
+                            return [r.left, r.top, r.width, r.height];
+                        }), radii: buttons.map(b => getComputedStyle(b).borderRadius)};
                 };
             }""")
             for mode in ['library', 'now-playing', 'computer', 'tuner']:
                 box = page.evaluate('measure', mode)
                 self.assertTrue(box['visible'], box)
                 self.assertEqual(box['dpr'], 1.25)
-                self.assertEqual(box['top'], box['outerTop'] + 42)
-                self.assertGreater(box['top'], box['controlsBottom'])
-                self.assertEqual(box['height'], box['outerHeight'] - 42)
+                self.assertEqual(box['top'], box['outerTop'])
+                self.assertEqual(box['height'], box['outerHeight'])
+                self.assertAlmostEqual(box['width'], box['height'] * 16 / 9, delta=0.04)
+                self.assertEqual(box['background'], 'rgba(0, 0, 0, 0)')
+                self.assertEqual(box['border'], '0px')
+                self.assertAlmostEqual(box['controls_w'], 64, delta=0.04)
+                self.assertAlmostEqual(box['controls_h'], 32, delta=0.04)
+                self.assertEqual(box['radii'], ['0px', '0px'])
+                for i, (left, top, width, height) in enumerate(box['buttons'], 1):
+                    self.assertAlmostEqual(left, box['left'] + box['width'] - 32 * i, delta=0.04)
+                    self.assertEqual([top, width, height], [box['top'], 32, 32])
                 self.assertEqual(box['outerHeight'], 130 if mode == 'tuner' else 180)
-            self.assertEqual(box['left'], 80)
+            self.assertAlmostEqual(box['left'] + box['width'] / 2, 200, delta=0.04)
+            size = page.locator('.video-size-btn')
+            fullscreen_button = page.locator('.video-fullscreen-btn')
+            commercial = page.locator('.video-commercial-btn')
+            self.assertRegex(size.evaluate('el => getComputedStyle(el).backgroundColor'), r'^rgb\(')
+            size.focus()
+            self.assertEqual(size.evaluate('el => getComputedStyle(el).outlineOffset'), '-3px')
+            background = fullscreen_button.evaluate('el => getComputedStyle(el).backgroundColor')
+            fullscreen_button.hover()
+            self.assertNotEqual(fullscreen_button.evaluate('el => getComputedStyle(el).backgroundColor'), background)
+            commercial.evaluate('el => el.hidden = false')
+            box = page.evaluate('measure', 'library')
+            self.assertEqual(box['controls_w'], 96)
+            self.assertEqual(box['buttons'][-1], [box['left'] + box['width'] - 96, box['top'], 32, 32])
+            for button in (size, fullscreen_button):
+                button.evaluate('el => el.hidden = true')
+            self.assertEqual(page.evaluate('measure', 'library')['controls_w'], 32)
+            commercial.evaluate('el => el.hidden = true')
+            box = page.evaluate('measure', 'library')
+            self.assertTrue(box['visible'], box)
+            self.assertNotIn('controls_w', box)
+            for button in (size, fullscreen_button):
+                button.evaluate('el => el.hidden = false')
+            app = page.locator('#app')
+            for ratio in (4 / 3, 2.39, 1.85, 9 / 16):
+                app.evaluate("(el, r) => el.style.setProperty('--picture-ratio', r)", ratio)
+                for mode in ('tuner', 'library', 'now-playing'):
+                    box = page.evaluate('measure', mode)
+                    self.assertTrue(box['visible'], box)
+                    self.assertAlmostEqual(box['width'], box['height'] * ratio, delta=0.06)
+                    self.assertAlmostEqual(box['controls_w'], 64, delta=0.04)
+                    if mode == 'tuner':
+                        self.assertEqual(box['outerHeight'], 130)
+                        self.assertAlmostEqual(box['top'] + box['height'] / 2, box['outerTop'] + 65, delta=0.04)
+            app.evaluate("el => el.style.removeProperty('--picture-ratio')")
             page.evaluate("""document.querySelector('main').innerHTML =
                 '<div role="menu" style="display:none">Menu</div><dialog>Dialog</dialog>'""")
             self.assertTrue(page.evaluate('measure', 'library')['visible'])
@@ -83,7 +132,13 @@ class ComputerVideoLayoutTest(unittest.TestCase):
             self.assertFalse(page.evaluate('measure', 'tuner')['visible'])
             page.evaluate("""document.querySelector('main').innerHTML = '<div class="computer-results-layout has-docked-rail"></div>'""")
             self.assertEqual(page.evaluate('measure', 'computer')['width'], 300)
-            app = page.locator('#app')
+            app.evaluate("el => el.style.setProperty('--picture-ratio', '0.4')")
+            portrait = page.evaluate('measure', 'computer')
+            self.assertTrue(portrait['visible'], portrait)
+            self.assertEqual(portrait['outerWidth'], 300)
+            self.assertAlmostEqual(portrait['width'], portrait['height'] * 0.4, delta=0.04)
+            self.assertAlmostEqual(portrait['left'] + portrait['width'], portrait['outerRight'], delta=0.04)
+            app.evaluate("el => el.style.removeProperty('--picture-ratio')")
             app.evaluate("el => el.style.setProperty('--computer-rail-w', '260.5px')")
             self.assertEqual(page.evaluate('measure', 'computer')['width'], 260.5)
             dock = page.locator('#video-dock')
@@ -100,8 +155,16 @@ class ComputerVideoLayoutTest(unittest.TestCase):
             dock.evaluate("el => el.requestFullscreen()")
             fullscreen = page.evaluate('measure', 'library')
             self.assertTrue(fullscreen['visible'], fullscreen)
-            self.assertEqual(fullscreen['top'], 42)
-            self.assertEqual(fullscreen['height'], fullscreen['outerHeight'] - 42)
+            self.assertEqual(fullscreen['top'], 0)
+            self.assertEqual(fullscreen['height'], fullscreen['outerHeight'])
+            self.assertEqual(fullscreen['width'], fullscreen['outerWidth'])
+            self.assertEqual([fullscreen['controls_w'], fullscreen['controls_h']], [32, 32])
+            self.assertEqual(fullscreen['buttons'], [[fullscreen['width'] - 32, 0, 32, 32]])
+            commercial.evaluate('el => el.hidden = false')
+            fullscreen = page.evaluate('measure', 'library')
+            self.assertEqual(fullscreen['controls_w'], 64)
+            self.assertEqual(fullscreen['buttons'][-1], [fullscreen['width'] - 64, 0, 32, 32])
+            commercial.evaluate('el => el.hidden = true')
             page.evaluate("document.exitFullscreen()")
             before = page.evaluate('measure', 'now-playing')
             page.evaluate("document.querySelector('#app').dataset.wideWaveform = 'true'")

@@ -829,13 +829,20 @@ function syncVideoClearance(height) {
   setVideoClearance();
 }
 
-function syncVideoPicture() {
-  const { videoWidth, videoHeight } = elements.video;
+function applyPictureAspect(ratio) {
   const style = $('app')?.style;
-  if (videoWidth && videoHeight && typeof style?.setProperty === 'function') {
-    style.setProperty('--picture-ratio', String(videoWidth / videoHeight));
+  if (Number.isFinite(ratio) && ratio > 0) {
+    if (style?.getPropertyValue?.('--picture-ratio') !== String(ratio)) style?.setProperty?.('--picture-ratio', String(ratio));
+  } else if (style?.getPropertyValue?.('--picture-ratio')) {
+    style.removeProperty('--picture-ratio');
   }
+}
+
+function syncVideoPicture() {
+  if (isMpvPlaybackActive()) return;
+  const { videoWidth, videoHeight } = elements.video;
   const pictureStream = getActiveEl() === elements.video;
+  if (pictureStream) applyPictureAspect(videoWidth / videoHeight);
   if (pictureStream && hasPicture(elements.video)) showVideo(true);
   syncVideoClearance();
 }
@@ -882,7 +889,7 @@ function bindVideoPicture() {
       if (document.fullscreenElement || !app) return;
       const height = entry.borderBoxSize[0].blockSize;
       if (isMpvPlaybackActive()) {
-        // Include the controls, keeping the last height while a menu hides the dock.
+        // Keep the whole Tuner slot and the last height while a menu hides the dock.
         const dockHeight = $('video-dock')?.getBoundingClientRect?.().height;
         if (dockHeight > 0) app.style?.setProperty?.('--video-height', `${dockHeight}px`);
         return;
@@ -2644,8 +2651,7 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
   const videoStyle = window.getComputedStyle?.(video);
   if (style?.display === 'none' || style?.visibility === 'hidden' || style?.visibility === 'collapse'
       || videoStyle?.display === 'none') return hidden;
-  // The HTML video is deliberately transparent to the user. Its box, unlike
-  // the dock's, excludes the native window's 42px control strip.
+  // The hidden video tracks the actual picture inside the layout slot.
   const outer = dock.getBoundingClientRect?.();
   const stage = video.getBoundingClientRect?.();
   const { innerWidth: viewport_w, innerHeight: viewport_h } = window;
@@ -2661,7 +2667,8 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
     && rect.top + rect.height <= bottom + epsilon;
   if (!(outer?.width >= 2 && outer.height >= 2 && stage?.width >= 2 && stage.height >= 2)
       || !fits(outer, 0, 0, viewport_w, viewport_h)) return clipped();
-  if (globalThis.document?.fullscreenElement !== dock) {
+  const fullscreen = globalThis.document?.fullscreenElement === dock;
+  if (!fullscreen) {
     for (let parent = dock.parentElement; parent; parent = parent.parentElement) {
       const css = window.getComputedStyle?.(parent);
       const clipsX = /^(hidden|clip|auto|scroll)$/.test(css?.overflowX);
@@ -2674,23 +2681,45 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
         clipsX ? x + parent.clientWidth : Infinity, clipsY ? y + parent.clientHeight : Infinity)) return clipped();
     }
   }
-  const strip = parseFloat(style?.getPropertyValue?.('--mpv-controls')) || 42;
-  if (Math.abs(stage.left - outer.left) > epsilon || Math.abs(stage.top - outer.top - strip) > epsilon
-      || !fits(stage, outer.left, outer.top + strip, outer.left + outer.width, outer.top + outer.height)) {
-    return clipped();
-  }
+  const tuner = !fullscreen && mode === 'tuner';
+  const rail = !fullscreen && mode === 'computer';
+  const dx = outer.width - stage.width;
+  const dy = outer.height - stage.height;
+  if (!fits(stage, outer.left, outer.top, outer.left + outer.width, outer.top + outer.height)
+      || (!tuner && Math.abs(dy) > epsilon) || (!tuner && !rail && Math.abs(dx) > epsilon)
+      || Math.abs(stage.left - outer.left - (tuner ? dx / 2 : dx)) > epsilon
+      || Math.abs(stage.top - outer.top - dy / 2) > epsilon) return clipped();
   const left = Math.max(0, outer.left, stage.left);
-  const top = Math.max(0, outer.top + strip, stage.top);
+  const top = Math.max(0, outer.top, stage.top);
   const width = Math.min(viewport_w, outer.left + outer.width, stage.left + stage.width) - left;
   const height = Math.min(viewport_h, outer.top + outer.height, stage.top + stage.height) - top;
   if (!(width >= 2 && height >= 2)) return clipped();
   dock.toggleAttribute?.('data-mpv-clipped', false);
-  return { left, top, width, height, dpr, viewport_w, viewport_h, visible: true };
+  // The buttons tile one opaque corner, with no dock visible between them.
+  const buttons = Array.from(dock.querySelectorAll?.('.video-size-btn, .video-fullscreen-btn, .video-commercial-btn') || [])
+    .filter(button => window.getComputedStyle?.(button)?.visibility !== 'hidden')
+    .map(button => button.getBoundingClientRect())
+    .filter(rect => rect.width > 0 && rect.height > 0)
+    .sort((a, b) => b.right - a.right);
+  let edge = stage.left + stage.width;
+  const buttonHeight = buttons[0]?.height ?? 0;
+  for (const rect of buttons) {
+    if (Math.abs(rect.right - edge) > epsilon || Math.abs(rect.top - stage.top) > epsilon
+        || Math.abs(rect.height - buttonHeight) > epsilon
+        || !fits(rect, stage.left, stage.top, stage.left + stage.width, stage.top + stage.height)) return clipped();
+    edge = rect.left;
+  }
+  const corner = buttons.length ? {
+    controls_w: left + width - Math.max(left, edge),
+    controls_h: Math.min(top + height, stage.top + buttonHeight) - top,
+  } : {};
+  return { left, top, width, height, dpr, viewport_w, viewport_h, ...corner, visible: true };
 }
 
 function showMpvStage() {
   const app = $('app');
   cancelVideoFade?.();
+  app?.style?.removeProperty?.('--picture-ratio');
   setVideoClearance();
   if (elements?.video) elements.video.hidden = false;
   app?.classList.add('has-video', 'is-mpv');
@@ -2702,6 +2731,9 @@ function hideMpvStage() {
   const app = $('app');
   app?.classList.remove('is-mpv');
   if (isMpvPlaybackActive()) return;
+  applyPictureAspect(null);
+  $('video-dock')?.toggleAttribute?.('data-mpv-clipped', false);
+  $('video-dock')?.toggleAttribute?.('data-mpv-blocked', false);
   if (!elements?.video) return;
   cancelBarScrub?.();
   syncBarWaveform(null);
@@ -2713,6 +2745,7 @@ function hideMpvStage() {
 
 function syncMpvPlaybackUi() {
   const snap = getMpvSnapshot() || {};
+  applyPictureAspect('display_aspect' in snap ? snap.display_aspect : snap.width / snap.height);
   const { playing, hasDuration, shown, duration } = applyMpvTransport(elements, bar, snap, {
     scrubbing: isMpvScrubbing(),
     scrubPosition: getMpvScrubPosition(),
@@ -3927,14 +3960,18 @@ function bindControls() {
   const startBarScrub = (el, { committed = null, target = null, mpv = false, id } = {}) => {
     // A release outside the bar still ends the drag.
     const doc = elements.seek.ownerDocument || document;
+    const win = doc?.defaultView ?? globalThis.window;
     const release = (event) => finishSeek(event);
-    doc?.addEventListener?.('pointerup', release, true);
-    doc?.addEventListener?.('pointercancel', release, true);
+    const capture = { capture: true };
+    doc?.addEventListener?.('pointerup', release, capture);
+    doc?.addEventListener?.('pointercancel', release, capture);
+    win?.addEventListener?.('blur', release);
     barScrub = {
       el, itemId: currentItem?.id, generation: playback.generation, target, committed, mpv, id,
       unlisten: () => {
-        doc?.removeEventListener?.('pointerup', release, true);
-        doc?.removeEventListener?.('pointercancel', release, true);
+        doc?.removeEventListener?.('pointerup', release, capture);
+        doc?.removeEventListener?.('pointercancel', release, capture);
+        win?.removeEventListener?.('blur', release);
       },
     };
     if (!mpv) beginSeekScrub();
@@ -4080,7 +4117,10 @@ function bindControls() {
     if (id != null && e?.pointerId != null && e.pointerId !== id) return;
     if (id != null && e?.type === 'change') return;
     if (waveformPointerId !== null && e?.type === 'pointerup' && Number.isFinite(e.clientX)) seekWaveformPointer(e);
-    const cancelled = e?.type === 'pointercancel' || e?.type === 'blur';
+    // A real waveform discards a lost drag, while the canvas-less slider
+    // still commits its last input on capture loss.
+    const cancelled = e?.type === 'pointercancel' || e?.type === 'blur'
+      || (e?.type === 'lostpointercapture' && (barScrub?.mpv || playerWaveform?.pointerTarget));
     finishBarScrub(!cancelled);
     releaseWaveformPointer();
     if (browserSeeking) {

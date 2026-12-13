@@ -102,15 +102,23 @@ export function normalizeMpvBounds(bounds) {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : 0;
   };
+  const { controls_w, controls_h, viewport_w, viewport_h } = bounds ?? {};
+  const width = Math.max(0, number(bounds?.width));
+  const height = Math.max(0, number(bounds?.height));
+  const visible = bounds?.visible === true;
+  const validCorner = visible && Number.isFinite(controls_w) && Number.isFinite(controls_h)
+    && controls_w > 0 && controls_h > 0 && controls_w <= width && controls_h <= height
+    && (controls_w < width || controls_h < height);
   return {
     left: number(bounds?.left),
     top: number(bounds?.top),
-    width: Math.max(0, number(bounds?.width)),
-    height: Math.max(0, number(bounds?.height)),
+    width,
+    height,
     dpr: clampDpr(bounds?.dpr ?? globalThis.devicePixelRatio),
-    visible: bounds?.visible === true,
-    ...(bounds?.viewport_w > 0 && bounds?.viewport_h > 0
-      ? { viewport_w: bounds.viewport_w, viewport_h: bounds.viewport_h } : {}),
+    visible,
+    ...(validCorner ? { controls_w, controls_h } : {}),
+    ...(Number.isFinite(viewport_w) && Number.isFinite(viewport_h) && viewport_w >= 1 && viewport_h >= 1
+      ? { viewport_w, viewport_h } : {}),
   };
 }
 

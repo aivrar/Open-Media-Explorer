@@ -12,7 +12,11 @@ test('floating frame and overlays share one height-limited intrinsic width at ei
   assert.match(video, /width: 100%;\s*height: auto;\s*max-height: var\(--dock-height-limit\)/);
   assert.match(dock, /border-radius: 10px;\s*overflow: clip/);
   assert.doesNotMatch(dock + video, /box-shadow:/);
-  assert.match(read('src/lib/player.js'), /setProperty\('--picture-ratio', String\(videoWidth \/ videoHeight\)\)/);
+  const player = read('src/lib/player.js');
+  assert.match(player, /applyPictureAspect\(videoWidth \/ videoHeight\)/);
+  assert.match(player, /setProperty\?\.\('--picture-ratio', String\(ratio\)\)/);
+  assert.match(css, /is-mpv \.video-dock:not\(:fullscreen\) \{\s*aspect-ratio: var\(--mpv-aspect\)/);
+  assert.doesNotMatch(css, /--mpv-controls/);
   assert.match(read('src/styles/tuner.css'),
     /#view-host\[data-mode='tuner'\] ~ \.video-dock:not\(:fullscreen\) \{[^}]*max-width: none;[^}]*width: var\(--tuner-picture-width\)/);
 });

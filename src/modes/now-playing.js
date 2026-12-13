@@ -1881,13 +1881,17 @@ export function mountNowPlaying(host, options = {}) {
 
   function startWideDrag(target, id) {
     const release = (event) => finishWideSeek(event);
-    doc?.addEventListener?.('pointerup', release, true);
-    doc?.addEventListener?.('pointercancel', release, true);
+    const win = doc?.defaultView ?? globalThis.window;
+    const capture = { capture: true };
+    doc?.addEventListener?.('pointerup', release, capture);
+    doc?.addEventListener?.('pointercancel', release, capture);
+    win?.addEventListener?.('blur', release);
     wfDrag = {
       itemKey: wfItemKey, target, committed: target, mpv: isMpvPlaybackActive(), id,
       unlisten: () => {
-        doc?.removeEventListener?.('pointerup', release, true);
-        doc?.removeEventListener?.('pointercancel', release, true);
+        doc?.removeEventListener?.('pointerup', release, capture);
+        doc?.removeEventListener?.('pointercancel', release, capture);
+        win?.removeEventListener?.('blur', release);
       },
     };
     if (!wfDrag.mpv) deps.beginSeekScrub?.();

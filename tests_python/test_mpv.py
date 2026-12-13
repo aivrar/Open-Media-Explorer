@@ -1808,6 +1808,38 @@ class PlayerTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertIsNone(player._callback_thread)
 
+    def test_display_aspect_tracks_output_correction_rotation_and_file_changes(self):
+        player = self.player()
+        self.addCleanup(player.shutdown)
+        media = self.base / "picture.mkv"
+        media.write_bytes(b"video")
+        player.load(media)
+        self.assertIn("video-out-params", OBSERVED_PROPERTIES)
+
+        def update(name, data):
+            player._handle_line(json.dumps({"event": "property-change", "name": name, "data": data}).encode())
+
+        update("video-params", {"w": 720, "h": 576, "aspect": 4 / 3})
+        self.assertEqual(player.state()["display_aspect"], 4 / 3)
+        update("video-out-params", {"aspect": 1.777778, "dw": 1024, "dh": 576})
+        self.assertEqual(player.state()["display_aspect"], 16 / 9)
+        self.assertEqual(player.state()["width"], 720)
+        update("video-out-params", {"rotate": 90, "dw": 1920, "dh": 1080})
+        self.assertAlmostEqual(player.state()["display_aspect"], 9 / 16)
+        for invalid in (None, {"aspect": -1}, {"aspect": float("nan")}, {"dw": 720, "dh": 0}):
+            update("video-out-params", invalid)
+            self.assertEqual(player.state()["display_aspect"], 4 / 3)
+        for reset in (lambda: player.load(media), player.stop):
+            update("video-out-params", {"aspect": 2.39})
+            self.assertEqual(player.state()["display_aspect"], 2.39)
+            reset()
+            self.assertIsNone(player.state()["display_aspect"])
+            self.assertIsNone(player.state()["width"])
+        update("video-params", {"aspect": 16 / 9, "rotate": 270})
+        self.assertEqual(player.state()["display_aspect"], 9 / 16)
+        player._handle_line(b'{"event":"start-file"}')
+        self.assertIsNone(player.state()["display_aspect"])
+
     def test_chapters_are_observed_filtered_and_reset_on_load_and_stop(self):
         player = self.player()
         self.addCleanup(player.shutdown)

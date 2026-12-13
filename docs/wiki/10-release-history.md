@@ -4,6 +4,20 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.55 (2026-12-13)
+
+**Flicker-free waveform scrubbing (Issue #10):** Fixed the rewind-hover
+rendering condition that lit unplayed right-hand bars when dragging or hovering
+behind the playhead, and unified single-playhead drag rendering across both the
+bottom player bar and Now Playing wide waveform.
+
+**Edge-to-edge embedded MPV video dock (Issue #10):** Removed the 42 px black
+top control strip and video border, synced MPV's actual display aspect ratio
+(including anamorphic and rotated clips, resetting cleanly on stop/switch), and
+switched the native WinForms panel to a tight DPI-aware corner cutout covering
+only the visible controls.
+[Release notes](../RELEASE_NOTES_0.2.55.md)
+
 ## v0.2.54 (2026-12-13)
 
 **MPV waveform, chapters & fine-grain mouse scrubbing (Issue #10):** Embedded

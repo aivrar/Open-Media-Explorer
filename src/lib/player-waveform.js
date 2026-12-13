@@ -266,7 +266,7 @@ export function createPlayerWaveform({
   let drawnWidth = 0;
   let observedWidth = 0;
   let cachedPalette = null;
-  let hoverFrame = 0;
+  let paintFrame = null;
   let controller = null;
   let observer = null;
   let destroyed = false;
@@ -290,16 +290,16 @@ export function createPlayerWaveform({
     return cachedPalette;
   }
 
-  function scheduleHoverDraw() {
+  function scheduleDraw() {
     if (destroyed || !active) return;
     if (typeof win?.requestAnimationFrame !== 'function') {
       draw();
       return;
     }
-    if (hoverFrame) return;
-    hoverFrame = win.requestAnimationFrame(() => {
-      hoverFrame = 0;
-      if (!destroyed && active) draw();
+    if (paintFrame !== null) return;
+    paintFrame = win.requestAnimationFrame(() => {
+      paintFrame = null;
+      draw();
     });
   }
 
@@ -350,10 +350,15 @@ export function createPlayerWaveform({
     const topPad = hasWideDiamonds ? 9 : 3;
     const maxBarH = Math.max(8, cssHeight - (hasWideDiamonds ? 12 : 6));
     const midY = hasWideDiamonds ? topPad + maxBarH / 2 : cssHeight / 2;
-    const clampedProg = Math.max(0, Math.min(1, progress));
+    // Keep playback updates for release/cancel, but paint only the pointer
+    // target during a drag, including on a resize or a late peak fetch.
+    const clampedProg = Math.max(0, Math.min(1, drag ? hoverRatio : progress));
     const playheadX = startX + clampedProg * totalW;
-    const hoverX = hoverRatio != null ? startX + Math.max(0, Math.min(1, hoverRatio)) * totalW : null;
-    const hoverIdx = hoverX != null && duration > 0 ? (hoverSnapped?.index ?? chapterIndexAt(chapters, hoverRatio * duration)) : -1;
+    // A drag has one cursor. Only a forward hover previews unplayed bars.
+    const crossesPlayhead = rawHoverRatio <= clampedProg && hoverRatio > clampedProg;
+    const hoverX = !drag && hoverRatio != null && !crossesPlayhead ? startX + hoverRatio * totalW : null;
+    const preview = hoverX != null && hoverX > playheadX;
+    const hoverIdx = preview && duration > 0 ? (hoverSnapped?.index ?? chapterIndexAt(chapters, hoverRatio * duration)) : -1;
     const timeX = seconds => startX + seconds / duration * totalW;
     const hoverStartX = hoverIdx >= 0 ? timeX(chapters[hoverIdx].start) : Infinity;
     const hoverEndX = hoverIdx >= 0 ? timeX(Math.min(duration, chapters[hoverIdx + 1]?.start ?? duration)) : -Infinity;
@@ -366,7 +371,7 @@ export function createPlayerWaveform({
       if (center <= playheadX) {
         ctx.globalAlpha = 0.96;
         ctx.fillStyle = accent;
-      } else if (hoverX != null && ((hoverX > playheadX && center <= hoverX) || (hoverX < playheadX && center >= hoverX))) {
+      } else if (preview && center <= hoverX) {
         ctx.globalAlpha = 0.55;
         ctx.fillStyle = accentStrong;
       } else {
@@ -387,7 +392,7 @@ export function createPlayerWaveform({
         if (spacing < 3) continue;
         lastTickX = x;
         const highlighted = x === hoverStartX || x === hoverEndX;
-        const snappedHere = Boolean(hoverSnapped && hoverSnapped.start === start);
+        const snappedHere = Boolean(hoverX != null && hoverSnapped && hoverSnapped.start === start);
         const w = highlighted ? 1.6 : 1;
         const h = highlighted ? 5 : spacing < 6 ? 2 : 4;
         if (wide) {
@@ -520,7 +525,7 @@ export function createPlayerWaveform({
       || nextActive !== active
       || nextDur !== drawnDuration
       || (rectWidth > 0 && rectWidth !== drawnWidth)
-      || Math.abs(nextProg - drawnProgress) >= 0.0005;
+      || (!drag && Math.abs(nextProg - drawnProgress) >= 0.0005);
     active = nextActive;
     if (duration !== nextDur) {
       duration = nextDur;
@@ -555,7 +560,10 @@ export function createPlayerWaveform({
     if (rawHoverRatio == null) return;
     if (drag) {
       hoverRatio = duration > 0 ? Math.min(1, drag.target / duration) : 0;
-      hoverSnapped = null;
+      if (hoverSnapped) {
+        const index = chapters.findIndex(ch => ch.start === drag.target);
+        hoverSnapped = index < 0 ? null : { ...chapters[index], index };
+      }
       return;
     }
     const snapped = resolveSeekRatio(rawHoverRatio, { shiftKey: hoverShiftKey });
@@ -732,7 +740,7 @@ export function createPlayerWaveform({
     rawHoverRatio = hoverRatio = target / total;
     if (active && duration > 0) {
       updateTooltip(rect.width);
-      scheduleHoverDraw();
+      if (start || hoverRatio !== drawnProgress) scheduleDraw();
     }
     return target;
   }
@@ -753,7 +761,7 @@ export function createPlayerWaveform({
     hoverRatio = snapped.ratio;
     hoverSnapped = snapped.snappedChapter;
     updateTooltip(rect.width);
-    scheduleHoverDraw();
+    scheduleDraw();
   };
   const onLeave = () => {
     if (drag) return;
@@ -764,7 +772,7 @@ export function createPlayerWaveform({
     rawHoverRatio = hoverRatio = hoverSnapped = null;
     if (seek.hasAttribute?.('title')) seek.removeAttribute('title');
     hideHoverCard();
-    if (active) scheduleHoverDraw();
+    if (active) scheduleDraw();
   };
 
   seek.addEventListener?.('pointermove', onMove);
@@ -793,10 +801,10 @@ export function createPlayerWaveform({
     },
     destroy() {
       destroyed = true;
-      if (hoverFrame && typeof win?.cancelAnimationFrame === 'function') {
-        win.cancelAnimationFrame(hoverFrame);
+      if (paintFrame !== null && typeof win?.cancelAnimationFrame === 'function') {
+        win.cancelAnimationFrame(paintFrame);
       }
-      hoverFrame = 0;
+      paintFrame = null;
       controller?.abort();
       controller = null;
       observer?.disconnect();

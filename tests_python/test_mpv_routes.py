@@ -410,7 +410,7 @@ class HostTests(unittest.TestCase):
     def test_browser_hwnd_takes_priority_and_latest_bounds_win_on_return(self) -> None:
         panel, _form, _window = self.attach(1000, 750)
         self.host.set_bounds(10.2, 42.2, 100, 40, viewport_w=800, viewport_h=600)
-        self.assertEqual(rect_tuple(panel), (13, 53, 124, 49))
+        self.assertEqual(rect_tuple(panel), (13, 53, 125, 50))
         self.host.set_browser_visible_on_ui(True)
         self.assertFalse(panel.Visible)
         self.host.set_bounds(20, 60, 100, 40, viewport_w=800, viewport_h=600)
@@ -422,6 +422,64 @@ class HostTests(unittest.TestCase):
         self.host.set_bounds(0, 0, 0, 0, visible=False)
         self.host.set_browser_visible_on_ui(False)
         self.assertFalse(panel.Visible)
+
+    def test_control_corner_scales_with_panel_and_clears_on_hide(self):
+        panel, form, _ = self.attach()
+        bounds = dict(left=10.4, top=42.4, width=320.5, height=180.5, viewport_w=800, viewport_h=600,
+                      controls_w=64, controls_h=32)
+        with mock.patch("worldmedia_mpv_host._set_panel_region") as region:
+            for scale, expected in ((1, (10, 42, 321, 181)), (1.25, (13, 53, 401, 226)),
+                                    (1.5, (16, 64, 480, 270)), (2, (21, 85, 641, 361))):
+                with self.subTest(scale=scale):
+                    w, h = int(800 * scale), int(600 * scale)
+                    form.ClientSize.Width, form.ClientSize.Height = w, h
+                    self.host.control("bounds", **bounds)
+                    self.assertEqual(rect_tuple(panel), expected)
+                    self.assertEqual(region.call_args.args, (panel, *expected[2:], int(64 * scale), int(32 * scale)))
+                    self.host.set_bounds(**dict(bounds, left=0, top=0, width=800, height=600, controls_w=32))
+                    self.assertEqual(rect_tuple(panel), (0, 0, w, h))
+                    self.assertEqual(region.call_args.args, (panel, w, h, int(32 * scale), int(32 * scale)))
+            self.host.control("bounds", **bounds)
+            calls = region.call_count
+            self.host.set_bounds(**dict(bounds, left=50.4))
+            self.assertEqual(region.call_count, calls)
+            self.host.hide_for_minimize()
+            self.assertEqual(region.call_args.args, (panel, 0, 0, 0, 0))
+            self.host.restore_after_minimize()
+            self.assertEqual(region.call_args.args, (panel, 641, 361, 128, 64))
+            self.host.set_bounds(0, 0, 800, 600)
+            self.assertEqual(region.call_args.args, (panel, 800, 600, 0, 0))
+        for bad in ({"controls_w": -1}, {"controls_h": 0}, {"controls_w": float("nan")},
+                    {"controls_h": True}, {"controls_w": 321}, {"controls_w": 320.5, "controls_h": 180.5}):
+            with self.assertRaises(ApiError):
+                self.host.control("bounds", **dict(bounds, **bad))
+
+    def test_native_panel_exposes_only_the_button_corner(self):
+        try:
+            import clr
+        except ImportError:
+            self.skipTest("requires WinForms")
+        from worldmedia_mpv_host import create_video_panel, _set_panel_region
+        panel = create_video_panel()
+        from System import ArgumentException
+        self.addCleanup(panel.Dispose)
+        panel.Width, panel.Height = 640, 360
+        self.assertTrue(panel.Handle.ToInt64())
+        _set_panel_region(panel, 640, 360, 64, 32)
+        for x, y in ((0, 0), (575, 0), (639, 32), (639, 359)):
+            self.assertTrue(panel.Region.IsVisible(x, y))
+        for x, y in ((576, 0), (639, 31)):
+            self.assertFalse(panel.Region.IsVisible(x, y))
+        for width in range(640, 768):
+            previous = panel.Region
+            _set_panel_region(panel, width, 360, 64, 32)
+            with self.assertRaises(ArgumentException):
+                previous.IsVisible(0, 0)
+        previous = panel.Region
+        _set_panel_region(panel, 640, 360, 0, 0)
+        self.assertIsNone(panel.Region)
+        with self.assertRaises(ArgumentException):
+            previous.IsVisible(0, 0)
 
     def test_small_client_still_keeps_a_one_pixel_panel(self) -> None:
         panel, _form, _window = self.attach(30, 20)
@@ -864,6 +922,10 @@ class RouteTests(unittest.TestCase):
             (json.dumps({"item_id": TRAVERSAL_ID}).encode(), 404, "COMPUTER_FILE_GONE"),
             (json.dumps({"item_id": VIDEO_ID, "start": -1}).encode(), 400, "INVALID_ARGUMENT"),
             (json.dumps({"item_id": VIDEO_ID, "bounds": {"left": 0, "top": 0, "width": -5, "height": 10}}).encode(), 400, "INVALID_BOUNDS"),
+            (json.dumps({"item_id": VIDEO_ID, "bounds": {"left": 0, "top": 0, "width": 100, "height": 40,
+                                                         "controls_w": "64", "controls_h": 32}}).encode(), 400, "INVALID_BOUNDS"),
+            (json.dumps({"item_id": VIDEO_ID, "bounds": {"left": 0, "top": 0, "width": 100, "height": 40,
+                                                         "cutout": {}}}).encode(), 400, "INVALID_BOUNDS"),
         )
         for body, status, code in cases:
             with self.subTest(body=body, code=code):
@@ -992,6 +1054,8 @@ class RouteTests(unittest.TestCase):
             (b'{"action":"bounds","left":0,"top":0,"width":null,"height":10}', "INVALID_BOUNDS"),
             (b'{"action":"bounds","left":0,"top":0,"width":-2,"height":10,"dpr":1}', "INVALID_BOUNDS"),
             (b'{"action":"bounds","left":0,"top":0,"width":10,"height":10,"dpr":9}', "INVALID_BOUNDS"),
+            (b'{"action":"bounds","left":0,"top":0,"width":100,"height":40,"controls_w":64}', "INVALID_BOUNDS"),
+            (b'{"action":"bounds","left":0,"top":0,"width":100,"height":40,"cutout":null}', "UNEXPECTED_FIELDS"),
             (b'{"action":"play","path":"C:\\\\secret.mkv"}', "UNEXPECTED_FIELDS"),
             (b'{"action":"explode"}', "INVALID_MPV_ACTION"),
             (b"{}", "INVALID_MPV_ACTION"),
