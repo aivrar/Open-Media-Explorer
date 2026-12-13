@@ -91,13 +91,13 @@ test('recording notices keep the full status and shorten preparing and saved tex
   assert.equal(download.notice, 'Saved \u2022 641.4 KB \u2022 0:21');
 });
 
-test('active recording remains global while downloads stay associated with the selected item', () => {
+test('finite downloads stay available and idle playback can stop a background recording', () => {
   const otherRecording = job('running', {
     id: 'job_other_recording_123', item_id: 'tv:other', title: 'Other channel', kind: 'record-video',
   });
   const view = deriveCaptureView({ item, capability: 'download', jobs: [otherRecording] });
-  assert.equal(view.state, 'stop-recording');
-  assert.match(view.status, /Other channel/);
+  assert.equal(view.state, 'download');
+  assert.match(deriveCaptureView({ jobs: [otherRecording] }).status, /Other channel/);
 
   const backgroundDownload = job('running', {
     id: 'job_other_download_123', item_id: 'archive:other', kind: 'download', progress: 0.2,
@@ -179,5 +179,28 @@ test('busy capture actions stay disabled with a neutral cursor', () => {
       ...(state === 'finalizing' ? { jobs: [job(state)] } : { transient: state }) });
     assert.equal(view.state, state);
     assert.equal(view.disabled, true);
+  }
+});
+
+test('live items own their recording and unrelated items regain Record until four slots fill', () => {
+  const tv = job('running', { id: 'video', item_id: 'tv:1', kind: 'record-video', title: 'TV' });
+  const radio = job('running', { id: 'radio' });
+  const view = (jobs, current = item) => deriveCaptureView({ item: current, capability: 'record-audio', jobs });
+  assert.equal(view([tv]).action, 'record');
+  assert.equal(view([tv, radio]).jobId, radio.id);
+  assert.equal(view([radio, tv], { id: tv.item_id }).jobId, tv.id);
+  const full = [tv, radio, job('preparing', { item_id: '3' }), job('finalizing', { item_id: '4' })];
+  assert.equal(view(full).action, 'stop');
+  const fifth = view(full, { id: '5' });
+  assert.equal(fifth.action, 'recordings');
+  assert.match(fifth.status, /limit reached \(4\).*Stop a recording/);
+  assert.equal(deriveCaptureView({ item: { id: '5' }, capability: 'record-audio', jobs: full, recordingLimit: 5 }).action, 'record');
+  assert.equal(view([...full.slice(0, 3), job('completed')], { id: '5' }).action, 'record');
+  for (const other of [null, { id: 'computer:music' }]) {
+    const multiple = deriveCaptureView({ item: other, jobs: full });
+    assert.equal(multiple.action, 'recordings');
+    assert.equal(multiple.jobId, '');
+    assert.match(multiple.notice, /4 active recordings/);
+    assert.equal(deriveCaptureView({ item: other, jobs: [tv] }).jobId, tv.id);
   }
 });

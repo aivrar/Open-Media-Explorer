@@ -15,7 +15,7 @@ from typing import Callable
 
 from worldmedia_downloads import _unlink_with_retry, _validated_download_root
 from worldmedia_ffmpeg import FfmpegService
-from worldmedia_jobs import ACTIVE_STATES, JobRegistry, JobStateError
+from worldmedia_jobs import ACTIVE_STATES, DuplicateJobError, JobError, JobRegistry, JobStateError
 from worldmedia_media import (
     MAX_MANIFEST_BYTES,
     MediaError,
@@ -225,6 +225,7 @@ def build_record_args(
             "-force_key_frames", "expr:gte(t,n_forced*2)",
             "-c:a", "aac", "-b:a", f"{selected['video_audio']}k",
             "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+            "-flush_packets", "1",
             "-f", "mp4", str(output),
         ]
     return args
@@ -306,6 +307,32 @@ def validate_output_probe(
         raise RecordingError("Recorded video audio is not AAC.", code="INVALID_RECORDED_OUTPUT")
 
 
+def _has_video_fragment(path: Path) -> bool:
+    """Check the first complete media fragment without reading packet data."""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as recording:
+            has_fragment = False
+            while recording.tell() + 8 <= size:
+                offset = recording.tell()
+                header = recording.read(8)
+                box_size = int.from_bytes(header[:4], "big")
+                header_size = 8
+                if box_size == 1:
+                    box_size = int.from_bytes(recording.read(8), "big")
+                    header_size = 16
+                if box_size < header_size or offset + box_size > size:
+                    break
+                kind = header[4:]
+                if kind == b"mdat" and has_fragment and box_size > header_size:
+                    return True
+                has_fragment = has_fragment or kind == b"moof"
+                recording.seek(offset + box_size)
+    except OSError:
+        pass
+    return False
+
+
 class RecordingController:
     def __init__(self) -> None:
         self.stop_requested = threading.Event()
@@ -318,19 +345,9 @@ class RecordingController:
             self._process = process
         if self.cancel_requested.is_set():
             self.cancel()
-        elif self.stop_requested.is_set():
-            self.stop()
 
     def stop(self) -> None:
         self.stop_requested.set()
-        with self._lock:
-            process = self._process
-        if process and process.poll() is None and process.stdin:
-            try:
-                process.stdin.write("q\n")
-                process.stdin.flush()
-            except (OSError, ValueError):
-                pass
 
     def cancel(self) -> None:
         self.cancel_requested.set()
@@ -379,6 +396,8 @@ class RecordingService:
         self._lock = threading.RLock()
         self._workers: dict[str, threading.Thread] = {}
         self._controllers: dict[str, RecordingController] = {}
+        self._recording_roots: dict[str, str] = {}
+        self._paths_lock = threading.Lock()
         self._reserved_finals: set[Path] = set()
         self._utility_processes: set = set()
         # Set by shutdown() under _lock: _closing before its first snapshot (no new
@@ -397,9 +416,6 @@ class RecordingService:
             raise RecordingError("Recording delivery changed.", code="RECORDING_DELIVERY_CHANGED")
         if registration.delivery == "on-demand":
             raise RecordingError("Finite on-demand originals should be downloaded, not recorded.", code="RECORDING_NOT_LIVE")
-        # FFmpeg reads this root through the relay; it must get the stream
-        # exactly as before, without asking the station for icy metadata.
-        self.registry.mark_capture(media_id)
         status = self.ffmpeg.status()
         if status.state != "ready" or not status.ffmpeg_path or not status.ffprobe_path:
             raise RecordingError(
@@ -417,17 +433,26 @@ class RecordingService:
         with self._lock:
             if self._closing:
                 raise RecordingError("Recording service is stopping.", code="RECORDING_SERVICE_STOPPED", retryable=True)
-        job = self.jobs.create(
-            kind=initial_kind, title=registration.title, media_id=media_id,
-            item_id=registration.item_id, source=registration.source, profile=selected_profile,
-        )
+            owner = self._recording_roots.get(registration.root_token)
+            if owner:
+                raise DuplicateJobError(owner)
+            if self.registry.get(registration.root_token).released:
+                raise RecordingError("Register the stream again before recording.", code="MEDIA_TOKEN_EXPIRED")
+            job = self.jobs.create(
+                kind=initial_kind, title=registration.title, media_id=media_id,
+                item_id=registration.item_id, source=registration.source, source_url=registration.url,
+                profile=selected_profile,
+            )
+            self._recording_roots[registration.root_token] = job.id
+        # FFmpeg reads the relay without asking the station for icy metadata.
+        self.registry.mark_capture(media_id)
         controller = RecordingController()
         try:
-            self.jobs.attach_controller(job.id, stop=controller.stop, cancel=controller.cancel)
+            self.jobs.attach_controller(job.id, stop=controller.stop, cancel=controller.cancel_requested.set)
         except JobStateError:
             # Cancelled (for example by JobRegistry.shutdown) before it had a worker;
             # the job keeps that terminal state.
-            self.registry.release_root(media_id)
+            self._release_recording_root(registration)
             raise
         tool = RecordingTool(Path(status.ffmpeg_path), Path(status.ffprobe_path))
         thread = threading.Thread(
@@ -455,13 +480,18 @@ class RecordingService:
                     error = ("RECORDING_START_FAILED", "The recorder worker could not start.")
         if error:
             code, message = error
-            self.registry.release_root(media_id)
+            self._release_recording_root(registration)
             try:
                 self.jobs.transition(job.id, "failed", error_code=code, error_message=message, retryable=True)
             except JobStateError:
                 pass  # Shutdown may already have cancelled it.
             raise RecordingError(message, code=code, retryable=True)
         return self.jobs.snapshot(job.id)
+
+    def _release_recording_root(self, registration: MediaRegistration) -> None:
+        self.registry.release_root(registration.token)
+        with self._lock:
+            self._recording_roots.pop(registration.root_token, None)
 
     def shutdown(self, timeout: float = 12.0) -> bool:
         """Finalize active recordings, then synchronously reap every worker."""
@@ -471,14 +501,20 @@ class RecordingService:
             # No start() can register a worker after this snapshot.
             self._closing = True
             job_ids = list(self._workers)
+        # Stop callbacks only signal events. Each worker writes to its own
+        # FFmpeg stdin, so a blocked encoder cannot delay signaling the rest.
         for job_id in job_ids:
             try:
-                state = self.jobs.get(job_id).state
-                if state in {"running", "stopping"}:
+                if self.jobs.get(job_id).state in {"queued", "preparing"}:
+                    try:
+                        self.jobs.request_cancel(job_id)
+                        continue
+                    except JobStateError:
+                        # The encoder can reach running between snapshot and cancel.
+                        pass
+                if self.jobs.get(job_id).state == "running":
                     self.jobs.request_stop(job_id)
-                elif state in {"queued", "preparing"}:
-                    self.jobs.request_cancel(job_id)
-            except JobStateError:
+            except JobError:
                 pass
 
         # Give `q` and normal remux/validation the same bounded grace used by
@@ -528,7 +564,7 @@ class RecordingService:
             if remaining <= 0:
                 return
             for worker in workers:
-                worker.join(min(0.2, remaining))
+                worker.join(min(0.2, max(0.0, deadline - time.monotonic())))
             for process in utilities:
                 if process.poll() is None:
                     try:
@@ -657,15 +693,17 @@ class RecordingService:
         )
 
     def _reserve_paths(self, job_id: str, title: str, kind: str) -> RecordingPaths:
-        root = _validated_download_root(self.paths)
-        writable, reason = probe_writable(root)
-        if not writable:
-            raise RecordingError(reason or "Recordings directory is not writable.", code="DOWNLOADS_NOT_WRITABLE")
         extension = "mp4" if kind == "video" else "mp3"
         base = sanitize_filename(title, extension, fallback="recording")
         stem = Path(base).stem
         stamp = time.strftime("%Y-%m-%d_%H-%M-%S")
-        with self._lock:
+        # Windows can resolve a missing directory and its existing parent
+        # inconsistently if another worker creates the directory mid-check.
+        with self._paths_lock:
+            root = _validated_download_root(self.paths)
+            writable, reason = probe_writable(root)
+            if not writable:
+                raise RecordingError(reason or "Recordings directory is not writable.", code="DOWNLOADS_NOT_WRITABLE")
             for attempt in range(1000):
                 collision = "" if attempt == 0 else f" ({attempt + 1})"
                 timestamp_suffix = f" - {stamp}{collision}"
@@ -698,8 +736,6 @@ class RecordingService:
     def _drain_progress(self, job_id: str, stream, media_started: threading.Event, kind: str) -> None:
         if stream is None:
             return
-        encoded_time_us = 0
-        encoded_video_frames = 0
         try:
             for raw in stream:
                 line = raw.strip()
@@ -707,23 +743,15 @@ class RecordingService:
                     continue
                 name, value = line.split("=", 1)
                 if name == "total_size" and value.isdigit():
-                    if int(value) > 1024:
+                    if kind == "audio" and int(value) > 1024:
                         media_started.set()
                     try:
                         self.jobs.update_progress(job_id, bytes_written=int(value), indeterminate=True)
                     except JobStateError:
                         return
-                elif name in {"out_time_us", "out_time_ms"} and value.isdigit():
-                    # FFmpeg documents out_time_us; older builds have also used
-                    # out_time_ms for the same microsecond counter.  Waiting for a
-                    # full encoded second avoids declaring startup on a container
-                    # header or a lone priming packet.
-                    encoded_time_us = max(encoded_time_us, int(value))
-                    if encoded_time_us >= 1_000_000 and (kind == "audio" or encoded_video_frames > 0):
-                        media_started.set()
-                elif name == "frame" and value.isdigit():
-                    encoded_video_frames = max(encoded_video_frames, int(value))
-                    if kind == "video" and encoded_video_frames > 0 and encoded_time_us >= 1_000_000:
+                elif kind == "audio" and name in {"out_time_us", "out_time_ms"} and value.isdigit():
+                    # Older FFmpeg builds use out_time_ms for microseconds too.
+                    if int(value) >= 1_000_000:
                         media_started.set()
         except (OSError, ValueError):
             pass
@@ -743,6 +771,12 @@ class RecordingService:
             graceful_timeout = 0
         else:
             graceful_timeout = GRACEFUL_STOP_TIMEOUT
+            if process.stdin:
+                try:
+                    process.stdin.write("q\n")
+                    process.stdin.flush()
+                except (OSError, ValueError):
+                    pass
         try:
             return int(process.wait(timeout=graceful_timeout))
         except subprocess.TimeoutExpired:
@@ -823,11 +857,13 @@ class RecordingService:
             self.jobs.update_progress(job_id, indeterminate=True)
             start_deadline = time.monotonic() + RECORDING_START_TIMEOUT
             while not media_started.is_set() and process.poll() is None and not controller.cancel_requested.is_set():
-                # FFmpeg's progress protocol can keep reporting the initial MP4
-                # header size while the muxer has already flushed media fragments
-                # to disk.  The file itself is the authoritative start signal.
+                # Video progress can arrive before the MP4 muxer writes its
+                # first playable fragment. A stop during a stalled read can
+                # otherwise leave only a header when FFmpeg must be terminated.
                 try:
-                    if paths.working.stat().st_size > 1024:
+                    started = (_has_video_fragment(paths.working) if kind == "video"
+                               else paths.working.stat().st_size > 1024)
+                    if started:
                         media_started.set()
                         break
                 except (FileNotFoundError, OSError):
@@ -913,17 +949,17 @@ class RecordingService:
                             stream.close()
                         except (OSError, ValueError, AttributeError):
                             pass
-            # FFmpeg and finalization are done. Each capture job is started with its own freshly registered root; release it.
-            self.registry.release_root(registration.token)
+            self._release_recording_root(registration)
             if paths:
                 for candidate in (paths.working, paths.finalizing):
                     if candidate and candidate.exists():
                         _unlink_with_retry(candidate)
                 if created_final and paths.final.exists() and not published and self.jobs.get(job_id).state != "failed":
                     _unlink_with_retry(paths.final)
-            with self._lock:
-                if paths is not None:
+            if paths is not None:
+                with self._paths_lock:
                     self._reserved_finals.discard(paths.final)
+            with self._lock:
                 self._workers.pop(job_id, None)
                 self._controllers.pop(job_id, None)
 
@@ -945,8 +981,9 @@ class RecordingService:
             stamp = time.strftime("%Y%m%d-%H%M%S")
             for attempt in range(1000):
                 suffix = "" if attempt == 0 else f"-{attempt + 1}"
+                ending = f" (recoverable {stamp}{suffix})"
                 recoverable = paths.root / sanitize_filename(
-                    f"{stem} (recoverable {stamp}{suffix})", extension,
+                    stem[:MAX_FILENAME_STEM - len(ending)].rstrip(" .") + ending, extension,
                 )
                 try:
                     descriptor = os.open(recoverable, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)

@@ -248,7 +248,7 @@ test('even 8 px gaps between the bar controls; Record and EQ keep fixed widths',
     assert.match(rule, /gap: 8px;/, selector);
   }
   assert.match(css, /\.player-action \{ flex: none; width: 126px; \}/);
-  assert.match(css, /\[data-fit="record"\][^\n]*\.player-action,[^\n]*\n[^\n]*width: 38px; padding: 0;/);
+  assert.match(css, /@media \(max-width: 980px\) \{\s*\.player-action \{ width: 38px; padding: 0; \}/);
   // (The first "\n.player-eq {" is the rule it shares with the Record button.)
   const eq = css.match(/\n\.player-eq \{\n  width: 68px;([^}]*)\}/);
   assert.ok(eq, 'EQ is 68 px wide');

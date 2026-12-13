@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import http.client
 import http.server
 import json
 import math
@@ -11,7 +12,9 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 import worldmedia_server
@@ -134,6 +137,7 @@ class RealRecordingIntegrationTests(unittest.TestCase):
         self.service = RecordingService(self.registry, self.jobs, ActualToolService(), self.paths)
 
     def tearDown(self) -> None:
+        self.service.shutdown()
         self.jobs.shutdown(timeout=10)
         self.case.cleanup()
 
@@ -197,6 +201,90 @@ class RealRecordingIntegrationTests(unittest.TestCase):
         if completed.returncode != 0 or not match:
             self.fail(f"volume measurement failed for {output}: {completed.stderr}")
         return float(match.group(1))
+
+    def test_live_audio_and_video_via_jobs_api_stop_one_then_shutdown_both(self) -> None:
+        port = self.relay.server_port
+        headers = {
+            "Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json",
+            "X-WorldMedia-Token": worldmedia_server.SESSION_TOKEN,
+        }
+
+        def request(path="", body=None, expected=200):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                connection.request(
+                    "GET" if body is None else "POST", "/api/v1/jobs" + path,
+                    None if body is None else json.dumps(body), headers,
+                )
+                response = connection.getresponse()
+                payload = json.loads(response.read())
+                if expected is None:
+                    return response.status, payload
+                self.assertEqual(response.status, expected, payload)
+                return payload["data" if expected < 400 else "error"]
+            finally:
+                connection.close()
+
+        def wait_for(states):
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                jobs = {
+                    job["id"]: job["state"] for job in request()["jobs"] if job["id"] in states
+                }
+                if jobs == states:
+                    return
+                if "failed" in jobs.values():
+                    break
+                time.sleep(0.1)
+            self.fail(self.jobs.snapshots())
+
+        # Use separate rolling playlists so neither encoder reaches EOF.
+        def start(kind):
+            entry = self.registry.register({
+                "item_id": f"{kind}:{time.time_ns()}", "title": "Live fixture",
+                "url": f"http://127.0.0.1:{self.upstream.server_port}/index.m3u8?session={time.time_ns()}",
+                "delivery": "live", "media_type": "hls", "recording_kind": kind,
+                "source": "radio-browser" if kind == "audio" else "iptv-org",
+            })
+            body = {"media_id": entry.token, "profile": "compact"}
+            barrier = threading.Barrier(2)
+
+            def post():
+                barrier.wait(timeout=5)
+                return request("/record", body, None)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                attempts = (pool.submit(post), pool.submit(post))
+                replies = sorted((future.result() for future in attempts), key=lambda result: result[0])
+            self.assertEqual([status for status, _ in replies], [202, 409])
+            self.assertEqual(replies[1][1]["error"]["code"], "DUPLICATE_ACTIVE_JOB")
+            return replies[0][1]["data"]["id"]
+
+        with mock.patch.multiple(worldmedia_server, JOB_REGISTRY=self.jobs, RECORDING_SERVICE=self.service):
+            self.assertEqual(request()["recording_limit"], 4)
+            video, audio = start("video"), start("audio")
+            wait_for({video: "running", audio: "running"})
+            # Keep two additional jobs queued so cancellation is deterministic.
+            queued = [
+                self.jobs.create(kind="record-audio", title="Queued", media_id=f"queued-{i}")
+                for i in range(2)
+            ]
+            fifth = self.register("audio")
+            error = request("/record", {"media_id": fifth.token, "profile": "compact"}, 409)
+            self.assertEqual(error["code"], "JOB_LIMIT_REACHED")
+            self.registry.release_root(fifth.token)
+            for job in queued:
+                self.assertEqual(request(f"/{job.id}/cancel", {})["state"], "cancelled")
+            request(f"/{audio}/stop", {})
+            wait_for({video: "running", audio: "completed"})
+            second_audio = start("audio")
+            wait_for({video: "running", audio: "completed", second_audio: "running"})
+            self.assertTrue(self.service.shutdown())
+            wait_for({video: "completed", audio: "completed", second_audio: "completed"})
+        for job_id, codec in [(video, "h264"), (audio, "mp3"), (second_audio, "mp3")]:
+            probe = self.probe(Path(self.jobs.get(job_id).output_path))
+            self.assertIn(codec, {stream["codec_name"] for stream in probe["streams"]})
+            self.assertGreater(float(probe["format"]["duration"]), 0)
 
     def test_audio_profiles_produce_valid_mp3_near_approved_bitrates(self) -> None:
         for name, profile in PROFILES.items():

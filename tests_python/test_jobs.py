@@ -4,6 +4,7 @@ import json
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from worldmedia_jobs import (
@@ -71,7 +72,7 @@ class JobRegistryTests(unittest.TestCase):
         with self.assertRaises(JobLimitError):
             registry.create(kind="download", title="Three", media_id="three")
 
-        recordings = JobRegistry()
+        recordings = JobRegistry(max_recordings=1)
         recordings.create(kind="record-audio", title="Radio", media_id="radio")
         with self.assertRaises(JobLimitError):
             recordings.create(kind="record-video", title="TV", media_id="tv")
@@ -110,6 +111,109 @@ class JobRegistryTests(unittest.TestCase):
         self.assertEqual({job.id for job in history.list()}, {current.id, newest.id})
         with self.assertRaises(JobNotFoundError):
             history.get(old.id)
+
+    def test_recording_slots_include_preparation_and_finalization(self) -> None:
+        for invalid in (0, -1):
+            with self.assertRaises(ValueError):
+                JobRegistry(max_recordings=invalid)
+        jobs = JobRegistry()
+        jobs.create(kind="download", title="File", media_id="0")
+        slots = [
+            jobs.create(kind=kind, title="Channel", media_id=str(i))
+            for i, kind in enumerate(["record-video", "record-audio"] * 2)
+        ]
+        for state in ("preparing", "running", "stopping", "finalizing"):
+            jobs.transition(slots[0].id, state)
+            with self.assertRaises(JobLimitError) as limit:
+                jobs.create(kind="record-video", title="Fifth", media_id="5")
+            self.assertEqual(limit.exception.code, "JOB_LIMIT_REACHED")
+            self.assertIn("4", str(limit.exception))
+        jobs.transition(slots[0].id, "completed")
+        jobs.create(kind="record-video", title="Fifth", media_id="5")
+
+    def test_concurrent_recording_registrations_claim_one_slot_per_stream(self) -> None:
+        jobs = JobRegistry()
+        barrier = threading.Barrier(8)
+
+        def start(index):
+            barrier.wait(timeout=5)
+            try:
+                return jobs.create(
+                    kind="record-video" if index % 2 else "record-audio",
+                    title="Channel", media_id=str(index), item_id=f"item:{index}",
+                    source_url=(
+                        f"https://EXAMPLE.test.:443/live?channel={index // 2}#player"
+                        if index % 2 else f"https://example.test/live?channel={index // 2}"
+                    ),
+                ).id
+            except DuplicateJobError as duplicate:
+                return duplicate.existing_id
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            ids = list(pool.map(start, range(8)))
+        self.assertEqual(ids[::2], ids[1::2])
+        self.assertEqual(len(set(ids)), 4)
+        self.assertEqual(len(jobs.active()), 4)
+
+    def test_item_identity_is_atomic_and_missing_ids_are_distinct(self) -> None:
+        jobs = JobRegistry()
+        barrier = threading.Barrier(2)
+
+        def start(index):
+            barrier.wait(timeout=5)
+            try:
+                return jobs.create(
+                    kind="record-audio", title="Channel", media_id=str(index),
+                    item_id=" same station ", source_url=f"https://example.test/{index}",
+                ).id
+            except DuplicateJobError as duplicate:
+                return duplicate.existing_id
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.map(start, range(2))
+        self.assertEqual(first, second)
+        for index, item_id in enumerate((None, "", "   "), start=2):
+            jobs.create(
+                kind="record-video", title="Channel", media_id=str(index), item_id=item_id,
+                source_url=f"https://example.test/{index}",
+            )
+        self.assertEqual(len(jobs.active()), 4)
+
+    def test_recording_cancel_claims_preparing_before_calling_controller(self) -> None:
+        jobs = JobRegistry()
+        job = jobs.create(kind="record-video", title="Channel", media_id="video")
+        jobs.transition(job.id, "preparing")
+        entered, release = threading.Event(), threading.Event()
+
+        def cancel():
+            entered.set()
+            release.wait(5)
+
+        jobs.attach_controller(job.id, cancel=cancel)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(jobs.request_cancel, job.id)
+            try:
+                self.assertTrue(entered.wait(5))
+                with self.assertRaises(JobStateError):
+                    jobs.transition(job.id, "running")
+            finally:
+                release.set()
+            self.assertEqual(result.result().state, "cancelled")
+
+    def test_recording_identity_survives_registration_and_kind_changes(self) -> None:
+        jobs = JobRegistry(max_recordings=1)
+        url = "https://radio.example/stream?token=private"
+        first = jobs.create(kind="record-audio", title="Live", media_id="a", item_id="radio:1", source_url=url)
+        jobs.set_recording_kind(first.id, "record-video")
+        for media, item, address in [
+            ("a", "radio:2", url + "2"), ("b", "radio:1", url + "2"), ("c", "radio:3", url),
+        ]:
+            with self.assertRaises(DuplicateJobError) as duplicate:
+                jobs.create(kind="record-audio", title="Alias", media_id=media, item_id=item, source_url=address)
+            self.assertEqual(duplicate.exception.existing_id, first.id)
+        self.assertNotIn("private", repr(first) + json.dumps(jobs.snapshots()))
+        jobs.request_cancel(first.id)
+        jobs.create(kind="record-audio", title="Live", media_id="d", item_id="radio:1", source_url=url)
 
     def test_stop_cancel_shutdown_and_redacted_errors(self) -> None:
         registry = JobRegistry()

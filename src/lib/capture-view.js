@@ -42,24 +42,24 @@ function base(state, label, options = {}) {
   };
 }
 
-function jobStatus(job, currentItemId) {
+export function jobStatus(job, currentItemId) {
   const isRecording = RECORD_KINDS.has(job.kind);
   const ownsCurrent = Boolean(currentItemId && job.item_id === currentItemId);
-  const otherTitle = !ownsCurrent && job.title ? ` “${job.title}”` : '';
+  const otherTitle = !ownsCurrent && job.title ? ` \u201c${job.title}\u201d` : '';
   const timing = elapsed(job.elapsed_seconds);
 
   if (job.state === 'queued' || job.state === 'preparing') {
     if (isRecording) {
-      return base('checking', 'Preparing…', {
+      return base('checking', 'Preparing\u2026', {
         disabled: true, disabledReason: 'Recording is being prepared.',
-        status: `Preparing recording${otherTitle} • ${timing}`,
-        notice: `Preparing • ${timing}`,
+        status: `Preparing recording${otherTitle} \u2022 ${timing}`,
+        notice: `Preparing \u2022 ${timing}`,
         indeterminate: true, jobId: job.id,
         secondaryAction: 'cancel', secondaryLabel: 'Cancel',
       });
     }
     return base('downloading', 'Cancel download', {
-      action: 'cancel', status: `Preparing download • ${timing}`,
+      action: 'cancel', status: `Preparing download \u2022 ${timing}`,
       indeterminate: true, jobId: job.id,
     });
   }
@@ -67,29 +67,29 @@ function jobStatus(job, currentItemId) {
     if (isRecording) {
       return base('stop-recording', 'Stop recording', {
         action: 'stop', tone: 'recording',
-        status: `Recording${otherTitle} • ${timing} • ${bytes(job.bytes_written)}`,
+        status: `Recording${otherTitle} \u2022 ${timing} \u2022 ${bytes(job.bytes_written)}`,
         indeterminate: true, jobId: job.id,
       });
     }
     const percent = Number.isFinite(job.progress) ? Math.round(job.progress * 100) : null;
     return base('downloading', 'Cancel download', {
       action: 'cancel', tone: 'active',
-      status: `Downloading • ${percent == null ? bytes(job.bytes_written) : `${percent}% • ${bytes(job.bytes_written)}`} • ${timing}`,
+      status: `Downloading \u2022 ${percent == null ? bytes(job.bytes_written) : `${percent}% \u2022 ${bytes(job.bytes_written)}`} \u2022 ${timing}`,
       progress: Number.isFinite(job.progress) ? job.progress : null,
       indeterminate: !Number.isFinite(job.progress), jobId: job.id,
     });
   }
   if (job.state === 'stopping') {
-    return base('stop-recording', 'Stopping…', {
+    return base('stop-recording', 'Stopping\u2026', {
       disabled: true, disabledReason: 'FFmpeg is stopping and flushing the recording.',
-      status: `Stopping recording${otherTitle} • ${timing}`,
+      status: `Stopping recording${otherTitle} \u2022 ${timing}`,
       indeterminate: true, tone: 'recording', jobId: job.id,
     });
   }
   if (job.state === 'finalizing') {
-    return base('finalizing', 'Finalizing…', {
+    return base('finalizing', 'Finalizing\u2026', {
       disabled: true, disabledReason: 'The media file is being validated and finalized.',
-      status: `${isRecording ? 'Finalizing recording' : 'Finalizing download'}${otherTitle} • ${timing}`,
+      status: `${isRecording ? 'Finalizing recording' : 'Finalizing download'}${otherTitle} \u2022 ${timing}`,
       indeterminate: true, tone: 'active', jobId: job.id,
     });
   }
@@ -98,8 +98,8 @@ function jobStatus(job, currentItemId) {
     const noticeSize = isRecording ? bytes(job.bytes_written, true) : size;
     return base('completed', 'Open folder', {
       action: 'open-folder', tone: 'success', jobId: job.id,
-      status: `${isRecording ? 'Recording' : 'Download'} complete • ${size} • ${timing}`,
-      notice: `Saved • ${noticeSize} • ${timing}`,
+      status: `${isRecording ? 'Recording' : 'Download'} complete \u2022 ${size} \u2022 ${timing}`,
+      notice: `Saved \u2022 ${noticeSize} \u2022 ${timing}`,
       secondaryAction: 'again', secondaryLabel: isRecording ? 'Record again' : 'Download again',
     });
   }
@@ -117,36 +117,60 @@ export function captureJobMatches(job, itemId, downloadPart) {
     && (job.kind !== 'download' || (job.download_part || '') === downloadPart));
 }
 
+export const RECORDING_LIMIT = 4;
+
+export function activeRecordings(jobs) {
+  return jobs.filter((job) => RECORD_KINDS.has(job.kind) && ACTIVE_STATES.has(job.state));
+}
+
 export function deriveCaptureView({
   item = null, capability = 'unavailable', jobs = [], toolState = null,
   transient = null, ignoredJobIds = new Set(), finite = false, unplayable = false, downloadPart = '',
+  recordingLimit = RECORDING_LIMIT,
 } = {}) {
   const visibleJobs = Array.isArray(jobs)
     ? jobs.filter((job) => job && !ignoredJobIds.has(job.id))
     : [];
+  const recordings = activeRecordings(visibleJobs);
+  const current = recordings.find((job) => !job.pending && captureJobMatches(job, item?.id, downloadPart));
+  if (current) return jobStatus(current, item.id);
+
   if (transient === 'checking') {
     const operation = capability === 'download' ? 'download' : 'recording';
-    return base('checking', 'Preparing…', {
+    return base('checking', 'Preparing\u2026', {
       disabled: true, disabledReason: 'The capture action is being prepared.',
-      status: `Preparing ${operation}…`, indeterminate: true,
+      status: `Preparing ${operation}\u2026`, indeterminate: true,
     });
   }
-  if (transient === 'installing' || toolState === 'installing') {
-    return base('installing', 'Installing FFmpeg…', {
+  if (transient === 'installing' || (toolState === 'installing' && RECORD_KINDS.has(capability))) {
+    return base('installing', 'Installing FFmpeg\u2026', {
       disabled: true, disabledReason: 'FFmpeg is being installed and verified.',
-      status: 'Installing and verifying FFmpeg…', indeterminate: true,
+      status: 'Installing and verifying FFmpeg\u2026', indeterminate: true,
       secondaryAction: 'cancel-install', secondaryLabel: 'Cancel install',
     });
   }
 
-  const activeRecording = visibleJobs.find(
-    (job) => RECORD_KINDS.has(job.kind) && ACTIVE_STATES.has(job.state),
-  );
-  if (activeRecording) return jobStatus(activeRecording, item?.id || '');
-
+  const recordable = RECORD_KINDS.has(capability);
   const relevant = item?.id
     ? visibleJobs.find((job) => captureJobMatches(job, item.id, downloadPart))
     : visibleJobs.find((job) => job.kind === 'download' && ACTIVE_STATES.has(job.state));
+
+  if (!recordable && capability !== 'download' && !relevant && recordings.length) {
+    if (recordings.length === 1 && !recordings[0].pending) return jobStatus(recordings[0], item?.id);
+    const count = recordings.length === 1 ? '1 pending recording' : recordings.length + ' active recordings';
+    return base('stop-recording', 'Recordings', {
+      action: 'recordings', tone: 'recording',
+      status: count + '. Choose a recording to stop or cancel.',
+      notice: count,
+    });
+  }
+  if (recordable && recordings.length >= recordingLimit) {
+    const reason = `Live recording limit reached (${recordingLimit}). Stop a recording before starting another.`;
+    return base('record', capability === 'record-video' ? 'Record video' : 'Record audio', {
+      action: 'recordings', status: reason, notice: 'Recording limit reached',
+    });
+  }
+
   if (relevant) return jobStatus(relevant, item?.id || '');
 
   let view;
@@ -154,7 +178,7 @@ export function deriveCaptureView({
     view = base('download', 'Download', {
       action: 'download', status: 'Original media can be downloaded.', hint: true,
     });
-  } else if ((capability === 'record-audio' || capability === 'record-video') && unplayable) {
+  } else if (recordable && unplayable) {
     // `unplayable`: the start of this item failed before any stream was
     // attached (its address does not exist, for example), so there is nothing
     // to record until it plays.
@@ -162,15 +186,15 @@ export function deriveCaptureView({
       disabled: true, disabledReason: 'This item is not playing.',
       status: 'Recording is available once this item plays.', hint: true,
     });
-  } else if (capability === 'record-audio' || capability === 'record-video') {
+  } else if (recordable) {
     view = base('record', capability === 'record-video' ? 'Record video' : 'Record audio', {
       action: 'record', status: 'Live media can be recorded.',
       hint: true,
     });
   } else if (capability === 'checking') {
-    view = base('checking', 'Checking…', {
+    view = base('checking', 'Checking\u2026', {
       disabled: true, disabledReason: 'The media source is still being resolved.',
-      status: 'Checking media capability…', indeterminate: true, hint: true,
+      status: 'Checking media capability\u2026', indeterminate: true, hint: true,
     });
   } else {
     view = base('unavailable', 'Unavailable', {

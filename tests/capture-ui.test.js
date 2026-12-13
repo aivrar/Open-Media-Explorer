@@ -110,27 +110,27 @@ test('polling keeps capture status attached to item identity across item and mod
       item_id: 'tv:other', elapsed_seconds: 8, bytes_written: 4096, progress: null,
     }];
     await controller.refresh();
-    assert.equal(elements['player-capture-label'].textContent, 'Stop recording');
-    assert.match(elements['player-capture-status-text'].textContent, /Other TV/);
+    assert.equal(elements['player-capture-label'].textContent, 'Download');
+    assert.equal(elements['player-capture-status-text'].textContent, '');
 
     jobs = [{ ...jobs[0], state: 'preparing', title: 'Second item', item_id: 'archive:second', elapsed_seconds: 0 }];
     await controller.refresh();
     const status = elements['player-capture-status'];
-    assert.equal(elements['player-capture-status-text'].textContent, 'Preparing • 0:00');
-    assert.equal(status.title, 'Preparing recording • 0:00');
+    assert.equal(elements['player-capture-status-text'].textContent, 'Preparing \u2022 0:00');
+    assert.equal(status.title, 'Preparing recording \u2022 0:00');
     assert.equal(status.getAttribute('aria-label'), status.title);
 
     jobs = [{ ...jobs[0], state: 'completed', elapsed_seconds: 21, bytes_written: Math.round(641.4 * 1024) }];
     await controller.refresh();
-    assert.equal(elements['player-capture-status-text'].textContent, 'Saved • 641 KB • 0:21');
-    assert.equal(status.title, 'Recording complete • 641.4 KB • 0:21');
+    assert.equal(elements['player-capture-status-text'].textContent, 'Saved \u2022 641 KB \u2022 0:21');
+    assert.equal(status.title, 'Recording complete \u2022 641.4 KB \u2022 0:21');
     assert.equal(status.getAttribute('aria-label'), status.title);
 
     const completedRecording = jobs[0];
     jobs = [{ ...completedRecording, kind: 'download' }];
     await controller.refresh();
-    assert.equal(elements['player-capture-status-text'].textContent, 'Saved • 641.4 KB • 0:21');
-    assert.equal(status.title, 'Download complete • 641.4 KB • 0:21');
+    assert.equal(elements['player-capture-status-text'].textContent, 'Saved \u2022 641.4 KB \u2022 0:21');
+    assert.equal(status.title, 'Download complete \u2022 641.4 KB \u2022 0:21');
     assert.equal(status.getAttribute('aria-label'), status.title);
 
     jobs = [{ ...completedRecording, state: 'running' }];
@@ -243,7 +243,7 @@ test('turning explicit content off stops a tracked recording after selection mov
   }
 });
 
-test('Recorder off disables new recording and stops an active recording', async () => {
+test('Recorder off disables new starts and lets the selected recording stop manually', async () => {
   const originalDocument = globalThis.document;
   const originalWindow = globalThis.window;
   const originalStorage = globalThis.localStorage;
@@ -265,7 +265,7 @@ test('Recorder off disables new recording and stops an active recording', async 
     if (path === '/api/v1/ffmpeg/status') return response({ state: 'ready' });
     if (path === `/api/v1/jobs/${activeJob.id}/stop`) {
       recordingStopped = true;
-      jobs = [{ ...activeJob, state: 'complete' }];
+      jobs = [{ ...activeJob, state: 'completed' }];
       return response(jobs[0]);
     }
     throw new Error(`unexpected route ${path}`);
@@ -308,6 +308,9 @@ test('Recorder off disables new recording and stops an active recording', async 
     await controller.refresh();
     assert.equal(elements['player-capture-label'].textContent, 'Stop recording');
     saveSettings({ recordingEnabled: false });
+    await controller.refresh();
+    assert.equal(recordingStopped, false);
+    elements['player-capture'].dispatchEvent(new Event('click'));
     await waitFor(() => recordingStopped);
     assert.equal(recordingStopped, true);
   } finally {
@@ -321,7 +324,7 @@ test('Recorder off disables new recording and stops an active recording', async 
   }
 });
 
-test('Recorder off attempts automatic stop once and leaves manual retry available', async () => {
+test('a failed manual stop remains retryable with Recorder off', async () => {
   const originalDocument = globalThis.document;
   const originalWindow = globalThis.window;
   const originalStorage = globalThis.localStorage;
@@ -361,11 +364,12 @@ test('Recorder off attempts automatic stop once and leaves manual retry availabl
   try {
     await controller.refresh();
     saveSettings({ recordingEnabled: false });
+    elements['player-capture'].dispatchEvent(new Event('click'));
     await waitFor(() => stopCalls === 1);
     await new Promise((resolve) => setTimeout(resolve, 20));
     await controller.refresh();
     await controller.refresh();
-    assert.equal(stopCalls, 1, 'polling must not create an automatic stop retry storm');
+    assert.equal(stopCalls, 1);
     assert.equal(elements['player-capture-label'].textContent, 'Stop recording');
     elements['player-capture'].dispatchEvent(new Event('click'));
     await waitFor(() => stopCalls === 2);
@@ -435,7 +439,7 @@ test('a changed hint is announced once; an inactive Record button ignores a pres
     record.dispatchEvent(new Event('click'));
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(routes.slice(before).includes('/api/v1/ffmpeg/status'), false);
-    assert.notEqual(elements['player-capture-label'].textContent, 'Preparing…');
+    assert.notEqual(elements['player-capture-label'].textContent, 'Preparing\u2026');
   } finally {
     controller.destroy();
     setCurrentItem(null);
@@ -483,7 +487,7 @@ test('while a press is handled the Record button is disabled outright (no hint s
     await controller.refresh();
     assert.equal(record.dataset.action, 'record');
     record.dispatchEvent(new Event('click'));
-    await waitFor(() => elements['player-capture-label'].textContent === 'Preparing…');
+    await waitFor(() => elements['player-capture-label'].textContent === 'Preparing\u2026');
     assert.equal(record.disabled, true);
     assert.equal(record.getAttribute('aria-disabled'), 'true');
     releaseStatus();
@@ -657,7 +661,7 @@ test('a pending recording is cancelled if its same-station endpoint or delivery 
       await waitFor(() => record.disabled);
       change();
       release();
-      await waitFor(() => elements['player-capture-label'].textContent !== 'Preparing…');
+      await waitFor(() => elements['player-capture-label'].textContent !== 'Preparing\u2026');
       assert.deepEqual(registrations, []);
     }
   } finally {
@@ -901,4 +905,248 @@ test('Issue 6: transient suspended EQ state does not flash red during transition
     Object.assign(globalThis, previous);
     resetControlSession();
   }
+});
+
+const tv = {
+  id: 'tv:one', title: 'Live TV', source: 'iptv-org', type: 'tv',
+  stream_kind: 'hls', delivery: 'live', stream_url: 'https://tv.example/one.m3u8',
+};
+const radio = {
+  id: 'radio:two', title: 'Radio Two', source: 'radio-browser', type: 'radio',
+  stream_kind: 'audio', delivery: 'live', stream_url: 'https://radio.example/two',
+};
+const local = { id: 'computer:song', title: 'Song', source: 'computer', type: 'audio' };
+const press = (element) => element.dispatchEvent(new Event('click'));
+
+async function recordingUi(t, { jobs = [], beforeRegister, beforeStatus, refuseStart } = {}) {
+  const previous = { document: globalThis.document, window: globalThis.window, localStorage: globalThis.localStorage };
+  const { elements, document } = createPlayerDom();
+  const tools = document.createElement('div');
+  tools.prepend = (node) => tools.children.unshift(node);
+  document.querySelector = (selector) => selector === '.topbar-tools' ? tools : null;
+  const create = document.createElement;
+  document.createElement = (tag) => {
+    const node = create(tag);
+    node.hidePopover = () => { node.open = false; };
+    node.showPopover = () => { node.open = true; };
+    return node;
+  };
+  Object.assign(globalThis, { document, window: { setTimeout, clearTimeout }, localStorage: memoryStorage() });
+  resetControlSession();
+  saveSettings({ recordingEnabled: true });
+  setCurrentItem(tv);
+  const registrations = new Map();
+  const starts = [];
+  const controls = [];
+  const expired = [];
+  const fetchImpl = async (path, options) => {
+    if (path === '/api/v1/session') return response({ token: 'multi' });
+    if (path === '/api/v1/jobs') return response({ jobs: [...jobs] });
+    if (path === '/api/v1/ffmpeg/status') {
+      await beforeStatus?.();
+      return response({ state: 'ready' });
+    }
+    const body = JSON.parse(options.body);
+    if (path === '/api/v1/media/register') {
+      const id = 'media-' + body.item_id;
+      registrations.set(id, body);
+      await beforeRegister?.(body, options.signal);
+      return response({ media_id: id });
+    }
+    if (path === '/api/v1/jobs/record') {
+      starts.push(body);
+      const error = refuseStart?.(body);
+      if (error) return { ok: false, status: 409, json: async () => ({ ok: false, error }) };
+      const { item_id, title, recording_kind } = registrations.get(body.media_id);
+      const job = {
+        id: 'job-' + recording_kind, media_id: body.media_id, item_id, title,
+        kind: 'record-' + recording_kind, state: 'running',
+      };
+      jobs.unshift(job);
+      return response(job);
+    }
+    if (path.endsWith('/expire')) {
+      expired.push(path);
+      return response({});
+    }
+    const job = jobs.find((candidate) => path === '/api/v1/jobs/' + candidate.id + '/stop'
+      || path === '/api/v1/jobs/' + candidate.id + '/cancel');
+    if (job) {
+      controls.push(path);
+      job.state = path.endsWith('/stop') ? 'completed' : 'cancelled';
+      return response(job);
+    }
+    throw new Error('Unexpected route ' + path);
+  };
+  const capture = initCaptureUi({ fetchImpl });
+  t.after(() => {
+    capture.destroy();
+    setCurrentItem(null);
+    resetControlSession();
+    Object.assign(globalThis, previous);
+  });
+  await capture.refresh();
+  const count = tools.children[0];
+  return { capture, elements, count, panel: count.popoverTargetElement, jobs, starts, controls, expired,
+    primary: elements['player-capture'] };
+}
+
+function recordingAction(panel, name) {
+  return panel.children.filter((row) => row.className === 'recording-row').map((row) => row.children[1])
+    .find((action) => action.getAttribute('aria-label') === name);
+}
+
+test('Record follows TV and radio, Stop targets the selection, and local music retains the last Stop', async (t) => {
+  const { primary, count, jobs, controls } = await recordingUi(t);
+  press(primary);
+  await waitFor(() => primary.dataset.action === 'stop');
+  setCurrentItem(radio);
+  assert.equal(primary.dataset.action, 'record');
+  assert.equal(count.textContent, '1');
+  press(primary);
+  await waitFor(() => primary.dataset.action === 'stop');
+  assert.equal(count.textContent, '2');
+  assert.deepEqual(jobs.map((job) => job.kind), ['record-audio', 'record-video']);
+  setCurrentItem(tv);
+  assert.equal(primary.dataset.action, 'stop');
+  press(primary);
+  await waitFor(() => count.textContent === '1');
+  assert.deepEqual(controls, ['/api/v1/jobs/job-video/stop']);
+  assert.equal(jobs[0].state, 'running');
+  setCurrentItem(local);
+  assert.equal(primary.hidden, false);
+  assert.equal(primary.dataset.action, 'stop');
+  assert.match(primary.title, /Radio Two/);
+  press(primary);
+  await waitFor(() => count.hidden);
+  assert.equal(controls[1], '/api/v1/jobs/job-audio/stop');
+});
+
+test('overlapping starts keep independent registrations and snapshot EQ before the tool check', async (t) => {
+  const status = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const signals = new Map();
+  let block = false;
+  const { primary, starts, count, panel, controls } = await recordingUi(t, {
+    beforeStatus: () => block ? status.promise : undefined,
+    beforeRegister: (body, signal) => {
+      signals.set(body.item_id, signal);
+      if (body.item_id === tv.id) return gate.promise;
+    },
+  });
+  block = true;
+  const curve = { preamp: -2, bands: Array(10).fill(1), q: Array(10).fill(2), bypassed: false };
+  emit('eq-preview', { itemId: tv.id, curve });
+  press(primary);
+  curve.bands[0] = 5;
+  curve.q[0] = 3;
+  setCurrentItem(radio);
+  emit('eq-preview', { itemId: radio.id, curve: { ...curve, preamp: -6 } });
+  assert.equal(primary.dataset.action, 'record');
+  press(primary);
+  setCurrentItem(tv);
+  assert.equal(primary.disabled, true);
+  status.resolve();
+  await waitFor(() => starts.length === 1);
+  assert.equal(count.textContent, '2');
+  assert.equal(primary.dataset.state, 'checking');
+  assert.notEqual(signals.get(tv.id), signals.get(radio.id));
+  assert.equal(signals.get(tv.id).aborted, false);
+  gate.resolve();
+  await waitFor(() => starts.length === 2);
+  assert.deepEqual(starts.map(({ media_id, eq }) => [media_id, eq.preamp, eq.bands[0], eq.q[0]]), [
+    ['media-radio:two', -6, 5, 3], ['media-tv:one', -2, 1, 2],
+  ]);
+  assert.equal(primary.dataset.action, 'stop');
+  setCurrentItem(radio);
+  panel.showPopover();
+  press(recordingAction(panel, 'Stop recording of Live TV'));
+  await waitFor(() => count.textContent === '1');
+  assert.equal(primary.dataset.action, 'stop');
+  assert.deepEqual(controls, ['/api/v1/jobs/job-video/stop']);
+});
+
+test('a server-side cap rejection releases only the refused registration and enables retry', async (t) => {
+  let atLimit = true;
+  const { primary, starts, count, expired } = await recordingUi(t, {
+    refuseStart: () => atLimit ? {
+      code: 'JOB_LIMIT_REACHED', message: 'Live recording limit reached (4). Stop a recording before starting another.',
+    } : null,
+  });
+  press(primary);
+  await waitFor(() => primary.dataset.action === 'retry');
+  assert.equal(primary.disabled, false);
+  assert.match(primary.title, /limit reached \(4\)/);
+  assert.equal(count.hidden, true);
+  assert.deepEqual(expired, ['/api/v1/media/media-tv%3Aone/expire']);
+  atLimit = false;
+  press(primary);
+  await waitFor(() => primary.dataset.action === 'stop');
+  assert.equal(starts.length, 2);
+});
+
+test('four recordings block a fifth and the idle and Computer bars open per-job Stop and Cancel', async (t) => {
+  const jobs = [1, 2, 3, 4].map((n) => ({
+    id: 'job' + n, item_id: 'station:' + n, title: 'Channel ' + n,
+    kind: 'record-video', state: n === 2 ? 'preparing' : 'running',
+  }));
+  const { primary, count, panel, capture, controls, starts } = await recordingUi(t, { jobs });
+  assert.equal(primary.getAttribute('aria-disabled'), 'false');
+  assert.match(primary.title, /limit reached \(4\).*Stop a recording/);
+  press(primary);
+  assert.equal(panel.open, true);
+  setCurrentItem(null);
+  assert.equal(primary.dataset.action, 'recordings');
+  setCurrentItem(local);
+  assert.equal(primary.dataset.action, 'recordings');
+  press(primary);
+  assert.equal(panel.open, true);
+  assert.equal(count.textContent, '4');
+  const actionFor = (name) => recordingAction(panel, name);
+  const stop = actionFor('Stop recording of Channel 3');
+  await capture.refresh();
+  assert.equal(actionFor('Stop recording of Channel 3'), stop);
+  press(stop);
+  press(actionFor('Cancel recording of Channel 2'));
+  await waitFor(() => count.textContent === '2');
+  assert.deepEqual(controls, ['/api/v1/jobs/job3/stop', '/api/v1/jobs/job2/cancel']);
+  assert.deepEqual(jobs.map((job) => job.state), ['running', 'cancelled', 'completed', 'running']);
+  assert.deepEqual(starts, []);
+  setCurrentItem(tv);
+  assert.equal(primary.dataset.action, 'record');
+  saveSettings({ recordingEnabled: false });
+  await capture.refresh();
+  assert.equal(count.textContent, '2');
+  assert.equal(controls.length, 2);
+  press(actionFor('Stop recording of Channel 1'));
+  press(actionFor('Stop recording of Channel 4'));
+  await waitFor(() => count.hidden);
+  assert.deepEqual(controls.slice(2), ['/api/v1/jobs/job1/stop', '/api/v1/jobs/job4/stop']);
+  saveSettings({ recordingEnabled: true });
+});
+
+test('cancelling one pending background registration leaves the other start intact', async (t) => {
+  const gate = Promise.withResolvers();
+  const signals = new Map();
+  const { primary, panel, count, starts, expired } = await recordingUi(t, {
+    beforeRegister(body, signal) {
+      signals.set(body.item_id, signal);
+      return gate.promise;
+    },
+  });
+  press(primary);
+  setCurrentItem(radio);
+  press(primary);
+  await waitFor(() => signals.size === 2);
+  setCurrentItem(null);
+  press(primary);
+  const cancelTV = recordingAction(panel, 'Cancel recording of Live TV');
+  press(cancelTV);
+  assert.equal(signals.get(tv.id).aborted, true);
+  assert.equal(signals.get(radio.id).aborted, false);
+  gate.resolve();
+  await waitFor(() => primary.dataset.action === 'stop');
+  assert.equal(count.textContent, '1');
+  assert.deepEqual(starts.map((body) => body.media_id), ['media-radio:two']);
+  assert.deepEqual(expired, ['/api/v1/media/media-tv%3Aone/expire']);
 });

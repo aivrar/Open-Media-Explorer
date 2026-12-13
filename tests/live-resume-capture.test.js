@@ -149,7 +149,7 @@ test('capture leaves a finite playlist backup unavailable for live recording', {
   assert.equal(captureLabel(elements), 'Download');
 });
 
-for (const change of ['finite duration', 'different address', 'switching stations']) {
+for (const change of ['finite duration', 'different address']) {
   test(`a pending recording expires its registration after ${change}`, { timeout: TEST_TIMEOUT_MS }, async (t) => {
     const { promise, resolve } = Promise.withResolvers();
     const { promise: registered, resolve: onRegister } = Promise.withResolvers();
@@ -168,23 +168,40 @@ for (const change of ['finite duration', 'different address', 'switching station
     if (change === 'finite duration') {
       elements['audio-el'].duration = 90;
       elements['audio-el'].emit('durationchange');
-    } else if (change === 'different address') {
-      setCurrentItem(item, { ...getState().currentStream, url: 'https://radio.example/backup' });
     } else {
-      await player.playItem({ ...item, id: 'test-live:other', stream_url: 'https://radio.example/other' });
-      await settle();
-      assert.equal(elements['player-capture'].disabled, false);
+      setCurrentItem(item, { ...getState().currentStream, url: 'https://radio.example/backup' });
     }
     resolve();
     await settle();
     assert.deepEqual(records, []);
     assert.equal(registrations[1].delivery, 'unknown');
     assert.ok(expired.includes('/api/v1/media/capture_media_000000000002/expire'));
-    if (change !== 'switching stations') {
-      assert.equal(elements['player-capture-status-text'].textContent, 'Playback changed. Recording cancelled.');
-    }
+    assert.equal(elements['player-capture-status-text'].textContent, 'Playback changed. Recording cancelled.');
   });
 }
+
+test('switching stations during registration keeps the original recording and frees Record', async (t) => {
+  const gate = Promise.withResolvers();
+  const registered = Promise.withResolvers();
+  const { player, elements, records, expired } = await setup(t, {
+    beforeRegister(number) {
+      if (number !== 2) return;
+      registered.resolve();
+      return gate.promise;
+    },
+  });
+  const item = liveItem();
+  await player.playItem(item);
+  elements['player-capture'].dispatchEvent(new Event('click'));
+  await registered.promise;
+  await player.playItem({ ...item, id: 'test-live:other', stream_url: 'https://radio.example/other' });
+  assert.equal(elements['player-capture'].disabled, false);
+  assert.equal(elements['player-capture'].dataset.action, 'record');
+  gate.resolve();
+  await settle();
+  assert.equal(records[0].media_id, 'capture_media_000000000002');
+  assert.ok(!expired.includes('/api/v1/media/capture_media_000000000002/expire'));
+});
 
 test('observing live delivery for a declared live station keeps a pending recording', async (t) => {
   const { promise, resolve } = Promise.withResolvers();
@@ -307,19 +324,19 @@ test('observing live media does not promote an ineligible release capture action
   assert.deepEqual(records, []);
 });
 
-test('a Play that fails at the lookup ends "Checking…" in the capture controls', { timeout: TEST_TIMEOUT_MS }, async (t) => {
+test('a Play that fails at the lookup ends "Checking\u2026" in the capture controls', { timeout: TEST_TIMEOUT_MS }, async (t) => {
   const { player, elements, capture } = await setup(t);
   const item = retiredItem();
   await player.playItem(item);
   await settle();
   assert.equal(elements['player-source'].textContent, RETIRED_SOURCE_MESSAGE);
   await capture.refresh();
-  assert.equal(captureLabel(elements), 'Unavailable', 'the normal idle state, not Checking…');
+  assert.equal(captureLabel(elements), 'Unavailable', 'the normal idle state, not Checking\u2026');
   assert.equal(captureBusy(elements), false, 'no endless progress bar');
 
   // The next Play of the same item checks afresh while it resolves.
   setCurrentItem(item);
-  assert.equal(captureLabel(elements), 'Checking…');
+  assert.equal(captureLabel(elements), 'Checking\u2026');
   await player.playItem(item);
   await settle();
   assert.equal(captureLabel(elements), 'Unavailable');

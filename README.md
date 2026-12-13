@@ -14,20 +14,20 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.57 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.57/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.57/WorldMediaWindows-0.2.57-portable.zip)
-&middot; [What's new in v0.2.57](docs/RELEASE_NOTES_0.2.57.md)
+[**Download v0.2.58 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.58/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.58/WorldMediaWindows-0.2.58-portable.zip)
+&middot; [What's new in v0.2.58](docs/RELEASE_NOTES_0.2.58.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.57:** **EQ Quick-Select Overlap Fix, Gentle Logo Transition & Single-Size MPV Video Reveal**
-> (opening the EQ quick-select chevron or other non-overlapping floating menus no longer hides embedded
-> MPV video; restored the gentle logo transition screen when opening or switching local videos and
-> pre-seeded catalog video dimensions with output-readiness gating so the video dock settles cleanly at
-> one final size without multi-size glitches, Issue #10).
-> See the [v0.2.57 Release Notes](docs/RELEASE_NOTES_0.2.57.md)
+> **New in v0.2.58:** **Simultaneous Multi-Stream Live Recording (Up to 4 Concurrent Streams)**
+> (record up to 4 live IPTV and web radio streams at once with a per-item player-bar **Record**
+> button that regains **Record** on every new stream you open, a red header recording counter and
+> popover with individual **Stop** / **Cancel** controls, collision-safe filenames, per-recording EQ
+> snapshots, and parallel shutdown finalization, Issue #10).
+> See the [v0.2.58 Release Notes](docs/RELEASE_NOTES_0.2.58.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

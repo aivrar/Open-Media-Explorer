@@ -574,6 +574,60 @@ html, body {
   padding: 0;
 }
 
+.topbar-tools > .recording-count {
+  flex: none;
+  gap: 3px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+}
+.recording-count::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.recording-popover {
+  position: fixed;
+  inset: 52px 8px auto auto;
+  margin: 0;
+  width: min(360px, calc(100vw - 16px));
+  max-height: calc(100vh - 60px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-elev-1);
+  color: var(--text);
+  box-shadow: 0 10px 32px rgb(0 0 0 / 28%);
+}
+.recording-heading { margin: 0 0 10px; font-size: 1rem; }
+.recording-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.recording-details { flex: 1; min-width: 0; }
+.recording-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recording-state {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.recording-row > .btn { flex: none; min-height: 32px; }
+.recording-row > .btn[aria-disabled="true"] { opacity: .65; cursor: default; }
+
 .sleep-timer select,
 .shutdown-btn {
   border-color: var(--border);
@@ -1731,6 +1785,7 @@ html, body {
 .player-action:is([data-state="checking"], [data-state="installing"], [data-state="finalizing"], [data-state="stop-recording"]:disabled) {
   cursor: default;
 }
+.player-action-secondary[data-action="cancel"],
 .player-action[data-state="stop-recording"] {
   color: #fff;
   background: var(--danger);
@@ -3020,12 +3075,16 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 .player-volume > .volume-stepper { width: 30px; }
 .player-bar:is([data-fit="meter"], [data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-meter,
 .player-bar:is([data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-time,
-.player-bar:is([data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-action-label,
 .player-bar:is([data-fit="eq"], [data-fit="stack"]) .player-eq-state,
 .player-bar:is([data-fit="eq"], [data-fit="stack"]) .player-picture-state { display: none; }
-.player-bar:is([data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-action,
 .player-bar:is([data-fit="eq"], [data-fit="stack"]) .player-eq { width: 38px; padding: 0; }
 .player-bar:is([data-fit="eq"], [data-fit="stack"]) .player-picture { width: 58px; padding: 0; }
+
+/* The Record slot follows the viewport, including when only capture is active. */
+@media (max-width: 980px) {
+  .player-action { width: 38px; padding: 0; }
+  .player-action-label { display: none; }
+}
 
 /* With no live progress controls, remove that grid track and its gap. */
 .player-bar:has(:where(#player-seek.is-live)):is([data-fit="time"], [data-fit="record"], [data-fit="eq"]) {

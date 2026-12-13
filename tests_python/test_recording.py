@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from worldmedia_ffmpeg import ToolStatus
-from worldmedia_jobs import JobRegistry, JobStateError
+from worldmedia_jobs import DuplicateJobError, JobLimitError, JobRegistry, JobStateError
 from worldmedia_media import MediaRegistry, SafeConnector
 from worldmedia_recording import (
     PROFILES,
@@ -21,6 +21,7 @@ from worldmedia_recording import (
     RecordingError,
     RecordingService,
     RecordingTool,
+    _has_video_fragment,
     build_probe_args,
     build_record_args,
     build_remux_args,
@@ -66,7 +67,10 @@ class FakeStdin:
 
 class ControlledProcess:
     def __init__(self, output: Path, *, returncode=None, ignore_q=False, stderr="") -> None:
-        output.write_bytes(b"recoverable-working-media")
+        if output.suffix == ".mp4":
+            output.write_bytes(b"\x00\x00\x00\x08moof\x00\x00\x00\x0cmdatdata")
+        else:
+            output.write_bytes(b"recoverable-working-media")
         self.returncode = returncode
         self.ignore_q = ignore_q
         self.stdin = FakeStdin(self)
@@ -285,7 +289,7 @@ class RecordingServiceTests(unittest.TestCase):
         self.jobs.shutdown(timeout=2)
         self.temporary.cleanup()
 
-    def registration(self, media_type="audio", recording_kind=""):
+    def registration(self, media_type="audio", recording_kind="", **overrides):
         payload = {
             "item_id": f"fixture:{media_type}", "url": "http://127.0.0.1:18080/stream",
             "delivery": "live", "media_type": media_type, "capture_headers": {},
@@ -294,7 +298,7 @@ class RecordingServiceTests(unittest.TestCase):
         }
         if recording_kind:
             payload["recording_kind"] = recording_kind
-        return self.registry.register(payload)
+        return self.registry.register({**payload, **overrides})
 
     def wait_state(self, job_id, states, timeout=15):
         # Polls, so a generous deadline costs nothing when the machine is quick.
@@ -315,27 +319,27 @@ class RecordingServiceTests(unittest.TestCase):
         self.assertEqual(self.jobs.list(), [])
         self.assertFalse(registration.capture)
 
-    def test_progress_start_gate_requires_a_video_frame_but_not_for_audio(self) -> None:
+    def test_start_gate_uses_audio_progress_and_requires_a_complete_video_fragment(self) -> None:
         service = object.__new__(RecordingService)
         service.jobs = mock.Mock()
 
         video_started = threading.Event()
         service._drain_progress(
             "job-video",
-            io.StringIO("frame=0\nout_time_us=1500000\nframe=1\n"),
+            io.StringIO("frame=1\nout_time_us=1500000\ntotal_size=2048\n"),
             video_started,
             "video",
         )
-        self.assertTrue(video_started.is_set())
+        self.assertFalse(video_started.is_set())
 
-        header_only = threading.Event()
-        service._drain_progress(
-            "job-header",
-            io.StringIO("frame=0\nout_time_us=1500000\ntotal_size=28\n"),
-            header_only,
-            "video",
-        )
-        self.assertFalse(header_only.is_set())
+        video = Path(self.temporary.name) / "fragmented.mp4"
+        header = b"\x00\x00\x00\x08ftyp\x00\x00\x00\x08moov"
+        fragment = b"\x00\x00\x00\x08moof\x00\x00\x00\x0cmdatdata"
+        for data in (header, header + fragment[:-1]):
+            video.write_bytes(data)
+            self.assertFalse(_has_video_fragment(video))
+        video.write_bytes(header + fragment)
+        self.assertTrue(_has_video_fragment(video))
 
         audio_started = threading.Event()
         service._drain_progress(
@@ -372,6 +376,88 @@ class RecordingServiceTests(unittest.TestCase):
                 self.assertEqual(args[args.index("-i") + 1], f"http://127.0.0.1:9124/api/v1/media/{started['media_id']}")
                 self.assertEqual(factory.processes[0].stdin.writes, ["q\n"])
                 self.assertFalse(factory.processes[0].killed)
+
+    def test_concurrent_same_title_recordings_stop_and_shutdown_independently(self) -> None:
+        factory = ProcessFactory()
+        service = RecordingService(self.registry, self.jobs, self.ffmpeg, self.paths, popen=factory, runner=Runner())
+        origin = "http://127.0.0.1:9124"
+
+        def start(number, address=None):
+            registration = self.registration(
+                item_id=f"radio:{number}", url=f"{origin}/radio/{address or number}", title="Same title",
+            )
+            return service.start(registration.token, "compact", origin)["id"]
+
+        try:
+            with mock.patch("worldmedia_recording.time.strftime", return_value="2026-07-14_09-08-07"):
+                ids = [start(n) for n in range(1, 5)]
+                for job_id in ids:
+                    self.wait_state(job_id, {"running"})
+            with self.assertRaises(DuplicateJobError):
+                start(1, 5)
+            with self.assertRaises(DuplicateJobError):
+                start(5, 1)
+            with self.assertRaises(JobLimitError):
+                start(5)
+            processes = [service._controllers[job_id]._process for job_id in ids]
+            self.assertEqual(len(set(processes)), 4)
+            self.assertEqual(len({args[-1] for args, _ in factory.calls}), 4)
+            if sys.platform == "win32":
+                for _, options in factory.calls:
+                    self.assertTrue(options["creationflags"] & subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+            self.jobs.request_stop(ids[0])
+            self.wait_state(ids[0], {"completed"})
+            # Each remaining encoder withholds its acknowledgement until all
+            # of them have received the graceful stop command.
+            stop_barrier = threading.Barrier(3)
+            for job_id, process in zip(ids[1:], processes[1:]):
+                self.assertEqual(self.jobs.get(job_id).state, "running")
+                self.assertIsNone(process.poll())
+                self.assertFalse(process.stdin.writes)
+                registration = self.registry.get(self.jobs.get(job_id).media_id)
+                self.assertFalse(registration.released)
+
+                def wait_for_other_stops(line, write=process.stdin.write):
+                    stop_barrier.wait(timeout=5)
+                    return write(line)
+
+                process.stdin.write = wait_for_other_stops
+        finally:
+            self.assertTrue(service.shutdown())
+        self.assertFalse(service._controllers or service._workers or service._reserved_finals)
+        outputs = {Path(self.jobs.get(job_id).output_path) for job_id in ids}
+        self.assertEqual(len(outputs), 4)
+        self.assertTrue(all(path.is_file() for path in outputs))
+        self.assertTrue(all(process.stdin.writes == ["q\n"] for process in processes))
+        self.assertTrue(all(self.jobs.get(job_id).state == "completed" for job_id in ids))
+
+    def test_cancel_one_preparation_leaves_other_encoder_running(self) -> None:
+        origin = "http://127.0.0.1:9124"
+        factory = ProcessFactory()
+        service = RecordingService(self.registry, self.jobs, self.ffmpeg, self.paths, popen=factory, runner=Runner())
+        gate = threading.Event()
+        probing = threading.Event()
+
+        def probe(*_args):
+            probing.set()
+            gate.wait(5)
+            return {"streams": [{"codec_type": "video"}]}
+
+        try:
+            audio = service.start(self.registration().token, "compact", origin)["id"]
+            self.wait_state(audio, {"running"})
+            with mock.patch.object(service, "_probe_input", side_effect=probe):
+                video = service.start(self.registration("hls", url=origin + "/tv").token, "compact", origin)["id"]
+                self.assertTrue(probing.wait(5))
+                self.jobs.request_cancel(video)
+                self.assertEqual(self.jobs.get(video).state, "cancelled")
+                self.assertEqual(self.jobs.get(audio).state, "running")
+                self.assertIsNone(factory.processes[0].poll())
+        finally:
+            gate.set()
+            self.assertTrue(service.shutdown())
+        self.assertEqual(len(factory.processes), 1)
+        self.assertEqual(self.jobs.get(audio).state, "completed")
 
     def test_explicit_hls_recording_kind_avoids_duplicate_input_probe(self) -> None:
         factory = ProcessFactory()
@@ -433,14 +519,19 @@ class RecordingServiceTests(unittest.TestCase):
 
     def test_controller_stop_is_idempotent_and_cancel_terminates(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            process = ControlledProcess(Path(temporary) / "working", ignore_q=True)
+            process = ControlledProcess(Path(temporary) / "working")
             controller = RecordingController()
             controller.attach(process)
             controller.stop()
             controller.stop()
-            self.assertEqual(process.stdin.writes, ["q\n", "q\n"])
+            self.assertEqual(process.stdin.writes, [])
+            service = RecordingService(self.registry, self.jobs, self.ffmpeg, self.paths)
+            self.assertEqual(service._wait_escalating(process, controller), 0)
+            self.assertEqual(process.stdin.writes, ["q\n"])
+            second = ControlledProcess(Path(temporary) / "another-working")
+            controller.attach(second)
             controller.cancel()
-            self.assertTrue(process.terminated)
+            self.assertTrue(second.terminated)
 
     def test_service_shutdown_reaps_a_recorder_that_ignores_graceful_stop(self) -> None:
         hanging = ProcessFactory(ignore_q=True)
@@ -594,9 +685,13 @@ class RecordingServiceTests(unittest.TestCase):
         with mock.patch.object(self.registry, "release_root", side_effect=blocked_release), \
                 mock.patch("worldmedia_recording.GRACEFUL_STOP_TIMEOUT", 0.01), \
                 mock.patch("worldmedia_recording.KILL_TIMEOUT", 0.05):
-            service.start(self.registration().token, "compact", "http://127.0.0.1:9124")
+            token = self.registration().token
+            job = service.start(token, "compact", "http://127.0.0.1:9124")
             try:
                 self.assertTrue(in_cleanup.wait(5))
+                with self.assertRaises(DuplicateJobError) as duplicate:
+                    service.start(token, "compact", "http://127.0.0.1:9124")
+                self.assertEqual(duplicate.exception.existing_id, job["id"])
                 self.assertFalse(service.shutdown(timeout=0.05))
             finally:
                 allow_cleanup.set()
@@ -664,7 +759,7 @@ class RecordingServiceTests(unittest.TestCase):
         with mock.patch("worldmedia_recording.time.strftime", return_value="2026-01-01_00-00-00"):
             for _index in range(2):
                 started = service.start(
-                    self.registration().token, "compact", "http://127.0.0.1:9124",
+                    self.registration(title="Long title " * 40).token, "compact", "http://127.0.0.1:9124",
                 )
                 failed = self.wait_state(started["id"], {"failed"})
                 outputs.append(Path(failed["output_path"]))

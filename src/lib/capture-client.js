@@ -90,7 +90,11 @@ export function resetControlSession() {
 }
 
 export function listCaptureJobs(options = {}) {
-  return controlRequest('/api/v1/jobs', options).then((data) => data?.jobs || []);
+  return getCaptureJobs(options).then((data) => data?.jobs || []);
+}
+
+export function getCaptureJobs(options = {}) {
+  return controlRequest('/api/v1/jobs', options);
 }
 
 /*

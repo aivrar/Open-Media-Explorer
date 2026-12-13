@@ -55,7 +55,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.57';
+const VERSION = '0.2.58';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -420,16 +420,17 @@ function buildModal() {
         <section data-capture-settings>
           <h3>Capture &amp; storage</h3>
           <p class="tool-disclosure">
-            Finite originals download beside the app. Live recording uses a separate upstream connection;
-            turn Recorder off to reserve network and processor for smoother playback. The EQ curve active when a
-            recording starts is baked into its audio. Stop recording finalizes MP3 audio or H.264/AAC MP4 video.
+            Finite originals download beside the app. You can record multiple live streams at once.
+            Select the red dot and count in the top bar to stop individual recordings.
+            Each recording uses a separate connection and applies the EQ you hear when you press Record.
+            Stop recording finalizes MP3 audio or H.264/AAC MP4 video.
             A read-only portable folder disables media downloads; choose LocalAppData explicitly for managed
             FFmpeg tools. Capture only content you have permission to save.
           </p>
           <div class="row">
             <div>
               <label for="settings-recording-enabled">Recorder</label>
-              <span class="description">Turn off to prevent new recordings and stop an active recording, giving playback more bandwidth and processor while recording would otherwise be active. An idle recorder uses essentially none. Downloads remain available.</span>
+              <span class="description">Turn off to prevent new recordings. Use the count in the top bar to stop recordings already in progress. Downloads remain available.</span>
             </div>
             <input id="settings-recording-enabled" type="checkbox" class="switch" data-field="recordingEnabled" />
           </div>

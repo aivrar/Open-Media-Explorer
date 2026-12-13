@@ -1,19 +1,22 @@
 """Thread-safe capture job registry and monotonic state machine."""
 from __future__ import annotations
 
-import secrets
+import hashlib
 import re
+import secrets
 import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit, urlunsplit
 
 from worldmedia_security import safe_message
 
 
-JOB_KINDS = frozenset({"download", "record-audio", "record-video", "ffmpeg-install"})
+RECORD_KINDS = frozenset({"record-audio", "record-video"})
+JOB_KINDS = RECORD_KINDS | {"download", "ffmpeg-install"}
 ACTIVE_STATES = frozenset({"queued", "preparing", "running", "stopping", "finalizing"})
 TERMINAL_STATES = frozenset({"completed", "cancelled", "failed"})
 ALLOWED_TRANSITIONS = {
@@ -52,6 +55,26 @@ class JobLimitError(JobError):
     code = "JOB_LIMIT_REACHED"
 
 
+def _recording_stream_digest(source_url: str | None) -> bytes | None:
+    address = (source_url or "").strip()
+    if not address:
+        return None
+    # Match relay host and port normalization. Keep path and query intact
+    # because their spelling and ordering can matter to signed stream URLs.
+    try:
+        parts = urlsplit(address)
+        if parts.scheme in {"http", "https"} and parts.hostname and parts.username is None:
+            host = parts.hostname.rstrip(".").encode("idna").decode("ascii").lower()
+            authority = f"[{host}]" if ":" in host else host
+            default_port = 443 if parts.scheme == "https" else 80
+            if parts.port and parts.port != default_port:
+                authority += f":{parts.port}"
+            address = urlunsplit((parts.scheme, authority, parts.path or "/", parts.query, ""))
+    except (ValueError, UnicodeError):
+        pass
+    return hashlib.sha256(address.encode()).digest()
+
+
 @dataclass(slots=True)
 class Job:
     id: str
@@ -70,6 +93,7 @@ class Job:
     output_path: str | None = None
     error: dict | None = None
     return_code: int | None = None
+    _stream_digest: bytes | None = field(default=None, repr=False)
     _started_monotonic: float = field(default_factory=time.monotonic, repr=False)
     _elapsed_final: float | None = field(default=None, repr=False)
     _stop_callback: Callable[[], None] | None = field(default=None, repr=False)
@@ -101,11 +125,13 @@ class Job:
 
 
 class JobRegistry:
-    def __init__(self, *, max_history: int = 200, max_downloads: int = 2) -> None:
-        if max_history < 1 or max_downloads < 1:
+    def __init__(self, *, max_history: int = 200, max_downloads: int = 2, max_recordings: int = 4) -> None:
+        if (max_history < 1 or max_downloads < 1
+                or type(max_recordings) is not int or max_recordings < 1):
             raise ValueError("job registry limits must be positive")
         self.max_history = max_history
         self.max_downloads = max_downloads
+        self.max_recordings = max_recordings
         self._jobs: OrderedDict[str, Job] = OrderedDict()
         self._lock = threading.RLock()
         self._changed = threading.Condition(self._lock)
@@ -118,6 +144,7 @@ class JobRegistry:
         media_id: str | None = None,
         item_id: str | None = None,
         source: str | None = None,
+        source_url: str | None = None,
         profile: str | None = None,
         download_part: str = "",
     ) -> Job:
@@ -127,11 +154,14 @@ class JobRegistry:
         if not normalized_title:
             raise ValueError("job title is required")
         normalized_media = str(media_id)[:512] if media_id else None
-        normalized_item = str(item_id).strip()[:512] if item_id else None
+        normalized_item = (str(item_id).strip()[:512] or None) if item_id is not None else None
         if kind != "ffmpeg-install" and not normalized_media:
             raise ValueError("media_id is required for capture jobs")
+        # Registrations are disposable. Compare the full resolved URL without
+        # retaining signed stream addresses in job history or public snapshots.
+        digest = _recording_stream_digest(source_url) if kind in RECORD_KINDS else None
         with self._changed:
-            duplicate = self._find_duplicate(kind, normalized_media)
+            duplicate = self._find_duplicate(kind, normalized_media, normalized_item, digest)
             if duplicate:
                 raise DuplicateJobError(duplicate.id)
             self._enforce_limits(kind)
@@ -142,6 +172,7 @@ class JobRegistry:
                 title=normalized_title,
                 media_id=normalized_media,
                 item_id=normalized_item,
+                _stream_digest=digest,
                 download_part=download_part,
                 source=str(source)[:128] if source else None,
                 profile=profile if profile in {"compact", "balanced", "high"} else None,
@@ -251,11 +282,11 @@ class JobRegistry:
             return job
 
     def set_recording_kind(self, job_id: str, kind: str) -> Job:
-        if kind not in {"record-audio", "record-video"}:
+        if kind not in RECORD_KINDS:
             raise ValueError("recording kind is invalid")
         with self._changed:
             job = self._get_locked(job_id)
-            if job.kind not in {"record-audio", "record-video"} or job.state not in {"queued", "preparing"}:
+            if job.kind not in RECORD_KINDS or job.state not in {"queued", "preparing"}:
                 raise JobStateError("Recording kind can only be refined while preparing.")
             job.kind = kind
             job.updated_at = time.time()
@@ -280,7 +311,7 @@ class JobRegistry:
         callback: Callable[[], None] | None
         with self._changed:
             job = self._get_locked(job_id)
-            if job.kind not in {"record-audio", "record-video"}:
+            if job.kind not in RECORD_KINDS:
                 raise JobStateError("Only a recording job can be stopped.")
             if job.state == "stopping":
                 return job
@@ -311,9 +342,13 @@ class JobRegistry:
                 return job
             if job.state not in {"queued", "preparing", "running"}:
                 raise JobStateError("Job cannot be cancelled in its current state.")
-            if job.state == "running" and job.kind in {"record-audio", "record-video"}:
+            if job.state == "running" and job.kind in RECORD_KINDS:
                 raise JobStateError("Use Stop Recording to finalize an active recording.")
             callback = job._cancel_callback
+            if job.kind in RECORD_KINDS:
+                # Claim cancellation before releasing the lock so preparation
+                # cannot publish a running state while the controller exits.
+                self.transition(job_id, "cancelled")
         if callback:
             try:
                 callback()
@@ -345,10 +380,10 @@ class JobRegistry:
             active = [(job.id, job.kind, job.state) for job in self._jobs.values() if job.state in ACTIVE_STATES]
         for job_id, kind, state in active:
             try:
-                if kind in {"record-audio", "record-video"} and state == "running":
+                if kind in RECORD_KINDS and state == "running":
                     self.request_stop(job_id)
                 elif state in {"queued", "preparing"} or (
-                    state == "running" and kind not in {"record-audio", "record-video"}
+                    state == "running" and kind not in RECORD_KINDS
                 ):
                     self.request_cancel(job_id)
             except JobError:
@@ -374,25 +409,29 @@ class JobRegistry:
                 )
             return not leftovers
 
-    def _find_duplicate(self, kind: str, media_id: str | None) -> Job | None:
-        if not media_id:
-            return None
-        return next(
-            (
-                job for job in self._jobs.values()
-                if job.kind == kind and job.media_id == media_id and job.state in ACTIVE_STATES
-            ),
-            None,
-        )
+    def _find_duplicate(
+        self, kind: str, media_id: str | None, item_id: str | None, digest: bytes | None,
+    ) -> Job | None:
+        for job in self._jobs.values():
+            if job.state not in ACTIVE_STATES:
+                continue
+            if kind in RECORD_KINDS and job.kind in RECORD_KINDS:
+                # Audio/video can be refined after probing. Both share one identity.
+                if (job.media_id == media_id or (item_id and job.item_id == item_id)
+                        or (digest and job._stream_digest == digest)):
+                    return job
+            elif media_id and job.kind == kind and job.media_id == media_id:
+                return job
+        return None
 
     def _enforce_limits(self, kind: str) -> None:
         active = [job for job in self._jobs.values() if job.state in ACTIVE_STATES]
         if kind == "download" and sum(job.kind == "download" for job in active) >= self.max_downloads:
             raise JobLimitError("At most two downloads can run at once.")
-        if kind in {"record-audio", "record-video"} and any(
-            job.kind in {"record-audio", "record-video"} for job in active
-        ):
-            raise JobLimitError("Only one live recording can run at once.")
+        if kind in RECORD_KINDS and sum(job.kind in RECORD_KINDS for job in active) >= self.max_recordings:
+            raise JobLimitError(
+                f"Live recording limit reached ({self.max_recordings}). Stop a recording before starting another."
+            )
         if kind == "ffmpeg-install" and any(job.kind == "ffmpeg-install" for job in active):
             raise JobLimitError("An FFmpeg installation is already active.")
 

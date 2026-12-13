@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.57. Learn to install the app, browse ten public sources,
+It covers version 0.2.58. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.57
+## New in 0.2.16 to 0.2.58
+
+- **Simultaneous Multi-Stream Live Recording (Issue #10) (v0.2.58):**
+  Record up to 4 live IPTV and web radio streams at once. The player-bar
+  **Record** button follows the currently playing stream so switching away from
+  a recording channel lets you start another recording immediately, while a red
+  header recording counter opens a popover with individual **Stop** / **Cancel**
+  controls for every active recording.
 
 - **EQ Quick-Select Overlap Fix & Single-Size Logo Video Transitions (Issue #10) (v0.2.57):**
   Opening the EQ quick-select chevron or other non-overlapping floating menus no

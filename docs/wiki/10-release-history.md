@@ -4,6 +4,17 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.58 (2026-12-13)
+
+**Simultaneous multi-stream live recording (Issue #10):** Record up to 4 live
+IPTV and web radio streams simultaneously. Switching away from a recording
+channel restores **Record** for any new stream you open while returning to a
+recording stream restores its **Stop** control. A red recording counter in the
+header opens an accessible popover with individual **Stop** and **Cancel**
+controls (with MPV overlap coordination), collision-safe filenames, per-recording
+EQ snapshots, and parallel shutdown finalization.
+[Release notes](../RELEASE_NOTES_0.2.58.md)
+
 ## v0.2.57 (2026-12-13)
 
 **EQ quick-select & overlap-aware floating menus (Issue #10):** Opening the

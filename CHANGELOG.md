@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.58 - 2026-12-13
+
+Feature release adding simultaneous multi-stream live recording (up to 4 concurrent recordings), a per-item player-bar Record button, and a header active-recordings popover with individual Stop and Cancel controls (Issue #10).
+
+### Simultaneous Multi-Stream Live Recording (Issue #10)
+- **Concurrent recording backend (`worldmedia_jobs.py`, `worldmedia_recording.py`):** Raised the default active live recording limit from 1 to 4 (`JobRegistry(max_recordings=4)`), added atomic duplicate detection across media ID, item ID, and normalized stream URLs (preserving signed paths/queries), isolated per-job FFmpeg working files and collision-safe final filenames (including first-time downloads folder creation races and long titles), gated video `running` state on a complete MP4 media fragment so early Stops preserve playable files, and signaled all active workers in parallel during shutdown.
+- **Per-item Record control & active-recordings popover (`src/lib/capture-view.js`, `src/lib/capture-ui.js`, `src/lib/recording-client.js`, `src/lib/recording-popover.js`, `src/lib/settings.js`, `src/lib/player.js`, `src/styles/base.css`):** Scoped the player-bar Record button to the currently playing item so switching to another live stream regains **Record** while returning to a recording stream restores **Stop** (preserving fixed player-bar widths, finite downloads, independent per-recording EQ snapshots, and Recorder-Off visibility of existing jobs), and added a header red recording counter + accessible popover with individual **Stop** / **Cancel** controls and MPV overlap coordination.
+
 ## 0.2.57 - 2026-12-13
 
 Focused polish release resolving two Issue #10 video-dock bugs: keeping embedded MPV visible when opening the EQ quick-select chevron or other non-overlapping floating menus, and restoring the gentle logo transition screen while preventing multi-size dock jumps on local video startup and switches.

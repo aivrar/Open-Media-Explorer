@@ -1,13 +1,13 @@
 /** Player-bar download/record controls and backend job synchronization. */
 
-import { listCaptureJobs } from './capture-client.js';
+import { getCaptureJobs, isDefinitiveRejection } from './capture-client.js';
 import { mpvLoadIsLive, subscribeMpvPlayback } from './mpv-playback.js';
 import { getBrowserState, isBrowserPlayingAudio, subscribeBrowserState } from './browser-client.js';
 import { getItemForDownload } from './player.js';
 import { isComputerItem, safeExternalUrl } from './item-model.js';
 import { startItemDownload, cancelDownload, openDownloadsFolder } from './download-client.js';
 import {
-  startItemRecording, stopRecording, cancelRecordingPreparation,
+  startItemRecording, stopRecording, cancelRecordingPreparation, recordingEqSnapshot,
 } from './recording-client.js';
 import {
   FFMPEG_APPROX_SIZE, FFMPEG_PROVIDER, FFMPEG_VERSION_FAMILY,
@@ -15,7 +15,8 @@ import {
   waitForFfmpeg,
 } from './ffmpeg-client.js';
 import { resolveMediaAction } from './media-capabilities.js';
-import { captureJobMatches, deriveCaptureView, isEqCurveActive } from './capture-view.js';
+import { mountRecordingPopover } from './recording-popover.js';
+import { activeRecordings, captureJobMatches, deriveCaptureView, isEqCurveActive, RECORDING_LIMIT } from './capture-view.js';
 import { getEffectiveEq, isEqCurveBypassed, loadEqState } from './eq-store.js';
 import { emit, getState, isFavorite, subscribe } from './state.js';
 import { isContentAllowed } from './content-rating.js';
@@ -24,7 +25,7 @@ const ACTIVE_JOB_STATES = new Set(['queued', 'preparing', 'running', 'stopping',
 
 // Recorder switched off in Settings: the Record button's hover text says
 // where to switch it on (the gear at the top of the window).
-export const RECORDER_OFF_HINT = 'Recorder is off, so playback has priority. To record, turn on '
+export const RECORDER_OFF_HINT = 'Recorder is off. To record, turn on '
   + 'Recorder in Settings (the gear at the top), under Capture & storage.';
 const RECORDER_OFF_REASON = 'Turn on Recorder in Settings (the gear at the top) to record live media.';
 
@@ -86,6 +87,20 @@ function installConfirmation(destination) {
     + 'The GPL build, SHA-256 digest, license, and recording capabilities are verified before activation.';
 }
 
+async function waitForPreparation(promise, signal) {
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+  });
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 export function initCaptureUi({
   fetchImpl = fetch, confirmImpl = null, suspendedDelayMs = 1200,
 } = {}) {
@@ -101,20 +116,25 @@ export function initCaptureUi({
   const eqQuick = byId('player-eq-quick');
 
   let jobs = [];
+  let recordingLimit = RECORDING_LIMIT;
   let toolState = null;
-  let transient = null;
   let pendingDownload = null;
   let actionError = null;
   let timer = 0;
   let busy = false;
   let installWait = null;
-  let recordingWait = null;
+  let installation = null;
+  const starts = new Map();
+  const cancelledStarts = new Map();
+  const recordingErrors = new Map();
+  const pendingControls = new Set();
+  const controlErrors = new Map();
+  const recordingsPanel = mountRecordingPopover(elements.app, controlRecording);
   let toolStatusRequest = null;
   let stopped = false;
   let ignoredJobIds = new Set();
   const jobContentRatings = new Map();
   let refreshVersion = 0;
-  let actionGeneration = 0;
   let observedItemId = currentItem()?.id || '';
   // Play of this item failed before any playable stream: nothing is being
   // checked any more, and there is nothing to record. Cleared when the next
@@ -128,9 +148,6 @@ export function initCaptureUi({
   let eqSuspendedConfirmed = false;
   let eqSuspendedKind = '';
   let recorderEnabled = getState().settings.recordingEnabled !== false;
-  let recorderShutdown = null;
-  const recorderAutoStopAttempted = new Set();
-  let recorderInstallCancelAttempted = false;
   const askConfirmation = confirmImpl || ((message) => globalThis.confirm?.(message));
   const unsubscribers = [];
 
@@ -269,7 +286,22 @@ export function initCaptureUi({
     }
   }
 
-  function viewForCurrent() {
+  // A poll may discover the job before its POST returns. Show and count
+  // each start once, including registrations that have no server ID yet.
+  function jobsForView() {
+    if (!starts.size) return jobs;
+    const active = activeRecordings(jobs);
+    const pending = [...starts.values()]
+      .filter(({ mediaId }) => !mediaId || !active.some((job) => job.media_id === mediaId))
+      .map(({ item, kind, cancelled, startedAt }) => ({
+        id: 'pending:' + item.id, item_id: item.id, title: item.title, kind,
+        state: cancelled ? 'stopping' : 'preparing', pending: true,
+        elapsed_seconds: (performance.now() - startedAt) / 1000,
+      }));
+    return [...pending, ...jobs];
+  }
+
+  function viewForCurrent(visibleJobs = jobsForView()) {
     const item = currentItem();
     let capability = mediaAction(item);
     const unplayable = Boolean(item?.id && item.id === unplayableItemId);
@@ -278,19 +310,17 @@ export function initCaptureUi({
     }
     const finite = observedDelivery === 'on-demand';
     const downloadPart = getItemForDownload(item)?.download_part || '';
-    const showTransient = !pendingDownload
-      || (pendingDownload.itemId === item?.id && pendingDownload.part === downloadPart);
+    const starting = starts.has(item?.id);
+    const downloading = pendingDownload?.itemId === item?.id && pendingDownload?.part === downloadPart;
     let view = deriveCaptureView({
-      item, capability, jobs, toolState, transient: showTransient ? transient : null,
+      item, capability, jobs: visibleJobs, toolState, recordingLimit,
+      transient: installation ? 'installing' : (starting || downloading ? 'checking' : null),
       ignoredJobIds, finite, unplayable, downloadPart,
     });
-    const activeRecording = jobs.some(
-      (job) => job.kind?.startsWith('record-') && ACTIVE_JOB_STATES.has(job.state),
-    );
     const relevantActive = jobs.some(
       (job) => captureJobMatches(job, item?.id, downloadPart) && ACTIVE_JOB_STATES.has(job.state),
     );
-    if (!recorderEnabled && capability.startsWith('record-') && !activeRecording) {
+    if (!recorderEnabled && capability.startsWith('record-') && !relevantActive) {
       // A standing hint: on the button's hover and description only.
       view = {
         state: 'unavailable', label: 'Recorder off', action: '', disabled: true,
@@ -300,20 +330,24 @@ export function initCaptureUi({
         secondaryAction: null, secondaryLabel: '',
       };
     }
-    if (actionError?.itemId === (item?.id || '') && actionError.downloadPart === downloadPart
-        && !activeRecording && !relevantActive) {
-      if (actionError.playbackChanged) {
-        return { ...view, status: actionError.message, notice: actionError.message, tone: 'muted' };
+    const controlError = controlErrors.get(view.jobId);
+    if (controlError) return { ...view, status: controlError, notice: controlError, tone: 'danger' };
+    const error = recordingErrors.get(item?.id) || actionError;
+    if (error?.itemId === (item?.id || '') && error.downloadPart === downloadPart
+        && !relevantActive && !starting && !installation && (!capability.startsWith('record-')
+          || (recorderEnabled && activeRecordings(visibleJobs).length < recordingLimit))) {
+      if (error.playbackChanged) {
+        return { ...view, status: error.message, notice: error.message, tone: 'muted' };
       }
       const labels = {
         'open-folder': 'Retry folder', stop: 'Retry stop', cancel: 'Retry cancel',
         'cancel-install': 'Retry cancel', retry: 'Retry',
       };
       view = {
-        state: 'failed', label: labels[actionError.retryAction] || 'Retry',
-        action: actionError.retryAction || 'retry', disabled: false,
-        disabledReason: '', status: actionError.message, notice: actionError.message, tone: 'danger',
-        progress: null, indeterminate: false, jobId: actionError.jobId || '',
+        state: 'failed', label: labels[error.retryAction] || 'Retry',
+        action: error.retryAction || 'retry', disabled: false,
+        disabledReason: '', status: error.message, notice: error.message, tone: 'danger',
+        progress: null, indeterminate: false, jobId: error.jobId || '',
         secondaryAction: null, secondaryLabel: '',
       };
     }
@@ -352,8 +386,10 @@ export function initCaptureUi({
   }
 
   function render() {
-    const view = viewForCurrent();
-    const hasActiveCapture = jobs.some(
+    const visibleJobs = jobsForView();
+    const view = viewForCurrent(visibleJobs);
+    recordingsPanel?.update(activeRecordings(visibleJobs), pendingControls, controlErrors);
+    const hasActiveCapture = visibleJobs.some(
       (job) => job.kind !== 'ffmpeg-install' && ACTIVE_JOB_STATES.has(job.state),
     );
     const browserActive = Boolean(
@@ -376,7 +412,9 @@ export function initCaptureUi({
       || (view.state === 'unavailable' && !isRecorderOff && !view.notice && !hasActiveCapture)
     );
     setProp(elements.primary, 'hidden', hidePrimary);
-    const inactive = busy || view.disabled || !view.action;
+    const controlling = pendingControls.has(view.jobId);
+    const primaryBusy = busy && !['record', 'recordings', 'stop'].includes(view.action);
+    const inactive = controlling || primaryBusy || view.disabled || !view.action;
     // A state that only has a hint (Recorder off, not playing, unavailable,
     // checking) stays focusable and in the tab order, so a keyboard user can
     // reach its hover text and description: aria-disabled only, and a press
@@ -391,13 +429,15 @@ export function initCaptureUi({
       elements.primary, 'aria-label', view.disabledReason ? `${view.label}. ${view.disabledReason}` : view.label,
     );
     setAttr(elements.primary, 'aria-disabled', inactive ? 'true' : 'false');
+    setAttr(elements.primary, 'aria-haspopup', view.action === 'recordings' ? 'dialog' : null);
+    setAttr(elements.primary, 'aria-controls', view.action === 'recordings' ? 'recordings-panel' : null);
 
     setProp(elements.secondary, 'hidden', !view.secondaryAction);
     setData(elements.secondary, 'action', view.secondaryAction || '');
     setText(elements.secondary, view.secondaryLabel || '');
     setProp(elements.secondary, 'title', view.secondaryLabel || '');
     setAttr(elements.secondary, 'aria-label', view.secondaryLabel || 'Secondary capture action');
-    setProp(elements.secondary, 'disabled', busy && view.secondaryAction !== 'cancel-install');
+    setProp(elements.secondary, 'disabled', controlling || (busy && view.secondaryAction !== 'cancel-install'));
 
     // The full sentence is the button's description (aria-describedby); the
     // bar shows only a notice (progress, a result or an error) beside it.
@@ -455,8 +495,8 @@ export function initCaptureUi({
   // and window focus refreshes at once. With nothing running there is nothing
   // to watch, so the background check backs off instead of polling every 3 s.
   function nextPollDelay(active) {
-    if (active) return document.visibilityState === 'hidden' ? 5000 : 750;
-    if (busy || transient || pendingDownload || recorderShutdown) return 3000;
+    if (active || starts.size) return document.visibilityState === 'hidden' ? 5000 : 750;
+    if (busy || cancelledStarts.size) return 3000;
     return 15000;
   }
 
@@ -467,64 +507,61 @@ export function initCaptureUi({
 
   function loadToolStatus() {
     if (!toolStatusRequest) {
-      toolStatusRequest = getFfmpegStatus({ fetchImpl }).finally(() => {
+      toolStatusRequest = getFfmpegStatus({ fetchImpl, signal: AbortSignal.timeout(8000) }).finally(() => {
         toolStatusRequest = null;
       });
     }
     return toolStatusRequest;
   }
 
-  function stopRecorderWork() {
-    if (recorderShutdown || recorderEnabled || stopped) return recorderShutdown;
-    const operations = jobs.flatMap((job) => {
-      if (!job.kind?.startsWith('record-')) return [];
-      if (recorderAutoStopAttempted.has(job.id)) return [];
-      if (job.state === 'running') {
-        recorderAutoStopAttempted.add(job.id);
-        return [stopRecording(job.id, { fetchImpl })];
-      }
-      if (['queued', 'preparing'].includes(job.state)) {
-        recorderAutoStopAttempted.add(job.id);
-        return [cancelRecordingPreparation(job.id, { fetchImpl })];
-      }
-      return [];
-    });
-    if (toolState === 'installing' && !recorderInstallCancelAttempted) {
-      recorderInstallCancelAttempted = true;
-      operations.push(cancelFfmpegInstall({ fetchImpl }));
+  async function finishRecording(job) {
+    if (job.state === 'running') return stopRecording(job.id, { fetchImpl });
+    try {
+      return await cancelRecordingPreparation(job.id, { fetchImpl });
+    } catch (error) {
+      // The encoder reached running between the last poll and Cancel.
+      if (error.code !== 'INVALID_JOB_STATE') throw error;
+      return stopRecording(job.id, { fetchImpl });
     }
-    if (!operations.length) return null;
-    recorderShutdown = Promise.allSettled(operations).finally(() => {
-      recorderShutdown = null;
-      if (!stopped) refresh();
-    });
-    return recorderShutdown;
   }
 
   async function refresh() {
+    if (stopped) return;
     window.clearTimeout(timer);
     const version = ++refreshVersion;
     try {
       const item = currentItem();
       const needsTool = recorderEnabled && toolState == null
         && mediaAction(item).startsWith('record-');
-      const requests = [listCaptureJobs({ fetchImpl })];
-      if (needsTool || toolState === 'installing') requests.push(loadToolStatus());
-      const values = await Promise.all(requests);
+      if (needsTool || toolState === 'installing') {
+        void loadToolStatus().then((status) => {
+          if (stopped) return;
+          toolState = status.state;
+          render();
+        }).catch(() => {});
+      }
+      const data = await getCaptureJobs({ fetchImpl });
       if (stopped || version !== refreshVersion) return;
-      jobs = values[0];
-      if (values[1]) toolState = values[1].state;
+      jobs = data?.jobs || [];
+      if (Number.isInteger(data?.recording_limit) && data.recording_limit > 0) recordingLimit = data.recording_limit;
       const presentIds = new Set(jobs.map((job) => job.id));
       ignoredJobIds = new Set([...ignoredJobIds].filter((id) => presentIds.has(id)));
-      for (const jobId of recorderAutoStopAttempted) {
-        if (!presentIds.has(jobId)) recorderAutoStopAttempted.delete(jobId);
-      }
       for (const jobId of jobContentRatings.keys()) {
         if (!presentIds.has(jobId)) jobContentRatings.delete(jobId);
       }
       if (actionError && !actionError.playbackChanged
           && jobs.some((job) => captureJobMatches(job, actionError.itemId, actionError.downloadPart))) actionError = null;
-      stopRecorderWork();
+      for (const job of activeRecordings(jobs)) recordingErrors.delete(job.item_id);
+      for (const id of controlErrors.keys()) {
+        if (!jobs.some((job) => job.id === id && ['queued', 'preparing', 'running'].includes(job.state))) {
+          controlErrors.delete(id);
+        }
+      }
+      for (const [mediaId, expires] of cancelledStarts) {
+        const job = jobs.find((candidate) => candidate.media_id === mediaId && candidate.kind.startsWith('record-'));
+        if (job || expires <= performance.now()) cancelledStarts.delete(mediaId);
+        if (job) void controlRecording(job.id);
+      }
       render();
       const active = jobs.some((job) => ACTIVE_JOB_STATES.has(job.state)) || toolState === 'installing';
       schedule(nextPollDelay(active));
@@ -535,15 +572,65 @@ export function initCaptureUi({
     }
   }
 
-  function rememberStarted(job, item = null) {
-    if (job?.id) {
+  function rememberJob(job, item = null) {
+    if (!job?.id) return;
+    const existing = jobs.find((candidate) => candidate.id === job.id);
+    // A poll can see a newer state before the original POST reply arrives.
+    if (!existing || (existing.updated_at ?? 0) <= (job.updated_at ?? 0)) {
       jobs = [job, ...jobs.filter((candidate) => candidate.id !== job.id)];
-      if (item?.content_rating) jobContentRatings.set(job.id, item.content_rating);
     }
-    transient = null;
-    actionError = null;
+    if (item?.content_rating) jobContentRatings.set(job.id, item.content_rating);
+  }
+
+  async function controlRecording(id) {
+    if (id.startsWith('pending:')) {
+      abortStarts(({ item }) => item.id === id.slice('pending:'.length));
+      render();
+      return;
+    }
+    const job = jobs.find((candidate) => candidate.id === id);
+    if (!job || pendingControls.has(id)) return;
+    if (!['queued', 'preparing', 'running'].includes(job.state)) return;
+    pendingControls.add(id);
+    controlErrors.delete(id);
     render();
-    refresh();
+    try {
+      rememberJob(await finishRecording(job));
+    } catch (error) {
+      controlErrors.set(id, error.message || 'Could not stop recording. Please try again.');
+    } finally {
+      pendingControls.delete(id);
+      if (!stopped) { render(); refresh(); }
+    }
+  }
+
+  // Installation is shared. Changing stations never cancels a different
+  // item's registration or replaces its wait for the tool.
+  async function ensureRecorder(status) {
+    if (status.state === 'ready') return;
+    if (!installation) {
+      installWait = new AbortController();
+      const options = { fetchImpl, signal: installWait.signal };
+      installation = (async () => {
+        if (status.state === 'installing') return waitForFfmpeg(options);
+        const runtime = await getRuntimeStatus(options);
+        options.signal.throwIfAborted();
+        const destination = runtime.portable_writable ? 'portable' : 'LocalAppData';
+        if (!askConfirmation(installConfirmation(destination))) {
+          throw new Error('Recording needs FFmpeg. Install it from Settings to continue.');
+        }
+        return installFfmpegAndResume(destination, null, options);
+      })().finally(() => {
+        installWait = null;
+        installation = null;
+      });
+      render();
+    }
+    const installed = await installation;
+    toolState = installed.state;
+    if (installed.state !== 'ready') {
+      throw new Error(installed.actionable_reason || installed.error?.message || 'FFmpeg installation did not complete.');
+    }
   }
 
   async function startNewCapture() {
@@ -558,14 +645,13 @@ export function initCaptureUi({
     actionError = null;
     if (capability === 'download') {
       pendingDownload = { itemId: item.id, part: downloadItem.download_part || '' };
-      transient = 'checking';
       render();
       const job = await startItemDownload(downloadItem, { fetchImpl });
       if (!isContentAllowed(item, getState().settings)) {
         if (job?.id) await cancelDownload(job.id, { fetchImpl }).catch(() => {});
         throw new DOMException('The pending download was cancelled by the content setting.', 'AbortError');
       }
-      rememberStarted(job, item);
+      rememberJob(job, item);
       return;
     }
     if (!capability.startsWith('record-') || !target.stream_url) throw new Error('Capture is unavailable for this item.');
@@ -573,20 +659,20 @@ export function initCaptureUi({
     const approved = { ...target, capture_headers: { ...target.capture_headers } };
     const approvedAddress = safeExternalUrl(approved.stream_url);
     const listedAddress = safeExternalUrl(item.stream_url);
-    const attempt = ++actionGeneration;
-    transient = 'checking';
-    render();
-    const status = await loadToolStatus();
-    toolState = status.state;
+    const eqCurve = recordingEqSnapshot(effectiveUiCurve());
+    const quality = getState().settings.recordingQuality;
+    const controller = new AbortController();
     const revalidate = () => {
+      controller.signal.throwIfAborted();
       const latest = currentItem();
-      if (attempt !== actionGeneration || stopped || !recorderEnabled || latest?.__contentHidden === true
-          || !isContentAllowed(item, getState().settings)
-          || (latest && !isContentAllowed(latest, getState().settings))) {
+      if (stopped || !recorderEnabled || !isContentAllowed(approved, getState().settings)
+          || (latest?.id === item.id && latest.__contentHidden === true)) {
         throw new DOMException('The pending recording was cancelled.', 'AbortError');
       }
+      // A different selection does not change the approved stream.
+      if (latest?.id !== item.id) return;
       // While the same station reconnects, its replacement may still be resolving.
-      const sameSource = latest?.id === item.id && safeExternalUrl(latest.stream_url) === listedAddress;
+      const sameSource = safeExternalUrl(latest.stream_url) === listedAddress;
       const currentStream = getState().currentStream || (sameSource ? stream : null);
       const candidate = captureTarget(getItemForDownload(latest), currentStream)?.target;
       // A recordable legacy radio or TV item with unknown delivery is treated as live.
@@ -596,158 +682,134 @@ export function initCaptureUi({
         throw error;
       }
     };
-    const begin = async () => {
-      revalidate();
-      // Include the equalizer curve the listener hears, including unsaved previews.
-      const eqCurve = effectiveUiCurve();
-      const controller = new AbortController();
-      recordingWait = { controller, revalidate };
-      try {
-        const job = await startItemRecording(approved, getState().settings.recordingQuality, {
-          fetchImpl, eqCurve, signal: controller.signal,
-          revalidate() {
-            revalidate();
-            recordingWait = null;
-          },
-        });
-        if (attempt !== actionGeneration || !isContentAllowed(item, getState().settings)) {
-          if (job?.id) await cancelRecordingPreparation(job.id, { fetchImpl }).catch(() => {});
-          throw new DOMException('The pending recording was cancelled by the content setting.', 'AbortError');
-        }
-        rememberStarted(job, item);
-      } finally {
-        recordingWait = null;
-      }
-    };
-    if (status.state === 'ready') {
-      await begin();
-      return;
-    }
-    if (status.state === 'installing') {
-      transient = 'installing';
-      render();
-      installWait = new AbortController();
-      const installed = await waitForFfmpeg({ fetchImpl, signal: installWait.signal });
-      toolState = installed.state;
-      installWait = null;
-      if (installed.state === 'ready') await begin();
-      else throw new Error(installed.actionable_reason || installed.error?.message || 'FFmpeg installation did not complete.');
-      return;
-    }
-    const runtime = await getRuntimeStatus({ fetchImpl });
-    const destination = runtime.portable_writable ? 'portable' : 'LocalAppData';
-    if (!askConfirmation(installConfirmation(destination))) {
-      throw new Error('Recording needs FFmpeg. Install it from Settings to continue.');
-    }
-    transient = 'installing';
+    const attempt = { item: approved, kind: capability, controller, revalidate, startedAt: performance.now() };
+    starts.set(item.id, attempt);
+    recordingErrors.delete(item.id);
     render();
-    installWait = new AbortController();
-    const installed = await installFfmpegAndResume(
-      destination, begin, { fetchImpl, signal: installWait.signal },
-    );
-    installWait = null;
-    toolState = installed.state;
-    if (installed.state !== 'ready') {
-      throw new Error(installed.actionable_reason || installed.error?.message || 'FFmpeg installation did not complete.');
+    try {
+      const status = await waitForPreparation(loadToolStatus(), controller.signal);
+      revalidate();
+      toolState = status.state;
+      await waitForPreparation(ensureRecorder(status), controller.signal);
+      revalidate();
+      const job = await startItemRecording(approved, quality, {
+        fetchImpl, eqCurve, signal: controller.signal,
+        revalidate(mediaId) {
+          revalidate();
+          attempt.mediaId = mediaId;
+        },
+      });
+      rememberJob(job, approved);
+      if (attempt.cancelled && job?.id) await controlRecording(job.id);
+    } catch (error) {
+      if (attempt.cancelled && attempt.mediaId && !isDefinitiveRejection(error)) {
+        // A lost POST reply can still create a job. Match the exact relay
+        // registration on the next polls so an alias cannot stop another job.
+        cancelledStarts.set(attempt.mediaId, performance.now() + 60000);
+      }
+      if (!attempt.cancelled) throw error;
+    } finally {
+      starts.delete(item.id);
+    }
+  }
+
+  function checkPendingStream(itemId) {
+    const attempt = starts.get(itemId);
+    if (!attempt || attempt.mediaId) return;
+    try { attempt.revalidate(); } catch (error) { attempt.controller.abort(error); }
+  }
+
+  function abortStarts(blocked) {
+    for (const attempt of starts.values()) {
+      if (!blocked(attempt)) continue;
+      attempt.cancelled = true;
+      // A submitted request may already own a job. Keep the reply so it
+      // can be stopped by ID, even if policy changed during the POST.
+      if (!attempt.mediaId) attempt.controller.abort();
     }
   }
 
   async function perform(action) {
-    if (!action || (busy && action !== 'cancel-install')) return;
-    const actionItemId = currentItem()?.id || '';
-    const actionDownloadPart = getItemForDownload(currentItem())?.download_part || '';
-    busy = true;
-    render();
+    if (!action || stopped) return;
+    const view = viewForCurrent();
+    if (action === 'recordings') return recordingsPanel?.show(elements.primary);
+    if (action === 'stop' || (action === 'cancel' && jobs.some(
+      (job) => job.id === view.jobId && job.kind.startsWith('record-'),
+    ))) return controlRecording(view.jobId);
+
+    const itemId = currentItem()?.id || '';
+    const downloadPart = getItemForDownload(currentItem())?.download_part || '';
+    const starting = ['record', 'download', 'retry', 'again'].includes(action);
+    const recording = starting && mediaAction(currentItem()).startsWith('record-');
+    if (recording && starts.has(itemId)) return;
+    if (!recording && busy && action !== 'cancel-install') return;
+    if (!recording) busy = true;
     try {
-      const view = viewForCurrent();
-      if (action === 'download' || action === 'record') {
+      if (starting) {
+        if (view.jobId) ignoredJobIds.add(view.jobId);
         await startNewCapture();
-      } else if (action === 'stop') {
-        rememberStarted(await stopRecording(view.jobId, { fetchImpl }));
       } else if (action === 'cancel') {
-        const job = jobs.find((candidate) => candidate.id === view.jobId);
-        const updated = job?.kind?.startsWith('record-')
-          ? await cancelRecordingPreparation(view.jobId, { fetchImpl })
-          : await cancelDownload(view.jobId, { fetchImpl });
-        rememberStarted(updated);
+        render();
+        rememberJob(await cancelDownload(view.jobId, { fetchImpl }));
       } else if (action === 'cancel-install') {
-        actionGeneration++;
         installWait?.abort();
-        installWait = null;
         const status = await cancelFfmpegInstall({ fetchImpl });
         toolState = status.state;
-        transient = null;
         actionError = null;
       } else if (action === 'open-folder') {
+        render();
         await openDownloadsFolder({ fetchImpl });
-      } else if (action === 'retry' || action === 'again') {
-        if (view.jobId) ignoredJobIds.add(view.jobId);
-        transient = null;
-        actionError = null;
-        await startNewCapture();
       }
     } catch (error) {
-      transient = null;
       if (error?.name !== 'AbortError') {
-        const retryAction = ['open-folder', 'stop', 'cancel', 'cancel-install'].includes(action)
-          ? action
-          : 'retry';
-        const playbackChanged = error?.code === 'RECORDING_PLAYBACK_CHANGED';
-        actionError = {
-          itemId: playbackChanged ? currentItem()?.id || '' : actionItemId,
-          downloadPart: playbackChanged
-            ? getItemForDownload(currentItem())?.download_part || ''
-            : actionDownloadPart,
-          playbackChanged,
-          message: error?.message || 'Capture could not start.',
-          retryAction,
-          jobId: viewForCurrent().jobId,
+        const failure = {
+          itemId, downloadPart, playbackChanged: error?.code === 'RECORDING_PLAYBACK_CHANGED',
+          message: error?.code === 'DUPLICATE_ACTIVE_JOB'
+            ? 'This stream is already recording. Open Recordings in the top bar to stop it.'
+            : error?.message || 'Capture could not start.',
+          retryAction: starting ? 'retry' : action, jobId: view.jobId,
         };
+        if (recording) recordingErrors.set(itemId, failure);
+        else actionError = failure;
       }
     } finally {
-      pendingDownload = null;
-      busy = false;
-      render();
-      refresh();
+      if (!recording) {
+        pendingDownload = null;
+        busy = false;
+      }
+      if (!stopped) { render(); refresh(); }
     }
   }
 
-  elements.primary.addEventListener('click', () => {
+  const onPrimaryClick = () => {
     // Inactive but focusable (aria-disabled only): a click, Enter or Space does nothing.
     if (elements.primary.disabled || elements.primary.getAttribute('aria-disabled') === 'true') return;
     perform(elements.primary.dataset.action);
-  });
-  elements.secondary.addEventListener('click', () => perform(elements.secondary.dataset.action));
-  elements.eq.addEventListener('click', () => {
+  };
+  const onSecondaryClick = () => {
+    if (!elements.secondary.hidden && !elements.secondary.disabled) perform(elements.secondary.dataset.action);
+  };
+  const onEqClick = () => {
     const item = currentItem();
     emit('eq-user-gesture', { item });
     emit('eq-open', { item });
-  });
+  };
+  elements.primary.addEventListener('click', onPrimaryClick);
+  elements.secondary.addEventListener('click', onSecondaryClick);
+  elements.eq.addEventListener('click', onEqClick);
   unsubscribers.push(subscribe('content-policy-change', ({ current, currentItem: changedItem } = {}) => {
     if (current === true) return;
-    const hasTrackedExplicitJob = jobs.some((job) => (
-      ACTIVE_JOB_STATES.has(job.state) && jobContentRatings.get(job.id) === 'explicit'
-    ));
-    const changedItemIsExplicit = Boolean(changedItem?.id)
-      && !isContentAllowed(changedItem, false);
-    if (!changedItemIsExplicit && !hasTrackedExplicitJob) return;
-    actionGeneration++;
-    recordingWait?.controller.abort();
-    installWait?.abort();
-    installWait = null;
-    transient = null;
-    actionError = null;
+    abortStarts(({ item }) => !isContentAllowed(item, false));
+    const blockedItem = !isContentAllowed(changedItem, false) ? changedItem?.id : null;
     const blockedJobs = jobs.filter((job) => (
       ACTIVE_JOB_STATES.has(job.state)
-      && (jobContentRatings.get(job.id) === 'explicit' || job.item_id === changedItem?.id)
+      && (jobContentRatings.get(job.id) === 'explicit' || (blockedItem && job.item_id === blockedItem))
     ));
+    render();
+    if (!blockedJobs.length) return;
     Promise.allSettled(blockedJobs.map((job) => {
       if (job.kind?.startsWith('record-')) {
-        if (job.state === 'running') return stopRecording(job.id, { fetchImpl });
-        if (['queued', 'preparing'].includes(job.state)) {
-          return cancelRecordingPreparation(job.id, { fetchImpl });
-        }
-        return Promise.resolve(job);
+        return controlRecording(job.id);
       }
       return cancelDownload(job.id, { fetchImpl });
     })).finally(() => {
@@ -763,6 +825,7 @@ export function initCaptureUi({
   unsubscribers.push(subscribe('media-timeline', ({ itemId, delivery }) => {
     if (itemId !== currentItem()?.id || delivery === observedDelivery) return;
     observedDelivery = delivery;
+    checkPendingStream(itemId);
     render();
   }));
   unsubscribers.push(subscribe('current-item', (nextItem) => {
@@ -771,13 +834,8 @@ export function initCaptureUi({
     actionError = null;
     // Every Play announces its item again: check afresh.
     unplayableItemId = '';
+    checkPendingStream(nextItemId);
     if (nextItemId !== observedItemId) {
-      if (recordingWait) {
-        try { recordingWait.revalidate(); } catch (error) { recordingWait.controller.abort(error); }
-      }
-      installWait?.abort();
-      installWait = null;
-      transient = null;
       observedItemId = nextItemId;
       eqPreview = null;
       resetEqSuspendedState();
@@ -791,16 +849,10 @@ export function initCaptureUi({
     if (next === recorderEnabled) return;
     recorderEnabled = next;
     if (!recorderEnabled) {
-      actionGeneration++;
-      recordingWait?.controller.abort();
+      abortStarts(({ mediaId }) => !mediaId);
       installWait?.abort();
-      installWait = null;
-      transient = null;
+      recordingErrors.clear();
       actionError = null;
-      stopRecorderWork();
-    } else {
-      recorderAutoStopAttempted.clear();
-      recorderInstallCancelAttempted = false;
     }
     render();
   }));
@@ -853,12 +905,15 @@ export function initCaptureUi({
       stopped = true;
       delete elements.primary.dataset.captureUiMounted;
       refreshVersion++;
-      actionGeneration++;
-      recordingWait?.controller.abort();
+      recordingsPanel?.destroy();
+      abortStarts(({ mediaId }) => !mediaId);
       installWait?.abort();
       window.clearTimeout(timer);
       clearEqSuspendedTimer();
       for (const unsubscribe of unsubscribers) unsubscribe();
+      elements.primary.removeEventListener('click', onPrimaryClick);
+      elements.secondary.removeEventListener('click', onSecondaryClick);
+      elements.eq.removeEventListener('click', onEqClick);
       host.removeEventListener?.('focus', onFocus);
       host.removeEventListener?.('resize', onResize);
       document.removeEventListener('visibilitychange', onVisibility);

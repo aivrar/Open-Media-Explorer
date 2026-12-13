@@ -56,3 +56,39 @@ test('recording stop cancel status and direct registered start use fixed routes'
     '/api/v1/jobs/job_record_1234567890/stop', '/api/v1/jobs/job_record_1234567890/cancel',
   ]);
 });
+
+test('concurrent starts isolate EQ snapshots and release only refused registrations', async () => {
+  resetControlSession();
+  const sent = [];
+  const released = [];
+  const fetchImpl = async (path, options) => {
+    if (path === '/api/v1/session') return response(200, { token: 'session' });
+    if (path === '/api/v1/media/register') return response(201, { media_id: JSON.parse(options.body).item_id });
+    if (path.endsWith('/expire')) {
+      released.push(path);
+      return response(200, {});
+    }
+    const body = JSON.parse(options.body);
+    sent.push(body);
+    if (body.media_id === 'accepted') return response(202, { id: 'job_live' });
+    return { status: 409, ok: false, json: async () => ({ ok: false, error: { code: body.media_id } }) };
+  };
+  const eqCurve = { preamp: -1, bands: Array(10).fill(0), q: Array(10).fill(1), bypassed: false };
+  const start = (id) => startItemRecording({
+    id, type: 'radio', delivery: 'live', stream_url: 'https://radio.example/live',
+  }, 'compact', { fetchImpl, eqCurve });
+  const accepted = start('accepted');
+  eqCurve.bands[0] = 2;
+  eqCurve.q[0] = 3;
+  await Promise.all([
+    accepted,
+    assert.rejects(start('JOB_LIMIT_REACHED'), { code: 'JOB_LIMIT_REACHED' }),
+    assert.rejects(start('DUPLICATE_ACTIVE_JOB'), { code: 'DUPLICATE_ACTIVE_JOB' }),
+  ]);
+  const original = sent.find((body) => body.media_id === 'accepted');
+  assert.equal(original.eq.bands[0], 0);
+  assert.equal(original.eq.q[0], 1);
+  assert.deepEqual(released.sort(), [
+    '/api/v1/media/DUPLICATE_ACTIVE_JOB/expire', '/api/v1/media/JOB_LIMIT_REACHED/expire',
+  ]);
+});
