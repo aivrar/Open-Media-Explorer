@@ -3961,8 +3961,16 @@ function bindControls() {
     const el = getActiveEl();
     if (!mpv && !el) return false;
     if (!force && (!barScrub || barScrub.mpv !== mpv || barScrub.el !== el)) return false;
-    const total = Number(elements.seek.max);
-    const target = playerWaveform?.pointerTarget?.(e, total, force);
+    const total = Number(elements.seek.max) || (!mpv && Number.isFinite(el?.duration) ? el.duration : 0);
+    let target;
+    if (typeof playerWaveform?.pointerTarget === 'function') {
+      target = playerWaveform.pointerTarget(e, total, force);
+    } else {
+      const rect = elements.seek.getBoundingClientRect?.();
+      if (!rect || !(rect.width > 0) || !Number.isFinite(rect.left) || !Number.isFinite(e.clientX) || !(total > 0)) return false;
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      target = Math.max(0, Math.min(interactiveSeekLimit(total), ratio * total));
+    }
     if (target == null) return false;
     if (mpv) {
       if (force) startBarScrub(el, { mpv, id: e.pointerId });
@@ -4072,7 +4080,7 @@ function bindControls() {
     if (id != null && e?.pointerId != null && e.pointerId !== id) return;
     if (id != null && e?.type === 'change') return;
     if (waveformPointerId !== null && e?.type === 'pointerup' && Number.isFinite(e.clientX)) seekWaveformPointer(e);
-    const cancelled = e?.type === 'pointercancel' || e?.type === 'lostpointercapture' || e?.type === 'blur';
+    const cancelled = e?.type === 'pointercancel' || e?.type === 'blur';
     finishBarScrub(!cancelled);
     releaseWaveformPointer();
     if (browserSeeking) {

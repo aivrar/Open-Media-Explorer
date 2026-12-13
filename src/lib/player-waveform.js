@@ -716,9 +716,10 @@ export function createPlayerWaveform({
     const x = event.clientX;
     if (!(rect?.width > 0) || !Number.isFinite(rect.left) || !Number.isFinite(x)
         || !Number.isFinite(total) || !(total > 0)) return null;
-    if (start) drag = { x, y: event.clientY, fine: false };
+    const y = Number.isFinite(event.clientY) ? event.clientY : null;
+    if (start) drag = { x, y, fine: false };
     if (!drag) return null;
-    const distance = Math.abs(event.clientY - drag.y);
+    const distance = y != null && drag.y != null ? Math.abs(y - drag.y) : 0;
     const gear = distance >= 120 ? 20 : distance >= 60 ? 5 : 1;
     if (gear > 1) drag.fine = true;
     const ratio = (x - rect.left) / rect.width;
