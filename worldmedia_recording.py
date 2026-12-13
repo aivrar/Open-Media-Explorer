@@ -416,6 +416,9 @@ class RecordingService:
             raise RecordingError("Recording delivery changed.", code="RECORDING_DELIVERY_CHANGED")
         if registration.delivery == "on-demand":
             raise RecordingError("Finite on-demand originals should be downloaded, not recorded.", code="RECORDING_NOT_LIVE")
+        # FFmpeg reads this root through the relay; it must get the stream
+        # exactly as before, without asking the station for icy metadata.
+        self.registry.mark_capture(media_id)
         status = self.ffmpeg.status()
         if status.state != "ready" or not status.ffmpeg_path or not status.ffprobe_path:
             raise RecordingError(
@@ -444,8 +447,6 @@ class RecordingService:
                 profile=selected_profile,
             )
             self._recording_roots[registration.root_token] = job.id
-        # FFmpeg reads the relay without asking the station for icy metadata.
-        self.registry.mark_capture(media_id)
         controller = RecordingController()
         try:
             self.jobs.attach_controller(job.id, stop=controller.stop, cancel=controller.cancel_requested.set)
