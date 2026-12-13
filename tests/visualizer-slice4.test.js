@@ -352,7 +352,7 @@ test('the slice 4 settings: defaults, checked values, kept by normalizeSettings'
     visualizerOverlays, visualizerOverlayShuffle, visualizerOverlaySet, visualizerOverlayGlow, visualizerDrift,
     visualizerColorTravel, visualizerOverlayStyles, visualizerFolded, visualizerFavouritesAll, visualizerOverlaySetAll,
     visualizerOverlayDensity, visualizerOverlayFavourites, visualizerOverlayPool, visualizerFxFavourites, visualizerFxPool, visualizerFxDensity,
-    visualizerClipMode, visualizerClipStyle, visualizerClipSource, visualizerClipSources, visualizerClipQuery, visualizerClipPool, visualizerClipSaved,
+    visualizerClipMode, visualizerClipStyle, visualizerClipSource, visualizerClipSources, visualizerClipFolder, visualizerClipQuery, visualizerClipPool, visualizerClipSaved,
     visualizerClipHidden, visualizerClipBars, visualizerClipBlend, visualizerClipBlendAmount, visualizerClipFit,
     visualizerClipMask, visualizerClipTransition, visualizerClipLoop, visualizerConductorMode, visualizerConductorLayers,
     visualizer3dOn, visualizer3dSources, visualizer3dStyle, visualizer3dDance, visualizer3dMorph, visualizer3dPool, visualizer3dBars,
@@ -401,6 +401,7 @@ test('the slice 4 settings: defaults, checked values, kept by normalizeSettings'
     'Clip Scenes: off (Scenes only) until chosen',
   );
   assert.deepEqual(visualizerClipSources, ['internet-archive', 'nasa', 'wikimedia'], 'Clip Scenes searches Internet Archive, NASA and Wikimedia');
+  assert.equal(visualizerClipFolder, '', 'Clip Scenes folder filter: All folders until chosen');
   assert.deepEqual([visualizerClipBlend, visualizerClipBlendAmount], ['screen', 70], 'Clip Scenes Blend: Screen at 70 percent');
   assert.equal(visualizerClipFit, 'fill', 'Clip Scenes framing: Fill window');
   assert.deepEqual([visualizerClipMask, visualizerClipTransition, visualizerClipLoop], ['off', 'smooth', 'off'],
