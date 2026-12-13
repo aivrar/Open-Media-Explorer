@@ -3075,8 +3075,10 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 .player-volume > .volume-stepper { width: 30px; }
 .player-bar:is([data-fit="meter"], [data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-meter,
 .player-bar:is([data-fit="time"], [data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-time,
+.player-bar:is([data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-action-label,
 .player-bar:is([data-fit="eq"], [data-fit="stack"]) .player-eq-state,
 .player-bar:is([data-fit="eq"], [data-fit="stack"]) .player-picture-state { display: none; }
+.player-bar:is([data-fit="record"], [data-fit="eq"], [data-fit="stack"]) .player-action,
 .player-bar:is([data-fit="eq"], [data-fit="stack"]) .player-eq { width: 38px; padding: 0; }
 .player-bar:is([data-fit="eq"], [data-fit="stack"]) .player-picture { width: 58px; padding: 0; }
 
