@@ -75,6 +75,7 @@ function page({ scene = 'islamic_stars', tripTimers = null } = {}) {
         win,
         doc: vis.doc,
         createContext: () => ({ gl, mode: 'webgl2' }),
+        shaderRequest: async () => ({ shaders: [] }),
         loopOptions: tripTimers ? {
           ...h.io,
           setTimer(fn, ms) {
@@ -258,21 +259,21 @@ test('the flash budget over the tab\'s whole life: scene changes, closing and op
   assert.ok(most <= FLASH_LIMITS.maxPulsesPerSecond, `at most 3 in any second (${most} from ${at.toFixed(3)} s: ${near}); slow fades logged: ${p.slow.length}`);
 });
 
-test('an outgoing Trip Machine gesture is cancelled on pause, reduced motion, scene change or teardown', async () => {
-  const cases = {
-    pause: (p) => p.session.notice.buttons.decline.dispatchEvent(new Event('click')),
-    pauseDuringDip: (p, queued) => {
-      queued.live = false;
-      queued.fn();
-      assert.equal(p.session.transition.phase, 'out');
-      p.session.notice.buttons.decline.dispatchEvent(new Event('click'));
-      assert.equal(p.session.transition.phase, 'idle');
-    },
-    reducedMotion: (p) => p.motion.set(true),
-    sceneChange: (p) => p.session.sceneList.pick('tunnel'),
-    destroy: (p) => p.session.destroy(),
-  };
-  for (const [name, interrupt] of Object.entries(cases)) {
+const tripInterrupts = {
+  pause: (p) => p.session.notice.buttons.decline.dispatchEvent(new Event('click')),
+  pauseDuringDip: (p, queued) => {
+    queued.live = false;
+    queued.fn();
+    assert.equal(p.session.transition.phase, 'out');
+    p.session.notice.buttons.decline.dispatchEvent(new Event('click'));
+    assert.equal(p.session.transition.phase, 'idle');
+  },
+  reducedMotion: (p) => p.motion.set(true),
+  sceneChange: (p) => p.session.sceneList.pick('tunnel'),
+  destroy: (p) => p.session.destroy(),
+};
+for (const [name, interrupt] of Object.entries(tripInterrupts)) {
+  test(`an outgoing Trip Machine gesture is cancelled on ${name}`, async () => {
     const tripTimers = [];
     const p = page({ scene: 'multibrot', tripTimers });
     await p.open();
@@ -291,8 +292,8 @@ test('an outgoing Trip Machine gesture is cancelled on pause, reduced motion, sc
     } finally {
       p.session.destroy();
     }
-  }
-});
+  });
+}
 
 test('the tab closed and opened again within the second goes on counting the second it closed in (the page keeps one window)', async () => {
   const p = await life();

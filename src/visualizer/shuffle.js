@@ -363,6 +363,16 @@ export function createShuffle({ scenes, random = seededRandom(Date.now()) } = {}
     shown,
     shownLook(id, pick) { if (pick != null) lastLook.set(id, pick); },
     poolOf,
+    setScenes(entries) {
+      scenes = entries;
+      byId.clear();
+      for (const scene of entries) byId.set(scene.id, scene);
+      bag.clear();
+      bagKey = '';
+      for (let i = history.length - 1; i >= 0; i -= 1) {
+        if (!byId.has(history[i])) history.splice(i, 1);
+      }
+    },
     get history() { return history.slice(); },
     get bag() { return [...bag]; },
     stats,

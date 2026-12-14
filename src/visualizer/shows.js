@@ -214,7 +214,7 @@ export const builtinShow = (id) => BUILTIN_BY_ID.get(id) || null;
 /** The Show keys of `current` (any settings object), normalized. */
 export function captureShowSettings(current) {
   const more = normalizeVisualizerExtras(current || {});
-  const picked = {};
+  const picked = { visualizerScene: more.visualizerScene };
   for (const key of SHOW_SETTING_KEYS) picked[key] = more[key];
   return normalizeVisualizerShowSettings(picked);
 }
@@ -288,7 +288,7 @@ export function encodeShowCode(show) {
   const name = normalizeVisualizerShowName(show?.name) || 'My Show';
   const settings = normalizeVisualizerShowSettings(show?.settings);
   const s = {};
-  for (const key of SHOW_SETTING_KEYS) if (!same(settings[key], DEFAULT_SHOW_SETTINGS[key])) s[key] = settings[key];
+  for (const key of Object.keys(settings)) if (!same(settings[key], DEFAULT_SHOW_SETTINGS[key])) s[key] = settings[key];
   return `${SHOW_CODE_PREFIX}${toBase64Url(JSON.stringify({ v: 1, n: name, s }))}`;
 }
 
@@ -315,8 +315,9 @@ export function decodeShowCode(code) {
   if (!name) return fail(SHOWS_TEXT.codeName);
   const s = Object.hasOwn(payload, 's') ? payload.s : null;
   if (!s || typeof s !== 'object' || Array.isArray(s)) return fail(SHOWS_TEXT.codeBroken);
-  const dropped = Object.keys(s).filter((key) => !SHOW_SETTING_KEYS.includes(key));
-  return { ok: true, name, settings: normalizeVisualizerShowSettings(s), dropped };
+  const settings = normalizeVisualizerShowSettings(s);
+  const dropped = Object.keys(s).filter((key) => !Object.hasOwn(settings, key));
+  return { ok: true, name, settings, dropped };
 }
 
 /* ---------------- Choosing the next Show ---------------- */

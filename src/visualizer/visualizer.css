@@ -319,6 +319,9 @@ select.viz-select {
   display: flex;
   gap: 6px;
 }
+.viz-scene-tools + .viz-scene-tools { margin-top: 6px; }
+.viz-scene-tools[hidden] { display: none; }
+.viz-shader-filter { min-width: 0; flex: 1; }
 .viz-scene-search {
   box-sizing: border-box;
   flex: 1 1 auto;

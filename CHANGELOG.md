@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.59 - 2026-12-13
+
+Major Visualizer expansion adding downloadable Visualizer Shader Packs (14 themed packs, 992 WebGL2 `#version 300 es` shaders, 6.12 MB zipped) with full Beat Reactor manipulation, personal `shaders/` folder support, and pack management in both Visualizer Scenes and Settings.
+
+### Visualizer Shader Packs, Beat Reactor & Settings
+- **Shader Packs backend & personal folder (`worldmedia_shaders.py`, `worldmedia_shaders_packs.py`, `worldmedia_server.py`, `worldmedia_models3d_packs.py`):** Added `/api/v1/shaders-packs/*` and `/api/v1/shaders/*` authenticated control routes sharing the GitHub release policy, SHA-256 verification, flat-archive allowlist (`manifest.json`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.glsl`), atomic install/rollback/cancel/remove, and read-only `WorldMediaWindows-data/shaders/` scanning, plus `public/THIRD_PARTY_NOTICES.txt` MIT attribution for `gokayfem/glsl-studies` / `aivrar/glsl-studies`.
+- **WebGL2 Shader Pack runner & Beat Reactor integration (`src/visualizer/shader-pack-runner.js`, `src/visualizer/shader-library.js`, `src/visualizer/scene-renderer.js`, `src/visualizer/scene-switcher.js`, `src/visualizer/scenes.js`, `src/visualizer/index.js`, `src/visualizer/shows.js`, `src/visualizer/shuffle.js`):** Added a universal `#version 300 es` runner supporting both study and Shadertoy uniforms driven by Beat Reactor's monotonic integrated clock, time surge, stillness hold, flash-limited `uOpen` aperture pulses, phrase-synced camera/lighting modes, mouse drift, zoom punch, isolated FX-chain sampling, stale fetch/preload cancellation, and full compatibility with Post-FX, Shader Overlays, 3D Overlays, Clips, Favorites, Shuffle, and custom Shows.
+- **Visualizer Scenes & Settings UI (`src/visualizer/shader-packs-panel.js`, `src/visualizer/scene-list.js`, `src/lib/settings.js`, `src/lib/visualizer-settings.js`, `src/visualizer/visualizer.css`, `src/styles/base.css`):** Added **Get Shader Packs** inside Visualizer Scenes and **Manage Shader Packs** inside Settings (live-synced across both surfaces), searchable pack groups, personal folder Rescan, restart restoration, and clean fallback to Plasma if the active pack is removed.
+
 ## 0.2.58 - 2026-12-13
 
 Feature release adding simultaneous multi-stream live recording (up to 4 concurrent recordings), a per-item player-bar Record button, and a header active-recordings popover with individual Stop and Cancel controls (Issue #10).

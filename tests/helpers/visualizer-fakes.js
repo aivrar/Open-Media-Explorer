@@ -11,6 +11,8 @@ export class FakeGL {
     Object.assign(this, {
       ARRAY_BUFFER: 0x8892, STATIC_DRAW: 0x88e4, FRAMEBUFFER: 0x8d40, FLOAT: 0x1406, TRIANGLE_STRIP: 5,
       VERTEX_SHADER: 0x8b31, FRAGMENT_SHADER: 0x8b30, COMPILE_STATUS: 0x8b81, LINK_STATUS: 0x8b82,
+      ACTIVE_UNIFORMS: 0x8b86, FLOAT: 0x1406, INT: 0x1404, BOOL: 0x8b56,
+      FLOAT_VEC2: 0x8b50, FLOAT_VEC3: 0x8b51, FLOAT_VEC4: 0x8b52, SAMPLER_2D: 0x8b5e, SAMPLER_CUBE: 0x8b60,
       MAX_VIEWPORT_DIMS: 0x0d3a, MAX_RENDERBUFFER_SIZE: 0x84e8, MAX_TEXTURE_SIZE: 0x0d33,
       TEXTURE_2D: 0x0de1, TEXTURE0: 0x84c0, TEXTURE1: 0x84c1, RGBA: 0x1908, UNSIGNED_BYTE: 0x1401, COLOR_ATTACHMENT0: 0x8ce0,
       TEXTURE_MIN_FILTER: 0x2801, TEXTURE_MAG_FILTER: 0x2800, TEXTURE_WRAP_S: 0x2802, TEXTURE_WRAP_T: 0x2803, LINEAR: 0x2601, CLAMP_TO_EDGE: 0x812f, REPEAT: 0x2901,
@@ -62,7 +64,19 @@ export class FakeGL {
   createProgram() { const program = { fragment: '', done: false, checks: 0 }; this.programs.add(program); return program; }
   attachShader(program, shader) { if (shader.type === this.FRAGMENT_SHADER) program.fragment = shader.source; }
   linkProgram() {}
+  getActiveUniforms(program) {
+    const types = { float: this.FLOAT, int: this.INT, bool: this.BOOL, vec2: this.FLOAT_VEC2,
+      vec3: this.FLOAT_VEC3, vec4: this.FLOAT_VEC4, sampler2D: this.SAMPLER_2D, samplerCube: this.SAMPLER_CUBE };
+    const code = program.fragment.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, ' ');
+    return Array.from(code.matchAll(/\buniform\s+(?:(?:lowp|mediump|highp)\s+)?(\w+)\s+([^;]+);/g),
+      ([, type, names]) => names.split(',').map((name) => ({ name: name.trim(), size: 1, type: types[type] }))).flat();
+  }
+  getActiveUniform(program, index) { return program.activeUniforms[index]; }
   getProgramParameter(program, name) {
+    if (name === this.ACTIVE_UNIFORMS) {
+      program.activeUniforms ||= this.getActiveUniforms(program);
+      return program.activeUniforms.length;
+    }
     if (name === COMPLETION_STATUS_KHR) {
       this.statusChecks += 1;
       program.checks += 1;
@@ -120,6 +134,7 @@ export class FakeGL {
   deleteFramebuffer(fb) { this.framebuffers.delete(fb); }
   framebufferTexture2D() {}
   activeTexture(unit) { this.activeUnit = unit; }
+  uniform1iv(at, value) { this.uniforms.set(at.name, Array.from(value)); }
   bindTexture(target, texture) { this.boundTextures.set(this.activeUnit, texture || null); }
   uniform1i(at, v) { this.uniforms.set(at.name, [v]); }
   viewport(x, y, w, h) { this.viewportSize = [w, h]; }

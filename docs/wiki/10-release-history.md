@@ -4,6 +4,18 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.59 (2026-12-13)
+
+**Downloadable Visualizer Shader Packs (14 Packs, 992 WebGL2 Shaders) & Beat Reactor:**
+Install SHA-256-verified MIT-licensed GLSL ES 3.00 shader packs (6.12 MB total
+zipped across 14 themed bundles from `aivrar/glsl-studies` /
+`gokayfem/glsl-studies`) from **Visualizer -> Scenes -> Get Shader Packs** or
+**Settings -> Storage -> Manage Shader Packs**, or add personal `.glsl` shaders
+under `WorldMediaWindows-data/shaders/`. Every shader runs with full **Beat
+Reactor** timing/surge, aperture pulses, camera/lighting changes, view drift,
+zoom punch, Post-FX, Overlays, 3D Models, Clips, Favorites, Shuffle, and Shows.
+[Release notes](../RELEASE_NOTES_0.2.59.md)
+
 ## v0.2.58 (2026-12-13)
 
 **Simultaneous multi-stream live recording (Issue #10):** Record up to 4 live

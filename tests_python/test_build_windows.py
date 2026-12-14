@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -11,6 +12,29 @@ import build_single_exe
 
 
 class PortableBuildTests(unittest.TestCase):
+    def test_portable_launcher_has_both_shader_modules_alongside_it(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / "python.zip"
+            with zipfile.ZipFile(runtime, "w") as bundle:
+                bundle.writestr("pythonw.exe", b"launcher")
+            module_names = ("worldmedia_shaders.py", "worldmedia_shaders_packs.py")
+            for name in module_names:
+                (root / name).write_bytes((build_windows.ROOT / name).read_bytes())
+            frontend, scripts, assets = [root / name for name in ("frontend", "scripts", "assets")]
+            for folder in (frontend, scripts, assets):
+                folder.mkdir()
+            (assets / "embedded").mkdir()
+            (assets / "embedded" / "sitecustomize.py").write_text("# fixture\n", encoding="ascii")
+            stage = root / "portable"
+            with mock.patch.multiple(build_windows, ROOT=root, FRONTEND_DIR=frontend, BROWSER_SCRIPTS_DIR=scripts,
+                                     ASSET_DIR=assets), mock.patch.object(build_windows, "acquire_embedded_python",
+                                     return_value=runtime), mock.patch.object(build_windows, "install_runtime_dependencies"):
+                build_windows.populate_portable_folder(stage)
+            self.assertTrue((stage / "WorldMediaWindows.exe").is_file())
+            for name in module_names:
+                self.assertEqual((stage / name).read_bytes(), (root / name).read_bytes())
+
     def test_build_caches_stay_in_workspace(self) -> None:
         for module in (build_windows, build_single_exe):
             with mock.patch.object(Path, "mkdir", autospec=True) as mkdir:

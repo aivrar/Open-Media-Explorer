@@ -58,6 +58,7 @@ export function createSceneSwitcher({
   timers = {},
 } = {}) {
   let token = 0;
+  let fetchController = null;
   let job = null; // the compile in flight, if any
   let wanted = null; // id last asked for
   let current = null; // id being drawn
@@ -84,6 +85,8 @@ export function createSceneSwitcher({
 
   function invalidateRequest(contextLost = false) {
     token += 1;
+    fetchController?.abort();
+    fetchController = null;
     onInvalidate?.(current);
     if (held) {
       const waiting = held;
@@ -156,6 +159,7 @@ export function createSceneSwitcher({
     const old = stage;
     stage = null;
     stageToken += 1;
+    old.controller?.abort();
     if (old.job) old.job.cancel();
     if (old.program) renderer.discard(old.program);
     stats.stageDropped += 1;
@@ -173,12 +177,14 @@ export function createSceneSwitcher({
     const slot = {
       id: entry.id, job: null, prepared: null, program: null, def: null, ready: false,
     };
+    if (entry.shader) slot.controller = new AbortController();
     stage = slot;
     stats.preloads += 1;
     let loading;
-    try { loading = Promise.resolve(entry.load()); } catch (error) { loading = Promise.reject(error); }
+    try { loading = Promise.resolve(entry.load(slot.controller?.signal)); } catch (error) { loading = Promise.reject(error); }
     loading.then((module) => {
       if (mine !== stageToken || destroyed || suspended) return;
+      slot.controller = null;
       const def = renderer.register(module, entry.id);
       const prepared = renderer.prepare(def, overridesFor(entry, def));
       slot.job = renderer.compile(prepared, (program) => {
@@ -229,9 +235,11 @@ export function createSceneSwitcher({
     inFlight = true;
     tell(SWITCH_STATES.loading, entry.id);
     let loading;
-    try { loading = Promise.resolve(entry.load()); } catch (error) { loading = Promise.reject(error); }
+    if (entry.shader) fetchController = new AbortController();
+    try { loading = Promise.resolve(entry.load(fetchController?.signal)); } catch (error) { loading = Promise.reject(error); }
     loading.then((module) => {
       if (mine !== token || destroyed || suspended) { stats.abandoned += 1; return; }
+      fetchController = null;
       const def = renderer.register(module, entry.id);
       const prepared = renderer.prepare(def, overridesFor(entry, def));
       job = renderer.compile(prepared, (program) => {
@@ -242,6 +250,7 @@ export function createSceneSwitcher({
       }, timers);
     }).catch((error) => {
       if (mine !== token || destroyed) return;
+      fetchController = null;
       fail(entry.id, error, mine);
     });
     return entry.id;
@@ -265,6 +274,7 @@ export function createSceneSwitcher({
       invalidateRequest(true); // a held program went with the context
       // A staged program went with the context.
       if (stage) {
+        stage.controller?.abort();
         if (stage.job) stage.job.cancel();
         stage = null;
         stageToken += 1;

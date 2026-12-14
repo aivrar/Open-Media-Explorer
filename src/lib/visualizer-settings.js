@@ -986,11 +986,17 @@ export const VISUALIZER_SHOW_SETTING_KEYS = Object.freeze(Object.keys(SHOW_FIELD
 
 const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-/** A Show's settings: every key of VISUALIZER_SHOW_SETTING_KEYS, normalized
- *  (a missing one: its default); anything else dropped. */
+// A custom Show may also remember a shader by its stable local ID.
+// Omit this optional field for older Shows so they keep the current scene.
+function shaderSelection(value) {
+  const id = Object.hasOwn(value, 'visualizerScene') ? value.visualizerScene : undefined;
+  return typeof id === 'string' && /^shader_[a-z0-9_]{1,41}$/.test(id) ? { visualizerScene: id } : {};
+}
+
+/** Normalize the standard Show settings and optional shader selection. */
 export function normalizeVisualizerShowSettings(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  const out = {};
+  const out = shaderSelection(source);
   for (const key of VISUALIZER_SHOW_SETTING_KEYS) {
     out[key] = SHOW_FIELD_NORMALIZERS[key](Object.hasOwn(source, key) ? source[key] : undefined);
   }
@@ -1184,6 +1190,7 @@ export function normalizeVisualizerExtras(source = {}) {
   const favourites = visualizerFavouriteFields(value.visualizerFavourites, value.visualizerFavouritesAll);
   const overlaySet = visualizerOverlaySetToSave(mergedVisualizerOverlaySet(value.visualizerOverlaySet, value.visualizerOverlaySetAll));
   return {
+    ...shaderSelection(value),
     visualizerPanelOpen: value.visualizerPanelOpen === true,
     visualizerShuffle: value.visualizerShuffle === true,
     visualizerShufflePool: VISUALIZER_SHUFFLE_POOLS.includes(value.visualizerShufflePool) ? value.visualizerShufflePool : 'all',

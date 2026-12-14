@@ -56,6 +56,7 @@ import loadShaderManager from './vendor/psychedelia/engine/shader-manager.js';
 import loadRegistry from './vendor/psychedelia/effects/registry.js';
 import loadFlightHelpers from './vendor/psychedelia/effects/fractal-flight-common.js';
 import loadLabHelpers from './vendor/psychedelia/effects/fractal-lab-common.js';
+import { createShaderRunner, shaderSources, shaderUniforms } from './shader-pack-runner.js';
 import { applyLinks } from './reactor.js';
 import { applyDrift } from './drift.js';
 import { createSimHost } from './sim-host.js';
@@ -306,7 +307,7 @@ function finishCompile(g, parts, label) {
  */
 export function createSceneRenderer({
   canvas, gl, mode, random = Math.random, capsFor = null, driftFor = null, rateFor = null,
-  viewMotion = undefined, motionHook = null,
+  viewMotion = undefined, motionHook = null, shaderControls = undefined,
 }) {
   let context = gl;
   let quality = null; // the quality drawn now (setQuality), for capsFor
@@ -340,6 +341,7 @@ export function createSceneRenderer({
     getSource: (id) => sim.getSource(id),
   });
   let buffer = null;
+  let shaderTexture = null;
   let parallel; // KHR_parallel_shader_compile, or null; asked once per context
   let scene = null; // { def, prepared, program, links, seed, seedVec, position, locations, drawValues, drift, driftValues, diveKey }
   const view = viewMotion === undefined ? createViewMotion() : viewMotion;
@@ -425,6 +427,27 @@ export function createSceneRenderer({
     const { locations } = scene;
     if (!locations.has(name)) locations.set(name, context.getUniformLocation(scene.program, name));
     return locations.get(name);
+  }
+
+  function emptyShaderTexture() {
+    const g = context;
+    if (shaderTexture) return shaderTexture;
+    shaderTexture = g.createTexture();
+    g.bindTexture(g.TEXTURE_2D, shaderTexture);
+    if (shaderTexture) {
+      g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 1, 1, 0, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.NEAREST);
+    }
+    return shaderTexture;
+  }
+
+  function finishPrepared(g, parts, prepared) {
+    const program = finishCompile(g, parts, prepared.def.name);
+    if (!program || !prepared.def.shaderPack) return program;
+    prepared.shaderUniforms = shaderUniforms(g, program);
+    if (prepared.shaderUniforms) return program;
+    deleteProgram(program);
+    return null;
   }
 
   function set1f(name, value) {
@@ -607,6 +630,10 @@ export function createSceneRenderer({
      *  Psychedelia file, given the registry and the flight helpers) and
      *  return its definition, or null. */
     register(module, id) {
+      // A pack can change on disk. Keep its source out of the static registry.
+      if (typeof module?.shaderPack === 'string' && module.shaderPack) {
+        return { name: id, shaderPack: true, shader: module.shaderPack, params: [] };
+      }
       let def = EffectRegistry.getDefinition(id);
       if (!def && typeof module?.default === 'function') {
         module.default({
@@ -626,6 +653,10 @@ export function createSceneRenderer({
     prepare(def, overrides = null) {
       if (!drawable(def)) throw new SceneError(`Scene ${def?.name} cannot be drawn here.`, 'UNSUPPORTED');
       const values = sceneDefaults(def, overrides);
+      if (def.shaderPack) {
+        if (mode !== 'webgl2') throw new SceneError('Shader Packs require WebGL 2.', 'UNSUPPORTED');
+        return { def, values, sources: shaderSources(def.shader) };
+      }
       if (ownsPasses(def)) {
         if (!sim.support().webgl2) throw new SceneError(`Scene ${def.name} needs WebGL 2.`, 'UNSUPPORTED');
         return {
@@ -643,7 +674,7 @@ export function createSceneRenderer({
       if (!context || host.isContextLost()) return null;
       if (prepared.sim) return SIM_PROGRAM;
       stats.compiles += 1;
-      return finishCompile(context, startCompile(context, prepared.sources), prepared.def.name);
+      return finishPrepared(context, startCompile(context, prepared.sources), prepared);
     },
 
     /**
@@ -709,7 +740,7 @@ export function createSceneRenderer({
           return;
         }
         finished = true;
-        done(finishCompile(g, parts, prepared.def.name));
+        done(finishPrepared(g, parts, prepared));
       };
       timer = setTimer(poll, pollMs);
       return {
@@ -750,6 +781,7 @@ export function createSceneRenderer({
         diveKey: null,
         diveSeed: 0,
       };
+      if (scene.def.shaderPack) scene.runShader = createShaderRunner(g, location, prepared.shaderUniforms, emptyShaderTexture);
       scene.diveSeed = Math.floor(scene.seed * 1000) >>> 0;
       viewNow = NEUTRAL_VIEW;
       baseView = NEUTRAL_VIEW;
@@ -842,6 +874,12 @@ export function createSceneRenderer({
       g.bindFramebuffer(g.FRAMEBUFFER, target);
       g.viewport(0, 0, w, h);
       g.useProgram(program);
+      if (scene.runShader) {
+        lastTime = state.time;
+        scene.runShader(state, viewOf(state, scene.drawValues), w, h, shaderControls);
+        stats.draws += 1;
+        return true;
+      }
       set1f('u_time', state.time);
       set1f('u_unwrapped_time', state.time);
       const resolution = location('u_resolution');
@@ -896,7 +934,7 @@ export function createSceneRenderer({
 
     /** On webglcontextlost: the programs waiting to be deleted went with the
      *  context, so their timer stops (nothing runs while lost). */
-    contextLost() { clearGraveyard(); sim.lost(); },
+    contextLost() { clearGraveyard(); shaderTexture = null; sim.lost(); },
 
     /** After webglcontextrestored: every old object belonged to the lost
      *  context. The scene being drawn went with it (nothing is drawn until a
@@ -909,6 +947,7 @@ export function createSceneRenderer({
       sim.restored();
       parallel = undefined;
       buffer = null;
+      shaderTexture = null;
       limits = contextLimits(context);
       buildQuad();
       const id = scene ? scene.def.name : null;
@@ -942,9 +981,11 @@ export function createSceneRenderer({
       clearGraveyard();
       try { ShaderManager.clearCache(); } catch (_) {}
       try { if (buffer && !host.isContextLost()) g.deleteBuffer(buffer); } catch (_) {}
+      if (shaderTexture && !host.isContextLost()) g.deleteTexture(shaderTexture);
       try { g.getExtension('WEBGL_lose_context')?.loseContext(); } catch (_) {}
       scene = null;
       buffer = null;
+      shaderTexture = null;
       context = null;
     },
   };

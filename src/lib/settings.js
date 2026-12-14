@@ -11,6 +11,7 @@ import { SOURCES } from './sources.js';
 import { openDownloadsFolder } from './download-client.js';
 import { THEME_OPTIONS } from './themes.js';
 import { flushProfileHandoff, saveProfileHandoff, suspendProfileRetries } from './profile-transfer.js';
+import { bindShaderPackSettings } from '../visualizer/shader-packs-panel.js';
 import { bindPackControls } from './packs.js';
 import { bindBackupControls } from './backup.js';
 import { STATION_IMAGES_HINT, bindStationImageControls } from './station-images.js';
@@ -55,7 +56,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.58';
+const VERSION = '0.2.59';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -553,6 +554,15 @@ function buildModal() {
         </section>
         <section>
           <h3>Storage</h3>
+          <div class="row backup-row">
+            <div>
+              <label>Shader Packs</label>
+              <span class="description" data-shader-count role="status">Checking installed shaders...</span>
+              <span class="description">WebGL2 scenes for the Visualizer. Personal .glsl files go in WorldMediaWindows-data/shaders/.</span>
+            </div>
+            <div class="backup-actions" data-shader-actions></div>
+          </div>
+          <div data-shader-manager></div>
           <div class="row backup-row station-images-row" data-station-images>
             <div>
               <label>Station images</label>
@@ -1015,6 +1025,7 @@ function buildModal() {
     }
   });
   bindPackControls(root);
+  const stopShaderPacks = bindShaderPackSettings(root, document);
   bindBackupControls({
     button: root.querySelector('[data-act="create-backup"]'),
     status: root.querySelector('[data-backup-status]'),
@@ -1197,6 +1208,7 @@ function buildModal() {
   function close() {
     if (disposed) return;
     disposed = true;
+    stopShaderPacks();
     updateCheck.destroy();
     precacheControl.destroy();
     window.clearTimeout(ffmpegTimer);

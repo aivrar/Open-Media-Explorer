@@ -1,67 +1,13 @@
 /**
- * The Visualizer tab's content: a canvas that fills the tab, a few small
- * buttons over it that fade away when the mouse rests (hud.js: previous and
- * next scene, shuffle, favourite star, settings), and a collapsible side panel
- * with everything else (the scene list with search, badges and a favourites
- * filter - scene-list.js -, the scene's look, shuffle settings, picture
- * quality, frame rate, brightness, "show measured fps", and the
- * photosensitivity notice again). The panel's state is remembered.
+ * The Visualizer owns the canvas, HUD and controls. Acknowledging the
+ * photosensitivity notice starts the loop and local scene discovery.
+ * The scene switcher loads and compiles one choice and one preload at a
+ * time. All scenes share transitions, limiter, clip blending, overlays,
+ * post effects and adaptive sizing. The musical analysis survives scene
+ * changes, and resets on a new track or a gap in the sound.
  *
- * The first time the tab is opened, a photosensitivity notice comes before
- * anything is loaded or moves (notice.js): until it is accepted nothing is
- * scheduled at all. Shown again from the panel, it pauses the picture behind
- * it the same way. A scene the computer cannot keep up with is
- * drawn at a lower quality and then frame rate until it can (step-down.js),
- * with a note saying so; the saved settings stay as chosen.
- *
- * Every visible change of picture (scene or look, by hand, from the settings
- * or from the shuffle) goes through transition.js: a warped dissolve,
- * cross-fade, or dip to black and back, one at a time (changes
- * asked for meanwhile wait, the latest wins), each charged to the flash
- * limiter's budget (slower when it is full). Never a hard cut, except with
- * reduced motion, while hidden or paused.
- *
- * Shuffle (shuffle.js) changes scene every few bars of the music, prepares
- * the next scene ahead so the change is instant, waits rather than show a
- * blank, and changes only when the flash limiter has room. The music's mood
- * (mood.js) biases the shuffle and the strength of the reaction.
- *
- * Post effects (off by default): Psychedelia's FX passes over the scene
- * (fx-chain.js; also used by Color travel and transitions), chosen by hand from the
- * panel's list or by the FX shuffle (fx-shuffle.js) with the scene or every
- * few bars, with the global beat reactions (fx-reactions.js) as their last
- * pass. Their library is a chunk of its own, loaded the first time effects
- * are switched on. Changes of effects are changes of picture like any other
- * (transition.js). The step-down takes effects off before it lowers quality.
- *
- * Overlays (off by default): Psychedelia's Canvas 2D overlays and our own
- * patterns (overlay-catalog.js), drawn on a canvas over the picture
- * (overlay-layer.js; the compositor lays it on top, no graphics pass), chosen
- * by hand or by the overlay shuffle (overlay-shuffle.js) with each scene. One
- * of them may be blended in (a blend mode, under the effects, masked or tinted
- * by the scene): only then is its canvas uploaded and blended by fx-chain.js.
- * Their hits pass the flash limiter (overlay-layer.js createFlashGate). The
- * step-down takes overlays off after effects, before it lowers quality.
- *
- * Loaded only when the tab is first opened (modes/visualizer.js imports
- * visualizer/visualizer.js dynamically, so it is a separate bundle chunk);
- * each scene is a further chunk of its own, fetched when it is chosen or
- * prepared ahead. mountVisualizer() returns destroy(), which stops every
- * timer and frame, abandons a scene still loading or compiling, drops the
- * sound subscription, removes every listener and gives the WebGL context back.
- * A mount that throws part-way runs the same teardown on what it had made
- * before the error goes on to the caller (nothing is left running).
- *
- * The music's readings (mood.js, tone.js and structure.js)
- * describe one stretch of listening: they start afresh on another station or
- * item and on a resume after a gap in the sound (a pause, a hidden window,
- * mute), never on a change of scene.
- *
- * The scenes move with the music through Psychedelia's Beat Reactor
- * (reactor.js), fed from the app's shared sound signal; every value they get
- * passes the flash limiter (flash-limiter.js). A developer strip with those
- * values can be shown with Ctrl+Shift+D (the `visualizerDebug` setting); it
- * is off by default and costs nothing while off.
+ * Mount and partial-mount failure share teardown. Each controller owns
+ * its requests and GPU resources. Register its cleanup when creating it.
  */
 
 import { TUNER_BACKGROUND_FPS_MAX } from '../lib/tuner-background.js';
@@ -70,6 +16,7 @@ import { createSceneRenderer, createWebglContext, ownsPasses, sceneDefaults } fr
 import { createTripLayer } from './trip-motion.js';
 import { simSupport } from './sim-host.js';
 import { createSceneSwitcher, SWITCH_STATES, WAIT_FOR_FRAME } from './scene-switcher.js';
+import { createShaderLibrary } from './shader-library.js';
 import { createSceneList } from './scene-list.js';
 import { americanText } from './spelling.js';
 import { createReactorBridge } from './reactor.js';
@@ -296,6 +243,7 @@ function buildVisualizer(root, {
   createContext = createWebglContext,
   createRenderer = createSceneRenderer,
   scenes = null,
+  shaderRequest = controlRequest,
   loopOptions = {},
   random = null,
   loadFxLibrary = () => import('./vendor/psychedelia/engine/post-fx-library.js'),
@@ -485,7 +433,7 @@ function buildVisualizer(root, {
   const made = createContext(canvas, { preserveDrawingBuffer: true });
   parts.context = made;
   parts.canvases.push(canvas);
-  if (made) scenes = drawableScenes(scenes, simSupport(made.gl, made.mode));
+  scenes = made ? drawableScenes(scenes, simSupport(made.gl, made.mode)) : scenes.slice();
   // The list's order (by category, then name); previous and next follow it.
   const ordered = orderedScenes(scenes);
   // The outgoing scene's last picture during a cross-fade (empty otherwise).
@@ -570,6 +518,24 @@ function buildVisualizer(root, {
   lookGroup.append(el('span', 'viz-label', { 'aria-hidden': 'true' }, 'Look'), lookPrev, lookName, lookNext);
   lookGroup.hidden = true;
   sceneSection.body.append(sceneGroup, lookGroup);
+  const shaders = createShaderLibrary({
+    request: shaderRequest, el, listen, body: sceneSection.body, mode: made?.mode,
+    scenes, ordered, knownIds, sceneList,
+    onChange(change, updated) {
+      if (updated) {
+        shuffle.setScenes(scenes.filter((entry) => !entry.devOnly));
+        if (switcher?.stagedId?.startsWith('shader_')) forgetNext();
+        poolChanged();
+        trailAt = trail.slice(0, trailAt + 1).filter(entryOf).length - 1;
+        trail = trail.filter(entryOf);
+      }
+      const action = shaders.selectionAfterScan(sceneAsked, switcher, change);
+      if (action === 'fallback') chooseScene(DEFAULT_SCENE);
+      else if (action === 'select') askScene(sceneAsked);
+      else if (action === 'reload' && started) switcher.request(sceneAsked, { reload: true });
+    },
+  });
+  cleanups.push(shaders.destroy);
   // Shuffle.
   const shuffleSection = section('Shuffle', 'shuffle');
   const selectField = (label, className, choices) => {
@@ -1086,6 +1052,12 @@ function buildVisualizer(root, {
   } else {
     try {
       renderer = createRenderer({
+        shaderControls: {
+          get held() { return vj.held; },
+          get moodLock() { return bridge.moodLock; },
+          get swell() { return bridge.swell; },
+          charge: () => bridge.charge(),
+        },
         canvas, gl: made.gl, mode: made.mode, capsFor: (id, q) => simCapsWithExtras(id, q, sceneCaps(id, q), budget.level), driftFor: sceneDrift, rateFor: sceneSimRate,
       });
     } catch (error) {
@@ -1848,6 +1820,7 @@ function buildVisualizer(root, {
             else shuffleLooks.set(id, pick.look);
             shuffle.shownLook(id, pick.look);
           }
+          if (entryOf(id)?.shader) shaders.say('');
           sceneList.setCurrent(id);
           showLook();
           // A favourite picked by hand for this scene comes first; the
@@ -1884,6 +1857,13 @@ function buildVisualizer(root, {
             sceneAsked = current || savedScene;
           }
           stopPreparing();
+          if (entryOf(id)?.shader) {
+            const present = entryOf(current);
+            shaders.say('This shader could not be loaded or compiled. Try another scene or rescan.');
+            sceneAsked = present && current !== id ? current : DEFAULT_SCENE;
+            if (savedScene === id || !present && current) saveScene();
+            if (current && (!present || current === id)) switcher.request(DEFAULT_SCENE);
+          }
           if (current) {
             sceneList.setCurrent(current);
             say(MESSAGES.sceneFailed);
@@ -2507,6 +2487,14 @@ function buildVisualizer(root, {
    *  is loaded or compiled until then. */
   function askScene(id, { manual } = {}) {
     sceneAsked = sceneForChoice(id);
+    if (sceneAsked.startsWith('shader_') && !entryOf(sceneAsked)) {
+      if (shaders.scanned) {
+        shaders.say('This shader is unavailable. Install its pack or rescan your personal shaders.');
+        sceneAsked = DEFAULT_SCENE;
+      } else if (made?.mode === 'webgl2' && switcher?.current && !switcher.busy) {
+        return; // A saved or shared shader choice may still be loading.
+      }
+    }
     if (manual && automaticScene && sceneAsked === switcher?.current) {
       // Reselecting the current scene cancels a shuffle waiting in its dip.
       transition.finishNow({ keepFade: true });
@@ -2656,6 +2644,7 @@ function buildVisualizer(root, {
     notice.hide();
     hud.setActive(!background);
     loop.start();
+    shaders.start();
     if (switcher.wanted !== sceneAsked || !switcher.current) askScene(sceneAsked);
     // Effects: their library is loaded the first time they are on.
     if (fxs.on) {
@@ -2920,6 +2909,10 @@ function buildVisualizer(root, {
     const nextScene = normalizeVisualizerScene(settings?.visualizerScene);
     if (nextScene !== sceneAsked && (!(automaticScene || entryOf(sceneAsked)?.devOnly) || nextScene !== savedScene)) {
       askScene(nextScene);
+      if (shaders.scanned && nextScene.startsWith('shader_') && !entryOf(nextScene)) {
+        saveScene();
+        return;
+      }
     }
     savedScene = nextScene;
     const nextLooks = normalizeVisualizerLooks(settings?.visualizerLooks);
@@ -2961,6 +2954,10 @@ function buildVisualizer(root, {
       fxChain?.contextLost(); // and the effects' framebuffers and programs
       if (fxChain) fxDrawnChanged(); // nothing draws until they are back
       loop.setSuspended(true);
+      if (switcher.wanted?.startsWith('shader_')) {
+        chooseScene(DEFAULT_SCENE);
+        shaders.say('Graphics reset while using a shader. The Visualizer will resume with a built-in scene.');
+      }
       // The overlay sheets held still (no transform, no will-change) until
       // drawing resumes; the next drawn frame moves them again.
       overlayLayer?.move(driftState.bars, 0);
@@ -3121,6 +3118,7 @@ function buildVisualizer(root, {
     get debugStrip() { return debugEl; },
     stepDown,
     sceneList,
+    shaders,
     hud,
     notice,
     mood,

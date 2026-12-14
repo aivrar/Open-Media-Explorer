@@ -433,6 +433,7 @@ export const SCENE_MAX_PIXELS = Object.freeze({
 /** The most pixels scene `id` is drawn with at `quality`, or undefined (the
  *  quality's own budget). */
 export function sceneMaxPixels(id, quality) {
+  if (id?.startsWith('shader_')) return { low: 150000, medium: 300000, high: 600000 }[quality];
   return SCENE_MAX_PIXELS[id]?.[quality];
 }
 
@@ -986,8 +987,23 @@ export function sceneSimRate(id) {
   return sceneById(id)?.simRate ?? null;
 }
 
+/** Pack IDs already fit the saved scene, favourite and Show formats. */
+export function shaderScenes(rows, request, prefix = '/api/v1/shaders/files/') {
+  return rows.filter((row) => typeof row?.id === 'string' && /^shader_[a-z0-9_]{1,41}$/.test(row.id)
+    && typeof row.url === 'string' && row.url.startsWith(prefix) && !row.url.includes('..')
+    && /^(?:[a-z0-9_.-]+(?:%20[a-z0-9_.-]*)*\/){0,4}[a-z0-9_-](?:[a-z0-9_.-]|%20)*\.glsl$/i.test(row.url.slice(prefix.length))
+    && typeof row.title === 'string' && row.title && typeof row.packTitle === 'string'
+    && (prefix === '/api/v1/shaders/files/' ? !row.packId : /^[a-z0-9][a-z0-9-]{0,60}$/.test(row.packId || ''))).map((shader) => ({
+    id: shader.id, name: shader.title, category: 'Shader Packs', shader,
+    cost: 'heavy', mood: 'lively', hue: 'rainbow', character: 'motion',
+    load: async (signal) => ({ shaderPack: await request(shader.url, { signal, responseType: 'text', ownConnection: true }) }),
+  }));
+}
+
 export function orderedScenes(scenes = SCENES) {
-  return [...scenes].sort((a, b) => (a.category || '').localeCompare(b.category || '') || a.name.localeCompare(b.name));
+  return [...scenes].sort((a, b) => (a.category || '').localeCompare(b.category || '')
+    || (a.shader?.packTitle || '').localeCompare(b.shader?.packTitle || '')
+    || a.name.localeCompare(b.name));
 }
 
 export function sceneById(id) {

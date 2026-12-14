@@ -98,6 +98,7 @@ export function normalizePackJob(job) {
   const percent = Math.min(100, finite(job.percent));
   return {
     state,
+    ...(text(job.jobId) ? { jobId: text(job.jobId) } : {}),
     packId: text(job.packId),
     title: text(job.title),
     phase: text(job.phase),
@@ -124,6 +125,7 @@ function normalizePack(pack) {
     folder: text(pack.folder),
     title: text(pack.title) || id,
     description: text(pack.description),
+    preview: Array.isArray(pack.preview) ? pack.preview.map(text).filter(Boolean).slice(0, 8) : [],
     version: text(pack.version),
     count: Number.isInteger(count) && count >= 0 ? count : null,
     bytes: finite(pack.bytes),
@@ -336,7 +338,8 @@ export function createPacksDrawer(base, T, {
     const title = ended.title || titleOf(ended.packId);
     if (ended.state === 'done') {
       setNote(T.done(title));
-      notify({ action: 'installed', packId: ended.packId, folder: folderOf(ended.packId) });
+      notify({ action: 'installed', packId: ended.packId, folder: folderOf(ended.packId),
+        ...(T.sharedJob && ended.jobId ? { jobId: ended.jobId } : {}) });
       loadCatalog();
     } else if (ended.state === 'cancelled') {
       setNote(T.canceled);
@@ -474,7 +477,8 @@ export function createPacksDrawer(base, T, {
       const mineVersion = text(mine?.version);
       const update = Boolean(mine) && pack.updateAvailable && !(mineVersion && pack.version && mineVersion === pack.version);
       out.push({
-        id: pack.id, title: pack.title, description: pack.description, count: pack.count, bytes: pack.bytes, installed: Boolean(mine), update, listed: true,
+        id: pack.id, title: pack.title, description: pack.description, preview: pack.preview, count: pack.count, bytes: pack.bytes, installed: Boolean(mine), update, listed: true,
+        folderInUse: !mine && pack.folderInUse,
       });
     }
     for (const [id, mine] of Object.entries(installedMap || {})) {
@@ -511,8 +515,13 @@ export function createPacksDrawer(base, T, {
     const meta = packMetaText(entry.count, entry.bytes, T.countLabel);
     if (meta) item.append(el('p', 'viz-3d-pack-meta', {}, meta));
     if (entry.description) item.append(el('p', 'viz-3d-pack-desc', { title: entry.description }, shortText(entry.description)));
+    if (T.preview && entry.preview?.length) {
+      item.append(el('p', 'viz-3d-pack-meta', {}, T.preview(entry.preview)));
+    }
+    const folderConflict = entry.folderInUse && T.folderInUse;
+    if (folderConflict) item.append(el('p', 'viz-3d-packs-error', {}, folderConflict));
     const actions = el('div', 'viz-3d-pack-actions');
-    if (!entry.installed) actions.append(actButton('install', entry, T.download, T.downloadTitle(entry.title), blocked));
+    if (!entry.installed) actions.append(actButton('install', entry, T.download, T.downloadTitle(entry.title), blocked || Boolean(folderConflict)));
     else {
       if (entry.update && entry.listed) actions.append(actButton('install', entry, T.update, T.updateTitle(entry.title), blocked));
       actions.append(actButton('remove', entry, T.remove, T.removeTitle(entry.title), blocked));
@@ -565,7 +574,7 @@ export function createPacksDrawer(base, T, {
       cancelButton.disabled = canceling;
     }
     const blocked = running || Boolean(busy);
-    const key = JSON.stringify([blocked, items.map((entry) => [entry.id, entry.title, entry.description, entry.count, entry.bytes, entry.installed, entry.update, entry.listed])]);
+    const key = JSON.stringify([blocked, items]);
     if (key !== shownKey) {
       shownKey = key;
       list.replaceChildren(...items.map((entry) => card(entry, blocked)));
@@ -637,6 +646,17 @@ export function createPacksDrawer(base, T, {
     cancel,
     remove: removePack,
     isOpen: () => opened,
+    // A second drawer (Settings) may have started a job for this library.
+    get revision() { return jobSeq; },
+    syncStatus(data, revision = jobSeq) {
+      if (destroyed || revision !== jobSeq) return false;
+      const map = normalizeInstalled(data?.installed);
+      if (map || data?.job) jobSeq += 1;
+      if (map) installedMap = map;
+      if (data?.job) applyJob(data.job);
+      render();
+      return true;
+    },
     get job() { return job; },
     get polling() { return pollTimer !== null || polling; },
     destroy() {

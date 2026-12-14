@@ -171,6 +171,8 @@ from worldmedia_updates import (
 import worldmedia_routes_browser as routes_browser
 import worldmedia_routes_capture as routes_capture
 import worldmedia_routes_catalog as routes_catalog
+import worldmedia_shaders as shaders
+import worldmedia_shaders_packs as shaders_packs
 import worldmedia_clips as clips
 import worldmedia_clips_packs as clips_packs
 from worldmedia_clips_packs import ClipPackManager, clips_packs_dir
@@ -183,7 +185,11 @@ ROUTE_NOT_HANDLED = object()
 # Control routes by path prefix. Every other /api/v1 route (session, runtime,
 # updates, processor use, profile preferences, media registrations) is answered
 # by WorldMediaHandler._handle_control_api itself.
+LOCAL_LIBRARY_PREFIXES = ("/api/v1/clips/", clips_packs.CLIPS_PACKS_PREFIX)
+SHADER_ROUTE_PREFIXES = (shaders.SHADERS_PREFIX, shaders_packs.SHADERS_PACKS_PREFIX)
 CONTROL_ROUTE_PREFIXES = (
+    (shaders.SHADERS_PREFIX, shaders),
+    (shaders_packs.SHADERS_PACKS_PREFIX, shaders_packs),
     ("/api/v1/browser/", routes_browser),
     ("/api/v1/mpv/", routes_mpv),
     ("/api/v1/computer/", routes_computer),
@@ -219,11 +225,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.58"
+APP_VERSION = "0.2.59"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.58 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.59 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -311,6 +317,9 @@ STATION_IMAGE_SLOTS = threading.BoundedSemaphore(8)
 MODELS3D_DIR = models3d_dir(RUNTIME_PATHS.state_root)
 CLIPS_DIR = clips.clips_dir(RUNTIME_PATHS.state_root)
 CLIP_MEDIA = clips.ClipMedia()
+SHADERS_DIR = shaders.shaders_dir(RUNTIME_PATHS.state_root)
+SHADERS_PACKS_DIR = shaders_packs.shaders_packs_dir(RUNTIME_PATHS.state_root)
+SHADERS_PACKS = shaders_packs.ShaderPackManager(lambda: SHADERS_PACKS_DIR, user_agent=USER_AGENT)
 CLIPS_PACKS_DIR = clips_packs_dir(RUNTIME_PATHS.state_root)
 CLIPS_PACKS = ClipPackManager(lambda: CLIPS_PACKS_DIR, user_agent=USER_AGENT)
 # Hosts whose servers broke when asked for icy metadata; asked again after a while.
@@ -768,6 +777,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
         return max(0.0, deadline - time.monotonic())
 
     CLIP_MEDIA.shutdown()
+    shaders_packs_stopped = SHADERS_PACKS.close(timeout=remaining())
     clips_packs_stopped = CLIPS_PACKS.close(timeout=remaining())
     computer_precache_stopped = COMPUTER_PRECACHE.close(timeout=remaining())
     computer_media_stopped = COMPUTER_MEDIA.shutdown(timeout=remaining())
@@ -815,6 +825,7 @@ def _shutdown_services_locked(deadline: float) -> bool:
         and mpv_manager_stopped
         and updates_stopped
         and models3d_packs_stopped
+        and shaders_packs_stopped
         and clips_packs_stopped
     )
 
@@ -923,6 +934,8 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
         self.send_error(HTTPStatus.METHOD_NOT_ALLOWED)
 
     def do_OPTIONS(self) -> None:
+        if self.path.startswith(SHADER_ROUTE_PREFIXES):
+            return self._dispatch_api("OPTIONS")
         if self.path.startswith("/api/v1/") or self.path == "/api/shutdown":
             return self._send_api_error(ApiError(
                 HTTPStatus.FORBIDDEN,
@@ -980,7 +993,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
 
     def _dispatch_api(self, method: str) -> None:
         parsed = urllib.parse.urlsplit(self.path)
-        if method in {"GET", "HEAD"} and parsed.path.startswith(("/api/v1/clips/", clips_packs.CLIPS_PACKS_PREFIX)):
+        if method in {"GET", "HEAD"} and parsed.path.startswith(LOCAL_LIBRARY_PREFIXES):
             if (self.headers.get_all("Transfer-Encoding") is not None
                     or self.headers.get_all("Content-Length", []) not in ([], ["0"])):
                 self.close_connection = True
@@ -1073,6 +1086,8 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 ),
             )
         if parsed.path == "/api/v1" or parsed.path.startswith("/api/v1/"):
+            if parsed.path.startswith(SHADER_ROUTE_PREFIXES):
+                return self._handle_shader_api(method, parsed.path, parsed.query)
             if method == "GET" and parsed.path in {
                 "/api/v1/computer/library", "/api/v1/computer/book-extras", "/api/v1/clips-packs/catalog",
             }:
@@ -1130,6 +1145,35 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             return None
         return self.send_error(HTTPStatus.NOT_FOUND)
 
+    def _handle_shader_api(self, method: str, path: str, query: str) -> None:
+        prefix = next(prefix for prefix in SHADER_ROUTE_PREFIXES if path.startswith(prefix))
+        routes = _control_routes_for(path)
+        allowed = routes.allowed_methods(path[len(prefix):])
+        has_body = (self.headers.get_all("Transfer-Encoding") is not None
+                    or self.headers.get_all("Content-Length", []) not in ([], ["0"]))
+        if method in {"GET", "HEAD"} and has_body:
+            self.close_connection = True
+        try:
+            validate_control_origin(self.headers, self.server.server_port, required=method in {
+                "POST", "PUT", "PATCH", "DELETE",
+            })
+            validate_token(self.headers, SESSION_TOKEN)
+            if not allowed:
+                raise ApiError(HTTPStatus.NOT_FOUND, "ROUTE_NOT_FOUND", "Control route was not found.")
+            if method not in allowed:
+                return self._send_api_error(ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED",
+                                                     "HTTP method is not supported on this route."), allow=allowed)
+            if method in {"GET", "HEAD"} and has_body:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "BODY_NOT_ALLOWED", "This route does not accept a request body.")
+            if query and path != shaders_packs.SHADERS_PACKS_PREFIX + "catalog":
+                raise ApiError(HTTPStatus.BAD_REQUEST, "QUERY_NOT_ALLOWED", "This route does not accept a query.")
+            if method == "POST":
+                body = validate_mutation(self.headers, self.rfile, self.server.server_port, SESSION_TOKEN, max_bytes=1024)
+                return routes.handle_post(self, _server_module(), path, body)
+            return routes.handle_get(self, _server_module(), path, query)
+        except ApiError as error:
+            return self._send_api_error(error)
+
     def _handle_control_api(self, method: str, path: str, query: str = "") -> None:
         try:
             if path == "/api/v1/session":
@@ -1177,7 +1221,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 raise ApiError(HTTPStatus.NOT_FOUND, "ROUTE_NOT_FOUND", "Control route was not found.")
 
             if method == "POST":
-                max_bytes = 1024 if path.startswith(("/api/v1/clips/", clips_packs.CLIPS_PACKS_PREFIX)) else 64 * 1024
+                max_bytes = 1024 if path.startswith(LOCAL_LIBRARY_PREFIXES) else 64 * 1024
                 body_limit = CATALOG_BODY_LIMITS.get(path, max_bytes)
                 if re.fullmatch(r"/api/v1/assets/[A-Za-z0-9_-]{22,128}/expire", path):
                     body_limit = 4 * 1024
@@ -1260,7 +1304,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
                 raise ApiError(HTTPStatus.NOT_FOUND, "ROUTE_NOT_FOUND", "Control route was not found.")
 
             if method in {"PUT", "PATCH", "DELETE"}:
-                if path.startswith(("/api/v1/clips/", clips_packs.CLIPS_PACKS_PREFIX)):
+                if path.startswith(LOCAL_LIBRARY_PREFIXES):
                     validate_mutation(self.headers, self.rfile, self.server.server_port, SESSION_TOKEN, max_bytes=1024)
                 else:
                     validate_mutation(self.headers, self.rfile, self.server.server_port, SESSION_TOKEN)
@@ -1360,7 +1404,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
         self._send_json(success_envelope(data, getattr(self, "request_id", new_request_id())),
                         status=status, compress=compress)
 
-    def _send_api_error(self, error: ApiError) -> None:
+    def _send_api_error(self, error: ApiError, *, allow=()) -> None:
         # Header/auth/size failures may occur before a request body is read.
         # Closing prevents unread bytes from becoming a second request on the
         # persistent HTTP/1.1 connection.
@@ -1370,13 +1414,19 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
         response_headers = (
             {"Retry-After": str(retry_after)}
             if isinstance(retry_after, int) and 0 <= retry_after <= 24 * 60 * 60
-            else None
+            else {}
         )
+        if allow:
+            response_headers["Allow"] = ", ".join(allow)
         self._send_json(
             error_envelope(error, getattr(self, "request_id", new_request_id())),
             status=HTTPStatus(error.status),
             response_headers=response_headers,
         )
+        if getattr(self, "close_connection", False) and hasattr(self, "connection"):
+            # Send EOF after the flushed reply. Windows can otherwise reset
+            # a socket that closes with unread request bytes, losing the reply.
+            self._abort_relay_response()
 
     def _send_json(
         self,
@@ -1404,7 +1454,7 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
         if gzipped:
             self.send_header("Content-Encoding", "gzip")
         for name, value in (response_headers or {}).items():
-            if name == "Retry-After" and value.isdecimal():
+            if (name == "Retry-After" and value.isdecimal()) or name == "Allow":
                 self.send_header(name, value)
         if self.close_connection:
             self.send_header("Connection", "close")

@@ -108,7 +108,7 @@ def _open_without_links(path: Path) -> int:
 
 @contextmanager
 def _open_regular(path: Path, limit: int):
-    info = path.lstat()
+    info = os.lstat(path)
     if (_is_link(info) or not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit
             or path.resolve(strict=True) != path):
         raise ValueError("Invalid file")
@@ -121,7 +121,7 @@ def _open_regular(path: Path, limit: int):
         if os.name == "nt" and _windows_opened_path(handle) != path:
             raise ValueError("File changed")
         _root(path.parent)
-        current = path.lstat()
+        current = os.lstat(path)
         if _is_link(current) or not os.path.samestat(current, opened):
             raise ValueError("File changed")
         yield handle, opened

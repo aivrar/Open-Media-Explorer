@@ -1,4 +1,4 @@
-Open Media Explorer 0.2.58 - Third-Party Notices
+Open Media Explorer 0.2.59 - Third-Party Notices
 =================================================
 
 This notice is distributed inside the World Media portable folder and is served
@@ -647,6 +647,17 @@ The licence of hls.js and of the Turbo palette above, in full:
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+glsl-studies - MIT
+------------------
+
+Optional downloadable Visualizer Shader Packs
+Upstream https://github.com/gokayfem/glsl-studies
+Fork https://github.com/aivrar/glsl-studies
+Copyright (c) 2026 Gokay Aydogan
+
+Each pack includes the original MIT license and copyright notice in LICENSE
+and additional credits in THIRD_PARTY_NOTICES.md.
 
 Content rights
 --------------

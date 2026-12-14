@@ -14,20 +14,20 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.58 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.58/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.58/WorldMediaWindows-0.2.58-portable.zip)
-&middot; [What's new in v0.2.58](docs/RELEASE_NOTES_0.2.58.md)
+[**Download v0.2.59 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.59/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.59/WorldMediaWindows-0.2.59-portable.zip)
+&middot; [What's new in v0.2.59](docs/RELEASE_NOTES_0.2.59.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.58:** **Simultaneous Multi-Stream Live Recording (Up to 4 Concurrent Streams)**
-> (record up to 4 live IPTV and web radio streams at once with a per-item player-bar **Record**
-> button that regains **Record** on every new stream you open, a red header recording counter and
-> popover with individual **Stop** / **Cancel** controls, collision-safe filenames, per-recording EQ
-> snapshots, and parallel shutdown finalization, Issue #10).
-> See the [v0.2.58 Release Notes](docs/RELEASE_NOTES_0.2.58.md)
+> **New in v0.2.59:** **Downloadable Visualizer Shader Packs (14 Packs, 992 WebGL2 Shaders) + Full Beat Reactor Support**
+> (install up to 992 MIT-licensed GLSL ES 3.00 shaders in just 6.12 MB zipped from **Visualizer -> Scenes -> Get Shader Packs**
+> or **Settings -> Storage -> Manage Shader Packs**, or drop your own `.glsl` shaders in `WorldMediaWindows-data/shaders/`;
+> every shader runs with full **Beat Reactor** timing/surge, aperture pulses, camera/lighting motion, Post-FX, Overlays,
+> 3D Models, Clips, Favorites, Shuffle, and Shows).
+> See the [v0.2.59 Release Notes](docs/RELEASE_NOTES_0.2.59.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

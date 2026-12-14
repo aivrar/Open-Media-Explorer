@@ -35,7 +35,8 @@ export function filterScenes(ordered, query, only = null) {
   const kept = only ? ordered.filter((scene) => only.has(scene.id)) : ordered;
   if (!words.length) return kept.slice();
   return kept.filter((scene) => {
-    const text = `${fold(scene.name)} ${fold(scene.category)} ${fold(scene.cost)}`;
+    const text = [scene.name, scene.category, scene.cost, scene.shader?.packTitle,
+      scene.shader?.slug, scene.shader?.collection, scene.shader?.style].map(fold).join(' ');
     return words.every((word) => text.includes(word));
   });
 }
@@ -85,34 +86,53 @@ export function createSceneList({ doc, scenes, onPick, listen }) {
   });
   const empty = el('p', 'viz-scene-empty', {}, 'No scene matches.');
   empty.hidden = true;
-  panel.append(tools, list, empty);
+  const shaderTools = el('div', 'viz-scene-tools');
+  const packsOnly = el('button', 'viz-seg viz-fav-filter', { type: 'button', 'aria-pressed': 'false' }, 'Shader Packs');
+  const pack = el('select', 'viz-select viz-shader-filter', { 'aria-label': 'Filter shader packs' });
+  shaderTools.append(packsOnly, pack);
+  shaderTools.hidden = true;
+  const filters = el('div', 'viz-scene-filters');
+  filters.append(tools, shaderTools);
+  panel.append(filters, list, empty);
 
   // One group per category, in the order given.
   const groups = [];
   const options = new Map();
   const marks = new Map(); // id -> its star
   const names = new Map(); // id -> its name
-  for (const scene of scenes) {
-    let group = groups[groups.length - 1];
-    if (!group || group.category !== scene.category) {
-      const node = el('div', 'viz-scene-group', { role: 'group', 'aria-label': scene.category || 'Other' });
-      node.append(el('div', 'viz-scene-heading', { 'aria-hidden': 'true' }, scene.category || 'Other'));
-      group = { category: scene.category, node, ids: [] };
-      groups.push(group);
-      list.append(node);
+  function buildOptions() {
+    const previous = pack.value;
+    const titles = new Map();
+    for (const row of scenes) if (row.shader) titles.set(row.shader.packId || 'personal', row.shader.packTitle);
+    shaderTools.hidden = !titles.size;
+    pack.replaceChildren(el('option', '', { value: '' }, 'All packs'),
+      ...[...titles].map(([id, title]) => el('option', '', { value: id }, title)));
+    pack.value = titles.has(previous) ? previous : '';
+    if (!titles.size) packsOnly.setAttribute('aria-pressed', 'false');
+    for (const scene of scenes) {
+      const category = scene.shader ? 'Shader Packs / ' + scene.shader.packTitle : scene.category;
+      let group = groups[groups.length - 1];
+      if (!group || group.category !== category) {
+        const node = el('div', 'viz-scene-group', { role: 'group', 'aria-label': category || 'Other' });
+        node.append(el('div', 'viz-scene-heading', { 'aria-hidden': 'true' }, category || 'Other'));
+        group = { category, node, ids: [] };
+        groups.push(group);
+        list.append(node);
+      }
+      const option = el('div', 'viz-scene-option', {
+        role: 'option', id: `viz-scene-${scene.id}`, 'data-scene': scene.id, 'aria-selected': 'false',
+      });
+      const star = el('span', 'viz-scene-star', { 'aria-hidden': 'true' }, STAR);
+      star.hidden = true;
+      option.append(el('span', 'viz-scene-option-name', {}, scene.name), badge(scene.cost), star);
+      marks.set(scene.id, star);
+      names.set(scene.id, scene.name);
+      group.node.append(option);
+      group.ids.push(scene.id);
+      options.set(scene.id, option);
     }
-    const option = el('div', 'viz-scene-option', {
-      role: 'option', id: `viz-scene-${scene.id}`, 'data-scene': scene.id, 'aria-selected': 'false',
-    });
-    const star = el('span', 'viz-scene-star', { 'aria-hidden': 'true' }, STAR);
-    star.hidden = true;
-    option.append(el('span', 'viz-scene-option-name', {}, scene.name), badge(scene.cost), star);
-    marks.set(scene.id, star);
-    names.set(scene.id, scene.name);
-    group.node.append(option);
-    group.ids.push(scene.id);
-    options.set(scene.id, option);
   }
+  buildOptions();
 
   let current = null;
   let shown = scenes.slice();
@@ -140,7 +160,10 @@ export function createSceneList({ doc, scenes, onPick, listen }) {
     const before = shown[active];
     if (before) options.get(before.id).classList.remove('viz-active');
     active = -1;
-    shown = filterScenes(scenes, search.value, onlyStarred ? starred : null);
+    const source = packsOnly.getAttribute('aria-pressed') === 'true'
+      ? scenes.filter((row) => row.shader && (!pack.value || (row.shader.packId || 'personal') === pack.value))
+      : scenes;
+    shown = filterScenes(source, search.value, onlyStarred ? starred : null);
     const visible = new Set(shown.map((scene) => scene.id));
     for (const [id, node] of options) node.hidden = !visible.has(id);
     for (const group of groups) group.node.hidden = !group.ids.some((id) => visible.has(id));
@@ -177,6 +200,16 @@ export function createSceneList({ doc, scenes, onPick, listen }) {
     if (event.key === 'ArrowDown') { event.preventDefault?.(); open(); }
   });
   listen(search, 'input', applyFilter);
+  listen(packsOnly, 'click', () => {
+    const enabled = packsOnly.getAttribute('aria-pressed') !== 'true';
+    packsOnly.setAttribute('aria-pressed', String(enabled));
+    if (!enabled) pack.value = '';
+    applyFilter();
+  });
+  listen(pack, 'change', () => {
+    packsOnly.setAttribute('aria-pressed', 'true');
+    applyFilter();
+  });
   listen(favouritesOnly, 'click', () => {
     onlyStarred = !onlyStarred;
     favouritesOnly.setAttribute('aria-pressed', onlyStarred ? 'true' : 'false');
@@ -226,6 +259,21 @@ export function createSceneList({ doc, scenes, onPick, listen }) {
     search,
     list,
     options,
+    packsOnly,
+    pack,
+    setScenes(entries) {
+      scenes = entries;
+      groups.length = 0;
+      options.clear();
+      marks.clear();
+      names.clear();
+      active = -1;
+      list.replaceChildren();
+      buildOptions();
+      this.setCurrent(current);
+      this.setFavourites(starred);
+      if (panel.hidden) applyFilter();
+    },
     get open() { return !panel.hidden; },
     get shown() { return shown.map((scene) => scene.id); },
     get active() { return shown[active]?.id || null; },

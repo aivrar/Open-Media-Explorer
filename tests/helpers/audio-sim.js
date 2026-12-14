@@ -5,7 +5,22 @@
  *  Web Audio spec computes them. `gain` plays the media element's volume
  *  (the tap is after it). */
 
-function fftInPlace(re, im) {
+function fftRotations(n) {
+  const stages = [];
+  for (let size = 2; size <= n; size <<= 1) {
+    const step = (-2 * Math.PI) / size;
+    const real = new Float64Array(size >> 1);
+    const imag = new Float64Array(size >> 1);
+    for (let k = 0; k < real.length; k += 1) {
+      real[k] = Math.cos(step * k);
+      imag[k] = Math.sin(step * k);
+    }
+    stages.push({ size, real, imag });
+  }
+  return stages;
+}
+
+function fftInPlace(re, im, rotations) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i += 1) {
     let bit = n >> 1;
@@ -16,14 +31,12 @@ function fftInPlace(re, im) {
       [im[i], im[j]] = [im[j], im[i]];
     }
   }
-  for (let size = 2; size <= n; size <<= 1) {
-    const half = size >> 1;
-    const step = (-2 * Math.PI) / size;
+  for (const { size, real, imag } of rotations) {
+    const half = real.length;
     for (let start = 0; start < n; start += size) {
       for (let k = 0; k < half; k += 1) {
-        const angle = step * k;
-        const wr = Math.cos(angle);
-        const wi = Math.sin(angle);
+        const wr = real[k];
+        const wi = imag[k];
         const a = start + k;
         const b = a + half;
         const tr = re[b] * wr - im[b] * wi;
@@ -102,6 +115,7 @@ export function padTrack() {
 export function simulatedAnalyser({
   track, clock, gain = 1, sampleRate = 48000, fftSize = 2048, minDecibels = -85, maxDecibels = -15,
 }) {
+  const rotations = fftRotations(fftSize);
   const window = new Float32Array(fftSize);
   for (let i = 0; i < fftSize; i += 1) {
     const x = i / fftSize;
@@ -126,7 +140,7 @@ export function simulatedAnalyser({
       at = now;
       for (let i = 0; i < fftSize; i += 1) samples[i] = track(now - (fftSize - i) / sampleRate) * node.gain;
       for (let i = 0; i < fftSize; i += 1) { re[i] = samples[i] * window[i]; im[i] = 0; }
-      fftInPlace(re, im);
+      fftInPlace(re, im, rotations);
       for (let k = 0; k < fftSize / 2; k += 1) {
         const magnitude = Math.hypot(re[k], im[k]) / fftSize;
         db[k] = magnitude > 0 ? 20 * Math.log10(magnitude) : -Infinity;

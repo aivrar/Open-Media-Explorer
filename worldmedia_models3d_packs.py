@@ -53,6 +53,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any, BinaryIO, Callable
 
+import worldmedia_clips as local_files
 import worldmedia_models3d as models3d
 from worldmedia_media import MediaError, ResolvedTarget, SafeConnector
 from worldmedia_security import ApiError
@@ -277,15 +278,12 @@ def read_pack_marker(folder: Path, expected_folder: str) -> dict | None:
     regular file, too large, not JSON, or names another folder."""
     path = Path(folder) / PACK_MARKER_FILENAME
     try:
-        info = os.lstat(path)
-        if _is_link(info) or not stat.S_ISREG(info.st_mode) or info.st_size > MAX_MARKER_BYTES:
-            return None
-        with open(path, "rb") as handle:
+        with local_files._open_regular(path.absolute(), MAX_MARKER_BYTES) as (handle, info):
             raw = handle.read(MAX_MARKER_BYTES + 1)
-        if len(raw) > MAX_MARKER_BYTES:
+        if len(raw) != info.st_size:
             return None
         data = json.loads(raw.decode("utf-8-sig"), parse_constant=_reject_constant)
-    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
+    except (OSError, ValueError, RuntimeError):
         return None
     if not isinstance(data, dict):
         return None
@@ -317,7 +315,7 @@ def _resolved_root(models_dir: Path) -> Path | None:
         return None
 
 
-def _managed_folder(root: Path, name: str) -> dict | None:
+def _managed_folder(root: Path, name: str, *, marker_reader=read_pack_marker) -> dict | None:
     """The marker of ``root/name`` when that is a real folder (no link or
     junction) directly inside ``root`` holding a valid marker for itself."""
     if not valid_pack_folder(name):
@@ -331,10 +329,10 @@ def _managed_folder(root: Path, name: str) -> dict | None:
             return None
     except (OSError, RuntimeError, ValueError):
         return None
-    return read_pack_marker(folder, name)
+    return marker_reader(folder, name)
 
 
-def installed_packs(models_dir: Path) -> list[dict]:
+def installed_packs(models_dir: Path, *, marker_reader=read_pack_marker) -> list[dict]:
     """The packs installed in ``models_dir`` (folders with a valid marker),
     sorted by folder; nothing is created."""
     root = _resolved_root(models_dir)
@@ -349,7 +347,7 @@ def installed_packs(models_dir: Path) -> list[dict]:
     for name in names:
         if name.startswith("."):
             continue
-        marker = _managed_folder(root, name)
+        marker = _managed_folder(root, name, marker_reader=marker_reader)
         if marker is None or marker["id"] in ids:
             continue
         ids.add(marker["id"])
@@ -528,6 +526,11 @@ class PackManager:
 
     dirname: str
     download_prefix: str
+    max_zip_bytes = MAX_PACK_ZIP_BYTES
+    marker_reader = staticmethod(read_pack_marker)
+
+    def managed_folder(self, root, name):
+        return _managed_folder(root, name, marker_reader=self.marker_reader)
 
     def resolved_root(self) -> Path | None:
         return _resolved_root(self.packs_dir())
@@ -540,6 +543,9 @@ class PackManager:
 
     def close_pack_readers(self, folder: str) -> None:
         """Let subclasses close file handles before Windows renames a pack."""
+
+    def _validate_staged_pack(self, pack, count):
+        """Check format-specific agreement with the release catalog."""
 
     def __init__(
         self,
@@ -588,7 +594,7 @@ class PackManager:
     def installed(self) -> list[dict]:
         with self._fs_lock:
             root = self.resolved_root()
-            return installed_packs(root) if root is not None else []
+            return installed_packs(root, marker_reader=self.marker_reader) if root is not None else []
 
     def status(self) -> dict:
         """The job and the installed packs; never touches the network."""
@@ -703,7 +709,7 @@ class PackManager:
         if _is_link(info) or not stat.S_ISDIR(info.st_mode):
             raise ApiError(HTTPStatus.CONFLICT, "PACK_UNSAFE_TARGET",
                            f"{self.dirname}/{pack['folder']} is a link or a file, so the pack cannot be put there.")
-        marker = read_pack_marker(target, pack["folder"])
+        marker = self.managed_folder(root, pack["folder"])
         if marker is None or marker["id"] != pack["id"]:
             raise ApiError(HTTPStatus.CONFLICT, "PACK_FOLDER_IN_USE",
                            f"{self.dirname}/{pack['folder']} already exists and is not managed by this pack.")
@@ -733,7 +739,8 @@ class PackManager:
                 cancel = threading.Event()
                 self._cancel = cancel
                 self._job = _idle_job()
-                self._job.update(state="running", packId=pack["id"], title=pack["title"], phase="downloading",
+                self._job.update(state="running", jobId=secrets.token_hex(12), packId=pack["id"],
+                                 title=pack["title"], phase="downloading",
                                  total=pack["bytes"])
                 thread = threading.Thread(
                     target=self._run_install, args=(dict(pack), cancel), name=f"{self.dirname}-{pack['id']}", daemon=True,
@@ -793,6 +800,7 @@ class PackManager:
                 stage = candidate
                 output.flush()
                 count = self.extract_zip(output, stage, cancel=cancel)
+                self._validate_staged_pack(pack, count)
             with self._fs_lock:
                 if cancel.is_set():
                     raise PackInstallCancelled()
@@ -874,11 +882,11 @@ class PackManager:
                 continue
             if not stat.S_ISDIR(info.st_mode) or _is_link(info):
                 continue
-            if read_pack_marker(path, match[2]) is None:
+            if self.marker_reader(path, match[2]) is None:
                 continue
             if not _same_directory(path, info):
                 continue
-            if match[1] == "old" and not _managed_folder(root, match[2]):
+            if match[1] == "old" and not self.managed_folder(root, match[2]):
                 target = root / match[2]
                 if not os.path.lexists(target):
                     try:
@@ -913,7 +921,7 @@ class PackManager:
             if status != 200:
                 raise PackInstallError("PACK_DOWNLOAD_FAILED", f"GitHub answered HTTP {status} for the pack.")
             declared = _content_length(upstream.response)
-            if declared is not None and declared > MAX_PACK_ZIP_BYTES:
+            if declared is not None and declared > self.max_zip_bytes:
                 raise PackInstallError("PACK_TOO_LARGE", "The pack is larger than the safety limit.")
             total = declared if declared else pack["bytes"]
             self._set_job(total=total)
@@ -921,7 +929,7 @@ class PackManager:
                 if cancel.is_set():
                     raise PackInstallCancelled()
                 downloaded += len(chunk)
-                if downloaded > MAX_PACK_ZIP_BYTES:
+                if downloaded > self.max_zip_bytes:
                     raise PackInstallError("PACK_TOO_LARGE", "The pack is larger than the safety limit.")
                 output.write(chunk)
                 digest.update(chunk)
@@ -979,13 +987,15 @@ class PackManager:
         if _is_link(info) or not stat.S_ISDIR(info.st_mode):
             raise PackInstallError("PACK_UNSAFE_TARGET",
                                    f"{self.dirname}/{folder} is a link or a file, so the pack cannot be put there.")
-        marker = _managed_folder(root, folder)
+        marker = self.managed_folder(root, folder)
         if marker is None or marker["id"] != pack["id"]:
             raise PackInstallError("PACK_FOLDER_IN_USE",
                                    f"{self.dirname}/{folder} already exists and is not managed by this pack.")
         backup = root / f"{_BACKUP_PREFIX}{folder}-{secrets.token_hex(6)}"
         try:
             self.close_pack_readers(folder)
+            if not _same_directory(target, info):
+                raise OSError("Pack directory changed")
             os.rename(target, backup)
         except OSError as error:
             raise PackInstallError("PACK_REPLACE_FAILED",
@@ -998,7 +1008,7 @@ class PackManager:
             except OSError:
                 pass
             raise PackInstallError("PACK_REPLACE_FAILED", "The new pack could not be put in place.") from error
-        if _same_directory(backup, info) and read_pack_marker(backup, folder) == marker:
+        if _same_directory(backup, info) and self.marker_reader(backup, folder) == marker:
             _remove_tree(backup)
 
     # -- remove -----------------------------------------------------------
@@ -1009,29 +1019,33 @@ class PackManager:
         not_installed = ApiError(HTTPStatus.NOT_FOUND, "PACK_NOT_INSTALLED", "That pack is not installed.")
         with self._fs_lock:
             with self._lock:
+                if self._closing.is_set():
+                    raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "PACKS_CLOSING", "The app is closing.")
                 if self._running() and self._job["packId"] == pack_id:
                     raise ApiError(HTTPStatus.CONFLICT, "PACK_BUSY", "That pack is being installed.")
             root = self.resolved_root()
             if root is None:
                 raise not_installed
-            match = next((entry for entry in installed_packs(root) if entry["id"] == pack_id), None)
+            match = next((entry for entry in self.installed() if entry["id"] == pack_id), None)
             if match is None:
                 raise not_installed
             target = root / match["folder"]
-            marker = _managed_folder(root, match["folder"])
-            if marker is None or marker["id"] != pack_id:
-                raise not_installed
             trash = root / f"{_TRASH_PREFIX}{match['folder']}-{secrets.token_hex(6)}"
             try:
                 info = os.lstat(target)
+                marker = self.managed_folder(root, match["folder"])
+                if marker is None or marker["id"] != pack_id:
+                    raise not_installed
                 self.close_pack_readers(match["folder"])
+                if not _same_directory(target, info):
+                    raise OSError("Pack directory changed")
                 os.rename(target, trash)
             except OSError:
                 raise ApiError(HTTPStatus.CONFLICT, "PACK_REMOVE_FAILED",
                                "The pack is in use; close what uses it and try again.", True) from None
-            if _same_directory(trash, info) and read_pack_marker(trash, match["folder"]) == marker:
+            if _same_directory(trash, info) and self.marker_reader(trash, match["folder"]) == marker:
                 _remove_tree(trash)
-            return {"removed": pack_id, "installed": installed_packs(root)}
+            return {"removed": pack_id, "installed": self.installed()}
 
 
 class Model3dPackManager(PackManager):

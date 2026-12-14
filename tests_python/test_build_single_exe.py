@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import unittest
 
 import build_single_exe
@@ -39,6 +40,16 @@ class SingleExeBuildTests(unittest.TestCase):
             build_single_exe.OUTPUT_PATH,
             build_single_exe.ROOT / "dist" / "WorldMediaWindows.exe",
         )
+
+    def test_single_exe_entry_point_imports_both_shader_modules(self) -> None:
+        root = build_single_exe.ROOT
+        self.assertIn(repr(str(root / "worldmedia_native.py")), build_single_exe.render_spec())
+        imports = {}
+        for name in ("worldmedia_native", "worldmedia_server"):
+            tree = ast.parse((root / f"{name}.py").read_bytes())
+            imports[name] = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+        self.assertIn("worldmedia_server", imports["worldmedia_native"])
+        self.assertTrue({"worldmedia_shaders", "worldmedia_shaders_packs"} <= imports["worldmedia_server"])
 
 
 if __name__ == "__main__":

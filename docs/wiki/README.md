@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.58. Learn to install the app, browse ten public sources,
+It covers version 0.2.59. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,15 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.58
+## New in 0.2.16 to 0.2.59
+
+- **Downloadable Visualizer Shader Packs (14 Packs, 992 Shaders) & Beat Reactor (v0.2.59):**
+  Install SHA-256-verified WebGL2 GLSL ES 3.00 shader packs (6.12 MB total
+  zipped) directly from **Visualizer -> Scenes -> Get Shader Packs** or
+  **Settings -> Storage -> Manage Shader Packs**, or drop personal `.glsl` files
+  into `WorldMediaWindows-data/shaders/`. All installed shaders run with full
+  **Beat Reactor** manipulation, Post-FX, Overlays, 3D Models, Clips, Favorites,
+  Shuffle, and custom Shows.
 
 - **Simultaneous Multi-Stream Live Recording (Issue #10) (v0.2.58):**
   Record up to 4 live IPTV and web radio streams at once. The player-bar

@@ -2339,6 +2339,53 @@ button.duration-toggle:focus-visible {
   color: var(--text-mute);
 }
 
+/* Settings can open before the Visualizer chunk and its styles load. */
+[data-shader-manager] .viz-3d-packs-drawer {
+  margin-block: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px;
+  background: var(--bg-elev-1);
+}
+[data-shader-manager] [hidden] { display: none; }
+[data-shader-manager] .viz-3d-packs-head,
+[data-shader-manager] .viz-3d-pack-head,
+[data-shader-manager] .viz-3d-packs-job-row,
+[data-shader-manager] .viz-3d-pack-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+[data-shader-manager] .viz-3d-packs-heading,
+[data-shader-manager] .viz-3d-pack-title {
+  flex: 1 1 8rem;
+  min-width: 0;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-shader-manager] .viz-3d-packs-list {
+  max-height: min(40vh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+[data-shader-manager] .viz-3d-pack-card {
+  padding: 10px;
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-1);
+}
+[data-shader-manager] p { margin: 4px 0; font-size: 12px; color: var(--text-mute); overflow-wrap: anywhere; }
+[data-shader-manager] .viz-3d-packs-error { color: var(--danger); }
+[data-shader-manager] .viz-3d-pack-badge { background: var(--accent-soft); color: var(--text); }
+[data-shader-manager] .viz-3d-packs-progress { flex: 1 1 5rem; height: 6px; background: var(--border); }
+[data-shader-manager] .viz-3d-packs-progress-fill { height: 100%; background: var(--accent); }
+@media (max-width: 400px) {
+  .row:has(> [data-shader-actions]) { flex-wrap: wrap; }
+}
+
 .settings-tabs-shown {
   min-inline-size: 0;
   margin: 12px 0 0;
