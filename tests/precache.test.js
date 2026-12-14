@@ -12,6 +12,7 @@ import {
 import {
   PRECACHE_CACHE_DISABLED_NOTE,
   bindLibraryPrecache,
+  bindToolInstall,
   formatPrecacheStatus,
 } from '../src/lib/settings.js';
 
@@ -797,8 +798,9 @@ test('bindLibraryPrecache keeps completed step pills on cancel, idle refresh, an
   assert.equal(dom.doneArtworkBadge.dataset.state, 'ready');
   assert.equal(dom.doneWaveformsBadge.hidden, false);
   assert.equal(dom.doneWaveformsBadge.dataset.state, 'ready');
-  assert.equal(dom.ffmpegBadge.dataset.state, 'active');
-  assert.equal(dom.ffmpegCheckEl.hasAttribute('hidden'), true);
+  // A repeat check reports progress in the status text without clearing a verified install.
+  assert.equal(dom.ffmpegBadge.dataset.state, 'ready');
+  assert.equal(dom.ffmpegCheckEl.hasAttribute('hidden'), false);
   assert.equal(dom.stepEl.hidden, true);
   assert.equal(dom.statusEl.textContent, 'Checking FFmpeg...');
 
@@ -954,6 +956,7 @@ test('Prepare library reflects detected MPV, resumes an older checkpoint, tracks
   assert.equal(dom.progress.value, 43);
   await control.cancel();
   assert.equal(cancelled, 1);
+  assert.equal(mpvLabelEl.textContent, 'MPV installation cancelled');
   assert.equal(mpvBadge.dataset.state, 'pending');
   assert.equal(mpvCheckEl.hidden, true);
   for (const badge of [dom.doneScanBadge, dom.doneArtworkBadge, dom.doneWaveformsBadge]) {
@@ -980,4 +983,146 @@ test('Prepare library reflects detected MPV, resumes an older checkpoint, tracks
   assert.equal(mpvBadge.dataset.state, 'ready');
   assert.equal(mpvCheckEl.hidden, false);
   reopened.destroy();
+});
+
+test('FFmpeg install and destination remain locked while active or ready, including synthetic clicks', () => {
+  const button = new FakeElement('install', 'button');
+  const destination = new FakeElement('destination', 'select');
+  let calls = 0;
+  const status = { state: 'missing' };
+  const sync = bindToolInstall('FFmpeg', button, destination, () => status, () => calls++);
+  for (const state of ['installing', 'ready']) {
+    status.state = state;
+    sync(true);
+    sync();
+    assert.equal(button.disabled, true);
+    assert.equal(destination.disabled, true);
+    if (state === 'ready') assert.equal(button.textContent, 'FFmpeg installed');
+    button.disabled = false;
+    button.dispatchEvent(new Event('click'));
+    assert.equal(calls, 0);
+  }
+  status.state = 'cancelled';
+  sync();
+  assert.equal(button.textContent, 'Install FFmpeg');
+  assert.equal(destination.disabled, false);
+  button.dispatchEvent(new Event('click'));
+  assert.equal(calls, 1);
+});
+
+test('cancel refreshes both tools and stale job snapshots cannot clear installed checkmarks', async () => {
+  const dom = makePrecacheDom({ withMeta: true });
+  const mpvBadge = new FakeElement('mpv', 'span');
+  const mpvCheckEl = new FakeSvgElement('check');
+  let reads = 0;
+  let mpvReads = 0;
+  const stale = { mpv_ready: false, ffmpeg_ready: false };
+  const ctl = bindLibraryPrecache({
+    ...dom, ...createTimerHarness(), mpvBadge, mpvCheckEl,
+    getFfmpegStatus: async () => { reads++; return { state: 'ready' }; },
+    onMpvChange: () => { mpvReads++; ctl.setMpvStatus({ state: 'ready' }); },
+    startPrecache: async () => ({ ...stale, running: true, phase: 'scanning' }),
+    cancelPrecache: async () => ({ ...stale, phase: 'cancelled', mpv_error: true }),
+    getPrecacheStatus: async () => ({ ...stale, phase: 'idle' }),
+  });
+  ctl.setMpvStatus({ state: 'ready' });
+  await ctl.start();
+  await ctl.cancel();
+  assert.equal(reads, 2);
+  assert.equal(mpvReads, 1);
+  await ctl.refresh();
+  for (const badge of [dom.ffmpegBadge, mpvBadge]) assert.equal(badge.dataset.state, 'ready');
+  for (const check of [dom.ffmpegCheckEl, mpvCheckEl]) assert.equal(check.hidden, false);
+  ctl.setMpvStatus({ state: 'missing' });
+  assert.equal(mpvBadge.dataset.state, 'pending', 'Remove still clears a ready badge');
+  ctl.destroy();
+});
+
+test('cancelling an FFmpeg download rechecks the worker after cancellation', async () => {
+  for (const state of ['ready', 'cancelled']) {
+    const dom = makePrecacheDom({ withMeta: true });
+    const timers = createTimerHarness();
+    let stopped = false;
+    let cleaned = false;
+    const ctl = bindLibraryPrecache({
+      ...dom, ...timers,
+      getFfmpegStatus: async () => ({ state: cleaned ? state : 'installing', cancel_requested: stopped }),
+      cancelFfmpegInstall: async () => { stopped = true; return { state: 'installing', cancel_requested: true }; },
+      startPrecache: async () => assert.fail('cancel must stop before scanning'),
+    });
+    const running = ctl.start();
+    await new Promise(setImmediate);
+    const cancellation = ctl.cancel();
+    await new Promise(setImmediate);
+    assert.equal(dom.startButton.disabled, true, 'retry stays disabled during worker cleanup');
+    cleaned = true;
+    assert.ok(timers.flushNext());
+    await cancellation;
+    await running;
+    assert.equal(dom.ffmpegBadge.dataset.state, state === 'ready' ? 'ready' : 'pending');
+    if (state === 'cancelled') assert.match(dom.ffmpegLabelEl.textContent, /cancelled/);
+    assert.equal(timers.active.size, 0);
+    ctl.destroy();
+  }
+});
+
+test('a ready result while Cancel waits for FFmpeg launch never sends a spurious stop', async () => {
+  const dom = makePrecacheDom({ withMeta: true });
+  let finish;
+  let stops = 0;
+  const ctl = bindLibraryPrecache({
+    ...dom,
+    getFfmpegStatus: async () => ({ state: 'missing' }),
+    startFfmpegInstall: () => new Promise(resolve => { finish = resolve; }),
+    cancelFfmpegInstall: async () => { stops++; },
+  });
+  const running = ctl.start();
+  await Promise.resolve();
+  const cancelling = ctl.cancel();
+  finish({ state: 'ready' });
+  await Promise.all([running, cancelling]);
+  assert.equal(stops, 0);
+  assert.equal(dom.ffmpegBadge.dataset.state, 'ready');
+  assert.equal(dom.statusEl.textContent, 'Library preparation cancelled.');
+  ctl.destroy();
+});
+
+test('a requested cancellation reaches FFmpeg even if Settings closes during launch', async () => {
+  const dom = makePrecacheDom({ withMeta: true });
+  let finish;
+  let stops = 0;
+  const ctl = bindLibraryPrecache({
+    ...dom,
+    getFfmpegStatus: async () => ({ state: 'missing' }),
+    startFfmpegInstall: () => new Promise(resolve => { finish = resolve; }),
+    cancelFfmpegInstall: async () => { stops++; return { state: 'cancelled' }; },
+  });
+  const running = ctl.start();
+  await Promise.resolve();
+  const cancelling = ctl.cancel();
+  ctl.destroy();
+  finish({ state: 'installing' });
+  await Promise.all([running, cancelling]);
+  assert.equal(stops, 1);
+});
+
+test('an FFmpeg activation just before the stop request is a successful library cancellation', async () => {
+  const dom = makePrecacheDom({ withMeta: true });
+  let installed = false;
+  const ctl = bindLibraryPrecache({
+    ...dom, ...createTimerHarness(),
+    getFfmpegStatus: async () => ({ state: installed ? 'ready' : 'installing' }),
+    cancelFfmpegInstall: async () => {
+      installed = true;
+      throw Object.assign(new Error('Already finished'), { code: 'NO_ACTIVE_INSTALL' });
+    },
+  });
+  const running = ctl.start();
+  await new Promise(setImmediate);
+  await ctl.cancel();
+  await running;
+  assert.equal(dom.ffmpegBadge.dataset.state, 'ready');
+  assert.equal(dom.statusEl.textContent, 'Library preparation cancelled.');
+  assert.notEqual(dom.statusEl.dataset.state, 'error');
+  ctl.destroy();
 });

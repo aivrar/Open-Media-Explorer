@@ -12,12 +12,12 @@ import subprocess
 import threading
 import time
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable
 
 from worldmedia_media import MediaError, ResolvedTarget, SafeConnector
-from worldmedia_runtime import RuntimePaths, get_runtime_paths, probe_writable
+from worldmedia_runtime import PORTABLE_STATE_DIR, RuntimePaths, get_runtime_paths, legacy_state_root, probe_writable
 from worldmedia_security import safe_message
 
 
@@ -101,6 +101,9 @@ class ToolStatus:
     managed: bool = False
     actionable_reason: str | None = None
 
+    installing: bool = False
+    cancel_requested: bool = False
+
     def as_data(self) -> dict:
         return {
             "state": self.state,
@@ -113,6 +116,7 @@ class ToolStatus:
             "error": self.error,
             "managed": self.managed,
             "actionable_reason": self.actionable_reason,
+            **({"installing": True, "cancel_requested": self.cancel_requested} if self.installing else {}),
         }
 
 
@@ -214,7 +218,7 @@ def _managed_candidate(root: Path, source: str) -> ToolCandidate | None:
     if manifest.is_file():
         try:
             value = json.loads(manifest.read_text(encoding="utf-8"))
-            relative = value.get("relative_path")
+            relative = value.get("relative_path") if isinstance(value, dict) else None
             if isinstance(relative, str):
                 selected = (root / relative).resolve()
                 selected.relative_to(root.resolve())
@@ -248,10 +252,10 @@ def discovery_candidates(paths: RuntimePaths | None = None) -> list[ToolCandidat
             Path(system_ffprobe or "ffprobe.exe"),
             False,
         ))
-    local_root = selected.state_root / "tools" / "ffmpeg"
-    local = _managed_candidate(local_root, "LocalAppData")
-    if local:
-        candidates.append(local)
+    for base in _local_ffmpeg_bases(selected):
+        local = _managed_candidate(base / "tools" / "ffmpeg", "LocalAppData")
+        if local:
+            candidates.append(local)
     unique: list[ToolCandidate] = []
     seen: set[tuple[str, str]] = set()
     for candidate in candidates:
@@ -367,6 +371,7 @@ def query_release_asset(
     maximum_size: int = ASSET_MAX_BYTES,
     cancel: threading.Event | None = None,
     retries: int = 3,
+    on_upstream: Callable[[object | None], None] | None = None,
 ) -> ReleaseAsset:
     selected = connector or github_connector()
     cancellation = cancel or threading.Event()
@@ -379,10 +384,12 @@ def query_release_asset(
         try:
             upstream = selected.open(
                 GITHUB_RELEASE_API,
-                headers={"User-Agent": "WorldMediaWindows/0.2.59"},
+                headers={"User-Agent": "WorldMediaWindows/0.2.60"},
                 cancel=cancellation,
             )
             try:
+                if on_upstream:
+                    on_upstream(upstream)
                 if upstream.response.status != 200:
                     raise FfmpegError("GitHub release query failed.", code="RELEASE_HTTP_ERROR", retryable=True)
                 total = 0
@@ -392,6 +399,8 @@ def query_release_asset(
                         raise FfmpegError("GitHub release response is too large.", code="INVALID_RELEASE")
                     chunks.append(chunk)
             finally:
+                if on_upstream:
+                    on_upstream(None)
                 upstream.close()
             break
         except InstallCancelled:
@@ -542,18 +551,39 @@ def _atomic_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
     data = json.dumps(value, indent=2, sort_keys=True).encode("utf-8")
-    with temporary.open("xb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, path)
+    try:
+        with temporary.open("xb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
-def managed_root(paths: RuntimePaths, destination: str) -> tuple[Path, str]:
+def _local_ffmpeg_bases(paths: RuntimePaths) -> tuple[Path, ...]:
+    user = legacy_state_root()
+    if user is None or user == paths.state_root:
+        return (paths.state_root,)
+    if paths.state_root == paths.portable_root / PORTABLE_STATE_DIR:
+        return (user, paths.state_root)
+    return (paths.state_root, user)
+
+
+def managed_root(
+    paths: RuntimePaths, destination: str, *, active_binary: Path | None = None,
+) -> tuple[Path, str]:
     if destination == "portable":
         root, source, boundary = paths.tools_root, "portable", paths.portable_root
     elif destination == "LocalAppData":
-        root, source, boundary = paths.state_root / "tools" / "ffmpeg", "LocalAppData", paths.state_root
+        bases = _local_ffmpeg_bases(paths)
+        # Keep an older install addressable at its original location.
+        boundary = next((base for base in bases if active_binary is not None
+                         and active_binary.is_relative_to(base / "tools" / "ffmpeg")), None)
+        if boundary is None:
+            boundary = next((base for base in bases
+                             if _managed_candidate(base / "tools" / "ffmpeg", "LocalAppData")), bases[0])
+        root, source = boundary / "tools" / "ffmpeg", "LocalAppData"
     else:
         raise FfmpegError("Managed FFmpeg destination is invalid.", code="INVALID_DESTINATION")
     current = root
@@ -668,7 +698,7 @@ def download_asset(
         try:
             upstream = selected.open(
                 asset.download_url,
-                headers={"User-Agent": "WorldMediaWindows/0.2.59"},
+                headers={"User-Agent": "WorldMediaWindows/0.2.60"},
                 cancel=cancellation,
             )
             if on_upstream:
@@ -750,6 +780,7 @@ def install_managed(
         minimum_size=minimum_asset_size,
         maximum_size=maximum_asset_size,
         cancel=cancellation,
+        on_upstream=on_upstream,
     )
     if cancellation.is_set():
         raise InstallCancelled("FFmpeg installation was cancelled.")
@@ -823,6 +854,8 @@ def install_managed(
             "asset_id": asset.asset_id,
             "updated_at": time.time(),
         }
+        if cancellation.is_set():
+            raise InstallCancelled("FFmpeg installation was cancelled.")
         _atomic_json(root / "current.json", pointer)
         pointer_switched = True
         installed = ToolCandidate(source, final / "bin" / "ffmpeg.exe", final / "bin" / "ffprobe.exe", True)
@@ -840,17 +873,22 @@ def install_managed(
         )
         return status, installed, manifest
     finally:
-        if workspace.exists():
-            _safe_remove_tree(workspace, root)
-        if staging.exists():
-            _safe_remove_tree(staging, root)
-        if final is not None and final.exists() and not pointer_switched:
-            _safe_remove_tree(final, root)
+        try:
+            try:
+                if workspace.exists():
+                    _safe_remove_tree(workspace, root)
+            finally:
+                if staging.exists():
+                    _safe_remove_tree(staging, root)
+        finally:
+            if final is not None and final.exists() and not pointer_switched:
+                _safe_remove_tree(final, root)
 
 
-def remove_managed(paths: RuntimePaths, destination: str) -> None:
-    root, _source = managed_root(paths, destination)
-    approved = {paths.tools_root.resolve(), (paths.state_root / "tools" / "ffmpeg").resolve()}
+def remove_managed(paths: RuntimePaths, destination: str, *, active_binary: Path | None = None) -> None:
+    root, _source = managed_root(paths, destination, active_binary=active_binary)
+    approved = {paths.tools_root.resolve(), *((base / "tools" / "ffmpeg").resolve()
+                                             for base in _local_ffmpeg_bases(paths))}
     resolved = root.resolve()
     if resolved not in approved:
         raise FfmpegError("Managed FFmpeg root is not approved.", code="UNSAFE_PATH")
@@ -870,51 +908,84 @@ class FfmpegService:
         self.connector = connector or github_connector()
         self.runner = runner
         self._lock = threading.RLock()
+        self._operation_lock = threading.Lock()
+        self._closing = False
         self._cancel = threading.Event()
         self._active_upstream: object | None = None
         self._thread: threading.Thread | None = None
         self._status = ToolStatus(state="checking")
         self._checked_at = 0.0
 
-    def status(self, *, refresh: bool = False) -> ToolStatus:
+    def _get_status(self, *, refresh: bool = False) -> ToolStatus:
         with self._lock:
+            current = self._status
             if self._thread and self._thread.is_alive():
-                return self._status
-            if refresh or time.monotonic() - self._checked_at > 30:
-                self._status, _candidate = discover_toolchain(self.paths, runner=self.runner)
+                return current
+            fresh = time.monotonic() - self._checked_at <= 30
+            if not refresh and current.state != "checking" and fresh:
+                return current
+        discovered, _candidate = discover_toolchain(self.paths, runner=self.runner)
+        with self._lock:
+            # A concurrent install, removal or status check may have published newer data.
+            if self._status is current:
+                self._status = discovered
                 self._checked_at = time.monotonic()
             return self._status
 
-    def start_install(self, destination: str = "portable") -> ToolStatus:
+    def status(self, *, refresh: bool = False) -> ToolStatus:
+        return self._get_status(refresh=refresh)
+
+    def start_install(self, destination: str = "portable", *, force: bool = False) -> ToolStatus:
         managed_root(self.paths, destination)
-        with self._lock:
-            if self._thread and self._thread.is_alive():
-                raise FfmpegError("FFmpeg installation is already active.", code="INSTALL_ACTIVE")
-            self._cancel = threading.Event()
-            self._status = ToolStatus(
-                state="installing",
-                source=destination,
-                progress=0.0,
-                managed=True,
-                actionable_reason="Downloading and verifying the managed FFmpeg GPL build.",
-            )
-            self._thread = threading.Thread(
-                target=self._install_worker,
-                args=(destination,),
-                name="worldmedia-ffmpeg-install",
-                daemon=True,
-            )
-            self._thread.start()
-            return self._status
+        with self._operation_lock:
+            with self._lock:
+                if self._thread and self._thread.is_alive():
+                    raise FfmpegError("FFmpeg installation is already active.", code="INSTALL_ACTIVE")
+            current, _candidate = discover_toolchain(self.paths, runner=self.runner)
+            with self._lock:
+                if self._closing:
+                    raise FfmpegError("FFmpeg installation is unavailable while the app is closing.", code="INSTALL_STOPPED")
+                self._checked_at = time.monotonic()
+                if current.state == "ready" and not force:
+                    self._status = current
+                    return current
+                self._cancel = threading.Event()
+                self._status = (
+                    replace(current, installing=True, progress=0.0)
+                    if current.state == "ready" else ToolStatus(
+                        state="installing",
+                        source=destination,
+                        progress=0.0,
+                        managed=True,
+                        installing=True,
+                        actionable_reason="Downloading and verifying the managed FFmpeg GPL build.",
+                    )
+                )
+                self._thread = threading.Thread(
+                    target=self._install_worker,
+                    args=(destination,),
+                    name="worldmedia-ffmpeg-install",
+                    daemon=True,
+                )
+                try:
+                    self._thread.start()
+                except RuntimeError:
+                    self._thread = None
+                    self._status = current
+                    raise
+                return self._status
 
     def _install_worker(self, destination: str) -> None:
         def update(value: float) -> None:
             with self._lock:
-                self._status.progress = max(0.0, min(1.0, value))
+                self._status = replace(self._status, progress=max(0.0, min(1.0, value)))
 
         def set_upstream(handle: object | None) -> None:
             with self._lock:
                 self._active_upstream = handle
+                cancelled = self._cancel.is_set()
+            if handle is not None and cancelled:
+                getattr(handle, "interrupt", handle.close)()
 
         try:
             status, _candidate, _manifest = install_managed(
@@ -926,66 +997,72 @@ class FfmpegService:
                 progress=update,
                 on_upstream=set_upstream,
             )
+        except Exception as error:
+            # The installer has cleaned up staging. Keep the operation active
+            # until rediscovery completes, without holding the status lock.
+            try:
+                discovered, _candidate = discover_toolchain(self.paths, runner=self.runner)
+            except Exception:
+                discovered = None
             with self._lock:
-                self._status = status
-                self._checked_at = time.monotonic()
-        except InstallCancelled as error:
+                if discovered is not None and discovered.state == "ready":
+                    status = discovered
+                else:
+                    cancelled = isinstance(error, InstallCancelled) or self._cancel.is_set()
+                    if cancelled:
+                        error = InstallCancelled("Installation was cancelled.")
+                    elif not isinstance(error, FfmpegError):
+                        error = FfmpegError(
+                            "The managed FFmpeg installation failed safely before activation.",
+                            code="INSTALL_FAILED", retryable=True,
+                        )
+                    status = ToolStatus(
+                        state="cancelled" if cancelled else "error",
+                        source=destination,
+                        error={"code": error.code, "message": str(error), "retryable": cancelled or error.retryable},
+                        managed=True,
+                        actionable_reason=("Installation was cancelled." if cancelled else
+                                           "Retry the managed installation or select another writable destination."),
+                    )
+                self._finish_install(status)
+        else:
             with self._lock:
-                self._status = ToolStatus(
-                    state="cancelled",
-                    source=destination,
-                    error={"code": error.code, "message": str(error), "retryable": True},
-                    managed=True,
-                    actionable_reason="Installation was cancelled; no working toolchain was replaced.",
-                )
-                self._checked_at = time.monotonic()
-        except FfmpegError as error:
-            with self._lock:
-                self._status = ToolStatus(
-                    state="error",
-                    source=destination,
-                    error={"code": error.code, "message": str(error), "retryable": error.retryable},
-                    managed=True,
-                    actionable_reason="Repair the managed copy or select another writable destination.",
-                )
-                self._checked_at = time.monotonic()
-        except Exception:
-            with self._lock:
-                self._status = ToolStatus(
-                    state="error",
-                    source=destination,
-                    error={
-                        "code": "INSTALL_FAILED",
-                        "message": "The managed FFmpeg installation failed safely before activation.",
-                        "retryable": True,
-                    },
-                    managed=True,
-                    actionable_reason="Retry the managed installation or select another writable destination.",
-                )
-                self._checked_at = time.monotonic()
+                self._finish_install(status)
+
+    def _finish_install(self, status: ToolStatus) -> None:
+        self._active_upstream = None
+        self._status = status
+        self._checked_at = time.monotonic()
+        self._thread = None
 
     def cancel_install(self) -> ToolStatus:
         with self._lock:
-            if not self._thread or not self._thread.is_alive():
+            thread = self._thread
+            if not thread or not thread.is_alive():
                 raise FfmpegError("No FFmpeg installation is active.", code="NO_ACTIVE_INSTALL")
             self._cancel.set()
+            self._status = replace(self._status, cancel_requested=True)
             upstream = self._active_upstream
-            status = self._status
         if upstream is not None:
             try:
-                upstream.close()
+                getattr(upstream, "interrupt", upstream.close)()
             except Exception:
                 pass
-        return status
+        thread.join(timeout=0.25)
+        with self._lock:
+            return self._status
 
     def remove(self, destination: str) -> ToolStatus:
-        with self._lock:
-            if self._thread and self._thread.is_alive():
-                raise FfmpegError("Cannot remove FFmpeg during installation.", code="INSTALL_ACTIVE")
-            remove_managed(self.paths, destination)
-            self._status, _candidate = discover_toolchain(self.paths, runner=self.runner)
-            self._checked_at = time.monotonic()
-            return self._status
+        with self._operation_lock:
+            with self._lock:
+                if self._thread and self._thread.is_alive():
+                    raise FfmpegError("Cannot remove FFmpeg during installation.", code="INSTALL_ACTIVE")
+            current = self.status() if destination == "LocalAppData" else None
+            active = Path(current.ffmpeg_path) if current and current.source == destination and current.ffmpeg_path else None
+            remove_managed(self.paths, destination, active_binary=active)
+            with self._lock:
+                self._status = ToolStatus(state="checking")
+            return self.status(refresh=True)
 
     def wait(self, timeout: float | None = None) -> ToolStatus:
         thread = self._thread
@@ -996,13 +1073,14 @@ class FfmpegService:
     def shutdown(self, timeout: float = 10.0) -> bool:
         """Cancel an active managed install and give its worker time to clean staging."""
         with self._lock:
+            self._closing = True
             thread = self._thread
             upstream = self._active_upstream
             if thread and thread.is_alive():
                 self._cancel.set()
         if upstream is not None:
             try:
-                upstream.close()
+                getattr(upstream, "interrupt", upstream.close)()
             except Exception:
                 pass
         if thread and thread.is_alive():

@@ -1337,6 +1337,39 @@ class DiscoveryTests(TempRuntimeTest):
 
 
 class ManagerTests(TempRuntimeTest):
+    def test_ready_guard_and_failed_replacements_keep_executable(self):
+        manager = MpvManager(self.paths, runner=capable_runner)
+        self.assertEqual(manager.status()["state"], "missing")
+        exe = self.paths.state_root / "tools" / "mpv" / "mpv.exe"
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_bytes(b"existing")
+        mark_managed(exe)
+        with mock.patch("worldmedia_mpv.install_managed") as install:
+            ready = manager.start_install("user")
+            self.assertEqual((ready["state"], ready["source"]), ("ready", "portable"))
+            self.assertEqual(manager.start_install(if_missing=True), ready)
+            self.assertIsNone(manager._thread)
+            install.assert_not_called()
+
+        def download(*args, cancel, **kwargs):
+            cancel.wait(2)
+            raise InstallCancelled("Cancelled")
+
+        with mock.patch("worldmedia_mpv.install_managed", download):
+            manager.start_install(force=True)
+            pending = manager.start_install(if_missing=True)
+            self.assertEqual(pending["state"], "ready")
+            self.assertTrue(pending["installing"])
+            self.assertEqual(manager.mpv_executable(), exe.resolve())
+            manager.cancel_install()
+            self.assertEqual(manager.wait(2), ready)
+            self.assertEqual(manager.mpv_executable(), exe.resolve())
+        for error in (MpvError("Offline"), RuntimeError("Unexpected")):
+            with self.subTest(error=error), mock.patch("worldmedia_mpv.install_managed", side_effect=error):
+                manager.start_install(force=True)
+                self.assertEqual(manager.wait(2), ready)
+                self.assertEqual(manager.mpv_executable(), exe.resolve())
+
     def test_status_shape_cancel_and_uninstall_never_touch_path_or_user_copies(self) -> None:
         manager = MpvManager(self.paths, connector=FakeConnector([]), runner=capable_runner)
         status = manager.status()

@@ -769,8 +769,8 @@ class ControlApiTests(unittest.TestCase):
                 self.calls.append(("status",))
                 return self.value
 
-            def start_install(self, destination):
-                self.calls.append(("install", destination))
+            def start_install(self, destination, *, force=False):
+                self.calls.append(("install", destination, force))
                 return ToolStatus(state="installing", source=destination, progress=0.0, managed=True)
 
             def cancel_install(self):
@@ -800,6 +800,7 @@ class ControlApiTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status, 202)
                 self.assertEqual(payload["data"]["state"], "installing")
+                self.assertEqual(fake.calls[-1], ("install", "portable", path == "repair"))
 
             response, payload = self.request(
                 "POST", "/api/v1/ffmpeg/cancel", headers=self.mutation_headers(), body=b"{}"

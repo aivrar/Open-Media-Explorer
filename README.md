@@ -14,20 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.59 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.59/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.59/WorldMediaWindows-0.2.59-portable.zip)
-&middot; [What's new in v0.2.59](docs/RELEASE_NOTES_0.2.59.md)
+[**Download v0.2.60 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.60/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.60/WorldMediaWindows-0.2.60-portable.zip)
+&middot; [What's new in v0.2.60](docs/RELEASE_NOTES_0.2.60.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.59:** **Downloadable Visualizer Shader Packs (14 Packs, 992 WebGL2 Shaders) + Full Beat Reactor Support**
-> (install up to 992 MIT-licensed GLSL ES 3.00 shaders in just 6.12 MB zipped from **Visualizer -> Scenes -> Get Shader Packs**
-> or **Settings -> Storage -> Manage Shader Packs**, or drop your own `.glsl` shaders in `WorldMediaWindows-data/shaders/`;
-> every shader runs with full **Beat Reactor** timing/surge, aperture pulses, camera/lighting motion, Post-FX, Overlays,
-> 3D Models, Clips, Favorites, Shuffle, and Shows).
-> See the [v0.2.59 Release Notes](docs/RELEASE_NOTES_0.2.59.md)
+> **New in v0.2.60:** **Now Playing Artwork Distortion (19 Visualizer Post-FX Shaders) + Hardened FFmpeg/MPV Installer & Prepare Library**
+> (apply real GPU `CRT Scanlines`, `Glitch`, `Film Grain`, `VHS Tape`, and 15 more Visualizer Post-FX shaders directly to the Now Playing featured artwork with strength & audio-reactive controls in **Now Playing options**, zero overhead when Off; plus FFmpeg/MPV installers now guard against redundant downloads when already installed and preserve existing ready installations and **Prepare library** status if a download is cancelled).
+> See the [v0.2.60 Release Notes](docs/RELEASE_NOTES_0.2.60.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

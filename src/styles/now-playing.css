@@ -318,6 +318,17 @@
   background: var(--bg-elev-3);
 }
 .np-art-img.loaded { opacity: 1; }
+.np-art-img.has-art-fx { visibility: hidden; }
+.np-art-fx-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: auto;
+  pointer-events: none;
+}
+.np-art-fx-canvas[hidden] { display: none; }
 /* A file with several embedded pictures: quiet arrows and a small counter,
    shown while the pointer is over the picture or a button has keyboard focus.
    No fade: this file keeps its motion to the few animations its tests list. */

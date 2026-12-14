@@ -877,6 +877,43 @@ export function mountNowPlaying(host, options = {}) {
   }
 
   /* -- The picture -- */
+  let artFx = null;
+  let fxGeneration = 0;
+
+  function clearArtFx() {
+    ++fxGeneration;
+    artFx?.destroy();
+    artFx = null;
+  }
+  stops.push(clearArtFx);
+
+  function syncArtFx() {
+    const settings = deps.getSettings();
+    if (destroyed || !settings?.nowPlayingArtFx || settings.nowPlayingArtFx === 'off'
+        || settings.nowPlayingArtFxStrength === 0) {
+      if (artFx || fxGeneration) clearArtFx();
+      return;
+    }
+    const generation = ++fxGeneration;
+    if (!artImg.classList.contains('loaded') || !artImg.complete || !artImg.naturalWidth) {
+      artFx?.hide();
+      return;
+    }
+    if (artFx) {
+      artFx.update(settings);
+      return;
+    }
+    import('./now-playing-art-fx.js').then(({ createArtFx }) => {
+      if (destroyed || generation !== fxGeneration) return;
+      artFx = createArtFx({ art, image: artImg, doc, win: deps.win, signal: deps.signal,
+        isPlaying: deps.isPlaying, isSilent: deps.isSilent, reducedMotion });
+      artFx.update(settings);
+    }).catch(() => {
+      // An optional shader failure leaves the decoded picture in place.
+      if (generation === fxGeneration) clearArtFx();
+    });
+  }
+
   function syncArtAspect() {
     const w = Number(artImg.naturalWidth) || 0;
     const h = Number(artImg.naturalHeight) || 0;
@@ -888,6 +925,7 @@ export function mountNowPlaying(host, options = {}) {
   }
 
   function clearPicture() {
+    clearArtFx();
     artImg.onload = null;
     artImg.onerror = null;
     artImg.removeAttribute('src');
@@ -975,12 +1013,18 @@ export function mountNowPlaying(host, options = {}) {
 
   function showPicture(url) {
     syncArtAspect();
-    if (!artImg.getAttribute('data-aspect')) {
+    if (!artImg.complete || !artImg.getAttribute('data-aspect')) {
       artImg.onload = () => {
-        if (artImg.classList.contains('loaded')) syncArtAspect();
+        if (!destroyed && artImg.classList.contains('loaded')) {
+          syncArtAspect();
+          void syncArtFx();
+        }
       };
+    } else {
+      artImg.onload = null;
     }
     artImg.classList.add('loaded');
+    void syncArtFx();
     backdropImg.setAttribute('src', url);
     backdrop.hidden = false;
     root.classList.add('has-picture');
@@ -2372,6 +2416,7 @@ export function mountNowPlaying(host, options = {}) {
   }
   on(BROWSER_BAR_CHANGE, () => render());
   on('settings-change', () => {
+    void syncArtFx();
     loudnessEventState = null;
     syncSurprise();
     syncTabLinks();
@@ -2483,6 +2528,7 @@ export function mountNowPlaying(host, options = {}) {
     const onMotion = () => {
       if (destroyed) return;
       if (stopWikiLeaving && reducedMotion()) hideWiki(false);
+      void syncArtFx();
       detachBackdrop?.refresh?.();
       npOptions.sync();
     };

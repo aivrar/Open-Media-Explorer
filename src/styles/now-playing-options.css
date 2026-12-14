@@ -31,7 +31,7 @@
 }
 #app.has-video.video-large .np-options {
   width: min(340px, calc(100% - 24px));
-  max-height: max(180px, calc(100% - 62px - var(--video-clearance, 0px)));
+  max-height: min(calc(100% - 62px), max(180px, calc(100% - 62px - var(--video-clearance, 0px))));
 }
 @container np (min-width: 720px) {
   #app.has-video:not(.video-large) .np-options {
@@ -51,6 +51,7 @@
 }
 .np-options[hidden] { display: none; }
 
+.np-opt-section, .np-opt-actions { flex: none; }
 .np-opt-section {
   display: flex;
   flex-direction: column;
@@ -91,6 +92,23 @@
   min-height: 28px;
   padding: 4px 10px;
   white-space: nowrap;
+}
+.np-opt-art .np-opt-chips { gap: 4px; }
+.np-opt-art .np-opt-chip {
+  flex: 1 0 auto;
+  padding-inline: 6px;
+  font-size: 12px;
+}
+.np-opt-effect {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-elev-3);
+  color: var(--text);
+  font: inherit;
 }
 .np-opt-stepper { height: 28px; }
 .np-opt-stepper .volume-led { min-width: 3.2em; }

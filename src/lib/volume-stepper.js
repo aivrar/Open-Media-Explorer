@@ -162,7 +162,9 @@ export function createHoldRepeat(onTick, { delayMs = VOLUME_HOLD_DELAY_MS, repea
 }
 
 /** Wires the control; returns a function that removes every listener. */
-export function bindVolumeStepper({ group, down, up, getVolume, setVolume, win = globalThis, timers = globalThis }) {
+export function bindVolumeStepper({
+  group, down, up, getVolume, setVolume, win = globalThis, timers = globalThis, step = VOLUME_STEP,
+}) {
   const listeners = [];
 
   function on(target, type, fn, options) {
@@ -202,7 +204,7 @@ export function bindVolumeStepper({ group, down, up, getVolume, setVolume, win =
     hold.stop();
   }
 
-  for (const [button, delta] of [[down, -VOLUME_STEP], [up, VOLUME_STEP]]) {
+  for (const [button, delta] of [[down, -step], [up, step]]) {
     // The first step comes at once on pointerdown, so the click that
     // follows is not a second step; a keyboard click (detail 0) is one.
     on(button, 'pointerdown', (e) => {
@@ -241,14 +243,14 @@ export function bindVolumeStepper({ group, down, up, getVolume, setVolume, win =
     if (Math.abs(Number(e.deltaX) || 0) > Math.abs(Number(e.deltaY) || 0)) return;
     e.preventDefault();
     const d = volumeWheelDelta(pool, e);
-    if (d) change(d);
+    if (d) change(step === VOLUME_STEP ? d : d / VOLUME_WHEEL_STEP * step);
   }, { passive: false });
 
   on(group, 'keydown', (e) => {
     const d = volumeKeyDelta(e.key);
     if (!d) return;
     e.preventDefault();
-    change(d);
+    change(Math.abs(d) === VOLUME_STEP ? Math.sign(d) * step : d);
   });
 
   return () => {

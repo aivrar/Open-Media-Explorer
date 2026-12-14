@@ -1,7 +1,7 @@
 # Open Media Explorer — User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.59. Learn to install the app, browse ten public sources,
+It covers version 0.2.60. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,15 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.59
+## New in 0.2.16 to 0.2.60
+
+- **Now Playing Artwork Distortion (19 Visualizer Post-FX) & Installer Hardening (v0.2.60):**
+  Apply real GPU `CRT Scanlines`, `Glitch`, `Film Grain`, `VHS Tape`, and 15
+  more Visualizer Post-FX shaders to the featured artwork in **Now Playing**
+  from the top-right **Now Playing options** popover, with strength and
+  audio-reactive controls and zero cost when Off. FFmpeg and MPV installers now
+  block redundant downloads when already installed and preserve existing ready
+  copies and **Prepare library** status on cancellation.
 
 - **Downloadable Visualizer Shader Packs (14 Packs, 992 Shaders) & Beat Reactor (v0.2.59):**
   Install SHA-256-verified WebGL2 GLSL ES 3.00 shader packs (6.12 MB total

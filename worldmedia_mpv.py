@@ -30,7 +30,7 @@ import stat
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
@@ -56,7 +56,7 @@ TAR_OUTPUT_LIMIT = 8 * 1024 * 1024
 PROBE_TIMEOUT = 15
 LISTING_TIMEOUT = 30
 EXTRACT_TIMEOUT = 120
-USER_AGENT = "WorldMediaWindows/0.2.59"
+USER_AGENT = "WorldMediaWindows/0.2.60"
 ALLOWED_CONTENT_TYPES = frozenset({
     "application/x-7z-compressed",
     "application/octet-stream",
@@ -121,6 +121,9 @@ class MpvStatus:
     managed: bool = False
     actionable_reason: str | None = None
 
+    installing: bool = False
+    cancel_requested: bool = False
+
     def as_data(self) -> dict:
         return {
             "state": self.state,
@@ -131,6 +134,7 @@ class MpvStatus:
             "error": None if self.error is None else dict(self.error),
             "managed": self.managed,
             "actionable_reason": self.actionable_reason,
+            **({"installing": True, "cancel_requested": self.cancel_requested} if self.installing else {}),
         }
 
 
@@ -478,9 +482,10 @@ def query_release_asset(
     maximum_size: int = ASSET_MAX_BYTES,
     cancel: threading.Event | None = None,
     retries: int = 3,
+    on_upstream: Callable[[object | None], None] | None = None,
 ) -> ReleaseAsset:
     value = _read_github_release(connector or github_connector(), GITHUB_RELEASE_API,
-                                 cancel or threading.Event(), retries)
+                                 cancel or threading.Event(), retries, on_upstream)
     return parse_release_asset(value, minimum_size=minimum_size, maximum_size=maximum_size)
 
 
@@ -981,11 +986,14 @@ def _atomic_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
     data = json.dumps(value, indent=2, sort_keys=True).encode("utf-8")
-    with temporary.open("xb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, path)
+    try:
+        with temporary.open("xb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _remove_tree_once(target: Path) -> None:
@@ -1134,6 +1142,7 @@ def install_managed(
         minimum_size=minimum_asset_size,
         maximum_size=maximum_asset_size,
         cancel=cancellation,
+        on_upstream=on_upstream,
     )
     if cancellation.is_set():
         raise InstallCancelled("mpv installation was cancelled.")
@@ -1223,14 +1232,16 @@ def install_managed(
         )
         return status, installed, manifest
     finally:
+        cleanup_error = None
         for leftover in (workspace, staging):
             if not leftover.exists():
                 continue
             try:
                 _safe_remove_tree(leftover, tools_root)
-            except MpvError:
-                if not committed:
-                    raise
+            except MpvError as error:
+                cleanup_error = error
+        if cleanup_error and not committed:
+            raise cleanup_error
 
 
 def remove_managed(paths: RuntimePaths, destination: str) -> None:
@@ -1271,21 +1282,32 @@ class MpvManager:
         self.runner = runner
         self.archive_runner = archive_runner
         self._lock = threading.RLock()
+        self._operation_lock = threading.Lock()
+        self._closing = False
         self._cancel = threading.Event()
         self._active_upstream: object | None = None
         self._thread: threading.Thread | None = None
         self._status = MpvStatus(state="checking")
         self._checked_at = 0.0
 
-    def status(self, *, refresh: bool = False) -> dict:
+    def _get_status(self, *, refresh: bool = False) -> MpvStatus:
         with self._lock:
+            current = self._status
             if self._thread and self._thread.is_alive():
-                return self._status.as_data()
-            stale = time.monotonic() - self._checked_at > 30
-            if refresh or self._status.state == "checking" or stale:
-                self._status, _candidate = discover_mpv(self.paths, runner=self.runner)
+                return current
+            fresh = time.monotonic() - self._checked_at <= 30
+            if not refresh and current.state != "checking" and fresh:
+                return current
+        discovered, _candidate = discover_mpv(self.paths, runner=self.runner)
+        with self._lock:
+            # A concurrent install, removal or status check may have published newer data.
+            if self._status is current:
+                self._status = discovered
                 self._checked_at = time.monotonic()
-            return self._status.as_data()
+            return self._status
+
+    def status(self, *, refresh: bool = False) -> dict:
+        return self._get_status(refresh=refresh).as_data()
 
     def mpv_executable(self) -> Path | None:
         data = self.status()
@@ -1294,40 +1316,59 @@ class MpvManager:
             return Path(raw)
         return None
 
-    def start_install(self, destination: str = "portable", *, if_missing: bool = False) -> dict:
-        with self._lock:
-            if if_missing:
-                current = self.status()
-                if current["state"] in ("ready", "installing"):
-                    return current
-            if self._thread and self._thread.is_alive():
-                raise MpvError("mpv installation is already active.", code="INSTALL_ACTIVE")
-            _root, source, _boundary = managed_directory(self.paths, destination)
-            self._cancel = threading.Event()
-            self._status = MpvStatus(
-                state="installing",
-                source=source,
-                progress=0.0,
-                managed=True,
-                actionable_reason="Downloading and verifying the managed mpv build.",
-            )
-            self._thread = threading.Thread(
-                target=self._install_worker,
-                args=(destination,),
-                name="worldmedia-mpv-install",
-                daemon=True,
-            )
-            self._thread.start()
-            return self._status.as_data()
+    def start_install(self, destination: str = "portable", *, if_missing: bool = False, force: bool = False) -> dict:
+        _root, source, _boundary = managed_directory(self.paths, destination)
+        with self._operation_lock:
+            with self._lock:
+                if self._thread and self._thread.is_alive():
+                    if if_missing:
+                        return self._status.as_data()
+                    raise MpvError("mpv installation is already active.", code="INSTALL_ACTIVE")
+            current, _candidate = discover_mpv(self.paths, runner=self.runner)
+            with self._lock:
+                if self._closing:
+                    raise MpvError("mpv installation is unavailable while the app is closing.", code="INSTALL_STOPPED")
+                self._checked_at = time.monotonic()
+                if current.state == "ready" and not force:
+                    self._status = current
+                    return current.as_data()
+                self._cancel = threading.Event()
+                self._status = (
+                    replace(current, installing=True, progress=0.0)
+                    if current.state == "ready" else MpvStatus(
+                        state="installing",
+                        source=source,
+                        progress=0.0,
+                        managed=True,
+                        installing=True,
+                        actionable_reason="Downloading and verifying the managed mpv build.",
+                    )
+                )
+                self._thread = threading.Thread(
+                    target=self._install_worker,
+                    args=(destination, source),
+                    name="worldmedia-mpv-install",
+                    daemon=True,
+                )
+                try:
+                    self._thread.start()
+                except RuntimeError:
+                    self._thread = None
+                    self._status = current
+                    raise
+                return self._status.as_data()
 
-    def _install_worker(self, destination: str) -> None:
+    def _install_worker(self, destination: str, source: str) -> None:
         def update(value: float) -> None:
             with self._lock:
-                self._status.progress = max(0.0, min(1.0, value))
+                self._status = replace(self._status, progress=max(0.0, min(1.0, value)))
 
         def set_upstream(handle: object | None) -> None:
             with self._lock:
                 self._active_upstream = handle
+                cancelled = self._cancel.is_set()
+            if handle is not None and cancelled:
+                getattr(handle, "interrupt", handle.close)()
 
         try:
             status, _candidate, _manifest = install_managed(
@@ -1340,71 +1381,68 @@ class MpvManager:
                 progress=update,
                 on_upstream=set_upstream,
             )
+        except Exception as error:
+            # The installer has cleaned up staging. Keep the operation active
+            # until rediscovery completes, without holding the status lock.
+            try:
+                discovered, _candidate = discover_mpv(self.paths, runner=self.runner)
+            except Exception:
+                discovered = None
             with self._lock:
-                self._status = status
-                self._checked_at = time.monotonic()
-        except InstallCancelled as error:
+                if discovered is not None and discovered.state == "ready":
+                    status = discovered
+                else:
+                    cancelled = isinstance(error, InstallCancelled) or self._cancel.is_set()
+                    if cancelled:
+                        error = InstallCancelled("Installation was cancelled.")
+                    elif not isinstance(error, MpvError):
+                        error = MpvError(
+                            "The managed mpv installation failed safely before activation.",
+                            code="INSTALL_FAILED", retryable=True,
+                        )
+                    status = MpvStatus(
+                        state="cancelled" if cancelled else "error",
+                        source=source,
+                        error={"code": error.code, "message": str(error), "retryable": cancelled or error.retryable},
+                        managed=True,
+                        actionable_reason=("Installation was cancelled." if cancelled else
+                                           "Retry the managed installation or select another writable destination."),
+                    )
+                self._finish_install(status)
+        else:
             with self._lock:
-                self._status = MpvStatus(
-                    state="cancelled",
-                    source=destination,
-                    error={"code": error.code, "message": str(error), "retryable": True},
-                    managed=True,
-                    actionable_reason="Installation was cancelled. No working mpv copy was replaced.",
-                )
-                self._checked_at = time.monotonic()
-        except MpvError as error:
-            with self._lock:
-                self._status = MpvStatus(
-                    state="error",
-                    source=destination,
-                    error={"code": error.code, "message": str(error), "retryable": error.retryable},
-                    managed=True,
-                    actionable_reason="Repair the managed copy or select another writable destination.",
-                )
-                self._checked_at = time.monotonic()
-        except Exception:
-            with self._lock:
-                self._status = MpvStatus(
-                    state="error",
-                    source=destination,
-                    error={
-                        "code": "INSTALL_FAILED",
-                        "message": "The managed mpv installation failed safely before activation.",
-                        "retryable": True,
-                    },
-                    managed=True,
-                    actionable_reason="Retry the managed installation or select another writable destination.",
-                )
-                self._checked_at = time.monotonic()
-        finally:
-            with self._lock:
-                self._active_upstream = None
+                self._finish_install(status)
+
+    def _finish_install(self, status: MpvStatus) -> None:
+        self._active_upstream = None
+        self._status = status
+        self._checked_at = time.monotonic()
+        self._thread = None
 
     def cancel_install(self) -> dict:
         with self._lock:
-            if not self._thread or not self._thread.is_alive():
+            thread = self._thread
+            if not thread or not thread.is_alive():
                 raise MpvError("No mpv installation is active.", code="NO_ACTIVE_INSTALL")
             self._cancel.set()
+            self._status = replace(self._status, cancel_requested=True)
             upstream = self._active_upstream
-            status = self._status.as_data()
         if upstream is not None:
             try:
-                upstream.close()
+                getattr(upstream, "interrupt", upstream.close)()
             except Exception:
                 pass
-        return status
+        thread.join(timeout=0.25)
+        with self._lock:
+            return self._status.as_data()
 
     def uninstall(self, destination: str | None = None, *, before_remove=None) -> dict:
-        with self._lock:
-            if self._thread and self._thread.is_alive():
-                raise MpvError("Cannot remove mpv during installation.", code="INSTALL_ACTIVE")
+        with self._operation_lock:
+            with self._lock:
+                if self._thread and self._thread.is_alive():
+                    raise MpvError("Cannot remove mpv during installation.", code="INSTALL_ACTIVE")
             if destination is None:
-                current = self._status
-                if current.state == "checking" or time.monotonic() - self._checked_at > 30:
-                    current, _candidate = discover_mpv(self.paths, runner=self.runner)
-                    self._status = current
-                    self._checked_at = time.monotonic()
+                current = self._get_status()
                 if not current.managed or current.source not in {"portable", "user"}:
                     raise MpvError(
                         "Refusing to remove an mpv install that is not managed.",
@@ -1417,9 +1455,9 @@ class MpvManager:
             if before_remove:
                 before_remove()
             remove_managed(self.paths, destination)
-            self._status, _candidate = discover_mpv(self.paths, runner=self.runner)
-            self._checked_at = time.monotonic()
-            return self._status.as_data()
+            with self._lock:
+                self._status = MpvStatus(state="checking")
+            return self.status(refresh=True)
 
     def wait(self, timeout: float | None = None) -> dict:
         thread = self._thread
@@ -1431,13 +1469,14 @@ class MpvManager:
         """Cancel an active managed install and give its worker time to clean staging."""
 
         with self._lock:
+            self._closing = True
             thread = self._thread
             upstream = self._active_upstream
             if thread and thread.is_alive():
                 self._cancel.set()
         if upstream is not None:
             try:
-                upstream.close()
+                getattr(upstream, "interrupt", upstream.close)()
             except Exception:
                 pass
         if thread and thread.is_alive():

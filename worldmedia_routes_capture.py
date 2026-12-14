@@ -14,6 +14,8 @@ from worldmedia_security import ApiError
 
 def handle_get(handler, server, path: str, query: str):
     """Answer an authenticated GET for a capture route; ROUTE_NOT_HANDLED otherwise."""
+    if path.startswith("/api/v1/tools/ffmpeg/"):
+        path = "/api/v1" + path.removeprefix("/api/v1/tools")
     if path == "/api/v1/ffmpeg/status":
         return handler._send_api_success(server.FFMPEG_SERVICE.status().as_data())
     if path in {"/api/v1/jobs/download", "/api/v1/jobs/record"}:
@@ -35,6 +37,8 @@ def handle_get(handler, server, path: str, query: str):
 
 def handle_post(handler, server, path: str, body: dict):
     """Answer a validated POST (body already read) for a capture route; ROUTE_NOT_HANDLED otherwise."""
+    if path.startswith("/api/v1/tools/ffmpeg/"):
+        path = "/api/v1" + path.removeprefix("/api/v1/tools")
     if path == "/api/v1/jobs/download":
         if set(body) != {"media_id"}:
             raise ApiError(
@@ -99,14 +103,14 @@ def handle_post(handler, server, path: str, body: dict):
                 "Explicit confirmation is required before downloading FFmpeg.",
             )
         destination = body.get("destination", "portable")
-        if destination not in {"portable", "LocalAppData"}:
+        if not isinstance(destination, str) or destination not in {"portable", "LocalAppData"}:
             raise ApiError(
                 HTTPStatus.BAD_REQUEST, "INVALID_DESTINATION",
                 "FFmpeg destination must be portable or LocalAppData.",
             )
+        result = server.FFMPEG_SERVICE.start_install(destination, force=path.endswith("/repair")).as_data()
         return handler._send_api_success(
-            server.FFMPEG_SERVICE.start_install(destination).as_data(),
-            status=HTTPStatus.ACCEPTED,
+            result, status=HTTPStatus.OK if result["state"] == "ready" and not result.get("installing") else HTTPStatus.ACCEPTED,
         )
     if path == "/api/v1/ffmpeg/cancel":
         if body:
@@ -128,7 +132,7 @@ def handle_post(handler, server, path: str, body: dict):
                 "Explicit confirmation is required before removing managed FFmpeg.",
             )
         destination = body.get("destination")
-        if destination not in {"portable", "LocalAppData"}:
+        if not isinstance(destination, str) or destination not in {"portable", "LocalAppData"}:
             raise ApiError(
                 HTTPStatus.BAD_REQUEST, "INVALID_DESTINATION",
                 "FFmpeg destination must be portable or LocalAppData.",

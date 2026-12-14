@@ -744,14 +744,18 @@ class ComputerPrecache:
                     # allowing Resume to launch another download.
                     try:
                         self._mpv.cancel_install()
-                    finally:
-                        self._mpv.wait()
+                    except Exception:
+                        # Activation can finish just before the cancel request.
+                        pass
+                    status = self._mpv.wait()
+                    self._update(mpv_ready=status["state"] == "ready")
                     self._finish_cancelled()
                     return None
                 progress = status.get("progress") or 0.0
                 self._update(mpv_progress=progress, message=f"Installing MPV ({progress:.0%})...")
                 status = self._mpv.wait(timeout=0.15)
             if cancel.is_set() or status["state"] == "cancelled":
+                self._update(mpv_ready=status["state"] == "ready")
                 self._finish_cancelled()
                 return None
             if status["state"] != "ready":

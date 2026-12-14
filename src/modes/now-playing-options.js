@@ -15,6 +15,7 @@ import {
   NOW_PLAYING_BACKGROUND_LABELS, NOW_PLAYING_BACKGROUND_MODES, NOW_PLAYING_DISPLAY_DEFAULTS, clampNowPlayingLevel,
   nowPlayingDisplay,
 } from '../lib/now-playing-background.js';
+import { ART_DEFAULTS, ART_EFFECTS, normalizeArtSettings } from '../lib/now-playing-art.js';
 import { bindVolumeStepper } from '../lib/volume-stepper.js';
 
 export const NOW_PLAYING_OPTIONS_TEXT = Object.freeze({
@@ -27,6 +28,10 @@ export const NOW_PLAYING_OPTIONS_TEXT = Object.freeze({
   visualizerStrength: 'Visualizer strength',
   fainter: 'fainter',
   stronger: 'stronger',
+  artworkHeading: 'Artwork',
+  effect: 'Effect',
+  effectStrength: 'Effect strength',
+  reactive: 'React to audio',
   sectionsHeading: 'Sections',
   details: 'File / stream details',
   wikipedia: 'About (Wikipedia)',
@@ -156,8 +161,6 @@ export function createNowPlayingOptions(deps) {
   const openVisualizer = make('button', 'btn np-opt-open-viz', { type: 'button' }, NOW_PLAYING_OPTIONS_TEXT.openVisualizer);
   append(vizNote, vizNoteText, openVisualizer);
 
-  // Sections
-  const sectionsHeading = make('h3', 'np-opt-heading', { id: 'np-opt-sections-heading' }, NOW_PLAYING_OPTIONS_TEXT.sectionsHeading);
   function switchRow(id, label, desc = '') {
     const descId = desc ? `${id}-desc` : '';
     const attrs = descId ? { id, type: 'checkbox', 'aria-describedby': descId } : { id, type: 'checkbox' };
@@ -169,6 +172,24 @@ export function createNowPlayingOptions(deps) {
     const wrap = append(make('div', 'np-opt-row np-opt-switch-row'), textNode, input);
     return { wrap, input };
   }
+
+  // Artwork
+  const artHeading = make('h3', 'np-opt-heading', { id: 'np-opt-art-heading' }, NOW_PLAYING_OPTIONS_TEXT.artworkHeading);
+  const art = chips('np-opt-art-heading', [
+    ['off', 'Off'], ['crt', 'CRT'], ['glitch', 'Glitch'], ['grain', 'Film grain'], ['vhs', 'VHS'],
+  ]);
+  const artSelect = make('select', 'np-opt-effect', { id: 'np-opt-effect' });
+  for (const [id, label] of Object.entries(ART_EFFECTS)) append(artSelect, make('option', '', { value: id }, label));
+  const effectRow = row('', make('label', 'np-opt-label', { for: 'np-opt-effect' }, NOW_PLAYING_OPTIONS_TEXT.effect), artSelect);
+  const strength = stepper(NOW_PLAYING_OPTIONS_TEXT.effectStrength, 'np-opt-strength-label');
+  const strengthRow = row('np-opt-strength',
+    make('span', 'np-opt-label', { id: 'np-opt-strength-label' }, NOW_PLAYING_OPTIONS_TEXT.effectStrength), strength.group);
+  const reactive = switchRow('np-opt-reactive', NOW_PLAYING_OPTIONS_TEXT.reactive);
+  const artwork = append(make('div', 'np-opt-section np-opt-art', { role: 'group', 'aria-labelledby': 'np-opt-art-heading' }),
+    artHeading, art.group, effectRow, strengthRow, reactive.wrap);
+
+  // Sections
+  const sectionsHeading = make('h3', 'np-opt-heading', { id: 'np-opt-sections-heading' }, NOW_PLAYING_OPTIONS_TEXT.sectionsHeading);
   const detailsSwitch = switchRow('np-opt-details', NOW_PLAYING_OPTIONS_TEXT.details);
   const wikiSwitch = switchRow('np-opt-wiki', NOW_PLAYING_OPTIONS_TEXT.wikipedia);
   // Shown while the summary is on and something is playing, even when no
@@ -193,7 +214,7 @@ export function createNowPlayingOptions(deps) {
   append(panel,
     append(make('div', 'np-opt-section', { role: 'group', 'aria-labelledby': 'np-opt-bg-heading' }),
       bgHeading, showRow, coverRow, blurRow, vizRow, vizNote),
-    sections,
+    artwork, sections,
     append(make('div', 'np-opt-actions'), reset));
 
   /* -- Showing the saved state -- */
@@ -216,6 +237,16 @@ export function createNowPlayingOptions(deps) {
     vizNote.hidden = !display.visualizer;
     setText(cover.readout, String(display.coverLevel));
     setText(viz.readout, String(display.visualizerLevel));
+    const fx = normalizeArtSettings(s);
+    const artOff = fx.nowPlayingArtFx === 'off';
+    if (artOff && (contains(strengthRow, doc.activeElement) || contains(reactive.wrap, doc.activeElement))) {
+      artSelect.focus?.();
+    }
+    for (const [id, chip] of art.chips) setPressed(chip, id === fx.nowPlayingArtFx);
+    artSelect.value = fx.nowPlayingArtFx;
+    strengthRow.hidden = reactive.wrap.hidden = artOff;
+    setText(strength.readout, fx.nowPlayingArtFxStrength + '%');
+    reactive.input.checked = fx.nowPlayingArtFxReactive;
     const noticeSeen = s.visualizerNoticeSeen === true;
     const reduced = deps.reducedMotion?.() === true;
     setText(vizNoteText, !noticeSeen
@@ -266,6 +297,7 @@ export function createNowPlayingOptions(deps) {
     if (destroyed || isOpen()) return;
     sync();
     setOpen(true);
+    panel.scrollTop = 0;
     if (focus) {
       const first = modes.chips.find(([, chip]) => chip.getAttribute('aria-pressed') === 'true')?.[1] || modes.chips[0][1];
       first.focus?.();
@@ -318,6 +350,15 @@ export function createNowPlayingOptions(deps) {
       },
     }));
   }
+  for (const [id, chip] of art.chips) listen(chip, 'click', () => save({ nowPlayingArtFx: id }));
+  listen(artSelect, 'change', () => save({ nowPlayingArtFx: artSelect.value }));
+  listen(reactive.input, 'change', () => save({ nowPlayingArtFxReactive: reactive.input.checked }));
+  // One step is ten percentage points. Keep the shared hold, wheel and key handling.
+  stops.push(bindVolumeStepper({
+    ...strength, win, timers: deps.timers || globalThis, step: 10,
+    getVolume: () => normalizeArtSettings(settings()).nowPlayingArtFxStrength,
+    setVolume: (level) => save({ nowPlayingArtFxStrength: level }),
+  }));
   listen(detailsSwitch.input, 'change', () => save({ nowPlayingDetails: detailsSwitch.input.checked }));
   listen(wikiSwitch.input, 'change', () => save({ nowPlayingWikipedia: wikiSwitch.input.checked }));
   listen(wikiChange, 'click', () => {
@@ -339,6 +380,7 @@ export function createNowPlayingOptions(deps) {
   });
   listen(reset, 'click', () => save({
     ...NOW_PLAYING_DISPLAY_DEFAULTS,
+    ...ART_DEFAULTS,
     nowPlayingShowSurprise: false,
     nowPlayingSurprise: false,
     nowPlayingWideWaveform: false,
@@ -364,6 +406,7 @@ export function createNowPlayingOptions(deps) {
     get isOpen() { return isOpen(); },
     destroy,
     parts: {
+      artChips: art.chips, artSelect, strengthRow, strength, reactiveRow: reactive.wrap, reactive: reactive.input,
       modeChips: modes.chips, blurChips: blurs.chips,
       coverRow, coverGroup: cover.group, coverDown: cover.down, coverUp: cover.up, coverReadout: cover.readout,
       blurRow,

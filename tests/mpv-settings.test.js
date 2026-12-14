@@ -63,6 +63,7 @@ function node(extra = {}) {
     style: {},
     dataset: {},
     listeners: {},
+    setAttribute(name, value) { this[name] = value; },
     addEventListener(type, fn) {
       (this.listeners[type] ||= []).push(fn);
     },
@@ -185,7 +186,7 @@ serial('MPV settings install, cancel, remove, and the local-video switch', async
       return envelope(202, status);
     }
     if (path === '/api/v1/mpv/install/cancel') {
-      status = { ...status, state: 'missing', progress: 0 };
+      status = { ...status, state: 'cancelled', progress: 0 };
       return envelope(200, status);
     }
     if (path === '/api/v1/mpv/uninstall') {
@@ -216,10 +217,15 @@ serial('MPV settings install, cancel, remove, and the local-video switch', async
   assert.equal(nodes.state.textContent, 'Installing MPV (42%)...');
   assert.equal(nodes.state.dataset.state, 'installing');
   assert.equal(nodes.bar.style.width, '42%');
+  assert.equal(nodes.progress['aria-valuenow'], '42');
   assert.equal(nodes.progress.hidden, false);
   assert.equal(nodes.cancel.hidden, false);
   assert.equal(nodes.install.disabled, true);
   assert.equal(nodes.remove.disabled, true);
+  assert.equal(nodes.destination.disabled, true);
+  nodes.install.listeners.click[0]();
+  await settle();
+  assert.equal(calls.filter(call => call.path === '/api/v1/mpv/install').length, 1);
   const afterInstall = calls.filter((call) => call.path === '/api/v1/mpv/status').length;
   t.mock.timers.tick(750);
   await settle();
@@ -232,6 +238,12 @@ serial('MPV settings install, cancel, remove, and the local-video switch', async
   t.mock.timers.tick(750);
   await settle();
   assert.equal(nodes.state.textContent, 'MPV installed (0.38.0)');
+  assert.equal(nodes.install.disabled, true);
+  assert.equal(nodes.install.textContent, 'MPV installed');
+  assert.equal(nodes.destination.disabled, true);
+  nodes.install.listeners.click[0]();
+  await settle();
+  assert.equal(calls.filter(call => call.path === '/api/v1/mpv/install').length, 1);
   assert.equal(nodes.state.dataset.state, 'ready');
   assert.equal(nodes.progress.hidden, true);
   assert.equal(nodes.cancel.hidden, true);
@@ -260,11 +272,73 @@ serial('MPV settings install, cancel, remove, and the local-video switch', async
   nodes.install.listeners.click[0]();
   await settle();
   assert.equal(nodes.cancel.hidden, false);
+  nodes.cancel.listeners.click[0]();
+  await settle();
+  assert.equal(nodes.state.dataset.state, 'cancelled');
+  assert.equal(nodes.state.textContent, 'MPV installation cancelled');
+  assert.equal(nodes.install.disabled, false);
+  assert.equal(nodes.install.textContent, 'Install MPV');
+  assert.equal(nodes.destination.disabled, false);
+  nodes.install.listeners.click[0]();
+  await settle();
   section.destroy();
   const polls = calls.filter((call) => call.path === '/api/v1/mpv/status').length;
   t.mock.timers.tick(3000);
   await settle();
   assert.equal(calls.filter((call) => call.path === '/api/v1/mpv/status').length, polls);
+});
+
+serial('MPV cancellation keeps a working copy available and ignores older status requests', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  resetControlSession();
+  resetMpvClientForTests();
+  t.after(() => {
+    resetControlSession();
+    resetMpvClientForTests();
+  });
+  const ready = { state: 'ready', source: 'PATH', version: '0.38.0', embedded_supported: true };
+  let status = { ...ready, installing: true, progress: 0.4 };
+  let defer = false;
+  let older;
+  globalThis.fetch = async (path) => {
+    if (path === '/api/v1/session') return envelope(200, { token: 'repair' });
+    if (path === '/api/v1/mpv/install/cancel') {
+      status = { ...status, cancel_requested: true };
+      return envelope(200, status);
+    }
+    if (path === '/api/v1/mpv/status') {
+      if (defer) {
+        defer = false;
+        return new Promise(resolve => { older = resolve; });
+      }
+      return envelope(200, status);
+    }
+    throw new Error('unexpected ' + path);
+  };
+  const { root, nodes } = mpvRoot();
+  const section = bindMpvSection(root);
+  t.after(() => section.destroy());
+  await settle();
+  assert.equal(nodes.cancel.hidden, false);
+  assert.equal(nodes.state.dataset.state, 'ready');
+  defer = true;
+  const stale = section.refresh();
+  await settle();
+  nodes.cancel.listeners.click[0]();
+  await settle();
+  older(envelope(200, { state: 'missing' }));
+  await stale;
+  assert.equal(nodes.state.dataset.state, 'ready');
+  assert.equal(nodes.cancel.disabled, true);
+  assert.equal(nodes.destination.disabled, true);
+  assert.equal(nodes.install.disabled, true);
+  assert.equal(nodes.remove.disabled, true);
+  status = ready;
+  t.mock.timers.tick(750);
+  await settle();
+  assert.equal(nodes.cancel.hidden, true);
+  assert.equal(nodes.state.dataset.state, 'ready');
+  assert.equal(nodes.remove.disabled, true);
 });
 
 serial('a missing embedded flag hides the desktop note and a browser build shows it', async (t) => {

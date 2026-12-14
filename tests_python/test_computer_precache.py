@@ -15,6 +15,8 @@ from worldmedia_computer import ComputerFolders
 from worldmedia_computer_art import ComputerArt
 from worldmedia_computer_precache import CACHE_DISABLED_MESSAGE, ComputerPrecache, _durable_checkpoint_path
 from worldmedia_computer_waveform import ComputerWaveform
+from worldmedia_mpv import InstallCancelled, MpvManager, MpvStatus
+from worldmedia_runtime import get_runtime_paths
 from worldmedia_security import ApiError
 
 JPEG = b"\xff\xd8\xff\xd9"
@@ -226,6 +228,34 @@ class ComputerPrecacheTests(unittest.TestCase):
         job.start()
         self.assertEqual(_wait_done(job)["phase"], "done")
         self.assertEqual(manager.start_install.call_count, 2)
+
+    def test_prepare_cancel_keeps_mpv_that_became_available_during_download(self):
+        paths = get_runtime_paths(portable=self.root / "portable", state=self.root / "state")
+        manager = MpvManager(paths)
+        ready = MpvStatus(state="ready", source="PATH", mpv_path="mpv.exe")
+        available = threading.Event()
+        downloading = threading.Event()
+
+        def discover(*args, **kwargs):
+            return (ready if available.is_set() else MpvStatus(state="missing")), None
+
+        def download(*args, cancel, **kwargs):
+            downloading.set()
+            cancel.wait(3)
+            raise InstallCancelled("Cancelled")
+
+        with mock.patch("worldmedia_mpv.discover_mpv", side_effect=discover), \
+                mock.patch("worldmedia_mpv.install_managed", side_effect=download) as install:
+            job = self.make_precache(mpv=manager)
+            self.assertEqual(job.start()["phase"], "mpv")
+            self.assertTrue(downloading.wait(3))
+            available.set()
+            job.cancel()
+            finished = _wait_done(job)
+            self.assertEqual(finished["phase"], "cancelled")
+            self.assertTrue(finished["mpv_ready"])
+            self.assertEqual(manager.mpv_executable(), Path("mpv.exe"))
+            install.assert_called_once()
 
     def test_cancel_during_mpv_install_stops_download_before_scanning(self):
         manager = mock.Mock()

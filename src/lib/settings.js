@@ -56,7 +56,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.59';
+const VERSION = '0.2.60';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -74,7 +74,7 @@ export function mpvSettingsSectionHtml() {
               <span class="tool-status" data-mpv-state role="status" aria-live="polite">Checking</span>
             </div>
             <div class="tool-detail" data-mpv-detail></div>
-            <div class="tool-progress" data-mpv-progress hidden>
+            <div class="tool-progress" data-mpv-progress role="progressbar" aria-label="MPV download progress" hidden>
               <span data-mpv-progress-bar></span>
             </div>
             <p class="tool-disclosure">
@@ -88,8 +88,8 @@ export function mpvSettingsSectionHtml() {
                 <option value="user">User folder</option>
               </select>
               <button class="btn btn-primary" type="button" data-act="mpv-install">Install MPV</button>
-              <button class="btn" type="button" data-act="mpv-cancel" hidden>Cancel</button>
-              <button class="btn btn-danger" type="button" data-act="mpv-remove">Remove</button>
+              <button class="btn" type="button" data-act="mpv-cancel" aria-label="Cancel MPV installation" hidden>Cancel</button>
+              <button class="btn btn-danger" type="button" data-act="mpv-remove" aria-label="Remove managed MPV">Remove</button>
             </div>
             <span class="description" data-mpv-note hidden>${MPV_DESKTOP_NOTE}</span>
           </div>
@@ -101,6 +101,34 @@ export function mpvSettingsSectionHtml() {
             <input id="settings-use-mpv" type="checkbox" class="switch" data-field="useMpvForLocalVideo" />
           </div>
         </section>`;
+}
+
+function toolInstalling(status) {
+  return status?.installing === true || status?.state === 'installing';
+}
+
+function renderInstallProgress(progress, bar, installing, percent) {
+  if (progress) {
+    progress.hidden = !installing;
+    progress.setAttribute('aria-valuenow', String(percent));
+  }
+  if (bar) bar.style.width = percent + '%';
+}
+
+// The same guard applies to a direct click, a poll and the end of a mutation.
+export function bindToolInstall(name, button, destination, getStatus, install, options) {
+  const blocked = () => toolInstalling(getStatus()) || ['ready', 'checking'].includes(getStatus()?.state);
+  button.addEventListener('click', () => {
+    if (!button.disabled && !blocked()) install();
+  }, options);
+  function sync(pending = false) {
+    const ready = getStatus()?.state === 'ready';
+    button.textContent = ready ? name + ' installed' : 'Install ' + name;
+    button.disabled = pending || blocked();
+    if (destination) destination.disabled = button.disabled;
+  }
+  sync(true);
+  return sync;
 }
 
 export function bindMpvSection(root, { isDisposed: parentDisposed = () => false, onStatus } = {}) {
@@ -121,6 +149,7 @@ export function bindMpvSection(root, { isDisposed: parentDisposed = () => false,
   let timer = 0;
   let last = null;
   let refreshGeneration = 0;
+  let mutating = false;
 
   function percent(status) {
     return Math.max(0, Math.min(100, Math.round((Number(status?.progress) || 0) * 100)));
@@ -130,47 +159,68 @@ export function bindMpvSection(root, { isDisposed: parentDisposed = () => false,
     if (isDisposed()) return;
     last = status;
     onStatus?.(status);
-    const installing = status?.state === 'installing';
+    const installing = toolInstalling(status);
+    const cancelling = status?.cancel_requested === true;
     const failed = status?.state === 'error';
     let label = 'MPV not installed';
     let badge = 'missing';
-    if (installing) {
-      label = `Installing MPV (${percent(status)}%)...`;
-      badge = 'installing';
-    } else if (status?.state === 'ready') {
+    if (status?.state === 'ready') {
       label = status.version ? `MPV installed (${status.version})` : 'MPV installed';
       badge = 'ready';
+    } else if (installing) {
+      label = cancelling ? 'Cancelling MPV installation...' : `Installing MPV (${percent(status)}%)...`;
+      badge = 'installing';
+    } else if (status?.state === 'cancelled') {
+      label = 'MPV installation cancelled';
+      badge = 'cancelled';
     } else if (failed) {
       label = status.error?.message || status.actionable_reason || 'MPV could not be installed.';
       badge = 'error';
     }
-    stateLabel.textContent = label;
+    if (stateLabel.textContent !== label) stateLabel.textContent = label;
     stateLabel.dataset.state = badge;
     if (summary) {
-      summary.textContent = status?.state === 'ready'
-        ? 'MPV is ready for local video.'
-        : (installing ? 'Downloading the official Windows x86_64 build.' : label);
+      const text = cancelling ? 'Cancelling MPV installation...'
+        : installing ? 'Downloading the official Windows x86_64 build.'
+          : status?.state === 'ready' ? 'MPV is ready for local video.' : label;
+      if (summary.textContent !== text) summary.textContent = text;
     }
     if (detail) detail.textContent = [status?.version, status?.mpv_path].filter(Boolean).join(' | ');
-    if (progress) progress.hidden = !installing;
-    if (progressBar) progressBar.style.width = `${percent(status)}%`;
-    installButton.disabled = installing;
-    if (destination) destination.disabled = installing;
-    if (cancelButton) cancelButton.hidden = !installing;
-    if (removeButton) removeButton.disabled = installing || status?.managed !== true || status?.state !== 'ready';
+    renderInstallProgress(progress, progressBar, installing, percent(status));
+    syncActions();
     if (note) note.hidden = status?.embedded_supported !== false;
-    if (installing) schedule();
+    if (installing && !mutating) schedule();
+  }
+
+  function syncActions() {
+    const installing = toolInstalling(last);
+    syncInstall(mutating);
+    if (cancelButton) {
+      cancelButton.hidden = !installing;
+      cancelButton.disabled = mutating || last?.cancel_requested === true;
+    }
+    if (removeButton) {
+      removeButton.disabled = mutating || installing || last?.managed !== true || last?.state !== 'ready';
+    }
+    if (destination && last?.state === 'ready' && last.managed && ['portable', 'user'].includes(last.source)) {
+      destination.value = last.source;
+    }
   }
 
   function renderError(error) {
     if (isDisposed()) return;
-    stateLabel.textContent = error?.message || 'MPV status could not be checked.';
-    stateLabel.dataset.state = 'error';
-    if (summary) summary.textContent = stateLabel.textContent;
-    if (progress) progress.hidden = true;
+    syncActions();
+    if (toolInstalling(last) && !mutating) schedule();
+    const message = error?.message || 'MPV status could not be checked.';
+    if (summary) summary.textContent = message;
+    if (last?.state !== 'ready') {
+      stateLabel.textContent = message;
+      stateLabel.dataset.state = 'error';
+    }
   }
 
-  async function refresh() {
+  async function refresh(whileMutating = false) {
+    if (mutating && !whileMutating) return;
     const generation = ++refreshGeneration;
     clearTimeout(timer);
     timer = 0;
@@ -180,7 +230,7 @@ export function bindMpvSection(root, { isDisposed: parentDisposed = () => false,
     } catch (error) {
       const cached = getCachedMpvStatus();
       if (!isDisposed() && generation === refreshGeneration) {
-        if (cached) render(cached);
+        if (!last && cached && !whileMutating) render(cached);
         else renderError(error);
       }
     }
@@ -192,36 +242,42 @@ export function bindMpvSection(root, { isDisposed: parentDisposed = () => false,
   }
 
   async function run(action) {
-    installButton.disabled = true;
-    if (cancelButton) cancelButton.disabled = true;
-    if (removeButton) removeButton.disabled = true;
+    if (mutating || isDisposed()) return;
+    mutating = true;
+    ++refreshGeneration;
+    clearTimeout(timer);
+    syncActions();
     try {
-      await action();
-      await refresh();
+      const status = await action();
+      if (status) render({ embedded_supported: last?.embedded_supported, ...status });
+      await refresh(true);
     } catch (error) {
-      if (!isDisposed()) renderError(error);
+      if (['NO_ACTIVE_INSTALL', 'INSTALL_ACTIVE'].includes(error?.code)) await refresh(true);
+      else renderError(error);
     } finally {
-      if (isDisposed()) return;
-      const installing = last?.state === 'installing';
-      installButton.disabled = installing;
-      if (destination) destination.disabled = installing;
-      if (cancelButton) cancelButton.disabled = false;
-      if (removeButton) removeButton.disabled = installing || last?.managed !== true || last?.state !== 'ready';
+      mutating = false;
+      if (!isDisposed()) {
+        syncActions();
+        if (toolInstalling(last)) schedule();
+      }
     }
   }
 
   toggle.checked = getState().settings.useMpvForLocalVideo !== false;
   toggle.addEventListener('change', () => saveSettings({ useMpvForLocalVideo: toggle.checked }), { signal: listeners.signal });
-  installButton.addEventListener('click', () => {
+  const syncInstall = bindToolInstall('MPV', installButton, destination, () => last, () => {
     const where = destination?.value === 'user' ? 'user' : 'portable';
     run(() => startMpvInstall(where));
   }, { signal: listeners.signal });
-  cancelButton?.addEventListener('click', () => run(() => cancelMpvInstall()), { signal: listeners.signal });
+  cancelButton?.addEventListener('click', () => {
+    if (toolInstalling(last) && !cancelButton.disabled) run(() => cancelMpvInstall());
+  }, { signal: listeners.signal });
   removeButton?.addEventListener('click', () => {
-    if (last?.managed !== true) return;
+    if (removeButton.disabled || last?.managed !== true || last.state !== 'ready') return;
     run(async () => {
-      await uninstallMpv(last.source);
+      const status = await uninstallMpv(last.source);
       emit('mpv-removed');
+      return status;
     });
   }, { signal: listeners.signal });
   refresh();
@@ -467,7 +523,7 @@ function buildModal() {
               <span class="tool-status" data-ffmpeg-state role="status" aria-live="polite">Checking</span>
             </div>
             <div class="tool-detail" data-ffmpeg-detail></div>
-            <div class="tool-progress" data-ffmpeg-progress hidden>
+            <div class="tool-progress" data-ffmpeg-progress role="progressbar" aria-label="FFmpeg download progress" hidden>
               <span data-ffmpeg-progress-bar></span>
             </div>
             <p class="tool-disclosure">
@@ -482,9 +538,9 @@ function buildModal() {
                 <option value="portable">Portable - next to this app</option>
                 <option value="LocalAppData">LocalAppData - per-user fallback</option>
               </select>
-              <button class="btn btn-primary" type="button" data-act="ffmpeg-install">Install managed copy</button>
-              <button class="btn" type="button" data-act="ffmpeg-repair" hidden>Repair</button>
-              <button class="btn" type="button" data-act="ffmpeg-cancel" hidden>Cancel</button>
+              <button class="btn btn-primary" type="button" data-act="ffmpeg-install">Install FFmpeg</button>
+              <button class="btn" type="button" data-act="ffmpeg-repair" aria-label="Repair FFmpeg" hidden>Repair</button>
+              <button class="btn" type="button" data-act="ffmpeg-cancel" aria-label="Cancel FFmpeg installation" hidden>Cancel</button>
               <button class="btn btn-danger" type="button" data-act="ffmpeg-remove" hidden>Remove managed copy</button>
             </div>
             <span class="description" data-ffmpeg-destination-note></span>
@@ -843,7 +899,9 @@ function buildModal() {
   const saveServerPortButton = root.querySelector('[data-act="save-server-port"]');
   const serverPortStatus = root.querySelector('[data-server-port-status]');
   let ffmpegTimer = 0;
+  let toolGeneration = 0;
   let lastToolStatus = null;
+  let toolMutating = false;
   let precacheControl = null;
   let disposed = false;
   const mpvSection = bindMpvSection(root, {
@@ -864,40 +922,59 @@ function buildModal() {
 
   function renderToolStatus(status) {
     if (disposed) return;
+    window.clearTimeout(ffmpegTimer);
     lastToolStatus = status;
-    const installing = status.state === 'installing';
-    const nextStateLabel = status.state.charAt(0).toUpperCase() + status.state.slice(1);
+    const installing = toolInstalling(status);
+    const cancelling = status.cancel_requested === true;
+    const nextStateLabel = cancelling && status.state !== 'ready' ? 'Cancelling'
+      : status.state.charAt(0).toUpperCase() + status.state.slice(1);
     if (stateLabel.textContent !== nextStateLabel) stateLabel.textContent = nextStateLabel;
     stateLabel.dataset.state = status.state;
-    summary.textContent = status.state === 'ready'
-      ? `${status.source} toolchain is ready for recording.`
-      : (status.actionable_reason || status.error?.message || 'A capable FFmpeg toolchain is not available.');
+    summary.textContent = cancelling ? 'Cancelling FFmpeg installation...'
+      : installing && status.state === 'ready' ? 'Downloading a managed FFmpeg replacement.'
+        : status.state === 'ready' ? `${status.source} toolchain is ready for recording.`
+          : (status.error?.message || status.actionable_reason || 'A capable FFmpeg toolchain is not available.');
     detail.textContent = [status.version, status.ffmpeg_path].filter(Boolean).join(' | ');
-    progress.hidden = !installing;
-    progressBar.style.width = `${Math.round((status.progress || 0) * 100)}%`;
-    installButton.disabled = installing;
-    destination.disabled = installing;
-    repairButton.hidden = installing || !['error', 'cancelled'].includes(status.state);
-    cancelButton.hidden = !installing;
-    removeButton.hidden = !(status.managed && ['portable', 'LocalAppData'].includes(status.source)) || installing;
+    renderInstallProgress(progress, progressBar, installing, Math.round((status.progress || 0) * 100));
+    syncToolActions();
     precacheControl?.setFfmpegStatus(status);
-    if (installing) scheduleToolRefresh();
+    if (installing && !toolMutating) scheduleToolRefresh();
+  }
+
+  function syncToolActions() {
+    const status = lastToolStatus;
+    const installing = toolInstalling(status);
+    syncFfmpegInstall(toolMutating);
+    repairButton.hidden = installing || !['error', 'cancelled'].includes(status?.state);
+    repairButton.disabled = toolMutating || repairButton.hidden;
+    cancelButton.hidden = !installing;
+    cancelButton.disabled = toolMutating || status?.cancel_requested === true;
+    removeButton.hidden = status?.state !== 'ready' || !status.managed
+      || !['portable', 'LocalAppData'].includes(status.source);
+    removeButton.disabled = toolMutating || installing || removeButton.hidden;
+    if (!removeButton.hidden) destination.value = status.source;
   }
 
   function renderToolError(error) {
     if (disposed) return;
-    stateLabel.textContent = 'Unavailable';
-    stateLabel.dataset.state = 'error';
+    syncToolActions();
+    if (toolInstalling(lastToolStatus) && !toolMutating) scheduleToolRefresh();
+    if (lastToolStatus?.state !== 'ready') {
+      stateLabel.textContent = 'Unavailable';
+      stateLabel.dataset.state = 'error';
+    }
     summary.textContent = error?.message || 'FFmpeg status could not be checked.';
   }
 
-  async function refreshToolStatus() {
+  async function refreshToolStatus(whileMutating = false) {
+    if (toolMutating && !whileMutating) return;
+    const generation = ++toolGeneration;
     window.clearTimeout(ffmpegTimer);
     try {
       const status = await getFfmpegStatus();
-      if (!disposed) renderToolStatus(status);
+      if (!disposed && generation === toolGeneration) renderToolStatus(status);
     } catch (error) {
-      if (!disposed) renderToolError(error);
+      if (!disposed && generation === toolGeneration) renderToolError(error);
     }
   }
 
@@ -907,38 +984,43 @@ function buildModal() {
   }
 
   async function runToolAction(action) {
-    for (const button of [installButton, repairButton, cancelButton, removeButton]) button.disabled = true;
+    if (toolMutating || disposed) return;
+    toolMutating = true;
+    ++toolGeneration;
+    window.clearTimeout(ffmpegTimer);
+    syncToolActions();
     try {
       const status = await action();
       if (!disposed) renderToolStatus(status);
     } catch (error) {
-      if (!disposed) renderToolError(error);
+      if (['NO_ACTIVE_INSTALL', 'INSTALL_ACTIVE'].includes(error?.code)) await refreshToolStatus(true);
+      else if (!disposed) renderToolError(error);
     } finally {
-      if (disposed) return;
-      const installing = lastToolStatus?.state === 'installing';
-      installButton.disabled = installing;
-      destination.disabled = installing;
-      repairButton.disabled = false;
-      cancelButton.disabled = false;
-      removeButton.disabled = false;
+      toolMutating = false;
+      if (!disposed) {
+        syncToolActions();
+        if (toolInstalling(lastToolStatus)) scheduleToolRefresh();
+      }
     }
   }
 
-  installButton.addEventListener('click', () => {
+  const syncFfmpegInstall = bindToolInstall('FFmpeg', installButton, destination, () => lastToolStatus, () => {
     if (confirm(confirmationText('Install'))) {
       runToolAction(() => startFfmpegInstall(selectedDestination()));
     }
   });
   repairButton.addEventListener('click', () => {
+    if (repairButton.disabled || repairButton.hidden) return;
     if (confirm(confirmationText('Repair'))) {
       runToolAction(() => repairFfmpeg(selectedDestination()));
     }
   });
-  cancelButton.addEventListener('click', () => runToolAction(() => cancelFfmpegInstall()));
+  cancelButton.addEventListener('click', () => {
+    if (toolInstalling(lastToolStatus) && !cancelButton.disabled) runToolAction(() => cancelFfmpegInstall());
+  });
   removeButton.addEventListener('click', () => {
     const source = lastToolStatus?.source;
-    if (['portable', 'LocalAppData'].includes(source)
-        && confirm(`Remove only the managed FFmpeg copy from ${source}?`)) {
+    if (!removeButton.disabled && !removeButton.hidden && confirm(`Remove only the managed FFmpeg copy from ${source}?`)) {
       destination.value = source;
       runToolAction(() => removeManagedFfmpeg(source));
     }
@@ -993,8 +1075,10 @@ function buildModal() {
       serverPortStatus.dataset.state = 'error';
     }
     if (!runtime.portable_writable) {
-      destination.value = 'LocalAppData';
-      destinationNote.textContent = 'The portable location is not writable; LocalAppData is selected explicitly.';
+      if (lastToolStatus?.state !== 'ready' && !toolMutating && !toolInstalling(lastToolStatus)) {
+        destination.value = 'LocalAppData';
+      }
+      destinationNote.textContent = 'The portable location may be read-only. LocalAppData is available.';
     } else {
       destinationNote.textContent = 'Portable is writable. You may explicitly choose LocalAppData instead.';
     }
@@ -1165,7 +1249,7 @@ function buildModal() {
     mpvBadge: root.querySelector('[data-precache-mpv-badge]'),
     mpvCheckEl: root.querySelector('[data-precache-mpv-check]'),
     mpvLabelEl: root.querySelector('[data-precache-mpv-label]'),
-    onMpvChange: () => void mpvSection.refresh?.(),
+    onMpvChange: () => mpvSection.refresh?.(),
     doneScanBadge: root.querySelector('[data-precache-done-scan]'),
     doneArtworkBadge: root.querySelector('[data-precache-done-artwork]'),
     doneWaveformsBadge: root.querySelector('[data-precache-done-waveforms]'),
@@ -1175,7 +1259,7 @@ function buildModal() {
     stepEl: root.querySelector('[data-precache-step]'),
     isSaveCachesEnabled: () => (cacheSave ? Boolean(cacheSave.checked) : true),
     getDestination: () => selectedDestination(),
-    onFfmpegStatus: (status) => { if (!disposed && status) renderToolStatus(status); },
+    onFfmpegStatus: () => { if (!disposed) void refreshToolStatus(); },
     onFinished: () => { if (!disposed) void refreshCacheStatus(); },
     isDisposed: () => disposed,
   });
@@ -1331,6 +1415,9 @@ export function formatPrecacheStatus(status) {
     return text;
   }
   if (phase === 'cancelled') {
+    if (status.scan_completed && status.artwork_completed && status.waveforms_completed && status.mpv_ready !== false) {
+      return 'Library preparation cancelled. Completed steps are saved.';
+    }
     if (typeof status.message === 'string' && status.message.trim()) return status.message.trim();
     if (status.scan_completed || status.artwork_completed || status.waveforms_completed) {
       return 'Library preparation cancelled. Completed steps are saved -- click Resume to continue.';
@@ -1430,6 +1517,7 @@ export function bindLibraryPrecache({
   const idleStartLabel = startButton.textContent || 'Prepare library';
   let lastPrecacheStatus = null;
   let mpvState;
+  let mpvStatusLive = false;
 
   const isClosed = () => destroyed || isDisposed();
 
@@ -1502,12 +1590,25 @@ export function bindLibraryPrecache({
   function renderCompletedSteps(status) {
     if (isClosed()) return;
     if (status && typeof status === 'object') {
+      if (!installingFfmpeg && typeof status.ffmpeg_ready === 'boolean' && !toolState) {
+        if (status.ffmpeg_ready) setFfmpegStatus({ state: 'ready' });
+        else renderFfmpegBadge('missing');
+      }
       const previous = lastPrecacheStatus;
       lastPrecacheStatus = status;
       if (typeof status.mpv_ready === 'boolean') {
         const installing = status.running && status.phase === 'mpv';
-        const state = status.mpv_ready ? 'ready' : installing ? 'installing' : status.mpv_error ? 'error' : 'missing';
-        setMpvStatus({ state, progress: status.mpv_progress });
+        // Job snapshots can predate the installer's final probe. Only a
+        // live tool status (including Remove) can clear a confirmed ready.
+        if (status.mpv_ready) {
+          if (!mpvStatusLive) setMpvStatus({ state: 'ready' }, false);
+        } else if (mpvState !== 'ready') {
+          if (installing) setMpvStatus({ state: 'installing', progress: status.mpv_progress,
+            cancel_requested: cancelRequested }, false);
+          else if (previous?.phase === 'mpv' && status.phase === 'cancelled') setMpvStatus({ state: 'cancelled' }, false);
+          else if (status.mpv_error && mpvState !== 'cancelled') setMpvStatus({ state: 'error' }, false);
+          else if (!mpvState) setMpvStatus({ state: 'missing' }, false);
+        }
         if ((previous?.phase !== status.phase && (installing || previous?.phase === 'mpv'))
             || (previous?.mpv_ready === false && status.mpv_ready)) onMpvChange?.();
       }
@@ -1533,10 +1634,12 @@ export function bindLibraryPrecache({
     }
   }
 
-  function setMpvStatus(status) {
+  function setMpvStatus(status, live = true) {
     if (isClosed() || !status) return;
+    if (live) mpvStatusLive = true;
     mpvState = status.state;
-    renderToolBadge('MPV', mpvBadge, mpvCheckEl, mpvLabelEl, mpvState, status.progress);
+    renderToolBadge('MPV', mpvBadge, mpvCheckEl, mpvLabelEl,
+      mpvState === 'installing' && status.cancel_requested ? 'cancelling' : mpvState, status.progress);
     syncStartLabel(lastPrecacheStatus);
   }
 
@@ -1557,9 +1660,14 @@ export function bindLibraryPrecache({
       const pct = Math.round((Number(progressRatio) || 0) * 100);
       badgeState = 'active';
       text = pct > 0 ? `Installing ${name} (${pct}%)...` : `Installing ${name}...`;
+    } else if (state === 'cancelling') {
+      badgeState = 'active';
+      text = 'Cancelling ' + name + ' installation...';
     } else if (state === 'checking') {
       badgeState = 'active';
       text = `Checking ${name}...`;
+    } else if (state === 'cancelled') {
+      text = name + ' installation cancelled';
     } else if (state === 'error') {
       badgeState = 'error';
       text = `${name} install failed`;
@@ -1578,7 +1686,8 @@ export function bindLibraryPrecache({
   function setFfmpegStatus(ffStatus) {
     if (isClosed() || !ffStatus || typeof ffStatus !== 'object') return;
     toolState = ffStatus.state;
-    renderFfmpegBadge(ffStatus.state || 'missing', ffStatus.progress);
+    renderFfmpegBadge(ffStatus.state === 'installing' && ffStatus.cancel_requested ? 'cancelling'
+      : ffStatus.state || 'missing', ffStatus.progress);
   }
 
   function clearPoll() {
@@ -1655,6 +1764,7 @@ export function bindLibraryPrecache({
         cancelButton.disabled = cancelRequested;
       }
     } else {
+      cancelRequested = false;
       startButton.disabled = !isSaveCachesEnabled();
       if (cancelButton) {
         cancelButton.hidden = true;
@@ -1668,11 +1778,8 @@ export function bindLibraryPrecache({
     if (isClosed() || !status) return;
     const running = Boolean(status.running);
     busy = running;
-    if (typeof status.ffmpeg_ready === 'boolean' && !installingFfmpeg) {
-      renderFfmpegBadge(status.ffmpeg_ready ? 'ready' : 'missing');
-    }
     renderCompletedSteps(status);
-    statusEl.textContent = formatPrecacheStatus(status);
+    statusEl.textContent = formatPrecacheStatus(mpvState === 'ready' ? { ...status, mpv_ready: true } : status);
     if (status.phase === 'error') {
       statusEl.dataset.state = 'error';
     } else {
@@ -1752,11 +1859,8 @@ export function bindLibraryPrecache({
       if (status.running) {
         applyPrecacheStatus(status);
       } else {
-        if (typeof status.ffmpeg_ready === 'boolean' && !['error', 'installing'].includes(toolState)) {
-          renderFfmpegBadge(status.ffmpeg_ready ? 'ready' : 'missing');
-        }
         renderCompletedSteps(status);
-        statusEl.textContent = formatPrecacheStatus(status);
+        statusEl.textContent = formatPrecacheStatus(mpvState === 'ready' ? { ...status, mpv_ready: true } : status);
         if (status.phase === 'error') {
           statusEl.dataset.state = 'error';
         } else {
@@ -1786,8 +1890,8 @@ export function bindLibraryPrecache({
     setRunningUi(true);
     setProgressIndeterminate();
     delete statusEl.dataset.state;
-    renderCompletedSteps(lastPrecacheStatus);
-    renderFfmpegBadge('checking');
+    renderCompletedSteps(null);
+    if (toolState !== 'ready') renderFfmpegBadge('checking');
     statusEl.textContent = 'Checking FFmpeg...';
 
     try {
@@ -1811,7 +1915,10 @@ export function bindLibraryPrecache({
         if (ffStatus?.state !== 'installing') {
           statusEl.textContent = 'Installing FFmpeg...';
           renderFfmpegBadge('installing', 0);
-          launching = beginFfmpegInstall(getDestination());
+          launching = beginFfmpegInstall(getDestination()).catch(error => {
+            if (error?.code === 'INSTALL_ACTIVE') return fetchFfmpegStatus();
+            throw error;
+          });
           ffStatus = await launching;
           launching = null;
           if (stale()) return;
@@ -1876,7 +1983,7 @@ export function bindLibraryPrecache({
     } catch (error) {
       if (stale()) return;
       launching = null;
-      if (checkingFfmpeg || installingFfmpeg) setFfmpegStatus({ state: 'error' });
+      if ((checkingFfmpeg || installingFfmpeg) && toolState !== 'ready') setFfmpegStatus({ state: 'error' });
       checkingFfmpeg = false;
       installingFfmpeg = false;
       busy = false;
@@ -1890,7 +1997,7 @@ export function bindLibraryPrecache({
 
   async function cancel() {
     if (!busy || isClosed() || cancelRequested) return;
-    generation++;
+    const run = ++generation;
     cancelRequested = true;
     clearPoll();
     clearWait();
@@ -1900,41 +2007,69 @@ export function bindLibraryPrecache({
       if (checkingFfmpeg) {
         checkingFfmpeg = false;
         busy = false;
-        renderFfmpegBadge(toolState || (lastPrecacheStatus?.ffmpeg_ready ? 'ready' : 'pending'));
+        renderFfmpegBadge(toolState || 'pending');
         setRunningUi(false);
         statusEl.textContent = 'Library preparation cancelled.';
         return;
       }
-      if (launching) await launching;
-      launching = null;
-      if (installingFfmpeg) {
-        const ffStatus = await stopFfmpegInstall();
-        if (!isClosed() && ffStatus) {
+      const stoppingFfmpeg = installingFfmpeg;
+      const launched = launching ? await launching : null;
+      const stale = () => isClosed() || run !== generation;
+      if (run !== generation) return;
+      if (stoppingFfmpeg) {
+        let ffStatus = launched;
+        if (ffStatus?.state !== 'ready' || toolInstalling(ffStatus)) {
+          try {
+            ffStatus = await stopFfmpegInstall();
+          } catch (error) {
+            if (error?.code !== 'NO_ACTIVE_INSTALL') throw error;
+            ffStatus = null;
+          }
+        }
+        if (stale()) return;
+        if (!ffStatus || (toolInstalling(ffStatus) && !ffStatus.cancel_requested)) {
+          ffStatus = await fetchFfmpegStatus();
+        }
+        while (!stale() && ffStatus) {
           setFfmpegStatus(ffStatus);
           onFfmpegStatus?.(ffStatus);
+          if (!toolInstalling(ffStatus)) break;
+          await delay(ffmpegPollMs);
+          if (stale()) return;
+          ffStatus = await fetchFfmpegStatus();
         }
-        installingFfmpeg = false;
-        if (isClosed()) return;
+        if (!ffStatus && !stale()) throw new Error('Could not read FFmpeg installation status.');
+        if (stale()) return;
         busy = false;
-        renderCompletedSteps(lastPrecacheStatus);
+        renderCompletedSteps(null);
         setRunningUi(false);
         statusEl.textContent = 'Library preparation cancelled.';
         return;
       }
       const status = await stopPrecache();
-      if (isClosed()) return;
+      if (stale()) return;
       if (status?.running) {
         schedulePoll();
       } else {
         applyPrecacheStatus(status || { running: false, phase: 'cancelled', message: 'Library preparation cancelled.' });
       }
+      const ffmpeg = await Promise.allSettled([fetchFfmpegStatus(), onMpvChange?.()]);
+      if (!stale() && ffmpeg[0].status === 'fulfilled' && ffmpeg[0].value) {
+        setFfmpegStatus(ffmpeg[0].value);
+        onFfmpegStatus?.(ffmpeg[0].value);
+      }
     } catch (error) {
-      if (isClosed()) return;
+      if (isClosed() || run !== generation) return;
       busy = false;
       renderCompletedSteps(null);
       setRunningUi(false);
       statusEl.textContent = error?.message || 'Could not cancel library preparation.';
       statusEl.dataset.state = 'error';
+    } finally {
+      if (run === generation) {
+        launching = null;
+        installingFfmpeg = false;
+      }
     }
   }
 

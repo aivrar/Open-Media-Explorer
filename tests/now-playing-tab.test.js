@@ -2747,6 +2747,62 @@ test('the popover: Escape puts focus back on the button, a press or focus outsid
   assert.equal(h.docListenerCount(), 0, 'nothing left after leaving the tab');
 });
 
+test('Artwork quick picks, full picker, audio response and strength stay in sync and reset together', (t) => {
+  const h = harness({ item: radio() });
+  t.after(() => h.view.destroy());
+  const { options, optionsBtn, art } = h.view.parts;
+  const { artChips, artSelect, strength, strengthRow, reactive, reactiveRow } = options;
+  optionsBtn.click();
+  assert.deepEqual(artChips.map(([, chip]) => chip.textContent), ['Off', 'CRT', 'Glitch', 'Film grain', 'VHS']);
+  assert.equal(artSelect.children.length, 20);
+  assert.deepEqual(pressedOf(artChips), ['off']);
+  assert.equal(artSelect.value, 'off');
+  assert.ok(strengthRow.hidden && reactiveRow.hidden);
+  chipOf(artChips, 'crt').click();
+  assert.equal(artSelect.value, 'crt');
+  assert.equal(strengthRow.hidden, false);
+  assert.equal(reactiveRow.hidden, false);
+  assert.equal(reactive.checked, true);
+  assert.equal(strength.readout.textContent, '60%');
+  strength.up.click();
+  assert.equal(h.state.settings.nowPlayingArtFxStrength, 70);
+  strength.group.dispatchEvent(keydown('End'));
+  assert.equal(strength.readout.textContent, '100%');
+  strength.down.click();
+  assert.equal(strength.readout.textContent, '90%');
+  strength.group.dispatchEvent(keydown('Home'));
+  assert.equal(strength.readout.textContent, '0%');
+  strength.down.click();
+  assert.equal(strength.readout.textContent, '0%');
+  h.deps.saveSettings({ nowPlayingArtFxStrength: 73 });
+  strength.group.dispatchEvent(keydown('ArrowUp'));
+  assert.equal(strength.readout.textContent, '83%');
+  strength.up.click();
+  strength.up.click();
+  assert.equal(strength.readout.textContent, '100%');
+  reactive.checked = false;
+  reactive.dispatchEvent(new Event('change'));
+  assert.equal(h.state.settings.nowPlayingArtFxReactive, false);
+  for (const id of ['glitch', 'oil_paint', 'vhs']) {
+    artSelect.value = id;
+    artSelect.dispatchEvent(new Event('change'));
+    assert.equal(h.state.settings.nowPlayingArtFx, id);
+    assert.deepEqual(pressedOf(artChips), id === 'oil_paint' ? [] : [id]);
+  }
+  h.deps.saveSettings({ nowPlayingArtFx: 'grain', nowPlayingArtFxStrength: 20 });
+  assert.deepEqual(pressedOf(artChips), ['grain']);
+  assert.equal(artSelect.value, 'grain');
+  assert.equal(strength.readout.textContent, '20%');
+  assert.equal(art.children.some(node => node.tagName === 'CANVAS'), false, 'initials stay plain');
+  options.reset.click();
+  assert.equal(h.state.settings.nowPlayingArtFx, 'off');
+  assert.equal(h.state.settings.nowPlayingArtFxStrength, 60);
+  assert.equal(h.state.settings.nowPlayingArtFxReactive, true);
+  assert.ok(strengthRow.hidden && reactiveRow.hidden);
+  assert.equal(artSelect.value, 'off');
+  assert.deepEqual(pressedOf(artChips), ['off']);
+});
+
 test('Background: Off, Cover, Visualizer, Cover + Visualizer save at once; the strength and blur rows follow the mode', (t) => {
   const h = harness({ item: radio(), playing: true });
   t.after(() => h.view.destroy());

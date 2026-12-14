@@ -198,6 +198,7 @@ CONTROL_ROUTE_PREFIXES = (
     ("/api/v1/jobs", routes_capture),
     ("/api/v1/downloads/", routes_capture),
     ("/api/v1/ffmpeg/", routes_capture),
+    ("/api/v1/tools/ffmpeg/", routes_capture),
     ("/api/v1/cache/", routes_catalog),
     ("/api/v1/catalog/", routes_catalog),
     ("/api/v1/assets/", routes_catalog),
@@ -225,11 +226,11 @@ def _server_module():
 
 
 APP_NAME = "World Media"
-APP_VERSION = "0.2.59"
+APP_VERSION = "0.2.60"
 BASE_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WORLDMEDIA_FRONTEND", BASE_DIR / "frontend")).resolve()
 PORT = int(os.environ.get("WORLDMEDIA_PORT") or os.environ.get("WORLDMEDIA_WINDOWS_PORT") or DEFAULT_SERVER_PORT)
-USER_AGENT = "WorldMediaWindows/0.2.59 (https://github.com/aivrar/Open-Media-Explorer)"
+USER_AGENT = "WorldMediaWindows/0.2.60 (https://github.com/aivrar/Open-Media-Explorer)"
 MAX_SIZE = 50 * 1024 * 1024
 
 ALLOWED_HOSTS = frozenset(
@@ -1319,11 +1320,15 @@ class WorldMediaHandler(http.server.SimpleHTTPRequestHandler):
             status = HTTPStatus.CONFLICT if error.code in {
                 "INSTALL_ACTIVE", "NO_ACTIVE_INSTALL", "DESTINATION_NOT_WRITABLE"
             } else HTTPStatus.BAD_REQUEST
+            if error.code == "INSTALL_STOPPED":
+                status = HTTPStatus.SERVICE_UNAVAILABLE
             return self._send_api_error(ApiError(status, error.code, str(error), error.retryable))
         except MpvError as error:
             status = HTTPStatus.CONFLICT if error.code in {
                 "INSTALL_ACTIVE", "NO_ACTIVE_INSTALL", "NOT_MANAGED",
             } else HTTPStatus.BAD_REQUEST
+            if error.code == "INSTALL_STOPPED":
+                status = HTTPStatus.SERVICE_UNAVAILABLE
             return self._send_api_error(ApiError(status, error.code, str(error), error.retryable))
         except MpvPlayerError as error:
             status = HTTPStatus.CONFLICT if error.code in {

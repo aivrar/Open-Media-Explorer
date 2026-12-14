@@ -28,6 +28,9 @@ import { validLoudnessOverride, validScheduleTime } from './loudness-schedule.js
  *     nowPlayingBackground: 'off' | 'cover' | 'visualizer' | 'cover-visualizer',   // lib/now-playing-background.js, default 'cover'
  *     nowPlayingCoverLevel: number,   // cover strength, 1-100 (% opacity), default 60
  *     nowPlayingVisualizerLevel: number,   // Visualizer strength behind Now Playing, 1-100, default 35
+ *     nowPlayingArtFx: string,   // lib/now-playing-art.js, default 'off'
+ *     nowPlayingArtFxStrength: number,   // 0-100, default 60
+ *     nowPlayingArtFxReactive: bool,   // default on
  *     nowPlayingDetails: bool,   // the file / stream details section on Now Playing, default on
  *     soundMeter: bool,   // LED sound meter in the player bar (player-meter.js), default on
  *     bestStreamMode: 'off' | 'listed' | 'auto',   // "Pick the best stream" (best-stream.js), default 'listed'
@@ -67,6 +70,7 @@ import {
   EXTRA_SETTINGS_STORAGE_KEY, PICTURE_STORAGE_KEY, STATION_IMAGE_OWNERS_KEY,
   checkProfileStorageBudget, isComputerFavoriteId, portableProfileValue,
 } from './profile-storage.js';
+import { ART_DEFAULTS, normalizeArtSettings } from './now-playing-art.js';
 import { ControlApiError } from './capture-client.js';
 import { listComputerStars, writeComputerStars } from './computer-client.js';
 import { clearPlayedStreams } from './played-streams.js';
@@ -212,6 +216,7 @@ const DEFAULT_SETTINGS = {
   nowPlayingBackground: DEFAULT_NOW_PLAYING_BACKGROUND,
   nowPlayingCoverLevel: DEFAULT_NOW_PLAYING_COVER_LEVEL,
   nowPlayingVisualizerLevel: DEFAULT_NOW_PLAYING_VISUALIZER_LEVEL,
+  ...ART_DEFAULTS,
   nowPlayingDetails: DEFAULT_NOW_PLAYING_DETAILS,
   soundMeter: true,
   // Local videos use embedded MPV when the desktop add-on is installed.
@@ -314,6 +319,7 @@ export function normalizeSettings(value) {
     nowPlayingBackground: normalizeNowPlayingBackground(source.nowPlayingBackground),
     nowPlayingCoverLevel: normalizeNowPlayingCoverLevel(source.nowPlayingCoverLevel),
     nowPlayingVisualizerLevel: normalizeNowPlayingVisualizerLevel(source.nowPlayingVisualizerLevel),
+    ...normalizeArtSettings(source),
     nowPlayingDetails: source.nowPlayingDetails !== false,
     // Only an explicit false turns it off; older builds keep the field as is.
     soundMeter: source.soundMeter !== false,

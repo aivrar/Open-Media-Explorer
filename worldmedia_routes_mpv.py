@@ -48,9 +48,9 @@ def handle_post(handler, server, path: str, body: dict):
         raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "GET is required.")
     if path == "/api/v1/mpv/install":
         destination = _destination(body, default="portable")
+        result = server.MPV_MANAGER.start_install(destination)
         return handler._send_api_success(
-            server.MPV_MANAGER.start_install(destination),
-            status=HTTPStatus.ACCEPTED,
+            result, status=HTTPStatus.OK if result["state"] == "ready" and not result.get("installing") else HTTPStatus.ACCEPTED,
         )
     if path == "/api/v1/mpv/install/cancel":
         if body:

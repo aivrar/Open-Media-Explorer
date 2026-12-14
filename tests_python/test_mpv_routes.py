@@ -15,7 +15,7 @@ from unittest import mock
 
 import worldmedia_routes_mpv
 import worldmedia_server
-from worldmedia_mpv import MpvError, MpvManager
+from worldmedia_mpv import InstallCancelled, MpvError, MpvManager, MpvStatus
 from worldmedia_mpv_host import MpvVideoHost, scale_css_rect
 from worldmedia_mpv_player import MpvPlayer
 from worldmedia_security import ApiError
@@ -967,6 +967,31 @@ class RouteTests(unittest.TestCase):
         self.assert_api_error(response, payload, 405, "METHOD_NOT_ALLOWED")
         response, payload = self.request("GET", "/api/v1/mpv/install", headers={"X-WorldMedia-Token": self.token})
         self.assert_api_error(response, payload, 405, "METHOD_NOT_ALLOWED")
+
+    def test_ready_install_and_cancel_return_existing_mpv(self):
+        manager = MpvManager()
+        ready = MpvStatus(state="ready", source="portable", managed=True, mpv_path="mpv.exe")
+
+        def download(*args, cancel, **kwargs):
+            cancel.wait(3)
+            raise InstallCancelled("Cancelled")
+
+        with mock.patch.object(worldmedia_server, "MPV_MANAGER", manager), \
+                mock.patch("worldmedia_mpv.discover_mpv", return_value=(ready, None)), \
+                mock.patch("worldmedia_mpv.install_managed", side_effect=download) as install:
+            response, payload = self.request(
+                "POST", "/api/v1/mpv/install", headers=self.mutation_headers(), body=b"{}",
+            )
+            self.assertEqual(response.status, 200)
+            self.assertEqual(payload["data"], ready.as_data())
+            install.assert_not_called()
+            manager.start_install(force=True)
+            response, payload = self.request(
+                "POST", "/api/v1/mpv/install/cancel", headers=self.mutation_headers(), body=b"{}",
+            )
+            self.assertEqual(response.status, 200)
+            self.assertEqual(payload["data"], ready.as_data())
+            self.assertEqual(manager.mpv_executable(), Path("mpv.exe"))
 
     def test_install_cancel_and_uninstall_stop_playback_first(self) -> None:
         panel = self.attach()

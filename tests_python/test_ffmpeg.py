@@ -12,11 +12,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import worldmedia_routes_capture
 from worldmedia_ffmpeg import (
     FfmpegError,
     FfmpegService,
     InstallCancelled,
     ToolCandidate,
+    ToolStatus,
     discover_toolchain,
     download_asset,
     inspect_zip,
@@ -30,7 +32,7 @@ from worldmedia_ffmpeg import (
     _safe_remove_tree,
 )
 from worldmedia_media import MediaError
-from worldmedia_runtime import get_runtime_paths
+from worldmedia_runtime import PORTABLE_STATE_DIR, get_runtime_paths
 
 
 def capable_runner(command, **_kwargs):
@@ -351,6 +353,9 @@ class ManagedInstallTests(unittest.TestCase):
         base = Path(self.temporary.name)
         self.paths = get_runtime_paths(portable=base / "portable", state=base / "state")
         self.package = make_package()
+        self.enterContext(mock.patch("worldmedia_ffmpeg.shutil.which", return_value=None))
+        self.enterContext(mock.patch("worldmedia_ffmpeg.legacy_state_root", return_value=None))
+        self.enterContext(mock.patch.dict(os.environ, {"WORLDMEDIA_FFMPEG_PATH": ""}))
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -409,6 +414,33 @@ class ManagedInstallTests(unittest.TestCase):
         self.assertTrue(candidate.ffmpeg_path.is_relative_to(self.paths.state_root))
         self.assertFalse((self.paths.tools_root / "current.json").exists())
         self.assertTrue((self.paths.state_root / "tools" / "ffmpeg" / "current.json").is_file())
+
+    def test_default_portable_profile_uses_and_rediscovers_real_user_destination(self):
+        portable = self.paths.portable_root
+        paths = get_runtime_paths(portable=portable, state=portable / PORTABLE_STATE_DIR)
+        user = portable.parent / "user"
+        with mock.patch("worldmedia_ffmpeg.legacy_state_root", return_value=user):
+            root, source = managed_root(paths, "LocalAppData")
+            self.assertEqual(root, user / "tools" / "ffmpeg")
+            status, candidate, _manifest = install_managed(
+                paths, source, connector=self.connector(), runner=capable_runner,
+                minimum_asset_size=1, maximum_asset_size=len(self.package) + 1,
+            )
+            found = FfmpegService(paths, runner=capable_runner).start_install("portable")
+            self.assertEqual(found.ffmpeg_path, status.ffmpeg_path)
+            self.assertTrue(candidate.ffmpeg_path.is_relative_to(user))
+
+            # Removing the selected legacy copy must spare a broken user copy.
+            candidate.ffmpeg_path.unlink()
+            legacy_bin = paths.state_root / "tools" / "ffmpeg" / "bin"
+            legacy_bin.mkdir(parents=True)
+            (legacy_bin / "ffmpeg.exe").touch()
+            (legacy_bin / "ffprobe.exe").touch()
+            service = FfmpegService(paths, runner=capable_runner)
+            self.assertEqual(Path(service.status().ffmpeg_path), legacy_bin / "ffmpeg.exe")
+            service.remove("LocalAppData")
+            self.assertFalse(legacy_bin.exists())
+            self.assertTrue((root / "current.json").is_file())
 
     def test_failed_pointer_commit_removes_orphan_and_preserves_current(self) -> None:
         self.paths.tools_root.mkdir(parents=True)
@@ -472,6 +504,135 @@ class ManagedInstallTests(unittest.TestCase):
             with self.assertRaises(FfmpegError) as error:
                 managed_root(self.paths, "portable")
         self.assertEqual(error.exception.code, "UNSAFE_PATH")
+
+    def install_fixture(self):
+        install_managed(
+            self.paths, "portable", connector=self.connector(), runner=capable_runner,
+            minimum_asset_size=1, maximum_asset_size=len(self.package) + 1,
+        )
+
+    def test_install_refreshes_missing_cache_and_skips_working_toolchain(self):
+        service = FfmpegService(self.paths, runner=capable_runner)
+        self.assertEqual(service.status(refresh=True).state, "missing")
+        self.install_fixture()
+        with mock.patch("worldmedia_ffmpeg.install_managed") as install:
+            status = service.start_install("LocalAppData")
+            self.assertEqual((status.state, status.source), ("ready", "portable"))
+            self.assertIsNone(service._thread)
+            install.assert_not_called()
+
+    def test_install_route_returns_ready_and_only_repair_forces_download(self):
+        self.install_fixture()
+        service = FfmpegService(self.paths, runner=capable_runner)
+        server = SimpleNamespace(FFMPEG_SERVICE=service)
+        handler = SimpleNamespace(_send_api_success=lambda data, status: (data, status))
+        body = {"confirmed": True, "destination": "portable"}
+        with mock.patch("worldmedia_ffmpeg.install_managed", side_effect=FfmpegError("Offline")) as install:
+            result, code = worldmedia_routes_capture.handle_post(handler, server, "/api/v1/tools/ffmpeg/install", body)
+            self.assertEqual((result["state"], code), ("ready", 200))
+            install.assert_not_called()
+            result, code = worldmedia_routes_capture.handle_post(handler, server, "/api/v1/ffmpeg/repair", body)
+            self.assertEqual((result["state"], result["installing"], code), ("ready", True, 202))
+            self.assertEqual(service.wait(2).state, "ready")
+            install.assert_called_once()
+
+    def test_cancel_reprobes_working_copy_or_reports_cancelled(self):
+        def download(*args, cancel, **kwargs):
+            cancel.wait(2)
+            raise InstallCancelled("Cancelled")
+
+        service = FfmpegService(self.paths, runner=capable_runner)
+        for existing in (False, True):
+            if existing:
+                self.install_fixture()
+            before = service.status(refresh=True)
+            with self.subTest(existing=existing), mock.patch("worldmedia_ffmpeg.install_managed", download):
+                started = service.start_install(force=existing)
+                self.assertTrue(started.installing)
+                self.assertEqual(started.state, "ready" if existing else "installing")
+                service.cancel_install()
+                status = service.wait(2)
+                if existing:
+                    self.assertEqual(status.state, "ready")
+                    self.assertEqual(status.as_data(), before.as_data())
+                else:
+                    self.assertEqual(status.state, "cancelled")
+                    self.assertEqual(status.error["code"], "INSTALL_CANCELLED")
+
+    def test_cancel_partial_download_cleans_workspace_and_can_retry(self):
+        partial = threading.Event()
+
+        class InterruptedDownload(FakeUpstream):
+            def iter_chunks(self, *, cancel=None, chunk_size=64 * 1024):
+                yield b"partial archive"
+                partial.set()
+                if cancel.wait(3):
+                    raise MediaError(408, "MEDIA_CANCELLED", "cancelled")
+
+        connector = self.connector()
+        download = InterruptedDownload(self.package)
+        connector.replies[1] = download
+        connector.replies.extend(self.connector().replies)
+        service = FfmpegService(self.paths, connector=connector, runner=capable_runner)
+
+        def install(*args, **kwargs):
+            return install_managed(*args, minimum_asset_size=1, maximum_asset_size=len(self.package) + 1, **kwargs)
+
+        with mock.patch("worldmedia_ffmpeg.install_managed", side_effect=install):
+            service.start_install()
+            self.assertTrue(partial.wait(3))
+            with self.assertRaises(FfmpegError) as duplicate:
+                service.start_install("LocalAppData")
+            self.assertEqual(duplicate.exception.code, "INSTALL_ACTIVE")
+            service.cancel_install()
+            self.assertEqual(service.wait(3).state, "cancelled")
+            self.assertTrue(download.closed)
+            self.assertFalse(list(self.paths.tools_root.glob(".download-*")))
+            self.assertFalse(list(self.paths.tools_root.glob(".staging-*")))
+            service.start_install()
+            self.assertEqual(service.wait(3).state, "ready")
+
+    def test_slow_cancel_rediscovery_leaves_ready_status_available(self):
+        service = FfmpegService(self.paths, runner=capable_runner)
+        ready = ToolStatus(state="ready", source="PATH", ffmpeg_path="ffmpeg.exe")
+        probing = threading.Event()
+        release = threading.Event()
+
+        def discover(*args, **kwargs):
+            if service._cancel.is_set():
+                probing.set()
+                release.wait(3)
+            return ready, None
+
+        def install(*args, cancel, **kwargs):
+            cancel.wait(3)
+            raise InstallCancelled("Cancelled")
+
+        with mock.patch("worldmedia_ffmpeg.discover_toolchain", side_effect=discover), \
+                mock.patch("worldmedia_ffmpeg.install_managed", side_effect=install):
+            service.start_install(force=True)
+            try:
+                pending = service.cancel_install()
+                self.assertTrue(probing.is_set())
+                self.assertTrue(pending.cancel_requested)
+                self.assertTrue(pending.installing)
+                concurrent = service.status(refresh=True)
+                self.assertEqual(concurrent.state, "ready")
+                self.assertTrue(concurrent.installing)
+            finally:
+                release.set()
+            self.assertEqual(service.wait(3), ready)
+
+    def test_failed_forced_repair_preserves_working_copy(self):
+        self.install_fixture()
+        service = FfmpegService(self.paths, runner=capable_runner)
+        before = service.status(refresh=True)
+        self.assertEqual(before.state, "ready")
+        for error in (FfmpegError("Offline"), RuntimeError("Unexpected")):
+            with self.subTest(error=error), mock.patch("worldmedia_ffmpeg.install_managed", side_effect=error) as install:
+                service.start_install(force=True)
+                self.assertEqual(service.wait(2).as_data(), before.as_data())
+                install.assert_called_once()
 
     def test_service_preserves_terminal_install_error_for_status_polling(self) -> None:
         invalid = json.dumps({"not": "a release"}).encode()

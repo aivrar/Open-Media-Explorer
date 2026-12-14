@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import stat
 import tempfile
 import threading
 import unittest
@@ -167,31 +168,30 @@ class ClipsFolderTests(unittest.TestCase):
         put(root, "real.mp4")
         outside = put(self.tmp_path, "outside.mp4")
         manifest(self.tmp_path, {"file": "real.mp4", "title": "Outside"})
-        patcher = None
-        try:
-            (root / "link.mp4").symlink_to(outside)
-            (root / "manifest.json").symlink_to(self.tmp_path / "manifest.json")
-        except OSError:
-            import stat
-            original = Path.lstat
+        link = root / "link.mp4"
+        metadata_file = root / "manifest.json"
+        with contextlib.ExitStack() as stack:
+            try:
+                link.symlink_to(outside)
+                metadata_file.symlink_to(self.tmp_path / "manifest.json")
+            except OSError:
+                # Exercise the same file guard when Windows denies symlink creation.
+                if not link.exists():
+                    put(root, link.name)
+                if not metadata_file.exists():
+                    manifest(root, {"file": "real.mp4", "title": "Outside"})
+                original = os.lstat
 
-            def lstat(path):
-                if path.name in {"link.mp4", "manifest.json"}:
-                    return SimpleNamespace(st_mode=stat.S_IFLNK)
-                return original(path)
+                def lstat(path, *args, **kwargs):
+                    if isinstance(path, (str, Path)) and Path(path) in (link, metadata_file):
+                        return SimpleNamespace(st_mode=stat.S_IFLNK)
+                    return original(path, *args, **kwargs)
 
-            if not (root / "link.mp4").exists():
-                put(root, "link.mp4")
-            patcher = mock.patch.object(Path, "lstat", lstat)
-            patcher.start()
-        try:
+                stack.enter_context(mock.patch.object(os, "lstat", lstat))
             [clip] = clips.build_clips_manifest(root)["clips"]
             self.assertEqual(clip["title"], "Real")
             with self.assertRaises(ApiError):
                 clips.ClipMedia().register(root, "folder:link.mp4")
-        finally:
-            if patcher is not None:
-                patcher.stop()
 
     def test_expiry_eviction_and_shutdown(self):
         with mock.patch.object(clips, "MAX_TOKENS", 2):

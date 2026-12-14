@@ -36,7 +36,7 @@ DEFAULT_TTL_SECONDS = 6 * 60 * 60
 LIVE_TTL_MULTIPLIER = 4
 # A capture job's own relay root stays usable this long after the job ends.
 CAPTURE_RELEASE_GRACE_SECONDS = 5.0
-RELAY_USER_AGENT = "WorldMediaWindows/0.2.59"
+RELAY_USER_AGENT = "WorldMediaWindows/0.2.60"
 # One root may hold at most half the registry, so a full-length VOD movie with
 # multiple video renditions, separate audio, and WebVTT subtitles still fits.
 MAX_CHILDREN_PER_ROOT = 12288
@@ -578,6 +578,15 @@ class Upstream:
     response: http.client.HTTPResponse
     connection: http.client.HTTPConnection
     url: str
+    stream_socket: socket.socket | None = None
+
+    def interrupt(self) -> None:
+        # Let the reader close its own buffer after the socket wakes it.
+        if self.stream_socket is not None:
+            try:
+                self.stream_socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def close(self) -> None:
         try:
@@ -843,8 +852,9 @@ class SafeConnector:
                         connection.putheader("Content-Length", str(len(current_body or b"")))
                     connection.endheaders(current_body if current_method == "POST" else None)
                     request_sent = True
-                    if connection.sock:
-                        connection.sock.settimeout(self.header_timeout)
+                    stream_socket = connection.sock
+                    if stream_socket:
+                        stream_socket.settimeout(self.header_timeout)
                     response = connection.getresponse()
                     _remember_good_address(target.host, target.port, connection._selected_ip)
                     break
@@ -911,7 +921,7 @@ class SafeConnector:
             except OSError:
                 Upstream(response, connection, target.url).close()
                 raise
-            return Upstream(response, connection, target.url)
+            return Upstream(response, connection, target.url, stream_socket)
         raise _media_error(HTTPStatus.BAD_GATEWAY, "TOO_MANY_MEDIA_REDIRECTS", "Media source redirected too many times.")
 
 

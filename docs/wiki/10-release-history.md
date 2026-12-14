@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.60 (2026-12-14)
+
+**Now Playing Featured Artwork Visual Distortion (Discussion #9) & FFmpeg/MPV Installer Hardening (Issue #10):**
+Apply 19 flash-safe Visualizer Post-FX shaders (`CRT Scanlines`, `Glitch`, `Film Grain`, `VHS Tape`, `Chromatic Aberration`, `Halftone`, `Dither`, `Pixelate`, `ASCII`, `LED Wall`, `Liquid Glass`, `Wave`, `Prism Split`, `Neon Contour`, `Oil Paint`, `Watercolor`, `Holo Foil`, `Stained Glass`, and `Velvet Duotone`) directly to the Now Playing featured artwork via **Now Playing options**, with strength, audio reactivity, reduced-motion static rendering, and zero overhead when `Off`. Also prevents redundant FFmpeg and MPV re-downloads when already installed and preserves existing ready installations and **Prepare library** badges if a download is cancelled.
+[Release notes](../RELEASE_NOTES_0.2.60.md)
+
 ## v0.2.59 (2026-12-13)
 
 **Downloadable Visualizer Shader Packs (14 Packs, 992 WebGL2 Shaders) & Beat Reactor:**

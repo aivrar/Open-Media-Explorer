@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.60 - 2026-12-14
+
+Feature and reliability release adding Visualizer-powered visual distortion effects for Now Playing featured artwork (Discussion #9) and fixing 3rd-party FFmpeg/MPV redundant downloads and cancellation status bugs in Settings and Prepare Library (Issue #10).
+
+### Now Playing Featured Artwork Visual Distortion (Discussion #9)
+- **Visualizer Post-FX artwork renderer (`src/lib/now-playing-art.js`, `src/modes/now-playing-art-fx.js`, `src/modes/now-playing.js`, `src/styles/now-playing.css`):** Wired 19 single-pass flash-safe Visualizer Post-FX shaders (`crt`, `glitch`, `grain`, `vhs`, `chromatic`, `halftone`, `dither`, `pixelate`, `ascii`, `led_wall`, `liquid_glass`, `wave`, `prism_split`, `neon_contour`, `oil_paint`, `watercolour`, `holo_foil`, `stained_glass`, `velvet_duotone`) directly onto `.np-art` with zero allocation when `Off`, HiDPI cover/contain sizing, optional audio reactivity, static reduced-motion rendering, WebGL context recovery, clickable multi-artwork arrows above the canvas, and clean `<img>` fallback on CORS/WebGL unavailability.
+- **Now Playing options & persistence (`src/modes/now-playing-options.js`, `src/styles/now-playing-options.css`, `src/lib/state.js`, `src/lib/volume-stepper.js`):** Added an **Artwork** section in the Now Playing options popover with quick preset chips (`Off`, `CRT`, `Glitch`, `Film grain`, `VHS`), a full 19-effect picker, an **Effect strength** stepper (`0%-100%`), a **React to audio** toggle, Reset support, scrollable compact-window popover layout, and persisted profile round-tripping (`nowPlayingArtFx`, `nowPlayingArtFxStrength`, `nowPlayingArtFxReactive`).
+
+### 3rd-Party FFmpeg & MPV Installer + Prepare Library Cancel Fix (Issue #10)
+- **Already-installed guards & non-destructive cancellation (`worldmedia_ffmpeg.py`, `worldmedia_mpv.py`, `worldmedia_routes_capture.py`, `worldmedia_routes_mpv.py`, `worldmedia_computer_precache.py`, `src/lib/settings.js`):** Blocked redundant FFmpeg and MPV downloads in both Settings UI and backend install routes when a working copy is already ready (preserving explicit Repair and managed Remove), moved cancel/error rediscovery outside the status lock so working binaries stay `ready` instead of flipping to `cancelled` or breaking **Prepare library** badges, and prevented stale polling responses or Settings-close races from overwriting current readiness state.
+
 ## 0.2.59 - 2026-12-13
 
 Major Visualizer expansion adding downloadable Visualizer Shader Packs (14 themed packs, 992 WebGL2 `#version 300 es` shaders, 6.12 MB zipped) with full Beat Reactor manipulation, personal `shaders/` folder support, and pack management in both Visualizer Scenes and Settings.
