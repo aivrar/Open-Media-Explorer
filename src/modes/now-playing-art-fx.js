@@ -133,17 +133,9 @@ export function artworkPass(id, strength = 60) {
     for (const name of ['jitter', 'tracking', 'bleed']) tune(name, 0.35 + 0.65 * level);
     tune('noise', 0.45 * level);
   }
-  const link = Object.keys(row.links || {})[0];
-  const range = row.ranges[link];
-  const bounds = range?.strength || range;
-  const grid = id === 'halftone' || id === 'stained_glass';
-  const depth = link ? (bounds[1] - bounds[0]) * (grid ? 0.01 : 0.06) : 0;
-
   // Remap every sample (including the pass's helper functions) to the
   // centered cover crop. Preserve transparency for logos. Passes without a
   // native mix get an equivalent dry/wet mix in the same fragment shader.
-  // For passes without an approved link, bend only the texture coordinates
-  // inside the picture. The border, light levels and pass controls stay fixed.
   const nativeMix = Object.hasOwn(values, 'mix');
   // Move narrow strips several percent of the width between catalog tears.
   // Brightness and color-swap controls remain pinned to their safe values.
@@ -159,29 +151,41 @@ vec4 glitchSample(sampler2D tex, vec2 uv) {
   return c;
 }` : '';
   const body = def.src.replace(/\btexture2D\b/g, split ? 'glitchSample' : 'artSample')
+    .replace(/\bv_uv\b/g, 'artUv').replace(/\bgl_FragCoord\b/g, 'artCoord')
     .replace(/\bgl_FragColor\b/g, 'artResult').replace('void main()', 'void artPass()');
   const src = `
 uniform vec2 u_artCrop;
-${link ? '' : 'uniform float u_artPulse;'}
+uniform float u_artPulse;
+uniform vec2 u_artSize;
 ${nativeMix ? '' : 'uniform float u_artMix;'}
+vec2 artUv;
+vec4 artCoord;
 vec4 artResult;
 vec4 artSample(sampler2D tex, vec2 uv) {
-  vec2 p = uv - 0.5;
-  ${link ? '' : 'p *= 1.0 - u_artPulse * max(0.0, 1.0 - 4.0 * dot(p, p));'}
-  return texture2D(tex, p * u_artCrop + 0.5);
+  return texture2D(tex, (uv - 0.5) * u_artCrop + 0.5);
 }
 ${split ? 'vec4 glitchSample(sampler2D tex, vec2 uv);' : ''}
 ${body}
 ${split}
 void main() {
+  artUv = v_uv;
+  artCoord = gl_FragCoord;
+  if (u_artPulse > 0.0) {
+    // A radial twist preserves area. Warp the finished effect's coordinates,
+    // including screen-space patterns, without pulsing its color or exposure.
+    vec2 p = v_uv - 0.5;
+    float falloff = max(0.0, 1.0 - 4.0 * dot(p, p));
+    float angle = u_artPulse * falloff * falloff;
+    float c = cos(angle);
+    float s = sin(angle);
+    artUv = vec2(c * p.x - s * p.y, s * p.x + c * p.y) + 0.5;
+    artCoord.xy += (artUv - v_uv) * u_artSize;
+  }
   artPass();
-  vec4 original = artSample(u_tex, v_uv);
+  vec4 original = artSample(u_tex, artUv);
   gl_FragColor = vec4(${nativeMix ? 'artResult.rgb' : 'mix(original.rgb, artResult.rgb, u_artMix)'}, original.a);
 }`;
-  return {
-    id, src, values, nativeMix, link, extreme, timed: isAnimatedArtFx(id), fps: row.cost === 'heavy' ? 15 : 24,
-    linkedValue: link ? amount => safeValue(values[link] + depth * amount, range) : null,
-  };
+  return { id, src, values, nativeMix, extreme, timed: isAnimatedArtFx(id), fps: row.cost === 'heavy' ? 15 : 24 };
 }
 
 // The artwork texture and canvas use straight alpha and bottom-up UVs.
@@ -190,6 +194,7 @@ uniform sampler2D u_tex;
 uniform vec4 u_artRect;
 uniform float u_time;
 uniform float u_drive;
+uniform float u_spillPulse;
 uniform float u_height;
 ${noise}
 void main() {
@@ -234,7 +239,8 @@ void main() {
 
   // Fold the adjacent image rows back into narrow, staggered horizontal
   // fragments. Pull the three guns from different points along each row.
-  vec2 p = 1.0 - abs(mod(uv, 2.0) - 1.0);
+  vec2 sampleUv = uv + u_spillPulse * vec2((fine - 0.5) * 0.26, (coarse - 0.5) * 0.16);
+  vec2 p = 1.0 - abs(mod(sampleUv, 2.0) - 1.0);
   float inset = 0.04 + fine * 0.29;
   p.x = mix(p.x, 0.5, inset) + (line - 0.5) * 0.073;
   p.x = floor(p.x * 145.0) / 145.0;
@@ -265,9 +271,18 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
   let config;
   let time = 0;
   let lastDraw = null;
-  let energy = 0;
-  let target = 0;
+  let punch = 0;
+  let peak = 0;
+  let envelope = 0;
+  let sustain = 0;
+  let lastBass = 0;
+  let lastLevel = 0;
   const hidden = () => doc.hidden || doc.visibilityState === 'hidden';
+  const playbackAudible = () => isPlaying?.() && !isSilent?.();
+
+  function clearReaction() {
+    peak = punch = envelope = sustain = lastBass = lastLevel = 0;
+  }
 
   function pause() {
     if (frame !== null) win.cancelAnimationFrame(frame);
@@ -275,7 +290,7 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
     lastDraw = null;
     unsubscribe?.();
     unsubscribe = null;
-    target = energy = 0;
+    clearReaction();
   }
 
   function hide() {
@@ -430,6 +445,13 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
     gl.vertexAttribPointer(program.position, 2, gl.FLOAT, false, 0, 0);
   }
 
+  function applyStrength() {
+    gl.useProgram(made.program);
+    for (const [name, value] of Object.entries(pass.values)) programs.set1f(made, 'u_' + name, value);
+    const level = config.nowPlayingArtFxStrength / 100;
+    programs.set1f(made, pass.nativeMix ? 'u_mix' : 'u_artMix', pass.extreme ? 1 - (1 - level) ** 2 : level);
+  }
+
   function draw(redrawArt = true) {
     const level = config.nowPlayingArtFxStrength / 100;
     const clock = staticFrame ? 0 : time;
@@ -439,16 +461,16 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
         use(made, texture, composite.width, composite.height);
       }
       programs.set1f(made, 'u_time', pass.timed ? clock : 0);
-      if (pass.link) programs.set1f(made, 'u_' + pass.link, pass.linkedValue(energy));
-      else programs.set1f(made, 'u_artPulse', energy * 0.016 * level);
-      if (pass.extreme) programs.set1f(made, 'u_drive', 0.46 + 0.84 * level + 0.22 * energy);
+      programs.set1f(made, 'u_artPulse', punch * level);
+      if (pass.extreme) programs.set1f(made, 'u_drive', 0.46 + 0.84 * level);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     if (bleed) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       use(composite, targetTexture, canvas.width, canvas.height);
       programs.set1f(composite, 'u_time', clock);
-      programs.set1f(composite, 'u_drive', Math.sqrt(level) * (pass.extreme ? 1.45 : 1.0) * (1 + 0.14 * energy));
+      programs.set1f(composite, 'u_drive', Math.sqrt(level) * (pass.extreme ? 1.45 : 1.0));
+      programs.set1f(composite, 'u_spillPulse', punch * Math.sqrt(level));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
   }
@@ -461,28 +483,54 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
     frame = null;
     if (destroyed || lost || !canvas || canvas.hidden || staticFrame) return;
     if (!drawable() || gl.isContextLost?.()) return hide();
+    if (!Number.isFinite(now)) return schedule();
     const interval = 1000 / pass.fps;
-    const elapsed = lastDraw === null ? interval : now - lastDraw;
+    const elapsed = lastDraw === null || now < lastDraw ? interval : now - lastDraw;
     if (elapsed < interval) return schedule();
     lastDraw = now;
     const dt = Math.min(0.1, elapsed / 1000);
+    const previous = punch;
+    if (!playbackAudible()) clearReaction();
+    else {
+      // Keep the strongest onset since the last draw. The slower envelope
+      // follows sustained sound, while a kick releases in about 230 ms.
+      envelope = follow(envelope, sustain, dt, 8);
+      punch = Math.max(peak, envelope, follow(punch, envelope, dt, 13));
+      peak = 0;
+    }
     if (pass.timed || bleed) time += dt * 0.55;
-    const previous = energy;
-    energy += (target - energy) * (1 - Math.exp(-dt * 6));
-    if (Math.abs(target - energy) < 0.003) energy = target;
     // A still filter can reuse its FBO while just the spill moves.
-    draw(pass.timed || previous !== energy);
-    if (pass.timed || bleed || energy !== target) schedule();
+    draw(pass.timed || previous !== punch);
+    if (pass.timed || bleed || punch !== envelope || envelope !== sustain) schedule();
     else lastDraw = null;
   }
 
-  function audio(frameData) {
-    const active = frameData.active && isPlaying?.() && !isSilent?.();
-    const next = active ? Math.min(1, Math.max(0, 0.7 * (frameData.bass || 0) + 0.3 * (frameData.level || 0))) : 0;
-    if (Math.abs(target - next) >= 0.003 || (target !== 0 && next === 0)) {
-      target = next;
-      schedule();
+  function follow(value, target, dt, rate) {
+    const delta = (value - target) * Math.exp(-dt * rate);
+    return Math.abs(delta) < 0.003 ? target : target + delta;
+  }
+
+  function resetAudio() {
+    const redraw = punch > 0;
+    clearReaction();
+    if (redraw && !canvas?.hidden && drawable() && !gl?.isContextLost?.()) draw();
+    if (!pass?.timed && !bleed && frame !== null) {
+      win.cancelAnimationFrame(frame);
+      frame = lastDraw = null;
     }
+  }
+
+  function audio(frameData) {
+    if (staticFrame || !config.nowPlayingArtFxReactive) return;
+    if (!frameData.active || !playbackAudible()) return resetAudio();
+    const bass = Number.isFinite(frameData.bass) ? Math.max(0, Math.min(1, frameData.bass)) : 0;
+    const level = Number.isFinite(frameData.level) ? Math.max(0, Math.min(1, frameData.level)) : 0;
+    const onset = 2.4 * Math.max(0, bass - lastBass) + 1.2 * Math.max(0, level - lastLevel);
+    lastBass = bass;
+    lastLevel = level;
+    sustain = 0.32 * bass + 0.12 * level;
+    if (onset >= 0.045) peak = Math.max(peak, Math.min(1, sustain + onset));
+    if (peak > punch || sustain !== envelope) schedule();
   }
 
   function measure() {
@@ -561,11 +609,10 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
       use(made, texture, width, height);
       programs.set1i(made, 'u_tex', 0);
       gl.uniform2f(programs.location(made, 'u_resolution'), width, height);
+      gl.uniform2f(programs.location(made, 'u_artSize'), width, height);
       const crop = w / h / ratio;
       gl.uniform2f(programs.location(made, 'u_artCrop'), Math.min(1, crop), Math.min(1, 1 / crop));
-      for (const [name, value] of Object.entries(pass.values)) programs.set1f(made, 'u_' + name, value);
-      const level = config.nowPlayingArtFxStrength / 100;
-      programs.set1f(made, pass.nativeMix ? 'u_mix' : 'u_artMix', pass.extreme ? 1 - (1 - level) ** 2 : level);
+      applyStrength();
       staticFrame = reducedMotion();
       draw();
       if (gl.getError() !== gl.NO_ERROR || gl.isContextLost?.()) return;
@@ -573,7 +620,7 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
       if (bleed) hero.setAttribute('data-art-bleed', 'on');
       image.classList?.add('has-art-fx');
       if (staticFrame) return;
-      if (config.nowPlayingArtFxReactive) unsubscribe = signal?.subscribe(audio, { fps: pass.fps });
+      if (config.nowPlayingArtFxReactive) unsubscribe = signal?.subscribe(audio, { fps: 30 });
       if (pass.timed || bleed) schedule();
     } catch (error) {
       // A cross-origin image can display normally but refuse texture upload.
@@ -595,7 +642,8 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
       return;
     }
     const spill = Boolean(hero && config.nowPlayingArtFxBleed);
-    if (bleed !== spill) {
+    const placementChanged = bleed !== spill;
+    if (placementChanged) {
       hide();
       if (gl && !lost) dropBleed();
       bleed = spill;
@@ -611,8 +659,12 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
       doc.addEventListener('visibilitychange', refresh);
       watching = true;
     }
-    if (!changed && !strengthChanged && !canvas?.hidden && drawable() && uploaded === (image.currentSrc || image.src)
+    if (!changed && !placementChanged && canvas && !canvas.hidden && drawable() && uploaded === (image.currentSrc || image.src)
         && staticFrame === reducedMotion() && previous.nowPlayingArtFxReactive === config.nowPlayingArtFxReactive) {
+      if (strengthChanged) {
+        applyStrength();
+        draw();
+      }
       resize();
       return;
     }
@@ -623,5 +675,5 @@ export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion,
     destroyed = true;
     release();
   }
-  return { update, hide() { suspended = true; hide(); }, destroy };
+  return { update, resetAudio, hide() { suspended = true; hide(); }, destroy };
 }

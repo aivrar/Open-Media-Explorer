@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { NOW_PLAYING_BACKGROUND_BLUR_LABELS, normalizeSettings } from '../src/lib/state.js';
+import { NOW_PLAYING_BACKGROUND_BLUR_LABELS, normalizeSettings, nowPlayingBlurPercent } from '../src/lib/state.js';
 import {
   DEFAULT_NOW_PLAYING_BACKGROUND, DEFAULT_NOW_PLAYING_COVER_LEVEL, DEFAULT_NOW_PLAYING_DETAILS,
   DEFAULT_NOW_PLAYING_VISUALIZER_LEVEL, NOW_PLAYING_BACKGROUND_LABELS, NOW_PLAYING_BACKGROUND_MODES,
@@ -23,7 +23,7 @@ test('the defaults: Cover at 60, the Visualizer at 35 when chosen, the details s
   assert.deepEqual(NOW_PLAYING_BACKGROUND_MODES, ['off', 'cover', 'visualizer', 'cover-visualizer']);
   assert.deepEqual(Object.values(NOW_PLAYING_BACKGROUND_LABELS), ['Off', 'Cover', 'Visualizer', 'Cover + Visualizer']);
   assert.deepEqual(NOW_PLAYING_DISPLAY_DEFAULTS, {
-    nowPlayingBackground: 'cover', nowPlayingCoverLevel: 60, nowPlayingVisualizerLevel: 35,
+    nowPlayingBackground: 'cover', nowPlayingBackgroundLast: 'cover', nowPlayingCoverLevel: 60, nowPlayingVisualizerLevel: 35,
     nowPlayingBackgroundBlur: 'medium', nowPlayingDetails: true, nowPlayingWikipedia: true,
   });
 });
@@ -80,6 +80,23 @@ test('settings: the new fields are normalized, the old blur values kept, its off
   assert.equal(normalizeSettings({ nowPlayingBackground: 'nope' }).nowPlayingBackground, 'cover');
   assert.deepEqual(Object.keys(NOW_PLAYING_BACKGROUND_BLUR_LABELS), ['off', 'light', 'medium', 'strong']);
   assert.deepEqual(Object.values(NOW_PLAYING_BACKGROUND_BLUR_LABELS), ['Sharp', 'Light', 'Medium', 'Strong']);
+});
+
+test('named blur presets, aliases and percentages survive normalization', () => {
+  for (const [input, stored, percent] of [
+    ['off', 'off', 0], ['none', 'off', 0], ['light', 'light', 25], ['low', 'light', 25],
+    ['soft', 'light', 25], ['subtle', 'light', 25], ['medium', 'medium', 50], ['strong', 'strong', 100], ['high', 'strong', 100],
+    ['deep', 'strong', 100], [0, 0, 0], [37, 37, 37], ['84', 84, 84], [100, 100, 100],
+    [101, 100, 100], [-1, 0, 0], ['__proto__', 'medium', 50], [null, 'medium', 50], [true, 'medium', 50],
+  ]) {
+    const saved = normalizeSettings({ nowPlayingBackgroundBlur: input });
+    assert.equal(saved.nowPlayingBackgroundBlur, stored);
+    assert.equal(nowPlayingBlurPercent(input), percent);
+    assert.equal(normalizeSettings(saved).nowPlayingBackgroundBlur, stored);
+  }
+  for (const previous of ['off', 'invalid', undefined]) {
+    assert.equal(normalizeSettings({ nowPlayingBackground: 'off', nowPlayingBackgroundLast: previous }).nowPlayingBackgroundLast, 'cover');
+  }
 });
 
 test('wanted behind Now Playing: a Visualizer mode, the notice accepted, sound, not speech, no reduced motion', () => {

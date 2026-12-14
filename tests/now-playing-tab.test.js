@@ -1943,10 +1943,16 @@ test('the background blur changes on the mounted tab without reloading the pictu
   h.win.observers[0].fire(800, 200);
   const draws = meter.stats.draws;
   assert.equal(root.dataset.backgroundBlur, 'medium');
-  for (const [setting, expected] of [['off', 'off'], ['light', 'light'], ['strong', 'strong'], ['invalid', 'medium']]) {
+  for (const [setting, expected, radius, edge, mid] of [
+    ['off', 'off', 0, 72, 34], ['light', 'light', 8, 66, 28], [75, '75', 40, 59, 19],
+    ['strong', 'strong', 56, 56, 16], ['invalid', 'medium', 24, 62, 22],
+  ]) {
     h.state.settings.nowPlayingBackgroundBlur = setting;
     h.bus.emit('settings-change', h.state.settings);
     assert.equal(root.dataset.backgroundBlur, expected);
+    assert.equal(root.style.props.get('--np-background-blur'), radius + 'px');
+    assert.equal(root.style.props.get('--np-veil-edge'), edge + '%');
+    assert.equal(root.style.props.get('--np-veil-mid'), mid + '%');
   }
   assert.equal(parts.backdropImg.getAttribute('src'), 'blob:station-picture');
   assert.equal(h.loads.length, 1);
@@ -2154,9 +2160,6 @@ test('only the Wikipedia exit and conversion badge chevrons animate, and the bac
     { media: '@media (prefers-reduced-motion: reduce)', selectors: ['.np-wiki.is-leaving'], name: 'transition', value: 'none' },
   ]);
   assert.match(css, /\.np-backdrop-img \{[^}]*filter: blur\(var\(--np-background-blur, 24px\)\) saturate\(1.25\);/);
-  for (const [level, radius] of [['off', 0], ['light', 8], ['strong', 56]]) {
-    assert.ok(css.includes(`.np-root[data-background-blur='${level}'] { --np-background-blur: ${radius}px; }`));
-  }
   // The picture and the text scale with the room, within limits.
   assert.match(css, /\.np-root \{[^}]*container: np \/ size;/);
   assert.match(css, /\.np-art \{[^}]*width: clamp\(150px, min\(42cqw, 68cqh\), 1280px\);/);
@@ -2718,7 +2721,7 @@ test('the popover: Escape puts focus back on the button, a press or focus outsid
   button.click();
   assert.equal(h.docListenerCount(), before + 1, 'the outside listener while open');
   const outside = (target) => { for (const fn of [...(h.docListeners.get('pointerdown') || [])]) fn({ target }); };
-  outside(chipOf(options.modeChips, 'off'));
+  outside(options.backgroundSwitch);
   assert.equal(panel.hidden, false, 'a press inside leaves it open');
   outside(button);
   assert.equal(panel.hidden, false, 'its own button toggles it instead');
@@ -2748,6 +2751,13 @@ test('the popover: Escape puts focus back on the button, a press or focus outsid
   assert.equal(h.docListenerCount(), 0, 'nothing left after leaving the tab');
 });
 
+function slide(input, value) {
+  input.value = String(value);
+  input.dispatchEvent(new Event('input'));
+  assert.equal(input.getAttribute('aria-valuetext'), value + '%');
+  input.dispatchEvent(new Event('change'));
+}
+
 test('Artwork cycler, full picker, audio response and strength stay in sync and reset together', (t) => {
   const h = harness({ item: radio() });
   t.after(() => h.view.destroy());
@@ -2758,6 +2768,11 @@ test('Artwork cycler, full picker, audio response and strength stay in sync and 
   const choices = artSelect.all().filter(el => el.tagName === 'OPTION');
   assert.deepEqual(choices.map(el => el.getAttribute('value')), ids);
   assert.equal(ids.length, 23);
+  assert.deepEqual(choices.map(el => el.textContent), Object.values(ART_EFFECTS));
+  assert.deepEqual(artSelect.all().filter(el => el.tagName === 'OPTGROUP').map(el => el.getAttribute('label')), ['Effects', 'Extreme']);
+  assert.equal(bleedRow.children[0].textContent, 'Dynamic');
+  assert.match(bleed.getAttribute('title'), /Extend artwork distortion and scanlines/);
+  assert.match(reactive.getAttribute('title'), /distortion.*beat/);
   assert.equal(artSelect.value, 'off');
   assert.ok(strengthRow.hidden && reactiveRow.hidden && bleedRow.hidden && motionBadge.hidden);
   for (const [arrow, label, step] of [[artPrev, 'Previous', -1], [artNext, 'Next', 1]]) {
@@ -2775,7 +2790,7 @@ test('Artwork cycler, full picker, audio response and strength stay in sync and 
       const meta = artFxMeta(id);
       assert.equal(motionText.textContent.toLowerCase(), meta.motion);
       assert.equal(motionBadge.getAttribute('data-motion'), meta.motion);
-      if (!meta.extreme) assert.ok(choices[index].textContent.includes(motionText.textContent));
+      assert.equal(artSelect.title, meta.label);
       assert.equal(motionBadge.title, meta.motion === 'animated'
         ? 'Animates continuously' : 'Static visual filter (can pulse with audio when React to audio is on)');
     }
@@ -2790,22 +2805,13 @@ test('Artwork cycler, full picker, audio response and strength stay in sync and 
   assert.equal(reactiveRow.hidden, false);
   assert.equal(reactive.checked, true);
   assert.equal(strength.readout.textContent, '60%');
-  strength.up.click();
-  assert.equal(h.state.settings.nowPlayingArtFxStrength, 70);
-  strength.group.dispatchEvent(keydown('End'));
-  assert.equal(strength.readout.textContent, '100%');
-  strength.down.click();
-  assert.equal(strength.readout.textContent, '90%');
-  strength.group.dispatchEvent(keydown('Home'));
-  assert.equal(strength.readout.textContent, '0%');
-  strength.down.click();
-  assert.equal(strength.readout.textContent, '0%');
-  h.deps.saveSettings({ nowPlayingArtFxStrength: 73 });
-  strength.group.dispatchEvent(keydown('ArrowUp'));
-  assert.equal(strength.readout.textContent, '83%');
-  strength.up.click();
-  strength.up.click();
-  assert.equal(strength.readout.textContent, '100%');
+  assert.equal(strength.input.getAttribute('type'), 'range');
+  assert.equal(strength.input.getAttribute('min'), '0');
+  for (const value of [70, 100, 0, 73]) {
+    slide(strength.input, value);
+    assert.equal(h.state.settings.nowPlayingArtFxStrength, value);
+    assert.equal(strength.readout.textContent, value + '%');
+  }
   reactive.checked = false;
   reactive.dispatchEvent(new Event('change'));
   assert.equal(h.state.settings.nowPlayingArtFxReactive, false);
@@ -2823,6 +2829,7 @@ test('Artwork cycler, full picker, audio response and strength stay in sync and 
   options.reset.click();
   assert.equal(h.state.settings.nowPlayingArtFx, 'off');
   assert.equal(h.state.settings.nowPlayingArtFxStrength, 60);
+  assert.equal(strength.input.value, '60');
   assert.equal(h.state.settings.nowPlayingArtFxReactive, true);
   assert.ok(strengthRow.hidden && reactiveRow.hidden);
   assert.equal(artSelect.value, 'off');
@@ -2835,54 +2842,90 @@ test('Artwork overlay passes input through and motion decoration respects system
   const options = await read('src/styles/now-playing-options.css');
   assert.match(css, /\.np-art-fx-canvas \{[^}]*pointer-events: none;/);
   assert.match(css, /prefers-reduced-motion: no-preference[^{}]*\{\s*\.np-layout\[data-art-bleed='on'\] \.np-title/);
-  assert.match(options, /prefers-reduced-motion: no-preference\) \{\s*\.np-opt-motion[^}]+animation: np-art-bounce/);
-  assert.match(options, /\.np-opt-cycler :focus-visible/);
+  assert.doesNotMatch(options, /animation: np-art-bounce/);
+  assert.match(options, /\.np-options :focus-visible/);
 });
 
-test('Background: Off, Cover, Visualizer, Cover + Visualizer save at once; the strength and blur rows follow the mode', (t) => {
-  const h = harness({ item: radio(), playing: true });
+test('Background switch restores each mode and sliders preview live, commit once, then reset together', (t) => {
+  const h = harness({ item: radio(), playing: true, settings: { nowPlayingBackground: 'off' } });
   t.after(() => h.view.destroy());
   const { root, parts } = h.view;
   const { options } = parts;
-  assert.deepEqual(options.modeChips.map(([, chip]) => chip.textContent), ['Off', 'Cover', 'Visualizer', 'Cover + Visualizer']);
-  assert.deepEqual(options.blurChips.map(([, chip]) => chip.textContent), ['Sharp', 'Light', 'Medium', 'Strong']);
-  assert.deepEqual(pressedOf(options.modeChips), ['cover'], 'the default');
-  assert.deepEqual(pressedOf(options.blurChips), ['medium']);
-  assert.equal(options.coverReadout.textContent, '60');
-  assert.equal(options.vizReadout.textContent, '35');
-  assert.equal(root.dataset.background, 'cover');
+  const { backgroundSwitch, modeGroup, modeChips, coverSlider, blurSlider, vizSlider } = options;
+  assert.deepEqual(modeChips.map(([, chip]) => chip.textContent), ['Cover', 'Visualizer', 'Cover + Viz']);
+  assert.equal(backgroundSwitch.getAttribute('type'), 'checkbox');
+  assert.equal(backgroundSwitch.getAttribute('role'), 'switch');
+  assert.equal(backgroundSwitch.checked, false);
+  backgroundSwitch.checked = true;
+  backgroundSwitch.dispatchEvent(new Event('change'));
+  assert.equal(h.state.settings.nowPlayingBackground, 'cover');
+  assert.deepEqual(pressedOf(modeChips), ['cover']);
   assert.equal(root.style.props.get('--np-cover-opacity'), '0.6');
   const rows = () => [options.coverRow.hidden, options.blurRow.hidden, options.vizRow.hidden, options.vizNote.hidden];
-  assert.deepEqual(rows(), [false, false, true, true]);
-  chipOf(options.modeChips, 'visualizer').click();
-  assert.equal(h.state.settings.nowPlayingBackground, 'visualizer');
-  assert.equal(root.dataset.background, 'visualizer');
-  assert.deepEqual(rows(), [true, true, false, false]);
-  chipOf(options.modeChips, 'cover-visualizer').click();
-  assert.deepEqual(rows(), [false, false, false, false]);
-  chipOf(options.modeChips, 'off').click();
-  assert.deepEqual(rows(), [true, true, true, true]);
-  assert.equal(root.classList.contains('has-backdrop'), false);
-  chipOf(options.modeChips, 'cover').click();
-  // Blur chips: the old saved values, 'off' read as Sharp.
-  chipOf(options.blurChips, 'off').click();
-  assert.equal(h.state.settings.nowPlayingBackgroundBlur, 'off');
-  assert.equal(root.dataset.backgroundBlur, 'off');
-  assert.deepEqual(pressedOf(options.blurChips), ['off']);
-  // Cover strength: a stepper of 1 to 100, saved at once, only the opacity changes.
-  options.coverUp.dispatchEvent(new Event('click'));
-  assert.equal(h.state.settings.nowPlayingCoverLevel, 61);
-  assert.equal(options.coverReadout.textContent, '61');
-  assert.equal(root.style.props.get('--np-cover-opacity'), '0.61');
-  for (let i = 0; i < 9; i += 1) options.coverGroup.dispatchEvent(keydown('PageDown'));
-  assert.equal(h.state.settings.nowPlayingCoverLevel, 1, 'never below 1');
-  options.coverGroup.dispatchEvent(keydown('End'));
-  assert.equal(h.state.settings.nowPlayingCoverLevel, 100);
-  // Reset: the display defaults back.
+  for (const [id, hidden] of [
+    ['cover', [false, false, true, true]], ['visualizer', [true, true, false, false]],
+    ['cover-visualizer', [false, false, false, false]],
+  ]) {
+    chipOf(modeChips, id).click();
+    assert.deepEqual(rows(), hidden);
+    backgroundSwitch.checked = false;
+    backgroundSwitch.dispatchEvent(new Event('change'));
+    assert.equal(h.state.settings.nowPlayingBackground, 'off');
+    assert.equal(h.state.settings.nowPlayingBackgroundLast, id);
+    assert.ok(modeGroup.hidden && !root.classList.contains('has-backdrop'));
+    assert.deepEqual(rows(), [true, true, true, true]);
+    backgroundSwitch.checked = true;
+    backgroundSwitch.dispatchEvent(new Event('change'));
+    assert.equal(h.state.settings.nowPlayingBackground, id);
+    assert.equal(root.dataset.background, id);
+    assert.equal(modeGroup.hidden, false);
+    assert.deepEqual(pressedOf(modeChips), [id]);
+    assert.deepEqual(rows(), hidden);
+  }
+  for (const [input, min] of [[coverSlider, 1], [blurSlider, 0], [vizSlider, 1]]) {
+    assert.equal(input.getAttribute('type'), 'range');
+    assert.equal(input.getAttribute('min'), String(min));
+    assert.equal(input.getAttribute('max'), '100');
+  }
+  const saves = [];
+  const stop = h.deps.subscribe('settings-change', () => saves.push(h.state.settings.nowPlayingBackgroundBlur));
+  t.after(stop);
+  for (const [value, radius] of [[25, '8px'], [50, '24px'], [75, '40px']]) {
+    blurSlider.value = String(value);
+    blurSlider.dispatchEvent(new Event('input'));
+    assert.equal(root.style.props.get('--np-background-blur'), radius);
+  }
+  assert.deepEqual(saves, []);
+  blurSlider.dispatchEvent(new Event('change'));
+  blurSlider.dispatchEvent(new Event('blur'));
+  assert.deepEqual(saves, [75]);
+  slide(blurSlider, 0);
+  assert.equal(root.style.props.get('--np-background-blur'), '0px');
+  slide(blurSlider, 75);
+  assert.equal(h.state.settings.nowPlayingBackgroundBlur, 75);
+  assert.equal(root.style.props.get('--np-background-blur'), '40px');
+  assert.equal(options.blurReadout.textContent, '75%');
+  for (const value of [1, 100, 61]) {
+    slide(coverSlider, value);
+    assert.equal(h.state.settings.nowPlayingCoverLevel, value);
+    assert.equal(root.style.props.get('--np-cover-opacity'), String(value / 100));
+    assert.equal(options.coverReadout.textContent, value + '%');
+  }
+  slide(vizSlider, 82);
+  assert.equal(h.state.settings.nowPlayingVisualizerLevel, 82);
+  assert.equal(options.vizReadout.textContent, '82%');
   options.reset.click();
   for (const [key, value] of Object.entries(NOW_PLAYING_DISPLAY_DEFAULTS)) assert.equal(h.state.settings[key], value, key);
-  assert.deepEqual(pressedOf(options.modeChips), ['cover']);
-  assert.equal(options.coverReadout.textContent, '60');
+  assert.deepEqual(pressedOf(modeChips), ['cover']);
+  assert.deepEqual([coverSlider.value, blurSlider.value, vizSlider.value], ['60', '50', '35']);
+  assert.equal(root.style.props.get('--np-background-blur'), '24px');
+  blurSlider.value = '76';
+  blurSlider.dispatchEvent(new Event('input'));
+  assert.equal(root.style.props.get('--np-background-blur'), '40.64px');
+  options.reset.click();
+  blurSlider.dispatchEvent(new Event('change'));
+  assert.equal(h.state.settings.nowPlayingBackgroundBlur, 'medium');
+  assert.equal(root.style.props.get('--np-background-blur'), '24px');
 });
 
 test('the cover: the picture at the cover strength, the ambient tint without one, the plate behind the text either way', async (t) => {
@@ -2920,10 +2963,16 @@ test('the cover: the picture at the cover strength, the ambient tint without one
   assert.equal(none.view.root.classList.contains('has-backdrop'), false);
 });
 
-test('Sections: File / stream details and About (Wikipedia) switch at once', (t) => {
+test('Display uses concise labels and switches Details and Wiki at once', (t) => {
   const h = harness({ item: radio(), playing: true });
   t.after(() => h.view.destroy());
-  const { details, options } = h.view.parts;
+  const { details, options, optionsPanel } = h.view.parts;
+  const children = optionsPanel.all();
+  assert.deepEqual(children.filter(el => el.tagName === 'H3').map(el => el.children[0]?.textContent || el.textContent),
+    ['Background', 'Artwork', 'Display']);
+  assert.deepEqual(children.filter(el => el.tagName === 'LABEL').slice(-4).map(el => el.textContent),
+    ['Details', 'Wiki', 'Surprise me', 'Wide waveform']);
+  assert.ok(!children.some(el => el.textContent === 'Show' || el.className === 'np-opt-desc'));
   assert.equal(options.detailsSwitch.checked, true);
   assert.equal(options.wikiSwitch.checked, true);
   assert.equal(details.hidden, false);
@@ -2935,10 +2984,15 @@ test('Sections: File / stream details and About (Wikipedia) switch at once', (t)
   options.wikiSwitch.dispatchEvent(new Event('change'));
   assert.equal(h.state.settings.nowPlayingWikipedia, false);
   assert.equal(h.view.parts.wiki.hidden, true);
+  assert.equal(options.wikiChange.hidden, true);
   // Changed elsewhere (a restored profile): the switches follow.
   h.deps.saveSettings({ nowPlayingDetails: true });
   assert.equal(options.detailsSwitch.checked, true);
   assert.equal(details.hidden, false);
+  h.deps.saveSettings({ nowPlayingDetails: false, nowPlayingShowSurprise: true, nowPlayingWideWaveform: true });
+  options.reset.click();
+  assert.ok(options.detailsSwitch.checked && options.wikiSwitch.checked);
+  assert.ok(!options.showSurpriseSwitch.checked && !options.wideWaveformSwitch.checked);
 });
 
 function vizRig(t, { settings = {}, playing = true, item = radio(), reducedMotion = false } = {}) {
@@ -2982,10 +3036,14 @@ test('the Visualizer behind Now Playing: a layer under the scrim, a background m
   assert.equal(r.mounts[0].options.background, true, 'drawn as a background');
   assert.equal(r.mounts[0].options.signal, r.h.signal, 'the tab\'s shared signal');
   assert.equal(visualizerHolder(), 'now-playing');
-  parts.options.vizUp.dispatchEvent(new Event('click'));
+  parts.options.vizSlider.value = '41';
+  parts.options.vizSlider.dispatchEvent(new Event('input'));
+  assert.equal(r.h.state.settings.nowPlayingVisualizerLevel, 40);
+  assert.equal(layer.style.opacity, '0.41');
+  parts.options.vizSlider.dispatchEvent(new Event('change'));
   assert.equal(r.h.state.settings.nowPlayingVisualizerLevel, 41);
   assert.equal(layer.style.opacity, '0.41');
-  assert.equal(parts.options.vizReadout.textContent, '41');
+  assert.equal(parts.options.vizReadout.textContent, '41%');
   await settle();
   assert.equal(r.mounts.length, 1, 'not started again');
   assert.equal(r.loads, 1);
@@ -3031,7 +3089,9 @@ test('the Visualizer behind Now Playing waits for the notice, rests for reduced 
   // Playing: shown; the tab left for the Library: everything goes at once.
   const r = vizRig(t);
   await settle();
-  assert.equal(r.h.view.parts.options.vizNoteText.textContent, NOW_PLAYING_OPTIONS_TEXT.playbackNote);
+  assert.equal(r.h.view.parts.options.vizNote.hidden, true);
+  assert.equal(quiet.h.view.parts.options.vizNote.hidden, false);
+  assert.equal(speech.h.view.parts.options.vizNoteText.textContent, NOW_PLAYING_OPTIONS_TEXT.playbackNote);
   assert.equal(r.mounts.length, 1);
   const subscribed = r.h.bus.count();
   r.h.state.mode = 'library';

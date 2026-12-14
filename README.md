@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.61 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.61/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.61/WorldMediaWindows-0.2.61-portable.zip)
-&middot; [What's new in v0.2.61](docs/RELEASE_NOTES_0.2.61.md)
+[**Download v0.2.62 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.62/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.62/WorldMediaWindows-0.2.62-portable.zip)
+&middot; [What's new in v0.2.62](docs/RELEASE_NOTES_0.2.62.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.61:** **Now Playing Artwork FX v2 - Extreme UI Bleed, One-Touch Cycler & 22 Shaders**
-> (tap `<` / `>` in **Now Playing options** to cycle through 22 flash-safe GPU artwork effects with live bouncing-ball **Animated** vs. **Static** badges, try the 3 new Extreme presets — **Cyberpunk Glitch**, **Signal Tear**, and **CRT Overdrive** — and toggle **Spill onto UI** to let RGB glitch streaks and scanlines physically tear past the cover across the Now Playing title, LED meter, and details).
-> See the [v0.2.61 Release Notes](docs/RELEASE_NOTES_0.2.61.md)
+> **New in v0.2.62:** **Streamlined Now Playing Options (Live Sliders & Background Switch) + Punchy Audio-Reactive Artwork**
+> (reorganized **Now Playing options** into crisp **Background**, **Artwork**, and **Display** sections with a Background On/Off toggle, smooth sliders for Cover, Blur, Visualizer, and Effect strength, one clean **Animated / Static** cue, concise **Details / Wiki / Surprise me / Wide waveform** toggles, **`Dynamic`** UI-spillover naming, and visibly punchy flash-safe beat reactivity across all 22 artwork shaders).
+> See the [v0.2.62 Release Notes](docs/RELEASE_NOTES_0.2.62.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

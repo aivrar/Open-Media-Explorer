@@ -14,6 +14,8 @@
   container: np / size;
   /* The cover's strength (Now Playing options), set from the saved level. */
   --np-cover-opacity: 0.6;
+  --np-veil-edge: 62%;
+  --np-veil-mid: 22%;
   /* Stars and pressed controls: the accent, a deeper one on light themes
      (set below) so they keep 3:1 against the light scrim. */
   --np-accent: var(--accent);
@@ -67,16 +69,11 @@
   object-fit: cover;
   filter: blur(var(--np-background-blur, 24px)) saturate(1.25);
 }
-.np-root[data-background-blur='off'] { --np-background-blur: 0px; }
-.np-root[data-background-blur='light'] { --np-background-blur: 8px; }
-.np-root[data-background-blur='strong'] { --np-background-blur: 56px; }
 /* The veil: deeper at the top and the bottom (the options button and the
    Surprise bar), lighter in the middle where the picture shows. A sharp
    cover gets more of it, a strongly blurred one less. */
 .np-scrim {
   display: none;
-  --np-veil-edge: 62%;
-  --np-veil-mid: 22%;
   background: linear-gradient(to bottom,
     color-mix(in srgb, var(--bg) var(--np-veil-edge), transparent) 0%,
     color-mix(in srgb, var(--bg) var(--np-veil-mid), transparent) 30%,
@@ -85,9 +82,6 @@
 }
 .np-root.has-backdrop .np-scrim,
 .np-root.has-viz-bg .np-scrim { display: block; }
-.np-root[data-background-blur='off'] .np-scrim { --np-veil-edge: 72%; --np-veil-mid: 34%; }
-.np-root[data-background-blur='light'] .np-scrim { --np-veil-edge: 66%; --np-veil-mid: 28%; }
-.np-root[data-background-blur='strong'] .np-scrim { --np-veil-edge: 56%; --np-veil-mid: 16%; }
 
 .np-scroll {
   position: relative;
@@ -1097,10 +1091,6 @@
 .np-wiki-editor-actions .btn {
   font-size: 12px;
   padding: 4px 12px;
-}
-.np-opt-wiki-change {
-  font-size: 12px;
-  padding: 4px 10px;
 }
 @media (forced-colors: active) {
   .np-wiki-menu,

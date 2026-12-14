@@ -119,9 +119,18 @@ test('Now Playing blur saves, restores and clears with ordinary settings', async
   await initState();
   assert.equal(getState().settings.nowPlayingBackgroundBlur, 'off');
   assert.equal(getState().settings.theme, 'dark');
+  saveSettings({ nowPlayingBackgroundBlur: 73, nowPlayingBackground: 'cover-visualizer' });
+  saveSettings({ nowPlayingBackground: 'off' });
+  const restored = new MemoryStorage();
+  assert.equal(restoreProfileStorageValues(captureProfileStorage(fresh), restored), true);
+  setStorage(restored);
+  await initState();
+  assert.equal(getState().settings.nowPlayingBackgroundBlur, 73);
+  assert.equal(getState().settings.nowPlayingBackground, 'off');
+  assert.equal(getState().settings.nowPlayingBackgroundLast, 'cover-visualizer');
   await clearCache();
   assert.equal(getState().settings.nowPlayingBackgroundBlur, 'medium');
-  assert.equal(fresh.getItem(STORAGE_KEYS.settings), null);
+  assert.equal(restored.getItem(STORAGE_KEYS.settings), null);
 });
 
 test('cleared or unreadable settings fall back to appearance defaults', async (t) => {

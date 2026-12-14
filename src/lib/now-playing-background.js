@@ -28,6 +28,7 @@ export const NOW_PLAYING_LEVEL_MAX = 100;
 /** Everything the options popover's Reset puts back. */
 export const NOW_PLAYING_DISPLAY_DEFAULTS = Object.freeze({
   nowPlayingBackground: DEFAULT_NOW_PLAYING_BACKGROUND,
+  nowPlayingBackgroundLast: DEFAULT_NOW_PLAYING_BACKGROUND,
   nowPlayingCoverLevel: DEFAULT_NOW_PLAYING_COVER_LEVEL,
   nowPlayingVisualizerLevel: DEFAULT_NOW_PLAYING_VISUALIZER_LEVEL,
   nowPlayingBackgroundBlur: 'medium',
@@ -39,6 +40,13 @@ export function normalizeNowPlayingBackground(value) {
   return typeof value === 'string' && NOW_PLAYING_BACKGROUND_MODES.includes(value)
     ? value
     : DEFAULT_NOW_PLAYING_BACKGROUND;
+}
+
+export function lastBackgroundMode(settings) {
+  const mode = normalizeNowPlayingBackground(settings.nowPlayingBackground);
+  if (mode !== 'off') return mode;
+  const previous = normalizeNowPlayingBackground(settings.nowPlayingBackgroundLast);
+  return previous === 'off' ? DEFAULT_NOW_PLAYING_BACKGROUND : previous;
 }
 
 /** A level: a whole number from 1 to 100; anything else is `fallback`.
@@ -59,7 +67,7 @@ export function normalizeNowPlayingVisualizerLevel(value) {
   return normalizeNowPlayingLevel(value, DEFAULT_NOW_PLAYING_VISUALIZER_LEVEL);
 }
 
-/** Clamp a stepper value to 1..100 (the stepper itself allows 0). */
+/** Clamp a background level to 1..100. */
 export function clampNowPlayingLevel(value) {
   const n = Math.round(Number(value));
   if (!Number.isFinite(n)) return NOW_PLAYING_LEVEL_MIN;

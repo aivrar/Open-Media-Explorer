@@ -626,8 +626,8 @@ test('Now Playing options can pin an article when none was found, and Escape or 
 
   // The panel offers it while the summary is on and something plays.
   view.optionsPopover.open({ focus: false });
-  assert.equal(p.options.wikiChangeRow.hidden, false);
-  assert.equal(p.options.wikiChange.textContent, 'Change Wikipedia article\u2026');
+  assert.equal(p.options.wikiChange.hidden, false);
+  assert.equal(p.options.wikiChange.textContent, 'Change article...');
   click(p.options.wikiChange);
   assert.equal(view.optionsPopover.isOpen, false);
   assert.equal(p.wiki.hidden, false);
@@ -659,7 +659,7 @@ test('Now Playing options can pin an article when none was found, and Escape or 
   emit('settings-change', settings);
   assert.equal(p.wiki.hidden, true);
   view.optionsPopover.open({ focus: false });
-  assert.equal(p.options.wikiChangeRow.hidden, true);
+  assert.equal(p.options.wikiChange.hidden, true);
   view.optionsPopover.close();
   settings.nowPlayingWikipedia = true;
   emit('settings-change', settings);
@@ -809,12 +809,12 @@ test('Now Playing Wikipedia editor: track changes abort stale checks, double-sub
   await clearCache().catch(() => {});
   assert.equal(getWikipediaOverride('music:crumb'), null);
 
-  // Options popover hides "Change Wikipedia article..." live when playback stops while open.
+  // Options popover hides "Change article..." live when playback stops while open.
   view.optionsPopover.open({ focus: false });
-  assert.equal(p.options.wikiChangeRow.hidden, false);
+  assert.equal(p.options.wikiChange.hidden, false);
   active = null;
   emit('current-item', null);
-  assert.equal(p.options.wikiChangeRow.hidden, true);
+  assert.equal(p.options.wikiChange.hidden, true);
   view.optionsPopover.close();
 
   // Leaving the three-dot menu open and destroying removes document pointerdown listeners cleanly.

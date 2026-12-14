@@ -451,7 +451,7 @@ test('Now Playing hides Surprise me by default, toggles it via Options, and clea
   assert.equal(surpriseBar.hidden, true, 'Surprise bar is hidden by default');
   assert.equal(options.showSurpriseSwitch.checked, false);
 
-  // Enable Show Surprise me via Options.
+  // Enable Surprise me via Options.
   options.showSurpriseSwitch.checked = true;
   options.showSurpriseSwitch.dispatchEvent(new Event('change'));
   assert.equal(h.state.settings.nowPlayingShowSurprise, true);
@@ -462,7 +462,7 @@ test('Now Playing hides Surprise me by default, toggles it via Options, and clea
   surpriseToggle.dispatchEvent(new Event('change'));
   assert.equal(h.state.settings.nowPlayingSurprise, true);
 
-  // Turning Show Surprise me OFF also disables nowPlayingSurprise so it never runs invisibly.
+  // Turning Surprise me OFF also disables nowPlayingSurprise so it never runs invisibly.
   options.showSurpriseSwitch.checked = false;
   options.showSurpriseSwitch.dispatchEvent(new Event('change'));
   assert.equal(h.state.settings.nowPlayingShowSurprise, false);
@@ -493,7 +493,7 @@ test('Now Playing full-width waveform shows only when toggle ON + finite media, 
 
   // Toggle OFF by default -> hidden and app attribute unset.
   assert.equal(options.wideWaveformSwitch.checked, false);
-  assert.equal(options.wideWaveformSwitch.getAttribute('aria-describedby'), 'np-opt-wide-waveform-desc');
+  assert.equal(options.wideWaveformSwitch.getAttribute('title'), NOW_PLAYING_OPTIONS_TEXT.wideWaveformDesc);
   assert.equal(wideWaveformBar.hidden, true);
   assert.equal(h.appEl.dataset.wideWaveform, undefined);
 
@@ -834,8 +834,8 @@ test('wide waveform CSS and HTML link preserve hygiene, full-width stability, vi
   const cardZ = Number(css.match(/\.waveform-hover-card \{[^}]*z-index:\s*(\d+)/)?.[1] || 0);
   assert.ok(cardZ > dockZ, `hover card z-index (${cardZ}) must exceed #video-dock z-index (${dockZ})`);
   assert.match(css, /\.waveform-hover-card\.is-fixed \{[^}]*position: fixed;/);
-  assert.equal(NOW_PLAYING_OPTIONS_TEXT.wideWaveform, 'Full-width waveform');
-  assert.equal(NOW_PLAYING_OPTIONS_TEXT.showSurprise, 'Show Surprise me');
+  assert.equal(NOW_PLAYING_OPTIONS_TEXT.wideWaveform, 'Wide waveform');
+  assert.equal(NOW_PLAYING_OPTIONS_TEXT.showSurprise, 'Surprise me');
 });
 
 for (const kind of ['audio', 'video']) test(`wide HTML5 ${kind} waveform previews drag and stops short of the end`, (t) => {

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.62 - 2026-12-14
+
+Now Playing UX and audio-reactivity polish release streamlining the **Now Playing options** popover with live sliders, a Background On/Off switch, concise Display labels, **`Dynamic`** naming, and visibly punchy flash-safe beat-reactive artwork distortion (Discussion #9).
+
+### Now Playing Options Overhaul & Beat-Reactive Artwork (Discussion #9)
+- **Streamlined Now Playing options popover (`src/modes/now-playing-options.js`, `src/styles/now-playing-options.css`, `src/lib/now-playing-background.js`, `src/lib/state.js`, `src/modes/now-playing.js`, `src/styles/now-playing.css`):** Added a header **Background** On/Off toggle switch that recalls the last active mode, dropped the redundant `"Show"` label, replaced steppers and blur chips with live-preview range sliders (**Cover**, **Blur** with full legacy preset + profile round-trip compatibility, **Visualizer**, and **Strength**), deduplicated the **Animated / Static** indicator down to one header badge, renamed `"Spill onto UI"` to **`Dynamic`**, and tightened the bottom **Display** section to **Details**, **Wiki**, **Surprise me**, and **Wide waveform**.
+- **Punchy flash-safe React to audio (`src/modes/now-playing-art-fx.js`):** Upgraded audio reactivity with a fast-attack, smooth-release beat-kick transient tracker that visibly drives geometric link depth, artwork thump, animated clock surge, Extreme shader drive, and **Dynamic** spillover streaks across all 22 effects while preserving pinned exposure/mix flash-safety, clean silence/pause decay, and static reduced-motion rendering.
+
 ## 0.2.61 - 2026-12-14
 
 Now Playing Artwork FX v2 upgrade adding three Extreme animated distortion shaders, a real-time WebGL **Spill onto UI** bleed mode, a one-touch `<` `>` effect cycler, Animated vs. Static motion indicator badges, and vivid Glitch/CRT/VHS tuning (Discussion #9).

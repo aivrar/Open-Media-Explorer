@@ -18,7 +18,7 @@
  */
 
 import {
-  addFavorite as appAddFavorite, getState, isFavorite as appIsFavorite, normalizeNowPlayingBackgroundBlur,
+  addFavorite as appAddFavorite, getState, isFavorite as appIsFavorite, normalizeNowPlayingBackgroundBlur, nowPlayingBlurPercent,
   removeFavorite as appRemoveFavorite, saveSettings, subscribe as appSubscribe,
 } from '../lib/state.js';
 import {
@@ -814,12 +814,19 @@ export function mountNowPlaying(host, options = {}) {
   let wikiReady = false;
   const npOptions = createNowPlayingOptions({
     doc,
-    win: deps.win,
     getSettings: deps.getSettings,
     saveSettings: deps.saveSettings,
+    previewSlider: (key) => {
+      if (key === 'nowPlayingCoverLevel') syncCoverOpacity();
+      if (key === 'nowPlayingBackgroundBlur') syncBackdropBlur();
+      if (key === 'nowPlayingVisualizerLevel') detachBackdrop?.refresh?.();
+      if (key === 'nowPlayingArtFxStrength') syncArtFx();
+    },
     openMode: deps.openMode,
     reducedMotion,
-    timers: deps.stepperTimers,
+    visualizerPlaying: () => nowPlayingVisualizerWanted({
+      settings: deps.getSettings(), isPlaying: deps.isPlaying(), currentItem: deps.getCurrentItem(),
+    }, { browserPlaying: deps.isBrowserPlaying?.() === true, reducedMotion: reducedMotion() }),
     // "Change Wikipedia article..." in the panel, for when no article was
     // found automatically (so the card itself is not there to use).
     canChangeWikipedia: () => wikiReady && canChangeWiki(),
@@ -879,6 +886,8 @@ export function mountNowPlaying(host, options = {}) {
   /* -- The picture -- */
   let artFx = null;
   let fxGeneration = 0;
+  const artPlaybackActive = () => deps.isPlaying() || deps.isBrowserPlaying?.() === true;
+  const artPlaybackSilent = () => deps.isPlaying() && deps.isSilent();
 
   function clearArtFx() {
     ++fxGeneration;
@@ -888,7 +897,9 @@ export function mountNowPlaying(host, options = {}) {
   stops.push(clearArtFx);
 
   function syncArtFx() {
-    const settings = deps.getSettings();
+    const saved = deps.getSettings();
+    const strength = npOptions.sliderValue('nowPlayingArtFxStrength');
+    const settings = strength === undefined ? saved : { ...saved, nowPlayingArtFxStrength: strength };
     if (destroyed || !settings?.nowPlayingArtFx || settings.nowPlayingArtFx === 'off'
         || settings.nowPlayingArtFxStrength === 0) {
       if (artFx || fxGeneration) clearArtFx();
@@ -906,7 +917,7 @@ export function mountNowPlaying(host, options = {}) {
     import('./now-playing-art-fx.js').then(({ createArtFx }) => {
       if (destroyed || generation !== fxGeneration) return;
       artFx = createArtFx({ art, hero: layout, image: artImg, doc, win: deps.win, signal: deps.signal,
-        isPlaying: deps.isPlaying, isSilent: deps.isSilent, reducedMotion });
+        isPlaying: artPlaybackActive, isSilent: artPlaybackSilent, reducedMotion });
       artFx.update(settings);
     }).catch(() => {
       // An optional shader failure leaves the decoded picture in place.
@@ -1656,9 +1667,27 @@ export function mountNowPlaying(host, options = {}) {
     meter?.setMuted?.(muted);
   }
 
+  let lastBlurPercent;
   function syncBackdropBlur() {
     const blur = normalizeNowPlayingBackgroundBlur(deps.getSettings()?.nowPlayingBackgroundBlur);
-    if (root.dataset.backgroundBlur !== blur) root.dataset.backgroundBlur = blur;
+    const percent = npOptions.sliderValue('nowPlayingBackgroundBlur') ?? nowPlayingBlurPercent(blur);
+    if (root.dataset.backgroundBlur !== String(blur)) root.dataset.backgroundBlur = String(blur);
+    if (percent === lastBlurPercent) return;
+    lastBlurPercent = percent;
+    // Interpolate the original radius and scrim at Sharp, Light, Medium and Strong.
+    const scale = (sharp, light, medium, strong) => {
+      if (percent <= 25) return sharp + (light - sharp) * percent / 25;
+      if (percent <= 50) return light + (medium - light) * (percent - 25) / 25;
+      return medium + (strong - medium) * (percent - 50) / 50;
+    };
+    root.style?.setProperty?.('--np-background-blur', scale(0, 8, 24, 56) + 'px');
+    root.style?.setProperty?.('--np-veil-edge', scale(72, 66, 62, 56) + '%');
+    root.style?.setProperty?.('--np-veil-mid', scale(34, 28, 22, 16) + '%');
+  }
+
+  function syncCoverOpacity(level = nowPlayingDisplay(deps.getSettings?.()).coverLevel) {
+    const preview = npOptions.sliderValue('nowPlayingCoverLevel');
+    root.style?.setProperty?.('--np-cover-opacity', String(nowPlayingLevelOpacity(preview ?? level)));
   }
 
   // What is drawn behind the content: the cover (when the mode has one and a
@@ -1668,7 +1697,7 @@ export function mountNowPlaying(host, options = {}) {
   function syncBackdropLayers() {
     const display = nowPlayingDisplay(deps.getSettings?.());
     if (root.dataset.background !== display.background) root.dataset.background = display.background;
-    root.style?.setProperty?.('--np-cover-opacity', String(nowPlayingLevelOpacity(display.coverLevel)));
+    syncCoverOpacity(display.coverLevel);
     const picture = root.classList.contains('has-picture');
     const tinted = display.cover && Boolean(current) && !picture;
     backdrop.hidden = !(display.cover && picture);
@@ -1679,9 +1708,9 @@ export function mountNowPlaying(host, options = {}) {
   }
 
   function syncBackdrop() {
+    npOptions.sync();
     syncBackdropBlur();
     syncBackdropLayers();
-    npOptions.sync();
   }
 
   function clearTick() {
@@ -2390,8 +2419,14 @@ export function mountNowPlaying(host, options = {}) {
   on('current-item', refreshStation);
   stops.push(subscribeMpvPlayback(() => { if (!destroyed) render(); }));
   stops.push(appSubscribe(MPV_SCRUB_CHANGE, syncWideWaveform));
-  on('playing-change', render);
-  on(PLAYER_SILENT_CHANGE, syncMeter);
+  on('playing-change', () => {
+    if (!artPlaybackActive()) artFx?.resetAudio();
+    render();
+  });
+  on(PLAYER_SILENT_CHANGE, () => {
+    if (artPlaybackSilent()) artFx?.resetAudio();
+    syncMeter();
+  });
   on('loudness-change', (enabled) => {
     loudnessEventState = typeof enabled === 'boolean' ? enabled : null;
     syncMeter();
@@ -2416,11 +2451,11 @@ export function mountNowPlaying(host, options = {}) {
   }
   on(BROWSER_BAR_CHANGE, () => render());
   on('settings-change', () => {
+    syncBackdrop();
     void syncArtFx();
     loudnessEventState = null;
     syncSurprise();
     syncTabLinks();
-    syncBackdrop();
     syncMeterLook();
     syncMeter();
     syncBest(current);
@@ -2512,7 +2547,8 @@ export function mountNowPlaying(host, options = {}) {
       return backgroundHasVisualizer(settings.nowPlayingBackground) && settings.visualizerNoticeSeen === true
         && !reducedMotion() && tunerBackgroundAllowsPlayback(appState.currentItem);
     },
-    level: (appState) => nowPlayingLevelOpacity(nowPlayingDisplay(appState.settings).visualizerLevel),
+    level: (appState) => nowPlayingLevelOpacity(npOptions.sliderValue('nowPlayingVisualizerLevel')
+      ?? nowPlayingDisplay(appState.settings).visualizerLevel),
     insert: (parent, layer) => {
       if (typeof parent.insertBefore === 'function') parent.insertBefore(layer, scrim);
       else parent.appendChild(layer);

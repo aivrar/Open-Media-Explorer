@@ -24,8 +24,9 @@ import { validLoudnessOverride, validScheduleTime } from './loudness-schedule.js
  *     videoSize: 'normal' | 'large',
  *     favoritesSort: 'manual' | 'name',   // "My order" (stored order) or "A-Z"
  *     tunerCardSize: 'small' | 'medium' | 'large',   // Tuner strip cards (tuner-card-size.js)
- *     nowPlayingBackgroundBlur: 'off' | 'light' | 'medium' | 'strong',   // 'off' is shown as "Sharp"
+ *     nowPlayingBackgroundBlur: 'off' | 'light' | 'medium' | 'strong',   // or a percentage from 0 to 100
  *     nowPlayingBackground: 'off' | 'cover' | 'visualizer' | 'cover-visualizer',   // lib/now-playing-background.js, default 'cover'
+ *     nowPlayingBackgroundLast: string,   // last active mode while the background is off
  *     nowPlayingCoverLevel: number,   // cover strength, 1-100 (% opacity), default 60
  *     nowPlayingVisualizerLevel: number,   // Visualizer strength behind Now Playing, 1-100, default 35
  *     nowPlayingArtFx: string,   // lib/now-playing-art.js, default 'off'
@@ -94,7 +95,7 @@ import {
 import { TUNER_BACKGROUND_DEFAULT_LEVEL, normalizeTunerBackgroundLevel } from './tuner-background.js';
 import {
   DEFAULT_NOW_PLAYING_BACKGROUND, DEFAULT_NOW_PLAYING_COVER_LEVEL, DEFAULT_NOW_PLAYING_DETAILS,
-  DEFAULT_NOW_PLAYING_VISUALIZER_LEVEL, normalizeNowPlayingBackground, normalizeNowPlayingCoverLevel,
+  DEFAULT_NOW_PLAYING_VISUALIZER_LEVEL, lastBackgroundMode, normalizeNowPlayingBackground, normalizeNowPlayingCoverLevel,
   normalizeNowPlayingVisualizerLevel,
 } from './now-playing-background.js';
 import { songLog } from './song-log.js';
@@ -134,10 +135,21 @@ export const NOW_PLAYING_BACKGROUND_BLUR_LABELS = Object.freeze({
 });
 const DEFAULT_NOW_PLAYING_BACKGROUND_BLUR = 'medium';
 
+const blurAliases = { none: 'off', low: 'light', soft: 'light', subtle: 'light', high: 'strong', deep: 'strong' };
+const blurPercent = { off: 0, light: 25, medium: 50, strong: 100 };
+
 export function normalizeNowPlayingBackgroundBlur(value) {
-  return typeof value === 'string' && Object.hasOwn(NOW_PLAYING_BACKGROUND_BLUR_LABELS, value)
-    ? value
-    : DEFAULT_NOW_PLAYING_BACKGROUND_BLUR;
+  if (typeof value === 'string') {
+    if (Object.hasOwn(blurPercent, value)) return value;
+    if (Object.hasOwn(blurAliases, value)) return blurAliases[value];
+    if (/^\d+$/.test(value.trim())) value = Number(value);
+  }
+  return Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : DEFAULT_NOW_PLAYING_BACKGROUND_BLUR;
+}
+
+export function nowPlayingBlurPercent(value) {
+  const blur = normalizeNowPlayingBackgroundBlur(value);
+  return typeof blur === 'number' ? blur : blurPercent[blur];
 }
 
 export const LIBRARY_CARD_SIZES = Object.freeze(['default', 'large', 'xlarge']);
@@ -215,6 +227,7 @@ const DEFAULT_SETTINGS = {
   tunerCardSize: TUNER_CARD_SMALL,
   nowPlayingBackgroundBlur: DEFAULT_NOW_PLAYING_BACKGROUND_BLUR,
   nowPlayingBackground: DEFAULT_NOW_PLAYING_BACKGROUND,
+  nowPlayingBackgroundLast: DEFAULT_NOW_PLAYING_BACKGROUND,
   nowPlayingCoverLevel: DEFAULT_NOW_PLAYING_COVER_LEVEL,
   nowPlayingVisualizerLevel: DEFAULT_NOW_PLAYING_VISUALIZER_LEVEL,
   ...ART_DEFAULTS,
@@ -318,6 +331,7 @@ export function normalizeSettings(value) {
     tunerCardSize: normalizeTunerCardSize(source.tunerCardSize),
     nowPlayingBackgroundBlur: normalizeNowPlayingBackgroundBlur(source.nowPlayingBackgroundBlur),
     nowPlayingBackground: normalizeNowPlayingBackground(source.nowPlayingBackground),
+    nowPlayingBackgroundLast: lastBackgroundMode(source),
     nowPlayingCoverLevel: normalizeNowPlayingCoverLevel(source.nowPlayingCoverLevel),
     nowPlayingVisualizerLevel: normalizeNowPlayingVisualizerLevel(source.nowPlayingVisualizerLevel),
     ...normalizeArtSettings(source),

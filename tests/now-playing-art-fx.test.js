@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ART_DEFAULTS, ART_EFFECTS, NOW_PLAYING_ART_FX_MOTION, artFxMeta, isAnimatedArtFx, normalizeArtSettings,
@@ -35,7 +35,7 @@ test('every artwork shader has one texture, complete uniforms and only safe cata
       assert.equal(src.match(/void main\(/g).length, 1, id);
       assert.doesNotMatch(src, /\bu_(prev|lut|age)\b/);
       assert.deepEqual(src.match(/uniform sampler2D \w+/g), ['uniform sampler2D u_tex'], id);
-      const bound = new Set(['u_tex', 'u_time', 'u_resolution', 'u_artCrop', 'u_artMix', 'u_artPulse', 'u_drive',
+      const bound = new Set(['u_tex', 'u_time', 'u_resolution', 'u_artSize', 'u_artCrop', 'u_artMix', 'u_artPulse', 'u_drive',
         ...Object.keys(pass.values).map(key => 'u_' + key)]);
       for (const [, uniform] of src.matchAll(/uniform \w+ (\w+)/g)) assert.ok(bound.has(uniform), id + ' ' + uniform);
     }
@@ -47,11 +47,6 @@ test('every artwork shader has one texture, complete uniforms and only safe cata
       else if (range) {
         const [min, max] = range.strength || range;
         assert.ok(value >= min && value <= max, id + ' ' + key);
-        if (pass.link === key) {
-          assert.ok(row.links[key]);
-          assert.doesNotMatch(key, /mix|flicker|brightness|invert|static|color_swap/);
-          for (const n of [0, 0.5, 1]) assert.ok(pass.linkedValue(n) >= min && pass.linkedValue(n) <= max);
-        }
       }
     }
   }
@@ -172,7 +167,7 @@ function rig() {
     },
   });
   const signal = { subscribe(fn) { stats.audio = fn; return () => { stats.audio = null; }; } };
-  const fx = createArtFx({ image, art, hero, doc, win, signal, isSilent: () => false, isPlaying: () => true,
+  const fx = createArtFx({ image, art, hero, doc, win, signal, isSilent: () => !!stats.muted, isPlaying: () => !stats.paused,
     reducedMotion: () => Boolean(stats.reduced) });
   const update = (id, strength = 60, reactive = true, bleed = false) => fx.update({
     nowPlayingArtFx: id, nowPlayingArtFxStrength: strength, nowPlayingArtFxReactive: reactive, nowPlayingArtFxBleed: bleed,
@@ -221,7 +216,7 @@ test('Off and unloaded pictures do no GPU work. Reduced motion redraws only on c
   fx.destroy();
 });
 
-test('motion, audio links, hidden tabs, context restoration and disposal', () => {
+test('motion, audio response, hidden tabs, context restoration and disposal', () => {
   const { stats, update, doc, fx } = rig();
   update('wave');
   const before = stats.uniforms.u_amplitude;
@@ -229,7 +224,8 @@ test('motion, audio links, hidden tabs, context restoration and disposal', () =>
   const [[key, frame]] = stats.frames;
   stats.frames.delete(key);
   frame(50);
-  assert.ok(stats.uniforms.u_amplitude > before);
+  assert.equal(stats.uniforms.u_amplitude, before);
+  assert.equal(stats.uniforms.u_artPulse, 0.6);
   assert.equal(stats.frames.size, 1);
   doc.hidden = true;
   doc.dispatchEvent(new Event('visibilitychange'));
@@ -238,6 +234,7 @@ test('motion, audio links, hidden tabs, context restoration and disposal', () =>
   doc.hidden = false;
   doc.dispatchEvent(new Event('visibilitychange'));
   assert.equal(stats.frames.size, 1);
+  assert.equal(stats.uniforms.u_artPulse, 0);
   const loss = new Event('webglcontextlost', { cancelable: true });
   stats.canvas.dispatchEvent(loss);
   assert.ok(loss.defaultPrevented && stats.canvas.hidden);
@@ -256,6 +253,93 @@ test('motion, audio links, hidden tabs, context restoration and disposal', () =>
   assert.equal(stats.frames.size, 0);
 });
 
+function step(stats, now) {
+  const [[key, frame]] = stats.frames;
+  stats.frames.delete(key);
+  frame(now);
+}
+
+test('a kick drives geometry across all 22 effects without changing exposure or the dry/wet mix', () => {
+  for (const id of Object.keys(ART_EFFECTS).slice(1)) {
+    const { stats, update, fx } = rig();
+    const pass = artworkPass(id);
+    update(id);
+    stats.audio({ active: true, bass: 0, level: 0 });
+    const silent = { ...stats.uniforms };
+    assert.equal(silent.u_artPulse, 0, id);
+    stats.audio({ active: true, bass: 0.9, level: 0.6 });
+    step(stats, 100);
+    const hit = stats.uniforms;
+    assert.equal(hit.u_artPulse, 0.6, id);
+    assert.ok(Math.abs(hit.u_time - (pass.timed ? 0.55 / pass.fps : 0)) < 1e-8, id);
+    for (const [key, value] of Object.entries(silent)) {
+      if (['u_artPulse', 'u_time'].includes(key)) continue;
+      assert.deepEqual(hit[key], value, id + ' ' + key);
+    }
+    update(id, 60, false);
+    assert.equal(stats.audio, null);
+    assert.equal(stats.uniforms.u_artPulse, 0, id);
+    if (pass.timed) {
+      const before = stats.uniforms.u_time;
+      step(stats, 200);
+      assert.ok(Math.abs(stats.uniforms.u_time - before - 0.55 / pass.fps) < 1e-8);
+    } else assert.equal(stats.frames.size, 0);
+    fx.destroy();
+  }
+});
+
+test('short kicks survive between draws, release smoothly, and re-trigger over sustained sound', () => {
+  const { stats, update, fx } = rig();
+  update('dither', 100);
+  const sound = (bass, level) => stats.audio({ active: true, bass, level });
+  sound(0.9, 0.5);
+  sound(0, 0);
+  step(stats, 0);
+  assert.equal(stats.uniforms.u_artPulse, 1);
+  for (const now of [0, NaN]) {
+    step(stats, now);
+    assert.equal(stats.uniforms.u_artPulse, 1);
+  }
+  for (let i = 1; i <= 5; i++) {
+    const before = stats.uniforms.u_artPulse;
+    step(stats, i * 50);
+    assert.ok(stats.uniforms.u_artPulse > 0 && stats.uniforms.u_artPulse < before);
+  }
+  assert.ok(stats.uniforms.u_artPulse < 0.06);
+  for (let i = 6; i <= 12 && stats.frames.size; i++) step(stats, i * 50);
+  assert.equal(stats.uniforms.u_artPulse, 0);
+  assert.equal(stats.frames.size, 0);
+  for (let i = 0; i < 6; i++) {
+    sound(0.5, 0.5);
+    step(stats, 700 + i * 50);
+  }
+  const sustained = stats.uniforms.u_artPulse;
+  sound(0.5, 0.8);
+  step(stats, 1000);
+  assert.ok(stats.uniforms.u_artPulse > sustained * 2);
+  sound(0.9, 0.8);
+  step(stats, 1050);
+  assert.equal(stats.uniforms.u_artPulse, 1);
+  step(stats, 1e8);
+  assert.ok(stats.uniforms.u_artPulse > 0 && stats.uniforms.u_artPulse < 1);
+  stats.paused = true;
+  step(stats, 1e8 + 50);
+  assert.equal(stats.uniforms.u_artPulse, 0);
+  assert.equal(stats.frames.size, 0);
+  stats.paused = false;
+  sound(0.9, 0.6);
+  step(stats, 1e8 + 100);
+  stats.muted = true;
+  sound(0.9, 0.6);
+  assert.equal(stats.uniforms.u_artPulse, 0);
+  assert.equal(stats.frames.size, 0);
+  stats.muted = false;
+  sound(1, 1);
+  stats.audio({ active: false });
+  assert.equal(stats.frames.size, 0, 'an inactive tap clears an undrawn beat');
+  fx.destroy();
+});
+
 test('Glitch responds through geometry alone and stops when reduced motion is enabled', () => {
   const { stats, update, fx } = rig();
   update('glitch');
@@ -264,7 +348,7 @@ test('Glitch responds through geometry alone and stops when reduced motion is en
   const [[key, frame]] = stats.frames;
   stats.frames.delete(key);
   frame(50);
-  assert.ok(stats.uniforms.u_artPulse > 0 && stats.uniforms.u_artPulse < 0.016);
+  assert.equal(stats.uniforms.u_artPulse, 0.6);
   assert.ok(stats.uniforms.u_time > 0);
   assert.ok(stats.uniforms.u_static > 0 && stats.uniforms.u_static < 0.05);
   assert.equal(stats.uniforms.u_color_swap, 0);
@@ -341,7 +425,9 @@ test('spill uses an artwork-sized FBO, follows the layout and releases resources
   const [[key, frame]] = stats.frames;
   stats.frames.delete(key);
   frame(50);
-  assert.ok(stats.uniforms.u_drive > initial && stats.uniforms.u_time > 0);
+  assert.equal(stats.uniforms.u_drive, initial);
+  assert.equal(stats.uniforms.u_spillPulse, Math.sqrt(0.6));
+  assert.ok(stats.uniforms.u_time > 0);
   stats.canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
   assert.equal(stats.frames.size, 0);
   assert.equal(hero['data-art-bleed'], undefined);
@@ -409,54 +495,197 @@ test('spill falls back to the original picture on CORS and incomplete framebuffe
 // Set ART_FX_CHROMIUM to a Chromium executable for the real GPU API test.
 // Run each mode and spill setting in its own test under the suite timeout.
 if (process.env.ART_FX_CHROMIUM) {
+  let browser;
+  before(async () => { browser = await launchBrowser(); });
+  // Windows can take longer to reap Chrome and unlock its profile. The
+  // shutdown hook has its own budget; every rendering test uses the CLI cap.
+  after(() => browser?.close(), { timeout: 20000 });
   for (const mode of ['webgl', 'webgl2']) for (const spill of [false, true]) {
-    test(`Chromium renders 22 artwork effects in ${mode} with spill ${spill ? 'on' : 'off'}`, async (t) => {
-      await runBrowser(t, `import { ART_EFFECTS, isAnimatedArtFx } from './lib/now-playing-art.js';`,
+    test(`Chromium renders 22 artwork effects in ${mode} with Dynamic ${spill ? 'on' : 'off'}`, async () => {
+      await runBrowser(browser, `import { ART_EFFECTS, isAnimatedArtFx } from './lib/now-playing-art.js';`,
         `(${checkBrowser.toString()})('${mode}', ${spill}, ART_EFFECTS, isAnimatedArtFx, createArtFx)`);
     });
   }
-  test('Chromium keeps Spill aligned and the short options popover usable with reduced motion', async (t) => {
-    await runBrowser(t, `import { createNowPlayingOptions } from './modes/now-playing-options.js';`,
+  test('Chromium keeps Dynamic aligned and the options usable by keyboard and pointer with reduced motion', async () => {
+    await runBrowser(browser, `import { createNowPlayingOptions } from './modes/now-playing-options.js';`,
       `(${checkBrowserLayout.toString()})(createArtFx, createNowPlayingOptions)`, true);
   });
 }
 
-async function runBrowser(t, imports, check, layout = false) {
-  const { build } = await import('esbuild');
-  const { execFile } = await import('node:child_process');
-  const { promisify } = await import('node:util');
-  const { mkdtemp, readFile, writeFile, rm } = await import('node:fs/promises');
+async function connectDevTools(url) {
+  const socket = new WebSocket(url);
+  const pending = new Map();
+  let id = 0;
+  socket.addEventListener('message', ({ data }) => {
+    const reply = JSON.parse(data);
+    const request = pending.get(reply.id);
+    if (!request) return;
+    pending.delete(reply.id);
+    if (reply.error) request.reject(Error(reply.error.message));
+    else request.resolve(reply.result);
+  });
+  socket.addEventListener('close', () => {
+    for (const { reject } of pending.values()) reject(Error('Chrome DevTools connection closed'));
+    pending.clear();
+  });
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true });
+    socket.addEventListener('error', () => reject(Error('Chrome DevTools connection failed')), { once: true });
+  });
+  return {
+    send(method, params) {
+      return new Promise((resolve, reject) => {
+        pending.set(++id, { resolve, reject });
+        socket.send(JSON.stringify({ id, method, params }));
+      });
+    },
+    close() { socket.close(); },
+  };
+}
+
+async function launchBrowser() {
+  const { spawn } = await import('node:child_process');
+  const { mkdtemp, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const { pathToFileURL, fileURLToPath } = await import('node:url');
   const dir = await mkdtemp(join(tmpdir(), 'np-art-fx-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }));
-  const html = join(dir, 'index.html');
+  const chrome = spawn(process.env.ART_FX_CHROMIUM, [
+    '--headless', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-networking',
+    '--disable-component-update', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+    '--disable-breakpad', '--disable-crash-reporter',
+    '--disable-sync', '--disable-default-apps', '--disable-features=OptimizationHints,MediaRouter',
+    '--remote-debugging-port=0', '--user-data-dir=' + dir, 'about:blank',
+  ], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+  const exited = new Promise(resolve => {
+    chrome.once('exit', resolve);
+    chrome.once('error', resolve);
+  });
+  let control;
+  async function close() {
+    const quit = setTimeout(() => chrome.kill(), 1000);
+    try {
+      if (control) void control.send('Browser.close').catch(() => {});
+      else chrome.kill();
+      await exited;
+    } finally {
+      clearTimeout(quit);
+      control?.close();
+      chrome.stderr.destroy();
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
+  try {
+    const url = await new Promise((resolve, reject) => {
+      const deadline = setTimeout(() => reject(Error('Chrome DevTools startup timed out')), 6500);
+      chrome.once('error', reject);
+      chrome.once('exit', () => reject(Error('Chrome exited before DevTools was ready')));
+      let output = '';
+      chrome.stderr.on('data', (chunk) => {
+        output = (output + chunk).slice(-4096);
+        const endpoint = output.match(/DevTools listening on (ws:\/\/\S+)/)?.[1];
+        if (endpoint) { clearTimeout(deadline); resolve(endpoint); }
+      });
+      exited.then(() => clearTimeout(deadline));
+    });
+    control = await connectDevTools(url);
+    return { origin: 'http://' + new URL(url).host, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+async function runBrowser(browser, imports, check, layout = false) {
+  const { build } = await import('esbuild');
+  const { readFile } = await import('node:fs/promises');
+  const { fileURLToPath } = await import('node:url');
   const styles = layout ? await Promise.all(['base', 'now-playing', 'now-playing-options'].map(name =>
     readFile(new URL(`../src/styles/${name}.css`, import.meta.url), 'utf8'))) : [];
-  const head = styles.length ? `<style>${styles.join('\n')}</style>` : '';
-  await writeFile(html, `<!doctype html><head>${head}</head><body><script src="check.js"></script></body>`);
-  await build({
+  const { outputFiles: [script] } = await build({
     stdin: {
       resolveDir: fileURLToPath(new URL('../src', import.meta.url)),
       contents: `import { createArtFx } from './modes/now-playing-art-fx.js';
         ${imports}
-        try {
-          console.error = (...args) => { throw Error(args.join(' ')); };
-          ${check};
-          document.body.textContent = 'All checks passed';
-        } catch (error) { document.body.textContent = String(error); }`,
+        console.error = (...args) => { throw Error(args.join(' ')); };
+        ${check};`,
     },
-    bundle: true, outfile: join(dir, 'check.js'),
+    bundle: true, write: false,
   });
-  const { stdout } = await promisify(execFile)(process.env.ART_FX_CHROMIUM, [
-    '--headless', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-networking',
-    '--disable-component-update', '--no-first-run', '--user-data-dir=' + join(dir, 'profile'),
-    ...(layout ? ['--force-prefers-reduced-motion', '--window-size=1220,680'] : []),
-    '--dump-dom', pathToFileURL(html).href,
-  ], { windowsHide: true, timeout: 7200, maxBuffer: 2 ** 20 });
-  const body = stdout.match(/<body>([^<]*)<\/body>/)?.[1];
-  assert.equal(body, 'All checks passed');
+  const response = await fetch(browser.origin + '/json/new?about:blank', { method: 'PUT' });
+  assert.ok(response.ok, 'Chrome opened a test page');
+  const target = await response.json();
+  const page = await connectDevTools(target.webSocketDebuggerUrl);
+  const evaluate = async (expression) => {
+    const { result, exceptionDetails } = await page.send('Runtime.evaluate', { expression, returnByValue: true });
+    if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  };
+  try {
+    if (layout) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1220, height: 680, deviceScaleFactor: 1, mobile: false });
+      await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      await evaluate(`document.head.innerHTML = ${JSON.stringify('<style>' + styles.join('\n') + '</style>')}`);
+    }
+    await evaluate(script.text);
+    if (layout) await checkBrowserInput(page, evaluate);
+  } finally {
+    page.close();
+    await fetch(browser.origin + '/json/close/' + target.id);
+  }
+}
+
+async function checkBrowserInput(page, evaluate) {
+  async function press(key, windowsVirtualKeyCode) {
+    const params = { key, code: key, windowsVirtualKeyCode };
+    await page.send('Input.dispatchKeyEvent', { ...params, type: 'rawKeyDown' });
+    await page.send('Input.dispatchKeyEvent', { ...params, type: 'keyUp' });
+  }
+  const { nodes } = await page.send('Accessibility.getFullAXTree');
+  const switches = nodes.filter(node => node.role?.value === 'switch');
+  for (const name of ['Background', 'React to audio', 'Dynamic', 'Details', 'Wiki', 'Surprise me', 'Wide waveform']) {
+    assert.ok(switches.some(node => node.name?.value.toLowerCase() === name.toLowerCase()
+      && node.properties?.some(property => property.name === 'checked')),
+      name + ' in ' + JSON.stringify(switches.map(node => [node.name?.value, node.properties?.map(property => property.name)])));
+  }
+  async function tabTo(id) {
+    for (let i = 0; i < 30; i++) {
+      if (await evaluate(`document.activeElement.id === ${JSON.stringify(id)}`)) return;
+      await press('Tab', 9);
+    }
+    assert.fail('Tab did not reach ' + id);
+  }
+  for (const [name, label, key, min] of [
+    ['cover', 'Cover strength', 'nowPlayingCoverLevel', 1], ['blur', 'Cover blur', 'nowPlayingBackgroundBlur', 0],
+    ['viz', 'Visualizer strength', 'nowPlayingVisualizerLevel', 1],
+    ['strength', 'Strength', 'nowPlayingArtFxStrength', 0],
+  ]) {
+    assert.ok(nodes.some(node => node.role?.value === 'slider' && node.name?.value === label), label);
+    await tabTo('np-opt-' + name);
+    assert.equal(await evaluate(`getComputedStyle(document.activeElement).outlineStyle`), 'solid');
+    for (const [direction, code, value] of [['End', 35, 100], ['ArrowLeft', 37, 99], ['Home', 36, min], ['ArrowRight', 39, min + 1]]) {
+      await press(direction, code);
+      assert.deepEqual(await evaluate(`[
+        Number(document.activeElement.value), keyTest.getSettings().${key}, document.activeElement.getAttribute('aria-valuetext')
+      ]`), [value, value, value + '%'], label + ' ' + direction);
+    }
+  }
+  const [x, y, width, before] = await evaluate(`(() => {
+    const slider = document.querySelector('#np-opt-cover');
+    slider.scrollIntoView({ block: 'center' });
+    const rect = slider.getBoundingClientRect();
+    return [rect.left + 8, rect.top + rect.height / 2, rect.width - 16, keyTest.saves.length];
+  })()`);
+  await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+  for (const position of [0.3, 0.55, 0.8]) {
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + width * position, y, button: 'left', buttons: 1 });
+    assert.equal(await evaluate('keyTest.saves.length'), before);
+    assert.ok(Math.abs(await evaluate(`keyTest.preview('nowPlayingCoverLevel')`) - position * 100) <= 3);
+  }
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + width * 0.8, y, button: 'left', clickCount: 1 });
+  assert.equal(await evaluate('keyTest.saves.length'), before + 1);
+  assert.equal(await evaluate(`keyTest.getSettings().nowPlayingCoverLevel === Number(document.querySelector('#np-opt-cover').value)`), true);
+  await press('Escape', 27);
+  assert.equal(await evaluate('keyTest.panel.hidden && document.activeElement === keyTest.button'), true);
 }
 
 // Runs inside Chromium. Step the renderer synchronously so readPixels
@@ -507,7 +736,9 @@ function checkBrowser(mode, spill, effects, animated, create) {
     };
     return canvas;
   };
-  const renderer = create({ art, hero, image, doc, win, reducedMotion: () => false });
+  let audio;
+  const signal = { subscribe(fn) { audio = fn; return () => { audio = null; }; } };
+  const renderer = create({ art, hero, image, doc, win, signal, isPlaying: () => true, reducedMotion: () => false });
   function read(x, y, width, height) {
     const pixels = new Uint8Array(width * height * 4);
     gl.readPixels(x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -544,6 +775,56 @@ function checkBrowser(mode, spill, effects, animated, create) {
       forcedTime = null;
       if (core().some((n, i) => n !== first[i])) throw Error(id + ' mislabeled as static');
     }
+
+    // Freeze both clocks to isolate the reaction from ordinary animation.
+    forcedTime = 0;
+    renderer.update({ ...config, nowPlayingArtFxReactive: true });
+    audio({ active: true, bass: 0, level: 0 });
+    const cover = () => read(spill ? 24 : 0, spill ? 32 : 0, 96, 96);
+    const full = () => read(0, 0, gl.canvas.width, gl.canvas.height);
+    const silent = cover();
+    const quietSpill = spill && full();
+    if (core().some((n, i) => n !== first[i])) throw Error(id + ' reactive silence differs from Off');
+    audio({ active: true, bass: 0.9, level: 0.6 });
+    frame(100);
+    const hit = cover();
+    let changedPixels = 0;
+    for (let i = 0; i < hit.length; i += 4) {
+      if (Math.abs(hit[i] - silent[i]) >= 6 || Math.abs(hit[i + 1] - silent[i + 1]) >= 6
+          || Math.abs(hit[i + 2] - silent[i + 2]) >= 6) changedPixels++;
+    }
+    if (changedPixels < 96 * 96 * 0.08) throw Error(id + ' weak beat: ' + changedPixels);
+    const linear = Array.from({ length: 256 }, (_, n) => n <= 10 ? n / 3294.6 : ((n / 255 + 0.055) / 1.055) ** 2.4);
+    function compareLuminance(before, after, background) {
+      function channel(pixels, offset, alpha) {
+        return linear[Math.round(background + (pixels[offset] - background) * alpha)];
+      }
+      function luma(pixels, i) {
+        const alpha = pixels[i + 3] / 255;
+        return 0.2126 * channel(pixels, i, alpha) + 0.7152 * channel(pixels, i + 1, alpha)
+          + 0.0722 * channel(pixels, i + 2, alpha);
+      }
+      let delta = 0;
+      for (let i = 0; i < before.length; i += 4) delta += luma(after, i) - luma(before, i);
+      return Math.abs(delta) / (before.length / 4);
+    }
+    if (compareLuminance(silent, hit, 0) > 0.02) throw Error(id + ' cover mean luminance shifted');
+    if (spill) {
+      const peakSpill = full();
+      let moved = 0;
+      for (let y = 0; y < 160; y++) for (let x = 120; x < 240; x++) {
+        const i = 4 * (240 * y + x);
+        if (peakSpill[i + 3] !== quietSpill[i + 3]) throw Error(id + ' Dynamic peak changed the streak mask');
+        const delta = Math.max(Math.abs(peakSpill[i] - quietSpill[i]), Math.abs(peakSpill[i + 1] - quietSpill[i + 1]),
+          Math.abs(peakSpill[i + 2] - quietSpill[i + 2]));
+        if (delta * peakSpill[i + 3] / 255 >= 4) moved++;
+      }
+      if (moved < 96) throw Error(id + ' weak Dynamic beat: ' + moved);
+      for (const background of [24, 235]) {
+        if (compareLuminance(quietSpill, peakSpill, background) > 0.012) throw Error(id + ' Dynamic mean luminance shifted');
+      }
+    }
+    forcedTime = null;
 
     if (['glitch', 'cyber_glitch', 'signal_tear', 'crt_overdrive'].includes(id)) {
       renderer.update({ ...config, nowPlayingArtFxStrength: 100 });
@@ -599,9 +880,11 @@ function checkBrowserLayout(create, createOptions) {
     requestAnimationFrame() { throw Error('unexpected animation frame'); },
   };
   const fx = create({ art, hero, image, doc: document, win, reducedMotion });
-  let settings = { nowPlayingArtFx: 'cyber_glitch', nowPlayingArtFxBleed: true };
-  const popover = createOptions({ doc: document, win: window, reducedMotion, getSettings: () => settings,
-    saveSettings(next) { settings = { ...settings, ...next }; fx.update(settings); } });
+  const active = { nowPlayingArtFx: 'cyber_glitch', nowPlayingArtFxBleed: true, nowPlayingBackground: 'cover-visualizer' };
+  let settings = { ...active };
+  const saves = [];
+  const popover = createOptions({ doc: document, reducedMotion, getSettings: () => settings,
+    saveSettings(next) { saves.push(next); settings = { ...settings, ...next }; fx.update(settings); } });
   root.append(popover.button, popover.panel);
   fx.update(settings);
   const canvas = get('.np-layout > .np-art-fx-canvas');
@@ -665,12 +948,38 @@ function checkBrowserLayout(create, createOptions) {
   popover.button.click();
   const { artNext, motionBadge, reset } = popover.parts;
   const panel = popover.panel;
-  if (getComputedStyle(motionBadge.querySelector('circle')).animationName !== 'none') throw Error('badge still bounces');
+  if (motionBadge.textContent !== 'Static' || getComputedStyle(motionBadge.querySelector('svg')).animationName !== 'none') {
+    throw Error('reduced-motion badge is not static');
+  }
+  if (panel.querySelectorAll('.np-opt-motion').length !== 1) throw Error('duplicate badge');
+  const { artSelect, artPrev, bleed, backgroundSwitch, modeGroup } = popover.parts;
+  if (Array.from(artSelect.querySelectorAll('option,optgroup')).some(el => /Animated|Static/.test(el.label))) {
+    throw Error('duplicate motion text');
+  }
+  if (bleed.labels[0].textContent !== 'Dynamic' || !bleed.title.includes('Extend artwork distortion')) {
+    throw Error('Dynamic toggle');
+  }
+  if (artSelect.options.length !== 23 || artSelect.options[0].value !== 'off') throw Error('effect count');
+  for (const theme of ['light', 'dark']) {
+    document.documentElement.dataset.theme = theme;
+    if (panel.scrollWidth > panel.clientWidth) throw Error(theme + ' popover overflow');
+    if (new Set(Array.from(modeGroup.children, button => button.offsetTop)).size !== 1) throw Error('chips wrapped');
+    for (const slider of panel.querySelectorAll('input[type="range"]')) {
+      if (slider.closest('[hidden]')) continue;
+      if (slider.offsetWidth < 70 || !slider.labels.length) throw Error('slider alignment');
+    }
+  }
+  if (getComputedStyle(backgroundSwitch, '::after').transitionProperty !== 'none') throw Error('switch still moves');
   if (!panel.contains(document.activeElement)) throw Error('popover did not take focus');
   artNext.focus();
   if (!hit(artNext)) throw Error('effect cycler is obscured');
   artNext.click();
   if (settings.nowPlayingArtFx !== 'signal_tear') throw Error('effect cycler did not advance');
+  artNext.click();
+  artNext.click();
+  if (artSelect.value !== 'off' || !motionBadge.hidden) throw Error('forward wrap');
+  artPrev.click();
+  if (artSelect.value !== 'crt_overdrive' || motionBadge.hidden) throw Error('reverse wrap');
   reset.focus();
   if (!hit(reset) || panel.scrollTop === 0 || panel.scrollWidth > panel.clientWidth) throw Error('Reset is clipped');
   reset.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -679,5 +988,13 @@ function checkBrowserLayout(create, createOptions) {
   reset.click();
   if (settings.nowPlayingArtFxBleed || hero.dataset.artBleed || canvas.isConnected) throw Error('Reset left spill attached');
   fx.destroy();
-  popover.destroy();
+  popover.close();
+  settings = { ...settings, ...active };
+  root.style.cssText = 'width:1100px;height:640px';
+  popover.open();
+  if (panel.scrollHeight > panel.clientHeight) throw Error(`standard popover needs scrolling: ${panel.scrollHeight}/${panel.clientHeight}`);
+  popover.close();
+  root.style.height = '320px';
+  popover.open();
+  window.keyTest = { saves, preview: popover.sliderValue, getSettings: () => settings, button: popover.button, panel };
 }

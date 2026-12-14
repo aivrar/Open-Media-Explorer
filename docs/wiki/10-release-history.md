@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.62 (2026-12-14)
+
+**Now Playing Options Overhaul & Punchier Audio-Reactive Artwork (Discussion #9):**
+Reorganized **Now Playing options** into compact **Background**, **Artwork**, and **Display** sections with a Background On/Off switch (remembering the last active mode), smooth live sliders for Cover strength, Blur (backward-compatible with saved presets), Visualizer strength, and Effect strength, a single non-duplicated **Animated / Static** badge, **`Dynamic`** UI-bleed naming, and concise **Details / Wiki / Surprise me / Wide waveform** toggles. Upgraded **React to audio** with a beat-kick transient tracker so all 22 artwork shaders and Dynamic spillover visibly pulse to music beats while staying flash-safe.
+[Release notes](../RELEASE_NOTES_0.2.62.md)
+
 ## v0.2.61 (2026-12-14)
 
 **Now Playing Artwork FX v2 - Extreme UI Bleed, One-Touch Cycler, Motion Badges & Glitch Fix (Discussion #9):**
