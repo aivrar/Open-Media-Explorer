@@ -268,8 +268,10 @@
 }
 
 /* ---- Something playing ---- */
+.np-layout[hidden] { display: none; }
 .np-layout {
   flex: 1 0 auto;
+  position: relative;
   width: 100%;
   max-width: 2600px;
   margin: 0 auto;
@@ -329,6 +331,21 @@
   pointer-events: none;
 }
 .np-art-fx-canvas[hidden] { display: none; }
+/* The overlay shares the hero's scroll coordinates. Leave the art backing
+   clear, paint through the info plate, and keep content and controls above it. */
+.np-layout[data-art-bleed='on'] { isolation: isolate; }
+.np-layout[data-art-bleed='on'] > .np-art {
+  z-index: 2;
+  background: transparent;
+  box-shadow: none;
+}
+.np-layout[data-art-bleed='on'] > .np-info > * { z-index: 2; }
+.np-layout[data-art-bleed='on'] .np-art-initials { visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .np-layout[data-art-bleed='on'] .np-title {
+    text-shadow: -1px 0 rgb(0 235 255 / 42%), 1px 0 rgb(255 0 92 / 42%);
+  }
+}
 /* A file with several embedded pictures: quiet arrows and a small counter,
    shown while the pointer is over the picture or a button has keyboard focus.
    No fade: this file keeps its motion to the few animations its tests list. */

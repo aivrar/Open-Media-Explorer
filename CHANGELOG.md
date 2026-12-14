@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.61 - 2026-12-14
+
+Now Playing Artwork FX v2 upgrade adding three Extreme animated distortion shaders, a real-time WebGL **Spill onto UI** bleed mode, a one-touch `<` `>` effect cycler, Animated vs. Static motion indicator badges, and vivid Glitch/CRT/VHS tuning (Discussion #9).
+
+### Now Playing Artwork FX v2 (Discussion #9)
+- **Extreme presets, Spill onto UI & Glitch fix (`src/modes/now-playing-art-fx.js`, `src/lib/now-playing-art.js`, `src/modes/now-playing.js`, `src/styles/now-playing.css`):** Added `cyber_glitch` (**Cyberpunk Glitch**), `signal_tear` (**Signal Tear**), and `crt_overdrive` (**CRT Overdrive**) animated flash-safe WebGL shaders; wired `glitch` into continuous time animation and boosted Glitch/CRT/VHS visibility at default 60% strength (`color_swap` pinned to `0`); and implemented the persistent **Spill onto UI** (`nowPlayingArtFxBleed`) 2-pass offscreen FBO + transparent bleed canvas that lets RGB glitch streaks and scanline tears spill organically past `.np-art` over the Now Playing hero while preserving full clickability, transparent backgrounds, reduced-motion static frames, and zero overhead when `Off`.
+- **One-touch cycler, motion badges & persistence (`src/modes/now-playing-options.js`, `src/styles/now-playing-options.css`, `src/lib/state.js`, `src/lib/now-playing-background.js`):** Added `<` / `>` wrap-around buttons flanking the grouped 22-effect `<select>` picker, added live bouncing-ball **Animated** vs. **Static** indicator badges reflecting true shader motion, persisted `nowPlayingArtFxBleed` through settings and profile backups with Reset support, and verified all 88 WebGL 1 and WebGL 2 combinations in Chromium.
+
 ## 0.2.60 - 2026-12-14
 
 Feature and reliability release adding Visualizer-powered visual distortion effects for Now Playing featured artwork (Discussion #9) and fixing 3rd-party FFmpeg/MPV redundant downloads and cancellation status bugs in Settings and Prepare Library (Issue #10).

@@ -12,6 +12,8 @@
   max-height: calc(100% - 62px);
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 10px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -93,11 +95,45 @@
   padding: 4px 10px;
   white-space: nowrap;
 }
-.np-opt-art .np-opt-chips { gap: 4px; }
-.np-opt-art .np-opt-chip {
-  flex: 1 0 auto;
-  padding-inline: 6px;
+.np-opt-art { gap: 8px; }
+.np-opt-art-header { min-height: 24px; }
+.np-opt-motion {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-elev-3);
+  color: var(--np-dim);
   font-size: 12px;
+  font-weight: 600;
+}
+.np-opt-motion[hidden] { display: none; }
+.np-opt-motion-icon svg { display: block; }
+.np-opt-motion[data-motion='animated'] { color: var(--np-accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .np-opt-motion[data-motion='animated'][data-reduced-motion='false'] circle {
+    animation: np-art-bounce 650ms ease-out infinite alternate;
+  }
+}
+@keyframes np-art-bounce {
+  to { transform: translateY(-6px); }
+}
+.np-opt-cycler {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 32px;
+  gap: 6px;
+}
+.np-opt-cycler .np-opt-arrow {
+  height: 32px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  touch-action: manipulation;
+}
+.np-opt-arrow svg { width: 14px; height: 14px; }
+.np-opt-cycler :focus-visible {
+  outline: 2px solid var(--np-accent);
+  outline-offset: 1px;
 }
 .np-opt-effect {
   min-width: 0;
@@ -141,4 +177,5 @@
 
 @media (forced-colors: active) {
   .np-options { border-color: CanvasText; box-shadow: none; }
+  .np-opt-cycler :focus-visible { outline-color: Highlight; }
 }

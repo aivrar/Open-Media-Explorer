@@ -895,7 +895,7 @@ export function mountNowPlaying(host, options = {}) {
       return;
     }
     const generation = ++fxGeneration;
-    if (!artImg.classList.contains('loaded') || !artImg.complete || !artImg.naturalWidth) {
+    if (layout.hidden || !artImg.classList.contains('loaded') || !artImg.complete || !artImg.naturalWidth) {
       artFx?.hide();
       return;
     }
@@ -905,7 +905,7 @@ export function mountNowPlaying(host, options = {}) {
     }
     import('./now-playing-art-fx.js').then(({ createArtFx }) => {
       if (destroyed || generation !== fxGeneration) return;
-      artFx = createArtFx({ art, image: artImg, doc, win: deps.win, signal: deps.signal,
+      artFx = createArtFx({ art, hero: layout, image: artImg, doc, win: deps.win, signal: deps.signal,
         isPlaying: deps.isPlaying, isSilent: deps.isSilent, reducedMotion });
       artFx.update(settings);
     }).catch(() => {

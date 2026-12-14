@@ -52,9 +52,10 @@ test('the normalizers: known modes only, levels a whole 1 to 100, anything else 
   assert.equal(backgroundHasVisualizer('cover'), false);
   assert.equal(backgroundHasVisualizer(undefined), false, 'the default is the cover');
   assert.deepEqual(nowPlayingDisplay({}), {
-    background: 'cover', cover: true, visualizer: false, coverLevel: 60, visualizerLevel: 35, details: true, wikipedia: true,
+    background: 'cover', cover: true, visualizer: false, coverLevel: 60, visualizerLevel: 35, details: true, wikipedia: true, artFxBleed: false,
   });
   assert.equal(nowPlayingDisplay({ nowPlayingDetails: false }).details, false);
+  assert.equal(nowPlayingDisplay({ nowPlayingArtFxBleed: true }).artFxBleed, true);
   assert.equal(nowPlayingDisplay(null).background, 'cover');
 });
 

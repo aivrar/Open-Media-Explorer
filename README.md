@@ -10,21 +10,21 @@
 **Explore the world's open media, your own files, and the web from one portable Windows app.**
 World Media brings together internet radio, live television, podcasts, public-domain films,
 space media, cultural archives, audiobooks, conference recordings, PeerTube, and Owncast
-streams alongside your local media library and an isolated built-in Browser tab — with a
+streams alongside your local media library and an isolated built-in Browser tab - with a
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.60 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.60/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.60/WorldMediaWindows-0.2.60-portable.zip)
-&middot; [What's new in v0.2.60](docs/RELEASE_NOTES_0.2.60.md)
+[**Download v0.2.61 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.61/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.61/WorldMediaWindows-0.2.61-portable.zip)
+&middot; [What's new in v0.2.61](docs/RELEASE_NOTES_0.2.61.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.60:** **Now Playing Artwork Distortion (19 Visualizer Post-FX Shaders) + Hardened FFmpeg/MPV Installer & Prepare Library**
-> (apply real GPU `CRT Scanlines`, `Glitch`, `Film Grain`, `VHS Tape`, and 15 more Visualizer Post-FX shaders directly to the Now Playing featured artwork with strength & audio-reactive controls in **Now Playing options**, zero overhead when Off; plus FFmpeg/MPV installers now guard against redundant downloads when already installed and preserve existing ready installations and **Prepare library** status if a download is cancelled).
-> See the [v0.2.60 Release Notes](docs/RELEASE_NOTES_0.2.60.md)
+> **New in v0.2.61:** **Now Playing Artwork FX v2 - Extreme UI Bleed, One-Touch Cycler & 22 Shaders**
+> (tap `<` / `>` in **Now Playing options** to cycle through 22 flash-safe GPU artwork effects with live bouncing-ball **Animated** vs. **Static** badges, try the 3 new Extreme presets — **Cyberpunk Glitch**, **Signal Tear**, and **CRT Overdrive** — and toggle **Spill onto UI** to let RGB glitch streaks and scanlines physically tear past the cover across the Now Playing title, LED meter, and details).
+> See the [v0.2.61 Release Notes](docs/RELEASE_NOTES_0.2.61.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

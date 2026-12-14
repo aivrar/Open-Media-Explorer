@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.61 (2026-12-14)
+
+**Now Playing Artwork FX v2 - Extreme UI Bleed, One-Touch Cycler, Motion Badges & Glitch Fix (Discussion #9):**
+Added three Extreme animated WebGL shaders (`Cyberpunk Glitch`, `Signal Tear`, `CRT Overdrive`) plus a persistent **Spill onto UI** toggle that lets RGB glitch streaks and scanline tears spill organically past the cover across the Now Playing title, LED sound meter, and File Details while keeping every control clickable. Also added one-touch `<` / `>` effect cycling flanking the grouped 22-effect picker, bouncing-ball **Animated** vs. **Static** indicator badges, and vivid Glitch/CRT/VHS tuning.
+[Release notes](../RELEASE_NOTES_0.2.61.md)
+
 ## v0.2.60 (2026-12-14)
 
 **Now Playing Featured Artwork Visual Distortion (Discussion #9) & FFmpeg/MPV Installer Hardening (Issue #10):**

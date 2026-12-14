@@ -1,8 +1,9 @@
 /**
- * One Visualizer pass over the decoded Now Playing picture. Imported only
- * while a picture and an effect are selected. The image is the fallback.
+ * One artwork pass, with an optional transparent composite over the layout.
+ * Loaded only for a selected effect and a decoded picture, which remains
+ * the fallback if WebGL or the texture upload is unavailable.
  */
-import { ART_EFFECTS, normalizeArtSettings } from '../lib/now-playing-art.js';
+import { ART_EFFECTS, artFxMeta, isAnimatedArtFx, normalizeArtSettings } from '../lib/now-playing-art.js';
 import { FX_TABLE } from '../visualizer/fx-catalog.js';
 import { createFxPrograms } from '../visualizer/fx-programs.js';
 import { OWN_FX_DEFS } from '../visualizer/own-fx.js';
@@ -11,7 +12,83 @@ import makeLibrary from '../visualizer/vendor/psychedelia/engine/post-fx-library
 // Use the table directly: building a second fxCatalog would replace the
 // Visualizer's live catalog rows (including its palette lookups).
 const definitions = [...makeLibrary({}).PostFxLibrary.list(), ...OWN_FX_DEFS];
-const timed = new Set(['grain', 'vhs', 'liquid_glass', 'wave', 'neon_contour', 'holo_foil', 'velvet_duotone']);
+
+// Local artwork shaders use the same cover sampling and dry/wet mix as
+// catalog passes. Motion changes sample positions, never global exposure.
+const noise = `
+float hash(float n) {
+  vec3 p = fract(vec3(n) * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}`;
+
+const extremeBodies = {
+  cyber_glitch: `
+  float strip = floor(uv.y * 39.0);
+  float beat = floor(u_time * 8.0 + hash(strip));
+  float block = hash(strip + beat * 71.0);
+  float fine = hash(floor(uv.y * 180.0) + beat * 29.0);
+  float tear = smoothstep(0.68, 0.98, block);
+  float edge = smoothstep(0.29, 0.5, abs(uv.x - 0.5));
+  float streak = step(0.84, fine) * (0.4 + edge * 0.6);
+  float slip = (hash(strip + beat * 19.0) - 0.5) * tear;
+  uv.x += drive * (slip * 0.31 + streak * (fine - 0.91) * 1.7
+    + 0.021 * edge * (fine - 0.5));
+  float cell = 0.008 + 0.047 * max(tear, streak);
+  uv.x = mix(uv.x, (floor(uv.x / cell) + 0.5) * cell, max(streak, tear));
+  vec3 color = splitRGB(uv, drive * (0.013 + 0.044 * tear + 0.058 * streak));
+  vec3 ink = mix(vec3(0.0, 0.85, 1.0), vec3(1.0, 0.02, 0.36), step(0.5, block));
+  color += ink * (0.29 * streak + 0.11 * tear);
+  vec2 grid = fract(gl_FragCoord.xy / vec2(3.0, 4.0)) - 0.5;
+  float phosphor = 1.0 - smoothstep(0.22, 0.51, length(grid));
+  color *= 0.32 + 1.08 * phosphor;
+  `,
+  signal_tear: `
+  float roll = fract(uv.y + 0.27 * u_time);
+  float bar = 1.0 - smoothstep(0.012, 0.117, abs(roll - 0.5));
+  float drift = uv.y * 6.0 - u_time * 1.2;
+  float shear = pow(fract(drift), 5.0) * (hash(floor(drift)) - 0.5);
+  float line = hash(floor(gl_FragCoord.y / 2.0) + floor(u_time * 12.0));
+  uv.x += drive * (0.28 * shear + bar * (0.11 + 0.046 * (line - 0.5))
+    + 0.007 * sin(uv.y * 44.0 + u_time * 6.0));
+  vec3 color = splitRGB(uv, drive * (0.009 + 0.036 * bar));
+  vec3 echo = splitRGB(uv - vec2(0.058 * drive, 0.0), -0.027 * drive);
+  color = mix(color, echo, vec3(0.29, 0.11, 0.32));
+  color += vec3(0.68, 0.92, 1.0) * bar * line * 0.26;
+  color *= 0.93 + 0.11 * sin(gl_FragCoord.y * 2.1);
+  `,
+  crt_overdrive: `
+  float band = fract(uv.y * 0.86 - u_time * 0.29 + 0.3) - 0.5;
+  float roll = exp(-band * band * 92.0);
+  vec2 p = uv - 0.5;
+  uv += drive * (p * dot(p, p) * 0.19 + vec2(0.031 * roll * sin(band * 30.0), 0.0));
+  vec3 color = splitRGB(uv, drive * (0.008 + 0.03 * abs(p.x) + 0.023 * roll));
+  vec2 d = vec2(0.006, 0.0);
+  vec3 glow = (tap(uv + d) + tap(uv - d) + tap(uv + d.yx) + tap(uv - d.yx)) * 0.25;
+  color += 0.59 * glow * glow + vec3(0.02, 0.14, 0.18) * roll;
+  vec3 grille = 0.89 + 0.46 * cos(gl_FragCoord.x * 2.094395 + vec3(0.0, 2.094395, 4.18879));
+  color *= grille * (0.88 + 0.31 * sin(gl_FragCoord.y * 1.571));
+  `,
+};
+
+function extremeSource(id) {
+  return `
+uniform sampler2D u_tex;
+uniform float u_time;
+uniform float u_drive;
+${noise}
+vec3 tap(vec2 uv) { return texture2D(u_tex, uv).rgb; }
+vec3 splitRGB(vec2 uv, float shift) {
+  vec2 dx = vec2(shift, 0.0);
+  return vec3(tap(uv + dx).r, tap(uv).g, tap(uv - dx).b);
+}
+void main() {
+  vec2 uv = v_uv;
+  float drive = u_drive;
+  ${extremeBodies[id]}
+  gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+}`;
+}
 
 // FX_PINNED is documented in the catalog and enforced by its fixed numbers,
 // allowed choices and ranges. Never use the library's unrestricted react map.
@@ -23,27 +100,38 @@ function safeValue(value, range) {
   return Math.max(lo, Math.min(hi, kind === 'int' ? Math.round(value) : value));
 }
 
-export function artworkPass(id) {
+export function artworkPass(id, strength = 60) {
   if (!Object.hasOwn(ART_EFFECTS, id) || id === 'off') return null;
-  const def = definitions.find(entry => entry.name === id);
-  const row = FX_TABLE[id];
+  const { extreme } = artFxMeta(id);
+  const level = Number.isFinite(strength) ? Math.min(1, Math.max(0, strength / 100)) : 0.6;
+  const def = extreme ? { src: extremeSource(id), params: {} } : definitions.find(entry => entry.name === id);
+  const row = extreme ? { ranges: {} } : FX_TABLE[id];
   if (!row || !def || def.options?.lut || def.options?.trigger || /\bu_(prev|age|lut)\b/.test(def.src)) return null;
   const values = {};
   for (const [name, param] of Object.entries(def.params)) {
     values[name] = safeValue(param.default, row.ranges[name]);
   }
-  // Keep the picture legible at the edges and avoid rapidly changing lines.
-  if (id === 'crt') values.curvature = row.ranges.curvature[0];
+  function tune(name, amount) {
+    const range = row.ranges[name];
+    const [lo, hi] = range.strength || range;
+    values[name] = safeValue(lo + (hi - lo) * amount, range);
+  }
+  if (id === 'crt') {
+    tune('curvature', 0);
+    tune('scan_intensity', 0.65 + 0.35 * level);
+    tune('mask', 0.65 + 0.35 * level);
+  }
   if (id === 'glitch') {
-    values.static = 0;
-    values.speed = row.ranges.speed[0];
-    values.intensity = row.ranges.intensity.strength[0];
-    values.rgb_shift = row.ranges.rgb_shift[0];
-    values.blocks = row.ranges.blocks[0];
+    tune('intensity', 0.4 + 0.6 * level);
+    tune('speed', 0.25 + 0.75 * level);
+    tune('static', 0.4 * level);
+    tune('rgb_shift', 0.45 + 0.55 * level);
+    tune('blocks', 0.3 + 0.7 * level);
   }
   if (id === 'grain') values.fps = 24;
   if (id === 'vhs') {
-    for (const name of ['jitter', 'tracking', 'noise']) values[name] = row.ranges[name][0];
+    for (const name of ['jitter', 'tracking', 'bleed']) tune(name, 0.35 + 0.65 * level);
+    tune('noise', 0.45 * level);
   }
   const link = Object.keys(row.links || {})[0];
   const range = row.ranges[link];
@@ -57,7 +145,20 @@ export function artworkPass(id) {
   // For passes without an approved link, bend only the texture coordinates
   // inside the picture. The border, light levels and pass controls stay fixed.
   const nativeMix = Object.hasOwn(values, 'mix');
-  const body = def.src.replace(/\btexture2D\b/g, 'artSample')
+  // Move narrow strips several percent of the width between catalog tears.
+  // Brightness and color-swap controls remain pinned to their safe values.
+  const split = id === 'glitch' ? `
+vec4 glitchSample(sampler2D tex, vec2 uv) {
+  float strip = floor(uv.y * 27.0);
+  float phase = sin(strip * 8.43 + u_time * 9.0);
+  uv.x += u_artMix * 0.061 * smoothstep(0.61, 1.0, abs(phase)) * phase;
+  vec2 dx = vec2((0.011 + 0.012 * abs(phase)) * u_artMix, 0.0);
+  vec4 c = artSample(tex, uv);
+  c.r = artSample(tex, uv + dx).r;
+  c.b = artSample(tex, uv - dx).b;
+  return c;
+}` : '';
+  const body = def.src.replace(/\btexture2D\b/g, split ? 'glitchSample' : 'artSample')
     .replace(/\bgl_FragColor\b/g, 'artResult').replace('void main()', 'void artPass()');
   const src = `
 uniform vec2 u_artCrop;
@@ -69,24 +170,93 @@ vec4 artSample(sampler2D tex, vec2 uv) {
   ${link ? '' : 'p *= 1.0 - u_artPulse * max(0.0, 1.0 - 4.0 * dot(p, p));'}
   return texture2D(tex, p * u_artCrop + 0.5);
 }
+${split ? 'vec4 glitchSample(sampler2D tex, vec2 uv);' : ''}
 ${body}
+${split}
 void main() {
   artPass();
   vec4 original = artSample(u_tex, v_uv);
   gl_FragColor = vec4(${nativeMix ? 'artResult.rgb' : 'mix(original.rgb, artResult.rgb, u_artMix)'}, original.a);
 }`;
   return {
-    id, src, values, nativeMix, link, timed: timed.has(id), fps: row.cost === 'heavy' ? 15 : 24,
+    id, src, values, nativeMix, link, extreme, timed: isAnimatedArtFx(id), fps: row.cost === 'heavy' ? 15 : 24,
     linkedValue: link ? amount => safeValue(values[link] + depth * amount, range) : null,
   };
 }
 
-export function createArtFx({ art, image, doc, win, signal, reducedMotion, isPlaying, isSilent }) {
-  let canvas, gl, programs, buffer, texture, observer, made, pass;
+// The artwork texture and canvas use straight alpha and bottom-up UVs.
+const bleedSource = `
+uniform sampler2D u_tex;
+uniform vec4 u_artRect;
+uniform float u_time;
+uniform float u_drive;
+uniform float u_height;
+${noise}
+void main() {
+  vec2 size = u_artRect.zw - u_artRect.xy;
+  vec2 uv = (v_uv - u_artRect.xy) / size;
+  vec2 edge = abs(uv - 0.5) - 0.5;
+  float beat = floor(u_time * 6.0);
+  float y = uv.y * 160.0;
+  float coarse = hash(floor(y * 0.23) + beat * 47.0);
+  float fine = hash(floor(y) + beat * 107.0);
+  float line = hash(floor(gl_FragCoord.y) + beat * 83.0);
+  float strength = u_drive;
+  float rip = (fine - 0.56) * (0.016 + 0.054 * coarse) * strength;
+  float fragment = hash(floor(uv.x * 9.0 + fine * 4.0) + floor(y) * 11.0);
+  if (edge.x < min(rip, 0.0) && edge.y < min(0.018 * strength * (fragment - 0.54), 0.0)) {
+    uv.x += smoothstep(-0.07, 0.0, edge.x) * rip;
+    vec4 cover = texture2D(u_tex, uv);
+    gl_FragColor = cover.a > 0.0 ? cover : vec4(0.0);
+    return;
+  }
+
+  // Thin, broken scanlines reach the info panel in either orientation.
+  // Base their thickness on CSS pixels so the lines survive DPR changes.
+  float track = (v_uv.y - u_artRect.y) * u_height + u_time * 17.0;
+  float row = floor(track / 11.0);
+  float center = mix(0.27, 0.73, hash(row + 3.0));
+  float stripe = 1.0 - smoothstep(0.04, 0.12, abs(fract(track / 11.0) - center));
+  float broken = mix(0.32, 1.0, hash(floor(v_uv.x * 15.0) + row * 13.0));
+  float hair = stripe * broken * mix(0.09, 0.27, smoothstep(0.45, 0.85, hash(row)));
+  float band = coarse * 0.53 + fine * 0.34 + line * 0.13;
+  vec2 dist = max(edge, 0.0) * size;
+  float reach = (0.036 + 0.53 * pow(band, 3.0)) * strength;
+  float side = 1.0 - smoothstep(0.0, reach, dist.x);
+  float end = 1.0 - smoothstep(0.0, reach * (0.1 + 0.43 * fragment), dist.y);
+  float grain = hash(floor(gl_FragCoord.x / 5.0) + floor(gl_FragCoord.y) * 91.0);
+  float trail = side * end * smoothstep(0.24, 0.74, band) * (0.54 + 0.46 * grain);
+  float alpha = min(0.88, strength * (hair + trail * (0.37 + 0.51 * line)));
+  if (alpha <= 0.0) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
+
+  // Fold the adjacent image rows back into narrow, staggered horizontal
+  // fragments. Pull the three guns from different points along each row.
+  vec2 p = 1.0 - abs(mod(uv, 2.0) - 1.0);
+  float inset = 0.04 + fine * 0.29;
+  p.x = mix(p.x, 0.5, inset) + (line - 0.5) * 0.073;
+  p.x = floor(p.x * 145.0) / 145.0;
+  vec2 dx = vec2(0.013 + 0.081 * coarse, 0.0);
+  vec4 mid = texture2D(u_tex, p);
+  vec3 rgb = vec3(texture2D(u_tex, p + dx).r, mid.g, texture2D(u_tex, p - dx).b);
+  vec3 tint = mix(vec3(0.0, 0.92, 1.0), vec3(1.0, 0.04, 0.47), step(0.51, line));
+  float scan = 0.85 + 0.15 * sin(gl_FragCoord.y * 2.1);
+  rgb = (rgb * 1.3 * mid.a + tint * (0.14 + 0.58 * grain)) * scan;
+  if (hair > 0.0) rgb += mix(tint, vec3(1.0), hash(row + 1.0)) * 0.6;
+  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), alpha);
+}`;
+
+export function createArtFx({ art, hero, image, doc, win, signal, reducedMotion, isPlaying, isSilent }) {
+  let canvas, gl, programs, buffer, texture, observer, dprQuery, made, pass;
+  let composite, targetTexture, framebuffer;
+  let bleed = false;
   let uploaded = null;
   let layout = null;
   let blockedSource = null;
   let watching = false;
+  let suspended = false;
   let staticFrame = false;
   let lost = false;
   let destroyed = false;
@@ -111,12 +281,25 @@ export function createArtFx({ art, image, doc, win, signal, reducedMotion, isPla
   function hide() {
     pause();
     if (canvas) canvas.hidden = true;
+    if (bleed) hero.removeAttribute('data-art-bleed');
     image.classList?.remove('has-art-fx');
+  }
+
+  function dropBleed() {
+    if (!composite) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.useProgram(null);
+    if (framebuffer) gl.deleteFramebuffer(framebuffer);
+    if (targetTexture) gl.deleteTexture(targetTexture);
+    if (composite) programs.drop(composite.key);
+    framebuffer = targetTexture = composite = null;
   }
 
   function release() {
     hide();
     observer?.disconnect();
+    dprQuery?.removeEventListener?.('change', onDprChange);
+    dprQuery = null;
     win.removeEventListener?.('resize', resize);
     doc.removeEventListener('visibilitychange', refresh);
     watching = false;
@@ -127,11 +310,13 @@ export function createArtFx({ art, image, doc, win, signal, reducedMotion, isPla
     }
     if (gl && !lost && !gl.isContextLost?.()) {
       gl.useProgram(null);
+      dropBleed();
       programs?.destroy();
       if (texture) gl.deleteTexture(texture);
       if (buffer) gl.deleteBuffer(buffer);
       gl.getExtension?.('WEBGL_lose_context')?.loseContext();
     }
+    framebuffer = targetTexture = composite = null;
     layout = uploaded = canvas = observer = gl = programs = made = texture = buffer = null;
     lost = false;
     time = 0;
@@ -142,12 +327,26 @@ export function createArtFx({ art, image, doc, win, signal, reducedMotion, isPla
     hide();
     lost = true;
     programs?.lost();
+    framebuffer = targetTexture = composite = null;
     uploaded = made = texture = buffer = null;
   }
 
   function onRestore() {
     lost = false;
     refresh();
+  }
+
+  function onDprChange() {
+    dprQuery?.removeEventListener?.('change', onDprChange);
+    dprQuery = win.matchMedia?.(`(resolution: ${win.devicePixelRatio || 1}dppx)`);
+    dprQuery?.addEventListener?.('change', onDprChange);
+    resize();
+  }
+
+  function placeCanvas() {
+    canvas.style.width = canvas.style.height = canvas.style.borderRadius = '';
+    canvas.style.background = canvas.style.filter = '';
+    (bleed ? hero : art).appendChild(canvas);
   }
 
   function mount() {
@@ -167,11 +366,18 @@ export function createArtFx({ art, image, doc, win, signal, reducedMotion, isPla
     canvas.addEventListener('webglcontextlost', onLoss);
     canvas.addEventListener('webglcontextrestored', onRestore);
     win.addEventListener?.('resize', resize);
-    art.appendChild(canvas);
+    placeCanvas();
     if (win.ResizeObserver) {
       observer = new win.ResizeObserver(resize);
       observer.observe(image);
+      if (hero) {
+        observer.observe(hero);
+        observer.observe(art);
+        const info = hero.querySelector?.('.np-info');
+        if (info) observer.observe(info);
+      }
     }
+    onDprChange();
   }
 
   function initialize() {
@@ -180,17 +386,71 @@ export function createArtFx({ art, image, doc, win, signal, reducedMotion, isPla
     if (!buffer || !texture) throw new Error('Artwork texture unavailable');
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    bindNewTexture(texture);
+  }
+
+  function bindNewTexture(tex) {
+    gl.bindTexture(gl.TEXTURE_2D, tex);
     for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, axis, gl.CLAMP_TO_EDGE);
     for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, filter, gl.LINEAR);
   }
 
-  function draw() {
-    programs.set1f(made, 'u_time', staticFrame ? 0 : time);
-    if (pass.link) programs.set1f(made, 'u_' + pass.link, pass.linkedValue(energy));
-    else programs.set1f(made, 'u_artPulse', energy * 0.016 * config.nowPlayingArtFxStrength / 100);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  function prepareBleed(width, height, x, y, w, h) {
+    if (!composite) {
+      composite = programs.start('art_bleed', bleedSource, true);
+      if (composite.state !== 'ready') throw new Error('Artwork composite unavailable');
+      framebuffer = gl.createFramebuffer();
+      targetTexture = gl.createTexture();
+      if (!framebuffer || !targetTexture) throw new Error('Artwork framebuffer unavailable');
+      bindNewTexture(targetTexture);
+    }
+    if (composite.width !== width || composite.height !== height) {
+      gl.bindTexture(gl.TEXTURE_2D, targetTexture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, targetTexture, 0);
+      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error('Incomplete artwork framebuffer');
+      composite.width = width;
+      composite.height = height;
+    }
+    gl.useProgram(composite.program);
+    programs.set1i(composite, 'u_tex', 0);
+    programs.set1f(composite, 'u_height', layout.outerHeight);
+    gl.uniform4f(programs.location(composite, 'u_artRect'), x, 1 - y - h, x + w, 1 - y);
+  }
+
+  function use(program, tex, width, height) {
+    gl.useProgram(program.program);
+    gl.viewport(0, 0, width, height);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.enableVertexAttribArray(program.position);
+    gl.vertexAttribPointer(program.position, 2, gl.FLOAT, false, 0, 0);
+  }
+
+  function draw(redrawArt = true) {
+    const level = config.nowPlayingArtFxStrength / 100;
+    const clock = staticFrame ? 0 : time;
+    if (redrawArt) {
+      if (bleed) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+        use(made, texture, composite.width, composite.height);
+      }
+      programs.set1f(made, 'u_time', pass.timed ? clock : 0);
+      if (pass.link) programs.set1f(made, 'u_' + pass.link, pass.linkedValue(energy));
+      else programs.set1f(made, 'u_artPulse', energy * 0.016 * level);
+      if (pass.extreme) programs.set1f(made, 'u_drive', 0.46 + 0.84 * level + 0.22 * energy);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    if (bleed) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      use(composite, targetTexture, canvas.width, canvas.height);
+      programs.set1f(composite, 'u_time', clock);
+      programs.set1f(composite, 'u_drive', Math.sqrt(level) * (pass.extreme ? 1.45 : 1.0) * (1 + 0.14 * energy));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
   }
 
   function schedule() {
@@ -199,22 +459,25 @@ export function createArtFx({ art, image, doc, win, signal, reducedMotion, isPla
 
   function tick(now) {
     frame = null;
-    if (destroyed || lost || hidden() || canvas.hidden || staticFrame) return;
+    if (destroyed || lost || !canvas || canvas.hidden || staticFrame) return;
+    if (!drawable() || gl.isContextLost?.()) return hide();
     const interval = 1000 / pass.fps;
     const elapsed = lastDraw === null ? interval : now - lastDraw;
     if (elapsed < interval) return schedule();
     lastDraw = now;
     const dt = Math.min(0.1, elapsed / 1000);
-    if (pass.timed) time += dt * 0.55;
+    if (pass.timed || bleed) time += dt * 0.55;
+    const previous = energy;
     energy += (target - energy) * (1 - Math.exp(-dt * 6));
     if (Math.abs(target - energy) < 0.003) energy = target;
-    draw();
-    if (pass.timed || energy !== target) schedule();
+    // A still filter can reuse its FBO while just the spill moves.
+    draw(pass.timed || previous !== energy);
+    if (pass.timed || bleed || energy !== target) schedule();
     else lastDraw = null;
   }
 
   function audio(frameData) {
-    const active = frameData.active && isPlaying() && !isSilent();
+    const active = frameData.active && isPlaying?.() && !isSilent?.();
     const next = active ? Math.min(1, Math.max(0, 0.7 * (frameData.bass || 0) + 0.3 * (frameData.level || 0))) : 0;
     if (Math.abs(target - next) >= 0.003 || (target !== 0 && next === 0)) {
       target = next;
@@ -222,39 +485,60 @@ export function createArtFx({ art, image, doc, win, signal, reducedMotion, isPla
     }
   }
 
+  function measure() {
+    const rect = image.getBoundingClientRect();
+    const area = bleed ? hero.getBoundingClientRect() : rect;
+    return {
+      width: rect.width, height: rect.height, dpr: win.devicePixelRatio,
+      outerWidth: area.width, outerHeight: area.height,
+      left: bleed ? rect.left - area.left : 0, top: bleed ? rect.top - area.top : 0,
+    };
+  }
+
   function resize() {
-    if (!layout || destroyed || lost || hidden()) return;
-    const { width, height } = image.getBoundingClientRect();
-    if (layout.width !== width || layout.height !== height || layout.dpr !== win.devicePixelRatio) refresh();
+    if (!layout || destroyed || lost || suspended || hidden()) return;
+    const next = measure();
+    if (Object.keys(next).some(key => next[key] !== layout[key])) refresh();
+  }
+
+  function drawable() {
+    return !suspended && !hidden() && !hero?.hidden && !art.hidden && !image.hidden
+      && image.complete && image.naturalWidth > 0 && image.naturalHeight > 0 && (image.currentSrc || image.src);
   }
 
   function refresh() {
     if (destroyed || !pass || lost) return;
     hide();
-    if (hidden() || !image.complete || !image.naturalWidth || !image.naturalHeight) return;
+    if (!drawable()) return;
     const source = image.currentSrc || image.src;
     if (source === blockedSource) return;
     try {
       if (!canvas) mount();
       if (!gl) return;
-      const rect = image.getBoundingClientRect();
-      layout = { width: rect.width, height: rect.height, dpr: win.devicePixelRatio };
-      if (!rect.width || !rect.height) return;
+      layout = measure();
+      const rect = layout;
+      const { outerWidth, outerHeight, left, top } = rect;
+      if (!rect.width || !rect.height || !outerWidth || !outerHeight) return;
       const style = win.getComputedStyle(image);
       const ratio = image.naturalWidth / image.naturalHeight;
       const contain = style.objectFit === 'contain';
       const w = contain ? Math.min(rect.width, rect.height * ratio) : rect.width;
       const h = contain ? Math.min(rect.height, rect.width / ratio) : rect.height;
       const scale = Math.min(win.devicePixelRatio || 1, 2048 / Math.max(w, h));
-      canvas.style.width = w + 'px';
-      canvas.style.height = h + 'px';
-      canvas.style.borderRadius = style.borderRadius;
-      canvas.style.background = style.background;
-      canvas.style.filter = style.filter;
       const width = Math.max(1, Math.round(w * scale));
       const height = Math.max(1, Math.round(h * scale));
-      if (canvas.width !== width) canvas.width = width;
-      if (canvas.height !== height) canvas.height = height;
+      const outerScale = Math.min(scale, 3072 / Math.max(outerWidth, outerHeight));
+      const cw = bleed ? Math.max(1, Math.round(outerWidth * outerScale)) : width;
+      const ch = bleed ? Math.max(1, Math.round(outerHeight * outerScale)) : height;
+      if (!bleed) {
+        canvas.style.width = w + 'px';
+        canvas.style.height = h + 'px';
+        canvas.style.borderRadius = style.borderRadius;
+        canvas.style.background = style.background;
+        canvas.style.filter = style.filter;
+      }
+      if (canvas.width !== cw) canvas.width = cw;
+      if (canvas.height !== ch) canvas.height = ch;
       if (!texture) initialize();
       if (made?.key !== pass.id) {
         if (made) {
@@ -264,38 +548,45 @@ export function createArtFx({ art, image, doc, win, signal, reducedMotion, isPla
         made = programs.start(pass.id, pass.src, true);
       }
       if (made.state !== 'ready') return;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
       if (uploaded !== source) {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
         if (gl.getError() !== gl.NO_ERROR) return;
         uploaded = source;
       }
-      gl.viewport(0, 0, width, height);
-      gl.useProgram(made.program);
-      gl.enableVertexAttribArray(made.position);
-      gl.vertexAttribPointer(made.position, 2, gl.FLOAT, false, 0, 0);
+      if (bleed) {
+        prepareBleed(width, height, (left + (rect.width - w) / 2) / outerWidth,
+          (top + (rect.height - h) / 2) / outerHeight, w / outerWidth, h / outerHeight);
+      }
+      use(made, texture, width, height);
       programs.set1i(made, 'u_tex', 0);
       gl.uniform2f(programs.location(made, 'u_resolution'), width, height);
       const crop = w / h / ratio;
       gl.uniform2f(programs.location(made, 'u_artCrop'), Math.min(1, crop), Math.min(1, 1 / crop));
       for (const [name, value] of Object.entries(pass.values)) programs.set1f(made, 'u_' + name, value);
-      programs.set1f(made, pass.nativeMix ? 'u_mix' : 'u_artMix', config.nowPlayingArtFxStrength / 100);
+      const level = config.nowPlayingArtFxStrength / 100;
+      programs.set1f(made, pass.nativeMix ? 'u_mix' : 'u_artMix', pass.extreme ? 1 - (1 - level) ** 2 : level);
       staticFrame = reducedMotion();
       draw();
       if (gl.getError() !== gl.NO_ERROR || gl.isContextLost?.()) return;
       canvas.hidden = false;
+      if (bleed) hero.setAttribute('data-art-bleed', 'on');
       image.classList?.add('has-art-fx');
       if (staticFrame) return;
       if (config.nowPlayingArtFxReactive) unsubscribe = signal?.subscribe(audio, { fps: pass.fps });
-      if (pass.timed) schedule();
+      if (pass.timed || bleed) schedule();
     } catch (error) {
       // A cross-origin image can display normally but refuse texture upload.
       if (error?.name === 'SecurityError') blockedSource = source;
       hide();
+      if (gl && !lost) dropBleed();
     }
   }
 
   function update(settings) {
     if (destroyed) return;
+    suspended = false;
+    const previous = config;
     config = normalizeArtSettings(settings);
     if (!config.nowPlayingArtFxStrength || config.nowPlayingArtFx === 'off') {
       pass = null;
@@ -303,13 +594,27 @@ export function createArtFx({ art, image, doc, win, signal, reducedMotion, isPla
       if (watching) release();
       return;
     }
-    if (pass?.id !== config.nowPlayingArtFx) {
-      pass = artworkPass(config.nowPlayingArtFx);
-      time = 0;
+    const spill = Boolean(hero && config.nowPlayingArtFxBleed);
+    if (bleed !== spill) {
+      hide();
+      if (gl && !lost) dropBleed();
+      bleed = spill;
+      if (gl) placeCanvas();
+    }
+    const changed = pass?.id !== config.nowPlayingArtFx;
+    const strengthChanged = previous?.nowPlayingArtFxStrength !== config.nowPlayingArtFxStrength;
+    if (changed) time = 0;
+    if (changed || strengthChanged) {
+      pass = artworkPass(config.nowPlayingArtFx, config.nowPlayingArtFxStrength);
     }
     if (!watching) {
       doc.addEventListener('visibilitychange', refresh);
       watching = true;
+    }
+    if (!changed && !strengthChanged && !canvas?.hidden && drawable() && uploaded === (image.currentSrc || image.src)
+        && staticFrame === reducedMotion() && previous.nowPlayingArtFxReactive === config.nowPlayingArtFxReactive) {
+      resize();
+      return;
     }
     refresh();
   }
@@ -318,5 +623,5 @@ export function createArtFx({ art, image, doc, win, signal, reducedMotion, isPla
     destroyed = true;
     release();
   }
-  return { update, hide, destroy };
+  return { update, hide() { suspended = true; hide(); }, destroy };
 }

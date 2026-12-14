@@ -15,7 +15,7 @@ import {
   NOW_PLAYING_BACKGROUND_LABELS, NOW_PLAYING_BACKGROUND_MODES, NOW_PLAYING_DISPLAY_DEFAULTS, clampNowPlayingLevel,
   nowPlayingDisplay,
 } from '../lib/now-playing-background.js';
-import { ART_DEFAULTS, ART_EFFECTS, normalizeArtSettings } from '../lib/now-playing-art.js';
+import { ART_DEFAULTS, ART_EFFECTS, artFxMeta, normalizeArtSettings } from '../lib/now-playing-art.js';
 import { bindVolumeStepper } from '../lib/volume-stepper.js';
 
 export const NOW_PLAYING_OPTIONS_TEXT = Object.freeze({
@@ -32,6 +32,7 @@ export const NOW_PLAYING_OPTIONS_TEXT = Object.freeze({
   effect: 'Effect',
   effectStrength: 'Effect strength',
   reactive: 'React to audio',
+  bleed: 'Spill onto UI',
   sectionsHeading: 'Sections',
   details: 'File / stream details',
   wikipedia: 'About (Wikipedia)',
@@ -53,7 +54,7 @@ const SLIDERS_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none"
   + '<line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/>'
   + '<circle cx="9" cy="7" r="2.4" fill="currentColor"/><circle cx="15" cy="17" r="2.4" fill="currentColor"/></svg>';
 
-const chevron = (d) => `<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="${d}" fill="none" `
+const chevron = (d) => `<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true" focusable="false"><path d="${d}" fill="none" `
   + 'stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 /**
@@ -175,18 +176,44 @@ export function createNowPlayingOptions(deps) {
 
   // Artwork
   const artHeading = make('h3', 'np-opt-heading', { id: 'np-opt-art-heading' }, NOW_PLAYING_OPTIONS_TEXT.artworkHeading);
-  const art = chips('np-opt-art-heading', [
-    ['off', 'Off'], ['crt', 'CRT'], ['glitch', 'Glitch'], ['grain', 'Film grain'], ['vhs', 'VHS'],
-  ]);
-  const artSelect = make('select', 'np-opt-effect', { id: 'np-opt-effect' });
-  for (const [id, label] of Object.entries(ART_EFFECTS)) append(artSelect, make('option', '', { value: id }, label));
-  const effectRow = row('', make('label', 'np-opt-label', { for: 'np-opt-effect' }, NOW_PLAYING_OPTIONS_TEXT.effect), artSelect);
+  const effects = Object.keys(ART_EFFECTS);
+  function artArrow(action, title, path) {
+    const arrow = make('button', 'volume-step np-opt-arrow', {
+      type: 'button', 'data-act': 'art-fx-' + action, 'aria-label': title, title,
+    });
+    arrow.innerHTML = chevron(path);
+    return arrow;
+  }
+  const artPrev = artArrow('prev', 'Previous artwork effect', 'M6.5 1.5 3 5 6.5 8.5');
+  const artNext = artArrow('next', 'Next artwork effect', 'M3.5 1.5 7 5 3.5 8.5');
+  const artSelect = make('select', 'np-opt-effect', {
+    id: 'np-opt-effect', 'aria-label': NOW_PLAYING_OPTIONS_TEXT.effect,
+  });
+  const extremeGroup = make('optgroup', '', { label: 'Extreme - Animated' });
+  for (const id of effects) {
+    const { label, motion, extreme } = artFxMeta(id);
+    const hint = motion === 'animated' ? 'Animated' : 'Static';
+    const text = id === 'off' || extreme ? label : label + ' (' + hint + ')';
+    append(extreme ? extremeGroup : artSelect, make('option', '', { value: id }, text));
+  }
+  append(artSelect, extremeGroup);
+  const effectRow = append(make('div', 'np-opt-cycler'), artPrev, artSelect, artNext);
+  const motionIcon = make('span', 'np-opt-motion-icon', { 'aria-hidden': 'true' });
+  const motionText = make('span');
+  const motionBadge = append(make('span', 'np-opt-motion'), motionIcon, motionText);
+  // Keep the selected name audible while focus stays on a cycling button,
+  // including consecutive presets with the same motion and the wrap to Off.
+  const effectStatus = make('span', 'sr-only', { role: 'status', 'aria-atomic': 'true' });
+  append(effectRow, effectStatus);
+  const artHeader = row('np-opt-art-header', artHeading, motionBadge);
   const strength = stepper(NOW_PLAYING_OPTIONS_TEXT.effectStrength, 'np-opt-strength-label');
   const strengthRow = row('np-opt-strength',
     make('span', 'np-opt-label', { id: 'np-opt-strength-label' }, NOW_PLAYING_OPTIONS_TEXT.effectStrength), strength.group);
   const reactive = switchRow('np-opt-reactive', NOW_PLAYING_OPTIONS_TEXT.reactive);
+  const bleed = switchRow('np-opt-bleed', NOW_PLAYING_OPTIONS_TEXT.bleed);
+  bleed.input.title = bleed.wrap.title = 'Extend animated streaks and scanlines beyond the artwork, including with static effects';
   const artwork = append(make('div', 'np-opt-section np-opt-art', { role: 'group', 'aria-labelledby': 'np-opt-art-heading' }),
-    artHeading, art.group, effectRow, strengthRow, reactive.wrap);
+    artHeader, effectRow, strengthRow, reactive.wrap, bleed.wrap);
 
   // Sections
   const sectionsHeading = make('h3', 'np-opt-heading', { id: 'np-opt-sections-heading' }, NOW_PLAYING_OPTIONS_TEXT.sectionsHeading);
@@ -239,16 +266,32 @@ export function createNowPlayingOptions(deps) {
     setText(viz.readout, String(display.visualizerLevel));
     const fx = normalizeArtSettings(s);
     const artOff = fx.nowPlayingArtFx === 'off';
-    if (artOff && (contains(strengthRow, doc.activeElement) || contains(reactive.wrap, doc.activeElement))) {
+    if (artOff && [strengthRow, reactive.wrap, bleed.wrap].some(node => contains(node, doc.activeElement))) {
       artSelect.focus?.();
     }
-    for (const [id, chip] of art.chips) setPressed(chip, id === fx.nowPlayingArtFx);
-    artSelect.value = fx.nowPlayingArtFx;
-    strengthRow.hidden = reactive.wrap.hidden = artOff;
+    const meta = artFxMeta(fx.nowPlayingArtFx);
+    const reduced = deps.reducedMotion?.() === true;
+    artSelect.value = meta.id;
+    setText(effectStatus, artOff ? meta.label : meta.label + ', ' + meta.motion);
+    strengthRow.hidden = reactive.wrap.hidden = bleed.wrap.hidden = motionBadge.hidden = artOff;
+    bleed.input.checked = display.artFxBleed;
+    motionBadge.setAttribute('data-reduced-motion', String(reduced));
+    motionBadge.title = meta.motion === 'static'
+      ? 'Static visual filter (can pulse with audio when React to audio is on)'
+      : reduced ? 'Animated effect shown as a still frame with reduced motion' : 'Animates continuously';
+    if (motionBadge.getAttribute('data-motion') !== meta.motion) {
+      motionBadge.setAttribute('data-motion', meta.motion);
+      const moving = meta.motion === 'animated';
+      setText(motionText, moving ? 'Animated' : 'Static');
+      const shape = moving
+        ? '<circle cx="8" cy="10" r="3" fill="currentColor"/><path d="M3 15h10"/>'
+        : '<rect x="1.5" y="1.5" width="13" height="13" rx="3"/><circle cx="8" cy="8" r="2" fill="currentColor"/>';
+      motionIcon.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor">'
+        + shape + '</svg>';
+    }
     setText(strength.readout, fx.nowPlayingArtFxStrength + '%');
     reactive.input.checked = fx.nowPlayingArtFxReactive;
     const noticeSeen = s.visualizerNoticeSeen === true;
-    const reduced = deps.reducedMotion?.() === true;
     setText(vizNoteText, !noticeSeen
       ? NOW_PLAYING_OPTIONS_TEXT.noticeNote
       : reduced ? NOW_PLAYING_OPTIONS_TEXT.reducedMotionNote : NOW_PLAYING_OPTIONS_TEXT.playbackNote);
@@ -350,7 +393,13 @@ export function createNowPlayingOptions(deps) {
       },
     }));
   }
-  for (const [id, chip] of art.chips) listen(chip, 'click', () => save({ nowPlayingArtFx: id }));
+  function cycleEffect(step) {
+    const index = effects.indexOf(normalizeArtSettings(settings()).nowPlayingArtFx);
+    save({ nowPlayingArtFx: effects[(index + step + effects.length) % effects.length] });
+  }
+  listen(artPrev, 'click', () => cycleEffect(-1));
+  listen(artNext, 'click', () => cycleEffect(1));
+  listen(bleed.input, 'change', () => save({ nowPlayingArtFxBleed: bleed.input.checked }));
   listen(artSelect, 'change', () => save({ nowPlayingArtFx: artSelect.value }));
   listen(reactive.input, 'change', () => save({ nowPlayingArtFxReactive: reactive.input.checked }));
   // One step is ten percentage points. Keep the shared hold, wheel and key handling.
@@ -406,7 +455,8 @@ export function createNowPlayingOptions(deps) {
     get isOpen() { return isOpen(); },
     destroy,
     parts: {
-      artChips: art.chips, artSelect, strengthRow, strength, reactiveRow: reactive.wrap, reactive: reactive.input,
+      artPrev, artSelect, artNext, motionBadge, motionText, bleedRow: bleed.wrap, bleed: bleed.input,
+      strengthRow, strength, reactiveRow: reactive.wrap, reactive: reactive.input,
       modeChips: modes.chips, blurChips: blurs.chips,
       coverRow, coverGroup: cover.group, coverDown: cover.down, coverUp: cover.up, coverReadout: cover.readout,
       blurRow,

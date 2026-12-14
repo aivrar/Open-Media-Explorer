@@ -1,7 +1,7 @@
-# Open Media Explorer — User Wiki
+# Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.60. Learn to install the app, browse ten public sources,
+It covers version 0.2.61. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.60
+## New in 0.2.16 to 0.2.61
+
+- **Now Playing Artwork FX v2 - Extreme UI Bleed, Cycler & 22 Shaders (v0.2.61):**
+  Cycle through 22 GPU artwork effects with one-touch `<` / `>` arrows and live
+  **Animated** (bouncing-ball) vs. **Static** badges in **Now Playing options**,
+  try the 3 new Extreme animated shaders (**Cyberpunk Glitch**, **Signal Tear**,
+  **CRT Overdrive**), and toggle **Spill onto UI** to let RGB glitch streaks and
+  scanlines break out past the cover across the Now Playing UI.
 
 - **Now Playing Artwork Distortion (19 Visualizer Post-FX) & Installer Hardening (v0.2.60):**
   Apply real GPU `CRT Scanlines`, `Glitch`, `Film Grain`, `VHS Tape`, and 15

@@ -31,6 +31,7 @@ import { validLoudnessOverride, validScheduleTime } from './loudness-schedule.js
  *     nowPlayingArtFx: string,   // lib/now-playing-art.js, default 'off'
  *     nowPlayingArtFxStrength: number,   // 0-100, default 60
  *     nowPlayingArtFxReactive: bool,   // default on
+ *     nowPlayingArtFxBleed: bool,   // default off
  *     nowPlayingDetails: bool,   // the file / stream details section on Now Playing, default on
  *     soundMeter: bool,   // LED sound meter in the player bar (player-meter.js), default on
  *     bestStreamMode: 'off' | 'listed' | 'auto',   // "Pick the best stream" (best-stream.js), default 'listed'

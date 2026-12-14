@@ -31,6 +31,7 @@ import { subscribe } from '../src/lib/state.js';
 import { catalogScheduler } from '../src/lib/catalog-scheduler.js';
 import { visualizerHolder } from '../src/lib/visualizer-slot.js';
 import { NOW_PLAYING_OPTIONS_TEXT } from '../src/modes/now-playing-options.js';
+import { ART_EFFECTS, artFxMeta } from '../src/lib/now-playing-art.js';
 import { NOW_PLAYING_DISPLAY_DEFAULTS } from '../src/lib/now-playing-background.js';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -2747,18 +2748,43 @@ test('the popover: Escape puts focus back on the button, a press or focus outsid
   assert.equal(h.docListenerCount(), 0, 'nothing left after leaving the tab');
 });
 
-test('Artwork quick picks, full picker, audio response and strength stay in sync and reset together', (t) => {
+test('Artwork cycler, full picker, audio response and strength stay in sync and reset together', (t) => {
   const h = harness({ item: radio() });
   t.after(() => h.view.destroy());
   const { options, optionsBtn, art } = h.view.parts;
-  const { artChips, artSelect, strength, strengthRow, reactive, reactiveRow } = options;
+  const { artPrev, artSelect, artNext, motionBadge, motionText, strength, strengthRow, reactive, reactiveRow, bleed, bleedRow } = options;
   optionsBtn.click();
-  assert.deepEqual(artChips.map(([, chip]) => chip.textContent), ['Off', 'CRT', 'Glitch', 'Film grain', 'VHS']);
-  assert.equal(artSelect.children.length, 20);
-  assert.deepEqual(pressedOf(artChips), ['off']);
+  const ids = Object.keys(ART_EFFECTS);
+  const choices = artSelect.all().filter(el => el.tagName === 'OPTION');
+  assert.deepEqual(choices.map(el => el.getAttribute('value')), ids);
+  assert.equal(ids.length, 23);
   assert.equal(artSelect.value, 'off');
-  assert.ok(strengthRow.hidden && reactiveRow.hidden);
-  chipOf(artChips, 'crt').click();
+  assert.ok(strengthRow.hidden && reactiveRow.hidden && bleedRow.hidden && motionBadge.hidden);
+  for (const [arrow, label, step] of [[artPrev, 'Previous', -1], [artNext, 'Next', 1]]) {
+    assert.equal(arrow.getAttribute('aria-label'), label + ' artwork effect');
+    assert.equal(arrow.getAttribute('title'), arrow.getAttribute('aria-label'));
+    for (let i = 1; i <= ids.length; i++) {
+      arrow.click();
+      const index = (ids.length + step * i) % ids.length;
+      const id = ids[index];
+      assert.equal(artSelect.value, id);
+      assert.equal(h.state.settings.nowPlayingArtFx, id);
+      assert.equal(motionBadge.hidden, id === 'off');
+      assert.equal(bleedRow.hidden, id === 'off');
+      if (id === 'off') continue;
+      const meta = artFxMeta(id);
+      assert.equal(motionText.textContent.toLowerCase(), meta.motion);
+      assert.equal(motionBadge.getAttribute('data-motion'), meta.motion);
+      if (!meta.extreme) assert.ok(choices[index].textContent.includes(motionText.textContent));
+      assert.equal(motionBadge.title, meta.motion === 'animated'
+        ? 'Animates continuously' : 'Static visual filter (can pulse with audio when React to audio is on)');
+    }
+  }
+  artNext.click();
+  assert.equal(bleed.checked, false);
+  bleed.checked = true;
+  bleed.dispatchEvent(new Event('change'));
+  assert.equal(h.state.settings.nowPlayingArtFxBleed, true);
   assert.equal(artSelect.value, 'crt');
   assert.equal(strengthRow.hidden, false);
   assert.equal(reactiveRow.hidden, false);
@@ -2787,10 +2813,10 @@ test('Artwork quick picks, full picker, audio response and strength stay in sync
     artSelect.value = id;
     artSelect.dispatchEvent(new Event('change'));
     assert.equal(h.state.settings.nowPlayingArtFx, id);
-    assert.deepEqual(pressedOf(artChips), id === 'oil_paint' ? [] : [id]);
+    assert.equal(motionBadge.getAttribute('data-motion'), artFxMeta(id).motion);
   }
   h.deps.saveSettings({ nowPlayingArtFx: 'grain', nowPlayingArtFxStrength: 20 });
-  assert.deepEqual(pressedOf(artChips), ['grain']);
+  assert.equal(motionText.textContent, 'Animated');
   assert.equal(artSelect.value, 'grain');
   assert.equal(strength.readout.textContent, '20%');
   assert.equal(art.children.some(node => node.tagName === 'CANVAS'), false, 'initials stay plain');
@@ -2800,7 +2826,17 @@ test('Artwork quick picks, full picker, audio response and strength stay in sync
   assert.equal(h.state.settings.nowPlayingArtFxReactive, true);
   assert.ok(strengthRow.hidden && reactiveRow.hidden);
   assert.equal(artSelect.value, 'off');
-  assert.deepEqual(pressedOf(artChips), ['off']);
+  assert.equal(h.state.settings.nowPlayingArtFxBleed, false);
+  assert.ok(bleedRow.hidden && motionBadge.hidden && !bleed.checked);
+});
+
+test('Artwork overlay passes input through and motion decoration respects system preferences', async () => {
+  const css = await read('src/styles/now-playing.css');
+  const options = await read('src/styles/now-playing-options.css');
+  assert.match(css, /\.np-art-fx-canvas \{[^}]*pointer-events: none;/);
+  assert.match(css, /prefers-reduced-motion: no-preference[^{}]*\{\s*\.np-layout\[data-art-bleed='on'\] \.np-title/);
+  assert.match(options, /prefers-reduced-motion: no-preference\) \{\s*\.np-opt-motion[^}]+animation: np-art-bounce/);
+  assert.match(options, /\.np-opt-cycler :focus-visible/);
 });
 
 test('Background: Off, Cover, Visualizer, Cover + Visualizer save at once; the strength and blur rows follow the mode', (t) => {

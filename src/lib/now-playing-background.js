@@ -7,6 +7,7 @@
  * (modes/now-playing-options.js) read these; lib/state.js keeps the values.
  */
 
+import { normalizeArtSettings } from './now-playing-art.js';
 import { tunerBackgroundAllowsPlayback } from './tuner-background.js';
 
 export const NOW_PLAYING_BACKGROUND_MODES = Object.freeze(['off', 'cover', 'visualizer', 'cover-visualizer']);
@@ -92,6 +93,7 @@ export function nowPlayingDisplay(settings = {}) {
     visualizerLevel: normalizeNowPlayingVisualizerLevel(s.nowPlayingVisualizerLevel),
     details: s.nowPlayingDetails !== false,
     wikipedia: s.nowPlayingWikipedia !== false,
+    artFxBleed: normalizeArtSettings(s).nowPlayingArtFxBleed,
   };
 }
 
