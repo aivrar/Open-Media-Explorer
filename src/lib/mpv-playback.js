@@ -186,7 +186,7 @@ export function syncMpvSurface({ immediate = true } = {}) {
   if (lastBounds?.key === key) return Promise.resolve();
   const write = { key };
   lastBounds = write;
-  return setMpvBounds(bounds, { immediate }).then(status => {
+  return setMpvBounds(bounds, { immediate: immediate || !bounds.visible }).then(status => {
     if (lastBounds !== write || !bounds.visible) return;
     if (status?.visible !== true) lastBounds = null;
     else bridge?.onSurfaceShown?.();

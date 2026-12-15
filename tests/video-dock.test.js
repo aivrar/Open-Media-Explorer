@@ -15,7 +15,10 @@ test('floating frame and overlays share one height-limited intrinsic width at ei
   const player = read('src/lib/player.js');
   assert.match(player, /applyPictureAspect\(videoWidth \/ videoHeight\)/);
   assert.match(player, /setProperty\?\.\('--picture-ratio', String\(ratio\)\)/);
-  assert.match(css, /is-mpv \.video-dock:not\(:fullscreen\) \{\s*aspect-ratio: var\(--mpv-aspect\)/);
+  const nativeDock = css.match(/\.is-mpv \.video-dock:not\(:fullscreen\) \{([^}]*)\}/)[1];
+  assert.match(nativeDock, /box-sizing: content-box/);
+  assert.match(nativeDock, /aspect-ratio: var\(--mpv-aspect\)/);
+  assert.match(nativeDock, /border-radius: var\(--radius-lg\)/);
   assert.doesNotMatch(css, /--mpv-controls/);
   assert.match(read('src/styles/tuner.css'),
     /#view-host\[data-mode='tuner'\] ~ \.video-dock:not\(:fullscreen\) \{[^}]*max-width: none;[^}]*width: var\(--tuner-picture-width\)/);

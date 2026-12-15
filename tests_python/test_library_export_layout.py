@@ -103,6 +103,31 @@ class ExportLayoutTest(unittest.TestCase):
                 page.evaluate('([body, status]) => { finish(body, status); delete window.finish; }', [body, status])
                 assert_status(expected, before)
 
+            page.evaluate("selectSource('favorites')")
+            add = controls.get_by_role('button', name='+ Add URL', exact=True)
+            dialog = page.get_by_role('dialog')
+            before = geometry()
+            self.assertEqual(add.bounding_box()['height'], button.bounding_box()['height'])
+            add.click()
+            url = dialog.get_by_label('Stream URL')
+            self.assertTrue(url.evaluate('el => el === document.activeElement'))
+            page.keyboard.press('Shift+Tab')
+            self.assertTrue(dialog.get_by_text('Add to Favorites', exact=True).evaluate('el => el === document.activeElement'))
+            page.keyboard.press('Tab')
+            self.assertTrue(url.evaluate('el => el === document.activeElement'))
+            page.keyboard.press('Escape')
+            dialog.wait_for(state='detached')
+            self.assertTrue(add.evaluate('el => el === document.activeElement'))
+            add.click()
+            page.mouse.click(5, 5)
+            dialog.wait_for(state='detached')
+            self.assertTrue(add.evaluate('el => el === document.activeElement'))
+            for expected in ('Added to Favorites.', 'This URL is already in Favorites.'):
+                add.click()
+                url.fill('https://tv.example.org/news.m3u8')
+                dialog.get_by_role('button', name='Add to Favorites').click()
+                assert_status(expected, before)
+
             long_name = f'{"x" * 180}.m3u8'
             error = f'Could not save the playlist. The export service reported {"x" * 300}.'
             for source, name in [('favorites', 'Favorites.m3u8'), ('playlists', 'Music.m3u8')]:

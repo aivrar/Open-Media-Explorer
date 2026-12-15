@@ -70,7 +70,7 @@ export function bindPlayerBarFit(bar, {
     });
     if (affectsWidth) schedule(true);
   });
-  changes.observe(bar, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['hidden', 'inert', 'class', 'data-state'],
+  changes.observe(bar, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['hidden', 'inert', 'class', 'data-state', 'data-shuffle-scope-label'],
     childList: true, characterData: true });
   fit();
   return () => {

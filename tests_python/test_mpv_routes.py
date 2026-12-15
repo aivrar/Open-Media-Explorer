@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import tempfile
 import threading
 import time
@@ -448,10 +449,10 @@ class HostTests(unittest.TestCase):
                     form.ClientSize.Width, form.ClientSize.Height = w, h
                     self.host.control("bounds", **bounds)
                     self.assertEqual(rect_tuple(panel), expected)
-                    self.assertEqual(region.call_args.args, (panel, *expected[2:], int(64 * scale), int(32 * scale)))
+                    self.assertEqual(region.call_args.args, (panel, *expected[2:], int(64 * scale), int(32 * scale), 0))
                     self.host.set_bounds(**dict(bounds, left=0, top=0, width=800, height=600, controls_w=32))
                     self.assertEqual(rect_tuple(panel), (0, 0, w, h))
-                    self.assertEqual(region.call_args.args, (panel, w, h, int(32 * scale), int(32 * scale)))
+                    self.assertEqual(region.call_args.args, (panel, w, h, int(32 * scale), int(32 * scale), 0))
             self.host.control("bounds", **bounds)
             calls = region.call_count
             self.host.set_bounds(**dict(bounds, left=50.4))
@@ -459,13 +460,71 @@ class HostTests(unittest.TestCase):
             self.host.hide_for_minimize()
             self.assertEqual(region.call_args.args, (panel, 0, 0, 0, 0))
             self.host.restore_after_minimize()
-            self.assertEqual(region.call_args.args, (panel, 641, 361, 128, 64))
+            self.assertEqual(region.call_args.args, (panel, 641, 361, 128, 64, 0))
             self.host.set_bounds(0, 0, 800, 600)
-            self.assertEqual(region.call_args.args, (panel, 800, 600, 0, 0))
+            self.assertEqual(region.call_args.args, (panel, 800, 600, 0, 0, 0))
         for bad in ({"controls_w": -1}, {"controls_h": 0}, {"controls_w": float("nan")},
                     {"controls_h": True}, {"controls_w": 321}, {"controls_w": 320.5, "controls_h": 180.5}):
             with self.assertRaises(ApiError):
                 self.host.control("bounds", **dict(bounds, **bad))
+
+    def test_rounded_bounds_scale_cache_and_restore(self):
+        panel, form, _ = self.attach()
+        bounds = dict(left=0, top=0, width=120, height=80, dpr=1.25, controls_w=32, controls_h=24)
+        with mock.patch("worldmedia_mpv_host._set_panel_region") as region:
+            self.assertEqual(self.host._parse_bounds_mapping(dict(bounds, corner_radius=10))[-1], 10)
+            self.host.control("bounds", **bounds, corner_radius=10)
+            region.assert_called_once_with(panel, 150, 100, 40, 30, 13)
+            self.host.set_bounds(**bounds, corner_radius=10)
+            self.assertEqual(region.call_count, 1)
+            self.host.set_bounds(**bounds, corner_radius=8)
+            self.assertEqual(region.call_count, 2)
+            region.assert_called_with(panel, 150, 100, 40, 30, 10)
+            self.host.hide_for_minimize()
+            self.host.restore_after_minimize()
+            self.assertEqual(region.call_count, 4)
+            region.assert_called_with(panel, 150, 100, 40, 30, 10)
+            form.ClientSize.Width, form.ClientSize.Height = 1200, 900
+            self.host.set_bounds(**bounds, corner_radius=8, viewport_w=800, viewport_h=600)
+            region.assert_called_with(panel, 180, 120, 48, 36, 12)
+            self.host.set_bounds(0, 0, 50, 31, corner_radius=500)
+            region.assert_called_with(panel, 50, 31, 0, 0, 15)
+            self.host.set_bounds(0, 0, 50, 31)
+            region.assert_called_with(panel, 50, 31, 0, 0, 0)
+
+    def test_rounded_path_and_region_cleanup(self):
+        from worldmedia_mpv_host import _set_panel_region
+
+        path, region = mock.Mock(), mock.Mock()
+        drawing = SimpleNamespace(Rectangle=lambda *args: args, Region=mock.Mock(return_value=region))
+        modules = {"System": SimpleNamespace(Object=SimpleNamespace(ReferenceEquals=lambda a, b: a is b)),
+                   "System.Drawing": drawing,
+                   "System.Drawing.Drawing2D": SimpleNamespace(GraphicsPath=lambda: path)}
+        with mock.patch.dict("sys.modules", modules):
+            panel = SimpleNamespace(Region=None)
+            _set_panel_region(panel, 160, 90, 40, 20, 10)
+            self.assertEqual(path.AddArc.call_args_list, [
+                mock.call(0, 0, 20, 20, 180, 90), mock.call(140, 0, 20, 20, 270, 90),
+                mock.call(140, 70, 20, 20, 0, 90), mock.call(0, 70, 20, 20, 90, 90)])
+            path.CloseFigure.assert_called_once_with()
+            drawing.Region.assert_called_once_with(path)
+            path.Dispose.assert_called_once_with()
+            region.Exclude.assert_called_once_with((120, 0, 40, 20))
+            self.assertIs(panel.Region, region)
+            region.Dispose.assert_not_called()
+            _set_panel_region(panel, 160, 90, 0, 0)
+            self.assertIsNone(panel.Region)
+
+            class Reject:
+                Region = property(lambda self: None)
+
+            with self.assertRaises(AttributeError):
+                _set_panel_region(Reject(), 160, 90, 0, 0, 10)
+            region.Dispose.assert_called_once_with()
+            path.AddArc.side_effect = ValueError("drawing failed")
+            with self.assertRaises(ValueError):
+                _set_panel_region(panel, 160, 90, 0, 0, 10)
+            self.assertEqual(path.Dispose.call_count, 3)
 
     def test_native_panel_exposes_only_the_button_corner(self):
         try:
@@ -475,6 +534,7 @@ class HostTests(unittest.TestCase):
         from worldmedia_mpv_host import create_video_panel, _set_panel_region
         panel = create_video_panel()
         from System import ArgumentException
+        from ctypes import windll, wintypes
         self.addCleanup(panel.Dispose)
         panel.Width, panel.Height = 640, 360
         self.assertTrue(panel.Handle.ToInt64())
@@ -483,9 +543,36 @@ class HostTests(unittest.TestCase):
             self.assertTrue(panel.Region.IsVisible(x, y))
         for x, y in ((576, 0), (639, 31)):
             self.assertFalse(panel.Region.IsVisible(x, y))
+        _set_panel_region(panel, 640, 360, 64, 32, 12)
+        for x, y in ((0, 0), (639, 359), (0, 359), (576, 12)):
+            self.assertFalse(panel.Region.IsVisible(x, y))
+        for x, y in ((0, 12), (639, 32), (320, 359), (575, 12)):
+            self.assertTrue(panel.Region.IsVisible(x, y))
+        gdi, user = windll.gdi32, windll.user32
+        gdi.CreateRectRgn.restype = wintypes.HANDLE
+        gdi.PtInRegion.argtypes = (wintypes.HANDLE, wintypes.INT, wintypes.INT)
+        gdi.DeleteObject.argtypes = (wintypes.HANDLE,)
+        user.GetWindowRgn.argtypes = (wintypes.HWND, wintypes.HANDLE)
+        for dpr in (1, 1.25, 1.5, 2):
+            with self.subTest(dpr=dpr):
+                width, height, cw, ch, radius = (int(px * dpr + 0.5) for px in (296, 166, 64, 32, 10))
+                panel.Width, panel.Height = width, height
+                _set_panel_region(panel, width, height, cw, ch, radius)
+                handle = gdi.CreateRectRgn(0, 0, 0, 0)
+                self.assertTrue(handle)
+                try:
+                    self.assertGreater(user.GetWindowRgn(panel.Handle.ToInt64(), handle), 0)
+                    self.assertTrue(all(gdi.PtInRegion(handle, x, height - 1)
+                                        for x in range(radius, width - radius)))
+                    self.assertTrue(all(gdi.PtInRegion(handle, width - 1, y)
+                                        for y in range(ch, height - radius)))
+                    self.assertFalse(gdi.PtInRegion(handle, width - cw, ch - 1))
+                    self.assertFalse(gdi.PtInRegion(handle, 0, 0))
+                finally:
+                    gdi.DeleteObject(handle)
         for width in range(640, 768):
             previous = panel.Region
-            _set_panel_region(panel, width, 360, 64, 32)
+            _set_panel_region(panel, width, 360, 64, 32, 12)
             with self.assertRaises(ArgumentException):
                 previous.IsVisible(0, 0)
         previous = panel.Region
@@ -1069,6 +1156,8 @@ class RouteTests(unittest.TestCase):
                                                          "controls_w": "64", "controls_h": 32}}).encode(), 400, "INVALID_BOUNDS"),
             (json.dumps({"item_id": VIDEO_ID, "bounds": {"left": 0, "top": 0, "width": 100, "height": 40,
                                                          "cutout": {}}}).encode(), 400, "INVALID_BOUNDS"),
+            (json.dumps({"item_id": VIDEO_ID, "bounds": {"left": 0, "top": 0, "width": 100, "height": 40,
+                                                         "corner_radius": -1}}).encode(), 400, "INVALID_BOUNDS"),
         )
         for body, status, code in cases:
             with self.subTest(body=body, code=code):
@@ -1197,12 +1286,24 @@ class RouteTests(unittest.TestCase):
             (b'{"action":"bounds","left":0,"top":0,"width":null,"height":10}', "INVALID_BOUNDS"),
             (b'{"action":"bounds","left":0,"top":0,"width":-2,"height":10,"dpr":1}', "INVALID_BOUNDS"),
             (b'{"action":"bounds","left":0,"top":0,"width":10,"height":10,"dpr":9}', "INVALID_BOUNDS"),
+            (b'{"action":"bounds","left":0,"top":0,"width":100,"height":40,"corner_radius":1e999}', "INVALID_BOUNDS"),
             (b'{"action":"bounds","left":0,"top":0,"width":100,"height":40,"controls_w":64}', "INVALID_BOUNDS"),
             (b'{"action":"bounds","left":0,"top":0,"width":100,"height":40,"cutout":null}', "UNEXPECTED_FIELDS"),
             (b'{"action":"play","path":"C:\\\\secret.mkv"}', "UNEXPECTED_FIELDS"),
             (b'{"action":"explode"}', "INVALID_MPV_ACTION"),
             (b"{}", "INVALID_MPV_ACTION"),
         )
+        for radius in (-1, True, 501, 10 ** 60, "4", None, float("nan")):
+            bounds = {"left": 0, "top": 0, "width": 100, "height": 40, "corner_radius": radius}
+            with self.subTest(radius=radius):
+                with self.assertRaises(ApiError) as caught:
+                    self.host.control("bounds", **bounds)
+                self.assertEqual((caught.exception.status, caught.exception.code), (400, "INVALID_BOUNDS"))
+                response, payload = self.request("POST", "/api/v1/mpv/player/control", headers=headers,
+                                                 body=json.dumps({"action": "bounds", **bounds}).encode())
+                # Literal NaN is rejected by the shared JSON reader before routing.
+                expected = "MALFORMED_JSON" if isinstance(radius, float) and math.isnan(radius) else "INVALID_BOUNDS"
+                self.assert_api_error(response, payload, 400, expected)
         for body, code in rejected:
             with self.subTest(body=body):
                 response, payload = self.request("POST", "/api/v1/mpv/player/control", headers=headers, body=body)

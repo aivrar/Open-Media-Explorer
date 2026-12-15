@@ -56,6 +56,34 @@ test('the live footer refits at each boundary and after content changes', t => {
   assert.equal(bar.dataset.fit, 'full');
 });
 
+test('Shuffle keeps its compact width and the bar refits when the scope label changes', async t => {
+  const css = await read('src/styles/base.css');
+  assert.match(css, /\.player-shuffle \{\s*width: 32px;/);
+  assert.match(css, /content: attr\(data-shuffle-scope-label\)/);
+  const bar = new FakeElement('player-bar', 'footer');
+  const button = new FakeElement('player-shuffle', 'button');
+  let mutate;
+  class Resize { observe() {} disconnect() {} }
+  class Mutation {
+    constructor(fn) { mutate = fn; }
+    observe(node, options) { assert.ok(options.attributeFilter.includes('data-shuffle-scope-label')); }
+    disconnect() {}
+  }
+  bar.getBoundingClientRect = () => ({
+    width: bar.dataset.measuring !== undefined && bar.dataset.fit === 'full'
+      && button.hasAttribute('data-shuffle-scope-label') ? 1060 : 1024,
+  });
+  t.after(bindPlayerBarFit(bar, { ResizeObserver: Resize, MutationObserver: Mutation }));
+  assert.equal(bar.dataset.fit, 'full');
+  const attributeName = 'data-shuffle-scope-label';
+  button.setAttribute(attributeName, 'Album');
+  mutate([{ type: 'attributes', target: button, attributeName, oldValue: null }]);
+  assert.equal(bar.dataset.fit, 'meter');
+  button.removeAttribute(attributeName);
+  mutate([{ type: 'attributes', target: button, attributeName, oldValue: 'Album' }]);
+  assert.equal(bar.dataset.fit, 'full');
+});
+
 test('Computer track buttons compact before other footer controls', async (t) => {
   const bar = new FakeElement('player-bar', 'footer');
   let resize;

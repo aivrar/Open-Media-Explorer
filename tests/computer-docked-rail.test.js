@@ -353,11 +353,13 @@ test('the rail shows the pinned tile, then the playing album, then the overview'
   assert.ok(recentDrag.types.includes(COMPUTER_DRAG_TYPE));
   assert.equal(recentDrag.types.includes('text/plain'), false);
   clearComputerDragPayload();
+  const random = t.mock.method(Math, 'random', () => 0.99);
   event(text(host, 'Shuffle all'));
+  random.mock.restore();
   const [entries, index, opts] = play.mock.calls.at(-1).arguments;
   assert.equal(entries.length, 12);
   assert.equal(entries.some((entry) => entry.id === 'Book'), false, 'audiobooks stay out of Shuffle all');
-  assert.equal(index, 0);
+  assert.equal(index, entries.length - 1);
   assert.deepEqual(opts, { shuffle: true });
 
   // Local playback before anything was opened: the rail follows the playing

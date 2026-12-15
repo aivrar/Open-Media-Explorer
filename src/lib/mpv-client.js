@@ -102,7 +102,7 @@ export function normalizeMpvBounds(bounds) {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : 0;
   };
-  const { controls_w, controls_h, viewport_w, viewport_h } = bounds ?? {};
+  const { controls_w, controls_h, viewport_w, viewport_h, corner_radius } = bounds ?? {};
   const width = Math.max(0, number(bounds?.width));
   const height = Math.max(0, number(bounds?.height));
   const visible = bounds?.visible === true;
@@ -116,6 +116,7 @@ export function normalizeMpvBounds(bounds) {
     height,
     dpr: clampDpr(bounds?.dpr ?? globalThis.devicePixelRatio),
     visible,
+    corner_radius: Number.isFinite(corner_radius) ? Math.max(0, Math.min(corner_radius, 500, width / 2, height / 2)) : 0,
     ...(validCorner ? { controls_w, controls_h } : {}),
     ...(Number.isFinite(viewport_w) && Number.isFinite(viewport_h) && viewport_w >= 1 && viewport_h >= 1
       ? { viewport_w, viewport_h } : {}),

@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.62 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.62/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.62/WorldMediaWindows-0.2.62-portable.zip)
-&middot; [What's new in v0.2.62](docs/RELEASE_NOTES_0.2.62.md)
+[**Download v0.2.63 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.63/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.63/WorldMediaWindows-0.2.63-portable.zip)
+&middot; [What's new in v0.2.63](docs/RELEASE_NOTES_0.2.63.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.62:** **Streamlined Now Playing Options (Live Sliders & Background Switch) + Punchy Audio-Reactive Artwork**
-> (reorganized **Now Playing options** into crisp **Background**, **Artwork**, and **Display** sections with a Background On/Off toggle, smooth sliders for Cover, Blur, Visualizer, and Effect strength, one clean **Animated / Static** cue, concise **Details / Wiki / Surprise me / Wide waveform** toggles, **`Dynamic`** UI-spillover naming, and visibly punchy flash-safe beat reactivity across all 22 artwork shaders).
-> See the [v0.2.62 Release Notes](docs/RELEASE_NOTES_0.2.62.md)
+> **New in v0.2.63:** **Direct Favorites `+ Add URL`, 3-State Shuffle Cycling & Rounded MPV Dock Frame**
+> (add any standalone IPTV/radio/media stream URL straight to Favorites via **`+ Add URL`**, cycle the bottom player-bar Shuffle button through **Current Scope (`Folder` / `Album` / `Playlist`) -> `All` -> `Off`** without interrupting playback, and enjoy docked MPV videos framed inside crisp rounded corners with the app's warm amber border and edge-to-edge fullscreen).
+> See the [v0.2.63 Release Notes](docs/RELEASE_NOTES_0.2.63.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

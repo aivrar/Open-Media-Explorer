@@ -2,12 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
+import { getSourceLabel, loadAdapter } from '../src/lib/sources.js';
+import { validateItem } from '../src/lib/item-model.js';
+import { libraryExportSelection } from '../src/modes/library/personal-controls.js';
 import { FakeElement } from './helpers/fake-dom.js';
 import {
   assignFavoriteToGroup, createFavoriteGroup, deleteFavoriteGroup, FAVORITE_GROUPS_EVENT, favoriteGroupOf,
   getFavoriteGroups, UNCATEGORIZED,
 } from '../src/lib/favorite-groups.js';
-import { getState, normalizeSettings, persistFavoriteMetadata, removeFavorite, subscribe } from '../src/lib/state.js';
+import {
+  addFavorite, getState, isFavorite, normalizeFavoriteItem, normalizeSettings, persistFavoriteMetadata,
+  removeFavorite, subscribe,
+} from '../src/lib/state.js';
+import { captureProfileStorage, restoreProfileStorageValues } from '../src/lib/profile-transfer.js';
+import { renameFavorite } from '../src/lib/favorite-rename.js';
+import { favoriteName } from '../src/lib/favorite-names.js';
+import { resolveMediaAction } from '../src/lib/media-capabilities.js';
+import { saveStationPicture } from '../src/lib/station-image-files.js';
 import { clearPersistenceFailure } from '../src/lib/persistence-notice.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { buildShell } from '../src/modes/library/shell.js';
@@ -82,6 +93,8 @@ class Node extends FakeElement {
     return false;
   }
   focus() { globalThis.document.activeElement = this; }
+  showModal() { this.setAttribute('open', ''); }
+  close() { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); }
   select() {}
   scrollIntoView() {}
   querySelector(selector) {
@@ -227,6 +240,169 @@ test('Export sends the current Favorites view in M3U8 with one click', async (t)
   const body = JSON.parse(requests[1][1].body);
   assert.deepEqual([body.format, body.type, body.stations.map(({ name }) => name)], ['m3u8', 'TV', ['Evening News']]);
   assert.equal(message.textContent, 'Saved Favorites.m3u8 in Downloads.');
+});
+
+test('manual streams use the generic source and scoped artwork paths', async () => {
+  assert.equal(getSourceLabel('manual'), 'Custom URL');
+  assert.deepEqual(await loadAdapter('manual'), {});
+  const item = withLibrary([], ({ body, state }) => {
+    const { input, submit } = openStream(body);
+    input('https://station.example/Local_Radio.mp3');
+    submit();
+    return state.favorites[0];
+  });
+  const requests = [];
+  const result = await saveStationPicture(item, new Blob(['test fixture']), {
+    request(path, { body }) {
+      requests.push([path, body]);
+      return { files: [] };
+    },
+    reload: () => {},
+  });
+  assert.equal(result.ok, true);
+  assert.equal(requests.length, 2);
+  for (const [path, body] of requests) {
+    assert.equal(path, '/api/v1/station-images/save');
+    assert.equal(body.station_id, item.id);
+    assert.equal(body.station, 'Local Radio');
+  }
+});
+
+function openStream(body) {
+  const button = ui.favoritesActions.children.find(node => node.textContent === '+ Add URL');
+  click(button);
+  const dialog = body.children.find(node => node.tagName === 'DIALOG');
+  const nodes = all(dialog);
+  const [url, name] = nodes.filter(node => node.tagName === 'INPUT');
+  const [type, category] = nodes.filter(node => node.tagName === 'SELECT');
+  const form = nodes.find(node => node.tagName === 'FORM');
+  const input = value => { url.value = value; url.dispatchEvent(new Event('input')); };
+  const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
+  return { dialog, button, url, name, type, category, input, submit };
+}
+
+test('Add URL validates in a modal, follows input until a type is chosen and restores focus', () => {
+  withLibrary([], ({ body, page, state }) => {
+    assert.equal(ui.favoritesActions.style.display, '');
+    const { dialog, button, url, type, category, input, submit } = openStream(body);
+    assert.equal(dialog.getAttribute('role'), 'dialog');
+    assert.equal(dialog.getAttribute('aria-modal'), 'true');
+    assert.equal(page.activeElement, url);
+    assert.equal(type.value, 'tv');
+    assert.equal(category.value, UNCATEGORIZED);
+    dialog.dispatchEvent(Object.assign(key('Tab'), { shiftKey: true }));
+    assert.equal(page.activeElement.textContent, 'Add to Favorites');
+    dialog.dispatchEvent(key('Tab'));
+    assert.equal(page.activeElement, url);
+    for (const invalid of ['', '   ', 'javascript:alert(1)', 'file:///song', 'data:text/html,hi', 'ftp://host/live',
+      'http:bad', 'https:///site', 'https://user:pass@site/', 'https://@site/', 'https://site:0/',
+      '\thttps://site/', 'https://si\nte/', 'https://site/a b', 'https://site/%ZZ']) {
+      input(invalid);
+      submit();
+      assert.equal(url.getAttribute('aria-invalid'), 'true');
+      assert.match(all(dialog).find(node => node.getAttribute('role') === 'alert').textContent, /https/);
+      assert.ok(dialog.hasAttribute('open'));
+      assert.equal(state.favorites.length, 0);
+    }
+    for (const [ext, expected] of [['mp3', 'radio'], ['ts', 'tv'], ['aac', 'radio'], ['m3u8', 'tv'],
+      ['mpd', 'tv'], ['webm', 'video'], ['mp4', 'video'], ['flac', 'audio'], ['opus', 'audio']]) {
+      input('https://example.org/Live.' + ext + '?q=1');
+      assert.equal(type.value, expected);
+    }
+    type.value = 'audio';
+    type.dispatchEvent(new Event('change'));
+    input('https://example.org/');
+    assert.equal(type.value, 'audio');
+    submit();
+    assert.equal(page.activeElement, button);
+    assert.equal(dialog.isConnected, false);
+    const [item] = state.favorites;
+    assert.deepEqual([item.title, item.delivery, item.type, item.stream_kind], ['example.org', 'on-demand', 'audio', 'audio']);
+    selectSource('playlists');
+    assert.equal(ui.favoritesActions.style.display, 'none');
+  });
+});
+
+test('Add URL saves in the selected group, renders immediately and keeps messages outside the action row', () => {
+  withLibrary(four(), ({ body, state }) => {
+    const { rock } = rockAndTalk();
+    click(chipFor('Rock'));
+    click(ui.personalType.children.find(node => node.getAttribute('data-type') === 'radio'));
+    const first = openStream(body);
+    assert.equal(first.type.value, 'radio');
+    assert.equal(first.category.value, rock.id);
+    assert.deepEqual(first.category.children.map(node => node.textContent), ['Uncategorized', 'Rock', 'Talk']);
+    const address = 'https://station.example/Late%20Night.m3u8?token=123';
+    first.input('  ' + address + '  ');
+    first.submit();
+    const [item] = state.favorites;
+    assert.deepEqual(validateItem(item), []);
+    assert.match(item.id, /^manual:[a-f0-9]+$/);
+    assert.deepEqual([item.source, item.title, item.type, item.stream_url, item.stream_kind, item.delivery],
+      ['manual', 'Late Night', 'radio', address, 'hls', 'live']);
+    assert.equal(favoriteGroupOf(item.id), rock.id);
+    assert.ok(shownIds().includes(item.id));
+    assert.equal(libraryExportSelection().stations.find(station => station.url === address).group, 'Rock');
+    assert.equal(ui.favoritesMessage.textContent, 'Added to Favorites.');
+    assert.equal(ui.favoritesMessage.parentNode, ui.personalControls);
+    assert.equal(ui.favoritesActions.contains(ui.favoritesMessage), false);
+    const second = openStream(body);
+    second.input('HTTPS://STATION.EXAMPLE.:443/Other/../Late%20Night.m3u8?token=123#player');
+    second.name.value = 'Different name';
+    second.submit();
+    assert.equal(state.favorites.length, 5);
+    assert.match(ui.favoritesMessage.textContent, /already/);
+  });
+});
+
+test('Add URL checks other sources too and keeps the TV filter default', () => {
+  withLibrary([{ ...card('playlist:1', 'Imported', 'tv'), stream_url: 'https://tv.example/live' }], ({ body, state }) => {
+    click(ui.personalType.children.find(node => node.getAttribute('data-type') === 'tv'));
+    const duplicate = openStream(body);
+    duplicate.input('https://TV.example:443/live#watch');
+    duplicate.submit();
+    assert.equal(state.favorites.length, 1);
+    assert.match(ui.favoritesMessage.textContent, /already/);
+    const other = openStream(body);
+    other.input('http://tv.example/news');
+    other.name.value = '  Evening News  ';
+    other.submit();
+    const [item] = state.favorites;
+    assert.deepEqual([item.title, item.type, item.stream_kind, item.delivery], ['Evening News', 'tv', 'video', 'live']);
+  });
+});
+
+test('Add URL keeps its canonical media, category and custom name after profile restore', () => {
+  withLibrary([], ({ body, state, storage, values }) => {
+    const { rock } = rockAndTalk();
+    click(chipFor('Rock'));
+    const { category, input, submit } = openStream(body);
+    assert.equal(category.value, rock.id);
+    deleteFavoriteGroup(rock.id);
+    assert.equal(category.value, UNCATEGORIZED);
+    const ambient = createFavoriteGroup('Ambient').group;
+    assert.ok(category.children.some(node => node.textContent === 'Ambient'));
+    category.value = ambient.id;
+    const url = 'https://media.example:8443/a%2Fb.m3u8?z=%2F&a=one+two&a=other';
+    input(url);
+    submit();
+    const [item] = state.favorites;
+    assert.equal(item.stream_url, url);
+    assert.equal(resolveMediaAction(item), 'record-video');
+    assert.equal(favoriteGroupOf(item.id), ambient.id);
+    assert.equal(renameFavorite(item.id, 'Ambient Live').ok, true);
+    const backup = captureProfileStorage(storage);
+    removeFavorite(item.id);
+    assert.equal(isFavorite(item.id), false);
+    assert.equal(addFavorite(item), true);
+    assert.equal(isFavorite(item.id), true);
+    values.clear();
+    assert.equal(restoreProfileStorageValues(backup, storage), true);
+    const [saved] = JSON.parse(storage.getItem('worldmedia.favorites.v1'));
+    assert.deepEqual(normalizeFavoriteItem(saved, { restart: true }), item);
+    assert.equal(favoriteName(item.id), 'Ambient Live');
+    assert.equal(favoriteGroupOf(item.id), ambient.id);
+  });
 });
 
 /* ============ The chip row ============ */

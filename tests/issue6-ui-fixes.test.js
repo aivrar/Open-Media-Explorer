@@ -250,7 +250,7 @@ test('Issue 6: Audiobooks folders have no Shuffle and Computer Shuffle all skips
   const browse = read('modes/computer-browse.js');
   assert.match(browse, /shuffleFolder\.hidden = isBooks;/);
   const computer = read('modes/computer.js');
-  assert.match(computer, /opts\?\.shuffle === true && play === playComputerEntries && !entries\.some\(isAudiobook\)/);
+  assert.match(read('lib/computer-play.js'), /const useShuffle = [^;]+&& !entries\.some\(isAudiobook\);/);
   assert.match(computer, /const shufflable = \(entry\) => playable\(entry\) && !isAudiobook\(entry\);/);
   assert.match(computer, /const entries = shuffleSource\(\)\.filter\(shufflable\);/);
 });

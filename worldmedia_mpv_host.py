@@ -51,7 +51,7 @@ _CONTROL_FIELDS = {
     "audio_track": frozenset({"id"}),
     "sub_track": frozenset({"id"}),
     "bounds": frozenset({"left", "top", "width", "height", "dpr", "visible", "viewport_w", "viewport_h",
-                         "controls_w", "controls_h"}),
+                         "controls_w", "controls_h", "corner_radius"}),
 }
 
 
@@ -116,24 +116,49 @@ def scale_css_rect(
     return px_x, px_y, px_w, px_h
 
 
-def _set_panel_region(panel, width, height, controls_w, controls_h):
-    """Leave the top-right WebView2 buttons visible and clickable."""
-    if not controls_w or not controls_h:
+def _set_panel_region(panel, width, height, controls_w, controls_h, corner_radius=0):
+    """Clip the native picture inside the frame and expose the WebView2 buttons."""
+    diameter = min(2 * corner_radius, width, height)
+    if diameter <= 0 and (not controls_w or not controls_h):
         panel.Region = None
         return
     from System import Object
     from System.Drawing import Rectangle, Region
 
-    region = Region(Rectangle(0, 0, width, height))
+    region = None
+    assigning = False
+    assigned = False
     try:
-        region.Exclude(Rectangle(width - controls_w, 0, controls_w, controls_h))
-        panel.Region = region  # WinForms disposes the previous region on assignment.
-    except Exception:
-        if Object.ReferenceEquals(panel.Region, region):
-            panel.Region = None
+        if diameter > 0:
+            from System.Drawing.Drawing2D import GraphicsPath
+
+            path = GraphicsPath()
+            try:
+                # A window region uses exclusive right and bottom edges.
+                # End the arcs at width and height to include the last pixels.
+                right, bottom = width - diameter, height - diameter
+                path.AddArc(0, 0, diameter, diameter, 180, 90)
+                path.AddArc(right, 0, diameter, diameter, 270, 90)
+                path.AddArc(right, bottom, diameter, diameter, 0, 90)
+                path.AddArc(0, bottom, diameter, diameter, 90, 90)
+                path.CloseFigure()
+                region = Region(path)
+            finally:
+                path.Dispose()
         else:
-            region.Dispose()
-        raise
+            region = Region(Rectangle(0, 0, width, height))
+        if controls_w and controls_h:
+            region.Exclude(Rectangle(width - controls_w, 0, controls_w, controls_h))
+        assigning = True
+        panel.Region = region  # WinForms disposes the previous region on assignment.
+        assigned = True
+    finally:
+        if region is not None and not assigned:
+            # WinForms can take ownership before a native update or event fails.
+            if assigning and Object.ReferenceEquals(panel.Region, region):
+                panel.Region = None
+            else:
+                region.Dispose()
 
 
 def _client_pixels(form) -> tuple[int, int] | None:
@@ -292,10 +317,10 @@ class MpvVideoHost:
         dpr: object = 1.0,
         visible: object = True,
         viewport_w=None, viewport_h=None,
-        controls_w=0, controls_h=0,
+        controls_w=0, controls_h=0, corner_radius=0.0,
     ) -> dict:
         parsed = self._validate_bounds(left, top, width, height, dpr, visible, viewport_w, viewport_h,
-                                       controls_w, controls_h)
+                                       controls_w, controls_h, corner_radius)
         if parsed[5]:
             self.ensure_panel()
             if not self.embedded_supported:
@@ -580,6 +605,7 @@ class MpvVideoHost:
             visible=params.get("visible", True),
             viewport_w=params.get("viewport_w"), viewport_h=params.get("viewport_h"),
             controls_w=params.get("controls_w", 0), controls_h=params.get("controls_h", 0),
+            corner_radius=params.get("corner_radius", 0.0),
         )
 
     def _parse_bounds_mapping(self, bounds: object) -> tuple:
@@ -595,7 +621,7 @@ class MpvVideoHost:
             bounds["height"],
             bounds.get("dpr", 1.0),
             bounds.get("visible", True), bounds.get("viewport_w"), bounds.get("viewport_h"),
-            bounds.get("controls_w", 0), bounds.get("controls_h", 0),
+            bounds.get("controls_w", 0), bounds.get("controls_h", 0), bounds.get("corner_radius", 0.0),
         )
 
     def _validate_bounds(
@@ -607,7 +633,7 @@ class MpvVideoHost:
         dpr: object,
         visible: object,
         viewport_w=None, viewport_h=None,
-        controls_w=0, controls_h=0,
+        controls_w=0, controls_h=0, corner_radius=0.0,
     ) -> tuple:
         if not isinstance(visible, bool):
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", "Visibility is invalid.")
@@ -624,13 +650,16 @@ class MpvVideoHost:
             viewport_h = _bounds_number(viewport_h, "Viewport height")
             if min(viewport_w, viewport_h) < 1:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", "Viewport is invalid.")
+        radius = _bounds_number(corner_radius, "Corner radius")
+        if not 0 <= radius <= 500:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", "Corner radius is invalid.")
         cw = _bounds_number(controls_w, "Controls width")
         ch = _bounds_number(controls_h, "Controls height")
         if (min(cw, ch) < 0 or bool(cw) != bool(ch) or cw > css_width or ch > css_height
                 or (cw and cw == css_width and ch == css_height)):
             raise ApiError(HTTPStatus.BAD_REQUEST, "INVALID_BOUNDS", "Controls are invalid.")
         return (css_left, css_top, css_width, css_height, css_dpr, want_visible, viewport_w, viewport_h,
-                cw, ch)
+                cw, ch, radius)
 
     def _resolve_video(self, computer_folders, item_id: object) -> tuple[str, Path, list[str]]:
         if not isinstance(item_id, str) or not _ITEM_ID.fullmatch(item_id):
@@ -1016,19 +1045,22 @@ class MpvVideoHost:
         dpr: float,
         visible: bool,
         viewport_w=None, viewport_h=None,
-        controls_w=0, controls_h=0,
+        controls_w=0, controls_h=0, corner_radius=0.0,
     ) -> None:
         with self._lock:
             if self._closing or not self._accept_bounds:
                 return
-            self._last_css = (left, top, width, height, dpr, visible, viewport_w, viewport_h, controls_w, controls_h)
+            self._last_css = (left, top, width, height, dpr, visible, viewport_w, viewport_h,
+                              controls_w, controls_h, corner_radius)
             self._want_visible = visible
             if self._panel is None or not visible or self._suspended_for_minimize or self._browser_visible:
                 self._hide_panel_on_ui()
                 return
-            self._show_panel_on_ui(left, top, width, height, dpr, viewport_w, viewport_h, controls_w, controls_h)
+            self._show_panel_on_ui(left, top, width, height, dpr, viewport_w, viewport_h,
+                                   controls_w, controls_h, corner_radius)
 
-    def _show_panel_on_ui(self, left, top, width, height, dpr, viewport_w, viewport_h, controls_w, controls_h):
+    def _show_panel_on_ui(self, left, top, width, height, dpr, viewport_w, viewport_h,
+                          controls_w, controls_h, corner_radius):
         panel = self._panel
         was_visible = self._visible
         client = _client_pixels(self._form)
@@ -1043,16 +1075,18 @@ class MpvVideoHost:
             _assign_bounds(panel, *rect)
             # Snap the button edges in the same coordinate system as the
             # panel. Moving the dock alone usually needs no new window region.
-            region = None
+            sx = client[0] / viewport_w if client and viewport_w else dpr
+            sy = client[1] / viewport_h if client and viewport_h else dpr
+            radius = min(_pixel_edge(corner_radius * min(sx, sy)), rect[2] // 2, rect[3] // 2)
+            cw = ch = 0
             if controls_w and controls_h:
-                sx = client[0] / viewport_w if client and viewport_w else dpr
-                sy = client[1] / viewport_h if client and viewport_h else dpr
                 cw = min(rect[2], rect[0] + rect[2] - _pixel_edge((left + width - controls_w) * sx))
                 ch = min(rect[3], _pixel_edge((top + controls_h) * sy) - rect[1])
-                if cw > 0 and ch > 0 and (cw, ch) != rect[2:]:
-                    region = (*rect[2:], cw, ch)
+                if cw <= 0 or ch <= 0 or (cw, ch) == rect[2:]:
+                    cw = ch = 0
+            region = (*rect[2:], cw, ch, radius) if radius or cw else None
             if region != self._panel_region:
-                _set_panel_region(panel, *(region or (*rect[2:], 0, 0)))
+                _set_panel_region(panel, *rect[2:], cw, ch, radius)
                 self._panel_region = region
             panel.Visible = True
             bring = getattr(panel, "BringToFront", None)

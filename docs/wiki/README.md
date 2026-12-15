@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.62. Learn to install the app, browse ten public sources,
+It covers version 0.2.63. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.62
+## New in 0.2.16 to 0.2.63
+
+- **Favorites `+ Add URL`, 3-State Shuffle Cycling & Rounded MPV Dock (v0.2.63):**
+  Add any standalone IPTV/radio/media stream URL straight to Favorites with
+  **`+ Add URL`**, cycle the player-bar Shuffle button cleanly through **Scope
+  (`Folder`/`Album`/`Playlist`) -> `All` -> `Off`** without interrupting
+  playback, and view docked MPV videos inside rounded corners with a matching
+  warm amber accent border (edge-to-edge in fullscreen).
 
 - **Streamlined Now Playing Options & Beat-Reactive Artwork (v0.2.62):**
   Compact **Background**, **Artwork**, and **Display** sections in **Now Playing

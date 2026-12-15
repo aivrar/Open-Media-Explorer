@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeComputerItem } from '../src/lib/computer-play.js';
 import { initEqQuickMenu } from '../src/lib/eq-quick-menu.js';
-import { refreshMpvStatus } from '../src/lib/mpv-client.js';
+import { normalizeMpvBounds, refreshMpvStatus } from '../src/lib/mpv-client.js';
 import { getState, setMode } from '../src/lib/state.js';
 import { FIRST_FRAME_SAFETY_MS } from '../src/lib/video-veil.js';
 import * as player from '../src/lib/player.js';
@@ -27,6 +27,14 @@ test('catalog picture metadata accepts positive integer dimensions and quarter t
   for (const value of [0, -1, Infinity, NaN, '1.5', true]) {
     assert.equal(metadata({ display_aspect: value }).display_aspect, undefined);
   }
+});
+
+test('MPV corner radius accepts finite numbers within the picture and host limits', () => {
+  const radius = corner_radius => normalizeMpvBounds({ width: 150, height: 49, visible: true, corner_radius }).corner_radius;
+  for (const value of [undefined, null, false, true, -10, NaN, Infinity, '10']) assert.equal(radius(value), 0);
+  assert.equal(radius(10.5), 10.5);
+  assert.equal(radius(100), 24.5);
+  assert.equal(normalizeMpvBounds({ width: 2000, height: 2000, corner_radius: 900 }).corner_radius, 500);
 });
 
 test('embedded MPV dock and native surface', async t => {
@@ -152,6 +160,35 @@ test('embedded MPV dock and native surface', async t => {
     assert.deepEqual(ratios, [4 / 3], 'temporary loss of output does not resize the dock');
     const css = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
     assert.doesNotMatch(css, /is-mpv \.video-veil\s*\{[^}]*display:\s*none/);
+  });
+
+  await t.test('inset fractional borders once, preserving the controls and fullscreen edges', async () => {
+    const original = window.getComputedStyle;
+    const style = { borderWidth: '1.5px', borderTopLeftRadius: '12px' };
+    window.getComputedStyle = node => node === dock ? style : original(node);
+    const rect = video.getBoundingClientRect;
+    const outer = rect();
+    const inner = { left: outer.left + 1.5, top: outer.top + 1.5, width: outer.width - 3, height: outer.height - 3 };
+    const right = inner.left + inner.width;
+    dock.querySelectorAll = () => [{ getBoundingClientRect: () =>
+      ({ top: inner.top, left: right - 32, right, width: 32, height: 32 }) }];
+    const expected = { ...inner, visible: true, corner_radius: 10.5, controls_w: 32, controls_h: 32,
+      dpr: 1, viewport_w: 1200, viewport_h: 800 };
+    assert.deepEqual(player.readMpvStageBounds(), expected);
+    video.getBoundingClientRect = () => inner;
+    assert.deepEqual(player.readMpvStageBounds(), expected);
+    window.dispatchEvent(new Event('resize'));
+    await settle();
+    assert.deepEqual(bounds.at(-1), { action: 'bounds', ...expected });
+    video.getBoundingClientRect = rect;
+    document.fullscreenElement = dock;
+    assert.deepEqual(player.readMpvStageBounds(), { ...outer, visible: true, corner_radius: 0,
+      dpr: 1, viewport_w: 1200, viewport_h: 800 });
+    delete dock.querySelectorAll;
+    document.fullscreenElement = null;
+    window.getComputedStyle = original;
+    window.dispatchEvent(new Event('resize'));
+    await settle();
   });
 
   await t.test('floating blockers need a visible box intersecting on both axes', () => {

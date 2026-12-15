@@ -1301,12 +1301,13 @@ test('Shuffle all plays the entire playable collection even with a filtered view
   event(text(host, 'Music 4'));
   searchFor(host, 'Search music', 'First');
   const shuffle = text(host, 'Shuffle all');
+  t.mock.method(Math, 'random', () => 0.99);
   function check(expected) {
     assert.ok(isVisible(shuffle));
     event(shuffle);
     const [entries, index, opts] = play.mock.calls.at(-1).arguments;
-    assert.deepEqual(new Set(entries), new Set(expected));
-    assert.equal(index, 0);
+    assert.deepEqual(entries, expected);
+    assert.equal(index, expected.length - 1);
     assert.deepEqual(opts, { shuffle: true });
   }
   check([first, other]);

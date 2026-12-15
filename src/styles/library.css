@@ -68,6 +68,12 @@
 /* Favorites actions align with the end of the sort row. */
 .favorites-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin-left: auto; }
 .favorites-export { display: flex; flex: none; align-items: center; gap: 8px; }
+.favorite-url-dialog label { display: grid; gap: 5px; min-width: 0; }
+.favorite-url-dialog .chip { width: 100%; min-width: 0; padding: 8px 10px; }
+.favorite-url-options { display: grid; grid-template-columns: 2fr 3fr; gap: 12px; }
+.favorite-url-dialog .playlist-name-actions { margin-top: 8px; flex-wrap: wrap; }
+#favorite-url-error { margin: 0; color: var(--danger); font-size: 13px; }
+#favorite-url-error:empty { display: none; }
 .playlist-media-type { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
 .playlist-link-form {
   display: flex; flex-wrap: wrap; align-items: end; gap: 10px;

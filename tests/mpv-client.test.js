@@ -395,7 +395,7 @@ serial('bounds calls collapse to one flat control body', async (t) => {
   await latest;
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1].body, {
-    action: 'bounds', left: 8, top: 9, width: 640, height: 360, dpr: 2, visible: true,
+    action: 'bounds', left: 8, top: 9, width: 640, height: 360, dpr: 2, visible: true, corner_radius: 0,
   });
   await setMpvBounds({ width: 4, height: 5, visible: true, immediate: true }, { fetchImpl, immediate: true });
   assert.equal(calls.at(-1).body.action, 'bounds');
@@ -593,7 +593,7 @@ serial('MPV uses the whole picture, fits fixed slots and rejects hidden or clipp
     assert.equal(measure().visible, true);
   }
   for (const mode of ['computer', 'library', 'tuner', 'archive', 'books', 'tv', 'podcasts', 'now-playing']) {
-    assert.deepEqual(measure(mode), { ...inner, visible: true, dpr: 1, viewport_w: 900, viewport_h: 600 });
+    assert.deepEqual(measure(mode), { ...inner, visible: true, dpr: 1, viewport_w: 900, viewport_h: 600, corner_radius: 0 });
   }
   for (const mode of ['settings', 'browser']) assert.equal(measure(mode).visible, false);
   for (const [target, key, value] of [
@@ -615,7 +615,7 @@ serial('MPV uses the whole picture, fits fixed slots and rejects hidden or clipp
   document.fullscreenElement = dock;
   Object.assign(outer, { left: 0, top: 0, width: 900, height: 600 });
   Object.assign(inner, outer);
-  assert.deepEqual(measure('tuner'), { ...outer, visible: true, dpr: 1, viewport_w: 900, viewport_h: 600 });
+  assert.deepEqual(measure('tuner'), { ...outer, visible: true, dpr: 1, viewport_w: 900, viewport_h: 600, corner_radius: 0 });
   overlay = true;
   assert.equal(measure().visible, false);
   assert.equal(flags.get('data-mpv-blocked'), true);

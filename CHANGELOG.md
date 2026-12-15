@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.63 - 2026-12-15
+
+Feature and UI-craft release adding direct orphan stream URL additions to Favorites (`+ Add URL`), 3-state player-bar Shuffle cycling (`Scope -> All -> Off`), and rounded-corner warm accent framing for embedded MPV video (Discussion #9).
+
+### Favorites `+ Add URL`, 3-State Shuffle Cycling & MPV UI Integration (Discussion #9)
+- **Direct stream URL Favorites (`src/modes/library/favorite-url-dialog.js`, `src/modes/library/personal-controls.js`, `src/lib/sources.js`, `src/styles/library.css`):** Added a `+ Add URL` button and accessible modal dialog in the Favorites toolbar supporting direct `http://` and `https://` stream URLs with strict validation (preserving ports, paths, and signed queries while rejecting invalid schemes/control chars), fallback name derivation, smart type auto-detection (`TV`, `Radio`, `Video`, `Audio`), live category selection, canonical duplicate protection, full relay playback/recording/export/backup integration, and zero toolbar shift.
+- **3-state Shuffle cycling (`src/lib/computer-play.js`, `src/lib/player.js`, `src/lib/player-bar-fit.js`, `src/modes/computer.js`):** Upgraded the player-bar Shuffle button to cycle `Current Scope (Folder/Album/Artist/Playlist) -> All -> Off` without restarting playback, restoring the original scoped queue and track position when turning Shuffle off, preserving mid-open changes, clearing stale origin scopes when starting a new queue, and maintaining fixed player-bar layout contracts.
+- **Rounded MPV dock frame (`worldmedia_mpv_host.py`, `src/lib/mpv-client.js`, `src/lib/player.js`, `src/styles/base.css`):** Added a rounded-corner warm accent border on docked `#video-dock` and `.video-veil`, measured inner-border inset bounds and `corner_radius`, and clipped the native WinForms MPV HWND with a DPI-aware rounded `GraphicsPath` `Region` + corner-controls `Exclude` cutout (verified at 100%-200% DPI with deterministic GDI cleanup and edge-to-edge `0px` fullscreen).
+
 ## 0.2.62 - 2026-12-14
 
 Now Playing UX and audio-reactivity polish release streamlining the **Now Playing options** popover with live sliders, a Background On/Off switch, concise Display labels, **`Dynamic`** naming, and visibly punchy flash-safe beat-reactive artwork distortion (Discussion #9).

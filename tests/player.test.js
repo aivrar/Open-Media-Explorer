@@ -7,8 +7,11 @@ import {
   clearComputerQueue, computerQueueState, isComputerShuffle, makeComputerItem,
   playComputerEntries, setComputerShuffle,
 } from '../src/lib/computer-play.js';
+import { computerLibrary } from '../src/lib/computer-library.js';
 import { START_FAILOVER_MS } from '../src/lib/start-failover.js';
 import { bindTunerLayout } from '../src/modes/tuner.js';
+import { makeItem } from '../src/lib/item-model.js';
+import { startItemRecording } from '../src/lib/recording-client.js';
 
 const originalDocument = globalThis.document;
 const originalWindow = globalThis.window;
@@ -28,6 +31,8 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
   globalThis.window = {};
   let relayUnavailable = false;
   let mediaRegistrations = 0;
+  let lastMediaRequest;
+  let recordRequest;
   let lazyResolutionSignal = null;
   let announceLazyResolution;
   const mediaPriorities = [];
@@ -48,6 +53,7 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
       ok: true, data: { token: 'player-test-session' }, error: null,
     });
     if (path === '/api/v1/media/register' && options.method === 'POST') {
+      lastMediaRequest = JSON.parse(options.body);
       if (relayUnavailable) return apiResponse(503, {
         ok: false,
         data: null,
@@ -62,6 +68,10 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
         },
         error: null,
       });
+    }
+    if (path === '/api/v1/jobs/record') {
+      recordRequest = JSON.parse(options.body);
+      return apiResponse(201, { ok: true, data: { id: 'test-recording' }, error: null });
     }
     if (path === '/api/v1/computer/play') return apiResponse(200, {
       ok: true, data: { url: '/api/v1/computer/media/local', kind: 'audio', duration: 180 },
@@ -97,9 +107,9 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
       assert.equal(shuffle.getAttribute('aria-pressed'), 'false');
       shuffle.dispatchEvent(new Event('click'));
       assert.equal(isComputerShuffle(), true);
-      assert.equal(shuffle.title, 'Shuffle: On');
+      assert.equal(shuffle.title, 'Shuffle: On (click to turn off)');
       setComputerShuffle(false);
-      assert.equal(shuffle.title, 'Shuffle: Off');
+      assert.equal(shuffle.title, 'Shuffle: Off (click to shuffle queue)');
       assert.equal(shuffle.getAttribute('data-shuffle-scope'), '');
       assert.equal(shuffle.hasAttribute('data-shuffle-scope-label'), false);
 
@@ -117,8 +127,8 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
       assert.equal(shuffle.getAttribute('aria-pressed'), 'true');
       assert.equal(shuffle.getAttribute('data-shuffle-scope'), 'all');
       assert.equal(shuffle.getAttribute('data-shuffle-scope-label'), 'All');
-      assert.equal(shuffle.title, 'Shuffle on: All songs');
-      assert.equal(shuffle.getAttribute('aria-label'), 'Shuffle on: All songs');
+      assert.equal(shuffle.title, 'Shuffle: All songs (click to turn off)');
+      assert.equal(shuffle.getAttribute('aria-label'), 'Shuffle: All songs (click to turn off)');
 
       await playComputerEntries(entries, 0, {
         shuffle: true,
@@ -127,8 +137,8 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
       });
       assert.equal(shuffle.getAttribute('data-shuffle-scope'), 'folder');
       assert.equal(shuffle.getAttribute('data-shuffle-scope-label'), 'Folder');
-      assert.equal(shuffle.title, 'Shuffle on: Folder: Pink Floyd');
-      assert.equal(shuffle.getAttribute('aria-label'), 'Shuffle on: Folder: Pink Floyd');
+      assert.equal(shuffle.title, 'Shuffle: Folder: Pink Floyd (click to turn off)');
+      assert.equal(shuffle.getAttribute('aria-label'), 'Shuffle: Folder: Pink Floyd (click to turn off)');
 
       await playComputerEntries(entries, 0, {
         shuffle: true,
@@ -137,7 +147,17 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
       });
       assert.equal(shuffle.getAttribute('data-shuffle-scope'), 'favorites');
       assert.equal(shuffle.getAttribute('data-shuffle-scope-label'), 'Favs');
-      assert.equal(shuffle.title, 'Shuffle on: Favorites');
+      assert.equal(shuffle.title, 'Shuffle: Favorites (click to turn off)');
+
+      const snapshot = { items: [...entries, { id: 'third', kind: 'audio' }], folders: [] };
+      const library = t.mock.method(computerLibrary, 'getComputerLibrary', () => snapshot);
+      const active = player.getCurrentItem();
+      shuffle.dispatchEvent(new Event('click'));
+      assert.equal(player.getCurrentItem(), active);
+      assert.equal(shuffle.getAttribute('aria-pressed'), 'true');
+      assert.equal(shuffle.getAttribute('data-shuffle-scope-label'), 'All');
+      assert.equal(shuffle.getAttribute('aria-label'), 'Shuffle: All songs (click to turn off)');
+      library.mock.restore();
 
       // Clicking #player-shuffle off clears the scope pill while preserving queue scope for re-enabling.
       shuffle.dispatchEvent(new Event('click'));
@@ -145,14 +165,14 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
       assert.equal(shuffle.getAttribute('aria-pressed'), 'false');
       assert.equal(shuffle.getAttribute('data-shuffle-scope'), '');
       assert.equal(shuffle.hasAttribute('data-shuffle-scope-label'), false);
-      assert.equal(shuffle.title, 'Shuffle: Off');
+      assert.equal(shuffle.title, 'Shuffle: Off (click to shuffle Favorites)');
       assert.equal(computerQueueState()?.scope?.kind, 'favorites');
 
       shuffle.dispatchEvent(new Event('click'));
       assert.equal(isComputerShuffle(), true);
       assert.equal(shuffle.getAttribute('data-shuffle-scope'), 'favorites');
       assert.equal(shuffle.getAttribute('data-shuffle-scope-label'), 'Favs');
-      assert.equal(shuffle.title, 'Shuffle on: Favorites');
+      assert.equal(shuffle.title, 'Shuffle: Favorites (click to turn off)');
       setComputerShuffle(false);
 
       await player.playItem(makeComputerItem({ id: 'book', title: 'Book', kind: 'audio', ext: 'm4b' }));
@@ -163,6 +183,23 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
       clearComputerQueue();
       setComputerShuffle(previous);
     }
+  });
+
+  await t.test('a manual radio favorite uses the normal playback and recording relay', async () => {
+    const manual = makeItem({
+      id: 'manual:1234567890abcdef', source: 'manual', title: 'Local Radio', type: 'radio',
+      stream_url: 'https://station.example:8443/live?token=2', stream_kind: 'audio', delivery: 'live',
+    });
+    await player.playItem(manual);
+    assertPlaying(elements, true);
+    assert.equal(shuffle.hidden, true);
+    assert.equal(lastMediaRequest.url, manual.stream_url);
+    const job = await startItemRecording(manual, 'standard');
+    assert.equal(job.id, 'test-recording');
+    assert.equal(lastMediaRequest.item_id, manual.id);
+    assert.equal(lastMediaRequest.source, 'manual');
+    assert.equal(recordRequest.delivery, 'live');
+    player.stop();
   });
 
   const audioItem = item('audio-one', 'audio', 'audio');

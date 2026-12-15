@@ -1417,8 +1417,7 @@ html, body {
 }
 #video-dock:fullscreen video:where(:not(.video-fit-fill)) { object-fit: contain; }
 
-/* The hidden video measures the native panel. Keep any unused space in a
-   height-limited Computer rail or a fixed Tuner slot transparent. */
+/* Keep the WebView frame and native picture in the same layout slot. */
 #app.is-mpv #view-host:is([data-mode="browser"], [data-mode="settings"]) ~ .video-dock {
   display: none;
 }
@@ -1436,37 +1435,53 @@ html, body {
 }
 #app.has-video.is-mpv .video-dock {
   --mpv-aspect: var(--picture-ratio, 1.777778);
-  --mpv-top: 0px;
-  --mpv-right: 0px;
-  --mpv-stage-max-width: 100%;
   --mpv-columns: 2;
-  --mpv-button: min(32px, (100% - 2 * var(--mpv-right)) / var(--mpv-columns), var(--mpv-stage-max-width) / var(--mpv-columns));
+  --mpv-button: min(32px, 100% / var(--mpv-columns));
   --mpv-size-slot: 0px;
   --mpv-fullscreen-slot: 0px;
-  border-radius: 0;
 }
 #app.has-video.is-mpv .video-dock:not(:fullscreen) {
+  /* Apply the picture ratio to the inner box, including in a narrow rail. */
+  box-sizing: content-box;
+  width: calc(var(--video-w) - 4px);
   aspect-ratio: var(--mpv-aspect);
-  max-width: calc(var(--dock-height-limit) * var(--mpv-aspect));
-  max-height: var(--dock-height-limit);
+  max-width: calc((var(--dock-height-limit) - 4px) * var(--mpv-aspect));
+  border: 2px solid color-mix(in srgb, var(--warm) 72%, transparent);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 20%);
   transition: none;
 }
+#app.has-video.is-mpv #view-host[data-mode="computer"]:has(.computer-results-layout.has-docked-rail)
+    ~ .video-dock:not(:fullscreen) {
+  width: calc(var(--computer-rail-w, var(--video-w)) - 4px);
+  max-width: calc((var(--dock-height-limit) - 4px) * var(--mpv-aspect));
+}
 #app.has-video.is-mpv #view-host[data-mode="tuner"] ~ .video-dock:not(:fullscreen) {
-  height: var(--tuner-picture-height);
-  max-height: none;
+  /* Center the frame itself in the fixed Tuner slot. */
+  --slot-w: calc(var(--tuner-picture-width) - 4px);
+  --slot-h: calc(var(--tuner-picture-height) - 4px);
+  width: min(var(--slot-w), var(--slot-h) * var(--mpv-aspect));
   max-width: none;
-  --mpv-top: max(0px, (var(--tuner-picture-height) - var(--tuner-picture-width) / var(--mpv-aspect)) / 2);
-  --mpv-right: max(0px, (var(--tuner-picture-width) - var(--tuner-picture-height) * var(--mpv-aspect)) / 2);
+  left: calc(var(--tuner-picture-left) + max(0px, (var(--slot-w) - var(--slot-h) * var(--mpv-aspect)) / 2));
+  bottom: calc(var(--player-h) + var(--tuner-picture-bottom) + max(0px, (var(--slot-h) - var(--slot-w) / var(--mpv-aspect)) / 2));
+}
+#app.has-video.is-mpv .video-dock:fullscreen {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* The fullscreen HWND fills the dock. Escape and double-click exit fullscreen. */
+#app.has-video.is-mpv .video-dock:fullscreen :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn) {
+  display: none;
 }
 #app.has-video.is-mpv .video-dock :is(video, .video-veil) {
   position: absolute;
-  inset: auto;
-  top: var(--mpv-top);
-  right: var(--mpv-right);
-  width: calc(100% - 2 * var(--mpv-right));
-  height: calc(100% - 2 * var(--mpv-top));
-  max-width: var(--mpv-stage-max-width);
+  inset: 0;
+  width: 100%;
+  height: 100%;
   max-height: none;
+  /* The dock clips this inner box at its padding edge, including the radius
+     reduced by the actual border width at the current zoom. */
   border-radius: 0;
 }
 #app.has-video.is-mpv .video-dock video {
@@ -1474,9 +1489,6 @@ html, body {
   border: 0;
   visibility: hidden;
   transition: none;
-}
-#app.has-video.is-mpv #view-host[data-mode="computer"] ~ .video-dock:not(:fullscreen) {
-  --mpv-stage-max-width: calc(var(--dock-height-limit) * var(--mpv-aspect));
 }
 /* Keep every visible button flush with its neighbor and the picture edges. */
 #app.has-video.is-mpv .video-dock:not(:fullscreen):has(.video-size-btn:not([hidden])) {
@@ -1489,10 +1501,10 @@ html, body {
   --mpv-fullscreen-slot: var(--mpv-button);
 }
 #app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn) {
-  top: var(--mpv-top);
-  right: var(--mpv-right);
+  top: 0;
+  right: 0;
   width: var(--mpv-button);
-  height: min(32px, (100% - 2 * var(--mpv-top)) / 2);
+  height: min(32px, 50%);
   min-width: 0;
   border-radius: 0;
   color: var(--text);
@@ -1501,10 +1513,10 @@ html, body {
   opacity: 1;
 }
 #app.has-video.is-mpv .video-dock .video-fullscreen-btn {
-  right: calc(var(--mpv-right) + var(--mpv-size-slot));
+  right: var(--mpv-size-slot);
 }
 #app.has-video.is-mpv .video-dock .video-commercial-btn {
-  right: calc(var(--mpv-right) + var(--mpv-size-slot) + var(--mpv-fullscreen-slot));
+  right: calc(var(--mpv-size-slot) + var(--mpv-fullscreen-slot));
 }
 #app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn) svg {
   max-width: 100%;

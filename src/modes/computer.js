@@ -11,7 +11,7 @@ import {
   bookPlaybackOptions, bookResumeIndex, computerOpenMessage, computerQueueState,
   isComputerShuffleScopeActive, makeComputerItem, onComputerShuffleChange,
   playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder,
-  runWithComputerScope, setComputerShuffle,
+  runWithComputerScope,
 } from '../lib/computer-play.js';
 import { normalizeComputerFavoritesOrder } from '../lib/computer-favorites-order.js';
 import { isCueFileName, matchCueTracks, parseCueSheet } from '../lib/cue-sheet.js';
@@ -388,8 +388,7 @@ export function renderComputer(host, {
     if (!entries.length) return;
     // The queue keeps the selected first entry when it shuffles the rest.
     const first = Math.floor(Math.random() * entries.length);
-    [entries[0], entries[first]] = [entries[first], entries[0]];
-    void playFrom(entries, 0, { shuffle: true }, shuffleAllScope());
+    void playFrom(entries, first, { shuffle: true }, shuffleAllScope());
   }
   const shuffleAll = button('Shuffle all', shuffleEverything, 'btn computer-shuffle-toggle');
   shuffleAll.setAttribute('aria-pressed', 'false');
@@ -1431,9 +1430,6 @@ export function renderComputer(host, {
     playError.textContent = '';
     const resolvedScope = scope ?? opts?.scope ?? null;
     try {
-      if (opts?.shuffle === true && play === playComputerEntries && !entries.some(isAudiobook)) {
-        setComputerShuffle(true);
-      }
       if (play === playComputerEntries) {
         const nextOpts = resolvedScope && !opts?.scope ? { ...opts, scope: resolvedScope } : opts;
         await play(entries, index, nextOpts);
@@ -2091,9 +2087,10 @@ export function renderComputer(host, {
             screen.entries,
             index,
             options,
-            type === 'songs'
-              ? { kind: 'all', key: 'all', label: 'All songs' }
-              : { kind: 'videos', key: 'videos', label: 'All videos' },
+            preferences.search.trim()
+              ? { kind: 'search', key: `search:${type}:${preferences.search}`, label: 'Search' }
+              : type === 'songs' ? { kind: 'all', key: 'all', label: 'All songs' }
+                : { kind: 'videos', key: 'videos', label: 'All videos' },
           ),
         });
       }

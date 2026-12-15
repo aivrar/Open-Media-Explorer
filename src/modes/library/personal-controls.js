@@ -4,6 +4,7 @@ import {
   playlistsLoaded, REFRESH_MODE_LABELS, REFRESH_MODES, refreshPlaylist, removePlaylist, renamePlaylist,
   suggestPlaylistName, updatePlaylistRefreshSettings,
 } from '../../lib/playlists.js';
+import { openFavoriteUrlDialog } from './favorite-url-dialog.js';
 import { askPlaylistName } from './playlist-name-dialog.js';
 import { moveFavoritesToNewIds, planTypeMoves, typeMoveMessage } from '../../lib/favorite-migration.js';
 import {
@@ -766,11 +767,15 @@ export function buildPersonalControls() {
   ui.favoritesRemoveAll = el('button', { className: 'btn', text: 'Remove all favorites', attrs: {
     type: 'button', title: 'Remove every favorite. You are asked first; a backup can be made in Settings > Storage.',
   }, on: { click: () => { favoritesMessage.textContent = removeAllFavoritesAsked().message; } } });
+  const addUrl = el('button', { className: 'btn', text: '+ Add URL',
+    attrs: { type: 'button', 'aria-haspopup': 'dialog' },
+    on: { click: () => openFavoriteUrlDialog(addUrl, personalFilters(), favoritesMessage) },
+  });
   ui.favoriteTitles = favoriteTitlesButton();
   const favoritesExport = buildExportControls(favoritesMessage);
   ui.favoritesExport = favoritesExport.button;
   ui.favoritesActions = el('div', { className: 'favorites-actions' },
-    ui.favoriteTitles, ui.favoritesRemoveAll,
+    addUrl, ui.favoriteTitles, ui.favoritesRemoveAll,
     el('div', { className: 'favorites-export' }, favoritesExport.format, ui.favoritesExport));
   // Favorites categories: a second row of chips (favorite-categories.js).
   buildFavoriteCategories();

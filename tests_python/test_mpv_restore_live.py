@@ -109,7 +109,7 @@ class MpvRestoreTest(unittest.TestCase):
             self.assertTrue(player.state()["paused"])
             self.assertAlmostEqual(player.state()["display_aspect"], 16 / 9)
             self.assertFalse(host.status()["visible"])
-            host.set_bounds(10, 10, 320, 180)
+            host.set_bounds(10, 10, 320, 180, corner_radius=10)
             wait_until(red_frame)
             # Exercise both explicit state changes and the system menu
             # restore, which remembers whether the form was maximized.
@@ -140,6 +140,9 @@ class MpvRestoreTest(unittest.TestCase):
                     self.assertEqual(form.WindowState, state)
                     wait_until(lambda: host.status()["visible"])
                     wait_until(red_frame)
+                    self.assertIsNotNone(host._panel.Region)
+                    self.assertFalse(host._panel.Region.IsVisible(0, 0))
+                    self.assertTrue(host._panel.Region.IsVisible(20, 0))
                     if not paused:
                         blue = frame.GetPixel(42, 42).B > 180
                         wait_until(lambda: red_frame() and (frame.GetPixel(42, 42).B > 180) != blue)

@@ -809,7 +809,9 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   assert.equal(controls().at(-1).body.width, 1920);
   assert.equal(controls().at(-1).body.top, 0);
   assert.equal(controls().at(-1).body.height, 1080);
-  assert.equal(controls().at(-1).body.controls_w, 32);
+  assert.equal(controls().at(-1).body.controls_w, undefined);
+  assert.equal(controls().at(-1).body.controls_h, undefined);
+  assert.equal(controls().at(-1).body.corner_radius, 0);
   assert.equal(controls().at(-1).body.visible, true);
 
   playerState = { ...playerState, eof: true, position: 1190 };

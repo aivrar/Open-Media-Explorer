@@ -16,9 +16,9 @@ import { isTabShown } from './top-tabs.js';
 import { chapterSteps, normalizeChapters } from '../modes/computer-chapters.js';
 import {
   cancelComputerAdvance, clearComputerQueue, setComputerQueue, computerOpenMessage, computerQueueState,
-  createComputerResume, describeComputerShuffleScope, resetComputerTrackFailures, isComputerFormatError, moveComputerQueue,
-  isComputerFolderRefusal, isComputerShuffle, onComputerShuffleChange, playNextComputerQueueEntry,
-  setComputerShuffle,
+  computerShuffleTitle, createComputerResume, cycleComputerShuffle, describeComputerShuffleScope,
+  isComputerFolderRefusal, isComputerFormatError, isComputerShuffle, moveComputerQueue,
+  onComputerShuffleChange, playNextComputerQueueEntry, resetComputerTrackFailures,
 } from './computer-play.js';
 import { onStationImagesChange } from './station-images.js';
 import { createPlaybackState } from './player-state.js';
@@ -889,7 +889,7 @@ function bindVideoPicture() {
       if (document.fullscreenElement || !app) return;
       const height = entry.borderBoxSize[0].blockSize;
       if (mpvLoadIsLive()) {
-        // Keep the whole Tuner slot and the last height while a menu hides the dock.
+        // Keep the whole frame and the last height while a menu hides the dock.
         const dockHeight = $('video-dock')?.getBoundingClientRect?.().height;
         if (dockHeight > 0) app.style?.setProperty?.('--video-height', `${dockHeight}px`);
         return;
@@ -1777,15 +1777,13 @@ function syncShuffleControl() {
   if (!button) return;
   button.hidden = !isComputerItem(currentItem) || Boolean(partPlayback)
     || currentItem._extra?.computer?.kind === 'Audiobook' || computerQueueState()?.bookKey != null;
-  const on = isComputerShuffle();
+  const on = !button.hidden && isComputerShuffle();
   const scope = on ? describeComputerShuffleScope() : { kind: '', label: '', shortLabel: '' };
   const scopeKind = scope.kind || '';
   const pillLabel = on
     ? (scope.kind === 'favorites' ? 'Favs' : scope.shortLabel)
     : '';
-  const title = on
-    ? (scope.label ? `Shuffle on: ${scope.label}` : 'Shuffle: On')
-    : 'Shuffle: Off';
+  const title = button.hidden ? 'Shuffle' : computerShuffleTitle();
   if (button.getAttribute('aria-pressed') !== String(on)) {
     button.setAttribute('aria-pressed', String(on));
   }
@@ -2677,7 +2675,7 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
       || videoStyle?.display === 'none') return hidden;
   // The hidden video tracks the actual picture inside the layout slot.
   const outer = dock.getBoundingClientRect?.();
-  const stage = video.getBoundingClientRect?.();
+  const picture = video.getBoundingClientRect?.();
   function clipped() {
     dock.toggleAttribute?.('data-mpv-clipped', true);
     return hidden;
@@ -2688,7 +2686,7 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
   const fits = (rect, left, top, right, bottom) => rect.left >= left - epsilon
     && rect.top >= top - epsilon && rect.left + rect.width <= right + epsilon
     && rect.top + rect.height <= bottom + epsilon;
-  if (!(outer?.width >= 2 && outer.height >= 2 && stage?.width >= 2 && stage.height >= 2)
+  if (!(outer?.width >= 2 && outer.height >= 2 && picture?.width >= 2 && picture.height >= 2)
       || !fits(outer, 0, 0, viewport_w, viewport_h)) return clipped();
   const fullscreen = globalThis.document?.fullscreenElement === dock;
   if (!fullscreen) {
@@ -2704,20 +2702,39 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
         clipsX ? x + parent.clientWidth : Infinity, clipsY ? y + parent.clientHeight : Infinity)) return clipped();
     }
   }
+  // Keep fractional CSS borders until native edge snapping. The absolutely
+  // positioned video normally already fills this box, so never inset it twice.
+  const border = side => {
+    if (fullscreen) return 0;
+    const fallback = side === 'Top' || side === 'Bottom' ? dock.clientTop : dock.clientLeft;
+    return parseFloat(style?.['border' + side + 'Width'] ?? style?.borderWidth ?? fallback) || 0;
+  };
+  const inset = border('Left');
+  const inner = {
+    left: outer.left + inset, top: outer.top + border('Top'),
+    width: outer.width - inset - border('Right'), height: outer.height - border('Top') - border('Bottom'),
+  };
+  const stage = picture.width === outer.width && picture.height === outer.height
+    && picture.left === outer.left && picture.top === outer.top ? inner : picture;
   const tuner = !fullscreen && mode === 'tuner';
   const rail = !fullscreen && mode === 'computer';
-  const dx = outer.width - stage.width;
-  const dy = outer.height - stage.height;
-  if (!fits(stage, outer.left, outer.top, outer.left + outer.width, outer.top + outer.height)
+  const dx = inner.width - stage.width;
+  const dy = inner.height - stage.height;
+  if (!fits(stage, inner.left, inner.top, inner.left + inner.width, inner.top + inner.height)
       || (!tuner && Math.abs(dy) > epsilon) || (!tuner && !rail && Math.abs(dx) > epsilon)
-      || Math.abs(stage.left - outer.left - (tuner ? dx / 2 : dx)) > epsilon
-      || Math.abs(stage.top - outer.top - dy / 2) > epsilon) return clipped();
-  const left = Math.max(0, outer.left, stage.left);
-  const top = Math.max(0, outer.top, stage.top);
-  const width = Math.min(viewport_w, outer.left + outer.width, stage.left + stage.width) - left;
-  const height = Math.min(viewport_h, outer.top + outer.height, stage.top + stage.height) - top;
+      || Math.abs(stage.left - inner.left - (tuner ? dx / 2 : dx)) > epsilon
+      || Math.abs(stage.top - inner.top - dy / 2) > epsilon) return clipped();
+  const left = Math.max(0, inner.left, stage.left);
+  const top = Math.max(0, inner.top, stage.top);
+  const width = Math.min(viewport_w, inner.left + inner.width, stage.left + stage.width) - left;
+  const height = Math.min(viewport_h, inner.top + inner.height, stage.top + stage.height) - top;
   if (!(width >= 2 && height >= 2)) return clipped();
+  const outerRadius = Math.min(outer.width / 2, outer.height / 2,
+    parseFloat(style?.borderTopLeftRadius || style?.borderRadius) || 0);
+  const corner_radius = fullscreen ? 0 : Math.max(0, outerRadius - inset);
   dock.toggleAttribute?.('data-mpv-clipped', false);
+  const bounds = { left, top, width, height, dpr, viewport_w, viewport_h, corner_radius, visible: true };
+  if (fullscreen) return bounds;
   // The buttons tile one opaque corner, with no dock visible between them.
   const buttons = Array.from(dock.querySelectorAll?.('.video-size-btn, .video-fullscreen-btn, .video-commercial-btn') || [])
     .filter(button => window.getComputedStyle?.(button)?.visibility !== 'hidden')
@@ -2736,7 +2753,7 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
     controls_w: left + width - Math.max(left, edge),
     controls_h: Math.min(top + height, stage.top + buttonHeight) - top,
   } : {};
-  return { left, top, width, height, dpr, viewport_w, viewport_h, ...corner, visible: true };
+  return { ...bounds, ...corner };
 }
 
 function pictureRatio(metadata) {
@@ -3932,7 +3949,7 @@ function bindControls() {
   unbindShuffleClick = null;
   if (elements.shuffle) {
     const shuffleBtn = elements.shuffle;
-    const onShuffleClick = () => setComputerShuffle(!isComputerShuffle());
+    const onShuffleClick = () => { if (!shuffleBtn.hidden) cycleComputerShuffle(); };
     shuffleBtn.addEventListener('click', onShuffleClick);
     unbindShuffleClick = () => shuffleBtn.removeEventListener('click', onShuffleClick);
   }

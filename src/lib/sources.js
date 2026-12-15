@@ -83,7 +83,7 @@ export const SOURCES = Object.freeze([
     id: 'owncast', displayName: 'Owncast', types: ['tv'],
     color: 'var(--source-owncast)', homepage: 'https://owncast.online/',
     description: 'Directory of independent self-hosted live video broadcasters.',
-    rightsNote: 'Independent broadcaster — see the source for rights and terms.',
+    rightsNote: 'Independent broadcaster \u2014 see the source for rights and terms.',
     capabilities: ['browse', 'search', 'live video', 'record', 'content ratings'],
   }),
 ]);
@@ -114,6 +114,7 @@ export function getSource(id) {
 
 export function getSourceLabel(id) {
   if (id === 'playlist') return 'My Playlists';
+  if (id === 'manual') return 'Custom URL';
   if (id === 'computer') return 'Computer';
   if (id === 'browser') return 'Browser';
   return getSource(id)?.displayName || (isRetiredSource(id) ? RETIRED_SOURCES[id].displayName : id);
@@ -140,7 +141,7 @@ const ADAPTER_LOADERS = Object.freeze({
 const adapterCache = new Map();
 
 export async function loadAdapter(id) {
-  if (id === 'playlist') return {}; // Imported channels already carry canonical URLs.
+  if (id === 'playlist' || id === 'manual') return {}; // User-added streams already carry canonical URLs.
   if (id === 'browser') return { resolveArtwork: resolveBrowserItemArtwork };
   if (adapterCache.has(id)) return adapterCache.get(id);
   if (isRetiredSource(id)) {

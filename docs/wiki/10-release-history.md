@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.63 (2026-12-15)
+
+**Favorites `+ Add URL`, 3-State Shuffle Cycling & Rounded MPV Dock Frame (Discussion #9):**
+Added **`+ Add URL`** in the Favorites toolbar to save any orphan `http://` or `https://` IPTV, radio, video, or audio stream directly into Favorites with auto-naming, smart type detection, category assignment, duplicate protection, and full playback/recording/backup support. Upgraded the player-bar Shuffle button to cycle **Current Scope (`Folder`/`Album`/`Artist`/`Playlist`) -> `All` -> `Off`** without restarting playback, and framed docked embedded MPV videos in rounded corners with the app's warm amber accent border via DPI-aware native WinForms region clipping (returning to edge-to-edge `0px` in fullscreen).
+[Release notes](../RELEASE_NOTES_0.2.63.md)
+
 ## v0.2.62 (2026-12-14)
 
 **Now Playing Options Overhaul & Punchier Audio-Reactive Artwork (Discussion #9):**

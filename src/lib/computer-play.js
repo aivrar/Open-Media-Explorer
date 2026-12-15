@@ -1,8 +1,10 @@
 import { normalizeChapters } from '../modes/computer-chapters.js';
 import {
-  audioLayout, bitrateText, computerBookKey, computerFileFormat, computerFileKind, computerItemId,
-  episodeTitle, fileName, formatDetails, isAudiobook, movieCodec, movieResolution, videoTitle,
+  audioLayout, bitrateText, computerAlbumKey, computerBookKey, computerFileFormat, computerFileKind,
+  computerFolderKeys, computerItemId, episodeTitle, fileName, formatDetails, isAudiobook, movieCodec,
+  movieResolution, musicOf, videoTitle, videosOf,
 } from './computer-catalog.js';
+import { computerLibrary } from './computer-library.js';
 import { loudnessFields } from './computer-levelling.js';
 import { cueTimingFields } from './cue-sheet.js';
 import { makeItem } from './item-model.js';
@@ -40,8 +42,9 @@ const SHUFFLE_SCOPE_SHORT_LABELS = Object.freeze({
   artist: 'Artist',
   favorites: 'Favorites',
   playlist: 'Playlist',
-  videos: 'Videos',
+  videos: 'All',
   genre: 'Genre',
+  search: 'Search',
   show: 'Show',
 });
 
@@ -54,6 +57,7 @@ const SHUFFLE_SCOPE_DEFAULT_LABELS = Object.freeze({
   playlist: 'Playlist',
   videos: 'All videos',
   genre: 'Genre',
+  search: 'Search',
   show: 'Show',
 });
 
@@ -74,7 +78,7 @@ function sameShuffleScope(a, b) {
 
 function notifyShuffleListeners() {
   for (const fn of [...shuffleListeners]) {
-    try { fn(shuffleMode); } catch (_) {}
+    try { fn(isComputerShuffle()); } catch (_) {}
   }
 }
 
@@ -85,7 +89,7 @@ export function describeComputerShuffleScope(selection = queue) {
 }
 
 export function isComputerShuffleScopeActive(scope) {
-  if (!shuffleMode) return false;
+  if (!isComputerShuffle()) return false;
   const target = normalizeShuffleScope(scope);
   const current = normalizeShuffleScope(queue?.scope);
   if (!target || !current) return false;
@@ -103,7 +107,9 @@ export function runWithComputerScope(scope, fn) {
 }
 
 export function isComputerShuffle() {
-  return shuffleMode;
+  const current = queue?.entries[queue.index];
+  // Audiobooks keep their order and leave the music preference available.
+  return current && queue.bookKey == null && !isAudiobook(current) ? queue.shuffled ?? shuffleMode : shuffleMode;
 }
 
 export function onComputerShuffleChange(fn) {
@@ -122,29 +128,132 @@ function shuffleOrder(entries, keepIndex, random = Math.random) {
   return order;
 }
 
+function playableLibraryEntries(library, kind) {
+  const offline = new Set((library.folders || []).filter(folder => folder.available === false).map(folder => folder.id));
+  const entries = kind === 'audio' ? musicOf(library.items) : videosOf(library.items);
+  return entries.filter(entry => !entry.error && !entry.missing && !entry.offline
+    && !offline.has(entry.folder) && !library.missingFiles?.has(entry.id));
+}
+
+// A queue started with Shuffle all has no saved origin. Offer the current
+// album or folder on the following cycle only if it narrows the selection.
+function localShuffleTarget(current, entries) {
+  if (current.kind === 'audio' && current.album) {
+    const key = computerAlbumKey(current);
+    const album = entries.filter(entry => computerAlbumKey(entry) === key);
+    if (album.length && album.length < entries.length) {
+      return { entries: album, scope: { kind: 'album', key: 'album:' + key, label: 'Album: ' + current.album } };
+    }
+  }
+  if (current.folder) {
+    const key = computerFolderKeys(current).at(-1);
+    const folder = entries.filter(entry => computerFolderKeys(entry).at(-1) === key);
+    if (folder.length && folder.length < entries.length) {
+      const name = current.rel?.split('/').at(-2);
+      return { entries: folder, scope: { kind: 'folder', key: 'folder:' + key, label: name ? 'Folder: ' + name : 'Folder' } };
+    }
+  }
+  return null;
+}
+
+// The bar also syncs on playback ticks. Only scan the library once per
+// selection and library snapshot, sharing the result with the click handler.
+let shufflePlan = null;
+function shuffleTarget() {
+  const current = queue?.entries[queue.index];
+  const kind = queue?.scope?.kind;
+  if (!kind || !['audio', 'video'].includes(current?.kind) || queue.bookKey != null || queue.tunerOrigin
+      || isAudiobook(current)) return null;
+  const all = kind === 'all' || kind === 'videos';
+  // A scoped queue turns on in place. An active All queue always turns off.
+  const shuffled = isComputerShuffle();
+  if (all ? shuffled : !shuffled) return null;
+  const library = computerLibrary.getComputerLibrary();
+  if (shufflePlan && shufflePlan.items === library.items && shufflePlan.folders === library.folders
+      && shufflePlan.missingFiles === library.missingFiles && shufflePlan.current === current) {
+    return shufflePlan.target;
+  }
+  const entries = playableLibraryEntries(library, current.kind);
+  let target = null;
+  if (all) {
+    if (entries.some(entry => entry.id === current.id)) target = localShuffleTarget(current, entries);
+  } else if (entries.length) {
+    target = { entries, scope: normalizeShuffleScope({ kind: current.kind === 'audio' ? 'all' : 'videos' }) };
+  }
+  shufflePlan = { items: library.items, folders: library.folders, missingFiles: library.missingFiles, current, target };
+  return target;
+}
+
+export function computerShuffleTitle() {
+  const scope = describeComputerShuffleScope();
+  const target = shuffleTarget();
+  if (!isComputerShuffle()) return 'Shuffle: Off (click to shuffle ' + (target?.scope.label || scope.label || 'queue') + ')';
+  const action = target ? 'shuffle all' : 'turn off';
+  return 'Shuffle: ' + (scope.label || 'On') + ' (click to ' + action + ')';
+}
+
+function orderedQueue(entries, current, matchCue = true) {
+  let index = entries.findIndex(entry => entry === current
+    || (current.playlistKey && entry.playlistKey === current.playlistKey));
+  if (index < 0) index = entries.findIndex(entry => entry.id === current.id && (!matchCue || entry.cueStart === current.cueStart));
+  // A song reached via All may be outside the origin. Let it finish, then
+  // continue at the start of the saved list, without adding it to the scope.
+  return index < 0
+    ? { entries: [current, ...entries], index: 0, outsideScope: true }
+    : { entries: [...entries], index, outsideScope: false };
+}
+
+export function cycleComputerShuffle({ random = Math.random } = {}) {
+  const target = shuffleTarget();
+  const shuffled = isComputerShuffle();
+  if (!target) return setComputerShuffle(!shuffled, { random });
+
+  const current = queue.entries[queue.index];
+  if (shuffled) {
+    queue.shuffleOrigin = { scope: queue.scope, entries: queue.originalEntries || queue.entries };
+  }
+  // Keep the playing CUE slice, even when the library's entry is the whole file.
+  const ordered = orderedQueue(target.entries, current, false);
+  ordered.entries[ordered.index] = current;
+  queue.scope = target.scope;
+  queue.originalEntries = target.entries;
+  queue.outsideScope = ordered.outsideScope;
+  queue.entries = shuffleOrder(ordered.entries, ordered.index, random);
+  queue.index = 0;
+  queue.shuffled = true;
+  shuffleMode = true;
+  shufflePlan = null;
+  notifyShuffleListeners();
+  emit('computer-queue-change', queue);
+  return true;
+}
+
 export function setComputerShuffle(enabled, { random = Math.random } = {}) {
   const next = Boolean(enabled);
-  const changed = shuffleMode !== next;
+  const wasOn = isComputerShuffle();
   shuffleMode = next;
   let queueUpdated = false;
-  if (queue && queue.entries.length > 1 && queue.bookKey == null) {
+  if (queue?.entries.length && queue.bookKey == null) {
     if (next && !queue.shuffled && !queue.entries.some(isAudiobook)) {
       queue.originalEntries ||= [...queue.entries];
       queue.entries = shuffleOrder(queue.entries, queue.index, random);
       queue.index = 0;
       queue.shuffled = true;
       queueUpdated = true;
-    } else if (!next && queue.shuffled && queue.originalEntries?.length) {
+    } else if (!next && queue.shuffled) {
       const current = queue.entries[queue.index];
-      queue.entries = [...queue.originalEntries];
-      const restored = queue.entries.findIndex((entry) => entry === current
-        || (current?.playlistKey && entry.playlistKey === current.playlistKey));
-      queue.index = restored >= 0 ? restored : 0;
+      if (queue.shuffleOrigin) {
+        queue.scope = queue.shuffleOrigin.scope;
+        queue.originalEntries = queue.shuffleOrigin.entries;
+        delete queue.shuffleOrigin;
+      }
+      if (queue.originalEntries?.length) Object.assign(queue, orderedQueue(queue.originalEntries, current));
       queue.shuffled = false;
       queueUpdated = true;
     }
   }
-  if (changed) notifyShuffleListeners();
+  if (queueUpdated) shufflePlan = null;
+  if (wasOn !== isComputerShuffle()) notifyShuffleListeners();
   if (queueUpdated) emit('computer-queue-change', queue);
   return shuffleMode;
 }
@@ -558,12 +667,35 @@ export function cancelComputerAdvance() {
 
 export function setComputerQueue(next) {
   cancelComputerAdvance();
+  const wasOn = isComputerShuffle();
   const prevScope = queue?.scope ?? null;
   const prevShuffled = Boolean(queue?.shuffled);
-  if (next) next.scope = normalizeShuffleScope(next.scope);
+  if (next) {
+    const advance = next.advanceFrom;
+    delete next.advanceFrom;
+    if (advance && queue === advance.queue && queue.entries !== advance.entries) {
+      // A pending open may complete after the user changes Shuffle. Keep the
+      // completed selection and use the latest queue order for its neighbors.
+      const selected = next.entries[next.index];
+      const entries = queue.outsideScope ? queue.entries.slice(1) : queue.entries;
+      delete next.shuffleOrigin;
+      Object.assign(next, queue, orderedQueue(entries, selected));
+    }
+    next.scope = normalizeShuffleScope(next.scope);
+    // Drop a temporary outside song once playback reaches the restored scope.
+    if (next.outsideScope && next.index > 0) {
+      next.outsideScope = false;
+      next.entries = next.entries.slice(1);
+      next.index--;
+    }
+  }
   queue = next;
+  shufflePlan = null;
   const nextScope = queue?.scope ?? null;
-  if (!sameShuffleScope(prevScope, nextScope) && (shuffleMode || prevShuffled || Boolean(queue?.shuffled))) {
+  const current = queue?.entries[queue.index];
+  if (nextScope && current && typeof queue.shuffled === 'boolean' && queue.bookKey == null
+      && !queue.tunerOrigin && !isAudiobook(current)) shuffleMode = queue.shuffled;
+  if (wasOn !== isComputerShuffle() || (!sameShuffleScope(prevScope, nextScope) && (isComputerShuffle() || prevShuffled))) {
     notifyShuffleListeners();
   }
 }
@@ -579,7 +711,7 @@ export function computerQueueState() {
 export function reconcileComputerQueueEntries(entriesById) {
   if (!queue || !entriesById?.size) return false;
   let changed = false;
-  for (const list of [queue.entries, queue.originalEntries]) {
+  for (const list of [queue.entries, queue.originalEntries, queue.shuffleOrigin?.entries]) {
     if (!list) continue;
     for (const [index, entry] of list.entries()) {
       const latest = entry?.id ? entriesById.get(entry.id) : null;
@@ -604,7 +736,7 @@ export function reconcileComputerQueueEntries(entriesById) {
 export function moveComputerQueueEntries(moves, entriesById) {
   const destinations = applyComputerMoves(moves, entriesById);
   if (queue) {
-    for (const list of [queue.entries, queue.originalEntries]) {
+    for (const list of [queue.entries, queue.originalEntries, queue.shuffleOrigin?.entries]) {
       if (!list) continue;
       for (const [index, entry] of list.entries()) {
         const id = destinations.get(entry.id);
@@ -723,7 +855,8 @@ export function playNextComputerQueueEntry(selection, navigation, prepared) {
       prepared = undefined;
       continue;
     }
-    return Promise.resolve(playQueuedEntry({ ...selection, index, failures: 0 }, { automatic, prepared, navigation }));
+    const advanceFrom = selection === queue ? { queue, entries: queue.entries } : selection.advanceFrom;
+    return Promise.resolve(playQueuedEntry({ ...selection, index, failures: 0, advanceFrom }, { automatic, prepared, navigation }));
   }
 }
 
