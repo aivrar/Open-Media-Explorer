@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 import worldmedia_packs as packs
 import worldmedia_server as server
+from tests_python.test_artwork_icons import JPEG_1X1
 from tests_python.test_backup import BackupTestCase, favorite
 from tests_python.test_station_images import gif, png
 from worldmedia_playlists import PlaylistStore
@@ -124,6 +125,247 @@ class PackTests(BackupTestCase):
             self.assertTrue(first['needs_url'] and second['needs_url'])
             self.assertEqual(first['artwork_url'], rows[0]['artwork_url'])
             self.assertEqual(out.read(first['image']), png())
+
+    def test_public_pack_with_mixed_iptv_playlists_and_binary_art(self):
+        names = ['WEB RADIO', 'PLEX', 'XUMO', 'AFTERMATH', 'VIZIO', 'LIVE SPORTS', 'TCL', 'TUBI',
+                 'LG', 'VIDA', 'PLUTO - VOD', 'PLUTO - LIVE', 'ROKU', 'AMAZON FIRE']
+        pairs = [
+            'signed=1', 'auth=0', 'sid=12', 'code=us', 'key=hd', 'user=tv', 'auth=true', 'signed=false',
+            'user=guest', 'user=anonymous', 'account=pluto', 'account=plex', 'account=sports', 'key=live',
+            'token=null', 'pass=test', 'user=stream', 'sid=1080', 'pass=none', 'hash=1234', 'token=test',
+            'user=demo', 'user=test', 'key=test', 'pass=1234', 'auth=1', 'signed=true', 'sid=0',
+            'token=version', 'token=categories', 'token=favorites', 'token=playlists', 'token=images',
+            'token=stream_url', 'token=needs_url', 'token=worldmedia-pack', 'token=EXTINF', 'token=EXTM3U',
+            'token=copiedSampleKey', 'token=' + JWT,
+        ]
+        base = 'https://cdn.example.org/'
+        withheld = [base + 'watch?' + pair for pair in pairs]
+        withheld += [base + path for path in (
+            'token/v1/live.m3u8', 'live/roku/us/1080.m3u8', 'live/pluto/live/720.m3u8',
+            'v1/channels/1234.m3u8', 'live/sports/stream/555.m3u8', 'movie/pluto/en/5678.mp4',
+            'live/test/hd/1.m3u8', 'watch?quality=%3Cbad%3E',
+            'watch?next=http%3A%2F%2F192.168.1.5%2Flive.m3u8')]
+        # The playlist parser drops private IPs before the pack filter sees them.
+        local = 'http://192.168.1.5/live.m3u8'
+        public = []
+        ids = []
+        for i, name in enumerate(names):
+            url = f'{base}live/{i}/index.m3u8'
+            public.append(url)
+            text = (f'#EXTM3U\n#EXTINF:-1 tvg-logo="relative.png" group-title="live sports" '
+                    f'tvg-country="us" tvg-language="en",{name} tv hd 1080\n{url}\n')
+            for j, address in enumerate(withheld[i::len(names)]):
+                text += f'#EXTINF:-1,Private {j}\n{address}\n'
+            if not i:
+                text += f'#EXTINF:-1,Local\n{local}\n'
+            ids.append(self.save_list(name, text, f'list{i}.m3u8')['id'])
+
+        plex = 'https://epg.provider.plex.tv/library/parts/123?X-Plex-Token=testOnlyAccessToken1'
+        categories = ['test', 'live', 'sports', 'stream', 'channels', 'guest', 'anonymous', 'pluto', 'roku']
+        rows = [favorite(id='tv:plex', type='tv', title='plex live sports', custom_name='test tv', delivery='live',
+                         playlist_name='PLEX', stream_url=plex, artwork_url=base + 'plex/hd.png', categories=categories),
+                favorite(id='radio:roku', title='roku us radio', custom_name='pluto', playlist_name='WEB RADIO',
+                         stream_url=base + 'stream', artwork_url=base + 'live/roku.jpg', categories=categories)]
+        pictures = [png(7, 7), JPEG_1X1]
+        for row, data in zip(rows, pictures):
+            self.images.save(row['title'], data, station_id=row['id'])
+        description = 'TEST PACK DESCRIPTINO'
+        result = self.export(name='TEST PACK', description=description, categories=categories, favorites=rows,
+                             playlist_ids=ids, include_tokens=False)
+        self.assertEqual(result['summary'], dict(playlists=len(names), favorites=2, categories=len(categories),
+                                                 images=2, placeholders=1))
+        self.assertEqual(result['omitted_logos'], len(names))
+        self.assertEqual(result['omitted_streams'], len(withheld) + 1)
+        with zipfile.ZipFile(result['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+            self.assertEqual((doc['name'], doc['description'], doc['categories']), ('TEST PACK', description, categories))
+            self.assertCountEqual([p['name'] for p in doc['playlists']], names)
+            for desc in doc['playlists']:
+                playlist_text = out.read(desc['file']).decode()
+                self.assertIn(public[names.index(desc['name'])], playlist_text)
+                self.assertIn(desc['name'] + ' tv hd 1080', playlist_text)
+                self.assertNotIn('relative.png', playlist_text)
+            self.assertTrue(doc['favorites'][0]['needs_url'])
+            for saved, row, data in zip(doc['favorites'], rows, pictures):
+                for field in ('id', 'title', 'custom_name', 'categories', 'playlist_name', 'artwork_url'):
+                    self.assertEqual(saved[field], row[field])
+                self.assertEqual(out.read(saved['image']), data)
+            bundle = b'\n'.join(n.encode() + b'\n' + out.read(n) for n in out.namelist())
+            for marker in [*withheld, *pairs, local, plex, 'X-Plex-Token', 'testOnlyAccessToken1', 'copiedSampleKey', JWT]:
+                self.assertNotIn(marker.encode(), bundle)
+
+    def test_omissions_do_not_blacklist_public_selectors_or_nested_backups(self):
+        radio = 'https://radio.example.org:8000/stream?sid=12'
+        account = 'https://takeoff.jetstre.am/?account=RadioSampleToken&country_code=us'
+        thumbnail = self.REAL_PUBLIC_ART[2]
+        rows = [favorite(id=f'selector:{i}', stream_url=url + '&sig=s42', backup_urls=[url])
+                for i, url in enumerate((radio, account, thumbnail))]
+        rows += [favorite(id='other-host', stream_url='https://cdn.example.org/a?sid=12&account=RadioSampleToken',
+                          backup_urls=[radio, account]),
+                 favorite(id='nested', stream_url='https://cdn.example.org/b?token=test&next=' + quote(account, safe=''),
+                          backup_urls=[account])]
+        with zipfile.ZipFile(self.export(favorites=rows)['path']) as out:
+            one, two, three, other, nested = json.loads(out.read('pack.json'))['favorites']
+            self.assertEqual([row['stream_url'] for row in (one, two, three, other, nested)],
+                             [radio, account, thumbnail, radio, account])
+            self.assertEqual(other['backup_urls'], [account])
+        policy = packs._PackFilter()
+        for url in (radio, account, thumbnail):
+            self.assertFalse(policy.address(url + '&sig=s42'))
+        self.assertFalse(any(marker in policy.private_values for marker in (
+            'sid=12', 'account=RadioSampleToken', 'RadioSampleToken', thumbnail.split('&')[0].split('?')[1])))
+        policy = packs._PackFilter()
+        for value in ('relative.png', 'http://192.168.1.5/live.m3u8', 'https://cdn.example.org/a?q=%3Cbad%3E',
+                      'https://cdn.example.org/a?next=http%3A%2F%2Flocalhost%2Fstream'):
+            self.assertFalse(policy.address(value))
+        self.assertFalse(policy.private_values)
+
+    def test_fast_provider_identifiers_survive_cross_playlist_collisions(self):
+        device = '6c2d1028-30d3-11ef-9cf5-e9ddff8ff496'
+        channel = '6a1610bebdf296985fd95603'
+        cache = 'f2b073e495322d52deec159c8bdcaf20'
+        plex = ('https://epg.provider.plex.tv/library/parts/' + channel + '-6785867ad3749c9bdd4d2ed1/')
+        pluto = ('https://service-stitcher.clusters.pluto.tv/v2/stitch/hls/channel/' + channel
+                 + '/master.m3u8?appName=web&appVersion=1&deviceId=' + device + '&serverSideAds=false')
+        news = 'https://cdn.example.org/'
+        public_news = news + 'live/FoxNews24/index.m3u8?channel_id=' + channel
+        # Some rows use repo fixtures from real feeds, while the signed variants
+        # and example.org endpoints use synthetic credentials and selectors.
+        rows = [
+            ('WEB RADIO', 'https://radio.example.org:8000/stream?sid=12&aw_0_1st.playerid=~PLAYER_ID~', '&sig=xyz'),
+            ('PLEX', plex + '?channel_id=' + channel, '&X-Plex-Token=AbCdEfGh1234567890XY'),
+            ('XUMO', 'https://xumo-drct-ch812-n4996.fast.nbcuni.com/live/master.m3u8?ads.device_id=' + device,
+             '&hdnts=exp%3D1835898688~hmac%3DxumoSignatureSample'),
+            ('AFTERMATH', news + 'aftermath.m3u8?monkey=xyz', '&key=xyz&key=' + channel),
+            ('VIZIO', news + 'vizio.m3u8?appBundle=com.vizio.smartcast&device_id=' + device, '&session_id=' + device),
+            ('LIVE SPORTS', public_news, '&sig=sportsSignatureSample'),
+            ('TCL', news + 'tcl.m3u8?channel_id=' + channel, '&wmsAuthSign=c2VydmVyX3RpbWU9MTIvMDEvMjAyNg'),
+            ('TUBI', 'https://aegis-cloudfront-1.tubi.video/a53514a7-f2aa-4d34-802e-c2b5594fc0d7/playlist.m3u8'
+             '?device_id=' + device, '&token=tubiAccessTokenSample'),
+            ('LG', news + 'lg.m3u8?device_id=' + cache, '&key=' + cache),
+            ('VIDA', 'https://vidaa.kableone.com/hls/live/2111218/YrfMusic/1.m3u8?country=us', '&sig=vidaSignatureSample'),
+            ('PLUTO - VOD', pluto + '&partnerName=PlutoTVStreamingWeb', '&jwt=' + JWT),
+            ('PLUTO - LIVE', pluto, '&sid=' + device),
+            ('ROKU', news + 'roku.m3u8?clientModel=AmazonFireTVStick&device_id=' + device, '&sig=rokuSignatureSample'),
+            ('AMAZON FIRE', news + 'fire.m3u8?clientModel=FireTVStick4K', '&expires=1835898688&sig=fireSignatureSample'),
+        ]
+        titles = ['FoxNews24', 'PlutoTV24', 'PlutoTVStreamingWeb', 'AmazonFireTVStick', 'LiveSportsNetwork',
+                  'CBSNews24', 'OneChampionship1', 'SportsNetwork247', 'com.pluto.android.tv', 'FireTVStick4K']
+        blocked = [url + query for _, url, query in rows]
+        xtream = [news + f'live/{title}/hd/1080.m3u8' for title in titles]
+        ids = []
+        for i, (name, url, _) in enumerate(rows):
+            title = titles[i % len(titles)]
+            logo = news + f'logos/{(channel, device, cache, title)[i % 4]}.png'
+            text = (f'#EXTM3U\n#WORLDMEDIA-BACKUP:{url}\n#EXTINF:-1 tvg-logo="{logo}" group-title="{title}",Born public\n'
+                    f'{blocked[i]}\n#EXTINF:-1,{title}\n{news}stream/{i}/index.m3u8\n')
+            if i == 3:
+                text += f'#EXTINF:-1,key=xyz2\n{news}second.m3u8\n'
+            if i == 5:
+                text += ''.join(f'#EXTINF:-1,Withheld\n{address}\n' for address in xtream)
+            ids.append(self.save_list(name, text, f'fast{i}.m3u8')['id'])
+        # A playlist's manifest name can also collide with an omitted path value.
+        ids.append(self.save_list('FoxNews24', filename='fox.m3u8')['id'])
+        result = self.export(name='TEST PACK', description='TEST PACK DESCRIPTINO', playlist_ids=ids,
+                             include_favorites=True, include_images=True, include_tokens=False)
+        self.assertEqual((result['omitted_streams'], result['promoted_backups']), (len(xtream), len(rows)))
+        with zipfile.ZipFile(result['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+            self.assertCountEqual([p['name'] for p in doc['playlists']], [name for name, _, _ in rows] + ['FoxNews24'])
+            exported = {p['name']: out.read(p['file']).decode() for p in doc['playlists']}
+            for i, (name, url, _) in enumerate(rows):
+                title = titles[i % len(titles)]
+                with self.subTest(playlist=name):
+                    self.assertIn('\n' + url + '\n', exported[name])
+                    self.assertIn(',' + title + '\n', exported[name])
+                    self.assertIn(f'group-title="{title}"', exported[name])
+                    self.assertIn(f'/logos/{(channel, device, cache, title)[i % 4]}.png', exported[name])
+            bundle = '\n'.join(exported.values())
+            self.assertIn(',key=xyz2\n', exported['AFTERMATH'])
+            for marker in blocked + xtream + [JWT, 'X-Plex-Token=', 'hdnts=', 'wmsAuthSign=', 'sig=', 'session_id=',
+                                             'sid=' + device, '&key=' + channel, '&key=' + cache]:
+                self.assertNotIn(marker, bundle)
+
+    def test_binary_art_with_empty_jwt_segments_is_preserved(self):
+        comment = b'ordinary image comment eyJ.. eyJabcdefgh...'
+        picture = JPEG_1X1[:2] + b'\xff\xfe' + (len(comment) + 2).to_bytes(2, 'big') + comment + JPEG_1X1[2:]
+        self.images.save('One', picture, station_id=self.row['id'])
+        with zipfile.ZipFile(self.export(favorites=[self.row])['path']) as out:
+            row, = json.loads(out.read('pack.json'))['favorites']
+            self.assertEqual(out.read(row['image']), picture)
+
+    def test_promoted_playlist_station_scrubs_its_own_short_credential(self):
+        text = ('#EXTM3U\n#WORLDMEDIA-BACKUP:https://example.org/radio\n'
+                '#EXTINF:-1 group-title="xyz" tvg-logo="https://images.example.org/xyz.png",Station xyz\n'
+                'https://example.org/main?sig=xyz\n'
+                '#EXTINF:-1,Edited p42\nhttps://example.org/edited?sig=p42\n')
+        self.save_list(text=text)
+        edited_id = self.store.list()[0]['items'][1]['id']
+        edits = {'version': 1, 'stations': {edited_id: {'main': 'https://example.org/replacement'}}}
+        self.write_profile([], **{'worldmedia.stationstreams.v1': json.dumps(edits)})
+        result = self.export()
+        self.assertEqual(result['promoted_backups'], 1)
+        with zipfile.ZipFile(result['path']) as out:
+            desc, = json.loads(out.read('pack.json'))['playlists']
+            m3u = out.read(desc['file']).decode()
+            self.assertIn('https://example.org/radio', m3u)
+            self.assertIn('https://example.org/replacement', m3u)
+            self.assertNotIn('xyz', m3u)
+            self.assertNotIn('p42', m3u)
+
+    def test_short_secret_is_local_and_real_secret_scrubs_other_favorites(self):
+        secret = 'OriginalProviderAccessToken'
+        fields = dict(title='Station xyz', custom_name='xyz', playlist_name='xyz', categories=['xyz', 'Music'],
+                      artwork_url='https://example.org/xyz.png')
+        rows = [favorite(id='one:xyz', stream_url='https://example.org/a?sig=xyz', **fields),
+                favorite(id='two:xyz', **fields),
+                favorite(id='three:' + secret, title=secret, custom_name=secret, categories=[secret], playlist_name=secret,
+                         artwork_url='https://example.org/' + secret + '.png')]
+        self.save_list(text=self.stream + '#EXTINF:-1,Hidden\nhttps://example.org/a?token=' + secret + '\n')
+        result = self.export(favorites=rows, name=secret, description=secret, categories=['xyz', secret])
+        self.assertNotIn('xyz', result['withheld_names'] + result['placeholder_names'])
+        with zipfile.ZipFile(result['path']) as out:
+            raw = out.read('pack.json')
+            self.assertNotIn(secret.encode(), raw)
+            doc = json.loads(raw)
+            self.assertEqual((doc['name'], doc['description'], doc['categories']), ('Media Pack', '', ['xyz']))
+            one, two, three = doc['favorites']
+            self.assertNotIn('xyz', json.dumps(one))
+            self.assertEqual(one['categories'], ['Music'])
+            for field, value in fields.items():
+                self.assertEqual(two[field], value)
+            self.assertEqual(three['title'], 'Untitled')
+
+    def test_publication_guard_rejects_real_signatures_in_images_and_playlist_text(self):
+        signed = 'https://example.org/live?sig=xyz'
+        plex = 'https://example.org/part?X-Plex-Token=testOnlyAccessToken1'
+        path = 'https://example.org/live/subscriber/passwordSample/420.ts'
+        selector = '6a1610bebdf296985fd95603'
+        urls = [signed, plex, path, 'https://example.org/a?apikey=rotating%26access',
+                'https://example.org/a?token=' + MIXED48, 'https://user:pw@example.org/a',
+                'https://example.org/a?hdnea=exp%3D123~hmac%3DqueryHmacExample',
+                'https://example.org/a?next=' + quote('https://nested.example.org/a?sig=s42', safe=''),
+                'https://example.org/hdnts=exp=999~hmac=privateHmacExample/live.m3u8',
+                'https://example.org/a?key=' + selector]
+        rows = [self.row] + [favorite(id=f'hidden{i}', stream_url=url) for i, url in enumerate(urls)]
+        self.images.save('One', png(), station_id=self.row['id'])
+        session = 'local-test-session'
+        unsigned = 'eyJhbGciOiJub25lIn0.e30.'
+        encrypted = 'eyJhbGciOiJkaXIiLCJlbmMiOiJBMTI4R0NNIn0..aW5pdGlhbC12ZWN0.Y2lwaGVydGV4dA.dGFnLXRhZy10YWc'
+        for marker in (session, '%6c' + session[1:], signed, quote(signed, safe=''), 'sig=xyz', 'sig%3dxyz',
+                       'key=' + selector, plex, 'X-Plex-Token=testOnlyAccessToken1',
+                       'testOnlyAccessToken1', 'passwordSample', 'rotating&access', 'rotating%26access', MIXED48,
+                       'user:pw', 'privateHmacExample', 'queryHmacExample', 'sig=s42', JWT, unsigned, encrypted,
+                       'ghp_' + 'A' * 24):
+            with self.subTest(marker=marker), patch.object(
+                    self.images, 'read', return_value=(png() + marker.encode(), 'image/png', '.png')):
+                with self.assertRaisesRegex(ValueError, 'session token'):
+                    packs.export_pack({'name': 'Guard', 'favorites': rows}, self.paths, self.store, self.images,
+                                      token=session)
+        self.save_list(text=self.stream.replace(',One', ',One ' + MIXED48))
+        with self.assertRaisesRegex(ValueError, 'session token'):
+            self.export(favorites=rows)
+        self.assertEqual(self.download_files(), [])
 
     def test_placeholder_guards_copied_tokens_in_metadata_and_picture_bytes(self):
         token = 'copiedSampleKey'

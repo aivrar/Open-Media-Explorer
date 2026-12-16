@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.65. Learn to install the app, browse ten public sources,
+It covers version 0.2.66. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,13 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.65
+## New in 0.2.16 to 0.2.66
+
+- **Media Pack Export Secret-Guard Hardening (v0.2.66):**
+  Fixes false-positive `Pack contains a private session token.` failures on
+  public multi-playlist IPTV/radio Media Pack exports while keeping strict
+  protection against real session-token, signed-URL, credential-pair, and JWT
+  leaks.
 
 - **Media Pack Placeholder Channels & One-Click Playlist Matcher (v0.2.65):**
   Public Media Pack exports keep curated token-protected channels, categories,

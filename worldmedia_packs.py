@@ -18,7 +18,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event
-from urllib.parse import quote, unquote, unquote_plus, urlsplit
+from urllib.parse import unquote, unquote_plus, unquote_to_bytes, urlsplit
 
 from worldmedia_backup import (
     FAVORITE_GROUPS_KEY, MAX_PROFILE_FILE_BYTES, SOURCE_NAMES, BackupError, _check_state_folder, _clean_text, _destination,
@@ -65,15 +65,15 @@ _CREDENTIAL_KEYS = set((
 # Public stream, picture and ad selectors observed in portable feeds.
 _PUBLIC_QUERY_KEYS = frozenset((
     'format codec type channel ch stream station quality bitrate br lang language region country profile mount '
-    'app app_domain app_name app_version artist audio audio_only auto banner bandwidth direct '
-    'brand cachebuster callsign captions category cb cc channel_id channels ch_id client client_time '
+    'app app_bundle app_domain app_name app_version artist audio audio_only auto banner bandwidth direct '
+    'brand cachebuster callsign captions category cb cc channel_id channels ch_id client client_model client_time '
     'color content content_rating content_type coppa crop dai_ah dash device device_dnt device_id '
     'device_lat device_lon device_make device_model device_type device_version dist dnt dpr dvr embed_partner '
     'epg ext f feed file fit fm fps freq gdpr geo genre group guide h hd height hls i icy icy_metadata id '
     'imafw_csid imafw_description_url imafw_fw_app_bundle imafw_fw_did imafw_fw_h_referer imafw_fw_is_lat '
     'imafw_fw_us_privacy imafw_fw_vcid2 imafw_is_lat include_device_ua include_extended_events index is_lat '
     'ixlib kbps l limit list live ll locale logo lowlatency m manifest market master media mode '
-    'mp mp3 mp4 m3u8 name network next ogg opus output page partner platform player playlist playlist_id poster '
+    'mp mp3 mp4 m3u8 name network next ogg opus output page partner partner_name platform player playlist playlist_id poster '
     'profile_floor profile_limit program proto protocol provider q r radio rate raw rdid rect redirect '
     'redirect_uri ref rel res resolution rev samsung_app_domain samsung_app_name scale sd server_side_ads '
     'service size slug sort source src station_id stream_id studio_id sub subcat subtitle tag tags terminate '
@@ -119,11 +119,21 @@ _MACRO = re.compile(r'(?:tifa:)?(?:\{\{?[A-Za-z0-9_.]{1,64}\}\}?|\[[A-Za-z0-9_]{
 _ANY_MACRO = re.compile(r'\{\{?[A-Za-z0-9_.]{1,64}\}\}?|\[[A-Za-z0-9_.]{1,64}\]|\$\{?[A-Za-z_][A-Za-z0-9_]{0,63}\}?'
                         r'|~[A-Za-z0-9_]{1,64}~')
 _SESSION_MACROS = re.compile(r'(?:\{(?:uuid|psid)\}|\[(?:uuid|psid)\]|\$(?:uuid|psid)|\$\{(?:uuid|psid)\})', re.I)
-_JWT = re.compile(r'eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*')
-_SECRET_VALUE = re.compile(
-    r'(?<![A-Za-z0-9])(?:(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|gh[pousr]_[A-Za-z0-9]{20,}|'
+_JWT_SEGMENT = r'[A-Za-z0-9_-]'
+_JWT_BODY = (rf'\.(?:{_JWT_SEGMENT}*\.{_JWT_SEGMENT}{{8,}}\.{_JWT_SEGMENT}{{3,}}\.{_JWT_SEGMENT}{{8,}}'
+             rf'|{_JWT_SEGMENT}{{3,}}\.{_JWT_SEGMENT}*)')
+_JWT = re.compile(r'eyJ' + _JWT_SEGMENT + r'{3,}' + _JWT_BODY)
+_SECRET_PATTERN = (
+    r'(?:(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|gh[pousr]_[A-Za-z0-9]{20,}|'
     r'(?:sk_live_|rk_live_|glpat-|xox[baprs]-)[A-Za-z0-9_-]{12,})'
 )
+_SECRET_VALUE = re.compile(r'(?<![A-Za-z0-9])' + _SECRET_PATTERN)
+# Require room for the JOSE algorithm header when scanning arbitrary binary data.
+# The final JWS segment can be empty for an unsecured JWT.
+_SECRET_BYTES = re.compile(('eyJ' + _JWT_SEGMENT + r'{15,}' + _JWT_BODY + '|' + _SECRET_PATTERN).encode())
+_ASSIGNMENT_START = re.compile(r'[A-Za-z0-9_.%-]+=')
+_ASSIGNMENT_LEFT = r'(?<![A-Za-z0-9_.%-])'
+_ASSIGNMENT_RIGHT = r'(?![A-Za-z0-9_.%+-])'
 _EMBEDDED_ADDRESS = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*:/|(?<![\w.-])(?:file|data|javascript|vbscript|blob):|//', re.I)
 _IPV4_SYNTAX = re.compile(r'(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*', re.I)
 _NESTED_ADDRESS_KEYS = frozenset(('url', 'next', 'redirect', 'redirect_uri', 'src'))
@@ -399,11 +409,19 @@ def _stream_token_pair(pair, problem):
     return _stream_token_key(key)
 
 
+def _query_context(parsed, path):
+    host = (parsed.hostname or '').rstrip('.').lower()
+    try:
+        shoutcast = parsed.port is not None and re.fullmatch(r'/*(?:stream/?|;)?', path, re.I)
+    except ValueError:
+        shoutcast = False
+    return dict(host=host, shoutcast=shoutcast)
+
+
 def _parameters_problem(url, depth=0, *, include_tokens=False, placeholder=False, xtream=False):
     parsed = urlsplit(url)
-    host = parsed.hostname.rstrip('.').lower()
     path = unquote(parsed.path)
-    shoutcast = parsed.port is not None and re.fullmatch(r'/*(?:stream/?|;)?', path, re.I)
+    context = _query_context(parsed, path)
     for pair in re.split(r'[&;]', parsed.query) if parsed.query else ():
         if include_tokens:
             _, _, value = pair.partition('=')
@@ -411,7 +429,7 @@ def _parameters_problem(url, depth=0, *, include_tokens=False, placeholder=False
             if (_unsafe_token_component(pair)
                     or ('/' in decoded_value and _private_nested_host(decoded_value))):
                 return 'unsafe_value'
-        problem = _parameter_problem(pair, depth, host=host, shoutcast=shoutcast)
+        problem = _parameter_problem(pair, depth, **context)
         if problem and not ((placeholder and _placeholder_token_pair(pair, problem))
                             or (include_tokens and _stream_token_pair(pair, problem))):
             return problem
@@ -481,7 +499,7 @@ def _list(value, limit, label):
     return value
 
 
-def _text(value, limit, policy=None):
+def _text(value, limit, policy=None, *, secrets=()):
     if isinstance(value, str):
         # Display names occasionally contain a pasted playlist or file URL.
         def replace(match):
@@ -490,6 +508,7 @@ def _text(value, limit, policy=None):
                 problem = _parameters_problem(url)
             if problem and policy is not None:
                 policy.withhold(problem)
+                policy.record_secrets(match[0], problem)
                 return '[withheld]'
             return '[private address]' if problem else url
 
@@ -497,6 +516,8 @@ def _text(value, limit, policy=None):
         value = _JWT.sub('[withheld]', value)
         value = _EMAIL.sub('[withheld]', value)
         value = _SECRET_VALUE.sub('[withheld]', value)
+        if _exposes_secret(value, secrets):
+            return ''
     return _clean_text(value, limit).strip()
 
 
@@ -598,7 +619,6 @@ class _PackFilter:
         self.token_streams = 0
         self.placeholder_names = []
         self.private_values = set()
-        self.short_secrets = set()
         self.omitted_urls = self.omitted_streams = self.promoted_backups = self.omitted_logos = 0
         # Reason names only, never the addresses themselves.
         self.withheld_reasons = Counter()
@@ -607,14 +627,10 @@ class _PackFilter:
         self.omitted_urls += 1
         self.withheld_reasons[reason] += 1
 
-    def record_secrets(self, value, secrets):
+    def record_secrets(self, value, problem, local=None):
         if self.importing or self.include_tokens:
             return
-        found = _address_secrets(value)
-        if secrets is not None:
-            secrets.update(found)
-        self.private_values.update(part for part in found if len(part) >= 4)
-        self.short_secrets.update(part for part in found if len(part) < 4)
+        self.private_values.update(_address_secrets(value, problem, local))
 
     def address(self, value, *, logo=False, secrets=None):
         if not value:
@@ -639,7 +655,7 @@ class _PackFilter:
             self.omitted_logos += 1
         else:
             self.withhold(problem)
-        self.record_secrets(value, secrets)
+        self.record_secrets(value, problem, secrets)
         return ''
 
     def streams(self, main, backups, fallback=None, *, name='', secrets=None):
@@ -655,7 +671,7 @@ class _PackFilter:
         if not url:
             self.omitted_streams += 1
             if not self.importing and len(self.withheld_names) < 10:
-                label = _withheld_title(name, candidates)
+                label = '' if secrets and _exposes_secret(name, secrets) else _withheld_title(name, candidates)
                 if label and label not in self.withheld_names:
                     self.withheld_names.append(label)
             if not self.importing and not self.include_tokens:
@@ -697,56 +713,141 @@ def _valid_id(value):
             and not _JWT.search(value) and not _SECRET_VALUE.search(value))
 
 
-def _address_secrets(address, depth=0):
+def _address_problem(address, depth=0):
+    public, problem = _public_address_result(address)
+    return _parameters_problem(public, depth) if public else problem
+
+
+def _selector_id(value):
+    # The same IDs appear in device/channel selectors and artwork filenames.
+    return _UUID.fullmatch(value) or re.fullmatch(r'(?:[A-Fa-f0-9]{24}|[A-Fa-f0-9]{32})', value)
+
+
+def _bare_secret(value, key):
+    """Only promote bare values with independent evidence to the archive guard."""
+    if _JWT.search(value) or _SECRET_VALUE.search(value) or _EMAIL.fullmatch(value) or _opaque(value):
+        return True
+    if len(value) < 8 or not key or value.lower() in _CREDENTIAL_KEYS:
+        return False
+    if key == 'xplextoken' and re.fullmatch(r'[A-Za-z0-9_-]{20}', value):
+        return True
+    words = set(_key_words(value))
+    return bool(re.search(r'[&+=!$%*]', value) or words.intersection(('password', 'secret', 'token', 'hmac'))
+                or ('key' in words and _credential_segment(key)))
+
+
+def _address_secrets(address, problem, local=None, depth=0):
+    """Return publication signatures, keeping ambiguous bare values local to their row."""
     secrets = set()
-    if not isinstance(address, str) or '://' not in address:
+    if not problem or not isinstance(address, str) or '://' not in address:
         return secrets
-    secrets.add(address)
     try:
         parsed = urlsplit(address)
     except ValueError:
         return secrets
-    secrets.update(filter(None, (parsed.username, parsed.password)))
+
+    def remember(value, key=''):
+        if not value or _ANY_MACRO.fullmatch(value) or '://' in value or _selector_id(value):
+            return
+        if local is not None:
+            local.add(value)
+        if _bare_secret(value, key):
+            secrets.add(value)
+
+    def assignment(pair, *, query, explicit=True):
+        key, _, raw = pair.partition('=')
+        key = (unquote_plus if query else unquote)(key).lower()
+        value = unquote_plus(raw) if query else unquote(raw)
+        if not value or _ANY_MACRO.fullmatch(value):
+            return
+        # A copied selector can be valid on another host. Timing fields and
+        # boolean flags carry no authorization on their own.
+        if ((query and key in ('sid', 'account') and not _parameter_problem(
+                pair, depth, host='takeoff.jetstre.am', shoutcast=True))
+                or (query and key == 'q' and not _parameter_problem(pair, depth, host='tbn.gstatic.com'))
+                or (key in ('exp', 'expires') and value.isdecimal())
+                or (key in ('auth', 'signed') and value.lower() in ('0', '1', 'true', 'false'))
+                or (key == 'user' and (value.isdecimal() or value.lower() in ('guest', 'anonymous')))):
+            if local is not None:
+                local.update((pair, unquote(pair)))
+            return
+        secrets.update((pair, unquote(pair)))
+        if explicit:
+            role = re.sub(r'[_.-]', '', key)
+            remember(value, role)
+            if query and '+' in raw:
+                remember(unquote(raw), role)
+        elif _bare_secret(value, ''):
+            remember(value)
+        # Signed CDN queries can carry a second set of tilde-separated fields.
+        if query and key in ('hdnts', 'hdnea', 'hdntl'):
+            for field in value.split('~'):
+                if '=' in field and _credential_key(field.partition('=')[0]):
+                    assignment(field, query=False)
+
+    if parsed.username is not None:
+        userinfo = parsed.netloc.rsplit('@', 1)[0]
+        if parsed.username and parsed.password:
+            secrets.update((userinfo, unquote(userinfo)))
+        remember(unquote(parsed.username))
+        remember(unquote(parsed.password or ''), 'password')
+
+    # Split URL structure before decoding values, including escaped separators.
     path = unquote(parsed.path)
-    # Split URL structure before decoding values, including escaped query separators.
-    for component in (parsed.query, parsed.fragment):
+    context = _query_context(parsed, path)
+    for component, query in ((parsed.query, True), (parsed.fragment, False)):
         for pair in re.split(r'[&;]', component):
-            key, _, value = pair.partition('=')
-            decoded = unquote_plus(value)
-            if depth < _MAX_NESTED_URLS and re.match(r'https?://', decoded, re.I):
-                secrets.update(_address_secrets(decoded, depth + 1))
-            expiry = unquote(key).lower() in ('exp', 'expires') and decoded.isdecimal()
-            if value and not expiry and not _ANY_MACRO.fullmatch(decoded) and _parameter_problem(pair) in (
-                    'credential', 'opaque_token'):
-                secrets.update((pair, value, unquote(value), decoded))
+            _, _, raw = pair.partition('=')
+            decoded = (unquote_plus if query else unquote)(raw)
+            if depth < _MAX_NESTED_URLS and re.match(r'[a-z][a-z0-9+.-]*://|//', decoded, re.I):
+                if decoded.startswith('//'):
+                    decoded = 'https:' + decoded
+                nested = _address_problem(decoded, depth + 1)
+                secrets.update(_address_secrets(decoded, nested, local, depth + 1))
+            reason = _parameter_problem(pair, depth, query=query, **context)
+            if raw and reason in ('credential', 'opaque_token'):
+                assignment(pair, query=query, explicit=reason == 'credential')
     for segment in re.split(r'[/;~&,()]', path):
         for pair in _path_pairs(segment):
             key, _, value = pair.partition('=')
-            expiry = key.lower() in ('exp', 'expires') and value.isdecimal()
-            chained_key = f'={value}=' in segment
-            if value and not expiry and not chained_key and _credential_key(key):
-                secrets.update((value, pair))
+            if value and f'={value}=' not in segment and _credential_key(key):
+                assignment(pair, query=False)
     parts = re.split(r'[/;~&]', path)
     for key, value in zip(parts, parts[1:]):
-        if value and (_credential_segment(key) or (key.lower() in _PATH_SESSION_SEGMENTS and not value.isdecimal())):
-            secrets.add(value)
-    public, reason = _public_address_result(address, include_tokens=True)
-    if not public and reason == 'credential_path':
+        if '=' not in key and (_credential_segment(key) or (
+                re.sub(r'[_.-]', '', key.lower()) in _PATH_SESSION_SEGMENTS and not value.isdecimal())):
+            remember(value, key.lower())
+    if problem == 'credential_path':
         if match := _xtream_credentials(posixpath.normpath(re.sub(r'/+', '/', path))):
-            secrets.update(match.groups())
+            username, password = match.groups()
+            remember(username)
+            remember(password, 'password')
     decoded = unquote(address)
-    secrets.add(decoded)
     secrets.update(_JWT.findall(decoded))
     secrets.update(_SECRET_VALUE.findall(decoded))
-    return secrets | {quote(value, safe='') for value in secrets}
+    # A relative logo, LAN address or unsafe selector is not itself a credential.
+    if secrets or problem in ('credential', 'credential_path', 'opaque_token'):
+        secrets.update((address, decoded))
+    if local is not None:
+        local.update(secrets)
+    return secrets
 
 
 def _exposes_secret(text, secrets):
-    if not isinstance(text, str):
+    if not secrets or not isinstance(text, str):
         return False
     decoded = unquote(text)
-    return any(value in text or value in decoded if len(value) >= 4 else re.search(
-        r'(?<!\w)' + re.escape(value) + r'(?!\w)', decoded) for value in secrets)
+    for value in secrets:
+        if _ASSIGNMENT_START.match(value):
+            if any(value in field and re.search(_ASSIGNMENT_LEFT + re.escape(value) + _ASSIGNMENT_RIGHT, field)
+                   for field in (text, decoded)):
+                return True
+        elif len(value) >= 8 or '=' in value or ':' in value:
+            if value in text or value in decoded:
+                return True
+        elif re.search(r'(?<!\w)' + re.escape(value) + r'(?!\w)', decoded):
+            return True
+    return False
 
 
 def _favorite(row, policy, *, stored_addresses=()):
@@ -777,13 +878,13 @@ def _favorite(row, policy, *, stored_addresses=()):
     fallback = row.get('download_url') if not policy.importing and not _export_url(main) else None
     label = row.get('custom_name') or row.get('title')
     secrets = set()
-    url, clean_backups, token_only = ('', [], False) if pending else policy.streams(
-        main, backups, fallback, name=label, secrets=secrets)
     logo = policy.address(row.get('artwork_url'), logo=True, secrets=secrets)
     if not policy.importing and not policy.include_tokens:
         for address in stored_addresses:
-            if address and address != main and not _share_url(address):
-                policy.record_secrets(address, secrets)
+            if address and address != main:
+                policy.record_secrets(address, _address_problem(address), secrets)
+    url, clean_backups, token_only = ('', [], False) if pending else policy.streams(
+        main, backups, fallback, name=label, secrets=secrets)
     if media_type not in TYPES or not (url or pending or token_only):
         return None
     source = row.get('source')
@@ -828,15 +929,25 @@ def _m3u(items, edits, policy, *, stream_policy=None):
         original, candidates = _stream_candidates(item, edits)
         extra = item['_extra']
         metadata = extra['rawMetadata']
-        main, backups, _ = stream_policy.streams(original, candidates, name=metadata['name'] or item['title'])
+        label = metadata['name'] or item['title']
+        secrets = set()
+        if edits and not policy.include_tokens and not policy.importing:
+            stored, stored_backups = _stream_candidates(item, {})
+            for address in (stored, *stored_backups):
+                if address and address != original and address not in candidates:
+                    policy.record_secrets(address, _address_problem(address), secrets)
+        logo = stream_policy.address(extra.get('artworkUrl') or metadata['logo'], logo=True, secrets=secrets)
+        main, backups, _ = stream_policy.streams(original, candidates, name=label, secrets=secrets)
+
         station = clean_export_station({
             'url': main, 'backups': backups,
-            'logo': stream_policy.address(extra.get('artworkUrl') or metadata['logo'], logo=True),
-            'group': _text(metadata['group'], 200, policy),
-            'name': _text(metadata['name'] or item['title'], 300, policy), 'type': item['type'],
+            'logo': '' if _exposes_secret(logo, secrets) else logo,
+            'group': _text(metadata['group'], 200, policy, secrets=secrets),
+            'name': _text(label, 300, policy, secrets=secrets), 'type': item['type'],
             'kind': item['stream_kind'] if main == _export_url(original) else '',
             'delivery': item['delivery'], 'content_rating': item['content_rating'],
-            'country': _text(metadata['country'], 16, policy), 'language': _text(metadata['language'], 32, policy),
+            'country': _text(metadata['country'], 16, policy, secrets=secrets),
+            'language': _text(metadata['language'], 32, policy, secrets=secrets),
         })
         if station:
             lines.extend(export_station_lines(station))
@@ -1077,22 +1188,30 @@ def _compact_images(entries, paths, fits):
         pool.shutdown(wait=True, cancel_futures=True)
 
 
-def _write_pack(archive, members, manifest, attachments, images, token, *, paths=None,
-                private_values=(), short_secrets=()):
+def _write_pack(archive, members, manifest, attachments, images, token, *, paths=None, private_values=()):
     # Catch a copied token in another member, including embedded image metadata.
-    secrets = tuple(value.encode() for value in private_values)
-    short = re.compile(rb'(?<!\w)(?:' + b'|'.join(re.escape(value.encode()) for value in short_secrets)
-                       + rb')(?!\w)') if short_secrets else None
+    secrets = [token.encode()] if token else []
+    assignments = []
+    for value in private_values:
+        encoded = value.encode()
+        if _ASSIGNMENT_START.match(value):
+            assignments.append((encoded, re.compile(_ASSIGNMENT_LEFT.encode() + re.escape(encoded)
+                                                    + _ASSIGNMENT_RIGHT.encode())))
+        else:
+            secrets.append(encoded)
+    public = not manifest.get('include_tokens')
 
     def manifest_bytes():
         return (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode()
 
+    def contains_secret(data):
+        return (public and _SECRET_BYTES.search(data) or any(value in data for value in secrets)
+                or any(value in data and pattern.search(data) for value, pattern in assignments))
+
     def write(path, data, compression=zipfile.ZIP_DEFLATED):
-        encoded_path = path.encode()
-        if ((token and (token.encode() in data or token in path)) or any(
-                value in data or value in encoded_path for value in secrets)
-                or short and (short.search(data) or short.search(encoded_path))):
-            raise ValueError('Pack contains a private session token.')
+        for part in (data, path.encode()):
+            if contains_secret(part) or (b'%' in part and contains_secret(unquote_to_bytes(part))):
+                raise ValueError('Pack contains a private session token.')
         archive.writestr(path, data, compress_type=compression)
 
     for path, data in members.items():
@@ -1331,7 +1450,7 @@ def export_pack(body, paths, store, images, *, token=''):
                 if key not in local_ids:
                     local_ids.add(key)
                     local_favorites += 1
-    secrets = policy.private_values | policy.short_secrets
+    secrets = policy.private_values
     if _exposes_secret(body.get('name'), secrets):
         name = 'Media Pack'
     description = body.get('description')
@@ -1339,6 +1458,8 @@ def export_pack(body, paths, store, images, *, token=''):
         description = ''
     categories = [category for category in categories if not _exposes_secret(category, secrets)]
     for favorite in favorites:
+        if _exposes_secret(favorite['id'], secrets):
+            favorite['id'] = 'pack:' + hashlib.sha256(favorite['id'].encode()).hexdigest()
         for field in ('title', 'custom_name', 'playlist_name', 'artwork_url'):
             if _exposes_secret(favorite[field], secrets):
                 favorite[field] = 'Untitled' if field == 'title' else ''
@@ -1358,7 +1479,7 @@ def export_pack(body, paths, store, images, *, token=''):
         with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED) as archive:
             image_count, skipped_images = _write_pack(
                 archive, members, manifest, attachments, images, token, paths=paths,
-                private_values=policy.private_values, short_secrets=policy.short_secrets)
+                private_values=secrets)
         _require(temporary.stat().st_size <= MAX_ZIP, 'Compressed pack exceeds 32 MiB.')
         for copy in range(1, 101):
             suffix = '' if copy == 1 else f' ({copy})'

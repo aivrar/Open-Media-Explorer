@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.66 (2026-12-16)
+
+**Media Pack Export Secret-Guard Hardening (Issue #10):**
+Fixed false-positive `Pack contains a private session token.` errors when exporting public multi-playlist IPTV/radio Media Packs with `Include stream links with access tokens` unchecked. Shared host/Shoutcast selector context, prevented benign flags, channel names, shared FAST TV UUIDs/24- and 32-hex IDs, and compressed image bytes from triggering archive-wide blocks, and preserved strict protection against real session-token, signed-URL, credential-pair, and JWT leaks.
+[Release notes](../RELEASE_NOTES_0.2.66.md)
+
 ## v0.2.65 (2026-12-16)
 
 **Media Pack Placeholder Channels & One-Click Playlist Matcher (Discussion #9):**

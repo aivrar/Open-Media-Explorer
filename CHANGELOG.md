@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.66 - 2026-12-16
+
+Reliability fix hardening the `v0.2.65` Media Pack ZIP-wide credential guard so public multi-playlist IPTV/radio exports never hit false-positive `Pack contains a private session token.` errors while keeping genuine credential leak protection intact (Issue #10).
+
+### Media Pack Export Secret-Guard Fix (Issue #10)
+- **Eliminated false-positive publication-guard blocks (`worldmedia_packs.py`, `tests_python/test_packs.py`):** Removed archive-wide matching of short/ambiguous tokens, common/channel names, generic CDN path segments, UUIDs, and 24/32-hex channel IDs; shared host and Shoutcast context between URL filtering and secret extraction (preserving JetStream accounts, numeric Shoutcast `sid`, Google thumbnail selectors, `appBundle`, `partnerName`, and `clientModel`); isolated per-favorite and per-row secret scrubbing from pack-wide checks; and tightened binary JWT matching so compressed PNG/JPEG artwork never false-triggers while genuine session tokens, signed URLs, credential assignments, and JWTs remain strictly blocked.
+
 ## 0.2.65 - 2026-12-16
 
 Media Pack sharing breakthrough adding privacy-safe **Placeholder Channels** so public Media Packs preserve curated token-protected channels and their custom artwork without leaking session tokens, paired with red **Needs URL** Favorites cards and a one-click **Find in your playlists** URL matcher in the Library detail panel (Discussion #9).
