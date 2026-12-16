@@ -16,6 +16,7 @@ import {
   favoriteGroupMoves, moveFavoriteGroup, moveFavoriteGroupTo,
 } from '../../lib/state.js';
 import { FAVORITES_SORT_MANUAL, normalizeFavoritesSort } from '../../lib/favorites-order.js';
+import { isPlaceholderFavorite } from '../../lib/station-stream-addresses.js';
 import { isWebBookmarkItem } from '../../lib/browser-client.js';
 import { favoriteGroupsSnapshot, UNCATEGORIZED } from '../../lib/favorite-groups.js';
 import { syncFavoriteTitles } from './favorite-titles.js';
@@ -485,8 +486,11 @@ export function renderResults() {
   const exportButton = view.activeSource === 'favorites' ? ui.favoritesExport
     : view.activeSource === 'playlists' ? ui.playlistExport : null;
   if (exportButton) {
-    exportButton.disabled = !filtered.some((item) => item.__contentHidden !== true && !isLocalFileFavorite(item));
-    exportButton.title = exportButton.disabled ? 'No items match this view.' : 'Export the items shown';
+    exportButton.disabled = !filtered.some((item) => item.__contentHidden !== true && !isLocalFileFavorite(item)
+      && !isPlaceholderFavorite(item));
+    exportButton.title = exportButton.disabled
+      ? (filtered.some(isPlaceholderFavorite) ? 'Add a stream URL to export these favorites.' : 'No items match this view.')
+      : 'Export the items shown';
   }
   updateFilterCount(filtered);
   syncBrokenNextVisibility();
@@ -780,7 +784,7 @@ function personalEmptyMessage() {
 /** What a card shows, apart from artwork (see artworkIdentity). */
 function cardContentKey(item) {
   return JSON.stringify([
-    item.title || '', item.originalTitle || '', item.source || '', item.type || '', item.year || '', item.country || '',
+    isPlaceholderFavorite(item), item.title || '', item.originalTitle || '', item.source || '', item.type || '', item.year || '', item.country || '',
     item.source === 'playlist' ? playlistBadgeName(item) : '',
     item.license || '', item.content_rating || '', item.__contentHidden === true, Number(item.__revision) || 0,
     item.__computerMissing === true, item.__computerOffline === true, isComputerItem(item) ? computerCardSubtitle(item) : '',
@@ -1394,7 +1398,7 @@ function revealFilteredItem(itemId) {
   updateSentinelStatus();
 }
 
-function mountedCard(itemId) {
+export function mountedCard(itemId) {
   const escape = globalThis.CSS?.escape;
   // A browser matches the attribute itself; reading each of the 300 cards from
   // script costs far more. Without CSS.escape the cards are walked instead.
@@ -1570,10 +1574,13 @@ function retireCardArtwork(card) {
 
 function renderCard(item, opts = {}) {
   const sourceLabel = item.source === 'playlist' ? playlistBadgeName(item) : getSourceLabel(item.source);
+  const needsUrl = isPlaceholderFavorite(item);
   const card = el('article', {
-    className: 'card' + (view.currentId === item.id ? ' is-playing' : '') + ((item.__computerMissing || item.__computerOffline) ? ' is-missing' : ''),
+    className: 'card' + (needsUrl ? ' is-needs-url' : '') + (view.currentId === item.id ? ' is-playing' : '')
+      + ((item.__computerMissing || item.__computerOffline) ? ' is-missing' : ''),
     attrs: {
       'data-id': item.id,
+      ...(needsUrl && { 'data-needs-url': 'true' }),
       'data-revision': String(Number(item.__revision) || 0),
     },
   });
@@ -1581,7 +1588,7 @@ function renderCard(item, opts = {}) {
     className: 'card-open',
     attrs: {
       type: 'button',
-      'aria-label': `Open ${item.title || 'Untitled'} from ${sourceLabel}${item.__computerOffline ? ', not connected' : item.__computerMissing ? ', not found' : ''}`,
+      'aria-label': `Open ${item.title || 'Untitled'} from ${sourceLabel}${needsUrl ? ', needs URL' : ''}${item.__computerOffline ? ', not connected' : item.__computerMissing ? ', not found' : ''}`,
       // The whole name on hover anywhere on the card; on the card itself it
       // may end in an ellipsis.
       title: item.title || 'Untitled',
@@ -1589,7 +1596,7 @@ function renderCard(item, opts = {}) {
     // card.__item, not `item`: a reused card is handed the current object.
     on: { click: (event) => {
       const current = card.__item || item;
-      if (!selectFavoriteCard(event, current.id)) onCardClick(current);
+      if (!selectFavoriteCard(event, current.id)) onCardClick(current, event);
     } },
   });
   card.__item = item;
@@ -1646,8 +1653,8 @@ function renderCard(item, opts = {}) {
   if (subtitle) body.appendChild(el('div', { className: 'card-subtitle', text: subtitle, attrs: { title: item.__computerOffline ? COMPUTER_OFFLINE_TOOLTIP : subtitle } }));
   const meta = el('div', { className: 'card-meta' });
   meta.appendChild(el('span', {
-    className: 'source-badge',
-    text: sourceLabel,
+    className: needsUrl ? 'source-badge card-needs-url' : 'source-badge',
+    text: needsUrl ? 'Needs URL' : sourceLabel,
     attrs: { title: sourceLabel },
   }));
   const facts = el('span', { className: 'card-facts' });
@@ -1695,7 +1702,11 @@ export function markPlayingCard(id) {
   if (id != null && !marked) mountedCard(id)?.classList.add('is-playing');
 }
 
-function onCardClick(item) {
+function onCardClick(item, event) {
+  if (isPlaceholderFavorite(item)) {
+    openDetail(item, { focus: true, anchorCard: true, openerEvent: event });
+    return;
+  }
   if (!isComputerItem(item)) {
     view.currentId = item.id;
     markPlayingCard(item.id);

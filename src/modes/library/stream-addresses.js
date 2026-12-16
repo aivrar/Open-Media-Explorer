@@ -1,7 +1,8 @@
 import { cleanStreamAddress, MAX_BACKUP_STREAMS, numberedStationAddresses, stationStreamAddresses, stationStreamNotes } from '../../lib/station-stream-addresses.js';
 import { canEditStationStreams, saveStationStreams } from '../../lib/station-stream-edit.js';
-import { loadPlaylists, playlistForStream } from '../../lib/playlists.js';
-import { subscribe } from '../../lib/state.js';
+import { getPlaylists, loadPlaylists, playlistForStream, playlistsLoaded } from '../../lib/playlists.js';
+import { isContentAllowed } from '../../lib/content-rating.js';
+import { getState, savePlaceholderUrl, subscribe } from '../../lib/state.js';
 import { safeExternalUrl } from '../../lib/item-model.js';
 import { MEDIA_ADVANCING_EVENT } from '../../lib/play-clock.js';
 import { lastPlayedStationAddress, onPlayedStreamChange } from '../../lib/played-streams.js';
@@ -305,4 +306,128 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
       for (const stop of stops) stop();
     },
   };
+}
+
+function channelWords(title) {
+  const words = title.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').match(/[\p{L}\p{N}]+/gu) || [];
+  const core = words.filter(word => !/^(tv|hd|uhd|sd|fhd|[48]k|\d{3,4}[pi])$/.test(word));
+  return core.length ? core : words;
+}
+
+// Playlist refresh replaces channel objects. Reuse their normalized titles while typing.
+const channelTitles = new WeakMap();
+const MATCH_LIMIT = 6;
+
+export function playlistMatches(query, type) {
+  const terms = channelWords(query);
+  const phrase = terms.join(' ');
+  const matches = [];
+  const { settings } = getState();
+  for (const { items } of getPlaylists()) {
+    for (const channel of items) {
+      if (!isContentAllowed(channel, settings)) continue;
+      let title = channelTitles.get(channel);
+      if (!title) {
+        const words = channelWords(channel.title);
+        title = { words, phrase: words.join(' ') };
+        channelTitles.set(channel, title);
+      }
+      if (!terms.every(term => title.words.some(word => word.startsWith(term)))) continue;
+      const score = (title.phrase === phrase ? 4 : 0) + (channel.type === type ? 2 : 0)
+        + (terms.every(term => title.words.includes(term)) ? 1 : 0);
+      const index = matches.findIndex(match => match.score < score);
+      if (index < 0 && matches.length === MATCH_LIMIT) continue;
+      const url = cleanStreamAddress(stationStreamAddresses(channel).main || channel.stream_url);
+      if (!url) continue;
+      const duplicate = matches.findIndex(match => match.url === url);
+      if (duplicate >= 0 && matches[duplicate].score >= score) continue;
+      matches.splice(index < 0 ? matches.length : index, 0, { channel, url, score });
+      if (duplicate >= 0) matches.splice(duplicate + 1, 1);
+      if (matches.length > MATCH_LIMIT) matches.pop();
+    }
+  }
+  return matches;
+}
+
+export function createPlaceholderPrompt(item, onSaved, { libraryRoot, openerEvent } = {}) {
+  const input = addressInput({ id: 'placeholder-stream-url', name: 'streamUrl', placeholder: 'https://...',
+    'aria-label': 'Stream URL', 'aria-describedby': 'placeholder-url-error' });
+  const error = el('p', { className: 'detail-rename-message', attrs: { id: 'placeholder-url-error', role: 'alert' } });
+  const search = el('input', {
+    className: 'detail-rename-input',
+    attrs: { type: 'search', 'aria-label': 'Find in your playlists', autocomplete: 'off', maxlength: '300' },
+  });
+  search.value = item.originalTitle || item.title;
+  const results = el('div', { className: 'url-matches' });
+  const status = el('p', { className: 'url-matches', attrs: { role: 'status' } });
+  const lifetime = new AbortController();
+  const node = el('section', { className: 'detail-needs-url' },
+    el('h3', { text: 'Stream URL needed' }),
+    el('p', { text: 'Add your own stream URL to play this channel, or pick a match from your playlists below.' }),
+    el('label', { text: 'Stream URL', attrs: { for: 'placeholder-stream-url' } }),
+    el('form', { className: 'detail-rename-row', on: { submit(event) {
+      event.preventDefault();
+      save(input.value);
+    } } }, input, el('button', { className: 'btn btn-primary', text: 'Save URL', attrs: { type: 'submit' } })),
+    error, el('label', {}, el('strong', { text: 'Find in your playlists' }), search), status, results);
+
+  if (libraryRoot && openerEvent?.detail === 1) {
+    // Opening details may cover the card or move the grid. Keep the second
+    // press of that double click from activating the control now under it.
+    const { clientX, clientY } = openerEvent;
+    const guard = event => {
+      if (event.detail < 2 || Math.abs(event.clientX - clientX) > 4 || Math.abs(event.clientY - clientY) > 4) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      input.focus();
+    };
+    const options = { capture: true, once: true, signal: lifetime.signal };
+    libraryRoot.addEventListener('mousedown', guard, options);
+    libraryRoot.addEventListener('click', guard, options);
+  }
+
+  function save(url) {
+    if (lifetime.signal.aborted || !node.isConnected) return;
+    let saved;
+    try {
+      saved = savePlaceholderUrl(item.id, url);
+    } catch (problem) {
+      error.textContent = problem.message;
+      if (!cleanStreamAddress(url)) input.setAttribute('aria-invalid', 'true');
+      input.focus();
+      return;
+    }
+    onSaved(saved);
+  }
+
+  function update() {
+    if (lifetime.signal.aborted || !playlistsLoaded()) return;
+    const moveFocus = results.contains(document.activeElement);
+    const rows = playlistMatches(search.value, item.type).map(({ channel, url }) => {
+      const name = channel._extra.playlistName;
+      return el('div', { className: 'url-match' },
+        el('div', {}, el('strong', { text: channel.title }),
+          el('span', { className: 'url-match-type', text: channel.type }), el('span', { text: name })),
+        button('Use URL', () => save(url), { 'aria-label': 'Use URL for ' + channel.title + ' from ' + name }));
+    });
+    results.replaceChildren(...rows);
+    status.textContent = !rows.length ? 'No matching channels. Try a different title or paste a URL above.'
+      : `Showing ${rows.length} ${rows.length === 1 ? 'match' : 'matches'}.`;
+    if (moveFocus) search.focus();
+  }
+
+  input.addEventListener('input', () => {
+    error.textContent = '';
+    input.removeAttribute('aria-invalid');
+  });
+  search.addEventListener('input', update);
+  const stop = subscribe('playlists-change', () => { if (node.isConnected) update(); });
+  if (playlistsLoaded()) update();
+  else {
+    status.textContent = 'Loading playlists...';
+    loadPlaylists().catch(() => {
+      if (!lifetime.signal.aborted && node.isConnected) status.textContent = 'Could not load playlists. Paste a URL above.';
+    });
+  }
+  return { node, input, destroy() { lifetime.abort(); stop(); } };
 }

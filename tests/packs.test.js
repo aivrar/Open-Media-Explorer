@@ -106,7 +106,7 @@ test('import preserves existing items, names and chips, refreshes playlists, and
   assert.ok(displayed);
   const result = await importMediaPack(file, send);
   assert.equal(stationImageSourceFor(withFavoriteName(owned)), displayed);
-  assert.deepEqual(result.summary, { playlists: 1, playlists_skipped: 0, images: 0, favorites: 1,
+  assert.deepEqual(result.summary, { playlists: 1, playlists_skipped: 0, images: 0, favorites: 1, placeholders: 0,
     favorites_skipped: 3, categories: 1, categories_skipped: 0, names_skipped: 0 });
   assert.deepEqual(calls, ['/api/v1/packs/import', '/api/v1/playlists', '/api/v1/station-images']);
   assert.equal(getPlaylists()[0].name, 'Community');
@@ -227,7 +227,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   const calls = [];
   let createError, flushError, finishFlush;
   let importError, duplicatesOnly;
-  let exportSummary = { playlists: 2, favorites: 1, categories: 0, images: 1 };
+  let exportSummary = { playlists: 2, favorites: 1, placeholders: 1, categories: 0, images: 1 };
   let localFavorites = 0;
   let wait = false;
   bindPackControls(element({ '[data-media-packs]': row }), {
@@ -252,7 +252,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
       if (duplicatesOnly) return { name: 'News', summary: { playlists_skipped: 2, favorites_skipped: 18 } };
       return { name: 'News', omitted_urls: 4, promoted_backups: 1,
       withheld_reasons: { credential: 1, mystery_reason: 1, opaque_token: 1, credential_path: 1 }, skipped_unsupported_favorites: 2, summary: {
-      playlists: 2, favorites: 18, categories: 3, images: 10, playlists_skipped: 1, favorites_skipped: 0, categories_skipped: 2,
+      playlists: 2, favorites: 18, placeholders: 2, categories: 3, images: 10, playlists_skipped: 1, favorites_skipped: 0, categories_skipped: 2,
     } }; },
   });
   const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -318,7 +318,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   assert.equal(dialog.open, false);
   assert.equal(status.dataset.state, 'success');
   assert.equal(title.textContent, 'Media Pack exported');
-  assert.match(notice.textContent, /ONE Championship TV.*1 entry needs an access token.*Include stream links/s);
+  assert.match(notice.textContent, /1 placeholder needs a stream URL.*ONE Championship TV.*1 entry needs an access token.*Include stream links/s);
   assert.deepEqual(status.scrollIntoView.mock.calls.at(-1).arguments, [{ block: 'nearest' }]);
   assert.deepEqual(calls, ['flush', { name: 'News', description: 'Daily', media_types: ['radio'],
     playlist_ids: [], include_favorites: true, include_images: false, include_tokens: false }]);
@@ -366,7 +366,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   assert.equal(title.textContent, 'Media Pack imported');
   assert.equal(notice.textContent, '');
   assert.equal(status.scrollIntoView.mock.callCount(), beforeImport + 1);
-  assert.equal(details.textContent, 'Imported "News": +2 playlists, +18 favorites, +3 categories, +10 station images (1 duplicate skipped) (2 categories skipped at the limit). 2 unsupported favorites left out, 4 withheld addresses (2 private credentials, 1 access token, 1 other reason), 1 promoted backup.');
+  assert.equal(details.textContent, 'Imported "News": +2 playlists, +18 favorites (2 need stream URLs), +3 categories, +10 station images (1 duplicate skipped) (2 categories skipped at the limit). 2 unsupported favorites left out, 4 withheld addresses (2 private credentials, 1 access token, 1 other reason), 1 promoted backup.');
   assert.equal(upload.value, '');
   assert.equal(folder.hidden, true);
   duplicatesOnly = true;

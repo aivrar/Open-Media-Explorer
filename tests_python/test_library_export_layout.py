@@ -168,3 +168,48 @@ class ExportLayoutTest(unittest.TestCase):
                             page.evaluate('setBookmarksOnly(false)')
                         message.evaluate("node => node.textContent = ''")
                         self.assertEqual(geometry(), before)
+
+            page.evaluate("""async () => {
+                const { getState } = await import('/lib/state.js');
+                getState().favorites.push({id: 'pack:one', source: 'playlist', type: 'tv',
+                    title: 'ONE Championship TV', stream_url: '', needsUrl: true});
+                selectSource('favorites');
+            }""")
+            card = page.locator('.card.is-needs-url')
+            opener = card.get_by_role('button', name='Open ONE Championship TV from My Playlists, needs URL')
+            url = page.get_by_role('textbox', name='Stream URL', exact=True)
+            detail = page.get_by_role('complementary', name='ONE Championship TV')
+            for theme in ('dark', 'light'):
+                page.evaluate('theme => document.documentElement.dataset.theme = theme', theme)
+                ratios = card.evaluate("""card => {
+                    const badge = getComputedStyle(card.querySelector('.card-needs-url'));
+                    const border = getComputedStyle(card).borderTopColor;
+                    const canvas = document.createElement('canvas').getContext('2d');
+                    const light = color => {
+                        canvas.fillStyle = color;
+                        canvas.fillRect(0, 0, 1, 1);
+                        return Array.from(canvas.getImageData(0, 0, 1, 1).data).slice(0, 3)
+                            .map(x => x / 255).map(x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
+                            .reduce((sum, x, i) => sum + x * [0.2126, 0.7152, 0.0722][i], 0);
+                    };
+                    const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05);
+                    return [contrast(badge.color, badge.backgroundColor), contrast(border, getComputedStyle(card).backgroundColor)];
+                }""")
+                self.assertGreaterEqual(ratios[0], 4.5, theme)
+                self.assertGreaterEqual(ratios[1], 3, theme)
+            for action, activate in [('Enter', lambda: opener.press('Enter')), ('Space', lambda: opener.press('Space')),
+                                     ('double click', opener.dblclick)]:
+                activate()
+                self.assertEqual(detail.get_by_role('button', name='Play', exact=True).count(), 0)
+                self.assertTrue(url.evaluate('el => el === document.activeElement'),
+                                (action, page.evaluate('document.activeElement.outerHTML.slice(0, 180)')))
+                page.keyboard.press('Escape')
+                detail.wait_for(state='detached')
+                self.assertTrue(opener.evaluate('el => el === document.activeElement'))
+            page.set_viewport_size({'width': 1280, 'height': 860})
+            opener.dblclick()
+            self.assertTrue(url.evaluate('el => el === document.activeElement'))
+            url.fill('https://example.org/one.m3u8')
+            url.press('Enter')
+            play = detail.get_by_role('button', name='Play', exact=True)
+            self.assertTrue(play.evaluate('el => el === document.activeElement'))

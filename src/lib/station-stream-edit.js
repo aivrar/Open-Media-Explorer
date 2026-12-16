@@ -4,9 +4,9 @@ import { isSavedItem } from './did-not-play-view.js';
 import { safeExternalUrl } from './item-model.js';
 import { clearPlayedStationAddress, clearPlayedStream } from './played-streams.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
-import { emit } from './state.js';
+import { emit, getState } from './state.js';
 import {
-  cleanStreamAddress, cleanStreamNote, MAX_BACKUP_STREAMS, stationStreamDocument, writeStationStreamEdits,
+  cleanStreamAddress, cleanStreamNote, isPlaceholderFavorite, MAX_BACKUP_STREAMS, stationStreamDocument, writeStationStreamEdits,
 } from './station-stream-addresses.js';
 
 const invalidAddress = 'Enter a public HTTP or HTTPS address without a username or password.';
@@ -19,6 +19,7 @@ export function canEditStationStreams(item) {
 export async function saveStationStreams(item, value, { request = controlRequest, signal } = {}) {
   if (!canEditStationStreams(item)) throw new Error('Save this station before editing its stream addresses.');
   const doc = stationStreamDocument();
+  const binding = isPlaceholderFavorite(item);
   if (doc.locked) throw new Error('These addresses were saved by a newer version of World Media.');
   const original = item.stream_url || '';
   const typed = value.main.trim();
@@ -57,7 +58,8 @@ export async function saveStationStreams(item, value, { request = controlRequest
 
   signal?.throwIfAborted();
   const latest = stationStreamDocument();
-  if (latest.locked || JSON.stringify(latest.edits.get(item.id)) !== JSON.stringify(previous) || !canEditStationStreams(item)) {
+  if (latest.locked || JSON.stringify(latest.edits.get(item.id)) !== JSON.stringify(previous) || !canEditStationStreams(item)
+      || (binding && !isPlaceholderFavorite(getState().favorites.find(favorite => favorite.id === item.id)))) {
     throw new Error('The saved station changed. Open the editor again and retry.');
   }
   const edits = new Map(latest.edits);

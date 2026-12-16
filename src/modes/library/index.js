@@ -36,7 +36,7 @@ import {
 } from './render.js';
 import { cancelThumbnailHydration, resetThumbnailHydrationScope } from './thumbnails.js';
 import {
-  openDetail, closeDetail, getRestorableDetailItem, refreshDetailArtwork, refreshDetailPictureControls,
+  openDetail, closeDetail, getRestorableDetailItem, refreshDetailArtwork, refreshDetailPictureControls, refreshDetailPlaceholder,
   refreshDetailTrouble, refreshDetailQuality, refreshDetailPlaylistName,
 } from './detail.js';
 import { movedComputerDetail, nextPlayableLibraryItem, playLibraryItem, updateComputerHits } from './computer.js';
@@ -236,6 +236,12 @@ export function renderLibrary(host, { showInComputer } = {}) {
     if (view.activeSource === 'favorites') { renderResults(); renderStatus(); }
     else { syncCardStars(); syncDidNotPlayMarks(); syncStreamLabels(); }
     refreshDetailTrouble();
+  }));
+  subs.push(subscribe('station-streams-change', id => {
+    const favorite = getState().favorites.find(item => item.id === id);
+    if (!favorite?.needsUrl) return;
+    if (view.activeSource === 'favorites') renderResults();
+    refreshDetailPlaceholder(favorite);
   }));
   subs.push(subscribe('computer-stars-order', () => {
     if (view.activeSource === 'favorites') renderResults();

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.65 - 2026-12-16
+
+Media Pack sharing breakthrough adding privacy-safe **Placeholder Channels** so public Media Packs preserve curated token-protected channels and their custom artwork without leaking session tokens, paired with red **Needs URL** Favorites cards and a one-click **Find in your playlists** URL matcher in the Library detail panel (Discussion #9).
+
+### Media Pack Placeholder Channels (Discussion #9)
+- **Zero-token placeholder export, import & backup (`worldmedia_packs.py`, `worldmedia_backup.py`, `worldmedia_playlist_export.py`, `src/lib/packs.js`, `src/lib/state.js`):** Public Media Pack exports (`include_tokens=False`) now emit `needs_url: true` placeholders with empty `stream_url` for token-protected public-host Favorites - preserving title, type, custom name, categories, order, and bundled custom station images while enforcing a ZIP-wide credential-leak publication guard and continuing to exclude local/LAN/unsafe URLs. Import validates placeholder schemas strictly, preserves existing working favorite URLs and stream edits, attaches bundled artwork, reports placeholder counts, round-trips cleanly through full profile backups, and skips unresolved placeholders in M3U/M3U8/PLS/XSPF/JSON/CSV exports.
+- **Red `Needs URL` cards & detail-panel playlist matcher (`src/lib/station-stream-addresses.js`, `src/modes/library/render.js`, `src/modes/library/detail.js`, `src/modes/library/stream-addresses.js`, `src/modes/library/computer.js`, `src/modes/library/index.js`, `src/styles/library.css`):** Highlighted unresolved Favorites with accessible dark/light red border + `Needs URL` badge styling, prevented broken playback on click/Enter/Space by focusing the detail-panel Stream URL form, and added a live normalized **Find in your playlists** matcher with one-click **Use URL** that binds the user's own stream link while preserving curated artwork, categories, name, and sort order.
+
 ## 0.2.64 - 2026-12-16
 
 Audio, Media Pack, and Now Playing polish release adding a real-time split-band dynamic De-Esser to the Equalizer, prominent Media Pack import/export confirmation banners with withheld-channel names and private access-token opt-in (Discussion #9), and fixing blank Wikipedia fields in Now Playing (Issue #10).

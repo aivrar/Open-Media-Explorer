@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.64. Learn to install the app, browse ten public sources,
+It covers version 0.2.65. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,13 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.64
+## New in 0.2.16 to 0.2.65
+
+- **Media Pack Placeholder Channels & One-Click Playlist Matcher (v0.2.65):**
+  Public Media Pack exports keep curated token-protected channels, categories,
+  and custom station artwork as token-free red **`Needs URL`** placeholders;
+  clicking any placeholder opens an inline Stream URL prompt plus a live
+  **Find in your playlists** matcher with one-click **`Use URL`** binding.
 
 - **Real-Time EQ De-Esser, Media Pack Clarity & Wikipedia Collapse Fix (v0.2.64):**
   Tame harsh vocal/audiobook sibilance with a split-band dynamic **De-Esser**

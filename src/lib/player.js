@@ -67,7 +67,7 @@ import { isContentAllowed } from './content-rating.js';
 import { expectsPicture, hasPicture } from './video-picture.js';
 import { bindPicturePanel } from './picture-panel.js';
 import { createNowPlayingPoller } from './now-playing.js';
-import { stationAddressIndex, stationStreamAddresses, streamSourceNote } from './station-stream-addresses.js';
+import { isPlaceholderFavorite, stationAddressIndex, stationStreamAddresses, streamSourceNote } from './station-stream-addresses.js';
 import {
   createPlayedStreamNote, rememberPlayedStationAddress, streamFactsFromHlsLevel,
 } from './played-streams.js';
@@ -2984,6 +2984,7 @@ async function routeComputerVideoToMpv(item, options, selection) {
 // When a start commits, playToken guards its media work against later switches.
 // Choosing a station that's waiting to reconnect tries it in the same episode.
 export async function playItem(item, options = {}) {
+  if (isPlaceholderFavorite(item)) return;
   const selection = ++selectionSequence;
   if (isWebBookmarkItem(item)) {
     if (mpvLoadIsLive()) stop();

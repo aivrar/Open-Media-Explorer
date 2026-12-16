@@ -20,10 +20,11 @@ import { hasPartsSource, loadParts, partKind, partTime } from '../../lib/media-p
 import { el } from './utils.js';
 import { ui } from './shell-refs.js';
 import { view } from './state.js';
-import { captureCardAnchor, restoreCardAnchor } from './render.js';
+import { captureCardAnchor, mountedCard, restoreCardAnchor } from './render.js';
 import { resolveItemArtwork } from './thumbnails.js';
 import { createBestStreamStatus, createOtherStreams } from './other-streams.js';
-import { createStreamAddressEditor } from './stream-addresses.js';
+import { isPlaceholderFavorite } from '../../lib/station-stream-addresses.js';
+import { createPlaceholderPrompt, createStreamAddressEditor } from './stream-addresses.js';
 import { stationStreamLabel } from '../../lib/played-streams.js';
 import {
   contentBadgeText, favoriteForContentView, isContentAllowed,
@@ -310,8 +311,9 @@ export function openDetail(item, options = {}) {
   ui.detailPanel.appendChild(detailTrouble);
   refreshDetailTrouble();
   refreshDetailQuality();
+  const needsUrl = isPlaceholderFavorite(item);
   // Auto (verified): what the check knows of this station, kept up to date.
-  if (item.__contentHidden !== true) {
+  if (!needsUrl && item.__contentHidden !== true) {
     detailBestStream = createBestStreamStatus(item);
     if (detailBestStream) ui.detailPanel.appendChild(detailBestStream.node);
   }
@@ -337,8 +339,21 @@ export function openDetail(item, options = {}) {
   }
 
   const actions = el('div', { className: 'detail-actions' });
-  if (item.__contentHidden !== true) {
-    actions.appendChild(el('button', { className: 'btn btn-primary', text: 'Play', on: { click: () => playLibraryItem(item) } }));
+  let focusTarget = closeBtn;
+  if (needsUrl) {
+    detailStreamEditor = createPlaceholderPrompt(item, saved => openDetail(saved, { focus: true, urlSaved: true }),
+      { libraryRoot: ui.root, openerEvent: options.openerEvent });
+    ui.detailPanel.appendChild(detailStreamEditor.node);
+    focusTarget = detailStreamEditor.input;
+  } else if (item.__contentHidden !== true) {
+    const play = el('button', { className: 'btn btn-primary', text: 'Play', on: { click: () => playLibraryItem(item) } });
+    actions.appendChild(play);
+    if (options.urlSaved) {
+      const status = 'detail-url-saved';
+      play.setAttribute('aria-describedby', status);
+      ui.detailPanel.appendChild(el('p', { className: status, attrs: { id: status, role: 'status' }, text: 'Stream URL saved.' }));
+      focusTarget = play;
+    }
   }
   if (item.__contentHidden !== true || isFavorite(item.id)) {
     const listsBtn = el('button', {
@@ -399,9 +414,9 @@ export function openDetail(item, options = {}) {
   if (sourceUrl && item.__contentHidden !== true) {
     actions.appendChild(el('a', { className: 'btn', attrs: { href: sourceUrl, target: '_blank', rel: 'noopener' }, text: 'Source \u2197' }));
   }
-  const otherStreams = createOtherStreams(item, { onPlay: playOtherStream });
+  const otherStreams = needsUrl ? null : createOtherStreams(item, { onPlay: playOtherStream });
   detailOtherStreams = otherStreams;
-  if (otherStreams.button) actions.appendChild(otherStreams.button);
+  if (otherStreams?.button) actions.appendChild(otherStreams.button);
   const rename = isFavorite(item.id) && !isLocalFileFavorite(item) && item.__contentHidden !== true ? buildRename(item) : null;
   if (rename) actions.appendChild(rename.button);
   // A picture of the station's own, for favorites and My Playlists stations.
@@ -412,7 +427,7 @@ export function openDetail(item, options = {}) {
     actions.appendChild(detailPicture.input);
     refreshDetailPictureControls();
   }
-  if ((item.type === 'radio' || item.type === 'tv') && item.__contentHidden !== true) {
+  if (!needsUrl && (item.type === 'radio' || item.type === 'tv') && item.__contentHidden !== true) {
     detailStreamEditor = createStreamAddressEditor(item, { onSaved: () => {
       refreshDetailQuality();
       refreshDetailTrouble();
@@ -421,18 +436,25 @@ export function openDetail(item, options = {}) {
     actions.appendChild(detailStreamEditor.button);
   }
   ui.detailPanel.appendChild(actions);
-  if (item.__contentHidden !== true && hasPartsSource(item)) {
+  if (!needsUrl && item.__contentHidden !== true && hasPartsSource(item)) {
     detailPartsCleanup = showDetailParts(item, ui.detailPanel);
   }
-  if (detailStreamEditor) ui.detailPanel.appendChild(detailStreamEditor.form);
+  if (detailStreamEditor?.form) ui.detailPanel.appendChild(detailStreamEditor.form);
   if (detailPicture) ui.detailPanel.appendChild(detailPicture.message);
   if (rename) ui.detailPanel.appendChild(rename.form);
-  if (otherStreams.section) ui.detailPanel.appendChild(otherStreams.section);
-  if (otherStreams.note) ui.detailPanel.appendChild(otherStreams.note);
+  if (otherStreams?.section) ui.detailPanel.appendChild(otherStreams.section);
+  if (otherStreams?.note) ui.detailPanel.appendChild(otherStreams.note);
   if (opening) restoreCardAnchor(anchor);
   if (options.focus === true) {
-    queueMicrotask(() => closeBtn.isConnected && closeBtn.focus({ preventScroll: true }));
+    queueMicrotask(() => focusTarget.isConnected && focusTarget.focus({ preventScroll: focusTarget === closeBtn }));
   }
+}
+
+export function refreshDetailPlaceholder(favorite) {
+  if (view.detailItemId !== favorite.id || !ui.detailPanel || detailItem?.__contentHidden === true) return;
+  const pending = isPlaceholderFavorite(favorite);
+  if (pending === Boolean(detailStreamEditor?.input)) return;
+  openDetail(favorite, { focus: ui.detailPanel.contains(document.activeElement) });
 }
 
 function showDetailParts(item, panel) {
@@ -686,7 +708,10 @@ export function closeDetail({ preserveSelection = false } = {}) {
   }
   unbindDetailKeys();
   restoreCardAnchor(anchor);
-  if (!preserveSelection && detailReturnFocus?.isConnected) detailReturnFocus.focus?.({ preventScroll: true });
+  if (!preserveSelection && detailReturnFocus) {
+    const trigger = detailReturnFocus?.isConnected ? detailReturnFocus : mountedCard(view.detailItemId)?.__open;
+    (trigger || ui.searchInput)?.focus?.({ preventScroll: true });
+  }
   detailReturnFocus = null;
   if (!preserveSelection) view.detailItemId = null;
 }

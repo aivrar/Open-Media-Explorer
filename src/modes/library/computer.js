@@ -1,6 +1,7 @@
 import { computerFileSubtitle, computerMoveDestinations, rankedComputerEntries } from '../../lib/computer-catalog.js';
 import { getComputerLibrary } from '../../lib/computer-library.js';
 import { makeComputerItem, playComputerEntries, reportMissingComputerFile, reportOfflineComputerFolder } from '../../lib/computer-play.js';
+import { isPlaceholderFavorite } from '../../lib/station-stream-addresses.js';
 import { isComputerItem } from '../../lib/item-model.js';
 import { playItem } from '../../lib/player.js';
 import { filterItems } from './filter.js';
@@ -143,12 +144,16 @@ export function nextPlayableLibraryItem(items, currentId) {
   const start = items.findIndex((item) => item.id === currentId);
   for (let offset = 1; offset <= items.length; offset++) {
     const item = items[(start + offset) % items.length];
-    if (item.__contentHidden !== true && !isMissingComputerItem(item)) return item;
+    if (item.__contentHidden !== true && !isMissingComputerItem(item) && !isPlaceholderFavorite(item)) return item;
   }
 }
 
 export async function playLibraryItem(item) {
-  if (!isComputerItem(item)) return playItem(item);
+  if (isPlaceholderFavorite(item)) return;
+  if (!isComputerItem(item)) {
+    const stream = item.stream_url || item.streamUrl;
+    return playItem(stream && !item.stream_url ? { ...item, stream_url: stream } : item);
+  }
   const { entry, missing, offline } = computerFileState(item);
   if (offline) {
     reportOfflineComputerFolder();

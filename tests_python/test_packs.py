@@ -2,6 +2,7 @@ import base64
 import http.client
 import io
 import json
+import os
 import stat
 import subprocess
 import threading
@@ -57,29 +58,145 @@ class PackTests(BackupTestCase):
         return packs.import_pack(raw, self.store, self.images)
 
     def test_private_transfer_round_trip_and_default_reporting(self):
-        # Synthetic credential keeps the provider's actual access token out of fixtures.
+        # Exercise an exact regression sample locally without committing its credential.
+        token = os.environ.get('OME_TEST_PACK_TOKEN', 'testOnlyAccessToken1')
         url = ('https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6785867ad3749c9bdd4d2ed1/'
-               '?X-Plex-Token=testOnlyAccessToken1')
+               '?X-Plex-Token=' + token)
         name = 'ONE Championship TV'
-        row = favorite(id='tv:one', title=name, type='tv', stream_url=url,
+        self.images.save(name, png(), station_id='tv:one')
+        row = favorite(id='tv:one', title=name, type='tv', stream_url=url, delivery='live',
+                       categories=['Sports', 'Live'], custom_name='My ONE',
                        backup_urls=['https://media.example.org/token/abc/index.m3u8',
                                     'https://media.example.org/part?expires=456&sig=a%2Bb%3D'],
                        thumbnail='https://images.example.org/logo?token=secret')
         for options in ({}, {'include_tokens': False}):
             public = self.export(favorites=[row], **options)
-            self.assertEqual(public['withheld_names'], [name])
+            self.assertEqual(public['withheld_names'], ['My ONE'])
+            self.assertEqual(public['placeholder_names'], ['My ONE'])
             self.assertEqual(public['token_streams'], 1)
-            self.assertEqual(public['summary']['favorites'], 0)
-            self.assertNotIn('testOnlyAccessToken1', json.dumps(public))
+            self.assertEqual(public['summary']['favorites'], 1)
+            self.assertEqual(public['summary']['placeholders'], 1)
+            self.assertEqual(public['placeholders'], 1)
+            self.assertNotIn(token, json.dumps(public))
             with zipfile.ZipFile(public['path']) as out:
-                self.assertNotIn(b'X-Plex-Token', out.read('pack.json'))
+                for member in out.namelist():
+                    data = member.encode() + out.read(member)
+                    for marker in [token, url, 'X-Plex-Token', 'epg.provider.plex.tv', 'secret', 'a%2Bb%3D',
+                                   'media.example.org', *row['backup_urls']]:
+                        self.assertNotIn(marker.encode(), data)
+                pending, = json.loads(out.read('pack.json'))['favorites']
+                self.assertIs(pending['needs_url'], True)
+                self.assertEqual(pending['stream_url'], '')
+                self.assertNotIn('backup_urls', pending)
+                for field in ('title', 'type', 'delivery', 'id', 'custom_name', 'categories'):
+                    self.assertEqual(pending[field], row[field])
+                self.assertEqual(out.read(pending['image']), png())
+                self.assertFalse(pending['artwork_url'])
         private = self.export(favorites=[row], include_tokens=True)
         self.assertEqual(private['withheld_names'], [])
         self.assertEqual(private['summary']['favorites'], 1)
         imported, = self.load(Path(private['path']).read_bytes())['favorites']
         self.assertEqual((imported['title'], imported['stream_url']), (name, url))
+        self.assertNotIn('needs_url', imported)
+        self.assertEqual(private['placeholders'], 0)
         self.assertEqual(imported['backup_urls'], row['backup_urls'])
         self.assertFalse(imported['artwork_url'])
+
+    def test_placeholder_destinations_are_id_only_and_reexport_with_art(self):
+        rows = [favorite(id=key, needs_url=True, stream_url='', custom_name='My FM', categories=['Music'],
+                         artwork_url='https://images.example.org/logo.png') for key in ('one', 'two', 'mine')]
+        rows[0]['image'] = 'images/one.png'
+        raw = archive({'favorites': rows}, [('images/one.png', png())])
+        mine = {**self.row, 'id': 'mine', 'effective_main': 'https://example.org/my-edited-station.m3u8'}
+        result = packs.import_pack(raw, self.store, self.images, local_favorites=[mine], favorite_room=2)
+        self.assertEqual([row['destination_id'] for row in result['favorites']], ['one', 'two', 'mine'])
+        self.assertEqual(mine['stream_url'], self.row['stream_url'])
+        self.assertEqual((result['placeholders'], result['summary']['placeholders']), (2, 2))
+        image, = self.images.listing()['images']
+        self.assertEqual(image['key'], packs._save_stem('', 'one')[0])
+        self.assertEqual(self.images.read(image['id'])[0], png())
+        self.write_profile([{**rows[0], 'needsUrl': True, 'needs_url': False}, rows[1]])
+        exported = self.export()
+        self.assertEqual(exported['placeholders'], 2)
+        self.assertEqual(exported['omitted_streams'], 0)
+        with zipfile.ZipFile(exported['path']) as out:
+            first, second = json.loads(out.read('pack.json'))['favorites']
+            self.assertTrue(first['needs_url'] and second['needs_url'])
+            self.assertEqual(first['artwork_url'], rows[0]['artwork_url'])
+            self.assertEqual(out.read(first['image']), png())
+
+    def test_placeholder_guards_copied_tokens_in_metadata_and_picture_bytes(self):
+        token = 'copiedSampleKey'
+        row = favorite(id='one', title='Station ' + token, stream_url='https://example.org/a/token/' + token,
+                       custom_name='Sports', categories=['Games', token], playlist_name=token)
+        with zipfile.ZipFile(self.export(favorites=[row])['path']) as out:
+            raw = out.read('pack.json')
+            self.assertNotIn(token.encode(), raw)
+            pending, = json.loads(raw)['favorites']
+            self.assertEqual((pending['custom_name'], pending['categories']), ('Sports', ['Games']))
+        self.images.save('One', png(), station_id='one')
+        signed = 'https://example.org/live?sig=xyz'
+        for copied in (token, signed, 'sig=xyz'):
+            with patch.object(self.images, 'read', return_value=(png() + copied.encode(), 'image/png', '.png')):
+                with self.assertRaisesRegex(ValueError, 'session token'):
+                    self.export(favorites=[{**row, 'backup_urls': [signed]}])
+        self.assertEqual(len(self.download_files()), 1)
+
+    def test_placeholder_import_rejects_conflicting_or_invalid_fields(self):
+        row = favorite(needs_url=True, stream_url='')
+        for fields in [dict(stream_url='https://example.org/?token=secret'), dict(backup_urls=['file:///x']),
+                       dict(streamUrl='javascript:bad'), dict(artwork_url='https://example.org/?token=secret'),
+                       dict(needs_url=1), dict(id='computer:x'), dict(title=' '), dict(type='web'),
+                       dict(title='x' * 301), dict(custom_name='x' * 81), dict(delivery='invalid'),
+                       dict(source='computer'), dict(source='browser'), dict(needsUrl=True),
+                       dict(categories=[None]), dict(custom_name=[]), dict(image='images/missing.png')]:
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                self.load(archive({'favorites': [{**row, **fields}]}))
+
+    def test_public_placeholders_scrub_query_and_path_credentials(self):
+        samples = [
+            ('https://example.org/a?apikey=rotating%26access', 'rotating&access'),
+            ('https://example.org/a?src=' + JWT, JWT),
+            ('https://example.org/a/hdnts=exp=999~hmac=privateHmacExample/live.m3u8', 'privateHmacExample'),
+            ('https://example.org/live/subscriber/passwordSample/420.ts', 'passwordSample'),
+        ]
+        rows = [favorite(id=f'protected:{i}', title='Channel ' + secret, custom_name='X' * 79 + secret,
+                         artwork_url='https://images.example.org/' + quote(secret, safe='') + '.png',
+                         stream_url=url) for i, (url, secret) in enumerate(samples)]
+        report = self.export(favorites=rows, categories=['Sports', samples[0][1]])
+        self.assertEqual(report['placeholders'], len(samples))
+        with zipfile.ZipFile(report['path']) as out:
+            raw = out.read('pack.json')
+            for url, secret in samples:
+                for value in (url, secret, quote(secret, safe='')):
+                    self.assertNotIn(value.encode(), raw)
+                    self.assertNotIn(value, json.dumps(report))
+            doc = json.loads(raw)
+            self.assertEqual(doc['categories'], ['Sports'])
+            for row in doc['favorites']:
+                self.assertEqual((row['title'], row['custom_name'], row['artwork_url']), ('Untitled', '', ''))
+
+    def test_private_main_with_token_backup_does_not_become_placeholder(self):
+        local = ['computer:recording', 'http://localhost/a', 'http://127.0.0.1/a', 'http://10.27.1.1/a',
+                 'file:///C:/song.mp3', 'javascript:play()', 'data:text/plain,x', 'https://user:pass@example.org/a']
+        rows = [favorite(id=f'private:{i}', stream_url=url,
+                         backup_urls=['https://example.org/a?token=sampleBackupToken']) for i, url in enumerate(local)]
+        self.assertEqual(self.export(favorites=rows)['summary']['favorites'], 0)
+
+    def test_saved_public_override_does_not_export_original_stream_token_as_metadata(self):
+        secret = 'OriginalProviderAccessToken'
+        original = 'https://example.org/original?token=' + secret
+        replacement = 'https://example.org/replacement'
+        row = favorite(title='Channel ' + secret, stream_url=original)
+        edits = {'version': 1, 'stations': {row['id']: {'main': replacement}}}
+        self.write_profile([row], **{'worldmedia.stationstreams.v1': json.dumps(edits)})
+        result = self.export()
+        self.assertEqual(result['placeholders'], 0)
+        with zipfile.ZipFile(result['path']) as out:
+            raw = out.read('pack.json')
+            self.assertNotIn(secret.encode(), raw)
+            saved, = json.loads(raw)['favorites']
+            self.assertEqual(saved['stream_url'], replacement)
 
     def test_private_playlist_and_withheld_name_limit(self):
         url = ('https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6785867ad3749c9bdd4d2ed1/'
@@ -109,6 +226,8 @@ class PackTests(BackupTestCase):
                   'https://cdn.example.org/play?token=abc&password=secret', 'https://cdn.example.org/play?sig=a%0Ab']
         result = self.export(favorites=[favorite(id=f'bad{i}', stream_url=u) for i, u in enumerate(unsafe)],
                              include_tokens=True)
+        public = self.export(favorites=[favorite(id=f'bad{i}', stream_url=u) for i, u in enumerate(unsafe[:10])])
+        self.assertEqual((public['placeholders'], public['summary']['favorites']), (0, 0))
         self.assertEqual(result['omitted_streams'], len(unsafe))
         self.assertEqual(result['summary']['favorites'], 0)
         with self.assertRaisesRegex(ValueError, 'Invalid pack options'):
@@ -140,6 +259,8 @@ class PackTests(BackupTestCase):
         result = self.export(favorites=[favorite(id=f'row{i}', title=title, stream_url=url)
                                         for i, title in enumerate(titles)])
         self.assertEqual(result['withheld_names'], ['Local News'])
+        with zipfile.ZipFile(result['path']) as out:
+            self.assertNotIn(b'testOnlyAccessToken1', out.read('pack.json'))
 
     def test_export_layout_filtering_profile_multigroup_and_custom_art(self):
         mixed = self.stream + '#EXTINF:-1 radio="true",Radio\nhttps://example.org/fm\n'
@@ -154,7 +275,7 @@ class PackTests(BackupTestCase):
         }, self.paths)
         self.images.save('One FM', png(), station_id='radio:one')
         result = self.export(media_types=['radio'], playlist_ids=[saved['id']])
-        self.assertEqual(result['summary'], dict(playlists=1, favorites=1, categories=2, images=1))
+        self.assertEqual(result['summary'], dict(playlists=1, favorites=1, categories=2, images=1, placeholders=0))
         with zipfile.ZipFile(result['path']) as out:
             doc = json.loads(out.read('pack.json'))
             self.assertEqual((doc['format'], doc['version']), ('worldmedia-pack', 1))
@@ -168,7 +289,7 @@ class PackTests(BackupTestCase):
             self.assertIn('https://example.org/fm', m3u)
             self.assertNotIn('https://example.org/radio', m3u)
         self.assertEqual(self.export(playlist_ids=[], include_images=False, include_favorites=False)['summary'],
-                         dict(playlists=0, favorites=0, categories=0, images=0))
+                         dict(playlists=0, favorites=0, categories=0, images=0, placeholders=0))
         self.assertTrue(Path(result['path']).exists())
         self.assertEqual(len(self.download_files()), 2)
 
@@ -186,7 +307,7 @@ class PackTests(BackupTestCase):
             with self.subTest(failure=failure), patch.object(self.images, 'read', side_effect=[failure, good]):
                 result = self.export()
                 self.assertEqual(result['skipped_images'], 1)
-                self.assertEqual(result['summary'], dict(playlists=2, categories=0, favorites=145, images=1))
+                self.assertEqual(result['summary'], dict(playlists=2, categories=0, favorites=145, images=1, placeholders=0))
                 with zipfile.ZipFile(result['path']) as out:
                     manifest = json.loads(out.read('pack.json'))
                     self.assertFalse(manifest['favorites'][0].get('image'))
@@ -242,7 +363,8 @@ class PackTests(BackupTestCase):
         result = self.export(favorites=rows, categories=['News'], favorite_names={'new': 'Latest'})
         with zipfile.ZipFile(result['path']) as out:
             self.assertNotIn(b'SECRET', b''.join(out.read(n) for n in out.namelist()))
-            row, = json.loads(out.read('pack.json'))['favorites']
+            pending, row = json.loads(out.read('pack.json'))['favorites']
+            self.assertTrue(pending['needs_url'])
             self.assertEqual((row['id'], row['title'], row['custom_name']), ('new', 'One FM', 'Latest'))
             self.assertEqual(row['backup_urls'], ['https://example.org/ok'])
             self.assertFalse(row['artwork_url'])
@@ -275,7 +397,10 @@ class PackTests(BackupTestCase):
             self.assertEqual(report['omitted_urls'], len(withheld) + 4)
             self.assertEqual(report['promoted_backups'], 2)
             self.assertEqual(report['omitted_streams'], len(withheld))
-        for favorites in (doc['favorites'], result['favorites']):
+        pending = [row for row in doc['favorites'] if row.get('needs_url')]
+        self.assertGreaterEqual(len(pending), 2)
+        self.assertTrue(all(row['stream_url'] == '' and 'backup_urls' not in row for row in pending))
+        for favorites in ([row for row in doc['favorites'] if row['stream_url']], result['favorites']):
             self.assertEqual([f['stream_url'] for f in favorites], public)
             self.assertEqual(favorites[0]['backup_urls'], [public[1]])
         item, = result['playlists'][0]['items']
@@ -649,7 +774,8 @@ https://example.org/three"""
         rows += [favorite(id=f'p{i}', stream_url=url) for i, url in enumerate(private)]
         exported = self.export(favorites=rows)
         reasons = exported['withheld_reasons']
-        self.assertEqual((exported['summary']['favorites'], exported['omitted_urls']), (0, len(rows)))
+        self.assertGreater(exported['placeholders'], 0)
+        self.assertEqual((exported['summary']['favorites'], exported['omitted_urls']), (exported['placeholders'], len(rows)))
         self.assertEqual(sum(reasons.values()), len(rows))
         self.assertEqual(reasons['not_public_address'], 2)
         self.assertGreaterEqual(reasons['credential_path'], 1)
@@ -821,13 +947,15 @@ https://example.org/three"""
         # A secret main address with a public backup keeps the favorite through backup promotion.
         rows.append(favorite(id='kept', stream_url=self.SENSITIVE_URLS[0], backup_urls=[public]))
         exported = self.export(favorites=rows)
-        self.assertEqual(exported['summary']['favorites'], 1)
+        self.assertEqual(exported['summary']['favorites'], 1 + exported['placeholders'])
         self.assertEqual(exported['omitted_streams'], len(self.SENSITIVE_URLS))
         self.assertEqual(exported['promoted_backups'], 1)
         self.assertGreaterEqual(exported['withheld_reasons']['credential'], 40)
         with zipfile.ZipFile(exported['path']) as out:
             bundle = b''.join(out.read(n) for n in out.namelist())
-            kept, = json.loads(out.read('pack.json'))['favorites']
+            *pending, kept = json.loads(out.read('pack.json'))['favorites']
+            self.assertTrue(pending)
+            self.assertTrue(all(row['needs_url'] and row['stream_url'] == '' for row in pending))
         self.assertEqual((kept['id'], kept['stream_url']), ('kept', public))
         for marker in (b'eyJ', b'test-only-token', b'wmsAuthSign', b'hdnts', b'X-Amz', b'secret99', b'192.168', b'sample-user',
                        b'user:pass', b'abc123', b'mail.example', b'127.0.0.1', b'localhost'):

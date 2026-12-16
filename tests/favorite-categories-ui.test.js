@@ -21,6 +21,9 @@ import { resolveMediaAction } from '../src/lib/media-capabilities.js';
 import { saveStationPicture } from '../src/lib/station-image-files.js';
 import { clearPersistenceFailure } from '../src/lib/persistence-notice.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
+import { applyStationImageList, prepareStationPictureKey } from '../src/lib/station-images.js';
+import { loadPlaylists, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
+import { closeDetail } from '../src/modes/library/detail.js';
 import { buildShell } from '../src/modes/library/shell.js';
 import { selectSource } from '../src/modes/library/sidebar.js';
 import { view, renderedIds } from '../src/modes/library/state.js';
@@ -1237,4 +1240,137 @@ test('compact cards with technical details on: the source badge gets the room th
   assert.match(rule('.card-facts'), /display: flex;[^}]*white-space: nowrap;/);
   assert.doesNotMatch(rule('.card-facts'), /flex-direction: column/);
   assert.match(rule('.card-license'), /white-space: nowrap;\s+overflow: hidden;\s+text-overflow: ellipsis;/);
+});
+
+test('placeholder cards focus URL entry, validate, and become playable by paste or playlist selection', async t => {
+  await resetPlaylistCacheForTests();
+  const url = 'https://example.org/channel.m3u8?token=localSample';
+  await loadPlaylists(async () => ({ playlists: [{ id: 'sport', name: 'My Sports', items: [
+    { id: 'one', title: 'ONE Championship', type: 'tv', stream_url: url },
+    { id: 'other', title: 'Other Channel', type: 'tv', stream_url: 'http://example.org/other' },
+    ...Array.from({ length: 5000 }, (_, i) => ({ id: `filler:${i}`, title: `Station ${i}`, type: 'radio', stream_url: url })),
+  ] }] }));
+  const picture = { key: await prepareStationPictureKey('pack:one'), id: '2'.repeat(32), v: '2' };
+  applyStationImageList({ images: [picture] });
+  t.after(async () => {
+    applyStationImageList({ images: [] });
+    await resetPlaylistCacheForTests();
+  });
+  const pending = { id: 'pack:one', title: 'ONE Championship TV', source: 'playlist', type: 'tv',
+    delivery: 'live', stream_url: '', stream_kind: 'video', needsUrl: true };
+  const tasks = [];
+  t.mock.method(globalThis, 'queueMicrotask', fn => tasks.push(fn));
+  for (const paste of [true, false]) {
+    withLibrary([card('a'), pending, card('b')], ({ state }) => {
+      const id = pending.id;
+      const group = createFavoriteGroup('Sports', { assign: id }).group;
+      const original = cardNode(id);
+      assert.match(original.className, /\bis-needs-url\b/);
+      assert.equal(original.dataset.needsUrl, 'true');
+      assert.ok(all(original).some(n => n.textContent === 'Needs URL'));
+      assert.equal(original.__titleNode.textContent, pending.title);
+      const art = original.__thumb.querySelector('img').dataset.artworkSrc;
+      assert.match(art, /^station-image:/);
+      assert.equal(original.getAttribute('draggable'), 'true');
+      for (const format of ['m3u8', 'pls', 'xspf', 'json', 'csv']) {
+        assert.ok(libraryExportSelection(format).stations.every(station => station.name !== pending.title));
+      }
+      const before = state.currentItem;
+      original.__open.focus();
+      click(original.__open);
+      try {
+        assert.equal(view.detailItemId, id);
+        assert.equal(state.currentItem, before);
+        const label = text => all(ui.detailPanel).find(n => n.getAttribute('aria-label') === text);
+        const find = text => all(ui.detailPanel).find(n => n.textContent === text);
+        const input = label('Stream URL');
+        tasks.pop()();
+        assert.equal(document.activeElement, input);
+        assert.ok(find('Stream URL needed'));
+        assert.ok(!find('Play'));
+        const submit = () => input.parentNode.dispatchEvent(new Event('submit', { cancelable: true }));
+        for (const bad of ['', 'file:///private', 'javascript:bad', 'https:/example.org/a', 'https:///example.org/a',
+          'https://@example.org/a', 'https://user:pass@example.org/a']) {
+          input.value = bad;
+          submit();
+          assert.match(all(ui.detailPanel).find(n => n.getAttribute('role') === 'alert').textContent, /HTTP/);
+          assert.equal(input.getAttribute('aria-invalid'), 'true');
+          assert.equal(state.favorites[1].needsUrl, true);
+        }
+        if (paste) {
+          input.value = url;
+          submit();
+        } else {
+          const search = label('Find in your playlists');
+          assert.equal(search.value, pending.title);
+          assert.ok(find('ONE Championship'));
+          assert.ok(find('My Sports'));
+          const filter = query => { search.value = query; search.dispatchEvent(new Event('input')); };
+          filter('not found');
+          assert.ok(!find('Use URL'));
+          assert.ok(all(ui.detailPanel).some(n => n.textContent.startsWith('No matching')));
+          filter('other');
+          assert.ok(find('Other Channel'));
+          assert.ok(!find('ONE Championship'));
+          filter('one championship');
+          click(find('Use URL'));
+        }
+        assert.deepEqual(shownIds(), ['a', id, 'b']);
+        const saved = state.favorites[1];
+        assert.equal(saved.needsUrl, false);
+        assert.equal(saved.streamUrl, url);
+        assert.equal(saved.stream_url, url);
+        assert.equal(saved.streamKind, 'hls');
+        assert.equal(saved.stream_kind, 'hls');
+        assert.equal(resolveMediaAction(saved), 'record-video');
+        assert.equal(favoriteGroupOf(id), group.id);
+        assert.ok(!cardNode(id).hasAttribute('data-needs-url'));
+        assert.doesNotMatch(cardNode(id).className, /is-needs-url/);
+        assert.equal(cardNode(id).__thumb.querySelector('img').dataset.artworkSrc, art);
+        assert.ok(find('Play'));
+        tasks.pop()();
+        assert.equal(document.activeElement, find('Play'));
+        assert.ok(find('Stream address...'));
+        assert.ok(find('Stream URL saved.'));
+        assert.ok(!label('Stream URL'));
+      } finally {
+        closeDetail();
+      }
+      assert.equal(document.activeElement, cardNode(id).__open);
+      for (const format of ['m3u8', 'pls', 'xspf', 'json', 'csv']) {
+        assert.ok(libraryExportSelection(format).stations.some(station => station.url === url));
+      }
+    });
+  }
+});
+
+test('late playlist loads leave replaced and closed URL prompts untouched', async t => {
+  t.after(resetPlaylistCacheForTests);
+  for (const success of [true, false]) {
+    await resetPlaylistCacheForTests();
+    let finish;
+    const request = loadPlaylists(() => new Promise((resolve, reject) => {
+      finish = success ? () => resolve({ playlists: [{ id: 'one', name: 'Sports', items: [
+        { ...card('one', 'ONE Championship'), stream_url: 'https://example.org/one' },
+      ] }] }) : () => reject(new Error('Test playlist request failed'));
+    }));
+    const pending = id => ({ ...card(id, 'ONE Championship TV'), stream_url: '', needsUrl: true });
+    const statuses = withLibrary([pending('p1'), pending('p2')], () => {
+      const open = id => {
+        click(cardNode(id).__open);
+        const status = all(ui.detailPanel).find(n => n.getAttribute('role') === 'status'
+          && n.textContent === 'Loading playlists...');
+        assert.ok(status);
+        return status;
+      };
+      const first = open('p1');
+      const second = open('p2');
+      closeDetail();
+      return [first, second];
+    });
+    finish();
+    if (success) await request;
+    else await assert.rejects(request, /Test playlist request failed/);
+    for (const status of statuses) assert.equal(status.textContent, 'Loading playlists...');
+  }
 });

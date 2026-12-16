@@ -78,6 +78,27 @@ class PlaylistExportTests(unittest.TestCase):
         self.assertEqual([item['description'] for item in playlist['items']], [station['group'], second['group']])
         self.assertEqual(playlist['duplicates'], 0)
 
+    def test_all_formats_skip_unresolved_favorites_and_reimport_playable_entries(self):
+        pending = {'name': 'Waiting for URL', 'type': 'tv', 'url': ''}
+        station = self.channels[0]
+        for kind in ('m3u', 'm3u8', 'pls', 'xspf', 'json', 'csv'):
+            with self.subTest(format=kind):
+                body = {**self.body, 'format': kind, 'stations': [pending, station]}
+                result = export_library_playlist(body, self.paths, now=NOW)
+                self.assertEqual((result['count'], result['skipped']), (1, 1))
+                text = (self.paths.downloads_root / result['name']).read_text(encoding='utf-8')
+                self.assertNotIn(pending['name'], text)
+                item, = self.store.import_file({'name': result['name'], 'text': text,
+                                                'default_type': 'auto'})['playlist']['items']
+                self.assertEqual((item['title'], item['stream_url']), (station['name'], station['url']))
+
+    def test_csv_formula_prefixes_are_exported_as_text(self):
+        station = {**self.channels[0], 'name': '=1+1', 'group': '@Example'}
+        result = export_library_playlist({**self.body, 'format': 'csv', 'stations': [station]}, self.paths, now=NOW)
+        text = (self.paths.downloads_root / result['name']).read_text(encoding='utf-8')
+        self.assertIn("'=1+1,", text)
+        self.assertIn(",'@Example,", text)
+
     def test_unimportable_addresses_are_reported_and_empty_export_creates_no_file(self):
         invalid = {**self.channels[0], 'url': 'http://localhost/stream', 'backups': []}
         body = {**self.body, 'format': 'json', 'stations': [invalid]}

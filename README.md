@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.64 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.64/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.64/WorldMediaWindows-0.2.64-portable.zip)
-&middot; [What's new in v0.2.64](docs/RELEASE_NOTES_0.2.64.md)
+[**Download v0.2.65 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.65/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.65/WorldMediaWindows-0.2.65-portable.zip)
+&middot; [What's new in v0.2.65](docs/RELEASE_NOTES_0.2.65.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.64:** **Real-Time EQ De-Esser, Clear Media Pack Import/Export & Blank Wikipedia Fix**
-> (tame harsh audiobook and vocal sibilance with a studio-grade split-band dynamic **De-Esser** right inside the Equalizer with adjustable frequency and live gain-reduction meter; get clear **Media Pack** import/export confirmation cards with withheld channel names and an opt-in private transfer checkbox for access-token stream URLs; and eliminate rare blank Wikipedia gaps in Now Playing).
-> See the [v0.2.64 Release Notes](docs/RELEASE_NOTES_0.2.64.md)
+> **New in v0.2.65:** **Media Pack Placeholder Channels (Zero-Token Sharing + One-Click Playlist Matcher)**
+> (share public Media Packs without leaking personal session tokens while keeping curated channel tiles, categories, order, and custom logos intact as red **`Needs URL`** placeholders; recipients click any red card and either paste a stream URL or click **`Use URL`** from the live **Find in your playlists** matcher in the right-hand detail panel).
+> See the [v0.2.65 Release Notes](docs/RELEASE_NOTES_0.2.65.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

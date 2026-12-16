@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.65 (2026-12-16)
+
+**Media Pack Placeholder Channels & One-Click Playlist Matcher (Discussion #9):**
+Public Media Pack exports now preserve token-protected public-host Favorites (such as Plex `X-Plex-Token` channels) as zero-token `needs_url` placeholders carrying their title, type, custom name, category, sort order, and bundled custom station artwork (with a ZIP-wide credential-leak guard). Imported placeholders appear as red **`Needs URL`** cards in Favorites and open a **Stream URL needed** prompt in the Library detail panel with a live **Find in your playlists** search and one-click **`Use URL`** binding.
+[Release notes](../RELEASE_NOTES_0.2.65.md)
+
 ## v0.2.64 (2026-12-16)
 
 **Real-Time EQ De-Esser, Media Pack Clarity & Token Opt-In (Discussion #9) + Blank Wikipedia Fix (Issue #10):**

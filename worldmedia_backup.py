@@ -251,9 +251,9 @@ def _export_logo(*values: object) -> str:
 def _stream_candidates(item: dict, edits: dict) -> tuple[object, list]:
     item_id = item.get("id")
     edit = edits.get(item_id) if isinstance(item_id, str) else None
-    if not isinstance(edit, dict) or item.get("type") not in {"radio", "tv"}:
+    if not isinstance(edit, dict) or item.get("type") not in {"radio", "tv", "audio", "video"}:
         edit = {}
-    url = _export_url(edit.get("main")) or item.get("stream_url")
+    url = _export_url(edit.get("main")) or item.get("stream_url") or item.get("streamUrl")
     extra = item.get("_extra") if isinstance(item.get("_extra"), dict) else {}
     backups = edit.get("backups")
     if not isinstance(backups, list):

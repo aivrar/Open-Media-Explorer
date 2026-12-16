@@ -95,6 +95,18 @@ class BackupExportTests(unittest.TestCase):
 
 
 class BackupContentsTests(BackupTestCase):
+    def test_placeholder_round_trips_in_profile_but_is_skipped_in_favorite_playlist(self) -> None:
+        key = 'worldmedia.favorites.v1'
+        pending = favorite(id='pack:pending', title='Needs a URL', stream_url='', streamUrl='', needsUrl=True)
+        self.write_profile([pending, favorite()])
+        summary, archive = self.backup()
+        values = json.loads(self.text(archive, DATA + 'profile-preferences.json'))['values']
+        save_profile_transfer(values, self.paths)
+        restored = json.loads((self.state / 'profile-preferences.json').read_text())['values']
+        self.assertEqual(json.loads(restored[key])[0], pending)
+        self.assertNotIn(pending['title'], self.text(archive, 'exports/favorites-radio.m3u8'))
+        self.assertEqual((summary['summary']['favorites_exported'], summary['summary']['favorites_skipped']), (1, 1))
+
     def test_computer_favorites_order_round_trips_through_backup(self) -> None:
         key = "worldmedia.settings.v1"
         order = ["computer:b", "computer:a"]

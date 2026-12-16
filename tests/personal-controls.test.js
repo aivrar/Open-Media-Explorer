@@ -152,7 +152,7 @@ test('Library shell exposes local collection controls without triggering provide
     assert.equal(exporting.className, 'playlist-action-group');
     assert.equal(exporting.children.length, 2);
     assert.equal(exporting.children[0].getAttribute('aria-label'), 'Export format');
-    assert.deepEqual(exporting.children[0].children.map(node => node.textContent), ['M3U8', 'JSON']);
+    assert.deepEqual(exporting.children[0].children.map(node => node.textContent), ['M3U8', 'PLS', 'XSPF', 'JSON', 'CSV']);
     assert.equal(exporting.children[1], ui.playlistExport);
     // My Playlists keeps its own choice.
     assertPressed('');

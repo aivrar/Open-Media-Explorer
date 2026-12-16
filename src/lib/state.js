@@ -59,7 +59,7 @@ import { validLoudnessOverride, validScheduleTime } from './loudness-schedule.js
 import { normalizeComputerFavoritesOrder } from './computer-favorites-order.js';
 import { normalizeLockedComputerPlaylists } from './computer-session-playlists.js';
 import { isRetiredSource, SOURCE_IDS } from './sources.js';
-import { makeItem, rekeyComputerItem } from './item-model.js';
+import { detectStreamKind, makeItem, rekeyComputerItem } from './item-model.js';
 import { pendingProviderArtwork } from './artwork.js';
 import { browserFavoriteId, canonicalWebUrl, legacyBrowserFavoriteId } from './browser-client.js';
 import { clearStreamLookups } from './stream-lookups.js';
@@ -67,7 +67,7 @@ import { DEFAULT_BEST_STREAM_MODE, bestStreamMode } from './best-stream.js';
 import { levellingMode, levellingPreamp } from './computer-levelling.js';
 import { DEFAULT_PROCESSOR_USE, normalizeProcessorLimit, normalizeProcessorUse } from './processor-budget.js';
 import { clearStreamVerifications } from './stream-verify.js';
-import { clearDidNotPlayCache } from './did-not-play.js';
+import { clearDidNotPlay, clearDidNotPlayCache } from './did-not-play.js';
 import {
   EXTRA_SETTINGS_STORAGE_KEY, PICTURE_STORAGE_KEY, STATION_IMAGE_OWNERS_KEY,
   checkProfileStorageBudget, isComputerFavoriteId, portableProfileValue,
@@ -75,7 +75,7 @@ import {
 import { ART_DEFAULTS, normalizeArtSettings } from './now-playing-art.js';
 import { ControlApiError } from './capture-client.js';
 import { listComputerStars, writeComputerStars } from './computer-client.js';
-import { clearPlayedStreams } from './played-streams.js';
+import { clearPlayedStationAddress, clearPlayedStream, clearPlayedStreams } from './played-streams.js';
 import {
   loadEqState, getEffectiveEq, persistFavoriteEq, deleteFavoriteEq, clearEqState,
   addFavoritesEq, EQ_EXTRA_STORAGE_KEY, EQ_STORAGE_KEY, isEqStation, saveEqState,
@@ -101,7 +101,8 @@ import {
 import { songLog } from './song-log.js';
 import { FAVORITE_NAMES_KEY, withoutFavoriteName } from './favorite-names.js';
 import {
-  removeUnusedStationStreams, stationStreamDocument, STATION_STREAMS_KEY, writeStationStreamEdits,
+  cleanStreamAddress, isPlaceholderFavorite, removeUnusedStationStreams,
+  stationStreamDocument, STATION_STREAMS_KEY, writeStationStreamEdits,
 } from './station-stream-addresses.js';
 import { tidyStorageAtStart } from './startup-tidy.js';
 import { starredSongs } from './starred-songs.js';
@@ -415,6 +416,15 @@ export function normalizeFavoriteItem(value, options = {}) {
       description: type === 'video' ? '' : [computer.artist, computer.album].filter(Boolean).join(' \u00b7 '),
       _extra: { ...value._extra, computer },
     };
+  }
+  if (value.needsUrl === true || value.needs_url === true) {
+    const url = cleanStreamAddress(value.stream_url) || cleanStreamAddress(value.streamUrl);
+    value = { ...value, needsUrl: !url, streamUrl: url, stream_url: url };
+    delete value.needs_url;
+    if (url) {
+      const hint = ['radio', 'audio'].includes(value.type) ? 'audio' : 'video';
+      value.streamKind = value.stream_kind = detectStreamKind(new URL(url).pathname, hint);
+    }
   }
   const pendingArt = pendingProviderArtwork(value);
   const normalized = makeItem(value);
@@ -1298,6 +1308,26 @@ export function persistFavoriteMetadata(item) {
   return true;
 }
 
+export function savePlaceholderUrl(id, address) {
+  const url = cleanStreamAddress(address);
+  if (!url) throw new Error('Enter an HTTP or HTTPS stream URL without a username or password.');
+  const favorite = state.favorites.find(item => item.id === id);
+  if (!isPlaceholderFavorite(favorite)) throw new Error('This favorite changed. Select it again.');
+  const audio = favorite.type === 'radio' || favorite.type === 'audio';
+  const kind = detectStreamKind(new URL(url).pathname, audio ? 'audio' : 'video');
+  const updated = {
+    ...favorite, needsUrl: false, streamUrl: url, stream_url: url, streamKind: kind, stream_kind: kind,
+    __revision: (Number(favorite.__revision) || 0) + 1,
+  };
+  if (!persistFavoriteMetadata(updated)) throw new Error('Could not save this URL. Check available storage and retry.');
+  clearDidNotPlay(id);
+  clearPlayedStationAddress(id);
+  clearPlayedStream(id);
+  state.favorites = [...state.favorites];
+  emit('favorites-change', state.favorites);
+  return favorite;
+}
+
 /** Update saved Favorites whose playlist items refreshed (for example when a
  *  dynamic online M3U rotates stream tokens), keeping favorite membership,
  *  order, categories, custom display names, EQ curves, and stream edits intact. */
@@ -1312,7 +1342,8 @@ export function syncPlaylistFavorites(items) {
   if (freshById.size === 0) return 0;
   let updated = 0;
   const next = state.favorites.map((saved) => {
-    if (!saved || isLocalFileFavorite(saved)) return saved;
+    // A pack placeholder belongs to the pack, even if a playlist shares its ID.
+    if (!saved || isLocalFileFavorite(saved) || saved.needsUrl !== undefined) return saved;
     const fresh = freshById.get(saved.id);
     if (!fresh) return saved;
     const savedExtra = saved._extra && typeof saved._extra === 'object' && !Array.isArray(saved._extra) ? saved._extra : {};

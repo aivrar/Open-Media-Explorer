@@ -64,7 +64,7 @@ function withFavorites(list, fn, settings = {}) {
 /* ============ Sort helper ============ */
 
 test('A-Z sorts by name, case-insensitively and with numbers in numeric order', () => {
-  const list = [fav('a', 'radio 10'), fav('b', 'Radio 2'), fav('c', 'abc'), fav('d', 'ABD'), fav('e', 'Zed'), fav('f', 'Ärger')];
+  const list = [fav('a', 'radio 10'), fav('b', 'Radio 2'), fav('c', 'abc'), fav('d', 'ABD'), fav('e', 'Zed'), fav('f', '\u00c4rger')];
   assert.deepEqual(ids(sortFavoritesByName(list)), ['c', 'd', 'f', 'b', 'a', 'e']);
   // The stored list is never touched.
   assert.deepEqual(ids(list), ['a', 'b', 'c', 'd', 'e', 'f']);
@@ -657,7 +657,7 @@ test('a reused card opens, plays, stars and moves the current item, not the one 
   });
   // The card click hands over the card's current item as well.
   const render = await read('src/modes/library/render.js');
-  assert.match(render, /const current = card\.__item \|\| item;\s+if \(!selectFavoriteCard\(event, current\.id\)\) onCardClick\(current\);/);
+  assert.match(render, /const current = card\.__item \|\| item;\s+if \(!selectFavoriteCard\(event, current\.id\)\) onCardClick\(current, event\);/);
   assert.match(render, /toggleFav\(card\.__item \|\| item, star\)/);
   assert.match(render, /onMoveFavorite\(\(card\?\.__item \|\| item\)\.id, action\.direction, button\)/);
 });
@@ -695,7 +695,7 @@ test('the Sort favorites control shows only in Favorites and saves the choice', 
       assert.equal(group.getAttribute('aria-label'), 'Sort favorites');
       const buttons = group.children.filter((node) => node.tagName === 'BUTTON');
       assert.deepEqual(buttons.map((node) => [node.getAttribute('type'), node.textContent, node.getAttribute('aria-pressed')]),
-        [['button', 'My order', 'true'], ['button', 'A–Z', 'false']]);
+        [['button', 'My order', 'true'], ['button', 'A\u2013Z', 'false']]);
       assert.ok(buttons.every((node) => node.className === 'chip'));
       buttons[1].dispatchEvent(new Event('click'));
       assert.equal(state.settings.favoritesSort, 'name');

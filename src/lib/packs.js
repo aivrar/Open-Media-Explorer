@@ -8,6 +8,7 @@ import { mergeFavoriteGroups } from './favorite-groups.js';
 import { flushProfileHandoff, scheduleProfileHandoff } from './profile-transfer.js';
 import { loadStationImages, packPictureKeys, stationImagesSnapshot } from './station-images.js';
 import { openDownloadsFolder } from './download-client.js';
+import { detectStreamKind } from './item-model.js';
 import { stationStreamAddresses } from './station-stream-addresses.js';
 
 async function pictureKeys(request, { ensurePlaylists = false } = {}) {
@@ -26,13 +27,15 @@ export async function exportMediaPack(options, requestImpl = controlRequest) {
 }
 
 function savedItem(row) {
-  const path = new URL(row.stream_url).pathname.toLowerCase();
+  const pending = row.needs_url === true;
+  const path = pending ? '' : new URL(row.stream_url).pathname.toLowerCase();
   const audio = ['radio', 'audio'].includes(row.type);
   return {
     id: row.id, title: row.title, source: row.source, type: row.type,
     stream_url: row.stream_url, content_rating: row.content_rating,
-    stream_kind: path.endsWith('.m3u8') ? 'hls' : path.endsWith('.mpd') ? 'dash' : audio ? 'audio' : 'video',
-    delivery: ['radio', 'tv'].includes(row.type) ? 'live' : 'on-demand',
+    stream_kind: pending ? '' : detectStreamKind(path, audio ? 'audio' : 'video'),
+    delivery: row.delivery || (['radio', 'tv'].includes(row.type) ? 'live' : 'on-demand'),
+    ...(pending && { needsUrl: true, streamUrl: '' }),
     _extra: { artworkUrl: row.artwork_url, playlistName: row.playlist_name, backupStreamUrls: row.backup_urls },
   };
 }
@@ -62,6 +65,7 @@ function mergeFavorites(data, summary) {
     throw new Error('Could not add the pack favorites. Check available storage and the favorite limit, then retry.');
   }
   summary.favorites = result.added;
+  summary.placeholders = fresh.filter(item => item.needsUrl).length;
   summary.favorites_skipped = data.favorites.length - result.added;
   const categories = new Set(data.categories);
   for (const [, list] of memberships) for (const name of list) categories.add(name);
@@ -79,7 +83,8 @@ export async function importMediaPack(file, requestImpl = controlRequest) {
   const [encoded, keys] = await Promise.all([fileToBase64(file), pictureKeys(requestImpl)]);
   const { names } = favoriteNamesSnapshot();
   const local = getState().favorites.filter(item => !isLocalFileFavorite(item)).map(item => ({
-    id: item.id, title: item.title, stream_url: item.stream_url, effective_main: stationStreamAddresses(item).main,
+    id: item.id, title: item.title, stream_url: item.stream_url || item.streamUrl,
+    effective_main: stationStreamAddresses(item).main,
     custom_name: names.get(item.id) || item.custom_name || '',
   }));
   let data, summary;
@@ -89,7 +94,7 @@ export async function importMediaPack(file, requestImpl = controlRequest) {
       method: 'POST', body: { data: encoded, local_favorites: local, picture_keys: keys,
         favorite_room: Math.max(0, BULK_FAVORITES_LIMIT - local.length) },
     });
-    summary = { ...data.summary, favorites: 0, categories: 0 };
+    summary = { ...data.summary, favorites: 0, placeholders: 0, categories: 0 };
     mergeFavorites(data, summary);
   } catch (error) {
     errors.push(error?.message || 'Media pack import failed.');
@@ -109,7 +114,7 @@ export async function importMediaPack(file, requestImpl = controlRequest) {
     const saved = summary ? importMessage({ ...data, summary }).replace(/\.?$/, '. ') : '';
     throw new Error(saved + errors.join(' '));
   }
-  return { ...data, summary };
+  return { ...data, placeholders: summary.placeholders, summary };
 }
 
 // Group reason codes that share a display label before ranking the counts.
@@ -158,7 +163,7 @@ function filterMessage({
   if (omitted_urls) {
     counts.push(omitted_urls + ' withheld ' + (omitted_urls === 1 ? 'address' : 'addresses') + reasonsMessage(withheld_reasons));
   }
-  if (omitted_streams) counts.push(omitted_streams + ' omitted ' + (omitted_streams === 1 ? 'entry' : 'entries'));
+  if (omitted_streams) counts.push(plural(omitted_streams, ['withheld stream', 'withheld streams']));
   if (promoted_backups) counts.push(promoted_backups + ' promoted ' + (promoted_backups === 1 ? 'backup' : 'backups'));
   return counts.length ? ' ' + counts.join(', ') + '.' : '';
 }
@@ -166,7 +171,12 @@ function filterMessage({
 function exportNotice(result, privateTransfer) {
   const lines = [];
   const names = result.withheld_names;
-  if (Array.isArray(names) && names.length) {
+  const placeholders = result.summary?.placeholders ?? result.placeholders;
+  if (placeholders) {
+    const labels = result.placeholder_names || names || [];
+    lines.push(plural(placeholders, ['placeholder needs a stream URL', 'placeholders need stream URLs'])
+      + (labels.length ? ' (' + labels.join(', ') + (labels.length < placeholders ? ', ...' : '') + ')' : '') + '.');
+  } else if (Array.isArray(names) && names.length) {
     const prefix = result.omitted_streams > names.length ? 'Omitted channels include ' : 'Left out ';
     lines.push(prefix + names.join(', ') + '.');
   }
@@ -189,8 +199,12 @@ function includedMessage(summary) {
 function importMessage({ name, summary: s, ...filter }) {
   const counts = [[s.playlists, 'playlist', 'playlists'], [s.favorites, 'favorite', 'favorites'],
     [s.categories, 'category', 'categories'], [s.images, 'station image', 'station images']];
+  const pending = s.placeholders ?? filter.placeholders;
   const added = counts.some(([n]) => n > 0)
-    ? counts.map(([n = 0, one, many]) => '+' + n + ' ' + (n === 1 ? one : many)).join(', ')
+    ? counts.map(([n = 0, one, many]) => {
+      const needed = one === 'favorite' && pending ? ' (' + plural(pending, ['needs a stream URL', 'need stream URLs']) + ')' : '';
+      return '+' + plural(n, [one, many]) + needed;
+    }).join(', ')
     : 'No new items were added';
   const skipped = (s.playlists_skipped || 0) + (s.favorites_skipped || 0);
   const limits = [];

@@ -497,6 +497,24 @@
 .card:active { filter: brightness(0.95); }
 .card.is-playing { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 24px -8px var(--accent); }
 
+.card.is-needs-url {
+  border-color: #c74758;
+  background: color-mix(in srgb, var(--danger) 8%, var(--bg-elev-1));
+}
+.card.is-needs-url .source-badge.card-needs-url {
+  align-self: center;
+  justify-self: start;
+  height: auto;
+  min-height: 16px;
+  padding: 0 6px;
+  background: #ae2031;
+  color: #fff;
+  font-weight: 700;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+}
+
 .card-open {
   appearance: none;
   width: 100%;
@@ -933,6 +951,50 @@
   flex-wrap: wrap;
 }
 .detail-quality { font-variant-numeric: tabular-nums; }
+
+.detail-needs-url {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--danger) 6%, var(--bg-elev-1));
+  font-size: 13px;
+  line-height: 1.45;
+}
+.detail-needs-url h3, .detail-needs-url p, .detail-url-saved { margin: 0; }
+.detail-needs-url h3 { font-size: 15px; }
+.detail-needs-url label { display: grid; gap: 6px; }
+.detail-needs-url .detail-rename-message { color: var(--text); }
+.detail-needs-url .detail-rename-message:empty, .url-matches:empty { height: 0; margin-top: -10px; }
+.detail-needs-url [aria-invalid="true"] { border-color: #c74758; }
+.detail-needs-url input[inputmode="url"] { flex-basis: 110px; }
+.url-matches { color: var(--text-dim); font-size: 12px; }
+.url-match {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 8px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.url-match:last-child { padding-bottom: 0; }
+.url-match strong { display: block; color: var(--text); font-size: 13px; }
+.url-match-type {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-3);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.url-match .btn { flex: none; font-size: 12px; }
+.detail-url-saved { font-size: 13px; font-weight: 600; }
 
 .detail-rename {
   display: flex;

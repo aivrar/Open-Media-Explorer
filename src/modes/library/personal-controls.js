@@ -22,7 +22,7 @@ import {
 import {
   onStationImagesChange, playlistCoverSourceForId, playlistCoverStationId, prepareStationPictureKey,
 } from '../../lib/station-images.js';
-import { stationStreamAddresses } from '../../lib/station-stream-addresses.js';
+import { isPlaceholderFavorite, stationStreamAddresses } from '../../lib/station-stream-addresses.js';
 import { el, setEmptyChip } from './utils.js';
 import { ui } from './shell-refs.js';
 import { view } from './state.js';
@@ -338,12 +338,12 @@ export function libraryExportSelection(format = 'm3u8') {
   const suffix = typeLabels.length ? ` - ${typeLabels.join(' - ')}` : '';
   const exportName = suffix ? [...collection].slice(0, 75 - suffix.length).join('').trimEnd() + suffix : collection;
   const stations = filteredItemsForCurrentView(libraryPool())
-    .filter((item) => item.__contentHidden !== true && !isLocalFileFavorite(item)
-      && (format !== 'm3u8' || !isWebBookmarkItem(item)))
+    .filter((item) => item.__contentHidden !== true && !isLocalFileFavorite(item) && !isPlaceholderFavorite(item)
+      && (format === 'json' || !isWebBookmarkItem(item)))
     .map((item) => {
       const { main, backups } = stationStreamAddresses(item);
       const audio = item.type === 'radio' || item.type === 'audio';
-      const stream = main || item.stream_url;
+      const stream = main || item.stream_url || item.streamUrl;
       const download = stream ? '' : safeExternalUrl(item.download_url);
       const downloadPath = download ? new URL(download).pathname : '';
       // Only fall back to a download when its address identifies playable media.
@@ -372,7 +372,7 @@ export function libraryExportSelection(format = 'm3u8') {
 }
 
 function buildExportControls(message) {
-  const format = selectControl('Export format', [['m3u8', 'M3U8'], ['json', 'JSON']]);
+  const format = selectControl('Export format', [['m3u8', 'M3U8'], ['pls', 'PLS'], ['xspf', 'XSPF'], ['json', 'JSON'], ['csv', 'CSV']]);
   let saving = false;
   const button = el('button', { className: 'btn', text: 'Export...', attrs: {
     type: 'button', disabled: '', title: 'No items match this view.',
@@ -380,7 +380,7 @@ function buildExportControls(message) {
     if (saving) return;
     const selection = libraryExportSelection(format.value);
     if (!selection?.stations.length) {
-      if (format.value === 'm3u8' && view.activeSource === 'favorites') {
+      if (format.value !== 'json' && view.activeSource === 'favorites') {
         message.textContent = 'Web bookmarks can only be exported as JSON. Choose JSON to export them.';
       }
       return;

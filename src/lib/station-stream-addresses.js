@@ -1,6 +1,7 @@
 /** Saved station addresses use the same stable item IDs as favorites. */
 import { isSavedItem } from './did-not-play-view.js';
-import { safeExternalUrl } from './item-model.js';
+import { isWebBookmarkItem } from './browser-client.js';
+import { isComputerItem, safeExternalUrl } from './item-model.js';
 import { loadPlaylists, playlistForStream, playlistName, playlistStreamKey, playlistsLoaded } from './playlists.js';
 import { checkProfileStorageBudget, ProfileStorageBudgetError } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
@@ -17,7 +18,8 @@ let cachedDocument = emptyDocument;
 
 export function cleanStreamAddress(value) {
   const url = typeof value === 'string' ? value.trim() : '';
-  return /^https?:\/\//i.test(url) && !/[\u0000-\u0020\u007f|]/.test(url) && safeExternalUrl(url) ? url : '';
+  return /^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(url)
+    && !/[\u0000-\u0020\u007f|]/.test(url) && safeExternalUrl(url) ? url : '';
 }
 
 export function cleanStreamNote(value) {
@@ -145,6 +147,13 @@ export function stationStreamAddresses(item) {
   const imported = item?._extra?.backupStreamUrls;
   const backups = saved?.backups ?? (Array.isArray(imported) ? imported : EMPTY);
   return { main, backups, ordered: Boolean(main || backups.length) };
+}
+
+export function isPlaceholderFavorite(item) {
+  return (item?.needsUrl === true || item?.needs_url === true) && !isComputerItem(item)
+    && !(typeof item.id === 'string' && item.id.startsWith('computer:'))
+    && !isWebBookmarkItem(item) && !cleanStreamAddress(item.stream_url)
+    && !cleanStreamAddress(item.streamUrl) && !stationStreamAddresses(item).main;
 }
 
 /** Canonical addresses in the same numbered order as the editor. */
