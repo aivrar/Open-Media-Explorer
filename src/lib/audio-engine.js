@@ -5,7 +5,7 @@
  */
 
 import {
-  cloneEqCurve, DEFAULT_EQ_PASS_SLOPE, EQ_DEFAULT_Q, EQ_FILTER_Q, EQ_HPF_MIN_HZ, EQ_LPF_MAX_HZ,
+  cloneEqCurve, DE_ESSER_MAX_HZ, DE_ESSER_MIN_HZ, DEFAULT_EQ_PASS_SLOPE, EQ_DEFAULT_Q, EQ_FILTER_Q, EQ_HPF_MIN_HZ, EQ_LPF_MAX_HZ,
   EQ_MAX_DB, EQ_MIN_DB, EQ_PASS_BUTTERWORTH_Q, EQ_PASS_BUTTERWORTH_Q_DB, EQ_PASS_FILTER_Q,
   EQ_PASS_FILTER_Q_DB, EQ_PASS_SLOPES, EQ_PASS_STAGE_COUNT,
   EQ_PREAMP_MAX_DB, EQ_PREAMP_MIN_DB, normalizeEqCurve,
@@ -78,6 +78,79 @@ function setSmooth(param, value, now = 0, seconds = EQ_SMOOTHING_SECONDS) {
   } else {
     param.value = value;
   }
+}
+
+// Web Audio low/high-pass Q is in dB. Two Butterworth sections per
+// branch give LR4 with matching phase and unity summed magnitude.
+function connectDeEsser(context, source, output, now) {
+  const dry = context.createGain();
+  const wet = context.createGain();
+  const compensation = context.createGain();
+  const lowDelay = context.createDelay();
+  const highDelay = context.createDelay();
+  const compressor = context.createDynamicsCompressor();
+  const branch = (type) => {
+    const filters = [context.createBiquadFilter(), context.createBiquadFilter()];
+    for (const filter of filters) {
+      filter.type = type;
+      configureParam(filter.Q, EQ_PASS_FILTER_Q_DB, now);
+    }
+    source.connect(filters[0]);
+    filters[0].connect(filters[1]);
+    return filters;
+  };
+  const low = branch('lowpass');
+  const high = branch('highpass');
+  // Match Blink's float-to-whole-sample lookahead and delay buffer limit.
+  const rate = context.sampleRate;
+  const frames = Math.min(1023, Math.floor(Math.fround(Math.fround(COMPRESSOR_LOOKAHEAD_SECONDS) * rate)));
+  configureParam(lowDelay.delayTime, frames / rate, now);
+  configureParam(highDelay.delayTime, frames / rate, now);
+  configureParam(compressor.knee, 0, now);
+  configureParam(compressor.attack, 0.002, now);
+  configureParam(compressor.release, 0.05, now);
+  // Recombine the same LR4 bands at every strength. A full-band dry signal
+  // would cancel the phase-shifted wet signal during the gain transition.
+  low[1].connect(lowDelay);
+  high[1].connect(highDelay);
+  high[1].connect(compressor);
+  lowDelay.connect(output);
+  highDelay.connect(dry);
+  dry.connect(output);
+  compressor.connect(compensation);
+  compensation.connect(wet);
+  wet.connect(output);
+  return { dry, wet, low, high, lowDelay, highDelay, compressor, compensation };
+}
+
+// For a hard knee, the native compressor maps full scale to
+// threshold * (1 - 1 / ratio) dB and applies its inverse gain ^ 0.6.
+function inverseMakeupGain(threshold, ratio) {
+  return dbToGain(0.6 * threshold * (1 - 1 / ratio));
+}
+
+function applyDeEsser(nodes, curve, sampleRate, now, setter) {
+  if (!nodes) return;
+  const maxFrequency = Math.min(DE_ESSER_MAX_HZ, sampleRate * 0.45);
+  const active = curve.deEsser > 0 && !curve.bypassed && maxFrequency >= DE_ESSER_MIN_HZ;
+  // A context below the supported frequency range uses unity recombination.
+  const frequency = Math.min(curve.deEsserFreq, maxFrequency);
+  // The same smoothing moves both high-band gains in lockstep.
+  const amount = Math.max(1, curve.deEsser);
+  const threshold = amount <= 50 ? -12 - 14 * (amount - 1) / 49 : -26 - 16 * (amount - 50) / 50;
+  const ratio = amount <= 50 ? 3 + 5 * (amount - 1) / 49 : 8 + 6 * (amount - 50) / 50;
+  for (const filter of [...nodes.low, ...nodes.high]) setter(filter.frequency, frequency, now);
+  // These compressor parameters are k-rate. Update the corresponding
+  // makeup gain at the same boundary to avoid transient high-band boosts.
+  if ((active || nodes.amount == null) && nodes.amount !== amount) {
+    nodes.amount = amount;
+    setImmediate(nodes.compressor.threshold, clamp(threshold, -100, 0), now);
+    setImmediate(nodes.compressor.ratio, clamp(ratio, 1, 20), now);
+    setImmediate(nodes.compensation.gain, inverseMakeupGain(threshold, ratio), now);
+  }
+  setter(nodes.dry.gain, active ? 0 : 1, now);
+  setter(nodes.wet.gain, active ? 1 : 0, now);
+  nodes.active = active;
 }
 
 function defaultContextFactory() {
@@ -248,7 +321,9 @@ export class AudioEngine {
         previous.connect(filter);
         previous = filter;
       }
-      if (compressor) previous.connect(compressor);
+      const deEsser = compressor && context.createDelay
+        ? connectDeEsser(context, previous, compressor, now) : null;
+      if (compressor && !deEsser) previous.connect(compressor);
       (compressor || previous).connect(wet);
       dry.connect(analyser);
       wet.connect(analyser);
@@ -283,6 +358,7 @@ export class AudioEngine {
         lowPassStages,
         bands,
         shelfResonances,
+        deEsser,
         compressor,
         wet,
         analyser,
@@ -449,8 +525,16 @@ export class AudioEngine {
       setter(filter.Q, q, now);
       setter(filter.gain, shelfResonanceGain(this.curve.bands[index], q), now);
     });
+    applyDeEsser(this.graph.deEsser, this.curve, this.context.sampleRate, now, setter);
     setter(this.graph.dry.gain, this.bypassed ? 1 : 0, now);
     setter(this.graph.wet.gain, this.bypassed ? 0 : 1, now);
+  }
+
+  getDeEsserReductionDb() {
+    if (!this.curve.deEsser || this.bypassed || this.externalReason || !this.isRunning()) return 0;
+    const nodes = this.graph?.deEsser;
+    const reduction = nodes?.compressor.reduction;
+    return nodes?.active && Number.isFinite(reduction) ? Math.max(0, -reduction) : 0;
   }
 
   setLoudnessEnabled(enabled, { immediate = false } = {}) {

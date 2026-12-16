@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.64 - 2026-12-16
+
+Audio, Media Pack, and Now Playing polish release adding a real-time split-band dynamic De-Esser to the Equalizer, prominent Media Pack import/export confirmation banners with withheld-channel names and private access-token opt-in (Discussion #9), and fixing blank Wikipedia fields in Now Playing (Issue #10).
+
+### Real-Time EQ De-Esser, Media Packs & Now Playing Wikipedia Fix
+- **Split-band dynamic De-Esser (`src/lib/audio-engine.js`, `src/lib/eq-curve.js`, `src/lib/eq-store.js`, `src/lib/eq-overlay.js`, `src/lib/player.js`, `src/styles/base.css`):** Added a phase- and delay-matched 4th-order Linkwitz-Riley (LR4) split-band dynamic De-Esser (`deEsser: 0..100`, `deEsserFreq: 4000..10000` Hz) with click-free crossfade, live gain-reduction (`GR`) meter, `EQ Active` badge awareness, and full preset, Main EQ, per-station, and profile backup/restore persistence.
+- **Media Pack clarity & private token opt-in (`worldmedia_packs.py`, `src/lib/packs.js`, `src/lib/settings.js`, `src/styles/base.css`):** Replaced tiny pack status text with prominent accessible import/export confirmation banners, added sanitized withheld channel name reporting (`withheld_names`) on export, and added an unchecked-by-default `include_tokens` private-transfer option (resetting on each dialog open) so tokenized public `http`/`https` streams such as Plex `X-Plex-Token` URLs round-trip cleanly when explicitly opted in while keeping default exports privacy-safe and blocking local/LAN/unsafe URLs.
+- **Blank Wikipedia field collapse (`src/modes/now-playing.js`, `src/styles/now-playing.css`):** Collapsed blank, empty-extract, failed, interrupted, and timed-out (8 s) Wikipedia lookups to zero height with independent info-panel sizing and clean timer/lookup cancellation on track changes and teardown while keeping the override editor accessible.
+
 ## 0.2.63 - 2026-12-15
 
 Feature and UI-craft release adding direct orphan stream URL additions to Favorites (`+ Add URL`), 3-state player-bar Shuffle cycling (`Scope -> All -> Off`), and rounded-corner warm accent framing for embedded MPV video (Discussion #9).

@@ -828,3 +828,36 @@ test('Now Playing Wikipedia editor: track changes abort stale checks, double-sub
   assert.equal(docListeners.get('pointerdown')?.size || 0, 0, 'pointerdown listener cleaned up on destroy');
   assert.equal(docListeners.get('visibilitychange')?.size || 0, 0, 'visibilitychange listener cleaned up on destroy');
 });
+
+test('blank intros never produce an automatic or chosen card, even with a description', async () => {
+  for (const extract of ['', '  \n\t '.repeat(20), null]) {
+    const pages = [{ pageid: 9, title: 'Example', extract, description: '   ' }];
+    assert.equal(pickWikipediaPage(pages, 'Example'), null);
+    assert.equal(pickExactWikipediaPage(pages), null);
+  }
+  const spec = { subject: 'Example', query: 'Example' };
+  const controller = new AbortController();
+  const getJsonImpl = async (_, { timeoutMs }) => {
+    assert.equal(timeoutMs, 8000);
+    controller.abort();
+    return { query: { pages: [{ title: 'Example', extract: 'Intro '.repeat(10) }] } };
+  };
+  assert.equal(await fetchWikipediaSummary(spec, { signal: controller.signal, getJsonImpl }), null);
+});
+
+test('a fresh view reserves space after an article only until the next lookup settles', async (t) => {
+  useStorage(t);
+  const item = { id: 'radio:example', type: 'radio', title: 'Example Station' };
+  for (const miss of [() => null, () => ({ paragraphs: [' '] }), () => { throw new Error('Offline'); }]) {
+    const previous = mountWikiView(item, async () => summaryOf('Example', 'An intro.'));
+    await tick();
+    previous.view.destroy();
+    const next = mountWikiView(item, async () => miss());
+    const { wiki } = next.view.parts;
+    assert.equal(wiki.classList.contains('is-pending'), true);
+    await tick();
+    assert.equal(wiki.hidden, true);
+    assert.equal(wiki.classList.contains('is-pending'), false);
+    next.view.destroy();
+  }
+});

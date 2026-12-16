@@ -56,7 +56,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.63';
+const VERSION = '0.2.64';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -576,7 +576,6 @@ function buildModal() {
             <div>
               <label>Media Packs (Share &amp; Import)</label>
               <span class="description">Share playlists, favorites and station pictures. Importing adds to your collection.</span>
-              <span id="pack-settings-status" class="description backup-status" role="status" aria-live="polite"></span>
             </div>
             <div class="backup-actions">
               <button type="button" class="btn" data-pack-export>Export Pack...</button>
@@ -584,12 +583,17 @@ function buildModal() {
               <input type="file" accept=".zip" aria-label="Choose media pack" hidden />
               <button type="button" class="btn" data-pack-folder aria-describedby="pack-settings-status" hidden>Open folder</button>
             </div>
+            <div id="pack-settings-status" role="status" aria-live="polite" aria-atomic="true">
+              <strong data-pack-title></strong>
+              <span data-pack-details></span>
+              <span data-pack-notice></span>
+            </div>
             <dialog class="pack-dialog" aria-labelledby="pack-dialog-title">
               <form novalidate>
                 <h2 id="pack-dialog-title">Export media pack</h2>
                 <label>Pack name<input name="packName" required maxlength="80" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" /></label>
                 <label>Description (optional)<input name="description" maxlength="240" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" /></label>
-                <p class="description">Public radio and IPTV stream parameters are kept. Addresses with credentials, opaque tokens, private hosts, or fragments are omitted.</p>
+                <p class="description">Public radio and IPTV links are included. Private hosts and embedded logins are always excluded. Links with access tokens are left out by default.</p>
                 <fieldset><legend>Media types</legend>
                   ${[['radio','Radio'], ['tv','TV'], ['audio','Audio'], ['video','Video']].map(([value, label]) =>
                     `<label><input type="checkbox" name="type" value="${value}" checked /> ${label}</label>`).join('')}
@@ -597,6 +601,9 @@ function buildModal() {
                 <fieldset><legend>Playlists</legend><div data-pack-playlists></div></fieldset>
                 <label><input type="checkbox" name="favorites" checked /> Include favorites &amp; chips</label>
                 <label><input type="checkbox" name="images" checked /> Include custom images</label>
+                <label class="pack-private"><input type="checkbox" name="include_tokens" aria-describedby="pack-token-warning" />
+                  Include stream links with access tokens (private transfer only)</label>
+                <span class="description" id="pack-token-warning">Transfer Plex X-Plex-Token or signed IPTV links between your own devices. Do not share packs exported with this checked.</span>
                 <div class="pack-dialog-footer">
                   <p class="pack-dialog-error" role="alert" hidden></p>
                   <div class="backup-actions">

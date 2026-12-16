@@ -14,6 +14,8 @@ import {
   freshEqState,
   getEffectiveEq,
   isEqCurveActive,
+  isEqCurveFlat,
+  cloneEqCurve,
   isEqCurveBypassed,
   loadEqState,
   normalizeEqCurve,
@@ -584,4 +586,31 @@ test('hideBuiltInPresets defaults to false, stays compact when off, and round-tr
   saveEqState(restored, storage);
   assert.equal(JSON.parse(storage.getItem(EQ_STORAGE_KEY)).hideBuiltInPresets, undefined);
   assert.equal(loadEqState(storage).hideBuiltInPresets, false);
+});
+
+test('de-esser defaults, clamping, active state and portable profile round trip', () => {
+  for (const [input, expected] of [
+    [{}, [0, 6000]], [{ deEsser: true, deEsserFreq: null }, [0, 6000]],
+    [{ deEsser: -5, deEsserFreq: 10 }, [0, 4000]],
+    [{ deEsser: 123, deEsserFreq: 12000 }, [100, 10000]],
+    [{ deEsser: 30.7, deEsserFreq: '5555.8' }, [31, 5556]],
+  ]) {
+    const curve = cloneEqCurve(input);
+    assert.deepEqual([curve.deEsser, curve.deEsserFreq], expected);
+  }
+  assert.ok(isEqCurveFlat(normalizeEqCurve({})));
+  assert.ok(!isEqCurveFlat({ deEsser: 1 }));
+  assert.ok(isEqCurveActive({ deEsser: 1 }));
+  assert.ok(!isEqCurveActive({ deEsserFreq: 5500 }));
+  assert.ok(isEqCurveBypassed({ deEsser: 80, bypassed: true }));
+  let eq = setScopedEq(freshEqState(), '', false, { deEsser: 40, deEsserFreq: 5200 });
+  eq = setScopedEq(eq, 'radio:one', true, { deEsser: 50, deEsserFreq: 6200 });
+  eq = setCustomEqPreset(eq, 'voice', 'Voice', { deEsser: 70, deEsserFreq: 7600 });
+  eq = setStationEqPreset(eq, ['radio:two'], 'custom:voice');
+  const profile = Object.fromEntries(eqStorageEntries(eq).map(([key, value]) => [key, portableProfileValue(key, value)]));
+  const restored = loadEqState(new MemoryStorage(profile));
+  const pair = curve => [curve.deEsser, curve.deEsserFreq];
+  assert.deepEqual(pair(restored.global), [40, 5200]);
+  assert.deepEqual(pair(getEffectiveEq(restored, 'radio:one', true)), [50, 6200]);
+  assert.deepEqual(pair(getEffectiveEq(restored, 'radio:two')), [70, 7600]);
 });

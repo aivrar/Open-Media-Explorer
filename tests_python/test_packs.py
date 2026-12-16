@@ -56,6 +56,91 @@ class PackTests(BackupTestCase):
     def load(self, raw):
         return packs.import_pack(raw, self.store, self.images)
 
+    def test_private_transfer_round_trip_and_default_reporting(self):
+        # Synthetic credential keeps the provider's actual access token out of fixtures.
+        url = ('https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6785867ad3749c9bdd4d2ed1/'
+               '?X-Plex-Token=testOnlyAccessToken1')
+        name = 'ONE Championship TV'
+        row = favorite(id='tv:one', title=name, type='tv', stream_url=url,
+                       backup_urls=['https://media.example.org/token/abc/index.m3u8',
+                                    'https://media.example.org/part?expires=456&sig=a%2Bb%3D'],
+                       thumbnail='https://images.example.org/logo?token=secret')
+        for options in ({}, {'include_tokens': False}):
+            public = self.export(favorites=[row], **options)
+            self.assertEqual(public['withheld_names'], [name])
+            self.assertEqual(public['token_streams'], 1)
+            self.assertEqual(public['summary']['favorites'], 0)
+            self.assertNotIn('testOnlyAccessToken1', json.dumps(public))
+            with zipfile.ZipFile(public['path']) as out:
+                self.assertNotIn(b'X-Plex-Token', out.read('pack.json'))
+        private = self.export(favorites=[row], include_tokens=True)
+        self.assertEqual(private['withheld_names'], [])
+        self.assertEqual(private['summary']['favorites'], 1)
+        imported, = self.load(Path(private['path']).read_bytes())['favorites']
+        self.assertEqual((imported['title'], imported['stream_url']), (name, url))
+        self.assertEqual(imported['backup_urls'], row['backup_urls'])
+        self.assertFalse(imported['artwork_url'])
+
+    def test_private_playlist_and_withheld_name_limit(self):
+        url = ('https://epg.provider.plex.tv/library/parts/6a1610bebdf296985fd95603-6785867ad3749c9bdd4d2ed1/'
+               '?X-Plex-Token=testOnlyAccessToken1')
+        text = '#EXTM3U\n#EXTINF:-1,ONE Championship TV\n' + url + '\n'
+        self.save_list(text=text)
+        rows = [favorite(id=f'tv:{i}', title=f'Channel {i}', stream_url=url) for i in range(15)]
+        report = self.export(favorites=rows)
+        self.assertEqual(len(report['withheld_names']), 10)
+        self.assertIn('ONE Championship TV', report['withheld_names'])
+        self.assertEqual(report['omitted_streams'], 16)
+        private = self.export(include_tokens=True)
+        with zipfile.ZipFile(private['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+            self.assertIn(url, out.read(doc['playlists'][0]['file']).decode())
+        target = PlaylistStore(self.paths.state_root / 'second')
+        result = packs.import_pack(Path(private['path']).read_bytes(), target, self.images)
+        self.assertEqual(result['summary']['playlists'], 1)
+        self.assertEqual(result['omitted_urls'], 0)
+        self.assertEqual(target.list()[0]['items'][0]['stream_url'], url)
+
+    def test_private_transfer_still_filters_unsafe_addresses(self):
+        unsafe = ['http://localhost/x', 'http://127.1/x', 'http://192.168.0.25/live', 'http://[::1]/a',
+                  'file:///C:/music/a.mp3', 'javascript:play()', 'data:text/plain,x', 'C:\\media\\a.mp3',
+                  'https://user:pass@cdn.example.org/x', 'https://cdn.example.org/a\n',
+                  'https://cdn.example.org/a%0d', 'https://cdn.example.org/play?token=abc&next=http://localhost',
+                  'https://cdn.example.org/play?token=abc&password=secret', 'https://cdn.example.org/play?sig=a%0Ab']
+        result = self.export(favorites=[favorite(id=f'bad{i}', stream_url=u) for i, u in enumerate(unsafe)],
+                             include_tokens=True)
+        self.assertEqual(result['omitted_streams'], len(unsafe))
+        self.assertEqual(result['summary']['favorites'], 0)
+        with self.assertRaisesRegex(ValueError, 'Invalid pack options'):
+            self.export(include_tokens='true')
+        with self.assertRaisesRegex(ValueError, 'Invalid pack options'):
+            self.load(archive({'include_tokens': 1}))
+        for url in unsafe[:11]:
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                self.load(archive({'include_tokens': True, 'favorites': [favorite(stream_url=url)]}))
+
+    def test_private_token_exceptions_preserve_address_guards_and_banner_privacy(self):
+        base = 'https://cdn.example.org/'
+        unsafe = [
+            'blob:https://cdn.example.org/asset', 'http://169.254.2.3/stream',
+            base + 'a/%252e%252e/stream?token=abc',
+            base + 'play?token=a/../b',
+            base + 'play?token=a%2F%250Ab',
+            base + 'play?password-token=secret',
+            base + 'play?token=abc~password=secret',
+            base + 'play?url=https%3A%2F%2Fother.example.org%2Fstream&token=abc',
+            base + 'https%3A%2F%2Fother.example.org%2Fstream?token=abc',
+        ]
+        for url in unsafe:
+            with self.subTest(url=url):
+                self.assertFalse(packs._PackFilter(include_tokens=True).address(url))
+        url = base + 'play?X-Plex-Token=testOnlyAccessToken1'
+        titles = [url, 'cdn.example.org/play?token=short', 'token=short', 'testOnlyAccessToken1',
+                  'Channel testOnlyAccessToken1', 'https%3A%2F%2Fcdn.example.org', 'Local News']
+        result = self.export(favorites=[favorite(id=f'row{i}', title=title, stream_url=url)
+                                        for i, title in enumerate(titles)])
+        self.assertEqual(result['withheld_names'], ['Local News'])
+
     def test_export_layout_filtering_profile_multigroup_and_custom_art(self):
         mixed = self.stream + '#EXTINF:-1 radio="true",Radio\nhttps://example.org/fm\n'
         saved = self.save_list(text=mixed)

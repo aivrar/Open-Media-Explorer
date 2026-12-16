@@ -185,7 +185,15 @@ function withOverlay(run) {
     pill.dataset.filter = label;
     return pill;
   });
-  root.querySelectorAll = (selector) => selector === '[data-filter]' ? pills : [slider];
+  const deEsserInputs = ['deEsser', 'deEsserFreq'].map(kind => {
+    const input = op(kind);
+    input.dataset.kind = kind;
+    input.closest = selector => selector === 'input[data-kind]' ? input : op(kind + '-label');
+    op(kind + '-label').querySelector = () => op(kind + '-output');
+    return input;
+  });
+  root.querySelectorAll = (selector) => selector === '[data-filter]' ? pills
+    : selector === 'input[data-kind]' ? [slider, ...deEsserInputs] : [slider];
   const document = createFakeDocument([new Element('app')]);
   document.createElement = (tag) => tag === 'div' ? root : new Element('', tag);
   document.createDocumentFragment = () => new Element('', '#fragment');
@@ -1301,4 +1309,51 @@ test('Quick EQ preset menu portals streamlined popover with header Flat reset, r
     globalThis.localStorage = previousStorage;
     globalThis.window = previousWindow;
   }
+});
+
+test('de-esser updates the saved curve, frequency, reset and open-only reduction meter', () => {
+  withOverlay(({ op, action }) => {
+    const frames = new Map();
+    let id = 0;
+    window.requestAnimationFrame = fn => { frames.set(++id, fn); return id; };
+    window.cancelAnimationFrame = key => frames.delete(key);
+    const root = openEqOverlay();
+    const change = (kind, value) => {
+      op(kind).value = String(value);
+      const event = new Event('input');
+      Object.defineProperty(event, 'target', { value: op(kind) });
+      root.dispatchEvent(event);
+      flushEqPersistence();
+    };
+    assert.ok(op('deEsserFreq').disabled);
+    assert.equal(op('deEsser-output').textContent, 'Off');
+    assert.equal(frames.size, 0);
+    change('deEsser', 50);
+    assert.equal(op('deEsser').getAttribute('aria-valuetext'), '50%');
+    assert.equal(op('deEsserFreq').disabled, false);
+    change('deEsserFreq', 5700);
+    assert.equal(op('deEsserFreq-output').textContent, '5.7 kHz');
+    assert.equal(loadEqState().global.deEsserFreq, 5700);
+    assert.equal(frames.size, 1);
+    const tick = frames.get(id);
+    frames.delete(id);
+    tick();
+    assert.equal(frames.size, 1);
+    assert.equal(op('[data-eq-gr-value]').textContent, '0.0 dB');
+    for (const checked of [true, false]) {
+      const bypass = op('[data-eq-bypass]');
+      bypass.checked = checked;
+      bypass.dispatchEvent(new Event('change'));
+      assert.equal(frames.size, checked ? 0 : 1);
+    }
+    change('deEsser', 0);
+    assert.equal(frames.size, 0);
+    action('reset').dispatchEvent(new Event('click'));
+    flushEqPersistence();
+    assert.equal(loadEqState().global.deEsser, 0);
+    assert.equal(loadEqState().global.deEsserFreq, 6000);
+    change('deEsser', 75);
+    root._close();
+    assert.equal(frames.size, 0);
+  });
 });

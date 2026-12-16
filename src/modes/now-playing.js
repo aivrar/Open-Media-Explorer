@@ -461,9 +461,7 @@ function defaultDeps() {
     subscribeComputerLibrary: appSubscribeComputerLibrary,
     playedStream: () => getState().currentStream,
     bestStream: (item, options) => createBestStreamStatus(item, options),
-    fetchWikipedia: (spec, opts) => (globalThis.window?.WORLDMEDIA_PROXY
-      ? fetchWikipediaSummary(spec, opts)
-      : Promise.resolve(null)),
+    fetchWikipedia: globalThis.window?.WORLDMEDIA_PROXY ? fetchWikipediaSummary : null,
     getWikipediaOverride,
     setWikipediaOverride,
     removeWikipediaOverride,
@@ -1209,10 +1207,8 @@ export function mountNowPlaying(host, options = {}) {
   let wikiTopic = null;
   let wikiShowing = false;
   let wikiChosen = false;
-  // The box holds its space (unseen) while a fresh view's entry loads;
-  // wikiHeldKey: the entry it was held for.
+  // A fresh view can reserve space only while the lookup is outstanding.
   let wikiPending = false;
-  let wikiHeldKey = '';
   let wikiEdit = null;
   let wikiPrefill = null; // a summary already checked by Save, shown without a second request
   let wikiMenuOutsideStop = null;
@@ -1266,7 +1262,6 @@ export function mountNowPlaying(host, options = {}) {
     wikiShowing = false;
     wikiChosen = false;
     wikiPending = false;
-    wikiHeldKey = '';
     wikiBody.replaceChildren();
     if (wikiEdit) {
       // The editor stays open (it was opened for a topic with no entry).
@@ -1285,9 +1280,6 @@ export function mountNowPlaying(host, options = {}) {
   function hideWiki(smooth = true) {
     // Leaving the tab is not a track without an entry.
     if (!destroyed) wikiWasShown = false;
-    // No entry for the track the space was held for: the space stays, unseen,
-    // until the track changes, so opening the tab never moves anything.
-    if (wikiPending && !destroyed && wikiHeldKey && wikiState.key === wikiHeldKey) return;
     // Nothing was drawn in a held space, so it goes at once.
     if (!smooth || wiki.hidden || wikiPending || reducedMotion() || wikiEdit) {
       stopWikiLeaving?.();
@@ -1316,26 +1308,46 @@ export function mountNowPlaying(host, options = {}) {
     wiki.classList.add('is-leaving');
   }
 
-  function clearWiki(smooth = true) {
+  function clearWiki() {
     wikiPrefill = null;
     wikiState.abort?.abort();
     wikiState = { key: '', abort: null };
-    hideWiki(smooth);
+    hideWiki(false);
+  }
+
+  function wikiParagraphs(summary) {
+    return Array.isArray(summary?.paragraphs)
+      ? summary.paragraphs.filter(text => typeof text === 'string' && text.trim()) : [];
+  }
+
+  function startWikiTimeout(controller, expire) {
+    const { signal } = controller;
+    const stop = () => {
+      deps.clearTimer(timer);
+      signal.removeEventListener('abort', stop);
+    };
+    const timer = deps.setTimer(() => {
+      if (signal.aborted || destroyed) return;
+      controller.abort();
+      expire();
+    }, 8000);
+    signal.addEventListener('abort', stop, { once: true });
+    return () => { if (!signal.aborted) stop(); };
   }
 
   function renderWikiSummary(summary, chosen = false) {
-    if (!summary?.paragraphs?.length) {
+    const paragraphs = wikiParagraphs(summary);
+    if (!paragraphs.length) {
       hideWiki();
       return;
     }
     stopWikiLeaving?.();
     setText(wikiHeading, `About ${summary.title}`);
-    wikiBody.replaceChildren(...summary.paragraphs.map((text) => make('p', 'np-wiki-paragraph', null, text)));
+    wikiBody.replaceChildren(...paragraphs.map((text) => make('p', 'np-wiki-paragraph', null, text)));
     wikiBody.scrollTop = 0;
     wikiShowing = true;
     wikiChosen = Boolean(chosen);
     wikiPending = false;
-    wikiHeldKey = '';
     wikiWasShown = true;
     wiki.hidden = false;
     syncWikiChrome();
@@ -1343,7 +1355,6 @@ export function mountNowPlaying(host, options = {}) {
 
   function holdWikiSpace(topic) {
     wikiPending = true;
-    wikiHeldKey = topic.fetchKey;
     setText(wikiHeading, `About ${topic.spec?.subject || ''}`);
     wikiBody.replaceChildren();
     wiki.hidden = false;
@@ -1352,13 +1363,17 @@ export function mountNowPlaying(host, options = {}) {
 
   function syncWiki(item) {
     const enabled = wikiEnabled();
-    if (!enabled || !item || isWebBookmarkItem(item) || hidden() || typeof deps.fetchWikipedia !== 'function') {
-      if (!enabled || !item || isWebBookmarkItem(item)) {
+    if (!enabled || !item || isWebBookmarkItem(item) || typeof deps.fetchWikipedia !== 'function') {
+      wikiTopic = null;
+      closeWikiEditor();
+      clearWiki();
+      return;
+    }
+    if (hidden()) {
+      if ((wikiState.abort && item.id !== wikiState.itemId) || wikiTopicFor(item)?.fetchKey !== wikiTopic?.fetchKey) {
         wikiTopic = null;
         closeWikiEditor();
-        clearWiki(enabled);
-      } else if (wikiEdit && wikiTopicFor(item)?.key !== wikiEdit.key) {
-        closeWikiEditor();
+        clearWiki();
       }
       return;
     }
@@ -1373,33 +1388,43 @@ export function mountNowPlaying(host, options = {}) {
       clearWiki();
       return;
     }
-    if (topic.fetchKey === wikiState.key) return;
+    if (topic.fetchKey === wikiState.key && item.id === wikiState.itemId) return;
     wikiState.abort?.abort();
     stopWikiLeaving?.();
     const chosen = Boolean(topic.override);
     if (wikiPrefill?.fetchKey === topic.fetchKey) {
       const { summary } = wikiPrefill;
       wikiPrefill = null;
-      wikiState = { key: topic.fetchKey, abort: null };
+      wikiState = { key: topic.fetchKey, itemId: item.id, abort: null };
       renderWikiSummary(summary, chosen);
       return;
     }
     wikiPrefill = null;
-    if (wiki.hidden && wikiWasShown && !wikiEdit) holdWikiSpace(topic);
+    if ((wiki.hidden || wikiPending) && wikiWasShown && !wikiEdit) holdWikiSpace(topic);
     const controller = new AbortController();
-    const mine = { key: topic.fetchKey, abort: controller };
+    const mine = { key: topic.fetchKey, itemId: item.id, abort: controller };
     wikiState = mine;
-    // The last entry stays in place while the next one loads (Issue 6).
-    deps.fetchWikipedia(topic.spec, { signal: controller.signal }).then((summary) => {
+    // Keep the last article during a switch, but bound even an unresponsive
+    // transport. Superseded requests must never clear the next track's card.
+    const stopTimeout = startWikiTimeout(controller, () => {
+      if (wikiState !== mine) return;
+      mine.abort = null;
+      hideWiki(false);
+    });
+    async function lookup() {
+      let summary = null;
+      try {
+        summary = await deps.fetchWikipedia(topic.spec, { signal: controller.signal });
+      } catch (_) {
+        // A failed or cancelled lookup has no article to display.
+      } finally {
+        stopTimeout();
+      }
       if (destroyed || wikiState !== mine || controller.signal.aborted) return;
       mine.abort = null;
       renderWikiSummary(summary, chosen);
-    }, () => {
-      if (wikiState !== mine) return;
-      mine.abort = null;
-      // No entry for this one: the last one must not stay behind.
-      if (!destroyed && !controller.signal.aborted) hideWiki();
-    });
+    }
+    void lookup();
   }
 
   /* -- The article menu (three dots) -- */
@@ -1513,10 +1538,9 @@ export function mountNowPlaying(host, options = {}) {
     if (!topic) return;
     if (!wikiTopic) wikiTopic = topic;
     closeWikiMenu();
-    stopWikiLeaving?.();
+    if (stopWikiLeaving) hideWiki(false);
     // The editor is shown, so a held (unseen) space becomes a visible box.
     wikiPending = false;
-    wikiHeldKey = '';
     wikiEdit?.abort?.abort();
     wikiEdit = { key: topic.key, subject: topic.subject, abort: null, returnTo };
     wikiInput.value = topic.override?.url || '';
@@ -1565,6 +1589,12 @@ export function mountNowPlaying(host, options = {}) {
     edit.abort = controller;
     setWikiEditorBusy(true);
     showWikiEditorStatus(NOW_PLAYING_WIKI_TEXT.checking);
+    const stopTimeout = startWikiTimeout(controller, () => {
+      if (wikiEdit !== edit) return;
+      edit.abort = null;
+      setWikiEditorBusy(false);
+      showWikiEditorStatus(NOW_PLAYING_WIKI_TEXT.unreachable, true);
+    });
     let summary = null;
     let failed = false;
     try {
@@ -1574,6 +1604,8 @@ export function mountNowPlaying(host, options = {}) {
       );
     } catch (_) {
       failed = true;
+    } finally {
+      stopTimeout();
     }
     if (destroyed || wikiEdit !== edit || controller.signal.aborted) return;
     edit.abort = null;
@@ -1586,7 +1618,7 @@ export function mountNowPlaying(host, options = {}) {
       showWikiEditorStatus(NOW_PLAYING_WIKI_TEXT.unreachable, true);
       return;
     }
-    if (!summary?.paragraphs?.length) {
+    if (!wikiParagraphs(summary).length) {
       showWikiEditorStatus(NOW_PLAYING_WIKI_TEXT.notFound(target.title), true);
       wikiInput.focus?.();
       return;
@@ -2584,7 +2616,7 @@ export function mountNowPlaying(host, options = {}) {
     picture = { key: '', abort: null };
     closeWikiMenu();
     closeWikiEditor();
-    clearWiki(false);
+    clearWiki();
     best?.destroy?.();
     best = null;
     for (const stop of stops.splice(0).reverse()) {

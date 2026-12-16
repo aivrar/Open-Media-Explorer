@@ -3267,3 +3267,103 @@ test('the embedded picture arrows are quiet until hover or focus and hidden butt
   }
   assert.match(block('.np-art-nav:focus-visible').outline, /2px solid/);
 });
+
+test('Wikipedia releases reserved space on missing, interrupted, failed and stalled lookups', async (t) => {
+  const calls = [];
+  const h = harness({ item: RADIO, extra: {
+    fetchWikipedia(_, { signal }) {
+      const call = { signal, ...Promise.withResolvers() };
+      calls.push(call);
+      return call.promise;
+    },
+  } });
+  t.after(() => h.view.destroy());
+  const { wiki, wikiBody, options, wikiEditor, wikiInput, wikiSave } = h.view.parts;
+  const change = title => {
+    h.state.item = { ...RADIO, id: title, title };
+    h.bus.emit('current-item');
+  };
+  const collapsed = () => {
+    assert.equal(wiki.hidden, true);
+    assert.equal(wiki.classList.contains('is-pending'), false);
+    assert.equal(wiki.classList.contains('is-leaving'), false);
+    assert.equal(wikiBody.children.length, 0);
+  };
+  const article = { title: 'Artist', paragraphs: ['An introduction.'] };
+  calls.at(-1).resolve(article);
+  await settle();
+  assert.equal(wiki.hidden, false);
+  change('Second');
+  assert.equal(wikiBody.children[0].textContent, article.paragraphs[0]);
+  const old = calls.at(-1);
+  change('Third');
+  assert.ok(old.signal.aborted);
+  const sameTopic = calls.at(-1);
+  const sameTopicTimer = [...h.timers].find(timer => timer.ms === 8000);
+  h.state.item = { ...h.state.item, id: 'another-station-with-the-same-name' };
+  h.bus.emit('current-item');
+  assert.ok(sameTopic.signal.aborted);
+  assert.equal(h.timers.has(sameTopicTimer), false);
+  calls.at(-1).resolve(null);
+  await settle();
+  [...h.timers].find(timer => timer.ms === 260).fn();
+  old.resolve(article);
+  await settle();
+  collapsed();
+  change('Fourth');
+  collapsed();
+  calls.at(-1).resolve({ title: 'Blank', paragraphs: [' ', '\n', null] });
+  await settle();
+  collapsed();
+  for (const name of ['AbortError', 'TimeoutError', 'Error']) {
+    change(name);
+    calls.at(-1).reject(Object.assign(new Error(), { name }));
+    await settle();
+    collapsed();
+  }
+  change('Returns');
+  calls.at(-1).resolve(article);
+  await settle();
+  change('Stalls');
+  [...h.timers].find(timer => timer.ms === 8000).fn();
+  assert.ok(calls.at(-1).signal.aborted);
+  calls.at(-1).resolve(article);
+  await settle();
+  collapsed();
+  change('Last');
+  calls.at(-1).resolve(article);
+  await settle();
+  const count = calls.length;
+  change('Unknown');
+  assert.equal(calls.length, count);
+  collapsed();
+
+  change('Editor Station');
+  const automaticRequest = calls.at(-1);
+  const automaticTimeout = [...h.timers].find(timer => timer.ms === 8000);
+  h.view.optionsPopover.open({ focus: false });
+  options.wikiChange.click();
+  assert.equal(wikiEditor.hidden, false);
+  wikiInput.value = 'Example Station';
+  wikiEditor.dispatchEvent(new Event('submit', { cancelable: true }));
+  const editorTimeout = [...h.timers].filter(timer => timer.ms === 8000).at(-1);
+  assert.equal(wikiSave.disabled, true);
+  editorTimeout.fn();
+  assert.ok(calls.at(-1).signal.aborted);
+  assert.equal(wikiSave.disabled, false);
+  assert.equal(wikiEditor.hidden, false);
+  wikiEditor.dispatchEvent(new Event('submit', { cancelable: true }));
+  const editorRequest = calls.at(-1);
+  const pendingTimeout = [...h.timers].filter(timer => timer.ms === 8000).at(-1);
+  h.view.destroy();
+  assert.ok(automaticRequest.signal.aborted);
+  assert.ok(editorRequest.signal.aborted);
+  assert.equal(h.timers.has(automaticTimeout), false);
+  assert.equal(h.timers.has(pendingTimeout), false);
+  automaticTimeout.fn();
+  pendingTimeout.fn();
+  automaticRequest.resolve(article);
+  editorRequest.resolve(article);
+  await settle();
+  collapsed();
+});

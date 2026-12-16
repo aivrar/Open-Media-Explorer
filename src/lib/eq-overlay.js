@@ -14,12 +14,12 @@ import {
 } from './eq-presets.js';
 import { savedEqStations, trackEqStations } from './eq-stations.js';
 import { getPlaylists, loadPlaylists, playlistsLoaded } from './playlists.js';
-import { getAudioFrequencyResponse, previewEqCurve } from './player.js';
+import { getAudioFrequencyResponse, getDeEsserReductionDb, previewEqCurve } from './player.js';
 import { addFavorite, emit, getState, isFavorite, removeFavorite, subscribe } from './state.js';
 import { ProfileStorageBudgetError } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import {
-  EQ_DEFAULT_Q, EQ_HPF_MAX_HZ, EQ_HPF_MIN_HZ, EQ_LPF_MAX_HZ, EQ_LPF_MIN_HZ,
+  DE_ESSER_MIN_HZ, DE_ESSER_MAX_HZ, EQ_DEFAULT_Q, EQ_HPF_MAX_HZ, EQ_HPF_MIN_HZ, EQ_LPF_MAX_HZ, EQ_LPF_MIN_HZ,
   EQ_PASS_SLOPES, normalizeEqPassSlope,
 } from './eq-curve.js';
 
@@ -241,6 +241,9 @@ export function curveAfterEqInput(value, { kind, index = -1, gain }) {
   if (kind === 'highPass' || kind === 'lowPass') {
     return normalizeEqCurve({ ...curve, [`${kind}Hz`]: gain, presetId });
   }
+  if (kind === 'deEsser' || kind === 'deEsserFreq') {
+    return normalizeEqCurve({ ...curve, [kind]: gain, presetId });
+  }
   if (kind === 'passSlope') {
     return normalizeEqCurve({ ...curve, passSlope: normalizeEqPassSlope(gain), presetId });
   }
@@ -367,6 +370,21 @@ function buildOverlay() {
         ${graphLabelMarkup()}
       </div>
       <div class="eq-bands" aria-label="Equalizer gain controls">${bands}</div>
+      <div class="eq-deesser" role="group" aria-label="De-Esser">
+        <label title="Reduce harsh S and SH sounds when they get loud">De-Esser
+          <input type="range" data-kind="deEsser" min="0" max="100" step="1" aria-label="De-Esser strength">
+          <output>Off</output>
+        </label>
+        <label>Freq
+          <input type="range" data-kind="deEsserFreq" min="${DE_ESSER_MIN_HZ}" max="${DE_ESSER_MAX_HZ}"
+            step="1" aria-label="De-Esser crossover frequency">
+          <output>6 kHz</output>
+        </label>
+        <div title="Gain reduction in the high band">GR
+          <meter data-eq-gr min="0" max="24" value="0" aria-label="Gain reduction in decibels"></meter>
+          <span data-eq-gr-value aria-hidden="true">0.0 dB</span>
+        </div>
+      </div>
       <details class="eq-advanced">
         <summary>Advanced</summary>
         <p>Q controls band width. For the 31 Hz and 16 kHz shelves, it adjusts resonance.</p>
@@ -605,6 +623,35 @@ function buildOverlay() {
     assignedName.textContent = assigned ? `Using preset ${assigned.name} for this station` : '';
   }
 
+  const meter = root.querySelector('[data-eq-gr]');
+  const reductionText = root.querySelector('[data-eq-gr-value]');
+  let meterFrame = null;
+
+  function paintReduction(db) {
+    const text = (db >= 0.05 ? '-' : '') + db.toFixed(1) + ' dB';
+    if (text === reductionText.textContent) return;
+    meter.value = Math.min(24, db);
+    meter.setAttribute('aria-valuetext', text);
+    reductionText.textContent = text;
+  }
+
+  function updateMeter() {
+    meterFrame = null;
+    if (disposed || !curve.deEsser || curve.bypassed) return;
+    paintReduction(getDeEsserReductionDb());
+    meterFrame = window.requestAnimationFrame(updateMeter);
+  }
+
+  function syncMeter() {
+    if (curve.deEsser && !curve.bypassed) {
+      if (meterFrame === null) updateMeter();
+    } else {
+      if (meterFrame !== null) window.cancelAnimationFrame(meterFrame);
+      meterFrame = null;
+      paintReduction(0);
+    }
+  }
+
   function renderCurve(eq) {
     const current = item();
     const favorited = isFavorite(current?.id);
@@ -632,6 +679,16 @@ function buildOverlay() {
     }
     for (const slider of root.querySelectorAll('input[data-kind]')) {
       const { kind, index } = slider.dataset;
+      if (kind === 'deEsser' || kind === 'deEsserFreq') {
+        const frequency = kind === 'deEsserFreq';
+        const text = frequency ? (curve.deEsserFreq / 1000) + ' kHz'
+          : curve.deEsser ? curve.deEsser + '%' : 'Off';
+        slider.value = String(curve[kind]);
+        slider.disabled = locked || (frequency && !curve.deEsser);
+        slider.setAttribute('aria-valuetext', text);
+        slider.closest('label').querySelector('output').textContent = text;
+        continue;
+      }
       const value = kind === 'preamp' ? curve.preamp : (kind === 'q' ? curve.q[index] : curve.bands[index]);
       slider.value = String(value);
       slider.disabled = locked;
@@ -641,6 +698,7 @@ function buildOverlay() {
       host.querySelector('output').textContent = text;
       paintControl(host, kind, Number(index), value);
     }
+    syncMeter();
     renderCutoffs(locked);
     updateResponse();
   }
@@ -1254,6 +1312,8 @@ function buildOverlay() {
       applyPreview(savedCurve(eq), eq);
     }
     disposed = true;
+    if (meterFrame !== null) window.cancelAnimationFrame(meterFrame);
+    meterFrame = null;
     for (const unsubscribe of unsubscribers) unsubscribe();
     document.removeEventListener('keydown', onKeyDown);
     if (app) app.inert = previousInert;

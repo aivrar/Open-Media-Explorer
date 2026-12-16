@@ -36,13 +36,13 @@ test('one context builds the approved EQ topology and one source per media eleme
   assert.equal(engine.getStatus().sourceCount, 2);
   const {
     input, dry, preamp, highPass, lowPass, highPassStages, lowPassStages,
-    bands, shelfResonances, compressor, wet, analyser,
+    bands, shelfResonances, deEsser, compressor, wet, analyser,
   } = engine.graph;
   assert.equal(highPassStages.length, EQ_PASS_STAGE_COUNT);
   assert.equal(lowPassStages.length, EQ_PASS_STAGE_COUNT);
   assert.equal(highPass, highPassStages[0]);
   assert.equal(lowPass, lowPassStages[0]);
-  assert.deepEqual(context.filters, [...highPassStages, ...lowPassStages, ...bands, ...shelfResonances]);
+  assert.deepEqual(context.filters, [...highPassStages, ...lowPassStages, ...bands, ...shelfResonances, ...deEsser.low, ...deEsser.high]);
   for (const stage of [...highPassStages, ...lowPassStages]) {
     assert.equal(stage.type, 'peaking');
     assert.equal(stage.gain.value, 0);
@@ -66,7 +66,9 @@ test('one context builds the approved EQ topology and one source per media eleme
   }
   assert.equal(bands.at(-1).outputs[0], shelfResonances[0]);
   assert.equal(shelfResonances[0].outputs[0], shelfResonances[1]);
-  assert.equal(shelfResonances[1].outputs[0], compressor);
+  assert.deepEqual(shelfResonances[1].outputs, [deEsser.low[0], deEsser.high[0]]);
+  assert.deepEqual(deEsser.dry.outputs, [compressor]);
+  assert.deepEqual(deEsser.wet.outputs, [compressor]);
   assert.equal(compressor.outputs[0], wet);
   assert.deepEqual(dry.outputs, [analyser]);
   assert.deepEqual(wet.outputs, [analyser]);
@@ -443,4 +445,60 @@ test('12, 24, and 48 dB Brickwall Butterworth slopes cascade stages cleanly with
     assert.equal(stage.type, 'peaking');
     assert.equal(stage.gain.value, 0);
   }
+});
+
+test('LR4 de-esser aligns both bands, compresses only highs and crossfades to unity', async () => {
+  const context = new FakeContext();
+  const engine = new AudioEngine({ contextFactory: () => context });
+  await engine.attachElement(media('audio'), { curve: {} });
+  const { low, high, lowDelay, highDelay, dry, wet, compressor, compensation } = engine.graph.deEsser;
+  for (const [branch, type, outputs] of [[low, 'lowpass', [lowDelay]], [high, 'highpass', [highDelay, compressor]]]) {
+    assert.equal(branch.length, 2);
+    for (const stage of branch) {
+      assert.equal(stage.type, type);
+      assert.equal(stage.Q.value, 20 * Math.log10(Math.SQRT1_2));
+      assert.equal(stage.frequency.value, 6000);
+    }
+    assert.equal(branch[0].outputs[0], branch[1]);
+    assert.deepEqual(branch[1].outputs, outputs);
+  }
+  assert.equal(lowDelay.delayTime.value, 0.006);
+  assert.equal(highDelay.delayTime.value, lowDelay.delayTime.value);
+  assert.equal(lowDelay.outputs[0], engine.graph.compressor);
+  assert.equal(highDelay.outputs[0], dry);
+  assert.equal(compressor.outputs[0], compensation);
+  assert.equal(compensation.outputs[0], wet);
+  assert.deepEqual([compressor.attack.value, compressor.release.value, compressor.knee.value], [0.002, 0.05, 0]);
+  compressor.reduction = -4.25;
+  assert.equal(engine.getDeEsserReductionDb(), 0);
+  assert.deepEqual([dry.gain.value, wet.gain.value], [1, 0]);
+  for (const [deEsser, threshold, ratio] of [[1, -12, 3], [50, -26, 8], [100, -42, 14]]) {
+    engine.applyCurve({ deEsser, deEsserFreq: 7200 });
+    assert.ok([...low, ...high].every(filter => filter.frequency.value === 7200));
+    assert.deepEqual([compressor.threshold.value, compressor.ratio.value], [threshold, ratio]);
+    assert.ok(compensation.gain.value > 0 && compensation.gain.value < 1);
+    assert.deepEqual([dry.gain.value, wet.gain.value], [0, 1]);
+    assert.equal(wet.gain.events.at(-1)[0], 'target');
+    assert.equal(engine.getDeEsserReductionDb(), 4.25);
+  }
+  engine.setBypassed(true);
+  assert.equal(engine.getDeEsserReductionDb(), 0);
+  assert.deepEqual([dry.gain.value, wet.gain.value], [1, 0]);
+  engine.setBypassed(false);
+  engine.applyCurve({ deEsser: 0 });
+  assert.deepEqual([dry.gain.value, wet.gain.value], [1, 0]);
+  assert.equal(engine.getDeEsserReductionDb(), 0);
+});
+
+test('de-esser caps crossover at the running sample rate without changing the saved frequency', async () => {
+  const context = new FakeContext();
+  context.sampleRate = 16000;
+  const engine = new AudioEngine({ contextFactory: () => context });
+  assert.equal(engine.getDeEsserReductionDb(), 0);
+  await engine.attachElement(media('audio'), { curve: { deEsser: 50, deEsserFreq: 9500 } });
+  const { low, high, compressor } = engine.graph.deEsser;
+  assert.ok([...low, ...high].every(filter => filter.frequency.value === 7200));
+  assert.equal(engine.curve.deEsserFreq, 9500);
+  compressor.reduction = -Infinity;
+  assert.equal(engine.getDeEsserReductionDb(), 0);
 });

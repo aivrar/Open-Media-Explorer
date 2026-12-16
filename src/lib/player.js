@@ -3907,6 +3907,10 @@ function syncPlayerLoudness(status = audioEngine.getStatus()) {
 }
 
 export function getAudioEngineStatus() { return audioEngine.getStatus(); }
+export function getDeEsserReductionDb() {
+  return audioEngine.getDeEsserReductionDb();
+}
+
 export function getAudioFrequencyResponse(frequencies) {
   return audioEngine.getFrequencyResponse(frequencies);
 }

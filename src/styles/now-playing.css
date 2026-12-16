@@ -533,6 +533,7 @@
 .np-art:has(> .np-art-img.is-station-image.loaded) > .np-art-initials { visibility: hidden; }
 
 .np-info {
+  align-self: safe center;
   min-width: 0;
   max-width: 1500px;
   display: flex;
@@ -1114,22 +1115,18 @@
     padding-block: clamp(14px, 2.8cqh, 64px);
   }
   .np-info {
-    align-self: safe center;
     max-height: 100%;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
   .np-info > * { flex: 0 0 auto; }
-  .np-info > .np-wiki {
+  .np-info > .np-wiki:not([hidden]) {
     flex: 0 1 auto;
     min-height: 0;
     display: flex;
     flex-direction: column;
   }
-  /* The flex rule above is as specific as .np-wiki[hidden] and comes later,
-     so a disabled or inapplicable card would keep an empty line. Hidden wins. */
-  .np-info > .np-wiki[hidden] { display: none; }
   .np-wiki > * { flex: 0 0 auto; }
   .np-wiki > .np-wiki-body {
     flex: 0 1 auto;

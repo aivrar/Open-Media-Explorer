@@ -15,6 +15,16 @@ function clampDb(value, minimum = EQ_MIN_DB, maximum = EQ_MAX_DB) {
   return Math.max(minimum, Math.min(maximum, number));
 }
 
+export const DE_ESSER_DEFAULT_HZ = 6000;
+export const DE_ESSER_MIN_HZ = 4000;
+export const DE_ESSER_MAX_HZ = 10000;
+
+function boundedInteger(value, minimum, maximum, fallback) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return fallback;
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.max(minimum, Math.min(maximum, Math.round(number))) : fallback;
+}
+
 export const EQ_MIN_Q = 0.25;
 export const EQ_MAX_Q = 8;
 export const EQ_FILTER_Q = Math.SQRT2;
@@ -69,6 +79,8 @@ export function normalizeEqCurve(value) {
     highPassHz: clampCutoffHz(source.highPassHz, EQ_HPF_MIN_HZ, EQ_HPF_MAX_HZ),
     lowPassHz: clampCutoffHz(source.lowPassHz, EQ_LPF_MIN_HZ, EQ_LPF_MAX_HZ),
     passSlope: normalizeEqPassSlope(source.passSlope),
+    deEsser: boundedInteger(source.deEsser, 0, 100, 0),
+    deEsserFreq: boundedInteger(source.deEsserFreq, DE_ESSER_MIN_HZ, DE_ESSER_MAX_HZ, DE_ESSER_DEFAULT_HZ),
     presetId,
     bypassed: source.bypassed === true,
   };

@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.64 (2026-12-16)
+
+**Real-Time EQ De-Esser, Media Pack Clarity & Token Opt-In (Discussion #9) + Blank Wikipedia Fix (Issue #10):**
+Added a phase- and delay-matched LR4 split-band dynamic **De-Esser** (`0%-100%`, `4.0-10.0 kHz`, live gain-reduction meter, saved per preset and profile) inside the Equalizer to tame audiobook/vocal sibilance without muffling speech. Upgraded **Media Packs** with prominent import/export confirmation cards, withheld channel name reporting, and an opt-in private-transfer checkbox for tokenized stream URLs (such as Plex `X-Plex-Token`) while keeping default exports privacy-safe. Fixed rare blank Wikipedia gaps in Now Playing so empty, failed, or timed-out lookups collapse cleanly to zero height.
+[Release notes](../RELEASE_NOTES_0.2.64.md)
+
 ## v0.2.63 (2026-12-15)
 
 **Favorites `+ Add URL`, 3-State Shuffle Cycling & Rounded MPV Dock Frame (Discussion #9):**

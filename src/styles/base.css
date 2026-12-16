@@ -2428,7 +2428,7 @@ button.duration-toggle:focus-visible {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 18px;
+  padding: 6px 18px;
   border-bottom: 1px solid var(--border);
 }
 .eq-toolbar { justify-content: space-between; }
@@ -2565,9 +2565,55 @@ button.duration-toggle:focus-visible {
   padding: 8px 18px;
   border-bottom: 1px solid var(--border);
 }
+.eq-deesser {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  align-items: center;
+  padding: 4px 10px;
+  margin: 6px 12px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.eq-deesser label, .eq-deesser > div {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.eq-deesser > div { flex: 0.65 1 145px; }
+.eq-deesser input, .eq-deesser meter {
+  flex: 1;
+  width: 0;
+  min-width: 50px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.eq-deesser meter::-webkit-meter-optimum-value { background: var(--accent); }
+.eq-deesser output, .eq-deesser span { min-width: 8ch; text-align: right; }
+.eq-deesser label:first-child output { min-width: 4.5ch; }
+.eq-deesser label:has(input:disabled) { color: var(--text-dim); }
+.eq-deesser input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 720px) {
+  .eq-deesser { gap: 4px 10px; margin-inline: 4px; }
+  .eq-deesser label { flex-basis: 180px; }
+}
+@media (max-height: 680px) {
+  .eq-modal .eq-header { padding-block: 4px; }
+  .eq-modal .eq-header > div { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .eq-modal .eq-header p { margin: 0; }
+  .eq-modal .eq-stations, .eq-modal .eq-advanced { padding-block: 2px; }
+  .eq-modal .eq-toolbar, .eq-modal .eq-preset-row { padding-block: 3px; }
+}
+
 .eq-stations,
 .eq-advanced {
-  padding: 8px 18px;
+  padding: 6px 18px;
 }
 .eq-stations { border-bottom: 1px solid var(--border); }
 .eq-stations > summary,
@@ -3323,6 +3369,7 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
   width: min(28rem, 92vw);
   max-height: 85vh;
   overflow: auto;
+  scroll-padding-block-end: 4rem;
   color: var(--text);
   background: var(--bg-elev-1);
   border: 1px solid var(--border);
@@ -3331,7 +3378,42 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 }
 .pack-dialog::backdrop { background: rgb(0 0 0 / 60%); }
 .pack-dialog form, .pack-dialog [data-pack-playlists] { display: grid; gap: 8px; }
-.pack-dialog-error, [data-media-packs] .backup-status[data-state="error"] {
+[data-media-packs] { flex-wrap: wrap; }
+[data-media-packs] > div:first-child { flex-basis: 15rem; }
+[data-media-packs] > .backup-actions { max-width: 100%; }
+#pack-settings-status {
+  flex: 1 0 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+#pack-settings-status:not([data-state]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+#pack-settings-status span:empty { display: none; }
+#pack-settings-status[data-state="success"], #pack-settings-status[data-state="error"] {
+  --pack-tone: #299c63;
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--pack-tone);
+  border-inline-start-width: 4px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--pack-tone) 10%, var(--bg-elev-1));
+}
+#pack-settings-status[data-state="error"] { --pack-tone: var(--danger); }
+#pack-settings-status strong { font-size: 15px; }
+#pack-settings-status[data-state="success"] strong::before { content: "\2713  "; color: var(--pack-tone); }
+#pack-settings-status[data-state="error"] strong::before { content: "! "; color: var(--pack-tone); }
+[data-pack-notice] { font-weight: 600; white-space: pre-line; }
+.pack-private { display: flex; align-items: start; gap: 6px; }
+.pack-dialog-error {
   color: var(--danger);
   font-weight: 700;
 }
@@ -3344,8 +3426,8 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 .pack-dialog-error { margin: 0 0 6px; }
 [data-pack-folder]:not([hidden]) { border-color: var(--accent); }
 .pack-dialog h2 { margin: 0 0 4px; }
-.pack-dialog fieldset { border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.pack-dialog input:not([type]) { display: block; width: 100%; }
+.pack-dialog fieldset { min-inline-size: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.pack-dialog input:not([type]) { display: block; width: 100%; min-width: 0; }
 .pack-dialog label { overflow-wrap: anywhere; }
 .playlist-name-dialog { width: min(26rem, 92vw); padding: 0; color: var(--text); }
 .playlist-name-dialog::backdrop { background: rgb(0 0 0 / 60%); }

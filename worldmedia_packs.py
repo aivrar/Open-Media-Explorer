@@ -326,9 +326,9 @@ def _private_nested_host(value):
     return bool(_LOCAL_HOST.search(host)) or _private_ipv4(host)
 
 
-def _private_path(path, host='', standard_host=False):
-    if (_JWT.search(path) or _SECRET_VALUE.search(path) or _EMAIL.search(_RETINA_SUFFIX.sub('', path))
-            or _SIGNED_PATH.search(path)):
+def _private_path(path, host='', standard_host=False, *, include_tokens=False):
+    if (_SECRET_VALUE.search(path) or _EMAIL.search(_RETINA_SUFFIX.sub('', path))
+            or (not include_tokens and (_JWT.search(path) or _SIGNED_PATH.search(path)))):
         return True
     event_host = host.endswith('.akamaized.net') or host == 'vidaa.kableone.com'
     collapsed = re.sub(r'/+', '/', path)
@@ -342,18 +342,82 @@ def _private_path(path, host='', standard_host=False):
     return False
 
 
-def _parameters_problem(url, depth=0):
+# Private transfers allow stream signatures, never account passwords, nested
+# addresses, arbitrary URL fragments or credentials in artwork and metadata.
+_STREAM_TOKEN_KEYS = frozenset((
+    'token key apikey auth sig sign signature hmac hash md5 nonce exp expires policy jwt bearer '
+    'accesstoken authtoken xplextoken accesskey authkey streamkey hdnts hdnea hdntl wmsauthsign wowzatokenhash signed session sid '
+    'sessionid sess ticket sec authorization'
+).split())
+_SIGNING_FIELDS = frozenset(('algorithm', 'credential', 'date', 'expires', 'security-token',
+                             'signature', 'signedheaders'))
+_ACCOUNT_WORDS = frozenset(('user', 'username', 'password', 'passwd', 'pass', 'pwd', 'secret',
+                            'account', 'email', 'login', 'refresh', 'oauth', 'cookie', 'credential'))
+_UNSAFE_TOKEN_TEXT = re.compile(r'[\x00-\x1f\x7f-\x9f\\\ufffd\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]')
+_DOT_SEGMENT = re.compile(r'(?:^|[/=;])\.\.?(?:$|[/;?&#])')
+_SCHEMELESS_ADDRESS = re.compile(r'(?:^|[=~&;])(?:[a-z0-9-]+\.)+[a-z0-9-]+(?::[0-9]+)?/', re.I)
+_TOKEN_ASSIGNMENT = re.compile(r'(?:^|[~/])([a-z0-9._-]+)=', re.I)
+
+
+def _stream_token_key(key):
+    prefix, _, field = key.lower().partition('-')
+    if prefix == 'x' and field.startswith(('amz-', 'goog-', 'oss-')):
+        return field.split('-', 1)[1] in _SIGNING_FIELDS
+    words = set(_key_words(key))
+    compact = re.sub(r'[_.-]', '', key.lower())
+    return (not words.intersection(_ACCOUNT_WORDS)
+            and not any(word in compact for word in ('password', 'secret', 'refresh', 'credential', 'oauth'))
+            and (compact in _STREAM_TOKEN_KEYS or bool(words.intersection(('token', 'sig', 'signature')))))
+
+
+def _unsafe_token_component(value):
+    # Inspect encoded separators before allowing any credential exception.
+    # Limit repeated decoding and reject deeper encodings outright.
+    for _ in range(4):
+        if (_UNSAFE_TOKEN_TEXT.search(value) or _EMBEDDED_ADDRESS.search(value)
+                or _SCHEMELESS_ADDRESS.search(value) or _DOT_SEGMENT.search(value)):
+            return True
+        decoded = unquote(value)
+        if decoded == value:
+            return False
+        value = decoded
+    return True
+
+
+def _stream_token_pair(pair, problem):
+    if problem not in ('credential', 'opaque_token'):
+        return False
+    key, _, value = pair.partition('=')
+    key, value = unquote(key), unquote(value)
+    if not re.fullmatch(r'[A-Za-z0-9._-]{1,64}', key) or not re.fullmatch(r'[A-Za-z0-9._~+/=*-]+', value):
+        return False
+    authority = value.lstrip('/').split('/', 1)[0]
+    if (_SECRET_VALUE.search(value)
+            or any(_ACCOUNT_WORDS.intersection(_key_words(nested)) for nested in _TOKEN_ASSIGNMENT.findall(value))
+            or '/' in value and (_private_nested_host(value) or '.' in authority)):
+        return False
+    return _stream_token_key(key)
+
+
+def _parameters_problem(url, depth=0, *, include_tokens=False):
     parsed = urlsplit(url)
     host = parsed.hostname.rstrip('.').lower()
     path = unquote(parsed.path)
     shoutcast = parsed.port is not None and re.fullmatch(r'/*(?:stream/?|;)?', path, re.I)
     for pair in re.split(r'[&;]', parsed.query) if parsed.query else ():
-        if problem := _parameter_problem(pair, depth, host=host, shoutcast=shoutcast):
+        if include_tokens:
+            _, _, value = pair.partition('=')
+            decoded_value = unquote(value)
+            if (_unsafe_token_component(pair)
+                    or ('/' in decoded_value and _private_nested_host(decoded_value))):
+                return 'unsafe_value'
+        problem = _parameter_problem(pair, depth, host=host, shoutcast=shoutcast)
+        if problem and not (include_tokens and _stream_token_pair(pair, problem)):
             return problem
-    return _path_parameters_problem(path, depth)
+    return _path_parameters_problem(path, depth, include_tokens=include_tokens)
 
 
-def _path_parameters_problem(path, depth=0):
+def _path_parameters_problem(path, depth=0, *, include_tokens=False):
     # Leading @handle folders (/@Channel/live) and @2x picture suffixes are public.
     plain = re.sub(r'(?<=/)@[A-Za-z0-9._-]+(?=/|$)', '', path)
     plain = _RETINA_SUFFIX.sub('', plain)
@@ -364,19 +428,19 @@ def _path_parameters_problem(path, depth=0):
     path = re.sub(r'/+', '/', path)
     for segment in path.split('/'):
         head, *matrix = segment.split(';')
-        for pair in matrix:
-            if problem := _parameter_problem(pair, depth, query=False):
-                return problem
+        pairs = matrix
         for part in re.split(r'[~&,()]', head):
-            for pair in _path_pairs(part):
-                if problem := _parameter_problem(pair, depth, query=False):
-                    return problem
+            pairs.extend(_path_pairs(part))
+        for pair in pairs:
+            problem = _parameter_problem(pair, depth, query=False)
+            if problem and not (include_tokens and _stream_token_pair(pair, problem)):
+                return problem
     parts = re.split(r'[/;~&]', path)
     for index, part in enumerate(parts[:-1]):
-        if _credential_segment(part):
+        if _credential_segment(part) and not (include_tokens and _stream_token_key(part)):
             return 'credential_path'
         following = parts[index + 1]
-        if re.sub(r'[_.-]', '', part.lower()) in _PATH_SESSION_SEGMENTS and (
+        if not include_tokens and re.sub(r'[_.-]', '', part.lower()) in _PATH_SESSION_SEGMENTS and (
                 following and not (following.isascii() and following.isdecimal())):
             return 'credential_path'
     return ''
@@ -415,6 +479,29 @@ def _text(value, limit, policy=None):
     return _clean_text(value, limit).strip()
 
 
+def _withheld_title(value, addresses):
+    if not isinstance(value, str) or len(value) > 300 or _UNSAFE_TOKEN_TEXT.search(value):
+        return ''
+    label = value.strip()
+    # Skip ambiguous labels, including pasted or encoded addresses and
+    # credential assignments. Compare bare labels with the omitted links too.
+    if (not re.fullmatch(r"[\w .,'&()+!-]+", label) or re.search(r'\w\.[a-z]{2,}\b', label, re.I)
+            or _JWT.search(label) or _SECRET_VALUE.search(label) or _random_token(label)):
+        return ''
+    for address in addresses:
+        if not isinstance(address, str):
+            continue
+        decoded = unquote(address)
+        parts = re.split(r'[/@?=&;#:\s]+', decoded.split('://', 1)[-1])
+        secrets = {part for key, part in zip(parts, parts[1:]) if _credential_key(key)}
+        for part in parts:
+            if part and (part.casefold() == label.casefold()
+                         or (len(part) >= 4 or part in secrets)
+                         and re.search(r'(?<!\w)' + re.escape(part) + r'(?!\w)', label, re.I)):
+                return ''
+    return _clean_text(label, 100)
+
+
 def _name(value):
     name = _text(value, 80)
     _require(name, 'Enter a pack name.')
@@ -431,7 +518,9 @@ def _public_address(value):
     return _public_address_result(value)[0]
 
 
-def _public_address_result(value):
+def _public_address_result(value, *, include_tokens=False):
+    if isinstance(value, str) and re.search(r'[\x00-\x1f\x7f-\x9f]', value):
+        return '', 'unsafe_value'
     url = _export_url(value)
     if not url:
         if isinstance(value, str):
@@ -449,6 +538,8 @@ def _public_address_result(value):
         return '', 'not_public_address'
     if _JWT.search(parsed.netloc) or _SECRET_VALUE.search(parsed.netloc):
         return '', 'credential'
+    if include_tokens and _unsafe_token_component(parsed.path):
+        return '', 'unsafe_path'
     decoded = unquote(parsed.path)
     if '#' in url:
         # A plain anchor (.../stream#.mp3) is not sent to the server; drop it. Empty or
@@ -460,7 +551,7 @@ def _public_address_result(value):
             return '', _parameter_problem(fragment, query=False) or 'unsafe_value'
         url = url.split('#', 1)[0]
     standard_host = parsed.port is None and ':' not in host and not _IPV4_SYNTAX.fullmatch(host)
-    if _private_path(decoded, host, standard_host):
+    if _private_path(decoded, host, standard_host, include_tokens=include_tokens):
         return '', 'credential_path'
     if re.search(r'[\x00-\x1f\x7f\\\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]', decoded):
         return '', 'unsafe_path'
@@ -479,8 +570,11 @@ def _share_url(value, depth=0):
 
 
 class _PackFilter:
-    def __init__(self, *, importing=False):
+    def __init__(self, *, importing=False, include_tokens=False):
         self.importing = importing
+        self.include_tokens = include_tokens
+        self.withheld_names = []
+        self.token_streams = 0
         self.omitted_urls = self.omitted_streams = self.promoted_backups = self.omitted_logos = 0
         # Reason names only, never the addresses themselves.
         self.withheld_reasons = Counter()
@@ -498,11 +592,12 @@ class _PackFilter:
             if value.startswith('//'):
                 value = 'https:' + value
             value = value.replace(' ', '%20')
-        public, problem = _public_address_result(value)
+        tokens = self.include_tokens and not logo
+        public, problem = _public_address_result(value, include_tokens=tokens)
         if self.importing:
             _require(public, 'Invalid public pack address.')
         if public:
-            problem = _parameters_problem(public)
+            problem = _parameters_problem(public, include_tokens=tokens)
         if not problem:
             return public
         if logo and not self.importing and problem == 'not_public_address':
@@ -513,7 +608,8 @@ class _PackFilter:
             self.withhold(problem)
         return ''
 
-    def streams(self, main, backups, fallback=None):
+    def streams(self, main, backups, fallback=None, *, name=''):
+        candidates = (main, *backups, fallback)
         url = self.address(main)
         backups = list(dict.fromkeys(filter(None, map(self.address, backups))))
         if not url and backups:
@@ -523,6 +619,16 @@ class _PackFilter:
             url = self.address(fallback)
         if not url:
             self.omitted_streams += 1
+            if not self.importing and len(self.withheld_names) < 10:
+                label = _withheld_title(name, candidates)
+                if label and label not in self.withheld_names:
+                    self.withheld_names.append(label)
+            if not self.importing and not self.include_tokens:
+                for candidate in candidates:
+                    private, _ = _public_address_result(candidate, include_tokens=True)
+                    if private and not _parameters_problem(private, include_tokens=True):
+                        self.token_streams += 1
+                        break
         return url, [b for b in backups if b != url]
 
     def counts(self):
@@ -559,7 +665,7 @@ def _favorite(row, policy):
         _require(all(isinstance(b, str) and b for b in backups), 'Invalid public backup address.')
     main = row.get('stream_url')
     fallback = row.get('download_url') if not policy.importing and not _export_url(main) else None
-    url, clean_backups = policy.streams(main, backups, fallback)
+    url, clean_backups = policy.streams(main, backups, fallback, name=row.get('custom_name') or row.get('title'))
     logo = policy.address(row.get('artwork_url'), logo=True)
     if not url or media_type not in TYPES:
         return None
@@ -583,9 +689,9 @@ def _m3u(items, edits, policy, *, stream_policy=None):
     written = []
     for item in items:
         original, candidates = _stream_candidates(item, edits)
-        main, backups = stream_policy.streams(original, candidates)
         extra = item['_extra']
         metadata = extra['rawMetadata']
+        main, backups = stream_policy.streams(original, candidates, name=metadata['name'] or item['title'])
         station = clean_export_station({
             'url': main, 'backups': backups,
             'logo': stream_policy.address(extra.get('artworkUrl') or metadata['logo'], logo=True),
@@ -982,14 +1088,14 @@ def _computer_star_ids(paths, types):
 
 def export_pack(body, paths, store, images, *, token=''):
     _require(not set(body) - {'name', 'description', 'media_types', 'playlist_ids', 'include_favorites', 'include_images',
-                              'favorites', 'categories', 'favorite_names', 'picture_keys'}, 'Unknown media pack export option.')
+                              'favorites', 'categories', 'favorite_names', 'picture_keys', 'include_tokens'}, 'Unknown media pack export option.')
     name = _name(body.get('name'))
     types = _types(body.get('media_types', list(TYPES)))
     ids = body.get('playlist_ids')
     if ids is not None:
         ids = _list(ids, MAX_MEMBERS, 'playlist IDs')
         _require(all(isinstance(i, str) for i in ids), 'Invalid playlist selection.')
-    for flag in ('include_images', 'include_favorites'):
+    for flag in ('include_images', 'include_favorites', 'include_tokens'):
         _require(isinstance(body.get(flag, True), bool), 'Invalid pack options.')
     values = _pack_profile(paths)
     edits = _station_stream_edits(values)
@@ -1013,7 +1119,7 @@ def export_pack(body, paths, store, images, *, token=''):
         return picture
 
     playlists = []
-    policy = _PackFilter()
+    policy = _PackFilter(include_tokens=body.get('include_tokens', False))
     used = set()
     _, entries = store.backup_snapshot(lambda path: _read_state_file(path, MAX_STORE_BYTES))
     _require(entries is not None, 'Saved playlists could not be read.')
@@ -1078,6 +1184,8 @@ def export_pack(body, paths, store, images, *, token=''):
     manifest = {'format': 'worldmedia-pack', 'version': 1, 'name': name, 'description': _text(body.get('description'), 240),
                 'exported_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'media_types': types,
                 'playlists': playlists, 'categories': categories, 'favorites': favorites}
+    if policy.include_tokens:
+        manifest['include_tokens'] = True
     root = _destination(paths)
     stem = sanitize_filename(name + '-pack', 'zip')[:-4]
     if not filename_allowed(stem + '.zip'):
@@ -1102,6 +1210,7 @@ def export_pack(body, paths, store, images, *, token=''):
         temporary.unlink(missing_ok=True)
     return {'ok': True, 'filename': final.name, 'path': str(final), 'skipped_images': skipped_images, **policy.counts(),
             'withheld_reasons': dict(policy.withheld_reasons), 'local_favorites': local_favorites,
+            'withheld_names': policy.withheld_names, 'token_streams': policy.token_streams,
             'summary': {'playlists': len(playlists), 'categories': len(categories), 'favorites': len(favorites),
                         'images': image_count}}
 
@@ -1163,7 +1272,7 @@ def _read_playlist(raw, desc, types, policy):
         if line.upper().startswith('#EXTINF:'):
             attrs, _ = _extinf_parts(line)
             if logo := attrs.get('tvg-logo'):
-                policy.address(logo)
+                policy.address(logo, logo=True)
         elif line.startswith(BACKUP_STREAM_TAG):
             backup = line[len(BACKUP_STREAM_TAG):]
             _require(backup, 'Invalid public playlist backup address.')
@@ -1175,7 +1284,7 @@ def _read_playlist(raw, desc, types, policy):
              'Invalid playlist channels or channel limit exceeded.')
     # Count every supplied address above, even redundant backups which the
     # playlist parser deduplicates. Count promotions and omissions per station.
-    rebuilt = _PackFilter()
+    rebuilt = _PackFilter(include_tokens=policy.include_tokens)
     text, kept = _m3u(parsed['items'], {}, policy, stream_policy=rebuilt)
     policy.omitted_streams += rebuilt.omitted_streams
     policy.promoted_backups += rebuilt.promoted_backups
@@ -1204,7 +1313,11 @@ def import_pack(data, store, images, *, local_favorites=(), owners=None, hidden=
     referenced = {'pack.json'}
     pictures = {}
     targets = {}
-    policy = _PackFilter(importing=True)
+    # Unmarked community packs keep their original filtering. Even a marked
+    # pack must pass the same public-host and safe-address validation.
+    include_tokens = manifest.get('include_tokens', False)
+    _require(isinstance(include_tokens, bool), 'Invalid pack options.')
+    policy = _PackFilter(importing=True, include_tokens=include_tokens)
 
     def attach(ref, item):
         _require(isinstance(ref, str) and ref.startswith('images/') and ref in files, 'Missing station image.')

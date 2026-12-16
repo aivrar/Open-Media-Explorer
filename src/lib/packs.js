@@ -163,24 +163,41 @@ function filterMessage({
   return counts.length ? ' ' + counts.join(', ') + '.' : '';
 }
 
+function exportNotice(result, privateTransfer) {
+  const lines = [];
+  const names = result.withheld_names;
+  if (Array.isArray(names) && names.length) {
+    const prefix = result.omitted_streams > names.length ? 'Omitted channels include ' : 'Left out ';
+    lines.push(prefix + names.join(', ') + '.');
+  }
+  if (privateTransfer) lines.push('Private transfer only. Do not share this pack.');
+  else if (result.token_streams) {
+    lines.push(plural(result.token_streams, ['entry needs', 'entries need'])
+      + ' an access token. For a private backup, select "Include stream links with access tokens".');
+  }
+  return lines.join('\n');
+}
+
 function includedMessage(summary) {
   if (!summary) return '';
   const counts = [[summary.playlists, 'playlist', 'playlists'], [summary.favorites, 'favorite', 'favorites'],
-    [summary.categories, 'category', 'categories'], [summary.images, 'image', 'images']]
+    [summary.categories, 'category', 'categories'], [summary.images, 'station image', 'station images']]
     .filter(([n]) => n > 0).map(([n, one, many]) => n + ' ' + (n === 1 ? one : many));
-  return counts.length ? ' Included ' + counts.join(', ') + '.' : '';
+  return counts.length ? ' Included ' + counts.join(', ') + '.' : ' No items were included.';
 }
 
 function importMessage({ name, summary: s, ...filter }) {
   const counts = [[s.playlists, 'playlist', 'playlists'], [s.favorites, 'favorite', 'favorites'],
-    [s.categories, 'category', 'categories'], [s.images, 'image', 'images']];
-  const added = counts.map(([n, one, many]) => '+' + n + ' ' + (n === 1 ? one : many)).join(', ');
+    [s.categories, 'category', 'categories'], [s.images, 'station image', 'station images']];
+  const added = counts.some(([n]) => n > 0)
+    ? counts.map(([n = 0, one, many]) => '+' + n + ' ' + (n === 1 ? one : many)).join(', ')
+    : 'No new items were added';
   const skipped = (s.playlists_skipped || 0) + (s.favorites_skipped || 0);
   const limits = [];
   if (s.categories_skipped) limits.push(s.categories_skipped + (s.categories_skipped === 1 ? ' category' : ' categories') + ' skipped at the limit');
   if (s.names_skipped) limits.push(s.names_skipped + (s.names_skipped === 1 ? ' favorite name' : ' favorite names') + ' skipped at the limit');
   return 'Imported "' + name + '": ' + added + (skipped ? ' (' + skipped + ' duplicate' + (skipped === 1 ? '' : 's') + ' skipped)' : '')
-    + (limits.length ? ' (' + limits.join(', ') + ')' : '') + filterMessage(filter);
+    + (limits.length ? ' (' + limits.join(', ') + ')' : '') + '.' + filterMessage(filter);
 }
 
 export function bindPackControls(root, {
@@ -191,6 +208,9 @@ export function bindPackControls(root, {
   const dialog = row.querySelector('dialog');
   const form = dialog.querySelector('form');
   const status = row.querySelector('[role="status"]');
+  const title = status.querySelector('[data-pack-title]');
+  const details = status.querySelector('[data-pack-details]');
+  const notice = status.querySelector('[data-pack-notice]');
   const open = row.querySelector('[data-pack-folder]');
   const file = row.querySelector('input[type="file"]');
   const exportButton = row.querySelector('[data-pack-export]');
@@ -199,20 +219,28 @@ export function bindPackControls(root, {
   const submit = form.querySelector('[type="submit"]');
   const cancel = dialog.querySelector('[data-pack-cancel]');
   const submitLabel = submit.textContent;
+  function report(state, heading, message = '', note = '') {
+    if (!row.isConnected) return;
+    status.dataset.state = state;
+    title.textContent = heading;
+    details.textContent = message;
+    notice.textContent = note;
+    if (!dialog.open && (state === 'success' || state === 'error')) status.scrollIntoView?.({ block: 'nearest' });
+  }
   function showError(message, field) {
-    status.dataset.state = 'error';
-    status.textContent = message;
+    report('error', 'Media Pack error', message);
     if (dialog.open) {
       errorLine.textContent = message;
       errorLine.hidden = false;
       if (field) field.focus();
       else errorLine.scrollIntoView?.({ block: 'nearest' });
-    } else status.scrollIntoView?.({ block: 'nearest' });
+    }
   }
   async function run(action) {
     if (exportButton.disabled) return;
     exportButton.disabled = importButton.disabled = true;
     open.hidden = true;
+    title.textContent = details.textContent = notice.textContent = '';
     delete status.dataset.state;
     errorLine.hidden = true;
     try { await action(); }
@@ -220,7 +248,7 @@ export function bindPackControls(root, {
     finally { exportButton.disabled = importButton.disabled = false; }
   }
   exportButton.addEventListener('click', () => run(async () => {
-    status.textContent = 'Loading playlists...';
+    report('busy', 'Loading playlists...');
     const playlists = await list();
     if (!row.isConnected) return;
     const choices = form.querySelector('[data-pack-playlists]');
@@ -239,11 +267,13 @@ export function bindPackControls(root, {
     if (!form.elements.packName.value.trim()) {
       form.elements.packName.value = (playlists.length === 1 && playlists[0].name?.trim()) || 'My Media Pack';
     }
-    status.textContent = '';
+    form.elements.include_tokens.checked = false;
+    title.textContent = '';
+    delete status.dataset.state;
     dialog.showModal();
     form.elements.packName.focus();
   }));
-  dialog.addEventListener('close', () => (open.hidden ? exportButton : open).focus());
+  dialog.addEventListener('close', () => (open.hidden ? exportButton : open).focus({ preventScroll: true }));
   dialog.addEventListener('cancel', event => { if (submit.disabled) event.preventDefault(); });
   cancel.addEventListener('click', () => { if (!cancel.disabled) dialog.close(); });
   form.addEventListener('submit', (event) => {
@@ -256,20 +286,23 @@ export function bindPackControls(root, {
     if (!types.length) return showError('Choose at least one media type.', form.querySelector('[name="type"]'));
     void run(async () => {
       cancel.disabled = submit.disabled = true;
-      submit.textContent = status.textContent = 'Exporting media pack...';
+      submit.textContent = 'Exporting media pack...';
+      report('busy', submit.textContent);
+      const includeTokens = data.has('include_tokens');
       try {
         const flushed = await flush();
         if (!flushed?.saved) throw new Error(flushed?.error?.message || 'Could not save your latest profile before exporting.');
         const result = await create({
           name, description: data.get('description'), media_types: types,
+          include_tokens: includeTokens,
           playlist_ids: data.getAll('playlist'), include_favorites: data.has('favorites'), include_images: data.has('images'),
         });
         if (!result?.filename || !result.path) throw new Error('The app did not confirm where the pack was saved.');
-        status.textContent = 'Saved ' + result.filename + ' in app downloads (' + result.path + ').'
-          + includedMessage(result.summary) + filterMessage(result);
         open.hidden = false;
         dialog.close();
-        status.scrollIntoView?.({ block: 'nearest' });
+        report('success', 'Media Pack exported',
+          'Saved ' + result.filename + ' in app downloads (' + result.path + ').'
+          + includedMessage(result.summary) + filterMessage(result), exportNotice(result, includeTokens));
       } finally {
         cancel.disabled = submit.disabled = false;
         submit.textContent = submitLabel;
@@ -281,8 +314,8 @@ export function bindPackControls(root, {
     const selected = file.files[0];
     file.value = '';
     if (selected) void run(async () => {
-      status.textContent = 'Importing media pack...';
-      status.textContent = importMessage(await importFile(selected));
+      report('busy', 'Importing media pack...');
+      report('success', 'Media Pack imported', importMessage(await importFile(selected)));
     });
   });
   open.addEventListener('click', async () => {

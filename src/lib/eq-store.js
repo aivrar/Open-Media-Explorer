@@ -1,4 +1,4 @@
-import { cloneEqCurve, DEFAULT_EQ_PASS_SLOPE, EQ_DEFAULT_Q, normalizeEqCurve } from './eq-curve.js';
+import { cloneEqCurve, DE_ESSER_DEFAULT_HZ, DEFAULT_EQ_PASS_SLOPE, EQ_DEFAULT_Q, normalizeEqCurve } from './eq-curve.js';
 import { BUILT_IN_EQ_PRESETS, customEqPresetKey } from './eq-presets.js';
 import { checkProfileStorageBudget, EQ_EXTRA_STORAGE_KEY, EQ_STORAGE_KEY, isComputerFavoriteId } from './profile-storage.js';
 
@@ -8,12 +8,13 @@ export const EQ_VERSION = 1;
 export const MAX_EQ_PRESET_NAME = 80;
 export { EQ_EXTRA_STORAGE_KEY, EQ_STORAGE_KEY } from './profile-storage.js';
 
-/** True when the curve changes the sound at all (preamp, any band, or pass filter active). */
+/** True when the curve changes the sound at all (preamp, any band, pass filter or de-esser active). */
 export function eqCurveHasGain(curve) {
   if (!curve || typeof curve !== 'object') return false;
   const hpf = Number(curve.highPassHz);
   const lpf = Number(curve.lowPassHz);
   return Math.abs(Number(curve.preamp) || 0) > 0.01
+    || Number(curve.deEsser) > 0
     || (Number.isFinite(hpf) && hpf > 0)
     || (Number.isFinite(lpf) && lpf > 0)
     || Array.isArray(curve.bands) && curve.bands.some((value) => Math.abs(Number(value) || 0) > 0.01);
@@ -29,12 +30,11 @@ export function isEqCurveBypassed(curve) {
   return eqCurveHasGain(curve) && curve.bypassed === true;
 }
 
-/** True when preamp, bands, pass filters, and Q widths are all at their flat defaults. */
+/** True when all sound controls and the de-esser frequency are at their flat defaults. */
 export function isEqCurveFlat(value) {
   if (!value || typeof value !== 'object') return true;
-  if (Math.abs(Number(value.preamp) || 0) > 0.01) return false;
-  if ((Number(value.highPassHz) || 0) > 0 || (Number(value.lowPassHz) || 0) > 0) return false;
-  if (Array.isArray(value.bands) && value.bands.some((v) => Math.abs(Number(v) || 0) > 0.01)) return false;
+  if (eqCurveHasGain(value)) return false;
+  if (value.deEsserFreq != null && Number(value.deEsserFreq) !== DE_ESSER_DEFAULT_HZ) return false;
   if (Array.isArray(value.q) && value.q.some((v, index) => (
     Math.abs((Number(v) || EQ_DEFAULT_Q[index]) - EQ_DEFAULT_Q[index]) > 0.004
   ))) return false;
@@ -303,6 +303,8 @@ export function loadEqState(storage) {
 
 function compactCurve(curve) {
   const out = { ...curve };
+  if (!out.deEsser) delete out.deEsser;
+  if (out.deEsserFreq === DE_ESSER_DEFAULT_HZ) delete out.deEsserFreq;
   if (!out.highPassHz) delete out.highPassHz;
   if (!out.lowPassHz) delete out.lowPassHz;
   if (out.passSlope === DEFAULT_EQ_PASS_SLOPE) delete out.passSlope;

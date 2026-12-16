@@ -411,7 +411,8 @@ test('Issue 6: the Wikipedia box stays while the next entry loads and fades out 
   await h.answer(null);
   assert.equal(wiki.hidden, true);
   assert.equal(wiki.classList.contains('is-leaving'), false);
-  assert.equal(h.timers.length, timers);
+  assert.deepEqual(h.timers.slice(timers).map(timer => timer.ms), [8000], 'only the lookup deadline was scheduled');
+  assert.equal(h.cleared.at(-1), h.timers.length, 'the lookup deadline is cleared');
 });
 
 // Issue #6 (after v0.2.43): "moving from the primary tabs like Computer to Now
@@ -439,12 +440,12 @@ test('Issue #6: a fresh Now Playing view holds the Wikipedia space while the ent
   assert.equal(wikiHeading.textContent, 'About Alpha Television');
   h.view.destroy();
 
-  // No entry for the held track: the space stays until the track changes.
+  // Once a lookup returns no entry, it releases the held space.
   const none = wikiHarness();
   assert.equal(none.view.parts.wiki.classList.contains('is-pending'), true);
   await none.answer(null);
-  assert.equal(none.view.parts.wiki.hidden, false, 'opening the tab never shrinks it either');
-  assert.equal(none.view.parts.wiki.classList.contains('is-pending'), true);
+  assert.equal(none.view.parts.wiki.hidden, true);
+  assert.equal(none.view.parts.wiki.classList.contains('is-pending'), false);
   assert.equal(none.view.parts.wiki.classList.contains('is-leaving'), false);
   none.play('Beta Television');
   await none.answer(null);
@@ -475,12 +476,11 @@ test('Issue 6: the Wikipedia text box keeps a steady height and its fade respect
   // card so Stream Details never spills past the rounded border when height is
   // capped (e.g. above a Large video dock).
   assert.doesNotMatch(wide, /\.np-info \{[^}]*align-self: start;/);
-  assert.match(wide, /\.np-info \{\s*align-self: safe center;\s*max-height: 100%;\s*min-height: 0;\s*overflow-y: auto;\s*overscroll-behavior: contain;\s*\}/);
+  assert.match(css, /\.np-info \{\s*align-self: safe center;/);
+  assert.match(wide, /\.np-info \{\s*max-height: 100%;\s*min-height: 0;\s*overflow-y: auto;\s*overscroll-behavior: contain;\s*\}/);
   assert.match(wide, /\.np-info > \* \{ flex: 0 0 auto; \}/);
-  assert.match(wide, /\.np-info > \.np-wiki \{\s*flex: 0 1 auto;\s*min-height: 0;\s*display: flex;\s*flex-direction: column;\s*\}/);
-  // display:flex would otherwise beat .np-wiki[hidden] and leave a blank line
-  // when summaries are off or the track has no article.
-  assert.match(wide, /\.np-info > \.np-wiki\[hidden\] \{\s*display: none;\s*\}/);
+  assert.match(wide, /\.np-info > \.np-wiki:not\(\[hidden\]\) \{\s*flex: 0 1 auto;\s*min-height: 0;\s*display: flex;\s*flex-direction: column;\s*\}/);
+  assert.match(css, /\.np-wiki\[hidden\] \{ display: none; \}/);
   assert.match(wide, /\.np-wiki > \* \{ flex: 0 0 auto; \}/);
   assert.match(wide, /\.np-wiki > \.np-wiki-body \{\s*flex: 0 1 auto;\s*min-height: 4\.5em;\s*\}/);
   assert.match(css, /#app\.has-video\.video-large \.np-info \{\s*gap: clamp\(8px, 1\.4cqmin, 24px\);\s*\}/);
