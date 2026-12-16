@@ -56,7 +56,7 @@ const BEST_STREAM_DESCRIPTIONS = {
   off: 'tries the first two listed streams together and plays whichever answers first.',
 };
 
-const VERSION = '0.2.66';
+const VERSION = '0.2.67';
 
 export const MPV_LOCAL_VIDEO_HINT = 'Plays local videos natively with hardware decoding and instant scrubbing (MKV, HEVC, AV1, ASS/PGS subtitles). Falls back to built-in playback when off or not installed.';
 export const MPV_DESKTOP_NOTE = 'Embedded MPV activates in the Windows desktop app.';
@@ -581,11 +581,12 @@ function buildModal() {
               <button type="button" class="btn" data-pack-export>Export Pack...</button>
               <button type="button" class="btn" data-pack-import>Import Pack...</button>
               <input type="file" accept=".zip" aria-label="Choose media pack" hidden />
-              <button type="button" class="btn" data-pack-folder aria-describedby="pack-settings-status" hidden>Open folder</button>
+              <button type="button" class="btn" data-pack-folder aria-describedby="pack-settings-details" hidden>Open folder</button>
             </div>
             <div id="pack-settings-status" role="status" aria-live="polite" aria-atomic="true">
               <strong data-pack-title></strong>
-              <span data-pack-details></span>
+              <span id="pack-settings-details" data-pack-details></span>
+              <ul data-pack-checklist aria-label="Media pack results" aria-live="off" tabindex="0"></ul>
               <span data-pack-notice></span>
             </div>
             <dialog class="pack-dialog" aria-labelledby="pack-dialog-title">

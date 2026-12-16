@@ -14,13 +14,13 @@ import {
 } from './eq-presets.js';
 import { savedEqStations, trackEqStations } from './eq-stations.js';
 import { getPlaylists, loadPlaylists, playlistsLoaded } from './playlists.js';
-import { getAudioFrequencyResponse, getDeEsserReductionDb, previewEqCurve } from './player.js';
+import { getAudioFrequencyResponse, getAudioSampleRate, getDeEsserReductionDb, previewEqCurve } from './player.js';
 import { addFavorite, emit, getState, isFavorite, removeFavorite, subscribe } from './state.js';
 import { ProfileStorageBudgetError } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import {
   DE_ESSER_MIN_HZ, DE_ESSER_MAX_HZ, EQ_DEFAULT_Q, EQ_HPF_MAX_HZ, EQ_HPF_MIN_HZ, EQ_LPF_MAX_HZ, EQ_LPF_MIN_HZ,
-  EQ_PASS_SLOPES, normalizeEqPassSlope,
+  deEsserHighBand, deEsserSettings, EQ_PASS_SLOPES, normalizeEqPassSlope,
 } from './eq-curve.js';
 
 // The studio styles live in ../styles/eq.css. Vite turns this eager glob into
@@ -348,6 +348,17 @@ function buildOverlay() {
           <rect class="eq-cutoff-shade" data-eq-cutoff-shade="lowPass" x="640" y="0" width="0" height="116" />
           <path class="eq-response-fill" data-eq-response-fill d="M0 58 L640 58 Z" />
           <line class="eq-zero-line" x1="0" y1="58" x2="640" y2="58" />
+          <g data-eq-deesser display="none">
+            <rect data-eq-deesser-zone y="0" height="116" />
+            <path data-eq-deesser-fill />
+            <path data-eq-deesser-live-fill />
+            <path data-eq-deesser-max />
+            <path data-eq-deesser-live />
+            <line data-eq-deesser-marker y1="0" y2="116" />
+          </g>
+        </svg>
+        <b class="eq-cutoff-pill eq-deesser-pill" data-eq-deesser-pill aria-hidden="true" hidden></b>
+        <svg class="eq-response-main" viewBox="0 0 640 116" preserveAspectRatio="none" aria-hidden="true">
           <path class="eq-response-curve" data-eq-response d="M0 58 L640 58" />
         </svg>
         <div class="eq-cutoff eq-cutoff-hp" data-eq-cutoff="highPass" role="slider" tabindex="0"
@@ -427,6 +438,18 @@ function buildOverlay() {
   const favoriteButton = root.querySelector('[data-eq-favorite]');
   const responsePath = root.querySelector('[data-eq-response]');
   const responseFill = root.querySelector('[data-eq-response-fill]');
+  const duck = {
+    group: root.querySelector('[data-eq-deesser]'),
+    zone: root.querySelector('[data-eq-deesser-zone]'),
+    marker: root.querySelector('[data-eq-deesser-marker]'),
+    pill: root.querySelector('[data-eq-deesser-pill]'),
+    max: root.querySelector('[data-eq-deesser-max]'),
+    fill: root.querySelector('[data-eq-deesser-fill]'),
+    live: root.querySelector('[data-eq-deesser-live]'),
+    liveFill: root.querySelector('[data-eq-deesser-live-fill]'),
+  };
+  let envelope = null;
+  let responseRate;
   const cutoffControls = {
     highPass: {
       el: root.querySelector('[data-eq-cutoff="highPass"]'),
@@ -509,7 +532,65 @@ function buildOverlay() {
     timer = window.setTimeout(persistNow, PERSIST_DEBOUNCE_MS);
   }
 
+  function drawReduction(db, line, fill) {
+    // The LR4 branches are in phase. Sum their amplitudes before taking dB.
+    const removed = 1 - 10 ** (-db / 20);
+    const path = envelope.samples.map(({ x, gain, high }, i) => {
+      const y = graphY(gain + 20 * Math.log10(1 - high * removed));
+      return (i ? 'L' : 'M') + x + ' ' + y.toFixed(2);
+    }).join(' ');
+    line.setAttribute('d', path);
+    fill.setAttribute('d', path + envelope.returnPath);
+  }
+
+  function drawLiveReduction(db) {
+    if (!envelope) return;
+    // Boosted EQ can drive the crossover above full scale. Draw the
+    // measured reduction even when it exceeds the full-scale preview.
+    const reduction = Math.round(db * 10) / 10;
+    if (reduction === envelope.last) return;
+    envelope.last = reduction;
+    if (reduction) drawReduction(reduction, duck.live, duck.liveFill);
+    else {
+      duck.live.setAttribute('d', '');
+      duck.liveFill.setAttribute('d', '');
+    }
+  }
+
+  function renderDeEsser(response) {
+    const rate = responseRate;
+    const { active, frequency, maxReduction } = deEsserSettings(curve, rate);
+    duck.group.setAttribute('display', active ? 'inline' : 'none');
+    duck.pill.hidden = !active;
+    if (!active) {
+      drawLiveReduction(0);
+      envelope = null;
+      return '';
+    }
+    const x = graphX(frequency);
+    const label = formatCutoffHz(frequency);
+    duck.marker.setAttribute('x1', x.toFixed(2));
+    duck.marker.setAttribute('x2', x.toFixed(2));
+    duck.pill.style.setProperty('--eq-deesser-x', (x / 640 * 100).toFixed(3) + '%');
+    duck.pill.textContent = 'De-Ess ' + label;
+    // Start near 1% high-band amplitude and stop the tint at the LP handle.
+    const start = graphX(frequency / 3);
+    const end = curve.lowPassHz ? graphX(curve.lowPassHz) : 640;
+    duck.zone.setAttribute('x', start.toFixed(2));
+    duck.zone.setAttribute('width', Math.max(0, end - start).toFixed(2));
+    const samples = RESPONSE_FREQUENCIES.map((hz, i) => ({
+      x: i * 10, gain: response[i] || 0, high: deEsserHighBand(hz, frequency, rate),
+    })).slice(Math.floor(start / 10));
+    const returnPath = [...samples].reverse().map(({ x, gain }) => ' L' + x + ' ' + graphY(gain).toFixed(2)).join('') + ' Z';
+    envelope = { samples, returnPath, last: undefined };
+    drawReduction(maxReduction, duck.max, duck.fill);
+    drawLiveReduction(getState().isPlaying ? getDeEsserReductionDb() : 0);
+    return ', de-esser ' + curve.deEsser + '% above ' + label
+      + ', ' + Number(maxReduction.toFixed(1)) + ' dB high-band reduction at full scale';
+  }
+
   function updateResponse() {
+    responseRate = getAudioSampleRate();
     const response = getAudioFrequencyResponse(RESPONSE_FREQUENCIES);
     const points = [...response].map((gain, index) => {
       const x = index * 10;
@@ -527,8 +608,9 @@ function buildOverlay() {
       curve.highPassHz > 0 ? `high-pass ${formatCutoffHz(curve.highPassHz)}` : '',
       curve.lowPassHz > 0 ? `low-pass ${formatCutoffHz(curve.lowPassHz)}` : '',
     ].filter(Boolean);
+    const deEsser = renderDeEsser(response);
     const suffix = filters.length ? `, ${filters.join(', ')} at ${curve.passSlope} dB/oct` : '';
-    responseWrap.setAttribute('aria-label', `Equalizer response: low ${low} dB, mid ${mid} dB, high ${high} dB${suffix}`);
+    responseWrap.setAttribute('aria-label', `Equalizer response: low ${low} dB, mid ${mid} dB, high ${high} dB${suffix}${deEsser}`);
   }
 
   function renderCutoffs(locked) {
@@ -628,6 +710,7 @@ function buildOverlay() {
   let meterFrame = null;
 
   function paintReduction(db) {
+    drawLiveReduction(db);
     const text = (db >= 0.05 ? '-' : '') + db.toFixed(1) + ' dB';
     if (text === reductionText.textContent) return;
     meter.value = Math.min(24, db);
@@ -637,13 +720,14 @@ function buildOverlay() {
 
   function updateMeter() {
     meterFrame = null;
-    if (disposed || !curve.deEsser || curve.bypassed) return;
+    if (disposed || !curve.deEsser || curve.bypassed || !getState().isPlaying) return;
+    if (responseRate !== getAudioSampleRate()) updateResponse();
     paintReduction(getDeEsserReductionDb());
     meterFrame = window.requestAnimationFrame(updateMeter);
   }
 
   function syncMeter() {
-    if (curve.deEsser && !curve.bypassed) {
+    if (curve.deEsser && !curve.bypassed && getState().isPlaying) {
       if (meterFrame === null) updateMeter();
     } else {
       if (meterFrame !== null) window.cancelAnimationFrame(meterFrame);
@@ -698,9 +782,9 @@ function buildOverlay() {
       host.querySelector('output').textContent = text;
       paintControl(host, kind, Number(index), value);
     }
-    syncMeter();
     renderCutoffs(locked);
     updateResponse();
+    syncMeter();
   }
 
   /** Sync a fader's fill bar or a knob's angle and arc to its value. */
@@ -1332,6 +1416,7 @@ function buildOverlay() {
     if (event.target === root && !fromInside) close();
   });
   document.addEventListener('keydown', onKeyDown);
+  unsubscribers.push(subscribe('playing-change', syncMeter));
   unsubscribers.push(subscribe('current-item', loadCurrent));
   unsubscribers.push(subscribe('favorites-change', loadCurrent));
   unsubscribers.push(subscribe('playlists-change', () => {

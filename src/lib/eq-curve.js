@@ -19,6 +19,29 @@ export const DE_ESSER_DEFAULT_HZ = 6000;
 export const DE_ESSER_MIN_HZ = 4000;
 export const DE_ESSER_MAX_HZ = 10000;
 
+// The audio graph cancels makeup gain, leaving the hard-knee reduction
+// at full scale. Use the same settings for the graph and its preview.
+export function deEsserSettings(curve, sampleRate) {
+  const maxFrequency = Math.min(DE_ESSER_MAX_HZ, sampleRate * 0.45);
+  const active = curve.deEsser > 0 && !curve.bypassed && maxFrequency >= DE_ESSER_MIN_HZ;
+  // A context below the supported frequency range uses unity recombination.
+  const frequency = Math.min(curve.deEsserFreq, maxFrequency);
+  const amount = Math.max(1, curve.deEsser);
+  const threshold = amount <= 50 ? -12 - 14 * (amount - 1) / 49 : -26 - 16 * (amount - 50) / 50;
+  const ratio = amount <= 50 ? 3 + 5 * (amount - 1) / 49 : 8 + 6 * (amount - 50) / 50;
+  const maxReduction = active ? -threshold * (1 - 1 / ratio) : 0;
+  return { active, frequency, amount, threshold, ratio, maxReduction };
+}
+
+// Two cascaded Butterworth high passes give r^4 / (1 + r^4) in amplitude.
+// Web Audio's digital biquads use the bilinear frequency ratio.
+export function deEsserHighBand(hz, crossover, sampleRate) {
+  const angle = Math.PI / sampleRate;
+  const ratio = Math.tan(Math.min(hz, 0.499 * sampleRate) * angle) / Math.tan(crossover * angle);
+  const power = ratio ** 4;
+  return power / (1 + power);
+}
+
 function boundedInteger(value, minimum, maximum, fallback) {
   if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return fallback;
   const number = Number(value);

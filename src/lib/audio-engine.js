@@ -5,7 +5,7 @@
  */
 
 import {
-  cloneEqCurve, DE_ESSER_MAX_HZ, DE_ESSER_MIN_HZ, DEFAULT_EQ_PASS_SLOPE, EQ_DEFAULT_Q, EQ_FILTER_Q, EQ_HPF_MIN_HZ, EQ_LPF_MAX_HZ,
+  cloneEqCurve, deEsserSettings, DEFAULT_EQ_PASS_SLOPE, EQ_DEFAULT_Q, EQ_FILTER_Q, EQ_HPF_MIN_HZ, EQ_LPF_MAX_HZ,
   EQ_MAX_DB, EQ_MIN_DB, EQ_PASS_BUTTERWORTH_Q, EQ_PASS_BUTTERWORTH_Q_DB, EQ_PASS_FILTER_Q,
   EQ_PASS_FILTER_Q_DB, EQ_PASS_SLOPES, EQ_PASS_STAGE_COUNT,
   EQ_PREAMP_MAX_DB, EQ_PREAMP_MIN_DB, normalizeEqCurve,
@@ -131,14 +131,7 @@ function inverseMakeupGain(threshold, ratio) {
 
 function applyDeEsser(nodes, curve, sampleRate, now, setter) {
   if (!nodes) return;
-  const maxFrequency = Math.min(DE_ESSER_MAX_HZ, sampleRate * 0.45);
-  const active = curve.deEsser > 0 && !curve.bypassed && maxFrequency >= DE_ESSER_MIN_HZ;
-  // A context below the supported frequency range uses unity recombination.
-  const frequency = Math.min(curve.deEsserFreq, maxFrequency);
-  // The same smoothing moves both high-band gains in lockstep.
-  const amount = Math.max(1, curve.deEsser);
-  const threshold = amount <= 50 ? -12 - 14 * (amount - 1) / 49 : -26 - 16 * (amount - 50) / 50;
-  const ratio = amount <= 50 ? 3 + 5 * (amount - 1) / 49 : 8 + 6 * (amount - 50) / 50;
+  const { active, frequency, amount, threshold, ratio } = deEsserSettings(curve, sampleRate);
   for (const filter of [...nodes.low, ...nodes.high]) setter(filter.frequency, frequency, now);
   // These compressor parameters are k-rate. Update the corresponding
   // makeup gain at the same boundary to avoid transient high-band boosts.

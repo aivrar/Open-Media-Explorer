@@ -425,6 +425,123 @@ class PackTests(BackupTestCase):
                          backup_urls=['https://example.org/a?token=sampleBackupToken']) for i, url in enumerate(local)]
         self.assertEqual(self.export(favorites=rows)['summary']['favorites'], 0)
 
+    def test_withheld_public_favorites_round_trip_without_merging_empty_links(self):
+        base = 'https://tv.example.org/'
+        paths = ['a?' + key + '=privateSample' for key in ('user', 'pass', 'account', 'sid', 'auth', 'token')]
+        paths += ['a?next=https%3A%2F%2Fexample.org%2Fgo%3Ftoken%3DprivateSample',
+                  'a?url=http://localhost/test', 'a#token=privateSample', 'a?quality=<bad>',
+                  'a?x=unescaped space', 'a%5Cb', 'a?x=' + HEX64, 'pass/privateSample/extra/index.m3u8']
+        paths += ['a#', 'a?token=%2525252525252540']
+        bases = [base, 'http://8.8.8.8/', 'https://[2606:4700::1111]:8443/']
+        backups = [base + 'backup?user=otherAccount', 'http://192.168.1.2/secret',
+                   'https://login:password@example.org/backup', 'file:///home/private']
+        rows = [favorite(id=f'tv:{i}', type='tv', stream_url=bases[i % len(bases)] + paths[i % len(paths)],
+                         backup_urls=[backups[i % len(backups)]]) for i in range(121)]
+        self.write_profile(rows + [self.row])
+        result = self.export(media_types=['tv'])
+        self.assertEqual((result['summary']['favorites'], result['placeholders']), (121, 121))
+        with zipfile.ZipFile(result['path']) as out:
+            doc = json.loads(out.read('pack.json'))
+            self.assertEqual(doc['media_types'], ['tv'])
+            for marker in (*bases, 'privateSample', 'otherAccount', HEX64):
+                self.assertNotIn(marker, json.dumps(doc))
+            for row in doc['favorites']:
+                self.assertTrue(row['needs_url'])
+                self.assertEqual(row['stream_url'], '')
+                self.assertNotIn('backup_urls', row)
+        restored = self.load(Path(result['path']).read_bytes())
+        self.assertEqual(restored['placeholders'], 121)
+        self.assertEqual([row['destination_id'] for row in restored['favorites']], [row['id'] for row in rows])
+
+    def test_copied_account_is_scrubbed_from_new_placeholder_but_remains_local(self):
+        row = favorite(id='tv:channel', title='My AccountAlice', stream_url='https://example.org/a?account=AccountAlice')
+        result = self.export(favorites=[row, favorite(title='AccountAlice')])
+        with zipfile.ZipFile(result['path']) as out:
+            pending, public = json.loads(out.read('pack.json'))['favorites']
+        self.assertTrue(pending['needs_url'])
+        self.assertEqual((pending['title'], public['title']), ('Untitled', 'AccountAlice'))
+
+    def test_unescaped_withheld_address_is_scrubbed_when_copied_into_placeholder_metadata(self):
+        address = 'https://example.org/a?quality=unescaped space'
+        row = favorite(id='tv:raw', title=address, stream_url=address, custom_name='Copy of ' + address)
+        result = self.export(favorites=[row])
+        with zipfile.ZipFile(result['path']) as out:
+            pending, = json.loads(out.read('pack.json'))['favorites']
+        self.assertTrue(pending['needs_url'])
+        self.assertEqual((pending['title'], pending['custom_name']), ('Untitled', ''))
+
+    def test_placeholder_authority_and_control_exclusions(self):
+        hosts = ['tv.lan', 'tv.local', 'localhost', '127.1', '0x7f000001', '169.254.1.2', '10.0.0.4',
+                 '[::1]', '[fe80::1]', '[fd00::1]', '[::ffff:192.168.1.2]', 'user:pass@example.org',
+                 '[2606:4700::1111]extra', '[v1.example.org]']
+        urls = ['https://' + host + '/a?token=abc' for host in hosts]
+        urls += ['blob:https://example.org/a', 'file:///music/a', 'javascript:alert(1)', 'data:audio/mp3,x',
+                 'https://example.org/a\r', 'https://example.org/a%0d', 'https://example.org/a?token=x\x01',
+                 'https://example.org/a?token=a%250Ab', 'https://example.org/a?token=%25252525250A',
+                 'https://example.org/a?token=x\u202ey', 'https://example.org/a?token=x%E2%80%AEy']
+        rows = [favorite(id=f'bad{i}', stream_url=u, backup_urls=['https://example.org/a?user=hidden'])
+                for i, u in enumerate(urls)]
+        rows += [favorite(id='browser:page', stream_url='https://example.org/page', source='browser'),
+                 favorite(id='web:page', stream_url='https://example.org/page', stream_kind='web')]
+        rows += [favorite(id=f'other{i}', stream_url='https://example.org/a?user=private', **fields)
+                 for i, fields in enumerate([dict(source='browser'), dict(source='computer'), dict(stream_kind='web')])]
+        self.assertEqual(self.export(favorites=rows)['summary']['favorites'], 0)
+
+    def test_playlist_results_cover_partial_skipped_duplicate_and_scrubbed_names(self):
+        hidden = '#EXTINF:-1,Hidden\nhttps://example.org/a?user=Sam42\n'
+        self.save_list('Mixed', self.stream + hidden)
+        self.save_list('Sam42', '#EXTM3U\n' + hidden, 'second.m3u8')
+        self.save_list('Ready', self.stream.replace('/radio', '/tv'), 'third.m3u8')
+        result = self.export()
+        self.assertCountEqual(result['playlist_results'], [
+            dict(name='Mixed', status='partial', added=1, skipped=1),
+            dict(name='Untitled playlist', status='skipped', added=0, skipped=1),
+            dict(name='Ready', status='added', added=1, skipped=0)])
+        raw = Path(result['path']).read_bytes()
+        target = PlaylistStore(self.paths.state_root / 'other')
+        added = packs.import_pack(raw, target, self.images)['playlist_results']
+        self.assertEqual([(r['status'], r['added']) for r in added], [('added', 1)] * 2)
+        repeated = packs.import_pack(raw, target, self.images)['playlist_results']
+        self.assertEqual([(r['status'], r['added'], r['duplicate']) for r in repeated], [('skipped', 0, True)] * 2)
+        desc = playlist('Sam42')
+        report = self.load(archive({'playlists': [desc]}, [(desc['file'], '#EXTM3U\n' + hidden)]))
+        self.assertEqual(report['playlist_results'], [dict(name='Untitled playlist', status='skipped', added=0, skipped=1)])
+
+    def test_playlist_reports_scrub_cross_playlist_credentials_and_encoded_addresses(self):
+        hidden = '#EXTINF:-1,Hidden\nhttps://example.org/other?user=Sam42\n'
+        self.save_list('Sam42')
+        self.save_list('Provider', '#EXTM3U\n' + hidden, 'provider.m3u8')
+        self.save_list('https%253A%252F%252Fexample.org%252F', self.stream.replace('/radio', '/tv'), 'url.m3u8')
+        results = self.export()['playlist_results']
+        self.assertEqual([r['name'] for r in results].count('Untitled playlist'), 2)
+        private = self.export(include_tokens=True)['playlist_results']
+        self.assertEqual([r['name'] for r in private].count('Untitled playlist'), 2)
+        descriptions = [playlist('Sam42', 'playlists/ready.m3u8'), playlist('Provider', 'playlists/provider.m3u8'),
+                        playlist('https%253A%252F%252Fexample.org%252F', 'playlists/url.m3u8')]
+        for include_tokens in (False, True):
+            rows = [self.stream, '#EXTM3U\n' + hidden, '#EXTM3U\n']
+            raw = archive({'playlists': descriptions, 'include_tokens': include_tokens},
+                          [(desc['file'], text) for desc, text in zip(descriptions, rows)])
+            result = packs.import_pack(raw, PlaylistStore(self.paths.state_root / str(include_tokens)), self.images)
+            self.assertEqual([r['name'] for r in result['playlist_results']],
+                             ['Untitled playlist', 'Provider', 'Untitled playlist'])
+            self.assertEqual(result['playlist_results'][-1],
+                             dict(name='Untitled playlist', status='skipped', added=0, skipped=0))
+
+    def test_playlist_reports_match_the_added_streams_when_an_id_is_repeated(self):
+        self.save_list()
+        duplicate = {**playlist('Same streams', 'playlists/duplicate.m3u8'), 'id': HEX64}
+        partial = {**playlist('New streams', 'playlists/new.m3u8'), 'id': HEX64}
+        hidden = '#EXTINF:-1,Hidden\nhttps://example.org/other?user=Sam42\n'
+        raw = archive({'playlists': [duplicate, partial]}, [
+            (duplicate['file'], self.stream),
+            (partial['file'], self.stream.replace('/radio', '/tv') + hidden)])
+        self.assertEqual(self.load(raw)['playlist_results'], [
+            dict(name='Same streams', status='skipped', added=0, skipped=1, duplicate=True),
+            dict(name='New streams', status='partial', added=1, skipped=1)])
+        expected = dict(name='Community', status='skipped', added=0, skipped=0)
+        self.assertIn(expected, self.export(media_types=['audio'])['playlist_results'])
+
     def test_saved_public_override_does_not_export_original_stream_token_as_metadata(self):
         secret = 'OriginalProviderAccessToken'
         original = 'https://example.org/original?token=' + secret
@@ -471,7 +588,10 @@ class PackTests(BackupTestCase):
         public = self.export(favorites=[favorite(id=f'bad{i}', stream_url=u) for i, u in enumerate(unsafe[:10])])
         self.assertEqual((public['placeholders'], public['summary']['favorites']), (0, 0))
         self.assertEqual(result['omitted_streams'], len(unsafe))
-        self.assertEqual(result['summary']['favorites'], 0)
+        self.assertEqual((result['placeholders'], result['summary']['favorites']), (2, 2))
+        restored = self.load(Path(result['path']).read_bytes())
+        self.assertEqual([row['id'] for row in restored['favorites']], ['bad11', 'bad12'])
+        self.assertTrue(all(row['needs_url'] and not row['stream_url'] for row in restored['favorites']))
         with self.assertRaisesRegex(ValueError, 'Invalid pack options'):
             self.export(include_tokens='true')
         with self.assertRaisesRegex(ValueError, 'Invalid pack options'):

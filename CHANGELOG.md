@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.67 - 2026-12-16
+
+Media Pack UX/completeness and Equalizer visual-feedback release expanding placeholder coverage to all withheld public-host Favorites, locking the Export dialog while running, replacing technical export/import summaries with a color-coded checklist (Issue #10), and adding a live LR4 De-Esser influence visual aid to the Equalizer frequency graph (Discussion #9).
+
+### Media Pack Placeholders, Dialog Lock & Checklist Summary (Issue #10)
+- **Full public-host placeholder coverage (`worldmedia_packs.py`, `tests_python/test_packs.py`):** Emits zero-URL `needs_url: true` placeholders for all withheld public-host `http`/`https` Favorites (including credential/account parameters, nested redirects, fragments, unusual query values, or bad backup URLs alongside a public-host main URL) while keeping local/LAN/private hosts, `computer:`/`browser`/`web` sources, unsafe schemes, embedded `user:pass@` logins, and control-character URLs excluded.
+- **Locked Export dialog & human-friendly checklist (`worldmedia_packs.py`, `src/lib/packs.js`, `src/lib/settings.js`, `src/styles/base.css`, `tests/packs.test.js`):** Locks all export modal controls with `aria-busy="true"` and Escape blocking while exporting, adds sanitized per-playlist `playlist_results` reporting (`added`, `partial`, `skipped`), and replaces technical `withheld addresses` / `promoted backups` walls with a scannable green/amber/red checklist card across dark and light themes.
+
+### Equalizer De-Esser Frequency Map Visual Aid (Discussion #9)
+- **LR4 influence zone, crossover pill & live ducking curve (`src/lib/audio-engine.js`, `src/lib/eq-curve.js`, `src/lib/eq-overlay.js`, `src/lib/player.js`, `src/styles/eq.css`, `tests/eq-overlay.test.js`):** Added a vertical crossover line, collision-aware `De-Ess` pill, shaded high-band influence zone, dashed maximum-reduction envelope matching the shared LR4 compressor model, and real-time `GR`-synced ducking fill directly on the EQ frequency response graph (hidden cleanly when De-Esser is Off or bypassed, with zero interference with `LP` handle dragging).
+
 ## 0.2.66 - 2026-12-16
 
 Reliability fix hardening the `v0.2.65` Media Pack ZIP-wide credential guard so public multi-playlist IPTV/radio exports never hit false-positive `Pack contains a private session token.` errors while keeping genuine credential leak protection intact (Issue #10).

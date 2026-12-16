@@ -7,6 +7,7 @@
 .eq-modal {
   --eq-well: color-mix(in srgb, var(--bg) 78%, #000);
   --eq-well-edge: color-mix(in srgb, var(--border-strong) 70%, transparent);
+  --eq-duck: color-mix(in srgb, var(--warm) 62%, var(--text));
   --eq-screen: color-mix(in srgb, var(--bg-elev-2) 65%, var(--bg));
   --eq-glow: color-mix(in srgb, var(--accent) 55%, transparent);
   --eq-tick: color-mix(in srgb, var(--text-mute) 55%, transparent);
@@ -141,6 +142,13 @@
   stroke: none;
   filter: none;
 }
+/* Draw the EQ line over the De-Ess pill and under the later cutoff handles. */
+.eq-modal .eq-response-main {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
 .eq-modal .eq-response path.eq-response-curve {
   stroke-width: 2.5;
   stroke-linejoin: round;
@@ -150,6 +158,22 @@
   fill: color-mix(in srgb, var(--bg) 52%, transparent);
   stroke: none;
 }
+.eq-modal [data-eq-deesser] { pointer-events: none; }
+.eq-modal [data-eq-deesser-zone] { fill: var(--eq-duck); opacity: 0.09; }
+.eq-modal .eq-response [data-eq-deesser-marker] { stroke: var(--eq-duck); stroke-width: 1.5; }
+.eq-modal [data-eq-deesser] path { filter: none; stroke-linejoin: round; }
+.eq-modal [data-eq-deesser] :is([data-eq-deesser-fill], [data-eq-deesser-live-fill]) {
+  stroke: none;
+  fill: var(--eq-duck);
+  opacity: 0.12;
+}
+.eq-modal [data-eq-deesser] [data-eq-deesser-live-fill] { opacity: 0.28; }
+.eq-modal [data-eq-deesser-max] {
+  stroke: var(--eq-duck);
+  stroke-dasharray: 4 3;
+  stroke-width: 1.5;
+}
+.eq-modal [data-eq-deesser-live] { stroke: var(--eq-duck); stroke-width: 2; }
 /* dB scale on the left; base.css keeps -18 / 0 dB / +18 on the right. Leave a
    narrow gutter at both edges so the parked HPF/LPF handles never cover text. */
 .eq-modal .eq-grid-label {
@@ -237,6 +261,19 @@
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.12s ease;
+}
+/* A separate bottom lane clears both top pills even at the same cutoff
+   and the minimum 64px graph height. Keep drag targets accessible. */
+.eq-modal .eq-deesser-pill {
+  top: auto;
+  bottom: 4px;
+  right: clamp(4px, calc(100% - var(--eq-deesser-x) + 6px), max(4px, 100% - 14ch - 18px));
+  max-width: calc(100% - 8px);
+  z-index: 2;
+  color: var(--text);
+  border-color: var(--eq-duck);
+  background: var(--bg-elev-1);
+  opacity: 1;
 }
 .eq-modal .eq-cutoff-hp .eq-cutoff-pill { left: calc(50% + 6px); }
 .eq-modal .eq-cutoff-hp.is-pill-outer .eq-cutoff-pill { left: auto; right: calc(50% + 6px); }
@@ -537,6 +574,8 @@
   .eq-modal .eq-response path.eq-response-fill { fill: none; }
   .eq-modal .eq-response path.eq-response-curve { stroke: Highlight; filter: none; }
   .eq-modal .eq-response .eq-cutoff-shade { fill: none; }
+  .eq-modal .eq-response [data-eq-deesser] { --eq-duck: CanvasText; }
+  .eq-modal .eq-response [data-eq-deesser-live] { stroke: Highlight; }
   .eq-modal .eq-cutoff-line { background: CanvasText; box-shadow: none; }
   .eq-modal .eq-cutoff-thumb { background: Highlight; filter: none; }
   .eq-modal .eq-cutoff-pill { background: Canvas; color: CanvasText; border-color: Highlight; }

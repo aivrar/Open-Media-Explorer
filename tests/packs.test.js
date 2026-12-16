@@ -146,7 +146,7 @@ test('an unreadable station-images folder is reported alongside committed pack c
     return { name: 'Community', favorites: [], categories: [], summary: { playlists: 1, images: 1 } };
   };
   await assert.rejects(importMediaPack(file, send),
-    /\+1 playlist, \+0 favorites, \+0 categories, \+1 station image.*Could not refresh station images: The folder could not be read\./);
+    /Added 1 playlist, 1 image.*Could not refresh station images: The folder could not be read\./);
   assert.equal(getPlaylists()[0].id, 'saved');
   assert.ok(stationImageSourceFor(station));
 });
@@ -188,7 +188,7 @@ test('full categories and a later name-write failure both refresh committed play
   assert.equal(stationImagesSnapshot().count, 1);
   assert.deepEqual(calls.splice(0), ['/api/v1/packs/import', '/api/v1/playlists', '/api/v1/station-images']);
   failNames = true;
-  await assert.rejects(importMediaPack(file, send), /\+1 playlist, \+1 favorite, \+0 categories, \+1 station image.*could not be saved/i);
+  await assert.rejects(importMediaPack(file, send), /Added 1 playlist, 1 favorite, 1 image.*could not be saved/i);
   assert.deepEqual(calls, ['/api/v1/packs/import', '/api/v1/playlists', '/api/v1/station-images']);
   assert.deepEqual(favoriteGroupsSnapshot().namesOf('later'), ['Group 0']);
   assert.equal(favoriteName('later'), '');
@@ -205,20 +205,39 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     const el = new EventTarget();
     return Object.assign(el, {
       querySelector: key => children[key], click() { this.dispatchEvent(new Event('click')); },
-      dataset: {}, value: '', focus() { this.focused = true; }, replaceChildren() {},
+      disabled: false, setAttribute(key, value) { this[key] = value; },
+      getAttribute(key) { return this[key] ?? null; }, removeAttribute(key) { delete this[key]; },
+      append(...nodes) { this.nodes = nodes; },
+      dataset: {}, value: '', focus() { this.focused = true; }, replaceChildren(...rows) { this.rows = rows; },
     });
   }
+  const originalDocument = globalThis.document;
+  globalThis.document = { createElement: () => element(), createTextNode: text => ({ textContent: text }) };
+  t.after(() => { globalThis.document = originalDocument; });
   const choices = element();
   choices.parentElement = {};
+  choices.querySelectorAll = () => (choices.rows || []).map(label => label.nodes[0]);
   const errorLine = element(), submit = element(), firstType = element();
   const form = element({ '.pack-dialog-error': errorLine, '[type="submit"]': submit, '[data-pack-playlists]': choices, '[name="type"]': firstType });
   form.elements = { packName: element(), include_tokens: element() };
   const cancel = element();
+  const unavailable = element();
+  unavailable.disabled = true;
+  const controls = [form.elements.packName, element(), firstType, element(), element(), element(),
+    form.elements.include_tokens, cancel, submit];
+  form.elements = Object.assign([...controls, unavailable], form.elements);
+  function assertLocked(busy) {
+    assert.equal(form['aria-busy'], busy ? 'true' : undefined);
+    for (const control of controls) assert.equal(control.disabled, busy);
+    assert.equal(unavailable.disabled, true);
+  }
   const dialog = element({ form, '[data-pack-cancel]': cancel });
   dialog.showModal = () => { dialog.open = true; };
   dialog.close = () => { dialog.open = false; dialog.dispatchEvent(new Event('close')); };
   const title = element(), details = element(), notice = element();
-  const status = element({ '[data-pack-title]': title, '[data-pack-details]': details, '[data-pack-notice]': notice });
+  const checklist = element();
+  const lines = tone => checklist.rows.filter(row => row.className === 'is-' + tone).map(row => row.textContent);
+  const status = element({ '[data-pack-checklist]': checklist, '[data-pack-title]': title, '[data-pack-details]': details, '[data-pack-notice]': notice });
   status.scrollIntoView = t.mock.fn();
   const folder = element(), upload = element(), exp = element(), imp = element();
   const row = element({ dialog, '[role="status"]': status, '[data-pack-folder]': folder,
@@ -229,9 +248,11 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   let importError, duplicatesOnly;
   let exportSummary = { playlists: 2, favorites: 1, placeholders: 1, categories: 0, images: 1 };
   let localFavorites = 0;
+  let playlists = [];
+  const literalName = '<img src=x onerror=alert(1)>';
   let wait = false;
   bindPackControls(element({ '[data-media-packs]': row }), {
-    list: async () => [], flush: async () => {
+    list: async () => playlists, flush: async () => {
       calls.push('flush');
       if (flushError) throw flushError;
       if (wait) await new Promise(resolve => { finishFlush = resolve; });
@@ -241,7 +262,13 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
       calls.push(options);
       if (createError) throw createError;
       return { filename: 'News-pack.zip', path: 'E:/Portable/downloads/News-pack.zip', skipped_images: 1,
-        withheld_names: ['ONE Championship TV'], token_streams: 1,
+        placeholder_names: ['ONE Championship TV'], token_streams: 1,
+        playlist_results: [
+          { name: 'News', status: 'added', added: 5, skipped: 0 },
+          { name: 'PLEX', status: 'partial', added: 120, skipped: 45 },
+          { name: 'Local', status: 'skipped', added: 0, skipped: 3 },
+          ...playlists.map(({ name }) => ({ name, status: 'added', added: 1 })),
+        ],
         omitted_urls: 2, promoted_backups: 1, local_favorites: localFavorites, summary: exportSummary,
         withheld_reasons: { credential: 1, not_public_address: 1 }, withheld_images: 1, omitted_logos: 2 };
     },
@@ -251,6 +278,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
       if (importError) throw importError;
       if (duplicatesOnly) return { name: 'News', summary: { playlists_skipped: 2, favorites_skipped: 18 } };
       return { name: 'News', omitted_urls: 4, promoted_backups: 1,
+      playlist_results: [{ name: 'Mine', status: 'skipped', duplicate: true, added: 0, skipped: 10 }],
       withheld_reasons: { credential: 1, mystery_reason: 1, opaque_token: 1, credential_path: 1 }, skipped_unsupported_favorites: 2, summary: {
       playlists: 2, favorites: 18, placeholders: 2, categories: 3, images: 10, playlists_skipped: 1, favorites_skipped: 0, categories_skipped: 2,
     } }; },
@@ -299,15 +327,13 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     assert.equal(errorLine.textContent, failure);
     assert.equal(status.dataset.state, 'error');
     assert.equal(details.textContent, failure);
-    assert.equal(submit.disabled, false);
-    assert.equal(cancel.disabled, false);
+    assertLocked(false);
   }
   calls.length = 0;
   createError = null;
   wait = true;
   submitForm();
-  assert.equal(submit.disabled, true);
-  assert.equal(cancel.disabled, true);
+  assertLocked(true);
   cancel.click();
   assert.equal(dialog.dispatchEvent(new Event('cancel', { cancelable: true })), false);
   assert.equal(dialog.open, true);
@@ -316,43 +342,54 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   finishFlush();
   await settle();
   assert.equal(dialog.open, false);
+  assertLocked(false);
   assert.equal(status.dataset.state, 'success');
   assert.equal(title.textContent, 'Media Pack exported');
-  assert.match(notice.textContent, /1 placeholder needs a stream URL.*ONE Championship TV.*1 entry needs an access token.*Include stream links/s);
+  assert.match(notice.textContent, /Include stream links with access tokens/);
+  assert.deepEqual(lines('ok'), ['1 station image included', 'News - 5 channels included']);
+  assert.deepEqual(lines('warn'), ['1 favorite needs a stream URL - ONE Championship TV',
+    'PLEX - 120 included, 45 skipped (private or unsupported links)']);
+  assert.ok(lines('skipped').includes('Local - 3 channels skipped (private or unsupported links)'));
+  assert.ok(lines('skipped').includes('2 images skipped'));
   assert.deepEqual(status.scrollIntoView.mock.calls.at(-1).arguments, [{ block: 'nearest' }]);
   assert.deepEqual(calls, ['flush', { name: 'News', description: 'Daily', media_types: ['radio'],
     playlist_ids: [], include_favorites: true, include_images: false, include_tokens: false }]);
-  assert.equal(details.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). Included 2 playlists, 1 favorite, 1 station image. 1 skipped image, 1 withheld image, 2 omitted logos, 2 withheld addresses (1 private credential, 1 local address), 1 promoted backup.');
+  assert.equal(details.textContent, 'Saved News-pack.zip in Downloads. Included 2 playlists, 1 favorite, 1 image.');
   assert.equal(folder.hidden, false);
   folder.click();
   assert.equal(calls.at(-1), 'Downloads');
   wait = false;
+  playlists = Array.from({ length: 14 }, (_, i) => ({ id: String(i), name: i ? 'Station ' + i : literalName }));
   exp.click();
   await settle();
+  const firstPlaylist = choices.querySelectorAll()[0];
+  firstPlaylist.checked = false;
+  firstPlaylist.disabled = true;
   form.elements.include_tokens.checked = true;
   submitForm();
   await settle();
   assert.equal(calls.at(-1).include_tokens, true);
   assert.match(notice.textContent, /Do not share/);
+  assert.ok(lines('ok').includes(literalName + ' - 1 channel included'));
   for (const summary of [undefined, { playlists: 0, favorites: 0, categories: 0, images: 0 }]) {
     exportSummary = summary;
     exp.click();
     await settle();
-    assert.equal(form.elements.include_tokens.checked, false);
+    assert.equal(form.elements.include_tokens.checked, true);
+    assert.equal(choices.querySelectorAll()[0].checked, false);
+    assert.equal(choices.querySelectorAll()[0].disabled, true);
     submitForm();
     await settle();
-    assert.equal(details.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). '
-      + (summary ? 'No items were included. ' : '') + '1 skipped image, 1 withheld image, 2 omitted logos, 2 withheld addresses (1 private credential, 1 local address), 1 promoted backup.');
+    assert.equal(details.textContent, 'Saved News-pack.zip in Downloads.' + (summary ? ' No items were included.' : ''));
   }
-  // Favorites of files on this computer are counted so every missing favorite is explained.
-  for (const [count, text] of [[1, '1 local-file favorite left out'], [31, '31 local-file favorites left out']]) {
+  for (const count of [1, 31]) {
     localFavorites = count;
     exp.click();
     await settle();
     submitForm();
     await settle();
-    assert.equal(details.textContent, 'Saved News-pack.zip in app downloads (E:/Portable/downloads/News-pack.zip). '
-      + 'No items were included. ' + text + ', 1 skipped image, 1 withheld image, 2 omitted logos, 2 withheld addresses (1 private credential, 1 local address), 1 promoted backup.');
+    assert.ok(lines('skipped').includes(count + ' local file favorite' + (count === 1 ? '' : 's')
+      + ' skipped (on this computer only)'));
   }
   localFavorites = 0;
   upload.addEventListener('click', () => calls.push('picker'));
@@ -366,18 +403,24 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   assert.equal(title.textContent, 'Media Pack imported');
   assert.equal(notice.textContent, '');
   assert.equal(status.scrollIntoView.mock.callCount(), beforeImport + 1);
-  assert.equal(details.textContent, 'Imported "News": +2 playlists, +18 favorites (2 need stream URLs), +3 categories, +10 station images (1 duplicate skipped) (2 categories skipped at the limit). 2 unsupported favorites left out, 4 withheld addresses (2 private credentials, 1 access token, 1 other reason), 1 promoted backup.');
+  assert.equal(details.textContent, 'Imported "News". Added 2 playlists, 18 favorites, 3 categories, 10 images.');
+  assert.ok(lines('ok').includes('16 favorites ready to play'));
+  assert.deepEqual(lines('warn'), ['2 favorites need stream URLs']);
+  assert.ok(lines('skipped').includes('Mine - skipped (already saved)'));
+  assert.ok(lines('skipped').includes('2 categories skipped (limit reached)'));
   assert.equal(upload.value, '');
   assert.equal(folder.hidden, true);
   duplicatesOnly = true;
   upload.dispatchEvent(new Event('change'));
   await settle();
-  assert.equal(details.textContent, 'Imported "News": No new items were added (20 duplicates skipped).');
+  assert.equal(details.textContent, 'Imported "News". No new items were added.');
+  assert.deepEqual(lines('skipped'), ['18 favorites skipped (already saved)', '2 playlists skipped (already saved)']);
   importError = new Error('Invalid pack ZIP');
   upload.dispatchEvent(new Event('change'));
   await settle();
   assert.equal(status.dataset.state, 'error');
   assert.equal(details.textContent, 'Invalid pack ZIP');
+  assert.deepEqual(checklist.rows, []);
   assert.equal(imp.disabled, false);
 });
 
@@ -391,6 +434,7 @@ test('Settings places the accessible pack dialog and file picker beside Backup',
   assert.match(settings, /name="include_tokens" aria-describedby="pack-token-warning" \/>/);
   assert.match(settings, /Do not share packs exported with this checked/);
   assert.match(settings, /id="pack-settings-status" role="status" aria-live="polite"/);
+  assert.match(settings, /<ul data-pack-checklist/);
   assert.match(settings, /class="pack-dialog-error" role="alert" hidden/);
   assert.match(settings, /type="file" accept="\.zip"/);
   assert.match(settings, /bindPackControls\(root\)/);

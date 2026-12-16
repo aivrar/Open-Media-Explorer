@@ -117,101 +117,72 @@ export async function importMediaPack(file, requestImpl = controlRequest) {
   return { ...data, placeholders: summary.placeholders, summary };
 }
 
-// Group reason codes that share a display label before ranking the counts.
-const OTHER_REASON = ['other reason', 'other reasons'];
-const WITHHELD_REASONS = [
-  [['credential', 'credential_path'], ['private credential', 'private credentials']],
-  [['opaque_token'], ['access token', 'access tokens']],
-  [['not_public_address'], ['local address', 'local addresses']],
-  [['nested_address'], ['address inside an address', 'addresses inside addresses']],
-  [['unsafe_value', 'unsafe_path'], ['unsafe address', 'unsafe addresses']],
-];
-const reasonLabels = new Map(WITHHELD_REASONS.flatMap(([keys, label]) => keys.map((key) => [key, label])));
-const plural = (n, [one, many]) => n + ' ' + (n === 1 ? one : many);
+const plural = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many);
 
-// "(3 private credentials, 1 local address)": the two most common reasons, the rest as "other".
-function reasonsMessage(reasons) {
-  if (!reasons || typeof reasons !== 'object' || Array.isArray(reasons)) return '';
-  const totals = new Map();
-  for (const [key, value] of Object.entries(reasons)) {
-    const n = Number(value);
-    if (!Number.isInteger(n) || n <= 0) continue;
-    const label = reasonLabels.get(key) ?? OTHER_REASON;
-    totals.set(label, (totals.get(label) || 0) + n);
-  }
-  const ranked = [...totals].sort((a, b) => (a[0] === OTHER_REASON) - (b[0] === OTHER_REASON) || b[1] - a[1]);
-  const shown = ranked.slice(0, 2).filter(([label]) => label !== OTHER_REASON);
-  const rest = ranked.reduce((sum, [, n]) => sum + n, 0) - shown.reduce((sum, [, n]) => sum + n, 0);
-  const parts = shown.map(([label, n]) => plural(n, label));
-  if (rest) parts.push(plural(rest, OTHER_REASON));
-  return parts.length ? ' (' + parts.join(', ') + ')' : '';
+function countsMessage(summary, importing = false) {
+  if (!summary) return '';
+  const counts = [[summary.playlists, 'playlist'], [summary.favorites, 'favorite'],
+    [summary.categories, 'category', 'categories'], [summary.images, 'image']]
+    .filter(([n]) => n > 0).map(args => plural(...args));
+  if (!counts.length) return importing ? ' No new items were added.' : ' No items were included.';
+  return (importing ? ' Added ' : ' Included ') + counts.join(', ') + '.';
 }
 
-function filterMessage({
-  omitted_urls, omitted_streams, promoted_backups, skipped_images, local_favorites,
-  withheld_reasons, skipped_unsupported_favorites, withheld_images, omitted_logos,
-}) {
-  const counts = [];
-  // Favorites of files on this computer cannot be shared, so say why they are not in the pack.
-  if (local_favorites) counts.push(local_favorites + ' local-file ' + (local_favorites === 1 ? 'favorite' : 'favorites') + ' left out');
-  if (skipped_unsupported_favorites > 0) {
-    counts.push(plural(skipped_unsupported_favorites, ['unsupported favorite', 'unsupported favorites']) + ' left out');
-  }
-  if (skipped_images) counts.push(skipped_images + ' skipped ' + (skipped_images === 1 ? 'image' : 'images'));
-  if (withheld_images > 0) counts.push(plural(withheld_images, ['withheld image', 'withheld images']));
-  if (omitted_logos > 0) counts.push(plural(omitted_logos, ['omitted logo', 'omitted logos']));
-  if (omitted_urls) {
-    counts.push(omitted_urls + ' withheld ' + (omitted_urls === 1 ? 'address' : 'addresses') + reasonsMessage(withheld_reasons));
-  }
-  if (omitted_streams) counts.push(plural(omitted_streams, ['withheld stream', 'withheld streams']));
-  if (promoted_backups) counts.push(promoted_backups + ' promoted ' + (promoted_backups === 1 ? 'backup' : 'backups'));
-  return counts.length ? ' ' + counts.join(', ') + '.' : '';
+function importMessage({ name, summary }) {
+  return 'Imported "' + name + '".' + countsMessage(summary, true);
 }
 
 function exportNotice(result, privateTransfer) {
-  const lines = [];
-  const names = result.withheld_names;
-  const placeholders = result.summary?.placeholders ?? result.placeholders;
-  if (placeholders) {
-    const labels = result.placeholder_names || names || [];
-    lines.push(plural(placeholders, ['placeholder needs a stream URL', 'placeholders need stream URLs'])
-      + (labels.length ? ' (' + labels.join(', ') + (labels.length < placeholders ? ', ...' : '') + ')' : '') + '.');
-  } else if (Array.isArray(names) && names.length) {
-    const prefix = result.omitted_streams > names.length ? 'Omitted channels include ' : 'Left out ';
-    lines.push(prefix + names.join(', ') + '.');
-  }
-  if (privateTransfer) lines.push('Private transfer only. Do not share this pack.');
-  else if (result.token_streams) {
-    lines.push(plural(result.token_streams, ['entry needs', 'entries need'])
-      + ' an access token. For a private backup, select "Include stream links with access tokens".');
-  }
-  return lines.join('\n');
+  if (privateTransfer) return 'Private transfer only. Do not share this pack.';
+  return result.token_streams
+    ? 'For a backup on your own devices, select "Include stream links with access tokens".' : '';
 }
 
-function includedMessage(summary) {
-  if (!summary) return '';
-  const counts = [[summary.playlists, 'playlist', 'playlists'], [summary.favorites, 'favorite', 'favorites'],
-    [summary.categories, 'category', 'categories'], [summary.images, 'station image', 'station images']]
-    .filter(([n]) => n > 0).map(([n, one, many]) => n + ' ' + (n === 1 ? one : many));
-  return counts.length ? ' Included ' + counts.join(', ') + '.' : ' No items were included.';
-}
-
-function importMessage({ name, summary: s, ...filter }) {
-  const counts = [[s.playlists, 'playlist', 'playlists'], [s.favorites, 'favorite', 'favorites'],
-    [s.categories, 'category', 'categories'], [s.images, 'station image', 'station images']];
-  const pending = s.placeholders ?? filter.placeholders;
-  const added = counts.some(([n]) => n > 0)
-    ? counts.map(([n = 0, one, many]) => {
-      const needed = one === 'favorite' && pending ? ' (' + plural(pending, ['needs a stream URL', 'need stream URLs']) + ')' : '';
-      return '+' + plural(n, [one, many]) + needed;
-    }).join(', ')
-    : 'No new items were added';
-  const skipped = (s.playlists_skipped || 0) + (s.favorites_skipped || 0);
-  const limits = [];
-  if (s.categories_skipped) limits.push(s.categories_skipped + (s.categories_skipped === 1 ? ' category' : ' categories') + ' skipped at the limit');
-  if (s.names_skipped) limits.push(s.names_skipped + (s.names_skipped === 1 ? ' favorite name' : ' favorite names') + ' skipped at the limit');
-  return 'Imported "' + name + '": ' + added + (skipped ? ' (' + skipped + ' duplicate' + (skipped === 1 ? '' : 's') + ' skipped)' : '')
-    + (limits.length ? ' (' + limits.join(', ') + ')' : '') + '.' + filterMessage(filter);
+function renderChecklist(list, result, importing) {
+  const { summary: s = {}, playlist_results: playlists = [] } = result;
+  const rows = [];
+  function add(tone, text) {
+    const li = document.createElement('li');
+    li.className = 'is-' + tone;
+    li.textContent = text;
+    rows.push(li);
+  }
+  const pending = s.placeholders ?? result.placeholders ?? 0;
+  const ready = s.favorites - pending;
+  if (ready > 0) add('ok', plural(ready, 'favorite') + ' ready to play');
+  if (pending) {
+    const labels = (result.placeholder_names || []).slice(0, 3);
+    const more = pending - labels.length;
+    const examples = labels.length ? ' - ' + labels.join(', ') + (more > 0 ? ' and ' + more + ' more' : '') : '';
+    add('warn', plural(pending, 'favorite needs a stream URL', 'favorites need stream URLs') + examples);
+  }
+  const verb = importing ? ' added' : ' included';
+  if (s.categories) add('ok', plural(s.categories, 'category', 'categories') + verb);
+  if (s.images) add('ok', plural(s.images, 'station image') + verb);
+  if (result.local_favorites) add('skipped', plural(result.local_favorites, 'local file favorite') + ' skipped (on this computer only)');
+  if (result.skipped_unsupported_favorites) {
+    add('skipped', plural(result.skipped_unsupported_favorites, 'favorite') + ' skipped (unsupported links)');
+  }
+  const pictures = (result.skipped_images || 0) + (result.withheld_images || 0);
+  if (pictures) add('skipped', plural(pictures, 'image') + ' skipped');
+  if (result.omitted_logos) add('skipped', plural(result.omitted_logos, 'station logo') + ' skipped');
+  if (s.categories_skipped) add('skipped', plural(s.categories_skipped, 'category', 'categories') + ' skipped (limit reached)');
+  if (s.names_skipped) add('skipped', plural(s.names_skipped, 'favorite name') + ' skipped (limit reached)');
+  if (s.favorites_skipped) add('skipped', plural(s.favorites_skipped, 'favorite') + ' skipped (already saved)');
+  if (!playlists.length) {
+    if (s.playlists) add('ok', plural(s.playlists, 'playlist') + verb);
+    if (s.playlists_skipped) add('skipped', plural(s.playlists_skipped, 'playlist') + ' skipped (already saved)');
+  }
+  for (const { name, status, added, skipped, duplicate } of playlists) {
+    const label = name + ' - ';
+    if (status === 'added') add('ok', label + plural(added, 'channel') + verb);
+    else if (status === 'partial') add('warn', label + added + verb + ', ' + skipped + ' skipped (private or unsupported links)');
+    else if (duplicate) add('skipped', label + 'skipped (already saved)');
+    else add('skipped', label + (skipped ? plural(skipped, 'channel') + ' skipped (private or unsupported links)'
+      : 'skipped (no matching channels)'));
+  }
+  list.replaceChildren(...rows);
+  list.scrollTop = 0;
 }
 
 export function bindPackControls(root, {
@@ -224,6 +195,7 @@ export function bindPackControls(root, {
   const status = row.querySelector('[role="status"]');
   const title = status.querySelector('[data-pack-title]');
   const details = status.querySelector('[data-pack-details]');
+  const checklist = status.querySelector('[data-pack-checklist]');
   const notice = status.querySelector('[data-pack-notice]');
   const open = row.querySelector('[data-pack-folder]');
   const file = row.querySelector('input[type="file"]');
@@ -233,12 +205,15 @@ export function bindPackControls(root, {
   const submit = form.querySelector('[type="submit"]');
   const cancel = dialog.querySelector('[data-pack-cancel]');
   const submitLabel = submit.textContent;
-  function report(state, heading, message = '', note = '') {
+  let busy = false;
+  function report(state, heading, message = '', note = '', result, importing = false) {
     if (!row.isConnected) return;
     status.dataset.state = state;
     title.textContent = heading;
     details.textContent = message;
     notice.textContent = note;
+    if (result) renderChecklist(checklist, result, importing);
+    else checklist.replaceChildren();
     if (!dialog.open && (state === 'success' || state === 'error')) status.scrollIntoView?.({ block: 'nearest' });
   }
   function showError(message, field) {
@@ -251,7 +226,10 @@ export function bindPackControls(root, {
     }
   }
   async function run(action) {
-    if (exportButton.disabled) return;
+    if (busy) return;
+    busy = true;
+    const exportDisabled = exportButton.disabled;
+    const importDisabled = importButton.disabled;
     exportButton.disabled = importButton.disabled = true;
     open.hidden = true;
     title.textContent = details.textContent = notice.textContent = '';
@@ -259,14 +237,19 @@ export function bindPackControls(root, {
     errorLine.hidden = true;
     try { await action(); }
     catch (error) { showError(error?.message || 'Media pack operation failed.'); }
-    finally { exportButton.disabled = importButton.disabled = false; }
+    finally {
+      exportButton.disabled = exportDisabled;
+      importButton.disabled = importDisabled;
+      busy = false;
+    }
   }
   exportButton.addEventListener('click', () => run(async () => {
     report('busy', 'Loading playlists...');
     const playlists = await list();
     if (!row.isConnected) return;
     const choices = form.querySelector('[data-pack-playlists]');
-    choices.replaceChildren();
+    const previous = new Map([...choices.querySelectorAll('input')].map(input => [input.value, input]));
+    const labels = [];
     choices.parentElement.hidden = !playlists.length;
     for (const entry of playlists) {
       const label = document.createElement('label');
@@ -274,14 +257,16 @@ export function bindPackControls(root, {
       input.type = 'checkbox';
       input.name = 'playlist';
       input.value = entry.id;
-      input.checked = true;
+      const saved = previous.get(entry.id);
+      input.checked = saved?.checked ?? true;
+      input.disabled = saved?.disabled ?? false;
       label.append(input, document.createTextNode(entry.name));
-      choices.append(label);
+      labels.push(label);
     }
+    choices.replaceChildren(...labels);
     if (!form.elements.packName.value.trim()) {
       form.elements.packName.value = (playlists.length === 1 && playlists[0].name?.trim()) || 'My Media Pack';
     }
-    form.elements.include_tokens.checked = false;
     title.textContent = '';
     delete status.dataset.state;
     dialog.showModal();
@@ -299,11 +284,14 @@ export function bindPackControls(root, {
     const types = data.getAll('type');
     if (!types.length) return showError('Choose at least one media type.', form.querySelector('[name="type"]'));
     void run(async () => {
-      cancel.disabled = submit.disabled = true;
-      submit.textContent = 'Exporting media pack...';
-      report('busy', submit.textContent);
+      const enabled = Array.from(form.elements).filter(control => !control.disabled);
+      const priorBusy = form.getAttribute('aria-busy');
       const includeTokens = data.has('include_tokens');
       try {
+        form.setAttribute('aria-busy', 'true');
+        for (const control of enabled) control.disabled = true;
+        submit.textContent = 'Exporting media pack...';
+        report('busy', submit.textContent);
         const flushed = await flush();
         if (!flushed?.saved) throw new Error(flushed?.error?.message || 'Could not save your latest profile before exporting.');
         const result = await create({
@@ -315,11 +303,14 @@ export function bindPackControls(root, {
         open.hidden = false;
         dialog.close();
         report('success', 'Media Pack exported',
-          'Saved ' + result.filename + ' in app downloads (' + result.path + ').'
-          + includedMessage(result.summary) + filterMessage(result), exportNotice(result, includeTokens));
+          'Saved ' + result.filename + ' in Downloads.' + countsMessage(result.summary),
+          exportNotice(result, includeTokens), result);
       } finally {
-        cancel.disabled = submit.disabled = false;
+        for (const control of enabled) control.disabled = false;
+        if (priorBusy === null) form.removeAttribute('aria-busy');
+        else form.setAttribute('aria-busy', priorBusy);
         submit.textContent = submitLabel;
+        if (dialog.open) submit.focus({ preventScroll: true });
       }
     });
   });
@@ -329,7 +320,8 @@ export function bindPackControls(root, {
     file.value = '';
     if (selected) void run(async () => {
       report('busy', 'Importing media pack...');
-      report('success', 'Media Pack imported', importMessage(await importFile(selected)));
+      const result = await importFile(selected);
+      report('success', 'Media Pack imported', importMessage(result), '', result, true);
     });
   });
   open.addEventListener('click', async () => {

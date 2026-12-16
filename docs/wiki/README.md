@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.66. Learn to install the app, browse ten public sources,
+It covers version 0.2.67. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.66
+## New in 0.2.16 to 0.2.67
+
+- **Media Pack Full Placeholders, Checklist Summary & EQ De-Esser Graph Aid (v0.2.67):**
+  Preserves all withheld public-host Favorites as zero-URL `Needs URL`
+  placeholders, locks Export modal controls while running, displays a plain
+  green/amber/red export and import checklist, and draws a live LR4 De-Esser
+  crossover marker, influence zone, and ducking curve right on the Equalizer
+  frequency graph.
 
 - **Media Pack Export Secret-Guard Hardening (v0.2.66):**
   Fixes false-positive `Pack contains a private session token.` failures on

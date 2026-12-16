@@ -107,6 +107,9 @@ body.has-favorite-selection .favorite-undo-toast {
   --accent-contrast: #001311;
   --chrome: #11151b;
   --warm: #f6b44b;
+  --pack-ok: #82e7b2;
+  --pack-warn: #ffcf79;
+  --pack-skipped: #ffaaaa;
   --danger: #f04848;
   /* Source hues are decorative identifiers only; every use also includes a
      text label/status. Light/system-light overrides keep the small marks
@@ -140,6 +143,9 @@ body.has-favorite-selection .favorite-undo-toast {
 
 :root[data-theme='light'] {
   color-scheme: light;
+  --pack-ok: #116039;
+  --pack-warn: #794600;
+  --pack-skipped: #9c2531;
   --bg: #f6f8fb;
   --bg-elev-1: #ffffff;
   --bg-elev-2: #eef3f7;
@@ -339,6 +345,9 @@ body.has-favorite-selection .favorite-undo-toast {
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
     color-scheme: light;
+    --pack-ok: #116039;
+    --pack-warn: #794600;
+    --pack-skipped: #9c2531;
     --bg: #f6f8fb;
     --bg-elev-1: #ffffff;
     --bg-elev-2: #eef3f7;
@@ -3378,6 +3387,9 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 }
 .pack-dialog::backdrop { background: rgb(0 0 0 / 60%); }
 .pack-dialog form, .pack-dialog [data-pack-playlists] { display: grid; gap: 8px; }
+.pack-dialog form[aria-busy="true"] { cursor: progress; }
+.pack-dialog form[aria-busy="true"] :is(label, fieldset, button, input) { cursor: inherit; }
+.pack-dialog form[aria-busy="true"] > :is(label, fieldset) { opacity: 0.65; }
 [data-media-packs] { flex-wrap: wrap; }
 [data-media-packs] > div:first-child { flex-basis: 15rem; }
 [data-media-packs] > .backup-actions { max-width: 100%; }
@@ -3398,7 +3410,7 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 }
 #pack-settings-status span:empty { display: none; }
 #pack-settings-status[data-state="success"], #pack-settings-status[data-state="error"] {
-  --pack-tone: #299c63;
+  --pack-tone: var(--pack-ok);
   display: grid;
   gap: 4px;
   padding: 10px 14px;
@@ -3407,10 +3419,35 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--pack-tone) 10%, var(--bg-elev-1));
 }
-#pack-settings-status[data-state="error"] { --pack-tone: var(--danger); }
+#pack-settings-status[data-state="error"] { --pack-tone: var(--pack-skipped); }
 #pack-settings-status strong { font-size: 15px; }
 #pack-settings-status[data-state="success"] strong::before { content: "\2713  "; color: var(--pack-tone); }
 #pack-settings-status[data-state="error"] strong::before { content: "! "; color: var(--pack-tone); }
+[data-pack-checklist]:empty { display: none; }
+[data-pack-checklist] {
+  display: grid;
+  gap: 3px;
+  list-style: none;
+  margin: 3px 0;
+  padding: 0;
+  max-height: 13rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+[data-pack-checklist] li {
+  display: grid;
+  grid-template-columns: 1.4em minmax(0, 1fr);
+  align-items: baseline;
+  font-weight: 600;
+}
+[data-pack-checklist] .is-ok { color: var(--pack-ok); }
+[data-pack-checklist] .is-warn { color: var(--pack-warn); }
+[data-pack-checklist] .is-skipped { color: var(--pack-skipped); }
+[data-pack-checklist] .is-ok::before { content: "\2713" / ""; }
+[data-pack-checklist] .is-warn::before { content: "!" / ""; }
+[data-pack-checklist] .is-skipped::before { content: "\00d7" / ""; }
+[data-pack-checklist]:focus-visible { outline: 2px solid var(--accent-strong); }
 [data-pack-notice] { font-weight: 600; white-space: pre-line; }
 .pack-private { display: flex; align-items: start; gap: 6px; }
 .pack-dialog-error {

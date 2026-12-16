@@ -3912,6 +3912,10 @@ export function getDeEsserReductionDb() {
   return audioEngine.getDeEsserReductionDb();
 }
 
+export function getAudioSampleRate() {
+  return audioEngine.context?.sampleRate || 48000;
+}
+
 export function getAudioFrequencyResponse(frequencies) {
   return audioEngine.getFrequencyResponse(frequencies);
 }

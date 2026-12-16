@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.67 (2026-12-16)
+
+**Media Pack Placeholders, Locked Export & Checklist Summary (Issue #10) + EQ De-Esser Frequency Map Visual Aid (Discussion #9):**
+Expanded Media Pack placeholder coverage so every withheld public-host `http`/`https` Favorite is preserved as a zero-URL `Needs URL` card with its artwork and category intact, locked all Export modal fields while exporting, and replaced technical `withheld addresses` / `promoted backups` summaries with a color-coded green/amber/red checklist. Also added an interactive LR4 **De-Esser** visual aid directly on the Equalizer frequency graph showing the crossover marker, collision-safe pill, shaded high-band influence zone, dashed max-reduction envelope, and live `GR`-synced ducking fill.
+[Release notes](../RELEASE_NOTES_0.2.67.md)
+
 ## v0.2.66 (2026-12-16)
 
 **Media Pack Export Secret-Guard Hardening (Issue #10):**
