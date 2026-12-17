@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.69 - 2026-12-17
+
+Quality-of-life release adding a live spinner, indeterminate progress bar, and elapsed-time counter to **Media Pack** export/import and bringing the fast **Find in your playlists** live matcher directly into the Favorites detail panel's **Add backup** stream editor (Discussion #9).
+
+### Media Pack Progress Feedback & Backup Stream Playlist Matcher (Discussion #9)
+- **Export/Import live spinner, progress bar & elapsed timer (`src/lib/packs.js`, `src/lib/settings.js`, `src/styles/base.css`, `tests/packs.test.js`):** Added a high-contrast animated spinner, indeterminate progress bar (`role="progressbar"`), and 1-second elapsed timer inside the Export Media Pack dialog footer (outside the dimmed locked controls so it stays readable during 60+ second exports) plus matching busy indicators on the Settings Media Packs status banner for Export, Import, and playlist loading, with deterministic timer cleanup and `prefers-reduced-motion` styling.
+- **`Find in your playlists` matcher for Backup Stream URLs (`src/modes/library/stream-addresses.js`, `src/styles/library.css`, `tests/station-stream-addresses.test.js`):** Extracted a shared playlist-channel matcher powering both `Needs URL` placeholders and the Favorites **Stream address...** editor so clicking **Add backup** (or toggling **Find in playlists**) searches all loaded playlists (5,000+ channels in ~1.4-2.8 ms), filters out already-added main/backup URLs, and inserts chosen backup streams in one click while respecting the 5-backup limit.
+
 ## 0.2.68 - 2026-12-16
 
 Equalizer De-Esser UX redesign moving crossover frequency directly onto the EQ frequency map as a draggable inverted green bottom triangle, adding a matching vertical **De-Ess** strength fader beside the 10 EQ bands, removing the horizontal `Freq` slider, and spelling out **Gain reduction** in full on the meter strip (Discussion #9).

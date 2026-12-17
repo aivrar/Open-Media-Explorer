@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 import { moveFavoritesToNewIds } from '../src/lib/favorite-migration.js';
-import { createStreamAddressEditor } from '../src/modes/library/stream-addresses.js';
+import { createPlaceholderPrompt, createStreamAddressEditor } from '../src/modes/library/stream-addresses.js';
 import { applyStreamCandidate, connectMediaRelay, streamCandidatesForItem } from '../src/lib/media-failover.js';
 import { captureProfileStorage, restoreProfileStorageValues } from '../src/lib/profile-transfer.js';
 import { markDidNotPlay, didNotPlayAt, forgetLoadedDidNotPlay } from '../src/lib/did-not-play.js';
@@ -12,8 +12,8 @@ import {
 } from '../src/lib/played-streams.js';
 import { addFavorite, clearCache, emit, getState, removeFavorite, setCurrentItem } from '../src/lib/state.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
-import { importPlaylistFile, playlistForStream, removePlaylist } from '../src/lib/playlists.js';
-import { MAX_STATION_STREAM_BYTES, stationStreamAddresses, stationStreamNotes, streamSourceNote, STATION_STREAMS_KEY } from '../src/lib/station-stream-addresses.js';
+import { importPlaylistFile, loadPlaylists, playlistForStream, removePlaylist, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
+import { MAX_BACKUP_STREAMS, MAX_STATION_STREAM_BYTES, stationStreamAddresses, stationStreamNotes, streamSourceNote, STATION_STREAMS_KEY } from '../src/lib/station-stream-addresses.js';
 import { saveStationStreams } from '../src/lib/station-stream-edit.js';
 import { refreshFailoverBadge } from '../src/modes/library/render.js';
 import { ui } from '../src/modes/library/shell-refs.js';
@@ -489,6 +489,245 @@ test('stream address editor ignores blank backup fields on save and rejects dupl
   await submit();
   assert.equal(editor.form.hidden, true);
   assert.deepEqual(stationStreamAddresses(station), { main: replacement, backups: [backup2], ordered: true });
+});
+
+async function backupEditor(t, playlists, options) {
+  setup(t);
+  await resetPlaylistCacheForTests();
+  t.after(resetPlaylistCacheForTests);
+  await loadPlaylists(async () => ({ playlists }));
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => Object.assign(new FakeElement('', tag), {
+    replaceChildren(...nodes) { this.children = nodes; },
+    focus() { document.activeElement = this; },
+    contains(node) { return this === node || this.children.some(child => child.contains(node)); },
+  }) };
+  t.after(() => { globalThis.document = previous; });
+  const item = { ...station, title: 'My Preset', originalTitle: station.title, __favoriteName: true,
+    _extra: { backupStreamUrls: [backup1] } };
+  addFavorite(item);
+  const editor = createStreamAddressEditor(item, options);
+  t.after(editor.destroy);
+  const all = node => [node, ...node.children.flatMap(all)];
+  const find = match => all(editor.form).find(match);
+  const aria = name => find(node => node.getAttribute('aria-label') === name);
+  const button = name => find(node => node.tagName === 'BUTTON' && node.textContent === name);
+  const click = node => node.dispatchEvent(new Event('click'));
+  click(editor.button);
+  return { editor, find, aria, button, click };
+}
+
+const playlistChannel = (name, url) => ({
+  ...station, id: 'playlist:' + name, title: 'Test FM ' + name, stream_url: url,
+});
+
+test('backup matcher fills a blank, appends choices, filters edited addresses and saves at the limit', async t => {
+  const urls = [backup2, 'https://radio.example/3', 'https://radio.example/4', 'https://radio.example/5'];
+  const played = [];
+  const { editor, find, aria, button, click } = await backupEditor(t, [
+    { id: 'a', name: 'Local', items: [
+      playlistChannel('Main', 'https://STATION.example:443/live.mp3'),
+      playlistChannel('Saved', 'https://BACKUP.example.:443/one#live'),
+      playlistChannel('Two', urls[0]), playlistChannel('Three', urls[1]),
+      playlistChannel('Duplicate Two', 'https://BACKUP.example.:443/two#alt'),
+    ] },
+    { id: 'b', name: 'Regional', items: [playlistChannel('Four', urls[2]), playlistChannel('Five', urls[3])] },
+  ], {
+    play: (_, options) => played.push(options.directStreamUrl),
+    save: (item, values, options) => saveStationStreams(item, values, { ...options, request: async () => {} }),
+  });
+  const add = button('Add backup');
+  const toggle = button('Find in playlists');
+  const match = (name, source = 'Local') => aria('Use URL for Test FM ' + name + ' from ' + source);
+  const edit = (field, value) => { field.value = value; editor.form.dispatchEvent(new Event('input')); };
+  const list = aria('Backup addresses');
+  const main = find(node => node.getAttribute('id') === 'library-detail-main-stream-address');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  click(add);
+  const blank = aria('Backup address 2');
+  assert.equal(document.activeElement, blank);
+  assert.equal(blank.value, '');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(aria('Find in your playlists').value, station.title);
+  assert.ok(match('Two') && match('Four', 'Regional'));
+  assert.ok(!match('Main') && !match('Saved') && !match('Duplicate Two'));
+  edit(main, replacement);
+  assert.ok(match('Main'));
+  edit(main, original);
+  assert.ok(!match('Main'));
+  edit(blank, 'https://STATION.example.:443/live.mp3#dup');
+  assert.equal(blank.getAttribute('aria-invalid'), 'true');
+  assert.equal(button('Save').disabled, true);
+  const stale = match('Two');
+  edit(blank, urls[0]);
+  assert.ok(!match('Two'));
+  click(stale);
+  assert.equal(list.children.length, 2);
+  edit(blank, '');
+  assert.equal(aria('Play backup 2').disabled, true);
+  click(match('Two'));
+  assert.equal(blank.value, urls[0]);
+  assert.equal(document.activeElement, blank);
+  assert.equal(list.children.length, 2);
+  assert.equal(list.children[1].children[3].textContent, 'Local');
+  assert.equal(aria('Play backup 2').disabled, false);
+  click(aria('Play backup 2'));
+  assert.deepEqual(played, [urls[0]]);
+  assert.ok(!match('Two'));
+  click(match('Three'));
+  click(match('Four', 'Regional'));
+  assert.equal(list.children[3].children[3].textContent, 'Regional');
+  click(add);
+  assert.equal(add.disabled, true);
+  assert.equal(toggle.disabled, false, 'the last blank can still be filled');
+  click(match('Five', 'Regional'));
+  assert.equal(toggle.disabled, true);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(find(node => node.textContent.startsWith('Limit of')).hidden, false);
+  click(add);
+  assert.equal(list.children.length, MAX_BACKUP_STREAMS);
+  assert.equal(button('Save').disabled, false);
+  editor.form.dispatchEvent(new Event('submit', { cancelable: true }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(editor.form.hidden, true);
+  assert.deepEqual(stationStreamAddresses(station).backups, [backup1, ...urls]);
+});
+
+test('backup search toggles, tracks playlists and ratings across 5000 channels, and stops on close and destroy', async t => {
+  const state = getState();
+  const previous = state.settings.showExplicitContent;
+  t.after(() => { state.settings.showExplicitContent = previous; });
+  state.settings.showExplicitContent = false;
+  const items = Array.from({ length: 5000 }, (_, i) => playlistChannel('City ' + i, 'https://radio.example/' + i));
+  items.push({ ...playlistChannel('City HD', backup2), content_rating: 'explicit' });
+  let rejectSave;
+  const { editor, aria, button, click, find } = await backupEditor(t, [{ id: 'big', name: 'World', items }], {
+    save: () => new Promise((_, reject) => { rejectSave = reject; }),
+  });
+  const toggle = button('Find in playlists');
+  click(toggle);
+  assert.equal(aria('Backup addresses').children.length, 1);
+  const search = aria('Find in your playlists');
+  assert.equal(document.activeElement, search);
+  const enter = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Enter' });
+  assert.equal(search.dispatchEvent(enter), false);
+  const type = text => { search.value = text; search.dispatchEvent(new Event('input')); };
+  type('city 4999');
+  assert.ok(aria('Use URL for Test FM City 4999 from World'));
+  type('test fm city');
+  const results = find(node => node.className === 'url-matches' && node.tagName === 'DIV');
+  assert.equal(results.children.length, 6);
+  const explicit = () => aria('Use URL for Test FM City HD from World');
+  assert.ok(!explicit());
+  state.settings.showExplicitContent = true;
+  emit('content-rating-change');
+  assert.ok(explicit());
+  state.settings.showExplicitContent = false;
+  emit('content-policy-change');
+  assert.ok(!explicit());
+  const stale = results.children[0].children[1];
+  stale.focus();
+  await loadPlaylists(async () => ({ playlists: [{ id: 'next', name: 'New', items: [playlistChannel('City', backup2)] }] }),
+    { refresh: true });
+  assert.equal(document.activeElement, search);
+  assert.equal(results.children.length, 1);
+  const use = aria('Use URL for Test FM City from New');
+  assert.ok(use);
+  click(stale);
+  assert.equal(aria('Backup addresses').children.length, 1);
+  editor.form.dispatchEvent(new Event('submit', { cancelable: true }));
+  assert.equal(toggle.disabled, true);
+  click(use);
+  assert.equal(aria('Backup addresses').children.length, 1);
+  rejectSave(new Error('Retry'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(toggle.disabled, false);
+  click(toggle);
+  assert.ok(!aria('Find in your playlists'));
+  const closed = results.children;
+  emit('playlists-change');
+  assert.equal(results.children, closed);
+  click(toggle);
+  const reopened = find(node => node.className === 'url-matches' && node.tagName === 'DIV');
+  const before = reopened.children;
+  editor.destroy();
+  click(editor.button);
+  assert.equal(editor.form.hidden, true);
+  emit('playlists-change');
+  emit('content-rating-change');
+  assert.equal(reopened.children, before);
+});
+
+test('backup editing keeps the search open through row actions and restores focus across canceled saves', async t => {
+  const pending = [];
+  const { editor, aria, button, click, find } = await backupEditor(t, [
+    { id: 'sources', name: 'Local', items: [playlistChannel('Two', backup2)] },
+  ], {
+    save: (_item, _values, { signal }) => new Promise((resolve, reject) => pending.push({ signal, resolve, reject })),
+  });
+  click(button('Find in playlists'));
+  const search = aria('Find in your playlists');
+  click(aria('Use URL for Test FM Two from Local'));
+  click(aria('Move backup 2 up'));
+  assert.equal(document.activeElement.value, backup2);
+  click(aria('Move backup 1 down'));
+  assert.equal(document.activeElement.value, backup2);
+  click(aria('Make this the main address'));
+  aria('Backup address 1').value = 'https://STATION.example.:443/live.mp3#variant';
+  click(button('Restore original'));
+  assert.equal(document.activeElement.value, original);
+  assert.equal(aria('Backup address 1').value, backup1);
+  assert.equal(button('Save').disabled, false);
+  click(aria('Remove backup 2'));
+  assert.equal(document.activeElement, aria('Backup address 1'));
+  assert.ok(aria('Use URL for Test FM Two from Local'));
+  assert.equal(aria('Find in your playlists'), search);
+  click(aria('Remove main address'));
+  assert.equal(document.activeElement.value, backup1);
+  assert.equal(aria('Backup addresses').children.length, 0);
+  const submit = () => editor.form.dispatchEvent(new Event('submit', { cancelable: true }));
+  submit();
+  assert.equal(document.activeElement, button('Cancel'));
+  const escape = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' });
+  assert.equal(editor.form.dispatchEvent(escape), false);
+  assert.equal(pending[0].signal.aborted, true);
+  assert.equal(document.activeElement, editor.button);
+  assert.ok(!aria('Find in your playlists'));
+  click(editor.button);
+  assert.equal(document.activeElement.value, original);
+  submit();
+  pending[0].reject(new Error('Aborted'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(document.activeElement, button('Cancel'));
+  assert.equal(find(node => node.className === 'detail-stream-fields').disabled, true);
+  click(button('Cancel'));
+  assert.equal(pending[1].signal.aborted, true);
+  pending[1].resolve(false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(document.activeElement, editor.button);
+});
+
+test('placeholder matcher uses the original title, renders literal names and saves a selected URL', async t => {
+  const title = '<img src=x onerror=bad()> Test FM';
+  const source = '<script>bad()</script>';
+  const { click } = await backupEditor(t, [
+    { id: 'local', name: source, items: [{ ...playlistChannel('Original', backup2), title }] },
+  ]);
+  const item = { ...station, id: 'pending', title: 'My Preset', originalTitle: title, stream_url: '', needsUrl: true };
+  assert.equal(addFavorite(item), true);
+  let saved;
+  const prompt = createPlaceholderPrompt(item, value => { saved = value; });
+  t.after(prompt.destroy);
+  prompt.node.isConnected = true;
+  const all = node => [node, ...node.children.flatMap(all)];
+  const nodes = all(prompt.node);
+  assert.equal(nodes.find(node => node.getAttribute('type') === 'search').value, title);
+  assert.ok(nodes.some(node => node.tagName === 'STRONG' && node.textContent === title));
+  assert.ok(nodes.some(node => node.tagName === 'SPAN' && node.textContent === source));
+  assert.ok(!nodes.some(node => ['IMG', 'SCRIPT'].includes(node.tagName)));
+  click(nodes.find(node => node.textContent === 'Use URL'));
+  assert.equal(saved.stream_url, backup2);
+  assert.equal(saved.needsUrl, false);
 });
 
 test('backup notes sanitize, follow reordered addresses and survive profile transfer', async t => {

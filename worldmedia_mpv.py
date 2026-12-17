@@ -56,7 +56,7 @@ TAR_OUTPUT_LIMIT = 8 * 1024 * 1024
 PROBE_TIMEOUT = 15
 LISTING_TIMEOUT = 30
 EXTRACT_TIMEOUT = 120
-USER_AGENT = "WorldMediaWindows/0.2.68"
+USER_AGENT = "WorldMediaWindows/0.2.69"
 ALLOWED_CONTENT_TYPES = frozenset({
     "application/x-7z-compressed",
     "application/octet-stream",

@@ -1,6 +1,6 @@
 import { cleanStreamAddress, MAX_BACKUP_STREAMS, numberedStationAddresses, stationStreamAddresses, stationStreamNotes } from '../../lib/station-stream-addresses.js';
 import { canEditStationStreams, saveStationStreams } from '../../lib/station-stream-edit.js';
-import { getPlaylists, loadPlaylists, playlistForStream, playlistsLoaded } from '../../lib/playlists.js';
+import { getPlaylists, loadPlaylists, playlistForStream, playlistStreamKey, playlistsLoaded } from '../../lib/playlists.js';
 import { isContentAllowed } from '../../lib/content-rating.js';
 import { getState, savePlaceholderUrl, subscribe } from '../../lib/state.js';
 import { safeExternalUrl } from '../../lib/item-model.js';
@@ -34,9 +34,9 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
   const saveButton = el('button', { className: 'btn btn-primary', text: 'Save', attrs: { type: 'submit' } });
   const restore = button('Restore original', () => {
     const original = item.stream_url || '';
-    const canonical = safeExternalUrl(original);
-    const backup = canonical && inputs.find((input) => safeExternalUrl(input.value) === canonical);
-    if (backup && safeExternalUrl(main.value) !== canonical) {
+    const key = addressKey(original);
+    const backup = key && inputs.find((input) => addressKey(input.value) === key);
+    if (backup && addressKey(main.value) !== key) {
       const index = inputs.indexOf(backup);
       if (main.value.trim()) {
         backup.value = main.value;
@@ -44,16 +44,19 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
       } else renderBackups(readBackups().filter((_, row) => row !== index));
     }
     main.value = original;
-    syncAddressStatus();
+    syncDraft();
     main.focus();
   });
   const form = el('form', { className: 'detail-rename', attrs: { id: FORM_ID, 'aria-label': 'Stream addresses' } });
+  let disposed = false;
   let busy = null;
+  let matcher = null;
   let inputs = [];
   let playButtons = [];
   let backupStatuses = [];
   let notes = [];
   let badges = [];
+  const chosenSources = new Map();
   let mainNote = '';
   const mainStatus = el('span', { className: 'detail-address-status' });
   mainStatus.hidden = true;
@@ -68,7 +71,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
     } else {
       main.value = '';
       mainNote = '';
-      syncAddressStatus();
+      syncDraft();
     }
     if (item.stream_url) restore.hidden = false;
     main.focus();
@@ -79,11 +82,15 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
     return safeExternalUrl(cleaned || value);
   }
 
+  function addressKey(value) {
+    return playlistStreamKey(canonicalAddress(value));
+  }
+
   function hasDuplicateAddresses() {
     const seen = new Map();
     const duplicates = new Set();
     for (const input of [main, ...inputs]) {
-      const key = canonicalAddress(input.value);
+      const key = addressKey(input.value);
       if (!key) continue;
       if (seen.has(key)) duplicates.add(input);
       else seen.set(key, input);
@@ -112,7 +119,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
       const status = row === 0 ? mainStatus : backupStatuses[row - 1];
       if (row) {
         const badge = badges[row - 1];
-        const source = playlistForStream(input.value);
+        const source = chosenSources.get(addressKey(input.value)) || playlistForStream(input.value);
         badge.textContent = source;
         badge.hidden = !source;
         playButtons[row - 1].disabled = Boolean(busy) || !canonicalAddress(input.value);
@@ -142,11 +149,71 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
     }
   }
 
+  function usedStreams() {
+    return new Set([main, ...inputs].map(input => addressKey(input.value)));
+  }
+
+  function closeMatcher() {
+    if (!matcher) return;
+    matcher.destroy();
+    matcher = null;
+    panel.hidden = true;
+    panel.replaceChildren();
+    find.setAttribute('aria-expanded', 'false');
+  }
+
+  function openMatcher() {
+    if (matcher || find.disabled) return;
+    matcher = createPlaylistStreamMatcher(item, item.originalTitle || item.title, useBackup, usedStreams);
+    panel.appendChild(matcher.node);
+    panel.hidden = false;
+    find.setAttribute('aria-expanded', 'true');
+  }
+
+  function useBackup(url, channel) {
+    const key = addressKey(url);
+    if (busy || !matcher || usedStreams().has(key)) return;
+    const empty = inputs.find(input => !input.value.trim());
+    if (!empty && inputs.length >= MAX_BACKUP_STREAMS) return;
+    chosenSources.set(key, channel._extra.playlistName);
+    if (empty) {
+      empty.value = url;
+      notes[inputs.indexOf(empty)] = '';
+      syncDraft();
+      empty.focus();
+    } else {
+      renderBackups([...readBackups(), { url }]);
+      inputs.at(-1).focus();
+    }
+  }
+
+  // Playback updates also refresh address badges, but never need a playlist search.
+  function syncDraft() {
+    syncAddressStatus();
+    const atLimit = inputs.length >= MAX_BACKUP_STREAMS;
+    const full = atLimit && inputs.every(input => input.value.trim());
+    add.disabled = Boolean(busy) || atLimit;
+    find.disabled = Boolean(busy) || full;
+    limit.hidden = !full;
+    if (full && matcher) closeMatcher();
+    else matcher?.update();
+  }
+
   function close(focus = true) {
-    busy?.abort();
+    if (busy) {
+      busy.abort();
+      unlockSave();
+    }
+    closeMatcher();
+    chosenSources.clear();
     form.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');
     if (focus) toggle.focus();
+  }
+
+  function unlockSave() {
+    busy = null;
+    fields.disabled = restore.disabled = false;
   }
 
   function readBackups() {
@@ -191,7 +258,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
         [main.value, input.value] = [input.value, main.value];
         [mainNote, notes[index]] = [notes[index], mainNote];
         if (item.stream_url) restore.hidden = false;
-        syncAddressStatus();
+        syncDraft();
         main.focus();
       }, { 'aria-label': upLabel, title: index === 0 ? upLabel : 'Move up' });
       const down = button('\u2193', () => move(1), { 'aria-label': `Move backup ${number} down`, title: 'Move down' });
@@ -209,15 +276,31 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
       list.appendChild(el('div', { className: 'detail-rename-row' }, input, controls, status, badge));
       return input;
     });
-    add.disabled = values.length >= MAX_BACKUP_STREAMS;
-    syncAddressStatus();
+    syncDraft();
   }
 
   const add = button('Add backup', () => {
+    if (busy || inputs.length >= MAX_BACKUP_STREAMS) return;
     renderBackups([...readBackups(), { url: '' }]);
+    openMatcher();
     inputs.at(-1).focus();
   });
+  const panel = el('div', { attrs: { id: FORM_ID + '-matcher' } });
+  panel.hidden = true;
+  const find = button('Find in playlists', () => {
+    if (find.disabled) return;
+    if (matcher) {
+      closeMatcher();
+      find.focus();
+      return;
+    }
+    openMatcher();
+    matcher.search.focus();
+  }, { 'aria-expanded': 'false', 'aria-controls': FORM_ID + '-matcher' });
+  const limit = el('p', { className: 'detail-backup-limit', attrs: { role: 'status' },
+    text: `Limit of ${MAX_BACKUP_STREAMS} backups reached. Clear or remove an address to choose another.` });
   const toggle = button('Stream address...', () => {
+    if (disposed || toggle.hidden) return;
     if (!form.hidden) { close(); return; }
     const { main: savedMain, backups } = stationStreamAddresses(item);
     main.value = savedMain || item.stream_url || '';
@@ -238,20 +321,23 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
     el('label', { className: 'detail-rename-label', text: 'Main address', attrs: { for: MAIN_ID } }),
     el('div', { className: 'detail-rename-row' }, main, mainControls, mainStatus),
     el('span', { className: 'detail-rename-label', text: 'Backup addresses' }), list,
-    el('div', { className: 'detail-rename-row' }, add));
+    el('div', { className: 'detail-rename-row' }, add, find), limit, panel);
   form.appendChild(fields);
   form.appendChild(message);
-  form.appendChild(el('div', { className: 'detail-rename-row' }, saveButton, button('Cancel', () => close()), restore));
-  form.addEventListener('input', syncAddressStatus);
+  const cancel = button('Cancel', () => close());
+  form.appendChild(el('div', { className: 'detail-rename-row' }, saveButton, cancel, restore));
+  form.addEventListener('input', event => {
+    if (event.target !== matcher?.search) syncDraft();
+  });
   form.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || event.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
     close();
   });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || form.hidden) return;
     if (hasDuplicateAddresses()) {
       message.textContent = DUPLICATE_MESSAGE;
       message.hidden = false;
@@ -260,37 +346,42 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
     }
     const controller = new AbortController();
     busy = controller;
+    add.disabled = find.disabled = true;
     fields.disabled = saveButton.disabled = restore.disabled = removeMain.disabled = true;
     for (const playBackup of playButtons) playBackup.disabled = true;
     message.hidden = true;
+    cancel.focus();
+    let changed;
     try {
       const rows = readBackups().filter(row => row.url.trim());
       const backups = rows.map(row => row.url);
       const notes = Object.fromEntries(rows.filter(row => row.note.trim()).map(row => [row.url.trim(), row.note]));
       const includeNotes = Object.keys(notes).length || stationStreamNotes(item);
-      const changed = await save(item, { main: main.value, backups, ...(includeNotes && { notes }) }, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      busy = null;
-      if (changed) onSaved();
-      close();
+      changed = await save(item, { main: main.value, backups, ...(includeNotes && { notes }) }, { signal: controller.signal });
     } catch (error) {
       if (controller.signal.aborted) return;
       message.textContent = error.message || 'Could not save the stream addresses.';
       message.hidden = false;
-    } finally {
-      busy = null;
-      fields.disabled = restore.disabled = false;
-      saveButton.disabled = hasDuplicateAddresses();
-      syncAddressStatus();
-      if (!form.hidden) main.focus();
+      unlockSave();
+      syncDraft();
+      if (document.activeElement === cancel) saveButton.focus();
+      return;
     }
+    if (controller.signal.aborted) return;
+    unlockSave();
+    close();
+    if (changed) onSaved();
   });
   const update = () => {
     toggle.hidden = !canEditStationStreams(item);
     if (toggle.hidden && !form.hidden) close(false);
   };
   const stops = [
-    subscribe('favorites-change', update), subscribe('playlists-change', () => { update(); syncAddressStatus(); }),
+    subscribe('favorites-change', update), subscribe('playlists-change', () => {
+      chosenSources.clear();
+      update();
+      syncAddressStatus();
+    }),
     subscribe('stream-failover-status', status => { progress = status; syncAddressStatus(); }),
     subscribe(MEDIA_ADVANCING_EVENT, syncAddressStatus), subscribe('current-item', syncAddressStatus),
     subscribe('station-streams-change', syncAddressStatus), onPlayedStreamChange(syncAddressStatus),
@@ -302,6 +393,7 @@ export function createStreamAddressEditor(item, { save = saveStationStreams, pla
     button: toggle,
     form,
     destroy() {
+      disposed = true;
       close(false);
       for (const stop of stops) stop();
     },
@@ -318,7 +410,7 @@ function channelWords(title) {
 const channelTitles = new WeakMap();
 const MATCH_LIMIT = 6;
 
-export function playlistMatches(query, type) {
+export function playlistMatches(query, type, excluded) {
   const terms = channelWords(query);
   const phrase = terms.join(' ');
   const matches = [];
@@ -339,27 +431,74 @@ export function playlistMatches(query, type) {
       if (index < 0 && matches.length === MATCH_LIMIT) continue;
       const url = cleanStreamAddress(stationStreamAddresses(channel).main || channel.stream_url);
       if (!url) continue;
-      const duplicate = matches.findIndex(match => match.url === url);
+      const key = playlistStreamKey(url);
+      if (excluded?.has(key)) continue;
+      const duplicate = matches.findIndex(match => match.key === key);
       if (duplicate >= 0 && matches[duplicate].score >= score) continue;
-      matches.splice(index < 0 ? matches.length : index, 0, { channel, url, score });
+      matches.splice(index < 0 ? matches.length : index, 0, { channel, url, score, key });
       if (duplicate >= 0) matches.splice(duplicate + 1, 1);
       if (matches.length > MATCH_LIMIT) matches.pop();
     }
   }
-  return matches;
+  return matches.map(({ channel, url, score }) => ({ channel, url, score }));
+}
+
+function createPlaylistStreamMatcher(item, query, choose, excluded) {
+  const search = el('input', {
+    className: 'detail-rename-input',
+    attrs: { type: 'search', 'aria-label': 'Find in your playlists', autocomplete: 'off', maxlength: '300' },
+  });
+  search.value = query;
+  const results = el('div', { className: 'url-matches' });
+  const status = el('p', { className: 'url-matches', attrs: { role: 'status' } });
+  const node = el('div', { className: 'detail-playlist-matcher' },
+    el('label', {}, el('strong', { text: 'Find in your playlists' }), search), status, results);
+  const lifetime = new AbortController();
+
+  function update() {
+    if (lifetime.signal.aborted || !playlistsLoaded()) return;
+    const moveFocus = results.contains?.(document.activeElement);
+    const rows = playlistMatches(search.value, item.type, excluded?.()).map(({ channel, url }) => {
+      const name = channel._extra.playlistName;
+      const action = button('Use URL', () => {
+        if (!lifetime.signal.aborted && results.contains(action)) choose(url, channel);
+      }, { 'aria-label': 'Use URL for ' + channel.title + ' from ' + name });
+      return el('div', { className: 'url-match' },
+        el('div', {}, el('strong', { text: channel.title }),
+          el('span', { className: 'url-match-type', text: channel.type }), el('span', { text: name })),
+        action);
+    });
+    results.replaceChildren(...rows);
+    status.textContent = !rows.length ? 'No matching channels. Try a different title or paste a URL above.'
+      : `Showing ${rows.length} ${rows.length === 1 ? 'match' : 'matches'}.`;
+    if (moveFocus) search.focus();
+  }
+
+  search.addEventListener('input', update, { signal: lifetime.signal });
+  search.addEventListener('keydown', event => {
+    // Enter in the search field must not submit the surrounding address form.
+    if (event.key === 'Enter' && !event.isComposing) event.preventDefault();
+  }, { signal: lifetime.signal });
+  const stops = ['playlists-change', 'content-policy-change', 'content-rating-change']
+    .map(event => subscribe(event, update));
+  if (playlistsLoaded()) update();
+  else {
+    status.textContent = 'Loading playlists...';
+    loadPlaylists().catch(() => {
+      if (!lifetime.signal.aborted && node.isConnected) status.textContent = 'Could not load playlists. Paste a URL above.';
+    });
+  }
+  return { node, search, update, destroy() {
+    lifetime.abort();
+    for (const stop of stops) stop();
+  } };
 }
 
 export function createPlaceholderPrompt(item, onSaved, { libraryRoot, openerEvent } = {}) {
   const input = addressInput({ id: 'placeholder-stream-url', name: 'streamUrl', placeholder: 'https://...',
     'aria-label': 'Stream URL', 'aria-describedby': 'placeholder-url-error' });
   const error = el('p', { className: 'detail-rename-message', attrs: { id: 'placeholder-url-error', role: 'alert' } });
-  const search = el('input', {
-    className: 'detail-rename-input',
-    attrs: { type: 'search', 'aria-label': 'Find in your playlists', autocomplete: 'off', maxlength: '300' },
-  });
-  search.value = item.originalTitle || item.title;
-  const results = el('div', { className: 'url-matches' });
-  const status = el('p', { className: 'url-matches', attrs: { role: 'status' } });
+  const matcher = createPlaylistStreamMatcher(item, item.originalTitle || item.title, save);
   const lifetime = new AbortController();
   const node = el('section', { className: 'detail-needs-url' },
     el('h3', { text: 'Stream URL needed' }),
@@ -369,7 +508,7 @@ export function createPlaceholderPrompt(item, onSaved, { libraryRoot, openerEven
       event.preventDefault();
       save(input.value);
     } } }, input, el('button', { className: 'btn btn-primary', text: 'Save URL', attrs: { type: 'submit' } })),
-    error, el('label', {}, el('strong', { text: 'Find in your playlists' }), search), status, results);
+    error, matcher.node);
 
   if (libraryRoot && openerEvent?.detail === 1) {
     // Opening details may cover the card or move the grid. Keep the second
@@ -400,34 +539,9 @@ export function createPlaceholderPrompt(item, onSaved, { libraryRoot, openerEven
     onSaved(saved);
   }
 
-  function update() {
-    if (lifetime.signal.aborted || !playlistsLoaded()) return;
-    const moveFocus = results.contains(document.activeElement);
-    const rows = playlistMatches(search.value, item.type).map(({ channel, url }) => {
-      const name = channel._extra.playlistName;
-      return el('div', { className: 'url-match' },
-        el('div', {}, el('strong', { text: channel.title }),
-          el('span', { className: 'url-match-type', text: channel.type }), el('span', { text: name })),
-        button('Use URL', () => save(url), { 'aria-label': 'Use URL for ' + channel.title + ' from ' + name }));
-    });
-    results.replaceChildren(...rows);
-    status.textContent = !rows.length ? 'No matching channels. Try a different title or paste a URL above.'
-      : `Showing ${rows.length} ${rows.length === 1 ? 'match' : 'matches'}.`;
-    if (moveFocus) search.focus();
-  }
-
   input.addEventListener('input', () => {
     error.textContent = '';
     input.removeAttribute('aria-invalid');
   });
-  search.addEventListener('input', update);
-  const stop = subscribe('playlists-change', () => { if (node.isConnected) update(); });
-  if (playlistsLoaded()) update();
-  else {
-    status.textContent = 'Loading playlists...';
-    loadPlaylists().catch(() => {
-      if (!lifetime.signal.aborted && node.isConnected) status.textContent = 'Could not load playlists. Paste a URL above.';
-    });
-  }
-  return { node, input, destroy() { lifetime.abort(); stop(); } };
+  return { node, input, destroy() { lifetime.abort(); matcher.destroy(); } };
 }

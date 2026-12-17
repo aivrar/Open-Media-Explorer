@@ -965,14 +965,22 @@
 }
 .detail-needs-url h3, .detail-needs-url p, .detail-url-saved { margin: 0; }
 .detail-needs-url h3 { font-size: 15px; }
-.detail-needs-url label { display: grid; gap: 6px; }
+.detail-playlist-matcher, .detail-playlist-matcher label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .detail-needs-url .detail-rename-message { color: var(--text); }
-.detail-needs-url .detail-rename-message:empty, .url-matches:empty { height: 0; margin-top: -10px; }
+.detail-needs-url .detail-rename-message:empty { height: 0; margin-top: -10px; }
+.url-matches:empty { display: none; }
 .detail-needs-url [aria-invalid="true"] { border-color: #c74758; }
 .detail-needs-url input[inputmode="url"] { flex-basis: 110px; }
-.url-matches { color: var(--text-dim); font-size: 12px; }
+.url-matches { margin: 0; color: var(--text-dim); font-size: 12px; }
 .url-match {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -980,6 +988,7 @@
   border-top: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
+.url-match > div { flex: 1 1 8rem; min-width: 0; }
 .url-match:last-child { padding-bottom: 0; }
 .url-match strong { display: block; color: var(--text); font-size: 13px; }
 .url-match-type {
@@ -993,7 +1002,7 @@
   font-weight: 600;
   text-transform: uppercase;
 }
-.url-match .btn { flex: none; font-size: 12px; }
+.url-match .btn { flex: none; max-width: 100%; font-size: 12px; white-space: normal; }
 .detail-url-saved { font-size: 13px; font-weight: 600; }
 
 .detail-rename {
@@ -1029,9 +1038,11 @@
 .detail-rename-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .detail-rename-input.is-duplicate { border-color: var(--danger); }
 .detail-rename-message { margin: 0; font-size: 12px; color: var(--danger); }
+.detail-backup-limit,
 .detail-rename-hint { margin: 0; font-size: 12px; color: var(--text-dim); line-height: 1.45; overflow-wrap: anywhere; }
 .detail-stream-fields, .detail-backup-streams {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
 }
@@ -1040,8 +1051,15 @@
   padding: 0;
   border: 0;
 }
+.detail-stream-fields .detail-stream-source { min-width: 0; max-width: 100%; }
 .detail-stream-fields .detail-rename-row {
   align-items: center;
+}
+.detail-stream-fields .detail-playlist-matcher {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elev-1);
 }
 .detail-backup-streams:empty { display: none; }
 .detail-backup-controls {

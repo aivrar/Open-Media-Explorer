@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.68. Learn to install the app, browse ten public sources,
+It covers version 0.2.69. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,13 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.68
+## New in 0.2.16 to 0.2.69
+
+- **Media Pack Progress Spinner & Backup Stream Playlist Matcher (v0.2.69):**
+  Watch live spinner, progress-bar, and elapsed-time feedback during large
+  Media Pack exports and imports, and search across all loaded playlists right
+  inside **Add backup** in the Favorites detail panel to attach backup streams
+  in one click without duplicates.
 
 - **Equalizer De-Esser On-Graph Handle, Vertical Fader & Gain Reduction Bar (v0.2.68):**
   Drag the inverted green bottom triangle right on the EQ frequency map to set

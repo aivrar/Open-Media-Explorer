@@ -202,12 +202,43 @@ export function bindPackControls(root, {
   const exportButton = row.querySelector('[data-pack-export]');
   const importButton = row.querySelector('[data-pack-import]');
   const errorLine = form.querySelector('.pack-dialog-error');
+  const fields = form.querySelector('.pack-dialog-fields');
+  const progress = form.querySelector('[data-pack-progress]');
+  const elapsed = progress.querySelector('[data-pack-elapsed]');
   const submit = form.querySelector('[type="submit"]');
   const cancel = dialog.querySelector('[data-pack-cancel]');
-  const submitLabel = submit.textContent;
   let busy = false;
+  let disposed = false;
+  let exportTimer = null;
+  let disconnectObserver;
+
+  function stopExportProgress() {
+    if (exportTimer !== null) clearInterval(exportTimer);
+    exportTimer = null;
+    disconnectObserver?.disconnect();
+    disconnectObserver = undefined;
+    progress.hidden = true;
+    elapsed.textContent = '';
+  }
+
+  function startExportProgress() {
+    const started = performance.now();
+    progress.hidden = false;
+    elapsed.textContent = '(0s)';
+    exportTimer = setInterval(() => {
+      if (!dialog.open || !dialog.isConnected) return stopExportProgress();
+      elapsed.textContent = '(' + Math.floor((performance.now() - started) / 1000) + 's)';
+    }, 1000);
+    if (typeof MutationObserver === 'function' && dialog.ownerDocument) {
+      disconnectObserver = new MutationObserver(() => {
+        if (!dialog.isConnected) stopExportProgress();
+      });
+      disconnectObserver.observe(dialog.ownerDocument, { childList: true, subtree: true });
+    }
+    progress.focus({ preventScroll: true });
+  }
   function report(state, heading, message = '', note = '', result, importing = false) {
-    if (!row.isConnected) return;
+    if (disposed || !row.isConnected) return;
     status.dataset.state = state;
     title.textContent = heading;
     details.textContent = message;
@@ -218,7 +249,7 @@ export function bindPackControls(root, {
   }
   function showError(message, field) {
     report('error', 'Media Pack error', message);
-    if (dialog.open) {
+    if (!disposed && dialog.open && dialog.isConnected) {
       errorLine.textContent = message;
       errorLine.hidden = false;
       if (field) field.focus();
@@ -226,7 +257,7 @@ export function bindPackControls(root, {
     }
   }
   async function run(action) {
-    if (busy) return;
+    if (busy || disposed) return;
     busy = true;
     const exportDisabled = exportButton.disabled;
     const importDisabled = importButton.disabled;
@@ -246,7 +277,7 @@ export function bindPackControls(root, {
   exportButton.addEventListener('click', () => run(async () => {
     report('busy', 'Loading playlists...');
     const playlists = await list();
-    if (!row.isConnected) return;
+    if (disposed || !row.isConnected) return;
     const choices = form.querySelector('[data-pack-playlists]');
     const previous = new Map([...choices.querySelectorAll('input')].map(input => [input.value, input]));
     const labels = [];
@@ -272,7 +303,11 @@ export function bindPackControls(root, {
     dialog.showModal();
     form.elements.packName.focus();
   }));
-  dialog.addEventListener('close', () => (open.hidden ? exportButton : open).focus({ preventScroll: true }));
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    stopExportProgress();
+    if (!disposed && row.isConnected) (open.hidden ? exportButton : open).focus({ preventScroll: true });
+  });
   dialog.addEventListener('cancel', event => { if (submit.disabled) event.preventDefault(); });
   cancel.addEventListener('click', () => { if (!cancel.disabled) dialog.close(); });
   form.addEventListener('submit', (event) => {
@@ -285,13 +320,12 @@ export function bindPackControls(root, {
     if (!types.length) return showError('Choose at least one media type.', form.querySelector('[name="type"]'));
     void run(async () => {
       const enabled = Array.from(form.elements).filter(control => !control.disabled);
-      const priorBusy = form.getAttribute('aria-busy');
       const includeTokens = data.has('include_tokens');
       try {
-        form.setAttribute('aria-busy', 'true');
+        fields.setAttribute('aria-busy', 'true');
         for (const control of enabled) control.disabled = true;
-        submit.textContent = 'Exporting media pack...';
-        report('busy', submit.textContent);
+        startExportProgress();
+        report('busy', 'Exporting media pack...');
         const flushed = await flush();
         if (!flushed?.saved) throw new Error(flushed?.error?.message || 'Could not save your latest profile before exporting.');
         const result = await create({
@@ -301,16 +335,15 @@ export function bindPackControls(root, {
         });
         if (!result?.filename || !result.path) throw new Error('The app did not confirm where the pack was saved.');
         open.hidden = false;
-        dialog.close();
+        if (dialog.open && dialog.isConnected) dialog.close();
         report('success', 'Media Pack exported',
           'Saved ' + result.filename + ' in Downloads.' + countsMessage(result.summary),
           exportNotice(result, includeTokens), result);
       } finally {
+        stopExportProgress();
         for (const control of enabled) control.disabled = false;
-        if (priorBusy === null) form.removeAttribute('aria-busy');
-        else form.setAttribute('aria-busy', priorBusy);
-        submit.textContent = submitLabel;
-        if (dialog.open) submit.focus({ preventScroll: true });
+        fields.removeAttribute('aria-busy');
+        if (!disposed && dialog.open && dialog.isConnected) submit.focus({ preventScroll: true });
       }
     });
   });
@@ -327,4 +360,9 @@ export function bindPackControls(root, {
   open.addEventListener('click', async () => {
     try { await openFolder(); } catch (error) { showError(error?.message || 'Could not open the downloads folder.'); }
   });
+  return () => {
+    disposed = true;
+    stopExportProgress();
+    if (dialog.open) dialog.close();
+  };
 }

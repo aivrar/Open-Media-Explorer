@@ -3377,18 +3377,31 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
   width: min(28rem, 92vw);
   max-height: 85vh;
   overflow: auto;
-  scroll-padding-block-end: 4rem;
   color: var(--text);
   background: var(--bg-elev-1);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 20px;
+  padding: 0;
 }
 .pack-dialog::backdrop { background: rgb(0 0 0 / 60%); }
-.pack-dialog form, .pack-dialog [data-pack-playlists] { display: grid; gap: 8px; }
-.pack-dialog form[aria-busy="true"] { cursor: progress; }
-.pack-dialog form[aria-busy="true"] :is(label, fieldset, button, input) { cursor: inherit; }
-.pack-dialog form[aria-busy="true"] > :is(label, fieldset) { opacity: 0.65; }
+.pack-dialog form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(4rem, 1fr) auto;
+  max-height: calc(85vh - 2px);
+}
+.pack-dialog-fields, .pack-dialog [data-pack-playlists] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.pack-dialog-fields {
+  overflow: auto;
+  padding: 20px 20px 10px;
+}
+.pack-dialog-fields[aria-busy="true"] { cursor: progress; }
+.pack-dialog-fields[aria-busy="true"] :is(label, fieldset, input) { cursor: inherit; }
+.pack-dialog-fields[aria-busy="true"] > :is(label, fieldset) { opacity: 0.65; }
 [data-media-packs] { flex-wrap: wrap; }
 [data-media-packs] > div:first-child { flex-basis: 15rem; }
 [data-media-packs] > .backup-actions { max-width: 100%; }
@@ -3406,6 +3419,58 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+}
+#pack-settings-status:not([data-state="busy"]) :is(.pack-spinner, .pack-progress-track) { display: none; }
+.pack-progress-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+[data-pack-elapsed] { font-variant-numeric: tabular-nums; }
+.pack-spinner {
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+  border: 2px solid var(--accent-strong);
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+.pack-progress-track {
+  margin-top: 6px;
+  height: 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent-strong) 18%, var(--bg-elev-1));
+  overflow: hidden;
+}
+.pack-progress-track::before {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-strong);
+  transform: translateX(75%);
+}
+@keyframes pack-spin {
+  to { transform: rotate(1turn); }
+}
+@keyframes pack-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pack-spinner { animation: pack-spin 800ms linear infinite; }
+  .pack-progress-track::before { animation: pack-slide 1.5s ease-in-out infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pack-progress-track::before {
+    width: 100%;
+    transform: none;
+    background: repeating-linear-gradient(110deg, var(--accent-strong) 0 8px, transparent 8px 12px);
+  }
 }
 #pack-settings-status span:empty { display: none; }
 #pack-settings-status[data-state="success"], #pack-settings-status[data-state="error"] {
@@ -3450,16 +3515,16 @@ input[type="checkbox"].switch:checked::after { transform: translateX(16px); }
 [data-pack-notice] { font-weight: 600; white-space: pre-line; }
 .pack-private { display: flex; align-items: start; gap: 6px; }
 .pack-dialog-error {
+  margin: 0 0 6px;
   color: var(--danger);
   font-weight: 700;
 }
 .pack-dialog-footer {
-  position: sticky;
-  bottom: 0;
-  padding-block: 6px;
-  background: var(--bg-elev-1);
+  padding: 8px 20px 16px;
+  overflow-wrap: anywhere;
 }
-.pack-dialog-error { margin: 0 0 6px; }
+.pack-dialog-footer [data-pack-progress] { margin-bottom: 10px; }
+.pack-dialog-footer .backup-actions { flex-direction: row; flex-wrap: wrap; justify-content: end; }
 [data-pack-folder]:not([hidden]) { border-color: var(--accent); }
 .pack-dialog h2 { margin: 0 0 4px; }
 .pack-dialog fieldset { min-inline-size: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); }

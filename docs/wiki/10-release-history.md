@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.69 (2026-12-17)
+
+**Media Pack Live Progress Spinner & `Find in your playlists` for Backup Streams (Discussion #9):**
+Added a high-contrast animated spinner, indeterminate progress bar, and live elapsed-seconds timer inside the locked **Export Media Pack** dialog (plus matching busy indicators on the Settings status banner for Export, Import, and playlist loading) so large multi-playlist exports clearly show active progress. Also brought the fast **Find in your playlists** live matcher directly into the Favorites detail panel's **Add backup** stream editor with automatic duplicate filtering and one-click backup insertion.
+[Release notes](../RELEASE_NOTES_0.2.69.md)
+
 ## v0.2.68 (2026-12-16)
 
 **Equalizer De-Esser On-Graph Handle, Vertical Strength Fader & Full Gain Reduction Bar (Discussion #9):**

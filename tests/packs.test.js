@@ -217,8 +217,26 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   const choices = element();
   choices.parentElement = {};
   choices.querySelectorAll = () => (choices.rows || []).map(label => label.nodes[0]);
-  const errorLine = element(), submit = element(), firstType = element();
-  const form = element({ '.pack-dialog-error': errorLine, '[type="submit"]': submit, '[data-pack-playlists]': choices, '[name="type"]': firstType });
+  const errorLine = element(), submit = element(), firstType = element(), fields = element();
+  const elapsed = element();
+  const progress = element({ '[data-pack-elapsed]': elapsed });
+  progress.hidden = true;
+  const form = element({ '.pack-dialog-error': errorLine, '[data-pack-progress]': progress,
+    '.pack-dialog-fields': fields,
+    '[type="submit"]': submit, '[data-pack-playlists]': choices, '[name="type"]': firstType });
+  let now = 0;
+  const intervals = new Set();
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(globalThis, 'setInterval', (tick, delay) => {
+    assert.equal(delay, 1000);
+    intervals.add(tick);
+    return tick;
+  });
+  t.mock.method(globalThis, 'clearInterval', tick => intervals.delete(tick));
+  function advance(seconds) {
+    now += seconds * 1000;
+    for (const tick of intervals) tick();
+  }
   form.elements = { packName: element(), include_tokens: element() };
   const cancel = element();
   const unavailable = element();
@@ -227,11 +245,16 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     form.elements.include_tokens, cancel, submit];
   form.elements = Object.assign([...controls, unavailable], form.elements);
   function assertLocked(busy) {
-    assert.equal(form['aria-busy'], busy ? 'true' : undefined);
+    assert.equal(fields['aria-busy'], busy ? 'true' : undefined);
+    assert.equal(form['aria-busy'], undefined);
+    assert.equal(progress.hidden, !busy);
+    assert.equal(intervals.size, busy ? 1 : 0);
+    if (!busy) assert.equal(elapsed.textContent, '');
     for (const control of controls) assert.equal(control.disabled, busy);
     assert.equal(unavailable.disabled, true);
   }
   const dialog = element({ form, '[data-pack-cancel]': cancel });
+  dialog.isConnected = true;
   dialog.showModal = () => { dialog.open = true; };
   dialog.close = () => { dialog.open = false; dialog.dispatchEvent(new Event('close')); };
   const title = element(), details = element(), notice = element();
@@ -244,15 +267,18 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     'input[type="file"]': upload, '[data-pack-export]': exp, '[data-pack-import]': imp });
   row.isConnected = true;
   const calls = [];
-  let createError, flushError, finishFlush;
-  let importError, duplicatesOnly;
+  let createError, flushError, finishFlush, finishExport;
+  let listError, importError, duplicatesOnly;
   let exportSummary = { playlists: 2, favorites: 1, placeholders: 1, categories: 0, images: 1 };
   let localFavorites = 0;
   let playlists = [];
   const literalName = '<img src=x onerror=alert(1)>';
   let wait = false;
-  bindPackControls(element({ '[data-media-packs]': row }), {
-    list: async () => playlists, flush: async () => {
+  const dispose = bindPackControls(element({ '[data-media-packs]': row }), {
+    list: async () => {
+      if (listError) throw listError;
+      return playlists;
+    }, flush: async () => {
       calls.push('flush');
       if (flushError) throw flushError;
       if (wait) await new Promise(resolve => { finishFlush = resolve; });
@@ -261,6 +287,7 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     create: async options => {
       calls.push(options);
       if (createError) throw createError;
+      if (wait) await new Promise(resolve => { finishExport = resolve; });
       return { filename: 'News-pack.zip', path: 'E:/Portable/downloads/News-pack.zip', skipped_images: 1,
         placeholder_names: ['ONE Championship TV'], token_streams: 1,
         playlist_results: [
@@ -285,7 +312,11 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   });
   const settle = () => new Promise(resolve => setImmediate(resolve));
   exp.click();
+  assert.equal(status.dataset.state, 'busy');
+  assert.equal(title.textContent, 'Loading playlists...');
+  assert.equal(progress.hidden, true);
   await settle();
+  assert.equal(status.dataset.state, undefined);
   assert.ok(dialog.open);
   assert.equal(choices.parentElement.hidden, true);
   assert.equal(form.elements.packName.value, 'My Media Pack');
@@ -321,6 +352,9 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
     flushError = failure.startsWith('Profile') && new Error(failure);
     createError = new Error(failure);
     submitForm();
+    assertLocked(true);
+    advance(5);
+    assert.equal(elapsed.textContent, '(5s)');
     await settle();
     assert.equal(dialog.open, true);
     assert.equal(errorLine.hidden, false);
@@ -334,12 +368,24 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   wait = true;
   submitForm();
   assertLocked(true);
+  assert.equal(elapsed.textContent, '(0s)');
+  assert.equal(progress.focused, true);
+  assert.equal(status.dataset.state, 'busy');
+  assert.equal(title.textContent, 'Exporting media pack...');
+  advance(1);
+  assert.equal(elapsed.textContent, '(1s)');
+  finishFlush();
+  await settle();
+  assertLocked(true);
+  for (let second = 2; second <= 65; second++) {
+    advance(1);
+    assert.equal(elapsed.textContent, '(' + second + 's)');
+  }
   cancel.click();
   assert.equal(dialog.dispatchEvent(new Event('cancel', { cancelable: true })), false);
   assert.equal(dialog.open, true);
-  assert.equal(submit.textContent, 'Exporting media pack...');
   submitForm();
-  finishFlush();
+  finishExport();
   await settle();
   assert.equal(dialog.open, false);
   assertLocked(false);
@@ -398,6 +444,9 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   const beforeImport = status.scrollIntoView.mock.callCount();
   upload.files = [file];
   upload.dispatchEvent(new Event('change'));
+  assert.equal(status.dataset.state, 'busy');
+  assert.equal(title.textContent, 'Importing media pack...');
+  assertLocked(false);
   await settle();
   assert.equal(status.dataset.state, 'success');
   assert.equal(title.textContent, 'Media Pack imported');
@@ -422,6 +471,58 @@ test('Settings export waits for the handoff, opens Downloads, and reports additi
   assert.equal(details.textContent, 'Invalid pack ZIP');
   assert.deepEqual(checklist.rows, []);
   assert.equal(imp.disabled, false);
+
+  listError = new Error('Playlists unavailable');
+  exp.click();
+  assert.equal(status.dataset.state, 'busy');
+  await settle();
+  assert.equal(status.dataset.state, 'error');
+  assert.equal(details.textContent, listError.message);
+  assert.equal(dialog.open, false);
+  listError = null;
+
+  exp.click();
+  await settle();
+  wait = true;
+  submitForm();
+  assertLocked(true);
+  dialog.close();
+  assert.equal(intervals.size, 0, 'programmatic close ends the timer while export is pending');
+  assert.equal(progress.hidden, true);
+  wait = false;
+  finishFlush();
+  await settle();
+  assertLocked(false);
+
+  exp.click();
+  await settle();
+  wait = true;
+  submitForm();
+  assertLocked(true);
+  dialog.isConnected = row.isConnected = false;
+  advance(1);
+  assert.equal(intervals.size, 0);
+  assert.equal(progress.hidden, true);
+  assert.equal(elapsed.textContent, '');
+  wait = false;
+  finishFlush();
+  await settle();
+  assertLocked(false);
+
+  dialog.isConnected = row.isConnected = true;
+  dialog.close();
+  exp.click();
+  await settle();
+  wait = true;
+  submitForm();
+  assertLocked(true);
+  dispose();
+  assert.equal(intervals.size, 0, 'Settings teardown clears the timer synchronously');
+  assert.equal(dialog.open, false);
+  wait = false;
+  finishFlush();
+  await settle();
+  assertLocked(false);
 });
 
 test('Settings places the accessible pack dialog and file picker beside Backup', () => {
@@ -434,10 +535,23 @@ test('Settings places the accessible pack dialog and file picker beside Backup',
   assert.match(settings, /name="include_tokens" aria-describedby="pack-token-warning" \/>/);
   assert.match(settings, /Do not share packs exported with this checked/);
   assert.match(settings, /id="pack-settings-status" role="status" aria-live="polite"/);
+  const banner = settings.slice(settings.indexOf('id="pack-settings-status"'), settings.indexOf('<dialog class="pack-dialog"'));
+  assert.match(banner, /class="pack-spinner" aria-hidden="true"/);
+  assert.match(banner, /role="progressbar" aria-labelledby="pack-busy-title"/);
+  const progress = settings.slice(settings.indexOf('<div data-pack-progress'), settings.indexOf('data-pack-cancel'));
+  assert.match(progress, /class="pack-spinner" aria-hidden="true"/);
+  assert.match(progress, /id="pack-progress-title">Exporting media pack/);
+  assert.match(progress, /role="timer" data-pack-elapsed/);
+  assert.match(progress, /role="progressbar" aria-labelledby="pack-progress-title"/);
+  assert.match(settings, /class="pack-dialog-fields"[\s\S]*?pack-token-warning[^>]*>[^<]*<\/span>\s*<\/div>\s*<div class="pack-dialog-footer">/);
+  const css = read('../styles/base.css');
+  assert.match(css, /#pack-settings-status:not\(\[data-state="busy"\]\) :is\(\.pack-spinner, \.pack-progress-track\) \{ display: none/);
+  assert.match(css, /prefers-reduced-motion: no-preference\) \{\s*\.pack-spinner \{ animation: pack-spin/);
   assert.match(settings, /<ul data-pack-checklist/);
   assert.match(settings, /class="pack-dialog-error" role="alert" hidden/);
   assert.match(settings, /type="file" accept="\.zip"/);
   assert.match(settings, /bindPackControls\(root\)/);
+  assert.match(settings, /function close\(\) \{[\s\S]*?stopPackControls\(\);/);
   const ui = read('packs.js');
   assert.match(ui, /flush = flushProfileHandoff, create = exportMediaPack/);
   assert.match(ui, /dialog.showModal\(\)/);
