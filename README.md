@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.67 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.67/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.67/WorldMediaWindows-0.2.67-portable.zip)
-&middot; [What's new in v0.2.67](docs/RELEASE_NOTES_0.2.67.md)
+[**Download v0.2.68 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.68/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.68/WorldMediaWindows-0.2.68-portable.zip)
+&middot; [What's new in v0.2.68](docs/RELEASE_NOTES_0.2.68.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.67:** **Media Pack Full Placeholder Coverage + Color-Coded Checklist & EQ De-Esser Frequency Map Visual Aid**
-> (preserves all withheld public-host Favorites as zero-URL `Needs URL` placeholders, locks the Export dialog while running, replaces technical pack summaries with a clear green/amber/red checklist, and draws the LR4 De-Esser crossover marker, shaded influence zone, max-reduction envelope, and live ducking curve right on the Equalizer frequency graph).
-> See the [v0.2.67 Release Notes](docs/RELEASE_NOTES_0.2.67.md)
+> **New in v0.2.68:** **Redesigned Equalizer De-Esser Controls (On-Graph Green Handle + Vertical Fader + Full `Gain reduction` Bar)**
+> (drag the inverted green triangle at the bottom of the EQ frequency map to set the `4.0-10.0 kHz` crossover independently of the yellow top `LP` handle, dial strength vertically on the new green `De-Ess` fader beside `16k`, and read the spelled-out **`Gain reduction`** meter on the clean bottom bar).
+> See the [v0.2.68 Release Notes](docs/RELEASE_NOTES_0.2.68.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

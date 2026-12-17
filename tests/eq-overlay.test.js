@@ -186,15 +186,18 @@ function withOverlay(run) {
     pill.dataset.filter = label;
     return pill;
   });
-  const deEsserInputs = ['deEsser', 'deEsserFreq'].map(kind => {
-    const input = op(kind);
-    input.dataset.kind = kind;
-    input.closest = selector => selector === 'input[data-kind]' ? input : op(kind + '-label');
-    op(kind + '-label').querySelector = () => op(kind + '-output');
-    return input;
-  });
+  const strength = op('deEsser');
+  strength.dataset.kind = 'deEsser';
+  strength.closest = selector => selector === 'input[data-kind]' ? strength
+    : ['label', '[data-eq-control]'].includes(selector) ? op('deEsser-label') : null;
+  op('deEsser-label').querySelector = selector => selector === 'input[data-kind]' ? strength : op('deEsser-output');
+  for (const kind of ['highPass', 'lowPass', 'deEsserFreq']) {
+    const cutoff = op(`[data-eq-cutoff="${kind}"]`);
+    cutoff.dataset.eqCutoff = kind;
+    cutoff.closest = selector => selector === '[data-eq-cutoff]' ? cutoff : null;
+  }
   root.querySelectorAll = (selector) => selector === '[data-filter]' ? pills
-    : selector === 'input[data-kind]' ? [slider, ...deEsserInputs] : [slider];
+    : selector === 'input[data-kind]' ? [slider, strength] : [slider];
   const document = createFakeDocument([new Element('app')]);
   document.createElement = (tag) => tag === 'div' ? root : new Element('', tag);
   document.createDocumentFragment = () => new Element('', '#fragment');
@@ -1328,6 +1331,180 @@ test('de-esser preview uses the compressor transfer and the LR4 crossover', () =
   }
 });
 
+test('De-Ess is the last vertical fader, with one status and a full Gain reduction meter below', () => {
+  withOverlay(({ op }) => {
+    setPlaying(false);
+    const root = openEqOverlay();
+    const html = root.innerHTML;
+    const rack = html.split('<div class="eq-bands"')[1].split('</div>')[0];
+    assert.equal((rack.match(/class="eq-band-slider"/g) || []).length, 12);
+    assert.match(rack, /<span>16k<\/span>[\s\S]*min="0" max="100" step="1"[^>]*data-kind="deEsser" aria-orientation="vertical" aria-label="De-Esser strength"[\s\S]*<span>De-Ess<\/span>/);
+    assert.doesNotMatch(html, /data-kind="deEsserFreq"/);
+    const bar = html.split('<div class="eq-deesser"')[1].split('</div>')[0];
+    assert.doesNotMatch(bar, /<input|>GR</);
+    assert.match(bar, /data-eq-deesser-status[\s\S]*>Gain reduction<\/span>\s*<meter data-eq-gr/);
+    assert.match(html, /data-eq-cutoff="deEsserFreq" role="slider" tabindex="0"[^>]*aria-label="De-Esser crossover frequency"[^>]*aria-valuemin="4000" aria-valuemax="10000"/);
+    const slider = op('deEsser');
+    const host = op('deEsser-label');
+    const check = value => {
+      const label = value ? value + '%' : 'Off';
+      assert.equal(slider.getAttribute('aria-valuetext'), label);
+      assert.equal(op('deEsser-output').textContent, label);
+      assert.equal(host.classList.contains('is-changed'), value !== 0);
+      assert.equal(host.style['--eq-fill-top'], (100 - value) + '%');
+      assert.equal(host.style['--eq-fill-height'], value + '%');
+      flushEqPersistence();
+      assert.equal(loadEqState().global.deEsser, value);
+    };
+    check(0);
+    slider.value = '65';
+    fire(root, 'input', slider);
+    check(65);
+    fire(root, 'wheel', slider, { deltaX: 0, deltaY: 100 });
+    check(66);
+    fire(root, 'wheel', slider, { deltaX: 0, deltaY: 3500 });
+    check(100);
+    fire(root, 'dblclick', slider);
+    check(0);
+  });
+});
+
+test('the rack uses twelve flexible columns and reflows in very narrow containers', () => {
+  const base = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  const studio = readFileSync(new URL('../src/styles/eq.css', import.meta.url), 'utf8');
+  for (const sheet of [base, studio]) {
+    assert.match(sheet, /\.eq-bands \{[^}]*grid-template-columns: repeat\(12, minmax\(0, 1fr\)\)/);
+  }
+  assert.match(base, /\.eq-band \{[^}]*min-width: 0/);
+  assert.match(studio, /@container \(max-width: 454px\) \{\s*\.eq-modal \.eq-bands \{ grid-template-columns: repeat\(6, minmax\(0, 1fr\)\)/);
+  assert.match(studio, /\.eq-band\.is-deesser \{[^}]*--accent: var\(--eq-duck\)/);
+});
+
+test('crossover stays adjustable while Off, with fine, page, boundary and reset gestures', () => {
+  withOverlay(({ op }) => {
+    const root = openEqOverlay();
+    const handle = op('[data-eq-cutoff="deEsserFreq"]');
+    const now = () => Number(handle.getAttribute('aria-valuenow'));
+    assert.equal(handle.tabIndex, 0);
+    assert.equal(now(), 6000);
+    for (const [key, expected, shiftKey = false] of [
+      ['Home', 4000], ['ArrowLeft', 4000], ['ArrowUp', 4100], ['ArrowRight', 4110, true],
+      ['ArrowDown', 4100, true], ['PageUp', 5100], ['End', 10000], ['ArrowRight', 10000], ['PageDown', 9000],
+    ]) {
+      assert.ok(fire(root, 'keydown', handle, { key, shiftKey }).defaultPrevented);
+      assert.equal(now(), expected);
+    }
+    fire(root, 'wheel', handle, { deltaX: 0, deltaY: -100, shiftKey: true });
+    assert.equal(handle.getAttribute('aria-valuetext'), '8.99 kilohertz');
+    assert.equal(op('[data-eq-deesser-pill]').textContent, 'De-Ess 8.99 kHz');
+    flushEqPersistence();
+    assert.equal(loadEqState().global.deEsserFreq, 8990);
+    assert.equal(loadEqState().global.deEsser, 0);
+    fire(root, 'dblclick', handle);
+    assert.equal(now(), 6000);
+    assert.equal(loadEqState().global.deEsserFreq, 6000);
+    assert.equal(cutoffHzFromRatio('deEsserFreq', -1), 4000);
+    assert.equal(cutoffHzFromRatio('deEsserFreq', 2), 10000);
+  });
+});
+
+test('LP and De-Ess each drag through the other and away from an identical frequency', () => {
+  withOverlay(({ op, document }) => {
+    setPlaying(false);
+    saveEqState(setScopedEq(freshEqState(), '', false, { deEsser: 65, deEsserFreq: 8000, lowPassHz: 8000 }));
+    const root = openEqOverlay();
+    op('[data-eq-response-wrap]').getBoundingClientRect = () => ({ left: 25, width: 640 });
+    const lp = op('[data-eq-cutoff="lowPass"]');
+    const crossover = op('[data-eq-cutoff="deEsserFreq"]');
+    for (const [target, other, field] of [[lp, crossover, 'lowPassHz'], [crossover, lp, 'deEsserFreq']]) {
+      const pointerId = 12;
+      fire(root, 'pointerdown', target, { pointerId, button: 0 });
+      assert.equal(document.activeElement, target);
+      for (const hz of [7000, 8000, 9000]) {
+        const clientX = 25 + 640 * cutoffRatioFromHz(target.dataset.eqCutoff, hz);
+        fire(root, 'pointermove', target, { pointerId, clientX });
+        assert.equal(target.getAttribute('aria-valuenow'), String(hz));
+        assert.equal(other.getAttribute('aria-valuenow'), '8000');
+        assert.equal(loadEqState().global[field], 8000, 'preview precedes debounced save');
+      }
+      fire(root, 'pointerup', target, { pointerId });
+      assert.equal(loadEqState().global[field], 9000);
+      assert.equal(target.classList.contains('is-dragging'), false);
+      fire(root, 'pointerdown', target, { pointerId, button: 0 });
+      fire(root, 'pointermove', target, { pointerId, clientX: 25 + 640 * cutoffRatioFromHz(target.dataset.eqCutoff, 8000) });
+      fire(root, 'pointerup', target, { pointerId });
+      assert.equal(loadEqState().global[field], 8000);
+    }
+  });
+});
+
+test('dragging the edge of an Off crossover preserves its fine setting until horizontal movement', () => {
+  withOverlay(({ op }) => {
+    saveEqState(setScopedEq(freshEqState(), '', false, { deEsserFreq: 7162, bypassed: true }));
+    const root = openEqOverlay();
+    const graph = op('[data-eq-response-wrap]');
+    const handle = op('[data-eq-cutoff="deEsserFreq"]');
+    const xAt = hz => 26 + 300 * cutoffRatioFromHz('deEsserFreq', hz);
+    graph.getBoundingClientRect = () => ({ left: 25, width: 302 });
+    graph.clientLeft = 1;
+    graph.clientWidth = 300;
+    handle.getBoundingClientRect = () => ({ left: xAt(7162) - 14, width: 28 });
+    let captured;
+    handle.setPointerCapture = id => { captured = id; };
+    handle.hasPointerCapture = id => captured === id;
+    handle.releasePointerCapture = () => { captured = undefined; };
+    const clientX = xAt(7162) - 10;
+    fire(root, 'pointerdown', handle, { pointerId: 12, button: 0, clientX });
+    assert.equal(captured, 12);
+    fire(root, 'pointermove', handle, { pointerId: 12, clientX });
+    assert.equal(handle.getAttribute('aria-valuenow'), '7162');
+    fire(root, 'pointermove', handle, { pointerId: 12, clientX: xAt(8000) - 10 });
+    assert.equal(handle.getAttribute('aria-valuenow'), '8000');
+    assert.equal(op('[data-eq-deesser-status]').textContent, 'Off');
+    assert.equal(op('[data-eq-deesser]').getAttribute('display'), 'none');
+    fire(root, 'pointercancel', handle, { pointerId: 12 });
+    assert.equal(captured, undefined);
+    assert.equal(handle.classList.contains('is-dragging'), false);
+    assert.equal(loadEqState().global.deEsserFreq, 8000);
+    assert.equal(loadEqState().global.deEsser, 0);
+
+    fire(root, 'pointerdown', handle, { pointerId: 13, button: 0, clientX });
+    assert.equal(captured, 13);
+    root._close();
+    assert.equal(captured, undefined);
+  });
+});
+
+function assertCrossoverLocked(root, handle) {
+  const before = handle.getAttribute('aria-valuenow');
+  assert.equal(handle.getAttribute('aria-disabled'), 'true');
+  assert.equal(handle.tabIndex, -1);
+  fire(root, 'pointerdown', handle, { button: 0, pointerId: 1 });
+  assert.equal(handle.classList.contains('is-dragging'), false);
+  fire(root, 'keydown', handle, { key: 'End' });
+  fire(root, 'wheel', handle, { deltaX: 0, deltaY: 100 });
+  fire(root, 'dblclick', handle);
+  assert.equal(handle.getAttribute('aria-valuenow'), before);
+}
+
+test('assigned preset locks both De-Esser controls until editing the preset', () => {
+  withOverlay(({ op, current, action }) => {
+    setPlaying(false);
+    const eq = setCustomEqPreset(freshEqState(), 'voice', 'Voice', { deEsser: 40, deEsserFreq: 7200 });
+    saveEqState(setStationEqPreset(eq, [current.id], customEqPresetId('voice')));
+    const root = openEqOverlay();
+    const handle = op('[data-eq-cutoff="deEsserFreq"]');
+    assertCrossoverLocked(root, handle);
+    assert.equal(op('deEsser').disabled, true);
+    action('edit-preset').dispatchEvent(new Event('click'));
+    assert.equal(op('deEsser').disabled, false);
+    assert.equal(handle.tabIndex, 0);
+    fire(root, 'keydown', handle, { key: 'ArrowUp' });
+    flushEqPersistence();
+    assert.equal(loadEqState().customPresets.voice.deEsserFreq, 7300);
+  });
+});
+
 test('de-esser and LP use separate pill lanes even at identical cutoffs', () => {
   withOverlay(({ op }) => {
     window.requestAnimationFrame = () => 1;
@@ -1335,16 +1512,24 @@ test('de-esser and LP use separate pill lanes even at identical cutoffs', () => 
     saveEqState(setScopedEq(freshEqState(), '', false, { deEsser: 100, deEsserFreq: 7162, lowPassHz: 7162 }));
     openEqOverlay();
     const zone = op('[data-eq-deesser-zone]');
-    const marker = Number(op('[data-eq-deesser-marker]').getAttribute('x1'));
-    assert.ok(Math.abs(Number(zone.getAttribute('x')) + Number(zone.getAttribute('width')) - marker) < 0.02);
-    assert.equal(op('[data-eq-deesser-pill]').textContent, 'De-Ess 7.2 kHz');
+    const handle = op('[data-eq-cutoff="deEsserFreq"]');
+    const marker = parseFloat(handle.style['--eq-cutoff-x']) * 6.4;
+    assert.equal(handle.style['--eq-cutoff-x'], op('[data-eq-cutoff="lowPass"]').style['--eq-cutoff-x']);
+    assert.equal(op('[data-eq-deesser-status]').textContent, '100% \u00b7 7.162 kHz');
+    assert.ok(Math.abs(Number(zone.getAttribute('x')) + Number(zone.getAttribute('width')) - marker) < 0.04);
+    assert.equal(op('[data-eq-deesser-pill]').textContent, 'De-Ess 7.162 kHz');
     assert.equal(op('[data-eq-cutoff-readout="lowPass"]').textContent, 'LP 7.2 kHz');
     const css = readFileSync(new URL('../src/styles/eq.css', import.meta.url), 'utf8');
     assert.match(css, /\.eq-cutoff-pill \{[^}]*top: 12px/);
     assert.match(css, /\.eq-deesser-pill \{[^}]*top: auto;[^}]*bottom: 4px/);
     assert.match(css, /\.eq-response-main \{[^}]*z-index: 3;[^}]*pointer-events: none/);
-    const source = readFileSync(new URL('../src/lib/eq-overlay.js', import.meta.url), 'utf8');
-    assert.match(source, /data-eq-deesser-pill[\s\S]*?class="eq-response-main"[\s\S]*?data-eq-response d=[\s\S]*?data-eq-cutoff="highPass"/);
+    assert.match(css, /\.eq-cutoff \{[^}]*top: 0;[^}]*height: 50%;[^}]*min-height: 28px;[^}]*width: 28px;/);
+    assert.match(css, /\.eq-cutoff-deesser \{[^}]*top: auto;[^}]*bottom: 0;/);
+    assert.match(css, /\.eq-cutoff-deesser \.eq-cutoff-thumb \{[^}]*bottom: 0;[^}]*polygon\(50% 0, 100% 100%, 0 100%\)/);
+    for (const part of ['line', 'thumb', 'pill']) {
+      assert.match(css, new RegExp('\\.eq-cutoff-' + part + ' \\{[^}]*pointer-events: none'));
+    }
+    assert.match(css, /\.eq-deesser-pill \{[^}]*right: calc\(50% \+ 10px\)/);
     assert.match(css, /\[data-eq-deesser-max\] \{[^}]*stroke-dasharray:/);
   });
 });
@@ -1370,19 +1555,21 @@ test('de-esser updates the saved curve, frequency, reset and open-only reduction
     };
     const group = op('[data-eq-deesser]');
     const pill = op('[data-eq-deesser-pill]');
-    const marker = op('[data-eq-deesser-marker]');
+    const handle = op('[data-eq-cutoff="deEsserFreq"]');
+    const status = op('[data-eq-deesser-status]');
     const wrap = op('[data-eq-response-wrap]');
     const path = kind => op('[data-eq-deesser-' + kind + ']').getAttribute('d');
     const y = (kind, x) => Number(path(kind).match(new RegExp('[ML]' + x + ' ([0-9.]+)'))[1]);
     assert.equal(group.getAttribute('display'), 'none');
-    assert.equal(pill.hidden, true);
-    assert.ok(op('deEsserFreq').disabled);
+    assert.equal(handle.classList.contains('is-active'), false);
+    assert.equal(handle.getAttribute('aria-disabled'), 'false');
+    assert.equal(status.textContent, 'Off');
     assert.equal(op('deEsser-output').textContent, 'Off');
     assert.equal(frames.size, 0);
     change('deEsser', 1);
     assert.equal(group.getAttribute('display'), 'inline');
-    assert.equal(pill.hidden, false);
-    const initialX = Number(marker.getAttribute('x1'));
+    assert.equal(handle.classList.contains('is-active'), true);
+    const initialX = parseFloat(handle.style['--eq-cutoff-x']);
     const shallow = y('max', 620);
     assert.ok(shallow > 80 && shallow < 85);
     assert.ok(Number(path('max').split(' ')[1]) < 58.4);
@@ -1391,12 +1578,13 @@ test('de-esser updates the saved curve, frequency, reset and open-only reduction
     assert.ok(path('fill').startsWith(path('max')));
     assert.ok(path('fill').endsWith(' Z'));
     assert.equal(op('deEsser').getAttribute('aria-valuetext'), '50%');
-    assert.equal(op('deEsserFreq').disabled, false);
-    change('deEsserFreq', 5700);
-    assert.equal(op('deEsserFreq-output').textContent, '5.7 kHz');
+    fire(root, 'wheel', handle, { deltaY: -300, deltaX: 0 });
+    flushEqPersistence();
+    assert.equal(handle.getAttribute('aria-valuetext'), '5.7 kilohertz');
     assert.equal(loadEqState().global.deEsserFreq, 5700);
-    assert.ok(Number(marker.getAttribute('x1')) < initialX);
-    assert.ok(Math.abs(Number(marker.getAttribute('x2')) - 640 * Math.log(5700 / 20) / Math.log(1000)) < 0.01);
+    const x = parseFloat(handle.style['--eq-cutoff-x']);
+    assert.ok(x < initialX);
+    assert.ok(Math.abs(x - 100 * Math.log(5700 / 20) / Math.log(1000)) < 0.01);
     assert.equal(pill.textContent, 'De-Ess 5.7 kHz');
     assert.match(wrap.getAttribute('aria-label'), /de-esser 50% above 5.7 kHz/);
     assert.equal(frames.size, 0);
@@ -1413,14 +1601,24 @@ test('de-esser updates the saved curve, frequency, reset and open-only reduction
       frames.delete(id);
       update();
     };
-    frame(4);
-    assert.equal(op('[data-eq-gr-value]').textContent, '-4.0 dB');
+    frame(4.2);
+    assert.equal(op('[data-eq-gr-value]').textContent, '-4.2 dB');
+    assert.equal(op('[data-eq-gr]').value, 4.2);
+    assert.equal(op('[data-eq-gr]').getAttribute('aria-valuetext'), '-4.2 dB');
     assert.ok(y('live', 620) > 58 && y('live', 620) < y('max', 620));
     assert.ok(path('live-fill').startsWith(path('live')));
     frame(22.75);
     assert.ok(Math.abs(y('live', 500) - y('max', 500)) < 0.02);
+    frame(39);
+    assert.equal(op('[data-eq-gr]').value, 39);
+    assert.match(root.innerHTML, /<meter data-eq-gr min="0" max="40"/);
     frame(50);
     assert.ok(y('live', 500) > y('max', 500));
+    assert.equal(op('[data-eq-gr]').value, 50);
+    assert.equal(op('[data-eq-gr]').max, 50);
+    frame(39);
+    assert.equal(op('[data-eq-gr]').value, 39);
+    assert.equal(op('[data-eq-gr]').max, 50);
     frame(0.04);
     assert.equal(path('live'), '');
     assert.equal(path('live-fill'), '');
@@ -1430,6 +1628,7 @@ test('de-esser updates the saved curve, frequency, reset and open-only reduction
     assert.equal(liveWrites.mock.callCount(), 0);
     frame(5);
     setPlaying(false);
+    assert.equal(op('[data-eq-gr]').max, 40);
     assert.equal(path('live'), '');
     assert.equal(path('live-fill'), '');
     assert.equal(frames.size, 0);
@@ -1443,13 +1642,18 @@ test('de-esser updates the saved curve, frequency, reset and open-only reduction
       bypass.dispatchEvent(new Event('change'));
       assert.equal(frames.size, checked ? 0 : 1);
       assert.equal(group.getAttribute('display'), checked ? 'none' : 'inline');
-      assert.equal(pill.hidden, checked);
+      assert.equal(handle.getAttribute('aria-disabled'), String(checked));
+      assert.equal(handle.tabIndex, checked ? -1 : 0);
+      assert.equal(op('deEsser').disabled, checked);
+      assert.equal(status.textContent, checked ? 'Bypassed' : '50% \u00b7 5.7 kHz');
+      if (checked) assertCrossoverLocked(root, handle);
       assert.equal(wrap.getAttribute('aria-label').includes('de-esser'), !checked);
       assert.equal(path('live') === '', checked);
     }
     change('deEsser', 0);
     assert.equal(group.getAttribute('display'), 'none');
-    assert.equal(pill.hidden, true);
+    assert.equal(handle.classList.contains('is-active'), false);
+    assert.equal(status.textContent, 'Off');
     assert.equal(frames.size, 0);
     assert.equal(path('live'), '');
     action('reset').dispatchEvent(new Event('click'));
@@ -1458,6 +1662,11 @@ test('de-esser updates the saved curve, frequency, reset and open-only reduction
     assert.equal(loadEqState().global.deEsserFreq, 6000);
     change('deEsser', 75);
     root._close();
+    assert.equal(frames.size, 0);
+    const overlay = initEqOverlay();
+    openEqOverlay();
+    assert.equal(frames.size, 1);
+    overlay.destroy();
     assert.equal(frames.size, 0);
   });
 });

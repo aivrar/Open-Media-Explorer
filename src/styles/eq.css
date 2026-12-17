@@ -7,11 +7,23 @@
 .eq-modal {
   --eq-well: color-mix(in srgb, var(--bg) 78%, #000);
   --eq-well-edge: color-mix(in srgb, var(--border-strong) 70%, transparent);
-  --eq-duck: color-mix(in srgb, var(--warm) 62%, var(--text));
+  --eq-duck: #55ec89;
+  --eq-curve: #ffcb55;
   --eq-screen: color-mix(in srgb, var(--bg-elev-2) 65%, var(--bg));
   --eq-glow: color-mix(in srgb, var(--accent) 55%, transparent);
   --eq-tick: color-mix(in srgb, var(--text-mute) 55%, transparent);
   --eq-thumb-h: 14px;
+}
+
+:root[data-theme='light'] .eq-modal {
+  --eq-duck: #08652e;
+  --eq-curve: #915700;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .eq-modal {
+    --eq-duck: #08652e;
+    --eq-curve: #915700;
+  }
 }
 
 /* ---- Toolbar and preset rows: one framed surface ---- */
@@ -127,6 +139,10 @@
 /* ---- Frequency response graph ---- */
 
 .eq-modal .eq-response {
+  container-type: inline-size;
+  --accent: var(--eq-curve);
+  --accent-strong: var(--eq-curve);
+  --eq-glow: color-mix(in srgb, var(--eq-curve) 45%, transparent);
   background: var(--eq-screen);
   box-shadow: inset 0 1px 6px rgba(0, 0, 0, 0.28);
 }
@@ -142,7 +158,7 @@
   stroke: none;
   filter: none;
 }
-/* Draw the EQ line over the De-Ess pill and under the later cutoff handles. */
+/* Keep the response curve above the reduction fills and below the handles. */
 .eq-modal .eq-response-main {
   position: absolute;
   inset: 0;
@@ -160,7 +176,6 @@
 }
 .eq-modal [data-eq-deesser] { pointer-events: none; }
 .eq-modal [data-eq-deesser-zone] { fill: var(--eq-duck); opacity: 0.09; }
-.eq-modal .eq-response [data-eq-deesser-marker] { stroke: var(--eq-duck); stroke-width: 1.5; }
 .eq-modal [data-eq-deesser] path { filter: none; stroke-linejoin: round; }
 .eq-modal [data-eq-deesser] :is([data-eq-deesser-fill], [data-eq-deesser-live-fill]) {
   stroke: none;
@@ -180,46 +195,57 @@
   position: absolute;
   left: 15px;
   transform: translateY(-100%);
-  color: var(--text-mute);
+  color: var(--text-dim);
   font: 9px/10px var(--font-mono);
   pointer-events: none;
 }
-.eq-modal .eq-response > span { right: 15px; }
+.eq-modal .eq-response > span { right: 15px; color: var(--text-dim); }
 
-/* ---- Draggable High-Pass / Low-Pass cutoff handles ---- */
+/* The handles own opposite halves of the graph. Only their non-interactive
+   lines extend into the other half, so coincident cutoffs remain draggable. */
 
 .eq-modal .eq-cutoff {
   position: absolute;
   top: 0;
-  bottom: 0;
+  height: 50%;
+  min-height: 28px;
   left: clamp(7px, var(--eq-cutoff-x, 0%), calc(100% - 7px));
-  width: 22px;
-  transform: translateX(-50%);
-  z-index: 3;
+  width: 28px;
+  margin-left: -14px;
   cursor: ew-resize;
   touch-action: none;
   user-select: none;
 }
-.eq-modal .eq-cutoff.is-locked { cursor: default; opacity: 0.5; }
+.eq-modal .eq-cutoff.is-locked { cursor: default; }
+.eq-modal .eq-cutoff.is-locked :is(.eq-cutoff-thumb, .eq-cutoff-line) { opacity: 0.5; }
 .eq-modal .eq-cutoff:focus-visible { outline: none; }
+.eq-modal .eq-cutoff:focus-visible .eq-cutoff-pill { outline: 2px solid var(--accent); outline-offset: 1px; }
+.eq-modal .eq-cutoff-deesser {
+  top: auto;
+  bottom: 0;
+  --accent: var(--eq-duck);
+  --accent-strong: var(--eq-duck);
+  --eq-glow: color-mix(in srgb, var(--eq-duck) 45%, transparent);
+}
 .eq-modal .eq-cutoff-line {
   position: absolute;
+  z-index: 3;
   top: 0;
-  bottom: 0;
+  bottom: -100%;
   left: 50%;
   width: 2px;
   margin-left: -1px;
-  background: color-mix(in srgb, #fff 36%, transparent);
+  background: color-mix(in srgb, var(--accent) 36%, transparent);
   pointer-events: none;
   transition: background-color 0.12s ease, box-shadow 0.12s ease;
 }
 .eq-modal .eq-cutoff.is-active .eq-cutoff-line {
-  background: rgba(255, 255, 255, 0.85);
-  box-shadow: 0 0 4px rgba(255, 255, 255, 0.35);
+  background: var(--accent);
+  box-shadow: 0 0 4px var(--eq-glow);
 }
 .eq-modal .eq-cutoff:not(.is-locked):hover .eq-cutoff-line,
 .eq-modal .eq-cutoff.is-dragging .eq-cutoff-line {
-  background: #fff;
+  background: var(--accent-strong);
   box-shadow: 0 0 6px var(--eq-glow);
 }
 .eq-modal .eq-cutoff:focus-visible .eq-cutoff-line {
@@ -228,11 +254,13 @@
 }
 .eq-modal .eq-cutoff-thumb {
   position: absolute;
+  z-index: 4;
   top: 0;
   left: 50%;
   width: 13px;
   height: 10px;
   transform: translateX(-50%);
+  transform-origin: 50% 0;
   background: var(--accent);
   clip-path: polygon(0 0, 100% 0, 50% 100%);
   filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.65));
@@ -247,12 +275,26 @@
   filter: drop-shadow(0 0 5px var(--eq-glow));
 }
 .eq-modal .eq-cutoff.is-dragging .eq-cutoff-thumb { transition: none; }
+.eq-modal .eq-cutoff-deesser .eq-cutoff-line {
+  top: 0;
+  bottom: 0;
+}
+.eq-modal .eq-cutoff-deesser:not(.is-active):not(:hover):not(:focus-visible):not(.is-dragging) .eq-cutoff-line {
+  background: transparent;
+}
+.eq-modal .eq-cutoff-deesser .eq-cutoff-thumb {
+  top: auto;
+  bottom: 0;
+  transform-origin: 50% 100%;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
 .eq-modal .eq-cutoff-pill {
   position: absolute;
+  z-index: 4;
   top: 12px;
   padding: 2px 6px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--bg) 88%, #000);
+  background: var(--bg-elev-1);
   border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
   color: var(--accent-strong);
   font: 600 10px/1.2 var(--font-mono);
@@ -262,18 +304,13 @@
   opacity: 0;
   transition: opacity 0.12s ease;
 }
-/* A separate bottom lane clears both top pills even at the same cutoff
-   and the minimum 64px graph height. Keep drag targets accessible. */
+/* Keep the readout to the left of the thumb and clear of the right-hand scale. */
 .eq-modal .eq-deesser-pill {
   top: auto;
   bottom: 4px;
-  right: clamp(4px, calc(100% - var(--eq-deesser-x) + 6px), max(4px, 100% - 14ch - 18px));
-  max-width: calc(100% - 8px);
-  z-index: 2;
-  color: var(--text);
+  right: calc(50% + 10px);
+  color: var(--eq-duck);
   border-color: var(--eq-duck);
-  background: var(--bg-elev-1);
-  opacity: 1;
 }
 .eq-modal .eq-cutoff-hp .eq-cutoff-pill { left: calc(50% + 6px); }
 .eq-modal .eq-cutoff-hp.is-pill-outer .eq-cutoff-pill { left: auto; right: calc(50% + 6px); }
@@ -284,10 +321,16 @@
 .eq-modal .eq-cutoff:not(.is-locked):hover .eq-cutoff-pill,
 .eq-modal .eq-cutoff:focus-visible .eq-cutoff-pill { opacity: 1; }
 
+@container (max-width: 400px) {
+  .eq-modal .eq-response > span { right: 8px; font-size: 8px; }
+}
+
 /* ---- Band faders ---- */
 
+.eq-modal .eq-content { container-type: inline-size; }
 .eq-modal .eq-bands {
   --eq-slider-h: 184px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   margin: 12px 12px 0;
   padding: 10px 6px 8px;
   border-radius: var(--radius);
@@ -300,6 +343,12 @@
   user-select: none;
   transition: background-color 0.12s ease;
 }
+.eq-modal .eq-band.is-deesser {
+  --accent: var(--eq-duck);
+  --accent-strong: var(--eq-duck);
+  --eq-glow: color-mix(in srgb, var(--eq-duck) 40%, transparent);
+}
+.eq-modal .is-deesser > span { color: var(--eq-duck); }
 .eq-modal .eq-band:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
 .eq-modal .eq-band.is-preamp:hover { background: none; }
 .eq-modal .eq-band > output { grid-row: 1; grid-column: 1; }
@@ -362,6 +411,17 @@
   background: linear-gradient(to bottom, #66707c, #2d333b 48%, #1c2026 52%, #3d444e);
 }
 .eq-modal .eq-band-slider:focus-visible { outline-offset: 2px; }
+.eq-modal .is-deesser .eq-band-slider:focus-visible { outline: 2px solid var(--eq-duck); }
+.eq-modal .is-deesser .eq-band-slider::-webkit-slider-thumb {
+  box-sizing: border-box;
+  border: 2px solid var(--eq-duck);
+  background: var(--eq-screen);
+}
+.eq-modal .is-deesser .eq-band-slider::-moz-range-thumb {
+  box-sizing: border-box;
+  border: 2px solid var(--eq-duck);
+  background: var(--eq-screen);
+}
 
 /* The well spans the travel of the thumb's centre. */
 .eq-modal .eq-fader-well {
@@ -372,6 +432,7 @@
   background: var(--eq-well);
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--eq-well-edge);
 }
+.eq-modal .is-deesser .eq-fader-well { box-shadow: 0 0 0 1px var(--text-mute); }
 /* Scale ticks at +12, +6, 0, -6, -12 either side of the well. */
 .eq-modal .eq-fader-well::before {
   content: '';
@@ -520,9 +581,43 @@
 
 /* ---- Narrow and short windows (mirrors base.css) ---- */
 
+@container (max-width: 900px) {
+  .eq-modal .eq-band > .eq-knob { width: min(44px, 100%); height: auto; aspect-ratio: 1; }
+  .eq-modal .eq-band > output {
+    padding: 0;
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+    line-height: 10px;
+  }
+}
+@container (max-width: 640px) {
+  .eq-modal .eq-bands { gap: 0; padding-inline: 2px; }
+  .eq-modal .eq-band > span { font-size: 10px; }
+  .eq-modal .eq-deesser { gap: 4px; padding-inline: 5px; font-size: 11px; }
+  .eq-modal .eq-toolbar { flex-wrap: wrap; }
+}
+@container (max-width: 454px) {
+  .eq-modal .eq-bands { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .eq-modal .eq-deesser { font-size: 10px; gap: 3px; }
+  .eq-modal .eq-deesser [data-eq-deesser-status] { min-width: 0; }
+}
+@container (max-width: 330px) {
+  .eq-modal .eq-deesser {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    font-size: 11px;
+  }
+  .eq-modal .eq-deesser [data-eq-deesser-status] { grid-column: span 2; }
+  .eq-modal .eq-deesser meter { width: 100%; }
+}
 @media (max-width: 720px), (max-height: 620px) {
   .eq-modal .eq-bands { --eq-slider-h: 140px; }
-  .eq-modal .eq-band > .eq-knob { width: 50px; height: 50px; }
+  .eq-modal .eq-band > .eq-knob {
+    width: min(50px, 100%);
+    height: auto;
+    aspect-ratio: 1;
+  }
 }
 @media (max-width: 520px) {
   .eq-modal .eq-widths { gap: 5px; }
@@ -557,6 +652,7 @@
 }
 
 @media (forced-colors: active) {
+  .eq-modal { --eq-duck: Highlight; --eq-screen: Canvas; }
   .eq-modal .eq-deck,
   .eq-modal .eq-bands,
   .eq-modal .eq-width { border: 1px solid CanvasText; box-shadow: none; }
@@ -565,6 +661,8 @@
   .eq-modal select option,
   .eq-modal select optgroup { background-color: Canvas; color: CanvasText; }
   .eq-modal select option:disabled { background-color: Canvas; color: GrayText; }
+  .eq-modal .eq-cutoff { --accent: Highlight; --accent-strong: Highlight; }
+  .eq-modal .eq-cutoff,
   .eq-modal .eq-response svg,
   .eq-modal .eq-knob svg,
   .eq-modal .eq-fader-well,
@@ -581,6 +679,7 @@
   .eq-modal .eq-cutoff-pill { background: Canvas; color: CanvasText; border-color: Highlight; }
   .eq-modal .eq-cutoff:focus-visible .eq-cutoff-line { outline: 2px solid Highlight; box-shadow: none; }
   .eq-modal .eq-fader-well { background: Canvas; box-shadow: 0 0 0 1px CanvasText; }
+  .eq-modal .is-deesser .eq-fader-well { box-shadow: 0 0 0 1px CanvasText; }
   .eq-modal .eq-fader-well::before,
   .eq-modal .eq-fader-zero { background: CanvasText; }
   .eq-modal .eq-fader-well::before { display: none; }

@@ -2,7 +2,7 @@
 
 import {
   cloneEqCurve, eqCurveHasGain, EQ_GAIN_STEP_DB, EQ_MAX_DB, EQ_MAX_Q, EQ_MIN_DB, EQ_MIN_Q,
-  EQ_PREAMP_MAX_DB, EQ_PREAMP_MIN_DB, getEffectiveEq, getEqPreset, hasFavoriteEq, isEqCurveFlat,
+  EQ_PREAMP_MAX_DB, EQ_PREAMP_MIN_DB, getEffectiveEq, getEqPreset, hasFavoriteEq, isEqCurveBypassed, isEqCurveFlat,
   loadEqState, normalizeEqCurve, removeCustomEqPreset, saveEqState, setCustomEqPreset,
   MAX_EQ_PRESET_NAME, roundEqDb, setEqBypassed, setHideBuiltInPresets, setScopedEq,
   setStationEqPreset, uniqueEqPresetName,
@@ -19,7 +19,8 @@ import { addFavorite, emit, getState, isFavorite, removeFavorite, subscribe } fr
 import { ProfileStorageBudgetError } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import {
-  DE_ESSER_MIN_HZ, DE_ESSER_MAX_HZ, EQ_DEFAULT_Q, EQ_HPF_MAX_HZ, EQ_HPF_MIN_HZ, EQ_LPF_MAX_HZ, EQ_LPF_MIN_HZ,
+  DE_ESSER_DEFAULT_HZ, DE_ESSER_MIN_HZ, DE_ESSER_MAX_HZ,
+  EQ_DEFAULT_Q, EQ_HPF_MAX_HZ, EQ_HPF_MIN_HZ, EQ_LPF_MAX_HZ, EQ_LPF_MIN_HZ,
   deEsserHighBand, deEsserSettings, EQ_PASS_SLOPES, normalizeEqPassSlope,
 } from './eq-curve.js';
 
@@ -48,6 +49,8 @@ const DETENT_DEG = 7;
 const KNOB_DRAG_PX = 240;
 const KNOB_Q_WHEEL_DEG = 270 / 40;
 const WHEEL_NOTCH_PX = 100;
+// Full-scale input can produce 39 dB of reduction at maximum strength.
+const GR_METER_MAX_DB = 40;
 const KNOB_HINT = 'Drag up/right or down/left to turn (Shift for fine), scroll, or double-click to reset';
 
 let activeOverlay = null;
@@ -64,6 +67,11 @@ export function formatCutoffHz(hz) {
   }
   return `${value} Hz`;
 }
+
+// Keep 10 Hz fine steps and previously saved integer-Hz settings visible.
+const crossoverKhz = hz => Number.isInteger(hz / 1000) ? (hz / 1000).toFixed(1) : String(hz / 1000);
+const formatCrossover = hz => `${crossoverKhz(hz)} kHz`;
+const crossoverSpeech = hz => `${crossoverKhz(hz)} kilohertz`;
 
 function formatCutoffSpeech(hz) {
   const value = Math.round(Number(hz) || 0);
@@ -84,13 +92,15 @@ export function cutoffRatioFromHz(kind, hz) {
 
 export function cutoffHzFromRatio(kind, ratio) {
   const t = Math.max(0, Math.min(1, Number(ratio) || 0));
+  const hz = GRAPH_MIN_HZ * ((GRAPH_MAX_HZ / GRAPH_MIN_HZ) ** t);
+  if (kind === 'deEsserFreq') {
+    return Math.max(DE_ESSER_MIN_HZ, Math.min(DE_ESSER_MAX_HZ, Math.round(hz / 100) * 100));
+  }
   if (kind === 'highPass') {
     if (t <= CUTOFF_EDGE_SNAP) return 0;
-    const hz = GRAPH_MIN_HZ * ((GRAPH_MAX_HZ / GRAPH_MIN_HZ) ** t);
     return Math.round(Math.max(EQ_HPF_MIN_HZ, Math.min(EQ_HPF_MAX_HZ, hz)));
   }
   if (1 - t <= CUTOFF_EDGE_SNAP) return 0;
-  const hz = GRAPH_MIN_HZ * ((GRAPH_MAX_HZ / GRAPH_MIN_HZ) ** t);
   const rounded = Math.round(hz / 50) * 50;
   return Math.max(EQ_LPF_MIN_HZ, Math.min(EQ_LPF_MAX_HZ, rounded));
 }
@@ -99,6 +109,10 @@ export function stepCutoffHz(kind, currentHz, direction, { fine = false, large =
   const dir = Math.sign(direction);
   if (!dir) return Math.round(Number(currentHz) || 0);
   const hz = Math.round(Number(currentHz) || 0);
+  if (kind === 'deEsserFreq') {
+    const step = large ? 1000 : fine ? 10 : 100;
+    return Math.max(DE_ESSER_MIN_HZ, Math.min(DE_ESSER_MAX_HZ, hz + dir * step));
+  }
   const factor = 2 ** (large ? 0.5 : (fine ? 1 / 24 : 1 / 6));
   if (kind === 'highPass') {
     if (dir > 0) {
@@ -125,6 +139,7 @@ export function stepCutoffHz(kind, currentHz, direction, { fine = false, large =
 }
 
 function controlRange(kind) {
+  if (kind === 'deEsser') return { min: 0, max: 100 };
   if (kind === 'preamp') return { min: EQ_PREAMP_MIN_DB, max: EQ_PREAMP_MAX_DB };
   if (kind === 'q') return { min: EQ_MIN_Q, max: EQ_MAX_Q };
   return { min: EQ_MIN_DB, max: EQ_MAX_DB };
@@ -260,6 +275,13 @@ function buildOverlay() {
   const bands = [
     sliderMarkup('preamp', null, 'Preamp', EQ_PREAMP_MIN_DB, EQ_PREAMP_MAX_DB),
     ...BAND_LABELS.map((label, index) => sliderMarkup('band', index, label, EQ_MIN_DB, EQ_MAX_DB)),
+    `<label class="eq-band is-deesser" data-eq-control title="Reduce harsh S and SH sounds when they get loud">
+      <output data-eq-value="deEsser">Off</output>
+      <i class="eq-fader-well" aria-hidden="true"><i class="eq-fader-fill"></i></i>
+      <input class="eq-band-slider" type="range" min="0" max="100" step="1" value="0"
+        data-kind="deEsser" aria-orientation="vertical" aria-label="De-Esser strength" aria-valuetext="Off" />
+      <span>De-Ess</span>
+    </label>`,
   ].join('');
   const widths = BAND_LABELS.map((label, index) => `<label class="eq-width eq-knob-host" data-eq-control>
     ${knobMarkup()}
@@ -354,10 +376,8 @@ function buildOverlay() {
             <path data-eq-deesser-live-fill />
             <path data-eq-deesser-max />
             <path data-eq-deesser-live />
-            <line data-eq-deesser-marker y1="0" y2="116" />
           </g>
         </svg>
-        <b class="eq-cutoff-pill eq-deesser-pill" data-eq-deesser-pill aria-hidden="true" hidden></b>
         <svg class="eq-response-main" viewBox="0 0 640 116" preserveAspectRatio="none" aria-hidden="true">
           <path class="eq-response-curve" data-eq-response d="M0 58 L640 58" />
         </svg>
@@ -377,24 +397,25 @@ function buildOverlay() {
           <i class="eq-cutoff-thumb" aria-hidden="true"></i>
           <output class="eq-cutoff-pill" data-eq-cutoff-readout="lowPass">Off</output>
         </div>
+        <div class="eq-cutoff eq-cutoff-deesser" data-eq-cutoff="deEsserFreq" role="slider" tabindex="0"
+          aria-orientation="horizontal" aria-label="De-Esser crossover frequency"
+          aria-valuemin="${DE_ESSER_MIN_HZ}" aria-valuemax="${DE_ESSER_MAX_HZ}" aria-valuenow="${DE_ESSER_DEFAULT_HZ}"
+          title="De-Esser crossover: drag, use arrow keys or scroll (Shift for fine), double-click to reset to 6 kHz">
+          <i class="eq-cutoff-line" aria-hidden="true"></i>
+          <i class="eq-cutoff-thumb" aria-hidden="true"></i>
+          <output class="eq-cutoff-pill eq-deesser-pill" data-eq-deesser-pill aria-hidden="true"></output>
+        </div>
         <span>-18</span><span>0 dB</span><span>+18</span>
         ${graphLabelMarkup()}
       </div>
       <div class="eq-bands" aria-label="Equalizer gain controls">${bands}</div>
       <div class="eq-deesser" role="group" aria-label="De-Esser">
-        <label title="Reduce harsh S and SH sounds when they get loud">De-Esser
-          <input type="range" data-kind="deEsser" min="0" max="100" step="1" aria-label="De-Esser strength">
-          <output>Off</output>
-        </label>
-        <label>Freq
-          <input type="range" data-kind="deEsserFreq" min="${DE_ESSER_MIN_HZ}" max="${DE_ESSER_MAX_HZ}"
-            step="1" aria-label="De-Esser crossover frequency">
-          <output>6 kHz</output>
-        </label>
-        <div title="Gain reduction in the high band">GR
-          <meter data-eq-gr min="0" max="24" value="0" aria-label="Gain reduction in decibels"></meter>
-          <span data-eq-gr-value aria-hidden="true">0.0 dB</span>
-        </div>
+        <strong>De-Esser</strong>
+        <span data-eq-deesser-status>Off</span>
+        <span>Gain reduction</span>
+        <meter data-eq-gr min="0" max="${GR_METER_MAX_DB}" value="0" aria-label="Gain reduction in decibels"
+          aria-valuetext="0.0 dB"></meter>
+        <span data-eq-gr-value aria-hidden="true">0.0 dB</span>
       </div>
       <details class="eq-advanced">
         <summary>Advanced</summary>
@@ -441,8 +462,7 @@ function buildOverlay() {
   const duck = {
     group: root.querySelector('[data-eq-deesser]'),
     zone: root.querySelector('[data-eq-deesser-zone]'),
-    marker: root.querySelector('[data-eq-deesser-marker]'),
-    pill: root.querySelector('[data-eq-deesser-pill]'),
+    status: root.querySelector('[data-eq-deesser-status]'),
     max: root.querySelector('[data-eq-deesser-max]'),
     fill: root.querySelector('[data-eq-deesser-fill]'),
     live: root.querySelector('[data-eq-deesser-live]'),
@@ -452,14 +472,22 @@ function buildOverlay() {
   let responseRate;
   const cutoffControls = {
     highPass: {
+      key: 'highPassHz', label: 'High-pass filter', prefix: 'HP', home: 0, end: EQ_HPF_MAX_HZ, reset: 0,
       el: root.querySelector('[data-eq-cutoff="highPass"]'),
       readout: root.querySelector('[data-eq-cutoff-readout="highPass"]'),
       shade: root.querySelector('[data-eq-cutoff-shade="highPass"]'),
     },
     lowPass: {
+      key: 'lowPassHz', label: 'Low-pass filter', prefix: 'LP', home: EQ_LPF_MIN_HZ, end: 0, reset: 0,
       el: root.querySelector('[data-eq-cutoff="lowPass"]'),
       readout: root.querySelector('[data-eq-cutoff-readout="lowPass"]'),
       shade: root.querySelector('[data-eq-cutoff-shade="lowPass"]'),
+    },
+    deEsserFreq: {
+      key: 'deEsserFreq', label: 'De-Esser crossover frequency', prefix: 'De-Ess',
+      home: DE_ESSER_MIN_HZ, end: DE_ESSER_MAX_HZ, reset: DE_ESSER_DEFAULT_HZ,
+      el: root.querySelector('[data-eq-cutoff="deEsserFreq"]'),
+      readout: root.querySelector('[data-eq-deesser-pill]'),
     },
   };
   const content = root.querySelector('.eq-content');
@@ -561,18 +589,14 @@ function buildOverlay() {
     const rate = responseRate;
     const { active, frequency, maxReduction } = deEsserSettings(curve, rate);
     duck.group.setAttribute('display', active ? 'inline' : 'none');
-    duck.pill.hidden = !active;
+    const label = formatCrossover(Math.round(frequency));
+    duck.status.textContent = !curve.deEsser ? 'Off' : curve.bypassed ? 'Bypassed'
+      : active ? `${curve.deEsser}% \u00b7 ${formatCrossover(curve.deEsserFreq)}` : 'Unavailable';
     if (!active) {
       drawLiveReduction(0);
       envelope = null;
       return '';
     }
-    const x = graphX(frequency);
-    const label = formatCutoffHz(frequency);
-    duck.marker.setAttribute('x1', x.toFixed(2));
-    duck.marker.setAttribute('x2', x.toFixed(2));
-    duck.pill.style.setProperty('--eq-deesser-x', (x / 640 * 100).toFixed(3) + '%');
-    duck.pill.textContent = 'De-Ess ' + label;
     // Start near 1% high-band amplitude and stop the tint at the LP handle.
     const start = graphX(frequency / 3);
     const end = curve.lowPassHz ? graphX(curve.lowPassHz) : 640;
@@ -614,24 +638,24 @@ function buildOverlay() {
   }
 
   function renderCutoffs(locked) {
-    for (const kind of ['highPass', 'lowPass']) {
-      const control = cutoffControls[kind];
-      if (!control?.el) continue;
-      const hz = kind === 'highPass' ? curve.highPassHz : curve.lowPassHz;
-      const active = hz > 0;
+    for (const [kind, control] of Object.entries(cutoffControls)) {
+      const crossover = kind === 'deEsserFreq';
+      const disabled = locked || (crossover && isEqCurveBypassed(curve));
+      const hz = curve[control.key];
+      const active = crossover ? curve.deEsser > 0 && !curve.bypassed : hz > 0;
       const ratio = cutoffRatioFromHz(kind, hz);
       control.el.style.setProperty('--eq-cutoff-x', `${(ratio * 100).toFixed(2)}%`);
       control.el.classList.toggle('is-active', active);
-      control.el.classList.toggle('is-locked', locked);
-      control.el.classList.toggle('is-pill-outer', kind === 'highPass' ? hz > 200 : (active && hz < 3000));
-      control.el.setAttribute('aria-valuenow', String(active ? hz : (kind === 'lowPass' ? EQ_LPF_MAX_HZ : 0)));
-      control.el.setAttribute('aria-valuetext', formatCutoffSpeech(hz));
-      control.el.setAttribute('aria-disabled', String(locked));
-      control.el.setAttribute('tabindex', locked ? '-1' : '0');
-      control.el.tabIndex = locked ? -1 : 0;
-      if (control.readout) {
-        control.readout.textContent = active ? `${kind === 'highPass' ? 'HP' : 'LP'} ${formatCutoffHz(hz)}` : 'Off';
-      }
+      control.el.classList.toggle('is-locked', disabled);
+      control.el.classList.toggle('is-pill-outer', kind === 'highPass' ? hz > 200
+        : kind === 'lowPass' && active && hz < 3000);
+      control.el.setAttribute('aria-valuenow', String(hz || (kind === 'lowPass' ? EQ_LPF_MAX_HZ : 0)));
+      const text = crossover ? formatCrossover(hz) : formatCutoffHz(hz);
+      control.el.setAttribute('aria-valuetext', crossover ? crossoverSpeech(hz) : formatCutoffSpeech(hz));
+      control.el.setAttribute('aria-disabled', String(disabled));
+      control.el.setAttribute('tabindex', disabled ? '-1' : '0');
+      control.el.tabIndex = disabled ? -1 : 0;
+      control.readout.textContent = hz ? `${control.prefix} ${text}` : 'Off';
       if (control.shade) {
         if (kind === 'highPass') {
           control.shade.setAttribute('x', '0');
@@ -708,12 +732,18 @@ function buildOverlay() {
   const meter = root.querySelector('[data-eq-gr]');
   const reductionText = root.querySelector('[data-eq-gr-value]');
   let meterFrame = null;
+  let meterMax = GR_METER_MAX_DB;
 
   function paintReduction(db) {
     drawLiveReduction(db);
+    if (db > meterMax) {
+      // Hold the expanded range until the meter stops so the bar stays comparable.
+      meterMax = Math.ceil(db / 10) * 10;
+      meter.max = meterMax;
+    }
+    if (meter.value !== db) meter.value = db;
     const text = (db >= 0.05 ? '-' : '') + db.toFixed(1) + ' dB';
     if (text === reductionText.textContent) return;
-    meter.value = Math.min(24, db);
     meter.setAttribute('aria-valuetext', text);
     reductionText.textContent = text;
   }
@@ -733,6 +763,7 @@ function buildOverlay() {
       if (meterFrame !== null) window.cancelAnimationFrame(meterFrame);
       meterFrame = null;
       paintReduction(0);
+      if (meterMax !== GR_METER_MAX_DB) meter.max = meterMax = GR_METER_MAX_DB;
     }
   }
 
@@ -763,20 +794,11 @@ function buildOverlay() {
     }
     for (const slider of root.querySelectorAll('input[data-kind]')) {
       const { kind, index } = slider.dataset;
-      if (kind === 'deEsser' || kind === 'deEsserFreq') {
-        const frequency = kind === 'deEsserFreq';
-        const text = frequency ? (curve.deEsserFreq / 1000) + ' kHz'
-          : curve.deEsser ? curve.deEsser + '%' : 'Off';
-        slider.value = String(curve[kind]);
-        slider.disabled = locked || (frequency && !curve.deEsser);
-        slider.setAttribute('aria-valuetext', text);
-        slider.closest('label').querySelector('output').textContent = text;
-        continue;
-      }
-      const value = kind === 'preamp' ? curve.preamp : (kind === 'q' ? curve.q[index] : curve.bands[index]);
+      const value = controlValue(slider);
       slider.value = String(value);
-      slider.disabled = locked;
-      const text = kind === 'q' ? Number(value.toFixed(2)).toString() : displayDb(value);
+      slider.disabled = locked || (kind === 'deEsser' && isEqCurveBypassed(curve));
+      const text = kind === 'deEsser' ? (value ? value + '%' : 'Off')
+        : kind === 'q' ? Number(value.toFixed(2)).toString() : displayDb(value);
       slider.setAttribute('aria-valuetext', text.replace('dB', 'decibels'));
       const host = slider.closest('label');
       host.querySelector('output').textContent = text;
@@ -791,7 +813,10 @@ function buildOverlay() {
   function paintControl(host, kind, index, value, dragAngle) {
     const set = (name, next) => host.style.setProperty(name, next);
     const origin = controlDefault(kind, index);
-    if (kind === 'band') {
+    if (kind === 'deEsser') {
+      set('--eq-fill-top', `${100 - value}%`);
+      set('--eq-fill-height', `${value}%`);
+    } else if (kind === 'band') {
       const span = EQ_MAX_DB - EQ_MIN_DB;
       set('--eq-fill-top', `${((EQ_MAX_DB - Math.max(value, 0)) / span * 100).toFixed(2)}%`);
       set('--eq-fill-height', `${(Math.abs(value) / span * 100).toFixed(2)}%`);
@@ -885,6 +910,7 @@ function buildOverlay() {
   }
 
   function refreshFromStorage() {
+    endDrag(null, false);
     const eq = loadEqState();
     curve = savedCurve(eq);
     if (editKey) {
@@ -944,7 +970,7 @@ function buildOverlay() {
 
   function controlValue(slider) {
     const { kind, index } = slider.dataset;
-    if (kind === 'preamp') return curve.preamp;
+    if (kind === 'preamp' || kind === 'deEsser') return curve[kind];
     return (kind === 'q' ? curve.q : curve.bands)[Number(index)];
   }
 
@@ -953,7 +979,7 @@ function buildOverlay() {
     const { min, max } = controlRange(kind);
     const clamped = Math.max(min, Math.min(max, value));
     // Knob turns arrive pre-rounded; a Q reset keeps its exact default.
-    const next = kind === 'q' ? clamped : roundEqDb(clamped);
+    const next = kind === 'q' || kind === 'deEsser' ? clamped : roundEqDb(clamped);
     if (Math.abs(next - controlValue(slider)) < 1e-9) return false;
     slider.value = String(next);
     applySlider(slider);
@@ -966,20 +992,20 @@ function buildOverlay() {
 
   function cutoffKind(element) {
     if (!element) return '';
-    const raw = element.dataset?.eqCutoff || element.getAttribute?.('data-eq-cutoff');
-    if (raw === 'highPass' || raw === 'lowPass') return raw;
-    if (element === cutoffControls.highPass.el) return 'highPass';
-    if (element === cutoffControls.lowPass.el) return 'lowPass';
-    return '';
+    const kind = element.dataset?.eqCutoff;
+    return Object.hasOwn(cutoffControls, kind) ? kind : '';
+  }
+
+  function cutoffLocked(kind) {
+    return (kind === 'deEsserFreq' && isEqCurveBypassed(curve)) || isLocked();
   }
 
   function applyCutoff(kind, hz) {
-    if (isLocked()) return false;
-    const currentHz = kind === 'highPass' ? curve.highPassHz : curve.lowPassHz;
+    if (cutoffLocked(kind)) return false;
+    const { key } = cutoffControls[kind];
     const next = curveAfterEqInput(curve, { kind, gain: hz });
     if (!editKey && customEqPresetKey(next.presetId)) next.presetId = 'manual';
-    const appliedHz = kind === 'highPass' ? next.highPassHz : next.lowPassHz;
-    if (appliedHz === currentHz) return false;
+    if (next[key] === curve[key]) return false;
     preview(next);
     return true;
   }
@@ -1006,10 +1032,10 @@ function buildOverlay() {
     const cutoffEl = event.target?.closest?.('[data-eq-cutoff]');
     const cutoff = cutoffKind(cutoffEl);
     if (cutoff) {
-      if (isLocked()) return;
+      if (cutoffLocked(cutoff)) return;
       event.preventDefault();
-      const label = cutoff === 'highPass' ? 'High-pass filter' : 'Low-pass filter';
-      if (applyCutoff(cutoff, 0)) {
+      const { label, reset } = cutoffControls[cutoff];
+      if (applyCutoff(cutoff, reset)) {
         persistNow();
         announce(`${label} reset.`);
       }
@@ -1030,7 +1056,7 @@ function buildOverlay() {
     const cutoffEl = event.target?.closest?.('[data-eq-cutoff]');
     const cutoff = cutoffKind(cutoffEl);
     if (cutoff) {
-      if (isLocked()) return;
+      if (cutoffLocked(cutoff)) return;
       event.preventDefault();
       if (wheel.slider !== cutoffEl) Object.assign(wheel, { slider: cutoffEl, px: 0 });
       const unit = event.deltaMode === 1 ? WHEEL_NOTCH_PX / 3 : (event.deltaMode === 2 ? WHEEL_NOTCH_PX * 3 : 1);
@@ -1039,9 +1065,10 @@ function buildOverlay() {
       if (!notches) return;
       wheel.px -= notches * WHEEL_NOTCH_PX;
       const dir = Math.sign(notches);
-      let nextHz = cutoff === 'highPass' ? curve.highPassHz : curve.lowPassHz;
+      let nextHz = curve[cutoffControls[cutoff].key];
+      const fine = cutoff !== 'deEsserFreq' || event.shiftKey;
       for (let step = 0; step < Math.abs(notches); step++) {
-        nextHz = stepCutoffHz(cutoff, nextHz, dir, { fine: true });
+        nextHz = stepCutoffHz(cutoff, nextHz, dir, { fine });
       }
       applyCutoff(cutoff, nextHz);
       return;
@@ -1061,16 +1088,16 @@ function buildOverlay() {
     // Follow the big Tuner dial: positive delta (wheel down) turns clockwise / up.
     setControl(slider, kind === 'q'
       ? eqKnobValue('q', eqKnobAngle('q', value) + notches * KNOB_Q_WHEEL_DEG)
-      : value + notches * EQ_GAIN_STEP_DB);
+      : value + notches * (kind === 'deEsser' ? 1 : EQ_GAIN_STEP_DB));
   }, { passive: false });
 
   root.addEventListener('keydown', (event) => {
     const cutoffEl = event.target?.closest?.('[data-eq-cutoff]');
     if (!cutoffEl) return;
     const kind = cutoffKind(cutoffEl);
-    if (!kind || isLocked()) return;
-    const currentHz = kind === 'highPass' ? curve.highPassHz : curve.lowPassHz;
-    const label = kind === 'highPass' ? 'High-pass filter' : 'Low-pass filter';
+    if (!kind || cutoffLocked(kind)) return;
+    const { key, label, home, end, reset } = cutoffControls[kind];
+    const currentHz = curve[key];
     let nextHz = null;
     if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
       nextHz = stepCutoffHz(kind, currentHz, 1, { fine: event.shiftKey });
@@ -1081,16 +1108,17 @@ function buildOverlay() {
     } else if (event.key === 'PageDown') {
       nextHz = stepCutoffHz(kind, currentHz, -1, { large: true });
     } else if (event.key === 'Home') {
-      nextHz = kind === 'highPass' ? 0 : EQ_LPF_MIN_HZ;
+      nextHz = home;
     } else if (event.key === 'End') {
-      nextHz = kind === 'highPass' ? EQ_HPF_MAX_HZ : 0;
+      nextHz = end;
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
-      nextHz = 0;
+      nextHz = reset;
     }
     if (nextHz === null) return;
     event.preventDefault();
     if (applyCutoff(kind, nextHz)) {
-      announce(`${label} ${formatCutoffSpeech(nextHz)}.`);
+      const value = kind === 'deEsserFreq' ? crossoverSpeech(nextHz) : formatCutoffSpeech(nextHz);
+      announce(`${label} ${value}.`);
     }
   });
 
@@ -1100,12 +1128,15 @@ function buildOverlay() {
     const cutoffEl = event.target?.closest?.('[data-eq-cutoff]');
     const cutoff = cutoffKind(cutoffEl);
     if (cutoff) {
-      if (event.button !== 0 || drag || cutoffDrag || isLocked()) return;
+      if (event.button !== 0 || drag || cutoffDrag || cutoffLocked(cutoff)) return;
       event.preventDefault();
       cutoffEl.setPointerCapture?.(event.pointerId);
       cutoffEl.focus?.({ preventScroll: true });
       cutoffEl.classList.add('is-dragging');
-      cutoffDrag = { kind: cutoff, id: event.pointerId, el: cutoffEl };
+      const bounds = cutoffEl.getBoundingClientRect?.();
+      const anchor = cutoff === 'deEsserFreq' && bounds?.width && Number.isFinite(event.clientX)
+        ? { x: event.clientX, center: bounds.left + bounds.width / 2, hz: curve.deEsserFreq } : null;
+      cutoffDrag = { kind: cutoff, id: event.pointerId, el: cutoffEl, anchor };
       return;
     }
     const knob = event.target?.closest?.('[data-eq-knob]');
@@ -1130,12 +1161,14 @@ function buildOverlay() {
   });
   root.addEventListener('pointermove', (event) => {
     if (cutoffDrag?.id === event.pointerId) {
-      if (isLocked()) return;
       const rect = responseWrap.getBoundingClientRect?.();
-      if (!rect || !(rect.width > 0)) return;
-      const x = Number.isFinite(event.clientX) ? event.clientX : rect.left;
-      const ratio = (x - rect.left) / rect.width;
-      applyCutoff(cutoffDrag.kind, cutoffHzFromRatio(cutoffDrag.kind, ratio));
+      if (!rect || !(rect.width > 0) || !Number.isFinite(event.clientX)) return;
+      const { kind, anchor } = cutoffDrag;
+      const x = anchor ? anchor.center + event.clientX - anchor.x : event.clientX;
+      const width = responseWrap.clientWidth || rect.width;
+      const ratio = (x - rect.left - (responseWrap.clientLeft || 0)) / width;
+      const hz = anchor && event.clientX === anchor.x ? anchor.hz : cutoffHzFromRatio(kind, ratio);
+      applyCutoff(kind, hz);
       return;
     }
     if (drag?.id !== event.pointerId || drag.slider.disabled) return;
@@ -1162,13 +1195,13 @@ function buildOverlay() {
     // The preamp stores half-dB steps. Draw the continuous turn during a drag.
     paintControl(drag.host, kind, index, controlValue(drag.slider), turn);
   });
-  function endDrag(event) {
+  function endDrag(event, saveCutoff = true) {
     if (cutoffDrag && (!event || cutoffDrag.id === event.pointerId)) {
       const { el, id } = cutoffDrag;
       cutoffDrag = null;
       el.classList.remove('is-dragging');
       if (el.hasPointerCapture?.(id)) el.releasePointerCapture(id);
-      persistNow();
+      if (saveCutoff) persistNow();
     }
     if (!drag || (event && drag.id !== event.pointerId)) return;
     const { knob, host, slider, id } = drag;
@@ -1391,6 +1424,7 @@ function buildOverlay() {
   function close(force = false) {
     if (disposed) return;
     if (!persistNow() && !force) return;
+    endDrag(null, false);
     if (item()) {
       const eq = loadEqState();
       applyPreview(savedCurve(eq), eq);

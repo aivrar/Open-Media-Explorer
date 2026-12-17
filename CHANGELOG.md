@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.68 - 2026-12-16
+
+Equalizer De-Esser UX redesign moving crossover frequency directly onto the EQ frequency map as a draggable inverted green bottom triangle, adding a matching vertical **De-Ess** strength fader beside the 10 EQ bands, removing the horizontal `Freq` slider, and spelling out **Gain reduction** in full on the meter strip (Discussion #9).
+
+### Redesigned Equalizer De-Esser Controls (Discussion #9)
+- **Draggable on-graph crossover handle & vertical `De-Ess` fader (`src/lib/eq-overlay.js`, `src/styles/eq.css`, `src/styles/base.css`, `tests/eq-overlay.test.js`):** Replaced the horizontal `De-Esser` and `Freq` sliders with a draggable green bottom-triangle crossover handle on `.eq-response` (`4.0-10.0 kHz`, independent hit zones from top yellow `LP` handle even at identical frequencies, wheel/Shift/keyboard/double-click reset, smooth pointer capture release) and a matching vertical green-filled **De-Ess** strength fader in the 12-column `.eq-bands` rack (reflowing cleanly on narrow viewports). Spelled out **Gain reduction** in full on the bottom bar with live De-Esser status and an expanded-headroom `40 dB` baseline meter, verified across 216 dark/light browser layout checks and 32 coincident-frequency drags.
+
 ## 0.2.67 - 2026-12-16
 
 Media Pack UX/completeness and Equalizer visual-feedback release expanding placeholder coverage to all withheld public-host Favorites, locking the Export dialog while running, replacing technical export/import summaries with a color-coded checklist (Issue #10), and adding a live LR4 De-Esser influence visual aid to the Equalizer frequency graph (Discussion #9).

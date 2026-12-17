@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.68 (2026-12-16)
+
+**Equalizer De-Esser On-Graph Handle, Vertical Strength Fader & Full Gain Reduction Bar (Discussion #9):**
+Replaced the horizontal De-Esser `Freq` and strength sliders with a draggable inverted green triangle crossover handle at the bottom of the EQ frequency graph (`4.0-10.0 kHz`, independent of the top yellow `LP` handle even at identical frequencies) and a matching vertical green-filled **De-Ess** strength fader beside the `16k` band in the 12-column fader rack, leaving a clean bottom strip with live De-Esser status and the full spelled-out **Gain reduction** meter.
+[Release notes](../RELEASE_NOTES_0.2.68.md)
+
 ## v0.2.67 (2026-12-16)
 
 **Media Pack Placeholders, Locked Export & Checklist Summary (Issue #10) + EQ De-Esser Frequency Map Visual Aid (Discussion #9):**
