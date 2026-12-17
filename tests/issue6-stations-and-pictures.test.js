@@ -99,18 +99,18 @@ test('A: a starred station saved as TV is named in the status line, not silently
   const settings = normalizeSettings({});
   assert.equal(favoriteStations(favorites, { band: 'radio', settings }).length, 2);
   assert.deepEqual(favoriteStationCaption(2, favorites, { band: 'radio', settings }), {
-    text: '2 favorite stations · 2 more in TV',
-    title: '2 favorite stations · 2 more saved as TV (switch to TV to see them)',
+    text: '2 favorite stations \u00b7 2 more in TV',
+    title: '2 favorite stations \u00b7 2 more saved as TV (switch to TV to see them)',
   });
   assert.deepEqual(favoriteStationCaption(2, favorites, { band: 'tv', settings }), {
-    text: '2 favorite channels · 2 more in Radio',
-    title: '2 favorite channels · 2 more saved as radio (switch to Radio to see them)',
+    text: '2 favorite channels \u00b7 2 more in Radio',
+    title: '2 favorite channels \u00b7 2 more saved as radio (switch to Radio to see them)',
   });
   assert.deepEqual(favoriteStationCaption(1, [station(1)], { band: 'radio', settings }), {
     text: '1 favorite station', title: '1 favorite station',
   });
   assert.equal(favoriteStationCaption(0, [station(1, { type: 'tv' })], { band: 'radio', settings }).title,
-    '0 favorite stations · 1 more saved as TV (switch to TV to see it)');
+    '0 favorite stations \u00b7 1 more saved as TV (switch to TV to see it)');
 });
 
 test('A: the import result says how many channels took the "Add as" type', () => {
@@ -424,7 +424,7 @@ test('G: "Remove all favorites" asks with the count and the backup hint, and not
     const no = removeAllFavoritesAsked({ confirmImpl: (text) => { asked.push(text); return false; } });
     assert.deepEqual(no, { removed: 0, cancelled: true, message: 'Nothing was removed.' });
     assert.equal(state.favorites.length, 42);
-    assert.deepEqual(asked, ['Remove all 42 favorites? This cannot be undone. To keep a copy, first use Back up my data in Settings > Storage.']);
+    assert.deepEqual(asked, ['Remove all 42 favorites? Removed Favorites keeps up to 100 entries. To keep a copy, first use Back up my data in Settings > Storage.']);
     values.set('worldmedia.eq.v1', JSON.stringify({ favorites: { 'playlist:0001': {}, keep: {} } }));
     const yes = removeAllFavoritesAsked({ confirmImpl: () => true });
     assert.deepEqual(yes, { removed: 42, message: 'All 42 favorites were removed.' });

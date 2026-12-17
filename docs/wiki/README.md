@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.70. Learn to install the app, browse ten public sources,
+It covers version 0.2.71. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.70
+## New in 0.2.16 to 0.2.71
+
+- **Persistent Removed Favorites Log & Uniform Floating Video Dock (v0.2.71):**
+  Recover accidentally removed Favorites anytime via the searchable **Removed**
+  history dialog (with custom logo thumbnails, original category pills, and
+  one-click **Restore** of names, categories, EQ, and stream URLs), and move
+  the floating video cleanly across **Bottom-Left / Bottom-Center /
+  Bottom-Right** at identical sizes with no sidebar shift or dark backdrop.
 
 - **Fullscreen Freeze Fix, Auto-Dockable Video Panel & EQ UX Polish (v0.2.70):**
   Fixes WebView2/MPV fullscreen freezing and disappearing video with clickable

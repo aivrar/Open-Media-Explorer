@@ -89,10 +89,12 @@ test('Library shell exposes local collection controls without triggering provide
     assert.equal(ui.personalControls.style.display, 'flex');
     assert.equal(ui.playlistActions.style.display, 'none');
     assert.equal(ui.personalControls.classList.contains('is-playlists'), false);
-    const [addUrl, titles, removeAll, exportGroup] = ui.favoritesActions.children;
+    const [addUrl, titles, removed, removeAll, exportGroup] = ui.favoritesActions.children;
     assert.equal(addUrl.textContent, '+ Add URL');
     assert.equal(addUrl.getAttribute('aria-haspopup'), 'dialog');
     assert.equal(titles, ui.favoriteTitles);
+    assert.equal(removed.textContent, 'Removed');
+    assert.equal(removed.getAttribute('aria-haspopup'), 'dialog');
     assert.equal(removeAll, ui.favoritesRemoveAll);
     assert.equal(exportGroup.children[0].getAttribute('aria-label'), 'Export format');
     assert.equal(exportGroup.children[1], ui.favoritesExport);

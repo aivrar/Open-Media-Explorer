@@ -37,6 +37,94 @@ def serve(route):
 
 @unittest.skipUnless(EDGE and sync_playwright, 'requires Microsoft Edge and Playwright')
 class ExportLayoutTest(unittest.TestCase):
+    def test_removed_favorites_toolbar_and_keyboard(self):
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(executable_path=str(EDGE), headless=True)
+            page = browser.new_page()
+            page.set_default_timeout(5000)
+            page.route('**/*', serve)
+            page.goto('http://export.test/')
+            page.evaluate("""async () => {
+                const { buildShell } = await import('/modes/library/shell.js');
+                const { selectSource } = await import('/modes/library/sidebar.js');
+                const state = await import('/lib/state.js');
+                const { syncFavoritesActions } = await import('/modes/library/personal-controls.js');
+                state.subscribe('removed-favorites-change', syncFavoritesActions);
+                state.addFavorites(Array.from({ length: 100 }, (_, i) => ({
+                    id: 'radio:' + i, source: 'radio', type: 'radio',
+                    title: i === 0 ? '<img data-test="literal-markup">' + 'W'.repeat(240) : 'Station ' + i
+                })));
+                const groups = await import('/lib/favorite-groups.js');
+                groups.addFavoriteToGroup('radio:0', groups.createFavoriteGroup('News' + 'W'.repeat(30)).group.id);
+                state.removeAllFavorites();
+                document.querySelector('main').append(buildShell());
+                selectSource('favorites');
+            }""")
+            trigger = page.locator('.favorites-removed')
+            self.assertEqual(trigger.inner_text(), 'Removed (100)')
+            dialog = page.get_by_role('dialog', name='Removed Favorites')
+            for width, height in [(1920, 1080), (1440, 900), (1280, 860), (980, 660), (640, 480), (420, 640)]:
+                page.set_viewport_size({'width': width, 'height': height})
+                self.assertTrue(trigger.evaluate('el => el.parentNode.scrollWidth <= el.parentNode.clientWidth'))
+                self.assertTrue(trigger.evaluate("""el => {
+                    const width = el.offsetWidth;
+                    const text = el.textContent;
+                    el.textContent = 'Removed';
+                    const stable = el.offsetWidth === width;
+                    el.textContent = text;
+                    return stable;
+                }"""))
+                trigger.press('Enter')
+                search = dialog.get_by_role('searchbox')
+                self.assertTrue(search.evaluate('el => el === document.activeElement'))
+                self.assertTrue(dialog.evaluate('el => el.scrollWidth <= el.clientWidth'))
+                row = dialog.get_by_role('listitem').first
+                search.fill('literal-markup')
+                self.assertEqual(dialog.get_by_role('listitem').count(), 1)
+                self.assertEqual(row.locator('img').count(), 0)
+                self.assertTrue(row.evaluate('el => el.scrollWidth <= el.clientWidth'))
+                search.fill('News')
+                self.assertEqual(dialog.get_by_role('listitem').count(), 1)
+                search.fill('Station 91')
+                self.assertEqual(dialog.get_by_role('listitem').count(), 1)
+                page.keyboard.press('Escape')
+                dialog.wait_for(state='detached')
+                self.assertTrue(trigger.evaluate('el => el === document.activeElement'))
+            trigger.press('Enter')
+            for theme in ('dark', 'light'):
+                page.evaluate('t => document.documentElement.dataset.theme = t', theme)
+                ratios = dialog.evaluate(r"""panel => {
+                    const lum = color => {
+                        const rgb = color.match(/[\d.]+/g).slice(0, 3).map(x => x / 255);
+                        const linear = rgb.map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4);
+                        return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2];
+                    };
+                    const surface = getComputedStyle(panel).backgroundColor;
+                    return [...panel.querySelectorAll('h2, input, li:first-child strong, li:first-child time, li:first-child b')]
+                        .map(el => {
+                            const style = getComputedStyle(el);
+                            const a = lum(style.color);
+                            const b = lum(style.backgroundColor === 'rgba(0, 0, 0, 0)' ? surface : style.backgroundColor);
+                            return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+                        });
+                }""")
+                self.assertGreaterEqual(min(ratios), 4.5, (theme, ratios))
+            dialog.get_by_role('searchbox').fill('Station 91')
+            page.keyboard.press('Tab')
+            self.assertEqual(page.evaluate("document.activeElement.getAttribute('aria-label')"), 'Restore Station 91')
+            page.keyboard.press('Enter')
+            self.assertEqual(trigger.inner_text(), 'Removed (99)')
+            dialog.get_by_role('searchbox').fill('')
+            page.once('dialog', lambda prompt: prompt.dismiss())
+            dialog.get_by_role('button', name='Clear log').click()
+            self.assertEqual(trigger.inner_text(), 'Removed (99)')
+            page.once('dialog', lambda prompt: prompt.accept())
+            dialog.get_by_role('button', name='Clear log').click()
+            self.assertEqual(trigger.inner_text(), 'Removed')
+            dialog.get_by_role('button', name='Close').click()
+            dialog.wait_for(state='detached')
+            browser.close()
+
     def test_status_changes_leave_every_control_in_place(self):
         with ExitStack() as stack:
             try:

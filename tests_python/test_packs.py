@@ -58,6 +58,22 @@ class PackTests(BackupTestCase):
     def load(self, raw):
         return packs.import_pack(raw, self.store, self.images)
 
+    def test_removed_favorites_and_their_addresses_never_enter_a_pack(self):
+        private = 'https://history.example/live?token=removed-only-token'
+        history = [{'item': {'id': 'tv:removed', 'title': 'History only', 'stream_url': private},
+                    'streamEdit': {'main': private, 'backups': [private], 'notes': {private: 'History note'}},
+                    'removedAt': 123}]
+        save_profile_transfer({'worldmedia.favorites.v1': json.dumps([self.row]),
+                               'worldmedia.removedfavorites.v1': json.dumps(history)}, self.paths)
+        for include_tokens in (False, True):
+            result = self.export(include_tokens=include_tokens)
+            self.assertEqual(result['summary']['favorites'], 1)
+            with zipfile.ZipFile(result['path']) as out:
+                for member in out.namelist():
+                    raw = out.read(member)
+                    for marker in (b'removedfavorites', b'History only', b'History note', b'removed-only-token'):
+                        self.assertNotIn(marker, raw)
+
     def test_private_transfer_round_trip_and_default_reporting(self):
         # Exercise an exact regression sample locally without committing its credential.
         token = os.environ.get('OME_TEST_PACK_TOKEN', 'testOnlyAccessToken1')

@@ -117,6 +117,24 @@ class BackupContentsTests(BackupTestCase):
         restored = json.loads((self.state / "profile-preferences.json").read_text())["values"]
         self.assertEqual(json.loads(restored[key])["computerFavoritesOrder"], order)
 
+    def test_removed_favorites_round_trip_without_exporting_as_active_stations(self) -> None:
+        key = "worldmedia.removedfavorites.v1"
+        entries = [{"item": {"id": "tv:1", "title": "Cinemax", "stream_url": "https://tv.example.org/live"},
+                    "groupNames": ["News"], "removedAt": 1700000000000}]
+        local = {"item": {"id": "computer:local", "stream_url": r"C:\Music\private.mp4"}, "removedAt": 1700000000001}
+        save_profile_transfer({"worldmedia.favorites.v1": "[]", key: json.dumps([local, *entries, None])}, self.paths)
+        extra_file = self.state / "profile-preferences-extra.json"
+        self.assertEqual(json.loads(json.loads(extra_file.read_text())["values"][key]), entries)
+        extra_file.write_text(json.dumps({"version": 1, "values": {key: json.dumps([local, *entries])}}))
+        _, archive = self.backup()
+        extra = json.loads(self.text(archive, DATA + "profile-preferences-extra.json"))["values"]
+        self.assertNotIn("favorites-tv.m3u8", archive.namelist())
+        self.assertEqual(json.loads(extra[key]), entries)
+        self.assertNotIn("private.mp4", extra[key])
+        save_profile_transfer({"worldmedia.favorites.v1": "[]", **extra}, self.paths)
+        restored = json.loads((self.state / "profile-preferences-extra.json").read_text())["values"]
+        self.assertEqual(json.loads(restored[key]), entries)
+
     def test_picture_settings_go_only_in_extra_profile_and_are_backed_up(self) -> None:
         key = "worldmedia.picture.v1"
         picture = json.dumps({"main": {"brightness": 115}, "channels": {"tv:one": {"fit": "zoom-125"}}})

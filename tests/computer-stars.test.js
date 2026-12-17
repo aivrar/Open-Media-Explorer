@@ -10,6 +10,8 @@ import { moveFavoritesToNewIds } from '../src/lib/favorite-migration.js';
 import { renameFavorite } from '../src/lib/favorite-rename.js';
 import { getPersistenceWarnings, clearPersistenceFailure } from '../src/lib/persistence-notice.js';
 import { captureProfileStorage, saveProfileHandoff } from '../src/lib/profile-transfer.js';
+import { COMPUTER_REMOVED_FAVORITES_KEY, REMOVED_FAVORITES_KEY } from '../src/lib/profile-storage.js';
+import { removedFavorites, restoreRemovedEntries } from '../src/lib/removed-favorites.js';
 import {
   addFavorite, addFavorites, getState, initState, isFavorite, loadComputerStars,
   moveFavorite, removeAllFavorites, removeFavorite, removeFavorites, STORAGE_KEYS, subscribe,
@@ -53,6 +55,35 @@ function fixture(t, records) {
   return { data, server, storage };
 }
 
+test('Computer history waits for disk confirmation and keeps refused restores retryable', async t => {
+  const { server, storage } = fixture(t, [record(1), record(2), record(3)]);
+  await initState();
+  await loadComputerStars();
+  const star = 'computer:' + id(2);
+  const group = createFavoriteGroup('Saved tracks').group;
+  assignFavoriteToGroup(star, group.id);
+  server.failWrite = () => 422;
+  removeFavorite(star);
+  await idle();
+  assert.deepEqual(removedFavorites(), []);
+  server.failWrite = () => false;
+  removeFavorite(star);
+  assert.deepEqual(removedFavorites(), []);
+  await idle();
+  const entry = removedFavorites()[0];
+  assert.equal(entry.item.id, star);
+  assert.deepEqual(entry.groupNames, ['Saved tracks']);
+  assert.equal(captureProfileStorage(storage)[REMOVED_FAVORITES_KEY], undefined);
+  server.failWrite = () => 422;
+  assert.equal((await restoreRemovedEntries([entry])).failed, true);
+  assert.equal(removedFavorites()[0].item.id, star);
+  server.failWrite = () => false;
+  assert.equal((await restoreRemovedEntries([entry])).restored, 1);
+  assert.equal(isFavorite(star), true);
+  assert.deepEqual(removedFavorites(), []);
+  assert.deepEqual(getState().settings.computerFavoritesOrder, [3, 2, 1].map(n => 'computer:' + id(n)));
+});
+
 test('local stars load, batch by 2,000, roll back failed writes and stay out of portable saves', async (t) => {
   const { server, data, storage } = fixture(t, [record(1, 30), record(2, 10)]);
   storage.setItem(STORAGE_KEYS.favorites, JSON.stringify([radio]));
@@ -93,6 +124,7 @@ test('local stars load, batch by 2,000, roll back failed writes and stay out of 
   assert.equal(isFavorite(batch[0].id), false);
   await idle();
   assert.deepEqual(server.requests.slice(-2).map(({ remove }) => remove.length), [2_000, 500]);
+  assert.equal(JSON.parse(data.get(COMPUTER_REMOVED_FAVORITES_KEY)).length, 100);
   assert.equal(changed.mock.callCount(), 2);
   const single = item(3);
   server.failWrite = () => 422;
@@ -122,7 +154,10 @@ test('local stars load, batch by 2,000, roll back failed writes and stay out of 
   assert.equal(moveFavoritesToNewIds(new Map([[radio.id, moved]]), storage).moved, 1);
   await idle();
   assert.equal(server.stars.has(id(3)), true);
-  assert.equal([...data.entries()].filter(([k]) => k !== COMPUTER_FAVORITE_GROUPS_KEY).some(([, raw]) => raw.includes('computer:')), false);
+  const localKeys = new Set([COMPUTER_FAVORITE_GROUPS_KEY, COMPUTER_REMOVED_FAVORITES_KEY]);
+  assert.ok(!JSON.parse(data.get(COMPUTER_REMOVED_FAVORITES_KEY)).some(entry => entry.item.id === existing));
+  assert.equal(data.has(REMOVED_FAVORITES_KEY), false);
+  assert.equal([...data.entries()].filter(([k]) => !localKeys.has(k)).some(([, raw]) => raw.includes('computer:')), false);
   assert.deepEqual(JSON.parse(data.get(STORAGE_KEYS.favorites)).map(({ id }) => id), [moved.id, 'radio:second']);
 
   const previousSource = view.activeSource;

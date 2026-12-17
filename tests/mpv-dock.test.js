@@ -166,6 +166,34 @@ test('embedded MPV dock and native surface', async t => {
     assert.doesNotMatch(css, /is-mpv \.video-veil\s*\{[^}]*display:\s*none/);
   });
 
+  await t.test('left, center and right preserve native dimensions, rounding and control cutouts', () => {
+    const style = window.getComputedStyle;
+    window.getComputedStyle = node => node === dock ? { borderWidth: '2px', borderRadius: '12px' } : style(node);
+    const rect = dock.getBoundingClientRect;
+    const previous = dock.dataset.dockPosition;
+    for (const width of [320, 480]) {
+      for (const position of ['bottom-left', 'bottom-center', 'bottom-right']) {
+        dock.dataset.dockPosition = position;
+        const left = position === 'bottom-left' ? 16 : position === 'bottom-right' ? 1184 - width : (1200 - width) / 2;
+        const height = (width - 4) * 9 / 16;
+        dock.getBoundingClientRect = () => ({ left, top: 300, width, height: height + 4 });
+        video.getBoundingClientRect = () => ({ left: left + 2, top: 302, width: width - 4, height });
+        dock.querySelectorAll = () => [0, 1, 2, 3].map(i => ({ getBoundingClientRect() {
+          const right = left + width - 2 - 32 * i;
+          return { top: 302, left: right - 32, right, width: 32, height: 32 };
+        } }));
+        assert.deepEqual(player.readMpvStageBounds(), {
+          ...video.getBoundingClientRect(), visible: true, corner_radius: 10, controls_w: 128, controls_h: 32,
+          dpr: 1, viewport_w: 1200, viewport_h: 800,
+        });
+      }
+    }
+    dock.dataset.dockPosition = previous;
+    delete dock.querySelectorAll;
+    dock.getBoundingClientRect = video.getBoundingClientRect = rect;
+    window.getComputedStyle = style;
+  });
+
   await t.test('inset fractional borders once, preserving the controls and fullscreen edges', async () => {
     const original = window.getComputedStyle;
     const style = { borderWidth: '1.5px', borderTopLeftRadius: '12px' };

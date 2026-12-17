@@ -184,7 +184,7 @@ def _read_state_file(path: Path, limit: int) -> bytes | None:
 
 
 def _profile_copy(raw: bytes) -> tuple[bytes, dict[str, str], bool]:
-    """The profile file for the ZIP, its values, and whether anything was removed."""
+    """The profile file for the ZIP, its values, and whether jobs were removed."""
 
     try:
         document = json.loads(raw.decode("utf-8"))
@@ -197,12 +197,12 @@ def _profile_copy(raw: bytes) -> tuple[bytes, dict[str, str], bool]:
             code="BACKUP_STATE_UNREADABLE", status=409,
         ) from error
     kept = {key: value for key, value in values.items() if key not in STRIPPED_PROFILE_KEYS}
-    if len(kept) == len(values) and set(document) == {"version", "values"}:
+    if kept == document["values"] and set(document) == {"version", "values"}:
         return raw, kept, False
     # Same layout the app writes (worldmedia_runtime._atomic_write_json).
     rewritten = json.dumps({"version": PROFILE_TRANSFER_VERSION, "values": kept},
                            separators=(",", ":")) + "\n"
-    return rewritten.encode("utf-8"), kept, True
+    return rewritten.encode("utf-8"), kept, len(kept) != len(values)
 
 
 def _extra_profile_copy(raw: bytes) -> tuple[bytes, dict[str, str]] | None:

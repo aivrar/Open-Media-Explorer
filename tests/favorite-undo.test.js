@@ -10,6 +10,7 @@ import {
 import { favoriteNamesSnapshot } from '../src/lib/favorite-names.js';
 import { renameFavorite } from '../src/lib/favorite-rename.js';
 import { loadEqState, persistFavoriteEq, saveEqState } from '../src/lib/eq-store.js';
+import { removedFavorites } from '../src/lib/removed-favorites.js';
 import { FakeElement } from './helpers/fake-dom.js';
 import { createFavoriteUndoManager, initFavoriteUndoToast } from '../src/lib/favorite-undo.js';
 
@@ -61,6 +62,7 @@ test('undoing a removed IPTV favorite restores its exact order, category, custom
       assert.equal(shown.length, 1);
       assert.equal(shown[0].label, 'Removed "My Beta Channel" from Favorites');
       assert.equal(manager.hasPending(), true);
+      assert.equal(removedFavorites()[0].customName, 'My Beta Channel');
 
       // Click Undo: restores exact position (index 1), category, custom name, and station EQ preset!
       const res = manager.undo();
@@ -73,6 +75,7 @@ test('undoing a removed IPTV favorite restores its exact order, category, custom
       assert.equal(loadEqState().assignments[ch2.id], 'rock');
       assert.equal(hiddenCount, 1);
       assert.equal(manager.hasPending(), false);
+      assert.deepEqual(removedFavorites(), []);
 
       // Also verify per-item EQ curve restore for on-demand favorites.
       const doc = { id: 'nasa:doc1', title: 'Moon Walk', source: 'nasa', type: 'video', stream_url: 'https://nasa.gov/m.mp4' };

@@ -2662,9 +2662,7 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
   const { innerWidth: viewport_w, innerHeight: viewport_h } = window;
   const full = globalThis.document?.fullscreenElement;
   const fullscreen = Boolean(dock && full === dock);
-  const dockPosition = dock?.dataset?.dockPosition;
   const narrowDetail = mode === 'library' && viewport_w > 0 && viewport_w <= 980
-    && (dockPosition == null || dockPosition === 'bottom-right')
     && globalThis.document?.querySelector?.('.library-root.has-detail .detail-panel:not([hidden])');
   // A toast, menu or detail pane behind the fullscreen top layer cannot
   // obscure it. Conversely an unrelated fullscreen stage owns the screen.

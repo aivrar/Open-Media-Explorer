@@ -30,6 +30,7 @@ PROFILE_TRANSFER_KEYS = frozenset({
     "worldmedia.settings-extra.v1",
     "worldmedia.picture.v1",
     "worldmedia.stationimageowners.v1",  # Legacy station picture assignments
+    "worldmedia.removedfavorites.v1",  # Recent portable favorite removal snapshots
     "worldmedia.favgroups.v1",  # Favorites categories (src/lib/favorite-groups.js)
     "worldmedia.favnames.v1",  # The user's names for favorites (src/lib/favorite-names.js)
     "worldmedia.ownstream.v1",  # Stations kept on their own stream (src/lib/stream-verify.js)
@@ -63,6 +64,7 @@ PROFILE_TRANSFER_COPY_KEYS = frozenset({
 })
 PROFILE_TRANSFER_COPY_FILENAME = "profile-preferences-extra-copy.json"
 FAVORITES_KEY = "worldmedia.favorites.v1"
+REMOVED_FAVORITES_KEY = "worldmedia.removedfavorites.v1"
 FAVORITE_NAMES_KEY = "worldmedia.favnames.v1"
 # Write order for the two profile files. A page sends its own random id and a
 # number that only goes up with every profile write (request headers, so the
@@ -225,6 +227,33 @@ def save_server_port(port: object, paths: RuntimePaths | None = None) -> int:
     return normalized
 
 
+def _portable_removed_favorites(raw: str) -> str | None:
+    try:
+        entries = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(entries, list):
+        return None
+    newest = {}
+    for entry in entries:
+        item = entry.get("item") if isinstance(entry, dict) else None
+        key = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(key, str) or not key.strip() or key.startswith("computer:"):
+            continue
+        removed_at = entry.get("removedAt")
+        if type(removed_at) not in (int, float) or not -8.64e15 <= removed_at <= 8.64e15:
+            continue
+        if key not in newest or removed_at > newest[key]["removedAt"]:
+            newest[key] = entry
+    if not newest:
+        return None
+    kept = sorted(newest.values(), key=lambda entry: entry["removedAt"], reverse=True)[:100]
+    try:
+        return json.dumps(kept, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    except (ValueError, RecursionError):
+        return None
+
+
 def normalize_profile_transfer_values(value: object) -> dict[str, str]:
     """Validate a bounded, explicit set of browser preferences for port moves."""
 
@@ -237,7 +266,20 @@ def normalize_profile_transfer_values(value: object) -> dict[str, str]:
             raise ValueError("Profile preferences contain an unsupported key.")
         if not isinstance(entry, str):
             raise ValueError("Profile preference values must be strings.")
-        size = len(entry.encode("utf-8"))
+        try:
+            size = len(entry.encode("utf-8"))
+        except UnicodeEncodeError:
+            if key == REMOVED_FAVORITES_KEY:
+                continue
+            raise
+        if key == REMOVED_FAVORITES_KEY:
+            entry = _portable_removed_favorites(entry) if size <= PROFILE_TRANSFER_MAX_BYTES else None
+            if entry is None:
+                continue
+            try:
+                size = len(entry.encode("utf-8"))
+            except UnicodeEncodeError:
+                continue
         if size > PROFILE_TRANSFER_MAX_BYTES:
             raise ValueError("A profile preference value is too large.")
         total += size

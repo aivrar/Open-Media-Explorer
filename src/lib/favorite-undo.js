@@ -1,15 +1,12 @@
 /**
  * Lightweight Undo toast for favorite removals.
  *
- * Captures category assignments and custom names before `favorites-change`
- * prunes them, so clicking Undo puts a removed favorite back in its exact
- * order with its categories, custom name, and per-station EQ intact.
+ * Shares the removal snapshot and restore path with Removed Favorites.
+ * The toast keeps the whole last batch even when it exceeds the log limit.
  */
 
-import { isFavorite, restoreFavoriteEntries, subscribe } from './state.js';
-import { addFavoriteToGroup, favoriteGroupsSnapshot } from './favorite-groups.js';
-import { favoriteNamesSnapshot } from './favorite-names.js';
-import { renameFavorite } from './favorite-rename.js';
+import { isFavorite, subscribe } from './state.js';
+import { restoreRemovedEntries } from './removed-favorites.js';
 
 export const FAVORITE_UNDO_TIMEOUT_MS = 8000;
 
@@ -19,8 +16,7 @@ export function createFavoriteUndoManager({
   onHide = () => {},
   onError = null,
 } = {}) {
-  let stagedMeta = new Map();
-  let pending = null; // { entries, meta }
+  let pending = null;
   let timer = 0;
   let paused = false;
   let restoring = false;
@@ -61,39 +57,31 @@ export function createFavoriteUndoManager({
   }
 
   function undo() {
-    if (!pending) return { restored: 0, failed: false };
-    const { entries, meta } = pending;
+    if (!pending || restoring) return { restored: 0, failed: false };
+    const entries = pending;
     clearTimer();
     restoring = true;
-    let result;
-    try {
-      result = restoreFavoriteEntries(entries);
-    } finally {
+    const finish = result => {
       restoring = false;
-    }
-    if (result.failed) {
-      const msg = 'Could not restore favorites. Click Undo to retry.';
-      if (typeof onError === 'function') onError(msg);
-      else onShow({ label: msg, count: entries.length, error: true });
-      scheduleAutoHide();
+      if (pending !== entries) return result;
+      if (result.failed || result.leftOut || result.incomplete) {
+        const msg = result.failed ? 'Could not restore favorites. Click Undo to retry.'
+          : result.leftOut ? 'Favorites is full. Free space and click Undo to retry.'
+          : 'Restored with some settings or categories missing.';
+        if (typeof onError === 'function') onError(msg);
+        else onShow({ label: msg, count: entries.length, error: true });
+        scheduleAutoHide();
+      } else dismiss();
       return result;
-    }
-    for (const entry of entries) {
-      const id = entry?.item?.id;
-      if (!id || !isFavorite(id)) continue;
-      const saved = meta.get(id);
-      if (!saved) continue;
-      for (const groupId of saved.groups) addFavoriteToGroup(id, groupId);
-      if (saved.customName) renameFavorite(id, saved.customName);
-    }
-    dismiss();
-    return result;
+    };
+    const result = restoreRemovedEntries(entries);
+    return result instanceof Promise ? result.then(finish, () => finish({ restored: 0, failed: true })) : finish(result);
   }
 
-  function formatLabel(entries, meta) {
+  function formatLabel(entries) {
     if (entries.length === 1) {
       const item = entries[0]?.item;
-      const custom = item?.id ? meta.get(item.id)?.customName : '';
+      const custom = entries[0]?.customName;
       const rawTitle = String(custom || item?.title || 'Favorite').trim();
       const title = rawTitle.length > 48 ? `${rawTitle.slice(0, 47)}\u2026` : rawTitle;
       return `Removed "${title}" from Favorites`;
@@ -101,47 +89,27 @@ export function createFavoriteUndoManager({
     return `Removed ${entries.length} favorites`;
   }
 
-  const offBefore = subscribe('favorites-before-remove', ({ entries } = {}) => {
-    stagedMeta = new Map();
-    if (!Array.isArray(entries) || entries.length === 0) return;
-    const groupsSnap = favoriteGroupsSnapshot();
-    const namesSnap = favoriteNamesSnapshot();
-    for (const entry of entries) {
-      const id = entry?.item?.id;
-      if (!id) continue;
-      stagedMeta.set(id, {
-        groups: [...groupsSnap.groupsOf(id)],
-        customName: namesSnap.names.get(id) || '',
-      });
-    }
-  });
-
   const offRemoved = subscribe('favorites-removed', ({ entries } = {}) => {
     if (!Array.isArray(entries) || entries.length === 0) return;
-    const meta = stagedMeta;
-    stagedMeta = new Map();
     clearTimer();
     paused = false;
-    pending = { entries, meta };
-    onShow({ label: formatLabel(entries, meta), count: entries.length });
+    pending = entries;
+    onShow({ label: formatLabel(entries), count: entries.length });
     scheduleAutoHide();
   });
 
   const offCleared = subscribe('favorites-cleared', () => {
-    stagedMeta = new Map();
     dismiss();
   });
 
   const offChange = subscribe('favorites-change', () => {
     if (!pending || restoring) return;
-    const stillMissing = pending.entries.some((entry) => entry?.item?.id && !isFavorite(entry.item.id));
+    const stillMissing = pending.some((entry) => entry?.item?.id && !isFavorite(entry.item.id));
     if (!stillMissing) dismiss();
   });
 
   function destroy() {
     dismiss();
-    stagedMeta = new Map();
-    offBefore();
     offRemoved();
     offCleared();
     offChange();

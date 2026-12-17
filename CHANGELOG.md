@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.71 - 2026-12-17
+
+Floating video dock polish and Favorites recovery release keeping all 3 floating dock positions uniform in size without resizing the sidebar or showing a dark backdrop (Issue #10), and adding a persistent, searchable **Removed Favorites** log with custom artwork thumbnails, original category pills, and one-click restore (Discussion #9).
+
+### Floating Video Dock Polish & Persistent Removed Favorites Log
+- **Uniform floating video dock & dark backdrop fix (Issue #10 - `src/styles/library.css`, `src/styles/base.css`, `src/lib/player.js`):** Removed the left-sidebar resize and width-shrink rules for `bottom-left` so **Bottom-Left**, **Bottom-Center**, and **Bottom-Right** render at identical Normal and Large dimensions without modifying the 220 px sidebar, replaced dark `margin-bottom` cutouts with internal scroll padding, and cleared stray MPV shadow and HTML5 video backgrounds while keeping native MPV rounding and corner cutouts intact.
+- **Persistent Removed Favorites log (Discussion #9 - `src/lib/removed-favorites.js`, `src/modes/library/removed-favorites-dialog.js`, `src/lib/favorite-undo.js`, `src/lib/state.js`, `src/lib/profile-storage.js`, `src/modes/library/personal-controls.js`, `worldmedia_runtime.py`, `worldmedia_backup.py`):** Added a 100-entry persistent recovery log and **Removed** toolbar button capturing removed Favorites across all removal paths with custom artwork, custom names, original category pills, timestamps, order, EQ settings, and stream/backup edits; supports live search, one-click **Restore**, filtered **Restore all**, confirmed **Clear log**, automatic pruning on re-star/Undo, and sanitized profile backup round-tripping while keeping Media Packs clean.
+
 ## 0.2.70 - 2026-12-17
 
 Reliability and ergonomics release fixing the fullscreen freeze and disappearing video bug (Issue #10), adding right-click EQ bypass toggle, fixing Undo toast layering over modals, clarifying the Equalizer header controls, and adding 3-position auto-docking for the floating video panel (Discussion #9).

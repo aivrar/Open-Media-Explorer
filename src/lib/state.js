@@ -70,7 +70,8 @@ import { DEFAULT_PROCESSOR_USE, normalizeProcessorLimit, normalizeProcessorUse }
 import { clearStreamVerifications } from './stream-verify.js';
 import { clearDidNotPlay, clearDidNotPlayCache } from './did-not-play.js';
 import {
-  EXTRA_SETTINGS_STORAGE_KEY, PICTURE_STORAGE_KEY, STATION_IMAGE_OWNERS_KEY,
+  COMPUTER_REMOVED_FAVORITES_KEY, EXTRA_SETTINGS_STORAGE_KEY, PICTURE_STORAGE_KEY,
+  REMOVED_FAVORITES_KEY, STATION_IMAGE_OWNERS_KEY,
   checkProfileStorageBudget, isComputerFavoriteId, portableProfileValue,
 } from './profile-storage.js';
 import { ART_DEFAULTS, normalizeArtSettings } from './now-playing-art.js';
@@ -627,6 +628,7 @@ function setLocalStarsStatus(status) {
 }
 
 export const getComputerStarsStatus = () => localStarsStatus;
+export const isComputerStarConfirmed = (id) => confirmedStars.has(id);
 
 function moveStarRecords(stars, moves) {
   for (const [from, to] of moves) {
@@ -757,7 +759,7 @@ function changeLocalStars(add, remove, { metadataUpdate = false } = {}) {
       for (const item of items) delete item._extra.computer.pendingStar;
     }
   };
-  queueStarWork(async () => {
+  return queueStarWork(async () => {
     const saved = await writeStarBatches(job, settle);
     pendingStars.shift();
     settle('add', job.add);
@@ -779,6 +781,8 @@ function changeLocalStars(add, remove, { metadataUpdate = false } = {}) {
     publishLocalStars({ notify: !saved });
     if (saved) clearPersistenceFailure('computer-stars');
     else reportPersistenceFailure('computer-stars', 'The star could not be saved.');
+    emit('computer-stars-settled');
+    return saved;
   });
 }
 
@@ -872,7 +876,7 @@ export function addFavorites(items, options = {}) {
   }
 }
 
-function applyFavoriteAdds(items, { allOrNothing = false }) {
+function applyFavoriteAdds(items, { allOrNothing = false, onLocalWrite } = {}) {
   const { fresh, already, refused, leftOut } = planFavoriteAdds(items);
   const result = { added: 0, already, refused, leftOut, failed: false };
   if (fresh.length === 0 || (allOrNothing && (refused || leftOut))) return result;
@@ -884,7 +888,10 @@ function applyFavoriteAdds(items, { allOrNothing = false }) {
   const curveIds = portable.filter((item) => !isEqStation(item)).map((item) => item.id);
   const eq = curveIds.length ? addFavoritesEq(loadEqState(), curveIds) : null;
   if (portable.length && !persistFavorites(next)) return { ...result, failed: true };
-  if (local.length) changeLocalStars(local, []);
+  if (local.length) {
+    const write = changeLocalStars(local, []);
+    onLocalWrite?.(write);
+  }
   state.favorites = local.length
     ? [...next.filter((item) => !isLocalFileFavorite(item)), ...local, ...next.filter(isLocalFileFavorite)]
     : next;
@@ -914,13 +921,10 @@ export function removeFavorites(itemIds) {
   }
 }
 
-function applyFavoriteRemovals(itemIds) {
-  const ids = new Set(itemIds.filter(isFavorite));
-  if (!ids.size) return true;
-  const local = [...ids].filter(isComputerFavoriteId);
-  const portable = [...ids].filter((id) => !isComputerFavoriteId(id));
-  const eqSnapshot = portable.length ? loadEqState() : null;
-  const streamDoc = portable.length ? stationStreamDocument() : null;
+function captureFavoriteRemovals(ids, hasPortable) {
+  const eqSnapshot = hasPortable ? loadEqState() : null;
+  const streamDoc = hasPortable ? stationStreamDocument() : null;
+  const portable = state.favorites.filter(item => !isLocalFileFavorite(item));
   let portableIndex = 0;
   const removedEntries = [];
   for (const item of state.favorites) {
@@ -933,20 +937,25 @@ function applyFavoriteRemovals(itemIds) {
     const eqAssignment = !isLocal && eqSnapshot?.assignments && Object.hasOwn(eqSnapshot.assignments, item.id)
       ? eqSnapshot.assignments[item.id]
       : '';
-    const rawStreamEdit = !isLocal && streamDoc?.edits?.get(item.id);
-    const streamEdit = rawStreamEdit
-      ? {
-        main: rawStreamEdit.main || '',
-        backups: Array.isArray(rawStreamEdit.backups) ? [...rawStreamEdit.backups] : null,
-      }
-      : null;
-    removedEntries.push({ item, index, eqCurve, eqAssignment, streamEdit });
+    const streamEdit = streamDoc?.edits.get(item.id) || null;
+    const beforeId = !isLocal ? portable[index - 1]?.id : undefined;
+    const afterId = !isLocal ? portable[index + 1]?.id : undefined;
+    removedEntries.push({ item, index, beforeId, afterId, eqCurve, eqAssignment, streamEdit });
   }
-  if (removedEntries.length) emit('favorites-before-remove', { entries: removedEntries });
+  emit('favorites-before-remove', { entries: removedEntries });
+  return removedEntries;
+}
+
+function applyFavoriteRemovals(itemIds) {
+  const ids = new Set(itemIds.filter(isFavorite));
+  if (!ids.size) return true;
+  const local = [...ids].filter(isComputerFavoriteId);
+  const portable = [...ids].filter((id) => !isComputerFavoriteId(id));
   for (const itemId of portable) emit('eq-before-scope-change', { itemId, scope: 'global' });
+  const removedEntries = captureFavoriteRemovals(ids, portable.length > 0);
   const next = state.favorites.filter((item) => !ids.has(item.id));
   if (portable.length && !persistFavorites(next)) return false;
-  if (local.length) changeLocalStars([], local);
+  const localWrite = local.length ? changeLocalStars([], local) : null;
   state.favorites = next;
   if (portable.length === 1) deleteFavoriteEq(portable[0]);
   else if (portable.length) {
@@ -956,14 +965,14 @@ function applyFavoriteRemovals(itemIds) {
   }
   if (portable.length) removeUnusedStationStreams(portable);
   emit('favorites-change', state.favorites);
-  if (removedEntries.length) emit('favorites-removed', { entries: removedEntries });
+  if (removedEntries.length) emit('favorites-removed', { entries: removedEntries, localWrite });
   const itemId = state.currentItem?.id;
   if (ids.has(itemId) && !isComputerFavoriteId(itemId)) emit('eq-scope-change', { itemId, scope: 'global' });
   return true;
 }
 
 /** Restore favorites captured by `favorites-removed` back into their prior order, EQ curves, and custom stream addresses. */
-export function restoreFavoriteEntries(entries) {
+export function restoreFavoriteEntries(entries, { onLocalWrite } = {}) {
   if (!Array.isArray(entries) || entries.length === 0) return { restored: 0, failed: false };
   if (changingFavoriteBatch) return { restored: 0, failed: true };
   changingFavoriteBatch = true;
@@ -981,6 +990,8 @@ export function restoreFavoriteEntries(entries) {
         freshPortable.push({
           item: normalized,
           index: Number.isInteger(entry?.index) && entry.index >= 0 ? entry.index : 0,
+          beforeId: entry?.beforeId,
+          afterId: entry?.afterId,
           eqCurve: entry?.eqCurve || null,
           eqAssignment: typeof entry?.eqAssignment === 'string' ? entry.eqAssignment : '',
           streamEdit: entry?.streamEdit && typeof entry.streamEdit === 'object' ? entry.streamEdit : null,
@@ -995,17 +1006,21 @@ export function restoreFavoriteEntries(entries) {
       for (const { item } of freshPortable) emit('eq-before-scope-change', { itemId: item.id, scope: 'favorite' });
       const portableList = state.favorites.filter((item) => !isLocalFileFavorite(item));
       const localList = state.favorites.filter(isLocalFileFavorite);
-      const ordered = [...freshPortable].sort((a, b) => a.index - b.index);
-      for (const { item, index } of ordered) {
-        const at = Math.max(0, Math.min(portableList.length, index));
+      // Replay removals newest first. Each batch was captured in increasing
+      // index order, but earlier batches used a different list of positions.
+      for (const { item, index, beforeId, afterId } of freshPortable) {
+        const after = portableList.findIndex(candidate => candidate.id === afterId);
+        const before = portableList.findIndex(candidate => candidate.id === beforeId);
+        const at = after !== -1 ? after : before !== -1 ? before + 1 : Math.min(portableList.length, index);
         portableList.splice(at, 0, item);
       }
       const next = [...portableList, ...localList];
       if (!persistFavorites(next)) return { restored: 0, failed: true };
       state.favorites = next;
+      emit('favorites-restored');
       const eq = loadEqState();
       let eqChanged = false;
-      for (const { item, eqCurve, eqAssignment } of ordered) {
+      for (const { item, eqCurve, eqAssignment } of freshPortable) {
         if (eqCurve) {
           Object.defineProperty(eq.favorites, item.id, {
             value: structuredClone(eqCurve),
@@ -1026,17 +1041,13 @@ export function restoreFavoriteEntries(entries) {
         }
       }
       if (eqChanged) saveEqState(eq, undefined, () => { eqFailed = true; });
-      const withStreams = ordered.filter(({ streamEdit }) => streamEdit && (streamEdit.main || streamEdit.backups));
+      const withStreams = freshPortable.filter(({ streamEdit }) => streamEdit && (streamEdit.main || streamEdit.backups || streamEdit.notes));
       if (withStreams.length > 0) {
         const doc = stationStreamDocument();
-        if (!doc.locked) {
+        if (doc.locked) streamsFailed = true;
+        else {
           const edits = new Map(doc.edits);
-          for (const { item, streamEdit } of withStreams) {
-            edits.set(item.id, Object.freeze({
-              main: streamEdit.main || '',
-              backups: Array.isArray(streamEdit.backups) ? Object.freeze([...streamEdit.backups]) : null,
-            }));
-          }
+          for (const { item, streamEdit } of withStreams) edits.set(item.id, streamEdit);
           try {
             writeStationStreamEdits(edits);
             scheduleProfileHandoff();
@@ -1046,20 +1057,25 @@ export function restoreFavoriteEntries(entries) {
           }
         }
       }
-      restored += ordered.length;
+      restored += freshPortable.length;
       emit('favorites-change', state.favorites);
       const currentId = state.currentItem?.id;
-      if (ordered.some(({ item }) => item.id === currentId)) {
+      if (freshPortable.some(({ item }) => item.id === currentId)) {
         emit('eq-scope-change', { itemId: currentId, scope: 'favorite' });
       }
     }
     let localFailed = false;
     if (freshLocal.length > 0) {
       if (localStarsStatus !== 'loaded') {
-        void withComputerStars(() => addFavorites(freshLocal));
+        const write = withComputerStars(() => {
+          let completion;
+          addFavorites(freshLocal, { onLocalWrite: value => { completion = value; } });
+          return completion || false;
+        });
+        onLocalWrite?.(write);
         restored += freshLocal.length;
       } else {
-        const res = applyFavoriteAdds(freshLocal, {});
+        const res = applyFavoriteAdds(freshLocal, { onLocalWrite });
         restored += res.added || 0;
         if (res.failed) localFailed = true;
       }
@@ -1095,9 +1111,11 @@ export function removeAllFavorites() {
 }
 
 function applyRemoveAllFavorites(removed) {
+  const portable = removed.filter(item => !isLocalFileFavorite(item)).map(item => item.id);
   const currentId = state.currentItem?.id;
   const playingFavorite = !isComputerFavoriteId(currentId) && isFavorite(currentId);
   if (playingFavorite) emit('eq-before-scope-change', { itemId: currentId, scope: 'global' });
+  const entries = captureFavoriteRemovals(new Set(removed.map(item => item.id)), true);
   const eq = loadEqState();
   const curves = { ...eq.favorites };
   let hadCurves = false;
@@ -1127,11 +1145,12 @@ function applyRemoveAllFavorites(removed) {
     return { removed: 0, failed: restoreFailed ? 'curves' : 'nothing' };
   }
   const local = removed.filter(isLocalFileFavorite);
-  if (local.length) changeLocalStars([], local.map((item) => item.id));
+  const localWrite = local.length ? changeLocalStars([], local.map((item) => item.id)) : null;
   state.favorites = [];
-  removeUnusedStationStreams(removed.filter((item) => !isLocalFileFavorite(item)).map((item) => item.id));
+  removeUnusedStationStreams(portable);
   emit('favorites-cleared');
   emit('favorites-change', state.favorites);
+  emit('favorites-removed', { entries, localWrite });
   if (playingFavorite) emit('eq-scope-change', { itemId: currentId, scope: 'global' });
   return { removed: removed.length, failed: '' };
 }
@@ -1735,6 +1754,8 @@ export function clearCache() {
     localStorage.removeItem(STORAGE_KEYS.jobs);
     localStorage.removeItem(STORAGE_KEYS.favoriteGroups);
     localStorage.removeItem('worldmedia.computer.favgroups.v1');
+    localStorage.removeItem(REMOVED_FAVORITES_KEY);
+    localStorage.removeItem(COMPUTER_REMOVED_FAVORITES_KEY);
     localStorage.removeItem(STORAGE_KEYS.favoriteNames);
     clearStreamLookups();
     clearStreamVerifications();
@@ -1751,6 +1772,7 @@ export function clearCache() {
   emit('part-resume-cleared');
   emit('picture-settings-cleared');
   emit('favorites-cleared');
+  emit('profile-cleared');
   cancelScheduledProfileHandoff();
   // The song log and starred songs are kept apart from the profile (see
   // song-log.js, starred-songs.js); they are cleared with it, here and in the

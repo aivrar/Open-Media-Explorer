@@ -67,7 +67,7 @@ test('video size is a saved setting that only accepts normal or large', () => {
 
 test('the floating video scales with the window and has a size button', async () => {
   const css = await read('src/styles/base.css');
-  assert.match(css, /--video-w: min\(32vw, clamp\(320px, calc\(100vw \/ 6\), 640px\)\);/);
+  assert.match(css, /--video-w: min\(calc\(100vw - 32px\), clamp\(320px, calc\(100vw \/ 6\), 640px\)\);/);
   assert.match(css, /#app\.video-large \{\s*--video-w: min\(calc\(100vw - 32px\), clamp\(480px, 40vw, 1400px\)\);/);
   assert.match(css, /\.video-dock \{[^}]*width: var\(--video-w\);/);
   // The button must disappear with the video, and the video must not be
@@ -104,11 +104,9 @@ test('a visible video leaves room in the other tabs even in fullscreen', async (
   // instead of being cut off at the top edge of the video frame.
   assert.match(computer, /\.computer-root \{[^}]*--computer-clearance: max\(var\(--video-clearance\), var\(--computer-dock-clearance, 0px\)\);\s*padding: 16px 20px 12px;/);
   assert.match(computer, /\.computer-viewport:not\(\.computer-artist-albums\) \{[^}]*padding-bottom: var\(--computer-clearance\);/);
-  // The wide scrollport ends at the dock's top edge, keeping all its content clear.
+  // The wide scrollport extends behind the dock and scrolls its last row clear.
   assert.match(library, /\.detail-panel \{[^}]*overflow-y: auto;\s*padding: 18px;/);
-  assert.match(library,
-    /@media \(width > 980px\) \{\s*#app\.has-video \.library-root \{\s*--detail-dock-height: calc\(var\(--video-height, 0px\) \+ var\(--video-gap\)\);\s*\}\s*\.detail-panel \{\s*margin-bottom: max\(var\(--video-clearance\), var\(--detail-dock-height, 0px\)\);\s*padding-block: 0;/);
-  assert.match(library, /\.detail-panel::before,\s*\.detail-panel::after \{\s*content: '';\s*flex: 0 0 4px;/);
+  assert.match(library, /\.detail-panel \{\s*margin-bottom: 0;[^}]*padding-bottom: calc\(18px \+ var\(--detail-clearance\)\)/);
   // Fullscreen video measurements leave the dock's windowed height in place.
   assert.match(player, /if \(\(document\.fullscreenElement && document\.fullscreenElement !== document\.documentElement\) \|\| !app\) return;\s*const height = entry\.borderBoxSize\[0\]\.blockSize;/);
   assert.match(about, /\.about-root \{[^}]*overflow-y: auto;/);

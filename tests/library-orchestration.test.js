@@ -1420,7 +1420,7 @@ test('Library styles share card dimensions with the estimate and end the side pa
   assert.match(css, /aspect-ratio: var\(--card-thumb-ratio\)/);
   assert.match(css, /contain-intrinsic-block-size: auto calc\(var\(--card-thumb-size\) \+ 2 \* var\(--card-thumb-margin\)\)/);
   assert.match(css, /--detail-dock-height: calc\(var\(--video-height, 0px\) \+ var\(--video-gap\)\)/);
-  assert.match(css, /\.detail-panel \{\s*margin-bottom: max\(var\(--video-clearance\), var\(--detail-dock-height, 0px\)\)/);
+  assert.match(css, /\.detail-panel \{\s*margin-bottom: 0;\s*--detail-clearance: max\(var\(--video-clearance\), var\(--detail-dock-height, 0px\)\)/);
 });
 
 test('a smaller or missing video cannot clamp the Library scroll at the bottom', () => {
@@ -1655,7 +1655,7 @@ test('a single-source search with no results shows the empty page while browse p
     assert.equal(sentinel().text, '0 search results loaded');
     assert.equal(ui.searchCount.hidden, false);
     assert.equal(ui.searchCount.textContent, '0 search results');
-    assert.equal(summary(), 'Collecting 0 · Waiting 0 · Done 1', 'a finished search counts as done');
+    assert.equal(summary(), 'Collecting 0 \u00b7 Waiting 0 \u00b7 Done 1', 'a finished search counts as done');
   });
 });
 
@@ -1717,7 +1717,7 @@ test('a selected source whose first page is pending shows no empty page', () => 
     assert.equal(viewHasPendingSources(), true);
     render();
     assert.equal(emptyMessage(), null, 'the page left over from All Sources is removed');
-    assert.equal(summary(), 'Collecting 1 · Waiting 0 · Done 0');
+    assert.equal(summary(), 'Collecting 1 \u00b7 Waiting 0 \u00b7 Done 0');
 
     view.sourceStatus.set('nasa', { state: 'loading', count: 0 });
     render();

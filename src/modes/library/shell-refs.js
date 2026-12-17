@@ -43,6 +43,7 @@ export const ui = {
   playlistClearCover: null,
   playlistCoverInput: null,
   playlistStarAll: null,
+  favoritesRemoved: null,
   favoritesExport: null,
   favoritesMessage: null,
   playlistExport: null,

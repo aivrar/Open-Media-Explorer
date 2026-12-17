@@ -112,7 +112,7 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                       --tuner-picture-height:130px;--tuner-picture-width:240px;--tuner-picture-left:80px;
                       --tuner-picture-bottom:16px">
                       <button id="app-fullscreen-btn">App fullscreen</button>
-                      <main id="view-host" style="position:relative;height:calc(100vh - 120px)"></main>
+                      <main id="view-host" class="view-host" style="height:calc(100vh - 120px)"></main>
                       <div class="video-dock" id="video-dock"><video id="video-el"></video>
                         <button class="video-size-btn"></button><button class="video-fullscreen-btn"></button>
                         <button class="video-dock-pos-btn"></button>
@@ -132,6 +132,7 @@ class ComputerVideoLayoutTest(unittest.TestCase):
         with sync_playwright() as driver:
             browser = driver.chromium.launch(executable_path=str(EDGE), headless=True)
             page = browser.new_page(viewport={"width": 1200, "height": 800}, device_scale_factor=1.25)
+            page.set_default_timeout(8000)
             page.route('**/*', serve)
             page.goto('http://computer-video.test/')
             page.evaluate("""async () => {
@@ -169,7 +170,7 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                 self.assertGreater(box['inset'], 0)
                 self.assertEqual(box['radius'], '12px')
                 self.assertEqual(box['veil'], '0px')  # The dock clips the veil at its inner border.
-                self.assertNotEqual(box['shadow'], 'none')
+                self.assertEqual(box['shadow'], 'none')
                 self.assertAlmostEqual(box['corner_radius'], 12 - box['inset'], delta=0.04)
                 self.assertAlmostEqual(box['top'], box['outerTop'] + box['inset'], delta=0.04)
                 self.assertAlmostEqual(box['height'], box['outerHeight'] - 2 * box['inset'], delta=0.04)
@@ -269,6 +270,107 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                     control.fill(label)
                     self.assertEqual(control.input_value(), label)
 
+            sidebar = page.locator('.library-sidebar')
+            page.evaluate("""async () => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 160;
+                canvas.height = 90;
+                const ctx = canvas.getContext('2d');
+                const video = document.querySelector('video');
+                video.muted = true;
+                video.srcObject = canvas.captureStream(30);
+                ctx.fillStyle = '#00ff00';
+                const drawing = setInterval(() => ctx.fillRect(0, 0, 160, 90), 32);
+                try {
+                    await Promise.race([video.play(), new Promise((_, reject) =>
+                        setTimeout(() => reject(new Error('HTML video did not start')), 4000))]);
+                } finally {
+                    clearInterval(drawing);
+                }
+                document.querySelector('.video-veil').removeAttribute('data-veil');
+                const rows = Array.from({length: 40}, (_, i) =>
+                    `<li class="source-item" style="min-width:60px">Source ${i}</li>`).join('');
+                document.querySelector('.library-sidebar').innerHTML = '<ul class="source-list">' + rows + '</ul>';
+                const detail = document.querySelector('.detail-panel');
+                const filler = document.createElement('div');
+                filler.style.flex = '0 0 900px';
+                detail.append(filler, document.createElement('button'));
+                detail.lastElementChild.textContent = 'Last detail action';
+            }""")
+            scroll_end = """el => {
+                el.scrollTop = el.scrollHeight;
+                el.scrollLeft = el.scrollWidth;
+                const last = el.lastElementChild.getBoundingClientRect();
+                const x = last.left + last.width / 2;
+                const y = last.top + last.height / 2;
+                return el.lastElementChild.contains(document.elementFromPoint(x, y));
+            }"""
+            for width, height in ((1920, 1080), (1280, 860), (981, 660), (980, 660), (720, 600)):
+                page.set_viewport_size({'width': width, 'height': height})
+                for theme in ('dark', 'light'):
+                    page.evaluate('theme => document.documentElement.dataset.theme = theme', theme)
+                    for native in (False, True):
+                        for large in (False, True):
+                            with self.subTest(width=width, theme=theme, native=native, large=large):
+                                app.evaluate("""(el, flags) => {
+                                    el.style.removeProperty('--video-w');
+                                    el.classList.toggle('is-mpv', flags[0]);
+                                    el.classList.toggle('video-large', flags[1]);
+                                }""", [native, large])
+                                panel = page.locator('.library-root')
+                                panel.evaluate("el => el.classList.remove('has-detail')")
+                                editor.evaluate('el => el.hidden = true')
+                                dock.evaluate("el => el.hidden = true")
+                                baseline = sidebar.bounding_box()
+                                dock.evaluate("el => el.hidden = false")
+                                sizes = set()
+                                for placement in ('bottom-left', 'bottom-center', 'bottom-right'):
+                                    dock.evaluate('(el, pos) => el.dataset.dockPosition = pos', placement)
+                                    box = page.evaluate('measure', 'library')
+                                    app.evaluate("(el, h) => el.style.setProperty('--video-height', h + 'px')",
+                                                 box['outerHeight'])
+                                    sizes.add((box['outerWidth'], box['outerHeight']))
+                                    self.assertEqual(sidebar.bounding_box(), baseline)
+                                    self.assertEqual(box['shadow'], 'none')
+                                    self.assertEqual(box['background'], 'rgba(0, 0, 0, 0)')
+                                    self.assertEqual(dock.locator('video').evaluate(
+                                        'el => getComputedStyle(el).backgroundColor'), 'rgba(0, 0, 0, 0)')
+                                    self.assertEqual(dock.locator('.video-veil').evaluate(
+                                        'el => getComputedStyle(el).visibility'), 'hidden')
+                                    if native:
+                                        self.assertTrue(box['visible'], box)
+                                        self.assertEqual(box['controls_w'], 96)
+                                        self.assertAlmostEqual(box['corner_radius'], 12 - box['inset'])
+                                        self.assertAlmostEqual(box['width'], box['height'] * 16 / 9, delta=0.04)
+                                    self.assertTrue(sidebar.locator('.source-list').evaluate(scroll_end))
+                                    panel.evaluate("el => el.classList.add('has-detail')")
+                                    editor.evaluate('el => el.hidden = false')
+                                    detailed = page.evaluate('measure', 'library')
+                                    self.assertEqual((detailed['outerWidth'], detailed['outerHeight']),
+                                                     (box['outerWidth'], box['outerHeight']))
+                                    self.assertEqual(sidebar.bounding_box(), baseline)
+                                    for pane in (sidebar, editor):
+                                        self.assertEqual(pane.evaluate('el => getComputedStyle(el).marginBottom'), '0px')
+                                    if width > 980 and placement != 'bottom-right':
+                                        self.assertLessEqual(detailed['outerRight'], editor.bounding_box()['x'])
+                                        self.assertEqual(editor.evaluate('el => getComputedStyle(el).paddingBottom'), '18px')
+                                    if width <= 980 and native:
+                                        self.assertFalse(detailed['visible'])
+                                    self.assertTrue(editor.evaluate(scroll_end))
+                                    panel.evaluate("el => el.classList.remove('has-detail')")
+                                    editor.evaluate('el => el.hidden = true')
+                                self.assertEqual(len(sizes), 1)
+            page.set_viewport_size({'width': 1200, 'height': 800})
+            app.evaluate("el => el.classList.add('is-mpv')")
+            page.locator('.library-root').evaluate("el => el.classList.add('has-detail')")
+            editor.evaluate('el => { el.hidden = false; el.scrollTop = 0; el.lastElementChild.remove(); el.lastElementChild.remove(); }')
+            app.evaluate("""el => {
+                el.classList.remove('video-large');
+                el.style.removeProperty('--video-height');
+                el.querySelector('video').srcObject.getTracks().forEach(track => track.stop());
+                el.querySelector('video').srcObject = null;
+            }""")
+            self.assertTrue(page.evaluate('measure', 'library')['visible'])
             position.click()
             centered = page.evaluate('measure', 'library')
             self.assertTrue(centered['visible'])
@@ -284,7 +386,8 @@ class ComputerVideoLayoutTest(unittest.TestCase):
             self.assertTrue(left['visible'])
             self.assertEqual(left['left'], 16 + left['inset'])
             self.assertLessEqual(left['top'] + left['height'], 710)
-            self.assertLessEqual(left['outerRight'], page.locator('.library-main').bounding_box()['x'])
+            self.assertEqual(left['width'], centered['width'])
+            self.assertEqual(left['height'], centered['height'])
             edit_station()
             for mode in ('tuner', 'now-playing'):
                 self.assertTrue(page.evaluate('measure', mode)['visible'])
@@ -293,10 +396,8 @@ class ComputerVideoLayoutTest(unittest.TestCase):
 
             page.set_viewport_size({'width': 900, 'height': 800})
             narrow = page.evaluate('measure', 'library')
-            self.assertTrue(narrow['visible'], narrow)
-            app.evaluate("""(el, height) => el.style.setProperty('--video-height', height + 'px')""", narrow['outerHeight'])
-            editor_rect = editor.bounding_box()
-            self.assertLessEqual(editor_rect['y'] + editor_rect['height'], narrow['outerTop'])
+            self.assertFalse(narrow['visible'], narrow)
+            self.assertEqual(editor.bounding_box()['width'], 900)
             edit_station()
             app.evaluate("el => el.style.removeProperty('--video-height')")
             page.set_viewport_size({'width': 1200, 'height': 800})

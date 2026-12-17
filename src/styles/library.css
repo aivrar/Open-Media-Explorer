@@ -68,6 +68,46 @@
 /* Favorites actions align with the end of the sort row. */
 .favorites-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin-left: auto; }
 .favorites-export { display: flex; flex: none; align-items: center; gap: 8px; }
+.favorites-removed { min-inline-size: 114px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.removed-dialog {
+  padding: 18px;
+  gap: 14px;
+  color: var(--text);
+}
+.removed-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.removed-dialog :is(header, footer) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.removed-dialog h2 { margin: 0 auto 0 0; font-size: 18px; }
+.removed-dialog input { width: 100%; min-width: 0; padding: 10px 12px; text-align: left; }
+.removed-dialog input::placeholder { color: var(--text-dim); opacity: 1; }
+.removed-dialog footer span { flex: 1 1 120px; font-size: 13px; }
+.removed-dialog p { text-align: center; color: var(--text-dim); }
+.removed-list { overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 0; }
+.removed-list li:not([hidden]) {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--border);
+}
+.removed-thumb {
+  display: grid;
+  place-items: center;
+  height: 52px;
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+  border-radius: var(--radius);
+}
+.removed-thumb > * { grid-area: 1 / 1; }
+.removed-thumb img { width: 52px; height: 52px; object-fit: contain; border-radius: inherit; opacity: 0; }
+.removed-thumb img.loaded { opacity: 1; }
+.removed-thumb:has(img.loaded) span { visibility: hidden; }
+.removed-info { display: grid; gap: 4px; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.removed-info strong { font-size: 14px; color: var(--text); }
+.removed-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.removed-tags > * { padding: 2px 7px; border-radius: var(--radius); background: var(--bg-elev-3); color: var(--text); }
+.removed-tags b { color: var(--accent-strong); }
+.removed-dialog :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .favorite-url-dialog label { display: grid; gap: 5px; min-width: 0; }
 .favorite-url-dialog .chip { width: 100%; min-width: 0; padding: 8px 10px; }
 .favorite-url-options { display: grid; grid-template-columns: 2fr 3fr; gap: 12px; }
@@ -796,44 +836,36 @@
   gap: 14px;
 }
 
-/* Keep the side panel's scroll area above the dock. The full-width
-   detail overlay at smaller widths already sits in front of the dock. */
+/* Scroll the last row above the floating picture without cutting a hole
+   in the pane. Narrow layouts already open details above the picture. */
 @media (width > 980px) {
   #app.has-video .library-root {
     --detail-dock-height: calc(var(--video-height, 0px) + var(--video-gap));
   }
   .detail-panel {
-    margin-bottom: max(var(--video-clearance), var(--detail-dock-height, 0px));
-    padding-block: 0;
-  }
-  /* Release the whole editor when the picture moves away. Leave a 16px
-     gap on either side of a centered picture beside the 360px editor. */
-  #app:has(> .video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"])) .detail-panel {
     margin-bottom: 0;
+    --detail-clearance: max(var(--video-clearance), var(--detail-dock-height, 0px));
+    padding-bottom: calc(18px + var(--detail-clearance));
+    scroll-padding-bottom: var(--detail-clearance);
   }
-  #app:has(.library-root.has-detail) {
-    --library-center-width: min(var(--video-w), 100vw - 752px);
+  #app:has(> .video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"])) .detail-panel {
+    --detail-clearance: 0px;
   }
+  /* Shift center only as far as needed to clear the 360px editor by 16px.
+     Auto margins split the inset between the two sides. */
   #view-host[data-mode="library"]:has(.library-root.has-detail) ~ .video-dock[data-dock-position="bottom-center"] {
-    --video-w: var(--library-center-width);
+    --dock-center-inset: max(0px, 752px + var(--video-w) - 100vw);
   }
-  /* Give the left dock a lane above the player. Keep the source list
-     scrollable to its last row and the results completely unobstructed. */
-  #app.has-video:has(> .video-dock[data-dock-position="bottom-left"]) {
-    --library-sidebar-width: clamp(220px, var(--video-w) + 32px, 30vw);
+  /* A large centered frame can reach into the source list beside details. */
+  @media (width < 1076px) {
+    #app.has-video.video-large:has(> .video-dock[data-dock-position="bottom-center"]) .has-detail .source-list {
+      padding-bottom: calc(14px + var(--video-clearance));
+      scroll-padding-bottom: var(--video-clearance);
+    }
   }
-  #view-host[data-mode="library"] ~ .video-dock[data-dock-position="bottom-left"] {
-    --video-w: calc(var(--library-sidebar-width, 220px) - 32px);
-  }
-  #app.has-video:has(> .video-dock[data-dock-position="bottom-left"]) .library-sidebar {
-    margin-bottom: var(--video-clearance);
-  }
-  /* Keep the 18px inset (4px plus the 14px gap) inside the scrolling
-     content so even a tall dock can shrink the pane to the space above it. */
-  .detail-panel::before,
-  .detail-panel::after {
-    content: '';
-    flex: 0 0 4px;
+  #app.has-video:has(> .video-dock[data-dock-position="bottom-left"]) .source-list {
+    padding-bottom: calc(14px + var(--video-clearance));
+    scroll-padding-bottom: var(--video-clearance);
   }
 }
 .detail-panel .detail-close {
@@ -1359,9 +1391,6 @@
     z-index: 25;
     border-left: 0;
     box-shadow: var(--shadow-2);
-  }
-  #app.has-video:has(> .video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"])) .detail-panel {
-    bottom: var(--video-clearance);
   }
 }
 

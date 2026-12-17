@@ -49,6 +49,7 @@ import { ui } from './shell-refs.js';
 import { selectSource, syncSidebarSources } from './sidebar.js';
 import { syncFavoriteCategories } from './favorite-categories.js';
 import { closeCategoryMenu } from './card-category.js';
+import { REMOVED_CHANGE } from '../../lib/removed-favorites.js';
 import { FAVORITE_GROUPS_EVENT } from '../../lib/favorite-groups.js';
 import { onStationImagesChange, warmPlaylistCoverKeys } from '../../lib/station-images.js';
 import { onDidNotPlayChange } from '../../lib/did-not-play.js';
@@ -228,6 +229,7 @@ export function renderLibrary(host, { showInComputer } = {}) {
     view.currentId = item?.id || null;
     markPlayingCard(view.currentId);
   }));
+  subs.push(subscribe(REMOVED_CHANGE, syncFavoritesActions));
   subs.push(subscribe('favorites-change', () => {
     updateSidebarCounts();
     syncFavoritesActions();

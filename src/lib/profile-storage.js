@@ -2,6 +2,8 @@ export const EQ_STORAGE_KEY = 'worldmedia.eq.v1';
 export const EQ_EXTRA_STORAGE_KEY = 'worldmedia.eq-extra.v1';
 export const EXTRA_SETTINGS_STORAGE_KEY = 'worldmedia.settings-extra.v1';
 export const PICTURE_STORAGE_KEY = 'worldmedia.picture.v1';
+export const REMOVED_FAVORITES_KEY = 'worldmedia.removedfavorites.v1';
+export const COMPUTER_REMOVED_FAVORITES_KEY = 'worldmedia.computer.removedfavorites.v1';
 export const STATION_IMAGE_OWNERS_KEY = 'worldmedia.stationimageowners.v1';
 
 export const PROFILE_STORAGE_KEYS = Object.freeze([
@@ -14,6 +16,7 @@ export const PROFILE_STORAGE_KEYS = Object.freeze([
   EQ_EXTRA_STORAGE_KEY,
   PICTURE_STORAGE_KEY,
   STATION_IMAGE_OWNERS_KEY,
+  REMOVED_FAVORITES_KEY,
   'worldmedia.favgroups.v1', // Favorites categories (lib/favorite-groups.js)
   'worldmedia.favnames.v1', // The user's names for favorites (lib/favorite-names.js)
   'worldmedia.ownstream.v1', // Stations kept on their own stream (lib/stream-verify.js)
@@ -26,11 +29,38 @@ export const PROFILE_STORAGE_KEYS = Object.freeze([
 ]);
 
 export const MAX_PROFILE_BYTES = 2 * 1024 * 1024;
+export const REMOVED_LIMIT = 100;
 
 export const isComputerFavoriteId = (id) => typeof id === 'string' && id.startsWith('computer:') && id.length > 9;
 
+export function newestRemovedEntries(entries) {
+  const newest = new Map();
+  for (const entry of entries) {
+    const id = entry?.item?.id;
+    const time = entry?.removedAt;
+    if (typeof id !== 'string' || !id.trim() || id === 'computer:'
+        || !Number.isFinite(time) || Math.abs(time) > 8.64e15) continue;
+    if (!newest.has(id) || time > newest.get(id).removedAt) newest.set(id, entry);
+  }
+  return [...newest.values()].sort((a, b) => b.removedAt - a.removedAt).slice(0, REMOVED_LIMIT);
+}
+
+export function parseRemovedEntries(raw, accept = () => true) {
+  if (!raw || raw.length > MAX_PROFILE_BYTES || new TextEncoder().encode(raw).length > MAX_PROFILE_BYTES) return [];
+  try {
+    const entries = JSON.parse(raw);
+    return Array.isArray(entries) ? newestRemovedEntries(entries.filter(accept)) : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Strip legacy local stars and the settings attached to them from portable values. */
 export function portableProfileValue(key, raw) {
+  if (key === REMOVED_FAVORITES_KEY) {
+    const entries = parseRemovedEntries(raw, entry => !isComputerFavoriteId(entry?.item?.id));
+    return entries.length ? JSON.stringify(entries) : undefined;
+  }
   if (typeof raw !== 'string' || !raw.includes('computer:')) return raw;
   try {
     const value = JSON.parse(raw);
@@ -71,8 +101,9 @@ export function readProfileStorage(storage) {
   if (typeof storage?.getItem !== 'function') throw new Error('Saved profile storage is unavailable.');
   const values = {};
   for (const key of PROFILE_STORAGE_KEYS) {
-    const value = storage.getItem(key);
-    if (typeof value === 'string') values[key] = portableProfileValue(key, value);
+    const raw = storage.getItem(key);
+    const value = typeof raw === 'string' ? portableProfileValue(key, raw) : undefined;
+    if (typeof value === 'string') values[key] = value;
   }
   return values;
 }

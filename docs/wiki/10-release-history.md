@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.71 (2026-12-17)
+
+**Floating Video Dock Uniform Sizing & Backdrop Fix (Issue #10) + Persistent Removed Favorites Log (Discussion #9):**
+Fixed `Bottom-Left` floating video docking so all 3 positions (**Bottom-Left**, **Bottom-Center**, **Bottom-Right**) keep identical Normal and Large video dimensions without resizing the Library sidebar, and eliminated the dark field behind the floating video by replacing `margin-bottom` cutouts with internal scroll padding and clearing stray backgrounds/shadows. Added a persistent, searchable **Removed** Favorites log (last 100 removed stations with custom logo thumbnails, custom names, original category pills, timestamps, order, EQ, and stream/backup URLs) with one-click **Restore**, **Restore all**, and confirmed **Clear log**.
+[Release notes](../RELEASE_NOTES_0.2.71.md)
+
 ## v0.2.70 (2026-12-17)
 
 **Fullscreen Freeze Fix (Issue #10) + Right-Click EQ Toggle, Undo Toast Fix, EQ Header Polish & Auto-Dockable Floating Video Panel (Discussion #9):**

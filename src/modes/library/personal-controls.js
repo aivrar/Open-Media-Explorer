@@ -4,6 +4,8 @@ import {
   playlistsLoaded, REFRESH_MODE_LABELS, REFRESH_MODES, refreshPlaylist, removePlaylist, renamePlaylist,
   suggestPlaylistName, updatePlaylistRefreshSettings,
 } from '../../lib/playlists.js';
+import { removedFavorites, REMOVED_LIMIT } from '../../lib/removed-favorites.js';
+import { openRemovedFavorites } from './removed-favorites-dialog.js';
 import { openFavoriteUrlDialog } from './favorite-url-dialog.js';
 import { askPlaylistName } from './playlist-name-dialog.js';
 import { moveFavoritesToNewIds, planTypeMoves, typeMoveMessage } from '../../lib/favorite-migration.js';
@@ -217,7 +219,7 @@ export function removeAllFavoritesAsked({ confirmImpl = (text) => globalThis.con
   const count = getState().favorites.length;
   if (count === 0) return { removed: 0, message: 'There are no favorites to remove.' };
   const what = count === 1 ? 'the 1 favorite' : `all ${count} favorites`;
-  if (!confirmImpl(`Remove ${what}? This cannot be undone. To keep a copy, first use Back up my data in Settings > Storage.`)) {
+  if (!confirmImpl(`Remove ${what}? Removed Favorites keeps up to ${REMOVED_LIMIT} entries. To keep a copy, first use Back up my data in Settings > Storage.`)) {
     return { removed: 0, cancelled: true, message: 'Nothing was removed.' };
   }
   const { removed, failed } = removeAllFavorites();
@@ -771,11 +773,15 @@ export function buildPersonalControls() {
     attrs: { type: 'button', 'aria-haspopup': 'dialog' },
     on: { click: () => openFavoriteUrlDialog(addUrl, personalFilters(), favoritesMessage) },
   });
+  ui.favoritesRemoved = el('button', {
+    className: 'btn favorites-removed', text: 'Removed', attrs: { type: 'button', 'aria-haspopup': 'dialog' },
+    on: { click: () => openRemovedFavorites(ui.favoritesRemoved) },
+  });
   ui.favoriteTitles = favoriteTitlesButton();
   const favoritesExport = buildExportControls(favoritesMessage);
   ui.favoritesExport = favoritesExport.button;
   ui.favoritesActions = el('div', { className: 'favorites-actions' },
-    addUrl, ui.favoriteTitles, ui.favoritesRemoveAll,
+    addUrl, ui.favoriteTitles, ui.favoritesRemoved, ui.favoritesRemoveAll,
     el('div', { className: 'favorites-export' }, favoritesExport.format, ui.favoritesExport));
   // Favorites categories: a second row of chips (favorite-categories.js).
   buildFavoriteCategories();
@@ -839,6 +845,10 @@ export function buildBrowseControls() {
 
 /** "Remove all favorites" can be pressed only while there are favorites. */
 export function syncFavoritesActions() {
+  if (ui.favoritesRemoved) {
+    const count = removedFavorites().length;
+    ui.favoritesRemoved.textContent = count ? 'Removed (' + count + ')' : 'Removed';
+  }
   if (ui.favoritesRemoveAll) ui.favoritesRemoveAll.disabled = getState().favorites.length === 0;
 }
 

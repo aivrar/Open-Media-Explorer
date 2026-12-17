@@ -5,7 +5,10 @@
  */
 
 import { controlRequest } from './capture-client.js';
-import { EQ_STORAGE_KEY, MAX_PROFILE_BYTES, PROFILE_STORAGE_KEYS, profileStorageSize, readProfileStorage } from './profile-storage.js';
+import {
+  EQ_STORAGE_KEY, MAX_PROFILE_BYTES, PROFILE_STORAGE_KEYS, portableProfileValue, profileStorageSize, readProfileStorage,
+  REMOVED_FAVORITES_KEY,
+} from './profile-storage.js';
 import { reportPersistenceFailure, clearPersistenceFailure } from './persistence-notice.js';
 
 export { PROFILE_STORAGE_KEYS } from './profile-storage.js';
@@ -224,7 +227,9 @@ function validValues(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const output = {};
   for (const key of PROFILE_STORAGE_KEYS) {
-    if (typeof value[key] === 'string') output[key] = value[key];
+    if (typeof value[key] !== 'string') continue;
+    const raw = key === REMOVED_FAVORITES_KEY ? portableProfileValue(key, value[key]) : value[key];
+    if (typeof raw === 'string') output[key] = raw;
   }
   if (profileStorageSize(output) > MAX_PROFILE_BYTES) {
     throw new Error('Profile backup is too large. Port change cancelled to protect your saved data.');

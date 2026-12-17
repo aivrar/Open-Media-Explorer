@@ -136,7 +136,7 @@ body.has-favorite-selection .favorite-undo-toast {
   --player-h: 74px;
   /* Floating video: 320 px wide on a 1080p-wide window, growing in step with
      wider windows (640 px at 4K) so it covers the same share of the screen. */
-  --video-w: min(32vw, clamp(320px, calc(100vw / 6), 640px));
+  --video-w: min(calc(100vw - 32px), clamp(320px, calc(100vw / 6), 640px));
   --video-gap: 8px;
   --video-clearance: 0px;
 }
@@ -1389,7 +1389,7 @@ html, body {
 #view-host:not([data-mode="tuner"], [data-mode="now-playing"],
     [data-mode="computer"]:has(.computer-results-layout.has-docked-rail)) ~ .video-dock:not(:fullscreen)[data-dock-position="bottom-center"] {
   left: 0;
-  right: 0;
+  right: var(--dock-center-inset, 0px);
   margin-inline: auto;
 }
 .video-dock.is-snapping { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -1407,7 +1407,7 @@ html, body {
   height: auto;
   max-height: var(--dock-height-limit);
   vertical-align: top;
-  background: black;
+  background: transparent;
   border-radius: 10px;
   border: 1px solid var(--border);
 }
@@ -1478,7 +1478,6 @@ html, body {
   max-width: calc((var(--dock-height-limit) - 4px) * var(--mpv-aspect));
   border: 2px solid color-mix(in srgb, var(--warm) 72%, transparent);
   border-radius: var(--radius-lg);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 20%);
   transition: none;
 }
 #app.has-video.is-mpv #view-host[data-mode="computer"]:has(.computer-results-layout.has-docked-rail)

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 import { getSourceLabel, loadAdapter } from '../src/lib/sources.js';
 import { validateItem } from '../src/lib/item-model.js';
-import { libraryExportSelection } from '../src/modes/library/personal-controls.js';
+import { libraryExportSelection, syncFavoritesActions } from '../src/modes/library/personal-controls.js';
 import { FakeElement } from './helpers/fake-dom.js';
 import {
   assignFavoriteToGroup, createFavoriteGroup, deleteFavoriteGroup, FAVORITE_GROUPS_EVENT, favoriteGroupOf,
@@ -23,7 +23,7 @@ import { clearPersistenceFailure } from '../src/lib/persistence-notice.js';
 import { resetControlSession } from '../src/lib/capture-client.js';
 import { applyStationImageList, prepareStationPictureKey } from '../src/lib/station-images.js';
 import { loadPlaylists, resetPlaylistCacheForTests } from '../src/lib/playlists.js';
-import { closeDetail } from '../src/modes/library/detail.js';
+import { closeDetail, openDetail } from '../src/modes/library/detail.js';
 import { buildShell } from '../src/modes/library/shell.js';
 import { selectSource } from '../src/modes/library/sidebar.js';
 import { view, renderedIds } from '../src/modes/library/state.js';
@@ -162,6 +162,7 @@ function withLibrary(favorites, fn, { stored, settings = {} } = {}) {
   view.items = [card('catalog', 'Catalog item')];
   renderedIds.clear();
   const offs = [
+    subscribe('removed-favorites-change', syncFavoritesActions),
     subscribe('favorites-change', () => { syncFavoriteCategories(); if (view.activeSource === 'favorites') renderResults(); }),
     subscribe(FAVORITE_GROUPS_EVENT, () => { syncFavoriteCategories(); if (view.activeSource === 'favorites') renderResults(); }),
   ];
@@ -1373,4 +1374,74 @@ test('late playlist loads leave replaced and closed URL prompts untouched', asyn
     else await assert.rejects(request, /Test playlist request failed/);
     for (const status of statuses) assert.equal(status.textContent, 'Loading playlists...');
   }
+});
+
+test('Removed filters snapshots, restores a row or all matches and confirms clearing history', async t => {
+  const picture = { key: await prepareStationPictureKey('a'), id: '2'.repeat(32), v: '2' };
+  applyStationImageList({ images: [picture] });
+  t.after(() => applyStationImageList({ images: [] }));
+  t.mock.method(globalThis, 'queueMicrotask', () => {});
+  const original = globalThis.confirm;
+  t.after(() => { globalThis.confirm = original; });
+  const movie = { ...card('a', 'Cinemax', 'tv'), __contentHidden: false, _extra: { playlistName: 'Evening channels' } };
+  withLibrary([movie, card('b', 'Other'), card('c', 'Music')], ({ body }) => {
+    const news = createFavoriteGroup('News').group;
+    assignFavoriteToGroup('a', news.id);
+    renameFavorite('a', '<My movies>');
+    for (const id of ['a', 'b', 'c']) removeFavorite(id);
+    const trigger = ui.favoritesRemoved;
+    assert.equal(trigger.textContent, 'Removed (3)');
+    click(trigger);
+    const dialog = body.children.find(node => node.tagName === 'DIALOG');
+    const find = text => all(dialog).find(node => node.textContent === text);
+    const input = all(dialog).find(node => node.tagName === 'INPUT');
+    assert.equal(document.activeElement, input);
+    const filter = text => {
+      input.value = text;
+      input.dispatchEvent(new Event('input'));
+      return all(dialog).filter(node => node.tagName === 'LI' && !node.hidden);
+    };
+    for (const text of ['CinemaX', 'my movies', 'news', 'TV', 'Evening channels']) {
+      const rows = filter(text);
+      assert.equal(rows.length, 1);
+      assert.ok(rows[0].contains(find('<My movies>')));
+      assert.match(all(rows[0]).find(node => node.tagName === 'IMG').dataset.artworkSrc, /^station-image:/);
+      assert.equal(find('<My movies>').innerHTML, '');
+    }
+    click(all(filter('news')[0]).find(node => node.textContent === 'Restore'));
+    assert.deepEqual(shownIds(), ['a']);
+    assert.equal(favoriteName('a'), '<My movies>');
+    assert.equal(favoriteGroupOf('a'), news.id);
+    assert.equal(trigger.textContent, 'Removed (2)');
+    filter('Music');
+    click(find('Restore all matches'));
+    assert.equal(isFavorite('c'), true);
+    assert.equal(isFavorite('b'), false);
+    globalThis.confirm = () => false;
+    click(find('Clear log'));
+    assert.equal(trigger.textContent, 'Removed (1)');
+    globalThis.confirm = () => true;
+    click(find('Clear log'));
+    assert.equal(trigger.textContent, 'Removed');
+    assert.equal(find('No recently removed favorites.').hidden, false);
+    click(find('Close'));
+    assert.equal(document.activeElement, trigger);
+    assert.equal(body.contains(dialog), false);
+  });
+});
+
+test('Library card and detail stars add to and prune the same Removed history', () => {
+  const station = { ...card('star'), __contentHidden: false, stream_url: 'https://example.test/radio' };
+  withLibrary([station], () => {
+    const star = all(ui.resultsHost).find(node => node.className.startsWith('card-star'));
+    click(star);
+    assert.equal(ui.favoritesRemoved.textContent, 'Removed (1)');
+    openDetail(station);
+    const detailStar = all(ui.detailPanel).find(node => node.textContent === '\u2606 Favorite');
+    click(detailStar);
+    assert.equal(ui.favoritesRemoved.textContent, 'Removed');
+    click(detailStar);
+    assert.equal(ui.favoritesRemoved.textContent, 'Removed (1)');
+    assert.equal(isFavorite(station.id), false);
+  });
 });

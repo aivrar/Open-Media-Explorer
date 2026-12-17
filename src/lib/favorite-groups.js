@@ -19,7 +19,9 @@
  * layout (a higher version) is shown as no categories and left untouched.
  */
 
-import { emit, favoritesSafeToPrune, getComputerStarsStatus, getState, STORAGE_KEYS, subscribe } from './state.js';
+import {
+  emit, favoritesSafeToPrune, getComputerStarsStatus, getState, isComputerStarConfirmed, STORAGE_KEYS, subscribe,
+} from './state.js';
 import { isComputerFavoriteId } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import { reportPersistenceFailure, clearPersistenceFailure } from './persistence-notice.js';
@@ -272,7 +274,7 @@ function commit(groups, assign, detail) {
     const serialized = serializeAssignedIds(cleanIds);
     if (serialized == null) continue;
     if (isComputerFavoriteId(favoriteId)) {
-      if (saved.has(favoriteId) || !computerReady) {
+      if (saved.has(favoriteId) || !computerReady || isComputerStarConfirmed(favoriteId)) {
         computerAssign[favoriteId] = serialized;
         hasComputerAssign = true;
       }
@@ -513,7 +515,9 @@ export function pruneFavoriteGroups() {
   const portableReady = favoritesSafeToPrune();
   const computerReady = getComputerStarsStatus() === 'loaded';
   const stale = [...doc.assign.keys()].filter((favoriteId) => {
-    if (isComputerFavoriteId(favoriteId)) return computerReady && !saved.has(favoriteId);
+    if (isComputerFavoriteId(favoriteId)) {
+      return computerReady && !saved.has(favoriteId) && !isComputerStarConfirmed(favoriteId);
+    }
     return portableReady && !saved.has(favoriteId);
   });
   if (stale.length === 0) return false;
@@ -523,3 +527,4 @@ export function pruneFavoriteGroups() {
 
 // Removing a favorite (or clearing them all) drops its category assignment.
 subscribe('favorites-change', () => { pruneFavoriteGroups(); });
+subscribe('computer-stars-settled', () => { pruneFavoriteGroups(); });
