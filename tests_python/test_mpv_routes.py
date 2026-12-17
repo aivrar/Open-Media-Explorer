@@ -1351,6 +1351,67 @@ class RouteTests(unittest.TestCase):
 
 
 class WiringTests(unittest.TestCase):
+    def test_webview_fullscreen_defers_resize_and_restores_window(self):
+        from worldmedia_native import _bind_webview_fullscreen
+
+        def rectangle(x, y, width, height):
+            return SimpleNamespace(X=x, Y=y, Width=width, Height=height, IntersectsWith=lambda _: True)
+
+        screen = SimpleNamespace(Bounds=rectangle(-1920, 0, 1920, 1080),
+                                 WorkingArea=rectangle(-1920, 40, 1920, 1040))
+        screens = SimpleNamespace(FromControl=lambda _: screen, FromRectangle=lambda _: screen)
+        forms = SimpleNamespace(FormWindowState=SimpleNamespace(Normal="Normal"), Screen=screens,
+                                FormBorderStyle=SimpleNamespace(**{"None": "None"}))
+        clr = {"System": SimpleNamespace(Action=lambda fn: fn), "System.Windows.Forms": forms,
+               "System.Drawing": SimpleNamespace(Rectangle=rectangle)}
+        normal = rectangle(-1500, 40, 1100, 700)
+        for state in ("Normal", "Maximized"):
+            with self.subTest(state=state):
+                posted = []
+                core = SimpleNamespace(ContainsFullScreenElementChanged=EventHook())
+                form = SimpleNamespace(IsDisposed=False, Disposing=False, IsHandleCreated=True,
+                                       BeginInvoke=posted.append, SuspendLayout=mock.Mock(), ResumeLayout=mock.Mock(),
+                                       FormBorderStyle="Sizable", WindowState=state, RestoreBounds=normal,
+                                       Bounds=normal if state == "Normal" else screen.WorkingArea)
+                with mock.patch.dict("sys.modules", clr):
+                    _bind_webview_fullscreen(form, core)
+                changed, = core.ContainsFullScreenElementChanged.handlers
+                core.ContainsFullScreenElement = True
+                changed(core, None)
+                changed(core, None)
+                self.assertEqual(len(posted), 1)
+                self.assertEqual(form.FormBorderStyle, "Sizable")
+                posted.pop()()
+                self.assertEqual((form.Bounds, form.FormBorderStyle, form.WindowState), (screen.Bounds, "None", "Normal"))
+                core.ContainsFullScreenElement = False
+                changed(core, None)
+                posted.pop()()
+                self.assertEqual((form.Bounds, form.FormBorderStyle, form.WindowState), (normal, "Sizable", state))
+                core.ContainsFullScreenElement = True
+                changed(core, None)
+                core.ContainsFullScreenElement = False
+                changed(core, None)
+                posted.pop()()
+                self.assertEqual(form.SuspendLayout.call_count, 2)
+                self.assertEqual(form.ResumeLayout.call_count, 2)
+                changed(core, None)
+                form.Disposing = True
+                posted.pop()()
+                changed(core, None)
+                self.assertFalse(posted)
+
+                form.Disposing = False
+                core.ContainsFullScreenElement = True
+                changed(core, None)
+                posted.pop()()
+                core.ContainsFullScreenElement = False
+                with mock.patch.object(screen.WorkingArea, 'IntersectsWith', return_value=False):
+                    changed(core, None)
+                    posted.pop()()
+                self.assertEqual((form.Bounds.X, form.Bounds.Y, form.Bounds.Width, form.Bounds.Height),
+                                 (-1510, 210, 1100, 700))
+                self.assertEqual(form.WindowState, state)
+
     def test_server_registers_mpv_and_imports_it_for_packaging(self) -> None:
         prefixes = dict(worldmedia_server.CONTROL_ROUTE_PREFIXES)
         self.assertIs(prefixes["/api/v1/mpv/"], worldmedia_routes_mpv)

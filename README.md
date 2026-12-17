@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.69 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.69/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.69/WorldMediaWindows-0.2.69-portable.zip)
-&middot; [What's new in v0.2.69](docs/RELEASE_NOTES_0.2.69.md)
+[**Download v0.2.70 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.70/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.70/WorldMediaWindows-0.2.70-portable.zip)
+&middot; [What's new in v0.2.70](docs/RELEASE_NOTES_0.2.70.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.69:** **Export Media Pack Live Progress & `Find in your playlists` for Backup Streams**
-> (shows a crisp animated spinner, progress bar, and live elapsed-seconds counter during large Media Pack exports/imports, and embeds the fast **Find in your playlists** live search directly into **Add backup** in the Favorites detail panel so adding backup streams from your playlists takes one click).
-> See the [v0.2.69 Release Notes](docs/RELEASE_NOTES_0.2.69.md)
+> **New in v0.2.70:** **Fullscreen Freeze Fix, Auto-Dockable Floating Video Panel & Equalizer UX Polish**
+> (fixes WebView2/MPV fullscreen freezing and disappearing video with clickable exit cutout + `F11` app fullscreen, lets you snap the floating video dock to **Bottom-Right / Bottom-Center / Bottom-Left** by click or drag so the right-hand detail panel stays unobstructed, adds right-click **EQ** bypass toggle, lifts Undo toasts above open modals, and streamlines the EQ header so it never removes Favorites).
+> See the [v0.2.70 Release Notes](docs/RELEASE_NOTES_0.2.70.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.70 - 2026-12-17
+
+Reliability and ergonomics release fixing the fullscreen freeze and disappearing video bug (Issue #10), adding right-click EQ bypass toggle, fixing Undo toast layering over modals, clarifying the Equalizer header controls, and adding 3-position auto-docking for the floating video panel (Discussion #9).
+
+### Fullscreen Freeze Fix, EQ UX Polish & Movable Floating Video Dock
+- **Fullscreen freeze & native WebView2/MPV fix (Issue #10 - `worldmedia_native.py`, `src/lib/player.js`, `src/lib/video-veil.js`, `src/styles/base.css`):** Added coalesced, shutdown-safe WebView2 `ContainsFullScreenElementChanged` borderless fullscreen and Normal/Maximized window restoration (with disconnected-monitor fallback), switched fullscreen MPV to viewport bounds with a clickable 32x32 exit-fullscreen cutout (100%-200% DPI), prevented windowed clipping checks from hiding fullscreen video, and added app-level fullscreen + `F11` support.
+- **Right-click EQ toggle, Undo toast fix & safer EQ header (Discussion #9 - `src/lib/eq-overlay.js`, `src/lib/eq-store.js`, `src/lib/player.js`, `src/lib/favorite-undo.js`, `src/styles/base.css`, `src/styles/eq.css`):** Added right-click bypass toggling on the main player-bar `EQ` button, raised `.favorite-undo-toast` above modals and native `<dialog>` layers so `Undo` stays clickable without dismissing modals, replaced destructive un-starring in EQ with a safe **Main EQ / This station** scope switch (and **Save EQ for this station** for non-favorites), and hid `Manual curve` in the preset dropdown when a named preset is active.
+- **3-position auto-dockable floating video panel (Discussion #9 - `src/lib/video-position.js`, `src/lib/player.js`, `src/lib/video-veil.js`, `src/index.html`, `src/styles/base.css`, `src/styles/library.css`):** Added persisted **Bottom-Right / Bottom-Center / Bottom-Left** floating dock positions via a tiled corner button and horizontal drag-to-snap preview synced with native MPV HWND bounds, keeping the right-hand Favorites detail panel unobstructed while editing names and stream URLs.
+
 ## 0.2.69 - 2026-12-17
 
 Quality-of-life release adding a live spinner, indeterminate progress bar, and elapsed-time counter to **Media Pack** export/import and bringing the fast **Find in your playlists** live matcher directly into the Favorites detail panel's **Add backup** stream editor (Discussion #9).

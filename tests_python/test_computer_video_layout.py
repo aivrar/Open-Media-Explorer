@@ -18,13 +18,92 @@ EDGE = next((path for path in EDGE_LOCATIONS if path.is_file()), None)
 
 @unittest.skipUnless(EDGE and sync_playwright, 'requires Microsoft Edge and Playwright')
 class ComputerVideoLayoutTest(unittest.TestCase):
+    def test_eq_header_and_undo_above_modal_layers(self):
+        def serve(route):
+            path = urlsplit(route.request.url).path.lstrip('/')
+            if path in ('', 'index.html'):
+                html = (SRC / 'index.html').read_text(encoding='ascii')
+                route.fulfill(content_type='text/html', body=html.replace('<script type="module" src="./main.js"></script>', ''))
+                return
+            asset = (SRC / path).resolve()
+            if SRC in asset.parents and 'vendor' not in asset.parts and asset.suffix in ('.js', '.css') and asset.is_file():
+                mime = 'text/javascript' if asset.suffix == '.js' else 'text/css'
+                route.fulfill(path=asset, content_type=mime)
+            else:
+                route.abort()
+
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(executable_path=str(EDGE), headless=True)
+            page = browser.new_page(viewport={'width': 1200, 'height': 800})
+            page.route('**/*', serve)
+            page.goto('http://computer-video.test/')
+            page.evaluate("""async () => {
+                const state = await import('/lib/state.js');
+                const eq = await import('/lib/eq-store.js');
+                const { openEqOverlay, initEqOverlay } = await import('/lib/eq-overlay.js');
+                const { initFavoriteUndoToast } = await import('/lib/favorite-undo.js');
+                const station = {id: 'radio:test', type: 'radio', title: 'Station'};
+                const other = {id: 'radio:undo', type: 'radio', title: 'Undo station'};
+                state.setCurrentItem(station);
+                state.addFavorite(station);
+                state.addFavorite(other);
+                eq.saveEqState(eq.setStationEqPreset(eq.freshEqState(), [station.id], 'rock'));
+                document.querySelector('#player-bar').hidden = false;
+                initEqOverlay();
+                initFavoriteUndoToast();
+                openEqOverlay();
+                window.removeOther = () => state.removeFavorite(other.id);
+                window.otherRestored = () => state.isFavorite(other.id);
+            }""")
+            overlay = page.locator('.eq-modal')
+            undo = page.locator('.favorite-undo-btn')
+            page.evaluate('removeOther()')
+            undo.click()
+            self.assertTrue(page.evaluate('otherRestored()'))
+            self.assertTrue(overlay.is_visible())
+
+            page.evaluate("""() => {
+                document.body.insertAdjacentHTML('beforeend',
+                    '<dialog id="last-opened">Top</dialog><dialog id="first-opened">Bottom</dialog>');
+                removeOther();
+                document.querySelector('#first-opened').showModal();
+                document.querySelector('#last-opened').showModal();
+            }""")
+            page.locator('#last-opened .favorite-undo-btn').click()
+            self.assertTrue(page.evaluate('otherRestored()'))
+            self.assertTrue(page.locator('#last-opened').is_visible())
+            page.evaluate("document.querySelectorAll('dialog').forEach(dialog => dialog.close())")
+            self.assertTrue(overlay.is_visible())
+
+            for theme in ('dark', 'light'):
+                page.evaluate('theme => document.documentElement.dataset.theme = theme', theme)
+                for width in (1200, 800, 480, 320):
+                    with self.subTest(theme=theme, width=width):
+                        page.set_viewport_size({'width': width, 'height': 800})
+                        self.assertTrue(overlay.locator('.eq-deck').evaluate("""deck =>
+                            [...deck.querySelectorAll('.eq-toolbar, .eq-preset-row')]
+                                .every(row => row.scrollWidth <= row.clientWidth + 1)"""))
+                        self.assertTrue(overlay.get_by_role('button', name='This station', exact=True).is_visible())
+                page.set_viewport_size({'width': 1200, 'height': 800})
+                self.assertTrue(overlay.locator('[data-eq-preset]').evaluate("""select =>
+                    select.selectedOptions[0].textContent === 'Rock'
+                    && ![...select.options].some(option => option.textContent === 'Manual curve')"""))
+            browser.close()
+
     def test_native_dock_and_resume_controls(self):
         def serve(route):
             path = urlsplit(route.request.url).path.lstrip('/')
+            if path == 'api/v1/session':
+                route.fulfill(json={'ok': True, 'data': {'token': 'browser-test'}})
+                return
+            if path == 'api/v1/profile/preferences':
+                route.fulfill(json={'ok': True, 'data': {'values': {}}})
+                return
             if not path:
                 route.fulfill(content_type='text/html', body="""
                     <!doctype html><link rel="stylesheet" href="/styles/base.css">
                     <link rel="stylesheet" href="/styles/computer.css">
+                    <link rel="stylesheet" href="/styles/library.css">
                     <link rel="stylesheet" href="/styles/tuner.css">
                     <link rel="stylesheet" href="/styles/wide-waveform.css">
                     <link rel="stylesheet" href="/styles/eq.css">
@@ -32,9 +111,11 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                       style="--player-h:80px;--video-gap:10px;--video-w:320px;--computer-rail-w:300px;
                       --tuner-picture-height:130px;--tuner-picture-width:240px;--tuner-picture-left:80px;
                       --tuner-picture-bottom:16px">
-                      <main id="view-host"></main>
+                      <button id="app-fullscreen-btn">App fullscreen</button>
+                      <main id="view-host" style="position:relative;height:calc(100vh - 120px)"></main>
                       <div class="video-dock" id="video-dock"><video id="video-el"></video>
                         <button class="video-size-btn"></button><button class="video-fullscreen-btn"></button>
+                        <button class="video-dock-pos-btn"></button>
                         <button class="video-commercial-btn" hidden></button>
                         <div class="video-veil" data-veil="switching"></div>
                       </div>
@@ -58,6 +139,11 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                 const dock = document.querySelector('#video-dock');
                 const video = document.querySelector('video');
                 const host = document.querySelector('#view-host');
+                const { bindDockFullscreen } = await import('/lib/video-veil.js');
+                const { bindVideoPosition } = await import('/lib/video-position.js');
+                bindDockFullscreen({dock, video, button: dock.querySelector('.video-fullscreen-btn'),
+                    appButton: document.querySelector('#app-fullscreen-btn')});
+                bindVideoPosition(dock, dock.querySelector('.video-dock-pos-btn'), () => {});
                 window.measure = mode => {
                     host.dataset.mode = mode;
                     const bounds = readMpvStageBounds(dock, video, mode);
@@ -91,9 +177,10 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                 self.assertAlmostEqual(box['width'], box['height'] * 16 / 9, delta=0.04)
                 self.assertEqual(box['background'], 'rgba(0, 0, 0, 0)')
                 self.assertEqual(box['border'], '0px')
-                self.assertAlmostEqual(box['controls_w'], 64, delta=0.04)
+                count = 2 if mode in ('now-playing', 'tuner') else 3
+                self.assertAlmostEqual(box['controls_w'], 32 * count, delta=0.04)
                 self.assertAlmostEqual(box['controls_h'], 32, delta=0.04)
-                self.assertEqual(box['radii'], ['0px', '0px'])
+                self.assertEqual(box['radii'], ['0px'] * count)
                 for i, (left, top, width, height) in enumerate(box['buttons'], 1):
                     self.assertAlmostEqual(left, box['left'] + box['width'] - 32 * i, delta=0.04)
                     self.assertEqual([top, width, height], [box['top'], 32, 32])
@@ -110,16 +197,18 @@ class ComputerVideoLayoutTest(unittest.TestCase):
             self.assertNotEqual(fullscreen_button.evaluate('el => getComputedStyle(el).backgroundColor'), background)
             commercial.evaluate('el => el.hidden = false')
             box = page.evaluate('measure', 'library')
-            self.assertEqual(box['controls_w'], 96)
+            self.assertEqual(box['controls_w'], 128)
+            position = page.locator('.video-dock-pos-btn')
+            self.assertEqual(box['buttons'][2], [box['left'] + box['width'] - 128, box['top'], 32, 32])
             self.assertEqual(box['buttons'][-1], [box['left'] + box['width'] - 96, box['top'], 32, 32])
-            for button in (size, fullscreen_button):
+            for button in (size, fullscreen_button, position):
                 button.evaluate('el => el.hidden = true')
             self.assertEqual(page.evaluate('measure', 'library')['controls_w'], 32)
             commercial.evaluate('el => el.hidden = true')
             box = page.evaluate('measure', 'library')
             self.assertTrue(box['visible'], box)
             self.assertNotIn('controls_w', box)
-            for button in (size, fullscreen_button):
+            for button in (size, fullscreen_button, position):
                 button.evaluate('el => el.hidden = false')
             app = page.locator('#app')
             for ratio in (4 / 3, 2.39, 1.85, 9 / 16):
@@ -128,7 +217,7 @@ class ComputerVideoLayoutTest(unittest.TestCase):
                     box = page.evaluate('measure', mode)
                     self.assertTrue(box['visible'], box)
                     self.assertAlmostEqual(box['width'], box['height'] * ratio, delta=0.06)
-                    self.assertAlmostEqual(box['controls_w'], 64, delta=0.04)
+                    self.assertAlmostEqual(box['controls_w'], 96 if mode == 'library' else 64, delta=0.04)
                     if mode == 'tuner':
                         self.assertLessEqual(box['outerHeight'], 130.04)
                         self.assertLessEqual(box['outerWidth'], 240.04)
@@ -166,7 +255,59 @@ class ComputerVideoLayoutTest(unittest.TestCase):
             dock.evaluate("el => el.style.bottom = ''")
             self.assertTrue(page.evaluate('measure', 'library')['visible'])
             self.assertEqual(dock.evaluate("el => getComputedStyle(el).opacity"), "1")
-            dock.evaluate("el => el.requestFullscreen()")
+            page.evaluate("""document.querySelector('main').innerHTML =
+                '<div class="library-root has-detail"><aside class="library-sidebar"></aside>' +
+                '<div class="library-main"></div><aside class="detail-panel">' +
+                ['Station name', 'Stream URL', 'Find in your playlists'].map(label =>
+                    `<input aria-label="${label}">`).join('') + '</aside></div>'""")
+            editor = page.locator('.detail-panel')
+
+            def edit_station():
+                for label in ('Station name', 'Stream URL', 'Find in your playlists'):
+                    control = editor.get_by_role('textbox', name=label)
+                    control.click()
+                    control.fill(label)
+                    self.assertEqual(control.input_value(), label)
+
+            position.click()
+            centered = page.evaluate('measure', 'library')
+            self.assertTrue(centered['visible'])
+            self.assertEqual(centered['left'] + centered['width'] / 2, 600)
+            self.assertLessEqual(centered['outerRight'], editor.bounding_box()['x'])
+            self.assertEqual(editor.evaluate('el => getComputedStyle(el).marginBottom'), '0px')
+            edit_station()
+            position.hover()
+            page.mouse.down()
+            page.mouse.move(100, 650, steps=6)
+            page.mouse.up()
+            left = page.evaluate('measure', 'library')
+            self.assertTrue(left['visible'])
+            self.assertEqual(left['left'], 16 + left['inset'])
+            self.assertLessEqual(left['top'] + left['height'], 710)
+            self.assertLessEqual(left['outerRight'], page.locator('.library-main').bounding_box()['x'])
+            edit_station()
+            for mode in ('tuner', 'now-playing'):
+                self.assertTrue(page.evaluate('measure', mode)['visible'])
+                self.assertFalse(position.is_visible())
+            self.assertEqual(page.evaluate('measure', 'library'), left)
+
+            page.set_viewport_size({'width': 900, 'height': 800})
+            narrow = page.evaluate('measure', 'library')
+            self.assertTrue(narrow['visible'], narrow)
+            app.evaluate("""(el, height) => el.style.setProperty('--video-height', height + 'px')""", narrow['outerHeight'])
+            editor_rect = editor.bounding_box()
+            self.assertLessEqual(editor_rect['y'] + editor_rect['height'], narrow['outerTop'])
+            edit_station()
+            app.evaluate("el => el.style.removeProperty('--video-height')")
+            page.set_viewport_size({'width': 1200, 'height': 800})
+
+            app_fullscreen = page.locator('#app-fullscreen-btn')
+            app_fullscreen.click()
+            page.wait_for_function('document.fullscreenElement === document.documentElement')
+            self.assertTrue(page.evaluate('measure', 'library')['visible'])
+            edit_station()
+            fullscreen_button.click()
+            page.wait_for_function('document.fullscreenElement === document.querySelector("#video-dock")')
             fullscreen = page.evaluate('measure', 'library')
             self.assertTrue(fullscreen['visible'], fullscreen)
             self.assertEqual(fullscreen['top'], 0)
@@ -176,14 +317,30 @@ class ComputerVideoLayoutTest(unittest.TestCase):
             self.assertEqual(fullscreen['shadow'], 'none')
             self.assertEqual(fullscreen['height'], fullscreen['outerHeight'])
             self.assertEqual(fullscreen['width'], fullscreen['outerWidth'])
-            self.assertNotIn('controls_w', fullscreen)
-            self.assertEqual(fullscreen['buttons'], [])
+            self.assertEqual((fullscreen['controls_w'], fullscreen['controls_h']), (32, 32))
+            self.assertEqual(fullscreen['buttons'], [[fullscreen['width'] - 32, 0, 32, 32]])
             commercial.evaluate('el => el.hidden = false')
             fullscreen = page.evaluate('measure', 'library')
-            self.assertNotIn('controls_w', fullscreen)
-            self.assertEqual(fullscreen['buttons'], [])
+            self.assertEqual((fullscreen['controls_w'], fullscreen['controls_h']), (32, 32))
+            self.assertEqual(fullscreen['buttons'], [[fullscreen['width'] - 32, 0, 32, 32]])
             commercial.evaluate('el => el.hidden = true')
-            page.evaluate("document.exitFullscreen()")
+            fullscreen_button.click()
+            page.wait_for_function('document.fullscreenElement === document.documentElement')
+            page.keyboard.press('F11')
+            page.wait_for_function('!document.fullscreenElement')
+            self.assertEqual(page.evaluate('measure', 'library'), left)
+
+            page.locator('#app').evaluate("el => el.classList.remove('is-mpv')")
+            fullscreen_button.click()
+            page.wait_for_function('document.fullscreenElement?.id === "video-dock"')
+            self.assertTrue(page.locator('video').is_visible())
+            self.assertEqual(fullscreen_button.get_attribute('aria-label'), 'Exit full screen')
+            page.keyboard.press('Escape')
+            page.wait_for_function('!document.fullscreenElement')
+            page.locator('#app').evaluate("el => el.classList.add('is-mpv')")
+            position.click()
+            self.assertEqual(page.evaluate('measure', 'library')['outerRight'], 1184)
+            page.evaluate("document.querySelector('main').replaceChildren()")
             before = page.evaluate('measure', 'now-playing')
             page.evaluate("document.querySelector('#app').dataset.wideWaveform = 'true'")
             self.assertEqual(page.evaluate('measure', 'now-playing')['top'], before['top'] - 57)
@@ -283,4 +440,16 @@ class ComputerVideoLayoutTest(unittest.TestCase):
             }"""))
             row.press('Enter')
             self.assertEqual(page.evaluate('picks'), [3720, 3720, 0])
+            page.evaluate('measure', 'library')
+            position.click()
+            self.assertEqual(dock.get_attribute('data-dock-position'), 'bottom-center')
+            page.reload()
+            page.evaluate("""async () => {
+                const { initState } = await import('/lib/state.js');
+                const { bindVideoPosition } = await import('/lib/video-position.js');
+                await initState();
+                bindVideoPosition(document.querySelector('#video-dock'),
+                    document.querySelector('.video-dock-pos-btn'), () => {});
+            }""")
+            self.assertEqual(dock.get_attribute('data-dock-position'), 'bottom-center')
             browser.close()

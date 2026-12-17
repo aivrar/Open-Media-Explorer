@@ -1,7 +1,7 @@
 # Open Media Explorer - User Wiki
 
 This is the end-to-end guide for the Windows-native World Media application.
-It covers version 0.2.69. Learn to install the app, browse ten public sources,
+It covers version 0.2.70. Learn to install the app, browse ten public sources,
 play your own files, use the built-in Browser tab, shape playback with the
 ten-band equalizer and Visualizer, download or record media, and keep your data
 when you update.
@@ -15,7 +15,14 @@ episodes and archive records can change between visits.
 
 ![A short tour of the seven tabs](<../../screenshots/v0.2.17/demo-tour.gif>)
 
-## New in 0.2.16 to 0.2.69
+## New in 0.2.16 to 0.2.70
+
+- **Fullscreen Freeze Fix, Auto-Dockable Video Panel & EQ UX Polish (v0.2.70):**
+  Fixes WebView2/MPV fullscreen freezing and disappearing video with clickable
+  exit cutout and `F11` app fullscreen, lets you move the floating video dock
+  between **Bottom-Right / Bottom-Center / Bottom-Left** by click or drag so
+  the detail panel stays clear, adds right-click **EQ** bypass toggle, lifts
+  Undo toasts above open modals, and streamlines the EQ header safely.
 
 - **Media Pack Progress Spinner & Backup Stream Playlist Matcher (v0.2.69):**
   Watch live spinner, progress-bar, and elapsed-time feedback during large

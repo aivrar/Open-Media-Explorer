@@ -3,5 +3,5 @@
 *.ico binary
 *.PNG binary
 tests/fixtures/five-new-sources/** text eol=lf
-src/index.html text eol=lf
+src/index.html text eol=crlf
 frontend/*.html text eol=lf

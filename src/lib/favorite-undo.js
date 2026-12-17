@@ -185,13 +185,34 @@ export function initFavoriteUndoToast({ doc = globalThis.document } = {}) {
   root.append(text, undoBtn, closeBtn);
   doc.body.appendChild(root);
 
+  // A native showModal() makes even high-z-index body siblings inert.
+  // Follow the open dialog only for the lifetime of a visible toast.
+  function placeToast() {
+    const dialogs = doc.querySelectorAll?.('dialog:modal');
+    // Hit testing the backdrop identifies the topmost modal even when
+    // multiple dialogs were opened in the reverse of document order.
+    const top = doc.elementFromPoint?.(0, 0)?.closest?.('dialog:modal');
+    const host = top || dialogs?.[dialogs.length - 1] || doc.body;
+    if (root.parentNode !== host) host.appendChild(root);
+  }
+  const Observer = doc.defaultView?.MutationObserver;
+  const layers = Observer && new Observer(placeToast);
+  const keepModalOpen = event => event.stopPropagation();
+  root.addEventListener('pointerdown', keepModalOpen);
+  root.addEventListener('mousedown', keepModalOpen);
+  root.addEventListener('click', keepModalOpen);
+
   const manager = createFavoriteUndoManager({
     onShow: ({ label }) => {
+      placeToast();
+      layers?.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
       text.textContent = label;
       root.hidden = false;
     },
     onHide: () => {
+      layers?.disconnect();
       root.hidden = true;
+      if (root.parentNode !== doc.body) doc.body.appendChild(root);
       text.textContent = '';
     },
   });
@@ -223,6 +244,10 @@ export function initFavoriteUndoToast({ doc = globalThis.document } = {}) {
       root.removeEventListener('pointerleave', onLeave);
       root.removeEventListener('focusin', onFocusIn);
       root.removeEventListener('focusout', onFocusOut);
+      layers?.disconnect();
+      root.removeEventListener('pointerdown', keepModalOpen);
+      root.removeEventListener('mousedown', keepModalOpen);
+      root.removeEventListener('click', keepModalOpen);
       manager.destroy();
       root.remove();
       if (mountedUndo?.element === root) mountedUndo = null;

@@ -1,9 +1,12 @@
 """Opt-in desktop test. Set WORLDMEDIA_MPV_PATH to mpv.exe on an interactive Windows desktop."""
 from concurrent.futures import ThreadPoolExecutor
+import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
@@ -19,6 +22,80 @@ FFMPEG = shutil.which("ffmpeg")
 
 @unittest.skipUnless(os.name == "nt" and MPV_PATH, "set WORLDMEDIA_MPV_PATH on a Windows desktop to opt in")
 class MpvRestoreTest(unittest.TestCase):
+    def test_dom_fullscreen_restores_live_webview_window(self):
+        if importlib.util.find_spec('webview') is None:
+            self.skipTest('pywebview is not installed')
+        if __name__ != '__main__':
+            # pywebview must configure WinForms before the first window is created.
+            result = subprocess.run([sys.executable, '-m', 'tests_python.test_mpv_restore_live',
+                                     'MpvRestoreTest.test_dom_fullscreen_restores_live_webview_window'],
+                                    capture_output=True, text=True, timeout=45)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return
+
+        import webview
+        from worldmedia_native import _enable_edit_context_menu
+
+        window = webview.create_window('Fullscreen test', html='<button id="video">Video</button>',
+                                       width=800, height=600)
+        window.events.before_show += lambda: _enable_edit_context_menu(window)
+        errors = []
+
+        def exercise():
+            try:
+                from System import Action
+                from System.Windows.Forms import FormWindowState, Screen
+
+                self.assertTrue(window.events.loaded.wait(15), 'WebView2 did not load')
+                form = window.native
+
+                def ui(fn):
+                    result = []
+                    form.Invoke(Action(lambda: result.append(fn())))
+                    return result[0]
+
+                def snapshot():
+                    return (form.webview.CoreWebView2.ContainsFullScreenElement, form.WindowState,
+                            str(form.FormBorderStyle), str(form.Bounds), str(form.RestoreBounds),
+                            str(Screen.FromControl(form).Bounds))
+
+                def until(predicate):
+                    deadline = time.monotonic() + 6
+                    while True:
+                        value = ui(snapshot)
+                        if predicate(value):
+                            return value
+                        self.assertLess(time.monotonic(), deadline, value)
+                        time.sleep(0.05)
+
+                def gesture(expression):
+                    args = json.dumps({'expression': expression, 'userGesture': True, 'awaitPromise': True})
+                    task = ui(lambda: form.webview.CoreWebView2.CallDevToolsProtocolMethodAsync('Runtime.evaluate', args))
+                    self.assertTrue(task.Wait(6000), expression)
+                    evaluated = json.loads(task.Result)
+                    self.assertNotIn('exceptionDetails', evaluated, evaluated)
+
+                for state in (FormWindowState.Normal, FormWindowState.Maximized):
+                    ui(lambda: setattr(form, 'WindowState', state))
+                    _, _, style, bounds, restore, _ = until(lambda s: s[1] == state)
+                    for element in ('document.documentElement', 'document.getElementById("video")'):
+                        gesture(element + '.requestFullscreen()')
+                        until(lambda s: s[0] and s[1] == FormWindowState.Normal and s[2] == 'None' and s[3] == s[5])
+                        gesture('document.exitFullscreen()')
+                        restored = until(lambda s: not s[0] and s[1:3] == (state, style))
+                        self.assertEqual(restored[3], bounds)
+                        if state == FormWindowState.Maximized:
+                            self.assertEqual(restored[4], restore)
+            except Exception as error:
+                errors.append(error)
+            finally:
+                window.destroy()
+
+        with tempfile.TemporaryDirectory(prefix='worldmedia-fullscreen-') as profile:
+            webview.start(exercise, gui='edgechromium', storage_path=profile)
+        if errors:
+            raise errors[0]
+
     def test_live_frame_returns_playing_and_paused(self):
         mpv = Path(MPV_PATH)
         self.assertTrue(mpv.is_file(), f"WORLDMEDIA_MPV_PATH does not point to a file: {mpv}")
@@ -74,7 +151,7 @@ class MpvRestoreTest(unittest.TestCase):
         self.addCleanup(graphics.Dispose)
         hwnd = c_void_p(form.Handle.ToInt64())
 
-        def red_frame():
+        def red_frame(corner_x=5):
             # Capture the form including child HWNDs, independent of other
             # desktop windows. An mpv IPC screenshot would miss a hidden panel.
             graphics.Clear(Color.Black)
@@ -86,7 +163,7 @@ class MpvRestoreTest(unittest.TestCase):
             finally:
                 graphics.ReleaseHdc(dc)
             color = frame.GetPixel(170, 100)
-            return frame.GetPixel(5, 5).G > 180 and color.R > 180 and color.G < 60 and color.B < 60
+            return frame.GetPixel(corner_x, 5).G > 180 and color.R > 180 and color.G < 60 and color.B < 60
 
         def wait_until(condition):
             deadline = time.monotonic() + 6
@@ -111,6 +188,18 @@ class MpvRestoreTest(unittest.TestCase):
             self.assertFalse(host.status()["visible"])
             host.set_bounds(10, 10, 320, 180, corner_radius=10)
             wait_until(red_frame)
+            # The fullscreen picture reaches the client edges, except for
+            # the clickable top-right WebView exit tile. Check actual pixels
+            # on both sides of the transition with a paused decoder.
+            host.set_bounds(0, 0, 340, 200, viewport_w=340, viewport_h=200, controls_w=32, controls_h=32)
+            wait_until(lambda: red_frame(330))
+            self.assertTrue(host.status()["visible"])
+            self.assertFalse(host._panel.Region.IsVisible(330, 5))
+            self.assertTrue(host._panel.Region.IsVisible(5, 5))
+            host.set_bounds(10, 10, 320, 180, controls_w=96, controls_h=32, corner_radius=10)
+            wait_until(red_frame)
+            self.assertFalse(host._panel.Region.IsVisible(230, 5))
+            self.assertTrue(host._panel.Region.IsVisible(160, 90))
             # Exercise both explicit state changes and the system menu
             # restore, which remembers whether the form was maximized.
             wm_syscommand, sc_minimize, sc_restore = 0x0112, 0xF020, 0xF120
@@ -159,3 +248,7 @@ class MpvRestoreTest(unittest.TestCase):
             self.assertFalse(host.status()["visible"])
             form.Close()
             self.assertFalse(host.embedded_supported)
+
+
+if __name__ == '__main__':
+    unittest.main()

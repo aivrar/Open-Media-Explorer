@@ -116,13 +116,13 @@
 
 .library-root {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) 0;
+  grid-template-columns: var(--library-sidebar-width, 220px) minmax(0, 1fr) 0;
   grid-template-rows: 1fr;
   height: 100%;
   overflow: hidden;
 }
 .library-root.has-detail {
-  grid-template-columns: 220px minmax(0, 1fr) 360px;
+  grid-template-columns: var(--library-sidebar-width, 220px) minmax(0, 1fr) 360px;
 }
 
 .library-sidebar {
@@ -806,6 +806,28 @@
     margin-bottom: max(var(--video-clearance), var(--detail-dock-height, 0px));
     padding-block: 0;
   }
+  /* Release the whole editor when the picture moves away. Leave a 16px
+     gap on either side of a centered picture beside the 360px editor. */
+  #app:has(> .video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"])) .detail-panel {
+    margin-bottom: 0;
+  }
+  #app:has(.library-root.has-detail) {
+    --library-center-width: min(var(--video-w), 100vw - 752px);
+  }
+  #view-host[data-mode="library"]:has(.library-root.has-detail) ~ .video-dock[data-dock-position="bottom-center"] {
+    --video-w: var(--library-center-width);
+  }
+  /* Give the left dock a lane above the player. Keep the source list
+     scrollable to its last row and the results completely unobstructed. */
+  #app.has-video:has(> .video-dock[data-dock-position="bottom-left"]) {
+    --library-sidebar-width: clamp(220px, var(--video-w) + 32px, 30vw);
+  }
+  #view-host[data-mode="library"] ~ .video-dock[data-dock-position="bottom-left"] {
+    --video-w: calc(var(--library-sidebar-width, 220px) - 32px);
+  }
+  #app.has-video:has(> .video-dock[data-dock-position="bottom-left"]) .library-sidebar {
+    margin-bottom: var(--video-clearance);
+  }
   /* Keep the 18px inset (4px plus the 14px gap) inside the scrolling
      content so even a tall dock can shrink the pane to the space above it. */
   .detail-panel::before,
@@ -1337,6 +1359,9 @@
     z-index: 25;
     border-left: 0;
     box-shadow: var(--shadow-2);
+  }
+  #app.has-video:has(> .video-dock:is([data-dock-position="bottom-left"], [data-dock-position="bottom-center"])) .detail-panel {
+    bottom: var(--video-clearance);
   }
 }
 

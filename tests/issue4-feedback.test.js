@@ -110,7 +110,7 @@ test('a visible video leaves room in the other tabs even in fullscreen', async (
     /@media \(width > 980px\) \{\s*#app\.has-video \.library-root \{\s*--detail-dock-height: calc\(var\(--video-height, 0px\) \+ var\(--video-gap\)\);\s*\}\s*\.detail-panel \{\s*margin-bottom: max\(var\(--video-clearance\), var\(--detail-dock-height, 0px\)\);\s*padding-block: 0;/);
   assert.match(library, /\.detail-panel::before,\s*\.detail-panel::after \{\s*content: '';\s*flex: 0 0 4px;/);
   // Fullscreen video measurements leave the dock's windowed height in place.
-  assert.match(player, /if \(document\.fullscreenElement \|\| !app\) return;\s*const height = entry\.borderBoxSize\[0\]\.blockSize;/);
+  assert.match(player, /if \(\(document\.fullscreenElement && document\.fullscreenElement !== document\.documentElement\) \|\| !app\) return;\s*const height = entry\.borderBoxSize\[0\]\.blockSize;/);
   assert.match(about, /\.about-root \{[^}]*overflow-y: auto;/);
   assert.match(about, /\.about-page \{[^}]*padding: 48px 32px calc\(80px \+ var\(--video-clearance\)\);/);
   const dockZ = Number(base.match(/\.video-dock \{[^}]*z-index: (\d+);/)[1]);

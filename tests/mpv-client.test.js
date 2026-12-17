@@ -615,10 +615,18 @@ serial('MPV uses the whole picture, fits fixed slots and rejects hidden or clipp
   document.fullscreenElement = dock;
   Object.assign(outer, { left: 0, top: 0, width: 900, height: 600 });
   Object.assign(inner, outer);
-  assert.deepEqual(measure('tuner'), { ...outer, visible: true, dpr: 1, viewport_w: 900, viewport_h: 600, corner_radius: 0 });
+  const full = { ...outer, visible: true, dpr: 1, viewport_w: 900, viewport_h: 600,
+    corner_radius: 0, controls_w: 32, controls_h: 32 };
+  assert.deepEqual(measure('tuner'), full);
   overlay = true;
-  assert.equal(measure().visible, false);
-  assert.equal(flags.get('data-mpv-blocked'), true);
+  inner.width -= 0.75;
+  assert.deepEqual(measure(), full, 'an underlying overlay and stale picture cannot blank fullscreen');
+  assert.equal(flags.get('data-mpv-blocked'), false);
+  assert.equal(flags.get('data-mpv-clipped'), false);
+  document.fullscreenElement = document.documentElement = {};
+  Object.assign(outer, { left: 16, top: 340, width: 320, height: 180 });
+  Object.assign(inner, outer);
+  assert.equal(measure().visible, false, 'a modal inside app fullscreen still covers the dock');
   overlay = false;
   assert.equal(measure().visible, true);
 });

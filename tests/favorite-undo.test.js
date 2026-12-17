@@ -10,7 +10,8 @@ import {
 import { favoriteNamesSnapshot } from '../src/lib/favorite-names.js';
 import { renameFavorite } from '../src/lib/favorite-rename.js';
 import { loadEqState, persistFavoriteEq, saveEqState } from '../src/lib/eq-store.js';
-import { createFavoriteUndoManager } from '../src/lib/favorite-undo.js';
+import { FakeElement } from './helpers/fake-dom.js';
+import { createFavoriteUndoManager, initFavoriteUndoToast } from '../src/lib/favorite-undo.js';
 
 function createMemoryStorage() {
   const map = new Map();
@@ -87,4 +88,30 @@ test('undoing a removed IPTV favorite restores its exact order, category, custom
   } finally {
     globalThis.localStorage = prevStorage;
   }
+});
+
+test('Undo follows a native modal instead of remaining in its inert background', async t => {
+  const previous = globalThis.localStorage;
+  globalThis.localStorage = createMemoryStorage();
+  await initState();
+  class Node extends FakeElement {
+    append(...children) { for (const child of children) this.appendChild(child); }
+    appendChild(child) { child.parentNode = this; return super.appendChild(child); }
+  }
+  const dialog = new Node('modal', 'dialog');
+  const doc = {
+    body: new Node('body'), createElement: tag => new Node('', tag),
+    querySelectorAll: selector => selector === 'dialog:modal' ? [dialog] : [],
+  };
+  const toast = initFavoriteUndoToast({ doc });
+  t.after(() => { toast.destroy(); clearCache(); globalThis.localStorage = previous; });
+  const item = { id: 'radio:undo', type: 'radio', title: 'Jazz' };
+  addFavorite(item);
+  removeFavorite(item.id);
+  assert.equal(toast.element.parentNode, dialog);
+  assert.equal(toast.element.hidden, false);
+  toast.element.children[1].dispatchEvent(new Event('click'));
+  assert.equal(isFavorite(item.id), true);
+  assert.equal(toast.element.hidden, true);
+  assert.equal(toast.element.parentNode, doc.body);
 });

@@ -7,6 +7,7 @@ import {
   getState, setCurrentItem, setPlaying, emit, subscribe, loadVolume, saveVolume, addFavorite, removeFavorite,
   isFavorite, persistFavoriteMetadata, saveSettings, withComputerStars,
 } from './state.js';
+import { bindVideoPosition } from './video-position.js';
 import { loadAdapter } from './sources.js';
 import { postSilent } from './http.js';
 import { isComputerItem, safeExternalUrl } from './item-model.js';
@@ -710,12 +711,15 @@ function bindVideoDock() {
   const fullscreenButton = $('video-fullscreen-btn');
   fullscreenButton?.addEventListener('keydown', suppressTransportRepeat);
   dockFullscreen = bindDockFullscreen({
-    dock, doc, button: fullscreenButton, video: elements.video, onChange: () => {
+    dock, doc, button: fullscreenButton, appButton: $('app-fullscreen-btn'), video: elements.video, onChange: () => {
       syncCommercialButton();
       if (isMpvPlaybackActive()) void syncMpvSurface({ immediate: true });
     },
   });
   const fullscreen = dockFullscreen;
+  const unbindPosition = bindVideoPosition(dock, $('video-dock-pos-btn'), () => {
+    if (isMpvPlaybackActive()) void syncMpvSurface({ immediate: true });
+  });
   const button = $('video-commercial-btn');
   const restore = dock?.querySelector?.('.video-veil-restore');
   const onRestore = () => setCommercial(false);
@@ -731,6 +735,7 @@ function bindVideoDock() {
   doc.addEventListener?.('keydown', onVideoSeek);
   doc.addEventListener?.('keydown', onCommercialEscape);
   unbindVideoDock = () => {
+    unbindPosition();
     fullscreen.destroy();
     fullscreenButton?.removeEventListener('keydown', suppressTransportRepeat);
     button?.removeEventListener('click', toggleCommercial);
@@ -820,7 +825,7 @@ function syncVideoClearance(height) {
     return;
   }
   if ((!switching && !app.dataset.videoClearance) || video.hidden) return;
-  if (!document.fullscreenElement) {
+  if (!dockFullscreen?.isFullscreen()) {
     // Measure the new picture after releasing the previous box's height.
     const measuredHeight = (!switching && height) || video.getBoundingClientRect?.().height;
     if (!(measuredHeight > 0)) return;
@@ -886,7 +891,7 @@ function bindVideoPicture() {
   stopObservingPictureSize = observePictureSize(elements.video, videoQuality.sync, {
     onObserved: ([entry]) => {
       // Keep the windowed height so the page keeps its scroll position.
-      if (document.fullscreenElement || !app) return;
+      if ((document.fullscreenElement && document.fullscreenElement !== document.documentElement) || !app) return;
       const height = entry.borderBoxSize[0].blockSize;
       if (mpvLoadIsLive()) {
         // Keep the whole frame and the last height while a menu hides the dock.
@@ -2655,9 +2660,17 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
   const dpr = clampDpr(globalThis.devicePixelRatio);
   const hidden = { left: 0, top: 0, width: 0, height: 0, dpr, visible: false };
   const { innerWidth: viewport_w, innerHeight: viewport_h } = window;
+  const full = globalThis.document?.fullscreenElement;
+  const fullscreen = Boolean(dock && full === dock);
+  const dockPosition = dock?.dataset?.dockPosition;
   const narrowDetail = mode === 'library' && viewport_w > 0 && viewport_w <= 980
+    && (dockPosition == null || dockPosition === 'bottom-right')
     && globalThis.document?.querySelector?.('.library-root.has-detail .detail-panel:not([hidden])');
-  const blocked = mode === 'browser' || mode === 'settings' || Boolean(narrowDetail) || mpvOverlayOpen(video || dock);
+  // A toast, menu or detail pane behind the fullscreen top layer cannot
+  // obscure it. Conversely an unrelated fullscreen stage owns the screen.
+  const blocked = !fullscreen && (mode === 'browser' || mode === 'settings' || Boolean(narrowDetail)
+    || Boolean(full && full !== document.documentElement && !full.contains?.(dock))
+    || mpvOverlayOpen(video || dock));
   dock?.toggleAttribute?.('data-mpv-blocked', blocked);
   if (blocked || !dock || !video || dock.hidden || video.hidden || (mpvOpening && !mpvOpening.ready)) {
     dock?.toggleAttribute?.('data-mpv-clipped', false);
@@ -2668,6 +2681,18 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
   if (globalThis.document?.hidden || viewport_w === 0 || viewport_h === 0) {
     dock.toggleAttribute?.('data-mpv-clipped', false);
     return null;
+  }
+  if (fullscreen) {
+    // The HWND fills the client. Layout may still report the previous
+    // frame during WebView2 resize, especially at fractional display scales.
+    dock.toggleAttribute?.('data-mpv-clipped', false);
+    const exit = dock.querySelector?.('.video-fullscreen-btn')?.getBoundingClientRect?.();
+    return {
+      left: 0, top: 0, width: viewport_w, height: viewport_h, dpr, viewport_w, viewport_h,
+      visible: true, corner_radius: 0,
+      controls_w: Math.min(viewport_w, exit?.width || 32),
+      controls_h: Math.min(viewport_h / 2, exit?.height || 32),
+    };
   }
   const style = window.getComputedStyle?.(dock);
   const videoStyle = window.getComputedStyle?.(video);
@@ -2688,24 +2713,20 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
     && rect.top + rect.height <= bottom + epsilon;
   if (!(outer?.width >= 2 && outer.height >= 2 && picture?.width >= 2 && picture.height >= 2)
       || !fits(outer, 0, 0, viewport_w, viewport_h)) return clipped();
-  const fullscreen = globalThis.document?.fullscreenElement === dock;
-  if (!fullscreen) {
-    for (let parent = dock.parentElement; parent; parent = parent.parentElement) {
-      const css = window.getComputedStyle?.(parent);
-      const clipsX = /^(hidden|clip|auto|scroll)$/.test(css?.overflowX);
-      const clipsY = /^(hidden|clip|auto|scroll)$/.test(css?.overflowY);
-      if (!clipsX && !clipsY) continue;
-      const rect = parent.getBoundingClientRect();
-      const x = rect.left + parent.clientLeft;
-      const y = rect.top + parent.clientTop;
-      if (!fits(outer, clipsX ? x : -Infinity, clipsY ? y : -Infinity,
-        clipsX ? x + parent.clientWidth : Infinity, clipsY ? y + parent.clientHeight : Infinity)) return clipped();
-    }
+  for (let parent = dock.parentElement; parent; parent = parent.parentElement) {
+    const css = window.getComputedStyle?.(parent);
+    const clipsX = /^(hidden|clip|auto|scroll)$/.test(css?.overflowX);
+    const clipsY = /^(hidden|clip|auto|scroll)$/.test(css?.overflowY);
+    if (!clipsX && !clipsY) continue;
+    const rect = parent.getBoundingClientRect();
+    const x = rect.left + parent.clientLeft;
+    const y = rect.top + parent.clientTop;
+    if (!fits(outer, clipsX ? x : -Infinity, clipsY ? y : -Infinity,
+      clipsX ? x + parent.clientWidth : Infinity, clipsY ? y + parent.clientHeight : Infinity)) return clipped();
   }
   // Keep fractional CSS borders until native edge snapping. The absolutely
   // positioned video normally already fills this box, so never inset it twice.
   const border = side => {
-    if (fullscreen) return 0;
     const fallback = side === 'Top' || side === 'Bottom' ? dock.clientTop : dock.clientLeft;
     return parseFloat(style?.['border' + side + 'Width'] ?? style?.borderWidth ?? fallback) || 0;
   };
@@ -2716,8 +2737,8 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
   };
   const stage = picture.width === outer.width && picture.height === outer.height
     && picture.left === outer.left && picture.top === outer.top ? inner : picture;
-  const tuner = !fullscreen && mode === 'tuner';
-  const rail = !fullscreen && mode === 'computer';
+  const tuner = mode === 'tuner';
+  const rail = mode === 'computer';
   const dx = inner.width - stage.width;
   const dy = inner.height - stage.height;
   if (!fits(stage, inner.left, inner.top, inner.left + inner.width, inner.top + inner.height)
@@ -2731,12 +2752,11 @@ export function readMpvStageBounds(dock = $('video-dock'), video = elements?.vid
   if (!(width >= 2 && height >= 2)) return clipped();
   const outerRadius = Math.min(outer.width / 2, outer.height / 2,
     parseFloat(style?.borderTopLeftRadius || style?.borderRadius) || 0);
-  const corner_radius = fullscreen ? 0 : Math.max(0, outerRadius - inset);
+  const corner_radius = Math.max(0, outerRadius - inset);
   dock.toggleAttribute?.('data-mpv-clipped', false);
   const bounds = { left, top, width, height, dpr, viewport_w, viewport_h, corner_radius, visible: true };
-  if (fullscreen) return bounds;
   // The buttons tile one opaque corner, with no dock visible between them.
-  const buttons = Array.from(dock.querySelectorAll?.('.video-size-btn, .video-fullscreen-btn, .video-commercial-btn') || [])
+  const buttons = Array.from(dock.querySelectorAll?.('.video-size-btn, .video-fullscreen-btn, .video-commercial-btn, .video-dock-pos-btn') || [])
     .filter(button => window.getComputedStyle?.(button)?.visibility !== 'hidden')
     .map(button => button.getBoundingClientRect())
     .filter(rect => rect.width > 0 && rect.height > 0)
@@ -3147,7 +3167,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   reserveVideoClearance(keepVideo);
   if (keepVideo) {
     cancelVideoFade?.();
-    if (!document.fullscreenElement && !app?.classList.contains('video-switching')) {
+    if (!dockFullscreen?.isFullscreen() && !app?.classList.contains('video-switching')) {
       const height = elements.video.getBoundingClientRect?.().height;
       if (height > 0) app?.style?.setProperty?.('--video-height', height + 'px');
     }
@@ -4443,7 +4463,7 @@ export function initPlayer({ loadHls = loadHlsIfNeeded } = {}) {
     }
   });
   subscribe(FAVORITE_GROUPS_EVENT, () => syncFavButton());
-  subscribe('eq-change', () => applyCurrentEq());
+  subscribe('eq-change', change => applyCurrentEq({ immediate: change?.immediate === true }));
   subscribe('eq-scope-change', () => applyCurrentEq());
   subscribe('computer-queue-change', () => {
     discardComputerStandby();

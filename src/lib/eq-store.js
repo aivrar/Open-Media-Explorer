@@ -67,13 +67,6 @@ export function normalizeEqState(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const version = Number.isInteger(source.version) && source.version > 0 ? source.version : EQ_VERSION;
   const favorites = {};
-  if (source.favorites && typeof source.favorites === 'object' && !Array.isArray(source.favorites)) {
-    for (const [itemId, curve] of Object.entries(source.favorites)) {
-      if (itemId && !isComputerFavoriteId(itemId) && itemId.length <= 512 && curve && typeof curve === 'object') {
-        defineOwn(favorites, itemId, normalizeEqCurve(curve));
-      }
-    }
-  }
   const customPresets = {};
   if (source.customPresets && typeof source.customPresets === 'object' && !Array.isArray(source.customPresets)) {
     for (const [presetId, preset] of Object.entries(source.customPresets)) {
@@ -86,15 +79,28 @@ export function normalizeEqState(value) {
       });
     }
   }
+  function presetExists(id) {
+    if (typeof id !== 'string') return false;
+    const key = customEqPresetKey(id);
+    return builtIns.has(id) || Boolean(key && Object.hasOwn(customPresets, key));
+  }
+  if (source.favorites && typeof source.favorites === 'object' && !Array.isArray(source.favorites)) {
+    for (const [itemId, curve] of Object.entries(source.favorites)) {
+      if (!canSaveFavoriteEq(itemId, true) || !curve || typeof curve !== 'object') continue;
+      const saved = normalizeEqCurve(curve);
+      if (curve.useMain === true) {
+        saved.useMain = true;
+        if (presetExists(curve.parkedPreset)) saved.parkedPreset = curve.parkedPreset;
+      }
+      defineOwn(favorites, itemId, saved);
+    }
+  }
   const assignments = {};
   const savedAssignments = source.assignments;
   if (savedAssignments && typeof savedAssignments === 'object' && !Array.isArray(savedAssignments)) {
     for (const [itemId, presetId] of Object.entries(savedAssignments)) {
       if (!itemId || isComputerFavoriteId(itemId) || itemId.length > 512 || typeof presetId !== 'string') continue;
-      const key = customEqPresetKey(presetId);
-      if (builtIns.has(presetId) || (key && Object.hasOwn(customPresets, key))) {
-        defineOwn(assignments, itemId, presetId);
-      }
+      if (presetExists(presetId)) defineOwn(assignments, itemId, presetId);
     }
   }
   const hideBuiltInPresets = source.hideBuiltInPresets === true;
@@ -129,7 +135,8 @@ export function canSaveFavoriteEq(itemId, favorited) {
 }
 
 export function hasFavoriteEq(state, itemId, favorited) {
-  return canSaveFavoriteEq(itemId, favorited) && Object.hasOwn(state.favorites, itemId);
+  return canSaveFavoriteEq(itemId, favorited) && Object.hasOwn(state.favorites, itemId)
+    && state.favorites[itemId].useMain !== true;
 }
 
 export function getEffectiveEq(eqState, itemId, favorited = false) {
@@ -146,6 +153,7 @@ export function setStationEqPreset(eqState, itemIds, presetId = '') {
   if (presetId && !getEqPreset(state, presetId)) return state;
   for (const itemId of itemIds) {
     if (typeof itemId !== 'string' || !itemId || isComputerFavoriteId(itemId) || itemId.length > 512) continue;
+    if (Object.hasOwn(state.favorites, itemId)) delete state.favorites[itemId].parkedPreset;
     if (presetId) defineOwn(state.assignments, itemId, presetId);
     else delete state.assignments[itemId];
   }
@@ -179,10 +187,33 @@ export function addFavoritesEq(eqState, itemIds) {
 
 export function removeFavoriteEq(eqState, itemId) {
   const state = normalizeEqState(eqState);
-  if (!hasFavoriteEq(state, itemId, true)) return state;
+  if (!Object.hasOwn(state.favorites, itemId)) return state;
   const favorites = { ...state.favorites };
   delete favorites[itemId];
   return { ...state, favorites };
+}
+
+// Keep the station snapshot with the favorite while Main EQ is selected.
+// This also lets favorite removal, undo and ID migration carry it together.
+export function setFavoriteEqScope(eqState, itemId, station) {
+  const state = normalizeEqState(eqState);
+  if (!canSaveFavoriteEq(itemId, true)) return state;
+  const assigned = Object.hasOwn(state.assignments, itemId) && state.assignments[itemId];
+  const saved = Object.hasOwn(state.favorites, itemId) ? state.favorites[itemId] : null;
+  if (station) {
+    if (assigned) return state;
+    if (!saved) return addFavoriteEq(state, itemId);
+    const { useMain, parkedPreset, ...curve } = saved;
+    defineOwn(state.favorites, itemId, curve);
+    if (useMain && getEqPreset(state, parkedPreset)) defineOwn(state.assignments, itemId, parkedPreset);
+  } else if (assigned || hasFavoriteEq(state, itemId, true)) {
+    defineOwn(state.favorites, itemId, {
+      ...(saved || getEffectiveEq(state, itemId, true)), useMain: true,
+      ...(assigned ? { parkedPreset: assigned } : {}),
+    });
+    delete state.assignments[itemId];
+  }
+  return state;
 }
 
 export function setScopedEq(eqState, itemId, favorited, curve) {

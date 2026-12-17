@@ -23,3 +23,59 @@ test('floating frame and overlays share one height-limited intrinsic width at ei
   assert.match(read('src/styles/tuner.css'),
     /#view-host\[data-mode='tuner'\] ~ \.video-dock:not\(:fullscreen\) \{[^}]*max-width: none;[^}]*width: var\(--tuner-picture-width\)/);
 });
+
+test('position button cycles, previews, cancels and commits drag without a second click', async t => {
+  const { bindVideoPosition } = await import('../src/lib/video-position.js');
+  const { getState, normalizeSettings } = await import('../src/lib/state.js');
+  const { EXTRA_SETTINGS_STORAGE_KEY } = await import('../src/lib/profile-storage.js');
+  const { FakeElement } = await import('./helpers/fake-dom.js');
+  const { cancelScheduledProfileHandoff } = await import('../src/lib/profile-transfer.js');
+  const previous = { window: globalThis.window, document: globalThis.document, localStorage: globalThis.localStorage };
+  const settings = getState().settings;
+  t.after(() => {
+    cancelScheduledProfileHandoff();
+    Object.assign(globalThis, previous);
+    getState().settings = settings;
+  });
+  const data = new Map();
+  globalThis.localStorage = { getItem: key => data.get(key) ?? null, setItem: (key, v) => data.set(key, v) };
+  globalThis.window = Object.assign(new EventTarget(), { innerWidth: 1200 });
+  globalThis.document = new EventTarget();
+  const dock = new FakeElement('video-dock');
+  const handle = new FakeElement('video-dock-pos-btn', 'button');
+  let capture = null;
+  handle.setPointerCapture = id => { capture = id; };
+  handle.hasPointerCapture = id => capture === id;
+  handle.releasePointerCapture = () => { capture = null; };
+  dock.getBoundingClientRect = () => ({ left: 864, width: 320 });
+  const positions = [];
+  const unbind = bindVideoPosition(dock, handle, () => positions.push(dock.dataset.dockPosition));
+  const saved = () => JSON.parse(data.get(EXTRA_SETTINGS_STORAGE_KEY)).videoDockPosition;
+  const send = (type, x) => handle.dispatchEvent(Object.assign(new Event(type),
+    { button: 0, pointerId: 1, clientX: x, detail: 1 }));
+  for (const target of ['bottom-center', 'bottom-left', 'bottom-right']) {
+    send('click');
+    assert.equal(saved(), target);
+    assert.equal(positions.at(-1), target);
+  }
+  send('pointerdown', 1100);
+  send('pointermove', 680);
+  assert.equal(positions.at(-1), 'bottom-center');
+  assert.equal(saved(), 'bottom-right');
+  for (const [target, type] of [[window, 'blur'], [handle, 'blur'], [document, 'fullscreenchange']]) {
+    target.dispatchEvent(new Event(type));
+    assert.equal(capture, null);
+    assert.equal(dock.classList.contains('is-snapping'), false);
+    assert.equal(positions.at(-1), 'bottom-right');
+    send('pointerdown', 1100);
+    send('pointermove', 680);
+  }
+  send('pointercancel');
+  assert.equal(capture, null);
+  send('pointerdown', 1100);
+  send('pointerup', 220);
+  send('click');
+  assert.equal(saved(), 'bottom-left');
+  assert.equal(normalizeSettings({ videoDockPosition: 'bad' }).videoDockPosition, 'bottom-right');
+  unbind();
+});

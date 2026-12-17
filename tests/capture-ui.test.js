@@ -99,7 +99,7 @@ test('polling keeps capture status attached to item identity across item and mod
       curve: { preamp: 0, bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bypassed: true },
     });
     assert.equal(elements['player-eq-state'].textContent, 'Flat');
-    assert.equal(elements['player-eq'].title, 'Equalizer flat');
+    assert.equal(elements['player-eq'].title, 'Equalizer flat (right-click to toggle on/off)');
     saveEqState(setEqBypassed(loadEqState(), 'archive:second', false, true));
     assert.equal(turnTunerTone(TUNER_TONES.bass, 2), true);
     assert.equal(elements['player-eq-state'].textContent, 'Active');

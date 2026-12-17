@@ -277,7 +277,7 @@ export function initCaptureUi({
           : browserDirect
             ? `Equalizer bypassed by site. ${directReason}`
             : `Equalizer ${bypassed ? 'bypassed' : (active ? 'active' : 'flat')}`;
-    setProp(elements.eq, 'title', title);
+    setProp(elements.eq, 'title', title + ' (right-click to toggle on/off)');
     setAttr(elements.eq, 'aria-label', title);
     if (eqQuick) {
       setProp(eqQuick, 'disabled', Boolean(elements.eq.disabled));

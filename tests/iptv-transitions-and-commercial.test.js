@@ -570,6 +570,40 @@ test('the dock, not the bare video, goes full screen: button, double click and F
   assert.equal(button.getAttribute('aria-pressed'), 'false');
 });
 
+test('app fullscreen and dock fullscreen each expose an exit and handle Escape', async () => {
+  const { dock, video } = makeDock();
+  const doc = fullscreenDocument(dock);
+  const appButton = new FakeElement('app-fullscreen-btn', 'button');
+  const button = new FakeElement('video-fullscreen-btn', 'button');
+  doc.documentElement = {
+    async requestFullscreen() {
+      doc.fullscreenElement = doc.documentElement;
+      doc.dispatchEvent(new Event('fullscreenchange'));
+    },
+  };
+  const binding = bindDockFullscreen({ dock, doc, button, appButton, video });
+  const key = key => doc.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }));
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  for (const control of [appButton, button]) {
+    control.dispatchEvent(new Event('click'));
+    await settle();
+    assert.equal(doc.fullscreenElement, control === button ? dock : doc.documentElement);
+    assert.match(control.getAttribute('aria-label'), /^Exit/);
+    key('Escape');
+    await settle();
+    assert.equal(doc.fullscreenElement, null);
+    assert.equal(control.getAttribute('aria-pressed'), 'false');
+    assert.ok(!video.hidden);
+  }
+  key('F11');
+  await settle();
+  assert.equal(doc.fullscreenElement, doc.documentElement);
+  appButton.dispatchEvent(new Event('click'));
+  await settle();
+  assert.equal(doc.fullscreenElement, null);
+  binding.destroy();
+});
+
 test('markup and CSS: native full screen off, dock full screen, veil states and reduced motion', async () => {
   const [html, css] = await Promise.all([read('src/index.html'), read('src/styles/base.css')]);
   assert.match(html, /<video id="video-el"[^>]*controlslist="nodownload nofullscreen"/);
@@ -577,8 +611,8 @@ test('markup and CSS: native full screen off, dock full screen, veil states and 
   assert.match(dock, /<button id="video-size-btn"[\s\S]*<button id="video-fullscreen-btn" class="video-fullscreen-btn" type="button" aria-pressed="false"/);
   assert.match(dock, /<button id="video-commercial-btn" class="video-commercial-btn" type="button" hidden aria-pressed="false"/);
   assert.match(dock, /<div class="video-veil" aria-hidden="true">\s*<canvas class="video-veil-snapshot"/);
-  assert.match(dock, /<svg class="video-veil-logo"[^>]*>[\s\S]*?<\/svg>\n\s*<p class="video-veil-caption" aria-hidden="true"><\/p>\n\s*<p class="video-veil-message"/);
-  assert.ok(!html.includes('\r\n'), 'index.html keeps LF line ends');
+  assert.match(dock, /<svg class="video-veil-logo"[^>]*>[\s\S]*?<\/svg>\r?\n\s*<p class="video-veil-caption" aria-hidden="true"><\/p>\r?\n\s*<p class="video-veil-message"/);
+  assert.ok(html.includes('\r\n'), 'index.html uses CRLF line ends');
   assert.match(dock, /<button type="button" class="video-veil-restore"[^>]*>\s*<span class="video-veil-pill">Commercial break &mdash; click to restore<\/span>/);
   assert.doesNotMatch(html, /video-loading/);
 
@@ -645,7 +679,7 @@ test('the Commercial button: a retro TV with a zigzag, hidden until hover, a fil
   assert.ok(Math.abs(points.at(-1)[0] - 18.5) < 1e-9, 'symmetric about the middle');
   for (const [x, y] of points) assert.ok(x >= 5 && x <= 19 && y >= 9 && y <= 16.5, `${x},${y} inside the screen`);
   assert.doesNotMatch(button, /[^\x00-\x7f]/, 'ASCII markup');
-  assert.ok(!html.includes('\r\n'), 'index.html keeps LF line ends');
+  assert.ok(html.includes('\r\n'), 'index.html uses CRLF line ends');
 
   // Idle: stays hidden (opacity: 0) even on live TV until hover, focus, touch,
   // or while Commercial dim is actively on.

@@ -295,7 +295,7 @@ test('the main header uses 32 px controls, even gaps, and fixed Sleep widths', a
   assert.match(css, /\.sleep-timer select \{[^}]*width: 88px;/);
   const html = await read('src/index.html');
   const tools = html.split('<div class="topbar-tools">')[1].split('</header>')[0];
-  assert.equal([...tools.matchAll(/<svg[^>]*width="20" height="20"/g)].length, 3);
+  assert.equal([...tools.matchAll(/<svg[^>]*width="20" height="20"/g)].length, 4);
   const sleepTimer = await read('src/lib/sleep-timer.js');
   assert.match(sleepTimer, /<label for="sleep-select">\s*<svg[^>]*width="20" height="20"/);
 });
@@ -373,6 +373,9 @@ test('EQ overlay contract exposes automatic, scoped, keyboard-accessible control
   assert.match(overlay, /role="dialog"[^>]*aria-modal="true"[^>]*aria-labelledby="eq-title"/);
   assert.match(overlay, /Changes apply immediately and save automatically/);
   assert.match(overlay, /data-eq-scope/);
+  assert.doesNotMatch(overlay, /removeFavorite|Remove favorite/);
+  const layer = name => Number(css.split('.' + name + ' {')[1].split('}')[0].match(/z-index: (\d+)/)[1]);
+  assert.ok(layer('favorite-undo-toast') > layer('modal-backdrop'));
   assert.match(overlay, /data-eq-favorite[^>]*aria-pressed="false"/);
   assert.match(overlay, /data-eq-bypass/);
   assert.match(overlay, /data-eq-response/);

@@ -1,11 +1,11 @@
 /** Accessible, automatically persisted equalizer overlay. */
 
 import {
-  cloneEqCurve, eqCurveHasGain, EQ_GAIN_STEP_DB, EQ_MAX_DB, EQ_MAX_Q, EQ_MIN_DB, EQ_MIN_Q,
+  canSaveFavoriteEq, cloneEqCurve, eqCurveHasGain, EQ_GAIN_STEP_DB, EQ_MAX_DB, EQ_MAX_Q, EQ_MIN_DB, EQ_MIN_Q,
   EQ_PREAMP_MAX_DB, EQ_PREAMP_MIN_DB, getEffectiveEq, getEqPreset, hasFavoriteEq, isEqCurveBypassed, isEqCurveFlat,
   loadEqState, normalizeEqCurve, removeCustomEqPreset, saveEqState, setCustomEqPreset,
   MAX_EQ_PRESET_NAME, roundEqDb, setEqBypassed, setHideBuiltInPresets, setScopedEq,
-  setStationEqPreset, uniqueEqPresetName,
+  setFavoriteEqScope, setStationEqPreset, uniqueEqPresetName,
 } from './eq-store.js';
 import { closeEqQuickMenu, initEqQuickMenu } from './eq-quick-menu.js';
 import {
@@ -15,7 +15,8 @@ import {
 import { savedEqStations, trackEqStations } from './eq-stations.js';
 import { getPlaylists, loadPlaylists, playlistsLoaded } from './playlists.js';
 import { getAudioFrequencyResponse, getAudioSampleRate, getDeEsserReductionDb, previewEqCurve } from './player.js';
-import { addFavorite, emit, getState, isFavorite, removeFavorite, subscribe } from './state.js';
+import { addFavorite, emit, getState, isFavorite, subscribe } from './state.js';
+import { clearPersistenceFailure, reportPersistenceFailure } from './persistence-notice.js';
 import { ProfileStorageBudgetError } from './profile-storage.js';
 import { scheduleProfileHandoff } from './profile-transfer.js';
 import {
@@ -238,7 +239,7 @@ function displayDb(value) {
 }
 
 function curveSelection(curve, eqState) {
-  if (!eqState.hideBuiltInPresets && isBuiltInEqPreset(curve.presetId)) return `builtin:${curve.presetId}`;
+  if (isBuiltInEqPreset(curve.presetId)) return `builtin:${curve.presetId}`;
   const key = customEqPresetKey(curve.presetId);
   if (key && Object.hasOwn(eqState.customPresets, key)) return `custom:${key}`;
   return 'manual';
@@ -307,7 +308,11 @@ function buildOverlay() {
       <div class="eq-toolbar">
         <div class="eq-scope-wrap">
           <span data-eq-scope-label>Saving to</span><strong data-eq-scope>Main EQ</strong>
-          <button class="btn eq-favorite-scope" type="button" data-eq-favorite aria-pressed="false">Add favorite</button>
+          <div class="eq-scope-switch" role="group" aria-label="Save equalizer changes to" data-eq-switch hidden>
+            <button class="btn" type="button" data-eq-main aria-pressed="true">Main EQ</button>
+            <button class="btn" type="button" data-eq-favorite aria-pressed="false">This station</button>
+          </div>
+          <button class="btn" type="button" data-eq-save-station hidden>Save EQ for this station</button>
         </div>
         <label class="eq-bypass"><input type="checkbox" class="switch" data-eq-bypass /> Bypass</label>
       </div>
@@ -330,9 +335,9 @@ function buildOverlay() {
         <label for="eq-preset-name">Preset name</label>
         <input id="eq-preset-name" type="text" data-eq-preset-name maxlength="${MAX_EQ_PRESET_NAME}"
           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
-        <button class="btn" type="button" data-eq-act="new-preset" disabled>Save new preset</button>
-        <button class="btn" type="button" data-eq-act="rename-preset" disabled>Rename preset</button>
-        <button class="btn btn-danger-subtle" type="button" data-eq-act="delete-preset" disabled>Delete preset</button>
+        <button class="btn" type="button" data-eq-act="new-preset" disabled>Save new</button>
+        <button class="btn" type="button" data-eq-act="rename-preset" disabled>Rename</button>
+        <button class="btn btn-danger-subtle" type="button" data-eq-act="delete-preset" disabled>Delete</button>
         <label class="eq-hide-builtins" title="Show only your custom presets in the Preset list and Quick EQ menu">
           <input type="checkbox" data-eq-hide-builtins />
           <span>Hide built-in presets</span>
@@ -455,7 +460,9 @@ function buildOverlay() {
   const assignedName = root.querySelector('[data-eq-assigned-name]');
   const bypass = root.querySelector('[data-eq-bypass]');
   const scope = root.querySelector('[data-eq-scope]');
-  const scopeLabel = root.querySelector('[data-eq-scope-label]');
+  const scopeSwitch = root.querySelector('[data-eq-switch]');
+  const mainButton = root.querySelector('[data-eq-main]');
+  const saveStation = root.querySelector('[data-eq-save-station]');
   const favoriteButton = root.querySelector('[data-eq-favorite]');
   const responsePath = root.querySelector('[data-eq-response]');
   const responseFill = root.querySelector('[data-eq-response-fill]');
@@ -688,9 +695,17 @@ function buildOverlay() {
     for (const [key, preset] of Object.entries(eq.customPresets)) {
       custom.appendChild(option(customEqPresetId(key), preset.name));
     }
-    const first = option(forStations ? '' : 'manual', forStations ? 'Choose a preset' : 'Manual curve');
-    first.disabled = true;
-    const options = [first];
+    const options = [];
+    if (forStations || curveSelection(curve, eq) === 'manual') {
+      const first = option(forStations ? '' : 'manual', forStations ? 'Choose a preset' : 'Manual curve');
+      first.disabled = true;
+      options.push(first);
+    } else if (eq.hideBuiltInPresets && isBuiltInEqPreset(curve.presetId)) {
+      // Keep the current value legible without offering hidden presets.
+      const current = option(curveSelection(curve, eq), getEqPreset(eq, curve.presetId).name);
+      current.hidden = true;
+      options.push(current);
+    }
     if (forStations) options.push(option('none', 'Clear preset assignment'));
     if (!eq.hideBuiltInPresets) options.push(builtIns);
     if (custom.childElementCount) {
@@ -772,15 +787,23 @@ function buildOverlay() {
     const favorited = isFavorite(current?.id);
     const stationCurve = hasFavoriteEq(eq, current?.id, favorited);
     const locked = Boolean(assignedPreset(eq) && !editKey);
-    scopeLabel.hidden = locked;
-    scope.hidden = locked;
+    const local = stationCurve || locked;
+    const eligible = canSaveFavoriteEq(current?.id, true) && !editKey;
+    const noun = ['radio', 'tv'].includes(current?.type) ? 'station' : 'item';
+    scopeSwitch.hidden = !eligible || !favorited;
+    scope.hidden = !scopeSwitch.hidden;
     scope.textContent = editKey ? eq.customPresets[editKey]?.name || 'Custom preset'
-      : (stationCurve ? current.title || 'Favorite item' : 'Main EQ');
-    scope.dataset.scope = stationCurve ? 'favorite' : 'global';
-    favoriteButton.hidden = !current?.id;
-    favoriteButton.textContent = favorited ? 'Remove favorite' : 'Add favorite';
-    favoriteButton.setAttribute('aria-pressed', String(favorited));
-    favoriteButton.setAttribute('aria-label', favorited ? 'Remove this item from Favorites' : 'Add this item to Favorites');
+      : (local ? current.title || 'This ' + noun : 'Main EQ');
+    scope.dataset.scope = local ? 'favorite' : 'global';
+    scope.title = scope.textContent;
+    mainButton.setAttribute('aria-pressed', String(!local));
+    mainButton.title = 'Use Main EQ and keep your saved ' + noun + ' settings';
+    favoriteButton.textContent = 'This ' + noun;
+    favoriteButton.title = current?.title || favoriteButton.textContent;
+    favoriteButton.setAttribute('aria-pressed', String(local));
+    saveStation.hidden = !eligible || favorited;
+    saveStation.textContent = 'Save EQ for this ' + noun;
+    saveStation.title = 'Add this ' + noun + ' to Favorites so it can keep its own EQ';
     // Bypass has nothing to bypass on a flat curve (reset, Flat preset, all 0 dB).
     const hasGain = eqCurveHasGain(curve);
     bypass.disabled = !hasGain;
@@ -882,7 +905,7 @@ function buildOverlay() {
       name.textContent = `${station.name} (${station.type}, ${lists})`;
       const assignment = document.createElement('span');
       assignment.textContent = getEqPreset(eq, eq.assignments[station.id])?.name
-        || (Object.hasOwn(eq.favorites, station.id) && station.favorite ? 'Saved station curve' : 'No preset');
+        || (hasFavoriteEq(eq, station.id, station.favorite) ? 'Saved station curve' : 'No preset');
       assignment.className = 'eq-station-assignment';
       label.append(checkbox, name, assignment);
       row.appendChild(label);
@@ -1237,12 +1260,22 @@ function buildOverlay() {
     refreshFromStorage();
   });
 
-  favoriteButton.addEventListener('click', () => {
+  function chooseScope(station, add = false) {
     const current = item();
-    if (!current?.id) return;
-    if (isFavorite(current.id)) removeFavorite(current.id);
-    else addFavorite(current);
-  });
+    if (!canSaveFavoriteEq(current?.id, true) || editKey || !persistNow()) return;
+    const id = current.id;
+    if (!isFavorite(id)) {
+      if (!add || !addFavorite(current)) return;
+    }
+    if (save(setFavoriteEqScope(loadEqState(), id, station))) {
+      refreshFromStorage();
+      (station ? favoriteButton : mainButton).focus();
+      announce(station ? 'Using settings for ' + current.title : 'Using Main EQ');
+    }
+  }
+  mainButton.addEventListener('click', () => chooseScope(false));
+  favoriteButton.addEventListener('click', () => chooseScope(true));
+  saveStation.addEventListener('click', () => chooseScope(true, true));
 
   select.addEventListener('change', () => {
     const value = select.value.replace(/^builtin:/, '');
@@ -1441,6 +1474,14 @@ function buildOverlay() {
   }
 
   root.querySelector('[data-eq-act="close"]').addEventListener('click', () => close());
+  // The backdrop covers the still-visible bar while #app is inert. Allow
+  // just this shortcut over the EQ button, leaving all other input modal.
+  root.addEventListener('contextmenu', event => {
+    if (event.target !== root) return;
+    const rect = document.getElementById('player-eq')?.getBoundingClientRect?.();
+    if (rect && event.clientX >= rect.left && event.clientX < rect.right
+        && event.clientY >= rect.top && event.clientY < rect.bottom) toggleEqBypass(event);
+  });
   let pressedInside = false;
   root.addEventListener('pointerdown', (event) => { pressedInside = event.target !== root; });
   root.addEventListener('mousedown', (event) => { pressedInside = event.target !== root; });
@@ -1461,6 +1502,10 @@ function buildOverlay() {
   }));
   unsubscribers.push(subscribe('eq-scope-change', loadCurrent));
   unsubscribers.push(subscribe('eq-change', (change) => {
+    if (change?.source === 'eq-bypass') {
+      refreshFromStorage();
+      return;
+    }
     if (change?.source !== 'tuner-tone' && change?.source !== 'eq-quick-menu') return;
     editKey = '';
     loadCurrent();
@@ -1497,7 +1542,32 @@ export function openEqOverlay() {
   return activeOverlay;
 }
 
+function toggleEqBypass(event) {
+  event.preventDefault();
+  if (activeOverlay?._flush?.() === false) return;
+  const item = getState().currentItem;
+  const itemId = item?.id || '';
+  const favorite = isFavorite(itemId);
+  const eq = loadEqState();
+  const curve = getEffectiveEq(eq, itemId, favorite);
+  if (!eqCurveHasGain(curve)) return;
+  const next = setEqBypassed(eq, itemId, favorite, !curve.bypassed);
+  let failed = false;
+  saveEqState(next, undefined, (error) => {
+    failed = true;
+    reportPersistenceFailure('eq-bypass', error instanceof ProfileStorageBudgetError
+      ? error.message : 'Equalizer settings could not be saved.');
+  });
+  if (failed) return;
+  clearPersistenceFailure('eq-bypass');
+  scheduleProfileHandoff();
+  emit('eq-change', { source: 'eq-bypass', itemId, immediate: true });
+  emit('eq-user-gesture', { item });
+}
+
 export function initEqOverlay() {
+  const eqButton = globalThis.document?.getElementById?.('player-eq');
+  eqButton?.addEventListener('contextmenu', toggleEqBypass);
   const unsubscribe = subscribe('eq-open', openEqOverlay);
   const untrackStations = trackEqStations();
   const quickMenu = initEqQuickMenu();
@@ -1507,6 +1577,7 @@ export function initEqOverlay() {
     destroy() {
       unsubscribe();
       untrackStations();
+      eqButton?.removeEventListener('contextmenu', toggleEqBypass);
       quickMenu?.destroy?.();
       globalThis.window?.removeEventListener?.('pagehide', onPageHide);
       activeOverlay?._close?.();

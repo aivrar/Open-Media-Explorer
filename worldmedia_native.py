@@ -67,6 +67,68 @@ def _hidden_context_menu_items(items):
     return [index for index in reversed(range(len(items))) if index not in kept]
 
 
+def _bind_webview_fullscreen(form, core):
+    """Mirror WebView2's DOM fullscreen state without reentering its event."""
+    from System import Action
+    from System.Drawing import Rectangle
+    from System.Windows.Forms import FormBorderStyle, FormWindowState, Screen
+
+    previous = None
+    queued = False
+
+    def apply():
+        nonlocal previous, queued
+        queued = False
+        if form.IsDisposed or form.Disposing:
+            return
+        try:
+            # Read the latest state here. A quick Escape can overtake entry.
+            fullscreen = core.ContainsFullScreenElement
+            if fullscreen == (previous is not None):
+                return
+            form.SuspendLayout()
+            try:
+                if fullscreen:
+                    screen = Screen.FromControl(form)
+                    state = form.WindowState
+                    bounds = form.Bounds if state == FormWindowState.Normal else form.RestoreBounds
+                    previous = (state, form.FormBorderStyle, bounds)
+                    form.WindowState = FormWindowState.Normal
+                    form.FormBorderStyle = getattr(FormBorderStyle, "None")
+                    form.Bounds = screen.Bounds
+                else:
+                    state, style, bounds = previous
+                    area = Screen.FromRectangle(bounds).WorkingArea
+                    if not area.IntersectsWith(bounds):
+                        # The previous monitor may have been disconnected.
+                        width, height = min(bounds.Width, area.Width), min(bounds.Height, area.Height)
+                        bounds = Rectangle(area.X + (area.Width - width) // 2,
+                                           area.Y + (area.Height - height) // 2, width, height)
+                    form.WindowState = FormWindowState.Normal
+                    form.FormBorderStyle = style
+                    form.Bounds = bounds
+                    form.WindowState = state
+                    previous = None
+            finally:
+                form.ResumeLayout()
+        except Exception as error:
+            print(f"[native] Fullscreen window change failed: {error}", flush=True)
+
+    def changed(_sender, _args):
+        nonlocal queued
+        if queued or form.IsDisposed or form.Disposing or not form.IsHandleCreated:
+            return
+        queued = True
+        try:
+            form.BeginInvoke(Action(apply))
+        except Exception as error:
+            queued = False
+            if form.IsHandleCreated and not form.IsDisposed and not form.Disposing:
+                print(f"[native] Could not queue fullscreen window change: {error}", flush=True)
+
+    core.ContainsFullScreenElementChanged += changed
+
+
 def _enable_edit_context_menu(window) -> None:
     """Attach on the UI thread, after pywebview sets its debug defaults."""
     settings = None
@@ -108,6 +170,10 @@ def _enable_edit_context_menu(window) -> None:
             if args is not None and not args.IsSuccess:
                 raise RuntimeError("WebView2 initialization failed")
             core = sender.CoreWebView2
+            try:
+                _bind_webview_fullscreen(window.native, core)
+            except Exception as error:
+                print(f"[native] Window fullscreen unavailable: {error}", flush=True)
             settings = core.Settings
             core.ContextMenuRequested += requested
             settings.AreDefaultContextMenusEnabled = True

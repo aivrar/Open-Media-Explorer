@@ -40,6 +40,10 @@ test('MPV corner radius accepts finite numbers within the picture and host limit
 test('embedded MPV dock and native surface', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { document, elements } = createPlayerDom();
+  const events = new EventTarget();
+  for (const name of ['dispatchEvent', 'addEventListener', 'removeEventListener']) {
+    document[name] = events[name].bind(events);
+  }
   const window = Object.assign(new EventTarget(), {
     innerWidth: 1200, innerHeight: 800, getComputedStyle: () => ({ visibility: 'visible' }),
     setTimeout, clearTimeout,
@@ -182,8 +186,16 @@ test('embedded MPV dock and native surface', async t => {
     assert.deepEqual(bounds.at(-1), { action: 'bounds', ...expected });
     video.getBoundingClientRect = rect;
     document.fullscreenElement = dock;
-    assert.deepEqual(player.readMpvStageBounds(), { ...outer, visible: true, corner_radius: 0,
-      dpr: 1, viewport_w: 1200, viewport_h: 800 });
+    document.dispatchEvent(new Event('fullscreenchange'));
+    await settle();
+    const full = { left: 0, top: 0, width: 1200, height: 800, visible: true, corner_radius: 0,
+      dpr: 1, viewport_w: 1200, viewport_h: 800, controls_w: 32, controls_h: 32 };
+    assert.deepEqual(player.readMpvStageBounds(), full);
+    assert.deepEqual(bounds.at(-1), { action: 'bounds', ...full });
+    document.fullscreenElement = null;
+    document.dispatchEvent(new Event('fullscreenchange'));
+    await settle();
+    assert.deepEqual(bounds.at(-1), { action: 'bounds', ...expected });
     delete dock.querySelectorAll;
     document.fullscreenElement = null;
     window.getComputedStyle = original;

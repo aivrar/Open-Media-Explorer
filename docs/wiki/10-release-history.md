@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.70 (2026-12-17)
+
+**Fullscreen Freeze Fix (Issue #10) + Right-Click EQ Toggle, Undo Toast Fix, EQ Header Polish & Auto-Dockable Floating Video Panel (Discussion #9):**
+Fixed the fullscreen freeze and disappearing video bug by adding native WebView2 `ContainsFullScreenElementChanged` borderless fullscreen and Normal/Maximized window restoration, viewport-sized MPV fullscreen with a clickable 32x32 exit cutout, and app-level fullscreen (`F11`). Added right-click bypass toggling on the main player-bar `EQ` button, raised Undo toasts above open modals and native dialogs, clarified the Equalizer header with a safe **Main EQ / This station** scope switch (never removing favorites) and cleaner `Manual curve` dropdown, and added persisted **Bottom-Right / Bottom-Center / Bottom-Left** auto-docking (click or drag-to-snap) for the floating video panel synced with native MPV bounds.
+[Release notes](../RELEASE_NOTES_0.2.70.md)
+
 ## v0.2.69 (2026-12-17)
 
 **Media Pack Live Progress Spinner & `Find in your playlists` for Backup Streams (Discussion #9):**

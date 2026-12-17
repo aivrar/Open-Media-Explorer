@@ -22,7 +22,7 @@
   bottom: calc(var(--player-h, 74px) + 14px);
   left: 50%;
   transform: translateX(-50%);
-  z-index: 45;
+  z-index: 10001;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -1350,7 +1350,7 @@ html, body {
 .picture-panel > button { grid-column: 1 / -1; justify-self: start; }
 .picture-panel #picture-feedback:empty { position: absolute; }
 
-/* Floating video (bottom-right, above the player bar). The dock has no look
+/* Floating video (above the player bar). The dock has no look
    of its own, so it takes no space while the video is hidden. */
 #app.video-large {
   --video-w: min(calc(100vw - 32px), clamp(480px, 40vw, 1400px));
@@ -1373,6 +1373,28 @@ html, body {
   overflow: clip;
   z-index: 20;
 }
+/* A rail or a stage owns its placement. Center with auto margins so even
+   a height-limited portrait frame stays centered without a transform. */
+#view-host:is([data-mode="tuner"], [data-mode="now-playing"],
+    [data-mode="computer"]:has(.computer-results-layout.has-docked-rail)) ~ .video-dock,
+.video-dock:fullscreen {
+  --dock-position-display: none;
+  --dock-position-count: 0;
+}
+#view-host:not([data-mode="tuner"], [data-mode="now-playing"],
+    [data-mode="computer"]:has(.computer-results-layout.has-docked-rail)) ~ .video-dock:not(:fullscreen)[data-dock-position="bottom-left"] {
+  left: 16px;
+  right: auto;
+}
+#view-host:not([data-mode="tuner"], [data-mode="now-playing"],
+    [data-mode="computer"]:has(.computer-results-layout.has-docked-rail)) ~ .video-dock:not(:fullscreen)[data-dock-position="bottom-center"] {
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+}
+.video-dock.is-snapping { outline: 3px solid var(--accent); outline-offset: 2px; }
+#app-fullscreen-btn[aria-pressed="true"] { color: var(--accent-strong); }
+#app-fullscreen-btn[aria-pressed="true"] path { d: path("M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"); }
 .video-dock.is-leaving {
   opacity: 0;
   transform: scale(0.98);
@@ -1404,6 +1426,7 @@ html, body {
 #video-dock:fullscreen {
   position: fixed;
   inset: 0;
+  margin: 0;
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   width: 100%;
@@ -1427,24 +1450,22 @@ html, body {
 #video-dock:fullscreen video:where(:not(.video-fit-fill)) { object-fit: contain; }
 
 /* Keep the WebView frame and native picture in the same layout slot. */
-#app.is-mpv #view-host:is([data-mode="browser"], [data-mode="settings"]) ~ .video-dock {
+#app.is-mpv #view-host:is([data-mode="browser"], [data-mode="settings"]) ~ .video-dock:not(:fullscreen) {
   display: none;
 }
 /* Keep the dock measurable while an overlapping menu or clip hides it. */
-#app.is-mpv #video-dock:is([data-mpv-blocked], [data-mpv-clipped]) {
+#app.is-mpv #video-dock:not(:fullscreen):is([data-mpv-blocked], [data-mpv-clipped]) {
   opacity: 0;
   pointer-events: none;
 }
-#app.is-mpv #video-dock:is([data-mpv-blocked], [data-mpv-clipped]) :is(button, .video-veil) {
+#app.is-mpv #video-dock:not(:fullscreen):is([data-mpv-blocked], [data-mpv-clipped]) :is(button, .video-veil) {
   visibility: hidden;
   pointer-events: none;
 }
-#app.is-mpv #video-dock:is([data-mpv-blocked], [data-mpv-clipped]):fullscreen::backdrop {
-  background: transparent;
-}
 #app.has-video.is-mpv .video-dock {
   --mpv-aspect: var(--picture-ratio, 1.777778);
-  --mpv-columns: 2;
+  --mpv-columns: calc(2 + var(--dock-position-count, 1));
+  --mpv-commercial-slot: 0px;
   --mpv-button: min(32px, 100% / var(--mpv-columns));
   --mpv-size-slot: 0px;
   --mpv-fullscreen-slot: 0px;
@@ -1479,8 +1500,8 @@ html, body {
   border-radius: 0;
   box-shadow: none;
 }
-/* The fullscreen HWND fills the dock. Escape and double-click exit fullscreen. */
-#app.has-video.is-mpv .video-dock:fullscreen :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn) {
+/* Reserve the top-right tile for Exit, including in the native HWND. */
+#app.has-video.is-mpv .video-dock:fullscreen :is(.video-size-btn, .video-commercial-btn) {
   display: none;
 }
 #app.has-video.is-mpv .video-dock :is(video, .video-veil) {
@@ -1504,12 +1525,13 @@ html, body {
   --mpv-size-slot: var(--mpv-button);
 }
 #app.has-video.is-mpv .video-dock:not(:fullscreen):has(.video-commercial-btn:not([hidden])) {
-  --mpv-columns: 3;
+  --mpv-columns: calc(3 + var(--dock-position-count, 1));
+  --mpv-commercial-slot: var(--mpv-button);
 }
 #app.has-video.is-mpv .video-dock:has(.video-fullscreen-btn:not([hidden])) {
   --mpv-fullscreen-slot: var(--mpv-button);
 }
-#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn) {
+#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn, .video-dock-pos-btn) {
   top: 0;
   right: 0;
   width: var(--mpv-button);
@@ -1524,14 +1546,17 @@ html, body {
 #app.has-video.is-mpv .video-dock .video-fullscreen-btn {
   right: var(--mpv-size-slot);
 }
+#app.has-video.is-mpv .video-dock .video-dock-pos-btn {
+  right: calc(var(--mpv-size-slot) + var(--mpv-fullscreen-slot) + var(--mpv-commercial-slot));
+}
 #app.has-video.is-mpv .video-dock .video-commercial-btn {
   right: calc(var(--mpv-size-slot) + var(--mpv-fullscreen-slot));
 }
-#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn) svg {
+#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn, .video-dock-pos-btn) svg {
   max-width: 100%;
   max-height: 100%;
 }
-#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn):is(:hover, :focus-visible) {
+#app.has-video.is-mpv .video-dock :is(.video-fullscreen-btn, .video-size-btn, .video-commercial-btn, .video-dock-pos-btn):is(:hover, :focus-visible) {
   background: var(--bg-elev-3);
   color: var(--accent-strong);
 }
@@ -1729,6 +1754,7 @@ html, body {
 .video-size-btn[aria-pressed="true"] .icon-smaller { display: block; }
 .video-dock video[hidden] + .video-size-btn { display: none; }
 /* Full screen and Commercial sit beside the size button, over the veil. */
+.video-dock-pos-btn,
 .video-fullscreen-btn,
 .video-commercial-btn {
   position: absolute;
@@ -1750,9 +1776,23 @@ html, body {
 .video-size-btn { z-index: 2; }
 .video-fullscreen-btn { right: 44px; }
 .video-commercial-btn { right: 80px; }
+.video-dock-pos-btn {
+  display: var(--dock-position-display, grid);
+  right: 80px;
+  touch-action: none;
+  cursor: grab;
+}
+.video-dock.is-live-video .video-dock-pos-btn { right: 116px; }
+.video-dock.is-snapping .video-dock-pos-btn { cursor: grabbing; opacity: 1; }
+.video-dock video[hidden] ~ .video-dock-pos-btn { display: none; }
+.video-dock:hover .video-dock-pos-btn,
+.video-dock-pos-btn:focus-visible { opacity: 1; }
+.video-dock-pos-btn:hover { background: rgba(0, 0, 0, .82); }
+@media (hover: none) { .video-dock-pos-btn { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .video-dock-pos-btn { transition: none; } }
 /* Full screen has no smaller size: the other two move into its place. */
 #video-dock:fullscreen .video-size-btn { display: none; }
-#video-dock:fullscreen .video-fullscreen-btn { right: 8px; }
+#video-dock:fullscreen .video-fullscreen-btn { right: 8px; opacity: 1; }
 #video-dock:fullscreen .video-commercial-btn { right: 44px; }
 /* Reveal on hover, focus, touch, or while Commercial dim is active. */
 .video-dock:hover :is(.video-fullscreen-btn, .video-commercial-btn),
@@ -2459,8 +2499,6 @@ button.duration-toggle:focus-visible {
   color: var(--accent-strong);
   font-weight: 600;
 }
-.eq-scope-wrap strong[data-scope="favorite"]::before { content: '\2605  '; }
-.eq-favorite-scope { white-space: nowrap; }
 .eq-bypass {
   display: flex;
   align-items: center;

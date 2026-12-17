@@ -390,15 +390,22 @@ function typingTarget(target) {
  * the picture, and F while focus is in the dock. The native control is
  * switched off (controlslist="nofullscreen") so there is one full screen.
  */
-export function bindDockFullscreen({ dock, button = null, video = null, doc = globalThis.document, onChange }) {
+export function bindDockFullscreen({ dock, button = null, appButton = null, video = null, doc = globalThis.document, onChange }) {
   if (!dock) return { sync() {}, toggle: async () => {}, isFullscreen: () => false, destroy() {} };
   const isFullscreen = () => doc?.fullscreenElement === dock;
+  const appFull = () => Boolean(doc?.documentElement && doc.fullscreenElement === doc.documentElement);
   let pending = false;
   let destroyed = false;
 
   function sync() {
     const full = isFullscreen();
     dock.classList.toggle('is-fullscreen', full);
+    if (appButton) {
+      const label = appFull() ? 'Exit app full screen' : 'Full screen app';
+      appButton.setAttribute('aria-pressed', String(appFull()));
+      appButton.setAttribute('aria-label', label);
+      appButton.title = label + ' (F11)';
+    }
     if (button) {
       const label = full ? 'Exit full screen' : 'Full screen';
       button.setAttribute('aria-pressed', full ? 'true' : 'false');
@@ -408,11 +415,12 @@ export function bindDockFullscreen({ dock, button = null, video = null, doc = gl
     onChange?.();
   }
 
-  async function toggle() {
-    if (pending || destroyed || video?.hidden) return;
+  async function toggle(app = false) {
+    if (pending || destroyed || (!app && video?.hidden && !isFullscreen())) return;
     pending = true;
     try {
-      if (isFullscreen()) await doc.exitFullscreen?.();
+      if (isFullscreen() || (app && appFull())) await doc.exitFullscreen?.();
+      else if (app) await doc.documentElement?.requestFullscreen?.({ navigationUI: 'hide' });
       else {
         await dock.requestFullscreen?.({ navigationUI: 'hide' });
         if (video?.hidden) exitDockFullscreen(dock, doc);
@@ -426,6 +434,21 @@ export function bindDockFullscreen({ dock, button = null, video = null, doc = gl
   }
 
   const onClick = () => { void toggle(); };
+  const onAppClick = () => { void toggle(true); };
+  const onDocumentKey = (event) => {
+    if (event.defaultPrevented || event.isComposing) return;
+    if (event.key === 'Escape' && (isFullscreen() || appFull())) {
+      if (appFull() && doc.querySelector?.('.modal-backdrop, dialog[open], :popover-open')) return;
+      event.preventDefault();
+      if (!event.repeat) void toggle(true);
+    } else if (event.key === 'F11' && !event.ctrlKey && !event.altKey && !event.metaKey
+        && (!doc.fullscreenElement || appFull() || isFullscreen())) {
+      event.preventDefault();
+      if (!event.repeat) void toggle(true);
+    }
+  };
+  appButton?.addEventListener('click', onAppClick);
+  doc?.addEventListener?.('keydown', onDocumentKey);
   const onDoubleClick = (event) => {
     event.preventDefault?.();
     void toggle();
@@ -446,6 +469,8 @@ export function bindDockFullscreen({ dock, button = null, video = null, doc = gl
     sync, toggle, isFullscreen,
     destroy() {
       destroyed = true;
+      appButton?.removeEventListener('click', onAppClick);
+      doc?.removeEventListener?.('keydown', onDocumentKey);
       button?.removeEventListener?.('click', onClick);
       video?.removeEventListener?.('dblclick', onDoubleClick);
       dock.removeEventListener?.('keydown', onKey);

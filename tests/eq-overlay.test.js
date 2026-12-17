@@ -260,6 +260,85 @@ test('assigned controls stay locked until Edit preset is selected', () => {
   });
 });
 
+test('station scope adds once, switches without removing, and remembers curves and assignments', () => {
+  withOverlay(({ current, op, change }) => {
+    getState().favorites = [];
+    openEqOverlay();
+    const click = key => op('[data-eq-' + key + ']').dispatchEvent(new Event('click'));
+    const select = op('[data-eq-preset]');
+    const manual = () => select.children.some(child => child.textContent === 'Manual curve');
+    assert.equal(manual(), false);
+    change(2);
+    assert.equal(manual(), true);
+    click('save-station');
+    assert.equal(getState().favorites[0].id, current.id);
+    assert.equal(op('[data-eq-favorite]').getAttribute('aria-pressed'), 'true');
+    change(6);
+    click('main');
+    assert.equal(getEffectiveEq(loadEqState(), current.id, true).bands[0], 2);
+    change(4);
+    click('favorite');
+    assert.equal(getEffectiveEq(loadEqState(), current.id, true).bands[0], 6);
+    saveEqState(setStationEqPreset(loadEqState(), [current.id], 'rock'));
+    emit('eq-scope-change');
+    assert.equal(manual(), false);
+    click('main');
+    assert.equal(getEffectiveEq(loadEqState(), current.id, true).bands[0], 4);
+    click('favorite');
+    assert.equal(loadEqState().assignments[current.id], 'rock');
+    assert.equal(getState().favorites[0].id, current.id);
+  });
+});
+
+test('bar context menu toggles the saved station curve and syncs an open EQ', () => {
+  withOverlay(({ current, op, document }) => {
+    const button = document.register(new FakeElement('player-eq', 'button'));
+    getState().favorites = [current];
+    saveEqState(setScopedEq(freshEqState(), current.id, true, { bands: [3] }));
+    const controller = initEqOverlay();
+    button.getBoundingClientRect = () => ({ left: 100, right: 140, top: 500, bottom: 530 });
+    try {
+      const overlay = openEqOverlay();
+      for (const bypassed of [true, false]) {
+        const event = Object.assign(new Event('contextmenu', { cancelable: true }), { clientX: 120, clientY: 515 });
+        (bypassed ? button : overlay).dispatchEvent(event);
+        assert.equal(event.defaultPrevented, true);
+        assert.equal(op('[data-eq-bypass]').checked, bypassed);
+        assert.equal(loadEqState().favorites[current.id].bypassed, bypassed);
+        assert.equal(loadEqState().global.bypassed, false);
+      }
+    } finally { controller.destroy(); }
+  });
+});
+
+test('bar context menu follows Main EQ and the assigned preset bypass', () => {
+  withOverlay(({ current, op, document }) => {
+    const button = document.register(new FakeElement('player-eq', 'button'));
+    getState().favorites = [current];
+    saveEqState(setScopedEq(freshEqState(), '', false, { bands: [3] }));
+    const controller = initEqOverlay();
+    const changes = [];
+    const off = subscribe('eq-change', change => { if (change?.immediate) changes.push(change); });
+    try {
+      openEqOverlay();
+      button.dispatchEvent(new Event('contextmenu', { cancelable: true }));
+      assert.equal(loadEqState().global.bypassed, true);
+      assert.equal(op('[data-eq-bypass]').checked, true);
+      saveEqState(setStationEqPreset(loadEqState(), [current.id], 'rock'));
+      emit('eq-scope-change');
+      button.dispatchEvent(new Event('contextmenu', { cancelable: true }));
+      const eq = loadEqState();
+      assert.equal(eq.assignments[current.id], 'rock');
+      assert.equal(getEffectiveEq(eq, current.id, true).bypassed, false);
+      assert.equal(op('[data-eq-bypass]').checked, false);
+      assert.equal(changes.length, 2);
+    } finally {
+      off();
+      controller.destroy();
+    }
+  });
+});
+
 test('the EQ panel opens on the favorite curve saved by a tone knob', (t) => {
   const previews = [];
   t.after(subscribe('eq-preview', (preview) => previews.push(preview)));
@@ -1047,7 +1126,8 @@ test('Hide built-in presets removes Built-in optgroup, shows empty custom hint, 
     hideBox.dispatchEvent(new Event('change'));
     assert.equal(loadEqState().hideBuiltInPresets, true);
     assert.deepEqual(groupLabels(), []);
-    assert.equal(select.value, 'manual');
+    assert.equal(select.value, 'builtin:rock');
+    assert.ok(!select.children.some(child => child.textContent === 'Manual curve'));
     const emptyOption = select.children.find((child) => child.textContent === 'No custom presets yet');
     assert.ok(emptyOption, 'shows "No custom presets yet" when zero custom presets exist');
     assert.equal(emptyOption.disabled, true);

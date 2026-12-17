@@ -22,6 +22,7 @@ import { validLoudnessOverride, validScheduleTime } from './loudness-schedule.js
  *     nowPlayingSurprise: bool,
  *     showTechnicalDetails: bool,
  *     videoSize: 'normal' | 'large',
+ *     videoDockPosition: 'bottom-right' | 'bottom-center' | 'bottom-left',
  *     favoritesSort: 'manual' | 'name',   // "My order" (stored order) or "A-Z"
  *     tunerCardSize: 'small' | 'medium' | 'large',   // Tuner strip cards (tuner-card-size.js)
  *     nowPlayingBackgroundBlur: 'off' | 'light' | 'medium' | 'strong',   // or a percentage from 0 to 100
@@ -223,6 +224,7 @@ const DEFAULT_SETTINGS = {
   pictureFineTune: false,
   showTechnicalDetails: false,
   videoSize: 'normal',
+  videoDockPosition: 'bottom-right',
   favoritesSort: FAVORITES_SORT_MANUAL,
   showFavoriteTitles: false,
   tunerCardSize: TUNER_CARD_SMALL,
@@ -290,6 +292,10 @@ function nightModeSettings(source) {
   return settings;
 }
 
+function dockPosition(value) {
+  return ['bottom-left', 'bottom-center'].includes(value) ? value : 'bottom-right';
+}
+
 export function normalizeSettings(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const enabledSources = { ...DEFAULT_SETTINGS.enabledSources };
@@ -327,6 +333,7 @@ export function normalizeSettings(value) {
     pictureFineTune: source.pictureFineTune === true,
     showTechnicalDetails: source.showTechnicalDetails === true,
     videoSize: source.videoSize === 'large' ? 'large' : 'normal',
+    videoDockPosition: dockPosition(source.videoDockPosition),
     favoritesSort: normalizeFavoritesSort(source.favoritesSort),
     showFavoriteTitles: source.showFavoriteTitles === true,
     tunerCardSize: normalizeTunerCardSize(source.tunerCardSize),
@@ -1468,6 +1475,7 @@ function extraSettings(settings) {
     nowPlayingShowSurprise: settings.nowPlayingShowSurprise === true,
     nowPlayingWikipedia: settings.nowPlayingWikipedia !== false,
     nowPlayingWideWaveform: settings.nowPlayingWideWaveform === true,
+    videoDockPosition: dockPosition(settings.videoDockPosition),
     libraryCardSize: normalizeLibraryCardSize(settings.libraryCardSize),
     hideFavoriteMoveButtons: settings.hideFavoriteMoveButtons === true,
     pictureFineTune: settings.pictureFineTune === true,
@@ -1508,7 +1516,7 @@ export function saveSettings(partial, authorization = null) {
     const {
       tunerToneKnobs, tunerStations, tunerShuffle, nowPlayingSurprise, nowPlayingShowSurprise,
       nowPlayingWikipedia, nowPlayingWideWaveform,
-      libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
+      videoDockPosition, libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
       loudnessEnabled, loudnessScheduleEnabled, loudnessScheduleStart, loudnessScheduleEnd, loudnessOverrideUntil,
       volumeLevelling, levellingPreamp, ...legacySettings
     } = state.settings;
@@ -1523,7 +1531,7 @@ export function saveSettings(partial, authorization = null) {
       Object.entries({
         tunerToneKnobs, tunerStations, tunerShuffle, nowPlayingSurprise, nowPlayingShowSurprise,
         nowPlayingWikipedia, nowPlayingWideWaveform,
-        libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
+        videoDockPosition, libraryCardSize, hideFavoriteMoveButtons, pictureFineTune,
         loudnessEnabled, loudnessScheduleEnabled, loudnessScheduleStart, loudnessScheduleEnd, loudnessOverrideUntil,
         volumeLevelling, levellingPreamp,
       }).filter(([key]) => Object.hasOwn(requested, key)),

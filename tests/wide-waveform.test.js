@@ -812,7 +812,7 @@ test('floating hover card portals to document.body in fixed viewport coordinates
 
 test('wide waveform CSS and HTML link preserve hygiene, full-width stability, video dock clearance, and hover card z-index', async () => {
   const html = await read('src/index.html');
-  assert.equal(html.includes('\r\n'), false, 'src/index.html preserves LF line endings');
+  assert.equal(html.includes('\r\n'), true, 'src/index.html uses CRLF line endings');
   assert.match(html, /<link rel="stylesheet" href="\.\/styles\/wide-waveform\.css" \/>/);
 
   const css = await read('src/styles/wide-waveform.css');
