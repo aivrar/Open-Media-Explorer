@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.75 - 2026-12-18
+
+Computer library & IPTV polish release adding numeric disc/track auto-sorting for music folders and albums (Issue #10), click-to-sort column headers across all Computer audio tables (Discussion #9), clean early-pause teardown that eliminates the ghost video panel when pausing an unloaded IPTV channel (Issue #10), and a distinct visual strip separating `Favorites` and session playlists from `Music / Videos / Audiobooks` in the Computer tab (Discussion #9).
+
+### Computer Track Sorting, Early IPTV Pause Fix & Personal Strip (Issue #10 & Discussion #9)
+- **Numeric track auto-sorting & click-to-sort audio tables (`src/lib/computer-catalog.js`, `src/modes/computer-table.js`, `src/modes/computer-albums.js`, `src/modes/computer-browse.js`, `src/modes/computer-music-panel.js`, `src/modes/computer.js`):** Hardened numeric disc/track tag parsing (`"02"`, `"2/12"`, `1..13`) so music folders, albums, and **Play folder** sort cleanly by disc and track number while preserving audiobook and video folder ordering; enabled ascending/descending header click sorting (`Track`, `Title`, `Artist`, `Album`, `Length`, `Format`) with `aria-sort` indicators across Album, Folder, docked Folder, Artist, and Genre tables with visible-queue playback parity across search, folder expansion, and panel refreshes.
+- **Ghost video panel fix on early IPTV pause (`src/lib/player.js`, `src/lib/mpv-playback.js`, `src/lib/player-ui.js`):** Tearing down an unloaded HTML5/HLS or MPV video on early user pause immediately closes `#video-dock`, clears `videoVeil` and reserved dock clearance, blocks stale startup/failover callbacks from reopening an empty panel, avoids false "Did not play last time" marks, and cleanly restarts on next **Play** while preserving paused frames for loaded videos.
+- **Distinct Computer `Favorites` & Playlists strip (`src/modes/computer.js`, `src/styles/computer.css`):** Grouped `Music / Videos / Audiobooks` separately from a visually distinct personal collections tray (`Favorites` with star icon, session playlist pills, and `+` new playlist) verified at `720px`, `1024px`, and `1440px` across Dark, Light, and forced-colors modes while keeping drag-and-drop, inline rename, and lock icons intact.
+
 ## 0.2.74 - 2026-12-18
 
 Favorites & Library ergonomics release adding multi-select backup stream picking (fill up to 5 backup slots in one pass across searches) inside **Stream address... -> Find in playlists**, and extending flicker-free EQ preset drag-and-drop and live **`EQ`** badges to IPTV / Radio station cards, Favorites category chips, media-type chips, and the Library detail panel (Discussion #9).

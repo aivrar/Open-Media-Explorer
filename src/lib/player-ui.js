@@ -97,10 +97,10 @@ export function updateDuration(button, duration, position = 0) {
 }
 
 /** Player-bar clock, seek bar, and play icon while embedded MPV owns the video. */
-export function applyMpvTransport(elements, bar, snapshot, { scrubbing = false, scrubPosition = null } = {}) {
+export function applyMpvTransport(elements, bar, snapshot, { opening = false, scrubbing = false, scrubPosition = null } = {}) {
   const snap = snapshot || {};
   const playing = snap.playing === true && snap.paused !== true && snap.eof !== true;
-  const showPause = (snap.playing === true || snap.buffering === true) && snap.paused !== true && snap.eof !== true;
+  const showPause = opening || ((snap.playing === true || snap.buffering === true) && snap.paused !== true && snap.eof !== true);
   elements.iconPlay?.toggleAttribute('hidden', showPause);
   elements.iconPause?.toggleAttribute('hidden', !showPause);
   const action = showPause ? 'Pause' : 'Play';

@@ -251,8 +251,14 @@ function discFolder(directory) {
   return /(?:^|\/)(?:cd|disc|disk)[ ._-]*(\d+)(?:\s*-\s*[^/]+)?$/i.exec(directory);
 }
 
+function tagNumber(value) {
+  const number = typeof value === 'string' ? Number(/^\s*(\d+)(?:\s*\/\s*\d+)?\s*$/.exec(value)?.[1]) : value;
+  return Number.isSafeInteger(number) && number > 0 ? number : 0;
+}
+
 export function discNumber(entry) {
-  if (entry.disc > 0) return Number(entry.disc);
+  const disc = tagNumber(entry.disc);
+  if (disc) return disc;
   return Number(discFolder(directoryOf(entry))?.[1]) || 1;
 }
 
@@ -261,6 +267,12 @@ export function computerAlbumKey(song) {
   const disc = discFolder(directory);
   const albumDirectory = disc ? directory.slice(0, disc.index) : directory;
   return JSON.stringify([song.folder, albumDirectory, normalize(song.album?.trim() || 'Unknown album')]);
+}
+
+export function compareTracks(a, b) {
+  return discNumber(a) - discNumber(b)
+    || (tagNumber(a.track) || Infinity) - (tagNumber(b.track) || Infinity)
+    || collator.compare(fileName(a), fileName(b));
 }
 
 export function albumsOf(songs) {
@@ -272,12 +284,7 @@ export function albumsOf(songs) {
     groups.get(key).tracks.push(song);
   }
   for (const album of groups.values()) {
-    const discs = album.tracks.map((track) => ({
-      track, disc: discNumber(track), name: fileName(track),
-    }));
-    discs.sort((a, b) => a.disc - b.disc || compareNumbers(a.track.track, b.track.track)
-      || collator.compare(a.name, b.name));
-    album.tracks = discs.map(({ track }) => track);
+    album.tracks.sort(compareTracks);
     const first = album.tracks[0];
     album.artist = '';
     album.year = null;
@@ -550,6 +557,21 @@ export function folderTree(saved, entries, { folderName } = {}) {
       }
       return a.segments.length - b.segments.length;
     });
+    // Keep directory ranges intact, even when filenames interleave with
+    // subfolders. Only reorder the audio slots of the same directory.
+    const slots = new Map();
+    for (const slot of ordered) {
+      const { entry } = slot;
+      if (entry.kind !== 'audio' || isAudiobook(entry) || isAudioSnippet(entry)) continue;
+      const directory = directoryOf(entry);
+      if (!slots.has(directory)) slots.set(directory, []);
+      slots.get(directory).push(slot);
+    }
+    for (const group of slots.values()) {
+      if (group.length < 2 || !group.some(({ entry }) => tagNumber(entry.track) || tagNumber(entry.disc))) continue;
+      const sorted = group.map(({ entry }) => entry).sort(compareTracks);
+      group.forEach((slot, index) => { slot.entry = sorted[index]; });
+    }
     root.entries = ordered.map(({ entry }) => entry);
     root.start = 0;
     root.end = ordered.length;
@@ -687,7 +709,7 @@ export function movieBadges(entry) {
   return [movieResolution(entry), tenBit && '10-bit', channels > 2 && audioLayout(channels)].filter(Boolean);
 }
 
-export const bookFileOrder = (entry) => [discNumber(entry), Number(entry.track) || 0, entry.rel || ''];
+export const bookFileOrder = (entry) => [discNumber(entry), tagNumber(entry.track), entry.rel || ''];
 export const compareBookFileOrder = (a, b) => a[0] - b[0] || a[1] - b[1] || collator.compare(a[2], b[2]);
 
 const bookAuthor = (entry) => entry.artist?.trim() || entry.album_artist?.trim() || '';
@@ -725,7 +747,7 @@ function bookGroupInfo(entry) {
   if (isPartLikeTitle(entry.title, album)) {
     return { title: album, key: JSON.stringify([albumKey, normalize(bookAuthor(entry))]) };
   }
-  const numberedPart = Number(entry.track) > 0 || Number(entry.disc) > 0 || Number(entry.track_total) > 1;
+  const numberedPart = tagNumber(entry.track) > 0 || tagNumber(entry.disc) > 0 || Number(entry.track_total) > 1;
   if (albumKey === normalize(bookAuthor(entry)) || albumKey === normalize(parent)
       || (!numberedPart && Array.isArray(entry.chapters) && entry.chapters.length > 0)) return null;
   return { title: album, key: JSON.stringify([albumKey, normalize(bookAuthor(entry))]) };

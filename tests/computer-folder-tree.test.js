@@ -595,3 +595,36 @@ test('locked playlist edits still save after the Computer toolbar is released', 
   renameComputerSessionPlaylist(list.id, 'After close');
   assert.equal(app.settings.computerSessionPlaylists.find((item) => item.id === list.id).name, 'After close');
 });
+
+test('sorting the folder tree keeps directories first and orders expanded and loose queues separately', (t) => {
+  const { host, play } = setup(t);
+  showFolders(host);
+  const panel = openFolder(host, 'Creed');
+  event(labelled(panel, 'Expand folder'));
+  const header = klass(panel, 'computer-inline-header');
+  const title = text(header, 'Title');
+  event(title);
+  event(title);
+  assert.equal(title.parentElement.getAttribute('aria-sort'), 'descending');
+  const rows = tableRows(panel);
+  assert.ok(header.parentElement.children.indexOf(header) < header.parentElement.children.indexOf(rows[1]));
+  for (const [index, name] of ['My Own Prison', 'Two', 'One', 'Weathered', 'Loose 39', 'Loose 38'].entries()) {
+    assert.ok(text(rows[index], name), name);
+  }
+  event(rows[1]);
+  assert.deepEqual(play.mock.calls.at(-1).arguments[0].map(entry => entry.id), ['Two', 'One']);
+  event(rows[5]);
+  assert.equal(play.mock.calls.at(-1).arguments[0][0].id, 'Loose 39');
+  assert.equal(play.mock.calls.at(-1).arguments[1], 1);
+  event(text(panel, 'Play folder'));
+  const queue = play.mock.calls.at(-1).arguments[0];
+  assert.deepEqual(queue.slice(0, 5).map(entry => entry.id), ['Two', 'One', 'Beta', 'Alpha', 'Loose 39']);
+  event(labelled(panel, 'Collapse folder'));
+  assert.equal(title.parentElement.getAttribute('aria-sort'), 'descending');
+  event(labelled(panel, 'Expand folder'));
+  assert.equal(title.parentElement.getAttribute('aria-sort'), 'descending');
+  event(tableRows(panel)[2]);
+  const [files, index] = play.mock.calls.at(-1).arguments;
+  assert.deepEqual(files.map(entry => entry.id), ['Two', 'One']);
+  assert.equal(index, 1);
+});

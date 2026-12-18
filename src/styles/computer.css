@@ -27,6 +27,42 @@
   gap: 8px;
 }
 
+.computer-media-types,
+.computer-personal-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  gap: 6px;
+}
+
+.computer-personal-strip {
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-elev-1));
+}
+.computer-personal-strip .chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  border-radius: 18px;
+}
+.computer-personal-strip .chip:not(.is-active) {
+  color: var(--text);
+  background: var(--bg-elev-1);
+}
+.computer-personal-strip .chip:hover { border-color: var(--accent); }
+.computer-personal-strip > .chip:first-child::before { content: '\2605' / ''; }
+.computer-personal-strip :is(.computer-playlist-pills, .computer-playlist-rename) {
+  min-width: 0;
+  max-width: 100%;
+}
+.computer-personal-strip .computer-playlist-pills:empty { display: none; }
+.computer-personal-strip .computer-playlist-status { min-width: 0; overflow-wrap: anywhere; }
+.computer-personal-strip .computer-playlist-name { min-width: 0; }
+.computer-personal-strip .computer-lock-mark { flex: none; }
+
 .computer-kinds .chip {
   min-height: 34px;
   padding-inline: 14px;
@@ -412,9 +448,32 @@
   text-align: start;
   cursor: pointer;
 }
-.computer-table th button:hover { color: var(--text); }
-.computer-table [aria-sort="ascending"] button::after { content: ' \2191' / ''; }
-.computer-table [aria-sort="descending"] button::after { content: ' \2193' / ''; }
+.computer-table th button:hover,
+.computer-table th[aria-sort] button {
+  color: var(--text);
+  background: var(--accent-soft);
+}
+.computer-root .computer-table th button:focus-visible,
+.computer-root .computer-kinds .chip:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+.computer-table th:is([data-column="length"], [data-column="track"]) button {
+  padding-inline: 2px;
+  text-align: center;
+}
+@media (forced-colors: active) {
+  .computer-personal-strip { border-color: CanvasText; }
+  .computer-root .computer-table th button:focus-visible,
+  .computer-root .computer-kinds .chip:focus-visible { outline-color: Highlight; }
+  .computer-table th button:hover { text-decoration: underline; }
+}
+.computer-table th button::after {
+  content: ' \2191' / '';
+  visibility: hidden;
+}
+.computer-table th[aria-sort] button::after { visibility: visible; }
+.computer-table th[aria-sort="descending"] button::after { content: ' \2193' / ''; }
 .computer-table [data-column="year"],
 .computer-table [data-column="length"],
 .computer-table [data-column="track"] { width: 68px; }
@@ -1392,7 +1451,9 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
 .computer-music-panel .computer-folder-tree { min-width: 208px; }
 .computer-music-panel .computer-table :is(th, td):not(.computer-star-column) { padding-inline: 6px; }
 .computer-music-panel .computer-table [data-column="track"] { width: 42px; }
-.computer-music-panel .computer-table [data-column="length"] { width: 54px; }
+.computer-music-panel .computer-table th[data-column]:has(button) { padding: 0; }
+.computer-music-panel .computer-table th button { padding-inline: 4px; }
+.computer-music-panel .computer-table [data-column="length"] { width: 68px; }
 .computer-music-panel .computer-table [data-column="format"] { width: 84px; }
 .computer-music-panel .computer-table [data-column="album"] { width: 27%; }
 .computer-music-panel .computer-table-tracks [data-column="title"] { width: auto; }
@@ -1703,13 +1764,17 @@ span.computer-book-mark-icon.is-filled { background: currentColor; }
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
-.computer-kinds > [data-drag-reveal] { order: 1; }
+.computer-personal-strip > [data-drag-reveal] { order: 1; }
 
 .computer-playlist-pill.is-drop-target,
 .computer-playlist-add.is-drop-target,
-.computer-kinds > .chip.is-drop-target {
+.computer-personal-strip > .chip.is-drop-target {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+@media (forced-colors: active) {
+  .computer-personal-strip .chip.is-drop-target { outline-color: Highlight; }
 }
 
 .computer-playlist-view > .computer-viewport.is-drop-target {

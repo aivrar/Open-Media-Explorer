@@ -289,7 +289,7 @@ function noteDblclick(seq, nativeSeq) {
 }
 
 function saveResume(force) {
-  if (!resume || snapshot?.position == null) return;
+  if (!resume || snapshot?.position == null || snapshot.video_ready === false) return;
   const position = Number(snapshot.position);
   const duration = Number(snapshot.duration);
   if (!Number.isFinite(position) || position < 0) return;
@@ -411,9 +411,10 @@ export async function beginMpvPlayback(spec) {
   }
 }
 
-export function releaseMpvPlayback() {
+export function releaseMpvPlayback({ beforeFirstFrame = false } = {}) {
   if (!live && !sessionActive) return pendingStop;
-  flushMpvResume();
+  // A buffering snapshot can still report zero for a resumed file.
+  if (!beforeFirstFrame) flushMpvResume();
   generation += 1;
   lastBounds = null;
   live = false;

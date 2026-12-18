@@ -90,6 +90,8 @@ const tag = (node, name) => children(node).find((child) => child.tagName === nam
 const isVisible = (node) => Boolean(node && !node.hidden && (!node.parentElement || isVisible(node.parentElement)));
 const tableRows = (host) => tag(host, 'tbody').children.filter((row) => row.getAttribute('aria-hidden') !== 'true'
   && row.className !== 'computer-inline-header');
+const songTitles = (host) => tableRows(host).flatMap((row) =>
+  row.children.filter((cell) => cell.dataset.column === 'title').map((cell) => cell.textContent));
 const dataCells = (row) => row.children.filter((cell) => cell.className !== 'computer-star-column');
 
 function fakeLibrary(t, initial) {
@@ -1110,7 +1112,7 @@ test('Artists search names, open albums and songs, and restore both levels of na
   event(card, 'click');
   assert.equal(doc.activeElement.textContent, 'Back');
   assert.deepEqual(cardsOf(host).slice(0, 2).map((node) => klass(node, 'computer-card-title').textContent), ['New', 'Old']);
-  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['New song', 'Old song', 'Track 48']);
+  assert.deepEqual(songTitles(host), ['New song', 'Old song', 'Track 48']);
   event(text(host, 'Play all'));
   event(text(host, 'Shuffle'));
   assert.equal(play.mock.calls[0].arguments[0].length, 3);
@@ -1277,9 +1279,9 @@ test('Music folders show subfolders first and keep Back inside the panel while v
   event(roots[0]);
   searchFor(host, 'Search music', 'disc 2 deep');
   assert.ok(panel.hidden);
-  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['Deep track']);
+  assert.deepEqual(songTitles(host), ['Deep track']);
   searchFor(host, 'Search music', 'backup');
-  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent), ['Backup track']);
+  assert.deepEqual(songTitles(host), ['Backup track']);
   searchFor(host, 'Search music', '');
   event(text(host, 'Videos 1'));
   select(host, 'Video view', 'folders');
@@ -1396,7 +1398,7 @@ test('Music keeps snippets in folders and out of collections and automatic queue
   assert.deepEqual(played().entries, [solo]);
 
   searchFor(host, 'Search music', 'flac');
-  assert.deepEqual(tableRows(host).map((row) => dataCells(row)[0].textContent),
+  assert.deepEqual(songTitles(host),
     ['Boundary track', 'Pending track', 'Pre-gap', 'Only snippet']);
   searchFor(host, 'Search music', '');
 });
@@ -2172,7 +2174,7 @@ test('short albums share duration formatting, omit varying bitrate and hide the 
   assert.ok(text(host, '3 songs \u00b7 39 s'));
   assert.ok(text(host, 'MP3 \u00b7 44.1 kHz \u00b7 Stereo'));
   const headers = dataCells(tag(host, 'thead').children[0]);
-  assert.deepEqual(headers.map((cell) => cell.textContent), ['#', 'Title', 'Length']);
+  assert.deepEqual(headers.map((cell) => tag(cell, 'button').textContent), ['#', 'Title', 'Length']);
   assert.equal(headers[0].getAttribute('aria-label'), 'Track number');
   const row = tableRows(host)[0];
   assert.equal(row.title, 'Tags could not be read.');
@@ -4050,4 +4052,83 @@ test('episode, favorite and duplicate playlist video actions preserve the select
   ]);
   rememberPartResume('computer:ep2', null, 0, partResumeGeneration());
   assert.equal(Boolean(resume(favorite) || resume(listHost)), false);
+});
+
+test('album, folder, artist and genre headers sort the visible queue and restore headings', async (t) => {
+  const { albumsOf, folderTree } = await import('../src/lib/computer-catalog.js');
+  const { mountAlbumPage } = await import('../src/modes/computer-albums.js');
+  const { mountFolderBrowser, mountMusicCollection, mountGroupedSongs, mountFolderSongs } =
+    await import('../src/modes/computer-browse.js');
+  const { doc, win, play } = setup(t, {});
+  const first = audio('Tune 10', { track: '01', duration: 120, artist: 'Artist 2', rel: 'Z.flac' });
+  const second = audio('tune 2', { track: '2/13', duration: 30, artist: 'artist 10', rel: 'B.flac' });
+  const last = audio('Alpha', { track: '13', duration: 90, rel: 'A.flac', acodec: 'mp3', ext: 'mp3' });
+  const next = audio('Final', { disc: '2/2', track: 1, duration: 12, rel: 'F.flac' });
+  const items = [last, next, first, second];
+  const [album] = albumsOf(items);
+  const tree = folderTree(saved, items);
+  const folder = tree.roots[0];
+  const group = { key: 'band', title: 'Band', songs: items, entries: items };
+  const opts = { play, currentId: () => null, technical: () => false, windowOptions: { win },
+    query: '', empty: () => '', onBack() {}, onPlay: (i, opts, entries) => play(entries, i, opts) };
+  const byTrack = [first, second, last, next];
+  for (const [view, mount] of Object.entries({
+    album: host => mountAlbumPage(host, album, opts),
+    folder: host => mountFolderBrowser(host, tree, folder, { ...opts, kind: 'music' }),
+    tree: host => mountFolderSongs(host, folder, opts),
+    artist: host => mountMusicCollection(host, group, [album], { ...opts, type: 'artist' }),
+    docked: host => mountGroupedSongs(host, 'artist', group, [album], opts),
+    genre: host => mountGroupedSongs(host, 'genre', group, [album], opts),
+  })) {
+    const host = doc.createElement('section');
+    doc.body.append(host);
+    const screen = mount(host);
+    const headings = view === 'genre' || view === 'album';
+    const check = (column, expected, direction = 'ascending') => {
+      const header = children(host).find(node => node.tagName === 'TH' && node.dataset.column === column);
+      event(tag(header, 'button'));
+      assert.equal(header.getAttribute('aria-sort'), direction, view);
+      assert.equal(children(host).filter(node => node.getAttribute('aria-sort')).length, 1);
+      assert.deepEqual(songTitles(host), expected.map(entry => entry.title), view + ' ' + column);
+      const row = tableRows(host).find(row => text(row, expected[1].title));
+      event(row, 'keydown', { key: 'Enter' });
+      assert.deepEqual(play.mock.calls.at(-1).arguments.slice(0, 2), [expected, 1], view);
+    };
+    if (view === 'folder' || view === 'tree') {
+      event(text(host, 'Play folder'));
+      assert.deepEqual(play.mock.calls.at(-1).arguments[0], byTrack);
+    }
+    assert.equal(Boolean(klass(host, 'computer-disc')), headings);
+    check('track', byTrack);
+    check('track', [...byTrack].reverse(), 'descending');
+    assert.equal(klass(host, 'computer-disc'), undefined);
+    check('title', [last, next, second, first]);
+    check('title', [first, second, next, last], 'descending');
+    check('format', view === 'artist' || view === 'docked' ? [next, first, second, last] : [first, second, next, last]);
+    if (view === 'folder' || view === 'artist') check('artist', [last, next, first, second]);
+    check('length', [next, second, last, first]);
+    if (view === 'album' || view === 'artist' || view === 'folder') {
+      screen.updateQuery('tune');
+      assert.deepEqual(songTitles(host), [second.title, first.title], view);
+      const header = children(host).find(node => node.tagName === 'TH' && node.dataset.column === 'length');
+      assert.equal(header.getAttribute('aria-sort'), 'ascending', view);
+      event(tableRows(host).at(-1), 'click');
+      assert.deepEqual(play.mock.calls.at(-1).arguments.slice(0, 2), [[second, first], 1], view);
+      screen.updateQuery('alpha');
+      event(tableRows(host).at(-1), 'click');
+      assert.deepEqual(play.mock.calls.at(-1).arguments.slice(0, 2), [[last], 0], view);
+      screen.updateQuery('');
+    }
+    assert.equal(klass(host, 'computer-disc'), undefined);
+    const action = text(host, 'Play folder') || text(host, 'Play all') || text(host, 'Play');
+    if (action) {
+      event(action);
+      assert.deepEqual(play.mock.calls.at(-1).arguments[0], [next, second, last, first]);
+    }
+    check('track', byTrack);
+    assert.equal(Boolean(klass(host, 'computer-disc')), headings);
+    assert.deepEqual(album.tracks, byTrack);
+    screen.destroy();
+    host.remove();
+  }
 });

@@ -329,12 +329,17 @@ test('embedded MPV dock and native surface', async t => {
     nativeVisible = false;
     t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
     await paint();
+    assert.deepEqual(shown(), [[320, 134]], 'explicitly unready native video stays covered');
+    loading();
+    status = {};
+    await poll();
+    await paint();
     assert.deepEqual(shown().at(-1), [320, 240]);
     loading();
     nativeVisible = true;
     window.dispatchEvent(new Event('focus'));
     await settle();
-    assert.equal(veil.dataset.veil, undefined, 'a restored panel acknowledges the safety reveal');
+    assert.equal(veil.dataset.veil, undefined, 'a restored panel acknowledges the older host safety reveal');
   });
 
   await t.test('an in-flight acknowledgement from the previous panel cannot lift a new veil', async () => {

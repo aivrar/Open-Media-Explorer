@@ -382,14 +382,25 @@ test('player owns lifecycle state across pause, errors, rejection, stop, and rap
   const lazyPlay = player.playItem(lazyItem);
   await lazyResolutionStarted;
   assert.equal(lazyResolutionSignal?.aborted, false);
-  // While the next item connects, Play keeps its place (disabled, not hidden),
-  // so the player bar does not shift on each station change (issue 6).
+  // The control keeps its place during resolution and can cancel the
+  // unrevealed video even before the relay has supplied a media source.
   assert.equal(elements['player-play'].hidden, false);
-  assert.equal(elements['player-play'].disabled, true);
+  assert.equal(elements['player-play'].disabled, false);
+  assert.equal(elements['player-play'].getAttribute('aria-label'), 'Pause');
+  await player.togglePlay();
+  await lazyPlay;
+  assert.equal(lazyResolutionSignal.aborted, true);
+  assert.equal(elements['video-el'].hidden, true);
+  assert.equal(player.getCurrentItem().id, lazyItem.id);
+  assertPlaying(elements, false);
+  const resumedResolution = new Promise(resolve => { announceLazyResolution = resolve; });
+  const retry = player.togglePlay();
+  await resumedResolution;
+  assert.equal(lazyResolutionSignal.aborted, false);
   const afterLazy = item('after-lazy', 'video', 'video');
   await player.playItem(afterLazy);
   assert.equal(lazyResolutionSignal?.aborted, true);
-  await lazyPlay;
+  await retry;
   assert.equal(player.getCurrentItem().id, afterLazy.id);
   assertPlaying(elements, true);
 

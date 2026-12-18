@@ -509,3 +509,27 @@ test('Discussion #8: video titles can come from the file name instead of the met
   // Audio keeps its tag title whatever the video choice is.
   assert.equal(makeComputerItem({ id: 'a', kind: 'audio', title: 'Song', rel: 'A/x.mp3' }, { videoTitleSource: 'filename' }).title, 'Song');
 });
+
+test('audio tags sort by disc and track before natural filename in album, folder and book queues', () => {
+  const track = (rel, number, disc = '01/02') => ({
+    id: rel, kind: 'audio', folder: 'music', album: 'Set', artist: 'Band', rel, track: number, disc, duration: 90,
+  });
+  const items = [track('A.flac', '13'), track('Cut 10.flac', 0), track('B.flac', '02/13'),
+    track('C.flac', '01'), track('Cut 2.flac', 'unknown'), track('Next.flac', 1, '2/2'), track('D.flac', 10)];
+  const ordered = [items[3], items[2], items[6], items[0], items[4], items[1], items[5]];
+  assert.deepEqual(albumsOf(items)[0].tracks, ordered);
+  const bookParts = items.map((entry) => ({ ...entry, ext: 'm4b' }));
+  assert.deepEqual(booksOf(bookParts)[0].entries.map((entry) => entry.rel),
+    [items[4], items[1], items[3], items[2], items[6], items[0], items[5]].map((entry) => entry.rel));
+  assert.deepEqual(folderTree([{ id: 'music', path: 'Books' }], bookParts).roots[0].files.map((entry) => entry.rel),
+    ['A.flac', 'B.flac', 'C.flac', 'Cut 2.flac', 'Cut 10.flac', 'D.flac', 'Next.flac']);
+  const snippet = { ...track('Pre.flac', 1), duration: 1 };
+  const videos = ['Episode 2', 'Episode 10'].map((name, index) => ({
+    ...track('TV/' + name + '.mp4', 2 - index), kind: 'video',
+  }));
+  const tree = folderTree([{ id: 'music', path: 'Music' }], [...items, snippet, ...videos.reverse()]);
+  const root = tree.roots[0];
+  assert.deepEqual(root.files, [...ordered, snippet]);
+  assert.deepEqual(root.entries.filter(file => items.includes(file)), ordered);
+  assert.deepEqual(root.children.get('TV').files.map(file => file.track), [2, 1]);
+});

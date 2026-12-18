@@ -8,7 +8,7 @@ import { COMPUTER_OFFLINE_TOOLTIP, isComputerShuffleScopeActive } from '../lib/c
 import { attachCollectionDrag } from '../lib/computer-selection.js';
 import { bindVideoResume } from './computer-video-resume.js';
 import { mountComputerWindow } from './computer-window.js';
-import { mountComputerTable, trackColumns } from './computer-table.js';
+import { audioTableSort, mountComputerTable, trackColumns } from './computer-table.js';
 import { computerFileStar, computerGroupStar } from './computer-star.js';
 
 const CARD_WIDTH = 156;
@@ -341,7 +341,7 @@ export function mountComputerCards(host, {
 }
 
 export function mountAlbumPage(host, album, {
-  onBack, onPlay, currentId, technical, loadImage, windowOptions, restoreFocus, scrollTop, heroCover, query = '', empty, offline, onOffline,
+  onBack, onPlay, currentId, technical, loadImage, windowOptions, restoreFocus, scrollTop, heroCover, saved, query = '', empty, offline, onOffline,
 }) {
   const doc = host.ownerDocument;
   const page = element(doc, 'section', 'computer-album-page');
@@ -359,8 +359,9 @@ export function mountAlbumPage(host, album, {
   const play = element(doc, 'button', 'btn btn-primary', 'Play');
   const shuffle = element(doc, 'button', 'btn computer-shuffle-btn', 'Shuffle');
   play.type = shuffle.type = 'button';
-  play.addEventListener('click', () => onPlay(0));
-  shuffle.addEventListener('click', () => onPlay(Math.floor(Math.random() * album.tracks.length), { shuffle: true }));
+  let entries = album.tracks;
+  play.addEventListener('click', () => onPlay(0, undefined, entries));
+  shuffle.addEventListener('click', () => onPlay(Math.floor(Math.random() * entries.length), { shuffle: true }, entries));
   function syncShuffle() {
     const active = isComputerShuffleScopeActive(scope);
     if (active) shuffle.classList?.add?.('is-active');
@@ -394,31 +395,35 @@ export function mountAlbumPage(host, album, {
   page.append(dropRegion);
   host.append(page);
 
+  const columns = trackColumns(album);
+  const sort = audioTableSort(columns, () => screen.updateQuery(query), saved?.sort);
   const table = mountComputerTable(page, {
-    columns: trackColumns(album), label: 'Album tracks', layout: 'tracks',
-    onPlay: (index) => onPlay(index), currentId, technical, windowOptions, offline, onOffline,
+    columns, onSort: sort.onSort, label: 'Album tracks', layout: 'tracks',
+    onPlay: (index) => onPlay(index, undefined, entries), currentId, technical, windowOptions, offline, onOffline,
   });
-  const tracks = album.tracks.map((entry, index) => ({ entry, index, disc: discNumber(entry) }));
-  const showDiscs = tracks[0]?.disc !== tracks.at(-1)?.disc;
+  const firstDisc = album.tracks.length ? discNumber(album.tracks[0]) : 1;
+  const showDiscs = album.tracks.some((entry) => discNumber(entry) !== firstDisc);
   const screen = {
     updateQuery(text, location) {
+      query = text;
       const matches = entrySearch(text);
+      entries = sort.apply(matches ? album.tracks.filter(matches) : album.tracks);
+      play.disabled = shuffle.disabled = !entries.length;
       const rows = [];
       let lastDisc;
-      let visible = 0;
-      for (const track of tracks) {
-        if (matches && !matches(track.entry)) continue;
-        if (showDiscs && track.disc !== lastDisc) rows.push({ heading: `Disc ${track.disc}` });
-        lastDisc = track.disc;
-        rows.push(track);
-        visible++;
-      }
-      table.update(rows, undefined, location?.top,
+      entries.forEach((entry, index) => {
+        const disc = discNumber(entry);
+        if (showDiscs && sort.grouped && disc !== lastDisc) rows.push({ heading: `Disc ${disc}` });
+        lastDisc = disc;
+        rows.push({ entry, index });
+      });
+      table.update(rows, sort.choice, location?.top,
         location && (location.key != null || location.anchorKey != null) ? location : null);
-      screen.empty = visible ? '' : empty?.('songs') || '';
+      screen.empty = entries.length ? '' : empty?.('songs') || '';
     },
     focus: () => back.focus(),
     viewport: table.viewport,
+    sortChoice: () => sort.choice,
     position: table.position,
     captureAnchor: table.captureAnchor,
     focusedRow: table.focusedRow,

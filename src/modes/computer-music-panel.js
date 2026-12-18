@@ -256,6 +256,7 @@ export function mountComputerMusicPanel(layout, {
     places.set(key, {
       top: details.position?.() ?? viewport.scrollTop ?? 0,
       panelTop: panel.scrollTop || 0,
+      sort: details.sortChoice?.(),
       expanded: typeof details.expandedKeys === 'function' ? details.expandedKeys() : [],
     });
     while (places.size > PLACE_LIMIT) places.delete(places.keys().next().value);
@@ -493,7 +494,7 @@ export function mountComputerMusicPanel(layout, {
     if (type === 'album') {
       details = mountAlbumPage(panel, item, {
         ...options,
-        onPlay: (index, opts) => play(item.tracks, index, opts, {
+        onPlay: (index, opts, entries) => play(entries, index, opts, {
           kind: 'album', key: `album:${item.key}`, label: `Album: ${item.title}`,
         }),
         scrollTop: saved?.top, restoreFocus: saved?.key == null ? undefined : saved,
@@ -516,6 +517,7 @@ export function mountComputerMusicPanel(layout, {
             ...location,
             parentKey: item.key,
             panelTop: panel.scrollTop,
+            sort: details.sortChoice?.(),
             expanded: typeof details?.expandedKeys === 'function' ? details.expandedKeys() : [],
             keepTree: true,
           });
@@ -935,6 +937,7 @@ export function mountComputerMusicPanel(layout, {
           ...focused,
           top: details.viewport?.scrollTop ?? focused.top ?? 0,
           panelTop: panel.scrollTop,
+          sort: details.sortChoice?.(),
           expanded: typeof details.expandedKeys === 'function' ? details.expandedKeys() : [],
           keepTree: expandLock?.get?.() !== true,
         }, undefined, { force });

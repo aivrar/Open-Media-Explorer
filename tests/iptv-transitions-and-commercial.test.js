@@ -1184,7 +1184,7 @@ test('player: switching veil, Commercial duck and its auto-restore on live TV', 
   assert.equal(document.fullscreenElement, null);
 });
 
-test('player: the veil holds through a paused start and a backup hand-over, and lifts on real playback', async (t) => {
+test('player: early pause cancels the video stage, backup hand-over holds the veil and playback reveals it', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   t.mock.method(console, 'warn', () => {});
   const { elements, document } = createPlayerDom();
@@ -1232,6 +1232,7 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   const registered = [];
   const hlsRelays = new Set();
   let nextRelay = 0;
+  let backupGate;
   t.mock.method(globalThis, 'fetch', async (path, options) => {
     if (path === '/api/v1/session') return apiResponse(200, { ok: true, data: { token: 'veil-hold-test' }, error: null });
     if (path === '/api/v1/media/register') {
@@ -1240,6 +1241,7 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
       const id = `veil_hold_test_media_1234567890_${++nextRelay}`;
       const relayUrl = `/api/v1/media/${id}`;
       if (url.endsWith('.m3u8')) hlsRelays.add(relayUrl);
+      if (url.endsWith('/held-backup.mp4')) await backupGate;
       return apiResponse(201, { ok: true, data: { media_id: id, relay_url: relayUrl }, error: null });
     }
     if (hlsRelays.has(path)) {
@@ -1400,7 +1402,7 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   assert.equal(lifts.length, 1);
 
   // 4. The user pauses during the start (watch still armed, no movement):
-  //    the paused frame shows at once, never stuck behind the veil.
+  //    the unrevealed dock closes and the watch cannot hand over.
   frames = [];
   video.currentTime = 0;
   const pausedStart = item('paused-start-tv', 'tv');
@@ -1413,7 +1415,9 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   assert.equal(veilState(veil), 'switching');
   await player.togglePlay();
   assert.equal(video.paused, true);
-  assert.equal(veilState(veil), '', 'the paused frame shows');
+  assert.equal(veilState(veil), '');
+  assert.equal(video.hidden, true);
+  assert.equal(app.classList.contains('has-video'), false);
   t.mock.timers.tick(START_FAILOVER_MS * 2);
   await flush();
   assert.equal(veilState(veil), '', 'a pause ends the start watch: no hand-over');
@@ -1609,17 +1613,90 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   await player.togglePlay();
   await pausedHls;
   assert.equal(elements['player-play'].getAttribute('aria-label'), 'Play');
-  assert.equal(veilState(veil), 'switching', 'there is no decoded picture yet');
+  function assertClosed() {
+    assert.equal(video.hidden, true);
+    assert.equal(app.classList.contains('has-video'), false);
+    assert.equal(app.classList.contains('video-switching'), false);
+    assert.equal(app.dataset.videoClearance, undefined);
+    assert.equal(veilState(veil), '');
+    assert.equal(elements['player-play'].disabled, false);
+    assert.equal(elements['player-play'].getAttribute('aria-label'), 'Play');
+  }
+  assertClosed();
+  const oldHls = hls;
+  oldHls.send('detaching');
+  oldHls.send('attached');
+  oldHls.send('manifest-parsed');
+  oldHls.send('error', { fatal: true, type: 'mediaError' });
   picture();
-  assert.equal(video.paused, true);
-  assert.equal(veilState(veil), '', 'the first paused picture lifts the veil');
+  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
+  await flush();
+  assertClosed();
   assert.equal(frames.length, 0);
   const unpausing = player.togglePlay();
   await flush();
+  assert.notEqual(hls, oldHls);
+  assert.equal(video.hidden, false);
+  hls.send('attached');
+  picture();
+  video.buffered = { length: 1, start: () => 0, end: () => 10 };
+  video.emit('progress');
+  await flush();
   startPlaying();
   assert.equal(await unpausing, true);
-  t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
+  playSteadyFrames(frames);
   assert.equal(veilState(veil), '');
+  await player.togglePlay();
+  assert.equal(video.paused, true);
+  assert.equal(video.hidden, false, 'a revealed picture stays in place');
+  assert.equal(app.classList.contains('has-video'), true);
+  assert.equal(elements['player-play'].getAttribute('aria-label'), 'Play');
+
+  // A direct media play promise may resolve long after the user paused.
+  const pending = player.playItem(item('cancel-direct', 'tv'));
+  await flush();
+  await player.togglePlay();
+  assertClosed();
+  picture();
+  startPlaying();
+  await pending;
+  assertClosed();
+
+  const { didNotPlayAt } = await import('../src/lib/did-not-play.js');
+  const failoverPaused = item('pause-on-backup', 'tv');
+  const backup = 'https://media.example/held-backup.mp4';
+  failoverPaused._extra = { backupStreamUrls: [backup] };
+  const gate = Promise.withResolvers();
+  backupGate = gate.promise;
+  void player.playItem(failoverPaused);
+  await flush();
+  startPlaying();
+  await flush();
+  t.mock.timers.tick(START_FAILOVER_MS * 2);
+  await flush();
+  assert.equal(registered.at(-1), backup);
+  assert.equal(veilState(veil), 'switching');
+  await player.togglePlay();
+  assertClosed();
+  const radio = item('radio-after-cancel', 'radio');
+  await player.playItem(radio);
+  gate.resolve();
+  t.mock.timers.tick(START_FAILOVER_MS * 2);
+  await flush();
+  assert.equal(didNotPlayAt(failoverPaused.id), 0);
+  assert.equal(player.getCurrentItem().id, radio.id);
+  assert.equal(video.hidden, true);
+  assert.equal(app.classList.contains('has-video'), false);
+
+  const beforeStopStart = player.playItem(item('cancel-before-stop', 'tv'));
+  await flush();
+  await player.togglePlay();
+  assertClosed();
+  player.stop();
+  startPlaying();
+  await beforeStopStart;
+  assert.equal(player.getCurrentItem(), null);
+  assert.equal(video.hidden, true);
 
   // Three single-URL channels each reach their first decoded frame.
   frames = [];
@@ -1695,10 +1772,10 @@ test('player: the veil holds through a paused start and a backup hand-over, and 
   await seeking;
   await player.togglePlay();
   t.mock.timers.tick(FIRST_FRAME_SAFETY_MS);
-  assert.equal(veilState(veil), 'switching', 'a user pause during a seek waits for its destination frame');
+  assertClosed();
   video.seeking = false;
   video.emit('seeked');
-  assert.equal(veilState(veil), '', 'seeked reveals the destination without unpausing');
+  assertClosed();
   assert.equal(video.paused, true);
 
   // A short clip can finish before its frame callback and still reveal.

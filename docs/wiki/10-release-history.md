@@ -4,6 +4,12 @@ Version-by-version highlights for **Open Media Explorer** (`World Media`). For
 full file-level details see [CHANGELOG.md](../../CHANGELOG.md), and for
 binaries and checksums see [GitHub Releases](https://github.com/aivrar/Open-Media-Explorer/releases).
 
+## v0.2.75 (2026-12-18)
+
+**Computer Track Auto-Sort, Click-to-Sort Audio Tables, Early IPTV Pause Fix & Personal Strip (Issue #10 & Discussion #9):**
+Music folders and albums now automatically sort audio tracks numerically by disc and track number (`#1..#13`, including tags like `"02"` and `"2/12"`, with matching **Play folder** order), and all Computer audio tables (Album, Folder, docked Folder, Artist, and Genre) now support click-to-sort ascending/descending column headers (`Track`, `Title`, `Artist`, `Album`, `Length`, `Format`) whose queues stay in sync with search and folder expansion. Also fixed the ghost video panel when pausing an unloaded IPTV/video stream (closing the unloaded dock cleanly on HTML5/HLS and MPV and restarting on Play while preserving paused frames once loaded) and visually separated `Favorites` and session playlists into their own accented strip apart from `Music / Videos / Audiobooks` in the Computer tab.
+[Release notes](../RELEASE_NOTES_0.2.75.md)
+
 ## v0.2.74 (2026-12-18)
 
 **Multi-Select Backup Stream URLs & Drag-and-Drop EQ Pins for IPTV Chips (Discussion #9):**

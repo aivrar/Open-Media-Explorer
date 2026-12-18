@@ -451,7 +451,11 @@ test('buffered IPTV resumes a rejected recovery play, respecting user pause, aut
   }
 
   await start('paused');
+  video.emit('playing');
+  video.emit('loadeddata');
+  t.mock.timers.tick(3000); // Finish the first-frame wait before pausing in place.
   await player.togglePlay();
+  assert.equal(video.hidden, false);
   assert.equal(video.paused, true);
   app.classList.add('video-switching');
   buffered();

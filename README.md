@@ -14,17 +14,17 @@ streams alongside your local media library and an isolated built-in Browser tab 
 ten-band equalizer, 139-scene audio-reactive Visualizer, waveform scrubbing, downloads, and
 live stream recording. No account, subscription, API key, or telemetry.
 
-[**Download v0.2.74 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.74/WorldMediaWindows.exe)
-&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.74/WorldMediaWindows-0.2.74-portable.zip)
-&middot; [What's new in v0.2.74](docs/RELEASE_NOTES_0.2.74.md)
+[**Download v0.2.75 EXE**](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.75/WorldMediaWindows.exe)
+&middot; [Portable ZIP (Fast Launch)](https://github.com/aivrar/Open-Media-Explorer/releases/download/v0.2.75/WorldMediaWindows-0.2.75-portable.zip)
+&middot; [What's new in v0.2.75](docs/RELEASE_NOTES_0.2.75.md)
 &middot; [Release History](docs/wiki/10-release-history.md)
 &middot; [User Wiki](docs/wiki/README.md)
 
 ![Open Media Explorer v0.2.17 - Visualizer 3D Overlays, Now Playing, Tuner, and Library](screenshots/v0.2.17/hero-showcase.png)
 
-> **New in v0.2.74:** **Multi-Select Backup URLs & Drag-and-Drop EQ Pins for IPTV Chips**
-> (check multiple playlist matches across searches and fill up to 5 backup stream slots in one click with **`Add selected (N)`**, and drag EQ presets directly from the player-bar **`EQ ^`** menu onto IPTV/Radio station cards, Favorites category chips, media-type chips, and the Library detail header with live **`EQ`** badges).
-> See the [v0.2.74 Release Notes](docs/RELEASE_NOTES_0.2.74.md)
+> **New in v0.2.75:** **Computer Track Auto-Sort, Click-to-Sort Audio Tables, Early IPTV Pause Fix & Personal Strip**
+> (music folders and albums auto-sort by disc and numeric track `#1..#13`, all Computer audio tables now support click-to-sort headers for Track/Title/Artist/Album/Length/Format, pausing an unloaded IPTV channel no longer leaves a ghost video panel, and `Favorites` + session playlists sit in their own distinct strip separate from `Music / Videos / Audiobooks`).
+> See the [v0.2.75 Release Notes](docs/RELEASE_NOTES_0.2.75.md)
 > or browse the full [Release History](docs/wiki/10-release-history.md).
 
 ---

@@ -303,6 +303,7 @@ function newPlaySession(token) {
     hlsLive: null, // hls.js playlist type, once known
     stopReason: '', // a failure that must end an auto-reconnect episode
     userPaused: false,
+    pausedBeforeLoad: false,
     videoPlayRequested: false,
     videoPlaying: false, // this attachment has reported playing
     videoReattaching: false,
@@ -777,8 +778,7 @@ function reserveVideoClearance(keepVideo) {
  * Lifts the switching veil once the new picture really plays. Data alone
  * (loadeddata) is not enough: public HLS waits paused for its startup buffer,
  * and a start watch can still hand a stream over to a backup, so lifting
- * early would flash a frame and drop back to black. A picture the user
- * paused during its start shows its frame at once. An hls.js recovery in
+ * early would flash a frame and drop back to black. An hls.js recovery in
  * flight holds the veil. Remote video waits for steady frames after a
  * re-attach or an initial start that still needs playback confirmation.
  */
@@ -787,8 +787,7 @@ function maybeRevealVideoVeil() {
   if (mpvLoadIsLive() || !video || !videoVeil.isSwitching() || getActiveEl() !== video || !hasPicture(video)
     || !(video.readyState >= 2) || video.seeking || playbackProblem
     || playSession.videoReattaching || playSession.handingOver) return false;
-  // A user pause shows its frame even mid-recovery (onPaused asks before
-  // notePaused ends the recovery, so it must not wait for that).
+  // A native pause can leave a decoded frame without a frame callback.
   if (playSession.userPaused) return videoVeil.revealOnFirstFrame({ paused: true });
   if (hlsRecoverySession?.isRecovering) return false;
   // A watched stream can fail over until its full confirmation completes.
@@ -938,6 +937,7 @@ function showVideo(show, { onHidden, immediate = false } = {}) {
   const app = $('app');
   const video = elements.video;
   if (show) {
+    if (playSession.pausedBeforeLoad) return;
     cancelVideoFade?.();
     video.hidden = false;
     setPictureItem(currentItem);
@@ -1154,8 +1154,7 @@ function setClockText(node, text) {
 }
 
 function canPauseVideoBuffer() {
-  return Boolean(hlsStartupBuffer && getActiveEl() === elements?.video && expectsPicture(currentItem)
-    && !playSession.userPaused && !playbackProblem);
+  return !playSession.userPaused && !getActiveEl()?.ended && waitingForVideoFrame();
 }
 
 function syncPlaybackUi(reason = 'sync') {
@@ -1191,14 +1190,14 @@ function syncPlaybackUi(reason = 'sync') {
     elements.play.setAttribute('aria-pressed', isPlaying ? 'true' : 'false');
     // A reconnecting or given-up live stream keeps Play available even after its
     // media was torn down: pressing it runs the full rebuild.
-    const canRetry = Boolean(currentItem && (playbackProblem?.retry || canRestartComputerSession()));
-    // While the next item connects (no source yet, no problem) Play stays in
-    // place, only disabled: hiding it for that moment narrowed the controls
+    const canRetry = Boolean(currentItem && (playSession.pausedBeforeLoad || playbackProblem?.retry || canRestartComputerSession()));
+    // Keep the control in place while connecting. A loading video can
+    // already be paused. Hiding the control narrowed the controls
     // column, so the whole bar (title, sound meter, times) jumped sideways and
     // back on every station change, for example each step of the Tuner dial.
     const switching = Boolean(currentItem && !hasSource && !playbackProblem);
     elements.play.hidden = !currentItem || (!hasSource && !canRetry && !switching);
-    elements.play.disabled = Boolean(pendingPartResume || (!hasSource && !canRetry));
+    elements.play.disabled = Boolean(pendingPartResume || (!canPause && !hasSource && !canRetry));
   }
   // `play` can fire before a stream has buffered its first data. The first
   // `playing` event initializes lastTime and ends the startup cue.
@@ -1334,7 +1333,7 @@ function syncPlaybackUi(reason = 'sync') {
   const mediaSession = globalThis.navigator?.mediaSession;
   if (mediaSession && 'playbackState' in mediaSession) {
     try {
-      mediaSession.playbackState = !el ? 'none' : (isPlaying ? 'playing' : 'paused');
+      mediaSession.playbackState = !el && !(currentItem && playSession.pausedBeforeLoad) ? 'none' : (isPlaying ? 'playing' : 'paused');
     } catch (_) {}
   }
   syncNowPlaying();
@@ -1490,10 +1489,56 @@ function cancelReconnect({ keepAttempt = false } = {}) {
   syncBrokenNextVisibility();
 }
 
+function waitingForVideoFrame() {
+  if (playSession.token !== playToken) return false;
+  if (mpvLoadIsLive()) return Boolean(mpvOpening);
+  const video = elements?.video;
+  const attached = Boolean(video && getActiveEl() === video);
+  return Boolean(currentItem && video && !video.hidden && !playbackProblem
+    && (attached || expectsPicture(currentItem))
+    && (videoVeil.isSwitching() || $('app')?.classList.contains('video-switching')
+      || (attached && (video.readyState < 2 || !hasPicture(video)))));
+}
+
+function pauseVideoStartup() {
+  // Invalidate the selection, stream token and element generation before
+  // tearing down either backend. Keep the item and queue for a fresh Play.
+  selectionSequence++;
+  playAttemptToken++;
+  playSession.userPaused = true;
+  playSession.pausedBeforeLoad = true;
+  startOutcome.cancel();
+  cancelReconnect({ keepAttempt: true });
+  cancelScheduledCheck();
+  stallWatchdog.stop();
+  clearComputerVideoStart();
+  clearPendingComputerStart();
+  nowPlaying.stop();
+  verifiedPlaying = null;
+  pendingPartResume = null;
+  const native = mpvLoadIsLive();
+  if (native) releaseMpvPlayback({ beforeFirstFrame: true });
+  abandonStreamAttempt();
+  releaseComputerSession();
+  computerPlayback = null;
+  if (!native) showVideo(false, { immediate: true });
+  setVideoClearance();
+  applyPictureAspect(null);
+  releaseTunerVideoSpace();
+  reserveSubtitleSlot?.(false);
+  setMediaPriority(false);
+  if (streamFailoverStatus()) publishStreamStatus(null);
+  hideBrokenState();
+  setMetaText(currentItem);
+  syncPlaybackUi('pause-before-load');
+  return true;
+}
+
 /** A user pause (the Play/Pause button, Media Session pause). */
 function pauseFromUser() {
   playbackActions++;
   startWatch.end();
+  if (!isBrowserLeadingBar() && waitingForVideoFrame()) return pauseVideoStartup();
   if (isMpvPlaybackActive()) {
     playSession.userPaused = true;
     void controlMpvPlayback({ action: 'pause' });
@@ -1582,10 +1627,10 @@ async function runReconnectAttempt() {
 
 /** Invalidate an attempt that is still running, so a late finish cannot start
  *  playback after a cancel or a timeout. */
-function abandonReconnectAttempt() {
+function abandonStreamAttempt() {
   playToken++;
   clearAudioStarts();
-  cancelPendingResolution('Reconnect attempt abandoned');
+  cancelPendingResolution('Stream attempt abandoned');
   releaseRelay(0);
   invalidatePlaybackOwnership();
   destroyHls();
@@ -1594,6 +1639,10 @@ function abandonReconnectAttempt() {
   clearMedia(elements.audio);
   clearMedia(elements.video);
   activePlaybackRelayed = false;
+}
+
+function abandonReconnectAttempt() {
+  abandonStreamAttempt();
   // The retry status still needs a dock after the timed-out attempt is gone.
   if (!elements.video.hidden && expectsPicture(currentItem)) $('app')?.classList.add('video-switching');
   else showVideo(false);
@@ -2821,10 +2870,11 @@ function showMpvStage(item) {
 }
 
 function revealMpvStage() {
-  if (!mpvOpening?.ready) return;
+  if (!mpvOpening?.ready || !isMpvPlaybackActive()) return;
   cancelMpvOpening();
   $('app')?.classList.remove('video-switching');
   videoVeil.clear();
+  syncMpvPlaybackUi();
 }
 
 function prepareMpvReveal(opening, ratio) {
@@ -2832,7 +2882,7 @@ function prepareMpvReveal(opening, ratio) {
   if (ratio) applyPictureAspect(ratio);
   opening.ratio = ratio;
   const present = () => {
-    if (opening.present !== present) return;
+    if (opening !== mpvOpening || opening.present !== present) return;
     opening.ready = true;
     void syncMpvSurface();
   };
@@ -2852,12 +2902,18 @@ function syncMpvPicture(snap) {
     if (ratio && snap.video_ready !== false && !snap.eof) applyPictureAspect(ratio);
     return;
   }
+  if (snap.video_ready === false || snap.eof) {
+    opening.ready = false;
+    cancelMpvOpeningFrame(opening);
+    return;
+  }
   // Older hosts report only transport and dimensions.
-  const ready = ratio && !snap.eof && (snap.video_ready === true
-    || (snap.video_ready == null && !snap.buffering && (snap.playing || snap.paused)));
+  const ready = ratio && (snap.video_ready === true || (!snap.buffering && (snap.playing || snap.paused)));
   if (ready && (!opening.present || opening.ratio !== ratio)) {
     opening.ready = false;
     prepareMpvReveal(opening, ratio);
+  } else if (!ready && opening.safety && !opening.present) {
+    prepareMpvReveal(opening, opening.catalogRatio ?? ratio);
   } else if (!ready && !opening.ready && !opening.safety) cancelMpvOpeningFrame(opening);
 }
 
@@ -2883,6 +2939,7 @@ function syncMpvPlaybackUi() {
   const snap = getMpvSnapshot() || {};
   syncMpvPicture(snap);
   const { playing, hasDuration, shown, duration } = applyMpvTransport(elements, bar, snap, {
+    opening: Boolean(mpvOpening) && snap.eof !== true,
     scrubbing: isMpvScrubbing(),
     scrubPosition: getMpvScrubPosition(),
   });
@@ -2898,24 +2955,27 @@ function syncMpvPlaybackUi() {
   if (!hasDuration) cancelBarScrub?.();
 }
 
-function adoptMpvItem(item, options, start, snapshot) {
+function selectMpvItem(item, start) {
   embeddedChapters = null;
   currentItem = item;
-  setComputerQueue(isComputerItem(item) ? (options.computerQueue || null) : null);
   computerPlayback = null;
   computerStartAt = start;
+  computerRetryConvert = false;
   playbackProblem = null;
   playSession.userPaused = false;
   setCurrentItem(item);
   setMeta(item);
   reserveTunerVideoSpace();
+}
+
+function adoptMpvItem(snapshot) {
   // Allow a bounds write even when MPV has no video output properties. The
   // veil still waits for the host to show the panel, including on restore.
   const opening = mpvOpening;
   opening.timer = setTimeout(() => {
     if (mpvOpening !== opening) return;
     opening.safety = true;
-    if (!opening.present) prepareMpvReveal(opening, opening.catalogRatio ?? pictureRatio(getMpvSnapshot()));
+    syncMpvPicture(getMpvSnapshot() || {});
   }, FIRST_FRAME_SAFETY_MS);
   computerTracks?.setMpvTracks(snapshot, {
     onAudio: (id) => { void controlMpvPlayback({ action: 'audio_track', id }); },
@@ -2988,8 +3048,9 @@ async function routeComputerVideoToMpv(item, options, selection) {
   if (!Number.isFinite(start) || start < 0) start = 0;
   const volume = Math.max(0, Math.min(100, Math.round(Number(elements.vol?.value) || 0)));
   const muted = elements.audio?.muted === true;
+  selectMpvItem(item, start);
   showMpvStage(item);
-  const result = await beginMpvPlayback({
+  const loading = beginMpvPlayback({
     payload: {
       item_id: itemId,
       start,
@@ -3000,8 +3061,10 @@ async function routeComputerVideoToMpv(item, options, selection) {
     },
     resume: mpvResume,
     still: () => playToken === myToken && selection === selectionSequence,
-    adopt: (snapshot) => adoptMpvItem(item, options, start, snapshot),
+    adopt: adoptMpvItem,
   });
+  syncPlaybackUi('mpv-opening');
+  const result = await loading;
   if (result === 'started' && selection === selectionSequence && !getMpvSnapshot()?.paused && needsPinnedVideoEq(item)) {
     await switchToPinnedVideo();
   }
@@ -3268,6 +3331,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     showVideo(true);
   }
   computerStartAt = local && Number.isFinite(startAt) && startAt >= 0 ? startAt : undefined;
+  computerRetryConvert = convertComputer;
   computerPlayback = null;
   computerOpenRetryable = false;
   partPlayback = null;
@@ -3294,18 +3358,13 @@ async function startPlaybackSession(item, myToken, sourceKey, {
     setMeta(item);
     return startComputerMedia(item, myToken, media, { requestedAudio, convert, promote: true });
   }
-  if (!local) {
-    hideBrokenState();
-    setMeta(item);
-    syncPlaybackUi('source-switch');
-  }
+  hideBrokenState();
+  setMeta(item);
+  syncPlaybackUi('source-switch');
   await audioEngine.resume({ create: true });
   // A switch or Stop during that await owns the player bar now.
   if (myToken !== playToken) return;
   if (local) {
-    hideBrokenState();
-    setMeta(item);
-    syncPlaybackUi('source-switch');
     if (computerRowError) {
       showBrokenState(computerRowError, { showNext: false });
       return;
@@ -3484,6 +3543,7 @@ async function startPlaybackSession(item, myToken, sourceKey, {
   } catch (error) {
     // Remote media is never attached directly. Besides enforcing the network
     // boundary, this keeps Web Audio/EQ behavior identical for every source.
+    if (myToken !== playToken) return;
     console.warn('Same-origin media relay unavailable; playback was not attached:', error);
     emit('media-relay', { available: false, error });
     if (myToken === playToken) {
@@ -3566,7 +3626,9 @@ async function playFromUser() {
     claimAudioFocusForNative();
     playbackActions++;
     playSession.userPaused = false;
+    const token = playToken;
     await controlMpvPlayback({ action: 'play' });
+    if (token !== playToken || !isMpvPlaybackActive()) return false;
     syncMpvPlaybackUi();
     return true;
   }
@@ -3576,6 +3638,21 @@ async function playFromUser() {
   }
   claimAudioFocusForNative();
   playbackActions++;
+  if (currentItem && playSession.pausedBeforeLoad) {
+    const item = currentItem;
+    if (!isContentAllowed(item, getState().settings)) {
+      stop();
+      return false;
+    }
+    const part = partPlayback;
+    await playItem(item, part ? {
+      parts: part.parts, index: part.index, position: part.position, epoch: part.epoch,
+    } : isComputerItem(item) ? {
+      computerQueue: computerQueueState(), startAt: computerStartAt, convertComputer: computerRetryConvert,
+    } : { directStreamUrl: playSession.directStreamUrl });
+    const active = getActiveEl();
+    return currentItem === item && (isMpvPlaybackActive() || Boolean(active && !playbackProblem && !active.paused));
+  }
   // A start on its way: let it finish (the first press is being answered).
   if ((startsInFlight > 0 && !canRestartComputerSession()) || pendingPartResume
       || (isComputerItem(currentItem) && resolutionController && !computerPlayback?.audioChange)) return false;
@@ -3645,7 +3722,7 @@ export async function togglePlay() {
   if (isMpvPlaybackActive()) {
     const snap = getMpvSnapshot();
     const playing = snap?.playing === true && snap?.paused !== true && snap?.eof !== true;
-    if (playing || snap?.buffering === true) return pauseFromUser();
+    if (mpvOpening || playing || snap?.buffering === true) return pauseFromUser();
     return playFromUser();
   }
   // Media keys, Media Session and shortcuts land here too: while the Browser
@@ -3694,7 +3771,7 @@ export function stop() {
   nowPlaying.stop(); // at once: the song and its Media Session entry go with the station
   stallWatchdog.stop();
   // Bump the token so any in-flight playItem aborts.
-  playToken++;
+  playSession = newPlaySession(++playToken);
   setCommercial(false, { immediate: true });
   clearAudioStarts();
   cancelScheduledCheck();

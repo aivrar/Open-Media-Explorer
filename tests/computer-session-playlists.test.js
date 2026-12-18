@@ -302,6 +302,15 @@ test('dragging a selection onto + and onto a pill builds session playlists', (t)
   const transfer = dragTransfer();
   event(rows[1], 'dragstart', { dataTransfer: transfer });
   const add = labelled(ui.host, 'New session playlist');
+  const media = labelled(ui.host, 'Media type');
+  const personal = labelled(ui.host, 'Personal collections');
+  assert.equal(media.getAttribute('role'), 'group');
+  assert.equal(personal.getAttribute('role'), 'group');
+  assert.equal(media.parentElement, personal.parentElement);
+  assert.deepEqual(media.children.map(node => node.textContent.split(' ')[0]), ['Music', 'Videos', 'Audiobooks']);
+  assert.match(personal.children[0].textContent, /^Favorites/);
+  assert.equal(labelled(personal, 'Session playlists').parentElement, personal);
+  assert.equal(add.parentElement, personal);
   assert.ok(peekComputerDragPayload());
   event(add, 'drop', { dataTransfer: transfer });
   assert.equal(peekComputerDragPayload(), null);

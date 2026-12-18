@@ -539,6 +539,8 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   const calls = [];
   let dblclickSeq = 1;
   let stopGate;
+  let loadGate;
+  let videoReady;
   let playerState = {
     playing: true, paused: false, buffering: false, eof: false, position: 12, duration: 1200,
     chapters: [{ start: 0, title: 'Embedded title' }, { start: 160, title: 'Embedded boundary' }],
@@ -572,7 +574,9 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
         });
       }
       if (path === '/api/v1/mpv/player/load') {
+        if (loadGate) await loadGate;
         return envelope(200, {
+          video_ready: videoReady,
           running: true, active: true, playing: true, paused: false, buffering: false, eof: false,
           position: body.start, duration: 1200, volume: body.volume, muted: body.muted, speed: 1,
           width: 640, height: 360,
@@ -955,6 +959,50 @@ serial('local computer video uses embedded MPV and falls back when it cannot', a
   Object.assign(playerState, { active: true, error: null, paused: false, playing: true });
   await player.playItem(makeComputerItem(entries[0]), { startAt: 0 });
   assert.equal(isMpvPlaybackActive(), true);
+  function assertPausedBeforeLoad() {
+    assert.equal(isMpvPlaybackActive(), false);
+    for (const name of ['has-video', 'is-mpv', 'video-switching']) assert.equal(app.classList.contains(name), false);
+    assert.equal(elements['video-el'].hidden, true);
+    assert.equal(elements['player-play'].disabled, false);
+    assert.equal(elements['icon-play'].hidden, false);
+    assert.equal(getState().currentItem.id, 'computer:' + ID_B);
+  }
+  let finishLoad;
+  loadGate = new Promise(resolve => { finishLoad = resolve; });
+  const opening = player.playItem(makeComputerItem(entries[1]), { startAt: 17 });
+  await settle();
+  assert.equal(app.classList.contains('video-switching'), true);
+  await player.togglePlay();
+  await settle();
+  assertPausedBeforeLoad();
+  finishLoad();
+  await opening;
+  t.mock.timers.tick(3000);
+  await settle();
+  assertPausedBeforeLoad();
+  // Native writes are serialized. Stop follows the late load response.
+  assert.equal(controls().at(-1).body.action, 'stop');
+  loadGate = null;
+  videoReady = false;
+  await player.togglePlay();
+  assert.equal(isMpvPlaybackActive(), true);
+  assert.equal(loads().at(-1).body.start, 17);
+  assert.equal(app.classList.contains('video-switching'), true);
+  await player.togglePlay();
+  await settle();
+  assertPausedBeforeLoad();
+  assert.equal(controls().at(-1).body.action, 'stop');
+  videoReady = true;
+  await player.togglePlay();
+  await settle();
+  assert.equal(app.classList.contains('video-switching'), false);
+  await player.togglePlay();
+  await settle();
+  assert.equal(controls().at(-1).body.action, 'pause');
+  assert.equal(app.classList.contains('has-video'), true);
+  assert.equal(elements['video-el'].hidden, false);
+  videoReady = undefined;
+  await player.playItem(makeComputerItem(entries[0]), { startAt: 0 });
   const id = 'computer:' + ID_A;
   assert.ok(assignComputerPins([id], 'flat'));
   assert.equal(isMpvPlaybackActive(), true, 'Flat pins leave native playback alone');

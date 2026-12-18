@@ -3,7 +3,8 @@ import { folderTarget, itemTarget } from '../lib/eq-computer-pins.js';
 import { bindVideoResume } from './computer-video-resume.js';
 import { computerArtworkTile } from '../lib/artwork.js';
 import {
-  durationTooltip, entryDurationText, fileName, formatDetails, formatLabel, sizeText, videoQuality, videoTitle,
+  compareTracks, durationTooltip, entryDurationText, fileName, formatDetails, formatLabel, isAudioSnippet,
+  sizeText, sortBy, videoQuality, videoTitle,
 } from '../lib/computer-catalog.js';
 import { COMPUTER_OFFLINE_TOOLTIP, reportOfflineComputerFolder } from '../lib/computer-play.js';
 import {
@@ -95,11 +96,39 @@ export function videoColumns(titleSource) {
   ];
 }
 
+const track = { name: 'Track', heading: '#', ariaLabel: 'Track number', key: (entry) => entry.track };
+export const AUDIO_COLUMNS = [track, ...SONG_COLUMNS];
+
+// Sort copies so a table never changes the catalog or an already playing queue.
+export function audioTableSort(columns, redraw, initial) {
+  let choice = initial;
+  function apply(entries) {
+    if (!choice) return entries;
+    const column = columns[choice.column];
+    const songs = [];
+    const snippets = [];
+    for (const entry of entries) (isAudioSnippet(entry) ? snippets : songs).push(entry);
+    const sorted = column === track
+      ? songs.sort(choice.descending ? (a, b) => compareTracks(b, a) : compareTracks)
+      : sortBy(songs, column.sortKey || column.key, { ...choice, numeric: column.numeric });
+    return sorted.concat(snippets);
+  }
+  return {
+    get choice() { return choice; },
+    get grouped() { return !choice || (columns[choice.column] === track && !choice.descending); },
+    apply,
+    onSort(column) {
+      choice = { column, descending: column === choice?.column && !choice.descending };
+      redraw();
+    },
+  };
+}
+
 export function trackColumns(album) {
   return [
-    { name: 'Track', heading: '#', ariaLabel: 'Track number', key: (entry) => entry.track },
+    track,
     title,
-    ...(album.showTrackArtist ? [{ ...artist, key: (entry) => entry.artist === album.artist ? '' : entry.artist, empty: '' }] : []),
+    ...(album.showTrackArtist ? [{ ...artist, sortKey: artist.key, key: (entry) => entry.artist === album.artist ? '' : entry.artist, empty: '' }] : []),
     ...(album.format === 'Mixed' ? [format] : []),
     length,
   ];
@@ -168,11 +197,17 @@ export function mountComputerTable(host, {
     th.dataset.column = column.name.toLowerCase();
     if (column.ariaLabel) th.setAttribute('aria-label', column.ariaLabel);
     const heading = column.heading ?? column.name;
-    if (onSort) {
+    if (onSort && !column.action) {
       const button = doc.createElement('button');
       button.type = 'button';
       button.textContent = heading;
-      button.addEventListener('click', () => onSort(index));
+      if (column.ariaLabel) button.setAttribute('aria-label', column.ariaLabel);
+      const sort = () => {
+        onSort(index);
+        if (inlineHeader && button.isConnected) button.focus({ preventScroll: true });
+      };
+      pressButton(button, sort);
+      button.addEventListener('click', sort);
       th.append(button);
     } else th.textContent = heading;
     header.append(th);
@@ -696,7 +731,14 @@ export function mountComputerTable(host, {
     },
     update(next, sort, scrollTop, restoreFocus, before = [], reuse = false) {
       data = next;
-      leading = inlineHeader && data.length ? [...before, { header: true }] : before;
+      leading = before;
+      if (inlineHeader) {
+        const firstFile = tree ? before.findIndex((row) => row.entry) : -1;
+        if (firstFile >= 0 || data.length) {
+          const at = firstFile >= 0 ? firstFile : before.length;
+          leading = [...before.slice(0, at), { header: true }, ...before.slice(at)];
+        }
+      }
       const selection = computerSelection();
       if (selection?.owns(selectionListToken())) {
         const { keys, itemsByKey } = fileSelection();

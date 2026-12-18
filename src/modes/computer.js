@@ -222,8 +222,12 @@ export function renderComputer(host, {
 
   const root = element('div', 'computer-root');
   const chips = element('div', 'computer-kinds');
-  chips.setAttribute('role', 'group');
-  chips.setAttribute('aria-label', 'Media type');
+  const mediaTypes = element('div', 'computer-media-types');
+  mediaTypes.setAttribute('role', 'group');
+  mediaTypes.setAttribute('aria-label', 'Media type');
+  const personal = element('div', 'computer-personal-strip');
+  personal.setAttribute('role', 'group');
+  personal.setAttribute('aria-label', 'Personal collections');
   const musicChip = button('Music', () => chooseKind('music'), 'chip');
   const videoChip = button('Videos', () => chooseKind('videos'), 'chip');
   const bookChip = button('Audiobooks', () => chooseKind('audiobooks'), 'chip');
@@ -240,7 +244,9 @@ export function renderComputer(host, {
   const playlistStatus = element('span', 'computer-playlist-status');
   playlistStatus.setAttribute('role', 'status');
   playlistStatus.setAttribute('aria-live', 'polite');
-  chips.append(musicChip, videoChip, bookChip, favoritesChip, playlistPills, addPlaylist, playlistStatus);
+  mediaTypes.append(musicChip, videoChip, bookChip);
+  personal.append(favoritesChip, playlistPills, addPlaylist, playlistStatus);
+  chips.append(mediaTypes, personal);
   // Committing a long name on mousedown can move the next pill away before
   // mouseup. Let the click choose its target before focus commits the edit.
   chips.addEventListener('mousedown', (event) => {
@@ -2174,7 +2180,7 @@ export function renderComputer(host, {
         screen = mountAlbumPage(results, item, {
           ...options, restoreFocus: location && (location.key != null || location.anchorKey != null) ? location : undefined,
           scrollTop: location?.top,
-          onPlay: (index, opts) => playFrom(item.tracks, index, opts, {
+          onPlay: (index, opts, entries) => playFrom(entries, index, opts, {
             kind: 'album', key: `album:${item.key}`, label: `Album: ${item.title}`,
           }),
         });
